@@ -1,0 +1,225 @@
+#!/bin/bash
+# mc-update: actualiza mods de Modrinth y, si se pide, el loader de Fabric y el juego.
+#   mc-update check|apply              solo mods (mismo juego, mismo loader)
+#   mc-update check|apply --loader     mods + loader de Fabric
+#   mc-update check|apply --patch      mods + loader + parche del juego (26.3 -> 26.3.x)
+#   mc-update check|apply 26.4         salto de version (solo si TODOS los mods la soportan)
+# check no toca nada. apply ensena el plan y pide confirmacion [S/n] (-y / --yes para no preguntar);
+# luego backup -> actualiza -> arranca -> comprueba; si falla, restaura.
+# Los mods se validan SIEMPRE contra la version de juego destino.
+# "mc-update check 26.4" sirve para ver si tus mods ya tienen version para la 26.4.
+#
+# Privilegios: se lanza como root, pero root SOLO hace systemctl/journalctl.
+# Descargas, lectura de jars, backups y cambios de ficheros corren como el usuario $MCUSER.
+set -euo pipefail
+
+DIR=/opt/minecraft
+BACKUPS=/opt/minecraft-backups
+MCUSER=minecraft
+KEEP=3                      # backups pre-update que se conservan
+UNIT=minecraft
+FIFO=/run/minecraft.stdin
+WARN_SECS=${WARN_SECS:-30}  # aviso en el chat antes de parar (WARN_SECS=0 para no esperar)
+WAIT_START=300
+MR=https://api.modrinth.com/v2
+FM=https://meta.fabricmc.net/v2
+UA="mc-update/1.0 (private server)"
+
+die(){ echo "ERROR: $*" >&2; exit 1; }
+as_mc(){ runuser -u "$MCUSER" -- "$@"; }                      # todo lo no privilegiado
+api(){ as_mc curl -fsS --retry 2 -A "$UA" "$@"; }
+post(){ api -X POST -H 'Content-Type: application/json' -d @- "$1"; }
+
+usage(){ sed -n '2,13p' "$0"; exit 1; }
+cmd=${1:-}; shift || true
+[[ $cmd == check || $cmd == apply ]] || usage
+scope=mods; target=""; yes=0
+for a in "$@"; do
+  case $a in
+    -y|--yes) yes=1 ;;
+    --loader) [[ $scope == mods ]] && scope=loader ;;
+    --patch)  [[ $scope != version ]] && scope=patch ;;
+    -*)       usage ;;
+    *)        target=$a; scope=version ;;
+  esac
+done
+args="$*"
+[[ $EUID -eq 0 ]] || die "lanzalo como root (solo se usa para systemctl/journalctl)"
+for b in curl jq sha512sum tar java unzip runuser; do command -v "$b" >/dev/null || die "falta $b"; done
+cd /   # que ningun comando herede un cwd dentro de $DIR
+
+# Todo en $DIR debe ser de $MCUSER (si no, el usuario sin privilegios no puede hacer backup/cambios)
+foreign=$(find "$DIR" ! -user "$MCUSER" -print -quit)
+[[ -z $foreign ]] || die "hay ficheros que no son de $MCUSER (ej. $foreign). Arreglalo con: chown -R $MCUSER:$MCUSER $DIR"
+
+# ---------- version instalada: install.properties dentro del launcher de Fabric
+LAUNCHER=$DIR/fabric-server-launch.jar
+props=$(as_mc unzip -p "$LAUNCHER" install.properties 2>/dev/null) || die "no pude leer install.properties de $LAUNCHER"
+cur_game=$(sed -n 's/^game-version=//p' <<<"$props" | tr -d '\r')
+cur_loader=$(sed -n 's/^fabric-loader-version=//p' <<<"$props" | tr -d '\r')
+[[ -n $cur_game && -n $cur_loader ]] || die "install.properties sin versiones: $props"
+
+# ---------- version objetivo
+games=$(api "$FM/versions/game")
+newest=$(jq -r '[.[]|select(.stable)][0].version' <<<"$games")
+line=$(cut -d. -f1,2 <<<"$cur_game")
+patch=$(jq -r --arg l "$line" '[.[]|select(.stable and (.version==$l or (.version|startswith($l+"."))))][0].version // empty' <<<"$games")
+patch=${patch:-$cur_game}
+case $scope in
+  mods|loader) target=$cur_game ;;
+  patch)       target=$patch ;;
+esac
+jq -e --arg v "$target" 'any(.[]; .version==$v and .stable)' <<<"$games" >/dev/null \
+  || die "Fabric no tiene $target como version estable"
+same_game=0; [[ $target == "$cur_game" ]] && same_game=1
+
+latest_loader=$(api "$FM/versions/loader/$target" | jq -r '[.[]|select(.loader.stable)][0].loader.version')
+installer=$(api "$FM/versions/installer" | jq -r '[.[]|select(.stable)][0].version')
+[[ -n $latest_loader && -n $installer ]] || die "no pude obtener loader/installer de Fabric"
+if [[ $scope == mods ]]; then new_loader=$cur_loader; else new_loader=$latest_loader; fi
+
+# ---------- Java requerido por la version objetivo
+jurl=$(api https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r --arg v "$target" '.versions[]|select(.id==$v)|.url')
+need_java=$(api "$jurl" | jq -r '.javaVersion.majorVersion')
+have_java=$(as_mc java -version 2>&1 | grep -oP 'version "\K[0-9]+' | head -1)
+
+# ---------- mods: identificar por hash en Modrinth y buscar la ultima version para $target
+local_json=$(as_mc find "$DIR/mods" -maxdepth 1 -type f -name '*.jar' -exec sha512sum {} + \
+  | sed -E 's#^([0-9a-f]+)  .*/#\1\t#' \
+  | jq -R 'split("\t")|{hash:.[0],file:.[1]}' | jq -s .)
+hashes=$(jq '[.[].hash]' <<<"$local_json")
+current=$(jq -n --argjson h "$hashes" '{hashes:$h,algorithm:"sha512"}' | post "$MR/version_files")
+updates=$(jq -n --argjson h "$hashes" --arg g "$target" \
+  '{hashes:$h,algorithm:"sha512",loaders:["fabric"],game_versions:[$g],version_types:["release"]}' \
+  | post "$MR/version_files/update")
+
+plan=$(jq -n --argjson loc "$local_json" --argjson cur "$current" --argjson upd "$updates" --argjson same "$same_game" '
+  ($cur|[.[].project_id]) as $installed |
+  [ $loc[] | .hash as $h | .file as $f |
+    if ($cur[$h] == null) then {file:$f, status:"manual"}
+    elif ($upd[$h] == null) then {file:$f, status:(if $same==1 then "ok" else "missing" end)}
+    else $upd[$h] as $u | (($u.files|map(select(.primary))[0]) // $u.files[0]) as $nf |
+      if $nf.hashes.sha512 == $h then {file:$f, status:"ok"}
+      else {file:$f, status:"update", new_file:$nf.filename, url:$nf.url, sha512:$nf.hashes.sha512,
+            from:$cur[$h].version_number, to:$u.version_number,
+            link:"https://modrinth.com/project/\($u.project_id)/version/\($u.id)",
+            newdeps:[ $u.dependencies[]? | select(.dependency_type=="required" and .project_id != null)
+                      | .project_id as $p | select(($installed|index($p)) == null) | $p ]}
+      end
+    end ]')
+
+# ---------- informe
+echo "Modo:    $scope"
+echo "Juego:   $cur_game -> $target"
+echo "Loader:  $cur_loader -> $new_loader"
+if [[ $scope == mods && $latest_loader != "$cur_loader" ]]; then echo "         (hay loader $latest_loader: usa --loader)"; fi
+if [[ $scope == mods || $scope == loader ]] && [[ $patch != "$cur_game" ]]; then echo "         (hay parche $patch: usa --patch)"; fi
+if [[ $newest != "$target" && $newest != "$patch" ]]; then echo "         (ultima version del juego: $newest; compatibilidad: mc-update check $newest)"; fi
+echo "Java:    tienes $have_java, $target necesita $need_java"
+echo "Mods:"
+jq -r '.[] |
+  if .status=="update" then "  ↑ \(.file)\n      \(.from) -> \(.to)\n      changelog: \(.link)"
+  elif .status=="ok" then "  = \(.file)"
+  elif .status=="manual" then "  ? \(.file)  (no esta en Modrinth: revisalo a mano)"
+  else "  ✗ \(.file)  (SIN version para el juego objetivo)" end' <<<"$plan"
+
+blockers=()
+(( have_java < need_java )) && blockers+=("Java $have_java < $need_java requerido")
+jq -e 'any(.[]; .status=="missing")' <<<"$plan" >/dev/null && blockers+=("hay mods sin version para $target")
+(( same_game == 0 )) && jq -e 'any(.[]; .status=="manual")' <<<"$plan" >/dev/null \
+  && blockers+=("hay mods fuera de Modrinth; con cambio de version no puedo validarlos")
+newdeps=$(jq -c '[.[].newdeps//[]|.[]]|unique' <<<"$plan")
+if [[ $newdeps != "[]" ]]; then
+  names=$(api -G "$MR/projects" --data-urlencode "ids=$newdeps" | jq -r '[.[].slug]|join(", ")')
+  blockers+=("alguna actualizacion pide mods nuevos que no tienes: $names")
+fi
+
+n_upd=$(jq '[.[]|select(.status=="update")]|length' <<<"$plan")
+if (( same_game == 1 && n_upd == 0 )) && [[ $new_loader == "$cur_loader" ]]; then
+  echo; echo "Todo al dia."; exit 0
+fi
+if (( ${#blockers[@]} )); then
+  echo; printf 'BLOQUEADO: %s\n' "${blockers[@]}"; exit 2
+fi
+(( same_game == 0 )) && echo -e "\nOJO: cambia la version del juego; todos los jugadores tendran que usar $target."
+[[ $cmd == check ]] && { echo; echo "Para aplicarlo: mc-update apply $args"; exit 0; }
+
+if (( yes == 0 )); then
+  [[ -t 0 ]] || die "sin terminal para confirmar; usa --yes"
+  read -r -p $'\n'"¿Aplicar estos cambios? [S/n] " ans
+  [[ -z $ans || $ans =~ ^[sSyY]$ ]] || { echo "Cancelado."; exit 0; }
+fi
+
+# ================= APPLY =================
+ts=$(date +%Y%m%d-%H%M%S)
+# /opt es de root: root crea el directorio de backups (vacio) y se lo da a $MCUSER
+[[ -d $BACKUPS ]] || install -d -o "$MCUSER" -g "$MCUSER" -m 700 "$BACKUPS"
+[[ $(stat -c %U "$BACKUPS") == "$MCUSER" && ! -L $BACKUPS ]] || die "$BACKUPS debe ser un directorio de $MCUSER"
+stage=$(as_mc mktemp -d "$BACKUPS/stage.XXXXXX")
+trap 'as_mc rm -rf "$stage"' EXIT
+
+echo; echo "Descargando y verificando..."
+while read -r m; do
+  nf=$(jq -r .new_file <<<"$m"); url=$(jq -r .url <<<"$m"); sum=$(jq -r .sha512 <<<"$m")
+  [[ $nf =~ ^[A-Za-z0-9._+-]+\.jar$ ]] || die "nombre de fichero raro: $nf"
+  api -L -o "$stage/$nf" "$url"
+  echo "$sum  $stage/$nf" | as_mc sha512sum -c --quiet - || die "hash incorrecto: $nf"
+done < <(jq -c '.[]|select(.status=="update")' <<<"$plan")
+if (( same_game == 0 )) || [[ $new_loader != "$cur_loader" ]]; then
+  api -L -o "$stage/fabric-server-launch.jar" "$FM/versions/loader/$target/$new_loader/$installer/server/jar"
+fi
+
+need=$(du -sb --exclude=logs "$DIR" | cut -f1)
+avail=$(df --output=avail -B1 "$BACKUPS" | tail -1)
+(( avail > need * 2 )) || die "poco disco libre para backup + rollback ($((avail/1048576)) MB libres)"
+
+if systemctl is-active -q "$UNIT"; then
+  if (( WARN_SECS > 0 )) && [[ -p $FIFO ]]; then
+    printf 'say Reinicio por actualizacion en %s segundos\n' "$WARN_SECS" > "$FIFO"
+    sleep "$WARN_SECS"
+  fi
+  echo "Parando servidor..."; systemctl stop "$UNIT"
+fi
+
+bk="$BACKUPS/pre-update-$ts.tar.gz"
+echo "Backup -> $bk"
+as_mc tar -C "$DIR" -czf "$bk" --exclude=./logs .
+
+rollback(){
+  echo "FALLO: restaurando el backup..." >&2
+  systemctl stop "$UNIT" || true
+  failed="$BACKUPS/failed-$ts"
+  as_mc mkdir "$failed"
+  as_mc find "$DIR" -mindepth 1 -maxdepth 1 -exec mv -t "$failed" {} +
+  as_mc tar -C "$DIR" -xzf "$bk"
+  systemctl start "$UNIT"
+  echo "Restaurado y arrancado. Lo que fallo (con sus logs) esta en $failed" >&2
+  exit 1
+}
+
+while read -r m; do
+  old=$(jq -r .file <<<"$m"); nf=$(jq -r .new_file <<<"$m")
+  as_mc rm -f "$DIR/mods/$old"
+  as_mc install -m 644 "$stage/$nf" "$DIR/mods/$nf"
+done < <(jq -c '.[]|select(.status=="update")' <<<"$plan")
+if as_mc test -f "$stage/fabric-server-launch.jar"; then
+  as_mc install -m 644 "$stage/fabric-server-launch.jar" "$LAUNCHER"
+fi
+(( same_game == 0 )) && as_mc rm -f "$DIR/server.jar"   # el launcher descarga el vanilla nuevo
+
+echo "Arrancando y esperando 'Done' (max ${WAIT_START}s)..."
+since=$(date '+%Y-%m-%d %H:%M:%S')
+systemctl start "$UNIT"
+for ((i=0; i<WAIT_START; i+=5)); do
+  sleep 5
+  out=$(journalctl -u "$UNIT" --since "$since" -o cat --no-pager)
+  grep -q 'Done (' <<<"$out" && { ok=1; break; }
+  grep -qE 'Crash report|Incompatible mods|UnsupportedClassVersionError|Mod resolution failed' <<<"$out" && break
+done
+[[ ${ok:-0} == 1 ]] || rollback
+
+as_mc find "$BACKUPS" -maxdepth 1 -name 'pre-update-*.tar.gz' -printf '%T@ %p\n' \
+  | sort -rn | tail -n +$((KEEP+1)) | cut -d' ' -f2- | while read -r old; do as_mc rm -f "$old"; done
+echo "OK: actualizado y arrancado. Backup previo: $bk"
+(( same_game == 0 )) && echo "Recuerda: los jugadores tienen que pasar a $target."
+exit 0

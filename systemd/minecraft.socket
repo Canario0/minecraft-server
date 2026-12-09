@@ -1,0 +1,8 @@
+[Unit]
+PartOf=minecraft.service
+
+[Socket]
+ListenFIFO=%t/minecraft.stdin
+SocketUser=minecraft
+SocketMode=0600
+RemoveOnStop=true
