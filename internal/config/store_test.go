@@ -81,7 +81,10 @@ func TestWatchSeesRenameSave(t *testing.T) {
 	defer stop()
 	changed := make(chan Config, 8)
 	done := make(chan error, 1)
+	ready := make(chan struct{})
+	s.watching = func() { close(ready) }
 	go func() { done <- s.Watch(ctx, func(c Config) { changed <- c }) }()
+	<-ready // kqueue (macOS) cannot report a rename that happens before this
 
 	// Save the way vim does: write a new file, rename it over the old one.
 	tmp := filepath.Join(dir, ".config.toml.swp")

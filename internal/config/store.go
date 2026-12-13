@@ -28,6 +28,8 @@ type Store struct {
 
 	pending []byte // valid content whose last-valid copy is not saved yet
 	saveErr error  // why the last attempt to save it failed
+
+	watching func() // test hook: called once Watch is ready for events
 }
 
 // SaveError means the settings apply but the copy of them kept for the next
@@ -150,6 +152,9 @@ func (s *Store) Watch(ctx context.Context, onChange func(Config)) error {
 		onChange(c)
 	}
 
+	if s.watching != nil {
+		s.watching()
+	}
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
