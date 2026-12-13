@@ -15,4 +15,16 @@ var en = map[string]string{
 	"config.inline_table":        "%s is an inline table; edit the file by hand to change it",
 	"config.not_applied":         "%s was not changed by the edit",
 	"config.last_valid_unusable": "the saved copy of the last valid settings in %s is unusable (%s); using defaults",
+
+	"instance.unreadable":           "cannot read %s: %s",
+	"instance.no_manifest":          "the server manifest %s does not exist",
+	"instance.bad_manifest":         "the server manifest %s has a missing or invalid %s",
+	"instance.checksum":             "%s is not the file that was installed: its checksum is different",
+	"instance.bad_level_name":       "level-name in %s must be a folder inside the server's: %s",
+	"instance.no_level_dat":         "the world in %s has files but no level.dat, so its game version is unknown",
+	"instance.no_world":             "there is no world in %s to confirm the game version",
+	"instance.mismatch":             "game versions do not match: the server is pinned to %s, the installed game is %s and the world is %s",
+	"instance.mismatch_no_world":    "game versions do not match: the server is pinned to %s but the installed game is %s",
+	"instance.mismatch_no_manifest": "game versions do not match: the installed game is %s and the world is %s",
+	"instance.manifest_exists":      "the server already has a manifest: %s",
 }

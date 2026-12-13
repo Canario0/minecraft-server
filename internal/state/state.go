@@ -1,0 +1,99 @@
+// Package state keeps what mcsctl must remember across restarts.
+package state
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/fsutil"
+)
+
+const maxHistory = 50
+
+type Event struct {
+	At     time.Time `json:"at"`
+	User   string    `json:"user"`
+	Action string    `json:"action"`
+	Detail string    `json:"detail"`
+}
+
+type State struct {
+	StoppedOnPurpose bool        `json:"stopped_on_purpose"` // only honoured while BootID matches
+	BootID           string      `json:"boot_id"`
+	Crashes          []time.Time `json:"crashes"`
+	History          []Event     `json:"history"` // newest first, at most 50
+}
+
+// Record adds e as the newest event.
+func (s *State) Record(e Event) {
+	s.History = slices.Insert(s.History, 0, e)
+}
+
+func (s State) clone() State {
+	s.Crashes = slices.Clone(s.Crashes)
+	s.History = slices.Clone(s.History)
+	return s
+}
+
+// Store holds the state and its copy on disk. It is safe for concurrent use.
+type Store struct {
+	path string
+	mu   sync.Mutex
+	cur  State
+}
+
+// Open loads the state saved at path, or an empty one if there is none. If the
+// content is corrupt it starts empty, keeps the old file with a .bad suffix and
+// reports recovered. A file that cannot be read is an error and stays in place.
+func Open(path string) (s *Store, recovered bool, err error) {
+	s = &Store{path: path}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var st State
+	if err := json.Unmarshal(data, &st); err != nil {
+		if err := os.Rename(path, path+".bad"); err != nil {
+			return nil, false, fmt.Errorf("set aside corrupt state: %w", err)
+		}
+		return s, true, nil
+	}
+	s.cur = st
+	return s, false, nil
+}
+
+// Get returns a copy of the state.
+func (s *Store) Get() State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur.clone()
+}
+
+// Update applies fn and saves the result durably before returning. If saving
+// fails the state in memory does not change. fn must not call the store.
+func (s *Store) Update(fn func(*State)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.cur.clone()
+	fn(&next)
+	if len(next.History) > maxHistory {
+		next.History = next.History[:maxHistory]
+	}
+	data, err := json.MarshalIndent(next, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := fsutil.WriteAtomic(s.path, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	s.cur = next.clone() // fn may have kept the slices of next
+	return nil
+}

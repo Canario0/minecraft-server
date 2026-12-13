@@ -15,4 +15,16 @@ var es = map[string]string{
 	"config.inline_table":        "%s es una tabla en línea; edita el fichero a mano para cambiarla",
 	"config.not_applied":         "la edición no cambió %s",
 	"config.last_valid_unusable": "la copia guardada de los últimos ajustes válidos en %s no sirve (%s); se usan los valores por defecto",
+
+	"instance.unreadable":           "no se puede leer %s: %s",
+	"instance.no_manifest":          "no existe la ficha del servidor %s",
+	"instance.bad_manifest":         "en la ficha del servidor %s falta %s o no es válido",
+	"instance.checksum":             "%s no es el fichero que se instaló: su suma de comprobación es distinta",
+	"instance.bad_level_name":       "level-name en %s debe ser una carpeta dentro de la del servidor: %s",
+	"instance.no_level_dat":         "el mundo de %s tiene ficheros pero no level.dat, así que no se sabe de qué versión del juego es",
+	"instance.no_world":             "no hay ningún mundo en %s para confirmar la versión del juego",
+	"instance.mismatch":             "las versiones del juego no coinciden: el servidor está fijado en %s, el juego instalado es %s y el mundo es de %s",
+	"instance.mismatch_no_world":    "las versiones del juego no coinciden: el servidor está fijado en %s pero el juego instalado es %s",
+	"instance.mismatch_no_manifest": "las versiones del juego no coinciden: el juego instalado es %s y el mundo es de %s",
+	"instance.manifest_exists":      "el servidor ya tiene una ficha: %s",
 }
