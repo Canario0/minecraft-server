@@ -110,3 +110,39 @@ Dependencias no satisfechas:
 		})
 	}
 }
+
+func TestCrashLine(t *testing.T) {
+	const saved = "[22:33:22] [Server thread/ERROR]: This crash report has been saved to: "
+	long := strings.Repeat("ñ", 5000)
+	for _, tt := range []struct {
+		line   string
+		crash  bool
+		report string
+	}{
+		{saved + "/s/crash-reports/crash-2026-12-13_22.33.22-server.txt", true, "crash-2026-12-13_22.33.22-server.txt"},
+		{saved + `C:\mc\crash-reports\crash-1.txt`, true, "crash-1.txt"},
+		{saved + "/s/a b/crash 1.txt", true, "crash 1.txt"},
+		{saved + "/s/crash\x1b[31m\x07\u202e.txt", true, "crash[31m.txt"},
+		{saved + "/s/" + long, true, clip(long)},
+		{saved + "/s/", true, ""},
+		{saved + "/s/..", true, ""},
+		{saved, true, ""},
+		{"[22:33:22] [Server Watchdog/ERROR]: This crash report has been saved to: /s/crash-1.txt", true, "crash-1.txt"},
+		{"[22:33:22] [Server thread/ERROR]: We were unable to save this crash report to disk.", true, ""},
+		{"[22:33:22] [Server thread/ERROR]: Uncaught exception in server thread", true, ""},
+
+		{"[22:33:22] [Server thread/INFO]: <Bob> This crash report has been saved to: /s/crash-1.txt", false, ""},
+		{"[22:33:22] [Server thread/INFO]: <Bob> " + saved + "/s/crash-1.txt", false, ""},
+		{"[22:33:22] [Server thread/INFO]: This crash report has been saved to: joined the game", false, ""},
+		{"[22:33:22] [Server thread/ERROR]: Bob: This crash report has been saved to: /s/crash-1.txt", false, ""},
+		{"[22:33:22] [Async Chat Thread - #0/ERROR]: This crash report has been saved to: /s/crash-1.txt", false, ""},
+		{"[22:33:22] [Server thread/ERROR]: We were unable to save this crash report to disk. Really", false, ""},
+		{"This crash report has been saved to: /s/crash-1.txt", false, ""},
+		{"x" + saved + "/s/crash-1.txt", false, ""},
+	} {
+		crash, report := crashLine(tt.line)
+		if crash != tt.crash || report != tt.report {
+			t.Errorf("%.120q: got %v %q", tt.line, crash, report)
+		}
+	}
+}

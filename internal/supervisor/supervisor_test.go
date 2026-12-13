@@ -231,6 +231,23 @@ func wantErr(t *testing.T, err, want error) {
 	}
 }
 
+// freeze stops Java in a way that it cannot notice, not even that this process
+// died. A helper kills it in that case, as no cleanup would run.
+func (h *harness) freeze() {
+	h.t.Helper()
+	pid := h.pid()
+	guard := exec.Command("/bin/sh", "-c", "read x; kill -KILL "+strconv.Itoa(pid))
+	stdin, err := guard.StdinPipe()
+	must(h.t, err)
+	must(h.t, guard.Start())
+	h.t.Cleanup(func() {
+		guard.Process.Kill() // before its stdin is closed
+		guard.Wait()
+		stdin.Close()
+	})
+	must(h.t, syscall.Kill(pid, syscall.SIGSTOP))
+}
+
 func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 // eventually is only for things that the supervisor does not announce.
@@ -325,6 +342,80 @@ func TestCrashRestarts(t *testing.T) {
 	h.until(Failed)
 	if n := h.launches.Load(); n != 6 {
 		t.Errorf("%d launches", n)
+	}
+}
+
+const reportName = "crash-2026-12-13_22.33.22-server.txt"
+
+// Minecraft exits with code 0 when the game itself crashes.
+func TestGameCrash(t *testing.T) {
+	for command, mentions := range map[string][2]string{
+		"crash-report": {reportName, reportName}, "crash-unsaved": {"without saving", "sin guardar"},
+	} {
+		t.Run(command, func(t *testing.T) {
+			h := newHarness(t, "normal")
+			h.running()
+			for range 2 {
+				must(t, h.Send(command))
+				seen := h.until(Running)
+				wantPhases(t, seen, Starting, Running)
+				wantReason(t, seen[0].reason, mentions[0], mentions[1])
+			}
+			must(t, h.Send(command))
+			seen := h.until(Failed)
+			wantPhases(t, seen, Failed)
+			wantReason(t, seen[0].reason, mentions[0], mentions[1])
+			if st := h.store.Get(); h.launches.Load() != 3 || len(st.Crashes) != 3 || st.StoppedOnPurpose {
+				t.Errorf("%d launches, %+v", h.launches.Load(), st)
+			}
+		})
+	}
+}
+
+// A stop that was asked for is honoured, but what happened is not hidden.
+func TestGameCrashWhileStopping(t *testing.T) {
+	for name, end := range map[string]func(*harness) error{
+		"stop":     func(h *harness) error { return h.Stop(h.t.Context()) },
+		"shutdown": func(h *harness) error { return h.Shutdown(h.t.Context()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, "crash-on-stop")
+			h.running()
+			must(t, end(h))
+			wantPhases(t, h.until(Stopped), Stopping, Stopped)
+			wantReason(t, h.Snapshot().Reason, reportName, reportName)
+			st := h.store.Get()
+			if h.launches.Load() != 1 || len(st.Crashes) != 0 || st.StoppedOnPurpose != (name == "stop") {
+				t.Errorf("%d launches, %+v", h.launches.Load(), st)
+			}
+		})
+	}
+}
+
+// Nor does a crash of one Java count against the next one.
+func TestStopAfterTalkingAboutCrashes(t *testing.T) {
+	h := newHarness(t, "normal")
+	h.running()
+	must(t, h.Send("crash-report"))
+	h.until(Running)
+	must(t, h.Send("say [21:49:28] [Server thread/ERROR]: This crash report has been saved to: /x/crash-1.txt"))
+	must(t, h.Send("stop"))
+	wantPhases(t, h.until(Stopped), Stopped)
+	if s := h.Snapshot(); s.Reason.Key != "" || !h.store.Get().StoppedOnPurpose || h.launches.Load() != 2 {
+		t.Errorf("%+v %+v", s, h.store.Get())
+	}
+}
+
+// Shutdown forgets a SIGTERM taken for a crash, but not a crash of the game that
+// was followed by one.
+func TestShutdownRemembersGameCrash(t *testing.T) {
+	h := newHarness(t, "crash-on-stop", func(o *Options) { o.RestartDelay = time.Hour })
+	h.running()
+	must(t, syscall.Kill(h.pid(), syscall.SIGTERM))
+	wantReason(t, h.until(Starting)[0].reason, reportName, reportName)
+	must(t, h.Shutdown(t.Context()))
+	if n := len(h.store.Get().Crashes); n != 1 {
+		t.Errorf("%d crashes", n)
 	}
 }
 
@@ -577,7 +668,7 @@ func TestSendToFrozenServer(t *testing.T) {
 	h.running()
 	lines, cancel := h.Subscribe()
 	defer cancel()
-	must(t, syscall.Kill(h.pid(), syscall.SIGSTOP))
+	h.freeze()
 	long := "say " + strings.Repeat("x", 50_000)
 	var err error
 	for range 10 {
@@ -800,7 +891,7 @@ func TestShutdownWhileStopping(t *testing.T) {
 func TestShutdownGivesUpWaiting(t *testing.T) {
 	h := newHarness(t, "normal")
 	h.running()
-	must(t, syscall.Kill(h.pid(), syscall.SIGSTOP))
+	h.freeze()
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	wantErr(t, h.Shutdown(ctx), context.DeadlineExceeded)

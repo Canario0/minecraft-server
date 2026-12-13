@@ -5,9 +5,11 @@
 //	FAKE_MODE   what to do, normal by default; see main
 //	FAKE_DELAY  how long slow takes to start and crash-later to crash
 //
-// Every mode answers to these console commands: list, say, stop and crash,
-// which exits with code 1. SIGTERM writes saved.txt and exits with code 143. It
-// exits when its stdin is closed, so it never outlives a test that died.
+// Every mode answers to these console commands: list, say, stop, crash, which
+// exits with code 1, and crash-report and crash-unsaved, which fail like the game
+// itself, with code 0. SIGTERM writes saved.txt and exits with code 143. In mode
+// crash-on-stop, stop and SIGTERM also print a crash. It exits when its stdin is
+// closed, so it never outlives a test that died.
 package main
 
 import (
@@ -43,6 +45,9 @@ func main() {
 	signal.Notify(term, syscall.SIGTERM)
 	go func() {
 		<-term
+		if mode == "crash-on-stop" {
+			gameCrash(savedReport)
+		}
 		if err := os.WriteFile("saved.txt", []byte("saved"), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, "testserver:", err)
 		}
@@ -113,9 +118,18 @@ func console(mode string) {
 			say("Server thread/INFO", "[Server] "+rest)
 		case "crash":
 			os.Exit(1)
+		case "crash-report":
+			gameCrash(savedReport)
+			os.Exit(0) // like the real one
+		case "crash-unsaved":
+			gameCrash("We were unable to save this crash report to disk.")
+			os.Exit(0) // like the real one
 		case "stop":
 			if mode == "ignore-stop" {
 				continue
+			}
+			if mode == "crash-on-stop" {
+				gameCrash(savedReport)
 			}
 			say("Server thread/INFO", "Stopping the server")
 			say("Server thread/INFO", "Stopping server")
@@ -132,6 +146,17 @@ func raw(line string) { fmt.Println(line) }
 // say prints a line like Minecraft's logger. source is "thread/LEVEL".
 func say(source, text string) {
 	fmt.Printf("[%s] [%s]: %s\n", time.Now().Format("15:04:05"), source, text)
+}
+
+const savedReport = "This crash report has been saved to: /srv/minecraft/crash-reports/crash-2026-12-13_22.33.22-server.txt"
+
+// gameCrash prints what Minecraft prints when its server thread fails. It exits
+// with code 0 after that.
+func gameCrash(report string) {
+	say("Server thread/ERROR", "Encountered an unexpected exception")
+	raw("java.lang.Error: ticking entity")
+	raw("\tat knot//net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:774)")
+	say("Server thread/ERROR", report)
 }
 
 func flood() {

@@ -77,4 +77,6 @@ var en = map[string]string{
 	"supervisor.eula":             "the Minecraft EULA has not been accepted in eula.txt",
 	"supervisor.mods":             "some mods cannot be loaded: %s",
 	"supervisor.mods_unknown":     "some mods are incompatible with the game or with each other; the server log has the details",
+	"supervisor.game_crashed":     "Minecraft crashed; its report is %s in crash-reports",
+	"supervisor.crash_no_report":  "Minecraft crashed without saving a report; the server log has the details",
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
@@ -13,6 +14,11 @@ var (
 
 	// The whole text, because mods also log "Done (" from the server thread.
 	doneLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: Done \(\d+[.,]\d+s\)! For help, type "help"$`)
+
+	// The game's own crash handler, in all its outcomes. After any of them in the
+	// server thread Minecraft exits with code 0. The watchdog exits with 1.
+	crashRe = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[(?:Server thread|Server Watchdog)/ERROR\]: ` +
+		`(?:This crash report has been saved to: (.*)|We were unable to save this crash report to disk\.|Uncaught exception in server thread)$`)
 )
 
 func isDone(line string) bool { return doneLine.MatchString(line) }
@@ -129,4 +135,24 @@ func clip(s string) string {
 		s = strings.ToValidUTF8(s[:maxDetail], "") + "…"
 	}
 	return s
+}
+
+// crashLine reports whether line says that the game crashed, and the name of the
+// report file if there is one.
+func crashLine(line string) (crash bool, report string) {
+	m := crashRe.FindStringSubmatch(line)
+	if m == nil {
+		return false, ""
+	}
+	name := m[1][strings.LastIndexAny(m[1], `/\`)+1:]
+	name = strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, name)
+	if name == "." || name == ".." {
+		name = ""
+	}
+	return true, clip(name)
 }

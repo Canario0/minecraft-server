@@ -64,6 +64,20 @@ type process struct {
 	// These belong to the goroutine that reads stdout until read is closed.
 	ready bool // it was running at some point; written with Supervisor.mu
 	diag  diagnosis
+	// What the game said about its own crash, before or after being ready.
+	crashed bool
+	report  string // file name, if it was saved
+}
+
+// crashReason explains a crash of the game, or is a zero Message.
+func (p *process) crashReason() i18n.Message {
+	switch {
+	case !p.crashed:
+		return i18n.Message{}
+	case p.report == "":
+		return msg("supervisor.crash_no_report")
+	}
+	return msg("supervisor.game_crashed", p.report)
 }
 
 // exit is how Java ended. code is -1 if it was a signal or is not known.
@@ -224,6 +238,9 @@ func (s *Supervisor) line(p *process, line string) {
 			p.diag.feed(line)
 		}
 	}
+	if !p.crashed {
+		p.crashed, p.report = crashLine(line)
+	}
 	s.broadcast(line)
 }
 
@@ -287,10 +304,11 @@ func (s *Supervisor) askToStop(ss *session, p *process) {
 func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase Phase, reason i18n.Message) {
 	s.mu.Lock()
 	ending := ss.ending
-	if e.signal == syscall.SIGKILL && !p.killed {
+	reason = p.crashReason()
+	if reason.Key == "" && e.signal == syscall.SIGKILL && !p.killed {
 		reason = msg("supervisor.oom")
 	}
-	if !ending && p.ready && e.code == 0 { // stopped from the game
+	if !ending && p.ready && e.code == 0 && !p.crashed { // stopped from the game
 		ss.end(true)
 		ending = true
 	}
@@ -311,7 +329,7 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 		}
 		reason = msg(key, e.String())
 	}
-	count, err := s.saveCrash(e.termed())
+	count, err := s.saveCrash(e.termed() && !p.crashed)
 	if err != nil {
 		return true, Failed, msg("supervisor.crash_unsaved", err.Error())
 	}
