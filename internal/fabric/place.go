@@ -10,8 +10,14 @@ import (
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
-// link is os.Link; tests replace it.
-var link = os.Link
+// link and syncDir are what they say; tests replace them to inject files and
+// failures at exact points. afterMakeDirs, when set, runs once the directories
+// are made and before they are locked.
+var (
+	link          = os.Link
+	syncDir       = fsyncDir
+	afterMakeDirs func()
+)
 
 // mark is something this install put on disk, and how to recognise it later.
 type mark struct {
@@ -35,13 +41,13 @@ func (t *target) stage() string { return filepath.Join(t.dir, ".mcsctl") }
 // open finds or creates dir and locks it. A symlink to a directory is fine; a
 // broken one is an error and is left alone.
 func open(dir string) (*target, error) {
+	dir = filepath.Clean(dir) // a trailing slash would see through a symlink
 	t := &target{dir: dir}
 	fi, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		if err := t.makeDirs(); err != nil {
-			t.rollback()
-			return nil, err
+			return nil, t.fail(err)
 		}
 	case err != nil:
 		return nil, ioErr(dir, err)
@@ -53,9 +59,16 @@ func open(dir string) (*target, error) {
 			return nil, fail("fabric.bad_dir", dir)
 		}
 	}
-	if err := t.acquire(); err != nil {
-		t.rollback()
-		return nil, err
+	if afterMakeDirs != nil {
+		afterMakeDirs()
+	}
+	if lost, err := t.acquire(); err != nil {
+		if lost {
+			// Whoever holds the lock owns the directory, and the parents that
+			// lead to it, now: removing them would break that install.
+			t.created = nil
+		}
+		return nil, t.fail(err)
 	}
 	return t, nil
 }
@@ -94,26 +107,68 @@ func (t *target) makeDirs() error {
 
 // acquire takes an exclusive lock on the directory itself, so that there is no
 // lock file to leave behind. The lock goes with the process.
-func (t *target) acquire() error {
+// lost is true when another install has the directory, or it was swapped for
+// another one.
+func (t *target) acquire() (lost bool, err error) {
 	f, err := os.Open(t.dir)
 	if err != nil {
-		return ioErr(t.dir, err)
+		return false, ioErr(t.dir, err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return fail("fabric.busy", t.dir)
+			return true, fail("fabric.busy", t.dir)
 		}
-		return ioErr(t.dir, err)
+		return false, ioErr(t.dir, err)
 	}
 	// The path may have been swapped for another directory before the lock.
 	locked, err1 := f.Stat()
 	now, err2 := os.Stat(t.dir)
 	if err1 != nil || err2 != nil || !os.SameFile(locked, now) {
 		f.Close()
-		return fail("fabric.bad_dir", t.dir)
+		return true, fail("fabric.bad_dir", t.dir)
 	}
 	t.lock = f
+	return false, nil
+}
+
+// fail undoes what this install made and joins any trouble doing so to err.
+func (t *target) fail(err error) error {
+	if rbErr := t.rollback(); rbErr != nil {
+		return errors.Join(err, rbErr)
+	}
+	return err
+}
+
+func fsyncDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+func syncFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// syncDirs makes the entries of the directories that gained some durable.
+func (t *target) syncDirs() error {
+	dirs := []string{filepath.Join(t.dir, ".fabric", "server"), filepath.Join(t.dir, ".fabric"), t.dir}
+	for i := len(t.created) - 1; i >= 0; i-- {
+		dirs = append(dirs, filepath.Dir(t.created[i].path))
+	}
+	for _, d := range dirs {
+		if err := syncDir(d); err != nil {
+			return ioErr(d, err)
+		}
+	}
 	return nil
 }
 
@@ -169,12 +224,24 @@ func (t *target) place(stage, gameJar string) error {
 			return err
 		}
 	}
-	for _, rel := range []string{"fabric-server-launch.jar", filepath.Join(serverDir, gameJar), "eula.txt", "mcsctl.json"} {
+	for _, rel := range []string{"fabric-server-launch.jar", filepath.Join(serverDir, gameJar), "eula.txt"} {
 		if err := t.file(stage, rel); err != nil {
 			return err
 		}
 	}
+	// A power cut after we report success must not lose the server: all of it
+	// is on disk before the manifest is.
+	if err := t.syncDirs(); err != nil {
+		return err
+	}
+	if err := t.file(stage, "mcsctl.json"); err != nil {
+		return err
+	}
+	// From here the install has succeeded: a failure is reported, not undone.
 	t.done = true
+	if err := syncDir(t.dir); err != nil {
+		return ioErr(t.dir, err)
+	}
 	return nil
 }
 
@@ -200,6 +267,9 @@ func (t *target) mkdir(rel string) error {
 // copies into a file it creates exclusively.
 func (t *target) file(stage, rel string) error {
 	src, dst := filepath.Join(stage, rel), filepath.Join(t.dir, rel)
+	if err := syncFile(src); err != nil {
+		return ioErr(src, err)
+	}
 	err := link(src, dst)
 	if err == nil {
 		if err := t.record(dst); err != nil {

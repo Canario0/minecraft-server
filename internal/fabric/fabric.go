@@ -221,8 +221,9 @@ func (r Release) validate() error {
 //
 // Install holds a lock on dir, so a second install in it fails with a message
 // instead of interfering. Everything is downloaded and verified in dir/.mcsctl
-// and then placed without replacing anything, the manifest last: a directory
-// with a manifest is a finished server. On error or cancellation Install
+// and then placed without replacing anything, the manifest last and after the
+// rest is on disk. Where hard links do not work a kill can still leave a
+// truncated manifest, so what tells a finished server is instance.Check. On error or cancellation Install
 // removes exactly what it created, never anything else, and reports a failure
 // to do so along with the error. Leftovers of a killed run in .mcsctl are
 // discarded. If it was killed after placing files, dir is not empty and Install
@@ -250,9 +251,7 @@ func (c *Client) Install(ctx context.Context, dir string, r Release, progress fu
 			}
 		}
 		if err != nil && !t.done {
-			if rbErr := t.rollback(); rbErr != nil {
-				err = errors.Join(err, rbErr)
-			}
+			err = t.fail(err)
 		}
 		t.release()
 	}()

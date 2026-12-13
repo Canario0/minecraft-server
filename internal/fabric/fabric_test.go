@@ -949,3 +949,230 @@ func TestRedirectFromHTTPSToLoopbackHTTPIsRefused(t *testing.T) {
 		t.Error("followed the redirect")
 	}
 }
+
+func setHook[T any](t *testing.T, hook *T, v T) {
+	t.Helper()
+	old := *hook
+	*hook = v
+	t.Cleanup(func() { *hook = old })
+}
+
+func TestLosingInstallLeavesTheDirectoryToTheWinner(t *testing.T) {
+	f := newFake(t)
+	base := t.TempDir()
+	dir := filepath.Join(base, "a", "srv")
+	var winner *os.File
+	setHook(t, &afterMakeDirs, func() {
+		var err error
+		if winner, err = os.Open(dir); err != nil {
+			t.Error(err)
+		} else if err := syscall.Flock(int(winner.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			t.Error(err)
+		}
+	})
+	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	wantMessage(t, err, dir)
+	if winner == nil {
+		t.Fatal("hook did not run")
+	}
+	defer winner.Close()
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		t.Errorf("directory of the winner removed: %v", err)
+	}
+	// the winner goes on and can lock it again once the loser is gone
+	afterMakeDirs = nil
+	syscall.Flock(int(winner.Fd()), syscall.LOCK_UN)
+	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTrailingSlashDoesNotHideABrokenSymlink(t *testing.T) {
+	f := newFake(t)
+	base := t.TempDir()
+	dir := filepath.Join(base, "minecraft")
+	missing := filepath.Join(base, "mnt", "minecraft")
+	os.Symlink(missing, dir)
+	_, err := f.client().Install(context.Background(), dir+"/", f.release(t), nil)
+	wantMessage(t, err, dir)
+	var fe *Error
+	if !errors.As(err, &fe) || fe.Msg.Key != "fabric.bad_dir" {
+		t.Errorf("err = %v, want it to be recognised as a broken link", err)
+	}
+	if to, err := os.Readlink(dir); err != nil || to != missing {
+		t.Errorf("link: %q, %v", to, err)
+	}
+	wantGone(t, filepath.Join(base, "mnt"))
+}
+
+// order records the destinations of link, and what exists when the manifest
+// is about to be placed.
+func recordPlacement(t *testing.T, dir string, fail error) (order *[]string, atManifest *[]string) {
+	order, atManifest = new([]string), new([]string)
+	linkHook(t, func(src, dst string) error {
+		*order = append(*order, filepath.Base(dst))
+		if filepath.Base(dst) == "mcsctl.json" {
+			for _, rel := range []string{"fabric-server-launch.jar", "eula.txt", ".fabric/server/26.3-server.jar"} {
+				if _, err := os.Lstat(filepath.Join(dir, rel)); err == nil {
+					*atManifest = append(*atManifest, rel)
+				}
+			}
+		}
+		if fail != nil {
+			return &os.LinkError{Op: "link", Old: src, New: dst, Err: fail}
+		}
+		return os.Link(src, dst)
+	})
+	return order, atManifest
+}
+
+func TestManifestIsPlacedLast(t *testing.T) {
+	for name, fail := range map[string]error{"link": nil, "copy": syscall.EPERM} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			dir := t.TempDir()
+			order, atManifest := recordPlacement(t, dir, fail)
+			if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(*order); n != 4 || (*order)[n-1] != "mcsctl.json" {
+				t.Errorf("order %v", *order)
+			}
+			if len(*atManifest) != 3 {
+				t.Errorf("when the manifest was placed, only %v were there", *atManifest)
+			}
+		})
+	}
+}
+
+func TestRollbackKeepsAFileThatReplacedOurs(t *testing.T) {
+	f := newFake(t)
+	dir := t.TempDir()
+	linkHook(t, func(src, dst string) error {
+		if filepath.Base(dst) == "eula.txt" {
+			launcher := filepath.Join(dir, "fabric-server-launch.jar")
+			// moved, not removed: a freed inode could be reused by the new file
+			os.Rename(launcher, launcher+".ours")
+			put(t, launcher, "REPLACED")
+			put(t, dst, "FOREIGN")
+		}
+		return os.Link(src, dst)
+	})
+	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	if !errors.Is(err, instance.ErrNotEmpty) {
+		t.Fatalf("err = %v", err)
+	}
+	wantFile(t, filepath.Join(dir, "fabric-server-launch.jar"), "REPLACED")
+	wantFile(t, filepath.Join(dir, "eula.txt"), "FOREIGN")
+}
+
+func TestAWorldThatAppearsDuringTheDownloadStopsTheInstall(t *testing.T) {
+	f := newFake(t)
+	dir := t.TempDir()
+	_, err := f.client().Install(context.Background(), dir, f.release(t), func(s string) {
+		if s == "fabric.step.game" {
+			put(t, filepath.Join(dir, "world", "level.dat"), "WORLD")
+		}
+	})
+	if !errors.Is(err, instance.ErrNotEmpty) {
+		t.Fatalf("err = %v", err)
+	}
+	wantFile(t, filepath.Join(dir, "world", "level.dat"), "WORLD")
+	wantGone(t, filepath.Join(dir, "mcsctl.json"))
+	wantGone(t, filepath.Join(dir, "fabric-server-launch.jar"))
+}
+
+// synced records the directories that were synced, and whether the manifest
+// was already in place.
+type syncRecord struct {
+	path     string
+	manifest bool
+}
+
+func recordSyncs(t *testing.T, dir string, failWhen func(syncRecord) bool) *[]syncRecord {
+	calls := new([]syncRecord)
+	setHook(t, &syncDir, func(path string) error {
+		_, err := os.Lstat(filepath.Join(dir, "mcsctl.json"))
+		rec := syncRecord{path, err == nil}
+		*calls = append(*calls, rec)
+		if failWhen != nil && failWhen(rec) {
+			return errors.New("injected sync failure")
+		}
+		return nil
+	})
+	return calls
+}
+
+func TestDirectoriesAreSyncedBeforeAndAfterTheManifest(t *testing.T) {
+	f := newFake(t)
+	base := t.TempDir()
+	dir := filepath.Join(base, "a", "srv")
+	calls := recordSyncs(t, dir, nil)
+	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	before, after := map[string]bool{}, map[string]bool{}
+	for _, c := range *calls {
+		if c.manifest {
+			after[c.path] = true
+		} else {
+			before[c.path] = true
+		}
+	}
+	for _, p := range []string{
+		filepath.Join(dir, ".fabric", "server"), filepath.Join(dir, ".fabric"), dir, filepath.Join(base, "a"), base,
+	} {
+		if !before[p] {
+			t.Errorf("%s not synced before the manifest", p)
+		}
+	}
+	if !after[dir] {
+		t.Errorf("server directory not synced after the manifest: %v", *calls)
+	}
+	if n := len(*calls); n == 0 || (*calls)[n-1].path != dir || !(*calls)[n-1].manifest {
+		t.Errorf("last sync of %v", *calls)
+	}
+}
+
+func TestSyncFailureBeforeTheManifestUndoesTheInstall(t *testing.T) {
+	f := newFake(t)
+	dir := t.TempDir()
+	recordSyncs(t, dir, func(c syncRecord) bool { return !c.manifest })
+	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	wantMessage(t, err, "injected")
+	if left := entries(t, dir); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
+}
+
+func TestSyncFailureAfterTheManifestIsReportedButNothingIsUndone(t *testing.T) {
+	f := newFake(t)
+	dir := t.TempDir()
+	recordSyncs(t, dir, func(c syncRecord) bool { return c.manifest })
+	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	wantMessage(t, err, "injected")
+	if err := instance.Check(dir); err != nil {
+		t.Errorf("the finished server was undone: %v", err)
+	}
+}
+
+func TestStageCleanupFailureIsReported(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	f := newFake(t)
+	dir := t.TempDir()
+	stage := filepath.Join(dir, ".mcsctl", "stage")
+	linkHook(t, func(src, dst string) error {
+		if filepath.Base(dst) == "eula.txt" {
+			os.Chmod(stage, 0o500) // its contents can no longer be removed
+			t.Cleanup(func() { os.Chmod(stage, 0o755) })
+			return &os.LinkError{Op: "link", Old: src, New: dst, Err: os.ErrExist}
+		}
+		return os.Link(src, dst)
+	})
+	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	if !errors.Is(err, instance.ErrNotEmpty) || !strings.Contains(err.Error(), ".mcsctl") {
+		t.Errorf("err = %v", err)
+	}
+}
