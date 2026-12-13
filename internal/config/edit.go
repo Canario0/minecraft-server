@@ -50,6 +50,7 @@ func Set(path string, base Revision, key, value string) error {
 	if err != nil {
 		return err
 	}
+	// Check then rename: an editor saving in between is overwritten.
 	if revision(data) != base {
 		return ErrChanged
 	}

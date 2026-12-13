@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -24,6 +25,28 @@ type Store struct {
 	cur     Config
 	problem error
 	seen    Revision // content of the file the last time it was read
+
+	pending []byte // valid content whose last-valid copy is not saved yet
+	saveErr error  // why the last attempt to save it failed
+}
+
+// SaveError means the settings apply but the copy of them kept for the next
+// start could not be written. Without it, a broken file after a reboot would
+// fall back to the defaults.
+type SaveError struct {
+	Path string
+	Err  error
+}
+
+func (e *SaveError) Error() string {
+	return "cannot save last valid config to " + e.Path + ": " + e.Err.Error()
+}
+
+func (e *SaveError) Unwrap() error { return e.Err }
+
+// Message is the translatable form of the error.
+func (e *SaveError) Message() i18n.Message {
+	return i18n.Message{Key: "config.last_valid_unsaved", Args: []string{e.Path, e.Err.Error()}}
 }
 
 // Open loads the configuration. A missing file is not an error: the last valid
@@ -45,11 +68,19 @@ func (s *Store) Current() Config {
 	return s.cur
 }
 
-// Problem says why the file on disk is being ignored, or nil.
+// Problem reports what is wrong, or nil. It may hold a *ProblemError (the file
+// on disk is being ignored), a *SaveError (the settings apply but their safety
+// copy could not be saved), or both joined; use errors.As to tell them apart.
 func (s *Store) Problem() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.problem
+	if s.problem != nil && s.saveErr != nil {
+		return errors.Join(s.problem, s.saveErr)
+	}
+	if s.problem != nil {
+		return s.problem
+	}
+	return s.saveErr
 }
 
 // reload reads the file and applies it if it is valid. It reports the new
@@ -68,6 +99,7 @@ func (s *Store) reload() (Config, bool) {
 	}
 	rev := revision(data)
 	if rev == s.seen {
+		s.savePending()
 		return s.cur, false
 	}
 	s.seen = rev
@@ -80,11 +112,24 @@ func (s *Store) reload() (Config, bool) {
 	changed := c != s.cur
 	s.cur = c
 	if s.lastValid != "" {
-		// Failing to keep the copy must not stop the new settings from applying;
-		// it only matters if the file is broken at the next start.
-		_ = fsutil.WriteAtomic(s.lastValid, data, 0o644)
+		s.pending = data
 	}
+	s.savePending()
 	return c, changed
+}
+
+// savePending writes the last-valid copy; a failure is kept in saveErr, and
+// retried on the next reload, without stopping the settings from applying.
+// Callers hold s.mu.
+func (s *Store) savePending() {
+	if s.pending == nil {
+		return
+	}
+	if err := fsutil.WriteAtomic(s.lastValid, s.pending, 0o644); err != nil {
+		s.saveErr = &SaveError{Path: s.lastValid, Err: err}
+		return
+	}
+	s.pending, s.saveErr = nil, nil
 }
 
 // Watch applies changes to the file until ctx is done, calling onChange with

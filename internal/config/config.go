@@ -162,7 +162,7 @@ func validate(c Config) error {
 	}{
 		{"backups.keep_automatic", c.Backups.KeepAutomatic, 0},
 		{"backups.keep_before_change", c.Backups.KeepBeforeChange, 0},
-		{"logs.keep_days", c.Logs.KeepDays, 1},
+		{"logs.keep_days", c.Logs.KeepDays, 0}, // 0 disables log cleanup
 	} {
 		if n.v < n.min {
 			return problem("config.bad_number", n.name, strconv.Itoa(n.min))
@@ -189,6 +189,7 @@ func oneOf(name, v string, allowed ...string) error {
 // Create writes a commented config file for c. It fails with os.ErrExist if
 // there already is one.
 func Create(path string, c Config) error {
+	// Check then rename: a file created in between by someone else is replaced.
 	if _, err := os.Lstat(path); err == nil {
 		return &os.PathError{Op: "create", Path: path, Err: os.ErrExist}
 	} else if !errors.Is(err, os.ErrNotExist) {

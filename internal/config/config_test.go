@@ -99,7 +99,7 @@ func TestLoadErrors(t *testing.T) {
 		{"bad window", "[updates]\nwindow = \"night\"\n", "updates.window"},
 		{"bad language", "[ui]\nlanguage = \"fr\"\n", "ui.language"},
 		{"negative keep", "[backups]\nkeep_automatic = -1\n", "backups.keep_automatic"},
-		{"zero keep days", "[logs]\nkeep_days = 0\n", "logs.keep_days"},
+		{"negative keep days", "[logs]\nkeep_days = -1\n", "logs.keep_days"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -207,7 +207,7 @@ func TestSetDetectsExternalChange(t *testing.T) {
 func TestSetRejectsInvalid(t *testing.T) {
 	for _, tt := range []struct{ key, value string }{
 		{"logs.keep_days", "abc"},
-		{"logs.keep_days", "0"},
+		{"logs.keep_days", "-1"},
 		{"server.memory", "lots"},
 		{"updates.mode", "sometimes"},
 		{"ui.mouse", "maybe"},
@@ -247,5 +247,21 @@ func TestCreate(t *testing.T) {
 	}
 	if again, _ := os.ReadFile(p); string(again) != string(body) {
 		t.Error("existing file was overwritten")
+	}
+}
+
+func TestKeepDaysZeroDisablesCleanup(t *testing.T) {
+	c, _, err := Load(write(t, "[logs]\nkeep_days = 0\n"))
+	if err != nil || c.Logs.KeepDays != 0 {
+		t.Fatalf("Load: %+v %v", c.Logs, err)
+	}
+	p := write(t, specExample)
+	_, rev, _ := Load(p)
+	if err := Set(p, rev, "logs.keep_days", "0"); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err = Load(p)
+	if err != nil || c.Logs.KeepDays != 0 {
+		t.Fatalf("after Set: %+v %v", c.Logs, err)
 	}
 }

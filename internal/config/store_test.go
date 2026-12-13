@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,4 +179,55 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("condition not met in time")
+}
+
+func TestStoreReportsUnsavedLastValid(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	last := filepath.Join(dir, "state", "last.toml") // directory does not exist yet
+	if err := os.WriteFile(p, []byte(specExample), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(p, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Current().Server.Memory != "6G" {
+		t.Errorf("settings not applied: %+v", s.Current())
+	}
+	var se *SaveError
+	if err := s.Problem(); !errors.As(err, &se) {
+		t.Fatalf("got %v, want a SaveError", err)
+	}
+	var pe *ProblemError
+	if errors.As(s.Problem(), &pe) {
+		t.Error("a save failure must not look like an ignored file")
+	}
+
+	// Once the copy can be written, the warning clears without any edit.
+	if err := os.Mkdir(filepath.Dir(last), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go s.Watch(ctx, func(Config) {})
+	waitFor(t, func() bool { return s.Problem() == nil })
+	if _, _, err := Load(last); err != nil {
+		t.Errorf("copy not written: %v", err)
+	}
+}
+
+func TestProblemKeepsBothKinds(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	last := filepath.Join(dir, "state", "last.toml")
+	os.WriteFile(p, []byte(specExample), 0o644)
+	s, _ := Open(p, last)
+	os.WriteFile(p, []byte("[logs]\nkeep_days = \"x\"\n"), 0o644)
+	s.reload()
+	var se *SaveError
+	var pe *ProblemError
+	if err := s.Problem(); !errors.As(err, &se) || !errors.As(err, &pe) {
+		t.Fatalf("got %v, want both kinds", err)
+	}
 }
