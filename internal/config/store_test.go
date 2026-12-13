@@ -1,0 +1,181 @@
+package config
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestStoreKeepsLastValid(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	last := filepath.Join(dir, "state", "last-valid.toml")
+	os.Mkdir(filepath.Dir(last), 0o755)
+	if err := os.WriteFile(p, []byte(specExample), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(p, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Current().Server.Memory != "6G" || s.Problem() != nil {
+		t.Fatalf("%+v %v", s.Current(), s.Problem())
+	}
+
+	broken := strings.Replace(specExample, "keep_days = 14", "keep_days = \"x\"", 1)
+	if err := os.WriteFile(p, []byte(broken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed := make(chan Config, 4)
+	done := make(chan error, 1)
+	wctx, stop := context.WithCancel(t.Context())
+	go func() { done <- s.Watch(wctx, func(c Config) { changed <- c }) }()
+	waitFor(t, func() bool { return s.Problem() != nil })
+	stop()
+	<-done
+	if s.Current().Logs.KeepDays != 14 {
+		t.Errorf("current changed to %+v", s.Current())
+	}
+	if len(changed) != 0 {
+		t.Error("onChange fired for a broken file")
+	}
+
+	// A new store with the file still broken starts from the saved copy.
+	s2, err := Open(p, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s2.Current().Server.Memory != "6G" || s2.Problem() == nil {
+		t.Fatalf("%+v %v", s2.Current(), s2.Problem())
+	}
+}
+
+func TestStoreMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(filepath.Join(dir, "config.toml"), filepath.Join(dir, "last.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Current() != Default() || s.Problem() != nil {
+		t.Fatalf("%+v %v", s.Current(), s.Problem())
+	}
+}
+
+func TestWatchSeesRenameSave(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(p, []byte(specExample), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(p, filepath.Join(dir, "last.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	changed := make(chan Config, 8)
+	done := make(chan error, 1)
+	go func() { done <- s.Watch(ctx, func(c Config) { changed <- c }) }()
+
+	// Save the way vim does: write a new file, rename it over the old one.
+	tmp := filepath.Join(dir, ".config.toml.swp")
+	body := strings.Replace(specExample, "keep_days = 14", "keep_days = 3", 1)
+	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case c := <-changed:
+		if c.Logs.KeepDays != 3 {
+			t.Fatalf("got %+v", c.Logs)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no change seen")
+	}
+	select {
+	case <-changed:
+		t.Fatal("onChange fired twice")
+	case <-time.After(600 * time.Millisecond):
+	}
+	if s.Current().Logs.KeepDays != 3 {
+		t.Errorf("current: %+v", s.Current().Logs)
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWatchRecoversAfterFix(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(p, []byte("[logs]\nkeep_days = \"x\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(p, filepath.Join(dir, "last.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Problem() == nil {
+		t.Fatal("expected a problem")
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	changed := make(chan Config, 8)
+	go s.Watch(ctx, func(c Config) { changed <- c })
+
+	if err := os.WriteFile(p, []byte("[logs]\nkeep_days = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-changed:
+		if c.Logs.KeepDays != 2 {
+			t.Fatalf("got %+v", c.Logs)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no change seen")
+	}
+	if s.Problem() != nil {
+		t.Errorf("problem not cleared: %v", s.Problem())
+	}
+}
+
+func TestStoreConcurrentAccess(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	os.WriteFile(p, []byte(specExample), 0o644)
+	s, _ := Open(p, filepath.Join(dir, "last.toml"))
+	ctx, stop := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); s.Watch(ctx, func(Config) {}) }()
+	for i := 0; i < 20; i++ {
+		body := strings.Replace(specExample, "keep_days = 14", "keep_days = "+string(rune('1'+i%9)), 1)
+		os.WriteFile(p, []byte(body), 0o644)
+		_ = s.Current()
+		_ = s.Problem()
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	wg.Wait()
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("condition not met in time")
+}
