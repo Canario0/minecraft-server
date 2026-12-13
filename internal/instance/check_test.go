@@ -158,6 +158,17 @@ func TestCheckLauncherForAnotherVersion(t *testing.T) {
 	}
 }
 
+func TestCheckLoaderVersion(t *testing.T) {
+	dir, m := newServer(t, "26.3", "26.3", "26.3")
+	m.LoaderVersion = "0.19.0"
+	if err := WriteManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	err := Check(dir)
+	wantRefusal(t, err, "0.19.0")
+	wantRefusal(t, err, "0.20.1")
+}
+
 func TestCheckFailsClosed(t *testing.T) {
 	setJar := func(t *testing.T, dir string, m Manifest, data []byte) {
 		sum := sha1.Sum(data)

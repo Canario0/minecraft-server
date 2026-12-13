@@ -148,41 +148,98 @@ func TestWorldVersionCorrupt(t *testing.T) {
 	write(t, filepath.Join(ok, "world", "level.dat"), with(nested(maxLevelDepth-1)))
 	wantVersion(t, ok, "26.3")
 
+	// count list elements or tags that the game accounts for at cost bytes each:
+	// one more than its limit allows.
+	over := func(cost int) int { return 104857600/cost + 1 }
+	list := func(typ byte, count int, element []byte) []byte {
+		return with(tag(9, "x", []byte{typ}, u32(count), bytes.Repeat(element, count)))
+	}
+	flagged := bytes.Clone(packed)
+	flagged[3] = 0x20
 	version := func(children ...[]byte) []byte {
 		return gz(compound("", compound("Data", compound("Version", children...))))
 	}
 
 	for name, data := range map[string][]byte{
-		"empty":             {},
-		"truncated":         packed[:len(packed)/2],
-		"no gzip trailer":   packed[:len(packed)-8],
-		"bad checksum":      badSum,
-		"not compressed":    good,
-		"truncated NBT":     gz(good[:len(good)-3]),
-		"data after NBT":    gz(append(bytes.Clone(good), 1)),
-		"root not compound": gz(tag(8, "", str("x"))),
-		"unknown tag":       with(tag(13, "x")),
-		"negative length":   with(tag(7, "x", u32(-1))),
-		"endless empties":   with(tag(9, "x", []byte{0}, u32(1<<30))),
-		"too deep":          with(nested(maxLevelDepth)),
-		"too big":           with(tag(7, "x", u32(maxLevelSize), make([]byte, maxLevelSize))),
-		"no Data":           gz(compound("")),
-		"no Version":        gz(compound("", compound("Data"))),
-		"no Name":           version(),
-		"empty Name":        version(tag(8, "Name", str(""))),
-		"Name not a string": version(tag(3, "Name", u32(1))),
-		"two Names":         version(tag(8, "Name", str("26.3")), tag(8, "Name", str("26.4"))),
-		"control sequence":  version(tag(8, "Name", str("\x1b[2J"))),
+		"empty":                    {},
+		"truncated":                packed[:len(packed)/2],
+		"no gzip trailer":          packed[:len(packed)-8],
+		"bad checksum":             badSum,
+		"not compressed":           good,
+		"truncated NBT":            gz(good[:len(good)-3]),
+		"data after NBT":           gz(append(bytes.Clone(good), 1)),
+		"root not compound":        gz(tag(8, "", str("x"))),
+		"unknown tag":              with(tag(13, "x")),
+		"negative length":          with(tag(7, "x", u32(-1))),
+		"endless empties":          with(tag(9, "x", []byte{0}, u32(1<<30))),
+		"too deep":                 with(nested(maxLevelDepth)),
+		"too big":                  with(tag(7, "x", u32(maxLevelSize), make([]byte, maxLevelSize))),
+		"too many empty lists":     list(9, over(36+4), make([]byte, 5)),
+		"too many empty compounds": list(10, over(48+4), []byte{0}),
+		"too many empty strings":   list(8, over(36+4), []byte{0, 0}),
+		"too many numbers":         list(1, over(9+4), []byte{0}),
+		"too many tags":            with(compound("x", bytes.Repeat(compound("y"), over(28+2+36+48)))),
+		"list of nothing":          list(0, 1, nil),
+		"negative list":            with(tag(9, "x", []byte{1}, u32(-1))),
+		"root has a name":          gz(compound("x", compound("Data", compound("Version", tag(8, "Name", str("26.3")))))),
+		"two gzip members":         append(gz(good[:9]), gz(good[9:])...),
+		"data after gzip":          append(bytes.Clone(packed), 0),
+		"unknown gzip flag":        flagged,
+		"4-byte UTF-8":             with(tag(8, "LevelName", str("mundo \U0001F600"))),
+		"4-byte UTF-8 in a name":   with(tag(1, "\U0001F600", []byte{1})),
+		"4-byte UTF-8 in a list":   list(8, 1, str("\U0001F600")),
+		"stray continuation":       with(tag(8, "x", str("a\x80"))),
+		"Latin-1":                  with(tag(8, "x", str("caf\xe9 x"))),
+		"cut 2-byte sequence":      with(tag(8, "x", str("a\xc3"))),
+		"cut 3-byte sequence":      with(tag(8, "x", str("\xe2\x98"))),
+		"bad third byte":           with(tag(8, "x", str("\xe2\x98a"))),
+		"byte FF":                  with(tag(8, "x", str("\xff"))),
+		// The game decodes C1 A1 as "a", so it would see a second Data.
+		"two Datas, one overlong": with(compound("D\xc1\xa1ta", compound("Version", tag(8, "Name", str("26.2"))))),
+		"no Data":                 gz(compound("")),
+		"no Version":              gz(compound("", compound("Data"))),
+		"no Name":                 version(),
+		"empty Name":              version(tag(8, "Name", str(""))),
+		"Name not a string":       version(tag(3, "Name", u32(1))),
+		"two Names":               version(tag(8, "Name", str("26.3")), tag(8, "Name", str("26.4"))),
+		"control sequence":        version(tag(8, "Name", str("\x1b[2J"))),
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			write(t, filepath.Join(dir, "world", "level.dat"), data)
 			wantUnreadable(t, dir)
-			if _, err := WorldVersion(dir); errors.Is(err, errTooBig) != (name == "too big") {
+			if _, err := WorldVersion(dir); errors.Is(err, errTooBig) != (name == "too big" || strings.HasPrefix(name, "too many")) {
 				t.Errorf("wrong reason: %v", err)
 			}
 		})
 	}
+}
+
+func TestWorldVersionJavaStrings(t *testing.T) {
+	for name, s := range map[string]string{
+		"surrogate pair": "mundo \xed\xa0\xbd\xed\xb8\x80",
+		"lone surrogate": "\xed\xa0\xbd",
+		"C0 80":          "a\xc0\x80b",
+		"plain NUL":      "a\x00b",
+		"accents":        "caf\u00e9 \u2603",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "world", "level.dat"), gz(compound("",
+				tag(8, s, str(s)),
+				compound("Data", tag(8, "LevelName", str(s)), compound("Version", tag(8, "Name", str("26.3")))),
+			)))
+			wantVersion(t, dir, "26.3")
+		})
+	}
+}
+
+// After an upgrade level.dat_old still holds the previous version.
+func TestWorldVersionIgnoresOldLevelDat(t *testing.T) {
+	dir := t.TempDir()
+	writeWorld(t, dir, "world", "26.3")
+	write(t, filepath.Join(dir, "world", "level.dat_old"), gz(levelNBT("26.2")))
+	wantVersion(t, dir, "26.3")
 }
 
 func TestWorldWithoutLevelDat(t *testing.T) {

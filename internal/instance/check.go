@@ -16,9 +16,11 @@ import (
 )
 
 // Check is the gate before every launch of Java: opening a world with a newer
-// game converts it for good. It returns nil only if the manifest, the jars that
-// would run and the world, if there is one, are all of the same game version and
-// the jars are the ones that were installed. Anything it cannot read is an error.
+// game converts it for good. It returns nil only if the manifest, the Fabric
+// launcher, the Mojang jar and the world, if there is one, are all of the same
+// game version, and both jars are the ones that were installed. Anything of that
+// it cannot read is an error. It does not look at what the launcher generates or
+// downloads by itself, such as .fabric/server/fabric-loader-server-*.jar.
 func Check(dir string) error {
 	m, err := ReadManifest(dir)
 	if err != nil {
@@ -44,7 +46,13 @@ func Check(dir string) error {
 	if launcherErr != nil {
 		return launcherErr
 	}
-	return jarErr
+	if jarErr != nil {
+		return jarErr
+	}
+	if launcher.loader != m.LoaderVersion {
+		return problem("instance.loader_mismatch", m.LoaderVersion, launcherJar(dir), launcher.loader)
+	}
+	return nil
 }
 
 // Reconstruct works out a missing manifest from the files in dir, without

@@ -25,7 +25,7 @@ type Event struct {
 type State struct {
 	StoppedOnPurpose bool        `json:"stopped_on_purpose"` // only honoured while BootID matches
 	BootID           string      `json:"boot_id"`
-	Crashes          []time.Time `json:"crashes"`
+	Crashes          []time.Time `json:"crashes"` // not bounded here: whoever adds one drops the old ones
 	History          []Event     `json:"history"` // newest first, at most 50
 }
 
@@ -59,14 +59,14 @@ func Open(path string) (s *Store, recovered bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	var st State
-	if err := json.Unmarshal(data, &st); err != nil {
+	var st *State // stays nil if the content is null
+	if err := json.Unmarshal(data, &st); err != nil || st == nil {
 		if err := os.Rename(path, path+".bad"); err != nil {
 			return nil, false, fmt.Errorf("set aside corrupt state: %w", err)
 		}
 		return s, true, nil
 	}
-	s.cur = st
+	s.cur = *st
 	return s, false, nil
 }
 

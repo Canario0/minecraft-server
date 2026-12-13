@@ -27,4 +27,5 @@ var es = map[string]string{
 	"instance.mismatch_no_world":    "las versiones del juego no coinciden: el servidor está fijado en %s pero el juego instalado es %s",
 	"instance.mismatch_no_manifest": "las versiones del juego no coinciden: el juego instalado es %s y el mundo es de %s",
 	"instance.manifest_exists":      "el servidor ya tiene una ficha: %s",
+	"instance.loader_mismatch":      "el servidor está fijado en el loader %s pero %s es del %s",
 }

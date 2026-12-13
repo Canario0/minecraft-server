@@ -27,4 +27,5 @@ var en = map[string]string{
 	"instance.mismatch_no_world":    "game versions do not match: the server is pinned to %s but the installed game is %s",
 	"instance.mismatch_no_manifest": "game versions do not match: the installed game is %s and the world is %s",
 	"instance.manifest_exists":      "the server already has a manifest: %s",
+	"instance.loader_mismatch":      "the server is pinned to loader %s but %s is for %s",
 }

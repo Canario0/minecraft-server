@@ -46,6 +46,7 @@ func TestStateSurvivesCorruption(t *testing.T) {
 	for name, content := range map[string]string{
 		"half written": `{"stopped_on_purpose": true, "boot_`,
 		"empty file":   "",
+		"null":         "null\n",
 		"wrong type":   `{"stopped_on_purpose": true, "history": 5}`,
 	} {
 		t.Run(name, func(t *testing.T) {
