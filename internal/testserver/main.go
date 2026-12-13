@@ -1,0 +1,179 @@
+// Command testserver stands in for java in the tests: it prints what a real
+// Minecraft server prints and fails in the same ways. It ignores its arguments,
+// works in the current directory and is controlled with environment variables:
+//
+//	FAKE_MODE   what to do, normal by default; see main
+//	FAKE_DELAY  how long slow takes to start and crash-later to crash
+//
+// Every mode answers to these console commands: list, say, stop and crash,
+// which exits with code 1. SIGTERM writes saved.txt and exits with code 143. It
+// exits when its stdin is closed, so it never outlives a test that died.
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const floodLines = 100_000
+
+func main() {
+	mode := os.Getenv("FAKE_MODE")
+	if mode == "hold-stdout" { // the child of mode grandchild
+		time.Sleep(30 * time.Second)
+		return
+	}
+	var delay time.Duration
+	if v := os.Getenv("FAKE_DELAY"); v != "" {
+		var err error
+		if delay, err = time.ParseDuration(v); err != nil {
+			fmt.Fprintln(os.Stderr, "testserver:", err)
+			os.Exit(2)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "testserver: mode", mode)
+
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	go func() {
+		<-term
+		if err := os.WriteFile("saved.txt", []byte("saved"), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "testserver:", err)
+		}
+		os.Exit(143)
+	}()
+
+	raw("Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture")
+	say("main/INFO", "Loading Minecraft 26.3 with Fabric Loader 0.20.1")
+	switch mode {
+	case "incompatible-mod":
+		incompatibleMod()
+		os.Exit(1)
+	case "eula":
+		say("main/WARN", "Failed to load eula.txt")
+		say("main/INFO", "You need to agree to the EULA in order to run the server. Go to eula.txt for more info.")
+		os.Exit(0) // like the real one
+	case "mod-crash":
+		say("main/ERROR", "Failed to start the minecraft server")
+		raw("java.lang.RuntimeException: Could not execute entrypoint stage 'main' due to errors, provided by 'foo' at 'no.such.Class'!")
+		os.Exit(0) // like the real one
+	}
+	say("Server thread/INFO", "Starting minecraft server version 26.3")
+	say("Server thread/INFO", "Starting Minecraft server on *:25565")
+	switch mode {
+	case "port-in-use":
+		say("Server thread/WARN", "**** FAILED TO BIND TO PORT!")
+		say("Server thread/WARN", "The exception was: io.netty.channel.unix.Errors$NativeIoException: bind(..) failed with error(-98): Address already in use")
+		say("Server thread/WARN", "Perhaps a server is already running on that port?")
+		say("Server thread/ERROR", "Encountered an unexpected exception")
+		raw("java.lang.IllegalStateException: Failed to initialize server")
+		say("Server thread/INFO", "Stopping server")
+		os.Exit(0) // like the real one
+	case "crash-early":
+		say("Server thread/ERROR", "Encountered an unexpected exception")
+		os.Exit(1)
+	case "slow":
+		say("Server thread/INFO", `<Bob> Done (1.234s)! For help, type "help"`)
+		time.Sleep(delay)
+	}
+	say("Server thread/INFO", `Preparing level "world"`)
+	say("Server thread/INFO", `Done (1.234s)! For help, type "help"`)
+
+	switch mode {
+	case "crash-later":
+		time.Sleep(delay)
+		os.Exit(1)
+	case "oom":
+		syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		select {}
+	case "flood":
+		flood()
+	case "grandchild":
+		grandchild()
+	}
+	console(mode)
+}
+
+// console answers commands until it is told to stop.
+func console(mode string) {
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(nil, 1<<20)
+	for in.Scan() {
+		cmd, rest, _ := strings.Cut(strings.TrimPrefix(in.Text(), "/"), " ")
+		switch cmd {
+		case "list":
+			say("Server thread/INFO", "System chat: There are 0 of a max of 20 players online: ")
+		case "say":
+			say("Server thread/INFO", "[Server] "+rest)
+		case "crash":
+			os.Exit(1)
+		case "stop":
+			if mode == "ignore-stop" {
+				continue
+			}
+			say("Server thread/INFO", "Stopping the server")
+			say("Server thread/INFO", "Stopping server")
+			os.Exit(0)
+		default:
+			say("Server thread/INFO", "Unknown or incomplete command, see below for error")
+		}
+	}
+	os.Exit(1)
+}
+
+func raw(line string) { fmt.Println(line) }
+
+// say prints a line like Minecraft's logger. source is "thread/LEVEL".
+func say(source, text string) {
+	fmt.Printf("[%s] [%s]: %s\n", time.Now().Format("15:04:05"), source, text)
+}
+
+func flood() {
+	out := bufio.NewWriter(os.Stdout)
+	for i := range floodLines {
+		fmt.Fprintf(out, "[00:00:00] [Server thread/INFO]: flood %d\n", i+1)
+	}
+	out.Flush()
+}
+
+// grandchild leaves behind a process that keeps stdout open, and its PID in
+// grandchild.pid.
+func grandchild() {
+	self, err := os.Executable()
+	if err == nil {
+		cmd := exec.Command(self)
+		cmd.Env = append(os.Environ(), "FAKE_MODE=hold-stdout")
+		cmd.Stdout = os.Stdout
+		if err = cmd.Start(); err == nil {
+			err = os.WriteFile("grandchild.pid", fmt.Append(nil, cmd.Process.Pid), 0o644)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "testserver:", err)
+		os.Exit(2)
+	}
+	say("Server thread/INFO", "grandchild ready")
+}
+
+// incompatibleMod prints what Fabric Loader 0.20.1 prints for a missing mod.
+func incompatibleMod() {
+	say("main/WARN", "Mod resolution failed")
+	say("main/ERROR", "Incompatible mods found!")
+	for _, l := range []string{
+		"net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!",
+		"A potential solution has been determined, this may resolve your problem:",
+		"\t - Install fabric-api, version 0.100 or later.",
+		"More details:",
+		"\t - Mod 'Foo Mod' (foo) 1.0.0 requires version 0.100 or later of fabric-api, which is missing!",
+		"\tat net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)",
+		"\tat net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207)",
+	} {
+		raw(l)
+	}
+}

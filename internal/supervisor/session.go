@@ -1,0 +1,431 @@
+package supervisor
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+const (
+	maxCrashes  = 3
+	crashWindow = 10 * time.Minute
+
+	// After Java exits, how long to read what it left in the pipe. Only a process
+	// of its own that keeps stdout open makes us wait that long.
+	drainTimeout = time.Second
+)
+
+// session goes from a Start to the moment when the server is stopped or failed.
+type session struct {
+	// Guarded by Supervisor.mu.
+	ending    bool
+	onPurpose bool // remember the stop
+
+	endc          chan struct{} // closed when ending
+	launched      chan struct{} // closed after the first launch, or when there will be none
+	done          chan struct{} // closed at the end, with everything saved
+	launchErr     error         // valid once launched is closed
+	stopErr       error         // valid once done is closed
+	forgetCrashes bool
+}
+
+func newSession() *session {
+	return &session{endc: make(chan struct{}), launched: make(chan struct{}), done: make(chan struct{})}
+}
+
+func (ss *session) end(onPurpose bool) {
+	ss.onPurpose = ss.onPurpose || onPurpose
+	if !ss.ending {
+		ss.ending = true
+		close(ss.endc)
+	}
+}
+
+// process is a running Java.
+type process struct {
+	os     *os.Process
+	stdin  input
+	stdout *os.File
+	read   chan struct{} // closed when nobody reads stdout any more
+
+	newWorld bool // it has to create the world
+	killed   bool // by Kill; guarded by Supervisor.mu
+
+	// These belong to the goroutine that reads stdout until read is closed.
+	ready bool // it was running at some point; written with Supervisor.mu
+	diag  diagnosis
+}
+
+// exit is how Java ended. code is -1 if it was a signal or is not known.
+type exit struct {
+	code   int
+	signal syscall.Signal
+}
+
+func (e exit) String() string {
+	if e.signal != 0 {
+		return unix.SignalName(e.signal)
+	}
+	return strconv.Itoa(e.code)
+}
+
+// termed reports whether it ended because of a SIGTERM. Java handles it and exits
+// with 143.
+func (e exit) termed() bool { return e.signal == syscall.SIGTERM || e.code == 128+int(syscall.SIGTERM) }
+
+// run is the goroutine of a session.
+func (s *Supervisor) run(ss *session) {
+	for first := true; ; first = false {
+		p, err := s.launch(ss, first)
+		if err != nil {
+			if first {
+				ss.launchErr = err
+			}
+			s.finish(ss, first, Failed, reasonOf(err))
+			return
+		}
+		if first {
+			close(ss.launched)
+		}
+		e := s.watch(ss, p)
+		if final, phase, reason := s.settle(ss, p, e); final {
+			s.finish(ss, false, phase, reason)
+			return
+		}
+		select {
+		case <-ss.endc:
+			s.finish(ss, false, Stopped, i18n.Message{})
+			return
+		case <-time.After(s.o.RestartDelay):
+		}
+	}
+}
+
+func reasonOf(err error) i18n.Message {
+	var m interface{ Message() i18n.Message }
+	if errors.As(err, &m) {
+		return m.Message()
+	}
+	return msg("supervisor.launch_failed", err.Error())
+}
+
+// launch starts Java if the versions of the server agree. No other code does.
+func (s *Supervisor) launch(ss *session, first bool) (*process, error) {
+	select {
+	case <-ss.endc:
+		return nil, ErrStartCancelled
+	default:
+	}
+	if err := instance.Check(s.o.Dir); err != nil {
+		return nil, err
+	}
+	name, args, err := s.o.Command()
+	if err == nil {
+		err = s.checkJava(name)
+	}
+	if err == nil && first {
+		err = s.saveStarted(ss.forgetCrashes)
+	}
+	var p *process
+	if err == nil {
+		world, worldErr := instance.WorldVersion(s.o.Dir) // before Java creates it
+		if p, err = s.exec(ss, name, args); err == nil {
+			p.newWorld = worldErr == nil && world == ""
+		}
+	}
+	if err != nil {
+		var typed interface{ Message() i18n.Message }
+		if !errors.As(err, &typed) {
+			err = &Error{Msg: reasonOf(err), Err: err}
+		}
+		return nil, err
+	}
+	return p, nil
+}
+
+// checkJava refuses a Java that is too old for the game. Java itself says so
+// only in its stderr, which we do not see.
+func (s *Supervisor) checkJava(name string) error {
+	m, err := instance.ReadManifest(s.o.Dir)
+	if err != nil {
+		return err
+	}
+	bin, err := exec.LookPath(name)
+	if err != nil {
+		return err
+	}
+	if v := releaseMajor(homeOf(bin)); v != 0 && v < m.JavaMajor {
+		return &Error{Msg: msg("supervisor.java_too_old", strconv.Itoa(m.JavaMajor), name, strconv.Itoa(v))}
+	}
+	return nil
+}
+
+func (s *Supervisor) exec(ss *session, name string, args []string) (*process, error) {
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer stdinR.Close()
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		stdinW.Close()
+		return nil, err
+	}
+	defer stdoutW.Close()
+
+	cmd := exec.Command(name, args...)
+	cmd.Dir, cmd.Stdin, cmd.Stdout = s.o.Dir, stdinR, stdoutW
+	if s.o.JVMErrors != nil { // a nil *os.File in an interface is not nil
+		cmd.Stderr = s.o.JVMErrors
+	}
+	// With the lock, so that whoever ends the session either prevents this or
+	// finds the process.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = ErrStartCancelled
+	if !ss.ending {
+		err = cmd.Start()
+	}
+	if err != nil {
+		stdinW.Close()
+		stdoutR.Close()
+		return nil, err
+	}
+	p := &process{os: cmd.Process, stdin: input{f: stdinW}, stdout: stdoutR, read: make(chan struct{})}
+	s.proc, s.termedAt = p, time.Time{}
+	go func() {
+		defer close(p.read)
+		newConsole(stdoutR).read(func(line string) { s.line(p, line) })
+	}()
+	return p, nil
+}
+
+// line handles a line that Java wrote.
+func (s *Supervisor) line(p *process, line string) {
+	if !p.ready {
+		if isDone(line) {
+			s.mu.Lock()
+			p.ready = true
+			if s.phase == Starting {
+				s.set(Running, i18n.Message{})
+			}
+			s.mu.Unlock()
+		} else {
+			p.diag.feed(line)
+		}
+	}
+	s.broadcast(line)
+}
+
+// watch waits for Java to exit, passing on the request to stop if it comes.
+func (s *Supervisor) watch(ss *session, p *process) exit {
+	exited := make(chan exit, 1)
+	go func() {
+		e := exit{code: -1}
+		if st, err := p.os.Wait(); err == nil {
+			e.code = st.ExitCode()
+			if ws, ok := st.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				e.signal = ws.Signal()
+			}
+		}
+		exited <- e
+	}()
+	slow := time.NewTimer(s.o.StartTimeout(p.newWorld))
+	defer slow.Stop()
+
+	endc := ss.endc
+	for {
+		select {
+		case e := <-exited:
+			p.stdout.SetReadDeadline(time.Now().Add(drainTimeout))
+			<-p.read
+			p.stdout.Close()
+			p.stdin.f.Close()
+			return e
+		case <-endc:
+			endc = nil
+			s.askToStop(ss, p)
+		case <-slow.C:
+			s.mu.Lock()
+			if s.phase == Starting {
+				s.set(Starting, msg("supervisor.slow_start"))
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+
+func (s *Supervisor) askToStop(ss *session, p *process) {
+	s.mu.Lock()
+	onPurpose, signalled := ss.onPurpose, s.closed || p.killed
+	s.mu.Unlock()
+	if onPurpose {
+		// Now, in case this process dies before Java does. finish tries again if
+		// it fails.
+		s.saveStopped()
+	}
+	if signalled {
+		return
+	}
+	if errors.Is(p.stdin.send("stop"), ErrNotReading) {
+		p.os.Signal(syscall.SIGTERM) // Minecraft saves with this too
+	}
+}
+
+// settle decides what comes after an exit: the end of the session, with its
+// phase and reason, or another start.
+func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase Phase, reason i18n.Message) {
+	s.mu.Lock()
+	ending := ss.ending
+	if e.signal == syscall.SIGKILL && !p.killed {
+		reason = msg("supervisor.oom")
+	}
+	if !ending && p.ready && e.code == 0 { // stopped from the game
+		ss.end(true)
+		ending = true
+	}
+	s.mu.Unlock()
+	if ending {
+		return true, Stopped, reason
+	}
+	if !p.ready {
+		if known := p.diag.reason(); known.Key != "" {
+			return true, Failed, known
+		}
+	}
+
+	if reason.Key == "" {
+		key := "supervisor.crashed"
+		if !p.ready {
+			key = "supervisor.crashed_starting"
+		}
+		reason = msg(key, e.String())
+	}
+	count, err := s.saveCrash(e.termed())
+	if err != nil {
+		return true, Failed, msg("supervisor.crash_unsaved", err.Error())
+	}
+	if count >= maxCrashes {
+		return true, Failed, reason
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.proc = nil
+	if !ss.ending {
+		s.set(Starting, reason)
+	}
+	return false, "", i18n.Message{}
+}
+
+// finish ends the session. If it was told to end meanwhile, the result is a stop
+// whatever phase says, and it is saved before anyone can see it.
+func (s *Supervisor) finish(ss *session, first bool, phase Phase, reason i18n.Message) {
+	saved := false
+	for {
+		s.mu.Lock()
+		if !ss.onPurpose || saved {
+			break
+		}
+		s.mu.Unlock()
+		if err := s.saveStopped(); err != nil {
+			ss.stopErr = &Error{Msg: msg("supervisor.stop_unsaved", err.Error()), Err: err}
+		}
+		saved = true
+	}
+	if ss.ending && phase != Stopped {
+		phase, reason = Stopped, i18n.Message{}
+	}
+	if ss.stopErr != nil && reason.Key == "" {
+		reason = reasonOf(ss.stopErr)
+	}
+	s.session, s.proc = nil, nil
+	s.set(phase, reason)
+	s.mu.Unlock()
+	if first {
+		close(ss.launched)
+	}
+	close(ss.done)
+}
+
+// saveStarted forgets that the server was stopped on purpose and, if asked to,
+// the crashes. It must work, or the server would not start at next boot.
+func (s *Supervisor) saveStarted(forgetCrashes bool) error {
+	cur := s.o.State.Get()
+	if !cur.StoppedOnPurpose && !(forgetCrashes && len(cur.Crashes) > 0) {
+		return nil
+	}
+	err := s.o.State.Update(func(st *state.State) {
+		st.StoppedOnPurpose = false
+		if forgetCrashes {
+			st.Crashes = nil
+		}
+	})
+	if err != nil {
+		return &Error{Msg: msg("supervisor.start_unsaved", err.Error()), Err: err}
+	}
+	return nil
+}
+
+func (s *Supervisor) saveStopped() error {
+	boot, err := state.BootID()
+	if err != nil {
+		return err
+	}
+	if cur := s.o.State.Get(); cur.StoppedOnPurpose && cur.BootID == boot {
+		return nil
+	}
+	return s.o.State.Update(func(st *state.State) { st.StoppedOnPurpose, st.BootID = true, boot })
+}
+
+// saveCrash records a crash and returns how many there are in the window.
+func (s *Supervisor) saveCrash(termed bool) (int, error) {
+	now := s.o.Now()
+	count := 0
+	err := s.o.State.Update(func(st *state.State) {
+		st.Crashes = slices.DeleteFunc(st.Crashes, func(c time.Time) bool {
+			return now.Sub(c) > crashWindow || c.After(now) // the clock may go back
+		})
+		st.Crashes = append(st.Crashes, now)
+		count = len(st.Crashes)
+	})
+	if err == nil && termed {
+		s.mu.Lock()
+		s.termedAt = now
+		s.mu.Unlock()
+	}
+	return count, err
+}
+
+// forgetTermed removes the last crash if it was a SIGTERM. Only for Shutdown,
+// when there is no session left.
+func (s *Supervisor) forgetTermed() error {
+	s.mu.Lock()
+	at := s.termedAt
+	s.termedAt = time.Time{}
+	s.mu.Unlock()
+	if at.IsZero() {
+		return nil
+	}
+	err := s.o.State.Update(func(st *state.State) {
+		for i, c := range slices.Backward(st.Crashes) {
+			if c.Equal(at) {
+				st.Crashes = slices.Delete(st.Crashes, i, i+1)
+				return
+			}
+		}
+	})
+	if err != nil {
+		return &Error{Msg: msg("supervisor.state_unsaved", err.Error()), Err: err}
+	}
+	return nil
+}

@@ -1,0 +1,297 @@
+// Package supervisor runs the Minecraft server: it launches Java, watches it,
+// stops it and starts it again when it crashes.
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+type Phase string
+
+const (
+	Stopped  Phase = "stopped"
+	Starting Phase = "starting" // also while waiting to start again after a crash, without a PID
+	Running  Phase = "running"
+	Stopping Phase = "stopping"
+	Failed   Phase = "failed" // and it will not start again by itself
+)
+
+// Snapshot is the state of the server at one moment.
+type Snapshot struct {
+	Phase    Phase
+	Since    time.Time
+	PID      int          // 0 if Java is not running
+	Reason   i18n.Message // what went wrong; its Key is empty if nothing did
+	RSSBytes uint64       // 0 if it is not known
+}
+
+// Options configure a Supervisor. Dir, Command and State are required.
+type Options struct {
+	Dir string
+	// Command returns the program to run in Dir. It is asked before every launch.
+	Command func() (name string, args []string, err error)
+	// StartTimeout is how long a start may take before Reason says that it is
+	// slow: by default 300 s, and 600 s when there is no world yet.
+	StartTimeout func(firstStart bool) time.Duration
+	// StopTimeout is how long Stop waits, 300 s by default.
+	StopTimeout  func() time.Duration
+	RestartDelay time.Duration // after a crash, 5 s by default
+	State        *state.Store
+	Now          func() time.Time
+	// JVMErrors gets Java's stderr. It is a file so that Java writes to it
+	// directly and keeps doing so if this process is replaced.
+	JVMErrors *os.File
+}
+
+// Error is a problem with a translatable description.
+type Error struct {
+	Msg i18n.Message
+	Err error
+}
+
+func (e *Error) Error() string         { return i18n.New("en").M(e.Msg) }
+func (e *Error) Unwrap() error         { return e.Err }
+func (e *Error) Message() i18n.Message { return e.Msg }
+
+func msg(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
+
+func sentinel(key string) error { return &Error{Msg: msg(key)} }
+
+var (
+	ErrNotRunning     = sentinel("supervisor.not_running")
+	ErrMultiline      = sentinel("supervisor.multiline")
+	ErrNotReading     = sentinel("supervisor.not_reading") // the line may still be read later
+	ErrStopTimeout    = sentinel("supervisor.stop_timeout")
+	ErrStopping       = sentinel("supervisor.stopping")
+	ErrStartCancelled = sentinel("supervisor.start_cancelled")
+	ErrShuttingDown   = sentinel("supervisor.shutting_down")
+)
+
+// Supervisor owns the Java process. Its methods are safe for concurrent use.
+//
+// Between a Start and the moment when the server is stopped or failed there is
+// one session, with one goroutine that launches Java, waits for it and saves the
+// state. The methods only tell it to end, so nothing happens out of order.
+type Supervisor struct {
+	o Options
+
+	mu       sync.Mutex // never held while waiting or using the disk
+	phase    Phase
+	since    time.Time
+	reason   i18n.Message
+	session  *session  // nil when stopped or failed
+	proc     *process  // nil when there is no Java
+	closed   bool      // by Shutdown
+	termedAt time.Time // when the last crash was a SIGTERM: what was recorded
+
+	subMu sync.Mutex
+	subs  map[chan string]struct{}
+
+	// observe is called on every change, with mu held. Only tests set it.
+	observe func(Phase, i18n.Message)
+}
+
+func New(o Options) *Supervisor {
+	if o.StartTimeout == nil {
+		o.StartTimeout = func(firstStart bool) time.Duration {
+			if firstStart {
+				return 600 * time.Second
+			}
+			return 300 * time.Second
+		}
+	}
+	if o.StopTimeout == nil {
+		o.StopTimeout = func() time.Duration { return 300 * time.Second }
+	}
+	if o.RestartDelay == 0 {
+		o.RestartDelay = 5 * time.Second
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Supervisor{o: o, phase: Stopped, since: o.Now(), subs: make(map[chan string]struct{})}
+}
+
+// set changes the phase and its reason. mu must be held.
+func (s *Supervisor) set(phase Phase, reason i18n.Message) {
+	if phase != s.phase {
+		s.phase, s.since = phase, s.o.Now()
+	}
+	s.reason = reason
+	if s.observe != nil {
+		s.observe(phase, reason)
+	}
+}
+
+// Snapshot returns the current state.
+func (s *Supervisor) Snapshot() Snapshot {
+	s.mu.Lock()
+	snap := Snapshot{Phase: s.phase, Since: s.since, Reason: s.reason}
+	if s.proc != nil {
+		snap.PID = s.proc.os.Pid
+	}
+	s.mu.Unlock()
+	if snap.PID != 0 {
+		snap.RSSBytes = rss(snap.PID)
+	}
+	return snap
+}
+
+// Start launches Java and returns, without waiting for Minecraft to be ready. If
+// it cannot be launched the phase is failed. ctx only limits the wait: once
+// begun, the start goes on.
+//
+//   - While starting, running or waiting to start again: does nothing.
+//   - While stopping: ErrStopping.
+//   - After Shutdown: ErrShuttingDown.
+//   - If something stops the server before Java is launched: ErrStartCancelled.
+func (s *Supervisor) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	switch {
+	case s.closed:
+		s.mu.Unlock()
+		return ErrShuttingDown
+	case s.session != nil && s.session.ending:
+		s.mu.Unlock()
+		return ErrStopping
+	case s.session != nil:
+		s.mu.Unlock()
+		return nil
+	}
+	ss := newSession()
+	ss.forgetCrashes = s.phase == Failed
+	s.session = ss
+	s.set(Starting, i18n.Message{})
+	s.mu.Unlock()
+	go s.run(ss)
+
+	select {
+	case <-ss.launched:
+		return ss.launchErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Stop asks Minecraft to save and exit, waits for it and remembers that it was
+// on purpose. It never kills: after StopTimeout it returns ErrStopTimeout and
+// the server goes on stopping. If the state cannot be saved the server stops all
+// the same, but the error says that it may start again by itself.
+//
+//   - While stopped or failed: only remembers it.
+//   - While starting: Minecraft stops when its start ends.
+//   - While waiting to start again, or before Java is launched: cancels it.
+//   - While stopping: waits for the same stop.
+//   - After Shutdown: ErrShuttingDown.
+func (s *Supervisor) Stop(ctx context.Context) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return ErrShuttingDown
+	}
+	ss := s.session
+	if ss == nil {
+		// A session that ends at once: it saves the state in its turn.
+		ss = newSession()
+		ss.end(true)
+		s.session = ss
+		go s.run(ss)
+	} else {
+		s.end(ss, true)
+	}
+	s.mu.Unlock()
+
+	timeout := time.NewTimer(s.o.StopTimeout())
+	defer timeout.Stop()
+	select {
+	case <-ss.done:
+		return ss.stopErr
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timeout.C:
+		return ErrStopTimeout
+	}
+}
+
+// end makes the session end. mu must be held.
+func (s *Supervisor) end(ss *session, onPurpose bool) {
+	ss.end(onPurpose)
+	if s.phase != Stopping {
+		s.set(Stopping, i18n.Message{})
+	}
+}
+
+// Kill ends Java at once, without saving the world, and does not wait for it. It
+// counts as a stop on purpose, unless Shutdown came first.
+//
+//   - While stopped or failed: ErrNotRunning.
+//   - While waiting to start again, or before Java is launched: cancels it.
+func (s *Supervisor) Kill() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session == nil {
+		return ErrNotRunning
+	}
+	if s.proc != nil {
+		err := s.proc.os.Kill()
+		if err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}
+		}
+		s.proc.killed = s.proc.killed || err == nil
+	}
+	s.end(s.session, !s.closed)
+	return nil
+}
+
+// Shutdown is for when this service is told to exit. It sends SIGTERM to Java,
+// which makes Minecraft save, and waits for it. Nothing can be started any more,
+// but it does not count as a stop on purpose: the server starts at next boot. If
+// Java got the SIGTERM before and that was taken for a crash, it is forgotten.
+//
+// It can be called at any moment and more than once. If ctx ends first Java is
+// still alive. The error is about the state if that could not be saved.
+func (s *Supervisor) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	s.closed = true
+	ss := s.session
+	if ss != nil {
+		s.end(ss, false)
+		if s.proc != nil {
+			s.proc.os.Signal(syscall.SIGTERM) // it fails only if Java is gone
+		}
+	}
+	s.mu.Unlock()
+	if ss != nil {
+		select {
+		case <-ss.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if ss.stopErr != nil {
+			return ss.stopErr
+		}
+	}
+	return s.forgetTermed()
+}
+
+// AutoStart reports whether the server should be started when this service
+// starts: always, unless it was stopped on purpose since the machine booted.
+func (s *Supervisor) AutoStart() bool {
+	st := s.o.State.Get()
+	if !st.StoppedOnPurpose {
+		return true
+	}
+	boot, err := state.BootID()
+	return err != nil || boot != st.BootID
+}
