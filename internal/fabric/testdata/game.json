@@ -1,0 +1,22 @@
+[
+  {
+    "version": "26.4.1-rc-1",
+    "stable": false
+  },
+  {
+    "version": "26.4",
+    "stable": true
+  },
+  {
+    "version": "26.4-rc-2",
+    "stable": false
+  },
+  {
+    "version": "26.3",
+    "stable": true
+  },
+  {
+    "version": "26.2",
+    "stable": true
+  }
+]

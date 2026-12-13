@@ -99,3 +99,7 @@ func launcherJar(dir string) string { return filepath.Join(dir, "fabric-server-l
 func GameJar(dir string, m Manifest) string {
 	return filepath.Join(dir, ".fabric", "server", m.GameVersion+"-server.jar")
 }
+
+// ValidVersion reports whether v is a plain version, safe in a file name or a
+// URL: the rule that manifests follow.
+func ValidVersion(v string) bool { return validVersion(v) }

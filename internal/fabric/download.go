@@ -1,0 +1,224 @@
+package fabric
+
+import (
+	"context"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"hash"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	defaultIdle = 30 * time.Second
+	// maxLauncher is far above the real launcher, which is a few hundred KiB.
+	maxLauncher = 64 << 20
+	// maxGameJar bounds the size that a version document may declare.
+	maxGameJar = 1 << 30
+)
+
+// maxJSON caps the JSON documents read from the network. A variable so tests
+// need not send megabytes.
+var maxJSON int64 = 8 << 20
+
+var errIdle = errors.New("no data received")
+
+// checkURL accepts https URLs, and plain http only for loopback hosts, which
+// is how tests reach their local servers.
+func checkURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err == nil && u.Host != "" && u.Hostname() != "" {
+		if u.Scheme == "https" || u.Scheme == "http" && isLoopback(u.Hostname()) {
+			return nil
+		}
+	}
+	return fail("fabric.insecure_url", raw)
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// body is a response body that gives up when no byte arrives for a while, so
+// that a slow link works but a stalled one does not hang.
+type body struct {
+	io.ReadCloser
+	timer    *time.Timer
+	idle     time.Duration
+	cancel   context.CancelFunc
+	timedOut *atomic.Bool
+}
+
+func (b *body) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF && b.timedOut.Load() {
+		err = errIdle
+	}
+	b.timer.Reset(b.idle)
+	return n, err
+}
+
+func (b *body) Close() error {
+	b.timer.Stop()
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
+
+// get starts a GET of raw and returns its body. The caller closes it.
+func (c *Client) get(ctx context.Context, raw string) (*body, *http.Response, error) {
+	if err := checkURL(raw); err != nil {
+		return nil, nil, err
+	}
+	idle := c.IdleTimeout
+	if idle <= 0 {
+		idle = defaultIdle
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(idle, func() { timedOut.Store(true); cancel() })
+	req, err := http.NewRequestWithContext(rctx, http.MethodGet, raw, nil)
+	if err != nil {
+		timer.Stop()
+		cancel()
+		return nil, nil, fail("fabric.fetch_failed", raw, err.Error())
+	}
+	version := c.Version
+	if version == "" {
+		version = "dev"
+	}
+	req.Header.Set("User-Agent", "mcsctl/"+version)
+	hc := http.Client{CheckRedirect: checkRedirect}
+	if c.HTTP != nil {
+		hc = *c.HTTP
+		hc.CheckRedirect = checkRedirect
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		timer.Stop()
+		cancel()
+		return nil, nil, c.netErr(ctx, raw, err, timedOut.Load())
+	}
+	b := &body{ReadCloser: resp.Body, timer: timer, idle: idle, cancel: cancel, timedOut: &timedOut}
+	if resp.StatusCode != http.StatusOK {
+		b.Close()
+		return nil, nil, fail("fabric.http_status", raw, strconv.Itoa(resp.StatusCode))
+	}
+	return b, resp, nil
+}
+
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	return checkURL(req.URL.String())
+}
+
+// netErr turns an error of the transport into one for the user. A cancelled
+// context is passed on as is.
+func (c *Client) netErr(ctx context.Context, raw string, err error, timedOut bool) error {
+	var te *Error
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.As(err, &te):
+		return te // a refused redirect
+	case timedOut || errors.Is(err, errIdle):
+		return fail("fabric.timeout", raw)
+	}
+	return fail("fabric.fetch_failed", raw, err.Error())
+}
+
+// readAll reads at most max bytes of the response of raw.
+func (c *Client) readAll(ctx context.Context, raw string, max int64) ([]byte, error) {
+	b, _, err := c.get(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	defer b.Close()
+	data, err := io.ReadAll(io.LimitReader(b, max+1))
+	if err != nil {
+		return nil, c.netErr(ctx, raw, err, false)
+	}
+	if int64(len(data)) > max {
+		return nil, fail("fabric.too_big", raw)
+	}
+	return data, nil
+}
+
+func (c *Client) getJSON(ctx context.Context, raw string, v any) error {
+	data, err := c.readAll(ctx, raw, maxJSON)
+	if err != nil {
+		return err
+	}
+	return decode(raw, data, v)
+}
+
+func decode(raw string, data []byte, v any) error {
+	if err := json.Unmarshal(data, v); err != nil {
+		return fail("fabric.bad_response", raw, err.Error())
+	}
+	return nil
+}
+
+// download saves the response of raw to path, reading at most max bytes. If
+// wantSum is not empty it must be the hex digest of the content, made with h.
+// It returns the digest. A response of another size than want (when not 0) is
+// an error.
+func (c *Client) download(ctx context.Context, raw, path string, max, want int64, h hash.Hash, wantSum string) (string, error) {
+	b, resp, err := c.get(ctx, raw)
+	if err != nil {
+		return "", err
+	}
+	defer b.Close()
+	if resp.ContentLength > max {
+		return "", fail("fabric.too_big", raw)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", ioErr(path, err)
+	}
+	defer f.Close()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(b, max+1))
+	if err != nil {
+		if _, ok := err.(*os.PathError); ok {
+			return "", ioErr(path, err)
+		}
+		return "", c.netErr(ctx, raw, err, false)
+	}
+	if n > max {
+		return "", fail("fabric.too_big", raw)
+	}
+	if err := f.Close(); err != nil {
+		return "", ioErr(path, err)
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	if want != 0 && n != want || wantSum != "" && sum != wantSum {
+		return "", fail("fabric.checksum", raw)
+	}
+	return sum, nil
+}
+
+func newSHA1() hash.Hash   { return sha1.New() }
+func newSHA256() hash.Hash { return sha256.New() }
+
+func ioErr(path string, err error) error {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return &Error{Msg: msg("fabric.io", path, err.Error()), Err: err}
+}
