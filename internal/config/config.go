@@ -10,8 +10,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -113,13 +116,17 @@ func parse(data []byte) (Config, error) {
 		return Config{}, problem("config.invalid", err.Error())
 	}
 
+	if err := checkKeys(raw); err != nil {
+		return Config{}, err
+	}
+
 	v := viper.New()
 	v.SetConfigType("toml")
 	if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
 		return Config{}, problem("config.invalid", err.Error())
 	}
 	c := Default()
-	// Strict: unknown settings are errors, and "5" is not a number.
+	// Strict about types: "5" is not a number.
 	err := v.UnmarshalExact(&c, func(dc *mapstructure.DecoderConfig) { dc.WeaklyTypedInput = false })
 	if err != nil {
 		return Config{}, problem("config.invalid", err.Error())
@@ -131,7 +138,8 @@ func parse(data []byte) (Config, error) {
 }
 
 var (
-	memoryRe = regexp.MustCompile(`^[0-9]+[MG]$`)
+	// No leading zero: 0G and 00M are not a memory size.
+	memoryRe = regexp.MustCompile(`^[1-9][0-9]*[MG]$`)
 	windowRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$`)
 )
 
@@ -139,8 +147,8 @@ func validate(c Config) error {
 	if c.Server.Memory != "" && !memoryRe.MatchString(c.Server.Memory) {
 		return problem("config.bad_memory", "server.memory")
 	}
-	// A bare number such as every = 24 decodes as 24ns, so durations that must
-	// be positive are required to be at least a second.
+	// Sub-second values are almost certainly a mistake (bare numbers are
+	// already rejected by checkKeys).
 	for _, d := range []struct {
 		name string
 		v    time.Duration
@@ -168,6 +176,9 @@ func validate(c Config) error {
 			return problem("config.bad_number", n.name, strconv.Itoa(n.min))
 		}
 	}
+	if !filepath.IsAbs(c.Backups.Dir) {
+		return problem("config.bad_path", "backups.dir")
+	}
 	if !windowRe.MatchString(c.Updates.Window) {
 		return problem("config.bad_window", "updates.window")
 	}
@@ -175,6 +186,43 @@ func validate(c Config) error {
 		return err
 	}
 	return oneOf("ui.language", c.UI.Language, "auto", "en", "es")
+}
+
+// checkKeys rejects what Viper would let through: names that are not exactly
+// the documented lowercase ones (it lowercases keys, so Keep_Days would load),
+// empty unknown tables, fractional integers, and durations that are not strings.
+func checkKeys(raw map[string]any) error {
+	tables := map[string]bool{}
+	for k := range settings {
+		tables[strings.SplitN(k, ".", 2)[0]] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(raw)) {
+		if !tables[name] {
+			return problem("config.unknown_setting", name)
+		}
+		m, ok := raw[name].(map[string]any)
+		if !ok {
+			continue // a type error, reported by the decoder
+		}
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			full := name + "." + k
+			st, ok := settings[full]
+			if !ok {
+				return problem("config.unknown_setting", full)
+			}
+			switch st.kind {
+			case kDuration:
+				if _, ok := m[k].(string); !ok {
+					return problem("config.bad_duration", full)
+				}
+			case kInt:
+				if _, ok := m[k].(float64); ok {
+					return problem("config.bad_number", full, strconv.Itoa(st.min))
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func oneOf(name, v string, allowed ...string) error {
@@ -195,43 +243,47 @@ func Create(path string, c Config) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	data := []byte(render(c))
+	if _, err := parse(data); err != nil {
+		return err
+	}
 	// 0664: the file is edited by members of the minecraft group.
-	return fsutil.WriteAtomic(path, []byte(render(c)), 0o664)
+	return fsutil.WriteAtomic(path, data, 0o664)
 }
 
 func render(c Config) string {
 	return fmt.Sprintf(`[server]
 # Empty means setup picks a value from the machine's memory.
-memory = %q
-stop_timeout = %q
+memory = %s
+stop_timeout = %s
 
 [backups]
-every = %q
+every = %s
 keep_automatic = %d
 keep_before_change = %d
-warn_players = %q
+warn_players = %s
 stop_server = %t
-dir = %q
+dir = %s
 
 [updates]
-mode = %q # notify, auto, off
-check_every = %q
-window = %q # local time
+mode = %s # notify, auto, off
+check_every = %s
+window = %s # local time
 loader = %t
 
 [logs]
 keep_days = %d
 
 [ui]
-language = %q # auto, en, es
+language = %s # auto, en, es
 mouse = %t
 `,
-		c.Server.Memory, fmtDuration(c.Server.StopTimeout),
-		fmtDuration(c.Backups.Every), c.Backups.KeepAutomatic, c.Backups.KeepBeforeChange,
-		fmtDuration(c.Backups.WarnPlayers), c.Backups.StopServer, c.Backups.Dir,
-		c.Updates.Mode, fmtDuration(c.Updates.CheckEvery), c.Updates.Window, c.Updates.Loader,
+		tomlString(c.Server.Memory), tomlString(fmtDuration(c.Server.StopTimeout)),
+		tomlString(fmtDuration(c.Backups.Every)), c.Backups.KeepAutomatic, c.Backups.KeepBeforeChange,
+		tomlString(fmtDuration(c.Backups.WarnPlayers)), c.Backups.StopServer, tomlString(c.Backups.Dir),
+		tomlString(c.Updates.Mode), tomlString(fmtDuration(c.Updates.CheckEvery)), tomlString(c.Updates.Window), c.Updates.Loader,
 		c.Logs.KeepDays,
-		c.UI.Language, c.UI.Mouse)
+		tomlString(c.UI.Language), c.UI.Mouse)
 }
 
 func fmtDuration(d time.Duration) string {
@@ -244,4 +296,30 @@ func fmtDuration(d time.Duration) string {
 		return strconv.FormatInt(int64(d/time.Second), 10) + "s"
 	}
 	return d.String()
+}
+
+// tomlString renders s as a TOML basic string. Go's %q is not usable: it emits
+// escapes such as \x01 that TOML does not have.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

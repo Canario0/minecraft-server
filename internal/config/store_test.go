@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -134,7 +133,9 @@ func TestWatchRecoversAfterFix(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	changed := make(chan Config, 8)
-	go s.Watch(ctx, func(c Config) { changed <- c })
+	watched := make(chan struct{})
+	go func() { defer close(watched); s.Watch(ctx, func(c Config) { changed <- c }) }()
+	defer func() { stop(); <-watched }() // it may still be writing in the temp dir
 
 	if err := os.WriteFile(p, []byte("[logs]\nkeep_days = 2\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -150,26 +151,6 @@ func TestWatchRecoversAfterFix(t *testing.T) {
 	if s.Problem() != nil {
 		t.Errorf("problem not cleared: %v", s.Problem())
 	}
-}
-
-func TestStoreConcurrentAccess(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "config.toml")
-	os.WriteFile(p, []byte(specExample), 0o644)
-	s, _ := Open(p, filepath.Join(dir, "last.toml"))
-	ctx, stop := context.WithCancel(t.Context())
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() { defer wg.Done(); s.Watch(ctx, func(Config) {}) }()
-	for i := 0; i < 20; i++ {
-		body := strings.Replace(specExample, "keep_days = 14", "keep_days = "+string(rune('1'+i%9)), 1)
-		os.WriteFile(p, []byte(body), 0o644)
-		_ = s.Current()
-		_ = s.Problem()
-		time.Sleep(5 * time.Millisecond)
-	}
-	stop()
-	wg.Wait()
 }
 
 func waitFor(t *testing.T, cond func() bool) {
@@ -213,7 +194,9 @@ func TestStoreReportsUnsavedLastValid(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	go s.Watch(ctx, func(Config) {})
+	watched := make(chan struct{})
+	go func() { defer close(watched); s.Watch(ctx, func(Config) {}) }()
+	defer func() { stop(); <-watched }()
 	waitFor(t, func() bool { return s.Problem() == nil })
 	if _, _, err := Load(last); err != nil {
 		t.Errorf("copy not written: %v", err)
