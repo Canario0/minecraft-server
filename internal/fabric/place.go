@@ -1,0 +1,279 @@
+package fabric
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"syscall"
+
+	"github.com/Canario0/minecraft-server/internal/instance"
+)
+
+// link is os.Link; tests replace it.
+var link = os.Link
+
+// mark is something this install put on disk, and how to recognise it later.
+type mark struct {
+	path string
+	info os.FileInfo
+}
+
+// target is the server directory of an install. It holds the lock on it and
+// remembers everything it created, so that failure can remove exactly that.
+type target struct {
+	dir     string
+	lock    *os.File
+	created []mark // directories made for dir, outermost first
+	placed  []mark // what place put in dir, in order
+	staged  bool   // .mcsctl is ours to remove
+	done    bool   // the manifest is in place: the install succeeded
+}
+
+func (t *target) stage() string { return filepath.Join(t.dir, ".mcsctl") }
+
+// open finds or creates dir and locks it. A symlink to a directory is fine; a
+// broken one is an error and is left alone.
+func open(dir string) (*target, error) {
+	t := &target{dir: dir}
+	fi, err := os.Lstat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := t.makeDirs(); err != nil {
+			t.rollback()
+			return nil, err
+		}
+	case err != nil:
+		return nil, ioErr(dir, err)
+	default:
+		if fi.Mode()&os.ModeSymlink != 0 {
+			fi, err = os.Stat(dir)
+		}
+		if err != nil || !fi.IsDir() {
+			return nil, fail("fabric.bad_dir", dir)
+		}
+	}
+	if err := t.acquire(); err != nil {
+		t.rollback()
+		return nil, err
+	}
+	return t, nil
+}
+
+// makeDirs creates dir and the parents that are missing, one at a time, and
+// remembers each one that this call made.
+func (t *target) makeDirs() error {
+	var missing []string
+	for p := t.dir; ; p = filepath.Dir(p) {
+		if _, err := os.Lstat(p); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return ioErr(p, err)
+		}
+		missing = append(missing, p)
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		err := os.Mkdir(missing[i], 0o755)
+		if errors.Is(err, os.ErrExist) {
+			continue // somebody else made it: not ours
+		}
+		if err != nil {
+			return ioErr(missing[i], err)
+		}
+		info, err := os.Lstat(missing[i])
+		if err != nil {
+			return ioErr(missing[i], err)
+		}
+		t.created = append(t.created, mark{missing[i], info})
+	}
+	return nil
+}
+
+// acquire takes an exclusive lock on the directory itself, so that there is no
+// lock file to leave behind. The lock goes with the process.
+func (t *target) acquire() error {
+	f, err := os.Open(t.dir)
+	if err != nil {
+		return ioErr(t.dir, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return fail("fabric.busy", t.dir)
+		}
+		return ioErr(t.dir, err)
+	}
+	// The path may have been swapped for another directory before the lock.
+	locked, err1 := f.Stat()
+	now, err2 := os.Stat(t.dir)
+	if err1 != nil || err2 != nil || !os.SameFile(locked, now) {
+		f.Close()
+		return fail("fabric.bad_dir", t.dir)
+	}
+	t.lock = f
+	return nil
+}
+
+func (t *target) release() {
+	if t.lock != nil {
+		t.lock.Close()
+	}
+}
+
+// checkEmpty fails with ErrNotEmpty unless dir holds nothing but a real
+// directory called .mcsctl.
+func (t *target) checkEmpty() error {
+	entries, err := os.ReadDir(t.dir)
+	if err != nil {
+		return ioErr(t.dir, err)
+	}
+	for _, e := range entries {
+		if e.Name() == ".mcsctl" && e.Type().IsDir() {
+			continue
+		}
+		return &Error{Msg: msg("fabric.not_empty", t.dir), Err: instance.ErrNotEmpty}
+	}
+	return nil
+}
+
+// begin checks that dir is empty and starts a clean .mcsctl. With the lock
+// held, what is in there is the leftover of a killed run.
+func (t *target) begin() error {
+	if err := t.checkEmpty(); err != nil {
+		return err
+	}
+	t.staged = true
+	if err := os.RemoveAll(t.stage()); err != nil {
+		return ioErr(t.stage(), err)
+	}
+	if err := os.Mkdir(t.stage(), 0o755); err != nil {
+		return ioErr(t.stage(), err)
+	}
+	return nil
+}
+
+// place moves the staged server into dir without replacing anything, the
+// manifest last. If something of those names is already there, it fails with
+// ErrNotEmpty and leaves it alone.
+func (t *target) place(stage, gameJar string) error {
+	if err := t.checkEmpty(); err != nil {
+		return err
+	}
+	fabricDir := ".fabric"
+	serverDir := filepath.Join(fabricDir, "server")
+	for _, dir := range []string{fabricDir, serverDir} {
+		if err := t.mkdir(dir); err != nil {
+			return err
+		}
+	}
+	for _, rel := range []string{"fabric-server-launch.jar", filepath.Join(serverDir, gameJar), "eula.txt", "mcsctl.json"} {
+		if err := t.file(stage, rel); err != nil {
+			return err
+		}
+	}
+	t.done = true
+	return nil
+}
+
+func (t *target) record(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return ioErr(path, err)
+	}
+	t.placed = append(t.placed, mark{path, info})
+	return nil
+}
+
+func (t *target) mkdir(rel string) error {
+	path := filepath.Join(t.dir, rel)
+	if err := os.Mkdir(path, 0o755); err != nil {
+		return exists(path, err)
+	}
+	return t.record(path)
+}
+
+// file moves the staged file to dir, failing if the destination exists. It
+// links and then removes the staged name; where hard links do not work it
+// copies into a file it creates exclusively.
+func (t *target) file(stage, rel string) error {
+	src, dst := filepath.Join(stage, rel), filepath.Join(t.dir, rel)
+	err := link(src, dst)
+	if err == nil {
+		if err := t.record(dst); err != nil {
+			return err
+		}
+		os.Remove(src) // the stage is removed anyway
+		return nil
+	}
+	if errors.Is(err, os.ErrExist) {
+		return exists(dst, err)
+	}
+	return t.copyFile(src, dst)
+}
+
+func (t *target) copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return ioErr(src, err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return exists(dst, err)
+	}
+	if err := t.record(dst); err != nil {
+		out.Close()
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return ioErr(dst, err)
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return ioErr(dst, err)
+	}
+	if err := out.Close(); err != nil {
+		return ioErr(dst, err)
+	}
+	return nil
+}
+
+// exists turns "something is already there" into ErrNotEmpty.
+func exists(path string, err error) error {
+	if errors.Is(err, os.ErrExist) {
+		return &Error{Msg: msg("fabric.not_empty", filepath.Dir(path)), Err: instance.ErrNotEmpty}
+	}
+	return ioErr(path, err)
+}
+
+// rollback removes what this install put in place, in reverse, then the
+// directories it created. It only removes an entry that is still the one it
+// made, and a directory only if it is empty: whatever else appeared stays.
+func (t *target) rollback() error {
+	var errs []error
+	for _, list := range [][]mark{t.placed, t.created} {
+		for i := len(list) - 1; i >= 0; i-- {
+			m := list[i]
+			cur, err := os.Lstat(m.path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				errs = append(errs, ioErr(m.path, err))
+				continue
+			}
+			if !os.SameFile(cur, m.info) {
+				continue
+			}
+			if err := os.Remove(m.path); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+				errs = append(errs, ioErr(m.path, err))
+			}
+		}
+	}
+	t.placed, t.created = nil, nil
+	return errors.Join(errs...)
+}

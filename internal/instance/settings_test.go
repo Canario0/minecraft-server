@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 func TestBaseline(t *testing.T) {
@@ -47,4 +49,15 @@ func parseMust(t *testing.T, data []byte) map[string]string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+func TestBaselineErrorsAreTranslatable(t *testing.T) {
+	err := ApplyBaseline(filepath.Join(t.TempDir(), "missing"))
+	var m interface{ Message() i18n.Message }
+	if !errors.As(err, &m) || m.Message().Key != "instance.cannot_write" {
+		t.Fatalf("err = %T %v", err, err)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Error("cause lost")
+	}
 }

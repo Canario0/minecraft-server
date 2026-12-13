@@ -53,3 +53,14 @@ func (e *MismatchError) Message() i18n.Message {
 	}
 	return i18n.Message{Key: "instance.mismatch", Args: []string{e.Manifest, e.Jar, e.World}}
 }
+
+// unwritable reports that path could not be written. Unlike unreadable it keeps
+// os.ErrExist visible, which callers rely on.
+func unwritable(path string, err error) error {
+	reason := err
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		reason = pe.Err
+	}
+	return &ProblemError{Msg: i18n.Message{Key: "instance.cannot_write", Args: []string{path, reason.Error()}}, Err: err}
+}

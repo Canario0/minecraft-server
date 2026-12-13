@@ -133,7 +133,10 @@ func (c *Client) Resolve(ctx context.Context, game string) (Release, error) {
 			r.Installer = v
 		}
 	}
-	return r, c.resolveMojang(ctx, &r)
+	if err := c.resolveMojang(ctx, &r); err != nil {
+		return Release{}, err
+	}
+	return r, nil
 }
 
 func (c *Client) resolveMojang(ctx context.Context, r *Release) error {
@@ -151,7 +154,7 @@ func (c *Client) resolveMojang(ctx context.Context, r *Release) error {
 			continue
 		}
 		if !sha1Re.MatchString(v.SHA1) {
-			return fail("fabric.bad_response", manifestURL, "sha1 of "+r.Game)
+			return fail("fabric.bad_manifest_sha1", r.Game)
 		}
 		data, err := c.readAll(ctx, v.URL, maxJSON)
 		if err != nil {
@@ -188,7 +191,7 @@ func (r *Release) fromVersionDoc(docURL string, data []byte) error {
 		if errors.As(err, &te) && te.Msg.Key == "fabric.insecure_url" {
 			return err
 		}
-		return fail("fabric.bad_response", docURL, "downloads.server")
+		return fail("fabric.bad_version_doc", docURL)
 	}
 	return nil
 }
@@ -216,11 +219,13 @@ func (r Release) validate() error {
 // It writes eula.txt with eula=true: the caller must call Install only after
 // the person accepted Mojang's EULA.
 //
-// Everything is downloaded and verified in dir/.mcsctl and moved into place at
-// the end, with the manifest last, so a directory with a manifest is a finished
-// server. On error or cancellation Install removes what it created. A previous
-// run that was killed may have left files in .mcsctl; they are discarded. If it
-// was killed after moving files into place, dir is not empty and Install
+// Install holds a lock on dir, so a second install in it fails with a message
+// instead of interfering. Everything is downloaded and verified in dir/.mcsctl
+// and then placed without replacing anything, the manifest last: a directory
+// with a manifest is a finished server. On error or cancellation Install
+// removes exactly what it created, never anything else, and reports a failure
+// to do so along with the error. Leftovers of a killed run in .mcsctl are
+// discarded. If it was killed after placing files, dir is not empty and Install
 // refuses with instance.ErrNotEmpty.
 //
 // progress, which may be nil, receives i18n keys describing each step.
@@ -233,17 +238,28 @@ func (c *Client) Install(ctx context.Context, dir string, r Release, progress fu
 			progress(key)
 		}
 	}
-	undo, err := prepare(dir)
+	t, err := open(dir)
 	if err != nil {
 		return m, err
 	}
 	defer func() {
-		if err != nil {
-			undo()
+		if t.staged {
+			// After the manifest is in place a leftover stage is harmless.
+			if rmErr := os.RemoveAll(t.stage()); rmErr != nil && !t.done {
+				err = errors.Join(err, ioErr(t.stage(), rmErr))
+			}
 		}
+		if err != nil && !t.done {
+			if rbErr := t.rollback(); rbErr != nil {
+				err = errors.Join(err, rbErr)
+			}
+		}
+		t.release()
 	}()
-	stage := filepath.Join(dir, ".mcsctl", "stage")
-	defer os.RemoveAll(filepath.Join(dir, ".mcsctl"))
+	if err := t.begin(); err != nil {
+		return m, err
+	}
+	stage := filepath.Join(t.stage(), "stage")
 	if err := os.MkdirAll(filepath.Join(stage, ".fabric", "server"), 0o755); err != nil {
 		return m, ioErr(stage, err)
 	}
@@ -279,58 +295,7 @@ func (c *Client) Install(ctx context.Context, dir string, r Release, progress fu
 	}
 
 	step("fabric.step.install")
-	return m, moveIn(stage, dir)
-}
-
-// prepare makes sure dir exists and is empty, apart from .mcsctl, and returns
-// what removes what it created.
-func prepare(dir string) (undo func(), err error) {
-	entries, err := os.ReadDir(dir)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		// remember the topmost directory that is missing
-		top := dir
-		for parent := filepath.Dir(top); ; parent = filepath.Dir(parent) {
-			if _, err := os.Lstat(parent); err == nil || filepath.Dir(parent) == parent {
-				break
-			}
-			top = parent
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			os.RemoveAll(top)
-			return nil, ioErr(dir, err)
-		}
-		return func() { os.RemoveAll(top) }, nil
-	case err != nil:
-		return nil, ioErr(dir, err)
-	}
-	for _, e := range entries {
-		// Leftovers of a killed run do not count, but a file of that name does.
-		if e.Name() == ".mcsctl" && e.Type().IsDir() {
-			continue
-		}
-		return nil, &Error{Msg: msg("fabric.not_empty", dir), Err: instance.ErrNotEmpty}
-	}
-	os.RemoveAll(filepath.Join(dir, ".mcsctl"))
-	return func() {
-		// dir was empty, so anything of these names was put there by moveIn.
-		for _, rel := range moved {
-			os.RemoveAll(filepath.Join(dir, rel))
-		}
-	}, nil
-}
-
-// moved lists what Install puts in dir, the manifest last.
-var moved = []string{"fabric-server-launch.jar", ".fabric", "eula.txt", "mcsctl.json"}
-
-// moveIn moves the staged files into dir, the manifest last.
-func moveIn(stage, dir string) error {
-	for _, rel := range moved {
-		if err := os.Rename(filepath.Join(stage, rel), filepath.Join(dir, rel)); err != nil {
-			return ioErr(filepath.Join(dir, rel), err)
-		}
-	}
-	return nil
+	return m, t.place(stage, filepath.Base(instance.GameJar(stage, m)))
 }
 
 func sha1Hex(data []byte) string {

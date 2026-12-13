@@ -124,6 +124,13 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("too many redirects")
 	}
+	// A redirect never takes a connection from https to plain http, not even to
+	// loopback.
+	for _, v := range via {
+		if v.URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return fail("fabric.insecure_url", req.URL.String())
+		}
+	}
 	return checkURL(req.URL.String())
 }
 
@@ -216,9 +223,17 @@ func newSHA1() hash.Hash   { return sha1.New() }
 func newSHA256() hash.Hash { return sha256.New() }
 
 func ioErr(path string, err error) error {
+	reason := err
 	var pe *os.PathError
-	if errors.As(err, &pe) {
-		err = pe.Err
+	var le *os.LinkError
+	var se *os.SyscallError
+	switch {
+	case errors.As(err, &pe):
+		reason = pe.Err
+	case errors.As(err, &le):
+		reason = le.Err
+	case errors.As(err, &se):
+		reason = se.Err
 	}
-	return &Error{Msg: msg("fabric.io", path, err.Error()), Err: err}
+	return &Error{Msg: msg("fabric.io", path, reason.Error()), Err: err}
 }

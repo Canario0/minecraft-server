@@ -23,18 +23,19 @@ op-permission-level=2
 // ApplyBaseline creates server.properties in dir with the baseline settings. It
 // fails, wrapping os.ErrExist, if the file is already there.
 func ApplyBaseline(dir string) error {
-	f, err := os.OpenFile(filepath.Join(dir, "server.properties"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	path := filepath.Join(dir, "server.properties")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return err
+		return unwritable(path, err)
 	}
 	if _, err := f.WriteString(baseline); err != nil {
 		f.Close()
-		os.Remove(f.Name())
-		return err
+		os.Remove(path)
+		return unwritable(path, err)
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(f.Name())
-		return err
+		os.Remove(path)
+		return unwritable(path, err)
 	}
 	return nil
 }
