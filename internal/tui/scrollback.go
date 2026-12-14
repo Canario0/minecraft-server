@@ -97,7 +97,7 @@ func (s *scrollback) add(ls []logs.Line, now time.Time) {
 			over = min(over, max(0, s.last-keep))
 		}
 		s.dropFirst(over)
-		s.dropLast()
+		s.dropLast(len(s.lines) - maxLines)
 	}
 	s.settle()
 }
@@ -110,10 +110,16 @@ func (s *scrollback) prepend(p logs.Page, now time.Time) {
 	}
 	s.last += len(older)
 	s.lines, s.top = append(older, s.lines...), p.Prev
-	if s.live {
-		s.dropFirst(len(s.lines) - maxLines)
+	if over := len(s.lines) - maxLines; over > 0 {
+		// The ones after what is shown make room. If they are not enough, this page came
+		// late, and a part of it is dropped instead.
+		last := 0
+		if !s.live {
+			last = min(over, max(0, s.below()-margin))
+		}
+		s.dropLast(last)
+		s.dropFirst(over - last)
 	}
-	s.dropLast()
 	s.settle()
 }
 
@@ -127,12 +133,12 @@ func (s *scrollback) dropFirst(n int) {
 	s.last = max(0, s.last-n)
 }
 
-// dropLast makes room by the end.
-func (s *scrollback) dropLast() {
-	if len(s.lines) > maxLines {
-		s.lines = slices.Delete(s.lines, maxLines, len(s.lines))
-		s.end, s.cut = s.lines[maxLines-1].at, true
+func (s *scrollback) dropLast(n int) {
+	if n <= 0 {
+		return
 	}
+	s.lines = slices.Delete(s.lines, len(s.lines)-n, len(s.lines))
+	s.end, s.cut = s.lines[len(s.lines)-1].at, true
 }
 
 func (s *scrollback) wantsOlder() bool { return s.top != nil && s.last < margin }

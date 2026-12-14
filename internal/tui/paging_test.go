@@ -3,12 +3,14 @@ package tui
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // whole fails if the lines in memory are not a piece of the log.
@@ -67,6 +69,23 @@ func TestLateOlderPage(t *testing.T) {
 	r.whole("after the late page")
 }
 
+// The place is near the end of a full memory when the older page comes.
+func TestLateOlderPageKeepsThePlace(t *testing.T) {
+	r, answer := late(t, 3000)
+	r.s.say(numbered(3000, 4500)...)
+	r.until("it is full", func() bool { return len(r.m.console.log.lines) == maxLines })
+	for r.m.console.log.last < 1900 {
+		r.keys("pgdown")
+	}
+	before := r.numbers()
+	answer()
+	r.until("the page comes", func() bool { return r.m.console.asking == 0 })
+	if after := r.numbers(); !slices.Equal(before, after) {
+		t.Errorf("it moved from %v to %v", before, after)
+	}
+	r.whole("after the late page")
+}
+
 // The page comes after asking for the end, and before it.
 func TestLateOlderPageAfterEnd(t *testing.T) {
 	r, answer := late(t, 3000)
@@ -96,65 +115,112 @@ func TestLateOlderPageAfterEnd(t *testing.T) {
 	r.whole("after everything")
 }
 
-func TestRandomPaging(t *testing.T) {
-	for seed := range uint64(6) {
-		rnd := rand.New(rand.NewPCG(seed, 1))
-		s := newService()
-		total := 3000
-		s.say(numbered(0, total)...)
-		r := newRig(t, s, "en", 80, 24)
-		r.keys("2")
-		r.shows("line 002999.")
-		var late chan struct{}
-		for step := range 150 {
-			what := fmt.Sprintf("seed %d, step %d", seed, step)
-			switch n := rnd.IntN(20); {
-			case n < 6:
-				for range 1 + rnd.IntN(30) {
-					r.keys("pgup")
-				}
-			case n < 10:
-				for range 1 + rnd.IntN(30) {
-					r.keys("pgdown")
-				}
-			case n < 12:
-				r.keys("end")
-			case n < 15:
-				more := 1 + rnd.IntN(700)
-				s.say(numbered(total, total+more)...)
-				total += more
-			case n < 17:
-				r.send(tea.WindowSizeMsg{Width: 20 + rnd.IntN(100), Height: 8 + rnd.IntN(40)})
-			case late == nil:
-				late = make(chan struct{})
-				s.change(func() { s.waits["older"] = late })
-			default:
-				s.change(func() { delete(s.waits, "older") })
-				close(late)
-				late = nil
+// still lets the model work for a moment, and fails if the log moves by itself in the
+// screen of somebody who is not at the end.
+func (r *rig) still(what string, d time.Duration) {
+	r.t.Helper()
+	log := &r.m.console.log
+	shown := func() (rows []string) {
+		for _, row := range log.view(r.m.look) {
+			rows = append(rows, ansi.Strip(row))
+		}
+		return rows
+	}
+	for end := time.After(d); ; {
+		select {
+		case m := <-r.msgs:
+			r.text() // the notices share out the rows when it is drawn
+			live, h, before := log.live, log.h, shown()
+			r.send(m)
+			if fed, ok := m.(feedMsg); live || ok && fed.page != nil {
+				continue // at the end, or going there
 			}
-			r.whole(what)
-			r.idle(time.Duration(rnd.IntN(2000)) * time.Microsecond)
-			r.whole(what)
+			r.text()
+			after := shown()
+			if log.live {
+				r.t.Fatalf("%s: %T takes it to the end", what, m)
+			}
+			// The last row is the one that stays if there is room for more or fewer.
+			n := min(len(before), len(after))
+			if h == log.h && len(before) != len(after) || !slices.Equal(before[len(before)-n:], after[len(after)-n:]) {
+				r.t.Fatalf("%s: %T moves it from\n%s\nto\n%s", what, m, strings.Join(before, "\n"), strings.Join(after, "\n"))
+			}
+		case <-end:
+			return
 		}
-		if s.change(func() { delete(s.waits, "older") }); late != nil {
-			close(late)
-		}
+	}
+}
 
-		// All of it can still be read, from the end to the beginning.
-		r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-		r.keys("end")
-		r.shows(fmt.Sprintf("line %06d.", total-1))
-		for low, end := total, time.Now().Add(patience); low > 0; {
-			ns := r.numbers()
-			if len(ns) == 0 || ns[len(ns)-1] < low-1 || time.Now().After(end) {
-				t.Fatalf("seed %d: after %d comes %v", seed, low, ns)
+func TestRandomPaging(t *testing.T) {
+	seeds := [][2]uint64{{18, 77}} // it found a jump with a late page
+	for seed := range uint64(12) {
+		seeds = append(seeds, [2]uint64{seed, 1}, [2]uint64{seed, 77})
+	}
+	for _, seed := range seeds {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
+			readRandomly(t, rand.New(rand.NewPCG(seed[0], seed[1])))
+		})
+	}
+}
+
+func readRandomly(t *testing.T, rnd *rand.Rand) {
+	t.Helper()
+	s := newService()
+	total := 3000
+	s.say(numbered(0, total)...)
+	r := newRig(t, s, "en", 80, 24)
+	r.keys("2")
+	r.shows("line 002999.")
+	var late chan struct{}
+	for step := range 150 {
+		what := fmt.Sprintf("step %d", step)
+		switch n := rnd.IntN(20); {
+		case n < 6:
+			for range 1 + rnd.IntN(30) {
+				r.keys("pgup")
 			}
-			low = min(low, ns[0])
-			r.keys("pgup")
-			r.idle(200 * time.Microsecond)
-			r.whole("going up")
+		case n < 10:
+			for range 1 + rnd.IntN(30) {
+				r.keys("pgdown")
+			}
+		case n < 12:
+			r.keys("end")
+		case n < 15:
+			more := 1 + rnd.IntN(700)
+			s.say(numbered(total, total+more)...)
+			total += more
+		case n < 17:
+			r.send(tea.WindowSizeMsg{Width: 20 + rnd.IntN(100), Height: 8 + rnd.IntN(40)})
+		case late == nil:
+			late = make(chan struct{})
+			s.change(func() { s.waits["older"] = late })
+		default:
+			s.change(func() { delete(s.waits, "older") })
+			close(late)
+			late = nil
 		}
+		r.whole(what)
+		r.still(what, time.Duration(rnd.IntN(2000))*time.Microsecond)
+		r.whole(what)
+	}
+	if s.change(func() { delete(s.waits, "older") }); late != nil {
+		close(late)
+	}
+
+	// All of it can still be read, from the end to the beginning.
+	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	r.keys("end")
+	r.shows(fmt.Sprintf("line %06d.", total-1))
+	for low, end := total, time.Now().Add(patience); low > 0; {
+		ns := r.numbers()
+		if len(ns) == 0 || ns[len(ns)-1] < low-1 || time.Now().After(end) {
+			t.Fatalf("after %d comes %v", low, ns)
+		}
+		low = min(low, ns[0])
+		r.keys("pgup")
+		r.idle(200 * time.Microsecond)
+		r.whole("going up")
 	}
 }
 

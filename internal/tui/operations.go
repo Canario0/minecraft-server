@@ -133,7 +133,7 @@ func (m *model) notices(w, most int) []string {
 // question is a confirmation that is being asked.
 type question struct {
 	kind action
-	at   time.Time // when it was asked, or when its key was last pressed
+	at   time.Time // when it was asked, or when its key or an early yes was last pressed
 	// since tells which Minecraft it is about, and how it was.
 	since time.Time
 }
@@ -158,9 +158,14 @@ func (m *model) alive() bool {
 }
 
 // confirm is for yes. It does not count just after asking: it can be the second letter of
-// a word, or the second click of a double one. Nor if the question does not fit.
+// a word, or the second click of a double one. Then the wait starts again, because it can
+// also be a key that is held down. Nor does it count if the question does not fit.
 func (m *model) confirm() tea.Cmd {
-	if m.ask == nil || m.now().Sub(m.ask.at) < m.t.answer {
+	if m.ask == nil {
+		return nil
+	}
+	if m.now().Sub(m.ask.at) < m.t.answer {
+		m.ask.at = m.now()
 		return nil
 	}
 	if page := m.page(); !page.has(yes) {

@@ -56,6 +56,33 @@ func TestTypingOnTheSummary(t *testing.T) {
 	}
 }
 
+// Who holds y after the key of a question does not confirm it.
+func TestHeldYes(t *testing.T) {
+	for _, key := range []string{"s", "r", "f"} {
+		s := newService()
+		if key == "f" {
+			s.st.Phase, s.st.StopOverdue = "stopping", true
+		}
+		r := newRig(t, s, "en", 80, 24)
+		r.until("there is a status", func() bool { return r.m.known })
+		r.keys(key)
+		r.pass(150 * time.Millisecond)
+		r.keys("y")
+		r.pass(500 * time.Millisecond)
+		for range 100 { // 3 s
+			r.keys("y")
+			r.pass(30 * time.Millisecond)
+		}
+		r.idle(5 * time.Millisecond)
+		if dangerous(s) != 0 {
+			t.Fatalf("%s: holding y confirms: %v", key, s.all())
+		}
+		r.pass(time.Second)
+		r.keys("y")
+		r.until("one y after a pause confirms", func() bool { return dangerous(s) == 1 })
+	}
+}
+
 // Any key that is not an answer takes the question away, and does nothing else.
 func TestOtherKeysCloseTheQuestion(t *testing.T) {
 	s := newService()
