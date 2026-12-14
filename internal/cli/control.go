@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // connect returns a client that has already talked to the service, so whatever
@@ -22,7 +27,69 @@ func (a *app) start() *cobra.Command {
 }
 
 func (a *app) stop() *cobra.Command {
-	return a.action("stop", "cli.stopping", "cli.stopped", (*api.Client).Stop)
+	cmd := a.action("stop", "cli.stopping", "cli.stopped", (*api.Client).Stop)
+	var force, yes bool
+	cmd.Flags().BoolVar(&force, "force", false, a.text.T("cli.flag.force"))
+	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
+	normal := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if force {
+			return a.forceStop(cmd.Context(), yes)
+		}
+		return normal(cmd, args)
+	}
+	return cmd
+}
+
+// forceStop ends Minecraft without saving, if the person agrees.
+func (a *app) forceStop(ctx context.Context, yes bool) error {
+	c := api.Dial(a.p.Socket)
+	st, err := c.Status(ctx)
+	if err != nil {
+		return err
+	}
+	if phase := supervisor.Phase(st.Phase); phase == supervisor.Stopped || phase == supervisor.Failed {
+		return supervisor.ErrNotRunning
+	}
+	if !yes {
+		if !a.terminal() {
+			return fail("cli.needs_yes")
+		}
+		if !a.confirm("cli.force_confirm") {
+			return fail("cli.nothing_done")
+		}
+	}
+	a.say("cli.forcing")
+	if err := c.Kill(ctx); err != nil {
+		return err
+	}
+	for { // Kill does not wait
+		if st, err = c.Status(ctx); err != nil {
+			return err
+		}
+		switch supervisor.Phase(st.Phase) {
+		case supervisor.Stopping:
+		case supervisor.Stopped, supervisor.Failed:
+			a.say("cli.stopped")
+			return nil
+		default:
+			a.say("cli.forced_restart")
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// confirm asks a question. Only an explicit yes counts.
+func (a *app) confirm(key string) bool {
+	fmt.Fprint(a.out, a.text.T(key)+" ")
+	answer, _ := bufio.NewReader(a.in).ReadString('\n')
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer != "" && slices.Contains(strings.Fields(a.text.T("cli.yes_words")), answer)
 }
 
 func (a *app) restart() *cobra.Command {

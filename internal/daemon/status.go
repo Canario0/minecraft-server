@@ -10,6 +10,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // Status never waits for an operation, and less than a second for Minecraft.
@@ -19,6 +20,9 @@ func (d *daemon) Status(players bool) api.Status {
 		Phase: string(snap.Phase), Since: snap.Since, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
 		Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
+	}
+	if since := d.overdue.Load(); since != nil {
+		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)
 	}
 	if players {
 		st.Players = d.playersNow(runOf(snap))

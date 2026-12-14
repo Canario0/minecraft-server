@@ -676,13 +676,27 @@ func TestStopThatTakesTooLong(t *testing.T) {
 	r.until("stopping")
 	wantKey(t, r.Start(t.Context()), "daemon.busy_restart")
 	wantKey(t, <-restarted, "supervisor.stop_timeout")
-	if st := r.status(); st.Phase != "stopping" {
+	if st := r.status(); st.Phase != "stopping" || !st.StopOverdue {
 		t.Errorf("%+v", st)
 	}
 	if m.state().Get().StoppedOnPurpose {
 		t.Error("a restart was remembered as a stop")
 	}
 	wantKey(t, r.Stop(t.Context()), "supervisor.stop_timeout")
+	must(t, r.Kill(t.Context()))
+	r.until("stopped")
+	if r.status().StopOverdue {
+		t.Error("it has stopped and it is still late")
+	}
+
+	// The next stop has not taken too long yet.
+	must(t, r.Start(t.Context()))
+	m.writeConfig("[server]\nstop_timeout = \"1000s\"\n")
+	go r.Stop(context.Background())
+	r.until("stopping")
+	if r.status().StopOverdue {
+		t.Error("it is late from the start")
+	}
 	must(t, r.Kill(t.Context()))
 	r.until("stopped")
 }

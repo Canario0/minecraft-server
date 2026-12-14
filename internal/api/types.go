@@ -25,6 +25,7 @@ type Status struct {
 	GameVersion  string         `json:"game_version"`
 	Since        time.Time      `json:"since"`
 	Configured   bool           `json:"configured"`    // there is a server with a valid manifest
+	StopOverdue  bool           `json:"stop_overdue"`  // Minecraft is stopping and somebody has already waited for it in vain
 	PlayersAsked bool           `json:"players_asked"` // without it Players says nothing
 	Players      *Players       `json:"players"`       // nil when unknown
 	RSSBytes     uint64         `json:"rss_bytes"`     // 0 when unknown

@@ -66,6 +66,9 @@ func (d *daemon) outcome(op *operation, err error) error {
 	if op.ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		err = context.Cause(op.ctx)
 	}
+	if snap := d.sup.Snapshot(); errors.Is(err, supervisor.ErrStopTimeout) && snap.Phase == supervisor.Stopping {
+		d.overdue.Store(&snap.Since)
+	}
 	d.log.Printf("%s failed: %s", op.name, english(err))
 	return err
 }

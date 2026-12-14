@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -32,10 +33,13 @@ type app struct {
 	// group says whether the account is in the minecraft group, and whether this
 	// process has it, which needs logging in again.
 	group func() (listed, active bool)
+	// terminal says whether there is a person at both ends.
+	terminal func() bool
 }
 
 func newApp(version string, out, err io.Writer) *app {
 	a := &app{version: version, p: paths.FromEnv(), in: os.Stdin, out: out, err: err, group: minecraftGroup}
+	a.terminal = func() bool { return isTerminal(a.in) && isTerminal(a.out) }
 	language := "auto"
 	if c, _, err := config.Load(a.p.Config); err == nil {
 		language = c.UI.Language
@@ -62,6 +66,12 @@ func (a *app) run(args []string) int {
 		fmt.Fprintln(a.err, clean(a.text.T("cli.error", a.text.M(m))))
 	}
 	return code
+}
+
+// isTerminal reports whether f, a reader or a writer, is one that can be controlled.
+func isTerminal(f any) bool {
+	file, ok := f.(*os.File)
+	return ok && term.IsTerminal(file.Fd())
 }
 
 // exitError is a result with its own exit code. err may be nil if there is nothing

@@ -120,6 +120,7 @@ type daemon struct {
 
 	handing     atomic.Bool                    // a handoff is about to happen, so no command begins
 	reloadWaits atomic.Bool                    // one has been waiting for long
+	overdue     atomic.Pointer[time.Time]      // since when Minecraft is stopping, if somebody waited for it in vain
 	notReplaced atomic.Pointer[[]i18n.Message] // why the last handoff failed, or nil
 
 	adminMu sync.Mutex // held while the pending administrator is being added
