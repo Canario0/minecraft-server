@@ -11,6 +11,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Canario0/minecraft-server/internal/logs"
 )
 
 // whole fails if the lines in memory are not a piece of the log.
@@ -245,5 +247,28 @@ func TestShortTerminalKeepsThePlace(t *testing.T) {
 	}
 	if !strings.Contains(r.text(), "End") {
 		t.Errorf("it is not scrolled up any more\n%s", r.text())
+	}
+}
+
+// Nobody can take a line of one log for one of another, however far back each one goes.
+func TestLineNumbersAreOfOneLog(t *testing.T) {
+	s := scrollback{live: true, w: 40, h: 5, say: func(string, ...any) string { return "" }}
+	page := func(n int) logs.Page {
+		return logs.Page{Lines: make([]logs.Line, n), Prev: &logs.Cursor{File: "x"}}
+	}
+	seen := map[int]bool{}
+	for range 3 {
+		s.reset(page(10), time.Now())
+		for range 3 {
+			s.prepend(page(500), time.Now())
+		}
+		for i := range s.lines {
+			if n := s.first + i; seen[n] {
+				t.Fatalf("%d is also of another log", n)
+			}
+		}
+		for i := range s.lines {
+			seen[s.first+i] = true
+		}
 	}
 }

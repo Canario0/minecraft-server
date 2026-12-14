@@ -82,7 +82,7 @@ func (m *model) summary(w, h int) (title string, b block) {
 
 // marked adds a paragraph with something before its first row.
 func (m *model) marked(b *block, mark, text string, w int) {
-	b.write(passage{text, text}, paragraph(text, w-2), mark+" ", unstyled)
+	b.write(passage{id: text, text: text}, paragraph(text, w-2), mark+" ", unstyled)
 }
 
 func unstyled(s ...string) string { return s[0] }
@@ -108,7 +108,7 @@ func (m *model) head(b *block, w int) {
 	if present.Unconfigured(st) {
 		b.add("")
 		text := m.p.T("daemon.not_configured")
-		b.write(passage{text, text}, wrapRows(text, w), "", unstyled)
+		b.write(passage{id: text, text: text}, wrapRows(text, w), "", unstyled)
 		return
 	}
 	if st.Reason.Key != "" {
@@ -165,7 +165,7 @@ func (m *model) events(b *block, events []state.Event, w int) {
 		} else {
 			b.pieces = append(b.pieces, piece{x, y, seen, line, start, len(all)})
 		}
-		b.texts = append(b.texts, passage{e.At.Format(time.RFC3339Nano) + all, all})
+		b.texts = append(b.texts, passage{id: e.At.Format(time.RFC3339Nano) + text, text: all, head: start})
 	}
 }
 
@@ -210,7 +210,7 @@ func (m *model) problem(w int) (b block) {
 	}
 	b.add(m.look.red.Render("✗ "+m.p.T(title)), "")
 	text := m.explain(m.err)
-	b.write(passage{text, text}, paragraph(text, w), "", unstyled)
+	b.write(passage{id: text, text: text}, paragraph(text, w), "", unstyled)
 	b.add("")
 	for _, row := range wrap(m.p.T("tui.waiting"), w) {
 		b.add(m.look.dim.Render(row))

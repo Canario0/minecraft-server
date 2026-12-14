@@ -153,7 +153,9 @@ func wrapRows(s string, w int) []row {
 	return rows
 }
 
-var command = regexp.MustCompile(`: (sudo|sudoedit|mcsctl|journalctl) `)
+// command is one to copy, which ends with the sentence or with a punctuation mark that is
+// not between quotes.
+var command = regexp.MustCompile(`: ((?:sudo|sudoedit|mcsctl|journalctl) (?:'[^']*'|"[^"]*"|\\.|[,.;][^ '"]|[^'"\\,.;])+)`)
 
 // paragraph is wrap, but if it takes several rows a command to copy starts its own.
 func paragraph(s string, w int) []row {

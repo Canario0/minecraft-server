@@ -23,6 +23,8 @@ const maxCopy = 74_994
 type passage struct {
 	id   string // the same while it is the same text, wherever it is
 	text string
+	// head is how many of its first bytes say when it was. They can change.
+	head int
 }
 
 // piece is the part of a passage, or of a line of the log, that is seen in a row.
@@ -164,26 +166,30 @@ func (m *model) mouseDown(x, y int) tea.Cmd {
 	before := m.sel
 	cmd := m.unselect()
 	page := m.page()
-	m.armed = armed{page.at(x, y), m.ask}
-	if m.armed.do != none {
-		if m.armed.do == yes && m.early() {
-			m.armed = armed{}
-		}
-		return cmd
-	}
-	under, ok := page.under(x, y)
-	if first, last := page.textRows(); !ok || y < first || y > last {
-		return cmd
-	}
 	s := selection{
 		dragging: true, x: x, y: y, log: m.logShown(), screen: m.screen, texts: page.texts,
-		clicks: 1, at: m.now(), clickX: x, clickY: y, clicked: under,
+		clicks: 1, at: m.now(), clickX: x, clickY: y,
 	}
 	again := before.clicks > 0 && before.clicks < 3 && !before.moved && before.clickX == x && before.clickY == y
 	if again && s.at.Sub(before.at) <= m.t.click {
-		// New lines may have moved the text that was clicked on.
+		// Whatever is there now: new lines, or the note about the click before, may have
+		// moved the text.
 		s.clicks, s.clicked = before.clicks+1, before.clicked
+	} else {
+		m.armed = armed{page.at(x, y), m.ask}
+		if m.armed.do != none {
+			if m.armed.do == yes && m.early() {
+				m.armed = armed{}
+			}
+			return cmd
+		}
+		under, ok := page.under(x, y)
+		if first, last := page.textRows(); !ok || y < first || y > last {
+			return cmd
+		}
+		s.clicked = under
 	}
+	under := s.clicked
 	m.sel = s
 	switch s.clicks {
 	case 2:
@@ -309,9 +315,14 @@ func (m *model) keepSelection() tea.Cmd {
 		return nil // it is only that there is no room
 	}
 	for _, at := range []*mark{&s.from, &s.to, &s.clicked} {
-		id := s.texts[at.line].id
-		if at.line = slices.IndexFunc(texts, func(p passage) bool { return p.id == id }); at.line < 0 {
+		old := s.texts[at.line]
+		if at.line = slices.IndexFunc(texts, func(p passage) bool { return p.id == old.id }); at.line < 0 {
 			return m.unselect()
+		}
+		if head := texts[at.line].head; head != old.head && at.at >= old.head {
+			at.at, at.end = at.at+head-old.head, at.end+head-old.head
+		} else if head != old.head {
+			at.at, at.end = 0, head
 		}
 	}
 	s.texts = texts
@@ -445,8 +456,10 @@ func (m *model) word(at mark) mark {
 func (m *model) entire(at mark) mark {
 	text, from, _ := m.text(at.line)
 	if !m.sel.log {
-		if c := command.FindStringIndex(text); c != nil && at.at >= c[0]+len(": ") {
-			from = c[0] + len(": ")
+		for _, c := range command.FindAllStringSubmatchIndex(text, -1) {
+			if at.at >= c[2] && at.at < c[3] {
+				return mark{at.line, c[2], c[3]}
+			}
 		}
 	}
 	return mark{at.line, from, len(text)}

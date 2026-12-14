@@ -85,7 +85,7 @@ var en = map[string]string{
 	"error.other": "%s",
 
 	"api.no_daemon":      "mcsctl is not running; start it with: sudo systemctl start mcsctl",
-	"api.permission":     "you do not have permission to manage the server. Join the minecraft group with: sudo usermod -aG minecraft $USER and then log out and log in again",
+	"api.permission":     "you do not have permission to manage the server. Join the minecraft group with: sudo usermod -aG minecraft $USER, and then log out and log in again",
 	"api.protocol":       "this mcsctl and the one that is running are not compatible; install the same version and restart it, which also restarts Minecraft: sudo systemctl restart mcsctl",
 	"api.interrupted":    "the connection with mcsctl was lost before it finished; see its log with: journalctl -u mcsctl",
 	"api.cannot_connect": "cannot connect to mcsctl: %s",

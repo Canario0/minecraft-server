@@ -232,6 +232,28 @@ func TestTUICopies(t *testing.T) {
 	s.ends(0)
 }
 
+// Reverse video is what shows the selection, and it is not a colour.
+func TestTUISelectionWithoutColours(t *testing.T) {
+	p := place(t)
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "1")
+	write(t, p, "latest.log", info("<Ana> hola"))
+	serve(t, p, &fakeBackend{status: func() api.Status { return up("running", time.Hour) }})
+	s := show(t, exec.Command(mcsctl, "console"))
+	s.shows("hola")
+	before := len(s.out.String())
+	io.WriteString(s.keys, "\x1b[<0;19;4M\x1b[<32;22;4M\x1b[<0;22;4m")
+	s.shows("Sent to the clipboard")
+	if out := s.out.String()[before:]; !regexp.MustCompile(`\x1b\[(0;)?7mhola`).MatchString(out) {
+		t.Errorf("it is not reversed in %q", out)
+	}
+	io.WriteString(s.keys, "\x03")
+	s.ends(0)
+	if c := colours.FindString(s.out.String()); c != "" {
+		t.Errorf("a colour, %q", c)
+	}
+}
+
 // What was not sent is said in the terminal of always.
 func TestTUISaysWhatWasNotSent(t *testing.T) {
 	p := place(t)

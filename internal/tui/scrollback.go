@@ -19,6 +19,7 @@ const (
 	keep   = 500
 	// sentColumn is where it says who sent a command, unless it is long.
 	sentColumn = 36
+	logRoom    = 1 << 40 // numbers for the lines of one log; nobody reads so many
 )
 
 // line is one of the log, ready to be shown.
@@ -85,8 +86,9 @@ type scrollback struct {
 
 // reset starts again with the last page of the log.
 func (s *scrollback) reset(p logs.Page, now time.Time) {
-	// The numbers of before are not used again, so nobody takes one line for another.
-	first := s.first + len(s.lines)
+	// The numbers of before are not used again, so nobody takes one line for another. The
+	// older lines of this log have lower numbers, so there has to be room for them.
+	first := s.first + len(s.lines) + logRoom
 	*s = scrollback{first: first, top: p.Prev, end: p.Next, live: true, w: s.w, h: s.h, say: s.say}
 	for _, l := range p.Lines {
 		s.lines = append(s.lines, s.newLine(l, now))

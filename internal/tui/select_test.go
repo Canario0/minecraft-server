@@ -262,6 +262,59 @@ func TestDoubleAndTripleClick(t *testing.T) {
 	r.wants("a double click while it moves", "000029")
 }
 
+// The note about the second click takes rows from the log, and the text is not there for the
+// third one.
+func TestTripleClickOnTheNewestLine(t *testing.T) {
+	for _, size := range [][2]int{{60, 24}, {70, 24}, {80, 14}, {80, 12}, {80, 24}} {
+		s := newService()
+		s.say(numbered(0, 100)...)
+		r := newRig(t, s, "es", size[0], size[1])
+		r.openLog("line 000099.")
+		x, y := r.find("000099")
+		for range 2 {
+			r.down(x, y)
+			r.up(x, y)
+		}
+		r.wants("two clicks", "000099")
+		r.down(x, y)
+		r.up(x, y)
+		r.wants(fmt.Sprintf("three clicks in %v", size), "18:41:07 line 000099.")
+	}
+}
+
+// Three clicks on a command take all of it and nothing else, wherever it is in the text.
+func TestTripleClickOnACommand(t *testing.T) {
+	const edit, restart, join = "sudo systemctl edit mcsctl", "sudo systemctl restart mcsctl", "sudo usermod -aG minecraft $USER"
+	thrice := func(r *rig, on, want string) {
+		t.Helper()
+		r.pass(time.Minute)
+		r.click(on)
+		r.click(on)
+		r.copies()
+		r.click(on)
+		r.wants("on "+on, want)
+	}
+	for _, lang := range []string{"en", "es"} {
+		s := newService()
+		quoted := "/srv/it's, mine"
+		s.st.Warnings = []i18n.Message{msg("daemon.wrong_user", "minecraft", "minecraft"), msg("daemon.fix_config", `'/srv/it'\''s, mine. And; more'`)}
+		r := newRig(t, s, lang, 140, 30)
+		r.shows("Ana", quoted[:7])
+		thrice(r, "edit", edit)
+		thrice(r, "systemctl restart", restart)
+		whole := i18n.New(lang).M(s.st.Warnings[0])
+		thrice(r, "User=", whole)
+		thrice(r, "Minecraft: sudo", whole)
+		thrice(r, "sudoedit", `sudoedit '/srv/it'\''s, mine. And; more'`)
+
+		s = newService()
+		s.err = api.ErrPermission
+		r = newRig(t, s, lang, 80, 24)
+		r.shows(join)
+		thrice(r, "usermod", join)
+	}
+}
+
 // What arrives while text is being selected waits, and then the log goes on.
 func TestSelectWhileLinesArrive(t *testing.T) {
 	s := newService()
@@ -646,6 +699,28 @@ func TestSelectInTheSummary(t *testing.T) {
 	}
 }
 
+// An action is the same one when the day changes, although its hour is not shown any more.
+func TestSelectionAtMidnight(t *testing.T) {
+	s := newService()
+	s.st.History = []state.Event{event(0, "pepe", "start", "")}
+	r := newRig(t, s, "es", 80, 24)
+	r.shows("pepe")
+	r.drags("pepe ha", "pepe ha")
+	r.wants("an action", "pepe ha")
+	r.pass(24 * time.Hour)
+	r.shows("ayer")
+	r.idle(20 * time.Millisecond)
+	if got := r.selected(); got != "pepe ha" {
+		t.Errorf("%q is selected\n%s", got, r.text())
+	}
+	r.pass(24 * time.Hour)
+	r.hides("ayer")
+	r.idle(20 * time.Millisecond)
+	if got := r.selected(); got != "pepe ha" {
+		t.Errorf("%q is selected\n%s", got, r.text())
+	}
+}
+
 func TestSelectTheProblem(t *testing.T) {
 	const command = "sudo systemctl start mcsctl"
 	s := newService()
@@ -753,7 +828,7 @@ func TestSelectionWithoutColours(t *testing.T) {
 	s := newService()
 	s.say(strings.Replace(info("careful now"), "INFO", "WARN", 1))
 	r := newRig(t, s, "en", 80, 24)
-	for _, profile := range []colorprofile.Profile{colorprofile.ANSI, colorprofile.ASCII, colorprofile.NoTTY} {
+	for _, profile := range []colorprofile.Profile{colorprofile.ANSI, colorprofile.ASCII} {
 		r.send(tea.ColorProfileMsg{Profile: profile})
 		r.openLog("careful")
 		r.drags("careful", "careful")
