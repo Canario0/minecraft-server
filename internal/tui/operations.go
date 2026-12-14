@@ -63,17 +63,20 @@ func (m *model) done(msg doneMsg) tea.Cmd {
 // note is the result of the last thing that was done. The bad ones stay until something
 // else is done, or Esc.
 type note struct {
-	id   int // only the timer of the last one counts
-	text string
-	bad  bool
+	id        int // only the timer of the last one counts
+	text      string
+	bad, warn bool
 }
 
 type noteMsg int
 
-func (m *model) good(text string) tea.Cmd {
-	m.note = note{id: m.note.id + 1, text: text}
-	id := m.note.id
-	return tea.Tick(m.t.note, func(time.Time) tea.Msg { return noteMsg(id) })
+func (m *model) good(text string) tea.Cmd { return m.tell(note{text: text}, m.t.note) }
+
+// tell shows a note for some time.
+func (m *model) tell(n note, d time.Duration) tea.Cmd {
+	n.id = m.note.id + 1
+	m.note = n
+	return tea.Tick(d, func(time.Time) tea.Msg { return noteMsg(n.id) })
 }
 
 func (m *model) fail(err error) {
@@ -116,6 +119,8 @@ func (m *model) notices(w, most int) []string {
 	}
 	if m.note.text != "" && m.note.bad {
 		add(m.look.red.Render("✗"), m.note.text)
+	} else if m.note.text != "" && m.note.warn {
+		add(m.look.yellow.Render("!"), m.note.text)
 	} else if m.note.text != "" {
 		add(m.look.green.Render("✓"), m.note.text)
 	}
@@ -157,15 +162,23 @@ func (m *model) alive() bool {
 	return m.phase() != supervisor.Stopped && m.phase() != supervisor.Failed
 }
 
-// confirm is for yes. It does not count just after asking: it can be the second letter of
-// a word, or the second click of a double one. Then the wait starts again, because it can
-// also be a key that is held down. Nor does it count if the question does not fit.
+// early reports whether it is too soon for a yes: it can be the second letter of a word, or
+// the second click of a double one. Then the wait starts again, because it can also be a
+// key that is held down.
+func (m *model) early() bool {
+	if m.now().Sub(m.ask.at) >= m.t.answer {
+		return false
+	}
+	m.ask.at = m.now()
+	return true
+}
+
+// confirm is for yes. It does not count if it is early, nor if the question does not fit.
 func (m *model) confirm() tea.Cmd {
 	if m.ask == nil {
 		return nil
 	}
-	if m.now().Sub(m.ask.at) < m.t.answer {
-		m.ask.at = m.now()
+	if m.early() {
 		return nil
 	}
 	if page := m.page(); !page.has(yes) {
@@ -188,12 +201,11 @@ func (m *model) questionBlock(w, h int) (b block, ok bool) {
 			b.add("  " + style(row))
 		}
 	}
-	none := func(s ...string) string { return s[0] }
 	if m.ask.kind == askForce {
 		say(m.p.T("tui.force.info"), m.look.red.Render)
 	} else {
-		say(m.connected(), none)
-		say(m.p.T("tui."+name+".info"), none)
+		say(m.connected(), unstyled)
+		say(m.p.T("tui."+name+".info"), unstyled)
 	}
 	if len(b.rows) > h || w < 10 {
 		return b, false

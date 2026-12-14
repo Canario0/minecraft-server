@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -226,6 +227,8 @@ type rig struct {
 	mu   sync.Mutex
 	time time.Time
 	quit bool
+	// copied is what was sent to the clipboard, each time.
+	copied []string
 }
 
 func newRig(t *testing.T, s *service, lang string, w, h int) *rig {
@@ -235,7 +238,7 @@ func newRig(t *testing.T, s *service, lang string, w, h int) *rig {
 	t.Cleanup(cancel)
 	r.m = newModel(ctx, s, i18n.New(lang), true)
 	r.m.now = func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.time }
-	r.m.t.poll, r.m.t.retry, r.m.t.batch = 5*time.Millisecond, 5*time.Millisecond, time.Millisecond
+	r.m.t.poll, r.m.t.retry, r.m.t.batch, r.m.t.creep = 5*time.Millisecond, 5*time.Millisecond, time.Millisecond, time.Millisecond
 	r.run(r.m.Init())
 	r.send(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	r.send(tea.WindowSizeMsg{Width: w, Height: h})
@@ -265,6 +268,11 @@ func (r *rig) run(cmd tea.Cmd) {
 func (r *rig) send(m tea.Msg) {
 	if _, ok := m.(tea.QuitMsg); ok {
 		r.quit = true
+		return
+	}
+	// The library does not export it.
+	if kind := reflect.TypeOf(m); kind != nil && kind.Name() == "setClipboardMsg" {
+		r.copied = append(r.copied, reflect.ValueOf(m).String())
 		return
 	}
 	_, cmd := r.m.Update(m)
@@ -361,16 +369,28 @@ func (r *rig) types(text string) {
 func (r *rig) raw() string  { return r.m.View().Content }
 func (r *rig) text() string { return ansi.Strip(r.raw()) }
 
-// click presses the left button on the first place where text is.
-func (r *rig) click(text string) {
+// find returns the first place where text is.
+func (r *rig) find(text string) (x, y int) {
 	r.t.Helper()
 	for y, l := range strings.Split(r.text(), "\n") {
 		if before, _, ok := strings.Cut(l, text); ok {
-			r.send(tea.MouseClickMsg{X: ansi.StringWidth(before), Y: y, Button: tea.MouseLeft})
-			return
+			return ansi.StringWidth(before), y
 		}
 	}
-	r.t.Fatalf("no %q to click on in\n%s", text, r.text())
+	r.t.Fatalf("no %q in\n%s", text, r.text())
+	return 0, 0
+}
+
+func (r *rig) down(x, y int) { r.send(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}) }
+func (r *rig) move(x, y int) { r.send(tea.MouseMotionMsg{X: x, Y: y, Button: tea.MouseLeft}) }
+func (r *rig) up(x, y int)   { r.send(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft}) }
+
+// click presses the left button on the first place where text is, and releases it.
+func (r *rig) click(text string) {
+	r.t.Helper()
+	x, y := r.find(text)
+	r.down(x, y)
+	r.up(x, y)
 }
 
 // fits fails if the view is bigger than the terminal.

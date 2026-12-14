@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"os"
 	"os/exec"
@@ -141,6 +142,24 @@ func TestTUISettings(t *testing.T) {
 	if strings.Contains(s.out.String(), "\x1b[?1002h") {
 		t.Error("it uses the mouse")
 	}
+}
+
+// What is dragged over goes to the clipboard of the terminal, clean.
+func TestTUICopies(t *testing.T) {
+	p := place(t)
+	t.Setenv("TERM", "xterm-256color")
+	write(t, p, "latest.log", info("<Ana> hola\x1b[2J\x07 家"))
+	serve(t, p, &fakeBackend{status: func() api.Status { return up("running", time.Hour) }})
+	s := show(t, exec.Command(mcsctl))
+	s.shows("● Running")
+	io.WriteString(s.keys, "2")
+	s.shows("hola")
+	// The first row of the log, from the first column of the text to past its end.
+	io.WriteString(s.keys, "\x1b[<0;4;4M\x1b[<32;30;4M\x1b[<32;60;4M\x1b[<0;60;4m")
+	s.shows("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("12:00:00 <Ana> hola 家")) + "\x07")
+	s.shows("Sent to the clipboard")
+	io.WriteString(s.keys, "\x03")
+	s.ends(0)
 }
 
 // What was not sent is said in the terminal of always.

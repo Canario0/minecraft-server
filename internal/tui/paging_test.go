@@ -121,7 +121,7 @@ func (r *rig) still(what string, d time.Duration) {
 	r.t.Helper()
 	log := &r.m.console.log
 	shown := func() (rows []string) {
-		for _, row := range log.view(r.m.look) {
+		for _, row := range log.view(r.m.look).rows {
 			rows = append(rows, ansi.Strip(row))
 		}
 		return rows

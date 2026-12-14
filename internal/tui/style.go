@@ -94,13 +94,31 @@ func pad(s string, w int) string {
 	return s + strings.Repeat(" ", max(0, w-width(s)))
 }
 
+// row is what is seen of a text in one row: its bytes from at to end. The spaces where the
+// text is broken are not in any.
+type row struct {
+	text    string
+	at, end int
+}
+
 // wrap splits s, which has no styles, into rows of at most w cells. It breaks at spaces
 // when it can.
-func wrap(s string, w int) []string {
+func wrap(s string, w int) []string { return texts(wrapRows(s, w)) }
+
+func texts(rows []row) []string {
+	var all []string
+	for _, r := range rows {
+		all = append(all, r.text)
+	}
+	return all
+}
+
+func wrapRows(s string, w int) []row {
 	if w <= 0 {
 		return nil
 	}
-	var rows []string
+	var rows []row
+	add := func(from int, text string) { rows = append(rows, row{text, from, from + len(text)}) }
 	start, col := 0, 0
 	space, spaceCol := 0, 0 // after the last space of the row
 	for i := 0; i < len(s); {
@@ -117,30 +135,34 @@ func wrap(s string, w int) []string {
 		}
 		switch {
 		case cluster == " ":
-			rows = append(rows, s[start:i])
+			add(start, s[start:i])
 			i++
 			start, col = i, 0
 		case space > start && strings.TrimSpace(s[start:space]) != "":
-			rows = append(rows, strings.TrimRight(s[start:space], " "))
+			add(start, strings.TrimRight(s[start:space], " "))
 			start, col = space, col-spaceCol
 		case col == 0: // one character that does not fit
-			return append(rows, "…")
+			return append(rows, row{"…", i, len(s)})
 		default:
-			rows = append(rows, s[start:i])
+			add(start, s[start:i])
 			start, col = i, 0
 		}
 		space = start
 	}
-	return append(rows, s[start:])
+	add(start, s[start:])
+	return rows
 }
 
 var command = regexp.MustCompile(`: (sudo|sudoedit|mcsctl|journalctl) `)
 
 // paragraph is wrap, but if it takes several rows a command to copy starts its own.
-func paragraph(s string, w int) []string {
-	rows := wrap(s, w)
+func paragraph(s string, w int) []row {
+	rows := wrapRows(s, w)
 	if at := command.FindStringIndex(s); at != nil && len(rows) > 1 {
-		return append(wrap(s[:at[0]+1], w), wrap(s[at[0]+2:], w)...)
+		rows = wrapRows(s[:at[0]+1], w)
+		for _, r := range wrapRows(s[at[0]+2:], w) {
+			rows = append(rows, row{r.text, r.at + at[0] + 2, r.end + at[0] + 2})
+		}
 	}
 	return rows
 }

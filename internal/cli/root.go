@@ -93,7 +93,7 @@ func clean(s string) string { return logs.Sanitize(s) }
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{
-		Use: "mcsctl", Short: a.text.T("cli.root"), Version: a.version,
+		Use: "mcsctl", Short: a.text.T("cli.root"), Long: a.text.T("cli.interface"), Version: a.version,
 		SilenceErrors: true, SilenceUsage: true,
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 		Args:              cobra.ArbitraryArgs, // so that unknown commands get here

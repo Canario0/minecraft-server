@@ -73,6 +73,9 @@ type timing struct {
 	note    time.Duration // that good news is shown
 	answer  time.Duration // from a question until yes counts: the key or the click may be of something else
 	batch   time.Duration // that lines of the log are gathered before they are shown
+	copied  time.Duration // that what to do if it cannot be pasted is shown
+	click   time.Duration // the most between the clicks of a double one
+	creep   time.Duration // between one step and the next while text is dragged past the edge
 }
 
 type screen int
@@ -116,6 +119,9 @@ type model struct {
 	beating bool // there is a timer for what changes every second
 
 	console consoleScreen
+	sel     selection
+	armed   armed
+	creeps  int // only the timer of the last one counts
 }
 
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
@@ -124,6 +130,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 		t: timing{
 			poll: 2 * time.Second, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			answer: 700 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
+			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond,
 		},
 	}
 	m.console = newConsole(p)
@@ -150,7 +157,7 @@ type (
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.update(msg)
-	return m, tea.Batch(cmd, m.beat())
+	return m, tea.Batch(cmd, m.keepSelection(), m.beat())
 }
 
 func (m *model) update(msg tea.Msg) tea.Cmd {
@@ -178,9 +185,18 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
-			page := m.page()
-			return m.do(page.at(msg.X, msg.Y))
+			return m.mouseDown(msg.X, msg.Y)
 		}
+	case tea.MouseMotionMsg:
+		if msg.Button == tea.MouseLeft {
+			return m.mouseMoved(msg.X, msg.Y)
+		}
+	case tea.MouseReleaseMsg:
+		if msg.Button == tea.MouseLeft || msg.Button == tea.MouseNone { // some do not say which
+			return m.mouseUp(msg.X, msg.Y)
+		}
+	case creepMsg:
+		return m.creep(msg)
 	case tea.MouseWheelMsg:
 		if m.screen == console {
 			return m.console.wheel(m, msg.Button)
@@ -367,9 +383,10 @@ func (m *model) do(a action) tea.Cmd {
 	case clearNote:
 		m.note.text = ""
 	case suspend:
-		return m.suspend()
+		return tea.Batch(m.unselect(), m.suspend())
 	case toggleMouse:
-		m.mouse = !m.mouse
+		m.mouse, m.armed = !m.mouse, armed{}
+		return m.unselect()
 	case quit:
 		return m.leave()
 	default:
@@ -412,7 +429,7 @@ func (m *model) page() block {
 		}
 	}
 	b.place(m.tabs(), parts.margin)
-	if h >= roomy {
+	for len(b.rows) < m.frameRow() {
 		b.add("")
 	}
 	var body block
@@ -428,12 +445,24 @@ func (m *model) page() block {
 	for i, row := range b.rows {
 		b.rows[i] = fit(strings.Repeat(" ", parts.margin)+row, w)
 	}
-	b.rows = b.rows[:min(len(b.rows), h)]
+	b.crop(h)
 	b.dropHidden()
-	if m.ask != nil && !(b.has(yes) && b.has(no)) {
-		return m.tooSmall()
+	if m.ask != nil {
+		if !b.has(yes) || !b.has(no) {
+			return m.tooSmall()
+		}
+		b.texts, b.pieces = nil, nil // it is over the rest
 	}
+	m.highlight(&b)
 	return b
+}
+
+// frameRow is the first row of the frame.
+func (m *model) frameRow() int {
+	if m.height >= roomy {
+		return 2
+	}
+	return 1
 }
 
 // tooSmall takes the place of what does not fit.
@@ -454,11 +483,16 @@ type parts struct {
 	keys         block
 }
 
-func (m *model) parts() parts {
-	var p parts
+// margin is how many columns are empty at each side.
+func (m *model) margin() int {
 	if m.width >= 60 {
-		p.margin = 1
+		return 1
 	}
+	return 0
+}
+
+func (m *model) parts() parts {
+	p := parts{margin: m.margin()}
 	full := m.width - 2*p.margin
 	p.w = full - 4
 	most, gap := 1, 0

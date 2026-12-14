@@ -179,6 +179,7 @@ func TestWhatIsClickedIsWhatIsSeen(t *testing.T) {
 						for _, x := range []int{0, 2, width(texts[no]) - 1} {
 							m := asking(t, lang, kind, nil, w, h)
 							m.update(tea.MouseClickMsg{X: width(before) + x, Y: y, Button: tea.MouseLeft})
+							m.update(tea.MouseReleaseMsg{X: width(before) + x, Y: y, Button: tea.MouseLeft})
 							if len(m.ops) != 0 {
 								t.Fatalf("%s: a click on cancel confirms\n%s", where, all)
 							}

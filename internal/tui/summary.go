@@ -33,11 +33,14 @@ func (m *model) summaryHints() []hint {
 			}
 		}
 	}
-	mouse := "tui.mouse_off"
+	return append(hints, summaryKeys.hint(toggleMouse, m.mouseLabel()), summaryKeys.hint(quit, m.p.T("tui.quit")))
+}
+
+func (m *model) mouseLabel() string {
 	if m.mouse {
-		mouse = "tui.mouse_on"
+		return m.p.T("tui.mouse_on")
 	}
-	return append(hints, summaryKeys.hint(toggleMouse, m.p.T(mouse)), summaryKeys.hint(quit, m.p.T("tui.quit")))
+	return m.p.T("tui.mouse_off")
 }
 
 // summary is the first tab: whether it works, who is there and what there is to do.
@@ -52,9 +55,7 @@ func (m *model) summary(w, h int) (title string, b block) {
 	m.head(&b, w)
 	if m.ask != nil {
 		q, _ := m.questionBlock(w, h)
-		if room := h - len(q.rows) - 1; len(b.rows) > max(room, 0) {
-			b.rows = b.rows[:max(room, 0)]
-		}
+		b.crop(h - len(q.rows) - 1)
 		if len(b.rows) > 0 {
 			b.add("")
 		}
@@ -68,25 +69,23 @@ func (m *model) summary(w, h int) (title string, b block) {
 		}
 	}
 	if len(b.rows) > h {
-		b.rows = append(b.rows[:max(h-1, 0)], m.look.dim.Render("…"))
+		b.crop(h - 1)
+		b.add(m.look.dim.Render("…"))
 		return title, b
 	}
 	if room := min(h-len(b.rows)-2, len(m.st.History)); room > 0 {
 		b.add("", m.look.bold.Render(m.p.T("tui.latest")))
-		b.add(m.events(m.st.History[:room])...)
+		m.events(&b, m.st.History[:room], w)
 	}
 	return title, b
 }
 
 // marked adds a paragraph with something before its first row.
 func (m *model) marked(b *block, mark, text string, w int) {
-	for i, row := range paragraph(text, w-2) {
-		if i > 0 {
-			mark = " "
-		}
-		b.add(mark + " " + row)
-	}
+	b.write(passage{text, text}, paragraph(text, w-2), mark+" ", unstyled)
 }
+
+func unstyled(s ...string) string { return s[0] }
 
 // head is how the server is now.
 func (m *model) head(b *block, w int) {
@@ -108,7 +107,8 @@ func (m *model) head(b *block, w int) {
 	b.add(row)
 	if present.Unconfigured(st) {
 		b.add("")
-		b.add(wrap(m.p.T("daemon.not_configured"), w)...)
+		text := m.p.T("daemon.not_configured")
+		b.write(passage{text, text}, wrapRows(text, w), "", unstyled)
 		return
 	}
 	if st.Reason.Key != "" {
@@ -142,18 +142,31 @@ func (m *model) memoryText() string {
 		"  " + m.p.T("tui.of", used, most) + " GB"
 }
 
-func (m *model) events(events []state.Event) []string {
+// events adds the latest actions, one in each row.
+func (m *model) events(b *block, events []state.Event, w int) {
 	when := make([]string, len(events))
 	wide := 0
 	for i, e := range events {
 		when[i] = m.when(e.At)
 		wide = max(wide, width(when[i]))
 	}
-	rows := make([]string, len(events))
+	const gap = "  "
 	for i, e := range events {
-		rows[i] = m.look.dim.Render(pad(when[i], wide)) + "  " + m.event(e)
+		text, x, y := m.event(e), wide+len(gap), len(b.rows)
+		start := len(when[i]) + len(gap)
+		all := when[i] + gap + text
+		seen := fit(text, w-x)
+		line := len(b.texts)
+		b.add(m.look.dim.Render(pad(when[i], wide)) + gap + seen)
+		b.pieces = append(b.pieces, piece{0, y, when[i], line, 0, len(when[i])})
+		if rest, cut := strings.CutSuffix(seen, "…"); cut && seen != text { // the dots are the rest
+			b.pieces = append(b.pieces, piece{x, y, rest, line, start, start + len(rest)},
+				piece{x + width(rest), y, "…", line, start + len(rest), len(all)})
+		} else {
+			b.pieces = append(b.pieces, piece{x, y, seen, line, start, len(all)})
+		}
+		b.texts = append(b.texts, passage{e.At.Format(time.RFC3339Nano) + all, all})
 	}
-	return rows
 }
 
 // when is the hour if it was today, and the day if it was not.
@@ -192,9 +205,8 @@ func (m *model) problem(w int) (b block) {
 		title = "tui.no_permission"
 	}
 	b.add(m.look.red.Render("✗ "+m.p.T(title)), "")
-	for _, row := range paragraph(m.explain(m.err), w) {
-		b.add(row)
-	}
+	text := m.explain(m.err)
+	b.write(passage{text, text}, paragraph(text, w), "", unstyled)
 	b.add("")
 	for _, row := range wrap(m.p.T("tui.waiting"), w) {
 		b.add(m.look.dim.Render(row))

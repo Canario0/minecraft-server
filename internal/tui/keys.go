@@ -71,6 +71,7 @@ var (
 		{"down", "↓", nextLine},
 		{"ctrl+f", "^F", editFilter},
 		{"ctrl+l", "^L", nextLevel},
+		{"ctrl+t", "^T", toggleMouse},
 		{"pgup", "PgUp", scrollUp},
 		{"pgdown", "PgDn", scrollDown},
 		{"shift+up", "⇧↑", rowUp},

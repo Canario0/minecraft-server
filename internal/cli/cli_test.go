@@ -326,6 +326,11 @@ func TestHelp(t *testing.T) {
 					t.Errorf("%s %v: no %q in\n%s", lang, args, w, out)
 				}
 			}
+			for _, w := range []string{"ctrl+t", "Shift", "Option", "Fn", "iTerm2"} { // to copy text
+				if !strings.Contains(out, w) {
+					t.Errorf("%s %v: no %q in\n%s", lang, args, w, out)
+				}
+			}
 			if strings.Contains(out, "cli.") || strings.Contains(out, "completion") {
 				t.Errorf("%s: %s", lang, out)
 			}

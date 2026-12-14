@@ -285,6 +285,22 @@ func (c *consoleScreen) page() int { return max(1, c.log.h-1) }
 func (c *consoleScreen) scroll(m *model, rows int) tea.Cmd {
 	c.blocked = false
 	c.log.scroll(rows)
+	c.log.resume = false // if text is being selected, this is what it goes back to
+	m.extend()
+	return c.load(m)
+}
+
+// letGo is for when text is not being selected any more: the log goes back to what it was
+// doing.
+func (c *consoleScreen) letGo(m *model) tea.Cmd {
+	if !c.log.held {
+		return nil
+	}
+	c.log.held = false
+	if c.log.resume {
+		return c.toEnd(m)
+	}
+	c.log.live = !c.log.cut && c.log.below() == 0 && c.log.skip == 0
 	return c.load(m)
 }
 
@@ -354,13 +370,16 @@ func (c *consoleScreen) choose(m *model, q logs.Query) tea.Cmd {
 	}
 	c.query = q
 	c.log.lines, c.log.top, c.loaded, c.asking = nil, nil, false, 0
-	c.log.live = true
+	c.log.live, c.log.held = true, false
 	c.log.settle()
 	return c.follow(m, nil)
 }
 
 // toEnd shows the newest lines, which may have been dropped.
 func (c *consoleScreen) toEnd(m *model) tea.Cmd {
+	if c.log.held { // whoever goes there is not selecting any more
+		c.log.held, m.sel = false, selection{}
+	}
 	if c.log.cut {
 		return c.follow(m, nil)
 	}
@@ -431,7 +450,7 @@ func (c *consoleScreen) resize(m *model) tea.Cmd {
 
 func (c *consoleScreen) hints(m *model) []hint {
 	if c.filtering {
-		return []hint{filterKeys.hint(sendLine, m.p.T("tui.apply")), filterKeys.hint(editFilter, m.p.T("tui.cancel"))}
+		return c.withMouse(m, []hint{filterKeys.hint(sendLine, m.p.T("tui.apply")), filterKeys.hint(editFilter, m.p.T("tui.cancel"))})
 	}
 	// The way back goes first. The one from a filter is longer, and all of them have to
 	// fit in 80 columns.
@@ -442,11 +461,20 @@ func (c *consoleScreen) hints(m *model) []hint {
 	if c.filtered() {
 		hints = []hint{filteredKeys.hint(clearFilter, m.p.T("tui.clear_filter")), hints[1]}
 	}
-	return append(hints,
+	return c.withMouse(m, append(hints,
 		consoleKeys.hint(editFilter, m.p.T("tui.filter")), consoleKeys.hint(nextLevel, m.p.T("tui.level")),
 		consoleKeys.hint(scrollUp, m.p.T("tui.older")),
 		everywhereKeys.hint(quit, m.p.T("tui.quit")),
-	)
+	))
+}
+
+// withMouse adds the key of the mouse if there is room for it in the same row.
+func (c *consoleScreen) withMouse(m *model, hints []hint) []hint {
+	all := slices.Insert(slices.Clone(hints), len(hints)-1, consoleKeys.hint(toggleMouse, m.mouseLabel()))
+	if m.look.fits(all, m.width-2*m.margin()) {
+		return all
+	}
+	return hints
 }
 
 // title says all that decides which lines are shown. w is the room for it.
@@ -455,7 +483,7 @@ func (c *consoleScreen) title(m *model, w int) string {
 	switch {
 	case c.lost || !m.online():
 		state = m.p.T("tui.offline")
-	case !c.log.live:
+	case !c.log.atEnd():
 		state = m.p.T("tui.history")
 	case m.phase() != supervisor.Running:
 		_, words := present.Phase(m.p, m.st)
@@ -481,29 +509,28 @@ func (c *consoleScreen) title(m *model, w int) string {
 func (c *consoleScreen) view(m *model, w, h int) (title string, b block) {
 	// The notices take rows of the log, and they change by themselves.
 	c.log.resize(w, max(0, h-2))
-	var rows []string
 	switch {
 	case len(c.log.lines) > 0:
-		rows = c.log.view(m.look)
+		b = c.log.view(m.look)
 	case !m.online():
-		rows = m.problem(w).rows
+		b = m.problem(w)
 	case !c.loaded:
-		rows = []string{m.look.dim.Render(m.p.T("tui.loading"))}
+		b.add(m.look.dim.Render(m.p.T("tui.loading")))
 	case c.filtered():
 		text := m.p.T("tui.no_match")
 		if !c.filtering { // then the key is for the line of the filter
 			text += " " + m.p.T("tui.clears_filter", filteredKeys.shown(clearFilter))
 		}
 		for _, row := range wrap(text, w) {
-			rows = append(rows, m.look.dim.Render(row))
+			b.add(m.look.dim.Render(row))
 		}
 	default:
-		rows = []string{m.look.dim.Render(m.p.T("tui.empty_log"))}
+		b.add(m.look.dim.Render(m.p.T("tui.empty_log")))
 	}
-	for len(rows) < h-2 {
-		rows = append(rows, "")
+	for len(b.rows) < h-2 {
+		b.add("")
 	}
-	b.add(rows[:max(0, h-2)]...)
+	b.crop(h - 2)
 	if h >= 2 {
 		b.place(c.divider(m, w), 0)
 	}
@@ -512,7 +539,7 @@ func (c *consoleScreen) view(m *model, w, h int) (title string, b block) {
 }
 
 func (c *consoleScreen) divider(m *model, w int) block {
-	if c.log.live || len(c.log.lines) == 0 {
+	if c.log.atEnd() || len(c.log.lines) == 0 {
 		return block{rows: []string{m.look.dim.Render(strings.Repeat("─", w))}}
 	}
 	text := m.p.T("tui.more_below")

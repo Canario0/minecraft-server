@@ -1,0 +1,847 @@
+package tui
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+// highlighted returns what is reversed in each row inside the frame, and where it begins.
+func (r *rig) highlighted() (text map[int]string, from map[int]int) {
+	text, from = map[int]string{}, map[int]int{}
+	inside := false
+	for y, row := range strings.Split(r.raw(), "\n") {
+		switch plain := ansi.Strip(row); {
+		case strings.Contains(plain, "┌"):
+			inside = true
+			continue
+		case strings.Contains(plain, "└"):
+			inside = false
+		}
+		if !inside {
+			continue
+		}
+		x, reversed := 0, false
+		for state := byte(0); len(row) > 0; {
+			seq, n, size, next := ansi.GraphemeWidth.DecodeSequenceInString(row, state, nil)
+			row, state = row[size:], next
+			if strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "m") {
+				for _, p := range strings.Split(seq[2:len(seq)-1], ";") {
+					switch p {
+					case "", "0", "27":
+						reversed = false
+					case "7":
+						reversed = true
+					}
+				}
+				continue
+			}
+			if reversed {
+				if text[y] == "" {
+					from[y] = x
+				}
+				text[y] += seq
+			}
+			x += n
+		}
+	}
+	return text, from
+}
+
+// selected is all that is highlighted, with a | between rows.
+func (r *rig) selected() string {
+	text, _ := r.highlighted()
+	var rows []string
+	for y := range 200 {
+		if s, ok := text[y]; ok {
+			rows = append(rows, s)
+		}
+	}
+	return strings.Join(rows, "|")
+}
+
+// drags selects from the first cell of one text to the last one of another.
+func (r *rig) drags(from, to string) {
+	r.t.Helper()
+	x, y := r.find(from)
+	x1, y1 := r.find(to)
+	x1 += ansi.StringWidth(to) - 1
+	r.down(x, y)
+	r.move(x1, y1)
+	r.up(x1, y1)
+}
+
+// copies waits for something to be copied and returns it.
+func (r *rig) copies() string {
+	r.t.Helper()
+	n := len(r.copied)
+	r.until("copies", func() bool { return len(r.copied) > n })
+	return r.copied[len(r.copied)-1]
+}
+
+func (r *rig) wants(what, want string) {
+	r.t.Helper()
+	if got := r.copies(); got != want {
+		r.t.Errorf("%s: it copies %q, want %q\n%s", what, got, want, r.text())
+	}
+}
+
+// nothing fails if something is copied or highlighted.
+func (r *rig) nothing(what string) {
+	r.t.Helper()
+	n := len(r.copied)
+	r.idle(5 * time.Millisecond)
+	if len(r.copied) != n || r.selected() != "" {
+		r.t.Errorf("%s: it copies %q and highlights %q", what, r.copied[n:], r.selected())
+	}
+}
+
+func (r *rig) openLog(last string) {
+	r.t.Helper()
+	r.until("there is a status", func() bool { return r.m.known })
+	r.keys("2")
+	r.shows(last)
+}
+
+func TestSelectInTheLog(t *testing.T) {
+	long := strings.TrimSpace(strings.Repeat("palabra larga ", 12))
+	for lang, tt := range map[string]struct{ chars, lines string }{
+		"en": {"Sent to the clipboard: 4 characters. ", "Sent to the clipboard: 3 lines. "},
+		"es": {"Enviado al portapapeles: 4 caracteres. ", "Enviado al portapapeles: 3 líneas. "},
+	} {
+		s := newService()
+		s.say(info("<Ana> hola 家族 aquí"), info("%s", long), info("the last one"))
+		s.say("\tat net.example.Foo")
+		r := newRig(t, s, lang, 80, 24)
+		r.openLog("net.example")
+
+		r.drags("hola", "hola")
+		if got := r.selected(); got != "hola" {
+			t.Errorf("%s: it highlights %q", lang, got)
+		}
+		r.wants("a word", "hola")
+		r.shows(tt.chars, "^T")
+		r.fits(80, 24)
+
+		r.drags("18:41:07 <Ana>", "the last")
+		r.wants("three lines", "18:41:07 <Ana> hola 家族 aquí\n18:41:07 "+long+"\n18:41:07 the last")
+		r.shows(tt.lines)
+		if got := r.selected(); strings.ContainsAny(got, "│") || !strings.HasPrefix(got, "18:41:07 <Ana> hola 家族 aquí|18:41:07 palabra") {
+			t.Errorf("%s: it highlights %q", lang, got)
+		}
+
+		// Upwards is the same, and without the hour.
+		x, y := r.find("the last")
+		x1, y1 := r.find("<Ana>")
+		r.down(x+7, y)
+		r.move(x1, y1)
+		r.up(x1, y1)
+		r.wants("upwards", "<Ana> hola 家族 aquí\n18:41:07 "+long+"\n18:41:07 the last")
+
+		// Half of a wide character is all of it.
+		x, y = r.find("家")
+		r.down(x+1, y)
+		r.move(x+2, y)
+		r.up(x+2, y)
+		r.wants("wide", "家族")
+
+		// What has no text is nothing, and neither is the space where a row ends.
+		x, y = r.find("aquí")
+		r.down(x+10, y)
+		r.move(x+20, y)
+		r.up(x+20, y)
+		r.nothing("after the text")
+		r.down(x+10, y)
+		r.move(x+10, y+1)
+		r.up(x+10, y+1)
+		if got := r.copies(); !strings.HasPrefix(got, "18:41:07 palabra") {
+			t.Errorf("%s: %q", lang, got)
+		}
+		x, y = r.find("at net")
+		r.down(x-9, y)
+		r.move(x+1, y)
+		r.up(x+1, y)
+		r.wants("the space of the hour", "    at")
+
+		// A click takes the selection away.
+		r.click("the last")
+		r.nothing("a click")
+		if s.called("stop")+s.called("restart") != 0 || len(r.s.sent()) != 0 {
+			t.Errorf("%v", s.all())
+		}
+	}
+}
+
+func TestClipboardIsClean(t *testing.T) {
+	const bad = "\x1b[2J\x1b]52;c;eA==\x07\u202e\r\u009b31m\u200b"
+	s := newService()
+	s.say(info("<Ana> one%s two", bad), info("<Luis> three%s", bad))
+	s.change(func() {
+		s.log = append(s.log, logs.Line{Text: "say" + bad + " hi", By: "luis" + bad, At: logs.Cursor{File: s.epoch, Offset: 3}})
+	})
+	s.st.Reason = msg("error.other", "reason"+bad)
+	r := newRig(t, s, "en", 80, 24)
+	r.shows("reason")
+	r.drags("reason", "reason")
+	r.wants("the reason", "reason")
+	r.openLog("sent by luis")
+	r.drags("<Ana>", "sent by luis")
+	// The spaces that put who sent it in a column are not text.
+	got := regexp.MustCompile(`\d\d:\d\d:\d\d`).ReplaceAllString(r.copies(), "H")
+	if want := "<Ana> one two\nH <Luis> three\nH › say hi  sent by luis"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+func TestDoubleAndTripleClick(t *testing.T) {
+	s := newService()
+	s.say(info("<Ana> mira /etc/mcsctl/config.toml, ¿vale? 家"), info("%s", strings.Repeat("x", 100)+" end"))
+	r := newRig(t, s, "en", 80, 24)
+	r.openLog("<Ana>")
+	for _, tt := range []struct{ on, word string }{
+		{"Ana", "Ana"}, {"mcsctl", "/etc/mcsctl/config.toml"}, {"vale", "vale"}, {"18:41", "18:41:07"}, {"家", "家"}, {"xx", strings.Repeat("x", 100)},
+	} {
+		r.pass(time.Minute)
+		r.click(tt.on)
+		r.nothing("one click")
+		r.pass(100 * time.Millisecond)
+		r.click(tt.on)
+		r.wants("two clicks on "+tt.on, tt.word)
+		r.pass(100 * time.Millisecond)
+		r.click(tt.on)
+		want := "18:41:07 <Ana> mira /etc/mcsctl/config.toml, ¿vale? 家"
+		if tt.on == "xx" {
+			want = "18:41:07 " + tt.word + " end"
+		}
+		r.wants("three clicks", want)
+		r.pass(100 * time.Millisecond)
+		r.click(tt.on)
+		r.nothing("the fourth one")
+	}
+	r.pass(time.Minute)
+	r.click("mira")
+	r.pass(time.Second)
+	r.click("mira")
+	r.nothing("two slow clicks")
+	r.pass(time.Minute)
+	x, y := r.find(" mira")
+	for range 2 {
+		r.down(x, y)
+		r.up(x, y)
+	}
+	r.nothing("a space")
+
+	// The text is the one of the first click, although it has moved.
+	s.say(numbered(0, 30)...)
+	r.shows("line 000029.")
+	r.pass(time.Minute)
+	x, y = r.find("000029")
+	r.down(x, y)
+	r.up(x, y)
+	s.say(numbered(30, 33)...)
+	r.shows("line 000032.")
+	r.down(x, y)
+	r.up(x, y)
+	r.wants("a double click while it moves", "000029")
+}
+
+// What arrives while text is being selected waits, and then the log goes on.
+func TestSelectWhileLinesArrive(t *testing.T) {
+	s := newService()
+	s.say(numbered(0, 100)...)
+	r := newRig(t, s, "en", 80, 24)
+	r.openLog("line 000099.")
+	before := r.numbers()
+	x, y := r.find("000095")
+	r.down(x, y)
+	for i := range 20 {
+		s.say(numbered(100+i*10, 110+i*10)...)
+		r.until("they arrive", func() bool { return len(r.m.console.log.lines) == 110+i*10 })
+		r.move(x+i%6, y)
+	}
+	if after := r.numbers(); !slices.Equal(before, after) {
+		t.Errorf("it moved from %v to %v", before, after)
+	}
+	r.shows("200 lines below")
+	x1, y1 := r.find("000097")
+	r.move(x1+5, y1)
+	if got := r.selected(); got != "000095.|18:41:07 line 000096.|18:41:07 line 000097" {
+		t.Errorf("it highlights %q", got)
+	}
+	r.up(x1+5, y1)
+	r.wants("while they arrive", "000095.\n18:41:07 line 000096.\n18:41:07 line 000097")
+	r.shows("Console · live", "line 000299.")
+
+	// In the history it stays there.
+	r.keys("pgup", "pgup")
+	before = r.numbers()
+	first := fmt.Sprintf("line %06d", before[len(before)-2])
+	r.drags(first, first)
+	r.wants("in the history", first)
+	s.say(numbered(300, 400)...)
+	r.idle(20 * time.Millisecond)
+	after := r.numbers()
+	if after[len(after)-1] != before[len(before)-1] || r.selected() != first {
+		t.Errorf("it was at %v and is at %v, with %q selected", before, after, r.selected())
+	}
+
+	// Scrolling and other sizes do not change what is selected.
+	r.keys("pgup", "pgup", "pgup")
+	if got := r.selected(); got != "" {
+		t.Errorf("%q is still seen", got)
+	}
+	r.keys("pgdown", "pgdown", "pgdown")
+	for _, size := range [][2]int{{40, 20}, {22, 24}, {200, 60}, {80, 24}} {
+		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		if got := strings.ReplaceAll(r.selected(), "|", " "); got != first {
+			t.Errorf("%v: %q is selected", size, got)
+		}
+	}
+	n := len(r.copied)
+	r.idle(5 * time.Millisecond)
+	if len(r.copied) != n {
+		t.Errorf("it copies again: %q", r.copied)
+	}
+}
+
+func TestResizeWhileDragging(t *testing.T) {
+	s := newService()
+	s.say(info("%s", strings.Repeat("abcdefgh ", 20)), info("the second"), info("the third"))
+	r := newRig(t, s, "en", 80, 24)
+	r.openLog("the third")
+	x, y := r.find("second")
+	r.down(x, y)
+	x, y = r.find("third")
+	r.move(x+4, y)
+	for _, size := range [][2]int{{45, 12}, {20, 8}, {10, 3}, {120, 40}, {80, 24}} {
+		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		r.fits(size[0], size[1])
+	}
+	if got := r.selected(); got != "second|18:41:07 the third" {
+		t.Errorf("%q", got)
+	}
+	x, y = r.find("third")
+	r.up(x+4, y)
+	r.wants("after the sizes", "second\n18:41:07 the third")
+}
+
+// lineRange checks that text has the numbered lines in order, and returns the ends.
+func lineRange(t *testing.T, text string) (first, last int) {
+	t.Helper()
+	for i, l := range strings.Split(text, "\n") {
+		var n int
+		if _, err := fmt.Sscanf(l[strings.Index(l, "line "):], "line %d.", &n); err != nil {
+			t.Fatalf("%q", l)
+		}
+		if i == 0 {
+			first = n
+		} else if n != last+1 {
+			t.Fatalf("%d comes after %d", n, last)
+		}
+		last = n
+	}
+	return first, last
+}
+
+// Past the edges it goes on, and asks for the lines that are not in memory.
+func TestDragPastTheEdges(t *testing.T) {
+	s := newService()
+	s.say(numbered(0, 5000)...)
+	r := newRig(t, s, "en", 80, 24)
+	r.openLog("line 004999.")
+	x, y := r.find("004990")
+	r.down(x+6, y)
+	r.move(x, 0)
+	r.until("it asks for older lines", func() bool { return s.called("older") > 1 && len(r.m.console.log.lines) >= 1000 })
+	r.until("it goes up", func() bool { return r.numbers()[0] < 4300 })
+	x, y = r.find("line")
+	r.move(x, y+3)
+	top := r.numbers()
+	r.idle(20 * time.Millisecond)
+	if now := r.numbers(); !slices.Equal(now, top) {
+		t.Errorf("it goes on inside: from %v to %v", top, now)
+	}
+	r.up(x, y+3)
+	if first, last := lineRange(t, r.copies()); first != top[3] || last != 4990 {
+		t.Errorf("%d to %d, want from %d", first, last, top[3])
+	}
+	r.shows("Console · live", "line 004999.")
+
+	// Downwards, from the history.
+	for r.numbers()[0] > 2000 {
+		r.keys("pgup")
+		r.idle(time.Millisecond)
+	}
+	from := r.numbers()[0]
+	x, y = r.find("line")
+	r.down(x, y)
+	r.move(x, 23)
+	r.until("it goes down", func() bool { return r.numbers()[0] > from+700 })
+	_, y = r.find("└")
+	at := r.numbers()
+	r.move(x+11, y-3)
+	r.up(x+11, y-3)
+	if first, last := lineRange(t, r.copies()); first != from || last != at[len(at)-1] {
+		t.Errorf("%d to %d, want %d to %d", first, last, from, at[len(at)-1])
+	}
+	r.whole("at the end")
+}
+
+// The lines that are selected are not dropped: what does not fit in memory cannot be
+// selected, and that is said.
+func TestSelectionInAFullMemory(t *testing.T) {
+	t.Parallel()
+	for lang, full := range map[string]string{"en": "cannot be longer", "es": "no puede ser más larga"} {
+		s := newService()
+		s.say(numbered(0, 6000)...)
+		r := newRig(t, s, lang, 80, 24)
+		r.openLog("line 005999.")
+		x, y := r.find("line 005990")
+		r.down(x+11, y)
+		r.move(x, 0)
+		s.say(numbered(6000, 9000)...)
+		r.shows(full)
+		asked := s.called("older") + s.called("follow")
+		r.idle(50 * time.Millisecond)
+		if n := s.called("older") + s.called("follow"); n != asked {
+			t.Errorf("it asks %d times more", n-asked)
+		}
+		r.whole("full")
+		top := r.numbers()[0]
+		if top < 3990 || top > 4200 {
+			t.Errorf("it stops at %d", top)
+		}
+		x, y = r.find("line")
+		r.up(x, y)
+		got := r.copies()
+		first, last := lineRange(t, got)
+		if first != top || last < first+100 || len(got) > maxCopy || len(got) < maxCopy*9/10 && last != 5990 {
+			t.Errorf("%d to %d, %d bytes", first, last, len(got))
+		}
+		r.shows("line 008999.")
+		r.whole("after it")
+
+		// The same downwards.
+		for r.numbers()[0] > 5000 {
+			r.keys("pgup")
+			r.idle(time.Millisecond)
+		}
+		from := r.numbers()[0]
+		x, y = r.find("line")
+		r.down(x, y)
+		r.move(x, 23)
+		r.shows(full)
+		r.whole("full")
+		at := r.numbers()
+		if end := at[len(at)-1]; end < from+1500 || end >= from+maxLines {
+			t.Errorf("from %d it stops at %d", from, end)
+		}
+		r.up(x, 23)
+		if first, _ := lineRange(t, r.copies()); first != from {
+			t.Errorf("from %d, not %d", first, from)
+		}
+	}
+}
+
+func TestCopyIsLimited(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string]string{"en": "Only the first 15 of 30 lines", "es": "Solo se han enviado"} {
+		s := newService()
+		for range 30 {
+			s.say(info("%s", strings.Repeat("x", 5000)))
+		}
+		s.say(info("the last"))
+		r := newRig(t, s, lang, 200, 60)
+		r.openLog("the last")
+		x, y := r.find("the last")
+		r.down(x, y-1)
+		r.move(x, 4)
+		for range 30 {
+			r.keys("pgup")
+		}
+		r.up(x, 4)
+		got := r.copies()
+		if n := strings.Count(got, "\n") + 1; n != 15 || len(got) > maxCopy || !strings.HasSuffix(got, "x") {
+			t.Errorf("%d lines and %d bytes", n, len(got))
+		}
+		r.shows(want)
+	}
+}
+
+// Lines that go away take the selection with them.
+func TestSelectionLeavesTheMemory(t *testing.T) {
+	s := newService()
+	s.say(numbered(0, 100)...)
+	r := newRig(t, s, "en", 80, 24)
+	r.openLog("line 000099.")
+	r.drags("line 000095", "line 000096.")
+	r.copies()
+	s.say(numbered(100, 4000)...)
+	r.shows("line 003999.")
+	if r.m.sel.on {
+		t.Error("it is still selected")
+	}
+	for range 5 {
+		r.keys("pgup")
+	}
+	r.drags("line", "line")
+	r.copies()
+	r.keys("ctrl+l") // another log
+	r.shows("No line matches")
+	r.keys("esc")
+	r.shows("line 003999.")
+	r.nothing("after a filter")
+
+	// And while dragging.
+	for what, change := range map[string]func(){
+		"a filter": func() { r.keys("ctrl+l") },
+		"the end":  func() { r.keys("end") },
+		"a tab":    func() { r.keys("esc") },
+		"no mouse": func() { r.keys("ctrl+t", "ctrl+t") },
+		"another": func() {
+			s.change(func() { s.log, s.epoch = nil, s.epoch+"x" })
+			s.say(numbered(0, 50)...)
+			r.shows("line 000049.")
+		},
+	} {
+		r.run(r.m.do(openSummary))
+		r.run(r.m.do(clearFilter))
+		r.keys("2")
+		r.idle(20 * time.Millisecond)
+		r.shows("line")
+		x, y := r.find("line")
+		r.down(x, y)
+		r.move(x+5, y+1)
+		if r.selected() == "" {
+			t.Fatalf("%s: nothing is selected", what)
+		}
+		change()
+		r.move(x+7, y+1)
+		r.up(x+7, y+1)
+		r.nothing(what)
+		if !r.m.console.log.live {
+			t.Errorf("%s: it does not go back to the newest lines", what)
+		}
+	}
+}
+
+func TestSelectInTheSummary(t *testing.T) {
+	const reason, command = "el puerto 25565 ya está en uso por otro programa; ciérralo o cambia server-port", "sudo chown -R minecraft:minecraft /opt/minecraft"
+	s := newService()
+	s.st.Reason = msg("error.other", reason)
+	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:minecraft", "/opt/minecraft")}
+	s.st.History = []state.Event{
+		event(48*time.Hour, "pepe", "start", ""),
+		event(49*time.Hour, "ana", "command", "say "+strings.Repeat("largo ", 20)+"fin"),
+	}
+	r := newRig(t, s, "es", 80, 24)
+	r.shows("Lo último", "sudo chown")
+	r.drags("sudo chown", "/opt/minecraft")
+	r.wants("the command", command)
+	r.shows("Enviado al portapapeles: 48 caracteres. ¿No se pega? Pulsa m y repítelo.")
+	if got := r.selected(); got != command {
+		t.Errorf("%q", got)
+	}
+	r.fits(80, 24)
+	thrice := func(text string) {
+		t.Helper()
+		r.pass(time.Minute)
+		r.click(text)
+		r.click(text)
+		r.copies()
+		r.click(text)
+	}
+	thrice("chown")
+	r.wants("three clicks on a command", command)
+	thrice("ficheros")
+	whole := i18n.New("es").M(s.st.Warnings[0])
+	r.wants("three clicks before it", whole)
+	r.drags("el puerto", "server-port")
+	r.wants("the reason", reason)
+
+	// From the reason to the actions: what is between that is not text is not copied.
+	r.drags("server-port", "pepe")
+	got := strings.Split(r.copies(), "\n")
+	if len(got) != 3 || got[0] != "server-port" || got[1] != whole || !strings.HasSuffix(got[2], "  pepe") {
+		t.Errorf("%q", got)
+	}
+	// The dots are the rest.
+	x, y := r.find("ana ha")
+	r.down(x, y)
+	r.move(79, y)
+	r.up(79, y)
+	if got := r.copies(); !strings.HasPrefix(got, "ana ha escrito: say largo") || !strings.HasSuffix(got, "largo fin") {
+		t.Errorf("%q", got)
+	}
+
+	// The selection is of the text, wherever it is now.
+	r.drags("pepe", "pepe")
+	r.copies()
+	s.change(func() {
+		s.st.Reason = i18n.Message{}
+		s.st.History = append([]state.Event{event(0, "luis", "stop", "")}, s.st.History...)
+	})
+	r.shows("luis")
+	if got := r.selected(); got != "pepe" {
+		t.Errorf("%q", got)
+	}
+	s.change(func() { s.st.History = s.st.History[:1] })
+	r.hides("pepe")
+	if got := r.selected(); got != "" {
+		t.Errorf("%q", got)
+	}
+	r.keys("s") // a question is over the rest
+	r.down(5, 5)
+	r.move(30, 8)
+	r.up(30, 8)
+	r.idle(5 * time.Millisecond)
+	if n := len(r.copied); r.m.sel.on || r.copied[n-1] != "pepe" {
+		t.Errorf("under a question it copies %q", r.copied[n-1])
+	}
+}
+
+func TestSelectTheProblem(t *testing.T) {
+	const command = "sudo systemctl start mcsctl"
+	s := newService()
+	s.err = api.ErrNoDaemon
+	r := newRig(t, s, "en", 80, 24)
+	for _, tab := range []string{"1", "2"} {
+		r.keys(tab)
+		r.shows(command)
+		r.drags(command, command)
+		r.wants("in tab "+tab, command)
+		r.idle(20 * time.Millisecond) // it goes on failing
+		if got := r.selected(); got != command {
+			t.Errorf("%q", got)
+		}
+	}
+}
+
+// A button is what is pressed and released in the same one.
+func TestButtonsWhileDragging(t *testing.T) {
+	s := newService()
+	s.say(numbered(0, 100)...)
+	r := newRig(t, s, "en", 80, 24)
+	r.shows("s stop", "Ana")
+	x, y := r.find("s stop")
+	r.down(x, y)
+	if r.m.ask != nil {
+		t.Error("it does not wait for the release")
+	}
+	r.move(x, y-5)
+	r.up(x, y-5)
+	if r.m.ask != nil {
+		t.Error("it is pressed although it is released in another place")
+	}
+	r.down(x, y)
+	r.move(x, y-5)
+	r.move(x+1, y)
+	r.up(x+1, y)
+	r.shows("Stop Minecraft?")
+	// The press of a double click, held for a long time.
+	r.pass(100 * time.Millisecond)
+	x, y = r.find("y Yes, stop")
+	r.down(x, y)
+	r.pass(time.Minute)
+	r.up(x, y)
+	// A press of before the question.
+	r.keys("n")
+	r.down(x, y)
+	r.keys("s")
+	r.pass(time.Minute)
+	r.up(x, y)
+	// And one of another question.
+	r.down(x, y)
+	r.keys("n", "r")
+	r.pass(time.Minute)
+	r.up(x, y)
+	r.idle(10 * time.Millisecond)
+	if dangerous(s) != 0 {
+		t.Errorf("%v", s.all())
+	}
+	r.keys("n", "2")
+	r.shows("line 000099.")
+	x, y = r.find("000097")
+	r.down(x, y)
+	x, y = r.find("Esc Summary")
+	r.move(x, y)
+	r.up(x, y)
+	if r.m.screen != console {
+		t.Error("a selection that ends on a button presses it")
+	}
+	if got := r.copies(); !strings.HasPrefix(got, "000097.\n") {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestMouseFromTheConsole(t *testing.T) {
+	for lang, tt := range map[string]struct{ on, off string }{"en": {"^T mouse: on", "^T mouse: off"}, "es": {"^T ratón: sí", "^T ratón: no"}} {
+		s := newService()
+		s.say(info("hello there"))
+		r := newRig(t, s, lang, 80, 24)
+		r.openLog("hello there")
+		r.keys("ctrl+t")
+		if r.m.View().MouseMode != tea.MouseModeNone {
+			t.Errorf("%s: it does not free the mouse", lang)
+		}
+		r.keys("ctrl+t")
+		if r.m.View().MouseMode != tea.MouseModeCellMotion {
+			t.Errorf("%s: it does not take it again", lang)
+		}
+		if strings.Contains(r.text(), "^T") || !strings.Contains(r.text(), "^L ") {
+			t.Errorf("%s: there is no room for it\n%s", lang, r.text())
+		}
+		r.send(tea.WindowSizeMsg{Width: 120, Height: 24})
+		r.shows(tt.on)
+		r.keys("ctrl+t")
+		r.shows(tt.off)
+		rows := strings.Split(r.text(), "\n")
+		if bar := rows[len(rows)-1]; !strings.Contains(bar, tt.off) || !strings.Contains(bar, "Esc") {
+			t.Errorf("%s: %q", lang, bar)
+		}
+	}
+}
+
+// Colours are not needed to see what is selected.
+func TestSelectionWithoutColours(t *testing.T) {
+	s := newService()
+	s.say(strings.Replace(info("careful now"), "INFO", "WARN", 1))
+	r := newRig(t, s, "en", 80, 24)
+	for _, profile := range []colorprofile.Profile{colorprofile.ANSI, colorprofile.ASCII, colorprofile.NoTTY} {
+		r.send(tea.ColorProfileMsg{Profile: profile})
+		r.openLog("careful")
+		r.drags("careful", "careful")
+		r.wants("a word", "careful")
+		if got := r.selected(); got != "careful" {
+			t.Errorf("%v: %q", profile, got)
+		}
+		r.keys("esc")
+	}
+}
+
+// cells returns what there is in row from one cell to another, both included, with the
+// wide characters that are only half in.
+func cells(row string, from, to int) string {
+	text, x, in := "", 0, false
+	for len(row) > 0 {
+		cluster, n := ansi.FirstGraphemeCluster(row, ansi.GraphemeWidth)
+		row = row[len(cluster):]
+		if n > 0 {
+			in = x+n > from && x <= to
+		}
+		if in {
+			text += cluster
+		}
+		x += n
+	}
+	return text
+}
+
+// For any text, size and drag, what is highlighted are the cells from one end to the
+// other, and what is copied is the same once the rows of a line are joined.
+func TestRandomSelection(t *testing.T) {
+	t.Parallel()
+	pieces := []string{"a", "palabra", " ", " ", "  ", "家", "家族", "한국어", "e\u0301", "n\u0303", "👍🏽", "👨‍👩‍👧‍👦", "❤️", "🇪🇸", "🇪", "ก็", "\u0301", "/etc/x:1", strings.Repeat("z", 90), "\t", "…", "✓"}
+	solid := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	copies := 0
+	for seed := range uint64(30) {
+		rnd := rand.New(rand.NewPCG(seed, 5))
+		s := newService()
+		var with, without []string // the log, with the hour and without it
+		for range 60 {
+			text := "."
+			for range rnd.IntN(25) {
+				text += pieces[rnd.IntN(len(pieces))]
+			}
+			without = append(without, plain(text))
+			if rnd.IntN(5) > 0 {
+				s.say(info("%s", text))
+				with = append(with, "18:41:07 "+plain(text))
+			} else {
+				s.say(text)
+				with = append(with, plain(text))
+			}
+		}
+		r := newRig(t, s, "en", 80, 24)
+		r.until("there is a status", func() bool { return r.m.known })
+		r.keys("2")
+		r.until("there is a log", func() bool { return len(r.m.console.log.lines) == 60 })
+		for step := range 25 {
+			w, h := 20+rnd.IntN(100), 12+rnd.IntN(30)
+			r.m.note.text = "" // it takes rows
+			r.send(tea.WindowSizeMsg{Width: w, Height: h})
+			for range rnd.IntN(3) {
+				r.keys([]string{"pgup", "pgdown"}[rnd.IntN(2)])
+			}
+			rows := strings.Split(r.text(), "\n")
+			top := slices.IndexFunc(rows, func(s string) bool { return strings.Contains(s, "┌") }) + 1
+			edge := strings.Index(rows[top], "│") + 2
+			x, y, x1, y1 := rnd.IntN(w), top+rnd.IntN(r.m.console.log.h), rnd.IntN(w), top+rnd.IntN(r.m.console.log.h)
+			what := fmt.Sprintf("seed %d, step %d, %dx%d from %d,%d to %d,%d", seed, step, w, h, x, y, x1, y1)
+			r.down(x, y)
+			r.move(x1, y1)
+			endX, endY := x1, y1
+			text, _ := r.highlighted()
+			if x == x1 && y == y1 {
+				r.up(x, y)
+				r.nothing(what)
+				continue
+			}
+			if y > y1 || y == y1 && x > x1 {
+				x, y, x1, y1 = x1, y1, x, y
+			}
+			all := ""
+			for i := top; i < top+r.m.console.log.h; i++ {
+				want := ""
+				if i >= y && i <= y1 {
+					from, to := edge, w-edge-1
+					if i == y {
+						from = max(from, x)
+					}
+					if i == y1 {
+						to = min(to, x1)
+					}
+					want = strings.TrimSpace(cells(rows[i], from, to))
+				}
+				if got := strings.TrimSpace(text[i]); got != want {
+					t.Fatalf("%s: row %d has %q highlighted, want %q\n%s", what, i, got, want, r.text())
+				}
+				all += want
+			}
+			n := len(r.copied)
+			r.up(endX, endY)
+			r.idle(time.Millisecond)
+			got := ""
+			if len(r.copied) > n {
+				got = r.copied[n]
+				copies++
+			}
+			log := with
+			if w < 60 && w-4 < 3*clockWidth {
+				log = without
+			}
+			if !strings.Contains(strings.Join(log, "\n"), got) {
+				t.Fatalf("%s: it copies %q, which is not in the log\n%s", what, got, r.text())
+			}
+			if solid(got) != solid(all) {
+				t.Fatalf("%s: it copies %q and highlights %q\n%s", what, got, all, r.text())
+			}
+		}
+	}
+	if copies < 500 {
+		t.Errorf("only %d copies", copies)
+	}
+}

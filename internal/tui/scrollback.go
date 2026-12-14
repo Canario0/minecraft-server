@@ -64,6 +64,7 @@ func shorten(s string) (short string, cut bool) {
 // place is the last visible line, not a row, so it does not depend on the width.
 type scrollback struct {
 	lines []line
+	first int          // the number of the first line; each one keeps its own
 	top   *logs.Cursor // where the lines before these end; nil if there are none
 	end   logs.Cursor  // where these end
 	cut   bool         // the ones after these were dropped, so new ones cannot be added
@@ -72,13 +73,21 @@ type scrollback struct {
 	last int // index of the last visible line
 	skip int // rows of it that are below the last visible one
 
+	// While text is being selected the place does not change by itself, and the lines from
+	// anchor to what is shown are not dropped.
+	held   bool
+	anchor int  // a number of line
+	resume bool // it was live before
+
 	w, h int // of the view
 	say  func(key string, args ...any) string
 }
 
 // reset starts again with the last page of the log.
 func (s *scrollback) reset(p logs.Page, now time.Time) {
-	*s = scrollback{top: p.Prev, end: p.Next, live: true, w: s.w, h: s.h, say: s.say}
+	// The numbers of before are not used again, so nobody takes one line for another.
+	first := s.first + len(s.lines)
+	*s = scrollback{first: first, top: p.Prev, end: p.Next, live: true, w: s.w, h: s.h, say: s.say}
 	for _, l := range p.Lines {
 		s.lines = append(s.lines, s.newLine(l, now))
 	}
@@ -94,7 +103,7 @@ func (s *scrollback) add(ls []logs.Line, now time.Time) {
 	over := len(s.lines) - maxLines
 	if over > 0 {
 		if !s.live {
-			over = min(over, max(0, s.last-keep))
+			over = min(over, s.spareFirst())
 		}
 		s.dropFirst(over)
 		s.dropLast(len(s.lines) - maxLines)
@@ -109,13 +118,14 @@ func (s *scrollback) prepend(p logs.Page, now time.Time) {
 		older = append(older, s.newLine(l, now))
 	}
 	s.last += len(older)
+	s.first -= len(older)
 	s.lines, s.top = append(older, s.lines...), p.Prev
 	if over := len(s.lines) - maxLines; over > 0 {
 		// The ones after what is shown make room. If they are not enough, this page came
 		// late, and a part of it is dropped instead.
 		last := 0
 		if !s.live {
-			last = min(over, max(0, s.below()-margin))
+			last = min(over, s.spareLast())
 		}
 		s.dropLast(last)
 		s.dropFirst(over - last)
@@ -131,6 +141,7 @@ func (s *scrollback) dropFirst(n int) {
 	s.top = &at
 	s.lines = slices.Delete(s.lines, 0, n)
 	s.last = max(0, s.last-n)
+	s.first += n
 }
 
 func (s *scrollback) dropLast(n int) {
@@ -141,9 +152,62 @@ func (s *scrollback) dropLast(n int) {
 	s.end, s.cut = s.lines[len(s.lines)-1].at, true
 }
 
-func (s *scrollback) wantsOlder() bool { return s.top != nil && s.last < margin }
-func (s *scrollback) wantsNewer() bool { return s.cut && s.below() < margin }
-func (s *scrollback) below() int       { return len(s.lines) - 1 - s.last }
+// spareFirst is how many of the first lines can be dropped while this is not live, and
+// spareLast how many of the last ones.
+func (s *scrollback) spareFirst() int {
+	n := s.last - keep
+	if s.held {
+		n = min(n, s.anchor-s.first)
+	}
+	return max(0, n)
+}
+
+func (s *scrollback) spareLast() int {
+	n := s.below() - margin
+	if s.held {
+		n = min(n, s.first+len(s.lines)-1-s.anchor)
+	}
+	return max(0, n)
+}
+
+// room reports whether there is a place for more lines if those can be dropped. A few are
+// not enough: they would be asked for again and again.
+func (s *scrollback) room(spare int) bool {
+	return !s.held || len(s.lines) < maxLines || spare >= margin
+}
+
+func (s *scrollback) wantsOlder() bool {
+	return s.top != nil && s.last < margin && s.room(s.spareLast())
+}
+
+func (s *scrollback) wantsNewer() bool {
+	return s.cut && s.below() < margin && s.room(s.spareFirst())
+}
+
+// full reports whether there are more lines up, or down, that have no place because of
+// what is being selected.
+func (s *scrollback) full(rows int) bool {
+	if rows < 0 {
+		return s.top != nil && !s.room(s.spareLast())
+	}
+	return s.cut && !s.room(s.spareFirst())
+}
+
+func (s *scrollback) below() int { return len(s.lines) - 1 - s.last }
+
+func (s *scrollback) has(number int) bool {
+	return number >= s.first && number < s.first+len(s.lines)
+}
+
+// hold keeps the place while text is selected from a line on.
+func (s *scrollback) hold(number int) {
+	s.held, s.anchor, s.resume, s.live = true, number, s.live, false
+}
+
+// atEnd reports whether the last line is seen and the next ones will be too.
+func (s *scrollback) atEnd() bool {
+	return s.live || s.held && s.resume && !s.cut && s.below() == 0 && s.skip == 0
+}
 
 func (s *scrollback) resize(w, h int) {
 	s.w, s.h = w, h
@@ -173,14 +237,16 @@ func (s *scrollback) settle() {
 	}
 }
 
-// scroll moves the view some rows, up if they are negative.
-func (s *scrollback) scroll(rows int) {
+// scroll moves the view some rows, up if they are negative, and reports whether it has
+// moved.
+func (s *scrollback) scroll(rows int) bool {
 	if len(s.lines) == 0 || s.w <= 0 {
-		return
+		return false
 	}
+	last, skip := s.last, s.skip
 	if rows > 0 {
 		s.down(rows)
-		return
+		return s.last != last || s.skip != skip
 	}
 	s.live = false
 	for s.skip -= rows; s.skip >= s.rows(s.last); {
@@ -192,6 +258,7 @@ func (s *scrollback) scroll(rows int) {
 		s.last--
 	}
 	s.settle()
+	return s.last != last || s.skip != skip
 }
 
 func (s *scrollback) down(rows int) {
@@ -203,23 +270,35 @@ func (s *scrollback) down(rows int) {
 		s.last++
 		s.skip += s.rows(s.last)
 	}
-	s.live = !s.cut && s.skip == 0 && s.last == len(s.lines)-1
+	s.live = !s.held && !s.cut && s.skip == 0 && s.last == len(s.lines)-1
 }
 
 // view draws the visible rows, the first ones empty if they do not fill it.
-func (s *scrollback) view(l look) []string {
-	var rows []string // the last one first
+func (s *scrollback) view(l look) (b block) {
+	var rows []string // the last one first; likewise
+	var pieces []piece
 	for i := s.last; i >= 0 && i < len(s.lines) && len(rows) < s.h; i-- {
-		drawn := s.lines[i].draw(l, s.w)
+		wrapped := s.lines[i].wrapped(s.w)
+		drawn := s.lines[i].draw(l, s.w, texts(wrapped))
+		_, body := s.lines[i].whole()
 		if i == s.last {
 			drawn = drawn[:max(1, len(drawn)-s.skip)]
 		}
 		for j := len(drawn) - 1; j >= 0 && len(rows) < s.h; j-- {
+			r := wrapped[j]
+			pieces = append(pieces, piece{indent(s.w), len(rows), r.text, s.first + i, body + r.at, body + r.end})
+			if clock := s.lines[i].clock; j == 0 && clock != "" && indent(s.w) > 0 {
+				pieces = append(pieces, piece{0, len(rows), clock, s.first + i, 0, len(clock)})
+			}
 			rows = append(rows, drawn[j])
 		}
 	}
 	slices.Reverse(rows)
-	return rows
+	slices.Reverse(pieces)
+	for i := range pieces {
+		pieces[i].y = len(rows) - 1 - pieces[i].y
+	}
+	return block{rows: rows, pieces: pieces}
 }
 
 const clockWidth = 9 // with the space after it
@@ -245,10 +324,18 @@ func (l line) body() string {
 	return l.text
 }
 
-func (l line) wrapped(w int) []string { return wrap(l.body(), max(1, w-indent(w))) }
+// whole is all the text of the line, and where the body begins in it.
+func (l line) whole() (text string, body int) {
+	if l.clock == "" {
+		return l.body(), 0
+	}
+	return l.clock + " " + l.body(), len(l.clock) + 1
+}
 
-func (l line) draw(s look, w int) []string {
-	rows := l.wrapped(w)
+func (l line) wrapped(w int) []row { return wrapRows(l.body(), max(1, w-indent(w))) }
+
+// draw gives its style to the rows of the line.
+func (l line) draw(s look, w int, rows []string) []string {
 	style := func(text string) string { return text }
 	render := func(st interface{ Render(...string) string }) func(string) string {
 		return func(text string) string { return st.Render(text) }

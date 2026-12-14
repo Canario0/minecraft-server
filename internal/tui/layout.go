@@ -18,10 +18,12 @@ type zone struct {
 
 func (z zone) x1() int { return z.x0 + width(z.text) }
 
-// block is some rows with what can be clicked in them.
+// block is some rows with what can be clicked and selected in them.
 type block struct {
 	rows   []string
 	zones  []zone
+	texts  []passage
+	pieces []piece // from left to right and from top to bottom
 	cursor *tea.Cursor
 }
 
@@ -33,12 +35,46 @@ func (b *block) place(o block, dx int) {
 	for _, z := range o.zones {
 		b.zones = append(b.zones, zone{z.x0 + dx, z.y + dy, z.text, z.do})
 	}
+	for _, p := range o.pieces {
+		p.x, p.y, p.line = p.x+dx, p.y+dy, p.line+len(b.texts)
+		b.pieces = append(b.pieces, p)
+	}
+	b.texts = append(b.texts, o.texts...)
 	if o.cursor != nil {
 		c := *o.cursor
 		c.X, c.Y = c.X+dx, c.Y+dy
 		b.cursor = &c
 	}
 	b.add(o.rows...)
+}
+
+// write adds the rows of a text that can be selected, after mark in the first one.
+func (b *block) write(text passage, rows []row, mark string, style func(...string) string) {
+	x := width(mark)
+	for _, r := range rows {
+		b.pieces = append(b.pieces, piece{x, len(b.rows), r.text, len(b.texts), r.at, r.end})
+		b.add(mark + style(r.text))
+		mark = strings.Repeat(" ", x)
+	}
+	b.texts = append(b.texts, text)
+}
+
+// crop leaves the first n rows.
+func (b *block) crop(n int) {
+	b.rows = b.rows[:min(len(b.rows), max(n, 0))]
+	b.pieces = slices.DeleteFunc(b.pieces, func(p piece) bool { return p.y >= len(b.rows) })
+	// What is not seen cannot be selected.
+	for len(b.texts) > 0 && (len(b.pieces) == 0 || b.pieces[len(b.pieces)-1].line < len(b.texts)-1) {
+		b.texts = b.texts[:len(b.texts)-1]
+	}
+}
+
+// textRows returns the first and the last row with something to select.
+func (b *block) textRows() (first, last int) {
+	if len(b.pieces) == 0 {
+		return 0, -1
+	}
+	return b.pieces[0].y, b.pieces[len(b.pieces)-1].y
 }
 
 func (b *block) at(x, y int) action {
@@ -60,6 +96,12 @@ func (b *block) dropHidden() {
 	b.zones = slices.DeleteFunc(b.zones, func(z zone) bool {
 		return z.y < 0 || z.y >= len(b.rows) || ansi.Cut(ansi.Strip(b.rows[z.y]), z.x0, z.x1()) != z.text
 	})
+}
+
+// fits reports whether some hints take one row.
+func (l look) fits(hints []hint, w int) bool {
+	b := l.bar(hints, w, len(hints))
+	return len(b.rows) == 1 && width(b.rows[0]) <= w
 }
 
 // bar lays out some hints, in more than one row if they do not fit. If there are more
@@ -94,8 +136,9 @@ func (l look) bar(hints []hint, w, most int) block {
 // frame draws a box of exactly w by h cells around b.
 func (l look) frame(title string, b block, w, h int) block {
 	title = fit(title, w-6)
+	b.crop(h - 2)
 	out := block{rows: []string{"┌─ " + l.bold.Render(title) + " " + strings.Repeat("─", max(0, w-5-width(title))) + "┐"}}
-	inner := block{zones: b.zones, cursor: b.cursor}
+	inner := block{zones: b.zones, cursor: b.cursor, texts: b.texts, pieces: b.pieces}
 	for y := range max(0, h-2) {
 		row := ""
 		if y < len(b.rows) {

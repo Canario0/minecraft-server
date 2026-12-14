@@ -56,7 +56,10 @@ func TestSmallTerminal(t *testing.T) {
 				r.idle(5 * time.Millisecond)
 				r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 				r.fits(size[0], size[1])
-				r.send(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+				r.down(0, 0)
+				r.move(size[0]/2, size[1]/2)
+				r.fits(size[0], size[1])
+				r.up(size[0]/2, size[1]/2)
 				r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 				r.fits(80, 24)
 			}
