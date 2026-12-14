@@ -1,16 +1,20 @@
 package daemon
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -171,6 +175,7 @@ func TestNothingHappensIfNobodyAsksForThePlayers(t *testing.T) {
 	}
 	g.have("Ana")
 	time.Sleep(200 * time.Millisecond)
+	g.wantLists(0) // each start begins another log
 	must(t, r.Restart(t.Context()))
 	must(t, r.Stop(t.Context()))
 	must(t, r.Start(t.Context()))
@@ -260,6 +265,90 @@ func TestLateListIsNotUsed(t *testing.T) {
 	g.have("Luis")
 	r.want(1, "Luis")
 	g.wantLists(2)
+}
+
+// What a person gets from list when Minecraft still owes an answer to ours.
+func TestPersonAlwaysGetsTheirList(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	r := m.boot()
+	r.until("running")
+	for _, line := range []string{"list", "/list "} {
+		r.d.setLate(runOf(r.d.sup.Snapshot())) // and it never comes
+		if got, err := r.Command(t.Context(), line); err != nil || len(got) != 1 || !strings.Contains(got[0], "Ana") {
+			t.Errorf("%q got %q %v", line, got, err)
+		}
+	}
+	r.d.setLate(javaRun{})
+
+	end := g.slow()
+	r.want(1)
+	lines := make(chan []string, 1)
+	go func() {
+		got, _ := r.Command(t.Context(), "list")
+		lines <- got
+	}()
+	time.Sleep(50 * time.Millisecond)
+	end()
+	if got := <-lines; len(got) != 1 {
+		t.Errorf("with both answers it got %q", got)
+	}
+	g.wantLists(4)
+}
+
+// freeze stops Java in a way that it cannot notice. A helper kills it if this
+// process dies, as no cleanup would run.
+func (r *running) freeze() (thaw func()) {
+	r.t.Helper()
+	pid := r.d.sup.Snapshot().PID
+	guard := exec.Command("/bin/sh", "-c", "read x; kill -KILL "+strconv.Itoa(pid))
+	stdin, err := guard.StdinPipe()
+	must(r.t, err)
+	must(r.t, guard.Start())
+	r.t.Cleanup(func() {
+		guard.Process.Kill() // before its stdin is closed
+		guard.Wait()
+		stdin.Close()
+	})
+	must(r.t, syscall.Kill(pid, syscall.SIGSTOP))
+	return func() { r.t.Helper(); must(r.t, syscall.Kill(pid, syscall.SIGCONT)) }
+}
+
+// Nothing is owed for a list that did not get to Minecraft.
+func TestListThatIsNotSentOwesNothing(t *testing.T) {
+	m := newMachine(t)
+	newGame(t, m, "Ana")
+	r := m.boot()
+	r.until("running")
+	of := runOf(r.d.sup.Snapshot())
+	thaw := r.freeze()
+	for r.d.sup.Send("say "+strings.Repeat("x", 4000)) == nil {
+	}
+	for r.d.sup.Send("fill") == nil { // until there is no room for four letters
+	}
+	r.want(1)
+	if !r.d.owesList(of) {
+		t.Error("it may still be sent, so an answer may come")
+	}
+	eventually(t, "nothing is owed", func() bool { return !r.d.owesList(of) })
+	thaw()
+	eventually(t, "the names", func() bool { p := r.players(); return p != nil && slices.Equal(p.Names, []string{"Ana"}) })
+}
+
+// The wait for the console can outlive Java.
+func TestListIsNotSentToAnotherJava(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	r := m.boot()
+	r.until("running")
+	old := runOf(r.d.sup.Snapshot())
+	must(t, r.Restart(t.Context()))
+	ctx, cancel := context.WithTimeout(t.Context(), playersLimit)
+	defer cancel()
+	if names := r.d.list(ctx, old); names != nil {
+		t.Errorf("%q", names)
+	}
+	g.wantLists(0)
 }
 
 func TestChatDoesNotChangeTheNames(t *testing.T) {

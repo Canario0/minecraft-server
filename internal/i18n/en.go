@@ -55,6 +55,7 @@ var en = map[string]string{
 	"supervisor.not_running":      "the server is not running",
 	"supervisor.multiline":        "a command cannot contain line breaks",
 	"supervisor.not_reading":      "Minecraft is not reading its console, so the command may run later or never",
+	"supervisor.not_sent":         "Minecraft is not reading its console, so the command was not sent",
 	"supervisor.stop_timeout":     "the server has not stopped in time; it is still stopping",
 	"supervisor.stopping":         "the server is stopping",
 	"supervisor.start_cancelled":  "the start was cancelled",

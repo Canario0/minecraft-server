@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -163,6 +164,9 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 // ask sends a command to Minecraft and returns what it writes until it is silent
 // for a moment. The console does not tell what is an answer and what is not. Whoever
 // follows the log sees that user sent it, unless user is empty.
+//
+// If Minecraft owes an answer to our own list, the first one is left out. But if this
+// is a list too and there is no other answer, that one is for it.
 func (d *daemon) ask(user, line string) ([]string, error) {
 	d.console.RLock()
 	defer d.console.RUnlock()
@@ -176,24 +180,31 @@ func (d *daemon) ask(user, line string) ([]string, error) {
 		d.sent.add(user, line)
 	}
 	var lines []string
+	owed, at := "", 0 // the line that was left out, and where it goes
+	reply := func() []string {
+		if owed != "" && strings.TrimPrefix(strings.TrimSpace(line), "/") == "list" && !slices.ContainsFunc(lines, isListAnswer) {
+			return slices.Insert(lines, at, owed)
+		}
+		return lines
+	}
 	size := 0
 	end := time.After(d.o.maxReply)
 	for size < maxReplyBytes {
 		select {
 		case l := <-output:
-			if _, ok := listAnswer(l); ok && late { // it was for us
-				late = false
+			if late && isListAnswer(l) {
+				late, owed, at = false, l, len(lines)
 				continue
 			}
 			lines = append(lines, l)
 			size += len(l) + 1
 		case <-time.After(d.o.quiet):
-			return lines, nil
+			return reply(), nil
 		case <-end:
-			return lines, nil
+			return reply(), nil
 		case <-d.ops.base.Done():
-			return lines, nil
+			return reply(), nil
 		}
 	}
-	return lines, nil
+	return reply(), nil
 }

@@ -135,8 +135,16 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 		}
 	}
 	defer d.console.Unlock()
+	if runOf(d.sup.Snapshot()) != of { // the wait was long
+		return nil
+	}
 	lines, leave := d.sup.Subscribe()
-	go d.sup.Send("list") // it can wait for longer than ctx; if it fails there is no answer
+	unsent := make(chan struct{}) // closed if Minecraft will never read it
+	go func() {                   // it can wait for longer than ctx
+		if err := d.sup.Send("list"); err != nil && err != supervisor.ErrNotReading {
+			close(unsent)
+		}
+	}()
 	for {
 		select {
 		case line := <-lines:
@@ -144,11 +152,14 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 				leave()
 				return names
 			}
+		case <-unsent:
+			leave()
+			return nil
 		case <-ctx.Done():
 			d.setLate(of)
 			go func() {
 				defer leave()
-				d.discardLate(of, lines)
+				d.discardLate(of, lines, unsent)
 			}()
 			return nil
 		}
@@ -156,7 +167,7 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 }
 
 // discardLate waits for an answer that nobody wants any more.
-func (d *daemon) discardLate(of javaRun, lines <-chan string) {
+func (d *daemon) discardLate(of javaRun, lines <-chan string, unsent <-chan struct{}) {
 	defer func() {
 		d.players.mu.Lock()
 		defer d.players.mu.Unlock()
@@ -168,9 +179,11 @@ func (d *daemon) discardLate(of javaRun, lines <-chan string) {
 	for {
 		select {
 		case line := <-lines:
-			if _, ok := listAnswer(line); ok {
+			if isListAnswer(line) {
 				return
 			}
+		case <-unsent:
+			return
 		case <-limit:
 			return
 		case <-d.ops.base.Done():
@@ -208,6 +221,11 @@ func listAnswer(line string) (names []string, ok bool) {
 		return nil, false
 	}
 	return parsePlayerList(line[len(prefix):])
+}
+
+func isListAnswer(line string) bool {
+	_, ok := listAnswer(line)
+	return ok
 }
 
 // parsePlayerList reads the answer to list, without the prefix of the log. ok is

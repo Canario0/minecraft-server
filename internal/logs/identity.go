@@ -93,7 +93,7 @@ const (
 	sameBefore     = 10 // the file before is the same
 	sameMark       = 8  // a later file can have the inode, and even the time in a copy
 	sameInode      = 4
-	sameNameBefore = 5  // the file before has been compressed since, or so it seems
+	sameNameBefore = 5 // the file before has been compressed since, or so it seems
 )
 
 // evidence returns how likely it is that an entry is the one that id and want,

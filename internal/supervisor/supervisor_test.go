@@ -817,6 +817,11 @@ func TestSendToFrozenServer(t *testing.T) {
 		}
 	}
 	wantErr(t, err, ErrNotReading)
+	for h.Send("fill") == nil {
+	}
+	if err := h.Send("say nothing"); err != ErrNotSent {
+		t.Errorf("with a full pipe: %v", err)
+	}
 	must(t, syscall.Kill(h.pid(), syscall.SIGCONT))
 	eventually(t, "the console to work again", func() bool { return h.Send("say end") == nil })
 	for {
@@ -824,6 +829,9 @@ func TestSendToFrozenServer(t *testing.T) {
 		case l := <-lines:
 			if strings.HasSuffix(l, ": [Server] end") {
 				return
+			}
+			if strings.HasSuffix(l, "Unknown or incomplete command, see below for error") {
+				continue // fill
 			}
 			if !strings.HasSuffix(l, "x") || strings.Contains(l, "say") {
 				t.Fatalf("broken command: %.80q", l)

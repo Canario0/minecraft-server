@@ -61,9 +61,10 @@ type input struct {
 	unsent []byte // rest of a line whose start is already in the pipe
 }
 
-// send writes a line. If Java does not read, it gives up after sendTimeout. The
-// rest of a line that got halfway goes before the next one, because otherwise
-// both would become a single command.
+// send writes a line. If Java does not read, it gives up after sendTimeout with
+// ErrNotReading, which is ErrNotSent if nothing of the line was written. The rest of
+// a line that got halfway goes before the next one, because otherwise both would
+// become a single command.
 func (in *input) send(line string) error {
 	deadline := time.Now().Add(sendTimeout) // includes waiting for other senders
 	in.mu.Lock()
@@ -83,6 +84,9 @@ func (in *input) send(line string) error {
 		in.unsent = data[n:]
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
+		if n <= before {
+			return ErrNotSent
+		}
 		return ErrNotReading
 	}
 	if err != nil { // closed, by us or by Java

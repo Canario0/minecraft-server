@@ -72,7 +72,8 @@ func sentinel(key string) error { return &Error{Msg: msg(key)} }
 var (
 	ErrNotRunning     = sentinel("supervisor.not_running")
 	ErrMultiline      = sentinel("supervisor.multiline")
-	ErrNotReading     = sentinel("supervisor.not_reading") // the line may still be read later
+	ErrNotReading     = sentinel("supervisor.not_reading")                                 // the line may still be read later
+	ErrNotSent        = error(&Error{Msg: msg("supervisor.not_sent"), Err: ErrNotReading}) // it will not
 	ErrStopTimeout    = sentinel("supervisor.stop_timeout")
 	ErrStopping       = sentinel("supervisor.stopping")
 	ErrStartCancelled = sentinel("supervisor.start_cancelled")
