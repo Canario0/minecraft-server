@@ -212,21 +212,32 @@ func (s *Supervisor) Start(ctx context.Context) error {
 //   - While waiting to start again, or before Java is launched: cancels it.
 //   - While stopping: waits for the same stop.
 //   - After Shutdown: ErrShuttingDown.
-func (s *Supervisor) Stop(ctx context.Context) error {
+func (s *Supervisor) Stop(ctx context.Context) error { return s.stop(ctx, true) }
+
+// Halt is Stop without remembering it, for stops that are only the first half of
+// something else: if the rest does not happen, the server starts with the next
+// service. A Stop that comes before it ends is remembered.
+func (s *Supervisor) Halt(ctx context.Context) error { return s.stop(ctx, false) }
+
+func (s *Supervisor) stop(ctx context.Context, onPurpose bool) error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return ErrShuttingDown
 	}
 	ss := s.session
-	if ss == nil {
+	switch {
+	case ss != nil:
+		s.end(ss, onPurpose)
+	case !onPurpose:
+		s.mu.Unlock()
+		return nil
+	default:
 		// A session that ends at once: it saves the state in its turn.
 		ss = newSession()
 		ss.end(true)
 		s.session = ss
 		go s.run(ss)
-	} else {
-		s.end(ss, true)
 	}
 	s.mu.Unlock()
 

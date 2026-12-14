@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"slices"
@@ -32,6 +33,7 @@ type session struct {
 	onPurpose bool // remember the stop
 
 	endc          chan struct{} // closed when ending
+	purposec      chan struct{} // closed when onPurpose
 	launched      chan struct{} // closed after the first launch, or when there will be none
 	done          chan struct{} // closed at the end, with everything saved
 	launchErr     error         // valid once launched is closed
@@ -40,11 +42,14 @@ type session struct {
 }
 
 func newSession() *session {
-	return &session{endc: make(chan struct{}), launched: make(chan struct{}), done: make(chan struct{})}
+	return &session{endc: make(chan struct{}), purposec: make(chan struct{}), launched: make(chan struct{}), done: make(chan struct{})}
 }
 
 func (ss *session) end(onPurpose bool) {
-	ss.onPurpose = ss.onPurpose || onPurpose
+	if onPurpose && !ss.onPurpose {
+		ss.onPurpose = true
+		close(ss.purposec)
+	}
 	if !ss.ending {
 		ss.ending = true
 		close(ss.endc)
@@ -153,7 +158,7 @@ func (s *Supervisor) launch(ss *session, first bool) (p *process, transient bool
 	if err := instance.Check(s.o.Dir); err != nil {
 		return nil, false, err
 	}
-	name, args, err := s.o.Command()
+	name, args, err := s.command()
 	if err != nil {
 		var missing *MissingJavaError
 		return nil, errors.As(err, &missing), typed(err)
@@ -177,6 +182,16 @@ func (s *Supervisor) launch(ss *session, first bool) (p *process, transient bool
 	}
 	p.newWorld = worldErr == nil && world == ""
 	return p, false, nil
+}
+
+// command calls Options.Command. If that panics, it is only a failed launch.
+func (s *Supervisor) command() (name string, args []string, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = &Error{Msg: msg("supervisor.launch_failed", fmt.Sprintf("panic: %v", v))}
+		}
+	}()
+	return s.o.Command()
 }
 
 // typed makes err translatable if it is not.
@@ -243,6 +258,7 @@ func (s *Supervisor) exec(ss *session, name string, args []string) (*process, er
 
 // line handles a line that Java wrote.
 func (s *Supervisor) line(p *process, line string) {
+	s.broadcast(line) // first, so that who subscribes once it runs does not get it
 	if !p.ready {
 		if isDone(line) {
 			s.mu.Lock()
@@ -258,7 +274,6 @@ func (s *Supervisor) line(p *process, line string) {
 	if !p.crashed {
 		p.crashed, p.report = crashLine(line)
 	}
-	s.broadcast(line)
 }
 
 // watch waits for Java to exit, passing on the request to stop if it comes.
@@ -277,7 +292,7 @@ func (s *Supervisor) watch(ss *session, p *process) exit {
 	slow := time.NewTimer(s.o.StartTimeout(p.newWorld))
 	defer slow.Stop()
 
-	endc := ss.endc
+	endc, purposec := ss.endc, ss.purposec
 	for {
 		select {
 		case e := <-exited:
@@ -289,6 +304,9 @@ func (s *Supervisor) watch(ss *session, p *process) exit {
 		case <-endc:
 			endc = nil
 			s.askToStop(ss, p)
+		case <-purposec: // maybe after endc
+			purposec = nil
+			s.saveStopped() // as askToStop does, and only once
 		case <-slow.C:
 			s.mu.Lock()
 			if s.phase == Starting {

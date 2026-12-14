@@ -353,7 +353,7 @@ func TestStopDuringSetupStart(t *testing.T) {
 	go func() { ended <- r.Setup(t.Context(), request(), func(api.Progress) {}) }()
 	eventually(t, "the crash", func() bool { return r.status().Reason.Key == "supervisor.crashed_starting" })
 	must(t, r.Stop(t.Context()))
-	wantKey(t, <-ended, "supervisor.start_cancelled")
+	wantKey(t, <-ended, "daemon.replaced")
 }
 
 func TestSetupNeedsJava(t *testing.T) {
@@ -403,5 +403,19 @@ func TestSetupAfterAKilledBaseline(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(m.p.ServerDir, ".server.properties.mcsctl-1")); err == nil {
 		t.Error("the leftover is still there")
+	}
+}
+
+func TestSetupKeepsTheMemoryIfTheBaselineFails(t *testing.T) {
+	m := newMachine(t)
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	m.o.fabric = installer{m.down, func(fabric.Release) error { return os.Symlink("nowhere/at/all", path) }}
+	r := m.boot()
+	_, err := r.setup(request())
+	wantKey(t, err, "instance.cannot_write")
+	must(t, os.Remove(path))
+	must(t, r.Start(t.Context()))
+	if got := r.status().MaxHeapBytes; got != 768<<20 {
+		t.Errorf("heap %d", got)
 	}
 }

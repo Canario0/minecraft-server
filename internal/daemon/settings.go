@@ -17,6 +17,7 @@ type settings struct {
 	mu     sync.Mutex
 	store  *config.Store
 	cancel context.CancelFunc // of the watch on store
+	logged string             // the last problem that went to the log
 }
 
 func (s *settings) get() *config.Store {
@@ -34,6 +35,8 @@ func (d *daemon) openSettings(p paths.Paths) error {
 	if err != nil {
 		return cannotUse(p.Config, err)
 	}
+	store.OnReload = func() { d.logProblem(store) }
+	d.logProblem(store)
 	ctx, cancel := context.WithCancel(d.ops.base)
 	s := &d.settings
 	s.mu.Lock()
@@ -58,6 +61,27 @@ func (d *daemon) openSettings(p paths.Paths) error {
 		}
 	})
 	return nil
+}
+
+// logProblem leaves in the log what is wrong with the settings, if it is not what
+// it last said.
+func (d *daemon) logProblem(store *config.Store) {
+	problem := ""
+	if err := store.Problem(); err != nil {
+		problem = english(err)
+	}
+	s := &d.settings
+	s.mu.Lock()
+	changed := problem != s.logged
+	s.logged = problem
+	s.mu.Unlock()
+	switch {
+	case !changed:
+	case problem == "":
+		d.log.Print("the settings are valid again")
+	default:
+		d.log.Printf("problem with the settings: %s", problem)
+	}
 }
 
 // memory is the heap for the next launch of Java.

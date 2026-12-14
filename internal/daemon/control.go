@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -63,10 +62,10 @@ func (d *daemon) outcome(op *operation, err error) error {
 	if err == nil {
 		return nil
 	}
-	d.log.Printf("%s failed: %s", op.name, english(err))
 	if op.ctx.Err() != nil && errors.Is(err, context.Canceled) {
-		return context.Cause(op.ctx)
+		err = context.Cause(op.ctx)
 	}
+	d.log.Printf("%s failed: %s", op.name, english(err))
 	return err
 }
 
@@ -99,13 +98,7 @@ func (d *daemon) Restart(user string) error {
 			return err // before stopping a server that could not start again
 		}
 		d.record(user, opRestart, "")
-		d.restarting.Store(true)
-		defer func() {
-			if context.Cause(op.ctx) != supervisor.ErrShuttingDown { // or shutdown needs it
-				d.restarting.Store(false)
-			}
-		}()
-		if err := d.sup.Stop(op.ctx); err != nil {
+		if err := d.sup.Halt(op.ctx); err != nil {
 			return err
 		}
 		return d.launch(op, false, nil)
@@ -156,7 +149,7 @@ func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)
 }
 
 func (d *daemon) Command(user, line string) ([]string, error) {
-	if strings.ContainsFunc(line, unicode.IsControl) {
+	if strings.ContainsFunc(line, invisible) {
 		return nil, api.Fail(http.StatusBadRequest, "daemon.control_chars")
 	}
 	if d.sup.Snapshot().Phase != supervisor.Running {

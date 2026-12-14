@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 func withHook(f func(Snapshot)) tweak { return func(o *Options) { o.OnChange = f } }
@@ -96,4 +98,79 @@ func TestWaitWithoutHook(t *testing.T) {
 	h := newHarness(t, "normal")
 	h.running()
 	h.drained()
+}
+
+func TestPanicInCommand(t *testing.T) {
+	h := newHarness(t, "normal", func(o *Options) {
+		good, calls := o.Command, 0
+		o.Command = func() (string, []string, error) {
+			if calls++; calls == 1 {
+				panic("boom")
+			}
+			return good()
+		}
+	})
+	err := h.Start(t.Context())
+	if err == nil || h.Snapshot().Phase != Failed {
+		t.Fatalf("%v, %+v", err, h.Snapshot())
+	}
+	wantReason(t, h.Snapshot().Reason, "boom", "boom")
+	h.running()
+}
+
+func TestHalt(t *testing.T) {
+	h := newHarness(t, "normal")
+	must(t, h.Halt(t.Context())) // nothing to do
+	h.running()
+	must(t, h.Halt(t.Context()))
+	if s := h.Snapshot(); s.Phase != Stopped || s.PID != 0 {
+		t.Errorf("%+v", s)
+	}
+	if h.store.Get().StoppedOnPurpose || !h.AutoStart() {
+		t.Error("it was remembered")
+	}
+	must(t, h.Stop(t.Context()))
+	if !h.store.Get().StoppedOnPurpose {
+		t.Error("the stop was not remembered")
+	}
+	must(t, h.Halt(t.Context()))
+	if !h.store.Get().StoppedOnPurpose {
+		t.Error("the stop was forgotten")
+	}
+}
+
+func TestStopAfterHaltIsRememberedAtOnce(t *testing.T) {
+	h := newHarness(t, "ignore-stop")
+	h.running()
+	halted, stopped := make(chan error, 1), make(chan error, 1)
+	go func() { halted <- h.Halt(t.Context()) }()
+	h.until(Stopping)
+	go func() { stopped <- h.Stop(t.Context()) }()
+	eventually(t, "the stop is remembered", func() bool { return h.store.Get().StoppedOnPurpose })
+	if h.Snapshot().Phase != Stopping {
+		t.Errorf("%+v", h.Snapshot())
+	}
+	must(t, h.Kill())
+	must(t, <-halted)
+	must(t, <-stopped)
+}
+
+// Whoever subscribes once the server runs gets only what comes after.
+func TestRunningComesAfterItsLine(t *testing.T) {
+	h := newHarness(t, "normal")
+	p := &process{}
+	lines, cancel := h.Subscribe()
+	defer cancel()
+	var early bool
+	h.observe = func(phase Phase, _ i18n.Message) { early = phase == Running && len(lines) == 0 }
+	h.mu.Lock()
+	h.phase = Starting
+	h.mu.Unlock()
+	h.line(p, `[12:00:00] [Server thread/INFO]: Done (1.234s)! For help, type "help"`)
+	h.mu.Lock()
+	h.phase = Stopped
+	h.mu.Unlock()
+	if !p.ready || early {
+		t.Errorf("ready %v; running before its line: %v", p.ready, early)
+	}
 }

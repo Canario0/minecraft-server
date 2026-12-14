@@ -18,6 +18,9 @@ const (
 	opRestart = "restart"
 )
 
+// errReplaced is why an operation was cancelled if a stop took over.
+var errReplaced error = api.Fail(http.StatusConflict, "daemon.replaced")
+
 // operation is one change in progress. ctx ends if the service shuts down or a
 // stop takes over, and its cause says which.
 type operation struct {
@@ -25,7 +28,7 @@ type operation struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 	done   chan struct{}
-	yields bool // a stop can take over, always from a start; guarded by operations.mu
+	yields bool // a stop can take over, always from a start or a restart; guarded by operations.mu
 }
 
 // operations lets only one operation run at a time.
@@ -55,9 +58,9 @@ func (o *operations) begin(name string) (*operation, error) {
 			o.mu.Unlock()
 			return nil, api.Fail(http.StatusConflict, "daemon.busy_"+prev.name)
 		}
-		prev.cancel(supervisor.ErrStartCancelled)
+		prev.cancel(errReplaced)
 	}
-	op := &operation{name: name, done: make(chan struct{}), yields: name == opStart}
+	op := &operation{name: name, done: make(chan struct{}), yields: name == opStart || name == opRestart}
 	op.ctx, op.cancel = context.WithCancelCause(o.base)
 	o.cur = op
 	o.mu.Unlock()

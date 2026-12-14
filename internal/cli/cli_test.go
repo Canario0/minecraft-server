@@ -457,3 +457,57 @@ func TestServeCheck(t *testing.T) {
 		t.Errorf("%d %q", code, errOut)
 	}
 }
+
+// startService runs the real program and waits until Minecraft runs.
+func startService(t *testing.T, p paths.Paths) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(mcsctl, "serve")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	must(t, cmd.Start())
+	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	waitPhase(t, p, "running")
+	return cmd
+}
+
+func waitPhase(t *testing.T, p paths.Paths, phase string) {
+	t.Helper()
+	var st api.Status
+	for end := time.Now().Add(patience); st.Phase != phase; time.Sleep(5 * time.Millisecond) {
+		if st, _ = api.Dial(p.Socket).Status(t.Context()); time.Now().After(end) {
+			t.Fatalf("never %s: %+v", phase, st)
+		}
+	}
+}
+
+func TestServiceKilledDuringRestart(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the service does not run as root")
+	}
+	p := place(t)
+	installServer(t, p.ServerDir)
+	t.Setenv("FAKE_MODE", "ignore-stop")
+	first := startService(t, p)
+	ended := make(chan error, 1)
+	go func() { ended <- api.Dial(p.Socket).Restart(t.Context()) }()
+	waitPhase(t, p, "stopping")
+	must(t, first.Process.Kill())
+	first.Wait()
+	if err := <-ended; !errors.Is(err, api.ErrInterrupted) {
+		t.Errorf("restart: %v", err)
+	}
+	// It holds a lock while it lives. Its PID is no use: where nobody collects
+	// orphans, as in a container, it stays as a zombie.
+	lock, err := os.Open(filepath.Join(p.ServerDir, "testserver.lock"))
+	must(t, err)
+	defer lock.Close()
+	for end := time.Now().Add(patience); syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("Minecraft is still there")
+		}
+	}
+	lock.Close()
+	t.Setenv("FAKE_MODE", "")
+	second := startService(t, p) // and it starts Minecraft
+	must(t, second.Process.Signal(syscall.SIGTERM))
+	must(t, second.Wait())
+}

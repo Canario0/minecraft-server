@@ -144,10 +144,11 @@ func (d *daemon) setup(op *operation, r api.SetupRequest, emit func(api.Progress
 	}
 	defer d.watchAdmin() // whatever happens now, there is a server
 
-	if err := ensureProperties(d.p.ServerDir); err != nil {
+	// First, so that the memory is not lost if the rest fails.
+	if err := d.createConfig(r.Memory, warn); err != nil {
 		return err
 	}
-	if err := d.createConfig(r.Memory, warn); err != nil {
+	if err := ensureProperties(d.p.ServerDir); err != nil {
 		return err
 	}
 	step("setup.step.memory", d.memory())

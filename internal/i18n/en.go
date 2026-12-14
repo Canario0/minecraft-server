@@ -103,6 +103,7 @@ var en = map[string]string{
 	"daemon.state_recovered": "the saved state was damaged: a new one was started and the old one is in %s",
 	"daemon.not_configured":  "there is no server yet; create one with: mcsctl setup",
 	"daemon.control_chars":   "a command cannot contain line breaks or other control characters",
+	"daemon.replaced":        "a stop was requested, so this did not go on",
 	"daemon.busy_setup":      "the server is being set up; try again when that ends",
 	"daemon.busy_start":      "the server is being started; try again when that ends",
 	"daemon.busy_stop":       "the server is being stopped; try again when that ends",

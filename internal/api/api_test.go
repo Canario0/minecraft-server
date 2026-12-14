@@ -456,3 +456,86 @@ func TestCancelledRequest(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// TestStalledBodies sends headers that promise a body, and then nothing.
+func TestStalledBodies(t *testing.T) {
+	for _, length := range []string{"Content-Length: 1000", "Transfer-Encoding: chunked"} {
+		for _, tt := range []struct{ name, request, protocol, code string }{
+			{"accepted", "POST /v1/command", "1", "400"},
+			{"wrong protocol", "POST /v1/command", "9", "400"},
+			{"unknown path", "POST /nothing", "1", "404"},
+			{"wrong method", "DELETE /v1/stop", "1", "405"},
+		} {
+			t.Run(length+" "+tt.name, func(t *testing.T) {
+				b := &fakeBackend{}
+				s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
+				s.srv = NewServer(b, log.New(s.log, "", 0))
+				s.srv.Handler.(*handler).bodyTimeout = 50 * time.Millisecond
+				closed := make(chan struct{})
+				s.srv.ConnState = func(_ net.Conn, st http.ConnState) {
+					if st == http.StateClosed { // the last thing its goroutine does
+						close(closed)
+					}
+				}
+				s.listen(t)
+				conn, err := net.Dial("unix", s.socket)
+				must(t, err)
+				defer conn.Close()
+				fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: x\r\nMcsctl-Protocol: %s\r\n%s\r\n\r\n", tt.request, tt.protocol, length)
+				conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+				answer, err := io.ReadAll(conn) // until the server hangs up
+				if err != nil || !strings.HasPrefix(string(answer), "HTTP/1.1 "+tt.code) {
+					t.Errorf("got %q, %v", answer, err)
+				}
+				select {
+				case <-closed:
+				case <-time.After(10 * time.Second):
+					t.Error("the connection is still open in the server")
+				}
+				if b.seen() != nil {
+					t.Errorf("calls %q", b.seen())
+				}
+			})
+		}
+	}
+}
+
+func TestLongAnswerOutlivesTheBodyLimit(t *testing.T) {
+	const limit = 30 * time.Millisecond
+	b := &fakeBackend{setup: func(ctx context.Context, _ SetupRequest, on func(Progress)) error {
+		for range 5 {
+			select {
+			case <-ctx.Done():
+				return errors.New("cancelled")
+			case <-time.After(limit):
+			}
+			on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+		}
+		return ctx.Err()
+	}}
+	s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
+	s.srv = NewServer(b, log.New(s.log, "", 0))
+	s.srv.Handler.(*handler).bodyTimeout = limit
+	s.listen(t)
+	must(t, Dial(s.socket).Setup(t.Context(), SetupRequest{}, func(Progress) {}))
+}
+
+// Without a body net/http is already waiting for the client to leave when the
+// limit is set, and would take it for that.
+func TestLongRequestWithoutBodyIsNotCancelled(t *testing.T) {
+	const limit = 30 * time.Millisecond
+	s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
+	s.srv = NewServer(&fakeBackend{act: func(string) error { time.Sleep(4 * limit); return nil }}, log.New(s.log, "", 0))
+	inner := s.srv.Handler.(*handler)
+	inner.bodyTimeout = limit
+	ended := make(chan error, 1)
+	s.srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner.ServeHTTP(w, r)
+		ended <- r.Context().Err()
+	})
+	s.listen(t)
+	must(t, Dial(s.socket).Stop(t.Context()))
+	if err := <-ended; err != nil {
+		t.Errorf("the request was cancelled: %v", err)
+	}
+}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -51,7 +53,7 @@ type errorResponse struct {
 // the time of a whole exchange, because some answers take minutes.
 func NewServer(b Backend, logger *log.Logger) *http.Server {
 	return &http.Server{
-		Handler:                      &handler{b: b, log: logger},
+		Handler:                      &handler{b: b, log: logger, bodyTimeout: bodyTimeout},
 		ConnContext:                  withPeer,
 		ErrorLog:                     logger,
 		ReadHeaderTimeout:            headerTimeout,
@@ -62,8 +64,9 @@ func NewServer(b Backend, logger *log.Logger) *http.Server {
 }
 
 type handler struct {
-	b   Backend
-	log *log.Logger
+	b           Backend
+	log         *log.Logger
+	bodyTimeout time.Duration
 }
 
 // request is one that passed the common checks.
@@ -115,7 +118,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		if v == nil {
 			return
 		}
-		h.log.Printf("panic in %s %q: %v\n%s", r.Method, r.URL.Path, v, debug.Stack())
+		LogPanic(h.log, fmt.Sprintf("%s %q", r.Method, r.URL.Path), v)
 		if w.begun {
 			panic(http.ErrAbortHandler) // cut the connection, or it would look complete
 		}
@@ -126,7 +129,19 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// LogPanic writes a panic that was recovered in this goroutine, and where it was.
+// Each line is an entry of its own, because the logger may not allow line breaks.
+func LogPanic(l *log.Logger, where string, v any) {
+	l.Printf("panic in %s: %v", where, v)
+	for line := range strings.Lines(string(debug.Stack())) {
+		l.Print(line)
+	}
+}
+
 func (h *handler) route(w *response, r *http.Request) error {
+	// For the whole body, also if we refuse the request without looking at it:
+	// net/http reads what is left of it before it answers.
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(h.bodyTimeout))
 	if r.Header.Get(protocolHeader) != strconv.Itoa(Protocol) {
 		return &Error{Code: http.StatusBadRequest, Msgs: Messages(ErrProtocol)}
 	}
@@ -143,17 +158,14 @@ func (h *handler) route(w *response, r *http.Request) error {
 		h.log.Printf("unknown peer: %v", who.err)
 		return Fail(http.StatusForbidden, "api.unknown_peer")
 	}
-	body, err := readBody(w, r)
+	body, err := h.readBody(w, r)
 	if err != nil {
 		return err
 	}
 	return rt.serve(h, w, &request{Request: r, user: accountName(who.uid), body: body})
 }
 
-func readBody(w *response, r *http.Request) ([]byte, error) {
-	rc := http.NewResponseController(w)
-	rc.SetReadDeadline(time.Now().Add(bodyTimeout))
-	defer rc.SetReadDeadline(time.Time{}) // or it would cancel a long request
+func (h *handler) readBody(w *response, r *http.Request) ([]byte, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
@@ -162,6 +174,8 @@ func readBody(w *response, r *http.Request) ([]byte, error) {
 	if err != nil {
 		return nil, Fail(http.StatusBadRequest, "api.bad_request", err.Error())
 	}
+	// There is nothing left to read, and it would cancel a long request.
+	http.NewResponseController(w).SetReadDeadline(time.Time{})
 	return body, nil
 }
 

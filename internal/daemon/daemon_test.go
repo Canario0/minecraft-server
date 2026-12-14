@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/fabric"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/paths"
@@ -80,6 +82,8 @@ type machine struct {
 	o    options
 	down *downloads
 	log  string
+	// prepare, if set, changes the daemon before it serves.
+	prepare func(*daemon)
 }
 
 func newMachine(t *testing.T) *machine {
@@ -157,6 +161,9 @@ func (m *machine) boot() *running {
 	m.t.Helper()
 	d, err := open(m.p, "1.2.3", m.o)
 	must(m.t, err)
+	if m.prepare != nil {
+		m.prepare(d)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &running{Client: api.Dial(m.p.Socket), t: m.t, d: d, stop: cancel, ended: make(chan error, 1)}
 	go func() { r.ended <- d.serve(ctx) }()
@@ -436,7 +443,7 @@ func TestCommandRejected(t *testing.T) {
 	_, err := r.Command(t.Context(), "list")
 	wantKey(t, err, "supervisor.not_running")
 	must(t, r.Start(t.Context()))
-	for _, line := range []string{"say a\nstop", "say a\rstop", "say \x00", "say \x1b[2J", "say \x7f", "say \u0085"} {
+	for _, line := range []string{"say a\nstop", "say a\rstop", "say \x00", "say \x1b[2J", "say \x7f", "say \u0085", "say \u2028", "say \u202e", "say \u200b", "say \ufeff", "say \U000E0041"} {
 		if _, err := r.Command(t.Context(), line); err == nil {
 			t.Errorf("%q accepted", line)
 		} else {
@@ -445,6 +452,9 @@ func TestCommandRejected(t *testing.T) {
 	}
 	if r.status().Phase != "running" || len(m.state().Get().History) != 1 {
 		t.Errorf("%+v", r.status())
+	}
+	if _, err := r.Command(t.Context(), "say ñ 👩\u200d🚀 ❤\ufe0f"); err != nil {
+		t.Errorf("emoji: %v", err)
 	}
 }
 
@@ -612,7 +622,7 @@ func TestOneChangeAtATime(t *testing.T) {
 	wantKey(t, err, "supervisor.not_running")
 
 	must(t, r.Stop(t.Context()))
-	wantKey(t, <-started, "supervisor.start_cancelled")
+	wantKey(t, <-started, "daemon.replaced")
 	if st := r.status(); st.Phase != "stopped" {
 		t.Errorf("%+v", st)
 	}
@@ -640,13 +650,55 @@ func TestStopThatTakesTooLong(t *testing.T) {
 	restarted := make(chan error, 1)
 	go func() { restarted <- r.Restart(t.Context()) }()
 	r.until("stopping")
-	wantKey(t, r.Stop(t.Context()), "daemon.busy_restart")
+	wantKey(t, r.Start(t.Context()), "daemon.busy_restart")
 	wantKey(t, <-restarted, "supervisor.stop_timeout")
 	if st := r.status(); st.Phase != "stopping" {
 		t.Errorf("%+v", st)
 	}
+	if m.state().Get().StoppedOnPurpose {
+		t.Error("a restart was remembered as a stop")
+	}
+	wantKey(t, r.Stop(t.Context()), "supervisor.stop_timeout")
 	must(t, r.Kill(t.Context()))
 	r.until("stopped")
+}
+
+func TestStopDuringRestartWins(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	t.Setenv("FAKE_MODE", "ignore-stop")
+	r := m.boot()
+	r.until("running")
+	restarted, stopped := make(chan error, 1), make(chan error, 1)
+	go func() { restarted <- r.Restart(t.Context()) }()
+	r.until("stopping")
+	if m.state().Get().StoppedOnPurpose {
+		t.Error("a restart was remembered as a stop")
+	}
+	go func() { stopped <- r.Stop(t.Context()) }()
+	wantKey(t, <-restarted, "daemon.replaced")
+	// At once: the service could die before Minecraft ends.
+	eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
+	must(t, syscall.Kill(r.d.sup.Snapshot().PID, syscall.SIGTERM))
+	must(t, <-stopped)
+	if st := r.status(); st.Phase != "stopped" {
+		t.Errorf("%+v", st)
+	}
+}
+
+func TestRestartWithAFailedSecondHalf(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	t.Setenv("FAKE_MODE", "port-in-use")
+	wantKey(t, r.Restart(t.Context()), "supervisor.port_in_use")
+	if m.state().Get().StoppedOnPurpose {
+		t.Error("a restart was remembered as a stop")
+	}
+	r.shutdown()
+	t.Setenv("FAKE_MODE", "")
+	m.boot().until("running")
 }
 
 // A stop can come at any moment of a start, and it must win.
@@ -749,13 +801,15 @@ func TestNotify(t *testing.T) {
 			return string(b[:n])
 		}
 		t.Setenv("NOTIFY_SOCKET", name)
+		m.writeConfig("[server]\nstop_timeout = \"1000s\"\n")
 		r := m.boot() // without a server, so READY cannot depend on it
 		if got := read(); got != "READY=1" {
 			t.Errorf("got %q", got)
 		}
 		r.status()
 		r.stop()
-		if got := read(); got != "STOPPING=1" {
+		// 1000 s to stop, 10 s of our own and 10 s of margin.
+		if got := read(); got != "STOPPING=1\nEXTEND_TIMEOUT_USEC=1020000000" {
 			t.Errorf("got %q", got)
 		}
 		r.shutdown()
@@ -874,9 +928,110 @@ func TestLogHasTheEndOfAShutdown(t *testing.T) {
 }
 
 func TestChangeIsOneLine(t *testing.T) {
-	got := describe(supervisor.Snapshot{Phase: supervisor.Failed, Reason: message("supervisor.mods", "a\nb\x1b[2J")})
-	if want := "failed: some mods cannot be loaded: a b [2J"; got != want {
+	var out bytes.Buffer
+	d := &daemon{log: newLog(&out)}
+	d.logChange(supervisor.Snapshot{Phase: supervisor.Failed, Reason: message("supervisor.mods", "a\nb\x1b[2J")})
+	if got, want := out.String(), "minecraft: failed: some mods cannot be loaded: a b [2J\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestNothingForgesTheLog(t *testing.T) {
+	var out bytes.Buffer
+	l := newLog(&out)
+	l.Printf("failed: %s", "x\nstop by root\r\x1b[31m\u009b\u2028\u202e")
+	l.Print("plain ñ 👍\n")
+	if got, want := out.String(), "failed: x stop by root  [31m   \nplain ñ 👍\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+
+	// Through an operation, with the name of a mod.
+	m := newMachine(t)
+	m.o.fabric = installer{m.down, func(fabric.Release) error {
+		os.Remove(filepath.Join(m.p.ServerDir, "mcsctl.json"))
+		return &fabric.Error{Msg: message("fabric.io", "x\nstop by root", "y")}
+	}}
+	if _, err := m.boot().setup(request()); err == nil {
+		t.Error("no error")
+	}
+	if log := m.logged(); strings.Contains(log, "\nstop by root") || !strings.Contains(log, "x stop by root") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+func TestCancelledOperationsAreExplainedInTheLog(t *testing.T) {
+	m, r, started := waiting(t)
+	must(t, r.Stop(t.Context()))
+	<-started
+	if log := m.logged(); !strings.Contains(log, "start failed: a stop was requested") || strings.Contains(log, "context canceled") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+func TestProblemsAtStartAreLogged(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
+	m.writeConfig("[server]\nmemory = \"lots\"\n")
+	must(t, os.MkdirAll(m.p.StateDir, 0o755))
+	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("x = 1\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "state.json"), []byte("{"), 0o644))
+	m.boot()
+	for _, want := range []string{"mcsctl.json", "server.memory must be a size", "config.last.toml", "the saved state was damaged"} {
+		if n := strings.Count(m.logged(), want); n != 1 {
+			t.Errorf("%q is %d times in the log:\n%s", want, n, m.logged())
+		}
+	}
+
+	// Later changes of the problem, once each.
+	m.writeConfig("[logs]\nkeep_days = -1\n")
+	eventually(t, "the second problem", func() bool { return strings.Contains(m.logged(), "logs.keep_days must be") })
+	m.writeConfig("# touched\n[logs]\nkeep_days = -1\n") // another content, the same problem
+	m.writeConfig("[logs]\nkeep_days = 1\n")
+	eventually(t, "no problem", func() bool { return strings.Contains(m.logged(), "the settings are valid again") })
+	for _, text := range []string{"server.memory must be", "logs.keep_days must be", "valid again"} {
+		if n := strings.Count(m.logged(), text); n != 1 {
+			t.Errorf("%q is %d times in the log:\n%s", text, n, m.logged())
+		}
+	}
+}
+
+func TestNothingToReportAtStart(t *testing.T) {
+	m := newMachine(t)
+	must(t, os.MkdirAll(filepath.Dir(m.p.Config), 0o755))
+	m.boot().status()
+	if log := m.logged(); log != "" {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+func TestAPIServesAgainAfterAPanic(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	var explode atomic.Bool
+	m.prepare = func(d *daemon) {
+		original := d.http.ConnContext // it runs in the goroutine that accepts
+		d.http.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+			if explode.Swap(false) {
+				c.Close()
+				panic("boom")
+			}
+			return original(ctx, c)
+		}
+	}
+	r := m.boot()
+	r.until("running")
+	before := r.d.sup.Snapshot().PID
+	explode.Store(true)
+	if _, err := r.Status(t.Context()); err == nil {
+		t.Error("the panic did not happen")
+	}
+	r.status()
+	if after := r.d.sup.Snapshot().PID; after != before {
+		t.Errorf("Minecraft had PID %d and now %d", before, after)
+	}
+	if log := m.logged(); !strings.Contains(log, "boom") || !strings.Contains(log, "the API stopped") {
+		t.Errorf("log:\n%s", log)
 	}
 }
 
@@ -946,3 +1101,14 @@ func TestLongCommandsAreCutInHistory(t *testing.T) {
 }
 
 func message(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
+
+// The file cannot be followed yet, so only the first look can tell.
+func TestConfigProblemWithoutAFolderIsLogged(t *testing.T) {
+	m := newMachine(t)
+	must(t, os.MkdirAll(m.p.StateDir, 0o755))
+	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("x = 1\n"), 0o644))
+	m.boot().status()
+	if !strings.Contains(m.logged(), "using defaults") {
+		t.Errorf("log:\n%s", m.logged())
+	}
+}

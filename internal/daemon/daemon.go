@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime/debug"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,9 +25,13 @@ import (
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
-// grace is how long the clients have to read their answers, and the operation in
-// progress to clean up, once Minecraft has stopped.
-const grace = 5 * time.Second
+const (
+	// grace is how long shutdown gives, once Minecraft has stopped, first to the
+	// log and then to the operation in progress and the clients.
+	grace = 5 * time.Second
+	// margin is what we ask systemd for on top of everything we may wait.
+	margin = 10 * time.Second
+)
 
 // downloader is what setup needs from a fabric.Client.
 type downloader interface {
@@ -85,8 +89,6 @@ type daemon struct {
 	tasks     sync.WaitGroup // they end when ops closes
 	heap      atomic.Uint64  // of the last Java that was launched
 
-	restarting atomic.Bool // a restart is in progress, or was when shutdown began
-
 	adminMu sync.Mutex // held while the pending administrator is being added
 }
 
@@ -107,7 +109,7 @@ func open(p paths.Paths, version string, o options) (_ *daemon, err error) {
 	if o.uid == 0 {
 		return nil, api.Fail(http.StatusForbidden, "daemon.root")
 	}
-	d := &daemon{o: o, p: p, version: version, log: log.New(o.stderr, "", 0), ops: newOperations()}
+	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations()}
 	if err := os.MkdirAll(p.StateDir, 0o750); err != nil {
 		return nil, cannotUse(p.StateDir, err)
 	}
@@ -123,6 +125,9 @@ func open(p paths.Paths, version string, o options) (_ *daemon, err error) {
 	}()
 	if d.state, d.recovered, err = state.Open(statePath(p)); err != nil {
 		return nil, cannotUse(statePath(p), err)
+	}
+	if d.recovered {
+		d.log.Print(i18n.New("en").M(d.recoveredMessage()))
 	}
 	if err := d.openSettings(p); err != nil {
 		return nil, err
@@ -170,7 +175,13 @@ func ensureProperties(dir string) error {
 
 // autoStart starts the server if there is one and nobody stopped it.
 func (d *daemon) autoStart() {
-	if _, err := d.manifest(); err != nil || !d.sup.AutoStart() {
+	if _, err := instance.ReadManifest(d.p.ServerDir); err != nil {
+		if !errors.Is(err, os.ErrNotExist) { // nothing to start is not a problem
+			d.log.Printf("cannot start Minecraft: %s", english(err))
+		}
+		return
+	}
+	if !d.sup.AutoStart() {
 		return
 	}
 	op, err := d.ops.begin(opStart)
@@ -179,9 +190,7 @@ func (d *daemon) autoStart() {
 	}
 	d.background("start", func() {
 		defer d.ops.end(op)
-		if err := d.sup.Start(op.ctx); err != nil {
-			d.log.Printf("cannot start Minecraft: %s", english(err))
-		}
+		d.outcome(op, d.sup.Start(op.ctx))
 	})
 }
 
@@ -197,7 +206,7 @@ func (d *daemon) background(name string, f func()) {
 // logPanic must be deferred.
 func (d *daemon) logPanic(name string) {
 	if v := recover(); v != nil {
-		d.log.Printf("panic in %s: %v\n%s", name, v, debug.Stack())
+		api.LogPanic(d.log, name, v)
 	}
 }
 
@@ -205,24 +214,38 @@ func english(err error) string { return api.Text(i18n.New("en"), err) }
 
 // serve answers the clients until ctx ends and then shuts everything down.
 func (d *daemon) serve(ctx context.Context) error {
-	served := make(chan error, 1)
-	go func() {
-		err := errors.New("the API stopped")
-		defer func() { served <- err }()
-		defer d.logPanic("API")
-		err = d.http.Serve(d.listener)
-	}()
+	d.background("API", d.accept)
 	d.notify("READY=1")
-	var err error
-	select {
-	case <-ctx.Done():
-	case err = <-served:
-		d.log.Printf("the API failed: %v", err)
-	}
-	d.notify("STOPPING=1")
+	<-ctx.Done()
 	d.shutdown()
-	return err
+	return nil
 }
+
+// accept serves the API until the service shuts down. If that ends before, it
+// tries again: it is not a reason to stop Minecraft.
+func (d *daemon) accept() {
+	for {
+		err := errors.New("panic")
+		func() {
+			defer d.logPanic("API")
+			err = d.http.Serve(keepOpen{d.listener})
+		}()
+		if d.ops.base.Err() != nil {
+			return
+		}
+		d.log.Printf("the API stopped and will be started again: %v", err)
+		select {
+		case <-d.ops.base.Done():
+			return
+		case <-time.After(10 * d.o.poll):
+		}
+	}
+}
+
+// keepOpen is a listener that survives the end of http.Server.Serve.
+type keepOpen struct{ net.Listener }
+
+func (keepOpen) Close() error { return nil }
 
 func (d *daemon) notify(state string) {
 	if err := notify(state); err != nil {
@@ -231,11 +254,15 @@ func (d *daemon) notify(state string) {
 }
 
 func (d *daemon) shutdown() {
+	timeout := d.settings.current().Server.StopTimeout
+	// The world may need longer to be saved than what the unit allows.
+	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+margin)/time.Microsecond)
+	d.notify("STOPPING=1\nEXTEND_TIMEOUT_USEC=" + strconv.FormatUint(extend, 10))
 	d.log.Print("shutting down")
+	opDone := d.ops.close() // before the listener, so that accept knows why it ends
 	d.listener.Close()
-	opDone := d.ops.close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), d.settings.current().Server.StopTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	switch err := d.sup.Shutdown(ctx); {
 	case err != nil && ctx.Err() != nil:
@@ -246,13 +273,6 @@ func (d *daemon) shutdown() {
 	logged, cancelLogged := context.WithTimeout(context.Background(), grace)
 	defer cancelLogged()
 	d.sup.WaitForHook(logged) // the last changes must get to the log
-	if d.restarting.Load() {
-		// The first half of the restart looks like a stop on purpose, and the next
-		// service would not start the server.
-		if err := d.state.Update(func(s *state.State) { s.StoppedOnPurpose = false }); err != nil {
-			d.log.Printf("cannot save that the server must start: %v", err)
-		}
-	}
 
 	ctx, cancel = context.WithTimeout(context.Background(), grace)
 	defer cancel()

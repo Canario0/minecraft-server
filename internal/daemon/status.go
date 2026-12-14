@@ -33,7 +33,11 @@ func (d *daemon) Status() api.Status {
 func (d *daemon) warnings() []i18n.Message {
 	warnings := api.Messages(d.settings.get().Problem())
 	if d.recovered {
-		warnings = append(warnings, i18n.Message{Key: "daemon.state_recovered", Args: []string{statePath(d.p) + ".bad"}})
+		warnings = append(warnings, d.recoveredMessage())
 	}
 	return warnings
+}
+
+func (d *daemon) recoveredMessage() i18n.Message {
+	return i18n.Message{Key: "daemon.state_recovered", Args: []string{statePath(d.p) + ".bad"}}
 }

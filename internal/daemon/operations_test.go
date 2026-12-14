@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 	"testing/synctest"
-
-	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // If the stop came before the start had finished giving up, the server could
@@ -21,7 +19,7 @@ func TestStopWaitsForTheStartItReplaces(t *testing.T) {
 		if stop != nil {
 			t.Error("the stop did not wait")
 		}
-		if context.Cause(start.ctx) != supervisor.ErrStartCancelled {
+		if context.Cause(start.ctx) != errReplaced {
 			t.Errorf("the start was not told: %v", context.Cause(start.ctx))
 		}
 		if _, err := o.begin(opStart); err == nil {

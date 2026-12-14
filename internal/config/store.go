@@ -32,6 +32,10 @@ type Store struct {
 	pending    []byte   // valid content whose last-valid copy is not saved yet
 	saveErr    error    // why the last attempt to save it failed
 
+	// OnReload, if set before Watch, is called by Watch after each look at the
+	// file. Unlike onChange, it also tells when only Problem may have changed.
+	OnReload func()
+
 	watching func() // test hook: called once Watch is ready for events
 }
 
@@ -202,14 +206,22 @@ func (s *Store) Watch(ctx context.Context, onChange func(Config)) error {
 	}
 
 	// Anything saved between Open and the watch being in place.
-	if c, changed := s.reload(); changed {
-		onChange(c)
-	}
+	s.look(onChange)
 
 	if s.watching != nil {
 		s.watching()
 	}
 	return s.watchLoop(ctx, w.Events, w.Errors, onChange)
+}
+
+// look reads the file and tells whoever wants to know.
+func (s *Store) look(onChange func(Config)) {
+	if c, changed := s.reload(); changed {
+		onChange(c)
+	}
+	if s.OnReload != nil {
+		s.OnReload()
+	}
 }
 
 func (s *Store) watchLoop(ctx context.Context, events <-chan fsnotify.Event, errs <-chan error, onChange func(Config)) error {
@@ -242,9 +254,7 @@ func (s *Store) watchLoop(ctx context.Context, events <-chan fsnotify.Event, err
 			}
 			return err
 		case <-timer.C:
-			if c, changed := s.reload(); changed {
-				onChange(c)
-			}
+			s.look(onChange)
 		}
 	}
 }
