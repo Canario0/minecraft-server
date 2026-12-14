@@ -1,0 +1,195 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+)
+
+// The first thing that the bar says is how to go to the other tab, and the numbers are
+// only in the titles where they are not text.
+func TestWayToTheOtherTab(t *testing.T) {
+	for lang, tt := range map[string]struct{ here, away, summaryTabs, consoleTabs, running, live, last, filter, cancel string }{
+		"en": {"1-2 tabs", "Esc Summary", "1 Summary   2 Console", "Summary   Console", "● Running", "Console · live", "^C quit", "filter ›", "Esc cancel"},
+		"es": {"1-2 pestañas", "Esc Resumen", "1 Resumen   2 Consola", "Resumen   Consola", "● En marcha", "Consola · en vivo", "^C salir", "filtrar ›", "Esc cancelar"},
+	} {
+		s := newService()
+		s.say(numbered(0, 500)...)
+		r := newRig(t, s, lang, 80, 24)
+		r.shows(tt.running)
+		looks := func(tabs, first string) {
+			t.Helper()
+			rows := strings.Split(r.text(), "\n")
+			if got := strings.TrimSpace(rows[0]); got != tabs {
+				t.Errorf("%s: the tabs are %q, want %q", lang, got, tabs)
+			}
+			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+first+"  ") {
+				t.Errorf("%s: the bar is %q, want first %q", lang, bar, first)
+			}
+			r.fits(80, 24)
+		}
+		looks(tt.summaryTabs, tt.here)
+		r.keys("2")
+		r.shows(tt.live, "line 000499.", tt.last)
+		looks(tt.consoleTabs, tt.away)
+		if bar := r.text()[strings.LastIndex(r.text(), "\n"):]; !strings.Contains(bar, tt.last) {
+			t.Errorf("%s: not all in one row: %q", lang, bar)
+		}
+
+		// What was being done in the console is as it was.
+		r.types("say 12")
+		r.keys("pgup", "pgup")
+		before := r.text()
+		r.keys("esc")
+		looks(tt.summaryTabs, tt.here)
+		r.keys("2")
+		if after := r.text(); after != before {
+			t.Errorf("%s: it was\n%s\nand is\n%s", lang, before, after)
+		}
+		r.keys("ctrl+f")
+		r.types("12")
+		r.shows(tt.filter+" 12", tt.cancel)
+		r.keys("esc") // only the filter
+		r.shows("› say 12")
+		looks(tt.consoleTabs, tt.away)
+
+		r.click(tt.away)
+		looks(tt.summaryTabs, tt.here)
+		r.click(tt.here)
+		r.shows("› say 12")
+		r.click(strings.Fields(tt.consoleTabs)[0])
+		looks(tt.summaryTabs, tt.here)
+		if s.called("command") != 0 {
+			t.Errorf("%v", s.all())
+		}
+	}
+}
+
+// It is kept for completing commands.
+func TestTabDoesNothing(t *testing.T) {
+	// Without its text and with it, as some terminals send it.
+	tabs := []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyTab, Text: "\t"}}
+	r := newRig(t, newService(), "en", 80, 24)
+	r.shows("Ana, Luis, Pepe")
+	for _, where := range []string{"", "2", "ctrl+f"} {
+		if where != "" {
+			r.keys(where)
+			r.types("say ")
+		}
+		r.idle(5 * time.Millisecond)
+		before, tab := r.text(), r.m.screen
+		for _, k := range tabs {
+			r.send(k)
+		}
+		if r.m.screen != tab || r.text() != before {
+			t.Errorf("after %q it was\n%s\nand is\n%s", where, before, r.text())
+		}
+	}
+	if in, filter := r.m.console.input.Value(), r.m.console.filter.Value(); in != "say " || filter != "say " {
+		t.Errorf("%q %q", in, filter)
+	}
+}
+
+func TestPastedTab(t *testing.T) {
+	r := newRig(t, newService(), "en", 80, 24)
+	r.shows("● Running")
+	r.send(tea.PasteMsg{Content: "a\tb\t"})
+	if r.m.screen != summary {
+		t.Error("it leaves the summary")
+	}
+	r.keys("2")
+	r.send(tea.PasteMsg{Content: "say a\tb"})
+	if got := strings.Join(strings.Fields(r.m.console.input.Value()), " "); r.m.screen != console || got != "say a b" || strings.Contains(r.m.console.input.Value(), "\t") {
+		t.Errorf("%q in\n%s", r.m.console.input.Value(), r.text())
+	}
+}
+
+func TestWaitingText(t *testing.T) {
+	for lang, want := range map[string]string{"en": "This updates by itself once it is solved.", "es": "Esto se actualizará solo en cuanto se resuelva."} {
+		s := newService()
+		s.err = api.ErrNoDaemon
+		newRig(t, s, lang, 80, 24).shows(want)
+	}
+}
+
+// The way to see the whole log again is said, and it is the same key that leaves.
+func TestEscClearsTheFilter(t *testing.T) {
+	long := strings.Repeat("家", 60)
+	for lang, tt := range map[string]struct{ clear, back, cancel, title, level, none, how, running, live string }{
+		"en": {"Esc clear filter", "Esc Summary", "Esc cancel", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
+		"es": {"Esc quitar filtro", "Esc Resumen", "Esc cancelar", "filtro: ", "WARN o más grave", "Ninguna línea coincide con el filtro.", "Esc lo quita.", "● En marcha", "Consola · en vivo"},
+	} {
+		s := newService()
+		s.say(numbered(0, 500)...)
+		r := newRig(t, s, lang, 80, 24)
+		r.shows(tt.running)
+		r.keys("2")
+		r.shows("line 000499.")
+		r.types("say 12")
+		first := func(want string) {
+			t.Helper()
+			rows := strings.Split(r.text(), "\n")
+			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+want+"  ") || !strings.Contains(bar, "^C ") {
+				t.Errorf("%s: the bar is %q, want first %q", lang, bar, want)
+			}
+			r.fits(80, 24)
+		}
+		title := func() string { return strings.Split(r.text(), "\n")[2] }
+		whole := func() {
+			t.Helper()
+			r.shows("line 000499.", "line 000490.", "› say 12", tt.live)
+			if strings.Contains(title(), tt.title) || !r.m.console.log.live {
+				t.Errorf("%s: %s", lang, r.text())
+			}
+			first(tt.back)
+		}
+		filter := func(text string) {
+			r.keys("ctrl+f", "ctrl+u")
+			r.types(text)
+			r.keys("enter")
+		}
+
+		filter("00012")
+		r.shows("line 000129.", tt.live+" · "+tt.title+"«00012»")
+		r.hides("line 000499.")
+		first(tt.clear)
+		r.keys("pgup")
+		r.keys("esc")
+		whole()
+
+		r.keys("ctrl+l")
+		r.shows(tt.title+tt.level, tt.none+" "+tt.how)
+		first(tt.clear)
+		filter("00012")
+		r.shows(tt.title + tt.level + " · «00012»")
+		r.keys("ctrl+f") // the line is open: Esc is about it
+		r.types("99")
+		if r.says(tt.how) {
+			t.Errorf("%s: Esc does something else now: %s", lang, r.text())
+		}
+		r.shows(tt.cancel)
+		r.keys("esc")
+		r.shows("«00012»", tt.none+" "+tt.how)
+		r.click(tt.clear)
+		whole()
+
+		filter("00012")
+		filter("") // as before
+		whole()
+
+		r.keys("ctrl+l")
+		filter(long)
+		r.shows(tt.title+tt.level+" · «家", "…»")
+		r.send(tea.WindowSizeMsg{Width: 40, Height: 12})
+		r.fits(40, 12)
+		r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+		r.keys("esc", "esc")
+		r.shows(tt.running)
+		r.keys("2")
+		whole()
+	}
+}

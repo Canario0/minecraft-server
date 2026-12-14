@@ -486,7 +486,10 @@ func (m *model) tabs() block {
 	var b block
 	row, x := "", 0
 	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console")} {
-		text, style := " "+string(rune('1'+i))+" "+name+" ", m.look.dim
+		text, style := " "+name+" ", m.look.dim
+		if m.screen == summary { // in the console a number is text
+			text = " " + string(rune('1'+i)) + text
+		}
 		if screen(i) == m.screen {
 			style = m.look.tab
 		}

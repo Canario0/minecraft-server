@@ -16,7 +16,7 @@ func (m *model) summaryHints() []hint {
 	if m.ask != nil {
 		return m.answers()
 	}
-	hints := []hint{{summaryKeys.shown(openSummary) + "-" + summaryKeys.shown(openConsole), m.p.T("tui.screens"), openConsole}}
+	hints := []hint{{summaryKeys.shown(openSummary) + "-" + summaryKeys.shown(openConsole), m.p.T("tui.tabs"), openConsole}}
 	if m.online() {
 		switch m.phase() {
 		case supervisor.Running:
@@ -40,7 +40,7 @@ func (m *model) summaryHints() []hint {
 	return append(hints, summaryKeys.hint(toggleMouse, m.p.T(mouse)), summaryKeys.hint(quit, m.p.T("tui.quit")))
 }
 
-// summary is the first screen: whether it works, who is there and what there is to do.
+// summary is the first tab: whether it works, who is there and what there is to do.
 func (m *model) summary(w, h int) (title string, b block) {
 	if !m.online() {
 		return "mcsctl", m.problem(w)

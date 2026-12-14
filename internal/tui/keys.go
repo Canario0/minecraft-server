@@ -21,12 +21,14 @@ const (
 	previousLine
 	nextLine
 	editFilter
+	clearFilter
 	nextLevel
 	scrollUp
 	scrollDown
 	rowUp
 	rowDown
 	scrollToEnd
+	nothing // a key that is kept for later
 )
 
 // binding is a key. Keys are the same in every language: only the words next to them
@@ -76,6 +78,12 @@ var (
 		{"end", "End", scrollToEnd},
 		{"ctrl+end", "^End", scrollToEnd},
 		{"esc", "Esc", openSummary},
+		{"tab", "Tab", nothing}, // it will complete commands
+		{"\t", "Tab", nothing},  // the same, if the terminal sends its text
+	}
+	// While the log is filtered they come before those of the console.
+	filteredKeys = keymap{
+		{"esc", "Esc", clearFilter},
 	}
 	// While the filter is being written they come before those of the console.
 	filterKeys = keymap{

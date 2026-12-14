@@ -24,7 +24,7 @@ const (
 )
 
 // consoleScreen is the log with a line to write commands. Once it has been opened it
-// goes on following the log, whatever screen is shown.
+// goes on following the log, whatever tab is shown.
 type consoleScreen struct {
 	log     scrollback
 	feed    *feed // nil if nothing is being followed
@@ -249,6 +249,9 @@ func (c *consoleScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 	if c.filtering {
 		a = filterKeys.action(k.String())
 	}
+	if a == none && c.filtered() {
+		a = filteredKeys.action(k.String())
+	}
 	if a == none {
 		a = consoleKeys.action(k.String())
 	}
@@ -310,6 +313,8 @@ func (c *consoleScreen) do(m *model, a action) tea.Cmd {
 		c.filtering = !c.filtering
 		c.filter.SetValue(c.query.Text)
 		c.filter.CursorEnd()
+	case clearFilter:
+		return c.choose(m, logs.Query{})
 	case nextLevel:
 		q := c.query
 		levels := []string{"", "WARN", "ERROR"}
@@ -339,6 +344,8 @@ func (c *consoleScreen) applyFilter(m *model) tea.Cmd {
 	c.filtering = false
 	return c.choose(m, q)
 }
+
+func (c *consoleScreen) filtered() bool { return c.query != logs.Query{} }
 
 // choose changes the filter, and then the log is another one.
 func (c *consoleScreen) choose(m *model, q logs.Query) tea.Cmd {
@@ -426,15 +433,24 @@ func (c *consoleScreen) hints(m *model) []hint {
 	if c.filtering {
 		return []hint{filterKeys.hint(sendLine, m.p.T("tui.apply")), filterKeys.hint(editFilter, m.p.T("tui.cancel"))}
 	}
-	return []hint{
+	// The way back goes first. The one from a filter is longer, and all of them have to
+	// fit in 80 columns.
+	hints := []hint{
+		consoleKeys.hint(openSummary, m.p.T("tui.summary")),
 		consoleKeys.hint(sendLine, m.p.T("tui.send")), consoleKeys.hint(previousLine, m.p.T("tui.previous")),
-		consoleKeys.hint(editFilter, m.p.T("tui.filter")), consoleKeys.hint(nextLevel, m.p.T("tui.level")),
-		consoleKeys.hint(scrollUp, m.p.T("tui.older")), consoleKeys.hint(openSummary, m.p.T("tui.back")),
-		everywhereKeys.hint(quit, m.p.T("tui.quit")),
 	}
+	if c.filtered() {
+		hints = []hint{filteredKeys.hint(clearFilter, m.p.T("tui.clear_filter")), hints[1]}
+	}
+	return append(hints,
+		consoleKeys.hint(editFilter, m.p.T("tui.filter")), consoleKeys.hint(nextLevel, m.p.T("tui.level")),
+		consoleKeys.hint(scrollUp, m.p.T("tui.older")),
+		everywhereKeys.hint(quit, m.p.T("tui.quit")),
+	)
 }
 
-func (c *consoleScreen) title(m *model) string {
+// title says all that decides which lines are shown. w is the room for it.
+func (c *consoleScreen) title(m *model, w int) string {
 	state := m.p.T("tui.live")
 	switch {
 	case c.lost || !m.online():
@@ -446,11 +462,17 @@ func (c *consoleScreen) title(m *model) string {
 		state = plain(words)
 	}
 	title := m.p.T("tui.console") + " · " + state
+	if c.filtered() {
+		title += " · " + m.p.T("tui.filtered") + " "
+	}
 	if c.query.Level != "" {
-		title += " · " + m.p.T("tui.or_worse", c.query.Level)
+		title += m.p.T("tui.or_worse", c.query.Level)
 	}
 	if c.query.Text != "" {
-		title += " · «" + plain(c.query.Text) + "»"
+		if c.query.Level != "" {
+			title += " · "
+		}
+		title += "«" + fit(plain(c.query.Text), max(1, w-width(title)-2)) + "»"
 	}
 	return title
 }
@@ -467,8 +489,14 @@ func (c *consoleScreen) view(m *model, w, h int) (title string, b block) {
 		rows = m.problem(w).rows
 	case !c.loaded:
 		rows = []string{m.look.dim.Render(m.p.T("tui.loading"))}
-	case c.query != (logs.Query{}):
-		rows = []string{m.look.dim.Render(m.p.T("tui.no_match"))}
+	case c.filtered():
+		text := m.p.T("tui.no_match")
+		if !c.filtering { // then the key is for the line of the filter
+			text += " " + m.p.T("tui.clears_filter", filteredKeys.shown(clearFilter))
+		}
+		for _, row := range wrap(text, w) {
+			rows = append(rows, m.look.dim.Render(row))
+		}
 	default:
 		rows = []string{m.look.dim.Render(m.p.T("tui.empty_log"))}
 	}
@@ -480,7 +508,7 @@ func (c *consoleScreen) view(m *model, w, h int) (title string, b block) {
 		b.place(c.divider(m, w), 0)
 	}
 	b.place(c.prompt(m, w), 0)
-	return c.title(m), b
+	return c.title(m, w-2), b
 }
 
 func (c *consoleScreen) divider(m *model, w int) block {
