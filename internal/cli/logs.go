@@ -2,10 +2,8 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -19,6 +17,7 @@ import (
 const (
 	defaultLines = 50
 	retryEvery   = 500 * time.Millisecond
+	retryMax     = 30 * time.Second
 )
 
 func (a *app) logs() *cobra.Command {
@@ -40,12 +39,7 @@ func (a *app) logs() *cobra.Command {
 				return err
 			}
 			v := &viewer{app: a, c: c, match: q.Matcher()}
-			var next logs.Cursor
-			if q == (logs.Query{}) {
-				next, err = v.last(ctx, n)
-			} else {
-				next, err = v.lastMatches(ctx, q, n)
-			}
+			next, err := v.last(ctx, q, n)
 			if err != nil || !follow {
 				return err
 			}
@@ -97,15 +91,15 @@ func (v *viewer) printAll(ls []logs.Line) error {
 	return nil
 }
 
-// last prints the last n lines and returns where they end.
-func (v *viewer) last(ctx context.Context, n int) (logs.Cursor, error) {
-	p, err := v.c.Logs(ctx, nil, n)
+// last prints the last n lines that q chooses and returns where the log ends.
+func (v *viewer) last(ctx context.Context, q logs.Query, n int) (logs.Cursor, error) {
+	p, err := v.c.LogsMatching(ctx, nil, q, n)
 	if err != nil {
 		return logs.Cursor{}, err
 	}
 	next, all := p.Next, p.Lines
 	for len(all) < n && p.Prev != nil { // the lines are long
-		if p, err = v.c.Logs(ctx, p.Prev, n-len(all)); err != nil {
+		if p, err = v.c.LogsMatching(ctx, p.Prev, q, n-len(all)); err != nil {
 			return logs.Cursor{}, err
 		}
 		all = append(p.Lines, all...)
@@ -113,60 +107,12 @@ func (v *viewer) last(ctx context.Context, n int) (logs.Cursor, error) {
 	return next, v.printAll(all)
 }
 
-var errEnough = errors.New("there are enough lines")
-
-// lastMatches prints the last n lines that q chooses, the oldest first, and returns
-// a position after them with nothing that q chooses in between.
-func (v *viewer) lastMatches(ctx context.Context, q logs.Query, n int) (logs.Cursor, error) {
-	before, err := v.c.Logs(ctx, nil, 1)
-	if err != nil {
-		return logs.Cursor{}, err
-	}
-	// The files come from the newest to the oldest, but each one from its start.
-	var found, file []logs.Line
-	err = v.c.SearchLogs(ctx, q, func(l logs.Line) error {
-		if l.Level == logs.Damaged {
-			return v.print(l)
-		}
-		if len(file) > 0 && file[0].At.File != l.At.File {
-			found, file = append(file, found...), nil
-		}
-		if len(found) == n {
-			return errEnough
-		}
-		if file = append(file, l); len(found)+len(file) > n {
-			file = slices.Delete(file, 0, 1)
-		}
-		return nil
-	})
-	if err != nil && err != errEnough {
-		return logs.Cursor{}, err
-	}
-	found = append(file, found...)
-	if err := v.printAll(found); err != nil {
-		return logs.Cursor{}, err
-	}
-	if len(found) == 0 {
-		return before.Next, nil
-	}
-	// Following from the last match is always right, but it may be days ago. If the
-	// file is still the same, everything before the start of the search is known.
-	last := found[len(found)-1].At
-	now, err := v.c.Logs(ctx, nil, 1)
-	if err != nil {
-		return logs.Cursor{}, err
-	}
-	same := now.Next.File == before.Next.File && now.Next.ID == before.Next.ID
-	if same && (last.File != before.Next.File || last.Offset <= before.Next.Offset) {
-		return before.Next, nil
-	}
-	return last, nil
-}
-
 // follow prints what comes after at until ctx ends. If the service goes away it
-// waits for it and goes on from the same place.
+// waits for it and goes on from the same place. If that place does not exist any
+// more, it goes on from the end.
 func (v *viewer) follow(ctx context.Context, at logs.Cursor) error {
-	lost := false
+	lost, stale := false, false
+	failed := 0 // how many times in a row it was stale, with no line in between
 	for {
 		var err error
 		if lost {
@@ -175,24 +121,37 @@ func (v *viewer) follow(ctx context.Context, at logs.Cursor) error {
 				v.warn(v.text.T("cli.reconnected"))
 			}
 		}
+		if err == nil && stale {
+			var p logs.Page
+			if p, err = v.c.Logs(ctx, nil, 1); err == nil {
+				at, stale = p.Next, false
+			}
+		}
 		if err == nil {
 			err = v.c.Follow(ctx, at, func(l logs.Line) error {
 				at = l.At
+				if l.By == "" {
+					failed = 0
+				}
 				if !v.match(l) {
 					return nil
 				}
 				return v.print(l)
 			})
 		}
+		wait := retryEvery
 		switch {
 		case ctx.Err() != nil:
 			return nil
 		case err == logs.ErrStale:
-			v.warn(v.text.T("cli.lines_missing"))
-			p, err := v.c.Logs(ctx, nil, 1)
-			if err == nil {
-				at = p.Next
+			if failed == 0 {
+				v.warn(v.text.T("cli.lines_missing"))
+				wait = 0
+			} else {
+				wait = min(retryEvery<<min(failed-1, 10), retryMax)
 			}
+			failed++
+			stale = true
 		case err == api.ErrInterrupted, err == api.ErrNoDaemon, lost && err == api.ErrPermission: // not ready yet
 			if !lost {
 				lost = true
@@ -204,7 +163,7 @@ func (v *viewer) follow(ctx context.Context, at logs.Cursor) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(retryEvery):
+		case <-time.After(wait):
 		}
 	}
 }

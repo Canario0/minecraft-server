@@ -37,9 +37,10 @@ type Backend interface {
 	Command(user, line string) ([]string, error)
 	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
 	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
-	// These are the functions of package logs: Before, Follow and Search. ctx ends
-	// if the client leaves or the server shuts down.
-	Logs(before *logs.Cursor, limit int) (logs.Page, error)
+	// These are the functions of package logs: Matching, or Before if q is zero,
+	// FollowUntil and Search. ctx ends if the client leaves or the server shuts
+	// down. Follow only returns nil when there will be no more lines.
+	Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
 	Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error
 	SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error
 }
@@ -305,6 +306,21 @@ func cursorParams(c logs.Cursor) url.Values {
 	return url.Values{"file": {c.File}, "offset": {strconv.FormatInt(c.Offset, 10)}, "id": {c.ID}}
 }
 
+// query reads what queryParams wrote.
+func query(v url.Values) logs.Query { return logs.Query{Text: v.Get("text"), Level: v.Get("level")} }
+
+func queryParams(q logs.Query) url.Values {
+	return url.Values{"text": {q.Text}, "level": {q.Level}}
+}
+
+// untilClosing returns a context that ends if the client leaves or the server
+// shuts down.
+func (h *handler) untilClosing(r *request) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(h.closing, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
 func (h *handler) logs(w *response, r *request) error {
 	v, err := r.query()
 	if err != nil {
@@ -322,7 +338,12 @@ func (h *handler) logs(w *response, r *request) error {
 		}
 		before = &c
 	}
-	page, err := h.b.Logs(before, limit)
+	ctx, cancel := h.untilClosing(r)
+	defer cancel()
+	page, err := h.b.Logs(ctx, before, query(v), limit)
+	if err != nil && h.closing.Err() != nil {
+		return Fail(http.StatusServiceUnavailable, "api.interrupted")
+	}
 	if err != nil {
 		return err
 	}
@@ -348,17 +369,17 @@ func (h *handler) search(w *response, r *request) error {
 	if err != nil {
 		return err
 	}
-	q := logs.Query{Text: v.Get("text"), Level: v.Get("level")}
-	h.stream(w, r, func(ctx context.Context, emit func(logs.Line) error) error { return h.b.SearchLogs(ctx, q, emit) })
+	h.stream(w, r, func(ctx context.Context, emit func(logs.Line) error) error {
+		return h.b.SearchLogs(ctx, query(v), emit)
+	})
 	return nil
 }
 
 // stream sends the lines that run emits. emit does not return until the line is in
 // the socket, so a client that does not read holds run instead of filling memory.
 func (h *handler) stream(w *response, r *request, run func(context.Context, func(logs.Line) error) error) {
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := h.untilClosing(r)
 	defer cancel()
-	defer context.AfterFunc(h.closing, cancel)()
 	enc, rc := json.NewEncoder(w), http.NewResponseController(w)
 	// Writing to a client that does not read would not end.
 	defer context.AfterFunc(ctx, func() { rc.SetWriteDeadline(time.Now()) })()

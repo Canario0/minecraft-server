@@ -99,14 +99,16 @@ func (h *hub) run() {
 	}
 }
 
-// wait returns when something may have changed, with an error if ctx ends.
-func (w *waker) wait(ctx context.Context) error {
+// wait returns when something may have changed or stop is closed, with an error if
+// ctx ends.
+func (w *waker) wait(ctx context.Context, stop <-chan struct{}) error {
 	timer := time.NewTimer(lookEvery)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-w.c:
+	case <-stop:
 	case <-timer.C:
 		if w.hub == nil {
 			w.join()

@@ -32,6 +32,9 @@ type minecraft struct {
 	index int // of the last rotation of the day
 	count int
 	all   []string // every line written
+	sizes []int    // how many lines each rotated file of the day has
+	last  int      // and latest.log
+	gone  int      // how many lines were deleted, all of them the first ones
 }
 
 func newMinecraft(t *testing.T) *minecraft {
@@ -55,6 +58,13 @@ func (m *minecraft) create() {
 func (m *minecraft) write(text string) {
 	_, err := m.f.WriteString(text)
 	must(m.t, err)
+}
+
+// line writes lines that can be repeated.
+func (m *minecraft) line(lines ...string) {
+	m.all = append(m.all, lines...)
+	m.last += len(lines)
+	m.write(strings.Join(lines, "\n") + "\n")
 }
 
 // say writes n lines, each one different.
@@ -88,7 +98,11 @@ func (m *minecraft) rotation() []func() {
 	var steps []func()
 	step := func(f func() error) { steps = append(steps, func() { m.t.Helper(); must(m.t, f()) }) }
 	if m.index == 7 { // the default limit: they are renumbered
-		step(func() error { return os.Remove(m.rotated(1) + ".gz") })
+		step(func() error {
+			m.gone += m.sizes[0]
+			m.sizes = m.sizes[1:]
+			return os.Remove(m.rotated(1) + ".gz")
+		})
 		for i := 2; i <= 7; i++ {
 			step(func() error { return os.Rename(m.rotated(i)+".gz", m.rotated(i-1)+".gz") })
 		}
@@ -108,6 +122,7 @@ func (m *minecraft) rotation() []func() {
 			m.index--
 			return os.Remove(m.path(latestLog))
 		}
+		m.sizes, m.last = append(m.sizes, m.last), 0
 		return os.Rename(m.path(latestLog), name)
 	})
 	step(func() error { m.create(); return nil })
@@ -148,7 +163,7 @@ func (m *minecraft) rotate() {
 func (m *minecraft) midnight() {
 	m.rotate()
 	m.day++
-	m.index = 0
+	m.index, m.sizes = 0, nil
 }
 
 // put writes a rotated file, compressed if its name says so.
@@ -177,7 +192,7 @@ func (m *minecraft) back(c *Cursor, limit int, between func()) []Line {
 		if between != nil {
 			between()
 		}
-		p, err := Before(m.dir, c, limit)
+		p, err := Before(m.t.Context(), m.dir, c, limit)
 		must(m.t, err)
 		if len(p.Lines) > limit || len(p.Lines) == 0 && p.Prev != nil {
 			m.t.Fatalf("%d lines with limit %d, prev %v", len(p.Lines), limit, p.Prev)

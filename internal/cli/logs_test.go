@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -411,6 +412,12 @@ func TestFollowAfterTheLogWasDeleted(t *testing.T) {
 	f.says("some lines may be missing")
 	write(t, p, "latest.log", info("2"))
 	f.want(info("2"))
+	must(t, os.Remove(filepath.Join(p.ServerDir, "logs", "latest.log")))
+	for start := time.Now(); strings.Count(f.err.String(), "some lines may be missing") != 2; time.Sleep(5 * time.Millisecond) {
+		if time.Since(start) > patience {
+			t.Fatalf("it does not say it again: %q", f.err.String())
+		}
+	}
 }
 
 // In this process, so that the race detector sees it.
@@ -437,5 +444,81 @@ func TestConsoleInput(t *testing.T) {
 		}
 	case <-time.After(patience):
 		t.Fatal("it does not end")
+	}
+}
+
+// Minecraft wrote the same in both files.
+func TestFollowALogLikeAnother(t *testing.T) {
+	for _, name := range []string{"logs", "console"} {
+		p := place(t)
+		serve(t, p, &fakeBackend{})
+		write(t, p, "2026-12-13-1.log.gz", info("same"))
+		write(t, p, "latest.log", info("same"))
+		args := []string{name}
+		if name == "logs" {
+			args = append(args, "-f")
+		}
+		f := launch(t, args...)
+		f.want(info("same"), info("same"))
+		for i := range 20 {
+			write(t, p, "latest.log", info("%d", i))
+			f.want(info("%d", i))
+		}
+		if strings.Contains(f.err.String(), "Warning") {
+			t.Errorf("%s: it says %q", name, f.err.String())
+		}
+	}
+}
+
+func TestStaleAgainAndAgain(t *testing.T) {
+	p := place(t)
+	var follows, pages atomic.Int32
+	b := &fakeBackend{
+		page:   func() (logs.Page, error) { pages.Add(1); return logs.Page{}, nil },
+		follow: func() error { follows.Add(1); return logs.ErrStale },
+	}
+	serve(t, p, b)
+	f := launch(t, "logs", "-f")
+	f.says("some lines may be missing")
+	time.Sleep(3 * time.Second)
+	if n := strings.Count(f.err.String(), "some lines may be missing"); n != 1 {
+		t.Errorf("%d warnings", n)
+	}
+	if follows, pages := follows.Load(), pages.Load(); follows < 2 || follows > 5 || pages > 6 {
+		t.Errorf("it asks %d and %d times", follows, pages)
+	}
+}
+
+func TestLogsFailsAfterStale(t *testing.T) {
+	p := place(t)
+	var pages atomic.Int32
+	serve(t, p, &fakeBackend{
+		page: func() (logs.Page, error) {
+			if pages.Add(1) == 1 {
+				return logs.Page{}, nil
+			}
+			return logs.Page{}, logs.ErrBusy
+		},
+		follow: func() error { return logs.ErrStale },
+	})
+	f := launch(t, "logs", "-f")
+	if code := f.ends(); code != 1 || !strings.Contains(f.err.String(), "Error: ") {
+		t.Errorf("%d %q", code, f.err.String())
+	}
+}
+
+// What is near the end is found without reading the rest.
+func TestLogsFiltersFromTheEnd(t *testing.T) {
+	p := place(t)
+	serve(t, p, &fakeBackend{})
+	write(t, p, "2026-12-13-1.log", strings.Repeat(info("x")+"\n", 3_000_000))
+	write(t, p, "latest.log", warn("1"), warn("2"))
+	start := time.Now()
+	code, out, errOut := call("logs", "--level", "warn", "-n", "2")
+	if code != 0 || out != warn("1")+"\n"+warn("2")+"\n" || errOut != "" {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("it takes %v", took)
 	}
 }

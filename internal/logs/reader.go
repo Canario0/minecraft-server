@@ -5,24 +5,20 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"math"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
-	maxLine      = 64 << 10
-	block        = 64 << 10
-	prefixLength = 4 << 10   // what identifies a file
-	maxLookBack  = 256 << 10 // to find the level of a line without one
-	ellipsis     = "…"
+	maxLine     = 64 << 10
+	block       = 64 << 10
+	maxLookBack = 256 << 10 // to find the level of a line without one
+	ellipsis    = "…"
 )
 
 var (
@@ -55,6 +51,7 @@ type lines struct {
 	pos   int64
 	part  []byte
 	level string // of the last line
+	past  []byte // ends with the last bytes before pos
 }
 
 // next returns the next complete line. With any error, including io.EOF, the
@@ -62,7 +59,7 @@ type lines struct {
 func (l *lines) next() (rawLine, error) {
 	for {
 		chunk, err := l.r.ReadSlice('\n')
-		l.pos += int64(len(chunk))
+		l.passed(chunk)
 		// Two more for the line break, and to know that it has to be cut.
 		l.part = append(l.part, chunk[:min(len(chunk), maxLine+2-len(l.part))]...)
 		if err == nil {
@@ -73,6 +70,19 @@ func (l *lines) next() (rawLine, error) {
 		}
 	}
 }
+
+// passed counts some bytes as read, and remembers the last ones.
+func (l *lines) passed(chunk []byte) {
+	l.pos += int64(len(chunk))
+	chunk = chunk[max(0, len(chunk)-tailLength):]
+	if len(l.past)+len(chunk) > 8*tailLength {
+		l.past = l.past[:copy(l.past, l.tail())]
+	}
+	l.past = append(l.past, chunk...)
+}
+
+// tail returns what is just before pos. It changes when more is read.
+func (l *lines) tail() []byte { return l.past[max(0, len(l.past)-tailLength):] }
 
 // rest returns the last line of a file that does not end with a line break.
 func (l *lines) rest() (rawLine, bool) {
@@ -107,11 +117,10 @@ type reader struct {
 	ctx  context.Context // nil means no limit
 	f    *os.File        // nil if it could not be opened
 	at   io.ReaderAt
-	size int64 // when it was opened, as it is on disk
-	gz   io.Reader
-	head []byte // only if compressed
-	bad  error  // why nothing can be read
-	id   string
+	size int64    // when it was opened, as it is on disk
+	head []byte   // only if compressed
+	bad  error    // why nothing can be read
+	id   identity // without a position
 	lines
 }
 
@@ -121,8 +130,16 @@ var readerAt = func(f *os.File) io.ReaderAt { return f }
 // open returns a reader at the start of a file. One that is not latest.log and
 // cannot be read is treated as damaged, so that it does not hide the others.
 func (fo *folder) open(ctx context.Context, i int) (*reader, error) {
-	e := fo.entries[i]
-	r := &reader{entry: e, ctx: ctx}
+	prev := fo.previous(i)
+	if prev < 0 {
+		return fo.openEntry(ctx, fo.entries[i], "", mark{})
+	}
+	return fo.openEntry(ctx, fo.entries[i], fo.entries[prev].name, fo.entries[prev].mark())
+}
+
+// openEntry is open given the file before.
+func (fo *folder) openEntry(ctx context.Context, e entry, prev string, before mark) (*reader, error) {
+	r := &reader{entry: e, ctx: ctx, id: identity{own: e.mark(), prev: prev, before: before}}
 	f, err := fo.file(e)
 	if err == errChanged {
 		return nil, err
@@ -140,20 +157,25 @@ func (fo *folder) open(ctx context.Context, i int) (*reader, error) {
 	}
 	if !e.compressed() {
 		r.identify()
-		r.seek(0)
-		return r, nil
+		return r, r.seek(0) // which cannot fail
 	}
 	gz, err := gzip.NewReader(bufio.NewReaderSize(limited{ctx, f}, block))
+	if err == nil {
+		r.head = make([]byte, prefixLength)
+		n, _ := io.ReadFull(gz, r.head) // gz gives the same error again
+		r.head = r.head[:n]
+	}
+	if ctxErr := ctxError(ctx); ctxErr != nil { // which does not mean that it is damaged
+		r.close()
+		return nil, ctxErr
+	}
 	if err != nil {
 		r.bad = err
 		return r, nil
 	}
-	r.head = make([]byte, prefixLength)
-	n, _ := io.ReadFull(gz, r.head) // gz gives the same error again
-	r.head = r.head[:n]
-	r.gz = io.MultiReader(bytes.NewReader(r.head), gz)
 	r.identify()
-	r.r = bufio.NewReaderSize(r.gz, block/2)
+	// A little of a compressed file can be a lot of text, so ctx counts here too.
+	r.r = bufio.NewReaderSize(limited{ctx, io.MultiReader(bytes.NewReader(r.head), gz)}, block/2)
 	return r, nil
 }
 
@@ -169,17 +191,70 @@ type limited struct {
 	r   io.Reader
 }
 
+// ctxError accepts a nil ctx.
+func ctxError(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
 func (l limited) Read(p []byte) (int, error) {
-	if l.ctx != nil && l.ctx.Err() != nil {
-		return 0, l.ctx.Err()
+	if err := ctxError(l.ctx); err != nil {
+		return 0, err
 	}
 	return l.r.Read(p)
 }
 
 // seek goes to the start of a line of a file that is not compressed.
-func (r *reader) seek(offset int64) {
+func (r *reader) seek(offset int64) error {
+	past, err := r.tailAt(offset)
 	src := limited{r.ctx, io.NewSectionReader(r.at, offset, math.MaxInt64-offset)}
-	r.lines = lines{r: bufio.NewReaderSize(src, block/2), start: offset, pos: offset}
+	r.lines = lines{r: bufio.NewReaderSize(src, block/2), start: offset, pos: offset, past: past}
+	return err
+}
+
+// tailAt is tail for any position of a file that is not compressed.
+func (r *reader) tailAt(offset int64) ([]byte, error) {
+	tail := make([]byte, min(offset, tailLength))
+	if len(tail) == 0 {
+		return nil, nil
+	}
+	if _, err := r.at.ReadAt(tail, offset-int64(len(tail))); err != nil {
+		return nil, r.readError(err)
+	}
+	return tail, nil
+}
+
+// pass reads up to offset, or to the end if it comes before, without looking at
+// the lines.
+func (r *reader) pass(offset int64) error {
+	if r.bad != nil {
+		return errDamaged
+	}
+	buf := make([]byte, block/2)
+	for r.pos < offset {
+		n, err := r.r.Read(buf[:min(int64(len(buf)), offset-r.pos)])
+		r.passed(buf[:n])
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return r.streamError(err)
+		}
+	}
+	return nil
+}
+
+// streamError says what an error other than io.EOF means.
+func (r *reader) streamError(err error) error {
+	if ctxErr := ctxError(r.ctx); ctxErr != nil {
+		return ctxErr
+	}
+	if r.latest() {
+		return unreadable(r.name, err)
+	}
+	return errDamaged
 }
 
 // next is lines.next with io.EOF as the only error that comes from a good file.
@@ -191,13 +266,7 @@ func (r *reader) next() (rawLine, error) {
 	if err == nil || err == io.EOF {
 		return l, err
 	}
-	if r.ctx != nil && r.ctx.Err() != nil {
-		return l, r.ctx.Err()
-	}
-	if r.latest() {
-		return l, unreadable(r.name, err)
-	}
-	return l, errDamaged
+	return l, r.streamError(err)
 }
 
 // prefix returns the first n bytes, or less if there are not so many.
@@ -213,55 +282,46 @@ func (r *reader) prefix(n int) []byte {
 	return buf[:n]
 }
 
-// identify works out the ID again, because a file that was short may have grown.
+// identify hashes the prefix again, because a file that was short may have grown.
 func (r *reader) identify() {
-	r.id = makeID(r.prefix(prefixLength))
+	p := r.prefix(prefixLength)
+	r.id.length, r.id.prefix = len(p), hash(p)
 }
 
-func (r *reader) matches(id string) bool {
-	n := idLength(id)
-	return n > 0 && makeID(r.prefix(n)) == id
+func (r *reader) startsLike(id identity) bool {
+	if r.bad != nil {
+		return id.own == r.id.own
+	}
+	p := r.prefix(id.length)
+	return len(p) == id.length && hash(p) == id.prefix
 }
 
-func (r *reader) cursor(offset int64) Cursor {
-	if n := idLength(r.id); n < prefixLength && (offset == 0 || offset > int64(n)) {
+// cursor returns the one of an offset that is preceded by tail. A file of which
+// nothing can be read only has its name.
+func (r *reader) cursor(offset int64, tail []byte) Cursor {
+	if r.id.length < prefixLength && (r.id.length == 0 || offset > int64(r.id.length)) {
 		r.identify()
 	}
-	return Cursor{File: r.name, Offset: offset, ID: r.id}
+	c := Cursor{File: r.name, Offset: offset}
+	if r.id.length > 0 {
+		id := r.id
+		id.tail = hash(tail)
+		c.ID = id.String()
+	}
+	return c
 }
 
+// here is the cursor of what comes next.
+func (r *reader) here() Cursor { return r.cursor(r.pos, r.tail()) }
+
+// line must be called just after reading l.
 func (r *reader) line(l rawLine) Line {
-	return Line{Text: l.text, Level: l.level, At: r.cursor(l.end)}
+	return Line{Text: l.text, Level: l.level, At: r.here()}
 }
 
 // damage is the line that says that the rest of the file cannot be read.
 func (r *reader) damage() Line {
-	return Line{Text: r.name, Level: Damaged, At: r.cursor(r.pos)}
-}
-
-// makeID returns the ID of a file that starts with prefix: its length and a hash.
-// It is valid however much the file grows.
-func makeID(prefix []byte) string {
-	if len(prefix) == 0 {
-		return ""
-	}
-	sum := sha256.Sum256(prefix)
-	return strconv.Itoa(len(prefix)) + "-" + hex.EncodeToString(sum[:12])
-}
-
-var idRe = regexp.MustCompile(`^([1-9]\d{0,3})-[0-9a-f]{24}$`)
-
-// idLength returns how many bytes an ID is about, 0 if it is not valid.
-func idLength(id string) int {
-	m := idRe.FindStringSubmatch(id)
-	if m == nil {
-		return 0
-	}
-	n, _ := strconv.Atoi(m[1])
-	if n > prefixLength {
-		return 0
-	}
-	return n
+	return Line{Text: r.name, Level: Damaged, At: r.here()}
 }
 
 // endsLine reports whether a line of an uncompressed file ends at offset.
@@ -290,7 +350,7 @@ func (r *reader) readError(err error) error {
 // skip goes to offset, where a line must end. If the file is damaged before that,
 // next will say so.
 func (r *reader) skip(offset int64) error {
-	if r.bad != nil || offset == 0 {
+	if r.bad != nil || offset == r.pos {
 		return nil
 	}
 	if !r.compressed() {
@@ -301,7 +361,9 @@ func (r *reader) skip(offset int64) error {
 		if !ok {
 			return ErrStale
 		}
-		r.seek(offset)
+		if err := r.seek(offset); err != nil {
+			return err
+		}
 		r.level, err = r.levelBefore(offset)
 		return err
 	}

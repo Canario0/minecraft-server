@@ -93,18 +93,14 @@ type searcher struct {
 // pass searches the files that are older than s.last, until one is not where it
 // was.
 func (s *searcher) pass() error {
-	fo, err := openFolder(s.dir)
+	fo, err := openFolder(s.ctx, s.dir)
 	if err != nil {
 		return err
 	}
 	defer fo.close()
 	i := len(fo.entries)
 	if s.last != nil {
-		i, err = fo.locateReader(s.last)
-		if err == ErrStale && i >= 0 {
-			// There are identical ones, and it was the newest until now.
-			err = nil
-		}
+		i, err = fo.locateReader(s.ctx, s.last)
 		if err == ErrStale {
 			// Minecraft deletes the first ones of a day and renumbers the rest, so
 			// the ones before were deleted too.
@@ -137,31 +133,31 @@ func (s *searcher) file(r *reader) error {
 		l, err := r.next()
 		if err == io.EOF || err == errDamaged {
 			if l, ok := r.rest(); ok && !r.latest() {
-				if err := s.line(r.line(l)); err != nil {
+				if err := s.line(r, l); err != nil {
 					return err
 				}
 			}
 			if err == errDamaged {
-				return s.line(r.damage())
+				return s.emit(r.damage())
 			}
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if err := s.line(r.line(l)); err != nil {
+		if err := s.line(r, l); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *searcher) line(l Line) error {
-	if !s.match(l) {
+func (s *searcher) line(r *reader, l rawLine) error {
+	if !s.match(Line{Text: l.text, Level: l.level}) {
 		return nil
 	}
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	return s.emit(l)
+	return s.emit(r.line(l))
 }

@@ -2,6 +2,7 @@ package logs
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -35,6 +36,7 @@ type entry struct {
 	info  fs.FileInfo
 	date  string // empty for latest.log
 	index int
+	twin  *entry // in a .log, the .gz with the same number, if there is one
 }
 
 func (e entry) latest() bool     { return e.date == "" }
@@ -86,9 +88,15 @@ func (fo *folder) close() {
 // openFolder lists the logs of the server in dir. It looks until it sees the same
 // twice, because a listing made during a rotation can miss a file or have it
 // twice.
-func openFolder(dir string) (*folder, error) {
+func openFolder(ctx context.Context, dir string) (*folder, error) {
 	var last *folder
 	for range changeTries {
+		if err := ctxError(ctx); err != nil {
+			if last != nil {
+				last.close()
+			}
+			return nil, err
+		}
 		fo, err := readFolder(dir)
 		if err != nil {
 			if last != nil {
@@ -99,6 +107,10 @@ func openFolder(dir string) (*folder, error) {
 		if last != nil {
 			last.close()
 			if slices.EqualFunc(last.entries, fo.entries, sameEntry) {
+				if err := fo.splitTwins(ctx); err != nil {
+					fo.close()
+					return nil, err
+				}
 				return fo, nil
 			}
 			time.Sleep(time.Millisecond)
@@ -110,6 +122,9 @@ func openFolder(dir string) (*folder, error) {
 }
 
 func sameEntry(a, b entry) bool {
+	if (a.twin == nil) != (b.twin == nil) || a.twin != nil && !os.SameFile(a.twin.info, b.twin.info) {
+		return false
+	}
 	return a.name == b.name && os.SameFile(a.info, b.info) &&
 		(a.latest() || a.info.ModTime().Equal(b.info.ModTime()))
 }
@@ -167,7 +182,13 @@ func (fo *folder) add(names []string) {
 		return cmp.Or(compare(a, b), cmp.Compare(a.name, b.name))
 	})
 	// While the .log is there, the .gz of the same rotation may be incomplete.
-	fo.entries = slices.CompactFunc(fo.entries, func(a, b entry) bool { return compare(a, b) == 0 })
+	for i := 0; i+1 < len(fo.entries); i++ {
+		if compare(fo.entries[i], fo.entries[i+1]) == 0 {
+			twin := fo.entries[i+1]
+			fo.entries[i].twin = &twin
+			fo.entries = slices.Delete(fo.entries, i+1, i+2)
+		}
+	}
 }
 
 // file opens an entry.
@@ -189,81 +210,4 @@ func (fo *folder) file(e entry) (*os.File, error) {
 		return nil, err
 	}
 	return f, nil
-}
-
-// locate returns the index of the file that c is about, which may have another
-// name by now, or ErrStale if it is not there or could be more than one.
-func (fo *folder) locate(c Cursor) (int, error) {
-	want, ok := parseName(c.File)
-	if !ok {
-		return 0, ErrCursor
-	}
-	named := slices.IndexFunc(fo.entries, func(e entry) bool { return compare(e, want) == 0 })
-	if c.ID == "" {
-		if named < 0 {
-			return -1, ErrStale
-		}
-		return named, nil
-	}
-	if named >= 0 {
-		ok, err := fo.matches(named, c.ID)
-		if err != nil {
-			return 0, err
-		}
-		// The start of a short latest.log may well be that of the next one.
-		if ok && (!want.latest() || idLength(c.ID) == prefixLength) {
-			return named, nil
-		}
-	}
-	return fo.search(c.ID, len(fo.entries))
-}
-
-// search looks for the only file before end whose content has that ID. With
-// ErrStale it returns the newest of them if there are several, or -1.
-func (fo *folder) search(id string, end int) (int, error) {
-	found := -1
-	for i := end - 1; i >= 0; i-- {
-		ok, err := fo.matches(i, id)
-		switch {
-		case err != nil:
-			return 0, err
-		case !ok:
-		case idLength(id) == prefixLength:
-			return i, nil
-		case found >= 0:
-			return found, ErrStale
-		default:
-			found = i
-		}
-	}
-	if found < 0 {
-		return -1, ErrStale
-	}
-	return found, nil
-}
-
-// locateReader returns what search does for the file of r, a latest.log that has
-// been renamed or any older one.
-func (fo *folder) locateReader(r *reader) (int, error) {
-	c := r.cursor(0)
-	if !r.latest() {
-		return fo.locate(c)
-	}
-	if c.ID == "" {
-		return -1, ErrStale
-	}
-	end := len(fo.entries)
-	if end > 0 && fo.entries[end-1].latest() {
-		end--
-	}
-	return fo.search(c.ID, end)
-}
-
-func (fo *folder) matches(i int, id string) (bool, error) {
-	r, err := fo.open(nil, i)
-	if err != nil {
-		return false, err
-	}
-	defer r.close()
-	return r.matches(id), nil
 }

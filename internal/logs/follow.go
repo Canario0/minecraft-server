@@ -15,6 +15,12 @@ import (
 // one. The zero Cursor starts at the oldest line. It reads no further while emit
 // does not return.
 func Follow(ctx context.Context, dir string, from Cursor, emit func(Line) error) error {
+	return FollowUntil(ctx, nil, dir, from, emit)
+}
+
+// FollowUntil is Follow, but once stop is closed it ends, without an error, after
+// the lines that are there already.
+func FollowUntil(ctx context.Context, stop <-chan struct{}, dir string, from Cursor, emit func(Line) error) error {
 	if err := from.check(); err != nil {
 		return err
 	}
@@ -30,6 +36,12 @@ func Follow(ctx context.Context, dir string, from Cursor, emit func(Line) error)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		last := false
+		select {
+		case <-stop:
+			last = true
+		default:
+		}
 		more, err := f.step()
 		switch {
 		case errors.Is(err, errChanged):
@@ -39,8 +51,10 @@ func Follow(ctx context.Context, dir string, from Cursor, emit func(Line) error)
 			}
 		case err != nil:
 			return err
+		case !more && last:
+			return nil
 		case !more:
-			if err := w.wait(ctx); err != nil {
+			if err := w.wait(ctx, stop); err != nil {
 				return err
 			}
 		}
@@ -123,14 +137,14 @@ func (f *follower) send(l Line) error {
 
 // start opens the file where f.from is, if there is one already.
 func (f *follower) start() (bool, error) {
-	fo, err := openFolder(f.dir)
+	fo, err := openFolder(f.ctx, f.dir)
 	if err != nil {
 		return false, err
 	}
 	defer fo.close()
 	i := 0
 	if f.from.File != "" {
-		i, err = fo.locate(f.from)
+		i, err = fo.locate(f.ctx, f.from)
 		if err == ErrStale && f.from == (Cursor{File: latestLog}) {
 			return false, nil // it will come
 		}
@@ -167,7 +181,7 @@ func (fo *folder) anchor(i int) (*Cursor, error) {
 		return nil, err
 	}
 	defer r.close()
-	if c := r.cursor(0); c.ID != "" {
+	if c := r.cursor(0, nil); c.ID != "" {
 		return &c, nil
 	}
 	return nil, nil
@@ -193,7 +207,7 @@ func (f *follower) checkRewritten() error {
 	if err != nil {
 		return unreadable(r.name, err)
 	}
-	same := r.id == "" || r.matches(r.id)
+	same := r.id.length == 0 || r.startsLike(r.id)
 	if same && info.Size() >= r.pos {
 		return nil
 	}
@@ -202,52 +216,31 @@ func (f *follower) checkRewritten() error {
 		pos = info.Size()
 	}
 	r.identify()
-	r.seek(pos)
-	return nil
-}
-
-// afterPrev finds the file being read, whose ID is id, by the one before it. That
-// is for identical files, such as those of days when nothing happens but the same
-// message at midnight, and for empty ones, which are deleted: then it returns the
-// one before.
-func (f *follower) afterPrev(fo *folder, id string) (int, error) {
-	i := -1
-	if f.prev != nil {
-		var err error
-		if i, err = fo.locate(*f.prev); err != nil {
-			return 0, err
-		}
-	}
-	if id == "" {
-		return i, nil
-	}
-	if i++; i == len(fo.entries) || fo.entries[i].latest() {
-		return 0, ErrStale
-	}
-	ok, err := fo.matches(i, id)
-	if err == nil && !ok {
-		err = ErrStale
-	}
-	return i, err
+	return r.seek(pos)
 }
 
 // advance opens the file that follows the one being read, if it is there.
 func (f *follower) advance() (bool, error) {
-	fo, err := openFolder(f.dir)
+	fo, err := openFolder(f.ctx, f.dir)
 	if err != nil {
 		return false, err
 	}
 	defer fo.close()
-	here := f.cur.cursor(0)
-	i, err := fo.locateReader(f.cur)
-	if err == ErrStale && f.cur.bad == nil {
-		i, err = f.afterPrev(fo, here.ID)
+	i, err := fo.locateReader(f.ctx, f.cur)
+	empty := f.cur.id.length == 0 && f.cur.bad == nil
+	if err == ErrStale && empty { // it was deleted, with nothing in it
+		if i, err = -1, nil; f.prev != nil {
+			i, err = fo.locate(f.ctx, *f.prev)
+		}
 	}
 	if err != nil {
 		return false, err
 	}
-	if here.ID != "" {
-		here.File = fo.entries[i].name
+	prev := f.prev
+	if !empty {
+		if prev, err = fo.anchor(i); err != nil {
+			return false, err
+		}
 	}
 	if i++; i == len(fo.entries) {
 		return false, nil
@@ -256,10 +249,8 @@ func (f *follower) advance() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if here.ID != "" {
-		f.prev = &here
-	}
 	f.cur.close()
+	f.prev = prev
 	f.cur, f.done, f.fresh = r, false, true
 	return true, nil
 }

@@ -809,7 +809,7 @@ func TestNotify(t *testing.T) {
 		r.status()
 		r.stop()
 		// 1000 s to stop, 10 s of our own and 10 s of margin.
-		if got := read(); got != "STOPPING=1\nEXTEND_TIMEOUT_USEC=1020000000" {
+		if got := read(); got != "STOPPING=1\nEXTEND_TIMEOUT_USEC=1022000000" {
 			t.Errorf("got %q", got)
 		}
 		r.shutdown()

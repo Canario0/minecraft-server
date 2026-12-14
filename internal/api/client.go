@@ -3,14 +3,15 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"syscall"
@@ -113,17 +114,25 @@ func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) e
 }
 
 // Logs returns a page of the logs: see logs.Before. Whoever shows any line must
-// pass it through logs.Sanitize. This and the next two return logs.ErrStale when the
-// service does.
+// pass it through logs.Sanitize. This and the next ones return logs.ErrStale when
+// the service does.
 func (c *Client) Logs(ctx context.Context, before *logs.Cursor, limit int) (logs.Page, error) {
-	v := url.Values{}
+	return c.LogsMatching(ctx, before, logs.Query{}, limit)
+}
+
+// LogsMatching returns a page of the lines that q chooses: see logs.Matching.
+func (c *Client) LogsMatching(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error) {
+	if err := q.Check(); err != nil {
+		return logs.Page{}, err
+	}
+	v := queryParams(q)
 	if before != nil {
-		v = cursorParams(*before)
+		maps.Copy(v, cursorParams(*before))
 	}
 	v.Set("limit", strconv.Itoa(limit))
 	var p logs.Page
 	err := c.call(ctx, http.MethodGet, "/v1/logs?"+v.Encode(), nil, &p)
-	return p, staleError(err)
+	return p, knownError(err)
 }
 
 // Follow calls emit with the lines after from and then with each new one, until
@@ -131,7 +140,8 @@ func (c *Client) Logs(ctx context.Context, before *logs.Cursor, limit int) (logs
 // someone sends meanwhile. If the service goes away it returns ErrInterrupted, and
 // the last At serves to go on.
 func (c *Client) Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error {
-	return c.stream(ctx, "/v1/logs/follow?"+cursorParams(from).Encode(), emit)
+	err := c.stream(ctx, "/v1/logs/follow?"+cursorParams(from).Encode(), emit)
+	return cmp.Or(err, ErrInterrupted) // it only ends well when the service does
 }
 
 // SearchLogs calls emit with each line that q chooses: see logs.Search.
@@ -139,13 +149,13 @@ func (c *Client) SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Li
 	if err := q.Check(); err != nil {
 		return err
 	}
-	return c.stream(ctx, "/v1/logs/search?"+url.Values{"text": {q.Text}, "level": {q.Level}}.Encode(), emit)
+	return c.stream(ctx, "/v1/logs/search?"+queryParams(q).Encode(), emit)
 }
 
 func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) error) error {
 	resp, err := c.send(ctx, http.MethodGet, path, nil)
 	if err != nil {
-		return staleError(err)
+		return knownError(err)
 	}
 	defer resp.Body.Close()
 	lines := bufio.NewScanner(resp.Body)
@@ -161,7 +171,7 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 			}
 		}
 		if s.Done && s.Errors != nil {
-			return staleError(&Error{Code: resp.StatusCode, Msgs: s.Errors})
+			return knownError(&Error{Code: resp.StatusCode, Msgs: s.Errors})
 		}
 		if s.Done {
 			return nil
@@ -173,11 +183,13 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 	return ErrInterrupted
 }
 
-// staleError makes logs.ErrStale recognisable again.
-func staleError(err error) error {
-	stale := Messages(logs.ErrStale)[0].Key
-	if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == stale }) {
-		return logs.ErrStale
+// knownError makes logs.ErrStale and ErrInterrupted recognisable again.
+func knownError(err error) error {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted} {
+		key := Messages(known)[0].Key
+		if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == key }) {
+			return known
+		}
 	}
 	return err
 }

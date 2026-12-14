@@ -6,6 +6,7 @@ package logs
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"slices"
@@ -64,8 +65,7 @@ func (e *Error) Message() i18n.Message { return e.Msg }
 func (e *Error) Unwrap() error         { return e.Err }
 
 var (
-	// ErrStale means that the content that a cursor was about is not there, or that
-	// it cannot be told which one it is.
+	// ErrStale means that the content that a cursor was about is not there.
 	ErrStale error = &Error{Msg: i18n.Message{Key: "logs.stale"}}
 	// ErrCursor means that a cursor was not made by this package.
 	ErrCursor error = &Error{Msg: i18n.Message{Key: "logs.bad_cursor"}}
@@ -80,7 +80,10 @@ func (c Cursor) check() error {
 	if c == (Cursor{}) {
 		return nil
 	}
-	if _, ok := parseName(c.File); !ok || c.Offset < 0 || c.ID != "" && idLength(c.ID) == 0 {
+	if _, ok := parseName(c.File); !ok || c.Offset < 0 {
+		return ErrCursor
+	}
+	if _, ok := parseIdentity(c.ID); c.ID != "" && !ok {
 		return ErrCursor
 	}
 	return nil
@@ -89,7 +92,20 @@ func (c Cursor) check() error {
 // Before returns the lines that end at c, or the last ones if it is nil, at most
 // limit and MaxLimit. Fewer do not mean that there are no more: Prev says that. A
 // line that Minecraft has not finished writing is left out.
-func Before(dir string, c *Cursor, limit int) (Page, error) {
+func Before(ctx context.Context, dir string, c *Cursor, limit int) (Page, error) {
+	return page(ctx, dir, c, limit, nil)
+}
+
+// Matching is Before with only the lines that q chooses. It reads as far back as it
+// needs to find them.
+func Matching(ctx context.Context, dir string, c *Cursor, q Query, limit int) (Page, error) {
+	if err := q.Check(); err != nil {
+		return Page{}, err
+	}
+	return page(ctx, dir, c, limit, q.Matcher())
+}
+
+func page(ctx context.Context, dir string, c *Cursor, limit int, match func(Line) bool) (Page, error) {
 	if c != nil {
 		if err := c.check(); err != nil {
 			return Page{}, err
@@ -97,227 +113,314 @@ func Before(dir string, c *Cursor, limit int) (Page, error) {
 	}
 	limit = min(max(limit, 1), MaxLimit)
 	for range changeTries {
-		p, err := before(dir, c, limit)
+		p, err := before(ctx, dir, c, limit, match)
 		if !errors.Is(err, errChanged) {
 			return p, err
 		}
-		time.Sleep(changePause)
+		select {
+		case <-ctx.Done():
+			return Page{}, ctx.Err()
+		case <-time.After(changePause):
+		}
 	}
 	return Page{}, ErrBusy
 }
 
-func before(dir string, c *Cursor, limit int) (Page, error) {
+func before(ctx context.Context, dir string, c *Cursor, limit int, match func(Line) bool) (Page, error) {
 	p := Page{Lines: []Line{}}
 	if c != nil && c.File == "" {
 		return p, nil
 	}
-	fo, err := openFolder(dir)
+	fo, err := openFolder(ctx, dir)
 	if err != nil {
 		return Page{}, err
 	}
 	defer fo.close()
 	i, end := len(fo.entries)-1, int64(-1)
 	if c != nil {
-		if i, err = fo.locate(*c); err != nil {
+		if i, err = fo.locate(ctx, *c); err != nil {
 			return Page{}, err
 		}
 		end = c.Offset
 	}
-	budget := int64(maxPage)
+	room := room{lines: limit, bytes: maxPage, alone: true}
 	for ; i >= 0; i-- {
-		part, err := fo.tail(i, end, limit-len(p.Lines), budget)
+		t, err := fo.tail(ctx, i, end, &room, match)
 		if err != nil {
 			return Page{}, err
 		}
 		end = -1
-		if part.empty {
+		if t.empty {
 			continue
 		}
 		if p.Next.File == "" {
-			p.Next = part.end
+			p.Next = t.end
 		}
-		p.Lines = append(part.lines, p.Lines...)
-		budget -= part.size
-		p.Prev = &part.start
-		if part.start.Offset > 0 || len(p.Lines) == limit {
+		p.Lines = append(t.lines, p.Lines...)
+		p.Prev = &t.start
+		if t.start.Offset > 0 || room.lines == 0 {
 			break
 		}
 	}
-	if p.Prev != nil && p.Prev.Offset == 0 &&
-		!slices.ContainsFunc(fo.entries[:max(i, 0)], func(e entry) bool { return e.info.Size() > 0 }) {
+	if p.Prev != nil && p.Prev.Offset == 0 && fo.previous(max(i, 0)) < 0 {
 		p.Prev = nil
 	}
 	return p, nil
+}
+
+// room is how much still fits in a page.
+type room struct {
+	lines int
+	bytes int64
+	alone bool // there is nothing in it yet, so one line fits whatever its size
+}
+
+func (r room) fits(size int64) bool { return r.lines > 0 && (size <= r.bytes || r.alone) }
+
+func (r *room) take(size int64) {
+	r.lines--
+	r.bytes -= size
+	r.alone = false
 }
 
 // tail is the last lines of a file, or of its part up to a position.
 type tail struct {
 	lines      []Line
 	start, end Cursor
-	size       int64 // of the lines
-	empty      bool  // the file is
+	empty      bool // the file is
 }
 
-// tail reads at most limit lines up to end, or up to the end of the file if it is
-// negative. If budget is not all of a page there are already lines in it, so this
-// may find no room for any.
-func (fo *folder) tail(i int, end int64, limit int, budget int64) (tail, error) {
-	r, err := fo.open(nil, i)
+// tail returns the lines before end, or before the end of the file if it is
+// negative, that match and for which there is room. A nil match is all of them. If
+// start is not the one of the file there may be more.
+func (fo *folder) tail(ctx context.Context, i int, end int64, room *room, match func(Line) bool) (tail, error) {
+	r, err := fo.open(ctx, i)
 	if err != nil {
 		return tail{}, err
 	}
 	defer r.close()
-	var raw []rawLine
-	damaged := false
 	if r.compressed() || r.bad != nil {
-		raw, damaged, err = r.lastStreamed(end, limit, budget)
-		end = r.pos
-	} else {
-		raw, end, err = r.last(end, limit, budget)
+		return r.streamed(end, room, match)
 	}
+	if end, err = r.lastEnd(end); err != nil {
+		return tail{}, err
+	}
+	past, err := r.tailAt(end)
 	if err != nil {
 		return tail{}, err
 	}
-	t := tail{end: r.cursor(end), empty: end == 0 && !damaged && r.id == ""}
-	t.start = t.end
-	if len(raw) > 0 {
-		t.start = r.cursor(raw[0].start)
-	}
-	for _, l := range raw {
-		t.lines = append(t.lines, r.line(l))
-		t.size += l.size()
-	}
-	if damaged {
-		t.lines = append(t.lines, r.damage())
+	t := tail{end: r.cursor(end, past)}
+	t.start, t.empty = t.end, r.id.length == 0
+	for end > 0 && room.lines > 0 {
+		// Without match only what fits is read.
+		part := *room
+		if match != nil {
+			part = roomToLook
+		}
+		start, err := r.startOf(end, part)
+		if err != nil {
+			return tail{}, err
+		}
+		if err := r.skip(start); err != nil {
+			return tail{}, err
+		}
+		kept := newRing(*room)
+		from := r.here()
+		if _, err := r.collect(end, kept, match); err != nil {
+			return tail{}, err
+		}
+		t.lines = append(kept.take(r, room), t.lines...)
+		if t.start = from; kept.dropped.offset > 0 {
+			t.start = kept.dropped.cursor(r)
+			break
+		}
+		end = start
+		if match == nil {
+			break
+		}
 	}
 	return t, nil
 }
 
-// last reads a file that is not compressed from its end. It also returns where
-// the last line ends.
-func (r *reader) last(end int64, limit int, budget int64) ([]rawLine, int64, error) {
+// roomToLook is how much of a file is read at once to look for lines that match.
+var roomToLook = room{lines: 1 << 30, bytes: maxPage, alone: true}
+
+// lastEnd returns end if a line ends there, or where the last line does if it is
+// negative.
+func (r *reader) lastEnd(end int64) (int64, error) {
 	if end >= 0 {
 		ok, err := r.endsLine(end)
-		if err != nil {
-			return nil, 0, err
+		if err == nil && !ok {
+			err = ErrStale
 		}
-		if !ok {
-			return nil, 0, ErrStale
-		}
-	} else if end = r.size; r.latest() {
-		// Without the line that is being written, if there is one.
-		breaks, err := lastBreaks(r.at, end, 1)
-		if err != nil {
-			return nil, 0, r.readError(err)
-		}
-		end = breaks[0]
+		return end, err
 	}
-	if end == 0 {
-		return nil, 0, nil
+	if !r.latest() {
+		return r.size, nil
 	}
-	starts, err := lastBreaks(r.at, end-1, limit)
-	if err != nil {
-		return nil, 0, r.readError(err)
-	}
-	start, n := end, 0
-	for _, s := range starts {
-		size := min(start-s, maxLine)
-		if size > budget && (n > 0 || budget < maxPage) {
-			break
-		}
-		start, budget, n = s, budget-size, n+1
-	}
-	if n == 0 {
-		return nil, end, nil
-	}
-	r.seek(start)
-	raw := make([]rawLine, 0, n)
-	for len(raw) < n {
-		l, err := r.next()
-		if err == io.EOF {
-			var ok bool
-			if l, ok = r.rest(); !ok {
-				return nil, 0, errChanged
-			}
-		} else if err != nil {
-			return nil, 0, err
-		}
-		raw = append(raw, l)
-	}
-	if raw[0].level == "" {
-		level, err := r.levelBefore(start)
-		if err != nil {
-			return nil, 0, err
-		}
-		for i := 0; i < n && raw[i].level == ""; i++ {
-			raw[i].level = level
-		}
-	}
-	return raw, end, nil
+	// Without the line that is being written, if there is one.
+	err := r.breaks(r.size, func(at int64) bool { end = at; return false })
+	return end, err
 }
 
-// lastBreaks returns the n positions before end that follow a line break, the last
-// one first. The start of the file counts as one, and is always the last.
-func lastBreaks(r io.ReaderAt, end int64, n int) ([]int64, error) {
-	var found []int64
+// startOf returns where the lines before end start, as many as there is room for
+// and perhaps one more.
+func (r *reader) startOf(end int64, room room) (int64, error) {
+	start := end
+	err := r.breaks(end-1, func(at int64) bool {
+		room.take(min(start-at, maxLine))
+		start = at
+		return room.fits(1)
+	})
+	return start, err
+}
+
+// breaks calls f with the positions before end that follow a line break, from the
+// last one to the start of the file, which counts as one, until f returns false.
+func (r *reader) breaks(end int64, f func(int64) bool) error {
 	buf := make([]byte, block)
 	for pos := end; pos > 0; {
+		if err := ctxError(r.ctx); err != nil {
+			return err
+		}
 		size := min(block, pos)
 		pos -= size
-		if _, err := r.ReadAt(buf[:size], pos); err != nil {
-			return nil, err
+		if _, err := r.at.ReadAt(buf[:size], pos); err != nil {
+			return r.readError(err)
 		}
 		for rest := buf[:size]; ; {
 			i := bytes.LastIndexByte(rest, '\n')
 			if i < 0 {
 				break
 			}
-			if found = append(found, pos+int64(i)+1); len(found) == n {
-				return found, nil
+			if !f(pos + int64(i) + 1) {
+				return nil
 			}
 			rest = rest[:i]
 		}
 	}
-	return append(found, 0), nil
+	f(0)
+	return nil
 }
 
-// lastStreamed is for a compressed file, which can only be read from its start. It
-// keeps the last lines that it has read.
-func (r *reader) lastStreamed(end int64, limit int, budget int64) (raw []rawLine, damaged bool, err error) {
-	alone := budget == maxPage
-	first := 0 // the ones before are dropped
-	fit := func() {
-		for n := len(raw) - first; n > limit || budget < 0 && (n > 1 || n == 1 && !alone); n-- {
-			budget += raw[first].size()
-			raw[first] = rawLine{}
-			first++
-		}
-		if first > MaxLimit {
-			raw = slices.Delete(raw, 0, first)
-			first = 0
-		}
+// place is a position and what is before it.
+type place struct {
+	offset int64
+	tail   [tailLength]byte
+	n      int
+}
+
+func (p *place) set(r *reader) {
+	p.offset = r.pos
+	p.n = copy(p.tail[:], r.tail())
+}
+
+func (p *place) cursor(r *reader) Cursor { return r.cursor(p.offset, p.tail[:p.n]) }
+
+// ring keeps the last lines that there is room for. It does not hash anything until
+// it is known which ones they are.
+type ring struct {
+	room    room
+	slots   []slot // grows up to the lines that fit, and then is reused
+	first   int
+	n       int
+	dropped place // the end of the last one that was dropped, if any
+}
+
+type slot struct {
+	text, level string
+	size        int64
+	end         place
+}
+
+func newRing(r room) *ring { return &ring{room: r} }
+
+func (g *ring) drop() {
+	s := &g.slots[g.first]
+	g.dropped = s.end
+	g.room.lines++
+	g.room.bytes += s.size
+	s.text = ""
+	g.first = (g.first + 1) % len(g.slots)
+	g.n--
+}
+
+func (g *ring) add(r *reader, l rawLine) {
+	size := l.size()
+	for g.n > 0 && (g.room.lines == 0 || size > g.room.bytes) {
+		g.drop()
 	}
+	if g.n == 0 && !g.room.fits(size) {
+		g.dropped.set(r)
+		return
+	}
+	if g.n == len(g.slots) {
+		g.slots = slices.Concat(g.slots[g.first:], g.slots[:g.first], make([]slot, max(8, g.n)))
+		g.first = 0
+	}
+	s := &g.slots[(g.first+g.n)%len(g.slots)]
+	s.text, s.level, s.size = l.text, l.level, size
+	s.end.set(r)
+	g.n++
+	g.room.lines--
+	g.room.bytes -= size
+}
+
+// take returns the lines and counts them in room.
+func (g *ring) take(r *reader, room *room) []Line {
+	out := make([]Line, 0, g.n)
+	for i := range g.n {
+		s := &g.slots[(g.first+i)%len(g.slots)]
+		room.take(s.size)
+		out = append(out, Line{Text: s.text, Level: s.level, At: s.end.cursor(r)})
+	}
+	return out
+}
+
+// collect reads up to end, or to the end of the file if it is negative. damaged
+// means that the file is and that end was not reached.
+func (r *reader) collect(end int64, kept *ring, match func(Line) bool) (damaged bool, err error) {
 	for err == nil && (end < 0 || r.pos < end) {
 		var l rawLine
 		ok := true
 		if l, err = r.next(); err == io.EOF || err == errDamaged {
-			// A cursor can be at the end of what could be read.
-			if err == errDamaged && r.pos != end {
-				damaged = true
-				limit-- // for the line that says it
-			}
+			damaged = err == errDamaged && r.pos != end
 			l, ok = r.rest()
 		} else if err != nil {
-			return nil, false, err
+			return false, err
 		}
-		if ok {
-			raw = append(raw, l)
-			budget -= l.size()
+		if ok && (match == nil || match(Line{Text: l.text, Level: l.level})) {
+			kept.add(r, l)
 		}
-		fit()
 	}
 	if end >= 0 && r.pos != end && !damaged {
-		return nil, false, ErrStale
+		return false, ErrStale
 	}
-	return raw[first:], damaged, nil
+	return damaged, nil
+}
+
+// streamed is tail for a compressed file, which can only be read from its start.
+func (r *reader) streamed(end int64, room *room, match func(Line) bool) (tail, error) {
+	kept := newRing(*room)
+	t := tail{start: r.cursor(0, nil)}
+	damaged, err := r.collect(end, kept, match)
+	if err != nil {
+		return tail{}, err
+	}
+	t.end = r.here()
+	t.empty = r.id.length == 0 && !damaged
+	if damaged { // which takes the place of a line
+		if kept.room.lines == 0 {
+			kept.drop()
+		}
+		room.take(0)
+	}
+	t.lines = kept.take(r, room)
+	if damaged {
+		t.lines = append(t.lines, r.damage())
+	}
+	if kept.dropped.offset > 0 {
+		t.start = kept.dropped.cursor(r)
+	}
+	return t, nil
 }

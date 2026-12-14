@@ -43,7 +43,7 @@ func TestBeforeReadsOnlyTheEnd(t *testing.T) {
 	var read atomic.Int64
 	readerAt = func(f *os.File) io.ReaderAt { return counter{f, &read} }
 	t.Cleanup(func() { readerAt = func(f *os.File) io.ReaderAt { return f } })
-	p, err := Before(m.dir, nil, 50)
+	p, err := Before(t.Context(), m.dir, nil, 50)
 	must(t, err)
 	if !slices.Equal(texts(p.Lines), m.all[10:]) {
 		t.Errorf("got %q", texts(p.Lines))
@@ -67,12 +67,12 @@ func TestPagingCrossesRotatedFiles(t *testing.T) {
 			t.Errorf("limit %d: got %q", limit, got)
 		}
 	}
-	p, err := Before(m.dir, nil, 100)
+	p, err := Before(t.Context(), m.dir, nil, 100)
 	if err != nil || len(p.Lines) != len(m.all) || p.Prev != nil || p.Next != p.Lines[len(m.all)-1].At {
 		t.Errorf("a page of all: %+v, %v", p, err)
 	}
 	for i, l := range p.Lines {
-		q, err := Before(m.dir, &l.At, 2)
+		q, err := Before(t.Context(), m.dir, &l.At, 2)
 		if want := m.all[max(0, i-1) : i+1]; err != nil || !slices.Equal(texts(q.Lines), want) || q.Next != l.At {
 			t.Errorf("before line %d: %+v, %v", i+1, q, err)
 		}
@@ -97,14 +97,14 @@ func TestRotatedOrder(t *testing.T) {
 func TestNoLogs(t *testing.T) {
 	dir := t.TempDir()
 	for _, d := range []string{filepath.Join(dir, "none"), dir} {
-		p, err := Before(d, nil, 10)
+		p, err := Before(t.Context(), d, nil, 10)
 		if err != nil || len(p.Lines) != 0 || p.Lines == nil || p.Prev != nil || p.Next != (Cursor{}) {
 			t.Errorf("%+v, %v", p, err)
 		}
 		must(t, Search(t.Context(), d, Query{}, func(Line) error { return errors.New("a line") }))
 	}
 	m := newMinecraft(t) // with an empty latest.log
-	if p, err := Before(m.dir, nil, 10); err != nil || len(p.Lines) != 0 || p.Prev != nil {
+	if p, err := Before(t.Context(), m.dir, nil, 10); err != nil || len(p.Lines) != 0 || p.Prev != nil {
 		t.Errorf("%+v, %v", p, err)
 	}
 }
@@ -174,7 +174,7 @@ func (f *following) want(lines ...string) Line {
 func TestFollowRotation(t *testing.T) {
 	m := newMinecraft(t)
 	m.say(3)
-	p, err := Before(m.dir, nil, 1)
+	p, err := Before(t.Context(), m.dir, nil, 1)
 	must(t, err)
 	f := follow(t, m.dir, p.Next)
 	m.say(2)
@@ -207,7 +207,7 @@ func TestFollowWaitsForNewline(t *testing.T) {
 		t.Fatalf("got %q", l.Text)
 	case <-time.After(1200 * time.Millisecond): // also after looking without an event
 	}
-	if p, err := Before(m.dir, nil, 5); err != nil || len(p.Lines) != 1 || p.Next != p.Lines[0].At {
+	if p, err := Before(t.Context(), m.dir, nil, 5); err != nil || len(p.Lines) != 1 || p.Next != p.Lines[0].At {
 		t.Errorf("%+v, %v", p, err)
 	}
 	m.write("lf\n")
@@ -219,7 +219,7 @@ func TestFollowWaitsForNewline(t *testing.T) {
 	m.say(1)
 	f.want(m.all[1])
 	follow(t, m.dir, at).want(m.all[1])
-	if p, err := Before(m.dir, &at, 1); err != nil || !slices.Equal(texts(p.Lines), []string{"killed"}) {
+	if p, err := Before(t.Context(), m.dir, &at, 1); err != nil || !slices.Equal(texts(p.Lines), []string{"killed"}) {
 		t.Errorf("%+v, %v", p, err)
 	}
 }
@@ -253,18 +253,30 @@ func TestEmptyLatest(t *testing.T) {
 	m := newMinecraft(t)
 	m.say(2)
 	m.rotate()
-	p, err := Before(m.dir, nil, 1)
+	p, err := Before(t.Context(), m.dir, nil, 1)
 	must(t, err)
+	var opened atomic.Int32
+	readerAt = func(f *os.File) io.ReaderAt {
+		if filepath.Base(f.Name()) == latestLog {
+			opened.Add(1)
+		}
+		return f
+	}
 	named := follow(t, m.dir, Cursor{File: latestLog})
 	live := follow(t, m.dir, p.Next)
-	eventually(t, "both watch", func() bool { return wakers() == 2 })
+	eventually(t, "both have it open", func() bool { return opened.Load() == 2 })
 	m.rotate()
 	m.say(1)
 	m.midnight()
 	m.say(1)
 	live.want(m.all[2:]...)
 	named.want(m.all[2:]...)
-	follow(t, m.dir, p.Next).want(m.all[2:]...)
+	later := follow(t, m.dir, p.Next)
+	later.want(m.all[2:]...)
+	for _, f := range []*following{named, live, later} { // before readerAt changes
+		f.end()
+	}
+	readerAt = func(f *os.File) io.ReaderAt { return f }
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {
@@ -294,7 +306,7 @@ func TestCursorsDuringRotation(t *testing.T) {
 			m.rotate()
 		}
 		m.say(3)
-		p, err := Before(m.dir, nil, MaxLimit)
+		p, err := Before(t.Context(), m.dir, nil, MaxLimit)
 		must(t, err)
 		kept := p.Lines
 		if before == 8 {
@@ -303,7 +315,7 @@ func TestCursorsDuringRotation(t *testing.T) {
 		for i, step := range append([]func(){func() {}}, m.rotation()...) {
 			step()
 			for j, l := range kept {
-				q, err := Before(m.dir, &l.At, 1)
+				q, err := Before(t.Context(), m.dir, &l.At, 1)
 				if err != nil || !slices.Equal(texts(q.Lines), []string{l.Text}) {
 					t.Fatalf("%d files, step %d, line %d: %+v, %v", before, i, j, q, err)
 				}
@@ -320,7 +332,7 @@ func TestCursorsDuringRotation(t *testing.T) {
 			}
 		}
 		if before == 8 {
-			if _, err := Before(m.dir, &p.Lines[0].At, 1); err != ErrStale {
+			if _, err := Before(t.Context(), m.dir, &p.Lines[0].At, 1); err != ErrStale {
 				t.Errorf("a deleted file: %v", err)
 			}
 			if err := Follow(t.Context(), m.dir, p.Lines[0].At, nil); err != ErrStale {
@@ -418,7 +430,7 @@ func TestPageRandomRotations(t *testing.T) {
 		m := newMinecraft(t)
 		m.live(rand.New(rand.NewPCG(seed, 1)), 15)
 		want := slices.Clone(m.all)
-		first, err := Before(m.dir, nil, 1)
+		first, err := Before(t.Context(), m.dir, nil, 1)
 		must(t, err)
 		done := make(chan struct{})
 		go func() { defer close(done); m.live(rand.New(rand.NewPCG(seed, 2)), 25) }()
@@ -452,27 +464,12 @@ func TestPageRandomRotations(t *testing.T) {
 func TestFileAndItsCompressedCopy(t *testing.T) {
 	m := newMinecraft(t)
 	m.put("2026-12-13-1.log", "a\nb\n")
-	m.put("2026-12-13-1.log.gz", "a\n")
-	if got := texts(m.back(nil, 10, nil)); !slices.Equal(got, []string{"a", "b"}) {
-		t.Errorf("got %q", got)
-	}
-}
-
-// Two files can start with the same short content.
-func TestAmbiguousCursor(t *testing.T) {
-	m := newMinecraft(t)
-	m.write("[00:00:00] [Server thread/INFO]: hi\n")
-	p, err := Before(m.dir, nil, 1)
-	must(t, err)
-	m.rotate()
-	m.write("[00:00:00] [Server thread/INFO]: hi\n")
-	if _, err := Before(m.dir, &p.Next, 1); err != ErrStale {
-		t.Errorf("it is either one: %v", err)
-	}
-	m.rotate()
-	m.write("bye\n")
-	if _, err := Before(m.dir, &p.Next, 1); err != ErrStale {
-		t.Errorf("it is either one: %v", err)
+	whole := compressed(t, []byte("a\nb\n"))
+	for n := range len(whole) + 1 {
+		must(t, os.WriteFile(m.path("2026-12-13-1.log.gz"), whole[:n], 0o644))
+		if got := texts(m.back(nil, 10, nil)); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("%d bytes: got %q", n, got)
+		}
 	}
 }
 
@@ -480,7 +477,7 @@ func TestAmbiguousCursor(t *testing.T) {
 func TestIdenticalLogs(t *testing.T) {
 	const line = "[00:00:00] [Server thread/INFO]: hi"
 	m := newMinecraft(t)
-	p, err := Before(m.dir, nil, 1)
+	p, err := Before(t.Context(), m.dir, nil, 1)
 	must(t, err)
 	first := follow(t, m.dir, p.Next)
 	for day := range 4 {
@@ -547,7 +544,7 @@ func TestRotationDuringAListing(t *testing.T) {
 func TestTruncated(t *testing.T) {
 	m := newMinecraft(t)
 	m.say(5)
-	p, err := Before(m.dir, nil, 1)
+	p, err := Before(t.Context(), m.dir, nil, 1)
 	must(t, err)
 	f := follow(t, m.dir, p.Next)
 	m.say(1)
@@ -555,7 +552,7 @@ func TestTruncated(t *testing.T) {
 	must(t, m.f.Truncate(0))
 	m.write("new\n")
 	f.want("new")
-	if _, err := Before(m.dir, &p.Next, 1); err != ErrStale {
+	if _, err := Before(t.Context(), m.dir, &p.Next, 1); err != ErrStale {
 		t.Errorf("got %v", err)
 	}
 	m.write("newer\nnewest\n")
@@ -606,14 +603,15 @@ func TestCursorCannotEscape(t *testing.T) {
 		{Cursor{Offset: 1}, ErrCursor},
 		{Cursor{File: latestLog, Offset: -1}, ErrCursor},
 		{Cursor{File: latestLog, ID: "x"}, ErrCursor},
-		{Cursor{File: latestLog, ID: "9999-" + id[len(id)-24:]}, ErrCursor},
+		{Cursor{File: latestLog, ID: "9999" + id[strings.Index(id, "."):]}, ErrCursor},
+		{Cursor{File: latestLog, ID: id + ".1.1.x"}, ErrCursor},
 		{Cursor{File: latestLog, Offset: 1}, ErrStale},
 		{Cursor{File: latestLog, Offset: 1 << 40}, ErrStale},
 		{Cursor{File: "2026-12-13-1.log.gz", Offset: 1}, ErrStale},
 		{Cursor{File: "2026-12-13-1.log.gz", Offset: 100}, ErrStale},
 		{Cursor{File: "2026-12-13-2.log.gz"}, ErrStale},
 	} {
-		if p, err := Before(m.dir, &tt.c, 10); err != tt.want {
+		if p, err := Before(t.Context(), m.dir, &tt.c, 10); err != tt.want {
 			t.Errorf("Before %+v: %+v, %v", tt.c, p, err)
 		}
 		if err := Follow(t.Context(), m.dir, tt.c, func(l Line) error { return fmt.Errorf("line %q", l.Text) }); err != tt.want {
@@ -634,7 +632,7 @@ func TestOnlyRegularFilesOfTheServer(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 	// What was listed as a file and then becomes a pipe must not hold anybody.
-	fo, err := openFolder(m.dir)
+	fo, err := openFolder(nil, m.dir)
 	must(t, err)
 	defer fo.close()
 	must(t, os.Remove(m.path(latestLog)))
@@ -647,7 +645,7 @@ func TestOnlyRegularFilesOfTheServer(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(outside, latestLog), []byte("secret\n"), 0o644))
 	must(t, os.Symlink(outside, filepath.Join(dir, folderName)))
 	var e *Error
-	if p, err := Before(dir, nil, 10); !errors.As(err, &e) {
+	if p, err := Before(t.Context(), dir, nil, 10); !errors.As(err, &e) {
 		t.Errorf("a folder outside: %+v, %v", p, err)
 	}
 }
@@ -669,7 +667,7 @@ func TestUnreadable(t *testing.T) {
 	}
 	follow(t, m.dir, Cursor{}).want(want...)
 	must(t, os.Chmod(m.path(latestLog), 0))
-	if _, err := Before(m.dir, nil, 1); !errors.Is(err, fs.ErrPermission) {
+	if _, err := Before(t.Context(), m.dir, nil, 1); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("got %v", err)
 	}
 }
@@ -713,7 +711,7 @@ func TestDamaged(t *testing.T) {
 			for _, limit := range []int{1, 2, 3} {
 				c, some := (*Cursor)(nil), []string(nil)
 				for range 6 {
-					p, err := Before(m.dir, c, limit)
+					p, err := Before(t.Context(), m.dir, c, limit)
 					must(t, err)
 					some = append(texts(p.Lines), some...)
 					if c = p.Prev; c == nil {
@@ -783,12 +781,12 @@ func TestLevels(t *testing.T) {
 func TestLevelIsFoundAtABoundedDistance(t *testing.T) {
 	m := newMinecraft(t)
 	m.write("[21:49:28] [Server thread/ERROR]: x\n" + strings.Repeat("\tat y\n", 10000))
-	p, err := Before(m.dir, nil, 1)
+	p, err := Before(t.Context(), m.dir, nil, 1)
 	if err != nil || p.Lines[0].Level != "ERROR" {
 		t.Errorf("%+v, %v", p, err)
 	}
 	m.write(strings.Repeat("\tat y\n", 100000))
-	p, err = Before(m.dir, nil, 1)
+	p, err = Before(t.Context(), m.dir, nil, 1)
 	if err != nil || p.Lines[0].Level != "" {
 		t.Errorf("%+v, %v", p, err)
 	}
@@ -837,7 +835,7 @@ func TestHugeLineIsNotKept(t *testing.T) {
 	m.write("\nend\n")
 	most := heapDuring(func(look func()) {
 		must(t, Follow1(t, m.dir, 2, look))
-		p, err := Before(m.dir, nil, 2)
+		p, err := Before(t.Context(), m.dir, nil, 2)
 		must(t, err)
 		look()
 		if len(p.Lines) != 2 || len(p.Lines[0].Text) > maxLine {
@@ -872,7 +870,7 @@ func TestPageHasALimitedSize(t *testing.T) {
 		}
 		m.rotate()
 	}
-	p, err := Before(m.dir, nil, MaxLimit)
+	p, err := Before(t.Context(), m.dir, nil, MaxLimit)
 	if err != nil || len(p.Lines) != maxPage/maxLine {
 		t.Fatalf("%d lines, %v", len(p.Lines), err)
 	}
@@ -890,7 +888,7 @@ func TestLimits(t *testing.T) {
 	m := newMinecraft(t)
 	m.say(MaxLimit + 5)
 	for limit, want := range map[int]int{MaxLimit + 3: MaxLimit, 0: 1, -1: 1} {
-		if p, err := Before(m.dir, nil, limit); err != nil || len(p.Lines) != want {
+		if p, err := Before(t.Context(), m.dir, nil, limit); err != nil || len(p.Lines) != want {
 			t.Errorf("limit %d: %d lines, %v", limit, len(p.Lines), err)
 		}
 	}
@@ -916,7 +914,7 @@ func TestSearch(t *testing.T) {
 			t.Errorf("%+v: got %q", tt.q, texts(got))
 		}
 		for _, l := range got {
-			if p, err := Before(m.dir, &l.At, 1); err != nil || !reflect.DeepEqual(p.Lines, []Line{l}) {
+			if p, err := Before(t.Context(), m.dir, &l.At, 1); err != nil || !reflect.DeepEqual(p.Lines, []Line{l}) {
 				t.Errorf("there is another line at %+v: %+v, %v", l.At, p, err)
 			}
 		}
@@ -974,11 +972,9 @@ func TestManyFollowers(t *testing.T) {
 	for _, f := range fs {
 		f.want(m.all[0])
 	}
-	hubs.Lock()
-	if len(hubs.byDir) != 1 {
-		t.Errorf("%d watchers", len(hubs.byDir))
+	if n := wakers(); n != len(fs) {
+		t.Errorf("%d followers share the watcher", n)
 	}
-	hubs.Unlock()
 	m.say(1)
 	m.rotate()
 	m.say(1)
@@ -1025,7 +1021,7 @@ func TestNoFileIsLeftOpen(t *testing.T) {
 		must(t, Search(t.Context(), m.dir, Query{}, func(Line) error { return nil }))
 		bad := all[0].At
 		bad.Offset++
-		if _, err := Before(m.dir, &bad, 1); err == nil {
+		if _, err := Before(t.Context(), m.dir, &bad, 1); err == nil {
 			t.Error("no error")
 		}
 		if err := Follow(t.Context(), m.dir, bad, nil); err == nil {
@@ -1074,31 +1070,32 @@ func TestSanitize(t *testing.T) {
 		"\x1b]0;x\x07hola": "hola",
 		"a\rb":             "ab",
 		"a\xffb":           "a\ufffdb",
-		"áéñ 👩‍👩‍👧 ❤️ 日本":                          "áéñ 👩‍👩‍👧 ❤️ 日本",
-		"\x1b[1;31mred\x1b[0m":                     "red",
-		"\x1b[38:2::1:2:3mx":                       "x",
-		"\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\": "link",
-		"\x1b]0;never ends":                        "",
-		"a\x1b[12":                                 "a",
-		"a\x1b":                                    "a",
-		"\x1bP1$qx\x1b\\a":                         "a",
-		"\x1b_x\x07y\x1b\\a":                       "a",
-		"\x1b^x\x1b\\a\x1bXy\x1b\\b":               "ab",
-		"\u009b2Ja":                                "a",
-		"\u009d0;x\u009ca":                         "a",
-		"\u0090x\u009ca\u0085b":                    "ab",
-		"\x1b(Ba\x1bcb\x1b7c":                      "abc",
-		"\x1b[2\rJa":                               "a",
-		"\x1b\x1b[2Ja":                             "a",
-		"\x1b[\x1b[2Ja":                            "a",
-		"\x1b]0;x\x1b[2Ja":                         "a",
-		"\x1b]0;x\x18a":                            "a",
-		"\x1b[3ñ":                                  "ñ",
-		"a\u202eb\u2066c\u200bd\ufeffe":            "abcde",
-		"a\u2028b\nc\x00d\x7f":                     "abcd",
-		"\tat x":                                   "    at x",
-		"\x9b2Ja":                                  "\ufffd2Ja",
-		"":                                         "",
+		"áéñ 👩‍👩‍👧 ❤️ 日本":                                           "áéñ 👩‍👩‍👧 ❤️ 日本",
+		"\x1b[1;31mred\x1b[0m":                                      "red",
+		"\x1b[38:2::1:2:3mx":                                        "x",
+		"\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\":                  "link",
+		"\x1b]0;never ends":                                         "",
+		"a\u034fb\u115fc\u1160d\u17b4e\u17b5f\u3164g\uffa0h\u2800i": "abcdefghi",
+		"a\x1b[12":                      "a",
+		"a\x1b":                         "a",
+		"\x1bP1$qx\x1b\\a":              "a",
+		"\x1b_x\x07y\x1b\\a":            "a",
+		"\x1b^x\x1b\\a\x1bXy\x1b\\b":    "ab",
+		"\u009b2Ja":                     "a",
+		"\u009d0;x\u009ca":              "a",
+		"\u0090x\u009ca\u0085b":         "ab",
+		"\x1b(Ba\x1bcb\x1b7c":           "abc",
+		"\x1b[2\rJa":                    "a",
+		"\x1b\x1b[2Ja":                  "a",
+		"\x1b[\x1b[2Ja":                 "a",
+		"\x1b]0;x\x1b[2Ja":              "a",
+		"\x1b]0;x\x18a":                 "a",
+		"\x1b[3ñ":                       "ñ",
+		"a\u202eb\u2066c\u200bd\ufeffe": "abcde",
+		"a\u2028b\nc\x00d\x7f":          "abcd",
+		"\tat x":                        "    at x",
+		"\x9b2Ja":                       "\ufffd2Ja",
+		"":                              "",
 	} {
 		if got := Sanitize(in); got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)

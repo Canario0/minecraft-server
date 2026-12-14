@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/logs"
 )
@@ -51,8 +52,11 @@ func (s *sentLines) count() int {
 	return len(s.followers)
 }
 
-func (d *daemon) Logs(before *logs.Cursor, limit int) (logs.Page, error) {
-	return logs.Before(d.p.ServerDir, before, limit)
+func (d *daemon) Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error) {
+	if q != (logs.Query{}) {
+		return logs.Matching(ctx, d.p.ServerDir, before, q, limit)
+	}
+	return logs.Before(ctx, d.p.ServerDir, before, limit)
 }
 
 func (d *daemon) SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error {
@@ -61,7 +65,17 @@ func (d *daemon) SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Li
 
 var errCommands = errors.New("cannot show the commands")
 
-// Follow is logs.Follow with the commands that people send meanwhile.
+// drainFollowers lets the followers get the last lines of Minecraft, which must have
+// stopped, and leave. It does not wait long for those that do not read.
+func (d *daemon) drainFollowers() {
+	close(d.stopped)
+	for end := time.Now().Add(drain); d.sent.count() > 0 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Follow is logs.Follow with the commands that people send meanwhile. It ends
+// without an error once Minecraft has stopped in a shutdown.
 func (d *daemon) Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error {
 	sent, leave := d.sent.subscribe()
 	defer leave()
@@ -92,7 +106,7 @@ func (d *daemon) Follow(ctx context.Context, from logs.Cursor, emit func(logs.Li
 			}
 		}
 	})
-	err := logs.Follow(ctx, d.p.ServerDir, from, func(l logs.Line) error {
+	err := logs.FollowUntil(ctx, d.stopped, d.p.ServerDir, from, func(l logs.Line) error {
 		mu.Lock()
 		defer mu.Unlock()
 		last = l.At

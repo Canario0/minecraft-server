@@ -50,7 +50,7 @@ type fakeBackend struct {
 	act    func(name string) error
 	lines  []string
 	setup  func(ctx context.Context, r SetupRequest, on func(Progress)) error
-	logs   func(before *logs.Cursor, limit int) (logs.Page, error)
+	logs   func(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
 	follow func(ctx context.Context, emit func(logs.Line) error) error // also for searches
 }
 

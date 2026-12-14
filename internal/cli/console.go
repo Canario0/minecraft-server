@@ -28,7 +28,7 @@ func (a *app) console() *cobra.Command {
 			}
 			v := &viewer{app: a, c: c, match: logs.Query{}.Matcher()}
 			v.printTo(a.err, a.text.T("cli.console_hint"))
-			next, err := v.last(ctx, defaultLines)
+			next, err := v.last(ctx, logs.Query{}, defaultLines)
 			if err != nil {
 				return err
 			}

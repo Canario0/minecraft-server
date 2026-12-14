@@ -12,11 +12,14 @@ const (
 	substitute      = '\x1a'
 	zeroWidthJoiner = '\u200d' // part of many emoji
 	tab             = "    "
+	// Characters that show nothing although Unicode does not count them as formatting:
+	// joiners, fillers and the empty Braille pattern.
+	blanks = "\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0\u2800"
 )
 
 // Sanitize returns s without anything that could control a terminal or change how
 // the rest of the line looks: escape sequences, control characters, line breaks
-// and invisible formatting characters. Whoever shows a line must call it, as part
+// and invisible characters other than spaces. Whoever shows a line must call it, as part
 // of the text comes from players. The result has only valid UTF-8.
 func Sanitize(s string) string {
 	var b strings.Builder
@@ -30,7 +33,8 @@ func Sanitize(s string) string {
 		case r == '\t':
 			b.WriteString(tab)
 			i++
-		case unicode.IsControl(r), unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) && r != zeroWidthJoiner:
+		case unicode.IsControl(r), unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) && r != zeroWidthJoiner,
+			strings.ContainsRune(blanks, r):
 			i++
 		default:
 			b.WriteRune(r)

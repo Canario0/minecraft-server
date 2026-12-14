@@ -116,6 +116,9 @@ type fakeBackend struct {
 	calls []string
 	dir   string         // of the server whose logs it shows
 	live  chan logs.Line // what followers get apart from them; may be nil
+	// What to do instead of reading its logs, if it is not nil.
+	page   func() (logs.Page, error)
+	follow func() error
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -136,10 +139,19 @@ func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on 
 	return b.do("setup")
 }
 
-func (b *fakeBackend) Logs(before *logs.Cursor, limit int) (logs.Page, error) {
-	return logs.Before(b.dir, before, limit)
+func (b *fakeBackend) Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error) {
+	if b.page != nil {
+		return b.page()
+	}
+	if q != (logs.Query{}) {
+		return logs.Matching(ctx, b.dir, before, q, limit)
+	}
+	return logs.Before(ctx, b.dir, before, limit)
 }
 func (b *fakeBackend) Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error {
+	if b.follow != nil {
+		return b.follow()
+	}
 	select {
 	case l := <-b.live:
 		emit(l)

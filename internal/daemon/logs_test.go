@@ -225,6 +225,7 @@ func TestSentByWithAStalledFollower(t *testing.T) {
 	}
 }
 
+// They go through the socket, so this is also what a client gets.
 func TestShutdownShowsTheEndAndLeaves(t *testing.T) {
 	m := newMachine(t)
 	m.install()
@@ -250,9 +251,69 @@ func TestShutdownShowsTheEndAndLeaves(t *testing.T) {
 		case <-time.After(patience):
 			t.Fatal("it goes on")
 		}
-		if len(all[i]) > 0 { // what SIGTERM writes is not in the log of the fake server
-			t.Errorf("got %+v", <-all[i])
+		var got []string
+		for len(all[i]) > 0 {
+			got = append(got, (<-all[i]).Text)
 		}
+		if len(got) != 1 || !strings.HasSuffix(got[0], "]: Stopping server") {
+			t.Errorf("the last lines are %q", got)
+		}
+	}
+}
+
+// One that is behind gets the end too.
+func TestShutdownWaitsForFollowers(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "logs"), 0o755))
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "logs", "latest.log"), []byte(strings.Repeat("old\n", 20000)), 0o644))
+	r := m.boot()
+	r.until("running")
+	var n int
+	var last string
+	first, ended := make(chan struct{}), make(chan error, 1)
+	go func() {
+		ended <- r.Follow(context.Background(), logs.Cursor{}, func(l logs.Line) error {
+			if n++; n == 1 {
+				close(first)
+				for end := time.Now().Add(patience); !strings.Contains(m.logged(), "shutting down") && time.Now().Before(end); {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			last = l.Text
+			return nil
+		})
+	}()
+	<-first
+	r.shutdown()
+	if err := <-ended; err != api.ErrInterrupted || n < 20000 || !strings.HasSuffix(last, "]: Stopping server") {
+		t.Errorf("%d lines until %q, %v", n, last, err)
+	}
+}
+
+// A client that does not read delays a shutdown very little.
+func TestShutdownWithAStalledFollower(t *testing.T) {
+	m := newMachine(t)
+	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "logs"), 0o755))
+	text := strings.Repeat(strings.Repeat("x", 999)+"\n", 5000)
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "logs", "latest.log"), []byte(text), 0o644))
+	r := m.boot()
+	stalled, free := make(chan struct{}), make(chan struct{})
+	defer close(free)
+	go r.Follow(context.Background(), logs.Cursor{}, func(logs.Line) error {
+		select {
+		case <-stalled:
+		default:
+			close(stalled)
+		}
+		<-free
+		return nil
+	})
+	<-stalled
+	start := time.Now()
+	r.shutdown()
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("it takes %v", took)
 	}
 }
 

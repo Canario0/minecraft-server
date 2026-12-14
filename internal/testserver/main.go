@@ -7,8 +7,8 @@
 //
 // Every mode answers to these console commands: list, say, whitelist add, op,
 // stop, crash, which exits with code 1, and crash-report and crash-unsaved, which
-// fail like the game itself, with code 0. SIGTERM writes saved.txt and exits with
-// code 143. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
+// fail like the game itself, with code 0. SIGTERM says that it stops, writes
+// saved.txt and exits with code 143. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
 // when its stdin is closed, so it never outlives a test that died; mode ignore-all
 // ignores everything else.
 //
@@ -64,6 +64,7 @@ func main() {
 		if mode == "crash-on-stop" {
 			gameCrash(savedReport)
 		}
+		say("Server thread/INFO", "Stopping server")
 		if err := os.WriteFile("saved.txt", []byte("saved"), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, "testserver:", err)
 		}

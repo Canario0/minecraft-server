@@ -19,8 +19,8 @@ import (
 
 const patience = 30 * time.Second
 
-func (b *fakeBackend) Logs(before *logs.Cursor, limit int) (logs.Page, error) {
-	return b.logs(before, limit)
+func (b *fakeBackend) Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error) {
+	return b.logs(ctx, before, q, limit)
 }
 
 func (b *fakeBackend) Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error {
@@ -40,10 +40,11 @@ var oddLine = logs.Line{
 
 func TestLogs(t *testing.T) {
 	var before *logs.Cursor
+	var query logs.Query
 	var limit int
 	want := logs.Page{Lines: []logs.Line{oddLine}, Prev: &oddLine.At, Next: logs.Cursor{File: "latest.log"}}
-	b := &fakeBackend{logs: func(c *logs.Cursor, n int) (logs.Page, error) {
-		before, limit = c, n
+	b := &fakeBackend{logs: func(_ context.Context, c *logs.Cursor, q logs.Query, n int) (logs.Page, error) {
+		before, query, limit = c, q, n
 		return want, nil
 	}}
 	c := Dial(serve(t, b).socket)
@@ -52,11 +53,21 @@ func TestLogs(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("got %+v, %v", got, err)
 		}
-		if !reflect.DeepEqual(before, ask) || limit != 7 {
-			t.Errorf("asked for %+v, %d; want %+v", before, limit, ask)
+		if !reflect.DeepEqual(before, ask) || query != (logs.Query{}) || limit != 7 {
+			t.Errorf("asked for %+v, %+v, %d; want %+v", before, query, limit, ask)
 		}
 	}
-	b.logs = func(*logs.Cursor, int) (logs.Page, error) { return logs.Page{}, logs.ErrStale }
+	q := logs.Query{Text: "a&b=ñ", Level: "warn"}
+	got, err := c.LogsMatching(t.Context(), &oddLine.At, q, 8)
+	if err != nil || !reflect.DeepEqual(got, want) || *before != oddLine.At || query != q || limit != 8 {
+		t.Errorf("got %+v, %v; asked for %+v, %+v, %d", got, err, before, query, limit)
+	}
+	if _, err := c.LogsMatching(t.Context(), nil, logs.Query{Level: "x"}, 9); err == nil || limit == 9 {
+		t.Errorf("a bad query: %v", err)
+	}
+	b.logs = func(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error) {
+		return logs.Page{}, logs.ErrStale
+	}
 	if _, err := c.Logs(t.Context(), nil, 1); err != logs.ErrStale {
 		t.Errorf("got %v", err)
 	}
@@ -64,7 +75,9 @@ func TestLogs(t *testing.T) {
 
 func TestLogsBadRequests(t *testing.T) {
 	b := &fakeBackend{
-		logs:   func(*logs.Cursor, int) (logs.Page, error) { return logs.Page{}, errors.New("it got there") },
+		logs: func(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error) {
+			return logs.Page{}, errors.New("it got there")
+		},
 		follow: func(context.Context, func(logs.Line) error) error { return errors.New("it got there") },
 	}
 	s := serve(t, b)
@@ -96,8 +109,9 @@ func TestStreams(t *testing.T) {
 			c := Dial(serve(t, b).socket)
 			long := logs.Line{Text: strings.Repeat("\x01", 64<<10)} // the biggest in JSON
 			sent := []logs.Line{oddLine, long, {Text: ""}}
+			complete := map[string]error{"follow": ErrInterrupted}[name] // following has no end
 			for _, tt := range []struct{ end, want error }{
-				{nil, nil}, {logs.ErrStale, logs.ErrStale}, {logs.ErrBusy, &Error{Code: 200, Msgs: Messages(logs.ErrBusy)}},
+				{nil, complete}, {logs.ErrStale, logs.ErrStale}, {logs.ErrBusy, &Error{Code: 200, Msgs: Messages(logs.ErrBusy)}},
 				{errors.Join(logs.ErrBusy, errors.New("x")), &Error{Code: 200, Msgs: Messages(errors.Join(logs.ErrBusy, errors.New("x")))}},
 			} {
 				b.follow = func(_ context.Context, emit func(logs.Line) error) error {
@@ -119,7 +133,7 @@ func TestStreams(t *testing.T) {
 	b := &fakeBackend{follow: func(context.Context, func(logs.Line) error) error { return nil }}
 	c := Dial(serve(t, b).socket)
 	for _, ask := range streams {
-		must(t, ask(c, t.Context(), nil))
+		ask(c, t.Context(), nil)
 	}
 	want := map[string]bool{fmt.Sprintf("follow %+v", oddLine.At): true, "search {Text:a&b=ñ Level:warn}": true}
 	for _, call := range b.seen() {
@@ -154,6 +168,42 @@ func TestStreamEndsWhenTheClientStops(t *testing.T) {
 			}
 			soon(t, ended)
 		})
+	}
+}
+
+// Looking for a page can take long too.
+func TestPageEndsWhenTheClientStopsOrTheServerDoes(t *testing.T) {
+	asked, ended := make(chan struct{}, 1), make(chan error, 1)
+	b := &fakeBackend{logs: func(ctx context.Context, _ *logs.Cursor, _ logs.Query, _ int) (logs.Page, error) {
+		asked <- struct{}{}
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
+		ended <- ctx.Err()
+		return logs.Page{}, ctx.Err()
+	}}
+	s := serve(t, b)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { <-asked; cancel() }()
+	if _, err := Dial(s.socket).Logs(ctx, nil, 1); err != context.Canceled {
+		t.Errorf("got %v", err)
+	}
+	if err := soon(t, ended); err == nil {
+		t.Error("it goes on without the client")
+	}
+	lost := make(chan error, 1)
+	go func() { _, err := Dial(s.socket).Logs(context.Background(), nil, 1); lost <- err }()
+	soon(t, asked)
+	must(t, s.srv.Shutdown(t.Context()))
+	if err := soon(t, ended); err == nil {
+		t.Error("it goes on during the shutdown")
+	}
+	if err := soon(t, lost); err != ErrInterrupted { // so that it can ask again
+		t.Errorf("the client gets %v", err)
+	}
+	if s.log.String() != "" {
+		t.Errorf("log %q", s.log)
 	}
 }
 

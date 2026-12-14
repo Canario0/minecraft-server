@@ -29,6 +29,8 @@ const (
 	// grace is how long shutdown gives, once Minecraft has stopped, first to the
 	// log and then to the operation in progress and the clients.
 	grace = 5 * time.Second
+	// drain is how long the followers of the log have, after that, to get the end.
+	drain = 2 * time.Second
 	// margin is what we ask systemd for on top of everything we may wait.
 	margin = 10 * time.Second
 )
@@ -89,6 +91,7 @@ type daemon struct {
 	tasks     sync.WaitGroup // they end when ops closes
 	heap      atomic.Uint64  // of the last Java that was launched
 	sent      sentLines
+	stopped   chan struct{} // closed when a shutdown has stopped Minecraft
 
 	adminMu sync.Mutex // held while the pending administrator is being added
 }
@@ -110,7 +113,7 @@ func open(p paths.Paths, version string, o options) (_ *daemon, err error) {
 	if o.uid == 0 {
 		return nil, api.Fail(http.StatusForbidden, "daemon.root")
 	}
-	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations()}
+	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{})}
 	if err := os.MkdirAll(p.StateDir, 0o750); err != nil {
 		return nil, cannotUse(p.StateDir, err)
 	}
@@ -257,7 +260,7 @@ func (d *daemon) notify(state string) {
 func (d *daemon) shutdown() {
 	timeout := d.settings.current().Server.StopTimeout
 	// The world may need longer to be saved than what the unit allows.
-	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+margin)/time.Microsecond)
+	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+drain+margin)/time.Microsecond)
 	d.notify("STOPPING=1\nEXTEND_TIMEOUT_USEC=" + strconv.FormatUint(extend, 10))
 	d.log.Print("shutting down")
 	opDone := d.ops.close() // before the listener, so that accept knows why it ends
@@ -271,6 +274,7 @@ func (d *daemon) shutdown() {
 	case err != nil:
 		d.log.Print(english(err))
 	}
+	d.drainFollowers()
 	logged, cancelLogged := context.WithTimeout(context.Background(), grace)
 	defer cancelLogged()
 	d.sup.WaitForHook(logged) // the last changes must get to the log
