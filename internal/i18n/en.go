@@ -255,6 +255,8 @@ var en = map[string]string{
 	"cli.flag.now":       "do not wait for the players; they are told all the same",
 	"cli.restart_long":   "Saves the world, stops Minecraft and starts it again.\n\nIf somebody is playing, they are told in the game and have 10 seconds before it stops.\nMeanwhile Ctrl+C cancels it; after that, Ctrl+C only leaves and the restart goes on. With\n--now nobody waits. The setting server.warn_players changes those seconds.\n\nIf Minecraft takes more than a minute to stop, the command ends and says so, and the\nrestart goes on. The setting server.stop_timeout changes that limit.",
 	"cli.force_confirm":  "Force the stop? [y/N]",
+	"cli.force_again":    "Minecraft has started again meanwhile, so your answer does not count for this one.",
+	"cli.force_ended":    "Minecraft has ended meanwhile, and it is going to start again.",
 	"cli.yes_words":      "y yes",
 	"cli.needs_yes":      "this ends Minecraft without saving and there is nobody to ask; if you are sure, add --yes",
 	"cli.nothing_done":   "Minecraft has been left as it was",

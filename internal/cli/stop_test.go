@@ -317,33 +317,32 @@ func TestStopForceDuringARestart(t *testing.T) {
 }
 
 // With --yes there was no question about one Minecraft, so it is whichever there is when
-// it gets there. The same if the restart had not launched it yet.
+// it gets there.
 func TestStopForceWhileARestartLaunches(t *testing.T) {
-	for _, args := range [][]string{{"stop", "--force", "--yes"}, {"stop", "--force"}} {
-		b := &fakeBackend{}
-		var killed []time.Time
-		first, second := stopping("stopped", "restart", "x", api.StepStarting, 0), stopping("starting", "restart", "x", api.StepStarting, 0)
-		b.kill = func(o api.KillOptions) error {
-			killed = append(killed, o.Started)
-			if !o.Started.Equal(second.Started) {
-				return api.Fail(409, "daemon.other_run")
-			}
-			return nil
+	b := &fakeBackend{}
+	var killed []time.Time
+	first, second := stopping("stopped", "restart", "x", api.StepStarting, 0), stopping("starting", "restart", "x", api.StepStarting, 0)
+	first.Started = time.Time{}
+	b.kill = func(o api.KillOptions) error {
+		killed = append(killed, o.Started)
+		if !o.Started.Equal(second.Started) {
+			return api.Fail(409, "daemon.other_run")
 		}
-		looks := 0
-		b.status = func() api.Status {
-			switch looks++; {
-			case looks == 1:
-				return first
-			case len(killed) < 2:
-				return second
-			}
-			return up("stopped", 0)
+		return nil
+	}
+	looks := 0
+	b.status = func() api.Status {
+		switch looks++; {
+		case looks == 1:
+			return first
+		case len(killed) < 2:
+			return second
 		}
-		serve(t, place(t), b)
-		if code, out, errOut := answering("y\n", args...); code != 0 || errOut != "" || len(killed) != 2 || !killed[0].IsZero() || !strings.HasSuffix(out, "Minecraft has stopped\n") {
-			t.Errorf("%v: %d %q %q %v", args, code, out, errOut, killed)
-		}
+		return up("stopped", 0)
+	}
+	serve(t, place(t), b)
+	if code, out, errOut := call("stop", "--force", "--yes"); code != 0 || errOut != "" || len(killed) != 2 || !killed[0].IsZero() || !strings.HasSuffix(out, "Minecraft has stopped\n") {
+		t.Errorf("%d %q %q %v", code, out, errOut, killed)
 	}
 }
 

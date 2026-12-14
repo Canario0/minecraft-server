@@ -176,17 +176,13 @@ func (d *daemon) Kill(user string, o api.KillOptions) error {
 	return nil
 }
 
-// endRestart is Kill for a restart that has stopped Minecraft and has not launched it yet.
+// endRestart is Kill for a restart that has ended one Minecraft and has not launched the
+// next. Nobody agreed to end that one without saving, so if it gets to be launched it is
+// stopped like any other.
 func (d *daemon) endRestart(user string) error {
 	return d.operate(opStop, asker{user: user}, func(op *operation) error { // it waits for the restart
-		err := d.sup.Kill()
-		if err == supervisor.ErrNotRunning {
-			err = d.sup.Stop(op.ctx) // it only remembers it
-		}
-		if err == nil {
-			d.record(user, "kill", "")
-		}
-		return err
+		d.record(user, opStop, "")
+		return d.sup.Stop(op.ctx)
 	})
 }
 

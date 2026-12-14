@@ -42,45 +42,27 @@ func (a *app) stop() *cobra.Command {
 	return cmd
 }
 
-// forceStop ends Minecraft without saving, if the person agrees.
+// forceStop ends Minecraft without saving, if the person agrees. An answer is only about
+// what was on the screen: if there is another Minecraft by then, it asks again.
 func (a *app) forceStop(ctx context.Context, yes bool) error {
 	c := api.Dial(a.p.Socket)
-	st, err := c.Status(ctx)
-	if err == nil && !yes && a.terminal() && st.Phase == string(supervisor.Running) {
-		st, err = c.StatusWithPlayers(ctx)
-	}
-	if err != nil {
-		return err
-	}
-	if over(st) {
-		return supervisor.ErrNotRunning
-	}
-	if !yes {
-		if !a.terminal() {
-			return fail("cli.needs_yes")
+	for again := false; ; again = true {
+		st, err := a.agreeToForce(ctx, c, yes, again)
+		if err != nil {
+			return err
 		}
-		a.say("cli.force_warning")
-		if st.Players != nil {
-			a.line(present.Connected(a.text, st.Players))
+		err = c.Kill(ctx, api.KillOptions{Started: st.Started})
+		if err == nil {
+			break
 		}
-		if !a.confirm("cli.force_confirm") {
-			return fail("cli.nothing_done")
+		if api.Messages(err)[0].Key != "daemon.other_run" {
+			return err
 		}
 	}
 	a.say("cli.forcing")
-	// What somebody agreed to end is the Minecraft that there was, if there was one.
-	anyone := yes || st.Started.IsZero()
-	err = c.Kill(ctx, api.KillOptions{Started: st.Started})
-	for anyone && err != nil && api.Messages(err)[0].Key == "daemon.other_run" { // a restart has just launched it
-		if st, err = c.Status(ctx); err == nil && !over(st) {
-			err = c.Kill(ctx, api.KillOptions{Started: st.Started})
-		}
-	}
-	if err != nil {
-		return err
-	}
 	for { // Kill does not wait
-		if st, err = c.Status(ctx); err != nil {
+		st, err := c.Status(ctx)
+		if err != nil {
 			return err
 		}
 		if st.Phase != string(supervisor.Stopping) && !restarting(st) {
@@ -93,6 +75,40 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// agreeToForce returns the Minecraft that the person agrees to end. again is whether it is
+// not the one of the last time.
+func (a *app) agreeToForce(ctx context.Context, c *api.Client, yes, again bool) (api.Status, error) {
+	st, err := c.Status(ctx)
+	if err == nil && !yes && a.terminal() && st.Phase == string(supervisor.Running) {
+		st, err = c.StatusWithPlayers(ctx)
+	}
+	if err != nil {
+		return st, err
+	}
+	if over(st) {
+		return st, supervisor.ErrNotRunning
+	}
+	if yes {
+		return st, nil
+	}
+	if !a.terminal() {
+		return st, fail("cli.needs_yes")
+	}
+	if again && st.Started.IsZero() {
+		a.say("cli.force_ended")
+	} else if again {
+		a.say("cli.force_again")
+	}
+	a.say("cli.force_warning")
+	if st.Players != nil {
+		a.line(present.Connected(a.text, st.Players))
+	}
+	if !a.confirm("cli.force_confirm") {
+		return st, fail("cli.nothing_done")
+	}
+	return st, nil
 }
 
 // over reports whether there is no Minecraft, and no restart that is going to launch it.

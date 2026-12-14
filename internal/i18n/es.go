@@ -255,6 +255,8 @@ var es = map[string]string{
 	"cli.flag.now":       "no espera a los jugadores; se les avisa igualmente",
 	"cli.restart_long":   "Guarda el mundo, para Minecraft y lo vuelve a arrancar.\n\nSi hay alguien jugando, se le avisa en el juego y tiene 10 segundos antes de que pare.\nMientras tanto, Ctrl+C lo cancela; después, Ctrl+C solo sale y el reinicio sigue. Con --now\nno se espera a nadie. El ajuste server.warn_players cambia esos segundos.\n\nSi Minecraft tarda más de un minuto en parar, el comando termina y lo dice, y el reinicio\nsigue. El ajuste server.stop_timeout cambia ese límite.",
 	"cli.force_confirm":  "¿Forzar la parada? [y/N]",
+	"cli.force_again":    "Mientras tanto Minecraft ha vuelto a arrancar, así que tu respuesta no vale para este.",
+	"cli.force_ended":    "Mientras tanto Minecraft ha terminado, y va a volver a arrancar.",
 	"cli.yes_words":      "s si sí y yes",
 	"cli.needs_yes":      "esto termina Minecraft sin guardar y no hay a quién preguntar; si tienes claro que quieres hacerlo, añade --yes",
 	"cli.nothing_done":   "Minecraft se ha dejado como estaba",

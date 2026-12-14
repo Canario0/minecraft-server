@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -539,10 +540,37 @@ func TestForceBetweenTheHalvesOfARestart(t *testing.T) {
 	}
 	must(t, r.Kill(t.Context(), api.KillOptions{}))
 	wantKey(t, <-ended, "daemon.replaced")
-	if st := r.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose || st.History[0].Action != "kill" {
+	if st := r.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose || st.History[0].Action != "stop" { // nothing was ended
 		t.Errorf("%+v", st)
 	}
 	wantKey(t, r.Kill(t.Context(), api.KillOptions{}), "supervisor.not_running") // without a restart
+}
+
+// What has just been launched then is not what somebody agreed to end: it stops, and saves.
+func TestForceBetweenTheHalvesDoesNotKillTheNext(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		m, r := warned(t, forEver)
+		var run api.KillOptions
+		if named {
+			run.Started = r.status().Started
+		}
+		op, err := r.d.ops.begin(opRestart, asker{})
+		must(t, err)
+		must(t, r.d.sup.Halt(op.ctx))
+		launched := make(chan error, 1)
+		go func() {
+			defer r.d.ops.end(op)
+			<-op.ctx.Done()
+			launched <- r.d.sup.Start(context.Background()) // as if it had been just before
+		}()
+		must(t, r.Kill(t.Context(), run))
+		must(t, <-launched)
+		r.until("stopped")
+		m.wantTold("stop", "stop") // the first one, and the next
+		if st := r.status(); !m.state().Get().StoppedOnPurpose || st.Operation != nil || st.History[0].Action != "stop" {
+			t.Errorf("%+v", st)
+		}
+	}
 }
 
 // The restart goes on only if it is asked for by its name, and while Minecraft stops.
