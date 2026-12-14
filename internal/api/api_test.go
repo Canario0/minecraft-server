@@ -88,8 +88,8 @@ func (b *fakeBackend) Restart(user string, o StopOptions) error {
 	return b.do(fmt.Sprintf("restart%+v", o), user)
 }
 func (b *fakeBackend) Cancel(user, id string) error { return b.do("cancel "+id, user) }
-func (b *fakeBackend) Kill(user string, since time.Time) error {
-	return b.do("kill "+since.UTC().Format(time.RFC3339Nano), user)
+func (b *fakeBackend) Kill(user string, o KillOptions) error {
+	return b.do("kill "+o.Started.UTC().Format(time.RFC3339Nano)+" "+o.Restart, user)
 }
 func (b *fakeBackend) Command(user, line string) ([]string, error) {
 	return b.lines, b.do("command "+line, user)
@@ -215,13 +215,13 @@ func TestActions(t *testing.T) {
 	must(t, c.Stop(t.Context(), StopOptions{}))
 	must(t, c.Restart(t.Context(), StopOptions{ID: "a-1", Now: true}))
 	must(t, c.Cancel(t.Context(), "a-1"))
-	must(t, c.Kill(t.Context(), time.Date(2026, 1, 2, 3, 4, 5, 678901234, time.FixedZone("", 3600))))
+	must(t, c.Kill(t.Context(), KillOptions{time.Date(2026, 1, 2, 3, 4, 5, 678901234, time.FixedZone("", 3600)), "b-2"}))
 	lines, err := c.Command(t.Context(), "say <hi>")
 	if err != nil || !slices.Equal(lines, b.lines) {
 		t.Fatalf("lines %q, %v", lines, err)
 	}
 	by := " by " + me(t)
-	if got, want := b.seen(), []string{"start" + by, "stop{ID: Now:false}" + by, "restart{ID:a-1 Now:true}" + by, "cancel a-1" + by, "kill 2026-01-02T02:04:05.678901234Z" + by, "command say <hi>" + by}; !slices.Equal(got, want) {
+	if got, want := b.seen(), []string{"start" + by, "stop{ID: Now:false}" + by, "restart{ID:a-1 Now:true}" + by, "cancel a-1" + by, "kill 2026-01-02T02:04:05.678901234Z b-2" + by, "command say <hi>" + by}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 }

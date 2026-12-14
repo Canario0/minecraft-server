@@ -180,14 +180,14 @@ func TestNobodyIsWarnedWithoutAReason(t *testing.T) {
 	})
 	t.Run("it does not run", func(t *testing.T) {
 		m, r := warned(t, forEver, "Ana")
-		must(t, r.Kill(t.Context(), r.status().Started))
+		must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 		r.until("stopped")
 		must(t, r.Stop(t.Context(), api.StopOptions{}))
 		m.wantTold()
 	})
 	t.Run("it is starting", func(t *testing.T) {
 		m, r := warned(t, forEver, "Ana")
-		must(t, r.Kill(t.Context(), r.status().Started))
+		must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 		r.until("stopped")
 		t.Setenv("FAKE_MODE", "slow")
 		t.Setenv("FAKE_DELAY", "300ms")
@@ -374,7 +374,7 @@ func TestMinecraftEndsDuringTheWarning(t *testing.T) {
 	for end, crashes := range map[string]int{"stop": 0, "crash": 1, "crash-report": 1, "kill": 0} {
 		for _, name := range []string{opStop, opRestart} {
 			if end == "kill" && name == opRestart {
-				continue // see TestForceDuringARestart
+				continue // see TestAStopDuringARestartStays
 			}
 			t.Run(end+" during a "+name, func(t *testing.T) {
 				m, r := warned(t, forEver, "Ana")
@@ -382,7 +382,7 @@ func TestMinecraftEndsDuringTheWarning(t *testing.T) {
 				done := r.asks(name, api.StopOptions{})
 				warning(t, r)
 				if end == "kill" {
-					must(t, r.Kill(t.Context(), r.status().Started))
+					must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 				} else {
 					must(t, r.d.sup.Send(end))
 				}
@@ -429,7 +429,7 @@ func TestEndedWhileAsking(t *testing.T) {
 				case "shutdown":
 					r.shutdown()
 				case "kill":
-					must(t, r.Kill(t.Context(), r.status().Started))
+					must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 				case "replace":
 					told = []string{"[Server] The server is stopping now", "stop"}
 					must(t, r.Stop(t.Context(), api.StopOptions{Now: true}))
@@ -446,45 +446,158 @@ func TestEndedWhileAsking(t *testing.T) {
 	}
 }
 
-// Until a restart begins to stop Minecraft, a forced stop replaces it like any stop. Then
-// it only helps it, unless another stop has replaced it.
-func TestForceDuringARestart(t *testing.T) {
-	stays := func(t *testing.T, m *machine, r *running) {
-		t.Helper()
-		r.until("stopped")
-		r.free()
-		time.Sleep(100 * time.Millisecond)
-		if st := r.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose || st.History[0].Action != "kill" {
-			t.Errorf("%+v", st)
+// Whoever asks for a stop, forced or not, gets a Minecraft that stays stopped, also in the
+// middle of a restart.
+func TestAStopDuringARestartStays(t *testing.T) {
+	for _, step := range []string{"warning", "stopping", "overdue", "starting"} {
+		for _, force := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, force %v", step, force), func(t *testing.T) {
+				m := newMachine(t)
+				limit, players := "1000s", []string{"Ana"}
+				if step != "warning" {
+					players = nil
+				}
+				if step == "stopping" || step == "overdue" {
+					t.Setenv("FAKE_MODE", "ignore-stop")
+				}
+				if step == "overdue" {
+					limit = "1s"
+				}
+				newGame(t, m, players...)
+				m.writeConfig(fmt.Sprintf("[server]\nwarn_players = %q\nstop_timeout = %q\n", forEver, limit))
+				r := m.boot()
+				r.until("running")
+				if step == "starting" {
+					t.Setenv("FAKE_MODE", "slow")
+					t.Setenv("FAKE_DELAY", "1s")
+				}
+				before := r.status().Started
+				restarted := r.asks(opRestart, api.StopOptions{})
+				eventually(t, step, func() bool {
+					st := r.status()
+					switch step {
+					case "overdue":
+						return st.StopOverdue
+					case "starting":
+						return st.Phase == "starting" && !st.Started.IsZero() && !st.Started.Equal(before)
+					}
+					return st.Operation != nil && st.Operation.Step == step
+				})
+				if step == "overdue" {
+					wantKey(t, <-restarted, "daemon.restart_late") // it goes on without its client
+				}
+				if force {
+					must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
+				} else {
+					if step == "warning" {
+						m.game.have()
+					}
+					stopped := r.asks(opStop, api.StopOptions{})
+					if step == "stopping" || step == "overdue" {
+						eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
+						must(t, syscall.Kill(r.d.sup.Snapshot().PID, syscall.SIGTERM)) // at last
+					}
+					must(t, <-stopped)
+				}
+				if step != "overdue" {
+					err := <-restarted
+					wantKey(t, err, "daemon.replaced")
+					if err != nil && !slices.Equal(api.Messages(err)[0].Args, []string{me(t)}) {
+						t.Errorf("it does not say who: %v", err)
+					}
+				}
+				r.until("stopped")
+				r.free()
+				time.Sleep(100 * time.Millisecond)
+				if st := r.status(); st.Phase != "stopped" || st.Reason.Key != "" || st.Operation != nil {
+					t.Errorf("%+v", st)
+				}
+				if st := m.state().Get(); !st.StoppedOnPurpose || len(st.Crashes) != 0 {
+					t.Errorf("%+v", st)
+				}
+			})
 		}
 	}
-	t.Run("during the warning", func(t *testing.T) {
-		m, r := warned(t, forEver, "Ana")
-		done := r.asks(opRestart, api.StopOptions{})
-		warning(t, r)
-		wantKey(t, r.Kill(t.Context(), r.status().Since), "daemon.other_run")
-		time.Sleep(50 * time.Millisecond)
-		if op := r.status().Operation; op == nil || op.Step != api.StepWarning {
-			t.Errorf("what did nothing ended the restart: %+v", op)
+}
+
+// Between the end of one Minecraft and the launch of the next there is nothing to end.
+func TestForceBetweenTheHalvesOfARestart(t *testing.T) {
+	m, r := warned(t, forEver)
+	op, err := r.d.ops.begin(opRestart, asker{})
+	must(t, err)
+	must(t, r.d.sup.Halt(op.ctx))
+	ended := make(chan error, 1)
+	go func() {
+		defer r.d.ops.end(op)
+		<-op.ctx.Done()
+		ended <- r.d.outcome(op, r.d.launch(op, false, nil))
+	}()
+	t.Cleanup(func() { op.cancel(nil) })
+	wantKey(t, r.Kill(t.Context(), api.KillOptions{Restart: op.info.ID}), "supervisor.not_running")
+	if m.state().Get().StoppedOnPurpose {
+		t.Error("it is remembered as a stop")
+	}
+	must(t, r.Kill(t.Context(), api.KillOptions{}))
+	wantKey(t, <-ended, "daemon.replaced")
+	if st := r.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose || st.History[0].Action != "kill" {
+		t.Errorf("%+v", st)
+	}
+	wantKey(t, r.Kill(t.Context(), api.KillOptions{}), "supervisor.not_running") // without a restart
+}
+
+// The restart goes on only if it is asked for by its name, and while Minecraft stops.
+func TestForceARestart(t *testing.T) {
+	m := newMachine(t)
+	t.Setenv("FAKE_MODE", "ignore-stop")
+	newGame(t, m, "Ana")
+	m.writeConfig(fmt.Sprintf("[server]\nwarn_players = %q\nstop_timeout = \"1s\"\n", forEver))
+	r := m.boot()
+	r.until("running")
+	first := r.d.sup.Snapshot()
+	refused := func(id string) {
+		t.Helper()
+		wantKey(t, r.Kill(t.Context(), api.KillOptions{Started: first.Started, Restart: id}), "daemon.force_restart")
+		if s := r.d.sup.Snapshot(); s.PID != first.PID {
+			t.Fatalf("it has ended: %+v", s)
 		}
-		must(t, r.Kill(t.Context(), r.status().Started))
-		wantKey(t, <-done, "daemon.replaced")
-		stays(t, m, r)
-		m.wantTold("[Server] The server will restart in 1000 seconds")
+	}
+	refused("nothing")
+	id := api.NewID()
+	done := r.asks(opRestart, api.StopOptions{ID: id})
+	warning(t, r)
+	refused(id) // it is not stopping
+	if op := warning(t, r); op.ID != id {
+		t.Errorf("%+v", op)
+	}
+	m.game.have()
+	wantKey(t, <-done, "daemon.restart_late")
+	refused("other")
+	wantKey(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Since, Restart: id}), "daemon.other_run")
+	if op := r.status().Operation; op == nil || op.ID != id || op.Step != api.StepStopping {
+		t.Errorf("what did nothing ended the restart: %+v", op)
+	}
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: first.Started, Restart: id}))
+	r.until("running")
+	r.free()
+	second := r.d.sup.Snapshot()
+	if second.PID == first.PID || m.state().Get().StoppedOnPurpose {
+		t.Errorf("%+v", second)
+	}
+
+	// Another stop has replaced it, so nobody wants it back.
+	id = api.NewID()
+	wantKey(t, <-r.asks(opRestart, api.StopOptions{ID: id}), "daemon.restart_late")
+	stop := api.NewID()
+	go r.Stop(t.Context(), api.StopOptions{ID: stop})
+	eventually(t, "the stop", func() bool {
+		op := r.status().Operation
+		return op != nil && op.ID == stop && op.Step == api.StepStopping
 	})
-	t.Run("after another stop", func(t *testing.T) {
-		m := newMachine(t)
-		t.Setenv("FAKE_MODE", "ignore-stop")
-		r := m.warned(forEver)
-		restarted := r.asks(opRestart, api.StopOptions{})
-		r.until("stopping")
-		stopped := r.asks(opStop, api.StopOptions{})
-		wantKey(t, <-restarted, "daemon.replaced")
-		eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
-		must(t, r.Kill(t.Context(), r.status().Started))
-		must(t, <-stopped)
-		stays(t, m, r)
-	})
+	first = second
+	refused(id)
+	refused(stop)
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: first.Started}))
+	r.until("stopped")
 }
 
 // Somebody types stop in the game. Java still has to save, but there is nothing to wait

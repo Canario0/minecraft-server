@@ -35,9 +35,9 @@ type service struct {
 	waits   map[string]chan struct{} // what each operation waits for
 	calls   []string
 	log     []logs.Line
-	changed chan struct{} // closed when the log or err change
-	killed  time.Time     // what the last Kill was about
-	epoch   string        // the name of the log; the cursors of another one are stale
+	changed chan struct{}   // closed when the log or err change
+	killed  api.KillOptions // the last ones
+	epoch   string          // the name of the log; the cursors of another one are stale
 }
 
 func newService() *service {
@@ -136,8 +136,8 @@ func (s *service) StatusWithPlayers(context.Context) (api.Status, error) { retur
 func (s *service) Start(ctx context.Context) error                       { return s.do(ctx, "start") }
 func (s *service) Stop(ctx context.Context, _ api.StopOptions) error     { return s.do(ctx, "stop") }
 func (s *service) Restart(ctx context.Context, _ api.StopOptions) error  { return s.do(ctx, "restart") }
-func (s *service) Kill(ctx context.Context, started time.Time) error {
-	s.change(func() { s.killed = started })
+func (s *service) Kill(ctx context.Context, o api.KillOptions) error {
+	s.change(func() { s.killed = o })
 	return s.do(ctx, "kill")
 }
 

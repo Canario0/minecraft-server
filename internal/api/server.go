@@ -40,8 +40,9 @@ type Backend interface {
 	// Cancel ends a stop or a restart before Minecraft begins to stop, and returns when
 	// it has ended. It refuses if the operation in progress is not the one called id.
 	Cancel(user, id string) error
-	// Kill refuses if the Minecraft that there is was not launched at started.
-	Kill(user string, started time.Time) error
+	// Kill refuses if the Minecraft that there is, or the restart, is not the one that o
+	// names.
+	Kill(user string, o KillOptions) error
 	Command(user, line string) ([]string, error)
 	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
 	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
@@ -51,10 +52,6 @@ type Backend interface {
 	Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
 	Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error
 	SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error
-}
-
-type killRequest struct {
-	Started time.Time `json:"started"`
 }
 
 type cancelRequest struct {
@@ -299,11 +296,14 @@ func (h *handler) cancel(w *response, r *request) error {
 }
 
 func (h *handler) kill(w *response, r *request) error {
-	var req killRequest
-	if err := r.decode(&req); err != nil {
+	var o KillOptions
+	if err := r.decode(&o); err != nil {
 		return err
 	}
-	if err := h.b.Kill(r.user, req.Started); err != nil {
+	if !validID(o.Restart) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "restart")
+	}
+	if err := h.b.Kill(r.user, o); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -31,13 +31,17 @@ var (
 	did   = map[string]string{"start": "cli.running", "stop": "cli.stopped", "restart": "cli.running", "kill": "tui.forced"}
 )
 
-func (m *model) operate(name string) tea.Cmd {
+// operate asks the service for something. restart is the restart that has to go on after a
+// kill, or empty.
+func (m *model) operate(name, restart string) tea.Cmd {
 	b, started := m.b, m.st.Started
 	// Between the last status and now Minecraft may have become another one.
-	kill := func(ctx context.Context) error { return b.Kill(ctx, started) }
+	kill := func(ctx context.Context) error {
+		return b.Kill(ctx, api.KillOptions{Started: started, Restart: restart})
+	}
 	stop := func(ctx context.Context) error { return b.Stop(ctx, api.StopOptions{}) }
-	restart := func(ctx context.Context) error { return b.Restart(ctx, api.StopOptions{}) }
-	do := map[string]func(context.Context) error{"start": b.Start, "stop": stop, "restart": restart, "kill": kill}[name]
+	again := func(ctx context.Context) error { return b.Restart(ctx, api.StopOptions{}) }
+	do := map[string]func(context.Context) error{"start": b.Start, "stop": stop, "restart": again, "kill": kill}[name]
 	m.opCount++
 	op := operation{m.opCount, name, m.now()}
 	m.ops = append(m.ops, op)
@@ -154,6 +158,17 @@ type question struct {
 	at   time.Time // when it was asked, or when its key or an early yes was last pressed
 	// since tells which Minecraft it is about, and how it was.
 	since time.Time
+	// restart is the one that waits for Minecraft to stop, if it is about forcing that.
+	restart string
+}
+
+// lateRestart returns the ID of the restart that waits for Minecraft to stop, if there is
+// one.
+func (m *model) lateRestart() string {
+	if op := m.st.Operation; op != nil && op.Name == "restart" && op.Step == api.StepStopping {
+		return op.ID
+	}
+	return ""
 }
 
 // questionNames are those of their texts.
@@ -165,7 +180,7 @@ func (q *question) applies(m *model) bool {
 	case !m.online(), !q.since.Equal(m.st.Since):
 		return false
 	case q.kind == askForce:
-		return m.st.StopOverdue
+		return m.st.StopOverdue && q.restart == m.lateRestart()
 	}
 	return m.alive()
 }
@@ -198,8 +213,9 @@ func (m *model) confirm() tea.Cmd {
 		return nil
 	}
 	name := map[action]string{askStop: "stop", askRestart: "restart", askForce: "kill"}[m.ask.kind]
+	restart := m.ask.restart
 	m.ask = nil
-	return m.operate(name)
+	return m.operate(name, restart)
 }
 
 // questionBlock draws the question in w columns and h rows. It is not ok if what matters
@@ -216,6 +232,9 @@ func (m *model) questionBlock(w, h int) (b block, ok bool) {
 	}
 	if m.ask.kind == askForce {
 		say(m.p.T("tui.force.info"), m.look.red.Render)
+		if m.ask.restart != "" {
+			say(m.p.T("tui.force.restart"), unstyled)
+		}
 	} else {
 		say(m.connected(), unstyled)
 		say(m.p.T("tui."+name+".info"), unstyled)

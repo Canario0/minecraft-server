@@ -105,9 +105,9 @@ func TestKillHelpsARestart(t *testing.T) {
 	r.until("running")
 	before := r.d.sup.Snapshot().PID
 	restarted := make(chan error, 1)
-	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{}) }()
+	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{ID: "mine"}) }()
 	r.until("stopping")
-	must(t, r.Kill(t.Context(), r.status().Started))
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started, Restart: "mine"}))
 	must(t, <-restarted)
 	if s := r.d.sup.Snapshot(); s.PID == before || r.status().Phase != "running" {
 		t.Errorf("%+v", s)

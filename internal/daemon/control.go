@@ -63,8 +63,9 @@ func (d *daemon) outcome(op *operation, err error) error {
 	if err == nil {
 		return nil
 	}
-	if op.ctx.Err() != nil && errors.Is(err, context.Canceled) {
-		err = context.Cause(op.ctx)
+	why := context.Cause(op.ctx)
+	if _, ok := why.(replaced); ok || why != nil && errors.Is(err, context.Canceled) {
+		err = why // a launch that was cut short has its own error
 	}
 	if errors.Is(err, supervisor.ErrStopTimeout) || err == errRestartLate {
 		if snap := d.sup.Snapshot(); snap.Phase == supervisor.Stopping {
@@ -148,23 +149,45 @@ func (d *daemon) startAgain(op *operation, err error) error {
 	return d.launch(op, false, nil)
 }
 
-// Kill is for a person, who saw in the status a Minecraft launched at started. It is not
-// an operation: it must work when one is stuck. It replaces a restart that has not begun
-// to stop Minecraft, like a stop. While a restart waits for Minecraft to stop, it does not
-// cancel it: it is how that gets done.
-func (d *daemon) Kill(user string, started time.Time) error {
-	err := d.sup.KillIf(func(snap supervisor.Snapshot) error {
-		if !snap.Started.Equal(started) {
-			return api.Fail(http.StatusConflict, "daemon.other_run")
+// Kill is for a person, who saw in the status a Minecraft launched at o.Started. It is not
+// an operation: it must work when one is stuck. Minecraft stays stopped, so it replaces a
+// restart like a stop does, unless o names that restart: then it is how it gets done.
+func (d *daemon) Kill(user string, o api.KillOptions) error {
+	err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
+		if !snap.Started.Equal(o.Started) {
+			return false, api.Fail(http.StatusConflict, "daemon.other_run")
 		}
-		d.ops.replaceRestart() // before Minecraft ends, or it would start it again
-		return nil
+		if o.Restart == "" {
+			d.ops.replaceRestart(user) // before Minecraft ends, or it would start it again
+			return false, nil
+		}
+		if !d.ops.restartWaits(o.Restart) {
+			return false, api.Fail(http.StatusConflict, "daemon.force_restart")
+		}
+		return true, nil
 	})
+	if err == supervisor.ErrNotRunning && o.Restart == "" && d.ops.current() == opRestart {
+		return d.endRestart(user)
+	}
 	if err != nil {
 		return err
 	}
 	d.record(user, "kill", "")
 	return nil
+}
+
+// endRestart is Kill for a restart that has stopped Minecraft and has not launched it yet.
+func (d *daemon) endRestart(user string) error {
+	return d.operate(opStop, asker{user: user}, func(op *operation) error { // it waits for the restart
+		err := d.sup.Kill()
+		if err == supervisor.ErrNotRunning {
+			err = d.sup.Stop(op.ctx) // it only remembers it
+		}
+		if err == nil {
+			d.record(user, "kill", "")
+		}
+		return err
+	})
 }
 
 // launch starts Minecraft and waits until it is ready or failed. Meanwhile a stop

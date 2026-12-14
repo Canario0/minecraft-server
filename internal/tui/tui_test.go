@@ -333,13 +333,47 @@ func TestForceStop(t *testing.T) {
 	started := r.m.st.Started
 	r.until("kills", func() bool { return s.called("kill") == 1 })
 	s.change(func() {
-		if !s.killed.Equal(started) || started.IsZero() {
+		if !s.killed.Started.Equal(started) || s.killed.Restart != "" || started.IsZero() {
 			t.Errorf("it is about %v, not %v", s.killed, started)
 		}
 	})
 	s.change(func() { s.st.Phase, s.st.StopOverdue = "stopped", false })
 	r.shows("○ Parado", "a arrancar")
 	r.hides("f forzar")
+}
+
+// Forcing an overdue restart is how it gets done, and not a stop.
+func TestForceARestart(t *testing.T) {
+	s := newService()
+	s.st.Phase, s.st.StopOverdue = "stopping", true
+	restart := &api.Operation{ID: "r-1", Name: "restart", User: "luis", Step: api.StepStopping}
+	s.st.Operation = restart
+	r := newRig(t, s, "en", 80, 24)
+	r.shows("f force the stop")
+	r.keys("f")
+	r.shows("without saving?", "Then it starts again")
+
+	// Somebody has stopped it meanwhile: the question was another one.
+	s.change(func() { s.st.Operation = &api.Operation{ID: "s-1", Name: "stop", User: "eva", Step: api.StepStopping} })
+	r.until("the question goes away", func() bool { return r.m.ask == nil })
+	r.keys("f")
+	r.shows("without saving?")
+	if r.says("starts again") {
+		t.Errorf("a stop does not start it\n%s", r.text())
+	}
+	r.keys("n")
+
+	s.change(func() { s.st.Operation = restart })
+	r.until("the restart", func() bool { return r.m.st.Operation.ID == "r-1" })
+	r.keys("f")
+	r.pass(time.Second)
+	r.keys("y")
+	r.until("kills", func() bool { return s.called("kill") == 1 })
+	s.change(func() {
+		if s.killed.Restart != "r-1" || !s.killed.Started.Equal(s.st.Started) {
+			t.Errorf("%+v", s.killed)
+		}
+	})
 }
 
 func TestLongOperations(t *testing.T) {

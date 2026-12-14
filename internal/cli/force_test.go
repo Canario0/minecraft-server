@@ -129,22 +129,6 @@ func TestStopForceWithoutMinecraft(t *testing.T) {
 	}
 }
 
-// A restart that waits for Minecraft to stop goes on.
-func TestStopForceDuringRestart(t *testing.T) {
-	b := &fakeBackend{}
-	b.status = func() api.Status {
-		if b.calls != nil {
-			return up("starting", 0)
-		}
-		return up("stopping", 0)
-	}
-	serve(t, place(t), b)
-	code, out, errOut := call("stop", "--force", "--yes")
-	if code != 0 || errOut != "" || strings.Contains(out, "has stopped") || !strings.Contains(out, "starting again") {
-		t.Errorf("%d %q %q", code, out, errOut)
-	}
-}
-
 func TestStopThatTimesOutOffersForce(t *testing.T) {
 	b := &fakeBackend{err: supervisor.ErrStopTimeout}
 	serve(t, place(t), b)

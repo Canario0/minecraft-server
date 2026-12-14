@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"syscall"
-	"time"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -83,11 +82,9 @@ func (c *Client) Cancel(ctx context.Context, id string) error {
 	return knownError(c.call(ctx, http.MethodPost, "/v1/cancel", cancelRequest{id}, nil))
 }
 
-// Kill ends Minecraft without saving the world, and does not wait for it. started is the
-// one of the status that the person saw: the service refuses if it is not that Minecraft
-// any more.
-func (c *Client) Kill(ctx context.Context, started time.Time) error {
-	return c.call(ctx, http.MethodPost, "/v1/kill", killRequest{started}, nil)
+// Kill ends Minecraft without saving the world, and does not wait for it.
+func (c *Client) Kill(ctx context.Context, o KillOptions) error {
+	return c.call(ctx, http.MethodPost, "/v1/kill", o, nil)
 }
 
 // Command sends a line to the console and returns what Minecraft wrote just

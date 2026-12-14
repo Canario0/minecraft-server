@@ -76,6 +76,16 @@ type StopOptions struct {
 	Now bool `json:"now,omitempty"`
 }
 
+// KillOptions say what to end, and what comes after it.
+type KillOptions struct {
+	// Started is the one of the status that the person saw: no other Minecraft is ended.
+	Started time.Time `json:"started"`
+	// Restart is the ID of the restart that waits for Minecraft to stop, if it has to go on
+	// and start Minecraft again. Without it Minecraft stays stopped, and a restart that is
+	// in progress ends there.
+	Restart string `json:"restart,omitempty"`
+}
+
 const maxID = 64
 
 // NewID returns an ID for an operation.

@@ -28,8 +28,7 @@ type Backend interface {
 	Start(context.Context) error
 	Stop(context.Context, api.StopOptions) error
 	Restart(context.Context, api.StopOptions) error
-	// Kill is for the Minecraft that was launched at started.
-	Kill(_ context.Context, started time.Time) error
+	Kill(context.Context, api.KillOptions) error
 	Command(context.Context, string) ([]string, error)
 	Logs(context.Context, *logs.Cursor, int) (logs.Page, error)
 	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)
@@ -392,10 +391,14 @@ func (m *model) do(a action) tea.Cmd {
 		return m.console.open(m)
 	case askStart:
 		if m.online() && !m.alive() {
-			return m.operate("start")
+			return m.operate("start", "")
 		}
 	case askStop, askRestart, askForce:
-		if q := (&question{kind: a, at: m.now(), since: m.st.Since}); q.applies(m) {
+		q := &question{kind: a, at: m.now(), since: m.st.Since}
+		if a == askForce {
+			q.restart = m.lateRestart()
+		}
+		if q.applies(m) {
 			m.ask, m.note.text = q, ""
 		}
 	case yes:

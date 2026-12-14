@@ -236,12 +236,16 @@ func (s *Supervisor) Stop(ctx context.Context) error { return s.stop(ctx, stayDo
 // Halt is Stop for who is going to start the server again. Instead of remembering
 // the stop, it withdraws any that was remembered, so if the rest does not happen
 // the server starts with the next service. Of a Stop and a Halt that overlap, the
-// last one counts.
+// last one counts. If ctx has ended already it does nothing.
 func (s *Supervisor) Halt(ctx context.Context) error { return s.stop(ctx, startAgain) }
 
 func (s *Supervisor) stop(ctx context.Context, in intent) error {
 	s.mu.Lock()
 	if err := s.blocked(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if err := ctx.Err(); in == startAgain && err != nil {
 		s.mu.Unlock()
 		return err
 	}
@@ -254,14 +258,6 @@ func (s *Supervisor) stop(ctx context.Context, in intent) error {
 		go s.run(ss, nil)
 	} else {
 		s.end(ss, in)
-	}
-	if in == startAgain {
-		ss.halting++
-		defer func() {
-			s.mu.Lock()
-			ss.halting--
-			s.mu.Unlock()
-		}()
 	}
 	s.mu.Unlock()
 
@@ -286,19 +282,18 @@ func (s *Supervisor) end(ss *session, in intent) {
 }
 
 // Kill ends Java at once, without saving the world, and does not wait for it. It
-// counts as a stop on purpose, unless Shutdown came first or a Halt is waiting,
-// which it only helps.
+// counts as a stop on purpose, unless Shutdown came first.
 //
 //   - While stopped or failed: ErrNotRunning.
 //   - While waiting to start again, or before Java is launched: cancels it.
 func (s *Supervisor) Kill() error {
-	return s.KillIf(func(Snapshot) error { return nil })
+	return s.KillIf(func(Snapshot) (bool, error) { return false, nil })
 }
 
 // KillIf is Kill, unless allow returns an error, which it returns. allow gets the state
 // in which Java would be ended, without RSSBytes: nothing can change meanwhile. It must
-// not call s.
-func (s *Supervisor) KillIf(allow func(Snapshot) error) error {
+// not call s. If again is true this is only a help for a Halt, and is remembered like it.
+func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.detached != nil {
@@ -307,7 +302,8 @@ func (s *Supervisor) KillIf(allow func(Snapshot) error) error {
 	if s.session == nil {
 		return ErrNotRunning
 	}
-	if err := allow(s.now()); err != nil {
+	again, err := allow(s.now())
+	if err != nil {
 		return err
 	}
 	if s.proc != nil {
@@ -318,8 +314,10 @@ func (s *Supervisor) KillIf(allow func(Snapshot) error) error {
 		s.proc.killed = s.proc.killed || err == nil
 	}
 	in := stayDown
-	if s.closed || s.session.halting > 0 {
+	if s.closed {
 		in = unsaid
+	} else if again {
+		in = startAgain
 	}
 	s.end(s.session, in)
 	return nil

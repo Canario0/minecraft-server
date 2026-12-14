@@ -120,13 +120,15 @@ type fakeBackend struct {
 	dir   string         // of the server whose logs it shows
 	live  chan logs.Line // what followers get apart from them; may be nil
 	// What to do instead of reading its logs, if it is not nil.
-	page   func() (logs.Page, error)
-	follow func() error
-	status func() api.Status
-	killed time.Time                                  // when what the last kill was about started
-	hold   chan struct{}                              // what commands wait for; may be nil
-	stops  func(name string, o api.StopOptions) error // what stop and restart do; may be nil
-	cancel func(id string) error
+	page    func() (logs.Page, error)
+	follow  func() error
+	status  func() api.Status
+	killed  time.Time                                  // when what the last kill was about started
+	restart string                                     // what it said of going on with one
+	kill    func(api.KillOptions) error                // instead of noting it; may be nil
+	hold    chan struct{}                              // what commands wait for; may be nil
+	stops   func(name string, o api.StopOptions) error // what stop and restart do; may be nil
+	cancel  func(id string) error
 	// Whether somebody has asked for the players.
 	players bool
 }
@@ -152,8 +154,11 @@ func (b *fakeBackend) stopping(name string, o api.StopOptions) error {
 	}
 	return b.do(name)
 }
-func (b *fakeBackend) Kill(_ string, started time.Time) error {
-	b.killed = started
+func (b *fakeBackend) Kill(_ string, o api.KillOptions) error {
+	b.killed, b.restart = o.Started, o.Restart
+	if b.kill != nil {
+		return b.kill(o)
+	}
 	return b.do("kill")
 }
 func (b *fakeBackend) Command(_, line string) ([]string, error) {

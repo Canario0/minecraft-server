@@ -39,9 +39,8 @@ const (
 // session goes from a Start to the moment when the server is stopped or failed.
 type session struct {
 	// Guarded by Supervisor.mu.
-	ending  bool
-	intent  intent
-	halting int // calls to Halt that are waiting
+	ending bool
+	intent intent
 
 	endc          chan struct{} // closed when ending
 	intentc       chan struct{} // has something when intent has changed

@@ -416,7 +416,7 @@ func TestPeerUserRecorded(t *testing.T) {
 	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	must(t, r.Start(t.Context()))
 	must(t, r.Restart(t.Context(), api.StopOptions{}))
-	must(t, r.Kill(t.Context(), r.status().Started))
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 	var got []string
 	for _, e := range m.state().Get().History {
 		if e.User != me(t) || e.At.IsZero() {
@@ -519,7 +519,7 @@ func TestUnconfigured(t *testing.T) {
 	for name, do := range map[string]func(context.Context) error{"start": r.Start, "stop": usual(r.Stop), "restart": usual(r.Restart)} {
 		t.Run(name, func(t *testing.T) { wantKey(t, do(t.Context()), "daemon.not_configured") })
 	}
-	wantKey(t, r.Kill(t.Context(), st.Started), "supervisor.not_running")
+	wantKey(t, r.Kill(t.Context(), api.KillOptions{Started: st.Started}), "supervisor.not_running")
 	if len(r.status().History) != 0 {
 		t.Errorf("recorded: %v", r.status().History)
 	}
@@ -666,7 +666,7 @@ func TestOneChangeAtATime(t *testing.T) {
 
 func TestKillDuringStart(t *testing.T) {
 	_, r, started := waiting(t)
-	must(t, r.Kill(t.Context(), r.status().Started)) // it waits to start again, without Java
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started})) // it waits to start again, without Java
 	wantKey(t, <-started, "supervisor.start_cancelled")
 	r.until("stopped")
 }
@@ -690,7 +690,7 @@ func TestStopThatTakesTooLong(t *testing.T) {
 		t.Error("a restart was remembered as a stop")
 	}
 	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "supervisor.stop_timeout")
-	must(t, r.Kill(t.Context(), r.status().Started))
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 	r.until("stopped")
 	if r.status().StopOverdue {
 		t.Error("it has stopped and it is still late")
@@ -704,7 +704,7 @@ func TestStopThatTakesTooLong(t *testing.T) {
 	if r.status().StopOverdue {
 		t.Error("it is late from the start")
 	}
-	must(t, r.Kill(t.Context(), r.status().Started))
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 	r.until("stopped")
 }
 
@@ -717,11 +717,11 @@ func TestForceIsForOneRun(t *testing.T) {
 	seen := r.until("running")
 	must(t, r.d.sup.Kill())
 	r.until("stopped")
-	wantKey(t, r.Kill(t.Context(), seen.Started), "supervisor.not_running")
+	wantKey(t, r.Kill(t.Context(), api.KillOptions{Started: seen.Started}), "supervisor.not_running")
 	must(t, r.Start(t.Context()))
 	before := r.d.sup.Snapshot()
 	for _, other := range []time.Time{seen.Started, {}, r.status().Since} {
-		wantKey(t, r.Kill(t.Context(), other), "daemon.other_run")
+		wantKey(t, r.Kill(t.Context(), api.KillOptions{Started: other}), "daemon.other_run")
 	}
 	if s := r.d.sup.Snapshot(); s.PID != before.PID || s.Phase != supervisor.Running {
 		t.Errorf("the new one is %+v", s)
@@ -731,7 +731,7 @@ func TestForceIsForOneRun(t *testing.T) {
 			t.Errorf("recorded what was not done: %+v", e)
 		}
 	}
-	must(t, r.Kill(t.Context(), r.status().Started))
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 	r.until("stopped")
 }
 
@@ -759,7 +759,7 @@ func TestForceInEveryPhase(t *testing.T) {
 			if st := r.until(phase); !st.Started.Equal(run) || st.StopOverdue {
 				t.Errorf("another run: %v, %+v", run, st)
 			}
-			must(t, r.Kill(t.Context(), run))
+			must(t, r.Kill(t.Context(), api.KillOptions{Started: run}))
 			r.until("stopped")
 			time.Sleep(3 * m.o.restartDelay)
 			if st := r.status(); st.Phase != "stopped" || st.Reason.Key != "" || !st.Started.IsZero() {
@@ -1108,7 +1108,7 @@ func TestCancelledOperationsAreExplainedInTheLog(t *testing.T) {
 	m, r, started := waiting(t)
 	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	<-started
-	if log := m.logged(); !strings.Contains(log, "start failed: a stop was requested") || strings.Contains(log, "context canceled") {
+	if log := m.logged(); !strings.Contains(log, "start failed: "+me(t)+" stopped the server") || strings.Contains(log, "context canceled") {
 		t.Errorf("log:\n%s", log)
 	}
 }

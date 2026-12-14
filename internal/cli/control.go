@@ -52,7 +52,7 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 	if err != nil {
 		return err
 	}
-	if phase := supervisor.Phase(st.Phase); phase == supervisor.Stopped || phase == supervisor.Failed {
+	if over(st) {
 		return supervisor.ErrNotRunning
 	}
 	if !yes {
@@ -68,21 +68,23 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 		}
 	}
 	a.say("cli.forcing")
-	if err := c.Kill(ctx, st.Started); err != nil {
+	// What somebody agreed to end is the Minecraft that there was, if there was one.
+	anyone := yes || st.Started.IsZero()
+	err = c.Kill(ctx, api.KillOptions{Started: st.Started})
+	for anyone && err != nil && api.Messages(err)[0].Key == "daemon.other_run" { // a restart has just launched it
+		if st, err = c.Status(ctx); err == nil && !over(st) {
+			err = c.Kill(ctx, api.KillOptions{Started: st.Started})
+		}
+	}
+	if err != nil {
 		return err
 	}
 	for { // Kill does not wait
 		if st, err = c.Status(ctx); err != nil {
 			return err
 		}
-		restarting := st.Operation != nil && st.Operation.Name == "restart"
-		switch phase := supervisor.Phase(st.Phase); {
-		case phase == supervisor.Stopping, phase == supervisor.Stopped && restarting:
-		case phase == supervisor.Stopped, phase == supervisor.Failed:
+		if st.Phase != string(supervisor.Stopping) && !restarting(st) {
 			a.say("cli.stopped")
-			return nil
-		default:
-			a.say("cli.forced_restart")
 			return nil
 		}
 		select {
@@ -92,6 +94,14 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 		}
 	}
 }
+
+// over reports whether there is no Minecraft, and no restart that is going to launch it.
+func over(st api.Status) bool {
+	phase := supervisor.Phase(st.Phase)
+	return (phase == supervisor.Stopped || phase == supervisor.Failed) && !restarting(st)
+}
+
+func restarting(st api.Status) bool { return st.Operation != nil && st.Operation.Name == "restart" }
 
 // confirm asks a question. Only an explicit yes counts.
 func (a *app) confirm(key string) bool {

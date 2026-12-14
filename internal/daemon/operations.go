@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -21,8 +22,13 @@ const (
 	opReload  = "reload" // a handoff; not in the history
 )
 
-// errReplaced is why an operation was cancelled if a stop took over.
-var errReplaced error = api.Fail(http.StatusConflict, "daemon.replaced")
+// replaced is why an operation was cancelled if somebody stopped the server.
+type replaced struct{ user string }
+
+func (r replaced) Error() string { return english(r) }
+func (r replaced) Message() i18n.Message {
+	return i18n.Message{Key: "daemon.replaced", Args: []string{r.user}}
+}
 
 // operation is one change in progress. ctx ends if the service shuts down or a
 // stop takes over, and its cause says which.
@@ -67,7 +73,7 @@ func (o *operations) begin(name string, by asker) (*operation, error) {
 			o.mu.Unlock()
 			return nil, api.Fail(http.StatusConflict, "daemon.busy_"+prev.name)
 		}
-		prev.cancel(errReplaced)
+		prev.cancel(replaced{by.user})
 	}
 	op := &operation{name: name, user: by.user, done: make(chan struct{}), yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
@@ -155,14 +161,22 @@ func (o *operations) cancelOne(id string, late bool, why error) (ended <-chan st
 	return op.done, nil
 }
 
-// replaceRestart cancels the restart in progress, if there is one that has not been
-// committed, as a stop would do. It does not wait for it.
-func (o *operations) replaceRestart() {
+// replaceRestart cancels the restart in progress, if there is one, as a stop of user would
+// do. It does not wait for it.
+func (o *operations) replaceRestart(user string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.cur != nil && o.cur.name == opRestart && o.cur.info.Cancellable {
-		o.cur.cancel(errReplaced)
+	if o.cur != nil && o.cur.name == opRestart {
+		o.cur.cancel(replaced{user})
 	}
+}
+
+// restartWaits reports whether the operation in progress is the restart called id, and it
+// waits for Minecraft to stop.
+func (o *operations) restartWaits(id string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.cur != nil && o.cur.name == opRestart && o.cur.info.ID == id && o.cur.info.Step == api.StepStopping && o.cur.ctx.Err() == nil
 }
 
 // show returns the operation in progress for the clients, or nil.

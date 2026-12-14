@@ -95,13 +95,23 @@ func TestHaltWithdrawsAPendingStop(t *testing.T) {
 	})
 	t.Run("then it ends later", func(t *testing.T) {
 		h := stuck(t)
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel() // the one who asked does not wait
-		wantErr(t, h.Halt(ctx), context.Canceled)
+		h.haltAndLeave()
 		must(t, syscall.Kill(h.pid(), syscall.SIGTERM))
 		h.until(Stopped)
 		h.wantRemembered(false)
 	})
+}
+
+// haltAndLeave is a Halt whose caller does not wait.
+func (h *harness) haltAndLeave() {
+	h.t.Helper()
+	ctx, cancel := context.WithCancel(h.t.Context())
+	defer cancel()
+	halted := make(chan error, 1)
+	go func() { halted <- h.Halt(ctx) }()
+	h.remembered(false)
+	cancel()
+	wantErr(h.t, <-halted, context.Canceled)
 }
 
 func TestStopAfterHaltThenShutdown(t *testing.T) {
@@ -109,9 +119,11 @@ func TestStopAfterHaltThenShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for range 3 { // the last one wins
-		wantErr(t, h.Halt(ctx), context.Canceled)
+		h.haltAndLeave()
 		wantErr(t, h.Stop(ctx), context.Canceled)
+		h.remembered(true)
 	}
+	wantErr(t, h.Halt(ctx), context.Canceled) // too late to count
 	must(t, h.Shutdown(t.Context()))
 	h.wantRemembered(true)
 }
@@ -134,23 +146,15 @@ func TestHaltThatCannotBeSaved(t *testing.T) {
 	must(t, os.Mkdir(h.stateDir, 0o755))
 }
 
-func TestKillDuringHaltIsNotAStop(t *testing.T) {
-	h := stuck(t)
-	halted := make(chan error, 1)
-	go func() { halted <- h.Halt(t.Context()) }()
-	h.remembered(false)
-	must(t, h.Kill())
-	must(t, <-halted)
-	h.wantRemembered(false)
-}
-
-// Nobody is restarting any more, so it is a request of its own.
-func TestKillAfterHaltGaveUpIsAStop(t *testing.T) {
-	h := stuck(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	wantErr(t, h.Halt(ctx), context.Canceled)
-	must(t, h.Kill())
-	h.until(Stopped)
-	h.wantRemembered(true)
+// It depends on who does it, and not on whether a Halt waits.
+func TestKillDuringHalt(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		h := stuck(t)
+		halted := make(chan error, 1)
+		go func() { halted <- h.Halt(t.Context()) }()
+		h.remembered(false)
+		must(t, h.KillIf(func(Snapshot) (bool, error) { return again, nil }))
+		must(t, <-halted)
+		h.wantRemembered(!again)
+	}
 }

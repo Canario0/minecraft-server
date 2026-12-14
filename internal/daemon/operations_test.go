@@ -19,7 +19,7 @@ func TestStopWaitsForTheStartItReplaces(t *testing.T) {
 		if stop != nil {
 			t.Error("the stop did not wait")
 		}
-		if context.Cause(start.ctx) != errReplaced {
+		if context.Cause(start.ctx) != (replaced{}) {
 			t.Errorf("the start was not told: %v", context.Cause(start.ctx))
 		}
 		if _, err := o.begin(opStart, asker{}); err == nil {

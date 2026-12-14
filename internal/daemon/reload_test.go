@@ -817,7 +817,7 @@ func TestReloadWaitsForWhatIsInProgress(t *testing.T) {
 	if st := s.status(); st.Version != newVersion || st.Phase != "stopping" {
 		t.Errorf("it did not wait: %+v", st)
 	}
-	must(t, s.Kill(t.Context(), s.status().Started))
+	must(t, s.Kill(t.Context(), api.KillOptions{Started: s.status().Started}))
 	eventually(t, "the handoff", func() bool { return s.status().Version == oldVersion })
 	if st := s.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose {
 		t.Errorf("%+v", st)
@@ -1026,10 +1026,10 @@ func TestKillJustBeforeAReload(t *testing.T) {
 		run := s.status().Started // the handoff does not change it
 		s.signal(syscall.SIGHUP)
 		time.Sleep(time.Duration(rand.IntN(40)) * time.Millisecond)
-		err := s.Kill(t.Context(), run)
+		err := s.Kill(t.Context(), api.KillOptions{Started: run})
 		var e *api.Error
 		if errors.As(err, &e) && e.Code == http.StatusConflict || err == api.ErrInterrupted {
-			eventually(t, "it can be ended", func() bool { return s.Kill(t.Context(), run) == nil })
+			eventually(t, "it can be ended", func() bool { return s.Kill(t.Context(), api.KillOptions{Started: run}) == nil })
 		} else if err != nil {
 			t.Fatal(err)
 		}
@@ -1228,7 +1228,7 @@ func TestStatusSaysThatAHandoffWaits(t *testing.T) {
 		t.Errorf("too soon: %v", keys)
 	}
 	eventually(t, "the warning", func() bool { return slices.Equal(warningKeys(r.status()), []string{"daemon.reload_waiting"}) })
-	must(t, r.Kill(t.Context(), r.status().Started))
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 	<-done
 	if keys := warningKeys(r.status()); !slices.Equal(keys, []string{"daemon.not_replaced", "daemon.reload_failed"}) {
 		t.Errorf("afterwards: %v", keys)

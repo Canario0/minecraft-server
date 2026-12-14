@@ -291,36 +291,67 @@ func TestStopAndRestartHelp(t *testing.T) {
 	}
 }
 
-// Before a restart begins to stop Minecraft a forced stop replaces it, and after that it
-// is how the restart gets done.
+// It leaves Minecraft stopped, so it waits until the restart has ended too. What it says
+// is the same in every step.
 func TestStopForceDuringARestart(t *testing.T) {
-	for step, want := range map[string]string{api.StepWarning: "Minecraft has stopped\n", api.StepStopping: "because it was restarting\n"} {
+	for _, tt := range []struct{ phase, step string }{
+		{"running", api.StepWarning}, {"stopping", api.StepStopping}, {"stopped", api.StepStopping}, {"starting", api.StepStarting},
+	} {
 		n := 0
 		b := &fakeBackend{}
 		b.status = func() api.Status {
 			if b.calls == nil {
-				return stopping(map[string]string{api.StepWarning: "running", api.StepStopping: "stopping"}[step], "restart", "x", step, time.Minute)
+				return stopping(tt.phase, "restart", "x", tt.step, time.Minute)
 			}
-			switch n++; {
-			case n < 3: // it has not ended yet
-				return stopping("stopped", "restart", "x", step, time.Minute)
-			case step == api.StepWarning:
-				return up("stopped", 0)
+			if n++; n < 3 { // it has not ended yet
+				return stopping("stopped", "restart", "x", tt.step, time.Minute)
 			}
-			return stopping("starting", "restart", "x", api.StepStarting, 0)
+			return up("stopped", 0)
 		}
 		serve(t, place(t), b)
-		if code, out, errOut := call("stop", "--force", "--yes"); code != 0 || errOut != "" || !strings.HasSuffix(out, want) {
-			t.Errorf("%s: %d %q %q", step, code, out, errOut)
+		code, out, errOut := call("stop", "--force", "--yes")
+		if code != 0 || errOut != "" || !strings.HasSuffix(out, "Minecraft has stopped\n") || n < 3 || b.restart != "" {
+			t.Errorf("%+v: %d %q %q, %d looks, restart %q", tt, code, out, errOut, n, b.restart)
 		}
 	}
 }
 
-func TestStopHelpSaysWhatAForceDoesToARestart(t *testing.T) {
+// With --yes there was no question about one Minecraft, so it is whichever there is when
+// it gets there. The same if the restart had not launched it yet.
+func TestStopForceWhileARestartLaunches(t *testing.T) {
+	for _, args := range [][]string{{"stop", "--force", "--yes"}, {"stop", "--force"}} {
+		b := &fakeBackend{}
+		var killed []time.Time
+		first, second := stopping("stopped", "restart", "x", api.StepStarting, 0), stopping("starting", "restart", "x", api.StepStarting, 0)
+		b.kill = func(o api.KillOptions) error {
+			killed = append(killed, o.Started)
+			if !o.Started.Equal(second.Started) {
+				return api.Fail(409, "daemon.other_run")
+			}
+			return nil
+		}
+		looks := 0
+		b.status = func() api.Status {
+			switch looks++; {
+			case looks == 1:
+				return first
+			case len(killed) < 2:
+				return second
+			}
+			return up("stopped", 0)
+		}
+		serve(t, place(t), b)
+		if code, out, errOut := answering("y\n", args...); code != 0 || errOut != "" || len(killed) != 2 || !killed[0].IsZero() || !strings.HasSuffix(out, "Minecraft has stopped\n") {
+			t.Errorf("%v: %d %q %q %v", args, code, out, errOut, killed)
+		}
+	}
+}
+
+func TestStopHelpSaysThatItStaysStopped(t *testing.T) {
 	place(t)
 	for lang, want := range map[string]string{
-		"en": "If a restart is already stopping Minecraft, --force only makes that end sooner, and Minecraft starts again. To leave it stopped, run mcsctl stop first",
-		"es": "Si un reinicio ya está parando Minecraft, --force solo hace que pare antes, y Minecraft vuelve a arrancar. Para dejarlo parado, usa primero mcsctl stop",
+		"en": "Minecraft stays stopped, with or without --force, even during a restart.",
+		"es": "Minecraft se queda parado, con o sin --force, aunque se esté reiniciando.",
 	} {
 		t.Setenv("LC_ALL", lang)
 		if _, out, _ := call("stop", "--help"); !strings.Contains(strings.Join(strings.Fields(out), " "), want) {
