@@ -172,9 +172,12 @@ var en = map[string]string{
 	"cli.restart": "stop Minecraft and start it again",
 	"cli.cmd":     "send a command to Minecraft and show the answer",
 
-	"cli.console":   "follow the log of Minecraft and send it what you type",
-	"cli.logs":      "show the log of Minecraft, the oldest line first, also with --level or --grep",
-	"cli.interface": "Without a command, in a terminal, it opens the interface.\n\nTo copy text there, drag over it with the mouse. Some terminals do not let a program copy:\nthen press ctrl+t in the Console, or m in the Summary, to leave the mouse to the terminal and\nselect as anywhere else. The same works with the mouse on if you hold Shift in most\nterminals, Option in iTerm2 or Fn in Apple's Terminal.",
+	"cli.console":      "open the interface in the Console: the log of Minecraft, and a line to send it commands",
+	"cli.logs":         "show the log of Minecraft, the oldest line first, also with --level or --grep",
+	"cli.interface":    "Without a command, in a terminal, it opens the interface.",
+	"cli.copying":      "To copy text there, drag over it with the mouse. Some terminals do not let a program copy:\nthen press ctrl+t in the Console, or m in the Summary, to leave the mouse to the terminal and\nselect as anywhere else. The same works with the mouse on if you hold Shift in most\nterminals, Option in iTerm2 or Fn in Apple's Terminal.",
+	"cli.console_long": "Opens the interface in the Console, with the log of Minecraft live and a line to send it commands.\nEsc goes to the Summary.\n\nIt needs a terminal. Without one, follow the log with mcsctl logs -f and send a command with\nmcsctl cmd \"say hello\".",
+	"cli.needs_screen": "the console needs a terminal where it can be drawn. To follow the log: mcsctl logs -f. To send a command: mcsctl cmd \"say hello\"",
 
 	"cli.flag.lines":        "show the last `N` lines, at most %s; with --level or --grep, the last N of those that match",
 	"cli.flag.follow":       "go on with the new lines",
@@ -190,7 +193,6 @@ var en = map[string]string{
 	"cli.flag.admin":        "player who will be an administrator",
 
 	"cli.bad_lines":     "the number of lines must be between 1 and %s",
-	"cli.console_hint":  "Type commands for Minecraft. Ctrl+C leaves, and Minecraft goes on.",
 	"cli.sent_by":       "%s sent: %s",
 	"cli.damaged":       "the rest of %s cannot be read",
 	"cli.reconnecting":  "the connection with mcsctl was lost; trying again",

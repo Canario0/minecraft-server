@@ -13,12 +13,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/paths"
 )
@@ -148,7 +145,6 @@ func TestLogsFilters(t *testing.T) {
 type program struct {
 	t     *testing.T
 	cmd   *exec.Cmd
-	in    io.WriteCloser
 	lines chan string // of its output; closed at the end
 	err   syncBuffer
 }
@@ -174,9 +170,6 @@ func launch(t *testing.T, args ...string) *program {
 	t.Helper()
 	p := &program{t: t, cmd: exec.Command(mcsctl, args...), lines: make(chan string, 10000)}
 	p.cmd.Stderr = &p.err
-	in, err := p.cmd.StdinPipe()
-	must(t, err)
-	p.in = in
 	out, err := p.cmd.StdoutPipe()
 	must(t, err)
 	must(t, p.cmd.Start())
@@ -342,65 +335,6 @@ func TestLogsToAClosedPipe(t *testing.T) {
 	}
 }
 
-func TestConsole(t *testing.T) {
-	p := place(t)
-	b := &fakeBackend{}
-	stop := serve(t, p, b)
-	write(t, p, "latest.log", info("1"))
-	c := launch(t, "console")
-	c.want(info("1"))
-	io.WriteString(c.in, "\n  \nsay hi\r\n")
-	write(t, p, "latest.log", info("2"))
-	c.want(info("2"))
-	io.WriteString(c.in, strings.Repeat("x", 100<<10)+"\n")
-	c.says("too big")
-
-	stop()
-	c.says("trying again")
-	io.WriteString(c.in, "say lost\n")
-	c.says("is not running")
-	write(t, p, "latest.log", info("3"))
-	after := &fakeBackend{err: &api.Error{Code: 409, Msgs: []i18n.Message{msg("supervisor.not_running")}}}
-	serve(t, p, after)
-	c.want(info("3"))
-	io.WriteString(c.in, "say again\nlist")
-	c.in.Close()
-	if code := c.ends(); code != 0 {
-		t.Errorf("exit code %d, %s", code, c.err.String())
-	}
-	if n := strings.Count(c.err.String(), "Error: the server is not running\n"); n != 2 {
-		t.Errorf("%d errors in %q", n, c.err.String())
-	}
-	if want := []string{"command say hi"}; !slices.Equal(b.calls, want) {
-		t.Errorf("got %q", b.calls)
-	}
-	if want := []string{"command say again", "command list"}; !slices.Equal(after.calls, want) {
-		t.Errorf("got %q", after.calls)
-	}
-}
-
-func TestConsoleLeavesWithCtrlC(t *testing.T) {
-	p := place(t)
-	b := &fakeBackend{}
-	serve(t, p, b)
-	write(t, p, "latest.log", info("1"))
-	c := launch(t, "console")
-	c.want(info("1"))
-	must(t, c.cmd.Process.Signal(syscall.SIGINT))
-	if code := c.ends(); code != 0 || b.calls != nil || strings.Contains(c.err.String(), "Error") {
-		t.Errorf("%d %q %q", code, c.err.String(), b.calls)
-	}
-}
-
-func TestConsoleNeedsTheService(t *testing.T) {
-	place(t)
-	for _, name := range []string{"console", "logs"} {
-		if code, out, errOut := call(name); code != 1 || out != "" || !strings.Contains(errOut, "systemctl start") {
-			t.Errorf("%s: %d %q %q", name, code, out, errOut)
-		}
-	}
-}
-
 // What was being read may have been deleted.
 func TestFollowAfterTheLogWasDeleted(t *testing.T) {
 	p := place(t)
@@ -420,53 +354,27 @@ func TestFollowAfterTheLogWasDeleted(t *testing.T) {
 	}
 }
 
-// In this process, so that the race detector sees it.
-func TestConsoleInput(t *testing.T) {
+// Minecraft wrote the same in both files.
+func TestFollowALogLikeAnother(t *testing.T) {
 	p := place(t)
-	b := &fakeBackend{err: api.Fail(409, "supervisor.not_running")}
-	serve(t, p, b)
-	write(t, p, "latest.log", info("1"))
-	var out, errOut syncBuffer
-	a := newApp("9.9", &out, &errOut)
-	in, typing := io.Pipe()
-	a.in = in
-	ended := make(chan int, 1)
-	go func() { ended <- a.run([]string{"console"}) }()
+	serve(t, p, &fakeBackend{})
+	write(t, p, "2026-12-13-1.log.gz", info("same"))
+	write(t, p, "latest.log", info("same"))
+	f := launch(t, "logs", "-f")
+	f.want(info("same"), info("same"))
 	for i := range 20 {
-		write(t, p, "latest.log", info("more"))
-		fmt.Fprintln(typing, "say", i)
+		write(t, p, "latest.log", info("%d", i))
+		f.want(info("%d", i))
 	}
-	typing.Close()
-	select {
-	case code := <-ended:
-		if code != 0 || len(b.calls) != 20 || !strings.HasPrefix(out.String(), info("1")+"\n") || strings.Count(errOut.String(), "is not running") != 20 {
-			t.Errorf("%d %q %q %q", code, b.calls, out.String(), errOut.String())
-		}
-	case <-time.After(patience):
-		t.Fatal("it does not end")
+	if strings.Contains(f.err.String(), "Warning") {
+		t.Errorf("it says %q", f.err.String())
 	}
 }
 
-// Minecraft wrote the same in both files.
-func TestFollowALogLikeAnother(t *testing.T) {
-	for _, name := range []string{"logs", "console"} {
-		p := place(t)
-		serve(t, p, &fakeBackend{})
-		write(t, p, "2026-12-13-1.log.gz", info("same"))
-		write(t, p, "latest.log", info("same"))
-		args := []string{name}
-		if name == "logs" {
-			args = append(args, "-f")
-		}
-		f := launch(t, args...)
-		f.want(info("same"), info("same"))
-		for i := range 20 {
-			write(t, p, "latest.log", info("%d", i))
-			f.want(info("%d", i))
-		}
-		if strings.Contains(f.err.String(), "Warning") {
-			t.Errorf("%s: it says %q", name, f.err.String())
-		}
+func TestLogsNeedsTheService(t *testing.T) {
+	place(t)
+	if code, out, errOut := call("logs"); code != 1 || out != "" || !strings.Contains(errOut, "systemctl start") {
+		t.Errorf("%d %q %q", code, out, errOut)
 	}
 }
 

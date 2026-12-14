@@ -93,8 +93,9 @@ func clean(s string) string { return logs.Sanitize(s) }
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{
-		Use: "mcsctl", Short: a.text.T("cli.root"), Long: a.text.T("cli.interface"), Version: a.version,
+		Use: "mcsctl", Short: a.text.T("cli.root"), Version: a.version,
 		SilenceErrors: true, SilenceUsage: true,
+		Long:              a.text.T("cli.interface") + "\n\n" + a.text.T("cli.copying"),
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 		Args:              cobra.ArbitraryArgs, // so that unknown commands get here
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -102,7 +103,7 @@ func (a *app) root() *cobra.Command {
 				return fail("cli.unknown", args[0])
 			}
 			if a.hasScreen() {
-				return a.tui(cmd.Context())
+				return a.tui(cmd.Context(), false)
 			}
 			return cmd.Help()
 		},

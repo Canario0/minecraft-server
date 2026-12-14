@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -144,6 +145,75 @@ func TestTUISettings(t *testing.T) {
 	}
 }
 
+// mcsctl console is the same interface, in the other tab.
+func TestConsole(t *testing.T) {
+	p := place(t)
+	t.Setenv("TERM", "xterm-256color")
+	write(t, p, "latest.log", info("hello there"))
+	b := &fakeBackend{status: func() api.Status { return up("running", time.Hour) }}
+	serve(t, p, b)
+	s := show(t, exec.Command(mcsctl, "console"))
+	s.shows("Console · live")
+	s.shows("hello there")
+	if strings.Contains(s.out.String(), " tabs") {
+		t.Error("it goes through the summary")
+	}
+	io.WriteString(s.keys, "say hi\r")
+	write(t, p, "latest.log", info("[Server] hi"))
+	s.shows("[Server] hi")
+	io.WriteString(s.keys, "\x1b")
+	s.shows("● Running")
+	s.shows(" tabs")
+	io.WriteString(s.keys, "q")
+	s.ends(0)
+	if want := []string{"command say hi"}; !slices.Equal(b.calls, want) {
+		t.Errorf("got %q", b.calls)
+	}
+	for _, args := range [][]string{{"console", "now"}, {"console", "--fast"}} {
+		if code, out, errOut := call(args...); code != 1 || out != "" || !strings.HasPrefix(errOut, "Error: ") {
+			t.Errorf("%q: %d %q %q", args, code, out, errOut)
+		}
+	}
+}
+
+// Without a terminal for it there is nothing to open, whether there is a service or not.
+func TestConsoleWithoutTerminal(t *testing.T) {
+	p := place(t)
+	t.Setenv("TERM", "xterm-256color")
+	_, tty, err := openPTY()
+	must(t, err)
+	check := func(name string, code int, out string) {
+		t.Helper()
+		if code != 1 || !strings.Contains(out, "mcsctl logs -f") || !strings.Contains(out, "mcsctl cmd \"") || strings.Contains(out, "\x1b") {
+			t.Errorf("%s: %d %q", name, code, out)
+		}
+	}
+	for _, service := range []bool{false, true} {
+		if service {
+			serve(t, p, &fakeBackend{})
+		}
+		for _, lang := range []string{"en", "es"} {
+			t.Setenv("LC_ALL", lang)
+			for name, stdin := range map[string]io.Reader{"cron": nil, "keys in a pipe": strings.NewReader("say hi\n"), "output to a pipe": tty} {
+				ctx, cancel := context.WithTimeout(t.Context(), patience)
+				cmd := exec.CommandContext(ctx, mcsctl, "console")
+				cmd.Stdin = stdin
+				out, _ := cmd.CombinedOutput()
+				cancel()
+				check(name, cmd.ProcessState.ExitCode(), string(out))
+			}
+		}
+	}
+	t.Setenv("LC_ALL", "en")
+	for _, kind := range []string{"dumb", ""} {
+		t.Setenv("TERM", kind)
+		s := show(t, exec.Command(mcsctl, "console"))
+		s.shows("mcsctl cmd")
+		<-s.done
+		check("TERM="+kind, s.cmd.ProcessState.ExitCode(), s.out.String())
+	}
+}
+
 // What is dragged over goes to the clipboard of the terminal, clean.
 func TestTUICopies(t *testing.T) {
 	p := place(t)
@@ -204,7 +274,7 @@ func (panics) Status(context.Context) (api.Status, error) {
 }
 
 func panicInTUI() int {
-	if err := tui.Run(context.Background(), panics{}, i18n.New("en"), true, os.Stderr); err != nil {
+	if err := tui.Run(context.Background(), panics{}, i18n.New("en"), tui.Options{Mouse: true}, os.Stderr); err != nil {
 		return 1
 	}
 	return 0
@@ -268,19 +338,21 @@ func TestTUIRelaunch(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	closed(t, p)
 	bin := t.TempDir()
-	script := "#!/bin/sh\necho \"relaunched $1 $2\"\nexit 7\n"
+	script := "#!/bin/sh\necho \"relaunched $1 $2 ${3##* }\"\nexit 7\n"
 	must(t, os.WriteFile(filepath.Join(bin, "sg"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	run := func(groups, sg string) *screen {
-		cmd := exec.Command(os.Args[0])
+	run := func(groups, sg string, args ...string) *screen {
+		cmd := exec.Command(os.Args[0], args...)
 		cmd.Env = append(os.Environ(), helperVar+"="+groups, "MCSCTL_SG="+sg)
 		return show(t, cmd)
 	}
-	s := run("print", "")
-	s.shows("relaunched minecraft -c")
-	<-s.done
-	if code := s.cmd.ProcessState.ExitCode(); code != 7 || !reflect.DeepEqual(s.termios(), s.before) {
-		t.Errorf("exit code %d, or the terminal is not as it was", code)
+	for _, args := range [][]string{nil, {"console"}} {
+		s := run("print", "", args...)
+		s.shows("relaunched minecraft -c '" + strings.Join(args, ""))
+		<-s.done
+		if code := s.cmd.ProcessState.ExitCode(); code != 7 || !reflect.DeepEqual(s.termios(), s.before) {
+			t.Errorf("%q: exit code %d, or the terminal is not as it was", args, code)
+		}
 	}
 	for _, tt := range [][2]string{{"outsider", ""}, {"useless", "1"}} {
 		s := run(tt[0], tt[1])

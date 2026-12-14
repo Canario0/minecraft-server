@@ -211,8 +211,8 @@ func (c *consoleScreen) fed(m *model, msg feedMsg) tea.Cmd {
 		c.log.add(msg.lines, m.now())
 	}
 	if msg.over {
-		// The status says the same when it is about the service.
-		if m.failures == 0 {
+		// The status says the same when it is about the service, if not yet, soon.
+		if m.known && m.failures == 0 {
 			m.fail(msg.err)
 		}
 		again := restartMsg{feed: c.feed}

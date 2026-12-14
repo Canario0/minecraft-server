@@ -8,6 +8,8 @@ import (
 	"slices"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -21,7 +23,21 @@ func (a *app) hasScreen() bool {
 	return a.terminal() && kind != "" && kind != "dumb"
 }
 
-func (a *app) tui(ctx context.Context) error {
+func (a *app) console() *cobra.Command {
+	return &cobra.Command{
+		Use: "console", Short: a.text.T("cli.console"), Args: noArgs,
+		Long: a.text.T("cli.console_long") + "\n\n" + a.text.T("cli.copying"),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !a.hasScreen() {
+				return fail("cli.needs_screen")
+			}
+			return a.tui(cmd.Context(), true)
+		},
+	}
+}
+
+// tui shows the interface, with the tab of the console first or the summary.
+func (a *app) tui(ctx context.Context, console bool) error {
 	// The other signals that end a program are already taken care of.
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP, syscall.SIGQUIT)
 	defer stop()
@@ -31,7 +47,7 @@ func (a *app) tui(ctx context.Context) error {
 	if c, _, err := config.Load(a.p.Config); err == nil {
 		mouse = c.UI.Mouse
 	}
-	err := tui.Run(ctx, a.backend(leave), a.text, mouse, a.err)
+	err := tui.Run(ctx, a.backend(leave), a.text, tui.Options{Mouse: mouse, Console: console}, a.err)
 	if errors.Is(context.Cause(ctx), api.ErrPermission) {
 		return api.ErrPermission // run knows what to do
 	}

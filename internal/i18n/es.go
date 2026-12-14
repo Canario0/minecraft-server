@@ -172,9 +172,12 @@ var es = map[string]string{
 	"cli.restart": "para Minecraft y lo vuelve a arrancar",
 	"cli.cmd":     "envía un comando a Minecraft y muestra la respuesta",
 
-	"cli.console":   "sigue el log de Minecraft y le envía lo que escribas",
-	"cli.logs":      "muestra el log de Minecraft, primero la línea más antigua, también con --level o --grep",
-	"cli.interface": "Sin ningún comando, en una terminal, abre la interfaz.\n\nPara copiar texto en ella, arrastra el ratón por encima. Algunas terminales no dejan copiar a\nlos programas: entonces pulsa ctrl+t en la Consola, o m en el Resumen, para dejarle el ratón a\nla terminal y seleccionar como en cualquier otro sitio. Con el ratón puesto, lo mismo funciona\nsi mantienes pulsada Shift en casi todas las terminales, Option en iTerm2 o Fn en la\nTerminal de Apple.",
+	"cli.console":      "abre la interfaz en la Consola: el log de Minecraft y una línea para enviarle comandos",
+	"cli.logs":         "muestra el log de Minecraft, primero la línea más antigua, también con --level o --grep",
+	"cli.interface":    "Sin ningún comando, en una terminal, abre la interfaz.",
+	"cli.copying":      "Para copiar texto en ella, arrastra el ratón por encima. Algunas terminales no dejan copiar a\nlos programas: entonces pulsa ctrl+t en la Consola, o m en el Resumen, para dejarle el ratón a\nla terminal y seleccionar como en cualquier otro sitio. Con el ratón puesto, lo mismo funciona\nsi mantienes pulsada Shift en casi todas las terminales, Option en iTerm2 o Fn en la\nTerminal de Apple.",
+	"cli.console_long": "Abre la interfaz en la Consola, con el log de Minecraft en vivo y una línea para enviarle comandos.\nEsc lleva al Resumen.\n\nNecesita una terminal. Sin ella, sigue el log con mcsctl logs -f y envía un comando con\nmcsctl cmd \"say hola\".",
+	"cli.needs_screen": "la consola necesita una terminal en la que se pueda dibujar. Para seguir el log: mcsctl logs -f. Para enviar un comando: mcsctl cmd \"say hola\"",
 
 	"cli.flag.lines":        "muestra las últimas `N` líneas, como mucho %s; con --level o --grep, las últimas N de las que coinciden",
 	"cli.flag.follow":       "sigue con las líneas nuevas",
@@ -190,7 +193,6 @@ var es = map[string]string{
 	"cli.flag.admin":        "jugador que será administrador",
 
 	"cli.bad_lines":     "el número de líneas debe estar entre 1 y %s",
-	"cli.console_hint":  "Escribe comandos para Minecraft. Ctrl+C sale, y Minecraft sigue.",
 	"cli.sent_by":       "Enviado por %s: %s",
 	"cli.damaged":       "no se puede leer el resto de %s",
 	"cli.reconnecting":  "se perdió la conexión con mcsctl; volviendo a intentarlo",

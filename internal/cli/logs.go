@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -49,17 +48,14 @@ func (a *app) logs() *cobra.Command {
 	return cmd
 }
 
-// viewer prints the logs. It can be used from several goroutines.
+// viewer prints the logs.
 type viewer struct {
 	*app
 	c     *api.Client
 	match func(logs.Line) bool
-	mu    sync.Mutex // held while writing
 }
 
 func (v *viewer) printTo(w io.Writer, text string) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
 	_, err := fmt.Fprintln(w, logs.Sanitize(text))
 	return err
 }

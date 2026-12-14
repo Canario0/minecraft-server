@@ -193,3 +193,43 @@ func TestEscClearsTheFilter(t *testing.T) {
 		whole()
 	}
 }
+
+// The console can be the first tab. Everything is as when it is opened later.
+func TestStartInTheConsole(t *testing.T) {
+	s := newService()
+	s.say(info("hello there"))
+	r := newRigOn(t, s, "en", 80, 24, console)
+	r.shows("Console · live", "hello there", "Esc Summary")
+	if s.called("players") != 0 {
+		t.Error("it asks who is playing, and nobody sees it")
+	}
+	r.keys("esc")
+	r.shows("● Running", "Ana, Luis, Pepe")
+
+	// Without a service the reason is said once, and it opens when there is one.
+	for _, slow := range []bool{false, true} {
+		s := newService()
+		s.say(info("hello there"))
+		s.err = api.ErrPermission // the log does not wait for this to change
+		status := make(chan struct{})
+		if slow {
+			s.waits["status"] = status
+		}
+		r := newRigOn(t, s, "en", 80, 24, console)
+		if slow {
+			r.until("it asks for the log", func() bool { return s.called("logs") > 2 })
+			s.change(func() { delete(s.waits, "status") })
+			close(status)
+		}
+		r.shows("No permission")
+		r.idle(20 * time.Millisecond)
+		if n := strings.Count(r.text(), "sudo usermod"); n != 1 {
+			t.Fatalf("the reason is there %d times\n%s", n, r.text())
+		}
+		s.change(func() { s.err = nil })
+		r.shows("hello there", "Console · live")
+		if r.says("usermod") {
+			t.Fatalf("it is still there\n%s", r.text())
+		}
+	}
+}

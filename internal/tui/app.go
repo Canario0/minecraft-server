@@ -38,17 +38,26 @@ type Backend interface {
 
 var _ Backend = (*api.Client)(nil)
 
+// Options are how the interface begins.
+type Options struct {
+	Mouse   bool // to use the mouse
+	Console bool // to begin in the console and not in the summary
+}
+
 // Run shows the interface until the person leaves or ctx ends, and then restores the
 // terminal. Operations in progress go on in the service. What was left to do is written to
 // out afterwards.
-func Run(ctx context.Context, b Backend, p *i18n.Printer, mouse bool, out io.Writer) error {
+func Run(ctx context.Context, b Backend, p *i18n.Printer, o Options, out io.Writer) error {
 	inner, cancel := context.WithCancel(ctx)
 	defer cancel()
 	env := os.Environ()
 	if os.Getenv("NO_COLOR") != "" { // any value counts, not only the true ones
 		env = append(env, "NO_COLOR=1")
 	}
-	m := newModel(inner, b, p, mouse)
+	m := newModel(inner, b, p, o.Mouse)
+	if o.Console {
+		m.screen = console
+	}
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithEnvironment(env)).Run()
 	fmt.Fprint(out, m.goodbye())
 	if errors.Is(err, tea.ErrProgramPanic) {
@@ -143,7 +152,13 @@ func (m *model) paint() {
 	m.console.paint()
 }
 
-func (m *model) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, m.poll()) }
+func (m *model) Init() tea.Cmd {
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, m.poll()}
+	if m.screen == console {
+		cmds = append(cmds, m.console.open(m))
+	}
+	return tea.Batch(cmds...)
+}
 
 type (
 	pollMsg   int
