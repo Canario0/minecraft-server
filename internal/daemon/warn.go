@@ -11,6 +11,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/ping"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // cancelled is why an operation ended if a person did not want it any more.
@@ -26,47 +27,53 @@ var reminders = []time.Duration{3 * time.Second, 2 * time.Second, time.Second, 0
 
 // warnPlayers tells the players that op is about to stop Minecraft and gives them some
 // time, unless now is set or nobody plays. Without an error the stop has to begin: from
-// then on op cannot be cancelled. If it is cancelled before, the players know that too.
+// then on op cannot be cancelled. If it is cancelled before, whoever was told knows that
+// too.
 //
-// Minecraft may end meanwhile, by itself or because somebody forces it. Then there is
-// nobody to wait for, and what comes next is the same.
+// Minecraft may end meanwhile, by itself or because somebody stops or forces it. Then
+// there is nobody to wait for, and what comes next is the same.
 func (d *daemon) warnPlayers(op *operation, now bool) error {
 	wait := d.settings.current().Server.WarnPlayers
 	run := runOf(d.sup.Snapshot())
-	if wait == 0 || run == (javaRun{}) {
-		return d.ops.commit(op)
-	}
-	if n, known := d.online(op.ctx); known && n == 0 {
-		return d.ops.commit(op)
-	}
+	somebody := wait > 0 && run != (javaRun{}) && d.maybePlaying(op.ctx) && d.open(run)
 	m := d.newMegaphone()
-	if now {
-		err := d.ops.commit(op)
-		if err == nil {
+	until, told := time.Now().Add(wait), false
+	if somebody && !now && d.ops.warn(op, until) == nil { // it can have ended during the count
+		told = true
+		d.log.Printf("%s by %s: warning the players for %v", op.name, op.user, wait)
+		m.tell("game."+op.name, m.length(wait))
+		d.countDown(op, run, until, func(left time.Duration) {
+			if left < wait {
+				m.tell("game."+op.name, m.length(left))
+			}
+		})
+	}
+	err := d.ops.commit(op)
+	if err == nil {
+		if somebody && now {
 			m.tell("game." + op.name + "_now")
 		}
-		return err
+		return nil
 	}
-	d.log.Printf("%s by %s: warning the players for %v", op.name, op.user, wait)
-	until := time.Now().Add(wait)
-	d.ops.warn(op, until)
-	m.tell("game."+op.name, m.length(wait))
-	d.countDown(op, run, until, func(left time.Duration) {
-		if left < wait {
-			m.tell("game."+op.name, m.length(left))
-		}
-	})
-	err := d.ops.commit(op)
 	var by cancelled
-	if errors.As(context.Cause(op.ctx), &by) && err != nil {
+	if errors.As(context.Cause(op.ctx), &by) {
 		d.record(by.user, "cancel", op.name)
-		m.tell("game." + op.name + "_cancelled")
+		if told {
+			m.tell("game." + op.name + "_cancelled")
+		}
 	}
 	return err
 }
 
+// open reports whether that Minecraft still runs and has not begun to stop. The phase
+// alone does not say it if somebody stops it from the game.
+func (d *daemon) open(run javaRun) bool {
+	snap := d.sup.Snapshot()
+	return runOf(snap) == run && !snap.Closing
+}
+
 // countDown waits until that moment, calling remind on the way. It returns before if op
-// is cancelled, Minecraft ends or nobody plays any more.
+// is cancelled, Minecraft ends or begins to, or nobody plays any more.
 func (d *daemon) countDown(op *operation, run javaRun, until time.Time, remind func(left time.Duration)) {
 	ctx, cancel := context.WithCancel(op.ctx)
 	empty, counted := make(chan struct{}), make(chan struct{})
@@ -74,7 +81,7 @@ func (d *daemon) countDown(op *operation, run javaRun, until time.Time, remind f
 		defer close(counted)
 		defer d.logPanic("count of players")
 		for ctx.Err() == nil {
-			if n, known := d.online(ctx); known && n == 0 {
+			if !d.maybePlaying(ctx) {
 				close(empty)
 				return
 			}
@@ -98,7 +105,7 @@ func (d *daemon) countDown(op *operation, run javaRun, until time.Time, remind f
 			case <-next.C:
 				passed = true
 			case <-time.After(d.o.poll):
-				if runOf(d.sup.Snapshot()) != run {
+				if !d.open(run) {
 					return
 				}
 			}
@@ -109,13 +116,14 @@ func (d *daemon) countDown(op *operation, run javaRun, until time.Time, remind f
 	}
 }
 
-// online asks Minecraft how many are playing. It leaves nothing in its log.
-func (d *daemon) online(ctx context.Context) (n int, known bool) {
+// maybePlaying asks Minecraft whether somebody is playing, which leaves nothing in its
+// log. Without an answer it is possible.
+func (d *daemon) maybePlaying(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, playersLimit)
 	defer cancel()
 	addr, _ := d.gameAddr.Load().(string)
 	res, err := ping.Do(ctx, addr)
-	return res.Online, err == nil
+	return err != nil || res.Online > 0
 }
 
 // megaphone speaks to everybody who is playing, in the language of the service.
@@ -170,7 +178,9 @@ func (m *megaphone) length(t time.Duration) string {
 
 // Cancel returns once everything is as it was.
 func (d *daemon) Cancel(user, id string) error {
-	ended, err := d.ops.cancelOne(id, cancelled{user})
+	snap := d.sup.Snapshot()
+	late := snap.Phase != supervisor.Running || snap.Closing // maybe op has not seen it yet
+	ended, err := d.ops.cancelOne(id, late, cancelled{user})
 	if err != nil {
 		return err
 	}

@@ -149,13 +149,15 @@ func (d *daemon) startAgain(op *operation, err error) error {
 }
 
 // Kill is for a person, who saw in the status a Minecraft launched at started. It is not
-// an operation: it must work when one is stuck. While a restart waits for Minecraft to
-// stop, it does not cancel it: it is how that gets done.
+// an operation: it must work when one is stuck. It replaces a restart that has not begun
+// to stop Minecraft, like a stop. While a restart waits for Minecraft to stop, it does not
+// cancel it: it is how that gets done.
 func (d *daemon) Kill(user string, started time.Time) error {
 	err := d.sup.KillIf(func(snap supervisor.Snapshot) error {
 		if !snap.Started.Equal(started) {
 			return api.Fail(http.StatusConflict, "daemon.other_run")
 		}
+		d.ops.replaceRestart() // before Minecraft ends, or it would start it again
 		return nil
 	})
 	if err != nil {

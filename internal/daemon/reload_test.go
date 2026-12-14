@@ -1084,8 +1084,9 @@ func TestNothingIsLostInTheHandover(t *testing.T) {
 	fill(t, reflect.ValueOf(&sent).Elem())
 	sent.Snapshot.Phase = supervisor.Running
 	sent.Snapshot.PID = sent.PID
-	sent.Snapshot.RSSBytes = 0  // it is measured each time
-	sent.Snapshot.StopStep = "" // while it stops there is no handoff
+	sent.Snapshot.RSSBytes = 0    // it is measured each time
+	sent.Snapshot.StopStep = ""   // while it stops there is no handoff
+	sent.Snapshot.Closing = false // it is over in seconds, and then Java ends
 	d := &daemon{version: "7.0", recovered: true}
 	d.heap.Store(1 << 30)
 	d.gameAddr.Store("127.0.0.1:25565")

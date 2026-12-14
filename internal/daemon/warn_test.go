@@ -53,11 +53,16 @@ func (m *machine) wantTold(want ...string) {
 func warned(t *testing.T, warn string, names ...string) (*machine, *running) {
 	t.Helper()
 	m := newMachine(t)
-	newGame(t, m, names...)
+	return m, m.warned(warn, names...)
+}
+
+func (m *machine) warned(warn string, names ...string) *running {
+	m.t.Helper()
+	newGame(m.t, m, names...)
 	m.writeConfig(fmt.Sprintf("[server]\nwarn_players = %q\nstop_timeout = \"30s\"\n[ui]\nlanguage = \"en\"\n", warn))
 	r := m.boot()
 	r.until("running")
-	return m, r
+	return r
 }
 
 const forEver = "1000s" // much longer than any test
@@ -368,6 +373,9 @@ func TestTwoClientsDuringTheWarning(t *testing.T) {
 func TestMinecraftEndsDuringTheWarning(t *testing.T) {
 	for end, crashes := range map[string]int{"stop": 0, "crash": 1, "crash-report": 1, "kill": 0} {
 		for _, name := range []string{opStop, opRestart} {
+			if end == "kill" && name == opRestart {
+				continue // see TestForceDuringARestart
+			}
 			t.Run(end+" during a "+name, func(t *testing.T) {
 				m, r := warned(t, forEver, "Ana")
 				before := r.d.sup.Snapshot().PID
@@ -395,6 +403,165 @@ func TestMinecraftEndsDuringTheWarning(t *testing.T) {
 			})
 		}
 	}
+}
+
+// While the players are counted nobody has been told anything, so there is nothing to
+// take back.
+func TestEndedWhileAsking(t *testing.T) {
+	for end, want := range map[string]string{"cancel": "daemon.cancelled", "shutdown": "supervisor.shutting_down", "replace": "daemon.replaced", "kill": "daemon.replaced"} {
+		for _, now := range []bool{false, true} {
+			t.Run(fmt.Sprint(end, now), func(t *testing.T) {
+				m, r := warned(t, forEver, "Ana")
+				answer := make(chan struct{})
+				slow := func(int64) { <-answer }
+				m.game.late.Store(&slow)
+				t.Cleanup(func() { close(answer) })
+				id := api.NewID()
+				done := r.asks(opRestart, api.StopOptions{ID: id, Now: now})
+				eventually(t, "the count", func() bool { return m.game.pings.Load() > 0 })
+				if op := r.status().Operation; op == nil || op.Step != api.StepAsking || !op.Cancellable {
+					t.Errorf("%+v", op)
+				}
+				var told []string
+				switch end {
+				case "cancel":
+					must(t, r.Cancel(t.Context(), id))
+				case "shutdown":
+					r.shutdown()
+				case "kill":
+					must(t, r.Kill(t.Context(), r.status().Started))
+				case "replace":
+					told = []string{"[Server] The server is stopping now", "stop"}
+					must(t, r.Stop(t.Context(), api.StopOptions{Now: true}))
+				}
+				wantKey(t, <-done, want)
+				m.wantTold(told...)
+				if end == "cancel" {
+					if st := r.status(); st.Phase != "running" || st.Operation != nil || len(st.History) != 1 || st.History[0].Action != "cancel" {
+						t.Errorf("%+v", st)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Until a restart begins to stop Minecraft, a forced stop replaces it like any stop. Then
+// it only helps it, unless another stop has replaced it.
+func TestForceDuringARestart(t *testing.T) {
+	stays := func(t *testing.T, m *machine, r *running) {
+		t.Helper()
+		r.until("stopped")
+		r.free()
+		time.Sleep(100 * time.Millisecond)
+		if st := r.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose || st.History[0].Action != "kill" {
+			t.Errorf("%+v", st)
+		}
+	}
+	t.Run("during the warning", func(t *testing.T) {
+		m, r := warned(t, forEver, "Ana")
+		done := r.asks(opRestart, api.StopOptions{})
+		warning(t, r)
+		wantKey(t, r.Kill(t.Context(), r.status().Since), "daemon.other_run")
+		time.Sleep(50 * time.Millisecond)
+		if op := r.status().Operation; op == nil || op.Step != api.StepWarning {
+			t.Errorf("what did nothing ended the restart: %+v", op)
+		}
+		must(t, r.Kill(t.Context(), r.status().Started))
+		wantKey(t, <-done, "daemon.replaced")
+		stays(t, m, r)
+		m.wantTold("[Server] The server will restart in 1000 seconds")
+	})
+	t.Run("after another stop", func(t *testing.T) {
+		m := newMachine(t)
+		t.Setenv("FAKE_MODE", "ignore-stop")
+		r := m.warned(forEver)
+		restarted := r.asks(opRestart, api.StopOptions{})
+		r.until("stopping")
+		stopped := r.asks(opStop, api.StopOptions{})
+		wantKey(t, <-restarted, "daemon.replaced")
+		eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
+		must(t, r.Kill(t.Context(), r.status().Started))
+		must(t, <-stopped)
+		stays(t, m, r)
+	})
+}
+
+// Somebody types stop in the game. Java still has to save, but there is nothing to wait
+// for nor to cancel.
+func TestStopFromTheGameDuringTheWarning(t *testing.T) {
+	for _, name := range []string{opStop, opRestart} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			t.Setenv("FAKE_MODE", "slow-stop")
+			t.Setenv("FAKE_DELAY", "3s")
+			r := m.warned(forEver, "Ana")
+			before := r.d.sup.Snapshot().PID
+			id := api.NewID()
+			done := r.asks(name, api.StopOptions{ID: id})
+			warning(t, r)
+			must(t, r.d.sup.Send("stop"))
+			r.until("stopping")
+			if s := r.d.sup.Snapshot(); s.PID != before || s.StopStep == "" {
+				t.Errorf("it waited until Java ended: %+v", s)
+			}
+			if err := r.Cancel(t.Context(), id); err != api.ErrTooLate {
+				t.Errorf("cancel: %v", err)
+			}
+			must(t, <-done)
+			s := r.d.sup.Snapshot()
+			if name == opRestart && (s.Phase != supervisor.Running || s.PID == before) || name == opStop && s.Phase != supervisor.Stopped {
+				t.Errorf("%+v", s)
+			}
+			if st := m.state().Get(); len(st.Crashes) != 0 || st.StoppedOnPurpose != (name == opStop) {
+				t.Errorf("%+v", st)
+			}
+		})
+	}
+}
+
+// The same just before the operation finds out.
+func TestStopFromTheGameIsSeenAtOnce(t *testing.T) {
+	begin := func(t *testing.T) (*machine, *running) {
+		m := newMachine(t)
+		t.Setenv("FAKE_MODE", "slow-stop")
+		t.Setenv("FAKE_DELAY", "2s")
+		m.o.poll = time.Second
+		return m, m.warned(forEver, "Ana")
+	}
+	stops := func(r *running) {
+		must(r.t, r.d.sup.Send("stop"))
+		eventually(r.t, "Minecraft says it", func() bool { return r.d.sup.Snapshot().Closing })
+	}
+	t.Run("cancelled", func(t *testing.T) {
+		_, r := begin(t)
+		id := api.NewID()
+		done := r.asks(opStop, api.StopOptions{ID: id})
+		warning(t, r)
+		stops(r)
+		if op := r.status().Operation; op == nil || op.Step != api.StepWarning {
+			t.Skip("too slow to see it") // it has found out
+		}
+		if err := r.Cancel(t.Context(), id); err != api.ErrTooLate {
+			t.Errorf("got %v", err)
+		}
+		must(t, <-done)
+	})
+	t.Run("asking", func(t *testing.T) {
+		m, r := begin(t)
+		answer := make(chan struct{})
+		slow := func(int64) { <-answer }
+		m.game.late.Store(&slow)
+		t.Cleanup(func() { close(answer) })
+		done := r.asks(opStop, api.StopOptions{})
+		eventually(t, "the count", func() bool { return m.game.pings.Load() > 0 })
+		stops(r)
+		must(t, <-done)
+		m.wantTold("stop")
+		if strings.Contains(m.logged(), "warning the players") { // it does not read its console any more
+			t.Error("it tried to warn the players")
+		}
+	})
 }
 
 // With a SIGTERM nobody is told anything, and nothing waits.

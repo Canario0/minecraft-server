@@ -105,11 +105,15 @@ func (o *operations) yield(op *operation) {
 	op.yields = true
 }
 
-// warn says that op waits until then.
-func (o *operations) warn(op *operation, until time.Time) {
+// warn says that op waits until then. If it has been cancelled, it returns an error.
+func (o *operations) warn(op *operation, until time.Time) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if err := op.ctx.Err(); err != nil {
+		return err
+	}
 	op.info.Step, op.info.Until = api.StepWarning, until
+	return nil
 }
 
 // commit is for when Minecraft is going to be stopped: from then on op cannot be
@@ -132,8 +136,9 @@ func (o *operations) starting(op *operation) {
 }
 
 // cancelOne ends the operation in progress for that reason, only if it is the one called
-// id and it has not been committed. ended is closed when it has ended.
-func (o *operations) cancelOne(id string, why error) (ended <-chan struct{}, err error) {
+// id and it has not been committed. late is whether Minecraft ends all the same. ended is
+// closed when it has ended.
+func (o *operations) cancelOne(id string, late bool, why error) (ended <-chan struct{}, err error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	op := o.cur
@@ -143,11 +148,21 @@ func (o *operations) cancelOne(id string, why error) (ended <-chan struct{}, err
 	if o.closed {
 		return nil, supervisor.ErrShuttingDown
 	}
-	if !op.info.Cancellable {
+	if late || !op.info.Cancellable {
 		return nil, api.ErrTooLate
 	}
 	op.cancel(why) // it changes nothing if somebody else has just done it
 	return op.done, nil
+}
+
+// replaceRestart cancels the restart in progress, if there is one that has not been
+// committed, as a stop would do. It does not wait for it.
+func (o *operations) replaceRestart() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.cur != nil && o.cur.name == opRestart && o.cur.info.Cancellable {
+		o.cur.cancel(errReplaced)
+	}
 }
 
 // show returns the operation in progress for the clients, or nil.

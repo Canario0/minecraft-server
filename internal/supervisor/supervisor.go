@@ -33,6 +33,7 @@ type Snapshot struct {
 	Reason   i18n.Message // what went wrong; its Key is empty if nothing did
 	RSSBytes uint64       // 0 if it is not known
 	StopStep StopStep     // only while stopping, and empty until Minecraft says something
+	Closing  bool         // Minecraft has said that it stops, whoever told it to, also if Phase is still running
 }
 
 // StopStep is what Minecraft has said that it is doing while it stops. After the last one
@@ -162,6 +163,7 @@ func (s *Supervisor) now() Snapshot {
 	snap := Snapshot{Phase: s.phase, Since: s.since, Reason: s.reason}
 	if s.proc != nil {
 		snap.PID, snap.Started = s.proc.os.Pid, s.proc.started
+		snap.Closing = s.proc.stopStep != ""
 		if s.phase == Stopping {
 			snap.StopStep = s.proc.stopStep
 		}
