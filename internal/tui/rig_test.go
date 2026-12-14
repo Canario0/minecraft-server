@@ -134,8 +134,8 @@ func (s *service) status(players bool) (api.Status, error) {
 func (s *service) Status(context.Context) (api.Status, error)            { return s.status(false) }
 func (s *service) StatusWithPlayers(context.Context) (api.Status, error) { return s.status(true) }
 func (s *service) Start(ctx context.Context) error                       { return s.do(ctx, "start") }
-func (s *service) Stop(ctx context.Context) error                        { return s.do(ctx, "stop") }
-func (s *service) Restart(ctx context.Context) error                     { return s.do(ctx, "restart") }
+func (s *service) Stop(ctx context.Context, _ api.StopOptions) error     { return s.do(ctx, "stop") }
+func (s *service) Restart(ctx context.Context, _ api.StopOptions) error  { return s.do(ctx, "restart") }
 func (s *service) Kill(ctx context.Context, started time.Time) error {
 	s.change(func() { s.killed = started })
 	return s.do(ctx, "kill")

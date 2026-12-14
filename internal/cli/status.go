@@ -120,6 +120,9 @@ func (a *app) printStatus(st api.Status) {
 	if unconfigured {
 		a.line(a.text.T("daemon.not_configured"))
 	}
+	if left, ok := present.Countdown(st, time.Now()); ok {
+		a.line(a.text.T("cli."+st.Operation.Name+"s_in", left))
+	}
 	for _, w := range st.Warnings {
 		a.line("! " + a.text.M(w))
 	}

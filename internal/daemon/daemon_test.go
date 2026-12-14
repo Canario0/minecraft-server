@@ -93,6 +93,7 @@ type machine struct {
 	o    options
 	down *downloads
 	log  string
+	game *game // once there is a server; nobody plays in it
 	// prepare, if set, changes the daemon before it serves.
 	prepare func(*daemon)
 }
@@ -117,7 +118,7 @@ func newMachine(t *testing.T) *machine {
 	m.o = options{
 		uid: 1000, fabric: m.down, stderr: f, now: time.Now, poll: time.Millisecond,
 		quiet: 300 * time.Millisecond, maxReply: 3 * time.Second, restartDelay: time.Hour,
-		account: account{uid: os.Getuid()}, scanEvery: time.Hour, recheck: time.Hour, notice: time.Hour,
+		account: account{uid: os.Getuid()}, scanEvery: time.Hour, recheck: time.Hour, notice: time.Hour, recount: 10 * time.Millisecond,
 	}
 	return m
 }
@@ -137,7 +138,8 @@ func (m *machine) install() {
 	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, r, nil)
 	must(m.t, err)
 	must(m.t, instance.ApplyBaseline(m.p.ServerDir))
-	m.gameAt("127.0.0.1:1") // where nobody answers
+	m.game = m.play()
+	m.gameAt(m.game.addr)
 }
 
 // gameAt says in server.properties where Minecraft listens.
@@ -221,6 +223,11 @@ func (r *running) status() api.Status {
 	st, err := r.Status(r.t.Context())
 	must(r.t, err)
 	return st
+}
+
+// usual is a stop or a restart without options.
+func usual(do func(context.Context, api.StopOptions) error) func(context.Context) error {
+	return func(ctx context.Context) error { return do(ctx, api.StopOptions{}) }
 }
 
 func (r *running) until(phase string) api.Status {
@@ -406,9 +413,9 @@ func TestPeerUserRecorded(t *testing.T) {
 	must(t, func() error { r.until("running"); return nil }())
 	_, err := r.Command(t.Context(), "say hi")
 	must(t, err)
-	must(t, r.Stop(t.Context()))
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	must(t, r.Start(t.Context()))
-	must(t, r.Restart(t.Context()))
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
 	must(t, r.Kill(t.Context(), r.status().Started))
 	var got []string
 	for _, e := range m.state().Get().History {
@@ -496,7 +503,7 @@ func TestAutoStart(t *testing.T) {
 	if !st.Configured || st.Loader != "fabric" || st.GameVersion != "26.3" || st.Version != "1.2.3" || st.Players != nil || st.Reason.Key != "" {
 		t.Errorf("%+v", st)
 	}
-	must(t, r.Stop(t.Context()))
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	r.shutdown()
 	if st := m.boot().status(); st.Phase != "stopped" || !st.Configured {
 		t.Errorf("stopped on purpose, and now %+v", st)
@@ -509,7 +516,7 @@ func TestUnconfigured(t *testing.T) {
 	if st.Configured || st.Phase != "stopped" || st.Reason.Key != "" || len(st.Warnings) != 0 {
 		t.Errorf("%+v", st)
 	}
-	for name, do := range map[string]func(context.Context) error{"start": r.Start, "stop": r.Stop, "restart": r.Restart} {
+	for name, do := range map[string]func(context.Context) error{"start": r.Start, "stop": usual(r.Stop), "restart": usual(r.Restart)} {
 		t.Run(name, func(t *testing.T) { wantKey(t, do(t.Context()), "daemon.not_configured") })
 	}
 	wantKey(t, r.Kill(t.Context(), st.Started), "supervisor.not_running")
@@ -573,7 +580,7 @@ func TestConfigChangesApplyAtNextStart(t *testing.T) {
 	if got := r.status().MaxHeapBytes; got != 3<<30 {
 		t.Errorf("while running with 3G: %d", got)
 	}
-	must(t, r.Restart(t.Context()))
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
 	if got := r.status().MaxHeapBytes; got != 512<<20 {
 		t.Errorf("after restarting with 512M: %d", got)
 	}
@@ -639,13 +646,13 @@ func waiting(t *testing.T) (*machine, *running, chan error) {
 func TestOneChangeAtATime(t *testing.T) {
 	m, r, started := waiting(t)
 	wantKey(t, r.Start(t.Context()), "daemon.busy_start")
-	wantKey(t, r.Restart(t.Context()), "daemon.busy_start")
+	wantKey(t, r.Restart(t.Context(), api.StopOptions{}), "daemon.busy_start")
 	_, err := r.setup(api.SetupRequest{Loader: "fabric", AcceptEULA: true})
 	wantKey(t, err, "daemon.busy_start")
 	_, err = r.Command(t.Context(), "list")
 	wantKey(t, err, "supervisor.not_running")
 
-	must(t, r.Stop(t.Context()))
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	wantKey(t, <-started, "daemon.replaced")
 	if st := r.status(); st.Phase != "stopped" {
 		t.Errorf("%+v", st)
@@ -672,7 +679,7 @@ func TestStopThatTakesTooLong(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	restarted := make(chan error, 1)
-	go func() { restarted <- r.Restart(t.Context()) }()
+	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{}) }()
 	r.until("stopping")
 	wantKey(t, r.Start(t.Context()), "daemon.busy_restart")
 	wantKey(t, <-restarted, "daemon.restart_late")
@@ -682,7 +689,7 @@ func TestStopThatTakesTooLong(t *testing.T) {
 	if m.state().Get().StoppedOnPurpose {
 		t.Error("a restart was remembered as a stop")
 	}
-	wantKey(t, r.Stop(t.Context()), "supervisor.stop_timeout")
+	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "supervisor.stop_timeout")
 	must(t, r.Kill(t.Context(), r.status().Started))
 	r.until("stopped")
 	if r.status().StopOverdue {
@@ -692,7 +699,7 @@ func TestStopThatTakesTooLong(t *testing.T) {
 	// The next stop has not taken too long yet.
 	must(t, r.Start(t.Context()))
 	m.writeConfig("[server]\nstop_timeout = \"1000s\"\n")
-	go r.Stop(context.Background())
+	go r.Stop(context.Background(), api.StopOptions{})
 	r.until("stopping")
 	if r.status().StopOverdue {
 		t.Error("it is late from the start")
@@ -747,7 +754,7 @@ func TestForceInEveryPhase(t *testing.T) {
 				must(t, <-started)
 			}
 			if phase == "stopping" {
-				go r.Stop(context.Background())
+				go r.Stop(context.Background(), api.StopOptions{})
 			}
 			if st := r.until(phase); !st.Started.Equal(run) || st.StopOverdue {
 				t.Errorf("another run: %v, %+v", run, st)
@@ -775,12 +782,12 @@ func TestStopDuringRestartWins(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	restarted, stopped := make(chan error, 1), make(chan error, 1)
-	go func() { restarted <- r.Restart(t.Context()) }()
+	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{}) }()
 	r.until("stopping")
 	if m.state().Get().StoppedOnPurpose {
 		t.Error("a restart was remembered as a stop")
 	}
-	go func() { stopped <- r.Stop(t.Context()) }()
+	go func() { stopped <- r.Stop(t.Context(), api.StopOptions{}) }()
 	wantKey(t, <-restarted, "daemon.replaced")
 	// At once: the service could die before Minecraft ends.
 	eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
@@ -797,7 +804,7 @@ func TestRestartWithAFailedSecondHalf(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	t.Setenv("FAKE_MODE", "port-in-use")
-	wantKey(t, r.Restart(t.Context()), "supervisor.port_in_use")
+	wantKey(t, r.Restart(t.Context(), api.StopOptions{}), "supervisor.port_in_use")
 	if m.state().Get().StoppedOnPurpose {
 		t.Error("a restart was remembered as a stop")
 	}
@@ -824,7 +831,7 @@ func TestStopWinsOverStart(t *testing.T) {
 				return r.d.ops.current() != ""
 			}
 		})
-		must(t, r.Stop(t.Context()))
+		must(t, r.Stop(t.Context(), api.StopOptions{}))
 		<-started
 		if st := r.status(); st.Phase != "stopped" {
 			t.Fatalf("%+v", st)
@@ -858,7 +865,7 @@ func TestShutdownDuringRestart(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	restarted := make(chan error, 1)
-	go func() { restarted <- r.Restart(t.Context()) }()
+	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{}) }()
 	r.until("stopping")
 	r.shutdown()
 	wantKey(t, <-restarted, "supervisor.shutting_down")
@@ -974,14 +981,14 @@ func TestPanicInHandlerKeepsServer(t *testing.T) {
 		t.Errorf("got %#v", err)
 	}
 	explode.Store(true)
-	wantKey(t, r.Stop(t.Context()), "api.internal")
+	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "api.internal")
 	if got := r.d.sup.Snapshot().PID; got != pid || r.status().Phase != "running" {
 		t.Errorf("pid %d, want %d: %+v", got, pid, r.status())
 	}
 	if !strings.Contains(m.logged(), "boom") {
 		t.Error("the panic is not in the log")
 	}
-	must(t, r.Stop(t.Context())) // the operation that failed is over
+	must(t, r.Stop(t.Context(), api.StopOptions{})) // the operation that failed is over
 }
 
 func TestNothingIsLeftOpen(t *testing.T) {
@@ -1030,7 +1037,7 @@ func TestLogHasCrashAndRestart(t *testing.T) {
 		second = s.PID
 		return second != 0 && second != first && s.Phase == "running"
 	})
-	must(t, r.Stop(t.Context()))
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	r.shutdown()
 	want := []string{
 		"starting",
@@ -1099,7 +1106,7 @@ func TestNothingForgesTheLog(t *testing.T) {
 
 func TestCancelledOperationsAreExplainedInTheLog(t *testing.T) {
 	m, r, started := waiting(t)
-	must(t, r.Stop(t.Context()))
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	<-started
 	if log := m.logged(); !strings.Contains(log, "start failed: a stop was requested") || strings.Contains(log, "context canceled") {
 		t.Errorf("log:\n%s", log)

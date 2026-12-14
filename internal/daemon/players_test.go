@@ -65,6 +65,15 @@ type game struct {
 
 func newGame(t *testing.T, m *machine, names ...string) *game {
 	t.Helper()
+	m.install()
+	m.game.have(names...)
+	return m.game
+}
+
+// play answers the pings to a server that still has to be told to listen there.
+func (m *machine) play() *game {
+	t := m.t
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	must(t, err)
 	g := &game{t: t, m: m, addr: l.Addr().String()}
@@ -80,9 +89,6 @@ func newGame(t *testing.T, m *machine, names ...string) *game {
 		}
 	})
 	t.Cleanup(func() { l.Close(); all.Wait() })
-	m.install()
-	m.gameAt(g.addr)
-	g.have(names...)
 	return g
 }
 
@@ -176,13 +182,14 @@ func TestNothingHappensIfNobodyAsksForThePlayers(t *testing.T) {
 	g.have("Ana")
 	time.Sleep(200 * time.Millisecond)
 	g.wantLists(0) // each start begins another log
-	must(t, r.Restart(t.Context()))
-	must(t, r.Stop(t.Context()))
-	must(t, r.Start(t.Context()))
-	g.wantLists(0)
 	if n := g.pings.Load(); n != 0 {
 		t.Errorf("%d pings", n)
 	}
+	g.have() // a stop does ask for the count, but not for the names
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	must(t, r.Start(t.Context()))
+	g.wantLists(0)
 }
 
 func TestPlayersAreAskedForEachTime(t *testing.T) {
@@ -342,7 +349,7 @@ func TestListIsNotSentToAnotherJava(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	old := runOf(r.d.sup.Snapshot())
-	must(t, r.Restart(t.Context()))
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
 	ctx, cancel := context.WithTimeout(t.Context(), playersLimit)
 	defer cancel()
 	if names := r.d.list(ctx, old); names != nil {
@@ -390,7 +397,7 @@ func TestPlayersUnknown(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 	g.wantLists(0)
-	must(t, r.Stop(t.Context()))
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	g.have("Ana")
 	if p := r.players(); p != nil { // although something answers there
 		t.Errorf("stopped: %+v", p)

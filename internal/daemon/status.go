@@ -15,11 +15,13 @@ import (
 
 // Status never waits for an operation, and less than a second for Minecraft.
 func (d *daemon) Status(players bool) api.Status {
+	op := d.ops.show() // first, so that one that has ended is not seen without its result
 	snap := d.sup.Snapshot()
 	st := api.Status{
 		Phase: string(snap.Phase), Since: snap.Since, Started: snap.Started, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
 		Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
+		Operation: op, StopStep: string(snap.StopStep),
 	}
 	if since := d.overdue.Load(); since != nil {
 		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)

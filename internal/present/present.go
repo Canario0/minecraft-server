@@ -118,6 +118,16 @@ func release(version string) (v [3]uint64, ok bool) {
 	return v, true
 }
 
+// Countdown returns the seconds that are left before Minecraft begins to stop, if the
+// players are being warned. It is never 0, because then it is not a countdown any more.
+func Countdown(st api.Status, now time.Time) (seconds string, ok bool) {
+	op := st.Operation
+	if op == nil || op.Step != api.StepWarning {
+		return "", false
+	}
+	return strconv.Itoa(max(1, int((op.Until.Sub(now)+time.Second-1)/time.Second))), true
+}
+
 // Connected says how many are playing, or that it is not known if players is nil.
 func Connected(p *i18n.Printer, players *api.Players) string {
 	switch {

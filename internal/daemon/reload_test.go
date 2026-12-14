@@ -439,7 +439,7 @@ func TestReloadExecFails(t *testing.T) {
 	// A crash is still noticed, and commands are not mixed.
 	s.Command(t.Context(), "crash")
 	eventually(t, "a restart", func() bool { return s.java() != java && s.status().Phase == "running" })
-	must(t, s.Stop(t.Context()))
+	must(t, s.Stop(t.Context(), api.StopOptions{}))
 	if st := m.state().Get(); len(st.Crashes) != 1 || !st.StoppedOnPurpose {
 		t.Errorf("%+v", st)
 	}
@@ -768,7 +768,7 @@ func TestClientsDuringTheCheck(t *testing.T) {
 	s.script(`while [ ! -e "$LATE_GO" ]; do touch "$LATE_BEGUN"; sleep 0.02; done; exec "$LATE_REAL" "$@"`)
 	s.signal(syscall.SIGHUP)
 	eventually(t, "the check", func() bool { _, err := os.Stat(os.Getenv("LATE_BEGUN")); return err == nil })
-	for name, change := range map[string]func(context.Context) error{"start": s.Start, "stop": s.Stop, "restart": s.Restart} {
+	for name, change := range map[string]func(context.Context) error{"start": s.Start, "stop": usual(s.Stop), "restart": usual(s.Restart)} {
 		if err := change(t.Context()); err == nil || api.Messages(err)[0].Key != "daemon.busy_reload" {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -780,7 +780,7 @@ func TestClientsDuringTheCheck(t *testing.T) {
 	s.answers()
 	must(t, os.WriteFile(os.Getenv("LATE_GO"), nil, 0o644))
 	eventually(t, "the new version", func() bool { return s.status().Version == newVersion })
-	must(t, s.Stop(t.Context()))
+	must(t, s.Stop(t.Context(), api.StopOptions{}))
 	if !m.state().Get().StoppedOnPurpose {
 		t.Error("the stop was not remembered")
 	}
@@ -807,7 +807,7 @@ func TestReloadWaitsForWhatIsInProgress(t *testing.T) {
 
 	s.install(program(oldVersion))
 	stopped := make(chan error, 1)
-	go func() { stopped <- s.Stop(t.Context()) }()
+	go func() { stopped <- s.Stop(t.Context(), api.StopOptions{}) }()
 	s.until("stopping")
 	s.signal(syscall.SIGHUP)
 	if err := <-stopped; err == nil || api.Messages(err)[0].Key != "supervisor.stop_timeout" {
@@ -975,7 +975,7 @@ func TestPayloadThatDoesNotFit(t *testing.T) {
 			if got, err := r.Command(t.Context(), "say hi"); err != nil || !strings.HasSuffix(strings.Join(got, ""), "hi") {
 				t.Errorf("%.100q %v", got, err)
 			}
-			must(t, r.Stop(t.Context()))
+			must(t, r.Stop(t.Context(), api.StopOptions{}))
 		})
 	}
 }
@@ -1219,7 +1219,7 @@ func TestStatusSaysThatAHandoffWaits(t *testing.T) {
 	m.o.binary = filepath.Join(t.TempDir(), "missing")
 	r := m.boot()
 	r.until("running")
-	wantKey(t, r.Stop(t.Context()), "supervisor.stop_timeout")
+	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "supervisor.stop_timeout")
 	done := make(chan struct{})
 	go func() { defer close(done); r.d.reload(t.Context()) }()
 	time.Sleep(100 * time.Millisecond)

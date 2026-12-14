@@ -123,8 +123,10 @@ type fakeBackend struct {
 	page   func() (logs.Page, error)
 	follow func() error
 	status func() api.Status
-	killed time.Time     // when what the last kill was about started
-	hold   chan struct{} // what commands wait for; may be nil
+	killed time.Time                                  // when what the last kill was about started
+	hold   chan struct{}                              // what commands wait for; may be nil
+	stops  func(name string, o api.StopOptions) error // what stop and restart do; may be nil
+	cancel func(id string) error
 	// Whether somebody has asked for the players.
 	players bool
 }
@@ -132,15 +134,24 @@ type fakeBackend struct {
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
 
 func (b *fakeBackend) Status(players bool) api.Status {
-	b.players = b.players || players
+	if players { // a stop looks at the status all the time
+		b.players = true
+	}
 	if b.status != nil {
 		return b.status()
 	}
 	return api.Status{}
 }
-func (b *fakeBackend) Start(string) error   { return b.do("start") }
-func (b *fakeBackend) Stop(string) error    { return b.do("stop") }
-func (b *fakeBackend) Restart(string) error { return b.do("restart") }
+func (b *fakeBackend) Start(string) error                        { return b.do("start") }
+func (b *fakeBackend) Stop(_ string, o api.StopOptions) error    { return b.stopping("stop", o) }
+func (b *fakeBackend) Restart(_ string, o api.StopOptions) error { return b.stopping("restart", o) }
+func (b *fakeBackend) Cancel(_, id string) error                 { return b.cancel(id) }
+func (b *fakeBackend) stopping(name string, o api.StopOptions) error {
+	if b.stops != nil {
+		return b.stops(name, o)
+	}
+	return b.do(name)
+}
 func (b *fakeBackend) Kill(_ string, started time.Time) error {
 	b.killed = started
 	return b.do("kill")
@@ -590,7 +601,7 @@ func TestServiceKilledDuringRestart(t *testing.T) {
 	t.Setenv("FAKE_MODE", "ignore-stop")
 	first := startService(t, p)
 	ended := make(chan error, 1)
-	go func() { ended <- api.Dial(p.Socket).Restart(t.Context()) }()
+	go func() { ended <- api.Dial(p.Socket).Restart(t.Context(), api.StopOptions{Now: true}) }()
 	waitPhase(t, p, "stopping")
 	must(t, first.Process.Kill())
 	first.Wait()

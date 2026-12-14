@@ -65,14 +65,22 @@ func (c *Client) Start(ctx context.Context) error {
 	return c.call(ctx, http.MethodPost, "/v1/start", nil, nil)
 }
 
-// Stop waits until Minecraft has stopped.
-func (c *Client) Stop(ctx context.Context) error {
-	return c.call(ctx, http.MethodPost, "/v1/stop", nil, nil)
+// Stop tells the players, gives them some time and waits until Minecraft has stopped.
+// It goes on in the service even if ctx ends: see Cancel.
+func (c *Client) Stop(ctx context.Context, o StopOptions) error {
+	return c.call(ctx, http.MethodPost, "/v1/stop", o, nil)
 }
 
 // Restart is Stop and Start.
-func (c *Client) Restart(ctx context.Context) error {
-	return c.call(ctx, http.MethodPost, "/v1/restart", nil, nil)
+func (c *Client) Restart(ctx context.Context, o StopOptions) error {
+	return c.call(ctx, http.MethodPost, "/v1/restart", o, nil)
+}
+
+// Cancel ends the stop or the restart called id and returns when it has ended, with
+// Minecraft as it was. It fails if that operation has ended or Minecraft has begun to stop:
+// see ErrOtherOperation and ErrTooLate.
+func (c *Client) Cancel(ctx context.Context, id string) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/cancel", cancelRequest{id}, nil))
 }
 
 // Kill ends Minecraft without saving the world, and does not wait for it. started is the
@@ -207,9 +215,9 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 	return ErrInterrupted
 }
 
-// knownError makes logs.ErrStale and ErrInterrupted recognisable again.
+// knownError makes these errors recognisable again.
 func knownError(err error) error {
-	for _, known := range []error{logs.ErrStale, ErrInterrupted} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate} {
 		key := Messages(known)[0].Key
 		if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == key }) {
 			return known

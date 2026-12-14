@@ -35,10 +35,13 @@ type app struct {
 	group func() (listed, active bool)
 	// terminal says whether there is a person at both ends.
 	terminal func() bool
+	// interrupts returns a channel that gets something each time that the person presses
+	// Ctrl+C, which then does not end the program, and what undoes that.
+	interrupts func() (<-chan os.Signal, func())
 }
 
 func newApp(version string, out, err io.Writer) *app {
-	a := &app{version: version, p: paths.FromEnv(), in: os.Stdin, out: out, err: err, group: minecraftGroup}
+	a := &app{version: version, p: paths.FromEnv(), in: os.Stdin, out: out, err: err, group: minecraftGroup, interrupts: interrupts}
 	a.terminal = func() bool { return isTerminal(a.in) && isTerminal(a.out) }
 	language := "auto"
 	if c, _, err := config.Load(a.p.Config); err == nil {

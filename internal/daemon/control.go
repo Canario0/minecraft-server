@@ -49,8 +49,8 @@ func (d *daemon) record(user, action, detail string) {
 
 // operate runs f as the only operation in progress. It does not depend on the
 // client: a restart must not be left halfway because someone pressed Ctrl+C.
-func (d *daemon) operate(name string, f func(op *operation) error) error {
-	op, err := d.ops.begin(name)
+func (d *daemon) operate(name string, by asker, f func(op *operation) error) error {
+	op, err := d.ops.begin(name, by)
 	if err != nil {
 		return err
 	}
@@ -76,7 +76,7 @@ func (d *daemon) outcome(op *operation, err error) error {
 }
 
 func (d *daemon) Start(user string) error {
-	return d.operate(opStart, func(op *operation) error {
+	return d.operate(opStart, asker{user: user}, func(op *operation) error {
 		if _, err := d.manifest(); err != nil {
 			return err
 		}
@@ -85,15 +85,18 @@ func (d *daemon) Start(user string) error {
 	})
 }
 
-func (d *daemon) Stop(user string) error {
-	return d.operate(opStop, func(op *operation) error {
+func (d *daemon) Stop(user string, o api.StopOptions) error {
+	return d.operate(opStop, asker{user, o.ID}, func(op *operation) error {
 		// A server whose manifest broke while it was running can be stopped.
 		if d.sup.Snapshot().Phase == supervisor.Stopped {
 			if _, err := d.manifest(); err != nil {
 				return err
 			}
 		}
-		d.record(user, opStop, "")
+		if err := d.warnPlayers(op, o.Now); err != nil {
+			return err
+		}
+		d.record(user, opStop, "") // not before, because it can be cancelled
 		return d.sup.Stop(op.ctx)
 	})
 }
@@ -103,8 +106,8 @@ var errRestartLate error = api.Fail(http.StatusConflict, "daemon.restart_late")
 
 // Restart can return before the operation ends: if Minecraft takes too long to stop, it
 // is started all the same when it does.
-func (d *daemon) Restart(user string) error {
-	op, err := d.ops.begin(opRestart)
+func (d *daemon) Restart(user string, o api.StopOptions) error {
+	op, err := d.ops.begin(opRestart, asker{user, o.ID})
 	if err != nil {
 		return err
 	}
@@ -116,6 +119,9 @@ func (d *daemon) Restart(user string) error {
 	}()
 	if _, err := d.manifest(); err != nil {
 		return d.outcome(op, err) // before stopping a server that could not start again
+	}
+	if err := d.warnPlayers(op, o.Now); err != nil {
+		return d.outcome(op, err)
 	}
 	d.record(user, opRestart, "")
 	err = d.sup.Halt(op.ctx)
@@ -165,6 +171,7 @@ func (d *daemon) Kill(user string, started time.Time) error {
 // wrong before that.
 func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)) error {
 	d.ops.yield(op)
+	d.ops.starting(op)
 	if err := d.sup.Start(op.ctx); err != nil {
 		return err
 	}

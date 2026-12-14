@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -26,11 +28,17 @@ var errReplaced error = api.Fail(http.StatusConflict, "daemon.replaced")
 // stop takes over, and its cause says which.
 type operation struct {
 	name   string
+	user   string // who asked for it, or empty
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 	done   chan struct{}
-	yields bool // a stop can take over, always from a start or a restart; guarded by operations.mu
+	// The rest is guarded by operations.mu.
+	yields bool          // a stop can take over, always from a start or a restart
+	info   api.Operation // what the clients see
 }
+
+// asker is who asks for an operation. The zero value is the service itself.
+type asker struct{ user, id string }
 
 // operations lets only one operation run at a time.
 type operations struct {
@@ -47,7 +55,7 @@ func newOperations() *operations {
 }
 
 // begin takes the slot, or fails naming who has it. The caller must call end.
-func (o *operations) begin(name string) (*operation, error) {
+func (o *operations) begin(name string, by asker) (*operation, error) {
 	o.mu.Lock()
 	if o.closed {
 		o.mu.Unlock()
@@ -61,7 +69,14 @@ func (o *operations) begin(name string) (*operation, error) {
 		}
 		prev.cancel(errReplaced)
 	}
-	op := &operation{name: name, done: make(chan struct{}), yields: name == opStart || name == opRestart}
+	op := &operation{name: name, user: by.user, done: make(chan struct{}), yields: name == opStart || name == opRestart}
+	op.info = api.Operation{
+		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
+		Cancellable: name == opStop || name == opRestart,
+	}
+	if op.info.Cancellable {
+		op.info.Step = api.StepAsking
+	}
 	op.ctx, op.cancel = context.WithCancelCause(o.base)
 	o.cur = op
 	o.mu.Unlock()
@@ -88,6 +103,62 @@ func (o *operations) yield(op *operation) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	op.yields = true
+}
+
+// warn says that op waits until then.
+func (o *operations) warn(op *operation, until time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op.info.Step, op.info.Until = api.StepWarning, until
+}
+
+// commit is for when Minecraft is going to be stopped: from then on op cannot be
+// cancelled. If it has been already, it returns an error.
+func (o *operations) commit(op *operation) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := op.ctx.Err(); err != nil {
+		return err
+	}
+	op.info.Step, op.info.Until, op.info.Cancellable = api.StepStopping, time.Time{}, false
+	return nil
+}
+
+// starting says that op is launching Minecraft.
+func (o *operations) starting(op *operation) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op.info.Step = api.StepStarting
+}
+
+// cancelOne ends the operation in progress for that reason, only if it is the one called
+// id and it has not been committed. ended is closed when it has ended.
+func (o *operations) cancelOne(id string, why error) (ended <-chan struct{}, err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op := o.cur
+	if op == nil || op.info.ID != id {
+		return nil, api.ErrOtherOperation
+	}
+	if o.closed {
+		return nil, supervisor.ErrShuttingDown
+	}
+	if !op.info.Cancellable {
+		return nil, api.ErrTooLate
+	}
+	op.cancel(why) // it changes nothing if somebody else has just done it
+	return op.done, nil
+}
+
+// show returns the operation in progress for the clients, or nil.
+func (o *operations) show() *api.Operation {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.cur == nil {
+		return nil
+	}
+	info := o.cur.info
+	return &info
 }
 
 func (o *operations) current() string {

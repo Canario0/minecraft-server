@@ -129,7 +129,7 @@ func TestFollowAcrossARestart(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	lines, _ := r.follow()
-	must(t, r.Restart(t.Context()))
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
 	_, err := r.Command(t.Context(), "say after")
 	must(t, err)
 	var got []string

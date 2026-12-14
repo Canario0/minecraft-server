@@ -63,7 +63,7 @@ func (d *daemon) Setup(ctx context.Context, user string, r api.SetupRequest, on 
 	if err := validate(r); err != nil {
 		return err
 	}
-	op, err := d.ops.begin(opSetup)
+	op, err := d.ops.begin(opSetup, asker{user: user})
 	if err != nil {
 		return err
 	}

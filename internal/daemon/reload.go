@@ -173,7 +173,7 @@ func (d *daemon) steady(ctx context.Context, begin time.Time) (*operation, error
 	}
 	for first := true; ; first = false {
 		if ready() { // before taking it, not to be in the way of others for nothing
-			if op, err := d.ops.begin(opReload); err == nil {
+			if op, err := d.ops.begin(opReload, asker{}); err == nil {
 				if ready() {
 					return op, nil
 				}

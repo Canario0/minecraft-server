@@ -28,8 +28,7 @@ func (a *app) start() *cobra.Command {
 }
 
 func (a *app) stop() *cobra.Command {
-	cmd := a.action("stop", "cli.stopping", "cli.stopped", (*api.Client).Stop)
-	cmd.Long = a.text.T("cli.stop_long")
+	cmd := a.stopping("stop", "cli.stopping", "cli.stopped", (*api.Client).Stop)
 	var force, yes bool
 	cmd.Flags().BoolVar(&force, "force", false, a.text.T("cli.flag.force"))
 	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
@@ -72,13 +71,16 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 	if err := c.Kill(ctx, st.Started); err != nil {
 		return err
 	}
+	killed := st.Started
 	for { // Kill does not wait
 		if st, err = c.Status(ctx); err != nil {
 			return err
 		}
-		switch supervisor.Phase(st.Phase) {
-		case supervisor.Stopping:
-		case supervisor.Stopped, supervisor.Failed:
+		restarting := st.Operation != nil && st.Operation.Name == "restart"
+		switch phase := supervisor.Phase(st.Phase); {
+		case phase == supervisor.Stopping, phase == supervisor.Stopped && restarting:
+		case phase == supervisor.Running && st.Started.Equal(killed): // it has not noticed yet
+		case phase == supervisor.Stopped, phase == supervisor.Failed:
 			a.say("cli.stopped")
 			return nil
 		default:
@@ -102,7 +104,7 @@ func (a *app) confirm(key string) bool {
 }
 
 func (a *app) restart() *cobra.Command {
-	return a.action("restart", "cli.restarting", "cli.running", (*api.Client).Restart)
+	return a.stopping("restart", "cli.restarting", "cli.running", (*api.Client).Restart)
 }
 
 // action is a command that does one thing and has no options. before and after

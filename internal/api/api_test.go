@@ -81,10 +81,13 @@ func (b *fakeBackend) Status(players bool) Status {
 }
 
 func (b *fakeBackend) Start(user string) error { return b.do("start", user) }
-func (b *fakeBackend) Stop(user string) error  { return b.do("stop", user) }
-func (b *fakeBackend) Restart(user string) error {
-	return b.do("restart", user)
+func (b *fakeBackend) Stop(user string, o StopOptions) error {
+	return b.do(fmt.Sprintf("stop%+v", o), user)
 }
+func (b *fakeBackend) Restart(user string, o StopOptions) error {
+	return b.do(fmt.Sprintf("restart%+v", o), user)
+}
+func (b *fakeBackend) Cancel(user, id string) error { return b.do("cancel "+id, user) }
 func (b *fakeBackend) Kill(user string, since time.Time) error {
 	return b.do("kill "+since.UTC().Format(time.RFC3339Nano), user)
 }
@@ -184,7 +187,8 @@ func TestStatusRoundTrip(t *testing.T) {
 		Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}}, RSSBytes: 1, MaxHeapBytes: 2,
 		Warnings: []i18n.Message{{Key: "config.unknown_setting", Args: []string{"x"}}},
 		History:  []state.Event{{At: at, User: "ana", Action: "stop", Detail: "d"}},
-		Version:  "1.2.3",
+		Version:  "1.2.3", StopStep: "world",
+		Operation: &Operation{ID: "x", Name: "stop", User: "ana", Since: at, Step: StepWarning, Until: at.Add(time.Second), Cancellable: true},
 	}
 	b := &fakeBackend{status: want}
 	s := serve(t, b)
@@ -208,16 +212,44 @@ func TestActions(t *testing.T) {
 	s := serve(t, b)
 	c := Dial(s.socket)
 	must(t, c.Start(t.Context()))
-	must(t, c.Stop(t.Context()))
-	must(t, c.Restart(t.Context()))
+	must(t, c.Stop(t.Context(), StopOptions{}))
+	must(t, c.Restart(t.Context(), StopOptions{ID: "a-1", Now: true}))
+	must(t, c.Cancel(t.Context(), "a-1"))
 	must(t, c.Kill(t.Context(), time.Date(2026, 1, 2, 3, 4, 5, 678901234, time.FixedZone("", 3600))))
 	lines, err := c.Command(t.Context(), "say <hi>")
 	if err != nil || !slices.Equal(lines, b.lines) {
 		t.Fatalf("lines %q, %v", lines, err)
 	}
 	by := " by " + me(t)
-	if got, want := b.seen(), []string{"start" + by, "stop" + by, "restart" + by, "kill 2026-01-02T02:04:05.678901234Z" + by, "command say <hi>" + by}; !slices.Equal(got, want) {
+	if got, want := b.seen(), []string{"start" + by, "stop{ID: Now:false}" + by, "restart{ID:a-1 Now:true}" + by, "cancel a-1" + by, "kill 2026-01-02T02:04:05.678901234Z" + by, "command say <hi>" + by}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+// An older mcsctl sends nothing.
+func TestStopWithoutABody(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	for _, path := range []string{"/v1/stop", "/v1/restart"} {
+		if resp, body := s.raw(t, "POST", path, "", nil); resp.StatusCode != 204 {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	by := " by " + me(t)
+	if got, want := b.seen(), []string{"stop{ID: Now:false}" + by, "restart{ID: Now:false}" + by}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+func TestCancelErrors(t *testing.T) {
+	for _, want := range []error{ErrOtherOperation, ErrTooLate} {
+		s := serve(t, &fakeBackend{act: func(string) error { return want }})
+		if err := Dial(s.socket).Cancel(t.Context(), "x"); err != want {
+			t.Errorf("got %v, want %v", err, want)
+		}
+	}
+	if a, b := NewID(), NewID(); a == b || !validID(a) {
+		t.Errorf("%q %q", a, b)
 	}
 }
 
@@ -347,6 +379,11 @@ func TestRejectedRequests(t *testing.T) {
 		{"POST", "/v1/command", `{"line":5}`, 400, "api.bad_request"},
 		{"POST", "/v1/command", `{"line":"list"}{"line":"stop"}`, 400, "api.bad_request"},
 		{"POST", "/v1/setup", `[]`, 400, "api.bad_request"},
+		{"POST", "/v1/stop", `{"now":"yes"}`, 400, "api.bad_request"},
+		{"POST", "/v1/stop", `{"id":"a b"}`, 400, "api.bad_request"},
+		{"POST", "/v1/restart", `{"id":"` + strings.Repeat("x", 65) + `"}`, 400, "api.bad_request"},
+		{"POST", "/v1/cancel", "", 400, "api.bad_request"},
+		{"GET", "/v1/cancel", "", 405, "api.method"},
 		{"POST", "/v1/command", `{"line":"` + strings.Repeat("x", maxBody) + `"}`, 413, "api.too_large"},
 		{"POST", "/v1/stop", strings.Repeat("x", maxBody+1), 413, "api.too_large"},
 	} {
@@ -399,7 +436,7 @@ func TestPanicGives500(t *testing.T) {
 	if log := s.log.String(); !strings.Contains(log, "boom") || !strings.Contains(log, "/v1/start") {
 		t.Errorf("not logged: %q", log)
 	}
-	must(t, Dial(s.socket).Stop(t.Context()))
+	must(t, Dial(s.socket).Stop(t.Context(), StopOptions{}))
 }
 
 func TestSetupStreams(t *testing.T) {
@@ -466,7 +503,7 @@ func TestCancelledRequest(t *testing.T) {
 	defer close(leave)
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() { <-entered; cancel() }()
-	if err := Dial(s.socket).Stop(ctx); !errors.Is(err, context.Canceled) {
+	if err := Dial(s.socket).Stop(ctx, StopOptions{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v", err)
 	}
 }
@@ -548,7 +585,7 @@ func TestLongRequestWithoutBodyIsNotCancelled(t *testing.T) {
 		ended <- r.Context().Err()
 	})
 	s.listen(t)
-	must(t, Dial(s.socket).Stop(t.Context()))
+	must(t, Dial(s.socket).Stop(t.Context(), StopOptions{}))
 	if err := <-ended; err != nil {
 		t.Errorf("the request was cancelled: %v", err)
 	}

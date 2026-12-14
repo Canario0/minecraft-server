@@ -202,7 +202,7 @@ func TestSetupGoesOnWithoutTheClient(t *testing.T) {
 	<-begun
 	_, err := r.setup(request())
 	wantKey(t, err, "daemon.busy_setup")
-	wantKey(t, r.Stop(t.Context()), "daemon.busy_setup")
+	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "daemon.busy_setup")
 	wantKey(t, r.Start(t.Context()), "daemon.busy_setup")
 	leave()
 	if err := <-left; !errors.Is(err, context.Canceled) {
@@ -352,7 +352,7 @@ func TestStopDuringSetupStart(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() { ended <- r.Setup(t.Context(), request(), func(api.Progress) {}) }()
 	eventually(t, "the crash", func() bool { return r.status().Reason.Key == "supervisor.crashed_starting" })
-	must(t, r.Stop(t.Context()))
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	wantKey(t, <-ended, "daemon.replaced")
 }
 

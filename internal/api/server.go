@@ -35,8 +35,11 @@ type Backend interface {
 	// Minecraft write a line in its log if there are any.
 	Status(players bool) Status
 	Start(user string) error
-	Stop(user string) error
-	Restart(user string) error
+	Stop(user string, o StopOptions) error
+	Restart(user string, o StopOptions) error
+	// Cancel ends a stop or a restart before Minecraft begins to stop, and returns when
+	// it has ended. It refuses if the operation in progress is not the one called id.
+	Cancel(user, id string) error
 	// Kill refuses if the Minecraft that there is was not launched at started.
 	Kill(user string, started time.Time) error
 	Command(user, line string) ([]string, error)
@@ -52,6 +55,10 @@ type Backend interface {
 
 type killRequest struct {
 	Started time.Time `json:"started"`
+}
+
+type cancelRequest struct {
+	ID string `json:"id"`
 }
 
 type commandRequest struct {
@@ -119,8 +126,9 @@ type route struct {
 var routes = map[string]route{
 	"/v1/status":  {"GET", (*handler).status},
 	"/v1/start":   {"POST", action(Backend.Start)},
-	"/v1/stop":    {"POST", action(Backend.Stop)},
-	"/v1/restart": {"POST", action(Backend.Restart)},
+	"/v1/stop":    {"POST", stopping(Backend.Stop)},
+	"/v1/restart": {"POST", stopping(Backend.Restart)},
+	"/v1/cancel":  {"POST", (*handler).cancel},
 	"/v1/kill":    {"POST", (*handler).kill},
 	"/v1/command": {"POST", (*handler).command},
 	"/v1/setup":   {"POST", (*handler).setup},
@@ -260,6 +268,34 @@ func action(do func(Backend, string) error) func(*handler, *response, *request) 
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
+}
+
+// stopping is action for what takes options. Without a body they are the usual ones.
+func stopping(do func(Backend, string, StopOptions) error) func(*handler, *response, *request) error {
+	return func(h *handler, w *response, r *request) error {
+		var o StopOptions
+		if len(r.body) > 0 {
+			if err := r.decode(&o); err != nil {
+				return err
+			}
+		}
+		if !validID(o.ID) {
+			return Fail(http.StatusBadRequest, "api.bad_request", "id")
+		}
+		return action(func(b Backend, user string) error { return do(b, user, o) })(h, w, r)
+	}
+}
+
+func (h *handler) cancel(w *response, r *request) error {
+	var req cancelRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if err := h.b.Cancel(r.user, req.ID); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (h *handler) kill(w *response, r *request) error {

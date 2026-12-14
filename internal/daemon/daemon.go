@@ -64,6 +64,7 @@ type options struct {
 	signals      *handoff.Signals // may be nil
 	notice       time.Duration    // how long a handoff waits before the status says it
 	leastToSave  time.Duration    // when the service ends
+	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -79,7 +80,7 @@ func Run(p paths.Paths, version string) error {
 		poll: 100 * time.Millisecond, quiet: 300 * time.Millisecond, maxReply: 3 * time.Second,
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,
-		binary: binaryPath(), signals: signals, notice: time.Minute, leastToSave: leastToSave,
+		binary: binaryPath(), signals: signals, notice: time.Minute, leastToSave: leastToSave, recount: time.Second,
 	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
@@ -252,12 +253,13 @@ func (d *daemon) autoStart() {
 	if !d.sup.AutoStart() {
 		return
 	}
-	op, err := d.ops.begin(opStart)
+	op, err := d.ops.begin(opStart, asker{})
 	if err != nil {
 		return
 	}
 	d.background("start", func() {
 		defer d.ops.end(op)
+		d.ops.starting(op)
 		d.outcome(op, d.sup.Start(op.ctx))
 	})
 }

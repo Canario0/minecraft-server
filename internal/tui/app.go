@@ -26,8 +26,8 @@ type Backend interface {
 	Status(context.Context) (api.Status, error)
 	StatusWithPlayers(context.Context) (api.Status, error)
 	Start(context.Context) error
-	Stop(context.Context) error
-	Restart(context.Context) error
+	Stop(context.Context, api.StopOptions) error
+	Restart(context.Context, api.StopOptions) error
 	// Kill is for the Minecraft that was launched at started.
 	Kill(_ context.Context, started time.Time) error
 	Command(context.Context, string) ([]string, error)

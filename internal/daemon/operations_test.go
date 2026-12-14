@@ -11,10 +11,10 @@ import (
 func TestStopWaitsForTheStartItReplaces(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := newOperations()
-		start, err := o.begin(opStart)
+		start, err := o.begin(opStart, asker{})
 		must(t, err)
 		var stop *operation
-		go func() { stop, _ = o.begin(opStop) }()
+		go func() { stop, _ = o.begin(opStop, asker{}) }()
 		synctest.Wait()
 		if stop != nil {
 			t.Error("the stop did not wait")
@@ -22,7 +22,7 @@ func TestStopWaitsForTheStartItReplaces(t *testing.T) {
 		if context.Cause(start.ctx) != errReplaced {
 			t.Errorf("the start was not told: %v", context.Cause(start.ctx))
 		}
-		if _, err := o.begin(opStart); err == nil {
+		if _, err := o.begin(opStart, asker{}); err == nil {
 			t.Error("another start got in between")
 		}
 		o.end(start)
