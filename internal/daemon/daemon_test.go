@@ -183,6 +183,12 @@ type running struct {
 	ended chan error
 }
 
+// Kill is for when it does not matter what it has done.
+func (r *running) Kill(ctx context.Context, o api.KillOptions) error {
+	_, err := r.Client.Kill(ctx, o)
+	return err
+}
+
 func (m *machine) boot() *running {
 	m.t.Helper()
 	d, err := open(m.p, "1.2.3", m.o, nil)
@@ -666,9 +672,15 @@ func TestOneChangeAtATime(t *testing.T) {
 
 func TestKillDuringStart(t *testing.T) {
 	_, r, started := waiting(t)
-	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started})) // it waits to start again, without Java
+	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started}) // it waits to start again, without Java
+	if err != nil || k.Forced {
+		t.Errorf("%+v %v: there was nothing to end", k, err)
+	}
 	wantKey(t, <-started, "supervisor.start_cancelled")
 	r.until("stopped")
+	if e := r.status().History[0]; e.Action != "stop" {
+		t.Errorf("it is remembered as %+v", e)
+	}
 }
 
 func TestStopThatTakesTooLong(t *testing.T) {
@@ -731,8 +743,13 @@ func TestForceIsForOneRun(t *testing.T) {
 			t.Errorf("recorded what was not done: %+v", e)
 		}
 	}
-	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
+	if k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started}); err != nil || !k.Forced {
+		t.Errorf("%+v %v", k, err)
+	}
 	r.until("stopped")
+	if e := r.status().History[0]; e.Action != "kill" {
+		t.Errorf("it is remembered as %+v", e)
+	}
 }
 
 // In any phase, and it is the same run in all of them. Nobody wants it back.

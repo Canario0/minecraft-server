@@ -44,7 +44,10 @@ type operation struct {
 }
 
 // asker is who asks for an operation. The zero value is the service itself.
-type asker struct{ user, id string }
+type asker struct {
+	user, id string
+	sure     bool // it is a stop that nobody can cancel
+}
 
 // operations lets only one operation run at a time.
 type operations struct {
@@ -78,10 +81,12 @@ func (o *operations) begin(name string, by asker) (*operation, error) {
 	op := &operation{name: name, user: by.user, done: make(chan struct{}), yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
-		Cancellable: name == opStop || name == opRestart,
+		Cancellable: (name == opStop || name == opRestart) && !by.sure,
 	}
 	if op.info.Cancellable {
 		op.info.Step = api.StepAsking
+	} else if by.sure {
+		op.info.Step = api.StepStopping
 	}
 	op.ctx, op.cancel = context.WithCancelCause(o.base)
 	o.cur = op

@@ -42,7 +42,7 @@ type Backend interface {
 	Cancel(user, id string) error
 	// Kill refuses if the Minecraft that there is, or the restart, is not the one that o
 	// names.
-	Kill(user string, o KillOptions) error
+	Kill(user string, o KillOptions) (Killed, error)
 	Command(user, line string) ([]string, error)
 	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
 	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
@@ -303,10 +303,11 @@ func (h *handler) kill(w *response, r *request) error {
 	if !validID(o.Restart) {
 		return Fail(http.StatusBadRequest, "api.bad_request", "restart")
 	}
-	if err := h.b.Kill(r.user, o); err != nil {
+	k, err := h.b.Kill(r.user, o)
+	if err != nil {
 		return err
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, k)
 	return nil
 }
 

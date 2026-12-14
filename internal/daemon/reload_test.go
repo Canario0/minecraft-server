@@ -48,6 +48,11 @@ type service struct {
 	exited chan struct{} // closed when it ends
 }
 
+func (s *service) Kill(ctx context.Context, o api.KillOptions) error {
+	_, err := s.Client.Kill(ctx, o)
+	return err
+}
+
 // installed puts a file in the place of mcsctl, like a package does.
 func (s *service) install(file string) {
 	s.m.t.Helper()

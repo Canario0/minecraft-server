@@ -37,7 +37,8 @@ func (m *model) operate(name, restart string) tea.Cmd {
 	b, started := m.b, m.st.Started
 	// Between the last status and now Minecraft may have become another one.
 	kill := func(ctx context.Context) error {
-		return b.Kill(ctx, api.KillOptions{Started: started, Restart: restart})
+		_, err := b.Kill(ctx, api.KillOptions{Started: started, Restart: restart})
+		return err
 	}
 	stop := func(ctx context.Context) error { return b.Stop(ctx, api.StopOptions{}) }
 	again := func(ctx context.Context) error { return b.Restart(ctx, api.StopOptions{}) }

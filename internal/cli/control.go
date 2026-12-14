@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -46,12 +47,14 @@ func (a *app) stop() *cobra.Command {
 // what was on the screen: if there is another Minecraft by then, it asks again.
 func (a *app) forceStop(ctx context.Context, yes bool) error {
 	c := api.Dial(a.p.Socket)
+	var k api.Killed
 	for again := false; ; again = true {
 		st, err := a.agreeToForce(ctx, c, yes, again)
 		if err != nil {
 			return err
 		}
-		err = c.Kill(ctx, api.KillOptions{Started: st.Started})
+		a.say("cli.forcing") // it can take as long as a stop
+		k, err = c.Kill(ctx, api.KillOptions{Started: st.Started})
 		if err == nil {
 			break
 		}
@@ -59,14 +62,17 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 			return err
 		}
 	}
-	a.say("cli.forcing")
 	for { // Kill does not wait
 		st, err := c.Status(ctx)
 		if err != nil {
 			return err
 		}
 		if st.Phase != string(supervisor.Stopping) && !restarting(st) {
-			a.say("cli.stopped")
+			if k.Forced {
+				a.say("cli.forced")
+			} else {
+				a.say("cli.not_forced")
+			}
 			return nil
 		}
 		select {
@@ -119,8 +125,11 @@ func over(st api.Status) bool {
 
 func restarting(st api.Status) bool { return st.Operation != nil && st.Operation.Name == "restart" }
 
-// confirm asks a question. Only an explicit yes counts.
+// confirm asks a question. Only an explicit yes counts, and nothing that was typed before.
 func (a *app) confirm(key string) bool {
+	if f, ok := a.in.(*os.File); ok {
+		dropTyped(int(f.Fd())) // it fails only if it is not a terminal
+	}
 	fmt.Fprint(a.out, a.text.T(key)+" ")
 	answer, _ := bufio.NewReader(a.in).ReadString('\n')
 	answer = strings.ToLower(strings.TrimSpace(answer))

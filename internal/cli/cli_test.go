@@ -126,6 +126,7 @@ type fakeBackend struct {
 	killed  time.Time                                  // when what the last kill was about started
 	restart string                                     // what it said of going on with one
 	kill    func(api.KillOptions) error                // instead of noting it; may be nil
+	saved   bool                                       // it has not had to force anything
 	hold    chan struct{}                              // what commands wait for; may be nil
 	stops   func(name string, o api.StopOptions) error // what stop and restart do; may be nil
 	cancel  func(id string) error
@@ -154,12 +155,12 @@ func (b *fakeBackend) stopping(name string, o api.StopOptions) error {
 	}
 	return b.do(name)
 }
-func (b *fakeBackend) Kill(_ string, o api.KillOptions) error {
+func (b *fakeBackend) Kill(_ string, o api.KillOptions) (api.Killed, error) {
 	b.killed, b.restart = o.Started, o.Restart
 	if b.kill != nil {
-		return b.kill(o)
+		return api.Killed{Forced: !b.saved}, b.kill(o)
 	}
-	return b.do("kill")
+	return api.Killed{Forced: !b.saved}, b.do("kill")
 }
 func (b *fakeBackend) Command(_, line string) ([]string, error) {
 	if b.hold != nil {

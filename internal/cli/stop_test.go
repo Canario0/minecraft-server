@@ -310,7 +310,7 @@ func TestStopForceDuringARestart(t *testing.T) {
 		}
 		serve(t, place(t), b)
 		code, out, errOut := call("stop", "--force", "--yes")
-		if code != 0 || errOut != "" || !strings.HasSuffix(out, "Minecraft has stopped\n") || n < 3 || b.restart != "" {
+		if code != 0 || errOut != "" || !strings.HasSuffix(out, "Minecraft has been ended without saving the world\n") || n < 3 || b.restart != "" {
 			t.Errorf("%+v: %d %q %q, %d looks, restart %q", tt, code, out, errOut, n, b.restart)
 		}
 	}
@@ -341,7 +341,7 @@ func TestStopForceWhileARestartLaunches(t *testing.T) {
 		return up("stopped", 0)
 	}
 	serve(t, place(t), b)
-	if code, out, errOut := call("stop", "--force", "--yes"); code != 0 || errOut != "" || len(killed) != 2 || !killed[0].IsZero() || !strings.HasSuffix(out, "Minecraft has stopped\n") {
+	if code, out, errOut := call("stop", "--force", "--yes"); code != 0 || errOut != "" || len(killed) != 2 || !killed[0].IsZero() || !strings.HasSuffix(out, "Minecraft has been ended without saving the world\n") {
 		t.Errorf("%d %q %q %v", code, out, errOut, killed)
 	}
 }

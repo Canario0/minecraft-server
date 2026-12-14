@@ -538,7 +538,9 @@ func TestForceBetweenTheHalvesOfARestart(t *testing.T) {
 	if m.state().Get().StoppedOnPurpose {
 		t.Error("it is remembered as a stop")
 	}
-	must(t, r.Kill(t.Context(), api.KillOptions{}))
+	if k, err := r.Client.Kill(t.Context(), api.KillOptions{}); err != nil || k.Forced {
+		t.Errorf("%+v %v", k, err)
+	}
 	wantKey(t, <-ended, "daemon.replaced")
 	if st := r.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose || st.History[0].Action != "stop" { // nothing was ended
 		t.Errorf("%+v", st)
@@ -570,6 +572,47 @@ func TestForceBetweenTheHalvesDoesNotKillTheNext(t *testing.T) {
 		if st := r.status(); !m.state().Get().StoppedOnPurpose || st.Operation != nil || st.History[0].Action != "stop" {
 			t.Errorf("%+v", st)
 		}
+	}
+}
+
+// Once a force has taken the place of a restart nothing can undo that, and nobody is told
+// that it can.
+func TestForceBetweenTheHalvesCannotBeCancelled(t *testing.T) {
+	_, r := warned(t, forEver)
+	op, err := r.d.ops.begin(opRestart, asker{})
+	must(t, err)
+	must(t, r.d.sup.Halt(op.ctx))
+	go r.Kill(t.Context(), api.KillOptions{})
+	<-op.ctx.Done()
+	st := r.status().Operation
+	if st == nil || st.Name != opStop || st.Cancellable || st.Step != api.StepStopping {
+		t.Errorf("%+v", st)
+	} else if err := r.Cancel(t.Context(), st.ID); err != api.ErrTooLate {
+		t.Errorf("it can be cancelled: %v", err)
+	}
+	r.d.ops.end(op)
+	r.free()
+}
+
+// Whoever agrees to stop a Minecraft has not agreed to stop the next one.
+func TestStopIsForOneRun(t *testing.T) {
+	m, r := warned(t, forEver, "Ana")
+	other := r.status().Started.Add(-time.Second)
+	for _, do := range []func(context.Context, api.StopOptions) error{r.Stop, r.Restart} {
+		wantKey(t, do(t.Context(), api.StopOptions{Now: true, Started: other}), "daemon.other_run")
+	}
+	// Nor is a restart of somebody else replaced.
+	restarted := r.asks(opRestart, api.StopOptions{ID: "theirs"})
+	warning(t, r)
+	wantKey(t, r.Stop(t.Context(), api.StopOptions{Started: other}), "daemon.other_run")
+	if op := r.status().Operation; op == nil || op.ID != "theirs" {
+		t.Errorf("%+v", op)
+	}
+	must(t, r.Stop(t.Context(), api.StopOptions{Now: true, Started: r.status().Started}))
+	wantKey(t, <-restarted, "daemon.replaced")
+	r.until("stopped")
+	if st := r.status(); st.History[0].Action != "stop" || !m.state().Get().StoppedOnPurpose {
+		t.Errorf("%+v", st)
 	}
 }
 

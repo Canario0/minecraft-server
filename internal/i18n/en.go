@@ -260,7 +260,9 @@ var en = map[string]string{
 	"cli.yes_words":      "y yes",
 	"cli.needs_yes":      "this ends Minecraft without saving and there is nobody to ask; if you are sure, add --yes",
 	"cli.nothing_done":   "Minecraft has been left as it was",
-	"cli.forcing":        "Ending Minecraft without saving",
+	"cli.forcing":        "Forcing Minecraft to stop",
+	"cli.forced":         "Minecraft has been ended without saving the world",
+	"cli.not_forced":     "Minecraft has stopped without being forced",
 
 	"tui.summary":            "Summary",
 	"tui.console":            "Console",

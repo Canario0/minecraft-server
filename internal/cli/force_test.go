@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"io"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -59,8 +60,82 @@ func TestStopForce(t *testing.T) {
 	b.calls = nil
 	b.players = false
 	code, out, errOut := call("stop", "--force", "--yes")
-	if code != 0 || b.players || !slices.Equal(b.calls, []string{"kill"}) || errOut != "" || !strings.HasSuffix(out, "Minecraft has stopped\n") || !b.killed.Equal(alive.Started) {
+	if code != 0 || b.players || !slices.Equal(b.calls, []string{"kill"}) || errOut != "" || out != "Forcing Minecraft to stop\nMinecraft has been ended without saving the world\n" || !b.killed.Equal(alive.Started) {
 		t.Errorf("--yes: %d %q %q %v", code, out, errOut, b.calls)
+	}
+}
+
+// What it says before is what it asks for, and what it says after is what happened.
+func TestStopForceSaysWhatHappened(t *testing.T) {
+	for lang, tt := range map[string]struct{ before, forced, saved string }{
+		"en": {"Forcing Minecraft to stop\n", "Minecraft has been ended without saving the world\n", "Minecraft has stopped without being forced\n"},
+		"es": {"Forzando la parada de Minecraft\n", "Minecraft se ha cerrado sin guardar el mundo\n", "Minecraft se ha parado sin tener que forzarlo\n"},
+	} {
+		for _, saved := range []bool{false, true} {
+			var out syncBuffer
+			b := &fakeBackend{saved: saved}
+			ended := false
+			b.status = func() api.Status {
+				if ended {
+					return up("stopped", 0)
+				}
+				return up("stopping", 0)
+			}
+			b.kill = func(api.KillOptions) error { // it can take as long as a stop
+				if got := out.String(); got != tt.before {
+					t.Errorf("%s: while it waits it says %q", lang, got)
+				}
+				ended = true
+				return nil
+			}
+			p := place(t)
+			serve(t, p, b)
+			t.Setenv("LC_ALL", lang)
+			code := newApp("9.9", &out, io.Discard).run([]string{"stop", "--force", "--yes"})
+			want := tt.before + tt.forced
+			if saved {
+				want = tt.before + tt.saved
+			}
+			if got := out.String(); code != 0 || got != want {
+				t.Errorf("%s, saved %v: %d %q, want %q", lang, saved, code, got, want)
+			}
+		}
+	}
+}
+
+// An answer is to a question that has been read. What the terminal had before it is not.
+func TestStopForceIgnoresWhatWasTypedBefore(t *testing.T) {
+	now := up("running", time.Hour)
+	b := &fakeBackend{status: func() api.Status { return now }}
+	p := place(t)
+	var s *screen
+	kills := 0
+	b.kill = func(api.KillOptions) error {
+		kills++
+		now = up("running", time.Minute)
+		io.WriteString(s.keys, "y\ny\n")
+		time.Sleep(100 * time.Millisecond) // the terminal may take it a bit later
+		return api.Fail(409, "daemon.other_run")
+	}
+	serve(t, p, b)
+	s = show(t, exec.Command(mcsctl, "stop", "--force"))
+	s.shows("[y/N]")
+	io.WriteString(s.keys, "y\n")
+	s.shows("Minecraft has started again meanwhile")
+	for end := time.Now().Add(patience); strings.Count(s.out.String(), "[y/N]") < 2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("it does not ask again: %q", s.out.String())
+		}
+	}
+	select {
+	case <-s.done:
+		t.Fatalf("it has been answered: %d kills, %q", kills, s.out.String())
+	case <-time.After(300 * time.Millisecond):
+	}
+	io.WriteString(s.keys, "n\n")
+	<-s.done
+	if kills != 1 {
+		t.Errorf("%d kills: %q", kills, s.out.String())
 	}
 }
 

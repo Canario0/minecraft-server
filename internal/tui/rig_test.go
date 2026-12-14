@@ -136,9 +136,9 @@ func (s *service) StatusWithPlayers(context.Context) (api.Status, error) { retur
 func (s *service) Start(ctx context.Context) error                       { return s.do(ctx, "start") }
 func (s *service) Stop(ctx context.Context, _ api.StopOptions) error     { return s.do(ctx, "stop") }
 func (s *service) Restart(ctx context.Context, _ api.StopOptions) error  { return s.do(ctx, "restart") }
-func (s *service) Kill(ctx context.Context, o api.KillOptions) error {
+func (s *service) Kill(ctx context.Context, o api.KillOptions) (api.Killed, error) {
 	s.change(func() { s.killed = o })
-	return s.do(ctx, "kill")
+	return api.Killed{Forced: true}, s.do(ctx, "kill")
 }
 
 func (s *service) Command(ctx context.Context, line string) ([]string, error) {

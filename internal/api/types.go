@@ -74,6 +74,9 @@ type StopOptions struct {
 	ID string `json:"id,omitempty"`
 	// Now is for not giving the players time. They are told all the same.
 	Now bool `json:"now,omitempty"`
+	// Started is the one of the status that the person saw: no other Minecraft is stopped.
+	// Without it, it is the one that there is.
+	Started time.Time `json:"started,omitzero"`
 }
 
 // KillOptions say what to end, and what comes after it.
@@ -84,6 +87,13 @@ type KillOptions struct {
 	// and start Minecraft again. Without it Minecraft stays stopped, and a restart that is
 	// in progress ends there.
 	Restart string `json:"restart,omitempty"`
+}
+
+// Killed is what a kill has done.
+type Killed struct {
+	// Forced is whether Minecraft has been ended without saving. If not, it had already
+	// ended, or it has been stopped like always: see Client.Kill.
+	Forced bool `json:"forced"`
 }
 
 const maxID = 64

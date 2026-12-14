@@ -260,7 +260,9 @@ var es = map[string]string{
 	"cli.yes_words":      "s si sí y yes",
 	"cli.needs_yes":      "esto termina Minecraft sin guardar y no hay a quién preguntar; si tienes claro que quieres hacerlo, añade --yes",
 	"cli.nothing_done":   "Minecraft se ha dejado como estaba",
-	"cli.forcing":        "Terminando Minecraft sin guardar",
+	"cli.forcing":        "Forzando la parada de Minecraft",
+	"cli.forced":         "Minecraft se ha cerrado sin guardar el mundo",
+	"cli.not_forced":     "Minecraft se ha parado sin tener que forzarlo",
 
 	"tui.summary":            "Resumen",
 	"tui.console":            "Consola",

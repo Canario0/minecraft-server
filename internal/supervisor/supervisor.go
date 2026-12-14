@@ -287,31 +287,36 @@ func (s *Supervisor) end(ss *session, in intent) {
 //   - While stopped or failed: ErrNotRunning.
 //   - While waiting to start again, or before Java is launched: cancels it.
 func (s *Supervisor) Kill() error {
-	return s.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	_, err := s.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	return err
 }
 
 // KillIf is Kill, unless allow returns an error, which it returns. allow gets the state
 // in which Java would be ended, without RSSBytes: nothing can change meanwhile. It must
 // not call s. If again is true this is only a help for a Halt, and is remembered like it.
-func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) error {
+//
+// ended is false if there was no Java to end: it had just ended by itself, or it was going
+// to be launched again.
+func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (ended bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.detached != nil {
-		return ErrHandingOver
+		return false, ErrHandingOver
 	}
 	if s.session == nil {
-		return ErrNotRunning
+		return false, ErrNotRunning
 	}
 	again, err := allow(s.now())
 	if err != nil {
-		return err
+		return false, err
 	}
 	if s.proc != nil {
 		err := s.proc.os.Kill()
 		if err != nil && !errors.Is(err, os.ErrProcessDone) {
-			return &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}
+			return false, &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}
 		}
-		s.proc.killed = s.proc.killed || err == nil
+		ended = err == nil
+		s.proc.killed = s.proc.killed || ended
 	}
 	in := stayDown
 	if s.closed {
@@ -320,7 +325,7 @@ func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) error 
 		in = startAgain
 	}
 	s.end(s.session, in)
-	return nil
+	return ended, nil
 }
 
 // Shutdown is for when this service is told to exit. It sends SIGTERM to Java,

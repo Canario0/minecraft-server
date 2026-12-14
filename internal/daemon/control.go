@@ -86,8 +86,22 @@ func (d *daemon) Start(user string) error {
 	})
 }
 
+// isRun fails if the Minecraft that there is was not launched at started, unless that is zero.
+func (d *daemon) isRun(started time.Time) error {
+	if !started.IsZero() && !d.sup.Snapshot().Started.Equal(started) {
+		return api.Fail(http.StatusConflict, "daemon.other_run")
+	}
+	return nil
+}
+
 func (d *daemon) Stop(user string, o api.StopOptions) error {
-	return d.operate(opStop, asker{user, o.ID}, func(op *operation) error {
+	if err := d.isRun(o.Started); err != nil { // before it takes the place of a restart
+		return err
+	}
+	return d.operate(opStop, asker{user: user, id: o.ID}, func(op *operation) error {
+		if err := d.isRun(o.Started); err != nil {
+			return err
+		}
 		// A server whose manifest broke while it was running can be stopped.
 		if d.sup.Snapshot().Phase == supervisor.Stopped {
 			if _, err := d.manifest(); err != nil {
@@ -108,7 +122,7 @@ var errRestartLate error = api.Fail(http.StatusConflict, "daemon.restart_late")
 // Restart can return before the operation ends: if Minecraft takes too long to stop, it
 // is started all the same when it does.
 func (d *daemon) Restart(user string, o api.StopOptions) error {
-	op, err := d.ops.begin(opRestart, asker{user, o.ID})
+	op, err := d.ops.begin(opRestart, asker{user: user, id: o.ID})
 	if err != nil {
 		return err
 	}
@@ -118,6 +132,9 @@ func (d *daemon) Restart(user string, o api.StopOptions) error {
 			d.ops.end(op)
 		}
 	}()
+	if err := d.isRun(o.Started); err != nil {
+		return d.outcome(op, err)
+	}
 	if _, err := d.manifest(); err != nil {
 		return d.outcome(op, err) // before stopping a server that could not start again
 	}
@@ -152,8 +169,8 @@ func (d *daemon) startAgain(op *operation, err error) error {
 // Kill is for a person, who saw in the status a Minecraft launched at o.Started. It is not
 // an operation: it must work when one is stuck. Minecraft stays stopped, so it replaces a
 // restart like a stop does, unless o names that restart: then it is how it gets done.
-func (d *daemon) Kill(user string, o api.KillOptions) error {
-	err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
+func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
+	ended, err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
 		if !snap.Started.Equal(o.Started) {
 			return false, api.Fail(http.StatusConflict, "daemon.other_run")
 		}
@@ -167,20 +184,24 @@ func (d *daemon) Kill(user string, o api.KillOptions) error {
 		return true, nil
 	})
 	if err == supervisor.ErrNotRunning && o.Restart == "" && d.ops.current() == opRestart {
-		return d.endRestart(user)
+		return api.Killed{}, d.endRestart(user)
 	}
 	if err != nil {
-		return err
+		return api.Killed{}, err
 	}
-	d.record(user, "kill", "")
-	return nil
+	if ended {
+		d.record(user, "kill", "")
+	} else if o.Restart == "" {
+		d.record(user, opStop, "")
+	}
+	return api.Killed{Forced: ended}, nil
 }
 
 // endRestart is Kill for a restart that has ended one Minecraft and has not launched the
 // next. Nobody agreed to end that one without saving, so if it gets to be launched it is
 // stopped like any other.
 func (d *daemon) endRestart(user string) error {
-	return d.operate(opStop, asker{user: user}, func(op *operation) error { // it waits for the restart
+	return d.operate(opStop, asker{user: user, sure: true}, func(op *operation) error { // it waits for the restart
 		d.record(user, opStop, "")
 		return d.sup.Stop(op.ctx)
 	})

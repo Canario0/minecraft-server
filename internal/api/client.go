@@ -84,8 +84,10 @@ func (c *Client) Cancel(ctx context.Context, id string) error {
 
 // Kill ends Minecraft without saving the world, and does not wait for it. If a restart has
 // ended one Minecraft and not launched the next, it stops the restart and waits for that.
-func (c *Client) Kill(ctx context.Context, o KillOptions) error {
-	return c.call(ctx, http.MethodPost, "/v1/kill", o, nil)
+func (c *Client) Kill(ctx context.Context, o KillOptions) (Killed, error) {
+	var k Killed
+	err := c.call(ctx, http.MethodPost, "/v1/kill", o, &k)
+	return k, err
 }
 
 // Command sends a line to the console and returns what Minecraft wrote just

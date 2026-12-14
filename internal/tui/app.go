@@ -28,7 +28,7 @@ type Backend interface {
 	Start(context.Context) error
 	Stop(context.Context, api.StopOptions) error
 	Restart(context.Context, api.StopOptions) error
-	Kill(context.Context, api.KillOptions) error
+	Kill(context.Context, api.KillOptions) (api.Killed, error)
 	Command(context.Context, string) ([]string, error)
 	Logs(context.Context, *logs.Cursor, int) (logs.Page, error)
 	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)
