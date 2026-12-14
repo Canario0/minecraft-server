@@ -42,7 +42,7 @@ type Options struct {
 	// StartTimeout is how long a start may take before Reason says that it is
 	// slow: by default 300 s, and 600 s when there is no world yet.
 	StartTimeout func(firstStart bool) time.Duration
-	// StopTimeout is how long Stop waits, 300 s by default.
+	// StopTimeout is how long Stop waits, 60 s by default.
 	StopTimeout  func() time.Duration
 	RestartDelay time.Duration // after a crash, 5 s by default
 	State        *state.Store
@@ -121,7 +121,7 @@ func New(o Options) *Supervisor {
 		}
 	}
 	if o.StopTimeout == nil {
-		o.StopTimeout = func() time.Duration { return 300 * time.Second }
+		o.StopTimeout = func() time.Duration { return time.Minute }
 	}
 	if o.RestartDelay == 0 {
 		o.RestartDelay = 5 * time.Second

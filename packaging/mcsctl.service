@@ -13,7 +13,8 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=10
 KillMode=control-group
-# Time to save the world. mcsctl asks for more if stop_timeout is longer.
+# Time to save the world: 5 minutes, and some more to finish. mcsctl asks for more if
+# stop_timeout is longer than that.
 TimeoutStopSec=330
 OOMPolicy=continue
 RuntimeDirectory=minecraft

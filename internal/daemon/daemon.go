@@ -34,6 +34,10 @@ const (
 	drain = 2 * time.Second
 	// margin is what we ask systemd for on top of everything we may wait.
 	margin = 10 * time.Second
+	// leastToSave is how long Minecraft has to save, at least, when there will be nobody
+	// to take care of it. At the end of that there is a SIGKILL, so it has nothing to do
+	// with how long a person waits.
+	leastToSave = 5 * time.Minute
 )
 
 // downloader is what setup needs from a fabric.Client.
@@ -59,6 +63,7 @@ type options struct {
 	binary       string           // the program to hand over to, an absolute path
 	signals      *handoff.Signals // may be nil
 	notice       time.Duration    // how long a handoff waits before the status says it
+	leastToSave  time.Duration    // when the service ends
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -74,7 +79,7 @@ func Run(p paths.Paths, version string) error {
 		poll: 100 * time.Millisecond, quiet: 300 * time.Millisecond, maxReply: 3 * time.Second,
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,
-		binary: binaryPath(), signals: signals, notice: time.Minute,
+		binary: binaryPath(), signals: signals, notice: time.Minute, leastToSave: leastToSave,
 	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
@@ -368,7 +373,7 @@ func (d *daemon) notify(state string) {
 }
 
 func (d *daemon) shutdown() {
-	timeout := d.settings.current().Server.StopTimeout
+	timeout := max(d.o.leastToSave, d.settings.current().Server.StopTimeout)
 	// The world may need longer to be saved than what the unit allows.
 	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+drain+margin)/time.Microsecond)
 	d.notify("STOPPING=1\nEXTEND_TIMEOUT_USEC=" + strconv.FormatUint(extend, 10))

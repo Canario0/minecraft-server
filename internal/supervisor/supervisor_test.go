@@ -651,6 +651,9 @@ func TestDefaultTimeouts(t *testing.T) {
 	if a, b := s.o.StartTimeout(false), s.o.StartTimeout(true); a != 300*time.Second || b != 600*time.Second {
 		t.Errorf("start: %v %v", a, b)
 	}
+	if s.o.StopTimeout() != time.Minute {
+		t.Errorf("stop: %v", s.o.StopTimeout())
+	}
 	if s.o.RestartDelay != 5*time.Second {
 		t.Errorf("restart: %v", s.o.RestartDelay)
 	}

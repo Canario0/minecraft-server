@@ -30,6 +30,7 @@ type Config struct {
 	Server struct {
 		Memory      string        `mapstructure:"memory"`
 		StopTimeout time.Duration `mapstructure:"stop_timeout"`
+		WarnPlayers time.Duration `mapstructure:"warn_players"`
 	} `mapstructure:"server"`
 	Backups struct {
 		Every            time.Duration `mapstructure:"every"`
@@ -78,7 +79,8 @@ func problem(key string, args ...string) error {
 // empty: setup works it out from the machine.
 func Default() Config {
 	var c Config
-	c.Server.StopTimeout = 300 * time.Second
+	c.Server.StopTimeout = time.Minute
+	c.Server.WarnPlayers = 10 * time.Second
 	c.Backups.Every = 24 * time.Hour
 	c.Backups.KeepAutomatic = 3
 	c.Backups.KeepBeforeChange = 3
@@ -164,6 +166,7 @@ func validate(c Config) error {
 		min  time.Duration
 	}{
 		{"server.stop_timeout", c.Server.StopTimeout, time.Second},
+		{"server.warn_players", c.Server.WarnPlayers, 0}, // 0 disables the warning
 		{"backups.every", c.Backups.Every, time.Second},
 		{"backups.warn_players", c.Backups.WarnPlayers, 0},
 		{"updates.check_every", c.Updates.CheckEvery, time.Second},
@@ -264,7 +267,10 @@ func render(c Config) string {
 	return fmt.Sprintf(`[server]
 # Empty means setup picks a value from the machine's memory.
 memory = %s
+# After this long the stop goes on, and you can force it if you want.
 stop_timeout = %s
+# Before a stop or a restart, if somebody is playing. "0s" does not warn.
+warn_players = %s
 
 [backups]
 every = %s
@@ -287,7 +293,7 @@ keep_days = %d
 language = %s # auto, en, es
 mouse = %t
 `,
-		tomlString(c.Server.Memory), tomlString(fmtDuration(c.Server.StopTimeout)),
+		tomlString(c.Server.Memory), tomlString(fmtDuration(c.Server.StopTimeout)), tomlString(fmtDuration(c.Server.WarnPlayers)),
 		tomlString(fmtDuration(c.Backups.Every)), c.Backups.KeepAutomatic, c.Backups.KeepBeforeChange,
 		tomlString(fmtDuration(c.Backups.WarnPlayers)), c.Backups.StopServer, tomlString(c.Backups.Dir),
 		tomlString(c.Updates.Mode), tomlString(fmtDuration(c.Updates.CheckEvery)), tomlString(c.Updates.Window), c.Updates.Loader,

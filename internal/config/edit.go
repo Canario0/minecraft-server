@@ -31,6 +31,7 @@ type setting struct {
 var settings = map[string]setting{
 	"server.memory":              {kind: kString},
 	"server.stop_timeout":        {kind: kDuration},
+	"server.warn_players":        {kind: kDuration}, // 0 disables the warning
 	"backups.every":              {kind: kDuration},
 	"backups.keep_automatic":     {kind: kInt},
 	"backups.keep_before_change": {kind: kInt},

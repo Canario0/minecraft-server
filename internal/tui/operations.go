@@ -89,8 +89,11 @@ func (m *model) explain(err error) string {
 	var parts []string
 	for _, msg := range api.Messages(err) {
 		text := m.p.M(msg)
-		if msg.Key == "supervisor.stop_timeout" {
+		switch msg.Key {
+		case "supervisor.stop_timeout":
 			text = m.p.T("tui.stop_timeout")
+		case "daemon.restart_late":
+			text = m.p.T("tui.restart_late")
 		}
 		parts = append(parts, plain(text))
 	}

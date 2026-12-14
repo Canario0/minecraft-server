@@ -42,11 +42,9 @@ func TestRestartAfterATimedOutStop(t *testing.T) {
 		<-restarted
 		m.next(true)
 	})
-	t.Run("the restart times out too", func(t *testing.T) {
+	t.Run("the restart takes too long too", func(t *testing.T) {
 		m, r := stuck(t)
-		wantKey(t, r.Restart(t.Context()), "supervisor.stop_timeout")
-		must(t, syscall.Kill(r.d.sup.Snapshot().PID, syscall.SIGTERM))
-		r.until("stopped")
+		wantKey(t, r.Restart(t.Context()), "daemon.restart_late")
 		r.shutdown()
 		m.next(true)
 	})
@@ -62,6 +60,39 @@ func TestRestartAfterATimedOutStop(t *testing.T) {
 		<-stopped
 		m.next(false)
 	})
+}
+
+// Whoever waits is told that it is late, and the restart goes on.
+func TestLateRestartStillRestarts(t *testing.T) {
+	m, r := stuck(t)
+	before := r.d.sup.Snapshot().PID
+	wantKey(t, r.Restart(t.Context()), "daemon.restart_late")
+	if st := r.status(); st.Phase != "stopping" || !st.StopOverdue {
+		t.Errorf("%+v", st)
+	}
+	wantKey(t, r.Restart(t.Context()), "daemon.busy_restart")
+	must(t, syscall.Kill(before, syscall.SIGTERM))
+	r.until("running")
+	if s := r.d.sup.Snapshot(); s.PID == before {
+		t.Errorf("%+v", s)
+	}
+	eventually(t, "the restart ends", func() bool { return r.d.ops.current() == "" })
+	if st := m.state().Get(); st.StoppedOnPurpose || len(st.Crashes) != 0 {
+		t.Errorf("%+v", st)
+	}
+}
+
+func TestStopAfterALateRestart(t *testing.T) {
+	m, r := stuck(t)
+	wantKey(t, r.Restart(t.Context()), "daemon.restart_late")
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.Stop(t.Context()) }()
+	eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
+	must(t, syscall.Kill(r.d.sup.Snapshot().PID, syscall.SIGTERM))
+	must(t, <-stopped)
+	if st := r.status(); st.Phase != "stopped" || r.d.ops.current() != "" {
+		t.Errorf("%+v", st)
+	}
 }
 
 func TestKillHelpsARestart(t *testing.T) {

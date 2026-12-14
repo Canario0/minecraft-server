@@ -21,7 +21,8 @@ dir = "/opt/minecraft-backups"
 
 [server]
 memory = "6G"
-stop_timeout = "300s"
+stop_timeout = "60s"
+warn_players = "10s"
 
 [updates]
 mode = "notify"        # notify, auto, off
@@ -54,7 +55,7 @@ func TestLoadSpecExample(t *testing.T) {
 	if rev == "" {
 		t.Error("empty revision")
 	}
-	if c.Server.Memory != "6G" || c.Server.StopTimeout != 300*time.Second {
+	if c.Server.Memory != "6G" || c.Server.StopTimeout != time.Minute || c.Server.WarnPlayers != 10*time.Second {
 		t.Errorf("server: %+v", c.Server)
 	}
 	if c.Backups.KeepAutomatic != 3 || c.Backups.Every != 24*time.Hour || c.Backups.Dir != "/opt/minecraft-backups" {
@@ -98,6 +99,10 @@ func TestLoadErrors(t *testing.T) {
 		{"bad mode", "[updates]\nmode = \"sometimes\"\n", "updates.mode"},
 		{"bare number as duration", "[backups]\nevery = 24\n", "backups.every"},
 		{"bad duration", "[server]\nstop_timeout = \"soon\"\n", "server.stop_timeout"},
+		{"bad warning", "[server]\nwarn_players = \"soon\"\n", "server.warn_players"},
+		{"negative warning", "[server]\nwarn_players = \"-5s\"\n", "server.warn_players"},
+		{"tiny warning", "[server]\nwarn_players = \"10ms\"\n", "server.warn_players"},
+		{"bare number as warning", "[server]\nwarn_players = 10\n", "server.warn_players"},
 		{"bad window", "[updates]\nwindow = \"night\"\n", "updates.window"},
 		{"bad language", "[ui]\nlanguage = \"fr\"\n", "ui.language"},
 		{"negative keep", "[backups]\nkeep_automatic = -1\n", "backups.keep_automatic"},
@@ -132,7 +137,7 @@ func TestSetKeepsCommentsAndCase(t *testing.T) {
 	}
 	got, _ := os.ReadFile(p)
 	// The formatter may normalise spacing before trailing comments, nothing else.
-	for _, keep := range []string{"# notify, auto, off", "# local time", "# auto, en, es", "# edited by hand", "# end of file", "keep_days = 7", `stop_timeout = "300s"`} {
+	for _, keep := range []string{"# notify, auto, off", "# local time", "# auto, en, es", "# edited by hand", "# end of file", "keep_days = 7", `stop_timeout = "60s"`, `warn_players = "10s"`} {
 		if !strings.Contains(string(got), keep) {
 			t.Fatalf("lost %q:\n%s", keep, got)
 		}
@@ -233,6 +238,7 @@ func TestCreate(t *testing.T) {
 	want.Server.Memory = "6G"
 	want.Backups.StopServer = true
 	want.Server.StopTimeout = 90 * time.Second
+	want.Server.WarnPlayers = 0
 	if err := Create(p, want); err != nil {
 		t.Fatal(err)
 	}

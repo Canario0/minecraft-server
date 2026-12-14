@@ -675,7 +675,7 @@ func TestStopThatTakesTooLong(t *testing.T) {
 	go func() { restarted <- r.Restart(t.Context()) }()
 	r.until("stopping")
 	wantKey(t, r.Start(t.Context()), "daemon.busy_restart")
-	wantKey(t, <-restarted, "supervisor.stop_timeout")
+	wantKey(t, <-restarted, "daemon.restart_late")
 	if st := r.status(); st.Phase != "stopping" || !st.StopOverdue {
 		t.Errorf("%+v", st)
 	}
@@ -918,6 +918,39 @@ func TestNotify(t *testing.T) {
 			t.Errorf("got %q", got)
 		}
 		r.shutdown()
+
+		// A short limit is for the persons who wait, not for the machine.
+		m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
+		m.o.leastToSave = leastToSave
+		r = m.boot()
+		if got := read(); got != "READY=1" {
+			t.Errorf("got %q", got)
+		}
+		r.stop()
+		if got := read(); got != "STOPPING=1\nEXTEND_TIMEOUT_USEC=322000000" {
+			t.Errorf("got %q", got)
+		}
+		r.shutdown()
+	}
+}
+
+// The limit is shorter than what the world needs, and at the end of this one there is a
+// SIGKILL.
+func TestShutdownGivesMoreTimeThanAStop(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
+	m.o.leastToSave = leastToSave
+	t.Setenv("FAKE_MODE", "slow-stop")
+	t.Setenv("FAKE_DELAY", "2s")
+	r := m.boot()
+	r.until("running")
+	r.shutdown()
+	if _, err := os.Stat(filepath.Join(m.p.ServerDir, "saved.txt")); err != nil {
+		t.Errorf("Minecraft did not save: %v\n%s", err, m.logged())
+	}
+	if strings.Contains(m.logged(), "still") {
+		t.Errorf("it did not wait:\n%s", m.logged())
 	}
 }
 

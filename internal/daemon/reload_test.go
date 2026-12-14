@@ -1194,8 +1194,8 @@ func TestNobodyWaitsForAFailedTakeOver(t *testing.T) {
 func TestTimeToSave(t *testing.T) {
 	m := newMachine(t)
 	for text, want := range map[string]time.Duration{
-		"": abandonLimit, "[server]\nstop_timeout = \"10s\"\n": abandonLimit,
-		"[server]\nstop_timeout = \"20m\"\n": 20 * time.Minute, "nonsense": abandonLimit,
+		"": leastToSave, "[server]\nstop_timeout = \"10s\"\n": leastToSave,
+		"[server]\nstop_timeout = \"20m\"\n": 20 * time.Minute, "nonsense": leastToSave,
 	} {
 		m.writeConfig(text)
 		if got := timeToSave(m.p); got != want {
@@ -1203,7 +1203,7 @@ func TestTimeToSave(t *testing.T) {
 		}
 	}
 	must(t, os.Remove(m.p.Config))
-	if got := timeToSave(m.p); got != abandonLimit {
+	if got := timeToSave(m.p); got != leastToSave {
 		t.Errorf("without settings: %v", got)
 	}
 }

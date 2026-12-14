@@ -32,11 +32,8 @@ const (
 	// quietLimit is how long to wait for the commands in progress to get their answer.
 	quietLimit = 10 * time.Second
 	// leaveLimit is how long the clients have to leave. Meanwhile nobody is answered.
-	leaveLimit = time.Second
-	// abandonLimit is how long Minecraft has to save, at least, if nobody can take care
-	// of it. See timeToSave.
-	abandonLimit = 5 * time.Minute
-	maxAttempts  = 5
+	leaveLimit  = time.Second
+	maxAttempts = 5
 )
 
 // The files that go with a handover. The last two only if Minecraft runs.
@@ -390,9 +387,9 @@ func abandon(l *log.Logger, pid int, stdout *os.File, limit time.Duration) {
 func timeToSave(p paths.Paths) time.Duration {
 	c, _, err := config.Load(p.Config)
 	if err != nil {
-		return abandonLimit
+		return leastToSave
 	}
-	return max(abandonLimit, c.Server.StopTimeout)
+	return max(leastToSave, c.Server.StopTimeout)
 }
 
 // inherited is what a service got from the one before.

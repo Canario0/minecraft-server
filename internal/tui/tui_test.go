@@ -235,6 +235,20 @@ func TestConfirmSaysWhoIsConnected(t *testing.T) {
 	}
 }
 
+func TestLateRestart(t *testing.T) {
+	s := newService()
+	s.fails["restart"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("daemon.restart_late")}}
+	r := newRig(t, s, "es", 80, 24)
+	r.shows("Ana")
+	r.keys("r")
+	r.pass(time.Second)
+	r.keys("y")
+	r.shows("volverá a arrancar cuando termine")
+	if strings.Contains(r.text(), "mcsctl stop") {
+		t.Errorf("it names a command, and there is a key\n%s", r.text())
+	}
+}
+
 func TestForceStop(t *testing.T) {
 	s := newService()
 	s.fails["stop"] = &api.Error{Code: 500, Msgs: []i18n.Message{msg("supervisor.stop_timeout")}}

@@ -66,8 +66,10 @@ func (d *daemon) outcome(op *operation, err error) error {
 	if op.ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		err = context.Cause(op.ctx)
 	}
-	if snap := d.sup.Snapshot(); errors.Is(err, supervisor.ErrStopTimeout) && snap.Phase == supervisor.Stopping {
-		d.overdue.Store(&snap.Since)
+	if errors.Is(err, supervisor.ErrStopTimeout) || err == errRestartLate {
+		if snap := d.sup.Snapshot(); snap.Phase == supervisor.Stopping {
+			d.overdue.Store(&snap.Since)
+		}
 	}
 	d.log.Printf("%s failed: %s", op.name, english(err))
 	return err
@@ -96,17 +98,48 @@ func (d *daemon) Stop(user string) error {
 	})
 }
 
+// errRestartLate is ErrStopTimeout for who waits for a restart, which goes on.
+var errRestartLate error = api.Fail(http.StatusConflict, "daemon.restart_late")
+
+// Restart can return before the operation ends: if Minecraft takes too long to stop, it
+// is started all the same when it does.
 func (d *daemon) Restart(user string) error {
-	return d.operate(opRestart, func(op *operation) error {
-		if _, err := d.manifest(); err != nil {
-			return err // before stopping a server that could not start again
+	op, err := d.ops.begin(opRestart)
+	if err != nil {
+		return err
+	}
+	goesOn := false
+	defer func() {
+		if !goesOn {
+			d.ops.end(op)
 		}
-		d.record(user, opRestart, "")
-		if err := d.sup.Halt(op.ctx); err != nil {
-			return err
-		}
-		return d.launch(op, false, nil)
-	})
+	}()
+	if _, err := d.manifest(); err != nil {
+		return d.outcome(op, err) // before stopping a server that could not start again
+	}
+	d.record(user, opRestart, "")
+	err = d.sup.Halt(op.ctx)
+	if errors.Is(err, supervisor.ErrStopTimeout) {
+		goesOn = true
+		d.background("restart", func() {
+			defer d.ops.end(op)
+			err := error(supervisor.ErrStopTimeout)
+			for errors.Is(err, supervisor.ErrStopTimeout) {
+				err = d.sup.Halt(op.ctx)
+			}
+			d.outcome(op, d.startAgain(op, err))
+		})
+		return d.outcome(op, errRestartLate)
+	}
+	return d.outcome(op, d.startAgain(op, err))
+}
+
+// startAgain is the second half of a restart. err is how the first one ended.
+func (d *daemon) startAgain(op *operation, err error) error {
+	if err != nil {
+		return err
+	}
+	return d.launch(op, false, nil)
 }
 
 // Kill is for a person, who saw in the status a Minecraft launched at started. It is not
