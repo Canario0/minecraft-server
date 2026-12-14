@@ -21,6 +21,23 @@ var (
 		`(?:This crash report has been saved to: (.*)|We were unable to save this crash report to disk\.|Uncaught exception in server thread)$`)
 )
 
+var stopLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: Saving (players|worlds)$`)
+
+// stopStep returns the step that a line announces, or nothing. Minecraft 26.4 does not say
+// anything when it has saved the world.
+func stopStep(line string) StopStep {
+	if !strings.Contains(line, "]: Saving ") { // most of them
+		return ""
+	}
+	switch m := stopLine.FindStringSubmatch(line); {
+	case m == nil:
+		return ""
+	case m[1] == "players":
+		return SavingPlayers
+	}
+	return SavingWorld
+}
+
 func isDone(line string) bool { return doneLine.MatchString(line) }
 
 const (

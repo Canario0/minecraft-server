@@ -1238,3 +1238,35 @@ func TestConcurrentUse(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 }
+
+// Only what Minecraft says, and only while it stops.
+func TestStopStep(t *testing.T) {
+	h := newHarness(t, "slow-stop", func(o *Options) {
+		o.Command = func() (string, []string, error) { return fakeCommand("slow-stop", 2*time.Second) }
+	})
+	h.running()
+	for _, line := range []string{"say Saving worlds", "log <Ana> Saving players", "log [Server] Saving worlds", "log Saving worlds now"} {
+		must(t, h.Send(line))
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.Stop(t.Context()) }()
+	var steps []StopStep
+	for done := false; !done; time.Sleep(time.Millisecond) {
+		select {
+		case err := <-stopped:
+			must(t, err)
+			done = true
+		default:
+		}
+		s := h.Snapshot()
+		if s.Phase != Stopping && s.StopStep != "" {
+			t.Fatalf("%+v", s)
+		}
+		if s.StopStep != "" && !slices.Contains(steps, s.StopStep) {
+			steps = append(steps, s.StopStep)
+		}
+	}
+	if want := []StopStep{SavingPlayers, SavingWorld}; !slices.Equal(steps, want) {
+		t.Errorf("%q, want %q", steps, want)
+	}
+}

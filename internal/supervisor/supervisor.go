@@ -32,7 +32,17 @@ type Snapshot struct {
 	Started  time.Time    // when this Java was launched, which tells it from any other; zero without it
 	Reason   i18n.Message // what went wrong; its Key is empty if nothing did
 	RSSBytes uint64       // 0 if it is not known
+	StopStep StopStep     // only while stopping, and empty until Minecraft says something
 }
+
+// StopStep is what Minecraft has said that it is doing while it stops. After the last one
+// it only ends.
+type StopStep string
+
+const (
+	SavingPlayers StopStep = "players" // and it disconnects them
+	SavingWorld   StopStep = "world"   // there is nobody connected any more
+)
 
 // Options configure a Supervisor. Dir, Command and State are required.
 type Options struct {
@@ -152,6 +162,9 @@ func (s *Supervisor) now() Snapshot {
 	snap := Snapshot{Phase: s.phase, Since: s.since, Reason: s.reason}
 	if s.proc != nil {
 		snap.PID, snap.Started = s.proc.os.Pid, s.proc.started
+		if s.phase == Stopping {
+			snap.StopStep = s.proc.stopStep
+		}
 	}
 	return snap
 }

@@ -80,8 +80,9 @@ type process struct {
 	read    chan struct{} // closed when nobody reads stdout any more; another one after Resume
 	ended   bool          // it is being collected, so it cannot be handed over; guarded by Supervisor.mu
 
-	newWorld bool // it has to create the world
-	killed   bool // by Kill; guarded by Supervisor.mu
+	newWorld bool     // it has to create the world
+	killed   bool     // by Kill; guarded by Supervisor.mu
+	stopStep StopStep // guarded by Supervisor.mu
 
 	// These belong to the goroutine that reads stdout until read is closed.
 	console *console
@@ -303,6 +304,11 @@ func (s *Supervisor) line(p *process, line string) {
 	}
 	if !p.crashed {
 		p.crashed, p.report = crashLine(line)
+	}
+	if step := stopStep(line); step != "" {
+		s.mu.Lock()
+		p.stopStep = step
+		s.mu.Unlock()
 	}
 }
 

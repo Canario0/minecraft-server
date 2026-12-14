@@ -3,7 +3,7 @@
 // works in the current directory and is controlled with environment variables:
 //
 //	FAKE_MODE   what to do, normal by default; see main
-//	FAKE_DELAY  how long slow takes to start and crash-later to crash
+//	FAKE_DELAY  how long slow takes to start, slow-stop to save and crash-later to crash
 //
 // Every mode answers to these console commands: list, with the players in the lines
 // of players.txt and after what waitForLate does, log, which logs the rest of the line, say, whitelist add, op,
@@ -11,7 +11,9 @@
 // fail like the game itself, with code 0. SIGTERM says that it stops, writes
 // saved.txt and exits with code 143. half writes the rest of the line to stdout
 // without ending it, long does it with as many letters as it says, and crashing
-// prints a crash and goes on. stderr writes the rest of the line there.
+// prints a crash and goes on. stderr writes the rest of the line there. tellraw says nothing
+// in the log, like in the game, unless there is nobody to tell: what players read is in
+// told.txt, a line each with the time in milliseconds before it. stop is there too.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
 // variables about handoffs. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
@@ -28,6 +30,7 @@ package main
 import (
 	"bufio"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -79,10 +82,7 @@ func main() {
 		if mode == "crash-on-stop" {
 			gameCrash(savedReport)
 		}
-		say("Server thread/INFO", "Stopping server")
-		if mode == "slow-stop" {
-			time.Sleep(delay)
-		}
+		stopping(mode, delay)
 		if err := os.WriteFile("saved.txt", []byte("saved"), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, "testserver:", err)
 		}
@@ -141,7 +141,48 @@ func main() {
 	case "grandchild":
 		grandchild()
 	}
-	console(mode)
+	console(mode, delay)
+}
+
+// stopping prints what Minecraft prints when it stops. Only slow-stop says all of it.
+func stopping(mode string, delay time.Duration) {
+	say("Server thread/INFO", "Stopping server")
+	if mode != "slow-stop" {
+		return
+	}
+	say("Server thread/INFO", "Saving players")
+	time.Sleep(delay / 4)
+	for _, name := range readPlayers() {
+		say("Server thread/INFO", name+" lost connection: Server closed")
+		say("Server thread/INFO", "System chat: "+name+" left the game")
+	}
+	say("Server thread/INFO", "Saving worlds")
+	say("Server thread/INFO", "Saving chunks for level 'ServerLevel[world]'/minecraft:overworld")
+	time.Sleep(delay - delay/4)
+}
+
+// tell is the command tellraw, for everybody.
+func tell(rest string) {
+	var message struct{ Text string }
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(rest, "@a ")), &message); err != nil || !strings.HasPrefix(rest, "@a ") {
+		say("Server thread/INFO", "Invalid chat component")
+		return
+	}
+	if len(readPlayers()) == 0 {
+		say("Server thread/INFO", "System chat: No player was found")
+		return
+	}
+	told(message.Text)
+}
+
+func told(text string) {
+	f, err := os.OpenFile("told.txt", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "testserver:", err)
+		return
+	}
+	defer f.Close()
+	fmt.Fprintln(f, time.Now().UnixMilli(), text)
 }
 
 func inheritedThings() string {
@@ -208,7 +249,7 @@ func openLog() error {
 }
 
 // console answers commands until it is told to stop.
-func console(mode string) {
+func console(mode string, delay time.Duration) {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(nil, 1<<20)
 	for in.Scan() {
@@ -222,6 +263,8 @@ func console(mode string) {
 			say("Server thread/INFO", rest)
 		case "say":
 			say("Server thread/INFO", "[Server] "+rest)
+		case "tellraw":
+			tell(rest)
 		case "whitelist":
 			_, name, _ := strings.Cut(rest, " ")
 			say("Server thread/INFO", "Added "+name+" to the whitelist")
@@ -245,6 +288,7 @@ func console(mode string) {
 			n, _ := strconv.Atoi(rest)
 			fmt.Print(strings.Repeat("x", n))
 		case "stop":
+			told("stop")
 			if mode == "ignore-stop" || mode == "ignore-all" {
 				continue
 			}
@@ -252,7 +296,7 @@ func console(mode string) {
 				gameCrash(savedReport)
 			}
 			say("Server thread/INFO", "Stopping the server")
-			say("Server thread/INFO", "Stopping server")
+			stopping(mode, delay)
 			os.Exit(0)
 		default:
 			say("Server thread/INFO", "Unknown or incomplete command, see below for error")
