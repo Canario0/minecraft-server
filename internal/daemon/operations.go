@@ -16,6 +16,7 @@ const (
 	opStart   = "start"
 	opStop    = "stop"
 	opRestart = "restart"
+	opReload  = "reload" // a handoff; not in the history
 )
 
 // errReplaced is why an operation was cancelled if a stop took over.

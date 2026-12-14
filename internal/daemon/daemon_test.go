@@ -43,15 +43,26 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	javaHome = dir
-	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", filepath.Join(dir, "bin", "java"), "../testserver")
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	out, err := cmd.CombinedOutput()
+	build := func(args ...string) (out []byte, err error) {
+		cmd := exec.Command("go", append([]string{"build", "-buildvcs=false"}, args...)...)
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		return cmd.CombinedOutput()
+	}
+	out, err := build("-o", filepath.Join(dir, "bin", "java"), "../testserver")
+	for _, v := range []string{oldVersion, newVersion} {
+		if err == nil {
+			out, err = build("-o", program(v), "-ldflags", "-X main.version="+v, "../../cmd/mcsctl")
+		}
+	}
+	if err == nil {
+		out, err = build("-o", program("late"), "./testdata/late")
+	}
 	if err == nil {
 		err = os.WriteFile(filepath.Join(dir, "release"), []byte("JAVA_VERSION=\"25.0.1\"\n"), 0o644)
 	}
 	code := 1
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "prepare the fake Java: %v\n%s", err, out)
+		fmt.Fprintf(os.Stderr, "prepare the programs: %v\n%s", err, out)
 	} else {
 		code = m.Run()
 	}
@@ -172,7 +183,7 @@ type running struct {
 
 func (m *machine) boot() *running {
 	m.t.Helper()
-	d, err := open(m.p, "1.2.3", m.o)
+	d, err := open(m.p, "1.2.3", m.o, nil)
 	must(m.t, err)
 	if m.prepare != nil {
 		m.prepare(d)
@@ -1072,7 +1083,7 @@ func TestCheck(t *testing.T) {
 			}
 			root := filepath.Dir(m.p.ServerDir)
 			before := tree(t, root)
-			wantKey(t, Check(m.p), tt.want...)
+			wantKey(t, check(m.p, 1000, io.Discard), tt.want...)
 			if after := tree(t, root); !maps.Equal(before, after) {
 				t.Error("something changed")
 			}

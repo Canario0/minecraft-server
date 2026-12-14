@@ -76,14 +76,16 @@ type process struct {
 	os     *os.Process
 	stdin  input
 	stdout *os.File
-	read   chan struct{} // closed when nobody reads stdout any more
+	read   chan struct{} // closed when nobody reads stdout any more; another one after Resume
+	ended  bool          // it is being collected, so it cannot be handed over; guarded by Supervisor.mu
 
 	newWorld bool // it has to create the world
 	killed   bool // by Kill; guarded by Supervisor.mu
 
 	// These belong to the goroutine that reads stdout until read is closed.
-	ready bool // it was running at some point; written with Supervisor.mu
-	diag  diagnosis
+	console *console
+	ready   bool // it was running at some point; written with Supervisor.mu
+	diag    diagnosis
 	// What the game said about its own crash, before or after being ready.
 	crashed bool
 	report  string // file name, if it was saved
@@ -117,10 +119,14 @@ func (e exit) String() string {
 // with 143.
 func (e exit) termed() bool { return e.signal == syscall.SIGTERM || e.code == 128+int(syscall.SIGTERM) }
 
-// run is the goroutine of a session.
-func (s *Supervisor) run(ss *session) {
-	for first := true; ; first = false {
-		p, transient, err := s.launch(ss, first)
+// run is the goroutine of a session. p is nil unless Java is already running.
+func (s *Supervisor) run(ss *session, p *process) {
+	for first := p == nil; ; first = false {
+		var transient bool
+		var err error
+		if p == nil {
+			p, transient, err = s.launch(ss, first)
+		}
 		if first {
 			ss.launchErr = err
 		}
@@ -133,6 +139,7 @@ func (s *Supervisor) run(ss *session) {
 				close(ss.launched)
 			}
 			final, phase, reason = s.settle(ss, p, s.watch(ss, p))
+			p = nil
 		case errors.Is(err, ErrStartCancelled):
 			final, phase = true, Stopped
 		case first || !transient:
@@ -262,13 +269,20 @@ func (s *Supervisor) exec(ss *session, name string, args []string) (*process, er
 		stdoutR.Close()
 		return nil, err
 	}
-	p := &process{os: cmd.Process, stdin: input{f: stdinW}, stdout: stdoutR, read: make(chan struct{})}
+	p := &process{os: cmd.Process, stdin: input{f: stdinW}, stdout: stdoutR}
 	s.proc, s.termedAt, s.gaveUp = p, time.Time{}, false
-	go func() {
-		defer close(p.read)
-		newConsole(stdoutR).read(func(line string) { s.line(p, line) })
-	}()
+	s.startReading(p, newConsole(stdoutR))
 	return p, nil
+}
+
+// startReading passes on what Java writes. mu must be held.
+func (s *Supervisor) startReading(p *process, c *console) {
+	read := make(chan struct{})
+	p.console, p.read = c, read
+	go func() {
+		defer close(read)
+		c.read(func(line string) { s.line(p, line) })
+	}()
 }
 
 // line handles a line that Java wrote.
@@ -294,16 +308,7 @@ func (s *Supervisor) line(p *process, line string) {
 // watch waits for Java to exit, passing on the request to stop if it comes.
 func (s *Supervisor) watch(ss *session, p *process) exit {
 	exited := make(chan exit, 1)
-	go func() {
-		e := exit{code: -1}
-		if st, err := p.os.Wait(); err == nil {
-			e.code = st.ExitCode()
-			if ws, ok := st.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-				e.signal = ws.Signal()
-			}
-		}
-		exited <- e
-	}()
+	go func() { exited <- s.collect(p) }()
 	slow := time.NewTimer(s.o.StartTimeout(p.newWorld))
 	defer slow.Stop()
 
@@ -329,6 +334,30 @@ func (s *Supervisor) watch(ss *session, p *process) exit {
 			s.mu.Unlock()
 		}
 	}
+}
+
+// collect waits for Java to exit and returns how it did. If this is detached then, it
+// leaves that for whoever takes over, unless that is Resume.
+func (s *Supervisor) collect(p *process) exit {
+	waitExit(p.os.Pid)
+	for {
+		s.mu.Lock()
+		resumed := s.detached
+		p.ended = resumed == nil
+		s.mu.Unlock()
+		if resumed == nil {
+			break
+		}
+		<-resumed
+	}
+	e := exit{code: -1}
+	if st, err := p.os.Wait(); err == nil {
+		e.code = st.ExitCode()
+		if ws, ok := st.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			e.signal = ws.Signal()
+		}
+	}
+	return e
 }
 
 func (s *Supervisor) askToStop(ss *session, p *process) {

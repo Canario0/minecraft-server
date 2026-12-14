@@ -9,7 +9,12 @@
 // of players.txt and after what waitForLate does, log, which logs the rest of the line, say, whitelist add, op,
 // stop, crash, which exits with code 1, and crash-report and crash-unsaved, which
 // fail like the game itself, with code 0. SIGTERM says that it stops, writes
-// saved.txt and exits with code 143. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
+// saved.txt and exits with code 143. half writes the rest of the line to stdout
+// without ending it, long does it with as many letters as it says, and crashing
+// prints a crash and goes on. stderr writes the rest of the line there.
+//
+// It leaves in inherited.txt what its parent should not have passed on: open files and
+// variables about handoffs. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
 // when its stdin is closed, so it never outlives a test that died; mode ignore-all
 // ignores everything else.
 //
@@ -28,9 +33,12 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const floodLines = 100_000
@@ -38,6 +46,7 @@ const floodLines = 100_000
 var output io.Writer = os.Stdout
 
 func main() {
+	inherited := inheritedThings() // before opening anything
 	mode := os.Getenv("FAKE_MODE")
 	if mode == "hold-stdout" { // the child of mode grandchild
 		time.Sleep(30 * time.Second)
@@ -55,6 +64,11 @@ func main() {
 	lock := lockDir()
 	defer lock.Close() // keeps it reachable: the lock goes with the file
 
+	if err := os.WriteFile("inherited.txt", []byte(inherited), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "testserver:", err)
+	}
+
+	signal.Ignore(syscall.SIGPIPE) // like Java
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
 	go func() {
@@ -125,6 +139,23 @@ func main() {
 		grandchild()
 	}
 	console(mode)
+}
+
+func inheritedThings() string {
+	var b strings.Builder
+	for fd := 3; fd < 256; fd++ {
+		// With close-on-exec it is of this process, like the one of Go's runtime.
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
+		if err == nil && flags&unix.FD_CLOEXEC == 0 {
+			fmt.Fprintln(&b, "file", fd)
+		}
+	}
+	for _, v := range os.Environ() {
+		if strings.HasPrefix(v, "MCSCTL_HANDOFF") {
+			fmt.Fprintln(&b, v)
+		}
+	}
+	return b.String()
 }
 
 func lockDir() *os.File {
@@ -201,6 +232,15 @@ func console(mode string) {
 		case "crash-unsaved":
 			gameCrash("We were unable to save this crash report to disk.")
 			os.Exit(0) // like the real one
+		case "crashing":
+			gameCrash(savedReport)
+		case "stderr":
+			fmt.Fprintln(os.Stderr, rest)
+		case "half":
+			fmt.Print(rest)
+		case "long":
+			n, _ := strconv.Atoi(rest)
+			fmt.Print(strings.Repeat("x", n))
 		case "stop":
 			if mode == "ignore-stop" || mode == "ignore-all" {
 				continue
@@ -215,6 +255,9 @@ func console(mode string) {
 			say("Server thread/INFO", "Unknown or incomplete command, see below for error")
 		}
 	}
+	// Minecraft goes on without its console. This does too, but not for long, so that
+	// nothing is left behind if the tests are killed.
+	time.Sleep(orphanLife)
 	os.Exit(1)
 }
 
@@ -245,6 +288,8 @@ func raw(line string) { fmt.Fprintln(output, line) }
 func say(source, text string) {
 	fmt.Fprintf(output, "[%s] [%s]: %s\n", time.Now().Format("15:04:05"), source, text)
 }
+
+const orphanLife = 15 * time.Second
 
 const savedReport = "This crash report has been saved to: /srv/minecraft/crash-reports/crash-2026-12-13_22.33.22-server.txt"
 

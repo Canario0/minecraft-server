@@ -19,7 +19,10 @@ import (
 	"github.com/Canario0/minecraft-server/internal/handoff"
 )
 
-const child = `while read l; do echo "got $l"; [ "$l" = stop ] && exit 7; done`
+// child tells in a file that it got a SIGTERM. Like Minecraft, it does not end just
+// because its input does, but this one does not go on for long.
+const child = `trap 'echo saved > "$1"; exit 0' TERM; while read l; do echo "got $l"; [ "$l" = stop ] && exit 7; done
+for i in 1 2 3 4 5 6 7 8 9; do sleep 0.5; done`
 
 var version = "dev"
 
@@ -33,6 +36,7 @@ type report struct {
 	NotifySocket string
 	Leaked       []string
 	ChildExit    int
+	ChildrenDie  bool // with SIGTERM
 }
 
 func main() {
@@ -47,6 +51,13 @@ func run(socket string) error {
 	if err != nil {
 		return err
 	}
+	if d, err := time.ParseDuration(os.Getenv("RELAY_DELAY")); err == nil && p != nil {
+		time.Sleep(d)
+	}
+	signals := handoff.Watch()
+	if p != nil {
+		p.Guard.Dismiss()
+	}
 	r := report{Version: version, PID: os.Getpid(), NotifySocket: os.Getenv("NOTIFY_SOCKET")}
 	if p == nil {
 		if files, r.ChildPID, err = start(socket); err != nil {
@@ -57,6 +68,9 @@ func run(socket string) error {
 		if err := resume(p, files, &r); err != nil {
 			return err
 		}
+	}
+	if r.ChildrenDie, err = childrenDie(); err != nil {
+		return err
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
 		return err
@@ -69,7 +83,7 @@ func run(socket string) error {
 		return err
 	}
 	if next, ok := strings.CutPrefix(strings.TrimSpace(line), "exec "); ok {
-		return relay(next, socket, files, r)
+		return relay(next, socket, files, r, signals)
 	}
 	return stop(files, r)
 }
@@ -83,7 +97,7 @@ func start(socket string) (map[string]*os.File, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	cmd := exec.Command("sh", "-c", child)
+	cmd := exec.Command("sh", "-c", child, "sh", socket+".saved")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return nil, 0, err
@@ -103,7 +117,7 @@ func start(socket string) (map[string]*os.File, int, error) {
 }
 
 // relay leaves the child's output half read and replaces the process.
-func relay(next, socket string, files map[string]*os.File, r report) error {
+func relay(next, socket string, files map[string]*os.File, r report, signals *handoff.Signals) error {
 	if _, err := io.WriteString(files["stdin"], "split-line\n"); err != nil {
 		return err
 	}
@@ -122,7 +136,19 @@ func relay(next, socket string, files map[string]*os.File, r report) error {
 		ChildPID: r.ChildPID,
 		Pending:  pending,
 		Data:     data,
-	})
+	}, signals)
+}
+
+// childrenDie starts a child that sends itself a SIGTERM.
+func childrenDie() (bool, error) {
+	var out strings.Builder
+	cmd := exec.Command("sh", "-c", "kill -TERM $$; echo alive")
+	cmd.Stdout = &out
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	cmd.Wait()
+	return out.Len() == 0, nil
 }
 
 func resume(p *handoff.Payload, files map[string]*os.File, r *report) error {

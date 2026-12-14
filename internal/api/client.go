@@ -96,8 +96,7 @@ func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) e
 	}
 	defer resp.Body.Close()
 	var failed []i18n.Message
-	lines := bufio.NewScanner(resp.Body)
-	lines.Buffer(nil, maxProgress)
+	lines := wholeLines(resp.Body)
 	for lines.Scan() {
 		var p Progress
 		if err := json.Unmarshal(lines.Bytes(), &p); err != nil {
@@ -120,6 +119,20 @@ func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) e
 		return err
 	}
 	return ErrInterrupted
+}
+
+// wholeLines reads lines, without the last one if it has no end: the service went away
+// while it was writing it.
+func wholeLines(r io.Reader) *bufio.Scanner {
+	lines := bufio.NewScanner(r)
+	lines.Buffer(nil, maxProgress)
+	lines.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if atEOF && bytes.IndexByte(data, '\n') < 0 {
+			return len(data), nil, nil
+		}
+		return bufio.ScanLines(data, atEOF)
+	})
+	return lines
 }
 
 // Logs returns a page of the logs: see logs.Before. Whoever shows any line must
@@ -167,8 +180,7 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 		return knownError(err)
 	}
 	defer resp.Body.Close()
-	lines := bufio.NewScanner(resp.Body)
-	lines.Buffer(nil, maxProgress)
+	lines := wholeLines(resp.Body)
 	for lines.Scan() {
 		var s streamed
 		if err := json.Unmarshal(lines.Bytes(), &s); err != nil {

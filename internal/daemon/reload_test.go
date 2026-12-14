@@ -1,0 +1,1031 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/handoff"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+const (
+	oldVersion = "1.0.0"
+	newVersion = "2.0.0"
+)
+
+// program is where TestMain leaves each version of mcsctl, and late.
+func program(name string) string { return filepath.Join(javaHome, "mcsctl-"+name) }
+
+// service is a real mcsctl serve.
+type service struct {
+	*api.Client
+	m      *machine
+	bin    string // where it is installed
+	cmd    *exec.Cmd
+	exited chan struct{} // closed when it ends
+}
+
+// installed puts a file in the place of mcsctl, like a package does.
+func (s *service) install(file string) {
+	s.m.t.Helper()
+	data, err := os.ReadFile(file)
+	must(s.m.t, err)
+	s.write(string(data), 0o755)
+}
+
+func (s *service) write(content string, mode os.FileMode) {
+	s.m.t.Helper()
+	must(s.m.t, os.WriteFile(s.bin+".new", []byte(content), mode))
+	must(s.m.t, os.Rename(s.bin+".new", s.bin))
+}
+
+// script installs a shell script. $check is whether it is being checked.
+func (s *service) script(body string) {
+	s.write("#!/bin/sh\n[ \"$2\" = --check ] && check=yes\n"+body+"\n", 0o755)
+}
+
+// serve starts the old version.
+func (m *machine) serve() *service {
+	t := m.t
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("the service does not run as root")
+	}
+	root := filepath.Dir(m.p.StateDir)
+	for k, v := range map[string]string{
+		"MCSCTL_SERVER_DIR": m.p.ServerDir, "MCSCTL_CONFIG": m.p.Config, "MCSCTL_STATE_DIR": m.p.StateDir, "MCSCTL_SOCKET": m.p.Socket,
+		"LC_ALL": "C", "SYSTEMD_EXEC_PID": "",
+		"LATE_BEGUN": filepath.Join(root, "begun"), "LATE_GO": filepath.Join(root, "go"), "LATE_REAL": program(newVersion),
+	} {
+		t.Setenv(k, v)
+	}
+	s := &service{Client: api.Dial(m.p.Socket), m: m, bin: filepath.Join(root, "mcsctl"), exited: make(chan struct{})}
+	s.install(program(oldVersion))
+	s.cmd = exec.Command(s.bin, "serve")
+	s.cmd.Stderr = m.o.stderr
+	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	must(t, s.cmd.Start())
+	group := -s.cmd.Process.Pid
+	// Nothing may outlive the tests, not even if they end without cleaning up.
+	watchdog := exec.Command("/bin/sh", "-c", "read x; kill -KILL -- "+strconv.Itoa(group))
+	stdin, err := watchdog.StdinPipe()
+	must(t, err)
+	must(t, watchdog.Start())
+	go func() { s.cmd.Wait(); close(s.exited) }()
+	t.Cleanup(func() {
+		syscall.Kill(group, syscall.SIGKILL) // it has no effect if all went well
+		<-s.exited
+		eventually(t, "all the processes end", func() bool { return syscall.Kill(group, 0) != nil })
+		watchdog.Process.Kill() // before its stdin is closed
+		watchdog.Wait()
+		stdin.Close()
+		if _, err := os.Stat(filepath.Join(m.p.ServerDir, "two-servers.txt")); err == nil {
+			t.Error("there were two servers at once")
+		}
+		if t.Failed() {
+			t.Logf("log:\n%s", m.logged())
+		}
+	})
+	eventually(t, "it answers", func() bool { _, err := s.Status(t.Context()); return err == nil })
+	return s
+}
+
+// running installs a server and waits until it runs.
+func (m *machine) serveRunning() *service {
+	m.t.Helper()
+	if _, err := os.Stat(m.p.ServerDir); err != nil {
+		m.install()
+	}
+	s := m.serve()
+	s.until("running")
+	return s
+}
+
+func (s *service) status() api.Status {
+	s.m.t.Helper()
+	st, err := s.Status(s.m.t.Context())
+	must(s.m.t, err)
+	return st
+}
+
+func (s *service) until(phase string) api.Status {
+	s.m.t.Helper()
+	var st api.Status
+	eventually(s.m.t, phase, func() bool { st = s.status(); return st.Phase == phase })
+	return st
+}
+
+func (s *service) signal(sig syscall.Signal) {
+	s.m.t.Helper()
+	must(s.m.t, s.cmd.Process.Signal(sig))
+}
+
+// java returns the PID of Minecraft, from the last line of the log that has one.
+func (s *service) java() int {
+	s.m.t.Helper()
+	log := s.m.logged()
+	i := strings.LastIndex(log, ", PID ")
+	if i < 0 {
+		s.m.t.Fatal("no PID in the log")
+	}
+	digits, _, _ := strings.Cut(log[i+len(", PID "):], "\n")
+	pid, err := strconv.Atoi(strings.TrimRight(digits, ":"))
+	must(s.m.t, err)
+	return pid
+}
+
+// takeovers is how many times a service has gone on from another.
+func (s *service) takeovers() int { return strings.Count(s.m.logged(), " goes on from ") }
+
+// reload asks for a handoff and waits until it is done.
+func (s *service) reload() {
+	s.m.t.Helper()
+	n := s.takeovers()
+	s.signal(syscall.SIGHUP)
+	eventually(s.m.t, "another mcsctl takes over", func() bool { return s.takeovers() > n })
+}
+
+// refused asks for a handoff that must fail, and returns the warnings.
+func (s *service) refused() []i18n.Message {
+	s.m.t.Helper()
+	n := strings.Count(s.m.logged(), "mcsctl 1.0.0 goes on: ")
+	s.signal(syscall.SIGHUP)
+	eventually(s.m.t, "the old one goes on", func() bool { return strings.Count(s.m.logged(), "mcsctl 1.0.0 goes on: ") > n })
+	st := s.status()
+	if st.Version != oldVersion {
+		s.m.t.Errorf("version %s", st.Version)
+	}
+	return st.Warnings
+}
+
+// answers checks that commands reach Minecraft and come back.
+func (s *service) answers() {
+	s.m.t.Helper()
+	lines, err := s.Command(s.m.t.Context(), "list")
+	if err != nil || !strings.Contains(strings.Join(lines, "\n"), "players online") {
+		s.m.t.Errorf("list: %q %v", lines, err)
+	}
+}
+
+// stopAndCheck ends the service as systemd does, but only with a signal to the
+// service, and checks that the world was saved.
+func (s *service) stopAndCheck() {
+	s.m.t.Helper()
+	s.signal(syscall.SIGTERM)
+	s.ended()
+	if code := s.cmd.ProcessState.ExitCode(); code != 0 {
+		s.m.t.Errorf("exit status %d", code)
+	}
+	s.saved()
+}
+
+func (s *service) ended() {
+	s.m.t.Helper()
+	select {
+	case <-s.exited:
+	case <-time.After(patience):
+		s.m.t.Fatal("it does not exit")
+	}
+}
+
+// saved checks that Minecraft got a SIGTERM and that it was not taken for a crash.
+func (s *service) saved() {
+	s.m.t.Helper()
+	eventually(s.m.t, "the world is saved", func() bool { _, err := os.Stat(filepath.Join(s.m.p.ServerDir, "saved.txt")); return err == nil })
+	if st := s.m.state().Get(); len(st.Crashes) != 0 || st.StoppedOnPurpose {
+		s.m.t.Errorf("state %+v", st)
+	}
+}
+
+// stops is how many times Minecraft has said that it stops, in all its logs.
+func (m *machine) stops() int {
+	n := 0
+	must(m.t, logs.Search(m.t.Context(), m.p.ServerDir, logs.Query{Text: "Stopping server"}, func(logs.Line) error { n++; return nil }))
+	return n
+}
+
+// inLate gets to the moment when nobody is in charge. go on ends it.
+func (s *service) inLate() (goOn func()) {
+	s.m.t.Helper()
+	os.Remove(os.Getenv("LATE_BEGUN"))
+	os.Remove(os.Getenv("LATE_GO"))
+	s.install(program("late"))
+	s.signal(syscall.SIGHUP)
+	eventually(s.m.t, "the new program starts", func() bool { _, err := os.Stat(os.Getenv("LATE_BEGUN")); return err == nil })
+	return func() { s.m.t.Helper(); must(s.m.t, os.WriteFile(os.Getenv("LATE_GO"), nil, 0o644)) }
+}
+
+func TestReloadKeepsMinecraft(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	m.writeConfig("[server]\nmemory = \"1G\"\n")
+	notified := filepath.Join(filepath.Dir(m.p.StateDir), "n")
+	l, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: notified, Net: "unixgram"})
+	must(t, err)
+	defer l.Close()
+	t.Setenv("NOTIFY_SOCKET", notified)
+	s := m.serveRunning()
+	before, java := s.status(), s.java()
+
+	// What is for the next start of Minecraft must not change what is said of this one.
+	m.writeConfig("[server]\nmemory = \"3G\"\n")
+	m.gameAt("127.0.0.1:1")
+	s.install(program(newVersion))
+	s.reload()
+
+	after := s.status()
+	if after.Version != newVersion || before.Version != oldVersion {
+		t.Errorf("version %s, it was %s", after.Version, before.Version)
+	}
+	if after.Phase != "running" || !after.Since.Equal(before.Since) || after.MaxHeapBytes != 1<<30 || len(after.Warnings) != 0 {
+		t.Errorf("%+v\nit was\n%+v", after, before)
+	}
+	if s.java() != java || !strings.Contains(m.logged(), fmt.Sprintf("goes on from 1.0.0; minecraft: running, PID %d\n", java)) {
+		t.Error("Minecraft has another PID")
+	}
+	s.answers()
+	if st, err := s.StatusWithPlayers(t.Context()); err != nil || st.Players == nil || !slices.Equal(st.Players.Names, []string{"Ana"}) {
+		t.Errorf("players %+v %v", st.Players, err)
+	}
+	g.wantLists(2)
+	if n := m.stops(); n != 0 {
+		t.Errorf("Minecraft was told to stop %d times", n)
+	}
+	s.stopAndCheck()
+	var got []string
+	for range 3 {
+		b := make([]byte, 100)
+		l.SetReadDeadline(time.Now().Add(patience))
+		n, err := l.Read(b)
+		must(t, err)
+		got = append(got, strings.SplitN(string(b[:n]), "\n", 2)[0])
+	}
+	if !slices.Equal(got, []string{"READY=1", "READY=1", "STOPPING=1"}) {
+		t.Errorf("systemd was told %q", got)
+	}
+}
+
+// followAll follows the log from the start, as the commands do, until a line has text.
+func (s *service) followAll(text string) (got []string, interruptions int) {
+	s.m.t.Helper()
+	var at logs.Cursor
+	for end := time.Now().Add(2 * patience); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		err := s.Follow(s.m.t.Context(), at, func(l logs.Line) error {
+			at = l.At
+			got = append(got, l.Text)
+			if strings.Contains(l.Text, text) {
+				return io.EOF
+			}
+			return nil
+		})
+		switch err {
+		case io.EOF:
+			return got, interruptions
+		case api.ErrInterrupted, api.ErrNoDaemon:
+			interruptions++
+		default:
+			s.m.t.Fatalf("after %d lines: %v", len(got), err)
+		}
+	}
+	s.m.t.Fatalf("no %q in %d lines", text, len(got))
+	return
+}
+
+func TestReloadUnderLoad(t *testing.T) {
+	m := newMachine(t)
+	t.Setenv("FAKE_MODE", "flood")
+	s := m.serveRunning()
+	followed := make(chan struct{})
+	var got []string
+	var interruptions int
+	go func() {
+		defer close(followed)
+		got, interruptions = s.followAll("flood 100000")
+	}()
+	s.install(program(newVersion))
+	for done := false; !done; {
+		s.reload()
+		select {
+		case <-followed:
+			done = true
+		default:
+		}
+	}
+	i := slices.IndexFunc(got, func(l string) bool { return strings.HasSuffix(l, ": flood 1") })
+	if i < 0 || len(got)-i != 100_000 {
+		t.Fatalf("%d lines, the flood begins at %d", len(got), i)
+	}
+	for n, l := range got[i:] {
+		if l != fmt.Sprintf("[00:00:00] [Server thread/INFO]: flood %d", n+1) {
+			t.Fatalf("line %d is %q", n+1, l)
+		}
+	}
+	t.Logf("%d handoffs, %d interruptions", s.takeovers(), interruptions)
+	if interruptions == 0 {
+		t.Error("no handoff came while following")
+	}
+	s.answers()
+}
+
+func TestReloadBrokenBinary(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	s := m.serveRunning()
+	java := s.java()
+	for name, tt := range map[string]struct {
+		install func()
+		want    string
+	}{
+		"fails":          {func() { s.script("echo 'it is broken' >&2; exit 1") }, "it is broken"},
+		"says nothing":   {func() { s.script("exit 0") }, "does not accept"},
+		"says nonsense":  {func() { s.script("while :; do echo nonsense; done | head -c 10000000; exit 0") }, "nonsense"},
+		"hangs":          {func() { s.script("sleep 60") }, "deadline"},
+		"not executable": {func() { s.write("#!/bin/sh\nexit 0\n", 0o644) }, "permission denied"},
+		"another kind of machine": {func() {
+			s.write("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x16\x00"+strings.Repeat("\x00", 100), 0o755)
+		}, "mcsctl: "},
+		"missing": {func() { must(t, os.Remove(s.bin)) }, "no such file"},
+		"cannot read the settings": {func() {
+			s.install(program(newVersion))
+			m.writeConfig("[server]\nmemory = 7\n")
+		}, "server.memory"},
+	} {
+		tt.install()
+		begin := time.Now()
+		warnings := s.refused()
+		var keys []string
+		for _, w := range warnings {
+			keys = append(keys, w.Key)
+		}
+		i := slices.Index(keys, "daemon.not_replaced")
+		if i < 0 || i+1 == len(keys) || keys[i+1] != "daemon.reload_failed" || !strings.Contains(warnings[i+1].Args[0], tt.want) {
+			t.Errorf("%s: warnings %+v", name, warnings)
+		}
+		if took := time.Since(begin); took > 15*time.Second {
+			t.Errorf("%s: it took %v", name, took)
+		}
+		if st := s.status(); st.Phase != "running" || s.java() != java {
+			t.Errorf("%s: %+v", name, st)
+		}
+		s.answers()
+		must(t, os.RemoveAll(m.p.Config))
+	}
+	s.install(program(newVersion))
+	s.reload()
+	if st := s.status(); st.Version != newVersion || len(st.Warnings) != 0 {
+		t.Errorf("after a good one: %+v", st)
+	}
+	s.answers()
+	s.stopAndCheck()
+}
+
+func TestReloadExecFails(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	java := s.java()
+	following := make(chan []string, 1)
+	go func() { got, _ := s.followAll("the end"); following <- got }()
+	for range 3 {
+		s.script(`rm "$0"; echo "mcsctl: handoff accepted"`)
+		if w := s.refused(); len(w) != 2 || !strings.Contains(w[1].Args[0], "no such file") || !strings.Contains(w[1].Args[0], "exec") {
+			t.Errorf("warnings %+v", w)
+		}
+		s.answers()
+	}
+	if st := s.status(); st.Phase != "running" || s.java() != java {
+		t.Errorf("%+v", st)
+	}
+	_, err := s.Command(t.Context(), "log the end")
+	must(t, err)
+	if got := <-following; strings.Count(strings.Join(got, "\n"), "players online") != 3 {
+		t.Errorf("a follower got %q", got)
+	}
+	// A crash is still noticed, and commands are not mixed.
+	s.Command(t.Context(), "crash")
+	eventually(t, "a restart", func() bool { return s.java() != java && s.status().Phase == "running" })
+	must(t, s.Stop(t.Context()))
+	if st := m.state().Get(); len(st.Crashes) != 1 || !st.StoppedOnPurpose {
+		t.Errorf("%+v", st)
+	}
+	must(t, s.Start(t.Context()))
+	s.stopAndCheck2(1)
+}
+
+// stopAndCheck2 is stopAndCheck after some crashes.
+func (s *service) stopAndCheck2(crashes int) {
+	s.m.t.Helper()
+	s.signal(syscall.SIGTERM)
+	s.ended()
+	if _, err := os.Stat(filepath.Join(s.m.p.ServerDir, "saved.txt")); err != nil || len(s.m.state().Get().Crashes) != crashes {
+		s.m.t.Errorf("%v, state %+v", err, s.m.state().Get())
+	}
+}
+
+func TestReloadWhileStarting(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	t.Setenv("FAKE_MODE", "slow")
+	t.Setenv("FAKE_DELAY", "1s")
+	s := m.serve()
+	s.install(program(newVersion))
+	s.signal(syscall.SIGHUP)
+	for range 5 {
+		if st := s.status(); st.Phase != "starting" || st.Version != oldVersion {
+			t.Errorf("%s in %s", st.Version, st.Phase)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	eventually(t, "the new version", func() bool { return s.status().Version == newVersion })
+	if st := s.status(); st.Phase != "running" || m.stops() != 0 {
+		t.Errorf("%+v", st)
+	}
+	s.answers()
+
+	// And one that fails.
+	t.Run("failed", func(t *testing.T) {
+		m := newMachine(t)
+		m.install()
+		t.Setenv("FAKE_MODE", "eula")
+		s := m.serve()
+		s.install(program(newVersion))
+		s.reload()
+		if st := s.status(); st.Phase != "failed" || st.Reason.Key != "supervisor.eula" || st.Version != newVersion {
+			t.Errorf("%+v", st)
+		}
+	})
+}
+
+func TestReloadThenCrash(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	s.install(program(newVersion))
+	s.reload()
+	first := s.java()
+	s.Command(t.Context(), "crash")
+	eventually(t, "a restart", func() bool { return s.java() != first && s.status().Phase == "running" })
+	if st := m.state().Get(); len(st.Crashes) != 1 || st.StoppedOnPurpose {
+		t.Errorf("%+v", st)
+	}
+	s.answers()
+	// That Java began after a handoff.
+	if data, err := os.ReadFile(filepath.Join(m.p.ServerDir, "inherited.txt")); err != nil || len(data) > 0 {
+		t.Errorf("it inherited %q %v", data, err)
+	}
+	if status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", s.java())); err == nil {
+		for line := range strings.Lines(string(status)) {
+			name, value, _ := strings.Cut(strings.TrimSpace(line), ":\t")
+			set, _ := strconv.ParseUint(value, 16, 64)
+			if bad := uint64(1<<(syscall.SIGTERM-1) | 1<<(syscall.SIGINT-1) | 1<<(syscall.SIGHUP-1)); (name == "SigBlk" || name == "SigIgn") && set&bad != 0 {
+				t.Errorf("it began with %s", line)
+			}
+		}
+	} else if runtime.GOOS == "linux" {
+		t.Error(err)
+	}
+	s.reload()
+	s.answers()
+	s.stopAndCheck2(1)
+}
+
+func TestReloadKeepsJVMErrors(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	s.install(program(newVersion))
+	s.reload()
+	must(t, func() error { _, err := s.Command(t.Context(), "stderr something from the JVM"); return err }())
+	eventually(t, "the error", func() bool { return strings.Contains(m.logged(), "\nsomething from the JVM\n") })
+}
+
+// files returns the open files of a process.
+func files(t *testing.T, pid int) string {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		entries, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
+		must(t, err)
+		return fmt.Sprint(len(entries))
+	}
+	out, err := exec.Command("lsof", "-a", "-d", "0-1000", "-F", "f", "-p", strconv.Itoa(pid)).Output()
+	must(t, err)
+	return fmt.Sprint(bytes.Count(out, []byte("\nf")))
+}
+
+func TestReloadTwentyTimes(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	java := s.java()
+	count := func() string {
+		// The watch on the settings begins a little later than the rest.
+		last := ""
+		eventually(t, "nothing is being opened", func() bool {
+			time.Sleep(50 * time.Millisecond)
+			now := files(t, s.cmd.Process.Pid)
+			same := now == last
+			last = now
+			return same
+		})
+		return last
+	}
+	first, firstJava := "", files(t, java)
+	for i := range 20 {
+		v := []string{newVersion, oldVersion}[i%2]
+		s.install(program(v))
+		s.reload()
+		if st := s.status(); st.Version != v || st.Phase != "running" {
+			t.Fatalf("%d: %+v", i, st)
+		}
+		if i == 0 {
+			first = count()
+		}
+	}
+	if last := count(); last != first {
+		t.Errorf("%s open files, after the first one %s", last, first)
+	}
+	if now := files(t, java); now != firstJava || s.java() != java {
+		t.Errorf("Minecraft has %s open files, it had %s", now, firstJava)
+	}
+	s.answers()
+	if entries, err := os.ReadDir(m.p.StateDir); err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return strings.Contains(e.Name(), ".tmp-") }) {
+		t.Errorf("%v %v", entries, err)
+	}
+	// No child is left, like the guards.
+	out, _ := exec.Command("ps", "-A", "-o", "ppid=").Output()
+	children := 0
+	for line := range strings.Lines(string(out)) {
+		if strings.TrimSpace(line) == strconv.Itoa(s.cmd.Process.Pid) {
+			children++
+		}
+	}
+	if len(out) > 0 && children != 1 {
+		t.Errorf("%d children", children)
+	}
+	s.stopAndCheck()
+}
+
+func TestReloadManyRequests(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	java := s.java()
+	s.install(program(newVersion))
+	for range 300 {
+		s.signal(syscall.SIGHUP)
+		time.Sleep(time.Duration(rand.IntN(5)) * time.Millisecond)
+	}
+	s.reload()
+	if st := s.status(); st.Version != newVersion || st.Phase != "running" || len(st.Warnings) != 0 || s.java() != java {
+		t.Errorf("%+v", st)
+	}
+	s.answers()
+	goOn := s.inLate()
+	for range 5 {
+		s.signal(syscall.SIGHUP)
+	}
+	goOn()
+	s.answers() // it waits until somebody answers
+	s.stopAndCheck()
+}
+
+// Whenever the order to exit comes, the world is saved and it is not a crash.
+func TestExitDuringAReload(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		for _, whole := range []bool{false, true} { // systemd tells Minecraft too
+			if whole && sig == syscall.SIGINT {
+				continue // the fake server does not save with it
+			}
+			tell := func(s *service) {
+				if whole {
+					syscall.Kill(-s.cmd.Process.Pid, sig)
+				} else {
+					s.signal(sig)
+				}
+			}
+			t.Run(fmt.Sprintf("nobody is in charge/%v/%v", sig, whole), func(t *testing.T) {
+				s := newMachine(t).serveRunning()
+				s.inLate()
+				tell(s)
+				s.ended()
+				s.saved()
+			})
+			t.Run(fmt.Sprintf("in the check/%v/%v", sig, whole), func(t *testing.T) {
+				s := newMachine(t).serveRunning()
+				s.script(`touch "$LATE_BEGUN"; sleep 30`)
+				s.signal(syscall.SIGHUP)
+				eventually(t, "the check", func() bool { _, err := os.Stat(os.Getenv("LATE_BEGUN")); return err == nil })
+				begin := time.Now()
+				tell(s)
+				s.ended()
+				if took := time.Since(begin); took > 5*time.Second || s.cmd.ProcessState.ExitCode() != 0 {
+					t.Errorf("it took %v, %v", took, s.cmd.ProcessState)
+				}
+				s.saved()
+			})
+			t.Run(fmt.Sprintf("at any moment/%v/%v", sig, whole), func(t *testing.T) {
+				rounds := 15
+				if testing.Short() {
+					rounds = 3
+				}
+				for range rounds {
+					m := newMachine(t)
+					s := m.serveRunning()
+					s.install(program(newVersion))
+					s.signal(syscall.SIGHUP)
+					time.Sleep(time.Duration(rand.Int64N(int64(60 * time.Millisecond))))
+					tell(s)
+					s.ended()
+					s.saved()
+				}
+			})
+		}
+	}
+}
+
+// Minecraft ends when nobody is in charge: what happened must be known afterwards.
+func TestMinecraftEndsDuringAReload(t *testing.T) {
+	for name, tt := range map[string]struct {
+		mode    string
+		sig     syscall.Signal
+		reason  string
+		crashes int
+	}{
+		"killed":    {"", syscall.SIGKILL, "the system ended Minecraft", 1},
+		"SIGTERM":   {"", syscall.SIGTERM, "Minecraft exited unexpectedly", 1},
+		"by itself": {"crash-later", 0, "Minecraft exited unexpectedly", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			t.Setenv("FAKE_MODE", tt.mode)
+			t.Setenv("FAKE_DELAY", "1s")
+			s := m.serveRunning()
+			java := s.java()
+			goOn := s.inLate()
+			if tt.sig != 0 {
+				must(t, syscall.Kill(java, tt.sig))
+			} else {
+				time.Sleep(1200 * time.Millisecond)
+			}
+			goOn()
+			eventually(t, "it is noticed", func() bool { return len(m.state().Get().Crashes) == tt.crashes })
+			eventually(t, "the reason is in the log", func() bool { return strings.Contains(m.logged(), "minecraft: starting: "+tt.reason) })
+			eventually(t, "it starts again", func() bool { return s.java() != java && s.status().Phase == "running" })
+		})
+	}
+}
+
+func TestNobodyGetsInDuringAReload(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	goOn := s.inLate()
+	socket, err := os.Stat(m.p.Socket)
+	must(t, err)
+	out, err := exec.Command(program(oldVersion), "serve").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "already running") {
+		t.Errorf("another service: %v %s", err, out)
+	}
+	// Who comes now is answered by the next one.
+	var clients sync.WaitGroup
+	for range 10 {
+		clients.Go(func() {
+			if st, err := s.Status(t.Context()); err != nil || st.Version != newVersion {
+				t.Errorf("%+v %v", st, err)
+			}
+		})
+		clients.Go(func() {
+			if _, err := s.Command(t.Context(), "say hi"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	time.Sleep(50 * time.Millisecond)
+	goOn()
+	clients.Wait()
+	if now, err := os.Stat(m.p.Socket); err != nil || !os.SameFile(socket, now) {
+		t.Errorf("the socket is another one: %v", err)
+	}
+	s.stopAndCheck()
+}
+
+// A handoff does not wait for who only wants to know the players.
+func TestAskingForPlayersDuringAHandoff(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	r := m.boot()
+	r.until("running")
+	r.d.handing.Store(true)
+	resume, err := r.d.quiet(t.Context())
+	must(t, err)
+	begin := time.Now()
+	st, err := r.StatusWithPlayers(t.Context())
+	if took := time.Since(begin); err != nil || st.Players == nil || st.Players.Online != 1 || st.Players.Names != nil || took > 500*time.Millisecond {
+		t.Errorf("%+v %v after %v", st.Players, err, took)
+	}
+	if _, err := r.Command(t.Context(), "say hi"); err == nil || api.Messages(err)[0].Key != "supervisor.handing_over" {
+		t.Errorf("a command: %v", err)
+	}
+	g.wantLists(0)
+	resume()
+	r.d.handing.Store(false)
+	if st, err := r.StatusWithPlayers(t.Context()); err != nil || st.Players == nil || !slices.Equal(st.Players.Names, []string{"Ana"}) {
+		t.Errorf("%+v %v", st.Players, err)
+	}
+}
+
+// During the check the old service is as fast as always, but nothing can be changed.
+func TestClientsDuringTheCheck(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	s.script(`while [ ! -e "$LATE_GO" ]; do touch "$LATE_BEGUN"; sleep 0.02; done; exec "$LATE_REAL" "$@"`)
+	s.signal(syscall.SIGHUP)
+	eventually(t, "the check", func() bool { _, err := os.Stat(os.Getenv("LATE_BEGUN")); return err == nil })
+	for name, change := range map[string]func(context.Context) error{"start": s.Start, "stop": s.Stop, "restart": s.Restart} {
+		if err := change(t.Context()); err == nil || api.Messages(err)[0].Key != "daemon.busy_reload" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	begin := time.Now()
+	if st := s.status(); st.Version != oldVersion || time.Since(begin) > time.Second {
+		t.Errorf("%+v", st)
+	}
+	s.answers()
+	must(t, os.WriteFile(os.Getenv("LATE_GO"), nil, 0o644))
+	eventually(t, "the new version", func() bool { return s.status().Version == newVersion })
+	must(t, s.Stop(t.Context()))
+	if !m.state().Get().StoppedOnPurpose {
+		t.Error("the stop was not remembered")
+	}
+}
+
+// What answers to a command is not lost, and a stop waits for its turn.
+func TestReloadWaitsForWhatIsInProgress(t *testing.T) {
+	m := newMachine(t)
+	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
+	s := m.serveRunning()
+	s.install(program(newVersion))
+	got := make(chan error, 1)
+	go func() {
+		lines, err := s.Command(t.Context(), "list")
+		if err == nil && len(lines) != 1 {
+			err = fmt.Errorf("%q", lines)
+		}
+		got <- err
+	}()
+	eventually(t, "the command", func() bool { return strings.Contains(m.logged(), `: "list"`) })
+	s.reload()
+	must(t, <-got)
+
+	s.install(program(oldVersion))
+	stopped := make(chan error, 1)
+	go func() { stopped <- s.Stop(t.Context()) }()
+	s.until("stopping")
+	s.signal(syscall.SIGHUP)
+	if err := <-stopped; err == nil || api.Messages(err)[0].Key != "supervisor.stop_timeout" {
+		t.Errorf("stop: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if st := s.status(); st.Version != newVersion || st.Phase != "stopping" {
+		t.Errorf("it did not wait: %+v", st)
+	}
+	must(t, s.Kill(t.Context()))
+	eventually(t, "the handoff", func() bool { return s.status().Version == oldVersion })
+	if st := s.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose {
+		t.Errorf("%+v", st)
+	}
+}
+
+func TestReloadWithoutMinecraft(t *testing.T) {
+	for name, tt := range map[string]struct {
+		prepare func(m *machine)
+		phase   string
+	}{
+		"no server": {func(*machine) {}, "stopped"},
+		"stopped":   {func(m *machine) { m.install(); m.saveState(stoppedNow(t)) }, "stopped"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			tt.prepare(m)
+			s := m.serve()
+			before := s.status()
+			for _, v := range []string{newVersion, oldVersion} {
+				s.install(program(v))
+				s.reload()
+				after := s.status()
+				if after.Version != v || after.Phase != tt.phase || !after.Since.Equal(before.Since) || after.Configured != before.Configured {
+					t.Errorf("%+v, it was %+v", after, before)
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+			if strings.Contains(m.logged(), "starting") {
+				t.Error("it started Minecraft")
+			}
+			if before.Configured {
+				must(t, s.Start(t.Context()))
+				s.answers()
+			}
+		})
+	}
+}
+
+// The administrator is added once Minecraft starts, also by another service.
+func TestReloadKeepsThePendingAdmin(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.saveState(func(s *state.State) { stoppedNow(t)(s); s.PendingAdmin, s.PendingAdminBy = "Ana", "bob" })
+	s := m.serve()
+	s.install(program(newVersion))
+	s.reload()
+	must(t, s.Start(t.Context()))
+	eventually(t, "nothing is pending", func() bool { return m.state().Get().PendingAdmin == "" })
+	if n := strings.Count(m.logged(), "Made Ana a server operator"); n != 1 {
+		t.Errorf("added %d times", n)
+	}
+}
+
+// Minecraft still owes the answer to a list of the service before.
+func TestReloadKeepsTheLateList(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	end := g.slow()
+	s := m.serveRunning()
+	if st, err := s.StatusWithPlayers(t.Context()); err != nil || st.Players == nil || st.Players.Names != nil {
+		t.Fatalf("%+v %v", st.Players, err)
+	}
+	s.install(program(newVersion))
+	s.reload()
+	if st, err := s.StatusWithPlayers(t.Context()); err != nil || st.Players == nil || st.Players.Online != 1 || st.Players.Names != nil {
+		t.Errorf("%+v %v", st.Players, err)
+	}
+	lines := make(chan []string, 1)
+	go func() { got, _ := s.Command(t.Context(), "say hi"); lines <- got }()
+	time.Sleep(50 * time.Millisecond)
+	end()
+	if got := <-lines; len(got) != 1 || !strings.Contains(got[0], "hi") {
+		t.Errorf("the command got %q", got)
+	}
+	g.wantLists(1)
+	g.have("Luis")
+	if st, err := s.StatusWithPlayers(t.Context()); err != nil || st.Players == nil || !slices.Equal(st.Players.Names, []string{"Luis"}) {
+		t.Errorf("%+v %v", st.Players, err)
+	}
+}
+
+// The new version passes the check and then something breaks.
+func TestTakeOverFails(t *testing.T) {
+	for name, spoil := range map[string]string{
+		// The payload is fine and the state is not any more.
+		"state":   `chmod 0 "$MCSCTL_STATE_DIR/state.json"`,
+		"payload": `MCSCTL_HANDOFF=$(echo "$MCSCTL_HANDOFF" | sed 's/"format":1/"format":99/'); export MCSCTL_HANDOFF`,
+		"crash":   `exit 9`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			m.install()
+			m.saveState(func(s *state.State) { s.PendingAdminBy = "x" }) // so that there is a file
+			s := m.serveRunning()
+			java := s.java()
+			s.script(`[ "$check" ] || { ` + spoil + `; }; exec "$LATE_REAL" "$@"`)
+			s.signal(syscall.SIGHUP)
+			s.ended()
+			if code := s.cmd.ProcessState.ExitCode(); code <= 0 {
+				t.Errorf("%v: systemd would not start it again", s.cmd.ProcessState)
+			}
+			os.Chmod(statePath(m.p), 0o644)
+			s.saved()
+			if name != "crash" && syscall.Kill(java, 0) == nil {
+				t.Error("it did not wait for Minecraft")
+			}
+		})
+	}
+}
+
+// The package replaces the file again while the first one is being checked.
+func TestBinaryChangesDuringTheCheck(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	next := "#!/bin/sh\necho \"$*\" >> \"$0.calls\"\nexec \"$LATE_REAL\" \"$@\"\n"
+	must(t, os.WriteFile(s.bin+".next", []byte(next), 0o755))
+	s.script(`cp "$0.next" "$0.copy"; mv "$0.copy" "$0"; echo "mcsctl: handoff accepted"`)
+	s.reload()
+	if st := s.status(); st.Version != newVersion || st.Phase != "running" {
+		t.Errorf("%+v", st)
+	}
+	if calls, err := os.ReadFile(s.bin + ".calls"); string(calls) != "serve --check\nserve\n" {
+		t.Errorf("the second one was called with %q %v", calls, err)
+	}
+}
+
+// What has to be passed on does not fit.
+func TestPayloadThatDoesNotFit(t *testing.T) {
+	for name, tt := range map[string]struct{ addr, pending int }{
+		"in the check":    {200_000, 0},
+		"only at the end": {50_000, 65_000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			m.install()
+			m.o.binary = filepath.Join(t.TempDir(), "mcsctl")
+			must(t, os.WriteFile(m.o.binary, []byte("#!/bin/sh\n[ \"$2\" = --check ] && echo 'mcsctl: handoff accepted'"), 0o755))
+			r := m.boot()
+			r.until("running")
+			r.d.gameAddr.Store(strings.Repeat("x", tt.addr))
+			must(t, r.d.sup.Send(fmt.Sprint("long ", tt.pending)))
+			_, ended := r.follow()
+			time.Sleep(100 * time.Millisecond)
+			r.d.reload(t.Context())
+			if tt.pending > 0 { // otherwise nobody has to leave
+				if err := <-ended; err != api.ErrInterrupted {
+					t.Errorf("the follower: %v", err)
+				}
+			}
+			st := r.status()
+			if len(st.Warnings) != 2 || !strings.Contains(st.Warnings[1].Args[0], "limit is") {
+				t.Errorf("%+v", st.Warnings)
+			}
+			if got, err := r.Command(t.Context(), "say hi"); err != nil || !strings.HasSuffix(strings.Join(got, ""), "hi") {
+				t.Errorf("%.100q %v", got, err)
+			}
+			must(t, r.Stop(t.Context()))
+		})
+	}
+}
+
+func TestOtherVersionsOfTheHandover(t *testing.T) {
+	good := `{"format":1,"version":"7.0","phase":"running","since":"2026-12-13T12:00:00Z","heap":1,"game_addr":"x"}`
+	both := map[string]uintptr{fileLock: 0, fileListener: 0, fileStdin: 0, fileStdout: 0}
+	without := map[string]uintptr{fileLock: 0, fileListener: 0}
+	for name, tt := range map[string]struct {
+		data  string
+		files map[string]uintptr
+		pid   int
+		ok    bool
+	}{
+		"as it is":        {good, both, 7, true},
+		"with more":       {strings.Replace(good, "{", `{"something_new":{"a":[1]},`, 1), both, 7, true},
+		"with less":       {`{"format":1,"phase":"stopped"}`, without, 0, true},
+		"another format":  {strings.Replace(good, `"format":1`, `"format":2`, 1), both, 7, false},
+		"no format":       {`{"phase":"stopped"}`, without, 0, false},
+		"another phase":   {strings.Replace(good, "running", "sleeping", 1), both, 7, false},
+		"no console":      {good, without, 7, false},
+		"no process":      {good, both, 0, false},
+		"too many things": {`{"format":1,"phase":"stopped"}`, without, 7, false},
+		"another type":    {strings.Replace(good, `"heap":1`, `"heap":"1G"`, 1), both, 7, false},
+	} {
+		offer, err := json.Marshal(handoff.Payload{ChildPID: tt.pid, Files: tt.files, Data: json.RawMessage(tt.data)})
+		must(t, err)
+		t.Setenv("MCSCTL_HANDOFF_CHECK", string(offer))
+		m := newMachine(t)
+		var out bytes.Buffer
+		if err := check(m.p, 1000, &out); (err == nil) != tt.ok || (out.Len() > 0) != tt.ok {
+			t.Errorf("%s: %v %q", name, err, &out)
+		}
+		m.writeConfig("x")
+		out.Reset()
+		if err := check(m.p, 1000, &out); err == nil || out.Len() > 0 {
+			t.Errorf("%s: with bad settings %v %q", name, err, &out)
+		}
+	}
+	wantKey(t, check(newMachine(t).p, 0, io.Discard), "daemon.root")
+}
+
+func TestKillJustBeforeAReload(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	s.install(program(newVersion))
+	for range 5 {
+		s.signal(syscall.SIGHUP)
+		time.Sleep(time.Duration(rand.IntN(40)) * time.Millisecond)
+		err := s.Kill(t.Context())
+		var e *api.Error
+		if errors.As(err, &e) && e.Code == http.StatusConflict || err == api.ErrInterrupted {
+			eventually(t, "it can be ended", func() bool { return s.Kill(t.Context()) == nil })
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		s.until("stopped")
+		eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
+		eventually(t, "the handoff", func() bool { return s.status().Version == newVersion })
+		eventually(t, "it starts", func() bool { return s.Start(t.Context()) == nil })
+	}
+	if n := len(m.state().Get().Crashes); n != 0 {
+		t.Errorf("%d crashes", n)
+	}
+}

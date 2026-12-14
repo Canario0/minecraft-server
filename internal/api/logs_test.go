@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -336,5 +340,42 @@ func TestSlowFollower(t *testing.T) {
 	})
 	if err != io.EOF {
 		t.Errorf("%d lines, %v", n, err)
+	}
+}
+
+// When the service goes away a line can be left halfway.
+func TestHalfALineIsAnInterruption(t *testing.T) {
+	ask := map[string]func(*Client, context.Context, func(logs.Line) error) error{
+		"setup": func(c *Client, ctx context.Context, emit func(logs.Line) error) error {
+			return c.Setup(ctx, SetupRequest{}, func(Progress) { emit(logs.Line{}) })
+		},
+	}
+	maps.Copy(ask, streams)
+	whole := map[string]string{"setup": `{"step":{"key":"x"}}`}
+	for name, ask := range ask {
+		for _, declared := range []int{0, 1000} { // whether it can be told that something is missing
+			socket := filepath.Join(shortDir(t), "s")
+			l, err := net.Listen("unix", socket)
+			must(t, err)
+			defer l.Close()
+			go func() {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				defer c.Close()
+				http.ReadRequest(bufio.NewReader(c))
+				fmt.Fprintf(c, "HTTP/1.1 200 OK\r\n%s: %d\r\n", protocolHeader, Protocol)
+				if declared > 0 {
+					fmt.Fprintf(c, "Content-Length: %d\r\n", declared)
+				}
+				fmt.Fprintf(c, "\r\n%s\n{\"li", cmp.Or(whole[name], `{"line":{}}`))
+			}()
+			n := 0
+			err = ask(Dial(socket), t.Context(), func(logs.Line) error { n++; return nil })
+			if err != ErrInterrupted || n != 1 {
+				t.Errorf("%s %d: %d lines and %v", name, declared, n, err)
+			}
+		}
 	}
 }

@@ -157,19 +157,41 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 	if d.sup.Snapshot().Phase != supervisor.Running {
 		return nil, supervisor.ErrNotRunning
 	}
+	// First of all, because with it a handoff waits for the answer.
+	if err := d.useConsole(); err != nil {
+		return nil, err
+	}
+	defer d.console.RUnlock()
 	d.record(user, "command", line)
-	return d.ask(user, line)
+	return d.askLocked(user, line)
 }
 
-// ask sends a command to Minecraft and returns what it writes until it is silent
+// useConsole locks the console for a command, unless there is going to be a handoff.
+func (d *daemon) useConsole() error {
+	for !d.handing.Load() {
+		if d.console.TryRLock() {
+			return nil
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return supervisor.ErrHandingOver
+}
+
+func (d *daemon) ask(user, line string) ([]string, error) {
+	if err := d.useConsole(); err != nil {
+		return nil, err
+	}
+	defer d.console.RUnlock()
+	return d.askLocked(user, line)
+}
+
+// askLocked sends a command to Minecraft and returns what it writes until it is silent
 // for a moment. The console does not tell what is an answer and what is not. Whoever
 // follows the log sees that user sent it, unless user is empty.
 //
 // If Minecraft owes an answer to our own list, the first one is left out. But if this
 // is a list too and there is no other answer, that one is for it.
-func (d *daemon) ask(user, line string) ([]string, error) {
-	d.console.RLock()
-	defer d.console.RUnlock()
+func (d *daemon) askLocked(user, line string) ([]string, error) {
 	late := d.owesList(runOf(d.sup.Snapshot()))
 	output, cancel := d.sup.Subscribe()
 	defer cancel()

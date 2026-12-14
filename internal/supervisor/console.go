@@ -3,6 +3,7 @@ package supervisor
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -26,6 +27,13 @@ type console struct {
 
 func newConsole(r io.Reader) *console {
 	return &console{r: bufio.NewReaderSize(r, maxLine)}
+}
+
+// resumeConsole goes on from where another one was interrupted.
+func resumeConsole(r io.Reader, pending []byte, cut bool) *console {
+	c := newConsole(io.MultiReader(bytes.NewReader(pending), r))
+	c.cut = cut
+	return c
 }
 
 // read calls emit with every line until reading fails, and returns the error,
@@ -58,6 +66,7 @@ func (c *console) read(emit func(string)) error {
 type input struct {
 	f      *os.File
 	mu     sync.Mutex
+	held   bool   // nothing can be sent until release
 	unsent []byte // rest of a line whose start is already in the pipe
 }
 
@@ -69,6 +78,9 @@ func (in *input) send(line string) error {
 	deadline := time.Now().Add(sendTimeout) // includes waiting for other senders
 	in.mu.Lock()
 	defer in.mu.Unlock()
+	if in.held {
+		return ErrHandingOver
+	}
 	if err := in.f.SetWriteDeadline(deadline); err != nil {
 		return ErrNotRunning
 	}
@@ -93,6 +105,39 @@ func (in *input) send(line string) error {
 		return ErrNotRunning
 	}
 	return nil
+}
+
+// hold waits for who is sending, writes the rest of a line that is halfway, and from
+// then on refuses to send more. It gives up after sendTimeout or when ctx ends.
+func (in *input) hold(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	for !in.mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return ErrNotReading
+		case <-time.After(time.Millisecond):
+		}
+	}
+	defer in.mu.Unlock()
+	if len(in.unsent) > 0 {
+		deadline, _ := ctx.Deadline()
+		in.f.SetWriteDeadline(deadline)
+		n, err := in.f.Write(in.unsent)
+		in.unsent = in.unsent[n:]
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return ErrNotReading
+		}
+		// With any other error Java is gone, and nobody will read it.
+	}
+	in.unsent, in.held = nil, true
+	return nil
+}
+
+func (in *input) release() {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.held = false
 }
 
 // Subscribe returns the lines that Java writes from now on. A subscriber that

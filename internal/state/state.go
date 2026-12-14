@@ -80,6 +80,13 @@ func (s *Store) Get() State {
 	return s.cur.clone()
 }
 
+// Hold waits for the update in progress and prevents any other until release. Get
+// waits too.
+func (s *Store) Hold() (release func()) {
+	s.mu.Lock()
+	return s.mu.Unlock
+}
+
 // Update applies fn and saves the result durably before returning. If saving
 // fails the state in memory does not change. fn must not call the store.
 func (s *Store) Update(fn func(*State)) error {

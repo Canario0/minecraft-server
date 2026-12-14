@@ -507,6 +507,12 @@ func TestSigterm(t *testing.T) {
 
 func TestServeCheck(t *testing.T) {
 	p := place(t)
+	if os.Getuid() == 0 {
+		if code, _, errOut := call("serve", "--check"); code != 1 || !strings.Contains(errOut, "does not run as root") {
+			t.Errorf("as root: %d %q", code, errOut)
+		}
+		return
+	}
 	if code, out, errOut := call("serve", "--check"); code != 0 || errOut != "" {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}

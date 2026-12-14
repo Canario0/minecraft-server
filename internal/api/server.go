@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -71,8 +73,10 @@ type errorResponse struct {
 // the time of a whole exchange, because some answers take minutes.
 func NewServer(b Backend, logger *log.Logger) *http.Server {
 	closing, shut := context.WithCancel(context.Background())
+	h := &handler{b: b, log: logger, bodyTimeout: bodyTimeout, closing: closing, conns: make(map[net.Conn]http.ConnState)}
 	srv := &http.Server{
-		Handler:                      &handler{b: b, log: logger, bodyTimeout: bodyTimeout, closing: closing},
+		Handler:                      h,
+		ConnState:                    h.connState,
 		ConnContext:                  withPeer,
 		ErrorLog:                     logger,
 		ReadHeaderTimeout:            headerTimeout,
@@ -89,6 +93,10 @@ type handler struct {
 	log         *log.Logger
 	bodyTimeout time.Duration
 	closing     context.Context // ends when the server starts to shut down
+
+	mu      sync.Mutex
+	conns   map[net.Conn]http.ConnState // new and active ones
+	running int                         // calls to ServeHTTP, each for one of the active
 }
 
 // request is one that passed the common checks.
@@ -137,6 +145,14 @@ func (w *response) Write(p []byte) (int, error) {
 func (w *response) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	h.running++
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.running--
+	}()
 	w := &response{ResponseWriter: rw}
 	w.Header().Set(protocolHeader, strconv.Itoa(Protocol))
 	defer func() {

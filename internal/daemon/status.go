@@ -43,6 +43,9 @@ func (d *daemon) warnings() []i18n.Message {
 	if errors.As(problem, &invalid) {
 		warnings = append(warnings, configFix(d.p.Config, invalid)...)
 	}
+	if msgs := d.notReplaced.Load(); msgs != nil {
+		warnings = append(warnings, *msgs...)
+	}
 	if d.recovered {
 		warnings = append(warnings, d.recoveredMessage())
 	}

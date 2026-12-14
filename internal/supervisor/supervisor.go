@@ -78,6 +78,7 @@ var (
 	ErrStopping       = sentinel("supervisor.stopping")
 	ErrStartCancelled = sentinel("supervisor.start_cancelled")
 	ErrShuttingDown   = sentinel("supervisor.shutting_down")
+	ErrHandingOver    = sentinel("supervisor.handing_over")
 )
 
 // Supervisor owns the Java process. Its methods are safe for concurrent use.
@@ -92,11 +93,12 @@ type Supervisor struct {
 	phase    Phase
 	since    time.Time
 	reason   i18n.Message
-	session  *session  // nil when stopped or failed
-	proc     *process  // nil when there is no Java
-	closed   bool      // by Shutdown
-	termedAt time.Time // when the last crash was a SIGTERM: what was recorded
-	gaveUp   bool      // it failed and has not been launched since; also in the state, if it could be saved
+	session  *session      // nil when stopped or failed
+	proc     *process      // nil when there is no Java
+	closed   bool          // by Shutdown
+	termedAt time.Time     // when the last crash was a SIGTERM: what was recorded
+	detached chan struct{} // closed by Resume; nil if this is in charge
+	gaveUp   bool          // it failed and has not been launched since; also in the state, if it could be saved
 
 	subMu sync.Mutex
 	subs  map[chan string]struct{}
@@ -178,9 +180,9 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	switch {
-	case s.closed:
-		s.mu.Unlock()
-		return ErrShuttingDown
+	case s.blocked() != nil:
+		defer s.mu.Unlock()
+		return s.blocked()
 	case s.session != nil && s.session.ending:
 		s.mu.Unlock()
 		return ErrStopping
@@ -193,7 +195,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	s.session = ss
 	s.set(Starting, i18n.Message{})
 	s.mu.Unlock()
-	go s.run(ss)
+	go s.run(ss, nil)
 
 	select {
 	case <-ss.launched:
@@ -223,9 +225,9 @@ func (s *Supervisor) Halt(ctx context.Context) error { return s.stop(ctx, startA
 
 func (s *Supervisor) stop(ctx context.Context, in intent) error {
 	s.mu.Lock()
-	if s.closed {
+	if err := s.blocked(); err != nil {
 		s.mu.Unlock()
-		return ErrShuttingDown
+		return err
 	}
 	ss := s.session
 	if ss == nil {
@@ -233,7 +235,7 @@ func (s *Supervisor) stop(ctx context.Context, in intent) error {
 		ss = newSession()
 		ss.end(in)
 		s.session = ss
-		go s.run(ss)
+		go s.run(ss, nil)
 	} else {
 		s.end(ss, in)
 	}
@@ -276,6 +278,9 @@ func (s *Supervisor) end(ss *session, in intent) {
 func (s *Supervisor) Kill() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.detached != nil {
+		return ErrHandingOver
+	}
 	if s.session == nil {
 		return ErrNotRunning
 	}
@@ -302,6 +307,7 @@ func (s *Supervisor) Kill() error {
 // It can be called at any moment and more than once. If ctx ends first Java is
 // still alive. The error is about the state if that could not be saved.
 func (s *Supervisor) Shutdown(ctx context.Context) error {
+	s.Resume()
 	s.mu.Lock()
 	s.closed = true
 	ss := s.session

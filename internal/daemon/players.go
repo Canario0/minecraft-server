@@ -128,6 +128,9 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 		return nil // its answer would pass for the one to another list
 	}
 	for !d.console.TryLock() {
+		if d.handing.Load() {
+			return nil // the handoff is waiting for who asks
+		}
 		select {
 		case <-ctx.Done():
 			return nil

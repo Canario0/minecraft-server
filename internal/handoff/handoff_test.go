@@ -29,6 +29,7 @@ type report struct {
 	NotifySocket string
 	Leaked       []string
 	ChildExit    int
+	ChildrenDie  bool
 
 	SocketReply string `json:"-"` // what the test's own client got back
 }
@@ -131,6 +132,7 @@ func checkHandoff(t *testing.T, before, after report) {
 	require(t, after.Hops == before.Hops+1, "hops = %d after %d", after.Hops, before.Hops)
 	require(t, after.NotifySocket == "/run/notify", "NOTIFY_SOCKET = %q", after.NotifySocket)
 	require(t, len(after.Leaked) == 0, "would leak into children: %v", after.Leaked)
+	require(t, after.ChildrenDie, "its children ignore SIGTERM")
 }
 
 func TestExecKeepsChild(t *testing.T) {
@@ -163,7 +165,7 @@ func TestExecFailureLeavesProcessUsable(t *testing.T) {
 	defer pw.Close()
 	env := os.Environ()
 
-	err = Exec(filepath.Join(t.TempDir(), "missing"), nil, map[string]*os.File{"stdin": pw, "stdout": pr}, Payload{})
+	err = Exec(filepath.Join(t.TempDir(), "missing"), nil, map[string]*os.File{"stdin": pw, "stdout": pr}, Payload{}, nil)
 	require(t, errors.Is(err, fs.ErrNotExist), "err = %v", err)
 	require(t, slices.Equal(env, os.Environ()), "environment changed")
 	for _, f := range []*os.File{pr, pw} {
@@ -184,15 +186,15 @@ func TestExecRejectsClosedFile(t *testing.T) {
 	defer pr.Close()
 	pw.Close()
 
-	err = Exec("/bin/sh", nil, map[string]*os.File{"stdin": pw, "stdout": pr}, Payload{})
+	err = Exec("/bin/sh", nil, map[string]*os.File{"stdin": pw, "stdout": pr}, Payload{}, nil)
 	require(t, err != nil && strings.Contains(err.Error(), "keep stdin open"), "err = %v", err)
 	require(t, closesOnExec(t, pr), "descriptor left inheritable")
 }
 
 func TestExecRejectsOversizedPending(t *testing.T) {
-	err := Exec(filepath.Join(t.TempDir(), "missing"), nil, nil, Payload{Pending: make([]byte, maxPending+1)})
+	err := Exec(filepath.Join(t.TempDir(), "missing"), nil, nil, Payload{Pending: make([]byte, maxPending+1)}, nil)
 	require(t, err != nil && !errors.Is(err, fs.ErrNotExist), "err = %v", err)
-	err = Exec(filepath.Join(t.TempDir(), "missing"), nil, nil, Payload{Pending: make([]byte, maxPending)})
+	err = Exec(filepath.Join(t.TempDir(), "missing"), nil, nil, Payload{Pending: make([]byte, maxPending)}, nil)
 	require(t, errors.Is(err, fs.ErrNotExist), "err = %v", err)
 }
 
@@ -202,10 +204,10 @@ func TestInheritedWithoutHandoff(t *testing.T) {
 }
 
 func TestInheritedRejectsBadPayload(t *testing.T) {
-	for _, v := range []string{"", "not json", `{"files":{"stdin":99999}}`} {
+	for _, v := range []string{"", "not json", `{"files":{"stdin":99999}}`, `{"files":3,"child_pid":7}`} {
 		t.Setenv(envVar, v)
 		p, files, err := Inherited()
-		require(t, p == nil && files == nil && err != nil, "%q: got %v, %v, %v", v, p, files, err)
+		require(t, p != nil && len(files) == 0 && err != nil, "%q: got %v, %v, %v", v, p, files, err)
 		_, set := os.LookupEnv(envVar)
 		require(t, !set, "%q: variable still set", v)
 	}
@@ -220,15 +222,167 @@ func writeScript(t *testing.T, body string, mode os.FileMode) string {
 }
 
 func TestCheckAcceptsWorkingBinary(t *testing.T) {
-	err := Check(t.Context(), writeScript(t, `[ "$*" = "serve --check" ]`, 0o755))
+	p := Payload{ChildPID: 7, Files: map[string]uintptr{"lock": 0}, Data: json.RawMessage(`{"a":1}`)}
+	script := `[ "$*" = "serve --check" ] && [ "$MCSCTL_HANDOFF_CHECK" = '{"files":{"lock":0},"child_pid":7,"guard_pid":0,"pending":null,"data":{"a":1}}' ] &&
+		[ -z "${MCSCTL_HANDOFF+x}" ] && echo noise >&2 && echo "mcsctl: handoff accepted"`
+	err := Check(t.Context(), writeScript(t, script, 0o755), p)
 	require(t, err == nil, "err = %v", err)
 }
 
+func TestOffered(t *testing.T) {
+	p, err := Offered()
+	require(t, p == nil && err == nil, "got %v, %v", p, err)
+	t.Setenv(offerVar, `{"files":{"lock":0},"child_pid":7,"something_new":1}`)
+	p, err = Offered()
+	require(t, err == nil && p.ChildPID == 7 && len(p.Files) == 1, "got %+v, %v", p, err)
+	t.Setenv(offerVar, "{")
+	_, err = Offered()
+	require(t, err != nil, "no error")
+	var out strings.Builder
+	require(t, Accept(&out) == nil && out.String() == accepted+"\n", "got %q", &out)
+}
+
+// An older mcsctl could pass the check without knowing about handoffs.
+func TestCheckNeedsAnAnswer(t *testing.T) {
+	for _, body := range []string{"exit 0", "echo garbage", "echo mcsctl: handoff accepted; echo more", "yes"} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := Check(ctx, writeScript(t, body, 0o755), Payload{})
+		require(t, err != nil && len(err.Error()) < 2*maxOutput, "%s: err = %.200v", body, err)
+	}
+}
+
+func TestRelativePathsAreRefused(t *testing.T) {
+	for _, path := range []string{"", "sh", "./sh"} {
+		err := Check(t.Context(), path, Payload{})
+		require(t, err != nil && strings.Contains(err.Error(), "absolute"), "check: err = %v", err)
+		err = Exec(path, nil, nil, Payload{}, nil)
+		require(t, err != nil && strings.Contains(err.Error(), "absolute"), "exec: err = %v", err)
+	}
+}
+
+// Linux has a limit for each variable. It is the same everywhere, to find out soon.
+func TestPayloadTooLarge(t *testing.T) {
+	p := Payload{Data: json.RawMessage(`"` + strings.Repeat("x", maxVar) + `"`)}
+	for name, err := range map[string]error{
+		"exec":  Exec("/bin/sh", []string{"-c", "echo replaced"}, nil, p, nil),
+		"check": Check(t.Context(), "/bin/sh", p),
+	} {
+		require(t, err != nil && strings.Contains(err.Error(), "limit"), "%s: err = %.200v", name, err)
+	}
+}
+
+func TestRequestsDuringAHandoff(t *testing.T) {
+	t.Setenv("RELAY_DELAY", "300ms") // in which nobody receives them
+	v1, v2 := buildRelay(t, "v1"), buildRelay(t, "v2")
+	r, before := startRelay(t, v1)
+	for range 3 {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for range 10 {
+				time.Sleep(25 * time.Millisecond)
+				unix.Kill(before.PID, unix.SIGHUP)
+			}
+		}()
+		after := r.handoff(v2)
+		<-done
+		checkHandoff(t, before, after)
+		before = after
+	}
+	require(t, r.stop().ChildExit == 7, "child exit")
+}
+
+// Whatever ends the new process before it takes care of the child, the child is told.
+func TestChildIsToldIfTheProcessEndsDuringAHandoff(t *testing.T) {
+	t.Setenv("RELAY_DELAY", "1m")
+	v1, v2 := buildRelay(t, "v1"), buildRelay(t, "v2")
+	for _, sig := range []unix.Signal{unix.SIGTERM, unix.SIGINT, unix.SIGKILL} {
+		r, before := startRelay(t, v1)
+		r.send("exec " + v2)
+		time.Sleep(200 * time.Millisecond)
+		saved := r.socket + ".saved"
+		_, err := os.Stat(saved)
+		require(t, errors.Is(err, fs.ErrNotExist), "%v: the child was told too early: %v", sig, err)
+		require(t, unix.Kill(before.PID, sig) == nil, "kill")
+		r.cmd.Wait()
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if _, err := os.Stat(saved); err == nil {
+				break
+			}
+			require(t, time.Now().Before(end), "%v: the child was not told", sig)
+		}
+	}
+}
+
+func TestGuard(t *testing.T) {
+	child := exec.Command("sleep", "60")
+	require(t, child.Start() == nil, "start")
+	defer child.Wait()
+	defer child.Process.Kill()
+	g, err := startGuard(child.Process.Pid)
+	require(t, err == nil, "guard: %v", err)
+	g.Dismiss()
+	g.Dismiss() // harmless
+	require(t, unix.Kill(g.pid, 0) == unix.ESRCH, "the guard is still there")
+	require(t, child.Process.Signal(unix.Signal(0)) == nil, "the child is gone")
+
+	// A failed exec leaves no guard.
+	err = Exec("/missing", nil, nil, Payload{ChildPID: child.Process.Pid}, nil)
+	require(t, errors.Is(err, fs.ErrNotExist), "err = %v", err)
+	_, err = unix.Wait4(-1, nil, unix.WNOHANG, nil)
+	require(t, err == nil, "wait: %v", err) // the child is the only one left, and runs
+	require(t, child.Process.Signal(unix.Signal(0)) == nil, "the child is gone")
+
+	(*Guard)(nil).Dismiss()
+}
+
+// Helper processes of the next test.
+func init() {
+	if os.Getenv("HANDOFF_TEST_SIGNALS") == "" {
+		return
+	}
+	s := Watch()
+	for range 2 {
+		err := Exec("/missing", nil, nil, Payload{}, s)
+		if !errors.Is(err, fs.ErrNotExist) {
+			panic(err)
+		}
+	}
+	os.Stdout.WriteString("ready\n")
+	<-s.Requests()
+	os.Stdout.WriteString("request\n")
+	<-s.Context().Done()
+	err := Exec("/bin/sh", []string{"-c", "echo replaced"}, nil, Payload{}, s)
+	os.Stdout.WriteString(err.Error() + "\n")
+	os.Exit(0)
+}
+
+func TestSignalsWorkAfterAFailedExec(t *testing.T) {
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "HANDOFF_TEST_SIGNALS=1")
+	out, err := cmd.StdoutPipe()
+	require(t, err == nil, "pipe: %v", err)
+	require(t, cmd.Start() == nil, "start")
+	defer cmd.Wait()
+	defer cmd.Process.Kill()
+	lines := bufio.NewScanner(out)
+	for _, step := range []struct {
+		want string
+		next os.Signal
+	}{{"ready", unix.SIGHUP}, {"request", unix.SIGTERM}, {ErrToldToExit.Error(), nil}} {
+		require(t, lines.Scan() && lines.Text() == step.want, "got %q, want %q", lines.Text(), step.want)
+		if step.next != nil {
+			cmd.Process.Signal(step.next)
+		}
+	}
+}
+
 func TestCheckRejectsBrokenBinary(t *testing.T) {
-	err := Check(t.Context(), writeScript(t, "exit 0", 0o644))
+	err := Check(t.Context(), writeScript(t, "exit 0", 0o644), Payload{})
 	require(t, errors.Is(err, fs.ErrPermission), "not executable: err = %v", err)
 
-	err = Check(t.Context(), writeScript(t, "echo bad config >&2; exit 1", 0o755))
+	err = Check(t.Context(), writeScript(t, "echo bad config >&2; exit 1", 0o755), Payload{})
 	require(t, err != nil && strings.Contains(err.Error(), "bad config"), "exit 1: err = %v", err)
 }
 
@@ -237,7 +391,7 @@ func TestCheckStopsHungBinary(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	// The shell's own child keeps the output pipe open after the shell is killed.
-	err := Check(ctx, writeScript(t, "sleep 8; exit 0", 0o755))
+	err := Check(ctx, writeScript(t, "sleep 8; exit 0", 0o755), Payload{})
 	require(t, errors.Is(err, context.DeadlineExceeded), "err = %v", err)
 	require(t, time.Since(start) < 5*time.Second, "took %v", time.Since(start))
 }
