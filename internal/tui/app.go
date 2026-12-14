@@ -74,6 +74,7 @@ const panicTime = 500 * time.Millisecond
 // timing is how long things take. The tests change it.
 type timing struct {
 	poll    time.Duration // between one status and the next
+	busy    time.Duration // the same while something is being done
 	retry   time.Duration // the same while there is no service
 	players time.Duration // between one question about the players and the next: Minecraft logs each one
 	again   time.Duration // the same on coming back to the summary
@@ -137,7 +138,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 	m := &model{
 		ctx: ctx, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
 		t: timing{
-			poll: 2 * time.Second, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
+			poll: 2 * time.Second, busy: 500 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			answer: 700 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
 			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond,
 		},
@@ -273,6 +274,9 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 		}
 	} else {
 		cmds = append(cmds, m.setStatus(msg.st))
+		if m.busy() {
+			wait = min(wait, m.t.busy)
+		}
 	}
 	if m.again {
 		return tea.Batch(append(cmds, m.poll())...)
@@ -309,9 +313,12 @@ func (m *model) phase() supervisor.Phase {
 	return supervisor.Phase(m.st.Phase)
 }
 
+// busy reports whether something is being done, by this person or by another.
+func (m *model) busy() bool { return len(m.ops) > 0 || m.online() && m.st.Operation != nil }
+
 // beat keeps the seconds moving while somebody waits for something.
 func (m *model) beat() tea.Cmd {
-	waiting := len(m.ops) > 0 || m.online() && (m.phase() == supervisor.Starting || m.phase() == supervisor.Stopping)
+	waiting := m.busy() || m.online() && (m.phase() == supervisor.Starting || m.phase() == supervisor.Stopping)
 	if m.beating || !waiting {
 		return nil
 	}

@@ -235,6 +235,53 @@ func TestConfirmSaysWhoIsConnected(t *testing.T) {
 	}
 }
 
+func TestWarningIsShown(t *testing.T) {
+	warn := func(s *service, name string, left time.Duration) {
+		s.change(func() {
+			s.st.Operation = &api.Operation{ID: "x", Name: name, User: "luis", Step: api.StepWarning, Until: time.Now().Add(left), Cancellable: true}
+		})
+	}
+	s := newService()
+	s.waits["stop"] = make(chan struct{})
+	r := newRig(t, s, "es", 80, 24)
+	r.shows("Ana")
+	r.keys("s")
+	r.pass(time.Second)
+	r.keys("y")
+	r.until("stops", func() bool { return s.called("stop") == 1 })
+	warn(s, "stop", 10500*time.Millisecond) // the clock of the interface is one second ahead
+	r.shows("Avisando a los jugadores: 10 s")
+	if r.says("Parando Minecraft") {
+		t.Errorf("it is not stopping yet\n%s", r.text())
+	}
+	r.pass(3 * time.Second)
+	r.shows("Avisando a los jugadores: 7 s")
+	s.change(func() {
+		s.st.Phase, s.st.Operation = "stopping", &api.Operation{ID: "x", Name: "stop", Step: api.StepStopping}
+	})
+	r.shows("Parando Minecraft; antes guarda el mundo")
+	if r.says("Avisando") {
+		t.Errorf("it goes on warning\n%s", r.text())
+	}
+
+	// Somebody else asked for this one.
+	s = newService()
+	warn(s, "restart", 4500*time.Millisecond)
+	r = newRig(t, s, "en", 80, 24)
+	r.shows("Warning the players: 5 s")
+	r.keys("2")
+	r.shows("Console", "Warning the players: 5 s")
+	s.change(func() { s.st.Operation = nil })
+	r.until("it goes away", func() bool { return !r.says("Warning") })
+}
+
+func TestCancelInTheHistory(t *testing.T) {
+	s := newService()
+	s.st.History = []state.Event{event(0, "ana", "cancel", "stop"), event(0, "luis", "cancel", "restart"), event(0, "eva", "cancel", "other")}
+	r := newRig(t, s, "en", 80, 24)
+	r.shows("ana cancelled the stop", "luis cancelled the restart", "eva: cancel other")
+}
+
 func TestLateRestart(t *testing.T) {
 	s := newService()
 	s.fails["restart"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("daemon.restart_late")}}

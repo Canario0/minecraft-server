@@ -190,6 +190,10 @@ func (m *model) event(e state.Event) string {
 		return m.p.T(key, user, detail)
 	case "start", "stop", "restart", "kill", "setup":
 		return m.p.T(key, user)
+	case "cancel":
+		if e.Detail == "stop" || e.Detail == "restart" {
+			return m.p.T(key+"_"+e.Detail, user)
+		}
 	}
 	return strings.TrimSpace(user + ": " + plain(e.Action) + " " + detail) // from a newer service
 }

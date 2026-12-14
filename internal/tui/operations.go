@@ -135,7 +135,9 @@ func (m *model) notices(w, most int) []string {
 		}
 		add(mark, text)
 	}
-	if len(m.ops) > 0 {
+	if left, ok := present.Countdown(m.st, m.now()); ok && m.online() { // whoever asked for it
+		add(m.look.yellow.Render("…"), m.p.T("tui.warning", left))
+	} else if len(m.ops) > 0 {
 		op := m.ops[0]
 		add(m.look.yellow.Render("…"), m.p.T(doing[op.name])+" · "+present.Duration(m.now().Sub(op.since), " "))
 	}
