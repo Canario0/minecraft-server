@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"image/color"
 	"regexp"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -16,6 +18,12 @@ type look struct {
 	green, yellow, red, cyan, dim, bold lipgloss.Style
 	// They are reversed, so they can still be told apart without colours.
 	tab, key lipgloss.Style
+
+	// For the pop-ups. A nil colour is the one of the terminal.
+	ink, sheet       color.Color // what is written in them, and behind it
+	faded, fadedKey  color.Color // what is under them, and behind its tabs and keys
+	plainButtons     bool        // without a colour behind them, so they need brackets
+	buttonBackground lipgloss.Style
 }
 
 // newLook picks the colours for a dark or light terminal. With 16 colours they are
@@ -38,7 +46,61 @@ func newLook(dark bool, complete lipgloss.CompleteFunc) look {
 	}
 	l.tab = l.green.Reverse(true)
 	l.key = style("7", "#b9bdaa", "8", "#5f564b").Reverse(true)
+
+	// With 16 colours nobody knows what the ones behind the text look like.
+	pick := func(few color.Color, onDark, onLight string) color.Color {
+		full := lipgloss.Color(onLight)
+		if dark {
+			full = lipgloss.Color(onDark)
+		}
+		c := complete(few, full, full)
+		if _, none := c.(lipgloss.NoColor); none {
+			return nil
+		}
+		return c
+	}
+	l.ink, l.sheet = pick(lipgloss.NoColor{}, "#dfe3d6", "#23261f"), pick(lipgloss.NoColor{}, "#20251b", "#f1f3ea")
+	l.faded, l.fadedKey = pick(lipgloss.Color("8"), "#5a5f52", "#a3a79b"), pick(lipgloss.NoColor{}, "#262a21", "#e6e8e0")
+	l.plainButtons = l.sheet == nil
+	l.buttonBackground = lipgloss.NewStyle()
+	if !l.plainButtons {
+		l.buttonBackground = l.buttonBackground.Background(pick(nil, "#3a4033", "#d9ddcd"))
+	}
 	return l
+}
+
+func (l look) button(focused, danger bool) lipgloss.Style {
+	switch {
+	case focused && danger:
+		return l.red.Reverse(true).Bold(true)
+	case focused:
+		return l.tab.Bold(true)
+	case danger:
+		return l.buttonBackground.Foreground(l.red.GetForeground())
+	}
+	return l.buttonBackground
+}
+
+// fade is for a cell that is under a pop-up.
+func (l look) fade(c *uv.Cell) {
+	solid := c.Style.Attrs&uv.AttrReverse != 0
+	c.Style = uv.Style{Fg: l.faded}
+	if l.faded == nil {
+		c.Style.Attrs = uv.AttrFaint
+	}
+	if solid {
+		c.Style.Bg = l.fadedKey
+	}
+}
+
+// paper is for a cell of a pop-up.
+func (l look) paper(c *uv.Cell) {
+	if c.Style.Fg == nil {
+		c.Style.Fg = l.ink
+	}
+	if c.Style.Bg == nil {
+		c.Style.Bg = l.sheet
+	}
 }
 
 // plain returns s ready to be shown. What terminals draw with different widths, like

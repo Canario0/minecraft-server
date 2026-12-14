@@ -71,6 +71,9 @@ type scrollback struct {
 	cut   bool         // the ones after these were dropped, so new ones cannot be added
 	live  bool         // always at the end
 
+	// seen is the number of the last line that there was while it was live.
+	seen int
+
 	last int // index of the last visible line
 	skip int // rows of it that are below the last visible one
 
@@ -197,6 +200,11 @@ func (s *scrollback) full(rows int) bool {
 
 func (s *scrollback) below() int { return len(s.lines) - 1 - s.last }
 
+// news is how many of the lines that are below came after this stopped being live.
+func (s *scrollback) news() int {
+	return min(s.below(), max(0, s.first+len(s.lines)-1-s.seen))
+}
+
 func (s *scrollback) has(number int) bool {
 	return number >= s.first && number < s.first+len(s.lines)
 }
@@ -223,6 +231,9 @@ func (s *scrollback) rows(i int) int { return len(s.lines[i].wrapped(s.w)) }
 func (s *scrollback) settle() {
 	if s.live || s.last >= len(s.lines) {
 		s.last, s.skip = max(0, len(s.lines)-1), 0
+		if s.live {
+			s.seen = s.first + s.last
+		}
 		return
 	}
 	if s.w <= 0 || s.h <= 0 { // the place is for when there is room again

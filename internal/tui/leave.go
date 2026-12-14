@@ -13,7 +13,7 @@ func (m *model) leave() tea.Cmd {
 	if m.leaving || !m.console.sending() {
 		return m.quit()
 	}
-	m.leaving, m.ask = true, nil
+	m.leaving, m.popup, m.tabbing = true, nil, false
 	return tea.Tick(m.t.leave, func(time.Time) tea.Msg { return leaveMsg{} })
 }
 

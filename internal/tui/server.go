@@ -1,0 +1,249 @@
+package tui
+
+import (
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/present"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+// offer is what can be done with the server now.
+type offer struct {
+	start, restart, stop bool
+	follow               bool   // it is being stopped or restarted: see how it goes
+	why                  string // why there is nothing
+}
+
+func (m *model) offer() offer {
+	nothing := m.p.T("tui.menu.nothing")
+	switch {
+	case !m.online() && m.err == nil:
+		return offer{why: m.p.T("tui.connecting")}
+	case !m.online():
+		return offer{why: sentence(m.explain(m.err))}
+	}
+	if op := m.st.Operation; op != nil {
+		switch op.Name {
+		case "stop":
+			return offer{follow: true}
+		case "restart":
+			return offer{follow: true, stop: true}
+		case "start":
+			return offer{stop: true}
+		case "setup", "reload":
+			return offer{why: sentence(m.p.T("daemon.busy_" + op.Name))}
+		}
+		return offer{why: nothing}
+	}
+	switch m.phase() {
+	case supervisor.Stopping:
+		return offer{follow: true}
+	case supervisor.Running, supervisor.Starting:
+		return offer{restart: true, stop: true}
+	case supervisor.Stopped, supervisor.Failed:
+		if m.st.Configured {
+			return offer{start: true}
+		}
+		if m.st.Reason.Key != "" {
+			return offer{why: sentence(plain(m.p.M(m.st.Reason)))}
+		}
+		return offer{why: sentence(m.p.T("daemon.not_configured"))}
+	}
+	return offer{why: nothing}
+}
+
+// sentence puts a capital letter at the beginning, if that is not the name of a command.
+func sentence(s string) string {
+	if strings.HasPrefix(s, "mcsctl") {
+		return s
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+// stopping is the operation in progress if it stops Minecraft, or nil.
+func (m *model) stopping() *api.Operation {
+	if op := m.st.Operation; op != nil && (op.Name == "stop" || op.Name == "restart") {
+		return op
+	}
+	return nil
+}
+
+// phaseWords is how Minecraft is, whatever is being done.
+func (m *model) phaseWords() (mark, words string, style lipgloss.Style) {
+	mark, words = present.Phase(m.p, m.st)
+	switch {
+	case present.Broken(m.st):
+		style = m.look.red
+	case m.phase() == supervisor.Running:
+		style = m.look.green
+	case m.phase() != supervisor.Stopped:
+		mark, style = "◐", m.look.yellow
+	}
+	return mark, plain(words), style
+}
+
+// state is what is always seen: what is being done, or how Minecraft is.
+func (m *model) state() (mark, words string, style lipgloss.Style) {
+	switch {
+	case !m.online() && m.err == nil:
+		return "○", m.p.T("tui.connecting"), m.look.dim
+	case !m.online():
+		return "✗", m.p.T("tui.state.offline"), m.look.red
+	case m.st.StopOverdue:
+		return "!", m.p.T("tui.state.overdue"), m.look.red
+	}
+	op := m.stopping()
+	if op == nil || op.Step == api.StepStarting {
+		return m.phaseWords()
+	}
+	key := "tui.state." + op.Name
+	if left, ok := present.Countdown(m.st, m.now()); ok {
+		return "◐", m.p.T(key+"_in", left), m.look.yellow
+	}
+	return "◐", m.p.T(key), m.look.yellow
+}
+
+// menu is what can be done with the server, from any tab.
+type menu struct{}
+
+func (menu) next(*model) dialog { return menu{} }
+
+func (menu) sheet(m *model) sheet {
+	mark, words, style := m.state()
+	text := words
+	if m.phase() == supervisor.Running {
+		if now := m.players.online(m); now != nil {
+			text += "   " + m.count("tui.players", now.Online)
+		}
+	}
+	s := sheet{id: "menu", title: m.p.T("tui.menu"), menu: true, text: []para{{mark: style.Render(mark), text: text}, {}}}
+	o := m.offer()
+	add := func(ok bool, key string, press func(*model) tea.Cmd) {
+		if ok {
+			s.buttons = append(s.buttons, button{label: m.p.T(key), press: press})
+		}
+	}
+	add(o.follow, "tui.menu.follow", (*model).openFollow)
+	add(o.start, "tui.menu.start", func(m *model) tea.Cmd { m.close(); return m.do(askStart) })
+	add(o.restart, "tui.menu.restart", func(m *model) tea.Cmd { return m.open(newConfirm(m, "restart")) })
+	add(o.stop, "tui.menu.stop", func(m *model) tea.Cmd { return m.open(newConfirm(m, "stop")) })
+	if s.buttons == nil {
+		s.menu = false
+		s.text = append(s.text, para{text: o.why})
+		s.buttons = []button{closing(m)}
+	}
+	return s
+}
+
+// count says how many there are of something: key has an ending for none, one and many.
+func (m *model) count(key string, n int) string {
+	switch n {
+	case 0:
+		return m.p.T(key + ".none")
+	case 1:
+		return m.p.T(key + ".one")
+	}
+	return m.p.T(key+".many", strconv.Itoa(n))
+}
+
+func closing(m *model) button {
+	return button{label: m.p.T("tui.button.close"), press: func(m *model) tea.Cmd { m.close(); return nil }}
+}
+
+// told is a dialog that only says something, until it is closed.
+type told struct {
+	title, text string
+	danger      bool
+}
+
+func (t told) next(*model) dialog { return t }
+func (t told) sheet(m *model) sheet {
+	return sheet{id: t.text, title: t.title, danger: t.danger, text: []para{{text: t.text}, {}}, buttons: []button{closing(m)}}
+}
+
+// confirm asks before Minecraft is stopped or restarted.
+type confirm struct {
+	name string // stop or restart
+	// What was seen when it was asked: which Minecraft there was, and what was being done
+	// with it, if something was. The answer is not for any other.
+	run    time.Time
+	during string
+}
+
+func newConfirm(m *model, name string) *confirm {
+	c := &confirm{name: name, run: m.st.Started}
+	if op := m.st.Operation; op != nil {
+		c.during = op.ID
+	}
+	return c
+}
+
+func (c *confirm) next(m *model) dialog {
+	if !m.online() {
+		return told{title: m.p.T("tui.not_done"), text: sentence(m.explain(m.err)), danger: true}
+	}
+	op := m.st.Operation
+	if c.during != "" && op != nil && op.ID == c.during {
+		c.run = m.st.Started // a restart changes it, and it is the same restart
+		return c
+	}
+	switch {
+	case m.stopping() != nil || m.phase() == supervisor.Stopping: // somebody else was faster
+		f := newProgress(m)
+		f.note = m.p.T("tui.overtaken")
+		m.following = f
+		return f
+	case op == nil && !m.alive():
+		return told{title: m.p.T("cli.stopped"), text: m.p.T("tui.not_from_here")}
+	case op != nil || !m.st.Started.Equal(c.run):
+		return told{title: m.p.T("tui.not_done"), text: m.p.T("tui.changed")}
+	}
+	return c
+}
+
+func (c *confirm) sheet(m *model) sheet {
+	key := "tui." + c.name
+	s := sheet{id: key, title: m.p.T(key + ".title"), text: append(m.whoLeaves(), para{}, para{text: m.p.T(key + ".info")})}
+	if op := m.stopping(); op != nil && op.ID == c.during {
+		s.text = append(s.text, para{text: m.p.T("tui.stop.restart")})
+	}
+	s.text = append(s.text, para{})
+	s.buttons = []button{
+		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
+		{label: m.p.T(key + ".yes"), press: func(m *model) tea.Cmd { return m.request(c.name, c.run) }},
+	}
+	return s
+}
+
+// whoLeaves says who a stop disconnects. It always takes the same rows, so that the buttons
+// do not move when the answer comes.
+func (m *model) whoLeaves() []para {
+	say := func(text string) []para { return []para{{text: text}, {text: " ", spare: true}} }
+	switch m.phase() {
+	case supervisor.Running:
+	case supervisor.Stopping:
+		return say(m.p.T("tui.leaves.stopping"))
+	default:
+		return say(m.count("tui.leaves", 0) + ".")
+	}
+	now := m.players.online(m)
+	switch {
+	case now == nil && m.players.asking:
+		return say(m.p.T("tui.leaves.asking"))
+	case now == nil:
+		return say(m.p.T("tui.leaves.unknown"))
+	case now.Names == nil || now.Online == 0:
+		return say(m.count("tui.leaves", now.Online) + ".")
+	}
+	room := min(m.width, popupWidth) - 6
+	return []para{{text: m.count("tui.leaves", now.Online) + ":"}, {text: m.list(now.Names, room), style: m.look.bold.Render}}
+}

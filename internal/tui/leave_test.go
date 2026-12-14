@@ -49,7 +49,8 @@ func TestLeavingSendsWhatWaits(t *testing.T) {
 	for _, back := range []bool{false, true} {
 		r, answer := busyConsole(t)
 		if back {
-			r.keys("esc", "q")
+			r.leaves()
+			r.keys("q")
 		} else {
 			r.keys("ctrl+c")
 		}

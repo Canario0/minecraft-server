@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -35,7 +34,7 @@ func (p *players) forget() { p.answered, p.last, p.names = false, nil, nil }
 // askPlayers asks who is playing if it is time, or now. Each time Minecraft writes a
 // line in its log, so only while somebody is looking.
 func (m *model) askPlayers(now bool) tea.Cmd {
-	if m.screen != summary || m.players.asking || !m.online() || m.phase() != supervisor.Running {
+	if !m.lookingAtPlayers() || m.players.asking || !m.online() || m.phase() != supervisor.Running {
 		return nil
 	}
 	if !now && m.now().Sub(m.players.asked) < m.t.players {
@@ -49,6 +48,15 @@ func (m *model) askPlayers(now bool) tea.Cmd {
 		st, err := b.StatusWithPlayers(call)
 		return playersMsg{since, st, err}
 	}
+}
+
+func (m *model) lookingAtPlayers() bool {
+	if m.popup != nil {
+		if _, ok := m.popup.dialog.(*progress); !ok {
+			return true
+		}
+	}
+	return m.screen == summary
 }
 
 func (m *model) gotPlayers(msg playersMsg) {
@@ -116,6 +124,3 @@ func (m *model) list(names []string, w int) string {
 	}
 	return text
 }
-
-// connected says who a stop would disconnect.
-func (m *model) connected() string { return present.Connected(m.p, m.players.online(m)) }

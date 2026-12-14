@@ -122,10 +122,21 @@ type selection struct {
 }
 
 // armed is the button of the screen that is being pressed. It does its work when it is
-// released there, if it is still about the same question.
+// released there, if it is still about the same.
 type armed struct {
-	do  action
-	ask *question
+	do     action
+	button int
+	popup  *popup
+	shown  string // by the pop-up
+}
+
+// arm is for a click on z now.
+func (m *model) arm(z zone) armed {
+	a := armed{do: z.do, button: z.button, popup: m.popup}
+	if m.popup != nil {
+		a.shown = m.popup.shown
+	}
+	return a
 }
 
 type creepMsg int
@@ -163,6 +174,15 @@ func (m *model) logShown() bool { return m.screen == console && len(m.console.lo
 
 // mouseDown is for the left button, like the next two.
 func (m *model) mouseDown(x, y int) tea.Cmd {
+	if m.popup != nil { // the rest of the screen is as if it was not there
+		page := m.page()
+		z := page.at(x, y)
+		if z.do != none && m.tooSoon() {
+			return m.refuse()
+		}
+		m.armed = m.arm(z)
+		return nil
+	}
 	before := m.sel
 	cmd := m.unselect()
 	page := m.page()
@@ -176,13 +196,11 @@ func (m *model) mouseDown(x, y int) tea.Cmd {
 		// moved the text.
 		s.clicks, s.clicked = before.clicks+1, before.clicked
 	} else {
-		m.armed = armed{page.at(x, y), m.ask}
+		m.armed = m.arm(page.at(x, y))
 		if m.armed.do != none {
-			if m.armed.do == yes && m.early() {
-				m.armed = armed{}
-			}
 			return cmd
 		}
+		m.tabbing = false
 		under, ok := page.under(x, y)
 		if first, last := page.textRows(); !ok || y < first || y > last {
 			return cmd
@@ -221,10 +239,14 @@ func (m *model) mouseMoved(x, y int) tea.Cmd {
 func (m *model) mouseUp(x, y int) tea.Cmd {
 	if a := m.armed; a.do != none {
 		m.armed = armed{}
-		if page := m.page(); page.at(x, y) == a.do && a.ask == m.ask {
-			return m.do(a.do)
+		page := m.page()
+		if m.arm(page.at(x, y)) != a {
+			return nil
 		}
-		return nil
+		if a.do == pressButton {
+			return m.press(a.button)
+		}
+		return m.do(a.do)
 	}
 	if !m.sel.dragging {
 		return nil
@@ -243,7 +265,7 @@ func (m *model) extend() {
 	if !m.sel.dragging || !m.sel.moved {
 		return
 	}
-	page := m.page()
+	page := m.base()
 	if under, ok := page.under(m.sel.x, m.sel.y); ok {
 		m.sel.to, m.sel.on = under, true
 	}
@@ -310,7 +332,7 @@ func (m *model) keepSelection() tea.Cmd {
 		}
 		return nil
 	}
-	texts := m.page().texts
+	texts := m.base().texts
 	if m.width < minWidth || m.height < minHeight {
 		return nil // it is only that there is no room
 	}

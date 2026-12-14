@@ -37,7 +37,10 @@ type service struct {
 	log     []logs.Line
 	changed chan struct{}   // closed when the log or err change
 	killed  api.KillOptions // the last ones
-	epoch   string          // the name of the log; the cursors of another one are stale
+	saved   bool            // a kill does not have to force anything
+	asked   []api.StopOptions
+	cancels []string
+	epoch   string // the name of the log; the cursors of another one are stale
 }
 
 func newService() *service {
@@ -134,11 +137,22 @@ func (s *service) status(players bool) (api.Status, error) {
 func (s *service) Status(context.Context) (api.Status, error)            { return s.status(false) }
 func (s *service) StatusWithPlayers(context.Context) (api.Status, error) { return s.status(true) }
 func (s *service) Start(ctx context.Context) error                       { return s.do(ctx, "start") }
-func (s *service) Stop(ctx context.Context, _ api.StopOptions) error     { return s.do(ctx, "stop") }
-func (s *service) Restart(ctx context.Context, _ api.StopOptions) error  { return s.do(ctx, "restart") }
+func (s *service) Stop(ctx context.Context, o api.StopOptions) error {
+	s.change(func() { s.asked = append(s.asked, o) })
+	return s.do(ctx, "stop")
+}
+func (s *service) Restart(ctx context.Context, o api.StopOptions) error {
+	s.change(func() { s.asked = append(s.asked, o) })
+	return s.do(ctx, "restart")
+}
+func (s *service) Cancel(ctx context.Context, id string) error {
+	s.change(func() { s.cancels = append(s.cancels, id) })
+	return s.do(ctx, "cancel")
+}
 func (s *service) Kill(ctx context.Context, o api.KillOptions) (api.Killed, error) {
 	s.change(func() { s.killed = o })
-	return api.Killed{Forced: true}, s.do(ctx, "kill")
+	err := s.do(ctx, "kill")
+	return api.Killed{Forced: !s.saved}, err
 }
 
 func (s *service) Command(ctx context.Context, line string) ([]string, error) {
@@ -346,6 +360,18 @@ func press(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "down":
 		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "shift+tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	case "shift+up":
+		return tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModShift}
+	case "shift+down":
+		return tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift}
 	case "pgup":
 		return tea.KeyPressMsg{Code: tea.KeyPgUp}
 	case "pgdown":
@@ -366,14 +392,25 @@ func (r *rig) keys(names ...string) {
 	}
 }
 
+// leaves goes from any tab to the summary.
+func (r *rig) leaves() { r.keys("shift+tab", "1") }
+
 func (r *rig) types(text string) {
 	for _, c := range text {
 		r.keys(string(c))
 	}
 }
 
-func (r *rig) raw() string  { return r.m.View().Content }
-func (r *rig) text() string { return ansi.Strip(r.raw()) }
+func (r *rig) raw() string { return r.m.View().Content }
+func (r *rig) text() string {
+	text := ansi.Strip(r.raw())
+	for _, word := range strings.Fields(text) {
+		if strings.HasPrefix(word, "tui.") || strings.HasPrefix(word, "cli.") {
+			r.t.Errorf("without its text: %s", word)
+		}
+	}
+	return text
+}
 
 // find returns the first place where text is.
 func (r *rig) find(text string) (x, y int) {

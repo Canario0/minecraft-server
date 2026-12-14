@@ -10,9 +10,16 @@ const (
 	askStart
 	askStop
 	askRestart
-	askForce
-	yes
-	no
+	openMenu // of the server
+	goToTabs
+	previousTab
+	nextTab
+	enterTab
+	leaveTabs
+	previousButton
+	nextButton
+	pressButton
+	closePopup
 	clearNote
 	toggleMouse
 	quit
@@ -25,8 +32,8 @@ const (
 	nextLevel
 	scrollUp
 	scrollDown
-	rowUp
-	rowDown
+	rowsUp
+	rowsDown
 	scrollToEnd
 	nothing // a key that is kept for later
 )
@@ -42,27 +49,50 @@ type binding struct {
 type keymap []binding
 
 var (
-	everywhereKeys = keymap{
+	// Whatever there is on the screen.
+	alwaysKeys = keymap{
 		{"ctrl+c", "^C", quit},
 		{"ctrl+z", "^Z", suspend},
 	}
+	// In every tab, also while something is being written. A pop-up gets its own keys and
+	// none of the following.
+	everywhereKeys = keymap{
+		{"ctrl+s", "^S", openMenu},
+	}
+	// In a pop-up. No letter does anything: whoever presses one may be writing.
+	popupKeys = keymap{
+		{"left", "←", previousButton},
+		{"right", "→", nextButton},
+		{"up", "↑", previousButton},
+		{"down", "↓", nextButton},
+		{"shift+tab", "Shift+Tab", previousButton},
+		{"tab", "Tab", nextButton},
+		{"\t", "Tab", nextButton}, // the same, if the terminal sends its text
+		{"enter", "↵", pressButton},
+		{"esc", "Esc", closePopup},
+	}
+	// While the focus is on the tabs. The rest of the keys do nothing.
+	tabKeys = keymap{
+		{"left", "←", previousTab},
+		{"right", "→", nextTab},
+		{"shift+tab", "Shift+Tab", nextTab},
+		{"tab", "Tab", leaveTabs},
+		{"\t", "Tab", leaveTabs},
+		{"enter", "↵", enterTab},
+		{"1", "1", openSummary},
+		{"2", "2", openConsole},
+	}
+	// The keys of a tab. Shift+Tab is here, and not in the ones for everywhere, because in
+	// a form it is the field before, and only from the first one the tabs.
 	summaryKeys = keymap{
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
 		{"a", "a", askStart},
 		{"s", "s", askStop},
 		{"r", "r", askRestart},
-		{"f", "f", askForce},
 		{"m", "m", toggleMouse},
 		{"q", "q", quit},
-		{"esc", "Esc", clearNote},
-	}
-	// While something is being asked, any other key takes the question away and does
-	// nothing else: whoever presses it may be writing.
-	questionKeys = keymap{
-		{"y", "y", yes},
-		{"n", "n", no},
-		{"esc", "Esc", no},
+		{"shift+tab", "Shift+Tab", goToTabs},
 	}
 	// The rest of the keys of the console are text.
 	consoleKeys = keymap{
@@ -74,24 +104,18 @@ var (
 		{"ctrl+t", "^T", toggleMouse},
 		{"pgup", "PgUp", scrollUp},
 		{"pgdown", "PgDn", scrollDown},
-		{"shift+up", "⇧↑", rowUp},
-		{"shift+down", "⇧↓", rowDown},
+		{"shift+up", "Shift+↑", rowsUp},
+		{"shift+down", "Shift+↓", rowsDown},
 		{"end", "End", scrollToEnd},
 		{"ctrl+end", "^End", scrollToEnd},
-		{"esc", "Esc", openSummary},
+		{"shift+tab", "Shift+Tab", goToTabs},
 		{"tab", "Tab", nothing}, // it will complete commands
 		{"\t", "Tab", nothing},  // the same, if the terminal sends its text
 	}
-	// While the log is filtered they come before those of the console.
-	filteredKeys = keymap{
-		{"esc", "Esc", clearFilter},
-	}
-	// While the filter is being written they come before those of the console.
-	filterKeys = keymap{
-		{"enter", "↵", sendLine},
-		{"esc", "Esc", editFilter},
-	}
 )
+
+// Esc undoes one step, whichever it is now: see model.escape.
+const escKey, escShown = "esc", "Esc"
 
 func (k keymap) action(key string) action {
 	for _, b := range k {

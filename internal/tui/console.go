@@ -2,7 +2,6 @@ package tui
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +20,7 @@ const (
 	maxCommand = 32 << 10 // bytes, as in the command line
 	maxPast    = 100
 	wheelRows  = 3
+	someRows   = 5 // with a key that is held down it has to be fast, and never lose the place
 )
 
 // consoleScreen is the log with a line to write commands. Once it has been opened it
@@ -245,16 +245,7 @@ func (c *consoleScreen) startAgain(m *model) tea.Cmd {
 }
 
 func (c *consoleScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
-	a := none
-	if c.filtering {
-		a = filterKeys.action(k.String())
-	}
-	if a == none && c.filtered() {
-		a = filteredKeys.action(k.String())
-	}
-	if a == none {
-		a = consoleKeys.action(k.String())
-	}
+	a := consoleKeys.action(k.String())
 	if a == none || a == scrollToEnd && c.log.live { // then it is for the text
 		return c.edit(k)
 	}
@@ -340,10 +331,10 @@ func (c *consoleScreen) do(m *model, a action) tea.Cmd {
 		return c.scroll(m, -c.page())
 	case scrollDown:
 		return c.scroll(m, c.page())
-	case rowUp:
-		return c.scroll(m, -1)
-	case rowDown:
-		return c.scroll(m, 1)
+	case rowsUp:
+		return c.scroll(m, -someRows)
+	case rowsDown:
+		return c.scroll(m, someRows)
 	case scrollToEnd:
 		return c.toEnd(m)
 	}
@@ -448,33 +439,21 @@ func (c *consoleScreen) resize(m *model) tea.Cmd {
 	return c.load(m)
 }
 
+// hints are the keys of the bar, the most important first.
 func (c *consoleScreen) hints(m *model) []hint {
+	hints := m.escapeHint()
+	tabs := consoleKeys.hint(goToTabs, m.p.T("tui.tabs"))
+	server := everywhereKeys.hint(openMenu, m.p.T("tui.server"))
+	level := consoleKeys.hint(nextLevel, m.p.T("tui.level"))
+	mouse := consoleKeys.hint(toggleMouse, m.mouseLabel())
 	if c.filtering {
-		return c.withMouse(m, []hint{filterKeys.hint(sendLine, m.p.T("tui.apply")), filterKeys.hint(editFilter, m.p.T("tui.cancel"))})
+		return append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply"))}, append(hints, level, tabs, server, mouse)...)
 	}
-	// The way back goes first. The one from a filter is longer, and all of them have to
-	// fit in 80 columns.
-	hints := []hint{
-		consoleKeys.hint(openSummary, m.p.T("tui.summary")),
-		consoleKeys.hint(sendLine, m.p.T("tui.send")), consoleKeys.hint(previousLine, m.p.T("tui.previous")),
-	}
-	if c.filtered() {
-		hints = []hint{filteredKeys.hint(clearFilter, m.p.T("tui.clear_filter")), hints[1]}
-	}
-	return c.withMouse(m, append(hints,
-		consoleKeys.hint(editFilter, m.p.T("tui.filter")), consoleKeys.hint(nextLevel, m.p.T("tui.level")),
-		consoleKeys.hint(scrollUp, m.p.T("tui.older")),
-		everywhereKeys.hint(quit, m.p.T("tui.quit")),
-	))
-}
-
-// withMouse adds the key of the mouse if there is room for it in the same row.
-func (c *consoleScreen) withMouse(m *model, hints []hint) []hint {
-	all := slices.Insert(slices.Clone(hints), len(hints)-1, consoleKeys.hint(toggleMouse, m.mouseLabel()))
-	if m.look.fits(all, m.width-2*m.margin()) {
-		return all
-	}
-	return hints
+	return append(hints, tabs,
+		hint{"Shift+↑↓", m.p.T("tui.scroll"), rowsUp},
+		consoleKeys.hint(previousLine, m.p.T("tui.previous")), consoleKeys.hint(editFilter, m.p.T("tui.filter")),
+		server, alwaysKeys.hint(quit, m.p.T("tui.quit")), level, mouse,
+	)
 }
 
 // title says all that decides which lines are shown. w is the room for it.
@@ -518,8 +497,8 @@ func (c *consoleScreen) view(m *model, w, h int) (title string, b block) {
 		b.add(m.look.dim.Render(m.p.T("tui.loading")))
 	case c.filtered():
 		text := m.p.T("tui.no_match")
-		if !c.filtering { // then the key is for the line of the filter
-			text += " " + m.p.T("tui.clears_filter", filteredKeys.shown(clearFilter))
+		if a, _ := m.escape(); a == clearFilter {
+			text += " " + m.p.T("tui.clears_filter", escShown)
 		}
 		for _, row := range wrap(text, w) {
 			b.add(m.look.dim.Render(row))
@@ -538,20 +517,29 @@ func (c *consoleScreen) view(m *model, w, h int) (title string, b block) {
 	return c.title(m, w-2), b
 }
 
+// divider says at its right if there is more below, and how to go there.
 func (c *consoleScreen) divider(m *model, w int) block {
 	if c.log.atEnd() || len(c.log.lines) == 0 {
 		return block{rows: []string{m.look.dim.Render(strings.Repeat("─", w))}}
 	}
 	text := m.p.T("tui.more_below")
-	if n := c.log.below(); !c.log.cut && n == 1 {
-		text = m.p.T("tui.line_below")
-	} else if !c.log.cut && n > 1 {
-		text = m.p.T("tui.lines_below", strconv.Itoa(n))
+	if !c.log.cut {
+		if n := c.log.news(); n > 0 {
+			text = m.count("tui.new_lines", n)
+		} else if n := c.log.below(); n > 0 {
+			text = m.count("tui.lines_below", n)
+		}
 	}
-	text = fit("↓ "+text+" · "+m.p.T("tui.to_end", consoleKeys.shown(scrollToEnd)), max(1, w-6))
-	rest := w - 4 - width(text) - 1
-	row := m.look.dim.Render("─── ") + m.look.yellow.Render(text) + m.look.dim.Render(" "+strings.Repeat("─", max(0, rest)))
-	return block{rows: []string{row}, zones: []zone{{4, 0, text, scrollToEnd}}}
+	text = "↓ " + text
+	if a, _ := m.escape(); a == scrollToEnd {
+		text += " · " + escShown
+	} else if !m.tabbing {
+		text += " · " + consoleKeys.shown(scrollToEnd)
+	}
+	text = fit(text, max(1, w-6))
+	x := max(0, w-width(text)-3)
+	row := m.look.dim.Render(strings.Repeat("─", max(0, x-1))+" ") + m.look.yellow.Render(text) + m.look.dim.Render(" ──")
+	return block{rows: []string{fit(row, w)}, zones: []zone{{x0: x, text: text, do: scrollToEnd}}}
 }
 
 func (c *consoleScreen) prompt(m *model, w int) block {

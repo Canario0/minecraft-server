@@ -1,0 +1,426 @@
+package tui
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
+)
+
+// dialog is what a pop-up is about. It only says what there is in it: where it goes, what
+// can be pressed and when, and the focus are the same for all of them.
+type dialog interface {
+	// next is called after each change of the model. It returns itself, or another dialog
+	// that takes its place, or nil to close the pop-up.
+	next(m *model) dialog
+	sheet(m *model) sheet
+}
+
+// sheet is what a dialog shows now.
+type sheet struct {
+	// id is what is being asked or told. If it changes, or the buttons do, whatever was
+	// being pressed was for another thing, and the focus goes back to the first button.
+	id      string
+	title   string
+	danger  bool // in red
+	text    []para
+	buttons []button // the first one has to be harmless: the focus begins there
+	menu    bool     // the buttons go one under another
+	closes  string   // what Esc does, if it is not to close
+	foot    string   // what to say under the buttons instead of the keys
+	brief   bool     // it closes by itself after a moment
+}
+
+// para is a paragraph. An empty one is a space, which goes away if there is no room.
+type para struct {
+	mark, text string
+	style      func(...string) string // nil if it has none
+	spare      bool                   // it can be left out if there is no room
+}
+
+type button struct {
+	label  string
+	danger bool
+	press  func(*model) tea.Cmd
+}
+
+// popup is a box over everything else, which meanwhile gets no keys and no clicks.
+type popup struct {
+	dialog dialog
+	shown  string // the identity of its sheet
+	turn   int    // how many it has had, for its timer
+	focus  int    // of the buttons
+	// from is when Enter and the clicks begin to count. Before that they can be of
+	// something else: a word that somebody writes, a key that is held down, or the second
+	// click of a double one. Each of those starts the wait again.
+	from  time.Time
+	early bool // somebody has pressed too soon, and is told so until then
+	// text is until when Tab can be a part of something that is being written or pasted.
+	text time.Time
+}
+
+type popupMsg struct {
+	p    *popup
+	turn int
+}
+
+func (s *sheet) identity() string {
+	all := []string{s.id, s.title}
+	for _, b := range s.buttons {
+		all = append(all, b.label)
+	}
+	return strings.Join(all, "\x00")
+}
+
+// open puts a dialog over everything, instead of the one that there is.
+func (m *model) open(d dialog) tea.Cmd {
+	var dropped tea.Cmd
+	if m.sel.dragging {
+		dropped = m.unselect()
+	}
+	m.popup, m.armed = &popup{dialog: d}, armed{}
+	return tea.Batch(dropped, m.keepPopup(), m.askPlayers(m.now().Sub(m.players.asked) >= m.t.again))
+}
+
+// close leaves everything as it was before the pop-up.
+func (m *model) close() {
+	m.popup, m.armed = nil, armed{}
+}
+
+// keepPopup looks at what the pop-up is about after a change.
+func (m *model) keepPopup() tea.Cmd {
+	p := m.popup
+	if p == nil {
+		return nil
+	}
+	if p.dialog = p.dialog.next(m); p.dialog == nil {
+		m.close()
+		m.release()
+		return nil
+	}
+	s := p.dialog.sheet(m)
+	id := s.identity()
+	if id == p.shown {
+		return nil
+	}
+	p.shown, p.early = id, false
+	p.typed(m.now(), m.t.answer)
+	p.turn++
+	if !s.brief {
+		return nil
+	}
+	msg := popupMsg{p, p.turn}
+	return tea.Tick(m.t.brief, func(time.Time) tea.Msg { return msg })
+}
+
+// expired is for the timer of a brief sheet.
+func (m *model) expired(msg popupMsg) {
+	if m.popup != nil && msg.p == m.popup && msg.turn == msg.p.turn {
+		m.close()
+		m.release()
+	}
+}
+
+// tooSoon reports whether what has just been pressed does not count.
+func (m *model) tooSoon() bool { return m.now().Before(m.popup.from) }
+
+// wait makes the next key or click wait again.
+func (p *popup) wait(now time.Time, d time.Duration) {
+	if from := now.Add(d); from.After(p.from) {
+		p.from = from
+	}
+}
+
+// typed is for what can be a part of some text. Whoever writes it has not chosen a button.
+func (p *popup) typed(now time.Time, d time.Duration) {
+	p.wait(now, d)
+	p.text, p.focus = p.from, 0
+}
+
+// refuse is for what was pressed too soon.
+func (m *model) refuse() tea.Cmd {
+	p := m.popup
+	p.wait(m.now(), m.t.answer)
+	p.early = true
+	return tea.Tick(m.t.answer, func(time.Time) tea.Msg { return popupMsg{} }) // only to draw it again
+}
+
+func (m *model) popupPressed(key string) tea.Cmd {
+	p := m.popup
+	a := popupKeys.action(key)
+	if a == none || (key == "tab" || key == "\t") && m.now().Before(p.text) {
+		p.typed(m.now(), m.t.answer)
+		return nil
+	}
+	return m.do(a)
+}
+
+func (m *model) popupDo(a action) tea.Cmd {
+	p := m.popup
+	if p == nil {
+		return nil
+	}
+	n := len(p.dialog.sheet(m).buttons)
+	switch a {
+	case previousButton:
+		p.focus = (p.focus + n - 1) % n
+	case nextButton:
+		p.focus = (p.focus + 1) % n
+	case pressButton:
+		if m.tooSoon() {
+			return m.refuse()
+		}
+		m.release() // if this closes it, what is under it gets the next one
+		return m.press(p.focus)
+	case closePopup:
+		m.close()
+		return nil
+	}
+	p.early = false
+	p.wait(m.now(), m.t.settle)
+	return nil
+}
+
+// press does what a button says, if the person can see it.
+func (m *model) press(i int) tea.Cmd {
+	page := m.page()
+	if !slices.ContainsFunc(page.zones, func(z zone) bool { return z.do == pressButton && z.button == i }) {
+		return nil
+	}
+	return m.popup.dialog.sheet(m).buttons[i].press(m)
+}
+
+const popupWidth = 48
+
+// cover draws the pop-up over b. It is not ok if what matters does not fit.
+func (m *model) cover(b block) (all block, ok bool) {
+	s := m.popup.dialog.sheet(m)
+	w, h := m.width, m.height
+	box, ok := m.box(s, min(w, popupWidth), h)
+	if !ok {
+		return all, false
+	}
+	x, y := (w-min(w, popupWidth))/2, (h-len(box.rows))/2
+	canvas := lipgloss.NewCanvas(w, h)
+	canvas.Compose(lipgloss.NewLayer(strings.Join(b.rows, "\n")))
+	m.each(canvas, 0, 0, w, h, m.look.fade)
+	canvas.Compose(lipgloss.NewCompositor(lipgloss.NewLayer(strings.Join(box.rows, "\n")).X(x).Y(y)))
+	m.each(canvas, x, y, x+min(w, popupWidth), y+len(box.rows), m.look.paper)
+	all.rows = strings.Split(canvas.Render(), "\n")
+	for _, z := range box.zones {
+		z.x0, z.y = z.x0+x, z.y+y
+		all.zones = append(all.zones, z)
+	}
+	if c := box.cursor; c != nil {
+		c.X, c.Y = c.X+x, c.Y+y
+		all.cursor = c
+	}
+	seen := len(all.zones)
+	all.dropHidden()
+	return all, len(all.zones) == seen
+}
+
+func (m *model) each(c *lipgloss.Canvas, x0, y0, x1, y1 int, change func(*uv.Cell)) {
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			if cell := c.CellAt(x, y); cell != nil {
+				change(cell)
+			}
+		}
+	}
+}
+
+// box draws a sheet in w columns and at most h rows. First the spaces go away, then the
+// keys, and then what is spare; the rest has to be there.
+func (m *model) box(s sheet, w, h int) (b block, ok bool) {
+	const spaces, keys, spare = 1, 2, 3
+	side := 3 // the border and what is empty after it
+	if w < 40 {
+		side = 2
+	}
+	inside := w - 2*side
+	if inside < 10 || width(s.title) > w-6 {
+		return b, false
+	}
+	for less := 0; less <= spare; less++ {
+		var in block
+		gap := func() {
+			if less < spaces && len(in.rows) > 0 && in.rows[len(in.rows)-1] != "" {
+				in.add("")
+			}
+		}
+		for _, p := range s.text {
+			if p.text == "" {
+				gap()
+			} else if !p.spare || less < spare {
+				in.add(p.draw(inside)...)
+			}
+		}
+		gap()
+		buttons, fits := m.buttons(s, inside)
+		if !fits {
+			return b, false
+		}
+		in.place(buttons, 0)
+		if less < keys {
+			gap()
+			foot, closes := m.foot(s, inside)
+			if closes != "" {
+				in.zones = append(in.zones, zone{x0: width(foot) - width(closes), y: len(in.rows), text: closes, do: closePopup})
+			}
+			in.add(m.look.dim.Render(foot))
+		}
+		if less < spaces {
+			in.rows = append([]string{""}, in.rows...)
+			for i := range in.zones {
+				in.zones[i].y++
+			}
+			if in.cursor != nil {
+				in.cursor.Y++
+			}
+		}
+		if len(in.rows)+2 <= h {
+			return m.popupFrame(s, in, w, side), true
+		}
+	}
+	return b, false
+}
+
+func (p para) draw(w int) (rows []string) {
+	x := 0
+	if p.mark != "" {
+		x = width(p.mark) + 1
+	}
+	for i, row := range wrap(p.text, w-x) {
+		if p.style != nil {
+			row = p.style(row)
+		}
+		switch {
+		case x > 0 && i == 0:
+			row = p.mark + " " + row
+		case x > 0:
+			row = strings.Repeat(" ", x) + row
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// buttons draws them side by side, or one under another if it is a menu or they do not fit.
+func (m *model) buttons(s sheet, w int) (b block, ok bool) {
+	total, widest := 0, 0
+	for _, it := range s.buttons {
+		total += width(it.label) + 4
+		widest = max(widest, width(it.label)+4)
+	}
+	if widest > w {
+		return b, false
+	}
+	between, x := 4, 2
+	n := len(s.buttons)
+	if total+between*(n-1)+x > w {
+		x = 0
+	}
+	if total+between*(n-1)+x > w {
+		between = 2
+	}
+	column := s.menu || total+between*(n-1) > w
+	if column {
+		x = 0
+	}
+	row := strings.Repeat(" ", x)
+	for i, it := range s.buttons {
+		focused := i == m.popup.focus
+		text := "  " + it.label + "  "
+		if s.menu {
+			text = pad(text, w)
+		} else if !focused && m.look.plainButtons {
+			text = "[ " + it.label + " ]"
+		}
+		style := m.look.button(focused, it.danger)
+		if s.menu && !focused {
+			style = lipgloss.NewStyle()
+		}
+		b.zones = append(b.zones, zone{x0: x, y: len(b.rows), text: text, do: pressButton, button: i})
+		if focused {
+			b.cursor = underline(x+2, len(b.rows))
+		}
+		row += style.Render(text)
+		if column {
+			b.add(row)
+			row = ""
+			continue
+		}
+		row += strings.Repeat(" ", between)
+		x += width(text) + between
+	}
+	if !column {
+		b.add(strings.TrimRight(row, " "))
+	}
+	return b, true
+}
+
+// underline is the cursor of the terminal where there is no text to write.
+func underline(x, y int) *tea.Cursor {
+	c := tea.NewCursor(x, y)
+	c.Shape, c.Blink = tea.CursorUnderline, false
+	return c
+}
+
+// foot is one row: what the pop-up says there, or as many keys as fit. The last one, which
+// is also returned apart, closes it.
+func (m *model) foot(s sheet, w int) (row, last string) {
+	if m.popup.early && m.tooSoon() {
+		return fit(m.p.T("tui.popup.early"), w), ""
+	}
+	if s.foot != "" {
+		return fit(s.foot, w), ""
+	}
+	closes := s.closes
+	if closes == "" {
+		closes = m.p.T("tui.popup.close")
+	}
+	choose, accept := "←→", m.p.T("tui.popup.accept")
+	if s.menu {
+		choose, accept = "↑↓", m.p.T("tui.popup.open")
+	}
+	keys := []string{
+		choose + " " + m.p.T("tui.popup.choose"), popupKeys.shown(pressButton) + " " + accept,
+		popupKeys.shown(closePopup) + " " + closes,
+	}
+	if len(s.buttons) == 1 {
+		keys = keys[1:]
+	}
+	last = keys[len(keys)-1]
+	for ; len(keys) > 0; keys = keys[1:] {
+		for _, space := range []string{"   ", "  "} {
+			if row = strings.Join(keys, space); width(row) <= w {
+				return row, last
+			}
+		}
+	}
+	return fit(last, w), ""
+}
+
+// popupFrame draws the box around b.
+func (m *model) popupFrame(s sheet, b block, w, side int) (out block) {
+	line := m.look.green
+	if s.danger {
+		line = m.look.red
+	}
+	out.add(line.Render("╭─ ") + line.Bold(true).Render(s.title) + line.Render(" "+strings.Repeat("─", w-5-width(s.title))+"╮"))
+	inner := block{zones: b.zones, cursor: b.cursor}
+	blank := strings.Repeat(" ", side-1)
+	for _, row := range b.rows {
+		inner.add(pad(row, w-2*side))
+	}
+	out.place(inner, side)
+	for i := 1; i < len(out.rows); i++ {
+		out.rows[i] = line.Render("│") + blank + out.rows[i] + blank + line.Render("│")
+	}
+	out.add(line.Render("╰" + strings.Repeat("─", w-2) + "╯"))
+	return out
+}

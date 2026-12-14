@@ -245,7 +245,7 @@ func TestShortTerminalKeepsThePlace(t *testing.T) {
 			t.Errorf("%v: it was at %v and is at %v", size, before, got)
 		}
 	}
-	if !strings.Contains(r.text(), "End") {
+	if !strings.Contains(r.text(), "lines below") {
 		t.Errorf("it is not scrolled up any more\n%s", r.text())
 	}
 }

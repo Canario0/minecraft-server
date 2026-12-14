@@ -155,15 +155,16 @@ func TestConsole(t *testing.T) {
 	s := show(t, exec.Command(mcsctl, "console"))
 	s.shows("Console · live")
 	s.shows("hello there")
-	if strings.Contains(s.out.String(), " tabs") {
+	if strings.Contains(s.out.String(), "1 Summary") {
 		t.Error("it goes through the summary")
 	}
 	io.WriteString(s.keys, "say hi\r")
 	write(t, p, "latest.log", info("[Server] hi"))
 	s.shows("[Server] hi")
-	io.WriteString(s.keys, "\x1b")
-	s.shows("● Running")
-	s.shows(" tabs")
+	io.WriteString(s.keys, "\x1b[Z")
+	s.shows("[2 Console]")
+	io.WriteString(s.keys, "1")
+	s.shows("Fabric 26.3")
 	io.WriteString(s.keys, "q")
 	s.ends(0)
 	if want := []string{"command say hi"}; !slices.Equal(b.calls, want) {
@@ -174,6 +175,58 @@ func TestConsole(t *testing.T) {
 			t.Errorf("%q: %d %q %q", args, code, out, errOut)
 		}
 	}
+}
+
+// Ctrl+S stops the output of a terminal in its usual mode. Here it is a key like the others,
+// and the terminal gets that mode back.
+func TestTUIServerMenu(t *testing.T) {
+	p := place(t)
+	t.Setenv("TERM", "xterm-256color")
+	write(t, p, "latest.log", info("hello there"))
+	asked := make(chan string, 10)
+	st := up("running", time.Hour)
+	serve(t, p, &fakeBackend{
+		status: func() api.Status { return st },
+		stops:  func(name string, _ api.StopOptions) error { asked <- name; return nil },
+	})
+	s := show(t, exec.Command(mcsctl, "console"))
+	s.shows("hello there")
+	if s.before.Iflag&unix.IXON == 0 {
+		t.Error("the terminal did not have flow control, so this proves nothing")
+	}
+	if s.termios().Iflag&unix.IXON != 0 {
+		t.Error("the terminal still takes Ctrl+S")
+	}
+	// All at once, as in a paste without marks: down, Enter, Tab, Enter.
+	io.WriteString(s.keys, "draft\x13\x1b[B\r\t\r\r")
+	s.shows("Restart")
+	const pause = time.Second // longer than what any pop-up waits
+	time.Sleep(pause)
+	io.WriteString(s.keys, "\x1b")
+	time.Sleep(pause)
+	io.WriteString(s.keys, "\x13")
+	time.Sleep(pause)
+	io.WriteString(s.keys, "\x1b[B")
+	time.Sleep(pause)
+	if len(asked) != 0 {
+		t.Fatal(<-asked)
+	}
+	io.WriteString(s.keys, "\r")
+	s.shows("Stop Minecraft?")
+	time.Sleep(pause)
+	io.WriteString(s.keys, "\t")
+	time.Sleep(pause)
+	io.WriteString(s.keys, "\r")
+	select {
+	case name := <-asked:
+		if name != "stop" || len(asked) != 0 {
+			t.Errorf("%s, and %d more", name, len(asked))
+		}
+	case <-time.After(patience):
+		t.Error("it does not stop")
+	}
+	io.WriteString(s.keys, "\x03")
+	s.ends(0)
 }
 
 // Without a terminal for it there is nothing to open, whether there is a service or not.

@@ -1,0 +1,299 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+)
+
+func TestFocusOnTheTabs(t *testing.T) {
+	s := newService()
+	s.say(numbered(0, 100)...)
+	for _, place := range [][]string{{"1"}, {"2"}, {"2", "ctrl+f"}, {"2", "shift+up"}} {
+		for _, profile := range []colorprofile.Profile{colorprofile.TrueColor, colorprofile.ASCII} {
+			r := newRig(t, s, "en", 80, 24)
+			r.send(tea.ColorProfileMsg{Profile: profile})
+			r.shows("● Running")
+			r.keys("2")
+			r.shows("line 000099.")
+			r.types("say hi")
+			r.keys("1")
+			r.leaves()
+			r.keys(place...)
+			was, at := r.text(), r.m.screen
+			r.keys("shift+tab")
+			marked := func(tab string) {
+				t.Helper()
+				c := r.m.View().Cursor
+				x, y := r.find("[" + tab + "]")
+				if c == nil || c.X != x+1 || c.Y != y || !strings.Contains(r.reversed(), tab) {
+					t.Errorf("%v: the cursor is at %+v; reversed is %q", place, c, r.reversed())
+				}
+			}
+			names := []string{"1 Summary", "2 Console"}
+			marked(names[at])
+			for i, key := range []string{"right", "right", "right", "left", "left", "shift+tab", "shift+tab", "shift+tab"} {
+				r.keys(key)
+				marked(names[(int(at)+i+1)%2])
+			}
+			r.keys("shift+tab")
+			for _, key := range []string{"x", "s", "r", "q", "a", "m", "3", "0", "9", "up", "down", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+t", "shift+up"} {
+				r.keys(key)
+			}
+			r.send(tea.PasteMsg{Content: "2\nsay hello\n"})
+			if r.m.popup != nil || r.quit || !r.m.tabbing || r.m.screen != at {
+				t.Fatalf("%v: something happens\n%s", place, r.text())
+			}
+			r.shows("Esc back")
+			r.keys("esc")
+			if now := r.text(); now != was || r.m.screen != at {
+				t.Errorf("%v: it was\n%s\nand is\n%s", place, was, now)
+			}
+			r.keys("shift+tab", "1")
+			if r.m.tabbing || r.m.screen != summary {
+				t.Error("1 does not open the summary")
+			}
+			r.keys("shift+tab", "right", "enter")
+			if r.m.tabbing || r.m.screen != console || r.m.View().Cursor == nil {
+				t.Error("Enter does not open the console")
+			}
+			r.keys("enter", "enter") // held down: nothing is sent
+			r.idle(3 * time.Millisecond)
+			if n := len(s.sent()); n != 0 {
+				t.Fatalf("it sends %q", s.sent())
+			}
+			r.keys("shift+tab")
+			x, y := r.find("line")
+			r.down(x, y)
+			r.up(x, y)
+			if r.m.tabbing {
+				t.Error("a click on the page does not take the focus there")
+			}
+		}
+	}
+}
+
+// Esc undoes one step each time, the bar says which, and it never takes away what is written.
+func TestEsc(t *testing.T) {
+	for lang, tt := range map[string][]string{
+		"en": {"cancel", "back", "newest", "clear filter"},
+		"es": {"cancelar", "volver", "lo último", "quitar filtro"},
+	} {
+		s := newService()
+		s.say(numbered(0, 300)...)
+		r := newRig(t, s, lang, 80, 24)
+		r.until("there is a status", func() bool { return r.m.online() })
+		says := func(label string) {
+			t.Helper()
+			rows := strings.Split(r.text(), "\n")
+			bar := rows[len(rows)-1]
+			if label == "" && strings.Contains(bar, "Esc") || label != "" && !strings.Contains(bar, "Esc "+label) {
+				t.Errorf("%s: the bar is %q, want Esc %q", lang, bar, label)
+			}
+		}
+		says("")
+		r.keys("2")
+		r.shows("line 000299.")
+		says("")
+		r.types("say hi")
+		r.keys("ctrl+f")
+		r.types("line")
+		r.keys("enter")
+		r.shows("«line»", "line 000299.")
+		r.keys("shift+up", "ctrl+f", "shift+tab", "ctrl+s")
+		if r.m.popup == nil {
+			t.Fatal("no menu")
+		}
+		for i, undone := range []func() bool{
+			func() bool { return r.m.popup == nil && r.m.tabbing },
+			func() bool { return !r.m.tabbing && r.m.console.filtering },
+			func() bool { return !r.m.console.filtering && !r.m.console.log.live },
+			func() bool { return r.m.console.log.live && r.m.console.filtered() },
+			func() bool { return !r.m.console.filtered() },
+			func() bool { return true }, func() bool { return true },
+		} {
+			if i > 0 {
+				says(append([]string{tt[1], tt[0], tt[2], tt[3]}, "", "")[i-1])
+			}
+			r.keys("esc")
+			if !undone() || r.m.screen != console || r.quit || r.m.console.input.Value() != "say hi" {
+				t.Fatalf("%s: step %d\n%s", lang, i, r.text())
+			}
+		}
+		says("")
+		r.leaves()
+		r.keys("esc", "esc")
+		if r.m.screen != summary || r.quit {
+			t.Error("Esc leaves the summary")
+		}
+	}
+}
+
+func TestNoticeOfNewLines(t *testing.T) {
+	for lang, tt := range map[string]struct{ many, one, below string }{
+		"en": {"↓ 24 new lines · Esc", "↓ 1 new line · Esc", "↓ 5 lines below · Esc"},
+		"es": {"↓ 24 líneas nuevas · Esc", "↓ 1 línea nueva · Esc", "↓ 5 líneas más abajo · Esc"},
+	} {
+		for what, back := range map[string]func(*rig){
+			"Esc":     func(r *rig) { r.keys("esc") },
+			"End":     func(r *rig) { r.keys("end") },
+			"a click": func(r *rig) { r.click(tt.many) },
+			"scrolling": func(r *rig) {
+				for range 10 {
+					r.keys("shift+down")
+				}
+			},
+			"the wheel": func(r *rig) {
+				for range 20 {
+					r.send(tea.MouseWheelMsg{X: 5, Y: 5, Button: tea.MouseWheelDown})
+				}
+			},
+			"a command": func(r *rig) { r.types("x"); r.keys("enter") },
+		} {
+			s := newService()
+			s.say(numbered(0, 100)...)
+			r := newRigOn(t, s, lang, 80, 24, console)
+			r.shows("line 000099.")
+			r.keys("shift+up")
+			r.shows(tt.below, "line 000094.")
+			if r.says("line 000095.") {
+				t.Errorf("not five rows\n%s", r.text())
+			}
+			s.say(numbered(100, 101)...)
+			r.shows(tt.one)
+			s.say(numbered(101, 124)...)
+			r.shows(tt.many, "line 000094.")
+			for _, row := range strings.Split(r.text(), "\n") {
+				if i := strings.Index(row, "↓ 24"); i >= 0 && !strings.HasSuffix(row, tt.many+" ── │") {
+					t.Errorf("not at the right: %q", row)
+				}
+			}
+			back(r)
+			r.shows("line 000123.")
+			r.hides("↓ 24")
+			if !r.m.console.log.live {
+				t.Errorf("%s: it is not live", what)
+			}
+		}
+	}
+	// Esc is for something else first: it is not said where it would be a lie.
+	s := newService()
+	s.say(numbered(0, 100)...)
+	r := newRigOn(t, s, "en", 80, 24, console)
+	r.shows("line 000099.")
+	r.keys("shift+up", "ctrl+f")
+	r.shows("5 lines below · End")
+	r.keys("end")
+	r.hides("below")
+}
+
+// The log, the filter and what is being written of each tab are as they were.
+func TestTabsKeepTheirState(t *testing.T) {
+	s := newService()
+	s.say(numbered(0, 300)...)
+	r := newRigOn(t, s, "en", 80, 24, console)
+	r.shows("line 000299.")
+	r.keys("ctrl+f")
+	r.types("line")
+	r.keys("enter")
+	r.shows("«line»", "line 000299.")
+	r.types("say hello")
+	r.keys("left", "left", "shift+up", "ctrl+f")
+	r.types(" 0")
+	r.keys("left")
+	was, cursor := r.text(), r.m.View().Cursor.Position
+	for _, way := range []string{"shift+tab 1 2", "shift+tab left enter 2", "shift+tab right right esc", "ctrl+s esc", "shift+tab ctrl+s esc esc"} {
+		r.keys(strings.Fields(way)...)
+		if now := r.text(); now != was || r.m.View().Cursor.Position != cursor {
+			t.Errorf("%s: it was\n%s\nand is\n%s", way, was, now)
+		}
+		r.pass(time.Second)
+	}
+	r.keys("esc", "X")
+	if v := r.m.console.input.Value(); v != "say helXlo" {
+		t.Errorf("%q", v)
+	}
+}
+
+// The least important keys are the ones that go when there is no room.
+func TestBarOfTheConsole(t *testing.T) {
+	for lang, all := range map[string][]string{
+		"en": {"Shift+Tab tabs", "Shift+↑↓ scroll", "↑ previous", "^F filter", "^S server", "^C quit", "^L level", "^T mouse: on"},
+		"es": {"Shift+Tab pestañas", "Shift+↑↓ mover", "↑ anterior", "^F filtrar", "^S servidor", "^C salir", "^L nivel", "^T ratón: sí"},
+	} {
+		most := 0
+		for w := minWidth; w <= 130; w++ {
+			r := newRigOn(t, newService(), lang, w, 24, console)
+			rows := strings.Split(r.text(), "\n")
+			bar, n := strings.TrimSpace(rows[len(rows)-1]), 0
+			for n < len(all) && strings.Contains(bar, all[n]) {
+				n++
+			}
+			if got := strings.Join(strings.Fields(bar), " "); got != strings.Join(all[:n], " ") && w >= len(all[0]) {
+				t.Errorf("%s %d: %q", lang, w, bar)
+			}
+			if n < most || w == 80 && n < 6 {
+				t.Errorf("%s: %d keys in %d columns, %q", lang, n, w, bar)
+			}
+			most = n
+			r.fits(w, 24)
+		}
+		if most != len(all) {
+			t.Errorf("%s: only %d keys", lang, most)
+		}
+	}
+	// Each one can be clicked.
+	s := newService()
+	s.say(numbered(0, 100)...)
+	for click, want := range map[string]func(m *model) bool{
+		"Shift+Tab":   func(m *model) bool { return m.tabbing },
+		"Shift+↑↓":    func(m *model) bool { return !m.console.log.live },
+		"^F filter":   func(m *model) bool { return m.console.filtering },
+		"^S server":   func(m *model) bool { return m.popup != nil },
+		"● Running ▾": func(m *model) bool { return m.popup != nil },
+	} {
+		r := newRigOn(t, s, "en", 80, 24, console)
+		r.shows("line 000099.", "● Running")
+		r.click(click)
+		if !want(r.m) {
+			t.Errorf("a click on %s does nothing\n%s", click, r.text())
+		}
+	}
+}
+
+// What is pressed is what was seen, although the focus goes away from the tabs.
+func TestClicksWithTheFocusOnTheTabs(t *testing.T) {
+	s := newService()
+	s.say(numbered(0, 100)...)
+	for _, lang := range []string{"en", "es"} {
+		for i := range newRigOn(t, s, lang, 80, 24, console).zonesOfTabs() {
+			r := newRigOn(t, s, lang, 80, 24, console)
+			z := r.zonesOfTabs()[i]
+			for _, x := range []int{z.x0, z.x1() - 1} {
+				r = newRigOn(t, s, lang, 80, 24, console)
+				r.zonesOfTabs()
+				r.down(x, z.y)
+				r.up(x, z.y)
+				m := r.m
+				ok := map[action]bool{
+					leaveTabs: !m.tabbing && m.screen == console, nextTab: m.tabbing && m.chosen == summary, enterTab: !m.tabbing && m.screen == console,
+					openSummary: m.screen == summary && !m.tabbing, openConsole: m.screen == console && !m.tabbing,
+					openMenu: m.popup != nil, quit: m.left, none: !m.tabbing && m.screen == console,
+				}
+				if !ok[z.do] || m.console.filtering || z.do != openMenu && m.popup != nil {
+					t.Errorf("%s: a click at %d on %q\n%s", lang, x, z.text, r.text())
+				}
+			}
+		}
+	}
+}
+
+func (r *rig) zonesOfTabs() []zone {
+	r.shows("line 000099.", "▾")
+	r.until("there is a status", func() bool { return r.m.online() })
+	r.keys("shift+tab")
+	return r.m.page().zones
+}

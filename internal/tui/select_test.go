@@ -135,7 +135,7 @@ func TestSelectInTheLog(t *testing.T) {
 		r.wants("a word", "hola")
 		r.shows(tt.chars, "^T")
 		r.fits(80, 24)
-		r.keys("esc") // the key is another one there
+		r.leaves() // the key is another one there
 		r.shows(tt.chars, strings.Replace(tt.repeat, "^T", "m", 1))
 		r.keys("2")
 		r.shows(tt.chars + tt.repeat)
@@ -332,7 +332,7 @@ func TestSelectWhileLinesArrive(t *testing.T) {
 	if after := r.numbers(); !slices.Equal(before, after) {
 		t.Errorf("it moved from %v to %v", before, after)
 	}
-	r.shows("200 lines below")
+	r.shows("200 new lines")
 	x1, y1 := r.find("000097")
 	r.move(x1+5, y1)
 	if got := r.selected(); got != "000095.|18:41:07 line 000096.|18:41:07 line 000097" {
@@ -592,7 +592,7 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 	for what, change := range map[string]func(){
 		"a filter": func() { r.keys("ctrl+l") },
 		"the end":  func() { r.keys("end") },
-		"a tab":    func() { r.keys("esc") },
+		"a tab":    func() { r.leaves() },
 		"no mouse": func() { r.keys("ctrl+t", "ctrl+t") },
 		"another": func() {
 			s.change(func() { s.log, s.epoch = nil, s.epoch+"x" })
@@ -746,12 +746,12 @@ func TestButtonsWhileDragging(t *testing.T) {
 	r.shows("s stop", "Ana")
 	x, y := r.find("s stop")
 	r.down(x, y)
-	if r.m.ask != nil {
+	if r.m.popup != nil {
 		t.Error("it does not wait for the release")
 	}
 	r.move(x, y-5)
 	r.up(x, y-5)
-	if r.m.ask != nil {
+	if r.m.popup != nil {
 		t.Error("it is pressed although it is released in another place")
 	}
 	r.down(x, y)
@@ -761,33 +761,35 @@ func TestButtonsWhileDragging(t *testing.T) {
 	r.shows("Stop Minecraft?")
 	// The press of a double click, held for a long time.
 	r.pass(100 * time.Millisecond)
-	x, y = r.find("y Yes, stop")
+	x, y = r.find("  Stop  ")
 	r.down(x, y)
 	r.pass(time.Minute)
 	r.up(x, y)
 	// A press of before the question.
-	r.keys("n")
+	r.keys("esc")
 	r.down(x, y)
 	r.keys("s")
 	r.pass(time.Minute)
 	r.up(x, y)
 	// And one of another question.
 	r.down(x, y)
-	r.keys("n", "r")
+	r.keys("esc", "r")
 	r.pass(time.Minute)
+	r.up(x, y)
+	r.keys("esc", "s")
 	r.up(x, y)
 	r.idle(10 * time.Millisecond)
 	if dangerous(s) != 0 {
 		t.Errorf("%v", s.all())
 	}
-	r.keys("n", "2")
+	r.keys("esc", "2")
 	r.shows("line 000099.")
 	x, y = r.find("000097")
 	r.down(x, y)
-	x, y = r.find("Esc Summary")
+	x, y = r.find("Shift+Tab")
 	r.move(x, y)
 	r.up(x, y)
-	if r.m.screen != console {
+	if r.m.tabbing {
 		t.Error("a selection that ends on a button presses it")
 	}
 	if got := r.copies(); !strings.HasPrefix(got, "000097.\n") {
@@ -809,7 +811,7 @@ func TestMouseFromTheConsole(t *testing.T) {
 		if r.m.View().MouseMode != tea.MouseModeCellMotion {
 			t.Errorf("%s: it does not take it again", lang)
 		}
-		if strings.Contains(r.text(), "^T") || !strings.Contains(r.text(), "^L ") {
+		if strings.Contains(r.text(), "^T") || !strings.Contains(r.text(), "^S ") {
 			t.Errorf("%s: there is no room for it\n%s", lang, r.text())
 		}
 		r.send(tea.WindowSizeMsg{Width: 120, Height: 24})
@@ -817,7 +819,7 @@ func TestMouseFromTheConsole(t *testing.T) {
 		r.keys("ctrl+t")
 		r.shows(tt.off)
 		rows := strings.Split(r.text(), "\n")
-		if bar := rows[len(rows)-1]; !strings.Contains(bar, tt.off) || !strings.Contains(bar, "Esc") {
+		if bar := rows[len(rows)-1]; !strings.Contains(bar, tt.off) || !strings.Contains(bar, "Shift+Tab") {
 			t.Errorf("%s: %q", lang, bar)
 		}
 	}
@@ -836,7 +838,7 @@ func TestSelectionWithoutColours(t *testing.T) {
 		if got := r.selected(); got != "careful" {
 			t.Errorf("%v: %q", profile, got)
 		}
-		r.keys("esc")
+		r.leaves()
 	}
 }
 

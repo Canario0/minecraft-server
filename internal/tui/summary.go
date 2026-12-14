@@ -4,8 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/lipgloss/v2"
-
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -13,27 +11,19 @@ import (
 )
 
 func (m *model) summaryHints() []hint {
-	if m.ask != nil {
-		return m.answers()
+	hints := append(m.escapeHint(), hint{summaryKeys.shown(openSummary) + "-" + summaryKeys.shown(openConsole), m.p.T("tui.tabs"), openConsole})
+	o := m.offer()
+	if o.start {
+		hints = append(hints, summaryKeys.hint(askStart, m.p.T("tui.start")))
 	}
-	hints := []hint{{summaryKeys.shown(openSummary) + "-" + summaryKeys.shown(openConsole), m.p.T("tui.tabs"), openConsole}}
-	if m.online() {
-		switch m.phase() {
-		case supervisor.Running:
-			hints = append(hints, summaryKeys.hint(askRestart, m.p.T("tui.restart")), summaryKeys.hint(askStop, m.p.T("tui.stop")))
-		case supervisor.Starting:
-			hints = append(hints, summaryKeys.hint(askStop, m.p.T("tui.stop")))
-		case supervisor.Stopping:
-			if m.st.StopOverdue {
-				hints = append(hints, summaryKeys.hint(askForce, m.p.T("tui.force")))
-			}
-		case supervisor.Stopped, supervisor.Failed:
-			if m.st.Configured {
-				hints = append(hints, summaryKeys.hint(askStart, m.p.T("tui.start")))
-			}
-		}
+	if o.restart {
+		hints = append(hints, summaryKeys.hint(askRestart, m.p.T("tui.restart")))
 	}
-	return append(hints, summaryKeys.hint(toggleMouse, m.mouseLabel()), summaryKeys.hint(quit, m.p.T("tui.quit")))
+	if o.stop {
+		hints = append(hints, summaryKeys.hint(askStop, m.p.T("tui.stop")))
+	}
+	return append(hints, everywhereKeys.hint(openMenu, m.p.T("tui.server")),
+		summaryKeys.hint(toggleMouse, m.mouseLabel()), summaryKeys.hint(quit, m.p.T("tui.quit")))
 }
 
 func (m *model) mouseLabel() string {
@@ -53,15 +43,6 @@ func (m *model) summary(w, h int) (title string, b block) {
 		title = present.Server(m.st)
 	}
 	m.head(&b, w)
-	if m.ask != nil {
-		q, _ := m.questionBlock(w, h)
-		b.crop(h - len(q.rows) - 1)
-		if len(b.rows) > 0 {
-			b.add("")
-		}
-		b.place(q, 0)
-		return title, b
-	}
 	if len(m.st.Warnings) > 0 {
 		b.add("", m.look.bold.Render(m.p.T("tui.pending")))
 		for _, warning := range m.st.Warnings {
@@ -90,17 +71,8 @@ func unstyled(s ...string) string { return s[0] }
 // head is how the server is now.
 func (m *model) head(b *block, w int) {
 	st := m.st
-	mark, words := present.Phase(m.p, st)
-	style := lipgloss.NewStyle()
-	switch {
-	case present.Broken(st):
-		style = m.look.red
-	case m.phase() == supervisor.Running:
-		style = m.look.green
-	case m.phase() != supervisor.Stopped:
-		style = m.look.yellow
-	}
-	row := style.Render(mark + " " + plain(words))
+	mark, words, style := m.phaseWords()
+	row := style.Render(mark + " " + words)
 	if st.Configured && !st.Since.IsZero() {
 		row += "   " + m.p.T("tui.since", present.Duration(m.now().Sub(st.Since), " "))
 	}
@@ -117,7 +89,7 @@ func (m *model) head(b *block, w int) {
 	}
 	if st.StopOverdue {
 		b.add("")
-		m.marked(b, m.look.yellow.Render("!"), m.p.T("tui.overdue", summaryKeys.shown(askForce)), w)
+		m.marked(b, m.look.yellow.Render("!"), m.p.T("tui.overdue", everywhereKeys.shown(openMenu)), w)
 	}
 	if m.phase() == supervisor.Running {
 		label := func(key string) string { return pad(m.p.T(key), 12) }

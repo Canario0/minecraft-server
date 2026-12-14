@@ -51,7 +51,7 @@ func TestSmallTerminal(t *testing.T) {
 		for _, lang := range []string{"en", "es"} {
 			r := newRig(t, s, lang, 80, 24)
 			r.shows("26.3")
-			for _, keys := range [][]string{nil, {"s"}, {"esc", "2"}, {"pgup"}} {
+			for _, keys := range [][]string{nil, {"s"}, {"esc", "2"}, {"pgup"}, {"ctrl+s"}, {"esc", "shift+tab"}} {
 				r.keys(keys...)
 				r.idle(5 * time.Millisecond)
 				r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
@@ -76,11 +76,14 @@ func TestKeys(t *testing.T) {
 	r.shows("Console · live", "hello there")
 	r.keys("1", "q", "s", "m")
 	r.shows("› 1qsm")
-	r.keys("esc")
-	r.shows("● Running")
+	r.keys("esc") // it never leaves the tab
+	r.shows("› 1qsm")
+	r.leaves()
+	r.shows("for 3 d")
 	r.keys("1", "2")
 	r.shows("› 1qsm")
-	r.keys("esc", "q")
+	r.leaves()
+	r.keys("q")
 	r.until("quits", func() bool { return r.quit })
 	r.quit = false
 	r.keys("2", "ctrl+c")
@@ -101,11 +104,11 @@ func TestMouseTabs(t *testing.T) {
 	r.shows("En marcha")
 	r.click("pestañas")
 	r.shows("hello there")
-	r.keys("esc")
-	r.click("parar")
+	r.leaves()
+	r.click("s parar")
 	r.shows("¿Parar Minecraft?")
 	// Twice in the same place, whatever is there now.
-	r.click("Sí, parar")
+	r.click("  Parar  ")
 	r.idle(20 * time.Millisecond)
 	if n := s.called("stop"); n != 0 {
 		t.Fatal("a double click stopped the server")
@@ -113,9 +116,16 @@ func TestMouseTabs(t *testing.T) {
 	r.pass(time.Minute)
 	r.click("Cancelar")
 	r.hides("¿Parar")
-	r.click("parar")
+	r.click("● En marcha ▾")
 	r.pass(time.Minute)
-	r.click("Sí, parar")
+	r.click("  Parar  ")
+	r.shows("¿Parar Minecraft?")
+	r.pass(time.Minute)
+	r.click("Esc cerrar")
+	r.hides("¿Parar")
+	r.click("s parar")
+	r.pass(time.Minute)
+	r.click("  Parar  ")
 	r.until("stops", func() bool { return s.called("stop") == 1 })
 }
 
@@ -138,71 +148,30 @@ func TestMouseSetting(t *testing.T) {
 	}
 }
 
-func TestStopConfirm(t *testing.T) {
-	for lang, tt := range map[string]struct{ title, yes, restart, no string }{
-		"en": {"Stop Minecraft?", "y Yes, stop", "y Yes, restart", "n Cancel"},
-		"es": {"¿Parar Minecraft?", "y Sí, parar", "y Sí, reiniciar", "n Cancelar"},
-	} {
-		s := newService()
-		r := newRig(t, s, lang, 80, 24)
-		r.shows("Ana, Luis, Pepe")
-		r.keys("y") // nothing has been asked
-		// Pressed twice, or held down.
-		for range 100 {
-			r.keys("s")
-			r.pass(30 * time.Millisecond)
-		}
-		r.keys("y") // too soon after the other key: it can be a word
-		r.idle(10 * time.Millisecond)
-		if s.called("stop")+s.called("restart") != 0 || r.quit {
-			t.Fatalf("%s: confirmed without wanting to: %v", lang, s.all())
-		}
-		r.shows(tt.title, "3", tt.yes, tt.no)
-		if n := strings.Count(r.text(), tt.yes); n != 2 {
-			t.Errorf("%s: the key is %d times, not in the question and in the bar\n%s", lang, n, r.text())
-		}
-		for _, no := range []string{"esc", "n"} {
-			r.keys(no)
-			r.hides(tt.title)
-			r.keys("s")
-			r.shows(tt.title)
-		}
-		r.pass(time.Second)
-		r.keys("y", "y")
-		r.until("stops", func() bool { return s.called("stop") == 1 })
-		r.hides(tt.title)
-
-		r.keys("r", "r")
-		r.shows(tt.restart)
-		r.pass(time.Second)
-		r.keys("y")
-		r.until("restarts", func() bool { return s.called("restart") == 1 })
-		if n := s.called("stop"); n != 1 {
-			t.Errorf("%s: stopped %d times", lang, n)
-		}
-	}
-}
-
 // Only the words are translated.
 func TestSameKeysInEveryLanguage(t *testing.T) {
 	keys := func(lang string) (all []string) {
 		s := newService()
 		s.say(numbered(0, 100)...)
-		r := newRig(t, s, lang, 80, 24)
+		r := newRig(t, s, lang, 200, 24)
 		r.until("is running", func() bool { return r.m.phase() == "running" })
 		look := func() {
-			for _, h := range r.m.hints() {
-				all = append(all, h.key)
+			page := r.m.base()
+			for _, z := range page.zones {
+				if key, _, ok := strings.Cut(z.text, " "); ok && z.y == len(page.rows)-1 {
+					all = append(all, key)
+				}
 			}
 		}
 		look()
-		r.keys("s")
+		r.keys("shift+tab")
 		look()
-		r.keys("esc", "2")
+		r.keys("2")
 		look()
 		r.until("reads the log", func() bool { return len(r.m.console.log.lines) == 100 })
 		r.keys("pgup")
-		r.shows("End ")
+		r.shows("· Esc")
+		look()
 		r.keys("ctrl+f")
 		look()
 		return all
@@ -212,69 +181,6 @@ func TestSameKeysInEveryLanguage(t *testing.T) {
 	}
 }
 
-func TestConfirmSaysWhoIsConnected(t *testing.T) {
-	for _, tt := range []struct {
-		players *api.Players
-		want    string
-	}{
-		{&api.Players{Online: 3, Max: 20}, "3 players are connected"},
-		{&api.Players{Online: 1, Max: 20, Names: []string{"Ana"}}, "1 player is connected"},
-		{&api.Players{Max: 20, Names: []string{}}, "Nobody is connected"},
-		{nil, "It is not known whether anybody is connected"},
-	} {
-		s := newService()
-		s.players = tt.players
-		r := newRig(t, s, "en", 80, 24)
-		r.until("asks for the players", func() bool { return s.called("players") == 1 })
-		r.idle(10 * time.Millisecond)
-		for _, key := range []string{"s", "r"} {
-			r.keys(key)
-			r.shows(tt.want)
-			r.keys("esc")
-		}
-	}
-}
-
-func TestWarningIsShown(t *testing.T) {
-	warn := func(s *service, name string, left time.Duration) {
-		s.change(func() {
-			s.st.Operation = &api.Operation{ID: "x", Name: name, User: "luis", Step: api.StepWarning, Until: time.Now().Add(left), Cancellable: true}
-		})
-	}
-	s := newService()
-	s.waits["stop"] = make(chan struct{})
-	r := newRig(t, s, "es", 80, 24)
-	r.shows("Ana")
-	r.keys("s")
-	r.pass(time.Second)
-	r.keys("y")
-	r.until("stops", func() bool { return s.called("stop") == 1 })
-	warn(s, "stop", 10500*time.Millisecond) // the clock of the interface is one second ahead
-	r.shows("Avisando a los jugadores: 10 s")
-	if r.says("Parando Minecraft") {
-		t.Errorf("it is not stopping yet\n%s", r.text())
-	}
-	r.pass(3 * time.Second)
-	r.shows("Avisando a los jugadores: 7 s")
-	s.change(func() {
-		s.st.Phase, s.st.Operation = "stopping", &api.Operation{ID: "x", Name: "stop", Step: api.StepStopping}
-	})
-	r.shows("Parando Minecraft; antes guarda el mundo")
-	if r.says("Avisando") {
-		t.Errorf("it goes on warning\n%s", r.text())
-	}
-
-	// Somebody else asked for this one.
-	s = newService()
-	warn(s, "restart", 4500*time.Millisecond)
-	r = newRig(t, s, "en", 80, 24)
-	r.shows("Warning the players: 5 s")
-	r.keys("2")
-	r.shows("Console", "Warning the players: 5 s")
-	s.change(func() { s.st.Operation = nil })
-	r.until("it goes away", func() bool { return !r.says("Warning") })
-}
-
 func TestCancelInTheHistory(t *testing.T) {
 	s := newService()
 	s.st.History = []state.Event{event(0, "ana", "cancel", "stop"), event(0, "luis", "cancel", "restart"), event(0, "eva", "cancel", "other")}
@@ -282,98 +188,12 @@ func TestCancelInTheHistory(t *testing.T) {
 	r.shows("ana cancelled the stop", "luis cancelled the restart", "eva: cancel other")
 }
 
-func TestLateRestart(t *testing.T) {
-	s := newService()
-	s.fails["restart"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("daemon.restart_late")}}
-	r := newRig(t, s, "es", 80, 24)
-	r.shows("Ana")
-	r.keys("r")
+func (r *rig) accepts() {
+	r.t.Helper()
 	r.pass(time.Second)
-	r.keys("y")
-	r.shows("volverá a arrancar cuando termine")
-	if strings.Contains(r.text(), "mcsctl stop") {
-		t.Errorf("it names a command, and there is a key\n%s", r.text())
-	}
-}
-
-func TestForceStop(t *testing.T) {
-	s := newService()
-	s.fails["stop"] = &api.Error{Code: 500, Msgs: []i18n.Message{msg("supervisor.stop_timeout")}}
-	r := newRig(t, s, "es", 80, 24)
-	r.shows("Ana")
-	if strings.Contains(r.text(), "forzar") {
-		t.Errorf("it offers to force before\n%s", r.text())
-	}
-	r.keys("f") // nothing to force
-	r.keys("s")
+	r.keys("right")
 	r.pass(time.Second)
-	r.keys("y")
-	s.change(func() { s.st.Phase, s.st.Since = "stopping", time.Now() })
-	r.shows("Parándose", "no ha parado a tiempo")
-	if strings.Contains(r.text(), "f forzar") {
-		t.Errorf("the service does not say that it is late\n%s", r.text())
-	}
-	s.change(func() { s.st.StopOverdue = true })
-	r.shows("f forzar")
-	r.pass(time.Hour)
-	r.idle(20 * time.Millisecond)
-	if s.called("kill") != 0 {
-		t.Fatal("it forces by itself")
-	}
-	r.keys("f")
-	r.shows("sin guardar", "Se pierde")
-	r.keys("s", "enter", "f")
-	r.idle(10 * time.Millisecond)
-	if s.called("kill") != 0 {
-		t.Fatal("without a real confirmation")
-	}
-	r.pass(time.Second)
-	r.shows("y Sí, forzar")
-	r.keys("y")
-	started := r.m.st.Started
-	r.until("kills", func() bool { return s.called("kill") == 1 })
-	s.change(func() {
-		if !s.killed.Started.Equal(started) || s.killed.Restart != "" || started.IsZero() {
-			t.Errorf("it is about %v, not %v", s.killed, started)
-		}
-	})
-	s.change(func() { s.st.Phase, s.st.StopOverdue = "stopped", false })
-	r.shows("○ Parado", "a arrancar")
-	r.hides("f forzar")
-}
-
-// Forcing an overdue restart is how it gets done, and not a stop.
-func TestForceARestart(t *testing.T) {
-	s := newService()
-	s.st.Phase, s.st.StopOverdue = "stopping", true
-	restart := &api.Operation{ID: "r-1", Name: "restart", User: "luis", Step: api.StepStopping}
-	s.st.Operation = restart
-	r := newRig(t, s, "en", 80, 24)
-	r.shows("f force the stop")
-	r.keys("f")
-	r.shows("without saving?", "Then it starts again")
-
-	// Somebody has stopped it meanwhile: the question was another one.
-	s.change(func() { s.st.Operation = &api.Operation{ID: "s-1", Name: "stop", User: "eva", Step: api.StepStopping} })
-	r.until("the question goes away", func() bool { return r.m.ask == nil })
-	r.keys("f")
-	r.shows("without saving?")
-	if r.says("starts again") {
-		t.Errorf("a stop does not start it\n%s", r.text())
-	}
-	r.keys("n")
-
-	s.change(func() { s.st.Operation = restart })
-	r.until("the restart", func() bool { return r.m.st.Operation.ID == "r-1" })
-	r.keys("f")
-	r.pass(time.Second)
-	r.keys("y")
-	r.until("kills", func() bool { return s.called("kill") == 1 })
-	s.change(func() {
-		if s.killed.Restart != "r-1" || !s.killed.Started.Equal(s.st.Started) {
-			t.Errorf("%+v", s.killed)
-		}
-	})
+	r.keys("enter")
 }
 
 func TestLongOperations(t *testing.T) {
@@ -383,19 +203,20 @@ func TestLongOperations(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Running")
 	r.keys("r")
-	r.pass(time.Minute)
-	r.keys("y")
+	r.accepts()
 	r.shows("Restarting Minecraft")
-	s.change(func() { s.st.Phase = "stopped" }) // between both halves
+	s.change(func() { // between both halves
+		s.st.Phase, s.st.Operation = "stopped", &api.Operation{ID: s.asked[0].ID, Name: "restart", Step: api.StepStarting}
+	})
 	r.shows("Stopped")
-	r.keys("2", "x")
+	r.keys("esc", "2", "x")
 	r.shows("› x") // it does not wait
-	r.keys("esc", "a")
-	r.shows("the server is being restarted; try again when that ends", "Restarting Minecraft")
-	s.change(func() { s.st.Phase = "running" })
+	r.leaves()
+	r.keys("a")
+	r.shows("the server is being restarted; try again when that ends")
+	s.change(func() { s.st.Phase, s.st.Operation = "running", nil })
 	close(s.waits["restart"])
-	r.shows("Minecraft is running")
-	r.hides("Restarting Minecraft")
+	r.shows("✓ Minecraft is running")
 	r.hides("try again")
 }
 
@@ -418,10 +239,11 @@ func TestPlayersAreAskedSlowly(t *testing.T) {
 	r.keys("2")
 	r.pass(time.Hour)
 	want(2, "in the console")
-	r.keys("esc")
+	r.leaves()
 	want(3, "on returning")
 	for range 10 {
-		r.keys("2", "esc")
+		r.keys("2")
+		r.leaves()
 	}
 	want(3, "going back and forth")
 	s.change(func() { s.st.Phase = "starting" })
@@ -520,7 +342,7 @@ func TestProblems(t *testing.T) {
 		r.keys("2")
 		r.shows(tt.want)
 		r.fits(80, 24)
-		r.keys("esc")
+		r.leaves()
 		s.change(func() { s.err = nil })
 		r.shows("● En marcha")
 		r.keys("2")
@@ -912,7 +734,7 @@ func TestNoColor(t *testing.T) {
 	}
 	for _, profile := range []colorprofile.Profile{colorprofile.ASCII, colorprofile.NoTTY} {
 		r.send(tea.ColorProfileMsg{Profile: profile})
-		for _, tt := range []struct{ key, text string }{{"1", "● Running"}, {"2", "WARN"}, {"esc", "2 Console"}} {
+		for _, tt := range []struct{ key, text string }{{"1", "● Running"}, {"2", "WARN"}, {"shift+tab", "[2 Console]"}, {"ctrl+s", "Restart"}, {"esc", "[2 Console]"}, {"1", "2 Console"}} {
 			r.keys(tt.key)
 			r.shows(tt.text)
 			if c := colour.FindString(r.raw()); c != "" {
@@ -931,13 +753,13 @@ func TestPhases(t *testing.T) {
 	for phase, tt := range map[string]struct{ shows, hides string }{
 		string(supervisor.Running):  {"s stop", "a start"},
 		string(supervisor.Starting): {"s stop", "a start"},
-		string(supervisor.Stopping): {"○ Stopping", "a start"},
+		string(supervisor.Stopping): {"◐ Stopping", "a start"},
 		string(supervisor.Stopped):  {"a start", "s stop"},
 		string(supervisor.Failed):   {"a start", "s stop"},
-		"dreaming":                  {"○ dreaming", "a start"},
+		"dreaming":                  {"◐ dreaming", "a start"},
 	} {
 		s.change(func() { s.st.Phase = phase })
-		_, words, _ := strings.Cut(tt.shows, "○ ")
+		_, words, _ := strings.Cut(tt.shows, "◐ ")
 		r.shows(tt.shows, words)
 		r.hides(tt.hides)
 		if strings.Contains(r.text(), "tui.") || strings.Contains(r.text(), "cli.") {

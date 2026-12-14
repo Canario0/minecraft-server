@@ -1,0 +1,381 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+)
+
+// plan is a dialog that has nothing to do with the server.
+type plan struct {
+	title, text string
+	menu        bool
+	labels      []string
+	pressed     []string
+	closes      bool
+}
+
+func (p *plan) next(*model) dialog {
+	if p.title == "" {
+		return nil
+	}
+	return p
+}
+
+func (p *plan) sheet(*model) sheet {
+	s := sheet{id: "plan", title: p.title, menu: p.menu, text: []para{{text: p.text}, {}, {text: "It can be left out.", spare: true}, {}}}
+	for i, l := range p.labels {
+		s.buttons = append(s.buttons, button{label: l, danger: i > 0, press: func(m *model) tea.Cmd {
+			p.pressed = append(p.pressed, l)
+			if p.closes {
+				m.close()
+			}
+			return nil
+		}})
+	}
+	return s
+}
+
+func planned(t *testing.T, w, h int) (*rig, *plan) {
+	t.Helper()
+	s := newService()
+	s.say(numbered(0, 100)...)
+	r := newRigOn(t, s, "en", w, h, console)
+	r.until("the log", func() bool { return len(r.m.console.log.lines) == 100 && r.m.online() })
+	p := &plan{title: "Delete the backup?", text: "It is the only one.", labels: []string{"Keep it", "Delete"}}
+	r.run(r.m.open(p))
+	return r, p
+}
+
+func (p *plan) wants(t *testing.T, when string, want ...string) {
+	t.Helper()
+	if got := strings.Join(p.pressed, ","); got != strings.Join(want, ",") {
+		t.Errorf("%s: pressed %q, want %q", when, got, want)
+	}
+	p.pressed = nil
+}
+
+func TestPopupKeys(t *testing.T) {
+	r, p := planned(t, 80, 24)
+	for _, tt := range []struct{ keys, want string }{
+		{"", "Keep it"}, {"right", "Delete"}, {"right right", "Keep it"}, {"left", "Delete"}, {"tab", "Delete"},
+		{"shift+tab", "Delete"}, {"down", "Delete"}, {"down up", "Keep it"}, {"tab shift+tab", "Keep it"},
+		{"right x", "Keep it"}, {"x tab", "Keep it"}, {"x right", "Delete"}, // whoever writes is not choosing
+	} {
+		r.run(r.m.open(p))
+		r.pass(time.Second)
+		r.keys(strings.Fields(tt.keys)...)
+		r.pass(time.Second)
+		r.keys("enter")
+		p.wants(t, tt.keys, tt.want)
+	}
+	for _, key := range []string{"d", "D", "k", "y", "Y", "s", "space", "1", "2", "q", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+t", "ctrl+s", "shift+up"} {
+		r.pass(time.Second)
+		r.keys(key)
+		if len(p.pressed) != 0 || r.m.popup == nil || r.m.console.filtering || r.m.console.filtered() || !r.m.mouse || !r.m.console.log.live || r.m.console.input.Value() != "" {
+			t.Fatalf("%s does something: %q\n%s", key, p.pressed, r.text())
+		}
+	}
+	r.keys("esc")
+	if r.m.popup != nil || len(p.pressed) != 0 {
+		t.Error("Esc does not close it, or does more")
+	}
+	// Enter closes it, and is still held down; or it goes away by itself when somebody is
+	// going to press Enter. What is written under it is not sent.
+	r.types("list")
+	for name, closes := range map[string]func(){
+		"by Enter":  func() { r.pass(time.Second); r.keys("enter") },
+		"by itself": func() { p.title = ""; r.send(tea.KeyPressMsg{}) },
+		"by time": func() {
+			r.m.popup.dialog = told{title: "Done", text: "All"}
+			r.m.expired(popupMsg{r.m.popup, r.m.popup.turn})
+		},
+	} {
+		p.title, p.closes = "Delete it?", true
+		r.run(r.m.open(p))
+		closes()
+		if r.m.popup != nil {
+			t.Fatalf("%s: it is open", name)
+		}
+		for range 100 {
+			r.keys("enter")
+			r.pass(33 * time.Millisecond)
+		}
+		r.idle(5 * time.Millisecond)
+		if got := r.s.sent(); len(got) != 0 {
+			t.Errorf("%s: it sends %q", name, got)
+		}
+		r.pass(time.Second)
+	}
+	r.keys("enter")
+	r.until("a new Enter sends", func() bool { return len(r.s.sent()) == 1 })
+}
+
+// Enter counts only after a pause, whatever there was before it.
+func TestPopupIgnoresHeldKeys(t *testing.T) {
+	for _, first := range []time.Duration{0, 250 * time.Millisecond, 650 * time.Millisecond} {
+		for _, every := range []time.Duration{time.Millisecond, 33 * time.Millisecond, 500 * time.Millisecond} {
+			r, p := planned(t, 80, 24)
+			r.keys("right")
+			r.pass(first)
+			for range 50 {
+				r.keys("enter")
+				r.pass(every)
+			}
+			p.wants(t, fmt.Sprintf("held from %v, each %v", first, every))
+			if !r.says("Too soon") {
+				t.Errorf("it does not say why\n%s", r.text())
+			}
+			r.pass(time.Second)
+			if r.says("Too soon") {
+				t.Errorf("it goes on saying it\n%s", r.text())
+			}
+			r.keys("enter")
+			p.wants(t, "after a pause", "Delete")
+		}
+	}
+	// Another question in the same place is a new one, for the keyboard and for the mouse.
+	r, p := planned(t, 80, 24)
+	r.keys("right")
+	r.pass(time.Second)
+	x, y := r.find("  Delete  ")
+	r.down(x, y)
+	p.title = "Delete all the backups?"
+	r.send(tea.KeyPressMsg{Code: tea.KeyF5})
+	r.up(x, y)
+	r.keys("enter")
+	p.wants(t, "another question")
+	r.pass(time.Second)
+	r.keys("enter")
+	p.wants(t, "the focus goes back", "Keep it")
+}
+
+// A paste without the marks of one is like typing very fast, and Tab and Enter are in it.
+func TestPastingOverAPopup(t *testing.T) {
+	texts := []string{"delete\ty\n", "\ty\n\n", "\t\n", "a\t\t\t\n\n\n", "say Restart\n", "\n\n\t\n"}
+	for _, pace := range []time.Duration{0, time.Millisecond, 80 * time.Millisecond} {
+		for _, text := range texts {
+			for _, wait := range []time.Duration{0, time.Minute} {
+				r, p := planned(t, 80, 24)
+				r.pass(wait)
+				if pace > 0 {
+					r.send(tea.PasteMsg{Content: text})
+				}
+				for i, c := range text {
+					switch c {
+					case '\n':
+						r.keys("enter")
+					case '\t':
+						r.keys("tab")
+					default:
+						r.keys(string(c))
+					}
+					if pace > 0 || i == 0 {
+						r.pass(pace)
+					}
+				}
+				for _, b := range p.pressed { // the first Enter after a minute is for what has the focus
+					if b != "Keep it" {
+						t.Errorf("%q each %v after %v presses %q", text, pace, wait, b)
+					}
+				}
+				if v := r.m.console.input.Value(); v != "" {
+					t.Errorf("%q gets to the command line", v)
+				}
+			}
+		}
+	}
+}
+
+// In each cell of many sizes: what is seen is what is pressed, and there are all the
+// buttons or none.
+func TestPopupSizes(t *testing.T) {
+	drawn, small := 0, 0
+	for _, menu := range []bool{false, true} {
+		for w := 16; w <= 100; w += 1 + w/30*9 {
+			for h := 4; h <= 26; h += 1 + h/9*3 {
+				where := fmt.Sprintf("menu %v %dx%d", menu, w, h)
+				p := &plan{title: "Delete it?", text: "It is the only one.", labels: []string{"Keep it", "Delete"}, menu: menu}
+				m := newModel(t.Context(), newService(), i18n.New("en"), true)
+				clock := time.Now()
+				m.now = func() time.Time { return clock }
+				m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+				m.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+				m.open(p)
+				clock = clock.Add(time.Minute)
+				rows := strings.Split(ansi.Strip(m.View().Content), "\n")
+				all := strings.Join(rows, "\n")
+				if len(rows) > h {
+					t.Fatalf("%s: %d rows", where, len(rows))
+				}
+				seen := strings.Contains(all, "Keep it")
+				if seen {
+					drawn++
+				} else {
+					small++
+				}
+				if seen != strings.Contains(all, "Delete it?") || seen != strings.Contains(all, "one.") || seen != (strings.Count(all, "Delete") == 2) {
+					t.Fatalf("%s: a part is missing\n%s", where, all)
+				}
+				if !seen && (w >= 24 && h >= 8 || w >= minWidth && h >= 12) {
+					t.Fatalf("%s: it should fit\n%s", where, all)
+				}
+				for y := range h {
+					if w%3 != 0 && h > 8 && !slices.ContainsFunc(p.labels, func(l string) bool { return y < len(rows) && strings.Contains(rows[y], "  "+l+"  ") }) {
+						continue // the others in one size of each three
+					}
+					for x := range w {
+						m.open(p)
+						clock = clock.Add(time.Minute)
+						want := ""
+						if y < len(rows) {
+							for _, l := range p.labels {
+								if before, _, ok := strings.Cut(rows[y], "  "+l+"  "); ok && !strings.Contains(rows[y], "it?") {
+									x0, x1 := width(before), width(before)+width(l)+4
+									if menu { // to the same distance from the border
+										left := before[strings.LastIndex(before, "│"):]
+										inside, _, _ := strings.Cut(rows[y][len(before):], "│")
+										x1 = x0 + width(inside) - width(left) + 1
+									}
+									if x >= x0 && x < x1 {
+										want = l
+									}
+								}
+							}
+						}
+						m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+						m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+						if got := strings.Join(p.pressed, ","); got != want {
+							t.Fatalf("%s: a click on %d,%d presses %q, want %q\n%s", where, x, y, got, want, all)
+						}
+						p.pressed = nil
+					}
+				}
+				m.open(p)
+				clock = clock.Add(time.Minute)
+				m.Update(press("right"))
+				clock = clock.Add(time.Minute)
+				m.Update(press("enter"))
+				if pressed := len(p.pressed) == 1; pressed != seen {
+					t.Fatalf("%s: seen %v, pressed %v\n%s", where, seen, pressed, all)
+				}
+			}
+		}
+	}
+	if drawn < 50 || small < 20 {
+		t.Errorf("%d drawn, %d too small", drawn, small)
+	}
+}
+
+// A pop-up takes the wheel and the mouse, and everything is as it was afterwards.
+func TestWhatIsUnderAPopup(t *testing.T) {
+	s := newService()
+	s.say(numbered(0, 300)...)
+	r := newRig(t, s, "en", 80, 24)
+	r.openLog("line 000299.")
+	r.keys("ctrl+f")
+	r.types("line")
+	r.keys("enter")
+	r.shows("«line»", "line 000299.")
+	r.types("say hello")
+	r.keys("left", "left", "shift+up", "shift+up")
+	r.drags("line 000285", "line 000286")
+	r.copies()
+	r.pass(time.Minute)
+	r.idle(10 * time.Millisecond)
+	before, cursor := r.raw(), *r.m.View().Cursor
+	p := &plan{title: "Delete it?", text: "It is the only one.", labels: []string{"Keep it", "Delete"}}
+	r.run(r.m.open(p))
+	if r.raw() == before {
+		t.Fatal("it is not seen")
+	}
+	r.send(tea.MouseWheelMsg{X: 5, Y: 5, Button: tea.MouseWheelUp})
+	r.send(tea.PasteMsg{Content: "stop"})
+	r.drags("line 00028", "line 00028")
+	r.keys("up", "down", "pgup", "end", "x")
+	r.idle(10 * time.Millisecond)
+	if len(r.copied) != 1 {
+		t.Errorf("it copies %q", r.copied)
+	}
+	r.keys("esc")
+	if after := r.raw(); after != before {
+		t.Errorf("it was\n%s\nand is\n%s", ansi.Strip(before), ansi.Strip(after))
+	}
+	if c := *r.m.View().Cursor; c.Position != cursor.Position {
+		t.Errorf("the cursor was at %v and is at %v", cursor.Position, c.Position)
+	}
+
+	// A drag ends when it opens, and the log goes on.
+	r.keys("esc")
+	r.shows("line 000299.")
+	x, y := r.find("line 000295")
+	r.down(x, y)
+	r.move(x+4, y+1)
+	r.run(r.m.open(p))
+	r.move(x+6, y+2)
+	r.up(x+6, y+2)
+	r.keys("esc")
+	if len(r.copied) != 1 || r.m.sel.on || r.m.sel.dragging || !r.m.console.log.live {
+		t.Errorf("it is still dragging: %q, %+v", r.copied, r.m.sel)
+	}
+}
+
+// reversed is everything that is seen in reverse video, in all the screen.
+func (r *rig) reversed() (all string) {
+	on := false
+	for _, part := range strings.Split(r.raw(), "\x1b[") {
+		codes, text, ok := strings.Cut(part, "m")
+		if !ok {
+			continue
+		}
+		for _, c := range strings.Split(codes, ";") {
+			if c == "7" {
+				on = true
+			} else if c == "" || c == "0" || c == "27" {
+				on = false
+			}
+		}
+		if on {
+			all += text
+		}
+	}
+	return all
+}
+
+// The focus can be told without colours, and the cursor of the terminal is on it.
+func TestPopupFocusWithoutColours(t *testing.T) {
+	for _, profile := range []colorprofile.Profile{colorprofile.TrueColor, colorprofile.ANSI, colorprofile.ASCII} {
+		for _, dark := range []bool{false, true} {
+			r, _ := planned(t, 80, 24)
+			r.send(tea.ColorProfileMsg{Profile: profile})
+			if !dark {
+				r.m.dark = false
+				r.m.paint()
+			}
+			for i, label := range []string{"Keep it", "Delete"} {
+				if i > 0 {
+					r.keys("right")
+				}
+				c := r.m.View().Cursor
+				x, y := r.find("  " + label + "  ")
+				if c == nil || c.X != x+2 || c.Y != y {
+					t.Errorf("%v: the cursor is at %+v, and not on %s", profile, c, label)
+				}
+				if got := strings.TrimSpace(r.reversed()); profile != colorprofile.TrueColor && !strings.Contains(got, label) {
+					t.Errorf("%v: reversed is %q, want %s", profile, got, label)
+				}
+				if plain := strings.Contains(r.text(), "["); plain != (profile != colorprofile.TrueColor) {
+					t.Errorf("%v: brackets %v\n%s", profile, plain, r.text())
+				}
+			}
+		}
+	}
+}

@@ -10,12 +10,12 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 )
 
-// The first thing that the bar says is how to go to the other tab, and the numbers are
-// only in the titles where they are not text.
+// The first thing that the bar says is how to go to the other tabs, and the numbers are
+// only in the titles where they are not text. At the right there is always the server.
 func TestWayToTheOtherTab(t *testing.T) {
 	for lang, tt := range map[string]struct{ here, away, summaryTabs, consoleTabs, running, live, last, filter, cancel string }{
-		"en": {"1-2 tabs", "Esc Summary", "1 Summary   2 Console", "Summary   Console", "● Running", "Console · live", "^C quit", "filter ›", "Esc cancel"},
-		"es": {"1-2 pestañas", "Esc Resumen", "1 Resumen   2 Consola", "Resumen   Consola", "● En marcha", "Consola · en vivo", "^C salir", "filtrar ›", "Esc cancelar"},
+		"en": {"1-2 tabs", "Shift+Tab tabs", "1 Summary   2 Console", "Summary   Console", "● Running", "Console · live", "^C quit", "filter ›", "Esc cancel"},
+		"es": {"1-2 pestañas", "Shift+Tab pestañas", "1 Resumen   2 Consola", "Resumen   Consola", "● En marcha", "Consola · en vivo", "^C salir", "filtrar ›", "Esc cancelar"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)
@@ -24,10 +24,10 @@ func TestWayToTheOtherTab(t *testing.T) {
 		looks := func(tabs, first string) {
 			t.Helper()
 			rows := strings.Split(r.text(), "\n")
-			if got := strings.TrimSpace(rows[0]); got != tabs {
+			if got := rows[0]; !strings.HasPrefix(strings.TrimSpace(got), tabs+"  ") || !strings.HasSuffix(got, tt.running+" ▾") {
 				t.Errorf("%s: the tabs are %q, want %q", lang, got, tabs)
 			}
-			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+first+"  ") {
+			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+first+" ") {
 				t.Errorf("%s: the bar is %q, want first %q", lang, bar, first)
 			}
 			r.fits(80, 24)
@@ -44,7 +44,7 @@ func TestWayToTheOtherTab(t *testing.T) {
 		r.types("say 12")
 		r.keys("pgup", "pgup")
 		before := r.text()
-		r.keys("esc")
+		r.leaves()
 		looks(tt.summaryTabs, tt.here)
 		r.keys("2")
 		if after := r.text(); after != before {
@@ -55,9 +55,11 @@ func TestWayToTheOtherTab(t *testing.T) {
 		r.shows(tt.filter+" 12", tt.cancel)
 		r.keys("esc") // only the filter
 		r.shows("› say 12")
+		r.keys("end")
 		looks(tt.consoleTabs, tt.away)
 
 		r.click(tt.away)
+		r.keys("1")
 		looks(tt.summaryTabs, tt.here)
 		r.click(tt.here)
 		r.shows("› say 12")
@@ -116,12 +118,12 @@ func TestWaitingText(t *testing.T) {
 	}
 }
 
-// The way to see the whole log again is said, and it is the same key that leaves.
+// The way to see the whole log again is said.
 func TestEscClearsTheFilter(t *testing.T) {
 	long := strings.Repeat("家", 60)
-	for lang, tt := range map[string]struct{ clear, back, cancel, title, level, none, how, running, live string }{
-		"en": {"Esc clear filter", "Esc Summary", "Esc cancel", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
-		"es": {"Esc quitar filtro", "Esc Resumen", "Esc cancelar", "filtro: ", "WARN o más grave", "Ninguna línea coincide con el filtro.", "Esc lo quita.", "● En marcha", "Consola · en vivo"},
+	for lang, tt := range map[string]struct{ clear, cancel, title, level, none, how, running, live string }{
+		"en": {"Esc clear filter", "Esc cancel", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
+		"es": {"Esc quitar filtro", "Esc cancelar", "filtro: ", "WARN o más grave", "Ninguna línea coincide con el filtro.", "Esc lo quita.", "● En marcha", "Consola · en vivo"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)
@@ -133,7 +135,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 		first := func(want string) {
 			t.Helper()
 			rows := strings.Split(r.text(), "\n")
-			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+want+"  ") || !strings.Contains(bar, "^C ") {
+			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+want+" ") {
 				t.Errorf("%s: the bar is %q, want first %q", lang, bar, want)
 			}
 			r.fits(80, 24)
@@ -145,7 +147,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 			if strings.Contains(title(), tt.title) || !r.m.console.log.live {
 				t.Errorf("%s: %s", lang, r.text())
 			}
-			first(tt.back)
+			first("Shift+Tab")
 		}
 		filter := func(text string) {
 			r.keys("ctrl+f", "ctrl+u")
@@ -157,7 +159,6 @@ func TestEscClearsTheFilter(t *testing.T) {
 		r.shows("line 000129.", tt.live+" · "+tt.title+"«00012»")
 		r.hides("line 000499.")
 		first(tt.clear)
-		r.keys("pgup")
 		r.keys("esc")
 		whole()
 
@@ -187,9 +188,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 		r.send(tea.WindowSizeMsg{Width: 40, Height: 12})
 		r.fits(40, 12)
 		r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-		r.keys("esc", "esc")
-		r.shows(tt.running)
-		r.keys("2")
+		r.keys("esc", "esc") // the second one has nothing to do
 		whole()
 	}
 }
@@ -199,11 +198,11 @@ func TestStartInTheConsole(t *testing.T) {
 	s := newService()
 	s.say(info("hello there"))
 	r := newRigOn(t, s, "en", 80, 24, console)
-	r.shows("Console · live", "hello there", "Esc Summary")
+	r.shows("Console · live", "hello there", "Shift+Tab tabs")
 	if s.called("players") != 0 {
 		t.Error("it asks who is playing, and nobody sees it")
 	}
-	r.keys("esc")
+	r.leaves()
 	r.shows("● Running", "Ana, Luis, Pepe")
 
 	// Without a service the reason is said once, and it opens when there is one.

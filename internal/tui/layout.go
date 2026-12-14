@@ -14,6 +14,8 @@ type zone struct {
 	x0, y int
 	text  string
 	do    action
+	// button is which one of a pop-up, if it does pressButton.
+	button int
 }
 
 func (z zone) x1() int { return z.x0 + width(z.text) }
@@ -33,7 +35,8 @@ func (b *block) add(rows ...string) { b.rows = append(b.rows, rows...) }
 func (b *block) place(o block, dx int) {
 	dy := len(b.rows)
 	for _, z := range o.zones {
-		b.zones = append(b.zones, zone{z.x0 + dx, z.y + dy, z.text, z.do})
+		z.x0, z.y = z.x0+dx, z.y+dy
+		b.zones = append(b.zones, z)
 	}
 	for _, p := range o.pieces {
 		p.x, p.y, p.line = p.x+dx, p.y+dy, p.line+len(b.texts)
@@ -77,18 +80,14 @@ func (b *block) textRows() (first, last int) {
 	return b.pieces[0].y, b.pieces[len(b.pieces)-1].y
 }
 
-func (b *block) at(x, y int) action {
+// at returns what there is to click on at a cell. It does nothing if there is nothing.
+func (b *block) at(x, y int) zone {
 	for _, z := range b.zones {
 		if y == z.y && x >= z.x0 && x < z.x1() {
-			return z.do
+			return z
 		}
 	}
-	return none
-}
-
-// has reports whether there is something to click on that does a.
-func (b *block) has(a action) bool {
-	return slices.ContainsFunc(b.zones, func(z zone) bool { return z.do == a })
+	return zone{}
 }
 
 // dropHidden takes away the zones of what has been cut or covered.
@@ -98,39 +97,49 @@ func (b *block) dropHidden() {
 	})
 }
 
-// fits reports whether some hints take one row.
-func (l look) fits(hints []hint, w int) bool {
-	b := l.bar(hints, w, len(hints))
-	return len(b.rows) == 1 && width(b.rows[0]) <= w
+// row lays out some hints, the most important first, in one row. The last ones are left out
+// if they do not fit, but before that they go closer to each other.
+func (l look) row(hints []hint, w int) block {
+	for ; len(hints) > 1; hints = hints[:len(hints)-1] {
+		for _, gap := range []int{2, 1} {
+			if b := l.spaced(hints, gap, w); len(b.rows) == 1 && width(b.rows[0]) <= w {
+				return b
+			}
+		}
+	}
+	return l.spaced(hints, 2, w)
 }
 
 // bar lays out some hints, in more than one row if they do not fit. If there are more
 // than most rows it leaves out hints, but never the last one, which is how to leave.
 func (l look) bar(hints []hint, w, most int) block {
-	const gap = 2
-	size := func(h hint) int { return width(h.key) + 1 + width(h.label) }
 	for {
-		var b block
-		row, x := "", 0
-		for _, h := range hints {
-			if x > 0 && x+gap+size(h) > w {
-				b.add(row)
-				row, x = "", 0
-			}
-			if x > 0 {
-				row += strings.Repeat(" ", gap)
-				x += gap
-			}
-			b.zones = append(b.zones, zone{x, len(b.rows), h.key + " " + h.label, h.do})
-			row += l.key.Render(h.key) + " " + h.label
-			x += size(h)
-		}
-		b.add(row)
+		b := l.spaced(hints, 2, w)
 		if len(b.rows) <= most || len(hints) == 1 {
 			return b
 		}
 		hints = append(hints[:len(hints)-2:len(hints)-2], hints[len(hints)-1])
 	}
+}
+
+func (l look) spaced(hints []hint, gap, w int) (b block) {
+	row, x := "", 0
+	for _, h := range hints {
+		size := width(h.key) + 1 + width(h.label)
+		if x > 0 && x+gap+size > w {
+			b.add(row)
+			row, x = "", 0
+		}
+		if x > 0 {
+			row += strings.Repeat(" ", gap)
+			x += gap
+		}
+		b.zones = append(b.zones, zone{x0: x, y: len(b.rows), text: h.key + " " + h.label, do: h.do})
+		row += l.key.Render(h.key) + " " + h.label
+		x += size
+	}
+	b.add(row)
+	return b
 }
 
 // frame draws a box of exactly w by h cells around b.

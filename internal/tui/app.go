@@ -28,6 +28,7 @@ type Backend interface {
 	Start(context.Context) error
 	Stop(context.Context, api.StopOptions) error
 	Restart(context.Context, api.StopOptions) error
+	Cancel(context.Context, string) error
 	Kill(context.Context, api.KillOptions) (api.Killed, error)
 	Command(context.Context, string) ([]string, error)
 	Logs(context.Context, *logs.Cursor, int) (logs.Page, error)
@@ -80,7 +81,9 @@ type timing struct {
 	call    time.Duration // the most that a status can take
 	leave   time.Duration // the most to send what is waiting before leaving
 	note    time.Duration // that good news is shown
-	answer  time.Duration // from a question until yes counts: the key or the click may be of something else
+	answer  time.Duration // from when a pop-up opens until Enter counts: the key or the click may be of something else
+	settle  time.Duration // the same from when the focus moves: what is pasted is faster
+	brief   time.Duration // that a pop-up says that it has gone well
 	batch   time.Duration // that lines of the log are gathered before they are shown
 	copied  time.Duration // that what to do if it cannot be pasted is shown
 	click   time.Duration // the most between the clicks of a double one
@@ -92,6 +95,7 @@ type screen int
 const (
 	summary screen = iota
 	console
+	screens // how many there are
 )
 
 type model struct {
@@ -119,13 +123,22 @@ type model struct {
 	left     bool
 	again    bool // ask for another status as soon as this one comes
 	polls    int  // only the timer of the last one counts
+	looked   int  // the last one that had an answer
 	players  players
 
 	ops     []operation
 	opCount int
-	ask     *question
+	asked   map[string]bool // the IDs of the stops and restarts of this interface
 	note    note
 	beating bool // there is a timer for what changes every second
+
+	popup     *popup
+	following *progress // the last stop or restart that somebody has looked at here
+	tabbing   bool      // the focus is on the tabs, and not on what the tab shows
+	chosen    screen    // the one that Enter opens then
+	// Enter does not count until this: it is still held down, or it was for a pop-up that
+	// has just closed by itself.
+	released time.Time
 
 	console consoleScreen
 	sel     selection
@@ -135,9 +148,11 @@ type model struct {
 
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
 	m := &model{
-		ctx: ctx, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
+		asked: map[string]bool{},
+		ctx:   ctx, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
 		t: timing{
 			poll: 2 * time.Second, busy: 500 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
+			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
 			answer: 700 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
 			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond,
 		},
@@ -172,7 +187,7 @@ type (
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.update(msg)
-	return m, tea.Batch(cmd, m.keepSelection(), m.beat())
+	return m, tea.Batch(cmd, m.followed(), m.keepPopup(), m.keepSelection(), m.beat())
 }
 
 func (m *model) update(msg tea.Msg) tea.Cmd {
@@ -195,7 +210,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case tea.KeyPressMsg:
 		return m.pressed(msg)
 	case tea.PasteMsg:
-		if m.screen == console && !m.leaving {
+		switch {
+		case m.popup != nil:
+			m.popup.typed(m.now(), m.t.answer)
+		case m.screen == console && !m.leaving && !m.tabbing:
 			return m.console.paste(m, msg.Content)
 		}
 	case tea.MouseClickMsg:
@@ -213,7 +231,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case creepMsg:
 		return m.creep(msg)
 	case tea.MouseWheelMsg:
-		if m.screen == console {
+		if m.screen == console && m.popup == nil {
 			return m.console.wheel(m, msg.Button)
 		}
 	case pollMsg:
@@ -226,6 +244,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		m.gotPlayers(msg)
 	case doneMsg:
 		return m.done(msg)
+	case cancelMsg:
+		return m.gotCancel(msg)
+	case popupMsg:
+		m.expired(msg)
 	case noteMsg:
 		if int(msg) == m.note.id {
 			m.note.text = ""
@@ -262,15 +284,13 @@ func (m *model) poll() tea.Cmd {
 
 func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 	m.polling = false
+	m.looked = m.polls
 	var cmds []tea.Cmd
 	wait := m.t.poll
 	if msg.err != nil {
 		m.err = msg.err
 		m.failures++
 		wait = m.t.retry
-		if !m.online() {
-			m.ask = nil
-		}
 	} else {
 		cmds = append(cmds, m.setStatus(msg.st))
 		if m.busy() {
@@ -287,10 +307,6 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 func (m *model) setStatus(st api.Status) tea.Cmd {
 	started := m.phase() != supervisor.Running || !m.st.Since.Equal(st.Since)
 	m.st, m.known, m.err, m.failures = st, true, nil, 0
-	if m.ask != nil && !m.ask.applies(m) {
-		m.ask = nil
-		m.fail(api.Fail(0, "tui.changed"))
-	}
 	if m.phase() != supervisor.Running {
 		m.players.forget()
 		return nil
@@ -351,28 +367,66 @@ func (m *model) suspend() tea.Cmd {
 }
 
 func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
-	if a := everywhereKeys.action(k.String()); a != none {
+	name := k.String()
+	if a := alwaysKeys.action(name); a != none {
 		return m.do(a)
+	}
+	if name == "enter" && m.popup == nil && m.now().Before(m.released) {
+		m.release()
+		return nil
+	}
+	if m.leaving {
+		return nil
+	}
+	if m.popup != nil {
+		return m.popupPressed(name)
+	}
+	if a := everywhereKeys.action(name); a != none {
+		return m.do(a)
+	}
+	if name == escKey {
+		a, _ := m.escape()
+		return m.do(a)
+	}
+	if m.tabbing {
+		return m.do(tabKeys.action(name))
 	}
 	if m.screen == console {
-		if m.leaving {
-			return nil
-		}
 		return m.console.pressed(m, k)
 	}
-	name := strings.ToLower(k.String())
-	if m.ask == nil {
-		return m.do(summaryKeys.action(name))
+	return m.do(summaryKeys.action(strings.ToLower(name)))
+}
+
+// release is for when Enter has just done something that the next one would not: nobody
+// has asked for a second one until there is a pause.
+func (m *model) release() { m.released = m.now().Add(m.t.answer) }
+
+// escape is what Esc does now, apart from closing a pop-up, and how it is called. It only
+// undoes one step, and never changes the tab or what is being written.
+func (m *model) escape() (a action, label string) {
+	c := &m.console
+	switch {
+	case m.tabbing:
+		return leaveTabs, m.p.T("tui.back")
+	case m.screen == console && c.filtering:
+		return editFilter, m.p.T("tui.cancel")
+	case m.screen == console && len(c.log.lines) > 0 && !c.log.atEnd():
+		return scrollToEnd, m.p.T("tui.newest")
+	case m.screen == console && c.filtered():
+		return clearFilter, m.p.T("tui.clear_filter")
+	case m.note.bad && m.note.text != "":
+		return clearNote, m.p.T("tui.dismiss")
 	}
-	if a := questionKeys.action(name); a != none {
-		return m.do(a)
+	return none, ""
+}
+
+// escapeHint is for the bar, and empty if Esc does nothing.
+func (m *model) escapeHint() []hint {
+	a, label := m.escape()
+	if a == none {
+		return nil
 	}
-	if summaryKeys.action(name) == m.ask.kind { // held down, or pressed twice
-		m.ask.at = m.now()
-	} else {
-		m.ask = nil
-	}
-	return nil
+	return []hint{{escShown, label, a}}
 }
 
 // do is the same for a key and for a click.
@@ -382,29 +436,38 @@ func (m *model) do(a action) tea.Cmd {
 	}
 	switch a {
 	case openSummary:
-		if m.screen != summary {
-			m.screen = summary
-			return m.askPlayers(m.now().Sub(m.players.asked) >= m.t.again)
-		}
+		return m.enter(summary)
 	case openConsole:
-		m.screen, m.ask = console, nil
-		return m.console.open(m)
+		return m.enter(console)
+	case goToTabs:
+		m.tabbing, m.chosen = true, m.screen
+	case previousTab:
+		m.chosen = (m.chosen + screens - 1) % screens
+	case nextTab:
+		m.chosen = (m.chosen + 1) % screens
+	case enterTab:
+		m.release() // in the console it would send what is written there
+		return m.enter(m.chosen)
+	case leaveTabs:
+		m.tabbing = false
+	case openMenu:
+		return m.open(menu{})
+	case previousButton, nextButton, pressButton, closePopup:
+		return m.popupDo(a)
 	case askStart:
 		if m.online() && !m.alive() {
-			return m.operate("start", "")
+			b := m.b
+			return m.operate("start", "", func(ctx context.Context) (api.Killed, error) { return api.Killed{}, b.Start(ctx) })
 		}
-	case askStop, askRestart, askForce:
-		q := &question{kind: a, at: m.now(), since: m.st.Since}
-		if a == askForce {
-			q.restart = m.lateRestart()
+	case askStop, askRestart:
+		switch o := m.offer(); {
+		case a == askStop && o.stop:
+			return m.open(newConfirm(m, "stop"))
+		case a == askRestart && o.restart:
+			return m.open(newConfirm(m, "restart"))
+		case o.follow:
+			return m.openFollow()
 		}
-		if q.applies(m) {
-			m.ask, m.note.text = q, ""
-		}
-	case yes:
-		return m.confirm()
-	case no:
-		m.ask = nil
 	case clearNote:
 		m.note.text = ""
 	case suspend:
@@ -418,6 +481,20 @@ func (m *model) do(a action) tea.Cmd {
 		return m.console.do(m, a)
 	}
 	return nil
+}
+
+// enter opens a tab, with the focus on what it shows.
+func (m *model) enter(s screen) tea.Cmd {
+	m.tabbing = false
+	if s == console {
+		m.screen = s
+		return m.console.open(m)
+	}
+	if m.screen == s {
+		return nil
+	}
+	m.screen = s
+	return m.askPlayers(m.now().Sub(m.players.asked) >= m.t.again)
 }
 
 func (m *model) View() tea.View {
@@ -439,6 +516,18 @@ const (
 // page is all that the terminal shows. It only depends on the model, so a click finds
 // the same zones that were drawn.
 func (m *model) page() block {
+	b := m.base()
+	if m.popup == nil || m.width < minWidth || m.height < minHeight {
+		return b
+	}
+	if b, ok := m.cover(b); ok {
+		return b
+	}
+	return m.tooSmall()
+}
+
+// base is what there is under the pop-up.
+func (m *model) base() block {
 	w, h := m.width, m.height
 	if w <= 0 || h <= 0 {
 		return block{}
@@ -448,12 +537,7 @@ func (m *model) page() block {
 		return m.tooSmall()
 	}
 	parts := m.parts()
-	if m.ask != nil {
-		if _, ok := m.questionBlock(parts.w, parts.h); !ok {
-			return m.tooSmall()
-		}
-	}
-	b.place(m.tabs(), parts.margin)
+	b.place(m.top(w-2*parts.margin), parts.margin)
 	for len(b.rows) < m.frameRow() {
 		b.add("")
 	}
@@ -464,6 +548,9 @@ func (m *model) page() block {
 	} else {
 		title, body = m.summary(parts.w, parts.h)
 	}
+	if m.tabbing {
+		body.cursor = nil // it is on the tabs
+	}
 	b.place(m.look.frame(title, body, w-2*parts.margin, parts.h+2), parts.margin)
 	b.place(block{rows: parts.notices}, parts.margin)
 	b.place(parts.keys, parts.margin)
@@ -472,12 +559,6 @@ func (m *model) page() block {
 	}
 	b.crop(h)
 	b.dropHidden()
-	if m.ask != nil {
-		if !b.has(yes) || !b.has(no) {
-			return m.tooSmall()
-		}
-		b.texts, b.pieces = nil, nil // it is over the rest
-	}
 	m.highlight(&b)
 	return b
 }
@@ -493,8 +574,8 @@ func (m *model) frameRow() int {
 // tooSmall takes the place of what does not fit.
 func (m *model) tooSmall() (b block) {
 	key := "tui.small"
-	if m.ask != nil {
-		key = "tui.small_question"
+	if m.popup != nil {
+		key = "tui.small_popup"
 	}
 	rows := wrap(m.p.T(key), m.width)
 	b.add(rows[:min(len(rows), m.height)]...)
@@ -524,10 +605,14 @@ func (m *model) parts() parts {
 	if m.height >= roomy {
 		most, gap = 3, 1
 	}
-	if m.ask != nil {
-		most = max(most, 2) // both answers have to be seen
+	switch {
+	case m.tabbing:
+		p.keys = m.look.row(m.tabHints(), full)
+	case m.screen == console:
+		p.keys = m.look.row(m.console.hints(m), full)
+	default:
+		p.keys = m.look.bar(m.summaryHints(), full, most)
 	}
-	p.keys = m.look.bar(m.hints(), full, most)
 	p.notices = m.notices(full, max(1, m.height/6))
 	for len(p.notices) < gap {
 		p.notices = append(p.notices, "")
@@ -541,18 +626,43 @@ func (m *model) parts() parts {
 	return p
 }
 
+// top is the first row: the tabs at the left, and what happens to the server at the right.
+func (m *model) top(w int) block {
+	b := m.tabs()
+	row := b.rows[0]
+	mark, words, style := m.state()
+	for _, text := range []string{mark + " " + words + " ▾", mark + " ▾"} {
+		x := w - width(text) - 2
+		if x < width(row)+2 {
+			continue
+		}
+		b.zones = append(b.zones, zone{x0: x, text: text, do: openMenu})
+		b.rows[0] = pad(row, x) + style.Render(text)
+		break
+	}
+	return b
+}
+
 func (m *model) tabs() block {
 	var b block
 	row, x := "", 0
 	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console")} {
 		text, style := " "+name+" ", m.look.dim
-		if m.screen == summary { // in the console a number is text
+		if m.popup == nil && (m.tabbing || m.screen == summary) { // in the console a number is text
 			text = " " + string(rune('1'+i)) + text
 		}
-		if screen(i) == m.screen {
+		current, chosen := screen(i) == m.screen, m.tabbing && screen(i) == m.chosen
+		switch {
+		case chosen: // the brackets are for when there are no colours
+			text = "[" + text[1:len(text)-1] + "]"
+			style = m.look.tab.Bold(true)
+			b.cursor = underline(x+1, 0)
+		case current && m.tabbing:
+			style = m.look.bold.Underline(true)
+		case current:
 			style = m.look.tab
 		}
-		b.zones = append(b.zones, zone{x, 0, text, openSummary + action(i)})
+		b.zones = append(b.zones, zone{x0: x, text: text, do: openSummary + action(i)})
 		row += style.Render(text) + " "
 		x += width(text) + 1
 	}
@@ -560,10 +670,11 @@ func (m *model) tabs() block {
 	return b
 }
 
-// hints are the keys of the bottom bar.
-func (m *model) hints() []hint {
-	if m.screen == console {
-		return m.console.hints(m)
-	}
-	return m.summaryHints()
+// tabHints are the keys of the bar while the focus is on the tabs.
+func (m *model) tabHints() []hint {
+	return append(m.escapeHint(),
+		hint{"←→", m.p.T("tui.popup.choose"), nextTab}, tabKeys.hint(enterTab, m.p.T("tui.enter")),
+		hint{"1-2", m.p.T("tui.straight"), none},
+		everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit")),
+	)
 }
