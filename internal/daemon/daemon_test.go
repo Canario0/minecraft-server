@@ -737,6 +737,7 @@ func TestForceInEveryPhase(t *testing.T) {
 			m.saveState(stoppedNow(t))
 			m.o.restartDelay = 50 * time.Millisecond
 			t.Setenv("FAKE_MODE", mode)
+			t.Setenv("FAKE_DELAY", "2s") // of mode slow, or that phase would be too short to be seen
 			r := m.boot()
 			started := make(chan error, 1)
 			go func() { started <- r.Start(t.Context()) }()
