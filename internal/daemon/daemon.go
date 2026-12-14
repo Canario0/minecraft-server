@@ -130,7 +130,7 @@ func open(p paths.Paths, version string, o options) (_ *daemon, err error) {
 	d.sup = supervisor.New(supervisor.Options{
 		Dir: p.ServerDir, Command: d.javaCommand, State: d.state, Now: o.now,
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },
-		RestartDelay: o.restartDelay, JVMErrors: o.stderr,
+		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange,
 	})
 	if d.listener, err = listen(p.Socket); err != nil {
 		return nil, err
@@ -177,7 +177,6 @@ func (d *daemon) autoStart() {
 	if err != nil {
 		return
 	}
-	d.log.Print("starting Minecraft")
 	d.background("start", func() {
 		defer d.ops.end(op)
 		if err := d.sup.Start(op.ctx); err != nil {
@@ -244,6 +243,9 @@ func (d *daemon) shutdown() {
 	case err != nil:
 		d.log.Print(english(err))
 	}
+	logged, cancelLogged := context.WithTimeout(context.Background(), grace)
+	defer cancelLogged()
+	d.sup.WaitForHook(logged) // the last changes must get to the log
 	if d.restarting.Load() {
 		// The first half of the restart looks like a stop on purpose, and the next
 		// service would not start the server.

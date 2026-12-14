@@ -1176,3 +1176,22 @@ func TestStageCleanupFailureIsReported(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestInstallIgnoresLeftoversOfTheBaseline(t *testing.T) {
+	f := newFake(t)
+	dir := t.TempDir()
+	for _, content := range []string{"", "white-li"} {
+		leftover, err := os.CreateTemp(dir, ".server.properties.mcsctl-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		leftover.WriteString(content)
+		leftover.Close()
+	}
+	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server.properties")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("there is a server.properties: %v", err)
+	}
+}

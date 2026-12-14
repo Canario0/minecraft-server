@@ -3,7 +3,11 @@ package instance
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -59,5 +63,191 @@ func TestBaselineErrorsAreTranslatable(t *testing.T) {
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Error("cause lost")
+	}
+}
+
+func names(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []string
+	for _, e := range entries {
+		all = append(all, e.Name())
+	}
+	return all
+}
+
+func wantBaseline(t *testing.T, dir string) {
+	t.Helper()
+	if data, err := os.ReadFile(filepath.Join(dir, "server.properties")); err != nil || string(data) != baseline {
+		t.Errorf("server.properties is %q, %v", data, err)
+	}
+	if got := names(t, dir); len(got) != 1 {
+		t.Errorf("the folder has %q", got)
+	}
+}
+
+// TestBaselineVictim is the process that TestBaselineKilled kills.
+func TestBaselineVictim(t *testing.T) {
+	stage, dir := os.Getenv("BASELINE_STAGE"), os.Getenv("BASELINE_DIR")
+	if stage == "" {
+		t.Skip("only for TestBaselineKilled")
+	}
+	atStep = func(s string) {
+		if s == stage {
+			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			select {}
+		}
+	}
+	t.Fatalf("not killed: %v", ApplyBaseline(dir))
+}
+
+func TestBaselineKilled(t *testing.T) {
+	for stage, placed := range map[string]bool{"created": false, "written": false, "placed": true} {
+		t.Run(stage, func(t *testing.T) {
+			dir := t.TempDir()
+			cmd := exec.Command(os.Args[0], "-test.run=^TestBaselineVictim$")
+			cmd.Env = append(os.Environ(), "BASELINE_STAGE="+stage, "BASELINE_DIR="+dir)
+			out, _ := cmd.CombinedOutput()
+			if ws := cmd.ProcessState.Sys().(syscall.WaitStatus); ws.Signal() != syscall.SIGKILL {
+				t.Fatalf("it was not killed: %v\n%s", cmd.ProcessState, out)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			leftovers := 0
+			for _, e := range entries {
+				if IsLeftover(e) {
+					leftovers++
+				} else if e.Name() != "server.properties" {
+					t.Errorf("unexpected %s", e.Name())
+				}
+			}
+			if leftovers != 1 {
+				t.Errorf("%d leftovers in %q", leftovers, names(t, dir))
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "server.properties"))
+			if placed {
+				if err != nil || string(data) != baseline {
+					t.Errorf("%q, %v", data, err)
+				}
+				return
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("server.properties is there: %q, %v", data, err)
+			}
+			if err := ApplyBaseline(dir); err != nil {
+				t.Fatal(err)
+			}
+			wantBaseline(t, dir)
+		})
+	}
+}
+
+func TestBaselineWithoutHardLinks(t *testing.T) {
+	noLink := func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	defer func(l, r func(string, string) error) { link, renameNew = l, r }(link, renameNew)
+	link = noLink
+
+	dir := t.TempDir()
+	if err := ApplyBaseline(dir); err != nil {
+		t.Fatal(err)
+	}
+	wantBaseline(t, dir)
+
+	// The file appears at the last moment.
+	dir = t.TempDir()
+	path := filepath.Join(dir, "server.properties")
+	link = func(a, b string) error {
+		os.WriteFile(path, []byte("motd=mine\n"), 0o644)
+		return noLink(a, b)
+	}
+	if err := ApplyBaseline(dir); !errors.Is(err, os.ErrExist) {
+		t.Errorf("err = %v, want ErrExist", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "motd=mine\n" || len(names(t, dir)) != 1 {
+		t.Errorf("%q in %q", data, names(t, dir))
+	}
+
+	// Nothing works: there must be no file rather than a doubtful one.
+	link, renameNew = noLink, noLink
+	dir = t.TempDir()
+	if err := ApplyBaseline(dir); !errors.Is(err, syscall.EPERM) {
+		t.Errorf("err = %v", err)
+	}
+	if got := names(t, dir); len(got) != 0 {
+		t.Errorf("left %q", got)
+	}
+}
+
+func TestBaselineAppearsAtTheLastMoment(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.properties")
+	atStep = func(s string) {
+		if s == "written" {
+			os.WriteFile(path, []byte("motd=mine\n"), 0o644)
+		}
+	}
+	defer func() { atStep = nil }()
+	if err := ApplyBaseline(dir); !errors.Is(err, os.ErrExist) {
+		t.Errorf("err = %v, want ErrExist", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "motd=mine\n" || len(names(t, dir)) != 1 {
+		t.Errorf("%q in %q", data, names(t, dir))
+	}
+}
+
+func TestBaselineKeepsADanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("nowhere", filepath.Join(dir, "server.properties")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBaseline(dir); !errors.Is(err, os.ErrExist) {
+		t.Errorf("err = %v, want ErrExist", err)
+	}
+}
+
+func TestBaselineIsOnDisk(t *testing.T) {
+	dir := t.TempDir()
+	var steps []string
+	defer func(f, d func(*os.File) error) { syncFile, syncFolder, atStep = f, d, nil }(syncFile, syncFolder)
+	syncFile = func(f *os.File) error { steps = append(steps, "sync file"); return f.Sync() }
+	syncFolder = func(f *os.File) error { steps = append(steps, "sync folder"); return f.Sync() }
+	atStep = func(s string) { steps = append(steps, s) }
+	if err := ApplyBaseline(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(steps, ", "), "created, sync file, written, placed, sync folder"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestBaselineAtTheSameTime(t *testing.T) {
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() { ApplyBaseline(dir) })
+	}
+	wg.Wait()
+	wantBaseline(t, dir)
+}
+
+func TestIsLeftover(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"server.properties", "server.properties.tmp", ".server.properties", "world"} {
+		os.WriteFile(filepath.Join(dir, name), nil, 0o644)
+	}
+	os.Mkdir(filepath.Join(dir, tempPrefix+"1"), 0o755) // not a file, so not ours
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if IsLeftover(e) {
+			t.Errorf("%s", e.Name())
+		}
 	}
 }

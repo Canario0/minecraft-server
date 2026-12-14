@@ -179,14 +179,14 @@ func (t *target) release() {
 }
 
 // checkEmpty fails with ErrNotEmpty unless dir holds nothing but a real
-// directory called .mcsctl.
+// directory called .mcsctl and what a killed instance.ApplyBaseline left.
 func (t *target) checkEmpty() error {
 	entries, err := os.ReadDir(t.dir)
 	if err != nil {
 		return ioErr(t.dir, err)
 	}
 	for _, e := range entries {
-		if e.Name() == ".mcsctl" && e.Type().IsDir() {
+		if e.Name() == ".mcsctl" && e.Type().IsDir() || instance.IsLeftover(e) {
 			continue
 		}
 		return &Error{Msg: msg("fabric.not_empty", t.dir), Err: instance.ErrNotEmpty}

@@ -39,11 +39,13 @@ type downloads struct {
 	hits []string
 	// jar, if set, runs instead of sending the game.
 	jar http.HandlerFunc
+	// java is the version that the game needs, 25 by default.
+	java int
 }
 
 func newDownloads(t *testing.T) *downloads {
 	t.Helper()
-	d := &downloads{}
+	d := &downloads{java: 25}
 	games := map[string][2][]byte{}
 	for _, v := range []string{"26.3", "26.2"} {
 		games[v] = [2][]byte{
@@ -53,8 +55,8 @@ func newDownloads(t *testing.T) *downloads {
 	}
 	var srv *httptest.Server
 	doc := func(v string) []byte {
-		return fmt.Appendf(nil, `{"javaVersion": {"majorVersion": 25}, "downloads": {"server": {"url": "%s/jar/%s", "sha1": "%s", "size": %d}}}`,
-			srv.URL, v, sha1Hex(games[v][1]), len(games[v][1]))
+		return fmt.Appendf(nil, `{"javaVersion": {"majorVersion": %d}, "downloads": {"server": {"url": "%s/jar/%s", "sha1": "%s", "size": %d}}}`,
+			d.java, srv.URL, v, sha1Hex(games[v][1]), len(games[v][1]))
 	}
 	mux := http.NewServeMux()
 	answer := func(pattern string, f func(r *http.Request) []byte) {

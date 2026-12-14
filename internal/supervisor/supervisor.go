@@ -49,6 +49,10 @@ type Options struct {
 	// JVMErrors gets Java's stderr. It is a file so that Java writes to it
 	// directly and keeps doing so if this process is replaced.
 	JVMErrors *os.File
+	// OnChange, which may be nil, is called after every change of phase or reason,
+	// one call at a time and in order, with the state at that moment but without
+	// RSSBytes. Nothing waits for it, and if it panics the call is abandoned.
+	OnChange func(Snapshot)
 }
 
 // Error is a problem with a translatable description.
@@ -96,6 +100,9 @@ type Supervisor struct {
 	subMu sync.Mutex
 	subs  map[chan string]struct{}
 
+	changes   []Snapshot    // still to be passed to OnChange
+	delivered chan struct{} // closed when they have been; nil if there are none
+
 	// observe is called on every change, with mu held. Only tests set it.
 	observe func(Phase, i18n.Message)
 }
@@ -123,6 +130,7 @@ func New(o Options) *Supervisor {
 
 // set changes the phase and its reason. mu must be held.
 func (s *Supervisor) set(phase Phase, reason i18n.Message) {
+	changed := phase != s.phase || !sameMessage(reason, s.reason)
 	if phase != s.phase {
 		s.phase, s.since = phase, s.o.Now()
 	}
@@ -130,15 +138,24 @@ func (s *Supervisor) set(phase Phase, reason i18n.Message) {
 	if s.observe != nil {
 		s.observe(phase, reason)
 	}
+	if changed && s.o.OnChange != nil {
+		s.announce(s.now())
+	}
+}
+
+// now is the current state, without RSSBytes. mu must be held.
+func (s *Supervisor) now() Snapshot {
+	snap := Snapshot{Phase: s.phase, Since: s.since, Reason: s.reason}
+	if s.proc != nil {
+		snap.PID = s.proc.os.Pid
+	}
+	return snap
 }
 
 // Snapshot returns the current state.
 func (s *Supervisor) Snapshot() Snapshot {
 	s.mu.Lock()
-	snap := Snapshot{Phase: s.phase, Since: s.since, Reason: s.reason}
-	if s.proc != nil {
-		snap.PID = s.proc.os.Pid
-	}
+	snap := s.now()
 	s.mu.Unlock()
 	if snap.PID != 0 {
 		snap.RSSBytes = rss(snap.PID)

@@ -355,3 +355,53 @@ func TestStopDuringSetupStart(t *testing.T) {
 	must(t, r.Stop(t.Context()))
 	wantKey(t, <-ended, "supervisor.start_cancelled")
 }
+
+func TestSetupNeedsJava(t *testing.T) {
+	for _, exists := range []bool{false, true} {
+		m := newMachine(t)
+		m.down.java = 999 // no machine has it
+		if exists {
+			must(t, os.Mkdir(m.p.ServerDir, 0o755))
+		}
+		r := m.boot()
+		before := tree(t, filepath.Dir(m.p.ServerDir))
+		req := request()
+		req.Admin = "Ana"
+		_, err := r.setup(req)
+		wantKey(t, err, "supervisor.java_missing")
+		if err == nil || !strings.Contains(err.Error(), "999") {
+			t.Errorf("got %v", err)
+		}
+		for _, path := range m.down.hits {
+			if strings.HasPrefix(path, "/jar/") || strings.HasSuffix(path, "/server/jar") {
+				t.Errorf("it downloaded %s", path)
+			}
+		}
+		after := tree(t, filepath.Dir(m.p.ServerDir))
+		for path := range after {
+			if strings.HasPrefix(path, m.p.ServerDir) && (!exists || after[path] != before[path]) || path == m.p.Config {
+				t.Errorf("it touched %s", path)
+			}
+		}
+		if p := m.state().Get().PendingAdmin; p != "" {
+			t.Errorf("pending admin %q", p)
+		}
+		m.down.java = 25
+		_, err = r.setup(req)
+		must(t, err)
+	}
+}
+
+func TestSetupAfterAKilledBaseline(t *testing.T) {
+	m := newMachine(t)
+	must(t, os.Mkdir(m.p.ServerDir, 0o755))
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, ".server.properties.mcsctl-1"), []byte("white-li"), 0o600))
+	_, err := m.boot().setup(request())
+	must(t, err)
+	if v, err := instance.Property(m.p.ServerDir, "enforce-whitelist"); err != nil || v != "true" {
+		t.Errorf("enforce-whitelist %q, %v", v, err)
+	}
+	if _, err := os.Stat(filepath.Join(m.p.ServerDir, ".server.properties.mcsctl-1")); err == nil {
+		t.Error("the leftover is still there")
+	}
+}

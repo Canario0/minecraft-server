@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // patience is how long to wait for something that must happen.
@@ -809,6 +811,73 @@ func TestNothingIsLeftOpen(t *testing.T) {
 		cycle()
 	}
 	eventually(t, "everything closed", func() bool { return open() <= files && runtime.NumGoroutine() <= routines })
+}
+
+// changes returns what the log says about the phases of Minecraft.
+func (m *machine) changes() []string {
+	var all []string
+	for _, l := range strings.Split(m.logged(), "\n") {
+		if text, ok := strings.CutPrefix(l, "minecraft: "); ok {
+			all = append(all, text)
+		}
+	}
+	return all
+}
+
+func TestLogHasCrashAndRestart(t *testing.T) {
+	m := newMachine(t)
+	m.o.restartDelay = time.Millisecond
+	m.install()
+	r := m.boot()
+	r.until("running")
+	first := r.d.sup.Snapshot().PID
+	must(t, r.d.sup.Send("crash"))
+	var second int
+	eventually(t, "another process running", func() bool {
+		s := r.d.sup.Snapshot()
+		second = s.PID
+		return second != 0 && second != first && s.Phase == "running"
+	})
+	must(t, r.Stop(t.Context()))
+	r.shutdown()
+	want := []string{
+		"starting",
+		fmt.Sprintf("running, PID %d", first),
+		"starting: Minecraft exited unexpectedly (exit status 1)",
+		fmt.Sprintf("running, PID %d", second),
+		fmt.Sprintf("stopping, PID %d", second),
+		"stopped",
+	}
+	if got := m.changes(); !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// slowLog takes its time, as a busy disk does.
+type slowLog struct{ io.Writer }
+
+func (w slowLog) Write(p []byte) (int, error) {
+	time.Sleep(50 * time.Millisecond)
+	return w.Writer.Write(p)
+}
+
+func TestLogHasTheEndOfAShutdown(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	r.d.log.SetOutput(slowLog{m.o.stderr})
+	r.shutdown()
+	if got := m.changes(); len(got) == 0 || got[len(got)-1] != "stopped" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestChangeIsOneLine(t *testing.T) {
+	got := describe(supervisor.Snapshot{Phase: supervisor.Failed, Reason: message("supervisor.mods", "a\nb\x1b[2J")})
+	if want := "failed: some mods cannot be loaded: a b [2J"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }
 
 func TestCheck(t *testing.T) {

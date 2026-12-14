@@ -14,6 +14,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/fabric"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 var playerName = regexp.MustCompile(`^[A-Za-z0-9_]{3,16}$`)
@@ -48,7 +49,8 @@ func checkNew(dir string) error {
 		return nil // it does not exist, or Install will explain it
 	}
 	for _, e := range entries {
-		if e.Name() != ".mcsctl" || !e.IsDir() { // what a killed install leaves
+		// Those are what a killed setup leaves.
+		if !(e.Name() == ".mcsctl" && e.IsDir()) && !instance.IsLeftover(e) {
 			return &fabric.Error{Msg: i18n.Message{Key: "fabric.not_empty", Args: []string{dir}}, Err: instance.ErrNotEmpty}
 		}
 	}
@@ -122,6 +124,10 @@ func (d *daemon) setup(op *operation, r api.SetupRequest, emit func(api.Progress
 	step("setup.step.version", r.Version)
 	release, err := d.o.fabric.Resolve(op.ctx, r.Version)
 	if err != nil {
+		return err
+	}
+	// The launch would find out too, but after all the downloads.
+	if _, err := supervisor.FindJava(release.JavaMajor); err != nil {
 		return err
 	}
 	// Before there is a server, so that a kill cannot leave one without it.
