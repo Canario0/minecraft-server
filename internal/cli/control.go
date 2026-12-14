@@ -71,7 +71,6 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 	if err := c.Kill(ctx, st.Started); err != nil {
 		return err
 	}
-	killed := st.Started
 	for { // Kill does not wait
 		if st, err = c.Status(ctx); err != nil {
 			return err
@@ -79,7 +78,6 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 		restarting := st.Operation != nil && st.Operation.Name == "restart"
 		switch phase := supervisor.Phase(st.Phase); {
 		case phase == supervisor.Stopping, phase == supervisor.Stopped && restarting:
-		case phase == supervisor.Running && st.Started.Equal(killed): // it has not noticed yet
 		case phase == supervisor.Stopped, phase == supervisor.Failed:
 			a.say("cli.stopped")
 			return nil

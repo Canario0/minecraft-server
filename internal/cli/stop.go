@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"time"
@@ -35,12 +37,28 @@ func (a *app) stopping(name, before, after string, do func(*api.Client, context.
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		pressed, ignore := a.interrupts()
 		defer ignore()
-		c, err := a.connect(cmd.Context())
-		if err != nil {
-			return err
-		}
 		ctx, leave := context.WithCancel(cmd.Context())
 		defer leave()
+		var c *api.Client
+		connected := make(chan error, 1)
+		go func() { // it can take long
+			var err error
+			c, err = a.connect(ctx)
+			connected <- err
+		}()
+		select {
+		case <-pressed:
+			return a.leftAlone()
+		case err := <-connected:
+			if err != nil {
+				return err
+			}
+		}
+		select { // at the same time
+		case <-pressed:
+			return a.leftAlone()
+		default:
+		}
 		o := api.StopOptions{ID: api.NewID(), Now: now}
 		done := make(chan error, 1)
 		go func() { done <- do(c, ctx, o) }()
@@ -58,6 +76,12 @@ func (a *app) stopping(name, before, after string, do func(*api.Client, context.
 		}
 	}
 	return cmd
+}
+
+// leftAlone is for Ctrl+C before anything has been asked for.
+func (a *app) leftAlone() error {
+	a.say("cli.nothing_done")
+	return &exitError{exitInterrupted, nil}
 }
 
 // watch looks at the service until ctx ends. It is apart because the service could take
@@ -106,10 +130,14 @@ func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done 
 		}
 	}
 	p.newLine()
-	if err == nil {
+	var refused *api.Error
+	switch {
+	case err == nil:
 		a.say("cli.cancelled")
-	} else {
+	case p.begun, err == api.ErrTooLate, errors.As(err, &refused) && refused.Code == http.StatusNotFound: // an older service cannot
 		a.say("cli.goes_on")
+	default:
+		a.say("cli.cancel_unknown")
 	}
 	return &exitError{exitInterrupted, nil}
 }

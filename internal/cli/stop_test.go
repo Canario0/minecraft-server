@@ -2,12 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -109,6 +111,7 @@ func TestInterruptedStop(t *testing.T) {
 		"before it begins":     {[]error{api.ErrOtherOperation, api.ErrOtherOperation, nil}, true, 130, "Cancelled: Minecraft goes on"},
 		"too late":             {[]error{api.ErrTooLate}, false, 130, "It goes on without this command"},
 		"older service":        {[]error{missing}, false, 130, "It goes on without this command"},
+		"it cannot tell":       {[]error{api.Fail(500, "api.internal")}, false, 130, "It is not known whether it has been cancelled"},
 		"it has just finished": {[]error{api.ErrOtherOperation}, true, 1, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -141,6 +144,109 @@ func TestInterruptedStop(t *testing.T) {
 				t.Errorf("%d %q", code, out)
 			}
 		})
+	}
+}
+
+// The service does not say whether it has cancelled it.
+func TestInterruptedTwice(t *testing.T) {
+	for _, begun := range []bool{false, true} {
+		press, over := make(chan os.Signal, 2), make(chan struct{})
+		var id atomic.Value
+		var once sync.Once
+		b := &fakeBackend{stops: func(_ string, o api.StopOptions) error {
+			id.Store(o.ID)
+			if !begun {
+				press <- os.Interrupt
+			}
+			<-over
+			return nil
+		}}
+		b.status = func() api.Status {
+			mine, _ := id.Load().(string)
+			if mine == "" || !begun {
+				return up("running", 0)
+			}
+			return stopping("stopping", "stop", mine, api.StepStopping, 0)
+		}
+		b.cancel = func(string) error {
+			press <- os.Interrupt
+			<-over
+			return nil
+		}
+		stop := serve(t, place(t), b)
+		a, out := newApp("9.9", nil, io.Discard), &syncBuffer{}
+		a.out = writerFunc(func(p []byte) (int, error) {
+			if strings.Contains(string(p), "Stopping Minecraft") {
+				once.Do(func() { press <- os.Interrupt })
+			}
+			return out.Write(p)
+		})
+		a.interrupts = func() (<-chan os.Signal, func()) { return press, func() {} }
+		code := a.run([]string{"stop"})
+		close(over)
+		stop()
+		want := map[bool]string{false: "It is not known whether it has been cancelled. To see it: mcsctl status\n", true: "It goes on without this command. To see how: mcsctl status\n"}[begun]
+		if code != 130 || !strings.HasSuffix(out.String(), want) {
+			t.Errorf("begun %v: %d %q, want %q", begun, code, out, want)
+		}
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// Whoever presses Ctrl+C before anything has been asked for wants nothing to be.
+func TestInterruptedBeforeTheRequest(t *testing.T) {
+	for _, args := range [][]string{{"stop"}, {"stop", "--now"}, {"restart"}, {"restart", "--now"}} {
+		for presses := 1; presses <= 2; presses++ {
+			for _, slow := range []bool{true, false} { // the service, with the first status
+				t.Run(fmt.Sprint(args, presses, slow), func(t *testing.T) {
+					press, answer := make(chan os.Signal, 2), make(chan struct{})
+					var sent atomic.Int64
+					b := &fakeBackend{stops: func(string, api.StopOptions) error { sent.Add(1); return nil }}
+					b.cancel = func(string) error { return api.ErrOtherOperation }
+					b.status = func() api.Status {
+						for range presses {
+							select {
+							case press <- os.Interrupt:
+							default:
+							}
+						}
+						if slow {
+							<-answer
+						}
+						return up("running", 0)
+					}
+					stop := serve(t, place(t), b)
+					type result struct {
+						code        int
+						out, errOut string
+					}
+					left := make(chan result, 1)
+					go func() {
+						code, out, errOut := interrupting(press, args...)
+						left <- result{code, out, errOut}
+					}()
+					var got result
+					select {
+					case got = <-left:
+						close(answer)
+					case <-time.After(patience / 10):
+						t.Error("it does not leave")
+						close(answer)
+						got = <-left
+					}
+					stop()
+					if want := (result{130, "Minecraft has been left as it was\n", ""}); got != want {
+						t.Errorf("%+v", got)
+					}
+					if n := sent.Load(); n != 0 {
+						t.Errorf("%d requests", n)
+					}
+				})
+			}
+		}
 	}
 }
 
@@ -185,23 +291,41 @@ func TestStopAndRestartHelp(t *testing.T) {
 	}
 }
 
-// A forced stop during a restart is how the restart gets done, also before it begins to
-// stop Minecraft.
-func TestStopForceDuringTheWarningOfARestart(t *testing.T) {
-	n := 0
-	b := &fakeBackend{}
-	b.status = func() api.Status {
-		if b.calls == nil {
-			return stopping("running", "restart", "x", api.StepWarning, time.Minute)
+// Before a restart begins to stop Minecraft a forced stop replaces it, and after that it
+// is how the restart gets done.
+func TestStopForceDuringARestart(t *testing.T) {
+	for step, want := range map[string]string{api.StepWarning: "Minecraft has stopped\n", api.StepStopping: "because it was restarting\n"} {
+		n := 0
+		b := &fakeBackend{}
+		b.status = func() api.Status {
+			if b.calls == nil {
+				return stopping(map[string]string{api.StepWarning: "running", api.StepStopping: "stopping"}[step], "restart", "x", step, time.Minute)
+			}
+			switch n++; {
+			case n < 3: // it has not ended yet
+				return stopping("stopped", "restart", "x", step, time.Minute)
+			case step == api.StepWarning:
+				return up("stopped", 0)
+			}
+			return stopping("starting", "restart", "x", api.StepStarting, 0)
 		}
-		if n++; n < 3 {
-			return stopping("stopped", "restart", "x", api.StepStopping, 0)
+		serve(t, place(t), b)
+		if code, out, errOut := call("stop", "--force", "--yes"); code != 0 || errOut != "" || !strings.HasSuffix(out, want) {
+			t.Errorf("%s: %d %q %q", step, code, out, errOut)
 		}
-		return stopping("starting", "restart", "x", api.StepStarting, 0)
 	}
-	serve(t, place(t), b)
-	if code, out, errOut := call("stop", "--force", "--yes"); code != 0 || errOut != "" || strings.Contains(out, "has stopped") || !strings.Contains(out, "starting again") {
-		t.Errorf("%d %q %q", code, out, errOut)
+}
+
+func TestStopHelpSaysWhatAForceDoesToARestart(t *testing.T) {
+	place(t)
+	for lang, want := range map[string]string{
+		"en": "If a restart is already stopping Minecraft, --force only makes that end sooner, and Minecraft starts again. To leave it stopped, run mcsctl stop first",
+		"es": "Si un reinicio ya está parando Minecraft, --force solo hace que pare antes, y Minecraft vuelve a arrancar. Para dejarlo parado, usa primero mcsctl stop",
+	} {
+		t.Setenv("LC_ALL", lang)
+		if _, out, _ := call("stop", "--help"); !strings.Contains(strings.Join(strings.Fields(out), " "), want) {
+			t.Errorf("%s: %s", lang, out)
+		}
 	}
 }
 
