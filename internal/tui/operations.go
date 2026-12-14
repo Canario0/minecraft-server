@@ -66,6 +66,7 @@ type note struct {
 	id        int // only the timer of the last one counts
 	text      string
 	bad, warn bool
+	copied    bool // it is about the clipboard
 }
 
 type noteMsg int
@@ -117,12 +118,17 @@ func (m *model) notices(w, most int) []string {
 	if m.screen == console && m.failures > 1 && len(m.console.log.lines) > 0 {
 		add(m.look.red.Render("✗"), m.explain(m.err))
 	}
-	if m.note.text != "" && m.note.bad {
-		add(m.look.red.Render("✗"), m.note.text)
-	} else if m.note.text != "" && m.note.warn {
-		add(m.look.yellow.Render("!"), m.note.text)
-	} else if m.note.text != "" {
-		add(m.look.green.Render("✓"), m.note.text)
+	if text := m.note.text; text != "" {
+		mark := m.look.green.Render("✓")
+		if m.note.bad {
+			mark = m.look.red.Render("✗")
+		} else if m.note.warn {
+			mark = m.look.yellow.Render("!")
+		}
+		if m.note.copied {
+			text += " " + m.notPasted()
+		}
+		add(mark, text)
 	}
 	if len(m.ops) > 0 {
 		op := m.ops[0]

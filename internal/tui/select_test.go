@@ -118,9 +118,9 @@ func (r *rig) openLog(last string) {
 
 func TestSelectInTheLog(t *testing.T) {
 	long := strings.TrimSpace(strings.Repeat("palabra larga ", 12))
-	for lang, tt := range map[string]struct{ chars, lines string }{
-		"en": {"Sent to the clipboard: 4 characters. ", "Sent to the clipboard: 3 lines. "},
-		"es": {"Enviado al portapapeles: 4 caracteres. ", "Enviado al portapapeles: 3 líneas. "},
+	for lang, tt := range map[string]struct{ chars, lines, repeat string }{
+		"en": {"Sent to the clipboard: 4 characters. ", "Sent to the clipboard: 3 lines. ", "Not pasting? Press ^T and repeat."},
+		"es": {"Enviado al portapapeles: 4 caracteres. ", "Enviado al portapapeles: 3 líneas. ", "¿No se pega? Pulsa ^T y repítelo."},
 	} {
 		s := newService()
 		s.say(info("<Ana> hola 家族 aquí"), info("%s", long), info("the last one"))
@@ -135,6 +135,10 @@ func TestSelectInTheLog(t *testing.T) {
 		r.wants("a word", "hola")
 		r.shows(tt.chars, "^T")
 		r.fits(80, 24)
+		r.keys("esc") // the key is another one there
+		r.shows(tt.chars, strings.Replace(tt.repeat, "^T", "m", 1))
+		r.keys("2")
+		r.shows(tt.chars + tt.repeat)
 
 		r.drags("18:41:07 <Ana>", "the last")
 		r.wants("three lines", "18:41:07 <Ana> hola 家族 aquí\n18:41:07 "+long+"\n18:41:07 the last")
@@ -284,6 +288,18 @@ func TestSelectWhileLinesArrive(t *testing.T) {
 	r.up(x1+5, y1)
 	r.wants("while they arrive", "000095.\n18:41:07 line 000096.\n18:41:07 line 000097")
 	r.shows("Console · live", "line 000299.")
+
+	// Whoever scrolls meanwhile stays there.
+	x, y = r.find("line")
+	r.down(x, y)
+	r.move(x+1, y)
+	r.send(tea.MouseWheelMsg{X: x + 1, Y: y, Button: tea.MouseWheelUp})
+	top := r.numbers()[0]
+	r.up(x+1, y)
+	if got := r.copies(); r.numbers()[0] != top || top != 281 || strings.Count(got, "\n") != 3 {
+		t.Errorf("it is at %v and copies %q", r.numbers(), got)
+	}
+	r.keys("end")
 
 	// In the history it stays there.
 	r.keys("pgup", "pgup")
@@ -505,6 +521,20 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 	r.shows("line 003999.")
 	r.nothing("after a filter")
 
+	// Another log has other lines in the same places.
+	r.drags("line 003990", "line 003990")
+	r.copies()
+	s.change(func() {
+		s.epoch += "x"
+		for i := range s.log {
+			s.log[i] = logs.Line{Text: info("line %06d.", 5000+i), Level: "INFO", At: logs.Cursor{File: s.epoch, Offset: int64(i + 1)}}
+		}
+	})
+	r.shows("line 008999.")
+	if got := r.selected(); r.m.sel.on || got != "" {
+		t.Errorf("%q is selected", got)
+	}
+
 	// And while dragging.
 	for what, change := range map[string]func(){
 		"a filter": func() { r.keys("ctrl+l") },
@@ -603,10 +633,13 @@ func TestSelectInTheSummary(t *testing.T) {
 	if got := r.selected(); got != "" {
 		t.Errorf("%q", got)
 	}
+	s.change(func() { s.st.Reason = msg("error.other", reason) })
+	r.shows("el puerto")
+	x, y = r.find("el puerto")
 	r.keys("s") // a question is over the rest
-	r.down(5, 5)
-	r.move(30, 8)
-	r.up(30, 8)
+	r.down(x, y)
+	r.move(x+20, y)
+	r.up(x+20, y)
 	r.idle(5 * time.Millisecond)
 	if n := len(r.copied); r.m.sel.on || r.copied[n-1] != "pepe" {
 		t.Errorf("under a question it copies %q", r.copied[n-1])

@@ -383,12 +383,17 @@ func (m *model) copy() tea.Cmd {
 	if fits < len(lines) {
 		n = note{text: m.p.T("tui.copied_part", strconv.Itoa(fits), strconv.Itoa(len(lines))), warn: true}
 	}
+	n.copied = true
+	return tea.Batch(tea.SetClipboard(text), m.tell(n, m.t.copied))
+}
+
+// notPasted says what to do if the terminal has not taken what was copied.
+func (m *model) notPasted() string {
 	key := summaryKeys.shown(toggleMouse)
 	if m.screen == console {
 		key = consoleKeys.shown(toggleMouse)
 	}
-	n.text += " " + m.p.T("tui.not_pasted", key)
-	return tea.Batch(tea.SetClipboard(text), m.tell(n, m.t.copied))
+	return m.p.T("tui.not_pasted", key)
 }
 
 func characters(s string) (n int) {
