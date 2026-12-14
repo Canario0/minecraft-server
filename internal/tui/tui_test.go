@@ -149,11 +149,10 @@ func TestStopConfirm(t *testing.T) {
 			r.keys("s")
 			r.pass(30 * time.Millisecond)
 		}
-		r.pass(time.Minute)
-		r.keys("s", "enter", "space", "r", "q", "f", "1")
+		r.keys("y") // too soon after the other key: it can be a word
 		r.idle(10 * time.Millisecond)
 		if s.called("stop")+s.called("restart") != 0 || r.quit {
-			t.Fatalf("%s: something else than y confirms: %v", lang, s.all())
+			t.Fatalf("%s: confirmed without wanting to: %v", lang, s.all())
 		}
 		r.shows(tt.title, "3", tt.yes, tt.no)
 		if n := strings.Count(r.text(), tt.yes); n != 2 {
@@ -165,12 +164,14 @@ func TestStopConfirm(t *testing.T) {
 			r.keys("s")
 			r.shows(tt.title)
 		}
+		r.pass(time.Second)
 		r.keys("y", "y")
 		r.until("stops", func() bool { return s.called("stop") == 1 })
 		r.hides(tt.title)
 
-		r.keys("r", "r", "enter", "s")
+		r.keys("r", "r")
 		r.shows(tt.restart)
+		r.pass(time.Second)
 		r.keys("y")
 		r.until("restarts", func() bool { return s.called("restart") == 1 })
 		if n := s.called("stop"); n != 1 {
@@ -241,8 +242,9 @@ func TestForceStop(t *testing.T) {
 	}
 	r.keys("f") // nothing to force
 	r.keys("s")
-	s.change(func() { s.st.Phase, s.st.Since = "stopping", time.Now() })
+	r.pass(time.Second)
 	r.keys("y")
+	s.change(func() { s.st.Phase, s.st.Since = "stopping", time.Now() })
 	r.shows("Parándose", "no ha parado a tiempo")
 	if strings.Contains(r.text(), "f forzar") {
 		t.Errorf("the service does not say that it is late\n%s", r.text())
@@ -256,14 +258,21 @@ func TestForceStop(t *testing.T) {
 	}
 	r.keys("f")
 	r.shows("sin guardar", "Se pierde")
-	r.keys("f", "s", "enter")
+	r.keys("s", "enter", "f")
 	r.idle(10 * time.Millisecond)
 	if s.called("kill") != 0 {
 		t.Fatal("without a real confirmation")
 	}
+	r.pass(time.Second)
 	r.shows("y Sí, forzar")
 	r.keys("y")
+	since := r.m.st.Since
 	r.until("kills", func() bool { return s.called("kill") == 1 })
+	s.change(func() {
+		if !s.killed.Equal(since) || since.IsZero() {
+			t.Errorf("it is about %v, not %v", s.killed, since)
+		}
+	})
 	s.change(func() { s.st.Phase, s.st.StopOverdue = "stopped", false })
 	r.shows("○ Parado", "a arrancar")
 	r.hides("f forzar")
@@ -360,6 +369,12 @@ func TestUnknownNumbers(t *testing.T) {
 	s.st.RSSBytes = 0
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("3 of 20    Ana, Luis, Pepe", "unknown; at most 6 GB")
+	s.change(func() { s.st.MaxHeapBytes = 0 })
+	r.shows("Memory      unknown ")
+	s.change(func() { s.st.RSSBytes = 1 << 30 })
+	r.shows("Memory      1 GB; the maximum is unknown")
+	s.change(func() { s.st.RSSBytes, s.st.MaxHeapBytes = 0, 6<<30 })
+	r.shows("unknown; at most 6 GB")
 	if regexp.MustCompile(`\b0 (of|/)`).MatchString(r.text()) {
 		t.Errorf("a zero that nobody knows\n%s", r.text())
 	}

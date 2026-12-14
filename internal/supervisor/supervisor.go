@@ -276,6 +276,13 @@ func (s *Supervisor) end(ss *session, in intent) {
 //   - While stopped or failed: ErrNotRunning.
 //   - While waiting to start again, or before Java is launched: cancels it.
 func (s *Supervisor) Kill() error {
+	return s.KillIf(func(Snapshot) error { return nil })
+}
+
+// KillIf is Kill, unless allow returns an error, which it returns. allow gets the state
+// in which Java would be ended, without RSSBytes: nothing can change meanwhile. It must
+// not call s.
+func (s *Supervisor) KillIf(allow func(Snapshot) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.detached != nil {
@@ -283,6 +290,9 @@ func (s *Supervisor) Kill() error {
 	}
 	if s.session == nil {
 		return ErrNotRunning
+	}
+	if err := allow(s.now()); err != nil {
+		return err
 	}
 	if s.proc != nil {
 		err := s.proc.os.Kill()

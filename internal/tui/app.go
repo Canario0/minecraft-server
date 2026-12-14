@@ -5,6 +5,8 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"strings"
 	"syscall"
@@ -26,7 +28,8 @@ type Backend interface {
 	Start(context.Context) error
 	Stop(context.Context) error
 	Restart(context.Context) error
-	Kill(context.Context) error
+	// Kill is for the Minecraft that began to stop at since.
+	Kill(_ context.Context, since time.Time) error
 	Command(context.Context, string) ([]string, error)
 	Logs(context.Context, *logs.Cursor, int) (logs.Page, error)
 	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)
@@ -36,15 +39,18 @@ type Backend interface {
 var _ Backend = (*api.Client)(nil)
 
 // Run shows the interface until the person leaves or ctx ends, and then restores the
-// terminal. Operations in progress go on in the service.
-func Run(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) error {
+// terminal. Operations in progress go on in the service. What was left to do is written to
+// out afterwards.
+func Run(ctx context.Context, b Backend, p *i18n.Printer, mouse bool, out io.Writer) error {
 	inner, cancel := context.WithCancel(ctx)
 	defer cancel()
 	env := os.Environ()
 	if os.Getenv("NO_COLOR") != "" { // any value counts, not only the true ones
 		env = append(env, "NO_COLOR=1")
 	}
-	_, err := tea.NewProgram(newModel(inner, b, p, mouse), tea.WithContext(ctx), tea.WithEnvironment(env)).Run()
+	m := newModel(inner, b, p, mouse)
+	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithEnvironment(env)).Run()
+	fmt.Fprint(out, m.goodbye())
 	if errors.Is(err, tea.ErrProgramPanic) {
 		time.Sleep(panicTime) // another goroutine is writing what happened
 	}
@@ -63,10 +69,10 @@ type timing struct {
 	players time.Duration // between one question about the players and the next: Minecraft logs each one
 	again   time.Duration // the same on coming back to the summary
 	call    time.Duration // the most that a status can take
+	leave   time.Duration // the most to send what is waiting before leaving
 	note    time.Duration // that good news is shown
-	// doubleClick is the most between the two clicks of one.
-	doubleClick time.Duration
-	batch       time.Duration // that lines of the log are gathered before they are shown
+	answer  time.Duration // from a question until yes counts: the key or the click may be of something else
+	batch   time.Duration // that lines of the log are gathered before they are shown
 }
 
 type screen int
@@ -97,6 +103,8 @@ type model struct {
 	err      error // why there is not one now
 	failures int   // in a row
 	polling  bool
+	leaving  bool // as soon as what is waiting has been sent
+	left     bool
 	again    bool // ask for another status as soon as this one comes
 	polls    int  // only the timer of the last one counts
 	players  players
@@ -115,7 +123,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 		ctx: ctx, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
 		t: timing{
 			poll: 2 * time.Second, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
-			doubleClick: 500 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, batch: 40 * time.Millisecond,
+			answer: 700 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
 		},
 	}
 	m.console = newConsole(p)
@@ -136,7 +144,8 @@ type (
 		st  api.Status
 		err error
 	}
-	beatMsg struct{}
+	beatMsg  struct{}
+	leaveMsg struct{} // there is no more time to send what is waiting
 )
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -164,13 +173,13 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case tea.KeyPressMsg:
 		return m.pressed(msg)
 	case tea.PasteMsg:
-		if m.screen == console {
+		if m.screen == console && !m.leaving {
 			return m.console.paste(m, msg.Content)
 		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
 			page := m.page()
-			return m.clicked(page.at(msg.X, msg.Y))
+			return m.do(page.at(msg.X, msg.Y))
 		}
 	case tea.MouseWheelMsg:
 		if m.screen == console {
@@ -190,6 +199,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		if int(msg) == m.note.id {
 			m.note.text = ""
 		}
+	case leaveMsg:
+		return m.quit()
 	case beatMsg:
 		m.beating = false
 	case feedMsg, olderMsg, restartMsg, sentMsg:
@@ -244,6 +255,7 @@ func (m *model) setStatus(st api.Status) tea.Cmd {
 	m.st, m.known, m.err, m.failures = st, true, nil, 0
 	if m.ask != nil && !m.ask.applies(m) {
 		m.ask = nil
+		m.fail(api.Fail(0, "tui.changed"))
 	}
 	if m.phase() != supervisor.Running {
 		m.players.forget()
@@ -306,26 +318,31 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return m.do(a)
 	}
 	if m.screen == console {
+		if m.leaving {
+			return nil
+		}
 		return m.console.pressed(m, k)
 	}
-	keys := summaryKeys
-	if m.ask != nil {
-		keys = questionKeys
+	name := strings.ToLower(k.String())
+	if m.ask == nil {
+		return m.do(summaryKeys.action(name))
 	}
-	return m.do(keys.action(strings.ToLower(k.String())))
-}
-
-// clicked is do, but the second click of a double one does not answer what the first
-// one asked.
-func (m *model) clicked(a action) tea.Cmd {
-	if a == yes && m.ask != nil && m.now().Sub(m.ask.at) < m.t.doubleClick {
-		return nil
+	if a := questionKeys.action(name); a != none {
+		return m.do(a)
 	}
-	return m.do(a)
+	if summaryKeys.action(name) == m.ask.kind { // held down, or pressed twice
+		m.ask.at = m.now()
+	} else {
+		m.ask = nil
+	}
+	return nil
 }
 
 // do is the same for a key and for a click.
 func (m *model) do(a action) tea.Cmd {
+	if m.leaving && a != quit && a != suspend {
+		return nil
+	}
 	switch a {
 	case openSummary:
 		if m.screen != summary {
@@ -340,7 +357,7 @@ func (m *model) do(a action) tea.Cmd {
 			return m.operate("start")
 		}
 	case askStop, askRestart, askForce:
-		if q := (&question{kind: a, at: m.now()}); q.applies(m) {
+		if q := (&question{kind: a, at: m.now(), since: m.st.Since}); q.applies(m) {
 			m.ask, m.note.text = q, ""
 		}
 	case yes:
@@ -354,7 +371,7 @@ func (m *model) do(a action) tea.Cmd {
 	case toggleMouse:
 		m.mouse = !m.mouse
 	case quit:
-		return tea.Quit
+		return m.leave()
 	default:
 		return m.console.do(m, a)
 	}
@@ -386,11 +403,14 @@ func (m *model) page() block {
 	}
 	var b block
 	if w < minWidth || h < minHeight {
-		rows := wrap(m.p.T("tui.small"), w)
-		b.add(rows[:min(len(rows), h)]...)
-		return b
+		return m.tooSmall()
 	}
 	parts := m.parts()
+	if m.ask != nil {
+		if _, ok := m.questionBlock(parts.w, parts.h); !ok {
+			return m.tooSmall()
+		}
+	}
 	b.place(m.tabs(), parts.margin)
 	if h >= roomy {
 		b.add("")
@@ -408,6 +428,22 @@ func (m *model) page() block {
 	for i, row := range b.rows {
 		b.rows[i] = fit(strings.Repeat(" ", parts.margin)+row, w)
 	}
+	b.rows = b.rows[:min(len(b.rows), h)]
+	b.dropHidden()
+	if m.ask != nil && !(b.has(yes) && b.has(no)) {
+		return m.tooSmall()
+	}
+	return b
+}
+
+// tooSmall takes the place of what does not fit.
+func (m *model) tooSmall() (b block) {
+	key := "tui.small"
+	if m.ask != nil {
+		key = "tui.small_question"
+	}
+	rows := wrap(m.p.T(key), m.width)
+	b.add(rows[:min(len(rows), m.height)]...)
 	return b
 }
 
@@ -428,6 +464,9 @@ func (m *model) parts() parts {
 	most, gap := 1, 0
 	if m.height >= roomy {
 		most, gap = 3, 1
+	}
+	if m.ask != nil {
+		most = max(most, 2) // both answers have to be seen
 	}
 	p.keys = m.look.bar(m.hints(), full, most)
 	p.notices = m.notices(full, max(1, m.height/6))
@@ -451,7 +490,7 @@ func (m *model) tabs() block {
 		if screen(i) == m.screen {
 			style = m.look.tab
 		}
-		b.zones = append(b.zones, zone{x, x + width(text), 0, openSummary + action(i)})
+		b.zones = append(b.zones, zone{x, 0, text, openSummary + action(i)})
 		row += style.Render(text) + " "
 		x += width(text) + 1
 	}

@@ -55,7 +55,8 @@ var (
 		{"q", "q", quit},
 		{"esc", "Esc", clearNote},
 	}
-	// No other key counts while something is being asked, and Enter less than any.
+	// While something is being asked, any other key takes the question away and does
+	// nothing else: whoever presses it may be writing.
 	questionKeys = keymap{
 		{"y", "y", yes},
 		{"n", "n", no},

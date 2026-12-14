@@ -51,7 +51,7 @@ func (m *model) summary(w, h int) (title string, b block) {
 	}
 	m.head(&b, w)
 	if m.ask != nil {
-		q := m.questionBlock(w)
+		q, _ := m.questionBlock(w, h)
 		if room := h - len(q.rows) - 1; len(b.rows) > max(room, 0) {
 			b.rows = b.rows[:max(room, 0)]
 		}
@@ -126,15 +126,20 @@ func (m *model) head(b *block, w int) {
 }
 
 func (m *model) memoryText() string {
-	most := present.Gigabytes(m.p, m.st.MaxHeapBytes)
-	if m.st.RSSBytes == 0 || m.st.MaxHeapBytes == 0 {
+	used, most := present.Gigabytes(m.p, m.st.RSSBytes), present.Gigabytes(m.p, m.st.MaxHeapBytes)
+	switch {
+	case m.st.RSSBytes == 0 && m.st.MaxHeapBytes == 0:
+		return m.p.T("cli.no_data")
+	case m.st.RSSBytes == 0:
 		return m.p.T("tui.memory_unknown", most)
+	case m.st.MaxHeapBytes == 0:
+		return m.p.T("tui.maximum_unknown", used)
 	}
 	const cells = 20
 	// All the memory of Java can be a bit more than the one for the game.
 	full := int(min(cells, (m.st.RSSBytes*cells+m.st.MaxHeapBytes/2)/m.st.MaxHeapBytes))
 	return m.look.green.Render(strings.Repeat("█", full)) + m.look.dim.Render(strings.Repeat("░", cells-full)) +
-		"  " + m.p.T("tui.of", present.Gigabytes(m.p, m.st.RSSBytes), most) + " GB"
+		"  " + m.p.T("tui.of", used, most) + " GB"
 }
 
 func (m *model) events(events []state.Event) []string {

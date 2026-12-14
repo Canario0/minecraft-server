@@ -143,6 +143,29 @@ func TestTUISettings(t *testing.T) {
 	}
 }
 
+// What was not sent is said in the terminal of always.
+func TestTUISaysWhatWasNotSent(t *testing.T) {
+	p := place(t)
+	t.Setenv("TERM", "xterm-256color")
+	write(t, p, "latest.log", info("hello there"))
+	b := &fakeBackend{status: func() api.Status { return up("running", time.Hour) }, hold: make(chan struct{})}
+	serve(t, p, b)
+	defer close(b.hold)
+	s := show(t, exec.Command(mcsctl))
+	s.shows("● Running")
+	io.WriteString(s.keys, "2")
+	s.shows("hello there")
+	io.WriteString(s.keys, "first\rsecond\rthird\r")
+	s.shows("Waiting to be sent")
+	io.WriteString(s.keys, "\x03")
+	s.shows("Sending what you had entered")
+	s.ends(0) // by itself, after a few seconds
+	_, after, _ := strings.Cut(s.out.String(), leaveScreen)
+	if !strings.Contains(after, "may have been done or not: first\r\nThese commands were not sent: second · third\r\n") {
+		t.Errorf("%q", after)
+	}
+}
+
 // What a panic leaves behind is a terminal that works.
 func TestTUIPanic(t *testing.T) {
 	place(t)
@@ -162,7 +185,7 @@ func (panics) Status(context.Context) (api.Status, error) {
 }
 
 func panicInTUI() int {
-	if err := tui.Run(context.Background(), panics{}, i18n.New("en"), true); err != nil {
+	if err := tui.Run(context.Background(), panics{}, i18n.New("en"), true, os.Stderr); err != nil {
 		return 1
 	}
 	return 0

@@ -228,3 +228,16 @@ func TestStatusOfRealService(t *testing.T) {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
 }
+
+// What is not known is not a zero.
+func TestStatusUnknownMaximum(t *testing.T) {
+	for rss, want := range map[uint64]string{0: "unknown", 1 << 30: "1 GB"} {
+		st := up("running", 0)
+		st.MaxHeapBytes, st.RSSBytes = 0, rss
+		serve(t, place(t), &fakeBackend{status: func() api.Status { return st }})
+		_, out, _ := call("status")
+		if !strings.Contains(out, want+"\n") || strings.Contains(out, "/") {
+			t.Errorf("%d: %q", rss, out)
+		}
+	}
+}

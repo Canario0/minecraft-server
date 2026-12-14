@@ -35,6 +35,7 @@ type service struct {
 	calls   []string
 	log     []logs.Line
 	changed chan struct{} // closed when the log or err change
+	killed  time.Time     // what the last Kill was about
 	epoch   string        // the name of the log; the cursors of another one are stale
 }
 
@@ -123,6 +124,9 @@ func (s *service) status(players bool) (api.Status, error) {
 		s.calls = append(s.calls, "players")
 		st.Players = s.players
 	}
+	if players && s.fails["players"] != nil {
+		return st, s.fails["players"]
+	}
 	return st, s.err
 }
 
@@ -131,7 +135,11 @@ func (s *service) StatusWithPlayers(context.Context) (api.Status, error) { retur
 func (s *service) Start(ctx context.Context) error                       { return s.do(ctx, "start") }
 func (s *service) Stop(ctx context.Context) error                        { return s.do(ctx, "stop") }
 func (s *service) Restart(ctx context.Context) error                     { return s.do(ctx, "restart") }
-func (s *service) Kill(ctx context.Context) error                        { return s.do(ctx, "kill") }
+func (s *service) Kill(ctx context.Context, since time.Time) error {
+	s.change(func() { s.killed = since })
+	return s.do(ctx, "kill")
+}
+
 func (s *service) Command(ctx context.Context, line string) ([]string, error) {
 	return nil, s.do(ctx, "command "+line)
 }
@@ -142,6 +150,11 @@ func (s *service) Logs(ctx context.Context, before *logs.Cursor, n int) (logs.Pa
 
 func (s *service) LogsMatching(_ context.Context, before *logs.Cursor, q logs.Query, n int) (logs.Page, error) {
 	s.mu.Lock()
+	if wait := s.waits["older"]; before != nil && wait != nil {
+		s.mu.Unlock()
+		<-wait
+		s.mu.Lock()
+	}
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, "logs")
 	if s.err != nil {

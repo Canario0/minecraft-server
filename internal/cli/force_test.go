@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -19,14 +20,35 @@ func answering(text string, args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errOut.String()
 }
 
+func overdue() api.Status {
+	st := up("stopping", time.Minute)
+	st.StopOverdue = true
+	return st
+}
+
+// Only for a stop that takes too long: it neither asks nor does anything before.
+func TestStopForceTooSoon(t *testing.T) {
+	for _, phase := range []string{"running", "starting", "stopping"} {
+		b := &fakeBackend{status: func() api.Status { return up(phase, 0) }}
+		serve(t, place(t), b)
+		for _, args := range [][]string{{"stop", "--force"}, {"stop", "--force", "--yes"}} {
+			code, out, errOut := answering("y\n", args...)
+			if code != 1 || b.calls != nil || out != "" || !strings.HasSuffix(errOut, ": mcsctl stop\n") {
+				t.Errorf("%s %v: %d %q %q %v", phase, args, code, out, errOut, b.calls)
+			}
+		}
+	}
+}
+
 func TestStopForce(t *testing.T) {
 	p := place(t)
 	b := &fakeBackend{}
+	late := overdue()
 	b.status = func() api.Status {
 		if slices.Contains(b.calls, "kill") {
 			return up("stopped", 0)
 		}
-		return up("stopping", 0)
+		return late
 	}
 	serve(t, p, b)
 	force := []string{"stop", "--force"}
@@ -54,7 +76,7 @@ func TestStopForce(t *testing.T) {
 	t.Setenv("LC_ALL", "C")
 	b.calls = nil
 	code, out, errOut := call("stop", "--force", "--yes")
-	if code != 0 || !slices.Equal(b.calls, []string{"kill"}) || errOut != "" || !strings.HasSuffix(out, "Minecraft has stopped\n") {
+	if code != 0 || !slices.Equal(b.calls, []string{"kill"}) || errOut != "" || !strings.HasSuffix(out, "Minecraft has stopped\n") || !b.since.Equal(late.Since) {
 		t.Errorf("--yes: %d %q %q %v", code, out, errOut, b.calls)
 	}
 }
@@ -76,7 +98,7 @@ func TestStopForceDuringRestart(t *testing.T) {
 		if b.calls != nil {
 			return up("starting", 0)
 		}
-		return up("stopping", 0)
+		return overdue()
 	}
 	serve(t, place(t), b)
 	code, out, errOut := call("stop", "--force", "--yes")

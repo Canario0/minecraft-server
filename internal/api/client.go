@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -74,9 +75,11 @@ func (c *Client) Restart(ctx context.Context) error {
 	return c.call(ctx, http.MethodPost, "/v1/restart", nil, nil)
 }
 
-// Kill ends Minecraft without saving the world.
-func (c *Client) Kill(ctx context.Context) error {
-	return c.call(ctx, http.MethodPost, "/v1/kill", nil, nil)
+// Kill ends without saving the world a Minecraft that does not finish stopping, and does
+// not wait for it. since is the one of the status that the person saw: if Minecraft has
+// changed after it, or its stop is not overdue, the service refuses.
+func (c *Client) Kill(ctx context.Context, since time.Time) error {
+	return c.call(ctx, http.MethodPost, "/v1/kill", killRequest{since}, nil)
 }
 
 // Command sends a line to the console and returns what Minecraft wrote just

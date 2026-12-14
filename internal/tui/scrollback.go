@@ -149,12 +149,11 @@ func (s *scrollback) rows(i int) int { return len(s.lines[i].wrapped(s.w)) }
 
 // settle corrects the place after a change.
 func (s *scrollback) settle() {
-	if len(s.lines) == 0 || s.w <= 0 || s.h <= 0 {
+	if s.live || s.last >= len(s.lines) {
 		s.last, s.skip = max(0, len(s.lines)-1), 0
 		return
 	}
-	if s.live || s.last >= len(s.lines) {
-		s.last, s.skip = len(s.lines)-1, 0
+	if s.w <= 0 || s.h <= 0 { // the place is for when there is room again
 		return
 	}
 	s.skip = min(s.skip, s.rows(s.last)-1)

@@ -19,10 +19,7 @@ func (d *daemon) Status(players bool) api.Status {
 	st := api.Status{
 		Phase: string(snap.Phase), Since: snap.Since, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
-		Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
-	}
-	if since := d.overdue.Load(); since != nil {
-		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)
+		StopOverdue: d.isOverdue(snap), Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
 	}
 	if players {
 		st.Players = d.playersNow(runOf(snap))
@@ -38,6 +35,12 @@ func (d *daemon) Status(players bool) api.Status {
 		st.Reason = api.Messages(err)[0]
 	}
 	return st
+}
+
+// isOverdue reports whether Minecraft is stopping and somebody has waited for it in vain.
+func (d *daemon) isOverdue(snap supervisor.Snapshot) bool {
+	since := d.overdue.Load()
+	return since != nil && snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)
 }
 
 func (d *daemon) warnings() []i18n.Message {

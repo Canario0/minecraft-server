@@ -31,7 +31,7 @@ func (a *app) tui(ctx context.Context) error {
 	if c, _, err := config.Load(a.p.Config); err == nil {
 		mouse = c.UI.Mouse
 	}
-	err := tui.Run(ctx, a.backend(leave), a.text, mouse)
+	err := tui.Run(ctx, a.backend(leave), a.text, mouse, a.err)
 	if errors.Is(context.Cause(ctx), api.ErrPermission) {
 		return api.ErrPermission // run knows what to do
 	}

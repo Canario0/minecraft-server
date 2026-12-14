@@ -123,6 +123,8 @@ type fakeBackend struct {
 	page   func() (logs.Page, error)
 	follow func() error
 	status func() api.Status
+	since  time.Time     // of the last kill
+	hold   chan struct{} // what commands wait for; may be nil
 	// Whether somebody has asked for the players.
 	players bool
 }
@@ -139,8 +141,14 @@ func (b *fakeBackend) Status(players bool) api.Status {
 func (b *fakeBackend) Start(string) error   { return b.do("start") }
 func (b *fakeBackend) Stop(string) error    { return b.do("stop") }
 func (b *fakeBackend) Restart(string) error { return b.do("restart") }
-func (b *fakeBackend) Kill(string) error    { return b.do("kill") }
+func (b *fakeBackend) Kill(_ string, since time.Time) error {
+	b.since = since
+	return b.do("kill")
+}
 func (b *fakeBackend) Command(_, line string) ([]string, error) {
+	if b.hold != nil {
+		<-b.hold
+	}
 	return b.lines, b.do("command " + line)
 }
 func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on func(api.Progress)) error {

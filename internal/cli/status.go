@@ -146,5 +146,11 @@ func (a *app) memory(st api.Status) string {
 	if st.RSSBytes > 0 {
 		used = present.Gigabytes(a.text, st.RSSBytes)
 	}
+	if st.MaxHeapBytes == 0 { // not known
+		if st.RSSBytes > 0 {
+			used += " GB"
+		}
+		return used
+	}
 	return used + " / " + present.Gigabytes(a.text, st.MaxHeapBytes) + " GB"
 }

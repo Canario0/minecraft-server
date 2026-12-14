@@ -32,7 +32,10 @@ var (
 )
 
 func (m *model) operate(name string) tea.Cmd {
-	do := map[string]func(context.Context) error{"start": m.b.Start, "stop": m.b.Stop, "restart": m.b.Restart, "kill": m.b.Kill}[name]
+	b, since := m.b, m.st.Since
+	// Between the last status and now Minecraft may have become another one.
+	kill := func(ctx context.Context) error { return b.Kill(ctx, since) }
+	do := map[string]func(context.Context) error{"start": b.Start, "stop": b.Stop, "restart": b.Restart, "kill": kill}[name]
 	m.opCount++
 	op := operation{m.opCount, name, m.now()}
 	m.ops = append(m.ops, op)
@@ -101,6 +104,12 @@ func (m *model) notices(w, most int) []string {
 			rows = append(rows, mark+" "+row)
 		}
 	}
+	if m.leaving {
+		add(m.look.yellow.Render("…"), m.p.T("tui.leaving", everywhereKeys.shown(quit)))
+	}
+	if len(m.console.queue) > 0 && (m.leaving || m.screen == console) {
+		add(m.look.yellow.Render("…"), fit(m.p.T("tui.queue", m.console.waiting()), w-2))
+	}
 	// The status has been given up, but there is something else to look at.
 	if m.screen == console && m.failures > 1 && len(m.console.log.lines) > 0 {
 		add(m.look.red.Render("✗"), m.explain(m.err))
@@ -124,7 +133,9 @@ func (m *model) notices(w, most int) []string {
 // question is a confirmation that is being asked.
 type question struct {
 	kind action
-	at   time.Time // when it was asked
+	at   time.Time // when it was asked, or when its key was last pressed
+	// since tells which Minecraft it is about, and how it was.
+	since time.Time
 }
 
 // questionNames are those of their texts.
@@ -133,7 +144,7 @@ var questionNames = map[action]string{askStop: "stop", askRestart: "restart", as
 // applies reports whether it makes sense to ask it, or to go on asking it.
 func (q *question) applies(m *model) bool {
 	switch {
-	case !m.online():
+	case !m.online(), !q.since.Equal(m.st.Since):
 		return false
 	case q.kind == askForce:
 		return m.st.StopOverdue
@@ -146,8 +157,13 @@ func (m *model) alive() bool {
 	return m.phase() != supervisor.Stopped && m.phase() != supervisor.Failed
 }
 
+// confirm is for yes. It does not count just after asking: it can be the second letter of
+// a word, or the second click of a double one. Nor if the question does not fit.
 func (m *model) confirm() tea.Cmd {
-	if m.ask == nil {
+	if m.ask == nil || m.now().Sub(m.ask.at) < m.t.answer {
+		return nil
+	}
+	if page := m.page(); !page.has(yes) {
 		return nil
 	}
 	name := map[action]string{askStop: "stop", askRestart: "restart", askForce: "kill"}[m.ask.kind]
@@ -155,12 +171,13 @@ func (m *model) confirm() tea.Cmd {
 	return m.operate(name)
 }
 
-// questionBlock draws the question in w columns.
-func (m *model) questionBlock(w int) block {
-	var b block
-	b.add(m.look.dim.Render(strings.Repeat("─", w)))
+// questionBlock draws the question in w columns and h rows. It is not ok if what matters
+// does not fit; the keys are also in the bar.
+func (m *model) questionBlock(w, h int) (b block, ok bool) {
 	name := questionNames[m.ask.kind]
-	b.add(m.look.bold.Render(m.p.T("tui." + name + ".title")))
+	for _, row := range wrap(m.p.T("tui."+name+".title"), w) {
+		b.add(m.look.bold.Render(row))
+	}
 	say := func(text string, style func(...string) string) {
 		for _, row := range wrap(text, w-2) {
 			b.add("  " + style(row))
@@ -173,13 +190,24 @@ func (m *model) questionBlock(w int) block {
 		say(m.connected(), none)
 		say(m.p.T("tui."+name+".info"), none)
 	}
-	b.add("")
-	keys := m.look.bar(m.answers(), w-2, 1)
-	for i, row := range keys.rows {
-		keys.rows[i] = "  " + row
+	if len(b.rows) > h || w < 10 {
+		return b, false
 	}
-	b.place(keys, 2)
-	return b
+	if len(b.rows)+2 <= h {
+		keys := m.look.bar(m.answers(), w-2, 1)
+		for i, row := range keys.rows {
+			keys.rows[i] = "  " + row
+		}
+		b.add("")
+		b.place(keys, 2)
+	}
+	if len(b.rows) < h {
+		var all block
+		all.add(m.look.dim.Render(strings.Repeat("─", w)))
+		all.place(b, 0)
+		b = all
+	}
+	return b, true
 }
 
 func (m *model) answers() []hint {

@@ -37,7 +37,8 @@ type Backend interface {
 	Start(user string) error
 	Stop(user string) error
 	Restart(user string) error
-	Kill(user string) error
+	// Kill refuses unless Minecraft began to stop at since and is taking too long.
+	Kill(user string, since time.Time) error
 	Command(user, line string) ([]string, error)
 	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
 	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
@@ -47,6 +48,10 @@ type Backend interface {
 	Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
 	Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error
 	SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error
+}
+
+type killRequest struct {
+	Since time.Time `json:"since"`
 }
 
 type commandRequest struct {
@@ -116,7 +121,7 @@ var routes = map[string]route{
 	"/v1/start":   {"POST", action(Backend.Start)},
 	"/v1/stop":    {"POST", action(Backend.Stop)},
 	"/v1/restart": {"POST", action(Backend.Restart)},
-	"/v1/kill":    {"POST", action(Backend.Kill)},
+	"/v1/kill":    {"POST", (*handler).kill},
 	"/v1/command": {"POST", (*handler).command},
 	"/v1/setup":   {"POST", (*handler).setup},
 
@@ -255,6 +260,18 @@ func action(do func(Backend, string) error) func(*handler, *response, *request) 
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
+}
+
+func (h *handler) kill(w *response, r *request) error {
+	var req killRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if err := h.b.Kill(r.user, req.Since); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (h *handler) status(w *response, r *request) error {

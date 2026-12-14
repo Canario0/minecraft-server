@@ -85,7 +85,9 @@ func (b *fakeBackend) Stop(user string) error  { return b.do("stop", user) }
 func (b *fakeBackend) Restart(user string) error {
 	return b.do("restart", user)
 }
-func (b *fakeBackend) Kill(user string) error { return b.do("kill", user) }
+func (b *fakeBackend) Kill(user string, since time.Time) error {
+	return b.do("kill "+since.UTC().Format(time.RFC3339Nano), user)
+}
 func (b *fakeBackend) Command(user, line string) ([]string, error) {
 	return b.lines, b.do("command "+line, user)
 }
@@ -208,13 +210,13 @@ func TestActions(t *testing.T) {
 	must(t, c.Start(t.Context()))
 	must(t, c.Stop(t.Context()))
 	must(t, c.Restart(t.Context()))
-	must(t, c.Kill(t.Context()))
+	must(t, c.Kill(t.Context(), time.Date(2026, 1, 2, 3, 4, 5, 678901234, time.FixedZone("", 3600))))
 	lines, err := c.Command(t.Context(), "say <hi>")
 	if err != nil || !slices.Equal(lines, b.lines) {
 		t.Fatalf("lines %q, %v", lines, err)
 	}
 	by := " by " + me(t)
-	if got, want := b.seen(), []string{"start" + by, "stop" + by, "restart" + by, "kill" + by, "command say <hi>" + by}; !slices.Equal(got, want) {
+	if got, want := b.seen(), []string{"start" + by, "stop" + by, "restart" + by, "kill 2026-01-02T02:04:05.678901234Z" + by, "command say <hi>" + by}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 }

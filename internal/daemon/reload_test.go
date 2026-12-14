@@ -817,7 +817,7 @@ func TestReloadWaitsForWhatIsInProgress(t *testing.T) {
 	if st := s.status(); st.Version != newVersion || st.Phase != "stopping" {
 		t.Errorf("it did not wait: %+v", st)
 	}
-	must(t, s.Kill(t.Context()))
+	must(t, s.Kill(t.Context(), s.status().Since))
 	eventually(t, "the handoff", func() bool { return s.status().Version == oldVersion })
 	if st := s.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose {
 		t.Errorf("%+v", st)
@@ -1020,15 +1020,19 @@ func TestOtherVersionsOfTheHandover(t *testing.T) {
 
 func TestKillJustBeforeAReload(t *testing.T) {
 	m := newMachine(t)
+	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
+	t.Setenv("FAKE_MODE", "ignore-stop")
 	s := m.serveRunning()
 	s.install(program(newVersion))
 	for range 5 {
+		wantKey(t, s.Stop(t.Context()), "supervisor.stop_timeout")
+		since := s.status().Since
 		s.signal(syscall.SIGHUP)
 		time.Sleep(time.Duration(rand.IntN(40)) * time.Millisecond)
-		err := s.Kill(t.Context())
+		err := s.Kill(t.Context(), since)
 		var e *api.Error
 		if errors.As(err, &e) && e.Code == http.StatusConflict || err == api.ErrInterrupted {
-			eventually(t, "it can be ended", func() bool { return s.Kill(t.Context()) == nil })
+			eventually(t, "it can be ended", func() bool { return s.Kill(t.Context(), since) == nil })
 		} else if err != nil {
 			t.Fatal(err)
 		}
@@ -1225,7 +1229,7 @@ func TestStatusSaysThatAHandoffWaits(t *testing.T) {
 		t.Errorf("too soon: %v", keys)
 	}
 	eventually(t, "the warning", func() bool { return slices.Equal(warningKeys(r.status()), []string{"daemon.reload_waiting"}) })
-	must(t, r.Kill(t.Context()))
+	must(t, r.Kill(t.Context(), r.status().Since))
 	<-done
 	if keys := warningKeys(r.status()); !slices.Equal(keys, []string{"daemon.not_replaced", "daemon.reload_failed"}) {
 		t.Errorf("afterwards: %v", keys)

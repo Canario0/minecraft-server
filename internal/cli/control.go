@@ -51,6 +51,9 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 	if phase := supervisor.Phase(st.Phase); phase == supervisor.Stopped || phase == supervisor.Failed {
 		return supervisor.ErrNotRunning
 	}
+	if !st.StopOverdue { // the service would refuse, so do not ask for nothing
+		return fail("daemon.stop_first")
+	}
 	if !yes {
 		if !a.terminal() {
 			return fail("cli.needs_yes")
@@ -60,7 +63,7 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 		}
 	}
 	a.say("cli.forcing")
-	if err := c.Kill(ctx); err != nil {
+	if err := c.Kill(ctx, st.Since); err != nil {
 		return err
 	}
 	for { // Kill does not wait

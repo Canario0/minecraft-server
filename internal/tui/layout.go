@@ -1,16 +1,22 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
-// zone is where a click does something: x1 is the first column out of it.
+// zone is where a click does something: from x0, as long as text, which is what has to
+// be seen there.
 type zone struct {
-	x0, x1, y int
-	do        action
+	x0, y int
+	text  string
+	do    action
 }
+
+func (z zone) x1() int { return z.x0 + width(z.text) }
 
 // block is some rows with what can be clicked in them.
 type block struct {
@@ -25,7 +31,7 @@ func (b *block) add(rows ...string) { b.rows = append(b.rows, rows...) }
 func (b *block) place(o block, dx int) {
 	dy := len(b.rows)
 	for _, z := range o.zones {
-		b.zones = append(b.zones, zone{z.x0 + dx, z.x1 + dx, z.y + dy, z.do})
+		b.zones = append(b.zones, zone{z.x0 + dx, z.y + dy, z.text, z.do})
 	}
 	if o.cursor != nil {
 		c := *o.cursor
@@ -37,11 +43,23 @@ func (b *block) place(o block, dx int) {
 
 func (b *block) at(x, y int) action {
 	for _, z := range b.zones {
-		if y == z.y && x >= z.x0 && x < z.x1 {
+		if y == z.y && x >= z.x0 && x < z.x1() {
 			return z.do
 		}
 	}
 	return none
+}
+
+// has reports whether there is something to click on that does a.
+func (b *block) has(a action) bool {
+	return slices.ContainsFunc(b.zones, func(z zone) bool { return z.do == a })
+}
+
+// dropHidden takes away the zones of what has been cut or covered.
+func (b *block) dropHidden() {
+	b.zones = slices.DeleteFunc(b.zones, func(z zone) bool {
+		return z.y < 0 || z.y >= len(b.rows) || ansi.Cut(ansi.Strip(b.rows[z.y]), z.x0, z.x1()) != z.text
+	})
 }
 
 // bar lays out some hints, in more than one row if they do not fit. If there are more
@@ -61,7 +79,7 @@ func (l look) bar(hints []hint, w, most int) block {
 				row += strings.Repeat(" ", gap)
 				x += gap
 			}
-			b.zones = append(b.zones, zone{x, x + size(h), len(b.rows), h.do})
+			b.zones = append(b.zones, zone{x, len(b.rows), h.key + " " + h.label, h.do})
 			row += l.key.Render(h.key) + " " + h.label
 			x += size(h)
 		}

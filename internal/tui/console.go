@@ -38,6 +38,7 @@ type consoleScreen struct {
 	staleAt   time.Time // when the log was started again because of an older page
 	staleWait time.Duration
 	resting   bool // waiting to start again: no more questions until then
+	ending    bool // going to the end, which takes the place of all this: likewise
 
 	input textinput.Model
 	// The line for the filter takes the place of input while it is being written.
@@ -48,14 +49,18 @@ type consoleScreen struct {
 	index int      // the one that input shows; len(past) is a new one
 	draft string   // what was being written before looking at past
 	queue []string // commands to send, one at a time so that they keep their order
-	busy  bool     // sending one
+	busy  bool     // sending current
+	// What was being sent the last time, and what went wrong while leaving.
+	current string
+	failed  []string
 }
 
 type (
 	olderMsg struct {
-		id   int
-		page logs.Page
-		err  error
+		id     int
+		before logs.Cursor
+		page   logs.Page
+		err    error
 	}
 	// restartMsg starts following again after feed failed.
 	restartMsg struct {
@@ -98,7 +103,10 @@ func (c *consoleScreen) open(m *model) tea.Cmd {
 // follow goes on from a place, or starts again from the end if it is nil.
 func (c *consoleScreen) follow(m *model, from *logs.Cursor) tea.Cmd {
 	c.unfollow()
-	c.resting = false
+	c.resting, c.ending = false, from == nil
+	if c.ending {
+		c.asking = 0
+	}
 	c.feed = follow(m.ctx, m.b, from, c.query)
 	c.log.cut = false
 	return c.feed.read(m.t.batch)
@@ -114,6 +122,9 @@ func (c *consoleScreen) unfollow() {
 // load asks for the lines that will be needed soon, and stops following if the new ones
 // have no place.
 func (c *consoleScreen) load(m *model) tea.Cmd {
+	if c.ending {
+		return nil
+	}
 	var cmds []tea.Cmd
 	if c.log.cut {
 		c.unfollow()
@@ -128,7 +139,7 @@ func (c *consoleScreen) load(m *model) tea.Cmd {
 		id, ctx, b, before, q := c.asking, m.ctx, m.b, *c.log.top, c.query
 		cmds = append(cmds, func() tea.Msg {
 			page, err := lastPage(ctx, b, &before, q)
-			return olderMsg{id, page, err}
+			return olderMsg{id, before, page, err}
 		})
 	}
 	return tea.Batch(cmds...)
@@ -147,6 +158,8 @@ func (c *consoleScreen) update(m *model, msg tea.Msg) tea.Cmd {
 		}
 		c.asking = 0
 		switch {
+		case msg.err == nil && (c.log.top == nil || *c.log.top != msg.before):
+			// The lines that it goes before are not there any more.
 		case msg.err == nil:
 			c.log.prepend(msg.page, m.now())
 		case msg.err == logs.ErrStale:
@@ -163,12 +176,20 @@ func (c *consoleScreen) update(m *model, msg tea.Msg) tea.Cmd {
 			return c.follow(m, msg.from)
 		}
 	case sentMsg:
+		if m.left {
+			return nil
+		}
 		c.busy = false
-		if msg.err != nil {
+		if msg.err != nil && m.leaving {
+			c.failed = append(c.failed, plain(msg.text)+": "+m.explain(msg.err))
+		} else if msg.err != nil {
 			m.fail(msg.err)
 			if c.input.Value() == "" {
 				c.write(msg.text)
 			}
+		}
+		if m.leaving && len(c.queue) == 0 {
+			return m.quit()
 		}
 		return c.next(m)
 	}
@@ -184,7 +205,7 @@ func (c *consoleScreen) fed(m *model, msg feedMsg) tea.Cmd {
 	}
 	if msg.page != nil {
 		c.log.reset(*msg.page, m.now())
-		c.loaded, c.asking, c.blocked = true, 0, false
+		c.loaded, c.asking, c.blocked, c.ending = true, 0, false, false
 	}
 	if len(msg.lines) > 0 {
 		c.log.add(msg.lines, m.now())
@@ -357,12 +378,17 @@ func (c *consoleScreen) send(m *model) tea.Cmd {
 	return tea.Batch(c.toEnd(m), c.next(m))
 }
 
+// sending reports whether there are commands that have no answer yet.
+func (c *consoleScreen) sending() bool { return c.busy || len(c.queue) > 0 }
+
+func (c *consoleScreen) waiting() string { return plain(strings.Join(c.queue, " · ")) }
+
 func (c *consoleScreen) next(m *model) tea.Cmd {
 	if c.busy || len(c.queue) == 0 {
 		return nil
 	}
 	text := c.queue[0]
-	c.queue, c.busy = c.queue[1:], true
+	c.queue, c.busy, c.current = c.queue[1:], true, text
 	ctx, b := m.ctx, m.b
 	return func() tea.Msg {
 		_, err := b.Command(ctx, text) // the log shows the answer
@@ -470,7 +496,7 @@ func (c *consoleScreen) divider(m *model, w int) block {
 	text = fit("↓ "+text+" · "+m.p.T("tui.to_end", consoleKeys.shown(scrollToEnd)), max(1, w-6))
 	rest := w - 4 - width(text) - 1
 	row := m.look.dim.Render("─── ") + m.look.yellow.Render(text) + m.look.dim.Render(" "+strings.Repeat("─", max(0, rest)))
-	return block{rows: []string{row}, zones: []zone{{4, 4 + width(text), 0, scrollToEnd}}}
+	return block{rows: []string{row}, zones: []zone{{4, 0, text, scrollToEnd}}}
 }
 
 func (c *consoleScreen) prompt(m *model, w int) block {

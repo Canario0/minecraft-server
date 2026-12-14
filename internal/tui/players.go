@@ -18,6 +18,7 @@ type players struct {
 	// Of this run of Minecraft.
 	answered bool
 	last     *api.Players // nil if the last answer was that it is not known
+	at       time.Time    // of the last answer
 	names    []string     // the last ones known, maybe older than last
 }
 
@@ -52,13 +53,26 @@ func (m *model) askPlayers(now bool) tea.Cmd {
 func (m *model) gotPlayers(msg playersMsg) {
 	p := &m.players
 	p.asking = false
-	if msg.err != nil || !msg.st.PlayersAsked || m.phase() != supervisor.Running || !m.st.Since.Equal(msg.since) || !msg.st.Since.Equal(msg.since) {
-		return // the next status says what happens
+	if m.phase() != supervisor.Running || !m.st.Since.Equal(msg.since) {
+		return
 	}
-	p.answered, p.last = true, msg.st.Players
+	if msg.err != nil || !msg.st.PlayersAsked || !msg.st.Since.Equal(msg.since) {
+		p.answered, p.last = true, nil
+		return
+	}
+	p.answered, p.last, p.at = true, msg.st.Players, m.now()
 	if p.last != nil && (p.last.Names != nil || p.last.Online == 0) {
 		p.names = p.last.Names
 	}
+}
+
+// online is who is playing now, or nil if it is not known. An answer is for now until
+// the next one should have come.
+func (p *players) online(m *model) *api.Players {
+	if m.now().Sub(p.at) > m.t.players+2*m.t.call {
+		return nil
+	}
+	return p.last
 }
 
 func (m *model) playersText(w int) string {
@@ -66,16 +80,16 @@ func (m *model) playersText(w int) string {
 	if !p.answered {
 		return m.look.dim.Render(m.p.T("tui.asking"))
 	}
-	text := m.p.T("cli.no_data")
-	if p.last != nil {
-		text = m.p.T("tui.of", strconv.Itoa(p.last.Online), strconv.Itoa(p.last.Max))
+	text, now := m.p.T("cli.no_data"), p.online(m)
+	if now != nil {
+		text = m.p.T("tui.of", strconv.Itoa(now.Online), strconv.Itoa(now.Max))
 	}
 	room := w - width(text) - 4
 	text = m.look.bold.Render(text)
 	if len(p.names) == 0 {
 		return text
 	}
-	if p.last != nil && p.last.Names != nil {
+	if now != nil && now.Names != nil {
 		return text + "    " + m.list(p.names, room)
 	}
 	seen := m.p.T("tui.last_seen") + " "
@@ -104,7 +118,7 @@ func (m *model) list(names []string, w int) string {
 
 // connected says who a stop would disconnect.
 func (m *model) connected() string {
-	p := m.players.last
+	p := m.players.online(m)
 	switch {
 	case p == nil:
 		return m.p.T("tui.online.unknown")
