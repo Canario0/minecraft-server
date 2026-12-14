@@ -36,7 +36,7 @@ type Status struct {
 type Players struct {
 	Online int      `json:"online"`
 	Max    int      `json:"max"`
-	Names  []string `json:"names"`
+	Names  []string `json:"names"` // all of them, or nil when unknown
 }
 
 // SetupRequest asks for a new server. Version, Memory and Admin may be empty:

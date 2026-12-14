@@ -119,11 +119,17 @@ type fakeBackend struct {
 	// What to do instead of reading its logs, if it is not nil.
 	page   func() (logs.Page, error)
 	follow func() error
+	status func() api.Status
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
 
-func (b *fakeBackend) Status() api.Status   { return api.Status{} }
+func (b *fakeBackend) Status() api.Status {
+	if b.status != nil {
+		return b.status()
+	}
+	return api.Status{}
+}
 func (b *fakeBackend) Start(string) error   { return b.do("start") }
 func (b *fakeBackend) Stop(string) error    { return b.do("stop") }
 func (b *fakeBackend) Restart(string) error { return b.do("restart") }

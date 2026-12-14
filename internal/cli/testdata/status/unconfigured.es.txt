@@ -1,0 +1,2 @@
+○ Sin configurar
+todavía no hay un servidor; crea uno con: mcsctl setup

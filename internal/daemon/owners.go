@@ -1,0 +1,134 @@
+package daemon
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+)
+
+// serviceUser is the account that the package creates for the service.
+const serviceUser = "minecraft"
+
+// account is who must own the files of the server.
+type account struct {
+	uid     int
+	changed bool // the unit runs the service as another user than it should
+}
+
+// serviceAccount works out the account of a service with that uid and pid. systemd is
+// SYSTEMD_EXEC_PID, which systemd sets to the PID of what it launches. Without it
+// somebody runs the service by hand and chooses the account.
+func serviceAccount(uid, pid int, systemd string, lookup func(name string) (uid int, ok bool)) account {
+	if systemd == strconv.Itoa(pid) {
+		if want, ok := lookup(serviceUser); ok && want != uid {
+			return account{uid: want, changed: true}
+		}
+	}
+	return account{uid: uid}
+}
+
+func lookupUID(name string) (int, bool) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, false
+	}
+	uid, err := strconv.Atoi(u.Uid)
+	return uid, err == nil
+}
+
+// watchOwners looks for files of others in the server folder now and from time to
+// time, because it is slow with a big world. After finding any it follows one of
+// them, to notice soon that somebody has fixed it.
+func (d *daemon) watchOwners() {
+	d.background("owners", func() {
+		for {
+			n, example := countForeign(d.ops.base, d.p.ServerDir, d.o.account.uid)
+			if d.ops.base.Err() != nil {
+				return
+			}
+			if d.foreign.Swap(n) != n && n > 0 {
+				d.log.Print(i18n.New("en").M(d.foreignMessage(n)))
+			}
+			next := time.Now().Add(d.o.scanEvery)
+			for time.Now().Before(next) && (n == 0 || isForeign(example, d.o.account.uid)) {
+				wait := time.Until(next)
+				if n > 0 {
+					wait = min(wait, d.o.recheck)
+				}
+				select {
+				case <-d.ops.base.Done():
+					return
+				case <-time.After(wait):
+				}
+			}
+		}
+	})
+}
+
+// countForeign returns how many files and folders in dir, and dir itself, do not
+// belong to uid, and the last of them. It follows no links except dir.
+func countForeign(ctx context.Context, dir string, uid int) (n int64, last string) {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return 0, "" // there is no server yet
+	}
+	filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
+		if e == nil || err != nil {
+			return nil // a folder that cannot be read was already counted
+		}
+		if isForeign(path, uid) {
+			n, last = n+1, path
+		}
+		return nil
+	})
+	return n, last
+}
+
+// isForeign is false if there is nothing at path.
+func isForeign(path string, uid int) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) != uid
+}
+
+func (d *daemon) foreignMessage(n int64) i18n.Message {
+	name := strconv.Itoa(d.o.account.uid)
+	owner := name
+	if u, err := user.LookupId(name); err == nil {
+		name, owner = u.Username, u.Username+":" // and its group
+	}
+	dir := d.p.ServerDir
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real // chown -R does not follow a link
+	}
+	args := []string{name, shellQuote(owner), shellQuote(dir)}
+	if n == 1 {
+		return i18n.Message{Key: "daemon.foreign_file", Args: args}
+	}
+	return i18n.Message{Key: "daemon.foreign_files", Args: append([]string{strconv.FormatInt(n, 10)}, args...)}
+}
+
+// shellQuote writes s as a shell needs it, for the commands that people copy.
+func shellQuote(s string) string {
+	plain := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-:@+,", r)
+	}
+	if s != "" && strings.TrimFunc(s, plain) == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

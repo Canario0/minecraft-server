@@ -164,6 +164,8 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 // for a moment. The console does not tell what is an answer and what is not. Whoever
 // follows the log sees that user sent it, unless user is empty.
 func (d *daemon) ask(user, line string) ([]string, error) {
+	d.console.RLock()
+	defer d.console.RUnlock()
 	output, cancel := d.sup.Subscribe()
 	defer cancel()
 	if err := d.sup.Send(line); err != nil {

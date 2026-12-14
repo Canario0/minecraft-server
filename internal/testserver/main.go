@@ -5,7 +5,8 @@
 //	FAKE_MODE   what to do, normal by default; see main
 //	FAKE_DELAY  how long slow takes to start and crash-later to crash
 //
-// Every mode answers to these console commands: list, say, whitelist add, op,
+// Every mode answers to these console commands: list, with the players in the lines
+// of players.txt, log, which logs the rest of the line, say, whitelist add, op,
 // stop, crash, which exits with code 1, and crash-report and crash-unsaved, which
 // fail like the game itself, with code 0. SIGTERM says that it stops, writes
 // saved.txt and exits with code 143. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
@@ -180,7 +181,10 @@ func console(mode string) {
 		cmd, rest, _ := strings.Cut(strings.TrimPrefix(in.Text(), "/"), " ")
 		switch cmd {
 		case "list":
-			say("Server thread/INFO", "System chat: There are 0 of a max of 20 players online: ")
+			players := readPlayers()
+			say("Server thread/INFO", fmt.Sprintf("System chat: There are %d of a max of 20 players online: %s", len(players), strings.Join(players, ", ")))
+		case "log":
+			say("Server thread/INFO", rest)
 		case "say":
 			say("Server thread/INFO", "[Server] "+rest)
 		case "whitelist":
@@ -211,6 +215,14 @@ func console(mode string) {
 		}
 	}
 	os.Exit(1)
+}
+
+func readPlayers() []string {
+	data, _ := os.ReadFile("players.txt") // nobody, if it is not there
+	if len(data) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
 func raw(line string) { fmt.Fprintln(output, line) }

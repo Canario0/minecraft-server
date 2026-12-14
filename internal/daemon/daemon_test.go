@@ -106,6 +106,8 @@ func newMachine(t *testing.T) *machine {
 	m.o = options{
 		uid: 1000, fabric: m.down, stderr: f, now: time.Now, poll: time.Millisecond,
 		quiet: 300 * time.Millisecond, maxReply: 3 * time.Second, restartDelay: time.Hour,
+		account: account{uid: os.Getuid()}, scanEvery: time.Hour, recheck: time.Hour,
+		players: playerTimes{look: 5 * time.Millisecond, ping: 20 * time.Millisecond, reuse: 10 * time.Millisecond, settle: 10 * time.Millisecond, gap: 20 * time.Millisecond},
 	}
 	return m
 }
@@ -125,6 +127,18 @@ func (m *machine) install() {
 	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, r, nil)
 	must(m.t, err)
 	must(m.t, instance.ApplyBaseline(m.p.ServerDir))
+	m.gameAt("127.0.0.1:1") // where nobody answers
+}
+
+// gameAt says in server.properties where Minecraft listens.
+func (m *machine) gameAt(addr string) {
+	m.t.Helper()
+	host, port, err := net.SplitHostPort(addr)
+	must(m.t, err)
+	f, err := os.OpenFile(filepath.Join(m.p.ServerDir, "server.properties"), os.O_APPEND|os.O_WRONLY, 0)
+	must(m.t, err)
+	defer f.Close()
+	fmt.Fprintf(f, "server-ip=%s\nserver-port=%s\n", strings.ReplaceAll(host, ":", "\\:"), port)
 }
 
 func (m *machine) writeConfig(text string) {
@@ -533,7 +547,7 @@ func TestInvalidConfigStillStarts(t *testing.T) {
 	for _, w := range st.Warnings {
 		keys = append(keys, w.Key)
 	}
-	if !slices.Equal(keys, []string{"config.bad_memory", "daemon.state_recovered"}) {
+	if !slices.Equal(keys, []string{"config.bad_memory", "daemon.fix_config", "daemon.state_recovered"}) {
 		t.Errorf("warnings %v", st.Warnings)
 	}
 }

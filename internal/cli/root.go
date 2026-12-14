@@ -51,14 +51,28 @@ func (a *app) run(args []string) int {
 	if errors.Is(err, api.ErrPermission) {
 		a.relaunch(args) // returns only if it does not apply
 	}
+	code := 0
+	if err != nil {
+		code = 1
+	}
+	if exit, ok := err.(*exitError); ok {
+		code, err = exit.code, exit.err
+	}
 	for _, m := range api.Messages(err) {
 		fmt.Fprintln(a.err, clean(a.text.T("cli.error", a.text.M(m))))
 	}
-	if err != nil {
-		return 1
-	}
-	return 0
+	return code
 }
+
+// exitError is a result with its own exit code. err may be nil if there is nothing
+// to say about it.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return fmt.Sprintf("exit status %d: %v", e.code, e.err) }
+func (e *exitError) Unwrap() error { return e.err }
 
 // say prints a line for people.
 func (a *app) say(key string) { fmt.Fprintln(a.out, a.text.T(key)) }
@@ -98,7 +112,7 @@ func (a *app) root() *cobra.Command {
 			return cmd.Help()
 		},
 	})
-	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd(), a.console(), a.logs())
+	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd(), a.console(), a.logs(), a.status())
 	return root
 }
 
@@ -157,6 +171,9 @@ func (a *app) help(cmd *cobra.Command) {
 	}
 	cmd.LocalFlags().VisitAll(flags)
 	cmd.InheritedFlags().VisitAll(flags)
+	if cmd.Long != "" {
+		fmt.Fprintf(&b, "\n%s\n", cmd.Long)
+	}
 	if cmd.HasAvailableSubCommands() {
 		fmt.Fprintf(&b, "\n%s\n", a.text.T("cli.more"))
 	}
