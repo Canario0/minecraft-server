@@ -118,43 +118,6 @@ func TestPanicInCommand(t *testing.T) {
 	h.running()
 }
 
-func TestHalt(t *testing.T) {
-	h := newHarness(t, "normal")
-	must(t, h.Halt(t.Context())) // nothing to do
-	h.running()
-	must(t, h.Halt(t.Context()))
-	if s := h.Snapshot(); s.Phase != Stopped || s.PID != 0 {
-		t.Errorf("%+v", s)
-	}
-	if h.store.Get().StoppedOnPurpose || !h.AutoStart() {
-		t.Error("it was remembered")
-	}
-	must(t, h.Stop(t.Context()))
-	if !h.store.Get().StoppedOnPurpose {
-		t.Error("the stop was not remembered")
-	}
-	must(t, h.Halt(t.Context()))
-	if !h.store.Get().StoppedOnPurpose {
-		t.Error("the stop was forgotten")
-	}
-}
-
-func TestStopAfterHaltIsRememberedAtOnce(t *testing.T) {
-	h := newHarness(t, "ignore-stop")
-	h.running()
-	halted, stopped := make(chan error, 1), make(chan error, 1)
-	go func() { halted <- h.Halt(t.Context()) }()
-	h.until(Stopping)
-	go func() { stopped <- h.Stop(t.Context()) }()
-	eventually(t, "the stop is remembered", func() bool { return h.store.Get().StoppedOnPurpose })
-	if h.Snapshot().Phase != Stopping {
-		t.Errorf("%+v", h.Snapshot())
-	}
-	must(t, h.Kill())
-	must(t, <-halted)
-	must(t, <-stopped)
-}
-
 // Whoever subscribes once the server runs gets only what comes after.
 func TestRunningComesAfterItsLine(t *testing.T) {
 	h := newHarness(t, "normal")

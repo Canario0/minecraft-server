@@ -105,7 +105,8 @@ func (d *daemon) Restart(user string) error {
 	})
 }
 
-// Kill is not an operation: it must work when one is stuck.
+// Kill is not an operation: it must work when one is stuck. While a restart waits
+// for Minecraft to stop, it does not cancel it: it is how that gets done.
 func (d *daemon) Kill(user string) error {
 	if err := d.sup.Kill(); err != nil {
 		return err

@@ -26,14 +26,25 @@ const (
 	drainTimeout = time.Second
 )
 
+// intent is what the last accepted request wants for when this service starts
+// again.
+type intent int
+
+const (
+	unsaid     intent = iota
+	stayDown          // after a Stop: until the machine boots
+	startAgain        // after a Halt
+)
+
 // session goes from a Start to the moment when the server is stopped or failed.
 type session struct {
 	// Guarded by Supervisor.mu.
-	ending    bool
-	onPurpose bool // remember the stop
+	ending  bool
+	intent  intent
+	halting int // calls to Halt that are waiting
 
 	endc          chan struct{} // closed when ending
-	purposec      chan struct{} // closed when onPurpose
+	intentc       chan struct{} // has something when intent has changed
 	launched      chan struct{} // closed after the first launch, or when there will be none
 	done          chan struct{} // closed at the end, with everything saved
 	launchErr     error         // valid once launched is closed
@@ -42,13 +53,17 @@ type session struct {
 }
 
 func newSession() *session {
-	return &session{endc: make(chan struct{}), purposec: make(chan struct{}), launched: make(chan struct{}), done: make(chan struct{})}
+	return &session{endc: make(chan struct{}), intentc: make(chan struct{}, 1), launched: make(chan struct{}), done: make(chan struct{})}
 }
 
-func (ss *session) end(onPurpose bool) {
-	if onPurpose && !ss.onPurpose {
-		ss.onPurpose = true
-		close(ss.purposec)
+// end makes the session end. in changes what was wanted unless it is unsaid.
+func (ss *session) end(in intent) {
+	if in != unsaid && in != ss.intent {
+		ss.intent = in
+		select {
+		case ss.intentc <- struct{}{}:
+		default: // nobody has looked at the previous change yet
+		}
 	}
 	if !ss.ending {
 		ss.ending = true
@@ -292,7 +307,7 @@ func (s *Supervisor) watch(ss *session, p *process) exit {
 	slow := time.NewTimer(s.o.StartTimeout(p.newWorld))
 	defer slow.Stop()
 
-	endc, purposec := ss.endc, ss.purposec
+	endc := ss.endc
 	for {
 		select {
 		case e := <-exited:
@@ -304,9 +319,8 @@ func (s *Supervisor) watch(ss *session, p *process) exit {
 		case <-endc:
 			endc = nil
 			s.askToStop(ss, p)
-		case <-purposec: // maybe after endc
-			purposec = nil
-			s.saveStopped() // as askToStop does, and only once
+		case <-ss.intentc:
+			s.saveIntent(ss)
 		case <-slow.C:
 			s.mu.Lock()
 			if s.phase == Starting {
@@ -319,19 +333,39 @@ func (s *Supervisor) watch(ss *session, p *process) exit {
 
 func (s *Supervisor) askToStop(ss *session, p *process) {
 	s.mu.Lock()
-	onPurpose, signalled := ss.onPurpose, s.closed || p.killed
+	signalled := s.closed || p.killed
 	s.mu.Unlock()
-	if onPurpose {
-		// Now, in case this process dies before Java does. finish tries again if
-		// it fails.
-		s.saveStopped()
-	}
+	s.saveIntent(ss)
 	if signalled {
 		return
 	}
 	if errors.Is(p.stdin.send("stop"), ErrNotReading) {
 		p.os.Signal(syscall.SIGTERM) // Minecraft saves with this too
 	}
+}
+
+// saveIntent saves what is wanted now, in case this process dies before Java does.
+// finish tries again if it fails.
+func (s *Supervisor) saveIntent(ss *session) {
+	s.mu.Lock()
+	in := ss.intent
+	s.mu.Unlock()
+	s.save(in)
+}
+
+// save writes in to the state. The error says what it means for the person.
+func (s *Supervisor) save(in intent) error {
+	key, err := "", error(nil)
+	switch in {
+	case stayDown:
+		key, err = "supervisor.stop_unsaved", s.saveStopped()
+	case startAgain:
+		key, err = "supervisor.start_unsaved", s.withdrawStop()
+	}
+	if err != nil {
+		return &Error{Msg: msg(key, err.Error()), Err: err}
+	}
+	return nil
 }
 
 // settle decides what comes after an exit: the end of the session, with its
@@ -344,7 +378,7 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 		reason = msg("supervisor.oom")
 	}
 	if !ending && p.ready && e.code == 0 && !p.crashed { // stopped from the game
-		ss.end(true)
+		ss.end(stayDown)
 		ending = true
 	}
 	s.mu.Unlock()
@@ -395,17 +429,15 @@ func (s *Supervisor) finish(ss *session, first bool, phase Phase, reason i18n.Me
 		// back. It is not worth hiding why the server failed.
 		s.saveGaveUp()
 	}
-	saved := false
-	for {
+	for saved := unsaid; ; {
 		s.mu.Lock()
-		if !ss.onPurpose || saved {
+		in := ss.intent
+		if in == saved {
 			break
 		}
 		s.mu.Unlock()
-		if err := s.saveStopped(); err != nil {
-			ss.stopErr = &Error{Msg: msg("supervisor.stop_unsaved", err.Error()), Err: err}
-		}
-		saved = true
+		ss.stopErr = s.save(in)
+		saved = in
 	}
 	if ss.ending && phase != Stopped {
 		phase, reason = Stopped, i18n.Message{}
@@ -458,6 +490,14 @@ func (s *Supervisor) saveStopped() error {
 		return nil
 	}
 	return s.o.State.Update(func(st *state.State) { st.StoppedOnPurpose, st.BootID = true, boot })
+}
+
+// withdrawStop forgets that the server was stopped on purpose, and nothing else.
+func (s *Supervisor) withdrawStop() error {
+	if !s.o.State.Get().StoppedOnPurpose {
+		return nil
+	}
+	return s.o.State.Update(func(st *state.State) { st.StoppedOnPurpose = false })
 }
 
 // saveCrash records a crash and returns how many there are in the window.

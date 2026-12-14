@@ -212,32 +212,37 @@ func (s *Supervisor) Start(ctx context.Context) error {
 //   - While waiting to start again, or before Java is launched: cancels it.
 //   - While stopping: waits for the same stop.
 //   - After Shutdown: ErrShuttingDown.
-func (s *Supervisor) Stop(ctx context.Context) error { return s.stop(ctx, true) }
+func (s *Supervisor) Stop(ctx context.Context) error { return s.stop(ctx, stayDown) }
 
-// Halt is Stop without remembering it, for stops that are only the first half of
-// something else: if the rest does not happen, the server starts with the next
-// service. A Stop that comes before it ends is remembered.
-func (s *Supervisor) Halt(ctx context.Context) error { return s.stop(ctx, false) }
+// Halt is Stop for who is going to start the server again. Instead of remembering
+// the stop, it withdraws any that was remembered, so if the rest does not happen
+// the server starts with the next service. Of a Stop and a Halt that overlap, the
+// last one counts.
+func (s *Supervisor) Halt(ctx context.Context) error { return s.stop(ctx, startAgain) }
 
-func (s *Supervisor) stop(ctx context.Context, onPurpose bool) error {
+func (s *Supervisor) stop(ctx context.Context, in intent) error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return ErrShuttingDown
 	}
 	ss := s.session
-	switch {
-	case ss != nil:
-		s.end(ss, onPurpose)
-	case !onPurpose:
-		s.mu.Unlock()
-		return nil
-	default:
+	if ss == nil {
 		// A session that ends at once: it saves the state in its turn.
 		ss = newSession()
-		ss.end(true)
+		ss.end(in)
 		s.session = ss
 		go s.run(ss)
+	} else {
+		s.end(ss, in)
+	}
+	if in == startAgain {
+		ss.halting++
+		defer func() {
+			s.mu.Lock()
+			ss.halting--
+			s.mu.Unlock()
+		}()
 	}
 	s.mu.Unlock()
 
@@ -254,15 +259,16 @@ func (s *Supervisor) stop(ctx context.Context, onPurpose bool) error {
 }
 
 // end makes the session end. mu must be held.
-func (s *Supervisor) end(ss *session, onPurpose bool) {
-	ss.end(onPurpose)
+func (s *Supervisor) end(ss *session, in intent) {
+	ss.end(in)
 	if s.phase != Stopping {
 		s.set(Stopping, i18n.Message{})
 	}
 }
 
 // Kill ends Java at once, without saving the world, and does not wait for it. It
-// counts as a stop on purpose, unless Shutdown came first.
+// counts as a stop on purpose, unless Shutdown came first or a Halt is waiting,
+// which it only helps.
 //
 //   - While stopped or failed: ErrNotRunning.
 //   - While waiting to start again, or before Java is launched: cancels it.
@@ -279,7 +285,11 @@ func (s *Supervisor) Kill() error {
 		}
 		s.proc.killed = s.proc.killed || err == nil
 	}
-	s.end(s.session, !s.closed)
+	in := stayDown
+	if s.closed || s.session.halting > 0 {
+		in = unsaid
+	}
+	s.end(s.session, in)
 	return nil
 }
 
@@ -295,7 +305,7 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 	s.closed = true
 	ss := s.session
 	if ss != nil {
-		s.end(ss, false)
+		s.end(ss, unsaid)
 		if s.proc != nil {
 			s.proc.os.Signal(syscall.SIGTERM) // it fails only if Java is gone
 		}
