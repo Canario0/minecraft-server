@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,11 +18,15 @@ func (r *rig) whole(what string) {
 	if len(lines) > maxLines {
 		r.t.Fatalf("%s: %d lines in memory", what, len(lines))
 	}
+	number := func(l line) int {
+		n, err := strconv.Atoi(l.text[len("line "):len("line 000000")])
+		if err != nil {
+			r.t.Fatalf("%s: %q", what, l.text)
+		}
+		return n
+	}
 	for i := 1; i < len(lines); i++ {
-		var a, b int
-		fmt.Sscanf(lines[i-1].text, "line %d.", &a)
-		fmt.Sscanf(lines[i].text, "line %d.", &b)
-		if b != a+1 {
+		if number(lines[i]) != number(lines[i-1])+1 {
 			r.t.Fatalf("%s: %q comes after %q", what, lines[i].text, lines[i-1].text)
 		}
 	}
