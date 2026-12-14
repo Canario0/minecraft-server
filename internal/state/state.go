@@ -25,9 +25,10 @@ type Event struct {
 type State struct {
 	StoppedOnPurpose bool        `json:"stopped_on_purpose"` // only honoured while BootID matches
 	BootID           string      `json:"boot_id"`
-	Crashes          []time.Time `json:"crashes"` // not bounded here: whoever adds one drops the old ones
-	GaveUp           bool        `json:"gave_up"` // the server failed after those crashes: the next start forgets them
-	History          []Event     `json:"history"` // newest first, at most 50
+	Crashes          []time.Time `json:"crashes"`                 // not bounded here: whoever adds one drops the old ones
+	GaveUp           bool        `json:"gave_up"`                 // the server failed after those crashes: the next start forgets them
+	PendingAdmin     string      `json:"pending_admin,omitempty"` // player to make an administrator once Minecraft runs
+	History          []Event     `json:"history"`                 // newest first, at most 50
 }
 
 // Record adds e as the newest event.

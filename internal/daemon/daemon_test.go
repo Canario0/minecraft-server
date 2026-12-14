@@ -1,0 +1,879 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"net"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/paths"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+// patience is how long to wait for something that must happen.
+const patience = 30 * time.Second
+
+var javaHome string // a fake one
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "jdk")
+	if err != nil {
+		panic(err)
+	}
+	javaHome = dir
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", filepath.Join(dir, "bin", "java"), "../testserver")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, "release"), []byte("JAVA_VERSION=\"25.0.1\"\n"), 0o644)
+	}
+	code := 1
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "prepare the fake Java: %v\n%s", err, out)
+	} else {
+		code = m.Run()
+	}
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(patience); !ok(); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never: %s", what)
+		}
+	}
+}
+
+// machine is a computer where mcsctl is installed.
+type machine struct {
+	t    *testing.T
+	p    paths.Paths
+	o    options
+	down *downloads
+	log  string
+}
+
+func newMachine(t *testing.T) *machine {
+	t.Helper()
+	// Short, because of the limit on the length of socket paths.
+	root, err := os.MkdirTemp("", "mc")
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(root) })
+	t.Setenv("JAVA_HOME", javaHome)
+	t.Setenv("FAKE_MODE", "")
+	t.Setenv("FAKE_DELAY", "")
+	t.Setenv("NOTIFY_SOCKET", "")
+	m := &machine{t: t, down: newDownloads(t), log: filepath.Join(root, "log"), p: paths.Paths{
+		ServerDir: filepath.Join(root, "server"), Config: filepath.Join(root, "etc", "config.toml"),
+		StateDir: filepath.Join(root, "state"), Socket: filepath.Join(root, "run", "s"),
+	}}
+	f, err := os.OpenFile(m.log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	must(t, err)
+	t.Cleanup(func() { f.Close() })
+	m.o = options{
+		uid: 1000, fabric: m.down, stderr: f, now: time.Now, poll: time.Millisecond,
+		quiet: 300 * time.Millisecond, maxReply: 3 * time.Second, restartDelay: time.Hour,
+	}
+	return m
+}
+
+func (m *machine) logged() string {
+	m.t.Helper()
+	data, err := os.ReadFile(m.log)
+	must(m.t, err)
+	return string(data)
+}
+
+// install puts a finished server in place, as an earlier setup would.
+func (m *machine) install() {
+	m.t.Helper()
+	r, err := m.down.Resolve(m.t.Context(), "26.3")
+	must(m.t, err)
+	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, r, nil)
+	must(m.t, err)
+	must(m.t, instance.ApplyBaseline(m.p.ServerDir))
+}
+
+func (m *machine) writeConfig(text string) {
+	m.t.Helper()
+	must(m.t, os.MkdirAll(filepath.Dir(m.p.Config), 0o755))
+	must(m.t, os.WriteFile(m.p.Config, []byte(text), 0o644))
+}
+
+func (m *machine) saveState(f func(*state.State)) {
+	m.t.Helper()
+	must(m.t, os.MkdirAll(m.p.StateDir, 0o755))
+	must(m.t, m.state().Update(f))
+}
+
+func (m *machine) state() *state.Store {
+	m.t.Helper()
+	s, recovered, err := state.Open(filepath.Join(m.p.StateDir, "state.json"))
+	if err != nil || recovered {
+		m.t.Fatal("state:", recovered, err)
+	}
+	return s
+}
+
+// running is a daemon that is serving.
+type running struct {
+	*api.Client
+	t     *testing.T
+	d     *daemon
+	stop  context.CancelFunc
+	ended chan error
+}
+
+func (m *machine) boot() *running {
+	m.t.Helper()
+	d, err := open(m.p, "1.2.3", m.o)
+	must(m.t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &running{Client: api.Dial(m.p.Socket), t: m.t, d: d, stop: cancel, ended: make(chan error, 1)}
+	go func() { r.ended <- d.serve(ctx) }()
+	m.t.Cleanup(func() {
+		d.sup.Kill()
+		r.shutdown()
+		if _, err := os.Stat(filepath.Join(m.p.ServerDir, "two-servers.txt")); err == nil {
+			m.t.Error("there were two servers at once")
+		}
+	})
+	return r
+}
+
+// shutdown does what SIGTERM does and waits.
+func (r *running) shutdown() {
+	r.t.Helper()
+	r.stop()
+	select {
+	case err := <-r.ended:
+		r.ended <- err
+		if err != nil {
+			r.t.Errorf("serve: %v", err)
+		}
+	case <-time.After(patience):
+		r.t.Fatal("serve does not end")
+	}
+}
+
+func (r *running) status() api.Status {
+	r.t.Helper()
+	st, err := r.Status(r.t.Context())
+	must(r.t, err)
+	return st
+}
+
+func (r *running) until(phase string) api.Status {
+	r.t.Helper()
+	var st api.Status
+	eventually(r.t, phase, func() bool { st = r.status(); return st.Phase == phase })
+	return st
+}
+
+func (r *running) setup(req api.SetupRequest) ([]api.Progress, error) {
+	var got []api.Progress
+	err := r.Setup(r.t.Context(), req, func(p api.Progress) { got = append(got, p) })
+	return got, err
+}
+
+func wantKey(t *testing.T, err error, keys ...string) {
+	t.Helper()
+	var got []string
+	for _, m := range api.Messages(err) {
+		got = append(got, m.Key)
+	}
+	if !slices.Equal(got, keys) {
+		t.Errorf("got %v (%v), want %v", got, err, keys)
+	}
+}
+
+func steps(ps []api.Progress) string {
+	var keys []string
+	for _, p := range ps {
+		keys = append(keys, strings.TrimPrefix(p.Step.Key+p.Warning.Key, "setup.step."))
+	}
+	return strings.Join(keys, " ")
+}
+
+// tree describes everything under dir, to tell whether something changed.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	all := map[string]string{}
+	must(t, filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		data := ""
+		if info.Mode().IsRegular() {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			data = string(b)
+		}
+		all[path] = fmt.Sprint(info.Mode(), info.ModTime(), data)
+		return nil
+	}))
+	return all
+}
+
+func me(t *testing.T) string {
+	t.Helper()
+	if u, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil {
+		return u.Username
+	}
+	return strconv.Itoa(os.Getuid())
+}
+
+func TestSocketPermissions(t *testing.T) {
+	for _, umask := range []int{0, 0o077} {
+		m := newMachine(t)
+		old := syscall.Umask(umask)
+		defer syscall.Umask(old)
+		m.boot()
+		syscall.Umask(old)
+		for path, want := range map[string]os.FileMode{m.p.Socket: 0o660, filepath.Dir(m.p.Socket): 0o750 &^ os.FileMode(umask)} {
+			if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != want {
+				t.Errorf("umask %o: %s: %v %v, want %v", umask, path, fi.Mode(), err, want)
+			}
+		}
+	}
+}
+
+// Whoever manages to connect must find the final permissions.
+func TestSocketIsNeverOpenToOthers(t *testing.T) {
+	old := syscall.Umask(0)
+	defer syscall.Umask(old)
+	dir := filepath.Dir(newMachine(t).p.StateDir)
+	for i := range 200 {
+		path := filepath.Join(dir, strconv.Itoa(i))
+		mode := make(chan os.FileMode)
+		go func() {
+			for {
+				if c, err := net.Dial("unix", path); err == nil {
+					fi, _ := os.Stat(path)
+					c.Close()
+					mode <- fi.Mode().Perm()
+					return
+				}
+			}
+		}()
+		l, err := listen(path)
+		must(t, err)
+		if got := <-mode; got != 0o660 {
+			t.Fatalf("connected with mode %v", got)
+		}
+		l.Close()
+	}
+}
+
+func TestExistingSocketFolderIsKept(t *testing.T) {
+	m := newMachine(t)
+	dir := filepath.Dir(m.p.Socket)
+	must(t, os.Mkdir(dir, 0o755))
+	m.boot()
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("%v %v", fi.Mode(), err)
+	}
+}
+
+func TestStaleSocketIsReplaced(t *testing.T) {
+	m := newMachine(t)
+	must(t, os.MkdirAll(filepath.Dir(m.p.Socket), 0o755))
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: m.p.Socket})
+	must(t, err)
+	l.SetUnlinkOnClose(false)
+	l.Close()
+	m.boot().status()
+}
+
+func TestNotASocketIsLeftAlone(t *testing.T) {
+	for name, create := range map[string]func(path string) error{
+		"file":   func(p string) error { return os.WriteFile(p, []byte("mine"), 0o644) },
+		"folder": func(p string) error { return os.Mkdir(p, 0o755) },
+		"link":   func(p string) error { return os.Symlink("elsewhere", p) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			must(t, os.MkdirAll(filepath.Dir(m.p.Socket), 0o755))
+			must(t, create(m.p.Socket))
+			before := tree(t, filepath.Dir(m.p.Socket))
+			wantKey(t, run(t.Context(), m.p, "1", m.o), "daemon.not_socket")
+			if after := tree(t, filepath.Dir(m.p.Socket)); !maps.Equal(before, after) {
+				t.Errorf("changed: %v", after)
+			}
+		})
+	}
+}
+
+func TestSecondDaemonRefuses(t *testing.T) {
+	m := newMachine(t)
+	first := m.boot()
+	second := *m
+	second.p.Socket += "2" // only the lock can stop it
+	for _, p := range []paths.Paths{m.p, second.p} {
+		wantKey(t, run(t.Context(), p, "1", m.o), "daemon.locked")
+		first.status()
+	}
+	first.shutdown()
+	if _, err := os.Stat(filepath.Join(m.p.StateDir, "lock")); err != nil {
+		t.Errorf("the lock file is gone: %v", err)
+	}
+	m.boot().status()
+}
+
+func TestRefusesRoot(t *testing.T) {
+	m := newMachine(t)
+	m.o.uid = 0
+	err := run(t.Context(), m.p, "1", m.o)
+	wantKey(t, err, "daemon.root")
+	if err == nil || !strings.Contains(err.Error(), "minecraft") {
+		t.Errorf("got %v", err)
+	}
+	if _, err := os.Stat(m.p.StateDir); err == nil {
+		t.Error("it created something")
+	}
+}
+
+func TestPeerUserRecorded(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	must(t, func() error { r.until("running"); return nil }())
+	_, err := r.Command(t.Context(), "say hi")
+	must(t, err)
+	must(t, r.Stop(t.Context()))
+	must(t, r.Start(t.Context()))
+	must(t, r.Restart(t.Context()))
+	must(t, r.Kill(t.Context()))
+	var got []string
+	for _, e := range m.state().Get().History {
+		if e.User != me(t) || e.At.IsZero() {
+			t.Errorf("event %+v", e)
+		}
+		got = append(got, strings.TrimSpace(e.Action+" "+e.Detail))
+	}
+	if want := []string{"kill", "restart", "start", "stop", "command say hi"}; !slices.Equal(got, want) {
+		t.Errorf("history %q, want %q", got, want)
+	}
+	if h := r.status().History; len(h) != len(got) {
+		t.Errorf("status has %v", h)
+	}
+	for _, want := range []string{"command by " + me(t), `"say hi"`, "stop by " + me(t)} {
+		if !strings.Contains(m.logged(), want) {
+			t.Errorf("the log does not mention %s:\n%s", want, m.logged())
+		}
+	}
+}
+
+func TestCommandCollectsReply(t *testing.T) {
+	m := newMachine(t)
+	m.o.maxReply = time.Hour // only the silence can end it
+	m.install()
+	r := m.boot()
+	r.until("running")
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	lines, err := r.Command(ctx, "list")
+	must(t, err)
+	if len(lines) != 1 || !strings.Contains(lines[0], "There are 0 of a max of 20 players online") {
+		t.Errorf("got %q", lines)
+	}
+}
+
+func TestCommandEndsWithoutSilence(t *testing.T) {
+	m := newMachine(t)
+	m.o.quiet, m.o.maxReply = time.Hour, 50*time.Millisecond
+	m.install()
+	r := m.boot()
+	r.until("running")
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	lines, err := r.Command(ctx, "list")
+	if err != nil || len(lines) != 1 {
+		t.Errorf("got %q, %v", lines, err)
+	}
+}
+
+func TestCommandRejected(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	_, err := r.Command(t.Context(), "list")
+	wantKey(t, err, "supervisor.not_running")
+	must(t, r.Start(t.Context()))
+	for _, line := range []string{"say a\nstop", "say a\rstop", "say \x00", "say \x1b[2J", "say \x7f", "say \u0085"} {
+		if _, err := r.Command(t.Context(), line); err == nil {
+			t.Errorf("%q accepted", line)
+		} else {
+			wantKey(t, err, "daemon.control_chars")
+		}
+	}
+	if r.status().Phase != "running" || len(m.state().Get().History) != 1 {
+		t.Errorf("%+v", r.status())
+	}
+}
+
+func stoppedNow(t *testing.T) func(*state.State) {
+	boot, err := state.BootID()
+	must(t, err)
+	return func(s *state.State) { s.StoppedOnPurpose, s.BootID = true, boot }
+}
+
+func TestAutoStart(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	st := r.until("running")
+	if !st.Configured || st.Loader != "fabric" || st.GameVersion != "26.3" || st.Version != "1.2.3" || st.Players != nil || st.Reason.Key != "" {
+		t.Errorf("%+v", st)
+	}
+	must(t, r.Stop(t.Context()))
+	r.shutdown()
+	if st := m.boot().status(); st.Phase != "stopped" || !st.Configured {
+		t.Errorf("stopped on purpose, and now %+v", st)
+	}
+}
+
+func TestUnconfigured(t *testing.T) {
+	r := newMachine(t).boot()
+	st := r.status()
+	if st.Configured || st.Phase != "stopped" || st.Reason.Key != "" || len(st.Warnings) != 0 {
+		t.Errorf("%+v", st)
+	}
+	for name, do := range map[string]func(context.Context) error{"start": r.Start, "stop": r.Stop, "restart": r.Restart} {
+		t.Run(name, func(t *testing.T) { wantKey(t, do(t.Context()), "daemon.not_configured") })
+	}
+	wantKey(t, r.Kill(t.Context()), "supervisor.not_running")
+	if len(r.status().History) != 0 {
+		t.Errorf("recorded: %v", r.status().History)
+	}
+}
+
+func TestFailedStartKeepsTheService(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	t.Setenv("FAKE_MODE", "port-in-use")
+	r := m.boot()
+	if st := r.until("failed"); st.Reason.Key != "supervisor.port_in_use" {
+		t.Errorf("%+v", st)
+	}
+	wantKey(t, r.Start(t.Context()), "supervisor.port_in_use")
+	t.Setenv("FAKE_MODE", "")
+	must(t, r.Start(t.Context()))
+}
+
+func TestBrokenManifestIsShown(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte(`{"loader": "fabric"}`), 0o644))
+	r := m.boot()
+	if st := r.status(); st.Configured || st.Reason.Key != "instance.bad_manifest" || st.Phase != "stopped" {
+		t.Errorf("%+v", st)
+	}
+	wantKey(t, r.Start(t.Context()), "instance.bad_manifest")
+}
+
+func TestInvalidConfigStillStarts(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[server]\nmemory = \"lots\"\n")
+	must(t, os.MkdirAll(m.p.StateDir, 0o755))
+	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("[server]\nmemory = \"3G\"\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "state.json"), []byte("{"), 0o644))
+	st := m.boot().until("running")
+	if st.MaxHeapBytes != 3<<30 {
+		t.Errorf("heap %d", st.MaxHeapBytes)
+	}
+	var keys []string
+	for _, w := range st.Warnings {
+		keys = append(keys, w.Key)
+	}
+	if !slices.Equal(keys, []string{"config.bad_memory", "daemon.state_recovered"}) {
+		t.Errorf("warnings %v", st.Warnings)
+	}
+}
+
+func TestConfigChangesApplyAtNextStart(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[server]\nmemory = \"3G\"\n")
+	r := m.boot()
+	r.until("running")
+	m.writeConfig("[server]\nmemory = \"512M\"\n")
+	eventually(t, "the new settings", func() bool { return r.d.settings.current().Server.Memory == "512M" })
+	if got := r.status().MaxHeapBytes; got != 3<<30 {
+		t.Errorf("while running with 3G: %d", got)
+	}
+	must(t, r.Restart(t.Context()))
+	if got := r.status().MaxHeapBytes; got != 512<<20 {
+		t.Errorf("after restarting with 512M: %d", got)
+	}
+}
+
+func launched(m *machine) bool {
+	_, err := os.Stat(filepath.Join(m.p.ServerDir, "testserver.lock"))
+	return err == nil
+}
+
+func TestPropertiesBeforeEveryLaunch(t *testing.T) {
+	t.Run("missing", func(t *testing.T) {
+		m := newMachine(t)
+		m.install()
+		path := filepath.Join(m.p.ServerDir, "server.properties")
+		must(t, os.Remove(path))
+		m.boot().until("running")
+		if v, err := instance.Property(m.p.ServerDir, "white-list"); err != nil || v != "true" {
+			t.Errorf("white-list %q, %v", v, err)
+		}
+	})
+	t.Run("existing", func(t *testing.T) {
+		m := newMachine(t)
+		m.install()
+		path := filepath.Join(m.p.ServerDir, "server.properties")
+		must(t, os.WriteFile(path, []byte("white-list=false\n"), 0o600))
+		before := tree(t, path)
+		m.boot().until("running")
+		if after := tree(t, path); !maps.Equal(before, after) {
+			t.Errorf("changed: %v", after)
+		}
+	})
+	t.Run("cannot create", func(t *testing.T) {
+		m := newMachine(t)
+		m.install()
+		path := filepath.Join(m.p.ServerDir, "server.properties")
+		must(t, os.Remove(path))
+		must(t, os.Symlink("nowhere/at/all", path))
+		if st := m.boot().until("failed"); st.Reason.Key != "instance.cannot_write" {
+			t.Errorf("%+v", st)
+		}
+		if launched(m) {
+			t.Error("Java was launched")
+		}
+	})
+}
+
+// waiting leaves a start that waits for a server that crashed and will not be
+// launched again in a long time.
+func waiting(t *testing.T) (*machine, *running, chan error) {
+	t.Helper()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	t.Setenv("FAKE_MODE", "crash-early")
+	r := m.boot()
+	started := make(chan error, 1)
+	go func() { started <- r.Start(t.Context()) }()
+	eventually(t, "the crash", func() bool { return r.status().Reason.Key == "supervisor.crashed_starting" })
+	return m, r, started
+}
+
+func TestOneChangeAtATime(t *testing.T) {
+	m, r, started := waiting(t)
+	wantKey(t, r.Start(t.Context()), "daemon.busy_start")
+	wantKey(t, r.Restart(t.Context()), "daemon.busy_start")
+	_, err := r.setup(api.SetupRequest{Loader: "fabric", AcceptEULA: true})
+	wantKey(t, err, "daemon.busy_start")
+	_, err = r.Command(t.Context(), "list")
+	wantKey(t, err, "supervisor.not_running")
+
+	must(t, r.Stop(t.Context()))
+	wantKey(t, <-started, "supervisor.start_cancelled")
+	if st := r.status(); st.Phase != "stopped" {
+		t.Errorf("%+v", st)
+	}
+	if !m.state().Get().StoppedOnPurpose {
+		t.Error("the stop was not remembered")
+	}
+	t.Setenv("FAKE_MODE", "")
+	must(t, r.Start(t.Context()))
+}
+
+func TestKillDuringStart(t *testing.T) {
+	_, r, started := waiting(t)
+	must(t, r.Kill(t.Context()))
+	wantKey(t, <-started, "supervisor.start_cancelled")
+	r.until("stopped")
+}
+
+func TestStopThatTakesTooLong(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
+	t.Setenv("FAKE_MODE", "ignore-stop")
+	r := m.boot()
+	r.until("running")
+	restarted := make(chan error, 1)
+	go func() { restarted <- r.Restart(t.Context()) }()
+	r.until("stopping")
+	wantKey(t, r.Stop(t.Context()), "daemon.busy_restart")
+	wantKey(t, <-restarted, "supervisor.stop_timeout")
+	if st := r.status(); st.Phase != "stopping" {
+		t.Errorf("%+v", st)
+	}
+	must(t, r.Kill(t.Context()))
+	r.until("stopped")
+}
+
+// A stop can come at any moment of a start, and it must win.
+func TestStopWinsOverStart(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	for range 20 {
+		started := make(chan error, 1)
+		go func() { started <- r.Start(t.Context()) }()
+		eventually(t, "the start", func() bool {
+			select {
+			case err := <-started:
+				started <- err
+				return true
+			default:
+				return r.d.ops.current() != ""
+			}
+		})
+		must(t, r.Stop(t.Context()))
+		<-started
+		if st := r.status(); st.Phase != "stopped" {
+			t.Fatalf("%+v", st)
+		}
+	}
+}
+
+func TestShutdownSavesAndStartsNextTime(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	r.shutdown()
+	if _, err := os.Stat(filepath.Join(m.p.ServerDir, "saved.txt")); err != nil {
+		t.Errorf("Minecraft did not save: %v", err)
+	}
+	if st := m.state().Get(); st.StoppedOnPurpose || len(st.Crashes) != 0 {
+		t.Errorf("%+v", st)
+	}
+	if _, err := r.Status(t.Context()); !errors.Is(err, api.ErrNoDaemon) {
+		t.Errorf("after the end: %v", err)
+	}
+	m.boot().until("running")
+}
+
+// Whoever asked for a restart wants the server to run in the end.
+func TestShutdownDuringRestart(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	t.Setenv("FAKE_MODE", "ignore-stop")
+	r := m.boot()
+	r.until("running")
+	restarted := make(chan error, 1)
+	go func() { restarted <- r.Restart(t.Context()) }()
+	r.until("stopping")
+	r.shutdown()
+	wantKey(t, <-restarted, "supervisor.shutting_down")
+	t.Setenv("FAKE_MODE", "")
+	m.boot().until("running")
+}
+
+func TestShutdownAnswersWhoeverWaits(t *testing.T) {
+	_, r, started := waiting(t)
+	r.shutdown()
+	wantKey(t, <-started, "supervisor.shutting_down")
+}
+
+func TestShutdownDoesNotWaitForever(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
+	t.Setenv("FAKE_MODE", "ignore-all")
+	r := m.boot()
+	r.until("running")
+	r.shutdown()
+	if !strings.Contains(m.logged(), "still") {
+		t.Errorf("log:\n%s", m.logged())
+	}
+}
+
+func TestNotify(t *testing.T) {
+	names := []string{""}
+	if runtime.GOOS == "linux" {
+		names = append(names, "@mcsctl-test-"+strconv.Itoa(os.Getpid()))
+	}
+	for _, name := range names {
+		m := newMachine(t)
+		if name == "" {
+			name = filepath.Join(filepath.Dir(m.p.StateDir), "n")
+		}
+		l, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: name, Net: "unixgram"})
+		must(t, err)
+		defer l.Close()
+		l.SetReadDeadline(time.Now().Add(patience))
+		read := func() string {
+			b := make([]byte, 100)
+			n, err := l.Read(b)
+			must(t, err)
+			return string(b[:n])
+		}
+		t.Setenv("NOTIFY_SOCKET", name)
+		r := m.boot() // without a server, so READY cannot depend on it
+		if got := read(); got != "READY=1" {
+			t.Errorf("got %q", got)
+		}
+		r.status()
+		r.stop()
+		if got := read(); got != "STOPPING=1" {
+			t.Errorf("got %q", got)
+		}
+		r.shutdown()
+	}
+}
+
+func TestPanicInHandlerKeepsServer(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	var explode atomic.Bool
+	m.o.now = func() time.Time {
+		if explode.Swap(false) {
+			panic("boom")
+		}
+		return time.Now()
+	}
+	r := m.boot()
+	r.until("running")
+	pid := r.d.sup.Snapshot().PID
+	explode.Store(true)
+	_, err := r.Command(t.Context(), "list")
+	var e *api.Error
+	if !errors.As(err, &e) || e.Code != 500 {
+		t.Errorf("got %#v", err)
+	}
+	explode.Store(true)
+	wantKey(t, r.Stop(t.Context()), "api.internal")
+	if got := r.d.sup.Snapshot().PID; got != pid || r.status().Phase != "running" {
+		t.Errorf("pid %d, want %d: %+v", got, pid, r.status())
+	}
+	if !strings.Contains(m.logged(), "boom") {
+		t.Error("the panic is not in the log")
+	}
+	must(t, r.Stop(t.Context())) // the operation that failed is over
+}
+
+func TestNothingIsLeftOpen(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	open := func() int {
+		entries, err := os.ReadDir("/dev/fd")
+		must(t, err)
+		return len(entries)
+	}
+	cycle := func() {
+		r := m.boot()
+		r.until("running")
+		r.shutdown()
+	}
+	cycle()
+	files, routines := open(), runtime.NumGoroutine()
+	for range 5 {
+		cycle()
+	}
+	eventually(t, "everything closed", func() bool { return open() <= files && runtime.NumGoroutine() <= routines })
+}
+
+func TestCheck(t *testing.T) {
+	for _, tt := range []struct {
+		name, config, state string
+		want                []string
+	}{
+		{"nothing yet", "", "", nil},
+		{"valid", "[server]\nmemory = \"1G\"\n", `{"stopped_on_purpose": true}`, nil},
+		{"bad config", "[server]\nmemory = 5\n", "", []string{"config.invalid"}},
+		{"bad state", "", "{", []string{"daemon.bad_state"}},
+		{"null state", "", "null", []string{"daemon.bad_state"}},
+		{"both", "x = 1\n", "{", []string{"config.unknown_setting", "daemon.bad_state"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newMachine(t)
+			m.install()
+			if tt.config != "" {
+				m.writeConfig(tt.config)
+			}
+			if tt.state != "" {
+				must(t, os.MkdirAll(m.p.StateDir, 0o755))
+				must(t, os.WriteFile(filepath.Join(m.p.StateDir, "state.json"), []byte(tt.state), 0o644))
+			}
+			root := filepath.Dir(m.p.ServerDir)
+			before := tree(t, root)
+			wantKey(t, Check(m.p), tt.want...)
+			if after := tree(t, root); !maps.Equal(before, after) {
+				t.Error("something changed")
+			}
+		})
+	}
+}
+
+func TestMemorySizes(t *testing.T) {
+	for total, want := range map[uint64]string{
+		0: "1G", 1 << 30: "1G", 3 << 30: "1G", 4 << 30: "2G", 8 << 30: "6G", 16 << 30: "14G",
+		3<<30 + 512<<20 + 12345: "1536M",
+	} {
+		got := memoryFor(total)
+		if got != want || !config.ValidMemory(got) {
+			t.Errorf("%d: %s, want %s", total, got, want)
+		}
+	}
+	for s, want := range map[string]uint64{"512M": 512 << 20, "6G": 6 << 30, "": 0, "99999999999999999999G": 0} {
+		if got := memoryBytes(s); got != want {
+			t.Errorf("%q: %d, want %d", s, got, want)
+		}
+	}
+	if total, err := totalMemory(); err != nil || total < 256<<20 {
+		t.Errorf("this machine has %d bytes, %v", total, err)
+	}
+}
+
+func TestLongCommandsAreCutInHistory(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	if _, err := r.Command(t.Context(), "say "+strings.Repeat("ñ", 5000)); err != nil {
+		t.Fatal(err)
+	}
+	if d := m.state().Get().History[0].Detail; len([]rune(d)) > 250 || !strings.HasPrefix(d, "say ññ") {
+		t.Errorf("%d runes", len([]rune(d)))
+	}
+}
+
+func message(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }

@@ -5,11 +5,12 @@
 //	FAKE_MODE   what to do, normal by default; see main
 //	FAKE_DELAY  how long slow takes to start and crash-later to crash
 //
-// Every mode answers to these console commands: list, say, stop, crash, which
-// exits with code 1, and crash-report and crash-unsaved, which fail like the game
-// itself, with code 0. SIGTERM writes saved.txt and exits with code 143. In mode
-// crash-on-stop, stop and SIGTERM also print a crash. It exits when its stdin is
-// closed, so it never outlives a test that died.
+// Every mode answers to these console commands: list, say, whitelist add, op,
+// stop, crash, which exits with code 1, and crash-report and crash-unsaved, which
+// fail like the game itself, with code 0. SIGTERM writes saved.txt and exits with
+// code 143. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
+// when its stdin is closed, so it never outlives a test that died; mode ignore-all
+// ignores everything else.
 //
 // If another one is already running in the same directory it exits at once and
 // leaves a file there, two-servers.txt.
@@ -50,6 +51,9 @@ func main() {
 	signal.Notify(term, syscall.SIGTERM)
 	go func() {
 		<-term
+		if mode == "ignore-all" {
+			return
+		}
 		if mode == "crash-on-stop" {
 			gameCrash(savedReport)
 		}
@@ -134,6 +138,11 @@ func console(mode string) {
 			say("Server thread/INFO", "System chat: There are 0 of a max of 20 players online: ")
 		case "say":
 			say("Server thread/INFO", "[Server] "+rest)
+		case "whitelist":
+			_, name, _ := strings.Cut(rest, " ")
+			say("Server thread/INFO", "Added "+name+" to the whitelist")
+		case "op":
+			say("Server thread/INFO", "Made "+rest+" a server operator")
 		case "crash":
 			os.Exit(1)
 		case "crash-report":
@@ -143,7 +152,7 @@ func console(mode string) {
 			gameCrash("We were unable to save this crash report to disk.")
 			os.Exit(0) // like the real one
 		case "stop":
-			if mode == "ignore-stop" {
+			if mode == "ignore-stop" || mode == "ignore-all" {
 				continue
 			}
 			if mode == "crash-on-stop" {

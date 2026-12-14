@@ -63,7 +63,8 @@ var ErrChanged = errors.New("config changed on disk")
 // ProblemError is a config problem with a translatable description.
 type ProblemError struct{ Msg i18n.Message }
 
-func (e *ProblemError) Error() string { return i18n.New("en").M(e.Msg) }
+func (e *ProblemError) Error() string         { return i18n.New("en").M(e.Msg) }
+func (e *ProblemError) Message() i18n.Message { return e.Msg }
 
 func problem(key string, args ...string) error {
 	return &ProblemError{Msg: i18n.Message{Key: key, Args: args}}
@@ -143,8 +144,12 @@ var (
 	windowRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$`)
 )
 
+// ValidMemory reports whether s can be the value of server.memory, other than
+// empty.
+func ValidMemory(s string) bool { return memoryRe.MatchString(s) }
+
 func validate(c Config) error {
-	if c.Server.Memory != "" && !memoryRe.MatchString(c.Server.Memory) {
+	if c.Server.Memory != "" && !ValidMemory(c.Server.Memory) {
 		return problem("config.bad_memory", "server.memory")
 	}
 	// Sub-second values are almost certainly a mistake (bare numbers are

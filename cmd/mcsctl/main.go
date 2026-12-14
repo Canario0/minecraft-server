@@ -15,11 +15,13 @@
 // Command mcsctl manages a Minecraft server.
 package main
 
-import "fmt"
+import (
+	"os"
+
+	"github.com/Canario0/minecraft-server/internal/cli"
+)
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-func main() {
-	fmt.Println("mcsctl", version)
-}
+func main() { os.Exit(cli.Execute(version)) }

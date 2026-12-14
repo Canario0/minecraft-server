@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 const specExample = `[backups]
@@ -263,5 +265,21 @@ func TestKeepDaysZeroDisablesCleanup(t *testing.T) {
 	c, _, err = Load(p)
 	if err != nil || c.Logs.KeepDays != 0 {
 		t.Fatalf("after Set: %+v %v", c.Logs, err)
+	}
+}
+
+func TestValidMemory(t *testing.T) {
+	for v, want := range map[string]bool{"512M": true, "6G": true, "": false, "0G": false, "06G": false, "6g": false, "6GB": false, "6": false, "-1G": false, "6G\n": false} {
+		if got := ValidMemory(v); got != want {
+			t.Errorf("%q: %v", v, got)
+		}
+	}
+}
+
+func TestProblemIsTranslatable(t *testing.T) {
+	_, err := parse([]byte("[server]\nmemory = \"lots\"\n"))
+	var m interface{ Message() i18n.Message }
+	if !errors.As(err, &m) || m.Message().Key != "config.bad_memory" {
+		t.Errorf("got %#v", err)
 	}
 }

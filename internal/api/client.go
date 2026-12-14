@@ -1,0 +1,186 @@
+package api
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"strconv"
+	"syscall"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+)
+
+const (
+	maxResponse = 8 << 20
+	maxProgress = 1 << 20 // one line
+)
+
+// Client talks to the service. Its methods are safe for concurrent use. Besides
+// ErrNoDaemon, ErrPermission, ErrProtocol and ErrInterrupted, they return an
+// *Error with what the service said.
+type Client struct{ http http.Client }
+
+// Dial returns a client for the service behind socket. It does not connect until
+// it is used.
+func Dial(socket string) *Client {
+	var d net.Dialer
+	return &Client{http: http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return d.DialContext(ctx, "unix", socket)
+		},
+		// Connecting costs nothing here, and a kept connection could be closed by
+		// the other side just when a command goes into it.
+		DisableKeepAlives: true,
+	}}}
+}
+
+func (c *Client) Status(ctx context.Context) (Status, error) {
+	var st Status
+	err := c.call(ctx, http.MethodGet, "/v1/status", nil, &st)
+	return st, err
+}
+
+// Start starts Minecraft and waits until it is ready, or returns why it is not.
+func (c *Client) Start(ctx context.Context) error {
+	return c.call(ctx, http.MethodPost, "/v1/start", nil, nil)
+}
+
+// Stop waits until Minecraft has stopped.
+func (c *Client) Stop(ctx context.Context) error {
+	return c.call(ctx, http.MethodPost, "/v1/stop", nil, nil)
+}
+
+// Restart is Stop and Start.
+func (c *Client) Restart(ctx context.Context) error {
+	return c.call(ctx, http.MethodPost, "/v1/restart", nil, nil)
+}
+
+// Kill ends Minecraft without saving the world.
+func (c *Client) Kill(ctx context.Context) error {
+	return c.call(ctx, http.MethodPost, "/v1/kill", nil, nil)
+}
+
+// Command sends a line to the console and returns what Minecraft wrote just
+// after. Lines from other sources can slip in.
+func (c *Client) Command(ctx context.Context, line string) ([]string, error) {
+	var r commandResponse
+	err := c.call(ctx, http.MethodPost, "/v1/command", commandRequest{line}, &r)
+	return r.Lines, err
+}
+
+// Setup creates a server, calling on with each step and each warning. It goes on
+// in the service even if ctx ends.
+func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) error {
+	resp, err := c.send(ctx, http.MethodPost, "/v1/setup", r)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var failed []i18n.Message
+	lines := bufio.NewScanner(resp.Body)
+	lines.Buffer(nil, maxProgress)
+	for lines.Scan() {
+		var p Progress
+		if err := json.Unmarshal(lines.Bytes(), &p); err != nil {
+			return Fail(0, "api.bad_response", err.Error())
+		}
+		if p.Error.Key != "" {
+			failed = append(failed, p.Error)
+		}
+		if p.Step.Key != "" || p.Warning.Key != "" {
+			on(p)
+		}
+		if p.Done {
+			if failed != nil {
+				return &Error{Code: resp.StatusCode, Msgs: failed}
+			}
+			return nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return ErrInterrupted
+}
+
+// call sends a request and decodes the answer into out, unless it is nil.
+func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
+	resp, err := c.send(ctx, method, path, in)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if out == nil {
+		return nil
+	}
+	return readJSON(ctx, resp, out)
+}
+
+func readJSON(ctx context.Context, resp *http.Response, out any) error {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	if err != nil {
+		return transportError(ctx, err)
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return Fail(0, "api.bad_response", err.Error())
+	}
+	return nil
+}
+
+// send returns a successful response whose body the caller must close.
+func (c *Client) send(ctx context.Context, method, path string, in any) (*http.Response, error) {
+	var body io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://mcsctl"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(protocolHeader, strconv.Itoa(Protocol))
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, transportError(ctx, err)
+	}
+	if resp.Header.Get(protocolHeader) != strconv.Itoa(Protocol) {
+		resp.Body.Close()
+		return nil, ErrProtocol
+	}
+	if resp.StatusCode/100 == 2 {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	var e errorResponse
+	if err := readJSON(ctx, resp, &e); err != nil {
+		return nil, err
+	}
+	if len(e.Errors) == 0 {
+		return nil, Fail(resp.StatusCode, "api.bad_response", resp.Status)
+	}
+	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors}
+}
+
+func transportError(ctx context.Context, err error) error {
+	var op *net.OpError
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, fs.ErrPermission):
+		return ErrPermission
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED):
+		return ErrNoDaemon
+	case errors.As(err, &op) && op.Op == "dial":
+		return Fail(0, "api.cannot_connect", op.Err.Error())
+	}
+	return ErrInterrupted // it was there and went away
+}

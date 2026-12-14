@@ -1,0 +1,194 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+const (
+	maxDetail     = 200       // runes of a command that the history keeps
+	maxReplyBytes = 256 << 10 // a flood of output ends the reply to a command
+)
+
+// manifest returns the one of the server, or why there is no usable server.
+func (d *daemon) manifest() (instance.Manifest, error) {
+	m, err := instance.ReadManifest(d.p.ServerDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return m, api.Fail(http.StatusConflict, "daemon.not_configured")
+	}
+	return m, err
+}
+
+// record leaves in the log and in the history who asked for what. Not being able
+// to save it does not prevent the action.
+func (d *daemon) record(user, action, detail string) {
+	if detail == "" {
+		d.log.Printf("%s by %s", action, user)
+	} else {
+		d.log.Printf("%s by %s: %q", action, user, detail)
+	}
+	if r := []rune(detail); len(r) > maxDetail {
+		detail = string(r[:maxDetail]) + "…"
+	}
+	e := state.Event{At: d.o.now(), User: user, Action: action, Detail: detail}
+	if err := d.state.Update(func(s *state.State) { s.Record(e) }); err != nil {
+		d.log.Printf("cannot save the history: %v", err)
+	}
+}
+
+// operate runs f as the only operation in progress. It does not depend on the
+// client: a restart must not be left halfway because someone pressed Ctrl+C.
+func (d *daemon) operate(name string, f func(op *operation) error) error {
+	op, err := d.ops.begin(name)
+	if err != nil {
+		return err
+	}
+	defer d.ops.end(op)
+	return d.outcome(op, f(op))
+}
+
+// outcome logs how op ended and, if it was cancelled, says why.
+func (d *daemon) outcome(op *operation, err error) error {
+	if err == nil {
+		return nil
+	}
+	d.log.Printf("%s failed: %s", op.name, english(err))
+	if op.ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return context.Cause(op.ctx)
+	}
+	return err
+}
+
+func (d *daemon) Start(user string) error {
+	return d.operate(opStart, func(op *operation) error {
+		if _, err := d.manifest(); err != nil {
+			return err
+		}
+		d.record(user, opStart, "")
+		return d.launch(op, false, nil)
+	})
+}
+
+func (d *daemon) Stop(user string) error {
+	return d.operate(opStop, func(op *operation) error {
+		// A server whose manifest broke while it was running can be stopped.
+		if d.sup.Snapshot().Phase == supervisor.Stopped {
+			if _, err := d.manifest(); err != nil {
+				return err
+			}
+		}
+		d.record(user, opStop, "")
+		return d.sup.Stop(op.ctx)
+	})
+}
+
+func (d *daemon) Restart(user string) error {
+	return d.operate(opRestart, func(op *operation) error {
+		if _, err := d.manifest(); err != nil {
+			return err // before stopping a server that could not start again
+		}
+		d.record(user, opRestart, "")
+		d.restarting.Store(true)
+		defer func() {
+			if context.Cause(op.ctx) != supervisor.ErrShuttingDown { // or shutdown needs it
+				d.restarting.Store(false)
+			}
+		}()
+		if err := d.sup.Stop(op.ctx); err != nil {
+			return err
+		}
+		return d.launch(op, false, nil)
+	})
+}
+
+// Kill is not an operation: it must work when one is stuck.
+func (d *daemon) Kill(user string) error {
+	if err := d.sup.Kill(); err != nil {
+		return err
+	}
+	d.record(user, "kill", "")
+	return nil
+}
+
+// launch starts Minecraft and waits until it is ready or failed. Meanwhile a stop
+// can take over. If it is not patient it also ends when the start is taking too
+// long, although the start goes on. onReason, which may be nil, gets what goes
+// wrong before that.
+func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)) error {
+	d.ops.yield(op)
+	if err := d.sup.Start(op.ctx); err != nil {
+		return err
+	}
+	last := ""
+	for {
+		snap := d.sup.Snapshot()
+		switch {
+		case snap.Phase == supervisor.Running:
+			return nil
+		case snap.Phase == supervisor.Failed,
+			snap.Phase == supervisor.Stopped && snap.Reason.Key != "",
+			!patient && snap.Reason.Key == "supervisor.slow_start":
+			return &supervisor.Error{Msg: snap.Reason}
+		case snap.Phase == supervisor.Stopped:
+			return supervisor.ErrStartCancelled
+		}
+		if snap.Reason.Key != last && snap.Reason.Key != "" && onReason != nil {
+			onReason(snap.Reason)
+		}
+		last = snap.Reason.Key
+		select {
+		case <-op.ctx.Done():
+			return op.ctx.Err()
+		case <-time.After(d.o.poll):
+		}
+	}
+}
+
+func (d *daemon) Command(user, line string) ([]string, error) {
+	if strings.ContainsFunc(line, unicode.IsControl) {
+		return nil, api.Fail(http.StatusBadRequest, "daemon.control_chars")
+	}
+	if d.sup.Snapshot().Phase != supervisor.Running {
+		return nil, supervisor.ErrNotRunning
+	}
+	d.record(user, "command", line)
+	return d.ask(line)
+}
+
+// ask sends a command to Minecraft and returns what it writes until it is silent
+// for a moment. The console does not tell what is an answer and what is not.
+func (d *daemon) ask(line string) ([]string, error) {
+	output, cancel := d.sup.Subscribe()
+	defer cancel()
+	if err := d.sup.Send(line); err != nil {
+		return nil, err
+	}
+	var lines []string
+	size := 0
+	end := time.After(d.o.maxReply)
+	for size < maxReplyBytes {
+		select {
+		case l := <-output:
+			lines = append(lines, l)
+			size += len(l) + 1
+		case <-time.After(d.o.quiet):
+			return lines, nil
+		case <-end:
+			return lines, nil
+		case <-d.ops.base.Done():
+			return lines, nil
+		}
+	}
+	return lines, nil
+}

@@ -33,6 +33,7 @@ func TestUpdateSurvivesReopen(t *testing.T) {
 		BootID:           "boot",
 		Crashes:          []time.Time{at},
 		GaveUp:           true,
+		PendingAdmin:     "Ana",
 		History:          []Event{{At: at, User: "ana", Action: "stop", Detail: "d"}},
 	}
 	if err := s.Update(func(st *State) { *st = want }); err != nil {

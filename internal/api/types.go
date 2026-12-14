@@ -1,0 +1,119 @@
+// Package api is the local protocol between mcsctl and its service: HTTP with
+// JSON over a Unix socket. Texts for people travel as i18n.Message, and the
+// client translates them.
+package api
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+// Protocol is the version of everything in this package. Every request and
+// every response carries it, and both sides refuse a different one.
+const Protocol = 1
+
+const protocolHeader = "Mcsctl-Protocol"
+
+type Status struct {
+	Phase        string         `json:"phase"` // as in supervisor.Phase
+	Reason       i18n.Message   `json:"reason,omitzero"`
+	Loader       string         `json:"loader"`
+	GameVersion  string         `json:"game_version"`
+	Since        time.Time      `json:"since"`
+	Configured   bool           `json:"configured"` // there is a server with a valid manifest
+	Players      *Players       `json:"players"`    // nil when unknown
+	RSSBytes     uint64         `json:"rss_bytes"`  // 0 when unknown
+	MaxHeapBytes uint64         `json:"max_heap_bytes"`
+	Warnings     []i18n.Message `json:"warnings"`
+	History      []state.Event  `json:"history"` // newest first
+	Version      string         `json:"version"` // of the running service
+}
+
+type Players struct {
+	Online int      `json:"online"`
+	Max    int      `json:"max"`
+	Names  []string `json:"names"`
+}
+
+// SetupRequest asks for a new server. Version, Memory and Admin may be empty:
+// the newest game version, a value worked out from the machine, and nobody.
+type SetupRequest struct {
+	Loader     string `json:"loader"`
+	Version    string `json:"version"`
+	Memory     string `json:"memory"`
+	AcceptEULA bool   `json:"accept_eula"`
+	Admin      string `json:"admin"`
+}
+
+// Progress is one line of the answer to a setup. Each one has a single message.
+// The last one has Done, and the setup went well if none had an Error.
+type Progress struct {
+	Step    i18n.Message `json:"step,omitzero"`
+	Warning i18n.Message `json:"warning,omitzero"`
+	Error   i18n.Message `json:"error,omitzero"`
+	Done    bool         `json:"done,omitempty"`
+}
+
+// Error is a failure described by one or more translatable messages.
+type Error struct {
+	Code int // the HTTP status
+	Msgs []i18n.Message
+}
+
+// Fail returns an Error with one message.
+func Fail(code int, key string, args ...string) *Error {
+	return &Error{Code: code, Msgs: []i18n.Message{{Key: key, Args: args}}}
+}
+
+func (e *Error) Error() string { return Text(i18n.New("en"), e) }
+
+// What can go wrong without an answer from the service.
+var (
+	ErrNoDaemon    error = Fail(0, "api.no_daemon")
+	ErrPermission  error = Fail(0, "api.permission")
+	ErrProtocol    error = Fail(0, "api.protocol")
+	ErrInterrupted error = Fail(0, "api.interrupted")
+)
+
+// Messages returns everything that err says: all the parts if it is a join, and
+// the text as it is where there is no translation.
+func Messages(err error) []i18n.Message {
+	switch e := err.(type) {
+	case nil:
+		return nil
+	case *Error:
+		return e.Msgs
+	case interface{ Message() i18n.Message }:
+		return []i18n.Message{e.Message()}
+	case interface{ Unwrap() []error }:
+		var all []i18n.Message
+		for _, part := range e.Unwrap() {
+			all = append(all, Messages(part)...)
+		}
+		return all
+	}
+	if translatable(err) {
+		return Messages(errors.Unwrap(err))
+	}
+	return []i18n.Message{{Key: "error.other", Args: []string{err.Error()}}}
+}
+
+// translatable reports whether there is a translation somewhere in err.
+func translatable(err error) bool {
+	var many *Error
+	var one interface{ Message() i18n.Message }
+	return errors.As(err, &many) || errors.As(err, &one)
+}
+
+// Text is everything that err says, in the language of p.
+func Text(p *i18n.Printer, err error) string {
+	var parts []string
+	for _, m := range Messages(err) {
+		parts = append(parts, p.M(m))
+	}
+	return strings.Join(parts, "; ")
+}

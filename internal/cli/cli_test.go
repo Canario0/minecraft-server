@@ -1,0 +1,459 @@
+package cli
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/paths"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+const patience = 30 * time.Second
+
+var (
+	javaHome string // a fake one
+	mcsctl   string // the real program
+)
+
+// helperVar makes this test binary act as mcsctl, for an account that was added
+// to the group after it logged in. What sg relaunches prints its arguments.
+const helperVar = "CLI_TEST_HELPER"
+
+func TestMain(m *testing.M) {
+	if groups := os.Getenv(helperVar); groups != "" {
+		if os.Getenv("MCSCTL_SG") != "" && groups == "print" {
+			json.NewEncoder(os.Stdout).Encode(os.Args[1:])
+			os.Exit(7)
+		}
+		a := newApp("test", os.Stdout, os.Stderr)
+		a.group = func() (bool, bool) { return groups != "outsider", groups == "member" }
+		os.Exit(a.run(os.Args[1:]))
+	}
+	os.Exit(testMain(m))
+}
+
+func testMain(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "cli")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	javaHome, mcsctl = dir, filepath.Join(dir, "mcsctl")
+	for out, pkg := range map[string]string{filepath.Join(dir, "bin", "java"): "../testserver", mcsctl: "../../cmd/mcsctl"} {
+		cmd := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=9.9", "-o", out, pkg)
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "build %s: %v\n%s", pkg, err, out)
+			return 1
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "release"), []byte("JAVA_VERSION=\"25.0.1\"\n"), 0o644); err != nil {
+		panic(err)
+	}
+	return m.Run()
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// place sets the environment for an empty installation.
+func place(t *testing.T) paths.Paths {
+	t.Helper()
+	root, err := os.MkdirTemp("", "c") // short, for the socket
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(root) })
+	for k, v := range map[string]string{
+		"MCSCTL_SERVER_DIR": filepath.Join(root, "server"), "MCSCTL_CONFIG": filepath.Join(root, "config.toml"),
+		"MCSCTL_STATE_DIR": filepath.Join(root, "state"), "MCSCTL_SOCKET": filepath.Join(root, "s"),
+		"LC_ALL": "C", "JAVA_HOME": javaHome, "NOTIFY_SOCKET": "", "FAKE_MODE": "", "MCSCTL_SG": "",
+	} {
+		t.Setenv(k, v)
+	}
+	return paths.FromEnv()
+}
+
+// call runs mcsctl in this process.
+func call(args ...string) (code int, stdout, stderr string) {
+	var out, errOut bytes.Buffer
+	a := newApp("9.9", &out, &errOut)
+	a.group = func() (bool, bool) { return false, false }
+	code = a.run(args)
+	return code, out.String(), errOut.String()
+}
+
+type fakeBackend struct {
+	err   error
+	lines []string
+	setup api.SetupRequest
+	steps []api.Progress
+	calls []string
+}
+
+func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
+
+func (b *fakeBackend) Status() api.Status   { return api.Status{} }
+func (b *fakeBackend) Start(string) error   { return b.do("start") }
+func (b *fakeBackend) Stop(string) error    { return b.do("stop") }
+func (b *fakeBackend) Restart(string) error { return b.do("restart") }
+func (b *fakeBackend) Kill(string) error    { return b.do("kill") }
+func (b *fakeBackend) Command(_, line string) ([]string, error) {
+	return b.lines, b.do("command " + line)
+}
+func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on func(api.Progress)) error {
+	b.setup = r
+	for _, p := range b.steps {
+		on(p)
+	}
+	return b.do("setup")
+}
+
+func serve(t *testing.T, p paths.Paths, b *fakeBackend) {
+	t.Helper()
+	l, err := net.Listen("unix", p.Socket)
+	must(t, err)
+	srv := api.NewServer(b, log.New(io.Discard, "", 0))
+	done := make(chan struct{})
+	go func() { defer close(done); srv.Serve(l) }()
+	t.Cleanup(func() { srv.Close(); <-done })
+}
+
+func msg(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
+
+func TestControl(t *testing.T) {
+	b := &fakeBackend{lines: []string{"one\x1b[2J", "two"}}
+	serve(t, place(t), b)
+	for _, tt := range []struct {
+		args   []string
+		call   string
+		output string
+	}{
+		{[]string{"start"}, "start", "Minecraft is running"},
+		{[]string{"stop"}, "stop", "Minecraft has stopped"},
+		{[]string{"restart"}, "restart", "Minecraft is running"},
+		{[]string{"cmd", "say hi"}, "command say hi", "one[2J\ntwo\n"},
+	} {
+		b.calls, b.err = nil, nil
+		code, out, errOut := call(tt.args...)
+		if code != 0 || !strings.Contains(out, tt.output) || errOut != "" || !slices.Equal(b.calls, []string{tt.call}) {
+			t.Errorf("%v: %d %q %q %v", tt.args, code, out, errOut, b.calls)
+		}
+		b.err = errors.Join(&api.Error{Code: 409, Msgs: []i18n.Message{msg("supervisor.not_running")}}, errors.New("disk"))
+		code, out, errOut = call(tt.args...)
+		if code != 1 || strings.Contains(out, tt.output) || errOut != "Error: the server is not running\nError: disk\n" {
+			t.Errorf("%v failing: %d %q %q", tt.args, code, out, errOut)
+		}
+	}
+}
+
+func TestSetup(t *testing.T) {
+	b := &fakeBackend{steps: []api.Progress{{Step: msg("fabric.step.game")}, {Warning: msg("error.other", "careful")}}}
+	serve(t, place(t), b)
+	code, out, errOut := call("setup", "--accept-eula", "--version", "26.3", "--memory", "4G", "--admin", "Ana")
+	if code != 0 || !strings.Contains(out, "Downloading the Minecraft server\n") || !strings.Contains(errOut, "careful") || strings.Contains(out, "careful") {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	if want := (api.SetupRequest{Loader: "fabric", Version: "26.3", Memory: "4G", AcceptEULA: true, Admin: "Ana"}); b.setup != want {
+		t.Errorf("got %+v", b.setup)
+	}
+	b.err = errors.New("no luck")
+	if code, _, errOut := call("setup", "--accept-eula"); code != 1 || !strings.Contains(errOut, "no luck") {
+		t.Errorf("%d %q", code, errOut)
+	}
+}
+
+func TestSetupNeedsFlag(t *testing.T) {
+	b := &fakeBackend{}
+	serve(t, place(t), b)
+	code, _, errOut := call("setup", "--admin", "Ana")
+	if code != 1 || !strings.Contains(errOut, "https://aka.ms/MinecraftEULA") || !strings.Contains(errOut, "--accept-eula") || b.calls != nil {
+		t.Errorf("%d %q %v", code, errOut, b.calls)
+	}
+}
+
+func TestConnectionErrors(t *testing.T) {
+	p := place(t)
+	code, out, errOut := call("start")
+	if code != 1 || out != "" || !strings.Contains(errOut, "sudo systemctl start mcsctl") {
+		t.Errorf("no service: %d %q %q", code, out, errOut)
+	}
+	closed(t, p)
+	code, out, errOut = call("stop")
+	if code != 1 || out != "" || !strings.Contains(errOut, "sudo usermod -aG minecraft $USER") || !strings.Contains(errOut, "log in again") {
+		t.Errorf("no permission: %d %q %q", code, out, errOut)
+	}
+}
+
+// closed makes the socket unreachable for this account.
+func closed(t *testing.T, p paths.Paths) {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("root has permission for everything")
+	}
+	dir := filepath.Join(filepath.Dir(p.Socket), "x")
+	must(t, os.Mkdir(dir, 0))
+	t.Setenv("MCSCTL_SOCKET", filepath.Join(dir, "s"))
+}
+
+func TestLanguage(t *testing.T) {
+	p := place(t)
+	want := func(text string) {
+		t.Helper()
+		if _, _, errOut := call("start"); !strings.Contains(errOut, text) {
+			t.Errorf("got %q, want %q", errOut, text)
+		}
+	}
+	want("is not running")
+	t.Setenv("LC_ALL", "es_ES.UTF-8")
+	want("no está en marcha")
+	must(t, os.WriteFile(p.Config, []byte("[ui]\nlanguage = \"en\"\n"), 0o644))
+	want("is not running")
+	must(t, os.WriteFile(p.Config, []byte("broken"), 0o644))
+	want("no está en marcha")
+}
+
+func TestHelp(t *testing.T) {
+	place(t)
+	for lang, words := range map[string][]string{
+		"en": {"Usage:", "Commands:", "Options:", "show this help"},
+		"es": {"Uso:", "Comandos:", "Opciones:", "muestra esta ayuda"},
+	} {
+		t.Setenv("LC_ALL", lang)
+		for _, args := range [][]string{{}, {"--help"}, {"help"}} {
+			code, out, errOut := call(args...)
+			if code != 0 || errOut != "" {
+				t.Errorf("%s %v: %d %q", lang, args, code, errOut)
+			}
+			for _, w := range append(words, "serve", "setup", "start", "stop", "restart", "cmd") {
+				if !strings.Contains(out, w) {
+					t.Errorf("%s %v: no %q in\n%s", lang, args, w, out)
+				}
+			}
+			if strings.Contains(out, "cli.") || strings.Contains(out, "completion") {
+				t.Errorf("%s: %s", lang, out)
+			}
+		}
+		for _, args := range [][]string{{"setup", "-h"}, {"help", "setup"}} {
+			code, out, _ := call(args...)
+			if code != 0 || !strings.Contains(out, words[0]) || !strings.Contains(out, "--accept-eula") || !strings.Contains(out, "--memory") || strings.Contains(out, "cli.") {
+				t.Errorf("%s %v: %d %s", lang, args, code, out)
+			}
+		}
+	}
+	if code, out, _ := call("--version"); code != 0 || out != "mcsctl 9.9\n" {
+		t.Errorf("version: %d %q", code, out)
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	b := &fakeBackend{}
+	serve(t, place(t), b)
+	for _, tt := range []struct {
+		args string
+		want string
+	}{
+		{"nonsense", "nonsense no es un comando"},
+		{"help nonsense", "nonsense no es un comando"},
+		{"start now", "now"},
+		{"start --fast", "--fast no es una opción"},
+		{"start -x", "-x no es una opción"},
+		{"setup --memory", "--memory necesita un valor"},
+		{"setup --accept-eula=perhaps", "--accept-eula"},
+		{"cmd", "entre comillas"},
+		{"cmd say hi", "entre comillas"},
+	} {
+		t.Setenv("LC_ALL", "es")
+		code, out, errOut := call(strings.Fields(tt.args)...)
+		if code != 1 || out != "" || !strings.Contains(errOut, tt.want) || b.calls != nil {
+			t.Errorf("%s: %d %q %q %v", tt.args, code, out, errOut, b.calls)
+		}
+	}
+}
+
+func TestQuote(t *testing.T) {
+	args := []string{"", "plain", "two words", "it's", `"double"`, "$HOME `id` $(id)", `back\slash`, "*", "a;b|c&d>e", "line\nbreak", "ñ", "-x", "!"}
+	out, err := exec.Command("/bin/sh", "-c", "printf '%s\\0' "+quote(args)).Output()
+	must(t, err)
+	if got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"); !slices.Equal(got, args) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestSgRelaunch(t *testing.T) {
+	p := place(t)
+	closed(t, p)
+	bin := t.TempDir()
+	count := filepath.Join(bin, "count")
+	script := "#!/bin/sh\necho \"$1 $2\" >> '" + count + "'\nexec /bin/sh -c \"$3\"\n"
+	must(t, os.WriteFile(filepath.Join(bin, "sg"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	args := []string{"cmd", `say it's "$HOME" and  $(id) \ ñ`}
+
+	for _, tt := range []struct {
+		name, helper, sg string
+		relaunches       int
+		code             int
+	}{
+		{"added after logging in", "print", "", 1, 7},
+		{"it did not help", "useless", "", 1, 1},
+		{"already relaunched", "print-not", "1", 0, 1},
+		{"not in the group", "outsider", "", 0, 1},
+		{"the group is active", "member", "", 0, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			os.Remove(count)
+			cmd := exec.Command(os.Args[0], args...)
+			cmd.Env = append(os.Environ(), helperVar+"="+tt.helper, "MCSCTL_SG="+tt.sg)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			cmd.Run()
+			if code := cmd.ProcessState.ExitCode(); code != tt.code {
+				t.Errorf("exit code %d, want %d: %s", code, tt.code, &stderr)
+			}
+			data, _ := os.ReadFile(count)
+			if got, want := string(data), strings.Repeat("minecraft -c\n", tt.relaunches); got != want {
+				t.Errorf("sg was called with %q, want %q", got, want)
+			}
+			if tt.code == 7 {
+				var got []string
+				if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || !reflect.DeepEqual(got, args) {
+					t.Errorf("arguments %q, want %q (%v)", got, args, err)
+				}
+			} else if !strings.Contains(stderr.String(), "usermod -aG minecraft $USER") {
+				t.Errorf("stderr %q", &stderr)
+			}
+		})
+	}
+}
+
+// installServer puts a server in place that instance.Check accepts.
+func installServer(t *testing.T, dir string) {
+	t.Helper()
+	jar := func(name, body string) []byte {
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		w, err := z.Create(name)
+		must(t, err)
+		io.WriteString(w, body)
+		must(t, z.Close())
+		return b.Bytes()
+	}
+	launcher := jar("install.properties", "fabric-loader-version=0.20.1\ngame-version=26.3\n")
+	game := jar("version.json", `{"id": "26.3", "java_version": 25}`)
+	s256, s1 := sha256.Sum256(launcher), sha1.Sum(game)
+	m := instance.Manifest{
+		Loader: "fabric", GameVersion: "26.3", LoaderVersion: "0.20.1", JavaMajor: 25,
+		LauncherSHA256: hex.EncodeToString(s256[:]), GameJarSHA1: hex.EncodeToString(s1[:]),
+	}
+	must(t, os.MkdirAll(filepath.Dir(instance.GameJar(dir, m)), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "fabric-server-launch.jar"), launcher, 0o644))
+	must(t, os.WriteFile(instance.GameJar(dir, m), game, 0o644))
+	must(t, instance.WriteManifest(dir, m))
+}
+
+// TestSigterm does what systemd does: it signals the service and Minecraft at the
+// same time.
+func TestSigterm(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the service does not run as root")
+	}
+	for name, whole := range map[string]bool{"to both": true, "only to the service": false} {
+		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+			if whole && sig == syscall.SIGINT {
+				continue // the fake server does not save with it
+			}
+			t.Run(sig.String()+" "+name, func(t *testing.T) {
+				p := place(t)
+				installServer(t, p.ServerDir)
+				cmd := exec.Command(mcsctl, "serve")
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				must(t, cmd.Start())
+				defer syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				exited := make(chan error, 1)
+				go func() { exited <- cmd.Wait() }()
+
+				c := api.Dial(p.Socket)
+				var st api.Status
+				for end := time.Now().Add(patience); st.Phase != "running"; time.Sleep(5 * time.Millisecond) {
+					if st, _ = c.Status(t.Context()); time.Now().After(end) {
+						t.Fatalf("never running: %+v\n%s", st, &stderr)
+					}
+				}
+				if st.Version != "9.9" {
+					t.Errorf("version %q", st.Version)
+				}
+				if code, out, errOut := call("cmd", "list"); code != 0 || !strings.Contains(out, "players online") {
+					t.Errorf("%d %q %q", code, out, errOut)
+				}
+				target := cmd.Process.Pid
+				if whole {
+					target = -target
+				}
+				must(t, syscall.Kill(target, sig))
+				select {
+				case err := <-exited:
+					if err != nil {
+						t.Errorf("exit: %v\n%s", err, &stderr)
+					}
+				case <-time.After(patience):
+					t.Fatalf("it does not exit\n%s", &stderr)
+				}
+				if _, err := os.Stat(filepath.Join(p.ServerDir, "saved.txt")); err != nil {
+					t.Error("Minecraft did not save")
+				}
+				if _, err := os.Stat(filepath.Join(p.ServerDir, "two-servers.txt")); err == nil {
+					t.Error("there were two servers at once")
+				}
+				if err := syscall.Kill(-cmd.Process.Pid, 0); err == nil {
+					t.Error("something is still running")
+				}
+				store, _, err := state.Open(filepath.Join(p.StateDir, "state.json"))
+				must(t, err)
+				if s := store.Get(); len(s.Crashes) != 0 || s.StoppedOnPurpose {
+					t.Errorf("state %+v", s)
+				}
+			})
+		}
+	}
+}
+
+func TestServeCheck(t *testing.T) {
+	p := place(t)
+	if code, out, errOut := call("serve", "--check"); code != 0 || errOut != "" {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	if _, err := os.Stat(p.StateDir); err == nil {
+		t.Error("it created the state folder")
+	}
+	must(t, os.WriteFile(p.Config, []byte("[server]\nmemory = \"x\"\n"), 0o644))
+	if code, _, errOut := call("serve", "--check"); code != 1 || !strings.Contains(errOut, "server.memory") {
+		t.Errorf("%d %q", code, errOut)
+	}
+}
