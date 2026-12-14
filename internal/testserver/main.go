@@ -80,6 +80,9 @@ func main() {
 			gameCrash(savedReport)
 		}
 		say("Server thread/INFO", "Stopping server")
+		if mode == "slow-stop" {
+			time.Sleep(delay)
+		}
 		if err := os.WriteFile("saved.txt", []byte("saved"), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, "testserver:", err)
 		}

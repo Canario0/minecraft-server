@@ -121,6 +121,9 @@ var es = map[string]string{
 	"daemon.reload_failed":   "el mcsctl instalado no puede tomar el relevo: %s",
 	"daemon.binary_changes":  "el mcsctl instalado no deja de cambiar",
 	"daemon.reload_console":  "Minecraft no lee o no responde a los comandos que se le han enviado",
+	"daemon.reload_waiting":  "el mcsctl instalado espera para tomar el relevo a que Minecraft termine de arrancar o de pararse, o a que acabe otra operación",
+	"daemon.reload_log":      "los últimos mensajes sobre Minecraft no se pueden escribir en el registro de mcsctl",
+	"daemon.reload_prepare":  "mcsctl no puede preparar el cambio: %s",
 	"daemon.bad_handover":    "esta versión no puede seguir desde mcsctl %s: %s",
 
 	"logs.stale":      "el log ha cambiado y esa parte ya no se encuentra",

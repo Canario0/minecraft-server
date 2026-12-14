@@ -121,6 +121,9 @@ var en = map[string]string{
 	"daemon.reload_failed":   "the installed mcsctl cannot take over: %s",
 	"daemon.binary_changes":  "the installed mcsctl does not stop changing",
 	"daemon.reload_console":  "Minecraft does not read or answer the commands that it was sent",
+	"daemon.reload_waiting":  "the installed mcsctl is waiting to take over until Minecraft finishes starting or stopping, or until another operation ends",
+	"daemon.reload_log":      "the last messages about Minecraft cannot be written to the log of mcsctl",
+	"daemon.reload_prepare":  "mcsctl cannot prepare the change: %s",
 	"daemon.bad_handover":    "this version cannot go on from mcsctl %s: %s",
 
 	"logs.stale":      "the log changed and that part of it cannot be found any more",

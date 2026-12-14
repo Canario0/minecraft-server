@@ -217,6 +217,7 @@ func Check(ctx context.Context, binary string, p Payload) error {
 	if err != nil {
 		return err
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "serve", "--check")
@@ -236,8 +237,10 @@ func Check(ctx context.Context, binary string, p Payload) error {
 		return nil
 	case err == nil:
 		err = errors.New("it does not accept a handoff")
+	case parent.Err() != nil:
+		err = parent.Err()
 	case ctx.Err() != nil:
-		err = ctx.Err()
+		err = fmt.Errorf("it does not answer in %v", checkTimeout)
 	}
 	msg := strings.TrimSpace(string(stderr))
 	if msg == "" {

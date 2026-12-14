@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/paths"
@@ -31,7 +33,8 @@ const (
 	quietLimit = 10 * time.Second
 	// leaveLimit is how long the clients have to leave. Meanwhile nobody is answered.
 	leaveLimit = time.Second
-	// abandonLimit is how long Minecraft has to save if nobody can take care of it.
+	// abandonLimit is how long Minecraft has to save, at least, if nobody can take care
+	// of it. See timeToSave.
 	abandonLimit = 5 * time.Minute
 	maxAttempts  = 5
 )
@@ -143,8 +146,9 @@ func (d *daemon) reload(ctx context.Context) {
 var errBinaryChanged error = api.Fail(http.StatusConflict, "daemon.binary_changes")
 
 func (d *daemon) tryToHandOver(ctx context.Context) error {
+	begin := time.Now()
 	for attempt := 1; ; attempt++ {
-		op, err := d.steady(ctx)
+		op, err := d.steady(ctx, begin)
 		if err != nil {
 			return err
 		}
@@ -158,8 +162,10 @@ func (d *daemon) tryToHandOver(ctx context.Context) error {
 }
 
 // steady waits until there is no operation in progress and Minecraft is neither
-// starting nor stopping, and takes the slot of the operations.
-func (d *daemon) steady(ctx context.Context) (*operation, error) {
+// starting nor stopping, and takes the slot of the operations. If that takes long since
+// begin, the status says it.
+func (d *daemon) steady(ctx context.Context, begin time.Time) (*operation, error) {
+	defer d.reloadWaits.Store(false)
 	ready := func() bool {
 		switch d.sup.Snapshot().Phase {
 		case supervisor.Running, supervisor.Stopped, supervisor.Failed:
@@ -179,6 +185,9 @@ func (d *daemon) steady(ctx context.Context) (*operation, error) {
 		if first {
 			d.log.Print("waiting for what is in progress")
 		}
+		if time.Since(begin) >= d.o.notice {
+			d.reloadWaits.Store(true)
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -196,7 +205,7 @@ func (d *daemon) handOver(ctx context.Context) error {
 	snap := d.sup.Snapshot()
 	offer, err := d.payload(supervisor.Parts{PID: snap.PID, Snapshot: snap})
 	if err != nil {
-		return err
+		return cannotPrepare(err)
 	}
 	offer.Files = map[string]uintptr{fileLock: 0, fileListener: 0}
 	if snap.PID != 0 {
@@ -233,11 +242,11 @@ func (d *daemon) handOver(ctx context.Context) error {
 
 	payload, err := d.payload(parts)
 	if err != nil {
-		return err
+		return cannotPrepare(err)
 	}
 	listener, err := d.listener.File()
 	if err != nil {
-		return err
+		return cannotPrepare(err)
 	}
 	defer listener.Close()
 	files := map[string]*os.File{fileLock: d.lock, fileListener: listener}
@@ -256,6 +265,10 @@ func (d *daemon) handOver(ctx context.Context) error {
 
 func notUsable(err error) error {
 	return api.Fail(http.StatusInternalServerError, "daemon.reload_failed", err.Error())
+}
+
+func cannotPrepare(err error) error {
+	return api.Fail(http.StatusInternalServerError, "daemon.reload_prepare", err.Error())
 }
 
 func sameBinary(a, b os.FileInfo) bool {
@@ -294,7 +307,10 @@ func (d *daemon) quiet(ctx context.Context) (resume func(), err error) {
 func (d *daemon) waitForLog(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, grace)
 	defer cancel()
-	return d.sup.WaitForHook(ctx)
+	if d.sup.WaitForHook(ctx) != nil {
+		return api.Fail(http.StatusInternalServerError, "daemon.reload_log")
+	}
+	return nil
 }
 
 // takeOver goes on with the service of another process that was replaced by this one. in
@@ -304,6 +320,7 @@ func (d *daemon) waitForLog(ctx context.Context) error {
 // error then makes systemd start everything again.
 func takeOver(ctx context.Context, p paths.Paths, version string, o options, in *handoff.Payload, files map[string]*os.File, inErr error) error {
 	l := newLog(o.stderr)
+	got := &inherited{payload: in, files: files}
 	var d *daemon
 	err := func() (err error) {
 		defer func() {
@@ -315,16 +332,16 @@ func takeOver(ctx context.Context, p paths.Paths, version string, o options, in 
 		if inErr != nil {
 			return inErr
 		}
-		h, err := readHandover(in, files)
-		if err != nil {
+		if got.handover, err = readHandover(in, files); err != nil {
 			return err
 		}
-		d, err = open(p, version, o, &inherited{h, in, files})
+		d, err = open(p, version, o, got)
 		return err
 	}()
 	if err != nil {
 		l.Printf("cannot take over, so Minecraft will stop: %s", english(err))
-		abandon(l, in.ChildPID, files[fileStdout])
+		got.closeListener() // or the clients would wait for an answer
+		abandon(l, in.ChildPID, files[fileStdout], timeToSave(p))
 		in.Guard.Dismiss()
 		for _, f := range files { // the lock too, now that Minecraft has ended
 			f.Close()
@@ -336,9 +353,12 @@ func takeOver(ctx context.Context, p paths.Paths, version string, o options, in 
 }
 
 // abandon makes Minecraft save and exit, and waits for it.
-func abandon(l *log.Logger, pid int, stdout *os.File) {
+func abandon(l *log.Logger, pid int, stdout *os.File, limit time.Duration) {
 	if pid <= 0 {
 		return
+	}
+	if err := notify("STOPPING=1\nEXTEND_TIMEOUT_USEC=" + strconv.FormatInt((limit+margin).Microseconds(), 10)); err != nil {
+		l.Printf("cannot notify systemd: %v", err)
 	}
 	// It has not been collected, so the PID is still its own.
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
@@ -360,9 +380,18 @@ func abandon(l *log.Logger, pid int, stdout *os.File) {
 	select {
 	case <-ended:
 		l.Printf("Minecraft has stopped")
-	case <-time.After(abandonLimit):
+	case <-time.After(limit):
 		l.Printf("Minecraft is still saving or does not respond; leaving it")
 	}
+}
+
+// timeToSave is how long to wait for Minecraft when there are no settings in use yet.
+func timeToSave(p paths.Paths) time.Duration {
+	c, _, err := config.Load(p.Config)
+	if err != nil {
+		return abandonLimit
+	}
+	return max(abandonLimit, c.Server.StopTimeout)
 }
 
 // inherited is what a service got from the one before.
@@ -370,6 +399,7 @@ type inherited struct {
 	handover
 	payload *handoff.Payload
 	files   map[string]*os.File
+	socket  *net.UnixListener // from listener
 }
 
 func (in *inherited) parts() supervisor.Parts {
@@ -392,7 +422,18 @@ func (in *inherited) listener() (*net.UnixListener, error) {
 		l.Close()
 		return nil, errors.New("the listener is not of a Unix socket")
 	}
+	in.socket = ul
 	return ul, nil
+}
+
+// closeListener makes the system refuse the clients, also those that were waiting.
+func (in *inherited) closeListener() {
+	if f := in.files[fileListener]; f != nil {
+		f.Close() // again, maybe
+	}
+	if in.socket != nil {
+		in.socket.Close()
+	}
 }
 
 // expectLateList goes on ignoring the answer to a list that the service before sent.

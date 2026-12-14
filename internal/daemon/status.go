@@ -43,7 +43,9 @@ func (d *daemon) warnings() []i18n.Message {
 	if errors.As(problem, &invalid) {
 		warnings = append(warnings, configFix(d.p.Config, invalid)...)
 	}
-	if msgs := d.notReplaced.Load(); msgs != nil {
+	if d.reloadWaits.Load() {
+		warnings = append(warnings, i18n.Message{Key: "daemon.reload_waiting"})
+	} else if msgs := d.notReplaced.Load(); msgs != nil {
 		warnings = append(warnings, *msgs...)
 	}
 	if d.recovered {

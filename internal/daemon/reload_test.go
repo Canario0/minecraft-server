@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -27,6 +28,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 const (
@@ -70,7 +72,8 @@ func (m *machine) serve() *service {
 	t := m.t
 	t.Helper()
 	if os.Getuid() == 0 {
-		t.Skip("the service does not run as root")
+		// Not a skip: all would seem well without having tried a handoff.
+		t.Fatal("this test needs an account that is not root; make test-linux uses one")
 	}
 	root := filepath.Dir(m.p.StateDir)
 	for k, v := range map[string]string{
@@ -225,6 +228,18 @@ func (m *machine) stops() int {
 	return n
 }
 
+// refusesAnother checks that a second service does not start.
+func (s *service) refusesAnother() {
+	s.m.t.Helper()
+	ctx, cancel := context.WithTimeout(s.m.t.Context(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program(oldVersion), "serve")
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) } // if it did start
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "already running") {
+		s.m.t.Errorf("another service: %v %s", err, out)
+	}
+}
+
 // inLate gets to the moment when nobody is in charge. go on ends it.
 func (s *service) inLate() (goOn func()) {
 	s.m.t.Helper()
@@ -360,7 +375,7 @@ func TestReloadBrokenBinary(t *testing.T) {
 		"fails":          {func() { s.script("echo 'it is broken' >&2; exit 1") }, "it is broken"},
 		"says nothing":   {func() { s.script("exit 0") }, "does not accept"},
 		"says nonsense":  {func() { s.script("while :; do echo nonsense; done | head -c 10000000; exit 0") }, "nonsense"},
-		"hangs":          {func() { s.script("sleep 60") }, "deadline"},
+		"hangs":          {func() { s.script("sleep 60") }, "does not answer in 10s"},
 		"not executable": {func() { s.write("#!/bin/sh\nexit 0\n", 0o644) }, "permission denied"},
 		"another kind of machine": {func() {
 			s.write("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x16\x00"+strings.Repeat("\x00", 100), 0o755)
@@ -697,10 +712,7 @@ func TestNobodyGetsInDuringAReload(t *testing.T) {
 	goOn := s.inLate()
 	socket, err := os.Stat(m.p.Socket)
 	must(t, err)
-	out, err := exec.Command(program(oldVersion), "serve").CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "already running") {
-		t.Errorf("another service: %v %s", err, out)
-	}
+	s.refusesAnother()
 	// Who comes now is answered by the next one.
 	var clients sync.WaitGroup
 	for range 10 {
@@ -1028,4 +1040,212 @@ func TestKillJustBeforeAReload(t *testing.T) {
 	if n := len(m.state().Get().Crashes); n != 0 {
 		t.Errorf("%d crashes", n)
 	}
+}
+
+// fill gives every field of a struct a value that is not zero.
+func fill(t *testing.T, v reflect.Value) {
+	t.Helper()
+	switch x := v.Addr().Interface().(type) {
+	case *time.Time:
+		*x = time.Date(2026, 12, 13, 12, 0, 0, 123456789, time.UTC)
+		return
+	case **os.File:
+		*x = os.Stdin
+		return
+	}
+	switch v.Kind() {
+	case reflect.Struct:
+		for i := range v.NumField() {
+			fill(t, v.Field(i))
+		}
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 2, 2))
+		for i := range v.Len() {
+			fill(t, v.Index(i))
+		}
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.String:
+		v.SetString("a \xc3\xb1 \"b\"")
+	case reflect.Int, reflect.Int64:
+		v.SetInt(7)
+	case reflect.Uint8, reflect.Uint64:
+		v.SetUint(7)
+	default:
+		t.Fatalf("fill does not know about %s", v.Type())
+	}
+}
+
+// Everything must get to the other side. A new field of either type has to be passed
+// on, or this fails.
+func TestNothingIsLostInTheHandover(t *testing.T) {
+	var sent supervisor.Parts
+	fill(t, reflect.ValueOf(&sent).Elem())
+	sent.Snapshot.Phase = supervisor.Running
+	sent.Snapshot.PID = sent.PID
+	sent.Snapshot.RSSBytes = 0 // it is measured each time
+	d := &daemon{version: "7.0", recovered: true}
+	d.heap.Store(1 << 30)
+	d.gameAddr.Store("127.0.0.1:25565")
+	d.setLate(runOf(sent.Snapshot))
+
+	payload, err := d.payload(sent)
+	must(t, err)
+	payload.Files = map[string]uintptr{fileLock: 3, fileListener: 4, fileStdin: 5, fileStdout: 6}
+	data, err := json.Marshal(payload)
+	must(t, err)
+	var got handoff.Payload
+	must(t, json.Unmarshal(data, &got))
+	h, err := readHandover(&got, got.Files)
+	must(t, err)
+	in := &inherited{handover: h, payload: &got, files: map[string]*os.File{fileStdin: sent.Stdin, fileStdout: sent.Stdout}}
+
+	before, after := reflect.ValueOf(sent), reflect.ValueOf(in.parts())
+	for i := range before.NumField() {
+		if b, a := before.Field(i).Interface(), after.Field(i).Interface(); !reflect.DeepEqual(a, b) {
+			t.Errorf("Parts.%s is %+v, it was %+v", before.Type().Field(i).Name, a, b)
+		}
+	}
+	for i, v := 0, reflect.ValueOf(h); i < v.NumField(); i++ {
+		if v.Field(i).IsZero() {
+			t.Errorf("handover.%s is lost", v.Type().Field(i).Name)
+		}
+	}
+	if h.Version != "7.0" || h.Heap != 1<<30 || h.GameAddr != "127.0.0.1:25565" {
+		t.Errorf("%+v", h)
+	}
+}
+
+// With the exit status 0 of a stop, only what it said before tells that it crashed.
+func TestReloadBetweenACrashAndItsExit(t *testing.T) {
+	m := newMachine(t)
+	s := m.serveRunning()
+	first := s.java()
+	_, err := s.Command(t.Context(), "crashing")
+	must(t, err)
+	s.install(program(newVersion))
+	s.reload()
+	s.Command(t.Context(), "stop")
+	eventually(t, "a restart", func() bool { return s.java() != first && s.status().Phase == "running" })
+	if st := m.state().Get(); len(st.Crashes) != 1 || st.StoppedOnPurpose {
+		t.Errorf("%+v", st)
+	}
+	if !strings.Contains(m.logged(), "crash-2026-12-13_22.33.22-server.txt") {
+		t.Error("the report is not in the log")
+	}
+}
+
+func TestReloadKeepsTheNoticeOfADamagedState(t *testing.T) {
+	m := newMachine(t)
+	must(t, os.MkdirAll(m.p.StateDir, 0o755))
+	must(t, os.WriteFile(statePath(m.p), []byte("{"), 0o644))
+	s := m.serve()
+	for _, v := range []string{oldVersion, newVersion} {
+		st := s.status()
+		if st.Version != v || !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "daemon.state_recovered" }) {
+			t.Errorf("%s: %+v", v, st)
+		}
+		if v == oldVersion {
+			s.install(program(newVersion))
+			s.reload()
+		}
+	}
+}
+
+// While Minecraft saves because nobody could take over, clients are told at once that
+// there is no service, systemd is asked for time, and another service cannot start.
+func TestNobodyWaitsForAFailedTakeOver(t *testing.T) {
+	m := newMachine(t)
+	m.writeConfig("[server]\nstop_timeout = \"400s\"\n")
+	t.Setenv("FAKE_MODE", "slow-stop")
+	t.Setenv("FAKE_DELAY", "6s")
+	s := m.serveRunning()
+	notified := filepath.Join(filepath.Dir(m.p.StateDir), "n")
+	l, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: notified, Net: "unixgram"})
+	must(t, err)
+	defer l.Close()
+	s.script(`[ "$check" ] || { MCSCTL_HANDOFF=$(echo "$MCSCTL_HANDOFF" | sed 's/"format":1/"format":99/'); export MCSCTL_HANDOFF NOTIFY_SOCKET="` + notified + `"; touch "$LATE_BEGUN"; sleep 0.5; }; exec "$LATE_REAL" "$@"`)
+	s.signal(syscall.SIGHUP)
+	eventually(t, "the new program starts", func() bool { _, err := os.Stat(os.Getenv("LATE_BEGUN")); return err == nil })
+	for range 5 { // the first ones connect before it fails
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		if _, err := s.Status(ctx); err != api.ErrNoDaemon && err != api.ErrInterrupted {
+			t.Errorf("a client got %v", err)
+		}
+		cancel()
+	}
+	if !strings.Contains(m.logged(), "cannot take over") {
+		t.Error("it has not failed yet")
+	}
+	s.refusesAnother()
+	if _, err := os.Stat(filepath.Join(m.p.ServerDir, "saved.txt")); err == nil {
+		t.Error("this test is too slow: Minecraft has already ended")
+	}
+	b := make([]byte, 100)
+	l.SetReadDeadline(time.Now().Add(time.Second))
+	if n, err := l.Read(b); err != nil || string(b[:n]) != "STOPPING=1\nEXTEND_TIMEOUT_USEC=410000000" {
+		t.Errorf("systemd was told %q %v", b[:n], err)
+	}
+	s.ended()
+	s.saved()
+}
+
+func TestTimeToSave(t *testing.T) {
+	m := newMachine(t)
+	for text, want := range map[string]time.Duration{
+		"": abandonLimit, "[server]\nstop_timeout = \"10s\"\n": abandonLimit,
+		"[server]\nstop_timeout = \"20m\"\n": 20 * time.Minute, "nonsense": abandonLimit,
+	} {
+		m.writeConfig(text)
+		if got := timeToSave(m.p); got != want {
+			t.Errorf("%q: %v, want %v", text, got, want)
+		}
+	}
+	must(t, os.Remove(m.p.Config))
+	if got := timeToSave(m.p); got != abandonLimit {
+		t.Errorf("without settings: %v", got)
+	}
+}
+
+// Minecraft may never finish stopping, and then the handoff waits for ever.
+func TestStatusSaysThatAHandoffWaits(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
+	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.o.notice = time.Second
+	m.o.binary = filepath.Join(t.TempDir(), "missing")
+	r := m.boot()
+	r.until("running")
+	wantKey(t, r.Stop(t.Context()), "supervisor.stop_timeout")
+	done := make(chan struct{})
+	go func() { defer close(done); r.d.reload(t.Context()) }()
+	time.Sleep(100 * time.Millisecond)
+	if keys := warningKeys(r.status()); len(keys) != 0 {
+		t.Errorf("too soon: %v", keys)
+	}
+	eventually(t, "the warning", func() bool { return slices.Equal(warningKeys(r.status()), []string{"daemon.reload_waiting"}) })
+	must(t, r.Kill(t.Context()))
+	<-done
+	if keys := warningKeys(r.status()); !slices.Equal(keys, []string{"daemon.not_replaced", "daemon.reload_failed"}) {
+		t.Errorf("afterwards: %v", keys)
+	}
+}
+
+// blocked is a writer that blocks until it is closed.
+type blocked chan struct{}
+
+func (s blocked) Write(p []byte) (int, error) { <-s; return len(p), nil }
+
+func TestReloadSaysThatTheLogIsStuck(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	w := make(blocked)
+	r.d.log.SetOutput(w)
+	defer close(w)
+	go r.d.sup.Start(t.Context())
+	r.until("running")
+	wantKey(t, r.d.waitForLog(t.Context()), "daemon.reload_log")
 }

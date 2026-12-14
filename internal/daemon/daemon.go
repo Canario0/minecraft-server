@@ -58,6 +58,7 @@ type options struct {
 	recheck      time.Duration    // between looks at whether those that were found still are
 	binary       string           // the program to hand over to, an absolute path
 	signals      *handoff.Signals // may be nil
+	notice       time.Duration    // how long a handoff waits before the status says it
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -73,7 +74,7 @@ func Run(p paths.Paths, version string) error {
 		poll: 100 * time.Millisecond, quiet: 300 * time.Millisecond, maxReply: 3 * time.Second,
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,
-		binary: binaryPath(), signals: signals,
+		binary: binaryPath(), signals: signals, notice: time.Minute,
 	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
@@ -118,6 +119,7 @@ type daemon struct {
 	stopped chan struct{} // closed when a shutdown has stopped Minecraft
 
 	handing     atomic.Bool                    // a handoff is about to happen, so no command begins
+	reloadWaits atomic.Bool                    // one has been waiting for long
 	notReplaced atomic.Pointer[[]i18n.Message] // why the last handoff failed, or nil
 
 	adminMu sync.Mutex // held while the pending administrator is being added
