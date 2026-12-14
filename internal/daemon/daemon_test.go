@@ -107,7 +107,6 @@ func newMachine(t *testing.T) *machine {
 		uid: 1000, fabric: m.down, stderr: f, now: time.Now, poll: time.Millisecond,
 		quiet: 300 * time.Millisecond, maxReply: 3 * time.Second, restartDelay: time.Hour,
 		account: account{uid: os.Getuid()}, scanEvery: time.Hour, recheck: time.Hour,
-		players: playerTimes{look: 5 * time.Millisecond, ping: 20 * time.Millisecond, reuse: 10 * time.Millisecond, settle: 10 * time.Millisecond, gap: 20 * time.Millisecond},
 	}
 	return m
 }

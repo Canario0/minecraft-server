@@ -24,9 +24,10 @@ type Status struct {
 	Loader       string         `json:"loader"`
 	GameVersion  string         `json:"game_version"`
 	Since        time.Time      `json:"since"`
-	Configured   bool           `json:"configured"` // there is a server with a valid manifest
-	Players      *Players       `json:"players"`    // nil when unknown
-	RSSBytes     uint64         `json:"rss_bytes"`  // 0 when unknown
+	Configured   bool           `json:"configured"`    // there is a server with a valid manifest
+	PlayersAsked bool           `json:"players_asked"` // without it Players says nothing
+	Players      *Players       `json:"players"`       // nil when unknown
+	RSSBytes     uint64         `json:"rss_bytes"`     // 0 when unknown
 	MaxHeapBytes uint64         `json:"max_heap_bytes"`
 	Warnings     []i18n.Message `json:"warnings"`
 	History      []state.Event  `json:"history"` // newest first
@@ -36,7 +37,7 @@ type Status struct {
 type Players struct {
 	Online int      `json:"online"`
 	Max    int      `json:"max"`
-	Names  []string `json:"names"` // all of them, or nil when unknown
+	Names  []string `json:"names"` // all of them, or nil if only the count is known
 }
 
 // SetupRequest asks for a new server. Version, Memory and Admin may be empty:

@@ -120,11 +120,14 @@ type fakeBackend struct {
 	page   func() (logs.Page, error)
 	follow func() error
 	status func() api.Status
+	// Whether somebody has asked for the players.
+	players bool
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
 
-func (b *fakeBackend) Status() api.Status {
+func (b *fakeBackend) Status(players bool) api.Status {
+	b.players = b.players || players
 	if b.status != nil {
 		return b.status()
 	}
@@ -207,6 +210,24 @@ func TestControl(t *testing.T) {
 		code, out, errOut = call(tt.args...)
 		if code != 1 || strings.Contains(out, tt.output) || errOut != "Error: the server is not running\nError: disk\n" {
 			t.Errorf("%v failing: %d %q %q", tt.args, code, out, errOut)
+		}
+	}
+}
+
+func TestOnlyStatusAsksForThePlayers(t *testing.T) {
+	p := place(t)
+	must(t, os.MkdirAll(filepath.Join(p.ServerDir, "logs"), 0o755))
+	b := &fakeBackend{}
+	serve(t, p, b)
+	for _, args := range [][]string{{"start"}, {"stop"}, {"restart"}, {"cmd", "say hi"}, {"setup", "--accept-eula"}, {"logs"}} {
+		if code, _, errOut := call(args...); code != 0 || b.players {
+			t.Errorf("%v: %d %s, players %v", args, code, errOut, b.players)
+		}
+	}
+	for _, args := range [][]string{{"status"}, {"status", "--json"}} {
+		b.players = false
+		if call(args...); !b.players {
+			t.Errorf("%v does not ask for the players", args)
 		}
 	}
 }

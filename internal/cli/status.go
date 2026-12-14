@@ -34,7 +34,7 @@ func (a *app) status() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), statusTimeout)
 			defer cancel()
-			st, err := api.Dial(a.p.Socket).Status(ctx)
+			st, err := api.Dial(a.p.Socket).StatusWithPlayers(ctx)
 			if errors.Is(err, context.DeadlineExceeded) {
 				err = fail("cli.no_answer")
 			}

@@ -102,6 +102,8 @@ var es = map[string]string{
 	"daemon.bad_state":       "el estado guardado en %s no es válido: %s",
 	"daemon.state_recovered": "el estado guardado estaba dañado: se ha empezado uno nuevo y el anterior está en %s",
 	"daemon.fix_config":      "arregla los ajustes con: sudoedit %s",
+	"daemon.config_access":   "el servicio se ejecuta con el usuario %s, que debe poder leer %s. Permítelo con: sudo chmod %s %s",
+	"daemon.config_folder":   "%s debe ser un fichero. Aparta esa carpeta con: sudo mv %s %s",
 	"daemon.wrong_user":      "el servicio no se ejecuta con el usuario %s. Pon User=%s en la unidad, con: sudo systemctl edit mcsctl, y reinícialo, lo que también reinicia Minecraft: sudo systemctl restart mcsctl",
 	"daemon.foreign_files":   "%s ficheros no son del usuario %s. Arréglalo con: sudo chown -R %s %s",
 	"daemon.foreign_file":    "1 fichero no es del usuario %s. Arréglalo con: sudo chown -R %s %s",

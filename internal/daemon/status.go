@@ -3,6 +3,8 @@ package daemon
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"syscall"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
@@ -10,13 +12,16 @@ import (
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
-// Status never waits for an operation, and at most half a second for Minecraft.
-func (d *daemon) Status() api.Status {
+// Status never waits for an operation, and less than a second for Minecraft.
+func (d *daemon) Status(players bool) api.Status {
 	snap := d.sup.Snapshot()
 	st := api.Status{
 		Phase: string(snap.Phase), Since: snap.Since, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
-		Warnings: d.warnings(), History: d.state.Get().History, Players: d.playersNow(runOf(snap)),
+		Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
+	}
+	if players {
+		st.Players = d.playersNow(runOf(snap))
 	}
 	if snap.PID != 0 {
 		st.MaxHeapBytes = d.heap.Load()
@@ -35,8 +40,8 @@ func (d *daemon) warnings() []i18n.Message {
 	problem := d.settings.get().Problem()
 	warnings := api.Messages(problem)
 	var invalid *config.ProblemError
-	if errors.As(problem, &invalid) && invalid.Msg.Key != "config.unreadable" {
-		warnings = append(warnings, i18n.Message{Key: "daemon.fix_config", Args: []string{shellQuote(d.p.Config)}})
+	if errors.As(problem, &invalid) {
+		warnings = append(warnings, configFix(d.p.Config, invalid)...)
 	}
 	if d.recovered {
 		warnings = append(warnings, d.recoveredMessage())
@@ -52,4 +57,28 @@ func (d *daemon) warnings() []i18n.Message {
 
 func (d *daemon) recoveredMessage() i18n.Message {
 	return i18n.Message{Key: "daemon.state_recovered", Args: []string{statePath(d.p) + ".bad"}}
+}
+
+// configFix says how to fix a problem with the file at path, if that is known.
+func configFix(path string, problem *config.ProblemError) []i18n.Message {
+	say := func(key string, args ...string) []i18n.Message { return []i18n.Message{{Key: key, Args: args}} }
+	switch {
+	case problem.Msg.Key != "config.unreadable":
+		return say("daemon.fix_config", shellQuote(path))
+	case errors.Is(problem, syscall.EISDIR):
+		return say("daemon.config_folder", path, shellQuote(path), shellQuote(path+".old"))
+	case !errors.Is(problem, os.ErrPermission):
+		return nil
+	}
+	// Either the file cannot be read or one of its folders cannot be entered: the
+	// first one in which nothing can be found.
+	user := userName(os.Getuid())
+	target, permission := path, "a+r"
+	for {
+		if _, err := os.Stat(target); !errors.Is(err, os.ErrPermission) {
+			break
+		}
+		target, permission = filepath.Dir(target), "a+rx" // r to follow its changes
+	}
+	return say("daemon.config_access", user, path, permission, shellQuote(target))
 }

@@ -44,9 +44,18 @@ func Dial(socket string) *Client {
 	}}}
 }
 
+// Status returns everything but the players. It costs little.
 func (c *Client) Status(ctx context.Context) (Status, error) {
 	var st Status
 	err := c.call(ctx, http.MethodGet, "/v1/status", nil, &st)
+	return st, err
+}
+
+// StatusWithPlayers is Status with the players. It can take almost a second, and if
+// there are any Minecraft writes them in its log each time.
+func (c *Client) StatusWithPlayers(ctx context.Context) (Status, error) {
+	var st Status
+	err := c.call(ctx, http.MethodGet, "/v1/status?players=yes", nil, &st)
 	return st, err
 }
 

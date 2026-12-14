@@ -74,7 +74,12 @@ func (b *fakeBackend) do(name, user string) error {
 	return nil
 }
 
-func (b *fakeBackend) Status() Status          { return b.status }
+func (b *fakeBackend) Status(players bool) Status {
+	st := b.status
+	st.PlayersAsked = players
+	return st
+}
+
 func (b *fakeBackend) Start(user string) error { return b.do("start", user) }
 func (b *fakeBackend) Stop(user string) error  { return b.do("stop", user) }
 func (b *fakeBackend) Restart(user string) error {
@@ -183,6 +188,10 @@ func TestStatusRoundTrip(t *testing.T) {
 	s := serve(t, b)
 	got, err := Dial(s.socket).Status(t.Context())
 	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	want.PlayersAsked = true
+	if got, err = Dial(s.socket).StatusWithPlayers(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
 	}
 	b.status = Status{Phase: "stopped"}

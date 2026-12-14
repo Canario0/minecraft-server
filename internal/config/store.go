@@ -134,7 +134,7 @@ func (s *Store) reload() (Config, bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// Forget what was seen: the same content may well come back readable.
-		s.problem = &ProblemError{Msg: i18n.Message{Key: "config.unreadable", Args: []string{err.Error()}}}
+		s.problem = &ProblemError{Msg: i18n.Message{Key: "config.unreadable", Args: []string{err.Error()}}, Err: err}
 		s.readFailed, s.seen = true, ""
 		return s.cur, false
 	}

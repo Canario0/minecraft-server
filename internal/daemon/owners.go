@@ -105,11 +105,20 @@ func isForeign(path string, uid int) bool {
 	return ok && int(st.Uid) != uid
 }
 
+// userName returns the name of an account, or its number if it has none.
+func userName(uid int) string {
+	id := strconv.Itoa(uid)
+	if u, err := user.LookupId(id); err == nil {
+		return u.Username
+	}
+	return id
+}
+
 func (d *daemon) foreignMessage(n int64) i18n.Message {
-	name := strconv.Itoa(d.o.account.uid)
+	name := userName(d.o.account.uid)
 	owner := name
-	if u, err := user.LookupId(name); err == nil {
-		name, owner = u.Username, u.Username+":" // and its group
+	if owner != strconv.Itoa(d.o.account.uid) {
+		owner += ":" // and its group
 	}
 	dir := d.p.ServerDir
 	if real, err := filepath.EvalSymlinks(dir); err == nil {

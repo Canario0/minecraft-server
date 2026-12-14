@@ -29,7 +29,9 @@ const (
 // according to the kernel. The methods are called concurrently. An *Error
 // chooses the status of the response; see writeError for the others.
 type Backend interface {
-	Status() Status
+	// Status only looks for the players if it is told to, because that makes
+	// Minecraft write a line in its log if there are any.
+	Status(players bool) Status
 	Start(user string) error
 	Stop(user string) error
 	Restart(user string) error
@@ -240,7 +242,11 @@ func action(do func(Backend, string) error) func(*handler, *response, *request) 
 }
 
 func (h *handler) status(w *response, r *request) error {
-	writeJSON(w, http.StatusOK, h.b.Status())
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, h.b.Status(v.Get("players") == "yes"))
 	return nil
 }
 

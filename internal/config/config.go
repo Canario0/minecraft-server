@@ -61,9 +61,13 @@ type Revision string
 var ErrChanged = errors.New("config changed on disk")
 
 // ProblemError is a config problem with a translatable description.
-type ProblemError struct{ Msg i18n.Message }
+type ProblemError struct {
+	Msg i18n.Message
+	Err error // the cause, if it was not the content of the file
+}
 
 func (e *ProblemError) Error() string         { return i18n.New("en").M(e.Msg) }
+func (e *ProblemError) Unwrap() error         { return e.Err }
 func (e *ProblemError) Message() i18n.Message { return e.Msg }
 
 func problem(key string, args ...string) error {

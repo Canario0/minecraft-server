@@ -166,6 +166,7 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 func (d *daemon) ask(user, line string) ([]string, error) {
 	d.console.RLock()
 	defer d.console.RUnlock()
+	late := d.owesList(runOf(d.sup.Snapshot()))
 	output, cancel := d.sup.Subscribe()
 	defer cancel()
 	if err := d.sup.Send(line); err != nil {
@@ -180,6 +181,10 @@ func (d *daemon) ask(user, line string) ([]string, error) {
 	for size < maxReplyBytes {
 		select {
 		case l := <-output:
+			if _, ok := listAnswer(l); ok && late { // it was for us
+				late = false
+				continue
+			}
 			lines = append(lines, l)
 			size += len(l) + 1
 		case <-time.After(d.o.quiet):

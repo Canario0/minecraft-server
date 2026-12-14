@@ -55,7 +55,6 @@ type options struct {
 	account      account
 	scanEvery    time.Duration // between searches for the files of others
 	recheck      time.Duration // between looks at whether those that were found still are
-	players      playerTimes
 }
 
 // Run is the service. It returns when ctx ends, after stopping Minecraft, or
@@ -67,7 +66,7 @@ func Run(ctx context.Context, p paths.Paths, version string) error {
 		uid: os.Getuid(), fabric: client, stderr: os.Stderr, now: time.Now,
 		poll: 100 * time.Millisecond, quiet: 300 * time.Millisecond, maxReply: 3 * time.Second,
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
-		scanEvery: time.Hour, recheck: 10 * time.Second, players: usualPlayerTimes(),
+		scanEvery: time.Hour, recheck: 10 * time.Second,
 	})
 }
 
@@ -100,7 +99,7 @@ type daemon struct {
 	players   players
 	gameAddr  atomic.Value // a string: where the last Java that was launched listens
 	foreign   atomic.Int64 // files of others in the server folder
-	// console is held by our own list until it is answered, and shared by the
+	// console is held by our own list while it is waited for, and shared by the
 	// commands that have an answer to collect.
 	console sync.RWMutex
 	stopped chan struct{} // closed when a shutdown has stopped Minecraft
@@ -159,7 +158,6 @@ func open(p paths.Paths, version string, o options) (_ *daemon, err error) {
 	d.http = api.NewServer(d, d.log)
 	d.autoStart()
 	d.watchAdmin()
-	d.watchPlayers()
 	d.watchOwners()
 	return d, nil
 }

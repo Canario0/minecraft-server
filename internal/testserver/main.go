@@ -6,7 +6,7 @@
 //	FAKE_DELAY  how long slow takes to start and crash-later to crash
 //
 // Every mode answers to these console commands: list, with the players in the lines
-// of players.txt, log, which logs the rest of the line, say, whitelist add, op,
+// of players.txt and after what waitForLate does, log, which logs the rest of the line, say, whitelist add, op,
 // stop, crash, which exits with code 1, and crash-report and crash-unsaved, which
 // fail like the game itself, with code 0. SIGTERM says that it stops, writes
 // saved.txt and exits with code 143. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
@@ -181,6 +181,7 @@ func console(mode string) {
 		cmd, rest, _ := strings.Cut(strings.TrimPrefix(in.Text(), "/"), " ")
 		switch cmd {
 		case "list":
+			waitForLate()
 			players := readPlayers()
 			say("Server thread/INFO", fmt.Sprintf("System chat: There are %d of a max of 20 players online: %s", len(players), strings.Join(players, ", ")))
 		case "log":
@@ -215,6 +216,19 @@ func console(mode string) {
 		}
 	}
 	os.Exit(1)
+}
+
+// waitForLate logs the lines of late.txt, if there is one, and waits until it is gone.
+func waitForLate() {
+	data, err := os.ReadFile("late.txt")
+	if err == nil && len(data) > 0 {
+		for text := range strings.Lines(string(data)) {
+			say("Server thread/INFO", strings.TrimSuffix(text, "\n"))
+		}
+	}
+	for ; err == nil; _, err = os.Stat("late.txt") {
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func readPlayers() []string {
