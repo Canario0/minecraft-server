@@ -273,7 +273,7 @@ func TestReloadKeepsMinecraft(t *testing.T) {
 	if after.Version != newVersion || before.Version != oldVersion {
 		t.Errorf("version %s, it was %s", after.Version, before.Version)
 	}
-	if after.Phase != "running" || !after.Since.Equal(before.Since) || after.MaxHeapBytes != 1<<30 || len(after.Warnings) != 0 {
+	if after.Phase != "running" || !after.Since.Equal(before.Since) || !after.Started.Equal(before.Started) || after.MaxHeapBytes != 1<<30 || len(after.Warnings) != 0 {
 		t.Errorf("%+v\nit was\n%+v", after, before)
 	}
 	if s.java() != java || !strings.Contains(m.logged(), fmt.Sprintf("goes on from 1.0.0; minecraft: running, PID %d\n", java)) {
@@ -817,7 +817,7 @@ func TestReloadWaitsForWhatIsInProgress(t *testing.T) {
 	if st := s.status(); st.Version != newVersion || st.Phase != "stopping" {
 		t.Errorf("it did not wait: %+v", st)
 	}
-	must(t, s.Kill(t.Context(), s.status().Since))
+	must(t, s.Kill(t.Context(), s.status().Started))
 	eventually(t, "the handoff", func() bool { return s.status().Version == oldVersion })
 	if st := s.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose {
 		t.Errorf("%+v", st)
@@ -841,7 +841,7 @@ func TestReloadWithoutMinecraft(t *testing.T) {
 				s.install(program(v))
 				s.reload()
 				after := s.status()
-				if after.Version != v || after.Phase != tt.phase || !after.Since.Equal(before.Since) || after.Configured != before.Configured {
+				if after.Version != v || after.Phase != tt.phase || !after.Since.Equal(before.Since) || !after.Started.Equal(before.Started) || after.Configured != before.Configured {
 					t.Errorf("%+v, it was %+v", after, before)
 				}
 			}
@@ -1020,19 +1020,16 @@ func TestOtherVersionsOfTheHandover(t *testing.T) {
 
 func TestKillJustBeforeAReload(t *testing.T) {
 	m := newMachine(t)
-	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
-	t.Setenv("FAKE_MODE", "ignore-stop")
 	s := m.serveRunning()
 	s.install(program(newVersion))
 	for range 5 {
-		wantKey(t, s.Stop(t.Context()), "supervisor.stop_timeout")
-		since := s.status().Since
+		run := s.status().Started // the handoff does not change it
 		s.signal(syscall.SIGHUP)
 		time.Sleep(time.Duration(rand.IntN(40)) * time.Millisecond)
-		err := s.Kill(t.Context(), since)
+		err := s.Kill(t.Context(), run)
 		var e *api.Error
 		if errors.As(err, &e) && e.Code == http.StatusConflict || err == api.ErrInterrupted {
-			eventually(t, "it can be ended", func() bool { return s.Kill(t.Context(), since) == nil })
+			eventually(t, "it can be ended", func() bool { return s.Kill(t.Context(), run) == nil })
 		} else if err != nil {
 			t.Fatal(err)
 		}
@@ -1229,7 +1226,7 @@ func TestStatusSaysThatAHandoffWaits(t *testing.T) {
 		t.Errorf("too soon: %v", keys)
 	}
 	eventually(t, "the warning", func() bool { return slices.Equal(warningKeys(r.status()), []string{"daemon.reload_waiting"}) })
-	must(t, r.Kill(t.Context(), r.status().Since))
+	must(t, r.Kill(t.Context(), r.status().Started))
 	<-done
 	if keys := warningKeys(r.status()); !slices.Equal(keys, []string{"daemon.not_replaced", "daemon.reload_failed"}) {
 		t.Errorf("afterwards: %v", keys)

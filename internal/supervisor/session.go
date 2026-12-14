@@ -73,11 +73,12 @@ func (ss *session) end(in intent) {
 
 // process is a running Java.
 type process struct {
-	os     *os.Process
-	stdin  input
-	stdout *os.File
-	read   chan struct{} // closed when nobody reads stdout any more; another one after Resume
-	ended  bool          // it is being collected, so it cannot be handed over; guarded by Supervisor.mu
+	os      *os.Process
+	started time.Time
+	stdin   input
+	stdout  *os.File
+	read    chan struct{} // closed when nobody reads stdout any more; another one after Resume
+	ended   bool          // it is being collected, so it cannot be handed over; guarded by Supervisor.mu
 
 	newWorld bool // it has to create the world
 	killed   bool // by Kill; guarded by Supervisor.mu
@@ -269,7 +270,7 @@ func (s *Supervisor) exec(ss *session, name string, args []string) (*process, er
 		stdoutR.Close()
 		return nil, err
 	}
-	p := &process{os: cmd.Process, stdin: input{f: stdinW}, stdout: stdoutR}
+	p := &process{os: cmd.Process, started: s.o.Now(), stdin: input{f: stdinW}, stdout: stdoutR}
 	s.proc, s.termedAt, s.gaveUp = p, time.Time{}, false
 	s.startReading(p, newConsole(stdoutR))
 	return p, nil

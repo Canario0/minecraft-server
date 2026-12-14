@@ -43,7 +43,7 @@ func newService() *service {
 	return &service{
 		st: api.Status{
 			Phase: "running", Configured: true, Loader: "fabric", GameVersion: "26.3", Version: "1.0.0",
-			Since: time.Now().Add(-76 * time.Hour), RSSBytes: 31 * (1 << 30) / 10, MaxHeapBytes: 6 << 30,
+			Since: time.Now().Add(-76 * time.Hour), Started: time.Now().Add(-77 * time.Hour), RSSBytes: 31 * (1 << 30) / 10, MaxHeapBytes: 6 << 30,
 		},
 		players: &api.Players{Online: 3, Max: 20, Names: []string{"Ana", "Luis", "Pepe"}},
 		fails:   map[string]error{}, waits: map[string]chan struct{}{}, changed: make(chan struct{}), epoch: "latest.log",
@@ -135,8 +135,8 @@ func (s *service) StatusWithPlayers(context.Context) (api.Status, error) { retur
 func (s *service) Start(ctx context.Context) error                       { return s.do(ctx, "start") }
 func (s *service) Stop(ctx context.Context) error                        { return s.do(ctx, "stop") }
 func (s *service) Restart(ctx context.Context) error                     { return s.do(ctx, "restart") }
-func (s *service) Kill(ctx context.Context, since time.Time) error {
-	s.change(func() { s.killed = since })
+func (s *service) Kill(ctx context.Context, started time.Time) error {
+	s.change(func() { s.killed = started })
 	return s.do(ctx, "kill")
 }
 

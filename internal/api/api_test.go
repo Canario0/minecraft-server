@@ -180,7 +180,7 @@ func TestStatusRoundTrip(t *testing.T) {
 	at := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	want := Status{
 		Phase: "failed", Reason: i18n.Message{Key: "supervisor.crashed", Args: []string{"1"}},
-		Loader: "fabric", GameVersion: "26.3", Since: at, Configured: true,
+		Loader: "fabric", GameVersion: "26.3", Since: at, Started: at.Add(-time.Second), Configured: true,
 		Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}}, RSSBytes: 1, MaxHeapBytes: 2,
 		Warnings: []i18n.Message{{Key: "config.unknown_setting", Args: []string{"x"}}},
 		History:  []state.Event{{At: at, User: "ana", Action: "stop", Detail: "d"}},

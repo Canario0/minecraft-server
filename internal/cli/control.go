@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -28,6 +29,7 @@ func (a *app) start() *cobra.Command {
 
 func (a *app) stop() *cobra.Command {
 	cmd := a.action("stop", "cli.stopping", "cli.stopped", (*api.Client).Stop)
+	cmd.Long = a.text.T("cli.stop_long")
 	var force, yes bool
 	cmd.Flags().BoolVar(&force, "force", false, a.text.T("cli.flag.force"))
 	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
@@ -45,25 +47,29 @@ func (a *app) stop() *cobra.Command {
 func (a *app) forceStop(ctx context.Context, yes bool) error {
 	c := api.Dial(a.p.Socket)
 	st, err := c.Status(ctx)
+	if err == nil && !yes && a.terminal() && st.Phase == string(supervisor.Running) {
+		st, err = c.StatusWithPlayers(ctx)
+	}
 	if err != nil {
 		return err
 	}
 	if phase := supervisor.Phase(st.Phase); phase == supervisor.Stopped || phase == supervisor.Failed {
 		return supervisor.ErrNotRunning
 	}
-	if !st.StopOverdue { // the service would refuse, so do not ask for nothing
-		return fail("daemon.stop_first")
-	}
 	if !yes {
 		if !a.terminal() {
 			return fail("cli.needs_yes")
+		}
+		a.say("cli.force_warning")
+		if st.Players != nil {
+			a.line(present.Connected(a.text, st.Players))
 		}
 		if !a.confirm("cli.force_confirm") {
 			return fail("cli.nothing_done")
 		}
 	}
 	a.say("cli.forcing")
-	if err := c.Kill(ctx, st.Since); err != nil {
+	if err := c.Kill(ctx, st.Started); err != nil {
 		return err
 	}
 	for { // Kill does not wait

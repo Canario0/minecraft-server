@@ -28,8 +28,8 @@ type Backend interface {
 	Start(context.Context) error
 	Stop(context.Context) error
 	Restart(context.Context) error
-	// Kill is for the Minecraft that began to stop at since.
-	Kill(_ context.Context, since time.Time) error
+	// Kill is for the Minecraft that was launched at started.
+	Kill(_ context.Context, started time.Time) error
 	Command(context.Context, string) ([]string, error)
 	Logs(context.Context, *logs.Cursor, int) (logs.Page, error)
 	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)

@@ -65,7 +65,7 @@ func TestHandOverRunning(t *testing.T) {
 		wait(t, lines, fmt.Sprint("[Server] ", i))
 		cancel()
 	}
-	if after := h.Snapshot(); after.Phase != Running || after.PID != before.PID || !after.Since.Equal(before.Since) || after.Reason.Key != "" {
+	if after := h.Snapshot(); after.Phase != Running || after.PID != before.PID || !after.Since.Equal(before.Since) || !after.Started.Equal(before.Started) || after.Started.IsZero() || after.Reason.Key != "" {
 		t.Errorf("%+v, it was %+v", after, before)
 	}
 	h.drained()
@@ -487,4 +487,24 @@ func TestHandOverLeaksNothing(t *testing.T) {
 	if n := openFiles(t); n > files {
 		t.Errorf("%d open files, there were %d", n, files)
 	}
+}
+
+// The version before may not say when Java was launched. It must still be told from
+// the next one, and keep the same answer through other handoffs.
+func TestAdoptWithoutStarted(t *testing.T) {
+	h := newHarness(t, "normal")
+	h.running()
+	parts := h.detach()
+	parts.Snapshot.Started = time.Time{}
+	h.adopt(parts)
+	h.Resume()
+	first := h.Snapshot()
+	if first.Started.IsZero() {
+		t.Fatal("it is not known which one it is")
+	}
+	h.handOver()
+	if s := h.Snapshot(); !s.Started.Equal(first.Started) {
+		t.Errorf("%v, it was %v", s.Started, first.Started)
+	}
+	must(t, h.Stop(t.Context()))
 }

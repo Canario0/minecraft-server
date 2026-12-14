@@ -109,16 +109,13 @@ func (d *daemon) Restart(user string) error {
 	})
 }
 
-// Kill is for a person, who saw in the status that a stop was overdue. It is not an
-// operation: it must work when one is stuck. While a restart waits for Minecraft to
+// Kill is for a person, who saw in the status a Minecraft launched at started. It is not
+// an operation: it must work when one is stuck. While a restart waits for Minecraft to
 // stop, it does not cancel it: it is how that gets done.
-func (d *daemon) Kill(user string, since time.Time) error {
+func (d *daemon) Kill(user string, started time.Time) error {
 	err := d.sup.KillIf(func(snap supervisor.Snapshot) error {
-		if !snap.Since.Equal(since) {
+		if !snap.Started.Equal(started) {
 			return api.Fail(http.StatusConflict, "daemon.other_run")
-		}
-		if !d.isOverdue(snap) {
-			return api.Fail(http.StatusConflict, "daemon.stop_first")
 		}
 		return nil
 	})

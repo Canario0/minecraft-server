@@ -19,10 +19,14 @@ import (
 
 // up is a server in that phase for as long as it says.
 func up(phase string, since time.Duration) api.Status {
-	return api.Status{
+	st := api.Status{
 		Phase: phase, Configured: true, Loader: "fabric", GameVersion: "26.3", Version: "9.9",
 		Since: time.Now().Add(-since - 300*time.Millisecond), MaxHeapBytes: 6 << 30,
 	}
+	if phase != "stopped" && phase != "failed" {
+		st.Started = st.Since.Add(-time.Second)
+	}
+	return st
 }
 
 func statuses() map[string]struct {

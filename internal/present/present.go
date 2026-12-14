@@ -117,3 +117,16 @@ func release(version string) (v [3]uint64, ok bool) {
 	}
 	return v, true
 }
+
+// Connected says how many are playing, or that it is not known if players is nil.
+func Connected(p *i18n.Printer, players *api.Players) string {
+	switch {
+	case players == nil:
+		return p.T("online.unknown")
+	case players.Online == 0:
+		return p.T("online.none")
+	case players.Online == 1:
+		return p.T("online.one")
+	}
+	return p.T("online.many", strconv.Itoa(players.Online))
+}

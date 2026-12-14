@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -117,15 +118,4 @@ func (m *model) list(names []string, w int) string {
 }
 
 // connected says who a stop would disconnect.
-func (m *model) connected() string {
-	p := m.players.online(m)
-	switch {
-	case p == nil:
-		return m.p.T("tui.online.unknown")
-	case p.Online == 0:
-		return m.p.T("tui.online.none")
-	case p.Online == 1:
-		return m.p.T("tui.online.one")
-	}
-	return m.p.T("tui.online.many", strconv.Itoa(p.Online))
-}
+func (m *model) connected() string { return present.Connected(m.p, m.players.online(m)) }

@@ -266,11 +266,11 @@ func TestForceStop(t *testing.T) {
 	r.pass(time.Second)
 	r.shows("y Sí, forzar")
 	r.keys("y")
-	since := r.m.st.Since
+	started := r.m.st.Started
 	r.until("kills", func() bool { return s.called("kill") == 1 })
 	s.change(func() {
-		if !s.killed.Equal(since) || since.IsZero() {
-			t.Errorf("it is about %v, not %v", s.killed, since)
+		if !s.killed.Equal(started) || started.IsZero() {
+			t.Errorf("it is about %v, not %v", s.killed, started)
 		}
 	})
 	s.change(func() { s.st.Phase, s.st.StopOverdue = "stopped", false })

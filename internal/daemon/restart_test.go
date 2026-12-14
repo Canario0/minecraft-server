@@ -67,17 +67,14 @@ func TestRestartAfterATimedOutStop(t *testing.T) {
 func TestKillHelpsARestart(t *testing.T) {
 	m := newMachine(t)
 	m.install()
-	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
 	t.Setenv("FAKE_MODE", "ignore-stop")
 	r := m.boot()
 	r.until("running")
 	before := r.d.sup.Snapshot().PID
-	wantKey(t, r.Stop(t.Context()), "supervisor.stop_timeout") // only then can a person force it
-	m.writeConfig("[server]\nstop_timeout = \"1000s\"\n")
 	restarted := make(chan error, 1)
 	go func() { restarted <- r.Restart(t.Context()) }()
-	eventually(t, "the stop is withdrawn", func() bool { return !m.state().Get().StoppedOnPurpose })
-	must(t, r.Kill(t.Context(), r.status().Since))
+	r.until("stopping")
+	must(t, r.Kill(t.Context(), r.status().Started))
 	must(t, <-restarted)
 	if s := r.d.sup.Snapshot(); s.PID == before || r.status().Phase != "running" {
 		t.Errorf("%+v", s)

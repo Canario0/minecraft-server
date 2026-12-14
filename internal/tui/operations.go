@@ -32,9 +32,9 @@ var (
 )
 
 func (m *model) operate(name string) tea.Cmd {
-	b, since := m.b, m.st.Since
+	b, started := m.b, m.st.Started
 	// Between the last status and now Minecraft may have become another one.
-	kill := func(ctx context.Context) error { return b.Kill(ctx, since) }
+	kill := func(ctx context.Context) error { return b.Kill(ctx, started) }
 	do := map[string]func(context.Context) error{"start": b.Start, "stop": b.Stop, "restart": b.Restart, "kill": kill}[name]
 	m.opCount++
 	op := operation{m.opCount, name, m.now()}

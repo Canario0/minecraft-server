@@ -29,6 +29,7 @@ type Snapshot struct {
 	Phase    Phase
 	Since    time.Time
 	PID      int          // 0 if Java is not running
+	Started  time.Time    // when this Java was launched, which tells it from any other; zero without it
 	Reason   i18n.Message // what went wrong; its Key is empty if nothing did
 	RSSBytes uint64       // 0 if it is not known
 }
@@ -150,7 +151,7 @@ func (s *Supervisor) set(phase Phase, reason i18n.Message) {
 func (s *Supervisor) now() Snapshot {
 	snap := Snapshot{Phase: s.phase, Since: s.since, Reason: s.reason}
 	if s.proc != nil {
-		snap.PID = s.proc.os.Pid
+		snap.PID, snap.Started = s.proc.os.Pid, s.proc.started
 	}
 	return snap
 }

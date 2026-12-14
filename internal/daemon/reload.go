@@ -55,6 +55,7 @@ type handover struct {
 
 	Phase    supervisor.Phase `json:"phase"`
 	Since    time.Time        `json:"since"`
+	Started  time.Time        `json:"started,omitzero"`
 	Reason   i18n.Message     `json:"reason,omitzero"`
 	Cut      bool             `json:"cut,omitempty"` // see supervisor.Parts for these
 	Crashed  bool             `json:"crashed,omitempty"`
@@ -75,7 +76,7 @@ func (d *daemon) payload(parts supervisor.Parts) (handoff.Payload, error) {
 	addr, _ := d.gameAddr.Load().(string)
 	data, err := json.Marshal(handover{
 		Format: handoverFormat, Version: d.version,
-		Phase: s.Phase, Since: s.Since, Reason: s.Reason, Cut: parts.Cut, Crashed: parts.Crashed, Report: parts.Report,
+		Phase: s.Phase, Since: s.Since, Started: s.Started, Reason: s.Reason, Cut: parts.Cut, Crashed: parts.Crashed, Report: parts.Report,
 		GaveUp: parts.GaveUp, TermedAt: parts.TermedAt,
 		Heap: d.heap.Load(), GameAddr: addr, OwesList: d.owesList(runOf(s)), Recovered: d.recovered,
 	})
@@ -406,7 +407,7 @@ func (in *inherited) parts() supervisor.Parts {
 	return supervisor.Parts{
 		PID: in.payload.ChildPID, Stdin: in.files[fileStdin], Stdout: in.files[fileStdout], Pending: in.payload.Pending,
 		Cut: in.Cut, Crashed: in.Crashed, Report: in.Report, GaveUp: in.GaveUp, TermedAt: in.TermedAt,
-		Snapshot: supervisor.Snapshot{Phase: in.Phase, Since: in.Since, Reason: in.Reason, PID: in.payload.ChildPID},
+		Snapshot: supervisor.Snapshot{Phase: in.Phase, Since: in.Since, Started: in.Started, Reason: in.Reason, PID: in.payload.ChildPID},
 	}
 }
 

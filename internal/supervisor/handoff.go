@@ -112,8 +112,12 @@ func Adopt(o Options, parts Parts) (*Supervisor, error) {
 	}
 	read := make(chan struct{})
 	close(read)
+	started := snap.Started
+	if started.IsZero() { // the other one is of a version that did not say it
+		started = snap.Since
+	}
 	p := &process{
-		os: proc, stdin: input{f: parts.Stdin, held: true}, stdout: parts.Stdout, read: read,
+		os: proc, started: started, stdin: input{f: parts.Stdin, held: true}, stdout: parts.Stdout, read: read,
 		console: &console{pending: parts.Pending, cut: parts.Cut},
 		ready:   true, crashed: parts.Crashed, report: parts.Report,
 	}

@@ -409,6 +409,7 @@ func TestPeerUserRecorded(t *testing.T) {
 	must(t, r.Stop(t.Context()))
 	must(t, r.Start(t.Context()))
 	must(t, r.Restart(t.Context()))
+	must(t, r.Kill(t.Context(), r.status().Started))
 	var got []string
 	for _, e := range m.state().Get().History {
 		if e.User != me(t) || e.At.IsZero() {
@@ -416,7 +417,7 @@ func TestPeerUserRecorded(t *testing.T) {
 		}
 		got = append(got, strings.TrimSpace(e.Action+" "+e.Detail))
 	}
-	if want := []string{"restart", "start", "stop", "command say hi"}; !slices.Equal(got, want) {
+	if want := []string{"kill", "restart", "start", "stop", "command say hi"}; !slices.Equal(got, want) {
 		t.Errorf("history %q, want %q", got, want)
 	}
 	if h := r.status().History; len(h) != len(got) {
@@ -511,7 +512,7 @@ func TestUnconfigured(t *testing.T) {
 	for name, do := range map[string]func(context.Context) error{"start": r.Start, "stop": r.Stop, "restart": r.Restart} {
 		t.Run(name, func(t *testing.T) { wantKey(t, do(t.Context()), "daemon.not_configured") })
 	}
-	wantKey(t, r.Kill(t.Context(), st.Since), "supervisor.not_running")
+	wantKey(t, r.Kill(t.Context(), st.Started), "supervisor.not_running")
 	if len(r.status().History) != 0 {
 		t.Errorf("recorded: %v", r.status().History)
 	}
@@ -658,8 +659,7 @@ func TestOneChangeAtATime(t *testing.T) {
 
 func TestKillDuringStart(t *testing.T) {
 	_, r, started := waiting(t)
-	wantKey(t, r.Kill(t.Context(), r.status().Since), "daemon.stop_first")
-	must(t, r.d.sup.Kill())
+	must(t, r.Kill(t.Context(), r.status().Started)) // it waits to start again, without Java
 	wantKey(t, <-started, "supervisor.start_cancelled")
 	r.until("stopped")
 }
@@ -683,13 +683,8 @@ func TestStopThatTakesTooLong(t *testing.T) {
 		t.Error("a restart was remembered as a stop")
 	}
 	wantKey(t, r.Stop(t.Context()), "supervisor.stop_timeout")
-	late := r.status().Since
-	must(t, r.Kill(t.Context(), late))
+	must(t, r.Kill(t.Context(), r.status().Started))
 	r.until("stopped")
-	if e := r.status().History[0]; e.Action != "kill" || e.User != me(t) {
-		t.Errorf("recorded %+v", e)
-	}
-	wantKey(t, r.Kill(t.Context(), late), "supervisor.not_running")
 	if r.status().StopOverdue {
 		t.Error("it has stopped and it is still late")
 	}
@@ -702,8 +697,7 @@ func TestStopThatTakesTooLong(t *testing.T) {
 	if r.status().StopOverdue {
 		t.Error("it is late from the start")
 	}
-	wantKey(t, r.Kill(t.Context(), r.status().Since), "daemon.stop_first")
-	must(t, r.d.sup.Kill())
+	must(t, r.Kill(t.Context(), r.status().Started))
 	r.until("stopped")
 }
 
@@ -711,27 +705,18 @@ func TestStopThatTakesTooLong(t *testing.T) {
 func TestForceIsForOneRun(t *testing.T) {
 	m := newMachine(t)
 	m.install()
-	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
 	t.Setenv("FAKE_MODE", "ignore-stop")
 	r := m.boot()
-	r.until("running")
-	wantKey(t, r.Kill(t.Context(), r.status().Since), "daemon.stop_first")
-	wantKey(t, r.Stop(t.Context()), "supervisor.stop_timeout")
-	seen := r.status()
-	if !seen.StopOverdue {
-		t.Fatalf("%+v", seen)
-	}
-	must(t, r.d.sup.Kill()) // it ends at last
+	seen := r.until("running")
+	must(t, r.d.sup.Kill())
 	r.until("stopped")
+	wantKey(t, r.Kill(t.Context(), seen.Started), "supervisor.not_running")
 	must(t, r.Start(t.Context()))
-	pid := r.d.sup.Snapshot().PID
-	wantKey(t, r.Kill(t.Context(), seen.Since), "daemon.other_run")
-
-	// Not even if the new one is late, too.
-	wantKey(t, r.Stop(t.Context()), "supervisor.stop_timeout")
-	wantKey(t, r.Kill(t.Context(), seen.Since), "daemon.other_run")
-	wantKey(t, r.Kill(t.Context(), time.Time{}), "daemon.other_run")
-	if s := r.d.sup.Snapshot(); s.PID != pid || s.Phase != supervisor.Stopping {
+	before := r.d.sup.Snapshot()
+	for _, other := range []time.Time{seen.Started, {}, r.status().Since} {
+		wantKey(t, r.Kill(t.Context(), other), "daemon.other_run")
+	}
+	if s := r.d.sup.Snapshot(); s.PID != before.PID || s.Phase != supervisor.Running {
 		t.Errorf("the new one is %+v", s)
 	}
 	for _, e := range r.status().History {
@@ -739,8 +724,47 @@ func TestForceIsForOneRun(t *testing.T) {
 			t.Errorf("recorded what was not done: %+v", e)
 		}
 	}
-	must(t, r.Kill(t.Context(), r.status().Since))
+	must(t, r.Kill(t.Context(), r.status().Started))
 	r.until("stopped")
+}
+
+// In any phase, and it is the same run in all of them. Nobody wants it back.
+func TestForceInEveryPhase(t *testing.T) {
+	for phase, mode := range map[string]string{"starting": "slow", "running": "", "stopping": "ignore-stop"} {
+		t.Run(phase, func(t *testing.T) {
+			m := newMachine(t)
+			m.install()
+			m.saveState(stoppedNow(t))
+			m.o.restartDelay = 50 * time.Millisecond
+			t.Setenv("FAKE_MODE", mode)
+			r := m.boot()
+			started := make(chan error, 1)
+			go func() { started <- r.Start(t.Context()) }()
+			eventually(t, "there is a Java", func() bool { return !r.status().Started.IsZero() })
+			run := r.status().Started
+			if phase != "starting" {
+				must(t, <-started)
+			}
+			if phase == "stopping" {
+				go r.Stop(context.Background())
+			}
+			if st := r.until(phase); !st.Started.Equal(run) || st.StopOverdue {
+				t.Errorf("another run: %v, %+v", run, st)
+			}
+			must(t, r.Kill(t.Context(), run))
+			r.until("stopped")
+			time.Sleep(3 * m.o.restartDelay)
+			if st := r.status(); st.Phase != "stopped" || st.Reason.Key != "" || !st.Started.IsZero() {
+				t.Errorf("afterwards: %+v", st)
+			}
+			if st := m.state().Get(); !st.StoppedOnPurpose || len(st.Crashes) != 0 {
+				t.Errorf("saved %+v", st)
+			}
+			if e := r.status().History[0]; e.Action != "kill" || e.User != me(t) {
+				t.Errorf("recorded %+v", e)
+			}
+		})
+	}
 }
 
 func TestStopDuringRestartWins(t *testing.T) {

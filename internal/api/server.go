@@ -37,8 +37,8 @@ type Backend interface {
 	Start(user string) error
 	Stop(user string) error
 	Restart(user string) error
-	// Kill refuses unless Minecraft began to stop at since and is taking too long.
-	Kill(user string, since time.Time) error
+	// Kill refuses if the Minecraft that there is was not launched at started.
+	Kill(user string, started time.Time) error
 	Command(user, line string) ([]string, error)
 	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
 	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
@@ -51,7 +51,7 @@ type Backend interface {
 }
 
 type killRequest struct {
-	Since time.Time `json:"since"`
+	Started time.Time `json:"started"`
 }
 
 type commandRequest struct {
@@ -267,7 +267,7 @@ func (h *handler) kill(w *response, r *request) error {
 	if err := r.decode(&req); err != nil {
 		return err
 	}
-	if err := h.b.Kill(r.user, req.Since); err != nil {
+	if err := h.b.Kill(r.user, req.Started); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
