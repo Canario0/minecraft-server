@@ -440,9 +440,7 @@ func installServer(t *testing.T, dir string) {
 // TestSigterm does what systemd does: it signals the service and Minecraft at the
 // same time.
 func TestSigterm(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("the service does not run as root")
-	}
+	notAsRoot(t)
 	for name, whole := range map[string]bool{"to both": true, "only to the service": false} {
 		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 			if whole && sig == syscall.SIGINT {
@@ -505,14 +503,37 @@ func TestSigterm(t *testing.T) {
 	}
 }
 
+// notAsRoot fails as root, which the service refuses. It does not skip the test, because
+// then all would seem well with the most important things unchecked.
+func notAsRoot(t *testing.T) {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Fatal("this test needs an account that is not root; make test-linux uses one")
+	}
+}
+
+// make test-linux runs the tests with this ending as root.
+func TestServeRefusesRoot_AsRoot(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("only for root")
+	}
+	p := place(t)
+	for _, args := range [][]string{{"serve"}, {"serve", "--check"}} {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, mcsctl, args...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "does not run as root") {
+			t.Errorf("%v: %v %s", args, err, out)
+		}
+	}
+	if _, err := os.Stat(p.StateDir); err == nil {
+		t.Error("it created the state folder")
+	}
+}
+
 func TestServeCheck(t *testing.T) {
 	p := place(t)
-	if os.Getuid() == 0 {
-		if code, _, errOut := call("serve", "--check"); code != 1 || !strings.Contains(errOut, "does not run as root") {
-			t.Errorf("as root: %d %q", code, errOut)
-		}
-		return
-	}
+	notAsRoot(t)
 	if code, out, errOut := call("serve", "--check"); code != 0 || errOut != "" {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
@@ -547,9 +568,7 @@ func waitPhase(t *testing.T, p paths.Paths, phase string) {
 }
 
 func TestServiceKilledDuringRestart(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("the service does not run as root")
-	}
+	notAsRoot(t)
 	p := place(t)
 	installServer(t, p.ServerDir)
 	t.Setenv("FAKE_MODE", "ignore-stop")

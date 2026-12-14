@@ -12,5 +12,7 @@ vet:
 test:
 	go test -race ./...
 
+# Read-only, so that nothing in the folder changes or gets another owner. --init collects
+# the processes that the tests leave without a parent, like any system does.
 test-linux:
-	docker run --rm -v "$(CURDIR)":/src -w /src $(GO_IMAGE) go test ./...
+	docker run --rm --init -v "$(CURDIR)":/src:ro -w /src $(GO_IMAGE) sh scripts/test-linux.sh

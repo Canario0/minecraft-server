@@ -245,9 +245,7 @@ func TestDuration(t *testing.T) {
 
 // The command against the real program.
 func TestStatusOfRealService(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("the service does not run as root")
-	}
+	notAsRoot(t)
 	p := place(t)
 	installServer(t, p.ServerDir)
 	must(t, os.WriteFile(filepath.Join(p.ServerDir, "server.properties"), []byte("server-port=1\n"), 0o644))
