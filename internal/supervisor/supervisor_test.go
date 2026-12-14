@@ -155,6 +155,9 @@ func newHarnessAt(t *testing.T, mode, dir, stateDir string, store *state.Store, 
 		if err := h.Shutdown(ctx); err != nil && ctx.Err() != nil {
 			t.Errorf("the server is still alive: %v", err)
 		}
+		if _, err := os.Stat(filepath.Join(dir, "two-servers.txt")); err == nil {
+			t.Error("there were two servers at once")
+		}
 	})
 	return h
 }
@@ -343,6 +346,98 @@ func TestCrashRestarts(t *testing.T) {
 	if n := h.launches.Load(); n != 6 {
 		t.Errorf("%d launches", n)
 	}
+}
+
+// Giving up ends the series of crashes, whatever happens before the next start.
+func TestStartAfterFailedForgetsCrashes(t *testing.T) {
+	reopen := func(h *harness) *harness {
+		must(h.t, h.Shutdown(h.t.Context()))
+		store, _, err := state.Open(filepath.Join(h.stateDir, "state.json"))
+		must(h.t, err)
+		return newHarnessAt(h.t, "normal", h.dir, h.stateDir, store)
+	}
+	stop := func(h *harness) *harness {
+		must(h.t, h.Stop(h.t.Context()))
+		return h
+	}
+	fail := map[string]func(*harness){
+		"crashes": func(h *harness) {
+			for range 2 {
+				must(h.t, h.Send("crash"))
+				h.until(Running)
+			}
+			must(h.t, h.Send("crash"))
+		},
+		"a permanent cause": func(h *harness) {
+			must(h.t, h.Send("crash"))
+			h.until(Running)
+			h.mode.Store("eula")
+			must(h.t, h.Send("crash"))
+		},
+	}
+	between := map[string]func(*harness) *harness{
+		"nothing":      func(h *harness) *harness { return h },
+		"stop":         stop,
+		"new service":  reopen,
+		"stop and new": func(h *harness) *harness { return reopen(stop(h)) },
+		"new and stop": func(h *harness) *harness { return stop(reopen(h)) },
+	}
+	for cause, fail := range fail {
+		for name, between := range between {
+			t.Run(cause+"/"+name, func(t *testing.T) {
+				h := newHarness(t, "normal")
+				h.running()
+				fail(h)
+				h.until(Failed)
+				if len(h.store.Get().Crashes) == 0 {
+					t.Error("the crashes must stay visible while failed")
+				}
+				h = between(h)
+				h.mode.Store("normal")
+				h.running()
+				if n := len(h.store.Get().Crashes); n != 0 {
+					t.Errorf("%d crashes kept", n)
+				}
+				for range 2 {
+					must(t, h.Send("crash"))
+					wantPhases(t, h.until(Running), Starting, Running)
+				}
+				must(t, h.Send("crash"))
+				wantPhases(t, h.until(Failed), Failed)
+			})
+		}
+	}
+}
+
+func TestGivingUpIsRememberedWithoutTheState(t *testing.T) {
+	h := newHarness(t, "normal")
+	h.running()
+	must(t, h.Send("crash"))
+	h.until(Running)
+	h.breakState()
+	must(t, h.Send("crash"))
+	h.until(Failed)
+	must(t, os.Mkdir(h.stateDir, 0o755))
+	must(t, h.Stop(t.Context()))
+	h.running()
+	if n := len(h.store.Get().Crashes); n != 0 {
+		t.Errorf("%d crashes kept", n)
+	}
+}
+
+// A stop that is not after a failure does not hide the crashes.
+func TestStopKeepsCrashes(t *testing.T) {
+	h := newHarness(t, "normal")
+	h.running()
+	for range 2 {
+		must(t, h.Send("crash"))
+		h.until(Running)
+	}
+	must(t, h.Stop(t.Context()))
+	h.until(Stopped)
+	h.running()
+	must(t, h.Send("crash"))
+	wantPhases(t, h.until(Failed), Failed)
 }
 
 const reportName = "crash-2026-12-13_22.33.22-server.txt"
@@ -636,6 +731,51 @@ func TestLaunchErrors(t *testing.T) {
 	}
 }
 
+// While a package is being replaced, Java may be missing for a moment.
+func TestRelaunchErrors(t *testing.T) {
+	broken := filepath.Join(t.TempDir(), "java") // passes for a program until it is run
+	must(t, os.WriteFile(broken, []byte("\x7fELF"), 0o755))
+	old := fakeJava(t, t.TempDir(), "21.0.5")
+	for name, tt := range map[string]struct {
+		command func() (string, []string, error)
+		retried bool
+	}{
+		"no executable": {func() (string, []string, error) { return "/no/such/java", nil, nil }, true},
+		"cannot run":    {func() (string, []string, error) { return broken, nil, nil }, true},
+		"no Java":       {func() (string, []string, error) { return "", nil, &MissingJavaError{Major: 25} }, true},
+		"Java too old":  {func() (string, []string, error) { return old, nil, nil }, false},
+		"other error":   {func() (string, []string, error) { return "", nil, errors.New("boom") }, false},
+	} {
+		for _, recovers := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/%v", name, recovers), func(t *testing.T) {
+				var calls atomic.Int32
+				h := newHarness(t, "", func(o *Options) {
+					o.Command = func() (string, []string, error) {
+						if n := calls.Add(1); n == 1 || n > 2 && recovers {
+							return fakeCommand("normal", 0)
+						}
+						return tt.command()
+					}
+				})
+				h.running()
+				must(t, h.Send("crash"))
+				switch {
+				case !tt.retried:
+					wantPhases(t, h.until(Failed), Starting, Failed)
+				case recovers:
+					wantPhases(t, h.until(Running), Starting, Starting, Running)
+				default:
+					seen := h.until(Failed)
+					wantPhases(t, seen, Starting, Starting, Failed)
+					if seen[2].reason.Key != seen[1].reason.Key || seen[2].reason.Key == seen[0].reason.Key {
+						t.Errorf("reasons: %+v", seen)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestSend(t *testing.T) {
 	h := newHarness(t, "normal")
 	for _, line := range []string{"a\nb", "a\rb", "stop\n"} {
@@ -708,10 +848,30 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 		return int64(m.HeapInuse + m.StackInuse)
 	}
 	before := inUse()
+	lines, stopReading := h.Subscribe()
 	h.running()
-	must(t, h.Stop(t.Context())) // it reads the console once the flood is over
-	if grown := inUse() - before; grown > 5<<20 {
-		t.Errorf("grew %d bytes", grown)
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- h.Stop(context.Background()) // it reads the console once the flood is over
+		stopReading()
+	}()
+	var most int64
+	samples, flood := 0, 0
+	for l := range lines {
+		if !strings.Contains(l, "]: flood ") {
+			continue
+		}
+		if flood++; flood%64 == 1 {
+			samples++
+			most = max(most, inUse()-before)
+		}
+	}
+	must(t, <-stopped)
+	if samples < 5 {
+		t.Errorf("only %d samples during the flood", samples)
+	}
+	if most = max(most, inUse()-before); most > 5<<20 {
+		t.Errorf("grew %d bytes", most)
 	}
 }
 
@@ -869,9 +1029,27 @@ func TestShutdownAfterJavaGotTheSignal(t *testing.T) {
 			h.until(Failed)
 		}
 		must(t, h.Shutdown(t.Context()))
-		if st := h.store.Get(); st.StoppedOnPurpose || len(st.Crashes) != earlier {
+		if st := h.store.Get(); st.StoppedOnPurpose || len(st.Crashes) != earlier || st.GaveUp {
 			t.Errorf("%+v", st)
 		}
+	}
+}
+
+func TestShutdownRetriesToForget(t *testing.T) {
+	h := newHarness(t, "normal", func(o *Options) { o.RestartDelay = time.Hour })
+	h.running()
+	must(t, syscall.Kill(h.pid(), syscall.SIGTERM))
+	h.until(Starting)
+	h.breakState()
+	for range 2 {
+		if err := h.Shutdown(t.Context()); err == nil {
+			t.Fatal("no error, and the crash is still there")
+		}
+	}
+	must(t, os.Mkdir(h.stateDir, 0o755))
+	must(t, h.Shutdown(t.Context()))
+	if n := len(h.store.Get().Crashes); n != 0 {
+		t.Errorf("%d crashes", n)
 	}
 }
 

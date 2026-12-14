@@ -10,6 +10,9 @@
 // itself, with code 0. SIGTERM writes saved.txt and exits with code 143. In mode
 // crash-on-stop, stop and SIGTERM also print a crash. It exits when its stdin is
 // closed, so it never outlives a test that died.
+//
+// If another one is already running in the same directory it exits at once and
+// leaves a file there, two-servers.txt.
 package main
 
 import (
@@ -40,6 +43,8 @@ func main() {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "testserver: mode", mode)
+	lock := lockDir()
+	defer lock.Close() // keeps it reachable: the lock goes with the file
 
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
@@ -103,6 +108,19 @@ func main() {
 		grandchild()
 	}
 	console(mode)
+}
+
+func lockDir() *os.File {
+	f, err := os.OpenFile("testserver.lock", os.O_CREATE|os.O_RDWR, 0o644)
+	if err == nil {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	}
+	if err != nil {
+		os.WriteFile("two-servers.txt", []byte(err.Error()), 0o644)
+		fmt.Fprintln(os.Stderr, "testserver: lock:", err)
+		os.Exit(2)
+	}
+	return f
 }
 
 // console answers commands until it is told to stop.

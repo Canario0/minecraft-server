@@ -34,39 +34,45 @@ func JavaCommand(dir string, major int, memory string) (name string, args []stri
 }
 
 // FindJava returns the java executable to use for a game that needs version
-// major. The first place with one that is new enough wins: JAVA_HOME,
-// /usr/lib/jvm, PATH and the macOS folder. There it takes the oldest that will
-// do, so the exact version if it is installed. The error is a *MissingJavaError.
+// major. JAVA_HOME wins if it is new enough, because someone chose it. Otherwise
+// it is the oldest that will do, so the exact version if it is installed, among
+// /usr/lib/jvm, PATH and the macOS folder, in that order if there is a tie. The
+// error is a *MissingJavaError.
 func FindJava(major int) (string, error) {
 	return findJava(major, "/usr/lib/jvm", "/Library/Java/JavaVirtualMachines")
 }
 
 func findJava(major int, linuxDir, macDir string) (string, error) {
-	var home, path []string
 	if h := os.Getenv("JAVA_HOME"); filepath.IsAbs(h) {
-		home = []string{h}
+		if bin, v := javaIn(h); v >= major {
+			return bin, nil
+		}
 	}
+	homes, _ := filepath.Glob(filepath.Join(linuxDir, "*"))
 	if bin, err := exec.LookPath("java"); err == nil {
-		path = []string{homeOf(bin)}
+		homes = append(homes, homeOf(bin))
 	}
-	linux, _ := filepath.Glob(filepath.Join(linuxDir, "*"))
 	mac, _ := filepath.Glob(filepath.Join(macDir, "*", "Contents", "Home"))
-	for _, homes := range [][]string{home, linux, path, mac} {
-		best, bestMajor := "", 0
-		for _, h := range homes {
-			bin, err := exec.LookPath(filepath.Join(h, "bin", "java"))
-			if err != nil {
-				continue
-			}
-			if v := releaseMajor(h); v >= major && (best == "" || v < bestMajor) {
-				best, bestMajor = bin, v
-			}
-		}
-		if best != "" {
-			return best, nil
+	best, bestMajor := "", 0
+	for _, h := range append(homes, mac...) {
+		if bin, v := javaIn(h); v >= major && (best == "" || v < bestMajor) {
+			best, bestMajor = bin, v
 		}
 	}
-	return "", &MissingJavaError{Major: major}
+	if best == "" {
+		return "", &MissingJavaError{Major: major}
+	}
+	return best, nil
+}
+
+// javaIn returns the executable of the Java installed in home and its version,
+// 0 if there is none.
+func javaIn(home string) (bin string, major int) {
+	bin, err := exec.LookPath(filepath.Join(home, "bin", "java"))
+	if err != nil {
+		return "", 0
+	}
+	return bin, releaseMajor(home)
 }
 
 // homeOf returns the installation folder of a java executable, which is usually

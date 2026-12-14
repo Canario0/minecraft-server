@@ -91,6 +91,7 @@ type Supervisor struct {
 	proc     *process  // nil when there is no Java
 	closed   bool      // by Shutdown
 	termedAt time.Time // when the last crash was a SIGTERM: what was recorded
+	gaveUp   bool      // it failed and has not been launched since; also in the state, if it could be saved
 
 	subMu sync.Mutex
 	subs  map[chan string]struct{}
@@ -170,7 +171,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		return nil
 	}
 	ss := newSession()
-	ss.forgetCrashes = s.phase == Failed
+	ss.forgetCrashes = s.gaveUp
 	s.session = ss
 	s.set(Starting, i18n.Message{})
 	s.mu.Unlock()

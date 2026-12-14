@@ -33,6 +33,7 @@ func TestFindJava(t *testing.T) {
 	root := t.TempDir()
 	linux, mac := filepath.Join(root, "jvm"), filepath.Join(root, "mac")
 	fakeJava(t, filepath.Join(linux, "a-30"), "30")
+	fakeJava(t, filepath.Join(root, "only30", "a"), "30")
 	java21 := fakeJava(t, filepath.Join(linux, "java-21-openjdk-amd64"), "21.0.5")
 	java25 := fakeJava(t, filepath.Join(linux, "java-25-openjdk-amd64"), "25.0.5.1")
 	java27 := fakeJava(t, filepath.Join(linux, "temurin-27"), "27-ea")
@@ -51,6 +52,14 @@ func TestFindJava(t *testing.T) {
 		t.Fatal(err)
 	}
 	none := filepath.Join(root, "none")
+	// What openjdk-25-jre-headless installs in Debian 13 and Ubuntu 24.04.
+	debian := filepath.Join(root, "debian")
+	debian25 := fakeJava(t, filepath.Join(debian, "java-25-openjdk-amd64"), "25.0.5.1")
+	must(t, os.Symlink("java-25-openjdk-amd64", filepath.Join(debian, "java-1.25.0-openjdk-amd64")))
+	must(t, os.WriteFile(filepath.Join(debian, ".java-1.25.0-openjdk-amd64.jinfo"), nil, 0o644))
+	mac25 := filepath.Join(root, "mac25")
+	macExact := fakeJava(t, filepath.Join(mac25, "y.jdk", "Contents", "Home"), "25.0.1")
+
 	for _, tt := range []struct {
 		name                   string
 		home, jvm, path, macos string
@@ -66,7 +75,13 @@ func TestFindJava(t *testing.T) {
 		{"JAVA_HOME too old", filepath.Join(root, "home8"), linux, none, none, 25, java25},
 		{"old version scheme", filepath.Join(root, "home8"), none, none, none, 8, java8},
 		{"old scheme is not Java 1", filepath.Join(root, "home8"), none, none, none, 9, ""},
-		{"linux folder before PATH", "", linux, pathDir, none, 28, filepath.Join(linux, "a-30", "bin", "java")},
+		{"Debian and Ubuntu", "", debian, none, none, 25, debian25},
+		{"Debian and Ubuntu, too old", "", debian, none, none, 26, ""},
+		{"exact in PATH beats a newer one", "", linux, pathDir, none, 28, path28},
+		{"exact in macOS beats a newer one", "", none, pathDir, mac25, 25, macExact},
+		{"lowest above, wherever it is", "", filepath.Join(root, "only30"), pathDir, mac, 26, path28},
+		{"a tie goes to the linux folder", "", debian, none, mac25, 25, debian25},
+		{"JAVA_HOME beats an exact one", filepath.Join(root, "home26"), debian, none, none, 25, home26},
 		{"PATH through a symlink", "", none, pathDir, none, 25, path28},
 		{"macOS folder last", "", linux, pathDir, mac, 31, mac32},
 	} {

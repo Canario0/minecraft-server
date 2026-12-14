@@ -100,20 +100,28 @@ func (e exit) termed() bool { return e.signal == syscall.SIGTERM || e.code == 12
 // run is the goroutine of a session.
 func (s *Supervisor) run(ss *session) {
 	for first := true; ; first = false {
-		p, err := s.launch(ss, first)
-		if err != nil {
-			if first {
-				ss.launchErr = err
-			}
-			s.finish(ss, first, Failed, reasonOf(err))
-			return
-		}
+		p, transient, err := s.launch(ss, first)
 		if first {
-			close(ss.launched)
+			ss.launchErr = err
 		}
-		e := s.watch(ss, p)
-		if final, phase, reason := s.settle(ss, p, e); final {
-			s.finish(ss, false, phase, reason)
+		var final bool
+		var phase Phase
+		var reason i18n.Message
+		switch {
+		case err == nil:
+			if first {
+				close(ss.launched)
+			}
+			final, phase, reason = s.settle(ss, p, s.watch(ss, p))
+		case errors.Is(err, ErrStartCancelled):
+			final, phase = true, Stopped
+		case first || !transient:
+			final, phase, reason = true, Failed, reasonOf(err)
+		default:
+			final, phase, reason = s.crash(ss, reasonOf(err), false)
+		}
+		if final {
+			s.finish(ss, first && err != nil, phase, reason)
 			return
 		}
 		select {
@@ -133,53 +141,62 @@ func reasonOf(err error) i18n.Message {
 	return msg("supervisor.launch_failed", err.Error())
 }
 
-// launch starts Java if the versions of the server agree. No other code does.
-func (s *Supervisor) launch(ss *session, first bool) (*process, error) {
+// launch starts Java if the versions of the server agree. No other code does. An
+// error is transient if trying again may help, as when the package of Java is
+// being replaced.
+func (s *Supervisor) launch(ss *session, first bool) (p *process, transient bool, err error) {
 	select {
 	case <-ss.endc:
-		return nil, ErrStartCancelled
+		return nil, false, ErrStartCancelled
 	default:
 	}
 	if err := instance.Check(s.o.Dir); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	name, args, err := s.o.Command()
-	if err == nil {
-		err = s.checkJava(name)
-	}
-	if err == nil && first {
-		err = s.saveStarted(ss.forgetCrashes)
-	}
-	var p *process
-	if err == nil {
-		world, worldErr := instance.WorldVersion(s.o.Dir) // before Java creates it
-		if p, err = s.exec(ss, name, args); err == nil {
-			p.newWorld = worldErr == nil && world == ""
-		}
-	}
 	if err != nil {
-		var typed interface{ Message() i18n.Message }
-		if !errors.As(err, &typed) {
-			err = &Error{Msg: reasonOf(err), Err: err}
-		}
-		return nil, err
+		var missing *MissingJavaError
+		return nil, errors.As(err, &missing), typed(err)
 	}
-	return p, nil
+	bin, err := exec.LookPath(name)
+	if err != nil {
+		return nil, true, typed(err)
+	}
+	if err := s.checkJava(bin); err != nil {
+		return nil, false, err
+	}
+	if first {
+		if err := s.saveStarted(ss.forgetCrashes); err != nil {
+			return nil, false, err
+		}
+	}
+	world, worldErr := instance.WorldVersion(s.o.Dir) // before Java creates it
+	p, err = s.exec(ss, name, args)
+	if err != nil {
+		return nil, true, typed(err)
+	}
+	p.newWorld = worldErr == nil && world == ""
+	return p, false, nil
+}
+
+// typed makes err translatable if it is not.
+func typed(err error) error {
+	var m interface{ Message() i18n.Message }
+	if errors.As(err, &m) {
+		return err
+	}
+	return &Error{Msg: reasonOf(err), Err: err}
 }
 
 // checkJava refuses a Java that is too old for the game. Java itself says so
 // only in its stderr, which we do not see.
-func (s *Supervisor) checkJava(name string) error {
+func (s *Supervisor) checkJava(bin string) error {
 	m, err := instance.ReadManifest(s.o.Dir)
 	if err != nil {
 		return err
 	}
-	bin, err := exec.LookPath(name)
-	if err != nil {
-		return err
-	}
 	if v := releaseMajor(homeOf(bin)); v != 0 && v < m.JavaMajor {
-		return &Error{Msg: msg("supervisor.java_too_old", strconv.Itoa(m.JavaMajor), name, strconv.Itoa(v))}
+		return &Error{Msg: msg("supervisor.java_too_old", strconv.Itoa(m.JavaMajor), bin, strconv.Itoa(v))}
 	}
 	return nil
 }
@@ -216,7 +233,7 @@ func (s *Supervisor) exec(ss *session, name string, args []string) (*process, er
 		return nil, err
 	}
 	p := &process{os: cmd.Process, stdin: input{f: stdinW}, stdout: stdoutR, read: make(chan struct{})}
-	s.proc, s.termedAt = p, time.Time{}
+	s.proc, s.termedAt, s.gaveUp = p, time.Time{}, false
 	go func() {
 		defer close(p.read)
 		newConsole(stdoutR).read(func(line string) { s.line(p, line) })
@@ -329,18 +346,24 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 		}
 		reason = msg(key, e.String())
 	}
-	count, err := s.saveCrash(e.termed() && !p.crashed)
+	return s.crash(ss, reason, e.termed() && !p.crashed)
+}
+
+// crash records a crash, or a launch that failed for a reason that may pass, and
+// decides like settle.
+func (s *Supervisor) crash(ss *session, why i18n.Message, termed bool) (final bool, phase Phase, reason i18n.Message) {
+	count, err := s.saveCrash(termed)
 	if err != nil {
 		return true, Failed, msg("supervisor.crash_unsaved", err.Error())
 	}
 	if count >= maxCrashes {
-		return true, Failed, reason
+		return true, Failed, why
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.proc = nil
 	if !ss.ending {
-		s.set(Starting, reason)
+		s.set(Starting, why)
 	}
 	return false, "", i18n.Message{}
 }
@@ -348,6 +371,12 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 // finish ends the session. If it was told to end meanwhile, the result is a stop
 // whatever phase says, and it is saved before anyone can see it.
 func (s *Supervisor) finish(ss *session, first bool, phase Phase, reason i18n.Message) {
+	gaveUp := phase == Failed
+	if gaveUp {
+		// Without this, only a restart of this service would bring the crashes
+		// back. It is not worth hiding why the server failed.
+		s.saveGaveUp()
+	}
 	saved := false
 	for {
 		s.mu.Lock()
@@ -366,7 +395,7 @@ func (s *Supervisor) finish(ss *session, first bool, phase Phase, reason i18n.Me
 	if ss.stopErr != nil && reason.Key == "" {
 		reason = reasonOf(ss.stopErr)
 	}
-	s.session, s.proc = nil, nil
+	s.session, s.proc, s.gaveUp = nil, nil, s.gaveUp || gaveUp
 	s.set(phase, reason)
 	s.mu.Unlock()
 	if first {
@@ -379,19 +408,27 @@ func (s *Supervisor) finish(ss *session, first bool, phase Phase, reason i18n.Me
 // the crashes. It must work, or the server would not start at next boot.
 func (s *Supervisor) saveStarted(forgetCrashes bool) error {
 	cur := s.o.State.Get()
-	if !cur.StoppedOnPurpose && !(forgetCrashes && len(cur.Crashes) > 0) {
+	forgetCrashes = cur.GaveUp || forgetCrashes && len(cur.Crashes) > 0
+	if !cur.StoppedOnPurpose && !forgetCrashes {
 		return nil
 	}
 	err := s.o.State.Update(func(st *state.State) {
 		st.StoppedOnPurpose = false
 		if forgetCrashes {
-			st.Crashes = nil
+			st.Crashes, st.GaveUp = nil, false
 		}
 	})
 	if err != nil {
 		return &Error{Msg: msg("supervisor.start_unsaved", err.Error()), Err: err}
 	}
 	return nil
+}
+
+func (s *Supervisor) saveGaveUp() error {
+	if cur := s.o.State.Get(); cur.GaveUp || len(cur.Crashes) == 0 {
+		return nil // nothing to forget later
+	}
+	return s.o.State.Update(func(st *state.State) { st.GaveUp = true })
 }
 
 func (s *Supervisor) saveStopped() error {
@@ -415,6 +452,7 @@ func (s *Supervisor) saveCrash(termed bool) (int, error) {
 		})
 		st.Crashes = append(st.Crashes, now)
 		count = len(st.Crashes)
+		st.GaveUp = count >= maxCrashes
 	})
 	if err == nil && termed {
 		s.mu.Lock()
@@ -429,7 +467,6 @@ func (s *Supervisor) saveCrash(termed bool) (int, error) {
 func (s *Supervisor) forgetTermed() error {
 	s.mu.Lock()
 	at := s.termedAt
-	s.termedAt = time.Time{}
 	s.mu.Unlock()
 	if at.IsZero() {
 		return nil
@@ -437,6 +474,9 @@ func (s *Supervisor) forgetTermed() error {
 	err := s.o.State.Update(func(st *state.State) {
 		for i, c := range slices.Backward(st.Crashes) {
 			if c.Equal(at) {
+				if len(st.Crashes) >= maxCrashes {
+					st.GaveUp = false // it was because of this one
+				}
 				st.Crashes = slices.Delete(st.Crashes, i, i+1)
 				return
 			}
@@ -445,5 +485,8 @@ func (s *Supervisor) forgetTermed() error {
 	if err != nil {
 		return &Error{Msg: msg("supervisor.state_unsaved", err.Error()), Err: err}
 	}
+	s.mu.Lock()
+	s.termedAt = time.Time{} // only now, so that another Shutdown tries again
+	s.mu.Unlock()
 	return nil
 }
