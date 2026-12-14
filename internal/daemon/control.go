@@ -157,16 +157,20 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 		return nil, supervisor.ErrNotRunning
 	}
 	d.record(user, "command", line)
-	return d.ask(line)
+	return d.ask(user, line)
 }
 
 // ask sends a command to Minecraft and returns what it writes until it is silent
-// for a moment. The console does not tell what is an answer and what is not.
-func (d *daemon) ask(line string) ([]string, error) {
+// for a moment. The console does not tell what is an answer and what is not. Whoever
+// follows the log sees that user sent it, unless user is empty.
+func (d *daemon) ask(user, line string) ([]string, error) {
 	output, cancel := d.sup.Subscribe()
 	defer cancel()
 	if err := d.sup.Send(line); err != nil {
 		return nil, err
+	}
+	if user != "" {
+		d.sent.add(user, line)
 	}
 	var lines []string
 	size := 0

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -16,6 +15,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/paths"
 )
 
@@ -27,6 +27,7 @@ type app struct {
 	version  string
 	p        paths.Paths
 	text     *i18n.Printer
+	in       io.Reader
 	out, err io.Writer
 	// group says whether the account is in the minecraft group, and whether this
 	// process has it, which needs logging in again.
@@ -34,7 +35,7 @@ type app struct {
 }
 
 func newApp(version string, out, err io.Writer) *app {
-	a := &app{version: version, p: paths.FromEnv(), out: out, err: err, group: minecraftGroup}
+	a := &app{version: version, p: paths.FromEnv(), in: os.Stdin, out: out, err: err, group: minecraftGroup}
 	language := "auto"
 	if c, _, err := config.Load(a.p.Config); err == nil {
 		language = c.UI.Language
@@ -64,14 +65,7 @@ func (a *app) say(key string) { fmt.Fprintln(a.out, a.text.T(key)) }
 
 // clean removes what could control the terminal: some of the text that we show
 // comes from players and from files.
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\t' {
-			return -1
-		}
-		return r
-	}, s)
-}
+func clean(s string) string { return logs.Sanitize(s) }
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{
@@ -104,7 +98,7 @@ func (a *app) root() *cobra.Command {
 			return cmd.Help()
 		},
 	})
-	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd())
+	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd(), a.console(), a.logs())
 	return root
 }
 

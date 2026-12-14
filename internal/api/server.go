@@ -8,12 +8,14 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
 )
 
 const (
@@ -35,6 +37,11 @@ type Backend interface {
 	Command(user, line string) ([]string, error)
 	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
 	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
+	// These are the functions of package logs: Before, Follow and Search. ctx ends
+	// if the client leaves or the server shuts down.
+	Logs(before *logs.Cursor, limit int) (logs.Page, error)
+	Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error
+	SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error
 }
 
 type commandRequest struct {
@@ -45,6 +52,14 @@ type commandResponse struct {
 	Lines []string `json:"lines"`
 }
 
+// streamed is one line of the answer to following or searching the logs. The last
+// one has Done, and without it the answer is incomplete.
+type streamed struct {
+	Line   *logs.Line     `json:"line,omitempty"`
+	Errors []i18n.Message `json:"errors,omitempty"`
+	Done   bool           `json:"done,omitempty"`
+}
+
 type errorResponse struct {
 	Errors []i18n.Message `json:"errors"`
 }
@@ -52,8 +67,9 @@ type errorResponse struct {
 // NewServer returns the server of the API, for a Unix socket. It has no limit on
 // the time of a whole exchange, because some answers take minutes.
 func NewServer(b Backend, logger *log.Logger) *http.Server {
-	return &http.Server{
-		Handler:                      &handler{b: b, log: logger, bodyTimeout: bodyTimeout},
+	closing, shut := context.WithCancel(context.Background())
+	srv := &http.Server{
+		Handler:                      &handler{b: b, log: logger, bodyTimeout: bodyTimeout, closing: closing},
 		ConnContext:                  withPeer,
 		ErrorLog:                     logger,
 		ReadHeaderTimeout:            headerTimeout,
@@ -61,12 +77,15 @@ func NewServer(b Backend, logger *log.Logger) *http.Server {
 		MaxHeaderBytes:               maxHeaders,
 		DisableGeneralOptionsHandler: true, // it would answer without our header
 	}
+	srv.RegisterOnShutdown(shut)
+	return srv
 }
 
 type handler struct {
 	b           Backend
 	log         *log.Logger
 	bodyTimeout time.Duration
+	closing     context.Context // ends when the server starts to shut down
 }
 
 // request is one that passed the common checks.
@@ -89,6 +108,10 @@ var routes = map[string]route{
 	"/v1/kill":    {"POST", action(Backend.Kill)},
 	"/v1/command": {"POST", (*handler).command},
 	"/v1/setup":   {"POST", (*handler).setup},
+
+	"/v1/logs":        {"GET", (*handler).logs},
+	"/v1/logs/follow": {"GET", (*handler).follow},
+	"/v1/logs/search": {"GET", (*handler).search},
 }
 
 // response remembers whether the answer has begun.
@@ -258,4 +281,98 @@ func (h *handler) setup(w *response, r *request) error {
 		send(Progress{Done: true})
 	}
 	return nil
+}
+
+// query returns the parameters of a request.
+func (r *request) query() (url.Values, error) {
+	v, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+	}
+	return v, nil
+}
+
+// cursor reads what cursorParams wrote.
+func cursor(v url.Values) (logs.Cursor, error) {
+	offset, err := strconv.ParseInt(v.Get("offset"), 10, 64)
+	if err != nil {
+		return logs.Cursor{}, Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+	}
+	return logs.Cursor{File: v.Get("file"), Offset: offset, ID: v.Get("id")}, nil
+}
+
+func cursorParams(c logs.Cursor) url.Values {
+	return url.Values{"file": {c.File}, "offset": {strconv.FormatInt(c.Offset, 10)}, "id": {c.ID}}
+}
+
+func (h *handler) logs(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	limit, err := strconv.Atoi(v.Get("limit"))
+	if err != nil {
+		return Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+	}
+	var before *logs.Cursor
+	if v.Has("file") {
+		c, err := cursor(v)
+		if err != nil {
+			return err
+		}
+		before = &c
+	}
+	page, err := h.b.Logs(before, limit)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, page)
+	return nil
+}
+
+func (h *handler) follow(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	from, err := cursor(v)
+	if err != nil {
+		return err
+	}
+	h.stream(w, r, func(ctx context.Context, emit func(logs.Line) error) error { return h.b.Follow(ctx, from, emit) })
+	return nil
+}
+
+func (h *handler) search(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	q := logs.Query{Text: v.Get("text"), Level: v.Get("level")}
+	h.stream(w, r, func(ctx context.Context, emit func(logs.Line) error) error { return h.b.SearchLogs(ctx, q, emit) })
+	return nil
+}
+
+// stream sends the lines that run emits. emit does not return until the line is in
+// the socket, so a client that does not read holds run instead of filling memory.
+func (h *handler) stream(w *response, r *request, run func(context.Context, func(logs.Line) error) error) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(h.closing, cancel)()
+	enc, rc := json.NewEncoder(w), http.NewResponseController(w)
+	// Writing to a client that does not read would not end.
+	defer context.AfterFunc(ctx, func() { rc.SetWriteDeadline(time.Now()) })()
+
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	rc.Flush() // the first line can take hours
+	err := run(ctx, func(l logs.Line) error {
+		if err := enc.Encode(streamed{Line: &l}); err != nil {
+			return err
+		}
+		return rc.Flush()
+	})
+	if ctx.Err() == nil {
+		enc.Encode(streamed{Errors: Messages(err), Done: true})
+	}
 }

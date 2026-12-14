@@ -26,6 +26,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -113,6 +114,8 @@ type fakeBackend struct {
 	setup api.SetupRequest
 	steps []api.Progress
 	calls []string
+	dir   string         // of the server whose logs it shows
+	live  chan logs.Line // what followers get apart from them; may be nil
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -133,14 +136,33 @@ func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on 
 	return b.do("setup")
 }
 
-func serve(t *testing.T, p paths.Paths, b *fakeBackend) {
+func (b *fakeBackend) Logs(before *logs.Cursor, limit int) (logs.Page, error) {
+	return logs.Before(b.dir, before, limit)
+}
+func (b *fakeBackend) Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error {
+	select {
+	case l := <-b.live:
+		emit(l)
+	default:
+	}
+	return logs.Follow(ctx, b.dir, from, emit)
+}
+func (b *fakeBackend) SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error {
+	return logs.Search(ctx, b.dir, q, emit)
+}
+
+// serve returns what stops it, which also happens when the test ends.
+func serve(t *testing.T, p paths.Paths, b *fakeBackend) (stop func()) {
 	t.Helper()
+	b.dir = p.ServerDir
 	l, err := net.Listen("unix", p.Socket)
 	must(t, err)
 	srv := api.NewServer(b, log.New(io.Discard, "", 0))
 	done := make(chan struct{})
 	go func() { defer close(done); srv.Serve(l) }()
-	t.Cleanup(func() { srv.Close(); <-done })
+	stop = func() { srv.Close(); <-done }
+	t.Cleanup(stop)
+	return stop
 }
 
 func msg(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
@@ -156,7 +178,7 @@ func TestControl(t *testing.T) {
 		{[]string{"start"}, "start", "Minecraft is running"},
 		{[]string{"stop"}, "stop", "Minecraft has stopped"},
 		{[]string{"restart"}, "restart", "Minecraft is running"},
-		{[]string{"cmd", "say hi"}, "command say hi", "one[2J\ntwo\n"},
+		{[]string{"cmd", "say hi"}, "command say hi", "one\ntwo\n"},
 	} {
 		b.calls, b.err = nil, nil
 		code, out, errOut := call(tt.args...)

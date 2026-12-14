@@ -81,7 +81,7 @@ func (d *daemon) Setup(ctx context.Context, user string, r api.SetupRequest, on 
 			result <- err
 		}()
 		d.record(user, opSetup, strings.TrimSpace(r.Loader+" "+r.Version))
-		err = d.outcome(op, d.setup(op, r, func(p api.Progress) {
+		err = d.outcome(op, d.setup(op, user, r, func(p api.Progress) {
 			select {
 			case progress <- p:
 			default: // nobody reads, and the setup does not wait for anybody
@@ -103,7 +103,7 @@ func (d *daemon) Setup(ctx context.Context, user string, r api.SetupRequest, on 
 	}
 }
 
-func (d *daemon) setup(op *operation, r api.SetupRequest, emit func(api.Progress)) error {
+func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func(api.Progress)) error {
 	step := func(key string, args ...string) {
 		emit(api.Progress{Step: i18n.Message{Key: key, Args: args}})
 	}
@@ -130,14 +130,18 @@ func (d *daemon) setup(op *operation, r api.SetupRequest, emit func(api.Progress
 	if _, err := supervisor.FindJava(release.JavaMajor); err != nil {
 		return err
 	}
+	by := ""
+	if r.Admin != "" {
+		by = user
+	}
 	// Before there is a server, so that a kill cannot leave one without it.
-	if err := d.savePendingAdmin(r.Admin); err != nil {
+	if err := d.savePendingAdmin(r.Admin, by); err != nil {
 		return err
 	}
 	_, err = d.o.fabric.Install(op.ctx, d.p.ServerDir, release, func(key string) { step(key) })
 	if err != nil {
 		if instance.Check(d.p.ServerDir) != nil {
-			return errors.Join(err, d.savePendingAdmin(""))
+			return errors.Join(err, d.savePendingAdmin("", ""))
 		}
 		d.log.Printf("the server is installed, with problems: %s", english(err))
 		warn(api.Messages(err)...)

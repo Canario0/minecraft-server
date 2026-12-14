@@ -8,12 +8,12 @@ import (
 )
 
 // savePendingAdmin remembers who must be made an administrator as soon as
-// Minecraft runs. Empty is nobody.
-func (d *daemon) savePendingAdmin(name string) error {
-	if d.state.Get().PendingAdmin == name {
+// Minecraft runs, and which account asked for it. Empty is nobody.
+func (d *daemon) savePendingAdmin(name, by string) error {
+	if s := d.state.Get(); s.PendingAdmin == name && s.PendingAdminBy == by {
 		return nil
 	}
-	if err := d.state.Update(func(s *state.State) { s.PendingAdmin = name }); err != nil {
+	if err := d.state.Update(func(s *state.State) { s.PendingAdmin, s.PendingAdminBy = name, by }); err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
 	return nil
@@ -24,14 +24,15 @@ func (d *daemon) savePendingAdmin(name string) error {
 func (d *daemon) applyAdmin() ([]string, error) {
 	d.adminMu.Lock()
 	defer d.adminMu.Unlock()
-	name := d.state.Get().PendingAdmin
+	pending := d.state.Get()
+	name := pending.PendingAdmin
 	if name == "" {
 		return nil, nil
 	}
 	pid := d.sup.Snapshot().PID
 	var replies []string
 	for _, command := range []string{"whitelist add " + name, "op " + name} {
-		lines, err := d.ask(command)
+		lines, err := d.ask(pending.PendingAdminBy, command)
 		if err != nil {
 			return replies, err
 		}
@@ -43,7 +44,7 @@ func (d *daemon) applyAdmin() ([]string, error) {
 	if snap := d.sup.Snapshot(); snap.PID != pid || snap.Phase != supervisor.Running {
 		return replies, supervisor.ErrNotRunning // it may not have read them
 	}
-	return replies, d.savePendingAdmin("")
+	return replies, d.savePendingAdmin("", "")
 }
 
 // watchAdmin adds the pending administrator, if there is one, when Minecraft

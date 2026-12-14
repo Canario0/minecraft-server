@@ -109,6 +109,13 @@ var en = map[string]string{
 	"daemon.busy_stop":       "the server is being stopped; try again when that ends",
 	"daemon.busy_restart":    "the server is being restarted; try again when that ends",
 
+	"logs.stale":      "the log changed and that part of it cannot be found any more",
+	"logs.bad_cursor": "the position in the log is not valid",
+	"logs.busy":       "the log files do not stop changing; try again",
+	"logs.bad_level":  "%s is not a level; they are: %s",
+	"logs.long_text":  "the text to look for is too long",
+	"logs.unreadable": "cannot read the log %s: %s",
+
 	"setup.eula":          "to create a server you must accept the Minecraft EULA, https://aka.ms/MinecraftEULA; if you do, add --accept-eula",
 	"setup.loader":        "%s is not a supported server type; this version of mcsctl only has: fabric",
 	"setup.memory":        "%s is not a valid memory size; use one like 512M or 6G",
@@ -147,6 +154,13 @@ var en = map[string]string{
 	"cli.restart": "stop Minecraft and start it again",
 	"cli.cmd":     "send a command to Minecraft and show the answer",
 
+	"cli.console": "follow the log of Minecraft and send it what you type",
+	"cli.logs":    "show the log of Minecraft, the oldest line first, also with --level or --grep",
+
+	"cli.flag.lines":        "show the last `N` lines, at most %s; with --level or --grep, the last N of those that match",
+	"cli.flag.follow":       "go on with the new lines",
+	"cli.flag.level":        "only lines of `LEVEL` or more serious: trace, debug, info, warn, error, fatal",
+	"cli.flag.grep":         "only lines that contain `TEXT`, in upper or lower case",
 	"cli.flag.help":         "show this help",
 	"cli.flag.version":      "show the version of mcsctl",
 	"cli.flag.check":        "only check that the settings and the saved state are valid, without changing anything",
@@ -155,6 +169,14 @@ var en = map[string]string{
 	"cli.flag.version_game": "Minecraft version; by default, the newest one",
 	"cli.flag.memory":       "memory for Minecraft, like 512M or 6G; by default, all but 2 GB, and at least 1 GB",
 	"cli.flag.admin":        "player who will be an administrator",
+
+	"cli.bad_lines":     "the number of lines must be between 1 and %s",
+	"cli.console_hint":  "Type commands for Minecraft. Ctrl+C leaves, and Minecraft goes on.",
+	"cli.sent_by":       "%s sent: %s",
+	"cli.damaged":       "the rest of %s cannot be read",
+	"cli.reconnecting":  "the connection with mcsctl was lost; trying again",
+	"cli.reconnected":   "connected again",
+	"cli.lines_missing": "the log that was being shown is not there any more, so some lines may be missing",
 
 	"cli.starting":   "Starting Minecraft; it can take a few minutes",
 	"cli.stopping":   "Stopping Minecraft; it saves the world first",

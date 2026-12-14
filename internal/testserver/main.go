@@ -12,13 +12,18 @@
 // when its stdin is closed, so it never outlives a test that died; mode ignore-all
 // ignores everything else.
 //
+// Like the game, it writes to logs/latest.log what it prints, after compressing the
+// one of the last time.
+//
 // If another one is already running in the same directory it exits at once and
 // leaves a file there, two-servers.txt.
 package main
 
 import (
 	"bufio"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -28,6 +33,8 @@ import (
 )
 
 const floodLines = 100_000
+
+var output io.Writer = os.Stdout
 
 func main() {
 	mode := os.Getenv("FAKE_MODE")
@@ -63,6 +70,10 @@ func main() {
 		os.Exit(143)
 	}()
 
+	if err := openLog(); err != nil {
+		fmt.Fprintln(os.Stderr, "testserver: log:", err)
+		os.Exit(2)
+	}
 	raw("Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture")
 	say("main/INFO", "Loading Minecraft 26.3 with Fabric Loader 0.20.1")
 	switch mode {
@@ -127,6 +138,39 @@ func lockDir() *os.File {
 	return f
 }
 
+// openLog rotates the log of the last time, if there is one, and starts another.
+func openLog() error {
+	const latest = "logs/latest.log"
+	if err := os.MkdirAll("logs", 0o755); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(latest)
+	if err == nil {
+		name := ""
+		for i := 1; ; i++ {
+			name = fmt.Sprintf("logs/%s-%d.log", time.Now().Format(time.DateOnly), i)
+			if _, err := os.Stat(name + ".gz"); err != nil {
+				break
+			}
+		}
+		if err := os.Rename(latest, name); err != nil {
+			return err
+		}
+		f, err := os.Create(name + ".gz")
+		if err != nil {
+			return err
+		}
+		z := gzip.NewWriter(f)
+		z.Write(data)
+		z.Close()
+		f.Close()
+		os.Remove(name)
+	}
+	f, err := os.Create(latest)
+	output = io.MultiWriter(f, os.Stdout)
+	return err
+}
+
 // console answers commands until it is told to stop.
 func console(mode string) {
 	in := bufio.NewScanner(os.Stdin)
@@ -168,11 +212,11 @@ func console(mode string) {
 	os.Exit(1)
 }
 
-func raw(line string) { fmt.Println(line) }
+func raw(line string) { fmt.Fprintln(output, line) }
 
 // say prints a line like Minecraft's logger. source is "thread/LEVEL".
 func say(source, text string) {
-	fmt.Printf("[%s] [%s]: %s\n", time.Now().Format("15:04:05"), source, text)
+	fmt.Fprintf(output, "[%s] [%s]: %s\n", time.Now().Format("15:04:05"), source, text)
 }
 
 const savedReport = "This crash report has been saved to: /srv/minecraft/crash-reports/crash-2026-12-13_22.33.22-server.txt"
@@ -187,7 +231,7 @@ func gameCrash(report string) {
 }
 
 func flood() {
-	out := bufio.NewWriter(os.Stdout)
+	out := bufio.NewWriter(output)
 	for i := range floodLines {
 		fmt.Fprintf(out, "[00:00:00] [Server thread/INFO]: flood %d\n", i+1)
 	}

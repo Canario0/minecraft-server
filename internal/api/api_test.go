@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -49,6 +50,8 @@ type fakeBackend struct {
 	act    func(name string) error
 	lines  []string
 	setup  func(ctx context.Context, r SetupRequest, on func(Progress)) error
+	logs   func(before *logs.Cursor, limit int) (logs.Page, error)
+	follow func(ctx context.Context, emit func(logs.Line) error) error // also for searches
 }
 
 func (b *fakeBackend) called(format string, args ...any) {

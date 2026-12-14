@@ -88,6 +88,7 @@ type daemon struct {
 	ops       *operations
 	tasks     sync.WaitGroup // they end when ops closes
 	heap      atomic.Uint64  // of the last Java that was launched
+	sent      sentLines
 
 	adminMu sync.Mutex // held while the pending administrator is being added
 }
