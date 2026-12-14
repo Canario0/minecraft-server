@@ -317,6 +317,17 @@ func TestShutdownWithAStalledFollower(t *testing.T) {
 	}
 }
 
+func TestPagesEndWithTheirContext(t *testing.T) {
+	r := newMachine(t).boot()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, q := range []logs.Query{{}, {Text: "x"}} {
+		if _, err := r.d.Logs(ctx, nil, q, 1); err != context.Canceled {
+			t.Errorf("%+v: got %v", q, err)
+		}
+	}
+}
+
 func TestPanicWhileFollowing(t *testing.T) {
 	m := newMachine(t)
 	r := m.boot()
