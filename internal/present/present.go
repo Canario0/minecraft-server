@@ -1,0 +1,119 @@
+// Package present puts what the service says into words, the same ones for the command
+// line and for the terminal interface.
+package present
+
+import (
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+// Broken reports whether there is a server that cannot be used as it is.
+func Broken(st api.Status) bool {
+	return st.Phase == string(supervisor.Failed) ||
+		st.Phase == string(supervisor.Stopped) && !st.Configured && st.Reason.Key != ""
+}
+
+// Unconfigured reports whether there is no server yet.
+func Unconfigured(st api.Status) bool {
+	return st.Phase == string(supervisor.Stopped) && !st.Configured && st.Reason.Key == ""
+}
+
+// Phase returns a mark and a few words for how the server is.
+func Phase(p *i18n.Printer, st api.Status) (mark, words string) {
+	mark, key := "○", "cli.phase."+st.Phase
+	switch {
+	case Broken(st):
+		mark, key = "✗", "cli.phase.failed"
+	case Unconfigured(st):
+		key = "cli.phase.unconfigured"
+	case st.Phase == string(supervisor.Running):
+		mark = "●"
+	}
+	if words = p.T(key); words == key { // a phase of a newer service
+		words = st.Phase
+	}
+	return mark, words
+}
+
+// Server names the loader and the version of the game, ready to be shown.
+func Server(st api.Status) string {
+	return capital(logs.Sanitize(st.Loader)) + " " + logs.Sanitize(st.GameVersion)
+}
+
+func capital(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+// Gigabytes writes n with at most one decimal.
+func Gigabytes(p *i18n.Printer, n uint64) string {
+	text := strings.TrimSuffix(strconv.FormatFloat(float64(n)/(1<<30), 'f', 1, 64), ".0")
+	if text == "0" && n > 0 {
+		text = "<0.1"
+	}
+	return strings.Replace(text, ".", p.T("cli.decimal"), 1)
+}
+
+// Duration writes the two biggest units of d, or only one if it is under an hour. space
+// goes between each number and its unit.
+func Duration(d time.Duration, space string) string {
+	days, hours, minutes := int(d.Hours())/24, int(d.Hours())%24, int(d.Minutes())%60
+	pair := func(a int, unitA string, b int, unitB string) string {
+		if b == 0 {
+			return strconv.Itoa(a) + space + unitA
+		}
+		return strconv.Itoa(a) + space + unitA + " " + strconv.Itoa(b) + space + unitB
+	}
+	switch {
+	case d >= 24*time.Hour:
+		return pair(days, "d", hours, "h")
+	case d >= time.Hour:
+		return pair(hours, "h", minutes, "m")
+	case d >= time.Minute:
+		return strconv.Itoa(minutes) + space + "m"
+	}
+	return strconv.Itoa(max(0, int(d.Seconds()))) + space + "s" // the clock may go back
+}
+
+// OlderVersion reports whether the service is an older release than the command.
+// What is not a release, like a development build, cannot be compared.
+func OlderVersion(service, command string) bool {
+	s, ok1 := release(service)
+	c, ok2 := release(command)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range s {
+		if s[i] != c[i] {
+			return s[i] < c[i]
+		}
+	}
+	return false
+}
+
+// release reads a version like v1.2.3 or 1.2.3.
+func release(version string) (v [3]uint64, ok bool) {
+	parts := strings.Split(strings.TrimPrefix(version, "v"), ".")
+	if len(parts) != len(v) {
+		return v, false
+	}
+	for i, p := range parts {
+		n, err := strconv.ParseUint(p, 10, 32)
+		if err != nil {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
+}

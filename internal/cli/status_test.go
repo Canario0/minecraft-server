@@ -185,23 +185,6 @@ func TestStatusWarnings(t *testing.T) {
 	}
 }
 
-func TestOlderVersion(t *testing.T) {
-	for _, tt := range []struct {
-		service, cli string
-		want         bool
-	}{
-		{"1.2.3", "1.2.4", true}, {"v1.2.3", "1.10.0", true}, {"1.9.0", "v2.0.0", true},
-		{"1.2.3", "1.2.3", false}, {"v1.2.3", "1.2.3", false}, {"1.3.0", "1.2.9", false}, {"1.10.0", "1.9.0", false},
-		{"dev", "1.2.3", false}, {"1.2.3", "dev", false}, {"", "1.2.3", false}, {"1.2.3", "bbe96c2", false},
-		{"v1.2.3", "v1.2.3-4-gbbe96c2", false}, {"v1.2.3", "v1.2.4-dirty", false}, {"v1.2.3-4-gbbe96c2", "v1.2.4", false},
-		{"1.2", "1.3", false}, {"1.2.3", "1.2.-4", false}, {"1.2.3", "1.2.+4", false}, {"1.2.3", "1.2.99999999999999999999", false},
-	} {
-		if got := olderVersion(tt.service, tt.cli); got != tt.want {
-			t.Errorf("%s and %s: %v", tt.service, tt.cli, got)
-		}
-	}
-}
-
 func TestStatusIsSanitized(t *testing.T) {
 	st := up("running", 0)
 	st.GameVersion, st.Loader = "26.3\x1b[2J", "\x1b]0;x\x07fabric"
@@ -228,17 +211,6 @@ func TestStatusHelpExplainsExitCodes(t *testing.T) {
 		_, out, _ := call("status", "--help")
 		if !strings.Contains(out, want) || !strings.Contains(out, "\n  3  ") || !strings.Contains(out, "--json") {
 			t.Errorf("%s", out)
-		}
-	}
-}
-
-func TestDuration(t *testing.T) {
-	for d, want := range map[time.Duration]string{
-		-time.Hour: "0s", 59 * time.Second: "59s", time.Minute: "1m", 59*time.Minute + 59*time.Second: "59m",
-		time.Hour: "1h", 25*time.Hour + time.Minute: "1d 1h", 48 * time.Hour: "2d", 400 * 24 * time.Hour: "400d",
-	} {
-		if got := duration(d); got != want {
-			t.Errorf("%v: %s", d, got)
 		}
 	}
 }

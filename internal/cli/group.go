@@ -41,18 +41,24 @@ func minecraftGroup() (listed, active bool) {
 	return slices.Contains(ids, g.Gid), slices.Contains(append(mine, os.Getegid()), gid)
 }
 
+// canRelaunch reports whether relaunch may help, and the program that it uses.
+func (a *app) canRelaunch() (sg string, ok bool) {
+	if os.Getenv(sgVar) != "" {
+		return "", false
+	}
+	if listed, active := a.group(); !listed || active {
+		return "", false
+	}
+	sg, err := exec.LookPath("sg")
+	return sg, err == nil
+}
+
 // relaunch replaces this process with the same command in the minecraft group,
 // for who has joined it but has not logged in again since. It returns if that
 // would not help or cannot be done.
 func (a *app) relaunch(args []string) {
-	if os.Getenv(sgVar) != "" {
-		return
-	}
-	if listed, active := a.group(); !listed || active {
-		return
-	}
-	sg, err := exec.LookPath("sg")
-	if err != nil {
+	sg, ok := a.canRelaunch()
+	if !ok {
 		return
 	}
 	self, err := os.Executable()

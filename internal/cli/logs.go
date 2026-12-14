@@ -6,7 +6,6 @@ import (
 	"io"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,11 +13,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/logs"
 )
 
-const (
-	defaultLines = 50
-	retryEvery   = 500 * time.Millisecond
-	retryMax     = 30 * time.Second
-)
+const defaultLines = 50
 
 func (a *app) logs() *cobra.Command {
 	var n int
@@ -107,63 +102,21 @@ func (v *viewer) last(ctx context.Context, q logs.Query, n int) (logs.Cursor, er
 	return next, v.printAll(all)
 }
 
-// follow prints what comes after at until ctx ends. If the service goes away it
-// waits for it and goes on from the same place. If that place does not exist any
-// more, it goes on from the end.
+// follow prints what comes after at until ctx ends: see api.Tail.
 func (v *viewer) follow(ctx context.Context, at logs.Cursor) error {
-	lost, stale := false, false
-	failed := 0 // how many times in a row it was stale, with no line in between
-	for {
-		var err error
-		if lost {
-			if _, err = v.c.Status(ctx); err == nil {
-				lost = false
-				v.warn(v.text.T("cli.reconnected"))
+	t := api.Tail{
+		Client: v.c,
+		End:    func(ctx context.Context) (logs.Page, error) { return v.c.Logs(ctx, nil, 1) },
+		Reset:  func(logs.Page) error { return nil },
+		Line: func(l logs.Line) error {
+			if !v.match(l) {
+				return nil
 			}
-		}
-		if err == nil && stale {
-			var p logs.Page
-			if p, err = v.c.Logs(ctx, nil, 1); err == nil {
-				at, stale = p.Next, false
-			}
-		}
-		if err == nil {
-			err = v.c.Follow(ctx, at, func(l logs.Line) error {
-				at = l.At
-				if l.By == "" {
-					failed = 0
-				}
-				if !v.match(l) {
-					return nil
-				}
-				return v.print(l)
-			})
-		}
-		wait := retryEvery
-		switch {
-		case ctx.Err() != nil:
-			return nil
-		case err == logs.ErrStale:
-			if failed == 0 {
-				v.warn(v.text.T("cli.lines_missing"))
-				wait = 0
-			} else {
-				wait = min(retryEvery<<min(failed-1, 10), retryMax)
-			}
-			failed++
-			stale = true
-		case err == api.ErrInterrupted, err == api.ErrNoDaemon, lost && err == api.ErrPermission: // not ready yet
-			if !lost {
-				lost = true
-				v.warn(v.text.T("cli.reconnecting"))
-			}
-		case err != nil:
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(wait):
-		}
+			return v.print(l)
+		},
+		Lost:  func() { v.warn(v.text.T("cli.reconnecting")) },
+		Back:  func() { v.warn(v.text.T("cli.reconnected")) },
+		Stale: func() { v.warn(v.text.T("cli.lines_missing")) },
 	}
+	return t.Run(ctx, &at)
 }

@@ -1,0 +1,146 @@
+package tui
+
+import (
+	"regexp"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Canario0/minecraft-server/internal/logs"
+)
+
+// look is how things are shown. A colour never says anything that a word or a mark does
+// not say too.
+type look struct {
+	green, yellow, red, cyan, dim, bold lipgloss.Style
+	// They are reversed, so they can still be told apart without colours.
+	tab, key lipgloss.Style
+}
+
+// newLook picks the colours for a dark or light terminal. With 16 colours they are
+// those that can be read in the usual themes, not the nearest ones.
+func newLook(dark bool, complete lipgloss.CompleteFunc) look {
+	style := func(dark16, darkTrue, light16, lightTrue string) lipgloss.Style {
+		few, full := light16, lightTrue
+		if dark {
+			few, full = dark16, darkTrue
+		}
+		return lipgloss.NewStyle().Foreground(complete(lipgloss.Color(few), lipgloss.Color(full), lipgloss.Color(full)))
+	}
+	l := look{
+		green:  style("10", "#8fd46a", "2", "#2f7a1c"),
+		yellow: style("11", "#e8c15a", "1", "#855900"),
+		red:    style("9", "#f08a76", "1", "#b3321b"),
+		cyan:   style("14", "#7fc8d8", "4", "#1d6a80"),
+		dim:    style("7", "#8c907f", "8", "#6b6358"),
+		bold:   lipgloss.NewStyle().Bold(true),
+	}
+	l.tab = l.green.Reverse(true)
+	l.key = style("7", "#b9bdaa", "8", "#5f564b").Reverse(true)
+	return l
+}
+
+// plain returns s ready to be shown. What terminals draw with different widths, like
+// emoji made of several, is taken apart: otherwise the rest of the line would move.
+func plain(s string) string {
+	s = logs.Sanitize(s)
+	if isASCII(s) {
+		return s
+	}
+	var b strings.Builder
+	for len(s) > 0 {
+		cluster, width := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		s = s[len(cluster):]
+		if ansi.StringWidthWc(cluster) != width || strings.ContainsRune(cluster, '\u200d') {
+			cluster = strings.Map(func(r rune) rune {
+				if r == '\u200d' || r >= '\ufe00' && r <= '\ufe0f' || r >= 0x1f3fb && r <= 0x1f3ff { // joiner, variants, skin tones
+					return -1
+				}
+				return r
+			}, cluster)
+		}
+		if ansi.StringWidthWc(cluster) == ansi.StringWidth(cluster) {
+			b.WriteString(cluster)
+		} else {
+			b.WriteRune('\ufffd')
+		}
+	}
+	return b.String()
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func width(s string) int { return ansi.StringWidth(s) }
+
+// fit cuts s if it is wider than w.
+func fit(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	return ansi.TruncateWc(ansi.Truncate(s, w, "…"), w, "…")
+}
+
+// pad makes s exactly w wide.
+func pad(s string, w int) string {
+	s = fit(s, w)
+	return s + strings.Repeat(" ", max(0, w-width(s)))
+}
+
+// wrap splits s, which has no styles, into rows of at most w cells. It breaks at spaces
+// when it can.
+func wrap(s string, w int) []string {
+	if w <= 0 {
+		return nil
+	}
+	var rows []string
+	start, col := 0, 0
+	space, spaceCol := 0, 0 // after the last space of the row
+	for i := 0; i < len(s); {
+		cluster, n := s[i:i+1], 1
+		if s[i] >= 0x80 || i+1 < len(s) && s[i+1] >= 0x80 {
+			cluster, n = ansi.FirstGraphemeCluster(s[i:], ansi.GraphemeWidth)
+		}
+		if col+n <= w {
+			i += len(cluster)
+			if col += n; cluster == " " {
+				space, spaceCol = i, col
+			}
+			continue
+		}
+		switch {
+		case cluster == " ":
+			rows = append(rows, s[start:i])
+			i++
+			start, col = i, 0
+		case space > start && strings.TrimSpace(s[start:space]) != "":
+			rows = append(rows, strings.TrimRight(s[start:space], " "))
+			start, col = space, col-spaceCol
+		case col == 0: // one character that does not fit
+			return append(rows, "…")
+		default:
+			rows = append(rows, s[start:i])
+			start, col = i, 0
+		}
+		space = start
+	}
+	return append(rows, s[start:])
+}
+
+var command = regexp.MustCompile(`: (sudo|sudoedit|mcsctl|journalctl) `)
+
+// paragraph is wrap, but if it takes several rows a command to copy starts its own.
+func paragraph(s string, w int) []string {
+	rows := wrap(s, w)
+	if at := command.FindStringIndex(s); at != nil && len(rows) > 1 {
+		return append(wrap(s[:at[0]+1], w), wrap(s[at[0]+2:], w)...)
+	}
+	return rows
+}

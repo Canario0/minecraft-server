@@ -48,6 +48,9 @@ func TestMain(m *testing.M) {
 			json.NewEncoder(os.Stdout).Encode(os.Args[1:])
 			os.Exit(7)
 		}
+		if groups == "panic" {
+			os.Exit(panicInTUI())
+		}
 		a := newApp("test", os.Stdout, os.Stderr)
 		a.group = func() (bool, bool) { return groups != "outsider", groups == "member" }
 		os.Exit(a.run(os.Args[1:]))

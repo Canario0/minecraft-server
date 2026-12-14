@@ -101,6 +101,9 @@ func (a *app) root() *cobra.Command {
 			if len(args) > 0 {
 				return fail("cli.unknown", args[0])
 			}
+			if a.hasScreen() {
+				return a.tui(cmd.Context())
+			}
 			return cmd.Help()
 		},
 	}

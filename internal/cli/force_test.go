@@ -41,12 +41,12 @@ func TestStopForce(t *testing.T) {
 			t.Errorf("%q: %d %q %v", text, code, out, b.calls)
 		}
 	}
-	for lang, texts := range map[string][]string{"en": {"y\n", "YES\n", "y"}, "es": {"s\n", "Sí\n", "si\n", "y\n"}} {
+	for lang, texts := range map[string][]string{"en": {"y\n", "YES\n", "y"}, "es": {"y\n", "yes\n", "s\n", "Sí\n", "si\n"}} {
 		t.Setenv("LC_ALL", lang)
 		for _, text := range texts {
 			b.calls = nil
 			code, out, errOut := answering(text, force...)
-			if code != 0 || !slices.Equal(b.calls, []string{"kill"}) || errOut != "" || !strings.Contains(out, "Minecraft") {
+			if code != 0 || !slices.Equal(b.calls, []string{"kill"}) || errOut != "" || !strings.Contains(out, "[y/N]") {
 				t.Errorf("%s %q: %d %q %q %v", lang, text, code, out, errOut, b.calls)
 			}
 		}
