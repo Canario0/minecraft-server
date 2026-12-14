@@ -145,7 +145,7 @@ func TestStatusOfServiceThatHangs(t *testing.T) {
 
 func TestStatusJSON(t *testing.T) {
 	want := up("running", time.Minute)
-	want.Since = want.Since.Round(0)
+	want.Since, want.Started = want.Since.Round(0), want.Started.Round(0)
 	want.Players = &api.Players{Online: 1, Max: 20, Names: []string{"A\u009b2J‮\x1b[2Jña"}}
 	want.Warnings = []i18n.Message{msg("daemon.fix_config", "/x")}
 	want.History = []state.Event{{At: want.Since, User: "ana", Action: "stop"}}
@@ -159,10 +159,10 @@ func TestStatusJSON(t *testing.T) {
 	}
 	var got api.Status
 	must(t, json.Unmarshal([]byte(out), &got))
-	if !got.Since.Equal(want.Since) || !got.History[0].At.Equal(want.Since) {
+	if !got.Since.Equal(want.Since) || !got.Started.Equal(want.Started) || !got.History[0].At.Equal(want.Since) {
 		t.Errorf("times %v", got)
 	}
-	got.Since, got.History[0].At = want.Since, want.Since
+	got.Since, got.Started, got.History[0].At = want.Since, want.Started, want.Since
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
