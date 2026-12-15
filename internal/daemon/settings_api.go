@@ -3,9 +3,11 @@ package daemon
 import (
 	"cmp"
 	"errors"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 
@@ -27,15 +29,34 @@ func init() {
 const (
 	actionSetting      = "setting"       // Detail is key=value
 	actionSettingsFile = "settings_file" // Detail is the name of the file
+	// A save of several settings ended between its files, and the one that had the new
+	// values got the old ones back: Detail is its name. Or it could not, and keeps
+	// them: Detail is where its old content is.
+	actionUndone = "settings_undone"
+	actionLeft   = "settings_left"
 )
+
+// undoHalfSaves puts back what a save of several settings left half done, if the
+// service ended in the middle of it, and says so.
+func (d *daemon) undoHalfSaves() {
+	for _, r := range fsutil.Recover([]string{d.p.Config, instance.PropertiesPath(d.p.ServerDir)}) {
+		if r.Err != nil {
+			d.log.Printf("a save of the settings was interrupted, and %s could not be put back (%v): its old content is in %s", r.Path, r.Err, r.Kept)
+			d.record("", actionLeft, r.Kept)
+			continue
+		}
+		d.log.Printf("a save of the settings was interrupted: %s is as it was before it", r.Path)
+		d.record("", actionUndone, filepath.Base(r.Path))
+	}
+}
 
 // Settings reads the files now: the configuration in use can be a little behind.
 // Each value is the one that Minecraft takes at its next start.
 func (d *daemon) Settings() (api.Settings, error) {
+	d.settings.edit.Lock() // so that a save is not seen halfway
+	defer d.settings.edit.Unlock()
 	c, rev := d.configNow()
 	out := api.Settings{Items: []api.Setting{}, Config: string(rev)}
-	d.settings.edit.Lock()
-	defer d.settings.edit.Unlock()
 	var props map[string]string
 	if _, err := d.manifest(); err == nil {
 		var prev instance.Revision
@@ -177,6 +198,10 @@ func (d *daemon) SetSetting(user string, ch api.SettingChange) error {
 }
 
 func (d *daemon) SetSettings(user string, ch api.SettingsChanges) error {
+	return translated(d.setSettings(user, ch))
+}
+
+func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 	bad := &api.Error{Code: http.StatusBadRequest}
 	values := map[string]map[string]string{catalog.Config: {}, catalog.Properties: {}}
 	for _, key := range inCatalogOrder(ch.Values) {
@@ -237,14 +262,25 @@ func (d *daemon) SetSettings(user string, ch api.SettingsChanges) error {
 		rename = os.Rename
 	}
 	err := fsutil.WriteAllWith(writes, rename)
-	if len(values[catalog.Config]) > 0 {
-		err = d.saved(err)
-	} else if errors.Is(err, fsutil.ErrNotDurable) {
+	if errors.Is(err, fsutil.ErrNotDurable) {
 		d.log.Printf("the settings are saved, but %v", err)
 		err = nil
 	}
-	if err != nil {
-		return d.notSaved(err)
+	// The files that have the new values: all of them, or those that could not get the
+	// old ones back.
+	written := map[string]bool{d.p.Config: err == nil, instance.PropertiesPath(d.p.ServerDir): err == nil}
+	var kept *fsutil.PutBackError
+	if errors.As(err, &kept) {
+		for path, old := range kept.Kept {
+			written[path] = true
+			d.log.Printf("THE SETTINGS ARE HALF SAVED: %s keeps the new values, and its old content is in %s", path, old)
+		}
+	}
+	if written[d.p.Config] && len(values[catalog.Config]) > 0 {
+		d.settings.get().Reload() // what is in use is always what the file says
+	}
+	if !written[instance.PropertiesPath(d.p.ServerDir)] {
+		props = nil
 	}
 	if props != nil {
 		for k, note := range d.request(user, props, auto) {
@@ -253,10 +289,55 @@ func (d *daemon) SetSettings(user string, ch api.SettingsChanges) error {
 	}
 	var all []string
 	for _, key := range inCatalogOrder(details) {
-		all = append(all, details[key])
+		if it, _ := catalog.Find(key); written[d.p.Config] && it.File == catalog.Config || props != nil && it.File == catalog.Properties {
+			all = append(all, details[key])
+		}
 	}
-	d.recordAll(user, actionSetting, all)
-	return nil
+	if len(all) > 0 {
+		d.recordAll(user, actionSetting, all)
+	}
+	return d.notWritten(err)
+}
+
+// notWritten is the answer to a failed write of the files of the settings.
+func (d *daemon) notWritten(err error) error {
+	var kept *fsutil.PutBackError
+	var failed *fsutil.WriteError
+	switch {
+	case errors.As(err, &kept):
+		out := cannotWrite(kept.Err)
+		for _, path := range slices.Sorted(maps.Keys(kept.Kept)) {
+			out.Msgs = append(out.Msgs, i18n.Message{Key: "settings.not_put_back", Args: []string{path, kept.Kept[path]}})
+		}
+		return out
+	case errors.As(err, &failed):
+		return cannotWrite(failed)
+	}
+	return err
+}
+
+func cannotWrite(e *fsutil.WriteError) *api.Error {
+	reason := e.Err
+	var pe *fs.PathError
+	var le *os.LinkError
+	if errors.As(reason, &pe) {
+		reason = pe.Err
+	} else if errors.As(reason, &le) {
+		reason = le.Err
+	}
+	return api.Fail(http.StatusInternalServerError, "instance.cannot_write", e.Path, reason.Error())
+}
+
+// translated is err, with what it says in a message that can be translated if it does
+// not have one.
+func translated(err error) error {
+	if err == nil {
+		return nil
+	}
+	if msgs := api.Messages(err); slices.ContainsFunc(msgs, func(m i18n.Message) bool { return m.Key == "error.other" }) {
+		return api.Fail(http.StatusInternalServerError, "settings.not_saved", err.Error())
+	}
+	return err
 }
 
 // inCatalogOrder returns the keys of values in the order in which the Catalog shows

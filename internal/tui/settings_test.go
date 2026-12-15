@@ -857,15 +857,16 @@ func TestSettingsInTheHistory(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
 		"en": {"ana changed max-players=10", "changed outside mcsctl: white-list=true", "the change by luis could not be applied: motd=x: disk full ×3",
-			"pepe edited server.properties", "pepe edited config.toml"},
+			"pepe edited server.properties", "pepe edited config.toml", "a save of the settings was interrupted: config.toml is as it was before it"},
 		"es": {"ana ha cambiado max-players=10", "cambiado fuera de mcsctl: white-list=true", "no se ha podido aplicar el cambio de luis: motd=x: disk full ×3",
-			"pepe ha editado server.properties", "pepe ha editado config.toml"},
+			"pepe ha editado server.properties", "pepe ha editado config.toml", "se interrumpió un guardado de los ajustes: config.toml está como antes"},
 	} {
 		s := newService()
 		s.st.History = []state.Event{
 			event(time.Minute, "ana", "setting", "max-players=10"), event(2*time.Minute, "", "setting_game", "white-list=true"),
 			{At: time.Now().Add(-3 * time.Minute), User: "luis", Action: "setting_failed", Detail: "motd=x: disk full", Count: 3},
 			event(4*time.Minute, "pepe", "settings_file", "properties"), event(5*time.Minute, "pepe", "settings_file", "config"),
+			event(6*time.Minute, "", "settings_undone", "config.toml"),
 		}
 		r := newRig(t, s, lang, 100, 30)
 		r.shows(want...)
@@ -1263,10 +1264,39 @@ func TestLeavingAsks(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter")
 	r.until("refused", func() bool { return r.m.settings.sending == nil && r.m.settings.errs["max-players"] != "" })
-	if r.m.screen != settingsTab || r.m.settings.focus != "max-players" {
-		t.Errorf("on %v, %s", r.m.screen, r.m.settings.focus)
+	if r.m.screen != settingsTab || r.m.settings.focus != "max-players" || !strings.HasSuffix(r.m.note.text, "So you are still here.") {
+		t.Errorf("on %v, %s: %q", r.m.screen, r.m.settings.focus, r.m.note.text)
 	}
 	r.keys("ctrl+r")
+
+	// Changed again while it was saved: it is asked again, not dropped.
+	hold := make(chan struct{})
+	s.settings(func(f *settingsFake) { f.hold = hold })
+	r.toSetting("difficulty")
+	r.keys("left")
+	r.keys("1")
+	r.pass(time.Second)
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("enter")
+	if r.m.settings.sending == nil {
+		t.Fatal("not saving")
+	}
+	r.keys("right", "right")
+	s.settings(func(f *settingsFake) { f.hold = nil })
+	close(hold)
+	r.until("asked again", func() bool { return r.m.settings.sending == nil && asking() })
+	if r.m.screen != settingsTab || r.m.settings.draft["difficulty"] != "hard" {
+		t.Fatalf("on %v: %+v", r.m.screen, r.m.settings.draft)
+	}
+	r.pass(time.Second)
+	r.keys("right", "right")
+	r.pass(time.Second)
+	r.keys("enter") // Discard, and go
+	if r.m.screen != summary {
+		t.Fatalf("on %v", r.m.screen)
+	}
+	r.keys("3")
 
 	// The menu of the server, to restart.
 	r.toSetting("difficulty")
@@ -1286,7 +1316,7 @@ func TestLeavingAsks(t *testing.T) {
 		_, ok := r.m.popup.dialog.(menu)
 		return ok
 	})
-	if c := s.changes(); len(c) != 2 || c[1].Value != "hard" {
+	if c := s.changes(); len(c) != 3 || c[1].Value != "easy" || c[2].Value != "normal" {
 		t.Errorf("%+v", c)
 	}
 	r.keys("esc")

@@ -196,6 +196,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		d.log.Print(i18n.New("en").M(d.recoveredMessage()))
 	}
 	d.forgetReports()
+	if in == nil {
+		d.undoHalfSaves() // before the settings are read
+	}
 	if err := d.openSettings(p); err != nil {
 		return nil, err
 	}

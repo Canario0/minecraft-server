@@ -523,6 +523,9 @@ func (s *settingsScreen) send(m *model, after func(*model) tea.Cmd) tea.Cmd {
 func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 	after := s.after
 	s.sending, s.after = nil, nil
+	if after != nil && msg.err != nil {
+		defer func() { m.note.text += " " + m.p.T("tui.settings.stayed") }() // whatever went wrong
+	}
 	if msg.serr == nil && msg.id > s.shown {
 		s.apply(msg.id, msg.s, msg.since)
 	}
@@ -539,8 +542,12 @@ func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 		if msg.serr != nil {
 			cmds = append(cmds, s.load(m))
 		}
-		if after != nil && len(s.draft) == 0 {
+		switch {
+		case after == nil:
+		case len(s.draft) == 0:
 			cmds = append(cmds, after(m))
+		default: // changed while it was saved: it is asked again
+			cmds = append(cmds, m.open(unsavedChanges{after}))
 		}
 		return tea.Batch(cmds...)
 	case errors.Is(msg.err, api.ErrSettingsChanged):

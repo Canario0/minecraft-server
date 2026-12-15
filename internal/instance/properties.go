@@ -282,6 +282,9 @@ func ReplaceProperties(dir string, base Revision, content []byte) error {
 	return edit(dir, base, func([]byte) ([]byte, error) { return content, nil })
 }
 
+// PropertiesPath is where the server.properties of the server in dir is.
+func PropertiesPath(dir string) string { return filepath.Join(dir, "server.properties") }
+
 // PrepareProperties returns what SetProperties would write, without writing it: with
 // the content that there is now and its mode, so that it can be written along with
 // other files. It fails as SetProperties does.

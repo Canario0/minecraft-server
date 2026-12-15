@@ -811,8 +811,11 @@ func TestSettingsAtOnceHalfway(t *testing.T) {
 	}
 	r := m.boot()
 	props := m.properties()
-	if err := r.setAll(map[string]string{"server.stop_timeout": "90s", "motd": "New"}); err == nil {
-		t.Fatal("saved")
+	err := r.setAll(map[string]string{"server.stop_timeout": "90s", "motd": "New"})
+	var e *api.Error
+	if !errors.As(err, &e) || len(e.Msgs) != 1 || e.Msgs[0].Key != "instance.cannot_write" ||
+		!slices.Equal(e.Msgs[0].Args, []string{filepath.Join(m.p.ServerDir, "server.properties"), "the disk is full"}) {
+		t.Fatalf("%#v", err)
 	}
 	if got, _ := os.ReadFile(m.p.Config); string(got) != commented || m.properties() != props {
 		t.Errorf("config.toml:\n%s\nserver.properties:\n%s", got, m.properties())
@@ -822,5 +825,82 @@ func TestSettingsAtOnceHalfway(t *testing.T) {
 	}
 	if v := r.value("server.stop_timeout"); v != "1m" {
 		t.Errorf("stop_timeout %q", v)
+	}
+}
+
+// When config.toml cannot get its old content back either, it keeps the new values, and
+// so does what is in use; where the old content is is said, and the history has them.
+func TestSettingsAtOnceCannotPutBack(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	m.o.rename = func(from, to string) error {
+		if filepath.Base(to) == "server.properties" || strings.Contains(from, ".mcsctl-old-") {
+			return errors.New("the disk is full")
+		}
+		return os.Rename(from, to)
+	}
+	r := m.boot()
+	props := m.properties()
+	err := r.setAll(map[string]string{"server.stop_timeout": "90s", "motd": "New"})
+	var e *api.Error
+	if !errors.As(err, &e) || len(e.Msgs) != 2 || e.Msgs[0].Key != "instance.cannot_write" || e.Msgs[1].Key != "settings.not_put_back" ||
+		e.Msgs[1].Args[0] != m.p.Config {
+		t.Fatalf("%#v", err)
+	}
+	if old, err := os.ReadFile(e.Msgs[1].Args[1]); err != nil || string(old) != commented {
+		t.Errorf("the old content: %q %v", old, err)
+	}
+	for _, lang := range []string{"en", "es"} {
+		if text := api.Text(i18n.New(lang), err); strings.Contains(text, "error.") || !strings.Contains(text, e.Msgs[1].Args[1]) {
+			t.Errorf("%s: %s", lang, text)
+		}
+	}
+	if got, _ := os.ReadFile(m.p.Config); !strings.Contains(string(got), `stop_timeout = "90s"`) || m.properties() != props {
+		t.Errorf("config.toml:\n%s\nserver.properties:\n%s", got, m.properties())
+	}
+	if c := r.d.settings.current(); c.Server.StopTimeout != 90*time.Second {
+		t.Errorf("in use: %v", c.Server.StopTimeout)
+	}
+	if e := lastEvent(m); e.Action != "setting" || e.Detail != "server.stop_timeout=90s" {
+		t.Errorf("history %+v", e)
+	}
+	if strings.Contains(m.properties(), "motd=New") {
+		t.Error("server.properties was written")
+	}
+}
+
+// A save that ended between its two files is undone at the next start, and said.
+func TestSettingsSaveInterrupted(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	edited := strings.Replace(commented, `stop_timeout = "1m"`, `stop_timeout = "90s"`, 1)
+	m.writeConfig(edited)
+	props := m.properties()
+	token := "0123456789abcdef"
+	write := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
+	dir, name := filepath.Split(m.p.Config)
+	write(filepath.Join(dir, "."+name+".mcsctl-old-"+token), commented)
+	write(filepath.Join(m.p.ServerDir, ".server.properties.mcsctl-new-"+token), props+"motd=New\n")
+	write(filepath.Join(m.p.ServerDir, ".server.properties.mcsctl-old-"+token), props)
+	r := m.boot()
+	if got, _ := os.ReadFile(m.p.Config); string(got) != commented || m.properties() != props {
+		t.Errorf("config.toml:\n%s", got)
+	}
+	if v := r.value("server.stop_timeout"); v != "1m" {
+		t.Errorf("stop_timeout %q", v)
+	}
+	if e := lastEvent(m); e.Action != "settings_undone" || e.Detail != "config.toml" {
+		t.Errorf("history %+v", e)
+	}
+	if !strings.Contains(m.logged(), "interrupted") {
+		t.Error("not logged")
+	}
+	for _, d := range []string{dir, m.p.ServerDir} {
+		if left, _ := filepath.Glob(filepath.Join(d, ".*.mcsctl-*")); len(left) > 0 {
+			t.Errorf("left %v", left)
+		}
 	}
 }
