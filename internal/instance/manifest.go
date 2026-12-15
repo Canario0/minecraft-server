@@ -72,16 +72,19 @@ func WriteManifest(dir string, m Manifest) error {
 }
 
 func (m Manifest) validate(path string) error {
+	// Fabric has a launcher of its own, which runs Mojang's jar; Vanilla is
+	// Mojang's jar alone. Any other loader would run files this package does not
+	// know, so it is refused.
+	fabric, vanilla := m.Loader == "fabric", m.Loader == "vanilla"
 	for _, f := range []struct {
 		name string
 		ok   bool
 	}{
-		// The paths and checks of this package are those of the Fabric launcher.
-		{"loader", m.Loader == "fabric"},
+		{"loader", fabric || vanilla},
 		{"game_version", validVersion(m.GameVersion)},
-		{"loader_version", m.LoaderVersion != ""},
+		{"loader_version", fabric && m.LoaderVersion != "" || vanilla && m.LoaderVersion == ""},
 		{"java_major", m.JavaMajor > 0},
-		{"launcher_sha256", sha256Re.MatchString(m.LauncherSHA256)},
+		{"launcher_sha256", fabric && sha256Re.MatchString(m.LauncherSHA256) || vanilla && m.LauncherSHA256 == ""},
 		{"game_jar_sha1", sha1Re.MatchString(m.GameJarSHA1)},
 	} {
 		if !f.ok {
@@ -91,6 +94,9 @@ func (m Manifest) validate(path string) error {
 	return nil
 }
 
+// vanillaJar is Mojang's jar, which a Vanilla server runs directly.
+const vanillaJar = "server.jar"
+
 func launcherJar(dir string) string { return filepath.Join(dir, LaunchJar(Manifest{Loader: "fabric"})) }
 
 // LaunchJar returns the jar that Java runs to start the server of m, relative to
@@ -99,6 +105,8 @@ func LaunchJar(m Manifest) string {
 	switch m.Loader {
 	case "fabric":
 		return "fabric-server-launch.jar"
+	case "vanilla":
+		return vanillaJar
 	}
 	return ""
 }
@@ -111,6 +119,8 @@ func GameJar(dir string, m Manifest) string {
 	switch m.Loader {
 	case "fabric":
 		return filepath.Join(dir, ".fabric", "server", m.GameVersion+"-server.jar")
+	case "vanilla":
+		return filepath.Join(dir, vanillaJar)
 	}
 	return ""
 }
