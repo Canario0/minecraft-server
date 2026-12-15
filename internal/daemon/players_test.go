@@ -330,6 +330,7 @@ func (r *running) freeze() (thaw func()) {
 		stdin.Close()
 	})
 	must(r.t, syscall.Kill(pid, syscall.SIGSTOP))
+	eventually(r.t, "it stops", func() bool { return stopped(pid) })
 	return func() { r.t.Helper(); must(r.t, syscall.Kill(pid, syscall.SIGCONT)) }
 }
 
@@ -668,4 +669,23 @@ func TestForeignFilesSkipLostAndFound(t *testing.T) {
 	if n, _ := countForeignOf(t.Context(), dir, me+1, me+2); n != 6 {
 		t.Errorf("%d foreign files when root does not own it", n)
 	}
+}
+
+// stopped reports whether every thread of pid has stopped. A SIGSTOP only asks for it:
+// the threads stop when they next run, and meanwhile they still read.
+func stopped(pid int) bool {
+	tasks, err := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	if err != nil { // no /proc: ps says it for the whole process
+		out, err := exec.Command("ps", "-o", "state=", "-p", strconv.Itoa(pid)).Output()
+		return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "T")
+	}
+	for _, task := range tasks {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%s/stat", pid, task.Name()))
+		// The state follows the name, which is in parentheses and may have spaces.
+		i := strings.LastIndexByte(string(stat), ')')
+		if err != nil || i < 0 || i+2 >= len(stat) || stat[i+2] != 'T' {
+			return false
+		}
+	}
+	return true
 }
