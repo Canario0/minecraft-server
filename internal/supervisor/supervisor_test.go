@@ -1397,3 +1397,40 @@ func TestKillBeforeTheFirstLaunch(t *testing.T) {
 	}
 	h.until(Stopped)
 }
+
+// A launch that fails is only tried again after a Java that ran and crashed: the first
+// one that fails is final. So a force while it waits to try again finds that crash.
+func TestKillAfterALaunchThatFailed(t *testing.T) {
+	var missing atomic.Bool
+	tweak := func(o *Options) {
+		command := o.Command
+		o.Command = func() (string, []string, error) {
+			if missing.Load() {
+				return "no-such-java-here", nil, nil // as when its package is being replaced
+			}
+			return command()
+		}
+		o.RestartDelay = time.Second // then it tries again, and that is the third crash
+	}
+	h := newHarness(t, "normal", tweak)
+	missing.Store(true)
+	if err := h.Start(t.Context()); err == nil {
+		t.Fatal("it started")
+	}
+	h.until(Failed)
+	if _, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }); err != ErrNotRunning {
+		t.Errorf("the first launch: %v", err)
+	}
+
+	missing.Store(false)
+	h = newHarness(t, "normal", tweak)
+	h.running()
+	missing.Store(true)
+	must(t, h.Send("crash"))
+	eventually(t, "the launch after it fails", func() bool { return len(h.store.Get().Crashes) == 2 })
+	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Crashed {
+		t.Errorf("%+v %v", k, err)
+	}
+	h.until(Stopped)
+}
