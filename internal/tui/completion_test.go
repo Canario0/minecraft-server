@@ -281,10 +281,11 @@ func TestCompletionAsksOnce(t *testing.T) {
 	r.until("asks", func() bool { return s.called("completion") == 1 && !r.m.console.comp.asking })
 	s.change(func() { s.tree = tree(t) })
 	r.types("wh")
+	asked := r.m.console.comp.askedAt
 	r.keys("tab", "tab")
-	r.idle(5 * time.Millisecond) // that they are not asked for again so soon
-	if n := s.called("completion"); n != 1 || r.line() != "wh" {
-		t.Errorf("%d calls, %q", n, r.line())
+	// A question would be marked as it is decided, before it is sent.
+	if comp := r.m.console.comp; comp.asking || !comp.askedAt.Equal(asked) || r.line() != "wh" {
+		t.Errorf("asked again: %v %v, %q", comp.asking, comp.askedAt, r.line())
 	}
 	r.pass(time.Minute)
 	r.keys("tab")
@@ -304,7 +305,7 @@ func TestCompletionRow80x24AndNoColor(t *testing.T) {
 			r.keys("tab")
 			first := r.line()
 			r.until("the row", func() bool { return r.candidates() != "" })
-			all := r.m.console.comp.data.Complete("give Ana d", []string{"Ana"}).Candidates
+			all := r.m.console.comp.data.Complete("give Ana d", []string{"Ana"}).Candidates.Slice()
 			if len(all) < 20 {
 				t.Fatalf("only %d", len(all))
 			}
@@ -315,6 +316,9 @@ func TestCompletionRow80x24AndNoColor(t *testing.T) {
 					t.Fatalf("%s %v %d: %q for %q", lang, profile, i, row, word)
 				}
 				r.fits(80, 24)
+				if n := len(r.m.console.comp.page.items); n == 0 || n > 30 {
+					t.Fatalf("%d candidates kept for a row of 80", n)
+				}
 				r.keys("tab")
 			}
 			if r.line() != "give Ana "+all[1] || first != "give Ana "+all[0] {
@@ -554,10 +558,11 @@ func TestKnownPlayersAreAskedAgain(t *testing.T) {
 	r, s := completing(t, "en")
 	r.until("the names", func() bool { return s.called("known") == 1 && !r.m.console.comp.askingKnown })
 	r.types("op ")
+	asked := r.m.console.comp.knownAt
 	r.keys("tab", "tab")
-	r.idle(5 * time.Millisecond) // that they are not asked for again so soon
-	if n := s.called("known"); n != 1 {
-		t.Errorf("%d calls", n)
+	// A question would be marked as it is decided, before it is sent.
+	if comp := r.m.console.comp; comp.askingKnown || !comp.knownAt.Equal(asked) {
+		t.Errorf("asked again: %v %v", comp.askingKnown, comp.knownAt)
 	}
 	s.change(func() { s.known = []string{"Nuevo"} })
 	r.pass(time.Minute)
@@ -568,4 +573,31 @@ func TestKnownPlayersAreAskedAgain(t *testing.T) {
 	r.until("asks again", func() bool { return s.called("known") == 2 && !r.m.console.comp.askingKnown })
 	r.keys("tab")
 	r.lineIs("op Nuevo")
+}
+
+// Where some id is of another namespace, the row shows them all whole: minecraft:stone
+// and other:stone would look the same.
+func TestRowKeepsOtherNamespaces(t *testing.T) {
+	t.Parallel()
+	commands := []byte(`{"type": "root", "children": {"place": {"type": "literal", "children": {
+		"block": {"type": "argument", "parser": "minecraft:block_state", "executable": true}}}}}`)
+	for _, tt := range []struct{ entries, row string }{
+		{`"minecraft:stone": {}, "other:stone": {}`, "Tab  [minecraft:stone]  other:stone  1/2"},
+		{`"minecraft:stone": {}, "minecraft:stonecutter": {}`, "Tab  [stone]  stonecutter  1/2"},
+	} {
+		d, err := complete.Parse("1", commands, []byte(`{"minecraft:block": {"entries": {`+tt.entries+`}}}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := newService()
+		s.tree = d
+		r := newRigOn(t, s, "en", 80, 24, console)
+		r.until("the commands", func() bool { return r.m.console.comp.data != nil })
+		r.types("place sto")
+		r.keys("tab")
+		r.lineIs("place minecraft:stone")
+		if row := r.candidates(); row != tt.row {
+			t.Errorf("%q, want %q", row, tt.row)
+		}
+	}
 }

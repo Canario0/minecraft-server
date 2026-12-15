@@ -107,7 +107,7 @@ func TestParseKeepsWhatCompletes(t *testing.T) {
 	if run := child(child(back.Root, "execute"), "run"); run == nil || run.Redirect == nil {
 		t.Errorf("after JSON, run %+v", run)
 	}
-	if r := back.Complete("execute run li", nil); r.Start != 12 || !slices.Equal(r.Candidates, []string{"list"}) {
+	if r := back.Complete("execute run li", nil); r.Start != 12 || !slices.Equal(r.Candidates.Slice(), []string{"list"}) {
 		t.Errorf("after JSON: %+v", r)
 	}
 	if r := back.Complete("tp 1 ", nil); r.Hint != "<y> <z>" {
@@ -119,7 +119,7 @@ func TestParseKeepsWhatCompletes(t *testing.T) {
 }
 
 var (
-	selectors        = []string{"@p", "@a", "@r", "@s", "@e"}
+	selectors        = []string{"@p", "@a", "@r", "@s", "@e", "@n"}
 	playersSelectors = selectors[:4]
 )
 
@@ -177,6 +177,13 @@ var completions = []struct {
 	{line: "execute in the_n", start: 11, want: []string{"minecraft:the_nether"}, all: true},
 	{line: "enchant Ana sharp", start: 12, want: []string{"minecraft:sharpness"}, all: true},
 	{line: "say ", start: 4, hint: "<message>"},
+	{line: "team modify red color ", start: 22, want: []string{"reset", "aqua", "black", "blue"}},
+	{line: "team modify red color dark_", start: 22, want: []string{"dark_aqua", "dark_blue", "dark_gray", "dark_green", "dark_purple", "dark_red"}, all: true},
+	{line: "scoreboard objectives setdisplay below", start: 33, want: []string{"below_name"}, all: true},
+	{line: "scoreboard objectives setdisplay sidebar.team.g", start: 33, want: []string{"sidebar.team.gold", "sidebar.team.gray", "sidebar.team.green"}, all: true},
+	{line: "scoreboard players operation @s points ", start: 39, want: []string{"%=", "*=", "+=", "-=", "/=", "<", "=", ">", "><"}, all: true},
+	{line: "swing @s mainhand ", start: 18, want: []string{"none", "stab", "whack"}, all: true},
+	{line: "execute anchored ", start: 17, want: []string{"eyes", "feet"}, all: true},
 	{line: "say hello wor", start: 10, hint: "<message>"},
 	{line: "say hello  wor", start: 11, hint: "<message>"},
 	{line: "zzz ", start: 4},
@@ -188,21 +195,24 @@ func TestComplete(t *testing.T) {
 		d := parsed(t, v.dir, v.game)
 		for _, tt := range completions {
 			r := d.Complete(tt.line, []string{"Ana", "Luis"})
-			got := r.Candidates
+			got := r.Candidates.Slice()
+			if r.Candidates.Len() != len(got) || r.Candidates != nil && len(got) == 0 {
+				t.Errorf("%s %q: %d candidates, %d walked", v.game, tt.line, r.Candidates.Len(), len(got))
+			}
 			if r.Start != tt.start || len(got) < len(tt.want) || !slices.Equal(got[:len(tt.want)], tt.want) ||
 				tt.all && len(got) != len(tt.want) || len(tt.want) == 0 && got != nil || r.Hint != tt.hint {
 				t.Errorf("%s %q: %d %.8q %q, want %d %q %q", v.game, tt.line, r.Start, got, r.Hint, tt.start, tt.want, tt.hint)
 			}
 		}
 		// Whole ids, each one once, and literals before values.
-		if r := d.Complete("give Ana dia", nil); slices.ContainsFunc(r.Candidates, func(s string) bool { return !strings.HasPrefix(s, "minecraft:dia") }) {
-			t.Errorf("%s give: %q", v.game, r.Candidates)
+		if r := d.Complete("give Ana dia", nil); slices.ContainsFunc(r.Candidates.Slice(), func(s string) bool { return !strings.HasPrefix(s, "minecraft:dia") }) {
+			t.Errorf("%s give: %q", v.game, r.Candidates.Slice())
 		}
 		if r := d.Complete("give A", nil); r.Candidates != nil || r.Hint != "<targets>" {
 			t.Errorf("%s without players: %+v", v.game, r)
 		}
 		// The booleans of game rules.
-		if r := d.Complete("gamerule keep_inventory ", nil); !slices.Equal(r.Candidates, []string{"false", "true"}) {
+		if r := d.Complete("gamerule keep_inventory ", nil); !slices.Equal(r.Candidates.Slice(), []string{"false", "true"}) {
 			t.Errorf("%s gamerule: %+v", v.game, r)
 		}
 	}
@@ -249,13 +259,14 @@ func TestCompleteUnknownParsersAndLoops(t *testing.T) {
 		{strings.Repeat("[", 10_000), nil},
 		{"\"unended ", nil},
 	} {
-		begin := time.Now()
-		r := d.Complete(tt.line, []string{"Ana"})
-		if took := time.Since(begin); took > 10*time.Millisecond {
-			t.Errorf("%.40q took %v", tt.line, took)
+		// What it takes is bounded by the tree, not by the line: a message takes the rest
+		// of the line at once, and redirections end.
+		r, steps := d.complete(tt.line, []string{"Ana"})
+		if steps > maxSteps {
+			t.Errorf("%.40q took %d steps", tt.line, steps)
 		}
-		if !slices.Equal(r.Candidates, tt.want) {
-			t.Errorf("%.40q: %q, want %q", tt.line, r.Candidates, tt.want)
+		if !slices.Equal(r.Candidates.Slice(), tt.want) {
+			t.Errorf("%.40q: %q, want %q", tt.line, r.Candidates.Slice(), tt.want)
 		}
 	}
 	if r := d.Complete("future ", nil); r.Hint != "<thing>" {
@@ -280,27 +291,90 @@ func TestCompleteUnknownParsersAndLoops(t *testing.T) {
 	}
 }
 
-func TestCompleteIsBounded(t *testing.T) {
+// thingsRegistry is a registry of items with n entries.
+func thingsRegistry(n int) []byte {
 	var entries []string
-	for i := range 10_000 {
+	for i := range n {
 		entries = append(entries, fmt.Sprintf(`"minecraft:thing_%05d": {"protocol_id": %d}`, i, i))
 	}
-	registries := []byte(`{"minecraft:item": {"entries": {` + strings.Join(entries, ",") + `}}}`)
+	return []byte(`{"minecraft:item": {"entries": {` + strings.Join(entries, ",") + `}}}`)
+}
+
+// The candidates are walked when they are wanted, never all kept: a Tab takes as much
+// memory with 10 000 of them as with 100, and only the window that is shown is made.
+func TestCandidatesAreLazy(t *testing.T) {
 	commands, _, _ := fixtures(t, "testdata")
-	d, err := Parse("26.3", commands, registries, nil)
+	d, err := Parse("26.3", commands, thingsRegistry(10_000), nil)
 	must(t, err)
-	for _, line := range []string{"give Ana ", "give Ana thing_", "give Ana minecraft:"} {
-		r := d.Complete(line, nil)
-		if len(r.Candidates) != maxCandidates || r.Candidates[0] != "minecraft:thing_00000" {
-			t.Errorf("%q: %d candidates", line, len(r.Candidates))
+	for _, line := range []string{"give Ana ", "give Ana thing_", "give Ana minecraft:", "give Ana minecraft:thing_"} {
+		c := d.Complete(line, nil).Candidates
+		if c.Len() != 10_000 || c.At(0) != "minecraft:thing_00000" || c.At(9_999) != "minecraft:thing_09999" || c.At(10_000) != "" {
+			t.Errorf("%q: %d candidates, %q %q", line, c.Len(), c.At(0), c.At(9_999))
+		}
+		if got := c.Window(5_000, 3); !slices.Equal(got, []string{"minecraft:thing_05000", "minecraft:thing_05001", "minecraft:thing_05002"}) {
+			t.Errorf("%q: window %q", line, got)
 		}
 	}
-	many := make([]string, 6000)
-	for i := range many {
-		many[i] = fmt.Sprintf("P%04d", i)
+	if c := d.Complete("give Ana thing_0099", nil).Candidates; c.Len() != 10 || c.At(9) != "minecraft:thing_00999" {
+		t.Errorf("thing_0099: %d %q", c.Len(), c.Slice())
 	}
-	if r := d.Complete("give ", many); len(r.Candidates) != maxCandidates || r.Candidates[0] != "P0000" {
-		t.Errorf("players: %d", len(r.Candidates))
+	small, err := Parse("26.3", commands, thingsRegistry(100), nil)
+	must(t, err)
+	tab := func(d *Data) func() {
+		return func() {
+			c := d.Complete("give Ana thing_", []string{"Ana", "Luis"}).Candidates
+			_ = c.Len()
+			_ = c.At(c.Len() - 1)
+			_ = c.Window(c.Len()-10, 10)
+		}
+	}
+	many, few := testing.AllocsPerRun(20, tab(d)), testing.AllocsPerRun(20, tab(small))
+	if many != few || many > 40 {
+		t.Errorf("%v allocations with 10 000 candidates, %v with 100", many, few)
+	}
+	names := make([]string, 6000)
+	for i := range names {
+		names[i] = fmt.Sprintf("P%04d", i)
+	}
+	if c := d.Complete("give ", names).Candidates; c.Len() != 6004 || c.At(0) != "P0000" || c.At(6000) != "@p" {
+		t.Errorf("players: %d", c.Len())
+	}
+}
+
+// Several arguments with the same values give each one once, in order.
+func TestCandidatesOfSeveralArguments(t *testing.T) {
+	commands := []byte(`{"type": "root", "children": {"x": {"type": "literal", "children": {
+		"zeta": {"type": "literal", "executable": true},
+		"a": {"type": "argument", "parser": "minecraft:item_stack", "executable": true},
+		"b": {"type": "argument", "parser": "minecraft:item_predicate", "executable": true},
+		"c": {"type": "argument", "parser": "minecraft:block_state", "executable": true},
+		"d": {"type": "argument", "parser": "minecraft:entity", "properties": {"type": "entities"}, "executable": true}}}}}`)
+	registries := []byte(`{"minecraft:item": {"entries": {"minecraft:stone": {}, "minecraft:apple": {}}},
+		"minecraft:block": {"entries": {"minecraft:stone": {}, "minecraft:dirt": {}, "other:apple": {}}}}`)
+	d, err := Parse("1", commands, registries, nil)
+	must(t, err)
+	c := d.Complete("x ", []string{"Zed", "Ana"}).Candidates
+	want := []string{"zeta", "Ana", "Zed", "minecraft:apple", "minecraft:dirt", "minecraft:stone", "other:apple", "@p", "@a", "@r", "@s", "@e", "@n"}
+	if got := c.Slice(); !slices.Equal(got, want) || c.Len() != len(want) {
+		t.Errorf("%q, %d", got, c.Len())
+	}
+	if !c.Foreign() {
+		t.Error("other:apple is not of minecraft")
+	}
+	if d.Complete("x minecraft:", nil).Candidates.Foreign() {
+		t.Error("all of minecraft")
+	}
+	for i, w := range want {
+		if got := c.At(i); got != w {
+			t.Errorf("%d: %q", i, got)
+		}
+		if got := c.Window(i, 2); !slices.Equal(got, want[i:min(i+2, len(want))]) {
+			t.Errorf("window %d: %q", i, got)
+		}
+	}
+	var nothing *Candidates
+	if nothing.Len() != 0 || nothing.At(0) != "" || nothing.Slice() != nil || nothing.Window(0, 3) != nil || nothing.Foreign() {
+		t.Error("nil candidates")
 	}
 }
 
@@ -386,7 +460,7 @@ func TestGenerateReadsTheData(t *testing.T) {
 	}
 	d, err := Parse("26.3", r.Commands, r.Registries, r.Pack)
 	must(t, err)
-	if c := d.Complete("in the_", nil).Candidates; !slices.Equal(c, []string{"minecraft:the_end", "minecraft:the_nether"}) {
+	if c := d.Complete("in the_", nil).Candidates.Slice(); !slices.Equal(c, []string{"minecraft:the_end", "minecraft:the_nether"}) {
 		t.Errorf("in: %q", c)
 	}
 	if left, err := os.ReadDir(work); err != nil || len(left) != 0 {
@@ -423,10 +497,10 @@ func TestGenerate(t *testing.T) {
 	must(t, err)
 	d, err := Parse("real", r.Commands, r.Registries, r.Pack)
 	must(t, err)
-	if c := d.Complete("whitelist ", nil).Candidates; !slices.Contains(c, "add") {
+	if c := d.Complete("whitelist ", nil).Candidates.Slice(); !slices.Contains(c, "add") {
 		t.Errorf("whitelist: %q", c)
 	}
-	if c := d.Complete("enchant @p sharp", nil).Candidates; !slices.Contains(c, "minecraft:sharpness") {
+	if c := d.Complete("enchant @p sharp", nil).Candidates.Slice(); !slices.Contains(c, "minecraft:sharpness") {
 		t.Errorf("enchant: %q", c)
 	}
 	if left, err := os.ReadDir(work); err != nil || len(left) != 0 {
