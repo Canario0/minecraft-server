@@ -183,7 +183,7 @@ func TestNobodyIsWarnedWithoutAReason(t *testing.T) {
 		m, r := warned(t, forEver, "Ana")
 		must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 		r.until("stopped")
-		must(t, r.Stop(t.Context(), api.StopOptions{}))
+		wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "daemon.already_stopped")
 		m.wantTold()
 	})
 	t.Run("it is starting", func(t *testing.T) {

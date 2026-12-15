@@ -38,6 +38,7 @@ type operation struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+	took   bool // it has taken the place of another one
 	// The rest is guarded by operations.mu.
 	yields bool          // a stop can take over, always from a start or a restart
 	info   api.Operation // what the clients see
@@ -78,7 +79,7 @@ func (o *operations) begin(name string, by asker) (*operation, error) {
 		}
 		prev.cancel(replaced{by.user})
 	}
-	op := &operation{name: name, user: by.user, done: make(chan struct{}), yields: name == opStart || name == opRestart}
+	op := &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
 		Cancellable: (name == opStop || name == opRestart) && !by.sure,

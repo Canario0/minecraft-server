@@ -1017,10 +1017,13 @@ func TestStopWinsOverStart(t *testing.T) {
 				return r.d.ops.current() != ""
 			}
 		})
-		must(t, r.Stop(t.Context(), api.StopOptions{}))
+		must(t, r.Stop(t.Context(), api.StopOptions{})) // it ends the start: it is not already stopped
 		<-started
 		if st := r.status(); st.Phase != "stopped" {
 			t.Fatalf("%+v", st)
+		}
+		if h := m.state().Get().History; len(h) < 2 || h[0].Action != "stop" || h[1].Action != "start" {
+			t.Fatalf("history %+v", h)
 		}
 	}
 }
@@ -1175,7 +1178,10 @@ func TestPanicInHandlerKeepsServer(t *testing.T) {
 	if !strings.Contains(m.logged(), "boom") {
 		t.Error("the panic is not in the log")
 	}
-	must(t, r.Stop(t.Context(), api.StopOptions{})) // the operation that failed is over
+	// The operation that failed is over. Minecraft may have stopped by now.
+	if err := r.Stop(t.Context(), api.StopOptions{}); err != nil && err != api.ErrAlreadyStopped {
+		t.Errorf("got %v", err)
+	}
 }
 
 func TestNothingIsLeftOpen(t *testing.T) {

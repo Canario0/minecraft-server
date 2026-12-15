@@ -102,15 +102,16 @@ func (d *daemon) Stop(user string, o api.StopOptions) error {
 		if err := d.isRun(o.Started); err != nil {
 			return err
 		}
-		switch d.sup.Snapshot().Phase {
-		case supervisor.Stopped:
-			// A server whose manifest broke while it was running can be stopped.
+		phase := d.sup.Snapshot().Phase
+		// A server whose manifest broke while it was running can be stopped.
+		if phase == supervisor.Stopped {
 			if _, err := d.manifest(); err != nil {
 				return err
 			}
-			fallthrough
-		case supervisor.Failed:
-			// Nobody stops it, but it stays stopped as after any other stop.
+		}
+		// Unless it has ended a start or a restart, there is nothing to stop. It stays
+		// stopped all the same, as after any other stop.
+		if !op.took && (phase == supervisor.Stopped || phase == supervisor.Failed) {
 			if err := d.sup.Stop(op.ctx); err != nil {
 				return err
 			}
