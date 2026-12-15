@@ -20,9 +20,10 @@ type Write struct {
 // in place. If one cannot be put in place, those before it get their old content
 // back. Readers never see a partial file. As with WriteAtomic, an error that wraps
 // ErrNotDurable means that all of them are in place.
-func WriteAll(writes []Write) error { return writeAll(writes, os.Rename) }
+func WriteAll(writes []Write) error { return WriteAllWith(writes, os.Rename) }
 
-func writeAll(writes []Write, rename func(from, to string) error) error {
+// WriteAllWith is WriteAll with another os.Rename, to see what happens when it fails.
+func WriteAllWith(writes []Write, rename func(from, to string) error) error {
 	var temps, backups []string
 	defer func() {
 		for _, name := range append(temps, backups...) {

@@ -55,6 +55,10 @@ type Backend interface {
 	// SetSetting saves a value. It fails with ErrSettingsChanged if the file is not
 	// the one of ch.Revision.
 	SetSetting(user string, ch SettingChange) error
+	// SetSettings saves all the values of ch, or none. A value that is not valid is
+	// an Error with the setting in Keys; it fails with ErrSettingsChanged if a file
+	// that would change is not the one of its revision.
+	SetSettings(user string, ch SettingsChanges) error
 	// SettingsFile returns the content of SettingsConfig or SettingsProperties.
 	SettingsFile(name string) (SettingsFile, error)
 	// SaveSettingsFile replaces the content of one, if it is valid. It fails with
@@ -96,6 +100,7 @@ type streamed struct {
 
 type errorResponse struct {
 	Errors []i18n.Message `json:"errors"`
+	Keys   []string       `json:"keys,omitempty"` // see Error
 }
 
 // NewServer returns the server of the API, for a Unix socket. It has no limit on
@@ -149,10 +154,11 @@ var routes = map[string]route{
 	"/v1/completion": {"GET": (*handler).completion},
 	"/v1/setup":      {"POST": (*handler).setup},
 
-	"/v1/setup/options": {"GET": (*handler).setupOptions},
-	"/v1/setup/plan":    {"GET": (*handler).setupPlan},
-	"/v1/settings":      {"GET": (*handler).settings, "POST": (*handler).setSetting},
-	"/v1/settings/file": {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
+	"/v1/setup/options":  {"GET": (*handler).setupOptions},
+	"/v1/setup/plan":     {"GET": (*handler).setupPlan},
+	"/v1/settings":       {"GET": (*handler).settings, "POST": (*handler).setSetting},
+	"/v1/settings/batch": {"POST": (*handler).setSettings},
+	"/v1/settings/file":  {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
 
 	"/v1/logs":        {"GET": (*handler).logs},
 	"/v1/logs/follow": {"GET": (*handler).follow},
@@ -274,12 +280,13 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func writeError(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
 	var e *Error
+	var keys []string
 	if errors.As(err, &e) {
-		code = e.Code
+		code, keys = e.Code, e.Keys
 	} else if translatable(err) {
 		code = http.StatusConflict
 	}
-	writeJSON(w, code, errorResponse{Errors: Messages(err)})
+	writeJSON(w, code, errorResponse{Errors: Messages(err), Keys: keys})
 }
 
 func action(do func(Backend, string) error) func(*handler, *response, *request) error {
@@ -380,6 +387,18 @@ func (h *handler) setSetting(w *response, r *request) error {
 		return err
 	}
 	if err := h.b.SetSetting(r.user, ch); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *handler) setSettings(w *response, r *request) error {
+	var ch SettingsChanges
+	if err := r.decode(&ch); err != nil {
+		return err
+	}
+	if err := h.b.SetSettings(r.user, ch); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

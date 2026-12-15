@@ -178,6 +178,15 @@ type SettingChange struct {
 	Revision string `json:"revision"`
 }
 
+// SettingsChanges gives several settings a value at once: all of them or none.
+// Config and Properties are the revisions of the files, as Settings said them: if a
+// file that would change has changed since, nothing is changed.
+type SettingsChanges struct {
+	Values     map[string]string `json:"values"`
+	Config     string            `json:"config_revision"`
+	Properties string            `json:"properties_revision"`
+}
+
 // SettingsFile is the whole content of a file of settings, to edit it by hand.
 type SettingsFile struct {
 	Name     string `json:"name"` // SettingsConfig or SettingsProperties
@@ -279,6 +288,9 @@ type Progress struct {
 type Error struct {
 	Code int // the HTTP status
 	Msgs []i18n.Message
+	// Keys, when there are, are the settings that each of Msgs is about, in the same
+	// order: the values of SettingsChanges that are not valid.
+	Keys []string
 }
 
 // Fail returns an Error with one message.

@@ -37,7 +37,7 @@ func TestWriteAllPutsTheFirstBack(t *testing.T) {
 		return os.Rename(from, to)
 	}
 	writes := []Write{{Path: a, Data: []byte("a2"), Old: []byte("a1"), Mode: 0o640}, {Path: b, Data: []byte("b2"), Old: []byte("b1"), Mode: 0o600}}
-	if err := writeAll(writes, rename); err == nil || err.Error() != "the disk is full" {
+	if err := WriteAllWith(writes, rename); err == nil || err.Error() != "the disk is full" {
 		t.Fatalf("%v", err)
 	}
 	same(t, a, "a1", 0o640)

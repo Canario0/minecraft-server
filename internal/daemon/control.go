@@ -33,16 +33,31 @@ func (d *daemon) manifest() (instance.Manifest, error) {
 // record leaves in the log and in the history who asked for what. Not being able
 // to save it does not prevent the action.
 func (d *daemon) record(user, action, detail string) {
-	if detail == "" {
-		d.log.Printf("%s by %s", action, user)
-	} else {
-		d.log.Printf("%s by %s: %q", action, user, detail)
+	d.recordAll(user, action, []string{detail})
+}
+
+// recordAll is record for several things done at once: an entry for each, all at
+// the same time.
+func (d *daemon) recordAll(user, action string, details []string) {
+	now := d.o.now()
+	var events []state.Event
+	for _, detail := range details {
+		if detail == "" {
+			d.log.Printf("%s by %s", action, user)
+		} else {
+			d.log.Printf("%s by %s: %q", action, user, detail)
+		}
+		if r := []rune(detail); len(r) > maxDetail {
+			detail = string(r[:maxDetail]) + "…"
+		}
+		events = append(events, state.Event{At: now, User: user, Action: action, Detail: detail})
 	}
-	if r := []rune(detail); len(r) > maxDetail {
-		detail = string(r[:maxDetail]) + "…"
-	}
-	e := state.Event{At: d.o.now(), User: user, Action: action, Detail: detail}
-	if err := d.state.Update(func(s *state.State) { s.Record(e) }); err != nil {
+	err := d.state.Update(func(s *state.State) {
+		for _, e := range events {
+			s.Record(e)
+		}
+	})
+	if err != nil {
 		d.log.Printf("cannot save the history: %v", err)
 	}
 }

@@ -725,3 +725,102 @@ func TestReapplyTwoThatFailAgain(t *testing.T) {
 		t.Errorf("failures %q, want %q", failed, want)
 	}
 }
+
+// setAll changes several settings at once, from the revisions that there are now.
+func (r *running) setAll(values map[string]string) error {
+	r.t.Helper()
+	s := r.settings()
+	return r.SetSettings(r.t.Context(), api.SettingsChanges{Values: values, Config: s.Config, Properties: s.Properties})
+}
+
+// Several settings are saved at once, in both files, or none of them.
+func TestSettingsAtOnce(t *testing.T) {
+	t.Parallel()
+	m, r := whitelistOff(t)
+	held := m.properties()
+	must(t, r.setAll(map[string]string{"server.stop_timeout": "90s", "motd": "New", "white-list": "true", "ui.mouse": "true"}))
+	want := strings.Replace(strings.Replace(commented, `stop_timeout = "1m"`, `stop_timeout = "90s"`, 1), "mouse = false", "mouse = true", 1)
+	if got, _ := os.ReadFile(m.p.Config); string(got) != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	p := m.properties()
+	if !strings.Contains(p, "motd=New\n") || !strings.Contains(p, "white-list=true\n") || !strings.Contains(p, "enforce-whitelist=true\n") {
+		t.Errorf("server.properties:\n%s", p)
+	}
+	// One entry of the history for each, by the same person at the same time.
+	h := m.state().Get().History
+	var got []string
+	for _, e := range h[:4] {
+		if e.User != me(t) || e.Action != "setting" || !e.At.Equal(h[0].At) {
+			t.Errorf("history %+v", e)
+		}
+		got = append(got, e.Detail)
+	}
+	if want := []string{"ui.mouse=true", "motd=New", "white-list=true; enforce-whitelist=true", "server.stop_timeout=90s"}; !slices.Equal(got, want) {
+		t.Errorf("history %q, want %q", got, want)
+	}
+	if req := m.state().Get().Requested; req["motd"].Value != "New" || req["white-list"].Value != "true" || !req["enforce-whitelist"].Auto {
+		t.Errorf("requested %+v", req)
+	}
+	if v := r.value("server.stop_timeout"); v != "1m30s" && v != "90s" {
+		t.Errorf("stop_timeout %q", v)
+	}
+	if p := r.status().Pending; !slices.Contains(p, "motd") || !slices.Contains(p, "white-list") {
+		t.Errorf("pending %v", p)
+	}
+	m.gameWrites(held, nil) // what the game writes over is applied again, as for one
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if p := m.properties(); !strings.Contains(p, "motd=New\n") || !strings.Contains(p, "enforce-whitelist=true\n") {
+		t.Errorf("after the restart:\n%s", p)
+	}
+
+	// One value that is not valid: nothing is saved, and it says which.
+	config, props := func() string { b, _ := os.ReadFile(m.p.Config); return string(b) }(), m.properties()
+	err := r.setAll(map[string]string{"motd": "Other", "max-players": "0", "server.memory": "lots", "ui.language": "es"})
+	var bad *api.Error
+	if !errors.As(err, &bad) || bad.Code != 400 || !slices.Equal(bad.Keys, []string{"server.memory", "max-players"}) || len(bad.Msgs) != 2 {
+		t.Fatalf("got %#v", err)
+	}
+	if b, _ := os.ReadFile(m.p.Config); string(b) != config || m.properties() != props {
+		t.Error("a file changed")
+	}
+	wantCode(t, r.setAll(map[string]string{"motd": "x", "nope": "1"}), 400, "settings.unknown")
+
+	// A file changed since it was read: nothing is saved.
+	old := r.settings()
+	m.writeConfig(config + "# edited\n")
+	err = r.SetSettings(t.Context(), api.SettingsChanges{Values: map[string]string{"motd": "Other", "ui.language": "es"}, Config: old.Config, Properties: old.Properties})
+	if err != api.ErrSettingsChanged || m.properties() != props {
+		t.Errorf("%v\n%s", err, m.properties())
+	}
+	// A file that does not change can have changed.
+	must(t, r.SetSettings(t.Context(), api.SettingsChanges{Values: map[string]string{"motd": "Other"}, Properties: old.Properties}))
+}
+
+// When server.properties cannot be put in place, config.toml is as it was.
+func TestSettingsAtOnceHalfway(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	m.o.rename = func(from, to string) error {
+		if filepath.Base(to) == "server.properties" {
+			return errors.New("the disk is full")
+		}
+		return os.Rename(from, to)
+	}
+	r := m.boot()
+	props := m.properties()
+	if err := r.setAll(map[string]string{"server.stop_timeout": "90s", "motd": "New"}); err == nil {
+		t.Fatal("saved")
+	}
+	if got, _ := os.ReadFile(m.p.Config); string(got) != commented || m.properties() != props {
+		t.Errorf("config.toml:\n%s\nserver.properties:\n%s", got, m.properties())
+	}
+	if e := lastEvent(m); e.Action == "setting" {
+		t.Errorf("history %+v", e)
+	}
+	if v := r.value("server.stop_timeout"); v != "1m" {
+		t.Errorf("stop_timeout %q", v)
+	}
+}
