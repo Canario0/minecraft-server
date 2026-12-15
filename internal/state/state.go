@@ -79,14 +79,14 @@ func (s *State) Record(e Event) {
 	s.History = slices.Insert(s.History, 0, e)
 }
 
-// Repeat records e, or, if an event with the same action and detail is already in
-// the history, moves that one up with e's time and one more in its count, so that
-// what happens again and again does not push the rest out.
+// Repeat records e, or, if the newest event has the same action and detail, gives
+// that one e's time and one more in its count, so that what happens again and again
+// in a row does not push the rest out.
 func (s *State) Repeat(e Event) {
-	i := slices.IndexFunc(s.History, func(h Event) bool { return h.Action == e.Action && h.Detail == e.Detail })
-	if i >= 0 {
-		e.Count = max(s.History[i].Count, 1) + 1
-		s.History = slices.Delete(s.History, i, i+1)
+	if len(s.History) > 0 && s.History[0].Action == e.Action && s.History[0].Detail == e.Detail {
+		e.Count = max(s.History[0].Count, 1) + 1
+		s.History[0] = e
+		return
 	}
 	s.Record(e)
 }

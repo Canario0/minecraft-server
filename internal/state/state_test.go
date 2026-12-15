@@ -222,3 +222,27 @@ func TestLaunchedIsACopy(t *testing.T) {
 		t.Errorf("%+v", again)
 	}
 }
+
+// The same event is said once with its count only while nothing else happens in
+// between: otherwise the history would move an old failure above what came after it.
+func TestRepeatOnlyInARow(t *testing.T) {
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	failed := func(min int) Event {
+		return Event{At: at.Add(time.Duration(min) * time.Minute), User: "ana", Action: "setting_failed", Detail: "motd=x: disk full"}
+	}
+	var s State
+	s.Repeat(failed(0))
+	s.Repeat(failed(1))
+	if len(s.History) != 1 || s.History[0].Count != 2 || !s.History[0].At.Equal(failed(1).At) {
+		t.Fatalf("in a row: %+v", s.History)
+	}
+	s.Record(Event{At: at.Add(2 * time.Minute), User: "luis", Action: "restart"})
+	s.Repeat(failed(3))
+	if len(s.History) != 3 || s.History[0].Count != 0 || s.History[1].Action != "restart" || s.History[2].Count != 2 {
+		t.Fatalf("with another in between: %+v", s.History)
+	}
+	s.Repeat(failed(4))
+	if len(s.History) != 3 || s.History[0].Count != 2 || s.History[2].Count != 2 {
+		t.Fatalf("in a row again: %+v", s.History)
+	}
+}

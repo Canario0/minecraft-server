@@ -653,8 +653,9 @@ func TestWhitelistEnforcedUnlessAsked(t *testing.T) {
 	})
 }
 
-// A failure that comes back at every start is said once in the history, with how
-// many times, so that it does not push the rest out.
+// A failure that comes back at every start is said at each one, after the restart
+// that it comes with: the history keeps its order. Only the same event again and again
+// in a row is said once with how many times (see state.Repeat).
 func TestReapplyThatFailsAgain(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -676,13 +677,17 @@ func TestReapplyThatFailsAgain(t *testing.T) {
 	for range 3 {
 		must(t, r.Restart(t.Context(), api.StopOptions{}))
 	}
-	var failed []state.Event
+	var actions []string
 	for _, e := range m.state().Get().History {
-		if e.Action == "setting_failed" {
-			failed = append(failed, e)
+		if e.Action == "setting_failed" && (e.Detail != "motd=New: disk full" || e.Count > 1) {
+			t.Errorf("%+v", e)
+		}
+		if e.Action == "setting_failed" || e.Action == "restart" {
+			actions = append(actions, e.Action)
 		}
 	}
-	if len(failed) != 1 || failed[0].Count != 3 || failed[0].Detail != "motd=New: disk full" {
-		t.Errorf("%+v", failed)
+	want := []string{"setting_failed", "restart", "setting_failed", "restart", "setting_failed", "restart"}
+	if !slices.Equal(actions, want) {
+		t.Errorf("history %v, want %v", actions, want)
 	}
 }
