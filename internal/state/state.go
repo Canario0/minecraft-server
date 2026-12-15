@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -30,6 +31,14 @@ type State struct {
 	PendingAdmin     string      `json:"pending_admin,omitempty"`    // player to make an administrator once Minecraft runs
 	PendingAdminBy   string      `json:"pending_admin_by,omitempty"` // account that asked for it
 	History          []Event     `json:"history"`                    // newest first, at most 50
+	Launched         *Launched   `json:"launched,omitempty"`         // what the last Java was launched with
+}
+
+// Launched is what the running Java was launched with: the settings that Minecraft
+// only takes when it starts.
+type Launched struct {
+	Memory     string            `json:"memory"`
+	Properties map[string]string `json:"properties"` // of server.properties, those that can be changed
 }
 
 // Record adds e as the newest event.
@@ -40,6 +49,11 @@ func (s *State) Record(e Event) {
 func (s State) clone() State {
 	s.Crashes = slices.Clone(s.Crashes)
 	s.History = slices.Clone(s.History)
+	if s.Launched != nil {
+		l := *s.Launched
+		l.Properties = maps.Clone(l.Properties)
+		s.Launched = &l
+	}
 	return s
 }
 

@@ -1,0 +1,188 @@
+package cli
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/settings"
+)
+
+// fakeSettings answers the requests about settings as the service does, with the
+// settings of mcsctl in a real file.
+type fakeSettings struct {
+	values map[string]string
+	config string // its path
+}
+
+func (f *fakeSettings) Settings() (api.Settings, error) {
+	s := api.Settings{Config: "c1", Properties: "p1"}
+	for _, it := range settings.Catalog {
+		if v, ok := f.values[it.Key]; ok {
+			s.Items = append(s.Items, api.Setting{Key: it.Key, Value: v, Pending: it.Restart && it.Key != "server-port"})
+		}
+	}
+	return s, nil
+}
+
+func (f *fakeSettings) SetSetting(_ string, ch api.SettingChange) error {
+	it, ok := settings.Find(ch.Key)
+	if !ok {
+		return &api.Error{Code: 400, Msgs: api.Messages(settings.Unknown(ch.Key))}
+	}
+	if err := it.Check(ch.Value); err != nil {
+		return &api.Error{Code: 400, Msgs: api.Messages(err)}
+	}
+	if want := map[string]string{settings.Config: "c1", settings.Properties: "p1"}[it.File]; ch.Revision != want {
+		return api.ErrSettingsChanged
+	}
+	f.values[ch.Key] = ch.Value
+	return nil
+}
+
+func (f *fakeSettings) SettingsFile(name string) (api.SettingsFile, error) {
+	data, rev, err := config.Read(f.config)
+	return api.SettingsFile{Name: name, Content: string(data), Revision: string(rev)}, err
+}
+
+func (f *fakeSettings) SaveSettingsFile(_ string, file api.SettingsFile) error {
+	err := config.Replace(f.config, config.Revision(file.Revision), []byte(file.Content))
+	if errors.Is(err, config.ErrChanged) {
+		return api.ErrSettingsChanged
+	}
+	if err != nil {
+		return &api.Error{Code: 400, Msgs: api.Messages(err)}
+	}
+	return nil
+}
+
+func configGolden(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "config", name+".txt"))
+	must(t, err)
+	return string(data)
+}
+
+func settingsBackend(t *testing.T) (*fakeBackend, string) {
+	t.Helper()
+	p := place(t)
+	b := &fakeBackend{settings: &fakeSettings{config: p.Config, values: map[string]string{
+		"server.memory": "6G", "max-players": "20", "white-list": "true", "motd": "Café \x1b[2J", "difficulty": "easy",
+		"gamemode": "survival", "view-distance": "10", "server-port": "25565",
+		"server.stop_timeout": "1m", "server.warn_players": "10s", "ui.language": "auto", "ui.mouse": "true",
+	}}}
+	serve(t, p, b)
+	return b, p.Config
+}
+
+func TestConfigCLI(t *testing.T) {
+	b, _ := settingsBackend(t)
+	for _, lang := range []string{"en", "es"} {
+		t.Setenv("LC_ALL", lang)
+		if code, out, errOut := call("config", "get"); code != 0 || out != configGolden(t, "get."+lang) || errOut != "" {
+			t.Errorf("%s: %d %q %q", lang, code, out, errOut)
+		}
+	}
+	t.Setenv("LC_ALL", "C")
+	if code, out, errOut := call("config", "get", "server.memory"); code != 0 || out != "6G\n" || errOut != "" {
+		t.Errorf("one: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := call("config", "set", "max-players", "10"); code != 0 || out != "Max players: 10 (needs restart)\n" || errOut != "" {
+		t.Errorf("set: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ := call("config", "set", "server.stop_timeout", "90s"); code != 0 || out != "Time to stop before offering to force: 90s\n" {
+		t.Errorf("set: %d %q", code, out)
+	}
+	if v := b.settings.values["max-players"]; v != "10" {
+		t.Errorf("max-players = %q", v)
+	}
+	for _, args := range [][]string{{"set", "nope", "1"}, {"get", "nope"}} {
+		code, out, errOut := call(append([]string{"config"}, args...)...)
+		if code != 1 || out != "" || !strings.Contains(errOut, "nope is not a setting") || !strings.Contains(errOut, "server.memory, max-players,") {
+			t.Errorf("%v: %d %q %q", args, code, out, errOut)
+		}
+	}
+	if code, _, errOut := call("config", "set", "max-players", "0"); code != 1 || !strings.Contains(errOut, "max-players must be a whole number from 1 to 1000") {
+		t.Errorf("invalid: %d %q", code, errOut)
+	}
+	if code, _, errOut := call("config", "set", "max-players"); code != 1 || errOut == "" {
+		t.Errorf("without a value: %d %q", code, errOut)
+	}
+}
+
+func TestConfigWithoutServer(t *testing.T) {
+	b, _ := settingsBackend(t)
+	for k := range b.settings.values {
+		if !strings.Contains(k, ".") {
+			delete(b.settings.values, k)
+		}
+	}
+	code, out, _ := call("config", "get")
+	if code != 0 || !strings.Contains(out, "ui.mouse") || strings.Contains(out, "motd") || !strings.Contains(out, "mcsctl setup") {
+		t.Errorf("%d %q", code, out)
+	}
+	if code, _, errOut := call("config", "get", "motd"); code != 1 || !strings.Contains(errOut, "mcsctl setup") {
+		t.Errorf("%d %q", code, errOut)
+	}
+}
+
+// editor makes EDITOR a script with that body, which gets the file in $1.
+func editor(t *testing.T, body string) {
+	t.Helper()
+	script := filepath.Join(t.TempDir(), "edit")
+	must(t, os.WriteFile(script, []byte("#!/bin/sh\nset -e\n"+body+"\n"), 0o755))
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", script)
+}
+
+const configBody = "# mine\n[server]\nmemory = \"1G\"\n"
+
+func TestConfigEdit(t *testing.T) {
+	_, path := settingsBackend(t)
+	must(t, os.WriteFile(path, []byte(configBody), 0o664))
+
+	editor(t, `sed 's/1G/2G/' "$1" > "$1.new"; mv "$1.new" "$1"`)
+	if code, out, errOut := answering("", "config", "edit"); code != 0 || !strings.Contains(out, "Saved") || errOut != "" {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	if got, _ := os.ReadFile(path); string(got) != strings.Replace(configBody, "1G", "2G", 1) {
+		t.Errorf("%q", got)
+	}
+
+	// Broken, and the person does not want to go on.
+	must(t, os.WriteFile(path, []byte(configBody), 0o664))
+	editor(t, `printf '[server\n' >> "$1"`)
+	code, out, errOut := answering("n\n", "config", "edit")
+	if code != 1 || !strings.Contains(errOut, "line ") || !strings.Contains(out, "Edit it again? [y/N]") {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	if got, _ := os.ReadFile(path); string(got) != configBody {
+		t.Errorf("changed: %q", got)
+	}
+
+	// Broken, and fixed in the second go, with what was written the first time.
+	count := filepath.Join(t.TempDir(), "count")
+	editor(t, `if [ -e `+count+` ]; then grep -q broken "$1"; sed 's/^\[server$/# broken, fixed/' "$1" > "$1.new"; mv "$1.new" "$1"; else touch `+count+`; printf '[server\n# broken\n' >> "$1"; fi`)
+	t.Setenv("LC_ALL", "es_ES.UTF-8")
+	code, out, errOut = answering("sí\n", "config", "edit")
+	if code != 0 || !strings.Contains(out, "¿Editarlo otra vez? [s/N]") || !strings.Contains(out, "Guardado") || !strings.Contains(errOut, "línea") {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	if got, _ := os.ReadFile(path); string(got) != configBody+"# broken, fixed\n# broken\n" {
+		t.Errorf("%q", got)
+	}
+
+	// Nothing changed, nothing is sent.
+	editor(t, "true")
+	if code, out, _ := answering("", "config", "edit"); code != 0 || !strings.Contains(out, "No hay cambios") {
+		t.Errorf("%d %q", code, out)
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(os.TempDir(), "mcsctl-edit-*"))
+	if len(leftovers) != 0 {
+		t.Errorf("left behind: %v", leftovers)
+	}
+}

@@ -21,7 +21,7 @@ func (d *daemon) Status(players bool) api.Status {
 		Phase: string(snap.Phase), Since: snap.Since, Started: snap.Started, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
 		Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
-		Operation: op, StopStep: string(snap.StopStep),
+		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(),
 	}
 	if since := d.overdue.Load(); since != nil {
 		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)

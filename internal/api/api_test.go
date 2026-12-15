@@ -109,6 +109,22 @@ func (b *fakeBackend) Completion() *complete.Data {
 	return b.completion.Load()
 }
 
+func (b *fakeBackend) Settings() (Settings, error) {
+	return Settings{Items: []Setting{{Key: "max-players", Value: "10", Pending: true}}, Config: "c1", Properties: "p1"}, nil
+}
+
+func (b *fakeBackend) SetSetting(user string, ch SettingChange) error {
+	return b.do(fmt.Sprintf("set %s=%s at %s", ch.Key, ch.Value, ch.Revision), user)
+}
+
+func (b *fakeBackend) SettingsFile(name string) (SettingsFile, error) {
+	return SettingsFile{Name: name, Content: "motd=x\n", Revision: "p1"}, nil
+}
+
+func (b *fakeBackend) SaveSettingsFile(user string, f SettingsFile) error {
+	return b.do(fmt.Sprintf("save %s %q at %s", f.Name, f.Content, f.Revision), user)
+}
+
 func (b *fakeBackend) Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error {
 	b.called("setup by %s", user)
 	return b.setup(ctx, r, on)
@@ -243,6 +259,41 @@ func TestActions(t *testing.T) {
 	by := " by " + me(t)
 	if got, want := b.seen(), []string{"start" + by, none("stop") + by, "restart a-1 true " + fmt.Sprint(at.UnixNano()) + by, "cancel a-1" + by, "kill 2026-01-02T02:04:05.678901234Z b-2" + by, "kill 2026-01-02T02:04:05.678901234Z " + by, "command say <hi>" + by}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	got, err := c.Settings(t.Context())
+	if want, _ := b.Settings(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if resp, body := s.raw(t, "GET", "/v1/settings", "", nil); !strings.Contains(body, `"config_revision":"c1","properties_revision":"p1"`) ||
+		!strings.Contains(body, `{"key":"max-players","value":"10","pending":true}`) {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	must(t, c.SetSetting(t.Context(), SettingChange{Key: "motd", Value: "hi", Revision: "p1"}))
+	f, err := c.SettingsFile(t.Context(), SettingsProperties)
+	if err != nil || f != (SettingsFile{Name: "properties", Content: "motd=x\n", Revision: "p1"}) {
+		t.Errorf("%+v %v", f, err)
+	}
+	must(t, c.SaveSettingsFile(t.Context(), SettingsFile{Name: "config", Content: "[ui]\n", Revision: "c1"}))
+	by := " by " + me(t)
+	if got, want := b.seen(), []string{"set motd=hi at p1" + by, `save config "[ui]\n" at c1` + by}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+
+	b.act = func(string) error { return ErrSettingsChanged }
+	if err := c.SetSetting(t.Context(), SettingChange{Key: "motd"}); err != ErrSettingsChanged {
+		t.Errorf("got %v", err)
+	}
+	if err := c.SaveSettingsFile(t.Context(), SettingsFile{}); err != ErrSettingsChanged {
+		t.Errorf("got %v", err)
+	}
+	if resp, _ := s.raw(t, "DELETE", "/v1/settings", "", nil); resp.StatusCode != 405 || resp.Header.Get("Allow") != "GET, POST" {
+		t.Errorf("DELETE: %d %q", resp.StatusCode, resp.Header.Get("Allow"))
 	}
 }
 

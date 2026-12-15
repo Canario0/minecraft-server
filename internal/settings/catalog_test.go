@@ -1,0 +1,125 @@
+package settings
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+)
+
+func TestCatalog(t *testing.T) {
+	var keys []string
+	for _, it := range Catalog {
+		keys = append(keys, it.Key)
+	}
+	want := []string{
+		"server.memory", "max-players", "white-list", "motd", "difficulty", "gamemode", "view-distance", "server-port",
+		"server.stop_timeout", "server.warn_players", "ui.language", "ui.mouse",
+	}
+	if !slices.Equal(keys, want) {
+		t.Errorf("keys %v", keys)
+	}
+	for key, limits := range map[string][2]int{"max-players": {1, 1000}, "view-distance": {3, 32}, "server-port": {1024, 65535}} {
+		if it, ok := Find(key); !ok || it.Kind != Int || it.Min != limits[0] || it.Max != limits[1] {
+			t.Errorf("%s: %+v", key, it)
+		}
+	}
+	for key, choices := range map[string]string{
+		"difficulty": "peaceful easy normal hard", "gamemode": "survival creative adventure spectator", "ui.language": "auto en es",
+	} {
+		if it, _ := Find(key); it.Kind != Choice || strings.Join(it.Choices, " ") != choices {
+			t.Errorf("%s: %+v", key, it)
+		}
+	}
+	for _, it := range Catalog {
+		properties := it.File == Properties
+		if properties == strings.Contains(it.Key, ".") || it.File != Properties && it.File != Config {
+			t.Errorf("%s is in %q", it.Key, it.File)
+		}
+		if err := it.Check(it.Default); properties && err != nil || !properties && it.Default != "" {
+			t.Errorf("%s: default %q, %v", it.Key, it.Default, err)
+		}
+		if it.Restart != (properties || it.Key == "server.memory") {
+			t.Errorf("%s: restart %v", it.Key, it.Restart)
+		}
+		for _, lang := range []string{"en", "es"} {
+			p := i18n.New(lang)
+			if p.T(it.Label) == it.Label {
+				t.Errorf("%s has no name in %s", it.Key, lang)
+			}
+			for _, c := range it.Choices {
+				if k := it.ChoiceLabel(c); p.T(k) == k {
+					t.Errorf("%s=%s has no name in %s", it.Key, c, lang)
+				}
+			}
+		}
+	}
+	if _, ok := Find("backups.every"); ok {
+		t.Error("a setting of a later version")
+	}
+	if _, ok := Find("pvp"); ok {
+		t.Error("pvp is a game rule")
+	}
+}
+
+func check(t *testing.T, key, value string) error {
+	t.Helper()
+	it, ok := Find(key)
+	if !ok {
+		t.Fatalf("no %s", key)
+	}
+	return it.Check(value)
+}
+
+func TestCheck(t *testing.T) {
+	defer func(f func() (uint64, error)) { MachineMemory = f }(MachineMemory)
+	MachineMemory = func() (uint64, error) { return 8 << 30, nil }
+	for _, tt := range []struct{ key, value string }{
+		{"max-players", "0"}, {"max-players", "1001"}, {"max-players", "ten"}, {"max-players", " 5"},
+		{"server-port", "80"}, {"server-port", "65536"}, {"view-distance", "2"},
+		{"motd", "a\nb"}, {"motd", "a\x1bb"}, {"motd", strings.Repeat("é", 121)},
+		{"difficulty", "extreme"}, {"gamemode", "Creative"},
+		{"white-list", "yes"}, {"ui.mouse", "maybe"},
+		{"server.memory", "lots"}, {"server.memory", ""},
+		{"server.stop_timeout", "soon"}, {"server.stop_timeout", "2h"},
+		{"ui.language", "fr"},
+	} {
+		err := check(t, tt.key, tt.value)
+		var m interface{ Message() i18n.Message }
+		if err == nil || !errors.As(err, &m) || !strings.Contains(i18n.New("en").M(m.Message()), tt.key) {
+			t.Errorf("%s=%q: %v", tt.key, tt.value, err)
+		}
+	}
+	for _, tt := range []struct{ key, value string }{
+		{"max-players", "1"}, {"max-players", "1000"}, {"server-port", "25565"}, {"view-distance", "32"},
+		{"motd", "Café ☕ " + strings.Repeat("x", 112)}, {"motd", ""},
+		{"difficulty", "hard"}, {"gamemode", "spectator"}, {"white-list", "false"}, {"ui.mouse", "true"},
+		{"server.memory", "6G"}, {"server.memory", "8G"}, {"server.stop_timeout", "90s"}, {"server.warn_players", "0s"},
+		{"ui.language", "es"},
+	} {
+		if err := check(t, tt.key, tt.value); err != nil {
+			t.Errorf("%s=%q: %v", tt.key, tt.value, err)
+		}
+	}
+
+	err := check(t, "server.memory", "64G")
+	if err == nil || !strings.Contains(err.Error(), "8 GB") {
+		t.Errorf("more than the machine: %v", err)
+	}
+	MachineMemory = func() (uint64, error) { return 0, errors.New("unknown") }
+	if err := check(t, "server.memory", "64G"); err != nil {
+		t.Errorf("without knowing the machine: %v", err)
+	}
+}
+
+func TestUnknownSetting(t *testing.T) {
+	err := Unknown("nope")
+	text := err.Error()
+	for _, it := range Catalog {
+		if !strings.Contains(text, it.Key) {
+			t.Errorf("%q does not list %s", text, it.Key)
+		}
+	}
+}

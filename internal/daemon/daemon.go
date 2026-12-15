@@ -237,6 +237,7 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	memory := d.memory()
 	d.heap.Store(memoryBytes(memory))
 	d.gameAddr.Store(gameAddress(d.p.ServerDir))
+	d.recordLaunch(memory)
 	return supervisor.JavaCommand(d.p.ServerDir, m.JavaMajor, memory, instance.LaunchJar(m))
 }
 
