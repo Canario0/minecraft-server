@@ -75,7 +75,7 @@ func TestLateRestartStillRestarts(t *testing.T) {
 		t.Errorf("%+v", st)
 	}
 	wantKey(t, r.Restart(t.Context(), api.StopOptions{}), "daemon.busy_restart")
-	must(t, syscall.Kill(before, syscall.SIGTERM))
+	kill(t, before, syscall.SIGTERM)
 	r.until("running")
 	if s := r.d.sup.Snapshot(); s.PID == before {
 		t.Errorf("%+v", s)
@@ -93,7 +93,7 @@ func TestStopAfterALateRestart(t *testing.T) {
 	stopped := make(chan error, 1)
 	go func() { stopped <- r.Stop(t.Context(), api.StopOptions{}) }()
 	eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
-	must(t, syscall.Kill(r.d.sup.Snapshot().PID, syscall.SIGTERM))
+	kill(t, r.d.sup.Snapshot().PID, syscall.SIGTERM)
 	must(t, <-stopped)
 	if st := r.status(); st.Phase != "stopped" || r.d.ops.current() != "" {
 		t.Errorf("%+v", st)

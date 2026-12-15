@@ -833,7 +833,7 @@ func TestMinecraftEndsDuringAReload(t *testing.T) {
 			java := s.java()
 			goOn := s.inLate()
 			if tt.sig != 0 {
-				must(t, syscall.Kill(java, tt.sig))
+				kill(t, java, tt.sig)
 			} else {
 				time.Sleep(1200 * time.Millisecond)
 			}

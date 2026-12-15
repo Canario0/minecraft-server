@@ -320,6 +320,9 @@ func TestPersonAlwaysGetsTheirList(t *testing.T) {
 func (r *running) freeze() (thaw func()) {
 	r.t.Helper()
 	pid := r.d.sup.Snapshot().PID
+	if pid <= 0 {
+		r.t.Fatal("no Minecraft to freeze")
+	}
 	guard := exec.Command("/bin/sh", "-c", "read x; kill -KILL "+strconv.Itoa(pid))
 	stdin, err := guard.StdinPipe()
 	must(r.t, err)
@@ -329,9 +332,9 @@ func (r *running) freeze() (thaw func()) {
 		guard.Wait()
 		stdin.Close()
 	})
-	must(r.t, syscall.Kill(pid, syscall.SIGSTOP))
+	kill(r.t, pid, syscall.SIGSTOP)
 	eventually(r.t, "it stops", func() bool { return stopped(pid) })
-	return func() { r.t.Helper(); must(r.t, syscall.Kill(pid, syscall.SIGCONT)) }
+	return func() { r.t.Helper(); kill(r.t, pid, syscall.SIGCONT) }
 }
 
 // Nothing is owed for a list that did not get to Minecraft.
@@ -669,6 +672,16 @@ func TestForeignFilesSkipLostAndFound(t *testing.T) {
 	if n, _ := countForeignOf(t.Context(), dir, me+1, me+2); n != 6 {
 		t.Errorf("%d foreign files when root does not own it", n)
 	}
+}
+
+// kill sends sig to the process pid. Never 0 or less, as when Minecraft is not running:
+// those send it to the whole group, go test too, and SIGSTOP would stop all of it.
+func kill(t *testing.T, pid int, sig syscall.Signal) {
+	t.Helper()
+	if pid <= 0 {
+		t.Fatalf("no process to send %v to: PID %d", sig, pid)
+	}
+	must(t, syscall.Kill(pid, sig))
 }
 
 // stopped reports whether every thread of pid has stopped. A SIGSTOP only asks for it:
