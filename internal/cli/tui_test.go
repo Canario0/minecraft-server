@@ -105,7 +105,6 @@ func TestTUI(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	serve(t, p, &fakeBackend{status: func() api.Status { return up("running", time.Hour) }})
 	for name, leave := range map[string]func(*screen){
-		"q":       func(s *screen) { io.WriteString(s.keys, "q") },
 		"ctrl+c":  func(s *screen) { io.WriteString(s.keys, "\x03") },
 		"SIGTERM": func(s *screen) { s.cmd.Process.Signal(syscall.SIGTERM) },
 		"SIGINT":  func(s *screen) { s.cmd.Process.Signal(syscall.SIGINT) },
@@ -166,7 +165,7 @@ func TestConsole(t *testing.T) {
 	s.shows("[2 Console]")
 	io.WriteString(s.keys, "1")
 	s.shows("Fabric 26.3")
-	io.WriteString(s.keys, "q")
+	io.WriteString(s.keys, "\x03")
 	s.ends(0)
 	if want := []string{"command say hi"}; !slices.Equal(b.calls, want) {
 		t.Errorf("got %q", b.calls)
@@ -207,7 +206,7 @@ func TestTUIServerMenu(t *testing.T) {
 	time.Sleep(pause)
 	io.WriteString(s.keys, "\x13")
 	time.Sleep(pause)
-	io.WriteString(s.keys, "\x1b[B")
+	io.WriteString(s.keys, "\x1b[B\x1b[B") // past Close and Restart
 	time.Sleep(pause)
 	if len(asked) != 0 {
 		t.Fatal(<-asked)
@@ -226,6 +225,8 @@ func TestTUIServerMenu(t *testing.T) {
 	case <-time.After(patience):
 		t.Error("it does not stop")
 	}
+	io.WriteString(s.keys, "\x1b") // the pop-up of the stop is answered first: Esc hides it
+	time.Sleep(pause)
 	io.WriteString(s.keys, "\x03")
 	s.ends(0)
 }
@@ -434,7 +435,7 @@ func TestTUIRelaunch(t *testing.T) {
 	for _, tt := range [][2]string{{"outsider", ""}, {"useless", "1"}} {
 		s := run(tt[0], tt[1])
 		s.shows("usermod -aG minecraft $USER")
-		io.WriteString(s.keys, "q")
+		io.WriteString(s.keys, "\x03")
 		s.ends(0)
 		if strings.Contains(s.out.String(), "relaunched") {
 			t.Errorf("%v: %q", tt, s.out.String())

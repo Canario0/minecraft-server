@@ -100,11 +100,11 @@ func TestRecover(t *testing.T) {
 	put := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
 	// a was put in place, b was not.
 	put(a, "a2")
-	must(t, os.Link(a, beside(a, placedMark, token)))
+	must(t, writeNew(beside(a, placedMark, token), record([]byte("a2")), 0o600))
 	put(beside(a, oldMark, token), "a1")
 	put(b, "b1")
 	put(beside(b, newMark, token), "b2")
-	must(t, os.Link(beside(b, newMark, token), beside(b, placedMark, token)))
+	must(t, writeNew(beside(b, placedMark, token), record([]byte("b2")), 0o600))
 	put(beside(b, oldMark, token), "b1")
 	// Another one that had not begun to put them in place, one that had ended, and one
 	// whose cleanup ended after the new contents: none of them is undone.
@@ -156,6 +156,116 @@ func TestRecoverAfterAnEdit(t *testing.T) {
 	if got := Recover([]string{a, b}); got != nil || files(dir) != ".a.kept-0123456789abcdef a b" {
 		t.Errorf("again: %+v %s", got, files(dir))
 	}
+}
+
+// A file edited in place since it was put there, as nano, vim or echo >> do, is the
+// same file with another content: it is left as it is, and its old content is kept.
+func TestRecoverAfterAnEditInPlace(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	token := "0123456789abcdef"
+	put := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
+	put(a, "a2")
+	must(t, writeNew(beside(a, placedMark, token), record([]byte("a2")), 0o600))
+	put(beside(a, oldMark, token), "a1")
+	put(beside(b, newMark, token), "b2")
+	put(b, "b1")
+	f, err := os.OpenFile(a, os.O_WRONLY|os.O_APPEND, 0)
+	must(t, err)
+	_, err = f.WriteString(" and mine")
+	must(t, err)
+	must(t, f.Close())
+	got := Recover([]string{a, b})
+	want := beside(a, keptMark, token)
+	if len(got) != 1 || !got[0].Changed || got[0].Kept != want || got[0].Err != nil {
+		t.Fatalf("%+v", got)
+	}
+	same(t, a, "a2 and mine", 0o640)
+	same(t, want, "a1", 0o640)
+	same(t, b, "b1", 0o640)
+}
+
+// The record of what was put in place can be missing, cut short or of an older mcsctl,
+// which kept the content itself. Only a record that says that the file has what was put
+// there lets its old content back over it; anything else keeps the file as it is.
+func TestRecoverWithAnyRecord(t *testing.T) {
+	sum := record([]byte("a2"))
+	for _, tt := range []struct {
+		name    string
+		record  []byte // nil: there is none
+		changed bool
+	}{
+		{"ours", sum, false},
+		{"of an older mcsctl", []byte("a2"), false},
+		{"missing", nil, true},
+		{"cut short", sum[:20], true},
+		{"of other content", record([]byte("a3")), true},
+		{"not hexadecimal", append([]byte("zz"), sum[2:]...), true},
+		{"empty", []byte{}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+			token := "0123456789abcdef"
+			put := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
+			put(a, "a2") // put in place, as WriteAll left it
+			put(beside(a, oldMark, token), "a1")
+			if tt.record != nil {
+				must(t, writeNew(beside(a, placedMark, token), tt.record, 0o600))
+			}
+			put(beside(b, newMark, token), "b2") // not yet
+			put(b, "b1")
+			got := Recover([]string{a, b})
+			if len(got) != 1 || got[0].Path != a || got[0].Changed != tt.changed || got[0].Err != nil {
+				t.Fatalf("%+v", got)
+			}
+			want, kept := "a1", ""
+			if tt.changed {
+				want, kept = "a2", ".a.kept-0123456789abcdef "
+				same(t, beside(a, keptMark, token), "a1", 0o640)
+			}
+			same(t, a, want, 0o640)
+			same(t, b, "b1", 0o640)
+			if names := files(dir); names != kept+"a b" {
+				t.Errorf("left %v", names)
+			}
+		})
+	}
+}
+
+// What WriteAll records of a file that it puts in place is what it wrote, and not a
+// name of the file, which an edit in place would also change.
+func TestWriteAllRecordsWhatItWrote(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	must(t, os.WriteFile(a, []byte("a1"), 0o640))
+	must(t, os.WriteFile(b, []byte("b1"), 0o640))
+	var seen []byte
+	calls := 0
+	rename := func(from, to string) error {
+		if calls++; calls == 2 { // a is in place
+			found, _ := filepath.Glob(filepath.Join(dir, ".a"+placedMark+"*"))
+			if len(found) == 1 {
+				seen, _ = os.ReadFile(found[0])
+				if info, err := os.Stat(found[0]); err == nil && info.Mode().Perm() != 0o600 {
+					t.Errorf("mode %v", info.Mode())
+				}
+			}
+			if ours, err := os.Stat(a); err == nil && len(found) == 1 {
+				if placed, err := os.Stat(found[0]); err == nil && os.SameFile(ours, placed) {
+					t.Error("a link to the file")
+				}
+			}
+		}
+		return os.Rename(from, to)
+	}
+	if err := WriteAllWith([]Write{{Path: a, Data: []byte("a2"), Old: []byte("a1"), Mode: 0o640}, {Path: b, Data: []byte("b2"), Old: []byte("b1"), Mode: 0o640}}, rename); err != nil && !errors.Is(err, ErrNotDurable) {
+		t.Fatal(err)
+	}
+	if string(seen) != string(record([]byte("a2"))) {
+		t.Errorf("recorded %q", seen)
+	}
+	left(t, dir)
 }
 
 // What WriteAtomic left is removed, and nothing else.

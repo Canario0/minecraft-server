@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,20 @@ func newSetupService() *service {
 func (r *rig) step(n, of int) {
 	r.t.Helper()
 	r.shows(fmt.Sprintf("Step %d of %d", n, of))
+}
+
+// toStart takes the focus to the first field of the step: ↑ stops there.
+func (r *rig) toStart() {
+	for range 20 {
+		r.keys("up")
+	}
+}
+
+// toEnd takes the focus to the last field of the step: ↓ stops there.
+func (r *rig) toEnd() {
+	for range 20 {
+		r.keys("down")
+	}
 }
 
 // toSummary goes through every step with what each has chosen.
@@ -66,12 +81,14 @@ func TestOnboardingSteps(t *testing.T) {
 	r.toSummary()
 	r.shows("✓ ✓ ✓ ✓ ●", "Fabric 26.3, 14 GB of memory", "Only invited", "25, already installed", "☐ I accept the Minecraft EULA",
 		"aka.ms/MinecraftEULA", "Nothing has been downloaded or created yet.", "Back", "Install")
-	r.keys("enter")
+	r.keys("tab", "enter")
 	r.shows("accept the EULA first")
 	if n := r.setups(s); n != 0 {
 		t.Fatalf("%d setups without the EULA", n)
 	}
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("esc", "space", "tab")
+	r.pass(time.Second)
+	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	if got := s.requests(); len(got) != 1 || got[0] != usualRequest {
 		t.Errorf("%+v", got)
@@ -83,7 +100,7 @@ func TestNothingBeforeInstall(t *testing.T) {
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
 	r.toSummary()
-	r.keys("space", "tab", "tab")
+	r.keys("space", "tab")
 	r.keys("ctrl+c")
 	r.until("it leaves", func() bool { return r.quit })
 	if n := r.setups(s); n != 0 {
@@ -185,7 +202,7 @@ func TestAdminValidation(t *testing.T) {
 	r.keys("enter")
 	r.step(4, 5)
 	r.shows("Whoever is in the minecraft group controls the whole server.", "Hardcore mode")
-	r.keys("tab")
+	r.keys("down", "down") // past the two options, to the name
 	r.types("a b")
 	r.keys("enter")
 	r.shows("3 to 16 letters")
@@ -195,12 +212,12 @@ func TestAdminValidation(t *testing.T) {
 	r.step(5, 5)
 	r.keys("esc")
 	r.step(4, 5)
-	r.keys("tab")
+	r.keys("down", "down")
 	r.types("Pepe_1")
-	r.keys("tab", "space", "enter")
+	r.keys("down", "enter", "up", "enter") // Enter marks the box, as Space does; on the name it goes on
 	r.step(5, 5)
 	r.shows("admin: Pepe_1", "Yes: whoever dies")
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Admin, want.Hardcore = "Pepe_1", true
@@ -214,9 +231,7 @@ func TestOnboardingMouse(t *testing.T) {
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("○ Paper")
-	r.click("Paper")
-	r.shows("● Paper")
-	r.keys("enter")
+	r.click("Paper") // as the focus and Enter: it is chosen and it goes on
 	r.step(2, 5)
 	r.shows("Recommended")
 	r.keys("enter")
@@ -239,7 +254,7 @@ func TestOnboardingMouse(t *testing.T) {
 	}
 	r.keys("enter")
 	r.step(5, 5)
-	r.keys("tab", "tab", "enter")
+	r.keys("tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Loader = "paper"
@@ -271,7 +286,7 @@ func TestOnboardingOffline(t *testing.T) {
 	r.step(2, 5)
 	asked := s.called("options fabric false")
 	r.keys("enter")
-	r.until("asked again", func() bool { return s.called("options fabric false") > asked })
+	r.until("asked again", func() bool { return s.called("options fabric false") > asked && r.m.ob.list() != nil })
 	r.shows("● Try again")
 	r.keys("down", "enter")
 	r.shows("Write a version")
@@ -294,9 +309,11 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.step(1, 5)
 	r.keys("enter")
 	r.shows("☐ Include test versions")
-	r.keys("tab", "space")
+	r.toEnd()
+	r.keys("space")
 	r.shows("☑ Include test versions", "26.4-rc-1", "test version")
-	r.keys("shift+tab", "enter")
+	r.toStart()
+	r.keys("enter") // the first of the list, which is the newest test version
 	r.shows("Test versions can have bugs", "Cancel", "Use it")
 	if p := r.m.popup; p == nil || p.focus != 0 {
 		t.Fatal("the focus is not on Cancel")
@@ -325,7 +342,7 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.keys("enter", "enter")
 	r.step(5, 5)
 	r.shows("Fabric 26.4-rc-1, 14 GB of memory · test version")
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Version, want.Unstable = "26.4-rc-1", true
@@ -343,7 +360,7 @@ func TestOnboardingTestVersionWritten(t *testing.T) {
 	r.keys("enter")
 	r.shows("Other…")
 	r.keys("down", "down")
-	r.types("26.4-rc-2")
+	r.types("26.4-rc-2") // with the focus on Other, it is written there
 	r.keys("enter")
 	r.shows("26.4-rc-2 is a test version; to choose it, mark “Include test versions”.")
 	r.step(2, 5)
@@ -367,7 +384,7 @@ func TestOnboardingProgress(t *testing.T) {
 			}
 			r := newRig(t, s, "en", 80, 24)
 			r.toSummary()
-			r.keys("space", "tab", "tab", "enter")
+			r.keys("space", "tab", "enter")
 			r.shows("Installing", "✓ Creating a Fabric server for Minecraft 26.3", "✓ Downloading the Fabric launcher",
 				"✓ Downloading the Minecraft server", "! the disk is almost full", "● Putting the files in place",
 				"It goes on in the service even if you close this.")
@@ -404,7 +421,7 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	s.waits["setup"] = make(chan struct{})
 	r := newRig(t, s, "en", 80, 24)
 	r.toSummary()
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("space", "tab", "enter")
 	r.shows("● Creating a Fabric server")
 	r.keys("ctrl+c")
 	r.until("it leaves", func() bool { return r.quit })
@@ -432,8 +449,8 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	again.shows("1 Summary")
 }
 
-// Nothing panics in a small terminal, and what is not seen cannot be
-// pressed.
+// Nothing panics in a small terminal, and what is not seen cannot be pressed. At 40x10
+// all of it is seen.
 func TestOnboardingSmallTerminal(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
@@ -453,23 +470,30 @@ func TestOnboardingSmallTerminal(t *testing.T) {
 	r.step(5, 5)
 	r.fits(80, 24)
 	x, y := r.find("Install")
-	r.keys("space", "tab", "tab")
+	r.keys("space", "tab")
 	for _, size := range [][2]int{{40, 10}, {1, 1}, {0, 0}, {20, 8}, {79, 15}} {
 		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		r.text()
 		r.fits(max(size[0], 1), size[1])
 	}
+	// Where it was at 80x24 there is something else at 40x10, where it is seen too.
 	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
-	if r.says("Install") {
-		t.Skip("Install fits in 40x10")
-	}
+	r.shows("Install", "Enter install")
 	r.down(x, y)
 	r.up(x, y)
+	if n := r.setups(s); n != 0 {
+		t.Errorf("%d setups by a click where Install is not", n)
+	}
+	// Where nothing can be drawn, nothing is pressed.
+	r.send(tea.WindowSizeMsg{Width: minWidth - 1, Height: 10})
+	r.text()
 	r.keys("enter")
 	if n := r.setups(s); n != 0 {
 		t.Errorf("%d setups with Install out of sight", n)
 	}
-	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	r.text()
+	r.pass(time.Second)
 	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	for _, size := range [][2]int{{40, 10}, {1, 1}, {0, 0}, {80, 24}} {
@@ -504,10 +528,11 @@ func TestOnboardingNoColor(t *testing.T) {
 	r.keys("enter")
 	r.shows("Recommended. The latest stable.", "✓ ● ○ ○ ○")
 	check()
-	r.keys("tab")
+	r.toEnd()
 	r.shows("[☐ Include test versions]")
 	check()
-	r.keys("shift+tab", "enter")
+	r.toStart()
+	r.keys("enter")
 	r.step(3, 5)
 	r.shows("[●]")
 	check()
@@ -517,6 +542,9 @@ func TestOnboardingNoColor(t *testing.T) {
 	r.keys("enter")
 	r.step(5, 5)
 	r.shows("[☐ I accept the Minecraft EULA]")
+	check()
+	r.keys("tab")
+	r.shows("[ Install ]")
 	check()
 	r.keys("tab")
 	r.shows("[ Back ]")
@@ -585,7 +613,7 @@ func TestForeignAndRecover(t *testing.T) {
 	if r.says("EULA") {
 		t.Errorf("an EULA to recover:\n%s", r.text())
 	}
-	r.keys("tab", "enter")
+	r.keys("enter") // nothing to mark: the focus is on Recover
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	if got := s.requests(); got[0] != (api.SetupRequest{Recover: true, Memory: "13G"}) {
 		t.Errorf("%+v", got[0])
@@ -607,7 +635,7 @@ func TestOnboardingInterrupted(t *testing.T) {
 	r.pass(time.Second) // the Enter that started again was held
 	r.toSummary()
 	r.shows("First it removes what the interrupted installation left, and nothing else.")
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 }
 
@@ -627,67 +655,100 @@ func TestOnboardingWithAServer(t *testing.T) {
 	r.shows("1 Summary", "● Running")
 }
 
-// Enter on the box of the EULA, once it is marked, goes to Install: never to Back, where
-// a second Enter would undo the step.
+// Enter on the box of the EULA marks it and unmarks it, as on any box: the focus stays,
+// and only Install installs.
 func TestEnterOnTheEULA(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
 	r.toSummary()
-	r.keys("enter")
-	r.shows("accept the EULA first")
-	if f := r.m.ob.focused(r.m); f.kind != fieldEULA {
-		t.Errorf("unmarked: the focus went to %v", f.kind)
+	for _, want := range []bool{true, false, true} {
+		r.keys("enter")
+		if f := r.m.ob.focused(r.m); f.kind != fieldEULA || r.m.ob.eula != want {
+			t.Fatalf("on %v, marked %v", f.kind, r.m.ob.eula)
+		}
 	}
-	r.keys("space", "enter")
-	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
-		t.Fatalf("the focus went to %v", f.kind)
+	if n := r.setups(s); n != 0 {
+		t.Fatalf("%d setups", n)
 	}
-	r.step(5, 5)
+	r.keys("tab")
+	r.pass(time.Second)
 	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 }
 
-// In a terminal where what has the focus does not fit, the bar offers nothing that would
-// act on it, and the keys that would do nothing.
-func TestOnboardingHiddenFocus(t *testing.T) {
+// In any terminal where the onboarding is drawn, what has the focus is seen: the step
+// scrolls to it, and the bar has its key first and how to leave last.
+func TestOnboardingFocusInSight(t *testing.T) {
 	t.Parallel()
-	s := newSetupService()
-	r := newRig(t, s, "en", 80, 24)
-	r.toSummary()
-	r.keys("tab", "tab") // Install
-	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
-	r.hides("Install")
-	for _, word := range []string{"install", "mark", "Enter", "Space"} {
-		if r.says(word) {
-			t.Errorf("%q in\n%s", word, r.text())
+	for _, size := range [][2]int{{80, 24}, {40, 10}, {40, 8}, {30, 9}, {minWidth, minHeight}} {
+		w, h := size[0], size[1]
+		s := newSetupService()
+		r := newRig(t, s, "en", 80, 24)
+		r.toSummary()
+		r.send(tea.WindowSizeMsg{Width: w, Height: h})
+		sees := func(what, key string) {
+			t.Helper()
+			rows := strings.Split(r.text(), "\n")
+			end := slices.IndexFunc(rows, func(row string) bool { return strings.HasPrefix(strings.TrimSpace(row), "└") })
+			bar := strings.Join(strings.Fields(strings.Join(rows[end+1:], " ")), " ") // in two rows where it is so narrow
+			if r.m.ob.hidden || !r.says(what) || !strings.HasPrefix(bar, key) || !strings.HasSuffix(bar, "Ctrl+C quit") && !strings.HasSuffix(bar, "Ctrl+C quit without changes") {
+				t.Errorf("%dx%d: %q is not seen, or the bar is %q\n%s", w, h, what, bar, r.text())
+			}
+			r.fits(w, h)
+		}
+		sees("☐ I", "Space mark")
+		r.keys("tab")
+		sees("Install", "Enter install")
+		r.keys("tab")
+		sees("Back", "Enter back")
+		r.keys("esc") // from the buttons, back to the step
+		sees("☐ I", "Space mark")
+		r.keys("esc") // the step before
+		if r.m.ob.step != 3 {
+			t.Fatalf("%dx%d: on step %d", w, h, r.m.ob.step+1)
+		}
+		r.keys("down", "down", "down") // one more would scroll past it, to what is below
+		sees("Hardcore", "Space mark")
+		if n := r.setups(s); n != 0 {
+			t.Errorf("%dx%d: %d setups", w, h, n)
 		}
 	}
-	r.shows("Ctrl+C quit")
-	r.keys("shift+tab", "shift+tab") // the EULA, which does not fit either
-	r.hides("I accept")
-	r.keys("space", "enter")
-	if r.m.ob.eula || r.says("mark") {
-		t.Errorf("a box out of sight was marked\n%s", r.text())
-	}
-	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-	r.shows("☐ I accept", "Space mark", "Enter next")
-	if n := r.setups(s); n != 0 {
-		t.Errorf("%d setups", n)
-	}
-	// The same where the button of a screen does not fit.
-	s = newSetupService()
+	// The same where the button of a screen is the focus.
+	s := newSetupService()
 	s.st.Setup = api.SetupInterrupted
-	r = newRig(t, s, "en", 80, 24)
-	r.shows("Start again")
-	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
-	r.hides("Start again")
-	if r.says("start again") || r.says("Enter") {
-		t.Errorf("%s", r.text())
+	r := newRig(t, s, "en", 40, 10)
+	r.shows("Start again", "Enter start again")
+	r.fits(40, 10)
+}
+
+// At 40x10, in both languages, the whole onboarding is done with the keys, and each step
+// fits.
+func TestOnboardingAt40x10(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string][]string{
+		"en": {"Step 5 of 5", "Enter install", "Ctrl+C quit"},
+		"es": {"Paso 5 de 5", "Enter instalar", "Ctrl+C salir"},
+	} {
+		s := newSetupService()
+		r := newRig(t, s, lang, 40, 10)
+		for step := 1; step <= 4; step++ {
+			r.shows(stepText(lang, step))
+			r.fits(40, 10)
+			r.pass(time.Second)
+			r.keys("enter")
+		}
+		r.shows(want[0])
+		r.keys("enter", "tab") // Enter marks the EULA, and Tab goes to Install
+		r.shows(want[1:]...)
+		r.fits(40, 10)
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("the setup", func() bool { return s.setupCalls() == 1 })
+		if got := s.requests(); got[0] != usualRequest {
+			t.Errorf("%s: %+v", lang, got[0])
+		}
 	}
-	r.keys("enter")
-	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-	r.shows("Start again")
 }
 
 // Where the terminal is too small for the onboarding to be drawn at all, no key acts on
@@ -712,7 +773,7 @@ func TestOnboardingTooSmall(t *testing.T) {
 	// On the step of the name, nothing is written either.
 	r.keys("esc")
 	r.step(4, 5)
-	r.keys("tab")
+	r.keys("down", "down")
 	r.send(tea.WindowSizeMsg{Width: 10, Height: 5})
 	r.text()
 	r.types("Pepe")
@@ -720,5 +781,287 @@ func TestOnboardingTooSmall(t *testing.T) {
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if v := r.m.ob.admin.Value(); v != "" {
 		t.Errorf("written out of sight: %q", v)
+	}
+}
+
+// What does not fit is reached with the keys that the bar names: ↑↓ and PgUp/PgDn where
+// nothing has the focus, as in the summary or a folder in use at 40x10.
+func TestScrollWhereNothingHasTheFocus(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		more, above := map[string]string{"en": "↓ more below", "es": "↓ hay más abajo"}[lang], map[string]string{"en": "↑ more above", "es": "↑ hay más arriba"}[lang]
+		s := newService()
+		s.st.Warnings = []i18n.Message{msg("error.other", "the disk is almost full, and this warning is long"), msg("error.other", "the last warning")}
+		r := newRig(t, s, lang, 40, 10)
+		r.shows(more)
+		r.keys("down", "down")
+		r.shows(above, more)
+		r.keys("pgdown", "pgdown")
+		r.shows("the last warning")
+		r.hides(more)
+		r.keys("pgup", "pgup")
+		r.hides(above)
+		r.keys("pgdown", "up")
+		r.shows(above)
+		if r.m.screen != summary || !r.m.tabbing || r.m.chosen != summary {
+			t.Errorf("%s: the keys moved the focus: %v %v", lang, r.m.screen, r.m.chosen)
+		}
+
+		s = newSetupService()
+		s.st.Setup = api.SetupForeign
+		s.options = func(loader string, unstable bool) (api.SetupOptions, error) {
+			o := usualOptions(loader, unstable)
+			o.State, o.Entries, o.EntryCount = api.SetupForeign, []string{"server.jar", "world"}, 5
+			return o, nil
+		}
+		r = newRig(t, s, lang, 40, 10)
+		r.shows(more, "PgUp/PgDn")
+		for range 10 {
+			r.keys("down")
+		}
+		r.hides(more)
+		r.shows(above)
+		for range 10 {
+			r.keys("up")
+		}
+		r.hides(above)
+		r.keys("pgdown")
+		r.hides(more)
+	}
+}
+
+// Where something takes the focus, PgUp and PgDn move it a page, as in the settings: the
+// step scrolls to it, and never away from it. Nothing is chosen on the way.
+func TestPageMovesTheFocus(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	r := newRig(t, s, "en", 40, 10)
+	r.step(1, 5)
+	r.keys("enter")
+	r.step(2, 5)
+	choice := r.m.ob.choice
+	for range 2 { // three fields down, of two a page
+		r.keys("pgdown")
+	}
+	if f := r.m.ob.focused(r.m); f.kind != fieldTests || r.m.ob.hidden || r.m.ob.free {
+		t.Errorf("on %+v, hidden %v", f, r.m.ob.hidden)
+	}
+	r.shows("Include test versions")
+	for range 2 {
+		r.keys("pgup")
+	}
+	if f := r.m.ob.focused(r.m); f.kind != fieldList || f.option != 0 || r.m.ob.choice != choice || r.m.ob.free {
+		t.Errorf("on %+v, choice %d", f, r.m.ob.choice)
+	}
+	r.shows("26.3")
+}
+
+// On the box of the test versions, Tab and Enter go on with the version chosen, and
+// Enter on Other, with nothing written in it, keeps it.
+func TestOnWithTheChosenVersion(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		for _, size := range [][2]int{{80, 24}, {40, 10}} {
+			s := newSetupService()
+			r := newRig(t, s, lang, size[0], size[1])
+			at := func(n int) {
+				t.Helper()
+				r.until(fmt.Sprint("step ", n), func() bool { return r.m.ob != nil && r.m.ob.base != nil && r.m.ob.step == n-1 })
+			}
+			at(1)
+			r.keys("enter")
+			at(2)
+			r.keys("down", "enter") // 26.2
+			at(2)                   // it is chosen: Enter goes on only once the plan is known
+			r.until("the plan", func() bool { return r.m.ob.planning == nil })
+			at(3)
+			r.keys("esc")
+			at(2)
+			r.keys("down", "enter") // from 26.2 to Other, with nothing written
+			if v := r.m.ob.version(); v != "26.2" {
+				t.Fatalf("%s %v: Enter on Other dropped the version: %q", lang, size, v)
+			}
+			r.keys("down") // the box
+			rows := strings.Split(r.text(), "\n")
+			bar := strings.Join(strings.Fields(rows[len(rows)-1]), " ")
+			if way := map[string]string{"en": "Tab", "es": "Tab"}[lang]; !strings.Contains(bar, way+" ") || !strings.Contains(bar, map[string]string{"en": "Next", "es": "Seguir"}[lang]) {
+				t.Errorf("%s %v: no way on in %q", lang, size, bar)
+			}
+			r.keys("tab")
+			r.pass(time.Second)
+			r.keys("enter")
+			at(3)
+			if v := r.m.ob.version(); v != "26.2" {
+				t.Errorf("%s %v: it went on with %q", lang, size, v)
+			}
+		}
+	}
+}
+
+// Once it is installed, how it ended is seen at any size, with the button that Enter
+// presses: a click does the same.
+func TestInstalledAt40x10(t *testing.T) {
+	t.Parallel()
+	for _, click := range []bool{false, true} {
+		s := newSetupService()
+		r := newRig(t, s, "en", 40, 10)
+		for step := 1; step <= 4; step++ {
+			r.shows(stepText("en", step))
+			r.pass(time.Second)
+			r.keys("enter")
+		}
+		r.shows(stepText("en", 5))
+		r.keys("space", "tab")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.shows("✓ The server is ready")
+		r.shows("Go to the Summary")
+		r.fits(40, 10)
+		s.change(func() { s.st = newService().st })
+		r.pass(time.Second)
+		if click {
+			r.click("Go to the Summary")
+		} else {
+			r.keys("enter")
+		}
+		r.until("the summary", func() bool { return r.m.screen == summary })
+	}
+}
+
+// The two rows of buttons go the same way: Tab enters on the first, the one that goes on,
+// and goes to the next; Shift+Tab goes back the same way, to where the focus came from.
+func TestButtonRowsGoTheSameWay(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	r := newRig(t, s, "en", 80, 24)
+	r.toSummary()
+	r.keys("tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
+		t.Errorf("Tab enters on %v", f.kind)
+	}
+	r.keys("tab", "tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldBack {
+		t.Errorf("Tab goes on to %v", f.kind)
+	}
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
+		t.Errorf("Shift+Tab goes back to %v", f.kind)
+	}
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldEULA {
+		t.Errorf("Shift+Tab leaves for %v", f.kind)
+	}
+
+	st := inSettings(t, newService(), "en", 80, 24)
+	st.toSetting("difficulty")
+	st.keys("right", "tab")
+	if b := st.m.settings.button; b != saveButton {
+		t.Errorf("Tab enters on %d", b)
+	}
+	st.keys("tab", "tab")
+	if b := st.m.settings.button; b != discardButton {
+		t.Errorf("Tab goes on to %d", b)
+	}
+	st.keys("shift+tab")
+	if b := st.m.settings.button; b != saveButton {
+		t.Errorf("Shift+Tab goes back to %d", b)
+	}
+	st.keys("shift+tab")
+	if b := st.m.settings.button; b != noButton || st.m.settings.focus != "difficulty" {
+		t.Errorf("Shift+Tab leaves for %d %s", b, st.m.settings.focus)
+	}
+}
+
+// While the versions are read, the box below them has the focus for now; once they come
+// the focus is on the version chosen, not left on the box.
+func TestFocusWaitsForTheList(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	hold := make(chan struct{})
+	s.options = func(loader string, unstable bool) (api.SetupOptions, error) {
+		if loader == "paper" {
+			select {
+			case <-hold:
+			case <-t.Context().Done():
+			}
+		}
+		return usualOptions(loader, unstable), nil
+	}
+	r := newRig(t, s, "en", 80, 24)
+	r.step(1, 5)
+	r.keys("down", "enter") // Paper, whose versions are not known yet
+	r.step(2, 5)
+	if r.m.ob.list() != nil {
+		t.Fatal("the versions are there already")
+	}
+	if f := r.m.ob.focused(r.m); f.kind != fieldTests {
+		t.Errorf("while it reads, on %v", f.kind)
+	}
+	close(hold)
+	r.until("the versions", func() bool { return r.m.ob.list() != nil })
+	if f := r.m.ob.focused(r.m); f.kind != fieldList || f.option != r.m.ob.choice {
+		t.Errorf("on %+v, the choice is %d", f, r.m.ob.choice)
+	}
+}
+
+// Past the first or the last that takes the focus, ↑↓ and PgUp/PgDn scroll the rest of
+// the text: at 40x10 the plan above the EULA can be read again before Install. Any other
+// key first brings back the focus, if it was not seen.
+func TestScrollPastTheFocus(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"up", "pgup"} {
+		s := newSetupService()
+		r := newRig(t, s, "en", 80, 24)
+		r.toSummary()
+		r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+		r.hides("Server")
+		for range 10 {
+			r.keys(key)
+		}
+		r.shows("This is what we are going to do", "Server")
+		if !r.m.ob.hidden {
+			t.Errorf("%s: the EULA is still seen\n%s", key, r.text())
+		}
+		r.keys("space") // only brings the focus back
+		if r.text(); r.m.ob.eula || r.m.ob.hidden {
+			t.Errorf("%s: marked %v, hidden %v", key, r.m.ob.eula, r.m.ob.hidden)
+		}
+		r.shows("☐ I accept")
+		for range 10 {
+			r.keys(map[string]string{"up": "down", "pgup": "pgdown"}[key])
+		}
+		r.shows("Nothing has been downloaded")
+		for range 10 {
+			r.keys(map[string]string{"up": "up", "pgup": "pgup"}[key])
+		}
+		r.shows("Server")
+		for range 20 {
+			r.keys(map[string]string{"up": "down", "pgup": "pgdown"}[key])
+		}
+		r.shows("Nothing has been downloaded")
+		r.keys("space", "space") // the first brings the focus back, if it is not seen
+		if !r.m.ob.eula {
+			t.Errorf("%s: not marked after the focus came back", key)
+		}
+	}
+}
+
+// The interrupted view at 40x10: its first lines are read with ↑, as its button is the
+// first and the last that takes the focus, and Enter on it brings it back first.
+func TestInterruptedScrolls(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.st.Setup = api.SetupInterrupted
+	r := newRig(t, s, "en", 40, 10)
+	r.shows("Start again")
+	r.hides("/opt/minecraft")
+	for range 10 {
+		r.keys("up")
+	}
+	r.shows("/opt/minecraft")
+	r.keys("enter") // only brings back the button
+	r.shows("Start again")
+	if r.m.popup != nil || r.m.ob.again || r.m.ob.free {
+		t.Errorf("Enter acted on a button not seen")
 	}
 }

@@ -14,8 +14,6 @@ const (
 	openConsole
 	openSettings
 	askStart
-	askStop
-	askRestart
 	openMenu // of the server
 	goToTabs
 	previousTab
@@ -24,7 +22,8 @@ const (
 	leaveTabs
 	previousButton
 	nextButton
-	pressButton
+	pressButton  // with a click: which one is the button of its zone
+	pressFocused // the button with the focus
 	closePopup
 	clearNote
 	toggleMouse
@@ -45,31 +44,41 @@ const (
 	chooseCandidate // with a click: which one is the button of its zone
 	undoCompletion  // the word as it was before Tab
 	// In the settings.
-	settingUp       // the setting before
-	settingDown     // the setting after
-	previousSetting // the one before, or from the first one the tabs
-	settingLess     // the value before
-	settingMore     // the value after
-	settingEnter    // edit a text or a number, or turn a box on or off
-	settingToggle   // turn a box on or off
-	keepSetting     // what is being written: to the draft
-	cancelSetting   // what is being written: as it was
-	settingNext     // the setting after, or from the last one the buttons of the draft
-	draftButton     // with a click: which one is the button of its zone
-	leaveButtons    // back to the setting that the focus came from
-	editFile        // server.properties, in the editor
-	pickSetting     // with a click: which one is the button of its zone
+	settingUp     // the setting before
+	settingDown   // the setting after
+	settingPageUp // a page of settings before, or the first
+	settingPageDn // a page of settings after, or the last
+	settingLess   // the value before; on the buttons, the one at the left
+	settingMore   // the value after; on the buttons, the one at the right
+	settingEnter  // edit a text or a number, turn a box on or off, or press a button
+	settingToggle // turn a box on or off
+	keepSetting   // what is being written: to the draft
+	cancelSetting // what is being written: as it was
+	settingsZone  // Tab: from the settings to the buttons of the draft, and along them
+	settingsBack  // Shift+Tab: along the buttons back to the settings, and from them to the tabs
+	saveDraft     // all of the draft, at once
+	draftButton   // with a click: which one is the button of its zone
+	leaveButtons  // back to the setting that the focus came from
+	editFile      // server.properties, in the editor
+	pickSetting   // with a click: which one is the button of its zone
+	// The text of the summary, which has nothing that takes the focus.
+	summaryUp
+	summaryDown
+	summaryPageUp
+	summaryPageDn
 	// In the onboarding.
-	setupUp       // the option before
-	setupDown     // the option after
-	setupLess     // a smaller value
-	setupMore     // a bigger value
-	setupToggle   // mark or unmark a box
-	setupNext     // the next step, or what the focus is on
-	setupBack     // the step before
-	nextField     // within a step
-	previousField // within a step
-	setupClick    // with a click: which one is the button of its zone
+	setupUp     // what is above in the step
+	setupDown   // what is below in the step
+	setupLess   // a smaller value, or a box; on the buttons, the one at the left
+	setupMore   // a bigger value, or a box; on the buttons, the one at the right
+	setupToggle // mark or unmark a box, or choose an option
+	setupNext   // choose and go on to the next step, or press the button
+	setupBack   // the step before
+	setupZone   // Tab: from the step to its buttons, and along them
+	setupUnzone // Shift+Tab: along the buttons back to the step
+	setupPageUp // the text a page up, whatever has the focus
+	setupPageDn // the text a page down
+	setupClick  // with a click: which one is the button of its zone
 )
 
 // binding is a key. Keys are the same in every language: only the words next to them
@@ -92,8 +101,11 @@ var (
 	// none of the following.
 	everywhereKeys = keymap{
 		{"ctrl+s", "Ctrl+S", openMenu},
+		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
-	// In a pop-up. No letter does anything: whoever presses one may be writing.
+	// In a pop-up, which is modal: only these, and the mouse. No letter does anything:
+	// whoever presses one may be writing, and neither does Ctrl+C. None goes round from the
+	// last button to the first, or back: the first is the harmless one.
 	popupKeys = keymap{
 		{"left", "←", previousButton},
 		{"right", "→", nextButton},
@@ -102,73 +114,71 @@ var (
 		{"shift+tab", "Shift+Tab", previousButton},
 		{"tab", "Tab", nextButton},
 		{"\t", "Tab", nextButton}, // the same, if the terminal sends its text
-		{"enter", "Enter", pressButton},
+		{"enter", "Enter", pressFocused},
 		{"esc", "Esc", closePopup},
+		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
-	// While the focus is on the tabs. The rest of the keys do nothing.
+	// While the focus is on the tabs, the first zone. After the last tab comes the state
+	// of the server, whose menu Enter opens. Tab goes down to what the tab shows, and
+	// never to another tab. The rest of the keys do nothing.
 	tabKeys = keymap{
 		{"left", "←", previousTab},
 		{"right", "→", nextTab},
-		{"shift+tab", "Shift+Tab", nextTab},
 		{"tab", "Tab", leaveTabs},
 		{"\t", "Tab", leaveTabs},
 		{"enter", "Enter", enterTab},
+		{"up", "↑", summaryUp}, // the summary has nothing to focus: they move its text
+		{"down", "↓", summaryDown},
+		{"pgup", "PgUp", summaryPageUp},
+		{"pgdown", "PgDn", summaryPageDn},
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
 		{"3", "3", openSettings},
 	}
-	// The keys of a tab. Shift+Tab is here, and not in the ones for everywhere, because in
-	// a form it is the field before, and only from the first one the tabs.
-	summaryKeys = keymap{
-		{"1", "1", openSummary},
-		{"2", "2", openConsole},
-		{"3", "3", openSettings},
-		{"a", "a", askStart},
-		{"s", "s", askStop},
-		{"r", "r", askRestart},
-		{"m", "m", toggleMouse},
-		{"q", "q", quit},
-		{"shift+tab", "Shift+Tab", goToTabs},
-	}
-	// The rest of the keys of the console are text.
+	// The rest of the keys of the console are text: it is a shell, the one exception.
+	// Tab completes and the arrows go through the commands sent, as in bash. The log only
+	// moves with keys that do not write: End is the end of the line.
 	consoleKeys = keymap{
 		{"enter", "Enter", sendLine},
 		{"up", "↑", previousLine},
 		{"down", "↓", nextLine},
 		{"ctrl+f", "Ctrl+F", editFilter},
 		{"ctrl+l", "Ctrl+L", nextLevel},
-		{"ctrl+t", "Ctrl+T", toggleMouse},
 		{"pgup", "PgUp", scrollUp},
 		{"pgdown", "PgDn", scrollDown},
 		{"shift+up", "Shift+↑", rowsUp},
 		{"shift+down", "Shift+↓", rowsDown},
-		{"end", "End", scrollToEnd},
 		{"ctrl+end", "Ctrl+End", scrollToEnd},
 		{"shift+tab", "Shift+Tab", goToTabs},
 		{"tab", "Tab", completeLine}, // it never leaves the Console: Shift+Tab does
 		{"\t", "Tab", completeLine},  // the same, if the terminal sends its text
 	}
-	// The keys of the settings, while nothing is being written. None changes the server.
+	// The keys of the settings, while nothing is being written. None changes the server,
+	// and no letter does anything. The arrows stay among the settings, and only Tab goes
+	// to the buttons of the draft.
 	settingsKeys = keymap{
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
 		{"3", "3", openSettings},
 		{"up", "↑", settingUp},
 		{"down", "↓", settingDown},
+		{"pgup", "PgUp", settingPageUp},
+		{"pgdown", "PgDn", settingPageDn},
 		{"left", "←", settingLess},
 		{"right", "→", settingMore},
 		{"enter", "Enter", settingEnter},
 		{"space", "Space", settingToggle},
-		{"e", "e", editFile},
-		{"tab", "Tab", settingNext},
-		{"\t", "Tab", settingNext}, // the same, if the terminal sends its text
-		{"shift+tab", "Shift+Tab", previousSetting},
-		{"q", "q", quit},
+		{"tab", "Tab", settingsZone},
+		{"\t", "Tab", settingsZone}, // the same, if the terminal sends its text
+		{"shift+tab", "Shift+Tab", settingsBack},
+		{"ctrl+o", "Ctrl+O", saveDraft},
+		{"ctrl+e", "Ctrl+E", editFile},
 	}
 	// While a setting is being written the rest of the keys are text, and Esc leaves it
-	// as it was.
+	// as it was. Ctrl+O saves it with the rest; Ctrl+E is the end of the line there.
 	editKeys = keymap{
 		{"enter", "Enter", keepSetting},
+		{"ctrl+o", "Ctrl+O", saveDraft},
 	}
 
 	// The keys of the onboarding. What is not here is text, if a field takes it. No
@@ -181,9 +191,11 @@ var (
 		{"space", "Space", setupToggle},
 		{"enter", "Enter", setupNext},
 		{"esc", "Esc", setupBack},
-		{"tab", "Tab", nextField},
-		{"\t", "Tab", nextField}, // the same, if the terminal sends its text
-		{"shift+tab", "Shift+Tab", previousField},
+		{"tab", "Tab", setupZone},
+		{"\t", "Tab", setupZone}, // the same, if the terminal sends its text
+		{"shift+tab", "Shift+Tab", setupUnzone},
+		{"pgup", "PgUp", setupPageUp},
+		{"pgdown", "PgDn", setupPageDn},
 		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
 )
@@ -257,6 +269,7 @@ func (k keymap) span(first, last action) string { return k.shown(first) + "-" + 
 // hint is a key of the bottom bar.
 type hint struct {
 	key, label string
+	short      string // the label where the bar has no room for it, if it has a shorter one
 	do         action
 	keep       bool // it is what the focus is on: it is never left out
 }

@@ -196,7 +196,7 @@ func readRandomly(t *testing.T, rnd *rand.Rand) {
 				r.keys("pgdown")
 			}
 		case n < 12:
-			r.keys("end")
+			r.keys("ctrl+end")
 		case n < 15:
 			more := 1 + rnd.IntN(700)
 			s.say(numbered(total, total+more)...)
@@ -221,7 +221,7 @@ func readRandomly(t *testing.T, rnd *rand.Rand) {
 
 	// All of it can still be read, from the end to the beginning.
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-	r.keys("end")
+	r.keys("ctrl+end")
 	r.shows(fmt.Sprintf("line %06d.", total-1))
 	for low, end := total, time.Now().Add(patience); low > 0; {
 		ns := r.numbers()

@@ -1,7 +1,9 @@
 package fsutil
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -45,9 +47,10 @@ func (e *PutBackError) Error() string {
 func (e *PutBackError) Unwrap() error { return e.Err }
 
 // The files that WriteAll leaves next to each file while it works. They have the same
-// token in all the files of one WriteAll. placed is another name of the new content,
-// to know later whether the file is still what was put there. A kept file is the old
-// content of a file that could not get it back: nothing ever removes it.
+// token in all the files of one WriteAll. placed holds the SHA-256 of the new content,
+// to know later whether the file still has what was put there: an edit in place, as
+// nano, vim or echo >> make, keeps the file and changes only what it has. A kept file
+// is the old content of a file that could not get it back: nothing ever removes it.
 const (
 	newMark    = ".saving-new-"
 	oldMark    = ".saving-old-"
@@ -91,7 +94,7 @@ func WriteAllWith(writes []Write, rename func(from, to string) error) error {
 		}
 		others = append(others, old)
 		placed := beside(w.Path, placedMark, token)
-		if err := os.Link(name, placed); err != nil {
+		if err := writeNew(placed, record(w.Data), 0o600); err != nil {
 			return &WriteError{Path: w.Path, Err: err}
 		}
 		others = append(others, placed)
@@ -117,6 +120,26 @@ func WriteAllWith(writes []Write, rename func(from, to string) error) error {
 		return fmt.Errorf("%w: %w", ErrNotDurable, err)
 	}
 	return nil
+}
+
+// record is what WriteAll keeps of a content that it puts in place: its SHA-256.
+func record(data []byte) []byte {
+	sum := sha256.Sum256(data)
+	return []byte(hex.EncodeToString(sum[:]))
+}
+
+// unchanged reports whether a file still has the content that WriteAll put there, as
+// placed records it. An older mcsctl left in placed the content itself.
+func unchanged(path, placed string) bool {
+	ours, err := os.ReadFile(placed)
+	if err != nil {
+		return false
+	}
+	if _, err := hex.DecodeString(string(ours)); err != nil || len(ours) != 2*sha256.Size {
+		ours = record(ours)
+	}
+	now, err := os.ReadFile(path)
+	return err == nil && bytes.Equal(record(now), ours)
 }
 
 // keep puts the old content of a file that could not get it back where nothing
@@ -242,9 +265,7 @@ func Recover(paths []string) []Recovered {
 			for _, path := range placed {
 				old := beside(path, oldMark, token)
 				r := Recovered{Path: path}
-				now, errNow := os.Stat(path)
-				ours, errOurs := os.Stat(beside(path, placedMark, token))
-				if errNow != nil || errOurs != nil || !os.SameFile(now, ours) {
+				if !unchanged(path, beside(path, placedMark, token)) {
 					r.Changed = true
 					r.Kept = beside(path, keptMark, token)
 					if r.Err = os.Rename(old, r.Kept); r.Err != nil {

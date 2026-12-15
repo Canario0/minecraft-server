@@ -137,8 +137,8 @@ func TestSelectInTheLog(t *testing.T) {
 		r.wants("a word", "hola")
 		r.shows(tt.chars, "Ctrl+T")
 		r.fits(80, 24)
-		r.leaves() // the key is another one there
-		r.shows(tt.chars, strings.Replace(tt.repeat, "Ctrl+T", "m", 1))
+		r.leaves() // the key is the same there
+		r.shows(tt.chars, tt.repeat)
 		r.keys("2")
 		r.shows(tt.chars + tt.repeat)
 
@@ -359,7 +359,7 @@ func TestSelectWhileLinesArrive(t *testing.T) {
 	if got := r.copies(); r.numbers()[0] != top || top != 281 || strings.Count(got, "\n") != 3 {
 		t.Errorf("it is at %v and copies %q", r.numbers(), got)
 	}
-	r.keys("end")
+	r.keys("ctrl+end")
 
 	// In the history it stays there.
 	r.keys("pgup", "pgup")
@@ -626,7 +626,7 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 	// And while dragging.
 	for what, change := range map[string]func(){
 		"a filter": func() { r.keys("ctrl+l") },
-		"the end":  func() { r.keys("end") },
+		"the end":  func() { r.keys("ctrl+end") },
 		"a tab":    func() { r.leaves() },
 		"no mouse": func() { r.keys("ctrl+t", "ctrl+t") },
 		"another": func() {
@@ -670,7 +670,7 @@ func TestSelectInTheSummary(t *testing.T) {
 	r.shows("Lo último", "sudo chown")
 	r.drags("sudo chown", "/opt/minecraft")
 	r.wants("the command", command)
-	r.shows("Enviado al portapapeles: 48 caracteres. ¿No se pega? Pulsa m y repítelo.")
+	r.shows("Enviado al portapapeles: 48 caracteres. ¿No se pega? Pulsa Ctrl+T y repítelo.")
 	if got := r.selected(); got != command {
 		t.Errorf("%q", got)
 	}
@@ -725,7 +725,7 @@ func TestSelectInTheSummary(t *testing.T) {
 	s.change(func() { s.st.Reason = msg("error.other", reason) })
 	r.shows("el puerto")
 	x, y = r.find("el puerto")
-	r.keys("s") // a question is over the rest
+	r.ask("stop") // a question is over the rest
 	r.down(x, y)
 	r.move(x+20, y)
 	r.up(x+20, y)
@@ -782,8 +782,8 @@ func TestButtonsWhileDragging(t *testing.T) {
 	s := newService()
 	s.say(numbered(0, 100)...)
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("s stop", "Ana")
-	x, y := r.find("s stop")
+	r.shows("Ctrl+S server", "Ana")
+	x, y := r.find("Ctrl+S server")
 	r.down(x, y)
 	if r.m.popup != nil {
 		t.Error("it does not wait for the release")
@@ -797,6 +797,9 @@ func TestButtonsWhileDragging(t *testing.T) {
 	r.move(x, y-5)
 	r.move(x+1, y)
 	r.up(x+1, y)
+	r.until("the menu", func() bool { return r.m.popup != nil && r.m.popup.dialog == dialog(menu{}) })
+	r.keys("esc")
+	r.ask("stop")
 	r.shows("Stop Minecraft?")
 	// The press of a double click, held for a long time.
 	r.pass(100 * time.Millisecond)
@@ -807,15 +810,17 @@ func TestButtonsWhileDragging(t *testing.T) {
 	// A press of before the question.
 	r.keys("esc")
 	r.down(x, y)
-	r.keys("s")
+	r.ask("stop")
 	r.pass(time.Minute)
 	r.up(x, y)
 	// And one of another question.
 	r.down(x, y)
-	r.keys("esc", "r")
+	r.keys("esc")
+	r.ask("restart")
 	r.pass(time.Minute)
 	r.up(x, y)
-	r.keys("esc", "s")
+	r.keys("esc")
+	r.ask("stop")
 	r.up(x, y)
 	r.idle(10 * time.Millisecond)
 	if dangerous(s) != 0 {

@@ -36,9 +36,9 @@ func (m *model) onboardingPage() block {
 	default:
 		b.add(header)
 	}
-	gap, most := 0, 1
+	gap := 0
 	if tall {
-		gap, most = 1, 2
+		gap = 1
 	}
 	// What has the focus may not fit: then the bar offers nothing that would act on it,
 	// and neither do the keys. Without those hints the frame may be taller, and nothing
@@ -48,23 +48,40 @@ func (m *model) onboardingPage() block {
 	var title string
 	var body block
 	hidden := false
-	for range 2 {
-		keys = m.look.bar(m.onboardingHints(v, hidden), full, most)
+	top := 0
+	if m.ob != nil {
+		top = m.ob.top
+	}
+	for range 3 { // until the keys say what the step needs: whether it fits, and the focus
+		overflow := m.ob != nil && m.ob.overflow
+		if m.popup != nil {
+			keys = m.look.row(m.popupHints(), full)
+		} else {
+			keys = m.look.row(m.onboardingHints(v, hidden), full)
+		}
 		frame = max(2, h-len(b.rows)-gap-len(keys.rows))
 		title, body = m.onboardingBody(v, full-4, frame-2)
+		// It scrolls to what has the focus; where nothing has it, or past the first or the
+		// last that takes it, with ↑↓ and PgUp/PgDn.
+		all := len(body.rows)
+		body = m.scroll(body, frame-2, &top, focusing(v) && (m.ob == nil || !m.ob.free))
+		if m.ob != nil {
+			m.ob.rows, m.ob.overflow = frame-2, all > frame-2
+		}
 		cut := focusing(v) && (body.cursor == nil || body.cursor.Y >= frame-2)
-		if cut == hidden {
+		if cut == hidden && (m.ob == nil || m.ob.overflow == overflow) {
 			break
 		}
 		hidden = cut
 	}
 	if m.ob != nil {
-		m.ob.hidden = hidden
+		m.ob.hidden, m.ob.top = hidden, top
 	}
 	b.place(m.look.frame(title, body, full, frame), margin)
 	if gap > 0 {
 		b.add("")
 	}
+	m.barTop = len(b.rows)
 	b.place(keys, margin)
 	for i, row := range b.rows {
 		b.rows[i] = fit(strings.Repeat(" ", margin)+row, w)
@@ -100,6 +117,16 @@ func focusing(v onboardingView) bool {
 // onboardingHints are the keys of the bar, the most important first. How to leave is
 // always there. If what has the focus is hidden, nothing that acts on it is.
 func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
+	hints := m.stepHints(v, hidden)
+	if o := m.ob; o != nil && o.overflow && (!focusing(v) || o.free || v != viewForm) { // where only a button has the focus, they scroll // before how to leave, which is the last
+		key := setupKeys.pair(setupUp, setupDown) + " " + setupKeys.shown(setupPageUp) + "/" + setupKeys.shown(setupPageDn)
+		scroll := hint{key: key, label: m.p.T("tui.scroll"), do: setupPageDn}
+		hints = append(hints[:len(hints)-1], scroll, hints[len(hints)-1])
+	}
+	return hints
+}
+
+func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 	o := m.ob
 	leave := alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	enter := func(label string) hint { return setupKeys.hint(setupNext, label).kept() }
@@ -128,37 +155,59 @@ func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
 	default:
 		return []hint{leave}
 	}
-	leave.label = m.p.T("tui.setup.quit")
+	leave.label, leave.short = m.p.T("tui.setup.quit"), leave.label
 	var hints []hint
 	f := o.focused(m)
+	next := m.p.T("tui.setup.next")
+	// The way on is named right after the key for the focus: Tab, to the button that goes
+	// on, or from Back, ← to it. It is never shortened, as "Tab Install" would read as if
+	// Tab installed: the others are, to make room for it.
+	onward := m.p.T("tui.setup.to_next")
+	switch {
+	case o.current(m) == stepSummary && m.recovering():
+		onward = m.p.T("tui.setup.to_recover")
+	case o.current(m) == stepSummary:
+		onward = m.p.T("tui.setup.to_install")
+	}
+	way := setupKeys.hint(setupZone, onward).kept()
+	if f.kind == fieldBack {
+		way = setupKeys.hint(setupLess, onward).kept()
+	}
 	switch {
 	case hidden:
 	case f.kind == fieldList:
-		hints = append(hints, hint{key: setupKeys.pair(setupUp, setupDown), label: m.p.T("tui.popup.choose"), do: setupDown}.kept())
+		hints = append(hints, enter(next), way, setupKeys.hint(setupToggle, m.p.T("tui.popup.choose")))
 	case f.kind == fieldSlider:
-		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept())
-	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA:
-		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept())
-	}
-	label := m.p.T("tui.setup.next")
-	switch {
+		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept(), way,
+			setupKeys.hint(setupNext, next)) // the way on is named already
+	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA: // Enter marks it too
+		mark := setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept()
+		mark.short = m.p.T("tui.setup.mark_short") // "☐/☑" where "marcar" leaves no room for the way on
+		hints = append(hints, mark, way)
 	case f.kind == fieldBack:
-		label = m.p.T("tui.back")
+		hints = append(hints, enter(m.p.T("tui.back")), way)
+	case f.kind == fieldInstall && o.current(m) != stepSummary:
+		hints = append(hints, enter(next))
 	case f.kind == fieldInstall && m.recovering():
-		label = m.p.T("tui.setup.recover_short")
+		hints = append(hints, enter(m.p.T("tui.setup.recover_short")))
 	case f.kind == fieldInstall:
-		label = m.p.T("tui.setup.install_short")
+		hints = append(hints, enter(m.p.T("tui.setup.install_short")))
+	default: // a field to write in
+		hints = append(hints, enter(next), way)
 	}
-	if !hidden {
-		hints = append(hints, enter(label))
-	}
-	if o.step > 0 {
+	all := o.fields(m)
+	switch {
+	case f.onButtons() && len(all) > 0:
 		hints = append(hints, setupKeys.hint(setupBack, m.p.T("tui.back")))
+	case o.step > 0:
+		hints = append(hints, setupKeys.hint(setupBack, m.p.T("tui.setup.step_before")))
 	}
-	if len(o.fields(m)) > 1 {
-		hints = append(hints, hint{key: setupKeys.shown(previousField) + "/" + setupKeys.shown(nextField), label: m.p.T("tui.setup.field"), do: nextField})
+	if f.onButtons() && o.hasBack() {
+		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.popup.choose"), do: setupMore})
+	} else if !f.onButtons() && len(all) > 1 {
+		hints = append(hints, hint{key: setupKeys.pair(setupUp, setupDown), label: m.p.T("tui.move"), do: setupDown})
 	}
-	return append(hints, leave)
+	return append(hints, setupKeys.hint(toggleMouse, m.mouseLabel()), leave)
 }
 
 // onboardingBody is what goes in the frame, w by h, and its title.
@@ -196,13 +245,13 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 	case viewReady:
 		para("✓ "+m.p.T("cli.ready"), m.look.green)
 		b.add("")
-		b.place(m.buttonRow([]setupButton{{m.p.T("tui.setup.to_summary_button"), 0, true, true}}), 0)
+		b.place(m.buttonRow([]setupButton{{m.p.T("tui.setup.to_summary_button"), 0, true, true}}, w), 0)
 		return "mcsctl", b
 	case viewConfigured:
 		para("✓ "+m.p.T("tui.setup.exists", present.Server(m.st)), m.look.green)
 		para(m.p.T("tui.setup.nothing_to_do"), plainStyle)
 		b.add("")
-		b.place(m.buttonRow([]setupButton{{m.p.T("tui.setup.to_summary_button"), 0, true, true}}), 0)
+		b.place(m.buttonRow([]setupButton{{m.p.T("tui.setup.to_summary_button"), 0, true, true}}, w), 0)
 		return "mcsctl", b
 	case viewForeign:
 		dir := m.p.T("tui.setup.the_folder")
@@ -236,7 +285,7 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 		b.add("")
 		para(m.p.T("tui.setup.interrupted.again"), plainStyle)
 		b.add("")
-		b.place(m.buttonRow([]setupButton{{m.p.T("tui.setup.again"), 0, true, true}}), 0)
+		b.place(m.buttonRow([]setupButton{{m.p.T("tui.setup.again"), 0, true, true}}, w), 0)
 		return m.p.T("tui.setup.interrupted"), b
 	case viewProgress:
 		return m.progressBody(w, h)
@@ -259,7 +308,23 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 		title, step = m.p.T("tui.setup.summary"), m.summaryStep(w)
 	}
 	b.place(step, 0)
+	if o.current(m) != stepSummary { // the last step draws its own, after what it says
+		b.add("")
+		b.place(m.stepButtons(m.p.T("tui.setup.next_button"), true, w), 0)
+	}
 	return title, b
+}
+
+// stepButtons are those of a step: the one that goes on first, and Back after it, as the
+// buttons of the draft in the settings.
+func (m *model) stepButtons(label string, enabled bool, w int) block {
+	o := m.ob
+	f := o.focused(m)
+	all := []setupButton{{label, clickInstall, f.kind == fieldInstall, enabled}}
+	if o.hasBack() {
+		all = append(all, setupButton{m.p.T("tui.setup.back"), clickBack, f.kind == fieldBack, true})
+	}
+	return m.buttonRow(all, w)
 }
 
 // item draws something that can be chosen, with the focus or not. Without colours the
@@ -278,15 +343,16 @@ func (m *model) item(text string, focused bool, style lipgloss.Style) (shown str
 }
 
 // option adds a row of a list: its mark, its label, and what is said of it after a
-// column of labelWidth.
+// column of labelWidth. The mark says whether it is chosen, and the focus is apart:
+// moving it over an option does not choose it.
 func (m *model) option(b *block, t int, selected, focused bool, label string, labelWidth int, note string, w int) {
 	mark, style := "○", lipgloss.NewStyle()
 	if selected {
 		mark, style = "●", m.look.green
 	}
-	shown, drawn := m.item(mark+" "+pad(label, labelWidth), focused && selected, style)
+	shown, drawn := m.item(mark+" "+pad(label, labelWidth), focused, style)
 	b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: t})
-	if focused && selected {
+	if focused {
 		b.cursor = underline(1, len(b.rows))
 	}
 	row := shown
@@ -352,12 +418,13 @@ var loaderNotes = map[string]string{"fabric": "tui.setup.fabric", "paper": "tui.
 func (m *model) typeStep(w int) (b block) {
 	o := m.ob
 	b.add(m.p.T("tui.setup.type.ask"), "")
-	focused := o.focused(m).kind == fieldList
+	f := o.focused(m)
 	size := 8
 	for _, name := range o.loaders() {
 		size = max(size, width(name))
 	}
 	for i, name := range o.loaders() {
+		focused := f.is(field{kind: fieldList, option: i})
 		note := ""
 		if key, ok := loaderNotes[name]; ok {
 			note = m.p.T(key)
@@ -365,7 +432,7 @@ func (m *model) typeStep(w int) (b block) {
 		if name == "fabric" {
 			note = m.look.bold.Render(m.p.T("tui.setup.recommended")) + " " + note
 		}
-		m.option(&b, target(0, i), name == o.loader, focused, loaderTitle(name), size, note, w)
+		m.option(&b, i, name == o.loader, focused, loaderTitle(name), size, note, w)
 	}
 	b.add("")
 	m.dimRows(&b, m.p.T("tui.setup.type.later"), w)
@@ -385,12 +452,10 @@ func (m *model) versionStep(w int) (b block) {
 	b.add(m.p.T("tui.setup.version.ask"), "")
 	l := o.list()
 	f := o.focused(m)
-	tests := 0
 	switch {
 	case l == nil:
 		m.dimRows(&b, m.p.T("tui.setup.looking", loaderTitle(o.loader)), w)
 	default:
-		tests = 1
 		if l.err != nil || l.o.VersionsError != nil {
 			msgs := l.o.VersionsError
 			if l.err != nil {
@@ -435,11 +500,16 @@ func (m *model) versionStep(w int) (b block) {
 			case !o.stable(c.version):
 				note = m.look.yellow.Render(m.p.T("tui.setup.test"))
 			}
-			if c.version == "" && !c.retry && i == o.choice {
-				m.input(&b, target(0, i), &o.other, "● "+pad(label, size)+" ", f.kind == fieldList, w)
+			focused := f.is(field{kind: fieldList, option: i})
+			if c.other() && (i == o.choice || focused) { // where the version is written
+				mark := "○ "
+				if i == o.choice {
+					mark = "● "
+				}
+				m.input(&b, i, &o.other, mark+pad(label, size)+" ", focused, w)
 				continue
 			}
-			m.option(&b, target(0, i), i == o.choice, f.kind == fieldList, label, size, note, w)
+			m.option(&b, i, i == o.choice, focused, label, size, note, w)
 		}
 		switch {
 		case o.planning != nil:
@@ -449,7 +519,7 @@ func (m *model) versionStep(w int) (b block) {
 		}
 	}
 	b.add("")
-	m.checkbox(&b, target(tests, 0), o.tests, f.kind == fieldTests, m.p.T("tui.setup.tests"), "", w)
+	m.checkbox(&b, o.slot(m, field{kind: fieldTests}), o.tests, f.kind == fieldTests, m.p.T("tui.setup.tests"), "", w)
 	b.add("")
 	m.dimRows(&b, m.p.T("tui.setup.same"), w)
 	m.dimRows(&b, m.p.T("tui.setup.never"), w)
@@ -496,19 +566,19 @@ func (m *model) accessStep(w int) (b block) {
 	invited := m.p.T("tui.setup.invited")
 	anybody := m.p.T("tui.setup.anybody")
 	size := max(width(invited), width(anybody))
-	m.option(&b, target(0, 0), !o.open, f.kind == fieldList, invited, size,
+	m.option(&b, 0, !o.open, f.is(field{kind: fieldList}), invited, size,
 		m.p.T("tui.setup.whitelist")+" "+m.look.bold.Render(m.p.T("tui.setup.recommended")), w)
-	m.option(&b, target(0, 1), o.open, f.kind == fieldList, anybody, size, "", w)
+	m.option(&b, 1, o.open, f.is(field{kind: fieldList, option: 1}), anybody, size, "", w)
 	b.add("")
 	for _, row := range wrap(m.p.T("tui.setup.admin"), w) {
 		b.add(row)
 	}
-	m.input(&b, target(1, 0), &o.admin, "", f.kind == fieldAdmin, w)
-	if f.kind == fieldAdmin || o.field == 1 {
+	m.input(&b, 2, &o.admin, "", f.kind == fieldAdmin, w)
+	if f.kind == fieldAdmin {
 		m.problemRows(&b, o.problem, w)
 	}
 	b.add("")
-	m.checkbox(&b, target(2, 0), o.hardcore, f.kind == fieldHardcore, m.p.T("tui.setup.hardcore"), m.p.T("tui.setup.hardcore_info"), w)
+	m.checkbox(&b, 3, o.hardcore, f.kind == fieldHardcore, m.p.T("tui.setup.hardcore"), m.p.T("tui.setup.hardcore_info"), w)
 	b.add("")
 	m.dimRows(&b, m.p.T("tui.setup.group"), w)
 	return b
@@ -559,10 +629,7 @@ func (m *model) summaryStep(w int) (b block) {
 		b.add("")
 		m.dimRows(&b, m.p.T("tui.setup.nothing_yet"), w)
 		b.add("")
-		b.place(m.buttonRow([]setupButton{
-			{m.p.T("tui.setup.back"), target(0, 0), f.kind == fieldBack, true},
-			{m.p.T("tui.setup.recover"), target(1, 0), f.kind == fieldInstall, true},
-		}), 0)
+		b.place(m.stepButtons(m.p.T("tui.setup.recover"), true, w), 0)
 		return b
 	}
 	p := o.planned()
@@ -593,7 +660,7 @@ func (m *model) summaryStep(w int) (b block) {
 		line(labels[3], m.p.T("tui.setup.java_missing", strconv.Itoa(p.JavaMajor), p.JavaHint), m.look.red)
 	}
 	b.add("")
-	m.checkbox(&b, target(0, 0), o.eula, f.kind == fieldEULA, m.p.T("tui.setup.eula"), m.look.cyan.Render("aka.ms/MinecraftEULA"), w)
+	m.checkbox(&b, 0, o.eula, f.kind == fieldEULA, m.p.T("tui.setup.eula"), m.look.cyan.Render("aka.ms/MinecraftEULA"), w)
 	b.add("")
 	if m.st.Setup == api.SetupInterrupted {
 		for _, row := range wrap("! "+m.p.T("tui.setup.clears"), w) {
@@ -607,10 +674,7 @@ func (m *model) summaryStep(w int) (b block) {
 		}
 	}
 	b.add("")
-	b.place(m.buttonRow([]setupButton{
-		{m.p.T("tui.setup.back"), target(1, 0), f.kind == fieldBack, true},
-		{m.p.T("tui.setup.install"), target(2, 0), f.kind == fieldInstall, o.ready(m)},
-	}), 0)
+	b.place(m.stepButtons(m.p.T("tui.setup.install"), o.ready(m), w), 0)
 	return b
 }
 
@@ -636,9 +700,14 @@ type setupButton struct {
 	enabled bool
 }
 
-// buttonRow draws buttons side by side, as in a pop-up. One that cannot be pressed yet
-// is dim, and says why when it is.
-func (m *model) buttonRow(all []setupButton) (b block) {
+// buttonRow draws buttons side by side, as in a pop-up, or one under the other where they
+// do not fit in w. One that cannot be pressed yet is dim, and says why when it is.
+func (m *model) buttonRow(all []setupButton, w int) (b block) {
+	total := 0
+	for _, it := range all {
+		total += width(it.label) + 6
+	}
+	column := total-2 > w
 	row, x := "", 0
 	for _, it := range all {
 		text := "  " + it.label + "  "
@@ -652,9 +721,14 @@ func (m *model) buttonRow(all []setupButton) (b block) {
 				style = m.look.dim.Reverse(true)
 			}
 		}
-		b.zones = append(b.zones, zone{x0: x, y: 0, text: text, do: setupClick, button: it.target})
+		if column && x > 0 {
+			b.add(strings.TrimRight(row, " "))
+			row, x = "", 0
+		}
+		y := len(b.rows)
+		b.zones = append(b.zones, zone{x0: x, y: y, text: text, do: setupClick, button: it.target})
 		if it.focused {
-			b.cursor = underline(x+2, 0)
+			b.cursor = underline(x+2, y)
 		}
 		row += style.Render(text) + "  "
 		x += width(text) + 2
@@ -700,6 +774,7 @@ func (m *model) progressBody(w, h int) (string, block) {
 			rows = append(rows, lead+" "+style.Render(row))
 		}
 	}
+	steps := len(rows) // what comes after them is how it ended, which is seen first
 	rows = append(rows, "")
 	switch {
 	case !r.ended:
@@ -723,8 +798,32 @@ func (m *model) progressBody(w, h int) (string, block) {
 			rows = append(rows, m.look.red.Render(row.text))
 		}
 	}
-	if len(rows) > h && h > 0 {
-		rows = append([]string{m.look.dim.Render("…")}, rows[len(rows)-h+1:]...)
+	// Once it ends, Enter goes on: to the summary, or back to the steps. The button says so.
+	var next block
+	if r.ended {
+		label := m.p.T("tui.setup.to_summary_button")
+		if r.err != nil {
+			label = m.p.T("tui.back")
+		}
+		next = m.buttonRow([]setupButton{{label, 0, true, true}}, w)
+		rows = append(rows, "")
+		h = max(1, h-len(next.rows)-1)
 	}
-	return title, block{rows: rows}
+	if len(rows) > h && h > 0 { // the first steps go, and then the end of what it says
+		end := rows[steps:]
+		if len(end) > 0 && len(end) >= h {
+			end = end[1:] // the space before it
+		}
+		end = end[:min(len(end), h)]
+		cut := []string{m.look.dim.Render("…")}
+		if room := h - len(end) - 1; room > 0 {
+			cut = append(cut, rows[steps-room:steps]...)
+		} else if room < 0 {
+			cut = nil
+		}
+		rows = append(cut, end...)
+	}
+	b := block{rows: rows}
+	b.place(next, 0)
+	return title, b
 }

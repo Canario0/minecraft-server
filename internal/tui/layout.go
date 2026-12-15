@@ -98,8 +98,8 @@ func (b *block) dropHidden() {
 }
 
 // row lays out some hints, the most important first, in one row. The last ones are left out
-// if they do not fit, but before that they go closer to each other. How to leave, the
-// server and what the focus is on always stay.
+// if they do not fit, but before that they go closer to each other. The first, which is
+// the key for what has the focus, and how to leave, the last, never are.
 func (l look) row(hints []hint, w int) block {
 	gaps := []int{2, 1}
 	if l.plainButtons { // the keys may look like their words, and only a wide space parts them
@@ -112,43 +112,47 @@ func (l look) row(hints []hint, w int) block {
 				return b
 			}
 		}
-		i := last(hints, hint.stays)
-		if i < 0 { // where even those do not fit, how to leave is the last to go
-			i = last(hints, func(h hint) bool { return h.do == quit })
+		i := spare(hints)
+		// Before one that is kept goes, the short labels may make room for it: first that
+		// of how to leave, as "quit" for "quit without changes", then the others.
+		if (i < 0 || hints[i].keep) && (shortened(hints, quit) || shortened(hints, none)) {
+			continue
 		}
-		if i < 0 || len(hints) == 1 {
-			return l.spaced(hints, 2, w)
+		if i < 0 {
+			return l.spaced(hints, 1, w)
 		}
 		hints = slices.Delete(hints, i, i+1)
 	}
 }
 
-// bar lays out some hints, in more than one row if they do not fit. If there are more
-// than most rows it leaves out the last hints, but never those that always stay.
-func (l look) bar(hints []hint, w, most int) block {
-	for {
-		b := l.spaced(hints, 2, w)
-		if len(b.rows) <= most || len(hints) == 1 {
-			return b
+// shortened gives its short label to the last hint that has one, of only those that do
+// a, unless a is none, and says whether one had.
+func shortened(hints []hint, a action) bool {
+	for i := len(hints) - 1; i >= 0; i-- {
+		if h := hints[i]; h.short != "" && h.short != h.label && (a == none || h.do == a) {
+			hints[i].label = h.short
+			return true
 		}
-		i := last(hints, hint.stays)
-		if i < 0 {
-			i = last(hints, func(h hint) bool { return h.do == quit })
-		}
-		if i < 0 {
-			return b
-		}
-		hints = slices.Delete(slices.Clone(hints), i, i+1)
 	}
+	return false
 }
 
-// last is where the last hint is that is not one of those, or -1.
-func last(hints []hint, not func(hint) bool) int {
-	i := len(hints) - 1
-	for i >= 0 && not(hints[i]) {
-		i--
+// spare is the hint to leave out first, or -1 if only those that always stay are left:
+// the last of the rest, then the server, then the last of those that are kept. The first
+// one and how to leave never go.
+func spare(hints []hint) int {
+	for _, can := range []func(hint) bool{
+		func(h hint) bool { return !h.stays() },
+		func(h hint) bool { return h.do == openMenu },
+		func(h hint) bool { return h.do != quit },
+	} {
+		for i := len(hints) - 1; i > 0; i-- {
+			if can(hints[i]) {
+				return i
+			}
+		}
 	}
-	return i
+	return -1
 }
 
 func (l look) spaced(hints []hint, gap, w int) (b block) {
@@ -193,5 +197,72 @@ func (l look) frame(title string, b block, w, h int) block {
 		out.rows[i] = "│ " + out.rows[i] + " │"
 	}
 	out.add("└" + strings.Repeat("─", max(0, w-2)) + "┘")
+	return out
+}
+
+// scrolled is the part of b that fits in h rows with its cursor in it, from *top if that
+// can be, which it changes. The first and the last rows say whether there is more above
+// or below, if there is room for them.
+func (m *model) scrolled(b block, h int, top *int) block { return m.scroll(b, h, top, true) }
+
+// scroll is scrolled, but it only goes to the cursor if follow says so: else it stays at
+// *top, and the cursor is left out if it is not seen.
+func (m *model) scroll(b block, h int, top *int, follow bool) block {
+	n := len(b.rows)
+	if n <= h || h <= 0 {
+		*top = 0
+		return b
+	}
+	marks := h >= 3
+	seen := func(t int) (first, last int) {
+		first, last = t, t+h-1
+		if marks && t > 0 {
+			first++
+		}
+		if marks && t+h < n {
+			last--
+		}
+		return first, last
+	}
+	t := min(max(*top, 0), n-h)
+	if c := b.cursor; c != nil && follow {
+		if first, _ := seen(t); c.Y < first {
+			if t = c.Y; t > 0 && marks {
+				t--
+			}
+		}
+		if _, last := seen(t); c.Y > last {
+			if t = c.Y - h + 1; t+h < n && marks {
+				t++
+			}
+		}
+		t = min(max(t, 0), n-h)
+	}
+	*top = t
+	first, last := seen(t)
+	out := block{rows: slices.Clone(b.rows[t : t+h]), texts: b.texts}
+	if first > t {
+		out.rows[0] = m.look.dim.Render("↑ " + m.p.T("tui.settings.more_above"))
+	}
+	if last < t+h-1 {
+		out.rows[h-1] = m.look.dim.Render("↓ " + m.p.T("tui.settings.more_below"))
+	}
+	for _, z := range b.zones {
+		if z.y >= first && z.y <= last {
+			z.y -= t
+			out.zones = append(out.zones, z)
+		}
+	}
+	for _, p := range b.pieces {
+		if p.y >= first && p.y <= last {
+			p.y -= t
+			out.pieces = append(out.pieces, p)
+		}
+	}
+	if c := b.cursor; c != nil && c.Y >= first && c.Y <= last {
+		moved := *c
+		moved.Y -= t
+		out.cursor = &moved
+	}
 	return out
 }
