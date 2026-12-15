@@ -13,8 +13,12 @@ build:
 vet:
 	go vet ./...
 
+# The tests take at most 4 CPUs, so that the machine stays usable while they run. With
+# all 10 of a laptop they end in 110 s instead of 145 s, but take 2 GB instead of 1.5 GB,
+# and the machine. The runners of GitHub have 2, so there it changes nothing.
+CPUS := $(shell n=$$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4); [ $$n -lt 4 ] && echo $$n || echo 4)
 test:
-	go test -race ./...
+	go test -race -p $(CPUS) ./...
 
 # The slowest tests and the time of each package: make slowest PKG=./internal/daemon/
 PKG ?= ./...
@@ -23,11 +27,15 @@ slowest:
 
 # Read-only, so that nothing in the folder changes or gets another owner. --init collects
 # the processes that the tests leave without a parent, like any system does. The runner of
-# GitHub for this repository has 2 CPUs and 7 GB, and the tests take about 1.5 GB. With
-# twice that as a limit, a test that takes too much is ended early, and not the machine.
+# GitHub for this repository has 2 CPUs and 7 GB. The processes of the tests own at most
+# 750 MB, with up to 280 tasks, but the container also counts the cache of files, 1.9 GB
+# in all, and the service learns the commands of Minecraft only with 1 GB of room before
+# the limit: with 2 GB, the tests of that fail. With 3 GB and 1024 tasks as limits, a test
+# that takes too much is ended early, and not the machine. At most 4 CPUs, as make test.
 # SYS_NICE lets root give a process more priority, as a test does.
+DOCKER_CPUS = $(shell n=$$(docker info --format '{{.NCPU}}' 2>/dev/null || echo 4); [ $$n -lt 4 ] && echo $$n || echo 4)
 test-linux:
-	docker run --rm --init --memory 3g --memory-swap 3g --pids-limit 4096 --cap-add SYS_NICE \
+	docker run --rm --init --cpus $(DOCKER_CPUS) --memory 3g --memory-swap 3g --pids-limit 1024 --cap-add SYS_NICE \
 		-v "$(CURDIR)":/src:ro -w /src $(GO_IMAGE) sh scripts/test-linux.sh
 
 # A real server of each loader under a real systemd, each in a container that is removed
