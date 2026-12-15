@@ -536,6 +536,14 @@ func start(t *testing.T, image, what, loader string) *machine {
 	}
 	docker(t, append(args, image)...)
 	m := &machine{name: name, loader: loader}
+	// How much memory the machine and the service took at most, to know what the tests
+	// need. Before the container is removed; t.Context has ended by then.
+	t.Cleanup(func() {
+		out, _ := exec.Command("docker", "exec", name, "sh", "-c",
+			`s=$(systemctl show -P MemoryPeak mcsctl.service); case $s in "" | *[!0-9]*) s=0 ;; esac
+			echo "$(($(cat /sys/fs/cgroup/memory.peak) >> 20)) MiB, the service $((s >> 20)) MiB"`).CombinedOutput()
+		t.Logf("the most memory used by the machine: %s", strings.TrimSpace(string(out)))
+	})
 	eventually(t, "systemd", 2*time.Minute, func() bool {
 		out, _ := m.run(t, "systemctl is-system-running")
 		return out == "running\n" || out == "degraded\n"
