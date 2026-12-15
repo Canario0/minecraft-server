@@ -431,7 +431,7 @@ func TestErrorStays(t *testing.T) {
 		t.Errorf("twice\n%s", r.text())
 	}
 	// If it was hidden, the note stays.
-	s.waits["restart"] = make(chan struct{})
+	s.change(func() { s.waits["restart"] = make(chan struct{}) })
 	r.requested("r", "restart")
 	r.keys("esc")
 	close(s.waits["restart"])
