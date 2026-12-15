@@ -101,20 +101,26 @@ const (
 // has that name.
 func (fo *folder) evidence(i int, want entry, id identity) (points int, sure bool) {
 	e := fo.entries[i]
-	own := e.mark()
-	marked := !want.latest() && !e.latest() && own == id.own
-	if marked {
-		points += sameMark
-	} else if want.latest() && own.inode == id.own.inode && !e.compressed() {
-		points += sameInode
-	}
 	prev := fo.previous(i)
+	before := 0
 	switch {
 	case prev < 0 && id.prev == "", prev >= 0 && id.prev != "" && fo.entries[prev].mark() == id.before:
-		points += sameBefore
+		before = sameBefore
 	case prev >= 0 && strings.HasSuffix(id.prev, ".log") && id.prev+".gz" == fo.entries[prev].name:
-		points += sameNameBefore
+		before = sameNameBefore
 	}
+	own := e.mark()
+	marked := !want.latest() && !e.latest() && own == id.own
+	// Only a rotation puts a file before latest.log, and it renames latest.log too. So
+	// one that has another file before it is a new one, which got the inode of a
+	// deleted one.
+	inode := own.inode == id.own.inode && !(e.latest() && prev >= 0 && before == 0)
+	if marked {
+		points += sameMark
+	} else if want.latest() && inode && !e.compressed() {
+		points += sameInode
+	}
+	points += before
 	return points, marked || want.latest() && e.latest() && points == sameBefore+sameInode
 }
 
