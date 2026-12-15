@@ -302,6 +302,10 @@ func TestControlsAreConsistent(t *testing.T) {
 					case popup == nil && (quit < 0 || strings.Contains(bar[quit:], "  ") || strings.Count(bar[quit:], "+") != 1):
 						t.Errorf("Ctrl+C is not the last in %q", bar)
 					}
+					// In the Console, where Tab completes, the way out to the tabs is always named.
+					if screen == console && popup == nil && !tabbing && !strings.Contains(bar, "Shift+Tab") {
+						t.Errorf("no way out of the Console in %q", bar)
+					}
 					r.fits(size[0], size[1])
 
 					// No two keys of the bar say the same, as "Enter volver" and "Esc volver".

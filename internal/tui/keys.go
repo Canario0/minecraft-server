@@ -277,6 +277,7 @@ type hint struct {
 	short      string // the label where the bar has no room for it, if it has a shorter one
 	do         action
 	keep       bool // it is what the focus is on: it is never left out
+	bare       bool // where nothing else makes room, its key alone, as "Enter"
 }
 
 // kept is a hint that is never left out of the bar.

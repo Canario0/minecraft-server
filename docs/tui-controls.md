@@ -23,6 +23,7 @@ Every screen has three zones: tabs at the top, content in the middle and, when i
 
 The Console is a shell, so it follows bash: Tab completes, ↑↓ recall earlier commands and digits are text.
 Its log scrolls only with keys that do not type: PgUp/PgDn, Shift+↑↓ and Ctrl+End.
+The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C; where there is no room, by the keys alone.
 
 ## Keys
 

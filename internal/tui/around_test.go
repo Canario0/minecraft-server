@@ -246,6 +246,15 @@ func TestBarOfTheConsole(t *testing.T) {
 			r := newRigOn(t, newService(), lang, w, 24, console)
 			rows := strings.Split(r.text(), "\n")
 			bar := strings.Join(strings.Fields(rows[len(rows)-1]), " ")
+			// Where nothing else fits, Enter, Ctrl+C and Shift+Tab are their keys alone.
+			bare := map[string]string{"Enter": all[0], "Shift+Tab": all[2], "Ctrl+C": all[8]}
+			words := strings.Fields(bar)
+			for i, word := range words {
+				if full, ok := bare[word]; ok && (i+1 == len(words) || strings.ContainsAny(words[i+1], "+↑↓") || words[i+1] == "Enter") {
+					words[i] = full
+				}
+			}
+			bar = strings.Join(words, " ")
 			// Those that stay, if they fit, and the first of the others that fit.
 			var want []string
 			others := 0

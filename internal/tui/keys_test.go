@@ -101,7 +101,7 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 		cr.shows("line 000099.")
 		bar(cr, "console, with completion", w["send"], w["filter"], w["quit"], map[string]string{"en": "Tab complete", "es": "Tab completar"}[lang])
 		cr.keys("shift+up")
-		bar(cr, "console, with completion, scrolled", w["send"], w["filter"], w["quit"])
+		bar(cr, "console, with completion, scrolled", w["send"], map[string]string{"en": "Shift+Tab tabs", "es": "Shift+Tab pestañas"}[lang], w["quit"]) // the way out before the filter
 		r.keys("ctrl+f")
 		bar(r, "filter", w["apply"], w["server"], w["quit"])
 		r.keys("esc", "esc", "ctrl+s")
