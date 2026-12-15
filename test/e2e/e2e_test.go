@@ -1,9 +1,11 @@
 //go:build e2e
 
-// The end to end test runs a real Fabric server with mcsctl under a real systemd, in a
-// Debian 13 container, and checks what the other tests can only imitate. It needs Docker
-// and the network, and accepts Minecraft's EULA for the server that it makes, which is
-// removed at the end with the container. Run it with make e2e.
+// The end to end tests run real servers with mcsctl under a real systemd, in containers,
+// and check what the other tests can only imitate: TestLifecycle a server of each loader
+// in Debian 13, and TestPackage the package in Debian 13 and Ubuntu 24.04. They need
+// Docker and the network, and accept Minecraft's EULA for the servers that they make,
+// which are removed at the end with the containers. Run them with make e2e and make
+// e2e-package.
 package e2e
 
 import (
@@ -28,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -38,15 +41,24 @@ const (
 	server     = "/opt/minecraft"
 	latestLog  = server + "/logs/latest.log"
 	gamePort   = 25565
-	// The game version to install, while Fabric offers it.
+	// The game version to install with every loader.
 	wantedGame = "26.3"
 )
 
-func TestFabricLifecycle(t *testing.T) {
+// TestLifecycle runs a server of each loader, each in a machine of its own, one after
+// the other.
+func TestLifecycle(t *testing.T) {
 	game, other := gameVersions(t)
 	t.Logf("Minecraft %s, and %s for the manifest that does not match", game, other)
 	bin := buildAll(t)
-	m := start(t)
+	image := build(t, "Dockerfile", ".", "lifecycle")
+	for _, loader := range []string{"fabric", "paper", "vanilla"} {
+		t.Run(loader, func(t *testing.T) { lifecycle(t, image, loader, game, other, bin) })
+	}
+}
+
+func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
+	m := start(t, image, loader, loader)
 	m.install(t, bin)
 
 	step := func(name string, f func(t *testing.T)) {
@@ -57,11 +69,13 @@ func TestFabricLifecycle(t *testing.T) {
 	}
 
 	step("setup", func(t *testing.T) {
-		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --version "+game+" --memory 2G")
+		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory 2G")
 		t.Log(out)
+		// Which build of the loader came: the newest, which the service always takes.
+		t.Logf("the manifest:\n%s", m.must(t, "cat "+server+"/mcsctl.json"))
 		out, code := m.mcsctl(t, "status")
-		if code != 0 || !strings.Contains(out, "Fabric "+game) {
-			t.Fatalf("status exits with %d:\n%s", code, out)
+		if st := m.status(t); code != 0 || st.Loader != loader || st.GameVersion != game || !strings.Contains(out, game) {
+			t.Fatalf("status exits with %d, %+v:\n%s", code, st, out)
 		}
 	})
 
@@ -74,7 +88,16 @@ func TestFabricLifecycle(t *testing.T) {
 
 	step("the world is where it should be", func(t *testing.T) {
 		dir := t.TempDir()
-		m.copyOut(t, server, dir, "mcsctl.json", "server.properties", "fabric-server-launch.jar", ".fabric/server", "world/level.dat")
+		files := []string{"mcsctl.json", "server.properties", "world/level.dat"}
+		switch loader {
+		case "fabric":
+			files = append(files, "fabric-server-launch.jar", ".fabric/server")
+		case "paper":
+			files = append(files, "paper.jar", "cache/mojang_"+game+".jar")
+		case "vanilla":
+			files = append(files, "server.jar")
+		}
+		m.copyOut(t, server, dir, files...)
 		if err := instance.Check(dir); err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +106,29 @@ func TestFabricLifecycle(t *testing.T) {
 		}
 	})
 
-	step("live update", func(t *testing.T) {
+	if loader == "paper" {
+		step("paper has what it needs", func(t *testing.T) {
+			if out, code := m.run(t, "test -d "+server+"/plugins"); code != 0 {
+				t.Errorf("no plugins folder: %s", out)
+			}
+			// The jars that it would download are there already.
+			if out, _ := m.run(t, "grep -i downloading "+latestLog); out != "" {
+				t.Errorf("it downloaded something when it started:\n%s", out)
+			}
+		})
+	}
+
+	step("the commands are learnt", func(t *testing.T) {
+		m.waitForCommands(t, game)
+	})
+
+	step("live update while the commands are learnt", func(t *testing.T) {
+		// Learnt again, and the update comes while the generator runs: frozen, so that it is
+		// still running then however quick it is.
+		m.must(t, "rm "+completionPath(game))
+		m.must(t, "runuser -u ana -- mcsctl restart")
+		gen := m.freezeJava(t, "--reports")
+		t.Logf("the generator is %s", gen)
 		mainPID, java := m.mainPID(t), m.javaPID(t)
 		m.copyIn(t, bin.newer, "/usr/bin/.mcsctl.new")
 		// What runs in the unit while it changes: the check, the guard, the new program.
@@ -123,6 +168,17 @@ func TestFabricLifecycle(t *testing.T) {
 		// is too quick to be seen: that it passed, the update shows.
 		if !guard {
 			t.Error("the guard was not seen")
+		}
+		// The service before ended its generator and waited for it: not running in the
+		// new one, which does not know it, nor left there to be collected.
+		if out, code := m.run(t, "cat /proc/"+gen+"/status"); code == 0 {
+			t.Errorf("the generator is still there:\n%s", out)
+		}
+		// And the new one learns them.
+		m.waitForCommands(t, game)
+		_, after, _ := strings.Cut(m.journal(t), "goes on from "+oldVersion)
+		if !strings.Contains(after, "learnt the commands of Minecraft "+game) {
+			t.Errorf("the new service did not learn the commands:\n%s", after)
 		}
 	})
 
@@ -174,22 +230,17 @@ func TestFabricLifecycle(t *testing.T) {
 			t.Fatalf("without sg: exit %d\n%s", code, out)
 		}
 		out, code = m.run(t, asAna+"mcsctl status")
-		if code != 0 || !strings.Contains(out, "Fabric "+game) {
+		if code != 0 || !strings.Contains(out, game) {
 			t.Fatalf("with sg: exit %d\n%s", code, out)
 		}
 	})
 
 	step("stop with a player", func(t *testing.T) {
-		// A player without an account; nothing is compressed, so that the client stays small.
-		m.must(t, `cd `+server+` && runuser -u minecraft -- sed -i -E \
-			-e 's/^(online-mode|white-list|enforce-whitelist|enforce-secure-profile)=.*/\1=false/' \
-			-e 's/^(network-compression-threshold)=.*/\1=-1/' server.properties`)
+		m.letPlayersIn(t, game)
 		m.must(t, `runuser -u minecraft -- sed -i -E '/^\[server\]/,/^\[/ s/^warn_players = .*/warn_players = "5s"/' /etc/mcsctl/config.toml`)
 		if got := m.must(t, "grep -c '^warn_players = \"5s\"' /etc/mcsctl/config.toml"); got != "1\n" {
 			t.Fatalf("warn_players is 5s in %s places", got)
 		}
-		// The numbers of the packets, from the jar of this version.
-		m.must(t, "mkdir -p /tmp/e2e-reports && cd /tmp/e2e-reports && java -DbundlerMainClass=net.minecraft.data.Main -jar "+server+"/.fabric/server/"+game+"-server.jar --reports >/dev/null")
 		m.must(t, "runuser -u ana -- mcsctl restart")
 		from := m.logLines(t)
 		p := m.player(t, "Ana", 60, "will stop")
@@ -200,7 +251,7 @@ func TestFabricLifecycle(t *testing.T) {
 		t.Log(out)
 		said := p.wait(t)
 		t.Logf("the player:\n%s", said)
-		told := regexp.MustCompile(`The server will stop in ([^\n]*?) bold`).FindAllStringSubmatch(said, -1)
+		told := regexp.MustCompile(`The server will stop in (\d+ seconds?)`).FindAllStringSubmatch(said, -1)
 		var counted []string
 		for _, c := range told {
 			counted = append(counted, c[1])
@@ -208,15 +259,24 @@ func TestFabricLifecycle(t *testing.T) {
 		if want := []string{"5 seconds", "3 seconds", "2 seconds", "1 second"}; !slices.Equal(counted, want) {
 			t.Errorf("the player was told %q, want %q", counted, want)
 		}
-		// Not a keep-alive that took too long, nor anything else.
-		if !strings.Contains(said, "left: told") || !strings.Contains(said, "multiplayer.disconnect.server_shutdown") {
+		// Not a keep-alive that took too long, nor anything else. Paper says it in words.
+		shutdown := "multiplayer.disconnect.server_shutdown"
+		if loader == "paper" {
+			shutdown = "Server closed"
+		}
+		if !strings.Contains(said, "left: told") || !strings.Contains(said, shutdown) {
 			t.Error("the player was not disconnected by the stop")
 		}
 		log := m.logSince(t, from)
 		t.Logf("the log of Minecraft:\n%s", log)
 		lines := strings.Split(strings.TrimSpace(log), "\n")
-		saving := lastLine(lines, "Saving worlds")
-		if saving < 0 || saving < lastLine(lines, "Ana lost connection") || !strings.Contains(lines[len(lines)-1], "Saving chunks for level") {
+		saving, saved := lastLine(lines, "Saving worlds"), lastLine(lines, "Saving chunks for level")
+		written := saved == len(lines)-1
+		if loader == "paper" {
+			// Paper goes on to say how it saved them, and that its files are written.
+			written = saved < lastLine(lines, "All RegionFile I/O tasks to complete")
+		}
+		if saving < 0 || saving < lastLine(lines, "Ana lost connection") || saved < saving || !written {
 			t.Error("the log does not end with the world saved")
 		}
 		if st := m.status(t); st.Phase != "stopped" {
@@ -316,7 +376,7 @@ func TestFabricLifecycle(t *testing.T) {
 		if code == 0 {
 			t.Error("it started")
 		}
-		if out, _ := m.run(t, "pgrep -x java"); out != "" {
+		if out, _ := m.run(t, "pgrep -a -x java"); out != "" {
 			t.Errorf("Java was launched: %s", out)
 		}
 		out, code = m.mcsctl(t, "status")
@@ -358,12 +418,11 @@ func gameVersions(t *testing.T) (game, other string) {
 	if len(stable) < 2 {
 		t.Fatalf("Fabric offers %v", stable)
 	}
-	game = stable[0] // the newest, if that one is gone
-	for _, v := range stable {
-		if v == wantedGame {
-			game = v
-		}
+	// Always the same one, so that a new release does not change what is tested.
+	if !slices.Contains(stable, wantedGame) {
+		t.Fatalf("Fabric does not offer Minecraft %s any more: %v", wantedGame, stable)
 	}
+	game = wantedGame
 	for _, v := range stable {
 		if v != game {
 			return game, v
@@ -407,42 +466,67 @@ func docker(t *testing.T, args ...string) string {
 
 // machine is the container, with systemd as its first process.
 type machine struct {
-	name string
-	uid  string // of minecraft
+	name   string
+	loader string // of the server that it has, which says what its Java runs
+	uid    string // of minecraft
 }
 
-// start builds the image and runs the container. Both are removed at the end, whatever
-// happens. It is not privileged and nothing of it is published: it has its own cgroups,
-// and CAP_SYS_ADMIN for systemd and the namespaces of the unit.
-func start(t *testing.T) *machine {
-	t.Helper()
-	// The ID of this run, which make e2e chooses to remove what is left if it is interrupted.
-	run := os.Getenv("MCSCTL_E2E_RUN")
-	if run == "" {
+// runID returns the ID of this run, which make e2e chooses to remove what is left if it
+// is interrupted.
+func runID() string {
+	if run := os.Getenv("MCSCTL_E2E_RUN"); run != "" {
+		return run
+	}
+	idOnce.Do(func() {
 		id := make([]byte, 4)
 		rand.Read(id)
-		run = hex.EncodeToString(id)
-	}
-	name, mark := label+"-"+run, label+"="+run
-	base := baseImage(t)
+		randomID = hex.EncodeToString(id)
+	})
+	return randomID
+}
+
+var (
+	idOnce   sync.Once
+	randomID string
+)
+
+// build builds the image of dockerfile, with what is in dir, and returns its name, which
+// ends in what. It is removed at the end, whatever happens, and so is the image that it
+// starts from if this run brought it.
+func build(t *testing.T, dockerfile, dir, what string) string {
+	t.Helper()
+	run := runID()
+	name := label + "-" + run + "-" + what
+	base := baseImage(t, dockerfile)
 	_, err := exec.Command("docker", "image", "inspect", base).Output()
 	pulled := err != nil
 	t.Cleanup(func() {
-		exec.Command("docker", "rm", "--force", "--volumes", name).Run()
 		exec.Command("docker", "image", "rm", "--force", name).Run()
 		if pulled { // only if this run brought it
 			exec.Command("docker", "image", "rm", base).Run()
 		}
 	})
-	docker(t, "build", "--quiet", "--label", mark, "--tag", name, ".")
-	args := []string{"run", "--detach", "--name", name, "--label", mark, "--hostname", name,
+	docker(t, "build", "--quiet", "--label", label+"="+run, "--tag", name, "--file", dockerfile, dir)
+	return name
+}
+
+// start runs a container of image, called after what, for a server of loader. It is
+// removed at the end, whatever happens. It is not privileged and nothing of it is
+// published: it has its own cgroups, and CAP_SYS_ADMIN for systemd and the namespaces of
+// the unit.
+func start(t *testing.T, image, what, loader string) *machine {
+	t.Helper()
+	run := runID()
+	name := label + "-" + run + "-" + what
+	t.Cleanup(func() { exec.Command("docker", "rm", "--force", "--volumes", name).Run() })
+	args := []string{"run", "--detach", "--name", name, "--label", label + "=" + run, "--hostname", what,
 		"--cgroupns=private", "--tmpfs", "/run", "--tmpfs", "/run/lock", "--cap-add", "SYS_ADMIN"}
 	// AppArmor, where there is, does not let systemd mount anything.
 	if strings.Contains(docker(t, "info", "--format", "{{json .SecurityOptions}}"), "apparmor") {
 		args = append(args, "--security-opt", "apparmor=unconfined")
 	}
-	docker(t, append(args, name)...)
-	m := &machine{name: name}
+	docker(t, append(args, image)...)
+	m := &machine{name: name, loader: loader}
 	eventually(t, "systemd", 2*time.Minute, func() bool {
 		out, _ := m.run(t, "systemctl is-system-running")
 		return out == "running\n" || out == "degraded\n"
@@ -453,16 +537,16 @@ func start(t *testing.T) *machine {
 	return m
 }
 
-// baseImage returns the image that the Dockerfile starts from.
-func baseImage(t *testing.T) string {
+// baseImage returns the image that a Dockerfile starts from.
+func baseImage(t *testing.T, dockerfile string) string {
 	t.Helper()
-	data, err := os.ReadFile("Dockerfile")
+	data, err := os.ReadFile(dockerfile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	from := regexp.MustCompile(`(?m)^FROM\s+(\S+)`).FindSubmatch(data)
 	if from == nil {
-		t.Fatal("the Dockerfile has no FROM")
+		t.Fatalf("%s has no FROM", dockerfile)
 	}
 	return string(from[1])
 }
@@ -521,9 +605,15 @@ func (m *machine) mcsctl(t *testing.T, args string) (string, int) {
 }
 
 type status struct {
-	Phase   string
-	Version string
-	Started time.Time
+	Phase       string
+	Loader      string
+	GameVersion string `json:"game_version"`
+	Configured  bool
+	Setup       string
+	Operation   *struct{ Name string }
+	Warnings    []struct{ Key string }
+	Version     string
+	Started     time.Time
 }
 
 func (m *machine) status(t *testing.T) status {
@@ -551,14 +641,126 @@ func (m *machine) mainPID(t *testing.T) int {
 	return pid
 }
 
+// javaPID returns the PID of the Java of the server. There can be another Java in the
+// unit: the one that learns the commands of the game, after the server starts.
 func (m *machine) javaPID(t *testing.T) int {
 	t.Helper()
-	out := m.must(t, "pgrep -u minecraft -x java")
-	pid, err := strconv.Atoi(strings.TrimSpace(out))
-	if err != nil {
-		t.Fatalf("Java: %q", out)
+	pid := m.serverJava(t)
+	if pid == 0 {
+		t.Fatal("the Java of the server is not running")
 	}
 	return pid
+}
+
+// serverJava returns the PID of the Java of the server, or 0 if it is not running: a
+// child of the service that runs the jar of the loader, as the service starts it. The
+// Java that learns the commands runs Mojang's jar with --reports instead.
+func (m *machine) serverJava(t *testing.T) int {
+	t.Helper()
+	out := m.must(t, `echo "$(systemctl show -p MainPID --value mcsctl)"
+		for p in $(pgrep -x java); do
+			read -r _ _ _ ppid _ </proc/$p/stat 2>/dev/null || continue
+			args=$(tr '\0' '\t' </proc/$p/cmdline 2>/dev/null) || continue
+			echo "$p $ppid $args"
+		done`)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	main := strings.TrimSpace(lines[0])
+	jar := instance.LaunchJar(instance.Manifest{Loader: m.loader})
+	var found []string
+	for _, l := range lines[1:] {
+		f := strings.SplitN(l, " ", 3)
+		if len(f) == 3 && f[1] == main && runsJar(strings.Split(f[2], "\t"), jar) {
+			found = append(found, f[0])
+		}
+	}
+	switch len(found) {
+	case 0:
+		return 0
+	case 1:
+		pid, _ := strconv.Atoi(found[0])
+		return pid
+	}
+	t.Fatalf("more than one Java of the server, with the service %s:\n%s", main, out)
+	return 0
+}
+
+// runsJar reports whether the command line args runs jar as the server: java ... -jar
+// jar nogui.
+func runsJar(args []string, jar string) bool {
+	for i := 0; i+2 < len(args); i++ {
+		if args[i] == "-jar" && args[i+1] == jar && args[i+2] == "nogui" {
+			return true
+		}
+	}
+	return false
+}
+
+// completionPath is where the service keeps the commands of a version of the game.
+func completionPath(game string) string { return "/var/lib/mcsctl/completion/" + game + ".json" }
+
+// waitForCommands waits until the service has learnt the commands of game, and its
+// generator has ended.
+func (m *machine) waitForCommands(t *testing.T, game string) {
+	t.Helper()
+	path := completionPath(game)
+	eventually(t, "the commands of "+game, 5*time.Minute, func() bool {
+		_, code := m.run(t, "test -s "+path)
+		return code == 0
+	})
+	var data complete.Data
+	if err := json.Unmarshal([]byte(m.must(t, "cat "+path)), &data); err != nil || data.Root == nil {
+		t.Fatalf("%s: %v, root %v", path, err, data.Root)
+	}
+	whitelist := false
+	for _, c := range data.Root.Children {
+		whitelist = whitelist || c.Literal && c.Name == "whitelist"
+	}
+	if data.Game != game || !whitelist {
+		t.Errorf("%s is for %q, and has whitelist: %v", path, data.Game, whitelist)
+	}
+	eventually(t, "the generator ends", time.Minute, func() bool { return m.generators(t) == "" })
+}
+
+// generators returns the PIDs of the Javas that generate the reports of the game, one a
+// line, or "".
+func (m *machine) generators(t *testing.T) string {
+	t.Helper()
+	return m.must(t, `for p in $(pgrep -x java); do
+			if tr '\0' '\n' </proc/$p/cmdline 2>/dev/null | grep -qx -- --reports; then echo "$p"; fi
+		done`)
+}
+
+// freezeJava waits for a Java of the service with arg among its arguments, stops it
+// with SIGSTOP as soon as it is there, and returns its PID. It is sent SIGCONT at the end
+// of the test, so that a test that fails never leaves it frozen for whoever looks.
+func (m *machine) freezeJava(t *testing.T, arg string) string {
+	t.Helper()
+	pid := strings.TrimSpace(m.must(t, `main=$(systemctl show -p MainPID --value mcsctl)
+		for i in $(seq 6000); do
+			for p in $(pgrep -P "$main" -x java); do
+				if tr '\0' '\n' </proc/$p/cmdline 2>/dev/null | grep -qxF -- '`+arg+`'; then
+					kill -STOP "$p" && echo "$p" && exit 0
+				fi
+			done
+			sleep 0.05
+		done
+		echo "no Java with `+arg+` in 5 minutes"
+		exit 1`))
+	// Not m.run: the context of the test has ended by then.
+	t.Cleanup(func() { exec.Command("docker", "exec", m.name, "kill", "-CONT", pid).Run() })
+	return pid
+}
+
+// letPlayersIn lets in a player without an account: nothing is compressed, so that the
+// client stays small. It also writes the numbers of the packets of game, from its jar,
+// for the player. Minecraft takes it when it starts again.
+func (m *machine) letPlayersIn(t *testing.T, game string) {
+	t.Helper()
+	m.must(t, `cd `+server+` && runuser -u minecraft -- sed -i -E \
+		-e 's/^(online-mode|white-list|enforce-whitelist|enforce-secure-profile)=.*/\1=false/' \
+		-e 's/^(network-compression-threshold)=.*/\1=-1/' server.properties`)
+	jar := instance.GameJar(server, instance.Manifest{Loader: m.loader, GameVersion: game})
+	m.must(t, "mkdir -p /tmp/e2e-reports && cd /tmp/e2e-reports && java -DbundlerMainClass=net.minecraft.data.Main -jar "+jar+" --reports >/dev/null")
 }
 
 func (m *machine) journal(t *testing.T) string {
