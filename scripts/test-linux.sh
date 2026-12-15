@@ -34,7 +34,12 @@ limits() { echo "== at most $(peak memory.peak) bytes of memory and $(peak pids.
 # all.
 deadline=1200 # seconds
 watchdog() {
-	sleep $deadline
+	# Waits in the background, so that the trap runs as soon as it is ended, and ends
+	# the sleep too.
+	trap 'kill $! 2>/dev/null; exit' TERM
+	sleep $deadline &
+	wait $!
+	trap - TERM
 	echo "== still running after $deadline seconds"
 	hung=
 	for p in /proc/[0-9]*; do
@@ -125,4 +130,28 @@ fi
 
 limits
 kill $watcher 2>/dev/null # unless it has ended
+wait $watcher
+
+# The container ends when this does, and Docker waits until every process in it has
+# ended. One that SIGKILL does not end would keep make test-linux, and the job, from
+# ending, without saying why: this says which and where it is.
+others() { # into left, without a subshell, which would be one of them
+	left=
+	for p in /proc/[0-9]*; do
+		case ${p#/proc/} in 1 | $$) ;; *) [ -r "$p/cmdline" ] && left="$left ${p#/proc/}" ;; esac
+	done
+}
+others
+if [ -n "$left" ]; then
+	echo "== the tests left these, which are sent SIGKILL"
+	processes
+	kill -KILL $left 2>/dev/null
+	sleep 10
+	others
+	if [ -n "$left" ]; then
+		echo "== SIGKILL did not end these, so the container cannot end"
+		processes
+		failed=1
+	fi
+fi
 exit $failed
