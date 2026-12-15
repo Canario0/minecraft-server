@@ -325,7 +325,7 @@ func TestTooLateToCancel(t *testing.T) {
 	t.Setenv("FAKE_MODE", "slow-stop")
 	t.Setenv("FAKE_DELAY", "1s")
 	r := m.boot()
-	r.until("running")
+	before := r.until("running").Started
 	id := api.NewID()
 	done := r.asks(opRestart, api.StopOptions{ID: id})
 	warning(t, r)
@@ -340,8 +340,12 @@ func TestTooLateToCancel(t *testing.T) {
 	for _, step := range []string{"players", "world"} {
 		eventually(t, step, func() bool { return r.status().StopStep == step })
 	}
-	eventually(t, "it starts", func() bool { op := r.status().Operation; return op != nil && op.Step == api.StepStarting })
+	// It starts again. Its step of starting can be over between two looks, so this looks
+	// at the end.
 	must(t, <-done)
+	if st := r.status(); st.Phase != "running" || st.Started.Equal(before) {
+		t.Errorf("%+v", st)
+	}
 }
 
 func TestTwoClientsDuringTheWarning(t *testing.T) {
