@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO_IMAGE := golang:1.27
 
-.PHONY: build vet test test-linux e2e
+.PHONY: build vet test test-linux e2e slowest
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o mcsctl ./cmd/mcsctl
@@ -11,6 +11,11 @@ vet:
 
 test:
 	go test -race ./...
+
+# The slowest tests and the time of each package: make slowest PKG=./internal/daemon/
+PKG ?= ./...
+slowest:
+	go test -race -json -count=1 $(PKG) | go run scripts/slowest.go -n 20
 
 # Read-only, so that nothing in the folder changes or gets another owner. --init collects
 # the processes that the tests leave without a parent, like any system does.
