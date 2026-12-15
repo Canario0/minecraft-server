@@ -48,12 +48,13 @@ watchdog() {
 	echo "== memory events: $(tr '\n' ' ' </sys/fs/cgroup/memory.events 2>/dev/null)"
 	limits
 	# The tests show their stacks with SIGQUIT, also those that were stopped, once they
-	# go on. They are known by their name in /proc/PID/stat, at most 15 characters, as
-	# supervisor.test: their command line can only be read with a lock that a process
-	# stuck in the kernel may hold.
+	# go on. They are known by the path of their program, the first word of their
+	# command line: the name in /proc/PID/stat is cut at 15 characters, and without
+	# SYS_PTRACE /proc/PID/exe of another user cannot be read. Reading the command line
+	# waits for a lock that a process stuck in the kernel may hold, so read_proc bounds it.
 	quit=
 	for p in $hung; do
-		case $(read_proc $p stat) in *".test) "*) quit="$quit $p" ;; esac
+		case $(read_proc $p cmdline | tr '\0' '\n' | head -n 1) in /*.test) quit="$quit $p" ;; esac
 	done
 	[ -z "$quit" ] || kill -QUIT $quit 2>/dev/null
 	[ -z "$hung" ] || kill -CONT $hung 2>/dev/null
