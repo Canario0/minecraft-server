@@ -31,22 +31,30 @@ const (
 	actionSettingsFile = "settings_file" // Detail is the name of the file
 	// A save of several settings ended between its files, and the one that had the new
 	// values got the old ones back: Detail is its name. Or it could not, and keeps
-	// them: Detail is where its old content is.
-	actionUndone = "settings_undone"
-	actionLeft   = "settings_left"
+	// them: Detail is where its old content is. Or it had been changed since, and is
+	// left as it is: Detail is where the content from before the save is.
+	actionUndone  = "settings_undone"
+	actionLeft    = "settings_left"
+	actionChanged = "settings_kept"
 )
 
 // undoHalfSaves puts back what a save of several settings left half done, if the
-// service ended in the middle of it, and says so.
+// service ended in the middle of it, and says so. It also removes what a write of
+// one file left in the folder of the server, and nothing else.
 func (d *daemon) undoHalfSaves() {
+	fsutil.RemoveTemps(d.p.ServerDir, []string{"server.properties", "mcsctl.json"})
 	for _, r := range fsutil.Recover([]string{d.p.Config, instance.PropertiesPath(d.p.ServerDir)}) {
-		if r.Err != nil {
+		switch {
+		case r.Changed:
+			d.log.Printf("a save of the settings was interrupted, and %s has been changed since: it is left as it is, and the content from before that save is in %s", r.Path, r.Kept)
+			d.record("", actionChanged, r.Kept)
+		case r.Err != nil:
 			d.log.Printf("a save of the settings was interrupted, and %s could not be put back (%v): its old content is in %s", r.Path, r.Err, r.Kept)
 			d.record("", actionLeft, r.Kept)
-			continue
+		default:
+			d.log.Printf("a save of the settings was interrupted: %s is as it was before it", r.Path)
+			d.record("", actionUndone, filepath.Base(r.Path))
 		}
-		d.log.Printf("a save of the settings was interrupted: %s is as it was before it", r.Path)
-		d.record("", actionUndone, filepath.Base(r.Path))
 	}
 }
 

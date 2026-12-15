@@ -449,6 +449,7 @@ var en = map[string]string{
 	"tui.did.setting_game":         "changed outside mcsctl: %s",
 	"tui.did.settings_undone":      "a save of the settings was interrupted: %s is as it was before it",
 	"tui.did.settings_left":        "a save of the settings was interrupted, and a file keeps the new values: its old content is in %s",
+	"tui.did.settings_kept":        "a save of the settings was interrupted, and a file had been changed since, so it is left as it is: the content from before that save is in %s",
 	"tui.did.setting_failed":       "the change by %s could not be applied: %s",
 	"tui.did.settings_file":        "%s edited %s",
 	"tui.settings":                 "Settings",

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -84,9 +85,8 @@ func TestWriteAllCannotPutBack(t *testing.T) {
 	if filepath.Dir(kept.Kept[a]) != dir {
 		t.Errorf("kept in %s", kept.Kept[a])
 	}
-	entries, _ := os.ReadDir(dir)
-	if len(entries) != 3 {
-		t.Errorf("left %v", entries)
+	if names := files(dir); names != filepath.Base(kept.Kept[a])+" a b" || !strings.Contains(kept.Kept[a], keptMark) {
+		t.Errorf("left %v", names)
 	}
 }
 
@@ -100,36 +100,88 @@ func TestRecover(t *testing.T) {
 	put := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
 	// a was put in place, b was not.
 	put(a, "a2")
+	must(t, os.Link(a, beside(a, placedMark, token)))
 	put(beside(a, oldMark, token), "a1")
 	put(b, "b1")
 	put(beside(b, newMark, token), "b2")
+	must(t, os.Link(beside(b, newMark, token), beside(b, placedMark, token)))
 	put(beside(b, oldMark, token), "b1")
-	// Another one that had not begun to put them in place, and one that had ended.
+	// Another one that had not begun to put them in place, one that had ended, and one
+	// whose cleanup ended after the new contents: none of them is undone.
 	put(beside(a, newMark, "fedcba9876543210"), "x")
 	put(beside(b, oldMark, "00000000000000ff"), "y")
-	// Not ours.
-	put(filepath.Join(dir, ".a.mcsctl-new-mine"), "z")
+	put(beside(a, oldMark, "00000000000000ee"), "a0")
+	// Not ours, and what is kept.
+	put(filepath.Join(dir, ".a.saving-new-mine"), "z")
 	put(filepath.Join(dir, ".a.tmp-123"), "z")
+	put(beside(a, keptMark, "1111111111111111"), "k")
 
 	got := Recover([]string{a, b})
-	if len(got) != 1 || got[0].Path != a || got[0].Kept != "" || got[0].Err != nil {
+	if len(got) != 1 || got[0].Path != a || got[0].Kept != "" || got[0].Err != nil || got[0].Changed {
 		t.Errorf("%+v", got)
 	}
 	same(t, a, "a1", 0o640)
 	same(t, b, "b1", 0o640)
-	var names []string
-	filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if !d.IsDir() {
-			names = append(names, filepath.Base(path))
-		}
-		return nil
-	})
-	if strings.Join(names, " ") != ".a.mcsctl-new-mine .a.tmp-123 a b" {
+	if names := files(dir); names != ".a.kept-1111111111111111 .a.saving-new-mine .a.tmp-123 a b" {
 		t.Errorf("left %v", names)
 	}
 	if got := Recover([]string{a, b}); got != nil {
 		t.Errorf("again: %+v", got)
 	}
+}
+
+// A file that has been changed by hand since it was put in place is left as it is, and
+// its old content is kept, not put over it.
+func TestRecoverAfterAnEdit(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	token := "0123456789abcdef"
+	put := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
+	put(beside(a, placedMark, token), "a2") // what was put in place
+	put(a, "mine")                          // and then edited: another file
+	put(beside(a, oldMark, token), "a1")
+	put(beside(b, newMark, token), "b2")
+	put(b, "b1")
+	got := Recover([]string{a, b})
+	want := beside(a, keptMark, token)
+	if len(got) != 1 || !got[0].Changed || got[0].Kept != want || got[0].Err != nil {
+		t.Fatalf("%+v", got)
+	}
+	same(t, a, "mine", 0o640)
+	same(t, want, "a1", 0o640)
+	if names := files(dir); names != ".a.kept-0123456789abcdef a b" {
+		t.Errorf("left %v", names)
+	}
+	// What is kept stays.
+	if got := Recover([]string{a, b}); got != nil || files(dir) != ".a.kept-0123456789abcdef a b" {
+		t.Errorf("again: %+v %s", got, files(dir))
+	}
+}
+
+// What WriteAtomic left is removed, and nothing else.
+func TestRemoveTemps(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{".a.tmp-123", ".a.tmp-", ".a.tmp-12x", ".b.tmp-9", ".c.tmp-1", "a"} {
+		must(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+	}
+	must(t, os.Mkdir(filepath.Join(dir, ".a.tmp-77"), 0o755))
+	RemoveTemps(dir, []string{"a", "b"})
+	if names := files(dir); names != ".a.tmp- .a.tmp-12x .a.tmp-77 .c.tmp-1 a" {
+		t.Errorf("left %v", names)
+	}
+}
+
+// files are the names under dir, in order.
+func files(dir string) string {
+	var names []string
+	filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if path != dir && (!d.IsDir() || strings.HasPrefix(d.Name(), ".")) {
+			names = append(names, filepath.Base(path))
+		}
+		return nil
+	})
+	slices.Sort(names)
+	return strings.Join(names, " ")
 }
 
 func must(t *testing.T, err error) {

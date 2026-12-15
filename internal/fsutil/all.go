@@ -45,10 +45,14 @@ func (e *PutBackError) Error() string {
 func (e *PutBackError) Unwrap() error { return e.Err }
 
 // The files that WriteAll leaves next to each file while it works. They have the same
-// mark in all the files of one WriteAll.
+// token in all the files of one WriteAll. placed is another name of the new content,
+// to know later whether the file is still what was put there. A kept file is the old
+// content of a file that could not get it back: nothing ever removes it.
 const (
-	newMark = ".mcsctl-new-"
-	oldMark = ".mcsctl-old-"
+	newMark    = ".saving-new-"
+	oldMark    = ".saving-old-"
+	placedMark = ".saving-placed-"
+	keptMark   = ".kept-"
 )
 
 func beside(path, mark, token string) string {
@@ -69,33 +73,37 @@ func WriteAllWith(writes []Write, rename func(from, to string) error) error {
 	if err != nil {
 		return &WriteError{Path: writes[0].Path, Err: err}
 	}
-	var leftovers []string // to remove at the end
+	var news, others []string // to remove at the end: the new contents first
 	defer func() {
-		for _, name := range leftovers {
+		for _, name := range append(news, others...) {
 			os.Remove(name)
 		}
 	}()
 	for _, w := range writes {
-		for _, f := range []struct {
-			mark string
-			data []byte
-		}{{newMark, w.Data}, {oldMark, w.Old}} {
-			name := beside(w.Path, f.mark, token)
-			if err := writeNew(name, f.data, w.Mode); err != nil {
-				return &WriteError{Path: w.Path, Err: err}
-			}
-			leftovers = append(leftovers, name)
+		name := beside(w.Path, newMark, token)
+		if err := writeNew(name, w.Data, w.Mode); err != nil {
+			return &WriteError{Path: w.Path, Err: err}
 		}
+		news = append(news, name)
+		old := beside(w.Path, oldMark, token)
+		if err := writeNew(old, w.Old, w.Mode); err != nil {
+			return &WriteError{Path: w.Path, Err: err}
+		}
+		others = append(others, old)
+		placed := beside(w.Path, placedMark, token)
+		if err := os.Link(name, placed); err != nil {
+			return &WriteError{Path: w.Path, Err: err}
+		}
+		others = append(others, placed)
 	}
 	for i, w := range writes {
 		if err := rename(beside(w.Path, newMark, token), w.Path); err != nil {
 			failed := &WriteError{Path: w.Path, Err: err}
 			kept := map[string]string{}
 			for _, back := range writes[:i] {
-				old := beside(back.Path, oldMark, token)
-				if rename(old, back.Path) != nil {
-					kept[back.Path] = old
-					leftovers = without(leftovers, old) // the only copy of what it had
+				if rename(beside(back.Path, oldMark, token), back.Path) != nil {
+					kept[back.Path] = keep(back, token)
+					others = without(others, kept[back.Path])
 				}
 			}
 			syncDirs(writes[:i])
@@ -109,6 +117,16 @@ func WriteAllWith(writes []Write, rename func(from, to string) error) error {
 		return fmt.Errorf("%w: %w", ErrNotDurable, err)
 	}
 	return nil
+}
+
+// keep puts the old content of a file that could not get it back where nothing
+// removes it, and returns where.
+func keep(w Write, token string) string {
+	kept := beside(w.Path, keptMark, token)
+	if os.Rename(beside(w.Path, oldMark, token), kept) == nil || writeNew(kept, w.Old, w.Mode) == nil {
+		return kept
+	}
+	return beside(w.Path, oldMark, token) // which is then not removed
 }
 
 func without(names []string, name string) []string {
@@ -180,61 +198,70 @@ func syncDir(dir string) error {
 // while another file of it had not been.
 type Recovered struct {
 	Path string
-	Kept string // where its old content is, if it could not be put back; empty if it was
-	Err  error  // why not
+	// Kept is where its old content is, if it did not get it back: because the file has
+	// changed since, or because it could not. Empty if it did.
+	Kept    string
+	Changed bool  // it has changed since: it is left as it is
+	Err     error // why it could not
 }
 
 // Recover looks for what a WriteAll of some of paths left when the process ended in
 // the middle. If some files had their new content and others not, the first get
-// their old content back, so that it is none, and are returned. Whatever else it
-// left is removed; nothing that it did not write is.
+// their old content back, so that it is none, and are returned; but a file that has
+// changed since is left as it is, and its old content is kept. Whatever else it left
+// is removed; nothing that it did not write is, and no kept file.
 func Recover(paths []string) []Recovered {
-	type state struct{ placed, waiting []string }
-	groups := map[string]*state{}
 	var tokens []string
+	seen := map[string]bool{}
 	for _, path := range paths {
-		for _, mark := range []string{newMark, oldMark} {
+		for _, mark := range []string{newMark, oldMark, placedMark} {
 			found, _ := filepath.Glob(beside(path, mark, "*"))
 			for _, name := range found {
 				token := strings.TrimPrefix(filepath.Base(name), "."+filepath.Base(path)+mark)
-				if _, err := hex.DecodeString(token); err != nil || len(token) != 16 {
-					continue // not ours
-				}
-				g := groups[token]
-				if g == nil {
-					g = &state{}
-					groups[token] = g
+				if _, err := hex.DecodeString(token); err == nil && len(token) == 16 && !seen[token] {
+					seen[token] = true
 					tokens = append(tokens, token)
-				}
-				_, err := os.Lstat(beside(path, newMark, token))
-				switch {
-				case mark == newMark:
-					g.waiting = append(g.waiting, path)
-				case os.IsNotExist(err):
-					g.placed = append(g.placed, path)
 				}
 			}
 		}
 	}
+	exists := func(name string) bool { _, err := os.Lstat(name); return err == nil }
 	var done []Recovered
 	for _, token := range tokens {
-		g := groups[token]
+		var placed, waiting []string
+		for _, path := range paths {
+			switch {
+			case exists(beside(path, newMark, token)):
+				waiting = append(waiting, path)
+			case exists(beside(path, oldMark, token)):
+				placed = append(placed, path)
+			}
+		}
 		keep := map[string]bool{}
-		if len(g.placed) > 0 && len(g.waiting) > 0 {
-			for _, path := range g.placed {
+		if len(placed) > 0 && len(waiting) > 0 {
+			for _, path := range placed {
 				old := beside(path, oldMark, token)
 				r := Recovered{Path: path}
-				if err := os.Rename(old, path); err != nil {
-					r.Kept, r.Err, keep[old] = old, err, true
+				now, errNow := os.Stat(path)
+				ours, errOurs := os.Stat(beside(path, placedMark, token))
+				if errNow != nil || errOurs != nil || !os.SameFile(now, ours) {
+					r.Changed = true
+					r.Kept = beside(path, keptMark, token)
+					if r.Err = os.Rename(old, r.Kept); r.Err != nil {
+						r.Kept, keep[old] = old, true
+					}
+				} else if r.Err = os.Rename(old, path); r.Err != nil {
+					r.Kept = beside(path, keptMark, token)
+					if os.Rename(old, r.Kept) != nil {
+						r.Kept, keep[old] = old, true
+					}
 				}
 				done = append(done, r)
-			}
-			for _, path := range g.placed {
 				syncDir(filepath.Dir(path))
 			}
 		}
-		for _, path := range paths {
-			for _, mark := range []string{newMark, oldMark} {
+		for _, mark := range []string{newMark, placedMark, oldMark} { // the new contents first
+			for _, path := range paths {
 				if name := beside(path, mark, token); !keep[name] {
 					os.Remove(name)
 				}
@@ -242,4 +269,18 @@ func Recover(paths []string) []Recovered {
 		}
 	}
 	return done
+}
+
+// RemoveTemps removes what WriteAtomic left in dir when the process ended in the
+// middle of a write of one of names, and nothing else.
+func RemoveTemps(dir string, names []string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		for _, name := range names {
+			rest, ok := strings.CutPrefix(e.Name(), "."+name+".tmp-")
+			if ok && rest != "" && e.Type().IsRegular() && strings.Trim(rest, "0123456789") == "" {
+				os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
 }

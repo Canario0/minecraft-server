@@ -449,6 +449,7 @@ var es = map[string]string{
 	"tui.did.setting_game":         "cambiado fuera de mcsctl: %s",
 	"tui.did.settings_undone":      "se interrumpió un guardado de los ajustes: %s está como antes",
 	"tui.did.settings_left":        "se interrumpió un guardado de los ajustes y un fichero se queda con los valores nuevos: su contenido anterior está en %s",
+	"tui.did.settings_kept":        "se interrumpió un guardado de los ajustes y un fichero había cambiado después, así que se queda como está: el contenido de antes de ese guardado está en %s",
 	"tui.did.setting_failed":       "no se ha podido aplicar el cambio de %s: %s",
 	"tui.did.settings_file":        "%s ha editado %s",
 	"tui.settings":                 "Ajustes",

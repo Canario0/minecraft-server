@@ -836,7 +836,7 @@ func TestSettingsAtOnceCannotPutBack(t *testing.T) {
 	m.install()
 	m.writeConfig(commented)
 	m.o.rename = func(from, to string) error {
-		if filepath.Base(to) == "server.properties" || strings.Contains(from, ".mcsctl-old-") {
+		if filepath.Base(to) == "server.properties" || strings.Contains(from, ".saving-old-") {
 			return errors.New("the disk is full")
 		}
 		return os.Rename(from, to)
@@ -869,6 +869,18 @@ func TestSettingsAtOnceCannotPutBack(t *testing.T) {
 	if strings.Contains(m.properties(), "motd=New") {
 		t.Error("server.properties was written")
 	}
+
+	// It is still there after a restart.
+	kept := e.Msgs[1].Args[1]
+	if !strings.Contains(filepath.Base(kept), ".kept-") {
+		t.Errorf("kept in %s", kept)
+	}
+	r.shutdown()
+	m.o.rename = nil
+	m.boot()
+	if old, err := os.ReadFile(kept); err != nil || string(old) != commented {
+		t.Errorf("after a restart: %q %v", old, err)
+	}
 }
 
 // A save that ended between its two files is undone at the next start, and said.
@@ -882,9 +894,13 @@ func TestSettingsSaveInterrupted(t *testing.T) {
 	token := "0123456789abcdef"
 	write := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
 	dir, name := filepath.Split(m.p.Config)
-	write(filepath.Join(dir, "."+name+".mcsctl-old-"+token), commented)
-	write(filepath.Join(m.p.ServerDir, ".server.properties.mcsctl-new-"+token), props+"motd=New\n")
-	write(filepath.Join(m.p.ServerDir, ".server.properties.mcsctl-old-"+token), props)
+	must(t, os.Link(m.p.Config, filepath.Join(dir, "."+name+".saving-placed-"+token)))
+	write(filepath.Join(dir, "."+name+".saving-old-"+token), commented)
+	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-new-"+token), props+"motd=New\n")
+	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-old-"+token), props)
+	for _, name := range []string{".server.properties.tmp-123", ".mcsctl.json.tmp-9", ".other.tmp-1"} {
+		write(filepath.Join(m.p.ServerDir, name), "x")
+	}
 	r := m.boot()
 	if got, _ := os.ReadFile(m.p.Config); string(got) != commented || m.properties() != props {
 		t.Errorf("config.toml:\n%s", got)
@@ -898,9 +914,40 @@ func TestSettingsSaveInterrupted(t *testing.T) {
 	if !strings.Contains(m.logged(), "interrupted") {
 		t.Error("not logged")
 	}
+	for _, name := range []string{".server.properties.tmp-123", ".mcsctl.json.tmp-9", ".other.tmp-1"} {
+		if _, err := os.Stat(filepath.Join(m.p.ServerDir, name)); (err == nil) != (name == ".other.tmp-1") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	for _, d := range []string{dir, m.p.ServerDir} {
-		if left, _ := filepath.Glob(filepath.Join(d, ".*.mcsctl-*")); len(left) > 0 {
+		if left, _ := filepath.Glob(filepath.Join(d, ".*.saving-*")); len(left) > 0 {
 			t.Errorf("left %v", left)
 		}
+	}
+}
+
+// A file edited by hand after a save that was interrupted is left as it is.
+func TestSettingsSaveInterruptedThenEdited(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	props := m.properties()
+	token := "0123456789abcdef"
+	write := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
+	dir, name := filepath.Split(m.p.Config)
+	write(filepath.Join(dir, "."+name+".saving-placed-"+token), "what the save wrote")
+	write(filepath.Join(dir, "."+name+".saving-old-"+token), "before the save")
+	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-new-"+token), props+"motd=New\n")
+	m.boot()
+	if got, _ := os.ReadFile(m.p.Config); string(got) != commented {
+		t.Errorf("the edit is lost:\n%s", got)
+	}
+	kept := filepath.Join(dir, "."+name+".kept-"+token)
+	if got, _ := os.ReadFile(kept); string(got) != "before the save" {
+		t.Errorf("kept %q", got)
+	}
+	if e := lastEvent(m); e.Action != "settings_kept" || e.Detail != kept {
+		t.Errorf("history %+v", e)
 	}
 }
