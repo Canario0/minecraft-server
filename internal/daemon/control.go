@@ -63,9 +63,11 @@ func (d *daemon) outcome(op *operation, err error) error {
 	if err == nil || err == api.ErrAlreadyStopped {
 		return err
 	}
+	// A launch that was cut short has its own error. It may first see the server that
+	// stopped because of it, and not that it was cut short.
 	why := context.Cause(op.ctx)
-	if _, ok := why.(replaced); ok || why != nil && errors.Is(err, context.Canceled) {
-		err = why // a launch that was cut short has its own error
+	if _, ok := why.(replaced); ok || why != nil && (errors.Is(err, context.Canceled) || errors.Is(err, supervisor.ErrStartCancelled)) {
+		err = why
 	}
 	if errors.Is(err, supervisor.ErrStopTimeout) || err == errRestartLate {
 		if snap := d.sup.Snapshot(); snap.Phase == supervisor.Stopping {
