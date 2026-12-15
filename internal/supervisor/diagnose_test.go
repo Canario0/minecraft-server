@@ -174,7 +174,7 @@ func paperConsole(t *testing.T) map[string][]string {
 // own only for a Paper server, and only where they would with the thread.
 func TestDiagnosePaperConsole(t *testing.T) {
 	console := paperConsole(t)
-	for _, name := range []string{"start", "list", "stop", "port in use"} {
+	for _, name := range []string{"start", "list", "stop", "port in use", "players"} {
 		if len(console[name]) == 0 {
 			t.Fatalf("no %q in the recording", name)
 		}
@@ -183,15 +183,15 @@ func TestDiagnosePaperConsole(t *testing.T) {
 	var d diagnosis
 	ready := false
 	for _, line := range console["start"] {
-		if isDone(fromPaper(line)) {
+		if isDone(FromPaper(line)) {
 			ready = true
 		} else if !ready {
-			d.feed(fromPaper(line))
+			d.feed(FromPaper(line))
 		}
 		if isDone(line) {
 			t.Errorf("%q is done without knowing that it is Paper", line)
 		}
-		if crash, _ := crashLine(fromPaper(line)); crash {
+		if crash, _ := crashLine(FromPaper(line)); crash {
 			t.Errorf("%q is a crash", line)
 		}
 	}
@@ -204,7 +204,7 @@ func TestDiagnosePaperConsole(t *testing.T) {
 
 	var steps []StopStep
 	for _, line := range console["stop"] {
-		if step := stopStep(fromPaper(line)); step != "" {
+		if step := stopStep(FromPaper(line)); step != "" {
 			steps = append(steps, step)
 		}
 		if stopStep(line) != "" {
@@ -219,8 +219,8 @@ func TestDiagnosePaperConsole(t *testing.T) {
 	d = diagnosis{}
 	crashed, report := false, ""
 	for _, line := range console["port in use"] {
-		d.feed(fromPaper(line))
-		if c, r := crashLine(fromPaper(line)); c {
+		d.feed(FromPaper(line))
+		if c, r := crashLine(FromPaper(line)); c {
 			crashed, report = true, r
 		}
 		if c, _ := crashLine(line); c {
@@ -246,15 +246,36 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		`x [12:00:00 INFO]: Done (1.0s)! For help, type "help"`,
 		`Done (1.0s)! For help, type "help"`,
 	} {
-		if isDone(fromPaper(line)) {
+		if isDone(FromPaper(line)) {
 			t.Errorf("%q is done", line)
+		}
+	}
+	// Chat that the server does not sign, as Paper prints it, and what /say
+	// prints (a real line).
+	for _, line := range []string{
+		`[12:00:00 INFO]: [Not Secure] <Ana> Done (1.0s)! For help, type "help"`,
+		`[10:35:43 INFO]: [Not Secure] [Server] Done (1.0s)! For help, type "help"`,
+		"[12:00:00 INFO]: [Not Secure] <Ana> Saving worlds",
+		"[12:00:00 INFO]: [Not Secure] <Ana> Saving players",
+		"[12:00:00 ERROR]: [Not Secure] <Ana> This crash report has been saved to: /s/crash-1.txt",
+		"[12:00:00 INFO]: [Not Secure] <Ana> **** FAILED TO BIND TO PORT!",
+	} {
+		l := FromPaper(line)
+		if c, _ := crashLine(l); c || isDone(l) || stopStep(l) != "" {
+			t.Errorf("%q counts", line)
+		}
+		var d diagnosis
+		d.feed(FromPaper("[12:00:00 INFO]: Starting Minecraft server on *:25565"))
+		d.feed(l)
+		if got := d.reason(); got.Key != "" {
+			t.Errorf("%q: %+v", line, got)
 		}
 	}
 	for _, line := range []string{
 		"[12:00:00 INFO]: <Ana> Saving worlds",
 		"[12:00:00 INFO]: [Server] Saving players",
 	} {
-		if stopStep(fromPaper(line)) != "" {
+		if stopStep(FromPaper(line)) != "" {
 			t.Errorf("%q is a stop step", line)
 		}
 	}
@@ -263,13 +284,13 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		"[12:00:00 INFO]: This crash report has been saved to: /s/crash-1.txt",
 		"[12:00:00 ERROR]: [SomePlugin] This crash report has been saved to: /s/crash-1.txt",
 	} {
-		if c, _ := crashLine(fromPaper(line)); c {
+		if c, _ := crashLine(FromPaper(line)); c {
 			t.Errorf("%q is a crash", line)
 		}
 	}
 	d = diagnosis{}
-	d.feed(fromPaper("[12:00:00 INFO]: Starting Minecraft server on *:25565"))
-	d.feed(fromPaper("[12:00:00 INFO]: <Ana> **** FAILED TO BIND TO PORT!"))
+	d.feed(FromPaper("[12:00:00 INFO]: Starting Minecraft server on *:25565"))
+	d.feed(FromPaper("[12:00:00 INFO]: <Ana> **** FAILED TO BIND TO PORT!"))
 	if got := d.reason(); got.Key != "" {
 		t.Errorf("chat about the port: %+v", got)
 	}
@@ -280,7 +301,7 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		`[21:49:28] [Worker-Main-2/INFO]: Done (1.419s)! For help, type "help"`,
 		"java.lang.IllegalStateException: Failed to bind to port",
 	} {
-		if got := fromPaper(line); got != line {
+		if got := FromPaper(line); got != line {
 			t.Errorf("%q became %q", line, got)
 		}
 	}

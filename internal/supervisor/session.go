@@ -306,7 +306,7 @@ func (s *Supervisor) startReading(p *process, c *console) {
 func (s *Supervisor) line(p *process, line string) {
 	s.broadcast(line) // first, so that who subscribes once it runs does not get it
 	if p.paper {
-		line = fromPaper(line)
+		line = FromPaper(line)
 	}
 	if !p.ready {
 		if isDone(line) {

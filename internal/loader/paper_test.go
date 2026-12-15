@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -236,11 +237,46 @@ func TestPaperVersions(t *testing.T) {
 	wantMessage(t, err, "Paper")
 }
 
-func TestPaperVersionsFailsIfABuildListFails(t *testing.T) {
-	f := newFake(t)
-	f.overrides["/v3/projects/paper/versions/26.2/builds"] = func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "no", 503)
+// A list of builds that cannot be read leaves out its version, unless it may be
+// the newest with a stable build: that is the one a setup takes by default.
+func TestPaperVersionsWhenABuildListFails(t *testing.T) {
+	fails := func(f *fake, version string) {
+		f.overrides["/v3/projects/paper/versions/"+version+"/builds"] = func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "no", 503)
+		}
 	}
+
+	f := newFake(t)
+	fails(f, "26.2")
+	c := f.client()
+	var logged []string
+	c.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	l, _ := c.Get("paper")
+	if got, err := l.Versions(context.Background()); err != nil || !slices.Equal(got, []string{"26.3"}) {
+		t.Errorf("Versions = %v, %v", got, err)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "26.2") || !strings.Contains(logged[0], "503") {
+		t.Errorf("logged %q", logged)
+	}
+
+	// Without a log it says nothing.
+	f = newFake(t)
+	fails(f, "26.2")
+	if got, err := f.paperLoader(t).Versions(context.Background()); err != nil || !slices.Equal(got, []string{"26.3"}) {
+		t.Errorf("Versions = %v, %v", got, err)
+	}
+
+	// The newest cannot be known.
+	f = newFake(t)
+	fails(f, "26.3")
+	if got, err := f.paperLoader(t).Versions(context.Background()); err == nil {
+		t.Fatalf("got %v", got)
+	} else {
+		wantMessage(t, err, "26.3")
+	}
+	f = newFake(t)
+	f.serveBuildsOf("26.3", 10, "BETA")
+	fails(f, "26.2")
 	if got, err := f.paperLoader(t).Versions(context.Background()); err == nil {
 		t.Fatalf("got %v", got)
 	} else {

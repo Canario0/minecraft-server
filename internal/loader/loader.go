@@ -55,6 +55,8 @@ type Client struct {
 	// Version goes in the User-Agent: mcsctl/<Version> and where the project is.
 	// Empty means "dev".
 	Version string
+	// Logf, if set, notes what goes wrong without making a call fail.
+	Logf func(format string, args ...any)
 	// IdleTimeout is how long a request may go without receiving data. There is
 	// no limit on the total time, so a slow link still works. Zero means 30s.
 	IdleTimeout time.Duration

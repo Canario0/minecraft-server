@@ -75,8 +75,10 @@ type options struct {
 func Run(p paths.Paths, version string) error {
 	signals := handoff.Watch() // before anything else
 	in, files, err := handoff.Inherited()
+	loaders := loader.NewClient(version)
+	loaders.Logf = newLog(os.Stderr).Printf
 	o := options{
-		uid: os.Getuid(), loaders: loader.NewClient(version), stderr: os.Stderr, now: time.Now,
+		uid: os.Getuid(), loaders: loaders, stderr: os.Stderr, now: time.Now,
 		poll: 100 * time.Millisecond, quiet: 300 * time.Millisecond, maxReply: 3 * time.Second,
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,

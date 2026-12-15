@@ -146,3 +146,27 @@ Caused by: io.netty.channel.unix.Errors$NativeIoException: bind(..) failed with 
 [10:13:38 INFO]: All RegionFile I/O tasks to complete
 [10:13:38 INFO]: [MoonriseCommon] Awaiting termination of worker pool for up to 60s...
 [10:13:38 INFO]: [MoonriseCommon] Awaiting termination of I/O pool for up to 60s...
+## players
+[10:35:27 INFO]: System chat: There are 0 of a max of 20 players online: 
+[10:35:31 INFO]: UUID of player Ana is b5818402-8af5-3f8b-8787-f636ab2dc42f
+[10:35:33 INFO]: System chat: Ana joined the game
+[10:35:33 INFO]: Ana[/127.0.0.1:51108] logged in with entity id 29 at ([minecraft:overworld]-1.5, 68.0, -3.5)
+[10:35:35 INFO]: System chat: There are 1 of a max of 20 players online: Ana
+[10:35:36 INFO]: UUID of player Pepe is 6eed0e07-3df7-3e33-9aa2-baa999bb44ee
+[10:35:36 INFO]: UUID of player Luis_2 is 7eca1e97-008b-3bb8-a0bb-9fb512f2c6e5
+[10:35:36 INFO]: System chat: Luis_2 joined the game
+[10:35:36 INFO]: Luis_2[/127.0.0.1:51142] logged in with entity id 381 at ([minecraft:overworld]0.5, 68.0, -3.5)
+[10:35:36 INFO]: System chat: Pepe joined the game
+[10:35:36 INFO]: Pepe[/127.0.0.1:51132] logged in with entity id 382 at ([minecraft:overworld]9.5, 74.0, 8.5)
+[10:35:41 INFO]: System chat: There are 3 of a max of 20 players online: Ana, Luis_2, Pepe
+[10:35:42 INFO]: System chat: There are 3 of a max of 20 players online: Ana (b5818402-8af5-3f8b-8787-f636ab2dc42f), Luis_2 (7eca1e97-008b-3bb8-a0bb-9fb512f2c6e5), Pepe (6eed0e07-3df7-3e33-9aa2-baa999bb44ee)
+[10:35:43 INFO]: [Not Secure] [Server] Done (1.0s)! For help, type "help"
+[10:35:44 INFO]: System chat: Stopping the server
+[10:35:44 INFO]: Stopping server
+[10:35:44 INFO]: Saving players
+[10:35:44 INFO]: Ana lost connection: Server closed
+[10:35:44 INFO]: System chat: Ana left the game
+[10:35:44 INFO]: Pepe lost connection: Server closed
+[10:35:44 INFO]: System chat: Pepe left the game
+[10:35:44 INFO]: Luis_2 lost connection: Server closed
+[10:35:44 INFO]: System chat: Luis_2 left the game

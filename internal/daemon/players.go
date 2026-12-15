@@ -151,7 +151,7 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 	for {
 		select {
 		case line := <-lines:
-			if names, ok := listAnswer(line); ok {
+			if names, ok := listAnswer(d.sup.AsLogged(line)); ok {
 				leave()
 				return names
 			}
@@ -182,7 +182,7 @@ func (d *daemon) discardLate(of javaRun, lines <-chan string, unsent <-chan stru
 	for {
 		select {
 		case line := <-lines:
-			if isListAnswer(line) {
+			if d.isListAnswer(line) {
 				return
 			}
 		case <-unsent:
@@ -217,7 +217,8 @@ var (
 	withUUID   = regexp.MustCompile(` \([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\)$`)
 )
 
-// listAnswer is parsePlayerList for a whole line of the log.
+// listAnswer is parsePlayerList for a whole line of the log. A line of the
+// console must be passed through supervisor.AsLogged first.
 func listAnswer(line string) (names []string, ok bool) {
 	prefix := listPrefix.FindString(line)
 	if prefix == "" {
@@ -226,8 +227,9 @@ func listAnswer(line string) (names []string, ok bool) {
 	return parsePlayerList(line[len(prefix):])
 }
 
-func isListAnswer(line string) bool {
-	_, ok := listAnswer(line)
+// isListAnswer says whether a line of the console is the answer to list.
+func (d *daemon) isListAnswer(line string) bool {
+	_, ok := listAnswer(d.sup.AsLogged(line))
 	return ok
 }
 

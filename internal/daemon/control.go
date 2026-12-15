@@ -330,7 +330,7 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 	var lines []string
 	owed, at := "", 0 // the line that was left out, and where it goes
 	reply := func() []string {
-		if owed != "" && strings.TrimPrefix(strings.TrimSpace(line), "/") == "list" && !slices.ContainsFunc(lines, isListAnswer) {
+		if owed != "" && strings.TrimPrefix(strings.TrimSpace(line), "/") == "list" && !slices.ContainsFunc(lines, d.isListAnswer) {
 			return slices.Insert(lines, at, owed)
 		}
 		return lines
@@ -340,7 +340,7 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 	for size < maxReplyBytes {
 		select {
 		case l := <-output:
-			if late && isListAnswer(l) {
+			if late && d.isListAnswer(l) {
 				late, owed, at = false, l, len(lines)
 				continue
 			}

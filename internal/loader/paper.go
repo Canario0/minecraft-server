@@ -96,48 +96,41 @@ func (l paper) releases(ctx context.Context) ([]mojangVersion, error) {
 const maxParallel = 6
 
 // Versions returns the releases of Mojang that Paper has a stable build for,
-// newest first.
+// newest first. A version whose builds cannot be read is left out, and noted
+// with Client.Logf, once a newer version is in the list. Before that it may be
+// the newest, which a setup takes by default, so Versions fails with its error.
 func (l paper) Versions(ctx context.Context) ([]string, error) {
 	releases, err := l.releases(ctx)
 	if err != nil {
 		return nil, err
 	}
-	asks, cancel := context.WithCancel(ctx)
-	defer cancel()
 	stable := make([]bool, len(releases))
-	var (
-		wg       sync.WaitGroup
-		mu       sync.Mutex
-		firstErr error
-		slots    = make(chan struct{}, maxParallel)
-	)
+	errs := make([]error, len(releases))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, maxParallel)
 	for i, v := range releases {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			if asks.Err() != nil {
-				return
+			if ctx.Err() == nil {
+				_, stable[i], errs[i] = l.newestStable(ctx, v.ID)
 			}
-			_, found, err := l.newestStable(asks, v.ID)
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil && firstErr == nil {
-				firstErr = err
-				cancel() // the others are of no use now
-			}
-			stable[i] = found
 		})
 	}
 	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
-	}
-	if err := ctx.Err(); err != nil { // some were not asked
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	var out []string
 	for i, v := range releases {
-		if stable[i] {
+		switch {
+		case errs[i] != nil && len(out) == 0:
+			return nil, errs[i]
+		case errs[i] != nil:
+			if l.c.Logf != nil {
+				l.c.Logf("Paper %s is not offered: %v", v.ID, errs[i])
+			}
+		case stable[i]:
 			out = append(out, v.ID)
 		}
 	}

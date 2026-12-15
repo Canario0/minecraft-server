@@ -44,12 +44,12 @@ func isDone(line string) bool { return doneLine.MatchString(line) }
 // its log keeps.
 var paperLine = regexp.MustCompile(`^\[(\d{2}:\d{2}:\d{2}) (INFO|WARN|ERROR)\]: `)
 
-// fromPaper gives a line of Paper's console the prefix that it has in the log,
+// FromPaper gives a line of Paper's console the prefix that it has in the log,
 // as if it came from the server thread, so that the rules above apply to it as
 // they are: only lines anchored on what Minecraft itself says count. A plugin
 // could still print one of those, but plugins are code that the owner installed;
 // players cannot, as Paper prefixes what they say. Other lines are left alone.
-func fromPaper(line string) string {
+func FromPaper(line string) string {
 	m := paperLine.FindStringSubmatchIndex(line)
 	if m == nil {
 		return line
