@@ -9,11 +9,14 @@ set -u
 allowed='TestBaselineVictim|TestGenerate|[A-Za-z]*_AsRoot'
 out=/tmp/test-output
 
-# report COMMAND... runs go test -v and shows its output as it comes, without the lines of
-# the tests that pass and of the modules that are downloaded. A test that hangs panics
-# after the timeout, with what every goroutine was doing.
+# report COMMAND... runs go test -json and shows what go test -v would, without the lines
+# of the tests that pass and of the modules that are downloaded. Each package is shown when
+# it ends, also before others that began first, and what a package that never ends printed
+# is shown when go test ends: go test -v keeps it until the packages before it end, and
+# loses it if it is ended, with the stacks of a test that was sent SIGQUIT. A test that
+# hangs panics after the timeout, with what every goroutine was doing.
 report() {
-	{ "$@" 2>&1; echo "exit status $?" >"$out.code"; } | tee "$out" |
+	{ "$@" 2>&1; echo "exit status $?" >"$out.code"; } | /tmp/testlog | tee "$out" |
 		grep --line-buffered -vE '^ *(=== (RUN|PAUSE|CONT|NAME)|--- PASS)|^PASS$|no test files|^go: downloading '
 	grep -qx 'exit status 0' "$out.code"
 }
@@ -32,13 +35,12 @@ limits() { echo "== at most $(peak memory.peak) bytes of memory and $(peak pids.
 deadline=1200 # seconds
 watchdog() {
 	sleep $deadline
-	echo "== still running after $deadline seconds: PID, state, process group, command"
+	echo "== still running after $deadline seconds"
 	hung=
 	for p in /proc/[0-9]*; do
-		set -- $(cat "$p/stat" 2>/dev/null)
-		[ $# -gt 4 ] && echo "$1 $3 $5 $(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)"
 		case ${p#/proc/} in 1 | $$ | $script) ;; *) hung="$hung ${p#/proc/}" ;; esac
 	done
+	processes
 	echo "== memory events: $(tr '\n' ' ' </sys/fs/cgroup/memory.events 2>/dev/null)"
 	limits
 	# The tests show their stacks with SIGQUIT, also those that were stopped, once
@@ -49,8 +51,29 @@ watchdog() {
 	done
 	kill -CONT -1
 	sleep 60 # for go test to show the stacks
+	echo "== 60 seconds after SIGQUIT"
+	processes
 	echo "== the watchdog ends what is left of the tests"
 	kill -KILL $hung 2>/dev/null # not what began since, like the part as root
+}
+
+# processes shows every process, and every thread that is not asleep: one that does not end
+# with SIGKILL is in the kernel, and the system call and the place where it waits say
+# where. Only the owner can read those, without SYS_PTRACE, so tester reads them.
+processes() {
+	echo "PID, state, process group, threads, command"
+	for p in /proc/[0-9]*; do
+		set -- $(cat "$p/stat" 2>/dev/null)
+		[ $# -gt 4 ] && echo "$1 $3 $5 $(ls "$p/task" 2>/dev/null | wc -l) $(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)"
+	done
+	echo "PID, thread, state, where it waits, system call, of those that are not asleep"
+	setpriv --reuid tester --regid tester --clear-groups sh -c '
+	for t in /proc/[0-9]*/task/[0-9]*; do
+		state=$(sed "s/.*) //" "$t/stat" 2>/dev/null | cut -d" " -f1)
+		case $state in S | I | "") continue ;; esac
+		p=${t#/proc/}
+		echo "${p%%/*} ${t##*/} $state $(cat "$t/wchan" 2>/dev/null) $(cut -d" " -f1 "$t/syscall" 2>/dev/null)"
+	done'
 }
 if [ "${1-}" = watchdog ]; then
 	script=$2
@@ -63,11 +86,12 @@ watcher=$!
 useradd --create-home tester || exit 1
 export GOFLAGS=-buildvcs=false # the folder belongs to somebody else
 export MCSCTL_LONG_TESTS=1     # the tests that take a sample go through all of it
+go build -o /tmp/testlog scripts/testlog.go || exit 1
 failed=0
 
 echo "== as $(id -un tester)"
 report setpriv --reuid tester --regid tester --init-groups \
-	env HOME=/home/tester GOCACHE=/home/tester/cache GOMODCACHE=/home/tester/mod go test -v -timeout $timeout ./... || failed=1
+	env HOME=/home/tester GOCACHE=/home/tester/cache GOMODCACHE=/home/tester/mod go test -json -timeout $timeout ./... || failed=1
 skipped=$(grep -E '^ *--- SKIP' "$out" | grep -vE "SKIP: ($allowed) ")
 if [ -n "$skipped" ]; then
 	echo "These tests were skipped, so nobody knows whether they work:"
@@ -77,7 +101,7 @@ fi
 
 echo "== as root"
 report env GOMODCACHE=/home/tester/mod \
-	go test -v -timeout $timeout -run '_AsRoot$' $(grep -rl '_AsRoot(' --include='*_test.go' internal | xargs -n1 dirname | sort -u | sed 's|^|./|') || failed=1
+	go test -json -timeout $timeout -run '_AsRoot$' $(grep -rl '_AsRoot(' --include='*_test.go' internal | xargs -n1 dirname | sort -u | sed 's|^|./|') || failed=1
 if ! grep -qE '^--- PASS: .*_AsRoot ' "$out"; then
 	echo "No test ran as root"
 	failed=1
@@ -93,7 +117,7 @@ fi
 # usual, which only root can give, with SYS_NICE.
 echo "== as root, with a niceness of -10"
 report nice -n -10 env GOMODCACHE=/home/tester/mod \
-	go test -v -timeout $timeout -run '^TestGenerateCancelled$' ./internal/complete || failed=1
+	go test -json -timeout $timeout -run '^TestGenerateCancelled$' ./internal/complete || failed=1
 if ! grep -qE '^--- PASS: TestGenerateCancelled ' "$out"; then
 	echo "TestGenerateCancelled did not pass with a niceness of -10"
 	failed=1
