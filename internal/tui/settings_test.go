@@ -317,6 +317,7 @@ func TestArrowSaves(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 	r.shows("‹ Hard ›", "needs restart", "1 change waits for a restart. ^S to restart.")
+	r.until("answered", func() bool { return r.m.settings.saving == "" })
 	r.keys("right")
 	if r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
 		t.Errorf("past the last one: %q %+v", r.m.settings.saving, r.m.settings.queue)
@@ -477,6 +478,7 @@ func TestSaveWithoutAnswer(t *testing.T) {
 	if r.m.settings.saving != "" {
 		t.Errorf("still saving %q", r.m.settings.saving)
 	}
+	r.m.t.call = time.Minute // the rest answers, however slow the machine is
 	s.settings(func(f *settingsFake) { f.hold = nil; f.put("max-players", "30", false) })
 	r.keys("right")
 	r.shows("‹ 30 ›")
