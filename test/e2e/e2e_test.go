@@ -1,0 +1,698 @@
+//go:build e2e
+
+// The end to end test runs a real Fabric server with mcsctl under a real systemd, in a
+// Debian 13 container, and checks what the other tests can only imitate. It needs Docker
+// and the network, and accepts Minecraft's EULA for the server that it makes, which is
+// removed at the end with the container. Run it with make e2e.
+package e2e
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/instance"
+)
+
+const (
+	label      = "mcsctl-e2e" // on everything that the test makes in Docker
+	oldVersion = "0.1.0-e2e.1"
+	newVersion = "0.1.0-e2e.2"
+	server     = "/opt/minecraft"
+	latestLog  = server + "/logs/latest.log"
+	gamePort   = 25565
+	// The game version to install, while Fabric offers it.
+	wantedGame = "26.3"
+)
+
+func TestFabricLifecycle(t *testing.T) {
+	game, other := gameVersions(t)
+	t.Logf("Minecraft %s, and %s for the manifest that does not match", game, other)
+	bin := buildAll(t)
+	m := start(t)
+	m.install(t, bin)
+
+	step := func(name string, f func(t *testing.T)) {
+		if !t.Run(name, f) {
+			m.dump(t)
+			t.FailNow()
+		}
+	}
+
+	step("setup", func(t *testing.T) {
+		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --version "+game+" --memory 2G")
+		t.Log(out)
+		out, code := m.mcsctl(t, "status")
+		if code != 0 || !strings.Contains(out, "Fabric "+game) {
+			t.Fatalf("status exits with %d:\n%s", code, out)
+		}
+	})
+
+	step("an empty server", func(t *testing.T) {
+		out, code := m.mcsctl(t, `cmd "list"`)
+		if code != 0 || !regexp.MustCompile(`There are 0 of a max of \d+ players online`).MatchString(out) {
+			t.Fatalf("cmd list exits with %d:\n%s", code, out)
+		}
+	})
+
+	step("the world is where it should be", func(t *testing.T) {
+		dir := t.TempDir()
+		m.copyOut(t, server, dir, "mcsctl.json", "server.properties", "fabric-server-launch.jar", ".fabric/server", "world/level.dat")
+		if err := instance.Check(dir); err != nil {
+			t.Fatal(err)
+		}
+		if v, err := instance.WorldVersion(dir); err != nil || v != game {
+			t.Fatalf("the world is of %q, %v", v, err)
+		}
+	})
+
+	step("live update", func(t *testing.T) {
+		mainPID, java := m.mainPID(t), m.javaPID(t)
+		m.copyIn(t, bin.newer, "/usr/bin/.mcsctl.new")
+		// What runs in the unit while it changes: the check, the guard, the new program.
+		watch := m.watchUnit(t)
+		// As the package will: replace the file by renaming, and reload.
+		m.must(t, "chmod 755 /usr/bin/.mcsctl.new && mv -f /usr/bin/.mcsctl.new /usr/bin/mcsctl && systemctl reload mcsctl")
+		eventually(t, "the new version", time.Minute, func() bool { return m.status(t).Version == newVersion })
+		seen := watch()
+		t.Logf("in the unit during the update:\n%s", strings.Join(seen, "\n"))
+		if got := m.mainPID(t); got != mainPID {
+			t.Errorf("the main PID was %d and is %d", mainPID, got)
+		}
+		if got := m.javaPID(t); got != java {
+			t.Errorf("Java was %d and is %d", java, got)
+		}
+		if st := m.status(t); st.Phase != "running" || st.Started.IsZero() {
+			t.Errorf("after the update: %+v", st)
+		}
+		if got := m.unit(t, "ActiveState") + " " + m.unit(t, "NRestarts"); got != "active 0" {
+			t.Errorf("the unit: %q", got)
+		}
+		if journal := m.journal(t); !strings.Contains(journal, "mcsctl "+newVersion+" goes on from "+oldVersion) {
+			t.Errorf("the journal does not say that it went on:\n%s", journal)
+		}
+		for _, p := range seen {
+			// What systemd has forked to set up the sandbox of a command, before it runs it.
+			if _, cmd, _ := strings.Cut(p, " "); strings.HasPrefix(cmd, "(") || strings.HasPrefix(cmd, "/usr/lib/systemd/systemd-executor ") {
+				continue
+			}
+			if !strings.Contains(p, "Uid: "+m.uid+" ") || !strings.Contains(p, "NoNewPrivs: 1") {
+				t.Errorf("not as the service: %s", p)
+			}
+		}
+	})
+
+	step("the restrictions of the unit", func(t *testing.T) {
+		procs := strings.Fields(m.must(t, "cat /sys/fs/cgroup$(systemctl show -p ControlGroup --value mcsctl)/cgroup.procs"))
+		if len(procs) != 2 {
+			t.Errorf("the unit has %d processes, %v: the service and Java", len(procs), procs)
+		}
+		for _, pid := range procs {
+			status := m.must(t, "cat /proc/"+pid+"/status")
+			name := field(status, "Name")
+			if uid := field(status, "Uid"); strings.Fields(uid)[0] != m.uid || strings.Contains(" "+uid+" ", " 0 ") {
+				t.Errorf("%s %s runs as %s", pid, name, uid)
+			}
+			if nnp := field(status, "NoNewPrivs"); nnp != "1" {
+				t.Errorf("%s %s: NoNewPrivs %s", pid, name, nnp)
+			}
+			mounts := mountsOf(m.must(t, "cat /proc/"+pid+"/mountinfo"))
+			for path, want := range map[string]string{"/": "ro", server: "rw", "/etc/mcsctl": "rw", "/home": "ro", "/tmp": "rw"} {
+				if got := mounts[path].mode; got != want {
+					t.Errorf("%s %s sees %s %q, want %s", pid, name, path, got, want)
+				}
+			}
+			// The /tmp of the unit is a folder of its own in that of the machine.
+			if root := mounts["/tmp"].root; !strings.Contains(root, "/systemd-private-") || !strings.Contains(root, "-mcsctl.service-") {
+				t.Errorf("%s %s has /tmp from %q", pid, name, root)
+			}
+		}
+		ports := m.must(t, "ss -Hlntu")
+		listening := regexp.MustCompile(`(?m)^\S+\s+\S+\s+\d+\s+\d+\s+(\S+):(\d+)\s`).FindAllStringSubmatch(ports, -1)
+		if len(listening) == 0 {
+			t.Errorf("nothing listens:\n%s", ports)
+		}
+		for _, l := range listening {
+			if l[2] != strconv.Itoa(gamePort) {
+				t.Errorf("%s:%s is open as well:\n%s", l[1], l[2], ports)
+			}
+		}
+		if got := m.must(t, "stat -c '%U %G %a' /run/minecraft /run/minecraft/mcsctl.sock"); !strings.HasPrefix(got, "minecraft minecraft 750\n") {
+			t.Errorf("the socket and its folder: %q", got)
+		}
+	})
+
+	step("the group without logging in again", func(t *testing.T) {
+		// ana is in the group, but this process does not have it, as after usermod.
+		asAna := "setpriv --reuid ana --regid ana --clear-groups env HOME=/home/ana "
+		out, code := m.run(t, asAna+"env MCSCTL_SG=1 mcsctl status")
+		if code != 4 || !strings.Contains(out, "minecraft group") {
+			t.Fatalf("without sg: exit %d\n%s", code, out)
+		}
+		out, code = m.run(t, asAna+"mcsctl status")
+		if code != 0 || !strings.Contains(out, "Fabric "+game) {
+			t.Fatalf("with sg: exit %d\n%s", code, out)
+		}
+	})
+
+	step("stop with a player", func(t *testing.T) {
+		// A player without an account; nothing is compressed, so that the client stays small.
+		m.must(t, `cd `+server+` && runuser -u minecraft -- sed -i -E \
+			-e 's/^(online-mode|white-list|enforce-whitelist|enforce-secure-profile)=.*/\1=false/' \
+			-e 's/^(network-compression-threshold)=.*/\1=-1/' server.properties`)
+		m.must(t, `runuser -u minecraft -- sed -i -E 's/^warn_players = .*/warn_players = "5s"/' /etc/mcsctl/config.toml`)
+		m.must(t, "runuser -u ana -- mcsctl restart")
+		from := m.logLines(t)
+		p := m.player(t, "Ana", 60, "will stop")
+		eventually(t, "Ana joins", time.Minute, func() bool {
+			return strings.Contains(m.logSince(t, from), "Ana joined the game")
+		})
+		out := m.must(t, "runuser -u ana -- mcsctl stop")
+		t.Log(out)
+		said := p.wait(t)
+		t.Logf("the player:\n%s", said)
+		for _, left := range []string{"5 seconds", "3 seconds", "2 seconds", "1 second"} {
+			if !strings.Contains(said, "[Server] The server will stop in "+left) {
+				t.Errorf("the player was not told %q", left)
+			}
+		}
+		if !strings.Contains(said, "left: the server closed") {
+			t.Error("the player was not disconnected")
+		}
+		log := m.logSince(t, from)
+		t.Logf("the log of Minecraft:\n%s", log)
+		lines := strings.Split(strings.TrimSpace(log), "\n")
+		saving := lastLine(lines, "Saving worlds")
+		if saving < 0 || saving < lastLine(lines, "Ana lost connection") || !strings.Contains(lines[len(lines)-1], "Saving chunks for level") {
+			t.Error("the log does not end with the world saved")
+		}
+		if st := m.status(t); st.Phase != "stopped" {
+			t.Errorf("after the stop: %s", st.Phase)
+		}
+		m.must(t, "runuser -u ana -- mcsctl start")
+	})
+
+	step("systemctl stop saves the world", func(t *testing.T) {
+		m.mcsctl(t, `cmd "time set 15000"`)
+		before := m.must(t, "stat -c %Y.%y "+server+"/world/level.dat")
+		m.must(t, "systemctl stop mcsctl")
+		if got := m.unit(t, "Result"); got != "success" {
+			t.Errorf("the unit ended with %q", got)
+		}
+		if after := m.must(t, "stat -c %Y.%y "+server+"/world/level.dat"); after == before {
+			t.Error("level.dat was not written when it stopped")
+		}
+		// Not stopped on purpose: it starts with the service.
+		m.must(t, "systemctl start mcsctl")
+		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+		out, _ := m.mcsctl(t, `cmd "time query day"`)
+		day := regexp.MustCompile(`is at (\d+) tick`).FindStringSubmatch(out)
+		if day == nil {
+			t.Fatalf("the time of day is not known:\n%s", out)
+		}
+		if n, _ := strconv.Atoi(day[1]); n < 15000 {
+			t.Errorf("the time of day is %d: what was played before the stop is lost", n)
+		}
+	})
+
+	step("a slow stop is waited for", func(t *testing.T) {
+		// systemd would end everything after 15 s. The service asks for the 5 minutes that
+		// Minecraft may need to save, and Java is frozen meanwhile.
+		m.must(t, `mkdir -p /etc/systemd/system/mcsctl.service.d && printf '[Service]\nTimeoutStopSec=15s\n' >/etc/systemd/system/mcsctl.service.d/e2e-timeout.conf && systemctl daemon-reload`)
+		defer m.must(t, "rm -f /etc/systemd/system/mcsctl.service.d/e2e-timeout.conf && systemctl daemon-reload")
+		java := strconv.Itoa(m.javaPID(t))
+		began := time.Now()
+		// After the SIGTERM and the SIGCONT of systemd, which would wake it up.
+		m.must(t, `systemctl stop --no-block mcsctl
+			until [ "$(systemctl show -p SubState --value mcsctl)" = stop-sigterm ]; do sleep 0.01; done
+			kill -STOP `+java)
+		time.Sleep(25*time.Second - time.Since(began))
+		if got := m.unit(t, "ActiveState") + " " + m.unit(t, "SubState"); got != "deactivating stop-sigterm" {
+			t.Errorf("after 25 s the unit is %q", got)
+		}
+		if got := m.must(t, "ps -o stat= -p "+java); !strings.HasPrefix(got, "T") {
+			t.Errorf("Java is %q", got)
+		}
+		m.must(t, "kill -CONT "+java)
+		eventually(t, "it stops", time.Minute, func() bool {
+			return m.unit(t, "ActiveState") == "inactive"
+		})
+		if got := m.unit(t, "Result"); got != "success" {
+			t.Errorf("the unit ended with %q", got)
+		}
+		m.must(t, "systemctl start mcsctl")
+		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+	})
+
+	step("a unit with another user", func(t *testing.T) {
+		m.must(t, "runuser -u ana -- mcsctl stop") // the server cannot write as ana
+		m.must(t, `printf '[Service]\nUser=ana\n' >/etc/systemd/system/mcsctl.service.d/e2e-user.conf && systemctl daemon-reload && systemctl restart mcsctl`)
+		out, _ := m.mcsctl(t, "status")
+		m.must(t, "rm /etc/systemd/system/mcsctl.service.d/e2e-user.conf && systemctl daemon-reload && systemctl restart mcsctl")
+		if !strings.Contains(out, "the service does not run as the user minecraft") {
+			t.Errorf("no warning:\n%s", out)
+		}
+		if out, _ := m.mcsctl(t, "status"); strings.Contains(out, "does not run as") {
+			t.Errorf("the warning stays:\n%s", out)
+		}
+	})
+
+	step("a manifest of another version", func(t *testing.T) {
+		manifest := server + "/" + "mcsctl.json"
+		m.must(t, "runuser -u minecraft -- cp -p "+manifest+" "+manifest+".e2e")
+		m.must(t, `runuser -u minecraft -- sed -i -E 's/("game_version": *")[^"]*"/\1`+other+`"/' `+manifest)
+		out, code := m.mcsctl(t, "start")
+		t.Log(out)
+		if code == 0 {
+			t.Error("it started")
+		}
+		if out, _ := m.run(t, "pgrep -x java"); out != "" {
+			t.Errorf("Java was launched: %s", out)
+		}
+		out, code = m.mcsctl(t, "status")
+		if code != 4 || !strings.Contains(out, other) || !strings.Contains(out, "the installed game is "+game+" and the world is "+game) {
+			t.Errorf("status exits with %d:\n%s", code, out)
+		}
+		m.must(t, "runuser -u minecraft -- mv "+manifest+".e2e "+manifest)
+		m.must(t, "runuser -u ana -- mcsctl start")
+	})
+}
+
+// gameVersions returns the version to install, and another real one.
+func gameVersions(t *testing.T) (game, other string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://meta.fabricmc.net/v2/versions/game", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var versions []struct {
+		Version string
+		Stable  bool
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&versions); err != nil {
+		t.Fatal(err)
+	}
+	var stable []string
+	for _, v := range versions {
+		if v.Stable {
+			stable = append(stable, v.Version)
+		}
+	}
+	if len(stable) < 2 {
+		t.Fatalf("Fabric offers %v", stable)
+	}
+	game = stable[0] // the newest, if that one is gone
+	for _, v := range stable {
+		if v == wantedGame {
+			game = v
+		}
+	}
+	for _, v := range stable {
+		if v != game {
+			return game, v
+		}
+	}
+	panic("unreachable")
+}
+
+type binaries struct{ older, newer, player string }
+
+// buildAll builds mcsctl twice, with two versions, and the player, for the machine of Docker.
+func buildAll(t *testing.T) binaries {
+	t.Helper()
+	arch := strings.TrimSpace(docker(t, "version", "--format", "{{.Server.Arch}}"))
+	dir := t.TempDir()
+	build := func(out, pkg string, flags ...string) string {
+		path := filepath.Join(dir, out)
+		cmd := exec.Command("go", append(append([]string{"build", "-trimpath"}, flags...), "-o", path, pkg)...)
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go build %s: %v\n%s", pkg, err, out)
+		}
+		return path
+	}
+	return binaries{
+		older:  build("mcsctl-old", "../../cmd/mcsctl", "-ldflags", "-X main.version="+oldVersion),
+		newer:  build("mcsctl-new", "../../cmd/mcsctl", "-ldflags", "-X main.version="+newVersion),
+		player: build("player", "./player"),
+	}
+}
+
+// docker runs docker and returns its output, or fails.
+func docker(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("docker", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return string(out)
+}
+
+// machine is the container, with systemd as its first process.
+type machine struct {
+	name string
+	uid  string // of minecraft
+}
+
+// start builds the image and runs the container. Both are removed at the end, whatever
+// happens. It is not privileged and nothing of it is published: it has its own cgroups,
+// and CAP_SYS_ADMIN for systemd and the namespaces of the unit.
+func start(t *testing.T) *machine {
+	t.Helper()
+	id := make([]byte, 4)
+	rand.Read(id)
+	name := label + "-" + hex.EncodeToString(id)
+	t.Cleanup(func() {
+		exec.Command("docker", "rm", "--force", "--volumes", name).Run()
+		exec.Command("docker", "image", "rm", "--force", name).Run()
+	})
+	docker(t, "build", "--quiet", "--label", label, "--tag", name, ".")
+	args := []string{"run", "--detach", "--name", name, "--label", label, "--hostname", name,
+		"--cgroupns=private", "--tmpfs", "/run", "--tmpfs", "/run/lock", "--cap-add", "SYS_ADMIN"}
+	// AppArmor, where there is, does not let systemd mount anything.
+	if strings.Contains(docker(t, "info", "--format", "{{json .SecurityOptions}}"), "apparmor") {
+		args = append(args, "--security-opt", "apparmor=unconfined")
+	}
+	docker(t, append(args, name)...)
+	m := &machine{name: name}
+	eventually(t, "systemd", 2*time.Minute, func() bool {
+		out, _ := m.run(t, "systemctl is-system-running")
+		return out == "running\n" || out == "degraded\n"
+	})
+	if out, _ := m.run(t, "systemctl --failed --no-legend"); out != "" {
+		t.Logf("units that failed:\n%s", out)
+	}
+	return m
+}
+
+// install puts mcsctl and its unit in place and starts it, as the package will do.
+func (m *machine) install(t *testing.T, bin binaries) {
+	t.Helper()
+	m.copyIn(t, bin.older, "/usr/bin/mcsctl")
+	m.copyIn(t, bin.player, "/usr/local/bin/player")
+	m.copyIn(t, "../../packaging/mcsctl.service", "/etc/systemd/system/mcsctl.service")
+	m.must(t, `set -e
+		chmod 755 /usr/bin/mcsctl /usr/local/bin/player
+		chmod 644 /etc/systemd/system/mcsctl.service
+		useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin minecraft
+		install -d -o minecraft -g minecraft /opt/minecraft /etc/mcsctl
+		useradd --create-home --groups minecraft ana
+		systemctl daemon-reload
+		systemctl enable --now mcsctl`)
+	m.uid = strings.TrimSpace(m.must(t, "id -u minecraft"))
+	out, code := m.mcsctl(t, "status")
+	if code != 3 || !strings.Contains(out, "mcsctl setup") {
+		t.Fatalf("before setup, status exits with %d:\n%s", code, out)
+	}
+}
+
+// run runs a script as root in the machine and returns what it wrote and its exit code.
+func (m *machine) run(t *testing.T, script string) (string, int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", "exec", m.name, "bash", "-c", script).CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit):
+		return string(out), exit.ExitCode()
+	case err != nil:
+		t.Fatalf("%s: %v\n%s", script, err, out)
+	}
+	return string(out), 0
+}
+
+// must is run for scripts that have to work.
+func (m *machine) must(t *testing.T, script string) string {
+	t.Helper()
+	out, code := m.run(t, script)
+	if code != 0 {
+		t.Fatalf("%s\nexit %d:\n%s", script, code, out)
+	}
+	return out
+}
+
+// mcsctl runs mcsctl as ana, who is in the minecraft group.
+func (m *machine) mcsctl(t *testing.T, args string) (string, int) {
+	t.Helper()
+	return m.run(t, "runuser -u ana -- mcsctl "+args)
+}
+
+type status struct {
+	Phase   string
+	Version string
+	Started time.Time
+}
+
+func (m *machine) status(t *testing.T) status {
+	t.Helper()
+	out, _ := m.mcsctl(t, "status --json")
+	var st status
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("status --json: %v\n%s", err, out)
+	}
+	return st
+}
+
+// unit returns a property of the unit.
+func (m *machine) unit(t *testing.T, property string) string {
+	t.Helper()
+	return strings.TrimSpace(m.must(t, "systemctl show --value -p "+property+" mcsctl"))
+}
+
+func (m *machine) mainPID(t *testing.T) int {
+	t.Helper()
+	pid, err := strconv.Atoi(m.unit(t, "MainPID"))
+	if err != nil || pid == 0 {
+		t.Fatalf("main PID: %d, %v", pid, err)
+	}
+	return pid
+}
+
+func (m *machine) javaPID(t *testing.T) int {
+	t.Helper()
+	out := m.must(t, "pgrep -u minecraft -x java")
+	pid, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		t.Fatalf("Java: %q", out)
+	}
+	return pid
+}
+
+func (m *machine) journal(t *testing.T) string {
+	t.Helper()
+	return m.must(t, "journalctl -u mcsctl --no-pager -o cat")
+}
+
+// watchUnit notes every process in the unit, with its user and NoNewPrivs, until the
+// function that it returns is called, which returns them.
+func (m *machine) watchUnit(t *testing.T) func() []string {
+	t.Helper()
+	m.must(t, `rm -f /tmp/e2e-seen /tmp/e2e-end
+		cg=/sys/fs/cgroup$(systemctl show -p ControlGroup --value mcsctl)
+		nohup sh -c '
+			while [ ! -e /tmp/e2e-end ]; do
+				for p in $(cat '$cg'/cgroup.procs); do
+					cmd=$(tr "\0" " " </proc/$p/cmdline 2>/dev/null) || continue
+					ids=$(grep -E "^(Uid|NoNewPrivs):" /proc/$p/status 2>/dev/null | tr -s "\t\n" "  ") || continue
+					[ -n "$cmd" ] && [ -n "$ids" ] && echo "$p $cmd| $ids"
+				done
+			done | sort -u >/tmp/e2e-seen' >/dev/null 2>&1 &
+		echo $! >/tmp/e2e-watch`)
+	return func() []string {
+		out := m.must(t, `touch /tmp/e2e-end; while kill -0 $(cat /tmp/e2e-watch) 2>/dev/null; do sleep 0.1; done; cat /tmp/e2e-seen`)
+		return strings.Split(strings.TrimSpace(out), "\n")
+	}
+}
+
+// copyIn copies a file of this computer to path in the machine, owned by root.
+func (m *machine) copyIn(t *testing.T, file, path string) {
+	t.Helper()
+	docker(t, "cp", file, m.name+":"+path)
+	m.must(t, "chown root:root "+path)
+}
+
+// copyOut copies those paths of dir in the machine to the folder to.
+func (m *machine) copyOut(t *testing.T, dir, to string, paths ...string) {
+	t.Helper()
+	cmd := exec.Command("docker", append([]string{"exec", m.name, "tar", "-C", dir, "-c"}, paths...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r := tar.NewReader(out)
+	for {
+		h, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(to, filepath.FromSlash(h.Name))
+		switch h.Typeflag {
+		case tar.TypeDir:
+			err = os.MkdirAll(path, 0o755)
+		case tar.TypeReg:
+			var data []byte
+			if data, err = io.ReadAll(r); err == nil {
+				os.MkdirAll(filepath.Dir(path), 0o755)
+				err = os.WriteFile(path, data, 0o644)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("tar: %v\n%s", err, &stderr)
+	}
+}
+
+// logLines returns how many lines the log of Minecraft has now.
+func (m *machine) logLines(t *testing.T) int {
+	t.Helper()
+	n, err := strconv.Atoi(strings.TrimSpace(m.must(t, "wc -l <"+latestLog)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// logSince returns the log of Minecraft after its first n lines.
+func (m *machine) logSince(t *testing.T, n int) string {
+	t.Helper()
+	return m.must(t, fmt.Sprintf("tail -n +%d %s", n+1, latestLog))
+}
+
+// dump shows what may explain a failure.
+func (m *machine) dump(t *testing.T) {
+	out, _ := m.run(t, "systemctl status mcsctl --no-pager; journalctl -u mcsctl --no-pager -n 60; tail -n 40 "+latestLog)
+	t.Logf("the machine:\n%s", out)
+}
+
+type player struct {
+	cmd  *exec.Cmd
+	out  *syncBuffer
+	done chan error
+}
+
+// player connects a player called name for some seconds, and notes what it hears with
+// text in it.
+func (m *machine) player(t *testing.T, name string, seconds int, text string) *player {
+	t.Helper()
+	p := &player{out: new(syncBuffer), done: make(chan error, 1)}
+	p.cmd = exec.Command("docker", "exec", m.name, "player", fmt.Sprintf("127.0.0.1:%d", gamePort), name, strconv.Itoa(seconds), text)
+	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out
+	if err := p.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { p.done <- p.cmd.Wait() }()
+	t.Cleanup(func() { p.cmd.Process.Kill() })
+	return p
+}
+
+// wait waits for the player to leave and returns what it said.
+func (p *player) wait(t *testing.T) string {
+	t.Helper()
+	select {
+	case err := <-p.done:
+		if err != nil {
+			t.Errorf("the player: %v", err)
+		}
+	case <-time.After(2 * time.Minute):
+		t.Error("the player is still there")
+	}
+	return p.out.String()
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+func eventually(t *testing.T, what string, limit time.Duration, f func() bool) {
+	t.Helper()
+	end := time.Now().Add(limit)
+	for !f() {
+		if time.Now().After(end) {
+			t.Fatalf("never: %s", what)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// field returns a field of /proc/PID/status.
+func field(status, name string) string {
+	for line := range strings.Lines(status) {
+		if v, ok := strings.CutPrefix(line, name+":"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+type mount struct{ root, mode string }
+
+// mountsOf returns, for each mount point of a mountinfo, the last mount there: the folder
+// that it shows and whether it is ro or rw.
+func mountsOf(mountinfo string) map[string]mount {
+	mounts := make(map[string]mount)
+	for line := range strings.Lines(mountinfo) {
+		f := strings.Fields(line)
+		if len(f) > 5 {
+			mounts[f[4]] = mount{root: f[3], mode: strings.Split(f[5], ",")[0]}
+		}
+	}
+	return mounts
+}
+
+// lastLine returns the index of the last line with text in it, or -1.
+func lastLine(lines []string, text string) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.Contains(lines[i], text) {
+			return i
+		}
+	}
+	return -1
+}
