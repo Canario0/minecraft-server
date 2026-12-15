@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -83,14 +85,14 @@ func (d *daemon) payload(parts supervisor.Parts) (handoff.Payload, error) {
 // readHandover returns what another service said, if this version can go on from it.
 func readHandover[F any](p *handoff.Payload, files map[string]F) (handover, error) {
 	var h handover
-	bad := func(format string, args ...any) (handover, error) {
-		return h, api.Fail(http.StatusConflict, "daemon.bad_handover", h.Version, fmt.Sprintf(format, args...))
+	bad := func(key string) (handover, error) {
+		return h, api.Fail(http.StatusConflict, key)
 	}
 	if err := json.Unmarshal(p.Data, &h); err != nil {
-		return bad("%v", err)
+		return bad("daemon.handover_unreadable")
 	}
 	if h.Format != handoverFormat {
-		return bad("format %d", h.Format)
+		return bad("daemon.handover_format")
 	}
 	needed := []string{fileLock, fileListener}
 	switch h.Phase {
@@ -98,14 +100,14 @@ func readHandover[F any](p *handoff.Payload, files map[string]F) (handover, erro
 		needed = append(needed, fileStdin, fileStdout)
 	case supervisor.Stopped, supervisor.Failed:
 	default:
-		return bad("phase %q", h.Phase)
+		return bad("daemon.handover_incomplete")
 	}
 	if (p.ChildPID > 0) != (h.Phase == supervisor.Running) {
-		return bad("phase %q with PID %d", h.Phase, p.ChildPID)
+		return bad("daemon.handover_incomplete")
 	}
 	for _, name := range needed {
 		if _, ok := files[name]; !ok {
-			return bad("no %s", name)
+			return bad("daemon.handover_incomplete")
 		}
 	}
 	return h, nil
@@ -198,7 +200,7 @@ func (d *daemon) steady(ctx context.Context, begin time.Time) (*operation, error
 func (d *daemon) handOver(ctx context.Context) error {
 	checked, err := os.Stat(d.o.binary)
 	if err != nil {
-		return notUsable(err)
+		return notUsable(d.o.binary, err)
 	}
 	snap := d.sup.Snapshot()
 	offer, err := d.payload(supervisor.Parts{PID: snap.PID, Snapshot: snap})
@@ -210,7 +212,7 @@ func (d *daemon) handOver(ctx context.Context) error {
 		offer.Files[fileStdin], offer.Files[fileStdout] = 0, 0
 	}
 	if err := handoff.Check(ctx, d.o.binary, offer); err != nil {
-		return notUsable(err)
+		return notUsable(d.o.binary, err)
 	}
 
 	d.handing.Store(true)
@@ -256,13 +258,37 @@ func (d *daemon) handOver(ctx context.Context) error {
 		return errBinaryChanged
 	}
 	if err := handoff.Exec(d.o.binary, []string{"serve"}, files, payload, d.o.signals); ctx.Err() == nil {
-		return notUsable(err)
+		return notUsable(d.o.binary, err)
 	}
 	return ctx.Err()
 }
 
-func notUsable(err error) error {
-	return api.Fail(http.StatusInternalServerError, "daemon.reload_failed", err.Error())
+// notUsable says why the program at binary cannot take over, in words that can be
+// translated, and then what it said itself, if anything.
+func notUsable(binary string, err error) error {
+	var exit *exec.ExitError
+	var check *handoff.CheckError
+	var e *api.Error
+	switch {
+	case errors.Is(err, handoff.ErrNoAnswer):
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_no_answer", handoff.CheckTimeout.String())
+	case errors.Is(err, handoff.ErrRefused):
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_refused")
+	case errors.As(err, &exit):
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_exit", strconv.Itoa(exit.ExitCode()))
+	case errors.Is(err, fs.ErrNotExist):
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_missing", binary)
+	case errors.Is(err, fs.ErrPermission):
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_not_allowed", binary)
+	case errors.Is(err, syscall.ENOEXEC):
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_other_machine", binary)
+	default: // in the words of the system
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_failed", err.Error())
+	}
+	if errors.As(err, &check) && check.Output != "" {
+		e.Msgs = append(e.Msgs, i18n.Message{Key: "daemon.reload_said", Args: []string{check.Output}})
+	}
+	return e
 }
 
 func cannotPrepare(err error) error {
@@ -385,7 +411,19 @@ func abandon(l *log.Logger, pid int, stdout *os.File, limit time.Duration) {
 
 // timeToSave is how long to wait for Minecraft when there are no settings in use yet.
 func timeToSave(p paths.Paths) time.Duration {
-	c, _, err := config.Load(p.Config)
+	return savingTime(func() (config.Config, config.Revision, error) { return config.Load(p.Config) })
+}
+
+// savingTime is timeToSave with the settings that load reads. Reading them may be
+// what made the takeover fail, even with a panic, and this runs outside its recover:
+// Minecraft has to save all the same.
+func savingTime(load func() (config.Config, config.Revision, error)) (d time.Duration) {
+	defer func() {
+		if recover() != nil {
+			d = leastToSave
+		}
+	}()
+	c, _, err := load()
 	if err != nil {
 		return leastToSave
 	}

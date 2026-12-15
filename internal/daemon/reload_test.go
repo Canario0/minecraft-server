@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -395,32 +396,43 @@ func TestReloadBrokenBinary(t *testing.T) {
 	java := s.java()
 	for name, tt := range map[string]struct {
 		install func()
-		want    string
+		keys    []string
+		want    string // in the arguments
 	}{
-		"fails":          {func() { s.script("echo 'it is broken' >&2; exit 1") }, "it is broken"},
-		"says nothing":   {func() { s.script("exit 0") }, "does not accept"},
-		"says nonsense":  {func() { s.script("while :; do echo nonsense; done | head -c 10000000; exit 0") }, "nonsense"},
-		"hangs":          {func() { s.script("sleep 60") }, "does not answer in 10s"},
-		"not executable": {func() { s.write("#!/bin/sh\nexit 0\n", 0o644) }, "permission denied"},
+		"fails":          {func() { s.script("echo 'it is broken' >&2; exit 3") }, []string{"daemon.reload_exit", "daemon.reload_said"}, "3 it is broken"},
+		"says nothing":   {func() { s.script("exit 0") }, []string{"daemon.reload_refused"}, ""},
+		"says nonsense":  {func() { s.script("while :; do echo nonsense; done | head -c 10000000; exit 0") }, []string{"daemon.reload_refused", "daemon.reload_said"}, "nonsense"},
+		"hangs":          {func() { s.script("sleep 60") }, []string{"daemon.reload_no_answer"}, "10s"},
+		"not executable": {func() { s.write("#!/bin/sh\nexit 0\n", 0o644) }, []string{"daemon.reload_not_allowed"}, s.bin},
 		"another kind of machine": {func() {
 			s.write("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x16\x00"+strings.Repeat("\x00", 100), 0o755)
-		}, "mcsctl: "},
-		"missing": {func() { must(t, os.Remove(s.bin)) }, "no such file"},
+		}, []string{"daemon.reload_other_machine"}, s.bin},
+		"missing": {func() { must(t, os.Remove(s.bin)) }, []string{"daemon.reload_missing"}, s.bin},
 		"cannot read the settings": {func() {
 			s.install(program(newVersion))
 			m.writeConfig("[server]\nmemory = 7\n")
-		}, "server.memory"},
+		}, []string{"daemon.reload_exit", "daemon.reload_said"}, "server.memory"},
 	} {
 		tt.install()
 		begin := time.Now()
 		warnings := s.refused()
-		var keys []string
+		var keys, args []string
 		for _, w := range warnings {
 			keys = append(keys, w.Key)
+			args = append(args, w.Args...)
 		}
-		i := slices.Index(keys, "daemon.not_replaced")
-		if i < 0 || i+1 == len(keys) || keys[i+1] != "daemon.reload_failed" || !strings.Contains(warnings[i+1].Args[0], tt.want) {
+		if want := append([]string{"daemon.not_replaced"}, tt.keys...); !slices.Equal(keys, want) || !strings.Contains(strings.Join(args, " "), tt.want) {
 			t.Errorf("%s: warnings %+v", name, warnings)
+		}
+		// What mcsctl says itself is translated; only what the other program said is not.
+		es := i18n.New("es")
+		for _, w := range warnings {
+			if w.Key == "daemon.reload_said" {
+				continue
+			}
+			if text := es.M(w); text == i18n.New("en").M(w) || strings.Contains(strings.Join(w.Args, "|"), " ") {
+				t.Errorf("%s: %q", name, text)
+			}
 		}
 		if took := time.Since(begin); took > 15*time.Second {
 			t.Errorf("%s: it took %v", name, took)
@@ -448,7 +460,7 @@ func TestReloadExecFails(t *testing.T) {
 	go func() { got, _ := s.followAll("the end"); following <- got }()
 	for range 3 {
 		s.script(`rm "$0"; echo "mcsctl: handoff accepted"`)
-		if w := s.refused(); len(w) != 2 || !strings.Contains(w[1].Args[0], "no such file") || !strings.Contains(w[1].Args[0], "exec") {
+		if w := s.refused(); len(w) != 2 || w[1].Key != "daemon.reload_missing" || w[1].Args[0] != s.bin {
 			t.Errorf("warnings %+v", w)
 		}
 		s.answers()
@@ -1031,8 +1043,13 @@ func TestOtherVersionsOfTheHandover(t *testing.T) {
 		t.Setenv("MCSCTL_HANDOFF_CHECK", string(offer))
 		m := newMachine(t)
 		var out bytes.Buffer
-		if err := check(m.p, 1000, &out); (err == nil) != tt.ok || (out.Len() > 0) != tt.ok {
+		err = check(m.p, 1000, &out)
+		if (err == nil) != tt.ok || (out.Len() > 0) != tt.ok {
 			t.Errorf("%s: %v %q", name, err, &out)
+		}
+		// Why, in words that are translated.
+		if msgs := api.Messages(err); !tt.ok && (len(msgs) != 1 || !strings.HasPrefix(msgs[0].Key, "daemon.handover_") || i18n.New("es").M(msgs[0]) == i18n.New("en").M(msgs[0])) {
+			t.Errorf("%s: %+v", name, msgs)
 		}
 		m.writeConfig("x")
 		out.Reset()
@@ -1235,6 +1252,14 @@ func TestTimeToSave(t *testing.T) {
 	}
 }
 
+// If the settings made the takeover fail with a panic, reading them again cannot end
+// the process before Minecraft has saved.
+func TestTimeToSaveWithSettingsThatPanic(t *testing.T) {
+	if got := savingTime(func() (config.Config, config.Revision, error) { panic("the settings") }); got != leastToSave {
+		t.Errorf("%v", got)
+	}
+}
+
 // Minecraft may never finish stopping, and then the handoff waits for ever.
 func TestStatusSaysThatAHandoffWaits(t *testing.T) {
 	m := newMachine(t)
@@ -1255,7 +1280,7 @@ func TestStatusSaysThatAHandoffWaits(t *testing.T) {
 	eventually(t, "the warning", func() bool { return slices.Equal(warningKeys(r.status()), []string{"daemon.reload_waiting"}) })
 	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 	<-done
-	if keys := warningKeys(r.status()); !slices.Equal(keys, []string{"daemon.not_replaced", "daemon.reload_failed"}) {
+	if keys := warningKeys(r.status()); !slices.Equal(keys, []string{"daemon.not_replaced", "daemon.reload_missing"}) {
 		t.Errorf("afterwards: %v", keys)
 	}
 }

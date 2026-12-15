@@ -61,6 +61,9 @@ type Revision string
 // ErrChanged is returned by Set when the file is not the one that was loaded.
 var ErrChanged = errors.New("config changed on disk")
 
+// MaxStopTimeout is the longest server.stop_timeout.
+const MaxStopTimeout = time.Hour
+
 // ProblemError is a config problem with a translatable description.
 type ProblemError struct {
 	Msg i18n.Message
@@ -174,6 +177,10 @@ func validate(c Config) error {
 		if d.v < d.min || (d.v > 0 && d.v < time.Second) {
 			return problem("config.bad_duration", d.name)
 		}
+	}
+	// More would be of no use, and it is added to other times.
+	if c.Server.StopTimeout > MaxStopTimeout {
+		return problem("config.too_long", "server.stop_timeout", fmtDuration(MaxStopTimeout))
 	}
 	for _, n := range []struct {
 		name string

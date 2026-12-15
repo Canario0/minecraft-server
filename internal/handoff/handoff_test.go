@@ -244,11 +244,18 @@ func TestOffered(t *testing.T) {
 
 // An older mcsctl could pass the check without knowing about handoffs.
 func TestCheckNeedsAnAnswer(t *testing.T) {
-	for _, body := range []string{"exit 0", "echo garbage", "echo mcsctl: handoff accepted; echo more", "yes"} {
+	for body, said := range map[string]string{
+		"exit 0": "", "echo garbage": "garbage", "echo mcsctl: handoff accepted; echo more": "mcsctl: handoff accepted\nmore", "yes": "",
+	} {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		err := Check(ctx, writeScript(t, body, 0o755), Payload{})
 		require(t, err != nil && len(err.Error()) < 2*maxOutput, "%s: err = %.200v", body, err)
+		var c *CheckError
+		require(t, errors.As(err, &c) && len(c.Output) <= maxOutput, "%s: err = %.200v", body, err)
+		if body != "yes" { // that one does not end
+			require(t, errors.Is(err, ErrRefused) && c.Output == said, "%s: err = %v, said %q", body, err, c.Output)
+		}
 	}
 }
 
@@ -383,7 +390,11 @@ func TestCheckRejectsBrokenBinary(t *testing.T) {
 	require(t, errors.Is(err, fs.ErrPermission), "not executable: err = %v", err)
 
 	err = Check(t.Context(), writeScript(t, "echo bad config >&2; exit 1", 0o755), Payload{})
+	var c *CheckError
 	require(t, err != nil && strings.Contains(err.Error(), "bad config"), "exit 1: err = %v", err)
+	require(t, errors.As(err, &c) && c.Output == "bad config", "exit 1: err = %v", err)
+	var exit *exec.ExitError
+	require(t, errors.As(err, &exit) && exit.ExitCode() == 1, "exit 1: err = %v", err)
 }
 
 func TestCheckStopsHungBinary(t *testing.T) {

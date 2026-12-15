@@ -107,6 +107,8 @@ func TestLoadErrors(t *testing.T) {
 		{"bad language", "[ui]\nlanguage = \"fr\"\n", "ui.language"},
 		{"negative keep", "[backups]\nkeep_automatic = -1\n", "backups.keep_automatic"},
 		{"negative keep days", "[logs]\nkeep_days = -1\n", "logs.keep_days"},
+		{"stop timeout too long", "[server]\nstop_timeout = \"61m\"\n", "server.stop_timeout can be at most 1h"},
+		{"huge stop timeout", "[server]\nstop_timeout = \"2562047h\"\n", "server.stop_timeout can be at most 1h"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -287,5 +289,12 @@ func TestProblemIsTranslatable(t *testing.T) {
 	var m interface{ Message() i18n.Message }
 	if !errors.As(err, &m) || m.Message().Key != "config.bad_memory" {
 		t.Errorf("got %#v", err)
+	}
+}
+
+func TestLongestStopTimeout(t *testing.T) {
+	c, _, err := Load(write(t, "[server]\nstop_timeout = \"1h\"\n"))
+	if err != nil || c.Server.StopTimeout != time.Hour {
+		t.Errorf("%v %v", c.Server.StopTimeout, err)
 	}
 }

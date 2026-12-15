@@ -33,7 +33,8 @@ const (
 	// Base64 turns this into 86 KiB, which leaves room for the rest of Payload.
 	maxPending = 64 << 10
 
-	checkTimeout = 10 * time.Second
+	// CheckTimeout is how long Check waits for the program.
+	CheckTimeout = 10 * time.Second
 	maxOutput    = 1 << 10 // of a check
 )
 
@@ -218,7 +219,7 @@ func Check(ctx context.Context, binary string, p Payload) error {
 		return err
 	}
 	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	ctx, cancel := context.WithTimeout(ctx, CheckTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "serve", "--check")
 	cmd.Env = append(os.Environ(), offer)
@@ -236,21 +237,40 @@ func Check(ctx context.Context, binary string, p Payload) error {
 	case err == nil && strings.TrimSpace(string(stdout)) == accepted:
 		return nil
 	case err == nil:
-		err = errors.New("it does not accept a handoff")
+		err = ErrRefused
 	case parent.Err() != nil:
 		err = parent.Err()
 	case ctx.Err() != nil:
-		err = fmt.Errorf("it does not answer in %v", checkTimeout)
+		err = ErrNoAnswer
 	}
 	msg := strings.TrimSpace(string(stderr))
 	if msg == "" {
 		msg = strings.TrimSpace(string(stdout))
 	}
-	if msg != "" {
-		return fmt.Errorf("check %s: %w: %s", binary, err, strings.ToValidUTF8(msg, "?"))
-	}
-	return fmt.Errorf("check %s: %w", binary, err)
+	return &CheckError{Binary: binary, Err: err, Output: strings.ToValidUTF8(msg, "?")}
 }
+
+// Why Check may refuse a program, besides the errors of running it.
+var (
+	ErrRefused  = errors.New("it does not accept a handoff")
+	ErrNoAnswer = fmt.Errorf("it does not answer in %v", CheckTimeout)
+)
+
+// CheckError is why Check refused a program, with what it said, if anything.
+type CheckError struct {
+	Binary string
+	Err    error
+	Output string // the beginning of stderr, or else of stdout
+}
+
+func (e *CheckError) Error() string {
+	if e.Output != "" {
+		return fmt.Sprintf("check %s: %v: %s", e.Binary, e.Err, e.Output)
+	}
+	return fmt.Sprintf("check %s: %v", e.Binary, e.Err)
+}
+
+func (e *CheckError) Unwrap() error { return e.Err }
 
 // firstBytes keeps the first maxOutput bytes that are written to it.
 type firstBytes []byte
