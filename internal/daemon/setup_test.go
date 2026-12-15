@@ -300,10 +300,16 @@ func TestSetupContinuesIfTheServerIsComplete(t *testing.T) {
 	}
 }
 
+// slowPanic takes its time to be written.
+type slowPanic string
+
+func (p slowPanic) String() string { time.Sleep(100 * time.Millisecond); return string(p) }
+
+// The answer says that the log has the details, so they are there before it.
 func TestPanicInSetup(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.o.loaders = installer{m.down, func(loader.Release) error { panic("boom") }}
+	m.o.loaders = installer{m.down, func(loader.Release) error { panic(slowPanic("boom")) }}
 	r := m.boot()
 	_, err := r.setup(request())
 	wantKey(t, err, "api.internal")

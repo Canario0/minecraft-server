@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -201,6 +202,26 @@ func TestExecRejectsOversizedPending(t *testing.T) {
 func TestInheritedWithoutHandoff(t *testing.T) {
 	p, files, err := Inherited()
 	require(t, p == nil && files == nil && err == nil, "got %v, %v, %v", p, files, err)
+}
+
+// What the process was started with does not go to its children, with or without a
+// handoff: it may be anything that its parent left open.
+func TestInheritedKeepsTheRestToItself(t *testing.T) {
+	if os.Getenv("HANDOFF_TEST_CHILD") != "" {
+		Inherited()
+		flags, err := unix.FcntlInt(3, unix.F_GETFD, 0)
+		fmt.Print(err == nil && flags&unix.FD_CLOEXEC != 0)
+		os.Exit(0)
+	}
+	f, err := os.Open(os.DevNull)
+	require(t, err == nil, "open: %v", err)
+	defer f.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestInheritedKeepsTheRestToItself$")
+	cmd.Env = append(os.Environ(), "HANDOFF_TEST_CHILD=1")
+	cmd.ExtraFiles = []*os.File{f}
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	require(t, err == nil && string(out) == "true", "the child would pass on what it got: %q %v", out, err)
 }
 
 func TestInheritedRejectsBadPayload(t *testing.T) {

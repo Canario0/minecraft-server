@@ -337,6 +337,10 @@ func (d *daemon) Setup(ctx context.Context, user string, r api.SetupRequest, on 
 		err := error(api.Fail(http.StatusInternalServerError, "api.internal")) // if it panics
 		defer func() {
 			d.creating.Store(false) // before the operation ends, so the status never shows neither
+			// The panic is in the log before the person is told to look there.
+			if v := recover(); v != nil {
+				api.LogPanic(d.log, opSetup, v)
+			}
 			d.ops.end(op)
 			result <- err
 		}()

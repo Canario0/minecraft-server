@@ -456,9 +456,7 @@ func TestErrorStays(t *testing.T) {
 	}
 	// If it was hidden, the note stays.
 	answer := make(chan struct{})
-	s.mu.Lock() // the status is being asked for meanwhile
-	s.waits["restart"] = answer
-	s.mu.Unlock()
+	s.change(func() { s.waits["restart"] = answer })
 	r.requested("r", "restart")
 	r.keys("esc")
 	close(answer)

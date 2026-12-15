@@ -33,6 +33,9 @@ func longTests() bool { return os.Getenv("MCSCTL_LONG_TESTS") == "1" }
 func msg(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
 
 // service is a Backend in memory. Its log is one file in which a cursor counts lines.
+//
+// A test sets its fields directly only until a rig runs it. From then on the program asks
+// it things from other goroutines, so the test changes it with change.
 type service struct {
 	mu      sync.Mutex
 	st      api.Status
