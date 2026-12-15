@@ -74,12 +74,12 @@ func TestStopForceSaysWhatHappened(t *testing.T) {
 		for _, saved := range []bool{false, true} {
 			var out syncBuffer
 			b := &fakeBackend{saved: saved}
-			ended := false
+			ended, stopping := false, up("stopping", 0)
 			b.status = func() api.Status {
 				if ended {
 					return up("stopped", 0)
 				}
-				return up("stopping", 0)
+				return stopping
 			}
 			b.kill = func(api.KillOptions) error { // it can take as long as a stop
 				if got := out.String(); got != tt.before {
@@ -143,12 +143,12 @@ func TestStopForceIgnoresWhatWasTypedBefore(t *testing.T) {
 func TestStopForceInEveryPhase(t *testing.T) {
 	for _, phase := range []string{"starting", "running", "stopping"} {
 		for _, args := range [][]string{{"stop", "--force"}, {"stop", "--force", "--yes"}} {
-			b := &fakeBackend{}
+			b, alive := &fakeBackend{}, up(phase, 0)
 			b.status = func() api.Status {
 				if b.calls != nil {
 					return up("stopped", 0)
 				}
-				return up(phase, 0)
+				return alive
 			}
 			serve(t, place(t), b)
 			code, out, errOut := answering("y\n", args...)
@@ -224,6 +224,10 @@ func TestStopForceAsksAgain(t *testing.T) {
 			if code != tt.code || over != tt.ends || asked != len(tt.answers) || !strings.Contains(errOut.String(), tt.errs) || tt.errs == "" && errOut.Len() > 0 {
 				t.Errorf("%d, ended %v, %d questions, %q %q", code, over, asked, &out, &errOut)
 			}
+			// Nothing is forced before the second answer, and it is said once, when it is.
+			if n := strings.Count(out.String(), "Forcing"); n != map[bool]int{false: 0, true: 1}[tt.ends] || tt.says != "" && strings.Index(out.String(), "Forcing") >= 0 && strings.Index(out.String(), "Forcing") < strings.Index(out.String(), tt.says) {
+				t.Errorf("it says that it forces %d times: %q", n, &out)
+			}
 			_, again, _ := strings.Cut(out.String(), "[y/N]")
 			if !strings.Contains(again, tt.says) || tt.says != "" && !strings.Contains(again, "[y/N]") || strings.Contains(again, "3 players are connected") != (tt.says == started) {
 				t.Errorf("after the first answer it says %q", again)
@@ -253,7 +257,7 @@ func TestStopForceLosesItsTerminal(t *testing.T) {
 	a := newApp("9.9", &out, &errOut)
 	a.terminal = func() bool { return now.Started.Equal(old.Started) }
 	a.in = readerFunc(func(p []byte) (int, error) { now = fresh; return copy(p, "y\n"), nil })
-	if code := a.run([]string{"stop", "--force"}); code != 1 || kills != 1 || !strings.Contains(errOut.String(), "--yes") {
+	if code := a.run([]string{"stop", "--force"}); code != 1 || kills != 0 || !strings.Contains(errOut.String(), "--yes") {
 		t.Errorf("%d, %d requests, %q %q", code, kills, &out, &errOut)
 	}
 }

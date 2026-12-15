@@ -53,6 +53,17 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 		if err != nil {
 			return err
 		}
+		if !yes {
+			// The person may have taken a while to answer. If it is another Minecraft by
+			// now, that is said before anything else.
+			now, err := c.Status(ctx)
+			if err != nil {
+				return err
+			}
+			if !now.Started.Equal(st.Started) {
+				continue
+			}
+		}
 		a.say("cli.forcing") // it can take as long as a stop
 		k, err = c.Kill(ctx, api.KillOptions{Started: st.Started})
 		if err == nil {
