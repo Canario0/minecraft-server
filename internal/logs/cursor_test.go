@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -140,27 +141,49 @@ func TestCursorIsTiedToItsStart(t *testing.T) {
 	}
 }
 
-// repeated writes a .gz with n equal lines, which takes very little space.
-func (m *minecraft) repeated(name string, n int) {
-	m.put(name, strings.Repeat("[12:00:00] [x/INFO]: y\n", n))
+// endless writes a .gz of equal lines that would take minutes to read: the same
+// compressed part many times over, which gzip reads as one stream.
+func (m *minecraft) endless(name string) (lines int) {
+	m.t.Helper()
+	part := compressed(m.t, []byte(strings.Repeat(sameLine, linesInPart)))
+	f, err := os.Create(m.path(name))
+	must(m.t, err)
+	defer f.Close()
+	_, err = f.Write(bytes.Repeat(part, parts))
+	must(m.t, err)
+	return linesInPart * parts
 }
 
+const (
+	sameLine    = "[12:00:00] [x/INFO]: y\n"
+	linesInPart = 1_000_000
+	parts       = 1000 // 23 GB of text
+)
+
+// cancelled checks that f stops soon after its context is cancelled. Soon is two
+// seconds, which a loaded machine can take for a moment, but f would go on for far
+// longer, and the check is between every few thousand lines.
 func cancelled(t *testing.T, what string, f func(context.Context) error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	go func() { ended <- f(ctx) }()
-	time.Sleep(50 * time.Millisecond) // it takes much longer
+	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
 	cancel()
-	if err, took := <-ended, time.Since(start); !errors.Is(err, context.Canceled) || took > 100*time.Millisecond {
-		t.Errorf("%s: %v after %v", what, err, took)
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v after %v", what, err, time.Since(start))
+		}
+	case <-time.After(2 * time.Second):
+		t.Errorf("%s: it goes on after the cancel", what) // and it is left behind
 	}
 }
 
 func TestCancelInACompressedFile(t *testing.T) {
 	m := newMinecraft(t)
-	m.repeated("2026-12-13-1.log.gz", 8_000_000)
+	n := m.endless("2026-12-13-1.log.gz")
 	cancelled(t, "Search", func(ctx context.Context) error {
 		return Search(ctx, m.dir, Query{Text: "z"}, func(Line) error { return nil })
 	})
@@ -173,7 +196,8 @@ func TestCancelInACompressedFile(t *testing.T) {
 		return err
 	})
 	cancelled(t, "Follow", func(ctx context.Context) error {
-		return Follow(ctx, m.dir, Cursor{File: "2026-12-13-1.log.gz", Offset: 23 * 7_999_999}, func(Line) error { return nil })
+		at := int64(len(sameLine) * (n - 1))
+		return Follow(ctx, m.dir, Cursor{File: "2026-12-13-1.log.gz", Offset: at}, func(Line) error { return nil })
 	})
 }
 
