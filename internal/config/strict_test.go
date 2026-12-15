@@ -74,19 +74,6 @@ func TestCreateValidates(t *testing.T) {
 	}
 }
 
-func TestCreateQuotesStrings(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "config.toml")
-	c := Default()
-	c.Backups.Dir = "/srv/\"odd\" \\dir/é\ttab"
-	if err := Create(p, c); err != nil {
-		t.Fatal(err)
-	}
-	got, _, err := Load(p)
-	if err != nil || got != c {
-		t.Fatalf("got %+v, %v; want %+v", got, err, c)
-	}
-}
-
 func TestSetQuotesStrings(t *testing.T) {
 	p := write(t, fullExample)
 	dir := "/srv/\"odd\" \\dir/é\x01"

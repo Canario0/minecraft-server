@@ -270,6 +270,7 @@ func Create(path string, c Config) error {
 	return fsutil.WriteAtomic(path, data, 0o664)
 }
 
+// render writes only the settings that mcsctl uses so far; Default fills in the rest.
 func render(c Config) string {
 	return fmt.Sprintf(`[server]
 # Empty means setup picks a value from the machine's memory.
@@ -279,32 +280,11 @@ stop_timeout = %s
 # Before a stop or a restart, if somebody is playing. "0s" does not warn.
 warn_players = %s
 
-[backups]
-every = %s
-keep_automatic = %d
-keep_before_change = %d
-warn_players = %s
-stop_server = %t
-dir = %s
-
-[updates]
-mode = %s # notify, auto, off
-check_every = %s
-window = %s # local time
-loader = %t
-
-[logs]
-keep_days = %d
-
 [ui]
 language = %s # auto, en, es
 mouse = %t
 `,
 		tomlString(c.Server.Memory), tomlString(fmtDuration(c.Server.StopTimeout)), tomlString(fmtDuration(c.Server.WarnPlayers)),
-		tomlString(fmtDuration(c.Backups.Every)), c.Backups.KeepAutomatic, c.Backups.KeepBeforeChange,
-		tomlString(fmtDuration(c.Backups.WarnPlayers)), c.Backups.StopServer, tomlString(c.Backups.Dir),
-		tomlString(c.Updates.Mode), tomlString(fmtDuration(c.Updates.CheckEvery)), tomlString(c.Updates.Window), c.Updates.Loader,
-		c.Logs.KeepDays,
 		tomlString(c.UI.Language), c.UI.Mouse)
 }
 

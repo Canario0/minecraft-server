@@ -238,9 +238,10 @@ func TestCreate(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.toml")
 	want := Default()
 	want.Server.Memory = "6G"
-	want.Backups.StopServer = true
 	want.Server.StopTimeout = 90 * time.Second
 	want.Server.WarnPlayers = 0
+	want.UI.Language = "es"
+	want.UI.Mouse = false
 	if err := Create(p, want); err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +252,12 @@ func TestCreate(t *testing.T) {
 	body, _ := os.ReadFile(p)
 	if !strings.Contains(string(body), "#") {
 		t.Error("created file has no comments")
+	}
+	// Only the settings that do something so far; the rest come from Default.
+	for _, table := range []string{"[backups]", "[updates]", "[logs]"} {
+		if strings.Contains(string(body), table) {
+			t.Errorf("created file has %s:\n%s", table, body)
+		}
 	}
 	if err := Create(p, Default()); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("got %v, want ErrExist", err)
