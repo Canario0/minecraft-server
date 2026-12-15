@@ -49,6 +49,7 @@ type session struct {
 	launchErr     error         // valid once launched is closed
 	stopErr       error         // valid once done is closed
 	forgetCrashes bool
+	crashed       bool // the last Java crashed, and no other has been launched; guarded by Supervisor.mu
 }
 
 func newSession() *session {
@@ -82,9 +83,13 @@ type process struct {
 	// collected is closed when how it ended is known, in last.
 	collected chan struct{}
 	last      exit
+	// settled is closed when what its end means is known, in crash.
+	settled chan struct{}
+	crash   bool
 
 	newWorld bool     // it has to create the world
-	killed   bool     // by Kill; guarded by Supervisor.mu
+	forced   bool     // a Kill came for it, maybe after it had ended; guarded by Supervisor.mu
+	killed   bool     // it got the signal of a Kill; guarded by Supervisor.mu
 	stopStep StopStep // guarded by Supervisor.mu
 
 	// These belong to the goroutine that reads stdout until read is closed.
@@ -144,6 +149,7 @@ func (s *Supervisor) run(ss *session, p *process) {
 				close(ss.launched)
 			}
 			final, phase, reason = s.settle(ss, p, s.watch(ss, p))
+			close(p.settled)
 			p = nil
 		case errors.Is(err, ErrStartCancelled):
 			final, phase = true, Stopped
@@ -274,8 +280,8 @@ func (s *Supervisor) exec(ss *session, name string, args []string) (*process, er
 		stdoutR.Close()
 		return nil, err
 	}
-	p := &process{os: cmd.Process, started: s.o.Now(), stdin: input{f: stdinW}, stdout: stdoutR, collected: make(chan struct{})}
-	s.proc, s.termedAt, s.gaveUp = p, time.Time{}, false
+	p := &process{os: cmd.Process, started: s.o.Now(), stdin: input{f: stdinW}, stdout: stdoutR, collected: make(chan struct{}), settled: make(chan struct{})}
+	s.proc, s.termedAt, s.gaveUp, ss.crashed = p, time.Time{}, false, false
 	s.startReading(p, newConsole(stdoutR))
 	return p, nil
 }
@@ -433,10 +439,12 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 		ss.end(stayDown)
 		ending = true
 	}
-	// It crashed just before a force, which then found it ended without knowing it.
-	crashedFirst := p.killed && e.signal != syscall.SIGKILL && (e.code > 0 && !e.termed() || p.crashed)
+	// It crashed just before a force, which may have found it ended without knowing it.
+	byForce := p.killed && e.signal == syscall.SIGKILL
+	crashedFirst := p.forced && !byForce && !e.termed() && (p.crashed || e.code > 0 || e.signal != 0)
 	s.mu.Unlock()
 	if ending && crashedFirst {
+		p.crash = true
 		if reason.Key == "" {
 			reason = msg("supervisor.crashed", e.String())
 		}
@@ -460,6 +468,7 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 		}
 		reason = msg(key, e.String())
 	}
+	p.crash = true // also if a force comes meanwhile
 	return s.crash(ss, reason, e.termed() && !p.crashed)
 }
 
@@ -475,7 +484,7 @@ func (s *Supervisor) crash(ss *session, why i18n.Message, termed bool) (final bo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.proc = nil
+	s.proc, ss.crashed = nil, true
 	if !ss.ending {
 		s.set(Starting, why)
 	}

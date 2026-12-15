@@ -165,7 +165,12 @@ func (m *model) event(e state.Event) string {
 			return m.p.T(key+"_unseen", user)
 		}
 		return m.p.T(key, user)
-	case "start", "stop", "restart", "setup":
+	case "stop":
+		if e.Detail == api.Crashed {
+			return m.p.T(key+"_crashed", user)
+		}
+		return m.p.T(key, user)
+	case "start", "restart", "setup":
 		return m.p.T(key, user)
 	case "cancel":
 		if e.Detail == "stop" || e.Detail == "restart" {

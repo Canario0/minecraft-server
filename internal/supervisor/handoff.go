@@ -117,8 +117,8 @@ func Adopt(o Options, parts Parts) (*Supervisor, error) {
 		started = snap.Since
 	}
 	p := &process{
-		collected: make(chan struct{}),
-		os:        proc, started: started, stdin: input{f: parts.Stdin, held: true}, stdout: parts.Stdout, read: read,
+		collected: make(chan struct{}), settled: make(chan struct{}),
+		os: proc, started: started, stdin: input{f: parts.Stdin, held: true}, stdout: parts.Stdout, read: read,
 		console: &console{pending: parts.Pending, cut: parts.Cut},
 		ready:   true, crashed: parts.Crashed, report: parts.Report,
 	}

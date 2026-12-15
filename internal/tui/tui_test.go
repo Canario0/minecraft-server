@@ -194,9 +194,10 @@ func TestCancelInTheHistory(t *testing.T) {
 
 func TestForceInTheHistory(t *testing.T) {
 	s := newService()
-	s.st.History = []state.Event{event(0, "ana", "kill", ""), event(0, "luis", "kill", api.Unseen)}
+	s.st.History = []state.Event{event(0, "ana", "kill", ""), event(0, "luis", "kill", api.Unseen), event(0, "eva", "stop", api.Crashed)}
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("ana forced Minecraft to end", "luis forced Minecraft to end; it is not known whether it had saved")
+	r.shows("ana forced Minecraft to end", "luis tried to force Minecraft to end; it may not have saved",
+		"eva kept Minecraft stopped after it had crashed")
 }
 
 func (r *rig) accepts() {

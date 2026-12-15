@@ -675,27 +675,68 @@ func TestOneChangeAtATime(t *testing.T) {
 func TestKillDuringStart(t *testing.T) {
 	_, r, started := waiting(t)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started}) // it waits to start again, without Java
-	if err != nil || k.Forced || k.Outcome != api.Ended {
-		t.Errorf("%+v %v: there was nothing to end", k, err)
+	if err != nil || k.Forced || k.Outcome != api.Crashed {
+		t.Errorf("%+v %v: there was nothing to end, after a crash", k, err)
 	}
 	wantKey(t, <-started, "supervisor.start_cancelled")
 	r.until("stopped")
-	if e := r.status().History[0]; e.Action != "stop" {
+	if e := r.status().History[0]; e.Action != "stop" || e.Detail != api.Crashed {
 		t.Errorf("it is remembered as %+v", e)
 	}
 }
 
 // holdExit makes the next Java that ends wait, before it is collected, until release is
-// closed. exited is closed when it is there.
-func (m *machine) holdExit() (exited, release chan struct{}) {
+// closed. exited is closed when it is there. If known, this service knows by then that
+// Java has ended; if not, Java has ended and nothing here knows it yet.
+func (m *machine) holdExit(known bool) (exited, release chan struct{}) {
 	exited, release = make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	m.o.exited = func(known bool) {
-		if known {
+	m.o.exited = func(k bool) {
+		if k == known {
 			once.Do(func() { close(exited); <-release })
 		}
 	}
 	return exited, release
+}
+
+// releaseDuring closes release while a Kill that comes now waits to see Java end, after it
+// has found Java as it was held.
+func releaseDuring(release chan struct{}) {
+	time.AfterFunc(300*time.Millisecond, func() { close(release) })
+}
+
+// A force right after a crash, noticed or not, leaves Minecraft stopped: the crash counts
+// and the history says who kept it stopped.
+func TestForceAfterACrash(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		t.Run(fmt.Sprint(known), func(t *testing.T) { forceAfterACrash(t, known) })
+	}
+}
+
+func forceAfterACrash(t *testing.T, known bool) {
+	{
+		m := newMachine(t)
+		m.install()
+		exited, release := m.holdExit(known)
+		r := m.boot()
+		r.until("running")
+		_, err := r.Command(t.Context(), "crash")
+		must(t, err)
+		<-exited
+		releaseDuring(release)
+		k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
+		if err != nil || k.Outcome != api.Crashed || k.Forced {
+			t.Errorf("known %v: %+v %v", known, k, err)
+		}
+		r.until("stopped")
+		st, saved := r.status(), m.state().Get()
+		if len(st.History) == 0 || st.History[0].Action != "stop" || st.History[0].Detail != api.Crashed {
+			t.Errorf("known %v: it is remembered as %+v", known, st.History)
+		}
+		if len(saved.Crashes) != 1 || !saved.StoppedOnPurpose || st.Reason.Key != "supervisor.crashed" {
+			t.Errorf("known %v: %+v %+v", known, saved, st.Reason)
+		}
+	}
 }
 
 // When Java is not seen to end in time, nobody is told that it was or was not forced:
@@ -703,7 +744,7 @@ func (m *machine) holdExit() (exited, release chan struct{}) {
 func TestKillThatIsNotSeen(t *testing.T) {
 	m := newMachine(t)
 	m.install()
-	_, release := m.holdExit()
+	_, release := m.holdExit(true)
 	m.o.killSeen = 100 * time.Millisecond
 	r := m.boot()
 	r.until("running")
@@ -719,18 +760,24 @@ func TestKillThatIsNotSeen(t *testing.T) {
 }
 
 // A force that replaces a restart keeps Minecraft stopped also if Java had just ended by
-// itself, and the history says who did it.
+// itself, noticed or not, and the history says who did it.
 func TestForceAfterTheRestartsJavaEnded(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		t.Run(fmt.Sprint(known), func(t *testing.T) { forceAfterTheRestartsJavaEnded(t, known) })
+	}
+}
+
+func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	m := newMachine(t)
 	m.install()
-	exited, release := m.holdExit()
+	exited, release := m.holdExit(known)
 	r := m.boot()
 	r.until("running")
 	restarted := make(chan error, 1)
 	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{Now: true}) }()
 	<-exited
+	releaseDuring(release)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
-	close(release)
 	if err != nil || k.Outcome != api.Ended || k.Forced {
 		t.Errorf("%+v %v", k, err)
 	}

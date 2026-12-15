@@ -298,9 +298,10 @@ func (s *Supervisor) Kill() error {
 type Killing struct {
 	// Cancelled is true if there was no Java: it was going to be launched, and it will not.
 	Cancelled bool
-	// Kept is true if Java had ended by itself during a Halt, which is then a stop.
-	Kept bool
-	p    *process // the Java that got the signal, or nil
+	// Kept is true if it came during a Halt, which is then a stop.
+	Kept    bool
+	p       *process // the Java that got the force, or nil
+	crashed bool     // there was no Java because the last one had crashed
 }
 
 // Outcome is what a force did, as far as it is known.
@@ -309,25 +310,32 @@ type Outcome int
 const (
 	// Unseen is when Java has not been seen to end: it may be stuck in the system, or
 	// it may have ended by itself just before.
-	Unseen Outcome = iota
-	Forced         // Java ended because of the force, without saving
-	Ended          // Java had ended by itself, or there was none
+	Unseen  Outcome = iota
+	Forced          // Java ended because of the force, without saving
+	Ended           // Java had ended by itself, or there was none
+	Crashed         // Java had crashed by itself, or had crashed and was not launched again yet
 )
 
 func (o Outcome) String() string {
-	return [...]string{Unseen: "unseen", Forced: "forced", Ended: "ended"}[o]
+	return [...]string{Unseen: "unseen", Forced: "forced", Ended: "ended", Crashed: "crashed"}[o]
 }
 
-// Outcome says whether Java ended because of the signal, and not by itself, waiting
-// until it is seen or ctx ends.
+// Outcome says whether Java ended because of the signal, or by itself, or had crashed,
+// waiting until it is seen or ctx ends.
 func (k Killing) Outcome(ctx context.Context) Outcome {
 	if k.p == nil {
+		if k.crashed {
+			return Crashed
+		}
 		return Ended
 	}
 	select {
-	case <-k.p.collected:
-		if k.p.last.signal == syscall.SIGKILL {
+	case <-k.p.settled:
+		switch {
+		case k.p.killed && k.p.last.signal == syscall.SIGKILL:
 			return Forced
+		case k.p.crash:
+			return Crashed
 		}
 		return Ended
 	case <-ctx.Done():
@@ -335,12 +343,12 @@ func (k Killing) Outcome(ctx context.Context) Outcome {
 	}
 }
 
-// KillIf is Kill, unless allow returns an error, which it returns. If Java has already
-// ended by itself it does nothing else: that is seen as if there had been no Kill, except
-// that a Halt in progress becomes a stop, unless again: see Killing.Kept. allow gets
-// the state in which Java would be ended, without RSSBytes: nothing can change meanwhile.
-// It must not call s. If again is true this is only a help for a Halt, and is remembered
-// like it.
+// KillIf is Kill, unless allow returns an error, which it returns. Java may have ended by
+// itself just before: then it stays stopped all the same, and if it had crashed that is
+// recorded as a crash. A Halt in progress becomes a stop, unless again: see Killing.Kept.
+// allow gets the state in which Java would be ended, without RSSBytes: nothing can change
+// meanwhile. It must not call s. If again is true this is only a help for a Halt, and is
+// remembered like it.
 func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (k Killing, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -354,27 +362,21 @@ func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (k Kil
 	if err != nil {
 		return k, err
 	}
-	ended := func() (Killing, error) {
-		if ss := s.session; ss.ending && ss.intent == startAgain && !again && !s.closed {
-			s.end(ss, stayDown)
-			k.Kept = true
-		}
-		return k, nil
-	}
+	ss := s.session
+	k.Kept = ss.ending && ss.intent == startAgain && !again && !s.closed
 	switch p := s.proc; {
 	case p == nil:
-		k.Cancelled = true
-	case p.exited:
-		return ended()
+		k.Cancelled, k.crashed = true, ss.crashed
 	default:
-		err := p.os.Kill()
-		if errors.Is(err, os.ErrProcessDone) {
-			return ended()
+		if !p.exited {
+			switch err := p.os.Kill(); {
+			case err == nil:
+				p.killed = true
+			case !errors.Is(err, os.ErrProcessDone): // it has just ended by itself
+				return Killing{}, &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}
+			}
 		}
-		if err != nil {
-			return k, &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}
-		}
-		k.p, p.killed = p, true
+		k.p, p.forced = p, true
 	}
 	in := stayDown
 	if s.closed {
@@ -382,7 +384,7 @@ func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (k Kil
 	} else if again {
 		in = startAgain
 	}
-	s.end(s.session, in)
+	s.end(ss, in)
 	return k, nil
 }
 

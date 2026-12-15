@@ -204,6 +204,11 @@ func (f *progress) done(m *model) *ending {
 		e.text = m.p.T("cli.not_forced") + "."
 	case api.Unseen:
 		e.text, e.stays = m.p.T("cli.force_unseen")+".", true
+	case api.Crashed:
+		e.text, e.stays = m.p.T("cli.force_crashed")+".", true
+		if f.name != "restart" { // a restart goes on
+			e.text += " " + m.p.T("cli.stays_stopped") + "."
+		}
 	}
 	return e
 }
@@ -292,9 +297,10 @@ func (f *progress) killed(m *model, k api.Killed, err error) {
 }
 
 // surest is what two forces of one stop did together: if one forced it, it was forced;
-// if not, and one was not seen, it is not known.
+// if not, and one found that it had crashed, it had; if not, and one was not seen, it is
+// not known.
 func surest(a, b string) string {
-	for _, o := range []string{api.Forced, api.Unseen, api.Ended} {
+	for _, o := range []string{api.Forced, api.Crashed, api.Unseen, api.Ended} {
 		if a == o || b == o {
 			return o
 		}

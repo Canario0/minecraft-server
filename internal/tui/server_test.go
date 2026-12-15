@@ -639,9 +639,10 @@ func TestForce(t *testing.T) {
 // stopped by itself, or that nobody knows, which it says at once, since it may not end.
 func TestForceSaysWhatItKnows(t *testing.T) {
 	for outcome, want := range map[string]string{
-		api.Forced: "Minecraft has been ended without saving the world.",
-		api.Ended:  "Minecraft has stopped without being forced.",
-		api.Unseen: "It is not known whether Minecraft has been forced to end or had ended by itself, so it may not have saved the world.",
+		api.Forced:  "Minecraft has been ended without saving the world.",
+		api.Ended:   "Minecraft has stopped without being forced.",
+		api.Unseen:  "It is not known whether Minecraft has been forced to end or had ended by itself, so it may not have saved the world.",
+		api.Crashed: "Minecraft had crashed before being forced, so it may not have saved the last part. It stays stopped.",
 	} {
 		r, s := overdue(t, "en", "")
 		s.change(func() { s.outcome = outcome })
@@ -652,11 +653,22 @@ func TestForceSaysWhatItKnows(t *testing.T) {
 		}
 		s.ends("stopped")
 		r.shows("Minecraft has stopped", want)
-		for other, text := range map[string]string{api.Forced: "without saving", api.Ended: "without being forced", api.Unseen: "not known"} {
+		for other, text := range map[string]string{api.Forced: "without saving", api.Ended: "without being forced", api.Unseen: "not known", api.Crashed: "crashed"} {
 			if other != outcome && r.says(text) {
 				t.Errorf("%s: it says %q\n%s", outcome, text, r.text())
 			}
 		}
+	}
+}
+
+// After a restart that goes on, a crash before the force is said without saying that it
+// stays stopped, because it does not.
+func TestForcedRestartAfterACrash(t *testing.T) {
+	r := newRig(t, newService(), "es", 80, 24)
+	f := &progress{name: "restart", forced: api.Crashed}
+	want := "Minecraft se había caído antes de forzarlo, así que puede que no guardara lo último."
+	if e := f.done(r.m); e.text != want {
+		t.Errorf("%q, want %q", e.text, want)
 	}
 }
 

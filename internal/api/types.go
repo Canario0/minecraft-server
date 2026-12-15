@@ -91,7 +91,8 @@ type KillOptions struct {
 
 // Killed is what a kill has done.
 type Killed struct {
-	// Outcome is Forced, Ended or Unseen. An older service does not say it.
+	// Outcome is Forced, Ended, Unseen or Crashed. An older service does not say it, and an
+	// older client takes Crashed for Ended.
 	Outcome string `json:"outcome,omitempty"`
 	// Forced is whether Minecraft has been ended without saving, for an older client.
 	Forced bool `json:"forced"`
@@ -99,11 +100,13 @@ type Killed struct {
 
 // What a kill has done: Minecraft has been ended without saving; or it had already
 // ended by itself, or it has been stopped like always (see Client.Kill); or it had not
-// been seen to end when the service stopped waiting, so nobody knows whether it saved.
+// been seen to end when the service stopped waiting, so nobody knows whether it saved;
+// or it had crashed by itself before, and it stays stopped unless a restart goes on.
 const (
-	Forced = "forced"
-	Ended  = "ended"
-	Unseen = "unseen"
+	Forced  = "forced"
+	Ended   = "ended"
+	Unseen  = "unseen"
+	Crashed = "crashed"
 )
 
 // Result is Outcome, also from an older service.

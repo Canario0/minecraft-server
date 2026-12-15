@@ -87,9 +87,12 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 			return err
 		}
 		if st.Phase != string(supervisor.Stopping) && !restarting(st) {
-			if k.Result() == api.Forced {
+			switch k.Result() {
+			case api.Forced:
 				a.say("cli.forced")
-			} else {
+			case api.Crashed:
+				fmt.Fprintln(a.out, a.text.T("cli.force_crashed")+". "+a.text.T("cli.stays_stopped"))
+			default:
 				a.say("cli.not_forced")
 			}
 			return nil

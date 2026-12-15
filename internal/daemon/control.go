@@ -169,8 +169,8 @@ func (d *daemon) startAgain(op *operation, err error) error {
 // Kill is for a person, who saw in the status a Minecraft launched at o.Started. It is not
 // an operation: it must work when one is stuck. Minecraft stays stopped, so it replaces a
 // restart like a stop does, unless o names that restart: then it is how it gets done.
-// The answer says whether Java ended because of it, or by itself just before, or whether
-// that is not known because it has not been seen to end yet.
+// The answer says whether Java ended because of it, or by itself just before, or had crashed
+// by itself, or whether that is not known because it has not been seen to end yet.
 func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 	k, err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
 		if !snap.Started.Equal(o.Started) {
@@ -201,6 +201,12 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 	case outcome == supervisor.Unseen:
 		d.record(user, "kill", api.Unseen)
 		return api.Killed{Outcome: api.Unseen}, nil
+	case outcome == supervisor.Crashed:
+		// It had crashed by itself, and the force keeps it stopped, unless a restart goes on.
+		if o.Restart == "" {
+			d.record(user, opStop, api.Crashed)
+		}
+		return api.Killed{Outcome: api.Crashed}, nil
 	case k.Cancelled && o.Restart == "", k.Kept:
 		// It was going to start again, and it will not.
 		d.record(user, opStop, "")

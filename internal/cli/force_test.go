@@ -67,13 +67,15 @@ func TestStopForce(t *testing.T) {
 
 // What it says before is what it asks for, and what it says after is what happened.
 func TestStopForceSaysWhatHappened(t *testing.T) {
-	for lang, tt := range map[string]struct{ before, forced, saved, unseen string }{
+	for lang, tt := range map[string]struct{ before, forced, saved, unseen, crashed string }{
 		"en": {"Forcing Minecraft to stop\n", "Minecraft has been ended without saving the world\n", "Minecraft has stopped without being forced\n",
-			"It is not known whether Minecraft has been forced to end or had ended by itself, so it may not have saved the world. To see how it is: mcsctl status\n"},
+			"It is not known whether Minecraft has been forced to end or had ended by itself, so it may not have saved the world. To see how it is: mcsctl status\n",
+			"Minecraft had crashed before being forced, so it may not have saved the last part. It stays stopped\n"},
 		"es": {"Forzando la parada de Minecraft\n", "Minecraft se ha cerrado sin guardar el mundo\n", "Minecraft se ha parado sin tener que forzarlo\n",
-			"No se sabe si Minecraft se ha cerrado a la fuerza o ya había terminado solo, así que puede que no haya guardado el mundo. Para ver cómo está: mcsctl status\n"},
+			"No se sabe si Minecraft se ha cerrado a la fuerza o ya había terminado solo, así que puede que no haya guardado el mundo. Para ver cómo está: mcsctl status\n",
+			"Minecraft se había caído antes de forzarlo, así que puede que no guardara lo último. Se queda parado\n"},
 	} {
-		for _, outcome := range []string{"", api.Forced, api.Ended, api.Unseen} {
+		for _, outcome := range []string{"", api.Forced, api.Ended, api.Unseen, api.Crashed} {
 			for _, saved := range []bool{false, true} {
 				if outcome != "" && saved {
 					continue // only an older service says it so
@@ -104,6 +106,8 @@ func TestStopForceSaysWhatHappened(t *testing.T) {
 					want = tt.before + tt.saved
 				case outcome == api.Unseen:
 					want, wantCode = tt.before+tt.unseen, 1
+				case outcome == api.Crashed:
+					want = tt.before + tt.crashed
 				}
 				if got := out.String(); code != wantCode || got != want {
 					t.Errorf("%s, %q, saved %v: %d %q, want %q", lang, outcome, saved, code, got, want)
