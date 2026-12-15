@@ -469,6 +469,13 @@ func TestSetupState(t *testing.T) {
 			must(t, os.Mkdir(m.p.ServerDir, 0o755))
 			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
 		}, api.SetupForeign, nil},
+		// Our server with a problem, which the status explains: never somebody else's.
+		{"a server with its settings and a broken manifest", func(m *machine) {
+			m.install()
+			m.writeConfig("[server]\nmemory = \"1G\"\n")
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
+		}, "", nil},
+		{"an empty lost+found", func(m *machine) { must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "lost+found"), 0o700)) }, api.SetupNew, nil},
 		{"a server with its settings", func(m *machine) {
 			m.install()
 			m.writeConfig("[server]\nmemory = \"1G\"\n")
@@ -480,8 +487,12 @@ func TestSetupState(t *testing.T) {
 			m := newMachine(t)
 			tt.prepare(m)
 			r := m.boot()
-			if st := r.status(); st.Setup != tt.want {
+			st := r.status()
+			if st.Setup != tt.want {
 				t.Errorf("status %q, want %q", st.Setup, tt.want)
+			}
+			if strings.Contains(tt.name, "broken") && st.Reason.Key != "instance.unreadable" {
+				t.Errorf("reason %+v", st.Reason)
 			}
 			o, err := r.SetupOptions(t.Context(), "fabric", false)
 			must(t, err)
@@ -489,6 +500,53 @@ func TestSetupState(t *testing.T) {
 				t.Errorf("options %+v, found %+v", o, o.Found)
 			}
 		})
+	}
+}
+
+// A setup on a disk of its own leaves its lost+found where it is.
+func TestSetupBesideLostAndFound(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	lost := filepath.Join(m.p.ServerDir, "lost+found")
+	must(t, os.MkdirAll(lost, 0o700))
+	_, err := m.boot().setup(request())
+	must(t, err)
+	if info, err := os.Stat(lost); err != nil || !info.IsDir() {
+		t.Errorf("lost+found: %v, %v", info, err)
+	}
+}
+
+// While a setup places its files, the status says what it found when it began, with
+// the setup in progress: never "foreign" or "recover" for the files of that setup.
+func TestSetupStateDuringSetup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	var r *running
+	var seen []string
+	m.o.loaders = installer{m.down, func(loader.Release) error {
+		look := func(when string) {
+			st := r.status()
+			if st.Operation == nil || st.Operation.Name != "setup" {
+				t.Errorf("%s: operation %+v", when, st.Operation)
+			}
+			seen = append(seen, when+" "+st.Setup)
+		}
+		look("placed") // the manifest is there, and there are no settings yet
+		manifest := filepath.Join(m.p.ServerDir, "mcsctl.json")
+		hidden := filepath.Join(filepath.Dir(m.p.ServerDir), "manifest")
+		must(t, os.Rename(manifest, hidden)) // as while the files are moved in, before the manifest
+		look("placing")
+		must(t, os.Rename(hidden, manifest))
+		return nil
+	}}
+	r = m.boot()
+	_, err := r.setup(request())
+	must(t, err)
+	if want := []string{"placed new", "placing new"}; !slices.Equal(seen, want) {
+		t.Errorf("seen %q, want %q", seen, want)
+	}
+	if st := r.status(); st.Setup != "" || st.Operation != nil {
+		t.Errorf("after: %+v", st)
 	}
 }
 
@@ -830,6 +888,14 @@ func TestSetupNeverOverAnother(t *testing.T) {
 			m.writeConfig("[server]\nmemory = \"1G\"\n")
 			m.saveState(stoppedNow(t))
 		}, "setup.exists"},
+		{"configured, with a broken manifest", func(m *machine) {
+			m.install()
+			m.writeConfig("[server]\nmemory = \"1G\"\n")
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
+		}, "setup.exists_broken"},
+		{"a lost+found with something", func(m *machine) {
+			must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "lost+found", "#12"), 0o755))
+		}, "loader.not_empty"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

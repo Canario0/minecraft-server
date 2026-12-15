@@ -291,7 +291,34 @@ func TestFoundServer(t *testing.T) {
 			return dir
 		}(), "new", Manifest{}},
 		{"a server of mcsctl", server, "server", m},
-		{"a broken manifest", broken, "foreign", Manifest{}},
+		// mcsctl's, with a problem: the caller decides with its settings.
+		{"a broken manifest", broken, "broken", Manifest{}},
+		// An ext4 disk mounted on the folder has one, which only root can read.
+		{"an empty lost+found", func() string {
+			dir := t.TempDir()
+			os.Mkdir(filepath.Join(dir, "lost+found"), 0o700)
+			return dir
+		}(), "new", Manifest{}},
+		{"a lost+found with something", func() string {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "lost+found", "#1234"), []byte("x"))
+			return dir
+		}(), "foreign", Manifest{}},
+		{"a lost+found that is a file", func() string {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "lost+found"), nil)
+			return dir
+		}(), "foreign", Manifest{}},
+		{"lost+found deeper down", func() string {
+			dir := t.TempDir()
+			os.MkdirAll(filepath.Join(dir, "world", "lost+found"), 0o755)
+			return dir
+		}(), "foreign", Manifest{}},
+		{"a hidden file of an operating system", func() string {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, ".DS_Store"), nil)
+			return dir
+		}(), "foreign", Manifest{}},
 		{"any file", func() string {
 			dir := t.TempDir()
 			write(t, filepath.Join(dir, "notes.txt"), nil)
@@ -314,5 +341,27 @@ func TestFoundServer(t *testing.T) {
 	write(t, file, nil)
 	if got, _, err := FoundServer(file); err == nil {
 		t.Errorf("a file: %q", got)
+	}
+}
+
+// A lost+found that cannot be read is root's, as on a disk of its own; nothing
+// of a server is in it, and it is left as it is.
+func TestFoundServerUnreadableLostAndFound(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	dir := t.TempDir()
+	lost := filepath.Join(dir, "lost+found")
+	write(t, filepath.Join(lost, "#1234"), []byte("x"))
+	if err := os.Chmod(lost, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(lost, 0o700) })
+	if got, _, err := FoundServer(dir); err != nil || got != "new" {
+		t.Errorf("%q, %v", got, err)
+	}
+	info, err := os.Stat(lost)
+	if err != nil || info.Mode().Perm() != 0 {
+		t.Errorf("it changed: %v, %v", info, err)
 	}
 }

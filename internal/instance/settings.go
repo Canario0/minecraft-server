@@ -133,11 +133,26 @@ func writeBaseline(dir string, open bool) (name string, err error) {
 	return f.Name(), nil
 }
 
-// FoundServer says what there is in dir: "new" when there is nothing (dir is
-// missing, empty, or has only what a killed setup leaves), "server" when there
-// is a server of mcsctl, whose valid manifest is m, and "foreign" when there is
-// anything else, also a manifest that is not valid. err is for a dir that cannot
-// be read.
+// Unused reports whether e, an entry of dir, leaves dir as good as empty for a
+// new server: the .mcsctl folder and the leftovers of a killed setup, and a
+// lost+found folder, which a disk mounted on dir has, as long as it is empty or
+// is not ours to read (fsck makes it for root). None of them is ever removed.
+func Unused(dir string, e fs.DirEntry) bool {
+	switch {
+	case e.Name() == ".mcsctl" && e.IsDir(), IsLeftover(e):
+		return true
+	case e.Name() != "lost+found" || !e.IsDir():
+		return false
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, e.Name()))
+	return errors.Is(err, os.ErrPermission) || err == nil && len(entries) == 0
+}
+
+// FoundServer says what there is in dir: "new" when there is nothing that
+// counts (see Unused), "server" when there is a server of mcsctl, whose valid
+// manifest is m, "broken" when there is a manifest of mcsctl that is not valid,
+// and "foreign" when there is anything else. err is for a dir that cannot be
+// read.
 func FoundServer(dir string) (state string, m Manifest, err error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -151,11 +166,10 @@ func FoundServer(dir string) (state string, m Manifest, err error) {
 	case err == nil:
 		return "server", m, nil
 	case !errors.Is(err, os.ErrNotExist):
-		return "foreign", Manifest{}, nil
+		return "broken", Manifest{}, nil
 	}
 	for _, e := range entries {
-		// Those are what a killed setup leaves.
-		if !(e.Name() == ".mcsctl" && e.IsDir()) && !IsLeftover(e) {
+		if !Unused(dir, e) {
 			return "foreign", m, nil
 		}
 	}

@@ -109,13 +109,21 @@ func (d *daemon) setupState() (string, instance.Manifest, error) {
 		return "", m, err
 	case found == "new":
 		return api.SetupNew, m, nil
-	case found != "server":
+	case found == "foreign":
 		return api.SetupForeign, m, nil
 	}
 	// A configuration that cannot be read is a problem of its own, in the warnings.
-	if _, err := os.Stat(d.p.Config); errors.Is(err, os.ErrNotExist) {
+	_, err = os.Stat(d.p.Config)
+	switch {
+	case found == "server" && errors.Is(err, os.ErrNotExist):
 		return api.SetupRecover, m, nil
+	case found == "broken" && errors.Is(err, os.ErrNotExist):
+		// Perhaps a setup killed while it placed the manifest: nothing says that
+		// what is there is a server, so nothing is created over it.
+		return api.SetupForeign, m, nil
 	}
+	// Our server, perhaps with a broken manifest, which the status gives as the
+	// reason: never somebody else's.
 	return "", m, nil
 }
 
@@ -221,6 +229,8 @@ func (d *daemon) checkNew() error {
 		return nil
 	case state == api.SetupRecover:
 		return api.Fail(http.StatusConflict, "setup.exists_unconfigured", dir, m.GameVersion)
+	case state == "" && m.GameVersion == "": // its manifest is broken
+		return api.Fail(http.StatusConflict, "setup.exists_broken", dir)
 	case state == "":
 		return api.Fail(http.StatusConflict, "setup.exists", dir, m.GameVersion)
 	}
@@ -273,12 +283,15 @@ func (d *daemon) Setup(ctx context.Context, user string, r api.SetupRequest, on 
 		d.ops.end(op)
 		return err
 	}
+	// The files that it places, before its settings, are not another server.
+	d.creating.Store(true)
 
 	progress := make(chan api.Progress, 64)
 	result := make(chan error, 1)
 	d.background(opSetup, func() {
 		err := error(api.Fail(http.StatusInternalServerError, "api.internal")) // if it panics
 		defer func() {
+			d.creating.Store(false) // before the operation ends, so the status never shows neither
 			d.ops.end(op)
 			result <- err
 		}()

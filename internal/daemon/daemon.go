@@ -139,6 +139,7 @@ type daemon struct {
 	learning learning // the commands of the game
 
 	versions versionLists // for the setup
+	creating atomic.Bool  // a setup that found a new folder is in progress
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }

@@ -182,6 +182,7 @@ var en = map[string]string{
 	"setup.memory":              "%s is not a valid memory size; use one like 512M or 6G",
 	"setup.admin":               "%s is not a valid player name: it must have 3 to 16 letters, digits or underscores",
 	"setup.exists":              "there is already a server in %s, with Minecraft %s",
+	"setup.exists_broken":       "there is already a server in %s, but its manifest is not valid; see why with: mcsctl status",
 	"setup.config_failed":       "the server is installed, but its settings could not be saved in %s. You can start it with: mcsctl start",
 	"setup.config_kept":         "%s already exists and was not changed: its memory setting is %s",
 	"setup.exists_unconfigured": "there is already a server in %s, with Minecraft %s, but without its settings; to keep it and write them: mcsctl setup --recover",
