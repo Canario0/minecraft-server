@@ -86,20 +86,40 @@ their layers, so the next run is faster (`docker builder prune` removes them).
 
 On a server, `mcsctl serve` runs as the `minecraft` user from `packaging/mcsctl.service`,
 with the program at `/usr/bin/mcsctl`. The package will need `procps`. Until there is a
-package, prepare the machine by hand: the unit does not start unless the `minecraft` user,
-`/opt/minecraft` and `/etc/mcsctl` exist, and the two folders have to be the user's.
+package, prepare the machine by hand: the unit does not start unless the `minecraft` user
+and `/etc/mcsctl` exist, and that folder has to be the user's. systemd makes
+`/var/lib/mcsctl` for the service at every start; the server goes in
+`/var/lib/mcsctl/minecraft`, which the service makes, and the backups in
+`/var/lib/mcsctl/backups`.
 
 ```bash
 id minecraft || sudo useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin minecraft
-sudo install -d -o minecraft -g minecraft /opt/minecraft /etc/mcsctl
+sudo install -d -o minecraft -g minecraft /etc/mcsctl
 sudo install -m 755 ./mcsctl /usr/bin/mcsctl
 sudo install -m 644 packaging/mcsctl.service /etc/systemd/system/mcsctl.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now mcsctl
 ```
 
-`setup` needs `/opt/minecraft` empty, so this is not for a machine where the scripts above
-already run a server.
+`setup` needs `/var/lib/mcsctl/minecraft` empty.
+
+### Start over
+
+To remove the server and its world and set up a new one:
+
+```bash
+sudo systemctl stop mcsctl
+sudo rm -rf /var/lib/mcsctl/minecraft
+sudo systemctl start mcsctl
+```
+
+Then `mcsctl` offers the setup again. If the folder is removed while Minecraft runs, the
+service makes it again by itself once Minecraft is stopped. Minecraft writes part of its world
+back when it stops; the service moves that to
+`/var/lib/mcsctl/minecraft.written-after-removal-DATE`, which you can remove. If the whole `/var/lib/mcsctl`
+is removed, the service cannot write in it until it starts again: it does so by itself
+when Minecraft is not running, and otherwise `mcsctl status` says to run
+`sudo systemctl restart mcsctl`.
 
 People in the `minecraft` group can use every command; right after `usermod -aG minecraft`,
 before logging in again, `mcsctl` uses `sg` to get the group by itself.
@@ -118,7 +138,7 @@ mcsctl                          # the interface, in the Summary tab
 mcsctl logs                     # the last 50 lines of Minecraft's log
 mcsctl logs -n 200 -f           # the last 200, then new ones until Ctrl+C
 mcsctl logs --level warn --grep joined
-mcsctl cmd "whitelist add Ana"  # send a command and print the answer
+mcsctl cmd "whitelist add Ana"  # send a command and print what Minecraft says right after
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
 mcsctl restart
@@ -159,10 +179,17 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 The bar at the bottom names first the key for what has the focus, and last how to quit. A
 pop-up takes only its own keys, Ctrl+C too, until it is answered; a click does what the
 focus and Enter would. Red is for what acts on the server: stop, restart and force.
-On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, End is Fn+→.
+On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, Home is Fn+←, End is Fn+→.
+
+In the onboarding the versions are one list, the newest first under the name of each
+series, with the newest stable one chosen. ↓ and PgDn go on into the older ones, which
+are asked for as they come near; Home and End go to the newest and the oldest. Nothing is
+written: `mcsctl setup --version` takes any version.
 
 The Console is a shell: Tab completes a command (again for the next candidate, Esc to
-undo), ↑ and ↓ bring back the commands sent before, and digits are text. Its log scrolls
+undo, Enter to keep it; the next Enter sends the line), ↑ and ↓ bring back the commands
+sent before, and digits are text. Shift+Tab leaves it for the tabs, and the bar always says
+so. Its log scrolls
 with PgUp / PgDn (on a Mac, Fn+↑ / Fn+↓), Shift+↑ / Shift+↓, and Ctrl+End (Ctrl+Fn+→) goes
 back to the newest lines. Ctrl+F filters the log and Ctrl+L chooses the level.
 
@@ -183,7 +210,8 @@ during the countdown. If Minecraft does not stop, it offers to force it.
 In the Settings tab a change is not saved at once: it is marked with ●, and while there
 is one the foot of the box counts them and has two buttons, Save and Discard. Tab goes
 from any setting to Save, Tab again to Discard; Shift+Tab goes back; ← and → choose too;
-Enter presses the button, and Esc goes back to the setting. The arrows ↑ ↓ never reach
+Enter presses the button, and Esc goes back to the setting. A setting of text takes what
+is typed as soon as it has the focus; Esc undoes it, and ↑ ↓ or Tab leave it in the draft. The arrows ↑ ↓ never reach
 them, and PgUp / PgDn page through the settings. Ctrl+O saves from anywhere in the tab, and Ctrl+E opens server.properties in the
 editor. Save writes all of it, or nothing if a value is not valid or a file has changed
 meanwhile. Leaving the tab, the server menu and quitting ask first. `mcsctl config set`
@@ -203,7 +231,7 @@ Nothing is forced by itself. When the service itself stops (`systemctl stop`, sh
 machine down), it gives Minecraft at least 5 minutes to save the world, or `stop_timeout`
 if that is longer, and tells systemd to wait for it.
 
-Minecraft keeps its logs in `/opt/minecraft/logs`, with up to 7 old ones per day.
+Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`, with up to 7 old ones per day.
 
 ### Updating mcsctl
 

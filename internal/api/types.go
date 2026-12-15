@@ -6,6 +6,7 @@ package api
 import (
 	"crypto/rand"
 	"errors"
+	"io/fs"
 	"net/http"
 	"strings"
 	"time"
@@ -236,8 +237,10 @@ type SetupOptions struct {
 	Loaders []string `json:"loaders"`
 	Loader  string   `json:"loader"` // the one that Versions are of
 	// Versions are the newest first, at most MaxVersions. They include test versions
-	// only if they were asked for.
-	Versions []string `json:"versions"`
+	// only if they were asked for. MoreVersions says that there are older ones, which
+	// SetupVersions has.
+	Versions     []string `json:"versions"`
+	MoreVersions bool     `json:"more_versions,omitempty"`
 	// VersionsError says why there are no Versions. It can be asked again.
 	VersionsError []i18n.Message `json:"versions_error,omitempty"`
 	MemoryTotal   uint64         `json:"memory_total"`    // bytes, or what a cgroup limits it to; 0 if not known
@@ -247,6 +250,13 @@ type SetupOptions struct {
 	// MaxEntries, with State SetupForeign. EntryCount is how many there are.
 	Entries    []string `json:"entries,omitempty"`
 	EntryCount int      `json:"entry_count,omitempty"`
+}
+
+// SetupVersions are all the game versions of a loader, newest first, as SetupOptions
+// has the first of them.
+type SetupVersions struct {
+	Loader   string   `json:"loader"`
+	Versions []string `json:"versions"`
 }
 
 // MaxEntries is how many names SetupOptions.Entries has, at most.
@@ -338,7 +348,19 @@ func Messages(err error) []i18n.Message {
 	if translatable(err) {
 		return Messages(errors.Unwrap(err))
 	}
-	return []i18n.Message{{Key: "error.other", Args: []string{err.Error()}}}
+	return []i18n.Message{systemMessage(err)}
+}
+
+// systemMessage is err without a translation, said with the words of the person where
+// it is an error of the system: what the system says never reaches them as it is.
+func systemMessage(err error) i18n.Message {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return i18n.Message{Key: "error.path", Args: []string{pe.Path, i18n.Reason(err)}}
+	}
+	if reason := i18n.Reason(err); i18n.IsReason(reason) {
+		return i18n.Message{Key: "error.other", Args: []string{reason}}
+	}
+	return i18n.Message{Key: "error.other", Args: []string{err.Error()}}
 }
 
 // translatable reports whether there is a translation somewhere in err.

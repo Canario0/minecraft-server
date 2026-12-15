@@ -54,10 +54,11 @@ type fakeBackend struct {
 	lines  []string
 	setup  func(ctx context.Context, r SetupRequest, on func(Progress)) error
 	// options and plan answer for SetupOptions and SetupPlan.
-	options func(loader string, unstable bool) (SetupOptions, error)
-	plan    func(loader, version string, unstable bool) (SetupPlan, error)
-	logs    func(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
-	follow  func(ctx context.Context, emit func(logs.Line) error) error // also for searches
+	options  func(loader string, unstable bool) (SetupOptions, error)
+	versions func(loader string, unstable bool) (SetupVersions, error)
+	plan     func(loader, version string, unstable bool) (SetupPlan, error)
+	logs     func(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
+	follow   func(ctx context.Context, emit func(logs.Line) error) error // also for searches
 	// completion is what it answers, and wanted counts the questions.
 	completion atomic.Pointer[complete.Data]
 	wanted     atomic.Int32
@@ -144,6 +145,10 @@ func (b *fakeBackend) Setup(ctx context.Context, user string, r SetupRequest, on
 
 func (b *fakeBackend) SetupOptions(_ context.Context, loader string, unstable bool) (SetupOptions, error) {
 	return b.options(loader, unstable)
+}
+
+func (b *fakeBackend) SetupVersions(_ context.Context, loader string, unstable bool) (SetupVersions, error) {
+	return b.versions(loader, unstable)
 }
 
 func (b *fakeBackend) SetupPlan(_ context.Context, loader, version string, unstable bool) (SetupPlan, error) {
@@ -627,10 +632,11 @@ func TestSetupStreams(t *testing.T) {
 
 func TestSetupOptions(t *testing.T) {
 	want := SetupOptions{
-		State: SetupRecover, Dir: "/opt/minecraft", Loaders: []string{"fabric", "paper"}, Loader: "paper",
+		State: SetupRecover, Dir: "/var/lib/mcsctl/minecraft", Loaders: []string{"fabric", "paper"}, Loader: "paper",
 		VersionsError: []i18n.Message{{Key: "setup.versions_failed", Args: []string{"Paper"}}},
 		MemoryTotal:   8 << 30, MemoryDefault: "6G", Found: &Found{Loader: "fabric", GameVersion: "26.3", World: "mundo"},
-		Entries: []string{"world"}, EntryCount: 2,
+		MoreVersions: true,
+		Entries:      []string{"world"}, EntryCount: 2,
 	}
 	var asked []string
 	b := &fakeBackend{options: func(loader string, unstable bool) (SetupOptions, error) {
@@ -656,6 +662,37 @@ func TestSetupOptions(t *testing.T) {
 	}
 	if want := []string{"paper true", " false", "x&y false"}; !slices.Equal(asked, want) {
 		t.Errorf("asked %q, want %q", asked, want)
+	}
+}
+
+// All the versions of a loader, for the list of the onboarding, once its first ones
+// are not enough.
+func TestSetupVersions(t *testing.T) {
+	want := SetupVersions{Loader: "paper", Versions: []string{"26.4-rc-1", "26.3", "26.2"}}
+	var asked []string
+	b := &fakeBackend{versions: func(loader string, unstable bool) (SetupVersions, error) {
+		asked = append(asked, fmt.Sprint(loader, " ", unstable))
+		if loader == "x&y" {
+			return SetupVersions{}, Fail(http.StatusBadRequest, "loader.unknown", loader)
+		}
+		return want, nil
+	}}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	got, err := c.SetupVersions(t.Context(), "paper", true)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	_, err = c.SetupVersions(t.Context(), "x&y", false)
+	var e *Error
+	if !errors.As(err, &e) || e.Code != http.StatusBadRequest || e.Msgs[0].Key != "loader.unknown" {
+		t.Errorf("got %#v", err)
+	}
+	if want := []string{"paper true", "x&y false"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+	if resp, _ := s.raw(t, "POST", "/v1/setup/versions", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d", resp.StatusCode)
 	}
 }
 

@@ -100,8 +100,8 @@ func (a *app) root() *cobra.Command {
 		Use: "mcsctl", Short: a.text.T("cli.root"), Version: a.version,
 		SilenceErrors: true, SilenceUsage: true,
 		Long:              a.text.T("cli.interface") + "\n\n" + a.text.T("cli.copying"),
-		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
-		Args:              cobra.ArbitraryArgs, // so that unknown commands get here
+		CompletionOptions: cobra.CompletionOptions{HiddenDefaultCmd: true}, // for the package
+		Args:              cobra.ArbitraryArgs,                             // so that unknown commands get here
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return fail("cli.unknown", args[0])

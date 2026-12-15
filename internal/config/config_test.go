@@ -17,7 +17,7 @@ keep_automatic = 3
 keep_before_change = 3
 warn_players = "30s"
 stop_server = false
-dir = "/opt/minecraft-backups"
+dir = "/var/lib/mcsctl/backups"
 
 [server]
 memory = "6G"
@@ -58,7 +58,7 @@ func TestLoadFullExample(t *testing.T) {
 	if c.Server.Memory != "6G" || c.Server.StopTimeout != time.Minute || c.Server.WarnPlayers != 10*time.Second {
 		t.Errorf("server: %+v", c.Server)
 	}
-	if c.Backups.KeepAutomatic != 3 || c.Backups.Every != 24*time.Hour || c.Backups.Dir != "/opt/minecraft-backups" {
+	if c.Backups.KeepAutomatic != 3 || c.Backups.Every != 24*time.Hour || c.Backups.Dir != "/var/lib/mcsctl/backups" {
 		t.Errorf("backups: %+v", c.Backups)
 	}
 	if c.Updates.Mode != "notify" || c.Updates.CheckEvery != 12*time.Hour {

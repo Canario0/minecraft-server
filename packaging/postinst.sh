@@ -115,8 +115,8 @@ undo_remove() {
 case $1 in
 configure)
 	account
-	folder minecraft minecraft 0750 /opt/minecraft
-	folder minecraft minecraft 0750 /opt/minecraft-backups
+	# The server and its backups are in /var/lib/mcsctl, which systemd makes for the
+	# service, and the service makes the rest.
 	folder root minecraft 2770 /etc/mcsctl # empty: the setup writes config.toml
 	if systemd_runs; then
 		systemctl_or_say daemon-reload

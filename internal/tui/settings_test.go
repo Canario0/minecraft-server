@@ -425,7 +425,7 @@ func TestTextEdit(t *testing.T) {
 		t.Errorf("Esc keeps it: %+v", r.m.settings.draft)
 	}
 	r.hides("Pepe!!")
-	r.shows("El server de Pepe", "Enter edit")
+	r.shows("El server de Pepe", "Enter write")
 	if r.m.screen != settingsTab {
 		t.Error("Esc has changed the tab")
 	}
@@ -442,7 +442,7 @@ func TestTextEdit(t *testing.T) {
 	}
 	// With the mark of the restart beside it, a long text is cut; Enter shows all of it.
 	r.toSetting("motd")
-	r.shows("El server de Pep", "needs restart", "Enter edit")
+	r.shows("El server de Pep", "needs restart", "Enter write")
 	if r.m.settings.seen["motd"] != "El server de Pepe!!" {
 		t.Errorf("%q", r.m.settings.seen["motd"])
 	}
@@ -1738,5 +1738,31 @@ func TestSettingsKeysWithoutTheService(t *testing.T) {
 		if !strings.HasPrefix(c, "status") {
 			t.Errorf("asked %q", c)
 		}
+	}
+}
+
+// A setting of text takes what is typed at once, digits too. ↓ leaves it with what was
+// written in the draft; Esc, while writing, leaves it as it was.
+func TestTextSettingTakesTyping(t *testing.T) {
+	t.Parallel()
+	// The bar does not say that Enter is needed first: what is typed is written.
+	es := inSettings(t, newService(), "es", 80, 24)
+	es.toSetting("motd")
+	es.shows("Enter escribir")
+	es.hides("Enter editar")
+	r := inSettings(t, newService(), "en", 80, 24)
+	r.toSetting("motd")
+	r.shows("Enter write")
+	r.keys("backspace", "4", "2")
+	if e := r.m.settings.edit; e == nil || e.input.Value() != "El server de Pep42" {
+		t.Fatalf("not written: %+v", e)
+	}
+	r.keys("esc")
+	if r.m.settings.edit != nil || len(r.m.settings.draft) != 0 || r.m.settings.focus != "motd" {
+		t.Errorf("Esc: draft %v, focus %s", r.m.settings.draft, r.m.settings.focus)
+	}
+	r.keys("x", "down")
+	if got := r.m.settings.draft["motd"]; got != "El server de Pepex" || r.m.settings.focus == "motd" {
+		t.Errorf("↓: draft %q, focus %s", got, r.m.settings.focus)
 	}
 }

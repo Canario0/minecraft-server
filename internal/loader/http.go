@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 const (
@@ -227,17 +229,5 @@ func newSHA1() hash.Hash   { return sha1.New() }
 func newSHA256() hash.Hash { return sha256.New() }
 
 func ioErr(path string, err error) error {
-	reason := err
-	var pe *os.PathError
-	var le *os.LinkError
-	var se *os.SyscallError
-	switch {
-	case errors.As(err, &pe):
-		reason = pe.Err
-	case errors.As(err, &le):
-		reason = le.Err
-	case errors.As(err, &se):
-		reason = se.Err
-	}
-	return &Error{Msg: msg("loader.io", path, reason.Error()), Err: err}
+	return &Error{Msg: msg("loader.io", path, i18n.Reason(err)), Err: err}
 }

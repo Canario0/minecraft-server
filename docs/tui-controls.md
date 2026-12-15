@@ -1,6 +1,6 @@
 # TUI controls
 
-Every screen has three zones: tabs at the top, content in the middle and, when it needs them, a row of buttons at the bottom. Moving around never changes anything. No key ever does something dangerous by surprise. Keys are written out, and they are the same in every language. Everything works without colour (NO_COLOR) and in a 40x10 window.
+Every screen has three zones: tabs at the top, content in the middle and, when it needs them, a row of buttons at the bottom. Moving around never changes anything. No key ever does something dangerous by surprise. Keys are written out, and they are the same in every language. Everything works without colour (NO_COLOR) and in a 40x10 window. On a larger terminal a box is at most 90 columns wide, as tall as its content and centred, with the keys at the foot; only the Console takes the whole screen.
 
 ## Rules
 
@@ -10,36 +10,40 @@ Every screen has three zones: tabs at the top, content in the middle and, when i
 - **←→ change the value under focus, Space toggles, Enter acts.** Changing a value is always a deliberate key, never a side effect of moving.
 - **Esc undoes one step.** It never changes tab, quits or discards, so pressing it is always safe.
 - **Letters are never commands.** Whoever types a letter may be writing, and a stray key must not act.
+- **A focused text field takes what you type** at once, digits too. ↑↓ and Tab still move, Shift+Tab is never written, and Esc first undoes what was written there.
 - **Dangerous actions happen only in pop-ups,** with the focus on Cancel. Pop-ups do not wrap, so one key too many never reaches the dangerous button.
 - **Pop-ups are modal.** Only their own keys work, and the bar names only those: even Ctrl+C waits until the pop-up is answered.
 - **Buttons look the same everywhere:** `[ Label ]` with focus. Red means it acts on the server (stop, restart, force); dropping unsaved edits is not red. Learned once, read everywhere.
 - **The mouse is optional,** and Ctrl+T turns it on and off. Every click has a keyboard path, and a click does what focus plus Enter would.
-- **Mac labels name the keys a Mac has:** PgUp is Fn+↑, End is Fn+→ and Alt is Option. Ctrl stays Ctrl.
-- **The key bar shows the key for the focus first and, outside pop-ups, Ctrl+C last.** Those two never drop off, so nobody is left without a way on or out.
+- **Mac labels name the keys a Mac has:** PgUp is Fn+↑, Home is Fn+←, End is Fn+→ and Alt is Option. Ctrl stays Ctrl.
+- **The key bar shows the key for the focus first and, outside pop-ups, Ctrl+C last.** Those two never drop off, so nobody is left without a way on or out. Two keys that do the same are named once.
 - **The content scrolls to keep the focus visible.** A key never acts on something that cannot be seen.
 
 ## The Console, the one exception
 
 The Console is a shell, so it follows bash: Tab completes, ↑↓ recall earlier commands and digits are text.
 Its log scrolls only with keys that do not type: PgUp/PgDn, Shift+↑↓ and Ctrl+End.
+While candidates are shown, Enter keeps the one written and the next Enter sends the line, as shown.
+The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C; where there is no room, by the keys alone.
 
 ## Keys
 
 | Key | Everywhere | Where it differs |
 |---|---|---|
-| ↑ ↓ | Move inside the content | Console: earlier commands. Pop-up: buttons. Nothing to focus: scroll |
+| ↑ ↓ | Move inside the content | Past the first or last focus, or nothing to focus: scroll. Console: earlier commands. Pop-up: buttons |
 | ← → | Change the value under focus | Tab bar, button row, pop-up: choose. Text: cursor |
 | Space | Toggle a box, or choose an option | Text: a space |
-| Enter | Act: press, edit, toggle, choose and go on | Console: send |
+| Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written |
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | |
 | 1…N | Open a tab | Text and Console: text |
-| Esc | Undo one step | Pop-up: Cancel. Onboarding: the step before |
+| Esc | Undo one step | Pop-up: Cancel. Onboarding: the step before, from its buttons too |
 | Ctrl+S | Server menu | Not in the onboarding |
 | Ctrl+O | | Settings: save |
 | Ctrl+E | | Settings: edit server.properties |
 | Ctrl+F / Ctrl+L | | Console: filter / level |
 | PgUp PgDn | Move the focus a page | Past the first or last focus, or nothing to focus: scroll. Console: scroll the log |
+| Home End | | Onboarding: the first and the last, as of the versions |
 | Ctrl+T | Mouse on/off | |
 | Ctrl+Z | Suspend | |
 | Ctrl+C | Quit (asks first if a draft is unsaved) | Pop-up: nothing |

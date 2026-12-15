@@ -3,7 +3,6 @@ package daemon
 import (
 	"cmp"
 	"errors"
-	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -325,15 +324,7 @@ func (d *daemon) notWritten(err error) error {
 }
 
 func cannotWrite(e *fsutil.WriteError) *api.Error {
-	reason := e.Err
-	var pe *fs.PathError
-	var le *os.LinkError
-	if errors.As(reason, &pe) {
-		reason = pe.Err
-	} else if errors.As(reason, &le) {
-		reason = le.Err
-	}
-	return api.Fail(http.StatusInternalServerError, "instance.cannot_write", e.Path, reason.Error())
+	return api.Fail(http.StatusInternalServerError, "instance.cannot_write", e.Path, i18n.Reason(e.Err))
 }
 
 // translated is err, with what it says in a message that can be translated if it does
@@ -343,7 +334,7 @@ func translated(err error) error {
 		return nil
 	}
 	if msgs := api.Messages(err); slices.ContainsFunc(msgs, func(m i18n.Message) bool { return m.Key == "error.other" }) {
-		return api.Fail(http.StatusInternalServerError, "settings.not_saved", err.Error())
+		return api.Fail(http.StatusInternalServerError, "settings.not_saved", i18n.ReasonAt(err))
 	}
 	return err
 }

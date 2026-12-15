@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,7 +18,7 @@ import (
 func (m *model) onboardingPage() block {
 	w, h := m.width, m.height
 	margin := m.margin()
-	full := w - 2*margin
+	full := m.full()
 	v := m.onboardingView()
 	tall := h >= roomy
 	var b block
@@ -61,6 +63,9 @@ func (m *model) onboardingPage() block {
 		}
 		frame = max(2, h-len(b.rows)-gap-len(keys.rows))
 		title, body = m.onboardingBody(v, full-4, frame-2)
+		if m.snug() {
+			frame = min(frame, contentRows(body)+2) // as tall as the step, on a large terminal
+		}
 		// It scrolls to what has the focus; where nothing has it, or past the first or the
 		// last that takes it, with ↑↓ and PgUp/PgDn.
 		all := len(body.rows)
@@ -78,6 +83,9 @@ func (m *model) onboardingPage() block {
 		m.ob.hidden, m.ob.top = hidden, top
 	}
 	b.place(m.look.frame(title, body, full, frame), margin)
+	for len(b.rows) < h-len(keys.rows)-gap {
+		b.add("") // the keys at the foot
+	}
 	if gap > 0 {
 		b.add("")
 	}
@@ -118,9 +126,14 @@ func focusing(v onboardingView) bool {
 // always there. If what has the focus is hidden, nothing that acts on it is.
 func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
 	hints := m.stepHints(v, hidden)
-	if o := m.ob; o != nil && o.overflow && (!focusing(v) || o.free || v != viewForm) { // where only a button has the focus, they scroll // before how to leave, which is the last
+	// Where nothing, or only a button, has the focus, ↑↓ scroll the text; and wherever
+	// it has been scrolled away from the focus. It goes before how to leave, the last.
+	if o := m.ob; o != nil && o.overflow && (!focusing(v) || o.free || v != viewForm) {
 		key := setupKeys.pair(setupUp, setupDown) + " " + setupKeys.shown(setupPageUp) + "/" + setupKeys.shown(setupPageDn)
 		scroll := hint{key: key, label: m.p.T("tui.scroll"), do: setupPageDn}
+		if o.free && hidden { // it is what the keys do now, and the first thing to say
+			return append([]hint{scroll.kept()}, hints...)
+		}
 		hints = append(hints[:len(hints)-1], scroll, hints[len(hints)-1])
 	}
 	return hints
@@ -184,8 +197,8 @@ func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 		mark := setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept()
 		mark.short = m.p.T("tui.setup.mark_short") // "☐/☑" where "marcar" leaves no room for the way on
 		hints = append(hints, mark, way)
-	case f.kind == fieldBack:
-		hints = append(hints, enter(m.p.T("tui.back")), way)
+	case f.kind == fieldBack: // "back", as the button: Esc is the step before
+		hints = append(hints, enter(m.p.T("tui.setup.back_short")), way)
 	case f.kind == fieldInstall && o.current(m) != stepSummary:
 		hints = append(hints, enter(next))
 	case f.kind == fieldInstall && m.recovering():
@@ -195,16 +208,17 @@ func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 	default: // a field to write in
 		hints = append(hints, enter(next), way)
 	}
+	// While the text is scrolled away from the focus the next key only brings it back:
+	// neither Esc nor ↑↓ do what they would, and the bar says how it scrolls instead.
 	all := o.fields(m)
-	switch {
-	case f.onButtons() && len(all) > 0:
-		hints = append(hints, setupKeys.hint(setupBack, m.p.T("tui.back")))
-	case o.step > 0:
+	if o.step > 0 && !hidden {
 		hints = append(hints, setupKeys.hint(setupBack, m.p.T("tui.setup.step_before")))
 	}
-	if f.onButtons() && o.hasBack() {
+	switch {
+	case o.free:
+	case f.onButtons() && o.hasBack():
 		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.popup.choose"), do: setupMore})
-	} else if !f.onButtons() && len(all) > 1 {
+	case !f.onButtons() && (len(all) > 1 || f.kind == fieldList && o.count() > 1):
 		hints = append(hints, hint{key: setupKeys.pair(setupUp, setupDown), label: m.p.T("tui.move"), do: setupDown})
 	}
 	return append(hints, setupKeys.hint(toggleMouse, m.mouseLabel()), leave)
@@ -299,7 +313,7 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 	case stepType:
 		title, step = m.p.T("tui.setup.type"), m.typeStep(w)
 	case stepVersion:
-		title, step = m.p.T("tui.setup.version"), m.versionStep(w)
+		title, step = m.p.T("tui.setup.version"), m.versionStep(w, h)
 	case stepMemory:
 		title, step = m.p.T("tui.setup.memory"), m.memoryStep(w)
 	case stepAccess:
@@ -447,7 +461,67 @@ func loaderTitle(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
-func (m *model) versionStep(w int) (b block) {
+// clickVersion is added to the place of a version in its list, for a click on it.
+const clickVersion = 1 << 12
+
+// aSeries is how a version begins in its series: 26.3 for 26.3.1 and 26.3-rc-1, 1.21 for
+// 1.21.4; and the year for a snapshot such as 24w14a.
+var aSeries = regexp.MustCompile(`^(\d+\.\d+|\d+w)`)
+
+func series(v string) string {
+	if s := aSeries.FindString(v); s != "" {
+		return s
+	}
+	return v
+}
+
+// listRow is a row of the list of the versions: the name of a series, a version, or what
+// says that more are coming.
+type listRow struct {
+	series  string
+	entry   int // the option, or -1
+	loading bool
+}
+
+// versionRows are the rows of the list from the option top, at most h: the name of the
+// series of top first, so that where it is can be told, and that of each other series
+// before its first version. Only those rows are looked at, however long the list is.
+func (o *onboardingScreen) versionRows(top, h int) (rows []listRow) {
+	l := o.list()
+	n := o.count()
+	known := 0
+	if l != nil && !l.failed() {
+		known = len(l.versions())
+	}
+	last := ""
+	for i := top; len(rows) < h; i++ {
+		switch {
+		case i < known:
+			v := l.versions()[i]
+			if s := series(v); s != last {
+				if rows = append(rows, listRow{series: s, entry: -1}); len(rows) == h {
+					return rows
+				}
+				last = s
+			}
+			rows = append(rows, listRow{entry: i})
+		case i < n: // asking again
+			rows = append(rows, listRow{entry: i})
+		case l != nil && (l.more() || l.fetching) && i == n:
+			rows = append(rows, listRow{entry: -1, loading: true})
+		default:
+			return rows
+		}
+	}
+	return rows
+}
+
+// shows reports whether the option i is in the rows.
+func shows(rows []listRow, i int) bool {
+	return slices.ContainsFunc(rows, func(r listRow) bool { return r.entry == i && !r.loading })
+}
+
+func (m *model) versionStep(w, h int) (b block) {
 	o := m.ob
 	b.add(m.p.T("tui.setup.version.ask"), "")
 	l := o.list()
@@ -456,7 +530,7 @@ func (m *model) versionStep(w int) (b block) {
 	case l == nil:
 		m.dimRows(&b, m.p.T("tui.setup.looking", loaderTitle(o.loader)), w)
 	default:
-		if l.err != nil || l.o.VersionsError != nil {
+		if l.failed() {
 			msgs := l.o.VersionsError
 			if l.err != nil {
 				msgs = api.Messages(l.err)
@@ -472,49 +546,71 @@ func (m *model) versionStep(w int) (b block) {
 			}
 			b.add("")
 		}
-		all := o.choices()
-		o.version() // it keeps the choice within the list
-		stable := ""
-		if s := o.lists[listKey{o.loader, false}]; s != nil && len(s.o.Versions) > 0 {
-			stable = s.o.Versions[0]
+		// A window of the list, around where the focus is in it: about seven rows, fewer
+		// where the screen is small; the rest of the step is seen under it.
+		o.listRows = max(3, min(8, h-9))
+		cur := o.cursor
+		o.listTop = max(0, min(o.listTop, cur))
+		rows := o.versionRows(o.listTop, o.listRows)
+		if !shows(rows, cur) { // straight to where it is seen last, then a row or two more
+			o.listTop = max(o.listTop, cur-o.listRows+1)
+			rows = o.versionRows(o.listTop, o.listRows)
 		}
-		labels := make([]string, len(all))
+		for !shows(rows, cur) && o.listTop < cur {
+			o.listTop++
+			rows = o.versionRows(o.listTop, o.listRows)
+		}
+		newest := ""
+		if s := o.lists[listKey{o.loader, false}]; s != nil && !s.failed() && len(s.o.Versions) > 0 {
+			newest = s.o.Versions[0]
+		}
 		size := 8
-		for i, c := range all {
+		for _, row := range rows {
+			if row.entry >= 0 && !o.entry(row.entry).retry {
+				size = max(size, width(plain(o.entry(row.entry).version)))
+			}
+		}
+		for _, row := range rows {
 			switch {
-			case c.retry:
-				labels[i] = m.p.T("tui.setup.retry")
-			case c.version == "":
-				labels[i] = m.p.T("tui.setup.other")
+			case row.loading:
+				b.add("  " + m.look.dim.Render(fit(m.p.T("tui.setup.loading_versions"), w-2)))
+			case row.entry < 0:
+				b.add(" " + m.look.bold.Render(fit(row.series, w-1)))
 			default:
-				labels[i] = plain(c.version)
-			}
-			size = max(size, width(labels[i]))
-		}
-		for i, c := range all {
-			label, note := labels[i], ""
-			switch {
-			case c.retry, c.version == "":
-			case c.version == stable:
-				note = m.look.bold.Render(m.p.T("tui.setup.recommended_version"))
-			case !o.stable(c.version):
-				note = m.look.yellow.Render(m.p.T("tui.setup.test"))
-			}
-			focused := f.is(field{kind: fieldList, option: i})
-			if c.other() && (i == o.choice || focused) { // where the version is written
-				mark := "○ "
-				if i == o.choice {
-					mark = "● "
+				i := row.entry
+				c := o.entry(i)
+				focused := f.kind == fieldList && f.option == i
+				label, note := plain(c.version), ""
+				switch {
+				case c.retry: // a row of its own: nothing to choose in it
+					shown, drawn := m.item(m.p.T("tui.setup.retry"), focused, m.look.cyan)
+					b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: clickVersion + i})
+					if focused {
+						b.cursor = underline(1, len(b.rows))
+					}
+					row := shown
+					if l.fetchErr != nil { // why the older ones could not be had
+						note = "✗ " + sentence(plain(m.explain(l.fetchErr)))
+						row += "  " + m.look.red.Render(fit(note, max(0, w-width(drawn)-2)))
+					}
+					b.add(row)
+					continue
+				case c.version == newest:
+					note = m.look.bold.Render(m.p.T("tui.setup.recommended_version"))
+				case !o.stable(c.version):
+					note = m.look.yellow.Render(m.p.T("tui.setup.test"))
 				}
-				m.input(&b, i, &o.other, mark+pad(label, size)+" ", focused, w)
-				continue
+				m.option(&b, clickVersion+i, i == o.choice && !c.retry, focused, label, size, note, w)
 			}
-			m.option(&b, i, i == o.choice, focused, label, size, note, w)
 		}
-		switch {
-		case o.planning != nil:
+		if o.gaveWay != "" { // a choice never changes without a word
+			for _, row := range wrap(o.gaveWay, w-2) {
+				b.add("  " + m.look.yellow.Render(row))
+			}
+		}
+		if o.planning != nil {
 			b.add("  " + m.look.dim.Render(fit(m.p.T("tui.setup.checking", plain(o.planning.version)), w-2)))
-		default:
+		} else {
 			m.problemRows(&b, o.problem, w)
 		}
 	}

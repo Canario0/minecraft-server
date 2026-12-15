@@ -9,7 +9,7 @@ type Paths struct{ ServerDir, Config, StateDir, Socket string }
 // variable (used by tests and non-standard installs).
 func FromEnv() Paths {
 	return Paths{
-		ServerDir: env("MCSCTL_SERVER_DIR", "/opt/minecraft"),
+		ServerDir: env("MCSCTL_SERVER_DIR", "/var/lib/mcsctl/minecraft"),
 		Config:    env("MCSCTL_CONFIG", "/etc/mcsctl/config.toml"),
 		StateDir:  env("MCSCTL_STATE_DIR", "/var/lib/mcsctl"),
 		Socket:    env("MCSCTL_SOCKET", "/run/minecraft/mcsctl.sock"),

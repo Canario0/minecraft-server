@@ -104,7 +104,7 @@ func (r *rig) wants(what, want string) {
 func (r *rig) nothing(what string) {
 	r.t.Helper()
 	n := len(r.copied)
-	r.idle(5 * time.Millisecond)
+	r.idle(5 * time.Millisecond) // that nothing is copied nor highlighted
 	if len(r.copied) != n || r.selected() != "" {
 		r.t.Errorf("%s: it copies %q and highlights %q", what, r.copied[n:], r.selected())
 	}
@@ -368,7 +368,7 @@ func TestSelectWhileLinesArrive(t *testing.T) {
 	r.drags(first, first)
 	r.wants("in the history", first)
 	s.say(numbered(300, 400)...)
-	r.idle(20 * time.Millisecond)
+	r.until("they arrive", func() bool { l := &r.m.console.log; return l.cut || len(l.lines) >= 400 })
 	after := r.numbers()
 	if after[len(after)-1] != before[len(before)-1] || r.selected() != first {
 		t.Errorf("it was at %v and is at %v, with %q selected", before, after, r.selected())
@@ -387,7 +387,7 @@ func TestSelectWhileLinesArrive(t *testing.T) {
 		}
 	}
 	n := len(r.copied)
-	r.idle(5 * time.Millisecond)
+	r.idle(5 * time.Millisecond) // that a new size does not copy again
 	if len(r.copied) != n {
 		t.Errorf("it copies again: %q", r.copied)
 	}
@@ -458,7 +458,7 @@ func TestDragPastTheEdges(t *testing.T) {
 	x, y = r.find("line")
 	r.move(x, y+3)
 	top := r.numbers()
-	r.idle(20 * time.Millisecond)
+	r.idle(20 * time.Millisecond) // that it does not creep on while the mouse is still
 	if now := r.numbers(); !slices.Equal(now, top) {
 		t.Errorf("it goes on inside: from %v to %v", top, now)
 	}
@@ -471,7 +471,7 @@ func TestDragPastTheEdges(t *testing.T) {
 	// Downwards, from the history.
 	for r.numbers()[0] > 2000 {
 		r.keys("pgup")
-		r.idle(time.Millisecond)
+		r.consoleSettled()
 	}
 	from := r.numbers()[0]
 	x, y = r.find("line")
@@ -509,7 +509,7 @@ func TestSelectionInAFullMemory(t *testing.T) {
 			s.say(numbered(6000, 9000)...)
 			r.untilFull(full)
 			asked := s.called("older") + s.called("follow")
-			r.idle(50 * time.Millisecond)
+			r.idle(50 * time.Millisecond) // that it asks for nothing more
 			if n := s.called("older") + s.called("follow"); n != asked {
 				t.Errorf("it asks %d times more", n-asked)
 			}
@@ -531,7 +531,7 @@ func TestSelectionInAFullMemory(t *testing.T) {
 			// The same downwards.
 			for r.numbers()[0] > 5000 {
 				r.keys("pgup")
-				r.idle(time.Millisecond)
+				r.consoleSettled()
 			}
 			from := r.numbers()[0]
 			x, y = r.find("line")
@@ -638,7 +638,8 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 		r.run(r.m.do(openSummary))
 		r.run(r.m.do(clearFilter))
 		r.keys("2")
-		r.idle(20 * time.Millisecond)
+		r.consoleSettled()
+		r.until("the newest lines", func() bool { return r.m.console.log.live })
 		r.shows("line")
 		x, y := r.find("line")
 		r.down(x, y)
@@ -658,19 +659,19 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 
 func TestSelectInTheSummary(t *testing.T) {
 	t.Parallel()
-	const reason, command = "el puerto 25565 ya está en uso por otro programa; ciérralo o cambia server-port", "sudo chown -R minecraft:minecraft /opt/minecraft"
+	const reason, command = "el puerto 25565 ya está en uso por otro programa; ciérralo o cambia server-port", "sudo chown -R minecraft:minecraft /var/lib/mcsctl/minecraft"
 	s := newService()
 	s.st.Reason = msg("error.other", reason)
-	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:minecraft", "/opt/minecraft")}
+	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:minecraft", "/var/lib/mcsctl/minecraft")}
 	s.st.History = []state.Event{
 		event(48*time.Hour, "pepe", "start", ""),
 		event(49*time.Hour, "ana", "command", "say "+strings.Repeat("largo ", 20)+"fin"),
 	}
 	r := newRig(t, s, "es", 80, 24)
 	r.shows("Lo último", "sudo chown")
-	r.drags("sudo chown", "/opt/minecraft")
+	r.drags("sudo chown", "/var/lib/mcsctl/minecraft")
 	r.wants("the command", command)
-	r.shows("Enviado al portapapeles: 48 caracteres. ¿No se pega? Pulsa Ctrl+T y repítelo.")
+	r.shows("Enviado al portapapeles: 59 caracteres. ¿No se pega? Pulsa Ctrl+T y repítelo.")
 	if got := r.selected(); got != command {
 		t.Errorf("%q", got)
 	}
@@ -729,7 +730,7 @@ func TestSelectInTheSummary(t *testing.T) {
 	r.down(x, y)
 	r.move(x+20, y)
 	r.up(x+20, y)
-	r.idle(5 * time.Millisecond)
+	r.idle(5 * time.Millisecond) // that nothing under the question is copied
 	if n := len(r.copied); r.m.sel.on || r.copied[n-1] != "pepe" {
 		t.Errorf("under a question it copies %q", r.copied[n-1])
 	}
@@ -746,13 +747,13 @@ func TestSelectionAtMidnight(t *testing.T) {
 	r.wants("an action", "pepe ha")
 	r.pass(24 * time.Hour)
 	r.shows("ayer")
-	r.idle(20 * time.Millisecond)
+	r.idle(20 * time.Millisecond) // that the selection is not lost when the day changes
 	if got := r.selected(); got != "pepe ha" {
 		t.Errorf("%q is selected\n%s", got, r.text())
 	}
 	r.pass(24 * time.Hour)
 	r.hides("ayer")
-	r.idle(20 * time.Millisecond)
+	r.idle(20 * time.Millisecond) // the same
 	if got := r.selected(); got != "pepe ha" {
 		t.Errorf("%q is selected\n%s", got, r.text())
 	}
@@ -769,7 +770,7 @@ func TestSelectTheProblem(t *testing.T) {
 		r.shows(command)
 		r.drags(command, command)
 		r.wants("in tab "+tab, command)
-		r.idle(20 * time.Millisecond) // it goes on failing
+		r.idle(20 * time.Millisecond) // it goes on failing: that the selection is not lost
 		if got := r.selected(); got != command {
 			t.Errorf("%q", got)
 		}
@@ -822,7 +823,7 @@ func TestButtonsWhileDragging(t *testing.T) {
 	r.keys("esc")
 	r.ask("stop")
 	r.up(x, y)
-	r.idle(10 * time.Millisecond)
+	r.idle(10 * time.Millisecond) // that no click answered a question
 	if dangerous(s) != 0 {
 		t.Errorf("%v", s.all())
 	}
@@ -986,7 +987,7 @@ func TestRandomSelection(t *testing.T) {
 					}
 					n := len(r.copied)
 					r.up(endX, endY)
-					if solid(all) == "" { // nothing to copy
+					if solid(all) == "" { // nothing to copy, and that is what is checked
 						r.idle(time.Millisecond)
 					} else { // however busy this machine is
 						r.until("a copy", func() bool { return len(r.copied) > n })

@@ -1614,3 +1614,45 @@ func TestConfigProblemWithoutAFolderIsLogged(t *testing.T) {
 		t.Errorf("log:\n%s", m.logged())
 	}
 }
+
+func TestCommandRepliesLeaveOutWhatMinecraftSaysByItself(t *testing.T) {
+	t.Parallel()
+	for _, paper := range []bool{false, true} {
+		m := newMachine(t)
+		if paper {
+			m.installPaper()
+		} else {
+			m.install()
+		}
+		r := m.boot()
+		r.until("running")
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		lines, err := r.Command(ctx, "noisy Added Canario0 to the whitelist")
+		must(t, err)
+		if len(lines) != 1 || !strings.HasSuffix(lines[0], "]: Added Canario0 to the whitelist") {
+			t.Errorf("paper %v: got %q", paper, lines)
+		}
+		// Better nothing than something that is not the answer.
+		lines, err = r.Command(ctx, "noise")
+		cancel()
+		must(t, err)
+		if len(lines) != 0 {
+			t.Errorf("paper %v: got %q", paper, lines)
+		}
+	}
+}
+
+// A stack trace of another thread is not in the reply, and the lines that follow a line
+// of the answer are.
+func TestCommandRepliesLeaveOutAStackTraceOfAnotherThread(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	lines, err := r.Command(t.Context(), "trace Made Ana a server operator")
+	must(t, err)
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], "]: Made Ana a server operator") || lines[1] != "and a second line of it" {
+		t.Errorf("got %q", lines)
+	}
+}

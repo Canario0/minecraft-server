@@ -105,7 +105,16 @@ func (l look) row(hints []hint, w int) block {
 	if l.plainButtons { // the keys may look like their words, and only a wide space parts them
 		gaps = gaps[:1]
 	}
-	hints = slices.Clone(hints)
+	// Two keys that do the same are named once, by the first: the bar never says
+	// "Enter close" and "Esc close".
+	var seen []string
+	hints = slices.DeleteFunc(slices.Clone(hints), func(h hint) bool {
+		if slices.Contains(seen, h.label) {
+			return true
+		}
+		seen = append(seen, h.label)
+		return false
+	})
 	for {
 		for _, gap := range gaps {
 			if b := l.spaced(hints, gap, w); len(b.rows) == 1 && width(b.rows[0]) <= w {
@@ -116,6 +125,9 @@ func (l look) row(hints []hint, w int) block {
 		// Before one that is kept goes, the short labels may make room for it: first that
 		// of how to leave, as "quit" for "quit without changes", then the others.
 		if (i < 0 || hints[i].keep) && (shortened(hints, quit) || shortened(hints, none)) {
+			continue
+		}
+		if i < 0 && bared(hints) { // only those that never go are left
 			continue
 		}
 		if i < 0 {
@@ -137,14 +149,30 @@ func shortened(hints []hint, a action) bool {
 	return false
 }
 
+// bared leaves a hint that may be its key alone without its label: the first, then the
+// last, how to leave, then the rest. It says whether there was one.
+func bared(hints []hint) bool {
+	order := []int{0, len(hints) - 1}
+	for i := 1; i < len(hints)-1; i++ {
+		order = append(order, i)
+	}
+	for _, i := range order {
+		if h := hints[i]; h.bare && h.label != "" {
+			hints[i].label, hints[i].short = "", ""
+			return true
+		}
+	}
+	return false
+}
+
 // spare is the hint to leave out first, or -1 if only those that always stay are left:
 // the last of the rest, then the server, then the last of those that are kept. The first
-// one and how to leave never go.
+// one, how to leave and the way out of the Console never go.
 func spare(hints []hint) int {
 	for _, can := range []func(hint) bool{
 		func(h hint) bool { return !h.stays() },
 		func(h hint) bool { return h.do == openMenu },
-		func(h hint) bool { return h.do != quit },
+		func(h hint) bool { return h.do != quit && h.do != goToTabs }, // nor the way out of the Console
 	} {
 		for i := len(hints) - 1; i > 0; i-- {
 			if can(hints[i]) {
@@ -158,7 +186,11 @@ func spare(hints []hint) int {
 func (l look) spaced(hints []hint, gap, w int) (b block) {
 	row, x := "", 0
 	for _, h := range hints {
-		size := width(h.key) + 1 + width(h.label)
+		text := h.key // a key alone, where there was no room for what it does
+		if h.label != "" {
+			text += " " + h.label
+		}
+		size := width(text)
 		if x > 0 && x+gap+size > w {
 			b.add(row)
 			row, x = "", 0
@@ -167,8 +199,8 @@ func (l look) spaced(hints []hint, gap, w int) (b block) {
 			row += strings.Repeat(" ", gap)
 			x += gap
 		}
-		b.zones = append(b.zones, zone{x0: x, y: len(b.rows), text: h.key + " " + h.label, do: h.do})
-		row += l.key.Render(h.key) + " " + h.label
+		b.zones = append(b.zones, zone{x0: x, y: len(b.rows), text: text, do: h.do})
+		row += l.key.Render(h.key) + strings.TrimPrefix(text, h.key)
 		x += size
 	}
 	b.add(row)

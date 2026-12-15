@@ -88,7 +88,7 @@ func Default() Config {
 	c.Backups.KeepAutomatic = 3
 	c.Backups.KeepBeforeChange = 3
 	c.Backups.WarnPlayers = 30 * time.Second
-	c.Backups.Dir = "/opt/minecraft-backups"
+	c.Backups.Dir = "/var/lib/mcsctl/backups"
 	c.Updates.Mode = "notify"
 	c.Updates.CheckEvery = 12 * time.Hour
 	c.Updates.Window = "04:00-06:00"

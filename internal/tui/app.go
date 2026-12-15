@@ -11,9 +11,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/complete"
@@ -43,6 +45,7 @@ type Backend interface {
 	SaveSettingsFile(context.Context, api.SettingsFile) error
 	SetupOptions(ctx context.Context, loader string, unstable bool) (api.SetupOptions, error)
 	SetupPlan(ctx context.Context, loader, version string, unstable bool) (api.SetupPlan, error)
+	SetupVersions(ctx context.Context, loader string, unstable bool) (api.SetupVersions, error)
 	Setup(context.Context, api.SetupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 }
 
@@ -253,7 +256,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		}
 		return m.poll()
 	case tea.KeyPressMsg:
-		return m.pressed(msg)
+		return m.pressed(keyOf(msg))
 	case tea.PasteMsg:
 		switch {
 		case m.popup != nil:
@@ -316,6 +319,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case planMsg:
 		if m.ob != nil {
 			return m.ob.gotPlan(m, msg)
+		}
+	case versionsMsg:
+		if m.ob != nil {
+			return m.ob.gotVersions(m, msg)
 		}
 	case setupMsg:
 		return m.gotSetup(msg)
@@ -453,7 +460,13 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return m.onboardingPressed(k) // the menu of the server is not for a server being set up
 	}
 	if c := &m.console; c.comp.undoable() && name != escKey && consoleKeys.action(name) != completeLine {
-		c.comp.close() // whatever else is pressed keeps the candidate that is written
+		// Whatever else is pressed keeps the candidate that is written. Enter only that,
+		// while they are shown: the next one sends.
+		cycling := c.comp.cycling()
+		c.comp.close()
+		if cycling && m.screen == console && consoleKeys.action(name) == sendLine {
+			return nil
+		}
 	}
 	if a := everywhereKeys.action(name); a != none {
 		return m.do(a)
@@ -476,6 +489,16 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return m.settings.pressed(m, k)
 	}
 	return nil
+}
+
+// keyOf is a key without the text that some terminals send with Enter, Tab or Esc, as
+// "\r" or "\t": that is not text, and the key is named by what it is, as "enter". Else
+// Enter would be written in the Console instead of sending what is there.
+func keyOf(k tea.KeyPressMsg) tea.KeyPressMsg {
+	if strings.ContainsFunc(k.Text, unicode.IsControl) {
+		k.Text = ""
+	}
+	return k
 }
 
 // byKey is do for a key outside the Console. A key that opens it may be part of a word.
@@ -677,15 +700,22 @@ func (m *model) base() block {
 		parts = m.parts()
 		title, body = content(parts)
 	}
-	b.place(m.top(w-2*parts.margin), parts.margin)
+	b.place(m.top(m.full()), parts.margin)
 	for len(b.rows) < m.frameRow() {
 		b.add("")
 	}
 	if m.tabbing {
 		body.cursor = nil // it is on the tabs
 	}
-	b.place(m.look.frame(title, body, w-2*parts.margin, parts.h+2), parts.margin)
+	h2 := parts.h
+	if m.snug() {
+		h2 = min(h2, contentRows(body))
+	}
+	b.place(m.look.frame(title, body, m.full(), h2+2), parts.margin)
 	b.place(block{rows: parts.notices}, parts.margin)
+	for len(b.rows) < h-len(parts.keys.rows) {
+		b.add("") // the keys at the foot
+	}
 	m.barTop = len(b.rows)
 	b.place(parts.keys, parts.margin)
 	for i, row := range b.rows {
@@ -695,6 +725,15 @@ func (m *model) base() block {
 	b.dropHidden()
 	m.highlight(&b)
 	return b
+}
+
+// contentRows is how many rows of b have something, up to the last.
+func contentRows(b block) int {
+	n := len(b.rows)
+	for n > 1 && strings.TrimSpace(ansi.Strip(b.rows[n-1])) == "" {
+		n--
+	}
+	return n
 }
 
 // frameRow is the first row of the frame.
@@ -724,16 +763,38 @@ type parts struct {
 }
 
 // margin is how many columns are empty at each side.
+// margin is the room at the left, and at the right, of what is drawn. On a large terminal
+// a box is at most boxWidth wide, in the middle: only the Console, whose log gains from
+// it, takes all of it.
 func (m *model) margin() int {
-	if m.width >= 60 {
+	switch {
+	case m.screen != console && m.width > boxWidth+2:
+		return (m.width - boxWidth) / 2
+	case m.width >= 60:
 		return 1
 	}
 	return 0
 }
 
+// boxWidth is the most a box is wide, but the Console's.
+const boxWidth = 90
+
+// full is how wide the box is, between the margins: never more than boxWidth outside
+// the Console, also where the terminal is an odd number of columns wide.
+func (m *model) full() int {
+	if m.screen != console && m.width > boxWidth+2 {
+		return boxWidth // the odd column, if there is one, is in the right margin
+	}
+	return m.width - 2*m.margin()
+}
+
+// snug reports whether a box is as tall as what it has, rather than as the terminal:
+// where it is larger than the usual 80x24. The keys stay at the foot of the terminal.
+func (m *model) snug() bool { return m.height > 24 && m.screen != console }
+
 func (m *model) parts() parts {
 	p := parts{margin: m.margin()}
-	full := m.width - 2*p.margin
+	full := m.full()
 	p.w = full - 4
 	gap := 0
 	if m.height >= roomy {
@@ -794,7 +855,7 @@ func (m *model) top(w int) block {
 // lastTab is the last that the arrows reach on the tabs: the state of the server, if it
 // fits.
 func (m *model) lastTab() screen {
-	for _, z := range m.top(m.width - 2*m.margin()).zones {
+	for _, z := range m.top(m.full()).zones {
 		if z.do == openMenu {
 			return screens
 		}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -102,8 +103,8 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 		if uid, err := strconv.Atoi(account[2]); len(account) != 7 || err != nil || uid >= 1000 || account[5] != "/nonexistent" || account[6] != "/usr/sbin/nologin" {
 			t.Errorf("the user minecraft: %q", account)
 		}
-		got := m.must(t, "stat -c '%n %U %G %a' /opt/minecraft /opt/minecraft-backups /etc/mcsctl; ls -A /etc/mcsctl")
-		if want := "/opt/minecraft minecraft minecraft 750\n/opt/minecraft-backups minecraft minecraft 750\n/etc/mcsctl root minecraft 2770\n"; got != want {
+		got := m.must(t, "stat -c '%n %U %G %a' "+data+" "+server+" /etc/mcsctl; ls -A /etc/mcsctl; ls -d /opt/minecraft* 2>/dev/null || true")
+		if want := data + " minecraft minecraft 750\n" + server + " minecraft minecraft 750\n/etc/mcsctl root minecraft 2770\n"; got != want {
 			t.Errorf("the folders:\n%s\nwant:\n%s", got, want)
 		}
 		if got := m.must(t, "systemctl is-active mcsctl"); got != "active\n" {
@@ -117,6 +118,29 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 		}
 		if st := m.status(t); st.Version != versions[1] {
 			t.Errorf("the service is %q", st.Version)
+		}
+	})
+
+	step("shell completion", func(t *testing.T) {
+		for _, f := range []string{"/usr/share/bash-completion/completions/mcsctl", "/usr/share/zsh/vendor-completions/_mcsctl", "/usr/share/fish/vendor_completions.d/mcsctl.fish"} {
+			m.must(t, "test -s "+f)
+		}
+		// What bash offers after mcsctl and a space, with bash-completion, which loads the
+		// completions of the packages.
+		m.apt(t, "install -y bash-completion")
+		out := m.must(t, `runuser -u ana -- bash -c 'source /usr/share/bash-completion/bash_completion
+			source /usr/share/bash-completion/completions/mcsctl
+			COMP_WORDS=(mcsctl ""); COMP_CWORD=1; COMP_LINE="mcsctl "; COMP_POINT=7
+			__start_mcsctl mcsctl "" mcsctl 2>/dev/null # compopt says that no completion runs
+			printf "%s\n" "${COMPREPLY[@]}"'`)
+		offered := strings.Fields(out)
+		for _, w := range []string{"setup", "start", "stop", "restart", "status", "logs", "config"} {
+			if !slices.Contains(offered, w) {
+				t.Errorf("bash does not offer %s:\n%s", w, out)
+			}
+		}
+		if slices.Contains(offered, "package-note") || slices.Contains(offered, "completion") {
+			t.Errorf("bash offers what is hidden:\n%s", out)
 		}
 	})
 
@@ -272,12 +296,13 @@ EOF`)
 	step("purge", func(t *testing.T) {
 		level = strings.TrimSpace(m.must(t, "sed -n 's/^level-name=//p' "+server+"/server.properties"))
 		// A backup, as mcsctl will make them.
-		backup := "/opt/minecraft-backups/e2e.tar.gz"
+		backup := data + "/backups/e2e.tar.gz"
+		m.must(t, "runuser -u minecraft -- mkdir "+data+"/backups")
 		m.must(t, "runuser -u minecraft -- tar -czf "+backup+" -C "+server+" "+level+"/level.dat")
 		sum := m.must(t, "sha256sum "+backup)
 		out := m.apt(t, "purge -y mcsctl")
 		t.Logf("apt:\n%s", out)
-		if want := "The server and its world are still in /opt/minecraft, and the backups in /opt/minecraft-backups."; !strings.Contains(out, want) {
+		if want := "The server and its world are still in " + server + ", and the backups in " + data + "/backups."; !strings.Contains(out, want) {
 			t.Errorf("apt does not say %q", want)
 		}
 		if out, code := m.run(t, "test -f "+server+"/"+level+"/level.dat"); code != 0 {
@@ -286,8 +311,11 @@ EOF`)
 		if got, _ := m.run(t, "sha256sum "+backup); got != sum {
 			t.Errorf("the backup was %s and is %s", sum, got)
 		}
-		if out, code := m.run(t, "ls -d /etc/mcsctl /var/lib/mcsctl"); code == 0 {
+		if out, code := m.run(t, "ls -d /etc/mcsctl"); code == 0 {
 			t.Errorf("still there:\n%s", out)
+		}
+		if got := m.must(t, "ls -A "+data); got != "backups\nminecraft\n" {
+			t.Errorf("in %s after the purge:\n%s", data, got)
 		}
 		if out, code := m.run(t, "getent passwd minecraft"); code != 0 {
 			t.Errorf("the user minecraft is gone: %s", out)

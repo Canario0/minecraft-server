@@ -116,9 +116,7 @@ func TestSetupNeedsEULA(t *testing.T) {
 	if m.down.requests() != 0 {
 		t.Errorf("it downloaded %v", m.down.hits)
 	}
-	if _, err := os.Stat(m.p.ServerDir); err == nil {
-		t.Error("it created the folder")
-	}
+	empty(t, m.p.ServerDir)
 }
 
 func TestSetupValidatesFirst(t *testing.T) {
@@ -239,9 +237,7 @@ func TestShutdownCancelsSetup(t *testing.T) {
 	<-begun
 	r.shutdown()
 	wantKey(t, <-ended, "supervisor.shutting_down")
-	if _, err := os.Lstat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the folder is still there: %v", err)
-	}
+	empty(t, m.p.ServerDir)
 	if p := m.state().Get().PendingAdmin; p != "" {
 		t.Errorf("pending admin %q", p)
 	}
@@ -407,7 +403,7 @@ func TestSetupNeedsJava(t *testing.T) {
 		}
 		after := tree(t, filepath.Dir(m.p.ServerDir))
 		for path := range after {
-			if strings.HasPrefix(path, m.p.ServerDir) && (!exists || after[path] != before[path]) || path == m.p.Config {
+			if strings.HasPrefix(path, m.p.ServerDir) && after[path] != before[path] || path == m.p.Config {
 				t.Errorf("it touched %s", path)
 			}
 		}
@@ -679,13 +675,27 @@ func TestSetupOptions(t *testing.T) {
 		list = append(list, fmt.Sprintf(`{"version": "26.%d", "stable": true}`, i))
 	}
 	m.down.games = "[" + strings.Join(list, ", ") + "]"
-	o, err = m.boot().SetupOptions(t.Context(), "fabric", false)
+	running := m.boot()
+	o, err = running.SetupOptions(t.Context(), "fabric", false)
 	if err != nil || len(o.Versions) != api.MaxVersions || o.Versions[0] != "26.30" || o.Versions[9] != "26.21" {
 		t.Errorf("%v, %v", o.Versions, err)
 	}
-	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the folder of the server: %v", err)
+	if !o.MoreVersions {
+		t.Error("the older ones are not said to be there")
 	}
+	// All of them, from the same list: the loader is not asked again.
+	hits := m.down.requests()
+	all, err := running.SetupVersions(t.Context(), "fabric", false)
+	if err != nil || all.Loader != "fabric" || len(all.Versions) != 12 || all.Versions[11] != "26.19" {
+		t.Errorf("%+v, %v", all, err)
+	}
+	if m.down.requests() != hits {
+		t.Errorf("%d more requests", m.down.requests()-hits)
+	}
+	if _, err := running.SetupVersions(t.Context(), "forge", false); err == nil {
+		t.Error("forge has versions")
+	}
+	empty(t, m.p.ServerDir)
 }
 
 // The lists are kept for a while: the onboarding asks for them on every screen,
@@ -744,9 +754,7 @@ func TestSetupOptionsOffline(t *testing.T) {
 	if text := i18n.New("en").M(o.VersionsError[1]); !strings.Contains(text, "503") {
 		t.Errorf("%q", text)
 	}
-	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the folder of the server: %v", err)
-	}
+	empty(t, m.p.ServerDir)
 	if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the config: %v", err)
 	}
@@ -783,9 +791,7 @@ func TestSetupOptionsUnstable(t *testing.T) {
 	req.Version = "26.4-rc-1"
 	_, err := r.setup(req)
 	wantKey(t, err, "loader.unstable")
-	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the folder of the server: %v", err)
-	}
+	empty(t, m.p.ServerDir)
 	_, err = r.SetupPlan(t.Context(), "fabric", "26.4-rc-1", false)
 	wantKey(t, err, "loader.unstable")
 }
@@ -823,9 +829,7 @@ func TestSetupPlanJava(t *testing.T) {
 			t.Errorf("it downloaded %s", path)
 		}
 	}
-	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the folder of the server: %v", err)
-	}
+	empty(t, m.p.ServerDir)
 
 	m.down.java = 25
 	if p, err := r.SetupPlan(t.Context(), "fabric", "26.3", false); err != nil || !p.JavaFound || p.JavaHint != "" || p.JavaMajor != 25 {
@@ -875,8 +879,9 @@ func TestSetupHardcore(t *testing.T) {
 			req.Hardcore, req.AcceptEULA = hardcore, false
 			_, err := r.setup(req)
 			wantKey(t, err, "setup.eula")
-			if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) || m.down.requests() != 0 {
-				t.Errorf("before accepting: %v, %d requests", err, m.down.requests())
+			empty(t, m.p.ServerDir)
+			if m.down.requests() != 0 {
+				t.Errorf("before accepting: %d requests", m.down.requests())
 			}
 			req.AcceptEULA = true
 			_, err = r.setup(req)

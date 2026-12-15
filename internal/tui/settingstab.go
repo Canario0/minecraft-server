@@ -286,7 +286,25 @@ func (s *settingsScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 		e.input, cmd = e.input.Update(k)
 		return cmd
 	}
+	// A setting of text takes what is typed at once, digits and spaces too, as a field
+	// to write in does everywhere: no Enter first.
+	if r, _, ok := s.focused(); ok && r.it.Kind == settings.Text && m.online() && typed(k) {
+		s.begin(m, r)
+		var cmd tea.Cmd
+		s.edit.input, cmd = s.edit.input.Update(k)
+		return cmd
+	}
 	return m.byKey(settingsKeys.action(name))
+}
+
+// typed reports whether a key is text, or one that changes text: not one that moves
+// the focus, nor one with Ctrl or Alt.
+func typed(k tea.KeyPressMsg) bool {
+	switch k.String() {
+	case "backspace", "delete":
+		return true
+	}
+	return k.Text != "" && k.Mod&(tea.ModCtrl|tea.ModAlt) == 0
 }
 
 func (s *settingsScreen) paste(text string) {
@@ -513,8 +531,8 @@ func (s *settingsScreen) settle() {
 
 // onButton is what a key does on a button of the draft. ←→ choose one, as in any row of
 // buttons, and so do Tab and Shift+Tab, which then go on to the zone after or before:
-// none after Discard, and the settings before Save. None goes round, and ↑↓ do nothing:
-// they never leave the settings, nor come here.
+// none after Discard, and the settings before Save. None goes round. ↑↓ and PgUp/PgDn
+// scroll the settings under the buttons, which stay: they never leave them, nor come here.
 func (s *settingsScreen) onButton(m *model, a action) tea.Cmd {
 	switch a {
 	case settingLess:
@@ -1009,8 +1027,8 @@ func (s *settingsScreen) hints(m *model) []hint {
 			hints = append(hints, settingsKeys.hint(settingToggle, m.p.T("tui.change")).kept())
 		case settings.Choice:
 			hints = append(hints, change.kept())
-		case settings.Text:
-			hints = append(hints, settingsKeys.hint(settingEnter, m.p.T("tui.edit")).kept())
+		case settings.Text: // what is typed is written at once; Enter too shows all of it
+			hints = append(hints, settingsKeys.hint(settingEnter, m.p.T("tui.write")).kept())
 		default:
 			hints = append(hints, change.kept(), settingsKeys.hint(settingEnter, m.p.T("tui.edit")))
 		}
@@ -1071,7 +1089,7 @@ func (s *settingsScreen) view(m *model, w, h int) (title string, b block) {
 		all, from, to = s.lines(m, w, false) // without the spaces between the groups
 	}
 	b = s.window(m, all, from, to, room)
-	for len(b.rows) < room && len(foot.rows) > 0 {
+	for len(b.rows) < room && len(foot.rows) > 0 && !m.snug() { // the buttons at the foot of the box
 		b.add("")
 	}
 	if line {

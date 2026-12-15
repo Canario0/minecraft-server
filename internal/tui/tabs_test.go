@@ -88,7 +88,7 @@ func TestTabDoesNothing(t *testing.T) {
 			r.keys(where)
 			r.types("say ")
 		}
-		r.idle(5 * time.Millisecond)
+		r.consoleSettled()
 		before, tab := r.text(), r.m.screen
 		for _, k := range tabs {
 			r.send(k)
@@ -239,7 +239,7 @@ func TestStartInTheConsole(t *testing.T) {
 			close(status)
 		}
 		r.shows("No permission")
-		r.idle(20 * time.Millisecond)
+		r.idle(20 * time.Millisecond) // that the reason does not come twice
 		if n := strings.Count(r.text(), "sudo usermod"); n != 1 {
 			t.Fatalf("the reason is there %d times\n%s", n, r.text())
 		}
@@ -287,7 +287,7 @@ func TestASlowTypistSendsNothingByAccident(t *testing.T) {
 		r.pass(250 * time.Millisecond)
 		r.keys(k)
 	}
-	r.idle(20 * time.Millisecond)
+	r.idle(20 * time.Millisecond) // that nothing is sent
 	if n := s.called("command say hi"); n != 0 || r.m.screen != console || r.m.console.input.Value() != "say hi" {
 		t.Fatalf("%d sent, screen %v, it has %q", n, r.m.screen, r.m.console.input.Value())
 	}
