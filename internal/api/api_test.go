@@ -466,7 +466,7 @@ func TestSetupStreams(t *testing.T) {
 		if r.Admin != "Ana" || !r.AcceptEULA || r.Memory != "2G" || r.Version != "26.3" || r.Loader != "fabric" {
 			return fmt.Errorf("request %+v", r)
 		}
-		on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+		on(Progress{Step: i18n.Message{Key: "loader.step.game"}})
 		<-received // the client must get the line before the end
 		on(Progress{Warning: i18n.Message{Key: "error.other", Args: []string{"careful"}}})
 		return nil
@@ -480,7 +480,7 @@ func TestSetupStreams(t *testing.T) {
 	})
 	must(t, err)
 	want := []Progress{
-		{Step: i18n.Message{Key: "fabric.step.game"}},
+		{Step: i18n.Message{Key: "loader.step.game"}},
 		{Warning: i18n.Message{Key: "error.other", Args: []string{"careful"}}},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -495,7 +495,7 @@ func TestSetupErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := serve(t, &fakeBackend{setup: func(_ context.Context, _ SetupRequest, on func(Progress)) error {
 				for range steps {
-					on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+					on(Progress{Step: i18n.Message{Key: "loader.step.game"}})
 				}
 				return failure
 			}})
@@ -510,7 +510,7 @@ func TestSetupErrors(t *testing.T) {
 
 func TestSetupInterrupted(t *testing.T) {
 	s := serve(t, &fakeBackend{setup: func(_ context.Context, _ SetupRequest, on func(Progress)) error {
-		on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+		on(Progress{Step: i18n.Message{Key: "loader.step.game"}})
 		panic("boom")
 	}})
 	if err := Dial(s.socket).Setup(t.Context(), SetupRequest{}, func(Progress) {}); !errors.Is(err, ErrInterrupted) {
@@ -581,7 +581,7 @@ func TestLongAnswerOutlivesTheBodyLimit(t *testing.T) {
 				return errors.New("cancelled")
 			case <-time.After(limit):
 			}
-			on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+			on(Progress{Step: i18n.Message{Key: "loader.step.game"}})
 		}
 		return ctx.Err()
 	}}

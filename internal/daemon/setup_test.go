@@ -14,9 +14,9 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
-	"github.com/Canario0/minecraft-server/internal/fabric"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -32,7 +32,7 @@ func TestSetup(t *testing.T) {
 	req.Admin = "Ana_1"
 	got, err := r.setup(req)
 	must(t, err)
-	if want := "latest version fabric.step.launcher fabric.step.game fabric.step.verify fabric.step.install memory start admin reply reply"; steps(got) != want {
+	if want := "latest version fabric.step.launcher loader.step.game loader.step.verify loader.step.install memory start admin reply reply"; steps(got) != want {
 		t.Errorf("steps %s\nwant  %s", steps(got), want)
 	}
 	var text []string
@@ -127,7 +127,7 @@ func TestSetupValidatesFirst(t *testing.T) {
 	}{
 		{func(r *api.SetupRequest) { r.Loader = "paper" }, []string{"setup.loader"}},
 		{func(r *api.SetupRequest) { r.Loader = "" }, []string{"setup.loader"}},
-		{func(r *api.SetupRequest) { r.Version = "../26.3" }, []string{"fabric.bad_version"}},
+		{func(r *api.SetupRequest) { r.Version = "../26.3" }, []string{"loader.bad_version"}},
 		{func(r *api.SetupRequest) { r.Memory = "lots" }, []string{"setup.memory"}},
 		{func(r *api.SetupRequest) { r.Memory = "0G" }, []string{"setup.memory"}},
 		{func(r *api.SetupRequest) { r.Admin = "ab" }, []string{"setup.admin"}},
@@ -158,8 +158,8 @@ func TestSetupOverExistingServer(t *testing.T) {
 		key    string
 	}{
 		{"valid", func(string) error { return nil }, "setup.exists"},
-		{"broken manifest", func(dir string) error { return os.WriteFile(filepath.Join(dir, "mcsctl.json"), []byte("{"), 0o644) }, "fabric.not_empty"},
-		{"another server", func(dir string) error { return os.Remove(filepath.Join(dir, "mcsctl.json")) }, "fabric.not_empty"},
+		{"broken manifest", func(dir string) error { return os.WriteFile(filepath.Join(dir, "mcsctl.json"), []byte("{"), 0o644) }, "loader.not_empty"},
+		{"another server", func(dir string) error { return os.Remove(filepath.Join(dir, "mcsctl.json")) }, "loader.not_empty"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -251,7 +251,7 @@ func TestSetupCanBeRepeatedAfterAnError(t *testing.T) {
 	req := request()
 	req.Admin = "Ana"
 	_, err := r.setup(req)
-	wantKey(t, err, "fabric.http_status")
+	wantKey(t, err, "loader.http_status")
 	if st := r.status(); st.Configured || st.Phase != "stopped" || m.state().Get().PendingAdmin != "" {
 		t.Errorf("%+v", st)
 	}
@@ -266,11 +266,11 @@ func TestSetupCanBeRepeatedAfterAnError(t *testing.T) {
 // installer wraps the real one to change what Install returns.
 type installer struct {
 	*downloads
-	install func(fabric.Release) error
+	install func(loader.Release) error
 }
 
-func (i installer) Install(ctx context.Context, dir string, r fabric.Release, on func(string)) (instance.Manifest, error) {
-	m, err := i.downloads.Install(ctx, dir, r, on)
+func (i installer) Install(ctx context.Context, dir string, l loader.Loader, r loader.Release, on func(string)) (instance.Manifest, error) {
+	m, err := i.downloads.Install(ctx, dir, l, r, on)
 	if err == nil {
 		err = i.install(r)
 	}
@@ -280,8 +280,8 @@ func (i installer) Install(ctx context.Context, dir string, r fabric.Release, on
 func TestSetupContinuesIfTheServerIsComplete(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.o.fabric = installer{m.down, func(fabric.Release) error {
-		return errors.Join(&fabric.Error{Msg: message("fabric.io", "x", "sync")}, io.ErrShortWrite)
+	m.o.loaders = installer{m.down, func(loader.Release) error {
+		return errors.Join(&loader.Error{Msg: message("loader.io", "x", "sync")}, io.ErrShortWrite)
 	}}
 	got, err := m.boot().setup(request())
 	must(t, err)
@@ -299,7 +299,7 @@ func TestSetupContinuesIfTheServerIsComplete(t *testing.T) {
 func TestPanicInSetup(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.o.fabric = installer{m.down, func(fabric.Release) error { panic("boom") }}
+	m.o.loaders = installer{m.down, func(loader.Release) error { panic("boom") }}
 	r := m.boot()
 	_, err := r.setup(request())
 	wantKey(t, err, "api.internal")
@@ -429,7 +429,7 @@ func TestSetupKeepsTheMemoryIfTheBaselineFails(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	path := filepath.Join(m.p.ServerDir, "server.properties")
-	m.o.fabric = installer{m.down, func(fabric.Release) error { return os.Symlink("nowhere/at/all", path) }}
+	m.o.loaders = installer{m.down, func(loader.Release) error { return os.Symlink("nowhere/at/all", path) }}
 	r := m.boot()
 	_, err := r.setup(request())
 	wantKey(t, err, "instance.cannot_write")

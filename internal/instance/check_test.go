@@ -298,3 +298,17 @@ func TestReconstructLauncherWithPath(t *testing.T) {
 	_, err := Reconstruct(dir)
 	wantRefusal(t, err, launcherPath(dir))
 }
+
+func TestJarsOfTheLoader(t *testing.T) {
+	m := Manifest{Loader: "fabric", GameVersion: "26.3"}
+	if got := LaunchJar(m); got != "fabric-server-launch.jar" {
+		t.Errorf("LaunchJar = %q", got)
+	}
+	if got := GameJar("/srv", m); got != filepath.Join("/srv", ".fabric", "server", "26.3-server.jar") {
+		t.Errorf("GameJar = %q", got)
+	}
+	other := Manifest{Loader: "forge", GameVersion: "26.3"}
+	if LaunchJar(other) != "" || GameJar("/srv", other) != "" {
+		t.Errorf("jars of a loader that is not known: %q, %q", LaunchJar(other), GameJar("/srv", other))
+	}
+}

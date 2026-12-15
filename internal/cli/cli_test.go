@@ -277,7 +277,7 @@ func TestOnlyStatusAsksForThePlayers(t *testing.T) {
 }
 
 func TestSetup(t *testing.T) {
-	b := &fakeBackend{steps: []api.Progress{{Step: msg("fabric.step.game")}, {Warning: msg("error.other", "careful")}}}
+	b := &fakeBackend{steps: []api.Progress{{Step: msg("loader.step.game")}, {Warning: msg("error.other", "careful")}}}
 	serve(t, place(t), b)
 	code, out, errOut := call("setup", "--accept-eula", "--version", "26.3", "--memory", "4G", "--admin", "Ana")
 	if code != 0 || !strings.Contains(out, "Downloading the Minecraft server\n") || !strings.Contains(errOut, "careful") || strings.Contains(out, "careful") {

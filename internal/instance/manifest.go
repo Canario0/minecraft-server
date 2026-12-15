@@ -91,13 +91,28 @@ func (m Manifest) validate(path string) error {
 	return nil
 }
 
-func launcherJar(dir string) string { return filepath.Join(dir, "fabric-server-launch.jar") }
+func launcherJar(dir string) string { return filepath.Join(dir, LaunchJar(Manifest{Loader: "fabric"})) }
 
-// GameJar returns the path of the Mojang jar that the Fabric launcher runs. The
-// game version of m goes into it as is: m must come from ReadManifest, or its
+// LaunchJar returns the jar that Java runs to start the server of m, relative to
+// its folder. It is empty for a loader that this package does not know.
+func LaunchJar(m Manifest) string {
+	switch m.Loader {
+	case "fabric":
+		return "fabric-server-launch.jar"
+	}
+	return ""
+}
+
+// GameJar returns the path of Mojang's jar in the server in dir, the one that
+// the loader of m runs. It is empty for a loader that this package does not know.
+// The game version of m goes into it as is: m must come from ReadManifest, or its
 // version from a trusted source.
 func GameJar(dir string, m Manifest) string {
-	return filepath.Join(dir, ".fabric", "server", m.GameVersion+"-server.jar")
+	switch m.Loader {
+	case "fabric":
+		return filepath.Join(dir, ".fabric", "server", m.GameVersion+"-server.jar")
+	}
+	return ""
 }
 
 // ValidVersion reports whether v is a plain version, safe in a file name or a

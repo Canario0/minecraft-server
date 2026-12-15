@@ -27,9 +27,9 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
-	"github.com/Canario0/minecraft-server/internal/fabric"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -126,7 +126,7 @@ func newMachine(t *testing.T) *machine {
 	must(t, err)
 	t.Cleanup(func() { f.Close() })
 	m.o = options{
-		uid: 1000, fabric: m.down, stderr: f, now: time.Now, poll: time.Millisecond,
+		uid: 1000, loaders: m.down, stderr: f, now: time.Now, poll: time.Millisecond,
 		quiet: 300 * time.Millisecond, maxReply: 3 * time.Second, restartDelay: time.Hour,
 		account: account{uid: os.Getuid()}, scanEvery: time.Hour, recheck: time.Hour, notice: time.Hour, recount: 10 * time.Millisecond,
 		killSeen: 10 * time.Second,
@@ -161,9 +161,11 @@ func (m *machine) logged() string {
 // install puts a finished server in place, as an earlier setup would.
 func (m *machine) install() {
 	m.t.Helper()
-	r, err := m.down.Resolve(m.t.Context(), "26.3")
+	l, err := m.down.Get("fabric")
 	must(m.t, err)
-	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, r, nil)
+	r, err := l.Resolve(m.t.Context(), "26.3")
+	must(m.t, err)
+	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, l, r, nil)
 	must(m.t, err)
 	must(m.t, instance.ApplyBaseline(m.p.ServerDir))
 	m.writeFake()
@@ -1417,9 +1419,9 @@ func TestNothingForgesTheLog(t *testing.T) {
 
 	// Through an operation, with the name of a mod.
 	m := newMachine(t)
-	m.o.fabric = installer{m.down, func(fabric.Release) error {
+	m.o.loaders = installer{m.down, func(loader.Release) error {
 		os.Remove(filepath.Join(m.p.ServerDir, "mcsctl.json"))
-		return &fabric.Error{Msg: message("fabric.io", "x\nstop by root", "y")}
+		return &loader.Error{Msg: message("loader.io", "x\nstop by root", "y")}
 	}}
 	if _, err := m.boot().setup(request()); err == nil {
 		t.Error("no error")

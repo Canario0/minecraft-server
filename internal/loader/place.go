@@ -1,9 +1,10 @@
-package fabric
+package loader
 
 import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"syscall"
 
@@ -48,10 +49,11 @@ func newMark(path string) (mark, error) {
 type target struct {
 	dir     string
 	lock    *os.File
-	created []mark // directories made for dir, outermost first
-	placed  []mark // what place put in dir, in order
-	staged  bool   // .mcsctl is ours to remove
-	done    bool   // the manifest is in place: the install succeeded
+	created []mark   // directories made for dir, outermost first
+	placed  []mark   // what place put in dir, in order
+	made    []string // the directories that place made in dir, outermost first
+	staged  bool     // .mcsctl is ours to remove
+	done    bool     // the manifest is in place: the install succeeded
 }
 
 func (t *target) stage() string { return filepath.Join(t.dir, ".mcsctl") }
@@ -74,7 +76,7 @@ func open(dir string) (*target, error) {
 			fi, err = os.Stat(dir)
 		}
 		if err != nil || !fi.IsDir() {
-			return nil, fail("fabric.bad_dir", dir)
+			return nil, fail("loader.bad_dir", dir)
 		}
 	}
 	if afterMakeDirs != nil {
@@ -135,7 +137,7 @@ func (t *target) acquire() (lost bool, err error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return true, fail("fabric.busy", t.dir)
+			return true, fail("loader.busy", t.dir)
 		}
 		return false, ioErr(t.dir, err)
 	}
@@ -144,7 +146,7 @@ func (t *target) acquire() (lost bool, err error) {
 	now, err2 := os.Stat(t.dir)
 	if err1 != nil || err2 != nil || !os.SameFile(locked, now) {
 		f.Close()
-		return true, fail("fabric.bad_dir", t.dir)
+		return true, fail("loader.bad_dir", t.dir)
 	}
 	t.lock = f
 	return false, nil
@@ -178,7 +180,11 @@ func syncFile(path string) error {
 
 // syncDirs makes the entries of the directories that gained some durable.
 func (t *target) syncDirs() error {
-	dirs := []string{filepath.Join(t.dir, ".fabric", "server"), filepath.Join(t.dir, ".fabric"), t.dir}
+	var dirs []string
+	for i := len(t.made) - 1; i >= 0; i-- {
+		dirs = append(dirs, t.made[i])
+	}
+	dirs = append(dirs, t.dir)
 	for i := len(t.created) - 1; i >= 0; i-- {
 		dirs = append(dirs, filepath.Dir(t.created[i].path))
 	}
@@ -216,7 +222,7 @@ func (t *target) checkEmpty() error {
 		if e.Name() == ".mcsctl" && e.Type().IsDir() || instance.IsLeftover(e) {
 			continue
 		}
-		return &Error{Msg: msg("fabric.not_empty", t.dir), Err: instance.ErrNotEmpty}
+		return &Error{Msg: msg("loader.not_empty", t.dir), Err: instance.ErrNotEmpty}
 	}
 	return nil
 }
@@ -237,22 +243,33 @@ func (t *target) begin() error {
 	return nil
 }
 
-// place moves the staged server into dir without replacing anything, the
-// manifest last. If something of those names is already there, it fails with
-// ErrNotEmpty and leaves it alone.
-func (t *target) place(stage, gameJar string) error {
+// place moves the staged files, given with slashes, into dir without replacing
+// anything, then the manifest. The folders that they need come first. If
+// something of those names is already there, it fails with ErrNotEmpty and
+// leaves it alone.
+func (t *target) place(stage string, files []string) error {
 	if err := t.checkEmpty(); err != nil {
 		return err
 	}
-	fabricDir := ".fabric"
-	serverDir := filepath.Join(fabricDir, "server")
-	for _, dir := range []string{fabricDir, serverDir} {
-		if err := t.mkdir(dir); err != nil {
+	var dirs []string
+	seen := map[string]bool{}
+	for _, f := range files {
+		var parents []string
+		for dir := path.Dir(f); dir != "." && !seen[dir]; dir = path.Dir(dir) {
+			seen[dir] = true
+			parents = append(parents, dir)
+		}
+		for i := len(parents) - 1; i >= 0; i-- {
+			dirs = append(dirs, parents[i])
+		}
+	}
+	for _, dir := range dirs {
+		if err := t.mkdir(filepath.FromSlash(dir)); err != nil {
 			return err
 		}
 	}
-	for _, rel := range []string{"fabric-server-launch.jar", filepath.Join(serverDir, gameJar), "eula.txt"} {
-		if err := t.file(stage, rel); err != nil {
+	for _, rel := range files {
+		if err := t.file(stage, filepath.FromSlash(rel)); err != nil {
 			return err
 		}
 	}
@@ -286,6 +303,7 @@ func (t *target) mkdir(rel string) error {
 	if err := os.Mkdir(path, 0o755); err != nil {
 		return exists(path, err)
 	}
+	t.made = append(t.made, path)
 	return t.record(path)
 }
 
@@ -342,7 +360,7 @@ func (t *target) copyFile(src, dst string) error {
 // exists turns "something is already there" into ErrNotEmpty.
 func exists(path string, err error) error {
 	if errors.Is(err, os.ErrExist) {
-		return &Error{Msg: msg("fabric.not_empty", filepath.Dir(path)), Err: instance.ErrNotEmpty}
+		return &Error{Msg: msg("loader.not_empty", filepath.Dir(path)), Err: instance.ErrNotEmpty}
 	}
 	return ioErr(path, err)
 }
