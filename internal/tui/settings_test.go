@@ -975,3 +975,53 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// When the list scrolls, what is seen never begins with the end of a long name or note,
+// without the setting that it is of.
+func TestScrollNeverBeginsInAName(t *testing.T) {
+	t.Parallel()
+	for _, size := range [][2]int{{50, 12}, {60, 12}, {44, 10}, {80, 14}} {
+		r := inSettings(t, newService(), "es", size[0], size[1])
+		var labels []string
+		for _, it := range settings.Catalog {
+			labels = append(labels, r.m.p.T(it.Label), r.m.p.T(settings.GroupLabel(it.Group)))
+		}
+		gap := regexp.MustCompile(`\s{2,}`)
+		check := func() {
+			t.Helper()
+			text := r.text()
+			rows := strings.Split(text, "\n")
+			for y, row := range rows {
+				if !strings.Contains(row, "┌─") {
+					continue
+				}
+				first := rows[y+1]
+				if strings.Contains(first, "↑ ") {
+					first = rows[y+2]
+				}
+				first = strings.TrimSpace(strings.Trim(strings.TrimSpace(first), "│"))
+				begins := gap.Split(first, 2)[0]
+				ok := first == "" || strings.ContainsRune("·✗!↻↓", []rune(first)[0]) || strings.HasPrefix(first, "[") ||
+					slices.ContainsFunc(labels, func(l string) bool { return strings.HasPrefix(l, begins) })
+				if !ok {
+					t.Errorf("%v on %s: it begins in a name: %q\n%s", size, r.m.settings.focus, first, text)
+				}
+				break
+			}
+			r.fits(size[0], size[1])
+		}
+		wrapped := false
+		for range len(settings.Catalog) {
+			r.keys("down")
+			check()
+			wrapped = wrapped || slices.Contains(r.m.settings.going, true)
+		}
+		for range len(settings.Catalog) {
+			r.keys("up")
+			check()
+		}
+		if !wrapped && size[0] <= 60 {
+			t.Errorf("%v: no name is long enough to go on in another row", size)
+		}
+	}
+}

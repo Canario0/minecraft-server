@@ -39,6 +39,7 @@ type settingsScreen struct {
 
 	focus string // the key of the setting with the focus
 	top   int    // the first row seen, when not all of them fit
+	going []bool // of the rows drawn last, those where a name or a note goes on from the row before
 
 	seen    map[string]string // the value of each one when it was last read
 	ours    map[string]string // the last value that was asked for here
@@ -811,6 +812,8 @@ func (s *settingsScreen) view(m *model, w, h int) (title string, b block) {
 
 // lines are all the rows, and those of the focus.
 func (s *settingsScreen) lines(m *model, w int, spaced bool) (b block, from, to int) {
+	s.going = s.going[:0]
+	defer func() { s.going = append(s.going, make([]bool, max(0, len(b.rows)-len(s.going)))...) }()
 	rows := s.rows()
 	restart := m.p.T("tui.settings.restart")
 	labels, values, right := 0, 0, 0
@@ -919,12 +922,16 @@ func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, r
 		b.add(fit(line, w))
 	}
 	for _, more := range label[1:] {
+		s.going = append(s.going, make([]bool, max(0, len(b.rows)-len(s.going)))...)
+		s.going = append(s.going, true)
 		b.add(fit(strings.Repeat(" ", settingIndent)+more, w))
 	}
 	under := func(mark, text string) {
 		for j, row := range wrapRows(plain(text), max(1, w-settingIndent-4)) {
 			if j > 0 {
 				mark = " "
+				s.going = append(s.going, make([]bool, max(0, len(b.rows)-len(s.going)))...)
+				s.going = append(s.going, true)
 			}
 			b.add(strings.Repeat(" ", settingIndent+2) + mark + " " + row.text)
 		}
@@ -1019,6 +1026,32 @@ func (s *settingsScreen) window(m *model, all block, from, to, h int) (b block) 
 		}
 		top = min(max(top, 0), n-h)
 	}
+	// It never begins with the end of a name or a note, whose setting would not be seen: it goes
+	// on to the next one if the focus is not before it, and otherwise back to the name.
+	// Where neither fits, that end is not shown.
+	seen := func(top int) int {
+		if marks && top > 0 {
+			return top + 1
+		}
+		return top
+	}
+	going := func(top int) bool { i := seen(top); return i < len(s.going) && s.going[i] }
+	if going(top) {
+		down := top
+		for going(down) && seen(down) < from && down < n-h {
+			down++
+		}
+		up := top
+		for going(up) && up > 0 {
+			up--
+		}
+		switch {
+		case !going(down):
+			top = down
+		case to < up+h-1: // the focus is still seen, above what says that there is more
+			top = up
+		}
+	}
 	s.top = top
 	rows := slices.Clone(all.rows[top : top+h])
 	first, last := 0, h
@@ -1029,6 +1062,9 @@ func (s *settingsScreen) window(m *model, all block, from, to, h int) (b block) 
 	if marks && top+h < n {
 		rows[h-1] = m.look.dim.Render("↓ " + m.p.T("tui.settings.more_below"))
 		last = h - 1
+	}
+	for i := first; i < last && top+i < len(s.going) && s.going[top+i]; i++ {
+		rows[i] = ""
 	}
 	b.rows = rows
 	for _, z := range all.zones {

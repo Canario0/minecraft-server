@@ -59,9 +59,9 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 	t.Parallel()
 	for _, lang := range []string{"en", "es"} {
 		w := map[string]map[string]string{
-			"en": {"server": "Ctrl+S server", "quit": "Ctrl+C quit", "send": "Enter send", "apply": "Enter apply", "in": "Enter go in",
+			"en": {"server": "Ctrl+S server", "quit": "Ctrl+C quit", "filter": "Ctrl+F filter", "apply": "Enter apply", "in": "Enter go in",
 				"leave": "Ctrl+C quit without changes", "next": "Enter next", "accept": "Enter accept", "open": "Enter open"},
-			"es": {"server": "Ctrl+S servidor", "quit": "Ctrl+C salir", "send": "Enter enviar", "apply": "Enter aplicar", "in": "Enter entrar",
+			"es": {"server": "Ctrl+S servidor", "quit": "Ctrl+C salir", "filter": "Ctrl+F filtrar", "apply": "Enter aplicar", "in": "Enter entrar",
 				"leave": "Ctrl+C salir sin cambios", "next": "Enter siguiente", "accept": "Enter aceptar", "open": "Enter abrir"},
 		}[lang]
 		bar := func(r *rig, what string, want ...string) {
@@ -84,9 +84,19 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 		bar(r, "tabs", w["in"], w["server"], w["quit"])
 		r.keys("esc", "2")
 		r.shows("line 000099.")
-		bar(r, "console", w["send"], w["server"], w["quit"])
+		bar(r, "console", w["filter"], w["server"], w["quit"])
 		r.keys("shift+up")
-		bar(r, "console, scrolled", w["send"], w["server"], w["quit"])
+		bar(r, "console, scrolled", w["filter"], w["server"], w["quit"])
+		// With what completes the commands, which has its key too.
+		c := newService()
+		c.tree = tree(t)
+		c.say(numbered(0, 100)...)
+		cr := newRigOn(t, c, lang, 80, 24, console)
+		cr.until("the commands", func() bool { return cr.m.console.comp.data != nil })
+		cr.shows("line 000099.")
+		bar(cr, "console, with completion", w["filter"], w["server"], w["quit"], map[string]string{"en": "Tab complete", "es": "Tab completar"}[lang])
+		cr.keys("shift+up")
+		bar(cr, "console, with completion, scrolled", w["filter"], w["server"], w["quit"])
 		r.keys("ctrl+f")
 		bar(r, "filter", w["apply"], w["server"], w["quit"])
 		r.keys("esc", "esc", "ctrl+s")

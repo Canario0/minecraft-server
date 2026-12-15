@@ -10,14 +10,13 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 )
 
-// The first thing that the bar says is what is done to what has the focus, and then how
-// to go to the other tabs; the numbers are only in the titles where they are not text. At
-// the right there is always the server.
+// The first thing that the bar says is how to go to the other tabs, and the numbers are
+// only in the titles where they are not text. At the right there is always the server.
 func TestWayToTheOtherTab(t *testing.T) {
 	t.Parallel()
 	for lang, tt := range map[string]struct{ here, away, summaryTabs, consoleTabs, running, live, last, filter, cancel string }{
-		"en": {"1-3 tabs", "Enter send Shift+Tab tabs", "1 Summary   2 Console   3 Settings", "Summary   Console   Settings", "● Running", "Console · live", "Ctrl+C quit", "filter ›", "Esc cancel"},
-		"es": {"1-3 pestañas", "Enter enviar Shift+Tab pestañas", "1 Resumen   2 Consola   3 Ajustes", "Resumen   Consola   Ajustes", "● En marcha", "Consola · en vivo", "Ctrl+C salir", "filtrar ›", "Esc cancelar"},
+		"en": {"1-3 tabs", "Shift+Tab tabs Ctrl+F filter", "1 Summary   2 Console   3 Settings", "Summary   Console   Settings", "● Running", "Console · live", "Ctrl+C quit", "filter ›", "Esc cancel"},
+		"es": {"1-3 pestañas", "Shift+Tab pestañas Ctrl+F filtrar", "1 Resumen   2 Consola   3 Ajustes", "Resumen   Consola   Ajustes", "● En marcha", "Consola · en vivo", "Ctrl+C salir", "filtrar ›", "Esc cancelar"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)
@@ -60,7 +59,7 @@ func TestWayToTheOtherTab(t *testing.T) {
 		r.keys("end")
 		looks(tt.consoleTabs, tt.away)
 
-		r.click(strings.Fields(tt.away)[2])
+		r.click(strings.Fields(tt.away)[0])
 		r.keys("1")
 		looks(tt.summaryTabs, tt.here)
 		r.click(tt.here)
@@ -161,7 +160,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 			if strings.Contains(title(), tt.title) || !r.m.console.log.live {
 				t.Errorf("%s: %s", lang, r.text())
 			}
-			first(map[string]string{"en": "Enter send Shift+Tab", "es": "Enter enviar Shift+Tab"}[lang])
+			first(map[string]string{"en": "Shift+Tab tabs Ctrl+F filter", "es": "Shift+Tab pestañas Ctrl+F filtrar"}[lang])
 		}
 		filter := func(text string) {
 			r.keys("ctrl+f", "ctrl+u")

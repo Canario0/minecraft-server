@@ -229,15 +229,15 @@ func TestTabsKeepTheirState(t *testing.T) {
 	}
 }
 
-// The least important keys are the ones that go when there is no room. What is written,
-// the server and how to leave stay, and at 80 columns there is room for them.
+// The least important keys are the ones that go when there is no room. The filter, the
+// server and how to leave stay, and at 80 columns there is room for them.
 func TestBarOfTheConsole(t *testing.T) {
 	t.Parallel()
 	for lang, all := range map[string][]string{
-		"en": {"Enter send", "Shift+Tab tabs", "Shift+↑↓ scroll", "↑ previous", "Ctrl+F filter", "Ctrl+S server", "Ctrl+C quit", "Ctrl+L level", "Ctrl+T mouse: on"},
-		"es": {"Enter enviar", "Shift+Tab pestañas", "Shift+↑↓ mover", "↑ anterior", "Ctrl+F filtrar", "Ctrl+S servidor", "Ctrl+C salir", "Ctrl+L nivel", "Ctrl+T ratón: sí"},
+		"en": {"Shift+Tab tabs", "Ctrl+F filter", "Shift+↑↓ scroll", "↑ previous", "Ctrl+S server", "Ctrl+C quit", "Ctrl+L level", "Ctrl+T mouse: on"},
+		"es": {"Shift+Tab pestañas", "Ctrl+F filtrar", "Shift+↑↓ mover", "↑ anterior", "Ctrl+S servidor", "Ctrl+C salir", "Ctrl+L nivel", "Ctrl+T ratón: sí"},
 	} {
-		stays := []string{all[0], all[5], all[6]}
+		stays := []string{all[1], all[4], all[5]}
 		most := 0
 		for w := minWidth; w <= 140; w++ {
 			r := newRigOn(t, newService(), lang, w, 24, console)
@@ -267,10 +267,10 @@ func TestBarOfTheConsole(t *testing.T) {
 			if got := strings.Join(want, " "); got != bar {
 				t.Errorf("%s %d: %q, want %q", lang, w, bar, got)
 			}
-			if !strings.Contains(bar, all[6]) {
+			if !strings.Contains(bar, all[5]) {
 				t.Errorf("%s %d: no way to leave in %q", lang, w, bar)
 			}
-			n := strings.Count(bar, "Ctrl+") + strings.Count(bar, "Enter") + strings.Count(bar, "Shift+") + strings.Count(bar, "↑ ")
+			n := strings.Count(bar, "Ctrl+") + strings.Count(bar, "Shift+") + strings.Count(bar, "↑ ")
 			if w >= 80 {
 				for _, h := range stays {
 					if !strings.Contains(bar, h) {
