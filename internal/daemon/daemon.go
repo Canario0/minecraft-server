@@ -58,16 +58,17 @@ type options struct {
 	maxReply     time.Duration
 	restartDelay time.Duration // see supervisor.Options
 	account      account
-	scanEvery    time.Duration    // between searches for the files of others
-	recheck      time.Duration    // between looks at whether those that were found still are
-	binary       string           // the program to hand over to, an absolute path
-	signals      *handoff.Signals // may be nil
-	notice       time.Duration    // how long a handoff waits before the status says it
-	leastToSave  time.Duration    // when the service ends
-	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
-	killSeen     time.Duration    // how long a force waits to see how Java ended
-	exited       func(bool)       // see supervisor.Options; only for tests
-	proc         string           // where /proc is, if not there; only for tests
+	scanEvery    time.Duration                   // between searches for the files of others
+	recheck      time.Duration                   // between looks at whether those that were found still are
+	binary       string                          // the program to hand over to, an absolute path
+	signals      *handoff.Signals                // may be nil
+	notice       time.Duration                   // how long a handoff waits before the status says it
+	leastToSave  time.Duration                   // when the service ends
+	recount      time.Duration                   // between looks at whether somebody is still playing, during a warning
+	killSeen     time.Duration                   // how long a force waits to see how Java ended
+	exited       func(bool)                      // see supervisor.Options; only for tests
+	proc         string                          // where /proc is, if not there; only for tests
+	findJava     func(major int) (string, error) // supervisor.FindJava if nil
 	// freeMemory is how much memory can still be used, if it is known. nil is that of
 	// the machine.
 	freeMemory func() (uint64, bool)
@@ -139,6 +140,9 @@ type daemon struct {
 	adminMu sync.Mutex // held while the pending administrator is being added
 
 	learning learning // the commands of the game
+
+	versions versionLists // for the setup
+	creating atomic.Bool  // a setup that found a new folder is in progress
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }
@@ -234,7 +238,7 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if err := ensureProperties(d.p.ServerDir); err != nil {
+	if err := ensureProperties(d.p.ServerDir, false); err != nil {
 		return "", nil, err
 	}
 	memory := d.memory()
@@ -243,11 +247,13 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	return supervisor.JavaCommand(d.p.ServerDir, m.JavaMajor, memory, instance.LaunchJar(m))
 }
 
-func ensureProperties(dir string) error {
+// ensureProperties creates server.properties, with or without a whitelist, if it
+// is missing.
+func ensureProperties(dir string, open bool) error {
 	path := filepath.Join(dir, "server.properties")
 	_, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return instance.ApplyBaseline(dir)
+		return instance.ApplyBaseline(dir, open)
 	}
 	if err != nil {
 		return cannotUse(path, err)

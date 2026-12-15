@@ -1,0 +1,2 @@
+○ Sin configurar
+la carpeta del servidor tiene ficheros que no instaló mcsctl, y nunca crea un servidor encima de ellos; llévatelos a otra parte y luego: mcsctl setup

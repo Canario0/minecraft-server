@@ -29,7 +29,10 @@ type Status struct {
 	Since       time.Time    `json:"since"`
 	Started     time.Time    `json:"started,omitzero"` // of this Java, which tells it from any other; zero without it
 	Configured  bool         `json:"configured"`       // there is a server with a valid manifest
-	StopOverdue bool         `json:"stop_overdue"`     // Minecraft is stopping and somebody has already waited for it in vain
+	// Setup is what a setup would find: SetupNew, SetupRecover or SetupForeign. It is
+	// empty when there is a server with its settings.
+	Setup       string `json:"setup,omitempty"`
+	StopOverdue bool   `json:"stop_overdue"` // Minecraft is stopping and somebody has already waited for it in vain
 	// StopStep is what Minecraft has said that it is doing while it stops, as in
 	// supervisor.StopStep. It is empty if it has said nothing.
 	StopStep string `json:"stop_step,omitempty"`
@@ -130,6 +133,16 @@ type Players struct {
 	Names  []string `json:"names"` // all of them, or nil if only the count is known
 }
 
+// What a setup finds in the folder of the server: nothing, so it can create a
+// server there; a server of mcsctl without its settings, which it can keep
+// (see SetupRequest.Recover); or files that mcsctl did not install, over which it
+// never creates a server.
+const (
+	SetupNew     = "new"
+	SetupRecover = "recover"
+	SetupForeign = "foreign"
+)
+
 // SetupRequest asks for a new server. Version, Memory and Admin may be empty:
 // the newest game version, a value worked out from the machine, and nobody.
 type SetupRequest struct {
@@ -138,6 +151,53 @@ type SetupRequest struct {
 	Memory     string `json:"memory"`
 	AcceptEULA bool   `json:"accept_eula"`
 	Admin      string `json:"admin"`
+	// Open is for a server without a whitelist: anybody who has its address can join.
+	Open bool `json:"open"`
+	// Recover keeps the server that is there and only writes its settings, with
+	// Memory. It takes nothing else.
+	Recover bool `json:"recover"`
+	// Unstable lets Version be a test version of the game.
+	Unstable bool `json:"unstable"`
+}
+
+// SetupOptions is what a setup can choose from. It only reads what the services
+// of the loaders publish: nothing is downloaded or written.
+type SetupOptions struct {
+	State   string   `json:"state"` // as Status.Setup
+	Dir     string   `json:"dir"`   // of the server
+	Loaders []string `json:"loaders"`
+	Loader  string   `json:"loader"` // the one that Versions are of
+	// Versions are the newest first, at most MaxVersions. They include test versions
+	// only if they were asked for.
+	Versions []string `json:"versions"`
+	// VersionsError says why there are no Versions. It can be asked again.
+	VersionsError []i18n.Message `json:"versions_error,omitempty"`
+	MemoryTotal   uint64         `json:"memory_total"`    // bytes, or what a cgroup limits it to; 0 if not known
+	MemoryDefault string         `json:"memory_default"`  // what Minecraft gets without a choice, like 6G
+	Found         *Found         `json:"found,omitempty"` // the server that is there, with State SetupRecover
+}
+
+// MaxVersions is how many game versions SetupOptions has, at most.
+const MaxVersions = 10
+
+// Found is a server of mcsctl that is already there.
+type Found struct {
+	Loader      string `json:"loader"`
+	GameVersion string `json:"game_version"`
+	World       string `json:"world"` // its level-name
+}
+
+// SetupPlan is what a setup of a version would install, and whether the machine
+// has the Java that it needs.
+type SetupPlan struct {
+	Loader    string `json:"loader"`
+	Version   string `json:"version"`
+	Build     string `json:"build"` // of the loader: a Fabric loader version or a Paper build; empty for Vanilla
+	Unstable  bool   `json:"unstable"`
+	JavaMajor int    `json:"java_major"`
+	JavaFound bool   `json:"java_found"`
+	// JavaHint is the command that installs that Java, when it is missing.
+	JavaHint string `json:"java_hint,omitempty"`
 }
 
 // Progress is one line of the answer to a setup. Each one has a single message.

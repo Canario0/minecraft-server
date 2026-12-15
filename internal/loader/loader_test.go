@@ -25,9 +25,9 @@ type oneFile struct {
 
 func (oneFile) Name() string { return "test" }
 
-func (oneFile) Versions(context.Context) ([]string, error) { return []string{"1.0"}, nil }
+func (oneFile) Versions(context.Context, Channel) ([]string, error) { return []string{"1.0"}, nil }
 
-func (l oneFile) Resolve(_ context.Context, game string) (Release, error) {
+func (l oneFile) Resolve(_ context.Context, game string, _ Channel) (Release, error) {
 	return Release{Loader: "test", Game: game, JavaMajor: 21, Files: []File{{
 		URL: l.srv.URL + "/server.jar", Path: "server.jar", Size: int64(len(l.jar)), Hash: "sha1", Sum: sha1Hex(l.jar),
 		Game: true,
@@ -60,7 +60,7 @@ func (l oneFile) client() *Client {
 
 func TestInstallIsLoaderAgnostic(t *testing.T) {
 	l := newOneFile(t, "1.0", nil)
-	r, err := l.Resolve(context.Background(), "1.0")
+	r, err := l.Resolve(context.Background(), "1.0", Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestInstallIsLoaderAgnostic(t *testing.T) {
 func TestInstallOfAnyLoaderRefusesAFolderThatIsNotEmpty(t *testing.T) {
 	var hits atomic.Int32
 	l := newOneFile(t, "1.0", func(w http.ResponseWriter, r *http.Request) { hits.Add(1) })
-	r, _ := l.Resolve(context.Background(), "1.0")
+	r, _ := l.Resolve(context.Background(), "1.0", Stable)
 	dir := t.TempDir()
 	put(t, filepath.Join(dir, "world", "level.dat"), "WORLD")
 	_, err := l.client().Install(context.Background(), dir, l, r, nil)
@@ -111,7 +111,7 @@ func TestInstallOfAnyLoaderRefusesAFolderThatIsNotEmpty(t *testing.T) {
 
 func TestInstallOfAnyLoaderChecksTheSum(t *testing.T) {
 	l := newOneFile(t, "1.0", nil)
-	r, _ := l.Resolve(context.Background(), "1.0")
+	r, _ := l.Resolve(context.Background(), "1.0", Stable)
 	r.Files[0].Sum = strings.Repeat("0", 40)
 	dir := t.TempDir()
 	_, err := l.client().Install(context.Background(), dir, l, r, nil)
@@ -131,7 +131,7 @@ func TestInstallOfAnyLoaderCancelled(t *testing.T) {
 		close(started)
 		<-r.Context().Done()
 	})
-	r, _ := l.Resolve(context.Background(), "1.0")
+	r, _ := l.Resolve(context.Background(), "1.0", Stable)
 	dir := filepath.Join(t.TempDir(), "srv")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { <-started; cancel() }()
@@ -146,7 +146,7 @@ func TestInstallOfAnyLoaderCancelled(t *testing.T) {
 // of the stage stops it.
 func TestInstallOfAnyLoaderUndoesWhatFailsTheCheck(t *testing.T) {
 	l := newOneFile(t, "1.1", nil)
-	r, _ := l.Resolve(context.Background(), "1.0")
+	r, _ := l.Resolve(context.Background(), "1.0", Stable)
 	dir := t.TempDir()
 	var mm *instance.MismatchError
 	if _, err := l.client().Install(context.Background(), dir, l, r, nil); !errors.As(err, &mm) {
@@ -160,7 +160,7 @@ func TestInstallOfAnyLoaderUndoesWhatFailsTheCheck(t *testing.T) {
 func TestInstallRefusesTheReleaseOfAnotherLoader(t *testing.T) {
 	var hits atomic.Int32
 	l := newOneFile(t, "1.0", func(w http.ResponseWriter, r *http.Request) { hits.Add(1) })
-	r, _ := l.Resolve(context.Background(), "1.0")
+	r, _ := l.Resolve(context.Background(), "1.0", Stable)
 	r.Loader = "fabric"
 	dir := t.TempDir()
 	_, err := l.client().Install(context.Background(), dir, l, r, nil)
@@ -226,7 +226,7 @@ func TestStepsOfEveryLoaderAreTranslated(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := l.Resolve(context.Background(), "26.3")
+		r, err := l.Resolve(context.Background(), "26.3", Stable)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

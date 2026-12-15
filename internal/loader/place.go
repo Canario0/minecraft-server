@@ -211,15 +211,16 @@ func (t *target) forget() {
 	t.placed, t.created = nil, nil
 }
 
-// checkEmpty fails with ErrNotEmpty unless dir holds nothing but a real
-// directory called .mcsctl and what a killed instance.ApplyBaseline left.
+// checkEmpty fails with ErrNotEmpty unless dir holds nothing but what
+// instance.Unused allows: a real directory called .mcsctl, what a killed
+// instance.ApplyBaseline left, and an empty or unreadable lost+found.
 func (t *target) checkEmpty() error {
 	entries, err := os.ReadDir(t.dir)
 	if err != nil {
 		return ioErr(t.dir, err)
 	}
 	for _, e := range entries {
-		if e.Name() == ".mcsctl" && e.Type().IsDir() || instance.IsLeftover(e) {
+		if instance.Unused(t.dir, e) {
 			continue
 		}
 		return &Error{Msg: msg("loader.not_empty", t.dir), Err: instance.ErrNotEmpty}

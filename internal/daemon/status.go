@@ -35,12 +35,25 @@ func (d *daemon) Status(players bool) api.Status {
 			st.Warnings = append(st.Warnings, i18n.Message{Key: "daemon.java_updated"})
 		}
 	}
+	// Halfway, the files of a setup would look like another server, or one without
+	// settings, or a broken manifest. It is what it found when it began, with the
+	// operation shown.
+	creating := d.creating.Load()
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	switch {
 	case err == nil:
 		st.Configured, st.Loader, st.GameVersion = true, m.Loader, m.GameVersion
-	case !errors.Is(err, os.ErrNotExist) && st.Reason.Key == "":
+	case !errors.Is(err, os.ErrNotExist) && st.Reason.Key == "" && !creating:
 		st.Reason = api.Messages(err)[0]
+	}
+	setup, _, err := d.setupState()
+	switch {
+	case creating:
+		st.Setup = api.SetupNew
+	case err != nil && st.Reason.Key == "":
+		st.Setup, st.Reason = setup, api.Messages(err)[0]
+	default:
+		st.Setup = setup
 	}
 	return st
 }

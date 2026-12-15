@@ -38,7 +38,7 @@ func (f *fake) packages() []string {
 
 func TestVanillaVersions(t *testing.T) {
 	f := newFake(t)
-	got, err := f.vanilla(t).Versions(context.Background())
+	got, err := f.vanilla(t).Versions(context.Background(), Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,13 +57,13 @@ func TestVanillaVersionsSkipsWhatCannotBeAFileName(t *testing.T) {
 	f.overrides["/mc/game/version_manifest_v2.json"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"versions": [{"id": "../26.5", "type": "release"}, {"id": "26.4", "type": "release"}]}`))
 	}
-	if got, err := f.vanilla(t).Versions(context.Background()); err != nil || !slices.Equal(got, []string{"26.4"}) {
+	if got, err := f.vanilla(t).Versions(context.Background(), Stable); err != nil || !slices.Equal(got, []string{"26.4"}) {
 		t.Errorf("Versions = %v, %v", got, err)
 	}
 	f.overrides["/mc/game/version_manifest_v2.json"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"versions": [{"id": "26.4-snapshot-1", "type": "snapshot"}]}`))
 	}
-	_, err := f.vanilla(t).Versions(context.Background())
+	_, err := f.vanilla(t).Versions(context.Background(), Stable)
 	var le *Error
 	if !errors.As(err, &le) || le.Msg.Key != "vanilla.no_game" {
 		t.Fatalf("err = %v", err)
@@ -73,7 +73,7 @@ func TestVanillaVersionsSkipsWhatCannotBeAFileName(t *testing.T) {
 
 func TestVanillaResolve(t *testing.T) {
 	f := newFake(t)
-	got, err := f.vanilla(t).Resolve(context.Background(), "26.3")
+	got, err := f.vanilla(t).Resolve(context.Background(), "26.3", Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,18 +101,18 @@ func TestVanillaResolveJavaOfTheDocument(t *testing.T) {
 	json.Unmarshal(f.files["version-26.3.json"], &doc)
 	doc["javaVersion"] = map[string]any{"component": "java-runtime-zeta", "majorVersion": 27}
 	f.files["version-26.3.json"], _ = json.Marshal(doc)
-	if r, err := f.vanilla(t).Resolve(context.Background(), "26.3"); err != nil || r.JavaMajor != 27 {
+	if r, err := f.vanilla(t).Resolve(context.Background(), "26.3", Stable); err != nil || r.JavaMajor != 27 {
 		t.Errorf("JavaMajor = %d, %v", r.JavaMajor, err)
 	}
 }
 
 // Asked for a version that Mojang does not release, it fails rather than give
-// another.
+// another. Snapshots are test versions: see TestResolveRefusesUnstableWithoutOptIn.
 func TestVanillaResolveNeverSubstitutes(t *testing.T) {
-	for _, v := range []string{"26.5", "26.4", "26.3.1", "26.4-snapshot-1", "26.3-rc1", "b1.7.3"} {
+	for _, v := range []string{"26.5", "26.4", "26.3.1", "b1.7.3", "rd-132211"} {
 		t.Run(v, func(t *testing.T) {
 			f := newFake(t)
-			r, err := f.vanilla(t).Resolve(context.Background(), v)
+			r, err := f.vanilla(t).Resolve(context.Background(), v, Stable)
 			if err == nil {
 				t.Fatalf("got %+v", r)
 			}
@@ -131,7 +131,7 @@ func TestVanillaResolveNeverSubstitutes(t *testing.T) {
 func TestVanillaResolveRejectsUnsafeVersions(t *testing.T) {
 	f := newFake(t)
 	for _, v := range []string{"", "../x", "a/b", "1..2", "-x", "26.3?x=1", "a b"} {
-		if _, err := f.vanilla(t).Resolve(context.Background(), v); err == nil {
+		if _, err := f.vanilla(t).Resolve(context.Background(), v, Stable); err == nil {
 			t.Errorf("%q accepted", v)
 		} else {
 			wantMessage(t, err, v)
@@ -149,7 +149,7 @@ func TestVanillaResolveChecksTheVersionDocument(t *testing.T) {
 	f.overrides["/v1/packages/26.3.json"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write(append(f.versionDoc(), ' '))
 	}
-	_, err := f.vanilla(t).Resolve(context.Background(), "26.3")
+	_, err := f.vanilla(t).Resolve(context.Background(), "26.3", Stable)
 	wantMessage(t, err, "26.3.json")
 }
 
@@ -160,7 +160,7 @@ func installVanilla(t *testing.T, f *fake, dir string, progress func(string)) (i
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := l.Resolve(context.Background(), "26.3")
+	r, err := l.Resolve(context.Background(), "26.3", Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestVanillaAndFabricReleasesAreNotInterchangeable(t *testing.T) {
 
 func mustResolve(t *testing.T, l Loader, game string) Release {
 	t.Helper()
-	r, err := l.Resolve(context.Background(), game)
+	r, err := l.Resolve(context.Background(), game, Stable)
 	if err != nil {
 		t.Fatal(fmt.Errorf("%s %s: %w", l.Name(), game, err))
 	}

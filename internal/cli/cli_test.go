@@ -182,6 +182,13 @@ func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on 
 	return b.do("setup")
 }
 
+func (b *fakeBackend) SetupOptions(context.Context, string, bool) (api.SetupOptions, error) {
+	return api.SetupOptions{}, b.do("options")
+}
+func (b *fakeBackend) SetupPlan(context.Context, string, string, bool) (api.SetupPlan, error) {
+	return api.SetupPlan{}, b.do("plan")
+}
+
 func (b *fakeBackend) Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error) {
 	if b.page != nil {
 		return b.page()
@@ -291,6 +298,35 @@ func TestSetup(t *testing.T) {
 	b.err = errors.New("no luck")
 	if code, _, errOut := call("setup", "--accept-eula"); code != 1 || !strings.Contains(errOut, "no luck") {
 		t.Errorf("%d %q", code, errOut)
+	}
+}
+
+func TestSetupFlags(t *testing.T) {
+	b := &fakeBackend{}
+	serve(t, place(t), b)
+	for _, tt := range []struct {
+		args []string
+		want api.SetupRequest
+	}{
+		{[]string{"--accept-eula", "--loader", "paper"}, api.SetupRequest{Loader: "paper", AcceptEULA: true}},
+		{[]string{"--accept-eula", "--no-whitelist"}, api.SetupRequest{Loader: "fabric", AcceptEULA: true, Open: true}},
+		{[]string{"--accept-eula", "--loader", "vanilla", "--unstable", "--version", "26.4-snapshot-1"},
+			api.SetupRequest{Loader: "vanilla", Version: "26.4-snapshot-1", AcceptEULA: true, Unstable: true}},
+		// It keeps the server that is there, so there is no EULA to accept.
+		{[]string{"--recover"}, api.SetupRequest{Recover: true}},
+		{[]string{"--recover", "--memory", "3G"}, api.SetupRequest{Recover: true, Memory: "3G"}},
+		// What does not go with it, the service refuses.
+		{[]string{"--recover", "--loader", "paper"}, api.SetupRequest{Recover: true, Loader: "paper"}},
+	} {
+		b.setup = api.SetupRequest{}
+		code, out, errOut := call(append([]string{"setup"}, tt.args...)...)
+		if code != 0 || b.setup != tt.want {
+			t.Errorf("%v: %d %q %q, %+v", tt.args, code, out, errOut, b.setup)
+		}
+		private, open := strings.Contains(out, "Only the players in the whitelist"), strings.Contains(out, "anybody")
+		if private != (!tt.want.Recover && !tt.want.Open) || open != tt.want.Open {
+			t.Errorf("%v: %q", tt.args, out)
+		}
 	}
 }
 

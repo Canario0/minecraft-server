@@ -191,7 +191,7 @@ func (f *fake) fabric(t *testing.T) Loader { return fabricOf(t, f.client()) }
 
 func (f *fake) release(t *testing.T) Release {
 	t.Helper()
-	r, err := f.fabric(t).Resolve(context.Background(), "26.3")
+	r, err := f.fabric(t).Resolve(context.Background(), "26.3", Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func wantMessage(t *testing.T, err error, mentions string) {
 
 func TestFabricReleaseFiles(t *testing.T) {
 	f := newFake(t)
-	got, err := f.fabric(t).Resolve(context.Background(), "26.3")
+	got, err := f.fabric(t).Resolve(context.Background(), "26.3", Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,14 +267,14 @@ func TestResolveSendsUserAgent(t *testing.T) {
 	f := newFake(t)
 	c := f.client()
 	c.Version = "1.2.3"
-	if _, err := fabricOf(t, c).Resolve(context.Background(), "26.3"); err != nil {
+	if _, err := fabricOf(t, c).Resolve(context.Background(), "26.3", Stable); err != nil {
 		t.Fatal(err)
 	}
 	if ua, _ := f.hits.Load("/v2/versions/game"); ua != "mcsctl/1.2.3 (https://github.com/Canario0/minecraft-server)" {
 		t.Errorf("user agent %q", ua)
 	}
 	c.Version = ""
-	fabricOf(t, c).Resolve(context.Background(), "26.3")
+	fabricOf(t, c).Resolve(context.Background(), "26.3", Stable)
 	if ua, _ := f.hits.Load("/v2/versions/loader"); ua != "mcsctl/dev (https://github.com/Canario0/minecraft-server)" {
 		t.Errorf("default user agent %q", ua)
 	}
@@ -282,7 +282,7 @@ func TestResolveSendsUserAgent(t *testing.T) {
 
 func TestResolveUnknownVersion(t *testing.T) {
 	f := newFake(t)
-	_, err := f.fabric(t).Resolve(context.Background(), "26.9")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.9", Stable)
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -292,14 +292,14 @@ func TestResolveUnknownVersion(t *testing.T) {
 func TestResolveNeverSubstitutes(t *testing.T) {
 	f := newFake(t)
 	// 26.4 is in Fabric's list but Mojang's manifest here only has 26.3.
-	_, err := f.fabric(t).Resolve(context.Background(), "26.4")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.4", Stable)
 	wantMessage(t, err, "26.4")
 }
 
 func TestResolveRejectsUnsafeVersions(t *testing.T) {
 	f := newFake(t)
 	for _, v := range []string{"", "../x", "a/b", "1..2", "-x", "26.3?x=1", "a b"} {
-		if _, err := f.fabric(t).Resolve(context.Background(), v); err == nil {
+		if _, err := f.fabric(t).Resolve(context.Background(), v, Stable); err == nil {
 			t.Errorf("%q accepted", v)
 		} else {
 			wantMessage(t, err, v)
@@ -317,7 +317,7 @@ func TestResolveRejectsUnsafeFabricVersions(t *testing.T) {
 	f.overrides["/v2/versions/loader"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"version": "../../x", "stable": true}]`))
 	}
-	_, err := f.fabric(t).Resolve(context.Background(), "26.3")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.3", Stable)
 	wantMessage(t, err, "../../x")
 }
 
@@ -325,7 +325,7 @@ func TestResolveRejectsUnsafeFabricVersions(t *testing.T) {
 // 26.4-rc-2 are not stable.
 func TestFabricVersions(t *testing.T) {
 	f := newFake(t)
-	got, err := f.fabric(t).Versions(context.Background())
+	got, err := f.fabric(t).Versions(context.Background(), Stable)
 	if err != nil || !slices.Equal(got, []string{"26.4", "26.3", "26.2"}) {
 		t.Fatalf("Versions = %q, %v", got, err)
 	}
@@ -345,13 +345,13 @@ func TestVersionsSkipsWhatCannotBeAFileName(t *testing.T) {
 	f.overrides["/v2/versions/game"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"version": "../26.5", "stable": true}, {"version": "26.3", "stable": true}]`))
 	}
-	if got, err := f.fabric(t).Versions(context.Background()); err != nil || !slices.Equal(got, []string{"26.3"}) {
+	if got, err := f.fabric(t).Versions(context.Background(), Stable); err != nil || !slices.Equal(got, []string{"26.3"}) {
 		t.Errorf("Versions = %q, %v", got, err)
 	}
 	f.overrides["/v2/versions/game"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"version": "26.5-rc-1", "stable": false}]`))
 	}
-	_, err := f.fabric(t).Versions(context.Background())
+	_, err := f.fabric(t).Versions(context.Background(), Stable)
 	wantMessage(t, err, "stable")
 }
 
@@ -363,7 +363,7 @@ func TestResolvePicksNewestStableLoaderAndInstaller(t *testing.T) {
 	f.overrides["/v2/versions/installer"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"version": "1.2.0-rc1", "stable": false}, {"version": "1.1.2", "stable": true}]`))
 	}
-	r, err := f.fabric(t).Resolve(context.Background(), "26.3")
+	r, err := f.fabric(t).Resolve(context.Background(), "26.3", Stable)
 	if err != nil || r.Build != "0.20.1" || !strings.HasSuffix(r.Files[0].URL, "/0.20.1/1.1.2/server/jar") {
 		t.Errorf("got %+v, %v", r, err)
 	}
@@ -374,7 +374,7 @@ func TestResolveNoStableLoader(t *testing.T) {
 	f.overrides["/v2/versions/loader"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"version": "0.21.0-beta.1", "stable": false}]`))
 	}
-	_, err := f.fabric(t).Resolve(context.Background(), "26.3")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.3", Stable)
 	wantMessage(t, err, "loader")
 }
 
@@ -383,7 +383,7 @@ func TestResolveVersionDocumentHash(t *testing.T) {
 	f.overrides["/v1/packages/26.3.json"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write(bytes.Replace(f.versionDoc(), []byte("release"), []byte("hacked"), 1))
 	}
-	_, err := f.fabric(t).Resolve(context.Background(), "26.3")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.3", Stable)
 	wantMessage(t, err, "26.3.json")
 }
 
@@ -396,7 +396,7 @@ func TestResolveRejectsBadGameDownload(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)
 			mutate(f)
-			if _, err := f.fabric(t).Resolve(context.Background(), "26.3"); err == nil {
+			if _, err := f.fabric(t).Resolve(context.Background(), "26.3", Stable); err == nil {
 				t.Error("accepted")
 			}
 		})
@@ -429,12 +429,12 @@ func TestResolveRefusesPlainHTTPFromNetwork(t *testing.T) {
 		fmt.Fprintf(w, `{"versions": [{"id": "26.3", "url": %q, "sha1": %q}]}`, f.srv.URL+"/v1/packages/26.3.json", sha1Hex(doc))
 	}
 	f.overrides["/v1/packages/26.3.json"] = func(w http.ResponseWriter, r *http.Request) { w.Write(doc) }
-	_, err := f.fabric(t).Resolve(context.Background(), "26.3")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.3", Stable)
 	wantMessage(t, err, "http://example.com")
 
 	c := f.client()
 	c.Piston = "http://example.com"
-	_, err = fabricOf(t, c).Resolve(context.Background(), "26.3")
+	_, err = fabricOf(t, c).Resolve(context.Background(), "26.3", Stable)
 	wantMessage(t, err, "http://example.com")
 }
 
@@ -444,7 +444,7 @@ func TestRedirectCannotDowngrade(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{FabricMeta: srv.URL + "/v2", Piston: srv.URL, HTTP: srv.Client()}
-	_, err := fabricOf(t, c).Versions(context.Background())
+	_, err := fabricOf(t, c).Versions(context.Background(), Stable)
 	wantMessage(t, err, "http://example.com/x")
 }
 
@@ -455,7 +455,7 @@ func TestJSONResponsesAreCapped(t *testing.T) {
 	f.overrides["/v2/versions/game"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("[" + strings.Repeat(" ", 200) + "]"))
 	}
-	_, err := f.fabric(t).Versions(context.Background())
+	_, err := f.fabric(t).Versions(context.Background(), Stable)
 	wantMessage(t, err, "/v2/versions/game")
 }
 
@@ -468,7 +468,7 @@ func TestStalledConnectionTimesOut(t *testing.T) {
 	}
 	c := f.client()
 	c.IdleTimeout = 100 * time.Millisecond
-	_, err := fabricOf(t, c).Versions(context.Background())
+	_, err := fabricOf(t, c).Versions(context.Background(), Stable)
 	wantMessage(t, err, "/v2/versions/game")
 	if errors.Is(err, context.Canceled) {
 		t.Error("a timeout is not a cancellation")
@@ -487,7 +487,7 @@ func TestSlowButLiveConnectionSucceeds(t *testing.T) {
 	}
 	c := f.client()
 	c.IdleTimeout = 200 * time.Millisecond // shorter than the whole download
-	if _, err := fabricOf(t, c).Versions(context.Background()); err != nil {
+	if _, err := fabricOf(t, c).Versions(context.Background(), Stable); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -495,7 +495,7 @@ func TestSlowButLiveConnectionSucceeds(t *testing.T) {
 func TestHTTPErrorStatus(t *testing.T) {
 	f := newFake(t)
 	f.overrides["/v2/versions/game"] = func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 503) }
-	_, err := f.fabric(t).Versions(context.Background())
+	_, err := f.fabric(t).Versions(context.Background(), Stable)
 	wantMessage(t, err, "503")
 }
 
@@ -1096,7 +1096,7 @@ func TestRedirectFromHTTPSToLoopbackHTTPIsRefused(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{FabricMeta: srv.URL, HTTP: srv.Client()}
-	_, err := fabricOf(t, c).Versions(context.Background())
+	_, err := fabricOf(t, c).Versions(context.Background(), Stable)
 	wantMessage(t, err, plain.URL)
 	if hits.Load() != 0 {
 		t.Error("followed the redirect")
