@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sync/atomic"
 	"syscall"
@@ -159,4 +160,23 @@ func TestKillDuringHalt(t *testing.T) {
 		must(t, <-halted)
 		h.wantRemembered(!again)
 	}
+}
+
+// Who asks for a Halt learns when it is accepted, and only then, before it is waited for.
+func TestHaltSaysWhenItIsAccepted(t *testing.T) {
+	h := newHarness(t, "ignore-stop")
+	h.running()
+	var accepted atomic.Int32
+	halted := make(chan error, 1)
+	go func() { halted <- h.HaltThen(t.Context(), func() { accepted.Add(1) }) }()
+	h.until(Stopping)
+	eventually(t, "it is accepted", func() bool { return accepted.Load() == 1 })
+	go h.Shutdown(context.Background())
+	eventually(t, "it shuts down", func() bool { return errors.Is(h.Start(t.Context()), ErrShuttingDown) })
+	wantErr(t, h.HaltThen(t.Context(), func() { accepted.Add(1) }), ErrShuttingDown)
+	if n := accepted.Load(); n != 1 {
+		t.Errorf("accepted %d times", n)
+	}
+	h.Kill()
+	<-halted
 }

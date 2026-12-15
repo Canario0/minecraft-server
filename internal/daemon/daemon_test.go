@@ -788,6 +788,22 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	}
 }
 
+// A restart that is refused because the service is shutting down is not in the history.
+func TestRestartWhileTheServiceShutsDown(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	t.Setenv("FAKE_MODE", "slow-stop")
+	t.Setenv("FAKE_DELAY", "2s")
+	r := m.boot()
+	r.until("running")
+	go r.d.sup.Shutdown(context.Background())
+	r.until("stopping")
+	wantKey(t, r.Restart(t.Context(), api.StopOptions{Now: true}), "supervisor.shutting_down")
+	if h := r.status().History; len(h) > 0 && h[0].Action == "restart" {
+		t.Errorf("it is remembered as %+v", h)
+	}
+}
+
 func TestStopThatTakesTooLong(t *testing.T) {
 	m := newMachine(t)
 	m.install()

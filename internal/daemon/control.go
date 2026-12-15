@@ -141,8 +141,8 @@ func (d *daemon) Restart(user string, o api.StopOptions) error {
 	if err := d.warnPlayers(op, o.Now); err != nil {
 		return d.outcome(op, err)
 	}
-	d.record(user, opRestart, "")
-	err = d.sup.Halt(op.ctx)
+	// Only once it is accepted: it is refused if this service is shutting down.
+	err = d.sup.HaltThen(op.ctx, func() { d.record(user, opRestart, "") })
 	if errors.Is(err, supervisor.ErrStopTimeout) {
 		goesOn = true
 		d.background("restart", func() {

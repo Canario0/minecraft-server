@@ -234,15 +234,21 @@ func (s *Supervisor) Start(ctx context.Context) error {
 //   - While waiting to start again, or before Java is launched: cancels it.
 //   - While stopping: waits for the same stop.
 //   - After Shutdown: ErrShuttingDown.
-func (s *Supervisor) Stop(ctx context.Context) error { return s.stop(ctx, stayDown) }
+func (s *Supervisor) Stop(ctx context.Context) error { return s.stop(ctx, stayDown, nil) }
 
 // Halt is Stop for who is going to start the server again. Instead of remembering
 // the stop, it withdraws any that was remembered, so if the rest does not happen
 // the server starts with the next service. Of a Stop and a Halt that overlap, the
 // last one counts. If ctx has ended already it does nothing.
-func (s *Supervisor) Halt(ctx context.Context) error { return s.stop(ctx, startAgain) }
+func (s *Supervisor) Halt(ctx context.Context) error { return s.stop(ctx, startAgain, nil) }
 
-func (s *Supervisor) stop(ctx context.Context, in intent) error {
+// HaltThen is Halt, and calls accepted once the Halt is accepted, before it waits.
+// If it is refused, accepted is not called.
+func (s *Supervisor) HaltThen(ctx context.Context, accepted func()) error {
+	return s.stop(ctx, startAgain, accepted)
+}
+
+func (s *Supervisor) stop(ctx context.Context, in intent, accepted func()) error {
 	s.mu.Lock()
 	if err := s.blocked(); err != nil {
 		s.mu.Unlock()
@@ -263,6 +269,9 @@ func (s *Supervisor) stop(ctx context.Context, in intent) error {
 		s.end(ss, in)
 	}
 	s.mu.Unlock()
+	if accepted != nil {
+		accepted()
+	}
 
 	timeout := time.NewTimer(s.o.StopTimeout())
 	defer timeout.Stop()
