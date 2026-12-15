@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,9 +47,10 @@ func Generate(ctx context.Context, java, jar, work string) (commands, registries
 
 	args := append(slices.Clone(javaOptions), "-DbundlerMainClass=net.minecraft.data.Main", "-jar", jar, "--reports", "--output", filepath.Join(dir, "out"))
 	name := java
-	if nice, err := exec.LookPath("nice"); err == nil {
-		// Before Java starts, so that all of its threads get it.
-		name, args = nice, append([]string{"-n", "19", java}, args...)
+	// Before Java starts, so that all of its threads get it. nice adds to what this
+	// process has, which need not be 0.
+	if nice, err := exec.LookPath("nice"); err == nil && niceness() < 19 {
+		name, args = nice, append([]string{"-n", strconv.Itoa(19 - niceness()), java}, args...)
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir // the jar extracts its libraries there
