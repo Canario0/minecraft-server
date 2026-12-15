@@ -196,6 +196,9 @@ func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (ap
 func (b *fakeBackend) SetupPlan(context.Context, string, string, bool) (api.SetupPlan, error) {
 	return api.SetupPlan{}, b.do("plan")
 }
+func (b *fakeBackend) SetupVersions(_ context.Context, loader string, _ bool) (api.SetupVersions, error) {
+	return api.SetupVersions{Loader: loader, Versions: []string{"26.3", "26.2"}}, b.do("versions")
+}
 func (b *fakeBackend) Settings() (api.Settings, error) { return b.settings.Settings() }
 func (b *fakeBackend) SetSetting(user string, ch api.SettingChange) error {
 	return b.settings.SetSetting(user, ch)
