@@ -35,7 +35,7 @@ e2e:
 # The package, installed, upgraded and purged in Debian and Ubuntu, with four versions of
 # it built here. Like make e2e, it needs Docker and the network, and accepts the EULA.
 e2e-package:
-	sh scripts/e2e.sh package
+	GORELEASER_IMAGE=$(GORELEASER_IMAGE) sh scripts/e2e.sh package
 
 # The packages for amd64 and arm64, in dist/. Their version comes from the last tag, or
 # from GORELEASER_CURRENT_TAG if it is set, as in v1.2.3. In make e2e-package the

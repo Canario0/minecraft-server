@@ -134,17 +134,7 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 		// Java is frozen as soon as it is there, so that the setup goes on for as long as
 		// the upgrade takes.
 		setup := m.background(t, "runuser -u ana -- mcsctl setup --accept-eula --loader vanilla --version "+game+" --memory 2G")
-		java := strings.TrimSpace(m.must(t, `main=$(systemctl show -p MainPID --value mcsctl)
-			for i in $(seq 6000); do
-				for p in $(pgrep -P "$main" -x java); do
-					if tr '\0' '\n' </proc/$p/cmdline 2>/dev/null | grep -qx -- server.jar; then
-						kill -STOP "$p" && echo "$p" && exit 0
-					fi
-				done
-				sleep 0.05
-			done
-			echo "no Java in 5 minutes"
-			exit 1`))
+		java := m.freezeJava(t, "nogui") // only the Java of the server has it
 		if said := setup.out.String(); setup.ended() || !strings.Contains(said, "Downloading") {
 			t.Fatalf("the setup:\n%s", said)
 		}
@@ -186,7 +176,8 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 		m.must(t, "runuser -u ana -- mcsctl restart")
 		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
 		from := m.logLines(t)
-		p := m.player(t, "Ana", 90, "stop")
+		// It would stay for 10 minutes: it is told to leave once everything is checked.
+		p := m.player(t, "Ana", 600, "stop")
 		eventually(t, "Ana joins", time.Minute, func() bool {
 			return strings.Contains(m.logSince(t, from), "Ana joined the game")
 		})
@@ -209,10 +200,18 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 			t.Fatalf("the player left during the upgrade, %v:\n%s", err, p.out.String())
 		default:
 		}
+		if log := m.logSince(t, from); strings.Contains(log, "Ana lost connection") {
+			t.Errorf("Minecraft lost Ana:\n%s", log)
+		}
+		// Still there for Minecraft, until it is kicked: then it leaves for that reason only.
+		if out, code := m.mcsctl(t, `cmd "list"`); code != 0 || !strings.Contains(out, "Ana") {
+			t.Errorf("cmd list exits with %d:\n%s", code, out)
+		}
+		m.must(t, `runuser -u ana -- mcsctl cmd "kick Ana"`)
 		said := p.wait(t)
 		t.Logf("the player:\n%s", said)
-		if !strings.Contains(said, "left: it was time") {
-			t.Error("the player did not stay until it left by itself")
+		if !strings.Contains(said, "left: told") || !strings.Contains(said, "multiplayer.disconnect.kicked") || strings.Count(said, "joined") != 1 {
+			t.Error("the player did not stay until it was kicked")
 		}
 	})
 
@@ -222,9 +221,6 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 			java, mainPID := m.javaPID(t), m.mainPID(t)
 			out := m.must(t, "DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install --reinstall -y openjdk-25-jre-headless 2>&1")
 			t.Logf("apt:\n%s", out)
-			// What needrestart sees now, for whoever reads the log.
-			nr, _ := m.run(t, "needrestart -b -r l 2>&1")
-			t.Logf("needrestart -b:\n%s", nr)
 			if got := m.javaPID(t); got != java {
 				t.Errorf("Java was %d and is %d", java, got)
 			}
@@ -239,19 +235,56 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 			if !warned || st.Phase != "running" {
 				t.Errorf("after Java was updated: %+v", st)
 			}
+
+			// needrestart cannot see that Java here: root in a container has no
+			// CAP_SYS_PTRACE, so it cannot read /proc/PID/exe of a process of another user,
+			// and needrestart takes it for a kernel thread. That needrestart would leave
+			// mcsctl alone is shown with its own settings instead: ours are installed, it
+			// reads them, and with them, and only with them, mcsctl.service is not restarted.
+			t.Log("the override itself is not exercised: needrestart sees no process of minecraft in a container")
+			conf := "/etc/needrestart/conf.d/mcsctl.conf"
+			installed := m.must(t, "cat "+conf)
+			if want, err := os.ReadFile("../../packaging/needrestart.conf"); err != nil || installed != string(want) {
+				t.Errorf("%s is not the one in packaging, %v:\n%s", conf, err, installed)
+			}
+			if got := m.must(t, "needrestart -b -r l -v 2>&1"); !strings.Contains(got, "eval "+conf) {
+				t.Errorf("needrestart does not read %s:\n%s", conf, got)
+			}
+			// What needrestart does with a service: the last of override_rc that matches.
+			m.must(t, `cat >/tmp/e2e-override.pl <<'EOF'
+our %nrconf;
+do "/etc/needrestart/needrestart.conf"; die $@ if $@;
+for my $f (glob "/etc/needrestart/conf.d/*.conf") { do $f; die $@ if $@ }
+my $v = "unset";
+for my $re (keys %{$nrconf{override_rc}}) { $v = $nrconf{override_rc}->{$re} if "mcsctl.service" =~ /$re/ }
+print "$v\n";
+EOF`)
+			if got := m.must(t, "perl /tmp/e2e-override.pl"); got != "0\n" {
+				t.Errorf("with %s, mcsctl.service gets %q", conf, got)
+			}
+			if got := m.must(t, "mv "+conf+" /tmp/e2e-mcsctl.conf && perl /tmp/e2e-override.pl; mv /tmp/e2e-mcsctl.conf "+conf); got != "unset\n" {
+				t.Errorf("without %s, mcsctl.service gets %q", conf, got)
+			}
 		})
 	}
 
 	level := ""
 	step("purge", func(t *testing.T) {
 		level = strings.TrimSpace(m.must(t, "sed -n 's/^level-name=//p' "+server+"/server.properties"))
+		// A backup, as mcsctl will make them.
+		backup := "/opt/minecraft-backups/e2e.tar.gz"
+		m.must(t, "runuser -u minecraft -- tar -czf "+backup+" -C "+server+" "+level+"/level.dat")
+		sum := m.must(t, "sha256sum "+backup)
 		out := m.apt(t, "purge -y mcsctl")
 		t.Logf("apt:\n%s", out)
 		if want := "The server and its world are still in /opt/minecraft, and the backups in /opt/minecraft-backups."; !strings.Contains(out, want) {
 			t.Errorf("apt does not say %q", want)
 		}
-		if out, code := m.run(t, "test -f "+server+"/"+level+"/level.dat && test -d /opt/minecraft-backups"); code != 0 {
-			t.Errorf("the world or the backups are gone: %s", out)
+		if out, code := m.run(t, "test -f "+server+"/"+level+"/level.dat"); code != 0 {
+			t.Errorf("the world is gone: %s", out)
+		}
+		if got, _ := m.run(t, "sha256sum "+backup); got != sum {
+			t.Errorf("the backup was %s and is %s", sum, got)
 		}
 		if out, code := m.run(t, "ls -d /etc/mcsctl /var/lib/mcsctl"); code == 0 {
 			t.Errorf("still there:\n%s", out)
@@ -265,10 +298,7 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 	})
 
 	step("install again after the purge", func(t *testing.T) {
-		files := "cat " + server + "/mcsctl.json && sha256sum " + server + "/server.jar"
-		before := m.must(t, files)
 		install(t, 4)
-		// The server is there, with its manifest, and without its settings.
 		if st := m.status(t); st.Setup != "recover" || !st.Configured {
 			t.Errorf("after the install: %+v", st)
 		}
@@ -281,15 +311,24 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 			t.Errorf("the world is of %q, %v", v, err)
 		}
 
+		// It starts by itself, and writes its files meanwhile. Stopped, nothing else may
+		// change them: every file, with its size and its time, before and after the setups.
+		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+		m.must(t, "runuser -u ana -- mcsctl stop")
+		files := `cd ` + server + ` && find . -printf '%p %s %T@\n' | sort && sha256sum mcsctl.json server.jar`
+		before := m.must(t, files)
 		// A setup does not put another server over it, not even of the newest version.
 		out, code := m.mcsctl(t, "setup --accept-eula")
 		if code == 0 || !strings.Contains(out, "without its settings") {
 			t.Errorf("setup exits with %d:\n%s", code, out)
 		}
-		answer := m.must(t, `runuser -u ana -- curl -sS -o /dev/null -w '%{http_code}' --unix-socket /run/minecraft/mcsctl.sock \
+		answer := m.must(t, `runuser -u ana -- curl -sS -w '\n%{http_code}' --unix-socket /run/minecraft/mcsctl.sock \
 			-H 'Mcsctl-Protocol: 1' -H 'Content-Type: application/json' -d '{"accept_eula": true, "loader": "vanilla"}' http://mcsctl/v1/setup`)
-		if answer != "409" {
-			t.Errorf("the service answers a setup with %s", answer)
+		i := strings.LastIndex(answer, "\n") // the code is on the last line, after the body
+		body, httpCode := answer[:i+1], answer[i+1:]
+		var refusal struct{ Errors []struct{ Key string } }
+		if err := json.Unmarshal([]byte(body), &refusal); httpCode != "409" || err != nil || len(refusal.Errors) != 1 || refusal.Errors[0].Key != "setup.exists_unconfigured" {
+			t.Errorf("the service answers a setup with %s, %v:\n%s", httpCode, err, body)
 		}
 		if after := m.must(t, files); after != before {
 			t.Errorf("the server was:\n%s\nand is:\n%s", before, after)
@@ -306,11 +345,13 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 		if got := m.must(t, "grep -E '^memory *=' /etc/mcsctl/config.toml"); !strings.Contains(got, `"2G"`) {
 			t.Errorf("config.toml has %q", got)
 		}
+		// Stopped on purpose above, so it starts when it is asked to.
+		m.must(t, "runuser -u ana -- mcsctl start")
 		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
 		if st := m.status(t); !st.Configured || st.Setup != "" || st.Loader != "vanilla" || st.GameVersion != game {
 			t.Errorf("after the recover: %+v", st)
 		}
-		// The log is new: Java did not run after the purge.
+		// latest.log is that of this start.
 		m.javaPID(t)
 		if log := m.must(t, "cat "+latestLog); !strings.Contains(log, "Starting minecraft server version "+game) {
 			t.Errorf("Minecraft did not start with %s:\n%s", game, log)

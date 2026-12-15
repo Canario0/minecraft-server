@@ -41,7 +41,7 @@ const (
 	server     = "/opt/minecraft"
 	latestLog  = server + "/logs/latest.log"
 	gamePort   = 25565
-	// The game version to install, while Fabric offers it.
+	// The game version to install with every loader.
 	wantedGame = "26.3"
 )
 
@@ -71,6 +71,8 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	step("setup", func(t *testing.T) {
 		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory 2G")
 		t.Log(out)
+		// Which build of the loader came: the newest, which the service always takes.
+		t.Logf("the manifest:\n%s", m.must(t, "cat "+server+"/mcsctl.json"))
 		out, code := m.mcsctl(t, "status")
 		if st := m.status(t); code != 0 || st.Loader != loader || st.GameVersion != game || !strings.Contains(out, game) {
 			t.Fatalf("status exits with %d, %+v:\n%s", code, st, out)
@@ -125,17 +127,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		// still running then however quick it is.
 		m.must(t, "rm "+completionPath(game))
 		m.must(t, "runuser -u ana -- mcsctl restart")
-		gen := strings.TrimSpace(m.must(t, `main=$(systemctl show -p MainPID --value mcsctl)
-			for i in $(seq 6000); do
-				for p in $(pgrep -P "$main" -x java); do
-					if tr '\0' '\n' </proc/$p/cmdline 2>/dev/null | grep -qx -- --reports; then
-						kill -STOP "$p" && echo "$p" && exit 0
-					fi
-				done
-				sleep 0.05
-			done
-			echo "no generator in 5 minutes"
-			exit 1`))
+		gen := m.freezeJava(t, "--reports")
 		t.Logf("the generator is %s", gen)
 		mainPID, java := m.mainPID(t), m.javaPID(t)
 		m.copyIn(t, bin.newer, "/usr/bin/.mcsctl.new")
@@ -426,12 +418,11 @@ func gameVersions(t *testing.T) (game, other string) {
 	if len(stable) < 2 {
 		t.Fatalf("Fabric offers %v", stable)
 	}
-	game = stable[0] // the newest, if that one is gone
-	for _, v := range stable {
-		if v == wantedGame {
-			game = v
-		}
+	// Always the same one, so that a new release does not change what is tested.
+	if !slices.Contains(stable, wantedGame) {
+		t.Fatalf("Fabric does not offer Minecraft %s any more: %v", wantedGame, stable)
 	}
+	game = wantedGame
 	for _, v := range stable {
 		if v != game {
 			return game, v
@@ -737,6 +728,27 @@ func (m *machine) generators(t *testing.T) string {
 	return m.must(t, `for p in $(pgrep -x java); do
 			if tr '\0' '\n' </proc/$p/cmdline 2>/dev/null | grep -qx -- --reports; then echo "$p"; fi
 		done`)
+}
+
+// freezeJava waits for a Java of the service with arg among its arguments, stops it
+// with SIGSTOP as soon as it is there, and returns its PID. It is sent SIGCONT at the end
+// of the test, so that a test that fails never leaves it frozen for whoever looks.
+func (m *machine) freezeJava(t *testing.T, arg string) string {
+	t.Helper()
+	pid := strings.TrimSpace(m.must(t, `main=$(systemctl show -p MainPID --value mcsctl)
+		for i in $(seq 6000); do
+			for p in $(pgrep -P "$main" -x java); do
+				if tr '\0' '\n' </proc/$p/cmdline 2>/dev/null | grep -qxF -- '`+arg+`'; then
+					kill -STOP "$p" && echo "$p" && exit 0
+				fi
+			done
+			sleep 0.05
+		done
+		echo "no Java with `+arg+` in 5 minutes"
+		exit 1`))
+	// Not m.run: the context of the test has ended by then.
+	t.Cleanup(func() { exec.Command("docker", "exec", m.name, "kill", "-CONT", pid).Run() })
+	return pid
 }
 
 // letPlayersIn lets in a player without an account: nothing is compressed, so that the
