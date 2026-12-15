@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/complete"
@@ -689,8 +690,15 @@ func (m *model) base() block {
 	if m.tabbing {
 		body.cursor = nil // it is on the tabs
 	}
-	b.place(m.look.frame(title, body, w-2*parts.margin, parts.h+2), parts.margin)
+	h2 := parts.h
+	if m.snug() {
+		h2 = min(h2, contentRows(body))
+	}
+	b.place(m.look.frame(title, body, w-2*parts.margin, h2+2), parts.margin)
 	b.place(block{rows: parts.notices}, parts.margin)
+	for len(b.rows) < h-len(parts.keys.rows) {
+		b.add("") // the keys at the foot
+	}
 	m.barTop = len(b.rows)
 	b.place(parts.keys, parts.margin)
 	for i, row := range b.rows {
@@ -700,6 +708,15 @@ func (m *model) base() block {
 	b.dropHidden()
 	m.highlight(&b)
 	return b
+}
+
+// contentRows is how many rows of b have something, up to the last.
+func contentRows(b block) int {
+	n := len(b.rows)
+	for n > 1 && strings.TrimSpace(ansi.Strip(b.rows[n-1])) == "" {
+		n--
+	}
+	return n
 }
 
 // frameRow is the first row of the frame.
@@ -729,12 +746,25 @@ type parts struct {
 }
 
 // margin is how many columns are empty at each side.
+// margin is the room at the left, and at the right, of what is drawn. On a large terminal
+// a box is at most boxWidth wide, in the middle: only the Console, whose log gains from
+// it, takes all of it.
 func (m *model) margin() int {
-	if m.width >= 60 {
+	switch {
+	case m.screen != console && m.width > boxWidth+2:
+		return (m.width - boxWidth) / 2
+	case m.width >= 60:
 		return 1
 	}
 	return 0
 }
+
+// boxWidth is the most a box is wide, but the Console's.
+const boxWidth = 90
+
+// snug reports whether a box is as tall as what it has, rather than as the terminal:
+// where it is larger than the usual 80x24. The keys stay at the foot of the terminal.
+func (m *model) snug() bool { return m.height > 24 && m.screen != console }
 
 func (m *model) parts() parts {
 	p := parts{margin: m.margin()}

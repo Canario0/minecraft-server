@@ -63,6 +63,9 @@ func (m *model) onboardingPage() block {
 		}
 		frame = max(2, h-len(b.rows)-gap-len(keys.rows))
 		title, body = m.onboardingBody(v, full-4, frame-2)
+		if m.snug() {
+			frame = min(frame, contentRows(body)+2) // as tall as the step, on a large terminal
+		}
 		// It scrolls to what has the focus; where nothing has it, or past the first or the
 		// last that takes it, with ↑↓ and PgUp/PgDn.
 		all := len(body.rows)
@@ -80,6 +83,9 @@ func (m *model) onboardingPage() block {
 		m.ob.hidden, m.ob.top = hidden, top
 	}
 	b.place(m.look.frame(title, body, full, frame), margin)
+	for len(b.rows) < h-len(keys.rows)-gap {
+		b.add("") // the keys at the foot
+	}
 	if gap > 0 {
 		b.add("")
 	}

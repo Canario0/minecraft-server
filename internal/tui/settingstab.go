@@ -1089,7 +1089,7 @@ func (s *settingsScreen) view(m *model, w, h int) (title string, b block) {
 		all, from, to = s.lines(m, w, false) // without the spaces between the groups
 	}
 	b = s.window(m, all, from, to, room)
-	for len(b.rows) < room && len(foot.rows) > 0 {
+	for len(b.rows) < room && len(foot.rows) > 0 && !m.snug() { // the buttons at the foot of the box
 		b.add("")
 	}
 	if line {
