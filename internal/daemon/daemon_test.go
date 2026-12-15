@@ -1255,8 +1255,8 @@ func TestPanicInHandlerKeepsServer(t *testing.T) {
 	}
 }
 
+// In series: it counts the files and goroutines of the whole process.
 func TestNothingIsLeftOpen(t *testing.T) {
-	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	open := func() int {
