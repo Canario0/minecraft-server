@@ -328,8 +328,10 @@ func TestCandidatesAreLazy(t *testing.T) {
 			_ = c.Window(c.Len()-10, 10)
 		}
 	}
+	// The race detector can add an allocation or two here and there; a list of the
+	// candidates would add thousands.
 	many, few := testing.AllocsPerRun(20, tab(d)), testing.AllocsPerRun(20, tab(small))
-	if many != few || many > 40 {
+	if many > few+4 || many > 40 {
 		t.Errorf("%v allocations with 10 000 candidates, %v with 100", many, few)
 	}
 	names := make([]string, 6000)
