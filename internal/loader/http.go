@@ -32,6 +32,9 @@ var maxJSON int64 = 8 << 20
 
 var errIdle = errors.New("no data received")
 
+// projectURL is where mcsctl is made, for the services it downloads from.
+const projectURL = "https://github.com/Canario0/minecraft-server"
+
 // checkURL accepts https URLs, and plain http only for loopback hosts, which
 // is how tests reach their local servers.
 func checkURL(raw string) error {
@@ -100,7 +103,8 @@ func (c *Client) get(ctx context.Context, raw string) (*body, *http.Response, er
 	if version == "" {
 		version = "dev"
 	}
-	req.Header.Set("User-Agent", "mcsctl/"+version)
+	// Paper's API asks every client to say how to reach whoever makes it.
+	req.Header.Set("User-Agent", "mcsctl/"+version+" ("+projectURL+")")
 	hc := http.Client{CheckRedirect: checkRedirect}
 	if c.HTTP != nil {
 		hc = *c.HTTP

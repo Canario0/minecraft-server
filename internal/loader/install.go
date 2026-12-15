@@ -75,10 +75,14 @@ func safePath(p string) bool {
 }
 
 // downloadStep is the progress key for downloading f: Mojang's jar is the
-// Minecraft server, anything else is the loader's own.
+// Minecraft server, anything else is the loader's own: Fabric's launcher or
+// Paper's server.
 func downloadStep(r Release, f File) string {
-	if f.Game {
+	switch {
+	case f.Game:
 		return "loader.step.game"
+	case r.Loader == "paper":
+		return "paper.step.server"
 	}
 	return r.Loader + ".step.launcher"
 }

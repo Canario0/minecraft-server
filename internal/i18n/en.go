@@ -55,6 +55,10 @@ var en = map[string]string{
 	"fabric.step.launcher":          "Downloading the Fabric launcher",
 	"vanilla.unknown_version":       "Mojang has released no server for game version %s",
 	"vanilla.no_game":               "Mojang lists no released game version",
+	"paper.unknown_version":         "Paper has no server for the released game version %s",
+	"paper.no_stable":               "Paper has no stable build for game version %s yet",
+	"paper.no_game":                 "Paper has no stable build for any released game version",
+	"paper.step.server":             "Downloading Paper",
 	"instance.cannot_write":         "cannot write %s: %s",
 
 	"supervisor.not_running":      "the server is not running",
