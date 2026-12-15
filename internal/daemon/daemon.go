@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -79,6 +80,7 @@ type options struct {
 	// somebody begins to wait for the players; only for tests.
 	playersLimit time.Duration
 	waiting      func()
+	drain        time.Duration // replaces drain if it is not zero; only for tests
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -428,7 +430,7 @@ func (d *daemon) notify(state string) {
 func (d *daemon) shutdown() {
 	timeout := max(d.o.leastToSave, d.settings.current().Server.StopTimeout)
 	// The world may need longer to be saved than what the unit allows.
-	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+drain+margin)/time.Microsecond)
+	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+cmp.Or(d.o.drain, drain)+margin)/time.Microsecond)
 	d.notify("STOPPING=1\nEXTEND_TIMEOUT_USEC=" + strconv.FormatUint(extend, 10))
 	d.log.Print("shutting down")
 	opDone := d.ops.close() // before the listener, so that accept knows why it ends
