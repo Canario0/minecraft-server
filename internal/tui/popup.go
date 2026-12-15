@@ -413,12 +413,15 @@ func (m *model) popupHints() []hint {
 	if _, _, column := spacing(s, min(m.width, popupWidth)-2*side); column {
 		choose = popupKeys.of("up") + popupKeys.of("down")
 	}
-	if s.menu {
-		accept = m.p.T("tui.popup.open")
-	}
 	closes := s.closes
 	if closes == "" {
 		closes = m.p.T("tui.popup.close")
+	}
+	if s.menu { // on its Close, Enter closes it
+		accept = m.p.T("tui.popup.open")
+		if f := m.popup.focus; f >= 0 && f < len(s.buttons) && s.buttons[f].label == closing(m).label {
+			accept = closes
+		}
 	}
 	hints := []hint{popupKeys.hint(pressFocused, accept).kept()}
 	if len(s.buttons) > 1 {

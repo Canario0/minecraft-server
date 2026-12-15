@@ -105,6 +105,8 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 		r.keys("ctrl+f")
 		bar(r, "filter", w["apply"], w["server"], w["quit"])
 		r.keys("esc", "esc", "ctrl+s")
+		r.shows(strings.Replace(w["close"], "Esc", "Enter", 1)) // on Close, Enter closes it
+		r.keys("down")
 		r.shows(w["open"])
 		bar(r, "menu", w["open"], w["close"])
 
