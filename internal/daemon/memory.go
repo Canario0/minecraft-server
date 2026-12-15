@@ -84,10 +84,11 @@ func smallestLimit(dir, cgroup, file string) uint64 {
 	}
 }
 
-// freeMemoryIn returns how much memory can still be used without pushing anything out:
-// what meminfo (as /proc/meminfo) calls MemAvailable, or less if a cgroup of version 2
-// that this process is in, or one above it, has less room before its limit. root and
-// self are as in limitedMemory. known is false if nothing says it.
+// freeMemoryIn returns how much memory can still be used, counting the cache of files
+// that the kernel can take back as free: what meminfo (as /proc/meminfo) calls
+// MemAvailable, or less if a cgroup of version 2 that this process is in, or one above
+// it, has less room before its limit. root and self are as in limitedMemory. known is
+// false if nothing says it.
 func freeMemoryIn(meminfo, root, self string) (free uint64, known bool) {
 	free = math.MaxUint64
 	for line := range strings.Lines(meminfo) {
@@ -116,9 +117,11 @@ func freeMemoryIn(meminfo, root, self string) (free uint64, known bool) {
 }
 
 // smallestRoom is the least that is left before memory.max, in the folder of cgroup
-// and in each one above it up to dir. memory.current counts the cache of files too,
-// and the kernel takes back what is on its inactive list (inactive_file in
-// memory.stat) before it reaches the limit, so that part is room as well.
+// and in each one above it up to dir. memory.current counts the cache of files too.
+// When the use reaches the limit, the kernel takes memory back before it ends a
+// process, and the cache of files on its inactive list is what it takes most readily,
+// as the kernel's documentation says of Inactive in /proc/meminfo. So that part counts
+// as room, but not what is still to be written to the disk.
 func smallestRoom(dir, cgroup string) (room uint64, known bool) {
 	room = math.MaxUint64
 	number := func(p, file string) (uint64, bool) {
@@ -130,7 +133,7 @@ func smallestRoom(dir, cgroup string) (room uint64, known bool) {
 		limit, ok := number(p, "memory.max")
 		used, ok2 := number(p, "memory.current")
 		if ok && ok2 && limit > 0 {
-			used -= min(used, inactiveFile(filepath.Join(dir, p, "memory.stat")))
+			used -= min(used, reclaimable(filepath.Join(dir, p, "memory.stat")))
 			room, known = min(room, limit-min(limit, used)), true
 		}
 		if p == "/" {
@@ -139,17 +142,26 @@ func smallestRoom(dir, cgroup string) (room uint64, known bool) {
 	}
 }
 
-// inactiveFile returns what a memory.stat says of inactive_file, or 0.
-func inactiveFile(stat string) uint64 {
+// reclaimable returns what a memory.stat says of inactive_file, less what is dirty or
+// being written back (file_dirty and file_writeback), or 0.
+func reclaimable(stat string) uint64 {
 	b, err := os.ReadFile(stat)
 	if err != nil {
 		return 0
 	}
+	var inactive, unwritten uint64
 	for line := range strings.Lines(string(b)) {
-		if name, value, ok := strings.Cut(strings.TrimSpace(line), " "); ok && name == "inactive_file" {
-			n, _ := strconv.ParseUint(value, 10, 64)
-			return n
+		name, value, _ := strings.Cut(strings.TrimSpace(line), " ")
+		n, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			continue
+		}
+		switch name {
+		case "inactive_file":
+			inactive = n
+		case "file_dirty", "file_writeback":
+			unwritten += min(n, math.MaxUint64-unwritten)
 		}
 	}
-	return 0
+	return inactive - min(inactive, unwritten)
 }

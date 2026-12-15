@@ -105,6 +105,18 @@ func TestFreeMemory(t *testing.T) {
 		{"a broken stat", "", "0::/u\n", map[string]string{
 			"u/memory.max": "2048\n", "u/memory.current": "1024\n", "u/memory.stat": "inactive_file lots\n",
 		}, 1024, true},
+		{"a stat without inactive_file", "", "0::/u\n", map[string]string{
+			"u/memory.max": "2048\n", "u/memory.current": "1024\n", "u/memory.stat": "anon 1\nfile 2\n",
+		}, 1024, true},
+		// What is still to be written cannot be taken back at once.
+		{"the cache still to be written", "", "0::/u\n", map[string]string{
+			"u/memory.max": "4096\n", "u/memory.current": "3072\n",
+			"u/memory.stat": "inactive_file 2048\nfile_dirty 512\nfile_writeback 256\n",
+		}, 4096 - (3072 - (2048 - 768)), true},
+		{"more still to be written than inactive", "", "0::/u\n", map[string]string{
+			"u/memory.max": "4096\n", "u/memory.current": "3072\n",
+			"u/memory.stat": "inactive_file 100\nfile_dirty 512\n",
+		}, 4096 - 3072, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := cgroupTree(t, tt.files)
