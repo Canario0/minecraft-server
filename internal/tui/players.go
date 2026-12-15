@@ -51,10 +51,8 @@ func (m *model) askPlayers(now bool) tea.Cmd {
 }
 
 func (m *model) lookingAtPlayers() bool {
-	if m.popup != nil {
-		if _, ok := m.popup.dialog.(*progress); !ok {
-			return true
-		}
+	if m.popup != nil && m.popup.players {
+		return true
 	}
 	return m.screen == summary
 }

@@ -125,7 +125,7 @@ func (menu) sheet(m *model) sheet {
 			text += "   " + m.count("tui.players", now.Online)
 		}
 	}
-	s := sheet{id: "menu", title: m.p.T("tui.menu"), menu: true, text: []para{{mark: style.Render(mark), text: text}, {}}}
+	s := sheet{id: "menu", title: m.p.T("tui.menu"), menu: true, players: true, text: []para{{mark: style.Render(mark), text: text}, {}}}
 	o := m.offer()
 	add := func(ok bool, key string, press func(*model) tea.Cmd) {
 		if ok {
@@ -212,7 +212,7 @@ func (c *confirm) next(m *model) dialog {
 
 func (c *confirm) sheet(m *model) sheet {
 	key := "tui." + c.name
-	s := sheet{id: key, title: m.p.T(key + ".title"), text: append(m.whoLeaves(), para{}, para{text: m.p.T(key + ".info")})}
+	s := sheet{id: key, title: m.p.T(key + ".title"), players: true, text: append(m.whoLeaves(), para{}, para{text: m.p.T(key + ".info")})}
 	if op := m.stopping(); op != nil && op.ID == c.during {
 		s.text = append(s.text, para{text: m.p.T("tui.stop.restart")})
 	}

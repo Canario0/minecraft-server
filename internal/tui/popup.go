@@ -32,6 +32,9 @@ type sheet struct {
 	closes  string   // what Esc does, if it is not to close
 	foot    string   // what to say under the buttons instead of the keys
 	brief   bool     // it closes by itself after a moment
+	// players is for a sheet that says who is playing: while it is open, Minecraft is asked
+	// now and then, which it writes in its log.
+	players bool
 }
 
 // para is a paragraph. An empty one is a space, which goes away if there is no room.
@@ -56,8 +59,9 @@ type popup struct {
 	// from is when Enter and the clicks begin to count. Before that they can be of
 	// something else: a word that somebody writes, a key that is held down, or the second
 	// click of a double one. Each of those starts the wait again.
-	from  time.Time
-	early bool // somebody has pressed too soon, and is told so until then
+	from    time.Time
+	early   bool // somebody has pressed too soon, and is told so until then
+	players bool // its sheet says who is playing
 	// text is until when Tab can be a part of something that is being written or pasted.
 	text time.Time
 }
@@ -82,7 +86,8 @@ func (m *model) open(d dialog) tea.Cmd {
 		dropped = m.unselect()
 	}
 	m.popup, m.armed = &popup{dialog: d}, armed{}
-	return tea.Batch(dropped, m.keepPopup(), m.askPlayers(m.now().Sub(m.players.asked) >= m.t.again))
+	keep := m.keepPopup()
+	return tea.Batch(dropped, keep, m.askPlayers(m.now().Sub(m.players.asked) >= m.t.again))
 }
 
 // close leaves everything as it was before the pop-up.
@@ -102,6 +107,7 @@ func (m *model) keepPopup() tea.Cmd {
 		return nil
 	}
 	s := p.dialog.sheet(m)
+	p.players = s.players
 	id := s.identity()
 	if id == p.shown {
 		return nil

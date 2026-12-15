@@ -444,3 +444,22 @@ func TestPopupFocusWithoutColours(t *testing.T) {
 		}
 	}
 }
+
+// Only a pop-up that shows who is playing makes Minecraft say it, which it writes in its log.
+func TestOnlyPopupsAboutPlayersAskForThem(t *testing.T) {
+	r, _ := planned(t, 80, 24)
+	r.idle(5 * time.Millisecond)
+	before := r.s.called("players")
+	for range 3 {
+		r.pass(r.m.t.players + time.Second)
+		n := r.s.called("status")
+		r.until("a poll", func() bool { return r.s.called("status") > n })
+	}
+	r.idle(5 * time.Millisecond)
+	if got := r.s.called("players"); got != before {
+		t.Errorf("a plan asks for the players: %d times", got-before)
+	}
+	r.keys("esc", "ctrl+s")
+	r.shows("3 players")
+	r.until("the menu asks", func() bool { return r.s.called("players") > before })
+}
