@@ -120,7 +120,7 @@ func TestPopupKeys(t *testing.T) {
 			r.keys("enter")
 			r.pass(33 * time.Millisecond)
 		}
-		r.idle(5 * time.Millisecond)
+		r.idle(5 * time.Millisecond) // that nothing is sent
 		if got := r.s.sent(); len(got) != 0 {
 			t.Errorf("%s: it sends %q", name, got)
 		}
@@ -356,7 +356,7 @@ func TestWhatIsUnderAPopup(t *testing.T) {
 	r.drags("line 000285", "line 000286")
 	r.copies()
 	r.pass(time.Minute)
-	r.idle(10 * time.Millisecond)
+	r.polled() // what a minute later looks like is drawn
 	before, cursor := r.raw(), *r.m.View().Cursor
 	p := &plan{title: "Delete it?", text: "It is the only one.", labels: []string{"Keep it", "Delete"}}
 	r.run(r.m.open(p))
@@ -367,7 +367,7 @@ func TestWhatIsUnderAPopup(t *testing.T) {
 	r.send(tea.PasteMsg{Content: "stop"})
 	r.drags("line 00028", "line 00028")
 	r.keys("up", "down", "pgup", "end", "x")
-	r.idle(10 * time.Millisecond)
+	r.idle(10 * time.Millisecond) // that nothing under the pop-up is copied
 	if len(r.copied) != 1 {
 		t.Errorf("it copies %q", r.copied)
 	}
@@ -516,14 +516,15 @@ func TestPopupFocusWithoutColours(t *testing.T) {
 func TestOnlyPopupsAboutPlayersAskForThem(t *testing.T) {
 	t.Parallel()
 	r, _ := planned(t, 80, 24)
-	r.idle(5 * time.Millisecond)
+	r.until("the pop-up", func() bool { return r.m.popup != nil })
+	r.polled()
 	before := r.s.called("players")
 	for range 3 {
 		r.pass(r.m.t.players + time.Second)
 		n := r.s.called("status")
 		r.until("a poll", func() bool { return r.s.called("status") > n })
 	}
-	r.idle(5 * time.Millisecond)
+	r.idle(5 * time.Millisecond) // that the players are not asked for
 	if got := r.s.called("players"); got != before {
 		t.Errorf("a plan asks for the players: %d times", got-before)
 	}

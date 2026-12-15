@@ -103,7 +103,7 @@ func TestTypingNeverActs(t *testing.T) {
 				}
 				r.send(tea.PasteMsg{Content: text})
 				r.keys("enter", "enter")
-				r.idle(2 * time.Millisecond)
+				r.idle(2 * time.Millisecond) // that nothing dangerous is asked
 				if dangerous(s) != 0 {
 					t.Fatalf("%s: %q each %v: %v", place, text, pace, s.all())
 				}
@@ -158,7 +158,7 @@ func TestMenu(t *testing.T) {
 			t.Errorf("%s: the focus begins on %d", lang, r.m.popup.focus)
 		}
 		r.keys("down", "enter")
-		r.idle(5 * time.Millisecond)
+		r.idle(5 * time.Millisecond) // that it does not start before the pause
 		if s.called("start") != 0 {
 			t.Error("at once")
 		}
@@ -455,7 +455,7 @@ func TestErrorStays(t *testing.T) {
 	r.until("there is a status", func() bool { return r.m.online() })
 	r.requested("r", "restart")
 	r.shows("It could not be restarted", "Port 25565")
-	r.idle(50 * time.Millisecond)
+	r.idle(50 * time.Millisecond) // that the error is not taken away
 	r.shows("Port 25565")
 	r.pass(time.Second)
 	r.keys("enter")
@@ -491,7 +491,8 @@ func TestMinecraftEndsDuringTheCountdown(t *testing.T) {
 		if crash {
 			s.change(func() { s.st.Phase, s.st.Reason = "failed", msg("supervisor.port_in_use", "25565") })
 			r.shows("Port 25565")
-			r.idle(20 * time.Millisecond)
+			r.until("only Close", func() bool { return slices.Equal(r.buttons(), []string{"Close"}) })
+			r.polled() // and it stays so
 			if b := r.buttons(); !slices.Equal(b, []string{"Close"}) {
 				t.Errorf("%q\n%s", b, r.text())
 			}
@@ -533,8 +534,8 @@ func TestQuestionChangesWithMinecraft(t *testing.T) {
 			r.pass(time.Minute)
 			s.change(func() { tt.change(s) })
 			r.shows(tt.want...)
-			r.keys("enter") // it was for the question
-			r.idle(5 * time.Millisecond)
+			r.keys("enter")              // it was for the question
+			r.idle(5 * time.Millisecond) // that nothing dangerous is asked
 			if dangerous(s) != 0 || r.m.popup == nil {
 				t.Errorf("%s: %v\n%s", name, s.all(), r.text())
 			}
@@ -581,7 +582,7 @@ func TestFollowedOperationIsReplaced(t *testing.T) {
 	s.does("s-1", "stop", "luis", api.StepStopping)
 	r.shows("Stopping Minecraft", "luis has asked to stop Minecraft.")
 	close(s.waits["restart"])
-	r.idle(20 * time.Millisecond)
+	r.until("the answer", func() bool { return len(r.m.ops) == 0 })
 	r.shows("luis has asked to stop Minecraft.", "Disconnect the players")
 	if r.says("Start again") {
 		t.Errorf("it is not a restart any more\n%s", r.text())
@@ -638,7 +639,7 @@ func TestForce(t *testing.T) {
 					t.Errorf("%q", got)
 				}
 				r.pass(time.Hour)
-				r.idle(10 * time.Millisecond)
+				r.polled()
 				r.keys("enter") // to wait is to hide it
 				r.closes()
 				if s.called("kill") != 0 {
@@ -660,7 +661,7 @@ func TestForce(t *testing.T) {
 					continue
 				}
 				s.ends("stopped")
-				r.idle(10 * time.Millisecond)
+				r.until("it has stopped", func() bool { return r.m.st.Operation == nil && r.m.st.Phase == "stopped" })
 				close(answer)
 				want := tt.forced
 				if saved {
@@ -786,7 +787,7 @@ func TestForceChangesItsMeaning(t *testing.T) {
 	s.does("s-1", "stop", "eva", api.StepStopping)
 	r.shows("Then it stays stopped.")
 	r.keys("enter")
-	r.idle(5 * time.Millisecond)
+	r.polled()
 	r.pass(time.Second)
 	r.keys("enter")
 	r.closes()
@@ -817,7 +818,7 @@ func TestStopBecomesOverdue(t *testing.T) {
 		})
 		r.shows("Minecraft is not closing")
 		close(answer)
-		r.idle(20 * time.Millisecond)
+		r.until("the answer", func() bool { return len(r.m.ops) == 0 })
 		r.shows("Minecraft is not closing", "Force")
 		if r.says("✗") {
 			t.Errorf("%s\n%s", name, r.text())
@@ -859,7 +860,7 @@ func TestTwoInterfaces(t *testing.T) {
 	s.change(func() { s.st.History = []state.Event{event(0, "luis", "cancel", "stop")} })
 	close(answer)
 	one.shows("Cancelled", "luis")
-	one.idle(20 * time.Millisecond)
+	one.until("the answer", func() bool { return len(one.m.ops) == 0 && slices.Equal(one.buttons(), []string{"Close"}) })
 	if b := one.buttons(); !slices.Equal(b, []string{"Close"}) {
 		t.Errorf("%q", b)
 	}
@@ -974,7 +975,7 @@ func TestWhoLeavesIsPartOfTheQuestion(t *testing.T) {
 	r.pass(r.m.t.players + time.Second)
 	r.shows("Ana, Luis, Pepe")
 	r.keys("enter")
-	r.idle(5 * time.Millisecond)
+	r.idle(5 * time.Millisecond) // that it does not stop at once
 	if dangerous(s) != 0 {
 		t.Fatalf("it stops at once: %v", s.all())
 	}

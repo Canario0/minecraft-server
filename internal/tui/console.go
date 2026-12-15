@@ -462,17 +462,24 @@ func (c *consoleScreen) hints(m *model) []hint {
 	level := consoleKeys.hint(nextLevel, m.p.T("tui.level"))
 	mouse := everywhereKeys.hint(toggleMouse, m.mouseLabel())
 	quitting := alwaysKeys.hint(quit, m.p.T("tui.quit"))
+	// What is written is what has the focus, and Enter sends it. The way out, to the
+	// tabs, is never left out: Tab completes here, so it is not what anyone would guess.
+	// How to filter the log is kept longer than the rest.
+	// Where even those do not fit, Enter and then Ctrl+C are named by their keys alone.
+	tabs = tabs.kept()
+	tabs.bare, quitting.bare = true, true
+	send := consoleKeys.hint(sendLine, m.p.T("tui.send")).kept()
+	send.bare = true
 	if c.filtering {
-		hints := append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply")).kept()}, m.escapeHint()...)
+		send.label = m.p.T("tui.apply")
+		hints := append([]hint{send}, m.escapeHint()...)
 		return append(hints, level, tabs, mouse, server, quitting)
 	}
-	// What is written is what has the focus, and Enter sends it. How to filter the log
-	// and how to go to the tabs are kept longer than the rest.
-	hints := append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.send")).kept()}, m.escapeHint()...)
+	hints := append([]hint{send}, m.escapeHint()...)
 	if c.comp.data != nil {
 		hints = append(hints, consoleKeys.hint(completeLine, m.p.T("tui.complete")).kept())
 	}
-	return append(hints, consoleKeys.hint(editFilter, m.p.T("tui.filter")).kept(), tabs.kept(),
+	return append(hints, consoleKeys.hint(editFilter, m.p.T("tui.filter")).kept(), tabs,
 		hint{key: consoleKeys.pair(rowsUp, rowsDown), label: m.p.T("tui.scroll"), do: rowsUp},
 		consoleKeys.hint(previousLine, m.p.T("tui.previous")),
 		level, mouse, server, quitting,

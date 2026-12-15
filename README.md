@@ -159,10 +159,17 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 The bar at the bottom names first the key for what has the focus, and last how to quit. A
 pop-up takes only its own keys, Ctrl+C too, until it is answered; a click does what the
 focus and Enter would. Red is for what acts on the server: stop, restart and force.
-On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, End is Fn+→.
+On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, Home is Fn+←, End is Fn+→.
+
+In the onboarding the versions are one list, the newest first under the name of each
+series, with the newest stable one chosen. ↓ and PgDn go on into the older ones, which
+are asked for as they come near; Home and End go to the newest and the oldest. Nothing is
+written: `mcsctl setup --version` takes any version.
 
 The Console is a shell: Tab completes a command (again for the next candidate, Esc to
-undo), ↑ and ↓ bring back the commands sent before, and digits are text. Its log scrolls
+undo, Enter to keep it; the next Enter sends the line), ↑ and ↓ bring back the commands
+sent before, and digits are text. Shift+Tab leaves it for the tabs, and the bar always says
+so. Its log scrolls
 with PgUp / PgDn (on a Mac, Fn+↑ / Fn+↓), Shift+↑ / Shift+↓, and Ctrl+End (Ctrl+Fn+→) goes
 back to the newest lines. Ctrl+F filters the log and Ctrl+L chooses the level.
 
@@ -183,7 +190,8 @@ during the countdown. If Minecraft does not stop, it offers to force it.
 In the Settings tab a change is not saved at once: it is marked with ●, and while there
 is one the foot of the box counts them and has two buttons, Save and Discard. Tab goes
 from any setting to Save, Tab again to Discard; Shift+Tab goes back; ← and → choose too;
-Enter presses the button, and Esc goes back to the setting. The arrows ↑ ↓ never reach
+Enter presses the button, and Esc goes back to the setting. A setting of text takes what
+is typed as soon as it has the focus; Esc undoes it, and ↑ ↓ or Tab leave it in the draft. The arrows ↑ ↓ never reach
 them, and PgUp / PgDn page through the settings. Ctrl+O saves from anywhere in the tab, and Ctrl+E opens server.properties in the
 editor. Save writes all of it, or nothing if a value is not valid or a file has changed
 meanwhile. Leaving the tab, the server menu and quitting ask first. `mcsctl config set`

@@ -679,9 +679,25 @@ func TestSetupOptions(t *testing.T) {
 		list = append(list, fmt.Sprintf(`{"version": "26.%d", "stable": true}`, i))
 	}
 	m.down.games = "[" + strings.Join(list, ", ") + "]"
-	o, err = m.boot().SetupOptions(t.Context(), "fabric", false)
+	running := m.boot()
+	o, err = running.SetupOptions(t.Context(), "fabric", false)
 	if err != nil || len(o.Versions) != api.MaxVersions || o.Versions[0] != "26.30" || o.Versions[9] != "26.21" {
 		t.Errorf("%v, %v", o.Versions, err)
+	}
+	if !o.MoreVersions {
+		t.Error("the older ones are not said to be there")
+	}
+	// All of them, from the same list: the loader is not asked again.
+	hits := m.down.requests()
+	all, err := running.SetupVersions(t.Context(), "fabric", false)
+	if err != nil || all.Loader != "fabric" || len(all.Versions) != 12 || all.Versions[11] != "26.19" {
+		t.Errorf("%+v, %v", all, err)
+	}
+	if m.down.requests() != hits {
+		t.Errorf("%d more requests", m.down.requests()-hits)
+	}
+	if _, err := running.SetupVersions(t.Context(), "forge", false); err == nil {
+		t.Error("forge has versions")
 	}
 	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the folder of the server: %v", err)

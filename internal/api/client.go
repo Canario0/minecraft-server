@@ -121,6 +121,14 @@ func (c *Client) SetupOptions(ctx context.Context, loader string, unstable bool)
 	return o, err
 }
 
+// SetupVersions returns all the versions of loader, newest first. With unstable they
+// include test versions.
+func (c *Client) SetupVersions(ctx context.Context, loader string, unstable bool) (SetupVersions, error) {
+	var o SetupVersions
+	err := c.call(ctx, http.MethodGet, "/v1/setup/versions?"+setupParams(loader, "", unstable), nil, &o)
+	return o, err
+}
+
 // SetupPlan returns what a setup of version with loader would install, without
 // installing anything. An empty version is the newest.
 func (c *Client) SetupPlan(ctx context.Context, loader, version string, unstable bool) (SetupPlan, error) {

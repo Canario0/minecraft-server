@@ -28,14 +28,16 @@ func (r *rig) step(n, of int) {
 	r.shows(fmt.Sprintf("Step %d of %d", n, of))
 }
 
-// toStart takes the focus to the first field of the step: ↑ stops there.
+// toStart takes the focus to the first field of the step, where it stays: the ↑ that are
+// left scroll the text above it.
 func (r *rig) toStart() {
 	for range 20 {
 		r.keys("up")
 	}
 }
 
-// toEnd takes the focus to the last field of the step: ↓ stops there.
+// toEnd takes the focus to the last field of the step, where it stays: the ↓ that are left
+// scroll the text below it.
 func (r *rig) toEnd() {
 	for range 20 {
 		r.keys("down")
@@ -86,7 +88,7 @@ func TestOnboardingSteps(t *testing.T) {
 	if n := r.setups(s); n != 0 {
 		t.Fatalf("%d setups without the EULA", n)
 	}
-	r.keys("esc", "space", "tab")
+	r.keys("shift+tab", "space", "tab")
 	r.pass(time.Second)
 	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
@@ -157,7 +159,8 @@ func TestEscGoesBack(t *testing.T) {
 	}
 }
 
-func TestOtherVersion(t *testing.T) {
+// A version that the loader does not have says why, and another one can be chosen.
+func TestVersionWithoutLoader(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	s.plan = func(loader, version string, unstable bool) (api.SetupPlan, error) {
@@ -169,25 +172,18 @@ func TestOtherVersion(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.step(1, 5)
 	r.keys("enter")
-	r.shows("Other…")
-	r.keys("down", "down")
-	r.keys("enter")
-	r.shows("Write a version")
-	r.types("26.1")
-	r.shows("› 26.1")
-	r.keys("enter")
+	r.shows("26.1")
+	r.keys("down", "down", "enter")
 	r.shows("404")
 	r.step(2, 5)
 	if s.called("plan fabric 26.1 false") != 1 {
 		t.Errorf("%v", s.all())
 	}
-	r.keys("backspace")
-	r.types("5")
-	r.keys("enter")
+	r.keys("up", "enter")
 	r.step(3, 5)
 	r.keys("enter", "enter")
 	r.step(5, 5)
-	r.shows("Fabric 26.5")
+	r.shows("Fabric 26.2")
 }
 
 func TestAdminValidation(t *testing.T) {
@@ -282,16 +278,13 @@ func TestOnboardingOffline(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.step(1, 5)
 	r.keys("enter")
-	r.shows("✗ The versions of Fabric could not be listed", "503", "● Try again", "○ Other…")
+	r.shows("✗ The versions of Fabric could not be listed", "503", "Try again")
 	r.step(2, 5)
 	asked := s.called("options fabric false")
 	r.keys("enter")
 	r.until("asked again", func() bool { return s.called("options fabric false") > asked && r.m.ob.list() != nil })
-	r.shows("● Try again")
-	r.keys("down", "enter")
-	r.shows("Write a version")
+	r.shows("Try again")
 	r.step(2, 5)
-	r.keys("up")
 	down.Store(false)
 	r.keys("enter")
 	r.shows("● 26.3", "Recommended. The latest stable.")
@@ -349,21 +342,6 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	if got := s.requests(); got[0] != want {
 		t.Errorf("%+v", got[0])
 	}
-}
-
-// A test version that is written needs the box: the service would refuse it.
-func TestOnboardingTestVersionWritten(t *testing.T) {
-	t.Parallel()
-	s := newSetupService()
-	r := newRig(t, s, "en", 80, 24)
-	r.step(1, 5)
-	r.keys("enter")
-	r.shows("Other…")
-	r.keys("down", "down")
-	r.types("26.4-rc-2") // with the focus on Other, it is written there
-	r.keys("enter")
-	r.shows("26.4-rc-2 is a test version; to choose it, mark “Include test versions”.")
-	r.step(2, 5)
 }
 
 func TestOnboardingProgress(t *testing.T) {
@@ -559,7 +537,7 @@ func TestOnboardingSpanish(t *testing.T) {
 		"● Fabric", "Recomendado. Para añadir mods y mejorar el rendimiento.", "Para usar plugins. No admite mods de Fabric.",
 		"El juego original, sin añadidos.", "No se podrá cambiar después con el mundo ya creado.", "salir sin cambios")
 	r.keys("enter")
-	r.shows("Paso 2 de 5", "¿Qué versión de Minecraft?", "Recomendada. La última estable.", "Otra…",
+	r.shows("Paso 2 de 5", "¿Qué versión de Minecraft?", "Recomendada. La última estable.",
 		"Los jugadores tienen que usar la misma versión.", "mcsctl nunca la cambiará sin que lo pidas.", "Incluir versiones de prueba")
 	r.keys("enter")
 	r.shows("Paso 3 de 5", "¿Cuánta memoria puede usar el servidor?", "Tu máquina tiene 16 GB. Dejamos 2 GB para el sistema.")
@@ -702,7 +680,7 @@ func TestOnboardingFocusInSight(t *testing.T) {
 		sees("Install", "Enter install")
 		r.keys("tab")
 		sees("Back", "Enter back")
-		r.keys("esc") // from the buttons, back to the step
+		r.keys("shift+tab", "shift+tab") // from the buttons, back to the step
 		sees("☐ I", "Space mark")
 		r.keys("esc") // the step before
 		if r.m.ob.step != 3 {
@@ -856,8 +834,7 @@ func TestPageMovesTheFocus(t *testing.T) {
 	r.shows("26.3")
 }
 
-// On the box of the test versions, Tab and Enter go on with the version chosen, and
-// Enter on Other, with nothing written in it, keeps it.
+// On the box of the test versions, Tab and Enter go on with the version chosen.
 func TestOnWithTheChosenVersion(t *testing.T) {
 	t.Parallel()
 	for _, lang := range []string{"en", "es"} {
@@ -877,11 +854,7 @@ func TestOnWithTheChosenVersion(t *testing.T) {
 			at(3)
 			r.keys("esc")
 			at(2)
-			r.keys("down", "enter") // from 26.2 to Other, with nothing written
-			if v := r.m.ob.version(); v != "26.2" {
-				t.Fatalf("%s %v: Enter on Other dropped the version: %q", lang, size, v)
-			}
-			r.keys("down") // the box
+			r.keys("down", "down") // the box, under 26.1
 			rows := strings.Split(r.text(), "\n")
 			bar := strings.Join(strings.Fields(rows[len(rows)-1]), " ")
 			if way := map[string]string{"en": "Tab", "es": "Tab"}[lang]; !strings.Contains(bar, way+" ") || !strings.Contains(bar, map[string]string{"en": "Next", "es": "Seguir"}[lang]) {
@@ -1063,5 +1036,103 @@ func TestInterruptedScrolls(t *testing.T) {
 	r.shows("Start again")
 	if r.m.popup != nil || r.m.ob.again || r.m.ob.free {
 		t.Errorf("Enter acted on a button not seen")
+	}
+}
+
+// While the text is scrolled away from the focus the bar says how it scrolls, and names
+// neither Esc nor ↑↓ move, which only bring the focus back then.
+func TestBarWhileScrolledAway(t *testing.T) {
+	t.Parallel()
+	bar := func(r *rig) string {
+		rows := strings.Split(r.plain(), "\n")
+		return strings.Join(strings.Fields(rows[len(rows)-1]), " ")
+	}
+	s := newSetupService()
+	r := newRig(t, s, "en", 80, 24)
+	r.toSummary()
+	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	for range 10 {
+		r.keys("up")
+	}
+	if got := bar(r); !strings.Contains(got, "scroll") || strings.Contains(got, "Esc") || strings.Contains(got, "move") {
+		t.Errorf("step 5: %q", got)
+	}
+	r.keys("esc") // only brings the focus back
+	if r.m.ob.step != 4 {
+		t.Errorf("Esc went to step %d", r.m.ob.step+1)
+	}
+
+	r = newRig(t, newSetupService(), "en", 40, 10)
+	r.step(1, 5)
+	for range 10 {
+		r.keys("down")
+	}
+	if got := bar(r); strings.Contains(got, "move") || !strings.Contains(got, "scroll") {
+		t.Errorf("step 1: %q", got)
+	}
+}
+
+// On step 5 Tab goes first to Install. On Back, Enter is "back" and Esc the step
+// before: the bar never says "volver" twice.
+func TestBackSaysItOnce(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	r := newRig(t, s, "es", 80, 24)
+	for n := range 4 {
+		r.until(fmt.Sprint("step ", n+1), func() bool {
+			return r.m.ob != nil && r.m.ob.base != nil && r.m.ob.step == n && r.m.ob.list() != nil && r.m.ob.planning == nil
+		})
+		r.keys("enter")
+	}
+	r.until("step 5", func() bool { return r.m.ob.step == 4 })
+	r.keys("tab")
+	r.shows("Enter instalar", "Esc paso anterior")
+	r.keys("tab")
+	r.shows("Enter atrás", "Esc paso anterior")
+	r.hides("volver")
+	r.keys("esc") // from the buttons too, the step before
+	if r.m.ob.step != 3 {
+		t.Errorf("on step %d", r.m.ob.step+1)
+	}
+}
+
+// The name of the administrator takes what is typed; Esc first undoes it, and then goes
+// to the step before. ↑↓, Tab and Shift+Tab leave it.
+func TestNameNeverTraps(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, newSetupService(), "en", 80, 24)
+	r.toSummary()
+	r.keys("esc", "down", "down")
+	r.types("steve")
+	r.keys("home", "x")
+	if v := r.m.ob.admin.Value(); v != "xsteve" {
+		t.Errorf("Home is not the start of the name: %q", v)
+	}
+	for _, key := range []string{"down", "up", "tab"} {
+		r.keys(key)
+		if f := r.m.ob.focused(r.m); f.kind == fieldAdmin {
+			t.Errorf("%s stays in the name", key)
+		}
+		if key == "tab" {
+			r.keys("shift+tab") // back from the buttons
+		}
+		r.keys("up", "up", "up", "up") // up to the first field
+		r.keys("down", "down")         // the name again
+		if f := r.m.ob.focused(r.m); f.kind != fieldAdmin {
+			t.Fatalf("after %s, not back in the name: %+v", key, f)
+		}
+	}
+	// Nothing comes before the step: Shift+Tab does nothing, and is not written.
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldAdmin || r.m.ob.admin.Value() != "xsteve" {
+		t.Errorf("Shift+Tab: on %+v, %q", f, r.m.ob.admin.Value())
+	}
+	r.keys("esc")
+	if r.m.ob.admin.Value() != "" || r.m.ob.step != 3 {
+		t.Errorf("Esc: %q, step %d", r.m.ob.admin.Value(), r.m.ob.step+1)
+	}
+	r.keys("esc")
+	if r.m.ob.step != 2 {
+		t.Errorf("the second Esc: step %d", r.m.ob.step+1)
 	}
 }

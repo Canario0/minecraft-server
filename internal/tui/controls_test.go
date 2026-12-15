@@ -116,7 +116,7 @@ func places(t *testing.T) []place {
 		{name: "settings, a value", first: "←→", reach: settingsAt("server.memory")},
 		{name: "settings, a number", first: "←→", reach: settingsAt("max-players")},
 		{name: "settings, a box", first: "Space", reach: settingsAt("white-list")},
-		{name: "settings, a text", first: "Enter", reach: settingsAt("motd")},
+		{name: "settings, a text", text: true, first: "Enter", reach: settingsAt("motd")},
 		{name: "settings, the last", first: "Space", reach: settingsAt("ui.mouse")},
 		{name: "settings, writing", text: true, first: "Enter", reach: settingsAt("motd", "enter")},
 		{name: "settings, a draft", first: "←→", reach: withDraft()},
@@ -163,7 +163,12 @@ func places(t *testing.T) []place {
 		{name: "step 1", setup: true, first: "Enter", reach: step(0)},
 		{name: "step 2", setup: true, first: "Enter", reach: step(1)},
 		{name: "step 2, the box", setup: true, first: "Space", reach: step(1, downs...)},
-		{name: "step 2, other", setup: true, text: true, first: "Enter", reach: step(1, "down", "down", "enter")},
+		{name: "step 2, older versions", setup: true, first: "Enter", serve: func(s *service) { withVersions(s, 5000) },
+			reach: func(r *rig) {
+				step(1, "end")(r)
+				r.until("the oldest", func() bool { return r.m.ob.focused(r.m).option == 4999 })
+				r.keys("pgup", "pgup")
+			}},
 		{name: "step 2, test version", setup: true, first: "Enter", reach: popup(func(r *rig) {
 			step(1, append(slices.Clone(downs), "space")...)(r)
 			r.until("the test versions", func() bool { return r.m.ob.list() != nil })
@@ -239,9 +244,14 @@ func values(r *rig) string {
 	s := &m.settings
 	all := fmt.Sprintf("draft %v", s.draft)
 	all += fmt.Sprintf(" console %q %q", m.console.input.Value(), m.console.filter.Value())
+	if e := s.edit; e != nil { // what is being written, where it is not what there was
+		if r, _, ok := s.focused(); !ok || e.input.Value() != s.value(r) {
+			all += fmt.Sprintf(" writing %q", e.input.Value())
+		}
+	}
 	if o := m.ob; o != nil {
-		all += fmt.Sprintf(" onboarding %v %v %v %v %d %q %q %v %v", o.loader, o.choice, o.tests, o.open, o.memory,
-			o.admin.Value(), o.other.Value(), o.hardcore, o.eula)
+		all += fmt.Sprintf(" onboarding %v %v %v %v %d %q %v %v", o.loader, o.choice, o.tests, o.open, o.memory,
+			o.admin.Value(), o.hardcore, o.eula)
 	}
 	return all
 }
@@ -292,7 +302,24 @@ func TestControlsAreConsistent(t *testing.T) {
 					case popup == nil && (quit < 0 || strings.Contains(bar[quit:], "  ") || strings.Count(bar[quit:], "+") != 1):
 						t.Errorf("Ctrl+C is not the last in %q", bar)
 					}
+					// In the Console, where Tab completes, the way out to the tabs is always named.
+					if screen == console && popup == nil && !tabbing && !strings.Contains(bar, "Shift+Tab") {
+						t.Errorf("no way out of the Console in %q", bar)
+					}
 					r.fits(size[0], size[1])
+
+					// No two keys of the bar say the same, as "Enter volver" and "Esc volver".
+					{
+						plainRows := strings.Split(r.plain(), "\n")
+						said := map[string]bool{}
+						for _, h := range strings.Split(strings.TrimSpace(plainRows[len(plainRows)-1]), "  ") {
+							_, label, _ := strings.Cut(strings.TrimSpace(h), " ")
+							if label != "" && said[label] {
+								t.Errorf("%q twice in %q", label, plainRows[len(plainRows)-1])
+							}
+							said[label] = true
+						}
+					}
 
 					// On every step of the onboarding the bar names the way on, right after
 					// the key for the focus: Enter where it goes on, or Tab to the button.
@@ -493,6 +520,41 @@ func TestControlsAreConsistent(t *testing.T) {
 							}
 						} else if r.m.screen != console || r.m.tabbing {
 							t.Errorf("2 does not open the Console: %s", where(r))
+						}
+					}
+
+					// A field to write in takes what is typed at once, and never traps the focus:
+					// ↑↓, Tab and Shift+Tab leave it, and Esc undoes what was written, or
+					// goes back. Only the Console has its own ↑↓ and Tab. In a step of the
+					// onboarding no zone comes before the content, so there Shift+Tab may do
+					// nothing, but it is never written.
+					if pl.text && popup == nil && screen != console {
+						focus := func(r *rig) string { return strings.TrimSuffix(where(r), " "+values(r)) }
+						for _, key := range []string{"up", "down", "tab", "shift+tab", "esc"} {
+							r = open()
+							before, at := values(r), focus(r)
+							r.keys("a", "b")
+							if values(r) == before {
+								t.Fatalf("ab is not written: %s", where(r))
+							}
+							if key == "shift+tab" && screen == onboarding {
+								typed := values(r)
+								if r.keys(key); focus(r) == at && values(r) != typed {
+									t.Errorf("Shift+Tab is written: %s", where(r))
+								}
+								continue
+							}
+							left := false
+							for range 2 {
+								r.keys(key)
+								if focus(r) != at || values(r) == before {
+									left = true
+									break
+								}
+							}
+							if !left {
+								t.Errorf("%s does not leave nor undo: %s", key, where(r))
+							}
 						}
 					}
 

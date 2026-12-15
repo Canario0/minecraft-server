@@ -78,6 +78,8 @@ const (
 	setupUnzone // Shift+Tab: along the buttons back to the step
 	setupPageUp // the text a page up, whatever has the focus
 	setupPageDn // the text a page down
+	setupHome   // the first of the step, or of its list
+	setupEnd    // the last of the step, or of its list
 	setupClick  // with a click: which one is the button of its zone
 )
 
@@ -113,7 +115,6 @@ var (
 		{"down", "↓", nextButton},
 		{"shift+tab", "Shift+Tab", previousButton},
 		{"tab", "Tab", nextButton},
-		{"\t", "Tab", nextButton}, // the same, if the terminal sends its text
 		{"enter", "Enter", pressFocused},
 		{"esc", "Esc", closePopup},
 		{"ctrl+t", "Ctrl+T", toggleMouse},
@@ -151,7 +152,6 @@ var (
 		{"ctrl+end", "Ctrl+End", scrollToEnd},
 		{"shift+tab", "Shift+Tab", goToTabs},
 		{"tab", "Tab", completeLine}, // it never leaves the Console: Shift+Tab does
-		{"\t", "Tab", completeLine},  // the same, if the terminal sends its text
 	}
 	// The keys of the settings, while nothing is being written. None changes the server,
 	// and no letter does anything. The arrows stay among the settings, and only Tab goes
@@ -169,7 +169,6 @@ var (
 		{"enter", "Enter", settingEnter},
 		{"space", "Space", settingToggle},
 		{"tab", "Tab", settingsZone},
-		{"\t", "Tab", settingsZone}, // the same, if the terminal sends its text
 		{"shift+tab", "Shift+Tab", settingsBack},
 		{"ctrl+o", "Ctrl+O", saveDraft},
 		{"ctrl+e", "Ctrl+E", editFile},
@@ -192,10 +191,11 @@ var (
 		{"enter", "Enter", setupNext},
 		{"esc", "Esc", setupBack},
 		{"tab", "Tab", setupZone},
-		{"\t", "Tab", setupZone}, // the same, if the terminal sends its text
 		{"shift+tab", "Shift+Tab", setupUnzone},
 		{"pgup", "PgUp", setupPageUp},
 		{"pgdown", "PgDn", setupPageDn},
+		{"home", "Home", setupHome},
+		{"end", "End", setupEnd},
 		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
 )
@@ -242,6 +242,7 @@ var macKeys = strings.NewReplacer(
 	"PgUp", "Fn+↑",
 	"PgDn", "Fn+↓",
 	"End", "Fn+→",
+	"Home", "Fn+←",
 	"Alt+", "Option+",
 )
 
@@ -272,6 +273,7 @@ type hint struct {
 	short      string // the label where the bar has no room for it, if it has a shorter one
 	do         action
 	keep       bool // it is what the focus is on: it is never left out
+	bare       bool // where nothing else makes room, its key alone, as "Enter"
 }
 
 // kept is a hint that is never left out of the bar.

@@ -230,7 +230,7 @@ func readRandomly(t *testing.T, rnd *rand.Rand) {
 		}
 		low = min(low, ns[0])
 		r.keys("pgup")
-		r.idle(200 * time.Microsecond)
+		r.idle(200 * time.Microsecond) // fast on purpose: whole holds whatever has come
 		r.whole("going up")
 	}
 }

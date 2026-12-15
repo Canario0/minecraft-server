@@ -70,6 +70,8 @@ type Backend interface {
 	// is the first one, and an empty version the newest. ctx ends if the client leaves.
 	SetupOptions(ctx context.Context, loader string, unstable bool) (SetupOptions, error)
 	SetupPlan(ctx context.Context, loader, version string, unstable bool) (SetupPlan, error)
+	// SetupVersions has all the versions of which SetupOptions has the newest.
+	SetupVersions(ctx context.Context, loader string, unstable bool) (SetupVersions, error)
 	// These are the functions of package logs: Matching, or Before if q is zero,
 	// FollowUntil and Search. ctx ends if the client leaves or the server shuts
 	// down. Follow only returns nil when there will be no more lines.
@@ -156,6 +158,7 @@ var routes = map[string]route{
 
 	"/v1/setup/options":  {"GET": (*handler).setupOptions},
 	"/v1/setup/plan":     {"GET": (*handler).setupPlan},
+	"/v1/setup/versions": {"GET": (*handler).setupVersions},
 	"/v1/settings":       {"GET": (*handler).settings, "POST": (*handler).setSetting},
 	"/v1/settings/batch": {"POST": (*handler).setSettings},
 	"/v1/settings/file":  {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
@@ -463,6 +466,19 @@ func (h *handler) setupOptions(w *response, r *request) error {
 		return err
 	}
 	o, err := h.b.SetupOptions(r.Context(), v.Get("loader"), v.Get("unstable") == "1")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, o)
+	return nil
+}
+
+func (h *handler) setupVersions(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	o, err := h.b.SetupVersions(r.Context(), v.Get("loader"), v.Get("unstable") == "1")
 	if err != nil {
 		return err
 	}

@@ -183,8 +183,26 @@ func (d *daemon) SetupOptions(ctx context.Context, name string, unstable bool) (
 		o.VersionsError = append([]i18n.Message{{Key: "setup.versions_failed", Args: []string{title(l.Name())}}}, api.Messages(err)...)
 	default:
 		o.Versions = versions[:min(len(versions), api.MaxVersions)]
+		o.MoreVersions = len(versions) > api.MaxVersions
 	}
 	return o, nil
+}
+
+// SetupVersions has all the versions, from the same list as SetupOptions: once that has
+// been asked, the loader is not asked again for a while.
+func (d *daemon) SetupVersions(ctx context.Context, name string, unstable bool) (api.SetupVersions, error) {
+	l, err := d.loader(name)
+	if err != nil {
+		return api.SetupVersions{}, err
+	}
+	versions, err := d.versions.get(ctx, d.o.now(), l, channel(unstable))
+	if err != nil {
+		if ctx.Err() == nil {
+			d.log.Printf("cannot list the versions of %s: %s", l.Name(), english(err))
+		}
+		return api.SetupVersions{}, err
+	}
+	return api.SetupVersions{Loader: l.Name(), Versions: versions}, nil
 }
 
 // SetupPlan finds what a setup would install, as the setup does, and looks for
