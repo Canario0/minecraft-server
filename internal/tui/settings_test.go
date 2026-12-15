@@ -908,7 +908,7 @@ func TestEditFile(t *testing.T) {
 	s.settings(func(f *settingsFake) { f.files[api.SettingsProperties] = "white-list=true\nonline-mode=true\n" })
 	write("white-list=false\nonline-mode=false\n")
 	r.keys("e")
-	r.shows("Saved", "Without checking accounts, anyone can join", "Without the whitelist, anyone who finds the server can join.")
+	r.shows("Saved. Without checking accounts, anyone can join", "Without the whitelist, anyone who finds the server can join.")
 	if !r.m.note.warn {
 		t.Errorf("%+v", r.m.note)
 	}

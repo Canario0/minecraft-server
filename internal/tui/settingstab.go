@@ -690,7 +690,7 @@ func (s *settingsScreen) fileSaved(m *model, msg fileSavedMsg) tea.Cmd {
 		if len(msg.opened) > 0 {
 			text := m.p.T("cli.config_saved")
 			for _, o := range msg.opened {
-				text += " " + m.p.T(o)
+				text += ". " + m.p.T(o)
 			}
 			m.note = note{id: m.note.id + 1, text: text, warn: true} // it stays: it is a warning
 			return s.load(m)
