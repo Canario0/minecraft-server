@@ -1313,6 +1313,23 @@ func (s *settingsScreen) window(m *model, all block, from, to, h int) (b block) 
 		}
 		top = min(max(top, 0), n-h)
 	}
+	// Where the focus and what is said under it do not fit, the focus is what is seen.
+	if c := all.cursor; c != nil {
+		above, below := 0, 0
+		if marks && top > 0 {
+			above = 1
+		}
+		if marks && top+h < n {
+			below = 1
+		}
+		if c.Y < top+above || c.Y > top+h-1-below {
+			top = c.Y
+			if marks && top > 0 {
+				top--
+			}
+			top = min(max(top, 0), n-h)
+		}
+	}
 	// It never begins with the end of a name or a note, whose setting would not be seen: it goes
 	// on to the next one if the focus is not before it, and otherwise back to the name.
 	// Where neither fits, that end is not shown.
