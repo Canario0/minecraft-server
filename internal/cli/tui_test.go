@@ -206,7 +206,7 @@ func TestTUIServerMenu(t *testing.T) {
 	time.Sleep(pause)
 	io.WriteString(s.keys, "\x13")
 	time.Sleep(pause)
-	io.WriteString(s.keys, "\x1b[B")
+	io.WriteString(s.keys, "\x1b[B\x1b[B") // past Close and Restart
 	time.Sleep(pause)
 	if len(asked) != 0 {
 		t.Fatal(<-asked)
@@ -225,6 +225,8 @@ func TestTUIServerMenu(t *testing.T) {
 	case <-time.After(patience):
 		t.Error("it does not stop")
 	}
+	io.WriteString(s.keys, "\x1b") // the pop-up of the stop is answered first: Esc hides it
+	time.Sleep(pause)
 	io.WriteString(s.keys, "\x03")
 	s.ends(0)
 }
