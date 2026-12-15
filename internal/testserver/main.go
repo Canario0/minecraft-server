@@ -44,7 +44,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const floodLines = 100_000
+const (
+	floodLines = 100_000
+	// The most that flood-until-told prints if nobody tells it to end.
+	floodMost = 5_000_000
+)
 
 var output io.Writer = os.Stdout
 
@@ -138,6 +142,8 @@ func main() {
 		select {}
 	case "flood":
 		flood()
+	case "flood-until-told":
+		floodUntilTold()
 	case "grandchild":
 		grandchild()
 	}
@@ -355,6 +361,28 @@ func flood() {
 		fmt.Fprintf(out, "[00:00:00] [Server thread/INFO]: flood %d\n", i+1)
 	}
 	out.Flush()
+}
+
+// floodUntilTold floods like flood until there is a file flood.stop, with at least
+// as many lines, and then says how many it printed. After the first ones it goes a
+// little slower, so that it lasts without so many lines.
+func floodUntilTold() {
+	out := bufio.NewWriter(output)
+	n := 0
+	for n < floodMost && (n < floodLines || n%1000 != 0 || !exists("flood.stop")) {
+		if n >= floodLines && n%1000 == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		n++
+		fmt.Fprintf(out, "[00:00:00] [Server thread/INFO]: flood %d\n", n)
+	}
+	fmt.Fprintf(out, "[00:00:00] [Server thread/INFO]: the flood ends after %d lines\n", n)
+	out.Flush()
+}
+
+func exists(name string) bool {
+	_, err := os.Stat(name)
+	return err == nil
 }
 
 // grandchild leaves behind a process that keeps stdout open, and its PID in

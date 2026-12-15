@@ -308,10 +308,18 @@ func TestReloadKeepsMinecraft(t *testing.T) {
 
 // followAll follows the log from the start, as the commands do, until a line has text.
 func (s *service) followAll(text string) (got []string, interruptions int) {
+	return s.followEach(text, func() {})
+}
+
+// followEach is followAll that calls first after the first line.
+func (s *service) followEach(text string, first func()) (got []string, interruptions int) {
 	s.m.t.Helper()
 	var at logs.Cursor
 	for end := time.Now().Add(2 * patience); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		err := s.Follow(s.m.t.Context(), at, func(l logs.Line) error {
+			if got == nil {
+				first()
+			}
 			at = l.At
 			got = append(got, l.Text)
 			if strings.Contains(l.Text, text) {
@@ -332,20 +340,28 @@ func (s *service) followAll(text string) (got []string, interruptions int) {
 	return
 }
 
+// The flood goes on until a handoff has happened, however fast this machine is,
+// and every line arrives once and in order.
 func TestReloadUnderLoad(t *testing.T) {
 	m := newMachine(t)
-	t.Setenv("FAKE_MODE", "flood")
+	t.Setenv("FAKE_MODE", "flood-until-told")
 	s := m.serveRunning()
+	following := make(chan struct{})
 	followed := make(chan struct{})
 	var got []string
 	var interruptions int
 	go func() {
 		defer close(followed)
-		got, interruptions = s.followAll("flood 100000")
+		got, interruptions = s.followEach("the flood ends", func() { close(following) })
 	}()
 	s.install(program(newVersion))
-	for done := false; !done; {
+	<-following
+	for done, told := false, false; !done; {
 		s.reload()
+		if !told {
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "flood.stop"), nil, 0o644))
+			told = true
+		}
 		select {
 		case <-followed:
 			done = true
@@ -353,15 +369,19 @@ func TestReloadUnderLoad(t *testing.T) {
 		}
 	}
 	i := slices.IndexFunc(got, func(l string) bool { return strings.HasSuffix(l, ": flood 1") })
-	if i < 0 || len(got)-i != 100_000 {
+	var n int
+	if i < 0 || len(got) == 0 {
 		t.Fatalf("%d lines, the flood begins at %d", len(got), i)
 	}
-	for n, l := range got[i:] {
+	if _, err := fmt.Sscanf(got[len(got)-1], "[00:00:00] [Server thread/INFO]: the flood ends after %d lines", &n); err != nil || len(got)-i-1 != n || n < 100_000 {
+		t.Fatalf("%d lines from %d, %v: %q", len(got), i, err, got[len(got)-1])
+	}
+	for n, l := range got[i : len(got)-1] {
 		if l != fmt.Sprintf("[00:00:00] [Server thread/INFO]: flood %d", n+1) {
 			t.Fatalf("line %d is %q", n+1, l)
 		}
 	}
-	t.Logf("%d handoffs, %d interruptions", s.takeovers(), interruptions)
+	t.Logf("%d lines, %d handoffs, %d interruptions", n, s.takeovers(), interruptions)
 	if interruptions == 0 {
 		t.Error("no handoff came while following")
 	}
