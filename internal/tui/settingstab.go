@@ -139,7 +139,7 @@ func (s *settingsScreen) load(m *model) tea.Cmd {
 	}
 	s.asking, s.again = true, false
 	s.asks++
-	id, ctx, b, limit, since := s.asks, m.ctx, m.b, m.t.call, newest(m)
+	id, ctx, b, limit, since := s.asks, m.ctx, m.b, m.t.setting, newest(m)
 	return func() tea.Msg {
 		var got api.Settings
 		err := within(ctx, limit, func(ctx context.Context) (err error) { got, err = b.Settings(ctx); return err })
@@ -284,7 +284,7 @@ func (s *settingsScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 		if a := editKeys.action(name); a != none {
 			return m.do(a)
 		}
-		if a := settingsKeys.action(name); a == settingDown || a == previousSetting {
+		if a := settingsKeys.action(name); a == settingDown || a == settingUp || a == previousSetting {
 			return s.save(m, a) // and then moves, as from any other field
 		}
 		var cmd tea.Cmd
@@ -488,7 +488,7 @@ func (s *settingsScreen) next(m *model) tea.Cmd {
 		s.saving, s.savingTo, s.ours[w.key] = w.key, w.value, w.value
 		delete(s.changed, w.key)
 		s.asks++
-		id, ctx, b, limit, since := s.asks, m.ctx, m.b, m.t.call, newest(m)
+		id, ctx, b, limit, since := s.asks, m.ctx, m.b, m.t.setting, newest(m)
 		return func() tea.Msg {
 			err := within(ctx, limit, func(ctx context.Context) error {
 				return b.SetSetting(ctx, api.SettingChange{Key: w.key, Value: w.value, Revision: w.revision})
@@ -539,9 +539,18 @@ func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 	case errors.As(msg.err, &invalid) && invalid.Code == 400:
 		s.errs[msg.key] = m.explain(msg.err)
 	default:
-		m.fail(msg.err)
+		m.note = note{id: m.note.id + 1, text: s.explain(m, msg.err), bad: true}
 	}
 	return s.next(m)
+}
+
+// explain says why a change was not saved. Without an answer it may still be: the
+// service goes on with it.
+func (s *settingsScreen) explain(m *model, err error) string {
+	if msgs := api.Messages(err); len(msgs) == 1 && msgs[0].Key == "cli.no_answer" {
+		return m.p.T("tui.settings.no_answer")
+	}
+	return m.explain(err)
 }
 
 // moveOn goes to another field after what was written is saved.
@@ -599,7 +608,7 @@ func (s *settingsScreen) editFile(m *model) tea.Cmd {
 	if s.kept != nil {
 		return s.openEditor(*s.kept)
 	}
-	ctx, b, limit := m.ctx, m.b, m.t.call
+	ctx, b, limit := m.ctx, m.b, m.t.setting
 	return func() tea.Msg {
 		var f api.SettingsFile
 		err := within(ctx, limit, func(ctx context.Context) (err error) {
@@ -674,7 +683,7 @@ func (s *settingsScreen) edited(m *model, msg editedMsg) tea.Cmd {
 		s.keep(m, k, api.Fail(0, "cli.editor_failed", editor(), msg.err.Error()))
 		return nil
 	}
-	ctx, b, limit := m.ctx, m.b, m.t.call
+	ctx, b, limit := m.ctx, m.b, m.t.setting
 	f := k.f
 	f.Content = string(data)
 	opened := openedBy(k.f.Content, f.Content)
@@ -719,7 +728,11 @@ func openedBy(before, after string) []string {
 // keep says why what was written in the editor was not saved, and where it is.
 func (s *settingsScreen) keep(m *model, k keptFile, err error) {
 	s.kept = &k
-	m.note = note{id: m.note.id + 1, text: m.explain(err) + ". " + m.p.T("cli.config_kept", k.path), bad: true}
+	text := s.explain(m, err)
+	if !strings.HasSuffix(text, ".") {
+		text += "."
+	}
+	m.note = note{id: m.note.id + 1, text: text + " " + m.p.T("cli.config_kept", k.path), bad: true}
 }
 
 // waiting says how many changes wait for a restart, if any do.

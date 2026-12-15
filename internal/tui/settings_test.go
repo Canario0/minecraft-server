@@ -416,6 +416,21 @@ func TestTabSavesAndMoves(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 
+	// The arrows do the same, both ways.
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types("?")
+	r.keys("up")
+	r.until("saved and moved up", func() bool { return r.m.settings.edit == nil && r.m.settings.focus == "white-list" })
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types("¿")
+	r.keys("down")
+	r.until("saved and moved down", func() bool { return r.m.settings.edit == nil && r.m.settings.focus == next("motd") })
+	if c := s.changes(); len(c) != 3 || c[1].Value != "El server de Pepe!?" || c[2].Value != "El server de Pepe!?¿" {
+		t.Errorf("%+v", c)
+	}
+
 	// Nothing changed: it only moves.
 	r.toSetting("motd")
 	r.keys("enter", "shift+tab")
@@ -470,15 +485,17 @@ func TestSaveWithoutAnswer(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := inSettings(t, s, "en", 80, 24)
-	r.m.t.call = 50 * time.Millisecond
+	// Only the settings have so little time: the status has its own.
+	r.m.t.setting = 50 * time.Millisecond
 	s.settings(func(f *settingsFake) { f.hold = make(chan struct{}) }) // never answers
 	r.toSetting("difficulty")
 	r.keys("right")
-	r.shows("mcsctl does not answer")
-	if r.m.settings.saving != "" {
-		t.Errorf("still saving %q", r.m.settings.saving)
+	r.until("given up", func() bool { return r.m.settings.saving == "" })
+	r.m.t.setting = time.Minute // the rest answers, however slow the machine is
+	if want := "mcsctl does not answer; the change may still be applied. Look again in a moment."; r.m.note.text != want || !r.m.note.bad {
+		t.Errorf("%+v", r.m.note)
 	}
-	r.m.t.call = time.Minute // the rest answers, however slow the machine is
+	r.shows("the change may still be applied")
 	s.settings(func(f *settingsFake) { f.hold = nil; f.put("max-players", "30", false) })
 	r.keys("right")
 	r.shows("‹ 30 ›")

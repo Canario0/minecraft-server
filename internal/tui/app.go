@@ -92,6 +92,7 @@ type timing struct {
 	players time.Duration // between one question about the players and the next: Minecraft logs each one
 	again   time.Duration // the same on coming back to the summary
 	call    time.Duration // the most that a status can take
+	setting time.Duration // the same for the settings: reading them, and saving a change
 	leave   time.Duration // the most to send what is waiting before leaving
 	note    time.Duration // that good news is shown
 	answer  time.Duration // from when a pop-up opens until Enter counts: the key or the click may be of something else
@@ -180,7 +181,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 		t: timing{
 			poll: 2 * time.Second, busy: 500 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
-			answer: 700 * time.Millisecond, typing: 300 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
+			answer: 700 * time.Millisecond, typing: 300 * time.Millisecond, call: 3 * time.Second, setting: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
 			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond, relearn: 30 * time.Second,
 		},
 	}

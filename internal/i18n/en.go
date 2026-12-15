@@ -458,6 +458,7 @@ var en = map[string]string{
 	"tui.settings.waiting.many":    "%s changes wait for a restart. %s to restart.",
 	"tui.settings.changed":         "The file has changed; the values have been reloaded.",
 	"tui.settings.kept":            "What you wrote is still here.",
+	"tui.settings.no_answer":       "mcsctl does not answer; the change may still be applied. Look again in a moment.",
 	"tui.settings.more_above":      "more above",
 	"tui.settings.more_below":      "more below",
 	"tui.settings.online.title":    "Stop checking accounts?",

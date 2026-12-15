@@ -458,6 +458,7 @@ var es = map[string]string{
 	"tui.settings.waiting.many":    "%s cambios esperan a un reinicio. %s para reiniciar.",
 	"tui.settings.changed":         "El fichero ha cambiado; se han recargado los valores.",
 	"tui.settings.kept":            "Lo que has escrito sigue aquí.",
+	"tui.settings.no_answer":       "mcsctl no contesta; puede que el cambio se aplique igualmente. Vuelve a mirar en un momento.",
 	"tui.settings.more_above":      "hay más arriba",
 	"tui.settings.more_below":      "hay más abajo",
 	"tui.settings.online.title":    "¿Dejar de comprobar cuentas?",
