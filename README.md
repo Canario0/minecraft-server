@@ -58,3 +58,129 @@ Java heap: `MC_HEAP` in `/etc/default/minecraft` (for example `MC_HEAP=4G`), the
 `systemctl restart minecraft`.
 
 Players connect on TCP 25565; open it on your firewall.
+
+## mcsctl (in development)
+
+`mcsctl` is one program that will replace the scripts above: it installs a Fabric server,
+looks after it as a systemd service, and has a terminal interface for the console and the
+logs. It does not handle mods, backups or updates yet, so the scripts are still the way to
+run a real server. **Do not use it with a world that matters until backups exist.**
+
+Versions follow [semantic versioning](https://semver.org): `0.x` while it is in
+development, with one minor version for each stage.
+
+### Build
+
+Needs Go (the version in `go.mod`):
+
+```bash
+make build        # ./mcsctl
+make test         # the tests, with the race detector
+make test-linux   # the tests in a Linux container, as a normal user and as root
+make e2e          # a real Fabric server under a real systemd, in a container
+```
+
+`make e2e` needs Docker and the network, and accepts the Minecraft EULA for the test server
+it creates. The container and its image are removed at the end.
+
+On a server, `mcsctl serve` runs as the `minecraft` user from `packaging/mcsctl.service`,
+with the program at `/usr/bin/mcsctl`. The package will need `procps`. People in the
+`minecraft` group can use every command; right after `usermod -aG minecraft`, before logging
+in again, `mcsctl` uses `sg` to get the group by itself.
+
+### Commands
+
+```bash
+mcsctl setup --accept-eula      # create the server: newest Minecraft, memory from the machine
+mcsctl setup --accept-eula --version 26.3 --memory 4G
+mcsctl status                   # how it is; exit 0 running, 3 not running, 4 failed
+mcsctl console                  # the interface, in the Console tab
+mcsctl                          # the interface, in the Summary tab
+mcsctl logs                     # the last 50 lines of Minecraft's log
+mcsctl logs -n 200 -f           # the last 200, then new ones until Ctrl+C
+mcsctl logs --level warn --grep joined
+mcsctl cmd "whitelist add Ana"  # send a command and print the answer
+mcsctl start
+mcsctl stop                     # warns the players, saves the world and stops
+mcsctl restart
+```
+
+`stop` and `restart`: if somebody is playing, they are told in the game and have 10 seconds
+(`server.warn_players`). During that countdown Ctrl+C cancels it; after it, Ctrl+C only
+leaves and the stop goes on. `--now` does not wait (the players are still told). After a
+`stop`, Minecraft stays stopped until somebody starts it or the machine boots again, even if
+the service restarts.
+
+`stop --force` ends Minecraft at once **without saving the world**: whatever happened since
+the last save is lost. It always asks first, unless you add `--yes`, and at the end says
+whether Minecraft was forced, had already stopped by itself, or that it is not known yet
+(then see `mcsctl status`). Try a normal `stop` first.
+
+### The interface
+
+| Key | What it does |
+|---|---|
+| Shift+Tab | go to the tabs |
+| Esc | one step back; the bar says which |
+| Shift+↑ / Shift+↓ | scroll 5 lines |
+| ^S, or a click on the state at the top right | the server menu |
+| ^F | filter the log |
+| ^T (Console), m (Summary) | free the mouse, to select text as in any terminal |
+| Tab | complete a command (coming) |
+| ^C | quit |
+
+To copy, drag over the text, or double click for a word and triple click for a line. If the
+terminal does not let programs copy, press ^T or m and select as usual, or hold Shift (most
+terminals), Option (iTerm2) or Fn (Apple's Terminal) while you select. Inside tmux, add
+`set -g set-clipboard on` to `~/.tmux.conf`. In GNU screen with flow control on, ^S does
+not reach the program: click the state, or run `screen -X flow off`. With `NO_COLOR` set
+there are no colours.
+
+A stop from the interface asks first, says who will be disconnected, and can be cancelled
+during the countdown. If Minecraft does not stop, it offers to force it.
+
+### Settings
+
+`/etc/mcsctl/config.toml`, read again when it changes:
+
+| Setting | Default | |
+|---|---|---|
+| `server.memory` | what the machine or its container allows, minus 2 GB, at least 1 GB | Java's heap |
+| `server.warn_players` | `10s` | warning before a stop or restart; `0s` does not warn |
+| `server.stop_timeout` | `1m` | how long `stop` waits before it says so and offers to force it; at most `1h` |
+
+Nothing is forced by itself. When the service itself stops (`systemctl stop`, shutting the
+machine down), it gives Minecraft at least 5 minutes to save the world, or `stop_timeout`
+if that is longer, and tells systemd to wait for it.
+
+Minecraft keeps its logs in `/opt/minecraft/logs`, with up to 7 old ones per day.
+
+### Updating mcsctl
+
+Replace `/usr/bin/mcsctl` by renaming the new file over it, then:
+
+```bash
+sudo systemctl reload mcsctl
+```
+
+The new version takes over from the running one, and Minecraft goes on: nobody is
+disconnected. If the new version cannot take over, the old one keeps running and
+`mcsctl status` says why.
+
+### Trying it on macOS
+
+The service also runs on macOS, in a terminal, for development. Point it at folders of your
+own with these variables, and use the same ones for every command:
+
+```bash
+export MCSCTL_SERVER_DIR=~/mc/server MCSCTL_CONFIG=~/mc/config.toml \
+       MCSCTL_STATE_DIR=~/mc/state MCSCTL_SOCKET=~/mc/mcsctl.sock
+mkdir -p ~/mc/state
+./mcsctl serve &                         # needs the Java version the game asks for
+./mcsctl setup --accept-eula --memory 2G
+./mcsctl
+```
+
+## License
+
+[GNU General Public License, version 3](LICENSE).
