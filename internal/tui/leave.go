@@ -23,7 +23,7 @@ func (m *model) quit() tea.Cmd {
 }
 
 // goodbye says what happened to the commands that were left when leaving, if it was
-// not that they went well.
+// not that they went well, and that an installation goes on.
 func (m *model) goodbye() string {
 	c := &m.console
 	rows := c.failed
@@ -32,6 +32,9 @@ func (m *model) goodbye() string {
 	}
 	if len(c.queue) > 0 {
 		rows = append(rows, m.p.T("tui.not_sent", c.waiting()))
+	}
+	if o := m.ob; o != nil && (o.run != nil && !o.run.ended || o.run == nil && m.st.Operation != nil && m.st.Operation.Name == "setup") {
+		rows = append(rows, m.p.T("tui.setup.left_running"))
 	}
 	if len(rows) == 0 {
 		return ""

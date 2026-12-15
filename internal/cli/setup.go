@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/tui"
 )
 
 func (a *app) setup() *cobra.Command {
@@ -13,6 +14,12 @@ func (a *app) setup() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "setup --accept-eula", Short: a.text.T("cli.setup"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().NFlag() == 0 {
+				if !a.hasScreen() {
+					return fail("cli.setup_needs_screen")
+				}
+				return a.tui(cmd.Context(), tui.Options{Setup: true})
+			}
 			if r.Recover && !cmd.Flags().Changed("loader") {
 				r.Loader = "" // it keeps the one that is there
 			}

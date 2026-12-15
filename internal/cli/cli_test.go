@@ -182,8 +182,14 @@ func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on 
 	return b.do("setup")
 }
 
-func (b *fakeBackend) SetupOptions(context.Context, string, bool) (api.SetupOptions, error) {
-	return api.SetupOptions{}, b.do("options")
+func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (api.SetupOptions, error) {
+	if loader == "" {
+		loader = "fabric"
+	}
+	return api.SetupOptions{
+		State: b.Status(false).Setup, Dir: "/opt/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
+		Versions: []string{"26.3", "26.2"}, MemoryTotal: 8 << 30, MemoryDefault: "6G",
+	}, b.do("options")
 }
 func (b *fakeBackend) SetupPlan(context.Context, string, string, bool) (api.SetupPlan, error) {
 	return api.SetupPlan{}, b.do("plan")

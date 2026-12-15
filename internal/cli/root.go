@@ -18,6 +18,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/paths"
+	"github.com/Canario0/minecraft-server/internal/tui"
 )
 
 // Execute runs the command in the arguments of the process and returns its exit
@@ -106,7 +107,7 @@ func (a *app) root() *cobra.Command {
 				return fail("cli.unknown", args[0])
 			}
 			if a.hasScreen() {
-				return a.tui(cmd.Context(), false)
+				return a.tui(cmd.Context(), tui.Options{})
 			}
 			return cmd.Help()
 		},

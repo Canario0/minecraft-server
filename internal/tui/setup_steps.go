@@ -1,0 +1,701 @@
+package tui
+
+import (
+	"strconv"
+	"strings"
+
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/lipgloss/v2"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/present"
+)
+
+// onboardingPage is all that the terminal shows while the onboarding is: the steps at
+// the top, one of them in a frame, and the keys.
+func (m *model) onboardingPage() block {
+	w, h := m.width, m.height
+	margin := m.margin()
+	full := w - 2*margin
+	v := m.onboardingView()
+	tall := h >= roomy
+	var b block
+	header := m.look.bold.Render("mcsctl") + "  " + m.p.T("tui.setup.header")
+	steps := ""
+	if v == viewForm {
+		steps = m.stepsRow()
+	}
+	switch {
+	case tall:
+		b.add(header, "")
+		if steps != "" {
+			b.add(steps, "")
+		}
+	case steps != "":
+		b.add(steps)
+	default:
+		b.add(header)
+	}
+	gap, most := 0, 1
+	if tall {
+		gap, most = 1, 2
+	}
+	keys := m.look.bar(m.onboardingHints(v), full, most)
+	frame := max(2, h-len(b.rows)-gap-len(keys.rows))
+	title, body := m.onboardingBody(v, full-4, frame-2)
+	b.place(m.look.frame(title, body, full, frame), margin)
+	if gap > 0 {
+		b.add("")
+	}
+	b.place(keys, margin)
+	for i, row := range b.rows {
+		b.rows[i] = fit(strings.Repeat(" ", margin)+row, w)
+	}
+	b.crop(h)
+	b.dropHidden()
+	return b
+}
+
+// stepsRow is ✓ for the steps that are done, ● for this one and ○ for the rest.
+func (m *model) stepsRow() string {
+	o := m.ob
+	all := o.steps(m)
+	var marks []string
+	for i := range all {
+		switch {
+		case i < o.step:
+			marks = append(marks, m.look.green.Render("✓"))
+		case i == o.step:
+			marks = append(marks, m.look.cyan.Render("●"))
+		default:
+			marks = append(marks, m.look.dim.Render("○"))
+		}
+	}
+	return strings.Join(marks, " ") + "   " + m.p.T("tui.setup.step_of", strconv.Itoa(o.step+1), strconv.Itoa(len(all)))
+}
+
+// onboardingHints are the keys of the bar, the most important first. How to leave is
+// always there.
+func (m *model) onboardingHints(v onboardingView) []hint {
+	o := m.ob
+	leave := alwaysKeys.hint(quit, m.p.T("tui.quit"))
+	enter := func(label string) hint { return setupKeys.hint(setupNext, label) }
+	switch v {
+	case viewForm:
+	case viewProgress:
+		switch {
+		case !o.run.ended:
+			return []hint{leave}
+		case o.run.err == nil:
+			return []hint{enter(m.p.T("tui.setup.to_summary")), leave}
+		}
+		return []hint{enter(m.p.T("tui.back")), leave}
+	case viewLoading:
+		if l := o.lists[listKey{}]; l != nil && l.err != nil {
+			return []hint{enter(m.p.T("tui.setup.retry_short")), leave}
+		}
+		return []hint{leave}
+	case viewConfigured, viewReady:
+		return []hint{enter(m.p.T("tui.setup.to_summary")), leave}
+	case viewInterrupted:
+		return []hint{enter(m.p.T("tui.setup.again_short")), leave}
+	default:
+		return []hint{leave}
+	}
+	leave.label = m.p.T("tui.setup.quit")
+	var hints []hint
+	f := o.focused(m)
+	switch f.kind {
+	case fieldList:
+		hints = append(hints, hint{setupKeys.pair(setupUp, setupDown), m.p.T("tui.popup.choose"), setupDown})
+	case fieldSlider:
+		hints = append(hints, hint{setupKeys.pair(setupLess, setupMore), m.p.T("tui.setup.change"), setupMore})
+	case fieldTests, fieldHardcore, fieldEULA:
+		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")))
+	}
+	label := m.p.T("tui.setup.next")
+	switch {
+	case f.kind == fieldBack:
+		label = m.p.T("tui.back")
+	case f.kind == fieldInstall && m.recovering():
+		label = m.p.T("tui.setup.recover_short")
+	case f.kind == fieldInstall:
+		label = m.p.T("tui.setup.install_short")
+	}
+	hints = append(hints, enter(label))
+	if o.step > 0 {
+		hints = append(hints, setupKeys.hint(setupBack, m.p.T("tui.back")))
+	}
+	if len(o.fields(m)) > 1 {
+		hints = append(hints, hint{setupKeys.shown(previousField) + "/" + setupKeys.shown(nextField), m.p.T("tui.setup.field"), nextField})
+	}
+	return append(hints, leave)
+}
+
+// onboardingBody is what goes in the frame, w by h, and its title.
+func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b block) {
+	o := m.ob
+	para := func(text string, style lipgloss.Style) {
+		for _, row := range wrap(text, w) {
+			b.add(style.Render(row))
+		}
+	}
+	plainStyle := lipgloss.NewStyle()
+	switch v {
+	case viewOffline:
+		return "mcsctl", m.problem(w)
+	case viewLoading:
+		if l := o.lists[listKey{}]; l != nil && l.err != nil {
+			para("✗ "+sentence(m.explain(l.err)), m.look.red)
+			return "mcsctl", b
+		}
+		para(m.p.T("tui.setup.asking"), m.look.dim)
+		return "mcsctl", b
+	case viewWatching:
+		op := m.st.Operation
+		text := m.p.T("tui.setup.installing")
+		if op.User != "" {
+			text = m.p.T("tui.setup.busy", plain(op.User))
+		}
+		if !op.Since.IsZero() {
+			text += " · " + present.Duration(m.now().Sub(op.Since), " ")
+		}
+		para("◐ "+text, m.look.yellow)
+		b.add("")
+		para(m.p.T("tui.setup.goes_on"), m.look.dim)
+		return m.p.T("tui.setup.installing"), b
+	case viewReady:
+		para("✓ "+m.p.T("cli.ready"), m.look.green)
+		b.add("")
+		b.place(m.buttonRow([]setupButton{{m.p.T("tui.setup.to_summary_button"), 0, true, true}}), 0)
+		return "mcsctl", b
+	case viewConfigured:
+		para("✓ "+m.p.T("tui.setup.exists", present.Server(m.st)), m.look.green)
+		para(m.p.T("tui.setup.nothing_to_do"), plainStyle)
+		b.add("")
+		b.place(m.buttonRow([]setupButton{{m.p.T("tui.setup.to_summary_button"), 0, true, true}}), 0)
+		return "mcsctl", b
+	case viewForeign:
+		dir := m.p.T("tui.setup.the_folder")
+		if o.base != nil {
+			dir = plain(o.base.Dir)
+		}
+		para(m.p.T("tui.setup.foreign.text", dir), plainStyle)
+		if o.base != nil && len(o.base.Entries) > 0 {
+			names := make([]string, len(o.base.Entries))
+			for i, n := range o.base.Entries {
+				names[i] = plain(n)
+			}
+			text := strings.Join(names, ", ")
+			if more := o.base.EntryCount - len(names); more > 0 {
+				text += " " + m.p.T("tui.and_more", strconv.Itoa(more))
+			}
+			for _, row := range wrap(text, w-2) {
+				b.add("  " + m.look.bold.Render(row))
+			}
+		}
+		b.add("")
+		para(m.p.T("tui.setup.foreign.untouched"), plainStyle)
+		para(m.p.T("tui.setup.foreign.how"), plainStyle)
+		return m.p.T("tui.setup.foreign"), b
+	case viewInterrupted:
+		dir := m.p.T("tui.setup.the_folder")
+		if o.base != nil {
+			dir = plain(o.base.Dir)
+		}
+		para("! "+m.p.T("tui.setup.interrupted.text", dir), m.look.yellow)
+		b.add("")
+		para(m.p.T("tui.setup.interrupted.again"), plainStyle)
+		b.add("")
+		b.place(m.buttonRow([]setupButton{{m.p.T("tui.setup.again"), 0, true, true}}), 0)
+		return m.p.T("tui.setup.interrupted"), b
+	case viewProgress:
+		return m.progressBody(w, h)
+	}
+	if o.ended != "" {
+		para("! "+o.ended, m.look.yellow)
+		b.add("")
+	}
+	var step block
+	switch o.current(m) {
+	case stepType:
+		title, step = m.p.T("tui.setup.type"), m.typeStep(w)
+	case stepVersion:
+		title, step = m.p.T("tui.setup.version"), m.versionStep(w)
+	case stepMemory:
+		title, step = m.p.T("tui.setup.memory"), m.memoryStep(w)
+	case stepAccess:
+		title, step = m.p.T("tui.setup.access"), m.accessStep(w)
+	default:
+		title, step = m.p.T("tui.setup.summary"), m.summaryStep(w)
+	}
+	b.place(step, 0)
+	return title, b
+}
+
+// item draws something that can be chosen, with the focus or not. Without colours the
+// brackets say where the focus is, and only that.
+func (m *model) item(text string, focused bool, style lipgloss.Style) (shown string, drawn string) {
+	switch {
+	case focused && m.look.plainButtons:
+		drawn = "[" + text + "]"
+		return m.look.tab.Bold(true).Render(drawn), drawn
+	case focused:
+		drawn = " " + text + " "
+		return m.look.tab.Bold(true).Render(drawn), drawn
+	}
+	drawn = " " + text + " "
+	return style.Render(drawn), drawn
+}
+
+// option adds a row of a list: its mark, its label, and what is said of it after a
+// column of labelWidth.
+func (m *model) option(b *block, t int, selected, focused bool, label string, labelWidth int, note string, w int) {
+	mark, style := "○", lipgloss.NewStyle()
+	if selected {
+		mark, style = "●", m.look.green
+	}
+	shown, drawn := m.item(mark+" "+pad(label, labelWidth), focused && selected, style)
+	b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: t})
+	if focused && selected {
+		b.cursor = underline(1, len(b.rows))
+	}
+	row := shown
+	if note != "" {
+		row += "  " + fit(note, max(0, w-width(drawn)-2))
+	}
+	b.add(row)
+}
+
+// checkbox adds a box to mark, with its label and what is said of it.
+func (m *model) checkbox(b *block, t int, marked, focused bool, label, note string, w int) {
+	mark, style := "☐", lipgloss.NewStyle()
+	if marked {
+		mark, style = "☑", m.look.green
+	}
+	shown, drawn := m.item(mark+" "+label, focused, style)
+	b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: t})
+	if focused {
+		b.cursor = underline(1, len(b.rows))
+	}
+	row := shown
+	if note != "" {
+		row += "  " + fit(note, max(0, w-width(drawn)-2))
+	}
+	b.add(row)
+}
+
+// input adds a field to write in, after a label.
+func (m *model) input(b *block, t int, in *textinput.Model, before string, focused bool, w int) {
+	lead := before + "› "
+	in.SetWidth(max(1, w-width(lead)-3))
+	*in, _ = in.Update(nil) // so that it looks at the width
+	value := strings.TrimRight(in.View(), " ")
+	shown, drawn := m.item(lead+value, focused, m.look.cyan)
+	if focused {
+		if c := in.Cursor(); c != nil {
+			c.X, c.Y = min(c.X+1+width(lead), w-1), len(b.rows)
+			b.cursor = c
+		}
+	}
+	b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: t})
+	b.add(shown)
+}
+
+func (m *model) dimRows(b *block, text string, w int) {
+	for _, row := range wrap(text, w) {
+		b.add(m.look.dim.Render(row))
+	}
+}
+
+func (m *model) problemRows(b *block, text string, w int) {
+	if text == "" {
+		return
+	}
+	for _, row := range wrap(text, w-2) {
+		b.add("  " + m.look.red.Render(row))
+	}
+}
+
+// what the loaders are for, as the approved screens say it.
+var loaderNotes = map[string]string{"fabric": "tui.setup.fabric", "paper": "tui.setup.paper", "vanilla": "tui.setup.vanilla"}
+
+func (m *model) typeStep(w int) (b block) {
+	o := m.ob
+	b.add(m.p.T("tui.setup.type.ask"), "")
+	focused := o.focused(m).kind == fieldList
+	size := 8
+	for _, name := range o.loaders() {
+		size = max(size, width(name))
+	}
+	for i, name := range o.loaders() {
+		note := ""
+		if key, ok := loaderNotes[name]; ok {
+			note = m.p.T(key)
+		}
+		if name == "fabric" {
+			note = m.look.bold.Render(m.p.T("tui.setup.recommended")) + " " + note
+		}
+		m.option(&b, target(0, i), name == o.loader, focused, loaderTitle(name), size, note, w)
+	}
+	b.add("")
+	m.dimRows(&b, m.p.T("tui.setup.type.later"), w)
+	return b
+}
+
+// loaderTitle is the name of a loader for people.
+func loaderTitle(name string) string {
+	if name == "" {
+		return name
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+func (m *model) versionStep(w int) (b block) {
+	o := m.ob
+	b.add(m.p.T("tui.setup.version.ask"), "")
+	l := o.list()
+	f := o.focused(m)
+	tests := 0
+	switch {
+	case l == nil:
+		m.dimRows(&b, m.p.T("tui.setup.looking", loaderTitle(o.loader)), w)
+	default:
+		tests = 1
+		if l.err != nil || l.o.VersionsError != nil {
+			msgs := l.o.VersionsError
+			if l.err != nil {
+				msgs = api.Messages(l.err)
+			}
+			for i, msg := range msgs {
+				text := sentence(plain(m.p.M(msg)))
+				if i == 0 {
+					text = "✗ " + text
+				}
+				for _, row := range paragraph(text, w) {
+					b.add(m.look.red.Render(row.text))
+				}
+			}
+			b.add("")
+		}
+		all := o.choices()
+		o.version() // it keeps the choice within the list
+		stable := ""
+		if s := o.lists[listKey{o.loader, false}]; s != nil && len(s.o.Versions) > 0 {
+			stable = s.o.Versions[0]
+		}
+		labels := make([]string, len(all))
+		size := 8
+		for i, c := range all {
+			switch {
+			case c.retry:
+				labels[i] = m.p.T("tui.setup.retry")
+			case c.version == "":
+				labels[i] = m.p.T("tui.setup.other")
+			default:
+				labels[i] = plain(c.version)
+			}
+			size = max(size, width(labels[i]))
+		}
+		for i, c := range all {
+			label, note := labels[i], ""
+			switch {
+			case c.retry, c.version == "":
+			case c.version == stable:
+				note = m.look.bold.Render(m.p.T("tui.setup.recommended_version"))
+			case !o.stable(c.version):
+				note = m.look.yellow.Render(m.p.T("tui.setup.test"))
+			}
+			if c.version == "" && !c.retry && i == o.choice {
+				m.input(&b, target(0, i), &o.other, "● "+pad(label, size)+" ", f.kind == fieldList, w)
+				continue
+			}
+			m.option(&b, target(0, i), i == o.choice, f.kind == fieldList, label, size, note, w)
+		}
+		switch {
+		case o.planning != nil:
+			b.add("  " + m.look.dim.Render(fit(m.p.T("tui.setup.checking", plain(o.planning.version)), w-2)))
+		default:
+			m.problemRows(&b, o.problem, w)
+		}
+	}
+	b.add("")
+	m.checkbox(&b, target(tests, 0), o.tests, f.kind == fieldTests, m.p.T("tui.setup.tests"), "", w)
+	b.add("")
+	m.dimRows(&b, m.p.T("tui.setup.same"), w)
+	m.dimRows(&b, m.p.T("tui.setup.never"), w)
+	return b
+}
+
+func (m *model) memoryStep(w int) (b block) {
+	o := m.ob
+	b.add(m.p.T("tui.setup.memory.ask"), "")
+	most := o.most()
+	low, high := "1 GB", strconv.Itoa(most)+" GB"
+	cells := max(4, min(40, w-6-width(low)-width(high)))
+	at := 0
+	if most > 1 {
+		at = (o.memory - 1) * (cells - 1) / (most - 1)
+	}
+	knob := "●"
+	if m.look.plainButtons {
+		knob = "[●]"
+	}
+	bar := m.look.green.Render(strings.Repeat("━", at)) + m.look.tab.Bold(true).Render(knob) + m.look.dim.Render(strings.Repeat("─", cells-1-at))
+	b.cursor = underline(3+width(low)+1+at, len(b.rows))
+	b.add("  " + low + " " + bar + " " + high)
+	b.add("")
+	text := m.p.T("tui.setup.memory.unknown")
+	if o.base != nil && o.base.MemoryTotal > 0 {
+		text = m.p.T("tui.setup.memory.machine", present.Gigabytes(m.p, o.base.MemoryTotal))
+	}
+	value := strconv.Itoa(o.memory) + " GB"
+	for i, row := range wrap(text, max(1, w-4-width(value)-3)) {
+		lead := strings.Repeat(" ", width(value))
+		if i == 0 {
+			lead = m.look.bold.Render(value)
+		}
+		b.add("  " + lead + "   " + row)
+	}
+	return b
+}
+
+func (m *model) accessStep(w int) (b block) {
+	o := m.ob
+	f := o.focused(m)
+	b.add(m.p.T("tui.setup.access.ask"), "")
+	invited := m.p.T("tui.setup.invited")
+	anybody := m.p.T("tui.setup.anybody")
+	size := max(width(invited), width(anybody))
+	m.option(&b, target(0, 0), !o.open, f.kind == fieldList, invited, size,
+		m.p.T("tui.setup.whitelist")+" "+m.look.bold.Render(m.p.T("tui.setup.recommended")), w)
+	m.option(&b, target(0, 1), o.open, f.kind == fieldList, anybody, size, "", w)
+	b.add("")
+	for _, row := range wrap(m.p.T("tui.setup.admin"), w) {
+		b.add(row)
+	}
+	m.input(&b, target(1, 0), &o.admin, "", f.kind == fieldAdmin, w)
+	if f.kind == fieldAdmin || o.field == 1 {
+		m.problemRows(&b, o.problem, w)
+	}
+	b.add("")
+	m.checkbox(&b, target(2, 0), o.hardcore, f.kind == fieldHardcore, m.p.T("tui.setup.hardcore"), m.p.T("tui.setup.hardcore_info"), w)
+	b.add("")
+	m.dimRows(&b, m.p.T("tui.setup.group"), w)
+	return b
+}
+
+// summaryStep says what is going to be done, and asks for the EULA if a server is
+// created.
+func (m *model) summaryStep(w int) (b block) {
+	o := m.ob
+	f := o.focused(m)
+	b.add(m.p.T("tui.setup.plan"), "")
+	labels := []string{m.p.T("tui.setup.server"), m.p.T("tui.setup.access"), m.p.T("tui.setup.mode"), "Java", m.p.T("tui.setup.memory")}
+	size := 0
+	for _, l := range labels {
+		size = max(size, width(l))
+	}
+	line := func(label, value string, style lipgloss.Style) {
+		rows := wrap(value, max(1, w-size-5))
+		for i, row := range rows {
+			lead := strings.Repeat(" ", size)
+			if i == 0 {
+				lead = pad(label, size)
+			}
+			b.add("  " + lead + "   " + style.Render(row))
+		}
+	}
+	plainStyle := lipgloss.NewStyle()
+	gb := strconv.Itoa(o.memory)
+	if !o.moved && o.base != nil {
+		gb = present.Gigabytes(m.p, memoryOf(o.base.MemoryDefault))
+	}
+	if m.recovering() {
+		server := m.p.T("tui.setup.the_server")
+		if o.base != nil && o.base.Found != nil {
+			f := o.base.Found
+			server = m.p.T("tui.setup.found", loaderTitle(plain(f.Loader)), plain(f.GameVersion), plain(f.World))
+		}
+		line(labels[0], server, plainStyle)
+		line(labels[4], gb+" GB", plainStyle)
+		b.add("")
+		para := func(text string, style lipgloss.Style) {
+			for _, row := range wrap(text, w) {
+				b.add(style.Render(row))
+			}
+		}
+		para("! "+m.p.T("tui.setup.no_settings"), m.look.yellow)
+		para(m.p.T("tui.setup.cli", "mcsctl setup --recover"), plainStyle)
+		b.add("")
+		m.dimRows(&b, m.p.T("tui.setup.nothing_yet"), w)
+		b.add("")
+		b.place(m.buttonRow([]setupButton{
+			{m.p.T("tui.setup.back"), target(0, 0), f.kind == fieldBack, true},
+			{m.p.T("tui.setup.recover"), target(1, 0), f.kind == fieldInstall, true},
+		}), 0)
+		return b
+	}
+	p := o.planned()
+	server := m.p.T("tui.setup.server_line", loaderTitle(o.loader), plain(o.version()), gb)
+	if p != nil && p.Unstable {
+		server += " · " + m.p.T("tui.setup.test")
+	}
+	line(labels[0], server, plainStyle)
+	access := m.p.T("tui.setup.access_invited")
+	if o.open {
+		access = m.p.T("tui.setup.access_anybody")
+	}
+	if name := strings.TrimSpace(o.admin.Value()); name != "" {
+		access += " · " + m.p.T("tui.setup.admin_is", plain(name))
+	}
+	line(labels[1], access, plainStyle)
+	mode := m.p.T("tui.setup.no")
+	if o.hardcore {
+		mode = m.p.T("tui.setup.yes")
+	}
+	line(labels[2], mode, plainStyle)
+	switch {
+	case p == nil:
+		line(labels[3], "…", m.look.dim)
+	case p.JavaFound:
+		line(labels[3], m.p.T("tui.setup.java_found", strconv.Itoa(p.JavaMajor)), plainStyle)
+	default:
+		line(labels[3], m.p.T("tui.setup.java_missing", strconv.Itoa(p.JavaMajor), p.JavaHint), m.look.red)
+	}
+	b.add("")
+	m.checkbox(&b, target(0, 0), o.eula, f.kind == fieldEULA, m.p.T("tui.setup.eula"), m.look.cyan.Render("aka.ms/MinecraftEULA"), w)
+	b.add("")
+	if m.st.Setup == api.SetupInterrupted {
+		for _, row := range wrap("! "+m.p.T("tui.setup.clears"), w) {
+			b.add(m.look.yellow.Render(row))
+		}
+	}
+	m.dimRows(&b, m.p.T("tui.setup.nothing_yet"), w)
+	if o.hint != "" {
+		for _, row := range wrap(o.hint, w) {
+			b.add(m.look.yellow.Render(row))
+		}
+	}
+	b.add("")
+	b.place(m.buttonRow([]setupButton{
+		{m.p.T("tui.setup.back"), target(1, 0), f.kind == fieldBack, true},
+		{m.p.T("tui.setup.install"), target(2, 0), f.kind == fieldInstall, o.ready(m)},
+	}), 0)
+	return b
+}
+
+// memoryOf is the bytes of a size like 6G or 1536M.
+func memoryOf(size string) uint64 {
+	if size == "" {
+		return 0
+	}
+	n, err := strconv.ParseUint(size[:len(size)-1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	if strings.HasSuffix(size, "G") {
+		return n << 30
+	}
+	return n << 20
+}
+
+type setupButton struct {
+	label   string
+	target  int
+	focused bool
+	enabled bool
+}
+
+// buttonRow draws buttons side by side, as in a pop-up. One that cannot be pressed yet
+// is dim, and says why when it is.
+func (m *model) buttonRow(all []setupButton) (b block) {
+	row, x := "", 0
+	for _, it := range all {
+		text := "  " + it.label + "  "
+		if it.focused && m.look.plainButtons {
+			text = "[ " + it.label + " ]"
+		}
+		style := m.look.button(it.focused, false)
+		if !it.enabled {
+			style = m.look.dim
+			if it.focused {
+				style = m.look.dim.Reverse(true)
+			}
+		}
+		b.zones = append(b.zones, zone{x0: x, y: 0, text: text, do: setupClick, button: it.target})
+		if it.focused {
+			b.cursor = underline(x+2, 0)
+		}
+		row += style.Render(text) + "  "
+		x += width(text) + 2
+	}
+	b.add(strings.TrimRight(row, " "))
+	return b
+}
+
+// progressBody is how the installation asked from here goes: what has been done, what
+// is being done, and how it ended. If it does not fit, the last of it.
+func (m *model) progressBody(w, h int) (string, block) {
+	r := m.ob.run
+	title := m.p.T("tui.setup.installing")
+	if r.recover {
+		title = m.p.T("tui.setup.recovering")
+	}
+	var rows []string
+	last := -1
+	for i, l := range r.lines {
+		if !l.warning {
+			last = i
+		}
+	}
+	for i, l := range r.lines {
+		mark := m.look.green.Render("✓")
+		switch {
+		case l.warning:
+			mark = m.look.yellow.Render("!")
+		case i == last && !r.ended:
+			mark = m.look.cyan.Render("●")
+		case i == last && r.err != nil:
+			mark = m.look.red.Render("✗")
+		}
+		style := lipgloss.NewStyle()
+		if l.warning {
+			style = m.look.yellow
+		}
+		for j, row := range wrap(l.text, w-2) {
+			lead := mark
+			if j > 0 {
+				lead = " "
+			}
+			rows = append(rows, lead+" "+style.Render(row))
+		}
+	}
+	rows = append(rows, "")
+	switch {
+	case !r.ended:
+		for _, row := range wrap(m.p.T("tui.setup.goes_on"), w) {
+			rows = append(rows, m.look.dim.Render(row))
+		}
+	case r.err == nil:
+		rows = append(rows, m.look.green.Bold(true).Render("✓ "+m.p.T("cli.ready")))
+		then := "cli.whitelist"
+		if r.req.Open {
+			then = "cli.open"
+		}
+		if !r.recover {
+			for _, row := range paragraph(m.p.T(then), w) {
+				rows = append(rows, row.text)
+			}
+		}
+	default:
+		rows = append(rows, m.look.red.Bold(true).Render("✗ "+m.p.T("tui.setup.failed")))
+		for _, row := range paragraph(sentence(m.explain(r.err)), w) {
+			rows = append(rows, m.look.red.Render(row.text))
+		}
+	}
+	if len(rows) > h && h > 0 {
+		rows = append([]string{m.look.dim.Render("…")}, rows[len(rows)-h+1:]...)
+	}
+	return title, block{rows: rows}
+}

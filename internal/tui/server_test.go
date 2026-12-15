@@ -185,10 +185,8 @@ func TestMenuWithNothing(t *testing.T) {
 		change func(*service)
 		want   string
 	}{
-		"no service":   {func(s *service) { s.err = api.ErrNoDaemon }, "systemctl start mcsctl"},
-		"setup":        {func(s *service) { s.st.Phase, s.st.Operation = "stopped", &api.Operation{ID: "a", Name: "setup"} }, "The server is being set up"},
-		"reload":       {func(s *service) { s.st.Operation = &api.Operation{ID: "a", Name: "reload"} }, "mcsctl"},
-		"unconfigured": {func(s *service) { s.st = api.Status{Phase: "stopped"} }, "mcsctl setup"},
+		"no service": {func(s *service) { s.err = api.ErrNoDaemon }, "systemctl start mcsctl"},
+		"reload":     {func(s *service) { s.st.Operation = &api.Operation{ID: "a", Name: "reload"} }, "mcsctl"},
 	} {
 		s := newService()
 		tt.change(s)
@@ -205,6 +203,22 @@ func TestMenuWithNothing(t *testing.T) {
 		r.keys("s", "r")
 		if r.m.popup != nil {
 			t.Errorf("%s: it asks\n%s", name, r.text())
+		}
+	}
+	// Without a server, or while it is being set up, the onboarding is shown, and it has
+	// no menu.
+	for name, change := range map[string]func(*service){
+		"setup":        func(s *service) { s.st.Phase, s.st.Operation = "stopped", &api.Operation{ID: "a", Name: "setup"} },
+		"unconfigured": func(s *service) { s.st = api.Status{Phase: "stopped", Setup: api.SetupNew} },
+	} {
+		s := newService()
+		change(s)
+		r := newRig(t, s, "en", 80, 24)
+		r.shows("Let's set up your server")
+		r.keys("ctrl+s")
+		r.idle(20 * time.Millisecond)
+		if r.m.popup != nil || r.says("^S") {
+			t.Errorf("%s: a menu\n%s", name, r.text())
 		}
 	}
 }

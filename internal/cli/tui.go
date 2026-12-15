@@ -31,23 +31,23 @@ func (a *app) console() *cobra.Command {
 			if !a.hasScreen() {
 				return fail("cli.needs_screen")
 			}
-			return a.tui(cmd.Context(), true)
+			return a.tui(cmd.Context(), tui.Options{Console: true})
 		},
 	}
 }
 
-// tui shows the interface, with the tab of the console first or the summary.
-func (a *app) tui(ctx context.Context, console bool) error {
+// tui shows the interface as o says; the mouse is as the settings say.
+func (a *app) tui(ctx context.Context, o tui.Options) error {
 	// The other signals that end a program are already taken care of.
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP, syscall.SIGQUIT)
 	defer stop()
 	ctx, leave := context.WithCancelCause(ctx)
 	defer leave(nil)
-	mouse := config.Default().UI.Mouse
+	o.Mouse = config.Default().UI.Mouse
 	if c, _, err := config.Load(a.p.Config); err == nil {
-		mouse = c.UI.Mouse
+		o.Mouse = c.UI.Mouse
 	}
-	err := tui.Run(ctx, a.backend(leave), a.text, tui.Options{Mouse: mouse, Console: console}, a.err)
+	err := tui.Run(ctx, a.backend(leave), a.text, o, a.err)
 	if errors.Is(context.Cause(ctx), api.ErrPermission) {
 		return api.ErrPermission // run knows what to do
 	}
