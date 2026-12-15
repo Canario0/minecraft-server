@@ -183,3 +183,26 @@ func TestBootID(t *testing.T) {
 		t.Fatalf("not stable: %q, %q", a, b)
 	}
 }
+
+// The new state may be on disk already when the write fails: then what is in memory is
+// that one too, as it is what the next start reads.
+func TestUpdateThatFailsAfterItIsOnDisk(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	dir := filepath.Join(t.TempDir(), "d")
+	os.Mkdir(dir, 0o755)
+	path := filepath.Join(dir, "state.json")
+	s := open(t, path)
+	if err := os.Chmod(dir, 0o300); err != nil { // it can be written to, and not read
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	if err := s.Update(func(st *State) { st.StoppedOnPurpose = true }); err == nil {
+		t.Fatal("expected an error")
+	}
+	os.Chmod(dir, 0o755)
+	if !s.Get().StoppedOnPurpose || !open(t, path).Get().StoppedOnPurpose {
+		t.Fatalf("memory %+v, disk %+v", s.Get(), open(t, path).Get())
+	}
+}

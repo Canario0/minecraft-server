@@ -233,3 +233,22 @@ func TestStartInTheConsole(t *testing.T) {
 		}
 	}
 }
+
+// Whoever writes 2 and more letters on the Summary, without a pause, is writing: the
+// letters are not for the Console that the 2 opens.
+func TestWhatIsWrittenWithTheTwoIsNotForTheConsole(t *testing.T) {
+	r := newRig(t, newService(), "en", 80, 24)
+	r.m.t.typing = 300 * time.Millisecond
+	r.until("there is a status", func() bool { return r.m.online() })
+	r.keys("2", "x", "y", "z")
+	r.pass(30 * time.Millisecond)
+	r.keys("w")
+	if r.m.screen != console || r.m.console.input.Value() != "" {
+		t.Fatalf("screen %v, it has %q", r.m.screen, r.m.console.input.Value())
+	}
+	r.pass(time.Second)
+	r.types("list")
+	if got := r.m.console.input.Value(); got != "list" {
+		t.Errorf("after a pause it has %q", got)
+	}
+}

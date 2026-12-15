@@ -247,6 +247,10 @@ func (c *consoleScreen) startAgain(m *model) tea.Cmd {
 func (c *consoleScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 	a := consoleKeys.action(k.String())
 	if a == none || a == scrollToEnd && c.log.live { // then it is for the text
+		if k.Text != "" && m.now().Before(m.typingTo) { // of the word that had the 2
+			m.typingTo = m.now().Add(m.t.typing)
+			return nil
+		}
 		return c.edit(k)
 	}
 	return m.do(a)

@@ -1066,6 +1066,45 @@ func TestRollbackKeepsAFileThatReplacedOurs(t *testing.T) {
 	wantFile(t, filepath.Join(dir, "eula.txt"), "FOREIGN")
 }
 
+// What took the place of a file of ours is not ours, even if the system gives it the
+// number of the one that was removed: the install keeps that one, so it cannot be reused.
+func TestRollbackKeepsAFileWithTheNumberOfOurs(t *testing.T) {
+	for range 20 {
+		f := newFake(t)
+		dir := t.TempDir()
+		linkHook(t, func(src, dst string) error {
+			if filepath.Base(dst) == "eula.txt" {
+				for _, name := range []string{"fabric-server-launch.jar", filepath.Join(".fabric", "server")} {
+					path := filepath.Join(dir, name)
+					before, err := os.Lstat(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					os.RemoveAll(path)
+					if before.IsDir() {
+						os.Mkdir(path, 0o755)
+					} else {
+						put(t, path, "REPLACED")
+					}
+					if after, err := os.Lstat(path); err == nil && os.SameFile(before, after) {
+						t.Logf("%s has the number of ours", name)
+					}
+				}
+				put(t, dst, "FOREIGN")
+			}
+			return os.Link(src, dst)
+		})
+		_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+		if !errors.Is(err, instance.ErrNotEmpty) {
+			t.Fatalf("err = %v", err)
+		}
+		wantFile(t, filepath.Join(dir, "fabric-server-launch.jar"), "REPLACED")
+		if fi, err := os.Stat(filepath.Join(dir, ".fabric", "server")); err != nil || !fi.IsDir() {
+			t.Fatalf("the folder that replaced ours has gone: %v", err)
+		}
+	}
+}
+
 func TestAWorldThatAppearsDuringTheDownloadStopsTheInstall(t *testing.T) {
 	f := newFake(t)
 	dir := t.TempDir()

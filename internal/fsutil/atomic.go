@@ -2,9 +2,15 @@
 package fsutil
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 )
+
+// ErrNotDurable is in the error of WriteAtomic when the new content is in place, but
+// may not survive a power cut.
+var ErrNotDurable = errors.New("the new content is in place, but it may not survive a power cut")
 
 // WriteAtomic replaces path with data so that readers see either the old or the
 // new content, never a partial file. The result has exactly the given mode,
@@ -21,10 +27,13 @@ func WriteAtomic(path string, data []byte, mode os.FileMode) error {
 	}
 	d, err := os.Open(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotDurable, err)
 	}
 	defer d.Close()
-	return d.Sync()
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotDurable, err)
+	}
+	return nil
 }
 
 // writeTemp creates, fills and syncs a temp file next to the target, removing

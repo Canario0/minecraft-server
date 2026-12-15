@@ -264,6 +264,7 @@ func newRigOn(t *testing.T, s *service, lang string, w, h int, first screen) *ri
 	r.m = newModel(ctx, s, i18n.New(lang), true)
 	r.m.now = func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.time }
 	r.m.t.poll, r.m.t.retry, r.m.t.batch, r.m.t.creep = 5*time.Millisecond, 5*time.Millisecond, time.Millisecond, time.Millisecond
+	r.m.t.typing = 0 // the clock of the tests only moves when they say: see TestWhatIsWrittenWithTheTwoIsNotForTheConsole
 	r.m.screen = first
 	r.run(r.m.Init())
 	r.send(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})

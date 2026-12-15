@@ -19,10 +19,28 @@ var (
 	afterMakeDirs func()
 )
 
-// mark is something this install put on disk, and how to recognise it later.
+// mark is something this install put on disk, and how to recognise it later. It is kept
+// open until the end, so that the system cannot give its number to another file, which
+// would then look like it.
 type mark struct {
 	path string
+	f    *os.File
 	info os.FileInfo
+}
+
+// newMark opens what has just been made at path, without following a link that may
+// have taken its place.
+func newMark(path string) (mark, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return mark{}, ioErr(path, err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return mark{}, ioErr(path, err)
+	}
+	return mark{path, f, info}, nil
 }
 
 // target is the server directory of an install. It holds the lock on it and
@@ -96,11 +114,11 @@ func (t *target) makeDirs() error {
 		if err != nil {
 			return ioErr(missing[i], err)
 		}
-		info, err := os.Lstat(missing[i])
+		m, err := newMark(missing[i])
 		if err != nil {
-			return ioErr(missing[i], err)
+			return err
 		}
-		t.created = append(t.created, mark{missing[i], info})
+		t.created = append(t.created, m)
 	}
 	return nil
 }
@@ -176,6 +194,15 @@ func (t *target) release() {
 	if t.lock != nil {
 		t.lock.Close()
 	}
+	t.forget()
+}
+
+// forget closes the marks, which are of no use any more.
+func (t *target) forget() {
+	for _, m := range append(t.placed, t.created...) {
+		m.f.Close()
+	}
+	t.placed, t.created = nil, nil
 }
 
 // checkEmpty fails with ErrNotEmpty unless dir holds nothing but a real
@@ -246,11 +273,11 @@ func (t *target) place(stage, gameJar string) error {
 }
 
 func (t *target) record(path string) error {
-	info, err := os.Lstat(path)
+	m, err := newMark(path)
 	if err != nil {
-		return ioErr(path, err)
+		return err
 	}
-	t.placed = append(t.placed, mark{path, info})
+	t.placed = append(t.placed, m)
 	return nil
 }
 
@@ -322,7 +349,8 @@ func exists(path string, err error) error {
 
 // rollback removes what this install put in place, in reverse, then the
 // directories it created. It only removes an entry that is still the one it
-// made, and a directory only if it is empty: whatever else appeared stays.
+// made, and a directory only if it is empty: whatever else appeared stays. As the
+// marks are open, another entry cannot have the number of one of them.
 func (t *target) rollback() error {
 	var errs []error
 	for _, list := range [][]mark{t.placed, t.created} {
@@ -344,6 +372,6 @@ func (t *target) rollback() error {
 			}
 		}
 	}
-	t.placed, t.created = nil, nil
+	t.forget()
 	return errors.Join(errs...)
 }

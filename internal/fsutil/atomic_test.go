@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -55,5 +56,25 @@ func TestWriteAtomicLeavesNoTempOnFailure(t *testing.T) {
 func TestWriteAtomicMissingDir(t *testing.T) {
 	if err := WriteAtomic(filepath.Join(t.TempDir(), "no", "f"), nil, 0o644); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+// If only making it durable fails, the new content is in place, and the error says so.
+func TestWriteAtomicThatIsNotDurable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	dir := filepath.Join(t.TempDir(), "d")
+	if err := os.Mkdir(dir, 0o300); err != nil { // it can be written to, and not read
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	p := filepath.Join(dir, "f")
+	err := WriteAtomic(p, []byte("new"), 0o644)
+	if !errors.Is(err, ErrNotDurable) {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != "new" {
+		t.Fatalf("content %q", got)
 	}
 }

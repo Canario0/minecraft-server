@@ -88,7 +88,8 @@ func (s *Store) Hold() (release func()) {
 }
 
 // Update applies fn and saves the result durably before returning. If saving
-// fails the state in memory does not change. fn must not call the store.
+// fails the state in memory does not change, unless the new one is on disk by then.
+// fn must not call the store.
 func (s *Store) Update(fn func(*State)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -101,9 +102,10 @@ func (s *Store) Update(fn func(*State)) error {
 	if err != nil {
 		return err
 	}
-	if err := fsutil.WriteAtomic(s.path, append(data, '\n'), 0o644); err != nil {
+	err = fsutil.WriteAtomic(s.path, append(data, '\n'), 0o644)
+	if err != nil && !errors.Is(err, fsutil.ErrNotDurable) {
 		return err
 	}
 	s.cur = next.clone() // fn may have kept the slices of next
-	return nil
+	return err
 }

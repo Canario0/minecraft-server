@@ -319,6 +319,7 @@ func TestTUISaysWhatWasNotSent(t *testing.T) {
 	s.shows("● Running")
 	io.WriteString(s.keys, "2")
 	s.shows("hello there")
+	time.Sleep(time.Second) // what comes right after the 2 is taken for a part of a word
 	io.WriteString(s.keys, "first\rsecond\rthird\r")
 	s.shows("Waiting to be sent")
 	io.WriteString(s.keys, "\x03")

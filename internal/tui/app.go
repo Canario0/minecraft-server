@@ -88,6 +88,9 @@ type timing struct {
 	copied  time.Duration // that what to do if it cannot be pasted is shown
 	click   time.Duration // the most between the clicks of a double one
 	creep   time.Duration // between one step and the next while text is dragged past the edge
+	// typing is the most between the keys of somebody who writes. What comes that soon
+	// after the 2 that opened the Console, and after each other, was not written for it.
+	typing time.Duration
 }
 
 type screen int
@@ -139,6 +142,7 @@ type model struct {
 	// Enter does not count until this: it is still held down, or it was for a pop-up that
 	// has just closed by itself.
 	released time.Time
+	typingTo time.Time // until when what is written is of what was being written before the Console
 
 	console consoleScreen
 	sel     selection
@@ -153,7 +157,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 		t: timing{
 			poll: 2 * time.Second, busy: 500 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
-			answer: 700 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
+			answer: 700 * time.Millisecond, typing: 300 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
 			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond,
 		},
 	}
@@ -389,12 +393,20 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return m.do(a)
 	}
 	if m.tabbing {
-		return m.do(tabKeys.action(name))
+		return m.byKey(tabKeys.action(name))
 	}
 	if m.screen == console {
 		return m.console.pressed(m, k)
 	}
-	return m.do(summaryKeys.action(strings.ToLower(name)))
+	return m.byKey(summaryKeys.action(strings.ToLower(name)))
+}
+
+// byKey is do for a key outside the Console. A key that opens it may be part of a word.
+func (m *model) byKey(a action) tea.Cmd {
+	if a == openConsole && m.screen != console {
+		m.typingTo = m.now().Add(m.t.typing)
+	}
+	return m.do(a)
 }
 
 // release is for when Enter has just done something that the next one would not: nobody
