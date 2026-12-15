@@ -49,8 +49,10 @@ func Generate(ctx context.Context, java, jar, work string) (commands, registries
 	name := java
 	// Before Java starts, so that all of its threads get it. nice adds to what this
 	// process has, which need not be 0.
-	if nice, err := exec.LookPath("nice"); err == nil && niceness() < 19 {
-		name, args = nice, append([]string{"-n", strconv.Itoa(19 - niceness()), java}, args...)
+	if nice, err := exec.LookPath("nice"); err == nil {
+		if own := niceness(); own < 19 {
+			name, args = nice, append([]string{"-n", strconv.Itoa(19 - own), java}, args...)
+		}
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir // the jar extracts its libraries there
