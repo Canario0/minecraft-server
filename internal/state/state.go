@@ -29,7 +29,16 @@ type State struct {
 	GaveUp           bool        `json:"gave_up"`                    // the server failed after those crashes: the next start forgets them
 	PendingAdmin     string      `json:"pending_admin,omitempty"`    // player to make an administrator once Minecraft runs
 	PendingAdminBy   string      `json:"pending_admin_by,omitempty"` // account that asked for it
+	PendingSetup     *Setup      `json:"pending_setup,omitempty"`    // choices of a setup that has not written them all yet
 	History          []Event     `json:"history"`                    // newest first, at most 50
+}
+
+// Setup is what a setup writes after the files of the server: it is kept until it is
+// written, so that a cut in between does not leave a server without it.
+type Setup struct {
+	Open     bool   `json:"open,omitempty"`
+	Hardcore bool   `json:"hardcore,omitempty"`
+	Memory   string `json:"memory,omitempty"`
 }
 
 // Record adds e as the newest event.
@@ -40,6 +49,10 @@ func (s *State) Record(e Event) {
 func (s State) clone() State {
 	s.Crashes = slices.Clone(s.Crashes)
 	s.History = slices.Clone(s.History)
+	if s.PendingSetup != nil {
+		c := *s.PendingSetup
+		s.PendingSetup = &c
+	}
 	return s
 }
 

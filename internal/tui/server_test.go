@@ -215,8 +215,7 @@ func TestMenuWithNothing(t *testing.T) {
 		change(s)
 		r := newRig(t, s, "en", 80, 24)
 		r.shows("Let's set up your server")
-		r.keys("ctrl+s")
-		r.idle(20 * time.Millisecond)
+		r.keys("ctrl+s") // a pop-up would open at once
 		if r.m.popup != nil || r.says("^S") {
 			t.Errorf("%s: a menu\n%s", name, r.text())
 		}

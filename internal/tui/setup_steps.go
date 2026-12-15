@@ -40,9 +40,27 @@ func (m *model) onboardingPage() block {
 	if tall {
 		gap, most = 1, 2
 	}
-	keys := m.look.bar(m.onboardingHints(v), full, most)
-	frame := max(2, h-len(b.rows)-gap-len(keys.rows))
-	title, body := m.onboardingBody(v, full-4, frame-2)
+	// What has the focus may not fit: then the bar offers nothing that would act on it,
+	// and neither do the keys. Without those hints the frame may be taller, and nothing
+	// is offered either way.
+	var keys block
+	var frame int
+	var title string
+	var body block
+	hidden := false
+	for range 2 {
+		keys = m.look.bar(m.onboardingHints(v, hidden), full, most)
+		frame = max(2, h-len(b.rows)-gap-len(keys.rows))
+		title, body = m.onboardingBody(v, full-4, frame-2)
+		cut := focusing(v) && (body.cursor == nil || body.cursor.Y >= frame-2)
+		if cut == hidden {
+			break
+		}
+		hidden = cut
+	}
+	if m.ob != nil {
+		m.ob.hidden = hidden
+	}
 	b.place(m.look.frame(title, body, full, frame), margin)
 	if gap > 0 {
 		b.add("")
@@ -74,12 +92,20 @@ func (m *model) stepsRow() string {
 	return strings.Join(marks, " ") + "   " + m.p.T("tui.setup.step_of", strconv.Itoa(o.step+1), strconv.Itoa(len(all)))
 }
 
+// focusing tells the views where something has the focus, and the keys act on it.
+func focusing(v onboardingView) bool {
+	return v == viewForm || v == viewReady || v == viewConfigured || v == viewInterrupted
+}
+
 // onboardingHints are the keys of the bar, the most important first. How to leave is
-// always there.
-func (m *model) onboardingHints(v onboardingView) []hint {
+// always there. If what has the focus is hidden, nothing that acts on it is.
+func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
 	o := m.ob
 	leave := alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	enter := func(label string) hint { return setupKeys.hint(setupNext, label) }
+	if hidden && v != viewForm {
+		return []hint{leave}
+	}
 	switch v {
 	case viewForm:
 	case viewProgress:
@@ -105,12 +131,13 @@ func (m *model) onboardingHints(v onboardingView) []hint {
 	leave.label = m.p.T("tui.setup.quit")
 	var hints []hint
 	f := o.focused(m)
-	switch f.kind {
-	case fieldList:
+	switch {
+	case hidden:
+	case f.kind == fieldList:
 		hints = append(hints, hint{setupKeys.pair(setupUp, setupDown), m.p.T("tui.popup.choose"), setupDown})
-	case fieldSlider:
+	case f.kind == fieldSlider:
 		hints = append(hints, hint{setupKeys.pair(setupLess, setupMore), m.p.T("tui.setup.change"), setupMore})
-	case fieldTests, fieldHardcore, fieldEULA:
+	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA:
 		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")))
 	}
 	label := m.p.T("tui.setup.next")
@@ -122,7 +149,9 @@ func (m *model) onboardingHints(v onboardingView) []hint {
 	case f.kind == fieldInstall:
 		label = m.p.T("tui.setup.install_short")
 	}
-	hints = append(hints, enter(label))
+	if !hidden {
+		hints = append(hints, enter(label))
+	}
 	if o.step > 0 {
 		hints = append(hints, setupKeys.hint(setupBack, m.p.T("tui.back")))
 	}

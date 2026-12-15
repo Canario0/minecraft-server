@@ -43,6 +43,7 @@ type onboardingScreen struct {
 	run      *setupRun // the installation asked from here
 	watched  bool      // the installation of somebody else has been seen
 	ended    string    // what happened to it, if it ended without a server
+	hidden   bool      // what has the focus did not fit the last time it was drawn
 }
 
 type listKey struct {
@@ -307,6 +308,9 @@ func (o *onboardingScreen) loaders() []string {
 func (m *model) onboardingPressed(k tea.KeyPressMsg) tea.Cmd {
 	o := m.ob
 	a := setupKeys.action(k.String())
+	if m.focusHidden() {
+		return m.onboardingAct(a)
+	}
 	if m.onboardingView() == viewForm {
 		if f := o.focused(m); f.texts && (a == none || a == setupToggle || a == setupLess || a == setupMore) {
 			o.problem, o.hint = "", ""
@@ -319,8 +323,13 @@ func (m *model) onboardingPressed(k tea.KeyPressMsg) tea.Cmd {
 // onboardingAct is what a key, or a click on the bar, does in the onboarding.
 func (m *model) onboardingAct(a action) tea.Cmd {
 	o := m.ob
-	if a == toggleMouse {
+	switch a {
+	case toggleMouse:
 		return m.do(a)
+	case setupUp, setupDown, setupLess, setupMore, setupToggle, setupNext:
+		if m.focusHidden() {
+			return nil // what it would act on is not on the screen
+		}
 	}
 	switch v := m.onboardingView(); v {
 	case viewForm:
@@ -341,6 +350,12 @@ func (m *model) onboardingAct(a action) tea.Cmd {
 	return nil
 }
 
+// focusHidden tells whether what has the focus does not fit on the screen as it is now.
+func (m *model) focusHidden() bool {
+	m.page()
+	return m.ob.hidden
+}
+
 // edit gives a key, or a paste, to the field that is being written.
 func (o *onboardingScreen) edit(m *model, msg tea.Msg) (cmd tea.Cmd) {
 	if o.focused(m).kind == fieldAdmin {
@@ -353,7 +368,7 @@ func (o *onboardingScreen) edit(m *model, msg tea.Msg) (cmd tea.Cmd) {
 
 func (m *model) onboardingPaste(text string) tea.Cmd {
 	o := m.ob
-	if m.onboardingView() != viewForm || !o.focused(m).texts {
+	if m.onboardingView() != viewForm || !o.focused(m).texts || m.focusHidden() {
 		return nil
 	}
 	text = strings.Join(strings.Fields(text), " ")
@@ -460,7 +475,7 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 				o.hint = m.p.T("tui.setup.mark_eula", setupKeys.shown(setupToggle))
 				return nil
 			}
-			o.field++
+			o.field = len(o.fields(m)) - 1 // Install: never Back
 		case fieldBack:
 			return o.back(m)
 		case fieldInstall:

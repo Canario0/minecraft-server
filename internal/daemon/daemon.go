@@ -211,6 +211,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		return nil, err
 	}
 	d.http = api.NewServer(d, d.log)
+	if in == nil {
+		d.finishSetup() // before anything looks at the server
+	}
 	if in != nil {
 		d.heap.Store(in.Heap)
 		d.gameAddr.Store(in.GameAddr)
@@ -238,7 +241,12 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if err := ensureProperties(d.p.ServerDir, false, false); err != nil {
+	// What a setup chose and could not write yet is what is written then.
+	var c state.Setup
+	if pending := d.state.Get().PendingSetup; pending != nil {
+		c = *pending
+	}
+	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
 		return "", nil, err
 	}
 	memory := d.memory()

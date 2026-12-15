@@ -1073,3 +1073,106 @@ func TestBrokenManifestBesideACrash(t *testing.T) {
 	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	<-started
 }
+
+// A setup keeps what was chosen until it is written. If the service ends at any moment
+// after the files of the server are in place, it writes the rest when it begins again:
+// never a server with the settings that nobody chose.
+func TestSetupCutAfterTheFiles(t *testing.T) {
+	t.Parallel()
+	chosen := &state.Setup{Open: true, Hardcore: true, Memory: "3G"}
+	for _, cut := range []string{"placed", "properties", "settings"} {
+		t.Run(cut, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			l, err := m.down.Get("fabric")
+			must(t, err)
+			release, err := l.Resolve(t.Context(), "26.3", loader.Stable)
+			must(t, err)
+			_, err = m.down.Install(t.Context(), m.p.ServerDir, l, release, nil)
+			must(t, err)
+			m.writeFake()
+			if cut != "placed" {
+				must(t, instance.ApplyBaseline(m.p.ServerDir, true, true))
+			}
+			if cut == "settings" {
+				c := config.Default()
+				c.Server.Memory = "3G"
+				must(t, os.MkdirAll(filepath.Dir(m.p.Config), 0o755))
+				must(t, config.Create(m.p.Config, c))
+			}
+			m.saveState(func(s *state.State) {
+				stoppedNow(t)(s) // so that it does not start: what is looked at is the folder
+				s.PendingSetup = chosen
+			})
+			r := m.boot()
+			for key, want := range map[string]string{"hardcore": "true", "white-list": "false"} {
+				if v, err := instance.Property(m.p.ServerDir, key); err != nil || v != want {
+					t.Errorf("%s=%q, %v", key, v, err)
+				}
+			}
+			if st := r.status(); st.Setup != "" || !st.Configured {
+				t.Errorf("%+v", st)
+			}
+			if c, _, err := config.Load(m.p.Config); err != nil || c.Server.Memory != "3G" {
+				t.Errorf("memory: %+v, %v", c.Server, err)
+			}
+			if p := r.d.state.Get().PendingSetup; p != nil {
+				t.Errorf("still pending: %+v", p)
+			}
+		})
+	}
+}
+
+// Before the files are in place, the choices wait for the next setup, which replaces
+// them; and a setup forgets them once they are written.
+func TestSetupCutBeforeTheFiles(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.interrupted()
+	m.saveState(func(s *state.State) { s.PendingSetup = &state.Setup{Open: true, Hardcore: true, Memory: "3G"} })
+	var r *running
+	m.o.loaders = installer{m.down, func(loader.Release) error {
+		if p := r.d.state.Get().PendingSetup; p == nil || p.Hardcore || p.Open || p.Memory != "2G" {
+			t.Errorf("while placing: %+v", p)
+		}
+		return nil
+	}}
+	r = m.boot()
+	if st := r.status(); st.Setup != api.SetupInterrupted {
+		t.Errorf("%+v", st)
+	}
+	if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the settings: %v", err)
+	}
+	req := request()
+	req.Memory = "2G"
+	_, err := r.setup(req)
+	must(t, err)
+	if p := r.d.state.Get().PendingSetup; p != nil {
+		t.Errorf("after: %+v", p)
+	}
+	if v, _ := instance.Property(m.p.ServerDir, "hardcore"); v != "" {
+		t.Errorf("hardcore=%q", v)
+	}
+}
+
+// If server.properties could not be written in the setup, the first start writes what the
+// setup chose, not the defaults.
+func TestSetupChoicesIfTheBaselineFails(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	m.o.loaders = installer{m.down, func(loader.Release) error { return os.Symlink("nowhere/at/all", path) }}
+	r := m.boot()
+	req := request()
+	req.Hardcore, req.Open = true, true
+	_, err := r.setup(req)
+	wantKey(t, err, "instance.cannot_write")
+	must(t, os.Remove(path))
+	must(t, r.Start(t.Context()))
+	for key, want := range map[string]string{"hardcore": "true", "white-list": "false"} {
+		if v, err := instance.Property(m.p.ServerDir, key); err != nil || v != want {
+			t.Errorf("%s=%q, %v", key, v, err)
+		}
+	}
+}

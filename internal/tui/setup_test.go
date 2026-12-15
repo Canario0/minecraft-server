@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,6 +45,16 @@ func (r *rig) toSummary() {
 
 func (s *service) setupCalls() int { return s.called("setup") }
 
+// setups is how many installations were asked for. One is asked for in the moment its
+// progress begins to be shown, so there is nothing to wait for to know that none was.
+func (r *rig) setups(s *service) int {
+	n := s.setupCalls()
+	if n == 0 && r.m.ob != nil && r.m.ob.run != nil {
+		n = 1 // asked for, and on its way
+	}
+	return n
+}
+
 var usualRequest = api.SetupRequest{Loader: "fabric", Version: "26.3", Memory: "14G", AcceptEULA: true}
 
 func TestOnboardingSteps(t *testing.T) {
@@ -57,8 +68,7 @@ func TestOnboardingSteps(t *testing.T) {
 		"aka.ms/MinecraftEULA", "Nothing has been downloaded or created yet.", "Back", "Install")
 	r.keys("enter")
 	r.shows("accept the EULA first")
-	r.idle(20 * time.Millisecond)
-	if n := s.setupCalls(); n != 0 {
+	if n := r.setups(s); n != 0 {
 		t.Fatalf("%d setups without the EULA", n)
 	}
 	r.keys("space", "tab", "tab", "enter")
@@ -76,7 +86,9 @@ func TestNothingBeforeInstall(t *testing.T) {
 	r.keys("space", "tab", "tab")
 	r.keys("ctrl+c")
 	r.until("it leaves", func() bool { return r.quit })
-	r.idle(20 * time.Millisecond)
+	if n := r.setups(s); n != 0 {
+		t.Errorf("%d setups", n)
+	}
 	for _, c := range s.all() {
 		if !strings.HasPrefix(c, "status") && !strings.HasPrefix(c, "options") && !strings.HasPrefix(c, "plan") {
 			t.Errorf("%q before the setup was confirmed: %v", c, s.all())
@@ -97,8 +109,7 @@ func TestNoLetterInstalls(t *testing.T) {
 	r.keys("y", "s", "i", "Y", "S", "I", "q", "1", "2")
 	r.keys("tab")
 	r.keys("y", "s", "i")
-	r.idle(20 * time.Millisecond)
-	if n := s.setupCalls(); n != 0 || r.quit {
+	if n := r.setups(s); n != 0 || r.quit {
 		t.Errorf("%d setups, quit %v", n, r.quit)
 	}
 }
@@ -214,8 +225,7 @@ func TestOnboardingMouse(t *testing.T) {
 	r.step(5, 5)
 	r.shows("Paper 26.3")
 	r.click("Install")
-	r.idle(20 * time.Millisecond)
-	if n := s.setupCalls(); n != 0 {
+	if n := r.setups(s); n != 0 {
 		t.Fatalf("%d setups without the EULA", n)
 	}
 	r.click("I accept")
@@ -238,15 +248,16 @@ func TestOnboardingMouse(t *testing.T) {
 	}
 }
 
-// Review focus: without the network, the version step says what failed, and lets the
+// Without the network, the version step says what failed, and lets the
 // person ask again or write a version. It cannot go on without one.
 func TestOnboardingOffline(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
-	down := true
+	var down atomic.Bool // the options are asked for outside the lock of the service
+	down.Store(true)
 	s.options = func(loader string, unstable bool) (api.SetupOptions, error) {
 		o := usualOptions(loader, unstable)
-		if down {
+		if down.Load() {
 			o.Versions, o.VersionsError = []string{}, []i18n.Message{
 				msg("setup.versions_failed", "Fabric"), msg("loader.http_status", "https://meta.fabricmc.net/v2/versions/game", "503"),
 			}
@@ -266,7 +277,7 @@ func TestOnboardingOffline(t *testing.T) {
 	r.shows("Write a version")
 	r.step(2, 5)
 	r.keys("up")
-	s.change(func() { down = false })
+	down.Store(false)
 	r.keys("enter")
 	r.shows("● 26.3", "Recommended. The latest stable.")
 	r.keys("enter")
@@ -346,7 +357,8 @@ func TestOnboardingProgress(t *testing.T) {
 				step("setup.step.version", "Fabric", "26.3"), step("fabric.step.launcher"), step("loader.step.game"),
 				{Warning: msg("error.other", "the disk is almost full")}, step("loader.step.install"),
 			}
-			s.waits["setup"] = make(chan struct{})
+			wait := make(chan struct{})
+			s.waits["setup"] = wait
 			if fails {
 				s.fails["setup"] = api.Fail(409, "supervisor.port_in_use", "25565")
 			}
@@ -361,7 +373,7 @@ func TestOnboardingProgress(t *testing.T) {
 				strings.Index(view, "Downloading the Minecraft") > strings.Index(view, "Putting the files") {
 				t.Errorf("out of order:\n%s", view)
 			}
-			close(s.waits["setup"])
+			close(wait)
 			r.pass(time.Second) // the Enter of Install no longer counts
 			if !fails {
 				r.shows("✓ Putting the files in place", "✓ The server is ready", "Only the players in the whitelist can join")
@@ -380,7 +392,7 @@ func TestOnboardingProgress(t *testing.T) {
 	}
 }
 
-// Review focus: leaving while it installs cancels nothing, and whoever opens the
+// Leaving while it installs cancels nothing, and whoever opens the
 // interface then sees that it is being installed.
 func TestOnboardingSurvivesLeaving(t *testing.T) {
 	t.Parallel()
@@ -396,9 +408,9 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	if bye := r.m.goodbye(); !strings.Contains(bye, "The installation goes on in the service; see how it goes with: mcsctl status") {
 		t.Errorf("%q", bye)
 	}
-	r.idle(20 * time.Millisecond)
-	if n := s.called("cancel"); n != 0 {
-		t.Errorf("%d cancels", n)
+	// Leaving is at once: whatever would cancel would have to be asked before it.
+	if n := s.called("cancel"); n != 0 || r.m.popup != nil {
+		t.Errorf("%d cancels, pop-up %v", n, r.m.popup != nil)
 	}
 
 	// Another interface, later. Halfway, the status may say that there is a server
@@ -417,7 +429,7 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	again.shows("1 Summary")
 }
 
-// Review focus: nothing panics in a small terminal, and what is not seen cannot be
+// Nothing panics in a small terminal, and what is not seen cannot be
 // pressed.
 func TestOnboardingSmallTerminal(t *testing.T) {
 	t.Parallel()
@@ -451,14 +463,12 @@ func TestOnboardingSmallTerminal(t *testing.T) {
 	r.down(x, y)
 	r.up(x, y)
 	r.keys("enter")
-	r.idle(20 * time.Millisecond)
-	if n := s.setupCalls(); n != 0 {
+	if n := r.setups(s); n != 0 {
 		t.Errorf("%d setups with Install out of sight", n)
 	}
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
-	s.waits["setup"] = nil
 	for _, size := range [][2]int{{40, 10}, {1, 1}, {0, 0}, {80, 24}} {
 		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		r.text()
@@ -548,8 +558,7 @@ func TestForeignAndRecover(t *testing.T) {
 		}
 	}
 	r.keys("enter", "space", "tab", "enter")
-	r.idle(20 * time.Millisecond)
-	if n := s.setupCalls(); n != 0 {
+	if n := r.setups(s); n != 0 {
 		t.Errorf("%d setups", n)
 	}
 	// Once the files are gone, it goes on by itself.
@@ -613,4 +622,67 @@ func TestOnboardingWithAServer(t *testing.T) {
 	r.shows("There is already a server: Fabric 26.3.", "Go to the Summary")
 	r.keys("enter")
 	r.shows("1 Summary", "● Running")
+}
+
+// Enter on the box of the EULA, once it is marked, goes to Install: never to Back, where
+// a second Enter would undo the step.
+func TestEnterOnTheEULA(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	r := newRig(t, s, "en", 80, 24)
+	r.toSummary()
+	r.keys("enter")
+	r.shows("accept the EULA first")
+	if f := r.m.ob.focused(r.m); f.kind != fieldEULA {
+		t.Errorf("unmarked: the focus went to %v", f.kind)
+	}
+	r.keys("space", "enter")
+	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
+		t.Fatalf("the focus went to %v", f.kind)
+	}
+	r.step(5, 5)
+	r.keys("enter")
+	r.until("the setup", func() bool { return s.setupCalls() == 1 })
+}
+
+// In a terminal where what has the focus does not fit, the bar offers nothing that would
+// act on it, and the keys that would do nothing.
+func TestOnboardingHiddenFocus(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	r := newRig(t, s, "en", 80, 24)
+	r.toSummary()
+	r.keys("tab", "tab") // Install
+	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	r.hides("Install")
+	for _, word := range []string{"install", "mark", "↵", "Space"} {
+		if r.says(word) {
+			t.Errorf("%q in\n%s", word, r.text())
+		}
+	}
+	r.shows("^C quit")
+	r.keys("shift+tab", "shift+tab") // the EULA, which does not fit either
+	r.hides("I accept")
+	r.keys("space", "enter")
+	if r.m.ob.eula || r.says("mark") {
+		t.Errorf("a box out of sight was marked\n%s", r.text())
+	}
+	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	r.shows("☐ I accept", "Space mark", "↵ next")
+	if n := r.setups(s); n != 0 {
+		t.Errorf("%d setups", n)
+	}
+	// The same where the button of a screen does not fit.
+	s = newSetupService()
+	s.st.Setup = api.SetupInterrupted
+	r = newRig(t, s, "en", 80, 24)
+	r.shows("Start again")
+	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	r.hides("Start again")
+	if r.says("start again") || r.says("↵") {
+		t.Errorf("%s", r.text())
+	}
+	r.keys("enter")
+	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	r.shows("Start again")
 }

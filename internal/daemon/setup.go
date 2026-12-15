@@ -18,6 +18,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -383,25 +384,26 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	if r.Admin != "" {
 		by = user
 	}
-	// Before there is a server, so that a kill cannot leave one without it.
+	// Before there is a server, so that a kill or a cut cannot leave one without them:
+	// if the service ends before it writes them, it writes them when it begins again.
 	if err := d.savePendingAdmin(r.Admin, by); err != nil {
+		return err
+	}
+	choices := &state.Setup{Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory}
+	if err := d.savePendingSetup(choices); err != nil {
 		return err
 	}
 	_, err = d.o.loaders.Install(op.ctx, d.p.ServerDir, l, release, func(key string) { step(key) })
 	if err != nil {
 		if instance.Check(d.p.ServerDir) != nil {
-			return errors.Join(err, d.savePendingAdmin("", ""))
+			return errors.Join(err, d.savePendingAdmin("", ""), d.savePendingSetup(nil))
 		}
 		d.log.Printf("the server is installed, with problems: %s", english(err))
 		warn(api.Messages(err)...)
 	}
 	defer d.watchAdmin() // whatever happens now, there is a server
 
-	// First, so that the memory is not lost if the rest fails.
-	if err := d.createConfig(r.Memory, warn); err != nil {
-		return err
-	}
-	if err := ensureProperties(d.p.ServerDir, r.Open, r.Hardcore); err != nil {
+	if err := d.writeChoices(choices, warn); err != nil {
 		return err
 	}
 	step("setup.step.memory", d.memory())
@@ -422,6 +424,49 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 
 // createConfig writes the configuration, or keeps the one that there is. memory
 // may be empty.
+// writeChoices writes what a setup chose and that is not in the files of the server:
+// the settings first, so that the memory is not lost if the rest fails, then
+// server.properties. Each is written only if it is not there. Only then are the choices
+// forgotten.
+func (d *daemon) writeChoices(c *state.Setup, warn func(...i18n.Message)) error {
+	if err := d.createConfig(c.Memory, warn); err != nil {
+		return err
+	}
+	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
+		return err
+	}
+	return d.savePendingSetup(nil)
+}
+
+func (d *daemon) savePendingSetup(c *state.Setup) error {
+	if d.state.Get().PendingSetup == nil && c == nil {
+		return nil
+	}
+	if err := d.state.Update(func(s *state.State) { s.PendingSetup = c }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	return nil
+}
+
+// finishSetup writes what a setup chose, if the service ended after the files of the
+// server were in place and before it wrote them. Without the files the choices wait for
+// the next setup, which replaces them.
+func (d *daemon) finishSetup() {
+	c := d.state.Get().PendingSetup
+	if c == nil || instance.Check(d.p.ServerDir) != nil {
+		return
+	}
+	d.log.Printf("a setup ended before writing its settings; writing them now")
+	err := d.writeChoices(c, func(msgs ...i18n.Message) {
+		for _, m := range msgs {
+			d.log.Printf("%s", i18n.New("en").M(m))
+		}
+	})
+	if err != nil {
+		d.log.Printf("cannot write the settings of the setup: %s", english(err))
+	}
+}
+
 func (d *daemon) createConfig(memory string, warn func(...i18n.Message)) error {
 	c := config.Default()
 	if c.Server.Memory = memory; memory == "" {

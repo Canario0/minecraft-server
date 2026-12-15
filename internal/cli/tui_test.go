@@ -483,8 +483,9 @@ func TestBareMcsctlOpensOnboarding(t *testing.T) {
 	if b.setup != (api.SetupRequest{}) {
 		t.Errorf("a setup: %+v", b.setup)
 	}
-	_, tty, err := openPTY()
+	pty, tty, err := openPTY()
 	must(t, err)
+	t.Cleanup(func() { pty.Close(); tty.Close() })
 	for _, lang := range []string{"en", "es"} {
 		t.Setenv("LC_ALL", lang)
 		ctx, cancel := context.WithTimeout(t.Context(), patience)
