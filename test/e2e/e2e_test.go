@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,7 +32,7 @@ import (
 )
 
 const (
-	label      = "mcsctl-e2e" // on everything that the test makes in Docker
+	label      = "mcsctl-e2e" // on everything that the test makes in Docker, with the run
 	oldVersion = "0.1.0-e2e.1"
 	newVersion = "0.1.0-e2e.2"
 	server     = "/opt/minecraft"
@@ -107,7 +108,9 @@ func TestFabricLifecycle(t *testing.T) {
 		if journal := m.journal(t); !strings.Contains(journal, "mcsctl "+newVersion+" goes on from "+oldVersion) {
 			t.Errorf("the journal does not say that it went on:\n%s", journal)
 		}
+		guard := false
 		for _, p := range seen {
+			guard = guard || strings.Contains(p, `read answer; [ "$answer" = ok ]`)
 			// What systemd has forked to set up the sandbox of a command, before it runs it.
 			if _, cmd, _ := strings.Cut(p, " "); strings.HasPrefix(cmd, "(") || strings.HasPrefix(cmd, "/usr/lib/systemd/systemd-executor ") {
 				continue
@@ -115,6 +118,11 @@ func TestFabricLifecycle(t *testing.T) {
 			if !strings.Contains(p, "Uid: "+m.uid+" ") || !strings.Contains(p, "NoNewPrivs: 1") {
 				t.Errorf("not as the service: %s", p)
 			}
+		}
+		// It lives while the new program starts, and has been seen in every run. The check
+		// is too quick to be seen: that it passed, the update shows.
+		if !guard {
+			t.Error("the guard was not seen")
 		}
 	})
 
@@ -176,7 +184,12 @@ func TestFabricLifecycle(t *testing.T) {
 		m.must(t, `cd `+server+` && runuser -u minecraft -- sed -i -E \
 			-e 's/^(online-mode|white-list|enforce-whitelist|enforce-secure-profile)=.*/\1=false/' \
 			-e 's/^(network-compression-threshold)=.*/\1=-1/' server.properties`)
-		m.must(t, `runuser -u minecraft -- sed -i -E 's/^warn_players = .*/warn_players = "5s"/' /etc/mcsctl/config.toml`)
+		m.must(t, `runuser -u minecraft -- sed -i -E '/^\[server\]/,/^\[/ s/^warn_players = .*/warn_players = "5s"/' /etc/mcsctl/config.toml`)
+		if got := m.must(t, "grep -c '^warn_players = \"5s\"' /etc/mcsctl/config.toml"); got != "1\n" {
+			t.Fatalf("warn_players is 5s in %s places", got)
+		}
+		// The numbers of the packets, from the jar of this version.
+		m.must(t, "mkdir -p /tmp/e2e-reports && cd /tmp/e2e-reports && java -DbundlerMainClass=net.minecraft.data.Main -jar "+server+"/.fabric/server/"+game+"-server.jar --reports >/dev/null")
 		m.must(t, "runuser -u ana -- mcsctl restart")
 		from := m.logLines(t)
 		p := m.player(t, "Ana", 60, "will stop")
@@ -187,13 +200,17 @@ func TestFabricLifecycle(t *testing.T) {
 		t.Log(out)
 		said := p.wait(t)
 		t.Logf("the player:\n%s", said)
-		for _, left := range []string{"5 seconds", "3 seconds", "2 seconds", "1 second"} {
-			if !strings.Contains(said, "[Server] The server will stop in "+left) {
-				t.Errorf("the player was not told %q", left)
-			}
+		told := regexp.MustCompile(`The server will stop in ([^\n]*?) bold`).FindAllStringSubmatch(said, -1)
+		var counted []string
+		for _, c := range told {
+			counted = append(counted, c[1])
 		}
-		if !strings.Contains(said, "left: the server closed") {
-			t.Error("the player was not disconnected")
+		if want := []string{"5 seconds", "3 seconds", "2 seconds", "1 second"}; !slices.Equal(counted, want) {
+			t.Errorf("the player was told %q, want %q", counted, want)
+		}
+		// Not a keep-alive that took too long, nor anything else.
+		if !strings.Contains(said, "left: told") || !strings.Contains(said, "multiplayer.disconnect.server_shutdown") {
+			t.Error("the player was not disconnected by the stop")
 		}
 		log := m.logSince(t, from)
 		t.Logf("the log of Minecraft:\n%s", log)
@@ -237,10 +254,18 @@ func TestFabricLifecycle(t *testing.T) {
 		m.must(t, `mkdir -p /etc/systemd/system/mcsctl.service.d && printf '[Service]\nTimeoutStopSec=15s\n' >/etc/systemd/system/mcsctl.service.d/e2e-timeout.conf && systemctl daemon-reload`)
 		defer m.must(t, "rm -f /etc/systemd/system/mcsctl.service.d/e2e-timeout.conf && systemctl daemon-reload")
 		java := strconv.Itoa(m.javaPID(t))
+		// With debug, systemd logs what the service tells it.
+		level := strings.TrimSpace(m.must(t, "systemd-analyze log-level"))
+		m.must(t, "systemd-analyze log-level debug")
+		defer m.must(t, "systemd-analyze log-level "+level)
 		began := time.Now()
 		// After the SIGTERM and the SIGCONT of systemd, which would wake it up.
 		m.must(t, `systemctl stop --no-block mcsctl
-			until [ "$(systemctl show -p SubState --value mcsctl)" = stop-sigterm ]; do sleep 0.01; done
+			for i in $(seq 3000); do
+				[ "$(systemctl show -p SubState --value mcsctl)" = stop-sigterm ] && break
+				sleep 0.01
+			done
+			[ "$(systemctl show -p SubState --value mcsctl)" = stop-sigterm ] || { echo "the stop did not begin in 30 s"; exit 1; }
 			kill -STOP `+java)
 		time.Sleep(25*time.Second - time.Since(began))
 		if got := m.unit(t, "ActiveState") + " " + m.unit(t, "SubState"); got != "deactivating stop-sigterm" {
@@ -248,6 +273,15 @@ func TestFabricLifecycle(t *testing.T) {
 		}
 		if got := m.must(t, "ps -o stat= -p "+java); !strings.HasPrefix(got, "T") {
 			t.Errorf("Java is %q", got)
+		}
+		notes := m.must(t, "journalctl _PID=1 --no-pager -o cat | grep 'mcsctl.service: Got notification message' || true")
+		extend := regexp.MustCompile(`EXTEND_TIMEOUT_USEC=(\d+)`).FindAllStringSubmatch(notes, -1)
+		if len(extend) == 0 {
+			t.Errorf("no EXTEND_TIMEOUT_USEC:\n%s", notes)
+		} else if us, _ := strconv.ParseInt(extend[len(extend)-1][1], 10, 64); time.Duration(us)*time.Microsecond < 5*time.Minute {
+			t.Errorf("it asked for %v", time.Duration(us)*time.Microsecond)
+		} else {
+			t.Logf("it asked for %v", time.Duration(us)*time.Microsecond)
 		}
 		m.must(t, "kill -CONT "+java)
 		eventually(t, "it stops", time.Minute, func() bool {
@@ -382,15 +416,26 @@ type machine struct {
 // and CAP_SYS_ADMIN for systemd and the namespaces of the unit.
 func start(t *testing.T) *machine {
 	t.Helper()
-	id := make([]byte, 4)
-	rand.Read(id)
-	name := label + "-" + hex.EncodeToString(id)
+	// The ID of this run, which make e2e chooses to remove what is left if it is interrupted.
+	run := os.Getenv("MCSCTL_E2E_RUN")
+	if run == "" {
+		id := make([]byte, 4)
+		rand.Read(id)
+		run = hex.EncodeToString(id)
+	}
+	name, mark := label+"-"+run, label+"="+run
+	base := baseImage(t)
+	_, err := exec.Command("docker", "image", "inspect", base).Output()
+	pulled := err != nil
 	t.Cleanup(func() {
 		exec.Command("docker", "rm", "--force", "--volumes", name).Run()
 		exec.Command("docker", "image", "rm", "--force", name).Run()
+		if pulled { // only if this run brought it
+			exec.Command("docker", "image", "rm", base).Run()
+		}
 	})
-	docker(t, "build", "--quiet", "--label", label, "--tag", name, ".")
-	args := []string{"run", "--detach", "--name", name, "--label", label, "--hostname", name,
+	docker(t, "build", "--quiet", "--label", mark, "--tag", name, ".")
+	args := []string{"run", "--detach", "--name", name, "--label", mark, "--hostname", name,
 		"--cgroupns=private", "--tmpfs", "/run", "--tmpfs", "/run/lock", "--cap-add", "SYS_ADMIN"}
 	// AppArmor, where there is, does not let systemd mount anything.
 	if strings.Contains(docker(t, "info", "--format", "{{json .SecurityOptions}}"), "apparmor") {
@@ -406,6 +451,20 @@ func start(t *testing.T) *machine {
 		t.Logf("units that failed:\n%s", out)
 	}
 	return m
+}
+
+// baseImage returns the image that the Dockerfile starts from.
+func baseImage(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile("Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := regexp.MustCompile(`(?m)^FROM\s+(\S+)`).FindSubmatch(data)
+	if from == nil {
+		t.Fatal("the Dockerfile has no FROM")
+	}
+	return string(from[1])
 }
 
 // install puts mcsctl and its unit in place and starts it, as the package will do.
@@ -610,7 +669,8 @@ type player struct {
 func (m *machine) player(t *testing.T, name string, seconds int, text string) *player {
 	t.Helper()
 	p := &player{out: new(syncBuffer), done: make(chan error, 1)}
-	p.cmd = exec.Command("docker", "exec", m.name, "player", fmt.Sprintf("127.0.0.1:%d", gamePort), name, strconv.Itoa(seconds), text)
+	p.cmd = exec.Command("docker", "exec", m.name, "player", "/tmp/e2e-reports/generated/reports/packets.json",
+		fmt.Sprintf("127.0.0.1:%d", gamePort), name, strconv.Itoa(seconds), text)
 	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
