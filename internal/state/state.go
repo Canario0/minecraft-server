@@ -32,6 +32,10 @@ type State struct {
 	PendingAdminBy   string      `json:"pending_admin_by,omitempty"` // account that asked for it
 	History          []Event     `json:"history"`                    // newest first, at most 50
 	Launched         *Launched   `json:"launched,omitempty"`         // what the last Java was launched with
+	// Requested are the changes to server.properties that mcsctl has saved since that
+	// launch, by key. While it runs, Minecraft can write the whole file again with the
+	// values that it holds, so they are applied again before the next launch.
+	Requested map[string]Requested `json:"requested,omitempty"`
 }
 
 // Launched is what the running Java was launched with: the settings that Minecraft
@@ -39,6 +43,26 @@ type State struct {
 type Launched struct {
 	Memory     string            `json:"memory"`
 	Properties map[string]string `json:"properties"` // of server.properties, those that can be changed
+	// Game are those of Properties that have been changed from the game since, as
+	// /whitelist on does: the running Minecraft holds them, and writes them.
+	Game map[string]string `json:"game,omitempty"`
+}
+
+// Holds returns the value of a setting of server.properties that the running
+// Minecraft holds, if it is known.
+func (l *Launched) Holds(key string) (string, bool) {
+	if v, ok := l.Game[key]; ok {
+		return v, true
+	}
+	v, ok := l.Properties[key]
+	return v, ok
+}
+
+// Requested is a value that a person has given a setting through mcsctl.
+type Requested struct {
+	Value string    `json:"value"`
+	User  string    `json:"user"`
+	At    time.Time `json:"at"`
 }
 
 // Record adds e as the newest event.
@@ -52,8 +76,10 @@ func (s State) clone() State {
 	if s.Launched != nil {
 		l := *s.Launched
 		l.Properties = maps.Clone(l.Properties)
+		l.Game = maps.Clone(l.Game)
 		s.Launched = &l
 	}
+	s.Requested = maps.Clone(s.Requested)
 	return s
 }
 

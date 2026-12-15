@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 // commented is a config.toml written by a person.
@@ -310,5 +311,157 @@ func TestReloadKeepsWhatIsPending(t *testing.T) {
 	s.reload()
 	if st := s.status(); st.Version != newVersion || !slices.Equal(st.Pending, []string{"max-players"}) {
 		t.Errorf("%s, pending %v", st.Version, st.Pending)
+	}
+}
+
+// gameWrites does what Minecraft does when a command of the game changes a setting
+// of server.properties: it writes the whole file again, with the values that it
+// holds, which are held but for changes.
+func (m *machine) gameWrites(held string, changes map[string]string) {
+	m.t.Helper()
+	time.Sleep(20 * time.Millisecond) // after what mcsctl wrote, also for a clock of milliseconds
+	lines := strings.Split(strings.TrimSuffix(held, "\n"), "\n")
+	for k, v := range changes {
+		i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, k+"=") })
+		if i < 0 {
+			lines = append(lines, k+"="+v)
+		} else {
+			lines[i] = k + "=" + v
+		}
+	}
+	must(m.t, os.WriteFile(filepath.Join(m.p.ServerDir, "server.properties"), []byte(strings.Join(lines, "\n")+"\n"), 0o644))
+}
+
+// runningGame is a Minecraft that runs, and the server.properties that it holds.
+func runningGame(t *testing.T) (*machine, *running, string) {
+	t.Helper()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	r := m.boot()
+	r.until("running")
+	return m, r, m.properties()
+}
+
+func lastEvent(m *machine) (e state.Event) {
+	m.t.Helper()
+	if h := m.state().Get().History; len(h) > 0 {
+		e = h[0]
+	}
+	return e
+}
+
+func (r *running) value(key string) string {
+	r.t.Helper()
+	return values(r.settings())[key]
+}
+
+// What a person changes from the game is a change like any other.
+func TestGameChangesAreKept(t *testing.T) {
+	t.Parallel()
+	m, r, held := runningGame(t)
+	m.gameWrites(held, map[string]string{"white-list": "false"}) // /whitelist off
+	if v, s := r.value("white-list"), r.settings(); v != "false" || pending(s) != nil || r.status().Pending != nil {
+		t.Errorf("white-list %q, pending %v", v, pending(s))
+	}
+	if e := lastEvent(m); e.User != "" || e.Action != "setting_game" || e.Detail != "white-list=false" {
+		t.Errorf("history %+v", e)
+	}
+	r.status() // it is said once
+	if n := strings.Count(m.logged(), "white-list=false"); n != 1 {
+		t.Errorf("logged %d times", n)
+	}
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if got := m.state().Get().Launched.Properties["white-list"]; got != "false" || !strings.Contains(m.properties(), "white-list=false\n") {
+		t.Errorf("launched with %q", got)
+	}
+}
+
+// A change of mcsctl that the game writes over is applied again before the next start.
+func TestPendingChangesSurviveTheGame(t *testing.T) {
+	t.Parallel()
+	m, r, held := runningGame(t)
+	must(t, r.set("motd", "New"))
+	if req := m.state().Get().Requested["motd"]; req.Value != "New" || req.User != me(t) {
+		t.Errorf("requested %+v", req)
+	}
+	m.gameWrites(held, nil) // /setidletimeout
+	if strings.Contains(m.properties(), "motd=New") {
+		t.Fatal("the game did not write over it")
+	}
+	if v := r.value("motd"); v != "New" || !slices.Equal(r.status().Pending, []string{"motd"}) {
+		t.Errorf("motd %q, pending %v", v, r.status().Pending)
+	}
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	st := m.state().Get()
+	if !strings.Contains(m.properties(), "motd=New\n") || st.Launched.Properties["motd"] != "New" || len(st.Requested) != 0 {
+		t.Errorf("after the restart: %+v\n%s", st, m.properties())
+	}
+	if p := r.status().Pending; p != nil {
+		t.Errorf("pending %v", p)
+	}
+}
+
+// When both change the same setting, the later one wins, and the history says what
+// was dropped.
+func TestGameAndMcsctlOnTheSameSetting(t *testing.T) {
+	t.Parallel()
+	t.Run("mcsctl first", func(t *testing.T) {
+		t.Parallel()
+		m, r, held := runningGame(t)
+		must(t, r.set("max-players", "10"))
+		m.gameWrites(held, map[string]string{"max-players": "30"})
+		if v, p := r.value("max-players"), r.status().Pending; v != "30" || p != nil {
+			t.Errorf("max-players %q, pending %v", v, p)
+		}
+		if e := lastEvent(m); e.User != "" || e.Action != "setting_game" || e.Detail != "max-players=30; dropped: 10 by "+me(t) {
+			t.Errorf("history %+v", e)
+		}
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+		if !strings.Contains(m.properties(), "max-players=30\n") {
+			t.Errorf("%s", m.properties())
+		}
+	})
+	t.Run("game first", func(t *testing.T) {
+		t.Parallel()
+		m, r, held := runningGame(t)
+		m.gameWrites(held, map[string]string{"max-players": "30"})
+		must(t, r.set("max-players", "10"))
+		if v, p := r.value("max-players"), r.status().Pending; v != "10" || !slices.Equal(p, []string{"max-players"}) {
+			t.Errorf("max-players %q, pending %v", v, p)
+		}
+		h := m.state().Get().History
+		if len(h) < 2 {
+			t.Fatalf("history %+v", h)
+		}
+		if h[0].User != me(t) || h[0].Detail != "max-players=10; dropped: 30 from the game" || h[1].Action != "setting_game" || h[1].Detail != "max-players=30" {
+			t.Errorf("history %+v", h[:2])
+		}
+		m.gameWrites(held, map[string]string{"max-players": "30"}) // the game writes what it holds
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+		if !strings.Contains(m.properties(), "max-players=10\n") {
+			t.Errorf("%s", m.properties())
+		}
+	})
+}
+
+// So does a change made by editing the whole file through mcsctl.
+func TestEditedFileSurvivesTheGame(t *testing.T) {
+	t.Parallel()
+	m, r, held := runningGame(t)
+	f, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+	must(t, err)
+	f.Content += "view-distance=20\n"
+	must(t, r.SaveSettingsFile(t.Context(), f))
+	if req := m.state().Get().Requested; len(req) != 1 || req["view-distance"].Value != "20" {
+		t.Errorf("requested %+v", req)
+	}
+	m.gameWrites(held, map[string]string{"white-list": "false"})
+	if v, w := r.value("view-distance"), r.value("white-list"); v != "20" || w != "false" {
+		t.Errorf("view-distance %q, white-list %q", v, w)
+	}
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if p := m.properties(); !strings.Contains(p, "view-distance=20\n") || !strings.Contains(p, "white-list=false\n") {
+		t.Errorf("%s", p)
 	}
 }

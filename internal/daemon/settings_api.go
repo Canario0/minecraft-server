@@ -28,25 +28,29 @@ const (
 )
 
 // Settings reads the files now: the configuration in use can be a little behind.
+// Each value is the one that Minecraft takes at its next start.
 func (d *daemon) Settings() (api.Settings, error) {
 	c, rev := d.configNow()
 	out := api.Settings{Items: []api.Setting{}, Config: string(rev)}
+	d.settings.edit.Lock()
+	defer d.settings.edit.Unlock()
 	var props map[string]string
 	if _, err := d.manifest(); err == nil {
 		var prev instance.Revision
-		if props, prev, err = instance.Properties(d.p.ServerDir); err != nil {
+		if props, prev, err = d.observe(); err != nil {
 			return api.Settings{}, err
 		}
 		out.Properties = string(prev)
 	}
-	pending := d.pending(c, props)
+	st := d.state.Get()
+	pending := d.pending(st, c, props)
 	for _, it := range catalog.Catalog {
 		var value string
 		if it.File == catalog.Properties {
 			if props == nil {
 				continue // there is no server
 			}
-			value = propertyValue(props, it)
+			value = nextValue(st, props, it)
 		} else {
 			value = configValue(c, it.Key)
 		}
@@ -91,11 +95,11 @@ func configValue(c config.Config, key string) string {
 }
 
 // pending returns the settings of the Catalog that Minecraft only takes when it
-// starts, and that are not those that it was launched with. Values are compared,
-// not text: Minecraft writes server.properties again when it starts. props is nil
-// if they are not known.
-func (d *daemon) pending(c config.Config, props map[string]string) []string {
-	launched := d.state.Get().Launched
+// starts, and whose value for the next start is not the one that it holds. Values
+// are compared, not text: Minecraft writes server.properties again when it starts.
+// props is nil if they are not known.
+func (d *daemon) pending(st state.State, c config.Config, props map[string]string) []string {
+	launched := st.Launched
 	if launched == nil || d.sup.Snapshot().PID == 0 {
 		return nil
 	}
@@ -104,18 +108,15 @@ func (d *daemon) pending(c config.Config, props map[string]string) []string {
 		if !it.Restart {
 			continue
 		}
-		var now, then string
-		ok := true
+		differs := false
 		switch {
 		case it.Key == "server.memory":
-			now, then = configValue(c, it.Key), launched.Memory
+			differs = memoryBytes(configValue(c, it.Key)) != memoryBytes(launched.Memory)
 		case it.File == catalog.Properties && props != nil:
-			now = propertyValue(props, it)
-			then, ok = launched.Properties[it.Key] // not known if it is from an older service
-		default:
-			ok = false
+			held, known := launched.Holds(it.Key) // not known if it is from an older service
+			differs = known && nextValue(st, props, it) != held
 		}
-		if ok && now != then {
+		if differs {
 			keys = append(keys, it.Key)
 		}
 	}
@@ -127,27 +128,13 @@ func (d *daemon) pendingNow() []string {
 	if d.state.Get().Launched == nil || d.sup.Snapshot().PID == 0 {
 		return nil // without reading anything
 	}
-	props, _, err := instance.Properties(d.p.ServerDir)
+	d.settings.edit.Lock()
+	defer d.settings.edit.Unlock()
+	props, _, err := d.observe()
 	if err != nil {
 		props = nil
 	}
-	return d.pending(d.settings.current(), props)
-}
-
-// recordLaunch keeps what Java is about to be launched with.
-func (d *daemon) recordLaunch(memory string) {
-	l := &state.Launched{Memory: memory}
-	if props, _, err := instance.Properties(d.p.ServerDir); err == nil {
-		l.Properties = map[string]string{}
-		for _, it := range catalog.Catalog {
-			if it.File == catalog.Properties {
-				l.Properties[it.Key] = propertyValue(props, it)
-			}
-		}
-	}
-	if err := d.state.Update(func(s *state.State) { s.Launched = l }); err != nil {
-		d.log.Printf("cannot save what Minecraft is launched with: %v", err)
-	}
+	return d.pending(d.state.Get(), d.settings.current(), props)
 }
 
 // badRequest is err as a value that is not accepted.
@@ -169,19 +156,26 @@ func (d *daemon) SetSetting(user string, ch api.SettingChange) error {
 	}
 	d.settings.edit.Lock()
 	defer d.settings.edit.Unlock()
+	detail := ch.Key + "=" + ch.Value
 	var err error
 	if it.File == catalog.Properties {
 		if _, err := d.manifest(); err != nil {
 			return err
 		}
+		if _, _, err := d.observe(); err != nil {
+			return err
+		}
 		err = instance.SetProperty(d.p.ServerDir, instance.Revision(ch.Revision), ch.Key, ch.Value)
+		if err == nil {
+			detail += d.request(user, map[string]string{ch.Key: ch.Value})[ch.Key]
+		}
 	} else {
 		err = d.saved(config.Set(d.p.Config, config.Revision(ch.Revision), ch.Key, ch.Value))
 	}
 	if err != nil {
 		return d.notSaved(err)
 	}
-	d.record(user, actionSetting, ch.Key+"="+ch.Value)
+	d.record(user, actionSetting, detail)
 	return nil
 }
 
@@ -256,7 +250,14 @@ func (d *daemon) SaveSettingsFile(user string, f api.SettingsFile) error {
 		if err := checkProperties([]byte(f.Content)); err != nil {
 			return badRequest(err)
 		}
+		before, _, readErr := d.observe()
+		if readErr != nil {
+			return readErr
+		}
 		err = instance.ReplaceProperties(d.p.ServerDir, instance.Revision(f.Revision), []byte(f.Content))
+		if err == nil {
+			d.requestChanges(user, before, []byte(f.Content))
+		}
 	default:
 		return api.Fail(http.StatusBadRequest, "settings.bad_file", f.Name)
 	}

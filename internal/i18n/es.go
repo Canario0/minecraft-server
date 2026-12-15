@@ -287,7 +287,7 @@ var es = map[string]string{
 	"cli.whitelist":  "Solo pueden entrar los jugadores de la whitelist. Añádelos con: mcsctl cmd \"whitelist add NOMBRE\"",
 
 	"cli.config":           "enseña y cambia los ajustes",
-	"cli.config_long":      "Enseña y cambia los ajustes de mcsctl y los habituales de server.properties. Cada cambio se\nguarda al momento. Minecraft toma los marcados (pide reinicio) cuando vuelve a arrancar: mcsctl restart.\n\nEjemplos:\n  mcsctl config get                 todos, con sus claves\n  mcsctl config get max-players     solo el valor\n  mcsctl config set max-players 10\n  mcsctl config edit                el fichero entero de mcsctl, en tu editor\n  mcsctl config edit --properties   el server.properties entero\n\nEl editor es $VISUAL, $EDITOR, editor o vi.",
+	"cli.config_long":      "Enseña y cambia los ajustes de mcsctl y los habituales de server.properties. Cada cambio se\nguarda al momento. Minecraft toma los marcados (pide reinicio) cuando vuelve a arrancar: mcsctl restart.\nLo que se cambia desde el juego, como con /whitelist on, también se conserva; si los dos cambian\nel mismo ajuste, gana el último cambio, y el historial dice qué valor se ha descartado.\n\nEjemplos:\n  mcsctl config get                 todos, con sus claves\n  mcsctl config get max-players     solo el valor\n  mcsctl config set max-players 10\n  mcsctl config edit                el fichero entero de mcsctl, en tu editor\n  mcsctl config edit --properties   el server.properties entero\n\nEl editor es $VISUAL, $EDITOR, editor o vi.",
 	"cli.config_get":       "enseña el valor de cada ajuste, o de uno",
 	"cli.config_set":       "cambia un ajuste",
 	"cli.config_edit":      "edita el fichero de ajustes en tu editor",

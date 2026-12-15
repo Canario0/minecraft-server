@@ -287,7 +287,7 @@ var en = map[string]string{
 	"cli.whitelist":  "Only the players in the whitelist can join. Add them with: mcsctl cmd \"whitelist add NAME\"",
 
 	"cli.config":           "show and change the settings",
-	"cli.config_long":      "Shows and changes the settings of mcsctl and the usual ones of server.properties. Each change\nis saved at once. Minecraft takes those marked (needs restart) when it starts again: mcsctl restart.\n\nExamples:\n  mcsctl config get                 all of them, with their keys\n  mcsctl config get max-players     only the value\n  mcsctl config set max-players 10\n  mcsctl config edit                the whole file of mcsctl, in your editor\n  mcsctl config edit --properties   the whole server.properties\n\nThe editor is $VISUAL, $EDITOR, editor or vi.",
+	"cli.config_long":      "Shows and changes the settings of mcsctl and the usual ones of server.properties. Each change\nis saved at once. Minecraft takes those marked (needs restart) when it starts again: mcsctl restart.\nWhat is changed from the game, as with /whitelist on, is kept too; if both change the same\nsetting, the later change wins, and the history says which value was dropped.\n\nExamples:\n  mcsctl config get                 all of them, with their keys\n  mcsctl config get max-players     only the value\n  mcsctl config set max-players 10\n  mcsctl config edit                the whole file of mcsctl, in your editor\n  mcsctl config edit --properties   the whole server.properties\n\nThe editor is $VISUAL, $EDITOR, editor or vi.",
 	"cli.config_get":       "show the value of each setting, or of one",
 	"cli.config_set":       "change a setting",
 	"cli.config_edit":      "edit the file of settings in your editor",
