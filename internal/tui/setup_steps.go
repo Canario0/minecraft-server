@@ -52,7 +52,8 @@ func (m *model) onboardingPage() block {
 	if m.ob != nil {
 		top = m.ob.top
 	}
-	for range 2 {
+	for range 3 { // until the keys say what the step needs: whether it fits, and the focus
+		overflow := m.ob != nil && m.ob.overflow
 		if m.popup != nil {
 			keys = m.look.row(m.popupHints(), full)
 		} else {
@@ -60,14 +61,16 @@ func (m *model) onboardingPage() block {
 		}
 		frame = max(2, h-len(b.rows)-gap-len(keys.rows))
 		title, body = m.onboardingBody(v, full-4, frame-2)
-		if focusing(v) { // it scrolls to what has the focus
-			body = m.scrolled(body, frame-2, &top)
-		} else { // from the beginning, saying that there is more
-			first := 0
-			body = m.scrolled(body, frame-2, &first)
+		// It scrolls to what has the focus, unless PgUp or PgDn have moved it; and where
+		// nothing has it, only with them and ↑↓.
+		paged := m.ob != nil && m.ob.paged
+		all := len(body.rows)
+		body = m.scroll(body, frame-2, &top, focusing(v) && !paged)
+		if m.ob != nil {
+			m.ob.rows, m.ob.overflow = frame-2, all > frame-2
 		}
 		cut := focusing(v) && (body.cursor == nil || body.cursor.Y >= frame-2)
-		if cut == hidden {
+		if cut == hidden && (m.ob == nil || m.ob.overflow == overflow) {
 			break
 		}
 		hidden = cut
@@ -115,6 +118,19 @@ func focusing(v onboardingView) bool {
 // onboardingHints are the keys of the bar, the most important first. How to leave is
 // always there. If what has the focus is hidden, nothing that acts on it is.
 func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
+	hints := m.stepHints(v, hidden)
+	if o := m.ob; o != nil && o.overflow { // before how to leave, which is the last
+		key := setupKeys.shown(setupPageUp) + "/" + setupKeys.shown(setupPageDn)
+		if !focusing(v) {
+			key = setupKeys.pair(setupUp, setupDown) + " " + key
+		}
+		scroll := hint{key: key, label: m.p.T("tui.scroll"), do: setupPageDn}
+		hints = append(hints[:len(hints)-1], scroll, hints[len(hints)-1])
+	}
+	return hints
+}
+
+func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 	o := m.ob
 	leave := alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	enter := func(label string) hint { return setupKeys.hint(setupNext, label).kept() }
@@ -153,8 +169,8 @@ func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
 		hints = append(hints, enter(next), setupKeys.hint(setupToggle, m.p.T("tui.popup.choose")))
 	case f.kind == fieldSlider:
 		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept(), enter(next))
-	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA:
-		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept(), enter(next))
+	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA: // Enter marks it too
+		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept())
 	case f.kind == fieldBack:
 		hints = append(hints, enter(m.p.T("tui.back")))
 	case f.kind == fieldInstall && m.recovering():
@@ -755,8 +771,21 @@ func (m *model) progressBody(w, h int) (string, block) {
 			rows = append(rows, m.look.red.Render(row.text))
 		}
 	}
+	// Once it ends, Enter goes on: to the summary, or back to the steps. The button says so.
+	var next block
+	if r.ended {
+		label := m.p.T("tui.setup.to_summary_button")
+		if r.err != nil {
+			label = m.p.T("tui.back")
+		}
+		next = m.buttonRow([]setupButton{{label, 0, true, true}}, w)
+		rows = append(rows, "")
+		h = max(1, h-len(next.rows)-1)
+	}
 	if len(rows) > h && h > 0 {
 		rows = append([]string{m.look.dim.Render("…")}, rows[len(rows)-h+1:]...)
 	}
-	return title, block{rows: rows}
+	b := block{rows: rows}
+	b.place(next, 0)
+	return title, b
 }

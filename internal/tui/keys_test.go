@@ -61,10 +61,10 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 		w := map[string]map[string]string{
 			"en": {"server": "Ctrl+S server", "quit": "Ctrl+C quit", "filter": "Ctrl+F filter", "apply": "Enter apply", "in": "Enter go in",
 				"leave": "Ctrl+C quit without changes", "next": "Enter next", "accept": "Enter accept", "open": "Enter open",
-				"choose": "←→ choose", "send": "Enter send"},
+				"choose": "←→ choose", "send": "Enter send", "close": "Esc close"},
 			"es": {"server": "Ctrl+S servidor", "quit": "Ctrl+C salir", "filter": "Ctrl+F filtrar", "apply": "Enter aplicar", "in": "Enter entrar",
 				"leave": "Ctrl+C salir sin cambios", "next": "Enter siguiente", "accept": "Enter aceptar", "open": "Enter abrir",
-				"choose": "←→ elegir", "send": "Enter enviar"},
+				"choose": "←→ elegir", "send": "Enter enviar", "close": "Esc cerrar"},
 		}[lang]
 		bar := func(r *rig, what string, want ...string) {
 			t.Helper()
@@ -76,7 +76,7 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 					t.Errorf("%s %s: no %q in %q", lang, what, h, got)
 				}
 			}
-			if !strings.HasSuffix(got, w["quit"]) && !strings.HasSuffix(got, w["leave"]) {
+			if what != "menu" && !strings.HasSuffix(got, w["quit"]) && !strings.HasSuffix(got, w["leave"]) {
 				t.Errorf("%s %s: how to leave is not the last in %q", lang, what, got)
 			}
 		}
@@ -106,12 +106,16 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 		bar(r, "filter", w["apply"], w["server"], w["quit"])
 		r.keys("esc", "esc", "ctrl+s")
 		r.shows(w["open"])
-		bar(r, "menu", w["open"], w["quit"])
+		bar(r, "menu", w["open"], w["close"])
 
 		o := newRig(t, newSetupService(), lang, 80, 24)
 		for step := 1; step <= 5; step++ {
 			o.shows(stepText(lang, step))
-			bar(o, stepText(lang, step), w["next"], w["leave"])
+			first := w["next"]
+			if step == 5 { // the box of the EULA
+				first = map[string]string{"en": "Space mark", "es": "Space marcar"}[lang]
+			}
+			bar(o, stepText(lang, step), first, w["leave"])
 			if step < 5 {
 				o.keys("enter")
 			}

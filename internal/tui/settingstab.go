@@ -310,6 +310,9 @@ func (s *settingsScreen) pick(m *model, i int) tea.Cmd {
 }
 
 func (s *settingsScreen) do(m *model, a action) tea.Cmd {
+	if !m.online() && a != settingsBack {
+		return nil // the settings are not shown: only the way out is
+	}
 	switch a {
 	case keepSetting:
 		s.putEdit(m)
@@ -361,7 +364,10 @@ func (s *settingsScreen) do(m *model, a action) tea.Cmd {
 		switch r.it.Kind {
 		case settings.Bool:
 			s.step(m, r, 1)
-		case settings.Choice:
+		case settings.Choice: // the next one, and after the last the first: Enter acts
+			if i := slices.Index(r.it.Choices, s.value(r)); i >= 0 {
+				s.set(m, r.it.Key, r.it.Choices[(i+1)%len(r.it.Choices)])
+			}
 		default:
 			s.begin(m, r)
 		}
@@ -746,11 +752,11 @@ func (o opening) sheet(m *model) sheet {
 		text = append(text, para{text: m.p.T(settings.Opens(k, "false"))})
 	}
 	return sheet{
-		id: "opening " + strings.Join(o.keys, " "), title: title, danger: true,
+		id: "opening " + strings.Join(o.keys, " "), title: title,
 		text: append(text, para{}),
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-			{label: yes, danger: true, press: func(m *model) tea.Cmd {
+			{label: yes, press: func(m *model) tea.Cmd {
 				m.close()
 				return m.settings.send(m, o.after)
 			}},
@@ -786,7 +792,7 @@ func (u unsavedChanges) sheet(m *model) sheet {
 				m.close()
 				return m.settings.save(m, u.then)
 			}},
-			{label: m.p.T("tui.button.discard"), danger: true, press: func(m *model) tea.Cmd {
+			{label: m.p.T("tui.button.discard"), press: func(m *model) tea.Cmd {
 				m.close()
 				return tea.Batch(m.settings.discard(m), u.then(m))
 			}},
@@ -969,6 +975,10 @@ func (s *settingsScreen) hints(m *model) []hint {
 	server, quitting := everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	mouse := everywhereKeys.hint(toggleMouse, m.mouseLabel())
 	save := settingsKeys.hint(saveDraft, m.p.T("tui.save"))
+	tabs := hint{key: settingsKeys.span(openSummary, openSettings), label: m.p.T("tui.tabs"), do: goToTabs}
+	if !m.online() { // what is shown is why there are no settings
+		return []hint{tabs, mouse, server, quitting}
+	}
 	if s.edit != nil { // Esc always says that it undoes what is being written
 		hints := []hint{editKeys.hint(keepSetting, m.p.T("tui.done")).kept()}
 		for _, h := range m.escapeHint() {
@@ -998,12 +1008,14 @@ func (s *settingsScreen) hints(m *model) []hint {
 			hints = append(hints, change.kept(), settingsKeys.hint(settingEnter, m.p.T("tui.edit")))
 		}
 	}
+	// The way to the buttons of a draft, and how to move: both stay, and where only one
+	// fits, the draft is what matters.
 	hints = append(hints, m.escapeHint()...)
 	if s.pending() > 0 && s.seenButtons && s.sending == nil {
 		hints = append(hints, settingsKeys.hint(settingsZone, m.p.T("tui.settings.to_save")).kept())
 	}
 	if len(hints) > 0 {
-		hints = append(hints, hint{key: settingsKeys.pair(settingUp, settingDown), label: m.p.T("tui.move"), do: settingDown})
+		hints = append(hints, hint{key: settingsKeys.pair(settingUp, settingDown), label: m.p.T("tui.move"), do: settingDown, keep: true})
 	}
 	if s.pending() > 0 {
 		hints = append(hints, save)
@@ -1011,8 +1023,7 @@ func (s *settingsScreen) hints(m *model) []hint {
 	if s.data.Properties != "" {
 		hints = append(hints, settingsKeys.hint(editFile, m.p.T("tui.edit_file")))
 	}
-	return append(hints, hint{key: settingsKeys.span(openSummary, openSettings), label: m.p.T("tui.tabs"), do: goToTabs},
-		mouse, server, quitting)
+	return append(hints, tabs, mouse, server, quitting)
 }
 
 // The columns of a row.
@@ -1079,7 +1090,7 @@ func (s *settingsScreen) foot(m *model, w int, title *string) (b block, line boo
 		b.add(m.look.dim.Render(fit(m.p.T("tui.settings.saving"), w)))
 		return b, line
 	}
-	buttons := []button{{label: m.p.T("tui.button.save")}, {label: m.p.T("tui.button.discard"), danger: true}}
+	buttons := []button{{label: m.p.T("tui.button.save")}, {label: m.p.T("tui.button.discard")}}
 	row, x, size := "", 0, 0
 	for _, it := range buttons {
 		size += width(it.label) + 4

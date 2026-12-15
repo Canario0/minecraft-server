@@ -24,16 +24,17 @@ import (
 // settingsFake is what the service has of the settings. It is used with service.mu
 // held.
 type settingsFake struct {
-	items   []api.Setting
-	revs    map[string]int      // of each file
-	calls   []api.SettingChange // what has been saved
-	batches int                 // how many saves have been asked for
-	refuse  map[string]error    // what a change of each one answers, instead of saving it
-	hold    chan struct{}       // a change waits for it, if it is not nil
-	reads   int
-	files   map[string]string // the content of each file
-	saved   []api.SettingsFile
-	answer  error // what saving a file answers, instead of saving it
+	items    []api.Setting
+	revs     map[string]int      // of each file
+	calls    []api.SettingChange // what has been saved
+	batches  int                 // how many saves have been asked for
+	refuse   map[string]error    // what a change of each one answers, instead of saving it
+	hold     chan struct{}       // a change waits for it, if it is not nil
+	reads    int
+	files    map[string]string // the content of each file
+	saved    []api.SettingsFile
+	answer   error // what saving a file answers, instead of saving it
+	failRead error // what reading them answers, if it is not nil
 }
 
 // exampleSettings are those of the screens that were approved.
@@ -106,6 +107,9 @@ func (s *service) Settings(context.Context) (api.Settings, error) {
 		return api.Settings{}, s.err
 	}
 	f := s.fake()
+	if f.failRead != nil {
+		return api.Settings{}, f.failRead
+	}
 	f.reads++
 	for i := range f.items {
 		f.items[i].Note = i18n.Message{}
@@ -630,7 +634,7 @@ func TestOnlineModeAsks(t *testing.T) {
 		}
 		r.pressSave()
 		r.shows(tt.title, tt.yes)
-		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || !sheet.danger || r.m.popup.focus != 0 {
+		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || sheet.danger || r.m.popup.focus != 0 /* red is for what stops the server */ {
 			t.Errorf("%s: %+v, focus %d", lang, sheet, r.m.popup.focus)
 		}
 		r.pass(time.Second)
@@ -690,7 +694,7 @@ func TestWhitelistAsks(t *testing.T) {
 		r.keys("right") // saved with it
 		r.pressSave()
 		r.shows(tt.title, tt.yes)
-		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || !sheet.danger || r.m.popup.focus != 0 {
+		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || sheet.danger || r.m.popup.focus != 0 /* red is for what stops the server */ {
 			t.Errorf("%s: %+v, focus %d", lang, sheet, r.m.popup.focus)
 		}
 		r.fits(80, 24)
@@ -1602,4 +1606,83 @@ func TestPageThroughSettings(t *testing.T) {
 		t.Errorf("on %s", r.m.settings.focus)
 	}
 	r.shows("Memory")
+}
+
+// A click on a setting while a button of the draft has the focus takes the focus to the
+// setting, wholly: no button is lit, and Enter then acts on the setting, never on Save.
+func TestClickLeavesTheButtons(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.toSetting("difficulty")
+	r.keys("right")
+	r.toButton(saveButton)
+	r.click("El server de Pepe")
+	if st := &r.m.settings; st.button != noButton || st.focus != "motd" || st.edit == nil || r.m.tabbing {
+		t.Fatalf("button %d, focus %s, writing %v", st.button, st.focus, st.edit != nil)
+	}
+	r.pass(time.Second)
+	r.keys("esc") // what was being written, and nothing else
+	r.keys("enter")
+	if s.batches() != 0 || r.m.settings.edit == nil || r.m.settings.button != noButton {
+		t.Fatalf("Enter after the click: %d saves, %+v", s.batches(), r.m.settings.button)
+	}
+	r.keys("esc")
+	r.click("Survival")
+	r.pass(time.Second)
+	r.keys("enter")
+	if s.batches() != 0 || r.m.settings.focus != "gamemode" || r.m.settings.button != noButton {
+		t.Fatalf("Enter after the click: %d saves, on %s %d", s.batches(), r.m.settings.focus, r.m.settings.button)
+	}
+}
+
+// Enter acts on the setting with the focus, as on everything: a choice goes to the next
+// one, and after the last back to the first; a box is marked or unmarked.
+func TestEnterActsOnTheSetting(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.toSetting("difficulty")
+	for _, want := range []string{"normal", "hard", "peaceful", "easy"} {
+		r.keys("enter")
+		if got := r.m.settings.value(mustShown(t, r, "difficulty")); got != want {
+			t.Fatalf("%s, want %s", got, want)
+		}
+	}
+	r.toSetting("white-list")
+	r.keys("enter")
+	if r.m.settings.draft["white-list"] != "false" {
+		t.Fatalf("%+v", r.m.settings.draft)
+	}
+}
+
+func mustShown(t *testing.T, r *rig, key string) shownSetting {
+	t.Helper()
+	for _, row := range r.m.settings.rows() {
+		if row.it.Key == key {
+			return row
+		}
+	}
+	t.Fatalf("no %s", key)
+	return shownSetting{}
+}
+
+// The keys of the bar are for the frame that they are in: the first frame with a draft
+// already says how to reach its buttons, and without one, at any size, how to move.
+func TestBarOfTheFirstFrame(t *testing.T) {
+	t.Parallel()
+	for _, size := range [][2]int{{80, 24}, {40, 10}} {
+		r := inSettings(t, newService(), "en", size[0], size[1])
+		r.toSetting("difficulty")
+		r.keys("right")
+		rows := strings.Split(r.text(), "\n")
+		if bar := rows[len(rows)-1]; !strings.Contains(bar, "Tab to Save") {
+			t.Errorf("%v: %q\n%s", size, bar, r.text())
+		}
+		r.keys("left") // no draft
+		rows = strings.Split(r.text(), "\n")
+		if bar := rows[len(rows)-1]; strings.Contains(bar, "Tab to Save") || !strings.Contains(bar, "↑↓ move") {
+			t.Errorf("%v: %q", size, bar)
+		}
+	}
 }

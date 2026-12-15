@@ -424,7 +424,7 @@ func (m *model) popupHints() []hint {
 	if len(s.buttons) > 1 {
 		hints = append(hints, hint{key: choose, label: m.p.T("tui.popup.choose"), do: nextButton, keep: true})
 	}
-	return append(hints, popupKeys.hint(closePopup, closes), alwaysKeys.hint(quit, m.p.T("tui.quit")))
+	return append(hints, popupKeys.hint(closePopup, closes), popupKeys.hint(toggleMouse, m.mouseLabel()))
 }
 
 // popupFrame draws the box around b.

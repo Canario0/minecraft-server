@@ -161,6 +161,10 @@ type model struct {
 	tabbing bool
 	chosen  screen // the one that Enter opens then; screens is the state of the server
 	barTop  int    // the first row of the keys, as last drawn
+	// summaryTop is the first row of the summary that is seen, when it does not all fit
+	// in the summaryRows that it had the last time.
+	summaryTop, summaryRows int
+	summaryMore             bool // it did not all fit
 	// Enter does not count until this: it is still held down, or it was for a pop-up that
 	// has just closed by itself.
 	released time.Time
@@ -429,7 +433,7 @@ func (m *model) suspend() tea.Cmd {
 
 func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	name := k.String()
-	if a := alwaysKeys.action(name); a != none {
+	if a := alwaysKeys.action(name); a != none && (a != quit || m.popup == nil) { // a pop-up is answered first
 		return m.do(a)
 	}
 	if name == "enter" && m.popup == nil && m.now().Before(m.released) {
@@ -522,7 +526,7 @@ func (m *model) do(a action) tea.Cmd {
 	if m.leaving && a != quit && a != suspend {
 		return nil
 	}
-	if m.screen == onboarding && a >= setupUp && a <= setupUnzone {
+	if m.screen == onboarding && a >= setupUp && a <= setupPageDn {
 		return m.onboardingAct(a)
 	}
 	switch a {
@@ -535,6 +539,12 @@ func (m *model) do(a action) tea.Cmd {
 	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
 		return m.settings.do(m, a)
+	case summaryUp, summaryDown, summaryPageUp, summaryPageDn:
+		if m.screen == summary {
+			page := max(1, m.summaryRows-2)
+			m.summaryTop += map[action]int{summaryUp: -1, summaryDown: 1, summaryPageUp: -page, summaryPageDn: page}[a]
+			m.summaryTop = max(0, m.summaryTop) // and at most the end, once it is drawn
+		}
 	case goToTabs:
 		m.tabbing, m.chosen = true, m.screen
 	case previousTab:
@@ -646,19 +656,27 @@ func (m *model) base() block {
 	if m.screen == onboarding {
 		return m.onboardingPage()
 	}
+	content := func(p parts) (string, block) {
+		switch m.screen {
+		case console:
+			return m.console.view(m, p.w, p.h)
+		case settingsTab:
+			return m.settings.view(m, p.w, p.h)
+		}
+		return m.summary(p.w, p.h)
+	}
+	// Some keys depend on what is drawn: whether the buttons of a draft are seen, or the
+	// summary scrolls. If it is not as in the last frame, the keys are for this one.
 	parts := m.parts()
+	seen, more := m.settings.seenButtons, m.summaryMore
+	title, body := content(parts)
+	if m.settings.seenButtons != seen || m.summaryMore != more {
+		parts = m.parts()
+		title, body = content(parts)
+	}
 	b.place(m.top(w-2*parts.margin), parts.margin)
 	for len(b.rows) < m.frameRow() {
 		b.add("")
-	}
-	var body block
-	title := ""
-	if m.screen == console {
-		title, body = m.console.view(m, parts.w, parts.h)
-	} else if m.screen == settingsTab {
-		title, body = m.settings.view(m, parts.w, parts.h)
-	} else {
-		title, body = m.summary(parts.w, parts.h)
 	}
 	if m.tabbing {
 		body.cursor = nil // it is on the tabs
@@ -744,11 +762,16 @@ func (m *model) parts() parts {
 // top is the first row: the tabs at the left, and what happens to the server at the right,
 // which is the last of them for the keys.
 func (m *model) top(w int) block {
-	b := m.tabs()
-	row := b.rows[0]
 	mark, words, style := m.state()
-	for _, text := range []string{mark + " " + words + " ▾", mark + " ▾"} {
-		text = " " + text + " "
+	// Where it does not all fit, the names of the tabs are cut first, so that the state,
+	// a way to the server, is always there.
+	for _, try := range []struct {
+		cut  int
+		text string
+	}{{0, mark + " " + words + " ▾"}, {3, mark + " " + words + " ▾"}, {3, mark + " ▾"}, {1, mark + " ▾"}} {
+		b := m.tabs(try.cut)
+		row := b.rows[0]
+		text := " " + try.text + " "
 		x := w - width(text) - 1
 		if x < width(row)+1 {
 			continue
@@ -760,9 +783,9 @@ func (m *model) top(w int) block {
 		}
 		b.zones = append(b.zones, zone{x0: x, text: text, do: openMenu})
 		b.rows[0] = pad(row, x) + style.Render(text)
-		break
+		return b
 	}
-	return b
+	return m.tabs(1)
 }
 
 // lastTab is the last that the arrows reach on the tabs: the state of the server, if it
@@ -776,10 +799,15 @@ func (m *model) lastTab() screen {
 	return screens - 1
 }
 
-func (m *model) tabs() block {
+// tabs are the titles of the tabs; with cut above 0, each name cut to that many letters
+// and a dot.
+func (m *model) tabs(cut int) block {
 	var b block
 	row, x := "", 0
 	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console"), m.p.T("tui.settings")} {
+		if r := []rune(name); cut > 0 && len(r) > cut+1 {
+			name = string(r[:cut]) + "."
+		}
 		text, style := " "+name+" ", m.look.dim
 		// In the console a number is text, and so it is in a setting that is being written.
 		if m.popup == nil && (m.tabbing || m.screen == summary || m.screen == settingsTab && m.settings.edit == nil) {
@@ -811,13 +839,23 @@ func (m *model) tabHints() []hint {
 	if m.chosen == screens {
 		enter = m.p.T("tui.server")
 	}
+	// The server goes before going in: in the summary it is the only way to act.
 	hints := []hint{
 		{key: tabKeys.pair(previousTab, nextTab), label: m.p.T("tui.popup.choose"), do: nextTab, keep: true},
-		tabKeys.hint(enterTab, enter).kept(),
+		everywhereKeys.hint(openMenu, m.p.T("tui.server")).kept(),
+		tabKeys.hint(enterTab, enter),
 	}
-	return append(append(hints, m.escapeHint()...),
+	for _, h := range m.escapeHint() { // here it only takes the choice back: it can go first
+		h.keep = false
+		hints = append(hints, h)
+	}
+	if m.screen == summary && m.summaryMore { // what does not fit in it
+		key := tabKeys.pair(summaryUp, summaryDown) + " " + tabKeys.shown(summaryPageUp) + "/" + tabKeys.shown(summaryPageDn)
+		hints = append(hints, hint{key: key, label: m.p.T("tui.scroll"), do: summaryPageDn})
+	}
+	return append(hints,
 		hint{key: tabKeys.span(openSummary, openSettings), label: m.p.T("tui.straight"), do: none},
 		everywhereKeys.hint(toggleMouse, m.mouseLabel()),
-		everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit")),
+		alwaysKeys.hint(quit, m.p.T("tui.quit")),
 	)
 }

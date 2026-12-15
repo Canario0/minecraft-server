@@ -61,6 +61,11 @@ const (
 	leaveButtons  // back to the setting that the focus came from
 	editFile      // server.properties, in the editor
 	pickSetting   // with a click: which one is the button of its zone
+	// The text of the summary, which has nothing that takes the focus.
+	summaryUp
+	summaryDown
+	summaryPageUp
+	summaryPageDn
 	// In the onboarding.
 	setupUp     // what is above in the step
 	setupDown   // what is below in the step
@@ -71,6 +76,8 @@ const (
 	setupBack   // the step before
 	setupZone   // Tab: from the step to its buttons, and along them
 	setupUnzone // Shift+Tab: along the buttons back to the step
+	setupPageUp // the text a page up, whatever has the focus
+	setupPageDn // the text a page down
 	setupClick  // with a click: which one is the button of its zone
 )
 
@@ -96,8 +103,9 @@ var (
 		{"ctrl+s", "Ctrl+S", openMenu},
 		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
-	// In a pop-up. No letter does anything: whoever presses one may be writing. None goes
-	// round from the last button to the first, or back: the first is the harmless one.
+	// In a pop-up, which is modal: only these, and the mouse. No letter does anything:
+	// whoever presses one may be writing, and neither does Ctrl+C. None goes round from the
+	// last button to the first, or back: the first is the harmless one.
 	popupKeys = keymap{
 		{"left", "←", previousButton},
 		{"right", "→", nextButton},
@@ -108,6 +116,7 @@ var (
 		{"\t", "Tab", nextButton}, // the same, if the terminal sends its text
 		{"enter", "Enter", pressFocused},
 		{"esc", "Esc", closePopup},
+		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
 	// While the focus is on the tabs, the first zone. After the last tab comes the state
 	// of the server, whose menu Enter opens. Tab goes down to what the tab shows, and
@@ -118,6 +127,10 @@ var (
 		{"tab", "Tab", leaveTabs},
 		{"\t", "Tab", leaveTabs},
 		{"enter", "Enter", enterTab},
+		{"up", "↑", summaryUp}, // the summary has nothing to focus: they move its text
+		{"down", "↓", summaryDown},
+		{"pgup", "PgUp", summaryPageUp},
+		{"pgdown", "PgDn", summaryPageDn},
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
 		{"3", "3", openSettings},
@@ -181,6 +194,8 @@ var (
 		{"tab", "Tab", setupZone},
 		{"\t", "Tab", setupZone}, // the same, if the terminal sends its text
 		{"shift+tab", "Shift+Tab", setupUnzone},
+		{"pgup", "PgUp", setupPageUp},
+		{"pgdown", "PgDn", setupPageDn},
 		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
 )

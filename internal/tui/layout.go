@@ -198,7 +198,11 @@ func (l look) frame(title string, b block, w, h int) block {
 // scrolled is the part of b that fits in h rows with its cursor in it, from *top if that
 // can be, which it changes. The first and the last rows say whether there is more above
 // or below, if there is room for them.
-func (m *model) scrolled(b block, h int, top *int) block {
+func (m *model) scrolled(b block, h int, top *int) block { return m.scroll(b, h, top, true) }
+
+// scroll is scrolled, but it only goes to the cursor if follow says so: else it stays at
+// *top, and the cursor is left out if it is not seen.
+func (m *model) scroll(b block, h int, top *int, follow bool) block {
 	n := len(b.rows)
 	if n <= h || h <= 0 {
 		*top = 0
@@ -216,7 +220,7 @@ func (m *model) scrolled(b block, h int, top *int) block {
 		return first, last
 	}
 	t := min(max(*top, 0), n-h)
-	if c := b.cursor; c != nil {
+	if c := b.cursor; c != nil && follow {
 		if first, _ := seen(t); c.Y < first {
 			if t = c.Y; t > 0 && marks {
 				t--

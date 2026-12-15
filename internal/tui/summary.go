@@ -21,7 +21,7 @@ func (m *model) mouseLabel() string {
 // summary is the first tab: whether it works, who is there and what there is to do.
 func (m *model) summary(w, h int) (title string, b block) {
 	if !m.online() {
-		return "mcsctl", m.problem(w)
+		return "mcsctl", m.fitted(m.problem(w), h)
 	}
 	title = "mcsctl"
 	if m.st.Configured {
@@ -41,16 +41,19 @@ func (m *model) summary(w, h int) (title string, b block) {
 			m.marked(&b, m.look.yellow.Render("!"), plain(m.p.M(warning)), w)
 		}
 	}
-	if len(b.rows) > h {
-		b.crop(h - 1)
-		b.add(m.look.dim.Render("…"))
-		return title, b
-	}
 	if room := min(h-len(b.rows)-2, len(m.st.History)); room > 0 {
 		b.add("", m.look.bold.Render(m.p.T("tui.latest")))
 		m.events(&b, m.st.History[:room], w)
 	}
-	return title, b
+	// What does not fit moves with ↑↓ and PgUp/PgDn, as it says.
+	return title, m.fitted(b, h)
+}
+
+// fitted is the part of the summary that is seen in h rows: what does not fit moves with
+// ↑↓ and PgUp/PgDn, as the bar says.
+func (m *model) fitted(b block, h int) block {
+	m.summaryRows, m.summaryMore = h, len(b.rows) > h
+	return m.scroll(b, h, &m.summaryTop, false)
 }
 
 // marked adds a paragraph with something before its first row.

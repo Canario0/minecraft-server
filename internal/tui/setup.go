@@ -47,6 +47,9 @@ type onboardingScreen struct {
 	watched  bool      // the installation of somebody else has been seen
 	ended    string    // what happened to it, if it ended without a server
 	hidden   bool      // what has the focus did not fit the last time it was drawn
+	paged    bool      // PgUp or PgDn has moved the text away from the focus
+	rows     int       // how many rows of the step were seen, the last time
+	overflow bool      // and whether there were more
 }
 
 type listKey struct {
@@ -297,9 +300,10 @@ func (o *onboardingScreen) slot(m *model, f field) int {
 
 // arrive puts the focus where a step begins: on what is chosen in it, if it is a list.
 func (o *onboardingScreen) arrive(m *model) {
-	o.top, o.problem, o.hint = 0, "", ""
+	o.top, o.problem, o.hint, o.paged = 0, "", "", false
 	o.at = field{kind: fieldList, option: o.chosen(m)}
-	if all := o.fields(m); len(all) > 0 && all[0].kind != fieldList {
+	// A list that is being read still gets the focus when it comes, not the box below it.
+	if all := o.fields(m); len(all) > 0 && !slices.Contains([]stepKind{stepType, stepVersion, stepAccess}, o.current(m)) {
 		o.at = all[0]
 	}
 	o.focused(m)
@@ -405,15 +409,30 @@ func (m *model) onboardingPressed(k tea.KeyPressMsg) tea.Cmd {
 // onboardingAct is what a key, or a click on the bar, does in the onboarding.
 func (m *model) onboardingAct(a action) tea.Cmd {
 	o := m.ob
+	v := m.onboardingView()
+	page := max(1, o.rows-2)
 	switch a {
 	case toggleMouse:
 		return m.do(a)
-	case setupUp, setupDown, setupLess, setupMore, setupToggle, setupNext, setupZone, setupUnzone:
-		if m.focusHidden() {
-			return nil // what it would act on, or go to, is not on the screen
+	case setupPageUp, setupPageDn:
+		o.paged = true
+		o.top = max(0, o.top+map[action]int{setupPageUp: -page, setupPageDn: page}[a]) // and at most the end, once drawn
+		return nil
+	case setupUp, setupDown:
+		if !focusing(v) { // with nothing to focus, they move the text
+			o.top = max(0, o.top+map[action]int{setupUp: -1, setupDown: 1}[a])
+			return nil
 		}
 	}
-	switch v := m.onboardingView(); v {
+	switch a {
+	case setupUp, setupDown, setupLess, setupMore, setupToggle, setupNext, setupZone, setupUnzone:
+		if m.focusHidden() {
+			o.paged = false // the first key goes back to what has the focus
+			return nil      // and does not act on it, as it is not on the screen
+		}
+		o.paged = false
+	}
+	switch v {
 	case viewForm:
 		return m.onboardingDo(a)
 	case viewProgress:
@@ -556,8 +575,11 @@ func (o *onboardingScreen) back(m *model) tea.Cmd {
 func (o *onboardingScreen) next(m *model) tea.Cmd {
 	o.ended = ""
 	f := o.focused(m)
-	if f.kind == fieldList {
+	switch f.kind {
+	case fieldList:
 		o.pick(m, f.option)
+	case fieldTests, fieldHardcore, fieldEULA: // Enter acts on a box as everywhere: it marks it
+		return o.toggle(m, f)
 	}
 	switch o.current(m) {
 	case stepType:
@@ -579,12 +601,6 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 		o.arrive(m)
 	case stepSummary:
 		switch f.kind {
-		case fieldEULA:
-			if !o.eula {
-				o.hint = m.p.T("tui.setup.mark_eula", setupKeys.shown(setupToggle))
-				return nil
-			}
-			o.before, o.at = f, field{kind: fieldInstall} // never Back
 		case fieldBack:
 			return o.back(m)
 		case fieldInstall:
@@ -777,6 +793,10 @@ func (m *model) toSummary() tea.Cmd {
 // something.
 func (m *model) onboardingButton(v onboardingView) tea.Cmd {
 	switch v {
+	case viewProgress:
+		if m.ob.run.ended {
+			return m.finished()
+		}
 	case viewConfigured, viewReady:
 		return m.toSummary()
 	case viewInterrupted:
@@ -814,13 +834,13 @@ func (m *model) onboardingClick(t int) tea.Cmd {
 	if t < 0 || t >= len(fields) {
 		return nil
 	}
+	// What focus and Enter would do: an option is chosen and it goes on, a box is
+	// marked. A field to write in, or the slider, only gets the focus.
 	f := fields[t]
 	o.at = f
 	switch f.kind {
-	case fieldList:
-		o.pick(m, f.option)
-	case fieldTests, fieldHardcore, fieldEULA:
-		return o.toggle(m, f)
+	case fieldList, fieldTests, fieldHardcore, fieldEULA:
+		return o.next(m)
 	}
 	return nil
 }
@@ -838,11 +858,11 @@ func (t *testWarning) next(m *model) dialog {
 
 func (t *testWarning) sheet(m *model) sheet {
 	return sheet{
-		id: "test " + t.key.version, title: m.p.T("tui.setup.test_title"), danger: true,
+		id: "test " + t.key.version, title: m.p.T("tui.setup.test_title"),
 		text: []para{{text: m.p.T("tui.setup.test_warning")}, {}},
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-			{label: m.p.T("tui.setup.test_yes"), danger: true, press: func(m *model) tea.Cmd {
+			{label: m.p.T("tui.setup.test_yes"), press: func(m *model) tea.Cmd {
 				m.close()
 				o := m.ob
 				k := t.key

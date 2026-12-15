@@ -65,7 +65,7 @@ func TestTypingNeverActs(t *testing.T) {
 	paces := []time.Duration{0, 30 * time.Millisecond, 80 * time.Millisecond, 300 * time.Millisecond, time.Second}
 	places := map[string][]string{
 		"summary": nil, "console": {"2"}, "filter": {"2", "ctrl+f"}, "tabs": {"shift+tab"}, "tabs of the console": {"2", "shift+tab"},
-		"menu": {"2", "ctrl+s"}, "stop": {"s"}, "restart": {"r"}, "overdue": {"ctrl+s", "enter"}, "followed": {"s"},
+		"menu": {"2", "ctrl+s"}, "stop": {"s"}, "restart": {"r"}, "overdue": {"ctrl+s", "down", "enter"}, "followed": {"s"},
 	}
 	for place, keys := range places {
 		for _, pace := range paces {
@@ -113,9 +113,9 @@ func TestTypingNeverActs(t *testing.T) {
 
 func TestMenu(t *testing.T) {
 	t.Parallel()
-	for lang, tt := range map[string]struct{ state, menu, players, start, restart, stop, follow string }{
-		"en": {"● Running ▾", "─ Server ─", "3 players", "Start", "Restart", "Stop", "See how it goes"},
-		"es": {"● En marcha ▾", "─ Servidor ─", "3 jugadores", "Arrancar", "Reiniciar", "Parar", "Ver cómo va"},
+	for lang, tt := range map[string]struct{ state, menu, players, start, restart, stop, follow, close string }{
+		"en": {"● Running ▾", "─ Server ─", "3 players", "Start", "Restart", "Stop", "See how it goes", "Close"},
+		"es": {"● En marcha ▾", "─ Servidor ─", "3 jugadores", "Arrancar", "Reiniciar", "Parar", "Ver cómo va", "Cerrar"},
 	} {
 		for _, place := range [][]string{nil, {"2"}, {"2", "ctrl+f"}, {"shift+tab"}} {
 			for _, click := range []bool{false, true} {
@@ -129,7 +129,7 @@ func TestMenu(t *testing.T) {
 					r.keys("ctrl+s")
 				}
 				r.shows(tt.menu, tt.players)
-				if got := r.buttons(); !slices.Equal(got, []string{tt.restart, tt.stop}) {
+				if got := r.buttons(); !slices.Equal(got, []string{tt.close, tt.restart, tt.stop}) {
 					t.Fatalf("%s: %q", lang, got)
 				}
 			}
@@ -142,18 +142,21 @@ func TestMenu(t *testing.T) {
 			change func()
 			want   []string
 		}{
-			{func() { s.st.Phase = "starting" }, []string{tt.restart, tt.stop}},
-			{func() { s.st.Operation = &api.Operation{ID: "a", Name: "start"} }, []string{tt.stop}},
-			{func() { s.st.Phase, s.st.Operation = "stopping", nil }, []string{tt.follow}},
-			{func() { s.st.Operation = &api.Operation{ID: "b", Name: "restart", Step: api.StepStopping} }, []string{tt.follow, tt.stop}},
-			{func() { s.st.Phase, s.st.Operation = "stopped", nil }, []string{tt.start}},
-			{func() { s.st.Phase = "failed" }, []string{tt.start}},
+			{func() { s.st.Phase = "starting" }, []string{tt.close, tt.restart, tt.stop}},
+			{func() { s.st.Operation = &api.Operation{ID: "a", Name: "start"} }, []string{tt.close, tt.stop}},
+			{func() { s.st.Phase, s.st.Operation = "stopping", nil }, []string{tt.close, tt.follow}},
+			{func() { s.st.Operation = &api.Operation{ID: "b", Name: "restart", Step: api.StepStopping} }, []string{tt.close, tt.follow, tt.stop}},
+			{func() { s.st.Phase, s.st.Operation = "stopped", nil }, []string{tt.close, tt.start}},
+			{func() { s.st.Phase = "failed" }, []string{tt.close, tt.start}},
 		} {
 			s.change(phase.change)
 			r.until(fmt.Sprintf("%s: offers %q", lang, phase.want), func() bool { return slices.Equal(r.buttons(), phase.want) })
 		}
-		// It starts directly, after the pause of every button.
-		r.keys("enter")
+		// The focus begins on Close. Start starts directly, after the pause of every button.
+		if r.m.popup.focus != 0 {
+			t.Errorf("%s: the focus begins on %d", lang, r.m.popup.focus)
+		}
+		r.keys("down", "enter")
 		r.idle(5 * time.Millisecond)
 		if s.called("start") != 0 {
 			t.Error("at once")
@@ -240,7 +243,7 @@ func TestConfirmSaysWhoLeaves(t *testing.T) {
 			s.players = tt.players
 			r := newRigOn(t, s, lang, 80, 24, console) // where nobody had asked for them
 			r.until("there is a status", func() bool { return r.m.online() })
-			r.keys("ctrl+s")
+			r.keys("ctrl+s", "down") // past Close
 			r.pass(time.Second)
 			r.keys("down")
 			r.pass(time.Second)
@@ -299,7 +302,7 @@ func TestStopFromBeginningToEnd(t *testing.T) {
 		}
 		r.warns(id, "stop", "repa", 6500*time.Millisecond)
 		r.shows(tt[1], tt[2])
-		if got := r.buttons(); !slices.Equal(got, tt[3:5]) {
+		if got := r.buttons(); !slices.Equal(got, []string{tt[4], tt[3]}) { // Hide first: it is harmless
 			t.Errorf("%q", got)
 		}
 		s.does(id, "stop", "repa", api.StepStopping)
@@ -373,6 +376,8 @@ func TestCancelTheCountdown(t *testing.T) {
 				}
 			} else {
 				r.pass(time.Second / 4)
+				r.keys("down") // past Hide; a moment after it, Enter counts
+				r.pass(time.Second / 8)
 				r.keys("enter", "enter")
 			}
 			r.until("cancels", func() bool { return s.called("cancel") >= 1 })
@@ -402,6 +407,8 @@ func TestCancelTooLate(t *testing.T) {
 		r.warns(id, "stop", "repa", 9*time.Second)
 		r.shows("Cancel the stop")
 		r.pass(time.Second)
+		r.keys("down")
+		r.pass(time.Second)
 		r.keys("enter")
 		r.shows(tt.want)
 		s.does(id, "stop", "repa", api.StepStopping)
@@ -424,7 +431,7 @@ func TestHide(t *testing.T) {
 	r.click("  Hide  ")
 	r.closes()
 	r.shows("◐ Stopping in 9 s ▾")
-	r.keys("2", "ctrl+s")
+	r.keys("2", "ctrl+s", "down") // past Close
 	r.pass(time.Second)
 	r.keys("enter")
 	r.shows("Cancel the stop", "Warning the players: 8 s")
@@ -602,7 +609,7 @@ func overdue(t *testing.T, lang, restart string) (*rig, *service) {
 	}
 	r := newRig(t, s, lang, 80, 24)
 	r.until("there is a status", func() bool { return r.m.online() })
-	r.keys("ctrl+s")
+	r.keys("ctrl+s", "down") // past Close
 	r.pass(time.Second)
 	r.keys("enter")
 	return r, s
@@ -638,7 +645,7 @@ func TestForce(t *testing.T) {
 				}
 				answer := make(chan struct{})
 				s.change(func() { s.waits["kill"] = answer })
-				r.keys("ctrl+s")
+				r.keys("ctrl+s", "down") // past Close
 				r.pass(time.Second)
 				r.keys("enter")
 				r.shows(tt.title)
@@ -744,7 +751,7 @@ func TestAFailingQuestionAboutThePlayersIsNotANewOne(t *testing.T) {
 	s.fails["players"] = api.ErrInterrupted
 	r := newRigOn(t, s, "en", 80, 24, console)
 	r.until("there is a status", func() bool { return r.m.online() })
-	r.keys("ctrl+s")
+	r.keys("ctrl+s", "down") // past Close
 	r.pass(time.Second)
 	r.keys("down")
 	r.pass(time.Second)
@@ -826,7 +833,7 @@ func TestTwoInterfaces(t *testing.T) {
 	one, two := newRig(t, s, "en", 80, 24), newRigOn(t, s, "es", 80, 24, console)
 	one.until("there is a status", func() bool { return one.m.online() })
 	two.until("there is a status", func() bool { return two.m.online() })
-	two.keys("ctrl+s")
+	two.keys("ctrl+s", "down") // past Close
 	two.pass(time.Second)
 	two.keys("enter")
 	two.shows("¿Reiniciar Minecraft?")
@@ -837,6 +844,8 @@ func TestTwoInterfaces(t *testing.T) {
 		t.Errorf("it was here\n%s", one.text())
 	}
 	two.shows("Alguien se te ha adelantado.", "Lo ha pedido repa.", "Cancelar la parada")
+	two.pass(time.Second)
+	two.keys("down")
 	two.pass(time.Second)
 	two.keys("enter")
 	two.until("cancels", func() bool { return s.called("cancel") == 1 })
@@ -854,20 +863,28 @@ func TestTwoInterfaces(t *testing.T) {
 	}
 }
 
-// What is at the top, at any width. With three tabs the state needs more than 40 columns:
-// Ctrl+S opens the menu of the server anyway.
+// What is at the top, from 40 columns: the state, a way to the server, is always there,
+// and the names of the tabs are cut first. In the summary the bar says Ctrl+S too.
 func TestTopRight(t *testing.T) {
 	t.Parallel()
-	for w := minWidth; w <= 100; w++ {
-		r := newRig(t, newService(), "es", w, 24)
-		r.until("there is a status", func() bool { return r.m.online() })
-		for _, key := range []string{"1", "2", "shift+tab"} {
-			r.keys(key)
-			row, _, _ := strings.Cut(r.text(), "\n")
-			if full := strings.Contains(row, "● En marcha ▾"); w >= 52 && !full || w >= 43 && !strings.Contains(row, "▾") {
-				t.Errorf("%d: %q", w, row)
+	for _, lang := range []string{"en", "es"} {
+		state, server := map[string]string{"en": "● Running ▾", "es": "● En marcha ▾"}[lang], map[string]string{"en": "Ctrl+S server", "es": "Ctrl+S servidor"}[lang]
+		for w := 40; w <= 100; w++ {
+			for _, h := range []int{10, 24} {
+				r := newRig(t, newService(), lang, w, h)
+				r.until("there is a status", func() bool { return r.m.online() })
+				for _, key := range []string{"1", "2", "shift+tab"} {
+					r.keys(key)
+					rows := strings.Split(r.text(), "\n")
+					if full := strings.Contains(rows[0], state); w >= 52 && !full || !strings.Contains(rows[0], "● ▾") && !full {
+						t.Errorf("%s %dx%d: %q", lang, w, h, rows[0])
+					}
+					if bar := rows[len(rows)-1]; key != "2" && !strings.Contains(bar, server) {
+						t.Errorf("%s %dx%d: %q", lang, w, h, bar)
+					}
+					r.fits(w, h)
+				}
 			}
-			r.fits(w, 24)
 		}
 	}
 }
@@ -940,7 +957,7 @@ func TestWhoLeavesIsPartOfTheQuestion(t *testing.T) {
 	s.fails["players"] = api.ErrInterrupted
 	r := newRigOn(t, s, "en", 80, 24, console)
 	r.until("there is a status", func() bool { return r.m.online() })
-	r.keys("ctrl+s")
+	r.keys("ctrl+s", "down") // past Close
 	r.pass(time.Second)
 	r.keys("down")
 	r.pass(time.Second)

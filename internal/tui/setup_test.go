@@ -28,6 +28,13 @@ func (r *rig) step(n, of int) {
 	r.shows(fmt.Sprintf("Step %d of %d", n, of))
 }
 
+// toStart takes the focus to the first field of the step: ↑ stops there.
+func (r *rig) toStart() {
+	for range 20 {
+		r.keys("up")
+	}
+}
+
 // toEnd takes the focus to the last field of the step: ↓ stops there.
 func (r *rig) toEnd() {
 	for range 20 {
@@ -74,12 +81,14 @@ func TestOnboardingSteps(t *testing.T) {
 	r.toSummary()
 	r.shows("✓ ✓ ✓ ✓ ●", "Fabric 26.3, 14 GB of memory", "Only invited", "25, already installed", "☐ I accept the Minecraft EULA",
 		"aka.ms/MinecraftEULA", "Nothing has been downloaded or created yet.", "Back", "Install")
-	r.keys("enter")
+	r.keys("tab", "enter")
 	r.shows("accept the EULA first")
 	if n := r.setups(s); n != 0 {
 		t.Fatalf("%d setups without the EULA", n)
 	}
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("esc", "space", "tab")
+	r.pass(time.Second)
+	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	if got := s.requests(); len(got) != 1 || got[0] != usualRequest {
 		t.Errorf("%+v", got)
@@ -205,7 +214,7 @@ func TestAdminValidation(t *testing.T) {
 	r.step(4, 5)
 	r.keys("down", "down")
 	r.types("Pepe_1")
-	r.keys("down", "space", "enter")
+	r.keys("down", "enter", "up", "enter") // Enter marks the box, as Space does; on the name it goes on
 	r.step(5, 5)
 	r.shows("admin: Pepe_1", "Yes: whoever dies")
 	r.keys("space", "tab", "enter")
@@ -222,9 +231,7 @@ func TestOnboardingMouse(t *testing.T) {
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("○ Paper")
-	r.click("Paper")
-	r.shows("● Paper")
-	r.keys("enter")
+	r.click("Paper") // as the focus and Enter: it is chosen and it goes on
 	r.step(2, 5)
 	r.shows("Recommended")
 	r.keys("enter")
@@ -305,6 +312,7 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.toEnd()
 	r.keys("space")
 	r.shows("☑ Include test versions", "26.4-rc-1", "test version")
+	r.toStart()
 	r.keys("enter") // the first of the list, which is the newest test version
 	r.shows("Test versions can have bugs", "Cancel", "Use it")
 	if p := r.m.popup; p == nil || p.focus != 0 {
@@ -526,6 +534,7 @@ func TestOnboardingNoColor(t *testing.T) {
 	r.toEnd()
 	r.shows("[☐ Include test versions]")
 	check()
+	r.toStart()
 	r.keys("enter")
 	r.step(3, 5)
 	r.shows("[●]")
@@ -649,23 +658,24 @@ func TestOnboardingWithAServer(t *testing.T) {
 	r.shows("1 Summary", "● Running")
 }
 
-// Enter on the box of the EULA, once it is marked, goes to Install: never to Back, where
-// a second Enter would undo the step.
+// Enter on the box of the EULA marks it and unmarks it, as on any box: the focus stays,
+// and only Install installs.
 func TestEnterOnTheEULA(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
 	r.toSummary()
-	r.keys("enter")
-	r.shows("accept the EULA first")
-	if f := r.m.ob.focused(r.m); f.kind != fieldEULA {
-		t.Errorf("unmarked: the focus went to %v", f.kind)
+	for _, want := range []bool{true, false, true} {
+		r.keys("enter")
+		if f := r.m.ob.focused(r.m); f.kind != fieldEULA || r.m.ob.eula != want {
+			t.Fatalf("on %v, marked %v", f.kind, r.m.ob.eula)
+		}
 	}
-	r.keys("space", "enter")
-	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
-		t.Fatalf("the focus went to %v", f.kind)
+	if n := r.setups(s); n != 0 {
+		t.Fatalf("%d setups", n)
 	}
-	r.step(5, 5)
+	r.keys("tab")
+	r.pass(time.Second)
 	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 }
@@ -734,7 +744,7 @@ func TestOnboardingAt40x10(t *testing.T) {
 			r.keys("enter")
 		}
 		r.shows(want[0])
-		r.keys("space", "enter") // the EULA, and then Install has the focus
+		r.keys("enter", "tab") // Enter marks the EULA, and Tab goes to Install
 		r.shows(want[1:]...)
 		r.fits(40, 10)
 		r.pass(time.Second)
@@ -776,5 +786,78 @@ func TestOnboardingTooSmall(t *testing.T) {
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if v := r.m.ob.admin.Value(); v != "" {
 		t.Errorf("written out of sight: %q", v)
+	}
+}
+
+// What does not fit is reached with the keys that the bar names: ↑↓ and PgUp/PgDn where
+// nothing has the focus, as in the summary or a folder in use at 40x10.
+func TestScrollWhereNothingHasTheFocus(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		more, above := map[string]string{"en": "↓ more below", "es": "↓ hay más abajo"}[lang], map[string]string{"en": "↑ more above", "es": "↑ hay más arriba"}[lang]
+		s := newService()
+		s.st.Warnings = []i18n.Message{msg("error.other", "the disk is almost full, and this warning is long"), msg("error.other", "the last warning")}
+		r := newRig(t, s, lang, 40, 10)
+		r.shows(more)
+		r.keys("down", "down")
+		r.shows(above, more)
+		r.keys("pgdown", "pgdown")
+		r.shows("the last warning")
+		r.hides(more)
+		r.keys("pgup", "pgup")
+		r.hides(above)
+		r.keys("pgdown", "up")
+		r.shows(above)
+		if r.m.screen != summary || !r.m.tabbing || r.m.chosen != summary {
+			t.Errorf("%s: the keys moved the focus: %v %v", lang, r.m.screen, r.m.chosen)
+		}
+
+		s = newSetupService()
+		s.st.Setup = api.SetupForeign
+		s.options = func(loader string, unstable bool) (api.SetupOptions, error) {
+			o := usualOptions(loader, unstable)
+			o.State, o.Entries, o.EntryCount = api.SetupForeign, []string{"server.jar", "world"}, 5
+			return o, nil
+		}
+		r = newRig(t, s, lang, 40, 10)
+		r.shows(more, "PgUp/PgDn")
+		for range 10 {
+			r.keys("down")
+		}
+		r.hides(more)
+		r.shows(above)
+		for range 10 {
+			r.keys("up")
+		}
+		r.hides(above)
+		r.keys("pgdown")
+		r.hides(more)
+	}
+}
+
+// PgUp and PgDn move the step away from the focus. The next key that moves the focus
+// brings it back, and does nothing else: what it would act on was not seen.
+func TestPageAwayFromTheFocus(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	r := newRig(t, s, "en", 40, 10)
+	r.step(1, 5)
+	r.keys("enter")
+	r.step(2, 5)
+	r.shows("● 26.3")
+	at, choice := r.m.ob.at, r.m.ob.choice
+	r.keys("pgdown", "pgdown")
+	r.shows("mcsctl will never change it")
+	r.hides("26.3")
+	r.hides("Enter next")
+	r.keys("down")
+	r.shows("26.3")
+	if r.m.ob.at != at || r.m.ob.choice != choice {
+		t.Errorf("the key acted: %+v %d", r.m.ob.at, r.m.ob.choice)
+	}
+	r.keys("pgdown", "enter")
+	r.step(2, 5)
+	if r.m.ob.choice != choice {
+		t.Errorf("Enter chose what was not seen: %d", r.m.ob.choice)
 	}
 }

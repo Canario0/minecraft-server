@@ -83,13 +83,18 @@ func TestPopupKeys(t *testing.T) {
 		r.keys("enter")
 		p.wants(t, tt.keys, tt.want)
 	}
-	for _, key := range []string{"d", "D", "k", "y", "Y", "s", "space", "1", "2", "q", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+t", "ctrl+s", "shift+up"} {
+	for _, key := range []string{"d", "D", "k", "y", "Y", "s", "space", "1", "2", "q", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+c", "ctrl+s", "shift+up"} { // it is modal: Ctrl+C too
 		r.pass(time.Second)
 		r.keys(key)
-		if len(p.pressed) != 0 || r.m.popup == nil || r.m.console.filtering || r.m.console.filtered() || !r.m.mouse || !r.m.console.log.live || r.m.console.input.Value() != "" {
+		if len(p.pressed) != 0 || r.m.popup == nil || r.m.console.filtering || r.m.console.filtered() || !r.m.mouse || !r.m.console.log.live || r.m.console.input.Value() != "" || r.quit || r.m.left {
 			t.Fatalf("%s does something: %q\n%s", key, p.pressed, r.text())
 		}
 	}
+	r.keys("ctrl+t") // the mouse, as on every screen
+	if r.m.mouse || r.m.popup == nil {
+		t.Error("Ctrl+T does not free the mouse in a pop-up")
+	}
+	r.keys("ctrl+t")
 	r.keys("esc")
 	if r.m.popup != nil || len(p.pressed) != 0 {
 		t.Error("Esc does not close it, or does more")

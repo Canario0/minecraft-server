@@ -132,14 +132,14 @@ func (menu) sheet(m *model) sheet {
 			s.buttons = append(s.buttons, button{label: m.p.T(key), press: press})
 		}
 	}
+	s.buttons = []button{closing(m)} // the harmless one first, where the focus begins
 	add(o.follow, "tui.menu.follow", (*model).openFollow)
 	add(o.start, "tui.menu.start", func(m *model) tea.Cmd { m.close(); return m.do(askStart) })
 	add(o.restart, "tui.menu.restart", func(m *model) tea.Cmd { return m.open(newConfirm(m, "restart")) })
 	add(o.stop, "tui.menu.stop", func(m *model) tea.Cmd { return m.open(newConfirm(m, "stop")) })
-	if s.buttons == nil {
+	if len(s.buttons) == 1 {
 		s.menu = false
 		s.text = append(s.text, para{text: o.why})
-		s.buttons = []button{closing(m)}
 	}
 	return s
 }
@@ -162,12 +162,16 @@ func closing(m *model) button {
 // told is a dialog that only says something, until it is closed.
 type told struct {
 	title, text string
-	danger      bool
+	failed      bool // it says what went wrong: with a red mark, as red frames are for what acts on the server
 }
 
 func (t told) next(*model) dialog { return t }
 func (t told) sheet(m *model) sheet {
-	return sheet{id: t.text, title: t.title, danger: t.danger, text: []para{{text: t.text}, {}}, buttons: []button{closing(m)}}
+	p := para{text: t.text}
+	if t.failed {
+		p.mark = m.look.red.Render("✗")
+	}
+	return sheet{id: t.text, title: t.title, text: []para{p, {}}, buttons: []button{closing(m)}}
 }
 
 // confirm asks before Minecraft is stopped or restarted.
@@ -189,7 +193,7 @@ func newConfirm(m *model, name string) *confirm {
 
 func (c *confirm) next(m *model) dialog {
 	if !m.online() {
-		return told{title: m.p.T("tui.not_done"), text: sentence(m.explain(m.err)), danger: true}
+		return told{title: m.p.T("tui.not_done"), text: sentence(m.explain(m.err)), failed: true}
 	}
 	op := m.st.Operation
 	if c.during != "" && op != nil && op.ID == c.during {
@@ -215,14 +219,14 @@ func (c *confirm) sheet(m *model) sheet {
 	who, known := m.whoLeaves()
 	// Who leaves is a part of what is asked: if it changes, it is a new question.
 	id := []string{key, known}
-	s := sheet{id: strings.Join(id, "\x00"), title: m.p.T(key + ".title"), players: true, text: append(who, para{}, para{text: m.p.T(key + ".info")})}
+	s := sheet{id: strings.Join(id, "\x00"), title: m.p.T(key + ".title"), danger: true, players: true, text: append(who, para{}, para{text: m.p.T(key + ".info")})}
 	if op := m.stopping(); op != nil && op.ID == c.during {
 		s.text = append(s.text, para{text: m.p.T("tui.stop.restart")})
 	}
 	s.text = append(s.text, para{})
 	s.buttons = []button{
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-		{label: m.p.T(key + ".yes"), press: func(m *model) tea.Cmd { return m.request(c.name, c.run) }},
+		{label: m.p.T(key + ".yes"), danger: true, press: func(m *model) tea.Cmd { return m.request(c.name, c.run) }},
 	}
 	return s
 }
