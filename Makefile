@@ -5,7 +5,7 @@ DEBIAN_IMAGE := debian:13
 # In a git worktree the repository is elsewhere, and GoReleaser needs it.
 GIT_COMMON = $(abspath $(shell git rev-parse --git-common-dir 2>/dev/null || echo .git))
 
-.PHONY: build vet test test-linux e2e slowest deb deb-check
+.PHONY: build vet test test-linux e2e e2e-package slowest deb deb-check
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o mcsctl ./cmd/mcsctl
@@ -26,15 +26,23 @@ slowest:
 test-linux:
 	docker run --rm --init -v "$(CURDIR)":/src:ro -w /src $(GO_IMAGE) sh scripts/test-linux.sh
 
-# A real Fabric server under a real systemd, in a container that is removed at the end.
-# It needs Docker and the network, and accepts Minecraft's EULA for that server.
+# A real server of each loader under a real systemd, each in a container that is removed
+# at the end. It needs Docker and the network, and accepts Minecraft's EULA for those
+# servers.
 e2e:
-	sh scripts/e2e.sh
+	sh scripts/e2e.sh lifecycle
 
-# The packages for amd64 and arm64, in dist/.
+# The package, installed, upgraded and purged in Debian and Ubuntu, with four versions of
+# it built here. Like make e2e, it needs Docker and the network, and accepts the EULA.
+e2e-package:
+	sh scripts/e2e.sh package
+
+# The packages for amd64 and arm64, in dist/. Their version comes from the last tag, or
+# from GORELEASER_CURRENT_TAG if it is set, as in v1.2.3. In make e2e-package the
+# container has the label of the run, which removes it if it is interrupted.
 deb:
-	docker run --rm --name mcsctl-deb-$$$$ -v "$(CURDIR)":/src -v "$(GIT_COMMON)":"$(GIT_COMMON)":ro -w /src \
-		-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+	docker run --rm --name mcsctl-deb-$$$$ $(if $(MCSCTL_E2E_RUN),--label mcsctl-e2e=$(MCSCTL_E2E_RUN)) -v "$(CURDIR)":/src -v "$(GIT_COMMON)":"$(GIT_COMMON)":ro -w /src \
+		-e GORELEASER_CURRENT_TAG -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
 		$(GORELEASER_IMAGE) release --snapshot --clean --skip=publish
 
 # What the install and remove scripts do, in a Debian without systemd. They print their
