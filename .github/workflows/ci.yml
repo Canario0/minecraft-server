@@ -3,18 +3,27 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**']
 
 permissions:
   contents: read
+
+# A new push to the same pull request ends the run before it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+        # macOS comes back after 1.0, when it is supported.
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20 # the race run takes about 12 on ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -36,7 +45,7 @@ jobs:
   # tests that need root as root. A test that is skipped makes it fail.
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30 # it takes about 3 on the 2 CPUs of the runner
+    timeout-minutes: 25 # it takes about 3 on the 2 CPUs of the runner; the watchdog of the script fires at 20
     steps:
       - uses: actions/checkout@v7
       - run: make test-linux
@@ -46,6 +55,7 @@ jobs:
       matrix:
         goarch: [amd64, arm64]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     env:
       CGO_ENABLED: "0"
       GOOS: linux
@@ -61,7 +71,7 @@ jobs:
   # accepted for that server only, which is removed at the end.
   e2e:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
