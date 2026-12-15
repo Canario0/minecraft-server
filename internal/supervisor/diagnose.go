@@ -21,6 +21,14 @@ var (
 		`(?:This crash report has been saved to: (.*)|We were unable to save this crash report to disk\.|Uncaught exception in server thread)$`)
 )
 
+// loginLine is a player logging in. The name, before the address, has no spaces,
+// brackets or angle brackets, so chat cannot pass for it. An address of IPv6 has brackets.
+var loginLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: [^\s\[\]<>]+\[.*\] logged in with entity id \d+ at \(`)
+
+// IsLogin reports whether a line of Minecraft's log or console, with the thread as in
+// the log, says that a player logged in.
+func IsLogin(line string) bool { return loginLine.MatchString(line) }
+
 var stopLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: Saving (players|worlds)$`)
 
 // stopStep returns the step that a line announces, or nothing. Minecraft 26.4 does not say

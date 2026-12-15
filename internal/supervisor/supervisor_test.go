@@ -913,7 +913,8 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 	h := newHarness(t, "normal")
 	h.running() // warm up
 	must(t, h.Stop(t.Context()))
-	h.mode.Store("flood")
+	// It floods until it is told to end, so that every sample is taken during the flood.
+	h.mode.Store("flood-until-told")
 	_, cancel := h.Subscribe() // never read
 	defer cancel()
 	inUse := func() int64 {
@@ -924,27 +925,26 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 	}
 	before := inUse()
 	lines, stopReading := h.Subscribe()
+	defer stopReading()
 	h.running()
-	stopped := make(chan error, 1)
-	go func() {
-		stopped <- h.Stop(context.Background()) // it reads the console once the flood is over
-		stopReading()
-	}()
+	// A sample each 10,000 lines of the flood, by their number: this reader misses most
+	// of them, and that must not matter.
 	var most int64
-	samples, flood := 0, 0
-	for l := range lines {
-		if !strings.Contains(l, "]: flood ") {
-			continue
-		}
-		if flood++; flood%64 == 1 {
-			samples++
-			most = max(most, inUse()-before)
+	timeout := time.After(patience)
+	for next := 1; next <= 100_000; {
+		select {
+		case l := <-lines:
+			var n int
+			if _, err := fmt.Sscanf(l, "[00:00:00] [Server thread/INFO]: flood %d", &n); err == nil && n >= next {
+				most = max(most, inUse()-before)
+				next = n + 10_000
+			}
+		case <-timeout:
+			t.Fatal("the flood does not get to this reader")
 		}
 	}
-	must(t, <-stopped)
-	if samples < 5 {
-		t.Errorf("only %d samples during the flood", samples)
-	}
+	must(t, os.WriteFile(filepath.Join(h.dir, "flood.stop"), nil, 0o644))
+	must(t, h.Stop(t.Context())) // it reads the console once the flood is over
 	if most = max(most, inUse()-before); most > 5<<20 {
 		t.Errorf("grew %d bytes", most)
 	}
@@ -1627,5 +1627,47 @@ func TestAsLogged(t *testing.T) {
 	must(t, h.Stop(t.Context()))
 	if got := h.AsLogged(paper); got != paper {
 		t.Errorf("after Paper ran: %q", got)
+	}
+}
+
+// When a player last logged in to the Java that runs: never, until Minecraft says it, and
+// never again for the next Java.
+func TestLastLogin(t *testing.T) {
+	h := newHarness(t, "")
+	h.running()
+	lines, leave := h.Subscribe()
+	defer leave()
+	// Lines are handled in order, so once the next one is out, the login has been seen.
+	said := func(text string) {
+		t.Helper()
+		must(t, h.Send("log "+text))
+		must(t, h.Send("log the end"))
+		for line := range lines {
+			if strings.HasSuffix(line, "]: the end") {
+				return
+			}
+		}
+	}
+	said("<Bob> Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)")
+	if got := h.LastLogin(); !got.IsZero() {
+		t.Errorf("a login at %v before anybody logged in", got)
+	}
+	h.clock.Store(5)
+	said("Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)")
+	want := time.Date(2026, 12, 13, 12, 0, 5, 0, time.UTC)
+	if got := h.LastLogin(); !got.Equal(want) {
+		t.Errorf("a login at %v, want %v", got, want)
+	}
+	h.handOver() // to another Supervisor, as a live update does
+	if got := h.LastLogin(); !got.Equal(want) {
+		t.Errorf("after a handover, a login at %v, want %v", got, want)
+	}
+	must(t, h.Stop(t.Context()))
+	if got := h.LastLogin(); !got.IsZero() {
+		t.Errorf("a login at %v without Java", got)
+	}
+	h.running()
+	if got := h.LastLogin(); !got.IsZero() {
+		t.Errorf("a login at %v in a Java where nobody has logged in", got)
 	}
 }

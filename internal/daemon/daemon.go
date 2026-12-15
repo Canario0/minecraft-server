@@ -214,7 +214,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Exited: o.exited,
 	}
 	if in != nil {
-		d.sup, err = supervisor.Adopt(options, in.parts())
+		d.sup, err = supervisor.Adopt(options, in.parts(o.now()))
 		if err == nil {
 			d.listener, err = in.listener()
 		}

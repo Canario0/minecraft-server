@@ -138,8 +138,13 @@ func (m *machine) serveRunning() *service {
 	if _, err := os.Stat(m.p.ServerDir); err != nil {
 		m.install()
 	}
+	runs := func() int { return strings.Count(m.logged(), "minecraft: running, PID ") }
+	before := runs()
 	s := m.serve()
 	s.until("running")
+	// The status says it first: the line in the log comes from OnChange, which nothing
+	// waits for. java reads the PID from there.
+	eventually(m.t, "the log says that it runs", func() bool { return runs() > before })
 	return s
 }
 
@@ -1278,7 +1283,7 @@ func TestNothingIsLostInTheHandover(t *testing.T) {
 	must(t, err)
 	in := &inherited{handover: h, payload: &got, files: map[string]*os.File{fileStdin: sent.Stdin, fileStdout: sent.Stdout}}
 
-	before, after := reflect.ValueOf(sent), reflect.ValueOf(in.parts())
+	before, after := reflect.ValueOf(sent), reflect.ValueOf(in.parts(time.Time{}))
 	for i := range before.NumField() {
 		if b, a := before.Field(i).Interface(), after.Field(i).Interface(); !reflect.DeepEqual(a, b) {
 			t.Errorf("Parts.%s is %+v, it was %+v", before.Type().Field(i).Name, a, b)
@@ -1291,6 +1296,42 @@ func TestNothingIsLostInTheHandover(t *testing.T) {
 	}
 	if h.Version != "7.0" || h.Heap != 1<<30 || h.GameAddr != "127.0.0.1:25565" {
 		t.Errorf("%+v", h)
+	}
+}
+
+// When a player last logged in comes from the other one, also when nobody has. A version
+// that did not say it may have seen one a moment ago, so it counts as now.
+func TestLoginInTheHandover(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	d := &daemon{version: "7.0"}
+	for name, tt := range map[string]struct {
+		login time.Time
+		older bool
+		want  time.Time
+	}{
+		"a login":          {login: now.Add(-3 * time.Second), want: now.Add(-3 * time.Second)},
+		"none":             {want: time.Time{}},
+		"an older version": {login: now.Add(-time.Hour), older: true, want: now},
+	} {
+		payload, err := d.payload(supervisor.Parts{Snapshot: supervisor.Snapshot{Phase: supervisor.Stopped}, Login: tt.login})
+		must(t, err)
+		if tt.older {
+			var fields map[string]any
+			must(t, json.Unmarshal(payload.Data, &fields))
+			if _, ok := fields["login"]; !ok {
+				t.Fatalf("%s: no login in %s", name, payload.Data)
+			}
+			delete(fields, "login")
+			payload.Data, err = json.Marshal(fields)
+			must(t, err)
+		}
+		h, err := readHandover(&payload, map[string]uintptr{fileLock: 3, fileListener: 4})
+		must(t, err)
+		in := &inherited{handover: h, payload: &payload}
+		if got := in.parts(now).Login; !got.Equal(tt.want) {
+			t.Errorf("%s: login at %v, want %v", name, got, tt.want)
+		}
 	}
 }
 

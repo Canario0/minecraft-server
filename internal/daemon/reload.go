@@ -62,6 +62,9 @@ type handover struct {
 	Report   string           `json:"report,omitempty"`
 	GaveUp   bool             `json:"gave_up,omitempty"`
 	TermedAt time.Time        `json:"termed_at,omitzero"`
+	// Login is always there, also when it is zero: without it, the other one is of a
+	// version that did not say it.
+	Login *time.Time `json:"login"`
 
 	Heap      uint64 `json:"heap"` // see daemon for these
 	GameAddr  string `json:"game_addr"`
@@ -77,7 +80,7 @@ func (d *daemon) payload(parts supervisor.Parts) (handoff.Payload, error) {
 	data, err := json.Marshal(handover{
 		Format: handoverFormat, Version: d.version,
 		Phase: s.Phase, Since: s.Since, Started: s.Started, Reason: s.Reason, Cut: parts.Cut, Crashed: parts.Crashed, Report: parts.Report,
-		GaveUp: parts.GaveUp, TermedAt: parts.TermedAt,
+		GaveUp: parts.GaveUp, TermedAt: parts.TermedAt, Login: &parts.Login,
 		Heap: d.heap.Load(), GameAddr: addr, OwesList: d.owesList(runOf(s)), Recovered: d.recovered,
 	})
 	return handoff.Payload{ChildPID: parts.PID, Pending: parts.Pending, Data: data}, err
@@ -482,10 +485,17 @@ type inherited struct {
 	socket  *net.UnixListener // from listener
 }
 
-func (in *inherited) parts() supervisor.Parts {
+// parts is what the supervisor goes on from. now is when: if the other one did not say
+// when a player last logged in, it may have been a moment ago, and a stop warns them as
+// if it had been now. That costs at most a warning when nobody plays.
+func (in *inherited) parts(now time.Time) supervisor.Parts {
+	login := now
+	if in.Login != nil {
+		login = *in.Login
+	}
 	return supervisor.Parts{
 		PID: in.payload.ChildPID, Stdin: in.files[fileStdin], Stdout: in.files[fileStdout], Pending: in.payload.Pending,
-		Cut: in.Cut, Crashed: in.Crashed, Report: in.Report, GaveUp: in.GaveUp, TermedAt: in.TermedAt,
+		Cut: in.Cut, Crashed: in.Crashed, Report: in.Report, GaveUp: in.GaveUp, TermedAt: in.TermedAt, Login: login,
 		Snapshot: supervisor.Snapshot{Phase: in.Phase, Since: in.Since, Started: in.Started, Reason: in.Reason, PID: in.payload.ChildPID},
 	}
 }
