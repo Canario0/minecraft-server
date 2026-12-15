@@ -217,9 +217,7 @@ func TestSettingsWithoutServer(t *testing.T) {
 	if got := values(r.settings())["ui.language"]; got != "es" {
 		t.Errorf("language %q", got)
 	}
-	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the server folder: %v", err)
-	}
+	empty(t, m.p.ServerDir)
 }
 
 func TestPendingRestart(t *testing.T) {

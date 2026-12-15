@@ -83,6 +83,10 @@ type options struct {
 	playersLimit time.Duration
 	waiting      func()
 	drain        time.Duration // replaces drain if it is not zero; only for tests
+	// restartable is whether systemd starts the service again if it ends with an error,
+	// as when its folder is gone.
+	restartable bool
+	folderEvery time.Duration // between looks at the folder of the server; never if zero
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -99,7 +103,8 @@ func Run(p paths.Paths, version string) error {
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,
 		binary: binaryPath(), signals: signals, notice: time.Minute, leastToSave: leastToSave, recount: time.Second,
-		killSeen: 10 * time.Second,
+		killSeen:    10 * time.Second,
+		restartable: os.Getenv("NOTIFY_SOCKET") != "", folderEvery: 5 * time.Second,
 	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
@@ -154,6 +159,10 @@ type daemon struct {
 
 	versions versionLists // for the setup
 	creating atomic.Bool  // a setup that found a new folder is in progress
+
+	folder  *folderWatch  // the one of the service, which systemd gives it
+	server  *folderWatch  // of the server, inside it
+	restart chan struct{} // the folder is gone and nothing runs: the service ends
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }
@@ -170,7 +179,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	if o.uid == 0 {
 		return nil, api.Fail(http.StatusForbidden, "daemon.root")
 	}
-	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{})}
+	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1)}
 	if in != nil {
 		d.lock = in.files[fileLock] // it has never been free
 	} else {
@@ -220,6 +229,13 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	if err != nil {
 		return nil, err
 	}
+	var seen *folderID
+	if in != nil {
+		seen = in.Folder
+	}
+	d.folder = watchFolder(p.StateDir, seen)
+	d.server = watchFolder(p.ServerDir, nil)
+	d.makeServerFolder()
 	d.ops.settled = func() bool { return d.sup.Snapshot().Phase != supervisor.Starting }
 	d.http = api.NewServer(d, d.log)
 	if in == nil {
@@ -248,6 +264,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 // javaCommand runs before every launch, also after a crash, so it is what
 // guarantees that Minecraft never makes up its own server.properties.
 func (d *daemon) javaCommand() (string, []string, error) {
+	if err := d.folderGone(); err != nil {
+		return "", nil, err
+	}
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	if err != nil {
 		return "", nil, err
@@ -348,6 +367,12 @@ func (d *daemon) serve(ctx context.Context) error {
 	if d.o.signals != nil {
 		requests = d.o.signals.Requests()
 	}
+	var look <-chan time.Time
+	if d.o.folderEvery > 0 {
+		t := time.NewTicker(d.o.folderEvery)
+		defer t.Stop()
+		look = t.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -355,6 +380,12 @@ func (d *daemon) serve(ctx context.Context) error {
 			return nil
 		case <-requests:
 			d.reload(ctx)
+		case <-look:
+			d.folderGone()
+			d.serverFolder()
+		case <-d.restart:
+			d.shutdown()
+			return d.folderRestart()
 		}
 	}
 }

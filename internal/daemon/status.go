@@ -25,6 +25,9 @@ func (d *daemon) Status(players bool) api.Status {
 		Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
 		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(),
 	}
+	if gone := d.serverFolder(); gone != nil {
+		st.Warnings = append(st.Warnings, *gone)
+	}
 	if since := d.overdue.Load(); since != nil {
 		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)
 	}
@@ -60,6 +63,8 @@ func (d *daemon) Status(players bool) api.Status {
 		st.Setup = api.SetupNew
 	case setupErr != nil && st.Reason.Key == "":
 		st.Setup, st.Reason = setup, api.Messages(setupErr)[0]
+	case setupErr != nil: // Minecraft has its own reason
+		st.Setup, st.Warnings = setup, append(st.Warnings, api.Messages(setupErr)[0])
 	default:
 		st.Setup = setup
 	}

@@ -105,6 +105,10 @@ func (d *daemon) findJava(major int) (string, error) {
 // Status.Setup, and the manifest if there is a server. err is for a folder that
 // cannot be read.
 func (d *daemon) setupState() (string, instance.Manifest, error) {
+	if err := d.folderGone(); err != nil {
+		return "", instance.Manifest{}, err
+	}
+	d.serverFolder()
 	found, m, err := instance.FoundServer(d.p.ServerDir)
 	switch {
 	case err != nil:

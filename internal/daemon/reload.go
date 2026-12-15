@@ -67,6 +67,8 @@ type handover struct {
 	GameAddr  string `json:"game_addr"`
 	OwesList  bool   `json:"owes_list,omitempty"`
 	Recovered bool   `json:"recovered,omitempty"`
+	// The folder of the service that it began with, which may be gone.
+	Folder *folderID `json:"folder,omitempty"`
 }
 
 // payload describes this service. parts can have only its Snapshot and PID, to ask
@@ -79,6 +81,7 @@ func (d *daemon) payload(parts supervisor.Parts) (handoff.Payload, error) {
 		Phase: s.Phase, Since: s.Since, Started: s.Started, Reason: s.Reason, Cut: parts.Cut, Crashed: parts.Crashed, Report: parts.Report,
 		GaveUp: parts.GaveUp, TermedAt: parts.TermedAt,
 		Heap: d.heap.Load(), GameAddr: addr, OwesList: d.owesList(runOf(s)), Recovered: d.recovered,
+		Folder: d.folder.id(),
 	})
 	return handoff.Payload{ChildPID: parts.PID, Pending: parts.Pending, Data: data}, err
 }
