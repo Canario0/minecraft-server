@@ -163,7 +163,12 @@ func places(t *testing.T) []place {
 		{name: "step 1", setup: true, first: "Enter", reach: step(0)},
 		{name: "step 2", setup: true, first: "Enter", reach: step(1)},
 		{name: "step 2, the box", setup: true, first: "Space", reach: step(1, downs...)},
-		{name: "step 2, other", setup: true, text: true, first: "Enter", reach: step(1, "down", "down", "enter")},
+		{name: "step 2, older versions", setup: true, first: "Enter", serve: func(s *service) { withVersions(s, 5000) },
+			reach: func(r *rig) {
+				step(1, "end")(r)
+				r.until("the oldest", func() bool { return r.m.ob.focused(r.m).option == 4999 })
+				r.keys("pgup", "pgup")
+			}},
 		{name: "step 2, test version", setup: true, first: "Enter", reach: popup(func(r *rig) {
 			step(1, append(slices.Clone(downs), "space")...)(r)
 			r.until("the test versions", func() bool { return r.m.ob.list() != nil })
@@ -240,8 +245,8 @@ func values(r *rig) string {
 	all := fmt.Sprintf("draft %v", s.draft)
 	all += fmt.Sprintf(" console %q %q", m.console.input.Value(), m.console.filter.Value())
 	if o := m.ob; o != nil {
-		all += fmt.Sprintf(" onboarding %v %v %v %v %d %q %q %v %v", o.loader, o.choice, o.tests, o.open, o.memory,
-			o.admin.Value(), o.other.Value(), o.hardcore, o.eula)
+		all += fmt.Sprintf(" onboarding %v %v %v %v %d %q %v %v", o.loader, o.choice, o.tests, o.open, o.memory,
+			o.admin.Value(), o.hardcore, o.eula)
 	}
 	return all
 }
@@ -293,6 +298,19 @@ func TestControlsAreConsistent(t *testing.T) {
 						t.Errorf("Ctrl+C is not the last in %q", bar)
 					}
 					r.fits(size[0], size[1])
+
+					// No two keys of the bar say the same, as "Enter volver" and "Esc volver".
+					{
+						plainRows := strings.Split(r.plain(), "\n")
+						said := map[string]bool{}
+						for _, h := range strings.Split(strings.TrimSpace(plainRows[len(plainRows)-1]), "  ") {
+							_, label, _ := strings.Cut(strings.TrimSpace(h), " ")
+							if label != "" && said[label] {
+								t.Errorf("%q twice in %q", label, plainRows[len(plainRows)-1])
+							}
+							said[label] = true
+						}
+					}
 
 					// On every step of the onboarding the bar names the way on, right after
 					// the key for the focus: Enter where it goes on, or Tab to the button.

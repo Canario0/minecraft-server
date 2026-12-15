@@ -105,7 +105,16 @@ func (l look) row(hints []hint, w int) block {
 	if l.plainButtons { // the keys may look like their words, and only a wide space parts them
 		gaps = gaps[:1]
 	}
-	hints = slices.Clone(hints)
+	// Two keys that do the same are named once, by the first: the bar never says
+	// "Enter close" and "Esc close".
+	var seen []string
+	hints = slices.DeleteFunc(slices.Clone(hints), func(h hint) bool {
+		if slices.Contains(seen, h.label) {
+			return true
+		}
+		seen = append(seen, h.label)
+		return false
+	})
 	for {
 		for _, gap := range gaps {
 			if b := l.spaced(hints, gap, w); len(b.rows) == 1 && width(b.rows[0]) <= w {

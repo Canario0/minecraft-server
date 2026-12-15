@@ -513,8 +513,8 @@ func (s *settingsScreen) settle() {
 
 // onButton is what a key does on a button of the draft. ←→ choose one, as in any row of
 // buttons, and so do Tab and Shift+Tab, which then go on to the zone after or before:
-// none after Discard, and the settings before Save. None goes round, and ↑↓ do nothing:
-// they never leave the settings, nor come here.
+// none after Discard, and the settings before Save. None goes round. ↑↓ and PgUp/PgDn
+// scroll the settings under the buttons, which stay: they never leave them, nor come here.
 func (s *settingsScreen) onButton(m *model, a action) tea.Cmd {
 	switch a {
 	case settingLess:

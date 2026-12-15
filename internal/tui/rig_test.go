@@ -57,6 +57,7 @@ type service struct {
 	set     *settingsFake  // see settings_test.go
 	// What the onboarding is told: see newSetupService. Each can be nil.
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
+	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options
 	plan     func(loader, version string, unstable bool) (api.SetupPlan, error)
 	progress []api.Progress // what a setup says, before it waits for waits["setup"]
 	setups   []api.SetupRequest
@@ -221,6 +222,55 @@ func (s *service) SetupOptions(_ context.Context, loader string, unstable bool) 
 		return options(loader, unstable)
 	}
 	return usualOptions(loader, unstable), nil
+}
+
+func (s *service) SetupVersions(_ context.Context, loader string, unstable bool) (api.SetupVersions, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, fmt.Sprintf("versions %s %v", loader, unstable))
+	versions, options, err := s.versions, s.options, s.err
+	s.mu.Unlock()
+	switch {
+	case err != nil:
+		return api.SetupVersions{}, err
+	case versions != nil:
+		return versions(loader, unstable)
+	case options != nil:
+		o, err := options(loader, unstable)
+		return api.SetupVersions{Loader: o.Loader, Versions: o.Versions}, err
+	}
+	return api.SetupVersions{Loader: loader, Versions: usualOptions(loader, unstable).Versions}, nil
+}
+
+// manyVersions are n versions, newest first, five of each series: 1.<n/5-1>.4 down to
+// 1.0.0. With unstable, each series begins with a test version.
+func manyVersions(n int, unstable bool) []string {
+	var all []string
+	for i := range n {
+		series, v := (n-1-i)/5, 4-i%5
+		if unstable && v == 4 {
+			all = append(all, fmt.Sprintf("1.%d-rc-1", series+1))
+			continue
+		}
+		all = append(all, fmt.Sprintf("1.%d.%d", series, v))
+	}
+	return all
+}
+
+// withVersions makes s offer n versions of each loader: the first ten with the options,
+// and the rest when they are asked for.
+func withVersions(s *service, n int) {
+	s.options = func(loader string, unstable bool) (api.SetupOptions, error) {
+		o := usualOptions(loader, unstable)
+		all := manyVersions(n, unstable)
+		o.Versions, o.MoreVersions = all[:min(n, api.MaxVersions)], n > api.MaxVersions
+		return o, nil
+	}
+	s.versions = func(loader string, unstable bool) (api.SetupVersions, error) {
+		if loader == "" {
+			loader = "fabric"
+		}
+		return api.SetupVersions{Loader: loader, Versions: manyVersions(n, unstable)}, nil
+	}
 }
 
 // usualOptions are those of a machine with 16 GB and no server.

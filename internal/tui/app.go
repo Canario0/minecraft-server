@@ -43,6 +43,7 @@ type Backend interface {
 	SaveSettingsFile(context.Context, api.SettingsFile) error
 	SetupOptions(ctx context.Context, loader string, unstable bool) (api.SetupOptions, error)
 	SetupPlan(ctx context.Context, loader, version string, unstable bool) (api.SetupPlan, error)
+	SetupVersions(ctx context.Context, loader string, unstable bool) (api.SetupVersions, error)
 	Setup(context.Context, api.SetupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 }
 
@@ -316,6 +317,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case planMsg:
 		if m.ob != nil {
 			return m.ob.gotPlan(m, msg)
+		}
+	case versionsMsg:
+		if m.ob != nil {
+			return m.ob.gotVersions(m, msg)
 		}
 	case setupMsg:
 		return m.gotSetup(msg)

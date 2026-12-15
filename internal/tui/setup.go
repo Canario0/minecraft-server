@@ -21,23 +21,26 @@ type onboardingScreen struct {
 	lists map[listKey]*versionList // what the service has said, for each loader
 	base  *api.SetupOptions        // the first answer, for what does not depend on the loader
 
-	step        int
-	at          field // what has the focus
-	before      field // what had it in the step before going to its buttons
-	top         int   // the first row seen, when not all of them fit
-	loader      string
-	choice      int  // of the versions shown; the last one is Other
-	beforeOther int  // the one before Other, for when what is written in it is emptied
-	tests       bool // the test versions are shown too
-	other       textinput.Model
-	memory      int  // GB
-	moved       bool // the person has changed it
-	open        bool
-	admin       textinput.Model
-	hardcore    bool
-	eula        bool
-	problem     string // what is wrong with what the focus is on
-	hint        string // what to do to go on
+	step     int
+	at       field // what has the focus
+	before   field // what had it in the step before going to its buttons
+	top      int   // the first row seen, when not all of them fit
+	loader   string
+	choice   int    // of the versions, newest first
+	cursor   int    // where the focus is, or was, in the list of the versions
+	listTop  int    // the first version seen in it
+	listRows int    // how many rows it has, with the names of the series
+	keep     string // the version chosen before the list changed, to choose it again
+	toEnd    bool   // End was pressed before the oldest versions were known
+	tests    bool   // the test versions are shown too
+	memory   int    // GB
+	moved    bool   // the person has changed it
+	open     bool
+	admin    textinput.Model
+	hardcore bool
+	eula     bool
+	problem  string // what is wrong with what the focus is on
+	hint     string // what to do to go on
 
 	plan     *api.SetupPlan // of the version that was chosen
 	planFor  planKey
@@ -66,12 +69,32 @@ type planKey struct {
 	unstable        bool
 }
 
-// versionList is an answer to the options of a loader.
+// versionList is an answer to the options of a loader: its newest versions, and all of
+// them once the person gets near the end of those.
 type versionList struct {
-	asking bool
-	o      api.SetupOptions
-	err    error // of the question itself, not of the list
+	asking   bool
+	o        api.SetupOptions
+	err      error    // of the question itself, not of the list
+	all      []string // every version, once asked for
+	fetching bool     // they are being asked for
+	fetchErr error    // why they could not be had; Enter on its row asks again
 }
+
+// versions are those that are known: the newest, or all of them.
+func (l *versionList) versions() []string {
+	if l.all != nil {
+		return l.all
+	}
+	return l.o.Versions
+}
+
+// more says that there are older ones than are known, which can be asked for.
+func (l *versionList) more() bool {
+	return l.all == nil && l.o.MoreVersions && l.fetchErr == nil
+}
+
+// failed says that the list could not be had at all.
+func (l *versionList) failed() bool { return l.err != nil || l.o.VersionsError != nil }
 
 type (
 	optionsMsg struct {
@@ -82,6 +105,11 @@ type (
 	planMsg struct {
 		key planKey
 		p   api.SetupPlan
+		err error
+	}
+	versionsMsg struct {
+		key listKey
+		v   api.SetupVersions
 		err error
 	}
 )
@@ -122,16 +150,14 @@ const (
 )
 
 func newOnboarding() *onboardingScreen {
-	o := &onboardingScreen{lists: map[listKey]*versionList{}, loader: "fabric", other: textinput.New(), admin: textinput.New()}
-	for _, in := range []*textinput.Model{&o.other, &o.admin} {
-		in.Prompt = ""
-		in.SetVirtualCursor(false)
-		in.KeyMap.Paste = key.NewBinding() // the terminal pastes
-		in.CharLimit = 64
-		in.SetStyles(textinput.Styles{Cursor: textinput.CursorStyle{Shape: tea.CursorBlock, Blink: true}})
-		in.Focus()
-	}
-	o.admin.CharLimit = 16
+	o := &onboardingScreen{lists: map[listKey]*versionList{}, loader: "fabric", admin: textinput.New()}
+	in := &o.admin
+	in.Prompt = ""
+	in.SetVirtualCursor(false)
+	in.KeyMap.Paste = key.NewBinding() // the terminal pastes
+	in.CharLimit = 16
+	in.SetStyles(textinput.Styles{Cursor: textinput.CursorStyle{Shape: tea.CursorBlock, Blink: true}})
+	in.Focus()
 	return o
 }
 
@@ -176,6 +202,59 @@ func (o *onboardingScreen) gotOptions(m *model, msg optionsMsg) tea.Cmd {
 	}
 	o.memory = max(1, gigabytes(msg.o.MemoryDefault))
 	return nil
+}
+
+// fetch asks for all the versions of the list of k, if there are more than are known and
+// they are not being asked for. With the test versions it asks for the others too, which
+// say which ones are not tests.
+func (o *onboardingScreen) fetch(m *model, k listKey) tea.Cmd {
+	l := o.lists[k]
+	if l == nil || l.asking || !l.more() || l.fetching {
+		return nil
+	}
+	l.fetching = true
+	ctx, b, limit := m.ctx, m.b, m.t.call
+	cmd := func() tea.Msg {
+		call, cancel := context.WithTimeout(ctx, 10*limit)
+		defer cancel()
+		v, err := b.SetupVersions(call, k.loader, k.unstable)
+		return versionsMsg{k, v, err}
+	}
+	if k.unstable {
+		return tea.Batch(cmd, o.fetch(m, listKey{k.loader, false}))
+	}
+	return cmd
+}
+
+func (o *onboardingScreen) gotVersions(m *model, msg versionsMsg) tea.Cmd {
+	l := o.lists[msg.key]
+	if l == nil || !l.fetching {
+		return nil
+	}
+	l.fetching = false
+	switch {
+	case msg.err != nil:
+		l.fetchErr = msg.err
+	case len(msg.v.Versions) < len(l.o.Versions): // never fewer than were shown
+		l.fetchErr = errors.New("the service lost versions")
+	default:
+		l.all = msg.v.Versions
+	}
+	if o.toEnd && o.list() == l {
+		o.toEnd = false
+		o.cursor = o.count() - 1
+		o.at = field{kind: fieldList, option: o.cursor}
+	}
+	return nil
+}
+
+// near asks for the older versions when the focus gets near the end of those known.
+func (o *onboardingScreen) near(m *model) tea.Cmd {
+	l := o.list()
+	if l == nil || o.current(m) != stepVersion || o.cursor < len(l.versions())-2*max(3, o.listRows) {
+		return nil
+	}
+	return o.fetch(m, listKey{o.loader, o.tests})
 }
 
 // list is the answer for the loader and the versions that are chosen now, or nil.
@@ -253,8 +332,11 @@ func (o *onboardingScreen) fields(m *model) []field {
 			all = append(all, field{kind: fieldList, option: i})
 		}
 	case stepVersion:
-		for i, c := range o.choices() {
-			all = append(all, field{kind: fieldList, option: i, texts: c.other()}) // with the focus, it is written in
+		// The list of the versions is one field, however long it is: its option is
+		// where the focus is in it, and ↑↓ go through it before they leave it.
+		if n := o.count(); n > 0 {
+			o.cursor = max(0, min(o.cursor, n-1))
+			all = append(all, field{kind: fieldList, option: o.cursor})
 		}
 		all = append(all, field{kind: fieldTests})
 	case stepMemory:
@@ -310,6 +392,7 @@ func (o *onboardingScreen) slot(m *model, f field) int {
 func (o *onboardingScreen) arrive(m *model) {
 	o.top, o.problem, o.hint, o.free = 0, "", "", false
 	o.at = field{kind: fieldList, option: o.chosen(m)}
+	o.cursor, o.listTop, o.toEnd = o.choice, 0, false
 	// A list that is being read still gets the focus when it comes, not the box below it.
 	if all := o.fields(m); len(all) > 0 && !slices.Contains([]stepKind{stepType, stepVersion, stepAccess}, o.current(m)) {
 		o.at = all[0]
@@ -333,9 +416,9 @@ func (o *onboardingScreen) chosen(m *model) int {
 }
 
 // pick chooses an option of the list of the step. Only Space, Enter and a click do:
-// moving the focus over it does not. Other, with nothing written in it, is not chosen:
-// the version chosen before stays, and it says to write one. It reports whether it chose.
-func (o *onboardingScreen) pick(m *model, option int) bool {
+// moving the focus over it does not. On the row that asks again for the older versions,
+// it asks, and reports that nothing was chosen.
+func (o *onboardingScreen) pick(m *model, option int) (bool, tea.Cmd) {
 	o.problem = ""
 	switch o.current(m) {
 	case stepType:
@@ -343,74 +426,85 @@ func (o *onboardingScreen) pick(m *model, option int) bool {
 			o.loader = all[option]
 		}
 	case stepVersion:
-		if all := o.choices(); option < len(all) && all[option].other() && strings.TrimSpace(o.other.Value()) == "" {
-			o.problem = m.p.T("tui.setup.write_version")
-			return false
+		if l := o.list(); l != nil && l.fetchErr != nil && option >= len(l.versions()) {
+			l.fetchErr = nil
+			return false, o.fetch(m, listKey{o.loader, o.tests})
 		}
 		o.choice = option
 	case stepAccess:
 		o.open = option == 1
 	}
-	return true
-}
-
-// wrote follows what is written in Other: with something in it, Other is the version
-// chosen; emptied, the one chosen before it is again.
-func (o *onboardingScreen) wrote() {
-	all := o.choices()
-	other := slices.IndexFunc(all, choice.other)
-	switch written := strings.TrimSpace(o.other.Value()) != ""; {
-	case other < 0:
-	case written && o.choice != other:
-		o.beforeOther, o.choice = o.choice, other
-	case !written && o.choice == other:
-		o.choice = min(o.beforeOther, other)
-	}
+	return true, nil
 }
 
 // choice is an option of the version step.
 type choice struct {
-	version string // empty for Other and for asking again
+	version string // empty for asking again
 	retry   bool
 }
 
-// other reports whether it is Other, where a version is written.
-func (c choice) other() bool { return c.version == "" && !c.retry }
-
-// choices are the newest versions and Other, or, if they could not be listed, asking
-// again and Other.
-func (o *onboardingScreen) choices() []choice {
+// count is how many rows the list of the versions has that take the focus: the known
+// versions, and after them the one that asks again for the rest, if they could not be
+// had; or only that, if the list could not be had at all.
+func (o *onboardingScreen) count() int {
 	l := o.list()
-	if l == nil {
-		return nil
+	switch {
+	case l == nil:
+		return 0
+	case l.failed():
+		return 1
+	case l.fetchErr != nil:
+		return len(l.versions()) + 1
 	}
-	if l.err != nil || l.o.VersionsError != nil {
-		return []choice{{retry: true}, {}}
-	}
-	var all []choice
-	for _, v := range l.o.Versions[:min(2, len(l.o.Versions))] {
-		all = append(all, choice{version: v})
-	}
-	return append(all, choice{})
+	return len(l.versions())
 }
 
-// version is the one that is chosen now.
+// entry is the option i of the list of the versions.
+func (o *onboardingScreen) entry(i int) choice {
+	l := o.list()
+	if l == nil || l.failed() {
+		return choice{retry: true}
+	}
+	if all := l.versions(); i >= 0 && i < len(all) {
+		return choice{version: all[i]}
+	}
+	return choice{retry: true}
+}
+
+// version is the one that is chosen now. If the list has changed, the one chosen before
+// is chosen again, if it is in it.
 func (o *onboardingScreen) version() string {
-	all := o.choices()
-	if len(all) == 0 {
+	n := o.count()
+	if n == 0 {
 		return ""
 	}
-	o.choice = max(0, min(o.choice, len(all)-1))
-	if c := all[o.choice]; c.version != "" || c.retry {
-		return c.version
+	if l := o.list(); o.keep != "" && !l.failed() {
+		if i := slices.Index(l.versions(), o.keep); i >= 0 {
+			o.choice, o.cursor = i, i
+		}
+		o.keep = ""
 	}
-	return strings.TrimSpace(o.other.Value())
+	o.choice = max(0, min(o.choice, n-1))
+	return o.entry(o.choice).version
 }
 
-// stable reports whether v is in the list without the test versions, if it is known.
+// stable reports whether v is in the list without the test versions, as far as it is
+// known: one older than the oldest of it that is known is not said to be a test, until
+// the rest of it is known too.
 func (o *onboardingScreen) stable(v string) bool {
 	l := o.lists[listKey{o.loader, false}]
-	return l == nil || l.o.VersionsError != nil || slices.Contains(l.o.Versions, v)
+	switch {
+	case l == nil || l.failed() || slices.Contains(l.versions(), v):
+		return true
+	case !l.more() && !l.fetching:
+		return false
+	}
+	known := l.versions()
+	shown := o.list()
+	if len(known) == 0 || shown == nil {
+		return true
+	}
+	return slices.Index(shown.versions(), v) > slices.Index(shown.versions(), known[len(known)-1])
 }
 
 // loaders are those that the service has, in its order.
@@ -476,7 +570,7 @@ func (m *model) onboardingAct(a action) tea.Cmd {
 		return nil
 	}
 	switch a {
-	case setupUp, setupDown, setupPageUp, setupPageDn, setupLess, setupMore, setupToggle, setupNext, setupZone, setupUnzone:
+	case setupUp, setupDown, setupPageUp, setupPageDn, setupHome, setupEnd, setupLess, setupMore, setupToggle, setupNext, setupZone, setupUnzone:
 		if m.focusHidden() {
 			return nil // what it would act on, or go to, is not on the screen
 		}
@@ -508,15 +602,15 @@ func (m *model) atEdge(a action) bool {
 		return true // only a button has it
 	}
 	f := o.focused(m)
-	all := o.fields(m)
-	if f.onButtons() || len(all) == 0 {
+	if f.onButtons() || len(o.fields(m)) == 0 {
 		return true
 	}
-	i := o.slot(m, f)
-	if a == setupUp || a == setupPageUp {
-		return i <= 0
+	if f.kind == fieldList && o.current(m) == stepVersion && (a == setupDown || a == setupPageDn) {
+		if l := o.list(); l != nil && (l.more() || l.fetching) {
+			return false // the older versions are coming, and the focus goes on into them
+		}
 	}
-	return i >= len(all)-1
+	return o.target(m, f, a).is(f)
 }
 
 // unfree brings the text back to the focus, before any key but those that scroll it: if
@@ -549,9 +643,7 @@ func (o *onboardingScreen) edit(m *model, msg tea.Msg) (cmd tea.Cmd) {
 		o.admin, cmd = o.admin.Update(msg)
 		return cmd
 	}
-	o.other, cmd = o.other.Update(msg)
-	o.wrote()
-	return cmd
+	return nil
 }
 
 func (m *model) onboardingPaste(text string) tea.Cmd {
@@ -569,11 +661,15 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 	o := m.ob
 	f := o.focused(m)
 	switch a {
-	case setupUp, setupDown, setupPageUp, setupPageDn:
-		if all := o.fields(m); !f.onButtons() && len(all) > 0 {
-			page := max(1, (o.rows-2)/2) // a page of fields, as in the settings
-			i := max(0, o.slot(m, f)) + map[action]int{setupUp: -1, setupDown: 1, setupPageUp: -page, setupPageDn: page}[a]
-			o.at = all[max(0, min(len(all)-1, i))]
+	case setupUp, setupDown, setupPageUp, setupPageDn, setupHome, setupEnd:
+		o.at = o.target(m, f, a)
+		if o.at.kind == fieldList && o.current(m) == stepVersion {
+			o.cursor = o.at.option
+			if a == setupEnd && o.list().more() {
+				o.toEnd = true // once the oldest are known
+				return o.fetch(m, listKey{o.loader, o.tests})
+			}
+			return o.near(m)
 		}
 	case setupLess, setupMore:
 		switch f.kind {
@@ -589,8 +685,8 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 		}
 	case setupToggle:
 		if f.kind == fieldList {
-			o.pick(m, f.option)
-			return nil
+			_, cmd := o.pick(m, f.option)
+			return cmd
 		}
 		return o.toggle(m, f)
 	// Tab enters the buttons on the one that goes on, the first, and goes along them;
@@ -610,17 +706,55 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 		case f.kind == fieldInstall && len(o.fields(m)) > 0:
 			o.leaveButtons()
 		}
-	case setupBack:
-		if f.onButtons() && len(o.fields(m)) > 0 {
-			o.leaveButtons() // one step: from the buttons to the step
-			return nil
-		}
+	case setupBack: // the step before, from the buttons too: Back is what goes there
 		return o.back(m)
 	case setupNext:
 		return o.next(m)
 	}
 	return nil
 }
+
+// target is where a key that moves takes the focus from f: through the fields, and in the
+// list of the versions through it first. It never leaves for the buttons, and it is f
+// where it can go no further that way.
+func (o *onboardingScreen) target(m *model, f field, a action) field {
+	all := o.fields(m)
+	if f.onButtons() || len(all) == 0 {
+		return f
+	}
+	page := max(1, (o.rows-2)/2) // a page of fields, as in the settings
+	if o.current(m) == stepVersion && o.count() > 0 {
+		n, l := o.count(), o.list()
+		inList := field{kind: fieldList}
+		switch {
+		case a == setupHome:
+			return inList
+		case a == setupEnd:
+			inList.option = n - 1
+			return inList
+		case f.kind == fieldList:
+			i := f.option + map[action]int{setupUp: -1, setupDown: 1, setupPageUp: -o.listPage(), setupPageDn: o.listPage()}[a]
+			if i >= n && (a == setupDown || f.option == n-1) && !l.more() && !l.fetching {
+				return field{kind: fieldTests} // after the last, the box below
+			}
+			inList.option = max(0, min(n-1, i))
+			return inList
+		}
+	}
+	i := max(0, o.slot(m, f))
+	switch a {
+	case setupHome:
+		i = 0
+	case setupEnd:
+		i = len(all) - 1
+	default:
+		i += map[action]int{setupUp: -1, setupDown: 1, setupPageUp: -page, setupPageDn: page}[a]
+	}
+	return all[max(0, min(len(all)-1, i))]
+}
+
+// listPage is how many versions PgUp and PgDn go over: those that are seen at once.
+func (o *onboardingScreen) listPage() int { return max(1, o.listRows-1) }
 
 // leaveButtons goes back to what had the focus in the step.
 func (o *onboardingScreen) leaveButtons() {
@@ -632,8 +766,9 @@ func (o *onboardingScreen) leaveButtons() {
 
 func (o *onboardingScreen) toggle(m *model, f field) tea.Cmd {
 	switch f.kind {
-	case fieldTests:
-		o.tests, o.choice, o.problem = !o.tests, 0, ""
+	case fieldTests: // the same list, with or without the test versions, and the same version chosen
+		o.keep = o.version()
+		o.tests, o.choice, o.cursor, o.listTop, o.problem, o.toEnd = !o.tests, 0, 0, 0, "", false
 		return o.ask(m, listKey{o.loader, o.tests})
 	case fieldHardcore:
 		o.hardcore = !o.hardcore
@@ -661,8 +796,8 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 	f := o.focused(m)
 	switch f.kind {
 	case fieldList:
-		if !o.pick(m, f.option) {
-			return nil // Other, with nothing written yet
+		if chose, cmd := o.pick(m, f.option); !chose {
+			return cmd // it asks again for the older versions
 		}
 	case fieldTests, fieldHardcore, fieldEULA: // Enter acts on a box as everywhere: it marks it
 		return o.toggle(m, f)
@@ -697,18 +832,13 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 
 // chooseVersion asks what a version needs, and goes on when it is known.
 func (o *onboardingScreen) chooseVersion(m *model) tea.Cmd {
-	all := o.choices()
-	if len(all) == 0 {
+	if o.count() == 0 {
 		return nil
-	}
-	if all[o.choice].retry {
-		o.problem = ""
-		return o.ask(m, listKey{o.loader, o.tests})
 	}
 	v := o.version()
-	if v == "" {
-		o.problem = m.p.T("tui.setup.write_version")
-		return nil
+	if o.entry(o.choice).retry {
+		o.problem = ""
+		return o.ask(m, listKey{o.loader, o.tests})
 	}
 	k := planKey{o.loader, v, o.tests}
 	if o.planning != nil && *o.planning == k {
@@ -912,6 +1042,13 @@ func (m *model) onboardingClick(t int) tea.Cmd {
 	case clickInstall:
 		o.at = field{kind: fieldInstall}
 		return o.next(m)
+	}
+	if t >= clickVersion { // a version, which gets the focus and is chosen
+		if i := t - clickVersion; i < o.count() {
+			o.at, o.cursor = field{kind: fieldList, option: i}, i
+			return o.next(m)
+		}
+		return nil
 	}
 	fields := o.fields(m)
 	if t < 0 || t >= len(fields) {

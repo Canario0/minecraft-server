@@ -78,6 +78,8 @@ const (
 	setupUnzone // Shift+Tab: along the buttons back to the step
 	setupPageUp // the text a page up, whatever has the focus
 	setupPageDn // the text a page down
+	setupHome   // the first of the step, or of its list
+	setupEnd    // the last of the step, or of its list
 	setupClick  // with a click: which one is the button of its zone
 )
 
@@ -196,6 +198,8 @@ var (
 		{"shift+tab", "Shift+Tab", setupUnzone},
 		{"pgup", "PgUp", setupPageUp},
 		{"pgdown", "PgDn", setupPageDn},
+		{"home", "Home", setupHome},
+		{"end", "End", setupEnd},
 		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
 )
@@ -242,6 +246,7 @@ var macKeys = strings.NewReplacer(
 	"PgUp", "Fn+↑",
 	"PgDn", "Fn+↓",
 	"End", "Fn+→",
+	"Home", "Fn+←",
 	"Alt+", "Option+",
 )
 
