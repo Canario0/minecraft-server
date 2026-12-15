@@ -474,9 +474,10 @@ func TestReloadBrokenBinary(t *testing.T) {
 		keys    []string
 		want    string // in the arguments
 	}{
-		"fails":          {func() { s.script("echo 'it is broken' >&2; exit 3") }, []string{"daemon.reload_exit", "daemon.reload_said"}, "3 it is broken"},
-		"says nothing":   {func() { s.script("exit 0") }, []string{"daemon.reload_refused"}, ""},
-		"says nonsense":  {func() { s.script("while :; do echo nonsense; done | head -c 10000000; exit 0") }, []string{"daemon.reload_refused", "daemon.reload_said"}, "nonsense"},
+		"fails":        {func() { s.script("echo 'it is broken' >&2; exit 3") }, []string{"daemon.reload_exit", "daemon.reload_said"}, "3 it is broken"},
+		"says nothing": {func() { s.script("exit 0") }, []string{"daemon.reload_refused"}, ""},
+		// yes, because a loop of the shell can take longer than the check may on a slow machine.
+		"says nonsense":  {func() { s.script("yes nonsense | head -c 10000000; exit 0") }, []string{"daemon.reload_refused", "daemon.reload_said"}, "nonsense"},
 		"hangs":          {func() { s.script("sleep 60") }, []string{"daemon.reload_no_answer"}, "10s"},
 		"not executable": {func() { s.write("#!/bin/sh\nexit 0\n", 0o644) }, []string{"daemon.reload_not_allowed"}, s.bin},
 		"another kind of machine": {func() {
@@ -776,6 +777,13 @@ func TestExitDuringAReload(t *testing.T) {
 			})
 			t.Run(fmt.Sprintf("at any moment/%v/%v", sig, whole), func(t *testing.T) {
 				t.Parallel()
+				if runtime.GOOS == "darwin" {
+					// macOS loses a signal that comes while a process with several threads
+					// execs, now and then: neither the old program nor the new one gets it.
+					// A program of a few lines shows it, with nothing of mcsctl in it. The
+					// service runs on Linux, which keeps pending signals across exec.
+					t.Skip("macOS can lose a signal during exec")
+				}
 				rounds := 15
 				if testing.Short() {
 					rounds = 3
