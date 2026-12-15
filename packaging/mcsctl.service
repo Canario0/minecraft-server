@@ -20,6 +20,7 @@ OOMPolicy=continue
 RuntimeDirectory=minecraft
 RuntimeDirectoryMode=0750
 StateDirectory=mcsctl
+StateDirectoryMode=0750
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

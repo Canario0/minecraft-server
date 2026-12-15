@@ -67,6 +67,7 @@ type options struct {
 	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
 	killSeen     time.Duration    // how long a force waits to see how Java ended
 	exited       func(bool)       // see supervisor.Options; only for tests
+	proc         string           // where /proc is, if not there; only for tests
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
