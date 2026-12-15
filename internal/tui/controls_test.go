@@ -116,7 +116,7 @@ func places(t *testing.T) []place {
 		{name: "settings, a value", first: "←→", reach: settingsAt("server.memory")},
 		{name: "settings, a number", first: "←→", reach: settingsAt("max-players")},
 		{name: "settings, a box", first: "Space", reach: settingsAt("white-list")},
-		{name: "settings, a text", first: "Enter", reach: settingsAt("motd")},
+		{name: "settings, a text", text: true, first: "Enter", reach: settingsAt("motd")},
 		{name: "settings, the last", first: "Space", reach: settingsAt("ui.mouse")},
 		{name: "settings, writing", text: true, first: "Enter", reach: settingsAt("motd", "enter")},
 		{name: "settings, a draft", first: "←→", reach: withDraft()},
@@ -244,6 +244,11 @@ func values(r *rig) string {
 	s := &m.settings
 	all := fmt.Sprintf("draft %v", s.draft)
 	all += fmt.Sprintf(" console %q %q", m.console.input.Value(), m.console.filter.Value())
+	if e := s.edit; e != nil { // what is being written, where it is not what there was
+		if r, _, ok := s.focused(); !ok || e.input.Value() != s.value(r) {
+			all += fmt.Sprintf(" writing %q", e.input.Value())
+		}
+	}
 	if o := m.ob; o != nil {
 		all += fmt.Sprintf(" onboarding %v %v %v %v %d %q %v %v", o.loader, o.choice, o.tests, o.open, o.memory,
 			o.admin.Value(), o.hardcore, o.eula)
@@ -511,6 +516,32 @@ func TestControlsAreConsistent(t *testing.T) {
 							}
 						} else if r.m.screen != console || r.m.tabbing {
 							t.Errorf("2 does not open the Console: %s", where(r))
+						}
+					}
+
+					// A field to write in takes what is typed at once, and never traps the focus:
+					// ↑↓, Tab and Shift+Tab leave it, and Esc undoes what was written, or
+					// goes back. Only the Console has its own ↑↓ and Tab.
+					if pl.text && popup == nil && screen != console {
+						focus := func(r *rig) string { return strings.TrimSuffix(where(r), " "+values(r)) }
+						for _, key := range []string{"up", "down", "tab", "shift+tab", "esc"} {
+							r = open()
+							before, at := values(r), focus(r)
+							r.keys("a", "b")
+							if values(r) == before {
+								t.Fatalf("ab is not written: %s", where(r))
+							}
+							left := false
+							for range 2 {
+								r.keys(key)
+								if focus(r) != at || values(r) == before {
+									left = true
+									break
+								}
+							}
+							if !left {
+								t.Errorf("%s does not leave nor undo: %s", key, where(r))
+							}
 						}
 					}
 

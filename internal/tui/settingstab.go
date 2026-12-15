@@ -286,7 +286,25 @@ func (s *settingsScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 		e.input, cmd = e.input.Update(k)
 		return cmd
 	}
+	// A setting of text takes what is typed at once, digits and spaces too, as a field
+	// to write in does everywhere: no Enter first.
+	if r, _, ok := s.focused(); ok && r.it.Kind == settings.Text && m.online() && typed(k) {
+		s.begin(m, r)
+		var cmd tea.Cmd
+		s.edit.input, cmd = s.edit.input.Update(k)
+		return cmd
+	}
 	return m.byKey(settingsKeys.action(name))
+}
+
+// typed reports whether a key is text, or one that changes text: not one that moves
+// the focus, nor one with Ctrl or Alt.
+func typed(k tea.KeyPressMsg) bool {
+	switch k.String() {
+	case "backspace", "delete":
+		return true
+	}
+	return k.Text != "" && k.Mod&(tea.ModCtrl|tea.ModAlt) == 0
 }
 
 func (s *settingsScreen) paste(text string) {

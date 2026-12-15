@@ -1095,3 +1095,36 @@ func TestBackSaysItOnce(t *testing.T) {
 		t.Errorf("on step %d", r.m.ob.step+1)
 	}
 }
+
+// The name of the administrator takes what is typed; Esc first undoes it, and then goes
+// to the step before. ↑↓, Tab and Shift+Tab leave it.
+func TestNameNeverTraps(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, newSetupService(), "en", 80, 24)
+	r.toSummary()
+	r.keys("esc", "down", "down")
+	r.types("steve")
+	r.keys("home", "x")
+	if v := r.m.ob.admin.Value(); v != "xsteve" {
+		t.Errorf("Home is not the start of the name: %q", v)
+	}
+	for _, key := range []string{"down", "up", "tab", "shift+tab"} {
+		r.keys(key)
+		if f := r.m.ob.focused(r.m); f.kind == fieldAdmin {
+			t.Errorf("%s stays in the name", key)
+		}
+		r.keys("shift+tab", "shift+tab", "shift+tab", "shift+tab") // up to the first field
+		r.keys("down", "down")                                     // the name again
+		if f := r.m.ob.focused(r.m); f.kind != fieldAdmin {
+			t.Fatalf("after %s, not back in the name: %+v", key, f)
+		}
+	}
+	r.keys("esc")
+	if r.m.ob.admin.Value() != "" || r.m.ob.step != 3 {
+		t.Errorf("Esc: %q, step %d", r.m.ob.admin.Value(), r.m.ob.step+1)
+	}
+	r.keys("esc")
+	if r.m.ob.step != 2 {
+		t.Errorf("the second Esc: step %d", r.m.ob.step+1)
+	}
+}

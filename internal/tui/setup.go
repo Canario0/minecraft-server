@@ -32,6 +32,7 @@ type onboardingScreen struct {
 	listRows int    // how many rows it has, with the names of the series
 	keep     string // the version chosen before the list changed, to choose it again
 	toEnd    bool   // End was pressed before the oldest versions were known
+	adminAt  string // the name as it was when the step began: Esc undoes what was written
 	tests    bool   // the test versions are shown too
 	memory   int    // GB
 	moved    bool   // the person has changed it
@@ -393,6 +394,7 @@ func (o *onboardingScreen) arrive(m *model) {
 	o.top, o.problem, o.hint, o.free = 0, "", "", false
 	o.at = field{kind: fieldList, option: o.chosen(m)}
 	o.cursor, o.listTop, o.toEnd = o.choice, 0, false
+	o.adminAt = o.admin.Value()
 	// A list that is being read still gets the focus when it comes, not the box below it.
 	if all := o.fields(m); len(all) > 0 && !slices.Contains([]stepKind{stepType, stepVersion, stepAccess}, o.current(m)) {
 		o.at = all[0]
@@ -526,7 +528,7 @@ func (m *model) onboardingPressed(k tea.KeyPressMsg) tea.Cmd {
 		return m.onboardingAct(a)
 	}
 	if m.onboardingView() == viewForm {
-		if f := o.focused(m); f.texts && (a == none || a == setupToggle || a == setupLess || a == setupMore) {
+		if f := o.focused(m); f.texts && (a == none || a == setupToggle || a == setupLess || a == setupMore || a == setupHome || a == setupEnd) {
 			o.problem, o.hint = "", ""
 			return o.edit(m, k)
 		}
@@ -705,8 +707,19 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 			o.at.kind = fieldInstall
 		case f.kind == fieldInstall && len(o.fields(m)) > 0:
 			o.leaveButtons()
+		case !f.onButtons(): // in the step, the field before: no field keeps the focus
+			o.at = o.target(m, f, setupUp)
+			if o.at.kind == fieldList && o.current(m) == stepVersion {
+				o.cursor = o.at.option
+			}
 		}
 	case setupBack: // the step before, from the buttons too: Back is what goes there
+		if f.texts && o.admin.Value() != o.adminAt {
+			o.admin.SetValue(o.adminAt) // first what was written, as in any field
+			o.admin.CursorEnd()
+			o.problem = ""
+			return nil
+		}
 		return o.back(m)
 	case setupNext:
 		return o.next(m)

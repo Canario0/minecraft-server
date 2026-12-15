@@ -188,7 +188,8 @@ during the countdown. If Minecraft does not stop, it offers to force it.
 In the Settings tab a change is not saved at once: it is marked with ●, and while there
 is one the foot of the box counts them and has two buttons, Save and Discard. Tab goes
 from any setting to Save, Tab again to Discard; Shift+Tab goes back; ← and → choose too;
-Enter presses the button, and Esc goes back to the setting. The arrows ↑ ↓ never reach
+Enter presses the button, and Esc goes back to the setting. A setting of text takes what
+is typed as soon as it has the focus; Esc undoes it, and ↑ ↓ or Tab leave it in the draft. The arrows ↑ ↓ never reach
 them, and PgUp / PgDn page through the settings. Ctrl+O saves from anywhere in the tab, and Ctrl+E opens server.properties in the
 editor. Save writes all of it, or nothing if a value is not valid or a file has changed
 meanwhile. Leaving the tab, the server menu and quitting ask first. `mcsctl config set`
