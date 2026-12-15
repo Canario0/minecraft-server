@@ -579,6 +579,26 @@ func TestForceBetweenTheHalvesDoesNotKillTheNext(t *testing.T) {
 	}
 }
 
+// A force between the halves stops Minecraft like a stop, and goes into the history only
+// once it is accepted: not if this service is shutting down meanwhile.
+func TestForceBetweenTheHalvesIsNotedOnlyIfAccepted(t *testing.T) {
+	_, r := warned(t, forEver)
+	op, err := r.d.ops.begin(opRestart, asker{})
+	must(t, err)
+	must(t, r.d.sup.Halt(op.ctx))
+	go func() {
+		defer r.d.ops.end(op)
+		<-op.ctx.Done()
+		r.d.sup.Shutdown(context.Background())
+	}()
+	wantKey(t, r.Kill(t.Context(), api.KillOptions{}), "supervisor.shutting_down")
+	for _, e := range r.status().History {
+		if e.Action == opStop {
+			t.Errorf("noted, and refused: %+v", e)
+		}
+	}
+}
+
 // Once a force has taken the place of a restart nothing can undo that, and nobody is told
 // that it can.
 func TestForceBetweenTheHalvesCannotBeCancelled(t *testing.T) {
