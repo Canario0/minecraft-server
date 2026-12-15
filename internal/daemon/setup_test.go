@@ -476,6 +476,23 @@ func TestSetupState(t *testing.T) {
 			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
 		}, "", nil},
 		{"an empty lost+found", func(m *machine) { must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "lost+found"), 0o700)) }, api.SetupNew, nil},
+		{"an interrupted setup", func(m *machine) { m.interrupted() }, api.SetupInterrupted, nil},
+		{"an interrupted setup with half a manifest", func(m *machine) {
+			m.interrupted()
+			staged, err := os.ReadFile(filepath.Join(m.p.ServerDir, ".mcsctl", "stage", "mcsctl.json"))
+			must(t, err)
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), staged[:10], 0o644))
+		}, api.SetupInterrupted, nil},
+		{"an interrupted setup and something else", func(m *machine) {
+			m.interrupted()
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "notes.txt"), nil, 0o644))
+		}, api.SetupForeign, nil},
+		{"many files", func(m *machine) {
+			for i := range 9 {
+				must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, fmt.Sprintf("f%d", 9-i)), 0o755))
+			}
+			must(t, os.Mkdir(filepath.Join(m.p.ServerDir, ".mcsctl"), 0o755))
+		}, api.SetupForeign, nil},
 		{"a server with its settings", func(m *machine) {
 			m.install()
 			m.writeConfig("[server]\nmemory = \"1G\"\n")
@@ -494,12 +511,68 @@ func TestSetupState(t *testing.T) {
 			if strings.Contains(tt.name, "broken") && st.Reason.Key != "instance.unreadable" {
 				t.Errorf("reason %+v", st.Reason)
 			}
+			if strings.Contains(tt.name, "interrupted") && (st.Reason.Key != "" || st.Configured) {
+				t.Errorf("reason %+v, configured %v", st.Reason, st.Configured)
+			}
 			o, err := r.SetupOptions(t.Context(), "fabric", false)
 			must(t, err)
+			if want := []string{"f1", "f2", "f3", "f4", "f5", "f6"}; tt.name == "many files" && (!slices.Equal(o.Entries, want) || o.EntryCount != 9) {
+				t.Errorf("entries %q, %d", o.Entries, o.EntryCount)
+			}
+			if tt.name == "any file" && (!slices.Equal(o.Entries, []string{"notes.txt"}) || o.EntryCount != 1) {
+				t.Errorf("entries %q, %d", o.Entries, o.EntryCount)
+			}
+			if tt.want != api.SetupForeign && (o.Entries != nil || o.EntryCount != 0) {
+				t.Errorf("entries %q, %d", o.Entries, o.EntryCount)
+			}
 			if o.State != tt.want || o.Dir != m.p.ServerDir || (o.Found == nil) != (tt.found == nil) || o.Found != nil && *o.Found != *tt.found {
 				t.Errorf("options %+v, found %+v", o, o.Found)
 			}
 		})
+	}
+}
+
+// interrupted leaves what a setup leaves when the power goes while it moves the files
+// in: the launcher and the EULA are in place, and the rest still in the stage.
+func (m *machine) interrupted() {
+	m.t.Helper()
+	l, err := m.down.Get("fabric")
+	must(m.t, err)
+	r, err := l.Resolve(m.t.Context(), "26.3", loader.Stable)
+	must(m.t, err)
+	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, l, r, nil)
+	must(m.t, err)
+	stage := filepath.Join(m.p.ServerDir, ".mcsctl", "stage")
+	must(m.t, os.MkdirAll(filepath.Join(stage, ".fabric", "server"), 0o755))
+	for _, name := range []string{"mcsctl.json", filepath.Join(".fabric", "server", "26.3-server.jar")} {
+		must(m.t, os.Rename(filepath.Join(m.p.ServerDir, name), filepath.Join(stage, name)))
+	}
+}
+
+// An interrupted setup is said as such, and a new one removes what it left, and
+// only that, before it begins. It is never a server to keep.
+func TestSetupAfterAnInterruptedOne(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.interrupted()
+	lost := filepath.Join(m.p.ServerDir, "lost+found")
+	must(t, os.Mkdir(lost, 0o700))
+	r := m.boot()
+	_, err := r.setup(api.SetupRequest{Recover: true})
+	wantKey(t, err, "setup.recover_interrupted")
+	if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the config: %v", err)
+	}
+	got, err := r.setup(request())
+	must(t, err)
+	if !strings.Contains(steps(got), "loader.step.cleared") {
+		t.Errorf("steps %s", steps(got))
+	}
+	if st := r.status(); st.Setup != "" || !st.Configured || st.Phase != "running" {
+		t.Errorf("%+v", st)
+	}
+	if info, err := os.Stat(lost); err != nil || !info.IsDir() {
+		t.Errorf("lost+found: %v", err)
 	}
 }
 
@@ -783,6 +856,39 @@ func TestSetupOpen(t *testing.T) {
 	}
 }
 
+// Hardcore is in server.properties before Minecraft creates the world, and nothing is
+// written for it before the setup is accepted.
+func TestSetupHardcore(t *testing.T) {
+	t.Parallel()
+	for _, hardcore := range []bool{true, false} {
+		t.Run(fmt.Sprint(hardcore), func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			r := m.boot()
+			req := request()
+			req.Hardcore, req.AcceptEULA = hardcore, false
+			_, err := r.setup(req)
+			wantKey(t, err, "setup.eula")
+			if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) || m.down.requests() != 0 {
+				t.Errorf("before accepting: %v, %d requests", err, m.down.requests())
+			}
+			req.AcceptEULA = true
+			_, err = r.setup(req)
+			must(t, err)
+			want := ""
+			if hardcore {
+				want = "true"
+			}
+			if v, err := instance.Property(m.p.ServerDir, "hardcore"); err != nil || v != want {
+				t.Errorf("hardcore=%q, %v", v, err)
+			}
+			if v, err := instance.Property(m.p.ServerDir, "white-list"); err != nil || v != "true" {
+				t.Errorf("white-list=%q, %v", v, err)
+			}
+		})
+	}
+}
+
 func TestSetupRecover(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -858,7 +964,7 @@ func TestSetupRecoverOnlyWhereThereIsAServer(t *testing.T) {
 	r := m.boot()
 	for _, req := range []api.SetupRequest{
 		{Recover: true, Loader: "fabric"}, {Recover: true, Version: "26.2"}, {Recover: true, Admin: "Ana"},
-		{Recover: true, Open: true}, {Recover: true, Unstable: true},
+		{Recover: true, Open: true}, {Recover: true, Unstable: true}, {Recover: true, Hardcore: true},
 	} {
 		_, err := r.setup(req)
 		wantKey(t, err, "setup.recover_only_memory")
@@ -951,4 +1057,19 @@ func TestControlWithoutServer(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+// A manifest that breaks after Minecraft crashed is seen too: the crash keeps the
+// reason, and the manifest is a warning.
+func TestBrokenManifestBesideACrash(t *testing.T) {
+	t.Parallel()
+	m, r, started := waiting(t)
+	m.writeConfig("[server]\nmemory = \"1G\"\n")
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
+	st := r.status()
+	if st.Reason.Key != "supervisor.crashed_starting" || !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "instance.unreadable" }) {
+		t.Errorf("reason %+v, warnings %+v", st.Reason, st.Warnings)
+	}
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	<-started
 }

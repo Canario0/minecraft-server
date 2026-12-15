@@ -54,6 +54,7 @@ func (a *app) setup() *cobra.Command {
 	f.StringVar(&r.Admin, "admin", "", a.text.T("cli.flag.admin"))
 	f.BoolVar(&r.Open, "no-whitelist", false, a.text.T("cli.flag.no_whitelist"))
 	f.BoolVar(&r.Unstable, "unstable", false, a.text.T("cli.flag.unstable"))
+	f.BoolVar(&r.Hardcore, "hardcore", false, a.text.T("cli.flag.hardcore"))
 	f.BoolVar(&r.Recover, "recover", false, a.text.T("cli.flag.recover"))
 	return cmd
 }

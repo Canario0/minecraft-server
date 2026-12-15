@@ -29,8 +29,8 @@ type Status struct {
 	Since       time.Time    `json:"since"`
 	Started     time.Time    `json:"started,omitzero"` // of this Java, which tells it from any other; zero without it
 	Configured  bool         `json:"configured"`       // there is a server with a valid manifest
-	// Setup is what a setup would find: SetupNew, SetupRecover or SetupForeign. It is
-	// empty when there is a server with its settings.
+	// Setup is what a setup would find: SetupNew, SetupRecover, SetupInterrupted or
+	// SetupForeign. It is empty when there is a server with its settings.
 	Setup       string `json:"setup,omitempty"`
 	StopOverdue bool   `json:"stop_overdue"` // Minecraft is stopping and somebody has already waited for it in vain
 	// StopStep is what Minecraft has said that it is doing while it stops, as in
@@ -135,12 +135,14 @@ type Players struct {
 
 // What a setup finds in the folder of the server: nothing, so it can create a
 // server there; a server of mcsctl without its settings, which it can keep
-// (see SetupRequest.Recover); or files that mcsctl did not install, over which it
-// never creates a server.
+// (see SetupRequest.Recover); what a setup that was interrupted left, which a new
+// one removes before it begins; or files that mcsctl did not install, over which
+// it never creates a server.
 const (
-	SetupNew     = "new"
-	SetupRecover = "recover"
-	SetupForeign = "foreign"
+	SetupNew         = "new"
+	SetupRecover     = "recover"
+	SetupInterrupted = "interrupted"
+	SetupForeign     = "foreign"
 )
 
 // SetupRequest asks for a new server. Version, Memory and Admin may be empty:
@@ -158,6 +160,9 @@ type SetupRequest struct {
 	Recover bool `json:"recover"`
 	// Unstable lets Version be a test version of the game.
 	Unstable bool `json:"unstable"`
+	// Hardcore is for a world in which whoever dies can only watch. Minecraft reads
+	// it once, when it creates the world.
+	Hardcore bool `json:"hardcore"`
 }
 
 // SetupOptions is what a setup can choose from. It only reads what the services
@@ -175,7 +180,14 @@ type SetupOptions struct {
 	MemoryTotal   uint64         `json:"memory_total"`    // bytes, or what a cgroup limits it to; 0 if not known
 	MemoryDefault string         `json:"memory_default"`  // what Minecraft gets without a choice, like 6G
 	Found         *Found         `json:"found,omitempty"` // the server that is there, with State SetupRecover
+	// Entries are the names of what there is in the folder, sorted and at most
+	// MaxEntries, with State SetupForeign. EntryCount is how many there are.
+	Entries    []string `json:"entries,omitempty"`
+	EntryCount int      `json:"entry_count,omitempty"`
 }
+
+// MaxEntries is how many names SetupOptions.Entries has, at most.
+const MaxEntries = 6
 
 // MaxVersions is how many game versions SetupOptions has, at most.
 const MaxVersions = 10

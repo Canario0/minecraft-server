@@ -110,7 +110,7 @@ func (d *daemon) setupState() (string, instance.Manifest, error) {
 	case found == "new":
 		return api.SetupNew, m, nil
 	case found == "foreign":
-		return api.SetupForeign, m, nil
+		return d.foreignOrInterrupted(), m, nil
 	}
 	// A configuration that cannot be read is a problem of its own, in the warnings.
 	_, err = os.Stat(d.p.Config)
@@ -118,13 +118,35 @@ func (d *daemon) setupState() (string, instance.Manifest, error) {
 	case found == "server" && errors.Is(err, os.ErrNotExist):
 		return api.SetupRecover, m, nil
 	case found == "broken" && errors.Is(err, os.ErrNotExist):
-		// Perhaps a setup killed while it placed the manifest: nothing says that
-		// what is there is a server, so nothing is created over it.
-		return api.SetupForeign, m, nil
+		return d.foreignOrInterrupted(), m, nil
 	}
 	// Our server, perhaps with a broken manifest, which the status gives as the
 	// reason: never somebody else's.
 	return "", m, nil
+}
+
+// foreignOrInterrupted tells the files of a setup that was cut short, perhaps by a
+// power cut while it placed them, from any others. Only the first ones can go away.
+func (d *daemon) foreignOrInterrupted() string {
+	if loader.Interrupted(d.p.ServerDir) {
+		return api.SetupInterrupted
+	}
+	return api.SetupForeign
+}
+
+// entries are the first names of what there is in dir that counts, and how many
+// there are.
+func entries(dir string) (names []string, n int) {
+	all, _ := os.ReadDir(dir) // sorted by name
+	for _, e := range all {
+		if instance.Unused(dir, e) {
+			continue
+		}
+		if n++; len(names) < api.MaxEntries {
+			names = append(names, e.Name())
+		}
+	}
+	return names, n
 }
 
 // SetupOptions does not fail if the versions cannot be listed: it says why, so
@@ -142,6 +164,9 @@ func (d *daemon) SetupOptions(ctx context.Context, name string, unstable bool) (
 	o := api.SetupOptions{
 		State: state, Dir: d.p.ServerDir, Loaders: d.o.loaders.Names(), Loader: l.Name(),
 		Versions: []string{}, MemoryTotal: total, MemoryDefault: defaultMemory(),
+	}
+	if state == api.SetupForeign {
+		o.Entries, o.EntryCount = entries(d.p.ServerDir)
 	}
 	if state == api.SetupRecover {
 		world, _ := instance.Property(d.p.ServerDir, "level-name") // the world is not what is asked
@@ -203,7 +228,7 @@ func validate(r api.SetupRequest, loaders []string) error {
 		}
 	}
 	if r.Recover {
-		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable, "setup.recover_only_memory")
+		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable && !r.Hardcore, "setup.recover_only_memory")
 	} else {
 		check(r.AcceptEULA, "setup.eula")
 		check(slices.Contains(loaders, r.Loader), "setup.loader", r.Loader, strings.Join(loaders, ", "))
@@ -225,7 +250,7 @@ func (d *daemon) checkNew() error {
 	switch {
 	case err != nil:
 		return err
-	case state == api.SetupNew:
+	case state == api.SetupNew, state == api.SetupInterrupted: // Install removes what it left
 		return nil
 	case state == api.SetupRecover:
 		return api.Fail(http.StatusConflict, "setup.exists_unconfigured", dir, m.GameVersion)
@@ -248,6 +273,8 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			return api.Fail(http.StatusConflict, "setup.recover_new", d.p.ServerDir)
 		case state == api.SetupForeign:
 			return api.Fail(http.StatusConflict, "setup.recover_foreign", d.p.ServerDir)
+		case state == api.SetupInterrupted:
+			return api.Fail(http.StatusConflict, "setup.recover_interrupted", d.p.ServerDir)
 		case state == "":
 			return api.Fail(http.StatusConflict, "setup.recover_configured", d.p.Config)
 		}
@@ -374,7 +401,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	if err := d.createConfig(r.Memory, warn); err != nil {
 		return err
 	}
-	if err := ensureProperties(d.p.ServerDir, r.Open); err != nil {
+	if err := ensureProperties(d.p.ServerDir, r.Open, r.Hardcore); err != nil {
 		return err
 	}
 	step("setup.step.memory", d.memory())

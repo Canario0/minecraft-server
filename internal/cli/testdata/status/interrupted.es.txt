@@ -1,0 +1,2 @@
+○ Sin configurar
+se interrumpió una instalación; mcsctl setup la vuelve a empezar, y antes quita lo que había dejado y nada más

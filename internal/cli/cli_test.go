@@ -312,6 +312,7 @@ func TestSetupFlags(t *testing.T) {
 		{[]string{"--accept-eula", "--no-whitelist"}, api.SetupRequest{Loader: "fabric", AcceptEULA: true, Open: true}},
 		{[]string{"--accept-eula", "--loader", "vanilla", "--unstable", "--version", "26.4-snapshot-1"},
 			api.SetupRequest{Loader: "vanilla", Version: "26.4-snapshot-1", AcceptEULA: true, Unstable: true}},
+		{[]string{"--accept-eula", "--hardcore"}, api.SetupRequest{Loader: "fabric", AcceptEULA: true, Hardcore: true}},
 		// It keeps the server that is there, so there is no EULA to accept.
 		{[]string{"--recover"}, api.SetupRequest{Recover: true}},
 		{[]string{"--recover", "--memory", "3G"}, api.SetupRequest{Recover: true, Memory: "3G"}},
