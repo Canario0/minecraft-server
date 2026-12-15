@@ -537,11 +537,11 @@ func TestReapplyThatFails(t *testing.T) {
 	m.install()
 	m.writeConfig(commented)
 	var failing atomic.Bool
-	m.o.setProperty = func(dir string, base instance.Revision, key, value string) error {
+	m.o.setProperty = func(dir string, base instance.Revision, changes map[string]string) error {
 		if failing.Load() {
 			return errors.New("disk full")
 		}
-		return instance.SetProperty(dir, base, key, value)
+		return instance.SetProperties(dir, base, changes)
 	}
 	r := m.boot()
 	r.until("running")
@@ -573,5 +573,116 @@ func TestReapplyThatFails(t *testing.T) {
 	}
 	if !strings.Contains(m.properties(), "motd=New\n") {
 		t.Errorf("%s", m.properties())
+	}
+}
+
+// whitelistOff runs a server whose whitelist is off and not enforced.
+func whitelistOff(t *testing.T) (*machine, *running) {
+	m := newMachine(t)
+	m.install()
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	off := strings.NewReplacer("white-list=true", "white-list=false", "enforce-whitelist=true", "enforce-whitelist=false").Replace(m.properties())
+	must(t, os.WriteFile(path, []byte(off), 0o644))
+	m.writeConfig(commented)
+	r := m.boot()
+	r.until("running")
+	return m, r
+}
+
+// saveProperties saves server.properties through the service, with replacements.
+func (r *running) saveProperties(t *testing.T, oldnew ...string) {
+	t.Helper()
+	f, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+	must(t, err)
+	f.Content = strings.NewReplacer(oldnew...).Replace(f.Content)
+	must(t, r.SaveSettingsFile(t.Context(), f))
+}
+
+// Turning the whitelist on enforces it, and says so; but never in the place of an
+// enforce-whitelist that the person has given.
+func TestWhitelistEnforcedUnlessAsked(t *testing.T) {
+	t.Parallel()
+	enforced := func(t *testing.T, m *machine, r *running, want string) {
+		t.Helper()
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+		if p := m.properties(); !strings.Contains(p, "white-list=true\n") || !strings.Contains(p, "enforce-whitelist="+want+"\n") {
+			t.Errorf("after the restart:\n%s", p)
+		}
+		note := "settings.enforced"
+		if want == "false" {
+			note = "settings.not_enforced"
+		}
+		s := r.settings()
+		i := slices.IndexFunc(s.Items, func(it api.Setting) bool { return it.Key == "white-list" })
+		if it := s.Items[i]; it.Note.Key != note {
+			t.Errorf("%+v", it)
+		}
+	}
+	t.Run("set", func(t *testing.T) {
+		t.Parallel()
+		m, r := whitelistOff(t)
+		must(t, r.set("white-list", "true"))
+		if e := lastEvent(m); e.Detail != "white-list=true; enforce-whitelist=true" {
+			t.Errorf("history %+v", e)
+		}
+		enforced(t, m, r, "true")
+	})
+	t.Run("both in one save", func(t *testing.T) {
+		t.Parallel()
+		m, r := whitelistOff(t)
+		r.saveProperties(t, "white-list=false", "white-list=true")
+		enforced(t, m, r, "false")
+	})
+	t.Run("set, then saved as not enforced", func(t *testing.T) {
+		t.Parallel()
+		m, r := whitelistOff(t)
+		must(t, r.set("white-list", "true"))
+		r.saveProperties(t, "enforce-whitelist=true", "enforce-whitelist=false")
+		enforced(t, m, r, "false")
+	})
+	t.Run("saved as not enforced, then set", func(t *testing.T) {
+		t.Parallel()
+		m, r := whitelistOff(t)
+		r.saveProperties(t, "enforce-whitelist=false", "enforce-whitelist=true")
+		r.saveProperties(t, "enforce-whitelist=true", "enforce-whitelist=false")
+		must(t, r.set("white-list", "true"))
+		if e := lastEvent(m); !strings.HasPrefix(e.Detail, "white-list=true; enforce-whitelist=false kept, as asked by ") {
+			t.Errorf("history %+v", e)
+		}
+		enforced(t, m, r, "false")
+	})
+}
+
+// A failure that comes back at every start is said once in the history, with how
+// many times, so that it does not push the rest out.
+func TestReapplyThatFailsAgain(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	var failing atomic.Bool
+	m.o.setProperty = func(dir string, base instance.Revision, changes map[string]string) error {
+		if failing.Load() {
+			return errors.New("disk full")
+		}
+		return instance.SetProperties(dir, base, changes)
+	}
+	r := m.boot()
+	r.until("running")
+	held := m.properties()
+	must(t, r.set("motd", "New"))
+	m.gameWrites(held, nil)
+	failing.Store(true)
+	for range 3 {
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+	}
+	var failed []state.Event
+	for _, e := range m.state().Get().History {
+		if e.Action == "setting_failed" {
+			failed = append(failed, e)
+		}
+	}
+	if len(failed) != 1 || failed[0].Count != 3 || failed[0].Detail != "motd=New: disk full" {
+		t.Errorf("%+v", failed)
 	}
 }

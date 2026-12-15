@@ -9,6 +9,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/settings"
 )
 
@@ -23,7 +24,14 @@ func (f *fakeSettings) Settings() (api.Settings, error) {
 	s := api.Settings{Config: "c1", Properties: "p1"}
 	for _, it := range settings.Catalog {
 		if v, ok := f.values[it.Key]; ok {
-			s.Items = append(s.Items, api.Setting{Key: it.Key, Value: v, Pending: it.Restart && it.Key != "server-port"})
+			item := api.Setting{Key: it.Key, Value: v, Pending: it.Restart && it.Key != "server-port"}
+			if it.Key == "white-list" {
+				item.Note = i18n.Message{Key: "settings.enforced"}
+			}
+			if it.Key == "motd" {
+				item.Error = i18n.Message{Key: "settings.not_applied", Args: []string{"motd", "New", "disk full"}}
+			}
+			s.Items = append(s.Items, item)
 		}
 	}
 	return s, nil

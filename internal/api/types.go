@@ -150,6 +150,9 @@ type Setting struct {
 	// Error says why a saved value could not be applied before the last start; it
 	// is tried again at the next one.
 	Error i18n.Message `json:"error,omitzero"`
+	// Note says something more about the value, such as that turning the whitelist
+	// on has also enforced it.
+	Note i18n.Message `json:"note,omitzero"`
 }
 
 // SettingChange gives a setting a value. Revision is that of the file of the

@@ -67,8 +67,8 @@ type options struct {
 	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
 	killSeen     time.Duration    // how long a force waits to see how Java ended
 	// setProperty applies again, before a launch, what Minecraft wrote over. Nil is
-	// instance.SetProperty; only for tests.
-	setProperty func(dir string, base instance.Revision, key, value string) error
+	// instance.SetProperties; only for tests.
+	setProperty func(dir string, base instance.Revision, changes map[string]string) error
 	exited      func(bool) // see supervisor.Options; only for tests
 	proc        string     // where /proc is, if not there; only for tests
 }

@@ -21,6 +21,9 @@ type Event struct {
 	User   string    `json:"user"`
 	Action string    `json:"action"`
 	Detail string    `json:"detail"`
+	// Count is how many times the same happened in a row, when it is said once: 0
+	// and 1 are once.
+	Count int `json:"count,omitempty"`
 }
 
 type State struct {
@@ -66,11 +69,26 @@ type Requested struct {
 	// Failed says why it could not be applied again before the last launch. It is
 	// tried again before the next one.
 	Failed string `json:"failed,omitempty"`
+	// Auto is for a change that mcsctl made with another one, which a change the
+	// person asks for themselves always takes the place of.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // Record adds e as the newest event.
 func (s *State) Record(e Event) {
 	s.History = slices.Insert(s.History, 0, e)
+}
+
+// Repeat records e, or, if an event with the same action and detail is already in
+// the history, moves that one up with e's time and one more in its count, so that
+// what happens again and again does not push the rest out.
+func (s *State) Repeat(e Event) {
+	i := slices.IndexFunc(s.History, func(h Event) bool { return h.Action == e.Action && h.Detail == e.Detail })
+	if i >= 0 {
+		e.Count = max(s.History[i].Count, 1) + 1
+		s.History = slices.Delete(s.History, i, i+1)
+	}
+	s.Record(e)
 }
 
 func (s State) clone() State {

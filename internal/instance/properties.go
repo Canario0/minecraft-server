@@ -245,6 +245,12 @@ func ParseProperties(data []byte) (map[string]string, error) {
 func SetProperty(dir string, base Revision, key, value string) error {
 	changes := map[string]string{key: value}
 	maps.Copy(changes, Companions(key, value))
+	return SetProperties(dir, base, changes)
+}
+
+// SetProperties is SetProperty for several settings at once, and for those alone:
+// nothing else is turned on with them.
+func SetProperties(dir string, base Revision, changes map[string]string) error {
 	return edit(dir, base, func(data []byte) ([]byte, error) {
 		for _, k := range slices.Sorted(maps.Keys(changes)) {
 			data = setLine(data, k, changes[k])

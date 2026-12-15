@@ -55,7 +55,7 @@ type Item struct {
 var Catalog = []Item{
 	{Key: "server.memory", File: Config, Kind: Size, Restart: true},
 	{Key: "max-players", File: Properties, Kind: Int, Min: 1, Max: 1000, Restart: true, Default: "20"},
-	// Turning it on also turns on enforce-whitelist: see instance.SetProperty.
+	// Turning it on also turns on enforce-whitelist, unless the person has asked for it otherwise: see instance.Companions.
 	{Key: "white-list", File: Properties, Kind: Bool, Restart: true, Default: "false"},
 	{Key: "motd", File: Properties, Kind: Text, Restart: true, Default: "A Minecraft Server"},
 	{Key: "difficulty", File: Properties, Kind: Choice, Choices: []string{"peaceful", "easy", "normal", "hard"}, Restart: true, Default: "easy"},

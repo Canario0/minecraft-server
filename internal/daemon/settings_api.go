@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	catalog "github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -57,6 +59,12 @@ func (d *daemon) Settings() (api.Settings, error) {
 		item := api.Setting{Key: it.Key, Value: value, Pending: slices.Contains(pending, it.Key)}
 		if r, ok := st.Requested[it.Key]; ok && r.Failed != "" && props != nil {
 			item.Error = notApplied(it.Key, r)
+		}
+		if it.Key == "white-list" && value == "true" {
+			item.Note = i18n.Message{Key: "settings.not_enforced"}
+			if nextOf(st, props, "enforce-whitelist") == "true" {
+				item.Note.Key = "settings.enforced"
+			}
 		}
 		out.Items = append(out.Items, item)
 	}
@@ -166,12 +174,16 @@ func (d *daemon) SetSetting(user string, ch api.SettingChange) error {
 		if _, err := d.manifest(); err != nil {
 			return err
 		}
-		if _, _, err := d.observe(); err != nil {
-			return err
+		props, _, readErr := d.observe()
+		if readErr != nil {
+			return readErr
 		}
-		err = instance.SetProperty(d.p.ServerDir, instance.Revision(ch.Revision), ch.Key, ch.Value)
+		auto, note := companions(d.state.Get(), props, ch.Key, ch.Value)
+		changes := maps.Clone(auto)
+		changes[ch.Key] = ch.Value
+		err = instance.SetProperties(d.p.ServerDir, instance.Revision(ch.Revision), changes)
 		if err == nil {
-			detail += d.request(user, map[string]string{ch.Key: ch.Value})[ch.Key]
+			detail += note + d.request(user, map[string]string{ch.Key: ch.Value}, auto)[ch.Key]
 		}
 	} else {
 		err = d.saved(config.Set(d.p.Config, config.Revision(ch.Revision), ch.Key, ch.Value))

@@ -149,29 +149,50 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	return props, rev, nil
 }
 
-// request keeps changes that a person has saved, and what each one changes too, so
-// that they are not lost if Minecraft writes over them. It returns, by key, what
-// the history adds to each: the value from the game that it takes the place of,
-// if there was one. d.settings.edit must be held.
-func (d *daemon) request(user string, values map[string]string) map[string]string {
+// companions returns what mcsctl changes too when key takes value, against the
+// values for the next start: what changes, and, as a note for the history, what is
+// not changed because the person asked for it themselves.
+func companions(st state.State, props map[string]string, key, value string) (map[string]string, string) {
+	changes := map[string]string{}
+	note := ""
+	for _, k := range slices.Sorted(maps.Keys(instance.Companions(key, value))) {
+		v, next := instance.Companions(key, value)[k], nextOf(st, props, k)
+		switch r, ok := st.Requested[k]; {
+		case v == next:
+		case ok && !r.Auto:
+			note += "; " + k + "=" + next + " kept, as asked by " + r.User
+		default:
+			changes[k] = v
+			note += "; " + k + "=" + v
+		}
+	}
+	return changes, note
+}
+
+// request keeps changes that a person has saved, so that they are not lost if
+// Minecraft writes over them; those in auto are made by mcsctl with them. It
+// returns, by key, what the history adds to each: the value from the game that it
+// takes the place of, if there was one. d.settings.edit must be held.
+func (d *daemon) request(user string, values, auto map[string]string) map[string]string {
 	notes := map[string]string{}
 	st := d.state.Get()
 	if st.Launched == nil {
 		return notes // the next launch reads the file as it is
 	}
-	all := maps.Clone(values)
 	for k, v := range values {
 		if g, ok := st.Launched.Game[k]; ok && g != v {
 			notes[k] = "; dropped: " + g + " from the game"
 		}
-		maps.Copy(all, instance.Companions(k, v))
 	}
 	now := d.o.now()
 	err := d.state.Update(func(s *state.State) {
 		if s.Requested == nil {
 			s.Requested = map[string]state.Requested{}
 		}
-		for k, v := range all {
+		for k, v := range auto {
+			s.Requested[k] = state.Requested{Value: v, User: user, At: now, Auto: true}
+		}
+		for k, v := range values {
 			s.Requested[k] = state.Requested{Value: v, User: user, At: now}
 		}
 	})
@@ -182,7 +203,8 @@ func (d *daemon) request(user string, values map[string]string) map[string]strin
 }
 
 // requestChanges is request for the tracked settings that a new content of
-// server.properties changes, against the values for the next start before it.
+// server.properties changes, against the values for the next start before it. The
+// file is taken as it is written: nothing is turned on with them.
 func (d *daemon) requestChanges(user string, before map[string]string, content []byte) {
 	after, err := instance.ParseProperties(content)
 	if err != nil {
@@ -196,7 +218,7 @@ func (d *daemon) requestChanges(user string, before map[string]string, content [
 		}
 	}
 	if len(changed) > 0 {
-		d.request(user, changed)
+		d.request(user, changed, nil)
 	}
 }
 
@@ -212,7 +234,7 @@ func (d *daemon) launchWith(memory string) {
 	}
 	set := d.o.setProperty
 	if set == nil {
-		set = instance.SetProperty
+		set = instance.SetProperties
 	}
 	requested := d.state.Get().Requested
 	failed := map[string]state.Requested{}
@@ -223,7 +245,7 @@ func (d *daemon) launchWith(memory string) {
 			continue
 		}
 		if err == nil {
-			err = set(d.p.ServerDir, rev, k, r.Value)
+			err = set(d.p.ServerDir, rev, map[string]string{k: r.Value}) // what it turned on is requested too
 		}
 		if err != nil {
 			r.Failed = err.Error()
@@ -246,7 +268,8 @@ func (d *daemon) launchWith(memory string) {
 			s.Requested = failed
 		}
 		for _, k := range slices.Sorted(maps.Keys(failed)) {
-			s.Record(state.Event{At: d.o.now(), User: failed[k].User, Action: actionFailed, Detail: k + "=" + failed[k].Value + ": " + failed[k].Failed})
+			// The same failure at each start of a crash loop is said once.
+			s.Repeat(state.Event{At: d.o.now(), User: failed[k].User, Action: actionFailed, Detail: k + "=" + failed[k].Value + ": " + failed[k].Failed})
 		}
 	})
 	if err != nil {

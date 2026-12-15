@@ -50,6 +50,8 @@ var en = map[string]string{
 	"settings.bad_bool":            "%s must be true or false",
 	"settings.bad_text":            "%s must be one line of at most %s characters, without control characters",
 	"settings.too_much_memory":     "%s cannot be %s: this machine has %s",
+	"settings.enforced":            "enforced: whoever is not on the list is kicked out",
+	"settings.not_enforced":        "not enforced: whoever is already in stays (enforce-whitelist=false)",
 	"settings.not_applied":         "%s=%s could not be applied before Minecraft started (%s); it is tried again at the next start",
 	"settings.changed":             "the file has changed since its settings were read; read them again",
 	"settings.bad_file":            "%s is not a file of settings: use config or properties",

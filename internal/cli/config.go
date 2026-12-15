@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/settings"
 )
 
@@ -97,10 +98,16 @@ func (a *app) label(key string) string {
 
 // value is that of a setting, and whether Minecraft waits for a restart to take it.
 func (a *app) value(it api.Setting) string {
+	v := it.Value
 	if it.Pending {
-		return it.Value + " " + a.text.T("cli.needs_restart")
+		v += " " + a.text.T("cli.needs_restart")
 	}
-	return it.Value
+	for _, m := range []i18n.Message{it.Note, it.Error} {
+		if m.Key != "" {
+			v += " (" + a.text.M(m) + ")"
+		}
+	}
+	return v
 }
 
 // listSettings prints a table: the name, the key and the value of each one.
