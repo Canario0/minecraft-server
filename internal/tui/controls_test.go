@@ -88,7 +88,9 @@ func places(t *testing.T) []place {
 		r.keys("enter")
 		r.until("the installation", func() bool { return r.m.ob.run != nil })
 	}
-	downs, ups := strings.Fields(strings.Repeat("down ", 10)), strings.Fields(strings.Repeat("up ", 10))
+	// From the first version to the box of the test versions, and back: one more would
+	// scroll the text past them.
+	downs, ups := []string{"down", "down", "down"}, strings.Fields(strings.Repeat("up ", 3))
 	stopped := func(s *service) { s.st.Phase = "stopped" }
 	return []place{
 		{name: "summary", first: "←→", reach: up()},
@@ -300,8 +302,8 @@ func TestControlsAreConsistent(t *testing.T) {
 						plainRows := strings.Split(r.plain(), "\n")
 						plainBar := strings.Join(strings.Fields(plainRows[len(plainRows)-1]), " ")
 						named := func(h hint) bool {
-							in := func(bar string) bool {
-								return strings.Contains(bar, h.key+" "+h.label) || h.short != "" && strings.Contains(bar, h.key+" "+h.short)
+							in := func(bar string) bool { // in full, as it may not read as something else
+								return strings.Contains(bar, h.key+" "+h.label) || h.do == setupNext && h.short != "" && strings.Contains(bar, h.key+" "+h.short)
 							}
 							return in(bar) && in(plainBar)
 						}
@@ -390,6 +392,23 @@ func TestControlsAreConsistent(t *testing.T) {
 							}
 							if r.m.ob != nil && !on && r.m.ob.focused(r.m).onButtons() {
 								t.Errorf("%s goes to a button: %s", key, where(r))
+							}
+						}
+					}
+
+					// From any focus every line of the content can be reached: ↑ and PgUp
+					// reach its top, and ↓ and PgDn its end, also past the first and the last
+					// that take the focus.
+					if popup == nil && screen != console && !tabbing {
+						above := "↑ " + r.m.p.T("tui.settings.more_above")
+						below := "↓ " + r.m.p.T("tui.settings.more_below")
+						for _, way := range [][2]string{{"up", above}, {"pgup", above}, {"down", below}, {"pgdown", below}} {
+							r = open()
+							for range 40 {
+								r.keys(way[0])
+							}
+							if text := r.plain(); strings.Contains(text, way[1]) {
+								t.Errorf("%s does not reach %q\n%s", way[0], way[1], text)
 							}
 						}
 					}

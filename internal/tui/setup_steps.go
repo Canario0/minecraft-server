@@ -61,9 +61,10 @@ func (m *model) onboardingPage() block {
 		}
 		frame = max(2, h-len(b.rows)-gap-len(keys.rows))
 		title, body = m.onboardingBody(v, full-4, frame-2)
-		// It scrolls to what has the focus; where nothing has it, with ↑↓ and PgUp/PgDn.
+		// It scrolls to what has the focus; where nothing has it, or past the first or the
+		// last that takes it, with ↑↓ and PgUp/PgDn.
 		all := len(body.rows)
-		body = m.scroll(body, frame-2, &top, focusing(v))
+		body = m.scroll(body, frame-2, &top, focusing(v) && (m.ob == nil || !m.ob.free))
 		if m.ob != nil {
 			m.ob.rows, m.ob.overflow = frame-2, all > frame-2
 		}
@@ -117,7 +118,7 @@ func focusing(v onboardingView) bool {
 // always there. If what has the focus is hidden, nothing that acts on it is.
 func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
 	hints := m.stepHints(v, hidden)
-	if o := m.ob; o != nil && o.overflow && !focusing(v) { // before how to leave, which is the last
+	if o := m.ob; o != nil && o.overflow && (!focusing(v) || o.free || v != viewForm) { // where only a button has the focus, they scroll // before how to leave, which is the last
 		key := setupKeys.pair(setupUp, setupDown) + " " + setupKeys.shown(setupPageUp) + "/" + setupKeys.shown(setupPageDn)
 		scroll := hint{key: key, label: m.p.T("tui.scroll"), do: setupPageDn}
 		hints = append(hints[:len(hints)-1], scroll, hints[len(hints)-1])
@@ -159,19 +160,19 @@ func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 	f := o.focused(m)
 	next := m.p.T("tui.setup.next")
 	// The way on is named right after the key for the focus: Tab, to the button that goes
-	// on, or from Back, ← to it. Where they do not fit, the names of the buttons alone.
-	onward, button := m.p.T("tui.setup.to_next"), m.p.T("tui.setup.next_button")
+	// on, or from Back, ← to it. It is never shortened, as "Tab Install" would read as if
+	// Tab installed: the others are, to make room for it.
+	onward := m.p.T("tui.setup.to_next")
 	switch {
 	case o.current(m) == stepSummary && m.recovering():
-		onward, button = m.p.T("tui.setup.to_recover"), m.p.T("tui.setup.recover")
+		onward = m.p.T("tui.setup.to_recover")
 	case o.current(m) == stepSummary:
-		onward, button = m.p.T("tui.setup.to_install"), m.p.T("tui.setup.install")
+		onward = m.p.T("tui.setup.to_install")
 	}
 	way := setupKeys.hint(setupZone, onward).kept()
 	if f.kind == fieldBack {
 		way = setupKeys.hint(setupLess, onward).kept()
 	}
-	way.short = button
 	switch {
 	case hidden:
 	case f.kind == fieldList:
@@ -180,7 +181,9 @@ func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept(), way,
 			setupKeys.hint(setupNext, next)) // the way on is named already
 	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA: // Enter marks it too
-		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept(), way)
+		mark := setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept()
+		mark.short = m.p.T("tui.setup.mark_short") // "☐/☑" where "marcar" leaves no room for the way on
+		hints = append(hints, mark, way)
 	case f.kind == fieldBack:
 		hints = append(hints, enter(m.p.T("tui.back")), way)
 	case f.kind == fieldInstall && o.current(m) != stepSummary:

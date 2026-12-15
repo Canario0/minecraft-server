@@ -708,9 +708,7 @@ func TestOnboardingFocusInSight(t *testing.T) {
 		if r.m.ob.step != 3 {
 			t.Fatalf("%dx%d: on step %d", w, h, r.m.ob.step+1)
 		}
-		for range 5 {
-			r.keys("down")
-		}
+		r.keys("down", "down", "down") // one more would scroll past it, to what is below
 		sees("Hardcore", "Space mark")
 		if n := r.setups(s); n != 0 {
 			t.Errorf("%dx%d: %d setups", w, h, n)
@@ -842,13 +840,17 @@ func TestPageMovesTheFocus(t *testing.T) {
 	r.keys("enter")
 	r.step(2, 5)
 	choice := r.m.ob.choice
-	r.keys("pgdown", "pgdown", "pgdown")
-	if f := r.m.ob.focused(r.m); f.kind != fieldTests || r.m.ob.hidden {
+	for range 2 { // three fields down, of two a page
+		r.keys("pgdown")
+	}
+	if f := r.m.ob.focused(r.m); f.kind != fieldTests || r.m.ob.hidden || r.m.ob.free {
 		t.Errorf("on %+v, hidden %v", f, r.m.ob.hidden)
 	}
 	r.shows("Include test versions")
-	r.keys("pgup", "pgup", "pgup")
-	if f := r.m.ob.focused(r.m); f.kind != fieldList || f.option != 0 || r.m.ob.choice != choice {
+	for range 2 {
+		r.keys("pgup")
+	}
+	if f := r.m.ob.focused(r.m); f.kind != fieldList || f.option != 0 || r.m.ob.choice != choice || r.m.ob.free {
 		t.Errorf("on %+v, choice %d", f, r.m.ob.choice)
 	}
 	r.shows("26.3")
@@ -999,5 +1001,67 @@ func TestFocusWaitsForTheList(t *testing.T) {
 	r.until("the versions", func() bool { return r.m.ob.list() != nil })
 	if f := r.m.ob.focused(r.m); f.kind != fieldList || f.option != r.m.ob.choice {
 		t.Errorf("on %+v, the choice is %d", f, r.m.ob.choice)
+	}
+}
+
+// Past the first or the last that takes the focus, ↑↓ and PgUp/PgDn scroll the rest of
+// the text: at 40x10 the plan above the EULA can be read again before Install. Any other
+// key first brings back the focus, if it was not seen.
+func TestScrollPastTheFocus(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"up", "pgup"} {
+		s := newSetupService()
+		r := newRig(t, s, "en", 80, 24)
+		r.toSummary()
+		r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+		r.hides("Server")
+		for range 10 {
+			r.keys(key)
+		}
+		r.shows("This is what we are going to do", "Server")
+		if !r.m.ob.hidden {
+			t.Errorf("%s: the EULA is still seen\n%s", key, r.text())
+		}
+		r.keys("space") // only brings the focus back
+		if r.text(); r.m.ob.eula || r.m.ob.hidden {
+			t.Errorf("%s: marked %v, hidden %v", key, r.m.ob.eula, r.m.ob.hidden)
+		}
+		r.shows("☐ I accept")
+		for range 10 {
+			r.keys(map[string]string{"up": "down", "pgup": "pgdown"}[key])
+		}
+		r.shows("Nothing has been downloaded")
+		for range 10 {
+			r.keys(map[string]string{"up": "up", "pgup": "pgup"}[key])
+		}
+		r.shows("Server")
+		for range 20 {
+			r.keys(map[string]string{"up": "down", "pgup": "pgdown"}[key])
+		}
+		r.shows("Nothing has been downloaded")
+		r.keys("space", "space") // the first brings the focus back, if it is not seen
+		if !r.m.ob.eula {
+			t.Errorf("%s: not marked after the focus came back", key)
+		}
+	}
+}
+
+// The interrupted view at 40x10: its first lines are read with ↑, as its button is the
+// first and the last that takes the focus, and Enter on it brings it back first.
+func TestInterruptedScrolls(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.st.Setup = api.SetupInterrupted
+	r := newRig(t, s, "en", 40, 10)
+	r.shows("Start again")
+	r.hides("/opt/minecraft")
+	for range 10 {
+		r.keys("up")
+	}
+	r.shows("/opt/minecraft")
+	r.keys("enter") // only brings back the button
+	r.shows("Start again")
+	if r.m.popup != nil || r.m.ob.again || r.m.ob.free {
+		t.Errorf("Enter acted on a button not seen")
 	}
 }

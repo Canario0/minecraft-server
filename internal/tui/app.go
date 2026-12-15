@@ -236,6 +236,9 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.settings.seenButtons = false // until they are drawn at this size
+		if m.ob != nil {
+			m.ob.free = false // where the focus was seen is not known at this size
+		}
 		return m.console.resize(m)
 	case tea.ColorProfileMsg:
 		m.complete = lipgloss.Complete(msg.Profile)

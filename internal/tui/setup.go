@@ -48,8 +48,12 @@ type onboardingScreen struct {
 	watched  bool      // the installation of somebody else has been seen
 	ended    string    // what happened to it, if it ended without a server
 	hidden   bool      // what has the focus did not fit the last time it was drawn
-	rows     int       // how many rows of the step were seen, the last time
-	overflow bool      // and whether there were more
+	// Past the first or the last that takes the focus, ↑↓ and PgUp/PgDn scroll the rest
+	// of the text, away from the focus; free says so, and home is where it was seen.
+	free     bool
+	home     int
+	rows     int  // how many rows of the step were seen, the last time
+	overflow bool // and whether there were more
 }
 
 type listKey struct {
@@ -304,7 +308,7 @@ func (o *onboardingScreen) slot(m *model, f field) int {
 
 // arrive puts the focus where a step begins: on what is chosen in it, if it is a list.
 func (o *onboardingScreen) arrive(m *model) {
-	o.top, o.problem, o.hint = 0, "", ""
+	o.top, o.problem, o.hint, o.free = 0, "", "", false
 	o.at = field{kind: fieldList, option: o.chosen(m)}
 	// A list that is being read still gets the focus when it comes, not the box below it.
 	if all := o.fields(m); len(all) > 0 && !slices.Contains([]stepKind{stepType, stepVersion, stepAccess}, o.current(m)) {
@@ -421,6 +425,9 @@ func (o *onboardingScreen) loaders() []string {
 func (m *model) onboardingPressed(k tea.KeyPressMsg) tea.Cmd {
 	o := m.ob
 	a := setupKeys.action(k.String())
+	if m.unfree(a) {
+		return nil
+	}
 	if m.focusHidden() {
 		return m.onboardingAct(a)
 	}
@@ -442,10 +449,31 @@ func (m *model) onboardingAct(a action) tea.Cmd {
 	case toggleMouse:
 		return m.do(a)
 	case setupPageUp, setupPageDn, setupUp, setupDown:
+		by := map[action]int{setupPageUp: -page, setupPageDn: page, setupUp: -1, setupDown: 1}[a]
 		if !focusing(v) { // with nothing to focus, they move the text; else they move the focus
-			o.top = max(0, o.top+map[action]int{setupPageUp: -page, setupPageDn: page, setupUp: -1, setupDown: 1}[a]) // and at most the end, once drawn
+			o.top = max(0, o.top+by) // and at most the end, once drawn
 			return nil
 		}
+		if o.free || m.atEdge(a) { // where the focus can go no further, the text goes on
+			if !o.free {
+				m.page()
+				o.free, o.home = true, o.top
+			}
+			switch t := o.top + by; {
+			case o.top > o.home && t <= o.home, o.top < o.home && t >= o.home:
+				o.top = o.home
+			default:
+				o.top = max(0, t)
+			}
+			m.page() // at most the end
+			if o.top == o.home {
+				o.free = false // back where the focus is seen, as it was
+			}
+			return nil
+		}
+	}
+	if m.unfree(a) {
+		return nil
 	}
 	switch a {
 	case setupUp, setupDown, setupPageUp, setupPageDn, setupLess, setupMore, setupToggle, setupNext, setupZone, setupUnzone:
@@ -470,6 +498,40 @@ func (m *model) onboardingAct(a action) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// atEdge tells whether the focus can go no further the way a goes: from the first that
+// takes it up, from the last down, and from a button either way, as ↑↓ never leave it.
+func (m *model) atEdge(a action) bool {
+	o := m.ob
+	if m.onboardingView() != viewForm {
+		return true // only a button has it
+	}
+	f := o.focused(m)
+	all := o.fields(m)
+	if f.onButtons() || len(all) == 0 {
+		return true
+	}
+	i := o.slot(m, f)
+	if a == setupUp || a == setupPageUp {
+		return i <= 0
+	}
+	return i >= len(all)-1
+}
+
+// unfree brings the text back to the focus, before any key but those that scroll it: if
+// the focus was not seen, that is all the key does, and it says so.
+func (m *model) unfree(a action) bool {
+	o := m.ob
+	switch {
+	case o == nil || !o.free:
+		return false
+	case a == setupUp, a == setupDown, a == setupPageUp, a == setupPageDn, a == toggleMouse:
+		return false
+	}
+	hidden := m.focusHidden()
+	o.free, o.top = false, o.home
+	return hidden
 }
 
 // focusHidden tells whether what has the focus does not fit on the screen as it is now.
@@ -836,6 +898,7 @@ func (m *model) onboardingClick(t int) tea.Cmd {
 	if o == nil {
 		return nil
 	}
+	o.free = false // what is clicked was seen; the text follows the focus again
 	if v := m.onboardingView(); v != viewForm {
 		return m.onboardingButton(v)
 	}
