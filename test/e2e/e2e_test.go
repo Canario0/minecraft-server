@@ -153,30 +153,39 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		if journal := m.journal(t); !strings.Contains(journal, "mcsctl "+newVersion+" goes on from "+oldVersion) {
 			t.Errorf("the journal does not say that it went on:\n%s", journal)
 		}
-		guard := false
+		// The guard lives too short a time to be seen every time: the new service says in
+		// the journal that it ended it, and it must be gone. Where it was seen, it was that
+		// one, and ran as the service like everything else.
+		_, after, _ := strings.Cut(m.journal(t), "mcsctl "+newVersion+" goes on from "+oldVersion)
+		guard := regexp.MustCompile(`the guard of the change has ended \(PID (\d+)\)`).FindStringSubmatch(after)
+		if guard == nil {
+			t.Errorf("the journal does not say that the guard ended:\n%s", after)
+		} else if out, code := m.run(t, "cat /proc/"+guard[1]+"/status"); code == 0 {
+			t.Errorf("the guard is still there:\n%s", out)
+		}
 		for _, p := range seen {
-			guard = guard || strings.Contains(p, `read answer; [ "$answer" = ok ]`)
+			pid, cmd, _ := strings.Cut(p, " ")
+			if guard != nil && strings.Contains(cmd, `read answer; [ "$answer" = ok ]`) && pid != guard[1] {
+				t.Errorf("a guard %s was seen, and the journal says %s", pid, guard[1])
+			}
 			// What systemd has forked to set up the sandbox of a command, before it runs it.
-			if _, cmd, _ := strings.Cut(p, " "); strings.HasPrefix(cmd, "(") || strings.HasPrefix(cmd, "/usr/lib/systemd/systemd-executor ") {
+			if strings.HasPrefix(cmd, "(") || strings.HasPrefix(cmd, "/usr/lib/systemd/systemd-executor ") {
 				continue
 			}
 			if !strings.Contains(p, "Uid: "+m.uid+" ") || !strings.Contains(p, "NoNewPrivs: 1") {
 				t.Errorf("not as the service: %s", p)
 			}
 		}
-		// It lives while the new program starts, and has been seen in every run. The check
-		// is too quick to be seen: that it passed, the update shows.
-		if !guard {
-			t.Error("the guard was not seen")
-		}
 		// The service before ended its generator and waited for it: not running in the
-		// new one, which does not know it, nor left there to be collected.
+		// new one, which does not know it, nor left there to be collected. The unit may
+		// show two generators during the update: that one, frozen, and the one that the
+		// new service starts to learn them again, which ends by itself below.
 		if out, code := m.run(t, "cat /proc/"+gen+"/status"); code == 0 {
 			t.Errorf("the generator is still there:\n%s", out)
 		}
 		// And the new one learns them.
 		m.waitForCommands(t, game)
-		_, after, _ := strings.Cut(m.journal(t), "goes on from "+oldVersion)
+		_, after, _ = strings.Cut(m.journal(t), "goes on from "+oldVersion)
 		if !strings.Contains(after, "learnt the commands of Minecraft "+game) {
 			t.Errorf("the new service did not learn the commands:\n%s", after)
 		}

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -303,6 +304,12 @@ func TestReloadKeepsMinecraft(t *testing.T) {
 	}
 	if s.java() != java || !strings.Contains(m.logged(), fmt.Sprintf("goes on from 1.0.0; minecraft: running, PID %d\n", java)) {
 		t.Error("Minecraft has another PID")
+	}
+	// The guard is gone once the new one takes care of Minecraft, and the log says so.
+	if guard := regexp.MustCompile(`the guard of the change has ended \(PID (\d+)\)\n`).FindStringSubmatch(m.logged()); guard == nil {
+		t.Errorf("the log does not say that the guard ended:\n%s", m.logged())
+	} else if pid, _ := strconv.Atoi(guard[1]); syscall.Kill(pid, 0) != syscall.ESRCH {
+		t.Errorf("the guard %d is still there", pid)
 	}
 	s.answers()
 	if st, err := s.StatusWithPlayers(t.Context()); err != nil || st.Players == nil || !slices.Equal(st.Players.Names, []string{"Ana"}) {

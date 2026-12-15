@@ -396,14 +396,28 @@ func takeOver(ctx context.Context, p paths.Paths, version string, o options, in 
 		l.Printf("cannot take over, so Minecraft will stop: %s", english(err))
 		got.closeListener() // or the clients would wait for an answer
 		abandon(l, in.ChildPID, files[fileStdout], timeToSave(p))
-		in.Guard.Dismiss()
+		dismiss(l, in.Guard)
 		for _, f := range files { // the lock too, now that Minecraft has ended
 			f.Close()
 		}
 		return err
 	}
-	in.Guard.Dismiss()
+	dismiss(l, in.Guard)
 	return d.serve(ctx)
+}
+
+// dismiss ends the guard of a change, if there is one, and leaves in the log that it has
+// ended: it lives too short a time to be seen otherwise. Not as ", PID", which says
+// what Minecraft is in the log.
+func dismiss(l *log.Logger, g *handoff.Guard) {
+	if g == nil {
+		return
+	}
+	if err := g.Dismiss(); err != nil {
+		l.Printf("cannot collect the guard of the change (PID %d): %v", g.PID(), err)
+		return
+	}
+	l.Printf("the guard of the change has ended (PID %d)", g.PID())
 }
 
 // abandon makes Minecraft save and exit, and waits for it.
