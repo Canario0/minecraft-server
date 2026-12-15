@@ -15,7 +15,7 @@ import (
 
 func TestBaseline(t *testing.T) {
 	dir := t.TempDir()
-	if err := ApplyBaseline(dir); err != nil {
+	if err := ApplyBaseline(dir, false); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
@@ -38,7 +38,7 @@ func TestBaselineKeepsExistingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.properties")
 	os.WriteFile(path, []byte("motd=mine\n"), 0o644)
-	if err := ApplyBaseline(dir); !errors.Is(err, os.ErrExist) {
+	if err := ApplyBaseline(dir, false); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("err = %v, want ErrExist", err)
 	}
 	if data, _ := os.ReadFile(path); string(data) != "motd=mine\n" {
@@ -56,7 +56,7 @@ func parseMust(t *testing.T, data []byte) map[string]string {
 }
 
 func TestBaselineErrorsAreTranslatable(t *testing.T) {
-	err := ApplyBaseline(filepath.Join(t.TempDir(), "missing"))
+	err := ApplyBaseline(filepath.Join(t.TempDir(), "missing"), false)
 	var m interface{ Message() i18n.Message }
 	if !errors.As(err, &m) || m.Message().Key != "instance.cannot_write" {
 		t.Fatalf("err = %T %v", err, err)
@@ -101,7 +101,7 @@ func TestBaselineVictim(t *testing.T) {
 			select {}
 		}
 	}
-	t.Fatalf("not killed: %v", ApplyBaseline(dir))
+	t.Fatalf("not killed: %v", ApplyBaseline(dir, false))
 }
 
 func TestBaselineKilled(t *testing.T) {
@@ -139,7 +139,7 @@ func TestBaselineKilled(t *testing.T) {
 			if !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("server.properties is there: %q, %v", data, err)
 			}
-			if err := ApplyBaseline(dir); err != nil {
+			if err := ApplyBaseline(dir, false); err != nil {
 				t.Fatal(err)
 			}
 			wantBaseline(t, dir)
@@ -153,7 +153,7 @@ func TestBaselineWithoutHardLinks(t *testing.T) {
 	link = noLink
 
 	dir := t.TempDir()
-	if err := ApplyBaseline(dir); err != nil {
+	if err := ApplyBaseline(dir, false); err != nil {
 		t.Fatal(err)
 	}
 	wantBaseline(t, dir)
@@ -165,7 +165,7 @@ func TestBaselineWithoutHardLinks(t *testing.T) {
 		os.WriteFile(path, []byte("motd=mine\n"), 0o644)
 		return noLink(a, b)
 	}
-	if err := ApplyBaseline(dir); !errors.Is(err, os.ErrExist) {
+	if err := ApplyBaseline(dir, false); !errors.Is(err, os.ErrExist) {
 		t.Errorf("err = %v, want ErrExist", err)
 	}
 	if data, _ := os.ReadFile(path); string(data) != "motd=mine\n" || len(names(t, dir)) != 1 {
@@ -175,7 +175,7 @@ func TestBaselineWithoutHardLinks(t *testing.T) {
 	// Nothing works: there must be no file rather than a doubtful one.
 	link, renameNew = noLink, noLink
 	dir = t.TempDir()
-	if err := ApplyBaseline(dir); !errors.Is(err, syscall.EPERM) {
+	if err := ApplyBaseline(dir, false); !errors.Is(err, syscall.EPERM) {
 		t.Errorf("err = %v", err)
 	}
 	if got := names(t, dir); len(got) != 0 {
@@ -192,7 +192,7 @@ func TestBaselineAppearsAtTheLastMoment(t *testing.T) {
 		}
 	}
 	defer func() { atStep = nil }()
-	if err := ApplyBaseline(dir); !errors.Is(err, os.ErrExist) {
+	if err := ApplyBaseline(dir, false); !errors.Is(err, os.ErrExist) {
 		t.Errorf("err = %v, want ErrExist", err)
 	}
 	if data, _ := os.ReadFile(path); string(data) != "motd=mine\n" || len(names(t, dir)) != 1 {
@@ -205,7 +205,7 @@ func TestBaselineKeepsADanglingLink(t *testing.T) {
 	if err := os.Symlink("nowhere", filepath.Join(dir, "server.properties")); err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyBaseline(dir); !errors.Is(err, os.ErrExist) {
+	if err := ApplyBaseline(dir, false); !errors.Is(err, os.ErrExist) {
 		t.Errorf("err = %v, want ErrExist", err)
 	}
 }
@@ -217,7 +217,7 @@ func TestBaselineIsOnDisk(t *testing.T) {
 	syncFile = func(f *os.File) error { steps = append(steps, "sync file"); return f.Sync() }
 	syncFolder = func(f *os.File) error { steps = append(steps, "sync folder"); return f.Sync() }
 	atStep = func(s string) { steps = append(steps, s) }
-	if err := ApplyBaseline(dir); err != nil {
+	if err := ApplyBaseline(dir, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := strings.Join(steps, ", "), "created, sync file, written, placed, sync folder"; got != want {
@@ -229,7 +229,7 @@ func TestBaselineAtTheSameTime(t *testing.T) {
 	dir := t.TempDir()
 	var wg sync.WaitGroup
 	for range 20 {
-		wg.Go(func() { ApplyBaseline(dir) })
+		wg.Go(func() { ApplyBaseline(dir, false) })
 	}
 	wg.Wait()
 	wantBaseline(t, dir)
@@ -249,5 +249,70 @@ func TestIsLeftover(t *testing.T) {
 		if IsLeftover(e) {
 			t.Errorf("%s", e.Name())
 		}
+	}
+}
+
+// An open server lets in anybody who has its address; the rest stays private.
+func TestBaselineOpen(t *testing.T) {
+	dir := t.TempDir()
+	if err := ApplyBaseline(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"white-list": "false", "enforce-whitelist": "false", "enable-rcon": "false",
+		"enable-query": "false", "hide-online-players": "true",
+		"enforce-secure-profile": "false", "op-permission-level": "2",
+	}
+	for k, v := range want {
+		if got, err := Property(dir, k); err != nil || got != v {
+			t.Errorf("%s = %q, %v; want %q", k, got, err, v)
+		}
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "server.properties"))
+	if n := len(parseMust(t, data)); n != len(want) {
+		t.Errorf("%d keys, want %d", n, len(want))
+	}
+}
+
+func TestFoundServer(t *testing.T) {
+	server, m := newServer(t, "26.3", "26.3", "")
+	broken := t.TempDir()
+	write(t, filepath.Join(broken, "mcsctl.json"), []byte("{"))
+	for _, tt := range []struct {
+		name, dir, want string
+		manifest        Manifest
+	}{
+		{"missing", filepath.Join(t.TempDir(), "server"), "new", Manifest{}},
+		{"empty", t.TempDir(), "new", Manifest{}},
+		{"what a killed setup leaves", func() string {
+			dir := t.TempDir()
+			os.Mkdir(filepath.Join(dir, ".mcsctl"), 0o755)
+			write(t, filepath.Join(dir, tempPrefix+"1"), []byte("white-li"))
+			return dir
+		}(), "new", Manifest{}},
+		{"a server of mcsctl", server, "server", m},
+		{"a broken manifest", broken, "foreign", Manifest{}},
+		{"any file", func() string {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "notes.txt"), nil)
+			return dir
+		}(), "foreign", Manifest{}},
+		{".mcsctl that is a file", func() string {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, ".mcsctl"), nil)
+			return dir
+		}(), "foreign", Manifest{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, manifest, err := FoundServer(tt.dir)
+			if err != nil || got != tt.want || manifest != tt.manifest {
+				t.Errorf("%q, %+v, %v; want %q, %+v", got, manifest, err, tt.want, tt.manifest)
+			}
+		})
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	write(t, file, nil)
+	if got, _, err := FoundServer(file); err == nil {
+		t.Errorf("a file: %q", got)
 	}
 }

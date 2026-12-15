@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -10,7 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
@@ -18,6 +21,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 func request() api.SetupRequest {
@@ -125,7 +129,7 @@ func TestSetupValidatesFirst(t *testing.T) {
 		change func(*api.SetupRequest)
 		keys   []string
 	}{
-		{func(r *api.SetupRequest) { r.Loader = "paper" }, []string{"setup.loader"}},
+		{func(r *api.SetupRequest) { r.Loader = "forge" }, []string{"setup.loader"}},
 		{func(r *api.SetupRequest) { r.Loader = "" }, []string{"setup.loader"}},
 		{func(r *api.SetupRequest) { r.Version = "../26.3" }, []string{"loader.bad_version"}},
 		{func(r *api.SetupRequest) { r.Memory = "lots" }, []string{"setup.memory"}},
@@ -157,7 +161,7 @@ func TestSetupOverExistingServer(t *testing.T) {
 		change func(dir string) error
 		key    string
 	}{
-		{"valid", func(string) error { return nil }, "setup.exists"},
+		{"valid", func(string) error { return nil }, "setup.exists_unconfigured"},
 		{"broken manifest", func(dir string) error { return os.WriteFile(filepath.Join(dir, "mcsctl.json"), []byte("{"), 0o644) }, "loader.not_empty"},
 		{"another server", func(dir string) error { return os.Remove(filepath.Join(dir, "mcsctl.json")) }, "loader.not_empty"},
 	} {
@@ -437,5 +441,448 @@ func TestSetupKeepsTheMemoryIfTheBaselineFails(t *testing.T) {
 	must(t, r.Start(t.Context()))
 	if got := r.status().MaxHeapBytes; got != 768<<20 {
 		t.Errorf("heap %d", got)
+	}
+}
+
+// What a setup would find, in the status and in the options.
+func TestSetupState(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		prepare func(m *machine)
+		want    string
+		found   *api.Found
+	}{
+		{"no folder", func(*machine) {}, api.SetupNew, nil},
+		{"empty folder", func(m *machine) { must(t, os.Mkdir(m.p.ServerDir, 0o755)) }, api.SetupNew, nil},
+		{"what a killed setup leaves", func(m *machine) { must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, ".mcsctl"), 0o755)) }, api.SetupNew, nil},
+		{"a server without its settings", func(m *machine) {
+			m.install()
+			m.addProperty("level-name=mundo")
+			m.saveState(stoppedNow(t))
+		}, api.SetupRecover, &api.Found{Loader: "fabric", GameVersion: "26.3", World: "mundo"}},
+		{"any file", func(m *machine) {
+			must(t, os.Mkdir(m.p.ServerDir, 0o755))
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "notes.txt"), nil, 0o644))
+		}, api.SetupForeign, nil},
+		{"a broken manifest", func(m *machine) {
+			must(t, os.Mkdir(m.p.ServerDir, 0o755))
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
+		}, api.SetupForeign, nil},
+		{"a server with its settings", func(m *machine) {
+			m.install()
+			m.writeConfig("[server]\nmemory = \"1G\"\n")
+			m.saveState(stoppedNow(t))
+		}, "", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			tt.prepare(m)
+			r := m.boot()
+			if st := r.status(); st.Setup != tt.want {
+				t.Errorf("status %q, want %q", st.Setup, tt.want)
+			}
+			o, err := r.SetupOptions(t.Context(), "fabric", false)
+			must(t, err)
+			if o.State != tt.want || o.Dir != m.p.ServerDir || (o.Found == nil) != (tt.found == nil) || o.Found != nil && *o.Found != *tt.found {
+				t.Errorf("options %+v, found %+v", o, o.Found)
+			}
+		})
+	}
+}
+
+// The owner wants a server whose settings are lost to go on working.
+func TestServerWithoutSettingsStarts(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	if st := r.until("running"); st.Setup != api.SetupRecover || !st.Configured {
+		t.Errorf("%+v", st)
+	}
+}
+
+func (m *machine) addProperty(line string) {
+	m.t.Helper()
+	f, err := os.OpenFile(filepath.Join(m.p.ServerDir, "server.properties"), os.O_APPEND|os.O_WRONLY, 0)
+	must(m.t, err)
+	defer f.Close()
+	_, err = fmt.Fprintln(f, line)
+	must(m.t, err)
+}
+
+func TestSetupOptions(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r := m.boot()
+	o, err := r.SetupOptions(t.Context(), "fabric", false)
+	must(t, err)
+	total, _ := totalMemory()
+	if !slices.Equal(o.Loaders, []string{"fabric", "paper", "vanilla"}) || o.Loader != "fabric" || !slices.Equal(o.Versions, []string{"26.3", "26.2"}) ||
+		o.VersionsError != nil || o.MemoryDefault != defaultMemory() || o.MemoryTotal != total || o.MemoryTotal == 0 || o.State != api.SetupNew {
+		t.Errorf("%+v", o)
+	}
+	if empty, err := r.SetupOptions(t.Context(), "", false); err != nil || empty.Loader != "fabric" || !slices.Equal(empty.Versions, o.Versions) {
+		t.Errorf("without a loader: %+v, %v", empty, err)
+	}
+	for _, name := range []string{"forge", "Fabric", "../fabric"} {
+		_, err = r.SetupOptions(t.Context(), name, false)
+		var e *api.Error
+		if !errors.As(err, &e) || e.Code != http.StatusBadRequest || e.Msgs[0].Key != "setup.loader" ||
+			!strings.Contains(api.Text(i18n.New("en"), err), "fabric, paper, vanilla") {
+			t.Errorf("%s: %#v", name, err)
+		}
+	}
+
+	// At most ten, the newest.
+	m = newMachine(t)
+	var list []string
+	for i := 30; i > 18; i-- {
+		list = append(list, fmt.Sprintf(`{"version": "26.%d", "stable": true}`, i))
+	}
+	m.down.games = "[" + strings.Join(list, ", ") + "]"
+	o, err = m.boot().SetupOptions(t.Context(), "fabric", false)
+	if err != nil || len(o.Versions) != api.MaxVersions || o.Versions[0] != "26.30" || o.Versions[9] != "26.21" {
+		t.Errorf("%v, %v", o.Versions, err)
+	}
+	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder of the server: %v", err)
+	}
+}
+
+// The lists are kept for a while: the onboarding asks for them on every screen,
+// and Paper's take one request for each game version.
+func TestSetupOptionsAreKept(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	now := time.Now()
+	var clock sync.Mutex
+	m.o.now = func() time.Time { clock.Lock(); defer clock.Unlock(); return now }
+	r := m.boot()
+	ask := func(unstable bool) []string {
+		o, err := r.SetupOptions(t.Context(), "fabric", unstable)
+		must(t, err)
+		return o.Versions
+	}
+	first := ask(false)
+	hits := m.down.requests()
+	if again := ask(false); !slices.Equal(again, first) || m.down.requests() != hits {
+		t.Errorf("asked again: %v, %d requests", again, m.down.requests()-hits)
+	}
+	ask(true) // another list
+	if m.down.requests() == hits {
+		t.Error("the test versions were not asked for")
+	}
+	hits = m.down.requests()
+	clock.Lock()
+	now = now.Add(versionsKept + time.Second)
+	clock.Unlock()
+	ask(false)
+	if m.down.requests() == hits {
+		t.Error("a list that is old was kept")
+	}
+}
+
+// Review Focus 1: without the service of versions, the options say what failed
+// and can be asked again; nothing is written.
+func TestSetupOptionsOffline(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.down.broken.Store(true)
+	r := m.boot()
+	o, err := r.SetupOptions(t.Context(), "fabric", false)
+	must(t, err)
+	var keys []string
+	for _, msg := range o.VersionsError {
+		keys = append(keys, msg.Key)
+	}
+	if len(o.Versions) != 0 || !slices.Equal(keys, []string{"setup.versions_failed", "loader.http_status"}) || o.MemoryDefault == "" {
+		t.Fatalf("%+v", o)
+	}
+	text := i18n.New("en").M(o.VersionsError[0])
+	if !strings.Contains(text, "Fabric") || !strings.Contains(text, "again") {
+		t.Errorf("%q", text)
+	}
+	if text := i18n.New("en").M(o.VersionsError[1]); !strings.Contains(text, "503") {
+		t.Errorf("%q", text)
+	}
+	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder of the server: %v", err)
+	}
+	if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the config: %v", err)
+	}
+	// A failure is not kept.
+	m.down.broken.Store(false)
+	if o, err := r.SetupOptions(t.Context(), "fabric", false); err != nil || !slices.Equal(o.Versions, []string{"26.3", "26.2"}) || o.VersionsError != nil {
+		t.Errorf("again: %+v, %v", o, err)
+	}
+}
+
+// Test versions only with the opt-in, for each loader.
+func TestSetupOptionsUnstable(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r := m.boot()
+	for _, tt := range []struct {
+		loader           string
+		stable, unstable []string
+	}{
+		{"fabric", []string{"26.3", "26.2"}, []string{"26.4-rc-1", "26.3", "26.2"}},
+		{"vanilla", []string{"26.3", "26.2"}, []string{"26.4-snapshot-1", "26.3", "26.2"}},
+	} {
+		o, err := r.SetupOptions(t.Context(), tt.loader, false)
+		if err != nil || !slices.Equal(o.Versions, tt.stable) {
+			t.Errorf("%s: %v, %v", tt.loader, o.Versions, err)
+		}
+		o, err = r.SetupOptions(t.Context(), tt.loader, true)
+		if err != nil || !slices.Equal(o.Versions, tt.unstable) {
+			t.Errorf("%s with test versions: %v, %v", tt.loader, o.Versions, err)
+		}
+	}
+	// And a setup of one needs it too.
+	req := request()
+	req.Version = "26.4-rc-1"
+	_, err := r.setup(req)
+	wantKey(t, err, "loader.unstable")
+	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder of the server: %v", err)
+	}
+	_, err = r.SetupPlan(t.Context(), "fabric", "26.4-rc-1", false)
+	wantKey(t, err, "loader.unstable")
+}
+
+// onlyJava25 is a machine with Java 25 and no other.
+func onlyJava25(major int) (string, error) {
+	if major > 25 {
+		return "", &supervisor.MissingJavaError{Major: major}
+	}
+	return "/usr/lib/jvm/java-25/bin/java", nil
+}
+
+func TestSetupPlanJava(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.findJava = onlyJava25
+	m.down.java = 29
+	r := m.boot()
+	p, err := r.SetupPlan(t.Context(), "fabric", "26.3", false)
+	must(t, err)
+	want := api.SetupPlan{Loader: "fabric", Version: "26.3", Build: "0.20.1", JavaMajor: 29, JavaHint: "sudo apt install openjdk-29-jre-headless"}
+	if p != want {
+		t.Errorf("got %+v\nwant %+v", p, want)
+	}
+	// The newest, without a version.
+	if p, err := r.SetupPlan(t.Context(), "fabric", "", false); err != nil || p.Version != "26.3" {
+		t.Errorf("%+v, %v", p, err)
+	}
+	req := request()
+	req.Version = "26.3"
+	_, err = r.setup(req)
+	wantKey(t, err, "supervisor.java_missing")
+	for _, path := range m.down.hits {
+		if strings.HasPrefix(path, "/jar/") || strings.HasSuffix(path, "/server/jar") {
+			t.Errorf("it downloaded %s", path)
+		}
+	}
+	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder of the server: %v", err)
+	}
+
+	m.down.java = 25
+	if p, err := r.SetupPlan(t.Context(), "fabric", "26.3", false); err != nil || !p.JavaFound || p.JavaHint != "" || p.JavaMajor != 25 {
+		t.Errorf("%+v, %v", p, err)
+	}
+	for _, tt := range []struct{ loader, version, key string }{
+		{"forge", "26.3", "setup.loader"},
+		{"fabric", "../26.3", "loader.bad_version"},
+	} {
+		_, err := r.SetupPlan(t.Context(), tt.loader, tt.version, false)
+		var e *api.Error
+		if !errors.As(err, &e) || e.Code != http.StatusBadRequest || e.Msgs[0].Key != tt.key {
+			t.Errorf("%s %s: %#v", tt.loader, tt.version, err)
+		}
+	}
+}
+
+func TestSetupOpen(t *testing.T) {
+	t.Parallel()
+	for _, open := range []bool{true, false} {
+		t.Run(fmt.Sprint(open), func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			req := request()
+			req.Open = open
+			_, err := m.boot().setup(req)
+			must(t, err)
+			for _, key := range []string{"white-list", "enforce-whitelist"} {
+				if v, err := instance.Property(m.p.ServerDir, key); err != nil || v != fmt.Sprint(!open) {
+					t.Errorf("%s=%q, %v", key, v, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSetupRecover(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	before, hits := tree(t, m.p.ServerDir), m.down.requests()
+	var got []api.Progress
+	err := r.Setup(t.Context(), api.SetupRequest{Recover: true, Memory: "3G"}, func(p api.Progress) { got = append(got, p) })
+	must(t, err)
+	if want := "recovered memory"; steps(got) != want {
+		t.Errorf("steps %s, want %s", steps(got), want)
+	}
+	c, _, err := config.Load(m.p.Config)
+	if err != nil || c.Server.Memory != "3G" {
+		t.Errorf("memory %q, %v", c.Server.Memory, err)
+	}
+	if after := tree(t, m.p.ServerDir); !maps.Equal(before, after) {
+		t.Error("the server changed")
+	}
+	if n := m.down.requests() - hits; n != 0 {
+		t.Errorf("%d requests", n)
+	}
+	if v, err := instance.ReadManifest(m.p.ServerDir); err != nil || v.GameVersion != "26.3" {
+		t.Errorf("%+v, %v", v, err)
+	}
+	st := r.status()
+	if st.Setup != "" || st.MaxHeapBytes != 3<<30 || len(st.History) != 1 || st.History[0].Action != "setup" || st.History[0].Detail != "recover" {
+		t.Errorf("%+v", st)
+	}
+	// Now there is nothing to keep.
+	_, err = r.setup(api.SetupRequest{Recover: true})
+	wantKey(t, err, "setup.recover_configured")
+	must(t, r.Start(t.Context()))
+}
+
+func TestSetupRecoverOnlyWhereThereIsAServer(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		prepare func(m *machine)
+		key     string
+	}{
+		{"new", func(*machine) {}, "setup.recover_new"},
+		{"foreign", func(m *machine) {
+			must(t, os.Mkdir(m.p.ServerDir, 0o755))
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "notes.txt"), nil, 0o644))
+		}, "setup.recover_foreign"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			tt.prepare(m)
+			r := m.boot()
+			_, err := r.setup(api.SetupRequest{Recover: true})
+			wantKey(t, err, tt.key)
+			var e *api.Error
+			if !errors.As(err, &e) || e.Code != http.StatusConflict {
+				t.Errorf("%#v", err)
+			}
+			if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the config: %v", err)
+			}
+			if m.down.requests() != 0 || len(r.status().History) != 0 {
+				t.Errorf("%v %v", m.down.hits, r.status().History)
+			}
+		})
+	}
+	// It takes nothing but the memory.
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	for _, req := range []api.SetupRequest{
+		{Recover: true, Loader: "fabric"}, {Recover: true, Version: "26.2"}, {Recover: true, Admin: "Ana"},
+		{Recover: true, Open: true}, {Recover: true, Unstable: true},
+	} {
+		_, err := r.setup(req)
+		wantKey(t, err, "setup.recover_only_memory")
+	}
+	_, err := r.setup(api.SetupRequest{Recover: true, Memory: "lots"})
+	wantKey(t, err, "setup.memory")
+	if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the config: %v", err)
+	}
+}
+
+// "setup" over a folder with a server changes nothing.
+func TestSetupNeverOverAnother(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		prepare func(m *machine)
+		key     string
+	}{
+		{"foreign", func(m *machine) {
+			must(t, os.Mkdir(m.p.ServerDir, 0o755))
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "server.jar"), []byte("someone's"), 0o644))
+		}, "loader.not_empty"},
+		{"recover", func(m *machine) { m.install(); m.saveState(stoppedNow(t)) }, "setup.exists_unconfigured"},
+		{"configured", func(m *machine) {
+			m.install()
+			m.writeConfig("[server]\nmemory = \"1G\"\n")
+			m.saveState(stoppedNow(t))
+		}, "setup.exists"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			tt.prepare(m)
+			r := m.boot()
+			before, hits := tree(t, m.p.ServerDir), m.down.requests()
+			config, _ := os.ReadFile(m.p.Config)
+			for _, version := range []string{"", "26.2"} {
+				req := request()
+				req.Version = version
+				_, err := r.setup(req)
+				wantKey(t, err, tt.key)
+				if code := statusOf(err); code != http.StatusConflict {
+					t.Errorf("status %d, %v", code, err)
+				}
+				if tt.name == "recover" && !strings.Contains(err.Error(), "mcsctl setup --recover") {
+					t.Errorf("%v", err)
+				}
+			}
+			if after := tree(t, m.p.ServerDir); !maps.Equal(before, after) {
+				t.Error("something changed")
+			}
+			if now, _ := os.ReadFile(m.p.Config); string(now) != string(config) {
+				t.Error("the config changed")
+			}
+			if n := m.down.requests() - hits; n != 0 {
+				t.Errorf("%d requests: %v", n, m.down.hits[hits:])
+			}
+		})
+	}
+}
+
+// statusOf is the HTTP status of an error of the client.
+func statusOf(err error) int {
+	var e *api.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return 0
+}
+
+func TestControlWithoutServer(t *testing.T) {
+	t.Parallel()
+	r := newMachine(t).boot()
+	for name, do := range map[string]func(context.Context) error{
+		"start": r.Start, "restart": usual(r.Restart),
+		"cmd": func(ctx context.Context) error { _, err := r.Command(ctx, "list"); return err },
+	} {
+		err := do(t.Context())
+		wantKey(t, err, "daemon.not_configured")
+		if !strings.Contains(api.Text(i18n.New("en"), err), "mcsctl setup") || !strings.Contains(api.Text(i18n.New("es"), err), "mcsctl setup") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

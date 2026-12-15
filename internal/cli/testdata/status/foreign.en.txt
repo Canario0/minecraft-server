@@ -1,0 +1,2 @@
+○ Not configured
+the folder of the server has files that mcsctl did not install, and it never creates a server over them; move them away, then: mcsctl setup

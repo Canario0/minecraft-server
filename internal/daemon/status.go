@@ -42,6 +42,11 @@ func (d *daemon) Status(players bool) api.Status {
 	case !errors.Is(err, os.ErrNotExist) && st.Reason.Key == "":
 		st.Reason = api.Messages(err)[0]
 	}
+	setup, _, err := d.setupState()
+	st.Setup = setup
+	if err != nil && st.Reason.Key == "" {
+		st.Reason = api.Messages(err)[0]
+	}
 	return st
 }
 

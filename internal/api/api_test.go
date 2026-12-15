@@ -52,8 +52,11 @@ type fakeBackend struct {
 	act    func(name string) error
 	lines  []string
 	setup  func(ctx context.Context, r SetupRequest, on func(Progress)) error
-	logs   func(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
-	follow func(ctx context.Context, emit func(logs.Line) error) error // also for searches
+	// options and plan answer for SetupOptions and SetupPlan.
+	options func(loader string, unstable bool) (SetupOptions, error)
+	plan    func(loader, version string, unstable bool) (SetupPlan, error)
+	logs    func(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
+	follow  func(ctx context.Context, emit func(logs.Line) error) error // also for searches
 	// completion is what it answers, and wanted counts the questions.
 	completion atomic.Pointer[complete.Data]
 	wanted     atomic.Int32
@@ -112,6 +115,14 @@ func (b *fakeBackend) Completion() *complete.Data {
 func (b *fakeBackend) Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error {
 	b.called("setup by %s", user)
 	return b.setup(ctx, r, on)
+}
+
+func (b *fakeBackend) SetupOptions(_ context.Context, loader string, unstable bool) (SetupOptions, error) {
+	return b.options(loader, unstable)
+}
+
+func (b *fakeBackend) SetupPlan(_ context.Context, loader, version string, unstable bool) (SetupPlan, error) {
+	return b.plan(loader, version, unstable)
 }
 
 // syncBuffer is a log that can be read while it is written.
@@ -531,6 +542,63 @@ func TestSetupStreams(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v", got)
+	}
+}
+
+func TestSetupOptions(t *testing.T) {
+	want := SetupOptions{
+		State: SetupRecover, Dir: "/opt/minecraft", Loaders: []string{"fabric", "paper"}, Loader: "paper",
+		VersionsError: []i18n.Message{{Key: "setup.versions_failed", Args: []string{"Paper"}}},
+		MemoryTotal:   8 << 30, MemoryDefault: "6G", Found: &Found{Loader: "fabric", GameVersion: "26.3", World: "mundo"},
+	}
+	var asked []string
+	b := &fakeBackend{options: func(loader string, unstable bool) (SetupOptions, error) {
+		asked = append(asked, fmt.Sprint(loader, " ", unstable))
+		if loader == "x&y" {
+			return SetupOptions{}, Fail(http.StatusBadRequest, "loader.unknown", loader)
+		}
+		return want, nil
+	}}
+	c := Dial(serve(t, b).socket)
+	got, err := c.SetupOptions(t.Context(), "paper", true)
+	must(t, err)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if _, err := c.SetupOptions(t.Context(), "", false); err != nil {
+		t.Error(err)
+	}
+	_, err = c.SetupOptions(t.Context(), "x&y", false)
+	var e *Error
+	if !errors.As(err, &e) || e.Code != http.StatusBadRequest || e.Msgs[0].Key != "loader.unknown" {
+		t.Errorf("got %#v", err)
+	}
+	if want := []string{"paper true", " false", "x&y false"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+}
+
+func TestSetupPlan(t *testing.T) {
+	want := SetupPlan{Loader: "paper", Version: "26.4-snapshot-2", Build: "11", Unstable: true, JavaMajor: 29, JavaHint: "sudo apt install openjdk-29-jre-headless"}
+	var asked []string
+	b := &fakeBackend{plan: func(loader, version string, unstable bool) (SetupPlan, error) {
+		asked = append(asked, fmt.Sprint(loader, " ", version, " ", unstable))
+		return want, nil
+	}}
+	c := Dial(serve(t, b).socket)
+	got, err := c.SetupPlan(t.Context(), "paper", "26.4-snapshot-2", true)
+	if err != nil || got != want {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := c.SetupPlan(t.Context(), "fabric", "", false); err != nil {
+		t.Error(err)
+	}
+	if want := []string{"paper 26.4-snapshot-2 true", "fabric  false"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+	s := serve(t, b)
+	if resp, _ := s.raw(t, "POST", "/v1/setup/plan", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d", resp.StatusCode)
 	}
 }
 

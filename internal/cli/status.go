@@ -117,8 +117,13 @@ func (a *app) printStatus(st api.Status) {
 	for _, r := range rows {
 		a.line(fmt.Sprintf("%-*s%s", width, r[0], r[1]))
 	}
-	if unconfigured {
+	switch {
+	case st.Setup == api.SetupForeign:
+		a.line(a.text.T("cli.setup_foreign"))
+	case unconfigured:
 		a.line(a.text.T("daemon.not_configured"))
+	case st.Setup == api.SetupRecover:
+		a.line("! " + a.text.T("cli.setup_recover"))
 	}
 	if left, ok := present.Countdown(st, time.Now()); ok {
 		a.line(a.text.T("cli."+st.Operation.Name+"s_in", left))

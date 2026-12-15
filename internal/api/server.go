@@ -50,6 +50,10 @@ type Backend interface {
 	Completion() *complete.Data
 	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
 	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
+	// SetupOptions and SetupPlan only read what the loaders publish. An empty loader
+	// is the first one, and an empty version the newest. ctx ends if the client leaves.
+	SetupOptions(ctx context.Context, loader string, unstable bool) (SetupOptions, error)
+	SetupPlan(ctx context.Context, loader, version string, unstable bool) (SetupPlan, error)
 	// These are the functions of package logs: Matching, or Before if q is zero,
 	// FollowUntil and Search. ctx ends if the client leaves or the server shuts
 	// down. Follow only returns nil when there will be no more lines.
@@ -134,6 +138,9 @@ var routes = map[string]route{
 	"/v1/command":    {"POST", (*handler).command},
 	"/v1/completion": {"GET", (*handler).completion},
 	"/v1/setup":      {"POST", (*handler).setup},
+
+	"/v1/setup/options": {"GET", (*handler).setupOptions},
+	"/v1/setup/plan":    {"GET", (*handler).setupPlan},
 
 	"/v1/logs":        {"GET", (*handler).logs},
 	"/v1/logs/follow": {"GET", (*handler).follow},
@@ -369,6 +376,32 @@ func (h *handler) setup(w *response, r *request) error {
 	if err == nil {
 		send(Progress{Done: true})
 	}
+	return nil
+}
+
+func (h *handler) setupOptions(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	o, err := h.b.SetupOptions(r.Context(), v.Get("loader"), v.Get("unstable") == "1")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, o)
+	return nil
+}
+
+func (h *handler) setupPlan(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	p, err := h.b.SetupPlan(r.Context(), v.Get("loader"), v.Get("version"), v.Get("unstable") == "1")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, p)
 	return nil
 }
 

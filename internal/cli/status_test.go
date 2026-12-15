@@ -47,6 +47,8 @@ func statuses() map[string]struct {
 	empty.Players = &api.Players{Max: 20, Names: []string{}}
 	failed := up("failed", time.Hour)
 	failed.Reason = msg("supervisor.port_in_use", "25565")
+	recover := running // it starts without its settings
+	recover.Setup = api.SetupRecover
 	restarting := up("starting", 3*time.Second)
 	restarting.Reason = msg("supervisor.crashed", "1")
 	return map[string]expected{
@@ -57,6 +59,8 @@ func statuses() map[string]struct {
 		"failed":       {failed, 4},
 		"restarting":   {restarting, 3},
 		"unconfigured": {api.Status{Phase: "stopped", Since: time.Now(), MaxHeapBytes: 1}, 3},
+		"recover":      {recover, 0},
+		"foreign":      {api.Status{Phase: "stopped", Since: time.Now(), MaxHeapBytes: 1, Setup: api.SetupForeign}, 3},
 		"broken": {api.Status{
 			Phase: "stopped", Since: time.Now(), Reason: msg("instance.bad_manifest", "/opt/minecraft/mcsctl.json", "loader"),
 		}, 4},

@@ -285,6 +285,9 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 		return nil, api.Fail(http.StatusBadRequest, "daemon.control_chars")
 	}
 	if d.sup.Snapshot().Phase != supervisor.Running {
+		if _, err := d.manifest(); err != nil {
+			return nil, err // there is no server
+		}
 		return nil, supervisor.ErrNotRunning
 	}
 	// First of all, because with it a handoff waits for the answer.

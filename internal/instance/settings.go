@@ -46,16 +46,28 @@ func IsLeftover(e fs.DirEntry) bool {
 	return e.Type().IsRegular() && strings.HasPrefix(e.Name(), tempPrefix)
 }
 
-// ApplyBaseline creates server.properties in dir with the baseline settings. It
-// fails, wrapping os.ErrExist, if the file is already there. It never leaves a
-// partial one, which would start a server without a whitelist.
-func ApplyBaseline(dir string) error {
+// openBaseline is the baseline without a whitelist: anybody who has the address of the
+// server can join.
+const openBaseline = `white-list=false
+enforce-whitelist=false
+enforce-secure-profile=false
+enable-rcon=false
+enable-query=false
+hide-online-players=true
+op-permission-level=2
+`
+
+// ApplyBaseline creates server.properties in dir with the baseline settings,
+// or with open ones if open: the same but without a whitelist. It fails,
+// wrapping os.ErrExist, if the file is already there. It never leaves a partial
+// one, which would start a server without a whitelist.
+func ApplyBaseline(dir string, open bool) error {
 	path := filepath.Join(dir, "server.properties")
 	if _, err := os.Lstat(path); err == nil {
 		return unwritable(path, os.ErrExist)
 	}
 	removeLeftovers(dir)
-	tmp, err := writeBaseline(dir)
+	tmp, err := writeBaseline(dir, open)
 	if err != nil {
 		return unwritable(path, err)
 	}
@@ -94,13 +106,17 @@ func removeLeftovers(dir string) {
 }
 
 // writeBaseline puts the settings, safe on disk, in a temporary file in dir.
-func writeBaseline(dir string) (name string, err error) {
+func writeBaseline(dir string, open bool) (name string, err error) {
 	f, err := os.CreateTemp(dir, tempPrefix+"*")
 	if err != nil {
 		return "", err
 	}
 	step("created")
-	_, err = f.WriteString(baseline)
+	text := baseline
+	if open {
+		text = openBaseline
+	}
+	_, err = f.WriteString(text)
 	if err == nil {
 		err = f.Chmod(0o644)
 	}
@@ -115,4 +131,33 @@ func writeBaseline(dir string) (name string, err error) {
 		return "", err
 	}
 	return f.Name(), nil
+}
+
+// FoundServer says what there is in dir: "new" when there is nothing (dir is
+// missing, empty, or has only what a killed setup leaves), "server" when there
+// is a server of mcsctl, whose valid manifest is m, and "foreign" when there is
+// anything else, also a manifest that is not valid. err is for a dir that cannot
+// be read.
+func FoundServer(dir string) (state string, m Manifest, err error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "new", m, nil
+	}
+	if err != nil {
+		return "", m, unreadable(dir, err)
+	}
+	m, err = ReadManifest(dir)
+	switch {
+	case err == nil:
+		return "server", m, nil
+	case !errors.Is(err, os.ErrNotExist):
+		return "foreign", Manifest{}, nil
+	}
+	for _, e := range entries {
+		// Those are what a killed setup leaves.
+		if !(e.Name() == ".mcsctl" && e.IsDir()) && !IsLeftover(e) {
+			return "foreign", m, nil
+		}
+	}
+	return "new", m, nil
 }

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"syscall"
@@ -110,6 +111,33 @@ func (c *Client) Completion(ctx context.Context) (*complete.Data, error) {
 		return nil, nil
 	}
 	return r.Data, err
+}
+
+// SetupOptions returns what a setup can choose from, with the versions of loader,
+// or of the first one if it is empty. With unstable they include test versions.
+func (c *Client) SetupOptions(ctx context.Context, loader string, unstable bool) (SetupOptions, error) {
+	var o SetupOptions
+	err := c.call(ctx, http.MethodGet, "/v1/setup/options?"+setupParams(loader, "", unstable), nil, &o)
+	return o, err
+}
+
+// SetupPlan returns what a setup of version with loader would install, without
+// installing anything. An empty version is the newest.
+func (c *Client) SetupPlan(ctx context.Context, loader, version string, unstable bool) (SetupPlan, error) {
+	var p SetupPlan
+	err := c.call(ctx, http.MethodGet, "/v1/setup/plan?"+setupParams(loader, version, unstable), nil, &p)
+	return p, err
+}
+
+func setupParams(loader, version string, unstable bool) string {
+	v := url.Values{"loader": {loader}}
+	if version != "" {
+		v.Set("version", version)
+	}
+	if unstable {
+		v.Set("unstable", "1")
+	}
+	return v.Encode()
 }
 
 // Setup creates a server, calling on with each step and each warning. It goes on
