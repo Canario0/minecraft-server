@@ -120,6 +120,8 @@ func (a *app) printStatus(st api.Status) {
 	switch {
 	case st.Setup == api.SetupForeign:
 		a.line(a.text.T("cli.setup_foreign"))
+	case st.Setup == api.SetupInterrupted:
+		a.line(a.text.T("cli.setup_interrupted"))
 	case unconfigured:
 		a.line(a.text.T("daemon.not_configured"))
 	case st.Setup == api.SetupRecover:

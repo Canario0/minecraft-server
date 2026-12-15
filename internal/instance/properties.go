@@ -287,7 +287,7 @@ func edit(dir string, base Revision, change func([]byte) ([]byte, error)) error 
 	path := filepath.Join(dir, "server.properties")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) && base == "" {
-		if err := ApplyBaseline(dir, false); errors.Is(err, os.ErrExist) {
+		if err := ApplyBaseline(dir, false, false); errors.Is(err, os.ErrExist) {
 			return ErrChanged
 		} else if err != nil {
 			return err

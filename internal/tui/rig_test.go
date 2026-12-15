@@ -51,6 +51,11 @@ type service struct {
 	epoch   string         // the name of the log; the cursors of another one are stale
 	tree    *complete.Data // what completes the commands; nil if there is none yet
 	held    int            // questions for the status that wait now
+	// What the onboarding is told: see newSetupService. Each can be nil.
+	options  func(loader string, unstable bool) (api.SetupOptions, error)
+	plan     func(loader, version string, unstable bool) (api.SetupPlan, error)
+	progress []api.Progress // what a setup says, before it waits for waits["setup"]
+	setups   []api.SetupRequest
 }
 
 func newService() *service {
@@ -200,6 +205,71 @@ func (s *service) Completion(context.Context) (*complete.Data, error) {
 	return s.tree, nil
 }
 
+func (s *service) SetupOptions(_ context.Context, loader string, unstable bool) (api.SetupOptions, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, fmt.Sprintf("options %s %v", loader, unstable))
+	options, err := s.options, s.err
+	s.mu.Unlock()
+	if err != nil {
+		return api.SetupOptions{}, err
+	}
+	if options != nil {
+		return options(loader, unstable)
+	}
+	return usualOptions(loader, unstable), nil
+}
+
+// usualOptions are those of a machine with 16 GB and no server.
+func usualOptions(loader string, unstable bool) api.SetupOptions {
+	if loader == "" {
+		loader = "fabric"
+	}
+	versions := []string{"26.3", "26.2", "26.1"}
+	if unstable {
+		versions = []string{"26.4-rc-1", "26.3", "26.2"}
+	}
+	return api.SetupOptions{
+		State: api.SetupNew, Dir: "/opt/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
+		Versions: versions, MemoryTotal: 16 << 30, MemoryDefault: "14G",
+	}
+}
+
+func (s *service) SetupPlan(_ context.Context, loader, version string, unstable bool) (api.SetupPlan, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, fmt.Sprintf("plan %s %s %v", loader, version, unstable))
+	plan, err := s.plan, s.err
+	s.mu.Unlock()
+	if err != nil {
+		return api.SetupPlan{}, err
+	}
+	if plan != nil {
+		return plan(loader, version, unstable)
+	}
+	test := strings.Contains(version, "-")
+	if test && !unstable {
+		return api.SetupPlan{}, api.Fail(409, "loader.unstable", version)
+	}
+	return api.SetupPlan{Loader: loader, Version: version, Build: "0.20.1", Unstable: test, JavaMajor: 25, JavaFound: true}, nil
+}
+
+func (s *service) Setup(ctx context.Context, r api.SetupRequest, on func(api.Progress)) error {
+	s.mu.Lock()
+	s.setups = append(s.setups, r)
+	progress := slices.Clone(s.progress)
+	s.mu.Unlock()
+	for _, p := range progress {
+		on(p)
+	}
+	return s.do(ctx, "setup")
+}
+
+// requests are the setups that have been asked for.
+func (s *service) requests() []api.SetupRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.setups)
+}
+
 func (s *service) Logs(ctx context.Context, before *logs.Cursor, n int) (logs.Page, error) {
 	return s.LogsMatching(ctx, before, logs.Query{}, n)
 }
@@ -295,10 +365,21 @@ func newRig(t *testing.T, s *service, lang string, w, h int) *rig {
 
 func newRigOn(t *testing.T, s *service, lang string, w, h int, first screen) *rig {
 	t.Helper()
+	return newRigWith(t, s, lang, w, h, Options{Console: first == console})
+}
+
+// newRigWith begins as Run does with o, but always with the mouse.
+func newRigWith(t *testing.T, s *service, lang string, w, h int, o Options) *rig {
+	t.Helper()
+	first := summary
+	if o.Console {
+		first = console
+	}
 	r := &rig{t: t, s: s, msgs: make(chan tea.Msg), time: time.Now()}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	r.m = newModel(ctx, s, i18n.New(lang), true)
+	r.m.wantSetup = o.Setup
 	r.m.now = func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.time }
 	r.m.t.poll, r.m.t.retry, r.m.t.batch, r.m.t.creep = 5*time.Millisecond, 5*time.Millisecond, time.Millisecond, time.Millisecond
 	r.m.t.typing = 0 // the clock of the tests only moves when they say: see TestWhatIsWrittenWithTheTwoIsNotForTheConsole

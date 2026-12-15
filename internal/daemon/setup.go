@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -110,7 +112,7 @@ func (d *daemon) setupState() (string, instance.Manifest, error) {
 	case found == "new":
 		return api.SetupNew, m, nil
 	case found == "foreign":
-		return api.SetupForeign, m, nil
+		return d.foreignOrInterrupted(), m, nil
 	}
 	// A configuration that cannot be read is a problem of its own, in the warnings.
 	_, err = os.Stat(d.p.Config)
@@ -118,13 +120,35 @@ func (d *daemon) setupState() (string, instance.Manifest, error) {
 	case found == "server" && errors.Is(err, os.ErrNotExist):
 		return api.SetupRecover, m, nil
 	case found == "broken" && errors.Is(err, os.ErrNotExist):
-		// Perhaps a setup killed while it placed the manifest: nothing says that
-		// what is there is a server, so nothing is created over it.
-		return api.SetupForeign, m, nil
+		return d.foreignOrInterrupted(), m, nil
 	}
 	// Our server, perhaps with a broken manifest, which the status gives as the
 	// reason: never somebody else's.
 	return "", m, nil
+}
+
+// foreignOrInterrupted tells the files of a setup that was cut short, perhaps by a
+// power cut while it placed them, from any others. Only the first ones can go away.
+func (d *daemon) foreignOrInterrupted() string {
+	if loader.Interrupted(d.p.ServerDir) {
+		return api.SetupInterrupted
+	}
+	return api.SetupForeign
+}
+
+// entries are the first names of what there is in dir that counts, and how many
+// there are.
+func entries(dir string) (names []string, n int) {
+	all, _ := os.ReadDir(dir) // sorted by name
+	for _, e := range all {
+		if instance.Unused(dir, e) {
+			continue
+		}
+		if n++; len(names) < api.MaxEntries {
+			names = append(names, e.Name())
+		}
+	}
+	return names, n
 }
 
 // SetupOptions does not fail if the versions cannot be listed: it says why, so
@@ -142,6 +166,9 @@ func (d *daemon) SetupOptions(ctx context.Context, name string, unstable bool) (
 	o := api.SetupOptions{
 		State: state, Dir: d.p.ServerDir, Loaders: d.o.loaders.Names(), Loader: l.Name(),
 		Versions: []string{}, MemoryTotal: total, MemoryDefault: defaultMemory(),
+	}
+	if state == api.SetupForeign {
+		o.Entries, o.EntryCount = entries(d.p.ServerDir)
 	}
 	if state == api.SetupRecover {
 		world, _ := instance.Property(d.p.ServerDir, "level-name") // the world is not what is asked
@@ -203,7 +230,7 @@ func validate(r api.SetupRequest, loaders []string) error {
 		}
 	}
 	if r.Recover {
-		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable, "setup.recover_only_memory")
+		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable && !r.Hardcore, "setup.recover_only_memory")
 	} else {
 		check(r.AcceptEULA, "setup.eula")
 		check(slices.Contains(loaders, r.Loader), "setup.loader", r.Loader, strings.Join(loaders, ", "))
@@ -225,7 +252,7 @@ func (d *daemon) checkNew() error {
 	switch {
 	case err != nil:
 		return err
-	case state == api.SetupNew:
+	case state == api.SetupNew, state == api.SetupInterrupted: // Install removes what it left
 		return nil
 	case state == api.SetupRecover:
 		return api.Fail(http.StatusConflict, "setup.exists_unconfigured", dir, m.GameVersion)
@@ -248,6 +275,8 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			return api.Fail(http.StatusConflict, "setup.recover_new", d.p.ServerDir)
 		case state == api.SetupForeign:
 			return api.Fail(http.StatusConflict, "setup.recover_foreign", d.p.ServerDir)
+		case state == api.SetupInterrupted:
+			return api.Fail(http.StatusConflict, "setup.recover_interrupted", d.p.ServerDir)
 		case state == "":
 			return api.Fail(http.StatusConflict, "setup.recover_configured", d.p.Config)
 		}
@@ -257,8 +286,24 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 				on(api.Progress{Warning: m})
 			}
 		}
-		if err := d.createConfig(r.Memory, warn); err != nil {
-			return err
+		if c := d.pendingFor(); c != nil {
+			// The setup that placed this server did not write what it chose: that is
+			// written now, with the memory asked for here.
+			choices := *c
+			if r.Memory != "" {
+				choices.Memory = r.Memory
+			}
+			if err := d.writeChoices(&choices, warn); err != nil {
+				return err
+			}
+		} else {
+			// A setup that never placed this server has nothing to write to it.
+			if err := d.savePendingSetup(nil); err != nil {
+				return err
+			}
+			if err := d.createConfig(r.Memory, warn); err != nil {
+				return err
+			}
 		}
 		on(api.Progress{Step: i18n.Message{Key: "setup.step.recovered", Args: []string{d.p.Config}}})
 		on(api.Progress{Step: i18n.Message{Key: "setup.step.memory", Args: []string{d.memory()}}})
@@ -356,25 +401,27 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	if r.Admin != "" {
 		by = user
 	}
-	// Before there is a server, so that a kill cannot leave one without it.
+	// Before there is a server, so that a kill or a cut cannot leave one without them:
+	// if the service ends before it writes them, it writes them when it begins again.
 	if err := d.savePendingAdmin(r.Admin, by); err != nil {
+		return err
+	}
+	release.Install = rand.Text()
+	choices := &state.Setup{Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory}
+	if err := d.savePendingSetup(choices); err != nil {
 		return err
 	}
 	_, err = d.o.loaders.Install(op.ctx, d.p.ServerDir, l, release, func(key string) { step(key) })
 	if err != nil {
 		if instance.Check(d.p.ServerDir) != nil {
-			return errors.Join(err, d.savePendingAdmin("", ""))
+			return errors.Join(err, d.savePendingAdmin("", ""), d.savePendingSetup(nil))
 		}
 		d.log.Printf("the server is installed, with problems: %s", english(err))
 		warn(api.Messages(err)...)
 	}
 	defer d.watchAdmin() // whatever happens now, there is a server
 
-	// First, so that the memory is not lost if the rest fails.
-	if err := d.createConfig(r.Memory, warn); err != nil {
-		return err
-	}
-	if err := ensureProperties(d.p.ServerDir, r.Open); err != nil {
+	if err := d.writeChoices(choices, warn); err != nil {
 		return err
 	}
 	step("setup.step.memory", d.memory())
@@ -391,6 +438,70 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		step("setup.step.reply", line)
 	}
 	return err
+}
+
+// writeChoices writes what a setup chose and that is not in the files of the server:
+// the settings first, so that the memory is not lost if the rest fails, then
+// server.properties. Each is written only if it is not there. Only then are the choices
+// forgotten.
+func (d *daemon) writeChoices(c *state.Setup, warn func(...i18n.Message)) error {
+	if err := d.createConfig(c.Memory, warn); err != nil {
+		return err
+	}
+	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
+		return err
+	}
+	return d.savePendingSetup(nil)
+}
+
+// pendingFor is what a setup still has to write, if it is for the server that is in the
+// folder now: the one it placed, and not one put there after it.
+func (d *daemon) pendingFor() *state.Setup {
+	c := d.state.Get().PendingSetup
+	if c == nil || c.Install == "" {
+		return nil
+	}
+	m, err := instance.ReadManifest(d.p.ServerDir)
+	if err != nil || m.Install != c.Install {
+		return nil
+	}
+	return c
+}
+
+func (d *daemon) savePendingSetup(c *state.Setup) error {
+	if d.state.Get().PendingSetup == nil && c == nil {
+		return nil
+	}
+	if err := d.state.Update(func(s *state.State) { s.PendingSetup = c }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	return nil
+}
+
+// finishSetup writes what a setup chose, if the service ended after the files of the
+// server were in place and before it wrote them. Without the files the choices wait for
+// the next setup, which replaces them.
+func (d *daemon) finishSetup() {
+	c := d.state.Get().PendingSetup
+	if c == nil || instance.Check(d.p.ServerDir) != nil {
+		return
+	}
+	if d.pendingFor() == nil {
+		d.log.Printf("the settings of a setup that did not finish are not for the server that is there now; forgetting them")
+		if err := d.savePendingSetup(nil); err != nil {
+			d.log.Printf("cannot forget them: %s", english(err))
+		}
+		return
+	}
+	d.log.Printf("a setup ended before writing its settings; writing them now")
+	err := d.writeChoices(c, func(msgs ...i18n.Message) {
+		for _, m := range msgs {
+			d.log.Printf("%s", i18n.New("en").M(m))
+		}
+	})
+	if err != nil {
+		d.log.Printf("cannot write the settings of the setup: %s", english(err))
+	}
 }
 
 // createConfig writes the configuration, or keeps the one that there is. memory

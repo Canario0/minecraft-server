@@ -31,6 +31,8 @@ type Release struct {
 	Files     []File
 	// Unstable is for a test version of the game, or a test build of the loader.
 	Unstable bool
+	// Install, if any, goes into the manifest, to tell this install from others.
+	Install string
 }
 
 // Channel says which versions a loader offers.

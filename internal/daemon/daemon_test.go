@@ -175,7 +175,7 @@ func (m *machine) install() {
 	must(m.t, err)
 	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, l, r, nil)
 	must(m.t, err)
-	must(m.t, instance.ApplyBaseline(m.p.ServerDir, false))
+	must(m.t, instance.ApplyBaseline(m.p.ServerDir, false, false))
 	m.writeFake()
 	m.game = m.play()
 	m.gameAt(m.game.addr)

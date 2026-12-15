@@ -36,6 +36,9 @@ type Backend interface {
 	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)
 	Follow(context.Context, logs.Cursor, func(logs.Line) error) error
 	Completion(context.Context) (*complete.Data, error) // nil if the service has none yet
+	SetupOptions(ctx context.Context, loader string, unstable bool) (api.SetupOptions, error)
+	SetupPlan(ctx context.Context, loader, version string, unstable bool) (api.SetupPlan, error)
+	Setup(context.Context, api.SetupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 }
 
 var _ Backend = (*api.Client)(nil)
@@ -44,6 +47,9 @@ var _ Backend = (*api.Client)(nil)
 type Options struct {
 	Mouse   bool // to use the mouse
 	Console bool // to begin in the console and not in the summary
+	// Setup is to begin in the onboarding, which says so if there is a server already.
+	// Without it, the onboarding is where the interface begins when there is no server.
+	Setup bool
 }
 
 // Run shows the interface until the person leaves or ctx ends, and then restores the
@@ -60,6 +66,7 @@ func Run(ctx context.Context, b Backend, p *i18n.Printer, o Options, out io.Writ
 	if o.Console {
 		m.screen = console
 	}
+	m.wantSetup = o.Setup
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithEnvironment(env)).Run()
 	fmt.Fprint(out, m.goodbye())
 	if errors.Is(err, tea.ErrProgramPanic) {
@@ -101,7 +108,9 @@ type screen int
 const (
 	summary screen = iota
 	console
-	screens // how many there are
+	screens // how many tabs there are
+	// onboarding is not a tab: it takes the place of all of them until there is a server.
+	onboarding = screens
 )
 
 type model struct {
@@ -148,9 +157,13 @@ type model struct {
 	typingTo time.Time // until when what is written is of what was being written before the Console
 
 	console consoleScreen
-	sel     selection
-	armed   armed
-	creeps  int // only the timer of the last one counts
+	// ob is the onboarding, while it is shown. wantSetup is for opening it even if there
+	// is a server.
+	ob        *onboardingScreen
+	wantSetup bool
+	sel       selection
+	armed     armed
+	creeps    int // only the timer of the last one counts
 }
 
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
@@ -222,6 +235,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 			m.popup.typed(m.now(), m.t.answer)
 		case m.screen == console && !m.leaving && !m.tabbing:
 			return m.console.paste(m, msg.Content)
+		case m.screen == onboarding && !m.leaving:
+			return m.onboardingPaste(msg.Content)
 		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
@@ -265,6 +280,16 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		m.beating = false
 	case feedMsg, olderMsg, restartMsg, sentMsg, completionMsg:
 		return m.console.update(m, msg)
+	case optionsMsg:
+		if m.ob != nil {
+			return m.ob.gotOptions(m, msg)
+		}
+	case planMsg:
+		if m.ob != nil {
+			return m.ob.gotPlan(m, msg)
+		}
+	case setupMsg:
+		return m.gotSetup(msg)
 	}
 	return nil
 }
@@ -313,8 +338,14 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 
 func (m *model) setStatus(st api.Status) tea.Cmd {
 	started := m.phase() != supervisor.Running || !m.st.Since.Equal(st.Since)
+	first := !m.known
 	m.st, m.known, m.err, m.failures = st, true, nil, 0
 	other := m.console.otherGame(m, st.GameVersion)
+	// Somebody who has no server yet, or who is creating it, sees how; and also who
+	// asked for it, with one or not.
+	if first && m.screen == summary && (m.wantSetup || st.Setup != "" || st.Operation != nil && st.Operation.Name == "setup") {
+		other = tea.Batch(other, m.openOnboarding())
+	}
 	if m.phase() != supervisor.Running {
 		m.players.forget()
 		return other
@@ -389,6 +420,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.popup != nil {
 		return m.popupPressed(name)
 	}
+	if m.screen == onboarding {
+		return m.onboardingPressed(k) // the menu of the server is not for a server being set up
+	}
 	if c := &m.console; c.comp.undoable() && name != escKey && consoleKeys.action(name) != completeLine {
 		c.comp.close() // whatever else is pressed keeps the candidate that is written
 	}
@@ -454,6 +488,9 @@ func (m *model) escapeHint() []hint {
 func (m *model) do(a action) tea.Cmd {
 	if m.leaving && a != quit && a != suspend {
 		return nil
+	}
+	if m.screen == onboarding && a >= setupUp && a <= previousField {
+		return m.onboardingAct(a)
 	}
 	switch a {
 	case openSummary:
@@ -556,6 +593,9 @@ func (m *model) base() block {
 	var b block
 	if w < minWidth || h < minHeight {
 		return m.tooSmall()
+	}
+	if m.screen == onboarding {
+		return m.onboardingPage()
 	}
 	parts := m.parts()
 	b.place(m.top(w-2*parts.margin), parts.margin)

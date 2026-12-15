@@ -74,15 +74,25 @@ func (d *daemon) watchOwners() {
 }
 
 // countForeign returns how many files and folders in dir, and dir itself, do not
-// belong to uid, and the last of them. It follows no links except dir.
+// belong to uid, and the last of them. It follows no links except dir. The
+// lost+found of a disk mounted on dir is root's, and it is left out.
 func countForeign(ctx context.Context, dir string, uid int) (n int64, last string) {
+	return countForeignOf(ctx, dir, uid, 0)
+}
+
+// countForeignOf is countForeign with root, who owns a lost+found that is left out.
+func countForeignOf(ctx context.Context, dir string, uid, root int) (n int64, last string) {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return 0, "" // there is no server yet
 	}
+	lost := filepath.Join(dir, "lost+found")
 	filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return fs.SkipAll
+		}
+		if path == lost && e != nil && e.IsDir() && owner(path) == root {
+			return fs.SkipDir
 		}
 		if e == nil || err != nil {
 			return nil // a folder that cannot be read was already counted
@@ -97,12 +107,20 @@ func countForeign(ctx context.Context, dir string, uid int) (n int64, last strin
 
 // isForeign is false if there is nothing at path.
 func isForeign(path string, uid int) bool {
+	o := owner(path)
+	return o >= 0 && o != uid
+}
+
+// owner is the account that owns path, or -1 if that is not known.
+func owner(path string) int {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return false
+		return -1
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	return ok && int(st.Uid) != uid
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid)
+	}
+	return -1
 }
 
 // userName returns the name of an account, or its number if it has none.
