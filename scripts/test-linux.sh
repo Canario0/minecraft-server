@@ -19,6 +19,36 @@ report() {
 }
 timeout=10m
 
+# How close the tests came to the limits of make test-linux.
+peak() { cat "/sys/fs/cgroup/$1" 2>/dev/null || echo unknown; }
+limits() { echo "== at most $(peak memory.peak) bytes of memory and $(peak pids.peak) tasks"; }
+
+# A test that hangs panics after the timeout, but not if go test itself cannot run, as
+# when it is stopped or the container is out of memory. Then this shows every process,
+# the limits and the stacks of the tests, well before the limit of the job, and ends
+# them. It runs as root, where the tests cannot stop or kill it.
+deadline=1200 # seconds
+watchdog() {
+	sleep $deadline
+	echo "== still running after $deadline seconds: PID, state, process group, command"
+	for p in /proc/[0-9]*; do
+		set -- $(cat "$p/stat" 2>/dev/null)
+		[ $# -gt 4 ] && echo "$1 $3 $5 $(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)"
+	done
+	echo "== memory events: $(tr '\n' ' ' </sys/fs/cgroup/memory.events 2>/dev/null)"
+	limits
+	# The tests show their stacks with SIGQUIT, also those that were stopped, once
+	# they go on.
+	for p in /proc/[0-9]*; do
+		case $(readlink "$p/exe" 2>/dev/null) in *.test) kill -QUIT "${p#/proc/}" ;; esac
+	done
+	kill -CONT -1
+	sleep 60 # for go test to show the stacks
+	kill -KILL -1
+}
+watchdog &
+watcher=$!
+
 useradd --create-home tester || exit 1
 export GOFLAGS=-buildvcs=false # the folder belongs to somebody else
 export MCSCTL_LONG_TESTS=1     # the tests that take a sample go through all of it
@@ -58,7 +88,6 @@ if ! grep -qE '^--- PASS: TestGenerateCancelled ' "$out"; then
 	failed=1
 fi
 
-# How close the tests came to the limits of make test-linux.
-peak() { cat "/sys/fs/cgroup/$1" 2>/dev/null || echo unknown; }
-echo "== at most $(peak memory.peak) bytes of memory and $(peak pids.peak) tasks"
+limits
+kill $watcher
 exit $failed
