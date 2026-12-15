@@ -381,6 +381,12 @@ func console(mode string, delay time.Duration) {
 			say("Server thread/INFO", "Added "+name+" to the whitelist")
 		case "op":
 			say("Server thread/INFO", "Made "+rest+" a server operator")
+		case "noisy": // the answer, in the middle of what the server says by itself
+			noise()
+			say("Server thread/INFO", rest)
+			noise()
+		case "noise": // no answer at all
+			noise()
 		case "crash":
 			os.Exit(1)
 		case "crash-report":
@@ -456,6 +462,21 @@ func raw(line string) { fmt.Fprintln(output, line) }
 
 // say prints a line like Minecraft's logger. source is "thread/LEVEL". Paper
 // leaves the thread out of stdout.
+// noise is what Minecraft says by itself, at any moment.
+func noise() {
+	say("Server thread/INFO", "Saving chunks for level 'ServerLevel[world]'/minecraft:the_end")
+	say("Server thread/INFO", "ThreadedAnvilChunkStorage: All dimensions are saved")
+	say("Worker-Main-3/INFO", "Preparing spawn area: 83%")
+	say("Server thread/WARN", "Can't keep up! Is the server overloaded? Running 2034ms or 40 ticks behind")
+	say("Server thread/INFO", "Steve joined the game")
+	say("Server thread/INFO", "Steve[/127.0.0.1:50122] logged in with entity id 42 at (0.5, 64.0, 0.5)")
+	say("Server thread/INFO", "<Steve> Saved the game")
+	say("Server thread/INFO", "[Not Secure] <Steve> hi")
+	say("Server thread/INFO", "Steve lost connection: Disconnected")
+	say("Server thread/INFO", "Steve left the game")
+	say("User Authenticator #1/INFO", "UUID of player Steve is 069a79f4-44e9-4726-a5be-fca90e38aaf5")
+}
+
 func say(source, text string) {
 	now := time.Now().Format("15:04:05")
 	if !paper {

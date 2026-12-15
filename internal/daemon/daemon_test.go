@@ -1614,3 +1614,30 @@ func TestConfigProblemWithoutAFolderIsLogged(t *testing.T) {
 		t.Errorf("log:\n%s", m.logged())
 	}
 }
+
+func TestCommandRepliesLeaveOutWhatMinecraftSaysByItself(t *testing.T) {
+	t.Parallel()
+	for _, paper := range []bool{false, true} {
+		m := newMachine(t)
+		if paper {
+			m.installPaper()
+		} else {
+			m.install()
+		}
+		r := m.boot()
+		r.until("running")
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		lines, err := r.Command(ctx, "noisy Added Canario0 to the whitelist")
+		must(t, err)
+		if len(lines) != 1 || !strings.HasSuffix(lines[0], "]: Added Canario0 to the whitelist") {
+			t.Errorf("paper %v: got %q", paper, lines)
+		}
+		// Better nothing than something that is not the answer.
+		lines, err = r.Command(ctx, "noise")
+		cancel()
+		must(t, err)
+		if len(lines) != 0 {
+			t.Errorf("paper %v: got %q", paper, lines)
+		}
+	}
+}

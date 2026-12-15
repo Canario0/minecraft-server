@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -336,7 +337,8 @@ func (d *daemon) ask(user, line string) ([]string, error) {
 }
 
 // askLocked sends a command to Minecraft and returns what it writes until it is silent
-// for a moment. The console does not tell what is an answer and what is not. Whoever
+// for a moment, without what Minecraft says by itself (see unrelated). The console does
+// not tell what is an answer and what is not. Whoever
 // follows the log sees that user sent it, unless user is empty.
 //
 // If Minecraft owes an answer to our own list, the first one is left out. But if this
@@ -368,6 +370,9 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 				late, owed, at = false, l, len(lines)
 				continue
 			}
+			if unrelated(l) {
+				continue
+			}
 			lines = append(lines, l)
 			size += len(l) + 1
 		case <-time.After(d.o.quiet):
@@ -379,4 +384,36 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 		}
 	}
 	return reply(), nil
+}
+
+var (
+	// The prefixes of the console: Minecraft's, with the thread, and Paper's, without it.
+	threadLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[([^\]]*)/[A-Z]+\]: (.*)$`)
+	paperLine  = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2} [A-Z]+\]: (.*)$`)
+	// What Minecraft says by itself, at any moment: saves, lag, players who come and go,
+	// and chat. Paper's console does not say the thread, so the others count too.
+	byItself = regexp.MustCompile(`^(?:` +
+		`Saving chunks for level '|ThreadedAnvilChunkStorage|All dimensions are saved|All chunks are saved|` +
+		`Can't keep up! |Preparing spawn area|UUID of player |` +
+		`[A-Za-z0-9_]{1,16} (?:joined|left) the game$|[A-Za-z0-9_]{1,16} lost connection: |` +
+		`[A-Za-z0-9_]{1,16}\[[^\]]*\] logged in with entity id |` +
+		`(?:\[Not Secure\] )?<[^>]+> )`)
+)
+
+// unrelated reports whether a line of the console is not an answer to a command: one
+// from another thread than the server's, which answers them, or one of what the server
+// thread says by itself. Lines without a prefix, like those that follow one, count.
+func unrelated(line string) bool {
+	var text string
+	if m := threadLine.FindStringSubmatch(line); m != nil {
+		if m[1] != "Server thread" {
+			return true
+		}
+		text = m[2]
+	} else if m := paperLine.FindStringSubmatch(line); m != nil {
+		text = m[1]
+	} else {
+		return false
+	}
+	return byItself.MatchString(text)
 }
