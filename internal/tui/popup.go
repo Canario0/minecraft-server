@@ -335,10 +335,11 @@ func (m *model) buttons(s sheet, w int) (b block, ok bool) {
 	for i, it := range s.buttons {
 		focused := i == m.popup.focus
 		text := "  " + it.label + "  "
+		if focused && m.look.plainButtons { // the brackets say where one is, as on the tabs
+			text = "[ " + it.label + " ]"
+		}
 		if s.menu {
 			text = pad(text, w)
-		} else if !focused && m.look.plainButtons {
-			text = "[ " + it.label + " ]"
 		}
 		style := m.look.button(focused, it.danger)
 		if s.menu && !focused {

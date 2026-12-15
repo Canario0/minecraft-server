@@ -350,30 +350,95 @@ func (r *rig) reversed() (all string) {
 	return all
 }
 
-// The focus can be told without colours, and the cursor of the terminal is on it.
+// The focus can be told without colours, and the cursor of the terminal is on it. As on
+// the tabs, the brackets say where one is: only the focused button has them.
 func TestPopupFocusWithoutColours(t *testing.T) {
-	for _, profile := range []colorprofile.Profile{colorprofile.TrueColor, colorprofile.ANSI, colorprofile.ASCII} {
-		for _, dark := range []bool{false, true} {
-			r, _ := planned(t, 80, 24)
-			r.send(tea.ColorProfileMsg{Profile: profile})
-			if !dark {
-				r.m.dark = false
-				r.m.paint()
-			}
-			for i, label := range []string{"Keep it", "Delete"} {
-				if i > 0 {
-					r.keys("right")
+	popups := map[string]func(t *testing.T) *rig{
+		"plan": func(t *testing.T) *rig {
+			r, p := planned(t, 80, 24)
+			p.title = "Old backup"
+			r.run(r.m.open(p))
+			return r
+		},
+		"plan menu": func(t *testing.T) *rig {
+			r, p := planned(t, 80, 24)
+			p.title, p.menu, p.labels = "Old backup", true, []string{"Keep it", "Copy", "Delete"}
+			r.run(r.m.open(p))
+			return r
+		},
+		"server": func(t *testing.T) *rig {
+			r := newRig(t, newService(), "en", 80, 24)
+			r.shows("● Running ▾")
+			r.keys("ctrl+s")
+			return r
+		},
+		"confirm": func(t *testing.T) *rig {
+			r := newRig(t, newService(), "en", 80, 24)
+			r.shows("● Running ▾")
+			r.keys("s")
+			r.shows("Stop Minecraft?", "Ana, Luis, Pepe")
+			return r
+		},
+		"countdown": func(t *testing.T) *rig {
+			r := newRig(t, newService(), "en", 80, 24)
+			r.until("there is a status", func() bool { return r.m.online() })
+			r.warns("x", "stop", "luis", time.Hour)
+			r.shows("Stopping in")
+			r.keys("s")
+			r.shows("Hide")
+			return r
+		},
+		"overdue": func(t *testing.T) *rig { r, _ := overdue(t, "en", ""); r.shows("Force"); return r },
+	}
+	for name, open := range popups {
+		for _, profile := range []colorprofile.Profile{colorprofile.TrueColor, colorprofile.ANSI, colorprofile.ASCII} {
+			for _, dark := range []bool{false, true} {
+				r := open(t)
+				r.send(tea.ColorProfileMsg{Profile: profile})
+				if !dark {
+					r.m.dark = false
+					r.m.paint()
 				}
-				c := r.m.View().Cursor
-				x, y := r.find("  " + label + "  ")
-				if c == nil || c.X != x+2 || c.Y != y {
-					t.Errorf("%v: the cursor is at %+v, and not on %s", profile, c, label)
+				var labels []string
+				s := r.m.popup.dialog.sheet(r.m)
+				for _, b := range s.buttons {
+					labels = append(labels, b.label)
 				}
-				if got := strings.TrimSpace(r.reversed()); profile != colorprofile.TrueColor && !strings.Contains(got, label) {
-					t.Errorf("%v: reversed is %q, want %s", profile, got, label)
+				next := "right"
+				if s.menu {
+					next = "down"
 				}
-				if plain := strings.Contains(r.text(), "["); plain != (profile != colorprofile.TrueColor) {
-					t.Errorf("%v: brackets %v\n%s", profile, plain, r.text())
+				plain := profile != colorprofile.TrueColor
+				for i, label := range labels {
+					if i > 0 {
+						r.keys(next)
+					}
+					where := fmt.Sprintf("%s, %v, dark %v, on %s", name, profile, dark, label)
+					text := r.text()
+					c := r.m.View().Cursor
+					x, y := -1, -1
+					for _, z := range r.m.page().zones {
+						if z.do == pressButton && z.button == i {
+							x, y = z.x0+strings.Index(z.text, label), z.y
+						}
+					}
+					if c == nil || c.X != x || c.Y != y {
+						t.Errorf("%s: the cursor is at %+v, and not on it at %d,%d", where, c, x, y)
+					}
+					reversed := r.reversed()
+					for j, other := range labels {
+						bracketed := strings.Contains(text, "[ "+other+" ]")
+						switch {
+						case j == i && plain && !bracketed:
+							t.Errorf("%s: no brackets on it\n%s", where, text)
+						case j == i && plain && !strings.Contains(reversed, other):
+							t.Errorf("%s: it is not reversed: %q", where, reversed)
+						case j != i && bracketed, !plain && bracketed:
+							t.Errorf("%s: brackets on %s\n%s", where, other, text)
+						case j != i && plain && strings.Contains(reversed, other):
+							t.Errorf("%s: %s is reversed too: %q", where, other, reversed)
+						}
+					}
 				}
 			}
 		}
