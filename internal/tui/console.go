@@ -180,6 +180,8 @@ func (c *consoleScreen) update(m *model, msg tea.Msg) tea.Cmd {
 		}
 	case completionMsg:
 		return c.gotCompletion(m, msg)
+	case knownMsg:
+		c.gotKnown(msg)
 	case sentMsg:
 		if m.left {
 			return nil
@@ -543,6 +545,8 @@ func (c *consoleScreen) view(m *model, w, h int) (title string, b block) {
 	switch {
 	case h >= 2 && c.comp.cycling():
 		b.place(c.candidates(m, w), 0)
+	case h >= 2 && c.comp.hint != "":
+		b.place(c.hinted(m, w), 0)
 	case h >= 2:
 		b.place(c.divider(m, w), 0)
 	}

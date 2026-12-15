@@ -451,3 +451,121 @@ func TestSendWhatWasCompleted(t *testing.T) {
 	r.keys("enter")
 	r.until("sent", func() bool { return s.called("command "+chosen) == 1 })
 }
+
+// Tab completes the arguments too: the values of the game, its registries, and the
+// players that are known, which are those of the whitelist and those who have played.
+func TestTabCompletesArguments(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.tree, s.known = tree(t), []string{"Zoe"}
+	s.say(numbered(0, 50)...)
+	r := newRigOn(t, s, "en", 80, 24, console)
+	r.until("the commands and the names", func() bool {
+		return r.m.console.comp.data != nil && slices.Equal(r.m.console.comp.known, []string{"Zoe"})
+	})
+	r.types("gamemode ")
+	r.keys("tab")
+	r.lineIs("gamemode adventure")
+	if row := r.candidates(); row != "Tab  [adventure]  creative  spectator  survival  1/4" {
+		t.Errorf("%q", row)
+	}
+	r.keys("tab")
+	r.lineIs("gamemode creative")
+	r.keys("enter", " ", "Z", "tab")
+	r.lineIs("gamemode creative Zoe")
+	for _, tt := range []struct{ typed, first string }{
+		{"give Zoe diam", "give Zoe minecraft:diamond"},
+		{"give @", "give @p"},
+		{"effect give @p spe", "effect give @p minecraft:speed"},
+		{"execute as @a run gamemode cr", "execute as @a run gamemode creative"},
+		{"execute in the_e", "execute in minecraft:the_end"},
+		{"whitelist add z", "whitelist add Zoe"},
+	} {
+		r.keys("esc", "esc")
+		r.clear()
+		r.types(tt.typed)
+		r.keys("tab")
+		r.lineIs(tt.first)
+		r.fits(80, 24)
+	}
+	// The row shows the ids without "minecraft:", and the line has them whole.
+	r.keys("esc", "esc")
+	r.clear()
+	r.types("give Zoe diam")
+	r.keys("tab")
+	r.lineIs("give Zoe minecraft:diamond")
+	if row := r.candidates(); !strings.HasPrefix(row, "Tab  [diamond]  diamond_axe  ") || strings.Contains(row, "minecraft:") {
+		t.Errorf("%q", row)
+	}
+}
+
+// Where nothing completes what goes there, Tab says what it is, and writes nothing.
+func TestTabSaysWhatGoesThere(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		r, _ := completing(t, lang)
+		for _, tt := range []struct{ typed, hint string }{
+			{"tp 10 ", "<y> <z>"},
+			{"give @p minecraft:diamond ", "<count>"},
+			{"say hello", "<message>"},
+		} {
+			r.clear()
+			r.types(tt.typed)
+			r.keys("tab")
+			r.shows(tt.hint)
+			if r.line() != tt.typed || r.m.console.comp.undoable() || r.says("Esc undo") || r.says("Esc deshacer") {
+				t.Errorf("%s %q: %q\n%s", lang, tt.typed, r.line(), r.text())
+			}
+			r.fits(80, 24)
+			r.keys("1")
+			r.hides(tt.hint)
+			if r.line() != tt.typed+"1" {
+				t.Errorf("%s: %q", lang, r.line())
+			}
+		}
+	}
+}
+
+// Tab in the middle of a word completes that word, all of it, and Esc puts it back.
+func TestTabInTheMiddleOfAWord(t *testing.T) {
+	t.Parallel()
+	r, _ := completing(t, "en")
+	r.types("give Ana diamond 5")
+	for range len("mond 5") {
+		r.keys("left")
+	}
+	r.keys("tab")
+	r.lineIs("give Ana minecraft:diamond 5")
+	r.keys("x")
+	r.lineIs("give Ana minecraft:diamondx 5")
+	r.clear()
+	r.types("give Ana diamond 5")
+	for range len("mond 5") {
+		r.keys("left")
+	}
+	r.keys("tab", "esc")
+	r.lineIs("give Ana diamond 5")
+}
+
+// The names that the service knows are asked for with the commands, and again on a Tab
+// once they may have changed.
+func TestKnownPlayersAreAskedAgain(t *testing.T) {
+	t.Parallel()
+	r, s := completing(t, "en")
+	r.until("the names", func() bool { return s.called("known") == 1 && !r.m.console.comp.askingKnown })
+	r.types("op ")
+	r.keys("tab", "tab")
+	r.idle(5 * time.Millisecond) // that they are not asked for again so soon
+	if n := s.called("known"); n != 1 {
+		t.Errorf("%d calls", n)
+	}
+	s.change(func() { s.known = []string{"Nuevo"} })
+	r.pass(time.Minute)
+	r.keys("esc", "esc")
+	r.clear()
+	r.types("op N")
+	r.keys("tab")
+	r.until("asks again", func() bool { return s.called("known") == 2 && !r.m.console.comp.askingKnown })
+	r.keys("tab")
+	r.lineIs("op Nuevo")
+}

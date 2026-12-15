@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -33,11 +35,24 @@ type completion struct {
 	at                 int
 	// fresh is a word that Tab has just written: Esc puts back the one that was typed.
 	fresh bool
+	// hint says what goes where Tab was pressed and nothing completes it, until the
+	// next key; "" if nothing is said.
+	hint string
+
+	// The names of the whitelist and of who has played, which the service knows.
+	known       []string
+	knownAt     time.Time // when they were asked for; zero if never
+	askingKnown bool
 }
 
 type completionMsg struct {
 	data *complete.Data
 	err  error
+}
+
+type knownMsg struct {
+	names []string
+	err   error
 }
 
 func (c *completion) cycling() bool { return len(c.list) > 0 }
@@ -46,7 +61,7 @@ func (c *completion) cycling() bool { return len(c.list) > 0 }
 func (c *completion) undoable() bool { return c.fresh || c.cycling() }
 
 // close leaves the candidate that is written, and Esc does not undo it any more.
-func (c *completion) close() { c.list, c.fresh = nil, false }
+func (c *completion) close() { c.list, c.fresh, c.hint = nil, false, "" }
 
 // askCompletion asks the service for the commands, unless they are known, or are being
 // asked for, or it had none a moment ago: they are learnt a few seconds after Minecraft
@@ -58,12 +73,50 @@ func (c *consoleScreen) askCompletion(m *model) tea.Cmd {
 	}
 	comp.asking, comp.asked, comp.askedAt = true, true, m.now()
 	ctx, b, limit := m.ctx, m.b, m.t.call
-	return func() tea.Msg {
+	return tea.Batch(func() tea.Msg {
 		call, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		data, err := b.Completion(call)
 		return completionMsg{data, err}
+	}, c.askKnown(m))
+}
+
+// askKnown asks the service for the names that it knows, unless they are being asked
+// for, or were a moment ago: they change when somebody new plays, or is added to the
+// whitelist.
+func (c *consoleScreen) askKnown(m *model) tea.Cmd {
+	comp := &c.comp
+	if comp.askingKnown || !comp.knownAt.IsZero() && m.now().Sub(comp.knownAt) < m.t.players {
+		return nil
 	}
+	comp.askingKnown, comp.knownAt = true, m.now()
+	ctx, b, limit := m.ctx, m.b, m.t.call
+	return func() tea.Msg {
+		call, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		names, err := b.KnownPlayers(call)
+		return knownMsg{names, err}
+	}
+}
+
+func (c *consoleScreen) gotKnown(msg knownMsg) {
+	c.comp.askingKnown = false
+	if msg.err == nil {
+		c.comp.known = msg.names
+	}
+}
+
+// names are those of the players that a line can complete: who is playing, as far as
+// it is known, and those that the service knows. A name of the list of who is playing
+// can have more, as a title before it.
+func (c *consoleScreen) names(m *model) []string {
+	names := slices.Clone(c.comp.known)
+	for _, name := range m.players.names {
+		if !strings.ContainsFunc(name, func(r rune) bool { return r == ' ' || unicode.IsControl(r) }) && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func (c *consoleScreen) gotCompletion(m *model, msg completionMsg) tea.Cmd {
@@ -118,23 +171,33 @@ func (c *consoleScreen) completeLine(m *model) tea.Cmd {
 		comp.told = true
 		return m.tell(note{text: m.p.T("tui.no_completion"), warn: true}, m.t.note)
 	}
+	ask := c.askKnown(m) // for the next Tab: this one completes with what is known
 	runes := []rune(c.input.Value())
 	pos := min(c.input.Position(), len(runes))
 	head, tail := string(runes[:pos]), string(runes[pos:])
-	r := comp.data.Complete(head, m.players.names)
-	start, list := r.Start, r.Candidates
-	if len(list) == 0 || len(list) == 1 && head[start:] == list[0] {
-		return nil // and Esc still puts back what was typed, if Tab wrote this
+	r := comp.data.Complete(head, c.names(m))
+	// The word goes on after the cursor up to a space, and Tab writes it all.
+	end := strings.IndexByte(tail, ' ')
+	if end < 0 {
+		end = len(tail)
 	}
-	comp.prefix, comp.word, comp.tail = head[:start], head[start:], tail
+	word, list := head[r.Start:]+tail[:end], r.Candidates
+	if len(list) == 0 {
+		comp.hint = r.Hint
+		return ask
+	}
+	if len(list) == 1 && word == list[0] {
+		return ask // and Esc still puts back what was typed, if Tab wrote this
+	}
+	comp.prefix, comp.word, comp.tail = head[:r.Start], word, tail[end:]
 	comp.fresh = true
 	if len(list) == 1 {
 		c.put(list[0])
-		return nil
+		return ask
 	}
 	comp.list = list
 	c.show(0)
-	return nil
+	return ask
 }
 
 // show writes candidate i.
@@ -212,6 +275,12 @@ func (c *consoleScreen) candidates(m *model, w int) block {
 // so that more of them fit. The line has them whole.
 func shown(candidate string) string {
 	return plain(strings.TrimPrefix(candidate, "minecraft:"))
+}
+
+// hinted is the row that says what goes where Tab was pressed, which takes the place
+// of the divider.
+func (c *consoleScreen) hinted(m *model, w int) block {
+	return block{rows: []string{fit(m.look.dim.Render(plain(c.comp.hint)), w)}}
 }
 
 // pageOf returns the page of n items in which item at is, from the first, with pages
