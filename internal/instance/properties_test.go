@@ -95,6 +95,10 @@ func TestSetPropertyKeepsTheRest(t *testing.T) {
 	if props, _, _ := Properties(dir); props["motd"] != "Café ☕ = #1: 🎮" {
 		t.Errorf("motd = %q", props["motd"])
 	}
+	set(t, dir, "motd", "§aGreen")
+	if got := readProperties(t, dir); !strings.Contains(got, `motd=\u00A7aGreen`+"\r\n") {
+		t.Errorf("%q", got)
+	}
 	set(t, dir, "motd", " starts with a space")
 	if props, _, _ := Properties(dir); props["motd"] != " starts with a space" {
 		t.Errorf("motd = %q", props["motd"])
@@ -177,5 +181,31 @@ func TestReplaceProperties(t *testing.T) {
 	}
 	if info, _ := os.Stat(filepath.Join(dir, "server.properties")); info.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v", info.Mode())
+	}
+}
+
+// A file in Latin-1 is shown as text, and goes back byte for byte.
+func TestPropertiesTextInLatin1(t *testing.T) {
+	latin1 := []byte("#Caf\xe9\nmotd=Caf\xe9 \xa7aRed\n")
+	text, isLatin1 := DecodeProperties(latin1)
+	if text != "#Café\nmotd=Café §aRed\n" || !isLatin1 {
+		t.Errorf("%q %v", text, isLatin1)
+	}
+	if got := EncodeProperties(text, isLatin1); string(got) != string(latin1) {
+		t.Errorf("%q", got)
+	}
+	// What Latin-1 does not have is written as Minecraft does.
+	if got := EncodeProperties(text+"motd=☕🎮\n", true); string(got) != string(latin1)+`motd=\u2615\uD83C\uDFAE`+"\n" {
+		t.Errorf("%q", got)
+	}
+	if props, _ := ParseProperties(EncodeProperties("motd=☕🎮\n", true)); props["motd"] != "☕🎮" {
+		t.Errorf("%q", props["motd"])
+	}
+	utf8 := "motd=Café §a\n"
+	if text, isLatin1 := DecodeProperties([]byte(utf8)); text != utf8 || isLatin1 {
+		t.Errorf("%q %v", text, isLatin1)
+	}
+	if got := EncodeProperties(utf8, false); string(got) != utf8 {
+		t.Errorf("%q", got)
 	}
 }

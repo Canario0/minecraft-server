@@ -213,7 +213,7 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 			a.say("cli.config_unchanged")
 			return nil
 		}
-		err = c.SaveSettingsFile(ctx, api.SettingsFile{Name: name, Content: string(edited), Revision: f.Revision})
+		err = c.SaveSettingsFile(ctx, api.SettingsFile{Name: name, Content: string(edited), Revision: f.Revision, Encoding: f.Encoding})
 		var invalid *api.Error
 		switch {
 		case err == nil:

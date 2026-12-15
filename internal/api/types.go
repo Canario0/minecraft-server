@@ -162,6 +162,10 @@ type SettingsFile struct {
 	Name     string `json:"name"` // SettingsConfig or SettingsProperties
 	Content  string `json:"content"`
 	Revision string `json:"revision"` // of the content that was read, when it is saved
+	// Encoding is "latin1" for a server.properties in Latin-1, which Minecraft also
+	// accepts: Content is its text, and it is saved in Latin-1 again. JSON could not
+	// carry its bytes.
+	Encoding string `json:"encoding,omitempty"`
 }
 
 // The files that SettingsFile can be.

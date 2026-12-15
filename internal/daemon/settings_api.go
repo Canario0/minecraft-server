@@ -228,7 +228,11 @@ func (d *daemon) SettingsFile(name string) (api.SettingsFile, error) {
 		if err != nil {
 			return f, err
 		}
-		content, f.Revision = data, string(rev)
+		text, latin1 := instance.DecodeProperties(data)
+		content, f.Revision = []byte(text), string(rev)
+		if latin1 {
+			f.Encoding = "latin1"
+		}
 	default:
 		return f, api.Fail(http.StatusBadRequest, "settings.bad_file", name)
 	}
@@ -247,16 +251,17 @@ func (d *daemon) SaveSettingsFile(user string, f api.SettingsFile) error {
 		if _, err := d.manifest(); err != nil {
 			return err
 		}
-		if err := checkProperties([]byte(f.Content)); err != nil {
+		content := instance.EncodeProperties(f.Content, f.Encoding == "latin1")
+		if err := checkProperties(content); err != nil {
 			return badRequest(err)
 		}
 		before, _, readErr := d.observe()
 		if readErr != nil {
 			return readErr
 		}
-		err = instance.ReplaceProperties(d.p.ServerDir, instance.Revision(f.Revision), []byte(f.Content))
+		err = instance.ReplaceProperties(d.p.ServerDir, instance.Revision(f.Revision), content)
 		if err == nil {
-			d.requestChanges(user, before, []byte(f.Content))
+			d.requestChanges(user, before, content)
 		}
 	default:
 		return api.Fail(http.StatusBadRequest, "settings.bad_file", f.Name)

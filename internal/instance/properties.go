@@ -351,3 +351,32 @@ func escape(s string, key bool) string {
 	}
 	return b.String()
 }
+
+// DecodeProperties returns the content of a server.properties as text, to edit it,
+// and whether the file is in Latin-1, which Minecraft also accepts.
+func DecodeProperties(data []byte) (text string, latin1 bool) {
+	if utf8.Valid(data) {
+		return string(data), false
+	}
+	runes, _ := decode(data)
+	return string(runes), true
+}
+
+// EncodeProperties is the inverse of DecodeProperties. In Latin-1, what it does not
+// have is written as a \u escape, as Minecraft does.
+func EncodeProperties(text string, latin1 bool) []byte {
+	if !latin1 {
+		return []byte(text)
+	}
+	var out []byte
+	for _, r := range text {
+		if r <= 0xff {
+			out = append(out, byte(r))
+			continue
+		}
+		for _, u := range utf16.Encode([]rune{r}) {
+			out = fmt.Appendf(out, `\u%04X`, u)
+		}
+	}
+	return out
+}

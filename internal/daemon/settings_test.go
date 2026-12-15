@@ -465,3 +465,29 @@ func TestEditedFileSurvivesTheGame(t *testing.T) {
 		t.Errorf("%s", p)
 	}
 }
+
+// A server.properties in Latin-1, as Minecraft accepts, is edited as text and keeps
+// its bytes.
+func TestSettingsFileInLatin1(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	before := []byte(m.properties() + "motd=Caf\xe9 \xa7aRed\n")
+	must(t, os.WriteFile(path, before, 0o644))
+	r := m.boot()
+	f, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+	must(t, err)
+	if !strings.HasSuffix(f.Content, "motd=Café §aRed\n") || f.Encoding != "latin1" {
+		t.Fatalf("%q %q", f.Content, f.Encoding)
+	}
+	f.Content += "max-players=5\n"
+	must(t, r.SaveSettingsFile(t.Context(), f))
+	if got, _ := os.ReadFile(path); string(got) != string(before)+"max-players=5\n" {
+		t.Errorf("%q", got)
+	}
+	if got := r.value("motd"); got != "Café §aRed" {
+		t.Errorf("motd %q", got)
+	}
+}
