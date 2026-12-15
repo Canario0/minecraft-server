@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -65,9 +66,15 @@ func (s *screen) termios() unix.Termios {
 
 func (s *screen) shows(text string) {
 	s.t.Helper()
-	for end := time.Now().Add(patience); !strings.Contains(s.out.String(), text); time.Sleep(5 * time.Millisecond) {
+	s.until(fmt.Sprintf("%q", text), func(out string) bool { return strings.Contains(out, text) })
+}
+
+// until waits until what the program wrote is so.
+func (s *screen) until(what string, ok func(out string) bool) {
+	s.t.Helper()
+	for end := time.Now().Add(patience); !ok(s.out.String()); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
-			s.t.Fatalf("no %q in %q", text, s.out.String())
+			s.t.Fatalf("never %s in %q", what, s.out.String())
 		}
 	}
 }
@@ -153,9 +160,12 @@ func TestConsole(t *testing.T) {
 	b := &fakeBackend{status: func() api.Status { return up("running", time.Hour) }}
 	serve(t, p, b)
 	s := show(t, exec.Command(mcsctl, "console"))
-	// If the status comes after the first frame, only the word changes on the screen.
-	s.shows("Console ·")
-	s.shows("live")
+	// If the status comes after the first frame, only the word after the title is drawn
+	// again, so the title is live once its last state word is.
+	s.until("the console is live", func(out string) bool {
+		live := strings.LastIndex(out, "live")
+		return live > strings.LastIndex(out, "Console ·") && live > strings.LastIndex(out, "offline") && live > strings.LastIndex(out, "history")
+	})
 	s.shows("hello there")
 	if strings.Contains(s.out.String(), "1 Summary") {
 		t.Error("it goes through the summary")
