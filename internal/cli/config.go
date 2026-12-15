@@ -187,8 +187,17 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, map[string]string{api.SettingsConfig: "config.toml", api.SettingsProperties: "server.properties"}[name])
+	saved := false
+	// What the person wrote is never thrown away: unless it was saved, it stays in
+	// a folder of their own, and they are told where.
+	defer func() {
+		if edited, err := os.ReadFile(path); err == nil && !saved && !bytes.Equal(edited, []byte(f.Content)) {
+			fmt.Fprintln(a.out, clean(a.text.T("cli.config_kept", path)))
+			return
+		}
+		os.RemoveAll(dir)
+	}()
 	if err := os.WriteFile(path, []byte(f.Content), 0o600); err != nil {
 		return err
 	}
@@ -208,6 +217,7 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 		var invalid *api.Error
 		switch {
 		case err == nil:
+			saved = true
 			a.say("cli.config_saved")
 			return nil
 		case errors.As(err, &invalid) && invalid.Code == 400:

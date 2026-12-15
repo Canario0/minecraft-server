@@ -141,8 +141,23 @@ func editor(t *testing.T, body string) {
 
 const configBody = "# mine\n[server]\nmemory = \"1G\"\n"
 
+// kept returns the copy that config edit has kept, and removes it.
+func kept(t *testing.T, out string) string {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	_, path, ok := strings.Cut(lines[len(lines)-1], " kept in ")
+	if !ok {
+		t.Fatalf("nothing kept: %q", out)
+	}
+	data, err := os.ReadFile(path)
+	must(t, err)
+	must(t, os.RemoveAll(filepath.Dir(path)))
+	return string(data)
+}
+
 func TestConfigEdit(t *testing.T) {
 	_, path := settingsBackend(t)
+	t.Setenv("TMPDIR", t.TempDir()) // after the socket, whose path must be short
 	must(t, os.WriteFile(path, []byte(configBody), 0o664))
 
 	editor(t, `sed 's/1G/2G/' "$1" > "$1.new"; mv "$1.new" "$1"`)
@@ -162,6 +177,9 @@ func TestConfigEdit(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != configBody {
 		t.Errorf("changed: %q", got)
+	}
+	if got := kept(t, out); got != configBody+"[server\n" {
+		t.Errorf("kept %q", got)
 	}
 
 	// Broken, and fixed in the second go, with what was written the first time.
@@ -184,5 +202,23 @@ func TestConfigEdit(t *testing.T) {
 	leftovers, _ := filepath.Glob(filepath.Join(os.TempDir(), "mcsctl-edit-*"))
 	if len(leftovers) != 0 {
 		t.Errorf("left behind: %v", leftovers)
+	}
+}
+
+// When the file has changed meanwhile, what the person wrote is not lost.
+func TestConfigEditKeepsTheTextOnAConflict(t *testing.T) {
+	_, path := settingsBackend(t)
+	t.Setenv("TMPDIR", t.TempDir()) // after the socket, whose path must be short
+	must(t, os.WriteFile(path, []byte(configBody), 0o664))
+	editor(t, `printf '# someone else\n' >> `+path+`; printf '# my long work\n' >> "$1"`)
+	code, out, errOut := answering("", "config", "edit")
+	if code != 1 || !strings.Contains(errOut, "has changed") {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	if got := kept(t, out); got != configBody+"# my long work\n" {
+		t.Errorf("kept %q", got)
+	}
+	if got, _ := os.ReadFile(path); string(got) != configBody+"# someone else\n" {
+		t.Errorf("%q", got)
 	}
 }

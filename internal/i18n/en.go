@@ -297,6 +297,7 @@ var en = map[string]string{
 	"cli.config_no_server": "The settings of server.properties appear when there is a server: mcsctl setup",
 	"cli.config_unchanged": "No changes; nothing was saved",
 	"cli.config_saved":     "Saved",
+	"cli.config_kept":      "What you wrote is kept in %s",
 	"cli.config_again":     "Edit it again? [y/N]",
 	"cli.editor_failed":    "the editor %s failed: %s",
 
