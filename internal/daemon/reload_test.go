@@ -1022,21 +1022,22 @@ func TestOtherVersionsOfTheHandover(t *testing.T) {
 	both := map[string]uintptr{fileLock: 0, fileListener: 0, fileStdin: 0, fileStdout: 0}
 	without := map[string]uintptr{fileLock: 0, fileListener: 0}
 	for name, tt := range map[string]struct {
-		data  string
-		files map[string]uintptr
-		pid   int
-		ok    bool
+		data   string
+		files  map[string]uintptr
+		pid    int
+		ok     bool
+		detail string // for the log, in English
 	}{
-		"as it is":        {good, both, 7, true},
-		"with more":       {strings.Replace(good, "{", `{"something_new":{"a":[1]},`, 1), both, 7, true},
-		"with less":       {`{"format":1,"phase":"stopped"}`, without, 0, true},
-		"another format":  {strings.Replace(good, `"format":1`, `"format":2`, 1), both, 7, false},
-		"no format":       {`{"phase":"stopped"}`, without, 0, false},
-		"another phase":   {strings.Replace(good, "running", "sleeping", 1), both, 7, false},
-		"no console":      {good, without, 7, false},
-		"no process":      {good, both, 0, false},
-		"too many things": {`{"format":1,"phase":"stopped"}`, without, 7, false},
-		"another type":    {strings.Replace(good, `"heap":1`, `"heap":"1G"`, 1), both, 7, false},
+		"as it is":        {good, both, 7, true, ""},
+		"with more":       {strings.Replace(good, "{", `{"something_new":{"a":[1]},`, 1), both, 7, true, ""},
+		"with less":       {`{"format":1,"phase":"stopped"}`, without, 0, true, ""},
+		"another format":  {strings.Replace(good, `"format":1`, `"format":2`, 1), both, 7, false, "format 2"},
+		"no format":       {`{"phase":"stopped"}`, without, 0, false, "format 0"},
+		"another phase":   {strings.Replace(good, "running", "sleeping", 1), both, 7, false, `phase "sleeping"`},
+		"no console":      {good, without, 7, false, "no stdin"},
+		"no process":      {good, both, 0, false, `phase "running" with PID 0`},
+		"too many things": {`{"format":1,"phase":"stopped"}`, without, 7, false, `phase "stopped" with PID 7`},
+		"another type":    {strings.Replace(good, `"heap":1`, `"heap":"1G"`, 1), both, 7, false, "cannot unmarshal"},
 	} {
 		offer, err := json.Marshal(handoff.Payload{ChildPID: tt.pid, Files: tt.files, Data: json.RawMessage(tt.data)})
 		must(t, err)
@@ -1047,9 +1048,17 @@ func TestOtherVersionsOfTheHandover(t *testing.T) {
 		if (err == nil) != tt.ok || (out.Len() > 0) != tt.ok {
 			t.Errorf("%s: %v %q", name, err, &out)
 		}
-		// Why, in words that are translated.
-		if msgs := api.Messages(err); !tt.ok && (len(msgs) != 1 || !strings.HasPrefix(msgs[0].Key, "daemon.handover_") || i18n.New("es").M(msgs[0]) == i18n.New("en").M(msgs[0])) {
-			t.Errorf("%s: %+v", name, msgs)
+		// Why, in words that are translated, with the version that it comes from if it
+		// is known; then the details, which are only data, in English, for the log.
+		if msgs := api.Messages(err); !tt.ok {
+			if len(msgs) != 2 || !strings.HasPrefix(msgs[0].Key, "daemon.handover_") || i18n.New("es").M(msgs[0]) == i18n.New("en").M(msgs[0]) {
+				t.Errorf("%s: %+v", name, msgs)
+			} else if version := strings.Contains(tt.data, `"version":"7.0"`) && !strings.Contains(tt.detail, "unmarshal"); version != slices.Equal(msgs[0].Args, []string{"7.0"}) {
+				t.Errorf("%s: the version is not said: %+v", name, msgs[0])
+			}
+			if english := api.Text(i18n.New("en"), err); !strings.Contains(english, tt.detail) {
+				t.Errorf("%s: the log would say %q", name, english)
+			}
 		}
 		m.writeConfig("x")
 		out.Reset()
@@ -1221,6 +1230,8 @@ func TestNobodyWaitsForAFailedTakeOver(t *testing.T) {
 	}
 	if !strings.Contains(m.logged(), "cannot take over") {
 		t.Error("it has not failed yet")
+	} else if !strings.Contains(m.logged(), "format 99") {
+		t.Errorf("the log does not say why: %s", m.logged())
 	}
 	s.refusesAnother()
 	if _, err := os.Stat(filepath.Join(m.p.ServerDir, "saved.txt")); err == nil {

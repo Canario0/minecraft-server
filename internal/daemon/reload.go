@@ -82,17 +82,25 @@ func (d *daemon) payload(parts supervisor.Parts) (handoff.Payload, error) {
 	return handoff.Payload{ChildPID: parts.PID, Pending: parts.Pending, Data: data}, err
 }
 
-// readHandover returns what another service said, if this version can go on from it.
+// readHandover returns what another service said, if this version can go on from it. If
+// not, the error says why, with the version of the other one if it is known, and then the
+// details in English, which are for the log.
 func readHandover[F any](p *handoff.Payload, files map[string]F) (handover, error) {
 	var h handover
-	bad := func(key string) (handover, error) {
-		return h, api.Fail(http.StatusConflict, key)
+	bad := func(key, format string, args ...any) (handover, error) {
+		why := i18n.Message{Key: key}
+		if h.Version != "" {
+			why = i18n.Message{Key: key + "_of", Args: []string{h.Version}}
+		}
+		detail := i18n.Message{Key: "daemon.handover_detail", Args: []string{fmt.Sprintf(format, args...)}}
+		return h, &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{why, detail}}
 	}
 	if err := json.Unmarshal(p.Data, &h); err != nil {
-		return bad("daemon.handover_unreadable")
+		h.Version = "" // it may be anything
+		return bad("daemon.handover_unreadable", "%v", err)
 	}
 	if h.Format != handoverFormat {
-		return bad("daemon.handover_format")
+		return bad("daemon.handover_format", "format %d", h.Format)
 	}
 	needed := []string{fileLock, fileListener}
 	switch h.Phase {
@@ -100,14 +108,14 @@ func readHandover[F any](p *handoff.Payload, files map[string]F) (handover, erro
 		needed = append(needed, fileStdin, fileStdout)
 	case supervisor.Stopped, supervisor.Failed:
 	default:
-		return bad("daemon.handover_incomplete")
+		return bad("daemon.handover_incomplete", "phase %q", h.Phase)
 	}
 	if (p.ChildPID > 0) != (h.Phase == supervisor.Running) {
-		return bad("daemon.handover_incomplete")
+		return bad("daemon.handover_incomplete", "phase %q with PID %d", h.Phase, p.ChildPID)
 	}
 	for _, name := range needed {
 		if _, ok := files[name]; !ok {
-			return bad("daemon.handover_incomplete")
+			return bad("daemon.handover_incomplete", "no %s", name)
 		}
 	}
 	return h, nil
