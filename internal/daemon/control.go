@@ -196,7 +196,11 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 		return true, nil
 	}, func(k supervisor.Killing) { killed = d.noteKill(user, k) })
 	if err == supervisor.ErrNotRunning && o.Restart == "" && d.ops.current() == opRestart {
-		return api.Killed{}, d.endRestart(user)
+		// Java had ended before the force, which stops it like always.
+		if err := d.endRestart(user); err != nil {
+			return api.Killed{}, err
+		}
+		return api.Killed{Outcome: api.Ended}, nil
 	}
 	if err != nil {
 		return api.Killed{}, err

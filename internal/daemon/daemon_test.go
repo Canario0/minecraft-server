@@ -3,12 +3,14 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
@@ -864,6 +866,60 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	r.until("stopped")
 	if st := r.status(); len(st.History) != 2 || st.History[0].Action != "stop" || st.History[1].Action != "restart" || !m.state().Get().StoppedOnPurpose {
 		t.Errorf("%+v %+v", st.History, m.state().Get())
+	}
+}
+
+// A force between the halves of a restart finds no Java to end: it says that Minecraft had
+// ended, keeps it stopped, and the restart launches nothing.
+func TestKillBetweenRestartHalves(t *testing.T) {
+	t.Parallel()
+	m, r := warned(t, forEver)
+	m.fake("slow", "2s") // a launch would be seen starting
+	seen := r.status().Started
+	op, err := r.d.ops.begin(opRestart, asker{user: "luis"})
+	must(t, err)
+	must(t, r.d.sup.HaltThen(op.ctx, func() { r.d.record("luis", opRestart, "") }))
+	launched := filepath.Join(m.p.ServerDir, "inherited.txt") // every Java writes it
+	must(t, os.Remove(launched))
+	ended := make(chan error, 1)
+	go func() {
+		defer r.d.ops.end(op)
+		<-op.ctx.Done()
+		ended <- r.d.outcome(op, r.d.startAgain(op, nil))
+	}()
+	t.Cleanup(func() { op.cancel(nil) })
+	if st := r.status(); st.Phase != "stopped" || st.Operation == nil || st.Operation.Name != opRestart {
+		t.Fatalf("not between the halves: %+v", st)
+	}
+
+	in, err := json.Marshal(api.KillOptions{Started: seen})
+	must(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://mcsctl/v1/kill", bytes.NewReader(in))
+	must(t, err)
+	req.Header.Set("Mcsctl-Protocol", strconv.Itoa(api.Protocol))
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", m.p.Socket)
+	}}
+	resp, err := tr.RoundTrip(req)
+	must(t, err)
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	must(t, err)
+	if got := strings.TrimSpace(string(body)); resp.StatusCode != http.StatusOK || got != `{"outcome":"ended"}` {
+		t.Errorf("%d %s", resp.StatusCode, got)
+	}
+
+	wantKey(t, <-ended, "daemon.replaced")
+	r.free()
+	st := r.status()
+	if st.Phase != "stopped" || !st.Started.Equal(seen) && !st.Started.IsZero() || !m.state().Get().StoppedOnPurpose {
+		t.Errorf("%+v", st)
+	}
+	if h := st.History; len(h) != 2 || h[0].Action != opStop || h[0].User != me(t) || h[1].Action != opRestart {
+		t.Errorf("%+v", h)
+	}
+	if _, err := os.Stat(launched); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Java was launched again: %v", err)
 	}
 }
 

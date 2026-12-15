@@ -681,6 +681,36 @@ func TestForceSaysWhatItKnows(t *testing.T) {
 	}
 }
 
+// A force that comes when a restart has stopped one Minecraft and not yet launched the next
+// ends that restart without forcing anything, and the window says so.
+func TestForceBetweenRestartHalvesSaysStopped(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string]string{"en": "Minecraft has stopped without being forced.", "es": "Minecraft se ha parado sin tener que forzarlo."} {
+		r, s := overdue(t, lang, "")
+		answer := make(chan struct{})
+		s.change(func() { s.outcome, s.waits["kill"] = api.Ended, answer })
+		r.accepts()
+		r.until("forces", func() bool { return s.called("kill") == 1 })
+		s.change(func() {
+			s.st.Phase, s.st.StopOverdue = "stopped", false
+			s.st.Operation = &api.Operation{ID: "r-1", Name: "restart", User: "luis", Step: api.StepStopping}
+		})
+		r.idle(10 * time.Millisecond)
+		close(answer)
+		r.until("it is answered", func() bool { return len(r.m.ops) == 0 })
+		s.change(func() {
+			s.st.History = append([]state.Event{{At: time.Now(), User: "eva", Action: "stop"}}, s.st.History...)
+		})
+		s.ends("stopped")
+		r.shows(want)
+		for _, other := range []string{"not known", "no se sabe", "without saving", "sin guardar", "crashed", "caído", "not started again", "no ha vuelto"} {
+			if r.says(other) {
+				t.Errorf("%s: it says %q\n%s", lang, other, r.text())
+			}
+		}
+	}
+}
+
 // After a restart that goes on, a crash before the force is said without saying that it
 // stays stopped, because it does not.
 func TestForcedRestartAfterACrash(t *testing.T) {
