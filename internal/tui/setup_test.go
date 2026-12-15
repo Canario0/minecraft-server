@@ -581,7 +581,7 @@ func TestForeignAndRecover(t *testing.T) {
 		return o, nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("Folder in use", "/opt/minecraft has files that mcsctl did not install:", "server.jar, world and 3 more",
+	r.shows("Folder in use", "/var/lib/mcsctl/minecraft has files that mcsctl did not install:", "server.jar, world and 3 more",
 		"never creates a server over them", "move them to another folder")
 	for _, word := range []string{"Install", "Step 1", "EULA"} {
 		if r.says(word) {
@@ -627,7 +627,7 @@ func TestOnboardingInterrupted(t *testing.T) {
 	s := newSetupService()
 	s.st.Setup = api.SetupInterrupted
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("An installation was interrupted", "left some of its files in /opt/minecraft", "and nothing else", "Start again")
+	r.shows("An installation was interrupted", "left some of its files in /var/lib/mcsctl/minecraft", "and nothing else", "Start again")
 	if r.says("did not install") {
 		t.Errorf("%s", r.text())
 	}
@@ -1054,11 +1054,11 @@ func TestInterruptedScrolls(t *testing.T) {
 	s.st.Setup = api.SetupInterrupted
 	r := newRig(t, s, "en", 40, 10)
 	r.shows("Start again")
-	r.hides("/opt/minecraft")
+	r.hides("/var/lib/mcsctl/minecraft")
 	for range 10 {
 		r.keys("up")
 	}
-	r.shows("/opt/minecraft")
+	r.shows("/var/lib/mcsctl/minecraft")
 	r.keys("enter") // only brings back the button
 	r.shows("Start again")
 	if r.m.popup != nil || r.m.ob.again || r.m.ob.free {

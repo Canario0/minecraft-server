@@ -63,7 +63,7 @@ func statuses() map[string]struct {
 		"foreign":      {api.Status{Phase: "stopped", Since: time.Now(), MaxHeapBytes: 1, Setup: api.SetupForeign}, 3},
 		"interrupted":  {api.Status{Phase: "stopped", Since: time.Now(), MaxHeapBytes: 1, Setup: api.SetupInterrupted}, 3},
 		"broken": {api.Status{
-			Phase: "stopped", Since: time.Now(), Reason: msg("instance.bad_manifest", "/opt/minecraft/mcsctl.json", "loader"),
+			Phase: "stopped", Since: time.Now(), Reason: msg("instance.bad_manifest", "/var/lib/mcsctl/minecraft/mcsctl.json", "loader"),
 		}, 4},
 	}
 }
@@ -179,7 +179,7 @@ func TestStatusWarnings(t *testing.T) {
 	st.Version = "1.9.0"
 	st.Warnings = []i18n.Message{
 		msg("config.bad_memory", "server.memory"), msg("daemon.fix_config", "/etc/mcsctl/config.toml"),
-		msg("daemon.foreign_files", "3", "minecraft", "minecraft:", "/opt/minecraft"),
+		msg("daemon.foreign_files", "3", "minecraft", "minecraft:", "/var/lib/mcsctl/minecraft"),
 	}
 	serve(t, place(t), &fakeBackend{status: func() api.Status { return st }})
 	var buf bytes.Buffer
@@ -187,7 +187,7 @@ func TestStatusWarnings(t *testing.T) {
 	out := buf.String()
 	const want = `! server.memory must be a size like 512M or 6G
 ! fix the settings with: sudoedit /etc/mcsctl/config.toml
-! 3 files do not belong to the user minecraft. Fix it with: sudo chown -R minecraft: /opt/minecraft
+! 3 files do not belong to the user minecraft. Fix it with: sudo chown -R minecraft: /var/lib/mcsctl/minecraft
 ! the service is still mcsctl 1.9.0 and this one is v1.10.0. To change it, with Minecraft running: sudo systemctl reload mcsctl
 `
 	if code != 0 || !strings.HasSuffix(out, "\n"+want) {

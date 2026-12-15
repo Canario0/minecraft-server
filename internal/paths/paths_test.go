@@ -7,7 +7,7 @@ func TestDefaults(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	want := Paths{
-		ServerDir: "/opt/minecraft",
+		ServerDir: "/var/lib/mcsctl/minecraft",
 		Config:    "/etc/mcsctl/config.toml",
 		StateDir:  "/var/lib/mcsctl",
 		Socket:    "/run/minecraft/mcsctl.sock",

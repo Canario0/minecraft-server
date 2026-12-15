@@ -1,6 +1,8 @@
 #!/bin/sh
 # After the package is removed. Not even purge deletes the server, the world, the backups
 # or the user minecraft: only the settings of mcsctl and what it keeps for itself.
+
+data=/var/lib/mcsctl # with the server in minecraft and the backups in backups
 set -e
 
 # mcsctl is gone by now, so this one text is here, in its two languages, chosen as mcsctl
@@ -32,7 +34,7 @@ say() {
 # double or single quotes.
 backups() {
 	dir=$(sed -n "/^\[backups\]/,/^\[/s/^[[:space:]]*dir[[:space:]]*=[[:space:]]*[\"']\([^\"']*\)[\"'].*/\1/p" /etc/mcsctl/config.toml 2>/dev/null | head -n 1)
-	echo "${dir:-/opt/minecraft-backups}"
+	echo "${dir:-$data/backups}"
 }
 
 case $1 in
@@ -44,8 +46,14 @@ remove | purge)
 esac
 if [ "$1" = purge ]; then
 	where=$(backups)
-	rm -rf /etc/mcsctl /var/lib/mcsctl /var/lib/mcsctl-package
-	say "The server and its world are still in /opt/minecraft, and the backups in $where. The user minecraft is still there too." \
-		"El servidor y su mundo siguen en /opt/minecraft, y los backups en $where. El usuario minecraft también sigue."
+	rm -rf /etc/mcsctl /var/lib/mcsctl-package
+	# Everything of the service but the server and the backups. rm does not follow the
+	# links that the service may have left.
+	if [ -d $data ] && [ ! -L $data ]; then
+		find $data -mindepth 1 -maxdepth 1 ! -name minecraft ! -name backups -exec rm -rf {} +
+		rmdir $data 2>/dev/null || true # empty
+	fi
+	say "The server and its world are still in $data/minecraft, and the backups in $where. The user minecraft is still there too." \
+		"El servidor y su mundo siguen en $data/minecraft, y los backups en $where. El usuario minecraft también sigue."
 fi
 exit 0

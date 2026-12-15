@@ -86,20 +86,38 @@ their layers, so the next run is faster (`docker builder prune` removes them).
 
 On a server, `mcsctl serve` runs as the `minecraft` user from `packaging/mcsctl.service`,
 with the program at `/usr/bin/mcsctl`. The package will need `procps`. Until there is a
-package, prepare the machine by hand: the unit does not start unless the `minecraft` user,
-`/opt/minecraft` and `/etc/mcsctl` exist, and the two folders have to be the user's.
+package, prepare the machine by hand: the unit does not start unless the `minecraft` user
+and `/etc/mcsctl` exist, and that folder has to be the user's. systemd makes
+`/var/lib/mcsctl` for the service at every start; the server goes in
+`/var/lib/mcsctl/minecraft`, which the service makes, and the backups in
+`/var/lib/mcsctl/backups`.
 
 ```bash
 id minecraft || sudo useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin minecraft
-sudo install -d -o minecraft -g minecraft /opt/minecraft /etc/mcsctl
+sudo install -d -o minecraft -g minecraft /etc/mcsctl
 sudo install -m 755 ./mcsctl /usr/bin/mcsctl
 sudo install -m 644 packaging/mcsctl.service /etc/systemd/system/mcsctl.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now mcsctl
 ```
 
-`setup` needs `/opt/minecraft` empty, so this is not for a machine where the scripts above
-already run a server.
+`setup` needs `/var/lib/mcsctl/minecraft` empty.
+
+### Start over
+
+To remove the server and its world and set up a new one:
+
+```bash
+sudo systemctl stop mcsctl
+sudo rm -rf /var/lib/mcsctl/minecraft
+sudo systemctl start mcsctl
+```
+
+Then `mcsctl` offers the setup again. If the folder is removed while the service runs, the
+service makes it again by itself once Minecraft is stopped. If the whole `/var/lib/mcsctl`
+is removed, the service cannot write in it until it starts again: it does so by itself
+when Minecraft is not running, and otherwise `mcsctl status` says to run
+`sudo systemctl restart mcsctl`.
 
 People in the `minecraft` group can use every command; right after `usermod -aG minecraft`,
 before logging in again, `mcsctl` uses `sg` to get the group by itself.
@@ -203,7 +221,7 @@ Nothing is forced by itself. When the service itself stops (`systemctl stop`, sh
 machine down), it gives Minecraft at least 5 minutes to save the world, or `stop_timeout`
 if that is longer, and tells systemd to wait for it.
 
-Minecraft keeps its logs in `/opt/minecraft/logs`, with up to 7 old ones per day.
+Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`, with up to 7 old ones per day.
 
 ### Updating mcsctl
 

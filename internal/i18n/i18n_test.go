@@ -111,7 +111,7 @@ func TestTestVersionWarning(t *testing.T) {
 }
 
 func TestReasonTranslatesErrorsOfTheSystem(t *testing.T) {
-	erofs := &fs.PathError{Op: "mkdir", Path: "/opt/minecraft/x", Err: syscall.EROFS}
+	erofs := &fs.PathError{Op: "mkdir", Path: "/var/lib/mcsctl/minecraft/x", Err: syscall.EROFS}
 	link := &os.LinkError{Op: "rename", Old: "a", New: "b", Err: syscall.EACCES}
 	tests := []struct {
 		err    error
@@ -124,11 +124,11 @@ func TestReasonTranslatesErrorsOfTheSystem(t *testing.T) {
 		{&fs.PathError{Op: "open", Path: "x", Err: syscall.ENOENT}, "it does not exist", "no existe"},
 	}
 	for _, tt := range tests {
-		m := Message{Key: "loader.io", Args: []string{"/opt/minecraft", Reason(tt.err)}}
-		if got, want := New("en").M(m), "cannot access /opt/minecraft: "+tt.en; got != want {
+		m := Message{Key: "loader.io", Args: []string{"/var/lib/mcsctl/minecraft", Reason(tt.err)}}
+		if got, want := New("en").M(m), "cannot access /var/lib/mcsctl/minecraft: "+tt.en; got != want {
 			t.Errorf("%v in en: got %q, want %q", tt.err, got, want)
 		}
-		if got, want := New("es").M(m), "no se puede acceder a /opt/minecraft: "+tt.es; got != want {
+		if got, want := New("es").M(m), "no se puede acceder a /var/lib/mcsctl/minecraft: "+tt.es; got != want {
 			t.Errorf("%v in es: got %q, want %q", tt.err, got, want)
 		}
 	}

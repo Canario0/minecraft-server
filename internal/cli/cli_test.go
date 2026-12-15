@@ -189,7 +189,7 @@ func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (ap
 		loader = "fabric"
 	}
 	return api.SetupOptions{
-		State: b.Status(false).Setup, Dir: "/opt/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
+		State: b.Status(false).Setup, Dir: "/var/lib/mcsctl/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
 		Versions: []string{"26.3", "26.2"}, MemoryTotal: 8 << 30, MemoryDefault: "6G",
 	}, b.do("options")
 }

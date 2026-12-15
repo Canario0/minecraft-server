@@ -45,7 +45,7 @@ func TestSummary80x24(t *testing.T) {
 func TestSmallTerminal(t *testing.T) {
 	t.Parallel()
 	s := newService()
-	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:", "/opt/minecraft")}
+	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:", "/var/lib/mcsctl/minecraft")}
 	s.st.Reason = msg("supervisor.mods", "abc")
 	s.say(numbered(0, 50)...)
 	s.say(info("%s", strings.Repeat("long ", 100)), info("%s", strings.Repeat("家", 200)))
@@ -406,8 +406,8 @@ func TestProblems(t *testing.T) {
 	if strings.Contains(r.text(), "arrancar") {
 		t.Errorf("there is nothing to start\n%s", r.text())
 	}
-	s.change(func() { s.st.Reason = msg("instance.bad_manifest", "/opt/minecraft/mcsctl.json", "loader") })
-	r.shows("✗ Con error", "Motivo", "/opt/minecraft/mcsctl.json")
+	s.change(func() { s.st.Reason = msg("instance.bad_manifest", "/var/lib/mcsctl/minecraft/mcsctl.json", "loader") })
+	r.shows("✗ Con error", "Motivo", "/var/lib/mcsctl/minecraft/mcsctl.json")
 	s.change(func() { s.st = newService().st })
 	r.shows("● En marcha")
 }

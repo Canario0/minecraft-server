@@ -15,9 +15,9 @@ func TestErrorsOfTheSystemWithoutAMessageAreTranslated(t *testing.T) {
 		err    error
 		en, es string
 	}{
-		{fmt.Errorf("place: %w", &fs.PathError{Op: "mkdir", Path: "/opt/minecraft/libraries", Err: syscall.EROFS}),
-			"/opt/minecraft/libraries: the file system is read-only",
-			"/opt/minecraft/libraries: el sistema de archivos es de solo lectura"},
+		{fmt.Errorf("place: %w", &fs.PathError{Op: "mkdir", Path: "/var/lib/mcsctl/minecraft/libraries", Err: syscall.EROFS}),
+			"/var/lib/mcsctl/minecraft/libraries: the file system is read-only",
+			"/var/lib/mcsctl/minecraft/libraries: el sistema de archivos es de solo lectura"},
 		{fmt.Errorf("sync: %w", syscall.ENOSPC), "no space is left on the disk", "no queda espacio en el disco"},
 		{errors.New("something else"), "something else", "something else"},
 	}

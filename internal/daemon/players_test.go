@@ -647,7 +647,7 @@ func TestServiceAccount(t *testing.T) {
 func TestShellQuote(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		"/opt/minecraft": "/opt/minecraft", "/a b": "'/a b'", "/it's": `'/it'\''s'`, "": "''", "/ñ;x": "'/ñ;x'",
+		"/var/lib/mcsctl/minecraft": "/var/lib/mcsctl/minecraft", "/a b": "'/a b'", "/it's": `'/it'\''s'`, "": "''", "/ñ;x": "'/ñ;x'",
 	} {
 		if got := shellQuote(in); got != want {
 			t.Errorf("%q: %s", in, got)

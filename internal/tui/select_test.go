@@ -658,19 +658,19 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 
 func TestSelectInTheSummary(t *testing.T) {
 	t.Parallel()
-	const reason, command = "el puerto 25565 ya está en uso por otro programa; ciérralo o cambia server-port", "sudo chown -R minecraft:minecraft /opt/minecraft"
+	const reason, command = "el puerto 25565 ya está en uso por otro programa; ciérralo o cambia server-port", "sudo chown -R minecraft:minecraft /var/lib/mcsctl/minecraft"
 	s := newService()
 	s.st.Reason = msg("error.other", reason)
-	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:minecraft", "/opt/minecraft")}
+	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:minecraft", "/var/lib/mcsctl/minecraft")}
 	s.st.History = []state.Event{
 		event(48*time.Hour, "pepe", "start", ""),
 		event(49*time.Hour, "ana", "command", "say "+strings.Repeat("largo ", 20)+"fin"),
 	}
 	r := newRig(t, s, "es", 80, 24)
 	r.shows("Lo último", "sudo chown")
-	r.drags("sudo chown", "/opt/minecraft")
+	r.drags("sudo chown", "/var/lib/mcsctl/minecraft")
 	r.wants("the command", command)
-	r.shows("Enviado al portapapeles: 48 caracteres. ¿No se pega? Pulsa Ctrl+T y repítelo.")
+	r.shows("Enviado al portapapeles: 59 caracteres. ¿No se pega? Pulsa Ctrl+T y repítelo.")
 	if got := r.selected(); got != command {
 		t.Errorf("%q", got)
 	}
