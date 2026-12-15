@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -456,5 +457,62 @@ func TestTUIBackend(t *testing.T) {
 	}
 	if _, err := b.Logs(t.Context(), nil, logs.MaxLimit); err != nil {
 		t.Error(err)
+	}
+}
+
+// Without a server, mcsctl begins by setting one up, and so does mcsctl setup without
+// options. Without a terminal, setup says what it needs.
+func TestBareMcsctlOpensOnboarding(t *testing.T) {
+	p := place(t)
+	t.Setenv("TERM", "xterm-256color")
+	var server atomic.Bool
+	b := &fakeBackend{status: func() api.Status {
+		if server.Load() {
+			return up("running", time.Hour)
+		}
+		return api.Status{Phase: "stopped", Setup: api.SetupNew}
+	}}
+	serve(t, p, b)
+	for _, args := range [][]string{nil, {"setup"}} {
+		s := show(t, exec.Command(mcsctl, args...))
+		s.shows("Let's set up your server")
+		s.shows("Step 1 of 5")
+		io.WriteString(s.keys, "\x03")
+		s.ends(0)
+	}
+	if b.setup != (api.SetupRequest{}) {
+		t.Errorf("a setup: %+v", b.setup)
+	}
+	pty, tty, err := openPTY()
+	must(t, err)
+	t.Cleanup(func() { pty.Close(); tty.Close() })
+	for _, lang := range []string{"en", "es"} {
+		t.Setenv("LC_ALL", lang)
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		cmd := exec.CommandContext(ctx, mcsctl, "setup")
+		cmd.Stdout = tty
+		var errs strings.Builder
+		cmd.Stderr = &errs
+		cmd.Run()
+		cancel()
+		out := errs.String()
+		for _, option := range []string{"--accept-eula", "--loader", "--version", "--memory", "--admin", "--no-whitelist", "--hardcore", "--recover"} {
+			if !strings.Contains(out, option) {
+				t.Errorf("%s: no %s in %q", lang, option, out)
+			}
+		}
+		if code := cmd.ProcessState.ExitCode(); code != 1 {
+			t.Errorf("%s: %d", lang, code)
+		}
+	}
+	// With a server, mcsctl shows it.
+	server.Store(true)
+	t.Setenv("LC_ALL", "en")
+	s := show(t, exec.Command(mcsctl))
+	s.shows("● Running")
+	io.WriteString(s.keys, "\x03")
+	s.ends(0)
+	if strings.Contains(s.out.String(), "Let's set up") {
+		t.Error("the onboarding with a server")
 	}
 }

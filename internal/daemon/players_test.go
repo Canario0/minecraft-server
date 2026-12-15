@@ -642,3 +642,22 @@ func TestShellQuote(t *testing.T) {
 		}
 	}
 }
+
+// A disk of its own mounted on the folder has a lost+found that root owns, which
+// nobody has to give to the service.
+func TestForeignFilesSkipLostAndFound(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(dir, "lost+found", "#12"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(dir, "world", "lost+found"), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "server.jar"), nil, 0o644))
+	me := os.Getuid()
+	// As if this account were root, and the service another one.
+	if n, last := countForeignOf(t.Context(), dir, me+1, me); n != 4 || strings.Contains(last, "#12") {
+		t.Errorf("%d foreign files, the last %s", n, last)
+	}
+	// One that the service owns is looked at like any other folder.
+	if n, _ := countForeignOf(t.Context(), dir, me+1, me+2); n != 6 {
+		t.Errorf("%d foreign files when root does not own it", n)
+	}
+}

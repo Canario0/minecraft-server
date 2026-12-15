@@ -375,9 +375,9 @@ func (s *settingsScreen) step(m *model, r shownSetting, dir int) tea.Cmd {
 			next = strconv.Itoa(min(r.it.Max, max(r.it.Min, n+dir)))
 		}
 	case settings.Size:
-		next = stepMemory(now, dir)
+		next = nextMemory(now, dir)
 	case settings.Duration:
-		next = stepDuration(r.it.Key, now, dir)
+		next = nextDuration(r.it.Key, now, dir)
 	}
 	if next == "" || next == now {
 		return nil
@@ -385,8 +385,8 @@ func (s *settingsScreen) step(m *model, r shownSetting, dir int) tea.Cmd {
 	return s.change(m, wanted{key: r.it.Key, value: next})
 }
 
-// stepMemory goes to the next whole gigabyte, from 1 GB.
-func stepMemory(now string, dir int) string {
+// nextMemory goes to the next whole gigabyte, from 1 GB.
+func nextMemory(now string, dir int) string {
 	if !config.ValidMemory(now) {
 		return ""
 	}
@@ -413,7 +413,7 @@ var durationSteps = map[string][]time.Duration{
 	"server.warn_players": {0, 10 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute},
 }
 
-func stepDuration(key, now string, dir int) string {
+func nextDuration(key, now string, dir int) string {
 	d, err := time.ParseDuration(now)
 	if err != nil {
 		return ""

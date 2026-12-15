@@ -1,0 +1,2 @@
+○ Not configured
+an installation was interrupted; mcsctl setup starts it again, and first removes what it had left and nothing else

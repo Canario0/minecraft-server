@@ -58,16 +58,17 @@ op-permission-level=2
 `
 
 // ApplyBaseline creates server.properties in dir with the baseline settings,
-// or with open ones if open: the same but without a whitelist. It fails,
+// or with open ones if open: the same but without a whitelist. hardcore adds
+// hardcore=true, which Minecraft only reads when it creates the world. It fails,
 // wrapping os.ErrExist, if the file is already there. It never leaves a partial
 // one, which would start a server without a whitelist.
-func ApplyBaseline(dir string, open bool) error {
+func ApplyBaseline(dir string, open, hardcore bool) error {
 	path := filepath.Join(dir, "server.properties")
 	if _, err := os.Lstat(path); err == nil {
 		return unwritable(path, os.ErrExist)
 	}
 	removeLeftovers(dir)
-	tmp, err := writeBaseline(dir, open)
+	tmp, err := writeBaseline(dir, open, hardcore)
 	if err != nil {
 		return unwritable(path, err)
 	}
@@ -106,7 +107,7 @@ func removeLeftovers(dir string) {
 }
 
 // writeBaseline puts the settings, safe on disk, in a temporary file in dir.
-func writeBaseline(dir string, open bool) (name string, err error) {
+func writeBaseline(dir string, open, hardcore bool) (name string, err error) {
 	f, err := os.CreateTemp(dir, tempPrefix+"*")
 	if err != nil {
 		return "", err
@@ -115,6 +116,9 @@ func writeBaseline(dir string, open bool) (name string, err error) {
 	text := baseline
 	if open {
 		text = openBaseline
+	}
+	if hardcore {
+		text += "hardcore=true\n"
 	}
 	_, err = f.WriteString(text)
 	if err == nil {

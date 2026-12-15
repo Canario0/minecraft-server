@@ -61,6 +61,7 @@ func statuses() map[string]struct {
 		"unconfigured": {api.Status{Phase: "stopped", Since: time.Now(), MaxHeapBytes: 1}, 3},
 		"recover":      {recover, 0},
 		"foreign":      {api.Status{Phase: "stopped", Since: time.Now(), MaxHeapBytes: 1, Setup: api.SetupForeign}, 3},
+		"interrupted":  {api.Status{Phase: "stopped", Since: time.Now(), MaxHeapBytes: 1, Setup: api.SetupInterrupted}, 3},
 		"broken": {api.Status{
 			Phase: "stopped", Since: time.Now(), Reason: msg("instance.bad_manifest", "/opt/minecraft/mcsctl.json", "loader"),
 		}, 4},

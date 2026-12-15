@@ -601,6 +601,7 @@ func TestSetupOptions(t *testing.T) {
 		State: SetupRecover, Dir: "/opt/minecraft", Loaders: []string{"fabric", "paper"}, Loader: "paper",
 		VersionsError: []i18n.Message{{Key: "setup.versions_failed", Args: []string{"Paper"}}},
 		MemoryTotal:   8 << 30, MemoryDefault: "6G", Found: &Found{Loader: "fabric", GameVersion: "26.3", World: "mundo"},
+		Entries: []string{"world"}, EntryCount: 2,
 	}
 	var asked []string
 	b := &fakeBackend{options: func(loader string, unstable bool) (SetupOptions, error) {

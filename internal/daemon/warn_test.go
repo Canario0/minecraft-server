@@ -39,6 +39,8 @@ func (m *machine) told() (all []told) {
 	return all
 }
 
+// wantTold checks what the players read. Minecraft reads its console in its own time,
+// so what was sent last may still be on its way.
 func (m *machine) wantTold(want ...string) {
 	m.t.Helper()
 	var got []string

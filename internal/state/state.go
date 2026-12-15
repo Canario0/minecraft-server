@@ -33,6 +33,7 @@ type State struct {
 	GaveUp           bool        `json:"gave_up"`                    // the server failed after those crashes: the next start forgets them
 	PendingAdmin     string      `json:"pending_admin,omitempty"`    // player to make an administrator once Minecraft runs
 	PendingAdminBy   string      `json:"pending_admin_by,omitempty"` // account that asked for it
+	PendingSetup     *Setup      `json:"pending_setup,omitempty"`    // choices of a setup that has not written them all yet
 	History          []Event     `json:"history"`                    // newest first, at most 50
 	Launched         *Launched   `json:"launched,omitempty"`         // what the last Java was launched with
 	// Requested are the changes to server.properties that mcsctl has saved since that
@@ -74,6 +75,15 @@ type Requested struct {
 	Auto bool `json:"auto,omitempty"`
 }
 
+// Setup is what a setup writes after the files of the server: it is kept until it is
+// written, so that a cut in between does not leave a server without it.
+type Setup struct {
+	Install  string `json:"install"` // the one in the manifest of the server it is for
+	Open     bool   `json:"open,omitempty"`
+	Hardcore bool   `json:"hardcore,omitempty"`
+	Memory   string `json:"memory,omitempty"`
+}
+
 // Record adds e as the newest event.
 func (s *State) Record(e Event) {
 	s.History = slices.Insert(s.History, 0, e)
@@ -106,6 +116,10 @@ func (s State) clone() State {
 		s.Launched = &l
 	}
 	s.Requested = maps.Clone(s.Requested)
+	if s.PendingSetup != nil {
+		c := *s.PendingSetup
+		s.PendingSetup = &c
+	}
 	return s
 }
 

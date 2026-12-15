@@ -446,6 +446,23 @@ func TestCursorWhoseInodeWentToANewerLog(t *testing.T) {
 	follow(t, m.dir, c).want("same", "new")
 }
 
+// A new latest.log can get the inode of the one that a cursor is about, once that was
+// rotated and deleted. Then the file before it is not the one that was before.
+func TestCursorWhenLatestGetsItsInodeAgain(t *testing.T) {
+	m := newMinecraft(t)
+	m.put("2026-12-13-1.log.gz", "before\n")
+	m.write("same\n")
+	p, err := Before(t.Context(), m.dir, nil, 1)
+	must(t, err)
+	// It is rotated, and the oldest one goes: its content is in 1.log.gz now.
+	m.put("2026-12-13-2.log.gz", "same\n")
+	must(t, os.Remove(m.path("2026-12-13-1.log.gz")))
+	must(t, os.Rename(m.path("2026-12-13-2.log.gz"), m.path("2026-12-13-1.log.gz")))
+	// The new latest.log, with the same inode and the same start.
+	m.write("new\n")
+	follow(t, m.dir, p.Next).want("same", "new")
+}
+
 // The file that was being read is gone, and the new one is not it.
 func TestFollowALogReplacedByAnEqualOne(t *testing.T) {
 	m := newMinecraft(t)

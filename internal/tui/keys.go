@@ -51,6 +51,17 @@ const (
 	cancelSetting   // what is being written: as it was
 	editFile        // server.properties, in the editor
 	pickSetting     // with a click: which one is the button of its zone
+	// In the onboarding.
+	setupUp       // the option before
+	setupDown     // the option after
+	setupLess     // a smaller value
+	setupMore     // a bigger value
+	setupToggle   // mark or unmark a box
+	setupNext     // the next step, or what the focus is on
+	setupBack     // the step before
+	nextField     // within a step
+	previousField // within a step
+	setupClick    // with a click: which one is the button of its zone
 )
 
 // binding is a key. Keys are the same in every language: only the words next to them
@@ -150,6 +161,22 @@ var (
 	// as it was.
 	editKeys = keymap{
 		{"enter", "↵", saveSetting},
+	}
+
+	// The keys of the onboarding. What is not here is text, if a field takes it. No
+	// letter does anything else: whoever presses one may be writing a name.
+	setupKeys = keymap{
+		{"up", "↑", setupUp},
+		{"down", "↓", setupDown},
+		{"left", "←", setupLess},
+		{"right", "→", setupMore},
+		{"space", "Space", setupToggle},
+		{"enter", "↵", setupNext},
+		{"esc", "Esc", setupBack},
+		{"tab", "Tab", nextField},
+		{"\t", "Tab", nextField}, // the same, if the terminal sends its text
+		{"shift+tab", "Shift+Tab", previousField},
+		{"ctrl+t", "^T", toggleMouse},
 	}
 )
 

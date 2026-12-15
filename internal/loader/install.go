@@ -107,8 +107,10 @@ func newHash(name string) hash.Hash {
 // truncated manifest, so what tells a finished server is instance.Check. On
 // error or cancellation Install removes exactly what it created, never anything
 // else, and reports a failure to do so along with the error. Leftovers of a
-// killed run in .mcsctl are discarded. If it was killed after placing files, dir
-// is not empty and Install refuses with instance.ErrNotEmpty.
+// killed run in .mcsctl are discarded, and so are the files that it was placing,
+// if they are still the ones of its stage and there is nothing else (see
+// Interrupted). Anything else in dir makes Install refuse with
+// instance.ErrNotEmpty.
 //
 // progress, which may be nil, receives i18n keys describing each step.
 func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, progress func(key string)) (m instance.Manifest, err error) {
@@ -140,8 +142,12 @@ func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, p
 		}
 		t.release()
 	}()
-	if err := t.begin(); err != nil {
+	cleared, err := t.begin()
+	if err != nil {
 		return m, err
+	}
+	if cleared {
+		step("loader.step.cleared")
 	}
 	stage := filepath.Join(t.stage(), "stage")
 	if err := os.Mkdir(stage, 0o755); err != nil {
@@ -168,6 +174,7 @@ func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, p
 		files = append(files, f.Path)
 	}
 	m = l.Manifest(r, sums)
+	m.Install = r.Install
 
 	step("loader.step.verify")
 	if err := os.WriteFile(filepath.Join(stage, "eula.txt"), []byte("eula=true\n"), 0o644); err != nil {

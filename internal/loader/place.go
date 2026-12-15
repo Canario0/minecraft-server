@@ -229,19 +229,26 @@ func (t *target) checkEmpty() error {
 }
 
 // begin checks that dir is empty and starts a clean .mcsctl. With the lock
-// held, what is in there is the leftover of a killed run.
-func (t *target) begin() error {
+// held, what is in there is the leftover of a killed run. So are the files that an
+// interrupted install was placing, which go away first: cleared says so.
+func (t *target) begin() (cleared bool, err error) {
 	if err := t.checkEmpty(); err != nil {
-		return err
+		if !errors.Is(err, instance.ErrNotEmpty) || !Interrupted(t.dir) {
+			return false, err
+		}
+		if err := clearLeftovers(t.dir); err != nil {
+			return false, err
+		}
+		cleared = true
 	}
 	t.staged = true
 	if err := os.RemoveAll(t.stage()); err != nil {
-		return ioErr(t.stage(), err)
+		return cleared, ioErr(t.stage(), err)
 	}
 	if err := os.Mkdir(t.stage(), 0o755); err != nil {
-		return ioErr(t.stage(), err)
+		return cleared, ioErr(t.stage(), err)
 	}
-	return nil
+	return cleared, nil
 }
 
 // place moves the staged files, given with slashes, into dir without replacing

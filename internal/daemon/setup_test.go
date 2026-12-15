@@ -300,10 +300,16 @@ func TestSetupContinuesIfTheServerIsComplete(t *testing.T) {
 	}
 }
 
+// slowPanic takes its time to be written.
+type slowPanic string
+
+func (p slowPanic) String() string { time.Sleep(100 * time.Millisecond); return string(p) }
+
+// The answer says that the log has the details, so they are there before it.
 func TestPanicInSetup(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.o.loaders = installer{m.down, func(loader.Release) error { panic("boom") }}
+	m.o.loaders = installer{m.down, func(loader.Release) error { panic(slowPanic("boom")) }}
 	r := m.boot()
 	_, err := r.setup(request())
 	wantKey(t, err, "api.internal")
@@ -476,6 +482,23 @@ func TestSetupState(t *testing.T) {
 			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
 		}, "", nil},
 		{"an empty lost+found", func(m *machine) { must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "lost+found"), 0o700)) }, api.SetupNew, nil},
+		{"an interrupted setup", func(m *machine) { m.interrupted() }, api.SetupInterrupted, nil},
+		{"an interrupted setup with half a manifest", func(m *machine) {
+			m.interrupted()
+			staged, err := os.ReadFile(filepath.Join(m.p.ServerDir, ".mcsctl", "stage", "mcsctl.json"))
+			must(t, err)
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), staged[:10], 0o644))
+		}, api.SetupInterrupted, nil},
+		{"an interrupted setup and something else", func(m *machine) {
+			m.interrupted()
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "notes.txt"), nil, 0o644))
+		}, api.SetupForeign, nil},
+		{"many files", func(m *machine) {
+			for i := range 9 {
+				must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, fmt.Sprintf("f%d", 9-i)), 0o755))
+			}
+			must(t, os.Mkdir(filepath.Join(m.p.ServerDir, ".mcsctl"), 0o755))
+		}, api.SetupForeign, nil},
 		{"a server with its settings", func(m *machine) {
 			m.install()
 			m.writeConfig("[server]\nmemory = \"1G\"\n")
@@ -494,12 +517,68 @@ func TestSetupState(t *testing.T) {
 			if strings.Contains(tt.name, "broken") && st.Reason.Key != "instance.unreadable" {
 				t.Errorf("reason %+v", st.Reason)
 			}
+			if strings.Contains(tt.name, "interrupted") && (st.Reason.Key != "" || st.Configured) {
+				t.Errorf("reason %+v, configured %v", st.Reason, st.Configured)
+			}
 			o, err := r.SetupOptions(t.Context(), "fabric", false)
 			must(t, err)
+			if want := []string{"f1", "f2", "f3", "f4", "f5", "f6"}; tt.name == "many files" && (!slices.Equal(o.Entries, want) || o.EntryCount != 9) {
+				t.Errorf("entries %q, %d", o.Entries, o.EntryCount)
+			}
+			if tt.name == "any file" && (!slices.Equal(o.Entries, []string{"notes.txt"}) || o.EntryCount != 1) {
+				t.Errorf("entries %q, %d", o.Entries, o.EntryCount)
+			}
+			if tt.want != api.SetupForeign && (o.Entries != nil || o.EntryCount != 0) {
+				t.Errorf("entries %q, %d", o.Entries, o.EntryCount)
+			}
 			if o.State != tt.want || o.Dir != m.p.ServerDir || (o.Found == nil) != (tt.found == nil) || o.Found != nil && *o.Found != *tt.found {
 				t.Errorf("options %+v, found %+v", o, o.Found)
 			}
 		})
+	}
+}
+
+// interrupted leaves what a setup leaves when the power goes while it moves the files
+// in: the launcher and the EULA are in place, and the rest still in the stage.
+func (m *machine) interrupted() {
+	m.t.Helper()
+	l, err := m.down.Get("fabric")
+	must(m.t, err)
+	r, err := l.Resolve(m.t.Context(), "26.3", loader.Stable)
+	must(m.t, err)
+	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, l, r, nil)
+	must(m.t, err)
+	stage := filepath.Join(m.p.ServerDir, ".mcsctl", "stage")
+	must(m.t, os.MkdirAll(filepath.Join(stage, ".fabric", "server"), 0o755))
+	for _, name := range []string{"mcsctl.json", filepath.Join(".fabric", "server", "26.3-server.jar")} {
+		must(m.t, os.Rename(filepath.Join(m.p.ServerDir, name), filepath.Join(stage, name)))
+	}
+}
+
+// An interrupted setup is said as such, and a new one removes what it left, and
+// only that, before it begins. It is never a server to keep.
+func TestSetupAfterAnInterruptedOne(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.interrupted()
+	lost := filepath.Join(m.p.ServerDir, "lost+found")
+	must(t, os.Mkdir(lost, 0o700))
+	r := m.boot()
+	_, err := r.setup(api.SetupRequest{Recover: true})
+	wantKey(t, err, "setup.recover_interrupted")
+	if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the config: %v", err)
+	}
+	got, err := r.setup(request())
+	must(t, err)
+	if !strings.Contains(steps(got), "loader.step.cleared") {
+		t.Errorf("steps %s", steps(got))
+	}
+	if st := r.status(); st.Setup != "" || !st.Configured || st.Phase != "running" {
+		t.Errorf("%+v", st)
+	}
+	if info, err := os.Stat(lost); err != nil || !info.IsDir() {
+		t.Errorf("lost+found: %v", err)
 	}
 }
 
@@ -783,6 +862,39 @@ func TestSetupOpen(t *testing.T) {
 	}
 }
 
+// Hardcore is in server.properties before Minecraft creates the world, and nothing is
+// written for it before the setup is accepted.
+func TestSetupHardcore(t *testing.T) {
+	t.Parallel()
+	for _, hardcore := range []bool{true, false} {
+		t.Run(fmt.Sprint(hardcore), func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			r := m.boot()
+			req := request()
+			req.Hardcore, req.AcceptEULA = hardcore, false
+			_, err := r.setup(req)
+			wantKey(t, err, "setup.eula")
+			if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) || m.down.requests() != 0 {
+				t.Errorf("before accepting: %v, %d requests", err, m.down.requests())
+			}
+			req.AcceptEULA = true
+			_, err = r.setup(req)
+			must(t, err)
+			want := ""
+			if hardcore {
+				want = "true"
+			}
+			if v, err := instance.Property(m.p.ServerDir, "hardcore"); err != nil || v != want {
+				t.Errorf("hardcore=%q, %v", v, err)
+			}
+			if v, err := instance.Property(m.p.ServerDir, "white-list"); err != nil || v != "true" {
+				t.Errorf("white-list=%q, %v", v, err)
+			}
+		})
+	}
+}
+
 func TestSetupRecover(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -858,7 +970,7 @@ func TestSetupRecoverOnlyWhereThereIsAServer(t *testing.T) {
 	r := m.boot()
 	for _, req := range []api.SetupRequest{
 		{Recover: true, Loader: "fabric"}, {Recover: true, Version: "26.2"}, {Recover: true, Admin: "Ana"},
-		{Recover: true, Open: true}, {Recover: true, Unstable: true},
+		{Recover: true, Open: true}, {Recover: true, Unstable: true}, {Recover: true, Hardcore: true},
 	} {
 		_, err := r.setup(req)
 		wantKey(t, err, "setup.recover_only_memory")
@@ -950,5 +1062,215 @@ func TestControlWithoutServer(t *testing.T) {
 		if !strings.Contains(api.Text(i18n.New("en"), err), "mcsctl setup") || !strings.Contains(api.Text(i18n.New("es"), err), "mcsctl setup") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A manifest that breaks after Minecraft crashed is seen too: the crash keeps the
+// reason, and the manifest is a warning.
+func TestBrokenManifestBesideACrash(t *testing.T) {
+	t.Parallel()
+	m, r, started := waiting(t)
+	m.writeConfig("[server]\nmemory = \"1G\"\n")
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
+	st := r.status()
+	if st.Reason.Key != "supervisor.crashed_starting" || !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "instance.unreadable" }) {
+		t.Errorf("reason %+v, warnings %+v", st.Reason, st.Warnings)
+	}
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	<-started
+}
+
+// A setup keeps what was chosen until it is written. If the service ends at any moment
+// after the files of the server are in place, it writes the rest when it begins again:
+// never a server with the settings that nobody chose.
+func TestSetupCutAfterTheFiles(t *testing.T) {
+	t.Parallel()
+	chosen := &state.Setup{Install: "this-setup", Open: true, Hardcore: true, Memory: "3G"}
+	// The setup writes the settings, then server.properties.
+	for _, cut := range []string{"files placed", "settings written", "both written"} {
+		t.Run(cut, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.placed("this-setup")
+			if cut != "files placed" {
+				c := config.Default()
+				c.Server.Memory = "3G"
+				must(t, os.MkdirAll(filepath.Dir(m.p.Config), 0o755))
+				must(t, config.Create(m.p.Config, c))
+			}
+			if cut == "both written" {
+				must(t, instance.ApplyBaseline(m.p.ServerDir, true, true))
+			}
+			m.saveState(func(s *state.State) {
+				stoppedNow(t)(s) // so that it does not start: what is looked at is the folder
+				s.PendingSetup = chosen
+			})
+			r := m.boot()
+			for key, want := range map[string]string{"hardcore": "true", "white-list": "false"} {
+				if v, err := instance.Property(m.p.ServerDir, key); err != nil || v != want {
+					t.Errorf("%s=%q, %v", key, v, err)
+				}
+			}
+			if st := r.status(); st.Setup != "" || !st.Configured {
+				t.Errorf("%+v", st)
+			}
+			if c, _, err := config.Load(m.p.Config); err != nil || c.Server.Memory != "3G" {
+				t.Errorf("memory: %+v, %v", c.Server, err)
+			}
+			if p := r.d.state.Get().PendingSetup; p != nil {
+				t.Errorf("still pending: %+v", p)
+			}
+		})
+	}
+}
+
+// placed puts the files of a server in place as the setup named install does, and
+// nothing else: no settings and no server.properties.
+func (m *machine) placed(install string) {
+	m.t.Helper()
+	l, err := m.down.Get("fabric")
+	must(m.t, err)
+	release, err := l.Resolve(m.t.Context(), "26.3", loader.Stable)
+	must(m.t, err)
+	release.Install = install
+	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, l, release, nil)
+	must(m.t, err)
+	m.writeFake()
+}
+
+// What a setup that was cut short chose is never written to a server that it did not
+// place, such as a backup put back in the folder: that one is recovered as any other.
+func TestSetupChoicesOfAnotherServer(t *testing.T) {
+	t.Parallel()
+	stale := &state.Setup{Install: "a-setup-that-was-cut", Open: true, Hardcore: true, Memory: "3G"}
+	for _, install := range []string{"", "another-setup"} {
+		t.Run(install, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.placed(install)
+			m.saveState(func(s *state.State) {
+				stoppedNow(t)(s)
+				s.PendingSetup = stale
+			})
+			r := m.boot()
+			if st := r.status(); st.Setup != api.SetupRecover {
+				t.Errorf("%+v", st)
+			}
+			if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the settings: %v", err)
+			}
+			if p := r.d.state.Get().PendingSetup; p != nil {
+				t.Errorf("still pending: %+v", p)
+			}
+			// Nor at the first start, if they are still there when it comes.
+			must(t, r.d.state.Update(func(s *state.State) { s.PendingSetup = stale }))
+			must(t, r.Start(t.Context()))
+			for key, want := range map[string]string{"hardcore": "", "white-list": "true"} {
+				if v, err := instance.Property(m.p.ServerDir, key); err != nil || v != want {
+					t.Errorf("%s=%q, %v", key, v, err)
+				}
+			}
+		})
+	}
+}
+
+// A recover forgets what a setup that did not place the server had chosen.
+func TestRecoverForgetsTheChoices(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.PendingSetup = &state.Setup{Install: "a-setup-that-was-cut", Hardcore: true, Memory: "3G"}
+	}))
+	_, err := r.setup(api.SetupRequest{Recover: true, Memory: "2G"})
+	must(t, err)
+	if p := r.d.state.Get().PendingSetup; p != nil {
+		t.Errorf("still pending: %+v", p)
+	}
+	if c, _, err := config.Load(m.p.Config); err != nil || c.Server.Memory != "2G" {
+		t.Errorf("memory: %+v, %v", c.Server, err)
+	}
+}
+
+// Before the files are in place, the choices wait for the next setup, which replaces
+// them; and a setup forgets them once they are written.
+func TestSetupCutBeforeTheFiles(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.interrupted()
+	m.saveState(func(s *state.State) { s.PendingSetup = &state.Setup{Open: true, Hardcore: true, Memory: "3G"} })
+	var r *running
+	m.o.loaders = installer{m.down, func(loader.Release) error {
+		if p := r.d.state.Get().PendingSetup; p == nil || p.Hardcore || p.Open || p.Memory != "2G" {
+			t.Errorf("while placing: %+v", p)
+		}
+		return nil
+	}}
+	r = m.boot()
+	if st := r.status(); st.Setup != api.SetupInterrupted {
+		t.Errorf("%+v", st)
+	}
+	if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the settings: %v", err)
+	}
+	req := request()
+	req.Memory = "2G"
+	_, err := r.setup(req)
+	must(t, err)
+	if p := r.d.state.Get().PendingSetup; p != nil {
+		t.Errorf("after: %+v", p)
+	}
+	if v, _ := instance.Property(m.p.ServerDir, "hardcore"); v != "" {
+		t.Errorf("hardcore=%q", v)
+	}
+}
+
+// If server.properties could not be written in the setup, the first start writes what the
+// setup chose, not the defaults.
+func TestSetupChoicesIfTheBaselineFails(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	m.o.loaders = installer{m.down, func(loader.Release) error { return os.Symlink("nowhere/at/all", path) }}
+	r := m.boot()
+	req := request()
+	req.Hardcore, req.Open = true, true
+	_, err := r.setup(req)
+	wantKey(t, err, "instance.cannot_write")
+	must(t, os.Remove(path))
+	must(t, r.Start(t.Context()))
+	for key, want := range map[string]string{"hardcore": "true", "white-list": "false"} {
+		if v, err := instance.Property(m.p.ServerDir, key); err != nil || v != want {
+			t.Errorf("%s=%q, %v", key, v, err)
+		}
+	}
+}
+
+// A recover of the server that a setup placed writes what that setup chose and could
+// not write, with the memory of the recover.
+func TestRecoverWritesTheChoicesOfItsSetup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.placed("this-setup")
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	// As if writing them had failed when the service began.
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.PendingSetup = &state.Setup{Install: "this-setup", Open: true, Hardcore: true, Memory: "3G"}
+	}))
+	_, err := r.setup(api.SetupRequest{Recover: true, Memory: "2G"})
+	must(t, err)
+	for key, want := range map[string]string{"hardcore": "true", "white-list": "false"} {
+		if v, err := instance.Property(m.p.ServerDir, key); err != nil || v != want {
+			t.Errorf("%s=%q, %v", key, v, err)
+		}
+	}
+	if c, _, err := config.Load(m.p.Config); err != nil || c.Server.Memory != "2G" {
+		t.Errorf("memory: %+v, %v", c.Server, err)
+	}
+	if p := r.d.state.Get().PendingSetup; p != nil {
+		t.Errorf("still pending: %+v", p)
 	}
 }

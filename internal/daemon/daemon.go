@@ -214,6 +214,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		return nil, err
 	}
 	d.http = api.NewServer(d, d.log)
+	if in == nil {
+		d.finishSetup() // before anything looks at the server
+	}
 	if in != nil {
 		d.heap.Store(in.Heap)
 		d.gameAddr.Store(in.GameAddr)
@@ -241,7 +244,12 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if err := ensureProperties(d.p.ServerDir, false); err != nil {
+	// What a setup chose and could not write yet is what is written then.
+	var c state.Setup
+	if pending := d.pendingFor(); pending != nil {
+		c = *pending
+	}
+	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
 		return "", nil, err
 	}
 	memory := d.memory()
@@ -251,13 +259,13 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	return supervisor.JavaCommand(d.p.ServerDir, m.JavaMajor, memory, instance.LaunchJar(m))
 }
 
-// ensureProperties creates server.properties, with or without a whitelist, if it
-// is missing.
-func ensureProperties(dir string, open bool) error {
+// ensureProperties creates server.properties, with or without a whitelist, and
+// hardcore or not, if it is missing.
+func ensureProperties(dir string, open, hardcore bool) error {
 	path := filepath.Join(dir, "server.properties")
 	_, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return instance.ApplyBaseline(dir, open)
+		return instance.ApplyBaseline(dir, open, hardcore)
 	}
 	if err != nil {
 		return cannotUse(path, err)

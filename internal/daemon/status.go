@@ -40,20 +40,26 @@ func (d *daemon) Status(players bool) api.Status {
 	// Halfway, the files of a setup would look like another server, or one without
 	// settings, or a broken manifest. It is what it found when it began, with the
 	// operation shown.
+	// So is half a manifest that an interrupted setup left.
 	creating := d.creating.Load()
+	setup, _, setupErr := d.setupState()
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	switch {
 	case err == nil:
 		st.Configured, st.Loader, st.GameVersion = true, m.Loader, m.GameVersion
-	case !errors.Is(err, os.ErrNotExist) && st.Reason.Key == "" && !creating:
+	case errors.Is(err, os.ErrNotExist), creating, setup == api.SetupInterrupted:
+	case st.Reason.Key == "":
 		st.Reason = api.Messages(err)[0]
+	default: // Minecraft has its own reason, and this one must be seen too
+		if msg := api.Messages(err)[0]; msg.Key != st.Reason.Key || !slices.Equal(msg.Args, st.Reason.Args) {
+			st.Warnings = append(st.Warnings, msg)
+		}
 	}
-	setup, _, err := d.setupState()
 	switch {
 	case creating:
 		st.Setup = api.SetupNew
-	case err != nil && st.Reason.Key == "":
-		st.Setup, st.Reason = setup, api.Messages(err)[0]
+	case setupErr != nil && st.Reason.Key == "":
+		st.Setup, st.Reason = setup, api.Messages(setupErr)[0]
 	default:
 		st.Setup = setup
 	}
