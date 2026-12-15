@@ -85,9 +85,24 @@ it creates. The container and its image are removed at the end; Docker's build c
 their layers, so the next run is faster (`docker builder prune` removes them).
 
 On a server, `mcsctl serve` runs as the `minecraft` user from `packaging/mcsctl.service`,
-with the program at `/usr/bin/mcsctl`. The package will need `procps`. People in the
-`minecraft` group can use every command; right after `usermod -aG minecraft`, before logging
-in again, `mcsctl` uses `sg` to get the group by itself.
+with the program at `/usr/bin/mcsctl`. The package will need `procps`. Until there is a
+package, prepare the machine by hand: the unit does not start unless the `minecraft` user,
+`/opt/minecraft` and `/etc/mcsctl` exist, and the two folders have to be the user's.
+
+```bash
+id minecraft || sudo useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin minecraft
+sudo install -d -o minecraft -g minecraft /opt/minecraft /etc/mcsctl
+sudo install -m 755 ./mcsctl /usr/bin/mcsctl
+sudo install -m 644 packaging/mcsctl.service /etc/systemd/system/mcsctl.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now mcsctl
+```
+
+`setup` needs `/opt/minecraft` empty, so this is not for a machine where the scripts above
+already run a server.
+
+People in the `minecraft` group can use every command; right after `usermod -aG minecraft`,
+before logging in again, `mcsctl` uses `sg` to get the group by itself.
 
 ### Commands
 
