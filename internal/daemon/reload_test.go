@@ -666,8 +666,11 @@ func TestReloadTwentyTimes(t *testing.T) {
 	m := newMachine(t)
 	s := m.serveRunning()
 	java := s.java()
+	// The commands of Minecraft are learnt once, by a program that has a pipe to this
+	// service for as long as it runs, and that each reload starts again: before the
+	// count, not during it.
+	eventually(t, "the commands are learnt", func() bool { return strings.Contains(m.logged(), "learnt the commands of Minecraft") })
 	count := func() string {
-		// The watch on the settings begins a little later than the rest.
 		last := ""
 		eventually(t, "nothing is being opened", func() bool {
 			time.Sleep(50 * time.Millisecond)
@@ -690,7 +693,13 @@ func TestReloadTwentyTimes(t *testing.T) {
 			first = count()
 		}
 	}
-	if last := count(); last != first {
+	// A file that is left open by every reload never goes, while those of a request
+	// that has just been answered do.
+	last := ""
+	for end := time.Now().Add(patience); last != first && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		last = files(t, s.cmd.Process.Pid)
+	}
+	if last != first {
 		t.Errorf("%s open files, after the first one %s", last, first)
 	}
 	if now := files(t, java); now != firstJava || s.java() != java {
@@ -824,7 +833,7 @@ func TestMinecraftEndsDuringAReload(t *testing.T) {
 			java := s.java()
 			goOn := s.inLate()
 			if tt.sig != 0 {
-				must(t, syscall.Kill(java, tt.sig))
+				kill(t, java, tt.sig)
 			} else {
 				time.Sleep(1200 * time.Millisecond)
 			}

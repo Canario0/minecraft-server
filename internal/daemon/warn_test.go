@@ -528,7 +528,7 @@ func TestAStopDuringARestartStays(t *testing.T) {
 					stopped := r.asks(opStop, api.StopOptions{})
 					if step == "stopping" || step == "overdue" {
 						eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
-						must(t, syscall.Kill(r.d.sup.Snapshot().PID, syscall.SIGTERM)) // at last
+						kill(t, r.d.sup.Snapshot().PID, syscall.SIGTERM) // at last
 					}
 					must(t, <-stopped)
 				}

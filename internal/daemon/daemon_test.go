@@ -1110,7 +1110,7 @@ func TestStopDuringRestartWins(t *testing.T) {
 	wantKey(t, <-restarted, "daemon.replaced")
 	// At once: the service could die before Minecraft ends.
 	eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
-	must(t, syscall.Kill(r.d.sup.Snapshot().PID, syscall.SIGTERM))
+	kill(t, r.d.sup.Snapshot().PID, syscall.SIGTERM)
 	must(t, <-stopped)
 	if st := r.status(); st.Phase != "stopped" {
 		t.Errorf("%+v", st)
