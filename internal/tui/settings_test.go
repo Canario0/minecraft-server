@@ -252,6 +252,9 @@ func inSettings(t *testing.T, s *service, lang string, w, h int) *rig {
 // toSetting takes the focus to a setting with the arrows.
 func (r *rig) toSetting(key string) {
 	r.t.Helper()
+	if r.m.settings.button != noButton {
+		r.keys("esc") // back to the settings
+	}
 	for range 2 * len(settings.Catalog) {
 		if r.m.settings.focus == key {
 			return
@@ -347,7 +350,7 @@ func TestSettingsSmallTerminal(t *testing.T) {
 			}
 		}
 	}
-	r.keys("ctrl+r")
+	r.discards()
 	// The button that turns it off is pressed only if it is seen. Whether it is, and
 	// what Enter did, are known as soon as the keys are handled.
 	for _, size := range [][2]int{{40, 10}, {30, 9}, {20, 8}, {10, 3}} {
@@ -355,7 +358,22 @@ func TestSettingsSmallTerminal(t *testing.T) {
 		r.toSetting("online-mode")
 		before := len(r.s.changes())
 		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		r.keys("right", "ctrl+o")
+		r.keys("right")
+		r.text()
+		if !r.m.settings.seenButtons {
+			// No button that is not seen gets the focus.
+			for range 3 * len(settings.Catalog) {
+				r.keys("tab")
+				r.text()
+				if r.m.settings.button != noButton {
+					t.Fatalf("%v: the focus on a button that is not seen\n%s", size, r.text())
+				}
+			}
+			r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+			r.discards()
+			continue
+		}
+		r.pressSave()
 		if r.m.popup == nil {
 			t.Fatalf("%v: no pop-up\n%s", size, r.text())
 		}
@@ -369,7 +387,9 @@ func TestSettingsSmallTerminal(t *testing.T) {
 			if r.m.popup == nil || r.m.settings.sending != nil {
 				t.Errorf("%v: a button that is not seen has been pressed\n%s", size, r.text())
 			}
-			r.keys("esc", "ctrl+r")
+			r.keys("esc")
+			r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+			r.discards()
 			continue
 		}
 		r.until("turned off", func() bool { return r.m.settings.sending == nil && len(r.s.changes()) == before+1 })
@@ -377,6 +397,7 @@ func TestSettingsSmallTerminal(t *testing.T) {
 			t.Errorf("%v: %+v", size, c)
 		}
 		r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+		r.toSetting("online-mode")
 		r.keys("right") // on again, without asking
 		r.saves()
 		if len(r.s.changes()) != before+2 {
@@ -392,7 +413,7 @@ func TestTextEdit(t *testing.T) {
 	r := inSettings(t, s, "en", 80, 24)
 	r.toSetting("motd")
 	r.keys("enter")
-	r.shows("Enter done", "Esc cancel", "Ctrl+O save")
+	r.shows("Enter done", "Esc cancel")
 	r.types("!!")
 	r.shows("El server de Pepe!!")
 	r.keys("esc")
@@ -416,6 +437,7 @@ func TestTextEdit(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 	// With the mark of the restart beside it, a long text is cut; Enter shows all of it.
+	r.toSetting("motd")
 	r.shows("El server de Pep", "needs restart", "Enter edit")
 	if r.m.settings.seen["motd"] != "El server de Pepe!!" {
 		t.Errorf("%q", r.m.settings.seen["motd"])
@@ -427,7 +449,7 @@ func TestTextEdit(t *testing.T) {
 	if r.m.settings.edit != nil || len(r.m.settings.draft) != 0 {
 		t.Errorf("Enter with nothing changed: %+v", r.m.settings.draft)
 	}
-	// Ctrl+O while it is written saves it too.
+	// Tab to Save while it is written saves it too.
 	r.keys("enter")
 	r.types("?")
 	r.saves()
@@ -435,6 +457,7 @@ func TestTextEdit(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 	// A paste is one line.
+	r.toSetting("motd")
 	r.keys("enter")
 	r.send(tea.PasteMsg{Content: " y\nmás"})
 	r.shows("Pepe!!? y más")
@@ -456,8 +479,10 @@ func TestSaveWithoutAnswer(t *testing.T) {
 	if want := "mcsctl does not answer; what was saved may still be applied. Look again in a moment."; r.m.note.text != want || !r.m.note.bad {
 		t.Errorf("%+v", r.m.note)
 	}
+	r.toSetting("difficulty")
 	r.shows("what was saved may still be applied", "● 1 change not saved", "‹ Normal ›")
 	s.settings(func(f *settingsFake) { f.hold = nil; f.put("max-players", "30", false) })
+	r.toSetting("max-players")
 	r.shows("‹ 30 ›")
 	r.saves()
 	if c := s.changes(); len(c) != 1 || c[0].Value != "normal" {
@@ -481,6 +506,7 @@ func TestConflict(t *testing.T) {
 	s.fake().put("max-players", "30", false) // not seen yet
 	s.mu.Unlock()
 	r.saves()
+	r.toSetting("max-players")
 	r.shows("No se ha guardado nada: los ajustes cambiaron mientras tanto, desde el juego o a mano.", "‹ 30 ›",
 		"El server de Pepe y Ana", "● 1 cambio sin guardar")
 	if c := s.changes(); len(c) != 0 || reads() <= before {
@@ -540,7 +566,8 @@ func TestInvalidValue(t *testing.T) {
 	r.keys("right")
 	r.saves()
 	r.shows("✗ server.memory cannot be 8G: this machine has 6 GB", "‹ 8 GB ›")
-	r.keys("ctrl+r")
+	r.discards()
+	r.toSetting("server.memory")
 	r.shows("‹ 7 GB ›")
 	r.hides("cannot be")
 
@@ -564,7 +591,7 @@ func TestOnlineModeAsks(t *testing.T) {
 		if r.m.popup != nil {
 			t.Fatalf("%s: asked before saving", lang)
 		}
-		r.keys("ctrl+o")
+		r.pressSave()
 		r.shows(tt.title, tt.yes)
 		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || !sheet.danger || r.m.popup.focus != 0 {
 			t.Errorf("%s: %+v, focus %d", lang, sheet, r.m.popup.focus)
@@ -576,7 +603,7 @@ func TestOnlineModeAsks(t *testing.T) {
 			t.Fatalf("%s: Cancel: %d, %+v", lang, s.batches(), r.m.settings.draft)
 		}
 		r.pass(time.Second)
-		r.keys("ctrl+o")
+		r.pressSave()
 		r.shows(tt.title)
 		r.pass(time.Second)
 		for _, key := range []string{"y", "s", "space", "1", "3"} {
@@ -589,7 +616,7 @@ func TestOnlineModeAsks(t *testing.T) {
 			t.Fatalf("%s: a letter has turned it off", lang)
 		}
 		r.pass(time.Second)
-		r.keys("ctrl+o")
+		r.pressSave()
 		r.shows(tt.title)
 		r.keys("right")
 		r.pass(time.Second)
@@ -624,7 +651,7 @@ func TestWhitelistAsks(t *testing.T) {
 		r.keys("space")
 		r.toSetting("difficulty")
 		r.keys("right") // saved with it
-		r.keys("ctrl+o")
+		r.pressSave()
 		r.shows(tt.title, tt.yes)
 		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || !sheet.danger || r.m.popup.focus != 0 {
 			t.Errorf("%s: %+v, focus %d", lang, sheet, r.m.popup.focus)
@@ -636,7 +663,7 @@ func TestWhitelistAsks(t *testing.T) {
 			t.Fatalf("%s: Cancel has turned it off", lang)
 		}
 		r.pass(time.Second)
-		r.keys("ctrl+o")
+		r.pressSave()
 		r.shows(tt.title)
 		r.keys("right")
 		r.pass(time.Second)
@@ -653,11 +680,12 @@ func TestWhitelistAsks(t *testing.T) {
 			t.Error("asks to turn it on")
 		}
 
+		r.toSetting("white-list")
 		r.keys("space")
 		r.toSetting("online-mode")
 		r.keys("space")
 		r.pass(time.Second)
-		r.keys("ctrl+o")
+		r.pressSave()
 		r.shows(tt.both, tt.save)
 		if sheet := r.m.popup.dialog.sheet(r.m); len(sheet.text) != 3 || r.m.popup.focus != 0 {
 			t.Errorf("%s: %+v", lang, sheet)
@@ -799,6 +827,7 @@ func TestSettingsNoColor(t *testing.T) {
 		t.Errorf("%d brackets\n%s", n, r.text())
 	}
 	r.saves()
+	r.toSetting("server.memory")
 	r.shows("[‹ 7 GB ›]", "needs restart", "☑")
 	if c := colour.FindString(r.raw()); c != "" {
 		t.Errorf("%q in %q", c, r.raw())
@@ -1033,10 +1062,39 @@ func TestScrollNeverBeginsInAName(t *testing.T) {
 	}
 }
 
-// saves presses Ctrl+O, and waits for the answer.
+// toButton goes to a button of the draft with Tab, as a person would.
+func (r *rig) toButton(b int) {
+	r.t.Helper()
+	for range 3 * len(settings.Catalog) {
+		r.text() // drawn, as the terminal does after the keys
+		if r.m.settings.button == b {
+			return
+		}
+		r.keys("tab")
+	}
+	r.t.Fatalf("no focus on button %d\n%s", b, r.text())
+}
+
+// pressSave presses Save.
+func (r *rig) pressSave() {
+	r.t.Helper()
+	r.toButton(saveButton)
+	r.pass(time.Second)
+	r.keys("enter")
+}
+
+// discards presses Discard.
+func (r *rig) discards() {
+	r.t.Helper()
+	r.toButton(discardButton)
+	r.pass(time.Second)
+	r.keys("enter")
+}
+
+// saves presses Save, and waits for the answer.
 func (r *rig) saves() {
 	r.t.Helper()
-	r.keys("ctrl+o")
+	r.pressSave()
 	if r.m.settings.sending == nil {
 		r.t.Fatalf("nothing is being saved\n%s", r.text())
 	}
@@ -1058,15 +1116,14 @@ func TestArrowsMakeADraft(t *testing.T) {
 	r := inSettings(t, s, "en", 80, 24)
 	r.toSetting("difficulty")
 	r.keys("right", "right")
-	r.shows("‹ Hard ›", "● 1 change not saved", "● Difficulty", "Ctrl+O save", "Ctrl+R discard")
+	r.shows("‹ Hard ›", "● 1 change not saved", "● Difficulty", "Save", "Discard")
 	if s.batches() != 0 {
 		t.Fatal("saved at once")
 	}
 	r.keys("left", "left") // as it is
 	r.hides("not saved")
 	r.hides("● Difficulty")
-	r.hides("Ctrl+O")
-	r.hides("Ctrl+R")
+	r.hides("Discard")
 	r.keys("right", "right")
 	r.toSetting("server.memory")
 	r.keys("right")
@@ -1077,6 +1134,7 @@ func TestArrowsMakeADraft(t *testing.T) {
 	if c := s.changes(); !slices.Equal(c, want) || s.batches() != 1 {
 		t.Errorf("%+v in %d", c, s.batches())
 	}
+	r.toSetting("server.memory")
 	r.shows("‹ Hard ›", "‹ 7 GB ›", "2 changes saved.", "2 changes wait for a restart. Ctrl+S to restart.")
 	r.hides("not saved")
 	r.hides("●  Memory")
@@ -1152,7 +1210,7 @@ func TestTabOnlyMoves(t *testing.T) {
 	}
 }
 
-// Ctrl+R puts back every value as the service has it, in one go, and reads them again.
+// Discard puts back every value as the service has it, in one go, and reads them again.
 func TestDiscard(t *testing.T) {
 	t.Parallel()
 	s := newService()
@@ -1165,27 +1223,21 @@ func TestDiscard(t *testing.T) {
 	r.keys("tab")
 	r.toSetting("server.memory")
 	r.keys("right")
-	r.shows("● 3 changes not saved", "Ctrl+R discard")
+	r.shows("● 3 changes not saved", "Discard")
 	reads := func() int { s.mu.Lock(); defer s.mu.Unlock(); return s.fake().reads }
 	before := reads()
-	r.keys("ctrl+r")
-	r.shows("3 changes discarded.", "‹ Easy ›", "‹ 6 GB ›")
+	r.discards()
+	r.shows("3 changes discarded: Memory, Server list message, Difficulty.")
 	r.hides("not saved")
-	r.hides("Pepe!")
-	r.hides("Ctrl+R")
+	r.hides("Discard")
 	r.until("read again", func() bool { return reads() > before })
-	if s.batches() != 0 || len(r.m.settings.draft) != 0 {
+	if s.batches() != 0 || len(r.m.settings.draft) != 0 || r.m.settings.button != noButton {
 		t.Errorf("%d, %+v", s.batches(), r.m.settings.draft)
 	}
-	// What is being written goes too.
-	r.toSetting("motd")
-	r.keys("enter")
-	r.types("?")
-	r.keys("ctrl+r")
-	r.hides("Pepe?")
-	if r.m.settings.edit != nil || len(r.m.settings.draft) != 0 {
-		t.Errorf("%+v", r.m.settings.draft)
-	}
+	r.toSetting("difficulty")
+	r.shows("‹ Easy ›")
+	r.toSetting("server.memory")
+	r.shows("‹ 6 GB ›")
 }
 
 // Leaving the tab, opening the menu of the server or quitting with a draft asks first,
@@ -1267,7 +1319,7 @@ func TestLeavingAsks(t *testing.T) {
 	if r.m.screen != settingsTab || r.m.settings.focus != "max-players" || !strings.HasSuffix(r.m.note.text, "So you are still here.") {
 		t.Errorf("on %v, %s: %q", r.m.screen, r.m.settings.focus, r.m.note.text)
 	}
-	r.keys("ctrl+r")
+	r.discards()
 
 	// Changed again while it was saved: it is asked again, not dropped.
 	hold := make(chan struct{})
@@ -1338,31 +1390,132 @@ func TestLeavingAsks(t *testing.T) {
 	}
 }
 
-// With a draft the bar keeps saving and discarding, the server, quitting and what the
-// focus is on, at 80x24, in both languages.
-func TestDraftKeysInTheBar(t *testing.T) {
+// Only Tab and Shift+Tab go to the buttons of the draft and through them, in this order:
+// the last setting, Save, Discard, and back to the last setting. On a button the arrows
+// do nothing, Enter presses it and Esc goes back to the setting. Without a draft there
+// are no buttons.
+func TestDraftButtons(t *testing.T) {
 	t.Parallel()
-	for lang, want := range map[string][]string{
-		"en": {"Ctrl+O save", "Ctrl+R discard", "Ctrl+S server", "Ctrl+C quit"},
-		"es": {"Ctrl+O guardar", "Ctrl+R descartar", "Ctrl+S servidor", "Ctrl+C salir"},
+	for lang, tt := range map[string]struct{ save, discard, row, bar, edit string }{
+		"en": {"Save", "Discard", "● 1 change not saved", "Enter save  Esc back", "Esc cancel"},
+		"es": {"Guardar", "Descartar", "● 1 cambio sin guardar", "Enter guardar  Esc volver", "Esc cancelar"},
 	} {
-		r := inSettings(t, newService(), lang, 80, 24)
+		s := newService()
+		r := inSettings(t, s, lang, 80, 24)
+		last := settings.Catalog[len(settings.Catalog)-1].Key
+		at := func(button int, key string) {
+			t.Helper()
+			r.text()
+			if r.m.settings.button != button || r.m.settings.focus != key {
+				t.Fatalf("%s: on %d, %s; want %d, %s\n%s", lang, r.m.settings.button, r.m.settings.focus, button, key, r.text())
+			}
+		}
+		// No draft: no buttons, and Tab stays on the last one.
+		r.toSetting(last)
+		r.keys("tab")
+		at(noButton, last)
+		r.hides(tt.discard)
+
 		r.toSetting("difficulty")
 		r.keys("right")
-		for range len(settings.Catalog) {
-			r.keys("up")
+		r.shows(tt.row, tt.save, tt.discard)
+		r.fits(80, 24)
+		r.toSetting(last)
+		r.keys("down") // ↓ does not go to them
+		at(noButton, last)
+		r.keys("tab")
+		at(saveButton, last)
+		if rows := strings.Split(r.text(), "\n"); !strings.Contains(rows[len(rows)-1], tt.bar) {
+			t.Errorf("%s: the bar on a button\n%s", lang, r.text())
 		}
-		for range len(settings.Catalog) {
-			r.shows(want...)
-			r.fits(80, 24)
-			if h := r.m.settings.hints(r.m)[0]; !strings.Contains(r.text(), h.key+" "+h.label) && !h.keep {
-				t.Errorf("%s: on %s: %+v", lang, r.m.settings.focus, h)
-			}
-			r.keys("down")
+		for _, key := range []string{"up", "down", "left", "right", "space", "e"} {
+			r.keys(key)
+			at(saveButton, last)
 		}
+		r.keys("tab")
+		at(discardButton, last)
+		for _, key := range []string{"up", "down", "left", "right", "space"} {
+			r.keys(key)
+			at(discardButton, last)
+		}
+		r.keys("tab") // where Tab from the last one went without them
+		at(noButton, last)
+		r.keys("tab", "tab")
+		at(discardButton, last)
+		r.keys("shift+tab")
+		at(saveButton, last)
+		r.keys("shift+tab")
+		at(noButton, last)
+		if r.m.settings.draft["difficulty"] != "normal" || s.batches() != 0 || r.m.screen != settingsTab {
+			t.Fatalf("%s: a key on a button has done something: %+v", lang, r.m.settings.draft)
+		}
+		// Esc goes back to where it came from, and never discards.
+		r.keys("tab", "tab")
+		r.keys("esc")
+		at(noButton, last)
+		if len(r.m.settings.draft) != 1 || r.m.screen != settingsTab {
+			t.Fatalf("%s: Esc has discarded", lang)
+		}
+		// Without colour the brackets are only on the focus.
+		r.send(tea.ColorProfileMsg{Profile: colorprofile.ASCII})
+		r.keys("tab")
+		r.shows("[ " + tt.save + " ]")
+		if n := strings.Count(r.text(), "["); n != 1 {
+			t.Errorf("%s: %d brackets\n%s", lang, n, r.text())
+		}
+		r.send(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+		// Enter presses it.
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("saved", func() bool { return r.m.settings.sending == nil && len(s.changes()) == 1 })
+		r.hides(tt.discard)
+		at(noButton, last)
+
+		// While a setting is written Esc is always in the bar, and nothing that loses the draft.
 		r.toSetting("motd")
 		r.keys("enter")
-		r.shows(append(want, map[string]string{"en": "Enter done", "es": "Enter listo"}[lang])...)
-		r.fits(80, 24)
+		r.types("!")
+		rows := strings.Split(r.text(), "\n")
+		if bar := rows[len(rows)-1]; !strings.Contains(bar, tt.edit) || strings.Contains(bar, tt.discard) {
+			t.Errorf("%s: %q", lang, bar)
+		}
+		r.shows(tt.discard) // what is being written is a change
+		r.keys("esc")
+		r.hides(tt.discard)
+
+		// A click presses it too.
+		r.toSetting("difficulty")
+		r.keys("left")
+		r.text()
+		page := r.m.page()
+		i := slices.IndexFunc(page.zones, func(z zone) bool { return z.do == draftButton && z.button == discardButton })
+		if i < 0 {
+			t.Fatalf("%s: no zone", lang)
+		}
+		r.pass(time.Second)
+		r.down(page.zones[i].x0+2, page.zones[i].y)
+		r.up(page.zones[i].x0+2, page.zones[i].y)
+		r.hides(tt.discard)
+		if len(r.m.settings.draft) != 0 {
+			t.Errorf("%s: not discarded by a click", lang)
+		}
+	}
+}
+
+// At 40x10 the number goes to the title and the row has only the buttons, which are
+// always seen.
+func TestDraftButtonsSmall(t *testing.T) {
+	t.Parallel()
+	for lang, title := range map[string]string{"en": "Settings · 1 not saved", "es": "Ajustes · 1 sin guardar"} {
+		r := inSettings(t, newService(), lang, 40, 10)
+		r.keys("right")
+		r.shows(title)
+		for range len(settings.Catalog) {
+			r.keys("down")
+			r.fits(40, 10)
+			r.shows(map[string]string{"en": "Discard", "es": "Descartar"}[lang])
+		}
+		r.toButton(discardButton)
+		r.fits(40, 10)
 	}
 }

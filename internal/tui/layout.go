@@ -186,6 +186,10 @@ func (l look) frame(title string, b block, w, h int) block {
 	}
 	out.place(inner, 2)
 	for i := 1; i < len(out.rows); i++ {
+		if strings.HasPrefix(strings.TrimLeft(out.rows[i], " "), separator) {
+			out.rows[i] = "├" + strings.Repeat("─", max(0, w-2)) + "┤"
+			continue
+		}
 		out.rows[i] = "│ " + out.rows[i] + " │"
 	}
 	out.add("└" + strings.Repeat("─", max(0, w-2)) + "┘")

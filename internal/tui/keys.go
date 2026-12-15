@@ -54,8 +54,9 @@ const (
 	settingToggle   // turn a box on or off
 	keepSetting     // what is being written: to the draft
 	cancelSetting   // what is being written: as it was
-	saveSettings    // the whole draft
-	discardSettings // the whole draft
+	settingNext     // the setting after, or from the last one the buttons of the draft
+	draftButton     // with a click: which one is the button of its zone
+	leaveButtons    // back to the setting that the focus came from
 	editFile        // server.properties, in the editor
 	pickSetting     // with a click: which one is the button of its zone
 	// In the onboarding.
@@ -159,8 +160,8 @@ var (
 		{"enter", "Enter", settingEnter},
 		{"space", "Space", settingToggle},
 		{"e", "e", editFile},
-		{"tab", "Tab", settingDown},
-		{"\t", "Tab", settingDown}, // the same, if the terminal sends its text
+		{"tab", "Tab", settingNext},
+		{"\t", "Tab", settingNext}, // the same, if the terminal sends its text
 		{"shift+tab", "Shift+Tab", previousSetting},
 		{"q", "q", quit},
 	}
@@ -168,12 +169,6 @@ var (
 	// as it was.
 	editKeys = keymap{
 		{"enter", "Enter", keepSetting},
-	}
-	// What has been changed in the settings and is not saved, also while a setting is
-	// being written. Discarding is not undone with a key: it is not a letter either.
-	draftKeys = keymap{
-		{"ctrl+o", "Ctrl+O", saveSettings},
-		{"ctrl+r", "Ctrl+R", discardSettings},
 	}
 
 	// The keys of the onboarding. What is not here is text, if a field takes it. No

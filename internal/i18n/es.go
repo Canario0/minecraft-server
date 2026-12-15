@@ -460,6 +460,7 @@ var es = map[string]string{
 	"tui.settings.changed":         "No se ha guardado nada: los ajustes cambiaron mientras tanto, desde el juego o a mano. Se han recargado, con tus cambios encima: guarda otra vez.",
 	"tui.settings.no_answer":       "mcsctl no contesta; puede que lo guardado se aplique igualmente. Vuelve a mirar en un momento.",
 	"tui.settings.draft.one":       "1 cambio sin guardar",
+	"tui.settings.draft.title":     "%s sin guardar",
 	"tui.settings.draft.many":      "%s cambios sin guardar",
 	"tui.settings.saving":          "Guardando…",
 	"tui.settings.saved.one":       "1 cambio guardado.",

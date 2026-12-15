@@ -224,6 +224,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.settings.seenButtons = false // until they are drawn at this size
 		return m.console.resize(m)
 	case tea.ColorProfileMsg:
 		m.complete = lipgloss.Complete(msg.Profile)
@@ -480,6 +481,8 @@ func (m *model) escape() (a action, label string) {
 		return leaveTabs, m.p.T("tui.back")
 	case m.screen == settingsTab && m.settings.edit != nil:
 		return cancelSetting, m.p.T("tui.cancel")
+	case m.screen == settingsTab && m.settings.button != noButton:
+		return leaveButtons, m.p.T("tui.back")
 	case m.screen == console && c.comp.undoable():
 		return undoCompletion, m.p.T("tui.undo")
 	case m.screen == console && c.filtering:
@@ -519,7 +522,7 @@ func (m *model) do(a action) tea.Cmd {
 	case openSettings:
 		return m.enter(settingsTab)
 	case settingUp, settingDown, previousSetting, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting,
-		saveSettings, discardSettings, editFile:
+		settingNext, leaveButtons, editFile:
 		return m.settings.do(m, a)
 	case goToTabs:
 		m.tabbing, m.chosen = true, m.screen

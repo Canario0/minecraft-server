@@ -38,9 +38,13 @@ type settingsScreen struct {
 	again       bool      // ask again as soon as the answer comes
 	since       time.Time // of the newest event in the history when the settings shown were asked for
 
-	focus string // the key of the setting with the focus
-	top   int    // the first row seen, when not all of them fit
-	going []bool // of the rows drawn last, those where a name or a note goes on from the row before
+	focus string // the key of the setting with the focus, or that it came from to a button
+	// button is the button of the draft with the focus, if one has it; seen is whether
+	// they were drawn the last time, so that one that is not seen cannot get it.
+	button      int
+	seenButtons bool
+	top         int    // the first row seen, when not all of them fit
+	going       []bool // of the rows drawn last, those where a name or a note goes on from the row before
 
 	seen    map[string]string // the value of each one when it was last read
 	ours    map[string]string // the last value that was asked for here
@@ -265,14 +269,15 @@ func (s *settingsScreen) value(r shownSetting) string {
 
 func (s *settingsScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 	name := k.String()
-	if a := draftKeys.action(name); a != none {
-		return m.do(a)
+	s.settle()
+	if s.button != noButton {
+		return s.onButton(m, settingsKeys.action(strings.ToLower(name)))
 	}
 	if e := s.edit; e != nil {
 		if a := editKeys.action(name); a != none {
 			return m.do(a)
 		}
-		if a := settingsKeys.action(name); a == settingDown || a == settingUp || a == previousSetting {
+		if a := settingsKeys.action(name); a == settingDown || a == settingUp || a == previousSetting || a == settingNext {
 			s.putEdit(m) // what is written goes to the draft, as from any other field
 			return m.do(a)
 		}
@@ -306,10 +311,9 @@ func (s *settingsScreen) do(m *model, a action) tea.Cmd {
 	case cancelSetting:
 		s.edit = nil
 		return nil
-	case saveSettings:
-		return s.save(m, nil)
-	case discardSettings:
-		return s.discard(m)
+	case leaveButtons:
+		s.button = noButton
+		return nil
 	}
 	r, i, ok := s.focused()
 	if !ok {
@@ -321,6 +325,12 @@ func (s *settingsScreen) do(m *model, a action) tea.Cmd {
 		s.focus = rows[max(0, i-1)].it.Key
 	case settingDown:
 		s.focus = rows[min(len(rows)-1, i+1)].it.Key
+	case settingNext:
+		if i == len(rows)-1 && s.pending() > 0 && s.seenButtons && s.sending == nil {
+			s.button = saveButton
+		} else {
+			s.focus = rows[min(len(rows)-1, i+1)].it.Key
+		}
 	case previousSetting:
 		if i == 0 {
 			return m.do(goToTabs)
@@ -457,6 +467,75 @@ func (s *settingsScreen) putEdit(m *model) {
 	}
 }
 
+// The buttons of the draft, in the order in which Tab goes through them.
+const (
+	noButton = iota
+	saveButton
+	discardButton
+)
+
+// pending is how many changes there are in the draft, with what is being written.
+func (s *settingsScreen) pending() int {
+	n := len(s.draft)
+	if e := s.edit; e != nil {
+		if _, in := s.draft[e.key]; !in {
+			if r, _, ok := s.focused(); ok && r.it.Key == e.key && e.input.Value() != s.value(r) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// settle takes the focus from the buttons if they are gone.
+func (s *settingsScreen) settle() {
+	if s.pending() == 0 || s.sending != nil || !s.seenButtons {
+		s.button = noButton
+	}
+}
+
+// onButton is what a key does on a button of the draft. Only Tab and Shift+Tab go from
+// one to the other: an arrow too many never changes a setting. Tab from the last one
+// goes where Tab from the last setting would go without them, and Shift+Tab goes the
+// same way back.
+func (s *settingsScreen) onButton(m *model, a action) tea.Cmd {
+	switch a {
+	case settingNext:
+		if s.button == saveButton {
+			s.button = discardButton
+		} else {
+			s.button = noButton // on the last setting, which Tab does not leave
+		}
+	case previousSetting:
+		if s.button == discardButton {
+			s.button = saveButton
+		} else {
+			s.button = noButton
+		}
+	case settingEnter:
+		return s.press(m, s.button)
+	case settingUp, settingDown, settingLess, settingMore, settingToggle, editFile:
+	default:
+		return m.byKey(a)
+	}
+	return nil
+}
+
+// press is what a button of the draft does, with a key or a click.
+func (s *settingsScreen) press(m *model, button int) tea.Cmd {
+	s.settle()
+	if !s.seenButtons || s.sending != nil {
+		return nil
+	}
+	switch button {
+	case saveButton:
+		return s.save(m, nil)
+	case discardButton:
+		return s.discard(m)
+	}
+	return nil
+}
+
 // unsaved is how many changes there are in the draft, with what is being written.
 func (s *settingsScreen) unsaved(m *model) int {
 	s.putEdit(m)
@@ -565,7 +644,7 @@ func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 		}
 		for _, r := range s.rows() {
 			if _, bad := byKey[r.it.Key]; bad {
-				s.focus, m.tabbing = r.it.Key, false // where it is
+				s.focus, s.button, m.tabbing = r.it.Key, noButton, false // where it is
 				break
 			}
 		}
@@ -581,8 +660,14 @@ func (s *settingsScreen) discard(m *model) tea.Cmd {
 	if s.sending != nil {
 		return nil // what is being saved is not a draft any more
 	}
-	s.edit = nil
+	s.edit, s.button = nil, noButton
 	n := len(s.draft)
+	var names []string
+	for _, r := range s.rows() {
+		if _, ok := s.draft[r.it.Key]; ok {
+			names = append(names, m.p.T(r.it.Label))
+		}
+	}
 	for k := range s.draft {
 		delete(s.errs, k)
 	}
@@ -590,7 +675,8 @@ func (s *settingsScreen) discard(m *model) tea.Cmd {
 	if n == 0 {
 		return nil
 	}
-	return tea.Batch(m.good(s.count(m, "tui.settings.discarded", n)), s.load(m))
+	text := strings.TrimSuffix(s.count(m, "tui.settings.discarded", n), ".") + ": " + strings.Join(names, ", ") + "."
+	return tea.Batch(m.good(text), s.load(m))
 }
 
 // count is one of two texts, for one thing or for n.
@@ -865,19 +951,22 @@ func (s *settingsScreen) waiting(m *model) string {
 
 // hints are the keys of the bar, the most important first.
 func (s *settingsScreen) hints(m *model) []hint {
+	s.settle()
 	server, quitting := everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit"))
-	// Saving and discarding stay while there is something to save, as does what the
-	// focus is on.
-	var draft []hint
-	if len(s.draft) > 0 || s.edit != nil {
-		draft = []hint{draftKeys.hint(saveSettings, m.p.T("tui.save")).kept()}
-		if len(s.draft) > 0 {
-			draft = append(draft, draftKeys.hint(discardSettings, m.p.T("tui.discard")).kept())
+	if s.edit != nil { // Esc always says that it undoes what is being written
+		hints := []hint{editKeys.hint(keepSetting, m.p.T("tui.done")).kept()}
+		for _, h := range m.escapeHint() {
+			hints = append(hints, h.kept())
 		}
+		return append(hints, server, quitting)
 	}
-	if s.edit != nil {
-		hints := append([]hint{editKeys.hint(keepSetting, m.p.T("tui.done")).kept()}, m.escapeHint()...)
-		return append(append(hints, draft...), server, quitting)
+	if s.button != noButton {
+		label := map[int]string{saveButton: "tui.save", discardButton: "tui.discard"}[s.button]
+		hints := []hint{settingsKeys.hint(settingEnter, m.p.T(label)).kept()}
+		for _, h := range m.escapeHint() {
+			hints = append(hints, h.kept())
+		}
+		return append(hints, settingsKeys.hint(settingNext, m.p.T("tui.move")), server, quitting)
 	}
 	// What is done to the setting with the focus goes first, and always stays, as do the
 	// server and how to leave; the file and the tabs have other ways.
@@ -896,7 +985,7 @@ func (s *settingsScreen) hints(m *model) []hint {
 		}
 		hints = append(hints, hint{key: settingsKeys.pair(settingUp, settingDown), label: m.p.T("tui.move"), do: settingDown})
 	}
-	hints = append(append(hints, draft...), server)
+	hints = append(hints, server)
 	if s.data.Properties != "" {
 		hints = append(hints, settingsKeys.hint(editFile, m.p.T("tui.edit_file")))
 	}
@@ -923,33 +1012,86 @@ func (s *settingsScreen) view(m *model, w, h int) (title string, b block) {
 		b.add(m.look.dim.Render(m.p.T("tui.loading")))
 		return title, b
 	}
-	// Above them, how many changes are not saved, if there is room for a setting too.
-	head := ""
-	switch {
-	case h < 2:
-	case s.sending != nil:
-		head = m.look.dim.Render(fit(m.p.T("tui.settings.saving"), w))
-	case len(s.draft) > 0:
-		head = m.look.yellow.Render("●") + " " + fit(s.count(m, "tui.settings.draft", len(s.draft)), w-2)
+	// At the foot, while there is a draft, how many changes it has and the buttons, which
+	// never scroll away. Where both do not fit in a row the number goes to the title.
+	foot, line := s.foot(m, w, &title)
+	if len(foot.rows) > 0 && h < 2+len(foot.rows) {
+		foot, line = block{}, false // no room for the settings and for them
 	}
-	if head != "" {
-		h--
+	s.seenButtons = len(foot.zones) > 0
+	s.settle()
+	room := h - len(foot.rows)
+	if line {
+		room--
 	}
 	all, from, to := s.lines(m, w, true)
-	if len(all.rows) > h {
+	if len(all.rows) > room {
 		all, from, to = s.lines(m, w, false) // without the spaces between the groups
 	}
-	b = s.window(m, all, from, to, h)
-	if head != "" {
-		b.rows = append([]string{head}, b.rows...)
-		for i := range b.zones {
-			b.zones[i].y++
-		}
-		if b.cursor != nil {
-			b.cursor.Y++
-		}
+	b = s.window(m, all, from, to, room)
+	for len(b.rows) < room && len(foot.rows) > 0 {
+		b.add("")
 	}
+	if line {
+		b.add(separator)
+	}
+	b.place(foot, 0)
 	return title, b
+}
+
+// separator is a row that the frame draws as a line across it.
+const separator = "\x00─"
+
+// foot is the row of the draft: how many changes, and the buttons Save and Discard, as
+// those of the pop-ups. Where both do not fit, the number goes to the title. line is
+// whether there is room for a line above it.
+func (s *settingsScreen) foot(m *model, w int, title *string) (b block, line bool) {
+	n := s.pending()
+	if n == 0 && s.sending == nil {
+		return b, false
+	}
+	line = m.height >= roomy
+	if s.sending != nil {
+		b.add(m.look.dim.Render(fit(m.p.T("tui.settings.saving"), w)))
+		return b, line
+	}
+	buttons := []button{{label: m.p.T("tui.button.save")}, {label: m.p.T("tui.button.discard"), danger: true}}
+	row, x, size := "", 0, 0
+	for _, it := range buttons {
+		size += width(it.label) + 4
+	}
+	size += 4 * (len(buttons) - 1)
+	count := m.look.yellow.Render("●") + " " + s.count(m, "tui.settings.draft", n)
+	start := w - size - 1
+	if width(count)+2 > start {
+		*title += " · " + m.p.T("tui.settings.draft.title", strconv.Itoa(n))
+		count, start = "", max(0, w-size-1)
+	}
+	if size > w {
+		b.add(fit(count, w))
+		return b, line // no buttons that cannot be seen
+	}
+	row, x = count, width(count)
+	for i, it := range buttons {
+		focused := s.button == i+1 && !m.tabbing && m.popup == nil
+		text := "  " + it.label + "  "
+		if focused && m.look.plainButtons {
+			text = "[ " + it.label + " ]"
+		}
+		if x < start {
+			row += strings.Repeat(" ", start-x)
+			x = start
+		}
+		b.zones = append(b.zones, zone{x0: x, y: 0, text: text, do: draftButton, button: i + 1})
+		if focused {
+			b.cursor = underline(x+2, 0)
+		}
+		row += m.look.button(focused, it.danger).Render(text)
+		x += width(text)
+		start = x + 4
+	}
+	b.add(row)
+	return b, line
 }
 
 // lines are all the rows, and those of the focus.
@@ -1022,7 +1164,7 @@ func (s *settingsScreen) lines(m *model, w int, spaced bool) (b block, from, to 
 // what there is to say of it.
 func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, room, right, w int) {
 	y := len(b.rows)
-	focused := r.it.Key == s.focus && !m.tabbing && m.popup == nil
+	focused := r.it.Key == s.focus && !m.tabbing && m.popup == nil && s.button == noButton
 	x := settingIndent + names + 2
 	// A name that is longer than its column goes on in the rows under it: it is never
 	// cut, as the end of some is the name of the setting in the file.
