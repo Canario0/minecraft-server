@@ -23,6 +23,8 @@ Every screen has three zones: tabs at the top, content in the middle and, when i
 
 The Console is a shell, so it follows bash: Tab completes, ↑↓ recall earlier commands and digits are text.
 Its log scrolls only with keys that do not type: PgUp/PgDn, Shift+↑↓ and Ctrl+End.
+Tab completes the word under the cursor, command or argument, as the installed game allows: its values and registry ids, and the players it knows with the selectors @p @a @r @s @e.
+Where nothing can complete what goes there, such as a number or coordinates, Tab writes nothing and the row above the line says what goes there, such as `<x> <y> <z>` or `<count>`, until the next key.
 While candidates are shown, Enter keeps the one written and the next Enter sends the line, as shown.
 The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C; where there is no room, by the keys alone.
 
