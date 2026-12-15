@@ -25,7 +25,9 @@ type Tail struct {
 	Reset func(logs.Page) error                    // Line goes on after this page, not after the last line; likewise
 
 	Lost, Back func() // the service went away, and is there again
-	Stale      func() // the place was lost; not called again until there is a line
+	// Stale says that the place was lost, once what follows is all going to be shown:
+	// only what came before may be missing. It is not called again until there is a line.
+	Stale func()
 }
 
 // Run goes on from a position, or from the end if it is nil, until ctx ends, which is
@@ -35,7 +37,7 @@ func (t *Tail) Run(ctx context.Context, from *logs.Cursor) error {
 	if from != nil {
 		at = *from
 	}
-	lost, stale := false, from == nil
+	lost, stale, warn := false, from == nil, false
 	failed := 0 // how many times in a row it was stale, with no line in between
 	for {
 		var err error
@@ -49,6 +51,10 @@ func (t *Tail) Run(ctx context.Context, from *logs.Cursor) error {
 			var p logs.Page
 			if p, err = t.End(ctx); err == nil {
 				at, stale = p.Next, false
+				if warn { // not before: what came between would seem to come after
+					t.Stale()
+					warn = false
+				}
 				err = t.Reset(p)
 			}
 		}
@@ -67,7 +73,7 @@ func (t *Tail) Run(ctx context.Context, from *logs.Cursor) error {
 			return nil
 		case err == logs.ErrStale:
 			if failed == 0 {
-				t.Stale()
+				warn = true
 				wait = 0
 			} else {
 				wait = min(tailRetry<<min(failed-1, 10), tailRetryMax)
