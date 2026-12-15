@@ -15,7 +15,7 @@ func TestStoreKeepsLastValid(t *testing.T) {
 	p := filepath.Join(dir, "config.toml")
 	last := filepath.Join(dir, "state", "last-valid.toml")
 	os.Mkdir(filepath.Dir(last), 0o755)
-	if err := os.WriteFile(p, []byte(specExample), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(fullExample), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -27,7 +27,7 @@ func TestStoreKeepsLastValid(t *testing.T) {
 		t.Fatalf("%+v %v", s.Current(), s.Problem())
 	}
 
-	broken := strings.Replace(specExample, "keep_days = 14", "keep_days = \"x\"", 1)
+	broken := strings.Replace(fullExample, "keep_days = 14", "keep_days = \"x\"", 1)
 	if err := os.WriteFile(p, []byte(broken), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestStoreMissingFile(t *testing.T) {
 func TestWatchSeesRenameSave(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.toml")
-	if err := os.WriteFile(p, []byte(specExample), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(fullExample), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Open(p, filepath.Join(dir, "last.toml"))
@@ -87,7 +87,7 @@ func TestWatchSeesRenameSave(t *testing.T) {
 
 	// Save the way vim does: write a new file, rename it over the old one.
 	tmp := filepath.Join(dir, ".config.toml.swp")
-	body := strings.Replace(specExample, "keep_days = 14", "keep_days = 3", 1)
+	body := strings.Replace(fullExample, "keep_days = 14", "keep_days = 3", 1)
 	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestStoreReportsUnsavedLastValid(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.toml")
 	last := filepath.Join(dir, "state", "last.toml") // directory does not exist yet
-	if err := os.WriteFile(p, []byte(specExample), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(fullExample), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Open(p, last)
@@ -207,7 +207,7 @@ func TestProblemKeepsBothKinds(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.toml")
 	last := filepath.Join(dir, "state", "last.toml")
-	os.WriteFile(p, []byte(specExample), 0o644)
+	os.WriteFile(p, []byte(fullExample), 0o644)
 	s, _ := Open(p, last)
 	os.WriteFile(p, []byte("[logs]\nkeep_days = \"x\"\n"), 0o644)
 	s.reload()

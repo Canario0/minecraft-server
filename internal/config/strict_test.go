@@ -88,7 +88,7 @@ func TestCreateQuotesStrings(t *testing.T) {
 }
 
 func TestSetQuotesStrings(t *testing.T) {
-	p := write(t, specExample)
+	p := write(t, fullExample)
 	dir := "/srv/\"odd\" \\dir/é\x01"
 	if err := Set(p, revisionOf(t, p), "backups.dir", dir); err != nil {
 		t.Fatal(err)

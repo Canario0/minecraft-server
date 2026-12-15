@@ -11,7 +11,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
-const specExample = `[backups]
+const fullExample = `[backups]
 every = "24h"
 keep_automatic = 3
 keep_before_change = 3
@@ -47,8 +47,8 @@ func write(t *testing.T, content string) string {
 	return p
 }
 
-func TestLoadSpecExample(t *testing.T) {
-	c, rev, err := Load(write(t, specExample))
+func TestLoadFullExample(t *testing.T) {
+	c, rev, err := Load(write(t, fullExample))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,10 +81,10 @@ func TestDefaults(t *testing.T) {
 	if c.Server.Memory != "" {
 		t.Errorf("memory must be left for setup, got %q", c.Server.Memory)
 	}
-	spec, _, _ := Load(write(t, specExample))
-	spec.Server.Memory = ""
-	if spec != c {
-		t.Errorf("defaults differ from the spec example:\n%+v\n%+v", c, spec)
+	full, _, _ := Load(write(t, fullExample))
+	full.Server.Memory = ""
+	if full != c {
+		t.Errorf("defaults differ from the documented example:\n%+v\n%+v", c, full)
 	}
 }
 
@@ -132,7 +132,7 @@ func TestLoadMissingFile(t *testing.T) {
 }
 
 func TestSetKeepsCommentsAndCase(t *testing.T) {
-	p := write(t, "# edited by hand\n\n"+specExample+"\n# end of file\n")
+	p := write(t, "# edited by hand\n\n"+fullExample+"\n# end of file\n")
 	_, rev, _ := Load(p)
 	if err := Set(p, rev, "logs.keep_days", "7"); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestSetKeepsCommentsAndCase(t *testing.T) {
 }
 
 func TestSetKeepsTrailingComment(t *testing.T) {
-	p := write(t, specExample)
+	p := write(t, fullExample)
 	_, rev, _ := Load(p)
 	if err := Set(p, rev, "updates.mode", "auto"); err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestSetAddsMissingKeyAndTable(t *testing.T) {
 }
 
 func TestSetKeepsFileMode(t *testing.T) {
-	p := write(t, specExample)
+	p := write(t, fullExample)
 	if err := os.Chmod(p, 0o664); err != nil {
 		t.Fatal(err)
 	}
@@ -198,9 +198,9 @@ func TestSetKeepsFileMode(t *testing.T) {
 }
 
 func TestSetDetectsExternalChange(t *testing.T) {
-	p := write(t, specExample)
+	p := write(t, fullExample)
 	_, rev, _ := Load(p)
-	edited := specExample + "# someone was here\n"
+	edited := fullExample + "# someone was here\n"
 	if err := os.WriteFile(p, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -223,12 +223,12 @@ func TestSetRejectsInvalid(t *testing.T) {
 		{"backups.every", "soon"},
 		{"logs.nope", "1"},
 	} {
-		p := write(t, specExample)
+		p := write(t, fullExample)
 		_, rev, _ := Load(p)
 		if err := Set(p, rev, tt.key, tt.value); err == nil {
 			t.Errorf("%s=%s: expected an error", tt.key, tt.value)
 		}
-		if got, _ := os.ReadFile(p); string(got) != specExample {
+		if got, _ := os.ReadFile(p); string(got) != fullExample {
 			t.Errorf("%s=%s: file was modified", tt.key, tt.value)
 		}
 	}
@@ -265,7 +265,7 @@ func TestKeepDaysZeroDisablesCleanup(t *testing.T) {
 	if err != nil || c.Logs.KeepDays != 0 {
 		t.Fatalf("Load: %+v %v", c.Logs, err)
 	}
-	p := write(t, specExample)
+	p := write(t, fullExample)
 	_, rev, _ := Load(p)
 	if err := Set(p, rev, "logs.keep_days", "0"); err != nil {
 		t.Fatal(err)

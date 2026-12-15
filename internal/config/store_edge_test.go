@@ -36,7 +36,7 @@ func openIn(t *testing.T, body string) (*Store, string, string) {
 
 func TestReadErrorClearsWhenReadable(t *testing.T) {
 	skipIfRoot(t)
-	s, p, _ := openIn(t, specExample)
+	s, p, _ := openIn(t, fullExample)
 	if err := os.Chmod(p, 0o000); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestReadErrorClearsWhenReadable(t *testing.T) {
 
 func TestWatchReloadsOnChmodWhileUnreadable(t *testing.T) {
 	skipIfRoot(t)
-	s, p, _ := openIn(t, specExample)
+	s, p, _ := openIn(t, fullExample)
 	os.Chmod(p, 0o000)
 	s.reload()
 	os.Chmod(p, 0o644)
@@ -75,7 +75,7 @@ func TestWatchReloadsOnChmodWhileUnreadable(t *testing.T) {
 }
 
 func TestWatchLoopSurvivesOverflow(t *testing.T) {
-	s, p, _ := openIn(t, specExample)
+	s, p, _ := openIn(t, fullExample)
 	errs := make(chan error, 1)
 	changed := make(chan Config, 1)
 	done := make(chan error, 1)
@@ -88,7 +88,7 @@ func TestWatchLoopSurvivesOverflow(t *testing.T) {
 	}()
 	defer func() { stop(); wg.Wait() }()
 
-	body := strings.Replace(specExample, "keep_days = 14", "keep_days = 2", 1)
+	body := strings.Replace(fullExample, "keep_days = 14", "keep_days = 2", 1)
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestWatchLoopSurvivesOverflow(t *testing.T) {
 }
 
 func TestWatchLoopReturnsOtherErrors(t *testing.T) {
-	s, _, _ := openIn(t, specExample)
+	s, _, _ := openIn(t, fullExample)
 	errs := make(chan error, 1)
 	boom := errors.New("boom")
 	errs <- boom
@@ -132,7 +132,7 @@ func TestOpenReportsUnusableLastValid(t *testing.T) {
 	}
 
 	// A valid file replaces the settings and the copy, which clears the report.
-	os.WriteFile(p, []byte(specExample), 0o644)
+	os.WriteFile(p, []byte(fullExample), 0o644)
 	s.reload()
 	if err := s.Problem(); err != nil {
 		t.Fatalf("not cleared: %v", err)
@@ -151,7 +151,7 @@ func TestPendingSaveRetriedWhileFileMissing(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.toml")
 	last := filepath.Join(dir, "state", "last.toml")
-	os.WriteFile(p, []byte(specExample), 0o644)
+	os.WriteFile(p, []byte(fullExample), 0o644)
 	s, _ := Open(p, last)
 	var se *SaveError
 	if !errors.As(s.Problem(), &se) {
@@ -177,7 +177,7 @@ func TestSaveErrorTextMatchesCatalogue(t *testing.T) {
 }
 
 func TestStoreConcurrentFinalState(t *testing.T) {
-	s, p, _ := openIn(t, specExample)
+	s, p, _ := openIn(t, fullExample)
 	ctx, stop := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -195,10 +195,10 @@ func TestStoreConcurrentFinalState(t *testing.T) {
 		}()
 	}
 	for i := 1; i <= 8; i++ {
-		body := strings.Replace(specExample, "keep_days = 14", "keep_days = "+string(rune('0'+i)), 1)
+		body := strings.Replace(fullExample, "keep_days = 14", "keep_days = "+string(rune('0'+i)), 1)
 		os.WriteFile(p, []byte(body), 0o644)
 	}
-	final := strings.Replace(specExample, "keep_days = 14", "keep_days = 99", 1)
+	final := strings.Replace(fullExample, "keep_days = 14", "keep_days = 99", 1)
 	if err := os.WriteFile(p, []byte(final), 0o644); err != nil {
 		t.Fatal(err)
 	}
