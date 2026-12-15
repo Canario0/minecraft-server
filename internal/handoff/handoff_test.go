@@ -354,9 +354,18 @@ func TestGuard(t *testing.T) {
 	defer child.Process.Kill()
 	g, err := startGuard(child.Process.Pid)
 	require(t, err == nil, "guard: %v", err)
-	g.Dismiss()
-	g.Dismiss() // harmless
+	require(t, g.PID() > 0, "the guard has no PID")
+	err = g.Dismiss()
+	require(t, err == nil, "dismiss: %v", err)               // it was collected
+	require(t, g.Dismiss() == nil, "a second dismiss fails") // harmless
 	require(t, unix.Kill(g.pid, 0) == unix.ESRCH, "the guard is still there")
+
+	// A guard that is not a child of this process cannot be collected, and it says so.
+	r, w, err := os.Pipe()
+	require(t, err == nil, "pipe: %v", err)
+	defer r.Close()
+	err = (&Guard{pid: os.Getppid(), file: w}).Dismiss()
+	require(t, errors.Is(err, unix.ECHILD), "dismiss of a stranger: %v", err)
 	require(t, child.Process.Signal(unix.Signal(0)) == nil, "the child is gone")
 
 	// A failed exec leaves no guard.
@@ -366,7 +375,8 @@ func TestGuard(t *testing.T) {
 	require(t, err == nil, "wait: %v", err) // the child is the only one left, and runs
 	require(t, child.Process.Signal(unix.Signal(0)) == nil, "the child is gone")
 
-	(*Guard)(nil).Dismiss()
+	require(t, (*Guard)(nil).Dismiss() == nil, "a nil guard fails")
+	require(t, (*Guard)(nil).PID() == 0, "a nil guard has a PID")
 }
 
 // Helper processes of the next test.
