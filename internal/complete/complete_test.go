@@ -23,7 +23,8 @@ func must(t *testing.T, err error) {
 }
 
 // fixtures are what the server jar of a version reports, and what its own data has:
-// testdata for 26.3. testdata/SOURCE says how they were made.
+// testdata for 26.3 and testdata/26.4 for 26.4. testdata/SOURCE says how they were
+// made.
 func fixtures(t *testing.T, dir string) (commands, registries, pack []byte) {
 	t.Helper()
 	read := func(name string) []byte {
@@ -182,7 +183,7 @@ var completions = []struct {
 }
 
 func TestComplete(t *testing.T) {
-	for _, v := range []struct{ dir, game string }{{"testdata", "26.3"}} {
+	for _, v := range []struct{ dir, game string }{{"testdata", "26.3"}, {filepath.Join("testdata", "26.4"), "26.4"}} {
 		d := parsed(t, v.dir, v.game)
 		for _, tt := range completions {
 			r := d.Complete(tt.line, []string{"Ana", "Luis"})

@@ -1,8 +1,9 @@
-The fixtures are what a real server jar of Minecraft report, cut down to some commands.
+The fixtures are what real server jars of Minecraft report, cut down to some commands.
 
 testdata         Minecraft 26.3, server.jar sha1 33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c
+testdata/26.4    Minecraft 26.4, server.jar sha1 61082a6d523bb729ae1e775a0c3c74bdee576c27
 
-It was made with Java 25 (eclipse-temurin:25-jre) as mcsctl runs the generator:
+Each was made with Java 25 (eclipse-temurin:25-jre) as mcsctl runs the generator:
 
     java -Xmx512M -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports --output out
 
