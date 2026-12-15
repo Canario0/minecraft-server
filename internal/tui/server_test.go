@@ -716,7 +716,9 @@ func TestForceBetweenRestartHalvesSaysStopped(t *testing.T) {
 			s.st.Phase, s.st.StopOverdue = "stopped", false
 			s.st.Operation = &api.Operation{ID: "r-1", Name: "restart", User: "luis", Step: api.StepStopping}
 		})
-		r.idle(10 * time.Millisecond)
+		r.until("it is seen between both halves", func() bool { // before the answer, as it was
+			return r.m.st.Phase == "stopped" && r.m.st.Operation != nil && r.m.st.Operation.ID == "r-1"
+		})
 		close(answer)
 		r.until("it is answered", func() bool { return len(r.m.ops) == 0 })
 		s.change(func() {
