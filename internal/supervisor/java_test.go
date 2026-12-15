@@ -120,13 +120,23 @@ func TestJavaCommand(t *testing.T) {
 	home := t.TempDir()
 	bin := fakeJava(t, home, "99")
 	t.Setenv("JAVA_HOME", home)
-	name, args, err := JavaCommand("/srv/minecraft", 99, "6G")
+	name, args, err := JavaCommand("/srv/minecraft", 99, "6G", "fabric-server-launch.jar")
 	want := strings.Fields("-Xms6G -Xmx6G -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -jar fabric-server-launch.jar nogui")
 	if err != nil || name != bin || !slices.Equal(args, want) {
 		t.Fatalf("got %q %q %v", name, args, err)
 	}
 	var missing *MissingJavaError
-	if _, _, err := JavaCommand("/srv/minecraft", 1000, "6G"); !errors.As(err, &missing) || missing.Major != 1000 {
+	if _, _, err := JavaCommand("/srv/minecraft", 1000, "6G", "fabric-server-launch.jar"); !errors.As(err, &missing) || missing.Major != 1000 {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestJavaCommandRunsTheLoadersJar(t *testing.T) {
+	home := t.TempDir()
+	fakeJava(t, home, "25")
+	t.Setenv("JAVA_HOME", home)
+	_, args, err := JavaCommand(t.TempDir(), 25, "2G", "server.jar")
+	if err != nil || !slices.Equal(args[len(args)-3:], []string{"-jar", "server.jar", "nogui"}) {
+		t.Fatalf("got %q %v", args, err)
 	}
 }
