@@ -605,8 +605,10 @@ func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 	if after != nil && msg.err != nil {
 		defer func() { m.note.text += " " + m.p.T("tui.settings.stayed") }() // whatever went wrong
 	}
-	if msg.serr == nil && msg.id > s.shown {
-		s.apply(msg.id, msg.s, msg.since)
+	// What it read after saving is newer than what any read asked for before now has: one
+	// asked for while it was saved can be from before, and is not shown when it comes.
+	if msg.serr == nil {
+		s.apply(s.asks, msg.s, msg.since)
 	}
 	var invalid *api.Error
 	switch {

@@ -490,6 +490,43 @@ func TestSaveWithoutAnswer(t *testing.T) {
 	}
 }
 
+// What is read while a save waits for its answer can be from before it, though it was
+// asked for later. It does not hide what the save read after it: the next save goes on
+// from there, and is not refused as if somebody else had changed the file.
+func TestReadDuringASave(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	hold := make(chan struct{})
+	s.settings(func(f *settingsFake) { f.hold = hold })
+	r.toSetting("difficulty")
+	r.keys("right")
+	r.pressSave()
+	if r.m.settings.sending == nil {
+		t.Fatal("not saving")
+	}
+	reads := func() int { s.mu.Lock(); defer s.mu.Unlock(); return s.fake().reads }
+	before := reads()
+	r.run(r.m.settings.load(r.m)) // as when the tab is opened again, or a read is asked again
+	r.until("read while it saves", func() bool { return reads() > before && !r.m.settings.asking })
+	s.settings(func(f *settingsFake) { f.hold = nil })
+	close(hold)
+	r.until("saved", func() bool { return r.m.settings.sending == nil })
+	if got := r.m.settings.data.Properties; got != "properties2" { // as soon as the answer is here
+		t.Errorf("it goes on from %s", got)
+	}
+	r.toSetting("difficulty")
+	r.shows("‹ Normal ›")
+	r.keys("right")
+	r.saves()
+	r.until("saved again", func() bool { return r.m.settings.sending == nil })
+	if c := s.changes(); len(c) != 2 || c[1].Value != "hard" {
+		t.Errorf("%+v\n%s", c, r.text())
+	}
+	r.hides("changed outside mcsctl")
+	r.hides("Nothing was saved")
+}
+
 // A save on a file that changed meanwhile saves nothing: the values are read again, it
 // is said why, and the draft stays on top of them, to be saved again.
 func TestConflict(t *testing.T) {
