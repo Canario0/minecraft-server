@@ -70,8 +70,8 @@ func TestFocusOnTheTabs(t *testing.T) {
 			if r.m.tabbing || r.m.screen != console || r.m.View().Cursor == nil {
 				t.Error("Enter does not open the console")
 			}
-			r.keys("enter", "enter") // held down: nothing is sent
-			r.idle(3 * time.Millisecond)
+			r.keys("enter", "enter")     // held down: nothing is sent
+			r.idle(3 * time.Millisecond) // that nothing is sent: no event says so
 			if n := len(s.sent()); n != 0 {
 				t.Fatalf("it sends %q", s.sent())
 			}
@@ -366,7 +366,7 @@ func TestBarWithoutColours(t *testing.T) {
 				r.send(tea.ColorProfileMsg{Profile: profile})
 				r.shows("▾")
 				r.keys(place...)
-				r.idle(5 * time.Millisecond)
+				r.consoleSettled()
 				var bar []zone
 				for _, z := range r.m.base().zones {
 					if z.y == r.m.height-1 {

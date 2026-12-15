@@ -75,7 +75,7 @@ func TestTabCompletes(t *testing.T) {
 		t.Errorf("one candidate, and a row: %q", row)
 	}
 	r.keys("tab")
-	r.idle(5 * time.Millisecond)
+	r.idle(5 * time.Millisecond) // that the second Tab changes nothing
 	if r.line() != "whitelist" || r.candidates() != "" {
 		t.Errorf("%q %q", r.line(), r.candidates())
 	}
@@ -239,7 +239,7 @@ func TestTabNeverLeavesTheConsole(t *testing.T) {
 			for range 5 {
 				r.keys("tab")
 			}
-			r.idle(5 * time.Millisecond)
+			r.idle(5 * time.Millisecond) // that Tab never leaves the Console
 			if r.m.screen != console || r.m.tabbing || r.m.popup != nil || r.quit {
 				t.Errorf("%s %v:\n%s", lang, known, r.text())
 			}
@@ -266,7 +266,7 @@ func TestCompletionAsksOnce(t *testing.T) {
 	r.lineIs("whitelist")
 	r.leaves()
 	r.keys("2", "tab")
-	r.idle(5 * time.Millisecond)
+	r.idle(5 * time.Millisecond) // that they are not asked for again
 	if n := s.called("completion"); n != 1 {
 		t.Errorf("%d calls", n)
 	}
@@ -282,7 +282,7 @@ func TestCompletionAsksOnce(t *testing.T) {
 	s.change(func() { s.tree = tree(t) })
 	r.types("wh")
 	r.keys("tab", "tab")
-	r.idle(5 * time.Millisecond)
+	r.idle(5 * time.Millisecond) // that they are not asked for again so soon
 	if n := s.called("completion"); n != 1 || r.line() != "wh" {
 		t.Errorf("%d calls, %q", n, r.line())
 	}
@@ -368,7 +368,7 @@ func TestCompletionWithoutService(t *testing.T) {
 	r.types("wh")
 	r.keys("tab")
 	r.until("asks again", func() bool { return s.called("completion") == 2 && !r.m.console.comp.asking })
-	r.idle(20 * time.Millisecond)
+	r.idle(20 * time.Millisecond) // that they are not asked for a third time
 	if n := s.called("completion"); n != 2 || r.line() != "wh" {
 		t.Errorf("%d calls, %q", n, r.line())
 	}

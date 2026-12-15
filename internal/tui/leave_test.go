@@ -56,7 +56,7 @@ func TestLeavingSendsWhatWaits(t *testing.T) {
 		} else {
 			r.keys("ctrl+c")
 		}
-		r.idle(20 * time.Millisecond)
+		r.idle(20 * time.Millisecond) // that it does not quit while a command has no answer
 		if r.quit {
 			t.Fatal("it does not wait")
 		}
@@ -92,7 +92,7 @@ func TestLeavingDoesNotWaitForEver(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 		close(answer)
-		r.idle(20 * time.Millisecond)
+		r.idle(20 * time.Millisecond) // that nothing else is sent after leaving
 		if got := r.s.sent(); !slices.Equal(got, []string{"one"}) {
 			t.Errorf("%s: sent %q after leaving", name, got)
 		}

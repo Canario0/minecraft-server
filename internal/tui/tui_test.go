@@ -55,7 +55,7 @@ func TestSmallTerminal(t *testing.T) {
 			r.shows("26.3")
 			for _, keys := range [][]string{nil, {"s"}, {"esc", "2"}, {"pgup"}, {"ctrl+s"}, {"esc", "shift+tab"}} {
 				r.keys(keys...)
-				r.idle(5 * time.Millisecond)
+				r.consoleSettled()
 				r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 				r.fits(size[0], size[1])
 				r.down(0, 0)
@@ -120,14 +120,13 @@ func TestMouseTabs(t *testing.T) {
 	r.shows("¿Parar Minecraft?")
 	// Twice in the same place, whatever is there now.
 	r.click("  Parar  ")
-	r.idle(20 * time.Millisecond)
+	r.idle(20 * time.Millisecond) // that a double click stops nothing
 	if n := s.called("stop"); n != 0 {
 		t.Fatal("a double click stopped the server")
 	}
 	r.pass(time.Minute) // then the players are asked again, and the question waits again
 	n := s.called("players")
 	r.until("asks", func() bool { return s.called("players") > n && !r.m.players.asking })
-	r.idle(5 * time.Millisecond)
 	r.pass(time.Second)
 	r.click("Cancelar")
 	r.hides("¿Parar")
@@ -266,7 +265,7 @@ func TestPlayersAreAskedSlowly(t *testing.T) {
 	want := func(n int, when string) {
 		t.Helper()
 		r.until(fmt.Sprintf("asks %d times %s", n, when), func() bool { return s.called("players") >= n })
-		r.idle(40 * time.Millisecond) // many polls
+		r.idle(40 * time.Millisecond) // many polls: that they do not ask again
 		if got := s.called("players"); got != n {
 			t.Fatalf("%s: asked %d times, want %d", when, got, n)
 		}
@@ -315,7 +314,7 @@ func TestSlowStatus(t *testing.T) {
 		r.keys("y")
 		r.send(tea.ResumeMsg{})
 	}
-	r.idle(40 * time.Millisecond)
+	r.idle(40 * time.Millisecond) // that no other request is made while one waits
 	if n := s.called("status") - before; n != 0 {
 		t.Errorf("%d more requests while one waits", n)
 	}
@@ -379,7 +378,7 @@ func TestProblems(t *testing.T) {
 		r.ask("stop")
 		r.ask("restart")
 		r.ask("start")
-		r.idle(10 * time.Millisecond)
+		r.idle(10 * time.Millisecond) // that nothing is asked of the service
 		if n := s.called("stop") + s.called("restart") + s.called("start"); n != 0 {
 			t.Errorf("%v: %v", tt.err, s.all())
 		}
@@ -431,7 +430,7 @@ func TestConsoleMemory(t *testing.T) {
 	before := s.called("logs")
 	for range 150 {
 		r.keys("pgup")
-		r.idle(time.Millisecond)
+		r.idle(time.Millisecond) // fast on purpose: what is in memory is bounded at any moment
 		most = max(most, len(r.m.console.log.lines))
 	}
 	r.until("asks for older lines", func() bool { return s.called("logs") > before })
@@ -482,7 +481,7 @@ func TestConsoleScrollsThroughEverything(t *testing.T) {
 		}
 		low = min(low, ns[0])
 		r.keys("pgup")
-		r.idle(200 * time.Microsecond)
+		r.idle(200 * time.Microsecond) // fast on purpose: check holds whatever has come
 	}
 	for high := 0; high < total-1; {
 		ns := r.numbers()
@@ -492,7 +491,7 @@ func TestConsoleScrollsThroughEverything(t *testing.T) {
 		}
 		high = max(high, ns[len(ns)-1])
 		r.keys("pgdown")
-		r.idle(200 * time.Microsecond)
+		r.idle(200 * time.Microsecond) // the same
 	}
 	r.shows("Console · live")
 	s.say(info("one more"))
@@ -518,7 +517,7 @@ func TestConsoleKeepsPosition(t *testing.T) {
 		t.Errorf("it moved from %v to %v", before, after)
 	}
 	s.say(numbered(310, 9000)...)
-	r.idle(200 * time.Millisecond)
+	r.until("they arrive", func() bool { l := &r.m.console.log; return l.cut || len(l.lines) >= 9000 })
 	if after := r.numbers(); !slices.Equal(before, after) {
 		t.Errorf("it moved from %v to %v", before, after)
 	}
@@ -655,7 +654,7 @@ func TestStaleLog(t *testing.T) {
 	}
 	r.shows("line 002999.")
 	before := s.called("logs")
-	r.idle(100 * time.Millisecond)
+	r.idle(100 * time.Millisecond) // that it does not go on asking
 	if n := s.called("logs") - before; n > 3 {
 		t.Errorf("it asked %d times more", n)
 	}
@@ -675,6 +674,7 @@ func TestStaleAgainAndAgain(t *testing.T) {
 		r.keys("pgup")
 		return s.called("older") >= 2
 	})
+	// For a while, that it does not go on asking: nothing would say so.
 	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); r.idle(time.Millisecond) {
 		r.keys("pgup")
 	}
@@ -722,7 +722,7 @@ func TestCommands(t *testing.T) {
 	r.keys("enter")
 	r.types("new")
 	s.change(func() { close(s.waits["command bad"]) })
-	r.idle(20 * time.Millisecond)
+	r.until("the answer", func() bool { return !r.m.console.sending() })
 	r.shows("› new", "not running")
 	r.keys("ctrl+u")
 	r.send(tea.PasteMsg{Content: strings.Repeat("x", 100<<10)})

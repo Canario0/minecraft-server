@@ -482,7 +482,24 @@ func (r *rig) send(m tea.Msg) {
 
 func (r *rig) pass(d time.Duration) { r.mu.Lock(); defer r.mu.Unlock(); r.time = r.time.Add(d) }
 
-// idle lets the model work for a moment.
+// polled waits until a status that was asked for after now has been answered, and so
+// what the clock of the rig says now is drawn.
+func (r *rig) polled() {
+	r.t.Helper()
+	n := r.m.polls
+	r.until("a poll", func() bool { return r.m.polls > n && !r.m.polling })
+}
+
+// consoleSettled waits until the Console, if it is open, has its log and is not asking
+// for more of it.
+func (r *rig) consoleSettled() {
+	r.t.Helper()
+	r.until("the log", func() bool { return r.m.screen != console || r.m.console.loaded && r.m.console.asking == 0 })
+}
+
+// idle lets the model work for a moment. It is only for checking that something does
+// not happen, where there is nothing that would say so to wait for: whatever has to
+// happen is waited for with until.
 func (r *rig) idle(d time.Duration) {
 	for end := time.After(d); ; {
 		select {
