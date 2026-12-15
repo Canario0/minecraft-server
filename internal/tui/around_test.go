@@ -297,3 +297,34 @@ func (r *rig) zonesOfTabs() []zone {
 	r.keys("shift+tab")
 	return r.m.page().zones
 }
+
+// Without colours the keys of the bar are told from their words only by the space between.
+func TestBarWithoutColours(t *testing.T) {
+	s := newService()
+	s.say(numbered(0, 100)...)
+	for _, lang := range []string{"en", "es"} {
+		for _, profile := range []colorprofile.Profile{colorprofile.ANSI, colorprofile.ASCII} {
+			for _, place := range [][]string{{"1"}, {"2"}, {"2", "ctrl+f"}, {"2", "shift+up"}, {"shift+tab"}, {"ctrl+s"}} {
+				r := newRig(t, s, lang, 80, 24)
+				r.send(tea.ColorProfileMsg{Profile: profile})
+				r.shows("▾")
+				r.keys(place...)
+				r.idle(5 * time.Millisecond)
+				var bar []zone
+				for _, z := range r.m.base().zones {
+					if z.y == r.m.height-1 {
+						bar = append(bar, z)
+					}
+				}
+				if len(bar) < 2 {
+					t.Fatalf("%s %v: the bar has %v", lang, place, bar)
+				}
+				for i := 1; i < len(bar); i++ {
+					if gap := bar[i].x0 - bar[i-1].x1(); gap < 2 {
+						t.Errorf("%s %v %v: %q and %q are %d apart\n%s", lang, profile, place, bar[i-1].text, bar[i].text, gap, r.text())
+					}
+				}
+			}
+		}
+	}
+}

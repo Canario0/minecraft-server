@@ -100,8 +100,12 @@ func (b *block) dropHidden() {
 // row lays out some hints, the most important first, in one row. The last ones are left out
 // if they do not fit, but before that they go closer to each other.
 func (l look) row(hints []hint, w int) block {
+	gaps := []int{2, 1}
+	if l.plainButtons { // the keys may look like their words, and only a wide space parts them
+		gaps = gaps[:1]
+	}
 	for ; len(hints) > 1; hints = hints[:len(hints)-1] {
-		for _, gap := range []int{2, 1} {
+		for _, gap := range gaps {
 			if b := l.spaced(hints, gap, w); len(b.rows) == 1 && width(b.rows[0]) <= w {
 				return b
 			}

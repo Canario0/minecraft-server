@@ -22,7 +22,7 @@ type look struct {
 	// For the pop-ups. A nil colour is the one of the terminal.
 	ink, sheet       color.Color // what is written in them, and behind it
 	faded, fadedKey  color.Color // what is under them, and behind its tabs and keys
-	plainButtons     bool        // without a colour behind them, so they need brackets
+	plainButtons     bool        // without colours behind the text: buttons need brackets, keys room
 	buttonBackground lipgloss.Style
 }
 
