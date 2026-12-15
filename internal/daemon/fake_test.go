@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Canario0/minecraft-server/internal/fabric"
+	"github.com/Canario0/minecraft-server/internal/loader"
 )
 
 func zipOf(t *testing.T, name, body string) []byte {
@@ -34,7 +34,7 @@ func sha1Hex(data []byte) string {
 // downloads imitates the services of Fabric and Mojang, which have the versions
 // 26.3 and 26.2, with jars that pass instance.Check.
 type downloads struct {
-	*fabric.Client
+	*loader.Client
 	mu   sync.Mutex
 	hits []string
 	// jar, if set, runs instead of sending the game.
@@ -87,7 +87,7 @@ func newDownloads(t *testing.T) *downloads {
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	d.Client = &fabric.Client{MetaURL: srv.URL + "/v2", PistonURL: srv.URL, HTTP: srv.Client(), IdleTimeout: 10 * time.Second}
+	d.Client = &loader.Client{FabricMeta: srv.URL + "/v2", Piston: srv.URL, HTTP: srv.Client(), IdleTimeout: 10 * time.Second}
 	return d
 }
 

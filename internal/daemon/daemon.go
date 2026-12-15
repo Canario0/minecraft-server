@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/fabric"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -40,17 +40,17 @@ const (
 	leastToSave = 5 * time.Minute
 )
 
-// downloader is what setup needs from a fabric.Client.
-type downloader interface {
-	Latest(ctx context.Context) (string, error)
-	Resolve(ctx context.Context, game string) (fabric.Release, error)
-	Install(ctx context.Context, dir string, r fabric.Release, progress func(string)) (instance.Manifest, error)
+// loaders is what setup needs from a loader.Client.
+type loaders interface {
+	Names() []string
+	Get(name string) (loader.Loader, error)
+	Install(ctx context.Context, dir string, l loader.Loader, r loader.Release, progress func(string)) (instance.Manifest, error)
 }
 
 // options are what Run chooses and the tests change.
 type options struct {
 	uid          int
-	fabric       downloader
+	loaders      loaders
 	stderr       *os.File // for the log and for what the JVM says
 	now          func() time.Time
 	poll         time.Duration // between looks at the server while waiting for it
@@ -75,10 +75,8 @@ type options struct {
 func Run(p paths.Paths, version string) error {
 	signals := handoff.Watch() // before anything else
 	in, files, err := handoff.Inherited()
-	client := fabric.NewClient()
-	client.Version = version
 	o := options{
-		uid: os.Getuid(), fabric: client, stderr: os.Stderr, now: time.Now,
+		uid: os.Getuid(), loaders: loader.NewClient(version), stderr: os.Stderr, now: time.Now,
 		poll: 100 * time.Millisecond, quiet: 300 * time.Millisecond, maxReply: 3 * time.Second,
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,

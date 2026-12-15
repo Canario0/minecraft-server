@@ -1,4 +1,4 @@
-package fabric
+package loader
 
 import (
 	"archive/zip"
@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,8 +66,8 @@ type fake struct {
 func newFake(t *testing.T) *fake {
 	t.Helper()
 	f := &fake{overrides: map[string]http.HandlerFunc{}, files: map[string][]byte{}}
-	for _, name := range []string{"game.json", "loader.json", "installer.json", "version-26.3.json"} {
-		f.files[name] = testdata(t, name)
+	for _, name := range []string{"fabric/game.json", "fabric/loader.json", "fabric/installer.json", "mojang/version-26.3.json"} {
+		f.files[filepath.Base(name)] = testdata(t, name)
 	}
 	f.launcher = zipOf(t, "install.properties", "fabric-loader-version=0.20.1\r\ngame-version=26.3\r\n")
 	f.game = zipOf(t, "version.json", `{"id": "26.3", "name": "26.3", "java_version": 25}`)
@@ -112,16 +114,59 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fake) client() *Client {
-	return &Client{MetaURL: f.srv.URL + "/v2", PistonURL: f.srv.URL, HTTP: f.srv.Client(), IdleTimeout: 2 * time.Second}
+	return &Client{FabricMeta: f.srv.URL + "/v2", Piston: f.srv.URL, HTTP: f.srv.Client(), IdleTimeout: 2 * time.Second}
 }
+
+// fabricOf returns the Fabric loader of c.
+func fabricOf(t *testing.T, c *Client) Loader {
+	t.Helper()
+	l, err := c.Get("fabric")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func (f *fake) fabric(t *testing.T) Loader { return fabricOf(t, f.client()) }
 
 func (f *fake) release(t *testing.T) Release {
 	t.Helper()
-	r, err := f.client().Resolve(context.Background(), "26.3")
+	r, err := f.fabric(t).Resolve(context.Background(), "26.3")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// downloads counts the requests for the jars.
+func (f *fake) downloads() int {
+	n := 0
+	f.hits.Range(func(path, _ any) bool {
+		if strings.HasSuffix(path.(string), ".jar") || strings.HasSuffix(path.(string), "/server/jar") {
+			n++
+		}
+		return true
+	})
+	return n
+}
+
+// install installs r with the Fabric loader.
+func (f *fake) install(ctx context.Context, t *testing.T, dir string, r Release, progress func(string)) (instance.Manifest, error) {
+	t.Helper()
+	c := f.client()
+	return c.Install(ctx, dir, fabricOf(t, c), r, progress)
+}
+
+// gameFile returns the entry of r for Mojang's jar.
+func gameFile(t *testing.T, r *Release) *File {
+	t.Helper()
+	for i := range r.Files {
+		if r.Files[i].Path == ".fabric/server/"+r.Game+"-server.jar" {
+			return &r.Files[i]
+		}
+	}
+	t.Fatalf("no game jar in %+v", r.Files)
+	return nil
 }
 
 func wantMessage(t *testing.T, err error, mentions string) {
@@ -140,17 +185,20 @@ func wantMessage(t *testing.T, err error, mentions string) {
 	}
 }
 
-func TestResolve(t *testing.T) {
+func TestFabricReleaseFiles(t *testing.T) {
 	f := newFake(t)
-	got, err := f.client().Resolve(context.Background(), "26.3")
+	got, err := f.fabric(t).Resolve(context.Background(), "26.3")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Release{
-		Game: "26.3", Loader: "0.20.1", Installer: "1.1.2", JavaMajor: 25,
-		ServerURL: f.srv.URL + "/objects/server.jar", ServerSHA1: f.declaredSHA1, ServerSize: int64(f.declaredSize),
+		Loader: "fabric", Game: "26.3", Build: "0.20.1", JavaMajor: 25,
+		Files: []File{
+			{URL: f.srv.URL + "/v2/versions/loader/26.3/0.20.1/1.1.2/server/jar", Path: "fabric-server-launch.jar", Max: maxLauncher, Hash: "sha256"},
+			{URL: f.srv.URL + "/objects/server.jar", Path: ".fabric/server/26.3-server.jar", Size: int64(f.declaredSize), Hash: "sha1", Sum: f.declaredSHA1},
+		},
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
@@ -159,14 +207,14 @@ func TestResolveSendsUserAgent(t *testing.T) {
 	f := newFake(t)
 	c := f.client()
 	c.Version = "1.2.3"
-	if _, err := c.Resolve(context.Background(), "26.3"); err != nil {
+	if _, err := fabricOf(t, c).Resolve(context.Background(), "26.3"); err != nil {
 		t.Fatal(err)
 	}
 	if ua, _ := f.hits.Load("/v2/versions/game"); ua != "mcsctl/1.2.3" {
 		t.Errorf("user agent %q", ua)
 	}
 	c.Version = ""
-	c.Resolve(context.Background(), "26.3")
+	fabricOf(t, c).Resolve(context.Background(), "26.3")
 	if ua, _ := f.hits.Load("/v2/versions/loader"); ua != "mcsctl/dev" {
 		t.Errorf("default user agent %q", ua)
 	}
@@ -174,7 +222,7 @@ func TestResolveSendsUserAgent(t *testing.T) {
 
 func TestResolveUnknownVersion(t *testing.T) {
 	f := newFake(t)
-	_, err := f.client().Resolve(context.Background(), "26.9")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.9")
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -184,14 +232,14 @@ func TestResolveUnknownVersion(t *testing.T) {
 func TestResolveNeverSubstitutes(t *testing.T) {
 	f := newFake(t)
 	// 26.4 is in Fabric's list but Mojang's manifest here only has 26.3.
-	_, err := f.client().Resolve(context.Background(), "26.4")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.4")
 	wantMessage(t, err, "26.4")
 }
 
 func TestResolveRejectsUnsafeVersions(t *testing.T) {
 	f := newFake(t)
 	for _, v := range []string{"", "../x", "a/b", "1..2", "-x", "26.3?x=1", "a b"} {
-		if _, err := f.client().Resolve(context.Background(), v); err == nil {
+		if _, err := f.fabric(t).Resolve(context.Background(), v); err == nil {
 			t.Errorf("%q accepted", v)
 		} else {
 			wantMessage(t, err, v)
@@ -209,16 +257,42 @@ func TestResolveRejectsUnsafeFabricVersions(t *testing.T) {
 	f.overrides["/v2/versions/loader"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"version": "../../x", "stable": true}]`))
 	}
-	_, err := f.client().Resolve(context.Background(), "26.3")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.3")
 	wantMessage(t, err, "../../x")
 }
 
-func TestLatestSkipsUnstable(t *testing.T) {
+// The recorded list has 26.4 as its newest stable version: 26.4.1-rc-1 and
+// 26.4-rc-2 are not stable.
+func TestFabricVersions(t *testing.T) {
 	f := newFake(t)
-	got, err := f.client().Latest(context.Background())
-	if err != nil || got != "26.4" {
-		t.Errorf("Latest = %q, %v; want 26.4 (26.4.1-rc-1 is not stable)", got, err)
+	got, err := f.fabric(t).Versions(context.Background())
+	if err != nil || !slices.Equal(got, []string{"26.4", "26.3", "26.2"}) {
+		t.Fatalf("Versions = %q, %v", got, err)
 	}
+	var recorded []fabricVersion
+	if err := json.Unmarshal(f.files["game.json"], &recorded); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range recorded {
+		if !v.Stable && slices.Contains(got, v.Version) {
+			t.Errorf("%s is not stable", v.Version)
+		}
+	}
+}
+
+func TestVersionsSkipsWhatCannotBeAFileName(t *testing.T) {
+	f := newFake(t)
+	f.overrides["/v2/versions/game"] = func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"version": "../26.5", "stable": true}, {"version": "26.3", "stable": true}]`))
+	}
+	if got, err := f.fabric(t).Versions(context.Background()); err != nil || !slices.Equal(got, []string{"26.3"}) {
+		t.Errorf("Versions = %q, %v", got, err)
+	}
+	f.overrides["/v2/versions/game"] = func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"version": "26.5-rc-1", "stable": false}]`))
+	}
+	_, err := f.fabric(t).Versions(context.Background())
+	wantMessage(t, err, "stable")
 }
 
 func TestResolvePicksNewestStableLoaderAndInstaller(t *testing.T) {
@@ -229,8 +303,8 @@ func TestResolvePicksNewestStableLoaderAndInstaller(t *testing.T) {
 	f.overrides["/v2/versions/installer"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"version": "1.2.0-rc1", "stable": false}, {"version": "1.1.2", "stable": true}]`))
 	}
-	r, err := f.client().Resolve(context.Background(), "26.3")
-	if err != nil || r.Loader != "0.20.1" || r.Installer != "1.1.2" {
+	r, err := f.fabric(t).Resolve(context.Background(), "26.3")
+	if err != nil || r.Build != "0.20.1" || !strings.HasSuffix(r.Files[0].URL, "/0.20.1/1.1.2/server/jar") {
 		t.Errorf("got %+v, %v", r, err)
 	}
 }
@@ -240,7 +314,7 @@ func TestResolveNoStableLoader(t *testing.T) {
 	f.overrides["/v2/versions/loader"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"version": "0.21.0-beta.1", "stable": false}]`))
 	}
-	_, err := f.client().Resolve(context.Background(), "26.3")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.3")
 	wantMessage(t, err, "loader")
 }
 
@@ -249,7 +323,7 @@ func TestResolveVersionDocumentHash(t *testing.T) {
 	f.overrides["/v1/packages/26.3.json"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write(bytes.Replace(f.versionDoc(), []byte("release"), []byte("hacked"), 1))
 	}
-	_, err := f.client().Resolve(context.Background(), "26.3")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.3")
 	wantMessage(t, err, "26.3.json")
 }
 
@@ -262,7 +336,7 @@ func TestResolveRejectsBadGameDownload(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)
 			mutate(f)
-			if _, err := f.client().Resolve(context.Background(), "26.3"); err == nil {
+			if _, err := f.fabric(t).Resolve(context.Background(), "26.3"); err == nil {
 				t.Error("accepted")
 			}
 		})
@@ -295,12 +369,12 @@ func TestResolveRefusesPlainHTTPFromNetwork(t *testing.T) {
 		fmt.Fprintf(w, `{"versions": [{"id": "26.3", "url": %q, "sha1": %q}]}`, f.srv.URL+"/v1/packages/26.3.json", sha1Hex(doc))
 	}
 	f.overrides["/v1/packages/26.3.json"] = func(w http.ResponseWriter, r *http.Request) { w.Write(doc) }
-	_, err := f.client().Resolve(context.Background(), "26.3")
+	_, err := f.fabric(t).Resolve(context.Background(), "26.3")
 	wantMessage(t, err, "http://example.com")
 
 	c := f.client()
-	c.PistonURL = "http://example.com"
-	_, err = c.Resolve(context.Background(), "26.3")
+	c.Piston = "http://example.com"
+	_, err = fabricOf(t, c).Resolve(context.Background(), "26.3")
 	wantMessage(t, err, "http://example.com")
 }
 
@@ -309,8 +383,8 @@ func TestRedirectCannotDowngrade(t *testing.T) {
 		http.Redirect(w, r, "http://example.com/x", http.StatusFound)
 	}))
 	defer srv.Close()
-	c := &Client{MetaURL: srv.URL + "/v2", PistonURL: srv.URL, HTTP: srv.Client()}
-	_, err := c.Latest(context.Background())
+	c := &Client{FabricMeta: srv.URL + "/v2", Piston: srv.URL, HTTP: srv.Client()}
+	_, err := fabricOf(t, c).Versions(context.Background())
 	wantMessage(t, err, "http://example.com/x")
 }
 
@@ -321,7 +395,7 @@ func TestJSONResponsesAreCapped(t *testing.T) {
 	f.overrides["/v2/versions/game"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("[" + strings.Repeat(" ", 200) + "]"))
 	}
-	_, err := f.client().Latest(context.Background())
+	_, err := f.fabric(t).Versions(context.Background())
 	wantMessage(t, err, "/v2/versions/game")
 }
 
@@ -334,7 +408,7 @@ func TestStalledConnectionTimesOut(t *testing.T) {
 	}
 	c := f.client()
 	c.IdleTimeout = 100 * time.Millisecond
-	_, err := c.Latest(context.Background())
+	_, err := fabricOf(t, c).Versions(context.Background())
 	wantMessage(t, err, "/v2/versions/game")
 	if errors.Is(err, context.Canceled) {
 		t.Error("a timeout is not a cancellation")
@@ -353,7 +427,7 @@ func TestSlowButLiveConnectionSucceeds(t *testing.T) {
 	}
 	c := f.client()
 	c.IdleTimeout = 200 * time.Millisecond // shorter than the whole download
-	if _, err := c.Latest(context.Background()); err != nil {
+	if _, err := fabricOf(t, c).Versions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -361,7 +435,7 @@ func TestSlowButLiveConnectionSucceeds(t *testing.T) {
 func TestHTTPErrorStatus(t *testing.T) {
 	f := newFake(t)
 	f.overrides["/v2/versions/game"] = func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 503) }
-	_, err := f.client().Latest(context.Background())
+	_, err := f.fabric(t).Versions(context.Background())
 	wantMessage(t, err, "503")
 }
 
@@ -382,7 +456,7 @@ func TestInstall(t *testing.T) {
 	f := newFake(t)
 	dir := t.TempDir()
 	var steps []string
-	m, err := f.client().Install(context.Background(), dir, f.release(t), func(s string) { steps = append(steps, s) })
+	m, err := f.install(context.Background(), t, dir, f.release(t), func(s string) { steps = append(steps, s) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +494,7 @@ func TestInstall(t *testing.T) {
 
 func TestInstallNilProgress(t *testing.T) {
 	f := newFake(t)
-	if _, err := f.client().Install(context.Background(), t.TempDir(), f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, t.TempDir(), f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -428,9 +502,9 @@ func TestInstallNilProgress(t *testing.T) {
 func TestInstallBadHash(t *testing.T) {
 	f := newFake(t)
 	r := f.release(t)
-	r.ServerSHA1 = strings.Repeat("0", 40)
+	gameFile(t, &r).Sum = strings.Repeat("0", 40)
 	dir := t.TempDir()
-	_, err := f.client().Install(context.Background(), dir, r, nil)
+	_, err := f.install(context.Background(), t, dir, r, nil)
 	wantMessage(t, err, "server.jar")
 	if left := entries(t, dir); len(left) != 0 {
 		t.Errorf("left %v", left)
@@ -441,7 +515,7 @@ func TestInstallLauncherOfAnotherVersion(t *testing.T) {
 	f := newFake(t)
 	f.launcher = zipOf(t, "install.properties", "fabric-loader-version=0.20.1\r\ngame-version=26.2\r\n")
 	dir := t.TempDir()
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err == nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err == nil {
 		t.Fatal("expected an error")
 	}
 	if left := entries(t, dir); len(left) != 0 {
@@ -460,7 +534,7 @@ func TestInstallRefusesNonEmpty(t *testing.T) {
 			os.WriteFile(p, []byte("x"), 0o644)
 		}
 		before := entries(t, dir)
-		_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+		_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 		if !errors.Is(err, instance.ErrNotEmpty) {
 			t.Errorf("%s: err = %v", name, err)
 			continue
@@ -476,7 +550,7 @@ func TestInstallRefusesAFileAsDirectory(t *testing.T) {
 	f := newFake(t)
 	p := filepath.Join(t.TempDir(), "file")
 	os.WriteFile(p, []byte("x"), 0o644)
-	if _, err := f.client().Install(context.Background(), p, f.release(t), nil); err == nil {
+	if _, err := f.install(context.Background(), t, p, f.release(t), nil); err == nil {
 		t.Fatal("expected an error")
 	}
 	if data, _ := os.ReadFile(p); string(data) != "x" {
@@ -488,7 +562,7 @@ func TestInstallRefusesMcsctlThatIsNotADirectory(t *testing.T) {
 	f := newFake(t)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, ".mcsctl"), []byte("mine"), 0o644)
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	if !errors.Is(err, instance.ErrNotEmpty) {
 		t.Errorf("err = %v", err)
 	}
@@ -504,7 +578,7 @@ func TestInstallIgnoresLeftoversOfAKilledRun(t *testing.T) {
 	os.MkdirAll(stale, 0o755)
 	os.WriteFile(filepath.Join(stale, "26.3-server.jar"), []byte("half"), 0o644)
 	os.WriteFile(filepath.Join(dir, ".mcsctl", "fabric-server-launch.jar"), []byte("half"), 0o644)
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := instance.Check(dir); err != nil {
@@ -516,7 +590,7 @@ func TestInstallCreatesMissingDirectoryAndRemovesItOnFailure(t *testing.T) {
 	f := newFake(t)
 	base := t.TempDir()
 	dir := filepath.Join(base, "a", "b", "server")
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := instance.Check(dir); err != nil {
@@ -524,9 +598,9 @@ func TestInstallCreatesMissingDirectoryAndRemovesItOnFailure(t *testing.T) {
 	}
 
 	bad := f.release(t)
-	bad.ServerSHA1 = strings.Repeat("0", 40)
+	gameFile(t, &bad).Sum = strings.Repeat("0", 40)
 	dir2 := filepath.Join(base, "c", "d", "server")
-	if _, err := f.client().Install(context.Background(), dir2, bad, nil); err == nil {
+	if _, err := f.install(context.Background(), t, dir2, bad, nil); err == nil {
 		t.Fatal("expected an error")
 	}
 	if left := entries(t, filepath.Join(base, "c")); len(left) != 0 {
@@ -541,8 +615,8 @@ func TestInstallKeepsExistingEmptyDirectory(t *testing.T) {
 	f := newFake(t)
 	dir := t.TempDir()
 	bad := f.release(t)
-	bad.ServerSHA1 = strings.Repeat("0", 40)
-	f.client().Install(context.Background(), dir, bad, nil)
+	gameFile(t, &bad).Sum = strings.Repeat("0", 40)
+	f.install(context.Background(), t, dir, bad, nil)
 	if _, err := os.Stat(dir); err != nil {
 		t.Errorf("directory removed: %v", err)
 	}
@@ -562,7 +636,7 @@ func TestInstallCancelled(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { <-started; cancel() }()
-	_, err := f.client().Install(ctx, dir, r, nil)
+	_, err := f.install(ctx, t, dir, r, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
 	}
@@ -574,9 +648,9 @@ func TestInstallCancelled(t *testing.T) {
 func TestInstallGameJarLargerThanDeclared(t *testing.T) {
 	f := newFake(t)
 	r := f.release(t)
-	r.ServerSize = int64(len(f.game)) - 1
+	gameFile(t, &r).Size = int64(len(f.game)) - 1
 	dir := t.TempDir()
-	_, err := f.client().Install(context.Background(), dir, r, nil)
+	_, err := f.install(context.Background(), t, dir, r, nil)
 	wantMessage(t, err, "server.jar")
 	if left := entries(t, dir); len(left) != 0 {
 		t.Errorf("left %v", left)
@@ -586,23 +660,41 @@ func TestInstallGameJarLargerThanDeclared(t *testing.T) {
 func TestInstallRejectsUnsafeRelease(t *testing.T) {
 	f := newFake(t)
 	for name, mutate := range map[string]func(*Release){
-		"game":      func(r *Release) { r.Game = "../x" },
-		"loader":    func(r *Release) { r.Loader = "a/b" },
-		"installer": func(r *Release) { r.Installer = "" },
-		"url":       func(r *Release) { r.ServerURL = "http://example.com/server.jar" },
-		"sha1":      func(r *Release) { r.ServerSHA1 = "abc" },
-		"size":      func(r *Release) { r.ServerSize = 0 },
-		"java":      func(r *Release) { r.JavaMajor = 0 },
+		"game":       func(r *Release) { r.Game = "../x" },
+		"build":      func(r *Release) { r.Build = "a/b" },
+		"java":       func(r *Release) { r.JavaMajor = 0 },
+		"no files":   func(r *Release) { r.Files = nil },
+		"url":        func(r *Release) { r.Files[0].URL = "http://example.com/server.jar" },
+		"hash":       func(r *Release) { r.Files[0].Hash = "md5" },
+		"sha1":       func(r *Release) { gameFile(t, r).Sum = "abc" },
+		"sha256":     func(r *Release) { r.Files[0].Sum = strings.Repeat("0", 40) },
+		"size":       func(r *Release) { gameFile(t, r).Size = 0 },
+		"huge":       func(r *Release) { gameFile(t, r).Size = 1 << 40 },
+		"no max":     func(r *Release) { r.Files[0].Max = 0 },
+		"huge max":   func(r *Release) { r.Files[0].Max = 1 << 40 },
+		"up":         func(r *Release) { r.Files[0].Path = "../x.jar" },
+		"absolute":   func(r *Release) { r.Files[0].Path = "/x.jar" },
+		"not clean":  func(r *Release) { r.Files[0].Path = "a//x.jar" },
+		"backslash":  func(r *Release) { r.Files[0].Path = `a\x.jar` },
+		"empty path": func(r *Release) { r.Files[0].Path = "" },
+		"manifest":   func(r *Release) { r.Files[0].Path = "mcsctl.json" },
+		"eula":       func(r *Release) { r.Files[0].Path = "eula.txt" },
+		"stage":      func(r *Release) { r.Files[0].Path = ".mcsctl/x.jar" },
+		"twice":      func(r *Release) { r.Files[1].Path = r.Files[0].Path },
+		"under file": func(r *Release) { r.Files[1].Path = r.Files[0].Path + "/x.jar" },
 	} {
 		r := f.release(t)
 		mutate(&r)
 		dir := t.TempDir()
-		if _, err := f.client().Install(context.Background(), dir, r, nil); err == nil {
+		if _, err := f.install(context.Background(), t, dir, r, nil); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 		if left := entries(t, dir); len(left) != 0 {
 			t.Errorf("%s: left %v", name, left)
 		}
+	}
+	if n := f.downloads(); n != 0 {
+		t.Errorf("%d downloads for releases that were refused", n)
 	}
 }
 
@@ -647,12 +739,12 @@ func TestFailureKeepsContentThatAppearedDuringTheDownload(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		f := newFake(t)
 		bad := f.release(t)
-		bad.ServerSHA1 = strings.Repeat("0", 40)
+		gameFile(t, &bad).Sum = strings.Repeat("0", 40)
 		dir := t.TempDir()
 		if missing {
 			dir = filepath.Join(dir, "a", "srv")
 		}
-		_, err := f.client().Install(context.Background(), dir, bad, foreignAt(t, "fabric.step.game", dir))
+		_, err := f.install(context.Background(), t, dir, bad, foreignAt(t, "loader.step.game", dir))
 		if err == nil {
 			t.Fatal("expected an error")
 		}
@@ -667,7 +759,7 @@ func TestFailureKeepsContentThatAppearedDuringTheDownload(t *testing.T) {
 func TestContentAppearingBeforeThePlacementIsRefused(t *testing.T) {
 	f := newFake(t)
 	dir := t.TempDir()
-	_, err := f.client().Install(context.Background(), dir, f.release(t), foreignAt(t, "fabric.step.install", dir))
+	_, err := f.install(context.Background(), t, dir, f.release(t), foreignAt(t, "loader.step.install", dir))
 	if !errors.Is(err, instance.ErrNotEmpty) {
 		t.Fatalf("err = %v", err)
 	}
@@ -695,7 +787,7 @@ func TestPlacementNeverReplacesAndUndoesOnlyItsOwn(t *testing.T) {
 		}
 		return os.Link(src, dst)
 	})
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	if !errors.Is(err, instance.ErrNotEmpty) {
 		t.Fatalf("err = %v", err)
 	}
@@ -713,7 +805,7 @@ func TestPlacementWithoutHardLinks(t *testing.T) {
 		return &os.LinkError{Op: "link", Old: src, New: dst, Err: syscall.EPERM}
 	})
 	dir := t.TempDir()
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := instance.Check(dir); err != nil {
@@ -731,7 +823,7 @@ func TestCopyFallbackNeverReplaces(t *testing.T) {
 		}
 		return &os.LinkError{Op: "link", Old: src, New: dst, Err: syscall.EPERM}
 	})
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	if !errors.Is(err, instance.ErrNotEmpty) {
 		t.Fatalf("err = %v", err)
 	}
@@ -751,7 +843,7 @@ func TestInstallLockedByAnotherProcess(t *testing.T) {
 	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err = f.install(context.Background(), t, dir, f.release(t), nil)
 	wantMessage(t, err, dir)
 	if left := entries(t, dir); len(left) != 0 {
 		t.Errorf("left %v", left)
@@ -759,7 +851,7 @@ func TestInstallLockedByAnotherProcess(t *testing.T) {
 	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_UN); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -774,11 +866,11 @@ func TestSecondInstallCannotDisturbTheFirst(t *testing.T) {
 		r := f.release(t)
 		var second error
 		var duringStage bool
-		_, err := f.client().Install(context.Background(), dir, r, func(s string) {
-			if s != "fabric.step.game" {
+		_, err := f.install(context.Background(), t, dir, r, func(s string) {
+			if s != "loader.step.game" {
 				return
 			}
-			_, second = f.client().Install(context.Background(), dir, r, nil)
+			_, second = f.install(context.Background(), t, dir, r, nil)
 			_, e := os.Lstat(filepath.Join(dir, ".mcsctl", "stage", "fabric-server-launch.jar"))
 			duringStage = e == nil
 		})
@@ -801,11 +893,11 @@ func TestFirstInstallFailingDoesNotTouchWhatAnotherCreated(t *testing.T) {
 	f := newFake(t)
 	dir := filepath.Join(t.TempDir(), "srv")
 	bad := f.release(t)
-	bad.ServerSHA1 = strings.Repeat("0", 40)
+	gameFile(t, &bad).Sum = strings.Repeat("0", 40)
 	var second error
-	_, err := f.client().Install(context.Background(), dir, bad, func(s string) {
-		if s == "fabric.step.game" {
-			_, second = f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, bad, func(s string) {
+		if s == "loader.step.game" {
+			_, second = f.install(context.Background(), t, dir, f.release(t), nil)
 		}
 	})
 	if err == nil || second == nil {
@@ -822,7 +914,7 @@ func TestBrokenSymlinkAsServerDirectory(t *testing.T) {
 	if err := os.Symlink(missing, dir); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	wantMessage(t, err, dir)
 	if to, err := os.Readlink(dir); err != nil || to != missing {
 		t.Errorf("link: %q, %v", to, err)
@@ -839,7 +931,7 @@ func TestSymlinkToDirectoryAsServerDirectory(t *testing.T) {
 	if err := os.Symlink(real, dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := instance.Check(real); err != nil {
@@ -860,7 +952,7 @@ func TestSymlinkedStageDirectoryIsNotOurs(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(dir, ".mcsctl")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	if !errors.Is(err, instance.ErrNotEmpty) {
 		t.Fatalf("err = %v", err)
 	}
@@ -876,9 +968,9 @@ func TestFailureRemovesOnlyTheDirectoriesItCreated(t *testing.T) {
 	put(t, filepath.Join(base, "keep"), "x")
 	dir := filepath.Join(base, "a", "b", "srv")
 	bad := f.release(t)
-	bad.ServerSHA1 = strings.Repeat("0", 40)
-	_, err := f.client().Install(context.Background(), dir, bad, func(s string) {
-		if s == "fabric.step.game" {
+	gameFile(t, &bad).Sum = strings.Repeat("0", 40)
+	_, err := f.install(context.Background(), t, dir, bad, func(s string) {
+		if s == "loader.step.game" {
 			put(t, filepath.Join(base, "a", "b", "other", "file"), "x")
 		}
 	})
@@ -901,7 +993,7 @@ func TestInstallSucceedsWhateverTheStageCleanup(t *testing.T) {
 		}
 		return err
 	})
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := instance.Check(dir); err != nil {
@@ -923,7 +1015,7 @@ func TestCleanupFailureIsReportedWithTheError(t *testing.T) {
 		}
 		return os.Link(src, dst)
 	})
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	if !errors.Is(err, instance.ErrNotEmpty) {
 		t.Fatalf("err = %v", err)
 	}
@@ -943,8 +1035,8 @@ func TestRedirectFromHTTPSToLoopbackHTTPIsRefused(t *testing.T) {
 		http.Redirect(w, r, plain.URL, http.StatusFound)
 	}))
 	defer srv.Close()
-	c := &Client{MetaURL: srv.URL, HTTP: srv.Client()}
-	_, err := c.Latest(context.Background())
+	c := &Client{FabricMeta: srv.URL, HTTP: srv.Client()}
+	_, err := fabricOf(t, c).Versions(context.Background())
 	wantMessage(t, err, plain.URL)
 	if hits.Load() != 0 {
 		t.Error("followed the redirect")
@@ -971,7 +1063,7 @@ func TestLosingInstallLeavesTheDirectoryToTheWinner(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	wantMessage(t, err, dir)
 	if winner == nil {
 		t.Fatal("hook did not run")
@@ -990,7 +1082,7 @@ func TestLosingInstallLeavesTheDirectoryToTheWinner(t *testing.T) {
 	// the winner goes on and can lock it again once the loser is gone
 	afterMakeDirs = nil
 	syscall.Flock(int(winner.Fd()), syscall.LOCK_UN)
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1026,10 +1118,10 @@ func TestTrailingSlashDoesNotHideABrokenSymlink(t *testing.T) {
 	dir := filepath.Join(base, "minecraft")
 	missing := filepath.Join(base, "mnt", "minecraft")
 	os.Symlink(missing, dir)
-	_, err := f.client().Install(context.Background(), dir+"/", f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir+"/", f.release(t), nil)
 	wantMessage(t, err, dir)
 	var fe *Error
-	if !errors.As(err, &fe) || fe.Msg.Key != "fabric.bad_dir" {
+	if !errors.As(err, &fe) || fe.Msg.Key != "loader.bad_dir" {
 		t.Errorf("err = %v, want it to be recognised as a broken link", err)
 	}
 	if to, err := os.Readlink(dir); err != nil || to != missing {
@@ -1065,7 +1157,7 @@ func TestManifestIsPlacedLast(t *testing.T) {
 			f := newFake(t)
 			dir := t.TempDir()
 			order, atManifest := recordPlacement(t, dir, fail)
-			if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+			if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 				t.Fatal(err)
 			}
 			if n := len(*order); n != 4 || (*order)[n-1] != "mcsctl.json" {
@@ -1091,7 +1183,7 @@ func TestRollbackKeepsAFileThatReplacedOurs(t *testing.T) {
 		}
 		return os.Link(src, dst)
 	})
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	if !errors.Is(err, instance.ErrNotEmpty) {
 		t.Fatalf("err = %v", err)
 	}
@@ -1127,7 +1219,7 @@ func TestRollbackKeepsAFileWithTheNumberOfOurs(t *testing.T) {
 			}
 			return os.Link(src, dst)
 		})
-		_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+		_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 		if !errors.Is(err, instance.ErrNotEmpty) {
 			t.Fatalf("err = %v", err)
 		}
@@ -1141,8 +1233,8 @@ func TestRollbackKeepsAFileWithTheNumberOfOurs(t *testing.T) {
 func TestAWorldThatAppearsDuringTheDownloadStopsTheInstall(t *testing.T) {
 	f := newFake(t)
 	dir := t.TempDir()
-	_, err := f.client().Install(context.Background(), dir, f.release(t), func(s string) {
-		if s == "fabric.step.game" {
+	_, err := f.install(context.Background(), t, dir, f.release(t), func(s string) {
+		if s == "loader.step.game" {
 			put(t, filepath.Join(dir, "world", "level.dat"), "WORLD")
 		}
 	})
@@ -1180,7 +1272,7 @@ func TestDirectoriesAreSyncedBeforeAndAfterTheManifest(t *testing.T) {
 	base := t.TempDir()
 	dir := filepath.Join(base, "a", "srv")
 	calls := recordSyncs(t, dir, nil)
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 	before, after := map[string]bool{}, map[string]bool{}
@@ -1210,7 +1302,7 @@ func TestSyncFailureBeforeTheManifestUndoesTheInstall(t *testing.T) {
 	f := newFake(t)
 	dir := t.TempDir()
 	recordSyncs(t, dir, func(c syncRecord) bool { return !c.manifest })
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	wantMessage(t, err, "injected")
 	if left := entries(t, dir); len(left) != 0 {
 		t.Errorf("left %v", left)
@@ -1221,7 +1313,7 @@ func TestSyncFailureAfterTheManifestIsReportedButNothingIsUndone(t *testing.T) {
 	f := newFake(t)
 	dir := t.TempDir()
 	recordSyncs(t, dir, func(c syncRecord) bool { return c.manifest })
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	wantMessage(t, err, "injected")
 	if err := instance.Check(dir); err != nil {
 		t.Errorf("the finished server was undone: %v", err)
@@ -1243,7 +1335,7 @@ func TestStageCleanupFailureIsReported(t *testing.T) {
 		}
 		return os.Link(src, dst)
 	})
-	_, err := f.client().Install(context.Background(), dir, f.release(t), nil)
+	_, err := f.install(context.Background(), t, dir, f.release(t), nil)
 	if !errors.Is(err, instance.ErrNotEmpty) || !strings.Contains(err.Error(), ".mcsctl") {
 		t.Errorf("err = %v", err)
 	}
@@ -1260,7 +1352,7 @@ func TestInstallIgnoresLeftoversOfTheBaseline(t *testing.T) {
 		leftover.WriteString(content)
 		leftover.Close()
 	}
-	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
+	if _, err := f.install(context.Background(), t, dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "server.properties")); !errors.Is(err, os.ErrNotExist) {

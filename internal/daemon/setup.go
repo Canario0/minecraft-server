@@ -11,9 +11,9 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
-	"github.com/Canario0/minecraft-server/internal/fabric"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -29,7 +29,7 @@ func validate(r api.SetupRequest) error {
 	}
 	check(r.AcceptEULA, "setup.eula")
 	check(r.Loader == "fabric", "setup.loader", r.Loader)
-	check(r.Version == "" || instance.ValidVersion(r.Version), "fabric.bad_version", r.Version)
+	check(r.Version == "" || instance.ValidVersion(r.Version), "loader.bad_version", r.Version)
 	check(r.Memory == "" || config.ValidMemory(r.Memory), "setup.memory", r.Memory)
 	check(r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
 	if msgs != nil {
@@ -51,7 +51,7 @@ func checkNew(dir string) error {
 	for _, e := range entries {
 		// Those are what a killed setup leaves.
 		if !(e.Name() == ".mcsctl" && e.IsDir()) && !instance.IsLeftover(e) {
-			return &fabric.Error{Msg: i18n.Message{Key: "fabric.not_empty", Args: []string{dir}}, Err: instance.ErrNotEmpty}
+			return &loader.Error{Msg: i18n.Message{Key: "loader.not_empty", Args: []string{dir}}, Err: instance.ErrNotEmpty}
 		}
 	}
 	return nil
@@ -113,16 +113,23 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		}
 	}
 
+	l, err := d.o.loaders.Get(r.Loader)
+	if err != nil {
+		return err
+	}
 	if r.Version == "" {
 		step("setup.step.latest")
-		latest, err := d.o.fabric.Latest(op.ctx)
+		versions, err := l.Versions(op.ctx)
 		if err != nil {
 			return err
 		}
-		r.Version = latest
+		if len(versions) == 0 {
+			return api.Fail(http.StatusInternalServerError, "api.internal")
+		}
+		r.Version = versions[0]
 	}
 	step("setup.step.version", r.Version)
-	release, err := d.o.fabric.Resolve(op.ctx, r.Version)
+	release, err := l.Resolve(op.ctx, r.Version)
 	if err != nil {
 		return err
 	}
@@ -138,7 +145,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	if err := d.savePendingAdmin(r.Admin, by); err != nil {
 		return err
 	}
-	_, err = d.o.fabric.Install(op.ctx, d.p.ServerDir, release, func(key string) { step(key) })
+	_, err = d.o.loaders.Install(op.ctx, d.p.ServerDir, l, release, func(key string) { step(key) })
 	if err != nil {
 		if instance.Check(d.p.ServerDir) != nil {
 			return errors.Join(err, d.savePendingAdmin("", ""))

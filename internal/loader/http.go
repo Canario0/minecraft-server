@@ -1,4 +1,4 @@
-package fabric
+package loader
 
 import (
 	"context"
@@ -41,7 +41,7 @@ func checkURL(raw string) error {
 			return nil
 		}
 	}
-	return fail("fabric.insecure_url", raw)
+	return fail("loader.insecure_url", raw)
 }
 
 func isLoopback(host string) bool {
@@ -94,7 +94,7 @@ func (c *Client) get(ctx context.Context, raw string) (*body, *http.Response, er
 	if err != nil {
 		timer.Stop()
 		cancel()
-		return nil, nil, fail("fabric.fetch_failed", raw, err.Error())
+		return nil, nil, fail("loader.fetch_failed", raw, err.Error())
 	}
 	version := c.Version
 	if version == "" {
@@ -115,7 +115,7 @@ func (c *Client) get(ctx context.Context, raw string) (*body, *http.Response, er
 	b := &body{ReadCloser: resp.Body, timer: timer, idle: idle, cancel: cancel, timedOut: &timedOut}
 	if resp.StatusCode != http.StatusOK {
 		b.Close()
-		return nil, nil, fail("fabric.http_status", raw, strconv.Itoa(resp.StatusCode))
+		return nil, nil, fail("loader.http_status", raw, strconv.Itoa(resp.StatusCode))
 	}
 	return b, resp, nil
 }
@@ -128,7 +128,7 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	// loopback.
 	for _, v := range via {
 		if v.URL.Scheme == "https" && req.URL.Scheme != "https" {
-			return fail("fabric.insecure_url", req.URL.String())
+			return fail("loader.insecure_url", req.URL.String())
 		}
 	}
 	return checkURL(req.URL.String())
@@ -144,9 +144,9 @@ func (c *Client) netErr(ctx context.Context, raw string, err error, timedOut boo
 	case errors.As(err, &te):
 		return te // a refused redirect
 	case timedOut || errors.Is(err, errIdle):
-		return fail("fabric.timeout", raw)
+		return fail("loader.timeout", raw)
 	}
-	return fail("fabric.fetch_failed", raw, err.Error())
+	return fail("loader.fetch_failed", raw, err.Error())
 }
 
 // readAll reads at most max bytes of the response of raw.
@@ -161,7 +161,7 @@ func (c *Client) readAll(ctx context.Context, raw string, max int64) ([]byte, er
 		return nil, c.netErr(ctx, raw, err, false)
 	}
 	if int64(len(data)) > max {
-		return nil, fail("fabric.too_big", raw)
+		return nil, fail("loader.too_big", raw)
 	}
 	return data, nil
 }
@@ -176,7 +176,7 @@ func (c *Client) getJSON(ctx context.Context, raw string, v any) error {
 
 func decode(raw string, data []byte, v any) error {
 	if err := json.Unmarshal(data, v); err != nil {
-		return fail("fabric.bad_response", raw, err.Error())
+		return fail("loader.bad_response", raw, err.Error())
 	}
 	return nil
 }
@@ -192,7 +192,7 @@ func (c *Client) download(ctx context.Context, raw, path string, max, want int64
 	}
 	defer b.Close()
 	if resp.ContentLength > max {
-		return "", fail("fabric.too_big", raw)
+		return "", fail("loader.too_big", raw)
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -207,14 +207,14 @@ func (c *Client) download(ctx context.Context, raw, path string, max, want int64
 		return "", c.netErr(ctx, raw, err, false)
 	}
 	if n > max {
-		return "", fail("fabric.too_big", raw)
+		return "", fail("loader.too_big", raw)
 	}
 	if err := f.Close(); err != nil {
 		return "", ioErr(path, err)
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	if want != 0 && n != want || wantSum != "" && sum != wantSum {
-		return "", fail("fabric.checksum", raw)
+		return "", fail("loader.checksum", raw)
 	}
 	return sum, nil
 }
@@ -235,5 +235,5 @@ func ioErr(path string, err error) error {
 	case errors.As(err, &se):
 		reason = se.Err
 	}
-	return &Error{Msg: msg("fabric.io", path, reason.Error()), Err: err}
+	return &Error{Msg: msg("loader.io", path, reason.Error()), Err: err}
 }
