@@ -39,7 +39,7 @@ Its log scrolls only with keys that do not type: PgUp/PgDn, Shift+↑↓ and Ctr
 | Ctrl+O | | Settings: save |
 | Ctrl+E | | Settings: edit server.properties |
 | Ctrl+F / Ctrl+L | | Console: filter / level |
-| PgUp PgDn | Page through long content | Console: scroll the log |
+| PgUp PgDn | Move the focus a page | Nothing to focus: scroll. Console: scroll the log |
 | Ctrl+T | Mouse on/off | |
 | Ctrl+Z | Suspend | |
 | Ctrl+C | Quit (asks first if a draft is unsaved) | Pop-up: nothing |
