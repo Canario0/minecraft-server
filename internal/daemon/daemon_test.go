@@ -1131,7 +1131,8 @@ func TestPanicInHandlerKeepsServer(t *testing.T) {
 	m.install()
 	var explode atomic.Bool
 	m.o.now = func() time.Time {
-		if explode.Swap(false) {
+		// In the handler: the supervisor uses this clock too, but never in a handler of its own.
+		if pc, _, _, ok := runtime.Caller(1); ok && strings.Contains(runtime.FuncForPC(pc).Name(), "/internal/daemon.") && explode.Swap(false) {
 			panic("boom")
 		}
 		return time.Now()
@@ -1145,11 +1146,11 @@ func TestPanicInHandlerKeepsServer(t *testing.T) {
 	if !errors.As(err, &e) || e.Code != 500 {
 		t.Errorf("got %#v", err)
 	}
-	explode.Store(true)
-	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "api.internal")
 	if got := r.d.sup.Snapshot().PID; got != pid || r.status().Phase != "running" {
 		t.Errorf("pid %d, want %d: %+v", got, pid, r.status())
 	}
+	explode.Store(true) // when the stop has been accepted and is noted
+	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "api.internal")
 	if !strings.Contains(m.logged(), "boom") {
 		t.Error("the panic is not in the log")
 	}

@@ -180,3 +180,24 @@ func TestHaltSaysWhenItIsAccepted(t *testing.T) {
 	h.Kill()
 	<-halted
 }
+
+// Until who asked for a Halt has noted that it was accepted, a Stop is not accepted: what
+// they note comes in the order in which it happened.
+func TestAStopWaitsUntilTheHaltIsNoted(t *testing.T) {
+	h := newHarness(t, "ignore-stop")
+	h.running()
+	noting, noted := make(chan struct{}), make(chan struct{})
+	halted, stopped := make(chan error, 1), make(chan error, 1)
+	go func() { halted <- h.HaltThen(t.Context(), func() { close(noting); <-noted }) }()
+	<-noting
+	go func() { stopped <- h.Stop(t.Context()) }()
+	time.Sleep(200 * time.Millisecond)
+	if h.store.Get().StoppedOnPurpose {
+		t.Error("the stop was accepted before the Halt was noted")
+	}
+	close(noted)
+	eventually(t, "the stop is remembered", func() bool { return h.store.Get().StoppedOnPurpose })
+	must(t, h.Kill())
+	<-halted
+	<-stopped
+}

@@ -111,8 +111,8 @@ func (d *daemon) Stop(user string, o api.StopOptions) error {
 		if err := d.warnPlayers(op, o.Now); err != nil {
 			return err
 		}
-		d.record(user, opStop, "") // not before, because it can be cancelled
-		return d.sup.Stop(op.ctx)
+		// Only once it is accepted, in its order with a restart.
+		return d.sup.StopThen(op.ctx, func() { d.record(user, opStop, "") })
 	})
 }
 

@@ -104,7 +104,10 @@ var (
 type Supervisor struct {
 	o Options
 
-	mu       sync.Mutex // never held while waiting or using the disk
+	mu sync.Mutex // never held while waiting or using the disk
+	// noting is held from a Stop or Halt being accepted until who asked has noted it, so
+	// that what they note is in the order of what happened. Taken before mu.
+	noting   sync.Mutex
 	phase    Phase
 	since    time.Time
 	reason   i18n.Message
@@ -236,6 +239,12 @@ func (s *Supervisor) Start(ctx context.Context) error {
 //   - After Shutdown: ErrShuttingDown.
 func (s *Supervisor) Stop(ctx context.Context) error { return s.stop(ctx, stayDown, nil) }
 
+// StopThen is Stop, and calls accepted once the Stop is accepted, before it waits. If it
+// is refused, accepted is not called.
+func (s *Supervisor) StopThen(ctx context.Context, accepted func()) error {
+	return s.stop(ctx, stayDown, accepted)
+}
+
 // Halt is Stop for who is going to start the server again. Instead of remembering
 // the stop, it withdraws any that was remembered, so if the rest does not happen
 // the server starts with the next service. Of a Stop and a Halt that overlap, the
@@ -243,20 +252,42 @@ func (s *Supervisor) Stop(ctx context.Context) error { return s.stop(ctx, stayDo
 func (s *Supervisor) Halt(ctx context.Context) error { return s.stop(ctx, startAgain, nil) }
 
 // HaltThen is Halt, and calls accepted once the Halt is accepted, before it waits.
-// If it is refused, accepted is not called.
+// If it is refused, accepted is not called. Until it returns, no other Stop or Halt is
+// accepted, so what accepted notes keeps the order of what happens.
 func (s *Supervisor) HaltThen(ctx context.Context, accepted func()) error {
 	return s.stop(ctx, startAgain, accepted)
 }
 
 func (s *Supervisor) stop(ctx context.Context, in intent, accepted func()) error {
+	ss, err := s.accept(ctx, in, accepted)
+	if err != nil {
+		return err
+	}
+	timeout := time.NewTimer(s.o.StopTimeout())
+	defer timeout.Stop()
+	select {
+	case <-ss.done:
+		return ss.stopErr
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timeout.C:
+		return ErrStopTimeout
+	}
+}
+
+// accept is the first half of stop: it makes the session end, if it is allowed, and calls
+// accepted then.
+func (s *Supervisor) accept(ctx context.Context, in intent, accepted func()) (*session, error) {
+	s.noting.Lock()
+	defer s.noting.Unlock()
 	s.mu.Lock()
 	if err := s.blocked(); err != nil {
 		s.mu.Unlock()
-		return err
+		return nil, err
 	}
 	if err := ctx.Err(); in == startAgain && err != nil {
 		s.mu.Unlock()
-		return err
+		return nil, err
 	}
 	ss := s.session
 	if ss == nil {
@@ -272,17 +303,7 @@ func (s *Supervisor) stop(ctx context.Context, in intent, accepted func()) error
 	if accepted != nil {
 		accepted()
 	}
-
-	timeout := time.NewTimer(s.o.StopTimeout())
-	defer timeout.Stop()
-	select {
-	case <-ss.done:
-		return ss.stopErr
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timeout.C:
-		return ErrStopTimeout
-	}
+	return ss, nil
 }
 
 // end makes the session end. mu must be held.
