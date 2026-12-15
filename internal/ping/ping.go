@@ -15,10 +15,10 @@ import (
 	"time"
 )
 
-const (
-	timeout     = 500 * time.Millisecond // for everything
-	maxResponse = 64 << 10
-)
+const maxResponse = 64 << 10
+
+// timeout is for everything. The tests change it.
+var timeout = 500 * time.Millisecond
 
 // Result is what the server says. Version is text from the network: whoever shows
 // it must sanitize it.
