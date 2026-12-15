@@ -146,15 +146,19 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 | ↑ / ↓ | move inside the content; they stop at the ends and never reach a button |
 | ← / → | change the value with the focus; in the tabs, a row of buttons or a pop-up, choose |
 | Space | mark a box, or choose an option |
-| Enter | act: press, edit, choose and go on |
+| Enter | act: press, edit, mark a box, choose and go on |
 | Tab / Shift+Tab | to the next zone / the one before; from anywhere Shift+Tab reaches the tabs |
 | 1, 2, 3 | open a tab, unless something is being written |
 | Esc | one step back; the bar says which. It never changes the tab, quits or discards |
+| PgUp / PgDn | page through what does not fit; where nothing has the focus, ↑ / ↓ scroll too |
 | Ctrl+S, or the state at the right of the tabs | the server menu |
 | Ctrl+T | free the mouse, to select text as in any terminal, and take it again |
+| Ctrl+Z | suspend, as in any terminal program |
 | Ctrl+C | quit (it asks first if the settings have changes not saved) |
 
-The bar at the bottom names first the key for what has the focus, and last how to quit.
+The bar at the bottom names first the key for what has the focus, and last how to quit. A
+pop-up takes only its own keys, Ctrl+C too, until it is answered; a click does what the
+focus and Enter would. Red is for what acts on the server: stop, restart and force.
 On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, End is Fn+→.
 
 The Console is a shell: Tab completes a command (again for the next candidate, Esc to
@@ -180,7 +184,7 @@ In the Settings tab a change is not saved at once: it is marked with ●, and wh
 is one the foot of the box counts them and has two buttons, Save and Discard. Tab goes
 from any setting to Save, Tab again to Discard; Shift+Tab goes back; ← and → choose too;
 Enter presses the button, and Esc goes back to the setting. The arrows ↑ ↓ never reach
-them. Ctrl+O saves from anywhere in the tab, and Ctrl+E opens server.properties in the
+them, and PgUp / PgDn page through the settings. Ctrl+O saves from anywhere in the tab, and Ctrl+E opens server.properties in the
 editor. Save writes all of it, or nothing if a value is not valid or a file has changed
 meanwhile. Leaving the tab, the server menu and quitting ask first. `mcsctl config set`
 and `config edit` save at once.
