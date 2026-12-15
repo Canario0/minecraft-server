@@ -119,6 +119,7 @@ var es = map[string]string{
 	"daemon.cancelled":              "%s lo ha cancelado: Minecraft sigue en marcha",
 	"daemon.cancel_other":           "esa operación no está en curso, así que no se ha cancelado nada",
 	"daemon.cancel_late":            "ya es tarde para cancelar",
+	"daemon.already_stopped":        "Minecraft ya estaba parado",
 	"daemon.busy_setup":             "el servidor se está creando; vuelve a intentarlo cuando termine",
 	"daemon.busy_start":             "el servidor se está arrancando; vuelve a intentarlo cuando termine",
 	"daemon.busy_stop":              "el servidor se está parando; vuelve a intentarlo cuando termine",

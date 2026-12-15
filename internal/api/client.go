@@ -65,9 +65,10 @@ func (c *Client) Start(ctx context.Context) error {
 }
 
 // Stop tells the players, gives them some time and waits until Minecraft has stopped.
-// It goes on in the service even if ctx ends: see Cancel.
+// It goes on in the service even if ctx ends: see Cancel. If Minecraft was not running
+// it returns ErrAlreadyStopped.
 func (c *Client) Stop(ctx context.Context, o StopOptions) error {
-	return c.call(ctx, http.MethodPost, "/v1/stop", o, nil)
+	return knownError(c.call(ctx, http.MethodPost, "/v1/stop", o, nil))
 }
 
 // Restart is Stop and Start.
@@ -217,7 +218,7 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 
 // knownError makes these errors recognisable again.
 func knownError(err error) error {
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped} {
 		key := Messages(known)[0].Key
 		if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == key }) {
 			return known

@@ -235,6 +235,8 @@ func (f *progress) answered(m *model, err error) {
 		f.note = m.explain(err) + "." // it begins with a name
 	case "daemon.busy_stop", "daemon.busy_restart":
 		f.note = m.p.T("tui.overtaken")
+	case "daemon.already_stopped":
+		f.end = &ending{title: m.p.T("daemon.already_stopped")}
 	default:
 		f.end = &ending{title: m.p.T("tui.follow.failed_" + f.name), text: sentence(m.explain(err)), danger: true, stays: true}
 	}

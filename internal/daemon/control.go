@@ -60,8 +60,8 @@ func (d *daemon) operate(name string, by asker, f func(op *operation) error) err
 
 // outcome logs how op ended and, if it was cancelled, says why.
 func (d *daemon) outcome(op *operation, err error) error {
-	if err == nil {
-		return nil
+	if err == nil || err == api.ErrAlreadyStopped {
+		return err
 	}
 	why := context.Cause(op.ctx)
 	if _, ok := why.(replaced); ok || why != nil && errors.Is(err, context.Canceled) {
@@ -102,11 +102,19 @@ func (d *daemon) Stop(user string, o api.StopOptions) error {
 		if err := d.isRun(o.Started); err != nil {
 			return err
 		}
-		// A server whose manifest broke while it was running can be stopped.
-		if d.sup.Snapshot().Phase == supervisor.Stopped {
+		switch d.sup.Snapshot().Phase {
+		case supervisor.Stopped:
+			// A server whose manifest broke while it was running can be stopped.
 			if _, err := d.manifest(); err != nil {
 				return err
 			}
+			fallthrough
+		case supervisor.Failed:
+			// Nobody stops it, but it stays stopped as after any other stop.
+			if err := d.sup.Stop(op.ctx); err != nil {
+				return err
+			}
+			return api.ErrAlreadyStopped
 		}
 		if err := d.warnPlayers(op, o.Now); err != nil {
 			return err

@@ -830,6 +830,22 @@ func TestStopThatDoesNotHappen(t *testing.T) {
 	}
 }
 
+// Minecraft can stop by itself while the person asks for a stop.
+func TestStopWhenStopped(t *testing.T) {
+	for lang, want := range map[string]string{"en": "Minecraft was already stopped", "es": "Minecraft ya estaba parado"} {
+		s := newService()
+		s.fails["stop"] = api.Fail(409, "daemon.already_stopped")
+		r := newRig(t, s, lang, 80, 24)
+		r.shows("Ana, Luis, Pepe")
+		r.requested("s", "stop")
+		s.ends("stopped")
+		r.shows(want)
+		if r.says("It could not be stopped") || r.says("No se ha podido parar") {
+			t.Errorf("%s: it says it failed\n%s", lang, r.text())
+		}
+	}
+}
+
 func TestForcedRestartSaysIt(t *testing.T) {
 	for _, saved := range []bool{false, true} {
 		r, s := overdue(t, "en", "r-1")

@@ -189,6 +189,11 @@ func (p *progress) newLine() {
 }
 
 func (p *progress) end(err error, after string) error {
+	if err == api.ErrAlreadyStopped {
+		p.newLine()
+		p.a.say("daemon.already_stopped")
+		return nil
+	}
 	if err != nil {
 		p.newLine()
 		return err

@@ -246,6 +246,18 @@ func TestControl(t *testing.T) {
 	}
 }
 
+// A stop of a Minecraft that was not running is not a failure.
+func TestStopWhenStopped(t *testing.T) {
+	b := &fakeBackend{err: api.Fail(409, "daemon.already_stopped")}
+	serve(t, place(t), b)
+	for lang, want := range map[string]string{"en": "Minecraft was already stopped\n", "es": "Minecraft ya estaba parado\n"} {
+		t.Setenv("LC_ALL", lang)
+		if code, out, errOut := call("stop"); code != 0 || out != want || errOut != "" {
+			t.Errorf("%s: %d %q %q", lang, code, out, errOut)
+		}
+	}
+}
+
 func TestOnlyStatusAsksForThePlayers(t *testing.T) {
 	p := place(t)
 	must(t, os.MkdirAll(filepath.Join(p.ServerDir, "logs"), 0o755))

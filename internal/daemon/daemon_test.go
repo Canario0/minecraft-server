@@ -503,6 +503,27 @@ func stoppedNow(t *testing.T) func(*state.State) {
 	return func(s *state.State) { s.StoppedOnPurpose, s.BootID = true, boot }
 }
 
+// A stop of a Minecraft that is not running says so, and nobody has stopped it.
+func TestStopWhenStopped(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "daemon.already_stopped")
+	if err := r.Stop(t.Context(), api.StopOptions{}); err != api.ErrAlreadyStopped {
+		t.Errorf("got %v", err)
+	}
+	if h := m.state().Get().History; len(h) != 0 {
+		t.Errorf("history %+v", h)
+	}
+	if log := m.logged(); strings.Contains(log, "stop by") || strings.Contains(log, "stop failed") {
+		t.Errorf("log:\n%s", log)
+	}
+	if st := r.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose {
+		t.Errorf("%+v", st)
+	}
+}
+
 func TestAutoStart(t *testing.T) {
 	m := newMachine(t)
 	m.install()

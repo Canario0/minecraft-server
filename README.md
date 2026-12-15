@@ -113,7 +113,7 @@ mcsctl restart
 (`server.warn_players`). During that countdown Ctrl+C cancels it; after it, Ctrl+C only
 leaves and the stop goes on. `--now` does not wait (the players are still told). After a
 `stop`, Minecraft stays stopped until somebody starts it or the machine boots again, even if
-the service restarts.
+the service restarts. If it was already stopped, `stop` says so and succeeds.
 
 `stop --force` ends Minecraft at once **without saving the world**: whatever happened since
 the last save is lost. It always asks first, unless you add `--yes`, and at the end says
