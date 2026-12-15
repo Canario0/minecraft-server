@@ -463,16 +463,19 @@ func (c *consoleScreen) hints(m *model) []hint {
 	level := consoleKeys.hint(nextLevel, m.p.T("tui.level"))
 	mouse := consoleKeys.hint(toggleMouse, m.mouseLabel())
 	if c.filtering {
-		return append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply"))}, append(hints, level, tabs, server, alwaysKeys.hint(quit, m.p.T("tui.quit")), mouse)...)
+		return append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply")).kept()}, append(hints, level, tabs, server, alwaysKeys.hint(quit, m.p.T("tui.quit")), mouse)...)
 	}
+	// Enter sends what is written, as anybody expects, so it is not said. How to filter
+	// the log always stays, as do the server and how to leave.
+	filter := consoleKeys.hint(editFilter, m.p.T("tui.filter")).kept()
 	if c.comp.data != nil {
 		hints = append(hints, tabs, consoleKeys.hint(completeLine, m.p.T("tui.complete")))
 	} else {
 		hints = append(hints, tabs)
 	}
-	return append(hints,
-		hint{consoleKeys.pair(rowsUp, rowsDown), m.p.T("tui.scroll"), rowsUp},
-		consoleKeys.hint(previousLine, m.p.T("tui.previous")), consoleKeys.hint(editFilter, m.p.T("tui.filter")),
+	return append(hints, filter,
+		hint{key: consoleKeys.pair(rowsUp, rowsDown), label: m.p.T("tui.scroll"), do: rowsUp},
+		consoleKeys.hint(previousLine, m.p.T("tui.previous")),
 		server, alwaysKeys.hint(quit, m.p.T("tui.quit")), level, mouse,
 	)
 }

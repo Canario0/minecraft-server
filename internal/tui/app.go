@@ -36,6 +36,10 @@ type Backend interface {
 	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)
 	Follow(context.Context, logs.Cursor, func(logs.Line) error) error
 	Completion(context.Context) (*complete.Data, error) // nil if the service has none yet
+	Settings(context.Context) (api.Settings, error)
+	SetSetting(context.Context, api.SettingChange) error
+	SettingsFile(ctx context.Context, name string) (api.SettingsFile, error)
+	SaveSettingsFile(context.Context, api.SettingsFile) error
 	SetupOptions(ctx context.Context, loader string, unstable bool) (api.SetupOptions, error)
 	SetupPlan(ctx context.Context, loader, version string, unstable bool) (api.SetupPlan, error)
 	Setup(context.Context, api.SetupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
@@ -88,6 +92,7 @@ type timing struct {
 	players time.Duration // between one question about the players and the next: Minecraft logs each one
 	again   time.Duration // the same on coming back to the summary
 	call    time.Duration // the most that a status can take
+	setting time.Duration // the same for the settings: reading them, and saving a change
 	leave   time.Duration // the most to send what is waiting before leaving
 	note    time.Duration // that good news is shown
 	answer  time.Duration // from when a pop-up opens until Enter counts: the key or the click may be of something else
@@ -108,6 +113,7 @@ type screen int
 const (
 	summary screen = iota
 	console
+	settingsTab
 	screens // how many tabs there are
 	// onboarding is not a tab: it takes the place of all of them until there is a server.
 	onboarding = screens
@@ -164,6 +170,8 @@ type model struct {
 	sel       selection
 	armed     armed
 	creeps    int // only the timer of the last one counts
+
+	settings settingsScreen
 }
 
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
@@ -173,11 +181,12 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 		t: timing{
 			poll: 2 * time.Second, busy: 500 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
-			answer: 700 * time.Millisecond, typing: 300 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
+			answer: 700 * time.Millisecond, typing: 300 * time.Millisecond, call: 3 * time.Second, setting: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
 			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond, relearn: 30 * time.Second,
 		},
 	}
 	m.console = newConsole(p)
+	m.settings = newSettings()
 	m.paint()
 	return m
 }
@@ -235,6 +244,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 			m.popup.typed(m.now(), m.t.answer)
 		case m.screen == console && !m.leaving && !m.tabbing:
 			return m.console.paste(m, msg.Content)
+		case m.screen == settingsTab && !m.leaving && !m.tabbing:
+			m.settings.paste(msg.Content)
 		case m.screen == onboarding && !m.leaving:
 			return m.onboardingPaste(msg.Content)
 		}
@@ -280,6 +291,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		m.beating = false
 	case feedMsg, olderMsg, restartMsg, sentMsg, completionMsg:
 		return m.console.update(m, msg)
+	case settingsMsg, savedMsg, fileMsg, editedMsg, fileSavedMsg:
+		return m.settings.update(m, msg)
 	case optionsMsg:
 		if m.ob != nil {
 			return m.ob.gotOptions(m, msg)
@@ -324,7 +337,7 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 		m.failures++
 		wait = m.t.retry
 	} else {
-		cmds = append(cmds, m.setStatus(msg.st))
+		cmds = append(cmds, m.setStatus(msg.st), m.settings.refresh(m))
 		if m.busy() {
 			wait = min(wait, m.t.busy)
 		}
@@ -439,6 +452,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.screen == console {
 		return m.console.pressed(m, k)
 	}
+	if m.screen == settingsTab {
+		return m.settings.pressed(m, k)
+	}
 	return m.byKey(summaryKeys.action(strings.ToLower(name)))
 }
 
@@ -461,6 +477,8 @@ func (m *model) escape() (a action, label string) {
 	switch {
 	case m.tabbing:
 		return leaveTabs, m.p.T("tui.back")
+	case m.screen == settingsTab && m.settings.edit != nil:
+		return cancelSetting, m.p.T("tui.cancel")
 	case m.screen == console && c.comp.undoable():
 		return undoCompletion, m.p.T("tui.undo")
 	case m.screen == console && c.filtering:
@@ -481,7 +499,7 @@ func (m *model) escapeHint() []hint {
 	if a == none {
 		return nil
 	}
-	return []hint{{escShown, label, a}}
+	return []hint{{key: escShown, label: label, do: a}}
 }
 
 // do is the same for a key and for a click.
@@ -497,6 +515,10 @@ func (m *model) do(a action) tea.Cmd {
 		return m.enter(summary)
 	case openConsole:
 		return m.enter(console)
+	case openSettings:
+		return m.enter(settingsTab)
+	case settingUp, settingDown, previousSetting, settingLess, settingMore, settingEnter, settingToggle, saveSetting, cancelSetting, editFile:
+		return m.settings.do(m, a)
 	case goToTabs:
 		m.tabbing, m.chosen = true, m.screen
 	case previousTab:
@@ -547,6 +569,10 @@ func (m *model) enter(s screen) tea.Cmd {
 	if s == console {
 		m.screen = s
 		return m.console.open(m)
+	}
+	if s == settingsTab {
+		m.screen = s
+		return m.settings.open(m)
 	}
 	if m.screen == s {
 		return nil
@@ -606,6 +632,8 @@ func (m *model) base() block {
 	title := ""
 	if m.screen == console {
 		title, body = m.console.view(m, parts.w, parts.h)
+	} else if m.screen == settingsTab {
+		title, body = m.settings.view(m, parts.w, parts.h)
 	} else {
 		title, body = m.summary(parts.w, parts.h)
 	}
@@ -671,6 +699,8 @@ func (m *model) parts() parts {
 		p.keys = m.look.row(m.tabHints(), full)
 	case m.screen == console:
 		p.keys = m.look.row(m.console.hints(m), full)
+	case m.screen == settingsTab:
+		p.keys = m.look.row(m.settings.hints(m), full)
 	default:
 		p.keys = m.look.bar(m.summaryHints(), full, most)
 	}
@@ -707,9 +737,10 @@ func (m *model) top(w int) block {
 func (m *model) tabs() block {
 	var b block
 	row, x := "", 0
-	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console")} {
+	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console"), m.p.T("tui.settings")} {
 		text, style := " "+name+" ", m.look.dim
-		if m.popup == nil && (m.tabbing || m.screen == summary) { // in the console a number is text
+		// In the console a number is text, and so it is in a setting that is being written.
+		if m.popup == nil && (m.tabbing || m.screen == summary || m.screen == settingsTab && m.settings.edit == nil) {
 			text = " " + string(rune('1'+i)) + text
 		}
 		current, chosen := screen(i) == m.screen, m.tabbing && screen(i) == m.chosen
@@ -734,8 +765,8 @@ func (m *model) tabs() block {
 // tabHints are the keys of the bar while the focus is on the tabs.
 func (m *model) tabHints() []hint {
 	return append(m.escapeHint(),
-		hint{tabKeys.pair(previousTab, nextTab), m.p.T("tui.popup.choose"), nextTab}, tabKeys.hint(enterTab, m.p.T("tui.enter")),
-		hint{tabKeys.span(openSummary, openConsole), m.p.T("tui.straight"), none},
+		hint{key: tabKeys.pair(previousTab, nextTab), label: m.p.T("tui.popup.choose"), do: nextTab}, tabKeys.hint(enterTab, m.p.T("tui.enter")).kept(),
+		hint{key: tabKeys.span(openSummary, openSettings), label: m.p.T("tui.straight"), do: none},
 		everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit")),
 	)
 }

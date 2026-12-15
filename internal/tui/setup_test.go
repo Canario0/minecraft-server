@@ -297,13 +297,16 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.keys("tab", "space")
 	r.shows("☑ Include test versions", "26.4-rc-1", "test version")
 	r.keys("shift+tab", "enter")
-	r.shows("Test versions can break the world. Make a backup before playing for real.", "Cancel", "Use it")
+	r.shows("Test versions can have bugs", "Cancel", "Use it")
 	if p := r.m.popup; p == nil || p.focus != 0 {
 		t.Fatal("the focus is not on Cancel")
 	}
+	if text := r.m.popup.dialog.sheet(r.m).text[0].text; text != "Test versions can have bugs that damage the world, and a world opened with one may not open again with a normal version." {
+		t.Errorf("%q", text)
+	}
 	r.pass(time.Second)
 	r.keys("enter") // Cancel
-	r.hides("Test versions can break")
+	r.hides("Test versions can have bugs")
 	r.step(2, 5)
 	r.pass(time.Second)
 	r.keys("enter")
@@ -382,7 +385,7 @@ func TestOnboardingProgress(t *testing.T) {
 				r.shows("1 Summary", "● Running")
 				return
 			}
-			r.shows("✗ Putting the files in place", "✗ The installation has failed", "Port 25565", "^C quit")
+			r.shows("✗ Putting the files in place", "✗ The installation has failed", "Port 25565", "Ctrl+C quit")
 			r.keys("enter")
 			r.step(5, 5)
 			r.shows("Install")
@@ -655,12 +658,12 @@ func TestOnboardingHiddenFocus(t *testing.T) {
 	r.keys("tab", "tab") // Install
 	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
 	r.hides("Install")
-	for _, word := range []string{"install", "mark", "↵", "Space"} {
+	for _, word := range []string{"install", "mark", "Enter", "Space"} {
 		if r.says(word) {
 			t.Errorf("%q in\n%s", word, r.text())
 		}
 	}
-	r.shows("^C quit")
+	r.shows("Ctrl+C quit")
 	r.keys("shift+tab", "shift+tab") // the EULA, which does not fit either
 	r.hides("I accept")
 	r.keys("space", "enter")
@@ -668,7 +671,7 @@ func TestOnboardingHiddenFocus(t *testing.T) {
 		t.Errorf("a box out of sight was marked\n%s", r.text())
 	}
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-	r.shows("☐ I accept", "Space mark", "↵ next")
+	r.shows("☐ I accept", "Space mark", "Enter next")
 	if n := r.setups(s); n != 0 {
 		t.Errorf("%d setups", n)
 	}
@@ -679,7 +682,7 @@ func TestOnboardingHiddenFocus(t *testing.T) {
 	r.shows("Start again")
 	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
 	r.hides("Start again")
-	if r.says("start again") || r.says("↵") {
+	if r.says("start again") || r.says("Enter") {
 		t.Errorf("%s", r.text())
 	}
 	r.keys("enter")

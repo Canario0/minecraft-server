@@ -142,16 +142,20 @@ whether Minecraft was forced, had already stopped by itself, or that it is not k
 | Shift+Tab | go to the tabs |
 | Esc | one step back; the bar says which |
 | Shift+↑ / Shift+↓ | scroll 5 lines |
-| ^S, or a click on the state at the top right | the server menu |
-| ^F | filter the log |
-| ^T (Console), m (Summary) | free the mouse, to select text as in any terminal |
+| PgUp / PgDn (on a Mac, Fn+↑ / Fn+↓) | scroll a page |
+| End or Ctrl+End (on a Mac, Fn+→ or Ctrl+Fn+→) | back to the newest lines |
+| Ctrl+S, or a click on the state at the top right | the server menu |
+| Ctrl+F | filter the log |
+| Ctrl+T (Console), m (Summary) | free the mouse, to select text as in any terminal |
 | Tab (Console) | complete a command; again for the next candidate, Esc to undo |
-| ^C | quit |
+| Ctrl+C | quit |
+
+On a Mac the bar at the bottom names the keys as a Mac keyboard has them.
 
 To copy, drag over the text, or double click for a word and triple click for a line. If the
-terminal does not let programs copy, press ^T or m and select as usual, or hold Shift (most
+terminal does not let programs copy, press Ctrl+T or m and select as usual, or hold Shift (most
 terminals), Option (iTerm2) or Fn (Apple's Terminal) while you select. Inside tmux, add
-`set -g set-clipboard on` to `~/.tmux.conf`. In GNU screen with flow control on, ^S does
+`set -g set-clipboard on` to `~/.tmux.conf`. In GNU screen with flow control on, Ctrl+S does
 not reach the program: click the state, or run `screen -X flow off`. With `NO_COLOR` set
 there are no colours.
 

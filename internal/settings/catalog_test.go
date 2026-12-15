@@ -15,13 +15,37 @@ func TestCatalog(t *testing.T) {
 		keys = append(keys, it.Key)
 	}
 	want := []string{
-		"server.memory", "max-players", "white-list", "motd", "difficulty", "gamemode", "view-distance", "server-port",
-		"server.stop_timeout", "server.warn_players", "ui.language", "ui.mouse",
+		"server.memory", "server.stop_timeout", "server.warn_players",
+		"max-players", "white-list", "motd", "difficulty", "gamemode", "server-port", "online-mode",
+		"view-distance", "simulation-distance",
+		"ui.language", "ui.mouse",
 	}
 	if !slices.Equal(keys, want) {
 		t.Errorf("keys %v", keys)
 	}
-	for key, limits := range map[string][2]int{"max-players": {1, 1000}, "view-distance": {3, 32}, "server-port": {1024, 65535}} {
+	var groups []string
+	for _, it := range Catalog {
+		if len(groups) == 0 || groups[len(groups)-1] != it.Group {
+			groups = append(groups, it.Group)
+		}
+	}
+	if want := []string{Server, Minecraft, Performance, Interface}; !slices.Equal(groups, want) {
+		t.Errorf("groups %v, want %v, each one together", groups, want)
+	}
+	for key, value := range map[string]string{"simulation-distance": "10", "online-mode": "true"} {
+		if it, _ := Find(key); it.Default != value || !it.Restart {
+			t.Errorf("%s: %+v", key, it)
+		}
+	}
+	if it, _ := Find("online-mode"); it.Kind != Bool {
+		t.Errorf("online-mode: %+v", it)
+	}
+	for _, key := range []string{"hardcore", "allow-flight", "spawn-protection"} {
+		if _, ok := Find(key); ok {
+			t.Errorf("%s is not for the settings", key)
+		}
+	}
+	for key, limits := range map[string][2]int{"max-players": {1, 1000}, "view-distance": {3, 32}, "simulation-distance": {3, 32}, "server-port": {1024, 65535}} {
 		if it, ok := Find(key); !ok || it.Kind != Int || it.Min != limits[0] || it.Max != limits[1] {
 			t.Errorf("%s: %+v", key, it)
 		}
@@ -46,6 +70,9 @@ func TestCatalog(t *testing.T) {
 		}
 		for _, lang := range []string{"en", "es"} {
 			p := i18n.New(lang)
+			if k := GroupLabel(it.Group); p.T(k) == k {
+				t.Errorf("the group of %s has no name in %s", it.Key, lang)
+			}
 			if p.T(it.Label) == it.Label {
 				t.Errorf("%s has no name in %s", it.Key, lang)
 			}
@@ -121,5 +148,26 @@ func TestUnknownSetting(t *testing.T) {
 		if !strings.Contains(text, it.Key) {
 			t.Errorf("%q does not list %s", text, it.Key)
 		}
+	}
+}
+
+func TestOpens(t *testing.T) {
+	for _, c := range []struct{ key, value, want string }{
+		{"online-mode", "false", "settings.opens.online-mode"},
+		{"white-list", "false", "settings.opens.white-list"},
+		{"online-mode", "true", ""},
+		{"white-list", "true", ""},
+		{"motd", "false", ""},
+	} {
+		if got := Opens(c.key, c.value); got != c.want {
+			t.Errorf("Opens(%s, %s) = %q, want %q", c.key, c.value, got, c.want)
+		}
+	}
+	got := Opened(map[string]string{"online-mode": "true", "white-list": "false"}, map[string]string{"online-mode": "false", "white-list": "false"})
+	if len(got) != 1 || got[0] != "settings.opens.online-mode" {
+		t.Errorf("only what turns off: %q", got)
+	}
+	if got := Opened(map[string]string{"white-list": "true"}, map[string]string{}); got != nil {
+		t.Errorf("a setting that is not there: %q", got)
 	}
 }

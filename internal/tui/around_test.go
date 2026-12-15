@@ -35,14 +35,20 @@ func TestFocusOnTheTabs(t *testing.T) {
 					t.Errorf("%v: the cursor is at %+v; reversed is %q", place, c, r.reversed())
 				}
 			}
-			names := []string{"1 Summary", "2 Console"}
+			names := []string{"1 Summary", "2 Console", "3 Settings"}
 			marked(names[at])
-			for i, key := range []string{"right", "right", "right", "left", "left", "shift+tab", "shift+tab", "shift+tab"} {
+			at3 := int(at)
+			for _, key := range []string{"right", "right", "right", "right", "left", "left", "left", "left", "shift+tab", "shift+tab", "shift+tab"} {
 				r.keys(key)
-				marked(names[(int(at)+i+1)%2])
+				if key == "left" {
+					at3 = (at3 + 2) % 3
+				} else {
+					at3 = (at3 + 1) % 3
+				}
+				marked(names[at3])
 			}
 			r.keys("shift+tab")
-			for _, key := range []string{"x", "s", "r", "q", "a", "m", "3", "0", "9", "up", "down", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+t", "shift+up"} {
+			for _, key := range []string{"x", "s", "r", "q", "a", "m", "4", "0", "9", "up", "down", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+t", "shift+up"} {
 				r.keys(key)
 			}
 			r.send(tea.PasteMsg{Content: "2\nsay hello\n"})
@@ -223,44 +229,62 @@ func TestTabsKeepTheirState(t *testing.T) {
 	}
 }
 
-// The least important keys are the ones that go when there is no room.
+// The least important keys are the ones that go when there is no room. The filter, the
+// server and how to leave stay, and at 80 columns there is room for them.
 func TestBarOfTheConsole(t *testing.T) {
 	t.Parallel()
 	for lang, all := range map[string][]string{
-		"en": {"Shift+Tab tabs", "Shift+↑↓ scroll", "↑ previous", "^F filter", "^S server", "^C quit", "^L level", "^T mouse: on"},
-		"es": {"Shift+Tab pestañas", "Shift+↑↓ mover", "↑ anterior", "^F filtrar", "^S servidor", "^C salir", "^L nivel", "^T ratón: sí"},
+		"en": {"Shift+Tab tabs", "Ctrl+F filter", "Shift+↑↓ scroll", "↑ previous", "Ctrl+S server", "Ctrl+C quit", "Ctrl+L level", "Ctrl+T mouse: on"},
+		"es": {"Shift+Tab pestañas", "Ctrl+F filtrar", "Shift+↑↓ mover", "↑ anterior", "Ctrl+S servidor", "Ctrl+C salir", "Ctrl+L nivel", "Ctrl+T ratón: sí"},
 	} {
-		most, wide := 0, 0
-		for w := minWidth; w <= 130; w++ {
+		stays := []string{all[1], all[4], all[5]}
+		most := 0
+		for w := minWidth; w <= 140; w++ {
 			r := newRigOn(t, newService(), lang, w, 24, console)
 			rows := strings.Split(r.text(), "\n")
-			// The first ones that fit, and how to leave, which always stays.
-			bar, n := strings.TrimSpace(rows[len(rows)-1]), 0
+			bar := strings.Join(strings.Fields(rows[len(rows)-1]), " ")
+			// Those that stay, if they fit, and the first of the others that fit.
+			var want []string
+			others := 0
 			for _, h := range all {
-				if strings.Contains(bar, h) {
-					n++
+				if strings.Contains(bar, h) && !slices.Contains(stays, h) {
+					others++
 				}
 			}
-			want := slices.Clone(all[:max(n-1, 0)])
-			if n <= 6 {
-				want = append(want, all[5])
-			} else {
-				want = all[:n]
+			seen := 0
+			for _, h := range all {
+				if slices.Contains(stays, h) {
+					if strings.Contains(bar, h) {
+						want = append(want, h)
+					}
+					continue
+				}
+				if seen < others {
+					want = append(want, h)
+					seen++
+				}
 			}
-			if got := strings.Join(strings.Fields(bar), " "); got != strings.Join(want, " ") {
-				t.Errorf("%s %d: %q", lang, w, bar)
+			if got := strings.Join(want, " "); got != bar {
+				t.Errorf("%s %d: %q, want %q", lang, w, bar, got)
 			}
-			room := w
-			if w >= 60 {
-				room -= 2 // the margins
+			if !strings.Contains(bar, all[5]) {
+				t.Errorf("%s %d: no way to leave in %q", lang, w, bar)
 			}
-			if n < most && room >= wide || w == 80 && n < 6 {
-				t.Errorf("%s: %d keys in %d columns, %q", lang, n, w, bar)
+			n := strings.Count(bar, "Ctrl+") + strings.Count(bar, "Shift+") + strings.Count(bar, "↑ ")
+			if w >= 80 {
+				for _, h := range stays {
+					if !strings.Contains(bar, h) {
+						t.Errorf("%s %d: no %s in %q", lang, w, h, bar)
+					}
+				}
 			}
-			most, wide = n, room
+			if n < most {
+				t.Errorf("%s %d: fewer keys than with less room: %q", lang, w, bar)
+			}
+			most = n
 			r.fits(w, 24)
 		}
-		if most != len(all) {
+		if most < len(all) {
 			t.Errorf("%s: only %d keys", lang, most)
 		}
 	}
@@ -268,13 +292,13 @@ func TestBarOfTheConsole(t *testing.T) {
 	s := newService()
 	s.say(numbered(0, 100)...)
 	for click, want := range map[string]func(m *model) bool{
-		"Shift+Tab":   func(m *model) bool { return m.tabbing },
-		"Shift+↑↓":    func(m *model) bool { return !m.console.log.live },
-		"^F filter":   func(m *model) bool { return m.console.filtering },
-		"^S server":   func(m *model) bool { return m.popup != nil },
-		"● Running ▾": func(m *model) bool { return m.popup != nil },
+		"Shift+Tab":     func(m *model) bool { return m.tabbing },
+		"Shift+↑↓":      func(m *model) bool { return !m.console.log.live },
+		"Ctrl+F filter": func(m *model) bool { return m.console.filtering },
+		"Ctrl+S server": func(m *model) bool { return m.popup != nil },
+		"● Running ▾":   func(m *model) bool { return m.popup != nil },
 	} {
-		r := newRigOn(t, s, "en", 80, 24, console)
+		r := newRigOn(t, s, "en", 140, 24, console) // with room for all of them
 		r.shows("line 000099.", "● Running")
 		r.click(click)
 		if !want(r.m) {
@@ -299,8 +323,8 @@ func TestClicksWithTheFocusOnTheTabs(t *testing.T) {
 				r.up(x, z.y)
 				m := r.m
 				ok := map[action]bool{
-					leaveTabs: !m.tabbing && m.screen == console, nextTab: m.tabbing && m.chosen == summary, enterTab: !m.tabbing && m.screen == console,
-					openSummary: m.screen == summary && !m.tabbing, openConsole: m.screen == console && !m.tabbing,
+					leaveTabs: !m.tabbing && m.screen == console, nextTab: m.tabbing && m.chosen == settingsTab, enterTab: !m.tabbing && m.screen == console,
+					openSummary: m.screen == summary && !m.tabbing, openConsole: m.screen == console && !m.tabbing, openSettings: m.screen == settingsTab && !m.tabbing,
 					openMenu: m.popup != nil, quit: m.left, none: !m.tabbing && m.screen == console,
 				}
 				if !ok[z.do] || m.console.filtering || z.do != openMenu && m.popup != nil {
@@ -353,15 +377,15 @@ func TestBarWithoutColours(t *testing.T) {
 // Every key that is shown comes from the keymaps, so that it is always the one that works.
 // In series, before the others: it changes the keymaps of everybody.
 func TestKeysAreShownFromTheKeymaps(t *testing.T) {
-	maps := []*keymap{&popupKeys, &tabKeys, &consoleKeys, &summaryKeys}
+	maps := []*keymap{&popupKeys, &tabKeys, &consoleKeys, &summaryKeys, &settingsKeys}
 	saved := make([]keymap, len(maps))
 	for i, k := range maps {
 		saved[i] = slices.Clone(*k)
 		for j := range *k {
 			b := &(*k)[j]
 			b.shown = map[string]string{
-				"left": "<", "right": ">", "up": "^", "down": "v", "shift+up": "S^", "shift+down": "Sv", "1": "one", "2": "two",
-			}[b.key] + map[bool]string{true: b.shown}[b.key != "left" && b.key != "right" && b.key != "up" && b.key != "down" && b.key != "shift+up" && b.key != "shift+down" && b.key != "1" && b.key != "2"]
+				"left": "<", "right": ">", "up": "^", "down": "v", "shift+up": "S^", "shift+down": "Sv", "1": "one", "2": "two", "3": "three",
+			}[b.key] + map[bool]string{true: b.shown}[b.key != "left" && b.key != "right" && b.key != "up" && b.key != "down" && b.key != "shift+up" && b.key != "shift+down" && b.key != "1" && b.key != "2" && b.key != "3"]
 		}
 	}
 	defer func() {
@@ -376,14 +400,14 @@ func TestKeysAreShownFromTheKeymaps(t *testing.T) {
 	r.keys("2")
 	r.shows("S^v scroll")
 	r.keys("shift+tab")
-	r.shows("<> choose", "one-two go straight in")
+	r.shows("<> choose", "one-three go straight in")
 	r.keys("ctrl+s")
 	r.shows("^v choose")
 	r.keys("esc", "esc")
 	r.leaves()
 	r.keys("s")
-	r.shows("Stop Minecraft?", "<> choose", "one-two tabs")
-	for _, old := range []string{"←", "→", "↑", "↓", "1-2"} {
+	r.shows("Stop Minecraft?", "<> choose", "one-three tabs")
+	for _, old := range []string{"←", "→", "↑", "↓", "1-3"} {
 		if strings.Contains(r.text(), old) {
 			t.Errorf("%s is written somewhere else\n%s", old, r.text())
 		}

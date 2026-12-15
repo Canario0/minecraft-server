@@ -54,6 +54,7 @@ type service struct {
 	epoch   string         // the name of the log; the cursors of another one are stale
 	tree    *complete.Data // what completes the commands; nil if there is none yet
 	held    int            // questions for the status that wait now
+	set     *settingsFake  // see settings_test.go
 	// What the onboarding is told: see newSetupService. Each can be nil.
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
 	plan     func(loader, version string, unstable bool) (api.SetupPlan, error)

@@ -98,8 +98,8 @@ func (b *block) dropHidden() {
 }
 
 // row lays out some hints, the most important first, in one row. The last ones are left out
-// if they do not fit, but before that they go closer to each other. How to leave always
-// stays.
+// if they do not fit, but before that they go closer to each other. How to leave, the
+// server and what the focus is on always stay.
 func (l look) row(hints []hint, w int) block {
 	gaps := []int{2, 1}
 	if l.plainButtons { // the keys may look like their words, and only a wide space parts them
@@ -112,9 +112,9 @@ func (l look) row(hints []hint, w int) block {
 				return b
 			}
 		}
-		i := len(hints) - 1
-		for i >= 0 && hints[i].do == quit {
-			i--
+		i := last(hints, hint.stays)
+		if i < 0 { // where even those do not fit, how to leave is the last to go
+			i = last(hints, func(h hint) bool { return h.do == quit })
 		}
 		if i < 0 || len(hints) == 1 {
 			return l.spaced(hints, 2, w)
@@ -124,15 +124,31 @@ func (l look) row(hints []hint, w int) block {
 }
 
 // bar lays out some hints, in more than one row if they do not fit. If there are more
-// than most rows it leaves out hints, but never the last one, which is how to leave.
+// than most rows it leaves out the last hints, but never those that always stay.
 func (l look) bar(hints []hint, w, most int) block {
 	for {
 		b := l.spaced(hints, 2, w)
 		if len(b.rows) <= most || len(hints) == 1 {
 			return b
 		}
-		hints = append(hints[:len(hints)-2:len(hints)-2], hints[len(hints)-1])
+		i := last(hints, hint.stays)
+		if i < 0 {
+			i = last(hints, func(h hint) bool { return h.do == quit })
+		}
+		if i < 0 {
+			return b
+		}
+		hints = slices.Delete(slices.Clone(hints), i, i+1)
 	}
+}
+
+// last is where the last hint is that is not one of those, or -1.
+func last(hints []hint, not func(hint) bool) int {
+	i := len(hints) - 1
+	for i >= 0 && not(hints[i]) {
+		i--
+	}
+	return i
 }
 
 func (l look) spaced(hints []hint, gap, w int) (b block) {

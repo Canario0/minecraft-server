@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	catalog "github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -110,7 +112,7 @@ func TestSettingsAPI(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
-	if len(s.Items) != 12 || s.Items[0].Key != "server.memory" || pending(s) != nil {
+	if len(s.Items) != len(catalog.Catalog) || s.Items[0].Key != "server.memory" || pending(s) != nil {
 		t.Errorf("%+v", s.Items)
 	}
 
@@ -437,7 +439,7 @@ func TestGameAndMcsctlOnTheSameSetting(t *testing.T) {
 		if len(h) < 2 {
 			t.Fatalf("history %+v", h)
 		}
-		if h[0].User != me(t) || h[0].Detail != "max-players=10; dropped: 30 from the game" || h[1].Action != "setting_game" || h[1].Detail != "max-players=30" {
+		if h[0].User != me(t) || h[0].Detail != "max-players=10; dropped: 30 changed outside mcsctl" || h[1].Action != "setting_game" || h[1].Detail != "max-players=30" {
 			t.Errorf("history %+v", h[:2])
 		}
 		m.gameWrites(held, map[string]string{"max-players": "30"}) // the game writes what it holds
@@ -684,5 +686,42 @@ func TestReapplyThatFailsAgain(t *testing.T) {
 	}
 	if len(failed) != 1 || failed[0].Count != 3 || failed[0].Detail != "motd=New: disk full" {
 		t.Errorf("%+v", failed)
+	}
+}
+
+// Two keys that fail at every start are two events in the history, each with how
+// many times.
+func TestReapplyTwoThatFailAgain(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	var failing atomic.Bool
+	m.o.setProperty = func(dir string, base instance.Revision, changes map[string]string) error {
+		if failing.Load() {
+			return errors.New("disk full")
+		}
+		return instance.SetProperties(dir, base, changes)
+	}
+	r := m.boot()
+	r.until("running")
+	held := m.properties()
+	must(t, r.set("motd", "New"))
+	must(t, r.set("max-players", "9"))
+	m.gameWrites(held, nil)
+	failing.Store(true)
+	for range 3 {
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+	}
+	var failed []string
+	for _, e := range m.state().Get().History {
+		if e.Action == "setting_failed" {
+			failed = append(failed, fmt.Sprintf("%s ×%d", e.Detail, e.Count))
+		}
+	}
+	slices.Sort(failed)
+	want := []string{"max-players=9: disk full ×3", "motd=New: disk full ×3"}
+	if !slices.Equal(failed, want) {
+		t.Errorf("failures %q, want %q", failed, want)
 	}
 }

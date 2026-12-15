@@ -27,12 +27,12 @@ func TestSummary80x24(t *testing.T) {
 	r := newRig(t, s, "es", 80, 24)
 	r.shows("Fabric 26.3", "● En marcha   desde hace 3 d 4 h", "3 de 20    Ana, Luis, Pepe", "3,1 de 6 GB",
 		"1 Resumen", "2 Consola", "Lo último", "pepe ha arrancado Minecraft", "ana ha escrito: say hola",
-		"s parar", "r reiniciar", "q salir")
+		"s parar", "r reiniciar", "Ctrl+C salir")
 	r.fits(80, 24)
 	if n := len(strings.Split(r.text(), "\n")); n != 24 {
 		t.Errorf("%d lines", n)
 	}
-	for _, not := range []string{"Pendiente", "Mods", "Backup", "Updates", "Ajustes", "tui.", "%!"} {
+	for _, not := range []string{"Pendiente", "Mods", "Backup", "Updates", "tui.", "%!"} {
 		if strings.Contains(r.text(), not) {
 			t.Errorf("it shows %q\n%s", not, r.text())
 		}

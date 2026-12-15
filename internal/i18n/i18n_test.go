@@ -81,3 +81,26 @@ func TestPrinter(t *testing.T) {
 		t.Errorf("unknown language should fall back to en: %q", got)
 	}
 }
+
+// Whether the whitelist is enforced is said next to the whitelist being on. In Spanish
+// "se aplica" and "no se aplica" read as if the list itself were on or off.
+func TestWhitelistNoteSaysTheListIsOn(t *testing.T) {
+	for key, want := range map[string]string{"settings.enforced": "obligatoria", "settings.not_enforced": "no obligatoria"} {
+		text := es[key]
+		if !strings.HasPrefix(text, want+":") && !strings.HasPrefix(text, want+" ") || strings.Contains(text, "aplica") {
+			t.Errorf("%s: %q", key, text)
+		}
+	}
+}
+
+// What a test version can do to the world is said exactly so.
+func TestTestVersionWarning(t *testing.T) {
+	for lang, want := range map[string]string{
+		"en": "Test versions can have bugs that damage the world, and a world opened with one may not open again with a normal version.",
+		"es": "Las versiones de prueba pueden tener fallos que estropeen el mundo, y un mundo abierto con una de ellas puede no abrirse luego con una versión normal.",
+	} {
+		if got := map[string]map[string]string{"en": en, "es": es}[lang]["tui.setup.test_warning"]; got != want {
+			t.Errorf("%s: %q", lang, got)
+		}
+	}
+}

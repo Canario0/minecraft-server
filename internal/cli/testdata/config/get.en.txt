@@ -1,12 +1,14 @@
-Memory                                 server.memory        6G (needs restart)
-Max players                            max-players          20 (needs restart)
-Invite only (whitelist)                white-list           true (needs restart) (enforced: whoever is not on the list is kicked out)
-Server list message                    motd                 Café  (needs restart) (motd=New could not be applied before Minecraft started (disk full); it is tried again at the next start)
-Difficulty                             difficulty           easy (needs restart)
-Game mode                              gamemode             survival (needs restart)
-View distance (chunks)                 view-distance        10 (needs restart)
-Port                                   server-port          25565
-Time to stop before offering to force  server.stop_timeout  1m
-Warn players before a stop             server.warn_players  10s
-Language                               ui.language          auto
-Mouse                                  ui.mouse             true
+Memory                                    server.memory        6G (needs restart)
+Time to stop before offering to force     server.stop_timeout  1m
+Warn players before a stop                server.warn_players  10s
+Max players                               max-players          20 (needs restart)
+Invite only (whitelist)                   white-list           true (needs restart) (enforced: whoever is not on the list is kicked out)
+Server list message                       motd                 Café  (needs restart) (motd=New could not be applied before Minecraft started (disk full); it is tried again at the next start)
+Difficulty                                difficulty           easy (needs restart)
+Game mode                                 gamemode             survival (needs restart)
+Port                                      server-port          25565
+Check accounts with Mojang (online-mode)  online-mode          true (needs restart)
+View distance (chunks)                    view-distance        10 (needs restart)
+Simulation distance (chunks)              simulation-distance  8 (needs restart)
+Language                                  ui.language          auto
+Mouse                                     ui.mouse             true
