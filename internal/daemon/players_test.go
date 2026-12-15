@@ -702,3 +702,34 @@ func stopped(pid int) bool {
 	}
 	return true
 }
+
+// The names that a line can complete are those of the whitelist and of the players
+// that the server has seen, each once, and only names that Minecraft takes.
+func TestKnownPlayers(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
+		t.Errorf("without files: %q, %v", names, err)
+	}
+	write := func(name, text string) {
+		must(t, os.WriteFile(filepath.Join(m.p.ServerDir, name), []byte(text), 0o644))
+	}
+	write("whitelist.json", `[{"uuid": "1", "name": "Ana"}, {"uuid": "2", "name": "Pepe_2"}]`)
+	write("usercache.json", `[{"name": "Luis", "uuid": "3", "expiresOn": "2027-01-15 10:00:00 +0000"},
+		{"name": "Ana", "uuid": "1"}, {"name": "x\u001b[2Jy"}, {"name": "far_too_long_a_name"}, {"name": ""}, {"name": "a b"}]`)
+	names, err := r.KnownPlayers(t.Context())
+	if err != nil || !slices.Equal(names, []string{"Ana", "Luis", "Pepe_2"}) {
+		t.Errorf("got %q, %v", names, err)
+	}
+	// What cannot be read is left out.
+	write("usercache.json", `{"not": "a list"`)
+	if names, err := r.KnownPlayers(t.Context()); err != nil || !slices.Equal(names, []string{"Ana", "Pepe_2"}) {
+		t.Errorf("got %q, %v", names, err)
+	}
+	write("whitelist.json", strings.Repeat(" ", 5<<20)+`[{"name": "Big"}]`)
+	if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
+		t.Errorf("got %q, %v", names, err)
+	}
+}

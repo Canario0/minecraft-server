@@ -113,6 +113,17 @@ func (c *Client) Completion(ctx context.Context) (*complete.Data, error) {
 	return r.Data, err
 }
 
+// KnownPlayers returns the names of the whitelist and of the players that the server
+// has seen. A service too old to say them has none.
+func (c *Client) KnownPlayers(ctx context.Context) ([]string, error) {
+	var r KnownPlayers
+	err := c.call(ctx, http.MethodGet, "/v1/players/known", nil, &r)
+	if e, ok := err.(*Error); ok && e.Code == http.StatusNotFound {
+		return nil, nil
+	}
+	return r.Names, err
+}
+
 // SetupOptions returns what a setup can choose from, with the versions of loader,
 // or of the first one if it is empty. With unstable they include test versions.
 func (c *Client) SetupOptions(ctx context.Context, loader string, unstable bool) (SetupOptions, error) {
