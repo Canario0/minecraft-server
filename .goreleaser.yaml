@@ -50,7 +50,7 @@ nfpms:
       - openjdk-25-jre-headless | java-runtime-headless (>= 25)
       - procps
       - systemd
-    # Nothing in /etc/mcsctl, /opt or /var/lib: postinst makes the folders, so that
+    # Nothing in /etc/mcsctl or /var/lib/mcsctl: postinst makes the folders, so that
     # removing the package never deletes what is in them.
     contents:
       - src: packaging/mcsctl.service
