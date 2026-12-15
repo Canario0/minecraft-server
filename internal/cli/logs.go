@@ -19,7 +19,9 @@ func (a *app) logs() *cobra.Command {
 	var follow bool
 	var q logs.Query
 	cmd := &cobra.Command{
-		Use: "logs", Short: a.text.T("cli.logs"), Args: noArgs,
+		Use: "logs", Args: noArgs,
+		Short: a.text.T("cli.logs", strconv.Itoa(defaultLines)),
+		Long:  a.text.T("cli.logs_long", strconv.Itoa(defaultLines)),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if n < 1 || n > logs.MaxLimit {
 				return fail("cli.bad_lines", strconv.Itoa(logs.MaxLimit))
@@ -41,7 +43,7 @@ func (a *app) logs() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.IntVarP(&n, "lines", "n", defaultLines, a.text.T("cli.flag.lines", strconv.Itoa(logs.MaxLimit)))
+	f.IntVarP(&n, "lines", "n", defaultLines, a.text.T("cli.flag.lines", strconv.Itoa(logs.MaxLimit), strconv.Itoa(defaultLines)))
 	f.BoolVarP(&follow, "follow", "f", false, a.text.T("cli.flag.follow"))
 	f.StringVar(&q.Level, "level", "", a.text.T("cli.flag.level"))
 	f.StringVar(&q.Text, "grep", "", a.text.T("cli.flag.grep"))

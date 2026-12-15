@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -428,5 +429,61 @@ func TestLogsFiltersFromTheEnd(t *testing.T) {
 	}
 	if took := time.Since(start); took > 500*time.Millisecond {
 		t.Errorf("it takes %v", took)
+	}
+}
+
+// The help says which lines come, how many by default and in which order.
+func TestLogsHelpSaysWhatItShows(t *testing.T) {
+	place(t)
+	n := strconv.Itoa(defaultLines)
+	for lang, want := range map[string]struct{ short, flag, order string }{
+		"en": {"last lines of the log of Minecraft (" + n + " by default; -n changes it)", "(default " + n + ")", "newest at the bottom"},
+		"es": {"últimas líneas del log de Minecraft (" + n + " por defecto; -n lo cambia)", "(por defecto " + n + ")", "más nueva abajo"},
+	} {
+		t.Setenv("LC_ALL", lang)
+		_, list, _ := call("help")
+		_, out, _ := call("logs", "--help")
+		if first, _, _ := strings.Cut(out, "\n"); !strings.Contains(list, want.short) || !strings.Contains(first, want.short) {
+			t.Errorf("%s: short\n%s\n%s", lang, list, out)
+		}
+		lines := ""
+		for l := range strings.Lines(out) {
+			if strings.Contains(l, "--lines") {
+				lines = l
+			}
+		}
+		if !strings.Contains(lines, want.flag) {
+			t.Errorf("%s: -n %q", lang, lines)
+		}
+		flat := strings.Join(strings.Fields(out), " ")
+		for _, w := range []string{want.order, "logs -n 200", "logs -f", "logs --level warn", "logs --grep"} {
+			if !strings.Contains(flat, w) {
+				t.Errorf("%s: no %q in\n%s", lang, w, out)
+			}
+		}
+	}
+}
+
+// Every option that has a value by default says which.
+func TestOptionsSayTheirDefaults(t *testing.T) {
+	place(t)
+	for lang, want := range map[string]map[string]string{
+		"en": {"--memory": "container", "--loader": "by default", "--admin": "by default", "--version": "by default", "--level": "by default"},
+		"es": {"--memory": "contenedor", "--loader": "por defecto", "--admin": "por defecto", "--version": "por defecto", "--level": "por defecto"},
+	} {
+		t.Setenv("LC_ALL", lang)
+		_, setup, _ := call("setup", "--help")
+		_, logs, _ := call("logs", "--help")
+		for l := range strings.Lines(setup + logs) {
+			for flag, w := range want {
+				option := strings.TrimSpace(l)
+				if len(option) > 4 && option[2:4] == ", " { // -n, --lines
+					option = option[4:]
+				}
+				if strings.HasPrefix(option, flag+" ") && !strings.Contains(l, w) {
+					t.Errorf("%s: %s does not say %q: %q", lang, flag, w, l)
+				}
+			}
+		}
 	}
 }
