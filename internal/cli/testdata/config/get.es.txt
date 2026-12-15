@@ -1,5 +1,5 @@
 Memoria                                server.memory        6G (pide reinicio)
-Plazo para parar sin forzar            server.stop_timeout  1m
+Espera antes de ofrecer forzar         server.stop_timeout  1m
 Avisar a los jugadores antes de parar  server.warn_players  10s
 Jugadores máximos                      max-players          20 (pide reinicio)
 Solo con invitación (whitelist)        white-list           true (pide reinicio) (obligatoria: quien no está en la lista es expulsado)

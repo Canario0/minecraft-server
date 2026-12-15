@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -654,9 +655,8 @@ func TestWhitelistEnforcedUnlessAsked(t *testing.T) {
 	})
 }
 
-// A failure that comes back at every start is said at each one, after the restart
-// that it comes with: the history keeps its order. Only the same event again and again
-// in a row is said once with how many times (see state.Repeat).
+// A failure that comes back at every start is said once in the history, with how
+// many times, so that it does not push the rest out.
 func TestReapplyThatFailsAgain(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -678,17 +678,50 @@ func TestReapplyThatFailsAgain(t *testing.T) {
 	for range 3 {
 		must(t, r.Restart(t.Context(), api.StopOptions{}))
 	}
-	var actions []string
+	var failed []state.Event
 	for _, e := range m.state().Get().History {
-		if e.Action == "setting_failed" && (e.Detail != "motd=New: disk full" || e.Count > 1) {
-			t.Errorf("%+v", e)
-		}
-		if e.Action == "setting_failed" || e.Action == "restart" {
-			actions = append(actions, e.Action)
+		if e.Action == "setting_failed" {
+			failed = append(failed, e)
 		}
 	}
-	want := []string{"setting_failed", "restart", "setting_failed", "restart", "setting_failed", "restart"}
-	if !slices.Equal(actions, want) {
-		t.Errorf("history %v, want %v", actions, want)
+	if len(failed) != 1 || failed[0].Count != 3 || failed[0].Detail != "motd=New: disk full" {
+		t.Errorf("%+v", failed)
+	}
+}
+
+// Two keys that fail at every start are two events in the history, each with how
+// many times.
+func TestReapplyTwoThatFailAgain(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	var failing atomic.Bool
+	m.o.setProperty = func(dir string, base instance.Revision, changes map[string]string) error {
+		if failing.Load() {
+			return errors.New("disk full")
+		}
+		return instance.SetProperties(dir, base, changes)
+	}
+	r := m.boot()
+	r.until("running")
+	held := m.properties()
+	must(t, r.set("motd", "New"))
+	must(t, r.set("max-players", "9"))
+	m.gameWrites(held, nil)
+	failing.Store(true)
+	for range 3 {
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+	}
+	var failed []string
+	for _, e := range m.state().Get().History {
+		if e.Action == "setting_failed" {
+			failed = append(failed, fmt.Sprintf("%s ×%d", e.Detail, e.Count))
+		}
+	}
+	slices.Sort(failed)
+	want := []string{"max-players=9: disk full ×3", "motd=New: disk full ×3"}
+	if !slices.Equal(failed, want) {
+		t.Errorf("failures %q, want %q", failed, want)
 	}
 }

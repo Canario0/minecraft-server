@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
@@ -268,12 +269,29 @@ func (d *daemon) launchWith(memory string) {
 			s.Requested = failed
 		}
 		for _, k := range slices.Sorted(maps.Keys(failed)) {
-			// The same failure at each start of a crash loop is said once.
-			s.Repeat(state.Event{At: d.o.now(), User: failed[k].User, Action: actionFailed, Detail: k + "=" + failed[k].Value + ": " + failed[k].Failed})
+			// The same failure at each start of a crash loop is said once, with how
+			// many times, also with the starts and stops and the other keys that
+			// fail in between, but not past a change of anything else.
+			s.Repeat(state.Event{At: d.o.now(), User: failed[k].User, Action: actionFailed, Detail: k + "=" + failed[k].Value + ": " + failed[k].Failed}, overFailure(k))
 		}
 	})
 	if err != nil {
 		d.log.Printf("cannot save what Minecraft is launched with: %v", err)
+	}
+}
+
+// overFailure says which events a failure to apply key passes over to meet the same
+// failure from before: the starts and stops of the server, and the failures of other
+// keys.
+func overFailure(key string) func(state.Event) bool {
+	return func(e state.Event) bool {
+		switch e.Action {
+		case opStart, opStop, opRestart, "kill":
+			return true
+		case actionFailed:
+			return !strings.HasPrefix(e.Detail, key+"=")
+		}
+		return false
 	}
 }
 

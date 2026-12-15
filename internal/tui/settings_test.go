@@ -214,7 +214,7 @@ func TestSettingsTab80x24(t *testing.T) {
 			"Minecraft", "Max players", "‹ 20 ›", "Invite only (whitelist)", "☑", "enforced: whoever is not on the list is kicked out",
 			"Server list message", "El server de Pepe", "‹ Easy ›", "‹ Survival ›", "Check accounts with Mojang", "Performance",
 			"↑↓ move", "←→ change", "q quit"},
-		"es": {"1 Resumen   2 Consola   3 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Plazo para parar sin forzar",
+		"es": {"1 Resumen   2 Consola   3 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
 			"Minecraft", "Jugadores máximos", "Solo con invitación (whitelist)", "obligatoria: quien no está en la lista es expulsado",
 			"Mensaje de la lista de servidores", "‹ Fácil ›", "‹ Supervivencia ›", "Comprobar cuentas con Mojang", "Rendimiento",
 			"↑↓ mover", "←→ cambiar", "q salir"},
@@ -223,11 +223,15 @@ func TestSettingsTab80x24(t *testing.T) {
 		r.shows(want...)
 		r.fits(80, 24)
 		r.shows(map[string]string{"en": "more below", "es": "hay más abajo"}[lang])
+		server := map[string]string{"en": "^S server", "es": "^S servidor"}[lang]
 		for range len(settings.Catalog) {
 			r.keys("down")
 			r.fits(80, 24)
 			if r.m.page().cursor == nil {
 				t.Fatalf("%s: the focus on %s is not seen\n%s", lang, r.m.settings.focus, r.text())
+			}
+			if rows := strings.Split(r.text(), "\n"); !strings.Contains(rows[len(rows)-1], server) {
+				t.Errorf("%s: on %s the bar has no %s\n%s", lang, r.m.settings.focus, server, r.text())
 			}
 		}
 		r.shows(map[string]string{"en": "Interface", "es": "Interfaz"}[lang], map[string]string{"en": "Mouse", "es": "Ratón"}[lang],
@@ -259,23 +263,45 @@ func TestSettingsSmallTerminal(t *testing.T) {
 			r.fits(size[0], size[1])
 			page := r.m.page()
 			for _, z := range page.zones {
-				if z.y < 0 || z.y >= len(page.rows) {
+				if z.y < 0 || z.y >= len(page.rows) || z.x0 < 0 || z.x1() > size[0] {
 					t.Errorf("%v: a zone out of sight: %+v", size, z)
 				}
 			}
 		}
 	}
-	r.toSetting("online-mode")
-	before := len(r.s.changes())
-	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
-	r.keys("right")
-	r.pass(time.Second)
-	r.keys("right")
-	r.pass(time.Second)
-	r.keys("enter")
-	r.fits(40, 10)
-	if c := r.s.changes()[before:]; len(c) != 0 && !strings.Contains(r.text(), "Dejar de comprobar") {
-		t.Errorf("a button that is not seen has been pressed: %+v\n%s", c, r.text())
+	// The button that turns it off is pressed only if it is seen. Whether it is, and
+	// what Enter did, are known as soon as the keys are handled.
+	for _, size := range [][2]int{{40, 10}, {30, 9}, {20, 8}, {10, 3}} {
+		r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+		r.toSetting("online-mode")
+		r.until("on", func() bool { return r.m.settings.saving == "" && r.m.settings.seen["online-mode"] == "true" })
+		before := len(r.s.changes())
+		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		r.keys("right")
+		if r.m.popup == nil {
+			t.Fatalf("%v: no pop-up\n%s", size, r.text())
+		}
+		r.pass(time.Second)
+		r.keys("right")
+		r.pass(time.Second)
+		seen := slices.ContainsFunc(r.m.page().zones, func(z zone) bool { return z.do == pressButton && z.button == r.m.popup.focus })
+		r.keys("enter")
+		r.fits(size[0], size[1])
+		if !seen {
+			if r.m.popup == nil || r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
+				t.Errorf("%v: a button that is not seen has been pressed\n%s", size, r.text())
+			}
+			r.keys("esc")
+			continue
+		}
+		r.until("turned off", func() bool { return len(r.s.changes()) == before+1 })
+		if c := r.s.changes()[before]; c.Key != "online-mode" || c.Value != "false" || r.m.popup != nil {
+			t.Errorf("%v: %+v", size, c)
+		}
+		r.until("read", func() bool { return r.m.settings.saving == "" })
+		r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+		r.keys("right") // on again
+		r.until("on again", func() bool { return len(r.s.changes()) == before+2 })
 	}
 }
 
@@ -292,9 +318,8 @@ func TestArrowSaves(t *testing.T) {
 	}
 	r.shows("‹ Hard ›", "needs restart", "1 change waits for a restart. ^S to restart.")
 	r.keys("right")
-	r.idle(20 * time.Millisecond)
-	if len(s.changes()) != 2 {
-		t.Errorf("past the last one: %+v", s.changes())
+	if r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
+		t.Errorf("past the last one: %q %+v", r.m.settings.saving, r.m.settings.queue)
 	}
 
 	r.toSetting("server.memory")
@@ -309,7 +334,9 @@ func TestArrowSaves(t *testing.T) {
 	}
 
 	r.toSetting("white-list")
-	r.keys("left")
+	r.keys("left", "right") // asked, as for the accounts
+	r.pass(time.Second)
+	r.keys("enter")
 	r.until("off", func() bool { return len(s.changes()) == 4 && s.changes()[3].Value == "false" })
 	r.hides("enforced")
 	r.toSetting("server.warn_players")
@@ -331,12 +358,11 @@ func TestTextEdit(t *testing.T) {
 	r.types("!!")
 	r.shows("El server de Pepe!!")
 	r.keys("esc")
+	if r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
+		t.Errorf("Esc saves: %q %+v", r.m.settings.saving, r.m.settings.queue)
+	}
 	r.hides("Pepe!!")
 	r.shows("El server de Pepe", "↵ edit")
-	r.idle(20 * time.Millisecond)
-	if len(s.changes()) != 0 {
-		t.Errorf("Esc saves: %+v", s.changes())
-	}
 	if r.m.screen != settingsTab {
 		t.Error("Esc has changed the tab")
 	}
@@ -357,14 +383,104 @@ func TestTextEdit(t *testing.T) {
 	r.keys("enter")
 	r.shows("› El server de Pepe!!")
 	r.keys("enter")
-	r.idle(20 * time.Millisecond)
-	if len(s.changes()) != 1 {
-		t.Errorf("%+v", s.changes())
+	if r.m.settings.edit != nil || r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
+		t.Errorf("Enter with nothing changed: %+v %q", r.m.settings.edit, r.m.settings.saving)
 	}
 	// A paste is one line.
 	r.keys("enter")
 	r.send(tea.PasteMsg{Content: " y\nmás"})
 	r.shows("Pepe!! y más")
+}
+
+// While a value is written, Tab and Shift+Tab save it as Enter does, and then go to the
+// next field or the one before; from the first one, to the tabs. What is refused stays.
+func TestTabSavesAndMoves(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	next := func(key string) string {
+		i := slices.IndexFunc(settings.Catalog, func(it settings.Item) bool { return it.Key == key })
+		return settings.Catalog[i+1].Key
+	}
+
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types("!")
+	r.keys("tab")
+	if r.m.settings.saving != "motd" || r.m.settings.focus != "motd" {
+		t.Errorf("Tab does not save first: %q on %s", r.m.settings.saving, r.m.settings.focus)
+	}
+	r.until("saved and moved", func() bool { return r.m.settings.edit == nil && r.m.settings.focus == next("motd") })
+	if c := s.changes(); len(c) != 1 || c[0].Key != "motd" || c[0].Value != "El server de Pepe!" {
+		t.Errorf("%+v", c)
+	}
+
+	// Nothing changed: it only moves.
+	r.toSetting("motd")
+	r.keys("enter", "shift+tab")
+	if r.m.settings.edit != nil || r.m.settings.saving != "" || r.m.settings.focus != "white-list" {
+		t.Errorf("on %s, saving %q", r.m.settings.focus, r.m.settings.saving)
+	}
+
+	// Refused: it stays, with what was written and why.
+	r.toSetting("max-players")
+	r.keys("enter", "backspace", "backspace")
+	r.types("0")
+	r.keys("tab")
+	r.shows("✗ max-players must be a whole number from 1 to 1000")
+	if e := r.m.settings.edit; e == nil || e.input.Value() != "0" || r.m.settings.focus != "max-players" {
+		t.Errorf("what was written has gone, or the focus: %s", r.m.settings.focus)
+	}
+	// And Enter after it saves without moving.
+	r.keys("backspace")
+	r.types("12")
+	r.keys("enter")
+	r.until("saved", func() bool { return r.m.settings.edit == nil })
+	if r.m.settings.focus != "max-players" {
+		t.Errorf("Enter has moved to %s", r.m.settings.focus)
+	}
+
+	// A file that changed meanwhile: it stays too.
+	r.keys("enter")
+	r.types("0")
+	s.settings(func(f *settingsFake) { f.put("motd", "Otro", false) })
+	r.shows("Otro")
+	r.keys("shift+tab")
+	r.shows("The file has changed", "What you wrote is still here.")
+	if e := r.m.settings.edit; e == nil || e.input.Value() != "120" || r.m.settings.focus != "max-players" {
+		t.Errorf("what was written has gone, or the focus: %s", r.m.settings.focus)
+	}
+	r.keys("esc")
+
+	// From the first field, Shift+Tab saves and goes to the tabs.
+	r.toSetting("server.memory")
+	r.keys("enter", "backspace", "backspace")
+	r.types("5G")
+	r.keys("shift+tab")
+	r.until("saved and on the tabs", func() bool { return r.m.settings.edit == nil && r.m.tabbing })
+	if c := s.changes(); c[len(c)-1].Key != "server.memory" || c[len(c)-1].Value != "5G" {
+		t.Errorf("%+v", c[len(c)-1])
+	}
+}
+
+// A change that has no answer does not hold the rest: it is said, and the next one is
+// saved and the values are read again.
+func TestSaveWithoutAnswer(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.m.t.call = 50 * time.Millisecond
+	s.settings(func(f *settingsFake) { f.hold = make(chan struct{}) }) // never answers
+	r.toSetting("difficulty")
+	r.keys("right")
+	r.shows("mcsctl does not answer")
+	if r.m.settings.saving != "" {
+		t.Errorf("still saving %q", r.m.settings.saving)
+	}
+	s.settings(func(f *settingsFake) { f.hold = nil; f.put("max-players", "30", false) })
+	r.keys("right")
+	r.shows("‹ 30 ›")
+	r.until("saved after it", func() bool { return len(s.changes()) == 2 })
 }
 
 // A change on a file that changed meanwhile is not saved: the values are read again,
@@ -461,9 +577,8 @@ func TestOnlineModeAsks(t *testing.T) {
 		r.pass(time.Second)
 		r.keys("enter")
 		r.until("closed by letters", func() bool { return r.m.popup == nil })
-		r.idle(20 * time.Millisecond)
-		if c := s.changes(); len(c) != 0 {
-			t.Fatalf("%s: %+v", lang, c)
+		if r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
+			t.Fatalf("%s: a letter has turned it off", lang)
 		}
 		r.pass(time.Second)
 		r.keys("enter")
@@ -479,6 +594,46 @@ func TestOnlineModeAsks(t *testing.T) {
 		r.shows("☐")
 		r.pass(time.Second)
 		r.keys("right") // on again, without asking
+		r.until("on", func() bool { return len(s.changes()) == 2 })
+		if r.m.popup != nil {
+			t.Error("asks to turn it on")
+		}
+	}
+}
+
+// Turning off the whitelist is asked too, in the same way.
+func TestWhitelistAsks(t *testing.T) {
+	t.Parallel()
+	for lang, tt := range map[string]struct{ title, text, yes string }{
+		"en": {"Turn off the whitelist?", "Without the whitelist, anyone who finds the server can join.", "Turn it off"},
+		"es": {"¿Quitar la lista de invitados?", "Sin lista de invitados, cualquiera que encuentre el servidor puede entrar.", "Quitar la lista"},
+	} {
+		s := newService()
+		r := inSettings(t, s, lang, 80, 24)
+		r.toSetting("white-list")
+		r.keys("space")
+		r.shows(tt.title, tt.yes)
+		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || !sheet.danger || r.m.popup.focus != 0 {
+			t.Errorf("%s: %+v, focus %d", lang, sheet, r.m.popup.focus)
+		}
+		r.fits(80, 24)
+		r.pass(time.Second)
+		r.keys("enter") // Cancel
+		if r.m.popup != nil || r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
+			t.Fatalf("%s: Cancel has turned it off", lang)
+		}
+		r.pass(time.Second)
+		r.keys("enter")
+		r.shows(tt.title)
+		r.keys("right")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("off", func() bool { return len(s.changes()) == 1 })
+		if c := s.changes()[0]; c.Key != "white-list" || c.Value != "false" {
+			t.Errorf("%+v", c)
+		}
+		r.shows("☐")
+		r.keys("space") // on again, without asking
 		r.until("on", func() bool { return len(s.changes()) == 2 })
 		if r.m.popup != nil {
 			t.Error("asks to turn it on")
@@ -545,13 +700,12 @@ func TestKeysInSettings(t *testing.T) {
 	r.keys("enter")
 	r.types("3e q2as")
 	r.shows("El server de Pepe3e q2as")
-	r.keys("shift+tab", "tab")
 	if r.m.screen != settingsTab || r.m.tabbing || r.m.left || r.m.settings.edit == nil {
 		t.Fatal("a key of the tab was not text")
 	}
 	r.keys("esc")
 	r.keys("esc", "esc")
-	if r.m.screen != settingsTab || r.m.tabbing {
+	if r.m.screen != settingsTab || r.m.tabbing || r.m.settings.focus != "motd" {
 		t.Error("Esc changes the tab")
 	}
 
@@ -582,14 +736,11 @@ func TestKeysInSettings(t *testing.T) {
 	r.keys("3")
 	r.shows("Memory")
 
+	// The keys of other tabs do nothing here: nothing is asked of the service, which
+	// would be a command.
 	for _, key := range []string{"a", "s", "r", "k", "m", "x", "ctrl+t", "ctrl+f", "pgup", "end"} {
-		r.keys(key)
-		r.keys("3")
-	}
-	r.idle(20 * time.Millisecond)
-	for _, call := range s.all() {
-		if !slices.Contains([]string{"status", "players", "settings", "logs", "follow", "completion"}, strings.Fields(call)[0]) {
-			t.Errorf("%s", call)
+		if _, cmd := r.m.Update(press(key)); cmd != nil || r.m.popup != nil || r.m.screen != settingsTab {
+			t.Errorf("%s does something here", key)
 		}
 	}
 	if !r.m.mouse {
@@ -644,6 +795,22 @@ func TestChangeFromOutside(t *testing.T) {
 	if strings.Contains(r.text(), "fuera de mcsctl") {
 		t.Error(r.text())
 	}
+
+	// By hand after it: the history says nothing of that value, so it is not ana.
+	s.settings(func(f *settingsFake) { f.put("max-players", "13", false) })
+	r.shows("‹ 13 ›", "! cambiado fuera de mcsctl")
+	r.hides("cambiado por ana")
+	// Back to 12 by hand: ana gave it that value, but before it was last read.
+	s.settings(func(f *settingsFake) { f.put("max-players", "12", false) })
+	r.shows("‹ 12 ›", "! cambiado fuera de mcsctl")
+	r.hides("cambiado por ana")
+	// The history can come after the values: it is who changed it, once it is said.
+	s.settings(func(f *settingsFake) { f.put("max-players", "14", true) })
+	r.shows("‹ 14 ›", "! cambiado fuera de mcsctl")
+	s.change(func() {
+		s.st.History = append([]state.Event{event(-time.Second, "luis", "setting", "max-players=14")}, s.st.History...)
+	})
+	r.shows("‹ 14 ›", "! cambiado por luis")
 }
 
 // The history says what was changed, also outside mcsctl, and how many times in a row.
@@ -675,7 +842,7 @@ func TestEditFile(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := inSettings(t, s, "en", 80, 24)
-	r.shows("e edit server.properties")
+	r.shows("e edit file")
 	var opened []string
 	write := func(text string) {
 		r.m.settings.runEditor = func(c *exec.Cmd, done tea.ExecCallback) tea.Cmd {
@@ -736,6 +903,17 @@ func TestEditFile(t *testing.T) {
 		t.Errorf("%q %v", kept, err)
 	}
 	os.RemoveAll(strings.TrimSuffix(opened[3], "/server.properties"))
+
+	// What lets in whoever finds the server is said, and it stays said.
+	s.settings(func(f *settingsFake) { f.files[api.SettingsProperties] = "white-list=true\nonline-mode=true\n" })
+	write("white-list=false\nonline-mode=false\n")
+	r.keys("e")
+	r.shows("Saved", "Without checking accounts, anyone can join", "Without the whitelist, anyone who finds the server can join.")
+	if !r.m.note.warn {
+		t.Errorf("%+v", r.m.note)
+	}
+	r.pass(time.Hour)
+	r.shows("Without the whitelist")
 }
 
 // Without a server there are only the settings of mcsctl, and it says why.
@@ -748,8 +926,11 @@ func TestSettingsWithoutServer(t *testing.T) {
 	r := inSettings(t, s, "en", 80, 24)
 	r.shows("Memory", "Language", "The settings of server.properties appear when there is a server: mcsctl setup")
 	r.fits(80, 24)
+	// It answers the key at once, with why, and asks the service for nothing.
 	r.keys("e")
-	r.idle(20 * time.Millisecond)
+	if !r.m.note.bad || !strings.Contains(r.m.note.text, "when there is a server") {
+		t.Errorf("%+v", r.m.note)
+	}
 	if n := s.called("file properties"); n != 0 {
 		t.Error("asks for a file that is not there")
 	}

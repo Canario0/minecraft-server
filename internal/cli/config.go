@@ -15,6 +15,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/settings"
 )
 
@@ -175,6 +176,9 @@ func (a *app) setSetting(ctx context.Context, key, value string) error {
 			return err
 		}
 		fmt.Fprintln(a.out, clean(a.label(it.Key)+": "+a.value(it)))
+		if text := settings.Opens(it.Key, it.Value); text != "" {
+			a.warn(text)
+		}
 		return nil
 	}
 }
@@ -226,6 +230,13 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 		case err == nil:
 			saved = true
 			a.say("cli.config_saved")
+			if name == api.SettingsProperties {
+				was, _ := instance.ParseProperties([]byte(f.Content))
+				is, _ := instance.ParseProperties(edited)
+				for _, text := range settings.Opened(was, is) {
+					a.warn(text)
+				}
+			}
 			return nil
 		case errors.As(err, &invalid) && invalid.Code == 400:
 			for _, m := range api.Messages(err) {
@@ -238,6 +249,11 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 			return err
 		}
 	}
+}
+
+// warn says what is to be known of something that was done.
+func (a *app) warn(key string) {
+	fmt.Fprintln(a.err, clean(a.text.T("cli.warning", a.text.T(key))))
 }
 
 // runEditor opens path in $VISUAL, $EDITOR, editor or vi, the first that there is.

@@ -18,6 +18,7 @@ import (
 type fakeSettings struct {
 	values map[string]string
 	config string // its path
+	props  string // the content of server.properties, which is not checked
 }
 
 func (f *fakeSettings) Settings() (api.Settings, error) {
@@ -53,11 +54,18 @@ func (f *fakeSettings) SetSetting(_ string, ch api.SettingChange) error {
 }
 
 func (f *fakeSettings) SettingsFile(name string) (api.SettingsFile, error) {
+	if name == api.SettingsProperties {
+		return api.SettingsFile{Name: name, Content: f.props, Revision: "p1"}, nil
+	}
 	data, rev, err := config.Read(f.config)
 	return api.SettingsFile{Name: name, Content: string(data), Revision: string(rev)}, err
 }
 
 func (f *fakeSettings) SaveSettingsFile(_ string, file api.SettingsFile) error {
+	if file.Name == api.SettingsProperties {
+		f.props = file.Content
+		return nil
+	}
 	err := config.Replace(f.config, config.Revision(file.Revision), []byte(file.Content))
 	if errors.Is(err, config.ErrChanged) {
 		return api.ErrSettingsChanged
@@ -104,6 +112,19 @@ func TestConfigCLI(t *testing.T) {
 	}
 	if code, out, _ := call("config", "set", "server.stop_timeout", "90s"); code != 0 || out != "Time to stop before offering to force: 90s\n" {
 		t.Errorf("set: %d %q", code, out)
+	}
+	// What lets in whoever finds the server is done, and said.
+	for key, warning := range map[string]string{
+		"online-mode": "Warning: Without checking accounts, anyone can join with someone else's name, an administrator's too.\n",
+		"white-list":  "Warning: Without the whitelist, anyone who finds the server can join.\n",
+	} {
+		code, out, errOut := call("config", "set", key, "false")
+		if code != 0 || !strings.Contains(out, ": false") || errOut != warning || b.settings.values[key] != "false" {
+			t.Errorf("%s: %d %q %q", key, code, out, errOut)
+		}
+		if code, _, errOut := call("config", "set", key, "true"); code != 0 || errOut != "" {
+			t.Errorf("%s on: %d %q", key, code, errOut)
+		}
 	}
 	if v := b.settings.values["max-players"]; v != "10" {
 		t.Errorf("max-players = %q", v)
@@ -164,7 +185,7 @@ func kept(t *testing.T, out string) string {
 }
 
 func TestConfigEdit(t *testing.T) {
-	_, path := settingsBackend(t)
+	b, path := settingsBackend(t)
 	t.Setenv("TMPDIR", t.TempDir()) // after the socket, whose path must be short
 	must(t, os.WriteFile(path, []byte(configBody), 0o664))
 
@@ -206,6 +227,16 @@ func TestConfigEdit(t *testing.T) {
 	editor(t, "true")
 	if code, out, _ := answering("", "config", "edit"); code != 0 || !strings.Contains(out, "No hay cambios") {
 		t.Errorf("%d %q", code, out)
+	}
+
+	// What lets in whoever finds the server is saved, and said.
+	t.Setenv("LC_ALL", "C")
+	b.settings.props = "white-list=true\nonline-mode=true\n"
+	editor(t, `printf 'white-list=false\nonline-mode=false\n' > "$1"`)
+	code, out, errOut = answering("", "config", "edit", "--properties")
+	if code != 0 || !strings.Contains(out, "Saved") || !strings.Contains(errOut, "Warning: Without the whitelist") ||
+		!strings.Contains(errOut, "Warning: Without checking accounts") || b.settings.props != "white-list=false\nonline-mode=false\n" {
+		t.Errorf("%d %q %q", code, out, errOut)
 	}
 	leftovers, _ := filepath.Glob(filepath.Join(os.TempDir(), "mcsctl-edit-*"))
 	if len(leftovers) != 0 {

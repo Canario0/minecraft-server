@@ -164,7 +164,7 @@ func (m *model) when(at time.Time) string {
 
 func (m *model) event(e state.Event) string {
 	text := m.happened(e)
-	if e.Count > 1 { // the same, again and again in a row
+	if e.Count > 1 { // the same, again and again (see state.Repeat)
 		text += " ×" + strconv.Itoa(e.Count)
 	}
 	return text

@@ -103,6 +103,27 @@ func Find(key string) (Item, bool) {
 	return Catalog[i], true
 }
 
+// Opens is the i18n key of what is said before a setting gets a value that lets in
+// whoever finds the server, or empty if the value does not.
+func Opens(key, value string) string {
+	if (key == "online-mode" || key == "white-list") && value == "false" {
+		return "settings.opens." + key
+	}
+	return ""
+}
+
+// Opened lists what is said of a change of server.properties from before to after,
+// for the settings that it turns to a value that lets in whoever finds the server.
+func Opened(before, after map[string]string) []string {
+	var said []string
+	for _, key := range []string{"online-mode", "white-list"} {
+		if text := Opens(key, after[key]); text != "" && Opens(key, before[key]) == "" {
+			said = append(said, text)
+		}
+	}
+	return said
+}
+
 // ChoiceLabel is the i18n key of the name of one of its choices.
 func (i Item) ChoiceLabel(choice string) string { return i.Label + "." + choice }
 

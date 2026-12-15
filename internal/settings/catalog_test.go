@@ -150,3 +150,24 @@ func TestUnknownSetting(t *testing.T) {
 		}
 	}
 }
+
+func TestOpens(t *testing.T) {
+	for _, c := range []struct{ key, value, want string }{
+		{"online-mode", "false", "settings.opens.online-mode"},
+		{"white-list", "false", "settings.opens.white-list"},
+		{"online-mode", "true", ""},
+		{"white-list", "true", ""},
+		{"motd", "false", ""},
+	} {
+		if got := Opens(c.key, c.value); got != c.want {
+			t.Errorf("Opens(%s, %s) = %q, want %q", c.key, c.value, got, c.want)
+		}
+	}
+	got := Opened(map[string]string{"online-mode": "true", "white-list": "false"}, map[string]string{"online-mode": "false", "white-list": "false"})
+	if len(got) != 1 || got[0] != "settings.opens.online-mode" {
+		t.Errorf("only what turns off: %q", got)
+	}
+	if got := Opened(map[string]string{"white-list": "true"}, map[string]string{}); got != nil {
+		t.Errorf("a setting that is not there: %q", got)
+	}
+}

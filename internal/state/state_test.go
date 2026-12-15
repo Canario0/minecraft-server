@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -227,22 +228,59 @@ func TestLaunchedIsACopy(t *testing.T) {
 // between: otherwise the history would move an old failure above what came after it.
 func TestRepeatOnlyInARow(t *testing.T) {
 	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	failed := func(min int) Event {
-		return Event{At: at.Add(time.Duration(min) * time.Minute), User: "ana", Action: "setting_failed", Detail: "motd=x: disk full"}
+	failed := func(min int, detail string) Event {
+		return Event{At: at.Add(time.Duration(min) * time.Minute), User: "ana", Action: "setting_failed", Detail: detail}
 	}
+	event := func(min int, action string) Event {
+		return Event{At: at.Add(time.Duration(min) * time.Minute), User: "luis", Action: action}
+	}
+	// What the daemon passes over: the starts and stops, and the failures of other keys.
+	over := func(key string) func(Event) bool {
+		return func(e Event) bool {
+			switch e.Action {
+			case "start", "stop", "restart", "kill":
+				return true
+			case "setting_failed":
+				return !strings.HasPrefix(e.Detail, key+"=")
+			}
+			return false
+		}
+	}
+	const motd, players = "motd=x: disk full", "max-players=9: disk full"
 	var s State
-	s.Repeat(failed(0))
-	s.Repeat(failed(1))
-	if len(s.History) != 1 || s.History[0].Count != 2 || !s.History[0].At.Equal(failed(1).At) {
+	s.Repeat(failed(0, motd), over("motd"))
+	s.Repeat(failed(1, motd), over("motd"))
+	if len(s.History) != 1 || s.History[0].Count != 2 || !s.History[0].At.Equal(failed(1, motd).At) {
 		t.Fatalf("in a row: %+v", s.History)
 	}
-	s.Record(Event{At: at.Add(2 * time.Minute), User: "luis", Action: "restart"})
-	s.Repeat(failed(3))
-	if len(s.History) != 3 || s.History[0].Count != 0 || s.History[1].Action != "restart" || s.History[2].Count != 2 {
-		t.Fatalf("with another in between: %+v", s.History)
+	for i, action := range []string{"restart", "stop", "start", "kill"} {
+		s.Record(event(2+i, action))
+		s.Repeat(failed(2+i, motd), over("motd"))
+		if s.History[0].Detail != motd || s.History[0].Count != 3+i || len(s.History) != 2+i {
+			t.Fatalf("with a %s in between: %+v", action, s.History)
+		}
 	}
-	s.Repeat(failed(4))
-	if len(s.History) != 3 || s.History[0].Count != 2 || s.History[2].Count != 2 {
-		t.Fatalf("in a row again: %+v", s.History)
+	// Two keys that fail at each launch are two events that count up.
+	s = State{}
+	for i := range 3 {
+		s.Record(event(10*i, "start"))
+		s.Repeat(failed(10*i+1, motd), over("motd"))
+		s.Repeat(failed(10*i+1, players), over("max-players"))
+	}
+	if len(s.History) != 5 || s.History[0].Detail != players || s.History[0].Count != 3 ||
+		s.History[1].Detail != motd || s.History[1].Count != 3 || s.History[2].Action != "start" {
+		t.Fatalf("two keys: %+v", s.History)
+	}
+	// A change of the setting in between ends it, and so does the same key failing
+	// with something else.
+	s.Record(Event{At: at.Add(time.Hour), User: "ana", Action: "setting", Detail: "motd=x"})
+	s.Repeat(failed(61, motd), over("motd"))
+	if len(s.History) != 7 || s.History[0].Count != 0 {
+		t.Fatalf("with a change in between: %+v", s.History)
+	}
+	s.Repeat(failed(62, "motd=x: read-only"), over("motd"))
+	s.Repeat(failed(63, motd), over("motd"))
+	if len(s.History) != 9 || s.History[0].Count != 0 {
+		t.Fatalf("with another failure of the same key in between: %+v", s.History)
 	}
 }

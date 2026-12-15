@@ -19,6 +19,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/settings"
 )
@@ -33,14 +34,15 @@ type settingsScreen struct {
 	// are asked: an answer older than the one shown says nothing new.
 	asks, shown int
 	asking      bool
-	again       bool // ask again as soon as the answer comes
+	again       bool      // ask again as soon as the answer comes
+	since       time.Time // of the newest event in the history when the settings shown were asked for
 
 	focus string // the key of the setting with the focus
 	top   int    // the first row seen, when not all of them fit
 
 	seen    map[string]string // the value of each one when it was last read
 	ours    map[string]string // the last value that was asked for here
-	changed map[string]string // changed since it was seen, not here: by whom, empty if outside mcsctl
+	changed map[string]change // changed since it was seen, not here
 	errs    map[string]string // why the last change of each one was refused
 
 	queue    []wanted // what waits for the change that is being saved
@@ -52,6 +54,13 @@ type settingsScreen struct {
 
 	// runEditor gives the terminal to the editor, and gets it back when it ends.
 	runEditor func(*exec.Cmd, tea.ExecCallback) tea.Cmd
+}
+
+// change is a value that a setting was seen to have, not from here, and the time from
+// which the history may say who gave it that value.
+type change struct {
+	value string
+	since time.Time
 }
 
 type wanted struct {
@@ -66,6 +75,7 @@ type settingEdit struct {
 	input    textinput.Model
 	sent     string // what is being saved, if sending
 	sending  bool
+	then     action // what to do once it is saved
 }
 
 type keptFile struct {
@@ -75,9 +85,10 @@ type keptFile struct {
 
 type (
 	settingsMsg struct {
-		id  int
-		s   api.Settings
-		err error
+		id    int
+		s     api.Settings
+		err   error
+		since time.Time // see settingsScreen.since
 	}
 	savedMsg struct {
 		id         int
@@ -85,6 +96,7 @@ type (
 		err        error
 		s          api.Settings // as they are after it
 		serr       error
+		since      time.Time
 	}
 	fileMsg struct {
 		f   api.SettingsFile
@@ -95,14 +107,15 @@ type (
 		err error
 	}
 	fileSavedMsg struct {
-		k   keptFile
-		err error
+		k      keptFile
+		err    error
+		opened []string // what is said of what it lets in, if it was saved
 	}
 )
 
 func newSettings() settingsScreen {
 	return settingsScreen{
-		seen: map[string]string{}, ours: map[string]string{}, changed: map[string]string{}, errs: map[string]string{},
+		seen: map[string]string{}, ours: map[string]string{}, changed: map[string]change{}, errs: map[string]string{},
 		runEditor: tea.ExecProcess,
 	}
 }
@@ -126,16 +139,24 @@ func (s *settingsScreen) load(m *model) tea.Cmd {
 	}
 	s.asking, s.again = true, false
 	s.asks++
-	id, ctx, b, limit := s.asks, m.ctx, m.b, m.t.call
+	id, ctx, b, limit, since := s.asks, m.ctx, m.b, m.t.call, newest(m)
 	return func() tea.Msg {
-		call, cancel := context.WithTimeout(ctx, limit)
-		defer cancel()
-		got, err := b.Settings(call)
-		if errors.Is(err, context.DeadlineExceeded) {
-			err = api.Fail(0, "cli.no_answer")
-		}
-		return settingsMsg{id, got, err}
+		var got api.Settings
+		err := within(ctx, limit, func(ctx context.Context) (err error) { got, err = b.Settings(ctx); return err })
+		return settingsMsg{id, got, err, since}
 	}
+}
+
+// within makes a call to the service that has limit to answer, so that one that does
+// not cannot hold what comes after it. It says when there was no answer.
+func within(ctx context.Context, limit time.Duration, call func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	err := call(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = api.Fail(0, "cli.no_answer")
+	}
+	return err
 }
 
 func (s *settingsScreen) update(m *model, msg tea.Msg) tea.Cmd {
@@ -145,7 +166,7 @@ func (s *settingsScreen) update(m *model, msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			s.err = msg.err
 		} else if msg.id > s.shown {
-			s.apply(m, msg.id, msg.s)
+			s.apply(msg.id, msg.s, msg.since)
 		}
 		if s.again {
 			return s.load(m)
@@ -164,31 +185,47 @@ func (s *settingsScreen) update(m *model, msg tea.Msg) tea.Cmd {
 
 // apply shows settings that have been read. A value that is not the one that was here,
 // and that was not asked for here, was changed by somebody else with mcsctl, or outside
-// it: from the game, or by hand in server.properties.
-func (s *settingsScreen) apply(m *model, id int, got api.Settings) {
+// it: from the game, or by hand in server.properties. Who it was is in the history,
+// after what it had when it was asked for the time before.
+func (s *settingsScreen) apply(id int, got api.Settings, since time.Time) {
 	s.shown, s.data, s.loaded, s.err = id, got, true, nil
 	for _, it := range got.Items {
 		if before, ok := s.seen[it.Key]; ok && before != it.Value && it.Value != s.ours[it.Key] {
-			s.changed[it.Key] = who(m, it.Key)
+			s.changed[it.Key] = change{it.Value, s.since}
 		}
 		s.seen[it.Key] = it.Value
 	}
+	s.since = since
 	if rows := s.rows(); len(rows) > 0 && !slices.ContainsFunc(rows, func(r shownSetting) bool { return r.it.Key == s.focus }) {
 		s.focus = rows[0].it.Key
 	}
 }
 
-// who changed a setting the last time, as the history says: empty if it was outside
-// mcsctl, which is also what a hand edit of the file while Minecraft is stopped is.
-func who(m *model, key string) string {
+// newest is the time of the newest event of the history, as the service tells it.
+func newest(m *model) time.Time {
+	if len(m.st.History) == 0 {
+		return time.Time{}
+	}
+	return m.st.History[0].At
+}
+
+// who gave a setting the value that it was seen to change to, as the history says:
+// empty if it was outside mcsctl, from the game or by hand in a file, as when the
+// history says nothing of it.
+func who(m *model, key string, c change) string {
 	it, _ := settings.Find(key)
+	set := key + "=" + c.value
 	for _, e := range m.st.History {
+		if !e.At.After(c.since) {
+			break
+		}
+		gave := e.Detail == set || strings.HasPrefix(e.Detail, set+";")
 		switch {
-		case e.Action == "setting" && strings.HasPrefix(e.Detail, key+"="):
+		case e.Action == "setting" && gave:
 			return e.User
 		case e.Action == "settings_file" && e.Detail == it.File:
 			return e.User
-		case e.Action == "setting_game" && strings.HasPrefix(e.Detail, key+"="):
+		case e.Action == "setting_game" && gave:
 			return ""
 		}
 	}
@@ -247,8 +284,8 @@ func (s *settingsScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 		if a := editKeys.action(name); a != none {
 			return m.do(a)
 		}
-		if name == "tab" || name == "\t" || name == "shift+tab" {
-			return nil // whoever writes leaves with Enter or Esc, and nothing is lost
+		if a := settingsKeys.action(name); a == settingDown || a == previousSetting {
+			return s.save(m, a) // and then moves, as from any other field
 		}
 		var cmd tea.Cmd
 		e.input, cmd = e.input.Update(k)
@@ -307,7 +344,7 @@ func (s *settingsScreen) do(m *model, a action) tea.Cmd {
 			s.begin(m, r)
 		}
 	case saveSetting:
-		return s.save(m)
+		return s.save(m, none)
 	case cancelSetting:
 		if s.edit != nil {
 			delete(s.errs, s.edit.key) // it was for what was being written
@@ -330,8 +367,8 @@ func (s *settingsScreen) step(m *model, r shownSetting, dir int) tea.Cmd {
 		}
 	case settings.Bool:
 		next = strconv.FormatBool(now != "true")
-		if r.it.Key == "online-mode" && next == "false" {
-			return m.open(offline{})
+		if settings.Opens(r.it.Key, next) != "" {
+			return m.open(opening{r.it.Key})
 		}
 	case settings.Int:
 		if n, err := strconv.Atoi(now); err == nil {
@@ -409,19 +446,25 @@ func (s *settingsScreen) begin(m *model, r shownSetting) {
 	m.note.text = ""
 }
 
-// save sends what has been written, against the file as it was when it began.
-func (s *settingsScreen) save(m *model) tea.Cmd {
+// save sends what has been written, against the file as it was when it began, and
+// then, once it is saved, does then: it moves to another field. If it is refused, what
+// was written stays, with why.
+func (s *settingsScreen) save(m *model, then action) tea.Cmd {
 	e := s.edit
-	if e == nil || e.sending {
+	if e == nil {
+		return nil
+	}
+	if e.sending {
+		e.then = then
 		return nil
 	}
 	value := e.input.Value()
 	r, _, ok := s.focused()
 	if ok && r.it.Key == e.key && value == r.set.Value && s.saving != e.key {
 		s.edit = nil
-		return nil
+		return s.moveOn(m, then)
 	}
-	e.sent, e.sending = value, true
+	e.sent, e.sending, e.then = value, true, then
 	return s.change(m, wanted{key: e.key, value: value, revision: e.revision})
 }
 
@@ -445,11 +488,14 @@ func (s *settingsScreen) next(m *model) tea.Cmd {
 		s.saving, s.savingTo, s.ours[w.key] = w.key, w.value, w.value
 		delete(s.changed, w.key)
 		s.asks++
-		id, ctx, b := s.asks, m.ctx, m.b
+		id, ctx, b, limit, since := s.asks, m.ctx, m.b, m.t.call, newest(m)
 		return func() tea.Msg {
-			err := b.SetSetting(ctx, api.SettingChange{Key: w.key, Value: w.value, Revision: w.revision})
-			got, serr := b.Settings(ctx)
-			return savedMsg{id, w.key, w.value, err, got, serr}
+			err := within(ctx, limit, func(ctx context.Context) error {
+				return b.SetSetting(ctx, api.SettingChange{Key: w.key, Value: w.value, Revision: w.revision})
+			})
+			var got api.Settings
+			serr := within(ctx, limit, func(ctx context.Context) (err error) { got, err = b.Settings(ctx); return err })
+			return savedMsg{id, w.key, w.value, err, got, serr, since}
 		}
 	}
 	return nil
@@ -459,7 +505,7 @@ func (s *settingsScreen) next(m *model) tea.Cmd {
 func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 	s.saving, s.savingTo = "", ""
 	if msg.serr == nil && msg.id > s.shown {
-		s.apply(m, msg.id, msg.s)
+		s.apply(msg.id, msg.s, msg.since)
 	}
 	e := s.edit
 	if e != nil && e.sending && e.key == msg.key && e.sent == msg.value {
@@ -468,12 +514,17 @@ func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 		e = nil // what is written is not what was saved
 	}
 	var invalid *api.Error
+	then := none
+	if e != nil {
+		then, e.then = e.then, none // if it is not saved, the person goes on from here
+	}
 	switch {
 	case msg.err == nil:
+		s.here(m, msg.key, msg.value)
 		if e != nil && e.input.Value() == msg.value {
 			s.edit = nil
+			return tea.Batch(s.moveOn(m, then), s.next(m))
 		}
-		s.here(m, msg.key, msg.value)
 	case errors.Is(msg.err, api.ErrSettingsChanged):
 		text := m.p.T("tui.settings.changed")
 		if e != nil {
@@ -493,6 +544,14 @@ func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 	return s.next(m)
 }
 
+// moveOn goes to another field after what was written is saved.
+func (s *settingsScreen) moveOn(m *model, then action) tea.Cmd {
+	if then == none {
+		return nil
+	}
+	return s.do(m, then)
+}
+
 // here is what a setting of this interface changes in it at once.
 func (s *settingsScreen) here(m *model, key, value string) {
 	switch key {
@@ -504,25 +563,27 @@ func (s *settingsScreen) here(m *model, key, value string) {
 	}
 }
 
-// offline asks before anybody can join with any name.
-type offline struct{}
+// opening asks before a setting lets in whoever finds the server: anybody with any
+// name, or anybody at all.
+type opening struct{ key string }
 
-func (offline) next(m *model) dialog {
-	if r, _, ok := m.settings.focused(); !ok || r.it.Key != "online-mode" || m.settings.value(r) != "true" {
+func (o opening) next(m *model) dialog {
+	if r, _, ok := m.settings.focused(); !ok || r.it.Key != o.key || settings.Opens(o.key, m.settings.value(r)) != "" {
 		return nil
 	}
-	return offline{}
+	return o
 }
 
-func (offline) sheet(m *model) sheet {
+func (o opening) sheet(m *model) sheet {
+	name := map[string]string{"online-mode": "online", "white-list": "whitelist"}[o.key]
 	return sheet{
-		id: "online-mode", title: m.p.T("tui.settings.online.title"), danger: true,
-		text: []para{{text: m.p.T("tui.settings.online.text")}, {}},
+		id: o.key, title: m.p.T("tui.settings." + name + ".title"), danger: true,
+		text: []para{{text: m.p.T(settings.Opens(o.key, "false"))}, {}},
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-			{label: m.p.T("tui.settings.online.yes"), danger: true, press: func(m *model) tea.Cmd {
+			{label: m.p.T("tui.settings." + name + ".yes"), danger: true, press: func(m *model) tea.Cmd {
 				m.close()
-				return m.settings.change(m, wanted{key: "online-mode", value: "false"})
+				return m.settings.change(m, wanted{key: o.key, value: "false"})
 			}},
 		},
 	}
@@ -538,9 +599,13 @@ func (s *settingsScreen) editFile(m *model) tea.Cmd {
 	if s.kept != nil {
 		return s.openEditor(*s.kept)
 	}
-	ctx, b := m.ctx, m.b
+	ctx, b, limit := m.ctx, m.b, m.t.call
 	return func() tea.Msg {
-		f, err := b.SettingsFile(ctx, api.SettingsProperties)
+		var f api.SettingsFile
+		err := within(ctx, limit, func(ctx context.Context) (err error) {
+			f, err = b.SettingsFile(ctx, api.SettingsProperties)
+			return err
+		})
 		return fileMsg{f, err}
 	}
 }
@@ -609,16 +674,27 @@ func (s *settingsScreen) edited(m *model, msg editedMsg) tea.Cmd {
 		s.keep(m, k, api.Fail(0, "cli.editor_failed", editor(), msg.err.Error()))
 		return nil
 	}
-	ctx, b := m.ctx, m.b
+	ctx, b, limit := m.ctx, m.b, m.t.call
 	f := k.f
 	f.Content = string(data)
-	return func() tea.Msg { return fileSavedMsg{k, b.SaveSettingsFile(ctx, f)} }
+	opened := openedBy(k.f.Content, f.Content)
+	return func() tea.Msg {
+		return fileSavedMsg{k, within(ctx, limit, func(ctx context.Context) error { return b.SaveSettingsFile(ctx, f) }), opened}
+	}
 }
 
 func (s *settingsScreen) fileSaved(m *model, msg fileSavedMsg) tea.Cmd {
 	if msg.err == nil {
 		s.kept = nil
 		os.RemoveAll(msg.k.dir)
+		if len(msg.opened) > 0 {
+			text := m.p.T("cli.config_saved")
+			for _, o := range msg.opened {
+				text += " " + m.p.T(o)
+			}
+			m.note = note{id: m.note.id + 1, text: text, warn: true} // it stays: it is a warning
+			return s.load(m)
+		}
 		return tea.Batch(m.good(m.p.T("cli.config_saved")), s.load(m))
 	}
 	s.keep(m, msg.k, msg.err)
@@ -627,6 +703,17 @@ func (s *settingsScreen) fileSaved(m *model, msg fileSavedMsg) tea.Cmd {
 		return s.load(m)
 	}
 	return nil
+}
+
+// openedBy is what is said of the settings that an edit of server.properties turns
+// to a value that lets in whoever finds the server.
+func openedBy(before, after string) []string {
+	was, _ := instance.ParseProperties([]byte(before))
+	is, err := instance.ParseProperties([]byte(after))
+	if err != nil {
+		return nil // it is not saved
+	}
+	return settings.Opened(was, is)
 }
 
 // keep says why what was written in the editor was not saved, and where it is.
@@ -659,7 +746,8 @@ func (s *settingsScreen) hints(m *model) []hint {
 		return append([]hint{editKeys.hint(saveSetting, m.p.T("tui.save"))},
 			append(m.escapeHint(), everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit")))...)
 	}
-	// What is done here goes first: the tabs and the server have other ways.
+	// What is done here goes first, and then the server, which is always shown; the
+	// file and the tabs have other ways.
 	hints := m.escapeHint()
 	if r, _, ok := s.focused(); ok {
 		hints = append(hints, hint{settingsKeys.pair(settingUp, settingDown), m.p.T("tui.move"), settingDown})
@@ -674,11 +762,11 @@ func (s *settingsScreen) hints(m *model) []hint {
 			hints = append(hints, settingsKeys.hint(settingEnter, m.p.T("tui.edit")))
 		}
 	}
+	hints = append(hints, everywhereKeys.hint(openMenu, m.p.T("tui.server")))
 	if s.data.Properties != "" {
 		hints = append(hints, settingsKeys.hint(editFile, m.p.T("tui.edit_file")))
 	}
-	return append(hints, hint{settingsKeys.span(openSummary, openSettings), m.p.T("tui.tabs"), goToTabs},
-		everywhereKeys.hint(openMenu, m.p.T("tui.server")), quitting)
+	return append(hints, hint{settingsKeys.span(openSummary, openSettings), m.p.T("tui.tabs"), goToTabs}, quitting)
 }
 
 // The columns of a row.
@@ -831,10 +919,12 @@ func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, r
 	if r.set.Note.Key != "" {
 		under(m.look.dim.Render("·"), m.p.M(r.set.Note))
 	}
-	if by, ok := s.changed[r.it.Key]; ok && by == "" {
-		under(m.look.yellow.Render("!"), m.p.T("tui.settings.outside"))
-	} else if ok {
-		under(m.look.yellow.Render("!"), m.p.T("tui.settings.by", plain(by)))
+	if c, ok := s.changed[r.it.Key]; ok {
+		if by := who(m, r.it.Key, c); by != "" {
+			under(m.look.yellow.Render("!"), m.p.T("tui.settings.by", plain(by)))
+		} else {
+			under(m.look.yellow.Render("!"), m.p.T("tui.settings.outside"))
+		}
 	}
 }
 
