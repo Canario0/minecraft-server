@@ -50,10 +50,11 @@ func late(t *testing.T, first int) (r *rig, answer func()) {
 	for r.m.console.asking == 0 {
 		r.keys("pgup")
 	}
+	held := *r.m.console.log.top // what that page goes before
 	return r, func() {
 		s.change(func() { delete(s.waits, "older") })
 		close(wait)
-		r.idle(30 * time.Millisecond)
+		r.until("the late page comes", func() bool { return slices.Contains(r.older, held) })
 	}
 }
 

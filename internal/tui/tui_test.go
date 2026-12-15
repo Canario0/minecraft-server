@@ -288,7 +288,9 @@ func TestSlowStatus(t *testing.T) {
 	r.until("it asks again", func() bool { return s.called("status") >= 2 })
 	answer := make(chan struct{})
 	s.change(func() { s.waits["status"], s.waits["restart"] = answer, answer })
-	r.idle(20 * time.Millisecond) // the one that was on its way, and the one that waits
+	// The one that was on its way comes, and the next one waits. Only one is asked at a
+	// time, so then no other can be on its way.
+	r.until("a question waits", func() bool { return s.holding() == 1 })
 	before := s.called("status")
 	for range 5 { // each one asks for the status, too
 		r.keys("r")
@@ -649,6 +651,11 @@ func TestStaleAgainAndAgain(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.keys("2")
 	r.shows("line 002999.")
+	// The first time it starts again at once, however long that takes here.
+	r.until("it asks again", func() bool {
+		r.keys("pgup")
+		return s.called("older") >= 2
+	})
 	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); r.idle(time.Millisecond) {
 		r.keys("pgup")
 	}
