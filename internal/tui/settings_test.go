@@ -1686,3 +1686,34 @@ func TestBarOfTheFirstFrame(t *testing.T) {
 		}
 	}
 }
+
+// A read asked for before a save answered can be from before the save, whether of the
+// values or of server.properties in the editor. It is not shown: the settings are read
+// again, and those are shown.
+func TestReadFromBeforeTheSave(t *testing.T) {
+	t.Parallel()
+	for _, file := range []bool{false, true} {
+		s := newService()
+		r := inSettings(t, s, "en", 80, 24)
+		r.toSetting("difficulty")
+		r.keys("right")
+		old := r.m.settings.load(r.m)().(settingsMsg) // asked before the save, and answered with what was
+		if file {
+			r.send(fileSavedMsg{})
+		} else {
+			saved := r.m.settings.send(r.m, nil)().(savedMsg)
+			saved.serr = errors.New("no answer") // the read after the save
+			r.send(saved)
+		}
+		reads := s.called("settings")
+		r.m.settings.data.Config = "as it was" // to tell whether the read from before is shown
+		r.send(old)
+		if r.m.settings.data.Config != "as it was" {
+			t.Errorf("file %v: the read from before is shown", file)
+		}
+		r.until("read again", func() bool { return s.called("settings") > reads && !r.m.settings.asking })
+		if r.m.settings.data.Config == "as it was" {
+			t.Errorf("file %v: not read again", file)
+		}
+	}
+}

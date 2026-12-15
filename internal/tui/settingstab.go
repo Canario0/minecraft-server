@@ -624,6 +624,8 @@ func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 	}
 	// What it read after saving is newer than what any read asked for before now has: one
 	// asked for while it was saved can be from before, and is not shown when it comes.
+	// If it could not read, the settings are read again, and that is shown.
+	s.shown = s.asks
 	if msg.serr == nil {
 		s.apply(s.asks, msg.s, msg.since)
 	}
@@ -909,6 +911,7 @@ func (s *settingsScreen) edited(m *model, msg editedMsg) tea.Cmd {
 }
 
 func (s *settingsScreen) fileSaved(m *model, msg fileSavedMsg) tea.Cmd {
+	s.shown = s.asks // as in saved: what was asked for before can be from before the save
 	if msg.err == nil {
 		s.kept = nil
 		os.RemoveAll(msg.k.dir)
