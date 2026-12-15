@@ -268,7 +268,11 @@ func TestCheckNeedsAnAnswer(t *testing.T) {
 	for body, said := range map[string]string{
 		"exit 0": "", "echo garbage": "garbage", "echo mcsctl: handoff accepted; echo more": "mcsctl: handoff accepted\nmore", "yes": "",
 	} {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		limit := time.Minute // they end by themselves
+		if body == "yes" {
+			limit = time.Second
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
 		defer cancel()
 		err := Check(ctx, writeScript(t, body, 0o755), Payload{})
 		require(t, err != nil && len(err.Error()) < 2*maxOutput, "%s: err = %.200v", body, err)
@@ -423,9 +427,10 @@ func TestCheckStopsHungBinary(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	// The shell's own child keeps the output pipe open after the shell is killed.
-	err := Check(ctx, writeScript(t, "sleep 8; exit 0", 0o755), Payload{})
+	// Waiting for it would take five minutes, far more than a loaded machine needs.
+	err := Check(ctx, writeScript(t, "sleep 300; exit 0", 0o755), Payload{})
 	require(t, errors.Is(err, context.DeadlineExceeded), "err = %v", err)
-	require(t, time.Since(start) < 5*time.Second, "took %v", time.Since(start))
+	require(t, time.Since(start) < 30*time.Second, "took %v", time.Since(start))
 }
 
 func closesOnExec(t *testing.T, f *os.File) bool {

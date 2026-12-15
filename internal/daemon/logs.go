@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -69,7 +70,7 @@ var errCommands = errors.New("cannot show the commands")
 // stopped, and leave. It does not wait long for those that do not read.
 func (d *daemon) drainFollowers() {
 	close(d.stopped)
-	for end := time.Now().Add(drain); d.sent.count() > 0 && time.Now().Before(end); {
+	for end := time.Now().Add(cmp.Or(d.o.drain, drain)); d.sent.count() > 0 && time.Now().Before(end); {
 		time.Sleep(5 * time.Millisecond)
 	}
 }

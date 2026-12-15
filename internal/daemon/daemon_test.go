@@ -866,7 +866,11 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	r.until("running")
 	restarted := make(chan error, 1)
 	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{Now: true}) }()
-	<-exited
+	select {
+	case <-exited:
+	case err := <-restarted:
+		t.Fatalf("the restart ended before Java did: %v", err)
+	}
 	releaseDuring(release)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
 	if err != nil || k.Outcome != api.Ended {
@@ -1200,6 +1204,16 @@ func TestShutdownAnswersWhoeverWaits(t *testing.T) {
 	_, r, started := waiting(t)
 	r.shutdown()
 	wantKey(t, <-started, "supervisor.shutting_down")
+}
+
+// The start can see that the server stopped before it sees why: it was cut short.
+func TestACutStartSaysWhy(t *testing.T) {
+	r := newMachine(t).boot()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(supervisor.ErrShuttingDown)
+	op := &operation{name: opStart, ctx: ctx}
+	wantKey(t, r.d.outcome(op, supervisor.ErrStartCancelled), "supervisor.shutting_down")
+	r.shutdown()
 }
 
 func TestShutdownDoesNotWaitForever(t *testing.T) {

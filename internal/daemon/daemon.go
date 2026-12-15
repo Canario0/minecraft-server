@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -78,6 +79,11 @@ type options struct {
 	// freeMemory is how much memory can still be used, if it is known. nil is that of
 	// the machine.
 	freeMemory func() (uint64, bool)
+	// playersLimit replaces the one of find if it is not zero, and waiting runs when
+	// somebody begins to wait for the players; only for tests.
+	playersLimit time.Duration
+	waiting      func()
+	drain        time.Duration // replaces drain if it is not zero; only for tests
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -219,6 +225,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	if err != nil {
 		return nil, err
 	}
+	d.ops.settled = func() bool { return d.sup.Snapshot().Phase != supervisor.Starting }
 	d.http = api.NewServer(d, d.log)
 	if in == nil {
 		d.finishSetup() // before anything looks at the server
@@ -430,7 +437,7 @@ func (d *daemon) notify(state string) {
 func (d *daemon) shutdown() {
 	timeout := max(d.o.leastToSave, d.settings.current().Server.StopTimeout)
 	// The world may need longer to be saved than what the unit allows.
-	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+drain+margin)/time.Microsecond)
+	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+cmp.Or(d.o.drain, drain)+margin)/time.Microsecond)
 	d.notify("STOPPING=1\nEXTEND_TIMEOUT_USEC=" + strconv.FormatUint(extend, 10))
 	d.log.Print("shutting down")
 	opDone := d.ops.close() // before the listener, so that accept knows why it ends

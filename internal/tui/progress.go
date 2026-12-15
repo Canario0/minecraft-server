@@ -144,7 +144,9 @@ func (f *progress) look(m *model) {
 		return
 	case f.mine && !f.began: // what the service does is still from before
 		return
-	case other != nil: // it has taken the place of this one
+	case other != nil && f.forced == "": // it has taken the place of this one
+		// After a force, what it did is the end of this, also if a restart is between its
+		// halves: it finds no Java and launches none.
 		f.take(m)
 		if !f.mine && f.by != "" {
 			f.note, f.by = m.p.T("tui.follow.now_"+f.name, f.by), ""

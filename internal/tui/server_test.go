@@ -709,6 +709,9 @@ func TestForceBetweenRestartHalvesSaysStopped(t *testing.T) {
 		r.idle(10 * time.Millisecond)
 		close(answer)
 		r.until("it is answered", func() bool { return len(r.m.ops) == 0 })
+		// A status that still has the restart comes after the answer.
+		after := r.m.polls
+		r.until("a status after the answer", func() bool { return r.m.looked > after })
 		s.change(func() {
 			s.st.History = append([]state.Event{{At: time.Now(), User: "eva", Action: "stop"}}, s.st.History...)
 		})

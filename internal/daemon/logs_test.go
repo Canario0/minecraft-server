@@ -275,6 +275,8 @@ func TestShutdownWaitsForFollowers(t *testing.T) {
 	m.install()
 	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "logs"), 0o755))
 	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "logs", "latest.log"), []byte(strings.Repeat("old\n", 20000)), 0o644))
+	// Whether it waits, not how long: that is TestShutdownWithAStalledFollower.
+	m.o.drain = time.Hour
 	r := m.boot()
 	r.until("running")
 	var n int

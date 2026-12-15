@@ -248,7 +248,7 @@ func (m *machine) stops() int {
 // refusesAnother checks that a second service does not start.
 func (s *service) refusesAnother() {
 	s.m.t.Helper()
-	ctx, cancel := context.WithTimeout(s.m.t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(s.m.t.Context(), 30*time.Second) // which it should not take
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program(oldVersion), "serve")
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) } // if it did start
@@ -864,7 +864,8 @@ func TestAskingForPlayersDuringAHandoff(t *testing.T) {
 	must(t, err)
 	begin := time.Now()
 	st, err := r.StatusWithPlayers(t.Context())
-	if took := time.Since(begin); err != nil || st.Players == nil || st.Players.Online != 1 || st.Players.Names != nil || took > 500*time.Millisecond {
+	// Waiting for the handoff would be for ever: until resume, below.
+	if took := time.Since(begin); err != nil || st.Players == nil || st.Players.Online != 1 || st.Players.Names != nil || took > 5*time.Second {
 		t.Errorf("%+v %v after %v", st.Players, err, took)
 	}
 	if _, err := r.Command(t.Context(), "say hi"); err == nil || api.Messages(err)[0].Key != "supervisor.handing_over" {
@@ -892,7 +893,8 @@ func TestClientsDuringTheCheck(t *testing.T) {
 		}
 	}
 	begin := time.Now()
-	if st := s.status(); st.Version != oldVersion || time.Since(begin) > time.Second {
+	// Waiting for the check would be for ever: until LATE_GO.
+	if st := s.status(); st.Version != oldVersion || time.Since(begin) > 5*time.Second {
 		t.Errorf("%+v", st)
 	}
 	s.answers()
@@ -1312,7 +1314,7 @@ func TestNobodyWaitsForAFailedTakeOver(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.writeConfig("[server]\nstop_timeout = \"400s\"\n")
-	m.fake("slow-stop", "6s")
+	m.fake("slow-stop", "20s") // far longer than what a client may wait below, also on a loaded machine
 	s := m.serveRunning()
 	notified := filepath.Join(filepath.Dir(m.p.StateDir), "n")
 	l, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: notified, Net: "unixgram"})
@@ -1322,7 +1324,7 @@ func TestNobodyWaitsForAFailedTakeOver(t *testing.T) {
 	s.signal(syscall.SIGHUP)
 	eventually(t, "the new program starts", func() bool { _, err := os.Stat(s.begun); return err == nil })
 	for range 5 { // the first ones connect before it fails
-		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second) // waiting for the save would fail
 		if _, err := s.Status(ctx); err != api.ErrNoDaemon && err != api.ErrInterrupted {
 			t.Errorf("a client got %v", err)
 		}
@@ -1338,7 +1340,7 @@ func TestNobodyWaitsForAFailedTakeOver(t *testing.T) {
 		t.Error("this test is too slow: Minecraft has already ended")
 	}
 	b := make([]byte, 100)
-	l.SetReadDeadline(time.Now().Add(time.Second))
+	l.SetReadDeadline(time.Now().Add(10 * time.Second)) // only if it never comes
 	if n, err := l.Read(b); err != nil || string(b[:n]) != "STOPPING=1\nEXTEND_TIMEOUT_USEC=410000000" {
 		t.Errorf("systemd was told %q %v", b[:n], err)
 	}

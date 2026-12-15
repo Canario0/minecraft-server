@@ -218,6 +218,9 @@ func TestConcurrentRequestsShareTheList(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana", "Luis")
+	var waiting atomic.Int64
+	m.o.waiting = func() { waiting.Add(1) }
+	m.o.playersLimit = time.Hour // the ping is held until all of them wait
 	r := m.boot()
 	r.until("running")
 	hold := make(chan struct{})
@@ -227,7 +230,7 @@ func TestConcurrentRequestsShareTheList(t *testing.T) {
 	for range 50 {
 		all.Go(func() { r.want(2, "Ana", "Luis") })
 	}
-	time.Sleep(300 * time.Millisecond) // so that all of them arrive
+	eventually(t, "all of them wait", func() bool { return waiting.Load() == 50 })
 	close(hold)
 	all.Wait()
 	g.wantLists(1)
@@ -259,7 +262,9 @@ func TestLateListIsNotUsed(t *testing.T) {
 	for range 3 {
 		start := time.Now()
 		r.want(1)
-		if took := time.Since(start); took > time.Second {
+		// It gives up on the list after playersLimit. Waiting for it would be for
+		// ever: until end, below.
+		if took := time.Since(start); took > playersLimit+5*time.Second {
 			t.Errorf("it took %v", took)
 		}
 	}
@@ -325,6 +330,7 @@ func (r *running) freeze() (thaw func()) {
 		stdin.Close()
 	})
 	must(r.t, syscall.Kill(pid, syscall.SIGSTOP))
+	eventually(r.t, "it stops", func() bool { return stopped(pid) })
 	return func() { r.t.Helper(); must(r.t, syscall.Kill(pid, syscall.SIGCONT)) }
 }
 
@@ -428,11 +434,14 @@ func TestStatusFast(t *testing.T) {
 	defer l.Close()
 	m.install()
 	m.gameAt(l.Addr().String())
+	// What it must not wait for is the answer to a command, which takes maxReply: far
+	// from what the ping and playersLimit take, half a second and less than one.
+	m.o.maxReply = time.Hour
 	r := m.boot()
 	r.until("running")
 	start := time.Now()
 	p := r.players()
-	if took := time.Since(start); took > time.Second || p != nil {
+	if took := time.Since(start); took > 10*time.Second || p != nil {
 		t.Errorf("%v %+v", took, p)
 	}
 }
@@ -660,4 +669,23 @@ func TestForeignFilesSkipLostAndFound(t *testing.T) {
 	if n, _ := countForeignOf(t.Context(), dir, me+1, me+2); n != 6 {
 		t.Errorf("%d foreign files when root does not own it", n)
 	}
+}
+
+// stopped reports whether every thread of pid has stopped. A SIGSTOP only asks for it:
+// the threads stop when they next run, and meanwhile they still read.
+func stopped(pid int) bool {
+	tasks, err := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	if err != nil { // no /proc: ps says it for the whole process
+		out, err := exec.Command("ps", "-o", "state=", "-p", strconv.Itoa(pid)).Output()
+		return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "T")
+	}
+	for _, task := range tasks {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%s/stat", pid, task.Name()))
+		// The state follows the name, which is in parentheses and may have spaces.
+		i := strings.LastIndexByte(string(stat), ')')
+		if err != nil || i < 0 || i+2 >= len(stat) || stat[i+2] != 'T' {
+			return false
+		}
+	}
+	return true
 }

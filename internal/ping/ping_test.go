@@ -91,6 +91,8 @@ func TestPing(t *testing.T) {
 
 func TestPingHostile(t *testing.T) {
 	good := packet(`{"players":{"max":20,"online":3}}`)
+	// It would take a minute: much longer than the limit below.
+	slow := packet(`{"players":{"max":20,"online":3},"description":"` + strings.Repeat("x", 1200) + `"}`)
 	for name, talk := range map[string]func(net.Conn){
 		"2 GiB":            send(append(varint(2<<30), 0)),
 		"too big":          send(varint(maxResponse + 1)),
@@ -111,7 +113,7 @@ func TestPingHostile(t *testing.T) {
 		"negative max":     send(packet(`{"players":{"max":-20,"online":1}}`)),
 		"huge":             send(packet(`{"players":{"max":20,"online":99999999999}}`)),
 		"wrong type":       send(packet(`{"players":{"max":20,"online":"3"}}`)),
-		"one byte at time": func(c net.Conn) { trickle(c, good[:len(good)-1]) },
+		"one byte at time": func(c net.Conn) { trickle(c, slow[:len(slow)-1]) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			addr := server(t, "tcp", "127.0.0.1:0", talk)
@@ -124,7 +126,9 @@ func TestPingHostile(t *testing.T) {
 			if err == nil || got != (Result{}) {
 				t.Errorf("%+v %v", got, err)
 			}
-			if took > time.Second {
+			// Ten times the limit, which a loaded machine can take; what never ends
+			// goes on for longer.
+			if took > 10*timeout {
 				t.Errorf("it took %v", took)
 			}
 			if n := after.TotalAlloc - before.TotalAlloc; n > 8<<20 {
@@ -152,6 +156,8 @@ func TestPingLargestAnswer(t *testing.T) {
 }
 
 func TestPingCancelled(t *testing.T) {
+	defer func(d time.Duration) { timeout = d }(timeout)
+	timeout = time.Minute // so that only the cancel can end it soon
 	ctx, cancel := context.WithCancel(t.Context())
 	addr := server(t, "tcp", "127.0.0.1:0", func(c net.Conn) { cancel(); io.Copy(io.Discard, c) })
 	start := time.Now()
