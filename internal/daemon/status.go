@@ -31,6 +31,9 @@ func (d *daemon) Status(players bool) api.Status {
 	}
 	if snap.PID != 0 {
 		st.MaxHeapBytes = d.heap.Load()
+		if d.javaUpdated(snap.PID) {
+			st.Warnings = append(st.Warnings, i18n.Message{Key: "daemon.java_updated"})
+		}
 	}
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	switch {

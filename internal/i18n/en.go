@@ -137,6 +137,7 @@ var en = map[string]string{
 	"daemon.binary_changes":         "the installed mcsctl does not stop changing",
 	"daemon.reload_console":         "Minecraft does not read or answer the commands that it was sent",
 	"daemon.reload_waiting":         "the installed mcsctl is waiting to take over until Minecraft finishes starting or stopping, or until another operation ends. If Minecraft does not finish stopping, you can end it without saving what is left: mcsctl stop --force",
+	"daemon.java_updated":           "Java was updated while Minecraft was running. Restart it when it suits you: mcsctl restart",
 	"daemon.reload_log":             "the last messages about Minecraft cannot be written to the log of mcsctl",
 	"daemon.reload_prepare":         "mcsctl cannot prepare the change: %s",
 	"daemon.handover_unreadable":    "this version cannot read what the mcsctl before it passes on",
