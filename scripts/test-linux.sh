@@ -26,7 +26,8 @@ limits() { echo "== at most $(peak memory.peak) bytes of memory and $(peak pids.
 # A test that hangs panics after the timeout, but not if go test itself cannot run, as
 # when it is stopped or the container is out of memory. Then this shows every process,
 # the limits and the stacks of the tests, well before the limit of the job, and ends
-# them. It runs as root, where the tests cannot stop or kill it.
+# all but this script, which goes on. It runs in a session of its own, as root: no test
+# reaches it with a signal to its group or, as tester, to all.
 deadline=1200 # seconds
 watchdog() {
 	sleep $deadline
@@ -38,15 +39,24 @@ watchdog() {
 	echo "== memory events: $(tr '\n' ' ' </sys/fs/cgroup/memory.events 2>/dev/null)"
 	limits
 	# The tests show their stacks with SIGQUIT, also those that were stopped, once
-	# they go on.
+	# they go on. By their command: without SYS_PTRACE, /proc/PID/exe of another
+	# user cannot be read.
 	for p in /proc/[0-9]*; do
-		case $(readlink "$p/exe" 2>/dev/null) in *.test) kill -QUIT "${p#/proc/}" ;; esac
+		case $(tr '\0' '\n' <"$p/cmdline" 2>/dev/null | head -n 1) in *.test) kill -QUIT "${p#/proc/}" ;; esac
 	done
 	kill -CONT -1
 	sleep 60 # for go test to show the stacks
-	kill -KILL -1
+	echo "== the watchdog ends what is left of the tests"
+	for p in /proc/[0-9]*; do
+		case ${p#/proc/} in 1 | $$ | $script) ;; *) kill -KILL "${p#/proc/}" 2>/dev/null ;; esac
+	done
 }
-watchdog &
+if [ "${1-}" = watchdog ]; then
+	script=$2
+	watchdog
+	exit
+fi
+setsid sh "$0" watchdog $$ &
 watcher=$!
 
 useradd --create-home tester || exit 1
@@ -89,5 +99,5 @@ if ! grep -qE '^--- PASS: TestGenerateCancelled ' "$out"; then
 fi
 
 limits
-kill $watcher
+kill $watcher 2>/dev/null # unless it has ended
 exit $failed
