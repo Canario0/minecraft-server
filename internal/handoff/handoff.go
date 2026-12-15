@@ -155,11 +155,13 @@ func setCloseOnExec(f *os.File, on bool) (uintptr, error) {
 
 // Inherited returns what the previous process passed to Exec, or a nil payload
 // if this process was started normally. Call it once, before starting any
-// other process: until then the files would leak into it.
+// other process: until then the files would leak into it, and so would anything
+// else that this process was started with.
 //
 // With an error the payload has what could be read. Dismiss its guard when the child
 // is taken care of, and not if that fails.
 func Inherited() (*Payload, map[string]*os.File, error) {
+	keepToItself()
 	raw, ok := os.LookupEnv(envVar)
 	if !ok {
 		return nil, nil, nil
