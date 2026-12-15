@@ -16,6 +16,9 @@ var es = map[string]string{
 	"config.inline_table":        "%s es una tabla en línea; edita el fichero a mano para cambiarla",
 	"config.not_applied":         "la edición no cambió %s",
 	"config.last_valid_unusable": "la copia guardada de los últimos ajustes válidos en %s no sirve (%s); se usan los valores por defecto",
+	"config.symlink":             "%s es un enlace simbólico; mcsctl solo lee sus ajustes de un fichero normal",
+	"config.not_regular":         "%s no es un fichero normal; mcsctl solo lee sus ajustes de uno",
+	"config.too_big":             "%s ocupa más de %s, así que no pueden ser los ajustes de mcsctl",
 
 	"instance.unreadable":           "no se puede leer %s: %s",
 	"instance.no_manifest":          "no existe la ficha del servidor %s",

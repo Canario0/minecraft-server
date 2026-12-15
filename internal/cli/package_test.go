@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestPackageNotes(t *testing.T) {
@@ -47,6 +49,23 @@ func TestPackageNotesFollowTheSettings(t *testing.T) {
 	t.Setenv("LC_ALL", "es_ES.UTF-8")
 	if _, out, _ := call("package-note", "next"); !strings.Contains(out, "type mcsctl") {
 		t.Errorf("%q", out)
+	}
+}
+
+// The scripts of the package run as root, and the folder of the settings is open to the
+// account of the service: what it leaves there must not stop an install.
+func TestPackageNotesWithSettingsThatAreNotAFile(t *testing.T) {
+	p := place(t)
+	must(t, syscall.Mkfifo(p.Config, 0o644))
+	done := make(chan string, 1)
+	go func() { _, out, _ := call("package-note", "next"); done <- out }()
+	select {
+	case out := <-done:
+		if !strings.Contains(out, "type mcsctl") {
+			t.Errorf("%q", out)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("it waits for the named pipe")
 	}
 }
 
