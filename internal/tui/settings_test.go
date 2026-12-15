@@ -1700,6 +1700,10 @@ func TestReadFromBeforeTheSave(t *testing.T) {
 		r := inSettings(t, s, "en", 80, 24)
 		r.toSetting("difficulty")
 		r.keys("right")
+		// A status asks for the settings again, so one read can be under way, as here:
+		// until it is answered, load asks for nothing and returns nil.
+		r.run(r.m.settings.load(r.m))
+		r.until("no read under way", func() bool { return !r.m.settings.asking })
 		old := r.m.settings.load(r.m)().(settingsMsg) // asked before the save, and answered with what was
 		if file {
 			r.send(fileSavedMsg{})
