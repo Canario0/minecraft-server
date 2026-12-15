@@ -702,3 +702,54 @@ func stopped(pid int) bool {
 	}
 	return true
 }
+
+// The names that a line can complete are those of the whitelist and of the players
+// that the server has seen, each once, and only names that Minecraft takes.
+func TestKnownPlayers(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
+		t.Errorf("without files: %q, %v", names, err)
+	}
+	write := func(name, text string) {
+		must(t, os.WriteFile(filepath.Join(m.p.ServerDir, name), []byte(text), 0o644))
+	}
+	write("whitelist.json", `[{"uuid": "1", "name": "Ana"}, {"uuid": "2", "name": "Pepe_2"}]`)
+	write("usercache.json", `[{"name": "Luis", "uuid": "3", "expiresOn": "2027-01-15 10:00:00 +0000"},
+		{"name": "Ana", "uuid": "1"}, {"name": "x\u001b[2Jy"}, {"name": "far_too_long_a_name"}, {"name": ""}, {"name": "a b"}]`)
+	names, err := r.KnownPlayers(t.Context())
+	if err != nil || !slices.Equal(names, []string{"Ana", "Luis", "Pepe_2"}) {
+		t.Errorf("got %q, %v", names, err)
+	}
+	// What cannot be read is left out.
+	write("usercache.json", `{"not": "a list"`)
+	if names, err := r.KnownPlayers(t.Context()); err != nil || !slices.Equal(names, []string{"Ana", "Pepe_2"}) {
+		t.Errorf("got %q, %v", names, err)
+	}
+	write("whitelist.json", strings.Repeat(" ", 5<<20)+`[{"name": "Big"}]`)
+	if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
+		t.Errorf("got %q, %v", names, err)
+	}
+	// A named pipe is not waited for, and a link is not followed. Why a file gives no
+	// names is said once, until it changes.
+	whitelist, cache := filepath.Join(m.p.ServerDir, "whitelist.json"), filepath.Join(m.p.ServerDir, "usercache.json")
+	must(t, os.Remove(whitelist))
+	must(t, syscall.Mkfifo(whitelist, 0o644))
+	elsewhere := filepath.Join(t.TempDir(), "cache.json")
+	must(t, os.WriteFile(elsewhere, []byte(`[{"name": "Linked"}]`), 0o644))
+	must(t, os.Remove(cache))
+	must(t, os.Symlink(elsewhere, cache))
+	logged := len(m.logged())
+	for range 3 {
+		if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
+			t.Errorf("fifo and link: %q, %v", names, err)
+		}
+	}
+	for _, file := range []string{whitelist, cache} {
+		if n := strings.Count(m.logged()[logged:], "cannot read the names in "+file); n != 1 {
+			t.Errorf("%s: said %d times in\n%s", file, n, m.logged())
+		}
+	}
+}

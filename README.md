@@ -230,8 +230,12 @@ series, with the newest stable one chosen. ↓ and PgDn go on into the older one
 are asked for as they come near; Home and End go to the newest and the oldest. Nothing is
 written: `mcsctl setup --version` takes any version.
 
-The Console is a shell: Tab completes a command (again for the next candidate, Esc to
-undo, Enter to keep it; the next Enter sends the line), ↑ and ↓ bring back the commands
+The Console is a shell: Tab completes a command and its arguments, as the installed game
+allows: values such as `creative`, ids such as `minecraft:diamond` (with or without
+`minecraft:`), and the players of the whitelist, those who have played, and the selectors
+`@p @a @r @s` (and `@e @n` where any entity goes). Again for the next candidate, Esc to
+undo, Enter to keep it; the next Enter sends the line. Where nothing completes what goes there, such as coordinates, Tab
+says what it is (`<x> <y> <z>`) and writes nothing. ↑ and ↓ bring back the commands
 sent before, and digits are text. Shift+Tab leaves it for the tabs, and the bar always says
 so. Its log scrolls
 with PgUp / PgDn (on a Mac, Fn+↑ / Fn+↓), Shift+↑ / Shift+↓, and Ctrl+End (Ctrl+Fn+→) goes

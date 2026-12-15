@@ -61,6 +61,7 @@ type fakeBackend struct {
 	follow   func(ctx context.Context, emit func(logs.Line) error) error // also for searches
 	// completion is what it answers, and wanted counts the questions.
 	completion atomic.Pointer[complete.Data]
+	known      atomic.Pointer[[]string]
 	wanted     atomic.Int32
 }
 
@@ -109,6 +110,13 @@ func (b *fakeBackend) Kill(user string, o KillOptions) (Killed, error) {
 func (b *fakeBackend) Command(user, line string) ([]string, error) {
 	return b.lines, b.do("command "+line, user)
 }
+func (b *fakeBackend) KnownPlayers() []string {
+	if names := b.known.Load(); names != nil {
+		return *names
+	}
+	return nil
+}
+
 func (b *fakeBackend) Completion() *complete.Data {
 	b.wanted.Add(1)
 	return b.completion.Load()
@@ -375,6 +383,28 @@ func TestCompletion(t *testing.T) {
 	old.listen(t)
 	if d, err := Dial(old.socket).Completion(t.Context()); d != nil || err != nil {
 		t.Errorf("older service: %+v, %v", d, err)
+	}
+	if names, err := Dial(old.socket).KnownPlayers(t.Context()); names != nil || err != nil {
+		t.Errorf("older service: %q, %v", names, err)
+	}
+}
+
+func TestKnownPlayers(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if names, err := c.KnownPlayers(t.Context()); len(names) != 0 || err != nil {
+		t.Errorf("none: %q, %v", names, err)
+	}
+	if _, body := s.raw(t, "GET", "/v1/players/known", "", nil); !strings.Contains(body, `"names":[]`) {
+		t.Errorf("none: %s", body)
+	}
+	b.known.Store(&[]string{"Ana", "Luis"})
+	if names, err := c.KnownPlayers(t.Context()); !slices.Equal(names, []string{"Ana", "Luis"}) || err != nil {
+		t.Errorf("got %q, %v", names, err)
+	}
+	if resp, _ := s.raw(t, "POST", "/v1/players/known", "", nil); resp.StatusCode != 405 {
+		t.Errorf("POST: %d", resp.StatusCode)
 	}
 }
 

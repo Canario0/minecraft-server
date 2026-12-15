@@ -122,10 +122,13 @@ func run(ctx context.Context, p paths.Paths, version string, o options) error {
 }
 
 type daemon struct {
-	o       options
-	p       paths.Paths
-	version string
-	log     *log.Logger
+	// namesSaid is why each file of names gave none, the last time that the log said
+	// it, so that it says it once, and again only if it changes.
+	namesSaid sync.Map
+	o         options
+	p         paths.Paths
+	version   string
+	log       *log.Logger
 
 	lock     *os.File // held until the end
 	listener *net.UnixListener

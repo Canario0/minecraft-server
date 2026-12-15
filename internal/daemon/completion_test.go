@@ -74,8 +74,8 @@ func TestCompletionAfterFirstDone(t *testing.T) {
 	if err != nil || data == nil || data.Game != "26.3" {
 		t.Fatalf("got %+v, %v", data, err)
 	}
-	if start, got := data.Complete("whitelist a", nil); start != 10 || !slices.Equal(got, []string{"add"}) {
-		t.Errorf("whitelist: %d %q", start, got)
+	if r := data.Complete("whitelist a", nil); r.Start != 10 || !slices.Equal(r.Candidates.Slice(), []string{"add"}) {
+		t.Errorf("whitelist: %+v", r)
 	}
 	calls := m.reportCalls()
 	if len(calls) != 1 {
@@ -183,7 +183,8 @@ func TestCompletionWaitsForMemory(t *testing.T) {
 	m.nothingLeft()
 }
 
-// A cache that cannot be read is said once, removed, and learnt again.
+// A cache that cannot be read, or that an older mcsctl kept, is said once, removed,
+// and learnt again.
 func TestBrokenCacheIsLearntAgain(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -197,6 +198,9 @@ func TestBrokenCacheIsLearntAgain(t *testing.T) {
 	for i, spoil := range []func(){
 		func() { must(t, os.WriteFile(cache, []byte(`{"game":"26.3","root":`), 0o640)) },
 		func() { must(t, os.Chmod(cache, 0)) },
+		func() {
+			must(t, os.WriteFile(cache, []byte(`{"game":"26.3","root":{"n":"","c":[{"n":"list","l":true}]},"registries":{}}`), 0o640))
+		},
 	} {
 		spoil()
 		before := strings.Count(m.logged(), "cannot read the commands of Minecraft 26.3")

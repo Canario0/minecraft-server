@@ -131,6 +131,11 @@ type Completion struct {
 	Data *complete.Data `json:"data"`
 }
 
+// KnownPlayers are the names that a command line can complete.
+type KnownPlayers struct {
+	Names []string `json:"names"`
+}
+
 type Players struct {
 	Online int      `json:"online"`
 	Max    int      `json:"max"`
