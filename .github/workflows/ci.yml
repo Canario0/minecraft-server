@@ -36,7 +36,7 @@ jobs:
   # tests that need root as root. A test that is skipped makes it fail.
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30 # it takes about 5
+    timeout-minutes: 30 # it takes about 3 on the 2 CPUs of the runner
     steps:
       - uses: actions/checkout@v7
       - run: make test-linux

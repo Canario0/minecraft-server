@@ -10,11 +10,11 @@ allowed='TestBaselineVictim|TestGenerate|[A-Za-z]*_AsRoot'
 out=/tmp/test-output
 
 # report COMMAND... runs go test -v and shows its output as it comes, without the lines of
-# the tests that pass. A test that hangs panics after the timeout, with what every
-# goroutine was doing.
+# the tests that pass and of the modules that are downloaded. A test that hangs panics
+# after the timeout, with what every goroutine was doing.
 report() {
 	{ "$@" 2>&1; echo "exit status $?" >"$out.code"; } | tee "$out" |
-		grep --line-buffered -vE '^ *(=== (RUN|PAUSE|CONT|NAME)|--- PASS)|no test files'
+		grep --line-buffered -vE '^ *(=== (RUN|PAUSE|CONT|NAME)|--- PASS)|^PASS$|no test files|^go: downloading '
 	grep -qx 'exit status 0' "$out.code"
 }
 timeout=10m
@@ -47,4 +47,18 @@ if [ -n "$skipped" ]; then
 	echo "$skipped"
 	failed=1
 fi
+
+# The report generator must get the least priority also when the service has more than
+# usual, which only root can give, with SYS_NICE.
+echo "== as root, with a niceness of -10"
+report nice -n -10 env GOMODCACHE=/home/tester/mod \
+	go test -v -timeout $timeout -run '^TestGenerateCancelled$' ./internal/complete || failed=1
+if ! grep -qE '^--- PASS: TestGenerateCancelled ' "$out"; then
+	echo "TestGenerateCancelled did not pass with a niceness of -10"
+	failed=1
+fi
+
+# How close the tests came to the limits of make test-linux.
+peak() { cat "/sys/fs/cgroup/$1" 2>/dev/null || echo unknown; }
+echo "== at most $(peak memory.peak) bytes of memory and $(peak pids.peak) tasks"
 exit $failed

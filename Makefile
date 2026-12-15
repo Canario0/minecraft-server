@@ -22,11 +22,12 @@ slowest:
 	go test -race -json -count=1 $(PKG) | go run scripts/slowest.go -n 20
 
 # Read-only, so that nothing in the folder changes or gets another owner. --init collects
-# the processes that the tests leave without a parent, like any system does. The tests
-# take about 1.5 GB; with a limit, a test that takes too much is ended, and not the
-# machine that runs them.
+# the processes that the tests leave without a parent, like any system does. The runner of
+# GitHub for this repository has 2 CPUs and 7 GB, and the tests take about 1.5 GB. With
+# twice that as a limit, a test that takes too much is ended early, and not the machine.
+# SYS_NICE lets root give a process more priority, as a test does.
 test-linux:
-	docker run --rm --init --memory 8g --memory-swap 8g --pids-limit 4096 \
+	docker run --rm --init --memory 3g --memory-swap 3g --pids-limit 4096 --cap-add SYS_NICE \
 		-v "$(CURDIR)":/src:ro -w /src $(GO_IMAGE) sh scripts/test-linux.sh
 
 # A real Fabric server under a real systemd, in a container that is removed at the end.
