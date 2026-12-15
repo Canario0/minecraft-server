@@ -185,6 +185,54 @@ func TestRecoverAfterAnEditInPlace(t *testing.T) {
 	same(t, b, "b1", 0o640)
 }
 
+// The record of what was put in place can be missing, cut short or of an older mcsctl,
+// which kept the content itself. Only a record that says that the file has what was put
+// there lets its old content back over it; anything else keeps the file as it is.
+func TestRecoverWithAnyRecord(t *testing.T) {
+	sum := record([]byte("a2"))
+	for _, tt := range []struct {
+		name    string
+		record  []byte // nil: there is none
+		changed bool
+	}{
+		{"ours", sum, false},
+		{"of an older mcsctl", []byte("a2"), false},
+		{"missing", nil, true},
+		{"cut short", sum[:20], true},
+		{"of other content", record([]byte("a3")), true},
+		{"not hexadecimal", append([]byte("zz"), sum[2:]...), true},
+		{"empty", []byte{}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+			token := "0123456789abcdef"
+			put := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
+			put(a, "a2") // put in place, as WriteAll left it
+			put(beside(a, oldMark, token), "a1")
+			if tt.record != nil {
+				must(t, writeNew(beside(a, placedMark, token), tt.record, 0o600))
+			}
+			put(beside(b, newMark, token), "b2") // not yet
+			put(b, "b1")
+			got := Recover([]string{a, b})
+			if len(got) != 1 || got[0].Path != a || got[0].Changed != tt.changed || got[0].Err != nil {
+				t.Fatalf("%+v", got)
+			}
+			want, kept := "a1", ""
+			if tt.changed {
+				want, kept = "a2", ".a.kept-0123456789abcdef "
+				same(t, beside(a, keptMark, token), "a1", 0o640)
+			}
+			same(t, a, want, 0o640)
+			same(t, b, "b1", 0o640)
+			if names := files(dir); names != kept+"a b" {
+				t.Errorf("left %v", names)
+			}
+		})
+	}
+}
+
 // What WriteAll records of a file that it puts in place is what it wrote, and not a
 // name of the file, which an edit in place would also change.
 func TestWriteAllRecordsWhatItWrote(t *testing.T) {
