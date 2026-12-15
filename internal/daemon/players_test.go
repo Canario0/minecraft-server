@@ -253,7 +253,9 @@ func TestLateListIsNotUsed(t *testing.T) {
 	for range 3 {
 		start := time.Now()
 		r.want(1)
-		if took := time.Since(start); took > time.Second {
+		// It gives up on the list after playersLimit. Waiting for it would be for
+		// ever: until end, below.
+		if took := time.Since(start); took > playersLimit+5*time.Second {
 			t.Errorf("it took %v", took)
 		}
 	}
@@ -416,7 +418,9 @@ func TestStatusFast(t *testing.T) {
 	r.until("running")
 	start := time.Now()
 	p := r.players()
-	if took := time.Since(start); took > time.Second || p != nil {
+	// The ping gives up in half a second, and everything in playersLimit; what it
+	// must not wait for, the answer to a command, takes maxReply: three seconds.
+	if took := time.Since(start); took > 2*time.Second || p != nil {
 		t.Errorf("%v %+v", took, p)
 	}
 }

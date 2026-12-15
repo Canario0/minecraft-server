@@ -273,13 +273,15 @@ func TestSlowStatus(t *testing.T) {
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Ana, Luis, Pepe")
-	r.idle(40 * time.Millisecond)
-	if n := s.called("status"); n < 2 {
-		t.Fatalf("asked %d times", n)
-	}
+	r.until("it asks again", func() bool { return s.called("status") >= 2 })
 	answer := make(chan struct{})
-	s.change(func() { s.waits["status"], s.waits["restart"] = answer, answer })
-	r.idle(20 * time.Millisecond) // the one that was on its way, and the one that waits
+	var asked int
+	s.change(func() {
+		s.waits["status"], s.waits["restart"] = answer, answer
+		asked = len(s.calls)
+	})
+	// One at a time: after the one that was on its way, if any, the next one waits.
+	r.until("one waits", func() bool { return slices.Contains(s.all()[asked:], "status") })
 	before := s.called("status")
 	for range 5 { // each one asks for the status, too
 		r.keys("r")
@@ -629,10 +631,11 @@ func TestStaleAgainAndAgain(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.keys("2")
 	r.shows("line 002999.")
+	r.until("it asks again", func() bool { r.keys("pgup"); return s.called("older") >= 2 })
 	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); r.idle(time.Millisecond) {
 		r.keys("pgup")
 	}
-	if n := s.called("older"); n < 2 || n > 3 {
+	if n := s.called("older"); n > 3 {
 		t.Errorf("it asked %d times", n)
 	}
 }

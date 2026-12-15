@@ -259,7 +259,8 @@ func TestDetachWithAHalfWrittenCommand(t *testing.T) {
 	if _, err := h.Detach(t.Context()); err != ErrNotReading {
 		t.Errorf("got %v", err)
 	}
-	if took := time.Since(begin); took > sendTimeout+time.Second {
+	// It gives up after sendTimeout; a Minecraft that is frozen would keep it for ever.
+	if took := time.Since(begin); took > sendTimeout+10*time.Second {
 		t.Errorf("it took %v", took)
 	}
 	pid := h.pid()

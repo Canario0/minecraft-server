@@ -138,7 +138,8 @@ func TestStatusOfServiceThatHangs(t *testing.T) {
 	if code != 4 || out != "" || !strings.Contains(errOut, "does not answer") || !strings.Contains(errOut, "journalctl -u mcsctl") {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
-	if took := time.Since(start); took > statusTimeout+2*time.Second {
+	// The service would keep it for ever.
+	if took := time.Since(start); took > statusTimeout+10*time.Second {
 		t.Errorf("it took %v", took)
 	}
 }

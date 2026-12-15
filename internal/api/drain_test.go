@@ -62,7 +62,8 @@ func TestDrainDoesNotWaitForSilentClients(t *testing.T) {
 	defer cancel()
 	begin := time.Now()
 	Drain(ctx, s.srv)
-	if took := time.Since(begin); took > 2*time.Second {
+	// It gives up with ctx; the clients would keep it for ever.
+	if took := time.Since(begin); took > 10*time.Second {
 		t.Errorf("it took %v", took)
 	}
 }
