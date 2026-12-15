@@ -44,10 +44,10 @@ test-linux:
 		-v "$(CURDIR)":/src:ro -w /src $(GO_IMAGE) sh scripts/test-linux.sh
 
 # A real server of each loader under a real systemd, each in a container that is removed
-# at the end. It needs Docker and the network, and accepts Minecraft's EULA for those
-# servers.
+# at the end, or only one with LOADER=fabric, paper or vanilla. It needs Docker and the
+# network, and accepts Minecraft's EULA for those servers.
 e2e:
-	sh scripts/e2e.sh lifecycle
+	LOADER=$(LOADER) sh scripts/e2e.sh lifecycle
 
 # The package, installed, upgraded and purged in Debian and Ubuntu, with four versions of
 # it built here. Like make e2e, it needs Docker and the network, and accepts the EULA.

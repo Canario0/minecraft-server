@@ -29,7 +29,8 @@ trap 'exit 130' INT TERM
 
 case ${1:-} in
 lifecycle)
-	go test -tags e2e -count=1 -v -timeout 60m -run '^TestLifecycle$' ./test/e2e
+	# LOADER=fabric, paper or vanilla runs only that one, as each job of the CI does.
+	go test -tags e2e -count=1 -v -timeout 60m -run "^TestLifecycle\$${LOADER:+/^$LOADER\$}" ./test/e2e
 	;;
 package)
 	# Four versions of the package, one after the other, for the machine of Docker.
