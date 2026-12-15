@@ -2,8 +2,12 @@
 // Minecraft server prints and fails in the same ways. It ignores its arguments,
 // works in the current directory and is controlled with environment variables:
 //
-//	FAKE_MODE   what to do, normal by default; see main
-//	FAKE_DELAY  how long slow takes to start, slow-stop to save and crash-later to crash
+//	FAKE_MODE         what to do, normal by default; see main
+//	FAKE_DELAY        how long slow takes to start, slow-stop to save and crash-later to crash
+//	FAKE_ORPHAN_LIFE  how long it lives without its console, 15s by default
+//
+// Each can also be in a file fake.env in that directory, a KEY=value a line, so that tests
+// running at the same time can each have their own. A variable that is set wins.
 //
 // Every mode answers to these console commands: list, with the players in the lines
 // of players.txt and after what waitForLate does, log, which logs the rest of the line, say, whitelist add, op,
@@ -54,13 +58,13 @@ var output io.Writer = os.Stdout
 
 func main() {
 	inherited := inheritedThings() // before opening anything
-	mode := os.Getenv("FAKE_MODE")
+	mode := setting("FAKE_MODE")
 	if mode == "hold-stdout" { // the child of mode grandchild
 		time.Sleep(30 * time.Second)
 		return
 	}
 	var delay time.Duration
-	if v := os.Getenv("FAKE_DELAY"); v != "" {
+	if v := setting("FAKE_DELAY"); v != "" {
 		var err error
 		if delay, err = time.ParseDuration(v); err != nil {
 			fmt.Fprintln(os.Stderr, "testserver:", err)
@@ -148,6 +152,20 @@ func main() {
 		grandchild()
 	}
 	console(mode, delay)
+}
+
+// setting is the environment variable key, or else its value in fake.env.
+func setting(key string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	data, _ := os.ReadFile("fake.env") // none, if it is not there
+	for line := range strings.Lines(string(data)) {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && k == key {
+			return v
+		}
+	}
+	return ""
 }
 
 // stopping prints what Minecraft prints when it stops. Only slow-stop says all of it.
@@ -313,7 +331,16 @@ func console(mode string, delay time.Duration) {
 	}
 	// Minecraft goes on without its console. This does too, but not for long, so that
 	// nothing is left behind if the tests are killed.
-	time.Sleep(orphanLife)
+	life := 15 * time.Second
+	if v := setting("FAKE_ORPHAN_LIFE"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "testserver:", err)
+		} else {
+			life = d
+		}
+	}
+	time.Sleep(life)
 	os.Exit(1)
 }
 
@@ -344,8 +371,6 @@ func raw(line string) { fmt.Fprintln(output, line) }
 func say(source, text string) {
 	fmt.Fprintf(output, "[%s] [%s]: %s\n", time.Now().Format("15:04:05"), source, text)
 }
-
-const orphanLife = 15 * time.Second
 
 const savedReport = "This crash report has been saved to: /srv/minecraft/crash-reports/crash-2026-12-13_22.33.22-server.txt"
 
