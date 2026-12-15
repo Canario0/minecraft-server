@@ -433,13 +433,14 @@ func TestStatusFast(t *testing.T) {
 	defer l.Close()
 	m.install()
 	m.gameAt(l.Addr().String())
+	// What it must not wait for is the answer to a command, which takes maxReply: far
+	// from what the ping and playersLimit take, half a second and less than one.
+	m.o.maxReply = time.Hour
 	r := m.boot()
 	r.until("running")
 	start := time.Now()
 	p := r.players()
-	// The ping gives up in half a second, and everything in playersLimit; what it
-	// must not wait for, the answer to a command, takes maxReply: three seconds.
-	if took := time.Since(start); took > 2*time.Second || p != nil {
+	if took := time.Since(start); took > 10*time.Second || p != nil {
 		t.Errorf("%v %+v", took, p)
 	}
 }

@@ -219,6 +219,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	if err != nil {
 		return nil, err
 	}
+	d.ops.settled = func() bool { return d.sup.Snapshot().Phase != supervisor.Starting }
 	d.http = api.NewServer(d, d.log)
 	if in == nil {
 		d.finishSetup() // before anything looks at the server

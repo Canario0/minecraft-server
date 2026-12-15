@@ -866,7 +866,11 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	r.until("running")
 	restarted := make(chan error, 1)
 	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{Now: true}) }()
-	<-exited
+	select {
+	case <-exited:
+	case err := <-restarted:
+		t.Fatalf("the restart ended before Java did: %v", err)
+	}
 	releaseDuring(release)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
 	if err != nil || k.Outcome != api.Ended {
