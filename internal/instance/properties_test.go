@@ -1,0 +1,181 @@
+package instance
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// odd is a server.properties as it can be found: Windows line ends, comments, a
+// repeated key, text that is not ASCII and a value that goes on in the next line.
+const odd = "#Minecraft server properties\r\n" +
+	"#Mon Dec 15 10:00:00 CET 2026\r\n" +
+	"max-players=20\r\n" +
+	"motd=Café\r\n" +
+	"! another comment\r\n" +
+	"level-seed=12\\\r\n" +
+	"   34\r\n" +
+	"\r\n" +
+	"max-players = 30\r\n" +
+	"difficulty=easy" // no line end
+
+func writeProperties(t *testing.T, content string, mode os.FileMode) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "server.properties"), []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func readProperties(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "server.properties"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func set(t *testing.T, dir, key, value string) {
+	t.Helper()
+	_, rev, err := Properties(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetProperty(dir, rev, key, value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSetPropertyKeepsTheRest(t *testing.T) {
+	dir := writeProperties(t, odd, 0o640)
+	props, rev, err := Properties(dir)
+	if err != nil || rev == "" {
+		t.Fatal(rev, err)
+	}
+	if props["max-players"] != "30" || props["motd"] != "Café" || props["level-seed"] != "1234" || props["difficulty"] != "easy" {
+		t.Errorf("read %v", props)
+	}
+
+	set(t, dir, "max-players", "10")
+	want := strings.Replace(odd, "max-players = 30", "max-players=10", 1)
+	if got := readProperties(t, dir); got != want {
+		t.Errorf("got\n%q\nwant\n%q", got, want)
+	}
+	if props, _, _ := Properties(dir); props["max-players"] != "10" {
+		t.Errorf("max-players = %q", props["max-players"])
+	}
+	if info, _ := os.Stat(filepath.Join(dir, "server.properties")); info.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v", info.Mode())
+	}
+
+	// A key that goes on in the next line is one line.
+	set(t, dir, "level-seed", "99")
+	want = strings.Replace(want, "level-seed=12\\\r\n   34", "level-seed=99", 1)
+	if got := readProperties(t, dir); got != want {
+		t.Errorf("got\n%q\nwant\n%q", got, want)
+	}
+
+	// One that is not there goes at the end, in a line of its own.
+	set(t, dir, "view-distance", "12")
+	want += "\r\nview-distance=12\r\n"
+	if got := readProperties(t, dir); got != want {
+		t.Errorf("got\n%q\nwant\n%q", got, want)
+	}
+
+	// What is not ASCII is written as Minecraft does, and read back the same.
+	set(t, dir, "motd", "Café ☕ = #1: 🎮")
+	want = strings.Replace(want, "motd=Café", `motd=Caf\u00E9 \u2615 \= \#1\: \uD83C\uDFAE`, 1)
+	if got := readProperties(t, dir); got != want {
+		t.Errorf("got\n%q\nwant\n%q", got, want)
+	}
+	if props, _, _ := Properties(dir); props["motd"] != "Café ☕ = #1: 🎮" {
+		t.Errorf("motd = %q", props["motd"])
+	}
+	set(t, dir, "motd", " starts with a space")
+	if props, _, _ := Properties(dir); props["motd"] != " starts with a space" {
+		t.Errorf("motd = %q", props["motd"])
+	}
+}
+
+// A file in Latin-1, as Minecraft accepts, keeps its other bytes too.
+func TestSetPropertyInLatin1(t *testing.T) {
+	dir := writeProperties(t, "motd=Caf\xe9\nmax-players=5\n", 0o644)
+	set(t, dir, "max-players", "6")
+	if got := readProperties(t, dir); got != "motd=Caf\xe9\nmax-players=6\n" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestSetPropertyConflict(t *testing.T) {
+	dir := writeProperties(t, "max-players=20\n", 0o644)
+	_, rev, err := Properties(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := "max-players=25\n"
+	if err := os.WriteFile(filepath.Join(dir, "server.properties"), []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetProperty(dir, rev, "max-players", "10"); !errors.Is(err, ErrChanged) {
+		t.Fatalf("got %v", err)
+	}
+	if got := readProperties(t, dir); got != edited {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestWhitelistGoesWithEnforce(t *testing.T) {
+	dir := writeProperties(t, "white-list=false\nenforce-whitelist=false\nmotd=x\n", 0o644)
+	set(t, dir, "white-list", "true")
+	if got := readProperties(t, dir); got != "white-list=true\nenforce-whitelist=true\nmotd=x\n" {
+		t.Errorf("on: %q", got)
+	}
+	set(t, dir, "white-list", "false")
+	if got := readProperties(t, dir); got != "white-list=false\nenforce-whitelist=true\nmotd=x\n" {
+		t.Errorf("off: %q", got)
+	}
+}
+
+// Without the file the server would start without a whitelist, so it is created
+// as always before the change.
+func TestSetPropertyWithoutTheFile(t *testing.T) {
+	dir := t.TempDir()
+	props, rev, err := Properties(dir)
+	if err != nil || rev != "" || len(props) != 0 {
+		t.Fatal(props, rev, err)
+	}
+	if err := SetProperty(dir, "", "max-players", "7"); err != nil {
+		t.Fatal(err)
+	}
+	props, _, _ = Properties(dir)
+	if props["max-players"] != "7" || props["white-list"] != "true" || props["enforce-whitelist"] != "true" {
+		t.Errorf("%v", props)
+	}
+}
+
+func TestReplaceProperties(t *testing.T) {
+	dir := writeProperties(t, odd, 0o640)
+	_, rev, _ := Properties(dir)
+	if err := ReplaceProperties(dir, rev, []byte("motd=\\u12\n")); err == nil {
+		t.Error("a malformed escape was saved")
+	}
+	if err := ReplaceProperties(dir, "other", []byte("motd=new\n")); !errors.Is(err, ErrChanged) {
+		t.Errorf("got %v", err)
+	}
+	if got := readProperties(t, dir); got != odd {
+		t.Errorf("changed: %q", got)
+	}
+	if err := ReplaceProperties(dir, rev, []byte("motd=new\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readProperties(t, dir); got != "motd=new\n" {
+		t.Errorf("%q", got)
+	}
+	if info, _ := os.Stat(filepath.Join(dir, "server.properties")); info.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v", info.Mode())
+	}
+}

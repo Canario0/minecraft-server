@@ -33,6 +33,7 @@ var en = map[string]string{
 	"instance.manifest_exists":      "the server already has a manifest: %s",
 	"instance.two_loaders":          "%s has the files of more than one kind of server (%s), so which one ran is unknown",
 	"instance.loader_mismatch":      "the server is pinned to loader %s but %s is for %s",
+	"instance.bad_properties":       "the content is not a valid server.properties: %s",
 	"loader.unknown":                "%s is not a kind of server that mcsctl can install",
 	"loader.insecure_url":           "refusing to download from %s: it is not an https address",
 	"loader.fetch_failed":           "cannot download %s: %s",

@@ -33,6 +33,7 @@ var es = map[string]string{
 	"instance.manifest_exists":      "el servidor ya tiene una ficha: %s",
 	"instance.two_loaders":          "%s tiene los ficheros de más de un tipo de servidor (%s), así que no se sabe cuál se usaba",
 	"instance.loader_mismatch":      "el servidor está fijado en el loader %s pero %s es del %s",
+	"instance.bad_properties":       "el contenido no es un server.properties válido: %s",
 	"loader.unknown":                "%s no es un tipo de servidor que mcsctl pueda instalar",
 	"loader.insecure_url":           "no descargo de %s: no es una dirección https",
 	"loader.fetch_failed":           "no se puede descargar %s: %s",
