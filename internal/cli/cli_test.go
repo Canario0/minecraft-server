@@ -133,6 +133,8 @@ type fakeBackend struct {
 	cancel  func(id string) error
 	// Whether somebody has asked for the players.
 	players bool
+	// What answers about the settings; may be nil.
+	settings *fakeSettings
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -187,6 +189,16 @@ func (b *fakeBackend) SetupOptions(context.Context, string, bool) (api.SetupOpti
 }
 func (b *fakeBackend) SetupPlan(context.Context, string, string, bool) (api.SetupPlan, error) {
 	return api.SetupPlan{}, b.do("plan")
+}
+func (b *fakeBackend) Settings() (api.Settings, error) { return b.settings.Settings() }
+func (b *fakeBackend) SetSetting(user string, ch api.SettingChange) error {
+	return b.settings.SetSetting(user, ch)
+}
+func (b *fakeBackend) SettingsFile(name string) (api.SettingsFile, error) {
+	return b.settings.SettingsFile(name)
+}
+func (b *fakeBackend) SaveSettingsFile(user string, f api.SettingsFile) error {
+	return b.settings.SaveSettingsFile(user, f)
 }
 
 func (b *fakeBackend) Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error) {

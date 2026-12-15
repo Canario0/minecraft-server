@@ -35,6 +35,7 @@ func TestUpdateSurvivesReopen(t *testing.T) {
 		GaveUp:           true,
 		PendingAdmin:     "Ana",
 		History:          []Event{{At: at, User: "ana", Action: "stop", Detail: "d"}},
+		Launched:         &Launched{Memory: "6G", Properties: map[string]string{"max-players": "20"}},
 	}
 	if err := s.Update(func(st *State) { *st = want }); err != nil {
 		t.Fatal(err)
@@ -204,5 +205,20 @@ func TestUpdateThatFailsAfterItIsOnDisk(t *testing.T) {
 	os.Chmod(dir, 0o755)
 	if !s.Get().StoppedOnPurpose || !open(t, path).Get().StoppedOnPurpose {
 		t.Fatalf("memory %+v, disk %+v", s.Get(), open(t, path).Get())
+	}
+}
+
+// What Get returns is a copy, also what the running Java was launched with.
+func TestLaunchedIsACopy(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "state.json"))
+	l := &Launched{Memory: "6G", Properties: map[string]string{"motd": "hi"}}
+	if err := s.Update(func(st *State) { st.Launched = l }); err != nil {
+		t.Fatal(err)
+	}
+	l.Properties["motd"] = "changed"
+	got := s.Get()
+	got.Launched.Properties["motd"], got.Launched.Memory = "mine", "1G"
+	if again := s.Get().Launched; again.Memory != "6G" || again.Properties["motd"] != "hi" {
+		t.Errorf("%+v", again)
 	}
 }

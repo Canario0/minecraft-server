@@ -58,17 +58,20 @@ type options struct {
 	maxReply     time.Duration
 	restartDelay time.Duration // see supervisor.Options
 	account      account
-	scanEvery    time.Duration                   // between searches for the files of others
-	recheck      time.Duration                   // between looks at whether those that were found still are
-	binary       string                          // the program to hand over to, an absolute path
-	signals      *handoff.Signals                // may be nil
-	notice       time.Duration                   // how long a handoff waits before the status says it
-	leastToSave  time.Duration                   // when the service ends
-	recount      time.Duration                   // between looks at whether somebody is still playing, during a warning
-	killSeen     time.Duration                   // how long a force waits to see how Java ended
-	exited       func(bool)                      // see supervisor.Options; only for tests
-	proc         string                          // where /proc is, if not there; only for tests
-	findJava     func(major int) (string, error) // supervisor.FindJava if nil
+	scanEvery    time.Duration    // between searches for the files of others
+	recheck      time.Duration    // between looks at whether those that were found still are
+	binary       string           // the program to hand over to, an absolute path
+	signals      *handoff.Signals // may be nil
+	notice       time.Duration    // how long a handoff waits before the status says it
+	leastToSave  time.Duration    // when the service ends
+	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
+	killSeen     time.Duration    // how long a force waits to see how Java ended
+	// setProperty applies again, before a launch, what Minecraft wrote over. Nil is
+	// instance.SetProperties; only for tests.
+	setProperty func(dir string, base instance.Revision, changes map[string]string) error
+	exited      func(bool)                      // see supervisor.Options; only for tests
+	proc        string                          // where /proc is, if not there; only for tests
+	findJava    func(major int) (string, error) // supervisor.FindJava if nil
 	// freeMemory is how much memory can still be used, if it is known. nil is that of
 	// the machine.
 	freeMemory func() (uint64, bool)
@@ -244,6 +247,7 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	memory := d.memory()
 	d.heap.Store(memoryBytes(memory))
 	d.gameAddr.Store(gameAddress(d.p.ServerDir))
+	d.launchWith(memory)
 	return supervisor.JavaCommand(d.p.ServerDir, m.JavaMajor, memory, instance.LaunchJar(m))
 }
 

@@ -18,6 +18,7 @@ type settings struct {
 	store  *config.Store
 	cancel context.CancelFunc // of the watch on store
 	logged string             // the last problem that went to the log
+	edit   sync.Mutex         // held while a person changes a file of settings
 }
 
 func (s *settings) get() *config.Store {

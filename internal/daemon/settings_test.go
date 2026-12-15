@@ -1,0 +1,688 @@
+package daemon
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+// commented is a config.toml written by a person.
+const commented = `# My server.
+
+[ui]
+mouse = false # the terminal is better without it
+language = "en"
+
+[server]
+# Plenty.
+memory = "1G"
+stop_timeout = "1m" # be patient
+`
+
+func (r *running) settings() api.Settings {
+	r.t.Helper()
+	s, err := r.Settings(r.t.Context())
+	must(r.t, err)
+	return s
+}
+
+// set changes a setting from the revisions that there are now.
+func (r *running) set(key, value string) error {
+	r.t.Helper()
+	s := r.settings()
+	rev := s.Properties
+	if strings.Contains(key, ".") {
+		rev = s.Config
+	}
+	return r.SetSetting(r.t.Context(), api.SettingChange{Key: key, Value: value, Revision: rev})
+}
+
+func values(s api.Settings) map[string]string {
+	all := map[string]string{}
+	for _, it := range s.Items {
+		all[it.Key] = it.Value
+	}
+	return all
+}
+
+func pending(s api.Settings) []string {
+	var keys []string
+	for _, it := range s.Items {
+		if it.Pending {
+			keys = append(keys, it.Key)
+		}
+	}
+	return keys
+}
+
+func (m *machine) properties() string {
+	m.t.Helper()
+	data, err := os.ReadFile(filepath.Join(m.p.ServerDir, "server.properties"))
+	must(m.t, err)
+	return string(data)
+}
+
+func (m *machine) appendProperties(text string) {
+	m.t.Helper()
+	f, err := os.OpenFile(filepath.Join(m.p.ServerDir, "server.properties"), os.O_APPEND|os.O_WRONLY, 0)
+	must(m.t, err)
+	defer f.Close()
+	_, err = f.WriteString(text)
+	must(m.t, err)
+}
+
+func wantCode(t *testing.T, err error, code int, key string) {
+	t.Helper()
+	var e *api.Error
+	if !errors.As(err, &e) || e.Code != code || e.Msgs[0].Key != key {
+		t.Errorf("got %v, want %d %s", err, code, key)
+	}
+}
+
+func TestSettingsAPI(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	m.appendProperties("max-players=20\nmotd=Caf\\u00E9\n")
+	m.writeConfig(commented)
+	r := m.boot()
+
+	s := r.settings()
+	if s.Config == "" || s.Properties == "" {
+		t.Errorf("revisions %+v", s)
+	}
+	for k, v := range map[string]string{
+		"server.memory": "1G", "server.stop_timeout": "1m", "server.warn_players": "10s", "ui.language": "en", "ui.mouse": "false",
+		"max-players": "20", "motd": "Café", "white-list": "true",
+	} {
+		if got := values(s)[k]; got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	if len(s.Items) != 12 || s.Items[0].Key != "server.memory" || pending(s) != nil {
+		t.Errorf("%+v", s.Items)
+	}
+
+	before := m.properties()
+	must(t, r.set("max-players", "10"))
+	if got, want := m.properties(), strings.Replace(before, "max-players=20", "max-players=10", 1); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if e := m.state().Get().History[0]; e.User != me(t) || e.Action != "setting" || e.Detail != "max-players=10" {
+		t.Errorf("history %+v", e)
+	}
+	if got := values(r.settings())["max-players"]; got != "10" {
+		t.Errorf("max-players = %q", got)
+	}
+
+	// The settings of mcsctl keep the comments and the order of their file.
+	must(t, r.set("server.stop_timeout", "90s"))
+	want := strings.Replace(commented, `stop_timeout = "1m"`, `stop_timeout = "90s"`, 1)
+	if got, _ := os.ReadFile(m.p.Config); string(got) != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+
+	// Somebody else has changed the file since it was read.
+	old := r.settings()
+	m.appendProperties("# edited\n")
+	m.writeConfig(want + "# edited\n")
+	beforeProps, beforeConfig := m.properties(), want+"# edited\n"
+	for key, rev := range map[string]string{"motd": old.Properties, "server.memory": old.Config} {
+		err := r.SetSetting(t.Context(), api.SettingChange{Key: key, Value: "2G", Revision: rev})
+		if err != api.ErrSettingsChanged {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+	if got, _ := os.ReadFile(m.p.Config); m.properties() != beforeProps || string(got) != beforeConfig {
+		t.Error("a file changed")
+	}
+
+	wantCode(t, r.set("max-players", "0"), 400, "settings.bad_number")
+	wantCode(t, r.set("nope", "1"), 400, "settings.unknown")
+	wantCode(t, r.set("backups.every", "1h"), 400, "config.not_yet")
+	if m.properties() != beforeProps {
+		t.Error("server.properties changed")
+	}
+}
+
+func TestSettingsFiles(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	m.writeConfig(commented)
+	r := m.boot()
+
+	for name, path := range map[string]string{api.SettingsConfig: m.p.Config, api.SettingsProperties: filepath.Join(m.p.ServerDir, "server.properties")} {
+		f, err := r.SettingsFile(t.Context(), name)
+		must(t, err)
+		if data, _ := os.ReadFile(path); f.Name != name || f.Content != string(data) || f.Revision == "" {
+			t.Errorf("%s: %+v", name, f)
+		}
+		edited := f
+		edited.Content += "\n# by hand\n"
+		must(t, r.SaveSettingsFile(t.Context(), edited))
+		if data, _ := os.ReadFile(path); string(data) != edited.Content {
+			t.Errorf("%s: %q", name, data)
+		}
+		if err := r.SaveSettingsFile(t.Context(), f); err != api.ErrSettingsChanged {
+			t.Errorf("%s with an old revision: %v", name, err)
+		}
+	}
+	if e := m.state().Get().History[0]; e.User != me(t) || e.Action != "settings_file" {
+		t.Errorf("history %+v", e)
+	}
+
+	f, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+	must(t, err)
+	for content, key := range map[string]string{"max-players=lots\n": "settings.bad_number", "motd=\\u12\n": "instance.bad_properties"} {
+		wantCode(t, r.SaveSettingsFile(t.Context(), api.SettingsFile{Name: f.Name, Content: content, Revision: f.Revision}), 400, key)
+	}
+	c, err := r.SettingsFile(t.Context(), api.SettingsConfig)
+	must(t, err)
+	wantCode(t, r.SaveSettingsFile(t.Context(), api.SettingsFile{Name: c.Name, Content: "[server\n", Revision: c.Revision}), 400, "config.syntax")
+	if data, _ := os.ReadFile(m.p.Config); string(data) != c.Content {
+		t.Errorf("%q", data)
+	}
+	_, err = r.SettingsFile(t.Context(), "passwd")
+	wantCode(t, err, 400, "settings.bad_file")
+}
+
+func TestSettingsWithoutServer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig(commented)
+	r := m.boot()
+	s := r.settings()
+	if s.Properties != "" || len(s.Items) != 5 || values(s)["ui.language"] != "en" {
+		t.Errorf("%+v", s)
+	}
+	wantKey(t, r.set("max-players", "10"), "daemon.not_configured")
+	_, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+	wantKey(t, err, "daemon.not_configured")
+	must(t, r.set("ui.language", "es"))
+	if got := values(r.settings())["ui.language"]; got != "es" {
+		t.Errorf("language %q", got)
+	}
+	if _, err := os.Stat(m.p.ServerDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the server folder: %v", err)
+	}
+}
+
+func TestPendingRestart(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	r := m.boot()
+	r.until("running")
+	if st := r.status(); st.Pending != nil {
+		t.Errorf("pending %v", st.Pending)
+	}
+	launched := m.state().Get().Launched
+	if launched == nil || launched.Memory != "1G" || launched.Properties["white-list"] != "true" {
+		t.Fatalf("launched %+v", launched)
+	}
+
+	must(t, r.set("max-players", "10"))
+	must(t, r.set("server.memory", "2G"))
+	must(t, r.set("server.stop_timeout", "90s"))
+	must(t, r.set("ui.mouse", "true"))
+	want := []string{"server.memory", "max-players"}
+	if st := r.status(); !slices.Equal(st.Pending, want) {
+		t.Errorf("pending %v", st.Pending)
+	}
+	if got := pending(r.settings()); !slices.Equal(got, want) {
+		t.Errorf("pending settings %v", got)
+	}
+	// What is for the next start does not change what is said of this one.
+	if got := r.status().MaxHeapBytes; got != 1<<30 {
+		t.Errorf("heap %d", got)
+	}
+	// Back to what it runs with, there is nothing to wait for.
+	must(t, r.set("server.memory", "1G"))
+	if st := r.status(); !slices.Equal(st.Pending, []string{"max-players"}) {
+		t.Errorf("pending %v", st.Pending)
+	}
+
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if st := r.status(); st.Pending != nil {
+		t.Errorf("pending after a restart %v", st.Pending)
+	}
+	if got := m.state().Get().Launched.Properties["max-players"]; got != "10" {
+		t.Errorf("launched with %q", got)
+	}
+
+	// It is kept for the next service, which may find Java running.
+	must(t, r.set("max-players", "12"))
+	saved := m.state().Get().Launched
+	r.shutdown()
+	if got := m.state().Get().Launched; got == nil || got.Properties["max-players"] != saved.Properties["max-players"] {
+		t.Errorf("after the service %+v", got)
+	}
+	// Without Minecraft nothing waits for it.
+	m.saveState(stoppedNow(t))
+	r = m.boot()
+	if st := r.status(); st.Phase != "stopped" || st.Pending != nil {
+		t.Errorf("%s, pending %v", st.Phase, st.Pending)
+	}
+}
+
+// A change of the settings of mcsctl applies at once.
+func TestStopTimeoutAppliesAtOnce(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	m.fake("ignore-stop", "")
+	r := m.boot()
+	r.until("running")
+	must(t, r.set("server.stop_timeout", "1s"))
+	start := time.Now()
+	wantKey(t, r.Stop(t.Context(), api.StopOptions{Now: true}), "supervisor.stop_timeout")
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("it took %v", took)
+	}
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
+	r.until("stopped")
+}
+
+// The next service knows what the Java that it takes was launched with.
+func TestReloadKeepsWhatIsPending(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	s := m.serveRunning()
+	settings, err := s.Settings(t.Context())
+	must(t, err)
+	must(t, s.SetSetting(t.Context(), api.SettingChange{Key: "max-players", Value: "10", Revision: settings.Properties}))
+	if st := s.status(); !slices.Equal(st.Pending, []string{"max-players"}) {
+		t.Fatalf("pending %v", st.Pending)
+	}
+	s.install(program(newVersion))
+	s.reload()
+	if st := s.status(); st.Version != newVersion || !slices.Equal(st.Pending, []string{"max-players"}) {
+		t.Errorf("%s, pending %v", st.Version, st.Pending)
+	}
+}
+
+// gameWrites does what Minecraft does when a command of the game changes a setting
+// of server.properties: it writes the whole file again, with the values that it
+// holds, which are held but for changes.
+func (m *machine) gameWrites(held string, changes map[string]string) {
+	m.t.Helper()
+	time.Sleep(20 * time.Millisecond) // after what mcsctl wrote, also for a clock of milliseconds
+	lines := strings.Split(strings.TrimSuffix(held, "\n"), "\n")
+	for k, v := range changes {
+		i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, k+"=") })
+		if i < 0 {
+			lines = append(lines, k+"="+v)
+		} else {
+			lines[i] = k + "=" + v
+		}
+	}
+	must(m.t, os.WriteFile(filepath.Join(m.p.ServerDir, "server.properties"), []byte(strings.Join(lines, "\n")+"\n"), 0o644))
+}
+
+// runningGame is a Minecraft that runs, and the server.properties that it holds.
+func runningGame(t *testing.T) (*machine, *running, string) {
+	t.Helper()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	r := m.boot()
+	r.until("running")
+	return m, r, m.properties()
+}
+
+func lastEvent(m *machine) (e state.Event) {
+	m.t.Helper()
+	if h := m.state().Get().History; len(h) > 0 {
+		e = h[0]
+	}
+	return e
+}
+
+func (r *running) value(key string) string {
+	r.t.Helper()
+	return values(r.settings())[key]
+}
+
+// What a person changes from the game is a change like any other.
+func TestGameChangesAreKept(t *testing.T) {
+	t.Parallel()
+	m, r, held := runningGame(t)
+	m.gameWrites(held, map[string]string{"white-list": "false"}) // /whitelist off
+	if v, s := r.value("white-list"), r.settings(); v != "false" || pending(s) != nil || r.status().Pending != nil {
+		t.Errorf("white-list %q, pending %v", v, pending(s))
+	}
+	if e := lastEvent(m); e.User != "" || e.Action != "setting_game" || e.Detail != "white-list=false" {
+		t.Errorf("history %+v", e)
+	}
+	r.status() // it is said once
+	if n := strings.Count(m.logged(), "white-list=false"); n != 1 {
+		t.Errorf("logged %d times", n)
+	}
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if got := m.state().Get().Launched.Properties["white-list"]; got != "false" || !strings.Contains(m.properties(), "white-list=false\n") {
+		t.Errorf("launched with %q", got)
+	}
+}
+
+// A change of mcsctl that the game writes over is applied again before the next start.
+func TestPendingChangesSurviveTheGame(t *testing.T) {
+	t.Parallel()
+	m, r, held := runningGame(t)
+	must(t, r.set("motd", "New"))
+	if req := m.state().Get().Requested["motd"]; req.Value != "New" || req.User != me(t) {
+		t.Errorf("requested %+v", req)
+	}
+	m.gameWrites(held, nil) // /setidletimeout
+	if strings.Contains(m.properties(), "motd=New") {
+		t.Fatal("the game did not write over it")
+	}
+	if v := r.value("motd"); v != "New" || !slices.Equal(r.status().Pending, []string{"motd"}) {
+		t.Errorf("motd %q, pending %v", v, r.status().Pending)
+	}
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	st := m.state().Get()
+	if !strings.Contains(m.properties(), "motd=New\n") || st.Launched.Properties["motd"] != "New" || len(st.Requested) != 0 {
+		t.Errorf("after the restart: %+v\n%s", st, m.properties())
+	}
+	if p := r.status().Pending; p != nil {
+		t.Errorf("pending %v", p)
+	}
+}
+
+// When both change the same setting, the later one wins, and the history says what
+// was dropped.
+func TestGameAndMcsctlOnTheSameSetting(t *testing.T) {
+	t.Parallel()
+	t.Run("mcsctl first", func(t *testing.T) {
+		t.Parallel()
+		m, r, held := runningGame(t)
+		must(t, r.set("max-players", "10"))
+		m.gameWrites(held, map[string]string{"max-players": "30"})
+		if v, p := r.value("max-players"), r.status().Pending; v != "30" || p != nil {
+			t.Errorf("max-players %q, pending %v", v, p)
+		}
+		if e := lastEvent(m); e.User != "" || e.Action != "setting_game" || e.Detail != "max-players=30; dropped: 10 by "+me(t) {
+			t.Errorf("history %+v", e)
+		}
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+		if !strings.Contains(m.properties(), "max-players=30\n") {
+			t.Errorf("%s", m.properties())
+		}
+	})
+	t.Run("game first", func(t *testing.T) {
+		t.Parallel()
+		m, r, held := runningGame(t)
+		m.gameWrites(held, map[string]string{"max-players": "30"})
+		must(t, r.set("max-players", "10"))
+		if v, p := r.value("max-players"), r.status().Pending; v != "10" || !slices.Equal(p, []string{"max-players"}) {
+			t.Errorf("max-players %q, pending %v", v, p)
+		}
+		h := m.state().Get().History
+		if len(h) < 2 {
+			t.Fatalf("history %+v", h)
+		}
+		if h[0].User != me(t) || h[0].Detail != "max-players=10; dropped: 30 from the game" || h[1].Action != "setting_game" || h[1].Detail != "max-players=30" {
+			t.Errorf("history %+v", h[:2])
+		}
+		m.gameWrites(held, map[string]string{"max-players": "30"}) // the game writes what it holds
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+		if !strings.Contains(m.properties(), "max-players=10\n") {
+			t.Errorf("%s", m.properties())
+		}
+	})
+}
+
+// So does a change made by editing the whole file through mcsctl.
+func TestEditedFileSurvivesTheGame(t *testing.T) {
+	t.Parallel()
+	m, r, held := runningGame(t)
+	f, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+	must(t, err)
+	f.Content += "view-distance=20\n"
+	must(t, r.SaveSettingsFile(t.Context(), f))
+	if req := m.state().Get().Requested; len(req) != 1 || req["view-distance"].Value != "20" {
+		t.Errorf("requested %+v", req)
+	}
+	m.gameWrites(held, map[string]string{"white-list": "false"})
+	if v, w := r.value("view-distance"), r.value("white-list"); v != "20" || w != "false" {
+		t.Errorf("view-distance %q, white-list %q", v, w)
+	}
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if p := m.properties(); !strings.Contains(p, "view-distance=20\n") || !strings.Contains(p, "white-list=false\n") {
+		t.Errorf("%s", p)
+	}
+}
+
+// A server.properties in Latin-1, as Minecraft accepts, is edited as text and keeps
+// its bytes.
+func TestSettingsFileInLatin1(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	before := []byte(m.properties() + "motd=Caf\xe9 \xa7aRed\n")
+	must(t, os.WriteFile(path, before, 0o644))
+	r := m.boot()
+	f, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+	must(t, err)
+	if !strings.HasSuffix(f.Content, "motd=Café §aRed\n") || f.Encoding != "latin1" {
+		t.Fatalf("%q %q", f.Content, f.Encoding)
+	}
+	f.Content += "max-players=5\n"
+	must(t, r.SaveSettingsFile(t.Context(), f))
+	if got, _ := os.ReadFile(path); string(got) != string(before)+"max-players=5\n" {
+		t.Errorf("%q", got)
+	}
+	if got := r.value("motd"); got != "Café §aRed" {
+		t.Errorf("motd %q", got)
+	}
+}
+
+// Turning on the whitelist from mcsctl also enforces it, and /whitelist on in the
+// game, which writes enforce-whitelist as Minecraft holds it, does not undo that.
+func TestWhitelistOnFromBothSides(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	off := strings.NewReplacer("white-list=true", "white-list=false", "enforce-whitelist=true", "enforce-whitelist=false").Replace(m.properties())
+	must(t, os.WriteFile(path, []byte(off), 0o644))
+	m.writeConfig(commented)
+	r := m.boot()
+	r.until("running")
+	held := m.properties()
+
+	must(t, r.set("white-list", "true"))
+	if req := m.state().Get().Requested; req["white-list"].Value != "true" || req["enforce-whitelist"].Value != "true" {
+		t.Errorf("requested %+v", req)
+	}
+	m.gameWrites(held, map[string]string{"white-list": "true"}) // /whitelist on
+	if p := m.properties(); !strings.Contains(p, "enforce-whitelist=false\n") {
+		t.Fatalf("the game did not write over it:\n%s", p)
+	}
+	if v, p := r.value("white-list"), r.status().Pending; v != "true" || p != nil {
+		t.Errorf("white-list %q, pending %v", v, p)
+	}
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if p := m.properties(); !strings.Contains(p, "white-list=true\n") || !strings.Contains(p, "enforce-whitelist=true\n") {
+		t.Errorf("after the restart:\n%s", p)
+	}
+	if st := m.state().Get(); len(st.Requested) != 0 || st.Launched.Properties["enforce-whitelist"] != "true" {
+		t.Errorf("%+v %+v", st.Requested, st.Launched)
+	}
+}
+
+// A change that cannot be applied again before a start stays, is said, and is tried
+// again at the next start.
+func TestReapplyThatFails(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	var failing atomic.Bool
+	m.o.setProperty = func(dir string, base instance.Revision, changes map[string]string) error {
+		if failing.Load() {
+			return errors.New("disk full")
+		}
+		return instance.SetProperties(dir, base, changes)
+	}
+	r := m.boot()
+	r.until("running")
+	held := m.properties()
+	must(t, r.set("motd", "New"))
+	m.gameWrites(held, nil)
+	failing.Store(true)
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+
+	st := r.status()
+	if !slices.Equal(st.Pending, []string{"motd"}) || !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
+		return w.Key == "settings.not_applied" && slices.Equal(w.Args, []string{"motd", "New", "disk full"})
+	}) {
+		t.Errorf("pending %v, warnings %v", st.Pending, st.Warnings)
+	}
+	s := r.settings()
+	i := slices.IndexFunc(s.Items, func(it api.Setting) bool { return it.Key == "motd" })
+	if it := s.Items[i]; it.Value != "New" || !it.Pending || it.Error.Key != "settings.not_applied" {
+		t.Errorf("%+v", it)
+	}
+	if e := lastEvent(m); e.Action != "setting_failed" || e.Detail != "motd=New: disk full" {
+		t.Errorf("history %+v", e)
+	}
+
+	failing.Store(false)
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if st := r.status(); st.Pending != nil || slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "settings.not_applied" }) {
+		t.Errorf("pending %v, warnings %v", st.Pending, st.Warnings)
+	}
+	if !strings.Contains(m.properties(), "motd=New\n") {
+		t.Errorf("%s", m.properties())
+	}
+}
+
+// whitelistOff runs a server whose whitelist is off and not enforced.
+func whitelistOff(t *testing.T) (*machine, *running) {
+	m := newMachine(t)
+	m.install()
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	off := strings.NewReplacer("white-list=true", "white-list=false", "enforce-whitelist=true", "enforce-whitelist=false").Replace(m.properties())
+	must(t, os.WriteFile(path, []byte(off), 0o644))
+	m.writeConfig(commented)
+	r := m.boot()
+	r.until("running")
+	return m, r
+}
+
+// saveProperties saves server.properties through the service, with replacements.
+func (r *running) saveProperties(t *testing.T, oldnew ...string) {
+	t.Helper()
+	f, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+	must(t, err)
+	f.Content = strings.NewReplacer(oldnew...).Replace(f.Content)
+	must(t, r.SaveSettingsFile(t.Context(), f))
+}
+
+// Turning the whitelist on enforces it, and says so; but never in the place of an
+// enforce-whitelist that the person has given.
+func TestWhitelistEnforcedUnlessAsked(t *testing.T) {
+	t.Parallel()
+	enforced := func(t *testing.T, m *machine, r *running, want string) {
+		t.Helper()
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+		if p := m.properties(); !strings.Contains(p, "white-list=true\n") || !strings.Contains(p, "enforce-whitelist="+want+"\n") {
+			t.Errorf("after the restart:\n%s", p)
+		}
+		note := "settings.enforced"
+		if want == "false" {
+			note = "settings.not_enforced"
+		}
+		s := r.settings()
+		i := slices.IndexFunc(s.Items, func(it api.Setting) bool { return it.Key == "white-list" })
+		if it := s.Items[i]; it.Note.Key != note {
+			t.Errorf("%+v", it)
+		}
+	}
+	t.Run("set", func(t *testing.T) {
+		t.Parallel()
+		m, r := whitelistOff(t)
+		must(t, r.set("white-list", "true"))
+		if e := lastEvent(m); e.Detail != "white-list=true; enforce-whitelist=true" {
+			t.Errorf("history %+v", e)
+		}
+		enforced(t, m, r, "true")
+	})
+	t.Run("both in one save", func(t *testing.T) {
+		t.Parallel()
+		m, r := whitelistOff(t)
+		r.saveProperties(t, "white-list=false", "white-list=true")
+		enforced(t, m, r, "false")
+	})
+	t.Run("set, then saved as not enforced", func(t *testing.T) {
+		t.Parallel()
+		m, r := whitelistOff(t)
+		must(t, r.set("white-list", "true"))
+		r.saveProperties(t, "enforce-whitelist=true", "enforce-whitelist=false")
+		enforced(t, m, r, "false")
+	})
+	t.Run("saved as not enforced, then set", func(t *testing.T) {
+		t.Parallel()
+		m, r := whitelistOff(t)
+		r.saveProperties(t, "enforce-whitelist=false", "enforce-whitelist=true")
+		r.saveProperties(t, "enforce-whitelist=true", "enforce-whitelist=false")
+		must(t, r.set("white-list", "true"))
+		if e := lastEvent(m); !strings.HasPrefix(e.Detail, "white-list=true; enforce-whitelist=false kept, as asked by ") {
+			t.Errorf("history %+v", e)
+		}
+		enforced(t, m, r, "false")
+	})
+}
+
+// A failure that comes back at every start is said once in the history, with how
+// many times, so that it does not push the rest out.
+func TestReapplyThatFailsAgain(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	var failing atomic.Bool
+	m.o.setProperty = func(dir string, base instance.Revision, changes map[string]string) error {
+		if failing.Load() {
+			return errors.New("disk full")
+		}
+		return instance.SetProperties(dir, base, changes)
+	}
+	r := m.boot()
+	r.until("running")
+	held := m.properties()
+	must(t, r.set("motd", "New"))
+	m.gameWrites(held, nil)
+	failing.Store(true)
+	for range 3 {
+		must(t, r.Restart(t.Context(), api.StopOptions{}))
+	}
+	var failed []state.Event
+	for _, e := range m.state().Get().History {
+		if e.Action == "setting_failed" {
+			failed = append(failed, e)
+		}
+	}
+	if len(failed) != 1 || failed[0].Count != 3 || failed[0].Detail != "motd=New: disk full" {
+		t.Errorf("%+v", failed)
+	}
+}

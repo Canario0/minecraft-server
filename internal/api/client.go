@@ -140,6 +140,34 @@ func setupParams(loader, version string, unstable bool) string {
 	return v.Encode()
 }
 
+// Settings returns the value of each setting.
+func (c *Client) Settings(ctx context.Context) (Settings, error) {
+	var s Settings
+	err := c.call(ctx, http.MethodGet, "/v1/settings", nil, &s)
+	return s, err
+}
+
+// SetSetting saves a value, which Minecraft takes at once or when it starts again,
+// as settings.Catalog says. If the file has changed since its revision it returns
+// ErrSettingsChanged.
+func (c *Client) SetSetting(ctx context.Context, ch SettingChange) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/settings", ch, nil))
+}
+
+// SettingsFile returns the whole content of a file of settings: SettingsConfig or
+// SettingsProperties.
+func (c *Client) SettingsFile(ctx context.Context, name string) (SettingsFile, error) {
+	var f SettingsFile
+	err := c.call(ctx, http.MethodGet, "/v1/settings/file?"+url.Values{"name": {name}}.Encode(), nil, &f)
+	return f, err
+}
+
+// SaveSettingsFile puts f in place of the file, if it is valid. If the file has
+// changed since f.Revision it returns ErrSettingsChanged.
+func (c *Client) SaveSettingsFile(ctx context.Context, f SettingsFile) error {
+	return knownError(c.call(ctx, http.MethodPut, "/v1/settings/file", f, nil))
+}
+
 // Setup creates a server, calling on with each step and each warning. It goes on
 // in the service even if ctx ends.
 func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) error {
@@ -259,7 +287,7 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 
 // knownError makes these errors recognisable again.
 func knownError(err error) error {
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged} {
 		key := Messages(known)[0].Key
 		if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == key }) {
 			return known

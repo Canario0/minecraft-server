@@ -46,6 +46,9 @@ type Status struct {
 	Warnings     []i18n.Message `json:"warnings"`
 	History      []state.Event  `json:"history"` // newest first
 	Version      string         `json:"version"` // of the running service
+	// Pending are the settings that have been changed since Minecraft started, and
+	// that it only takes when it starts again. In the order of settings.Catalog.
+	Pending []string `json:"pending,omitempty"`
 }
 
 // Operation is a change that is being made. There is never more than one.
@@ -142,6 +145,57 @@ const (
 	SetupRecover = "recover"
 	SetupForeign = "foreign"
 )
+
+// Settings are the values of the settings of settings.Catalog, with the revisions
+// of the files that they were read from. Those of server.properties are missing
+// while there is no server.
+type Settings struct {
+	Items      []Setting `json:"items"`
+	Config     string    `json:"config_revision"`     // config.Revision of config.toml
+	Properties string    `json:"properties_revision"` // instance.Revision of server.properties
+}
+
+type Setting struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	// Pending is for a value that has been saved, but Minecraft runs with another one.
+	Pending bool `json:"pending"`
+	// Error says why a saved value could not be applied before the last start; it
+	// is tried again at the next one.
+	Error i18n.Message `json:"error,omitzero"`
+	// Note says something more about the value, such as that turning the whitelist
+	// on has also enforced it.
+	Note i18n.Message `json:"note,omitzero"`
+}
+
+// SettingChange gives a setting a value. Revision is that of the file of the
+// setting, as Settings said it: if the file has changed since, nothing is changed.
+type SettingChange struct {
+	Key      string `json:"key"`
+	Value    string `json:"value"`
+	Revision string `json:"revision"`
+}
+
+// SettingsFile is the whole content of a file of settings, to edit it by hand.
+type SettingsFile struct {
+	Name     string `json:"name"` // SettingsConfig or SettingsProperties
+	Content  string `json:"content"`
+	Revision string `json:"revision"` // of the content that was read, when it is saved
+	// Encoding is "latin1" for a server.properties in Latin-1, which Minecraft also
+	// accepts: Content is its text, and it is saved in Latin-1 again. JSON could not
+	// carry its bytes.
+	Encoding string `json:"encoding,omitempty"`
+}
+
+// The files that SettingsFile can be.
+const (
+	SettingsConfig     = "config"     // config.toml
+	SettingsProperties = "properties" // server.properties
+)
+
+// ErrSettingsChanged is the answer to a change of a file that is no longer the one
+// that was read.
+var ErrSettingsChanged error = Fail(http.StatusConflict, "settings.changed")
 
 // SetupRequest asks for a new server. Version, Memory and Admin may be empty:
 // the newest game version, a value worked out from the machine, and nobody.

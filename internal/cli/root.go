@@ -129,7 +129,7 @@ func (a *app) root() *cobra.Command {
 			return cmd.Help()
 		},
 	})
-	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd(), a.console(), a.logs(), a.status(), a.packageNote())
+	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd(), a.console(), a.logs(), a.status(), a.config(), a.packageNote())
 	return root
 }
 
