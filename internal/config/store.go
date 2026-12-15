@@ -199,7 +199,7 @@ func (s *Store) readProblem() bool {
 // that editors which save by renaming a new file over it are seen. A watcher
 // error other than an event overflow ends Watch and is returned.
 func (s *Store) Watch(ctx context.Context, onChange func(Config)) error {
-	w, err := fsnotify.NewWatcher()
+	w, err := fsutil.NewWatcher()
 	if err != nil {
 		return err
 	}
