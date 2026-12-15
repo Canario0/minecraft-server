@@ -132,6 +132,8 @@ type daemon struct {
 	notReplaced atomic.Pointer[[]i18n.Message] // why the last handoff failed, or nil
 
 	adminMu sync.Mutex // held while the pending administrator is being added
+
+	learning learning // the commands of the game
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }
@@ -178,6 +180,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	if d.recovered {
 		d.log.Print(i18n.New("en").M(d.recoveredMessage()))
 	}
+	d.forgetReports()
 	if err := d.openSettings(p); err != nil {
 		return nil, err
 	}
@@ -208,6 +211,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		}
 		d.log.Printf("mcsctl %s goes on from %s; minecraft: %s", version, in.Version, describe(d.sup.Snapshot()))
 		d.sup.Resume()
+		if d.sup.Snapshot().Phase == supervisor.Running {
+			d.learnCommands() // the one before stopped its generator, if it had one
+		}
 	} else {
 		d.autoStart()
 	}

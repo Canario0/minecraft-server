@@ -228,6 +228,10 @@ func (d *daemon) handOver(ctx context.Context) error {
 
 	d.handing.Store(true)
 	defer d.handing.Store(false)
+	// The Java of the report generator would go on in the new process, with nobody to
+	// wait for it.
+	d.stopLearning()
+	defer d.learnAgain()
 	resume, err := d.quiet(ctx)
 	if err != nil {
 		return err

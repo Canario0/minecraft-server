@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -116,6 +117,11 @@ func validID(id string) bool {
 	return len(id) <= maxID && !strings.ContainsFunc(id, func(r rune) bool {
 		return !(r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r == '-')
 	})
+}
+
+// Completion is what completes the commands of the installed game.
+type Completion struct {
+	Data *complete.Data `json:"data"`
 }
 
 type Players struct {

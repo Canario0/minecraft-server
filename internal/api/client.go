@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 )
@@ -97,6 +98,18 @@ func (c *Client) Command(ctx context.Context, line string) ([]string, error) {
 	var r commandResponse
 	err := c.call(ctx, http.MethodPost, "/v1/command", commandRequest{line}, &r)
 	return r.Lines, err
+}
+
+// Completion returns what completes the commands of the installed game, or nil
+// while the service does not know them, which is also the case of a service too old
+// to learn them.
+func (c *Client) Completion(ctx context.Context) (*complete.Data, error) {
+	var r Completion
+	err := c.call(ctx, http.MethodGet, "/v1/completion", nil, &r)
+	if e, ok := err.(*Error); ok && e.Code == http.StatusNotFound {
+		return nil, nil
+	}
+	return r.Data, err
 }
 
 // Setup creates a server, calling on with each step and each warning. It goes on

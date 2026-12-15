@@ -29,17 +29,28 @@
 //
 // If another one is already running in the same directory it exits at once and
 // leaves a file there, two-servers.txt.
+//
+// With --reports --output DIR it is the report generator of the game instead: it
+// copies commands.json and registries.json from the folder FAKE_FIXTURES to
+// DIR/reports, after extracting some libraries in the current directory like the real
+// one. It notes each call in reports-calls.txt, in the folder of the server, which is
+// the nearest one above the jar with an mcsctl.json, and reads FAKE_REPORTS from the
+// fake.env there: fail makes it fail and hang makes it wait, for a minute at most.
+// Each line of reports-calls.txt has its PID, its working directory and its arguments.
 package main
 
 import (
 	"bufio"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -57,6 +68,10 @@ const (
 var output io.Writer = os.Stdout
 
 func main() {
+	if slices.Contains(os.Args[1:], "--reports") {
+		reports(os.Args[1:])
+		return
+	}
 	inherited := inheritedThings() // before opening anything
 	mode := setting("FAKE_MODE")
 	if mode == "hold-stdout" { // the child of mode grandchild
@@ -159,13 +174,71 @@ func setting(key string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
 	}
-	data, _ := os.ReadFile("fake.env") // none, if it is not there
+	return settingIn(".", key)
+}
+
+// settingIn is the value of key in the fake.env of dir.
+func settingIn(dir, key string) string {
+	data, _ := os.ReadFile(filepath.Join(dir, "fake.env")) // none, if it is not there
 	for line := range strings.Lines(string(data)) {
 		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && k == key {
 			return v
 		}
 	}
 	return ""
+}
+
+// reports stands in for Minecraft's report generator.
+func reports(args []string) {
+	fail := func(err error) {
+		fmt.Fprintln(os.Stderr, "testserver: reports:", err)
+		os.Exit(1)
+	}
+	after := func(flag string) string {
+		if i := slices.Index(args, flag); i >= 0 && i+1 < len(args) {
+			return args[i+1]
+		}
+		fail(errors.New("no " + flag))
+		return ""
+	}
+	jar, output := after("-jar"), after("--output")
+	server := filepath.Dir(jar)
+	for !exists(filepath.Join(server, "mcsctl.json")) {
+		if server == filepath.Dir(server) {
+			fail(errors.New("no server above " + jar))
+		}
+		server = filepath.Dir(server)
+	}
+	calls, err := os.OpenFile(filepath.Join(server, "reports-calls.txt"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		fail(err)
+	}
+	cwd, _ := os.Getwd()
+	fmt.Fprintln(calls, os.Getpid(), cwd, strings.Join(args, " "))
+	calls.Close()
+	if err := os.MkdirAll(filepath.Join("libraries", "com"), 0o755); err != nil {
+		fail(err)
+	}
+	switch settingIn(server, "FAKE_REPORTS") {
+	case "fail":
+		fail(errors.New("Error: Unable to access jarfile"))
+	case "hang":
+		fmt.Println("Starting provider: commands")
+		time.Sleep(time.Minute)
+		os.Exit(1)
+	}
+	if err := os.MkdirAll(filepath.Join(output, "reports"), 0o755); err != nil {
+		fail(err)
+	}
+	for _, name := range []string{"commands.json", "registries.json"} {
+		data, err := os.ReadFile(filepath.Join(os.Getenv("FAKE_FIXTURES"), name))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(output, "reports", name), data, 0o644)
+		}
+		if err != nil {
+			fail(err)
+		}
+	}
 }
 
 // stopping prints what Minecraft prints when it stops. Only slow-stop says all of it.
