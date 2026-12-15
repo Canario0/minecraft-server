@@ -678,6 +678,7 @@ var en = map[string]string{
 	"tui.setup.nothing_to_do":       "There is nothing to set up.",
 	"tui.setup.change":              "change",
 	"tui.setup.mark":                "mark",
+	"tui.setup.mark_short":          "mark",
 	"tui.setup.next":                "next",
 	"tui.setup.step_before":         "step before",
 	"tui.setup.to_install":          "to Install",

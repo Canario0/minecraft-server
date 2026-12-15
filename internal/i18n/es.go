@@ -678,6 +678,7 @@ var es = map[string]string{
 	"tui.setup.nothing_to_do":       "No hay nada que preparar.",
 	"tui.setup.change":              "cambiar",
 	"tui.setup.mark":                "marcar",
+	"tui.setup.mark_short":          "☐/☑",
 	"tui.setup.next":                "seguir",
 	"tui.setup.step_before":         "paso anterior",
 	"tui.setup.to_install":          "a Instalar",
