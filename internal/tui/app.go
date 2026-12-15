@@ -38,6 +38,7 @@ type Backend interface {
 	Completion(context.Context) (*complete.Data, error) // nil if the service has none yet
 	Settings(context.Context) (api.Settings, error)
 	SetSetting(context.Context, api.SettingChange) error
+	SetSettings(context.Context, api.SettingsChanges) error
 	SettingsFile(ctx context.Context, name string) (api.SettingsFile, error)
 	SaveSettingsFile(context.Context, api.SettingsFile) error
 	SetupOptions(ctx context.Context, loader string, unstable bool) (api.SetupOptions, error)
@@ -223,6 +224,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.settings.seenButtons = false // until they are drawn at this size
 		return m.console.resize(m)
 	case tea.ColorProfileMsg:
 		m.complete = lipgloss.Complete(msg.Profile)
@@ -479,6 +481,8 @@ func (m *model) escape() (a action, label string) {
 		return leaveTabs, m.p.T("tui.back")
 	case m.screen == settingsTab && m.settings.edit != nil:
 		return cancelSetting, m.p.T("tui.cancel")
+	case m.screen == settingsTab && m.settings.button != noButton:
+		return leaveButtons, m.p.T("tui.back")
 	case m.screen == console && c.comp.undoable():
 		return undoCompletion, m.p.T("tui.undo")
 	case m.screen == console && c.filtering:
@@ -512,12 +516,13 @@ func (m *model) do(a action) tea.Cmd {
 	}
 	switch a {
 	case openSummary:
-		return m.enter(summary)
+		return m.leaveFor(summary)
 	case openConsole:
-		return m.enter(console)
+		return m.leaveFor(console)
 	case openSettings:
 		return m.enter(settingsTab)
-	case settingUp, settingDown, previousSetting, settingLess, settingMore, settingEnter, settingToggle, saveSetting, cancelSetting, editFile:
+	case settingUp, settingDown, previousSetting, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting,
+		settingNext, leaveButtons, editFile:
 		return m.settings.do(m, a)
 	case goToTabs:
 		m.tabbing, m.chosen = true, m.screen
@@ -527,11 +532,11 @@ func (m *model) do(a action) tea.Cmd {
 		m.chosen = (m.chosen + 1) % screens
 	case enterTab:
 		m.release() // in the console it would send what is written there
-		return m.enter(m.chosen)
+		return m.leaveFor(m.chosen)
 	case leaveTabs:
 		m.tabbing = false
 	case openMenu:
-		return m.open(menu{})
+		return m.beforeLeaving(func(m *model) tea.Cmd { return m.open(menu{}) })
 	case previousButton, nextButton, pressButton, closePopup:
 		return m.popupDo(a)
 	case askStart:
@@ -556,11 +561,23 @@ func (m *model) do(a action) tea.Cmd {
 		m.mouse, m.armed = !m.mouse, armed{}
 		return m.unselect()
 	case quit:
-		return m.leave()
+		if m.leaving {
+			return m.leave()
+		}
+		return m.beforeLeaving((*model).leave)
 	default:
 		return m.console.do(m, a)
 	}
 	return nil
+}
+
+// leaveFor opens another tab, after asking about the draft of the settings, if it is
+// left behind.
+func (m *model) leaveFor(s screen) tea.Cmd {
+	if m.screen != settingsTab || s == settingsTab {
+		return m.enter(s)
+	}
+	return m.beforeLeaving(func(m *model) tea.Cmd { return m.enter(s) })
 }
 
 // enter opens a tab, with the focus on what it shows.

@@ -190,7 +190,7 @@ func (m *model) happened(e state.Event) string {
 		return m.p.T(key, user)
 	case "setting", "setting_failed":
 		return m.p.T(key, user, detail)
-	case "setting_game":
+	case "setting_game", "settings_undone", "settings_left", "settings_kept":
 		return m.p.T(key, detail)
 	case "settings_file":
 		if name, ok := map[string]string{api.SettingsConfig: "config.toml", api.SettingsProperties: "server.properties"}[e.Detail]; ok {

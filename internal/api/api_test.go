@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -118,6 +119,14 @@ func (b *fakeBackend) Settings() (Settings, error) {
 
 func (b *fakeBackend) SetSetting(user string, ch SettingChange) error {
 	return b.do(fmt.Sprintf("set %s=%s at %s", ch.Key, ch.Value, ch.Revision), user)
+}
+
+func (b *fakeBackend) SetSettings(user string, ch SettingsChanges) error {
+	var all []string
+	for _, k := range slices.Sorted(maps.Keys(ch.Values)) {
+		all = append(all, k+"="+ch.Values[k])
+	}
+	return b.do(fmt.Sprintf("set %s at %s %s", strings.Join(all, " "), ch.Config, ch.Properties), user)
 }
 
 func (b *fakeBackend) SettingsFile(name string) (SettingsFile, error) {
@@ -296,7 +305,27 @@ func TestSettings(t *testing.T) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 
+	b.calls = nil
+	must(t, c.SetSettings(t.Context(), SettingsChanges{Values: map[string]string{"motd": "hi", "ui.mouse": "true"}, Config: "c1", Properties: "p1"}))
+	if got, want := b.seen(), []string{"set motd=hi ui.mouse=true at c1 p1" + by}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	// Which setting each problem is about goes with it.
+	b.act = func(string) error {
+		return &Error{Code: 400, Msgs: []i18n.Message{{Key: "settings.bad_number", Args: []string{"max-players"}}, {Key: "config.bad_memory"}}, Keys: []string{"max-players", "server.memory"}}
+	}
+	var bad *Error
+	if err := c.SetSettings(t.Context(), SettingsChanges{}); !errors.As(err, &bad) || bad.Code != 400 || !slices.Equal(bad.Keys, []string{"max-players", "server.memory"}) || len(bad.Msgs) != 2 {
+		t.Errorf("got %#v", err)
+	}
+	if _, body := s.raw(t, "POST", "/v1/settings/batch", "{}", nil); !strings.Contains(body, `"keys":["max-players","server.memory"]`) {
+		t.Errorf("%s", body)
+	}
+
 	b.act = func(string) error { return ErrSettingsChanged }
+	if err := c.SetSettings(t.Context(), SettingsChanges{}); err != ErrSettingsChanged {
+		t.Errorf("got %v", err)
+	}
 	if err := c.SetSetting(t.Context(), SettingChange{Key: "motd"}); err != ErrSettingsChanged {
 		t.Errorf("got %v", err)
 	}

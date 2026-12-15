@@ -154,6 +154,11 @@ func (c *Client) SetSetting(ctx context.Context, ch SettingChange) error {
 	return knownError(c.call(ctx, http.MethodPost, "/v1/settings", ch, nil))
 }
 
+// SetSettings saves all the values of ch, or none: see Backend.
+func (c *Client) SetSettings(ctx context.Context, ch SettingsChanges) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/settings/batch", ch, nil))
+}
+
 // SettingsFile returns the whole content of a file of settings: SettingsConfig or
 // SettingsProperties.
 func (c *Client) SettingsFile(ctx context.Context, name string) (SettingsFile, error) {
@@ -354,7 +359,7 @@ func (c *Client) send(ctx context.Context, method, path string, in any) (*http.R
 	if len(e.Errors) == 0 {
 		return nil, Fail(resp.StatusCode, "api.bad_response", resp.Status)
 	}
-	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors}
+	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors, Keys: e.Keys}
 }
 
 func transportError(ctx context.Context, err error) error {

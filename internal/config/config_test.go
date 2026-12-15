@@ -421,3 +421,34 @@ func readString(t *testing.T, p string) string {
 	}
 	return string(data)
 }
+
+// Prepare makes what Set would write for several settings, without writing it.
+func TestPrepare(t *testing.T) {
+	p := write(t, fullExample)
+	must(t, os.Chmod(p, 0o664))
+	_, rev, _ := Load(p)
+	w, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "ui.mouse": "false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != fullExample || string(w.Old) != fullExample || w.Path != p || w.Mode != 0o664 {
+		t.Fatalf("written, or not as it was: %+v", w)
+	}
+	c, err := parse(w.Data)
+	if err != nil || c.Server.Memory != "4G" || c.UI.Mouse {
+		t.Fatalf("%+v %v\n%s", c, err, w.Data)
+	}
+	if _, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "backups.every": "1h"}); err == nil {
+		t.Error("a setting that cannot be changed yet")
+	}
+	if _, err := Prepare(p, "old", map[string]string{"server.memory": "4G"}); !errors.Is(err, ErrChanged) {
+		t.Errorf("%v", err)
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

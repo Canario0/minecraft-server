@@ -725,3 +725,229 @@ func TestReapplyTwoThatFailAgain(t *testing.T) {
 		t.Errorf("failures %q, want %q", failed, want)
 	}
 }
+
+// setAll changes several settings at once, from the revisions that there are now.
+func (r *running) setAll(values map[string]string) error {
+	r.t.Helper()
+	s := r.settings()
+	return r.SetSettings(r.t.Context(), api.SettingsChanges{Values: values, Config: s.Config, Properties: s.Properties})
+}
+
+// Several settings are saved at once, in both files, or none of them.
+func TestSettingsAtOnce(t *testing.T) {
+	t.Parallel()
+	m, r := whitelistOff(t)
+	held := m.properties()
+	must(t, r.setAll(map[string]string{"server.stop_timeout": "90s", "motd": "New", "white-list": "true", "ui.mouse": "true"}))
+	want := strings.Replace(strings.Replace(commented, `stop_timeout = "1m"`, `stop_timeout = "90s"`, 1), "mouse = false", "mouse = true", 1)
+	if got, _ := os.ReadFile(m.p.Config); string(got) != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	p := m.properties()
+	if !strings.Contains(p, "motd=New\n") || !strings.Contains(p, "white-list=true\n") || !strings.Contains(p, "enforce-whitelist=true\n") {
+		t.Errorf("server.properties:\n%s", p)
+	}
+	// One entry of the history for each, by the same person at the same time.
+	h := m.state().Get().History
+	var got []string
+	for _, e := range h[:4] {
+		if e.User != me(t) || e.Action != "setting" || !e.At.Equal(h[0].At) {
+			t.Errorf("history %+v", e)
+		}
+		got = append(got, e.Detail)
+	}
+	if want := []string{"ui.mouse=true", "motd=New", "white-list=true; enforce-whitelist=true", "server.stop_timeout=90s"}; !slices.Equal(got, want) {
+		t.Errorf("history %q, want %q", got, want)
+	}
+	if req := m.state().Get().Requested; req["motd"].Value != "New" || req["white-list"].Value != "true" || !req["enforce-whitelist"].Auto {
+		t.Errorf("requested %+v", req)
+	}
+	if v := r.value("server.stop_timeout"); v != "1m30s" && v != "90s" {
+		t.Errorf("stop_timeout %q", v)
+	}
+	if p := r.status().Pending; !slices.Contains(p, "motd") || !slices.Contains(p, "white-list") {
+		t.Errorf("pending %v", p)
+	}
+	m.gameWrites(held, nil) // what the game writes over is applied again, as for one
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if p := m.properties(); !strings.Contains(p, "motd=New\n") || !strings.Contains(p, "enforce-whitelist=true\n") {
+		t.Errorf("after the restart:\n%s", p)
+	}
+
+	// One value that is not valid: nothing is saved, and it says which.
+	config, props := func() string { b, _ := os.ReadFile(m.p.Config); return string(b) }(), m.properties()
+	err := r.setAll(map[string]string{"motd": "Other", "max-players": "0", "server.memory": "lots", "ui.language": "es"})
+	var bad *api.Error
+	if !errors.As(err, &bad) || bad.Code != 400 || !slices.Equal(bad.Keys, []string{"server.memory", "max-players"}) || len(bad.Msgs) != 2 {
+		t.Fatalf("got %#v", err)
+	}
+	if b, _ := os.ReadFile(m.p.Config); string(b) != config || m.properties() != props {
+		t.Error("a file changed")
+	}
+	wantCode(t, r.setAll(map[string]string{"motd": "x", "nope": "1"}), 400, "settings.unknown")
+
+	// A file changed since it was read: nothing is saved.
+	old := r.settings()
+	m.writeConfig(config + "# edited\n")
+	err = r.SetSettings(t.Context(), api.SettingsChanges{Values: map[string]string{"motd": "Other", "ui.language": "es"}, Config: old.Config, Properties: old.Properties})
+	if err != api.ErrSettingsChanged || m.properties() != props {
+		t.Errorf("%v\n%s", err, m.properties())
+	}
+	// A file that does not change can have changed.
+	must(t, r.SetSettings(t.Context(), api.SettingsChanges{Values: map[string]string{"motd": "Other"}, Properties: old.Properties}))
+}
+
+// When server.properties cannot be put in place, config.toml is as it was.
+func TestSettingsAtOnceHalfway(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	m.o.rename = func(from, to string) error {
+		if filepath.Base(to) == "server.properties" {
+			return errors.New("the disk is full")
+		}
+		return os.Rename(from, to)
+	}
+	r := m.boot()
+	props := m.properties()
+	err := r.setAll(map[string]string{"server.stop_timeout": "90s", "motd": "New"})
+	var e *api.Error
+	if !errors.As(err, &e) || len(e.Msgs) != 1 || e.Msgs[0].Key != "instance.cannot_write" ||
+		!slices.Equal(e.Msgs[0].Args, []string{filepath.Join(m.p.ServerDir, "server.properties"), "the disk is full"}) {
+		t.Fatalf("%#v", err)
+	}
+	if got, _ := os.ReadFile(m.p.Config); string(got) != commented || m.properties() != props {
+		t.Errorf("config.toml:\n%s\nserver.properties:\n%s", got, m.properties())
+	}
+	if e := lastEvent(m); e.Action == "setting" {
+		t.Errorf("history %+v", e)
+	}
+	if v := r.value("server.stop_timeout"); v != "1m" {
+		t.Errorf("stop_timeout %q", v)
+	}
+}
+
+// When config.toml cannot get its old content back either, it keeps the new values, and
+// so does what is in use; where the old content is is said, and the history has them.
+func TestSettingsAtOnceCannotPutBack(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	m.o.rename = func(from, to string) error {
+		if filepath.Base(to) == "server.properties" || strings.Contains(from, ".saving-old-") {
+			return errors.New("the disk is full")
+		}
+		return os.Rename(from, to)
+	}
+	r := m.boot()
+	props := m.properties()
+	err := r.setAll(map[string]string{"server.stop_timeout": "90s", "motd": "New"})
+	var e *api.Error
+	if !errors.As(err, &e) || len(e.Msgs) != 2 || e.Msgs[0].Key != "instance.cannot_write" || e.Msgs[1].Key != "settings.not_put_back" ||
+		e.Msgs[1].Args[0] != m.p.Config {
+		t.Fatalf("%#v", err)
+	}
+	if old, err := os.ReadFile(e.Msgs[1].Args[1]); err != nil || string(old) != commented {
+		t.Errorf("the old content: %q %v", old, err)
+	}
+	for _, lang := range []string{"en", "es"} {
+		if text := api.Text(i18n.New(lang), err); strings.Contains(text, "error.") || !strings.Contains(text, e.Msgs[1].Args[1]) {
+			t.Errorf("%s: %s", lang, text)
+		}
+	}
+	if got, _ := os.ReadFile(m.p.Config); !strings.Contains(string(got), `stop_timeout = "90s"`) || m.properties() != props {
+		t.Errorf("config.toml:\n%s\nserver.properties:\n%s", got, m.properties())
+	}
+	if c := r.d.settings.current(); c.Server.StopTimeout != 90*time.Second {
+		t.Errorf("in use: %v", c.Server.StopTimeout)
+	}
+	if e := lastEvent(m); e.Action != "setting" || e.Detail != "server.stop_timeout=90s" {
+		t.Errorf("history %+v", e)
+	}
+	if strings.Contains(m.properties(), "motd=New") {
+		t.Error("server.properties was written")
+	}
+
+	// It is still there after a restart.
+	kept := e.Msgs[1].Args[1]
+	if !strings.Contains(filepath.Base(kept), ".kept-") {
+		t.Errorf("kept in %s", kept)
+	}
+	r.shutdown()
+	m.o.rename = nil
+	m.boot()
+	if old, err := os.ReadFile(kept); err != nil || string(old) != commented {
+		t.Errorf("after a restart: %q %v", old, err)
+	}
+}
+
+// A save that ended between its two files is undone at the next start, and said.
+func TestSettingsSaveInterrupted(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	edited := strings.Replace(commented, `stop_timeout = "1m"`, `stop_timeout = "90s"`, 1)
+	m.writeConfig(edited)
+	props := m.properties()
+	token := "0123456789abcdef"
+	write := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
+	dir, name := filepath.Split(m.p.Config)
+	must(t, os.Link(m.p.Config, filepath.Join(dir, "."+name+".saving-placed-"+token)))
+	write(filepath.Join(dir, "."+name+".saving-old-"+token), commented)
+	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-new-"+token), props+"motd=New\n")
+	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-old-"+token), props)
+	for _, name := range []string{".server.properties.tmp-123", ".mcsctl.json.tmp-9", ".other.tmp-1"} {
+		write(filepath.Join(m.p.ServerDir, name), "x")
+	}
+	r := m.boot()
+	if got, _ := os.ReadFile(m.p.Config); string(got) != commented || m.properties() != props {
+		t.Errorf("config.toml:\n%s", got)
+	}
+	if v := r.value("server.stop_timeout"); v != "1m" {
+		t.Errorf("stop_timeout %q", v)
+	}
+	if e := lastEvent(m); e.Action != "settings_undone" || e.Detail != "config.toml" {
+		t.Errorf("history %+v", e)
+	}
+	if !strings.Contains(m.logged(), "interrupted") {
+		t.Error("not logged")
+	}
+	for _, name := range []string{".server.properties.tmp-123", ".mcsctl.json.tmp-9", ".other.tmp-1"} {
+		if _, err := os.Stat(filepath.Join(m.p.ServerDir, name)); (err == nil) != (name == ".other.tmp-1") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, d := range []string{dir, m.p.ServerDir} {
+		if left, _ := filepath.Glob(filepath.Join(d, ".*.saving-*")); len(left) > 0 {
+			t.Errorf("left %v", left)
+		}
+	}
+}
+
+// A file edited by hand after a save that was interrupted is left as it is.
+func TestSettingsSaveInterruptedThenEdited(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	props := m.properties()
+	token := "0123456789abcdef"
+	write := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
+	dir, name := filepath.Split(m.p.Config)
+	write(filepath.Join(dir, "."+name+".saving-placed-"+token), "what the save wrote")
+	write(filepath.Join(dir, "."+name+".saving-old-"+token), "before the save")
+	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-new-"+token), props+"motd=New\n")
+	m.boot()
+	if got, _ := os.ReadFile(m.p.Config); string(got) != commented {
+		t.Errorf("the edit is lost:\n%s", got)
+	}
+	kept := filepath.Join(dir, "."+name+".kept-"+token)
+	if got, _ := os.ReadFile(kept); string(got) != "before the save" {
+		t.Errorf("kept %q", got)
+	}
+	if e := lastEvent(m); e.Action != "settings_kept" || e.Detail != kept {
+		t.Errorf("history %+v", e)
+	}
+}

@@ -52,8 +52,11 @@ const (
 	settingMore     // the value after
 	settingEnter    // edit a text or a number, or turn a box on or off
 	settingToggle   // turn a box on or off
-	saveSetting     // what is being written
+	keepSetting     // what is being written: to the draft
 	cancelSetting   // what is being written: as it was
+	settingNext     // the setting after, or from the last one the buttons of the draft
+	draftButton     // with a click: which one is the button of its zone
+	leaveButtons    // back to the setting that the focus came from
 	editFile        // server.properties, in the editor
 	pickSetting     // with a click: which one is the button of its zone
 	// In the onboarding.
@@ -157,15 +160,15 @@ var (
 		{"enter", "Enter", settingEnter},
 		{"space", "Space", settingToggle},
 		{"e", "e", editFile},
-		{"tab", "Tab", settingDown},
-		{"\t", "Tab", settingDown}, // the same, if the terminal sends its text
+		{"tab", "Tab", settingNext},
+		{"\t", "Tab", settingNext}, // the same, if the terminal sends its text
 		{"shift+tab", "Shift+Tab", previousSetting},
 		{"q", "q", quit},
 	}
 	// While a setting is being written the rest of the keys are text, and Esc leaves it
 	// as it was.
 	editKeys = keymap{
-		{"enter", "Enter", saveSetting},
+		{"enter", "Enter", keepSetting},
 	}
 
 	// The keys of the onboarding. What is not here is text, if a field takes it. No

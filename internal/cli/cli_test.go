@@ -200,6 +200,9 @@ func (b *fakeBackend) Settings() (api.Settings, error) { return b.settings.Setti
 func (b *fakeBackend) SetSetting(user string, ch api.SettingChange) error {
 	return b.settings.SetSetting(user, ch)
 }
+func (b *fakeBackend) SetSettings(string, api.SettingsChanges) error {
+	return errors.New("the command line saves one at a time")
+}
 func (b *fakeBackend) SettingsFile(name string) (api.SettingsFile, error) {
 	return b.settings.SettingsFile(name)
 }

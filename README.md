@@ -166,6 +166,14 @@ about 1 GB of memory for those seconds, so with less free it waits for a later s
 A stop from the interface asks first, says who will be disconnected, and can be cancelled
 during the countdown. If Minecraft does not stop, it offers to force it.
 
+In the Settings tab a change is not saved at once: it is marked with ●, and while there
+is one the foot of the box counts them and has two buttons, Save and Discard. Tab after
+the last setting goes to Save, Tab again to Discard; Shift+Tab goes back; Enter presses
+the button, and Esc goes back to the setting. The arrows never reach them. Save writes
+all of it, or nothing if a value is not valid or a file has changed meanwhile. Leaving
+the tab, the server menu and quitting ask first. `mcsctl config set` and `config edit`
+save at once.
+
 ### Settings
 
 `/etc/mcsctl/config.toml`, read again when it changes:
