@@ -38,7 +38,7 @@ func TestSetCaseVariantKeyFails(t *testing.T) {
 	// Load ignores in favour of the first.
 	body := "[logs]\nKeep_Days = 3\n"
 	p := write(t, body)
-	err := Set(p, revisionOf(t, p), "logs.keep_days", "5")
+	err := set(p, revisionOf(t, p), "logs.keep_days", "5")
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -77,7 +77,7 @@ func TestCreateValidates(t *testing.T) {
 func TestSetQuotesStrings(t *testing.T) {
 	p := write(t, fullExample)
 	dir := "/srv/\"odd\" \\dir/é\x01"
-	if err := Set(p, revisionOf(t, p), "backups.dir", dir); err != nil {
+	if err := set(p, revisionOf(t, p), "backups.dir", dir); err != nil {
 		t.Fatal(err)
 	}
 	c, _, err := Load(p)

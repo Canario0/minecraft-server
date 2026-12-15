@@ -109,6 +109,15 @@ func Load(path string) (Config, Revision, error) {
 	return c, revision(data), err
 }
 
+// Read returns the content of the file at path, valid or not, and its revision.
+func Read(path string) ([]byte, Revision, error) {
+	data, err := readFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, revision(data), nil
+}
+
 func revision(data []byte) Revision {
 	sum := sha256.Sum256(data)
 	return Revision(hex.EncodeToString(sum[:]))
@@ -180,7 +189,7 @@ func validate(c Config) error {
 	}
 	// More would be of no use, and it is added to other times.
 	if c.Server.StopTimeout > MaxStopTimeout {
-		return problem("config.too_long", "server.stop_timeout", fmtDuration(MaxStopTimeout))
+		return problem("config.too_long", "server.stop_timeout", FormatDuration(MaxStopTimeout))
 	}
 	for _, n := range []struct {
 		name string
@@ -231,7 +240,8 @@ func checkKeys(raw map[string]any) error {
 			}
 			switch st.kind {
 			case kDuration:
-				if _, ok := m[k].(string); !ok {
+				s, ok := m[k].(string)
+				if _, err := time.ParseDuration(s); !ok || err != nil {
 					return problem("config.bad_duration", full)
 				}
 			case kInt:
@@ -284,11 +294,12 @@ warn_players = %s
 language = %s # auto, en, es
 mouse = %t
 `,
-		tomlString(c.Server.Memory), tomlString(fmtDuration(c.Server.StopTimeout)), tomlString(fmtDuration(c.Server.WarnPlayers)),
+		tomlString(c.Server.Memory), tomlString(FormatDuration(c.Server.StopTimeout)), tomlString(FormatDuration(c.Server.WarnPlayers)),
 		tomlString(c.UI.Language), c.UI.Mouse)
 }
 
-func fmtDuration(d time.Duration) string {
+// FormatDuration writes d as a value of the file, with the largest unit that fits.
+func FormatDuration(d time.Duration) string {
 	switch {
 	case d != 0 && d%time.Hour == 0:
 		return strconv.FormatInt(int64(d/time.Hour), 10) + "h"

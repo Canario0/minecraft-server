@@ -116,6 +116,12 @@ func (s *Store) Problem() error {
 	return errors.Join(errs...)
 }
 
+// Reload reads the file now, without waiting for Watch to see that it changed,
+// and applies it if it is valid.
+func (s *Store) Reload() {
+	s.look(func(Config) {})
+}
+
 // reload reads the file and applies it if it is valid. It reports the new
 // configuration when it changed.
 func (s *Store) reload() (Config, bool) {

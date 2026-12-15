@@ -19,6 +19,7 @@ var en = map[string]string{
 	"config.symlink":             "%s is a symbolic link; mcsctl only reads its settings from a regular file",
 	"config.not_regular":         "%s is not a regular file; mcsctl only reads its settings from one",
 	"config.too_big":             "%s is bigger than %s, so it cannot be the settings of mcsctl",
+	"config.not_yet":             "%s is a setting of something that this version of mcsctl does not do yet",
 
 	"instance.unreadable":           "cannot read %s: %s",
 	"instance.no_manifest":          "the server manifest %s does not exist",
