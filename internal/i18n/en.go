@@ -28,7 +28,7 @@ var en = map[string]string{
 	"instance.mismatch_no_world":    "game versions do not match: the server is pinned to %s but the installed game is %s",
 	"instance.mismatch_no_manifest": "game versions do not match: the installed game is %s and the world is %s",
 	"instance.manifest_exists":      "the server already has a manifest: %s",
-	"instance.two_loaders":          "%s has the files of two kinds of server, %s and %s, so which one ran is unknown",
+	"instance.two_loaders":          "%s has the files of more than one kind of server (%s), so which one ran is unknown",
 	"instance.loader_mismatch":      "the server is pinned to loader %s but %s is for %s",
 	"loader.unknown":                "%s is not a kind of server that mcsctl can install",
 	"loader.insecure_url":           "refusing to download from %s: it is not an https address",

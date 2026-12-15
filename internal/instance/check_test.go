@@ -46,10 +46,36 @@ func launcherZip(t *testing.T, game string) []byte {
 
 func launcherPath(dir string) string { return filepath.Join(dir, "fabric-server-launch.jar") }
 
-var loaders = []string{"fabric", "vanilla"}
+var loaders = []string{"fabric", "paper", "vanilla"}
+
+func paperPath(dir string) string { return filepath.Join(dir, "paper.jar") }
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// patchedPaper is the jar that Paper makes for itself on its first run, which
+// says its build.
+func patchedPaper(t *testing.T, build string) []byte {
+	return zipOf(t, entry{"META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nImplementation-Title: Paper\r\nBuild-Number: " + build + "\r\n\r\n"})
+}
+
+// paperZip is a paper.jar of game version game, as its real one is laid out:
+// version.json, and the list of the jars it makes with their SHA-256.
+func paperZip(t *testing.T, game string, patched []byte) []byte {
+	return zipOf(t, versionJSON(game),
+		entry{"META-INF/versions.list", sha256Hex(patched) + "\t" + game + "\t" + game + "/paper-" + game + ".jar\n"})
+}
+
+// patchedPath is where Paper leaves the jar it makes for game.
+func patchedPath(dir, game string) string {
+	return filepath.Join(dir, "versions", game, "paper-"+game+".jar")
+}
 
 // newServer builds a Fabric server whose files match its manifest's hashes,
-// whatever versions they claim. An empty world means there is none.
+// whatever versions they claim: the launcher, or paper.jar, says the manifest's
+// and Mojang's jar says jar. An empty world means there is none.
 func newServer(t *testing.T, manifest, jar, world string) (string, Manifest) {
 	t.Helper()
 	return newServerOf(t, "fabric", manifest, jar, world)
@@ -67,6 +93,14 @@ func newServerOf(t *testing.T, loader, manifest, jar, world string) (string, Man
 		s256 := sha256.Sum256(launcher)
 		m.LoaderVersion, m.LauncherSHA256 = "0.20.1", hex.EncodeToString(s256[:])
 		write(t, launcherPath(dir), launcher)
+	}
+	if loader == "paper" {
+		// As after its first run.
+		patched := patchedPaper(t, "277")
+		paper := paperZip(t, manifest, patched)
+		m.LoaderVersion, m.LauncherSHA256 = "277", sha256Hex(paper)
+		write(t, paperPath(dir), paper)
+		write(t, patchedPath(dir, manifest), patched)
 	}
 	write(t, GameJar(dir, m), game)
 	if err := WriteManifest(dir, m); err != nil {
@@ -184,6 +218,47 @@ func TestCheckLauncherForAnotherVersion(t *testing.T) {
 	}
 }
 
+// Paper patches Mojang's jar of its own version, so a paper.jar of another
+// version would run that one whatever the 26.3 jar says.
+func TestCheckPaperJarOfAnotherVersion(t *testing.T) {
+	dir, m := newServerOf(t, "paper", "26.3", "26.3", "26.3")
+	paper := paperZip(t, "26.4", patchedPaper(t, "277"))
+	m.LauncherSHA256 = sha256Hex(paper)
+	write(t, paperPath(dir), paper)
+	if err := WriteManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		var mm *MismatchError
+		if err := Check(dir); !errors.As(err, &mm) || *mm != (MismatchError{"26.3", "26.4", "26.3"}) {
+			t.Fatalf("got %v", err)
+		}
+		os.Remove(GameJar(dir, m)) // it would not be used anyway
+	}
+}
+
+func TestCheckReplacedPaperJar(t *testing.T) {
+	dir, _ := newServerOf(t, "paper", "26.3", "26.3", "26.3")
+	write(t, paperPath(dir), append(paperZip(t, "26.3", patchedPaper(t, "277")), 0))
+	wantRefusal(t, Check(dir), paperPath(dir))
+
+	// Without Mojang's jar, Paper would download it.
+	dir, m := newServerOf(t, "paper", "26.3", "26.3", "26.3")
+	os.Remove(GameJar(dir, m))
+	wantRefusal(t, Check(dir), GameJar(dir, m))
+}
+
+// What Paper makes on its first run is not checked: it makes it again when it
+// does not match paper.jar.
+func TestCheckPaperIgnoresWhatItMakes(t *testing.T) {
+	dir, _ := newServerOf(t, "paper", "26.3", "26.3", "26.3")
+	write(t, patchedPath(dir, "26.3"), []byte("x"))
+	write(t, filepath.Join(dir, "cache", "mojang_26.4.jar"), zipOf(t, versionJSON("26.4")))
+	if err := Check(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCheckLoaderVersion(t *testing.T) {
 	dir, m := newServer(t, "26.3", "26.3", "26.3")
 	m.LoaderVersion = "0.19.0"
@@ -211,7 +286,7 @@ func TestCheckFailsClosed(t *testing.T) {
 			write(t, filepath.Join(dir, "mcsctl.json"), []byte("null"))
 		},
 		"no jar":      func(t *testing.T, dir string, m Manifest) { os.Remove(GameJar(dir, m)) },
-		"no launcher": func(t *testing.T, dir string, m Manifest) { os.Remove(launcherPath(dir)) },
+		"no launcher": func(t *testing.T, dir string, m Manifest) { os.Remove(filepath.Join(dir, LaunchJar(m))) },
 		"corrupt world": func(t *testing.T, dir string, m Manifest) {
 			write(t, filepath.Join(dir, "world", "level.dat"), []byte("x"))
 		},
@@ -229,7 +304,7 @@ func TestCheckFailsClosed(t *testing.T) {
 		},
 	} {
 		for _, loader := range loaders {
-			if loader != "fabric" && name == "no launcher" {
+			if loader == "vanilla" && name == "no launcher" {
 				continue
 			}
 			t.Run(loader+"/"+name, func(t *testing.T) {
@@ -266,7 +341,8 @@ func TestManifestRejectsBadValues(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*Manifest){
-		"loader":         func(m *Manifest) { m.Loader = "paper" }, // would run another jar
+		"loader":         func(m *Manifest) { m.Loader = "forge" }, // would run another jar
+		"other loader":   func(m *Manifest) { m.Loader = "paper" }, // a build is a number
 		"loader version": func(m *Manifest) { m.LoaderVersion = "" },
 		"java":           func(m *Manifest) { m.JavaMajor = 0 },
 		"launcher hash":  func(m *Manifest) { m.LauncherSHA256 = "" },
@@ -398,6 +474,105 @@ func TestReconstructVanilla(t *testing.T) {
 	wantRefusal(t, err, filepath.Join(dir, "server.jar"))
 }
 
+func TestPaperManifestRejectsBadValues(t *testing.T) {
+	dir, good := newServerOf(t, "paper", "26.3", "26.3", "")
+	path := filepath.Join(dir, "mcsctl.json")
+	valid, _ := os.ReadFile(path)
+	for name, change := range map[string]func(*Manifest){
+		"no build":        func(m *Manifest) { m.LoaderVersion = "" },
+		"build of Fabric": func(m *Manifest) { m.LoaderVersion = "0.20.1" },
+		"build with path": func(m *Manifest) { m.LoaderVersion = "../277" },
+		"build zero":      func(m *Manifest) { m.LoaderVersion = "0" },
+		"paper.jar hash":  func(m *Manifest) { m.LauncherSHA256 = "" },
+		"jar hash":        func(m *Manifest) { m.GameJarSHA1 = strings.Repeat("a", 64) },
+		"game version":    func(m *Manifest) { m.GameVersion = "../26.3" },
+		"java":            func(m *Manifest) { m.JavaMajor = 0 },
+	} {
+		m := good
+		change(&m)
+		if err := WriteManifest(dir, m); err == nil {
+			t.Errorf("wrote a bad %s", name)
+		} else {
+			wantRefusal(t, err, path)
+		}
+	}
+	if now, _ := os.ReadFile(path); !bytes.Equal(now, valid) {
+		t.Fatal("a rejected manifest changed the file")
+	}
+}
+
+func TestReconstructPaper(t *testing.T) {
+	remove := func(dir string) { os.Remove(filepath.Join(dir, "mcsctl.json")) }
+
+	dir, want := newServerOf(t, "paper", "26.3", "26.3", "26.3")
+	// Left over from an earlier version: not what paper.jar runs.
+	write(t, filepath.Join(dir, "cache", "mojang_26.2.jar"), zipOf(t, versionJSON("26.2")))
+	remove(dir)
+	got, err := Reconstruct(dir)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "mcsctl.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("Reconstruct wrote the manifest")
+	}
+
+	for _, v := range [][3]string{{"26.3", "26.3", "26.4"}, {"26.3", "26.4", "26.3"}, {"26.4", "26.4", "26.3"}} {
+		dir, _ := newServerOf(t, "paper", v[0], v[1], v[2])
+		remove(dir)
+		var mm *MismatchError
+		if _, err := Reconstruct(dir); !errors.As(err, &mm) {
+			t.Errorf("%v: got %v, want a MismatchError", v, err)
+		} else {
+			wantRefusal(t, err, v[2])
+		}
+	}
+
+	// With no world there is nothing to confirm the jar against.
+	dir, _ = newServerOf(t, "paper", "26.3", "26.3", "")
+	remove(dir)
+	_, err = Reconstruct(dir)
+	wantRefusal(t, err, dir)
+
+	// The build is only in the jar that Paper makes: without it, or with one
+	// that paper.jar did not make, it is unknown.
+	for name, breakIt := range map[string]func(dir string){
+		"none":       func(dir string) { os.Remove(patchedPath(dir, "26.3")) },
+		"another":    func(dir string) { write(t, patchedPath(dir, "26.3"), patchedPaper(t, "276")) },
+		"no build":   func(dir string) { write(t, patchedPath(dir, "26.3"), zipOf(t, entry{"a", "b"})) },
+		"bad number": func(dir string) { writeListed(t, dir, patchedPaper(t, "../2")) },
+		"no number": func(dir string) {
+			writeListed(t, dir, zipOf(t, entry{"META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n"}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _ := newServerOf(t, "paper", "26.3", "26.3", "26.3")
+			remove(dir)
+			breakIt(dir)
+			_, err := Reconstruct(dir)
+			wantRefusal(t, err, patchedPath(dir, "26.3"))
+		})
+	}
+
+	// A list that points out of the folder is not followed.
+	dir, _ = newServerOf(t, "paper", "26.3", "26.3", "26.3")
+	remove(dir)
+	patched := patchedPaper(t, "277")
+	write(t, filepath.Join(dir, "elsewhere.jar"), patched)
+	write(t, paperPath(dir), zipOf(t, versionJSON("26.3"),
+		entry{"META-INF/versions.list", sha256Hex(patched) + "\t26.3\t../../elsewhere.jar\n"}))
+	os.Remove(patchedPath(dir, "26.3"))
+	if _, err := Reconstruct(dir); err == nil {
+		t.Fatal("followed the list out of the folder")
+	}
+}
+
+// writeListed puts patched where Paper leaves it, and a paper.jar of 26.3 that
+// lists it.
+func writeListed(t *testing.T, dir string, patched []byte) {
+	write(t, patchedPath(dir, "26.3"), patched)
+	write(t, paperPath(dir), paperZip(t, "26.3", patched))
+}
+
 // With the files of two kinds of server, which one ran is anyone's guess.
 func TestReconstructRefusesTwoLoaders(t *testing.T) {
 	for _, loader := range loaders {
@@ -412,6 +587,14 @@ func TestReconstructRefusesTwoLoaders(t *testing.T) {
 			t.Fatal("Reconstruct wrote the manifest")
 		}
 	}
+	for _, other := range []string{"server.jar", "fabric-server-launch.jar"} {
+		dir, _ := newServerOf(t, "paper", "26.3", "26.3", "26.3")
+		os.Remove(filepath.Join(dir, "mcsctl.json"))
+		write(t, filepath.Join(dir, other), zipOf(t, versionJSON("26.3")))
+		_, err := Reconstruct(dir)
+		wantRefusal(t, err, "paper.jar")
+		wantRefusal(t, err, other)
+	}
 }
 
 func TestJarsOfTheLoader(t *testing.T) {
@@ -425,6 +608,10 @@ func TestJarsOfTheLoader(t *testing.T) {
 	}
 	if got := GameJar("/srv", m); got != filepath.Join("/srv", ".fabric", "server", "26.3-server.jar") {
 		t.Errorf("GameJar = %q", got)
+	}
+	p := Manifest{Loader: "paper", GameVersion: "26.3"}
+	if LaunchJar(p) != "paper.jar" || GameJar("/srv", p) != filepath.Join("/srv", "cache", "mojang_26.3.jar") {
+		t.Errorf("Paper's jars: %q, %q", LaunchJar(p), GameJar("/srv", p))
 	}
 	other := Manifest{Loader: "forge", GameVersion: "26.3"}
 	if LaunchJar(other) != "" || GameJar("/srv", other) != "" {
