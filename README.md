@@ -145,7 +145,7 @@ whether Minecraft was forced, had already stopped by itself, or that it is not k
 | ^S, or a click on the state at the top right | the server menu |
 | ^F | filter the log |
 | ^T (Console), m (Summary) | free the mouse, to select text as in any terminal |
-| Tab | complete a command (coming) |
+| Tab (Console) | complete a command; again for the next candidate, Esc to undo |
 | ^C | quit |
 
 To copy, drag over the text, or double click for a word and triple click for a line. If the
