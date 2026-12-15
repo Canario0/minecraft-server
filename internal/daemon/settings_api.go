@@ -54,7 +54,11 @@ func (d *daemon) Settings() (api.Settings, error) {
 		} else {
 			value = configValue(c, it.Key)
 		}
-		out.Items = append(out.Items, api.Setting{Key: it.Key, Value: value, Pending: slices.Contains(pending, it.Key)})
+		item := api.Setting{Key: it.Key, Value: value, Pending: slices.Contains(pending, it.Key)}
+		if r, ok := st.Requested[it.Key]; ok && r.Failed != "" && props != nil {
+			item.Error = notApplied(it.Key, r)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, nil
 }

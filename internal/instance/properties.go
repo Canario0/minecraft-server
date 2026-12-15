@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -242,16 +243,27 @@ func ParseProperties(data []byte) (map[string]string, error) {
 // on enforce-whitelist, as when the server was created. Without the file it is
 // first created as always, so that the server never starts without a whitelist.
 func SetProperty(dir string, base Revision, key, value string) error {
-	changes := [][2]string{{key, value}}
-	if key == "white-list" && value == "true" {
-		changes = append(changes, [2]string{"enforce-whitelist", "true"})
-	}
+	changes := map[string]string{key: value}
+	maps.Copy(changes, Companions(key, value))
 	return edit(dir, base, func(data []byte) ([]byte, error) {
-		for _, c := range changes {
-			data = setLine(data, c[0], c[1])
+		for _, k := range slices.Sorted(maps.Keys(changes)) {
+			data = setLine(data, k, changes[k])
 		}
 		return data, nil
 	})
+}
+
+// CompanionDefaults are the settings that SetProperty can change besides the one it
+// is asked for, with the value that Minecraft takes when the file does not have them.
+var CompanionDefaults = map[string]string{"enforce-whitelist": "false"}
+
+// Companions returns what SetProperty changes besides key: a whitelist that is
+// turned on is also enforced, as when the server was created.
+func Companions(key, value string) map[string]string {
+	if key == "white-list" && value == "true" {
+		return map[string]string{"enforce-whitelist": "true"}
+	}
+	return nil
 }
 
 // ReplaceProperties puts content in place of server.properties, if it is still the

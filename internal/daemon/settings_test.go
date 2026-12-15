@@ -6,10 +6,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -489,5 +492,86 @@ func TestSettingsFileInLatin1(t *testing.T) {
 	}
 	if got := r.value("motd"); got != "Café §aRed" {
 		t.Errorf("motd %q", got)
+	}
+}
+
+// Turning on the whitelist from mcsctl also enforces it, and /whitelist on in the
+// game, which writes enforce-whitelist as Minecraft holds it, does not undo that.
+func TestWhitelistOnFromBothSides(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	off := strings.NewReplacer("white-list=true", "white-list=false", "enforce-whitelist=true", "enforce-whitelist=false").Replace(m.properties())
+	must(t, os.WriteFile(path, []byte(off), 0o644))
+	m.writeConfig(commented)
+	r := m.boot()
+	r.until("running")
+	held := m.properties()
+
+	must(t, r.set("white-list", "true"))
+	if req := m.state().Get().Requested; req["white-list"].Value != "true" || req["enforce-whitelist"].Value != "true" {
+		t.Errorf("requested %+v", req)
+	}
+	m.gameWrites(held, map[string]string{"white-list": "true"}) // /whitelist on
+	if p := m.properties(); !strings.Contains(p, "enforce-whitelist=false\n") {
+		t.Fatalf("the game did not write over it:\n%s", p)
+	}
+	if v, p := r.value("white-list"), r.status().Pending; v != "true" || p != nil {
+		t.Errorf("white-list %q, pending %v", v, p)
+	}
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if p := m.properties(); !strings.Contains(p, "white-list=true\n") || !strings.Contains(p, "enforce-whitelist=true\n") {
+		t.Errorf("after the restart:\n%s", p)
+	}
+	if st := m.state().Get(); len(st.Requested) != 0 || st.Launched.Properties["enforce-whitelist"] != "true" {
+		t.Errorf("%+v %+v", st.Requested, st.Launched)
+	}
+}
+
+// A change that cannot be applied again before a start stays, is said, and is tried
+// again at the next start.
+func TestReapplyThatFails(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig(commented)
+	var failing atomic.Bool
+	m.o.setProperty = func(dir string, base instance.Revision, key, value string) error {
+		if failing.Load() {
+			return errors.New("disk full")
+		}
+		return instance.SetProperty(dir, base, key, value)
+	}
+	r := m.boot()
+	r.until("running")
+	held := m.properties()
+	must(t, r.set("motd", "New"))
+	m.gameWrites(held, nil)
+	failing.Store(true)
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+
+	st := r.status()
+	if !slices.Equal(st.Pending, []string{"motd"}) || !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
+		return w.Key == "settings.not_applied" && slices.Equal(w.Args, []string{"motd", "New", "disk full"})
+	}) {
+		t.Errorf("pending %v, warnings %v", st.Pending, st.Warnings)
+	}
+	s := r.settings()
+	i := slices.IndexFunc(s.Items, func(it api.Setting) bool { return it.Key == "motd" })
+	if it := s.Items[i]; it.Value != "New" || !it.Pending || it.Error.Key != "settings.not_applied" {
+		t.Errorf("%+v", it)
+	}
+	if e := lastEvent(m); e.Action != "setting_failed" || e.Detail != "motd=New: disk full" {
+		t.Errorf("history %+v", e)
+	}
+
+	failing.Store(false)
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	if st := r.status(); st.Pending != nil || slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "settings.not_applied" }) {
+		t.Errorf("pending %v, warnings %v", st.Pending, st.Warnings)
+	}
+	if !strings.Contains(m.properties(), "motd=New\n") {
+		t.Errorf("%s", m.properties())
 	}
 }

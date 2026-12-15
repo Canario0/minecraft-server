@@ -63,6 +63,9 @@ type Requested struct {
 	Value string    `json:"value"`
 	User  string    `json:"user"`
 	At    time.Time `json:"at"`
+	// Failed says why it could not be applied again before the last launch. It is
+	// tried again before the next one.
+	Failed string `json:"failed,omitempty"`
 }
 
 // Record adds e as the newest event.

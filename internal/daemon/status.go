@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -59,6 +61,12 @@ func (d *daemon) warnings() []i18n.Message {
 	}
 	if d.recovered {
 		warnings = append(warnings, d.recoveredMessage())
+	}
+	requested := d.state.Get().Requested
+	for _, k := range slices.Sorted(maps.Keys(requested)) {
+		if requested[k].Failed != "" {
+			warnings = append(warnings, notApplied(k, requested[k]))
+		}
 	}
 	if d.o.account.changed {
 		warnings = append(warnings, i18n.Message{Key: "daemon.wrong_user", Args: []string{serviceUser, serviceUser}})

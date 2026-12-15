@@ -50,6 +50,7 @@ var es = map[string]string{
 	"settings.bad_bool":            "%s tiene que ser true o false",
 	"settings.bad_text":            "%s tiene que ser una línea de %s caracteres como mucho, sin caracteres de control",
 	"settings.too_much_memory":     "%s no puede ser %s: esta máquina tiene %s",
+	"settings.not_applied":         "%s=%s no se ha podido aplicar antes de arrancar Minecraft (%s); se intentará otra vez en el próximo arranque",
 	"settings.changed":             "el fichero ha cambiado desde que se leyeron sus ajustes; vuelve a leerlos",
 	"settings.bad_file":            "%s no es un fichero de ajustes: usa config o properties",
 

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	catalog "github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -19,16 +20,48 @@ import (
 // from the game (Launched.Game), takes both into account, and applies its own again
 // before the next launch. When both have changed the same setting, the later wins.
 
-// What the history says of a setting that was changed from the game. There is no
-// account to say who did it.
-const actionGame = "setting_game"
+// What the history says of a setting that was changed from the game, for which
+// there is no account to say who did it, and of a change that could not be applied
+// again before a launch.
+const (
+	actionGame   = "setting_game"
+	actionFailed = "setting_failed"
+)
 
-// nextValue is the value of a setting of server.properties at the next start.
-func nextValue(st state.State, props map[string]string, it catalog.Item) string {
-	if r, ok := st.Requested[it.Key]; ok {
+// tracked are the settings of server.properties whose changes are followed: those
+// of the Catalog, and those that changing one of them changes too.
+func tracked() []string {
+	var keys []string
+	for _, it := range catalog.Catalog {
+		if it.File == catalog.Properties {
+			keys = append(keys, it.Key)
+		}
+	}
+	return append(keys, slices.Sorted(maps.Keys(instance.CompanionDefaults))...)
+}
+
+// valueOf is the value that Minecraft takes for a tracked setting.
+func valueOf(props map[string]string, key string) string {
+	if v, ok := props[key]; ok {
+		return v
+	}
+	if it, ok := catalog.Find(key); ok {
+		return it.Default
+	}
+	return instance.CompanionDefaults[key]
+}
+
+// nextOf is the value of a tracked setting at the next start.
+func nextOf(st state.State, props map[string]string, key string) string {
+	if r, ok := st.Requested[key]; ok {
 		return r.Value
 	}
-	return propertyValue(props, it)
+	return valueOf(props, key)
+}
+
+// nextValue is nextOf for a setting of the Catalog.
+func nextValue(st state.State, props map[string]string, it catalog.Item) string {
+	return nextOf(st, props, it.Key)
 }
 
 // observe reads server.properties, and takes into account what has been changed in
@@ -46,29 +79,46 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	if info, err := os.Stat(filepath.Join(d.p.ServerDir, "server.properties")); err == nil {
 		modified = info.ModTime()
 	}
+	// A change of mcsctl back at the value that Minecraft holds means that Minecraft
+	// has written the file. Then every value in it is one that it holds, also one
+	// that is what mcsctl asked for: /whitelist on after mcsctl turned it on.
+	rewritten := false
+	for _, k := range tracked() {
+		held, known := st.Launched.Holds(k)
+		asked, requested := st.Requested[k]
+		if known && requested && asked.Failed == "" && asked.Value != held && valueOf(props, k) == held {
+			rewritten = true
+		}
+	}
 	game := map[string]string{}
 	var dropped []string
 	var events []state.Event
-	for _, it := range catalog.Catalog {
-		held, known := st.Launched.Holds(it.Key)
-		if it.File != catalog.Properties || !known {
+	for _, k := range tracked() {
+		held, known := st.Launched.Holds(k)
+		if !known {
 			continue
 		}
-		value := propertyValue(props, it)
-		asked, requested := st.Requested[it.Key]
+		value := valueOf(props, k)
+		asked, requested := st.Requested[k]
 		// What Minecraft holds is in the file also when it has just written over a
 		// change of mcsctl: that one stays requested.
-		if value == held || requested && value == asked.Value {
+		if value == held {
 			continue
 		}
-		game[it.Key] = value
-		e := state.Event{At: modified, Action: actionGame, Detail: it.Key + "=" + value}
+		if requested && value == asked.Value {
+			if rewritten {
+				game[k] = value // nothing to say: it is what was asked for
+			}
+			continue
+		}
+		game[k] = value
+		e := state.Event{At: modified, Action: actionGame, Detail: k + "=" + value}
 		switch {
 		case requested && asked.At.After(modified):
 			e.Detail += "; kept: " + asked.Value + " by " + asked.User
 		case requested:
 			e.Detail += "; dropped: " + asked.Value + " by " + asked.User
-			dropped = append(dropped, it.Key)
+			dropped = append(dropped, k)
 		}
 		events = append(events, e)
 	}
@@ -99,27 +149,29 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	return props, rev, nil
 }
 
-// request keeps changes that a person has saved, so that they are not lost if
-// Minecraft writes over them. It returns, by key, what the history adds to each:
-// the value from the game that it takes the place of, if there was one.
-// d.settings.edit must be held.
+// request keeps changes that a person has saved, and what each one changes too, so
+// that they are not lost if Minecraft writes over them. It returns, by key, what
+// the history adds to each: the value from the game that it takes the place of,
+// if there was one. d.settings.edit must be held.
 func (d *daemon) request(user string, values map[string]string) map[string]string {
 	notes := map[string]string{}
 	st := d.state.Get()
 	if st.Launched == nil {
 		return notes // the next launch reads the file as it is
 	}
+	all := maps.Clone(values)
 	for k, v := range values {
 		if g, ok := st.Launched.Game[k]; ok && g != v {
 			notes[k] = "; dropped: " + g + " from the game"
 		}
+		maps.Copy(all, instance.Companions(k, v))
 	}
 	now := d.o.now()
 	err := d.state.Update(func(s *state.State) {
 		if s.Requested == nil {
 			s.Requested = map[string]state.Requested{}
 		}
-		for k, v := range values {
+		for k, v := range all {
 			s.Requested[k] = state.Requested{Value: v, User: user, At: now}
 		}
 	})
@@ -129,7 +181,7 @@ func (d *daemon) request(user string, values map[string]string) map[string]strin
 	return notes
 }
 
-// requestChanges is request for the settings of the Catalog that a new content of
+// requestChanges is request for the tracked settings that a new content of
 // server.properties changes, against the values for the next start before it.
 func (d *daemon) requestChanges(user string, before map[string]string, content []byte) {
 	after, err := instance.ParseProperties(content)
@@ -138,12 +190,9 @@ func (d *daemon) requestChanges(user string, before map[string]string, content [
 	}
 	st := d.state.Get()
 	changed := map[string]string{}
-	for _, it := range catalog.Catalog {
-		if it.File != catalog.Properties {
-			continue
-		}
-		if v := propertyValue(after, it); v != nextValue(st, before, it) {
-			changed[it.Key] = v
+	for _, k := range tracked() {
+		if v := valueOf(after, k); v != nextOf(st, before, k) {
+			changed[k] = v
 		}
 	}
 	if len(changed) > 0 {
@@ -152,41 +201,60 @@ func (d *daemon) requestChanges(user string, before map[string]string, content [
 }
 
 // launchWith applies again, before a launch, the changes that Minecraft wrote over,
-// and keeps what Java is about to be launched with.
+// and keeps what Java is about to be launched with. One that cannot be applied
+// stays requested, with why, and is said in the history, in the status and in the
+// settings; it is tried again before the next launch.
 func (d *daemon) launchWith(memory string) {
 	d.settings.edit.Lock()
 	defer d.settings.edit.Unlock()
 	if _, _, err := d.observe(); err != nil {
 		d.log.Printf("cannot read server.properties before the launch: %v", err)
 	}
+	set := d.o.setProperty
+	if set == nil {
+		set = instance.SetProperty
+	}
 	requested := d.state.Get().Requested
+	failed := map[string]state.Requested{}
 	for _, k := range slices.Sorted(maps.Keys(requested)) {
+		r := requested[k]
 		props, rev, err := instance.Properties(d.p.ServerDir)
+		if err == nil && valueOf(props, k) == r.Value {
+			continue
+		}
+		if err == nil {
+			err = set(d.p.ServerDir, rev, k, r.Value)
+		}
 		if err != nil {
-			d.log.Printf("cannot apply %s=%s again: %v", k, requested[k].Value, err)
-			break
-		}
-		it, ok := catalog.Find(k)
-		if !ok || propertyValue(props, it) == requested[k].Value {
+			r.Failed = err.Error()
+			failed[k] = r
+			d.log.Printf("cannot apply %s=%s again: %s", k, r.Value, r.Failed)
 			continue
 		}
-		if err := instance.SetProperty(d.p.ServerDir, rev, k, requested[k].Value); err != nil {
-			d.log.Printf("cannot apply %s=%s again: %v", k, requested[k].Value, err)
-			continue
-		}
-		d.log.Printf("applied again what Minecraft had written over: %s=%s", k, requested[k].Value)
+		d.log.Printf("applied again what Minecraft had written over: %s=%s", k, r.Value)
 	}
 	l := &state.Launched{Memory: memory}
 	if props, _, err := instance.Properties(d.p.ServerDir); err == nil {
 		l.Properties = map[string]string{}
-		for _, it := range catalog.Catalog {
-			if it.File == catalog.Properties {
-				l.Properties[it.Key] = propertyValue(props, it)
-			}
+		for _, k := range tracked() {
+			l.Properties[k] = valueOf(props, k)
 		}
 	}
-	err := d.state.Update(func(s *state.State) { s.Launched, s.Requested = l, nil })
+	err := d.state.Update(func(s *state.State) {
+		s.Launched, s.Requested = l, nil
+		if len(failed) > 0 {
+			s.Requested = failed
+		}
+		for _, k := range slices.Sorted(maps.Keys(failed)) {
+			s.Record(state.Event{At: d.o.now(), User: failed[k].User, Action: actionFailed, Detail: k + "=" + failed[k].Value + ": " + failed[k].Failed})
+		}
+	})
 	if err != nil {
 		d.log.Printf("cannot save what Minecraft is launched with: %v", err)
 	}
+}
+
+// notApplied says that a change could not be applied before the last launch.
+func notApplied(key string, r state.Requested) i18n.Message {
+	return i18n.Message{Key: "settings.not_applied", Args: []string{key, r.Value, r.Failed}}
 }

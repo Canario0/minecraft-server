@@ -147,6 +147,9 @@ type Setting struct {
 	Value string `json:"value"`
 	// Pending is for a value that has been saved, but Minecraft runs with another one.
 	Pending bool `json:"pending"`
+	// Error says why a saved value could not be applied before the last start; it
+	// is tried again at the next one.
+	Error i18n.Message `json:"error,omitzero"`
 }
 
 // SettingChange gives a setting a value. Revision is that of the file of the

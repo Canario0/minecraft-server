@@ -66,8 +66,11 @@ type options struct {
 	leastToSave  time.Duration    // when the service ends
 	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
 	killSeen     time.Duration    // how long a force waits to see how Java ended
-	exited       func(bool)       // see supervisor.Options; only for tests
-	proc         string           // where /proc is, if not there; only for tests
+	// setProperty applies again, before a launch, what Minecraft wrote over. Nil is
+	// instance.SetProperty; only for tests.
+	setProperty func(dir string, base instance.Revision, key, value string) error
+	exited      func(bool) // see supervisor.Options; only for tests
+	proc        string     // where /proc is, if not there; only for tests
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
