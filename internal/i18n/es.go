@@ -488,6 +488,7 @@ var es = map[string]string{
 	"tui.move":                     "mover",
 	"tui.change":                   "cambiar",
 	"tui.edit":                     "editar",
+	"tui.write":                    "escribir",
 	"tui.done":                     "listo",
 	"tui.discard":                  "descartar",
 	"tui.save":                     "guardar",

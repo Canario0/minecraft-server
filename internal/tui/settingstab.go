@@ -1027,8 +1027,8 @@ func (s *settingsScreen) hints(m *model) []hint {
 			hints = append(hints, settingsKeys.hint(settingToggle, m.p.T("tui.change")).kept())
 		case settings.Choice:
 			hints = append(hints, change.kept())
-		case settings.Text:
-			hints = append(hints, settingsKeys.hint(settingEnter, m.p.T("tui.edit")).kept())
+		case settings.Text: // what is typed is written at once; Enter too shows all of it
+			hints = append(hints, settingsKeys.hint(settingEnter, m.p.T("tui.write")).kept())
 		default:
 			hints = append(hints, change.kept(), settingsKeys.hint(settingEnter, m.p.T("tui.edit")))
 		}
