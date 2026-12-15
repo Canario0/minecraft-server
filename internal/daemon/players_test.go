@@ -732,4 +732,24 @@ func TestKnownPlayers(t *testing.T) {
 	if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
 		t.Errorf("got %q, %v", names, err)
 	}
+	// A named pipe is not waited for, and a link is not followed. Why a file gives no
+	// names is said once, until it changes.
+	whitelist, cache := filepath.Join(m.p.ServerDir, "whitelist.json"), filepath.Join(m.p.ServerDir, "usercache.json")
+	must(t, os.Remove(whitelist))
+	must(t, syscall.Mkfifo(whitelist, 0o644))
+	elsewhere := filepath.Join(t.TempDir(), "cache.json")
+	must(t, os.WriteFile(elsewhere, []byte(`[{"name": "Linked"}]`), 0o644))
+	must(t, os.Remove(cache))
+	must(t, os.Symlink(elsewhere, cache))
+	logged := len(m.logged())
+	for range 3 {
+		if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
+			t.Errorf("fifo and link: %q, %v", names, err)
+		}
+	}
+	for _, file := range []string{whitelist, cache} {
+		if n := strings.Count(m.logged()[logged:], "cannot read the names in "+file); n != 1 {
+			t.Errorf("%s: said %d times in\n%s", file, n, m.logged())
+		}
+	}
 }
