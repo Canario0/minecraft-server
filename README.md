@@ -167,7 +167,9 @@ are asked for as they come near; Home and End go to the newest and the oldest. N
 written: `mcsctl setup --version` takes any version.
 
 The Console is a shell: Tab completes a command (again for the next candidate, Esc to
-undo), ↑ and ↓ bring back the commands sent before, and digits are text. Its log scrolls
+undo, Enter to keep it; the next Enter sends the line), ↑ and ↓ bring back the commands
+sent before, and digits are text. Shift+Tab leaves it for the tabs, and the bar always says
+so. Its log scrolls
 with PgUp / PgDn (on a Mac, Fn+↑ / Fn+↓), Shift+↑ / Shift+↓, and Ctrl+End (Ctrl+Fn+→) goes
 back to the newest lines. Ctrl+F filters the log and Ctrl+L chooses the level.
 

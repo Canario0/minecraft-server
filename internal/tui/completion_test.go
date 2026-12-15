@@ -196,10 +196,15 @@ func TestTypingKeepsTheCandidate(t *testing.T) {
 	r.lineIs("give Ana")
 	r.keys(" ")
 	r.lineIs("give Ana ")
-	// With several, any key keeps the one chosen, also Enter, which sends it.
+	// With several, any key keeps the one chosen. Enter only that: the next one sends it.
 	r.clear()
 	r.types("whitelist r")
 	r.keys("tab", "tab", "enter")
+	r.lineIs("whitelist remove")
+	if r.candidates() != "" || slices.Contains(s.sent(), "whitelist remove") {
+		t.Errorf("the first Enter: %q, sent %q", r.candidates(), s.sent())
+	}
+	r.keys("enter")
 	r.until("sends it", func() bool { return slices.Contains(s.sent(), "whitelist remove") })
 	if r.candidates() != "" || r.line() != "" {
 		t.Errorf("%q %q", r.candidates(), r.line())
@@ -405,4 +410,44 @@ func TestBarSaysTab(t *testing.T) {
 		r.shows(hint)
 		r.fits(80, 24)
 	}
+}
+
+// A line that Tab has completed is sent as it is shown, with Enter. While candidates are
+// shown, Enter takes the one that is written, and the next Enter sends.
+func TestSendWhatWasCompleted(t *testing.T) {
+	t.Parallel()
+	r, s := completing(t, "en")
+	r.types("gi")
+	r.keys("tab")
+	if got := r.m.console.input.Value(); got != "give" {
+		t.Fatalf("%q", got)
+	}
+	r.types(" @p minecraft:diamond_s")
+	r.keys("tab")
+	line := r.m.console.input.Value()
+	if !strings.HasPrefix(line, "give @p minecraft:diamond_s") {
+		t.Fatalf("%q", line)
+	}
+	// As a terminal that says which text a key has sends Enter: with "\r", as Tab with
+	// "\t".
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter, Text: "\r"}
+	cycling := r.m.console.comp.cycling()
+	r.send(enter)
+	if cycling { // the first Enter takes the candidate
+		r.send(enter)
+	}
+	r.until("sent", func() bool { return s.called("command "+line) == 1 })
+
+	r.types("whitelist ")
+	r.keys("tab") // add, list, off, on, reload, remove
+	if !r.m.console.comp.cycling() {
+		t.Fatalf("no candidates for %q", r.m.console.input.Value())
+	}
+	chosen := r.m.console.input.Value()
+	r.keys("enter")
+	if r.m.console.comp.cycling() || s.called("command "+chosen) != 0 || r.m.console.input.Value() != chosen {
+		t.Errorf("the first Enter: %q, sent %d", r.m.console.input.Value(), s.called("command "+chosen))
+	}
+	r.keys("enter")
+	r.until("sent", func() bool { return s.called("command "+chosen) == 1 })
 }

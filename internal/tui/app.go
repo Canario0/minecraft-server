@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -255,7 +256,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		}
 		return m.poll()
 	case tea.KeyPressMsg:
-		return m.pressed(msg)
+		return m.pressed(keyOf(msg))
 	case tea.PasteMsg:
 		switch {
 		case m.popup != nil:
@@ -459,7 +460,13 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return m.onboardingPressed(k) // the menu of the server is not for a server being set up
 	}
 	if c := &m.console; c.comp.undoable() && name != escKey && consoleKeys.action(name) != completeLine {
-		c.comp.close() // whatever else is pressed keeps the candidate that is written
+		// Whatever else is pressed keeps the candidate that is written. Enter only that,
+		// while they are shown: the next one sends.
+		cycling := c.comp.cycling()
+		c.comp.close()
+		if cycling && m.screen == console && consoleKeys.action(name) == sendLine {
+			return nil
+		}
 	}
 	if a := everywhereKeys.action(name); a != none {
 		return m.do(a)
@@ -482,6 +489,16 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return m.settings.pressed(m, k)
 	}
 	return nil
+}
+
+// keyOf is a key without the text that some terminals send with Enter, Tab or Esc, as
+// "\r" or "\t": that is not text, and the key is named by what it is, as "enter". Else
+// Enter would be written in the Console instead of sending what is there.
+func keyOf(k tea.KeyPressMsg) tea.KeyPressMsg {
+	if strings.ContainsFunc(k.Text, unicode.IsControl) {
+		k.Text = ""
+	}
+	return k
 }
 
 // byKey is do for a key outside the Console. A key that opens it may be part of a word.

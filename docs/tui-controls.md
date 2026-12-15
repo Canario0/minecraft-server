@@ -23,6 +23,7 @@ Every screen has three zones: tabs at the top, content in the middle and, when i
 
 The Console is a shell, so it follows bash: Tab completes, ↑↓ recall earlier commands and digits are text.
 Its log scrolls only with keys that do not type: PgUp/PgDn, Shift+↑↓ and Ctrl+End.
+While candidates are shown, Enter keeps the one written and the next Enter sends the line, as shown.
 The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C; where there is no room, by the keys alone.
 
 ## Keys
@@ -32,7 +33,7 @@ The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C
 | ↑ ↓ | Move inside the content | Past the first or last focus, or nothing to focus: scroll. Console: earlier commands. Pop-up: buttons |
 | ← → | Change the value under focus | Tab bar, button row, pop-up: choose. Text: cursor |
 | Space | Toggle a box, or choose an option | Text: a space |
-| Enter | Act: press, edit, toggle, choose and go on | Console: send |
+| Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written |
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | Onboarding step: the field before |
 | 1…N | Open a tab | Text and Console: text |

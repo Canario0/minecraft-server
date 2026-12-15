@@ -115,7 +115,6 @@ var (
 		{"down", "↓", nextButton},
 		{"shift+tab", "Shift+Tab", previousButton},
 		{"tab", "Tab", nextButton},
-		{"\t", "Tab", nextButton}, // the same, if the terminal sends its text
 		{"enter", "Enter", pressFocused},
 		{"esc", "Esc", closePopup},
 		{"ctrl+t", "Ctrl+T", toggleMouse},
@@ -153,7 +152,6 @@ var (
 		{"ctrl+end", "Ctrl+End", scrollToEnd},
 		{"shift+tab", "Shift+Tab", goToTabs},
 		{"tab", "Tab", completeLine}, // it never leaves the Console: Shift+Tab does
-		{"\t", "Tab", completeLine},  // the same, if the terminal sends its text
 	}
 	// The keys of the settings, while nothing is being written. None changes the server,
 	// and no letter does anything. The arrows stay among the settings, and only Tab goes
@@ -171,7 +169,6 @@ var (
 		{"enter", "Enter", settingEnter},
 		{"space", "Space", settingToggle},
 		{"tab", "Tab", settingsZone},
-		{"\t", "Tab", settingsZone}, // the same, if the terminal sends its text
 		{"shift+tab", "Shift+Tab", settingsBack},
 		{"ctrl+o", "Ctrl+O", saveDraft},
 		{"ctrl+e", "Ctrl+E", editFile},
@@ -194,7 +191,6 @@ var (
 		{"enter", "Enter", setupNext},
 		{"esc", "Esc", setupBack},
 		{"tab", "Tab", setupZone},
-		{"\t", "Tab", setupZone}, // the same, if the terminal sends its text
 		{"shift+tab", "Shift+Tab", setupUnzone},
 		{"pgup", "PgUp", setupPageUp},
 		{"pgdown", "PgDn", setupPageDn},
