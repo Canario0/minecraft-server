@@ -419,7 +419,11 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 				t.Logf("the last status: %+v\n%s", last, out)
 			}
 		}()
-		eventually(t, "a new folder", time.Minute, func() bool { last = m.status(t); return last.Setup == "new" })
+		eventually(t, "a new folder", time.Minute, func() bool {
+			last = m.status(t)
+			_, code := m.run(t, "test -d "+server)
+			return last.Setup == "new" && code == 0
+		})
 		if got := m.must(t, "stat -c '%U %G %a' "+server); got != "minecraft minecraft 750\n" {
 			t.Errorf("the new folder is %q", got)
 		}
@@ -432,9 +436,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	step("the folder of the service removed while Minecraft runs", func(t *testing.T) {
 		restarts := m.unit(t, "NRestarts")
 		m.must(t, "rm -rf "+data)
-		if st := m.status(t); st.Reason.Key != "daemon.folder_gone" {
-			t.Fatalf("the status does not say it: %+v", st)
-		}
+		eventually(t, "the status says it", time.Minute, func() bool { return m.status(t).Reason.Key == "daemon.folder_gone" })
 		out, _ := m.mcsctl(t, "status")
 		if !strings.Contains(out, "sudo systemctl restart mcsctl") {
 			t.Errorf("status does not say what to do:\n%s", out)
