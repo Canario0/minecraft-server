@@ -202,12 +202,13 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 		d.record(user, "kill", api.Unseen)
 		return api.Killed{Outcome: api.Unseen}, nil
 	case outcome == supervisor.Crashed:
-		// It had crashed by itself, and the force keeps it stopped, unless a restart goes on.
-		if o.Restart == "" {
+		// It had crashed by itself, and the force keeps it stopped, unless a restart goes on
+		// or this service shuts down.
+		if k.Stays {
 			d.record(user, opStop, api.Crashed)
 		}
 		return api.Killed{Outcome: api.Crashed}, nil
-	case k.Cancelled && o.Restart == "", k.Kept:
+	case k.Cancelled && k.Stays, k.Kept:
 		// It was going to start again, and it will not.
 		d.record(user, opStop, "")
 	}

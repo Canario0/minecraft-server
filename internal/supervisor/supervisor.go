@@ -308,7 +308,10 @@ type Killing struct {
 	// Cancelled is true if there was no Java: it was going to be launched, and it will not.
 	Cancelled bool
 	// Kept is true if it came during a Halt, which is then a stop.
-	Kept    bool
+	Kept bool
+	// Stays is true if it is remembered as a stop: not when it helps a Halt, or when this
+	// service is shutting down, and then the server starts with the next one.
+	Stays   bool
 	p       *process // the Java that got the force, or nil
 	crashed bool     // there was no Java because the last one had crashed
 }
@@ -393,6 +396,7 @@ func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (k Kil
 	} else if again {
 		in = startAgain
 	}
+	k.Stays = in == stayDown
 	s.end(ss, in)
 	return k, nil
 }

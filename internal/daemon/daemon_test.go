@@ -788,6 +788,33 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	}
 }
 
+// While the service shuts down, a force that finds a crash keeps nothing stopped: Minecraft
+// starts at the next boot, and the history does not say otherwise.
+func TestForceAfterACrashWhileTheServiceShutsDown(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	exited, release := m.holdExit(true)
+	r := m.boot()
+	r.until("running")
+	_, err := r.Command(t.Context(), "crash")
+	must(t, err)
+	<-exited
+	go r.d.sup.Shutdown(context.Background())
+	eventually(t, "it shuts down", func() bool { return errors.Is(r.d.sup.Start(t.Context()), supervisor.ErrShuttingDown) })
+	releaseDuring(release)
+	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
+	if err != nil || k.Outcome != api.Crashed {
+		t.Errorf("%+v %v", k, err)
+	}
+	r.until("stopped")
+	if h := r.status().History; len(h) > 0 && h[0].Action == "stop" {
+		t.Errorf("it is remembered as %+v", h)
+	}
+	if m.state().Get().StoppedOnPurpose {
+		t.Error("it was kept stopped")
+	}
+}
+
 // A restart that is refused because the service is shutting down is not in the history.
 func TestRestartWhileTheServiceShutsDown(t *testing.T) {
 	m := newMachine(t)
