@@ -247,9 +247,8 @@ func manyVersions(n int, unstable bool) []string {
 	var all []string
 	for i := range n {
 		series, v := (n-1-i)/5, 4-i%5
-		if unstable && v == 4 {
+		if unstable && v == 4 { // as a meta does: the test versions among all the others
 			all = append(all, fmt.Sprintf("1.%d-rc-1", series+1))
-			continue
 		}
 		all = append(all, fmt.Sprintf("1.%d.%d", series, v))
 	}

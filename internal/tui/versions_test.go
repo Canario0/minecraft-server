@@ -2,7 +2,6 @@ package tui
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -232,20 +231,68 @@ func TestVersionListSmall(t *testing.T) {
 		r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 		r.fits(80, 24)
 	}
-	_ = fmt.Sprint()
 }
 
-// With the test versions, if the version chosen is not in the list, the newest that is
-// not a test is chosen: never a test without asking for it.
-func TestVersionListTestsKeepAStable(t *testing.T) {
+// An old version that was chosen stays chosen when the test versions are shown too,
+// though it is not among the newest that come first: the rest is asked for, and nothing
+// else is chosen meanwhile.
+func TestVersionListTestsKeepTheOldChoice(t *testing.T) {
 	t.Parallel()
-	r, _ := atVersions(t, 50, "en", 80, 24)
+	r, s := atVersions(t, 50, "en", 80, 24)
+	r.keys("down", "down", "down", "down", "down", "down", "down", "down")
+	r.until("all of them", func() bool { return r.m.ob.list().all != nil })
+	for range 13 {
+		r.keys("down")
+	}
+	r.keys("enter")
+	r.until("step 3", func() bool { return r.m.ob.step == 2 })
+	r.keys("esc")
+	r.until("step 2", func() bool { return r.m.ob.step == 1 })
+	if v := r.m.ob.version(); v != "1.5.3" {
+		t.Fatalf("%q is chosen", v)
+	}
 	r.keys("end")
 	r.until("the oldest", func() bool { return r.m.ob.focused(r.m).option == 49 })
-	r.keys("down") // the box
-	r.keys("space")
-	r.until("the test versions", func() bool { return r.m.ob.list() != nil })
-	if v := r.m.ob.version(); v != "1.9.3" {
-		t.Errorf("%q is chosen", v)
+	r.keys("down", "space") // the box
+	if v := r.m.ob.version(); v != "1.5.3" {
+		t.Errorf("%q is chosen while the list is asked for", v)
+	}
+	r.until("all of them", func() bool { l := r.m.ob.list(); return l != nil && l.all != nil })
+	if v, c := r.m.ob.version(), r.m.ob.entry(r.m.ob.choice).version; v != "1.5.3" || c != "1.5.3" {
+		t.Errorf("%q is chosen, %q is marked", v, c)
+	}
+	if n := s.called("versions fabric true"); n != 1 {
+		t.Errorf("all of them asked for %d times", n)
+	}
+	r.keys("up") // the list, where the choice is
+	r.shows("● 1.5.3")
+	r.hides("is chosen")
+}
+
+// A test version that was chosen is not in the list without them: the newest that is
+// not a test is chosen instead, and the step says so.
+func TestVersionListTestGivesWay(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		r, _ := atVersions(t, 50, lang, 80, 24)
+		r.keys("end")
+		r.until("the oldest", func() bool { return r.m.ob.focused(r.m).option == 49 })
+		r.keys("down", "space") // with the test versions
+		r.until("the test versions", func() bool { l := r.m.ob.list(); return l != nil && r.m.ob.tests && len(l.versions()) > 0 })
+		r.keys("home", "space") // 1.10-rc-1
+		if v := r.m.ob.version(); v != "1.10-rc-1" {
+			t.Fatalf("%s: %q is chosen", lang, v)
+		}
+		r.keys("end")
+		r.until("the oldest", func() bool {
+			return r.m.ob.list().all != nil && r.m.ob.focused(r.m).option == r.m.ob.count()-1
+		})
+		r.keys("down", "space") // without them
+		r.until("the list", func() bool { return r.m.ob.list() != nil && !r.m.ob.tests && r.m.ob.version() == "1.9.4" })
+		r.shows(map[string]string{
+			"en": "1.10-rc-1 is a test version; 1.9.4 is chosen.",
+			"es": "1.10-rc-1 es una versión de prueba; queda elegida 1.9.4.",
+		}[lang])
+		r.fits(80, 24)
 	}
 }

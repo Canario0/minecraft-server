@@ -30,7 +30,8 @@ type onboardingScreen struct {
 	cursor   int    // where the focus is, or was, in the list of the versions
 	listTop  int    // the first version seen in it
 	listRows int    // how many rows it has, with the names of the series
-	keep     string // the version chosen before the list changed, to choose it again
+	keep     string // the version chosen before the list changed, until it is found in it
+	gaveWay  string // that it was not, and which one is chosen instead
 	toEnd    bool   // End was pressed before the oldest versions were known
 	adminAt  string // the name as it was when the step began: Esc undoes what was written
 	tests    bool   // the test versions are shown too
@@ -75,10 +76,28 @@ type planKey struct {
 type versionList struct {
 	asking   bool
 	o        api.SetupOptions
-	err      error    // of the question itself, not of the list
-	all      []string // every version, once asked for
-	fetching bool     // they are being asked for
-	fetchErr error    // why they could not be had; Enter on its row asks again
+	err      error          // of the question itself, not of the list
+	all      []string       // every version, once asked for
+	fetching bool           // they are being asked for
+	fetchErr error          // why they could not be had; Enter on its row asks again
+	at       map[string]int // where each version is, for the versions known
+}
+
+// index is where v is among the versions known, or -1.
+func (l *versionList) index(v string) int {
+	if l.at == nil {
+		all := l.versions()
+		l.at = make(map[string]int, len(all))
+		for i, s := range all {
+			if _, ok := l.at[s]; !ok {
+				l.at[s] = i
+			}
+		}
+	}
+	if i, ok := l.at[v]; ok {
+		return i
+	}
+	return -1
 }
 
 // versions are those that are known: the newest, or all of them.
@@ -194,7 +213,7 @@ func (o *onboardingScreen) gotOptions(m *model, msg optionsMsg) tea.Cmd {
 	l := &versionList{o: msg.o, err: msg.err}
 	o.lists[msg.key] = l
 	if msg.err != nil || msg.key.loader != "" {
-		return nil
+		return o.resolve(m)
 	}
 	o.base = &msg.o
 	o.lists[listKey{msg.o.Loader, false}] = l
@@ -202,7 +221,7 @@ func (o *onboardingScreen) gotOptions(m *model, msg optionsMsg) tea.Cmd {
 		o.loader = msg.o.Loaders[0]
 	}
 	o.memory = max(1, gigabytes(msg.o.MemoryDefault))
-	return nil
+	return o.resolve(m)
 }
 
 // fetch asks for all the versions of the list of k, if there are more than are known and
@@ -237,15 +256,44 @@ func (o *onboardingScreen) gotVersions(m *model, msg versionsMsg) tea.Cmd {
 	case msg.err != nil:
 		l.fetchErr = msg.err
 	case len(msg.v.Versions) < len(l.o.Versions): // never fewer than were shown
-		l.fetchErr = errors.New("the service lost versions")
+		l.fetchErr = api.Fail(0, "tui.setup.versions_lost")
 	default:
-		l.all = msg.v.Versions
+		l.all, l.at = msg.v.Versions, nil
 	}
 	if o.toEnd && o.list() == l {
 		o.toEnd = false
 		o.cursor = o.count() - 1
 		o.at = field{kind: fieldList, option: o.cursor}
 	}
+	return o.resolve(m)
+}
+
+// resolve chooses again the version that was chosen before the list changed, where it is
+// in the list now. Until the list says, it stays chosen, and if only the newest are known
+// the rest is asked for. If it is not there at all, the newest that is not a test is
+// chosen instead, and the step says so: a choice never changes without a word.
+func (o *onboardingScreen) resolve(m *model) tea.Cmd {
+	l := o.list()
+	if o.keep == "" || l == nil || l.asking || l.failed() {
+		return nil
+	}
+	if i := l.index(o.keep); i >= 0 {
+		o.choice, o.cursor, o.keep = i, i, ""
+		return nil
+	}
+	if l.more() || l.fetching {
+		return o.fetch(m, listKey{o.loader, o.tests})
+	}
+	if l.fetchErr != nil || len(l.versions()) == 0 {
+		return nil // it stays chosen, and the list has a row to ask again
+	}
+	i := max(0, slices.IndexFunc(l.versions(), o.stable))
+	key := "tui.setup.version_gone"
+	if !o.tests {
+		key = "tui.setup.test_gave_way"
+	}
+	o.gaveWay = m.p.T(key, plain(o.keep), plain(l.versions()[i]))
+	o.choice, o.cursor, o.keep = i, i, ""
 	return nil
 }
 
@@ -393,7 +441,7 @@ func (o *onboardingScreen) slot(m *model, f field) int {
 func (o *onboardingScreen) arrive(m *model) {
 	o.top, o.problem, o.hint, o.free = 0, "", "", false
 	o.at = field{kind: fieldList, option: o.chosen(m)}
-	o.cursor, o.listTop, o.toEnd = o.choice, 0, false
+	o.cursor, o.listTop, o.toEnd = max(0, o.choice), 0, false
 	o.adminAt = o.admin.Value()
 	// A list that is being read still gets the focus when it comes, not the box below it.
 	if all := o.fields(m); len(all) > 0 && !slices.Contains([]stepKind{stepType, stepVersion, stepAccess}, o.current(m)) {
@@ -408,7 +456,7 @@ func (o *onboardingScreen) chosen(m *model) int {
 	case stepType:
 		return max(0, slices.Index(o.loaders(), o.loader))
 	case stepVersion:
-		return o.choice
+		return max(0, o.choice)
 	case stepAccess:
 		if o.open {
 			return 1
@@ -432,7 +480,7 @@ func (o *onboardingScreen) pick(m *model, option int) (bool, tea.Cmd) {
 			l.fetchErr = nil
 			return false, o.fetch(m, listKey{o.loader, o.tests})
 		}
-		o.choice = option
+		o.choice, o.keep, o.gaveWay = option, "", ""
 	case stepAccess:
 		o.open = option == 1
 	}
@@ -473,22 +521,16 @@ func (o *onboardingScreen) entry(i int) choice {
 	return choice{retry: true}
 }
 
-// version is the one that is chosen now. If the list has changed, the one chosen before
-// is chosen again, if it is in it, and else the newest that is not a test.
+// version is the one that is chosen now: while the list changes, the one chosen before.
 func (o *onboardingScreen) version() string {
+	if o.keep != "" {
+		return o.keep
+	}
 	n := o.count()
 	if n == 0 {
 		return ""
 	}
-	if l := o.list(); o.keep != "" && !l.failed() {
-		i := slices.Index(l.versions(), o.keep)
-		if i < 0 { // else the newest that is not a test
-			i = max(0, slices.IndexFunc(l.versions(), o.stable))
-		}
-		o.choice, o.cursor, o.keep = i, i, ""
-	}
-	o.choice = max(0, min(o.choice, n-1))
-	return o.entry(o.choice).version
+	return o.entry(max(0, min(o.choice, n-1))).version
 }
 
 // stable reports whether v is in the list without the test versions, as far as it is
@@ -497,7 +539,7 @@ func (o *onboardingScreen) version() string {
 func (o *onboardingScreen) stable(v string) bool {
 	l := o.lists[listKey{o.loader, false}]
 	switch {
-	case l == nil || l.failed() || slices.Contains(l.versions(), v):
+	case l == nil || l.failed() || l.index(v) >= 0:
 		return true
 	case !l.more() && !l.fetching:
 		return false
@@ -507,7 +549,7 @@ func (o *onboardingScreen) stable(v string) bool {
 	if len(known) == 0 || shown == nil {
 		return true
 	}
-	return slices.Index(shown.versions(), v) > slices.Index(shown.versions(), known[len(known)-1])
+	return shown.index(v) > shown.index(known[len(known)-1])
 }
 
 // loaders are those that the service has, in its order.
@@ -781,9 +823,9 @@ func (o *onboardingScreen) leaveButtons() {
 func (o *onboardingScreen) toggle(m *model, f field) tea.Cmd {
 	switch f.kind {
 	case fieldTests: // the same list, with or without the test versions, and the same version chosen
-		o.keep = o.version()
-		o.tests, o.choice, o.cursor, o.listTop, o.problem, o.toEnd = !o.tests, 0, 0, 0, "", false
-		return o.ask(m, listKey{o.loader, o.tests})
+		o.keep, o.gaveWay = o.version(), ""
+		o.tests, o.choice, o.cursor, o.listTop, o.problem, o.toEnd = !o.tests, -1, 0, 0, "", false
+		return tea.Batch(o.ask(m, listKey{o.loader, o.tests}), o.resolve(m))
 	case fieldHardcore:
 		o.hardcore = !o.hardcore
 	case fieldEULA:
@@ -820,7 +862,7 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 	}
 	switch o.current(m) {
 	case stepType:
-		o.step, o.choice = o.step+1, 0
+		o.step, o.choice, o.keep, o.gaveWay = o.step+1, 0, "", ""
 		o.arrive(m)
 		return o.ask(m, listKey{o.loader, o.tests})
 	case stepVersion:
@@ -850,7 +892,7 @@ func (o *onboardingScreen) chooseVersion(m *model) tea.Cmd {
 		return nil
 	}
 	v := o.version()
-	if o.entry(o.choice).retry {
+	if o.keep == "" && o.entry(o.choice).retry {
 		o.problem = ""
 		return o.ask(m, listKey{o.loader, o.tests})
 	}

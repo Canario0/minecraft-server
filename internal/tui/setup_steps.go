@@ -546,13 +546,16 @@ func (m *model) versionStep(w, h int) (b block) {
 			}
 			b.add("")
 		}
-		o.version() // it keeps the choice within the list
 		// A window of the list, around where the focus is in it: about seven rows, fewer
 		// where the screen is small; the rest of the step is seen under it.
 		o.listRows = max(3, min(8, h-9))
 		cur := o.cursor
 		o.listTop = max(0, min(o.listTop, cur))
 		rows := o.versionRows(o.listTop, o.listRows)
+		if !shows(rows, cur) { // straight to where it is seen last, then a row or two more
+			o.listTop = max(o.listTop, cur-o.listRows+1)
+			rows = o.versionRows(o.listTop, o.listRows)
+		}
 		for !shows(rows, cur) && o.listTop < cur {
 			o.listTop++
 			rows = o.versionRows(o.listTop, o.listRows)
@@ -598,6 +601,11 @@ func (m *model) versionStep(w, h int) (b block) {
 					note = m.look.yellow.Render(m.p.T("tui.setup.test"))
 				}
 				m.option(&b, clickVersion+i, i == o.choice && !c.retry, focused, label, size, note, w)
+			}
+		}
+		if o.gaveWay != "" { // a choice never changes without a word
+			for _, row := range wrap(o.gaveWay, w-2) {
+				b.add("  " + m.look.yellow.Render(row))
 			}
 		}
 		if o.planning != nil {
