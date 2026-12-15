@@ -116,7 +116,9 @@ func freeMemoryIn(meminfo, root, self string) (free uint64, known bool) {
 }
 
 // smallestRoom is the least that is left before memory.max, in the folder of cgroup
-// and in each one above it up to dir.
+// and in each one above it up to dir. memory.current counts the cache of files too,
+// and the kernel takes back what is on its inactive list (inactive_file in
+// memory.stat) before it reaches the limit, so that part is room as well.
 func smallestRoom(dir, cgroup string) (room uint64, known bool) {
 	room = math.MaxUint64
 	number := func(p, file string) (uint64, bool) {
@@ -128,10 +130,26 @@ func smallestRoom(dir, cgroup string) (room uint64, known bool) {
 		limit, ok := number(p, "memory.max")
 		used, ok2 := number(p, "memory.current")
 		if ok && ok2 && limit > 0 {
+			used -= min(used, inactiveFile(filepath.Join(dir, p, "memory.stat")))
 			room, known = min(room, limit-min(limit, used)), true
 		}
 		if p == "/" {
 			return room, known
 		}
 	}
+}
+
+// inactiveFile returns what a memory.stat says of inactive_file, or 0.
+func inactiveFile(stat string) uint64 {
+	b, err := os.ReadFile(stat)
+	if err != nil {
+		return 0
+	}
+	for line := range strings.Lines(string(b)) {
+		if name, value, ok := strings.Cut(strings.TrimSpace(line), " "); ok && name == "inactive_file" {
+			n, _ := strconv.ParseUint(value, 10, 64)
+			return n
+		}
+	}
+	return 0
 }

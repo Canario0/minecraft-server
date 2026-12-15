@@ -89,6 +89,22 @@ func TestFreeMemory(t *testing.T) {
 		}, 1 << 20, true},
 		{"only the cgroup", "", "0::/u\n", map[string]string{"u/memory.max": "3221225472\n", "u/memory.current": "2147483648\n"}, 1 << 30, true},
 		{"never out of the folder", "", "0::/../../x\n", map[string]string{"x/memory.max": "2048\n", "x/memory.current": "1024\n"}, 1024, true},
+		// The cache of files that has not been used lately is given back before the limit,
+		// as in a container whose tests have read many files.
+		{"the cache of files is room", meminfo, "0::/u\n", map[string]string{
+			"u/memory.max": "3221225472\n", "u/memory.current": "2684354560\n",
+			"u/memory.stat": "anon 1073741824\nfile 1610612736\nactive_file 536870912\ninactive_file 1073741824\n",
+		}, 1536 << 20, true},
+		{"the cache in a parent", meminfo, "0::/a/b\n", map[string]string{
+			"a/b/memory.max": "max\n", "a/b/memory.current": "1\n",
+			"a/memory.max": "2147483648\n", "a/memory.current": "1879048192\n", "a/memory.stat": "inactive_file 805306368\n",
+		}, 1024 << 20, true},
+		{"more cache than counted", "", "0::/u\n", map[string]string{
+			"u/memory.max": "2048\n", "u/memory.current": "1024\n", "u/memory.stat": "inactive_file 4096\n",
+		}, 2048, true},
+		{"a broken stat", "", "0::/u\n", map[string]string{
+			"u/memory.max": "2048\n", "u/memory.current": "1024\n", "u/memory.stat": "inactive_file lots\n",
+		}, 1024, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := cgroupTree(t, tt.files)
