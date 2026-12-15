@@ -50,6 +50,9 @@ type Backend interface {
 	// Completion returns what completes the commands of the installed game, or nil
 	// while there is none.
 	Completion() *complete.Data
+	// KnownPlayers returns the names of the whitelist and of the players that the
+	// server has seen, which a command line can complete.
+	KnownPlayers() []string
 	// Settings returns the value of each setting of settings.Catalog.
 	Settings() (Settings, error)
 	// SetSetting saves a value. It fails with ErrSettingsChanged if the file is not
@@ -146,15 +149,16 @@ type request struct {
 type route map[string]func(*handler, *response, *request) error
 
 var routes = map[string]route{
-	"/v1/status":     {"GET": (*handler).status},
-	"/v1/start":      {"POST": action(Backend.Start)},
-	"/v1/stop":       {"POST": stopping(Backend.Stop)},
-	"/v1/restart":    {"POST": stopping(Backend.Restart)},
-	"/v1/cancel":     {"POST": (*handler).cancel},
-	"/v1/kill":       {"POST": (*handler).kill},
-	"/v1/command":    {"POST": (*handler).command},
-	"/v1/completion": {"GET": (*handler).completion},
-	"/v1/setup":      {"POST": (*handler).setup},
+	"/v1/status":        {"GET": (*handler).status},
+	"/v1/start":         {"POST": action(Backend.Start)},
+	"/v1/stop":          {"POST": stopping(Backend.Stop)},
+	"/v1/restart":       {"POST": stopping(Backend.Restart)},
+	"/v1/cancel":        {"POST": (*handler).cancel},
+	"/v1/kill":          {"POST": (*handler).kill},
+	"/v1/command":       {"POST": (*handler).command},
+	"/v1/completion":    {"GET": (*handler).completion},
+	"/v1/players/known": {"GET": (*handler).knownPlayers},
+	"/v1/setup":         {"POST": (*handler).setup},
 
 	"/v1/setup/options":  {"GET": (*handler).setupOptions},
 	"/v1/setup/plan":     {"GET": (*handler).setupPlan},
@@ -372,6 +376,11 @@ func (h *handler) completion(w *response, r *request) error {
 		return Fail(http.StatusNotFound, "api.no_completion")
 	}
 	writeJSON(w, http.StatusOK, Completion{Data: data})
+	return nil
+}
+
+func (h *handler) knownPlayers(w *response, r *request) error {
+	writeJSON(w, http.StatusOK, KnownPlayers{Names: append([]string{}, h.b.KnownPlayers()...)})
 	return nil
 }
 

@@ -96,6 +96,9 @@ func readCompletion(path string) (*complete.Data, error) {
 	if data.Root == nil {
 		return nil, errors.New("it has no commands")
 	}
+	if data.Format != complete.Format {
+		return nil, errors.New("an older mcsctl kept it, and it completes less")
+	}
 	return &data, nil
 }
 
@@ -150,11 +153,11 @@ func (d *daemon) learn(ctx context.Context, m instance.Manifest, path string) er
 	if err != nil {
 		return err
 	}
-	commands, registries, err := complete.Generate(ctx, java, instance.GameJar(d.p.ServerDir, m), d.reportsWork())
+	reports, err := complete.Generate(ctx, java, instance.GameJar(d.p.ServerDir, m), d.reportsWork())
 	if err != nil {
 		return err
 	}
-	data, err := complete.Parse(m.GameVersion, commands, registries)
+	data, err := complete.Parse(m.GameVersion, reports.Commands, reports.Registries, reports.Pack)
 	if err != nil {
 		return err
 	}

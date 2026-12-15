@@ -53,6 +53,7 @@ type service struct {
 	cancels []string
 	epoch   string         // the name of the log; the cursors of another one are stale
 	tree    *complete.Data // what completes the commands; nil if there is none yet
+	known   []string       // the names of the whitelist and of who has played
 	held    int            // questions for the status that wait now
 	set     *settingsFake  // see settings_test.go
 	// What the onboarding is told: see newSetupService. Each can be nil.
@@ -208,6 +209,16 @@ func (s *service) Completion(context.Context) (*complete.Data, error) {
 		return nil, s.err
 	}
 	return s.tree, nil
+}
+
+func (s *service) KnownPlayers(context.Context) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "known")
+	if s.err != nil {
+		return nil, s.err
+	}
+	return slices.Clone(s.known), nil
 }
 
 func (s *service) SetupOptions(_ context.Context, loader string, unstable bool) (api.SetupOptions, error) {

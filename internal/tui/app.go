@@ -38,6 +38,7 @@ type Backend interface {
 	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)
 	Follow(context.Context, logs.Cursor, func(logs.Line) error) error
 	Completion(context.Context) (*complete.Data, error) // nil if the service has none yet
+	KnownPlayers(context.Context) ([]string, error)
 	Settings(context.Context) (api.Settings, error)
 	SetSetting(context.Context, api.SettingChange) error
 	SetSettings(context.Context, api.SettingsChanges) error
@@ -308,7 +309,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.quit()
 	case beatMsg:
 		m.beating = false
-	case feedMsg, olderMsg, restartMsg, sentMsg, completionMsg:
+	case feedMsg, olderMsg, restartMsg, sentMsg, completionMsg, knownMsg:
 		return m.console.update(m, msg)
 	case settingsMsg, savedMsg, fileMsg, editedMsg, fileSavedMsg:
 		return m.settings.update(m, msg)
@@ -458,6 +459,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.screen == onboarding {
 		return m.onboardingPressed(k) // the menu of the server is not for a server being set up
+	}
+	if c := &m.console; c.comp.hint != "" && consoleKeys.action(name) != completeLine {
+		c.comp.hint = "" // it was for that place of the line
 	}
 	if c := &m.console; c.comp.undoable() && name != escKey && consoleKeys.action(name) != completeLine {
 		// Whatever else is pressed keeps the candidate that is written. Enter only that,

@@ -26,7 +26,7 @@ func tree(t *testing.T) *complete.Data {
 		}
 		return b
 	}
-	d, err := complete.Parse("26.3", read("commands.json"), read("registries.json"))
+	d, err := complete.Parse("26.3", read("commands.json"), read("registries.json"), read("pack.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,10 +281,11 @@ func TestCompletionAsksOnce(t *testing.T) {
 	r.until("asks", func() bool { return s.called("completion") == 1 && !r.m.console.comp.asking })
 	s.change(func() { s.tree = tree(t) })
 	r.types("wh")
+	asked := r.m.console.comp.askedAt
 	r.keys("tab", "tab")
-	r.idle(5 * time.Millisecond) // that they are not asked for again so soon
-	if n := s.called("completion"); n != 1 || r.line() != "wh" {
-		t.Errorf("%d calls, %q", n, r.line())
+	// A question would be marked as it is decided, before it is sent.
+	if comp := r.m.console.comp; comp.asking || !comp.askedAt.Equal(asked) || r.line() != "wh" {
+		t.Errorf("asked again: %v %v, %q", comp.asking, comp.askedAt, r.line())
 	}
 	r.pass(time.Minute)
 	r.keys("tab")
@@ -304,17 +305,20 @@ func TestCompletionRow80x24AndNoColor(t *testing.T) {
 			r.keys("tab")
 			first := r.line()
 			r.until("the row", func() bool { return r.candidates() != "" })
-			_, all := r.m.console.comp.data.Complete("give Ana d", []string{"Ana"})
+			all := r.m.console.comp.data.Complete("give Ana d", []string{"Ana"}).Candidates.Slice()
 			if len(all) < 20 {
 				t.Fatalf("only %d", len(all))
 			}
 			for i := range len(all) + 1 {
 				row := r.candidates()
-				word := strings.TrimPrefix(r.line(), "give Ana ")
+				word := strings.TrimPrefix(r.line(), "give Ana minecraft:")
 				if !strings.Contains(row, "["+word+"]") || !strings.HasSuffix(row, fmt.Sprintf("  %d/%d", i%len(all)+1, len(all))) || !strings.Contains(row, "…") {
 					t.Fatalf("%s %v %d: %q for %q", lang, profile, i, row, word)
 				}
 				r.fits(80, 24)
+				if n := len(r.m.console.comp.page.items); n == 0 || n > 30 {
+					t.Fatalf("%d candidates kept for a row of 80", n)
+				}
 				r.keys("tab")
 			}
 			if r.line() != "give Ana "+all[1] || first != "give Ana "+all[0] {
@@ -388,7 +392,7 @@ func TestCompletionRowInEveryWidth(t *testing.T) {
 		for range 3 {
 			r.keys("tab")
 			r.fits(w, 24)
-			word := strings.TrimPrefix(r.line(), "give Ana ")
+			word := strings.TrimPrefix(r.line(), "give Ana minecraft:")
 			if w >= 50 && !strings.Contains(r.candidates(), "["+word+"]") {
 				t.Errorf("%d: %q for %q", w, r.candidates(), word)
 			}
@@ -450,4 +454,150 @@ func TestSendWhatWasCompleted(t *testing.T) {
 	}
 	r.keys("enter")
 	r.until("sent", func() bool { return s.called("command "+chosen) == 1 })
+}
+
+// Tab completes the arguments too: the values of the game, its registries, and the
+// players that are known, which are those of the whitelist and those who have played.
+func TestTabCompletesArguments(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.tree, s.known = tree(t), []string{"Zoe"}
+	s.say(numbered(0, 50)...)
+	r := newRigOn(t, s, "en", 80, 24, console)
+	r.until("the commands and the names", func() bool {
+		return r.m.console.comp.data != nil && slices.Equal(r.m.console.comp.known, []string{"Zoe"})
+	})
+	r.types("gamemode ")
+	r.keys("tab")
+	r.lineIs("gamemode adventure")
+	if row := r.candidates(); row != "Tab  [adventure]  creative  spectator  survival  1/4" {
+		t.Errorf("%q", row)
+	}
+	r.keys("tab")
+	r.lineIs("gamemode creative")
+	r.keys("enter", " ", "Z", "tab")
+	r.lineIs("gamemode creative Zoe")
+	for _, tt := range []struct{ typed, first string }{
+		{"give Zoe diam", "give Zoe minecraft:diamond"},
+		{"give @", "give @p"},
+		{"effect give @p spe", "effect give @p minecraft:speed"},
+		{"execute as @a run gamemode cr", "execute as @a run gamemode creative"},
+		{"execute in the_e", "execute in minecraft:the_end"},
+		{"whitelist add z", "whitelist add Zoe"},
+	} {
+		r.keys("esc", "esc")
+		r.clear()
+		r.types(tt.typed)
+		r.keys("tab")
+		r.lineIs(tt.first)
+		r.fits(80, 24)
+	}
+	// The row shows the ids without "minecraft:", and the line has them whole.
+	r.keys("esc", "esc")
+	r.clear()
+	r.types("give Zoe diam")
+	r.keys("tab")
+	r.lineIs("give Zoe minecraft:diamond")
+	if row := r.candidates(); !strings.HasPrefix(row, "Tab  [diamond]  diamond_axe  ") || strings.Contains(row, "minecraft:") {
+		t.Errorf("%q", row)
+	}
+}
+
+// Where nothing completes what goes there, Tab says what it is, and writes nothing.
+func TestTabSaysWhatGoesThere(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		r, _ := completing(t, lang)
+		for _, tt := range []struct{ typed, hint string }{
+			{"tp 10 ", "<y> <z>"},
+			{"give @p minecraft:diamond ", "<count>"},
+			{"say hello", "<message>"},
+		} {
+			r.clear()
+			r.types(tt.typed)
+			r.keys("tab")
+			r.shows(tt.hint)
+			if r.line() != tt.typed || r.m.console.comp.undoable() || r.says("Esc undo") || r.says("Esc deshacer") {
+				t.Errorf("%s %q: %q\n%s", lang, tt.typed, r.line(), r.text())
+			}
+			r.fits(80, 24)
+			r.keys("1")
+			r.hides(tt.hint)
+			if r.line() != tt.typed+"1" {
+				t.Errorf("%s: %q", lang, r.line())
+			}
+		}
+	}
+}
+
+// Tab in the middle of a word completes that word, all of it, and Esc puts it back.
+func TestTabInTheMiddleOfAWord(t *testing.T) {
+	t.Parallel()
+	r, _ := completing(t, "en")
+	r.types("give Ana diamond 5")
+	for range len("mond 5") {
+		r.keys("left")
+	}
+	r.keys("tab")
+	r.lineIs("give Ana minecraft:diamond 5")
+	r.keys("x")
+	r.lineIs("give Ana minecraft:diamondx 5")
+	r.clear()
+	r.types("give Ana diamond 5")
+	for range len("mond 5") {
+		r.keys("left")
+	}
+	r.keys("tab", "esc")
+	r.lineIs("give Ana diamond 5")
+}
+
+// The names that the service knows are asked for with the commands, and again on a Tab
+// once they may have changed.
+func TestKnownPlayersAreAskedAgain(t *testing.T) {
+	t.Parallel()
+	r, s := completing(t, "en")
+	r.until("the names", func() bool { return s.called("known") == 1 && !r.m.console.comp.askingKnown })
+	r.types("op ")
+	asked := r.m.console.comp.knownAt
+	r.keys("tab", "tab")
+	// A question would be marked as it is decided, before it is sent.
+	if comp := r.m.console.comp; comp.askingKnown || !comp.knownAt.Equal(asked) {
+		t.Errorf("asked again: %v %v", comp.askingKnown, comp.knownAt)
+	}
+	s.change(func() { s.known = []string{"Nuevo"} })
+	r.pass(time.Minute)
+	r.keys("esc", "esc")
+	r.clear()
+	r.types("op N")
+	r.keys("tab")
+	r.until("asks again", func() bool { return s.called("known") == 2 && !r.m.console.comp.askingKnown })
+	r.keys("tab")
+	r.lineIs("op Nuevo")
+}
+
+// Where some id is of another namespace, the row shows them all whole: minecraft:stone
+// and other:stone would look the same.
+func TestRowKeepsOtherNamespaces(t *testing.T) {
+	t.Parallel()
+	commands := []byte(`{"type": "root", "children": {"place": {"type": "literal", "children": {
+		"block": {"type": "argument", "parser": "minecraft:block_state", "executable": true}}}}}`)
+	for _, tt := range []struct{ entries, row string }{
+		{`"minecraft:stone": {}, "other:stone": {}`, "Tab  [minecraft:stone]  other:stone  1/2"},
+		{`"minecraft:stone": {}, "minecraft:stonecutter": {}`, "Tab  [stone]  stonecutter  1/2"},
+	} {
+		d, err := complete.Parse("1", commands, []byte(`{"minecraft:block": {"entries": {`+tt.entries+`}}}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := newService()
+		s.tree = d
+		r := newRigOn(t, s, "en", 80, 24, console)
+		r.until("the commands", func() bool { return r.m.console.comp.data != nil })
+		r.types("place sto")
+		r.keys("tab")
+		r.lineIs("place minecraft:stone")
+		if row := r.candidates(); row != tt.row {
+			t.Errorf("%q, want %q", row, tt.row)
+		}
+	}
 }

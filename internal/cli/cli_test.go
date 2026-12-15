@@ -176,6 +176,7 @@ func (b *fakeBackend) Command(_, line string) ([]string, error) {
 	return b.lines, b.do("command " + line)
 }
 func (b *fakeBackend) Completion() *complete.Data { return nil }
+func (b *fakeBackend) KnownPlayers() []string     { return nil }
 func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on func(api.Progress)) error {
 	b.setup = r
 	for _, p := range b.steps {
