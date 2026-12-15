@@ -26,15 +26,18 @@ limits() { echo "== at most $(peak memory.peak) bytes of memory and $(peak pids.
 # A test that hangs panics after the timeout, but not if go test itself cannot run, as
 # when it is stopped or the container is out of memory. Then this shows every process,
 # the limits and the stacks of the tests, well before the limit of the job, and ends
-# all but this script, which goes on. It runs in a session of its own, as root: no test
-# reaches it with a signal to its group or, as tester, to all.
+# what was running then, except this script, which goes on. It runs as root in a
+# session of its own: no test reaches it with a signal to its group or, as tester, to
+# all.
 deadline=1200 # seconds
 watchdog() {
 	sleep $deadline
 	echo "== still running after $deadline seconds: PID, state, process group, command"
+	hung=
 	for p in /proc/[0-9]*; do
 		set -- $(cat "$p/stat" 2>/dev/null)
 		[ $# -gt 4 ] && echo "$1 $3 $5 $(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)"
+		case ${p#/proc/} in 1 | $$ | $script) ;; *) hung="$hung ${p#/proc/}" ;; esac
 	done
 	echo "== memory events: $(tr '\n' ' ' </sys/fs/cgroup/memory.events 2>/dev/null)"
 	limits
@@ -47,9 +50,7 @@ watchdog() {
 	kill -CONT -1
 	sleep 60 # for go test to show the stacks
 	echo "== the watchdog ends what is left of the tests"
-	for p in /proc/[0-9]*; do
-		case ${p#/proc/} in 1 | $$ | $script) ;; *) kill -KILL "${p#/proc/}" 2>/dev/null ;; esac
-	done
+	kill -KILL $hung 2>/dev/null # not what began since, like the part as root
 }
 if [ "${1-}" = watchdog ]; then
 	script=$2
