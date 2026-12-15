@@ -69,8 +69,11 @@ func TestPopupKeys(t *testing.T) {
 	t.Parallel()
 	r, p := planned(t, 80, 24)
 	for _, tt := range []struct{ keys, want string }{
-		{"", "Keep it"}, {"right", "Delete"}, {"right right", "Keep it"}, {"left", "Delete"}, {"tab", "Delete"},
-		{"shift+tab", "Delete"}, {"down", "Delete"}, {"down up", "Keep it"}, {"tab shift+tab", "Keep it"},
+		// None goes round: one too many from the first is never the last, which is the
+		// dangerous one, nor the other way.
+		{"", "Keep it"}, {"right", "Delete"}, {"right right", "Delete"}, {"left", "Keep it"}, {"tab", "Delete"},
+		{"tab tab tab", "Delete"}, {"shift+tab", "Keep it"}, {"down", "Delete"}, {"down down", "Delete"}, {"up", "Keep it"},
+		{"down up", "Keep it"}, {"tab shift+tab", "Keep it"}, {"right right left", "Keep it"},
 		{"right x", "Keep it"}, {"x tab", "Keep it"}, {"x right", "Delete"}, // whoever writes is not choosing
 	} {
 		r.run(r.m.open(p))
@@ -308,6 +311,11 @@ func popupAt(t *testing.T, menu bool, w, h int) (seen bool) {
 					}
 				}
 			}
+			for _, enter := range []string{"Enter accept", "Enter open"} { // in the bar: the key that presses the focus
+				if before, _, ok := strings.Cut(rows[min(y, len(rows)-1)], enter); ok && y < len(rows) && x >= width(before) && x < width(before)+width(enter) {
+					want = p.labels[0]
+				}
+			}
 			m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 			m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
 			if got := strings.Join(p.pressed, ","); got != want {
@@ -429,7 +437,7 @@ func TestPopupFocusWithoutColours(t *testing.T) {
 		"confirm": func(t *testing.T) *rig {
 			r := newRig(t, newService(), "en", 80, 24)
 			r.shows("● Running ▾")
-			r.keys("s")
+			r.ask("stop")
 			r.shows("Stop Minecraft?", "Ana, Luis, Pepe")
 			return r
 		},
@@ -438,7 +446,7 @@ func TestPopupFocusWithoutColours(t *testing.T) {
 			r.until("there is a status", func() bool { return r.m.online() })
 			r.warns("x", "stop", "luis", time.Hour)
 			r.shows("Stopping in")
-			r.keys("s")
+			r.ask("stop")
 			r.shows("Hide")
 			return r
 		},

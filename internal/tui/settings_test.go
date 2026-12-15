@@ -746,7 +746,7 @@ func TestLanguageAppliesNow(t *testing.T) {
 	r.saves()
 	r.shows("Ajustes", "‹ Español ›", "Idioma", "↑↓ mover", "Rendimiento")
 	r.keys("shift+tab")
-	r.shows("1 Resumen   2 Consola   3 Ajustes")
+	r.shows("2 Consola  [3 Ajustes]")
 	r.keys("esc")
 	r.toSetting("ui.mouse")
 	if r.m.View().MouseMode != tea.MouseModeCellMotion {
@@ -788,7 +788,7 @@ func TestKeysInSettings(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("● Running", "1-3 tabs")
+	r.shows("● Running", "1-3 go straight in")
 	r.keys("3")
 	r.shows("Memory", "‹ 6 GB ›")
 	if r.m.screen != settingsTab {
@@ -807,46 +807,54 @@ func TestKeysInSettings(t *testing.T) {
 		t.Error("Esc changes the tab")
 	}
 
-	// Shift+Tab: the field before, and from the first one the tabs. Tab: the next one.
+	// ↑↓ go from field to field; Tab and Shift+Tab never do. Without a draft Tab has
+	// nowhere to go; Shift+Tab goes to the tabs, from any field.
 	r.toSetting("server.stop_timeout")
+	r.keys("tab")
+	if r.m.settings.focus != "server.stop_timeout" || r.m.settings.button != noButton || r.m.tabbing {
+		t.Errorf("Tab moves: on %s", r.m.settings.focus)
+	}
 	r.keys("shift+tab")
-	if r.m.settings.focus != "server.memory" || r.m.tabbing {
-		t.Errorf("on %s", r.m.settings.focus)
-	}
-	r.keys("tab", "tab")
-	if r.m.settings.focus != "server.warn_players" {
-		t.Errorf("on %s", r.m.settings.focus)
-	}
-	r.keys("shift+tab", "shift+tab", "shift+tab")
 	r.shows("[3 Settings]")
 	r.keys("esc")
-	if r.m.tabbing || r.m.screen != settingsTab || r.m.settings.focus != "server.memory" {
+	if r.m.tabbing || r.m.screen != settingsTab || r.m.settings.focus != "server.stop_timeout" {
 		t.Error("Esc does not come back to the same field")
 	}
 	r.keys("shift+tab", "left", "enter")
 	r.shows("Console · live")
 	r.keys("shift+tab", "3")
 	r.shows("Memory")
-	r.keys("shift+tab", "right", "enter")
+	r.keys("shift+tab", "left", "tab") // into what is open, whatever is chosen
+	if r.m.screen != settingsTab || r.m.tabbing {
+		t.Error("Tab on the tabs changes the tab, or does not go into it")
+	}
+	r.keys("shift+tab", "left")
+	r.pass(time.Second) // a second Enter is not one held down
+	r.keys("enter")
+	r.shows("Console · live")
+	r.keys("shift+tab", "right")
+	r.pass(time.Second)
+	r.keys("enter")
 	r.shows("Memory") // from the console the next one is the settings
 	r.leaves()
 	r.shows("● Running")
 	r.keys("3")
 	r.shows("Memory")
 
-	// The keys of other tabs do nothing here: nothing is asked of the service, which
-	// would be a command.
-	for _, key := range []string{"a", "s", "r", "k", "m", "x", "ctrl+t", "ctrl+f", "pgup", "end"} {
-		if _, cmd := r.m.Update(press(key)); cmd != nil || r.m.popup != nil || r.m.screen != settingsTab {
+	// The letters do nothing here, nor do the keys of other tabs: nothing is asked of
+	// the service, which would be a command.
+	for _, key := range []string{"a", "s", "r", "k", "m", "q", "e", "x", "ctrl+f", "ctrl+l", "pgup", "end"} {
+		if _, cmd := r.m.Update(press(key)); cmd != nil || r.m.popup != nil || r.m.screen != settingsTab || r.m.left {
 			t.Errorf("%s does something here", key)
 		}
 	}
-	if !r.m.mouse {
-		t.Error("m is a key of the summary")
+	r.keys("ctrl+t")
+	if r.m.mouse {
+		t.Error("Ctrl+T does not turn the mouse off here")
 	}
-	r.keys("q")
+	r.keys("ctrl+c")
 	if !r.quit && !r.m.left {
-		t.Error("q does not quit")
+		t.Error("Ctrl+C does not quit")
 	}
 }
 
@@ -948,7 +956,7 @@ func TestEditFile(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := inSettings(t, s, "en", 80, 24)
-	r.shows("e edit file")
+	r.shows("Ctrl+E edit file")
 	var opened []string
 	write := func(text string) {
 		r.m.settings.runEditor = func(c *exec.Cmd, done tea.ExecCallback) tea.Cmd {
@@ -961,7 +969,7 @@ func TestEditFile(t *testing.T) {
 		}
 	}
 	write("")
-	r.keys("e")
+	r.keys("ctrl+e")
 	r.shows("No changes; nothing was saved")
 	if _, err := os.Stat(opened[0]); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the copy is left: %v", err)
@@ -971,16 +979,16 @@ func TestEditFile(t *testing.T) {
 		f.answer = &api.Error{Code: 400, Msgs: []i18n.Message{msg("settings.bad_number", "max-players", "1", "1000")}}
 	})
 	write("max-players=0\n")
-	r.keys("e")
+	r.keys("ctrl+e")
 	r.shows("max-players must be a whole number from 1 to 1000", "What you wrote is kept in")
 	kept, err := os.ReadFile(opened[1])
 	if err != nil || string(kept) != "max-players=0\n" {
 		t.Fatalf("%q %v", kept, err)
 	}
-	// e again goes on with what was written.
+	// Ctrl+E again goes on with what was written.
 	s.settings(func(f *settingsFake) { f.answer = nil })
 	write("max-players=5\n")
-	r.keys("e")
+	r.keys("ctrl+e")
 	r.shows("Saved")
 	if opened[2] != opened[1] {
 		t.Errorf("another copy: %v", opened)
@@ -1003,7 +1011,7 @@ func TestEditFile(t *testing.T) {
 		s.settings(func(f *settingsFake) { f.revs[settings.Properties]++ })
 		return func() tea.Msg { return done(nil) }
 	}
-	r.keys("e")
+	r.keys("ctrl+e")
 	r.shows("the file has changed", "What you wrote is kept in")
 	if kept, err := os.ReadFile(opened[3]); err != nil || string(kept) != "motd=Mine\n" {
 		t.Errorf("%q %v", kept, err)
@@ -1013,7 +1021,7 @@ func TestEditFile(t *testing.T) {
 	// What lets in whoever finds the server is said, and it stays said.
 	s.settings(func(f *settingsFake) { f.files[api.SettingsProperties] = "white-list=true\nonline-mode=true\n" })
 	write("white-list=false\nonline-mode=false\n")
-	r.keys("e")
+	r.keys("ctrl+e")
 	r.shows("Saved. Without checking accounts, anyone can join", "Without the whitelist, anyone who finds the server can join.")
 	if !r.m.note.warn {
 		t.Errorf("%+v", r.m.note)
@@ -1033,7 +1041,7 @@ func TestSettingsWithoutServer(t *testing.T) {
 	r.shows("Memory", "Language", "The settings of server.properties appear when there is a server: mcsctl setup")
 	r.fits(80, 24)
 	// It answers the key at once, with why, and asks the service for nothing.
-	r.keys("e")
+	r.keys("ctrl+e")
 	if !r.m.note.bad || !strings.Contains(r.m.note.text, "when there is a server") {
 		t.Errorf("%+v", r.m.note)
 	}
@@ -1186,9 +1194,9 @@ func TestArrowsMakeADraft(t *testing.T) {
 	}
 }
 
-// While a value is written, Tab and Shift+Tab put it in the draft, as the arrows do, and
-// go to the next field or the one before; from the first one, to the tabs. Nothing is
-// saved.
+// While a value is written, the arrows, Tab and Shift+Tab put it in the draft. The arrows
+// go to the next field or the one before; Tab to Save, Shift+Tab to the tabs: never field
+// by field. Nothing is saved.
 func TestTabOnlyMoves(t *testing.T) {
 	t.Parallel()
 	s := newService()
@@ -1201,10 +1209,13 @@ func TestTabOnlyMoves(t *testing.T) {
 	r.keys("enter")
 	r.types("!")
 	r.keys("tab")
-	if r.m.settings.edit != nil || r.m.settings.focus != next("motd") || r.m.settings.draft["motd"] != "El server de Pepe!" {
-		t.Errorf("on %s: %+v", r.m.settings.focus, r.m.settings.draft)
+	if r.m.settings.edit != nil || r.m.settings.focus != "motd" || r.m.settings.button != saveButton || r.m.settings.draft["motd"] != "El server de Pepe!" {
+		t.Errorf("on %s, %v: %+v", r.m.settings.focus, r.m.settings.button, r.m.settings.draft)
 	}
-	r.toSetting("motd")
+	r.keys("esc")
+	if r.m.settings.button != noButton || r.m.settings.focus != "motd" {
+		t.Errorf("Esc does not come back to the field: %s, %v", r.m.settings.focus, r.m.settings.button)
+	}
 	r.keys("enter")
 	r.types("?")
 	r.keys("up")
@@ -1220,7 +1231,7 @@ func TestTabOnlyMoves(t *testing.T) {
 	}
 	// Nothing changed: it only moves.
 	r.toSetting("motd")
-	r.keys("enter", "shift+tab")
+	r.keys("enter", "up")
 	if r.m.settings.edit != nil || r.m.settings.focus != "white-list" || len(r.m.settings.draft) != 1 {
 		t.Errorf("on %s: %+v", r.m.settings.focus, r.m.settings.draft)
 	}
@@ -1228,16 +1239,16 @@ func TestTabOnlyMoves(t *testing.T) {
 	r.toSetting("max-players")
 	r.keys("enter", "backspace", "backspace")
 	r.types("0")
-	r.keys("tab")
+	r.keys("down")
 	if r.m.settings.draft["max-players"] != "0" || r.m.settings.focus != next("max-players") {
 		t.Errorf("on %s: %+v", r.m.settings.focus, r.m.settings.draft)
 	}
-	// From the first field, Shift+Tab goes to the tabs.
-	r.toSetting("server.memory")
+	// From any field, Shift+Tab goes to the tabs.
+	r.toSetting("view-distance")
 	r.keys("enter", "backspace", "backspace")
-	r.types("5G")
+	r.types("8")
 	r.keys("shift+tab")
-	if !r.m.tabbing || r.m.settings.draft["server.memory"] != "5G" {
+	if !r.m.tabbing || r.m.settings.draft["view-distance"] != "8" || r.m.screen != settingsTab {
 		t.Errorf("tabs %v: %+v", r.m.tabbing, r.m.settings.draft)
 	}
 	r.keys("esc")
@@ -1427,10 +1438,10 @@ func TestLeavingAsks(t *testing.T) {
 	}
 }
 
-// Only Tab and Shift+Tab go to the buttons of the draft and through them, in this order:
-// the last setting, Save, Discard, and back to the last setting. On a button the arrows
-// do nothing, Enter presses it and Esc goes back to the setting. Without a draft there
-// are no buttons.
+// Only Tab and Shift+Tab go to the buttons of the draft and through them: Tab goes to
+// Save, from any setting; then Discard, and nothing after it. Shift+Tab goes back the
+// same way. On the buttons ←→ choose, ↑↓ do nothing, Enter presses one and Esc goes back
+// to the setting. Without a draft there are no buttons.
 func TestDraftButtons(t *testing.T) {
 	t.Parallel()
 	for lang, tt := range map[string]struct{ save, discard, row, bar, edit string }{
@@ -1465,23 +1476,29 @@ func TestDraftButtons(t *testing.T) {
 		if rows := strings.Split(r.text(), "\n"); !strings.Contains(rows[len(rows)-1], tt.bar) {
 			t.Errorf("%s: the bar on a button\n%s", lang, r.text())
 		}
-		for _, key := range []string{"up", "down", "left", "right", "space", "e"} {
+		for _, key := range []string{"up", "down", "space", "e", "left"} {
 			r.keys(key)
 			at(saveButton, last)
 		}
-		r.keys("tab")
+		r.keys("right")
 		at(discardButton, last)
-		for _, key := range []string{"up", "down", "left", "right", "space"} {
+		for _, key := range []string{"up", "down", "space", "right", "tab", "tab"} { // nothing after it
 			r.keys(key)
 			at(discardButton, last)
 		}
-		r.keys("tab") // where Tab from the last one went without them
-		at(noButton, last)
-		r.keys("tab", "tab")
+		r.keys("left")
+		at(saveButton, last)
+		r.keys("tab")
 		at(discardButton, last)
 		r.keys("shift+tab")
 		at(saveButton, last)
+		r.keys("shift+tab") // the zone before: the settings, where it came from
+		at(noButton, last)
 		r.keys("shift+tab")
+		if !r.m.tabbing || r.m.screen != settingsTab {
+			t.Fatalf("%s: Shift+Tab from the settings does not go to the tabs", lang)
+		}
+		r.keys("tab")
 		at(noButton, last)
 		if r.m.settings.draft["difficulty"] != "normal" || s.batches() != 0 || r.m.screen != settingsTab {
 			t.Fatalf("%s: a key on a button has done something: %+v", lang, r.m.settings.draft)
@@ -1555,4 +1572,34 @@ func TestDraftButtonsSmall(t *testing.T) {
 		r.toButton(discardButton)
 		r.fits(40, 10)
 	}
+}
+
+// PgUp and PgDn go a page of settings at once, and stop at the ends, as ↑↓ do. The
+// focus stays in sight, and never goes to a button.
+func TestPageThroughSettings(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 40, 10)
+	r.keys("right") // a draft, with its buttons
+	r.text()
+	first, last := settings.Catalog[0].Key, settings.Catalog[len(settings.Catalog)-1].Key
+	r.keys("pgdown")
+	if f := r.m.settings.focus; f == first || f == last {
+		t.Errorf("PgDn goes to %s", f)
+	}
+	for range len(settings.Catalog) {
+		r.keys("pgdown")
+		r.fits(40, 10)
+	}
+	if r.m.settings.focus != last || r.m.settings.button != noButton {
+		t.Errorf("on %s, %d", r.m.settings.focus, r.m.settings.button)
+	}
+	r.shows("Mouse")
+	for range len(settings.Catalog) {
+		r.keys("pgup")
+	}
+	if r.m.settings.focus != first || r.m.tabbing {
+		t.Errorf("on %s", r.m.settings.focus)
+	}
+	r.shows("Memory")
 }

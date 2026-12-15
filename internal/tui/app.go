@@ -69,7 +69,7 @@ func Run(ctx context.Context, b Backend, p *i18n.Printer, o Options, out io.Writ
 	}
 	m := newModel(inner, b, p, o.Mouse)
 	if o.Console {
-		m.screen = console
+		m.begin(console)
 	}
 	m.wantSetup = o.Setup
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithEnvironment(env)).Run()
@@ -156,8 +156,11 @@ type model struct {
 
 	popup     *popup
 	following *progress // the last stop or restart that somebody has looked at here
-	tabbing   bool      // the focus is on the tabs, and not on what the tab shows
-	chosen    screen    // the one that Enter opens then
+	// tabbing is whether the focus is on the tabs, and not on what the tab shows. The
+	// summary has nothing else to have it.
+	tabbing bool
+	chosen  screen // the one that Enter opens then; screens is the state of the server
+	barTop  int    // the first row of the keys, as last drawn
 	// Enter does not count until this: it is still held down, or it was for a pop-up that
 	// has just closed by itself.
 	released time.Time
@@ -188,9 +191,13 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 	}
 	m.console = newConsole(p)
 	m.settings = newSettings()
+	m.begin(summary)
 	m.paint()
 	return m
 }
+
+// begin is the tab that the interface opens with.
+func (m *model) begin(s screen) { m.screen, m.chosen, m.tabbing = s, s, s == summary }
 
 func (m *model) paint() {
 	m.look = newLook(m.dark, m.complete)
@@ -449,7 +456,11 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return m.do(a)
 	}
 	if m.tabbing {
-		return m.byKey(tabKeys.action(name))
+		a := tabKeys.action(name)
+		if a == leaveTabs && m.screen == summary {
+			return nil // it has nothing else to go to
+		}
+		return m.byKey(a)
 	}
 	if m.screen == console {
 		return m.console.pressed(m, k)
@@ -457,7 +468,7 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.screen == settingsTab {
 		return m.settings.pressed(m, k)
 	}
-	return m.byKey(summaryKeys.action(strings.ToLower(name)))
+	return nil
 }
 
 // byKey is do for a key outside the Console. A key that opens it may be part of a word.
@@ -477,7 +488,7 @@ func (m *model) release() { m.released = m.now().Add(m.t.answer) }
 func (m *model) escape() (a action, label string) {
 	c := &m.console
 	switch {
-	case m.tabbing:
+	case m.tabbing && (m.screen != summary || m.chosen != summary):
 		return leaveTabs, m.p.T("tui.back")
 	case m.screen == settingsTab && m.settings.edit != nil:
 		return cancelSetting, m.p.T("tui.cancel")
@@ -503,7 +514,7 @@ func (m *model) escapeHint() []hint {
 	if a == none {
 		return nil
 	}
-	return []hint{{key: escShown, label: label, do: a}}
+	return []hint{{key: escShown, label: label, do: a, keep: true}} // after the focus, before the rest
 }
 
 // do is the same for a key and for a click.
@@ -511,7 +522,7 @@ func (m *model) do(a action) tea.Cmd {
 	if m.leaving && a != quit && a != suspend {
 		return nil
 	}
-	if m.screen == onboarding && a >= setupUp && a <= previousField {
+	if m.screen == onboarding && a >= setupUp && a <= setupUnzone {
 		return m.onboardingAct(a)
 	}
 	switch a {
@@ -521,37 +532,31 @@ func (m *model) do(a action) tea.Cmd {
 		return m.leaveFor(console)
 	case openSettings:
 		return m.enter(settingsTab)
-	case settingUp, settingDown, previousSetting, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting,
-		settingNext, leaveButtons, editFile:
+	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting,
+		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
 		return m.settings.do(m, a)
 	case goToTabs:
 		m.tabbing, m.chosen = true, m.screen
 	case previousTab:
-		m.chosen = (m.chosen + screens - 1) % screens
+		m.chosen = max(0, m.chosen-1)
 	case nextTab:
-		m.chosen = (m.chosen + 1) % screens
+		m.chosen = min(m.lastTab(), m.chosen+1)
 	case enterTab:
 		m.release() // in the console it would send what is written there
+		if m.chosen == screens {
+			return m.do(openMenu)
+		}
 		return m.leaveFor(m.chosen)
 	case leaveTabs:
-		m.tabbing = false
+		m.chosen, m.tabbing = m.screen, m.screen == summary
 	case openMenu:
 		return m.beforeLeaving(func(m *model) tea.Cmd { return m.open(menu{}) })
-	case previousButton, nextButton, pressButton, closePopup:
+	case previousButton, nextButton, pressFocused, closePopup:
 		return m.popupDo(a)
 	case askStart:
 		if m.online() && !m.alive() {
 			b := m.b
 			return m.operate("start", "", func(ctx context.Context) (api.Killed, error) { return api.Killed{}, b.Start(ctx) })
-		}
-	case askStop, askRestart:
-		switch o := m.offer(); {
-		case a == askStop && o.stop:
-			return m.open(newConfirm(m, "stop"))
-		case a == askRestart && o.restart:
-			return m.open(newConfirm(m, "restart"))
-		case o.follow:
-			return m.openFollow()
 		}
 	case clearNote:
 		m.note.text = ""
@@ -580,9 +585,10 @@ func (m *model) leaveFor(s screen) tea.Cmd {
 	return m.beforeLeaving(func(m *model) tea.Cmd { return m.enter(s) })
 }
 
-// enter opens a tab, with the focus on what it shows.
+// enter opens a tab, with the focus on what it shows: on the tabs in the summary, which
+// has nothing else to have it.
 func (m *model) enter(s screen) tea.Cmd {
-	m.tabbing = false
+	m.tabbing, m.chosen = s == summary, s
 	if s == console {
 		m.screen = s
 		return m.console.open(m)
@@ -659,6 +665,7 @@ func (m *model) base() block {
 	}
 	b.place(m.look.frame(title, body, w-2*parts.margin, parts.h+2), parts.margin)
 	b.place(block{rows: parts.notices}, parts.margin)
+	m.barTop = len(b.rows)
 	b.place(parts.keys, parts.margin)
 	for i, row := range b.rows {
 		b.rows[i] = fit(strings.Repeat(" ", parts.margin)+row, w)
@@ -707,19 +714,19 @@ func (m *model) parts() parts {
 	p := parts{margin: m.margin()}
 	full := m.width - 2*p.margin
 	p.w = full - 4
-	most, gap := 1, 0
+	gap := 0
 	if m.height >= roomy {
-		most, gap = 3, 1
+		gap = 1
 	}
 	switch {
+	case m.popup != nil:
+		p.keys = m.look.row(m.popupHints(), full)
 	case m.tabbing:
 		p.keys = m.look.row(m.tabHints(), full)
 	case m.screen == console:
 		p.keys = m.look.row(m.console.hints(m), full)
-	case m.screen == settingsTab:
-		p.keys = m.look.row(m.settings.hints(m), full)
 	default:
-		p.keys = m.look.bar(m.summaryHints(), full, most)
+		p.keys = m.look.row(m.settings.hints(m), full)
 	}
 	p.notices = m.notices(full, max(1, m.height/6))
 	for len(p.notices) < gap {
@@ -734,21 +741,39 @@ func (m *model) parts() parts {
 	return p
 }
 
-// top is the first row: the tabs at the left, and what happens to the server at the right.
+// top is the first row: the tabs at the left, and what happens to the server at the right,
+// which is the last of them for the keys.
 func (m *model) top(w int) block {
 	b := m.tabs()
 	row := b.rows[0]
 	mark, words, style := m.state()
 	for _, text := range []string{mark + " " + words + " ▾", mark + " ▾"} {
-		x := w - width(text) - 2
-		if x < width(row)+2 {
+		text = " " + text + " "
+		x := w - width(text) - 1
+		if x < width(row)+1 {
 			continue
+		}
+		if m.tabbing && m.chosen == screens && m.popup == nil {
+			text = "[" + text[1:len(text)-1] + "]" // the brackets are for when there are no colours
+			style = m.look.tab.Bold(true)
+			b.cursor = underline(x+1, 0)
 		}
 		b.zones = append(b.zones, zone{x0: x, text: text, do: openMenu})
 		b.rows[0] = pad(row, x) + style.Render(text)
 		break
 	}
 	return b
+}
+
+// lastTab is the last that the arrows reach on the tabs: the state of the server, if it
+// fits.
+func (m *model) lastTab() screen {
+	for _, z := range m.top(m.width - 2*m.margin()).zones {
+		if z.do == openMenu {
+			return screens
+		}
+	}
+	return screens - 1
 }
 
 func (m *model) tabs() block {
@@ -760,7 +785,7 @@ func (m *model) tabs() block {
 		if m.popup == nil && (m.tabbing || m.screen == summary || m.screen == settingsTab && m.settings.edit == nil) {
 			text = " " + string(rune('1'+i)) + text
 		}
-		current, chosen := screen(i) == m.screen, m.tabbing && screen(i) == m.chosen
+		current, chosen := screen(i) == m.screen, m.tabbing && m.popup == nil && screen(i) == m.chosen
 		switch {
 		case chosen: // the brackets are for when there are no colours
 			text = "[" + text[1:len(text)-1] + "]"
@@ -779,11 +804,20 @@ func (m *model) tabs() block {
 	return b
 }
 
-// tabHints are the keys of the bar while the focus is on the tabs.
+// tabHints are the keys of the bar while the focus is on the tabs, as it always is in
+// the summary.
 func (m *model) tabHints() []hint {
-	return append(m.escapeHint(),
-		hint{key: tabKeys.pair(previousTab, nextTab), label: m.p.T("tui.popup.choose"), do: nextTab}, tabKeys.hint(enterTab, m.p.T("tui.enter")).kept(),
+	enter := m.p.T("tui.enter")
+	if m.chosen == screens {
+		enter = m.p.T("tui.server")
+	}
+	hints := []hint{
+		{key: tabKeys.pair(previousTab, nextTab), label: m.p.T("tui.popup.choose"), do: nextTab, keep: true},
+		tabKeys.hint(enterTab, enter).kept(),
+	}
+	return append(append(hints, m.escapeHint()...),
 		hint{key: tabKeys.span(openSummary, openSettings), label: m.p.T("tui.straight"), do: none},
+		everywhereKeys.hint(toggleMouse, m.mouseLabel()),
 		everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit")),
 	)
 }

@@ -15,8 +15,8 @@ import (
 func TestWayToTheOtherTab(t *testing.T) {
 	t.Parallel()
 	for lang, tt := range map[string]struct{ here, away, summaryTabs, consoleTabs, running, live, last, filter, cancel string }{
-		"en": {"1-3 tabs", "Shift+Tab tabs Ctrl+F filter", "1 Summary   2 Console   3 Settings", "Summary   Console   Settings", "● Running", "Console · live", "Ctrl+C quit", "filter ›", "Esc cancel"},
-		"es": {"1-3 pestañas", "Shift+Tab pestañas Ctrl+F filtrar", "1 Resumen   2 Consola   3 Ajustes", "Resumen   Consola   Ajustes", "● En marcha", "Consola · en vivo", "Ctrl+C salir", "filtrar ›", "Esc cancelar"},
+		"en": {"←→ choose Enter go in", "Enter send Ctrl+F filter Shift+Tab tabs", "[1 Summary]  2 Console   3 Settings", "Summary   Console   Settings", "● Running", "Console · live", "Ctrl+C quit", "filter ›", "Esc cancel"},
+		"es": {"←→ elegir Enter entrar", "Enter enviar Ctrl+F filtrar Shift+Tab pestañas", "[1 Resumen]  2 Consola   3 Ajustes", "Resumen   Consola   Ajustes", "● En marcha", "Consola · en vivo", "Ctrl+C salir", "filtrar ›", "Esc cancelar"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)
@@ -25,7 +25,7 @@ func TestWayToTheOtherTab(t *testing.T) {
 		looks := func(tabs, first string) {
 			t.Helper()
 			rows := strings.Split(r.text(), "\n")
-			if got := rows[0]; !strings.HasPrefix(strings.TrimSpace(got), tabs+"  ") || !strings.HasSuffix(got, tt.running+" ▾") {
+			if got := rows[0]; !strings.HasPrefix(strings.TrimSpace(got), tabs+"  ") || !strings.HasSuffix(strings.TrimRight(got, " "), tt.running+" ▾") {
 				t.Errorf("%s: the tabs are %q, want %q", lang, got, tabs)
 			}
 			if bar := strings.Join(strings.Fields(rows[len(rows)-1]), " "); !strings.HasPrefix(bar, first+" ") {
@@ -56,13 +56,16 @@ func TestWayToTheOtherTab(t *testing.T) {
 		r.shows(tt.filter+" 12", tt.cancel)
 		r.keys("esc") // only the filter
 		r.shows("› say 12")
-		r.keys("end")
+		r.keys("ctrl+end")
 		looks(tt.consoleTabs, tt.away)
 
-		r.click(strings.Fields(tt.away)[0])
+		r.click("Shift+Tab")
+		if !r.m.tabbing {
+			t.Errorf("%s: a click on Shift+Tab does not go to the tabs", lang)
+		}
 		r.keys("1")
 		looks(tt.summaryTabs, tt.here)
-		r.click(tt.here)
+		r.click(strings.Fields(tt.consoleTabs)[1])
 		r.shows("› say 12")
 		r.click(strings.Fields(tt.consoleTabs)[0])
 		looks(tt.summaryTabs, tt.here)
@@ -97,7 +100,7 @@ func TestTabDoesNothing(t *testing.T) {
 				r.send(k)
 			}
 		}
-		if r.m.screen != tab || r.m.tabbing || r.text() != before {
+		if r.m.screen != tab || r.m.tabbing != (tab == summary) || r.text() != before {
 			t.Errorf("after %q it was\n%s\nand is\n%s", where, before, r.text())
 		}
 	}
@@ -160,7 +163,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 			if strings.Contains(title(), tt.title) || !r.m.console.log.live {
 				t.Errorf("%s: %s", lang, r.text())
 			}
-			first(map[string]string{"en": "Shift+Tab tabs Ctrl+F filter", "es": "Shift+Tab pestañas Ctrl+F filtrar"}[lang])
+			first(map[string]string{"en": "Enter send Ctrl+F filter", "es": "Enter enviar Ctrl+F filtrar"}[lang])
 		}
 		filter := func(text string) {
 			r.keys("ctrl+f", "ctrl+u")
@@ -171,13 +174,13 @@ func TestEscClearsTheFilter(t *testing.T) {
 		filter("00012")
 		r.shows("line 000129.", tt.live+" · "+tt.title+"«00012»")
 		r.hides("line 000499.")
-		first(tt.clear)
+		first(map[string]string{"en": "Enter send ", "es": "Enter enviar "}[lang] + tt.clear)
 		r.keys("esc")
 		whole()
 
 		r.keys("ctrl+l")
 		r.shows(tt.title+tt.level, tt.none+" "+tt.how)
-		first(tt.clear)
+		first(map[string]string{"en": "Enter send ", "es": "Enter enviar "}[lang] + tt.clear)
 		filter("00012")
 		r.shows(tt.title + tt.level + " · «00012»")
 		r.keys("ctrl+f") // the line is open: Esc is about it

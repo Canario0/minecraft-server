@@ -45,7 +45,7 @@ func (s *service) ends(phase string) {
 func (r *rig) requested(key, name string) string {
 	r.t.Helper()
 	n := r.s.called(name)
-	r.keys(key)
+	r.ask(name)
 	r.accepts()
 	r.until("asks to "+name, func() bool { return r.s.called(name) == n+1 })
 	r.s.mu.Lock()
@@ -200,7 +200,8 @@ func TestMenuWithNothing(t *testing.T) {
 		r.pass(time.Second)
 		r.keys("enter")
 		r.closes()
-		r.keys("s", "r")
+		r.ask("stop")
+		r.ask("restart")
 		if r.m.popup != nil {
 			t.Errorf("%s: it asks\n%s", name, r.text())
 		}
@@ -246,8 +247,8 @@ func TestConfirmSaysWhoLeaves(t *testing.T) {
 			r.keys("enter")
 			r.shows(want, map[string]string{"en": "The world is saved first.", "es": "Antes se guarda el mundo."}[lang])
 			r.leavesConfirm()
-			for _, key := range []string{"s", "r"} {
-				r.keys(key)
+			for _, name := range []string{"stop", "restart"} {
+				r.ask(name)
 				r.shows(want)
 				r.keys("esc")
 			}
@@ -268,7 +269,7 @@ func TestOldPlayersAreUnknown(t *testing.T) {
 	r.pass(time.Hour)
 	s.change(func() { s.fails["players"] = api.ErrInterrupted })
 	r.leaves()
-	r.keys("s")
+	r.ask("stop")
 	if !r.says("Asking who is connected") && !r.says(unknown) {
 		t.Errorf("on returning\n%s", r.text())
 	}
@@ -473,9 +474,10 @@ func TestMinecraftEndsDuringTheCountdown(t *testing.T) {
 		r := newRig(t, s, "en", 80, 24)
 		r.until("there is a status", func() bool { return r.m.online() })
 		r.warns("x", "stop", "luis", time.Hour)
-		r.keys("s")
+		r.ask("stop")
 		r.until("it is known", func() bool { return r.m.st.Operation != nil })
-		r.keys("esc", "s")
+		r.keys("esc")
+		r.ask("stop")
 		r.shows("Stopping Minecraft", "Asked by luis")
 		s.ends("stopped")
 		if crash {
@@ -516,7 +518,7 @@ func TestQuestionChangesWithMinecraft(t *testing.T) {
 			s := newService()
 			r := newRig(t, s, "en", 80, 24)
 			r.shows("Ana, Luis, Pepe")
-			r.keys(key)
+			r.ask(map[string]string{"s": "stop", "r": "restart"}[key])
 			r.shows("Minecraft?")
 			r.pass(time.Minute)
 			r.keys("right")
@@ -541,7 +543,7 @@ func TestStopDuringARestart(t *testing.T) {
 	r.until("there is a status", func() bool { return r.m.online() })
 	s.does("r-1", "restart", "luis", api.StepAsking)
 	r.shows("Restarting ▾")
-	r.keys("s")
+	r.ask("stop")
 	r.shows("Stop Minecraft?", "It stays stopped, although it was being restarted.")
 	s.does("r-1", "restart", "luis", api.StepStopping)
 	r.shows("already stopping")
@@ -880,7 +882,7 @@ func TestStopThatDoesNotHappen(t *testing.T) {
 		r.until("there is a status", func() bool { return r.m.online() })
 		r.warns("x", "stop", "luis", time.Hour)
 		r.shows("Stopping in")
-		r.keys("s")
+		r.ask("stop")
 		r.shows("Asked by luis")
 		if cancelled {
 			s.change(func() {

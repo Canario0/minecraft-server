@@ -203,7 +203,7 @@ func (m *model) mouseDown(x, y int) tea.Cmd {
 		if m.armed.do != none {
 			return cmd
 		}
-		m.tabbing = false
+		m.tabbing = m.screen == summary // a click elsewhere takes the focus from the tabs, if there is somewhere
 		under, ok := page.under(x, y)
 		if first, last := page.textRows(); !ok || y < first || y > last {
 			return cmd
@@ -253,9 +253,9 @@ func (m *model) mouseUp(x, y int) tea.Cmd {
 			m.console.pick(a.button)
 			return nil
 		case pickSetting:
-			m.settings.pick(a.button)
-			return nil
+			return m.settings.pick(m, a.button)
 		case draftButton:
+			m.settings.button, m.tabbing = a.button, false // the focus, and then Enter
 			return m.settings.press(m, a.button)
 		case setupClick:
 			return m.onboardingClick(a.button)
@@ -436,11 +436,7 @@ func (m *model) copy() tea.Cmd {
 
 // notPasted says what to do if the terminal has not taken what was copied.
 func (m *model) notPasted() string {
-	key := summaryKeys.shown(toggleMouse)
-	if m.screen == console {
-		key = consoleKeys.shown(toggleMouse)
-	}
-	return m.p.T("tui.not_pasted", key)
+	return m.p.T("tui.not_pasted", everywhereKeys.shown(toggleMouse))
 }
 
 func characters(s string) (n int) {

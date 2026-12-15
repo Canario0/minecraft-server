@@ -27,7 +27,7 @@ func TestSummary80x24(t *testing.T) {
 	r := newRig(t, s, "es", 80, 24)
 	r.shows("Fabric 26.3", "● En marcha   desde hace 3 d 4 h", "3 de 20    Ana, Luis, Pepe", "3,1 de 6 GB",
 		"1 Resumen", "2 Consola", "Lo último", "pepe ha arrancado Minecraft", "ana ha escrito: say hola",
-		"s parar", "r reiniciar", "Ctrl+C salir")
+		"←→ elegir", "Ctrl+S servidor", "Ctrl+C salir", "[1 Resumen]")
 	r.fits(80, 24)
 	if n := len(strings.Split(r.text(), "\n")); n != 24 {
 		t.Errorf("%d lines", n)
@@ -86,7 +86,12 @@ func TestKeys(t *testing.T) {
 	r.keys("1", "2")
 	r.shows("› 1qsm")
 	r.leaves()
-	r.keys("q")
+	r.keys("q", "s", "r", "a", "m") // letters are never commands
+	r.idle(10 * time.Millisecond)
+	if r.quit || r.m.popup != nil || !r.m.mouse {
+		t.Fatalf("a letter did something\n%s", r.text())
+	}
+	r.keys("ctrl+c")
 	r.until("quits", func() bool { return r.quit })
 	r.quit = false
 	r.keys("2", "ctrl+c")
@@ -106,10 +111,9 @@ func TestMouseTabs(t *testing.T) {
 	r.shows("hello there")
 	r.click("Resumen")
 	r.shows("En marcha")
-	r.click("pestañas")
-	r.shows("hello there")
-	r.leaves()
-	r.click("s parar")
+	r.click("● En marcha ▾")
+	r.pass(time.Minute)
+	r.click("  Parar  ")
 	r.shows("¿Parar Minecraft?")
 	// Twice in the same place, whatever is there now.
 	r.click("  Parar  ")
@@ -131,7 +135,9 @@ func TestMouseTabs(t *testing.T) {
 	r.pass(time.Minute)
 	r.click("Esc cerrar")
 	r.hides("¿Parar")
-	r.click("s parar")
+	r.click("● En marcha ▾")
+	r.pass(time.Minute)
+	r.click("  Parar  ")
 	r.pass(time.Minute)
 	r.click("  Parar  ")
 	r.until("stops", func() bool { return s.called("stop") == 1 })
@@ -145,12 +151,20 @@ func TestMouseSetting(t *testing.T) {
 		t.Error("no mouse, or not in its own screen")
 	}
 	r.keys("m")
-	if r.m.View().MouseMode != tea.MouseModeNone {
-		t.Error("m does not free the mouse")
-	}
-	r.keys("m", "2", "m")
 	if r.m.View().MouseMode == tea.MouseModeNone {
-		t.Error("m is text in the console")
+		t.Error("a letter frees the mouse")
+	}
+	r.keys("ctrl+t")
+	if r.m.View().MouseMode != tea.MouseModeNone {
+		t.Error("Ctrl+T does not free the mouse")
+	}
+	r.keys("2", "m", "ctrl+t")
+	if r.m.View().MouseMode == tea.MouseModeNone || r.m.console.input.Value() != "m" {
+		t.Error("Ctrl+T is not the same in the console, or m is not text there")
+	}
+	r.keys("3", "ctrl+t")
+	if r.m.View().MouseMode != tea.MouseModeNone {
+		t.Error("Ctrl+T does not free the mouse in the settings")
 	}
 	if off := newModel(t.Context(), newService(), i18n.New("en"), false); off.View().MouseMode != tea.MouseModeNone {
 		t.Error("the setting is ignored")
@@ -223,7 +237,7 @@ func TestLongOperations(t *testing.T) {
 	s.fails["start"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("daemon.busy_restart")}}
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Running")
-	r.keys("r")
+	r.ask("restart")
 	r.accepts()
 	r.shows("Restarting Minecraft")
 	r.until("the restart is asked for", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.asked) > 0 })
@@ -234,7 +248,7 @@ func TestLongOperations(t *testing.T) {
 	r.keys("esc", "2", "x")
 	r.shows("› x") // it does not wait
 	r.leaves()
-	r.keys("a")
+	r.ask("start")
 	r.shows("the server is being restarted; try again when that ends")
 	s.change(func() { s.st.Phase, s.st.Operation = "running", nil })
 	close(s.waits["restart"])
@@ -293,7 +307,7 @@ func TestSlowStatus(t *testing.T) {
 	r.until("a question waits", func() bool { return s.holding() == 1 })
 	before := s.called("status")
 	for range 5 { // each one asks for the status, too
-		r.keys("r")
+		r.ask("restart")
 		r.pass(time.Minute)
 		r.keys("y")
 		r.send(tea.ResumeMsg{})
@@ -359,7 +373,9 @@ func TestProblems(t *testing.T) {
 		r := newRig(t, s, "es", 80, 24)
 		r.shows(tt.want)
 		r.fits(80, 24)
-		r.keys("s", "r", "a")
+		r.ask("stop")
+		r.ask("restart")
+		r.ask("start")
 		r.idle(10 * time.Millisecond)
 		if n := s.called("stop") + s.called("restart") + s.called("start"); n != 0 {
 			t.Errorf("%v: %v", tt.err, s.all())
@@ -503,7 +519,7 @@ func TestConsoleKeepsPosition(t *testing.T) {
 	if after := r.numbers(); !slices.Equal(before, after) {
 		t.Errorf("it moved from %v to %v", before, after)
 	}
-	r.keys("end")
+	r.keys("ctrl+end")
 	r.shows("line 008999.", "en vivo")
 	r.hides("más abajo")
 	r.send(tea.MouseWheelMsg{X: 5, Y: 5, Button: tea.MouseWheelUp})
@@ -789,25 +805,33 @@ func TestNoColor(t *testing.T) {
 	r.shows("✗ Failed", "port 25565")
 }
 
-// Every phase can be told from the others, with its own keys.
+// Every phase can be told from the others, with what the menu of the server offers.
 func TestPhases(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
-	for phase, tt := range map[string]struct{ shows, hides string }{
-		string(supervisor.Running):  {"s stop", "a start"},
-		string(supervisor.Starting): {"s stop", "a start"},
-		string(supervisor.Stopping): {"◐ Stopping", "a start"},
-		string(supervisor.Stopped):  {"a start", "s stop"},
-		string(supervisor.Failed):   {"a start", "s stop"},
-		"dreaming":                  {"◐ dreaming", "a start"},
+	for phase, tt := range map[string]struct{ shows, offers, not string }{
+		string(supervisor.Running):  {"● Running", "Stop", "Start"},
+		string(supervisor.Starting): {"◐ Starting", "Stop", "Start"},
+		string(supervisor.Stopping): {"◐ Stopping", "See how it goes", "Start"},
+		string(supervisor.Stopped):  {"Stopped", "Start", "Stop"},
+		string(supervisor.Failed):   {"Failed", "Start", "Stop"},
+		"dreaming":                  {"◐ dreaming", "Close", "Start"},
 	} {
 		s.change(func() { s.st.Phase = phase })
-		_, words, _ := strings.Cut(tt.shows, "◐ ")
-		r.shows(tt.shows, words)
-		r.hides(tt.hides)
+		r.shows(tt.shows)
+		r.keys("ctrl+s")
+		r.until("the menu", func() bool { return r.m.popup != nil })
+		var labels []string
+		for _, b := range r.m.popup.dialog.sheet(r.m).buttons {
+			labels = append(labels, b.label)
+		}
+		if !slices.Contains(labels, tt.offers) || slices.Contains(labels, tt.not) {
+			t.Errorf("%s: %q", phase, labels)
+		}
 		if strings.Contains(r.text(), "tui.") || strings.Contains(r.text(), "cli.") {
 			t.Errorf("%s:\n%s", phase, r.text())
 		}
+		r.keys("esc")
 	}
 }

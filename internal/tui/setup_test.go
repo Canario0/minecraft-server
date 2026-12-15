@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,13 @@ func newSetupService() *service {
 func (r *rig) step(n, of int) {
 	r.t.Helper()
 	r.shows(fmt.Sprintf("Step %d of %d", n, of))
+}
+
+// toEnd takes the focus to the last field of the step: ↓ stops there.
+func (r *rig) toEnd() {
+	for range 20 {
+		r.keys("down")
+	}
 }
 
 // toSummary goes through every step with what each has chosen.
@@ -185,7 +193,7 @@ func TestAdminValidation(t *testing.T) {
 	r.keys("enter")
 	r.step(4, 5)
 	r.shows("Whoever is in the minecraft group controls the whole server.", "Hardcore mode")
-	r.keys("tab")
+	r.keys("down", "down") // past the two options, to the name
 	r.types("a b")
 	r.keys("enter")
 	r.shows("3 to 16 letters")
@@ -195,12 +203,12 @@ func TestAdminValidation(t *testing.T) {
 	r.step(5, 5)
 	r.keys("esc")
 	r.step(4, 5)
-	r.keys("tab")
+	r.keys("down", "down")
 	r.types("Pepe_1")
-	r.keys("tab", "space", "enter")
+	r.keys("down", "space", "enter")
 	r.step(5, 5)
 	r.shows("admin: Pepe_1", "Yes: whoever dies")
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Admin, want.Hardcore = "Pepe_1", true
@@ -271,7 +279,7 @@ func TestOnboardingOffline(t *testing.T) {
 	r.step(2, 5)
 	asked := s.called("options fabric false")
 	r.keys("enter")
-	r.until("asked again", func() bool { return s.called("options fabric false") > asked })
+	r.until("asked again", func() bool { return s.called("options fabric false") > asked && r.m.ob.list() != nil })
 	r.shows("● Try again")
 	r.keys("down", "enter")
 	r.shows("Write a version")
@@ -294,9 +302,10 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.step(1, 5)
 	r.keys("enter")
 	r.shows("☐ Include test versions")
-	r.keys("tab", "space")
+	r.toEnd()
+	r.keys("space")
 	r.shows("☑ Include test versions", "26.4-rc-1", "test version")
-	r.keys("shift+tab", "enter")
+	r.keys("enter") // the first of the list, which is the newest test version
 	r.shows("Test versions can have bugs", "Cancel", "Use it")
 	if p := r.m.popup; p == nil || p.focus != 0 {
 		t.Fatal("the focus is not on Cancel")
@@ -343,6 +352,9 @@ func TestOnboardingTestVersionWritten(t *testing.T) {
 	r.keys("enter")
 	r.shows("Other…")
 	r.keys("down", "down")
+	r.types("26.4-rc-2") // moving over it does not choose it: nothing is written
+	r.hides("26.4-rc-2")
+	r.keys("space")
 	r.types("26.4-rc-2")
 	r.keys("enter")
 	r.shows("26.4-rc-2 is a test version; to choose it, mark “Include test versions”.")
@@ -504,10 +516,10 @@ func TestOnboardingNoColor(t *testing.T) {
 	r.keys("enter")
 	r.shows("Recommended. The latest stable.", "✓ ● ○ ○ ○")
 	check()
-	r.keys("tab")
+	r.toEnd()
 	r.shows("[☐ Include test versions]")
 	check()
-	r.keys("shift+tab", "enter")
+	r.keys("enter")
 	r.step(3, 5)
 	r.shows("[●]")
 	check()
@@ -519,6 +531,9 @@ func TestOnboardingNoColor(t *testing.T) {
 	r.shows("[☐ I accept the Minecraft EULA]")
 	check()
 	r.keys("tab")
+	r.shows("[ Install ]")
+	check()
+	r.keys("shift+tab")
 	r.shows("[ Back ]")
 	check()
 }
@@ -648,46 +663,80 @@ func TestEnterOnTheEULA(t *testing.T) {
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 }
 
-// In a terminal where what has the focus does not fit, the bar offers nothing that would
-// act on it, and the keys that would do nothing.
-func TestOnboardingHiddenFocus(t *testing.T) {
+// In any terminal where the onboarding is drawn, what has the focus is seen: the step
+// scrolls to it, and the bar has its key first and how to leave last.
+func TestOnboardingFocusInSight(t *testing.T) {
 	t.Parallel()
-	s := newSetupService()
-	r := newRig(t, s, "en", 80, 24)
-	r.toSummary()
-	r.keys("tab", "tab") // Install
-	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
-	r.hides("Install")
-	for _, word := range []string{"install", "mark", "Enter", "Space"} {
-		if r.says(word) {
-			t.Errorf("%q in\n%s", word, r.text())
+	for _, size := range [][2]int{{80, 24}, {40, 10}, {40, 8}, {30, 9}, {minWidth, minHeight}} {
+		w, h := size[0], size[1]
+		s := newSetupService()
+		r := newRig(t, s, "en", 80, 24)
+		r.toSummary()
+		r.send(tea.WindowSizeMsg{Width: w, Height: h})
+		sees := func(what, key string) {
+			t.Helper()
+			rows := strings.Split(r.text(), "\n")
+			end := slices.IndexFunc(rows, func(row string) bool { return strings.HasPrefix(strings.TrimSpace(row), "└") })
+			bar := strings.Join(strings.Fields(strings.Join(rows[end+1:], " ")), " ") // in two rows where it is so narrow
+			if r.m.ob.hidden || !r.says(what) || !strings.HasPrefix(bar, key) || !strings.HasSuffix(bar, "Ctrl+C quit") && !strings.HasSuffix(bar, "Ctrl+C quit without changes") {
+				t.Errorf("%dx%d: %q is not seen, or the bar is %q\n%s", w, h, what, bar, r.text())
+			}
+			r.fits(w, h)
+		}
+		sees("☐ I", "Space mark")
+		r.keys("tab")
+		sees("Install", "Enter install")
+		r.keys("shift+tab")
+		sees("Back", "Enter back")
+		r.keys("esc") // from the buttons, back to the step
+		sees("☐ I", "Space mark")
+		r.keys("esc") // the step before
+		if r.m.ob.step != 3 {
+			t.Fatalf("%dx%d: on step %d", w, h, r.m.ob.step+1)
+		}
+		for range 5 {
+			r.keys("down")
+		}
+		sees("Hardcore", "Space mark")
+		if n := r.setups(s); n != 0 {
+			t.Errorf("%dx%d: %d setups", w, h, n)
 		}
 	}
-	r.shows("Ctrl+C quit")
-	r.keys("shift+tab", "shift+tab") // the EULA, which does not fit either
-	r.hides("I accept")
-	r.keys("space", "enter")
-	if r.m.ob.eula || r.says("mark") {
-		t.Errorf("a box out of sight was marked\n%s", r.text())
-	}
-	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-	r.shows("☐ I accept", "Space mark", "Enter next")
-	if n := r.setups(s); n != 0 {
-		t.Errorf("%d setups", n)
-	}
-	// The same where the button of a screen does not fit.
-	s = newSetupService()
+	// The same where the button of a screen is the focus.
+	s := newSetupService()
 	s.st.Setup = api.SetupInterrupted
-	r = newRig(t, s, "en", 80, 24)
-	r.shows("Start again")
-	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
-	r.hides("Start again")
-	if r.says("start again") || r.says("Enter") {
-		t.Errorf("%s", r.text())
+	r := newRig(t, s, "en", 40, 10)
+	r.shows("Start again", "Enter start again")
+	r.fits(40, 10)
+}
+
+// At 40x10, in both languages, the whole onboarding is done with the keys, and each step
+// fits.
+func TestOnboardingAt40x10(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string][]string{
+		"en": {"Step 5 of 5", "Enter install", "Ctrl+C quit"},
+		"es": {"Paso 5 de 5", "Enter instalar", "Ctrl+C salir"},
+	} {
+		s := newSetupService()
+		r := newRig(t, s, lang, 40, 10)
+		for step := 1; step <= 4; step++ {
+			r.shows(stepText(lang, step))
+			r.fits(40, 10)
+			r.pass(time.Second)
+			r.keys("enter")
+		}
+		r.shows(want[0])
+		r.keys("space", "enter") // the EULA, and then Install has the focus
+		r.shows(want[1:]...)
+		r.fits(40, 10)
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("the setup", func() bool { return s.setupCalls() == 1 })
+		if got := s.requests(); got[0] != usualRequest {
+			t.Errorf("%s: %+v", lang, got[0])
+		}
 	}
-	r.keys("enter")
-	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-	r.shows("Start again")
 }
 
 // Where the terminal is too small for the onboarding to be drawn at all, no key acts on
@@ -712,7 +761,7 @@ func TestOnboardingTooSmall(t *testing.T) {
 	// On the step of the name, nothing is written either.
 	r.keys("esc")
 	r.step(4, 5)
-	r.keys("tab")
+	r.keys("down", "down")
 	r.send(tea.WindowSizeMsg{Width: 10, Height: 5})
 	r.text()
 	r.types("Pepe")

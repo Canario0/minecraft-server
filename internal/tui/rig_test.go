@@ -387,7 +387,7 @@ func newRigWith(t *testing.T, s *service, lang string, w, h int, o Options) *rig
 	r.m.now = func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.time }
 	r.m.t.poll, r.m.t.retry, r.m.t.batch, r.m.t.creep = 5*time.Millisecond, 5*time.Millisecond, time.Millisecond, time.Millisecond
 	r.m.t.typing = 0 // the clock of the tests only moves when they say: see TestWhatIsWrittenWithTheTwoIsNotForTheConsole
-	r.m.screen = first
+	r.m.begin(first)
 	r.run(r.m.Init())
 	r.send(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	r.send(tea.WindowSizeMsg{Width: w, Height: h})
@@ -527,6 +527,8 @@ func press(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyPgDown}
 	case "end":
 		return tea.KeyPressMsg{Code: tea.KeyEnd}
+	case "ctrl+end":
+		return tea.KeyPressMsg{Code: tea.KeyEnd, Mod: tea.ModCtrl}
 	case "backspace":
 		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	}
@@ -614,4 +616,33 @@ func numbered(from, to int) (lines []string) {
 
 func event(ago time.Duration, user, action, detail string) state.Event {
 	return state.Event{At: time.Now().Add(-ago), User: user, Action: action, Detail: detail}
+}
+
+// act does f to the model as a key or a click would, and then what the model does after
+// each of them.
+func (r *rig) act(f func(*model) tea.Cmd) {
+	cmd := f(r.m)
+	_, after := r.m.Update(nil)
+	r.run(tea.Batch(cmd, after))
+}
+
+// ask is what the menu of the server does with Start, Restart and Stop, or, if it cannot,
+// with what it offers instead: no key does it straight away. name is start, stop or
+// restart. As with a key, nothing happens under a pop-up.
+func (r *rig) ask(name string) {
+	r.t.Helper()
+	r.act(func(m *model) tea.Cmd {
+		if m.popup != nil || m.leaving || m.screen == onboarding {
+			return nil
+		}
+		switch o := m.offer(); {
+		case name == "start": // as a Start that was offered a moment ago
+			return m.do(askStart)
+		case name == "stop" && o.stop, name == "restart" && o.restart:
+			return m.open(newConfirm(m, name))
+		case name != "start" && o.follow:
+			return m.openFollow()
+		}
+		return nil
+	})
 }

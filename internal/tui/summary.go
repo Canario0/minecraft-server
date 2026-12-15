@@ -11,22 +11,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
-func (m *model) summaryHints() []hint {
-	hints := append(m.escapeHint(), hint{key: summaryKeys.span(openSummary, openSettings), label: m.p.T("tui.tabs"), do: openConsole})
-	o := m.offer()
-	if o.start {
-		hints = append(hints, summaryKeys.hint(askStart, m.p.T("tui.start")))
-	}
-	if o.restart {
-		hints = append(hints, summaryKeys.hint(askRestart, m.p.T("tui.restart")))
-	}
-	if o.stop {
-		hints = append(hints, summaryKeys.hint(askStop, m.p.T("tui.stop")))
-	}
-	return append(hints, everywhereKeys.hint(openMenu, m.p.T("tui.server")),
-		summaryKeys.hint(toggleMouse, m.mouseLabel()), alwaysKeys.hint(quit, m.p.T("tui.quit")))
-}
-
 func (m *model) mouseLabel() string {
 	if m.mouse {
 		return m.p.T("tui.mouse_on")

@@ -251,7 +251,7 @@ func (c *consoleScreen) startAgain(m *model) tea.Cmd {
 
 func (c *consoleScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 	a := consoleKeys.action(k.String())
-	text := a == none || a == scrollToEnd && c.log.live // then it is for the text
+	text := a == none // then it is for the text
 	// Of the word that had the 2, Enter too: it would send what was left written.
 	if (text && k.Text != "" || a == sendLine) && m.now().Before(m.typingTo) {
 		m.typingTo = m.now().Add(m.t.typing)
@@ -457,26 +457,25 @@ func (c *consoleScreen) resize(m *model) tea.Cmd {
 
 // hints are the keys of the bar, the most important first.
 func (c *consoleScreen) hints(m *model) []hint {
-	hints := m.escapeHint()
 	tabs := consoleKeys.hint(goToTabs, m.p.T("tui.tabs"))
 	server := everywhereKeys.hint(openMenu, m.p.T("tui.server"))
 	level := consoleKeys.hint(nextLevel, m.p.T("tui.level"))
-	mouse := consoleKeys.hint(toggleMouse, m.mouseLabel())
+	mouse := everywhereKeys.hint(toggleMouse, m.mouseLabel())
+	quitting := alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	if c.filtering {
-		return append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply")).kept()}, append(hints, level, tabs, server, alwaysKeys.hint(quit, m.p.T("tui.quit")), mouse)...)
+		hints := append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply")).kept()}, m.escapeHint()...)
+		return append(hints, level, tabs, mouse, server, quitting)
 	}
-	// Enter sends what is written, as anybody expects, so it is not said. How to filter
-	// the log always stays, as do the server and how to leave.
-	filter := consoleKeys.hint(editFilter, m.p.T("tui.filter")).kept()
+	// What is written is what has the focus, and Enter sends it. How to filter the log
+	// and how to go to the tabs are kept longer than the rest.
+	hints := append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.send")).kept()}, m.escapeHint()...)
 	if c.comp.data != nil {
-		hints = append(hints, tabs, consoleKeys.hint(completeLine, m.p.T("tui.complete")))
-	} else {
-		hints = append(hints, tabs)
+		hints = append(hints, consoleKeys.hint(completeLine, m.p.T("tui.complete")).kept())
 	}
-	return append(hints, filter,
+	return append(hints, consoleKeys.hint(editFilter, m.p.T("tui.filter")).kept(), tabs.kept(),
 		hint{key: consoleKeys.pair(rowsUp, rowsDown), label: m.p.T("tui.scroll"), do: rowsUp},
 		consoleKeys.hint(previousLine, m.p.T("tui.previous")),
-		server, alwaysKeys.hint(quit, m.p.T("tui.quit")), level, mouse,
+		level, mouse, server, quitting,
 	)
 }
 

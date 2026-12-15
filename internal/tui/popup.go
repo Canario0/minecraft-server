@@ -30,7 +30,7 @@ type sheet struct {
 	buttons []button // the first one has to be harmless: the focus begins there
 	menu    bool     // the buttons go one under another
 	closes  string   // what Esc does, if it is not to close
-	foot    string   // what to say under the buttons instead of the keys
+	foot    string   // what to say under the buttons, if anything
 	brief   bool     // it closes by itself after a moment
 	// players is for a sheet that says who is playing: while it is open, Minecraft is asked
 	// now and then, which it writes in its log.
@@ -171,11 +171,11 @@ func (m *model) popupDo(a action) tea.Cmd {
 	}
 	n := len(p.dialog.sheet(m).buttons)
 	switch a {
-	case previousButton:
-		p.focus = (p.focus + n - 1) % n
+	case previousButton: // never round: one too many is never the other end
+		p.focus = max(0, p.focus-1)
 	case nextButton:
-		p.focus = (p.focus + 1) % n
-	case pressButton:
+		p.focus = min(n-1, p.focus+1)
+	case pressFocused:
 		if m.tooSoon() {
 			return m.refuse()
 		}
@@ -201,21 +201,30 @@ func (m *model) press(i int) tea.Cmd {
 
 const popupWidth = 48
 
-// cover draws the pop-up over b. It is not ok if what matters does not fit.
+// cover draws the pop-up over b, above its keys, which are those of the pop-up; or over
+// them too, if that is the only way that it fits. It is not ok if what matters does not.
 func (m *model) cover(b block) (all block, ok bool) {
 	s := m.popup.dialog.sheet(m)
-	w, h := m.width, m.height
+	w, h := m.width, min(m.height, m.barTop)
 	box, ok := m.box(s, min(w, popupWidth), h)
 	if !ok {
-		return all, false
+		h = m.height
+		if box, ok = m.box(s, min(w, popupWidth), h); !ok {
+			return all, false
+		}
 	}
 	x, y := (w-min(w, popupWidth))/2, (h-len(box.rows))/2
-	canvas := lipgloss.NewCanvas(w, h)
+	canvas := lipgloss.NewCanvas(w, m.height)
 	canvas.Compose(lipgloss.NewLayer(strings.Join(b.rows, "\n")))
 	m.each(canvas, 0, 0, w, h, m.look.fade)
 	canvas.Compose(lipgloss.NewCompositor(lipgloss.NewLayer(strings.Join(box.rows, "\n")).X(x).Y(y)))
 	m.each(canvas, x, y, x+min(w, popupWidth), y+len(box.rows), m.look.paper)
 	all.rows = strings.Split(canvas.Render(), "\n")
+	for _, z := range b.zones {
+		if z.y >= h {
+			all.zones = append(all.zones, z) // the keys
+		}
+	}
 	for _, z := range box.zones {
 		z.x0, z.y = z.x0+x, z.y+y
 		all.zones = append(all.zones, z)
@@ -271,12 +280,8 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 			return b, false
 		}
 		in.place(buttons, 0)
-		if less < keys {
+		if foot := m.foot(s, inside); foot != "" && less < keys {
 			gap()
-			foot, closes := m.foot(s, inside)
-			if closes != "" {
-				in.zones = append(in.zones, zone{x0: width(foot) - width(closes), y: len(in.rows), text: closes, do: closePopup})
-			}
 			in.add(m.look.dim.Render(foot))
 		}
 		if less < spaces {
@@ -325,18 +330,7 @@ func (m *model) buttons(s sheet, w int) (b block, ok bool) {
 	if widest > w {
 		return b, false
 	}
-	between, x := 4, 2
-	n := len(s.buttons)
-	if total+between*(n-1)+x > w {
-		x = 0
-	}
-	if total+between*(n-1)+x > w {
-		between = 2
-	}
-	column := s.menu || total+between*(n-1) > w
-	if column {
-		x = 0
-	}
+	x, between, column := spacing(s, w)
 	row := strings.Repeat(" ", x)
 	for i, it := range s.buttons {
 		focused := i == m.popup.focus
@@ -370,6 +364,28 @@ func (m *model) buttons(s sheet, w int) (b block, ok bool) {
 	return b, true
 }
 
+// spacing is how the buttons of a sheet go in w columns: from x, with between columns
+// between them, or one under another.
+func spacing(s sheet, w int) (x, between int, column bool) {
+	total := 0
+	for _, it := range s.buttons {
+		total += width(it.label) + 4
+	}
+	between, x = 4, 2
+	n := len(s.buttons)
+	if total+between*(n-1)+x > w {
+		x = 0
+	}
+	if total+between*(n-1)+x > w {
+		between = 2
+	}
+	column = s.menu || total+between*(n-1) > w
+	if column {
+		x = 0
+	}
+	return x, between, column
+}
+
 // underline is the cursor of the terminal where there is no text to write.
 func underline(x, y int) *tea.Cursor {
 	c := tea.NewCursor(x, y)
@@ -377,39 +393,38 @@ func underline(x, y int) *tea.Cursor {
 	return c
 }
 
-// foot is one row: what the pop-up says there, or as many keys as fit. The last one, which
-// is also returned apart, closes it.
-func (m *model) foot(s sheet, w int) (row, last string) {
+// foot is what the pop-up says under its buttons, if anything: its keys are in the bar.
+func (m *model) foot(s sheet, w int) string {
 	if m.popup.early && m.tooSoon() {
-		return fit(m.p.T("tui.popup.early"), w), ""
+		return fit(m.p.T("tui.popup.early"), w)
 	}
-	if s.foot != "" {
-		return fit(s.foot, w), ""
+	return fit(s.foot, w)
+}
+
+// popupHints are the keys of the bar while there is a pop-up: its own, and none of what
+// is under it. The arrows go as its buttons do: across, or up and down.
+func (m *model) popupHints() []hint {
+	s := m.popup.dialog.sheet(m)
+	side := 3
+	if min(m.width, popupWidth) < 40 {
+		side = 2
+	}
+	choose, accept := popupKeys.pair(previousButton, nextButton), m.p.T("tui.popup.accept")
+	if _, _, column := spacing(s, min(m.width, popupWidth)-2*side); column {
+		choose = popupKeys.of("up") + popupKeys.of("down")
+	}
+	if s.menu {
+		accept = m.p.T("tui.popup.open")
 	}
 	closes := s.closes
 	if closes == "" {
 		closes = m.p.T("tui.popup.close")
 	}
-	choose, accept := popupKeys.of("left")+popupKeys.of("right"), m.p.T("tui.popup.accept")
-	if s.menu {
-		choose, accept = popupKeys.of("up")+popupKeys.of("down"), m.p.T("tui.popup.open")
+	hints := []hint{popupKeys.hint(pressFocused, accept).kept()}
+	if len(s.buttons) > 1 {
+		hints = append(hints, hint{key: choose, label: m.p.T("tui.popup.choose"), do: nextButton, keep: true})
 	}
-	keys := []string{
-		choose + " " + m.p.T("tui.popup.choose"), popupKeys.shown(pressButton) + " " + accept,
-		popupKeys.shown(closePopup) + " " + closes,
-	}
-	if len(s.buttons) == 1 {
-		keys = keys[1:]
-	}
-	last = keys[len(keys)-1]
-	for ; len(keys) > 0; keys = keys[1:] {
-		for _, space := range []string{"   ", "  "} {
-			if row = strings.Join(keys, space); width(row) <= w {
-				return row, last
-			}
-		}
-	}
-	return fit(last, w), ""
+	return append(hints, popupKeys.hint(closePopup, closes), alwaysKeys.hint(quit, m.p.T("tui.quit")))
 }
 
 // popupFrame draws the box around b.

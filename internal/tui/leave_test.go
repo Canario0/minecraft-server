@@ -52,7 +52,7 @@ func TestLeavingSendsWhatWaits(t *testing.T) {
 		r, answer := busyConsole(t)
 		if back {
 			r.leaves()
-			r.keys("q")
+			r.keys("q", "ctrl+c") // a letter does nothing
 		} else {
 			r.keys("ctrl+c")
 		}
