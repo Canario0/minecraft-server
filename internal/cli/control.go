@@ -200,6 +200,13 @@ func (a *app) cmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The console does not tell an answer from the rest: these are the lines that
+			// Minecraft wrote right after the command.
+			if len(lines) == 0 {
+				a.say("cli.cmd_nothing")
+				return nil
+			}
+			a.say("cli.cmd_said")
 			for _, l := range lines {
 				fmt.Fprintln(a.out, clean(l))
 			}

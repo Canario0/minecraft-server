@@ -51,7 +51,7 @@ func (e *SaveError) Error() string { return english(e.Message()) }
 func (e *SaveError) Unwrap() error { return e.Err }
 
 func (e *SaveError) Message() i18n.Message {
-	return i18n.Message{Key: "config.last_valid_unsaved", Args: []string{e.Path, e.Err.Error()}}
+	return i18n.Message{Key: "config.last_valid_unsaved", Args: []string{e.Path, i18n.Reason(e.Err)}}
 }
 
 // LastValidError means the saved copy of the last valid settings could not be
@@ -65,7 +65,7 @@ func (e *LastValidError) Error() string { return english(e.Message()) }
 func (e *LastValidError) Unwrap() error { return e.Err }
 
 func (e *LastValidError) Message() i18n.Message {
-	return i18n.Message{Key: "config.last_valid_unusable", Args: []string{e.Path, e.Err.Error()}}
+	return i18n.Message{Key: "config.last_valid_unusable", Args: []string{e.Path, i18n.Reason(e.Err)}}
 }
 
 func english(m i18n.Message) string { return i18n.New("en").M(m) }
@@ -142,7 +142,7 @@ func (s *Store) reload() (Config, bool) {
 		// Forget what was seen: the same content may well come back readable.
 		s.problem, s.readFailed, s.seen = err, false, ""
 		if _, ok := err.(*ProblemError); !ok { // what is there is not a file to read
-			s.problem = &ProblemError{Msg: i18n.Message{Key: "config.unreadable", Args: []string{err.Error()}}, Err: err}
+			s.problem = &ProblemError{Msg: i18n.Message{Key: "config.unreadable", Args: []string{i18n.ReasonAt(err)}}, Err: err}
 			s.readFailed = true
 		}
 		return s.cur, false

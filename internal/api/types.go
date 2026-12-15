@@ -6,6 +6,7 @@ package api
 import (
 	"crypto/rand"
 	"errors"
+	"io/fs"
 	"net/http"
 	"strings"
 	"time"
@@ -347,7 +348,19 @@ func Messages(err error) []i18n.Message {
 	if translatable(err) {
 		return Messages(errors.Unwrap(err))
 	}
-	return []i18n.Message{{Key: "error.other", Args: []string{err.Error()}}}
+	return []i18n.Message{systemMessage(err)}
+}
+
+// systemMessage is err without a translation, said with the words of the person where
+// it is an error of the system: what the system says never reaches them as it is.
+func systemMessage(err error) i18n.Message {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return i18n.Message{Key: "error.path", Args: []string{pe.Path, i18n.Reason(err)}}
+	}
+	if reason := i18n.Reason(err); i18n.IsReason(reason) {
+		return i18n.Message{Key: "error.other", Args: []string{reason}}
+	}
+	return i18n.Message{Key: "error.other", Args: []string{err.Error()}}
 }
 
 // translatable reports whether there is a translation somewhere in err.

@@ -282,7 +282,7 @@ func usualOptions(loader string, unstable bool) api.SetupOptions {
 		versions = []string{"26.4-rc-1", "26.3", "26.2"}
 	}
 	return api.SetupOptions{
-		State: api.SetupNew, Dir: "/opt/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
+		State: api.SetupNew, Dir: "/var/lib/mcsctl/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
 		Versions: versions, MemoryTotal: 16 << 30, MemoryDefault: "14G",
 	}
 }

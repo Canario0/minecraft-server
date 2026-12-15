@@ -1267,7 +1267,7 @@ func TestNothingIsLostInTheHandover(t *testing.T) {
 	sent.Snapshot.RSSBytes = 0    // it is measured each time
 	sent.Snapshot.StopStep = ""   // while it stops there is no handoff
 	sent.Snapshot.Closing = false // it is over in seconds, and then Java ends
-	d := &daemon{version: "7.0", recovered: true}
+	d := &daemon{version: "7.0", recovered: true, folder: watchFolder(t.TempDir(), nil, nil)}
 	d.heap.Store(1 << 30)
 	d.gameAddr.Store("127.0.0.1:25565")
 	d.setLate(runOf(sent.Snapshot))

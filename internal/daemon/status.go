@@ -25,6 +25,10 @@ func (d *daemon) Status(players bool) api.Status {
 		Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
 		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(),
 	}
+	folders := d.foldersNow()
+	if folders.server != nil {
+		st.Warnings = append(st.Warnings, *folders.server)
+	}
 	if since := d.overdue.Load(); since != nil {
 		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)
 	}
@@ -42,7 +46,10 @@ func (d *daemon) Status(players bool) api.Status {
 	// operation shown.
 	// So is half a manifest that an interrupted setup left.
 	creating := d.creating.Load()
-	setup, _, setupErr := d.setupState()
+	setup, _, setupErr := d.foundSetup()
+	if folders.gone != nil {
+		setup, setupErr = "", folders.gone
+	}
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	switch {
 	case err == nil:
@@ -60,6 +67,8 @@ func (d *daemon) Status(players bool) api.Status {
 		st.Setup = api.SetupNew
 	case setupErr != nil && st.Reason.Key == "":
 		st.Setup, st.Reason = setup, api.Messages(setupErr)[0]
+	case setupErr != nil: // Minecraft has its own reason
+		st.Setup, st.Warnings = setup, append(st.Warnings, api.Messages(setupErr)[0])
 	default:
 		st.Setup = setup
 	}

@@ -178,7 +178,7 @@ func reasonOf(err error) i18n.Message {
 	if errors.As(err, &m) {
 		return m.Message()
 	}
-	return msg("supervisor.launch_failed", err.Error())
+	return msg("supervisor.launch_failed", i18n.ReasonAt(err))
 }
 
 // launch starts Java if the versions of the server agree. No other code does. An
@@ -436,7 +436,7 @@ func (s *Supervisor) save(in intent) error {
 		key, err = "supervisor.start_unsaved", s.withdrawStop()
 	}
 	if err != nil {
-		return &Error{Msg: msg(key, err.Error()), Err: err}
+		return &Error{Msg: msg(key, i18n.ReasonAt(err)), Err: err}
 	}
 	return nil
 }
@@ -464,7 +464,7 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 			reason = msg("supervisor.crashed", e.String())
 		}
 		if _, err := s.saveCrash(false); err != nil {
-			reason = msg("supervisor.crash_unsaved", err.Error())
+			reason = msg("supervisor.crash_unsaved", i18n.ReasonAt(err))
 		}
 	}
 	if ending {
@@ -492,7 +492,7 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 func (s *Supervisor) crash(ss *session, why i18n.Message, termed bool) (final bool, phase Phase, reason i18n.Message) {
 	count, err := s.saveCrash(termed)
 	if err != nil {
-		return true, Failed, msg("supervisor.crash_unsaved", err.Error())
+		return true, Failed, msg("supervisor.crash_unsaved", i18n.ReasonAt(err))
 	}
 	if count >= maxCrashes {
 		return true, Failed, why
@@ -563,7 +563,7 @@ func (s *Supervisor) saveStarted(forgetCrashes bool) error {
 		}
 	})
 	if err != nil {
-		return &Error{Msg: msg("supervisor.start_unsaved", err.Error()), Err: err}
+		return &Error{Msg: msg("supervisor.start_unsaved", i18n.ReasonAt(err)), Err: err}
 	}
 	return nil
 }
@@ -635,7 +635,7 @@ func (s *Supervisor) forgetTermed() error {
 		}
 	})
 	if err != nil {
-		return &Error{Msg: msg("supervisor.state_unsaved", err.Error()), Err: err}
+		return &Error{Msg: msg("supervisor.state_unsaved", i18n.ReasonAt(err)), Err: err}
 	}
 	s.mu.Lock()
 	s.termedAt = time.Time{} // only now, so that another Shutdown tries again

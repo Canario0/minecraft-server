@@ -189,7 +189,7 @@ func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (ap
 		loader = "fabric"
 	}
 	return api.SetupOptions{
-		State: b.Status(false).Setup, Dir: "/opt/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
+		State: b.Status(false).Setup, Dir: "/var/lib/mcsctl/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
 		Versions: []string{"26.3", "26.2"}, MemoryTotal: 8 << 30, MemoryDefault: "6G",
 	}, b.do("options")
 }
@@ -709,4 +709,53 @@ func TestServiceKilledDuringRestart(t *testing.T) {
 	second := startService(t, p) // and it starts Minecraft
 	must(t, second.Process.Signal(syscall.SIGTERM))
 	must(t, second.Wait())
+}
+
+// The package installs the scripts of the shells, which ask mcsctl what comes next.
+func TestShellCompletion(t *testing.T) {
+	place(t)
+	for shell, want := range map[string]string{"bash": "__start_mcsctl", "zsh": "#compdef mcsctl", "fish": "complete -c mcsctl"} {
+		if code, out, _ := call("completion", shell); code != 0 || !strings.Contains(out, want) {
+			t.Errorf("%s: %d\n%s", shell, code, out)
+		}
+	}
+	code, out, _ := call("__complete", "")
+	var names []string
+	for line := range strings.Lines(out) {
+		name, _, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if name != "" && !strings.HasPrefix(name, ":") {
+			names = append(names, name)
+		}
+	}
+	for _, w := range []string{"setup", "start", "stop", "restart", "status", "logs", "config"} {
+		if !slices.Contains(names, w) {
+			t.Errorf("%d: no %s in %q", code, w, names)
+		}
+	}
+	for _, w := range []string{"package-note", "completion"} {
+		if slices.Contains(names, w) {
+			t.Errorf("%s is offered: %q", w, names)
+		}
+	}
+}
+
+// What comes back is what Minecraft said right after the command, which may not all be
+// its answer, and it says so.
+func TestCmdSaysWhatTheLinesAre(t *testing.T) {
+	b := &fakeBackend{lines: []string{"Added Ana to the whitelist"}}
+	serve(t, place(t), b)
+	for lang, want := range map[string][2]string{
+		"en": {"Minecraft said right after the command:\nAdded Ana to the whitelist\n", "Minecraft said nothing right after the command.\n"},
+		"es": {"Minecraft dijo justo después del comando:\nAdded Ana to the whitelist\n", "Minecraft no dijo nada justo después del comando.\n"},
+	} {
+		t.Setenv("LC_ALL", lang)
+		b.lines = []string{"Added Ana to the whitelist"}
+		if code, out, _ := call("cmd", "whitelist add Ana"); code != 0 || out != want[0] {
+			t.Errorf("%s: %d %q", lang, code, out)
+		}
+		b.lines = nil
+		if code, out, _ := call("cmd", "whitelist add Ana"); code != 0 || out != want[1] {
+			t.Errorf("%s, nothing: %d %q", lang, code, out)
+		}
+	}
 }

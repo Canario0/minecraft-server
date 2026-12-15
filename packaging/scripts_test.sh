@@ -118,8 +118,8 @@ check_new_install() {
 	[ "$(id -u minecraft)" -lt 1000 ] || fail "minecraft is not a system user"
 	[ "$(id -gn minecraft)" = minecraft ] || fail "the group of minecraft is $(id -gn minecraft)"
 	[ "$(id -Gn minecraft)" = minecraft ] || fail "minecraft is in $(id -Gn minecraft)"
-	owned /opt/minecraft 'minecraft:minecraft 750'
-	owned /opt/minecraft-backups 'minecraft:minecraft 750'
+	[ ! -e /opt/minecraft ] || fail "it made /opt/minecraft"
+	[ ! -e /opt/minecraft-backups ] || fail "it made /opt/minecraft-backups"
 	owned /etc/mcsctl 'root:minecraft 2770'
 	[ -z "$(ls -A /etc/mcsctl)" ] || fail "/etc/mcsctl is not empty"
 	has $t/systemctl.log '^daemon-reload$'
@@ -134,7 +134,7 @@ check_new_install() {
 	[ "$(id -Gn root)" = root ] || fail "root joined $(id -Gn root)"
 
 	echo "== again, in Spanish and without sg, with the folders already there"
-	chmod 0755 /opt/minecraft-backups
+	chmod 2750 /etc/mcsctl
 	echo 'x = 1' >/etc/mcsctl/config.toml
 	chmod 0644 /etc/mcsctl/config.toml
 	rm /usr/local/bin/sg
@@ -143,7 +143,8 @@ check_new_install() {
 	export LANG
 	run again postinst.sh configure ""
 	mv /usr/bin/sg.away /usr/bin/sg
-	owned /opt/minecraft-backups 'minecraft:minecraft 755'
+	owned /etc/mcsctl 'root:minecraft 2750'
+	chmod 2770 /etc/mcsctl
 	owned /etc/mcsctl/config.toml 'root:minecraft 644'
 	[ "$(getent passwd | grep -c '^minecraft:')" = 1 ] || fail "two users minecraft"
 	has $t/again.out 'Usuario minecraft'
@@ -314,27 +315,50 @@ check_remove() {
 
 check_purge() {
 	echo "== purge"
-	mkdir -p /opt/minecraft/world /var/lib/mcsctl
-	echo level >/opt/minecraft/world/level.dat
-	echo backup >/opt/minecraft-backups/x.tar.gz
+	mkdir -p /var/lib/mcsctl/minecraft/world /var/lib/mcsctl/backups /var/lib/mcsctl/completion
+	echo level >/var/lib/mcsctl/minecraft/world/level.dat
+	echo backup >/var/lib/mcsctl/backups/x.tar.gz
 	echo '{}' >/var/lib/mcsctl/state.json
+	echo '{}' >/var/lib/mcsctl/completion/26.3.json
+	mkdir -p /var/lib/mcsctl/minecraft.old/world /var/lib/mcsctl/minecraft.written-after-removal-20261215-101010/world
+	echo level >/var/lib/mcsctl/minecraft.old/world/level.dat
+	echo level >/var/lib/mcsctl/minecraft.written-after-removal-20261215-101010/world/level.dat
+	echo notes >/var/lib/mcsctl/notes.txt
+	echo x >/var/lib/mcsctl/config.last.toml
+	echo x >/var/lib/mcsctl/.state.json.tmp-123
+	echo victim >$t/victim
+	ln -sfn $t/victim /var/lib/mcsctl/lock
 	printf "[server]\\ndir = '/srv/no'\\n\\n[backups]\\nevery = '24h'\\ndir = '/srv/backups'\\n\\n[ui]\\nlanguage = 'es'\\n" >/etc/mcsctl/config.toml
 	run elsewhere postrm.sh purge
 	has $t/elsewhere.out '/srv/backups'
 	has $t/elsewhere.out 'siguen en'
-	lacks $t/elsewhere.out '/srv/no|/opt/minecraft-backups'
+	lacks $t/elsewhere.out '/srv/no|/var/lib/mcsctl/backups'
+	for f in state.json lock completion config.last.toml .state.json.tmp-123; do
+		if [ -e /var/lib/mcsctl/$f ] || [ -L /var/lib/mcsctl/$f ]; then fail "purge left /var/lib/mcsctl/$f"; fi
+	done
 	mkdir -p /etc/mcsctl
 	run purge postrm.sh purge
-	[ -f /opt/minecraft/world/level.dat ] || fail "purge deleted the world"
-	[ -f /opt/minecraft-backups/x.tar.gz ] || fail "purge deleted the backups"
+	[ -f /var/lib/mcsctl/minecraft/world/level.dat ] || fail "purge deleted the world"
+	[ -f /var/lib/mcsctl/backups/x.tar.gz ] || fail "purge deleted the backups"
+	left=$(echo /var/lib/mcsctl/* /var/lib/mcsctl/.[!.]*)
+	[ "$left" = "/var/lib/mcsctl/backups /var/lib/mcsctl/minecraft /var/lib/mcsctl/minecraft.old /var/lib/mcsctl/minecraft.written-after-removal-20261215-101010 /var/lib/mcsctl/notes.txt /var/lib/mcsctl/.[!.]*" ] ||
+		fail "purge left $left"
+	[ -f /var/lib/mcsctl/minecraft.old/world/level.dat ] || fail "purge deleted minecraft.old"
+	has $t/purge.out 'Also kept in /var/lib/mcsctl: .*minecraft\.old'
+	has $t/purge.out 'notes\.txt'
+	rm -rf /var/lib/mcsctl/minecraft.old /var/lib/mcsctl/minecraft.written-after-removal-* /var/lib/mcsctl/notes.txt
+	[ "$(cat $t/victim)" = victim ] || fail "purge removed through a link"
 	[ ! -e /etc/mcsctl ] || fail "purge left /etc/mcsctl"
-	[ ! -e /var/lib/mcsctl ] || fail "purge left /var/lib/mcsctl"
 	[ ! -e $state ] || fail "purge left $state"
 	getent passwd minecraft >/dev/null || fail "purge deleted the user"
 	getent group minecraft >/dev/null || fail "purge deleted the group"
-	owned /opt/minecraft 'minecraft:minecraft 750'
-	has $t/purge.out '/opt/minecraft\b'
-	has $t/purge.out '/opt/minecraft-backups'
+	has $t/purge.out '/var/lib/mcsctl/minecraft\b'
+	has $t/purge.out '/var/lib/mcsctl/backups'
+	rm -rf /var/lib/mcsctl
+	mkdir -p /var/lib/mcsctl /etc/mcsctl
+	echo '{}' >/var/lib/mcsctl/state.json
+	run empty postrm.sh purge
+	[ ! -e /var/lib/mcsctl ] || fail "purge left /var/lib/mcsctl without a server"
 	lacks $t/systemctl.log 'stop|restart'
 }
 

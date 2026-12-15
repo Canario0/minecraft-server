@@ -39,7 +39,8 @@ const (
 	label      = "mcsctl-e2e" // on everything that the test makes in Docker, with the run
 	oldVersion = "0.1.0-e2e.1"
 	newVersion = "0.1.0-e2e.2"
-	server     = "/opt/minecraft"
+	data       = "/var/lib/mcsctl" // the folder that systemd gives the service
+	server     = data + "/minecraft"
 	latestLog  = server + "/logs/latest.log"
 	gamePort   = 25565
 	// The game version to install with every loader.
@@ -207,7 +208,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 				t.Errorf("%s %s: NoNewPrivs %s", pid, name, nnp)
 			}
 			mounts := mountsOf(m.must(t, "cat /proc/"+pid+"/mountinfo"))
-			for path, want := range map[string]string{"/": "ro", server: "rw", "/etc/mcsctl": "rw", "/home": "ro", "/tmp": "rw"} {
+			for path, want := range map[string]string{"/": "ro", data: "rw", "/etc/mcsctl": "rw", "/home": "ro", "/tmp": "rw"} {
 				if got := mounts[path].mode; got != want {
 					t.Errorf("%s %s sees %s %q, want %s", pid, name, path, got, want)
 				}
@@ -400,6 +401,66 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		m.must(t, "runuser -u minecraft -- mv "+manifest+".e2e "+manifest)
 		m.must(t, "runuser -u ana -- mcsctl start")
 	})
+
+	if loader != "vanilla" { // the quickest to set up again
+		return
+	}
+
+	// As the owner did to start over, with the service running.
+	step("the server folder removed while Minecraft runs", func(t *testing.T) {
+		m.must(t, "rm -rf "+server)
+		eventually(t, "the warning", time.Minute, func() bool {
+			return slices.ContainsFunc(m.status(t).Warnings, func(w struct{ Key string }) bool { return w.Key == "daemon.server_folder_gone" })
+		})
+		out, _ := m.mcsctl(t, "status")
+		if !strings.Contains(out, "mcsctl stop") {
+			t.Errorf("status does not say what to do:\n%s", out)
+		}
+		m.mcsctl(t, "stop") // it saves where nobody sees it any more
+		var last status
+		defer func() {
+			if t.Failed() {
+				out, _ := m.run(t, "ls -la "+server)
+				t.Logf("the last status: %+v\n%s", last, out)
+			}
+		}()
+		eventually(t, "a new folder", time.Minute, func() bool {
+			last = m.status(t)
+			_, code := m.run(t, "test -d "+server)
+			return last.Setup == "new" && code == 0
+		})
+		if got := m.must(t, "stat -c '%U %G %a' "+server); got != "minecraft minecraft 750\n" {
+			t.Errorf("the new folder is %q", got)
+		}
+		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory 2G")
+		if st := m.status(t); st.Phase != "running" || st.GameVersion != game {
+			t.Fatalf("after a new setup: %+v", st)
+		}
+	})
+
+	step("the folder of the service removed while Minecraft runs", func(t *testing.T) {
+		restarts := m.unit(t, "NRestarts")
+		m.must(t, "rm -rf "+data)
+		eventually(t, "the status says it", time.Minute, func() bool { return m.status(t).Reason.Key == "daemon.folder_gone" })
+		out, _ := m.mcsctl(t, "status")
+		if !strings.Contains(out, "sudo systemctl restart mcsctl") {
+			t.Errorf("status does not say what to do:\n%s", out)
+		}
+		// Once nothing runs, the service starts again by itself, and systemd makes the
+		// folder.
+		m.mcsctl(t, "stop")
+		eventually(t, "the service starts again", 2*time.Minute, func() bool {
+			return m.unit(t, "NRestarts") != restarts && m.unit(t, "ActiveState") == "active"
+		})
+		eventually(t, "it answers", time.Minute, func() bool { return m.status(t).Setup == "new" })
+		if journal := m.journal(t); !strings.Contains(journal, "so that systemd starts it again") {
+			t.Errorf("the journal does not say why it ended:\n%s", journal)
+		}
+		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory 2G")
+		if st := m.status(t); st.Phase != "running" || st.GameVersion != game {
+			t.Fatalf("after a new setup: %+v", st)
+		}
+	})
 }
 
 // gameVersions returns the version to install, and another real one.
@@ -583,7 +644,7 @@ func (m *machine) install(t *testing.T, bin binaries) {
 		chmod 755 /usr/bin/mcsctl /usr/local/bin/player
 		chmod 644 /etc/systemd/system/mcsctl.service
 		useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin minecraft
-		install -d -o minecraft -g minecraft /opt/minecraft /etc/mcsctl
+		install -d -o minecraft -g minecraft /etc/mcsctl
 		useradd --create-home --groups minecraft ana
 		systemctl daemon-reload
 		systemctl enable --now mcsctl`)
@@ -633,6 +694,7 @@ type status struct {
 	Configured  bool
 	Setup       string
 	Operation   *struct{ Name string }
+	Reason      struct{ Key string }
 	Warnings    []struct{ Key string }
 	Version     string
 	Started     time.Time

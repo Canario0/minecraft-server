@@ -1,2 +1,2 @@
 ✗ Con error
-Motivo       en la ficha del servidor /opt/minecraft/mcsctl.json falta loader o no es válido
+Motivo       en la ficha del servidor /var/lib/mcsctl/minecraft/mcsctl.json falta loader o no es válido

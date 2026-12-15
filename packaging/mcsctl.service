@@ -19,14 +19,16 @@ TimeoutStopSec=330
 OOMPolicy=continue
 RuntimeDirectory=minecraft
 RuntimeDirectoryMode=0750
+# The server, in minecraft, and its backups, in backups, are in /var/lib/mcsctl. systemd
+# makes it at every start, so whatever happens to it, the service can write in it again
+# once it starts.
 StateDirectory=mcsctl
 StateDirectoryMode=0750
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/opt/minecraft /etc/mcsctl
-ReadWritePaths=-/opt/minecraft-backups
+ReadWritePaths=/etc/mcsctl
 
 [Install]
 WantedBy=multi-user.target
