@@ -12,7 +12,7 @@ import (
 )
 
 func (m *model) summaryHints() []hint {
-	hints := append(m.escapeHint(), hint{summaryKeys.span(openSummary, openSettings), m.p.T("tui.tabs"), openConsole})
+	hints := append(m.escapeHint(), hint{key: summaryKeys.span(openSummary, openSettings), label: m.p.T("tui.tabs"), do: openConsole})
 	o := m.offer()
 	if o.start {
 		hints = append(hints, summaryKeys.hint(askStart, m.p.T("tui.start")))
@@ -24,7 +24,7 @@ func (m *model) summaryHints() []hint {
 		hints = append(hints, summaryKeys.hint(askStop, m.p.T("tui.stop")))
 	}
 	return append(hints, everywhereKeys.hint(openMenu, m.p.T("tui.server")),
-		summaryKeys.hint(toggleMouse, m.mouseLabel()), summaryKeys.hint(quit, m.p.T("tui.quit")))
+		summaryKeys.hint(toggleMouse, m.mouseLabel()), alwaysKeys.hint(quit, m.p.T("tui.quit")))
 }
 
 func (m *model) mouseLabel() string {

@@ -498,7 +498,7 @@ func (m *model) escapeHint() []hint {
 	if a == none {
 		return nil
 	}
-	return []hint{{escShown, label, a}}
+	return []hint{{key: escShown, label: label, do: a}}
 }
 
 // do is the same for a key and for a click.
@@ -764,8 +764,8 @@ func (m *model) tabs() block {
 // tabHints are the keys of the bar while the focus is on the tabs.
 func (m *model) tabHints() []hint {
 	return append(m.escapeHint(),
-		hint{tabKeys.pair(previousTab, nextTab), m.p.T("tui.popup.choose"), nextTab}, tabKeys.hint(enterTab, m.p.T("tui.enter")),
-		hint{tabKeys.span(openSummary, openSettings), m.p.T("tui.straight"), none},
+		hint{key: tabKeys.pair(previousTab, nextTab), label: m.p.T("tui.popup.choose"), do: nextTab}, tabKeys.hint(enterTab, m.p.T("tui.enter")).kept(),
+		hint{key: tabKeys.span(openSummary, openSettings), label: m.p.T("tui.straight"), do: none},
 		everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit")),
 	)
 }

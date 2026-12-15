@@ -419,6 +419,7 @@ var en = map[string]string{
 	"tui.filter":             "filter",
 	"tui.level":              "level",
 	"tui.apply":              "apply",
+	"tui.send":               "send",
 	"tui.live":               "live",
 	"tui.history":            "history",
 	"tui.offline":            "offline",

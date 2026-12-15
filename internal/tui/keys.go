@@ -1,5 +1,10 @@
 package tui
 
+import (
+	"runtime"
+	"strings"
+)
+
 // action is something that can be done with a key or with the mouse.
 type action int
 
@@ -77,13 +82,13 @@ type keymap []binding
 var (
 	// Whatever there is on the screen.
 	alwaysKeys = keymap{
-		{"ctrl+c", "^C", quit},
-		{"ctrl+z", "^Z", suspend},
+		{"ctrl+c", "Ctrl+C", quit},
+		{"ctrl+z", "Ctrl+Z", suspend},
 	}
 	// In every tab, also while something is being written. A pop-up gets its own keys and
 	// none of the following.
 	everywhereKeys = keymap{
-		{"ctrl+s", "^S", openMenu},
+		{"ctrl+s", "Ctrl+S", openMenu},
 	}
 	// In a pop-up. No letter does anything: whoever presses one may be writing.
 	popupKeys = keymap{
@@ -94,7 +99,7 @@ var (
 		{"shift+tab", "Shift+Tab", previousButton},
 		{"tab", "Tab", nextButton},
 		{"\t", "Tab", nextButton}, // the same, if the terminal sends its text
-		{"enter", "↵", pressButton},
+		{"enter", "Enter", pressButton},
 		{"esc", "Esc", closePopup},
 	}
 	// While the focus is on the tabs. The rest of the keys do nothing.
@@ -104,7 +109,7 @@ var (
 		{"shift+tab", "Shift+Tab", nextTab},
 		{"tab", "Tab", leaveTabs},
 		{"\t", "Tab", leaveTabs},
-		{"enter", "↵", enterTab},
+		{"enter", "Enter", enterTab},
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
 		{"3", "3", openSettings},
@@ -124,18 +129,18 @@ var (
 	}
 	// The rest of the keys of the console are text.
 	consoleKeys = keymap{
-		{"enter", "↵", sendLine},
+		{"enter", "Enter", sendLine},
 		{"up", "↑", previousLine},
 		{"down", "↓", nextLine},
-		{"ctrl+f", "^F", editFilter},
-		{"ctrl+l", "^L", nextLevel},
-		{"ctrl+t", "^T", toggleMouse},
+		{"ctrl+f", "Ctrl+F", editFilter},
+		{"ctrl+l", "Ctrl+L", nextLevel},
+		{"ctrl+t", "Ctrl+T", toggleMouse},
 		{"pgup", "PgUp", scrollUp},
 		{"pgdown", "PgDn", scrollDown},
 		{"shift+up", "Shift+↑", rowsUp},
 		{"shift+down", "Shift+↓", rowsDown},
 		{"end", "End", scrollToEnd},
-		{"ctrl+end", "^End", scrollToEnd},
+		{"ctrl+end", "Ctrl+End", scrollToEnd},
 		{"shift+tab", "Shift+Tab", goToTabs},
 		{"tab", "Tab", completeLine}, // it never leaves the Console: Shift+Tab does
 		{"\t", "Tab", completeLine},  // the same, if the terminal sends its text
@@ -149,7 +154,7 @@ var (
 		{"down", "↓", settingDown},
 		{"left", "←", settingLess},
 		{"right", "→", settingMore},
-		{"enter", "↵", settingEnter},
+		{"enter", "Enter", settingEnter},
 		{"space", "Space", settingToggle},
 		{"e", "e", editFile},
 		{"tab", "Tab", settingDown},
@@ -160,7 +165,7 @@ var (
 	// While a setting is being written the rest of the keys are text, and Esc leaves it
 	// as it was.
 	editKeys = keymap{
-		{"enter", "↵", saveSetting},
+		{"enter", "Enter", saveSetting},
 	}
 
 	// The keys of the onboarding. What is not here is text, if a field takes it. No
@@ -171,12 +176,12 @@ var (
 		{"left", "←", setupLess},
 		{"right", "→", setupMore},
 		{"space", "Space", setupToggle},
-		{"enter", "↵", setupNext},
+		{"enter", "Enter", setupNext},
 		{"esc", "Esc", setupBack},
 		{"tab", "Tab", nextField},
 		{"\t", "Tab", nextField}, // the same, if the terminal sends its text
 		{"shift+tab", "Shift+Tab", previousField},
-		{"ctrl+t", "^T", toggleMouse},
+		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
 )
 
@@ -196,7 +201,7 @@ func (k keymap) action(key string) action {
 func (k keymap) shown(do action) string {
 	for _, b := range k {
 		if b.do == do {
-			return b.shown
+			return label(b.shown, onMac)
 		}
 	}
 	return ""
@@ -206,10 +211,31 @@ func (k keymap) shown(do action) string {
 func (k keymap) of(key string) string {
 	for _, b := range k {
 		if b.key == key {
-			return b.shown
+			return label(b.shown, onMac)
 		}
 	}
 	return ""
+}
+
+// onMac is whether the keys are named as on a Mac.
+var onMac = runtime.GOOS == "darwin"
+
+// macKeys are the names on a Mac of the keys that its keyboards do not have, or call
+// otherwise. Ctrl is Ctrl there too.
+var macKeys = strings.NewReplacer(
+	"Ctrl+End", "Ctrl+Fn+→",
+	"PgUp", "Fn+↑",
+	"PgDn", "Fn+↓",
+	"End", "Fn+→",
+	"Alt+", "Option+",
+)
+
+// label is how a key is named: as on a Mac, or as on any other keyboard.
+func label(shown string, mac bool) string {
+	if mac {
+		return macKeys.Replace(shown)
+	}
+	return shown
 }
 
 // pair is two keys that go one way and the other, shown together: ←→, or Shift+↑↓.
@@ -229,6 +255,16 @@ func (k keymap) span(first, last action) string { return k.shown(first) + "-" + 
 type hint struct {
 	key, label string
 	do         action
+	keep       bool // it is what the focus is on: it is never left out
 }
 
-func (k keymap) hint(do action, label string) hint { return hint{k.shown(do), label, do} }
+// kept is a hint that is never left out of the bar.
+func (h hint) kept() hint { h.keep = true; return h }
+
+// stays is whether a hint is never left out: how to leave, the server, and what the
+// focus is on.
+func (h hint) stays() bool { return h.keep || h.do == quit || h.do == openMenu }
+
+func (k keymap) hint(do action, label string) hint {
+	return hint{key: k.shown(do), label: label, do: do}
+}

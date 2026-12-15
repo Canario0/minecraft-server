@@ -102,7 +102,7 @@ func focusing(v onboardingView) bool {
 func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
 	o := m.ob
 	leave := alwaysKeys.hint(quit, m.p.T("tui.quit"))
-	enter := func(label string) hint { return setupKeys.hint(setupNext, label) }
+	enter := func(label string) hint { return setupKeys.hint(setupNext, label).kept() }
 	if hidden && v != viewForm {
 		return []hint{leave}
 	}
@@ -134,11 +134,11 @@ func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
 	switch {
 	case hidden:
 	case f.kind == fieldList:
-		hints = append(hints, hint{setupKeys.pair(setupUp, setupDown), m.p.T("tui.popup.choose"), setupDown})
+		hints = append(hints, hint{key: setupKeys.pair(setupUp, setupDown), label: m.p.T("tui.popup.choose"), do: setupDown}.kept())
 	case f.kind == fieldSlider:
-		hints = append(hints, hint{setupKeys.pair(setupLess, setupMore), m.p.T("tui.setup.change"), setupMore})
+		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept())
 	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA:
-		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")))
+		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept())
 	}
 	label := m.p.T("tui.setup.next")
 	switch {
@@ -156,7 +156,7 @@ func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
 		hints = append(hints, setupKeys.hint(setupBack, m.p.T("tui.back")))
 	}
 	if len(o.fields(m)) > 1 {
-		hints = append(hints, hint{setupKeys.shown(previousField) + "/" + setupKeys.shown(nextField), m.p.T("tui.setup.field"), nextField})
+		hints = append(hints, hint{key: setupKeys.shown(previousField) + "/" + setupKeys.shown(nextField), label: m.p.T("tui.setup.field"), do: nextField})
 	}
 	return append(hints, leave)
 }

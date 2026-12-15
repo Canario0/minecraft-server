@@ -216,7 +216,7 @@ func TestMenuWithNothing(t *testing.T) {
 		r := newRig(t, s, "en", 80, 24)
 		r.shows("Let's set up your server")
 		r.keys("ctrl+s") // a pop-up would open at once
-		if r.m.popup != nil || r.says("^S") {
+		if r.m.popup != nil || r.says("Ctrl+S") {
 			t.Errorf("%s: a menu\n%s", name, r.text())
 		}
 	}
@@ -853,7 +853,7 @@ func TestTwoInterfaces(t *testing.T) {
 }
 
 // What is at the top, at any width. With three tabs the state needs more than 40 columns:
-// ^S opens the menu of the server anyway.
+// Ctrl+S opens the menu of the server anyway.
 func TestTopRight(t *testing.T) {
 	t.Parallel()
 	for w := minWidth; w <= 100; w++ {

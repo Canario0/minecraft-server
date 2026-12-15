@@ -121,8 +121,8 @@ func TestSelectInTheLog(t *testing.T) {
 	t.Parallel()
 	long := strings.TrimSpace(strings.Repeat("palabra larga ", 12))
 	for lang, tt := range map[string]struct{ chars, lines, repeat string }{
-		"en": {"Sent to the clipboard: 4 characters. ", "Sent to the clipboard: 3 lines. ", "Not pasting? Press ^T and repeat."},
-		"es": {"Enviado al portapapeles: 4 caracteres. ", "Enviado al portapapeles: 3 líneas. ", "¿No se pega? Pulsa ^T y repítelo."},
+		"en": {"Sent to the clipboard: 4 characters. ", "Sent to the clipboard: 3 lines. ", "Not pasting? Press Ctrl+T and repeat."},
+		"es": {"Enviado al portapapeles: 4 caracteres. ", "Enviado al portapapeles: 3 líneas. ", "¿No se pega? Pulsa Ctrl+T y repítelo."},
 	} {
 		s := newService()
 		s.say(info("<Ana> hola 家族 aquí"), info("%s", long), info("the last one"))
@@ -135,10 +135,10 @@ func TestSelectInTheLog(t *testing.T) {
 			t.Errorf("%s: it highlights %q", lang, got)
 		}
 		r.wants("a word", "hola")
-		r.shows(tt.chars, "^T")
+		r.shows(tt.chars, "Ctrl+T")
 		r.fits(80, 24)
 		r.leaves() // the key is another one there
-		r.shows(tt.chars, strings.Replace(tt.repeat, "^T", "m", 1))
+		r.shows(tt.chars, strings.Replace(tt.repeat, "Ctrl+T", "m", 1))
 		r.keys("2")
 		r.shows(tt.chars + tt.repeat)
 
@@ -828,7 +828,7 @@ func TestButtonsWhileDragging(t *testing.T) {
 
 func TestMouseFromTheConsole(t *testing.T) {
 	t.Parallel()
-	for lang, tt := range map[string]struct{ on, off string }{"en": {"^T mouse: on", "^T mouse: off"}, "es": {"^T ratón: sí", "^T ratón: no"}} {
+	for lang, tt := range map[string]struct{ on, off string }{"en": {"Ctrl+T mouse: on", "Ctrl+T mouse: off"}, "es": {"Ctrl+T ratón: sí", "Ctrl+T ratón: no"}} {
 		s := newService()
 		s.say(info("hello there"))
 		r := newRig(t, s, lang, 80, 24)
@@ -841,10 +841,10 @@ func TestMouseFromTheConsole(t *testing.T) {
 		if r.m.View().MouseMode != tea.MouseModeCellMotion {
 			t.Errorf("%s: it does not take it again", lang)
 		}
-		if strings.Contains(r.text(), "^T") || !strings.Contains(r.text(), "^S ") {
+		if strings.Contains(r.text(), "Ctrl+T") || !strings.Contains(r.text(), "Ctrl+S ") {
 			t.Errorf("%s: there is no room for it\n%s", lang, r.text())
 		}
-		r.send(tea.WindowSizeMsg{Width: 120, Height: 24})
+		r.send(tea.WindowSizeMsg{Width: 150, Height: 24})
 		r.shows(tt.on)
 		r.keys("ctrl+t")
 		r.shows(tt.off)

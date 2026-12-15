@@ -213,17 +213,17 @@ func TestSettingsTab80x24(t *testing.T) {
 		"en": {"1 Summary   2 Console   3 Settings", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
 			"Minecraft", "Max players", "‹ 20 ›", "Invite only (whitelist)", "☑", "enforced: whoever is not on the list is kicked out",
 			"Server list message", "El server de Pepe", "‹ Easy ›", "‹ Survival ›", "Check accounts with Mojang", "Performance",
-			"↑↓ move", "←→ change", "q quit"},
+			"↑↓ move", "←→ change", "Ctrl+C quit"},
 		"es": {"1 Resumen   2 Consola   3 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
 			"Minecraft", "Jugadores máximos", "Solo con invitación (whitelist)", "obligatoria: quien no está en la lista es expulsado",
 			"Mensaje de la lista de servidores", "‹ Fácil ›", "‹ Supervivencia ›", "Comprobar cuentas con Mojang", "Rendimiento",
-			"↑↓ mover", "←→ cambiar", "q salir"},
+			"↑↓ mover", "←→ cambiar", "Ctrl+C salir"},
 	} {
 		r := inSettings(t, newService(), lang, 80, 24)
 		r.shows(want...)
 		r.fits(80, 24)
 		r.shows(map[string]string{"en": "more below", "es": "hay más abajo"}[lang])
-		server := map[string]string{"en": "^S server", "es": "^S servidor"}[lang]
+		server := map[string]string{"en": "Ctrl+S server", "es": "Ctrl+S servidor"}[lang]
 		for range len(settings.Catalog) {
 			r.keys("down")
 			r.fits(80, 24)
@@ -316,7 +316,7 @@ func TestArrowSaves(t *testing.T) {
 	if c := s.changes(); c[0].Value != "normal" || c[1].Value != "hard" || c[0].Key != "difficulty" || c[1].Revision == c[0].Revision {
 		t.Errorf("%+v", c)
 	}
-	r.shows("‹ Hard ›", "needs restart", "1 change waits for a restart. ^S to restart.")
+	r.shows("‹ Hard ›", "needs restart", "1 change waits for a restart. Ctrl+S to restart.")
 	r.until("answered", func() bool { return r.m.settings.saving == "" })
 	r.keys("right")
 	if r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
@@ -355,7 +355,7 @@ func TestTextEdit(t *testing.T) {
 	r := inSettings(t, s, "en", 80, 24)
 	r.toSetting("motd")
 	r.keys("enter")
-	r.shows("↵ save", "Esc cancel")
+	r.shows("Enter save", "Esc cancel")
 	r.types("!!")
 	r.shows("El server de Pepe!!")
 	r.keys("esc")
@@ -363,7 +363,7 @@ func TestTextEdit(t *testing.T) {
 		t.Errorf("Esc saves: %q %+v", r.m.settings.saving, r.m.settings.queue)
 	}
 	r.hides("Pepe!!")
-	r.shows("El server de Pepe", "↵ edit")
+	r.shows("El server de Pepe", "Enter edit")
 	if r.m.screen != settingsTab {
 		t.Error("Esc has changed the tab")
 	}
@@ -376,7 +376,7 @@ func TestTextEdit(t *testing.T) {
 	}
 	r.until("no longer editing", func() bool { return r.m.settings.edit == nil })
 	// With the mark of the restart beside it, a long text is cut; Enter shows all of it.
-	r.shows("El server de Pep", "needs restart", "↵ edit")
+	r.shows("El server de Pep", "needs restart", "Enter edit")
 	if r.m.settings.seen["motd"] != "El server de Pepe!!" {
 		t.Errorf("%q", r.m.settings.seen["motd"])
 	}

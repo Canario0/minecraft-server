@@ -229,44 +229,62 @@ func TestTabsKeepTheirState(t *testing.T) {
 	}
 }
 
-// The least important keys are the ones that go when there is no room.
+// The least important keys are the ones that go when there is no room. What is written,
+// the server and how to leave stay, and at 80 columns there is room for them.
 func TestBarOfTheConsole(t *testing.T) {
 	t.Parallel()
 	for lang, all := range map[string][]string{
-		"en": {"Shift+Tab tabs", "Shift+↑↓ scroll", "↑ previous", "^F filter", "^S server", "^C quit", "^L level", "^T mouse: on"},
-		"es": {"Shift+Tab pestañas", "Shift+↑↓ mover", "↑ anterior", "^F filtrar", "^S servidor", "^C salir", "^L nivel", "^T ratón: sí"},
+		"en": {"Enter send", "Shift+Tab tabs", "Shift+↑↓ scroll", "↑ previous", "Ctrl+F filter", "Ctrl+S server", "Ctrl+C quit", "Ctrl+L level", "Ctrl+T mouse: on"},
+		"es": {"Enter enviar", "Shift+Tab pestañas", "Shift+↑↓ mover", "↑ anterior", "Ctrl+F filtrar", "Ctrl+S servidor", "Ctrl+C salir", "Ctrl+L nivel", "Ctrl+T ratón: sí"},
 	} {
-		most, wide := 0, 0
-		for w := minWidth; w <= 130; w++ {
+		stays := []string{all[0], all[5], all[6]}
+		most := 0
+		for w := minWidth; w <= 140; w++ {
 			r := newRigOn(t, newService(), lang, w, 24, console)
 			rows := strings.Split(r.text(), "\n")
-			// The first ones that fit, and how to leave, which always stays.
-			bar, n := strings.TrimSpace(rows[len(rows)-1]), 0
+			bar := strings.Join(strings.Fields(rows[len(rows)-1]), " ")
+			// Those that stay, if they fit, and the first of the others that fit.
+			var want []string
+			others := 0
 			for _, h := range all {
-				if strings.Contains(bar, h) {
-					n++
+				if strings.Contains(bar, h) && !slices.Contains(stays, h) {
+					others++
 				}
 			}
-			want := slices.Clone(all[:max(n-1, 0)])
-			if n <= 6 {
-				want = append(want, all[5])
-			} else {
-				want = all[:n]
+			seen := 0
+			for _, h := range all {
+				if slices.Contains(stays, h) {
+					if strings.Contains(bar, h) {
+						want = append(want, h)
+					}
+					continue
+				}
+				if seen < others {
+					want = append(want, h)
+					seen++
+				}
 			}
-			if got := strings.Join(strings.Fields(bar), " "); got != strings.Join(want, " ") {
-				t.Errorf("%s %d: %q", lang, w, bar)
+			if got := strings.Join(want, " "); got != bar {
+				t.Errorf("%s %d: %q, want %q", lang, w, bar, got)
 			}
-			room := w
-			if w >= 60 {
-				room -= 2 // the margins
+			if !strings.Contains(bar, all[6]) {
+				t.Errorf("%s %d: no way to leave in %q", lang, w, bar)
 			}
-			if n < most && room >= wide || w == 80 && n < 6 {
-				t.Errorf("%s: %d keys in %d columns, %q", lang, n, w, bar)
+			n := strings.Count(bar, "Ctrl+") + strings.Count(bar, "Enter") + strings.Count(bar, "Shift+") + strings.Count(bar, "↑ ")
+			if w >= 80 {
+				for _, h := range stays {
+					if !strings.Contains(bar, h) {
+						t.Errorf("%s %d: no %s in %q", lang, w, h, bar)
+					}
+				}
 			}
-			most, wide = n, room
+			if n < most {
+				t.Errorf("%s %d: fewer keys than with less room: %q", lang, w, bar)
+			}
+			most = n
 			r.fits(w, 24)
 		}
-		if most != len(all) {
+		if most < len(all) {
 			t.Errorf("%s: only %d keys", lang, most)
 		}
 	}
@@ -274,13 +292,13 @@ func TestBarOfTheConsole(t *testing.T) {
 	s := newService()
 	s.say(numbered(0, 100)...)
 	for click, want := range map[string]func(m *model) bool{
-		"Shift+Tab":   func(m *model) bool { return m.tabbing },
-		"Shift+↑↓":    func(m *model) bool { return !m.console.log.live },
-		"^F filter":   func(m *model) bool { return m.console.filtering },
-		"^S server":   func(m *model) bool { return m.popup != nil },
-		"● Running ▾": func(m *model) bool { return m.popup != nil },
+		"Shift+Tab":     func(m *model) bool { return m.tabbing },
+		"Shift+↑↓":      func(m *model) bool { return !m.console.log.live },
+		"Ctrl+F filter": func(m *model) bool { return m.console.filtering },
+		"Ctrl+S server": func(m *model) bool { return m.popup != nil },
+		"● Running ▾":   func(m *model) bool { return m.popup != nil },
 	} {
-		r := newRigOn(t, s, "en", 80, 24, console)
+		r := newRigOn(t, s, "en", 140, 24, console) // with room for all of them
 		r.shows("line 000099.", "● Running")
 		r.click(click)
 		if !want(r.m) {

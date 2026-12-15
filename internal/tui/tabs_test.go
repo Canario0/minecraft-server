@@ -10,13 +10,14 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 )
 
-// The first thing that the bar says is how to go to the other tabs, and the numbers are
-// only in the titles where they are not text. At the right there is always the server.
+// The first thing that the bar says is what is done to what has the focus, and then how
+// to go to the other tabs; the numbers are only in the titles where they are not text. At
+// the right there is always the server.
 func TestWayToTheOtherTab(t *testing.T) {
 	t.Parallel()
 	for lang, tt := range map[string]struct{ here, away, summaryTabs, consoleTabs, running, live, last, filter, cancel string }{
-		"en": {"1-3 tabs", "Shift+Tab tabs", "1 Summary   2 Console   3 Settings", "Summary   Console   Settings", "● Running", "Console · live", "^C quit", "filter ›", "Esc cancel"},
-		"es": {"1-3 pestañas", "Shift+Tab pestañas", "1 Resumen   2 Consola   3 Ajustes", "Resumen   Consola   Ajustes", "● En marcha", "Consola · en vivo", "^C salir", "filtrar ›", "Esc cancelar"},
+		"en": {"1-3 tabs", "Enter send Shift+Tab tabs", "1 Summary   2 Console   3 Settings", "Summary   Console   Settings", "● Running", "Console · live", "Ctrl+C quit", "filter ›", "Esc cancel"},
+		"es": {"1-3 pestañas", "Enter enviar Shift+Tab pestañas", "1 Resumen   2 Consola   3 Ajustes", "Resumen   Consola   Ajustes", "● En marcha", "Consola · en vivo", "Ctrl+C salir", "filtrar ›", "Esc cancelar"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)
@@ -28,7 +29,7 @@ func TestWayToTheOtherTab(t *testing.T) {
 			if got := rows[0]; !strings.HasPrefix(strings.TrimSpace(got), tabs+"  ") || !strings.HasSuffix(got, tt.running+" ▾") {
 				t.Errorf("%s: the tabs are %q, want %q", lang, got, tabs)
 			}
-			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+first+" ") {
+			if bar := strings.Join(strings.Fields(rows[len(rows)-1]), " "); !strings.HasPrefix(bar, first+" ") {
 				t.Errorf("%s: the bar is %q, want first %q", lang, bar, first)
 			}
 			r.fits(80, 24)
@@ -59,7 +60,7 @@ func TestWayToTheOtherTab(t *testing.T) {
 		r.keys("end")
 		looks(tt.consoleTabs, tt.away)
 
-		r.click(tt.away)
+		r.click(strings.Fields(tt.away)[2])
 		r.keys("1")
 		looks(tt.summaryTabs, tt.here)
 		r.click(tt.here)
@@ -135,8 +136,8 @@ func TestEscClearsTheFilter(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("家", 60)
 	for lang, tt := range map[string]struct{ clear, cancel, apply, title, level, none, how, running, live string }{
-		"en": {"Esc clear filter", "Esc cancel", "↵ apply", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
-		"es": {"Esc quitar filtro", "Esc cancelar", "↵ aplicar", "filtro: ", "WARN o más grave", "Ninguna línea coincide con el filtro.", "Esc lo quita.", "● En marcha", "Consola · en vivo"},
+		"en": {"Esc clear filter", "Esc cancel", "Enter apply", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
+		"es": {"Esc quitar filtro", "Esc cancelar", "Enter aplicar", "filtro: ", "WARN o más grave", "Ninguna línea coincide con el filtro.", "Esc lo quita.", "● En marcha", "Consola · en vivo"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)
@@ -148,7 +149,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 		first := func(want string) {
 			t.Helper()
 			rows := strings.Split(r.text(), "\n")
-			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+want+" ") || !strings.Contains(bar, "^C ") {
+			if bar := strings.Join(strings.Fields(rows[len(rows)-1]), " "); !strings.HasPrefix(bar, want+" ") || !strings.Contains(bar, "Ctrl+C ") {
 				t.Errorf("%s: the bar is %q, want first %q, and how to leave", lang, bar, want)
 			}
 			r.fits(80, 24)
@@ -160,7 +161,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 			if strings.Contains(title(), tt.title) || !r.m.console.log.live {
 				t.Errorf("%s: %s", lang, r.text())
 			}
-			first("Shift+Tab")
+			first(map[string]string{"en": "Enter send Shift+Tab", "es": "Enter enviar Shift+Tab"}[lang])
 		}
 		filter := func(text string) {
 			r.keys("ctrl+f", "ctrl+u")

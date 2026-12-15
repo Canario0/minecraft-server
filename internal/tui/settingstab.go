@@ -741,32 +741,32 @@ func (s *settingsScreen) waiting(m *model) string {
 
 // hints are the keys of the bar, the most important first.
 func (s *settingsScreen) hints(m *model) []hint {
-	quitting := settingsKeys.hint(quit, m.p.T("tui.quit"))
+	server, quitting := everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	if s.edit != nil {
-		return append([]hint{editKeys.hint(saveSetting, m.p.T("tui.save"))},
-			append(m.escapeHint(), everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit")))...)
+		return append([]hint{editKeys.hint(saveSetting, m.p.T("tui.save")).kept()}, append(m.escapeHint(), server, quitting)...)
 	}
-	// What is done here goes first, and then the server, which is always shown; the
-	// file and the tabs have other ways.
+	// What is done to the setting with the focus goes first, and always stays, as do the
+	// server and how to leave; the file and the tabs have other ways.
 	hints := m.escapeHint()
 	if r, _, ok := s.focused(); ok {
-		hints = append(hints, hint{settingsKeys.pair(settingUp, settingDown), m.p.T("tui.move"), settingDown})
-		if r.it.Kind != settings.Text {
-			hints = append(hints, hint{settingsKeys.pair(settingLess, settingMore), m.p.T("tui.change"), settingMore})
-		}
+		change := hint{key: settingsKeys.pair(settingLess, settingMore), label: m.p.T("tui.change"), do: settingMore}
 		switch r.it.Kind {
 		case settings.Bool:
-			hints = append(hints, settingsKeys.hint(settingEnter, m.p.T("tui.change")))
+			hints = append(hints, settingsKeys.hint(settingEnter, m.p.T("tui.change")).kept())
 		case settings.Choice:
+			hints = append(hints, change.kept())
+		case settings.Text:
+			hints = append(hints, settingsKeys.hint(settingEnter, m.p.T("tui.edit")).kept())
 		default:
-			hints = append(hints, settingsKeys.hint(settingEnter, m.p.T("tui.edit")))
+			hints = append(hints, change.kept(), settingsKeys.hint(settingEnter, m.p.T("tui.edit")))
 		}
+		hints = append(hints, hint{key: settingsKeys.pair(settingUp, settingDown), label: m.p.T("tui.move"), do: settingDown})
 	}
-	hints = append(hints, everywhereKeys.hint(openMenu, m.p.T("tui.server")))
+	hints = append(hints, server)
 	if s.data.Properties != "" {
 		hints = append(hints, settingsKeys.hint(editFile, m.p.T("tui.edit_file")))
 	}
-	return append(hints, hint{settingsKeys.span(openSummary, openSettings), m.p.T("tui.tabs"), goToTabs}, quitting)
+	return append(hints, hint{key: settingsKeys.span(openSummary, openSettings), label: m.p.T("tui.tabs"), do: goToTabs}, quitting)
 }
 
 // The columns of a row.

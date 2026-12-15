@@ -382,7 +382,7 @@ func TestOnboardingProgress(t *testing.T) {
 				r.shows("1 Summary", "● Running")
 				return
 			}
-			r.shows("✗ Putting the files in place", "✗ The installation has failed", "Port 25565", "^C quit")
+			r.shows("✗ Putting the files in place", "✗ The installation has failed", "Port 25565", "Ctrl+C quit")
 			r.keys("enter")
 			r.step(5, 5)
 			r.shows("Install")
@@ -655,12 +655,12 @@ func TestOnboardingHiddenFocus(t *testing.T) {
 	r.keys("tab", "tab") // Install
 	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
 	r.hides("Install")
-	for _, word := range []string{"install", "mark", "↵", "Space"} {
+	for _, word := range []string{"install", "mark", "Enter", "Space"} {
 		if r.says(word) {
 			t.Errorf("%q in\n%s", word, r.text())
 		}
 	}
-	r.shows("^C quit")
+	r.shows("Ctrl+C quit")
 	r.keys("shift+tab", "shift+tab") // the EULA, which does not fit either
 	r.hides("I accept")
 	r.keys("space", "enter")
@@ -668,7 +668,7 @@ func TestOnboardingHiddenFocus(t *testing.T) {
 		t.Errorf("a box out of sight was marked\n%s", r.text())
 	}
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-	r.shows("☐ I accept", "Space mark", "↵ next")
+	r.shows("☐ I accept", "Space mark", "Enter next")
 	if n := r.setups(s); n != 0 {
 		t.Errorf("%d setups", n)
 	}
@@ -679,7 +679,7 @@ func TestOnboardingHiddenFocus(t *testing.T) {
 	r.shows("Start again")
 	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
 	r.hides("Start again")
-	if r.says("start again") || r.says("↵") {
+	if r.says("start again") || r.says("Enter") {
 		t.Errorf("%s", r.text())
 	}
 	r.keys("enter")

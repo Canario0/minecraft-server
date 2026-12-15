@@ -76,7 +76,7 @@ func TestLeavingSendsWhatWaits(t *testing.T) {
 // If there is no time it says what was not sent, and what may have been.
 func TestLeavingDoesNotWaitForEver(t *testing.T) {
 	t.Parallel()
-	for name, again := range map[string]bool{"the time is over": false, "a second ^C": true} {
+	for name, again := range map[string]bool{"the time is over": false, "a second Ctrl+C": true} {
 		r, answer := busyConsole(t)
 		r.m.t.leave = 50 * time.Millisecond
 		if again {
