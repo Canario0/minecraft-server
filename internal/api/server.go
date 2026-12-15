@@ -1,0 +1,473 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
+)
+
+const (
+	maxBody       = 64 << 10
+	maxHeaders    = 16 << 10
+	headerTimeout = 10 * time.Second
+	bodyTimeout   = 10 * time.Second
+)
+
+// Backend does what the requests ask for. user is the account of whoever asks,
+// according to the kernel. The methods are called concurrently. An *Error
+// chooses the status of the response; see writeError for the others.
+type Backend interface {
+	// Status only looks for the players if it is told to, because that makes
+	// Minecraft write a line in its log if there are any.
+	Status(players bool) Status
+	Start(user string) error
+	Stop(user string, o StopOptions) error
+	Restart(user string, o StopOptions) error
+	// Cancel ends a stop or a restart before Minecraft begins to stop, and returns when
+	// it has ended. It refuses if the operation in progress is not the one called id.
+	Cancel(user, id string) error
+	// Kill refuses if the Minecraft that there is, or the restart, is not the one that o
+	// names.
+	Kill(user string, o KillOptions) (Killed, error)
+	Command(user, line string) ([]string, error)
+	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
+	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
+	// These are the functions of package logs: Matching, or Before if q is zero,
+	// FollowUntil and Search. ctx ends if the client leaves or the server shuts
+	// down. Follow only returns nil when there will be no more lines.
+	Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
+	Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error
+	SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error
+}
+
+type cancelRequest struct {
+	ID string `json:"id"`
+}
+
+type commandRequest struct {
+	Line string `json:"line"`
+}
+
+type commandResponse struct {
+	Lines []string `json:"lines"`
+}
+
+// streamed is one line of the answer to following or searching the logs. The last
+// one has Done, and without it the answer is incomplete.
+type streamed struct {
+	Line   *logs.Line     `json:"line,omitempty"`
+	Errors []i18n.Message `json:"errors,omitempty"`
+	Done   bool           `json:"done,omitempty"`
+}
+
+type errorResponse struct {
+	Errors []i18n.Message `json:"errors"`
+}
+
+// NewServer returns the server of the API, for a Unix socket. It has no limit on
+// the time of a whole exchange, because some answers take minutes.
+func NewServer(b Backend, logger *log.Logger) *http.Server {
+	closing, shut := context.WithCancel(context.Background())
+	h := &handler{b: b, log: logger, bodyTimeout: bodyTimeout, closing: closing, conns: make(map[net.Conn]http.ConnState)}
+	srv := &http.Server{
+		Handler:                      h,
+		ConnState:                    h.connState,
+		ConnContext:                  withPeer,
+		ErrorLog:                     logger,
+		ReadHeaderTimeout:            headerTimeout,
+		IdleTimeout:                  time.Minute,
+		MaxHeaderBytes:               maxHeaders,
+		DisableGeneralOptionsHandler: true, // it would answer without our header
+	}
+	srv.RegisterOnShutdown(shut)
+	return srv
+}
+
+type handler struct {
+	b           Backend
+	log         *log.Logger
+	bodyTimeout time.Duration
+	closing     context.Context // ends when the server starts to shut down
+
+	mu      sync.Mutex
+	conns   map[net.Conn]http.ConnState // new and active ones
+	running int                         // calls to ServeHTTP, each for one of the active
+}
+
+// request is one that passed the common checks.
+type request struct {
+	*http.Request
+	user string
+	body []byte
+}
+
+type route struct {
+	method string
+	serve  func(*handler, *response, *request) error
+}
+
+var routes = map[string]route{
+	"/v1/status":  {"GET", (*handler).status},
+	"/v1/start":   {"POST", action(Backend.Start)},
+	"/v1/stop":    {"POST", stopping(Backend.Stop)},
+	"/v1/restart": {"POST", stopping(Backend.Restart)},
+	"/v1/cancel":  {"POST", (*handler).cancel},
+	"/v1/kill":    {"POST", (*handler).kill},
+	"/v1/command": {"POST", (*handler).command},
+	"/v1/setup":   {"POST", (*handler).setup},
+
+	"/v1/logs":        {"GET", (*handler).logs},
+	"/v1/logs/follow": {"GET", (*handler).follow},
+	"/v1/logs/search": {"GET", (*handler).search},
+}
+
+// response remembers whether the answer has begun.
+type response struct {
+	http.ResponseWriter
+	begun bool
+}
+
+func (w *response) WriteHeader(code int) {
+	w.begun = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *response) Write(p []byte) (int, error) {
+	w.begun = true
+	return w.ResponseWriter.Write(p)
+}
+
+// Unwrap is for http.ResponseController.
+func (w *response) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	h.running++
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.running--
+	}()
+	w := &response{ResponseWriter: rw}
+	w.Header().Set(protocolHeader, strconv.Itoa(Protocol))
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+		LogPanic(h.log, fmt.Sprintf("%s %q", r.Method, r.URL.Path), v)
+		if w.begun {
+			panic(http.ErrAbortHandler) // cut the connection, or it would look complete
+		}
+		writeError(w, Fail(http.StatusInternalServerError, "api.internal"))
+	}()
+	if err := h.route(w, r); err != nil {
+		writeError(w, err)
+	}
+}
+
+// LogPanic writes a panic that was recovered in this goroutine, and where it was.
+// Each line is an entry of its own, because the logger may not allow line breaks.
+func LogPanic(l *log.Logger, where string, v any) {
+	l.Printf("panic in %s: %v", where, v)
+	for line := range strings.Lines(string(debug.Stack())) {
+		l.Print(line)
+	}
+}
+
+func (h *handler) route(w *response, r *http.Request) error {
+	// For the whole body, also if we refuse the request without looking at it:
+	// net/http reads what is left of it before it answers.
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(h.bodyTimeout))
+	if r.Header.Get(protocolHeader) != strconv.Itoa(Protocol) {
+		return &Error{Code: http.StatusBadRequest, Msgs: Messages(ErrProtocol)}
+	}
+	rt, ok := routes[r.URL.Path]
+	if !ok {
+		return Fail(http.StatusNotFound, "api.not_found", r.URL.Path)
+	}
+	if r.Method != rt.method {
+		w.Header().Set("Allow", rt.method)
+		return Fail(http.StatusMethodNotAllowed, "api.method", r.URL.Path, r.Method)
+	}
+	who, ok := r.Context().Value(peerKey{}).(peer)
+	if !ok || who.err != nil {
+		h.log.Printf("unknown peer: %v", who.err)
+		return Fail(http.StatusForbidden, "api.unknown_peer")
+	}
+	body, err := h.readBody(w, r)
+	if err != nil {
+		return err
+	}
+	return rt.serve(h, w, &request{Request: r, user: accountName(who.uid), body: body})
+}
+
+func (h *handler) readBody(w *response, r *http.Request) ([]byte, error) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return nil, Fail(http.StatusRequestEntityTooLarge, "api.too_large")
+	}
+	if err != nil {
+		return nil, Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+	}
+	// There is nothing left to read, and it would cancel a long request.
+	http.NewResponseController(w).SetReadDeadline(time.Time{})
+	return body, nil
+}
+
+func (r *request) decode(v any) error {
+	if err := json.Unmarshal(r.body, v); err != nil {
+		return Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v) // it fails only if the client left
+}
+
+// writeError answers with the status of err if it is an *Error. Any other with a
+// translation is a request that the server cannot fulfil in its current state.
+func writeError(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	var e *Error
+	if errors.As(err, &e) {
+		code = e.Code
+	} else if translatable(err) {
+		code = http.StatusConflict
+	}
+	writeJSON(w, code, errorResponse{Errors: Messages(err)})
+}
+
+func action(do func(Backend, string) error) func(*handler, *response, *request) error {
+	return func(h *handler, w *response, r *request) error {
+		if err := do(h.b, r.user); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+}
+
+// stopping is action for what takes options.
+func stopping(do func(Backend, string, StopOptions) error) func(*handler, *response, *request) error {
+	return func(h *handler, w *response, r *request) error {
+		var o StopOptions
+		if err := r.decode(&o); err != nil {
+			return err
+		}
+		if !validID(o.ID) {
+			return Fail(http.StatusBadRequest, "api.bad_request", "id")
+		}
+		return action(func(b Backend, user string) error { return do(b, user, o) })(h, w, r)
+	}
+}
+
+func (h *handler) cancel(w *response, r *request) error {
+	var req cancelRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if err := h.b.Cancel(r.user, req.ID); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *handler) kill(w *response, r *request) error {
+	var o KillOptions
+	if err := r.decode(&o); err != nil {
+		return err
+	}
+	if !validID(o.Restart) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "restart")
+	}
+	k, err := h.b.Kill(r.user, o)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, k)
+	return nil
+}
+
+func (h *handler) status(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, h.b.Status(v.Get("players") == "yes"))
+	return nil
+}
+
+func (h *handler) command(w *response, r *request) error {
+	var req commandRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	lines, err := h.b.Command(r.user, req.Line)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, commandResponse{Lines: append([]string{}, lines...)})
+	return nil
+}
+
+func (h *handler) setup(w *response, r *request) error {
+	var req SetupRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	enc, rc := json.NewEncoder(w), http.NewResponseController(w)
+	send := func(p Progress) {
+		if !w.begun {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+		}
+		enc.Encode(p)
+		rc.Flush()
+	}
+	err := h.b.Setup(r.Context(), r.user, req, send)
+	if err != nil && !w.begun {
+		return err // with its own status
+	}
+	msgs := Messages(err)
+	for i, m := range msgs {
+		send(Progress{Error: m, Done: i == len(msgs)-1})
+	}
+	if err == nil {
+		send(Progress{Done: true})
+	}
+	return nil
+}
+
+// query returns the parameters of a request.
+func (r *request) query() (url.Values, error) {
+	v, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+	}
+	return v, nil
+}
+
+// cursor reads what cursorParams wrote.
+func cursor(v url.Values) (logs.Cursor, error) {
+	offset, err := strconv.ParseInt(v.Get("offset"), 10, 64)
+	if err != nil {
+		return logs.Cursor{}, Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+	}
+	return logs.Cursor{File: v.Get("file"), Offset: offset, ID: v.Get("id")}, nil
+}
+
+func cursorParams(c logs.Cursor) url.Values {
+	return url.Values{"file": {c.File}, "offset": {strconv.FormatInt(c.Offset, 10)}, "id": {c.ID}}
+}
+
+// query reads what queryParams wrote.
+func query(v url.Values) logs.Query { return logs.Query{Text: v.Get("text"), Level: v.Get("level")} }
+
+func queryParams(q logs.Query) url.Values {
+	return url.Values{"text": {q.Text}, "level": {q.Level}}
+}
+
+// untilClosing returns a context that ends if the client leaves or the server
+// shuts down.
+func (h *handler) untilClosing(r *request) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(h.closing, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
+func (h *handler) logs(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	limit, err := strconv.Atoi(v.Get("limit"))
+	if err != nil {
+		return Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+	}
+	var before *logs.Cursor
+	if v.Has("file") {
+		c, err := cursor(v)
+		if err != nil {
+			return err
+		}
+		before = &c
+	}
+	ctx, cancel := h.untilClosing(r)
+	defer cancel()
+	page, err := h.b.Logs(ctx, before, query(v), limit)
+	if err != nil && h.closing.Err() != nil {
+		return Fail(http.StatusServiceUnavailable, "api.interrupted")
+	}
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, page)
+	return nil
+}
+
+func (h *handler) follow(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	from, err := cursor(v)
+	if err != nil {
+		return err
+	}
+	h.stream(w, r, func(ctx context.Context, emit func(logs.Line) error) error { return h.b.Follow(ctx, from, emit) })
+	return nil
+}
+
+func (h *handler) search(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	h.stream(w, r, func(ctx context.Context, emit func(logs.Line) error) error {
+		return h.b.SearchLogs(ctx, query(v), emit)
+	})
+	return nil
+}
+
+// stream sends the lines that run emits. emit does not return until the line is in
+// the socket, so a client that does not read holds run instead of filling memory.
+func (h *handler) stream(w *response, r *request, run func(context.Context, func(logs.Line) error) error) {
+	ctx, cancel := h.untilClosing(r)
+	defer cancel()
+	enc, rc := json.NewEncoder(w), http.NewResponseController(w)
+	// Writing to a client that does not read would not end.
+	defer context.AfterFunc(ctx, func() { rc.SetWriteDeadline(time.Now()) })()
+
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	rc.Flush() // the first line can take hours
+	err := run(ctx, func(l logs.Line) error {
+		if err := enc.Encode(streamed{Line: &l}); err != nil {
+			return err
+		}
+		return rc.Flush()
+	})
+	if ctx.Err() == nil {
+		enc.Encode(streamed{Errors: Messages(err), Done: true})
+	}
+}

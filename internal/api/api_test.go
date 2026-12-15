@@ -1,0 +1,613 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/user"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// shortDir is a temporary directory whose path leaves room for a socket: macOS
+// limits them to 104 bytes and t.TempDir includes the name of the test.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "api")
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// fakeBackend records its calls and answers with its functions.
+type fakeBackend struct {
+	mu     sync.Mutex
+	calls  []string
+	status Status
+	act    func(name string) error
+	lines  []string
+	setup  func(ctx context.Context, r SetupRequest, on func(Progress)) error
+	logs   func(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
+	follow func(ctx context.Context, emit func(logs.Line) error) error // also for searches
+}
+
+func (b *fakeBackend) called(format string, args ...any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, fmt.Sprintf(format, args...))
+}
+
+func (b *fakeBackend) seen() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.calls)
+}
+
+func (b *fakeBackend) do(name, user string) error {
+	b.called("%s by %s", name, user)
+	if b.act != nil {
+		return b.act(name)
+	}
+	return nil
+}
+
+func (b *fakeBackend) Status(players bool) Status {
+	st := b.status
+	st.PlayersAsked = players
+	return st
+}
+
+func (b *fakeBackend) Start(user string) error { return b.do("start", user) }
+func (b *fakeBackend) Stop(user string, o StopOptions) error {
+	return b.do("stop "+options(o), user)
+}
+func (b *fakeBackend) Restart(user string, o StopOptions) error {
+	return b.do("restart "+options(o), user)
+}
+func options(o StopOptions) string                  { return fmt.Sprint(o.ID, " ", o.Now, " ", o.Started.UnixNano()) }
+func (b *fakeBackend) Cancel(user, id string) error { return b.do("cancel "+id, user) }
+func (b *fakeBackend) Kill(user string, o KillOptions) (Killed, error) {
+	k := Killed{Outcome: Ended}
+	if o.Restart == "b-2" {
+		k.Outcome = Forced
+	}
+	return k, b.do("kill "+o.Started.UTC().Format(time.RFC3339Nano)+" "+o.Restart, user)
+}
+func (b *fakeBackend) Command(user, line string) ([]string, error) {
+	return b.lines, b.do("command "+line, user)
+}
+func (b *fakeBackend) Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error {
+	b.called("setup by %s", user)
+	return b.setup(ctx, r, on)
+}
+
+// syncBuffer is a log that can be read while it is written.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+type service struct {
+	socket string
+	srv    *http.Server
+	log    *syncBuffer
+}
+
+func serve(t *testing.T, b Backend) *service {
+	t.Helper()
+	s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
+	s.srv = NewServer(b, log.New(s.log, "", 0))
+	s.listen(t)
+	return s
+}
+
+func (s *service) listen(t *testing.T) {
+	t.Helper()
+	l, err := net.Listen("unix", s.socket)
+	must(t, err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.srv.Serve(l)
+	}()
+	t.Cleanup(func() {
+		s.srv.Close()
+		<-done
+	})
+}
+
+// raw sends a request written by hand and returns the answer.
+func (s *service) raw(t *testing.T, method, path, body string, header map[string]string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, "http://mcsctl"+path, strings.NewReader(body))
+	must(t, err)
+	req.Header.Set("Mcsctl-Protocol", "1")
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", s.socket)
+	}}
+	resp, err := tr.RoundTrip(req)
+	must(t, err)
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	must(t, err)
+	return resp, string(data)
+}
+
+type typedError struct{ key string }
+
+func (e typedError) Error() string         { return e.key }
+func (e typedError) Message() i18n.Message { return i18n.Message{Key: e.key} }
+
+func me(t *testing.T) string {
+	t.Helper()
+	if u, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil {
+		return u.Username
+	}
+	return strconv.Itoa(os.Getuid())
+}
+
+func TestStatusRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	want := Status{
+		Phase: "failed", Reason: i18n.Message{Key: "supervisor.crashed", Args: []string{"1"}},
+		Loader: "fabric", GameVersion: "26.3", Since: at, Started: at.Add(-time.Second), Configured: true,
+		Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}}, RSSBytes: 1, MaxHeapBytes: 2,
+		Warnings: []i18n.Message{{Key: "config.unknown_setting", Args: []string{"x"}}},
+		History:  []state.Event{{At: at, User: "ana", Action: "stop", Detail: "d"}},
+		Version:  "1.2.3", StopStep: "world",
+		Operation: &Operation{ID: "x", Name: "stop", User: "ana", Since: at, Step: StepWarning, Until: at.Add(time.Second), Cancellable: true},
+	}
+	b := &fakeBackend{status: want}
+	s := serve(t, b)
+	got, err := Dial(s.socket).Status(t.Context())
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	want.PlayersAsked = true
+	if got, err = Dial(s.socket).StatusWithPlayers(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	b.status = Status{Phase: "stopped"}
+	got, err = Dial(s.socket).Status(t.Context())
+	if err != nil || !reflect.DeepEqual(got, b.status) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, b.status)
+	}
+}
+
+func TestActions(t *testing.T) {
+	b := &fakeBackend{lines: []string{"one", "two"}}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	must(t, c.Start(t.Context()))
+	must(t, c.Stop(t.Context(), StopOptions{}))
+	at := time.Date(2026, 1, 2, 3, 4, 5, 678901234, time.FixedZone("", 3600))
+	must(t, c.Restart(t.Context(), StopOptions{ID: "a-1", Now: true, Started: at}))
+	must(t, c.Cancel(t.Context(), "a-1"))
+	for _, restart := range []string{"b-2", ""} {
+		if k, err := c.Kill(t.Context(), KillOptions{at, restart}); err != nil || (k.Outcome == Forced) != (restart != "") {
+			t.Errorf("%q: %+v %v", restart, k, err)
+		}
+	}
+	lines, err := c.Command(t.Context(), "say <hi>")
+	if err != nil || !slices.Equal(lines, b.lines) {
+		t.Fatalf("lines %q, %v", lines, err)
+	}
+	by := " by " + me(t)
+	if got, want := b.seen(), []string{"start" + by, none("stop") + by, "restart a-1 true " + fmt.Sprint(at.UnixNano()) + by, "cancel a-1" + by, "kill 2026-01-02T02:04:05.678901234Z b-2" + by, "kill 2026-01-02T02:04:05.678901234Z " + by, "command say <hi>" + by}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+// none is that call without options.
+func none(name string) string { return name + " " + options(StopOptions{}) }
+
+// The options are always sent, even when they are the usual ones.
+func TestStopWithoutABody(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	for _, path := range []string{"/v1/stop", "/v1/restart"} {
+		if resp, body := s.raw(t, "POST", path, "", nil); resp.StatusCode != 400 || !strings.Contains(body, "api.bad_request") {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	if got := b.seen(); len(got) != 0 {
+		t.Errorf("calls %q", got)
+	}
+}
+
+// A kill answers with what it has done, and nothing else.
+func TestKillAnswer(t *testing.T) {
+	s := serve(t, &fakeBackend{})
+	resp, body := s.raw(t, "POST", "/v1/kill", `{"restart":"b-2"}`, nil)
+	if resp.StatusCode != 200 || body != `{"outcome":"forced"}`+"\n" {
+		t.Errorf("%d %q", resp.StatusCode, body)
+	}
+}
+
+func TestCancelErrors(t *testing.T) {
+	for _, want := range []error{ErrOtherOperation, ErrTooLate} {
+		s := serve(t, &fakeBackend{act: func(string) error { return want }})
+		if err := Dial(s.socket).Cancel(t.Context(), "x"); err != want {
+			t.Errorf("got %v, want %v", err, want)
+		}
+	}
+	if a, b := NewID(), NewID(); a == b || !validID(a) {
+		t.Errorf("%q %q", a, b)
+	}
+}
+
+func TestPeerUserComesFromTheKernel(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	resp, body := s.raw(t, "POST", "/v1/command", `{"line":"list","user":"mallory"}`, map[string]string{"User": "mallory", "X-User": "mallory"})
+	if resp.StatusCode != 200 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	if got, want := b.seen(), []string{"command list by " + me(t)}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+func TestUnknownAccountIsANumber(t *testing.T) {
+	if got := accountName(3_999_999_999); got != "3999999999" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestProtocolMismatch(t *testing.T) {
+	for name, version := range map[string]string{"another": "999", "none": ""} {
+		t.Run("server with "+name, func(t *testing.T) {
+			s := &service{socket: filepath.Join(shortDir(t), "s")}
+			s.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if version != "" {
+					w.Header().Set("Mcsctl-Protocol", version)
+				}
+				io.WriteString(w, "{}")
+			})}
+			s.listen(t)
+			if _, err := Dial(s.socket).Status(t.Context()); !errors.Is(err, ErrProtocol) {
+				t.Errorf("status: %v", err)
+			}
+			if err := Dial(s.socket).Setup(t.Context(), SetupRequest{}, func(Progress) {}); !errors.Is(err, ErrProtocol) {
+				t.Errorf("setup: %v", err)
+			}
+		})
+		t.Run("client with "+name, func(t *testing.T) {
+			b := &fakeBackend{}
+			s := serve(t, b)
+			resp, body := s.raw(t, "POST", "/v1/stop", "", map[string]string{"Mcsctl-Protocol": version})
+			if resp.StatusCode != 400 || resp.Header.Get("Mcsctl-Protocol") != "1" || !strings.Contains(body, "api.protocol") {
+				t.Errorf("%d %v %s", resp.StatusCode, resp.Header, body)
+			}
+			if b.seen() != nil {
+				t.Errorf("the request went through: %q", b.seen())
+			}
+		})
+	}
+}
+
+func TestClientErrors(t *testing.T) {
+	dir := shortDir(t)
+	socket := filepath.Join(dir, "s")
+	if _, err := Dial(socket).Status(t.Context()); !errors.Is(err, ErrNoDaemon) {
+		t.Errorf("no socket: %v", err)
+	}
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket})
+	must(t, err)
+	l.SetUnlinkOnClose(false)
+	l.Close()
+	if _, err := Dial(socket).Status(t.Context()); !errors.Is(err, ErrNoDaemon) {
+		t.Errorf("nobody behind the socket: %v", err)
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root has permission for everything")
+	}
+	must(t, os.Chmod(dir, 0))
+	defer os.Chmod(dir, 0o700)
+	if _, err := Dial(socket).Status(t.Context()); !errors.Is(err, ErrPermission) {
+		t.Errorf("no permission: %v", err)
+	}
+}
+
+func TestErrorsKeepEveryPart(t *testing.T) {
+	b := &fakeBackend{act: func(string) error {
+		return fmt.Errorf("context: %w", errors.Join(typedError{"supervisor.not_running"}, typedError{"supervisor.stopping"}, errors.New("plain 100%")))
+	}}
+	s := serve(t, b)
+	err := Dial(s.socket).Start(t.Context())
+	want := []i18n.Message{{Key: "supervisor.not_running"}, {Key: "supervisor.stopping"}, {Key: "error.other", Args: []string{"plain 100%"}}}
+	if got := Messages(err); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if want := "the server is not running; the server is stopping; plain 100%"; err == nil || err.Error() != want {
+		t.Errorf("got %q, want %q", err, want)
+	}
+}
+
+func TestErrorCodes(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		code int
+	}{
+		{&Error{Code: 409, Msgs: []i18n.Message{{Key: "x"}}}, 409},
+		{fmt.Errorf("w: %w", &Error{Code: 400, Msgs: []i18n.Message{{Key: "x"}}}), 400},
+		{typedError{"supervisor.not_running"}, 409},
+		{errors.New("disk on fire"), 500},
+	} {
+		s := serve(t, &fakeBackend{act: func(string) error { return tt.err }})
+		if resp, body := s.raw(t, "POST", "/v1/start", "", nil); resp.StatusCode != tt.code {
+			t.Errorf("%v: %d %s, want %d", tt.err, resp.StatusCode, body, tt.code)
+		}
+	}
+}
+
+func TestRejectedRequests(t *testing.T) {
+	b := &fakeBackend{setup: func(context.Context, SetupRequest, func(Progress)) error { return nil }}
+	s := serve(t, b)
+	for _, tt := range []struct {
+		method, path, body string
+		code               int
+		key                string
+	}{
+		{"GET", "/", "", 404, "api.not_found"},
+		{"GET", "/v1/status/", "", 404, "api.not_found"},
+		{"POST", "/v2/stop", "", 404, "api.not_found"},
+		{"POST", "/v1/../v1//stop", "", 404, "api.not_found"},
+		{"POST", "/v1/status", "", 405, "api.method"},
+		{"GET", "/v1/stop", "", 405, "api.method"},
+		{"DELETE", "/v1/setup", "", 405, "api.method"},
+		{"BREW", "/v1/command", "", 405, "api.method"},
+		{"POST", "/v1/command", "", 400, "api.bad_request"},
+		{"POST", "/v1/command", `{"line":`, 400, "api.bad_request"},
+		{"POST", "/v1/command", `{"line":5}`, 400, "api.bad_request"},
+		{"POST", "/v1/command", `{"line":"list"}{"line":"stop"}`, 400, "api.bad_request"},
+		{"POST", "/v1/setup", `[]`, 400, "api.bad_request"},
+		{"POST", "/v1/stop", `{"now":"yes"}`, 400, "api.bad_request"},
+		{"POST", "/v1/stop", `{"id":"a b"}`, 400, "api.bad_request"},
+		{"POST", "/v1/restart", `{"id":"` + strings.Repeat("x", 65) + `"}`, 400, "api.bad_request"},
+		{"POST", "/v1/cancel", "", 400, "api.bad_request"},
+		{"GET", "/v1/cancel", "", 405, "api.method"},
+		{"POST", "/v1/command", `{"line":"` + strings.Repeat("x", maxBody) + `"}`, 413, "api.too_large"},
+		{"POST", "/v1/stop", strings.Repeat("x", maxBody+1), 413, "api.too_large"},
+	} {
+		resp, body := s.raw(t, tt.method, tt.path, tt.body, nil)
+		if resp.StatusCode != tt.code || !strings.Contains(body, tt.key) || resp.Header.Get("Mcsctl-Protocol") != "1" {
+			t.Errorf("%s %s: %d %v %.200s, want %d %s", tt.method, tt.path, resp.StatusCode, resp.Header, body, tt.code, tt.key)
+		}
+		if tt.code == 405 && resp.Header.Get("Allow") == "" {
+			t.Errorf("%s %s: no Allow header", tt.method, tt.path)
+		}
+	}
+	if b.seen() != nil {
+		t.Errorf("some request went through: %q", b.seen())
+	}
+}
+
+func TestSlowRequestsAreCut(t *testing.T) {
+	s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
+	s.srv = NewServer(&fakeBackend{}, log.New(s.log, "", 0))
+	if s.srv.ReadHeaderTimeout <= 0 || s.srv.MaxHeaderBytes <= 0 {
+		t.Error("headers have no limits")
+	}
+	if s.srv.WriteTimeout != 0 || s.srv.ReadTimeout != 0 {
+		t.Error("a limit on the whole exchange would cut the long answers")
+	}
+	s.srv.ReadHeaderTimeout = 20 * time.Millisecond
+	s.listen(t)
+	conn, err := net.Dial("unix", s.socket)
+	must(t, err)
+	defer conn.Close()
+	io.WriteString(conn, "GET /v1/status HTTP/1.1\r\nHost: x\r\n")
+	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	if _, err := io.ReadAll(conn); err != nil {
+		t.Errorf("the server did not hang up: %v", err)
+	}
+}
+
+func TestPanicGives500(t *testing.T) {
+	b := &fakeBackend{act: func(name string) error {
+		if name == "start" {
+			panic("boom")
+		}
+		return nil
+	}}
+	s := serve(t, b)
+	resp, body := s.raw(t, "POST", "/v1/start", "", nil)
+	if resp.StatusCode != 500 || !strings.Contains(body, "api.internal") || resp.Header.Get("Mcsctl-Protocol") != "1" {
+		t.Errorf("%d %v %s", resp.StatusCode, resp.Header, body)
+	}
+	if log := s.log.String(); !strings.Contains(log, "boom") || !strings.Contains(log, "/v1/start") {
+		t.Errorf("not logged: %q", log)
+	}
+	must(t, Dial(s.socket).Stop(t.Context(), StopOptions{}))
+}
+
+func TestSetupStreams(t *testing.T) {
+	received := make(chan struct{})
+	b := &fakeBackend{setup: func(_ context.Context, r SetupRequest, on func(Progress)) error {
+		if r.Admin != "Ana" || !r.AcceptEULA || r.Memory != "2G" || r.Version != "26.3" || r.Loader != "fabric" {
+			return fmt.Errorf("request %+v", r)
+		}
+		on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+		<-received // the client must get the line before the end
+		on(Progress{Warning: i18n.Message{Key: "error.other", Args: []string{"careful"}}})
+		return nil
+	}}
+	s := serve(t, b)
+	var got []Progress
+	err := Dial(s.socket).Setup(t.Context(), SetupRequest{Loader: "fabric", Version: "26.3", Memory: "2G", AcceptEULA: true, Admin: "Ana"}, func(p Progress) {
+		if got = append(got, p); len(got) == 1 {
+			close(received)
+		}
+	})
+	must(t, err)
+	want := []Progress{
+		{Step: i18n.Message{Key: "fabric.step.game"}},
+		{Warning: i18n.Message{Key: "error.other", Args: []string{"careful"}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestSetupErrors(t *testing.T) {
+	failure := errors.Join(typedError{"supervisor.not_running"}, errors.New("disk"))
+	want := []i18n.Message{{Key: "supervisor.not_running"}, {Key: "error.other", Args: []string{"disk"}}}
+	for name, steps := range map[string]int{"before any step": 0, "after a step": 1} {
+		t.Run(name, func(t *testing.T) {
+			s := serve(t, &fakeBackend{setup: func(_ context.Context, _ SetupRequest, on func(Progress)) error {
+				for range steps {
+					on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+				}
+				return failure
+			}})
+			n := 0
+			err := Dial(s.socket).Setup(t.Context(), SetupRequest{}, func(Progress) { n++ })
+			if got := Messages(err); !reflect.DeepEqual(got, want) || n != steps {
+				t.Errorf("%d steps and %v, want %d and %v", n, got, steps, want)
+			}
+		})
+	}
+}
+
+func TestSetupInterrupted(t *testing.T) {
+	s := serve(t, &fakeBackend{setup: func(_ context.Context, _ SetupRequest, on func(Progress)) error {
+		on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+		panic("boom")
+	}})
+	if err := Dial(s.socket).Setup(t.Context(), SetupRequest{}, func(Progress) {}); !errors.Is(err, ErrInterrupted) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestCancelledRequest(t *testing.T) {
+	entered, leave := make(chan struct{}), make(chan struct{})
+	s := serve(t, &fakeBackend{act: func(string) error { close(entered); <-leave; return nil }})
+	defer close(leave)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { <-entered; cancel() }()
+	if err := Dial(s.socket).Stop(ctx, StopOptions{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// TestStalledBodies sends headers that promise a body, and then nothing.
+func TestStalledBodies(t *testing.T) {
+	for _, length := range []string{"Content-Length: 1000", "Transfer-Encoding: chunked"} {
+		for _, tt := range []struct{ name, request, protocol, code string }{
+			{"accepted", "POST /v1/command", "1", "400"},
+			{"wrong protocol", "POST /v1/command", "9", "400"},
+			{"unknown path", "POST /nothing", "1", "404"},
+			{"wrong method", "DELETE /v1/stop", "1", "405"},
+		} {
+			t.Run(length+" "+tt.name, func(t *testing.T) {
+				b := &fakeBackend{}
+				s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
+				s.srv = NewServer(b, log.New(s.log, "", 0))
+				s.srv.Handler.(*handler).bodyTimeout = 50 * time.Millisecond
+				closed := make(chan struct{})
+				s.srv.ConnState = func(_ net.Conn, st http.ConnState) {
+					if st == http.StateClosed { // the last thing its goroutine does
+						close(closed)
+					}
+				}
+				s.listen(t)
+				conn, err := net.Dial("unix", s.socket)
+				must(t, err)
+				defer conn.Close()
+				fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: x\r\nMcsctl-Protocol: %s\r\n%s\r\n\r\n", tt.request, tt.protocol, length)
+				conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+				answer, err := io.ReadAll(conn) // until the server hangs up
+				if err != nil || !strings.HasPrefix(string(answer), "HTTP/1.1 "+tt.code) {
+					t.Errorf("got %q, %v", answer, err)
+				}
+				select {
+				case <-closed:
+				case <-time.After(10 * time.Second):
+					t.Error("the connection is still open in the server")
+				}
+				if b.seen() != nil {
+					t.Errorf("calls %q", b.seen())
+				}
+			})
+		}
+	}
+}
+
+func TestLongAnswerOutlivesTheBodyLimit(t *testing.T) {
+	const limit = 30 * time.Millisecond
+	b := &fakeBackend{setup: func(ctx context.Context, _ SetupRequest, on func(Progress)) error {
+		for range 5 {
+			select {
+			case <-ctx.Done():
+				return errors.New("cancelled")
+			case <-time.After(limit):
+			}
+			on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+		}
+		return ctx.Err()
+	}}
+	s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
+	s.srv = NewServer(b, log.New(s.log, "", 0))
+	s.srv.Handler.(*handler).bodyTimeout = limit
+	s.listen(t)
+	must(t, Dial(s.socket).Setup(t.Context(), SetupRequest{}, func(Progress) {}))
+}
+
+// Without a body net/http is already waiting for the client to leave when the
+// limit is set, and would take it for that.
+func TestLongRequestWithoutBodyIsNotCancelled(t *testing.T) {
+	const limit = 30 * time.Millisecond
+	s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
+	s.srv = NewServer(&fakeBackend{act: func(string) error { time.Sleep(4 * limit); return nil }}, log.New(s.log, "", 0))
+	inner := s.srv.Handler.(*handler)
+	inner.bodyTimeout = limit
+	ended := make(chan error, 1)
+	s.srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner.ServeHTTP(w, r)
+		ended <- r.Context().Err()
+	})
+	s.listen(t)
+	must(t, Dial(s.socket).Stop(t.Context(), StopOptions{}))
+	if err := <-ended; err != nil {
+		t.Errorf("the request was cancelled: %v", err)
+	}
+}

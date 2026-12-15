@@ -1,0 +1,160 @@
+package tui
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/present"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+// operation is a change that was asked for and has not finished. The service does it:
+// leaving does not stop it.
+type operation struct {
+	id      int
+	name    string // as in its messages
+	service string // its ID there, if it has one
+	since   time.Time
+}
+
+type doneMsg struct {
+	id     int
+	killed api.Killed // if it is a kill
+	err    error
+}
+
+// operate asks the service for something. id is the one that it has there, if it has.
+func (m *model) operate(name, id string, do func(context.Context) (api.Killed, error)) tea.Cmd {
+	m.opCount++
+	op := operation{m.opCount, name, id, m.now()}
+	m.ops = append(m.ops, op)
+	m.note.text = ""
+	ctx := m.ctx
+	ask := func() tea.Msg {
+		k, err := do(ctx)
+		return doneMsg{op.id, k, err}
+	}
+	return tea.Batch(ask, m.poll())
+}
+
+// waiting reports whether there is no answer yet to what was asked with that ID.
+func (m *model) waiting(id string) bool {
+	return id != "" && slices.ContainsFunc(m.ops, func(op operation) bool { return op.service == id })
+}
+
+func (m *model) done(msg doneMsg) tea.Cmd {
+	i := slices.IndexFunc(m.ops, func(op operation) bool { return op.id == msg.id })
+	if i < 0 {
+		return nil
+	}
+	op := m.ops[i]
+	m.ops = slices.Delete(m.ops, i, i+1)
+	var say tea.Cmd
+	switch f := m.following; {
+	case op.name == "start" && msg.err == nil:
+		say = m.good(m.p.T("cli.running"))
+	case op.name == "start":
+		m.fail(msg.err)
+	case op.name == "kill" && f != nil:
+		f.killed(m, msg.killed, msg.err)
+	case f != nil && f.id == op.service:
+		f.answered(m, msg.err)
+	} // and if it is not followed, what took its place is
+	return tea.Batch(say, m.poll())
+}
+
+// note is the result of the last thing that was done. The bad ones stay until something
+// else is done, or Esc.
+type note struct {
+	id        int // only the timer of the last one counts
+	text      string
+	bad, warn bool
+	copied    bool // it is about the clipboard
+}
+
+type noteMsg int
+
+func (m *model) good(text string) tea.Cmd { return m.tell(note{text: text}, m.t.note) }
+
+// tell shows a note for some time.
+func (m *model) tell(n note, d time.Duration) tea.Cmd {
+	n.id = m.note.id + 1
+	m.note = n
+	return tea.Tick(d, func(time.Time) tea.Msg { return noteMsg(n.id) })
+}
+
+func (m *model) fail(err error) {
+	m.note = note{id: m.note.id + 1, text: m.explain(err), bad: true}
+}
+
+// explain says the same as the command line.
+func (m *model) explain(err error) string {
+	var parts []string
+	for _, msg := range api.Messages(err) {
+		parts = append(parts, plain(m.p.M(msg)))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// notices are the rows between the frame and the keys, most at the most.
+func (m *model) notices(w, most int) []string {
+	var rows []string
+	add := func(mark, text string) {
+		for i, row := range wrap(text, w-2) {
+			if i > 0 {
+				mark = " "
+			}
+			rows = append(rows, mark+" "+row)
+		}
+	}
+	if m.leaving {
+		add(m.look.yellow.Render("…"), m.p.T("tui.leaving", alwaysKeys.shown(quit)))
+	}
+	if len(m.console.queue) > 0 && (m.leaving || m.screen == console) {
+		add(m.look.yellow.Render("…"), fit(m.p.T("tui.queue", m.console.waiting()), w-2))
+	}
+	// The status has been given up, but there is something else to look at.
+	if m.screen == console && m.failures > 1 && len(m.console.log.lines) > 0 {
+		add(m.look.red.Render("✗"), m.explain(m.err))
+	}
+	if text := m.note.text; text != "" {
+		mark := m.look.green.Render("✓")
+		if m.note.bad {
+			mark = m.look.red.Render("✗")
+		} else if m.note.warn {
+			mark = m.look.yellow.Render("!")
+		}
+		if m.note.copied {
+			text += " " + m.notPasted()
+		}
+		add(mark, text)
+	}
+	// What stops Minecraft is said at the top.
+	if i := slices.IndexFunc(m.ops, func(op operation) bool { return op.name == "start" }); i >= 0 {
+		add(m.look.yellow.Render("…"), m.p.T("cli.starting")+" · "+present.Duration(m.now().Sub(m.ops[i].since), " "))
+	}
+	if len(rows) > most {
+		rows = rows[:most]
+		rows[most-1] = fit(rows[most-1], w-2) + " …"
+	}
+	return rows
+}
+
+// lateRestart returns the ID of the restart that waits for Minecraft to stop, if there is
+// one.
+func (m *model) lateRestart() string {
+	if op := m.st.Operation; op != nil && op.Name == "restart" && op.Step == api.StepStopping {
+		return op.ID
+	}
+	return ""
+}
+
+// alive reports whether there is a Minecraft to stop, or there may be.
+func (m *model) alive() bool {
+	return m.phase() != supervisor.Stopped && m.phase() != supervisor.Failed
+}

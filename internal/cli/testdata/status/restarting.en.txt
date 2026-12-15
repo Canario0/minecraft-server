@@ -1,0 +1,2 @@
+○ Starting   Fabric 26.3   3s
+Reason       Minecraft exited unexpectedly (exit status 1)

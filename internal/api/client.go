@@ -1,0 +1,304 @@
+package api
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"maps"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+	"syscall"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
+)
+
+const (
+	maxResponse = 8 << 20
+	maxProgress = 1 << 20 // one line
+)
+
+// Client talks to the service. Its methods are safe for concurrent use. Besides
+// ErrNoDaemon, ErrPermission, ErrProtocol and ErrInterrupted, they return an
+// *Error with what the service said.
+type Client struct{ http http.Client }
+
+// Dial returns a client for the service behind socket. It does not connect until
+// it is used.
+func Dial(socket string) *Client {
+	var d net.Dialer
+	return &Client{http: http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return d.DialContext(ctx, "unix", socket)
+		},
+		// Connecting costs nothing here, and a kept connection could be closed by
+		// the other side just when a command goes into it.
+		DisableKeepAlives: true,
+	}}}
+}
+
+// Status returns everything but the players. It costs little.
+func (c *Client) Status(ctx context.Context) (Status, error) {
+	var st Status
+	err := c.call(ctx, http.MethodGet, "/v1/status", nil, &st)
+	return st, err
+}
+
+// StatusWithPlayers is Status with the players. It can take almost a second, and if
+// there are any Minecraft writes them in its log each time.
+func (c *Client) StatusWithPlayers(ctx context.Context) (Status, error) {
+	var st Status
+	err := c.call(ctx, http.MethodGet, "/v1/status?players=yes", nil, &st)
+	return st, err
+}
+
+// Start starts Minecraft and waits until it is ready, or returns why it is not.
+func (c *Client) Start(ctx context.Context) error {
+	return c.call(ctx, http.MethodPost, "/v1/start", nil, nil)
+}
+
+// Stop tells the players, gives them some time and waits until Minecraft has stopped.
+// It goes on in the service even if ctx ends: see Cancel. If Minecraft was not running
+// it returns ErrAlreadyStopped.
+func (c *Client) Stop(ctx context.Context, o StopOptions) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/stop", o, nil))
+}
+
+// Restart is Stop and Start.
+func (c *Client) Restart(ctx context.Context, o StopOptions) error {
+	return c.call(ctx, http.MethodPost, "/v1/restart", o, nil)
+}
+
+// Cancel ends the stop or the restart called id and returns when it has ended, with
+// Minecraft as it was. It fails if that operation has ended or Minecraft has begun to stop:
+// see ErrOtherOperation and ErrTooLate.
+func (c *Client) Cancel(ctx context.Context, id string) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/cancel", cancelRequest{id}, nil))
+}
+
+// Kill ends Minecraft without saving the world, and does not wait for it. If a restart has
+// ended one Minecraft and not launched the next, it stops the restart and waits for that.
+func (c *Client) Kill(ctx context.Context, o KillOptions) (Killed, error) {
+	var k Killed
+	err := c.call(ctx, http.MethodPost, "/v1/kill", o, &k)
+	return k, err
+}
+
+// Command sends a line to the console and returns what Minecraft wrote just
+// after. Lines from other sources can slip in.
+func (c *Client) Command(ctx context.Context, line string) ([]string, error) {
+	var r commandResponse
+	err := c.call(ctx, http.MethodPost, "/v1/command", commandRequest{line}, &r)
+	return r.Lines, err
+}
+
+// Setup creates a server, calling on with each step and each warning. It goes on
+// in the service even if ctx ends.
+func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) error {
+	resp, err := c.send(ctx, http.MethodPost, "/v1/setup", r)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var failed []i18n.Message
+	lines := wholeLines(resp.Body)
+	for lines.Scan() {
+		var p Progress
+		if err := json.Unmarshal(lines.Bytes(), &p); err != nil {
+			return Fail(0, "api.bad_response", err.Error())
+		}
+		if p.Error.Key != "" {
+			failed = append(failed, p.Error)
+		}
+		if p.Step.Key != "" || p.Warning.Key != "" {
+			on(p)
+		}
+		if p.Done {
+			if failed != nil {
+				return &Error{Code: resp.StatusCode, Msgs: failed}
+			}
+			return nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return ErrInterrupted
+}
+
+// wholeLines reads lines, without the last one if it has no end: the service went away
+// while it was writing it.
+func wholeLines(r io.Reader) *bufio.Scanner {
+	lines := bufio.NewScanner(r)
+	lines.Buffer(nil, maxProgress)
+	lines.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if atEOF && bytes.IndexByte(data, '\n') < 0 {
+			return len(data), nil, nil
+		}
+		return bufio.ScanLines(data, atEOF)
+	})
+	return lines
+}
+
+// Logs returns a page of the logs: see logs.Before. Whoever shows any line must
+// pass it through logs.Sanitize. This and the next ones return logs.ErrStale when
+// the service does.
+func (c *Client) Logs(ctx context.Context, before *logs.Cursor, limit int) (logs.Page, error) {
+	return c.LogsMatching(ctx, before, logs.Query{}, limit)
+}
+
+// LogsMatching returns a page of the lines that q chooses: see logs.Matching.
+func (c *Client) LogsMatching(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error) {
+	if err := q.Check(); err != nil {
+		return logs.Page{}, err
+	}
+	v := queryParams(q)
+	if before != nil {
+		maps.Copy(v, cursorParams(*before))
+	}
+	v.Set("limit", strconv.Itoa(limit))
+	var p logs.Page
+	err := c.call(ctx, http.MethodGet, "/v1/logs?"+v.Encode(), nil, &p)
+	return p, knownError(err)
+}
+
+// Follow calls emit with the lines after from and then with each new one, until
+// ctx ends or emit fails: see logs.Follow. Lines with By are the commands that
+// someone sends meanwhile. If the service goes away it returns ErrInterrupted, and
+// the last At serves to go on.
+func (c *Client) Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error {
+	err := c.stream(ctx, "/v1/logs/follow?"+cursorParams(from).Encode(), emit)
+	return cmp.Or(err, ErrInterrupted) // it only ends well when the service does
+}
+
+// SearchLogs calls emit with each line that q chooses: see logs.Search.
+func (c *Client) SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error {
+	if err := q.Check(); err != nil {
+		return err
+	}
+	return c.stream(ctx, "/v1/logs/search?"+queryParams(q).Encode(), emit)
+}
+
+func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) error) error {
+	resp, err := c.send(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return knownError(err)
+	}
+	defer resp.Body.Close()
+	lines := wholeLines(resp.Body)
+	for lines.Scan() {
+		var s streamed
+		if err := json.Unmarshal(lines.Bytes(), &s); err != nil {
+			return Fail(0, "api.bad_response", err.Error())
+		}
+		if s.Line != nil {
+			if err := emit(*s.Line); err != nil {
+				return err
+			}
+		}
+		if s.Done && s.Errors != nil {
+			return knownError(&Error{Code: resp.StatusCode, Msgs: s.Errors})
+		}
+		if s.Done {
+			return nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return ErrInterrupted
+}
+
+// knownError makes these errors recognisable again.
+func knownError(err error) error {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped} {
+		key := Messages(known)[0].Key
+		if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == key }) {
+			return known
+		}
+	}
+	return err
+}
+
+// call sends a request and decodes the answer into out, unless it is nil.
+func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
+	resp, err := c.send(ctx, method, path, in)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if out == nil {
+		return nil
+	}
+	return readJSON(ctx, resp, out)
+}
+
+func readJSON(ctx context.Context, resp *http.Response, out any) error {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	if err != nil {
+		return transportError(ctx, err)
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return Fail(0, "api.bad_response", err.Error())
+	}
+	return nil
+}
+
+// send returns a successful response whose body the caller must close.
+func (c *Client) send(ctx context.Context, method, path string, in any) (*http.Response, error) {
+	var body io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://mcsctl"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(protocolHeader, strconv.Itoa(Protocol))
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, transportError(ctx, err)
+	}
+	if resp.Header.Get(protocolHeader) != strconv.Itoa(Protocol) {
+		resp.Body.Close()
+		return nil, ErrProtocol
+	}
+	if resp.StatusCode/100 == 2 {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	var e errorResponse
+	if err := readJSON(ctx, resp, &e); err != nil {
+		return nil, err
+	}
+	if len(e.Errors) == 0 {
+		return nil, Fail(resp.StatusCode, "api.bad_response", resp.Status)
+	}
+	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors}
+}
+
+func transportError(ctx context.Context, err error) error {
+	var op *net.OpError
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, fs.ErrPermission):
+		return ErrPermission
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED):
+		return ErrNoDaemon
+	case errors.As(err, &op) && op.Op == "dial":
+		return Fail(0, "api.cannot_connect", op.Err.Error())
+	}
+	return ErrInterrupted // it was there and went away
+}

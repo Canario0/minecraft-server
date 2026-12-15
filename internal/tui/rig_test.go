@@ -1,0 +1,479 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+const patience = 20 * time.Second
+
+func msg(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
+
+// service is a Backend in memory. Its log is one file in which a cursor counts lines.
+//
+// A test sets its fields directly only until a rig runs it. From then on the program asks
+// it things from other goroutines, so the test changes it with change.
+type service struct {
+	mu      sync.Mutex
+	st      api.Status
+	players *api.Players
+	err     error // of everything, as when there is no service
+	fails   map[string]error
+	waits   map[string]chan struct{} // what each operation waits for
+	calls   []string
+	log     []logs.Line
+	changed chan struct{}   // closed when the log or err change
+	killed  api.KillOptions // the last ones
+	saved   bool            // a kill does not have to force anything
+	outcome string          // what a kill says instead, if it is not empty
+	asked   []api.StopOptions
+	cancels []string
+	epoch   string // the name of the log; the cursors of another one are stale
+}
+
+func newService() *service {
+	return &service{
+		st: api.Status{
+			Phase: "running", Configured: true, Loader: "fabric", GameVersion: "26.3", Version: "1.0.0",
+			Since: time.Now().Add(-76 * time.Hour), Started: time.Now().Add(-77 * time.Hour), RSSBytes: 31 * (1 << 30) / 10, MaxHeapBytes: 6 << 30,
+		},
+		players: &api.Players{Online: 3, Max: 20, Names: []string{"Ana", "Luis", "Pepe"}},
+		fails:   map[string]error{}, waits: map[string]chan struct{}{}, changed: make(chan struct{}), epoch: "latest.log",
+	}
+}
+
+func (s *service) change(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f()
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+func (s *service) say(lines ...string) {
+	s.change(func() {
+		for _, l := range lines {
+			level := "INFO"
+			if strings.Contains(l, "/WARN]") {
+				level = "WARN"
+			}
+			s.log = append(s.log, logs.Line{Text: l, Level: level, At: logs.Cursor{File: s.epoch, Offset: int64(len(s.log) + 1)}})
+		}
+	})
+}
+
+func (s *service) all() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls)
+}
+
+func (s *service) called(name string) (n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.calls {
+		if c == name {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *service) do(ctx context.Context, name string) error {
+	s.mu.Lock()
+	s.calls = append(s.calls, name)
+	wait, err := s.waits[name], s.err
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if wait != nil {
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fails[name]
+}
+
+func (s *service) status(players bool) (api.Status, error) {
+	s.mu.Lock()
+	wait := s.waits["status"]
+	if !players {
+		s.calls = append(s.calls, "status")
+	}
+	s.mu.Unlock()
+	if wait != nil {
+		<-wait
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.st
+	if st.PlayersAsked = players; players {
+		s.calls = append(s.calls, "players")
+		st.Players = s.players
+	}
+	if players && s.fails["players"] != nil {
+		return st, s.fails["players"]
+	}
+	return st, s.err
+}
+
+func (s *service) Status(context.Context) (api.Status, error)            { return s.status(false) }
+func (s *service) StatusWithPlayers(context.Context) (api.Status, error) { return s.status(true) }
+func (s *service) Start(ctx context.Context) error                       { return s.do(ctx, "start") }
+func (s *service) Stop(ctx context.Context, o api.StopOptions) error {
+	s.change(func() { s.asked = append(s.asked, o) })
+	return s.do(ctx, "stop")
+}
+func (s *service) Restart(ctx context.Context, o api.StopOptions) error {
+	s.change(func() { s.asked = append(s.asked, o) })
+	return s.do(ctx, "restart")
+}
+func (s *service) Cancel(ctx context.Context, id string) error {
+	s.change(func() { s.cancels = append(s.cancels, id) })
+	return s.do(ctx, "cancel")
+}
+func (s *service) Kill(ctx context.Context, o api.KillOptions) (api.Killed, error) {
+	s.change(func() { s.killed = o })
+	err := s.do(ctx, "kill")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.outcome != "":
+		return api.Killed{Outcome: s.outcome}, err
+	case s.saved:
+		return api.Killed{Outcome: api.Ended}, err
+	}
+	return api.Killed{Outcome: api.Forced}, err
+}
+
+func (s *service) Command(ctx context.Context, line string) ([]string, error) {
+	return nil, s.do(ctx, "command "+line)
+}
+
+func (s *service) Logs(ctx context.Context, before *logs.Cursor, n int) (logs.Page, error) {
+	return s.LogsMatching(ctx, before, logs.Query{}, n)
+}
+
+func (s *service) LogsMatching(_ context.Context, before *logs.Cursor, q logs.Query, n int) (logs.Page, error) {
+	s.mu.Lock()
+	if wait := s.waits["older"]; before != nil && wait != nil {
+		s.mu.Unlock()
+		<-wait
+		s.mu.Lock()
+	}
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "logs")
+	if s.err != nil {
+		return logs.Page{}, s.err
+	}
+	end := len(s.log)
+	if before != nil {
+		s.calls = append(s.calls, "older")
+		if before.File != s.epoch {
+			return logs.Page{}, logs.ErrStale
+		}
+		if err := s.fails["older"]; err != nil {
+			return logs.Page{}, err
+		}
+		end = int(before.Offset)
+	}
+	p := logs.Page{Next: logs.Cursor{File: s.epoch, Offset: int64(end)}}
+	match := q.Matcher()
+	i := end
+	for ; i > 0 && len(p.Lines) < n; i-- {
+		if match(s.log[i-1]) {
+			p.Lines = append(p.Lines, s.log[i-1])
+		}
+	}
+	slices.Reverse(p.Lines)
+	if i > 0 {
+		p.Prev = &logs.Cursor{File: s.epoch, Offset: int64(i)}
+	}
+	return p, nil
+}
+
+func (s *service) Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error {
+	s.mu.Lock()
+	s.calls = append(s.calls, "follow")
+	if from.File != s.epoch {
+		s.mu.Unlock()
+		return logs.ErrStale
+	}
+	s.mu.Unlock()
+	for i := int(from.Offset); ; {
+		s.mu.Lock()
+		changed, err, lines, epoch := s.changed, s.err, s.log, s.epoch
+		s.mu.Unlock()
+		if err != nil {
+			return api.ErrInterrupted
+		}
+		if epoch != from.File {
+			return logs.ErrStale
+		}
+		for ; i < len(lines); i++ {
+			if err := emit(lines[i]); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// rig runs a model as Bubble Tea does, but its clock only moves when it is told to.
+type rig struct {
+	t    *testing.T
+	s    *service
+	m    *model
+	msgs chan tea.Msg
+	mu   sync.Mutex
+	time time.Time
+	quit bool
+	// copied is what was sent to the clipboard, each time.
+	copied []string
+}
+
+func newRig(t *testing.T, s *service, lang string, w, h int) *rig {
+	t.Helper()
+	return newRigOn(t, s, lang, w, h, summary)
+}
+
+func newRigOn(t *testing.T, s *service, lang string, w, h int, first screen) *rig {
+	t.Helper()
+	r := &rig{t: t, s: s, msgs: make(chan tea.Msg), time: time.Now()}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	r.m = newModel(ctx, s, i18n.New(lang), true)
+	r.m.now = func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.time }
+	r.m.t.poll, r.m.t.retry, r.m.t.batch, r.m.t.creep = 5*time.Millisecond, 5*time.Millisecond, time.Millisecond, time.Millisecond
+	r.m.t.typing = 0 // the clock of the tests only moves when they say: see TestWhatIsWrittenWithTheTwoIsNotForTheConsole
+	r.m.screen = first
+	r.run(r.m.Init())
+	r.send(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	r.send(tea.WindowSizeMsg{Width: w, Height: h})
+	return r
+}
+
+func (r *rig) run(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	go func() {
+		switch m := cmd().(type) {
+		case nil:
+		case tea.BatchMsg:
+			for _, c := range m {
+				r.run(c)
+			}
+		default:
+			select {
+			case r.msgs <- m:
+			case <-r.t.Context().Done():
+			}
+		}
+	}()
+}
+
+func (r *rig) send(m tea.Msg) {
+	if _, ok := m.(tea.QuitMsg); ok {
+		r.quit = true
+		return
+	}
+	// The library does not export it.
+	if kind := reflect.TypeOf(m); kind != nil && kind.Name() == "setClipboardMsg" {
+		r.copied = append(r.copied, reflect.ValueOf(m).String())
+		return
+	}
+	_, cmd := r.m.Update(m)
+	r.run(cmd)
+}
+
+func (r *rig) pass(d time.Duration) { r.mu.Lock(); defer r.mu.Unlock(); r.time = r.time.Add(d) }
+
+// idle lets the model work for a moment.
+func (r *rig) idle(d time.Duration) {
+	for end := time.After(d); ; {
+		select {
+		case m := <-r.msgs:
+			r.send(m)
+		case <-end:
+			return
+		}
+	}
+}
+
+func (r *rig) until(what string, cond func() bool) {
+	r.t.Helper()
+	for end := time.After(patience); !cond(); {
+		select {
+		case m := <-r.msgs:
+			r.send(m)
+		case <-time.After(time.Millisecond):
+		case <-end:
+			r.t.Fatalf("never: %s\n%s\ncalls %v", what, r.text(), r.s.all())
+		}
+	}
+}
+
+// says is whether the view has text, maybe in several rows.
+func (r *rig) says(text string) bool {
+	view := r.text()
+	var words []string
+	for _, f := range strings.Fields(view) {
+		if f != "│" {
+			words = append(words, f)
+		}
+	}
+	return strings.Contains(view, text) || strings.Contains(strings.Join(words, " "), text)
+}
+
+func (r *rig) shows(text ...string) {
+	r.t.Helper()
+	for _, s := range text {
+		r.until("shows "+s, func() bool { return r.says(s) })
+	}
+}
+
+func (r *rig) hides(text string) {
+	r.t.Helper()
+	r.until("hides "+text, func() bool { return !r.says(text) })
+}
+
+func press(name string) tea.KeyPressMsg {
+	switch name {
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "up":
+		return tea.KeyPressMsg{Code: tea.KeyUp}
+	case "down":
+		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "shift+tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	case "shift+up":
+		return tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModShift}
+	case "shift+down":
+		return tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift}
+	case "pgup":
+		return tea.KeyPressMsg{Code: tea.KeyPgUp}
+	case "pgdown":
+		return tea.KeyPressMsg{Code: tea.KeyPgDown}
+	case "end":
+		return tea.KeyPressMsg{Code: tea.KeyEnd}
+	}
+	if c, ok := strings.CutPrefix(name, "ctrl+"); ok {
+		return tea.KeyPressMsg{Code: rune(c[0]), Mod: tea.ModCtrl}
+	}
+	c, _ := utf8.DecodeRuneInString(name)
+	return tea.KeyPressMsg{Code: c, Text: name}
+}
+
+func (r *rig) keys(names ...string) {
+	for _, n := range names {
+		r.send(press(n))
+	}
+}
+
+// leaves goes from any tab to the summary.
+func (r *rig) leaves() { r.keys("shift+tab", "1") }
+
+func (r *rig) types(text string) {
+	for _, c := range text {
+		r.keys(string(c))
+	}
+}
+
+func (r *rig) raw() string { return r.m.View().Content }
+func (r *rig) text() string {
+	text := ansi.Strip(r.raw())
+	for _, word := range strings.Fields(text) {
+		if strings.HasPrefix(word, "tui.") || strings.HasPrefix(word, "cli.") {
+			r.t.Errorf("without its text: %s", word)
+		}
+	}
+	return text
+}
+
+// find returns the first place where text is.
+func (r *rig) find(text string) (x, y int) {
+	r.t.Helper()
+	for y, l := range strings.Split(r.text(), "\n") {
+		if before, _, ok := strings.Cut(l, text); ok {
+			return ansi.StringWidth(before), y
+		}
+	}
+	r.t.Fatalf("no %q in\n%s", text, r.text())
+	return 0, 0
+}
+
+func (r *rig) down(x, y int) { r.send(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}) }
+func (r *rig) move(x, y int) { r.send(tea.MouseMotionMsg{X: x, Y: y, Button: tea.MouseLeft}) }
+func (r *rig) up(x, y int)   { r.send(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft}) }
+
+// click presses the left button on the first place where text is, and releases it.
+func (r *rig) click(text string) {
+	r.t.Helper()
+	x, y := r.find(text)
+	r.down(x, y)
+	r.up(x, y)
+}
+
+// fits fails if the view is bigger than the terminal.
+func (r *rig) fits(w, h int) {
+	r.t.Helper()
+	lines := strings.Split(r.text(), "\n")
+	if len(lines) > max(h, 1) {
+		r.t.Errorf("%d lines in %dx%d", len(lines), w, h)
+	}
+	for _, l := range lines {
+		if ansi.StringWidth(l) > w || ansi.StringWidthWc(l) > w {
+			r.t.Errorf("too wide for %dx%d: %q", w, h, l)
+		}
+	}
+}
+
+func info(format string, args ...any) string {
+	return "[18:41:07] [Server thread/INFO]: " + fmt.Sprintf(format, args...)
+}
+
+func numbered(from, to int) (lines []string) {
+	for i := from; i < to; i++ {
+		lines = append(lines, info("line %06d.", i))
+	}
+	return lines
+}
+
+func event(ago time.Duration, user, action, detail string) state.Event {
+	return state.Event{At: time.Now().Add(-ago), User: user, Action: action, Detail: detail}
+}

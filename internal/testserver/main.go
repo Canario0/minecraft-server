@@ -1,0 +1,425 @@
+// Command testserver stands in for java in the tests: it prints what a real
+// Minecraft server prints and fails in the same ways. It ignores its arguments,
+// works in the current directory and is controlled with environment variables:
+//
+//	FAKE_MODE   what to do, normal by default; see main
+//	FAKE_DELAY  how long slow takes to start, slow-stop to save and crash-later to crash
+//
+// Every mode answers to these console commands: list, with the players in the lines
+// of players.txt and after what waitForLate does, log, which logs the rest of the line, say, whitelist add, op,
+// stop, crash, which exits with code 1, and crash-report and crash-unsaved, which
+// fail like the game itself, with code 0. SIGTERM says that it stops, writes
+// saved.txt and exits with code 143. half writes the rest of the line to stdout
+// without ending it, long does it with as many letters as it says, and crashing
+// prints a crash and goes on. stderr writes the rest of the line there. tellraw says nothing
+// in the log, like in the game, unless there is nobody to tell: what players read is in
+// told.txt, a line each with the time in milliseconds before it. stop is there too.
+//
+// It leaves in inherited.txt what its parent should not have passed on: open files and
+// variables about handoffs. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
+// when its stdin is closed, so it never outlives a test that died; mode ignore-all
+// ignores everything else.
+//
+// Like the game, it writes to logs/latest.log what it prints, after compressing the
+// one of the last time.
+//
+// If another one is already running in the same directory it exits at once and
+// leaves a file there, two-servers.txt.
+package main
+
+import (
+	"bufio"
+	"compress/gzip"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	floodLines = 100_000
+	// The most that flood-until-told prints if nobody tells it to end.
+	floodMost = 5_000_000
+)
+
+var output io.Writer = os.Stdout
+
+func main() {
+	inherited := inheritedThings() // before opening anything
+	mode := os.Getenv("FAKE_MODE")
+	if mode == "hold-stdout" { // the child of mode grandchild
+		time.Sleep(30 * time.Second)
+		return
+	}
+	var delay time.Duration
+	if v := os.Getenv("FAKE_DELAY"); v != "" {
+		var err error
+		if delay, err = time.ParseDuration(v); err != nil {
+			fmt.Fprintln(os.Stderr, "testserver:", err)
+			os.Exit(2)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "testserver: mode", mode)
+	lock := lockDir()
+	defer lock.Close() // keeps it reachable: the lock goes with the file
+
+	if err := os.WriteFile("inherited.txt", []byte(inherited), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "testserver:", err)
+	}
+
+	signal.Ignore(syscall.SIGPIPE) // like Java
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	go func() {
+		<-term
+		if mode == "ignore-all" {
+			return
+		}
+		if mode == "crash-on-stop" {
+			gameCrash(savedReport)
+		}
+		stopping(mode, delay)
+		if err := os.WriteFile("saved.txt", []byte("saved"), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "testserver:", err)
+		}
+		os.Exit(143)
+	}()
+
+	if err := openLog(); err != nil {
+		fmt.Fprintln(os.Stderr, "testserver: log:", err)
+		os.Exit(2)
+	}
+	raw("Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture")
+	say("main/INFO", "Loading Minecraft 26.3 with Fabric Loader 0.20.1")
+	switch mode {
+	case "incompatible-mod":
+		incompatibleMod()
+		os.Exit(1)
+	case "eula":
+		say("main/WARN", "Failed to load eula.txt")
+		say("main/INFO", "You need to agree to the EULA in order to run the server. Go to eula.txt for more info.")
+		os.Exit(0) // like the real one
+	case "mod-crash":
+		say("main/ERROR", "Failed to start the minecraft server")
+		raw("java.lang.RuntimeException: Could not execute entrypoint stage 'main' due to errors, provided by 'foo' at 'no.such.Class'!")
+		os.Exit(0) // like the real one
+	}
+	say("Server thread/INFO", "Starting minecraft server version 26.3")
+	say("Server thread/INFO", "Starting Minecraft server on *:25565")
+	switch mode {
+	case "port-in-use":
+		say("Server thread/WARN", "**** FAILED TO BIND TO PORT!")
+		say("Server thread/WARN", "The exception was: io.netty.channel.unix.Errors$NativeIoException: bind(..) failed with error(-98): Address already in use")
+		say("Server thread/WARN", "Perhaps a server is already running on that port?")
+		say("Server thread/ERROR", "Encountered an unexpected exception")
+		raw("java.lang.IllegalStateException: Failed to initialize server")
+		say("Server thread/INFO", "Stopping server")
+		os.Exit(0) // like the real one
+	case "crash-early":
+		say("Server thread/ERROR", "Encountered an unexpected exception")
+		os.Exit(1)
+	case "slow":
+		say("Server thread/INFO", `<Bob> Done (1.234s)! For help, type "help"`)
+		time.Sleep(delay)
+	}
+	say("Server thread/INFO", `Preparing level "world"`)
+	say("Server thread/INFO", `Done (1.234s)! For help, type "help"`)
+
+	switch mode {
+	case "crash-later":
+		time.Sleep(delay)
+		os.Exit(1)
+	case "oom":
+		syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		select {}
+	case "flood":
+		flood()
+	case "flood-until-told":
+		floodUntilTold()
+	case "grandchild":
+		grandchild()
+	}
+	console(mode, delay)
+}
+
+// stopping prints what Minecraft prints when it stops. Only slow-stop says all of it.
+func stopping(mode string, delay time.Duration) {
+	say("Server thread/INFO", "Stopping server")
+	if mode != "slow-stop" {
+		return
+	}
+	say("Server thread/INFO", "Saving players")
+	time.Sleep(delay / 4)
+	for _, name := range readPlayers() {
+		say("Server thread/INFO", name+" lost connection: Server closed")
+		say("Server thread/INFO", "System chat: "+name+" left the game")
+	}
+	say("Server thread/INFO", "Saving worlds")
+	say("Server thread/INFO", "Saving chunks for level 'ServerLevel[world]'/minecraft:overworld")
+	time.Sleep(delay - delay/4)
+}
+
+// tell is the command tellraw, for everybody.
+func tell(rest string) {
+	var message struct{ Text string }
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(rest, "@a ")), &message); err != nil || !strings.HasPrefix(rest, "@a ") {
+		say("Server thread/INFO", "Invalid chat component")
+		return
+	}
+	if len(readPlayers()) == 0 {
+		say("Server thread/INFO", "System chat: No player was found")
+		return
+	}
+	told(message.Text)
+}
+
+func told(text string) {
+	f, err := os.OpenFile("told.txt", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "testserver:", err)
+		return
+	}
+	defer f.Close()
+	fmt.Fprintln(f, time.Now().UnixMilli(), text)
+}
+
+func inheritedThings() string {
+	var b strings.Builder
+	for fd := 3; fd < 256; fd++ {
+		// With close-on-exec it is of this process, like the one of Go's runtime.
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
+		if err == nil && flags&unix.FD_CLOEXEC == 0 {
+			fmt.Fprintln(&b, "file", fd)
+		}
+	}
+	for _, v := range os.Environ() {
+		if strings.HasPrefix(v, "MCSCTL_HANDOFF") {
+			fmt.Fprintln(&b, v)
+		}
+	}
+	return b.String()
+}
+
+func lockDir() *os.File {
+	f, err := os.OpenFile("testserver.lock", os.O_CREATE|os.O_RDWR, 0o644)
+	if err == nil {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	}
+	if err != nil {
+		os.WriteFile("two-servers.txt", []byte(err.Error()), 0o644)
+		fmt.Fprintln(os.Stderr, "testserver: lock:", err)
+		os.Exit(2)
+	}
+	return f
+}
+
+// openLog rotates the log of the last time, if there is one, and starts another.
+func openLog() error {
+	const latest = "logs/latest.log"
+	if err := os.MkdirAll("logs", 0o755); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(latest)
+	if err == nil {
+		name := ""
+		for i := 1; ; i++ {
+			name = fmt.Sprintf("logs/%s-%d.log", time.Now().Format(time.DateOnly), i)
+			if _, err := os.Stat(name + ".gz"); err != nil {
+				break
+			}
+		}
+		if err := os.Rename(latest, name); err != nil {
+			return err
+		}
+		f, err := os.Create(name + ".gz")
+		if err != nil {
+			return err
+		}
+		z := gzip.NewWriter(f)
+		z.Write(data)
+		z.Close()
+		f.Close()
+		os.Remove(name)
+	}
+	f, err := os.Create(latest)
+	output = io.MultiWriter(f, os.Stdout)
+	return err
+}
+
+// console answers commands until it is told to stop.
+func console(mode string, delay time.Duration) {
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(nil, 1<<20)
+	for in.Scan() {
+		cmd, rest, _ := strings.Cut(strings.TrimPrefix(in.Text(), "/"), " ")
+		switch cmd {
+		case "list":
+			waitForLate()
+			players := readPlayers()
+			say("Server thread/INFO", fmt.Sprintf("System chat: There are %d of a max of 20 players online: %s", len(players), strings.Join(players, ", ")))
+		case "log":
+			say("Server thread/INFO", rest)
+		case "say":
+			say("Server thread/INFO", "[Server] "+rest)
+		case "tellraw":
+			tell(rest)
+		case "whitelist":
+			_, name, _ := strings.Cut(rest, " ")
+			say("Server thread/INFO", "Added "+name+" to the whitelist")
+		case "op":
+			say("Server thread/INFO", "Made "+rest+" a server operator")
+		case "crash":
+			os.Exit(1)
+		case "crash-report":
+			gameCrash(savedReport)
+			os.Exit(0) // like the real one
+		case "crash-unsaved":
+			gameCrash("We were unable to save this crash report to disk.")
+			os.Exit(0) // like the real one
+		case "crashing":
+			gameCrash(savedReport)
+		case "stderr":
+			fmt.Fprintln(os.Stderr, rest)
+		case "half":
+			fmt.Print(rest)
+		case "long":
+			n, _ := strconv.Atoi(rest)
+			fmt.Print(strings.Repeat("x", n))
+		case "stop":
+			told("stop")
+			if mode == "ignore-stop" || mode == "ignore-all" {
+				continue
+			}
+			if mode == "crash-on-stop" {
+				gameCrash(savedReport)
+			}
+			say("Server thread/INFO", "Stopping the server")
+			stopping(mode, delay)
+			os.Exit(0)
+		default:
+			say("Server thread/INFO", "Unknown or incomplete command, see below for error")
+		}
+	}
+	if err := in.Err(); err != nil { // a line too long, or stdin cannot be read
+		fmt.Fprintln(os.Stderr, "testserver: console:", err)
+	}
+	// Minecraft goes on without its console. This does too, but not for long, so that
+	// nothing is left behind if the tests are killed.
+	time.Sleep(orphanLife)
+	os.Exit(1)
+}
+
+// waitForLate logs the lines of late.txt, if there is one, and waits until it is gone.
+func waitForLate() {
+	data, err := os.ReadFile("late.txt")
+	if err == nil && len(data) > 0 {
+		for text := range strings.Lines(string(data)) {
+			say("Server thread/INFO", strings.TrimSuffix(text, "\n"))
+		}
+	}
+	for ; err == nil; _, err = os.Stat("late.txt") {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func readPlayers() []string {
+	data, _ := os.ReadFile("players.txt") // nobody, if it is not there
+	if len(data) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+func raw(line string) { fmt.Fprintln(output, line) }
+
+// say prints a line like Minecraft's logger. source is "thread/LEVEL".
+func say(source, text string) {
+	fmt.Fprintf(output, "[%s] [%s]: %s\n", time.Now().Format("15:04:05"), source, text)
+}
+
+const orphanLife = 15 * time.Second
+
+const savedReport = "This crash report has been saved to: /srv/minecraft/crash-reports/crash-2026-12-13_22.33.22-server.txt"
+
+// gameCrash prints what Minecraft prints when its server thread fails. It exits
+// with code 0 after that.
+func gameCrash(report string) {
+	say("Server thread/ERROR", "Encountered an unexpected exception")
+	raw("java.lang.Error: ticking entity")
+	raw("\tat knot//net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:774)")
+	say("Server thread/ERROR", report)
+}
+
+func flood() {
+	out := bufio.NewWriter(output)
+	for i := range floodLines {
+		fmt.Fprintf(out, "[00:00:00] [Server thread/INFO]: flood %d\n", i+1)
+	}
+	out.Flush()
+}
+
+// floodUntilTold floods like flood until there is a file flood.stop, with at least
+// as many lines, and then says how many it printed. After the first ones it goes a
+// little slower, so that it lasts without so many lines.
+func floodUntilTold() {
+	out := bufio.NewWriter(output)
+	n := 0
+	for n < floodMost && (n < floodLines || n%1000 != 0 || !exists("flood.stop")) {
+		if n >= floodLines && n%1000 == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		n++
+		fmt.Fprintf(out, "[00:00:00] [Server thread/INFO]: flood %d\n", n)
+	}
+	fmt.Fprintf(out, "[00:00:00] [Server thread/INFO]: the flood ends after %d lines\n", n)
+	out.Flush()
+}
+
+func exists(name string) bool {
+	_, err := os.Stat(name)
+	return err == nil
+}
+
+// grandchild leaves behind a process that keeps stdout open, and its PID in
+// grandchild.pid.
+func grandchild() {
+	self, err := os.Executable()
+	if err == nil {
+		cmd := exec.Command(self)
+		cmd.Env = append(os.Environ(), "FAKE_MODE=hold-stdout")
+		cmd.Stdout = os.Stdout
+		if err = cmd.Start(); err == nil {
+			err = os.WriteFile("grandchild.pid", fmt.Append(nil, cmd.Process.Pid), 0o644)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "testserver:", err)
+		os.Exit(2)
+	}
+	say("Server thread/INFO", "grandchild ready")
+}
+
+// incompatibleMod prints what Fabric Loader 0.20.1 prints for a missing mod.
+func incompatibleMod() {
+	say("main/WARN", "Mod resolution failed")
+	say("main/ERROR", "Incompatible mods found!")
+	for _, l := range []string{
+		"net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!",
+		"A potential solution has been determined, this may resolve your problem:",
+		"\t - Install fabric-api, version 0.100 or later.",
+		"More details:",
+		"\t - Mod 'Foo Mod' (foo) 1.0.0 requires version 0.100 or later of fabric-api, which is missing!",
+		"\tat net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)",
+		"\tat net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207)",
+	} {
+		raw(l)
+	}
+}

@@ -1,0 +1,2 @@
+○ Arrancando  Fabric 26.3   3s
+Motivo        Minecraft terminó de forma inesperada (código de salida 1)

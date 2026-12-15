@@ -1,0 +1,620 @@
+package daemon
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+)
+
+func TestParsePlayerList(t *testing.T) {
+	for _, tt := range []struct {
+		line  string
+		names []string
+		ok    bool
+	}{
+		{"There are 3 of a max of 20 players online: Ana, Luis, Pepe", []string{"Ana", "Luis", "Pepe"}, true},
+		{"There are 1 of a max of 20 players online: [Admin] Ana", []string{"[Admin] Ana"}, true},
+		{"There are 0 of a max of 20 players online:", []string{}, true},
+		{"There are 0 of a max of 20 players online: ", []string{}, true},
+		{"There are 2 of a max of 20 players online: A\x1b[2Jna‮, Lu\x07is", []string{"Ana", "Luis"}, true},
+		// It is the list, but the names cannot be told apart.
+		{"There are 1 of a max of 20 players online: Ana, the Great", nil, true},
+		{"There are 3 of a max of 20 players online: Ana, Luis", nil, true},
+		{"There are 2 of a max of 20 players online: Ana, \x1b[2J", nil, true},
+		{"There are 99999999999999999999 of a max of 20 players online: Ana", nil, true},
+		// The answer to "list uuids", which somebody else sent.
+		{"There are 1 of a max of 20 players online: Ana (069a79f4-44e9-4726-a5be-fca90e38aaf5)", nil, false},
+		{"<Ana> There are 1 of a max of 20 players online: Bob", nil, false},
+		{"There are 1 of a max of 20 players", nil, false},
+		{"Saved the game", nil, false},
+		{"", nil, false},
+	} {
+		if names, ok := parsePlayerList(tt.line); ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
+			t.Errorf("%q: %q %v", tt.line, names, ok)
+		}
+	}
+}
+
+// game is where the fake Minecraft says how many players it has.
+type game struct {
+	t      *testing.T
+	m      *machine
+	addr   string
+	online atomic.Int64 // negative to say nothing
+	pings  atomic.Int64
+	// late, if set, runs in each ping after looking at the count and before
+	// answering with it. n is the number of the ping.
+	late atomic.Pointer[func(n int64)]
+}
+
+func newGame(t *testing.T, m *machine, names ...string) *game {
+	t.Helper()
+	m.install()
+	m.game.have(names...)
+	return m.game
+}
+
+// play answers the pings to a server that still has to be told to listen there.
+func (m *machine) play() *game {
+	t := m.t
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	g := &game{t: t, m: m, addr: l.Addr().String()}
+	var all sync.WaitGroup
+	all.Go(func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			ping := g.pings.Add(1)
+			all.Go(func() { defer c.Close(); g.answer(c, ping) })
+		}
+	})
+	t.Cleanup(func() { l.Close(); all.Wait() })
+	return g
+}
+
+func (g *game) answer(c net.Conn, ping int64) {
+	n := g.online.Load()
+	if late := g.late.Load(); late != nil {
+		(*late)(ping)
+	}
+	if n >= 0 {
+		json := fmt.Sprintf(`{"version": {"name": "26.3"}, "players": {"online": %d, "max": 20}}`, n)
+		body := append(binary.AppendUvarint([]byte{0}, uint64(len(json))), json...)
+		c.Write(append(binary.AppendUvarint(nil, uint64(len(body))), body...))
+	}
+	c.(*net.TCPConn).CloseWrite()
+	if n < 0 {
+		c.SetReadDeadline(time.Now().Add(patience))
+	}
+	io.Copy(io.Discard, c)
+}
+
+// have changes the players and says nothing in the log.
+func (g *game) have(names ...string) {
+	g.t.Helper()
+	must(g.t, os.WriteFile(filepath.Join(g.m.p.ServerDir, "players.txt"), []byte(strings.Join(names, "\n")), 0o644))
+	g.online.Store(int64(len(names)))
+}
+
+// lists is how many times Minecraft has answered to list since it started.
+func (g *game) lists() int {
+	g.t.Helper()
+	data, err := os.ReadFile(filepath.Join(g.m.p.ServerDir, "logs", "latest.log"))
+	must(g.t, err)
+	return strings.Count(string(data), "INFO]: System chat: There are ")
+}
+
+func (r *running) log(text string) {
+	r.t.Helper()
+	must(r.t, r.d.sup.Send("log "+text))
+}
+
+// players asks for the players once.
+func (r *running) players() *api.Players {
+	r.t.Helper()
+	st, err := r.StatusWithPlayers(r.t.Context())
+	must(r.t, err)
+	if !st.PlayersAsked {
+		r.t.Error("it does not say that the players were asked for")
+	}
+	return st.Players
+}
+
+// want compares what one request says. No names at all is that they are unknown.
+func (r *running) want(online int, names ...string) {
+	r.t.Helper()
+	p := r.players()
+	if p == nil || p.Online != online || p.Max != 20 || !slices.Equal(p.Names, names) || online == 0 && p.Names == nil {
+		r.t.Errorf("%+v, want %d %q", p, online, names)
+	}
+}
+
+func (g *game) wantLists(n int) {
+	g.t.Helper()
+	if got := g.lists(); got != n {
+		g.t.Errorf("%d lists, want %d", got, n)
+	}
+}
+
+// slow makes Minecraft write those lines and wait before it answers to list. It
+// returns what ends that.
+func (g *game) slow(lines ...string) (end func()) {
+	g.t.Helper()
+	path := filepath.Join(g.m.p.ServerDir, "late.txt")
+	must(g.t, os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644))
+	return func() { g.t.Helper(); must(g.t, os.Remove(path)) }
+}
+
+func TestNothingHappensIfNobodyAsksForThePlayers(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m)
+	r := m.boot()
+	r.until("running")
+	for range 5 {
+		g.have("Ana")
+		r.log("System chat: Ana joined the game")
+		if st := r.status(); st.Players != nil || st.PlayersAsked {
+			t.Errorf("%+v", st)
+		}
+		g.have()
+		r.log("System chat: Ana left the game")
+	}
+	g.have("Ana")
+	time.Sleep(200 * time.Millisecond)
+	g.wantLists(0) // each start begins another log
+	if n := g.pings.Load(); n != 0 {
+		t.Errorf("%d pings", n)
+	}
+	g.have() // a stop does ask for the count, but not for the names
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	must(t, r.Start(t.Context()))
+	g.wantLists(0)
+}
+
+func TestPlayersAreAskedForEachTime(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m)
+	r := m.boot()
+	r.until("running")
+	r.want(0)
+	g.wantLists(0)
+	g.have("Ana", "Luis")
+	r.want(2, "Ana", "Luis")
+	r.want(2, "Ana", "Luis")
+	g.wantLists(2)
+	g.have("Ana", "Pepe")
+	r.want(2, "Ana", "Pepe")
+	g.wantLists(3)
+	g.have()
+	r.want(0)
+	g.wantLists(3)
+}
+
+func TestConcurrentRequestsShareTheList(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana", "Luis")
+	r := m.boot()
+	r.until("running")
+	hold := make(chan struct{})
+	late := func(int64) { <-hold }
+	g.late.Store(&late)
+	var all sync.WaitGroup
+	for range 50 {
+		all.Go(func() { r.want(2, "Ana", "Luis") })
+	}
+	time.Sleep(300 * time.Millisecond) // so that all of them arrive
+	close(hold)
+	all.Wait()
+	g.wantLists(1)
+	if n := g.pings.Load(); n != 1 {
+		t.Errorf("%d pings", n)
+	}
+}
+
+// The last player leaves just after the ping.
+func TestEverybodyLeavesBeforeTheList(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	r := m.boot()
+	r.until("running")
+	late := func(int64) { g.have() }
+	g.late.Store(&late)
+	r.want(0)
+	g.wantLists(1)
+}
+
+func TestLateListIsNotUsed(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	end := g.slow()
+	r := m.boot()
+	r.until("running")
+	for range 3 {
+		start := time.Now()
+		r.want(1)
+		if took := time.Since(start); took > time.Second {
+			t.Errorf("it took %v", took)
+		}
+	}
+	// A person gets only the answer to what they send.
+	lines := make(chan []string, 1)
+	go func() {
+		got, _ := r.Command(t.Context(), "say hi")
+		lines <- got
+	}()
+	time.Sleep(50 * time.Millisecond)
+	end()
+	if got := <-lines; len(got) != 1 || !strings.Contains(got[0], "hi") {
+		t.Errorf("the command got %q", got)
+	}
+	g.wantLists(1)
+	g.have("Luis")
+	r.want(1, "Luis")
+	g.wantLists(2)
+}
+
+// What a person gets from list when Minecraft still owes an answer to ours.
+func TestPersonAlwaysGetsTheirList(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	r := m.boot()
+	r.until("running")
+	for _, line := range []string{"list", "/list "} {
+		r.d.setLate(runOf(r.d.sup.Snapshot())) // and it never comes
+		if got, err := r.Command(t.Context(), line); err != nil || len(got) != 1 || !strings.Contains(got[0], "Ana") {
+			t.Errorf("%q got %q %v", line, got, err)
+		}
+	}
+	r.d.setLate(javaRun{})
+
+	end := g.slow()
+	r.want(1)
+	lines := make(chan []string, 1)
+	go func() {
+		got, _ := r.Command(t.Context(), "list")
+		lines <- got
+	}()
+	time.Sleep(50 * time.Millisecond)
+	end()
+	if got := <-lines; len(got) != 1 {
+		t.Errorf("with both answers it got %q", got)
+	}
+	g.wantLists(4)
+}
+
+// freeze stops Java in a way that it cannot notice. A helper kills it if this
+// process dies, as no cleanup would run.
+func (r *running) freeze() (thaw func()) {
+	r.t.Helper()
+	pid := r.d.sup.Snapshot().PID
+	guard := exec.Command("/bin/sh", "-c", "read x; kill -KILL "+strconv.Itoa(pid))
+	stdin, err := guard.StdinPipe()
+	must(r.t, err)
+	must(r.t, guard.Start())
+	r.t.Cleanup(func() {
+		guard.Process.Kill() // before its stdin is closed
+		guard.Wait()
+		stdin.Close()
+	})
+	must(r.t, syscall.Kill(pid, syscall.SIGSTOP))
+	return func() { r.t.Helper(); must(r.t, syscall.Kill(pid, syscall.SIGCONT)) }
+}
+
+// Nothing is owed for a list that did not get to Minecraft.
+func TestListThatIsNotSentOwesNothing(t *testing.T) {
+	m := newMachine(t)
+	newGame(t, m, "Ana")
+	r := m.boot()
+	r.until("running")
+	of := runOf(r.d.sup.Snapshot())
+	thaw := r.freeze()
+	for r.d.sup.Send("say "+strings.Repeat("x", 4000)) == nil {
+	}
+	for r.d.sup.Send("fill") == nil { // until there is no room for four letters
+	}
+	r.want(1)
+	if !r.d.owesList(of) {
+		t.Error("it may still be sent, so an answer may come")
+	}
+	eventually(t, "nothing is owed", func() bool { return !r.d.owesList(of) })
+	thaw()
+	eventually(t, "the names", func() bool { p := r.players(); return p != nil && slices.Equal(p.Names, []string{"Ana"}) })
+}
+
+// The wait for the console can outlive Java.
+func TestListIsNotSentToAnotherJava(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	r := m.boot()
+	r.until("running")
+	old := runOf(r.d.sup.Snapshot())
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	ctx, cancel := context.WithTimeout(t.Context(), playersLimit)
+	defer cancel()
+	if names := r.d.list(ctx, old); names != nil {
+		t.Errorf("%q", names)
+	}
+	g.wantLists(0)
+}
+
+func TestChatDoesNotChangeTheNames(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana", "Luis")
+	const list = "There are 2 of a max of 20 players online: Eva, Eve"
+	end := g.slow("<Ana> "+list, "[Not Secure] <Ana> "+list, "* Ana "+list, "System chat: Ana "+list)
+	r := m.boot()
+	r.until("running")
+	late := func(int64) { time.AfterFunc(150*time.Millisecond, end) }
+	g.late.Store(&late)
+	r.want(2, "Ana", "Luis")
+	g.wantLists(1)
+}
+
+func TestHostileNames(t *testing.T) {
+	m := newMachine(t)
+	newGame(t, m, "A\x1b]0;x\x07na", "\u202eLuis\u009b2J")
+	r := m.boot()
+	r.until("running")
+	r.want(2, "Ana", "Luis")
+}
+
+func TestNamesWithCommas(t *testing.T) {
+	m := newMachine(t)
+	newGame(t, m, "Ana, the Great", "Luis")
+	r := m.boot()
+	r.until("running")
+	r.want(2)
+}
+
+func TestPlayersUnknown(t *testing.T) {
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	g.online.Store(-1)
+	r := m.boot()
+	r.until("running")
+	if p := r.players(); p != nil {
+		t.Errorf("%+v", p)
+	}
+	g.wantLists(0)
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	g.have("Ana")
+	if p := r.players(); p != nil { // although something answers there
+		t.Errorf("stopped: %+v", p)
+	}
+}
+
+// Something listens on the port and never answers.
+func TestStatusFast(t *testing.T) {
+	m := newMachine(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	defer l.Close()
+	m.install()
+	m.gameAt(l.Addr().String())
+	r := m.boot()
+	r.until("running")
+	start := time.Now()
+	p := r.players()
+	if took := time.Since(start); took > time.Second || p != nil {
+		t.Errorf("%v %+v", took, p)
+	}
+}
+
+// The answer to our list must not be in the answer to what a person sends.
+func TestCommandsAreNotMixedWithOurList(t *testing.T) {
+	m := newMachine(t)
+	m.o.quiet = 50 * time.Millisecond
+	g := newGame(t, m, "Ana")
+	r := m.boot()
+	r.until("running")
+	var asking sync.WaitGroup
+	end := make(chan struct{})
+	asking.Go(func() {
+		for {
+			select {
+			case <-end:
+				return
+			default:
+				r.StatusWithPlayers(t.Context())
+			}
+		}
+	})
+	for range 20 {
+		lines, err := r.Command(t.Context(), "say hi")
+		if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "hi") {
+			t.Errorf("%q %v", lines, err)
+		}
+	}
+	close(end)
+	asking.Wait()
+	if g.lists() == 0 {
+		t.Error("no lists")
+	}
+}
+
+func TestGameAddress(t *testing.T) {
+	for properties, want := range map[string]string{
+		"":                                  "127.0.0.1:25565",
+		"server-ip=\nserver-port=25570":     "127.0.0.1:25570",
+		"server-ip= 10.0.0.2 ":              "10.0.0.2:25565",
+		"server-ip=\\:\\:1\nserver-port=99": "[::1]:99",
+		"server-port=x":                     "127.0.0.1:25565",
+		"server-port=\\u12":                 "", // not readable
+	} {
+		dir := t.TempDir()
+		must(t, os.WriteFile(filepath.Join(dir, "server.properties"), []byte(properties), 0o644))
+		if got := gameAddress(dir); got != want {
+			t.Errorf("%q: %q, want %q", properties, got, want)
+		}
+	}
+}
+
+func warningKeys(st api.Status) []string {
+	var keys []string
+	for _, w := range st.Warnings {
+		keys = append(keys, w.Key)
+	}
+	return keys
+}
+
+func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read everything")
+	}
+	for name, tt := range map[string]struct {
+		spoil func(m *machine) (undo func() error)
+		want  func(m *machine) string
+	}{
+		"file": {
+			func(m *machine) func() error {
+				must(t, os.Chmod(m.p.Config, 0))
+				return func() error { return os.Chmod(m.p.Config, 0o644) }
+			},
+			func(m *machine) string { return "sudo chmod a+r " + m.p.Config },
+		},
+		"folder": {
+			func(m *machine) func() error {
+				dir := filepath.Dir(m.p.Config)
+				must(t, os.Chmod(dir, 0))
+				return func() error { return os.Chmod(dir, 0o755) }
+			},
+			func(m *machine) string { return "sudo chmod a+rx " + filepath.Dir(m.p.Config) },
+		},
+		"not a file": {
+			func(m *machine) func() error {
+				must(t, os.Remove(m.p.Config))
+				must(t, os.Mkdir(m.p.Config, 0o755))
+				return func() error { return nil }
+			},
+			func(m *machine) string { return "sudo mv " + m.p.Config + " " + m.p.Config + ".old" },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			m.writeConfig("[server]\nmemory = \"3G\"\n")
+			undo := tt.spoil(m)
+			defer undo()
+			var texts []string
+			for _, w := range m.boot().status().Warnings {
+				texts = append(texts, i18n.New("en").M(w))
+			}
+			if len(texts) != 2 || !strings.HasSuffix(texts[1], tt.want(m)) || name != "not a file" && !strings.Contains(texts[1], me(t)) {
+				t.Errorf("%q, want one that ends in %q", texts, tt.want(m))
+			}
+		})
+	}
+}
+
+func TestForeignFilesWarning(t *testing.T) {
+	m := newMachine(t)
+	m.o.account.uid++
+	m.o.scanEvery = 5 * time.Millisecond
+	must(t, os.Mkdir(m.p.ServerDir, 0o755))
+	outside := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(outside, "one"), nil, 0o644))
+	must(t, os.Symlink(outside, filepath.Join(m.p.ServerDir, "link")))
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "two"), nil, 0o644))
+	r := m.boot()
+	var st api.Status
+	eventually(t, "a warning", func() bool { st = r.status(); return len(st.Warnings) > 0 })
+	if keys := warningKeys(st); !slices.Equal(keys, []string{"daemon.foreign_files"}) {
+		t.Fatalf("%v", keys)
+	}
+	text := i18n.New("en").M(st.Warnings[0])
+	dir, err := filepath.EvalSymlinks(m.p.ServerDir)
+	must(t, err)
+	if !strings.HasPrefix(text, "3 ") || !strings.Contains(text, "sudo chown -R ") || !strings.HasSuffix(text, dir) {
+		t.Errorf("%q", text)
+	}
+	if n, _ := countForeign(t.Context(), m.p.ServerDir, os.Getuid()); n != 0 {
+		t.Errorf("%d foreign files", n)
+	}
+	// The server folder can be a link itself.
+	link := filepath.Join(outside, "server")
+	must(t, os.Symlink(m.p.ServerDir, link))
+	if n, _ := countForeign(t.Context(), link, os.Getuid()+1); n != 3 {
+		t.Errorf("%d through a link", n)
+	}
+	if n, _ := countForeign(t.Context(), filepath.Join(outside, "none"), 0); n != 0 {
+		t.Errorf("%d where there is nothing", n)
+	}
+}
+
+// Whoever runs the command must not see the warning for another hour.
+func TestForeignFilesAreLookedAtAgainOnceFixed(t *testing.T) {
+	m := newMachine(t)
+	m.o.account.uid++
+	m.o.recheck = 5 * time.Millisecond
+	must(t, os.Mkdir(m.p.ServerDir, 0o755))
+	file := filepath.Join(m.p.ServerDir, "file")
+	must(t, os.WriteFile(file, nil, 0o644))
+	r := m.boot()
+	first := func() string {
+		if st := r.status(); len(st.Warnings) > 0 {
+			return st.Warnings[0].Key
+		}
+		return ""
+	}
+	eventually(t, "two files", func() bool { return first() == "daemon.foreign_files" })
+	must(t, os.Remove(file)) // only root could change its owner
+	eventually(t, "one file", func() bool { return first() == "daemon.foreign_file" })
+}
+
+func TestServiceAccount(t *testing.T) {
+	lookup := func(name string) (int, bool) { return 990, name == "minecraft" }
+	nobody := func(string) (int, bool) { return 0, false }
+	for _, tt := range []struct {
+		name    string
+		uid     int
+		systemd string
+		lookup  func(string) (int, bool)
+		want    account
+	}{
+		{"as installed", 990, "7", lookup, account{uid: 990}},
+		{"the unit has another user", 1000, "7", lookup, account{uid: 990, changed: true}},
+		{"by hand", 1000, "", lookup, account{uid: 1000}},
+		{"by hand, from something of systemd", 1000, "6", lookup, account{uid: 1000}},
+		{"there is no such user", 1000, "7", nobody, account{uid: 1000}},
+	} {
+		if got := serviceAccount(tt.uid, 7, tt.systemd, tt.lookup); got != tt.want {
+			t.Errorf("%s: %+v", tt.name, got)
+		}
+	}
+	m := newMachine(t)
+	m.o.account.changed = true
+	st := m.boot().status()
+	if keys := warningKeys(st); !slices.Equal(keys, []string{"daemon.wrong_user"}) || !strings.Contains(i18n.New("en").M(st.Warnings[0]), "sudo systemctl edit mcsctl") {
+		t.Errorf("%+v", st.Warnings)
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		"/opt/minecraft": "/opt/minecraft", "/a b": "'/a b'", "/it's": `'/it'\''s'`, "": "''", "/ñ;x": "'/ñ;x'",
+	} {
+		if got := shellQuote(in); got != want {
+			t.Errorf("%q: %s", in, got)
+		}
+	}
+}

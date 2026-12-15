@@ -1,0 +1,76 @@
+package daemon
+
+import (
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+// savePendingAdmin remembers who must be made an administrator as soon as
+// Minecraft runs, and which account asked for it. Empty is nobody.
+func (d *daemon) savePendingAdmin(name, by string) error {
+	if s := d.state.Get(); s.PendingAdmin == name && s.PendingAdminBy == by {
+		return nil
+	}
+	if err := d.state.Update(func(s *state.State) { s.PendingAdmin, s.PendingAdminBy = name, by }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	return nil
+}
+
+// applyAdmin adds the pending administrator, if there is one, and returns what
+// Minecraft answered. If it fails the administrator is still pending.
+func (d *daemon) applyAdmin() ([]string, error) {
+	d.adminMu.Lock()
+	defer d.adminMu.Unlock()
+	pending := d.state.Get()
+	name := pending.PendingAdmin
+	if name == "" {
+		return nil, nil
+	}
+	pid := d.sup.Snapshot().PID
+	var replies []string
+	for _, command := range []string{"whitelist add " + name, "op " + name} {
+		lines, err := d.ask(pending.PendingAdminBy, command)
+		if err != nil {
+			return replies, err
+		}
+		for _, l := range lines {
+			d.log.Printf("%s: %q", command, l)
+		}
+		replies = append(replies, lines...)
+	}
+	if snap := d.sup.Snapshot(); snap.PID != pid || snap.Phase != supervisor.Running {
+		return replies, supervisor.ErrNotRunning // it may not have read them
+	}
+	return replies, d.savePendingAdmin("", "")
+}
+
+// watchAdmin adds the pending administrator, if there is one, when Minecraft
+// runs. A failure is logged when it is not the same as the last one.
+func (d *daemon) watchAdmin() {
+	if d.state.Get().PendingAdmin == "" {
+		return
+	}
+	d.background("admin", func() {
+		last := ""
+		for d.state.Get().PendingAdmin != "" {
+			if d.sup.Snapshot().Phase == supervisor.Running {
+				why := ""
+				if _, err := d.applyAdmin(); err != nil {
+					why = english(err)
+				}
+				if why != "" && why != last {
+					d.log.Printf("cannot add the administrator yet: %s", why)
+				}
+				last = why
+			}
+			select {
+			case <-d.ops.base.Done():
+				return
+			case <-time.After(10 * d.o.poll):
+			}
+		}
+	})
+}
