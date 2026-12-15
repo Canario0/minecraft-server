@@ -44,6 +44,9 @@ const (
 	gamePort   = 25565
 	// The game version to install with every loader.
 	wantedGame = "26.3"
+	// What the servers ask for, through setup, as a player would: the least with which
+	// every loader passes, so that the machines take no more than they need.
+	memory = "512M"
 )
 
 // TestLifecycle runs a server of each loader, each in a machine of its own, one after
@@ -70,7 +73,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	}
 
 	step("setup", func(t *testing.T) {
-		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory 2G")
+		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+memory)
 		t.Log(out)
 		// Which build of the loader came: the newest, which the service always takes.
 		t.Logf("the manifest:\n%s", m.must(t, "cat "+server+"/mcsctl.json"))
