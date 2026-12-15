@@ -861,3 +861,33 @@ func TestPageAwayFromTheFocus(t *testing.T) {
 		t.Errorf("Enter chose what was not seen: %d", r.m.ob.choice)
 	}
 }
+
+// Once it is installed, how it ended is seen at any size, with the button that Enter
+// presses: a click does the same.
+func TestInstalledAt40x10(t *testing.T) {
+	t.Parallel()
+	for _, click := range []bool{false, true} {
+		s := newSetupService()
+		r := newRig(t, s, "en", 40, 10)
+		for step := 1; step <= 4; step++ {
+			r.shows(stepText("en", step))
+			r.pass(time.Second)
+			r.keys("enter")
+		}
+		r.shows(stepText("en", 5))
+		r.keys("space", "tab")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.shows("✓ The server is ready")
+		r.shows("Go to the Summary")
+		r.fits(40, 10)
+		s.change(func() { s.st = newService().st })
+		r.pass(time.Second)
+		if click {
+			r.click("Go to the Summary")
+		} else {
+			r.keys("enter")
+		}
+		r.until("the summary", func() bool { return r.m.screen == summary })
+	}
+}

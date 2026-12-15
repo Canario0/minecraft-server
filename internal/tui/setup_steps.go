@@ -748,6 +748,7 @@ func (m *model) progressBody(w, h int) (string, block) {
 			rows = append(rows, lead+" "+style.Render(row))
 		}
 	}
+	steps := len(rows) // what comes after them is how it ended, which is seen first
 	rows = append(rows, "")
 	switch {
 	case !r.ended:
@@ -782,8 +783,19 @@ func (m *model) progressBody(w, h int) (string, block) {
 		rows = append(rows, "")
 		h = max(1, h-len(next.rows)-1)
 	}
-	if len(rows) > h && h > 0 {
-		rows = append([]string{m.look.dim.Render("…")}, rows[len(rows)-h+1:]...)
+	if len(rows) > h && h > 0 { // the first steps go, and then the end of what it says
+		end := rows[steps:]
+		if len(end) > 0 && len(end) >= h {
+			end = end[1:] // the space before it
+		}
+		end = end[:min(len(end), h)]
+		cut := []string{m.look.dim.Render("…")}
+		if room := h - len(end) - 1; room > 0 {
+			cut = append(cut, rows[steps-room:steps]...)
+		} else if room < 0 {
+			cut = nil
+		}
+		rows = append(cut, end...)
 	}
 	b := block{rows: rows}
 	b.place(next, 0)

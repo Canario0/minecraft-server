@@ -196,7 +196,10 @@ func places(t *testing.T) []place {
 				o.State, o.Entries, o.EntryCount = api.SetupForeign, []string{"server.jar", "world"}, 5
 				return o, nil
 			}
-		}, reach: view(viewForeign)},
+		}, reach: func(r *rig) {
+			view(viewForeign)(r)
+			r.until("what is in the folder", func() bool { return r.m.ob.base != nil })
+		}},
 		{name: "interrupted", setup: true, first: "Enter", serve: func(s *service) { s.st.Setup = api.SetupInterrupted }, reach: view(viewInterrupted)},
 		{name: "configured", opts: Options{Setup: true}, first: "Enter", reach: view(viewConfigured)},
 		{name: "offline", setup: true, nofocus: true, reach: func(r *rig) {
