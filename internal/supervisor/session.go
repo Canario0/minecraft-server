@@ -329,7 +329,7 @@ func (s *Supervisor) line(p *process, line string) {
 		p.stopStep = step
 		s.mu.Unlock()
 	}
-	if isLogin(line) {
+	if IsLogin(line) {
 		s.mu.Lock()
 		p.login = s.o.Now()
 		s.mu.Unlock()

@@ -32,6 +32,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 const (
@@ -256,6 +257,10 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		eventually(t, "Ana joins", time.Minute, func() bool {
 			return strings.Contains(m.logSince(t, from), "Ana joined the game")
 		})
+		// The service sees a login in what this Minecraft prints, also if the words change.
+		if !slices.ContainsFunc(strings.Split(m.logSince(t, from), "\n"), supervisor.IsLogin) {
+			t.Errorf("the service does not see Ana log in:\n%s", m.logSince(t, from))
+		}
 		out := m.must(t, "runuser -u ana -- mcsctl stop")
 		t.Log(out)
 		said := p.wait(t)

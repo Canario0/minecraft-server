@@ -25,7 +25,9 @@ var (
 // brackets or angle brackets, so chat cannot pass for it. An address of IPv6 has brackets.
 var loginLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: [^\s\[\]<>]+\[.*\] logged in with entity id \d+ at \(`)
 
-func isLogin(line string) bool { return loginLine.MatchString(line) }
+// IsLogin reports whether a line of Minecraft's log or console, with the thread as in
+// the log, says that a player logged in.
+func IsLogin(line string) bool { return loginLine.MatchString(line) }
 
 var stopLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: Saving (players|worlds)$`)
 

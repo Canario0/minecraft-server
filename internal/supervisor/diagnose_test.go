@@ -312,10 +312,10 @@ func TestDiagnosePaperConsole(t *testing.T) {
 func TestLoginLine(t *testing.T) {
 	logins := 0
 	for _, line := range paperConsole(t)["players"] {
-		if isLogin(FromPaper(line)) {
+		if IsLogin(FromPaper(line)) {
 			logins++
 		}
-		if isLogin(line) {
+		if IsLogin(line) {
 			t.Errorf("%q is a login without knowing that it is Paper", line)
 		}
 	}
@@ -332,7 +332,7 @@ func TestLoginLine(t *testing.T) {
 		"[18:46:25] [Worker-Main-1/INFO]: Ana[/127.0.0.1:41662] logged in with entity id 45 at (0, 0, 0)":         false,
 		"Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)":                                  false,
 	} {
-		if isLogin(line) != want {
+		if IsLogin(line) != want {
 			t.Errorf("%q: got %v", line, !want)
 		}
 	}
