@@ -155,6 +155,10 @@ terminals), Option (iTerm2) or Fn (Apple's Terminal) while you select. Inside tm
 not reach the program: click the state, or run `screen -X flow off`. With `NO_COLOR` set
 there are no colours.
 
+Tab knows the commands of the installed Minecraft version, which the service learns from
+Minecraft itself a few seconds after it first starts with that version. That uses up to
+about 1 GB of memory for those seconds, so with less free it waits for a later start.
+
 A stop from the interface asks first, says who will be disconnected, and can be cancelled
 during the countdown. If Minecraft does not stop, it offers to force it.
 
