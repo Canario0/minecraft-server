@@ -252,3 +252,27 @@ func TestWhatIsWrittenWithTheTwoIsNotForTheConsole(t *testing.T) {
 		t.Errorf("after a pause it has %q", got)
 	}
 }
+
+// Somebody slower, who writes a word with the 2 and ends it with Enter, sends nothing: not
+// what was left written in the Console before, either. After a pause, Enter sends.
+func TestASlowTypistSendsNothingByAccident(t *testing.T) {
+	s := newService()
+	r := newRigOn(t, s, "en", 80, 24, console)
+	r.m.t.typing = 300 * time.Millisecond
+	r.until("there is a status", func() bool { return r.m.online() })
+	r.types("say hi") // left there
+	r.leaves()
+	r.pass(time.Second)
+	r.keys("2")
+	for _, k := range []string{"s", "t", "o", "p", "enter"} {
+		r.pass(250 * time.Millisecond)
+		r.keys(k)
+	}
+	r.idle(20 * time.Millisecond)
+	if n := s.called("command say hi"); n != 0 || r.m.screen != console || r.m.console.input.Value() != "say hi" {
+		t.Fatalf("%d sent, screen %v, it has %q", n, r.m.screen, r.m.console.input.Value())
+	}
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("it is sent", func() bool { return s.called("command say hi") == 1 })
+}
