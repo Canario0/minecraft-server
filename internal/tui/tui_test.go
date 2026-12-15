@@ -32,7 +32,7 @@ func TestSummary80x24(t *testing.T) {
 	if n := len(strings.Split(r.text(), "\n")); n != 24 {
 		t.Errorf("%d lines", n)
 	}
-	for _, not := range []string{"Pendiente", "Mods", "Backup", "Updates", "Ajustes", "tui.", "%!"} {
+	for _, not := range []string{"Pendiente", "Mods", "Backup", "Updates", "tui.", "%!"} {
 		if strings.Contains(r.text(), not) {
 			t.Errorf("it shows %q\n%s", not, r.text())
 		}

@@ -1,0 +1,759 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/settings"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+// settingsFake is what the service has of the settings. It is used with service.mu
+// held.
+type settingsFake struct {
+	items  []api.Setting
+	revs   map[string]int // of each file
+	calls  []api.SettingChange
+	refuse map[string]error // what a change of each one answers, instead of saving it
+	hold   chan struct{}    // a change waits for it, if it is not nil
+	reads  int
+	files  map[string]string // the content of each file
+	saved  []api.SettingsFile
+	answer error // what saving a file answers, instead of saving it
+}
+
+// exampleSettings are those of the screens that were approved.
+func exampleSettings() *settingsFake {
+	values := map[string]string{
+		"server.memory": "6G", "server.stop_timeout": "1m", "server.warn_players": "10s",
+		"max-players": "20", "white-list": "true", "motd": "El server de Pepe", "difficulty": "easy", "gamemode": "survival",
+		"server-port": "25565", "online-mode": "true", "view-distance": "10", "simulation-distance": "10",
+		"ui.language": "auto", "ui.mouse": "true",
+	}
+	f := &settingsFake{revs: map[string]int{settings.Config: 1, settings.Properties: 1}, refuse: map[string]error{}, files: map[string]string{
+		api.SettingsProperties: "motd=El server de Pepe\nmax-players=20\n",
+	}}
+	for _, it := range settings.Catalog {
+		s := api.Setting{Key: it.Key, Value: values[it.Key]}
+		if it.Key == "white-list" {
+			s.Note = msg("settings.enforced")
+		}
+		f.items = append(f.items, s)
+	}
+	return f
+}
+
+func (f *settingsFake) revision(file string) string {
+	if file == settings.Properties && !slices.ContainsFunc(f.items, func(s api.Setting) bool { return s.Key == "motd" }) {
+		return ""
+	}
+	return file + strconv.Itoa(f.revs[file])
+}
+
+func (f *settingsFake) item(key string) *api.Setting {
+	i := slices.IndexFunc(f.items, func(s api.Setting) bool { return s.Key == key })
+	if i < 0 {
+		return nil
+	}
+	return &f.items[i]
+}
+
+// put saves a value, as mcsctl does if mine, or from outside.
+func (f *settingsFake) put(key, value string, mine bool) {
+	it, _ := settings.Find(key)
+	s := f.item(key)
+	s.Value, s.Pending = value, mine && it.Restart
+	f.revs[it.File]++
+}
+
+// settings changes what the service has of the settings.
+func (s *service) settings(change func(f *settingsFake)) {
+	s.change(func() { change(s.fake()) })
+}
+
+func (s *service) fake() *settingsFake {
+	if s.set == nil {
+		s.set = exampleSettings()
+	}
+	return s.set
+}
+
+func (s *service) changes() []api.SettingChange {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.fake().calls)
+}
+
+func (s *service) Settings(context.Context) (api.Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "settings")
+	if s.err != nil {
+		return api.Settings{}, s.err
+	}
+	f := s.fake()
+	f.reads++
+	for i := range f.items {
+		f.items[i].Note = i18n.Message{}
+		if f.items[i].Key == "white-list" && f.items[i].Value == "true" {
+			f.items[i].Note = msg("settings.enforced")
+		}
+	}
+	return api.Settings{Items: slices.Clone(f.items), Config: f.revision(settings.Config), Properties: f.revision(settings.Properties)}, nil
+}
+
+func (s *service) SetSetting(ctx context.Context, ch api.SettingChange) error {
+	s.mu.Lock()
+	s.calls = append(s.calls, "set "+ch.Key+"="+ch.Value)
+	f := s.fake()
+	f.calls = append(f.calls, ch)
+	hold := f.hold
+	s.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	if err := f.refuse[ch.Key]; err != nil {
+		delete(f.refuse, ch.Key)
+		return err
+	}
+	it, ok := settings.Find(ch.Key)
+	if !ok {
+		return &api.Error{Code: 400, Msgs: api.Messages(settings.Unknown(ch.Key))}
+	}
+	if err := it.Check(ch.Value); err != nil {
+		return &api.Error{Code: 400, Msgs: api.Messages(err)}
+	}
+	if ch.Revision != f.revision(it.File) {
+		return api.ErrSettingsChanged
+	}
+	f.put(ch.Key, ch.Value, true)
+	return nil
+}
+
+func (s *service) SettingsFile(_ context.Context, name string) (api.SettingsFile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "file "+name)
+	f := s.fake()
+	return api.SettingsFile{Name: name, Content: f.files[name], Revision: f.revision(name)}, s.err
+}
+
+func (s *service) SaveSettingsFile(_ context.Context, file api.SettingsFile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "save "+file.Name)
+	f := s.fake()
+	if err := f.answer; err != nil {
+		return err
+	}
+	if file.Revision != f.revision(file.Name) {
+		return api.ErrSettingsChanged
+	}
+	f.saved = append(f.saved, file)
+	f.files[file.Name] = file.Content
+	f.revs[file.Name]++
+	return nil
+}
+
+// inSettings opens the tab of the settings, and waits for them.
+func inSettings(t *testing.T, s *service, lang string, w, h int) *rig {
+	t.Helper()
+	r := newRig(t, s, lang, w, h)
+	r.shows(map[string]string{"en": "● Running", "es": "● En marcha"}[lang])
+	r.keys("3")
+	r.until("the settings", func() bool { return r.m.settings.loaded })
+	return r
+}
+
+// toSetting takes the focus to a setting with the arrows.
+func (r *rig) toSetting(key string) {
+	r.t.Helper()
+	for range 2 * len(settings.Catalog) {
+		if r.m.settings.focus == key {
+			return
+		}
+		down := slices.IndexFunc(settings.Catalog, func(it settings.Item) bool { return it.Key == key }) >
+			slices.IndexFunc(settings.Catalog, func(it settings.Item) bool { return it.Key == r.m.settings.focus })
+		if down {
+			r.keys("down")
+		} else {
+			r.keys("up")
+		}
+	}
+	r.t.Fatalf("no focus on %s: it is on %s\n%s", key, r.m.settings.focus, r.text())
+}
+
+// The names, the groups and the values of the screens that were approved fit in 80x24.
+// What does not fit scrolls, with the focus always seen.
+func TestSettingsTab80x24(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string][]string{
+		"en": {"1 Summary   2 Console   3 Settings", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
+			"Minecraft", "Max players", "‹ 20 ›", "Invite only (whitelist)", "☑", "enforced: whoever is not on the list is kicked out",
+			"Server list message", "El server de Pepe", "‹ Easy ›", "‹ Survival ›", "Check accounts with Mojang", "Performance",
+			"↑↓ move", "←→ change", "q quit"},
+		"es": {"1 Resumen   2 Consola   3 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Plazo para parar sin forzar",
+			"Minecraft", "Jugadores máximos", "Solo con invitación (whitelist)", "obligatoria: quien no está en la lista es expulsado",
+			"Mensaje de la lista de servidores", "‹ Fácil ›", "‹ Supervivencia ›", "Comprobar cuentas con Mojang", "Rendimiento",
+			"↑↓ mover", "←→ cambiar", "q salir"},
+	} {
+		r := inSettings(t, newService(), lang, 80, 24)
+		r.shows(want...)
+		r.fits(80, 24)
+		r.shows(map[string]string{"en": "more below", "es": "hay más abajo"}[lang])
+		for range len(settings.Catalog) {
+			r.keys("down")
+			r.fits(80, 24)
+			if r.m.page().cursor == nil {
+				t.Fatalf("%s: the focus on %s is not seen\n%s", lang, r.m.settings.focus, r.text())
+			}
+		}
+		r.shows(map[string]string{"en": "Interface", "es": "Interfaz"}[lang], map[string]string{"en": "Mouse", "es": "Ratón"}[lang],
+			map[string]string{"en": "more above", "es": "hay más arriba"}[lang])
+
+		// Without the note of the whitelist all of it fits.
+		s := newService()
+		s.settings(func(f *settingsFake) { f.item("white-list").Value = "false" })
+		r = inSettings(t, s, lang, 80, 24)
+		if text := r.text(); strings.Contains(text, "↑ ") || strings.Contains(text, "↓ "+map[string]string{"en": "more", "es": "hay"}[lang]) {
+			t.Errorf("%s: it does not all fit\n%s", lang, text)
+		}
+		for _, it := range settings.Catalog {
+			r.shows(r.m.p.T(it.Label), r.m.p.T(settings.GroupLabel(it.Group)))
+		}
+		r.fits(80, 24)
+	}
+}
+
+// Whatever the size, nothing breaks, and what can be pressed is seen.
+func TestSettingsSmallTerminal(t *testing.T) {
+	t.Parallel()
+	r := inSettings(t, newService(), "es", 80, 24)
+	r.s.settings(func(f *settingsFake) { f.item("motd").Error = msg("settings.not_applied", "motd", "x", "disk full") })
+	for _, size := range [][2]int{{40, 10}, {30, 9}, {20, 8}, {19, 7}, {10, 3}, {1, 1}, {0, 0}, {80, 24}} {
+		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		for _, key := range []string{"down", "down", "down", "down", "down", "enter", "x", "esc", "up", "shift+tab", "esc"} {
+			r.keys(key)
+			r.fits(size[0], size[1])
+			page := r.m.page()
+			for _, z := range page.zones {
+				if z.y < 0 || z.y >= len(page.rows) {
+					t.Errorf("%v: a zone out of sight: %+v", size, z)
+				}
+			}
+		}
+	}
+	r.toSetting("online-mode")
+	before := len(r.s.changes())
+	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.fits(40, 10)
+	if c := r.s.changes()[before:]; len(c) != 0 && !strings.Contains(r.text(), "Dejar de comprobar") {
+		t.Errorf("a button that is not seen has been pressed: %+v\n%s", c, r.text())
+	}
+}
+
+// ←→ save at once, one change after the other, and say what waits for a restart.
+func TestArrowSaves(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.toSetting("difficulty")
+	r.keys("right", "right")
+	r.until("two changes", func() bool { return len(s.changes()) == 2 })
+	if c := s.changes(); c[0].Value != "normal" || c[1].Value != "hard" || c[0].Key != "difficulty" || c[1].Revision == c[0].Revision {
+		t.Errorf("%+v", c)
+	}
+	r.shows("‹ Hard ›", "needs restart", "1 change waits for a restart. ^S to restart.")
+	r.keys("right")
+	r.idle(20 * time.Millisecond)
+	if len(s.changes()) != 2 {
+		t.Errorf("past the last one: %+v", s.changes())
+	}
+
+	r.toSetting("server.memory")
+	r.keys("right")
+	r.until("memory", func() bool { return len(s.changes()) == 3 })
+	if c := s.changes()[2]; c.Key != "server.memory" || c.Value != "7G" || c.Revision != "config1" {
+		t.Errorf("%+v", c)
+	}
+	r.shows("‹ 7 GB ›", "2 changes wait for a restart.")
+	if n := strings.Count(r.text(), "needs restart"); n != 2 {
+		t.Errorf("%d marks\n%s", n, r.text())
+	}
+
+	r.toSetting("white-list")
+	r.keys("left")
+	r.until("off", func() bool { return len(s.changes()) == 4 && s.changes()[3].Value == "false" })
+	r.hides("enforced")
+	r.toSetting("server.warn_players")
+	r.keys("left")
+	r.until("no warning", func() bool { return len(s.changes()) == 5 })
+	if c := s.changes()[4]; c.Value != "0s" {
+		t.Errorf("%+v", c)
+	}
+}
+
+// Enter edits a text, which Esc leaves as it was and Enter saves.
+func TestTextEdit(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.toSetting("motd")
+	r.keys("enter")
+	r.shows("↵ save", "Esc cancel")
+	r.types("!!")
+	r.shows("El server de Pepe!!")
+	r.keys("esc")
+	r.hides("Pepe!!")
+	r.shows("El server de Pepe", "↵ edit")
+	r.idle(20 * time.Millisecond)
+	if len(s.changes()) != 0 {
+		t.Errorf("Esc saves: %+v", s.changes())
+	}
+	if r.m.screen != settingsTab {
+		t.Error("Esc has changed the tab")
+	}
+	r.keys("enter")
+	r.types("!!")
+	r.keys("enter")
+	r.until("saved", func() bool { return len(s.changes()) == 1 })
+	if c := s.changes()[0]; c.Key != "motd" || c.Value != "El server de Pepe!!" {
+		t.Errorf("%+v", c)
+	}
+	r.shows("El server de Pepe!!", "needs restart", "↵ edit")
+	if r.m.settings.edit != nil {
+		t.Error("still editing")
+	}
+	// Enter with nothing changed saves nothing.
+	r.keys("enter", "enter")
+	r.idle(20 * time.Millisecond)
+	if len(s.changes()) != 1 {
+		t.Errorf("%+v", s.changes())
+	}
+	// A paste is one line.
+	r.keys("enter")
+	r.send(tea.PasteMsg{Content: " y\nmás"})
+	r.shows("Pepe!! y más")
+}
+
+// A change on a file that changed meanwhile is not saved: the values are read again,
+// it is said why, and what was written stays.
+func TestConflict(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "es", 80, 24)
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types(" y Ana")
+	s.settings(func(f *settingsFake) { f.put("max-players", "30", false) })
+	r.shows("‹ 30 ›")
+	r.keys("enter")
+	r.shows("El fichero ha cambiado; se han recargado los valores.", "Lo que has escrito sigue aquí.", "El server de Pepe y Ana")
+	if c := s.changes(); len(c) != 1 || r.m.settings.edit == nil {
+		t.Fatalf("%+v, editing: %v", c, r.m.settings.edit != nil)
+	}
+	r.keys("enter")
+	r.until("saved after it", func() bool { return len(s.changes()) == 2 })
+	r.shows("pide reinicio")
+	r.hides("El fichero ha cambiado")
+
+	// With an arrow there is nothing written: it is read again and said.
+	reads := func() int { s.mu.Lock(); defer s.mu.Unlock(); return s.fake().reads }
+	s.settings(func(f *settingsFake) { f.refuse["difficulty"] = api.ErrSettingsChanged })
+	r.toSetting("difficulty")
+	before := reads()
+	r.keys("right")
+	r.shows("El fichero ha cambiado; se han recargado los valores.", "‹ Fácil ›")
+	if reads() <= before {
+		t.Error("not read again")
+	}
+	if strings.Contains(r.text(), "Lo que has escrito") {
+		t.Errorf("nothing was written\n%s", r.text())
+	}
+}
+
+// A value that the service refuses is said in its row, which keeps the value it had.
+func TestInvalidValue(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.toSetting("max-players")
+	r.keys("enter", "backspace", "backspace")
+	r.types("0")
+	r.keys("enter")
+	r.shows("✗ max-players must be a whole number from 1 to 1000")
+	if r.m.settings.edit == nil {
+		t.Error("what was written has gone")
+	}
+	r.keys("esc")
+	r.shows("‹ 20 ›")
+	r.hides("whole number") // what Esc leaves is the value that there is
+
+	s.settings(func(f *settingsFake) {
+		f.refuse["server.memory"] = &api.Error{Code: 400, Msgs: []i18n.Message{msg("settings.too_much_memory", "server.memory", "7G", "6 GB")}}
+	})
+	r.toSetting("server.memory")
+	r.keys("right")
+	r.shows("✗ server.memory cannot be 7G: this machine has 6 GB", "‹ 6 GB ›")
+	r.hides("needs restart")
+
+	// What could not be applied before the last start, and what the service notes.
+	s.settings(func(f *settingsFake) { f.item("motd").Error = msg("settings.not_applied", "motd", "New", "disk full") })
+	r.shows("✗ motd=New could not be applied before Minecraft started (disk full)", "enforced: whoever is not on the list is kicked out")
+}
+
+// Turning off the check of accounts is asked in a pop-up with the focus on Cancel.
+func TestOnlineModeAsks(t *testing.T) {
+	t.Parallel()
+	for lang, tt := range map[string]struct{ title, text, yes string }{
+		"en": {"Stop checking accounts?", "Without checking accounts, anyone can join with someone else's name, an administrator's too.", "Stop checking"},
+		"es": {"¿Dejar de comprobar cuentas?", "Sin comprobar cuentas, cualquiera puede entrar con el nombre de otro, también el de un administrador.", "Dejar de comprobar"},
+	} {
+		s := newService()
+		r := inSettings(t, s, lang, 80, 24)
+		r.toSetting("online-mode")
+		r.keys("right")
+		r.shows(tt.title, tt.yes)
+		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || !sheet.danger || r.m.popup.focus != 0 {
+			t.Errorf("%s: %+v, focus %d", lang, sheet, r.m.popup.focus)
+		}
+		r.pass(time.Second)
+		r.keys("enter") // Cancel
+		r.until("closed", func() bool { return r.m.popup == nil })
+		r.pass(time.Second)
+		r.keys("left")
+		r.shows(tt.title)
+		r.pass(time.Second)
+		for _, key := range []string{"y", "s", "space", "1", "3"} {
+			r.keys(key)
+		}
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("closed by letters", func() bool { return r.m.popup == nil })
+		r.idle(20 * time.Millisecond)
+		if c := s.changes(); len(c) != 0 {
+			t.Fatalf("%s: %+v", lang, c)
+		}
+		r.pass(time.Second)
+		r.keys("enter")
+		r.shows(tt.title)
+		r.keys("right")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("off", func() bool { return len(s.changes()) == 1 })
+		if c := s.changes()[0]; c.Key != "online-mode" || c.Value != "false" {
+			t.Errorf("%+v", c)
+		}
+		r.until("closed", func() bool { return r.m.popup == nil })
+		r.shows("☐")
+		r.pass(time.Second)
+		r.keys("right") // on again, without asking
+		r.until("on", func() bool { return len(s.changes()) == 2 })
+		if r.m.popup != nil {
+			t.Error("asks to turn it on")
+		}
+	}
+}
+
+// ui.language and ui.mouse are for this interface too, at once.
+func TestLanguageAppliesNow(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.toSetting("ui.language")
+	r.keys("right", "right")
+	r.until("Spanish", func() bool { return len(s.changes()) == 2 })
+	r.shows("Ajustes", "‹ Español ›", "Idioma", "↑↓ mover", "Rendimiento")
+	r.keys("shift+tab")
+	r.shows("1 Resumen   2 Consola   3 Ajustes")
+	r.keys("esc")
+	r.toSetting("ui.mouse")
+	if r.m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Fatal("no mouse to begin with")
+	}
+	r.keys("enter")
+	r.until("no mouse", func() bool { return len(s.changes()) == 3 })
+	r.until("the mouse is free", func() bool { return r.m.View().MouseMode == tea.MouseModeNone })
+	r.shows("☐")
+}
+
+// The summary says how many changes wait for a restart.
+func TestSummaryShowsPending(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string][]string{
+		"en": {"To do", "2 changes of the settings wait for a restart"},
+		"es": {"Pendiente", "2 cambios de los ajustes esperan a un reinicio"},
+	} {
+		s := newService()
+		r := newRig(t, s, lang, 80, 24)
+		r.shows(map[string]string{"en": "● Running", "es": "● En marcha"}[lang])
+		if strings.Contains(r.text(), want[0]) {
+			t.Errorf("%s: pending with nothing\n%s", lang, r.text())
+		}
+		s.change(func() { s.st.Pending = []string{"server.memory", "motd"} })
+		r.shows(want...)
+		r.fits(80, 24)
+		s.change(func() { s.st.Pending = []string{"motd"} })
+		r.shows(map[string]string{"en": "1 change of the settings waits for a restart", "es": "1 cambio de los ajustes espera a un reinicio"}[lang])
+	}
+}
+
+// 3 opens the settings. In a field that is being written every letter is text, and no
+// key of the settings changes the server.
+func TestKeysInSettings(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := newRig(t, s, "en", 80, 24)
+	r.shows("● Running", "1-3 tabs")
+	r.keys("3")
+	r.shows("Memory", "‹ 6 GB ›")
+	if r.m.screen != settingsTab {
+		t.Fatal("3 does not open the settings")
+	}
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types("3e q2as")
+	r.shows("El server de Pepe3e q2as")
+	r.keys("shift+tab", "tab")
+	if r.m.screen != settingsTab || r.m.tabbing || r.m.left || r.m.settings.edit == nil {
+		t.Fatal("a key of the tab was not text")
+	}
+	r.keys("esc")
+	r.keys("esc", "esc")
+	if r.m.screen != settingsTab || r.m.tabbing {
+		t.Error("Esc changes the tab")
+	}
+
+	// Shift+Tab: the field before, and from the first one the tabs. Tab: the next one.
+	r.toSetting("server.stop_timeout")
+	r.keys("shift+tab")
+	if r.m.settings.focus != "server.memory" || r.m.tabbing {
+		t.Errorf("on %s", r.m.settings.focus)
+	}
+	r.keys("tab", "tab")
+	if r.m.settings.focus != "server.warn_players" {
+		t.Errorf("on %s", r.m.settings.focus)
+	}
+	r.keys("shift+tab", "shift+tab", "shift+tab")
+	r.shows("[3 Settings]")
+	r.keys("esc")
+	if r.m.tabbing || r.m.screen != settingsTab || r.m.settings.focus != "server.memory" {
+		t.Error("Esc does not come back to the same field")
+	}
+	r.keys("shift+tab", "left", "enter")
+	r.shows("Console · live")
+	r.keys("shift+tab", "3")
+	r.shows("Memory")
+	r.keys("shift+tab", "right", "enter")
+	r.shows("Memory") // from the console the next one is the settings
+	r.leaves()
+	r.shows("● Running")
+	r.keys("3")
+	r.shows("Memory")
+
+	for _, key := range []string{"a", "s", "r", "k", "m", "x", "ctrl+t", "ctrl+f", "pgup", "end"} {
+		r.keys(key)
+		r.keys("3")
+	}
+	r.idle(20 * time.Millisecond)
+	for _, call := range s.all() {
+		if !slices.Contains([]string{"status", "players", "settings", "logs", "follow", "completion"}, strings.Fields(call)[0]) {
+			t.Errorf("%s", call)
+		}
+	}
+	if !r.m.mouse {
+		t.Error("m is a key of the summary")
+	}
+	r.keys("q")
+	if !r.quit && !r.m.left {
+		t.Error("q does not quit")
+	}
+}
+
+// Without colours, what waits for a restart and where the focus is are read in the text.
+func TestSettingsNoColor(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	colour := regexp.MustCompile(`\x1b\[[0-9;]*(3[0-8]|4[0-8]|9[0-7]|10[0-7])[;m]`)
+	r.send(tea.ColorProfileMsg{Profile: colorprofile.ASCII})
+	r.keys("right")
+	r.shows("[‹ 7 GB ›]", "needs restart", "☑")
+	if c := colour.FindString(r.raw()); c != "" {
+		t.Errorf("%q in %q", c, r.raw())
+	}
+	if n := strings.Count(r.text(), "["); n != 1 {
+		t.Errorf("%d brackets\n%s", n, r.text())
+	}
+	r.toSetting("motd")
+	r.keys("enter")
+	r.shows("[› El server de Pepe")
+	if n := strings.Count(r.text(), "["); n != 1 {
+		t.Errorf("%d brackets\n%s", n, r.text())
+	}
+}
+
+// A change from the game, or from a hand edit of the file, shows up as such.
+func TestChangeFromOutside(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "es", 80, 24)
+	s.settings(func(f *settingsFake) { f.put("difficulty", "hard", false) })
+	r.shows("‹ Difícil ›", "! cambiado fuera de mcsctl")
+	r.toSetting("difficulty")
+	r.keys("left")
+	r.until("saved", func() bool { return len(s.changes()) == 1 })
+	r.hides("cambiado fuera de mcsctl")
+
+	// Somebody else, with mcsctl.
+	s.change(func() { s.st.History = []state.Event{event(0, "ana", "setting", "max-players=12")} })
+	r.until("the history", func() bool { return len(r.m.st.History) == 1 })
+	s.settings(func(f *settingsFake) { f.put("max-players", "12", true) })
+	r.shows("‹ 12 ›", "! cambiado por ana")
+	if strings.Contains(r.text(), "fuera de mcsctl") {
+		t.Error(r.text())
+	}
+}
+
+// The history says what was changed, also outside mcsctl, and how many times in a row.
+func TestSettingsInTheHistory(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string][]string{
+		"en": {"ana changed max-players=10", "changed outside mcsctl: white-list=true", "the change by luis could not be applied: motd=x: disk full ×3",
+			"pepe edited server.properties", "pepe edited config.toml"},
+		"es": {"ana ha cambiado max-players=10", "cambiado fuera de mcsctl: white-list=true", "no se ha podido aplicar el cambio de luis: motd=x: disk full ×3",
+			"pepe ha editado server.properties", "pepe ha editado config.toml"},
+	} {
+		s := newService()
+		s.st.History = []state.Event{
+			event(time.Minute, "ana", "setting", "max-players=10"), event(2*time.Minute, "", "setting_game", "white-list=true"),
+			{At: time.Now().Add(-3 * time.Minute), User: "luis", Action: "setting_failed", Detail: "motd=x: disk full", Count: 3},
+			event(4*time.Minute, "pepe", "settings_file", "properties"), event(5*time.Minute, "pepe", "settings_file", "config"),
+		}
+		r := newRig(t, s, lang, 100, 30)
+		r.shows(want...)
+		if strings.Contains(r.text(), "from the game") {
+			t.Error(r.text())
+		}
+	}
+}
+
+// e opens server.properties in the editor, and saves it when it closes. What could
+// not be saved stays where it was written.
+func TestEditFile(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.shows("e edit server.properties")
+	var opened []string
+	write := func(text string) {
+		r.m.settings.runEditor = func(c *exec.Cmd, done tea.ExecCallback) tea.Cmd {
+			path := c.Args[len(c.Args)-1]
+			opened = append(opened, path)
+			if text != "" {
+				must(t, os.WriteFile(path, []byte(text), 0o600))
+			}
+			return func() tea.Msg { return done(nil) }
+		}
+	}
+	write("")
+	r.keys("e")
+	r.shows("No changes; nothing was saved")
+	if _, err := os.Stat(opened[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the copy is left: %v", err)
+	}
+
+	s.settings(func(f *settingsFake) {
+		f.answer = &api.Error{Code: 400, Msgs: []i18n.Message{msg("settings.bad_number", "max-players", "1", "1000")}}
+	})
+	write("max-players=0\n")
+	r.keys("e")
+	r.shows("max-players must be a whole number from 1 to 1000", "What you wrote is kept in")
+	kept, err := os.ReadFile(opened[1])
+	if err != nil || string(kept) != "max-players=0\n" {
+		t.Fatalf("%q %v", kept, err)
+	}
+	// e again goes on with what was written.
+	s.settings(func(f *settingsFake) { f.answer = nil })
+	write("max-players=5\n")
+	r.keys("e")
+	r.shows("Saved")
+	if opened[2] != opened[1] {
+		t.Errorf("another copy: %v", opened)
+	}
+	s.mu.Lock()
+	saved := slices.Clone(s.fake().saved)
+	s.mu.Unlock()
+	if len(saved) != 1 || saved[0].Content != "max-players=5\n" || saved[0].Revision != "properties1" {
+		t.Errorf("%+v", saved)
+	}
+	if _, err := os.Stat(opened[2]); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the copy is left: %v", err)
+	}
+
+	// While the file is edited, somebody else changes it.
+	r.m.settings.runEditor = func(c *exec.Cmd, done tea.ExecCallback) tea.Cmd {
+		path := c.Args[len(c.Args)-1]
+		opened = append(opened, path)
+		must(t, os.WriteFile(path, []byte("motd=Mine\n"), 0o600))
+		s.settings(func(f *settingsFake) { f.revs[settings.Properties]++ })
+		return func() tea.Msg { return done(nil) }
+	}
+	r.keys("e")
+	r.shows("the file has changed", "What you wrote is kept in")
+	if kept, err := os.ReadFile(opened[3]); err != nil || string(kept) != "motd=Mine\n" {
+		t.Errorf("%q %v", kept, err)
+	}
+	os.RemoveAll(strings.TrimSuffix(opened[3], "/server.properties"))
+}
+
+// Without a server there are only the settings of mcsctl, and it says why.
+func TestSettingsWithoutServer(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.settings(func(f *settingsFake) {
+		f.items = slices.DeleteFunc(f.items, func(it api.Setting) bool { s, _ := settings.Find(it.Key); return s.File == settings.Properties })
+	})
+	r := inSettings(t, s, "en", 80, 24)
+	r.shows("Memory", "Language", "The settings of server.properties appear when there is a server: mcsctl setup")
+	r.fits(80, 24)
+	r.keys("e")
+	r.idle(20 * time.Millisecond)
+	if n := s.called("file properties"); n != 0 {
+		t.Error("asks for a file that is not there")
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

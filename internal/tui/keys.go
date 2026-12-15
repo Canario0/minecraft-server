@@ -7,6 +7,7 @@ const (
 	none action = iota
 	openSummary
 	openConsole
+	openSettings
 	askStart
 	askStop
 	askRestart
@@ -38,6 +39,18 @@ const (
 	completeLine    // the word under the cursor, or the next candidate
 	chooseCandidate // with a click: which one is the button of its zone
 	undoCompletion  // the word as it was before Tab
+	// In the settings.
+	settingUp       // the setting before
+	settingDown     // the setting after
+	previousSetting // the one before, or from the first one the tabs
+	settingLess     // the value before
+	settingMore     // the value after
+	settingEnter    // edit a text or a number, or turn a box on or off
+	settingToggle   // turn a box on or off
+	saveSetting     // what is being written
+	cancelSetting   // what is being written: as it was
+	editFile        // server.properties, in the editor
+	pickSetting     // with a click: which one is the button of its zone
 )
 
 // binding is a key. Keys are the same in every language: only the words next to them
@@ -83,12 +96,14 @@ var (
 		{"enter", "↵", enterTab},
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
+		{"3", "3", openSettings},
 	}
 	// The keys of a tab. Shift+Tab is here, and not in the ones for everywhere, because in
 	// a form it is the field before, and only from the first one the tabs.
 	summaryKeys = keymap{
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
+		{"3", "3", openSettings},
 		{"a", "a", askStart},
 		{"s", "s", askStop},
 		{"r", "r", askRestart},
@@ -113,6 +128,28 @@ var (
 		{"shift+tab", "Shift+Tab", goToTabs},
 		{"tab", "Tab", completeLine}, // it never leaves the Console: Shift+Tab does
 		{"\t", "Tab", completeLine},  // the same, if the terminal sends its text
+	}
+	// The keys of the settings, while nothing is being written. None changes the server.
+	settingsKeys = keymap{
+		{"1", "1", openSummary},
+		{"2", "2", openConsole},
+		{"3", "3", openSettings},
+		{"up", "↑", settingUp},
+		{"down", "↓", settingDown},
+		{"left", "←", settingLess},
+		{"right", "→", settingMore},
+		{"enter", "↵", settingEnter},
+		{"space", "Space", settingToggle},
+		{"e", "e", editFile},
+		{"tab", "Tab", settingDown},
+		{"\t", "Tab", settingDown}, // the same, if the terminal sends its text
+		{"shift+tab", "Shift+Tab", previousSetting},
+		{"q", "q", quit},
+	}
+	// While a setting is being written the rest of the keys are text, and Esc leaves it
+	// as it was.
+	editKeys = keymap{
+		{"enter", "↵", saveSetting},
 	}
 )
 

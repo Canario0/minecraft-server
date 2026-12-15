@@ -51,6 +51,7 @@ type service struct {
 	epoch   string         // the name of the log; the cursors of another one are stale
 	tree    *complete.Data // what completes the commands; nil if there is none yet
 	held    int            // questions for the status that wait now
+	set     *settingsFake  // see settings_test.go
 }
 
 func newService() *service {

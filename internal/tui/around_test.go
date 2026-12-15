@@ -35,14 +35,20 @@ func TestFocusOnTheTabs(t *testing.T) {
 					t.Errorf("%v: the cursor is at %+v; reversed is %q", place, c, r.reversed())
 				}
 			}
-			names := []string{"1 Summary", "2 Console"}
+			names := []string{"1 Summary", "2 Console", "3 Settings"}
 			marked(names[at])
-			for i, key := range []string{"right", "right", "right", "left", "left", "shift+tab", "shift+tab", "shift+tab"} {
+			at3 := int(at)
+			for _, key := range []string{"right", "right", "right", "right", "left", "left", "left", "left", "shift+tab", "shift+tab", "shift+tab"} {
 				r.keys(key)
-				marked(names[(int(at)+i+1)%2])
+				if key == "left" {
+					at3 = (at3 + 2) % 3
+				} else {
+					at3 = (at3 + 1) % 3
+				}
+				marked(names[at3])
 			}
 			r.keys("shift+tab")
-			for _, key := range []string{"x", "s", "r", "q", "a", "m", "3", "0", "9", "up", "down", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+t", "shift+up"} {
+			for _, key := range []string{"x", "s", "r", "q", "a", "m", "4", "0", "9", "up", "down", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+t", "shift+up"} {
 				r.keys(key)
 			}
 			r.send(tea.PasteMsg{Content: "2\nsay hello\n"})
@@ -299,8 +305,8 @@ func TestClicksWithTheFocusOnTheTabs(t *testing.T) {
 				r.up(x, z.y)
 				m := r.m
 				ok := map[action]bool{
-					leaveTabs: !m.tabbing && m.screen == console, nextTab: m.tabbing && m.chosen == summary, enterTab: !m.tabbing && m.screen == console,
-					openSummary: m.screen == summary && !m.tabbing, openConsole: m.screen == console && !m.tabbing,
+					leaveTabs: !m.tabbing && m.screen == console, nextTab: m.tabbing && m.chosen == settingsTab, enterTab: !m.tabbing && m.screen == console,
+					openSummary: m.screen == summary && !m.tabbing, openConsole: m.screen == console && !m.tabbing, openSettings: m.screen == settingsTab && !m.tabbing,
 					openMenu: m.popup != nil, quit: m.left, none: !m.tabbing && m.screen == console,
 				}
 				if !ok[z.do] || m.console.filtering || z.do != openMenu && m.popup != nil {
@@ -353,15 +359,15 @@ func TestBarWithoutColours(t *testing.T) {
 // Every key that is shown comes from the keymaps, so that it is always the one that works.
 // In series, before the others: it changes the keymaps of everybody.
 func TestKeysAreShownFromTheKeymaps(t *testing.T) {
-	maps := []*keymap{&popupKeys, &tabKeys, &consoleKeys, &summaryKeys}
+	maps := []*keymap{&popupKeys, &tabKeys, &consoleKeys, &summaryKeys, &settingsKeys}
 	saved := make([]keymap, len(maps))
 	for i, k := range maps {
 		saved[i] = slices.Clone(*k)
 		for j := range *k {
 			b := &(*k)[j]
 			b.shown = map[string]string{
-				"left": "<", "right": ">", "up": "^", "down": "v", "shift+up": "S^", "shift+down": "Sv", "1": "one", "2": "two",
-			}[b.key] + map[bool]string{true: b.shown}[b.key != "left" && b.key != "right" && b.key != "up" && b.key != "down" && b.key != "shift+up" && b.key != "shift+down" && b.key != "1" && b.key != "2"]
+				"left": "<", "right": ">", "up": "^", "down": "v", "shift+up": "S^", "shift+down": "Sv", "1": "one", "2": "two", "3": "three",
+			}[b.key] + map[bool]string{true: b.shown}[b.key != "left" && b.key != "right" && b.key != "up" && b.key != "down" && b.key != "shift+up" && b.key != "shift+down" && b.key != "1" && b.key != "2" && b.key != "3"]
 		}
 	}
 	defer func() {
@@ -376,14 +382,14 @@ func TestKeysAreShownFromTheKeymaps(t *testing.T) {
 	r.keys("2")
 	r.shows("S^v scroll")
 	r.keys("shift+tab")
-	r.shows("<> choose", "one-two go straight in")
+	r.shows("<> choose", "one-three go straight in")
 	r.keys("ctrl+s")
 	r.shows("^v choose")
 	r.keys("esc", "esc")
 	r.leaves()
 	r.keys("s")
-	r.shows("Stop Minecraft?", "<> choose", "one-two tabs")
-	for _, old := range []string{"←", "→", "↑", "↓", "1-2"} {
+	r.shows("Stop Minecraft?", "<> choose", "one-three tabs")
+	for _, old := range []string{"←", "→", "↑", "↓", "1-3"} {
 		if strings.Contains(r.text(), old) {
 			t.Errorf("%s is written somewhere else\n%s", old, r.text())
 		}

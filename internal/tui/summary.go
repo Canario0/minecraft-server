@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 )
 
 func (m *model) summaryHints() []hint {
-	hints := append(m.escapeHint(), hint{summaryKeys.span(openSummary, openConsole), m.p.T("tui.tabs"), openConsole})
+	hints := append(m.escapeHint(), hint{summaryKeys.span(openSummary, openSettings), m.p.T("tui.tabs"), openConsole})
 	o := m.offer()
 	if o.start {
 		hints = append(hints, summaryKeys.hint(askStart, m.p.T("tui.start")))
@@ -43,8 +44,15 @@ func (m *model) summary(w, h int) (title string, b block) {
 		title = present.Server(m.st)
 	}
 	m.head(&b, w)
-	if len(m.st.Warnings) > 0 {
+	if len(m.st.Warnings) > 0 || len(m.st.Pending) > 0 {
 		b.add("", m.look.bold.Render(m.p.T("tui.pending")))
+		if n := len(m.st.Pending); n > 0 {
+			text := m.p.T("tui.restart_waiting.one")
+			if n > 1 {
+				text = m.p.T("tui.restart_waiting.many", strconv.Itoa(n))
+			}
+			m.marked(&b, m.look.cyan.Render("i"), text, w)
+		}
 		for _, warning := range m.st.Warnings {
 			m.marked(&b, m.look.yellow.Render("!"), plain(m.p.M(warning)), w)
 		}
@@ -155,6 +163,14 @@ func (m *model) when(at time.Time) string {
 }
 
 func (m *model) event(e state.Event) string {
+	text := m.happened(e)
+	if e.Count > 1 { // the same, again and again in a row
+		text += " ×" + strconv.Itoa(e.Count)
+	}
+	return text
+}
+
+func (m *model) happened(e state.Event) string {
 	user, detail := plain(e.User), plain(e.Detail)
 	key := "tui.did." + e.Action
 	switch e.Action {
@@ -172,6 +188,14 @@ func (m *model) event(e state.Event) string {
 		return m.p.T(key, user)
 	case "start", "restart", "setup":
 		return m.p.T(key, user)
+	case "setting", "setting_failed":
+		return m.p.T(key, user, detail)
+	case "setting_game":
+		return m.p.T(key, detail)
+	case "settings_file":
+		if name, ok := map[string]string{api.SettingsConfig: "config.toml", api.SettingsProperties: "server.properties"}[e.Detail]; ok {
+			return m.p.T(key, user, name)
+		}
 	case "cancel":
 		if e.Detail == "stop" || e.Detail == "restart" {
 			return m.p.T(key+"_"+e.Detail, user)

@@ -841,7 +841,8 @@ func TestTwoInterfaces(t *testing.T) {
 	}
 }
 
-// What is at the top, at any width.
+// What is at the top, at any width. With three tabs the state needs more than 40 columns:
+// ^S opens the menu of the server anyway.
 func TestTopRight(t *testing.T) {
 	t.Parallel()
 	for w := minWidth; w <= 100; w++ {
@@ -850,7 +851,7 @@ func TestTopRight(t *testing.T) {
 		for _, key := range []string{"1", "2", "shift+tab"} {
 			r.keys(key)
 			row, _, _ := strings.Cut(r.text(), "\n")
-			if full := strings.Contains(row, "● En marcha ▾"); w >= 45 && !full || w >= 30 && !strings.Contains(row, "▾") {
+			if full := strings.Contains(row, "● En marcha ▾"); w >= 52 && !full || w >= 43 && !strings.Contains(row, "▾") {
 				t.Errorf("%d: %q", w, row)
 			}
 			r.fits(w, 24)

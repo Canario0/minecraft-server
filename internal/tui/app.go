@@ -36,6 +36,10 @@ type Backend interface {
 	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)
 	Follow(context.Context, logs.Cursor, func(logs.Line) error) error
 	Completion(context.Context) (*complete.Data, error) // nil if the service has none yet
+	Settings(context.Context) (api.Settings, error)
+	SetSetting(context.Context, api.SettingChange) error
+	SettingsFile(ctx context.Context, name string) (api.SettingsFile, error)
+	SaveSettingsFile(context.Context, api.SettingsFile) error
 }
 
 var _ Backend = (*api.Client)(nil)
@@ -101,6 +105,7 @@ type screen int
 const (
 	summary screen = iota
 	console
+	settingsTab
 	screens // how many there are
 )
 
@@ -151,6 +156,8 @@ type model struct {
 	sel     selection
 	armed   armed
 	creeps  int // only the timer of the last one counts
+
+	settings settingsScreen
 }
 
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
@@ -165,6 +172,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 		},
 	}
 	m.console = newConsole(p)
+	m.settings = newSettings()
 	m.paint()
 	return m
 }
@@ -222,6 +230,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 			m.popup.typed(m.now(), m.t.answer)
 		case m.screen == console && !m.leaving && !m.tabbing:
 			return m.console.paste(m, msg.Content)
+		case m.screen == settingsTab && !m.leaving && !m.tabbing:
+			m.settings.paste(msg.Content)
 		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
@@ -265,6 +275,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		m.beating = false
 	case feedMsg, olderMsg, restartMsg, sentMsg, completionMsg:
 		return m.console.update(m, msg)
+	case settingsMsg, savedMsg, fileMsg, editedMsg, fileSavedMsg:
+		return m.settings.update(m, msg)
 	}
 	return nil
 }
@@ -299,7 +311,7 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 		m.failures++
 		wait = m.t.retry
 	} else {
-		cmds = append(cmds, m.setStatus(msg.st))
+		cmds = append(cmds, m.setStatus(msg.st), m.settings.refresh(m))
 		if m.busy() {
 			wait = min(wait, m.t.busy)
 		}
@@ -405,6 +417,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.screen == console {
 		return m.console.pressed(m, k)
 	}
+	if m.screen == settingsTab {
+		return m.settings.pressed(m, k)
+	}
 	return m.byKey(summaryKeys.action(strings.ToLower(name)))
 }
 
@@ -427,6 +442,8 @@ func (m *model) escape() (a action, label string) {
 	switch {
 	case m.tabbing:
 		return leaveTabs, m.p.T("tui.back")
+	case m.screen == settingsTab && m.settings.edit != nil:
+		return cancelSetting, m.p.T("tui.cancel")
 	case m.screen == console && c.comp.undoable():
 		return undoCompletion, m.p.T("tui.undo")
 	case m.screen == console && c.filtering:
@@ -460,6 +477,10 @@ func (m *model) do(a action) tea.Cmd {
 		return m.enter(summary)
 	case openConsole:
 		return m.enter(console)
+	case openSettings:
+		return m.enter(settingsTab)
+	case settingUp, settingDown, previousSetting, settingLess, settingMore, settingEnter, settingToggle, saveSetting, cancelSetting, editFile:
+		return m.settings.do(m, a)
 	case goToTabs:
 		m.tabbing, m.chosen = true, m.screen
 	case previousTab:
@@ -510,6 +531,10 @@ func (m *model) enter(s screen) tea.Cmd {
 	if s == console {
 		m.screen = s
 		return m.console.open(m)
+	}
+	if s == settingsTab {
+		m.screen = s
+		return m.settings.open(m)
 	}
 	if m.screen == s {
 		return nil
@@ -566,6 +591,8 @@ func (m *model) base() block {
 	title := ""
 	if m.screen == console {
 		title, body = m.console.view(m, parts.w, parts.h)
+	} else if m.screen == settingsTab {
+		title, body = m.settings.view(m, parts.w, parts.h)
 	} else {
 		title, body = m.summary(parts.w, parts.h)
 	}
@@ -631,6 +658,8 @@ func (m *model) parts() parts {
 		p.keys = m.look.row(m.tabHints(), full)
 	case m.screen == console:
 		p.keys = m.look.row(m.console.hints(m), full)
+	case m.screen == settingsTab:
+		p.keys = m.look.row(m.settings.hints(m), full)
 	default:
 		p.keys = m.look.bar(m.summaryHints(), full, most)
 	}
@@ -667,9 +696,10 @@ func (m *model) top(w int) block {
 func (m *model) tabs() block {
 	var b block
 	row, x := "", 0
-	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console")} {
+	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console"), m.p.T("tui.settings")} {
 		text, style := " "+name+" ", m.look.dim
-		if m.popup == nil && (m.tabbing || m.screen == summary) { // in the console a number is text
+		// In the console a number is text, and so it is in a setting that is being written.
+		if m.popup == nil && (m.tabbing || m.screen == summary || m.screen == settingsTab && m.settings.edit == nil) {
 			text = " " + string(rune('1'+i)) + text
 		}
 		current, chosen := screen(i) == m.screen, m.tabbing && screen(i) == m.chosen
@@ -695,7 +725,7 @@ func (m *model) tabs() block {
 func (m *model) tabHints() []hint {
 	return append(m.escapeHint(),
 		hint{tabKeys.pair(previousTab, nextTab), m.p.T("tui.popup.choose"), nextTab}, tabKeys.hint(enterTab, m.p.T("tui.enter")),
-		hint{tabKeys.span(openSummary, openConsole), m.p.T("tui.straight"), none},
+		hint{tabKeys.span(openSummary, openSettings), m.p.T("tui.straight"), none},
 		everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit")),
 	)
 }
