@@ -195,8 +195,8 @@ func (s *Supervisor) Snapshot() Snapshot {
 	return snap
 }
 
-// LastLogin returns when Minecraft last said that a player logged in, while this
-// watched the Java that runs now, or zero. Its answer to a ping can be older than that.
+// LastLogin returns when Minecraft last said that a player logged in to the Java that
+// runs now, or zero. A handover passes it on. Its answer to a ping can be older than that.
 func (s *Supervisor) LastLogin() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()

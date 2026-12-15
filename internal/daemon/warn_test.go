@@ -270,6 +270,23 @@ func TestPlayerWhoHasJustLoggedInIsWarned(t *testing.T) {
 	m.wantTold("[Server] The server will stop in 2 seconds", "[Server] The server will stop in 1 second", "stop")
 }
 
+// A live update does not forget a login: the next service warns her too.
+func TestLoginBeforeAReloadIsWarned(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	newGame(t, m) // the count says nobody, and it does not change
+	m.writeConfig("[server]\nwarn_players = \"2s\"\n[ui]\nlanguage = \"en\"\n")
+	s := m.serveRunning()
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "players.txt"), []byte("Ana"), 0o644))
+	// The answer ends when Minecraft is silent, long after the line was handled.
+	_, err := s.Command(t.Context(), "log Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)")
+	must(t, err)
+	s.install(program(newVersion))
+	s.reload()
+	must(t, s.Stop(t.Context(), api.StopOptions{}))
+	m.wantTold("[Server] The server will stop in 2 seconds", "[Server] The server will stop in 1 second", "stop")
+}
+
 func TestStopNow(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]string{opStop: "The server is stopping now", opRestart: "The server is restarting now: you can come back in a moment"} {

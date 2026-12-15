@@ -1646,8 +1646,13 @@ func TestLastLogin(t *testing.T) {
 	}
 	h.clock.Store(5)
 	said("Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)")
-	if got, want := h.LastLogin(), time.Date(2026, 12, 13, 12, 0, 5, 0, time.UTC); !got.Equal(want) {
+	want := time.Date(2026, 12, 13, 12, 0, 5, 0, time.UTC)
+	if got := h.LastLogin(); !got.Equal(want) {
 		t.Errorf("a login at %v, want %v", got, want)
+	}
+	h.handOver() // to another Supervisor, as a live update does
+	if got := h.LastLogin(); !got.Equal(want) {
+		t.Errorf("after a handover, a login at %v, want %v", got, want)
 	}
 	must(t, h.Stop(t.Context()))
 	if got := h.LastLogin(); !got.IsZero() {
