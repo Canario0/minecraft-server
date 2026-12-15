@@ -1717,3 +1717,26 @@ func TestReadFromBeforeTheSave(t *testing.T) {
 		}
 	}
 }
+
+// While the service cannot be reached the settings are not shown, and their keys do
+// nothing: no draft, no writing, no button, nothing asked.
+func TestSettingsKeysWithoutTheService(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.toSetting("difficulty")
+	s.change(func() { s.err = errors.New("down") })
+	r.until("offline", func() bool { return !r.m.online() })
+	calls := len(s.all())
+	for _, key := range []string{"right", "left", "space", "enter", "down", "pgdown", "tab", "ctrl+o", "ctrl+e"} {
+		r.keys(key)
+		if st := &r.m.settings; len(st.draft) != 0 || st.edit != nil || st.button != noButton || st.focus != "difficulty" || r.m.popup != nil {
+			t.Fatalf("%s: draft %v, writing %v, button %d, focus %s", key, st.draft, st.edit != nil, st.button, st.focus)
+		}
+	}
+	for _, c := range s.all()[calls:] {
+		if !strings.HasPrefix(c, "status") {
+			t.Errorf("asked %q", c)
+		}
+	}
+}

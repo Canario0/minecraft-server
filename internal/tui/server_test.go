@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -980,4 +981,33 @@ func TestWhoLeavesIsPartOfTheQuestion(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter")
 	r.until("stops", func() bool { return s.called("stop") == 1 })
+}
+
+// A pop-up that only says something is never red, as it does nothing to the server;
+// one that says what went wrong has a red ✗.
+func TestToldIsPlain(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := newRig(t, s, "en", 80, 24)
+	r.until("a status", r.m.online)
+	r.ask("stop")
+	r.until("the question", func() bool { return r.m.popup != nil })
+	s.change(func() { s.err = errors.New("down") })
+	r.until("told", func() bool {
+		if r.m.popup == nil {
+			return false
+		}
+		_, ok := r.m.popup.dialog.(told)
+		return ok
+	})
+	sheet := r.m.popup.dialog.sheet(r.m)
+	if sheet.danger || len(sheet.buttons) != 1 || sheet.buttons[0].danger || sheet.buttons[0].label != "Close" {
+		t.Errorf("%+v", sheet)
+	}
+	if !strings.Contains(sheet.text[0].mark, "✗") {
+		t.Errorf("no ✗: %+v", sheet.text[0])
+	}
+	if got := (told{title: "Stopped", text: "said"}).sheet(r.m); got.danger || got.text[0].mark != "" {
+		t.Errorf("%+v", got)
+	}
 }
