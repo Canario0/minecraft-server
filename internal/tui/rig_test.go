@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -47,7 +48,9 @@ type service struct {
 	outcome string          // what a kill says instead, if it is not empty
 	asked   []api.StopOptions
 	cancels []string
-	epoch   string // the name of the log; the cursors of another one are stale
+	epoch   string         // the name of the log; the cursors of another one are stale
+	tree    *complete.Data // what completes the commands; nil if there is none yet
+	held    int            // questions for the status that wait now
 }
 
 func newService() *service {
@@ -79,6 +82,13 @@ func (s *service) say(lines ...string) {
 			s.log = append(s.log, logs.Line{Text: l, Level: level, At: logs.Cursor{File: s.epoch, Offset: int64(len(s.log) + 1)}})
 		}
 	})
+}
+
+// holding is how many questions for the status wait now.
+func (s *service) holding() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held
 }
 
 func (s *service) all() []string {
@@ -124,12 +134,18 @@ func (s *service) status(players bool) (api.Status, error) {
 	if !players {
 		s.calls = append(s.calls, "status")
 	}
+	if wait != nil && !players {
+		s.held++
+	}
 	s.mu.Unlock()
 	if wait != nil {
 		<-wait
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if wait != nil && !players {
+		s.held--
+	}
 	st := s.st
 	if st.PlayersAsked = players; players {
 		s.calls = append(s.calls, "players")
@@ -172,6 +188,16 @@ func (s *service) Kill(ctx context.Context, o api.KillOptions) (api.Killed, erro
 
 func (s *service) Command(ctx context.Context, line string) ([]string, error) {
 	return nil, s.do(ctx, "command "+line)
+}
+
+func (s *service) Completion(context.Context) (*complete.Data, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "completion")
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.tree, nil
 }
 
 func (s *service) Logs(ctx context.Context, before *logs.Cursor, n int) (logs.Page, error) {
@@ -258,6 +284,8 @@ type rig struct {
 	quit bool
 	// copied is what was sent to the clipboard, each time.
 	copied []string
+	// older is where each older page that has come went before.
+	older []logs.Cursor
 }
 
 func newRig(t *testing.T, s *service, lang string, w, h int) *rig {
@@ -311,6 +339,9 @@ func (r *rig) send(m tea.Msg) {
 		r.copied = append(r.copied, reflect.ValueOf(m).String())
 		return
 	}
+	if o, ok := m.(olderMsg); ok {
+		r.older = append(r.older, o.before)
+	}
 	_, cmd := r.m.Update(m)
 	r.run(cmd)
 }
@@ -331,18 +362,30 @@ func (r *rig) idle(d time.Duration) {
 
 // until handles the messages until cond holds. It looks after each message, and without
 // them less and less often, up to every 20 ms, so that many tests can wait at once.
+//
+// It gives up when the screen has not changed for patience. On a busy machine much work,
+// like thousands of lines, takes longer than that, but then the screen shows that it
+// goes on.
 func (r *rig) until(what string, cond func() bool) {
 	r.t.Helper()
 	wait := time.Millisecond
-	for end := time.After(patience); !cond(); {
+	look := time.NewTicker(patience / 40)
+	defer look.Stop()
+	seen, still, limit := r.raw(), time.Now().Add(patience), time.Now().Add(10*patience)
+	for !cond() {
 		select {
 		case m := <-r.msgs:
 			r.send(m)
 			wait = time.Millisecond
 		case <-time.After(wait):
 			wait = min(2*wait, 20*time.Millisecond)
-		case <-end:
-			r.t.Fatalf("never: %s\n%s\ncalls %v", what, r.text(), r.s.all())
+		case now := <-look.C:
+			if shown := r.raw(); shown != seen {
+				seen, still = shown, now.Add(patience)
+			}
+			if now.After(still) || now.After(limit) {
+				r.t.Fatalf("never: %s\n%s\ncalls %v", what, r.text(), r.s.all())
+			}
 		}
 	}
 }
@@ -399,6 +442,8 @@ func press(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyPgDown}
 	case "end":
 		return tea.KeyPressMsg{Code: tea.KeyEnd}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	}
 	if c, ok := strings.CutPrefix(name, "ctrl+"); ok {
 		return tea.KeyPressMsg{Code: rune(c[0]), Mod: tea.ModCtrl}

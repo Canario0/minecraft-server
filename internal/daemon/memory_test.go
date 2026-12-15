@@ -60,3 +60,41 @@ func TestMemoryOfTheContainer(t *testing.T) {
 		})
 	}
 }
+
+func TestFreeMemory(t *testing.T) {
+	t.Parallel()
+	const meminfo = "MemTotal:       16000000 kB\nMemFree:          200000 kB\nMemAvailable:    4194304 kB\nBuffers:  1 kB\n"
+	for _, tt := range []struct {
+		name    string
+		meminfo string
+		self    string
+		files   map[string]string
+		want    uint64
+		known   bool
+	}{
+		{"nothing known", "", "", nil, 0, false},
+		{"MemAvailable", meminfo, "", nil, 4 << 30, true},
+		{"without MemAvailable", "MemTotal: 1 kB\n", "", nil, 0, false},
+		{"broken", "MemAvailable: lots kB\n", "", nil, 0, false},
+		{"room left in the unit", meminfo, "0::/system.slice/mcsctl.service\n", map[string]string{
+			"system.slice/mcsctl.service/memory.max": "3221225472\n", "system.slice/mcsctl.service/memory.current": "2684354560\n",
+		}, 512 << 20, true},
+		{"less room in a parent", meminfo, "0::/a/b\n", map[string]string{
+			"a/b/memory.max": "max\n", "a/b/memory.current": "1\n",
+			"a/memory.max": "2147483648\n", "a/memory.current": "1879048192\n",
+		}, 256 << 20, true},
+		{"the unit over its limit", meminfo, "0::/u\n", map[string]string{"u/memory.max": "100\n", "u/memory.current": "200\n"}, 0, true},
+		{"the machine has less than the unit", "MemAvailable: 1024 kB\n", "0::/u\n", map[string]string{
+			"u/memory.max": "3221225472\n", "u/memory.current": "1\n",
+		}, 1 << 20, true},
+		{"only the cgroup", "", "0::/u\n", map[string]string{"u/memory.max": "3221225472\n", "u/memory.current": "2147483648\n"}, 1 << 30, true},
+		{"never out of the folder", "", "0::/../../x\n", map[string]string{"x/memory.max": "2048\n", "x/memory.current": "1024\n"}, 1024, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := cgroupTree(t, tt.files)
+			if got, known := freeMemoryIn(tt.meminfo, root, tt.self); got != tt.want || known != tt.known {
+				t.Errorf("%d %v, want %d %v", got, known, tt.want, tt.known)
+			}
+		})
+	}
+}

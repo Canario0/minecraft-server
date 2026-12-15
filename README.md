@@ -145,7 +145,7 @@ whether Minecraft was forced, had already stopped by itself, or that it is not k
 | ^S, or a click on the state at the top right | the server menu |
 | ^F | filter the log |
 | ^T (Console), m (Summary) | free the mouse, to select text as in any terminal |
-| Tab | complete a command (coming) |
+| Tab (Console) | complete a command; again for the next candidate, Esc to undo |
 | ^C | quit |
 
 To copy, drag over the text, or double click for a word and triple click for a line. If the
@@ -154,6 +154,10 @@ terminals), Option (iTerm2) or Fn (Apple's Terminal) while you select. Inside tm
 `set -g set-clipboard on` to `~/.tmux.conf`. In GNU screen with flow control on, ^S does
 not reach the program: click the state, or run `screen -X flow off`. With `NO_COLOR` set
 there are no colours.
+
+Tab knows the commands of the installed Minecraft version, which the service learns from
+Minecraft itself a few seconds after it first starts with that version. That uses up to
+about 1 GB of memory for those seconds, so with less free it waits for a later start.
 
 A stop from the interface asks first, says who will be disconnected, and can be cancelled
 during the countdown. If Minecraft does not stop, it offers to force it.

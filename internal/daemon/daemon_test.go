@@ -136,6 +136,8 @@ func newMachine(t *testing.T) *machine {
 		quiet: 300 * time.Millisecond, maxReply: 3 * time.Second, restartDelay: time.Hour,
 		account: account{uid: os.Getuid()}, scanEvery: time.Hour, recheck: time.Hour, notice: time.Hour, recount: 10 * time.Millisecond,
 		killSeen: 10 * time.Second,
+		// Whatever this machine has free now, the commands are learnt.
+		freeMemory: func() (uint64, bool) { return 8 << 30, true },
 	}
 	return m
 }

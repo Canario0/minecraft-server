@@ -68,6 +68,9 @@ type options struct {
 	killSeen     time.Duration    // how long a force waits to see how Java ended
 	exited       func(bool)       // see supervisor.Options; only for tests
 	proc         string           // where /proc is, if not there; only for tests
+	// freeMemory is how much memory can still be used, if it is known. nil is that of
+	// the machine.
+	freeMemory func() (uint64, bool)
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping

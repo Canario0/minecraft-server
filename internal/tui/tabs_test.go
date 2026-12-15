@@ -72,7 +72,8 @@ func TestWayToTheOtherTab(t *testing.T) {
 	}
 }
 
-// It is kept for completing commands.
+// Tab never takes the focus anywhere: it only completes commands, in the Console. Here
+// the service has none yet, which is said.
 func TestTabDoesNothing(t *testing.T) {
 	t.Parallel()
 	// Without its text and with it, as some terminals send it.
@@ -89,7 +90,14 @@ func TestTabDoesNothing(t *testing.T) {
 		for _, k := range tabs {
 			r.send(k)
 		}
-		if r.m.screen != tab || r.text() != before {
+		if where == "2" {
+			r.shows("Commands cannot be completed yet")
+			before = r.text()
+			for _, k := range tabs { // said once
+				r.send(k)
+			}
+		}
+		if r.m.screen != tab || r.m.tabbing || r.text() != before {
 			t.Errorf("after %q it was\n%s\nand is\n%s", where, before, r.text())
 		}
 	}

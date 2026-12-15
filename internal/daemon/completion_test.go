@@ -85,7 +85,7 @@ func TestCompletionAfterFirstDone(t *testing.T) {
 	mf, err := instance.ReadManifest(m.p.ServerDir)
 	must(t, err)
 	c := calls[0]
-	want := []string{"-Xmx512M", "-DbundlerMainClass=net.minecraft.data.Main", "-jar", instance.GameJar(m.p.ServerDir, mf), "--reports", "--output", filepath.Join(c.dir, "out")}
+	want := []string{"-Xmx512M", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-DbundlerMainClass=net.minecraft.data.Main", "-jar", instance.GameJar(m.p.ServerDir, mf), "--reports", "--output", filepath.Join(c.dir, "out")}
 	if !slices.Equal(c.args, want) || filepath.Dir(c.dir) != m.completionWork() {
 		t.Errorf("ran in %s with %q", c.dir, c.args)
 	}
@@ -148,6 +148,99 @@ func TestCompletionFailureIsQuiet(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m.p.StateDir, "completion", "26.3.json")); !os.IsNotExist(err) {
 		t.Errorf("cache: %v", err)
 	}
+}
+
+// With too little memory free it does not run the generator, says so once, and tries
+// again at the next start.
+func TestCompletionWaitsForMemory(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.freeMemory = func() (uint64, bool) { return 300 << 20, true }
+	m.install()
+	r := m.boot()
+	r.until("running")
+	waitForHook(t, r.d)
+	waiting := func() int { return strings.Count(m.logged(), "not learning the commands of Minecraft 26.3 now") }
+	if n := waiting(); n != 1 || !strings.Contains(m.logged(), "300 MiB") {
+		t.Errorf("%d lines in\n%s", n, m.logged())
+	}
+	if n := r.d.learning.started(); n != 0 || len(m.reportCalls()) != 0 {
+		t.Errorf("generated: %d %d", n, len(m.reportCalls()))
+	}
+	if data, err := r.Completion(t.Context()); data != nil || err != nil {
+		t.Errorf("got %+v, %v", data, err)
+	}
+	r.shutdown()
+
+	m.o.freeMemory = func() (uint64, bool) { return 4 << 30, true }
+	r = m.boot()
+	r.until("running")
+	cache := filepath.Join(m.p.StateDir, "completion", "26.3.json")
+	eventually(t, "the cache", func() bool { _, err := os.Stat(cache); return err == nil })
+	if len(m.reportCalls()) != 1 || waiting() != 1 {
+		t.Errorf("calls %d, lines %d", len(m.reportCalls()), waiting())
+	}
+	m.nothingLeft()
+}
+
+// A cache that cannot be read is said once, removed, and learnt again.
+func TestBrokenCacheIsLearntAgain(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	cache := filepath.Join(m.p.StateDir, "completion", "26.3.json")
+	eventually(t, "the cache", func() bool { _, err := os.Stat(cache); return err == nil })
+	r.shutdown()
+
+	for i, spoil := range []func(){
+		func() { must(t, os.WriteFile(cache, []byte(`{"game":"26.3","root":`), 0o640)) },
+		func() { must(t, os.Chmod(cache, 0)) },
+	} {
+		spoil()
+		before := strings.Count(m.logged(), "cannot read the commands of Minecraft 26.3")
+		r = m.boot()
+		r.until("running")
+		waitForHook(t, r.d)
+		for range 5 {
+			r.Completion(t.Context())
+		}
+		eventually(t, "the commands again", func() bool {
+			data, err := r.Completion(t.Context())
+			return err == nil && data != nil && data.Game == "26.3"
+		})
+		if n := strings.Count(m.logged(), "cannot read the commands of Minecraft 26.3") - before; n != 1 {
+			t.Errorf("%d: %d lines in\n%s", i, n, m.logged())
+		}
+		if calls := len(m.reportCalls()); calls != i+2 {
+			t.Errorf("%d: %d calls", i, calls)
+		}
+		if _, err := readCompletion(cache); err != nil {
+			t.Errorf("%d: cache %v", i, err)
+		}
+		m.nothingLeft()
+		r.shutdown()
+	}
+
+	// If it cannot be removed either, that is said once too.
+	must(t, os.WriteFile(cache, []byte("{"), 0o640))
+	must(t, os.Chmod(filepath.Dir(cache), 0o500))
+	t.Cleanup(func() { os.Chmod(filepath.Dir(cache), 0o750) })
+	before := strings.Count(m.logged(), "cannot read the commands of Minecraft 26.3")
+	r = m.boot()
+	r.until("running")
+	waitForHook(t, r.d)
+	for range 5 {
+		if data, err := r.Completion(t.Context()); data != nil || err != nil {
+			t.Errorf("got %+v, %v", data, err)
+		}
+	}
+	if n, removing := strings.Count(m.logged(), "cannot read the commands of Minecraft 26.3")-before, strings.Count(m.logged(), "cannot remove "+cache); n != 1 || removing != 1 {
+		t.Errorf("%d and %d lines in\n%s", n, removing, m.logged())
+	}
+	r.shutdown()
+	must(t, os.Chmod(filepath.Dir(cache), 0o750))
 }
 
 // What a service that ended in the middle left is removed, and a service that shuts
