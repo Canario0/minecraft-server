@@ -47,7 +47,7 @@ const (
 	wantedGame = "26.3"
 	// What the servers ask for, through setup, as a player would: the least with which
 	// every loader passes, so that the machines take no more than they need.
-	memory = "512M"
+	serverMemory = "512M"
 )
 
 // TestLifecycle runs a server of each loader, each in a machine of its own, one after
@@ -74,7 +74,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	}
 
 	step("setup", func(t *testing.T) {
-		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+memory)
+		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+serverMemory)
 		t.Log(out)
 		// Which build of the loader came: the newest, which the service always takes.
 		t.Logf("the manifest:\n%s", m.must(t, "cat "+server+"/mcsctl.json"))
@@ -435,7 +435,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		if got := m.must(t, "stat -c '%U %G %a' "+server); got != "minecraft minecraft 750\n" {
 			t.Errorf("the new folder is %q", got)
 		}
-		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+memory)
+		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+serverMemory)
 		if st := m.status(t); st.Phase != "running" || st.GameVersion != game {
 			t.Fatalf("after a new setup: %+v", st)
 		}
@@ -459,7 +459,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		if journal := m.journal(t); !strings.Contains(journal, "so that systemd starts it again") {
 			t.Errorf("the journal does not say why it ended:\n%s", journal)
 		}
-		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+memory)
+		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+serverMemory)
 		if st := m.status(t); st.Phase != "running" || st.GameVersion != game {
 			t.Fatalf("after a new setup: %+v", st)
 		}

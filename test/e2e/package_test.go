@@ -157,7 +157,7 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 		// The setup downloads in a few seconds, and then waits for Minecraft to start. Its
 		// Java is frozen as soon as it is there, so that the setup goes on for as long as
 		// the upgrade takes.
-		setup := m.background(t, "runuser -u ana -- mcsctl setup --accept-eula --loader vanilla --version "+game+" --memory "+memory)
+		setup := m.background(t, "runuser -u ana -- mcsctl setup --accept-eula --loader vanilla --version "+game+" --memory "+serverMemory)
 		java := m.freezeJava(t, "nogui") // only the Java of the server has it
 		if said := setup.out.String(); setup.ended() || !strings.Contains(said, "Downloading") {
 			t.Fatalf("the setup:\n%s", said)
@@ -368,9 +368,9 @@ EOF`)
 			t.Errorf("after the setups: %+v", st)
 		}
 
-		out = m.must(t, "runuser -u ana -- mcsctl setup --recover --memory "+memory)
+		out = m.must(t, "runuser -u ana -- mcsctl setup --recover --memory "+serverMemory)
 		t.Log(out)
-		if got := m.must(t, "grep -E '^memory *=' /etc/mcsctl/config.toml"); !strings.Contains(got, `"`+memory+`"`) {
+		if got := m.must(t, "grep -E '^memory *=' /etc/mcsctl/config.toml"); !strings.Contains(got, `"`+serverMemory+`"`) {
 			t.Errorf("config.toml has %q", got)
 		}
 		// Stopped on purpose above, so it starts when it is asked to.
