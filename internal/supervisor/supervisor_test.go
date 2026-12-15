@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -85,6 +86,49 @@ func writeServer(t *testing.T, dir, pinned, installed string) {
 	must(t, os.WriteFile(filepath.Join(dir, "fabric-server-launch.jar"), launcher, 0o644))
 	must(t, os.WriteFile(instance.GameJar(dir, m), game, 0o644))
 	must(t, instance.WriteManifest(dir, m))
+}
+
+// writePaperServer fills dir with a Paper server of 26.3 that instance.Check
+// accepts.
+func writePaperServer(t *testing.T, dir string) {
+	t.Helper()
+	paper := jar(t, "version.json", `{"id": "26.3", "java_version": 25}`)
+	game := jar(t, "version.json", `{"id": "26.3", "java_version": 25, "x": 1}`)
+	s256, s1 := sha256.Sum256(paper), sha1.Sum(game)
+	m := instance.Manifest{
+		Loader: "paper", GameVersion: "26.3", LoaderVersion: "277", JavaMajor: 25,
+		LauncherSHA256: hex.EncodeToString(s256[:]), GameJarSHA1: hex.EncodeToString(s1[:]),
+	}
+	must(t, os.MkdirAll(filepath.Dir(instance.GameJar(dir, m)), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "paper.jar"), paper, 0o644))
+	must(t, os.WriteFile(instance.GameJar(dir, m), game, 0o644))
+	must(t, instance.WriteManifest(dir, m))
+}
+
+// paperCommand runs the fake server printing what Paper prints.
+func paperCommand(mode string, delay time.Duration) (string, []string, error) {
+	name, args, err := fakeCommand(mode, delay)
+	return name, append([]string{"FAKE_FORMAT=paper"}, args...), err
+}
+
+// newPaperHarness is newHarness for a Paper server, whose console has no threads.
+func newPaperHarness(t *testing.T, mode string, delay time.Duration, tweaks ...tweak) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	writePaperServer(t, dir)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	must(t, os.Mkdir(stateDir, 0o755))
+	store, _, err := state.Open(filepath.Join(stateDir, "state.json"))
+	must(t, err)
+	var h *harness
+	command := func(o *Options) {
+		o.Command = func() (string, []string, error) {
+			h.launches.Add(1)
+			return paperCommand(h.mode.Load().(string), delay)
+		}
+	}
+	h = newHarnessAt(t, mode, dir, stateDir, store, append([]tweak{command}, tweaks...)...)
+	return h
 }
 
 type event struct {
@@ -1473,5 +1517,95 @@ func TestAPanicDoesNotKeepTheLock(t *testing.T) {
 				t.Fatal("the lock was kept")
 			}
 		})
+	}
+}
+
+var paperPrefix = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2} INFO\]: `)
+
+func TestPaperLifecycle(t *testing.T) {
+	h := newPaperHarness(t, "slow-stop", time.Second)
+	h.start()
+	wantPhases(t, h.until(Running), Starting, Running)
+
+	lines, cancel := h.Subscribe()
+	defer cancel()
+	must(t, h.Send("log hello"))
+	if line := wait(t, lines, "hello"); !paperPrefix.MatchString(line) {
+		t.Fatalf("%q is not what Paper prints", line)
+	}
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.Stop(t.Context()) }()
+	var steps []StopStep
+	for done := false; !done; time.Sleep(time.Millisecond) {
+		select {
+		case err := <-stopped:
+			must(t, err)
+			done = true
+		default:
+		}
+		if s := h.Snapshot(); s.StopStep != "" && !slices.Contains(steps, s.StopStep) {
+			steps = append(steps, s.StopStep)
+		}
+	}
+	if want := []StopStep{SavingPlayers, SavingWorld}; !slices.Equal(steps, want) {
+		t.Errorf("%q, want %q", steps, want)
+	}
+	wantPhases(t, h.until(Stopped), Stopping, Stopped)
+	if s := h.Snapshot(); s.Phase != Stopped || s.Reason.Key != "" {
+		t.Errorf("stopped: %+v", s)
+	}
+}
+
+func TestPaperGameCrash(t *testing.T) {
+	h := newPaperHarness(t, "normal", 0)
+	h.running()
+	must(t, h.Send("crash-report"))
+	seen := h.until(Running)
+	wantPhases(t, seen, Starting, Running)
+	wantReason(t, seen[0].reason, reportName, reportName)
+}
+
+// A Paper server that another supervisor started is still read as Paper.
+func TestPaperHandOver(t *testing.T) {
+	h := newPaperHarness(t, "normal", 0)
+	h.running()
+	h.handOver()
+	must(t, h.Send("crash-report"))
+	seen := h.until(Running)
+	wantPhases(t, seen, Starting, Running)
+	wantReason(t, seen[0].reason, reportName, reportName)
+}
+
+// Lines are as the log has them only while Paper runs: Fabric's and Vanilla's
+// stay as they are.
+func TestAsLogged(t *testing.T) {
+	const paper, logged = "[12:00:00 INFO]: System chat: There are 0 of a max of 20 players online: ",
+		"[12:00:00] [Server thread/INFO]: System chat: There are 0 of a max of 20 players online: "
+	h := newHarness(t, "normal")
+	h.running()
+	if got := h.AsLogged(paper); got != paper {
+		t.Errorf("Fabric: %q", got)
+	}
+	must(t, h.Stop(t.Context()))
+
+	h = newPaperHarness(t, "normal", 0)
+	if got := h.AsLogged(paper); got != paper {
+		t.Errorf("before Paper runs: %q", got)
+	}
+	h.running()
+	if got := h.AsLogged(paper); got != logged {
+		t.Errorf("Paper: %q", got)
+	}
+	if got := h.AsLogged(logged); got != logged {
+		t.Errorf("Paper, a line with the thread: %q", got)
+	}
+	h.handOver()
+	if got := h.AsLogged(paper); got != logged {
+		t.Errorf("Paper after a handoff: %q", got)
+	}
+	must(t, h.Stop(t.Context()))
+	if got := h.AsLogged(paper); got != paper {
+		t.Errorf("after Paper ran: %q", got)
 	}
 }

@@ -184,7 +184,7 @@ func TestUnknownLoader(t *testing.T) {
 
 func TestNames(t *testing.T) {
 	c := NewClient("1.2.3")
-	if got := c.Names(); !slices.Equal(got, []string{"fabric", "vanilla"}) {
+	if got := c.Names(); !slices.Equal(got, []string{"fabric", "paper", "vanilla"}) {
 		t.Errorf("Names = %v", got)
 	}
 	for _, name := range c.Names() {
@@ -199,6 +199,9 @@ func TestNames(t *testing.T) {
 	if l, err := c.Get("vanilla"); err != nil || l.AddonsDir() != "" {
 		t.Errorf("Vanilla: %v, %v", l, err)
 	}
+	if l, err := c.Get("paper"); err != nil || l.AddonsDir() != "plugins" {
+		t.Errorf("Paper: %v, %v", l, err)
+	}
 }
 
 func TestNewClient(t *testing.T) {
@@ -206,7 +209,7 @@ func TestNewClient(t *testing.T) {
 	if c.Version != "1.2.3" || c.HTTP == nil || c.IdleTimeout <= 0 {
 		t.Errorf("client %+v", c)
 	}
-	for _, u := range []string{c.FabricMeta, c.Piston} {
+	for _, u := range []string{c.FabricMeta, c.Piston, c.Fill} {
 		if !strings.HasPrefix(u, "https://") {
 			t.Errorf("%q is not https", u)
 		}

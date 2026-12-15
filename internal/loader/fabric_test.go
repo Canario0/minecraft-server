@@ -49,18 +49,22 @@ func zipOf(t *testing.T, name, body string) []byte {
 	return b.Bytes()
 }
 
-// fake serves Fabric's meta API and Mojang's piston API, with the recorded
-// answers for 26.3 and fake jars that pass instance.Check.
+// fake serves Fabric's meta API, Paper's Fill API and Mojang's piston API, with
+// the recorded answers for 26.3 and fake jars that pass instance.Check.
 type fake struct {
 	srv       *httptest.Server
 	launcher  []byte
 	game      []byte
+	paper     []byte
 	files     map[string][]byte // recorded answers by file name
 	hits      sync.Map          // path -> user agent
 	overrides map[string]http.HandlerFunc
 	// declared is what the version document says about the game jar.
 	declaredSize int
 	declaredSHA1 string
+	// paperDeclared is what Fill says about paper.jar in every build.
+	paperSize   int
+	paperSHA256 string
 }
 
 func newFake(t *testing.T) *fake {
@@ -69,12 +73,19 @@ func newFake(t *testing.T) *fake {
 	for _, name := range []string{
 		"fabric/game.json", "fabric/loader.json", "fabric/installer.json",
 		"mojang/version_manifest_v2.json", "mojang/version-26.3.json",
+		"paper/project.json", "paper/builds-26.3.json", "paper/version-26.3.json",
 	} {
-		f.files[filepath.Base(name)] = testdata(t, name)
+		key := filepath.Base(name)
+		if strings.HasPrefix(name, "paper/") { // Mojang has a version-26.3.json too
+			key = name
+		}
+		f.files[key] = testdata(t, name)
 	}
 	f.launcher = zipOf(t, "install.properties", "fabric-loader-version=0.20.1\r\ngame-version=26.3\r\n")
 	f.game = zipOf(t, "version.json", `{"id": "26.3", "name": "26.3", "java_version": 25}`)
 	f.declaredSize, f.declaredSHA1 = len(f.game), sha1Hex(f.game)
+	f.paper = zipOf(t, "version.json", `{"id": "26.3", "name": "26.3", "java_version": 25}`)
+	f.paperSize, f.paperSHA256 = len(f.paper), sha256Hex(f.paper)
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -127,13 +138,43 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		w.Write(f.versionDoc())
 	case "/objects/server.jar":
 		w.Write(f.game)
+	case "/v3/projects/paper":
+		w.Write(f.files["paper/project.json"])
+	case "/v3/projects/paper/versions/26.3":
+		w.Write(f.files["paper/version-26.3.json"])
+	case "/objects/paper.jar":
+		w.Write(f.paper)
 	default:
+		if v, ok := strings.CutPrefix(r.URL.Path, "/v3/projects/paper/versions/"); ok && strings.HasSuffix(v, "/builds") {
+			w.Write(f.paperBuilds())
+			return
+		}
 		http.NotFound(w, r)
 	}
 }
 
+// paperBuilds is the recorded list of builds of 26.3, served for every version,
+// with every download on the fake.
+func (f *fake) paperBuilds() []byte {
+	var builds []map[string]any
+	if err := json.Unmarshal(f.files["paper/builds-26.3.json"], &builds); err != nil {
+		panic(err)
+	}
+	for _, b := range builds {
+		b["downloads"] = map[string]any{"server:default": map[string]any{
+			"name": fmt.Sprintf("paper-26.3-%v.jar", b["id"]), "url": f.srv.URL + "/objects/paper.jar",
+			"checksums": map[string]any{"sha256": f.paperSHA256}, "size": f.paperSize,
+		}}
+	}
+	out, _ := json.Marshal(builds)
+	return out
+}
+
 func (f *fake) client() *Client {
-	return &Client{FabricMeta: f.srv.URL + "/v2", Piston: f.srv.URL, HTTP: f.srv.Client(), IdleTimeout: 2 * time.Second}
+	return &Client{
+		FabricMeta: f.srv.URL + "/v2", Piston: f.srv.URL, Fill: f.srv.URL,
+		HTTP: f.srv.Client(), IdleTimeout: 2 * time.Second,
+	}
 }
 
 // fabricOf returns the Fabric loader of c.
@@ -229,12 +270,12 @@ func TestResolveSendsUserAgent(t *testing.T) {
 	if _, err := fabricOf(t, c).Resolve(context.Background(), "26.3"); err != nil {
 		t.Fatal(err)
 	}
-	if ua, _ := f.hits.Load("/v2/versions/game"); ua != "mcsctl/1.2.3" {
+	if ua, _ := f.hits.Load("/v2/versions/game"); ua != "mcsctl/1.2.3 (https://github.com/Canario0/minecraft-server)" {
 		t.Errorf("user agent %q", ua)
 	}
 	c.Version = ""
 	fabricOf(t, c).Resolve(context.Background(), "26.3")
-	if ua, _ := f.hits.Load("/v2/versions/loader"); ua != "mcsctl/dev" {
+	if ua, _ := f.hits.Load("/v2/versions/loader"); ua != "mcsctl/dev (https://github.com/Canario0/minecraft-server)" {
 		t.Errorf("default user agent %q", ua)
 	}
 }

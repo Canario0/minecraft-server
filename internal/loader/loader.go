@@ -52,8 +52,11 @@ type Client struct {
 	// FabricMeta is Fabric's meta API, Piston is Mojang's and Fill is Paper's.
 	FabricMeta, Piston, Fill string
 	HTTP                     *http.Client
-	// Version goes in the User-Agent: mcsctl/<Version>. Empty means "dev".
+	// Version goes in the User-Agent: mcsctl/<Version> and where the project is.
+	// Empty means "dev".
 	Version string
+	// Logf, if set, notes what goes wrong without making a call fail.
+	Logf func(format string, args ...any)
 	// IdleTimeout is how long a request may go without receiving data. There is
 	// no limit on the total time, so a slow link still works. Zero means 30s.
 	IdleTimeout time.Duration
@@ -64,18 +67,20 @@ type Client struct {
 func NewClient(version string) *Client {
 	return &Client{
 		FabricMeta: "https://meta.fabricmc.net/v2", Piston: "https://piston-meta.mojang.com",
-		HTTP: &http.Client{}, Version: version, IdleTimeout: defaultIdle,
+		Fill: "https://fill.papermc.io", HTTP: &http.Client{}, Version: version, IdleTimeout: defaultIdle,
 	}
 }
 
 // Names returns the loaders there are, in the order that they are offered.
-func (c *Client) Names() []string { return []string{"fabric", "vanilla"} }
+func (c *Client) Names() []string { return []string{"fabric", "paper", "vanilla"} }
 
 // Get returns the loader called name. The error is an *Error.
 func (c *Client) Get(name string) (Loader, error) {
 	switch name {
 	case "fabric":
 		return fabric{c}, nil
+	case "paper":
+		return paper{c}, nil
 	case "vanilla":
 		return vanilla{c}, nil
 	}

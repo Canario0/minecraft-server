@@ -88,6 +88,7 @@ type process struct {
 	crash   bool
 
 	newWorld bool     // it has to create the world
+	paper    bool     // its console is Paper's, without threads
 	forced   bool     // a Kill came for it, maybe after it had ended; guarded by Supervisor.mu
 	killed   bool     // it got the signal of a Kill; guarded by Supervisor.mu
 	stopStep StopStep // guarded by Supervisor.mu
@@ -200,7 +201,8 @@ func (s *Supervisor) launch(ss *session, first bool) (p *process, transient bool
 	if err != nil {
 		return nil, true, typed(err)
 	}
-	if err := s.checkJava(bin); err != nil {
+	m, err := s.checkJava(bin)
+	if err != nil {
 		return nil, false, err
 	}
 	if first {
@@ -209,7 +211,7 @@ func (s *Supervisor) launch(ss *session, first bool) (p *process, transient bool
 		}
 	}
 	world, worldErr := instance.WorldVersion(s.o.Dir) // before Java creates it
-	p, err = s.exec(ss, name, args)
+	p, err = s.exec(ss, name, args, m.Loader == "paper")
 	if err != nil {
 		return nil, true, typed(err)
 	}
@@ -237,19 +239,20 @@ func typed(err error) error {
 }
 
 // checkJava refuses a Java that is too old for the game. Java itself says so
-// only in its stderr, which we do not see.
-func (s *Supervisor) checkJava(bin string) error {
+// only in its stderr, which we do not see. It returns the manifest.
+func (s *Supervisor) checkJava(bin string) (instance.Manifest, error) {
 	m, err := instance.ReadManifest(s.o.Dir)
 	if err != nil {
-		return err
+		return m, err
 	}
 	if v := releaseMajor(homeOf(bin)); v != 0 && v < m.JavaMajor {
-		return &Error{Msg: msg("supervisor.java_too_old", strconv.Itoa(m.JavaMajor), bin, strconv.Itoa(v))}
+		return m, &Error{Msg: msg("supervisor.java_too_old", strconv.Itoa(m.JavaMajor), bin, strconv.Itoa(v))}
 	}
-	return nil
+	return m, nil
 }
 
-func (s *Supervisor) exec(ss *session, name string, args []string) (*process, error) {
+// exec starts Java. paper says that its console is Paper's.
+func (s *Supervisor) exec(ss *session, name string, args []string, paper bool) (*process, error) {
 	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -280,7 +283,10 @@ func (s *Supervisor) exec(ss *session, name string, args []string) (*process, er
 		stdoutR.Close()
 		return nil, err
 	}
-	p := &process{os: cmd.Process, started: s.o.Now(), stdin: input{f: stdinW}, stdout: stdoutR, collected: make(chan struct{}), settled: make(chan struct{})}
+	p := &process{
+		os: cmd.Process, started: s.o.Now(), stdin: input{f: stdinW}, stdout: stdoutR, paper: paper,
+		collected: make(chan struct{}), settled: make(chan struct{}),
+	}
 	s.proc, s.termedAt, s.gaveUp, ss.crashed = p, time.Time{}, false, false
 	s.startReading(p, newConsole(stdoutR))
 	return p, nil
@@ -299,6 +305,9 @@ func (s *Supervisor) startReading(p *process, c *console) {
 // line handles a line that Java wrote.
 func (s *Supervisor) line(p *process, line string) {
 	s.broadcast(line) // first, so that who subscribes once it runs does not get it
+	if p.paper {
+		line = FromPaper(line)
+	}
 	if !p.ready {
 		if isDone(line) {
 			s.locked(func() {

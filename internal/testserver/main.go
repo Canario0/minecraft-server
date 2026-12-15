@@ -5,6 +5,7 @@
 //	FAKE_MODE         what to do, normal by default; see main
 //	FAKE_DELAY        how long slow takes to start, slow-stop to save and crash-later to crash
 //	FAKE_ORPHAN_LIFE  how long it lives without its console, 15s by default
+//	FAKE_FORMAT       paper to print what Paper prints: no thread in stdout, but still in the log
 //
 // Each can also be in a file fake.env in that directory, a KEY=value a line, so that tests
 // running at the same time can each have their own. A variable that is set wins.
@@ -65,7 +66,13 @@ const (
 	floodMost = 5_000_000
 )
 
-var output io.Writer = os.Stdout
+var (
+	output io.Writer = os.Stdout
+	// logOut is the log alone, where Paper writes the thread that it leaves out
+	// of stdout.
+	logOut io.Writer = io.Discard
+	paper  bool
+)
 
 func main() {
 	if slices.Contains(os.Args[1:], "--reports") {
@@ -87,6 +94,7 @@ func main() {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "testserver: mode", mode)
+	paper = setting("FAKE_FORMAT") == "paper"
 	lock := lockDir()
 	defer lock.Close() // keeps it reachable: the lock goes with the file
 
@@ -116,8 +124,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "testserver: log:", err)
 		os.Exit(2)
 	}
-	raw("Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture")
-	say("main/INFO", "Loading Minecraft 26.3 with Fabric Loader 0.20.1")
+	if paper {
+		raw("Applying patches")
+		raw("Starting org.bukkit.craftbukkit.Main")
+		say("ServerMain/INFO", "[bootstrap] Loading Paper 26.3-277-ver/26.3@1f0289c (2026-12-12T21:58:22Z) for Minecraft 26.3")
+	} else {
+		raw("Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture")
+		say("main/INFO", "Loading Minecraft 26.3 with Fabric Loader 0.20.1")
+	}
 	switch mode {
 	case "incompatible-mod":
 		incompatibleMod()
@@ -341,7 +355,7 @@ func openLog() error {
 		os.Remove(name)
 	}
 	f, err := os.Create(latest)
-	output = io.MultiWriter(f, os.Stdout)
+	output, logOut = io.MultiWriter(f, os.Stdout), f
 	return err
 }
 
@@ -440,9 +454,17 @@ func readPlayers() []string {
 
 func raw(line string) { fmt.Fprintln(output, line) }
 
-// say prints a line like Minecraft's logger. source is "thread/LEVEL".
+// say prints a line like Minecraft's logger. source is "thread/LEVEL". Paper
+// leaves the thread out of stdout.
 func say(source, text string) {
-	fmt.Fprintf(output, "[%s] [%s]: %s\n", time.Now().Format("15:04:05"), source, text)
+	now := time.Now().Format("15:04:05")
+	if !paper {
+		fmt.Fprintf(output, "[%s] [%s]: %s\n", now, source, text)
+		return
+	}
+	_, level, _ := strings.Cut(source, "/")
+	fmt.Fprintf(logOut, "[%s] [%s]: %s\n", now, source, text)
+	fmt.Fprintf(os.Stdout, "[%s %s]: %s\n", now, level, text)
 }
 
 const savedReport = "This crash report has been saved to: /srv/minecraft/crash-reports/crash-2026-12-13_22.33.22-server.txt"
