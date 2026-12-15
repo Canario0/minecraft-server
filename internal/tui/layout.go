@@ -98,20 +98,29 @@ func (b *block) dropHidden() {
 }
 
 // row lays out some hints, the most important first, in one row. The last ones are left out
-// if they do not fit, but before that they go closer to each other.
+// if they do not fit, but before that they go closer to each other. How to leave always
+// stays.
 func (l look) row(hints []hint, w int) block {
 	gaps := []int{2, 1}
 	if l.plainButtons { // the keys may look like their words, and only a wide space parts them
 		gaps = gaps[:1]
 	}
-	for ; len(hints) > 1; hints = hints[:len(hints)-1] {
+	hints = slices.Clone(hints)
+	for {
 		for _, gap := range gaps {
 			if b := l.spaced(hints, gap, w); len(b.rows) == 1 && width(b.rows[0]) <= w {
 				return b
 			}
 		}
+		i := len(hints) - 1
+		for i >= 0 && hints[i].do == quit {
+			i--
+		}
+		if i < 0 || len(hints) == 1 {
+			return l.spaced(hints, 2, w)
+		}
+		hints = slices.Delete(hints, i, i+1)
 	}
-	return l.spaced(hints, 2, w)
 }
 
 // bar lays out some hints, in more than one row if they do not fit. If there are more

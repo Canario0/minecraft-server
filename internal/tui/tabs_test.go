@@ -121,9 +121,9 @@ func TestWaitingText(t *testing.T) {
 // The way to see the whole log again is said.
 func TestEscClearsTheFilter(t *testing.T) {
 	long := strings.Repeat("家", 60)
-	for lang, tt := range map[string]struct{ clear, cancel, title, level, none, how, running, live string }{
-		"en": {"Esc clear filter", "Esc cancel", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
-		"es": {"Esc quitar filtro", "Esc cancelar", "filtro: ", "WARN o más grave", "Ninguna línea coincide con el filtro.", "Esc lo quita.", "● En marcha", "Consola · en vivo"},
+	for lang, tt := range map[string]struct{ clear, cancel, apply, title, level, none, how, running, live string }{
+		"en": {"Esc clear filter", "Esc cancel", "↵ apply", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
+		"es": {"Esc quitar filtro", "Esc cancelar", "↵ aplicar", "filtro: ", "WARN o más grave", "Ninguna línea coincide con el filtro.", "Esc lo quita.", "● En marcha", "Consola · en vivo"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)
@@ -135,8 +135,8 @@ func TestEscClearsTheFilter(t *testing.T) {
 		first := func(want string) {
 			t.Helper()
 			rows := strings.Split(r.text(), "\n")
-			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+want+" ") {
-				t.Errorf("%s: the bar is %q, want first %q", lang, bar, want)
+			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+want+" ") || !strings.Contains(bar, "^C ") {
+				t.Errorf("%s: the bar is %q, want first %q, and how to leave", lang, bar, want)
 			}
 			r.fits(80, 24)
 		}
@@ -173,6 +173,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 			t.Errorf("%s: Esc does something else now: %s", lang, r.text())
 		}
 		r.shows(tt.cancel)
+		first(tt.apply)
 		r.keys("esc")
 		r.shows("«00012»", tt.none+" "+tt.how)
 		r.click(tt.clear)

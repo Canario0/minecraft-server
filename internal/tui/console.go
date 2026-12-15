@@ -447,7 +447,7 @@ func (c *consoleScreen) hints(m *model) []hint {
 	level := consoleKeys.hint(nextLevel, m.p.T("tui.level"))
 	mouse := consoleKeys.hint(toggleMouse, m.mouseLabel())
 	if c.filtering {
-		return append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply"))}, append(hints, level, tabs, server, mouse)...)
+		return append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply"))}, append(hints, level, tabs, server, alwaysKeys.hint(quit, m.p.T("tui.quit")), mouse)...)
 	}
 	return append(hints, tabs,
 		hint{"Shift+↑↓", m.p.T("tui.scroll"), rowsUp},

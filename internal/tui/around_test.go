@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -224,21 +225,34 @@ func TestBarOfTheConsole(t *testing.T) {
 		"en": {"Shift+Tab tabs", "Shift+↑↓ scroll", "↑ previous", "^F filter", "^S server", "^C quit", "^L level", "^T mouse: on"},
 		"es": {"Shift+Tab pestañas", "Shift+↑↓ mover", "↑ anterior", "^F filtrar", "^S servidor", "^C salir", "^L nivel", "^T ratón: sí"},
 	} {
-		most := 0
+		most, wide := 0, 0
 		for w := minWidth; w <= 130; w++ {
 			r := newRigOn(t, newService(), lang, w, 24, console)
 			rows := strings.Split(r.text(), "\n")
+			// The first ones that fit, and how to leave, which always stays.
 			bar, n := strings.TrimSpace(rows[len(rows)-1]), 0
-			for n < len(all) && strings.Contains(bar, all[n]) {
-				n++
+			for _, h := range all {
+				if strings.Contains(bar, h) {
+					n++
+				}
 			}
-			if got := strings.Join(strings.Fields(bar), " "); got != strings.Join(all[:n], " ") && w >= len(all[0]) {
+			want := slices.Clone(all[:max(n-1, 0)])
+			if n <= 6 {
+				want = append(want, all[5])
+			} else {
+				want = all[:n]
+			}
+			if got := strings.Join(strings.Fields(bar), " "); got != strings.Join(want, " ") {
 				t.Errorf("%s %d: %q", lang, w, bar)
 			}
-			if n < most || w == 80 && n < 6 {
+			room := w
+			if w >= 60 {
+				room -= 2 // the margins
+			}
+			if n < most && room >= wide || w == 80 && n < 6 {
 				t.Errorf("%s: %d keys in %d columns, %q", lang, n, w, bar)
 			}
-			most = n
+			most, wide = n, room
 			r.fits(w, 24)
 		}
 		if most != len(all) {
