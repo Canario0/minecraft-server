@@ -234,3 +234,18 @@ func TestVersionListSmall(t *testing.T) {
 	}
 	_ = fmt.Sprint()
 }
+
+// With the test versions, if the version chosen is not in the list, the newest that is
+// not a test is chosen: never a test without asking for it.
+func TestVersionListTestsKeepAStable(t *testing.T) {
+	t.Parallel()
+	r, _ := atVersions(t, 50, "en", 80, 24)
+	r.keys("end")
+	r.until("the oldest", func() bool { return r.m.ob.focused(r.m).option == 49 })
+	r.keys("down") // the box
+	r.keys("space")
+	r.until("the test versions", func() bool { return r.m.ob.list() != nil })
+	if v := r.m.ob.version(); v != "1.9.3" {
+		t.Errorf("%q is chosen", v)
+	}
+}

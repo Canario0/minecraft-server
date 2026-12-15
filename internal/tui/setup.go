@@ -474,17 +474,18 @@ func (o *onboardingScreen) entry(i int) choice {
 }
 
 // version is the one that is chosen now. If the list has changed, the one chosen before
-// is chosen again, if it is in it.
+// is chosen again, if it is in it, and else the newest that is not a test.
 func (o *onboardingScreen) version() string {
 	n := o.count()
 	if n == 0 {
 		return ""
 	}
 	if l := o.list(); o.keep != "" && !l.failed() {
-		if i := slices.Index(l.versions(), o.keep); i >= 0 {
-			o.choice, o.cursor = i, i
+		i := slices.Index(l.versions(), o.keep)
+		if i < 0 { // else the newest that is not a test
+			i = max(0, slices.IndexFunc(l.versions(), o.stable))
 		}
-		o.keep = ""
+		o.choice, o.cursor, o.keep = i, i, ""
 	}
 	o.choice = max(0, min(o.choice, n-1))
 	return o.entry(o.choice).version
