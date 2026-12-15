@@ -81,7 +81,8 @@ make e2e          # a real Fabric server under a real systemd, in a container
 ```
 
 `make e2e` needs Docker and the network, and accepts the Minecraft EULA for the test server
-it creates. The container and its image are removed at the end.
+it creates. The container and its image are removed at the end; Docker's build cache keeps
+their layers, so the next run is faster (`docker builder prune` removes them).
 
 On a server, `mcsctl serve` runs as the `minecraft` user from `packaging/mcsctl.service`,
 with the program at `/usr/bin/mcsctl`. The package will need `procps`. People in the
@@ -89,6 +90,9 @@ with the program at `/usr/bin/mcsctl`. The package will need `procps`. People in
 in again, `mcsctl` uses `sg` to get the group by itself.
 
 ### Commands
+
+`setup` needs `--accept-eula`: with it you accept the
+[Minecraft EULA](https://aka.ms/MinecraftEULA), which every server has to.
 
 ```bash
 mcsctl setup --accept-eula      # create the server: newest Minecraft, memory from the machine
@@ -157,9 +161,12 @@ Minecraft keeps its logs in `/opt/minecraft/logs`, with up to 7 old ones per day
 
 ### Updating mcsctl
 
-Replace `/usr/bin/mcsctl` by renaming the new file over it, then:
+Put the new program next to the old one and rename it over it, so that the running one is
+never half written, then tell the service:
 
 ```bash
+sudo install -m 755 ./mcsctl /usr/bin/mcsctl.new
+sudo mv /usr/bin/mcsctl.new /usr/bin/mcsctl
 sudo systemctl reload mcsctl
 ```
 
@@ -179,6 +186,7 @@ mkdir -p ~/mc/state
 ./mcsctl serve &                         # needs the Java version the game asks for
 ./mcsctl setup --accept-eula --memory 2G
 ./mcsctl
+kill %1                                  # ends the service; Minecraft saves and stops
 ```
 
 ## License
