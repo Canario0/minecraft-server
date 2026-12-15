@@ -347,12 +347,16 @@ func TestTextEdit(t *testing.T) {
 	if c := s.changes()[0]; c.Key != "motd" || c.Value != "El server de Pepe!!" {
 		t.Errorf("%+v", c)
 	}
-	r.shows("El server de Pepe!!", "needs restart", "↵ edit")
-	if r.m.settings.edit != nil {
-		t.Error("still editing")
+	r.until("no longer editing", func() bool { return r.m.settings.edit == nil })
+	// With the mark of the restart beside it, a long text is cut; Enter shows all of it.
+	r.shows("El server de Pep", "needs restart", "↵ edit")
+	if r.m.settings.seen["motd"] != "El server de Pepe!!" {
+		t.Errorf("%q", r.m.settings.seen["motd"])
 	}
 	// Enter with nothing changed saves nothing.
-	r.keys("enter", "enter")
+	r.keys("enter")
+	r.shows("› El server de Pepe!!")
+	r.keys("enter")
 	r.idle(20 * time.Millisecond)
 	if len(s.changes()) != 1 {
 		t.Errorf("%+v", s.changes())
