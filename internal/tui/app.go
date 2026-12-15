@@ -389,7 +389,7 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.popup != nil {
 		return m.popupPressed(name)
 	}
-	if c := &m.console; c.comp.cycling() && name != escKey && consoleKeys.action(name) != completeLine {
+	if c := &m.console; c.comp.undoable() && name != escKey && consoleKeys.action(name) != completeLine {
 		c.comp.close() // whatever else is pressed keeps the candidate that is written
 	}
 	if a := everywhereKeys.action(name); a != none {
@@ -427,7 +427,7 @@ func (m *model) escape() (a action, label string) {
 	switch {
 	case m.tabbing:
 		return leaveTabs, m.p.T("tui.back")
-	case m.screen == console && c.comp.cycling():
+	case m.screen == console && c.comp.undoable():
 		return undoCompletion, m.p.T("tui.undo")
 	case m.screen == console && c.filtering:
 		return editFilter, m.p.T("tui.cancel")

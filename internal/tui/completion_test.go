@@ -137,6 +137,52 @@ func TestEscRestoresTheWord(t *testing.T) {
 	}
 }
 
+// Esc right after Tab puts back what was typed, once, with one candidate or several.
+// The next Esc does what it did before.
+func TestEscRightAfterTab(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ typed, tabs, written string }{
+		{"wh", "tab", "whitelist"},
+		{"wh", "tab tab", "whitelist"},
+		{"whitelist r", "tab tab", "whitelist remove"},
+		{"op Ana", "", ""},
+	} {
+		r, _ := completing(t, "en")
+		r.keys("shift+up")
+		r.types(tt.typed)
+		if tt.written == "" { // a word in the middle
+			for range 4 {
+				r.keys("left")
+			}
+			r.keys("backspace", "backspace", "w", "h", "tab")
+			tt.typed, tt.written = "wh Ana", "whitelist Ana"
+		} else {
+			r.keys(strings.Fields(tt.tabs)...)
+		}
+		r.lineIs(tt.written)
+		r.shows("Esc undo")
+		r.keys("esc")
+		r.lineIs(tt.typed)
+		if r.m.console.log.atEnd() || r.says("Esc undo") || r.candidates() != "" {
+			t.Errorf("%q: the Esc of before was done too\n%s", tt.typed, r.text())
+		}
+		r.keys("esc") // now the one of before: to the newest lines
+		r.until("the end", func() bool { return r.m.console.log.atEnd() })
+		if r.line() != tt.typed || r.m.screen != console {
+			t.Errorf("%q: %q", tt.typed, r.line())
+		}
+	}
+	// Once something else is pressed, Esc is the one of before.
+	r, _ := completing(t, "en")
+	r.keys("shift+up")
+	r.types("wh")
+	r.keys("tab", "x", "esc")
+	r.until("the end", func() bool { return r.m.console.log.atEnd() })
+	if r.line() != "whitelistx" {
+		t.Errorf("%q", r.line())
+	}
+}
+
 func TestTypingKeepsTheCandidate(t *testing.T) {
 	t.Parallel()
 	s := newService()

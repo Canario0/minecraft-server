@@ -30,6 +30,8 @@ type completion struct {
 	prefix, word, tail string
 	list               []string
 	at                 int
+	// fresh is a word that Tab has just written: Esc puts back the one that was typed.
+	fresh bool
 }
 
 type completionMsg struct {
@@ -39,8 +41,11 @@ type completionMsg struct {
 
 func (c *completion) cycling() bool { return len(c.list) > 0 }
 
-// close leaves the candidate that is written.
-func (c *completion) close() { c.list = nil }
+// undoable is whether Esc would put back the word that was typed before Tab.
+func (c *completion) undoable() bool { return c.fresh || c.cycling() }
+
+// close leaves the candidate that is written, and Esc does not undo it any more.
+func (c *completion) close() { c.list, c.fresh = nil, false }
 
 // askCompletion asks the service for the commands, unless they are known, or are being
 // asked for, or it had none a moment ago: they are learnt a few seconds after Minecraft
@@ -82,7 +87,8 @@ func (c *consoleScreen) otherGame(m *model, game string) tea.Cmd {
 	if comp.data == nil || game == "" || comp.data.Game == game {
 		return nil
 	}
-	comp.data, comp.asked, comp.list = nil, false, nil
+	comp.data, comp.asked = nil, false
+	comp.close()
 	if c.feed == nil && !c.loaded { // the Console has not been opened
 		return nil
 	}
@@ -115,10 +121,11 @@ func (c *consoleScreen) completeLine(m *model) tea.Cmd {
 	pos := min(c.input.Position(), len(runes))
 	head, tail := string(runes[:pos]), string(runes[pos:])
 	start, list := comp.data.Complete(head, m.players.names)
-	if len(list) == 0 {
-		return nil
+	if len(list) == 0 || len(list) == 1 && head[start:] == list[0] {
+		return nil // and Esc still puts back what was typed, if Tab wrote this
 	}
 	comp.prefix, comp.word, comp.tail = head[:start], head[start:], tail
+	comp.fresh = true
 	if len(list) == 1 {
 		c.put(list[0])
 		return nil
@@ -144,7 +151,7 @@ func (c *consoleScreen) put(word string) {
 
 // undo is Esc: the word as it was, and no more candidates.
 func (c *consoleScreen) undo() {
-	if !c.comp.cycling() {
+	if !c.comp.undoable() {
 		return
 	}
 	c.put(c.comp.word)
