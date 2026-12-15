@@ -435,7 +435,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		if got := m.must(t, "stat -c '%U %G %a' "+server); got != "minecraft minecraft 750\n" {
 			t.Errorf("the new folder is %q", got)
 		}
-		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory 2G")
+		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+memory)
 		if st := m.status(t); st.Phase != "running" || st.GameVersion != game {
 			t.Fatalf("after a new setup: %+v", st)
 		}
@@ -459,7 +459,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		if journal := m.journal(t); !strings.Contains(journal, "so that systemd starts it again") {
 			t.Errorf("the journal does not say why it ended:\n%s", journal)
 		}
-		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory 2G")
+		m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+memory)
 		if st := m.status(t); st.Phase != "running" || st.GameVersion != game {
 			t.Fatalf("after a new setup: %+v", st)
 		}
