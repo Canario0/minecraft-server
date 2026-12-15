@@ -4,7 +4,7 @@ Every screen has three zones: tabs at the top, content in the middle and, when i
 
 ## Rules
 
-- **↑↓ move inside the content.** They stop at the ends and never land on a button, so overshooting is harmless.
+- **↑↓ move inside the content.** They never land on a button, so overshooting is harmless. Past the first or the last item that takes the focus they scroll the rest of the content, and the next other key only brings the focus back into view.
 - **Tab and Shift+Tab move between zones,** and along a row of buttons. One key covers the long distances, and the arrows stay short and predictable.
 - **Number keys 1…N open tabs,** unless a text field has the focus. Shift+Tab reaches the tab bar from anywhere. It is direct, and it needs no chord.
 - **←→ change the value under focus, Space toggles, Enter acts.** Changing a value is always a deliberate key, never a side effect of moving.
@@ -39,7 +39,7 @@ Its log scrolls only with keys that do not type: PgUp/PgDn, Shift+↑↓ and Ctr
 | Ctrl+O | | Settings: save |
 | Ctrl+E | | Settings: edit server.properties |
 | Ctrl+F / Ctrl+L | | Console: filter / level |
-| PgUp PgDn | Move the focus a page | Nothing to focus: scroll. Console: scroll the log |
+| PgUp PgDn | Move the focus a page | Past the first or last focus, or nothing to focus: scroll. Console: scroll the log |
 | Ctrl+T | Mouse on/off | |
 | Ctrl+Z | Suspend | |
 | Ctrl+C | Quit (asks first if a draft is unsaved) | Pop-up: nothing |

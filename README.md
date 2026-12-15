@@ -143,14 +143,14 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 
 | Key | What it does |
 |---|---|
-| ↑ / ↓ | move inside the content; they stop at the ends and never reach a button |
+| ↑ / ↓ | move inside the content and never reach a button; past the first or the last, they scroll the rest |
 | ← / → | change the value with the focus; in the tabs, a row of buttons or a pop-up, choose |
 | Space | mark a box, or choose an option |
 | Enter | act: press, edit, mark a box, choose and go on |
 | Tab / Shift+Tab | to the next zone / the one before; from anywhere Shift+Tab reaches the tabs |
 | 1, 2, 3 | open a tab, unless something is being written |
 | Esc | one step back; the bar says which. It never changes the tab, quits or discards |
-| PgUp / PgDn | move the focus a page; where nothing has the focus, they and ↑ / ↓ scroll |
+| PgUp / PgDn | move the focus a page; past the first or the last, or where nothing has the focus, they scroll |
 | Ctrl+S, or the state at the right of the tabs | the server menu |
 | Ctrl+T | free the mouse, to select text as in any terminal, and take it again |
 | Ctrl+Z | suspend, as in any terminal program |
