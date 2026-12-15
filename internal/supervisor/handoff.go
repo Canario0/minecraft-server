@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
 // Parts is everything that another Supervisor needs to go on with the same server.
@@ -116,7 +118,11 @@ func Adopt(o Options, parts Parts) (*Supervisor, error) {
 	if started.IsZero() { // the other one is of a version that did not say it
 		started = snap.Since
 	}
+	// The version cannot have changed while it ran, nor the loader. Without a
+	// manifest, its console is read as Minecraft's own.
+	m, err := instance.ReadManifest(o.Dir)
 	p := &process{
+		paper:     err == nil && m.Loader == "paper",
 		collected: make(chan struct{}), settled: make(chan struct{}),
 		os: proc, started: started, stdin: input{f: parts.Stdin, held: true}, stdout: parts.Stdout, read: read,
 		console: &console{pending: parts.Pending, cut: parts.Cut},
