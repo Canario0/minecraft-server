@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -236,7 +237,7 @@ func TestFollowWaitsForTheFirstLog(t *testing.T) {
 
 func TestFollowWithoutEvents(t *testing.T) {
 	newWatcher = func() (*fsnotify.Watcher, error) { return nil, syscall.EMFILE }
-	t.Cleanup(func() { newWatcher = fsnotify.NewWatcher })
+	t.Cleanup(func() { newWatcher = fsutil.NewWatcher })
 	m := newMinecraft(t)
 	f := follow(t, m.dir, Cursor{})
 	for range 2 {

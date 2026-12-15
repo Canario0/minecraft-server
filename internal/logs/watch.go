@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -14,7 +15,7 @@ const lookEvery = time.Second
 
 // newWatcher lets the tests do without events, as when the account has too many
 // watchers.
-var newWatcher = fsnotify.NewWatcher
+var newWatcher = fsutil.NewWatcher
 
 // hubs has one hub for each folder that someone follows. Linux limits how many
 // watchers an account can have, and macOS opens every file of a watched folder.
