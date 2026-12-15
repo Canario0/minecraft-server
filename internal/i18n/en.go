@@ -16,6 +16,9 @@ var en = map[string]string{
 	"config.inline_table":        "%s is an inline table; edit the file by hand to change it",
 	"config.not_applied":         "%s was not changed by the edit",
 	"config.last_valid_unusable": "the saved copy of the last valid settings in %s is unusable (%s); using defaults",
+	"config.symlink":             "%s is a symbolic link; mcsctl only reads its settings from a regular file",
+	"config.not_regular":         "%s is not a regular file; mcsctl only reads its settings from one",
+	"config.too_big":             "%s is bigger than %s, so it cannot be the settings of mcsctl",
 
 	"instance.unreadable":           "cannot read %s: %s",
 	"instance.no_manifest":          "the server manifest %s does not exist",

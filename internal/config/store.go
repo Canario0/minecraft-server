@@ -123,7 +123,7 @@ func (s *Store) reload() (Config, bool) {
 	defer s.reloadMu.Unlock()
 	defer s.savePending()
 
-	data, err := os.ReadFile(s.path)
+	data, err := readFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -134,8 +134,11 @@ func (s *Store) reload() (Config, bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// Forget what was seen: the same content may well come back readable.
-		s.problem = &ProblemError{Msg: i18n.Message{Key: "config.unreadable", Args: []string{err.Error()}}, Err: err}
-		s.readFailed, s.seen = true, ""
+		s.problem, s.readFailed, s.seen = err, false, ""
+		if _, ok := err.(*ProblemError); !ok { // what is there is not a file to read
+			s.problem = &ProblemError{Msg: i18n.Message{Key: "config.unreadable", Args: []string{err.Error()}}, Err: err}
+			s.readFailed = true
+		}
 		return s.cur, false
 	}
 

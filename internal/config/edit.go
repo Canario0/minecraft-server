@@ -57,7 +57,7 @@ func Set(path string, base Revision, key, value string) error {
 	if !ok {
 		return problem("config.unknown_setting", key)
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return err
 	}

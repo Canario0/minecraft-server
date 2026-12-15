@@ -101,7 +101,7 @@ func Default() Config {
 // Load reads and validates the file at path. A missing file is reported as an
 // error wrapping os.ErrNotExist.
 func Load(path string) (Config, Revision, error) {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return Config{}, "", err
 	}
