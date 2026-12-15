@@ -212,11 +212,11 @@ func TestSettingsTab80x24(t *testing.T) {
 	for lang, want := range map[string][]string{
 		"en": {"1 Summary   2 Console   3 Settings", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
 			"Minecraft", "Max players", "‹ 20 ›", "Invite only (whitelist)", "☑", "enforced: whoever is not on the list is kicked out",
-			"Server list message", "El server de Pepe", "‹ Easy ›", "‹ Survival ›", "Check accounts with Mojang", "Performance",
+			"Server list message", "El server de Pepe", "‹ Easy ›", "‹ Survival ›", "Check accounts with Mojang (online-mode)", "Performance",
 			"↑↓ move", "←→ change", "Ctrl+C quit"},
 		"es": {"1 Resumen   2 Consola   3 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
 			"Minecraft", "Jugadores máximos", "Solo con invitación (whitelist)", "obligatoria: quien no está en la lista es expulsado",
-			"Mensaje de la lista de servidores", "‹ Fácil ›", "‹ Supervivencia ›", "Comprobar cuentas con Mojang", "Rendimiento",
+			"Mensaje de la lista de servidores", "‹ Fácil ›", "‹ Supervivencia ›", "Comprobar cuentas con Mojang (online-mode)", "Rendimiento",
 			"↑↓ mover", "←→ cambiar", "Ctrl+C salir"},
 	} {
 		r := inSettings(t, newService(), lang, 80, 24)
@@ -236,6 +236,20 @@ func TestSettingsTab80x24(t *testing.T) {
 		}
 		r.shows(map[string]string{"en": "Interface", "es": "Interfaz"}[lang], map[string]string{"en": "Mouse", "es": "Ratón"}[lang],
 			map[string]string{"en": "more above", "es": "hay más arriba"}[lang])
+
+		// With the mark of a restart beside the values the names have less room: a long
+		// one goes on in the next row, and the name in the file is never cut.
+		r.toSetting("difficulty")
+		r.keys("right")
+		r.shows(map[string]string{"en": "needs restart", "es": "pide reinicio"}[lang])
+		r.toSetting("online-mode")
+		r.shows("(online-mode)")
+		r.fits(80, 24)
+		for _, row := range strings.Split(r.text(), "\n") {
+			if strings.Contains(row, "Mojang") && strings.Contains(row, "…") {
+				t.Errorf("%s: cut: %q", lang, row)
+			}
+		}
 
 		// Without the note of the whitelist all of it fits.
 		s := newService()

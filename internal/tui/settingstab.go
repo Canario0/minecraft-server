@@ -879,7 +879,13 @@ func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, r
 	y := len(b.rows)
 	focused := r.it.Key == s.focus && !m.tabbing && m.popup == nil
 	x := settingIndent + names + 2
-	line := strings.Repeat(" ", settingIndent) + pad(m.p.T(r.it.Label), names) + "  "
+	// A name that is longer than its column goes on in the rows under it: it is never
+	// cut, as the end of some is the name of the setting in the file.
+	label := wrap(m.p.T(r.it.Label), names)
+	if len(label) == 0 {
+		label = []string{""}
+	}
+	line := strings.Repeat(" ", settingIndent) + pad(label[0], names) + "  "
 	if e := s.edit; e != nil && e.key == r.it.Key {
 		room += right
 		lead := "› "
@@ -911,6 +917,9 @@ func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, r
 			line = pad(line, x+room) + " " + m.look.yellow.Render(m.p.T("tui.settings.restart"))
 		}
 		b.add(fit(line, w))
+	}
+	for _, more := range label[1:] {
+		b.add(fit(strings.Repeat(" ", settingIndent)+more, w))
 	}
 	under := func(mark, text string) {
 		for j, row := range wrapRows(plain(text), max(1, w-settingIndent-4)) {

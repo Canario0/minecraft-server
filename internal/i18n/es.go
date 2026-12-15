@@ -44,7 +44,7 @@ var es = map[string]string{
 	"settings.ui.language.en":      "English",
 	"settings.ui.language.es":      "Español",
 	"settings.ui.mouse":            "Ratón",
-	"settings.online-mode":         "Comprobar cuentas con Mojang",
+	"settings.online-mode":         "Comprobar cuentas con Mojang (online-mode)",
 	"settings.simulation-distance": "Distancia de simulación (chunks)",
 	"settings.group.server":        "Servidor",
 	"settings.group.minecraft":     "Minecraft",
