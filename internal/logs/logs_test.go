@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -1115,4 +1116,20 @@ func FuzzSanitize(f *testing.F) {
 			t.Errorf("%q gives %q", s, got)
 		}
 	})
+}
+
+// A log that cannot be read is said in the words of the person, never of the system.
+func TestAnUnreadableLogSaysNoSystemText(t *testing.T) {
+	cause := &fs.PathError{Op: "open", Path: "/var/lib/mcsctl/minecraft/logs/latest.log", Err: syscall.EACCES}
+	err := unreadable("latest.log", cause)
+	var e *Error
+	if !errors.As(err, &e) || e.Msg.Key != "logs.unreadable" || !slices.Equal(e.Msg.Args, []string{"latest.log", "os.permission"}) {
+		t.Fatalf("got %+v", err)
+	}
+	if text := i18n.New("es").M(e.Msg); text != "no se puede leer el log latest.log: permiso denegado" {
+		t.Errorf("got %q", text)
+	}
+	if !errors.Is(err, syscall.EACCES) {
+		t.Error("the cause is lost")
+	}
 }

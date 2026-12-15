@@ -3,11 +3,13 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -346,6 +348,12 @@ func runningGame(t *testing.T) (*machine, *running, string) {
 	return m, r, m.properties()
 }
 
+// failure is the detail of a setting_failed event in English, as the TUI shows it.
+func failure(detail string) string {
+	setting, why, _ := strings.Cut(detail, ": ")
+	return setting + ": " + i18n.New("en").M(i18n.Message{Key: "error.other", Args: []string{why}})
+}
+
 func lastEvent(m *machine) (e state.Event) {
 	m.t.Helper()
 	if h := m.state().Get().History; len(h) > 0 {
@@ -539,7 +547,7 @@ func TestReapplyThatFails(t *testing.T) {
 	var failing atomic.Bool
 	m.o.setProperty = func(dir string, base instance.Revision, changes map[string]string) error {
 		if failing.Load() {
-			return errors.New("disk full")
+			return &fs.PathError{Op: "write", Path: "server.properties", Err: syscall.ENOSPC}
 		}
 		return instance.SetProperties(dir, base, changes)
 	}
@@ -551,18 +559,21 @@ func TestReapplyThatFails(t *testing.T) {
 	failing.Store(true)
 	must(t, r.Restart(t.Context(), api.StopOptions{}))
 
+	// Why, in the words of the person, in each language.
+	const why = "motd=New could not be applied before Minecraft started (server.properties: no space is left on the disk); it is tried again at the next start"
 	st := r.status()
 	if !slices.Equal(st.Pending, []string{"motd"}) || !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
-		return w.Key == "settings.not_applied" && slices.Equal(w.Args, []string{"motd", "New", "disk full"})
+		return w.Key == "settings.not_applied" && i18n.New("en").M(w) == why &&
+			strings.Contains(i18n.New("es").M(w), "server.properties: no queda espacio en el disco")
 	}) {
 		t.Errorf("pending %v, warnings %v", st.Pending, st.Warnings)
 	}
 	s := r.settings()
 	i := slices.IndexFunc(s.Items, func(it api.Setting) bool { return it.Key == "motd" })
-	if it := s.Items[i]; it.Value != "New" || !it.Pending || it.Error.Key != "settings.not_applied" {
+	if it := s.Items[i]; it.Value != "New" || !it.Pending || it.Error.Key != "settings.not_applied" || i18n.New("en").M(it.Error) != why {
 		t.Errorf("%+v", it)
 	}
-	if e := lastEvent(m); e.Action != "setting_failed" || e.Detail != "motd=New: disk full" {
+	if e := lastEvent(m); e.Action != "setting_failed" || failure(e.Detail) != "motd=New: server.properties: no space is left on the disk" {
 		t.Errorf("history %+v", e)
 	}
 
@@ -682,7 +693,7 @@ func TestReapplyThatFailsAgain(t *testing.T) {
 			failed = append(failed, e)
 		}
 	}
-	if len(failed) != 1 || failed[0].Count != 3 || failed[0].Detail != "motd=New: disk full" {
+	if len(failed) != 1 || failed[0].Count != 3 || failure(failed[0].Detail) != "motd=New: disk full" {
 		t.Errorf("%+v", failed)
 	}
 }
@@ -714,7 +725,7 @@ func TestReapplyTwoThatFailAgain(t *testing.T) {
 	var failed []string
 	for _, e := range m.state().Get().History {
 		if e.Action == "setting_failed" {
-			failed = append(failed, fmt.Sprintf("%s ×%d", e.Detail, e.Count))
+			failed = append(failed, fmt.Sprintf("%s ×%d", failure(e.Detail), e.Count))
 		}
 	}
 	slices.Sort(failed)

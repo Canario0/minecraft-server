@@ -290,6 +290,7 @@ func notUsable(binary string, err error) error {
 	var exit *exec.ExitError
 	var check *handoff.CheckError
 	var e *api.Error
+	var details []string // for the log
 	switch {
 	case errors.Is(err, handoff.ErrNoAnswer):
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_no_answer", handoff.CheckTimeout.String())
@@ -303,14 +304,18 @@ func notUsable(binary string, err error) error {
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_not_allowed", binary)
 	case errors.Is(err, syscall.ENOEXEC):
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_other_machine", binary)
-	default: // in the words of the system
-		e = api.Fail(http.StatusInternalServerError, "daemon.reload_failed", err.Error())
+	default: // what the system said goes to the log
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_failed", i18n.Known(err))
+		details = append(details, err.Error())
 	}
 	if !errors.As(err, &check) {
+		if len(details) > 0 {
+			return &detailed{err: e, detail: strings.Join(details, "; ")}
+		}
 		return e
 	}
 	// The details of a check go to the log, and the rest to the person.
-	var said, details []string
+	var said []string
 	for line := range strings.Lines(check.Output) {
 		if detail, ok := strings.CutPrefix(line, detailsMark); ok {
 			details = append(details, strings.TrimSpace(detail))
@@ -327,8 +332,10 @@ func notUsable(binary string, err error) error {
 	return e
 }
 
+// cannotPrepare tells the person why in their words, and the log what the system said.
 func cannotPrepare(err error) error {
-	return api.Fail(http.StatusInternalServerError, "daemon.reload_prepare", err.Error())
+	e := api.Fail(http.StatusInternalServerError, "daemon.reload_prepare", i18n.Known(err))
+	return &detailed{err: e, detail: err.Error()}
 }
 
 func sameBinary(a, b os.FileInfo) bool {

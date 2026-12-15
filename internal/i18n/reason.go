@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,6 +19,8 @@ const (
 	sep          = "\x1f"
 	otherReason  = "os.other"
 	atReason     = "os.at"
+	// unexpectedReason is what Known gives for an error that has no words of its own.
+	unexpectedReason = "os.unexpected"
 )
 
 // reasons are the errors of the system that a person can do something about.
@@ -40,6 +43,11 @@ var reasons = []struct {
 	{syscall.ENFILE, "os.too_many_files"},
 	{syscall.ELOOP, "os.loop"},
 	{syscall.ENAMETOOLONG, "os.name_too_long"},
+	{syscall.ECONNREFUSED, "os.refused"},
+	{syscall.ECONNRESET, "os.reset"},
+	{syscall.ENETUNREACH, "os.no_network"},
+	{syscall.EHOSTUNREACH, "os.no_route"},
+	{syscall.ETIMEDOUT, "os.timed_out"},
 }
 
 // Reason is why err happened, as the argument of a Message: the key of a translation
@@ -71,6 +79,16 @@ func Reason(err error) string {
 	return err.Error()
 }
 
+// Known is Reason where the system has words of its own, and otherwise a reason that
+// says only that something unexpected happened: never the text of the system. The
+// caller keeps err for the log, where its text helps.
+func Known(err error) string {
+	if r := Reason(err); IsReason(r) {
+		return r
+	}
+	return unexpectedReason
+}
+
 // ReasonAt is Reason with the path that the error names, for a message that does not.
 func ReasonAt(err error) string {
 	var pe *fs.PathError
@@ -84,6 +102,33 @@ func ReasonAt(err error) string {
 	return Reason(err)
 }
 
+// embedPrefix begins an argument that holds messages, which Embed makes.
+const embedPrefix = "\x1e"
+
+// Embed is msgs as one argument of another Message, which M translates where it is an
+// argument: for why something failed, said by another part, kept to be said later.
+func Embed(msgs ...Message) string {
+	data, err := json.Marshal(msgs)
+	if err != nil {
+		return "" // a Message is only strings
+	}
+	return embedPrefix + string(data)
+}
+
+// embedded is the translation of a, if it is what Embed makes.
+func (p *Printer) embedded(a string) (string, bool) {
+	data, ok := strings.CutPrefix(a, embedPrefix)
+	var msgs []Message
+	if !ok || json.Unmarshal([]byte(data), &msgs) != nil {
+		return "", false
+	}
+	said := make([]string, len(msgs))
+	for i, m := range msgs {
+		said[i] = p.M(m)
+	}
+	return strings.Join(said, "; "), true
+}
+
 // IsReason reports whether a is a reason that Reason or ReasonAt gives.
 func IsReason(a string) bool {
 	key, _, _ := strings.Cut(a, sep)
@@ -91,8 +136,11 @@ func IsReason(a string) bool {
 	return ok && strings.HasPrefix(key, reasonPrefix)
 }
 
-// arg is a in the language of the catalogue if it is a reason.
+// arg is a in the language of the catalogue if it is a reason or what Embed makes.
 func (p *Printer) arg(a string) string {
+	if text, ok := p.embedded(a); ok {
+		return text
+	}
 	if !IsReason(a) {
 		return a
 	}

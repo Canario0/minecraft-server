@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
+	"os"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -28,5 +31,18 @@ func TestErrorsOfTheSystemWithoutAMessageAreTranslated(t *testing.T) {
 		if got := Text(i18n.New("es"), tt.err); got != tt.es {
 			t.Errorf("%v in es: got %q, want %q", tt.err, got, tt.es)
 		}
+	}
+}
+
+// A connection to the service that fails in an unusual way is said in the words of the
+// person.
+func TestAnUnusualDialErrorIsTranslated(t *testing.T) {
+	err := transportError(t.Context(), &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", syscall.EAGAIN)})
+	msgs := Messages(err)
+	if len(msgs) != 1 || msgs[0].Key != "api.cannot_connect" || !i18n.IsReason(msgs[0].Args[0]) {
+		t.Fatalf("got %+v", msgs)
+	}
+	if text := Text(i18n.New("es"), err); strings.Contains(text, "connect:") || strings.Contains(text, "temporarily") {
+		t.Errorf("the person would be told %q", text)
 	}
 }

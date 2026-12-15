@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	catalog "github.com/Canario0/minecraft-server/internal/settings"
@@ -249,9 +250,9 @@ func (d *daemon) launchWith(memory string) {
 			err = set(d.p.ServerDir, rev, map[string]string{k: r.Value}) // what it turned on is requested too
 		}
 		if err != nil {
-			r.Failed = err.Error()
+			r.Failed = i18n.Embed(api.Messages(err)...) // said later, in the words of whoever asks
 			failed[k] = r
-			d.log.Printf("cannot apply %s=%s again: %s", k, r.Value, r.Failed)
+			d.log.Printf("cannot apply %s=%s again: %s", k, r.Value, english(err))
 			continue
 		}
 		d.log.Printf("applied again what Minecraft had written over: %s=%s", k, r.Value)

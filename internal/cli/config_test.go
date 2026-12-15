@@ -159,8 +159,8 @@ func TestConfigWithoutServer(t *testing.T) {
 	}
 }
 
-// editor makes EDITOR a script with that body, which gets the file in $1.
-func editor(t *testing.T, body string) {
+// useEditor makes EDITOR a script with that body, which gets the file in $1.
+func useEditor(t *testing.T, body string) {
 	t.Helper()
 	script := filepath.Join(t.TempDir(), "edit")
 	must(t, os.WriteFile(script, []byte("#!/bin/sh\nset -e\n"+body+"\n"), 0o755))
@@ -189,7 +189,7 @@ func TestConfigEdit(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir()) // after the socket, whose path must be short
 	must(t, os.WriteFile(path, []byte(configBody), 0o664))
 
-	editor(t, `sed 's/1G/2G/' "$1" > "$1.new"; mv "$1.new" "$1"`)
+	useEditor(t, `sed 's/1G/2G/' "$1" > "$1.new"; mv "$1.new" "$1"`)
 	if code, out, errOut := answering("", "config", "edit"); code != 0 || !strings.Contains(out, "Saved") || errOut != "" {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
@@ -199,7 +199,7 @@ func TestConfigEdit(t *testing.T) {
 
 	// Broken, and the person does not want to go on.
 	must(t, os.WriteFile(path, []byte(configBody), 0o664))
-	editor(t, `printf '[server\n' >> "$1"`)
+	useEditor(t, `printf '[server\n' >> "$1"`)
 	code, out, errOut := answering("n\n", "config", "edit")
 	if code != 1 || !strings.Contains(errOut, "line ") || !strings.Contains(out, "Edit it again? [y/N]") {
 		t.Errorf("%d %q %q", code, out, errOut)
@@ -213,7 +213,7 @@ func TestConfigEdit(t *testing.T) {
 
 	// Broken, and fixed in the second go, with what was written the first time.
 	count := filepath.Join(t.TempDir(), "count")
-	editor(t, `if [ -e `+count+` ]; then grep -q broken "$1"; sed 's/^\[server$/# broken, fixed/' "$1" > "$1.new"; mv "$1.new" "$1"; else touch `+count+`; printf '[server\n# broken\n' >> "$1"; fi`)
+	useEditor(t, `if [ -e `+count+` ]; then grep -q broken "$1"; sed 's/^\[server$/# broken, fixed/' "$1" > "$1.new"; mv "$1.new" "$1"; else touch `+count+`; printf '[server\n# broken\n' >> "$1"; fi`)
 	t.Setenv("LC_ALL", "es_ES.UTF-8")
 	code, out, errOut = answering("sí\n", "config", "edit")
 	if code != 0 || !strings.Contains(out, "¿Editarlo otra vez? [s/N]") || !strings.Contains(out, "Guardado") || !strings.Contains(errOut, "línea") {
@@ -224,7 +224,7 @@ func TestConfigEdit(t *testing.T) {
 	}
 
 	// Nothing changed, nothing is sent.
-	editor(t, "true")
+	useEditor(t, "true")
 	if code, out, _ := answering("", "config", "edit"); code != 0 || !strings.Contains(out, "No hay cambios") {
 		t.Errorf("%d %q", code, out)
 	}
@@ -232,7 +232,7 @@ func TestConfigEdit(t *testing.T) {
 	// What lets in whoever finds the server is saved, and said.
 	t.Setenv("LC_ALL", "C")
 	b.settings.props = "white-list=true\nonline-mode=true\n"
-	editor(t, `printf 'white-list=false\nonline-mode=false\n' > "$1"`)
+	useEditor(t, `printf 'white-list=false\nonline-mode=false\n' > "$1"`)
 	code, out, errOut = answering("", "config", "edit", "--properties")
 	if code != 0 || !strings.Contains(out, "Saved") || !strings.Contains(errOut, "Warning: Without the whitelist") ||
 		!strings.Contains(errOut, "Warning: Without checking accounts") || b.settings.props != "white-list=false\nonline-mode=false\n" {
@@ -249,7 +249,7 @@ func TestConfigEditKeepsTheTextOnAConflict(t *testing.T) {
 	_, path := settingsBackend(t)
 	t.Setenv("TMPDIR", t.TempDir()) // after the socket, whose path must be short
 	must(t, os.WriteFile(path, []byte(configBody), 0o664))
-	editor(t, `printf '# someone else\n' >> `+path+`; printf '# my long work\n' >> "$1"`)
+	useEditor(t, `printf '# someone else\n' >> `+path+`; printf '# my long work\n' >> "$1"`)
 	code, out, errOut := answering("", "config", "edit")
 	if code != 1 || !strings.Contains(errOut, "has changed") {
 		t.Errorf("%d %q %q", code, out, errOut)
@@ -259,5 +259,30 @@ func TestConfigEditKeepsTheTextOnAConflict(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != configBody+"# someone else\n" {
 		t.Errorf("%q", got)
+	}
+}
+
+// An editor that is not there, or that ends with an error, is said in the words of the
+// person, not of the shell.
+func TestConfigEditSaysWhyTheEditorFailed(t *testing.T) {
+	_, path := settingsBackend(t)
+	t.Setenv("TMPDIR", t.TempDir()) // after the socket, whose path must be short
+	must(t, os.WriteFile(path, []byte(configBody), 0o664))
+	t.Setenv("LC_ALL", "es_ES.UTF-8")
+
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", "mcsctl-no-such-editor")
+	code, _, errOut := answering("", "config", "edit")
+	if code != 1 || !strings.Contains(errOut, "no se encuentra el editor mcsctl-no-such-editor") || strings.Contains(errOut, "exit status") {
+		t.Errorf("%d %q", code, errOut)
+	}
+
+	useEditor(t, "exit 3")
+	code, _, errOut = answering("", "config", "edit")
+	if code != 1 || !strings.Contains(errOut, "ha terminado con el código de error 3") || strings.Contains(errOut, "exit status") {
+		t.Errorf("%d %q", code, errOut)
+	}
+	if got, _ := os.ReadFile(path); string(got) != configBody {
+		t.Errorf("changed: %q", got)
 	}
 }

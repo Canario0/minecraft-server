@@ -73,7 +73,7 @@ var (
 )
 
 func unreadable(name string, err error) error {
-	return &Error{Msg: i18n.Message{Key: "logs.unreadable", Args: []string{name, err.Error()}}, Err: err}
+	return &Error{Msg: i18n.Message{Key: "logs.unreadable", Args: []string{name, i18n.Known(err)}}, Err: err}
 }
 
 func (c Cursor) check() error {

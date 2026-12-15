@@ -937,15 +937,16 @@ func TestChangeFromOutside(t *testing.T) {
 func TestSettingsInTheHistory(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
-		"en": {"ana changed max-players=10", "changed outside mcsctl: white-list=true", "the change by luis could not be applied: motd=x: disk full ×3",
+		"en": {"ana changed max-players=10", "changed outside mcsctl: white-list=true", "the change by luis could not be applied: motd=x: permission denied ×3",
 			"pepe edited server.properties", "pepe edited config.toml", "a save of the settings was interrupted: config.toml is as it was before it"},
-		"es": {"ana ha cambiado max-players=10", "cambiado fuera de mcsctl: white-list=true", "no se ha podido aplicar el cambio de luis: motd=x: disk full ×3",
+		"es": {"ana ha cambiado max-players=10", "cambiado fuera de mcsctl: white-list=true", "no se ha podido aplicar el cambio de luis: motd=x: permiso denegado ×3",
 			"pepe ha editado server.properties", "pepe ha editado config.toml", "se interrumpió un guardado de los ajustes: config.toml está como antes"},
 	} {
 		s := newService()
 		s.st.History = []state.Event{
 			event(time.Minute, "ana", "setting", "max-players=10"), event(2*time.Minute, "", "setting_game", "white-list=true"),
-			{At: time.Now().Add(-3 * time.Minute), User: "luis", Action: "setting_failed", Detail: "motd=x: disk full", Count: 3},
+			{At: time.Now().Add(-3 * time.Minute), User: "luis", Action: "setting_failed", Count: 3,
+				Detail: "motd=x: " + i18n.Embed(i18n.Message{Key: "error.other", Args: []string{"os.permission"}})},
 			event(4*time.Minute, "pepe", "settings_file", "properties"), event(5*time.Minute, "pepe", "settings_file", "config"),
 			event(6*time.Minute, "", "settings_undone", "config.toml"),
 		}

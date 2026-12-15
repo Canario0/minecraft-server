@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -175,7 +176,13 @@ func (m *model) happened(e state.Event) string {
 		return m.p.T(key, user)
 	case "start", "restart", "setup":
 		return m.p.T(key, user)
-	case "setting", "setting_failed":
+	case "setting":
+		return m.p.T(key, user, detail)
+	case "setting_failed":
+		// Why is said in the language of the person, where the service kept it so.
+		if setting, why, ok := strings.Cut(e.Detail, ": "); ok {
+			detail = plain(setting) + ": " + plain(m.p.M(i18n.Message{Key: "error.other", Args: []string{why}}))
+		}
 		return m.p.T(key, user, detail)
 	case "setting_game", "settings_undone", "settings_left", "settings_kept":
 		return m.p.T(key, detail)

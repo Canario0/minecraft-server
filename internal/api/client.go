@@ -391,7 +391,7 @@ func transportError(ctx context.Context, err error) error {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED):
 		return ErrNoDaemon
 	case errors.As(err, &op) && op.Op == "dial":
-		return Fail(0, "api.cannot_connect", op.Err.Error())
+		return Fail(0, "api.cannot_connect", i18n.Known(op.Err))
 	}
 	return ErrInterrupted // it was there and went away
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"regexp"
 	"strings"
@@ -170,5 +171,48 @@ func TestReasonAtKeepsThePath(t *testing.T) {
 	}
 	if !IsReason(ReasonAt(err)) {
 		t.Error("it is a reason")
+	}
+}
+
+func TestReasonTranslatesErrorsOfTheNetwork(t *testing.T) {
+	for errno, key := range map[syscall.Errno]string{
+		syscall.ECONNREFUSED: "os.refused",
+		syscall.ECONNRESET:   "os.reset",
+		syscall.ENETUNREACH:  "os.no_network",
+		syscall.EHOSTUNREACH: "os.no_route",
+		syscall.ETIMEDOUT:    "os.timed_out",
+	} {
+		err := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", errno)}
+		if got := Reason(err); got != key {
+			t.Errorf("%v: got %q, want %q", err, got, key)
+		}
+	}
+}
+
+func TestKnownNeverGivesTheWordsOfTheSystem(t *testing.T) {
+	if got := Known(&fs.PathError{Op: "open", Path: "x", Err: syscall.EACCES}); got != "os.permission" {
+		t.Errorf("got %q, want os.permission", got)
+	}
+	for _, err := range []error{errors.New("odd"), &fs.PathError{Op: "open", Path: "x", Err: errors.New("odd")}} {
+		got := Known(err)
+		if !IsReason(got) {
+			t.Errorf("%v: got %q, want a reason", err, got)
+		}
+		for _, lang := range []string{"en", "es"} {
+			if text := New(lang).M(Message{Key: "error.other", Args: []string{got}}); strings.Contains(text, "odd") {
+				t.Errorf("%s: %q has the words of the system", lang, text)
+			}
+		}
+	}
+}
+
+func TestEmbeddedMessagesAreTranslated(t *testing.T) {
+	why := Embed(Message{Key: "error.path", Args: []string{"server.properties", "os.no_space"}}, Message{Key: "error.other", Args: []string{"odd"}})
+	m := Message{Key: "settings.not_applied", Args: []string{"motd", "New", why}}
+	if got, want := New("es").M(m), "motd=New no se ha podido aplicar antes de arrancar Minecraft (server.properties: no queda espacio en el disco; odd); se intentará otra vez en el próximo arranque"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := New("en").M(Message{Key: "error.other", Args: []string{"\x1enot json"}}); got != "\x1enot json" {
+		t.Errorf("got %q", got)
 	}
 }

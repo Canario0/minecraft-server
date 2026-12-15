@@ -348,10 +348,17 @@ func (d *daemon) logPanic(name string) {
 // english is err for the log, with its details if it has some.
 func english(err error) string {
 	text := api.Text(i18n.New("en"), err)
-	if d, ok := errors.AsType[*detailed](err); ok {
-		text += " (" + d.detail + ")"
+	if d, ok := errors.AsType[detailer](err); ok && d.Detail() != "" {
+		text += " (" + d.Detail() + ")"
 	}
 	return text
+}
+
+// detailer is an error with details in English that only the log gets, such as what
+// the system said, which the person is told in their words.
+type detailer interface {
+	error
+	Detail() string
 }
 
 // detailed is an error for the person, and details in English that only the log gets.
@@ -360,8 +367,9 @@ type detailed struct {
 	detail string
 }
 
-func (e *detailed) Error() string { return e.err.Error() + " (" + e.detail + ")" }
-func (e *detailed) Unwrap() error { return e.err }
+func (e *detailed) Error() string  { return e.err.Error() + " (" + e.detail + ")" }
+func (e *detailed) Unwrap() error  { return e.err }
+func (e *detailed) Detail() string { return e.detail }
 
 // serve answers the clients until ctx ends and then shuts everything down. If it is
 // asked for a handoff, and that works, it does not return.
