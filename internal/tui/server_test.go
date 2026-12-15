@@ -781,3 +781,34 @@ func TestForcedRestartSaysIt(t *testing.T) {
 		r.shows("Minecraft is running", map[bool]string{false: "ended without saving the world.", true: "Done."}[saved])
 	}
 }
+
+// When the names come, it is a new question: whoever presses Enter then has not read them.
+func TestWhoLeavesIsPartOfTheQuestion(t *testing.T) {
+	s := newService()
+	s.fails["players"] = api.ErrInterrupted
+	r := newRigOn(t, s, "en", 80, 24, console)
+	r.until("there is a status", func() bool { return r.m.online() })
+	r.keys("ctrl+s")
+	r.pass(time.Second)
+	r.keys("down")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.shows("It is not known whether anybody is connected.")
+	r.keys("right")
+	s.change(func() { delete(s.fails, "players") })
+	r.pass(r.m.t.players + time.Second)
+	r.shows("Ana, Luis, Pepe")
+	r.keys("enter")
+	r.idle(5 * time.Millisecond)
+	if dangerous(s) != 0 {
+		t.Fatalf("it stops at once: %v", s.all())
+	}
+	if r.m.popup.focus != 0 {
+		t.Errorf("the focus stays on %d", r.m.popup.focus)
+	}
+	r.pass(time.Second)
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("stops", func() bool { return s.called("stop") == 1 })
+}

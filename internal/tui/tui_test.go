@@ -113,7 +113,11 @@ func TestMouseTabs(t *testing.T) {
 	if n := s.called("stop"); n != 0 {
 		t.Fatal("a double click stopped the server")
 	}
-	r.pass(time.Minute)
+	r.pass(time.Minute) // then the players are asked again, and the question waits again
+	n := s.called("players")
+	r.until("asks", func() bool { return s.called("players") > n && !r.m.players.asking })
+	r.idle(5 * time.Millisecond)
+	r.pass(time.Second)
 	r.click("Cancelar")
 	r.hides("¿Parar")
 	r.click("● En marcha ▾")

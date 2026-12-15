@@ -212,7 +212,13 @@ func (c *confirm) next(m *model) dialog {
 
 func (c *confirm) sheet(m *model) sheet {
 	key := "tui." + c.name
-	s := sheet{id: key, title: m.p.T(key + ".title"), players: true, text: append(m.whoLeaves(), para{}, para{text: m.p.T(key + ".info")})}
+	who := m.whoLeaves()
+	// Who leaves is a part of what is asked: if it changes, it is a new question.
+	id := []string{key}
+	for _, p := range who {
+		id = append(id, p.text)
+	}
+	s := sheet{id: strings.Join(id, "\x00"), title: m.p.T(key + ".title"), players: true, text: append(who, para{}, para{text: m.p.T(key + ".info")})}
 	if op := m.stopping(); op != nil && op.ID == c.during {
 		s.text = append(s.text, para{text: m.p.T("tui.stop.restart")})
 	}
