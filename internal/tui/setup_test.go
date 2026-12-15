@@ -444,8 +444,8 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	again.shows("1 Summary")
 }
 
-// Nothing panics in a small terminal, and what is not seen cannot be
-// pressed.
+// Nothing panics in a small terminal, and what is not seen cannot be pressed. At 40x10
+// all of it is seen.
 func TestOnboardingSmallTerminal(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
@@ -471,17 +471,24 @@ func TestOnboardingSmallTerminal(t *testing.T) {
 		r.text()
 		r.fits(max(size[0], 1), size[1])
 	}
+	// Where it was at 80x24 there is something else at 40x10, where it is seen too.
 	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
-	if r.says("Install") {
-		t.Skip("Install fits in 40x10")
-	}
+	r.shows("Install", "Enter install")
 	r.down(x, y)
 	r.up(x, y)
+	if n := r.setups(s); n != 0 {
+		t.Errorf("%d setups by a click where Install is not", n)
+	}
+	// Where nothing can be drawn, nothing is pressed.
+	r.send(tea.WindowSizeMsg{Width: minWidth - 1, Height: 10})
+	r.text()
 	r.keys("enter")
 	if n := r.setups(s); n != 0 {
 		t.Errorf("%d setups with Install out of sight", n)
 	}
-	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	r.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	r.text()
+	r.pass(time.Second)
 	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	for _, size := range [][2]int{{40, 10}, {1, 1}, {0, 0}, {80, 24}} {
