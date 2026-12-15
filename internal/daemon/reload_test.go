@@ -138,8 +138,13 @@ func (m *machine) serveRunning() *service {
 	if _, err := os.Stat(m.p.ServerDir); err != nil {
 		m.install()
 	}
+	runs := func() int { return strings.Count(m.logged(), "minecraft: running, PID ") }
+	before := runs()
 	s := m.serve()
 	s.until("running")
+	// The status says it first: the line in the log comes from OnChange, which nothing
+	// waits for. java reads the PID from there.
+	eventually(m.t, "the log says that it runs", func() bool { return runs() > before })
 	return s
 }
 
