@@ -86,8 +86,11 @@ func TestKeys(t *testing.T) {
 	r.keys("1", "2")
 	r.shows("› 1qsm")
 	r.leaves()
-	r.keys("q", "s", "r", "a", "m") // letters are never commands
-	r.idle(10 * time.Millisecond)
+	for _, l := range []string{"q", "s", "r", "a", "m"} { // letters are never commands, now or later
+		if _, cmd := r.m.Update(press(l)); cmd != nil {
+			t.Errorf("%q gives something to do", l)
+		}
+	}
 	if r.quit || r.m.popup != nil || !r.m.mouse {
 		t.Fatalf("a letter did something\n%s", r.text())
 	}
