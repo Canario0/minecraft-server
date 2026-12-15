@@ -67,7 +67,12 @@ func (s *service) install(file string) {
 
 func (s *service) write(content string, mode os.FileMode) {
 	s.m.t.Helper()
-	must(s.m.t, os.WriteFile(s.bin+".new", []byte(content), mode))
+	// No process starts while it is open to write: one that got a copy would hold it
+	// until its exec, and Linux would not run the program then (text file busy).
+	syscall.ForkLock.Lock()
+	err := os.WriteFile(s.bin+".new", []byte(content), mode)
+	syscall.ForkLock.Unlock()
+	must(s.m.t, err)
 	must(s.m.t, os.Rename(s.bin+".new", s.bin))
 }
 
@@ -259,8 +264,14 @@ func (s *service) inLate() (goOn func()) {
 	os.Remove(s.begun)
 	os.Remove(s.goOn)
 	s.install(program("late"))
-	s.signal(syscall.SIGHUP)
-	eventually(s.m.t, "the new program starts", func() bool { _, err := os.Stat(s.begun); return err == nil })
+	// A handoff that was already under way takes this request as its own, and goes to
+	// the program it had chosen: then it is asked again. Late ignores it.
+	begun := func() bool { _, err := os.Stat(s.begun); return err == nil }
+	for !begun() {
+		n := s.takeovers()
+		s.signal(syscall.SIGHUP)
+		eventually(s.m.t, "the new program starts", func() bool { return begun() || s.takeovers() > n })
+	}
 	return func() { s.m.t.Helper(); must(s.m.t, os.WriteFile(s.goOn, nil, 0o644)) }
 }
 

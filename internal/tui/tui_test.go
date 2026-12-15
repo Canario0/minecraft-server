@@ -285,10 +285,7 @@ func TestSlowStatus(t *testing.T) {
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Ana, Luis, Pepe")
-	r.idle(40 * time.Millisecond)
-	if n := s.called("status"); n < 2 {
-		t.Fatalf("asked %d times", n)
-	}
+	r.until("it asks again", func() bool { return s.called("status") >= 2 })
 	answer := make(chan struct{})
 	s.change(func() { s.waits["status"], s.waits["restart"] = answer, answer })
 	r.idle(20 * time.Millisecond) // the one that was on its way, and the one that waits

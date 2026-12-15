@@ -42,8 +42,15 @@ func (m *machine) told() (all []told) {
 func (m *machine) wantTold(want ...string) {
 	m.t.Helper()
 	var got []string
-	for _, e := range m.told() {
-		got = append(got, e.text)
+	// Minecraft writes down what it is told a moment after it reads it.
+	for end := time.Now().Add(patience); ; time.Sleep(2 * time.Millisecond) {
+		got = got[:0]
+		for _, e := range m.told() {
+			got = append(got, e.text)
+		}
+		if len(got) >= len(want) || time.Now().After(end) {
+			break
+		}
 	}
 	if !slices.Equal(got, want) {
 		m.t.Errorf("told %q, want %q", got, want)
@@ -63,6 +70,7 @@ func (m *machine) warned(warn string, names ...string) *running {
 	m.writeConfig(fmt.Sprintf("[server]\nwarn_players = %q\nstop_timeout = \"30s\"\n[ui]\nlanguage = \"en\"\n", warn))
 	r := m.boot()
 	r.until("running")
+	r.free() // the start ends a moment after Minecraft runs
 	return r
 }
 
