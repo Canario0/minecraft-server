@@ -13,6 +13,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	catalog "github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -110,7 +111,7 @@ func TestSettingsAPI(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
-	if len(s.Items) != 12 || s.Items[0].Key != "server.memory" || pending(s) != nil {
+	if len(s.Items) != len(catalog.Catalog) || s.Items[0].Key != "server.memory" || pending(s) != nil {
 		t.Errorf("%+v", s.Items)
 	}
 
@@ -437,7 +438,7 @@ func TestGameAndMcsctlOnTheSameSetting(t *testing.T) {
 		if len(h) < 2 {
 			t.Fatalf("history %+v", h)
 		}
-		if h[0].User != me(t) || h[0].Detail != "max-players=10; dropped: 30 from the game" || h[1].Action != "setting_game" || h[1].Detail != "max-players=30" {
+		if h[0].User != me(t) || h[0].Detail != "max-players=10; dropped: 30 changed outside mcsctl" || h[1].Action != "setting_game" || h[1].Detail != "max-players=30" {
 			t.Errorf("history %+v", h[:2])
 		}
 		m.gameWrites(held, map[string]string{"max-players": "30"}) // the game writes what it holds

@@ -20,8 +20,8 @@ import (
 // from the game (Launched.Game), takes both into account, and applies its own again
 // before the next launch. When both have changed the same setting, the later wins.
 
-// What the history says of a setting that was changed from the game, for which
-// there is no account to say who did it, and of a change that could not be applied
+// What the history says of a setting that was changed outside mcsctl, from the game
+// or by hand in the file, for which there is no account to say who did it, and of a change that could not be applied
 // again before a launch.
 const (
 	actionGame   = "setting_game"
@@ -126,7 +126,7 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 		return props, rev, nil
 	}
 	for _, e := range events {
-		d.log.Printf("changed from the game: %s", e.Detail)
+		d.log.Printf("changed outside mcsctl: %s", e.Detail)
 	}
 	err = d.state.Update(func(s *state.State) {
 		if s.Launched == nil {
@@ -144,7 +144,7 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 		}
 	})
 	if err != nil {
-		d.log.Printf("cannot save what was changed from the game: %v", err)
+		d.log.Printf("cannot save what was changed outside mcsctl: %v", err)
 	}
 	return props, rev, nil
 }
@@ -181,7 +181,7 @@ func (d *daemon) request(user string, values, auto map[string]string) map[string
 	}
 	for k, v := range values {
 		if g, ok := st.Launched.Game[k]; ok && g != v {
-			notes[k] = "; dropped: " + g + " from the game"
+			notes[k] = "; dropped: " + g + " changed outside mcsctl"
 		}
 	}
 	now := d.o.now()

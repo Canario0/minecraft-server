@@ -81,3 +81,14 @@ func TestPrinter(t *testing.T) {
 		t.Errorf("unknown language should fall back to en: %q", got)
 	}
 }
+
+// Whether the whitelist is enforced is said next to the whitelist being on. In Spanish
+// "se aplica" and "no se aplica" read as if the list itself were on or off.
+func TestWhitelistNoteSaysTheListIsOn(t *testing.T) {
+	for key, want := range map[string]string{"settings.enforced": "obligatoria", "settings.not_enforced": "no obligatoria"} {
+		text := es[key]
+		if !strings.HasPrefix(text, want+":") && !strings.HasPrefix(text, want+" ") || strings.Contains(text, "aplica") {
+			t.Errorf("%s: %q", key, text)
+		}
+	}
+}

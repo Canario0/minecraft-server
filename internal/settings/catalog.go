@@ -37,9 +37,18 @@ const (
 // maxText is how long a text can be, in characters.
 const maxText = 120
 
+// The groups in which the settings are shown, in this order.
+const (
+	Server      = "server"      // what mcsctl does with Minecraft
+	Minecraft   = "minecraft"   // what the game does with its players
+	Performance = "performance" // what costs the machine work
+	Interface   = "interface"   // how mcsctl looks
+)
+
 type Item struct {
 	Key     string // "server.memory" or a server.properties key such as "max-players"
 	File    string // Config or Properties
+	Group   string // where it is shown
 	Kind    Kind
 	Choices []string // for Choice
 	Min     int      // for Int
@@ -51,23 +60,33 @@ type Item struct {
 	Default string
 }
 
-// Catalog is every setting, in the order in which they are shown.
+// Catalog is every setting, in the order in which they are shown. Those of a group
+// go together.
 var Catalog = []Item{
-	{Key: "server.memory", File: Config, Kind: Size, Restart: true},
-	{Key: "max-players", File: Properties, Kind: Int, Min: 1, Max: 1000, Restart: true, Default: "20"},
+	{Key: "server.memory", File: Config, Group: Server, Kind: Size, Restart: true},
+	{Key: "server.stop_timeout", File: Config, Group: Server, Kind: Duration},
+	{Key: "server.warn_players", File: Config, Group: Server, Kind: Duration},
+
+	{Key: "max-players", File: Properties, Group: Minecraft, Kind: Int, Min: 1, Max: 1000, Restart: true, Default: "20"},
 	// Turning it on also turns on enforce-whitelist, unless the person has asked for it otherwise: see instance.Companions.
-	{Key: "white-list", File: Properties, Kind: Bool, Restart: true, Default: "false"},
-	{Key: "motd", File: Properties, Kind: Text, Restart: true, Default: "A Minecraft Server"},
-	{Key: "difficulty", File: Properties, Kind: Choice, Choices: []string{"peaceful", "easy", "normal", "hard"}, Restart: true, Default: "easy"},
-	{Key: "gamemode", File: Properties, Kind: Choice, Choices: []string{"survival", "creative", "adventure", "spectator"}, Restart: true, Default: "survival"},
-	{Key: "view-distance", File: Properties, Kind: Int, Min: 3, Max: 32, Restart: true, Default: "10"},
+	{Key: "white-list", File: Properties, Group: Minecraft, Kind: Bool, Restart: true, Default: "false"},
+	{Key: "motd", File: Properties, Group: Minecraft, Kind: Text, Restart: true, Default: "A Minecraft Server"},
+	{Key: "difficulty", File: Properties, Group: Minecraft, Kind: Choice, Choices: []string{"peaceful", "easy", "normal", "hard"}, Restart: true, Default: "easy"},
+	{Key: "gamemode", File: Properties, Group: Minecraft, Kind: Choice, Choices: []string{"survival", "creative", "adventure", "spectator"}, Restart: true, Default: "survival"},
 	// Below 1024 only root can listen, and Minecraft never runs as root.
-	{Key: "server-port", File: Properties, Kind: Int, Min: 1024, Max: 65535, Restart: true, Default: "25565"},
-	{Key: "server.stop_timeout", File: Config, Kind: Duration},
-	{Key: "server.warn_players", File: Config, Kind: Duration},
-	{Key: "ui.language", File: Config, Kind: Choice, Choices: []string{"auto", "en", "es"}},
-	{Key: "ui.mouse", File: Config, Kind: Bool},
+	{Key: "server-port", File: Properties, Group: Minecraft, Kind: Int, Min: 1024, Max: 65535, Restart: true, Default: "25565"},
+	// Whether Mojang is asked who each player is. Without it anybody can take any name.
+	{Key: "online-mode", File: Properties, Group: Minecraft, Kind: Bool, Restart: true, Default: "true"},
+
+	{Key: "view-distance", File: Properties, Group: Performance, Kind: Int, Min: 3, Max: 32, Restart: true, Default: "10"},
+	{Key: "simulation-distance", File: Properties, Group: Performance, Kind: Int, Min: 3, Max: 32, Restart: true, Default: "10"},
+
+	{Key: "ui.language", File: Config, Group: Interface, Kind: Choice, Choices: []string{"auto", "en", "es"}},
+	{Key: "ui.mouse", File: Config, Group: Interface, Kind: Bool},
 }
+
+// GroupLabel is the i18n key of the name of a group.
+func GroupLabel(group string) string { return "settings.group." + group }
 
 func init() {
 	for i := range Catalog {

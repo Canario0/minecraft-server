@@ -80,7 +80,7 @@ func settingsBackend(t *testing.T) (*fakeBackend, string) {
 	p := place(t)
 	b := &fakeBackend{settings: &fakeSettings{config: p.Config, values: map[string]string{
 		"server.memory": "6G", "max-players": "20", "white-list": "true", "motd": "Café \x1b[2J", "difficulty": "easy",
-		"gamemode": "survival", "view-distance": "10", "server-port": "25565",
+		"gamemode": "survival", "view-distance": "10", "simulation-distance": "8", "server-port": "25565", "online-mode": "true",
 		"server.stop_timeout": "1m", "server.warn_players": "10s", "ui.language": "auto", "ui.mouse": "true",
 	}}}
 	serve(t, p, b)
@@ -110,7 +110,7 @@ func TestConfigCLI(t *testing.T) {
 	}
 	for _, args := range [][]string{{"set", "nope", "1"}, {"get", "nope"}} {
 		code, out, errOut := call(append([]string{"config"}, args...)...)
-		if code != 1 || out != "" || !strings.Contains(errOut, "nope is not a setting") || !strings.Contains(errOut, "server.memory, max-players,") {
+		if code != 1 || out != "" || !strings.Contains(errOut, "nope is not a setting") || !strings.Contains(errOut, "server.memory, server.stop_timeout,") {
 			t.Errorf("%v: %d %q %q", args, code, out, errOut)
 		}
 	}
