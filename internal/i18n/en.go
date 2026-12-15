@@ -141,6 +141,22 @@ var en = map[string]string{
 	"supervisor.crash_no_report":  "Minecraft crashed without saving a report; the server log has the details",
 
 	"error.other": "%s",
+	"error.path":  "%s: %s",
+
+	// The reasons of the errors of the system, which Reason gives.
+	"os.read_only":      "the file system is read-only",
+	"os.permission":     "permission denied",
+	"os.no_space":       "no space is left on the disk",
+	"os.quota":          "the disk quota is used up",
+	"os.not_exist":      "it does not exist",
+	"os.not_dir":        "it is not a folder",
+	"os.is_dir":         "it is a folder",
+	"os.exists":         "it already exists",
+	"os.not_empty":      "the folder is not empty",
+	"os.io":             "the disk gave a read or write error",
+	"os.too_many_files": "too many files are open",
+	"os.loop":           "there are too many links in the path",
+	"os.name_too_long":  "the name is too long",
 
 	"api.no_daemon":      "mcsctl is not running; start it with: sudo systemctl start mcsctl",
 	"api.permission":     "you do not have permission to manage the server. Join the minecraft group with: sudo usermod -aG minecraft $USER, and then log out and log in again",

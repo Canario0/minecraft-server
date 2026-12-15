@@ -141,6 +141,22 @@ var es = map[string]string{
 	"supervisor.crash_no_report":  "Minecraft se cerró por un fallo del juego sin guardar un informe; el log del servidor tiene los detalles",
 
 	"error.other": "%s",
+	"error.path":  "%s: %s",
+
+	// The reasons of the errors of the system, which Reason gives.
+	"os.read_only":      "el sistema de archivos es de solo lectura",
+	"os.permission":     "permiso denegado",
+	"os.no_space":       "no queda espacio en el disco",
+	"os.quota":          "se ha agotado la cuota de disco",
+	"os.not_exist":      "no existe",
+	"os.not_dir":        "no es una carpeta",
+	"os.is_dir":         "es una carpeta",
+	"os.exists":         "ya existe",
+	"os.not_empty":      "la carpeta no está vacía",
+	"os.io":             "el disco dio un error de lectura o escritura",
+	"os.too_many_files": "hay demasiados archivos abiertos",
+	"os.loop":           "hay demasiados enlaces en la ruta",
+	"os.name_too_long":  "el nombre es demasiado largo",
 
 	"api.no_daemon":      "mcsctl no está en marcha; arráncalo con: sudo systemctl start mcsctl",
 	"api.permission":     "no tienes permiso para gestionar el servidor. Entra en el grupo minecraft con: sudo usermod -aG minecraft $USER, y después cierra la sesión y vuelve a entrar",

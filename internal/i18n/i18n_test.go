@@ -1,8 +1,13 @@
 package i18n
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -102,5 +107,46 @@ func TestTestVersionWarning(t *testing.T) {
 		if got := map[string]map[string]string{"en": en, "es": es}[lang]["tui.setup.test_warning"]; got != want {
 			t.Errorf("%s: %q", lang, got)
 		}
+	}
+}
+
+func TestReasonTranslatesErrorsOfTheSystem(t *testing.T) {
+	erofs := &fs.PathError{Op: "mkdir", Path: "/opt/minecraft/x", Err: syscall.EROFS}
+	link := &os.LinkError{Op: "rename", Old: "a", New: "b", Err: syscall.EACCES}
+	tests := []struct {
+		err    error
+		en, es string
+	}{
+		{erofs, "the file system is read-only", "el sistema de archivos es de solo lectura"},
+		{fmt.Errorf("install: %w", erofs), "the file system is read-only", "el sistema de archivos es de solo lectura"},
+		{link, "permission denied", "permiso denegado"},
+		{os.NewSyscallError("write", syscall.ENOSPC), "no space is left on the disk", "no queda espacio en el disco"},
+		{&fs.PathError{Op: "open", Path: "x", Err: syscall.ENOENT}, "it does not exist", "no existe"},
+	}
+	for _, tt := range tests {
+		m := Message{Key: "loader.io", Args: []string{"/opt/minecraft", Reason(tt.err)}}
+		if got, want := New("en").M(m), "cannot access /opt/minecraft: "+tt.en; got != want {
+			t.Errorf("%v in en: got %q, want %q", tt.err, got, want)
+		}
+		if got, want := New("es").M(m), "no se puede acceder a /opt/minecraft: "+tt.es; got != want {
+			t.Errorf("%v in es: got %q, want %q", tt.err, got, want)
+		}
+	}
+}
+
+func TestReasonKeepsWhatItCannotTranslate(t *testing.T) {
+	if got := Reason(&fs.PathError{Op: "open", Path: "x", Err: errors.New("odd")}); got != "odd" {
+		t.Errorf("got %q, want the text without the path", got)
+	}
+	if got := Reason(errors.New("odd")); got != "odd" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestOnlyReasonsAreTranslatedInArguments(t *testing.T) {
+	// A path or a name that looks like a key of another kind stays as it is.
+	m := Message{Key: "loader.io", Args: []string{"loader.io", "os.unknown"}}
+	if got, want := New("en").M(m), "cannot access loader.io: os.unknown"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

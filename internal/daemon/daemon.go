@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -161,11 +160,7 @@ func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.j
 
 // cannotUse says that path gave an error, without repeating the path.
 func cannotUse(path string, err error) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		err = pe.Err
-	}
-	return api.Fail(http.StatusInternalServerError, "daemon.cannot_use", path, err.Error())
+	return api.Fail(http.StatusInternalServerError, "daemon.cannot_use", path, i18n.Reason(err))
 }
 
 // open prepares everything. From then on the clients can connect, and serve

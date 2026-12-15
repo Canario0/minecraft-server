@@ -52,10 +52,11 @@ func (p *Printer) T(key string, args ...any) string {
 	return fmt.Sprintf(format, args...)
 }
 
+// M formats m. The arguments that are reasons (see Reason) are translated too.
 func (p *Printer) M(m Message) string {
 	args := make([]any, len(m.Args))
 	for i, a := range m.Args {
-		args[i] = a
+		args[i] = p.arg(a)
 	}
 	return p.T(m.Key, args...)
 }
