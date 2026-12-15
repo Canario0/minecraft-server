@@ -9,6 +9,7 @@ import (
 // If the stop came before the start had finished giving up, the server could
 // start after the stop.
 func TestStopWaitsForTheStartItReplaces(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		o := newOperations()
 		start, err := o.begin(opStart, asker{})

@@ -100,6 +100,7 @@ func (r *running) free() {
 }
 
 func TestPlayersAreWarned(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		lang, name, warn string
 		want             []string
@@ -111,6 +112,7 @@ func TestPlayersAreWarned(t *testing.T) {
 			"[Servidor] El servidor se reiniciará en 2 segundos", "[Servidor] El servidor se reiniciará en 1 segundo", "stop"}},
 	} {
 		t.Run(tt.lang, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			g := newGame(t, m, "Ana", "Luis")
 			// The limit is shorter than the warning, which does not count.
@@ -160,6 +162,7 @@ func (m *machine) logsOfMinecraft() string {
 }
 
 func TestNobodyIsWarnedWithoutAReason(t *testing.T) {
+	t.Parallel()
 	t.Run("nobody plays", func(t *testing.T) {
 		m, r := warned(t, forEver)
 		must(t, r.Restart(t.Context(), api.StopOptions{}))
@@ -190,8 +193,7 @@ func TestNobodyIsWarnedWithoutAReason(t *testing.T) {
 		m, r := warned(t, forEver, "Ana")
 		must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 		r.until("stopped")
-		t.Setenv("FAKE_MODE", "slow")
-		t.Setenv("FAKE_DELAY", "300ms")
+		m.fake("slow", "300ms")
 		go r.Start(t.Context())
 		eventually(t, "there is a Java", func() bool { st := r.status(); return st.Phase == "starting" && !st.Started.IsZero() })
 		must(t, r.Stop(t.Context(), api.StopOptions{}))
@@ -200,11 +202,13 @@ func TestNobodyIsWarnedWithoutAReason(t *testing.T) {
 }
 
 func TestUnknownPlayersAreWarned(t *testing.T) {
+	t.Parallel()
 	for name, lost := range map[string]func(g *game){
 		"no answer":      func(g *game) { g.online.Store(-1) },
 		"nobody listens": func(g *game) { g.m.gameAt("127.0.0.1:1") },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			g := newGame(t, m, "Ana")
 			lost(g)
@@ -222,6 +226,7 @@ func TestUnknownPlayersAreWarned(t *testing.T) {
 }
 
 func TestEverybodyLeavesDuringTheWarning(t *testing.T) {
+	t.Parallel()
 	m, r := warned(t, forEver, "Ana")
 	done := r.asks(opStop, api.StopOptions{})
 	warning(t, r)
@@ -236,8 +241,10 @@ func TestEverybodyLeavesDuringTheWarning(t *testing.T) {
 }
 
 func TestStopNow(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]string{opStop: "The server is stopping now", opRestart: "The server is restarting now: you can come back in a moment"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m, r := warned(t, forEver, "Ana")
 			must(t, <-r.asks(name, api.StopOptions{Now: true}))
 			m.wantTold("[Server] "+want, "stop")
@@ -246,10 +253,12 @@ func TestStopNow(t *testing.T) {
 }
 
 func TestCancel(t *testing.T) {
+	t.Parallel()
 	const length = 3
 	for _, name := range []string{opStop, opRestart} {
 		for second := range length {
 			t.Run(fmt.Sprint(name, second), func(t *testing.T) {
+				t.Parallel()
 				m, r := warned(t, fmt.Sprint(length, "s"), "Ana")
 				before := r.d.sup.Snapshot()
 				id := api.NewID()
@@ -288,6 +297,7 @@ func TestCancel(t *testing.T) {
 
 // Whoever cancels means one operation, and not the one that came after it.
 func TestCancelIsForOneOperation(t *testing.T) {
+	t.Parallel()
 	m, r := warned(t, forEver, "Ana")
 	first, second := api.NewID(), api.NewID()
 	if err := r.Cancel(t.Context(), first); err != api.ErrOtherOperation {
@@ -319,11 +329,11 @@ func TestCancelIsForOneOperation(t *testing.T) {
 }
 
 func TestTooLateToCancel(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Ana", "Luis")
 	m.writeConfig("[server]\nwarn_players = \"1s\"\n")
-	t.Setenv("FAKE_MODE", "slow-stop")
-	t.Setenv("FAKE_DELAY", "1s")
+	m.fake("slow-stop", "1s")
 	r := m.boot()
 	before := r.until("running").Started
 	id := api.NewID()
@@ -349,6 +359,7 @@ func TestTooLateToCancel(t *testing.T) {
 }
 
 func TestTwoClientsDuringTheWarning(t *testing.T) {
+	t.Parallel()
 	_, r := warned(t, forEver, "Ana")
 	other := &running{Client: api.Dial(r.d.p.Socket), t: t, d: r.d}
 	done := r.asks(opStop, api.StopOptions{})
@@ -376,16 +387,20 @@ func TestTwoClientsDuringTheWarning(t *testing.T) {
 
 // Whatever ends Minecraft, what was asked for is done at once.
 func TestMinecraftEndsDuringTheWarning(t *testing.T) {
+	t.Parallel()
 	for end, crashes := range map[string]int{"stop": 0, "crash": 1, "crash-report": 1, "kill": 0} {
 		for _, name := range []string{opStop, opRestart} {
 			if end == "kill" && name == opRestart {
 				continue // see TestAStopDuringARestartStays
 			}
 			t.Run(end+" during a "+name, func(t *testing.T) {
+				t.Parallel()
 				m, r := warned(t, forEver, "Ana")
 				before := r.d.sup.Snapshot().PID
 				done := r.asks(name, api.StopOptions{})
 				warning(t, r)
+				// The first warning gets to Minecraft before what ends it.
+				eventually(t, "the first warning", func() bool { return len(m.told()) > 0 })
 				if end == "kill" {
 					must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 				} else {
@@ -413,9 +428,11 @@ func TestMinecraftEndsDuringTheWarning(t *testing.T) {
 // While the players are counted nobody has been told anything, so there is nothing to
 // take back.
 func TestEndedWhileAsking(t *testing.T) {
+	t.Parallel()
 	for end, want := range map[string]string{"cancel": "daemon.cancelled", "shutdown": "supervisor.shutting_down", "replace": "daemon.replaced", "kill": "daemon.replaced"} {
 		for _, now := range []bool{false, true} {
 			t.Run(fmt.Sprint(end, now), func(t *testing.T) {
+				t.Parallel()
 				m, r := warned(t, forEver, "Ana")
 				answer := make(chan struct{})
 				slow := func(int64) { <-answer }
@@ -454,16 +471,18 @@ func TestEndedWhileAsking(t *testing.T) {
 // Whoever asks for a stop, forced or not, gets a Minecraft that stays stopped, also in the
 // middle of a restart.
 func TestAStopDuringARestartStays(t *testing.T) {
+	t.Parallel()
 	for _, step := range []string{"warning", "stopping", "overdue", "starting"} {
 		for _, force := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, force %v", step, force), func(t *testing.T) {
+				t.Parallel()
 				m := newMachine(t)
 				limit, players := "1000s", []string{"Ana"}
 				if step != "warning" {
 					players = nil
 				}
 				if step == "stopping" || step == "overdue" {
-					t.Setenv("FAKE_MODE", "ignore-stop")
+					m.fake("ignore-stop", "")
 				}
 				if step == "overdue" {
 					limit = "1s"
@@ -473,8 +492,7 @@ func TestAStopDuringARestartStays(t *testing.T) {
 				r := m.boot()
 				r.until("running")
 				if step == "starting" {
-					t.Setenv("FAKE_MODE", "slow")
-					t.Setenv("FAKE_DELAY", "1s")
+					m.fake("slow", "1s")
 				}
 				before := r.status().Started
 				restarted := r.asks(opRestart, api.StopOptions{})
@@ -527,6 +545,7 @@ func TestAStopDuringARestartStays(t *testing.T) {
 
 // Between the end of one Minecraft and the launch of the next there is nothing to end.
 func TestForceBetweenTheHalvesOfARestart(t *testing.T) {
+	t.Parallel()
 	m, r := warned(t, forEver)
 	op, err := r.d.ops.begin(opRestart, asker{})
 	must(t, err)
@@ -554,6 +573,7 @@ func TestForceBetweenTheHalvesOfARestart(t *testing.T) {
 
 // What has just been launched then is not what somebody agreed to end: it stops, and saves.
 func TestForceBetweenTheHalvesDoesNotKillTheNext(t *testing.T) {
+	t.Parallel()
 	for _, named := range []bool{true, false} {
 		m, r := warned(t, forEver)
 		var run api.KillOptions
@@ -582,6 +602,7 @@ func TestForceBetweenTheHalvesDoesNotKillTheNext(t *testing.T) {
 // A force between the halves stops Minecraft like a stop, and goes into the history only
 // once it is accepted: not if this service is shutting down meanwhile.
 func TestForceBetweenTheHalvesIsNotedOnlyIfAccepted(t *testing.T) {
+	t.Parallel()
 	_, r := warned(t, forEver)
 	op, err := r.d.ops.begin(opRestart, asker{})
 	must(t, err)
@@ -602,6 +623,7 @@ func TestForceBetweenTheHalvesIsNotedOnlyIfAccepted(t *testing.T) {
 // Once a force has taken the place of a restart nothing can undo that, and nobody is told
 // that it can.
 func TestForceBetweenTheHalvesCannotBeCancelled(t *testing.T) {
+	t.Parallel()
 	_, r := warned(t, forEver)
 	op, err := r.d.ops.begin(opRestart, asker{})
 	must(t, err)
@@ -620,6 +642,7 @@ func TestForceBetweenTheHalvesCannotBeCancelled(t *testing.T) {
 
 // Whoever agrees to stop a Minecraft has not agreed to stop the next one.
 func TestStopIsForOneRun(t *testing.T) {
+	t.Parallel()
 	m, r := warned(t, forEver, "Ana")
 	other := r.status().Started.Add(-time.Second)
 	for _, do := range []func(context.Context, api.StopOptions) error{r.Stop, r.Restart} {
@@ -642,8 +665,9 @@ func TestStopIsForOneRun(t *testing.T) {
 
 // The restart goes on only if it is asked for by its name, and while Minecraft stops.
 func TestForceARestart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
-	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.fake("ignore-stop", "")
 	newGame(t, m, "Ana")
 	m.writeConfig(fmt.Sprintf("[server]\nwarn_players = %q\nstop_timeout = \"1s\"\n", forEver))
 	r := m.boot()
@@ -698,11 +722,12 @@ func TestForceARestart(t *testing.T) {
 // Somebody types stop in the game. Java still has to save, but there is nothing to wait
 // for nor to cancel.
 func TestStopFromTheGameDuringTheWarning(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{opStop, opRestart} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
-			t.Setenv("FAKE_MODE", "slow-stop")
-			t.Setenv("FAKE_DELAY", "3s")
+			m.fake("slow-stop", "3s")
 			r := m.warned(forEver, "Ana")
 			before := r.d.sup.Snapshot().PID
 			id := api.NewID()
@@ -730,10 +755,10 @@ func TestStopFromTheGameDuringTheWarning(t *testing.T) {
 
 // The same just before the operation finds out.
 func TestStopFromTheGameIsSeenAtOnce(t *testing.T) {
+	t.Parallel()
 	begin := func(t *testing.T) (*machine, *running) {
 		m := newMachine(t)
-		t.Setenv("FAKE_MODE", "slow-stop")
-		t.Setenv("FAKE_DELAY", "2s")
+		m.fake("slow-stop", "2s")
 		m.o.poll = time.Second
 		return m, m.warned(forEver, "Ana")
 	}
@@ -774,6 +799,7 @@ func TestStopFromTheGameIsSeenAtOnce(t *testing.T) {
 
 // With a SIGTERM nobody is told anything, and nothing waits.
 func TestShutdownDuringTheWarning(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{opStop, opRestart} {
 		m, r := warned(t, forEver, "Ana")
 		done := r.asks(name, api.StopOptions{})
@@ -789,6 +815,7 @@ func TestShutdownDuringTheWarning(t *testing.T) {
 }
 
 // A Minecraft that reads nothing does not hold the stop.
+// In series: it measures how late the stop is.
 func TestWarningThatCannotBeSent(t *testing.T) {
 	_, r := warned(t, "4s", "Ana")
 	thaw := r.freeze()
@@ -806,6 +833,7 @@ func TestWarningThatCannotBeSent(t *testing.T) {
 }
 
 func TestReloadDuringTheWarning(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Ana")
 	m.writeConfig("[server]\nwarn_players = \"" + forEver + "\"\n")

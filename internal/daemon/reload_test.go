@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -47,6 +48,8 @@ type service struct {
 	bin    string // where it is installed
 	cmd    *exec.Cmd
 	exited chan struct{} // closed when it ends
+	// begun and goOn are LATE_BEGUN and LATE_GO of program late and of the scripts.
+	begun, goOn string
 }
 
 func (s *service) Kill(ctx context.Context, o api.KillOptions) error {
@@ -82,16 +85,19 @@ func (m *machine) serve() *service {
 		t.Fatal("this test needs an account that is not root; make test-linux uses one")
 	}
 	root := filepath.Dir(m.p.StateDir)
+	s := &service{Client: api.Dial(m.p.Socket), m: m, bin: filepath.Join(root, "mcsctl"), exited: make(chan struct{}),
+		begun: filepath.Join(root, "begun"), goOn: filepath.Join(root, "go")}
+	env := os.Environ() // the variables of the test, like NOTIFY_SOCKET, and then its own
 	for k, v := range map[string]string{
 		"MCSCTL_SERVER_DIR": m.p.ServerDir, "MCSCTL_CONFIG": m.p.Config, "MCSCTL_STATE_DIR": m.p.StateDir, "MCSCTL_SOCKET": m.p.Socket,
 		"LC_ALL": "C", "SYSTEMD_EXEC_PID": "",
-		"LATE_BEGUN": filepath.Join(root, "begun"), "LATE_GO": filepath.Join(root, "go"), "LATE_REAL": program(newVersion),
+		"LATE_BEGUN": s.begun, "LATE_GO": s.goOn, "LATE_REAL": program(newVersion),
 	} {
-		t.Setenv(k, v)
+		env = append(env, k+"="+v)
 	}
-	s := &service{Client: api.Dial(m.p.Socket), m: m, bin: filepath.Join(root, "mcsctl"), exited: make(chan struct{})}
 	s.install(program(oldVersion))
 	s.cmd = exec.Command(s.bin, "serve")
+	s.cmd.Env = env
 	s.cmd.Stderr = m.o.stderr
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, s.cmd.Start())
@@ -241,6 +247,7 @@ func (s *service) refusesAnother() {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program(oldVersion), "serve")
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) } // if it did start
+	cmd.Env = s.cmd.Env                                                      // the same places
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "already running") {
 		s.m.t.Errorf("another service: %v %s", err, out)
 	}
@@ -249,14 +256,15 @@ func (s *service) refusesAnother() {
 // inLate gets to the moment when nobody is in charge. go on ends it.
 func (s *service) inLate() (goOn func()) {
 	s.m.t.Helper()
-	os.Remove(os.Getenv("LATE_BEGUN"))
-	os.Remove(os.Getenv("LATE_GO"))
+	os.Remove(s.begun)
+	os.Remove(s.goOn)
 	s.install(program("late"))
 	s.signal(syscall.SIGHUP)
-	eventually(s.m.t, "the new program starts", func() bool { _, err := os.Stat(os.Getenv("LATE_BEGUN")); return err == nil })
-	return func() { s.m.t.Helper(); must(s.m.t, os.WriteFile(os.Getenv("LATE_GO"), nil, 0o644)) }
+	eventually(s.m.t, "the new program starts", func() bool { _, err := os.Stat(s.begun); return err == nil })
+	return func() { s.m.t.Helper(); must(s.m.t, os.WriteFile(s.goOn, nil, 0o644)) }
 }
 
+// In series: NOTIFY_SOCKET is in the environment of the process.
 func TestReloadKeepsMinecraft(t *testing.T) {
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
@@ -309,11 +317,12 @@ func TestReloadKeepsMinecraft(t *testing.T) {
 
 // followAll follows the log from the start, as the commands do, until a line has text.
 func (s *service) followAll(text string) (got []string, interruptions int) {
-	return s.followEach(text, func() {})
+	return s.followEach(text, func() {}, func() {})
 }
 
-// followEach is followAll that calls first after the first line.
-func (s *service) followEach(text string, first func()) (got []string, interruptions int) {
+// followEach is followAll that calls first after the first line, and interrupted after
+// each interruption.
+func (s *service) followEach(text string, first, interrupted func()) (got []string, interruptions int) {
 	s.m.t.Helper()
 	var at logs.Cursor
 	for end := time.Now().Add(2 * patience); time.Now().Before(end); time.Sleep(time.Millisecond) {
@@ -333,6 +342,7 @@ func (s *service) followEach(text string, first func()) (got []string, interrupt
 			return got, interruptions
 		case api.ErrInterrupted, api.ErrNoDaemon:
 			interruptions++
+			interrupted()
 		default:
 			s.m.t.Fatalf("after %d lines: %v", len(got), err)
 		}
@@ -341,25 +351,27 @@ func (s *service) followEach(text string, first func()) (got []string, interrupt
 	return
 }
 
-// The flood goes on until a handoff has happened, however fast this machine is,
+// The flood goes on until the follower has seen a handoff, however fast this machine is,
 // and every line arrives once and in order.
 func TestReloadUnderLoad(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
-	t.Setenv("FAKE_MODE", "flood-until-told")
+	m.fake("flood-until-told", "")
 	s := m.serveRunning()
 	following := make(chan struct{})
 	followed := make(chan struct{})
 	var got []string
 	var interruptions int
+	var seen atomic.Bool // a handoff, by the follower
 	go func() {
 		defer close(followed)
-		got, interruptions = s.followEach("the flood ends", func() { close(following) })
+		got, interruptions = s.followEach("the flood ends", func() { close(following) }, func() { seen.Store(true) })
 	}()
 	s.install(program(newVersion))
 	<-following
 	for done, told := false, false; !done; {
 		s.reload()
-		if !told {
+		if !told && seen.Load() {
 			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "flood.stop"), nil, 0o644))
 			told = true
 		}
@@ -392,6 +404,7 @@ func TestReloadUnderLoad(t *testing.T) {
 // When the new version cannot go on from the handover, the person is told why in their
 // words, with the version, and only the log gets the details.
 func TestReloadThatCannotReadTheHandover(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	s := m.serveRunning()
@@ -413,6 +426,7 @@ func TestReloadThatCannotReadTheHandover(t *testing.T) {
 // A check can say only so much. However long the details are, the person still gets the
 // reason whole, which comes after them.
 func TestReloadWithLongDetailsSaysWhy(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	s := m.serveRunning()
@@ -432,6 +446,7 @@ func TestReloadWithLongDetailsSaysWhy(t *testing.T) {
 }
 
 func TestReloadBrokenBinary(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	s := m.serveRunning()
@@ -495,6 +510,7 @@ func TestReloadBrokenBinary(t *testing.T) {
 }
 
 func TestReloadExecFails(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	s := m.serveRunning()
 	java := s.java()
@@ -537,10 +553,10 @@ func (s *service) stopAndCheck2(crashes int) {
 }
 
 func TestReloadWhileStarting(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	t.Setenv("FAKE_MODE", "slow")
-	t.Setenv("FAKE_DELAY", "1s")
+	m.fake("slow", "1s")
 	s := m.serve()
 	s.install(program(newVersion))
 	s.signal(syscall.SIGHUP)
@@ -560,7 +576,7 @@ func TestReloadWhileStarting(t *testing.T) {
 	t.Run("failed", func(t *testing.T) {
 		m := newMachine(t)
 		m.install()
-		t.Setenv("FAKE_MODE", "eula")
+		m.fake("eula", "")
 		s := m.serve()
 		s.install(program(newVersion))
 		s.reload()
@@ -571,6 +587,7 @@ func TestReloadWhileStarting(t *testing.T) {
 }
 
 func TestReloadThenCrash(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	s := m.serveRunning()
 	s.install(program(newVersion))
@@ -603,6 +620,7 @@ func TestReloadThenCrash(t *testing.T) {
 }
 
 func TestReloadKeepsJVMErrors(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	s := m.serveRunning()
 	s.install(program(newVersion))
@@ -625,6 +643,7 @@ func files(t *testing.T, pid int) string {
 }
 
 func TestReloadTwentyTimes(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	s := m.serveRunning()
 	java := s.java()
@@ -677,6 +696,7 @@ func TestReloadTwentyTimes(t *testing.T) {
 }
 
 func TestReloadManyRequests(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	s := m.serveRunning()
 	java := s.java()
@@ -701,6 +721,7 @@ func TestReloadManyRequests(t *testing.T) {
 
 // Whenever the order to exit comes, the world is saved and it is not a crash.
 func TestExitDuringAReload(t *testing.T) {
+	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		for _, whole := range []bool{false, true} { // systemd tells Minecraft too
 			if whole && sig == syscall.SIGINT {
@@ -714,6 +735,7 @@ func TestExitDuringAReload(t *testing.T) {
 				}
 			}
 			t.Run(fmt.Sprintf("nobody is in charge/%v/%v", sig, whole), func(t *testing.T) {
+				t.Parallel()
 				s := newMachine(t).serveRunning()
 				s.inLate()
 				tell(s)
@@ -721,10 +743,11 @@ func TestExitDuringAReload(t *testing.T) {
 				s.saved()
 			})
 			t.Run(fmt.Sprintf("in the check/%v/%v", sig, whole), func(t *testing.T) {
+				t.Parallel()
 				s := newMachine(t).serveRunning()
 				s.script(`touch "$LATE_BEGUN"; sleep 30`)
 				s.signal(syscall.SIGHUP)
-				eventually(t, "the check", func() bool { _, err := os.Stat(os.Getenv("LATE_BEGUN")); return err == nil })
+				eventually(t, "the check", func() bool { _, err := os.Stat(s.begun); return err == nil })
 				begin := time.Now()
 				tell(s)
 				s.ended()
@@ -734,6 +757,7 @@ func TestExitDuringAReload(t *testing.T) {
 				s.saved()
 			})
 			t.Run(fmt.Sprintf("at any moment/%v/%v", sig, whole), func(t *testing.T) {
+				t.Parallel()
 				rounds := 15
 				if testing.Short() {
 					rounds = 3
@@ -755,6 +779,7 @@ func TestExitDuringAReload(t *testing.T) {
 
 // Minecraft ends when nobody is in charge: what happened must be known afterwards.
 func TestMinecraftEndsDuringAReload(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		mode    string
 		sig     syscall.Signal
@@ -766,9 +791,9 @@ func TestMinecraftEndsDuringAReload(t *testing.T) {
 		"by itself": {"crash-later", 0, "Minecraft exited unexpectedly", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
-			t.Setenv("FAKE_MODE", tt.mode)
-			t.Setenv("FAKE_DELAY", "1s")
+			m.fake(tt.mode, "1s")
 			s := m.serveRunning()
 			java := s.java()
 			goOn := s.inLate()
@@ -786,6 +811,7 @@ func TestMinecraftEndsDuringAReload(t *testing.T) {
 }
 
 func TestNobodyGetsInDuringAReload(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	s := m.serveRunning()
 	goOn := s.inLate()
@@ -816,6 +842,7 @@ func TestNobodyGetsInDuringAReload(t *testing.T) {
 }
 
 // A handoff does not wait for who only wants to know the players.
+// In series: it measures how long an answer takes.
 func TestAskingForPlayersDuringAHandoff(t *testing.T) {
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
@@ -841,12 +868,13 @@ func TestAskingForPlayersDuringAHandoff(t *testing.T) {
 }
 
 // During the check the old service is as fast as always, but nothing can be changed.
+// In series: it measures how long an answer takes.
 func TestClientsDuringTheCheck(t *testing.T) {
 	m := newMachine(t)
 	s := m.serveRunning()
 	s.script(`while [ ! -e "$LATE_GO" ]; do touch "$LATE_BEGUN"; sleep 0.02; done; exec "$LATE_REAL" "$@"`)
 	s.signal(syscall.SIGHUP)
-	eventually(t, "the check", func() bool { _, err := os.Stat(os.Getenv("LATE_BEGUN")); return err == nil })
+	eventually(t, "the check", func() bool { _, err := os.Stat(s.begun); return err == nil })
 	for name, change := range map[string]func(context.Context) error{"start": s.Start, "stop": usual(s.Stop), "restart": usual(s.Restart)} {
 		if err := change(t.Context()); err == nil || api.Messages(err)[0].Key != "daemon.busy_reload" {
 			t.Errorf("%s: %v", name, err)
@@ -857,7 +885,7 @@ func TestClientsDuringTheCheck(t *testing.T) {
 		t.Errorf("%+v", st)
 	}
 	s.answers()
-	must(t, os.WriteFile(os.Getenv("LATE_GO"), nil, 0o644))
+	must(t, os.WriteFile(s.goOn, nil, 0o644))
 	eventually(t, "the new version", func() bool { return s.status().Version == newVersion })
 	must(t, s.Stop(t.Context(), api.StopOptions{}))
 	if !m.state().Get().StoppedOnPurpose {
@@ -867,8 +895,9 @@ func TestClientsDuringTheCheck(t *testing.T) {
 
 // What answers to a command is not lost, and a stop waits for its turn.
 func TestReloadWaitsForWhatIsInProgress(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
-	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.fake("ignore-stop", "")
 	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
 	s := m.serveRunning()
 	s.install(program(newVersion))
@@ -904,6 +933,7 @@ func TestReloadWaitsForWhatIsInProgress(t *testing.T) {
 }
 
 func TestReloadWithoutMinecraft(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		prepare func(m *machine)
 		phase   string
@@ -938,6 +968,7 @@ func TestReloadWithoutMinecraft(t *testing.T) {
 
 // The administrator is added once Minecraft starts, also by another service.
 func TestReloadKeepsThePendingAdmin(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.saveState(func(s *state.State) { stoppedNow(t)(s); s.PendingAdmin, s.PendingAdminBy = "Ana", "bob" })
@@ -953,6 +984,7 @@ func TestReloadKeepsThePendingAdmin(t *testing.T) {
 
 // Minecraft still owes the answer to a list of the service before.
 func TestReloadKeepsTheLateList(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
 	end := g.slow()
@@ -981,6 +1013,7 @@ func TestReloadKeepsTheLateList(t *testing.T) {
 
 // The new version passes the check and then something breaks.
 func TestTakeOverFails(t *testing.T) {
+	t.Parallel()
 	for name, spoil := range map[string]string{
 		// The payload is fine and the state is not any more.
 		"state":   `chmod 0 "$MCSCTL_STATE_DIR/state.json"`,
@@ -988,6 +1021,7 @@ func TestTakeOverFails(t *testing.T) {
 		"crash":   `exit 9`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			m.install()
 			m.saveState(func(s *state.State) { s.PendingAdminBy = "x" }) // so that there is a file
@@ -1010,6 +1044,7 @@ func TestTakeOverFails(t *testing.T) {
 
 // The package replaces the file again while the first one is being checked.
 func TestBinaryChangesDuringTheCheck(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	s := m.serveRunning()
 	next := "#!/bin/sh\necho \"$*\" >> \"$0.calls\"\nexec \"$LATE_REAL\" \"$@\"\n"
@@ -1026,13 +1061,17 @@ func TestBinaryChangesDuringTheCheck(t *testing.T) {
 
 // What has to be passed on does not fit.
 func TestPayloadThatDoesNotFit(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct{ addr, pending int }{
 		"in the check":    {200_000, 0},
 		"only at the end": {50_000, 65_000},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			m.install()
+			// Without its address nobody knows who plays: they are warned, for less than 10 s.
+			m.writeConfig("[server]\nwarn_players = \"1s\"\n")
 			m.o.binary = filepath.Join(t.TempDir(), "mcsctl")
 			must(t, os.WriteFile(m.o.binary, []byte("#!/bin/sh\n[ \"$2\" = --check ] && echo 'mcsctl: handoff accepted'"), 0o755))
 			r := m.boot()
@@ -1059,6 +1098,7 @@ func TestPayloadThatDoesNotFit(t *testing.T) {
 	}
 }
 
+// In series: the offer is in the environment of the process.
 func TestOtherVersionsOfTheHandover(t *testing.T) {
 	good := `{"format":1,"version":"7.0","phase":"running","since":"2026-12-13T12:00:00Z","heap":1,"game_addr":"x"}`
 	both := map[string]uintptr{fileLock: 0, fileListener: 0, fileStdin: 0, fileStdout: 0}
@@ -1115,6 +1155,7 @@ func TestOtherVersionsOfTheHandover(t *testing.T) {
 }
 
 func TestKillJustBeforeAReload(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	s := m.serveRunning()
 	s.install(program(newVersion))
@@ -1176,6 +1217,7 @@ func fill(t *testing.T, v reflect.Value) {
 // Everything must get to the other side. A new field of either type has to be passed
 // on, or this fails.
 func TestNothingIsLostInTheHandover(t *testing.T) {
+	t.Parallel()
 	var sent supervisor.Parts
 	fill(t, reflect.ValueOf(&sent).Elem())
 	sent.Snapshot.Phase = supervisor.Running
@@ -1217,6 +1259,7 @@ func TestNothingIsLostInTheHandover(t *testing.T) {
 
 // With the exit status 0 of a stop, only what it said before tells that it crashed.
 func TestReloadBetweenACrashAndItsExit(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	s := m.serveRunning()
 	first := s.java()
@@ -1235,6 +1278,7 @@ func TestReloadBetweenACrashAndItsExit(t *testing.T) {
 }
 
 func TestReloadKeepsTheNoticeOfADamagedState(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	must(t, os.MkdirAll(m.p.StateDir, 0o755))
 	must(t, os.WriteFile(statePath(m.p), []byte("{"), 0o644))
@@ -1254,10 +1298,10 @@ func TestReloadKeepsTheNoticeOfADamagedState(t *testing.T) {
 // While Minecraft saves because nobody could take over, clients are told at once that
 // there is no service, systemd is asked for time, and another service cannot start.
 func TestNobodyWaitsForAFailedTakeOver(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.writeConfig("[server]\nstop_timeout = \"400s\"\n")
-	t.Setenv("FAKE_MODE", "slow-stop")
-	t.Setenv("FAKE_DELAY", "6s")
+	m.fake("slow-stop", "6s")
 	s := m.serveRunning()
 	notified := filepath.Join(filepath.Dir(m.p.StateDir), "n")
 	l, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: notified, Net: "unixgram"})
@@ -1265,7 +1309,7 @@ func TestNobodyWaitsForAFailedTakeOver(t *testing.T) {
 	defer l.Close()
 	s.script(`[ "$check" ] || { MCSCTL_HANDOFF=$(echo "$MCSCTL_HANDOFF" | sed 's/"format":1/"format":99/'); export MCSCTL_HANDOFF NOTIFY_SOCKET="` + notified + `"; touch "$LATE_BEGUN"; sleep 0.5; }; exec "$LATE_REAL" "$@"`)
 	s.signal(syscall.SIGHUP)
-	eventually(t, "the new program starts", func() bool { _, err := os.Stat(os.Getenv("LATE_BEGUN")); return err == nil })
+	eventually(t, "the new program starts", func() bool { _, err := os.Stat(s.begun); return err == nil })
 	for range 5 { // the first ones connect before it fails
 		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 		if _, err := s.Status(ctx); err != api.ErrNoDaemon && err != api.ErrInterrupted {
@@ -1292,6 +1336,7 @@ func TestNobodyWaitsForAFailedTakeOver(t *testing.T) {
 }
 
 func TestTimeToSave(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	for text, want := range map[string]time.Duration{
 		"": leastToSave, "[server]\nstop_timeout = \"10s\"\n": leastToSave,
@@ -1311,6 +1356,7 @@ func TestTimeToSave(t *testing.T) {
 // If the settings made the takeover fail with a panic, reading them again cannot end
 // the process before Minecraft has saved.
 func TestTimeToSaveWithSettingsThatPanic(t *testing.T) {
+	t.Parallel()
 	if got := savingTime(func() (config.Config, config.Revision, error) { panic("the settings") }); got != leastToSave {
 		t.Errorf("%v", got)
 	}
@@ -1318,10 +1364,11 @@ func TestTimeToSaveWithSettingsThatPanic(t *testing.T) {
 
 // Minecraft may never finish stopping, and then the handoff waits for ever.
 func TestStatusSaysThatAHandoffWaits(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
-	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.fake("ignore-stop", "")
 	m.o.notice = time.Second
 	m.o.binary = filepath.Join(t.TempDir(), "missing")
 	r := m.boot()
@@ -1347,6 +1394,7 @@ type blocked chan struct{}
 func (s blocked) Write(p []byte) (int, error) { <-s; return len(p), nil }
 
 func TestReloadSaysThatTheLogIsStuck(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.saveState(stoppedNow(t))
@@ -1362,10 +1410,10 @@ func TestReloadSaysThatTheLogIsStuck(t *testing.T) {
 // While Minecraft closes, even when nobody asked for it, its phase is still running: the
 // handoff waits until it has ended.
 func TestReloadWaitsWhileMinecraftCloses(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	t.Setenv("FAKE_MODE", "slow-stop")
-	t.Setenv("FAKE_DELAY", "2s")
+	m.fake("slow-stop", "2s")
 	r := m.boot()
 	r.until("running")
 	must(t, r.d.sup.Send("stop"))

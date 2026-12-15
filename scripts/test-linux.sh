@@ -19,6 +19,7 @@ report() {
 
 useradd --create-home tester || exit 1
 export GOFLAGS=-buildvcs=false # the folder belongs to somebody else
+export MCSCTL_LONG_TESTS=1     # the tests that take a sample go through all of it
 failed=0
 
 echo "== as $(id -un tester)"

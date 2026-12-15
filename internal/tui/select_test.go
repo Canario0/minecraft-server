@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,6 +118,7 @@ func (r *rig) openLog(last string) {
 }
 
 func TestSelectInTheLog(t *testing.T) {
+	t.Parallel()
 	long := strings.TrimSpace(strings.Repeat("palabra larga ", 12))
 	for lang, tt := range map[string]struct{ chars, lines, repeat string }{
 		"en": {"Sent to the clipboard: 4 characters. ", "Sent to the clipboard: 3 lines. ", "Not pasting? Press ^T and repeat."},
@@ -190,6 +192,7 @@ func TestSelectInTheLog(t *testing.T) {
 }
 
 func TestClipboardIsClean(t *testing.T) {
+	t.Parallel()
 	const bad = "\x1b[2J\x1b]52;c;eA==\x07\u202e\r\u009b31m\u200b"
 	s := newService()
 	s.say(info("<Ana> one%s two", bad), info("<Luis> three%s", bad))
@@ -211,6 +214,7 @@ func TestClipboardIsClean(t *testing.T) {
 }
 
 func TestDoubleAndTripleClick(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("<Ana> mira /etc/mcsctl/config.toml, ¿vale? 家"), info("%s", strings.Repeat("x", 100)+" end"))
 	r := newRig(t, s, "en", 80, 24)
@@ -265,6 +269,7 @@ func TestDoubleAndTripleClick(t *testing.T) {
 // The note about the second click takes rows from the log, and the text is not there for the
 // third one.
 func TestTripleClickOnTheNewestLine(t *testing.T) {
+	t.Parallel()
 	for _, size := range [][2]int{{60, 24}, {70, 24}, {80, 14}, {80, 12}, {80, 24}} {
 		s := newService()
 		s.say(numbered(0, 100)...)
@@ -284,6 +289,7 @@ func TestTripleClickOnTheNewestLine(t *testing.T) {
 
 // Three clicks on a command take all of it and nothing else, wherever it is in the text.
 func TestTripleClickOnACommand(t *testing.T) {
+	t.Parallel()
 	const edit, restart, join = "sudo systemctl edit mcsctl", "sudo systemctl restart mcsctl", "sudo usermod -aG minecraft $USER"
 	thrice := func(r *rig, on, want string) {
 		t.Helper()
@@ -317,6 +323,7 @@ func TestTripleClickOnACommand(t *testing.T) {
 
 // What arrives while text is being selected waits, and then the log goes on.
 func TestSelectWhileLinesArrive(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 100)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -387,6 +394,7 @@ func TestSelectWhileLinesArrive(t *testing.T) {
 }
 
 func TestResizeWhileDragging(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("%s", strings.Repeat("abcdefgh ", 20)), info("the second"), info("the third"))
 	r := newRig(t, s, "en", 80, 24)
@@ -427,6 +435,7 @@ func lineRange(t *testing.T, text string) (first, last int) {
 
 // Past the edges it goes on, and asks for the lines that are not in memory.
 func TestDragPastTheEdges(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 5000)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -473,56 +482,71 @@ func TestDragPastTheEdges(t *testing.T) {
 // selected, and that is said.
 func TestSelectionInAFullMemory(t *testing.T) {
 	t.Parallel()
-	for lang, full := range map[string]string{"en": "cannot be longer", "es": "no puede ser más larga"} {
-		s := newService()
-		s.say(numbered(0, 6000)...)
-		r := newRig(t, s, lang, 80, 24)
-		r.openLog("line 005999.")
-		x, y := r.find("line 005990")
-		r.down(x+11, y)
-		r.move(x, 0)
-		s.say(numbered(6000, 9000)...)
-		r.shows(full)
-		asked := s.called("older") + s.called("follow")
-		r.idle(50 * time.Millisecond)
-		if n := s.called("older") + s.called("follow"); n != asked {
-			t.Errorf("it asks %d times more", n-asked)
-		}
-		r.whole("full")
-		top := r.numbers()[0]
-		if top < 3990 || top > 4200 {
-			t.Errorf("it stops at %d", top)
-		}
-		x, y = r.find("line")
-		r.up(x, y)
-		got := r.copies()
-		first, last := lineRange(t, got)
-		if first != top || last < first+100 || len(got) > maxCopy || len(got) < maxCopy*9/10 && last != 5990 {
-			t.Errorf("%d to %d, %d bytes", first, last, len(got))
-		}
-		r.shows("line 008999.")
-		r.whole("after it")
-
-		// The same downwards.
-		for r.numbers()[0] > 5000 {
-			r.keys("pgup")
-			r.idle(time.Millisecond)
-		}
-		from := r.numbers()[0]
-		x, y = r.find("line")
-		r.down(x, y)
-		r.move(x, 23)
-		r.shows(full)
-		r.whole("full")
-		at := r.numbers()
-		if end := at[len(at)-1]; end < from+1500 || end >= from+maxLines {
-			t.Errorf("from %d it stops at %d", from, end)
-		}
-		r.up(x, 23)
-		if first, _ := lineRange(t, r.copies()); first != from {
-			t.Errorf("from %d, not %d", first, from)
-		}
+	langs := map[string]string{"en": "cannot be longer", "es": "no puede ser más larga"}
+	if !longTests() {
+		delete(langs, "es") // the other one only says it in other words
 	}
+	for lang, full := range langs {
+		t.Run(lang, func(t *testing.T) {
+			t.Parallel()
+			s := newService()
+			s.say(numbered(0, 6000)...)
+			r := newRig(t, s, lang, 80, 24)
+			r.openLog("line 005999.")
+			x, y := r.find("line 005990")
+			r.down(x+11, y)
+			r.move(x, 0)
+			s.say(numbered(6000, 9000)...)
+			r.untilFull(full)
+			asked := s.called("older") + s.called("follow")
+			r.idle(50 * time.Millisecond)
+			if n := s.called("older") + s.called("follow"); n != asked {
+				t.Errorf("it asks %d times more", n-asked)
+			}
+			r.whole("full")
+			top := r.numbers()[0]
+			if top < 3990 || top > 4200 {
+				t.Errorf("it stops at %d", top)
+			}
+			x, y = r.find("line")
+			r.up(x, y)
+			got := r.copies()
+			first, last := lineRange(t, got)
+			if first != top || last < first+100 || len(got) > maxCopy || len(got) < maxCopy*9/10 && last != 5990 {
+				t.Errorf("%d to %d, %d bytes", first, last, len(got))
+			}
+			r.shows("line 008999.")
+			r.whole("after it")
+
+			// The same downwards.
+			for r.numbers()[0] > 5000 {
+				r.keys("pgup")
+				r.idle(time.Millisecond)
+			}
+			from := r.numbers()[0]
+			x, y = r.find("line")
+			r.down(x, y)
+			r.move(x, 23)
+			r.untilFull(full)
+			r.whole("full")
+			at := r.numbers()
+			if end := at[len(at)-1]; end < from+1500 || end >= from+maxLines {
+				t.Errorf("from %d it stops at %d", from, end)
+			}
+			r.up(x, 23)
+			if first, _ := lineRange(t, r.copies()); first != from {
+				t.Errorf("from %d, not %d", first, from)
+			}
+		})
+	}
+}
+
+// untilFull waits until the selection cannot grow, and then it must be said. While it
+// grows, which takes many steps, it only looks at the model, which is faster than the view.
+func (r *rig) untilFull(full string) {
+	r.t.Helper()
+	r.until("the selection is full", func() bool { return strings.Contains(r.m.note.text, full) })
+	r.shows(full)
 }
 
 func TestCopyIsLimited(t *testing.T) {
@@ -552,6 +576,7 @@ func TestCopyIsLimited(t *testing.T) {
 
 // Lines that go away take the selection with them.
 func TestSelectionLeavesTheMemory(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 100)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -622,6 +647,7 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 }
 
 func TestSelectInTheSummary(t *testing.T) {
+	t.Parallel()
 	const reason, command = "el puerto 25565 ya está en uso por otro programa; ciérralo o cambia server-port", "sudo chown -R minecraft:minecraft /opt/minecraft"
 	s := newService()
 	s.st.Reason = msg("error.other", reason)
@@ -701,6 +727,7 @@ func TestSelectInTheSummary(t *testing.T) {
 
 // An action is the same one when the day changes, although its hour is not shown any more.
 func TestSelectionAtMidnight(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.History = []state.Event{event(0, "pepe", "start", "")}
 	r := newRig(t, s, "es", 80, 24)
@@ -722,6 +749,7 @@ func TestSelectionAtMidnight(t *testing.T) {
 }
 
 func TestSelectTheProblem(t *testing.T) {
+	t.Parallel()
 	const command = "sudo systemctl start mcsctl"
 	s := newService()
 	s.err = api.ErrNoDaemon
@@ -740,6 +768,7 @@ func TestSelectTheProblem(t *testing.T) {
 
 // A button is what is pressed and released in the same one.
 func TestButtonsWhileDragging(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 100)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -798,6 +827,7 @@ func TestButtonsWhileDragging(t *testing.T) {
 }
 
 func TestMouseFromTheConsole(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string]struct{ on, off string }{"en": {"^T mouse: on", "^T mouse: off"}, "es": {"^T ratón: sí", "^T ratón: no"}} {
 		s := newService()
 		s.say(info("hello there"))
@@ -827,6 +857,7 @@ func TestMouseFromTheConsole(t *testing.T) {
 
 // Colours are not needed to see what is selected.
 func TestSelectionWithoutColours(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(strings.Replace(info("careful now"), "INFO", "WARN", 1))
 	r := newRig(t, s, "en", 80, 24)
@@ -866,92 +897,105 @@ func TestRandomSelection(t *testing.T) {
 	t.Parallel()
 	pieces := []string{"a", "palabra", " ", " ", "  ", "家", "家族", "한국어", "e\u0301", "n\u0303", "👍🏽", "👨‍👩‍👧‍👦", "❤️", "🇪🇸", "🇪", "ก็", "\u0301", "/etc/x:1", strings.Repeat("z", 90), "\t", "…", "✓"}
 	solid := func(s string) string { return strings.Join(strings.Fields(s), "") }
-	copies := 0
-	for seed := range uint64(30) {
-		rnd := rand.New(rand.NewPCG(seed, 5))
-		s := newService()
-		var with, without []string // the log, with the hour and without it
-		for range 60 {
-			text := "."
-			for range rnd.IntN(25) {
-				text += pieces[rnd.IntN(len(pieces))]
-			}
-			without = append(without, plain(text))
-			if rnd.IntN(5) > 0 {
-				s.say(info("%s", text))
-				with = append(with, "18:41:07 "+plain(text))
-			} else {
-				s.say(text)
-				with = append(with, plain(text))
-			}
-		}
-		r := newRig(t, s, "en", 80, 24)
-		r.until("there is a status", func() bool { return r.m.known })
-		r.keys("2")
-		r.until("there is a log", func() bool { return len(r.m.console.log.lines) == 60 })
-		for step := range 25 {
-			w, h := 20+rnd.IntN(100), 12+rnd.IntN(30)
-			r.m.note.text = "" // it takes rows
-			r.send(tea.WindowSizeMsg{Width: w, Height: h})
-			for range rnd.IntN(3) {
-				r.keys([]string{"pgup", "pgdown"}[rnd.IntN(2)])
-			}
-			rows := strings.Split(r.text(), "\n")
-			top := slices.IndexFunc(rows, func(s string) bool { return strings.Contains(s, "┌") }) + 1
-			edge := strings.Index(rows[top], "│") + 2
-			x, y, x1, y1 := rnd.IntN(w), top+rnd.IntN(r.m.console.log.h), rnd.IntN(w), top+rnd.IntN(r.m.console.log.h)
-			what := fmt.Sprintf("seed %d, step %d, %dx%d from %d,%d to %d,%d", seed, step, w, h, x, y, x1, y1)
-			r.down(x, y)
-			r.move(x1, y1)
-			endX, endY := x1, y1
-			text, _ := r.highlighted()
-			if x == x1 && y == y1 {
-				r.up(x, y)
-				r.nothing(what)
-				continue
-			}
-			if y > y1 || y == y1 && x > x1 {
-				x, y, x1, y1 = x1, y1, x, y
-			}
-			all := ""
-			for i := top; i < top+r.m.console.log.h; i++ {
-				want := ""
-				if i >= y && i <= y1 {
-					from, to := edge, w-edge-1
-					if i == y {
-						from = max(from, x)
-					}
-					if i == y1 {
-						to = min(to, x1)
-					}
-					want = strings.TrimSpace(cells(rows[i], from, to))
-				}
-				if got := strings.TrimSpace(text[i]); got != want {
-					t.Fatalf("%s: row %d has %q highlighted, want %q\n%s", what, i, got, want, r.text())
-				}
-				all += want
-			}
-			n := len(r.copied)
-			r.up(endX, endY)
-			r.idle(time.Millisecond)
-			got := ""
-			if len(r.copied) > n {
-				got = r.copied[n]
-				copies++
-			}
-			log := with
-			if w < 60 && w-4 < 3*clockWidth {
-				log = without
-			}
-			if !strings.Contains(strings.Join(log, "\n"), got) {
-				t.Fatalf("%s: it copies %q, which is not in the log\n%s", what, got, r.text())
-			}
-			if solid(got) != solid(all) {
-				t.Fatalf("%s: it copies %q and highlights %q\n%s", what, got, all, r.text())
-			}
-		}
+	var copies atomic.Int64
+	seeds := uint64(10) // the first ones
+	if longTests() {
+		seeds = 30
 	}
-	if copies < 500 {
-		t.Errorf("only %d copies", copies)
+	t.Run("seeds", func(t *testing.T) {
+		for seed := range seeds {
+			t.Run(fmt.Sprint(seed), func(t *testing.T) {
+				t.Parallel()
+				rnd := rand.New(rand.NewPCG(seed, 5))
+				s := newService()
+				var with, without []string // the log, with the hour and without it
+				for range 60 {
+					text := "."
+					for range rnd.IntN(25) {
+						text += pieces[rnd.IntN(len(pieces))]
+					}
+					without = append(without, plain(text))
+					if rnd.IntN(5) > 0 {
+						s.say(info("%s", text))
+						with = append(with, "18:41:07 "+plain(text))
+					} else {
+						s.say(text)
+						with = append(with, plain(text))
+					}
+				}
+				r := newRig(t, s, "en", 80, 24)
+				r.until("there is a status", func() bool { return r.m.known })
+				r.keys("2")
+				r.until("there is a log", func() bool { return len(r.m.console.log.lines) == 60 })
+				for step := range 25 {
+					w, h := 20+rnd.IntN(100), 12+rnd.IntN(30)
+					r.m.note.text = "" // it takes rows
+					r.send(tea.WindowSizeMsg{Width: w, Height: h})
+					for range rnd.IntN(3) {
+						r.keys([]string{"pgup", "pgdown"}[rnd.IntN(2)])
+					}
+					rows := strings.Split(r.text(), "\n")
+					top := slices.IndexFunc(rows, func(s string) bool { return strings.Contains(s, "┌") }) + 1
+					edge := strings.Index(rows[top], "│") + 2
+					x, y, x1, y1 := rnd.IntN(w), top+rnd.IntN(r.m.console.log.h), rnd.IntN(w), top+rnd.IntN(r.m.console.log.h)
+					what := fmt.Sprintf("seed %d, step %d, %dx%d from %d,%d to %d,%d", seed, step, w, h, x, y, x1, y1)
+					r.down(x, y)
+					r.move(x1, y1)
+					endX, endY := x1, y1
+					text, _ := r.highlighted()
+					if x == x1 && y == y1 {
+						r.up(x, y)
+						r.nothing(what)
+						continue
+					}
+					if y > y1 || y == y1 && x > x1 {
+						x, y, x1, y1 = x1, y1, x, y
+					}
+					all := ""
+					for i := top; i < top+r.m.console.log.h; i++ {
+						want := ""
+						if i >= y && i <= y1 {
+							from, to := edge, w-edge-1
+							if i == y {
+								from = max(from, x)
+							}
+							if i == y1 {
+								to = min(to, x1)
+							}
+							want = strings.TrimSpace(cells(rows[i], from, to))
+						}
+						if got := strings.TrimSpace(text[i]); got != want {
+							t.Fatalf("%s: row %d has %q highlighted, want %q\n%s", what, i, got, want, r.text())
+						}
+						all += want
+					}
+					n := len(r.copied)
+					r.up(endX, endY)
+					if solid(all) == "" { // nothing to copy
+						r.idle(time.Millisecond)
+					} else { // however busy this machine is
+						r.until("a copy", func() bool { return len(r.copied) > n })
+					}
+					got := ""
+					if len(r.copied) > n {
+						got = r.copied[n]
+						copies.Add(1)
+					}
+					log := with
+					if w < 60 && w-4 < 3*clockWidth {
+						log = without
+					}
+					if !strings.Contains(strings.Join(log, "\n"), got) {
+						t.Fatalf("%s: it copies %q, which is not in the log\n%s", what, got, r.text())
+					}
+					if solid(got) != solid(all) {
+						t.Fatalf("%s: it copies %q and highlights %q\n%s", what, got, all, r.text())
+					}
+				}
+			})
+		}
+	})
+	if want := int64(seeds) * 25 * 2 / 3; copies.Load() < want {
+		t.Errorf("only %d copies, want %d", copies.Load(), want)
 	}
 }

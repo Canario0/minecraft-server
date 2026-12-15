@@ -59,6 +59,7 @@ func sentTexts(ls []logs.Line) (sent []string) {
 }
 
 func TestSentByIsLiveOnly(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	r := m.boot()
@@ -107,6 +108,7 @@ func TestSentByIsLiveOnly(t *testing.T) {
 }
 
 func TestCommandThatIsNotSentIsNotShown(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.saveState(stoppedNow(t))
@@ -124,6 +126,7 @@ func TestCommandThatIsNotSentIsNotShown(t *testing.T) {
 }
 
 func TestFollowAcrossARestart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	r := m.boot()
@@ -152,6 +155,7 @@ func TestFollowAcrossARestart(t *testing.T) {
 }
 
 func TestSetupShowsItsCommands(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	r := m.boot()
 	lines, _ := r.follow()
@@ -168,6 +172,7 @@ func TestSetupShowsItsCommands(t *testing.T) {
 
 // The service remembers who asked for the administrator that is still pending.
 func TestPendingAdminIsShownWithItsAccount(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.saveState(func(s *state.State) { stoppedNow(t)(s); s.PendingAdmin, s.PendingAdminBy = "Ana", "bob" })
@@ -185,6 +190,7 @@ func TestPendingAdminIsShownWithItsAccount(t *testing.T) {
 }
 
 func TestSentByWithAStalledFollower(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "logs"), 0o755))
 	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "logs", "latest.log"), []byte("one\n"), 0o644))
@@ -226,6 +232,7 @@ func TestSentByWithAStalledFollower(t *testing.T) {
 }
 
 // They go through the socket, so this is also what a client gets.
+// In series: it measures how long the shutdown takes.
 func TestShutdownShowsTheEndAndLeaves(t *testing.T) {
 	m := newMachine(t)
 	m.install()
@@ -263,6 +270,7 @@ func TestShutdownShowsTheEndAndLeaves(t *testing.T) {
 
 // One that is behind gets the end too.
 func TestShutdownWaitsForFollowers(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "logs"), 0o755))
@@ -292,6 +300,7 @@ func TestShutdownWaitsForFollowers(t *testing.T) {
 }
 
 // A client that does not read delays a shutdown very little.
+// In series: it measures how long the shutdown takes.
 func TestShutdownWithAStalledFollower(t *testing.T) {
 	m := newMachine(t)
 	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "logs"), 0o755))
@@ -318,6 +327,7 @@ func TestShutdownWithAStalledFollower(t *testing.T) {
 }
 
 func TestPagesEndWithTheirContext(t *testing.T) {
+	t.Parallel()
 	r := newMachine(t).boot()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -329,6 +339,7 @@ func TestPagesEndWithTheirContext(t *testing.T) {
 }
 
 func TestPanicWhileFollowing(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	r := m.boot()
 	ended := make(chan error, 1)

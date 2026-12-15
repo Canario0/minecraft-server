@@ -11,6 +11,7 @@ import (
 )
 
 func TestFocusOnTheTabs(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 100)...)
 	for _, place := range [][]string{{"1"}, {"2"}, {"2", "ctrl+f"}, {"2", "shift+up"}} {
@@ -79,6 +80,7 @@ func TestFocusOnTheTabs(t *testing.T) {
 
 // Esc undoes one step each time, the bar says which, and it never takes away what is written.
 func TestEsc(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string][]string{
 		"en": {"cancel", "back", "newest", "clear filter"},
 		"es": {"cancelar", "volver", "lo último", "quitar filtro"},
@@ -134,6 +136,7 @@ func TestEsc(t *testing.T) {
 }
 
 func TestNoticeOfNewLines(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string]struct{ many, one, below string }{
 		"en": {"↓ 24 new lines · Esc", "↓ 1 new line · Esc", "↓ 5 lines below · Esc"},
 		"es": {"↓ 24 líneas nuevas · Esc", "↓ 1 línea nueva · Esc", "↓ 5 líneas más abajo · Esc"},
@@ -193,6 +196,7 @@ func TestNoticeOfNewLines(t *testing.T) {
 
 // The log, the filter and what is being written of each tab are as they were.
 func TestTabsKeepTheirState(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 300)...)
 	r := newRigOn(t, s, "en", 80, 24, console)
@@ -221,6 +225,7 @@ func TestTabsKeepTheirState(t *testing.T) {
 
 // The least important keys are the ones that go when there is no room.
 func TestBarOfTheConsole(t *testing.T) {
+	t.Parallel()
 	for lang, all := range map[string][]string{
 		"en": {"Shift+Tab tabs", "Shift+↑↓ scroll", "↑ previous", "^F filter", "^S server", "^C quit", "^L level", "^T mouse: on"},
 		"es": {"Shift+Tab pestañas", "Shift+↑↓ mover", "↑ anterior", "^F filtrar", "^S servidor", "^C salir", "^L nivel", "^T ratón: sí"},
@@ -280,6 +285,7 @@ func TestBarOfTheConsole(t *testing.T) {
 
 // What is pressed is what was seen, although the focus goes away from the tabs.
 func TestClicksWithTheFocusOnTheTabs(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 100)...)
 	for _, lang := range []string{"en", "es"} {
@@ -314,6 +320,7 @@ func (r *rig) zonesOfTabs() []zone {
 
 // Without colours the keys of the bar are told from their words only by the space between.
 func TestBarWithoutColours(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 100)...)
 	for _, lang := range []string{"en", "es"} {
@@ -344,6 +351,7 @@ func TestBarWithoutColours(t *testing.T) {
 }
 
 // Every key that is shown comes from the keymaps, so that it is always the one that works.
+// In series, before the others: it changes the keymaps of everybody.
 func TestKeysAreShownFromTheKeymaps(t *testing.T) {
 	maps := []*keymap{&popupKeys, &tabKeys, &consoleKeys, &summaryKeys}
 	saved := make([]keymap, len(maps))

@@ -13,6 +13,7 @@ import (
 // The first thing that the bar says is how to go to the other tabs, and the numbers are
 // only in the titles where they are not text. At the right there is always the server.
 func TestWayToTheOtherTab(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string]struct{ here, away, summaryTabs, consoleTabs, running, live, last, filter, cancel string }{
 		"en": {"1-2 tabs", "Shift+Tab tabs", "1 Summary   2 Console", "Summary   Console", "● Running", "Console · live", "^C quit", "filter ›", "Esc cancel"},
 		"es": {"1-2 pestañas", "Shift+Tab pestañas", "1 Resumen   2 Consola", "Resumen   Consola", "● En marcha", "Consola · en vivo", "^C salir", "filtrar ›", "Esc cancelar"},
@@ -73,6 +74,7 @@ func TestWayToTheOtherTab(t *testing.T) {
 
 // It is kept for completing commands.
 func TestTabDoesNothing(t *testing.T) {
+	t.Parallel()
 	// Without its text and with it, as some terminals send it.
 	tabs := []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyTab, Text: "\t"}}
 	r := newRig(t, newService(), "en", 80, 24)
@@ -97,6 +99,7 @@ func TestTabDoesNothing(t *testing.T) {
 }
 
 func TestPastedTab(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, newService(), "en", 80, 24)
 	r.shows("● Running")
 	r.send(tea.PasteMsg{Content: "a\tb\t"})
@@ -111,6 +114,7 @@ func TestPastedTab(t *testing.T) {
 }
 
 func TestWaitingText(t *testing.T) {
+	t.Parallel()
 	for lang, want := range map[string]string{"en": "This updates by itself once it is solved.", "es": "Esto se actualizará solo en cuanto se resuelva."} {
 		s := newService()
 		s.err = api.ErrNoDaemon
@@ -120,6 +124,7 @@ func TestWaitingText(t *testing.T) {
 
 // The way to see the whole log again is said.
 func TestEscClearsTheFilter(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("家", 60)
 	for lang, tt := range map[string]struct{ clear, cancel, apply, title, level, none, how, running, live string }{
 		"en": {"Esc clear filter", "Esc cancel", "↵ apply", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
@@ -196,6 +201,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 
 // The console can be the first tab. Everything is as when it is opened later.
 func TestStartInTheConsole(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("hello there"))
 	r := newRigOn(t, s, "en", 80, 24, console)
@@ -237,6 +243,7 @@ func TestStartInTheConsole(t *testing.T) {
 // Whoever writes 2 and more letters on the Summary, without a pause, is writing: the
 // letters are not for the Console that the 2 opens.
 func TestWhatIsWrittenWithTheTwoIsNotForTheConsole(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, newService(), "en", 80, 24)
 	r.m.t.typing = 300 * time.Millisecond
 	r.until("there is a status", func() bool { return r.m.online() })
@@ -256,6 +263,7 @@ func TestWhatIsWrittenWithTheTwoIsNotForTheConsole(t *testing.T) {
 // Somebody slower, who writes a word with the 2 and ends it with Enter, sends nothing: not
 // what was left written in the Console before, either. After a pause, Enter sends.
 func TestASlowTypistSendsNothingByAccident(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRigOn(t, s, "en", 80, 24, console)
 	r.m.t.typing = 300 * time.Millisecond

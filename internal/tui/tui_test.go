@@ -21,6 +21,7 @@ import (
 )
 
 func TestSummary80x24(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.History = []state.Event{event(0, "pepe", "start", ""), event(48*time.Hour, "ana", "command", "say hola")}
 	r := newRig(t, s, "es", 80, 24)
@@ -42,6 +43,7 @@ func TestSummary80x24(t *testing.T) {
 }
 
 func TestSmallTerminal(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:", "/opt/minecraft")}
 	s.st.Reason = msg("supervisor.mods", "abc")
@@ -68,6 +70,7 @@ func TestSmallTerminal(t *testing.T) {
 }
 
 func TestKeys(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("hello there"))
 	r := newRig(t, s, "en", 80, 24)
@@ -94,6 +97,7 @@ func TestKeys(t *testing.T) {
 }
 
 func TestMouseTabs(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("hello there"))
 	r := newRig(t, s, "es", 80, 24)
@@ -134,6 +138,7 @@ func TestMouseTabs(t *testing.T) {
 }
 
 func TestMouseSetting(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, newService(), "en", 80, 24)
 	r.shows("Running")
 	if r.m.View().MouseMode != tea.MouseModeCellMotion || !r.m.View().AltScreen {
@@ -154,6 +159,7 @@ func TestMouseSetting(t *testing.T) {
 
 // Only the words are translated.
 func TestSameKeysInEveryLanguage(t *testing.T) {
+	t.Parallel()
 	keys := func(lang string) (all []string) {
 		s := newService()
 		s.say(numbered(0, 100)...)
@@ -186,6 +192,7 @@ func TestSameKeysInEveryLanguage(t *testing.T) {
 }
 
 func TestCancelInTheHistory(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.History = []state.Event{event(0, "ana", "cancel", "stop"), event(0, "luis", "cancel", "restart"), event(0, "eva", "cancel", "other")}
 	r := newRig(t, s, "en", 80, 24)
@@ -193,6 +200,7 @@ func TestCancelInTheHistory(t *testing.T) {
 }
 
 func TestForceInTheHistory(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.History = []state.Event{event(0, "ana", "kill", ""), event(0, "luis", "kill", api.Unseen), event(0, "eva", "stop", api.Crashed)}
 	r := newRig(t, s, "en", 80, 24)
@@ -209,6 +217,7 @@ func (r *rig) accepts() {
 }
 
 func TestLongOperations(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.waits["restart"] = make(chan struct{})
 	s.fails["start"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("daemon.busy_restart")}}
@@ -217,6 +226,7 @@ func TestLongOperations(t *testing.T) {
 	r.keys("r")
 	r.accepts()
 	r.shows("Restarting Minecraft")
+	r.until("the restart is asked for", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.asked) > 0 })
 	s.change(func() { // between both halves
 		s.st.Phase, s.st.Operation = "stopped", &api.Operation{ID: s.asked[0].ID, Name: "restart", Step: api.StepStarting}
 	})
@@ -233,6 +243,7 @@ func TestLongOperations(t *testing.T) {
 }
 
 func TestPlayersAreAskedSlowly(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
 	want := func(n int, when string) {
@@ -270,6 +281,7 @@ func TestPlayersAreAskedSlowly(t *testing.T) {
 
 // A service that takes long to answer gets no more questions meanwhile.
 func TestSlowStatus(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Ana, Luis, Pepe")
@@ -297,6 +309,7 @@ func TestSlowStatus(t *testing.T) {
 }
 
 func TestUnknownNumbers(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.RSSBytes = 0
 	r := newRig(t, s, "en", 80, 24)
@@ -332,6 +345,7 @@ func TestUnknownNumbers(t *testing.T) {
 }
 
 func TestProblems(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		err  error
 		want string
@@ -381,6 +395,7 @@ func TestProblems(t *testing.T) {
 }
 
 func TestConsoleMemory(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 10)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -419,6 +434,7 @@ func (r *rig) numbers() (ns []int) {
 
 // From the end to the first line and back, every line is seen, in order.
 func TestConsoleScrollsThroughEverything(t *testing.T) {
+	t.Parallel()
 	const total = 7000
 	s := newService()
 	s.say(numbered(0, total)...)
@@ -466,6 +482,7 @@ func TestConsoleScrollsThroughEverything(t *testing.T) {
 }
 
 func TestConsoleKeepsPosition(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 300)...)
 	r := newRig(t, s, "es", 80, 24)
@@ -497,6 +514,7 @@ func TestConsoleKeepsPosition(t *testing.T) {
 }
 
 func TestHostileChat(t *testing.T) {
+	t.Parallel()
 	const bad = "\x1b[2J\x1b]0;x\x07\u202e\r\n\u009b31m"
 	s := newService()
 	s.st.GameVersion += bad
@@ -531,6 +549,7 @@ func TestHostileChat(t *testing.T) {
 }
 
 func TestWideText(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	text := "<Ana> 家族 👨‍👩‍👧‍👦 👍🏽 ❤️ 🇪🇸 e\u0301n\u0303 ก็ 한국어 "
 	s.say(info("%s", strings.Repeat(text, 10)))
@@ -554,6 +573,7 @@ func TestWideText(t *testing.T) {
 }
 
 func TestReconnect(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 5)...)
 	r := newRig(t, s, "es", 80, 24)
@@ -576,6 +596,7 @@ func TestReconnect(t *testing.T) {
 
 // A live update cuts everything for less than a second.
 func TestShortInterruption(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Ana")
@@ -588,6 +609,7 @@ func TestShortInterruption(t *testing.T) {
 }
 
 func TestStaleLog(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 3000)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -623,6 +645,7 @@ func TestStaleLog(t *testing.T) {
 
 // If the older lines are never there, it does not start again without rest.
 func TestStaleAgainAndAgain(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 3000)...)
 	s.fails["older"] = logs.ErrStale
@@ -638,6 +661,7 @@ func TestStaleAgainAndAgain(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("hello there"))
 	s.fails["command bad"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("supervisor.not_running")}}
@@ -683,6 +707,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestFilter(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	for i := range 500 {
 		s.say(info("<Ana> number %d", i), strings.Replace(info("careful %d", i), "INFO", "WARN", 1))
@@ -708,6 +733,7 @@ func TestFilter(t *testing.T) {
 	r.shows("<Ana> yes", "<Luis> no", "careful 499")
 }
 
+// In series, before the others: it measures how fast the pages are.
 func TestHugeLines(t *testing.T) {
 	s := newService()
 	for range 30 {
@@ -735,6 +761,7 @@ func TestHugeLines(t *testing.T) {
 }
 
 func TestNoColor(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.Warnings = []i18n.Message{msg("error.other", "careful")}
 	s.say(info("Ana joined the game"), strings.Replace(info("slow"), "INFO", "WARN", 1))
@@ -760,6 +787,7 @@ func TestNoColor(t *testing.T) {
 
 // Every phase can be told from the others, with its own keys.
 func TestPhases(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
 	for phase, tt := range map[string]struct{ shows, hides string }{

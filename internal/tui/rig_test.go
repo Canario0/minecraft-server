@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,6 +23,11 @@ import (
 )
 
 const patience = 20 * time.Second
+
+// longTests is whether the tests that take a sample go through all of it instead.
+// make test-linux and CI set MCSCTL_LONG_TESTS=1: a variable, because a flag of go test
+// would fail in the packages that do not define it.
+func longTests() bool { return os.Getenv("MCSCTL_LONG_TESTS") == "1" }
 
 func msg(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
 
@@ -323,13 +329,18 @@ func (r *rig) idle(d time.Duration) {
 	}
 }
 
+// until handles the messages until cond holds. It looks after each message, and without
+// them less and less often, up to every 20 ms, so that many tests can wait at once.
 func (r *rig) until(what string, cond func() bool) {
 	r.t.Helper()
+	wait := time.Millisecond
 	for end := time.After(patience); !cond(); {
 		select {
 		case m := <-r.msgs:
 			r.send(m)
-		case <-time.After(time.Millisecond):
+			wait = time.Millisecond
+		case <-time.After(wait):
+			wait = min(2*wait, 20*time.Millisecond)
 		case <-end:
 			r.t.Fatalf("never: %s\n%s\ncalls %v", what, r.text(), r.s.all())
 		}

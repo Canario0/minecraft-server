@@ -14,7 +14,7 @@ func stuck(t *testing.T) (*machine, *running) {
 	m := newMachine(t)
 	m.install()
 	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
-	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.fake("ignore-stop", "")
 	r := m.boot()
 	r.until("running")
 	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "supervisor.stop_timeout")
@@ -24,7 +24,7 @@ func stuck(t *testing.T) (*machine, *running) {
 // next starts another service and tells whether it starts Minecraft.
 func (m *machine) next(want bool) {
 	m.t.Helper()
-	m.t.Setenv("FAKE_MODE", "")
+	m.fake("", "")
 	r := m.boot()
 	if want {
 		r.until("running")
@@ -34,6 +34,7 @@ func (m *machine) next(want bool) {
 }
 
 func TestRestartAfterATimedOutStop(t *testing.T) {
+	t.Parallel()
 	t.Run("shutdown before the second half", func(t *testing.T) {
 		m, r := stuck(t)
 		restarted := make(chan error, 1)
@@ -66,6 +67,7 @@ func TestRestartAfterATimedOutStop(t *testing.T) {
 
 // Whoever waits is told that it is late, and the restart goes on.
 func TestLateRestartStillRestarts(t *testing.T) {
+	t.Parallel()
 	m, r := stuck(t)
 	before := r.d.sup.Snapshot().PID
 	wantKey(t, r.Restart(t.Context(), api.StopOptions{}), "daemon.restart_late")
@@ -85,6 +87,7 @@ func TestLateRestartStillRestarts(t *testing.T) {
 }
 
 func TestStopAfterALateRestart(t *testing.T) {
+	t.Parallel()
 	m, r := stuck(t)
 	wantKey(t, r.Restart(t.Context(), api.StopOptions{}), "daemon.restart_late")
 	stopped := make(chan error, 1)
@@ -98,9 +101,10 @@ func TestStopAfterALateRestart(t *testing.T) {
 }
 
 func TestKillHelpsARestart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.fake("ignore-stop", "")
 	r := m.boot()
 	r.until("running")
 	before := r.d.sup.Snapshot().PID

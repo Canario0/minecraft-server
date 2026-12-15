@@ -95,7 +95,7 @@ func place(t *testing.T) paths.Paths {
 	for k, v := range map[string]string{
 		"MCSCTL_SERVER_DIR": filepath.Join(root, "server"), "MCSCTL_CONFIG": filepath.Join(root, "config.toml"),
 		"MCSCTL_STATE_DIR": filepath.Join(root, "state"), "MCSCTL_SOCKET": filepath.Join(root, "s"),
-		"LC_ALL": "C", "JAVA_HOME": javaHome, "NOTIFY_SOCKET": "", "FAKE_MODE": "", "MCSCTL_SG": "",
+		"LC_ALL": "C", "JAVA_HOME": javaHome, "NOTIFY_SOCKET": "", "FAKE_MODE": "", "FAKE_ORPHAN_LIFE": "", "MCSCTL_SG": "",
 	} {
 		t.Setenv(k, v)
 	}
@@ -621,6 +621,7 @@ func TestServiceKilledDuringRestart(t *testing.T) {
 	p := place(t)
 	installServer(t, p.ServerDir)
 	t.Setenv("FAKE_MODE", "ignore-stop")
+	t.Setenv("FAKE_ORPHAN_LIFE", "1s") // without its service, so that the next one does not wait 15 s
 	first := startService(t, p)
 	ended := make(chan error, 1)
 	go func() { ended <- api.Dial(p.Socket).Restart(t.Context(), api.StopOptions{Now: true}) }()

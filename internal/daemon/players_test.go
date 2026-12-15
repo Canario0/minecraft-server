@@ -23,6 +23,7 @@ import (
 )
 
 func TestParsePlayerList(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		line  string
 		names []string
@@ -166,6 +167,7 @@ func (g *game) slow(lines ...string) (end func()) {
 }
 
 func TestNothingHappensIfNobodyAsksForThePlayers(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m)
 	r := m.boot()
@@ -193,6 +195,7 @@ func TestNothingHappensIfNobodyAsksForThePlayers(t *testing.T) {
 }
 
 func TestPlayersAreAskedForEachTime(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m)
 	r := m.boot()
@@ -212,6 +215,7 @@ func TestPlayersAreAskedForEachTime(t *testing.T) {
 }
 
 func TestConcurrentRequestsShareTheList(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana", "Luis")
 	r := m.boot()
@@ -234,6 +238,7 @@ func TestConcurrentRequestsShareTheList(t *testing.T) {
 
 // The last player leaves just after the ping.
 func TestEverybodyLeavesBeforeTheList(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
 	r := m.boot()
@@ -244,6 +249,7 @@ func TestEverybodyLeavesBeforeTheList(t *testing.T) {
 	g.wantLists(1)
 }
 
+// In series: it measures how long an answer takes.
 func TestLateListIsNotUsed(t *testing.T) {
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
@@ -276,6 +282,7 @@ func TestLateListIsNotUsed(t *testing.T) {
 
 // What a person gets from list when Minecraft still owes an answer to ours.
 func TestPersonAlwaysGetsTheirList(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
 	r := m.boot()
@@ -323,6 +330,7 @@ func (r *running) freeze() (thaw func()) {
 
 // Nothing is owed for a list that did not get to Minecraft.
 func TestListThatIsNotSentOwesNothing(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Ana")
 	r := m.boot()
@@ -344,8 +352,10 @@ func TestListThatIsNotSentOwesNothing(t *testing.T) {
 
 // The wait for the console can outlive Java.
 func TestListIsNotSentToAnotherJava(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
+	m.writeConfig("[server]\nwarn_players = \"1s\"\n") // Ana is warned, for less than the 10 s
 	r := m.boot()
 	r.until("running")
 	old := runOf(r.d.sup.Snapshot())
@@ -359,6 +369,7 @@ func TestListIsNotSentToAnotherJava(t *testing.T) {
 }
 
 func TestChatDoesNotChangeTheNames(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana", "Luis")
 	const list = "There are 2 of a max of 20 players online: Eva, Eve"
@@ -372,6 +383,7 @@ func TestChatDoesNotChangeTheNames(t *testing.T) {
 }
 
 func TestHostileNames(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "A\x1b]0;x\x07na", "\u202eLuis\u009b2J")
 	r := m.boot()
@@ -380,6 +392,7 @@ func TestHostileNames(t *testing.T) {
 }
 
 func TestNamesWithCommas(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Ana, the Great", "Luis")
 	r := m.boot()
@@ -388,9 +401,11 @@ func TestNamesWithCommas(t *testing.T) {
 }
 
 func TestPlayersUnknown(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
 	g.online.Store(-1)
+	m.writeConfig("[server]\nwarn_players = \"1s\"\n") // whoever may play, for less than the 10 s
 	r := m.boot()
 	r.until("running")
 	if p := r.players(); p != nil {
@@ -405,6 +420,7 @@ func TestPlayersUnknown(t *testing.T) {
 }
 
 // Something listens on the port and never answers.
+// In series: it measures how long an answer takes.
 func TestStatusFast(t *testing.T) {
 	m := newMachine(t)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -423,6 +439,7 @@ func TestStatusFast(t *testing.T) {
 
 // The answer to our list must not be in the answer to what a person sends.
 func TestCommandsAreNotMixedWithOurList(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.quiet = 50 * time.Millisecond
 	g := newGame(t, m, "Ana")
@@ -454,6 +471,7 @@ func TestCommandsAreNotMixedWithOurList(t *testing.T) {
 }
 
 func TestGameAddress(t *testing.T) {
+	t.Parallel()
 	for properties, want := range map[string]string{
 		"":                                  "127.0.0.1:25565",
 		"server-ip=\nserver-port=25570":     "127.0.0.1:25570",
@@ -479,6 +497,7 @@ func warningKeys(st api.Status) []string {
 }
 
 func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root can read everything")
 	}
@@ -511,6 +530,7 @@ func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			m.writeConfig("[server]\nmemory = \"3G\"\n")
 			undo := tt.spoil(m)
@@ -527,6 +547,7 @@ func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
 }
 
 func TestForeignFilesWarning(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.account.uid++
 	m.o.scanEvery = 5 * time.Millisecond
@@ -563,6 +584,7 @@ func TestForeignFilesWarning(t *testing.T) {
 
 // Whoever runs the command must not see the warning for another hour.
 func TestForeignFilesAreLookedAtAgainOnceFixed(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.account.uid++
 	m.o.recheck = 5 * time.Millisecond
@@ -582,6 +604,7 @@ func TestForeignFilesAreLookedAtAgainOnceFixed(t *testing.T) {
 }
 
 func TestServiceAccount(t *testing.T) {
+	t.Parallel()
 	lookup := func(name string) (int, bool) { return 990, name == "minecraft" }
 	nobody := func(string) (int, bool) { return 0, false }
 	for _, tt := range []struct {
@@ -610,6 +633,7 @@ func TestServiceAccount(t *testing.T) {
 }
 
 func TestShellQuote(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"/opt/minecraft": "/opt/minecraft", "/a b": "'/a b'", "/it's": `'/it'\''s'`, "": "''", "/ñ;x": "'/ñ;x'",
 	} {

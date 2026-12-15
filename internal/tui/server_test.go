@@ -60,6 +60,7 @@ func (r *rig) closes() {
 
 // Whoever writes or pastes, in any tab and over any pop-up, never stops anything.
 func TestTypingNeverActs(t *testing.T) {
+	t.Parallel()
 	texts := []string{"stay\n", "sys\n\n", "restart everybody\n", "sorry\n", "yes\n", "ssy", "r\ts\ty\n", "\t\n", "s\n\n\n", "say s\nr\ny\n"}
 	paces := []time.Duration{0, 30 * time.Millisecond, 80 * time.Millisecond, 300 * time.Millisecond, time.Second}
 	places := map[string][]string{
@@ -111,6 +112,7 @@ func TestTypingNeverActs(t *testing.T) {
 }
 
 func TestMenu(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string]struct{ state, menu, players, start, restart, stop, follow string }{
 		"en": {"● Running ▾", "─ Server ─", "3 players", "Start", "Restart", "Stop", "See how it goes"},
 		"es": {"● En marcha ▾", "─ Servidor ─", "3 jugadores", "Arrancar", "Reiniciar", "Parar", "Ver cómo va"},
@@ -178,6 +180,7 @@ func (r *rig) buttons() (all []string) {
 
 // If there is nothing to do, the menu says why.
 func TestMenuWithNothing(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		change func(*service)
 		want   string
@@ -207,6 +210,7 @@ func TestMenuWithNothing(t *testing.T) {
 }
 
 func TestConfirmSaysWhoLeaves(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		players  *api.Players
 		want, es string
@@ -242,6 +246,7 @@ func (r *rig) leavesConfirm() { r.keys("esc"); r.leaves() }
 
 // The count of before is not the one of now.
 func TestOldPlayersAreUnknown(t *testing.T) {
+	t.Parallel()
 	const unknown = "It is not known whether anybody is connected"
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
@@ -264,6 +269,7 @@ func TestOldPlayersAreUnknown(t *testing.T) {
 
 // All of it: the question, the countdown, the steps and the end.
 func TestStopFromBeginningToEnd(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string][]string{
 		"en": {"Stop Minecraft?", "Warning the players: 7 s", "Stopping in 7 s", "Cancel the stop", "Hide", "✓ Players warned", "◐ Disconnecting the players…", "○ Save the world", "✓ Players disconnected", "◐ Saving the world…", "12 seconds so far", "Minecraft has stopped", "○ Stopped ▾"},
 		"es": {"¿Parar Minecraft?", "Avisando a los jugadores: 7 s", "Se para en 7 s", "Cancelar la parada", "Ocultar", "✓ Jugadores avisados", "◐ Desconectando a los jugadores…", "○ Guardar el mundo", "✓ Jugadores desconectados", "◐ Guardando el mundo…", "Lleva 12 segundos", "Minecraft se ha parado", "○ Parado ▾"},
@@ -303,6 +309,7 @@ func TestStopFromBeginningToEnd(t *testing.T) {
 }
 
 func TestRestartFromBeginningToEnd(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.waits["restart"] = make(chan struct{})
 	r := newRig(t, s, "es", 80, 24)
@@ -326,6 +333,7 @@ func TestRestartFromBeginningToEnd(t *testing.T) {
 
 // In each second, with the keyboard or with the mouse, and once only.
 func TestCancelTheCountdown(t *testing.T) {
+	t.Parallel()
 	for left := 10; left >= 1; left-- {
 		for _, key := range []string{"s", "r"} {
 			name := map[string]string{"s": "stop", "r": "restart"}[key]
@@ -366,6 +374,7 @@ func TestCancelTheCountdown(t *testing.T) {
 }
 
 func TestCancelTooLate(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		err  error
 		want string
@@ -389,6 +398,7 @@ func TestCancelTooLate(t *testing.T) {
 
 // Hidden, it goes on: the top says so, the menu brings it back, and the end is a note.
 func TestHide(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.waits["stop"] = make(chan struct{})
 	r := newRig(t, s, "en", 80, 24)
@@ -415,6 +425,7 @@ func TestHide(t *testing.T) {
 
 // What was not expected stays until somebody closes it.
 func TestErrorStays(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.fails["restart"] = &api.Error{Code: 500, Msgs: []i18n.Message{msg("supervisor.port_in_use", "25565")}}
 	r := newRig(t, s, "en", 80, 24)
@@ -431,10 +442,13 @@ func TestErrorStays(t *testing.T) {
 		t.Errorf("twice\n%s", r.text())
 	}
 	// If it was hidden, the note stays.
-	s.waits["restart"] = make(chan struct{})
+	answer := make(chan struct{})
+	s.mu.Lock() // the status is being asked for meanwhile
+	s.waits["restart"] = answer
+	s.mu.Unlock()
 	r.requested("r", "restart")
 	r.keys("esc")
-	close(s.waits["restart"])
+	close(answer)
 	r.shows("✗ It could not be restarted", "Esc dismiss")
 	r.keys("esc")
 	r.hides("Port 25565")
@@ -442,6 +456,7 @@ func TestErrorStays(t *testing.T) {
 
 // Minecraft can end by itself during the countdown, whoever follows it.
 func TestMinecraftEndsDuringTheCountdown(t *testing.T) {
+	t.Parallel()
 	for _, crash := range []bool{false, true} {
 		s := newService()
 		r := newRig(t, s, "en", 80, 24)
@@ -470,6 +485,7 @@ func TestMinecraftEndsDuringTheCountdown(t *testing.T) {
 
 // A question is about the Minecraft that there was and what was being done with it.
 func TestQuestionChangesWithMinecraft(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"s", "r"} {
 		for name, tt := range map[string]struct {
 			change func(*service)
@@ -507,6 +523,7 @@ func TestQuestionChangesWithMinecraft(t *testing.T) {
 
 // A restart can be turned into a stop in any of its steps, and the question goes on.
 func TestStopDuringARestart(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.waits["stop"] = make(chan struct{})
 	r := newRig(t, s, "en", 80, 24)
@@ -531,6 +548,7 @@ func TestStopDuringARestart(t *testing.T) {
 
 // If somebody takes the place of what is followed, it says who and what.
 func TestFollowedOperationIsReplaced(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.waits["restart"] = make(chan struct{})
 	s.fails["restart"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("daemon.replaced", "luis")}}
@@ -578,6 +596,7 @@ func overdue(t *testing.T, lang, restart string) (*rig, *service) {
 }
 
 func TestForce(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string]struct{ late, title, lost, then, again, wait, force, forcing, forced, saved string }{
 		"en": {"! Not closing ▾", "Minecraft is not closing", "Forcing closes it WITHOUT SAVING: whatever was played last is lost.", "Then it stays stopped.", "Then it starts again", "Wait", "Force", "Forcing the stop…", "ended without saving the world", "✓ Minecraft has stopped without being forced."},
 		"es": {"! No se cierra ▾", "Minecraft no se cierra", "Forzar lo cierra SIN GUARDAR: se pierde lo último que se jugó.", "Después se queda parado.", "Después vuelve a arrancar", "Esperar", "Forzar", "Forzando la parada…", "cerrado sin guardar el mundo", "✓ Minecraft se ha parado sin tener que forzarlo."},
@@ -638,6 +657,7 @@ func TestForce(t *testing.T) {
 // What it says at the end is what the service knows: that it was forced, that it had
 // stopped by itself, or that nobody knows, which it says at once, since it may not end.
 func TestForceSaysWhatItKnows(t *testing.T) {
+	t.Parallel()
 	for outcome, want := range map[string]string{
 		api.Forced:  "Minecraft has been ended without saving the world.",
 		api.Ended:   "Minecraft has stopped without being forced.",
@@ -664,6 +684,7 @@ func TestForceSaysWhatItKnows(t *testing.T) {
 // After a restart that goes on, a crash before the force is said without saying that it
 // stays stopped, because it does not.
 func TestForcedRestartAfterACrash(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, newService(), "es", 80, 24)
 	f := &progress{name: "restart", forced: api.Crashed}
 	want := "Minecraft se había caído antes de forzarlo, así que puede que no guardara lo último."
@@ -675,6 +696,7 @@ func TestForcedRestartAfterACrash(t *testing.T) {
 // While the question about the players keeps failing, nothing new is known about who
 // leaves: it is the same question, and the focus stays where it was.
 func TestAFailingQuestionAboutThePlayersIsNotANewOne(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.fails["players"] = api.ErrInterrupted
 	r := newRigOn(t, s, "en", 80, 24, console)
@@ -699,6 +721,7 @@ func TestAFailingQuestionAboutThePlayersIsNotANewOne(t *testing.T) {
 
 // A stop that takes the place of the restart changes what forcing means, so it asks again.
 func TestForceChangesItsMeaning(t *testing.T) {
+	t.Parallel()
 	r, s := overdue(t, "en", "r-1")
 	r.shows("Then it starts again")
 	r.pass(time.Second)
@@ -718,6 +741,7 @@ func TestForceChangesItsMeaning(t *testing.T) {
 
 // A late stop is not an error: the pop-up changes by itself.
 func TestStopBecomesOverdue(t *testing.T) {
+	t.Parallel()
 	for key, why := range map[string]string{"s": "supervisor.stop_timeout", "r": "daemon.restart_late"} {
 		name := map[string]string{"s": "stop", "r": "restart"}[key]
 		s := newService()
@@ -751,6 +775,7 @@ func TestStopBecomesOverdue(t *testing.T) {
 
 // One interface asks, the other sees it, cancels it, and the first one says who did.
 func TestTwoInterfaces(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	answer := make(chan struct{})
 	s.waits["stop"] = answer
@@ -788,6 +813,7 @@ func TestTwoInterfaces(t *testing.T) {
 
 // What is at the top, at any width.
 func TestTopRight(t *testing.T) {
+	t.Parallel()
 	for w := minWidth; w <= 100; w++ {
 		r := newRig(t, newService(), "es", w, 24)
 		r.until("there is a status", func() bool { return r.m.online() })
@@ -804,6 +830,7 @@ func TestTopRight(t *testing.T) {
 
 // Cancelled is only what somebody has cancelled.
 func TestStopThatDoesNotHappen(t *testing.T) {
+	t.Parallel()
 	for _, cancelled := range []bool{false, true} {
 		s := newService()
 		s.st.History = []state.Event{event(time.Hour, "eva", "cancel", "stop")}
@@ -832,6 +859,7 @@ func TestStopThatDoesNotHappen(t *testing.T) {
 
 // Minecraft can stop by itself while the person asks for a stop.
 func TestStopWhenStopped(t *testing.T) {
+	t.Parallel()
 	for lang, want := range map[string]string{"en": "Minecraft was already stopped", "es": "Minecraft ya estaba parado"} {
 		s := newService()
 		s.fails["stop"] = api.Fail(409, "daemon.already_stopped")
@@ -847,6 +875,7 @@ func TestStopWhenStopped(t *testing.T) {
 }
 
 func TestForcedRestartSaysIt(t *testing.T) {
+	t.Parallel()
 	for _, saved := range []bool{false, true} {
 		r, s := overdue(t, "en", "r-1")
 		s.change(func() { s.saved = saved })
@@ -862,6 +891,7 @@ func TestForcedRestartSaysIt(t *testing.T) {
 
 // When the names come, it is a new question: whoever presses Enter then has not read them.
 func TestWhoLeavesIsPartOfTheQuestion(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.fails["players"] = api.ErrInterrupted
 	r := newRigOn(t, s, "en", 80, 24, console)

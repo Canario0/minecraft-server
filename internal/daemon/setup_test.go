@@ -25,6 +25,7 @@ func request() api.SetupRequest {
 }
 
 func TestSetup(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	r := m.boot()
 	req := request()
@@ -57,11 +58,13 @@ func TestSetup(t *testing.T) {
 }
 
 func TestSetupWritesConfig(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ name, memory, want string }{
 		{"chosen", "768M", "768M"},
 		{"default", "", defaultMemory()},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			r := m.boot()
 			req := request()
@@ -83,6 +86,7 @@ func TestSetupWritesConfig(t *testing.T) {
 }
 
 func TestSetupKeepsConfig(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	const text = "# mine\n[server]\nmemory = \"1G\"\n"
 	m.writeConfig(text)
@@ -98,6 +102,7 @@ func TestSetupKeepsConfig(t *testing.T) {
 }
 
 func TestSetupNeedsEULA(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	r := m.boot()
 	req := request()
@@ -113,6 +118,7 @@ func TestSetupNeedsEULA(t *testing.T) {
 }
 
 func TestSetupValidatesFirst(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	r := m.boot()
 	for _, tt := range []struct {
@@ -145,6 +151,7 @@ func TestSetupValidatesFirst(t *testing.T) {
 }
 
 func TestSetupOverExistingServer(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		change func(dir string) error
@@ -155,6 +162,7 @@ func TestSetupOverExistingServer(t *testing.T) {
 		{"another server", func(dir string) error { return os.Remove(filepath.Join(dir, "mcsctl.json")) }, "fabric.not_empty"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			m.install()
 			m.saveState(stoppedNow(t))
@@ -193,6 +201,7 @@ func (d *downloads) block(t *testing.T) (begun chan struct{}, resume func()) {
 }
 
 func TestSetupGoesOnWithoutTheClient(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	begun, resume := m.down.block(t)
 	r := m.boot()
@@ -213,6 +222,7 @@ func TestSetupGoesOnWithoutTheClient(t *testing.T) {
 }
 
 func TestShutdownCancelsSetup(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	begun, _ := m.down.block(t)
 	r := m.boot()
@@ -234,6 +244,7 @@ func TestShutdownCancelsSetup(t *testing.T) {
 }
 
 func TestSetupCanBeRepeatedAfterAnError(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.down.jar = func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusBadGateway) }
 	r := m.boot()
@@ -267,6 +278,7 @@ func (i installer) Install(ctx context.Context, dir string, r fabric.Release, on
 }
 
 func TestSetupContinuesIfTheServerIsComplete(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.fabric = installer{m.down, func(fabric.Release) error {
 		return errors.Join(&fabric.Error{Msg: message("fabric.io", "x", "sync")}, io.ErrShortWrite)
@@ -285,6 +297,7 @@ func TestSetupContinuesIfTheServerIsComplete(t *testing.T) {
 }
 
 func TestPanicInSetup(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.fabric = installer{m.down, func(fabric.Release) error { panic("boom") }}
 	r := m.boot()
@@ -296,6 +309,7 @@ func TestPanicInSetup(t *testing.T) {
 	must(t, r.Start(t.Context())) // the slot is free
 }
 
+// In series: the mode is in the environment, because the setup needs an empty folder.
 func TestSetupWithAFailedStart(t *testing.T) {
 	m := newMachine(t)
 	t.Setenv("FAKE_MODE", "port-in-use")
@@ -323,6 +337,7 @@ func (m *machine) waitAdmin(name string) {
 }
 
 func TestPendingAdminAfterRestart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.saveState(func(s *state.State) { s.PendingAdmin = "Ana" })
@@ -331,6 +346,7 @@ func TestPendingAdminAfterRestart(t *testing.T) {
 }
 
 func TestSetupWithUnwritableConfig(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	// A file where the folder should be fails for root too.
 	must(t, os.WriteFile(filepath.Dir(m.p.Config), nil, 0o644))
@@ -345,6 +361,7 @@ func TestSetupWithUnwritableConfig(t *testing.T) {
 	must(t, r.Start(t.Context()))
 }
 
+// In series: the mode is in the environment, because the setup needs an empty folder.
 func TestStopDuringSetupStart(t *testing.T) {
 	m := newMachine(t)
 	t.Setenv("FAKE_MODE", "crash-early")
@@ -357,6 +374,7 @@ func TestStopDuringSetupStart(t *testing.T) {
 }
 
 func TestSetupNeedsJava(t *testing.T) {
+	t.Parallel()
 	for _, exists := range []bool{false, true} {
 		m := newMachine(t)
 		m.down.java = 999 // no machine has it
@@ -393,6 +411,7 @@ func TestSetupNeedsJava(t *testing.T) {
 }
 
 func TestSetupAfterAKilledBaseline(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	must(t, os.Mkdir(m.p.ServerDir, 0o755))
 	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, ".server.properties.mcsctl-1"), []byte("white-li"), 0o600))
@@ -407,6 +426,7 @@ func TestSetupAfterAKilledBaseline(t *testing.T) {
 }
 
 func TestSetupKeepsTheMemoryIfTheBaselineFails(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	path := filepath.Join(m.p.ServerDir, "server.properties")
 	m.o.fabric = installer{m.down, func(fabric.Release) error { return os.Symlink("nowhere/at/all", path) }}

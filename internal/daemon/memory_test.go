@@ -19,6 +19,7 @@ func cgroupTree(t *testing.T, files map[string]string) string {
 }
 
 func TestMemoryOfTheContainer(t *testing.T) {
+	t.Parallel()
 	const total = 16 << 30
 	for _, tt := range []struct {
 		name  string
