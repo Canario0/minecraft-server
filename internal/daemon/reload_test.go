@@ -410,6 +410,27 @@ func TestReloadThatCannotReadTheHandover(t *testing.T) {
 	}
 }
 
+// A check can say only so much. However long the details are, the person still gets the
+// reason whole, which comes after them.
+func TestReloadWithLongDetailsSaysWhy(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	s := m.serveRunning()
+	long := strings.Repeat("x", 3000)
+	s.script(`[ "$check" ] && { MCSCTL_HANDOFF_CHECK=$(echo "$MCSCTL_HANDOFF_CHECK" | sed 's/"phase":"running"/"phase":"` + long + `"/'); export MCSCTL_HANDOFF_CHECK; }; exec "$LATE_REAL" "$@"`)
+	var said []string
+	for _, w := range s.refused() {
+		said = append(said, i18n.New("en").M(w))
+	}
+	text := strings.Join(said, "\n")
+	if !strings.Contains(text, "this version cannot go on from mcsctl "+oldVersion+": what it passes on is not complete") || strings.Contains(text, "xxx") {
+		t.Errorf("the person is told %q", text)
+	}
+	if !strings.Contains(m.logged(), "xxxxxxxx") {
+		t.Errorf("the log does not say why: %s", m.logged())
+	}
+}
+
 func TestReloadBrokenBinary(t *testing.T) {
 	m := newMachine(t)
 	m.install()

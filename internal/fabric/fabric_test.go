@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -979,12 +980,44 @@ func TestLosingInstallLeavesTheDirectoryToTheWinner(t *testing.T) {
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		t.Errorf("directory of the winner removed: %v", err)
 	}
+	// What the loser made is not its own any more, and it keeps nothing of it open.
+	if n := openCopies(t, dir); n != 1 {
+		t.Errorf("%s is open %d times, only the winner should have it", dir, n)
+	}
+	if n := openCopies(t, filepath.Dir(dir)); n != 0 {
+		t.Errorf("%s is still open %d times", filepath.Dir(dir), n)
+	}
 	// the winner goes on and can lock it again once the loser is gone
 	afterMakeDirs = nil
 	syscall.Flock(int(winner.Fd()), syscall.LOCK_UN)
 	if _, err := f.client().Install(context.Background(), dir, f.release(t), nil); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// openCopies returns how many descriptors of this process are open on path.
+func openCopies(t *testing.T, path string) int {
+	t.Helper()
+	var want syscall.Stat_t
+	if err := syscall.Stat(path, &want); err != nil {
+		t.Fatal(err)
+	}
+	fds, err := os.ReadDir("/dev/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range fds {
+		fd, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		var st syscall.Stat_t
+		if syscall.Fstat(fd, &st) == nil && st.Dev == want.Dev && st.Ino == want.Ino {
+			n++
+		}
+	}
+	return n
 }
 
 func TestTrailingSlashDoesNotHideABrokenSymlink(t *testing.T) {

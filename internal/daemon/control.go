@@ -172,7 +172,8 @@ func (d *daemon) startAgain(op *operation, err error) error {
 // The answer says whether Java ended because of it, or by itself just before, or had crashed
 // by itself, or whether that is not known because it has not been seen to end yet.
 func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
-	k, err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
+	var killed api.Killed
+	_, err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
 		if !snap.Started.Equal(o.Started) {
 			return false, api.Fail(http.StatusConflict, "daemon.other_run")
 		}
@@ -184,36 +185,42 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 			return false, api.Fail(http.StatusConflict, "daemon.force_restart")
 		}
 		return true, nil
-	})
+	}, func(k supervisor.Killing) { killed = d.noteKill(user, k) })
 	if err == supervisor.ErrNotRunning && o.Restart == "" && d.ops.current() == opRestart {
 		return api.Killed{}, d.endRestart(user)
 	}
 	if err != nil {
 		return api.Killed{}, err
 	}
+	return killed, nil
+}
+
+// noteKill waits to see how Java ended after a force, notes it in the history in its
+// order, and returns what to answer.
+func (d *daemon) noteKill(user string, k supervisor.Killing) api.Killed {
 	// Java ends at once with the signal, unless it is stuck in the kernel.
 	seen, cancel := context.WithTimeout(context.Background(), d.o.killSeen)
 	defer cancel()
 	switch outcome := k.Outcome(seen); {
 	case outcome == supervisor.Forced:
 		d.record(user, "kill", "")
-		return api.Killed{Outcome: api.Forced, Forced: true}, nil
+		return api.Killed{Outcome: api.Forced, Forced: true}
 	case outcome == supervisor.Unseen:
 		d.record(user, "kill", api.Unseen)
-		return api.Killed{Outcome: api.Unseen}, nil
+		return api.Killed{Outcome: api.Unseen}
 	case outcome == supervisor.Crashed:
 		// It had crashed by itself, and the force keeps it stopped, unless a restart goes on
 		// or this service shuts down.
 		if k.Stays {
 			d.record(user, opStop, api.Crashed)
 		}
-		return api.Killed{Outcome: api.Crashed}, nil
+		return api.Killed{Outcome: api.Crashed}
 	case k.Cancelled && k.Stays, k.Kept:
 		// It was going to start again, and it will not.
 		d.record(user, opStop, "")
 	}
 	// Otherwise Java had ended by itself, and that is what is said of it.
-	return api.Killed{Outcome: api.Ended}, nil
+	return api.Killed{Outcome: api.Ended}
 }
 
 // endRestart is Kill for a restart that has ended one Minecraft and has not launched the
@@ -221,8 +228,7 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 // stopped like any other.
 func (d *daemon) endRestart(user string) error {
 	return d.operate(opStop, asker{user: user, sure: true}, func(op *operation) error { // it waits for the restart
-		d.record(user, opStop, "")
-		return d.sup.Stop(op.ctx)
+		return d.sup.StopThen(op.ctx, func() { d.record(user, opStop, "") })
 	})
 }
 

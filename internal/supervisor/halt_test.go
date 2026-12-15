@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -154,7 +156,7 @@ func TestKillDuringHalt(t *testing.T) {
 		halted := make(chan error, 1)
 		go func() { halted <- h.Halt(t.Context()) }()
 		h.remembered(false)
-		if k, err := h.KillIf(func(Snapshot) (bool, error) { return again, nil }); err != nil || k.Outcome(t.Context()) != Forced {
+		if k, err := h.KillIf(func(Snapshot) (bool, error) { return again, nil }, nil); err != nil || k.Outcome(t.Context()) != Forced {
 			t.Errorf("%+v %v", k, err)
 		}
 		must(t, <-halted)
@@ -200,4 +202,53 @@ func TestAStopWaitsUntilTheHaltIsNoted(t *testing.T) {
 	must(t, h.Kill())
 	<-halted
 	<-stopped
+}
+
+// A force is noted in its order too: after a Halt that was accepted before it, and before
+// a Stop that comes after it.
+func TestAForceIsNotedInItsOrder(t *testing.T) {
+	h := newHarness(t, "ignore-stop")
+	h.running()
+	var mu sync.Mutex
+	var order []string
+	note := func(what string) {
+		mu.Lock()
+		order = append(order, what)
+		mu.Unlock()
+	}
+	noting, noted := make(chan struct{}), make(chan struct{})
+	halted, killed, stopped := make(chan error, 1), make(chan error, 1), make(chan error, 1)
+	go func() {
+		halted <- h.HaltThen(t.Context(), func() { close(noting); <-noted; note("halt") })
+	}()
+	<-noting
+	forcing, forced := make(chan struct{}), make(chan struct{})
+	go func() {
+		_, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, func(k Killing) {
+			close(forcing)
+			k.Outcome(t.Context())
+			<-forced
+			note("kill")
+		})
+		killed <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-forcing:
+		t.Error("the force was noted before the Halt that came first")
+	default:
+	}
+	close(noted)
+	<-forcing
+	go func() { stopped <- h.StopThen(t.Context(), func() { note("stop") }) }()
+	time.Sleep(200 * time.Millisecond)
+	close(forced)
+	must(t, <-killed)
+	<-halted
+	<-stopped
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(order, []string{"halt", "kill", "stop"}) {
+		t.Errorf("noted in this order: %v", order)
+	}
 }

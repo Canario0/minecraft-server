@@ -1297,7 +1297,7 @@ func TestKillOfAJavaThatHasEnded(t *testing.T) {
 			must(t, h.Send(tt.line))
 			<-ended // and it has not been collected
 		}
-		k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+		k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
 		if tt.line != "" {
 			close(release)
 		}
@@ -1326,7 +1326,7 @@ func TestCrashJustBeforeAKill(t *testing.T) {
 	h.running()
 	must(t, h.Send("crash"))
 	<-ended
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
 	close(release)
 	if got := k.Outcome(t.Context()); err != nil || got != Crashed {
 		t.Errorf("%v, %v", got, err)
@@ -1349,7 +1349,7 @@ func TestKillThatIsNotSeen(t *testing.T) {
 		}
 	})
 	h.running()
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
 	must(t, err)
 	<-collecting
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
@@ -1372,7 +1372,7 @@ func TestKillBetweenLaunches(t *testing.T) {
 	h.start()
 	h.until(Starting)
 	h.until(Starting) // waiting to start again
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
 	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Crashed {
 		t.Errorf("%+v %v", k, err)
 	}
@@ -1389,7 +1389,7 @@ func TestKillBeforeTheFirstLaunch(t *testing.T) {
 	started := make(chan error, 1)
 	go func() { started <- h.Start(t.Context()) }()
 	<-asked
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
 	close(gate)
 	<-started
 	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Ended {
@@ -1418,7 +1418,7 @@ func TestKillAfterALaunchThatFailed(t *testing.T) {
 		t.Fatal("it started")
 	}
 	h.until(Failed)
-	if _, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }); err != ErrNotRunning {
+	if _, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil); err != ErrNotRunning {
 		t.Errorf("the first launch: %v", err)
 	}
 
@@ -1428,9 +1428,50 @@ func TestKillAfterALaunchThatFailed(t *testing.T) {
 	missing.Store(true)
 	must(t, h.Send("crash"))
 	eventually(t, "the launch after it fails", func() bool { return len(h.store.Get().Crashes) == 2 })
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
 	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Crashed {
 		t.Errorf("%+v %v", k, err)
 	}
 	h.until(Stopped)
+}
+
+// A panic while the lock is held, which the server of the API would recover from, must
+// not leave the lock taken: everything else would wait for it.
+func TestAPanicDoesNotKeepTheLock(t *testing.T) {
+	for name, call := range map[string]func(h *harness){
+		"start":    func(h *harness) { h.Start(t.Context()) },
+		"stop":     func(h *harness) { h.Stop(t.Context()) },
+		"halt":     func(h *harness) { h.Halt(t.Context()) },
+		"shutdown": func(h *harness) { h.Shutdown(t.Context()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, "normal")
+			var armed atomic.Bool
+			h.observe = func(p Phase, r i18n.Message) {
+				if armed.Swap(false) {
+					panic("on purpose")
+				}
+				h.events <- event{p, r}
+			}
+			if name != "start" {
+				h.running()
+			}
+			armed.Store(true)
+			done := make(chan any, 1)
+			go func() {
+				defer func() { done <- recover() }()
+				call(h)
+			}()
+			if got := <-done; got != "on purpose" {
+				t.Fatalf("recovered %v", got)
+			}
+			snapshot := make(chan Snapshot, 1)
+			go func() { snapshot <- h.Snapshot() }()
+			select {
+			case <-snapshot:
+			case <-time.After(patience):
+				t.Fatal("the lock was kept")
+			}
+		})
+	}
 }

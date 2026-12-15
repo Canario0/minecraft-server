@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
@@ -22,8 +23,13 @@ import (
 // begin with detailsMark.
 func Check(p paths.Paths, out, log io.Writer) error { return check(p, os.Getuid(), out, log) }
 
-// detailsMark begins a line of details of a check, which only the log gets.
-const detailsMark = "details for the log: "
+const (
+	// detailsMark begins a line of details of a check, which only the log gets.
+	detailsMark = "details for the log: "
+	// maxCheckDetails is how many bytes of details a check says. The service that asks
+	// keeps only the first KiB of what it is told, and the reason comes after them.
+	maxCheckDetails = 512
+)
 
 func check(p paths.Paths, uid int, out, log io.Writer) error {
 	if uid == 0 {
@@ -42,7 +48,7 @@ func check(p paths.Paths, uid int, out, log io.Writer) error {
 	}
 	if _, err := readHandover(offer, offer.Files); err != nil {
 		if d, ok := errors.AsType[*detailed](err); ok {
-			fmt.Fprintln(log, detailsMark+d.detail)
+			fmt.Fprintln(log, detailsMark+cut(d.detail, maxCheckDetails))
 		}
 		return err
 	}
@@ -66,4 +72,17 @@ func checkState(path string) error {
 		return api.Fail(http.StatusInternalServerError, "daemon.bad_state", path, err.Error())
 	}
 	return nil
+}
+
+// cut returns the beginning of s, of at most max bytes, without breaking a character.
+func cut(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	const more = "…"
+	end := max - len(more)
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + more
 }

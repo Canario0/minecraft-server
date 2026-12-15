@@ -84,7 +84,7 @@ func open(dir string) (*target, error) {
 		if lost {
 			// Whoever holds the lock owns the directory, and the parents that
 			// lead to it, now: removing them would break that install.
-			t.created = nil
+			t.forget()
 		}
 		return nil, t.fail(err)
 	}

@@ -105,8 +105,8 @@ type Supervisor struct {
 	o Options
 
 	mu sync.Mutex // never held while waiting or using the disk
-	// noting is held from a Stop or Halt being accepted until who asked has noted it, so
-	// that what they note is in the order of what happened. Taken before mu.
+	// noting is held from a Stop, a Halt or a force being accepted until who asked has
+	// noted it, so that what they note is in the order of what happened. Taken before mu.
 	noting   sync.Mutex
 	phase    Phase
 	since    time.Time
@@ -147,6 +147,13 @@ func New(o Options) *Supervisor {
 		o.Now = time.Now
 	}
 	return &Supervisor{o: o, phase: Stopped, since: o.Now(), subs: make(map[chan string]struct{})}
+}
+
+// locked runs f with mu held, and lets it go also if f panics.
+func (s *Supervisor) locked(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f()
 }
 
 // set changes the phase and its reason. mu must be held.
@@ -200,31 +207,37 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	switch {
-	case s.blocked() != nil:
-		defer s.mu.Unlock()
-		return s.blocked()
-	case s.session != nil && s.session.ending:
-		s.mu.Unlock()
-		return ErrStopping
-	case s.session != nil:
-		s.mu.Unlock()
-		return nil
+	ss, err := s.begin()
+	if ss == nil {
+		return err
 	}
-	ss := newSession()
-	ss.forgetCrashes = s.gaveUp
-	s.session = ss
-	s.set(Starting, i18n.Message{})
-	s.mu.Unlock()
-	go s.run(ss, nil)
-
 	select {
 	case <-ss.launched:
 		return ss.launchErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// begin is the first half of Start: it makes a session, unless there is one or Start is
+// refused. Then it returns nil and the error, if any.
+func (s *Supervisor) begin() (*session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.blocked() != nil:
+		return nil, s.blocked()
+	case s.session != nil && s.session.ending:
+		return nil, ErrStopping
+	case s.session != nil:
+		return nil, nil
+	}
+	ss := newSession()
+	ss.forgetCrashes = s.gaveUp
+	s.session = ss
+	go s.run(ss, nil) // what it changes, it changes with mu: after Starting
+	s.set(Starting, i18n.Message{})
+	return ss, nil
 }
 
 // Stop asks Minecraft to save and exit, waits for it and remembers that it was
@@ -280,13 +293,24 @@ func (s *Supervisor) stop(ctx context.Context, in intent, accepted func()) error
 func (s *Supervisor) accept(ctx context.Context, in intent, accepted func()) (*session, error) {
 	s.noting.Lock()
 	defer s.noting.Unlock()
+	ss, err := s.ending(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	if accepted != nil {
+		accepted()
+	}
+	return ss, nil
+}
+
+// ending makes the session end, if it is allowed, and returns it.
+func (s *Supervisor) ending(ctx context.Context, in intent) (*session, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.blocked(); err != nil {
-		s.mu.Unlock()
 		return nil, err
 	}
 	if err := ctx.Err(); in == startAgain && err != nil {
-		s.mu.Unlock()
 		return nil, err
 	}
 	ss := s.session
@@ -298,10 +322,6 @@ func (s *Supervisor) accept(ctx context.Context, in intent, accepted func()) (*s
 		go s.run(ss, nil)
 	} else {
 		s.end(ss, in)
-	}
-	s.mu.Unlock()
-	if accepted != nil {
-		accepted()
 	}
 	return ss, nil
 }
@@ -320,7 +340,7 @@ func (s *Supervisor) end(ss *session, in intent) {
 //   - While stopped or failed: ErrNotRunning.
 //   - While waiting to start again, or before Java is launched: cancels it.
 func (s *Supervisor) Kill() error {
-	_, err := s.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	_, err := s.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
 	return err
 }
 
@@ -382,7 +402,21 @@ func (k Killing) Outcome(ctx context.Context) Outcome {
 // allow gets the state in which Java would be ended, without RSSBytes: nothing can change
 // meanwhile. It must not call s. If again is true this is only a help for a Halt, and is
 // remembered like it.
-func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (k Killing, err error) {
+//
+// noted, which may be nil, is called after the force, unless it is refused. Like the
+// accepted of StopThen and HaltThen, no Stop or Halt is accepted until it returns, so what
+// it notes keeps the order of what happens. It may wait for Killing.Outcome.
+func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error), noted func(Killing)) (k Killing, err error) {
+	s.noting.Lock()
+	defer s.noting.Unlock()
+	k, err = s.kill(allow)
+	if err == nil && noted != nil {
+		noted(k)
+	}
+	return k, err
+}
+
+func (s *Supervisor) kill(allow func(Snapshot) (again bool, err error)) (k Killing, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.detached != nil {
@@ -431,16 +465,16 @@ func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (k Kil
 // still alive. The error is about the state if that could not be saved.
 func (s *Supervisor) Shutdown(ctx context.Context) error {
 	s.Resume()
-	s.mu.Lock()
-	s.closed = true
-	ss := s.session
-	if ss != nil {
-		s.end(ss, unsaid)
-		if s.proc != nil {
-			s.proc.os.Signal(syscall.SIGTERM) // it fails only if Java is gone
+	var ss *session
+	s.locked(func() {
+		s.closed = true
+		if ss = s.session; ss != nil {
+			if s.proc != nil {
+				s.proc.os.Signal(syscall.SIGTERM) // it fails only if Java is gone
+			}
+			s.end(ss, unsaid)
 		}
-	}
-	s.mu.Unlock()
+	})
 	if ss != nil {
 		select {
 		case <-ss.done:

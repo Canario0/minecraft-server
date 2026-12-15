@@ -301,12 +301,12 @@ func (s *Supervisor) line(p *process, line string) {
 	s.broadcast(line) // first, so that who subscribes once it runs does not get it
 	if !p.ready {
 		if isDone(line) {
-			s.mu.Lock()
-			p.ready = true
-			if s.phase == Starting {
-				s.set(Running, i18n.Message{})
-			}
-			s.mu.Unlock()
+			s.locked(func() {
+				p.ready = true
+				if s.phase == Starting {
+					s.set(Running, i18n.Message{})
+				}
+			})
 		} else {
 			p.diag.feed(line)
 		}
@@ -343,11 +343,11 @@ func (s *Supervisor) watch(ss *session, p *process) exit {
 		case <-ss.intentc:
 			s.saveIntent(ss)
 		case <-slow.C:
-			s.mu.Lock()
-			if s.phase == Starting {
-				s.set(Starting, msg("supervisor.slow_start"))
-			}
-			s.mu.Unlock()
+			s.locked(func() {
+				if s.phase == Starting {
+					s.set(Starting, msg("supervisor.slow_start"))
+				}
+			})
 		}
 	}
 }
@@ -501,14 +501,26 @@ func (s *Supervisor) finish(ss *session, first bool, phase Phase, reason i18n.Me
 		s.saveGaveUp()
 	}
 	for saved := unsaid; ; {
-		s.mu.Lock()
-		in := ss.intent
-		if in == saved {
+		in, ended := s.close(ss, saved, phase, reason, gaveUp)
+		if ended {
 			break
 		}
-		s.mu.Unlock()
 		ss.stopErr = s.save(in)
 		saved = in
+	}
+	if first {
+		close(ss.launched)
+	}
+	close(ss.done)
+}
+
+// close ends the session if what is wanted of it is what was saved, and otherwise
+// returns what to save.
+func (s *Supervisor) close(ss *session, saved intent, phase Phase, reason i18n.Message, gaveUp bool) (in intent, ended bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ss.intent != saved {
+		return ss.intent, false
 	}
 	if ss.ending && phase != Stopped {
 		phase, reason = Stopped, i18n.Message{}
@@ -518,11 +530,7 @@ func (s *Supervisor) finish(ss *session, first bool, phase Phase, reason i18n.Me
 	}
 	s.session, s.proc, s.gaveUp = nil, nil, s.gaveUp || gaveUp
 	s.set(phase, reason)
-	s.mu.Unlock()
-	if first {
-		close(ss.launched)
-	}
-	close(ss.done)
+	return saved, true
 }
 
 // saveStarted forgets that the server was stopped on purpose and, if asked to,
