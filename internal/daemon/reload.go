@@ -176,8 +176,10 @@ func (d *daemon) tryToHandOver(ctx context.Context) error {
 func (d *daemon) steady(ctx context.Context, begin time.Time) (*operation, error) {
 	defer d.reloadWaits.Store(false)
 	ready := func() bool {
-		switch d.sup.Snapshot().Phase {
-		case supervisor.Running, supervisor.Stopped, supervisor.Failed:
+		switch snap := d.sup.Snapshot(); snap.Phase {
+		case supervisor.Running:
+			return !snap.Closing // it can close without anybody asking
+		case supervisor.Stopped, supervisor.Failed:
 			return true
 		}
 		return false

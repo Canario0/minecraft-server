@@ -1358,3 +1358,29 @@ func TestReloadSaysThatTheLogIsStuck(t *testing.T) {
 	r.until("running")
 	wantKey(t, r.d.waitForLog(t.Context()), "daemon.reload_log")
 }
+
+// While Minecraft closes, even when nobody asked for it, its phase is still running: the
+// handoff waits until it has ended.
+func TestReloadWaitsWhileMinecraftCloses(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	t.Setenv("FAKE_MODE", "slow-stop")
+	t.Setenv("FAKE_DELAY", "2s")
+	r := m.boot()
+	r.until("running")
+	must(t, r.d.sup.Send("stop"))
+	eventually(t, "Minecraft says it", func() bool { return r.d.sup.Snapshot().Closing })
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	op, err := r.d.steady(ctx, time.Now())
+	if err == nil {
+		r.d.ops.end(op)
+		t.Fatalf("it did not wait: %+v", r.d.sup.Snapshot())
+	}
+	op, err = r.d.steady(t.Context(), time.Now())
+	must(t, err)
+	r.d.ops.end(op)
+	if snap := r.d.sup.Snapshot(); snap.Phase == supervisor.Running {
+		t.Errorf("it did not wait until Minecraft ended: %+v", snap)
+	}
+}
