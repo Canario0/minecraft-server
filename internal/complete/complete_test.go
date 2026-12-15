@@ -1,6 +1,7 @@
 package complete
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,20 +22,22 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// fixtures are part of what Minecraft 26.3 reports.
-func fixtures(t *testing.T) (commands, registries []byte) {
+// fixtures are what the server jar of a version reports, and what its own data has:
+// testdata for 26.3. testdata/SOURCE says how they were made.
+func fixtures(t *testing.T, dir string) (commands, registries, pack []byte) {
 	t.Helper()
-	commands, err := os.ReadFile(filepath.Join("testdata", "commands.json"))
-	must(t, err)
-	registries, err = os.ReadFile(filepath.Join("testdata", "registries.json"))
-	must(t, err)
-	return commands, registries
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		must(t, err)
+		return b
+	}
+	return read("commands.json"), read("registries.json"), read("pack.json")
 }
 
-func parsed(t *testing.T) *Data {
+func parsed(t *testing.T, dir, game string) *Data {
 	t.Helper()
-	commands, registries := fixtures(t)
-	d, err := Parse("26.3", commands, registries)
+	commands, registries, pack := fixtures(t, dir)
+	d, err := Parse(game, commands, registries, pack)
 	must(t, err)
 	return d
 }
@@ -49,7 +52,7 @@ func child(n *Node, name string) *Node {
 }
 
 func TestParseKeepsWhatCompletes(t *testing.T) {
-	commands, registries := fixtures(t)
+	commands, registries, pack := fixtures(t, "testdata")
 	// A registry that no command uses.
 	var all map[string]json.RawMessage
 	must(t, json.Unmarshal(registries, &all))
@@ -57,10 +60,10 @@ func TestParseKeepsWhatCompletes(t *testing.T) {
 	registries, err := json.Marshal(all)
 	must(t, err)
 
-	d, err := Parse("26.3", commands, registries)
+	d, err := Parse("26.3", commands, registries, pack)
 	must(t, err)
-	if d.Game != "26.3" {
-		t.Errorf("game %q", d.Game)
+	if d.Game != "26.3" || d.Format != Format {
+		t.Errorf("game %q, format %d", d.Game, d.Format)
 	}
 	give := child(d.Root, "give")
 	if give == nil || !give.Literal || len(give.Children) != 1 {
@@ -73,21 +76,18 @@ func TestParseKeepsWhatCompletes(t *testing.T) {
 	if item := targets.Children[0]; item.Values != "minecraft:item" {
 		t.Errorf("item %+v", item)
 	}
-	if count := targets.Children[0].Children[0]; count.Values != "" {
+	if count := targets.Children[0].Children[0]; count.Values != "" || count.Name != "count" {
 		t.Errorf("count %+v", count)
 	}
-	keys := slices.Sorted(func(yield func(string) bool) {
-		for k := range d.Registries {
-			if !yield(k) {
-				return
-			}
-		}
-	})
-	// execute summon names an entity_type.
-	if !slices.Equal(keys, []string{"minecraft:entity_type", "minecraft:item"}) {
-		t.Errorf("registries %q", keys)
+	if _, kept := d.Registries["minecraft:villager_type"]; kept {
+		t.Error("a registry that no command uses is kept")
 	}
-	if items := d.Registries["minecraft:item"]; !slices.IsSorted(items) || !slices.Contains(items, "minecraft:diamond") {
+	for _, name := range []string{"minecraft:item", "minecraft:block", "minecraft:entity_type", "minecraft:mob_effect", "minecraft:enchantment", "minecraft:dimension", "fixed:minecraft:gamemode"} {
+		if list := d.Registries[name]; len(list) == 0 || !slices.IsSorted(list) {
+			t.Errorf("%s: %q", name, list)
+		}
+	}
+	if items := d.Registries["minecraft:item"]; !slices.Contains(items, "minecraft:diamond") {
 		t.Errorf("items %q", items)
 	}
 	// Aliases and the run of execute lead elsewhere; the root is an empty path.
@@ -106,54 +106,103 @@ func TestParseKeepsWhatCompletes(t *testing.T) {
 	if run := child(child(back.Root, "execute"), "run"); run == nil || run.Redirect == nil {
 		t.Errorf("after JSON, run %+v", run)
 	}
-	if start, got := back.Complete("execute run li", nil); start != 12 || !slices.Equal(got, []string{"list"}) {
-		t.Errorf("after JSON: %d %q", start, got)
+	if r := back.Complete("execute run li", nil); r.Start != 12 || !slices.Equal(r.Candidates, []string{"list"}) {
+		t.Errorf("after JSON: %+v", r)
+	}
+	if r := back.Complete("tp 1 ", nil); r.Hint != "<y> <z>" {
+		t.Errorf("after JSON: %+v", r)
+	}
+	if back.Format != Format {
+		t.Errorf("after JSON, format %d", back.Format)
 	}
 }
 
+var (
+	selectors        = []string{"@p", "@a", "@r", "@s", "@e"}
+	playersSelectors = selectors[:4]
+)
+
+// with are names and the selectors of entities; players, of players.
+func with(names ...string) []string    { return append(names, selectors...) }
+func players(names ...string) []string { return append(names, playersSelectors...) }
+
+// completions are what both versions complete in the same way.
+var completions = []struct {
+	line  string
+	start int
+	want  []string // the first ones
+	all   bool     // and no more
+	hint  string
+}{
+	{line: "wh", want: []string{"whitelist"}, all: true},
+	{line: "/wh", start: 1, want: []string{"whitelist"}, all: true},
+	{line: "whitelist ", start: 10, want: []string{"add", "list", "off", "on", "reload", "remove"}, all: true},
+	{line: "whitelist add ", start: 14, want: players("Ana", "Luis"), all: true},
+	{line: "whitelist add l", start: 14, want: []string{"Luis"}, all: true},
+	{line: "whitelist remove @", start: 17, want: playersSelectors, all: true},
+	{line: "op ", start: 3, want: players("Ana", "Luis"), all: true},
+	{line: "op An", start: 3, want: []string{"Ana"}, all: true},
+	{line: "give A", start: 5, want: []string{"Ana"}, all: true},
+	{line: "give a", start: 5, want: []string{"Ana"}, all: true},
+	{line: "give @", start: 5, want: playersSelectors, all: true},
+	{line: "give Ana diam", start: 9, want: []string{"minecraft:diamond", "minecraft:diamond_axe"}},
+	{line: "give Ana minecraft:diam", start: 9, want: []string{"minecraft:diamond", "minecraft:diamond_axe"}},
+	{line: "give Ana mine", start: 9, want: []string{"minecraft:minecart"}},
+	{line: "give Ana minecraft:diamond ", start: 27, hint: "<count>"},
+	{line: "give Ana minecraft:diamond 6", start: 27, hint: "<count>"},
+	{line: "give Ana nothing_like_this", start: 9, hint: "<item>"},
+	{line: "gamemode ", start: 9, want: []string{"adventure", "creative", "spectator", "survival"}, all: true},
+	{line: "gamemode cr", start: 9, want: []string{"creative"}, all: true},
+	{line: "gamemode creative ", start: 18, want: players("Ana", "Luis"), all: true},
+	{line: "effect give @", start: 12, want: selectors, all: true},
+	{line: "tp ", start: 3, want: with("Ana", "Luis"), all: true},
+	{line: "tp 1", start: 3, hint: "<destination> | <x> <y> <z> | <targets>"},
+	{line: "tp ~1 ", start: 6, hint: "<y> <z>"},
+	{line: "tp 10 64", start: 6, hint: "<y> <z>"},
+	{line: "tp 10 64 ", start: 9, hint: "<z>"},
+	{line: "tp 10 64 -3 ", start: 12},
+	{line: "tp Ana ", start: 7, want: with("Ana", "Luis")},
+	{line: "teleport Ana 1 2 3 ", start: 19, want: []string{"facing"}},
+	{line: "teleport Ana 1 2 3 f", start: 19, want: []string{"facing"}, all: true},
+	{line: "effect ", start: 7, want: []string{"clear", "give"}, all: true},
+	{line: "effect give Ana spe", start: 16, want: []string{"minecraft:speed"}, all: true},
+	{line: "effect give Ana minecraft:speed ", start: 32, want: []string{"infinite"}, all: true},
+	{line: "effect give Ana minecraft:speed 30 ", start: 35, hint: "<amplifier>"},
+	{line: "effect give Ana minecraft:speed 30 1 ", start: 37, want: []string{"false", "true"}, all: true},
+	{line: "execute run li", start: 12, want: []string{"list"}, all: true},
+	{line: "execute as Ana run li", start: 19, want: []string{"list"}, all: true},
+	{line: "execute as @a at @s run give @s diam", start: 32, want: []string{"minecraft:diamond"}},
+	{line: "execute in ", start: 11, want: []string{"minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"}, all: true},
+	{line: "execute in the_n", start: 11, want: []string{"minecraft:the_nether"}, all: true},
+	{line: "enchant Ana sharp", start: 12, want: []string{"minecraft:sharpness"}, all: true},
+	{line: "say ", start: 4, hint: "<message>"},
+	{line: "say hello wor", start: 10, hint: "<message>"},
+	{line: "zzz ", start: 4},
+	{line: "list zzz ", start: 9},
+}
+
 func TestComplete(t *testing.T) {
-	d := parsed(t)
-	players := []string{"Ana", "Luis"}
-	for _, tt := range []struct {
-		line  string
-		start int
-		want  []string // the first ones
-	}{
-		{"wh", 0, []string{"whitelist"}},
-		{"whitelist ", 10, []string{"add", "list", "off", "on", "reload", "remove"}},
-		{"give A", 5, []string{"Ana"}},
-		{"give a", 5, []string{"Ana"}},
-		{"give Ana dia", 9, []string{"diamond"}},
-		{"give Ana minecraft:dia", 9, []string{"minecraft:diamond"}},
-		{"execute run li", 12, []string{"list"}},
-		{"execute as Ana run li", 19, []string{"list"}},
-		{"/wh", 1, []string{"whitelist"}},
-		{"tp Lu", 3, []string{"Luis"}},
-		{"gamemode ", 9, nil}, // its parser gives nothing
-		{"zzz ", 4, nil},
-		{"list zzz ", 9, nil},
-		{"say hello wor", 10, nil},
-	} {
-		start, got := d.Complete(tt.line, players)
-		if tt.want == nil {
-			if got != nil {
-				t.Errorf("%q: %d %q, want nothing", tt.line, start, got)
+	for _, v := range []struct{ dir, game string }{{"testdata", "26.3"}} {
+		d := parsed(t, v.dir, v.game)
+		for _, tt := range completions {
+			r := d.Complete(tt.line, []string{"Ana", "Luis"})
+			got := r.Candidates
+			if r.Start != tt.start || len(got) < len(tt.want) || !slices.Equal(got[:len(tt.want)], tt.want) ||
+				tt.all && len(got) != len(tt.want) || len(tt.want) == 0 && got != nil || r.Hint != tt.hint {
+				t.Errorf("%s %q: %d %.8q %q, want %d %q %q", v.game, tt.line, r.Start, got, r.Hint, tt.start, tt.want, tt.hint)
 			}
-			continue
 		}
-		if start != tt.start || len(got) < len(tt.want) || !slices.Equal(got[:len(tt.want)], tt.want) {
-			t.Errorf("%q: %d %q, want %d %q…", tt.line, start, got, tt.start, tt.want)
+		// Whole ids, each one once, and literals before values.
+		if r := d.Complete("give Ana dia", nil); slices.ContainsFunc(r.Candidates, func(s string) bool { return !strings.HasPrefix(s, "minecraft:dia") }) {
+			t.Errorf("%s give: %q", v.game, r.Candidates)
 		}
-	}
-	// Whole words only, and literals before values.
-	if _, got := d.Complete("whitelist ", players); len(got) != 6 {
-		t.Errorf("whitelist: %q", got)
-	}
-	if _, got := d.Complete("give Ana dia", players); slices.ContainsFunc(got, func(s string) bool { return !strings.HasPrefix(s, "dia") }) {
-		t.Errorf("give: %q", got)
-	}
-	if _, got := d.Complete("give A", nil); got != nil {
-		t.Errorf("without players: %q", got)
+		if r := d.Complete("give A", nil); r.Candidates != nil || r.Hint != "<targets>" {
+			t.Errorf("%s without players: %+v", v.game, r)
+		}
+		// The booleans of game rules.
+		if r := d.Complete("gamerule keep_inventory ", nil); !slices.Equal(r.Candidates, []string{"false", "true"}) {
+			t.Errorf("%s gamerule: %+v", v.game, r)
+		}
 	}
 }
 
@@ -161,6 +210,9 @@ func TestCompleteUnknownParsersAndLoops(t *testing.T) {
 	commands := []byte(`{"type": "root", "children": {
 		"future": {"type": "literal", "children": {"thing": {"type": "argument", "parser": "minecraft:future_thing", "properties": {"shape": [1, {"x": null}]},
 			"children": {"next": {"type": "literal", "executable": true}}}}},
+		"newer": {"type": "literal", "children": {"thing": {"type": "argument", "argument": {"type": "minecraft:future_thing", "x": [1]},
+			"children": {"next": {"type": "literal", "executable": true}}}}},
+		"broken": {"type": "literal", "children": {"thing": {"type": "argument", "argument": 7, "executable": true}}},
 		"self": {"type": "literal", "redirect": ["self"]},
 		"ping": {"type": "literal", "redirect": ["pong"]},
 		"pong": {"type": "literal", "redirect": ["ping"]},
@@ -171,7 +223,7 @@ func TestCompleteUnknownParsersAndLoops(t *testing.T) {
 		"say": {"type": "literal", "children": {"message": {"type": "argument", "parser": "minecraft:message", "executable": true}}}
 	}}`)
 	registries := []byte(`{"minecraft:item": {"entries": {"minecraft:stone": {"protocol_id": 1}}}, "minecraft:odd": 5}`)
-	d, err := Parse("99.1", commands, registries)
+	d, err := Parse("99.1", commands, registries, nil)
 	must(t, err)
 	for _, tt := range []struct {
 		line string
@@ -180,6 +232,8 @@ func TestCompleteUnknownParsersAndLoops(t *testing.T) {
 		{"future ", nil},
 		{"future x ", []string{"next"}},
 		{"future x n", []string{"next"}},
+		{"newer x ", []string{"next"}},
+		{"broken ", nil},
 		{"self ", nil},
 		{"self self self self self self self self self self ", nil},
 		{"ping ", nil},
@@ -194,26 +248,33 @@ func TestCompleteUnknownParsersAndLoops(t *testing.T) {
 		{"\"unended ", nil},
 	} {
 		begin := time.Now()
-		_, got := d.Complete(tt.line, []string{"Ana"})
+		r := d.Complete(tt.line, []string{"Ana"})
 		if took := time.Since(begin); took > 10*time.Millisecond {
 			t.Errorf("%.40q took %v", tt.line, took)
 		}
-		if !slices.Equal(got, tt.want) {
-			t.Errorf("%.40q: %q, want %q", tt.line, got, tt.want)
+		if !slices.Equal(r.Candidates, tt.want) {
+			t.Errorf("%.40q: %q, want %q", tt.line, r.Candidates, tt.want)
 		}
 	}
+	if r := d.Complete("future ", nil); r.Hint != "<thing>" {
+		t.Errorf("future: %+v", r)
+	}
 	// What a client may get that is not well made.
-	for _, broken := range []*Data{nil, {}, {Root: &Node{Children: []*Node{nil, {Name: "x", Literal: true, Redirect: []string{"x"}}}}}} {
+	for _, broken := range []*Data{nil, {}, {Root: &Node{Children: []*Node{nil, {Name: "x", Literal: true, Redirect: []string{"x"}}}}},
+		{Root: &Node{Children: []*Node{{Name: "x", Shape: "xyz", Values: "nowhere"}}}}} {
 		broken.Complete("x x x ", nil)
 		broken.Complete("", nil)
 	}
 	for _, bad := range []string{``, `[]`, `{"type": "root", "children": 5}`, `null`} {
-		if _, err := Parse("1", []byte(bad), registries); err == nil {
+		if _, err := Parse("1", []byte(bad), registries, nil); err == nil {
 			t.Errorf("%q: no error", bad)
 		}
 	}
-	if _, err := Parse("1", commands, []byte(`[`)); err == nil {
+	if _, err := Parse("1", commands, []byte(`[`), nil); err == nil {
 		t.Error("bad registries: no error")
+	}
+	if _, err := Parse("1", commands, registries, []byte(`[`)); err == nil {
+		t.Error("bad pack: no error")
 	}
 }
 
@@ -223,21 +284,125 @@ func TestCompleteIsBounded(t *testing.T) {
 		entries = append(entries, fmt.Sprintf(`"minecraft:thing_%05d": {"protocol_id": %d}`, i, i))
 	}
 	registries := []byte(`{"minecraft:item": {"entries": {` + strings.Join(entries, ",") + `}}}`)
-	commands, _ := fixtures(t)
-	d, err := Parse("26.3", commands, registries)
+	commands, _, _ := fixtures(t, "testdata")
+	d, err := Parse("26.3", commands, registries, nil)
 	must(t, err)
 	for _, line := range []string{"give Ana ", "give Ana thing_", "give Ana minecraft:"} {
-		_, got := d.Complete(line, nil)
-		if len(got) == 0 || len(got) > 200 {
-			t.Errorf("%q: %d candidates", line, len(got))
+		r := d.Complete(line, nil)
+		if len(r.Candidates) != maxCandidates || r.Candidates[0] != "minecraft:thing_00000" {
+			t.Errorf("%q: %d candidates", line, len(r.Candidates))
 		}
 	}
-	many := make([]string, 5000)
+	many := make([]string, 6000)
 	for i := range many {
 		many[i] = fmt.Sprintf("P%04d", i)
 	}
-	if _, got := d.Complete("give ", many); len(got) != 200 || got[0] != "P0000" {
-		t.Errorf("players: %d", len(got))
+	if r := d.Complete("give ", many); len(r.Candidates) != maxCandidates || r.Candidates[0] != "P0000" {
+		t.Errorf("players: %d", len(r.Candidates))
+	}
+}
+
+// gameJar is a jar with some of the data of the game, as the generator extracts it.
+func gameJar(t *testing.T, path string) {
+	t.Helper()
+	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	f, err := os.Create(path)
+	must(t, err)
+	z := zip.NewWriter(f)
+	for name, text := range map[string]string{
+		"data/minecraft/enchantment/":                       "",
+		"data/minecraft/enchantment/sharpness.json":         "{}",
+		"data/minecraft/enchantment/unbreaking.json":        "{}",
+		"data/minecraft/worldgen/biome/plains.json":         "{}",
+		"data/minecraft/worldgen/world_preset/normal.json":  `{"dimensions": {"minecraft:overworld": {}, "minecraft:the_nether": {}, "minecraft:the_end": {}}}`,
+		"data/minecraft/worldgen/world_preset/flat.json":    `{"dimensions": {"minecraft:flat_only": {}}}`,
+		"data/minecraft/advancement/story/mine_stone.json":  "{}",
+		"data/minecraft/tags/enchantment/curse.json":        "{}",
+		"data/minecraft/loot_table/chests/village.json":     "{}",
+		"net/minecraft/server/Main.class":                   "",
+		"data/minecraft/recipe/not_asked_for_anywhere.json": "{}",
+	} {
+		w, err := z.Create(name)
+		must(t, err)
+		_, err = w.Write([]byte(text))
+		must(t, err)
+	}
+	must(t, z.Close())
+	must(t, f.Close())
+}
+
+// fakeJava stands in for the report generator: it extracts the game jar where the
+// bundler does, and writes the reports.
+func fakeJava(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	inner := filepath.Join(dir, "inner.jar")
+	gameJar(t, inner)
+	commands := `{"type": "root", "children": {
+		"enchant": {"type": "literal", "children": {"e": {"type": "argument", "parser": "minecraft:resource", "properties": {"registry": "minecraft:enchantment"}, "executable": true}}},
+		"in": {"type": "literal", "children": {"d": {"type": "argument", "parser": "minecraft:dimension", "executable": true}}},
+		"biome": {"type": "literal", "children": {"b": {"type": "argument", "argument": {"type": "minecraft:resource_or_tag", "registry": "minecraft:worldgen/biome"}, "executable": true}}},
+		"give": {"type": "literal", "children": {"i": {"type": "argument", "parser": "minecraft:item_stack", "executable": true}}},
+		"grant": {"type": "literal", "children": {"a": {"type": "argument", "parser": "minecraft:resource_key", "properties": {"registry": "minecraft:advancement"}, "executable": true}}}
+	}}`
+	must(t, os.WriteFile(filepath.Join(dir, "commands.json"), []byte(commands), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, "registries.json"), []byte(`{"minecraft:item": {"entries": {"minecraft:stone": {}}}}`), 0o644))
+	java := filepath.Join(dir, "java")
+	script := `#!/bin/sh
+while [ "$1" != "--output" ]; do shift; done
+out=$2
+mkdir -p libraries versions/26.3 "$out/reports"
+cp ` + inner + ` versions/26.3/server-26.3.jar
+cp ` + filepath.Join(dir, "commands.json") + ` ` + filepath.Join(dir, "registries.json") + ` "$out/reports/"
+`
+	must(t, os.WriteFile(java, []byte(script), 0o755))
+	return java
+}
+
+// The ids of the registries that are data of the game come from the jar that the
+// generator extracts: only those that some command uses.
+func TestGenerateReadsTheData(t *testing.T) {
+	work := t.TempDir()
+	r, err := Generate(t.Context(), fakeJava(t), "/no/such.jar", work)
+	must(t, err)
+	var pack map[string]struct {
+		Entries map[string]json.RawMessage `json:"entries"`
+	}
+	must(t, json.Unmarshal(r.Pack, &pack))
+	got := map[string][]string{}
+	for name, reg := range pack {
+		got[name] = slices.Sorted(mapKeys(reg.Entries))
+	}
+	want := map[string][]string{
+		"minecraft:enchantment":    {"minecraft:sharpness", "minecraft:unbreaking"},
+		"minecraft:dimension":      {"minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"},
+		"minecraft:worldgen/biome": {"minecraft:plains"},
+		"minecraft:advancement":    {"minecraft:story/mine_stone"},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("pack %q, want %q", got, want)
+	}
+	d, err := Parse("26.3", r.Commands, r.Registries, r.Pack)
+	must(t, err)
+	if c := d.Complete("in the_", nil).Candidates; !slices.Equal(c, []string{"minecraft:the_end", "minecraft:the_nether"}) {
+		t.Errorf("in: %q", c)
+	}
+	if left, err := os.ReadDir(work); err != nil || len(left) != 0 {
+		t.Errorf("left in work: %v %v", left, err)
+	}
+}
+
+// Without a jar to read, or with one that is not a zip, there is only less.
+func TestGenerateWithoutData(t *testing.T) {
+	java := fakeJava(t)
+	script, err := os.ReadFile(java)
+	must(t, err)
+	broken := strings.Replace(string(script), "cp /", "echo not a zip > versions/26.3/server-26.3.jar; true /", 1)
+	must(t, os.WriteFile(java, []byte(broken), 0o755))
+	r, err := Generate(t.Context(), java, "/no/such.jar", t.TempDir())
+	must(t, err)
+	if len(r.Commands) == 0 || len(r.Registries) == 0 || r.Pack != nil {
+		t.Errorf("%d %d %q", len(r.Commands), len(r.Registries), r.Pack)
 	}
 }
 
@@ -252,12 +417,15 @@ func TestGenerate(t *testing.T) {
 		java = "java"
 	}
 	work := t.TempDir()
-	commands, registries, err := Generate(t.Context(), java, jar, work)
+	r, err := Generate(t.Context(), java, jar, work)
 	must(t, err)
-	d, err := Parse("real", commands, registries)
+	d, err := Parse("real", r.Commands, r.Registries, r.Pack)
 	must(t, err)
-	if _, got := d.Complete("whitelist ", nil); !slices.Contains(got, "add") {
-		t.Errorf("whitelist: %q", got)
+	if c := d.Complete("whitelist ", nil).Candidates; !slices.Contains(c, "add") {
+		t.Errorf("whitelist: %q", c)
+	}
+	if c := d.Complete("enchant @p sharp", nil).Candidates; !slices.Contains(c, "minecraft:sharpness") {
+		t.Errorf("enchant: %q", c)
 	}
 	if left, err := os.ReadDir(work); err != nil || len(left) != 0 {
 		t.Errorf("left in work: %v %v", left, err)
@@ -269,7 +437,7 @@ func TestGenerateFails(t *testing.T) {
 	work := t.TempDir()
 	java := filepath.Join(t.TempDir(), "java")
 	must(t, os.WriteFile(java, []byte("#!/bin/sh\nmkdir libraries\necho broken jar >&2\nexit 3\n"), 0o755))
-	_, _, err := Generate(t.Context(), java, "/no/such.jar", work)
+	_, err := Generate(t.Context(), java, "/no/such.jar", work)
 	if err == nil || !strings.Contains(err.Error(), "broken jar") {
 		t.Errorf("got %v", err)
 	}
@@ -287,7 +455,7 @@ func TestGenerateCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	go func() {
-		_, _, err := Generate(ctx, java, "/no/such.jar", work)
+		_, err := Generate(ctx, java, "/no/such.jar", work)
 		ended <- err
 	}()
 	var pid []byte

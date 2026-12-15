@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -120,7 +121,8 @@ func (c *consoleScreen) completeLine(m *model) tea.Cmd {
 	runes := []rune(c.input.Value())
 	pos := min(c.input.Position(), len(runes))
 	head, tail := string(runes[:pos]), string(runes[pos:])
-	start, list := comp.data.Complete(head, m.players.names)
+	r := comp.data.Complete(head, m.players.names)
+	start, list := r.Start, r.Candidates
 	if len(list) == 0 || len(list) == 1 && head[start:] == list[0] {
 		return nil // and Esc still puts back what was typed, if Tab wrote this
 	}
@@ -175,13 +177,13 @@ func (c *consoleScreen) candidates(m *model, w int) block {
 	count := strconv.Itoa(comp.at+1) + "/" + strconv.Itoa(len(comp.list))
 	label := func(i int) string {
 		if i == comp.at {
-			return "[" + plain(comp.list[i]) + "]"
+			return "[" + shown(comp.list[i]) + "]"
 		}
-		return plain(comp.list[i])
+		return shown(comp.list[i])
 	}
 	// The same pages whichever is chosen: room for the longest count, and for brackets.
 	room := w - width(key) - 2 - 2 - (2*len(strconv.Itoa(len(comp.list))) + 1) - 2
-	from, to := pageOf(len(comp.list), comp.at, room, func(i int) int { return width(plain(comp.list[i])) })
+	from, to := pageOf(len(comp.list), comp.at, room, func(i int) int { return width(shown(comp.list[i])) })
 	row, x := m.look.key.Render(key), width(key)
 	var zones []zone
 	add := func(text, styled string) {
@@ -204,6 +206,12 @@ func (c *consoleScreen) candidates(m *model, w int) block {
 	}
 	add(count, m.look.dim.Render(count))
 	return block{rows: []string{fit(row, w)}, zones: zones}
+}
+
+// shown is a candidate as the row shows it: the ids of the game without "minecraft:",
+// so that more of them fit. The line has them whole.
+func shown(candidate string) string {
+	return plain(strings.TrimPrefix(candidate, "minecraft:"))
 }
 
 // pageOf returns the page of n items in which item at is, from the first, with pages

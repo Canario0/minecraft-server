@@ -1,0 +1,15 @@
+The fixtures are what a real server jar of Minecraft report, cut down to some commands.
+
+testdata         Minecraft 26.3, server.jar sha1 33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c
+
+It was made with Java 25 (eclipse-temurin:25-jre) as mcsctl runs the generator:
+
+    java -Xmx512M -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports --output out
+
+commands.json   the commands list, say, whitelist, op, gamemode, give, tp, teleport,
+                execute, effect, enchant and gamerule of out/reports/commands.json,
+                each one whole.
+registries.json the registries of out/reports/registries.json that those commands name,
+                each one whole.
+pack.json       what readPack reads for those commands from the game jar that the
+                generator extracted to versions/VERSION/server-VERSION.jar.

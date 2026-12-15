@@ -26,7 +26,7 @@ func tree(t *testing.T) *complete.Data {
 		}
 		return b
 	}
-	d, err := complete.Parse("26.3", read("commands.json"), read("registries.json"))
+	d, err := complete.Parse("26.3", read("commands.json"), read("registries.json"), read("pack.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,13 +304,13 @@ func TestCompletionRow80x24AndNoColor(t *testing.T) {
 			r.keys("tab")
 			first := r.line()
 			r.until("the row", func() bool { return r.candidates() != "" })
-			_, all := r.m.console.comp.data.Complete("give Ana d", []string{"Ana"})
+			all := r.m.console.comp.data.Complete("give Ana d", []string{"Ana"}).Candidates
 			if len(all) < 20 {
 				t.Fatalf("only %d", len(all))
 			}
 			for i := range len(all) + 1 {
 				row := r.candidates()
-				word := strings.TrimPrefix(r.line(), "give Ana ")
+				word := strings.TrimPrefix(r.line(), "give Ana minecraft:")
 				if !strings.Contains(row, "["+word+"]") || !strings.HasSuffix(row, fmt.Sprintf("  %d/%d", i%len(all)+1, len(all))) || !strings.Contains(row, "…") {
 					t.Fatalf("%s %v %d: %q for %q", lang, profile, i, row, word)
 				}
@@ -388,7 +388,7 @@ func TestCompletionRowInEveryWidth(t *testing.T) {
 		for range 3 {
 			r.keys("tab")
 			r.fits(w, 24)
-			word := strings.TrimPrefix(r.line(), "give Ana ")
+			word := strings.TrimPrefix(r.line(), "give Ana minecraft:")
 			if w >= 50 && !strings.Contains(r.candidates(), "["+word+"]") {
 				t.Errorf("%d: %q for %q", w, r.candidates(), word)
 			}

@@ -29,17 +29,27 @@ const (
 // take the memory that Minecraft needs.
 var javaOptions = []string{"-Xmx512M", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1"}
 
+// Reports are what Generate learns of a version of the game: what Parse takes.
+type Reports struct {
+	Commands, Registries []byte
+	// Pack has the ids of the registries that are data of the game, such as its
+	// enchantments or dimensions, in the form of Registries. It is nil if they could not
+	// be read.
+	Pack []byte
+}
+
 // Generate runs Minecraft's report generator with java on jar, in a folder of its
-// own under work, and returns commands.json and registries.json. It leaves nothing
+// own under work, and returns its commands.json and registries.json, and the ids that
+// the commands use from the data in the game jar that it extracts. It leaves nothing
 // in work, and runs with less priority than anything else, so that a server that
 // is playing does not notice it.
-func Generate(ctx context.Context, java, jar, work string) (commands, registries []byte, err error) {
+func Generate(ctx context.Context, java, jar, work string) (Reports, error) {
 	if err := os.MkdirAll(work, 0o750); err != nil {
-		return nil, nil, err
+		return Reports{}, err
 	}
 	dir, err := os.MkdirTemp(work, "reports-")
 	if err != nil {
-		return nil, nil, err
+		return Reports{}, err
 	}
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(ctx, generateLimit)
@@ -67,18 +77,25 @@ func Generate(ctx context.Context, java, jar, work string) (commands, registries
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
+			return Reports{}, ctx.Err()
 		}
-		return nil, nil, fmt.Errorf("%w: %s", err, said.lastLine())
+		return Reports{}, fmt.Errorf("%w: %s", err, said.lastLine())
 	}
+	var r Reports
 	reports := filepath.Join(dir, "out", "reports")
-	if commands, err = os.ReadFile(filepath.Join(reports, "commands.json")); err != nil {
-		return nil, nil, err
+	if r.Commands, err = os.ReadFile(filepath.Join(reports, "commands.json")); err != nil {
+		return Reports{}, err
 	}
-	if registries, err = os.ReadFile(filepath.Join(reports, "registries.json")); err != nil {
-		return nil, nil, err
+	if r.Registries, err = os.ReadFile(filepath.Join(reports, "registries.json")); err != nil {
+		return Reports{}, err
 	}
-	return commands, registries, nil
+	// The bundler extracts the game in versions; a jar of before has it in itself.
+	jars, _ := filepath.Glob(filepath.Join(dir, "versions", "*", "*.jar"))
+	if len(jars) == 0 {
+		jars = []string{jar}
+	}
+	r.Pack = readPack(jars[0], wanted(r.Commands, r.Registries))
+	return r, nil
 }
 
 // tail keeps the end of what is written to it.
