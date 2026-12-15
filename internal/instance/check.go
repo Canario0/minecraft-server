@@ -11,21 +11,45 @@ import (
 	"hash"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 // Check is the gate before every launch of Java: opening a world with a newer
-// game converts it for good. It returns nil only if the manifest, the Fabric
-// launcher, the Mojang jar and the world, if there is one, are all of the same
-// game version, and both jars are the ones that were installed. Anything of that
-// it cannot read is an error. It does not look at what the launcher generates or
-// downloads by itself, such as .fabric/server/fabric-loader-server-*.jar.
+// game converts it for good. It returns nil only if the manifest, the jars that
+// Java runs and the world, if there is one, are all of the same game version,
+// and the jars are the ones that were installed: for Fabric its launcher and
+// Mojang's jar, for Vanilla Mojang's server.jar. Anything of that it cannot read
+// is an error. It does not look at what the launcher generates or downloads by
+// itself, such as .fabric/server/fabric-loader-server-*.jar.
 func Check(dir string) error {
 	m, err := ReadManifest(dir)
 	if err != nil {
 		return err
 	}
+	if m.Loader == "vanilla" {
+		return checkVanilla(dir, m)
+	}
+	return checkFabric(dir, m)
+}
+
+func checkVanilla(dir string, m Manifest) error {
+	jar, jarErr := readGameJar(GameJar(dir, m), m.GameJarSHA1)
+	if jarErr != nil && jar.game == "" {
+		return jarErr
+	}
+	world, err := WorldVersion(dir)
+	if err != nil {
+		return err
+	}
+	if jar.game != m.GameVersion || world != "" && world != m.GameVersion {
+		return &MismatchError{Manifest: m.GameVersion, Jar: jar.game, World: world}
+	}
+	return jarErr
+}
+
+func checkFabric(dir string, m Manifest) error {
 	launcher, launcherErr := readLauncher(dir, m.LauncherSHA256)
 	if launcherErr != nil && launcher.game == "" {
 		return launcherErr
@@ -57,7 +81,9 @@ func Check(dir string) error {
 
 // Reconstruct works out a missing manifest from the files in dir, without
 // writing it. It refuses if there is a manifest, even a broken one, if there is
-// no world to confirm the version, or if jars and world do not agree.
+// no world to confirm the version, if jars and world do not agree, or if there
+// are the jars of both Fabric and Vanilla, as either may have been the one that
+// ran.
 func Reconstruct(dir string) (Manifest, error) {
 	path := manifestPath(dir)
 	if _, err := os.Lstat(path); err == nil {
@@ -65,6 +91,48 @@ func Reconstruct(dir string) (Manifest, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Manifest{}, unreadable(path, err)
 	}
+	vanilla := filepath.Join(dir, vanillaJar)
+	hasVanilla, err := exists(vanilla)
+	if err != nil {
+		return Manifest{}, err
+	}
+	hasLauncher, err := exists(launcherJar(dir))
+	if err != nil {
+		return Manifest{}, err
+	}
+	switch {
+	case hasVanilla && hasLauncher:
+		return Manifest{}, problem("instance.two_loaders", dir, vanillaJar, LaunchJar(Manifest{Loader: "fabric"}))
+	case hasVanilla:
+		return reconstructVanilla(dir, path)
+	}
+	return reconstructFabric(dir, path)
+}
+
+func reconstructVanilla(dir, path string) (Manifest, error) {
+	m := Manifest{Loader: "vanilla"}
+	jar, err := readGameJar(GameJar(dir, m), "")
+	if err != nil {
+		return Manifest{}, err
+	}
+	world, err := WorldVersion(dir)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if world == "" {
+		return Manifest{}, problem("instance.no_world", dir)
+	}
+	if jar.game != world {
+		return Manifest{}, &MismatchError{Jar: jar.game, World: world}
+	}
+	m.GameVersion, m.JavaMajor, m.GameJarSHA1 = jar.game, jar.java, jar.sum
+	if err := m.validate(path); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+func reconstructFabric(dir, path string) (Manifest, error) {
 	launcher, err := readLauncher(dir, "")
 	if err != nil {
 		return Manifest{}, err
@@ -93,6 +161,18 @@ func Reconstruct(dir string) (Manifest, error) {
 		return Manifest{}, err
 	}
 	return m, nil
+}
+
+// exists reports whether there is anything at path, without following a link.
+func exists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, unreadable(path, err)
+	}
+	return true, nil
 }
 
 // jarInfo is what a jar says about itself.

@@ -28,6 +28,7 @@ var en = map[string]string{
 	"instance.mismatch_no_world":    "game versions do not match: the server is pinned to %s but the installed game is %s",
 	"instance.mismatch_no_manifest": "game versions do not match: the installed game is %s and the world is %s",
 	"instance.manifest_exists":      "the server already has a manifest: %s",
+	"instance.two_loaders":          "%s has the files of two kinds of server, %s and %s, so which one ran is unknown",
 	"instance.loader_mismatch":      "the server is pinned to loader %s but %s is for %s",
 	"loader.unknown":                "%s is not a kind of server that mcsctl can install",
 	"loader.insecure_url":           "refusing to download from %s: it is not an https address",
@@ -52,6 +53,8 @@ var en = map[string]string{
 	"fabric.no_game":                "Fabric lists no stable game version",
 	"fabric.no_stable":              "Fabric lists no stable %s version",
 	"fabric.step.launcher":          "Downloading the Fabric launcher",
+	"vanilla.unknown_version":       "Mojang has released no server for game version %s",
+	"vanilla.no_game":               "Mojang lists no released game version",
 	"instance.cannot_write":         "cannot write %s: %s",
 
 	"supervisor.not_running":      "the server is not running",

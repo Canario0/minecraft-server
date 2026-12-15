@@ -30,22 +30,22 @@ func (oneFile) Versions(context.Context) ([]string, error) { return []string{"1.
 func (l oneFile) Resolve(_ context.Context, game string) (Release, error) {
 	return Release{Loader: "test", Game: game, JavaMajor: 21, Files: []File{{
 		URL: l.srv.URL + "/server.jar", Path: "server.jar", Size: int64(len(l.jar)), Hash: "sha1", Sum: sha1Hex(l.jar),
+		Game: true,
 	}}}, nil
 }
 
-// Manifest gives what the instance package accepts today.
+// Manifest gives one that the instance package can check: a server that is
+// Mojang's jar alone.
 func (oneFile) Manifest(r Release, sums map[string]string) instance.Manifest {
-	return instance.Manifest{
-		Loader: "fabric", GameVersion: r.Game, LoaderVersion: "test", JavaMajor: r.JavaMajor,
-		LauncherSHA256: strings.Repeat("a", 64), GameJarSHA1: sums["server.jar"],
-	}
+	return instance.Manifest{Loader: "vanilla", GameVersion: r.Game, JavaMajor: r.JavaMajor, GameJarSHA1: sums["server.jar"]}
 }
 
 func (oneFile) AddonsDir() string { return "" }
 
-func newOneFile(t *testing.T, serve http.HandlerFunc) oneFile {
+// newOneFile serves a jar of game version game.
+func newOneFile(t *testing.T, game string, serve http.HandlerFunc) oneFile {
 	t.Helper()
-	l := oneFile{jar: []byte("the server")}
+	l := oneFile{jar: zipOf(t, "version.json", fmt.Sprintf(`{"id": %q, "java_version": 21}`, game))}
 	if serve == nil {
 		serve = func(w http.ResponseWriter, r *http.Request) { w.Write(l.jar) }
 	}
@@ -58,22 +58,8 @@ func (l oneFile) client() *Client {
 	return &Client{HTTP: l.srv.Client(), IdleTimeout: 2 * time.Second}
 }
 
-// checkWith replaces the check of the stage, which only knows Fabric's files.
-func checkWith(t *testing.T, fail error) *[]string {
-	checked := new([]string)
-	setHook(t, &checkStage, func(dir string) error {
-		*checked = append(*checked, dir)
-		if _, err := instance.ReadManifest(dir); err != nil {
-			return err
-		}
-		return fail
-	})
-	return checked
-}
-
 func TestInstallIsLoaderAgnostic(t *testing.T) {
-	l := newOneFile(t, nil)
-	checked := checkWith(t, nil)
+	l := newOneFile(t, "1.0", nil)
 	r, err := l.Resolve(context.Background(), "1.0")
 	if err != nil {
 		t.Fatal(err)
@@ -96,8 +82,8 @@ func TestInstallIsLoaderAgnostic(t *testing.T) {
 	if got := entries(t, dir); !slices.Equal(got, []string{"eula.txt", "mcsctl.json", "server.jar"}) {
 		t.Errorf("entries %v", got)
 	}
-	if len(*checked) != 1 || filepath.Base((*checked)[0]) != "stage" {
-		t.Errorf("checked %v, want the stage", *checked)
+	if err := instance.Check(dir); err != nil {
+		t.Errorf("Check: %v", err)
 	}
 	if want := []string{"loader.step.game", "loader.step.verify", "loader.step.install"}; !slices.Equal(steps, want) {
 		t.Errorf("steps %v, want %v", steps, want)
@@ -106,8 +92,7 @@ func TestInstallIsLoaderAgnostic(t *testing.T) {
 
 func TestInstallOfAnyLoaderRefusesAFolderThatIsNotEmpty(t *testing.T) {
 	var hits atomic.Int32
-	l := newOneFile(t, func(w http.ResponseWriter, r *http.Request) { hits.Add(1) })
-	checkWith(t, nil)
+	l := newOneFile(t, "1.0", func(w http.ResponseWriter, r *http.Request) { hits.Add(1) })
 	r, _ := l.Resolve(context.Background(), "1.0")
 	dir := t.TempDir()
 	put(t, filepath.Join(dir, "world", "level.dat"), "WORLD")
@@ -125,8 +110,7 @@ func TestInstallOfAnyLoaderRefusesAFolderThatIsNotEmpty(t *testing.T) {
 }
 
 func TestInstallOfAnyLoaderChecksTheSum(t *testing.T) {
-	l := newOneFile(t, nil)
-	checkWith(t, nil)
+	l := newOneFile(t, "1.0", nil)
 	r, _ := l.Resolve(context.Background(), "1.0")
 	r.Files[0].Sum = strings.Repeat("0", 40)
 	dir := t.TempDir()
@@ -140,14 +124,13 @@ func TestInstallOfAnyLoaderChecksTheSum(t *testing.T) {
 func TestInstallOfAnyLoaderCancelled(t *testing.T) {
 	started := make(chan struct{})
 	var l oneFile
-	l = newOneFile(t, func(w http.ResponseWriter, r *http.Request) {
+	l = newOneFile(t, "1.0", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", fmt.Sprint(len(l.jar)))
 		w.Write(l.jar[:3])
 		w.(http.Flusher).Flush()
 		close(started)
 		<-r.Context().Done()
 	})
-	checkWith(t, nil)
 	r, _ := l.Resolve(context.Background(), "1.0")
 	dir := filepath.Join(t.TempDir(), "srv")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -159,16 +142,34 @@ func TestInstallOfAnyLoaderCancelled(t *testing.T) {
 	wantGone(t, dir)
 }
 
+// The jar is the one listed, but it is of another game version: instance.Check
+// of the stage stops it.
 func TestInstallOfAnyLoaderUndoesWhatFailsTheCheck(t *testing.T) {
-	l := newOneFile(t, nil)
-	checkWith(t, errors.New("not a server"))
+	l := newOneFile(t, "1.1", nil)
 	r, _ := l.Resolve(context.Background(), "1.0")
 	dir := t.TempDir()
-	if _, err := l.client().Install(context.Background(), dir, l, r, nil); err == nil || !strings.Contains(err.Error(), "not a server") {
+	var mm *instance.MismatchError
+	if _, err := l.client().Install(context.Background(), dir, l, r, nil); !errors.As(err, &mm) {
 		t.Fatalf("err = %v", err)
 	}
 	if left := entries(t, dir); len(left) != 0 {
 		t.Errorf("left %v", left)
+	}
+}
+
+func TestInstallRefusesTheReleaseOfAnotherLoader(t *testing.T) {
+	var hits atomic.Int32
+	l := newOneFile(t, "1.0", func(w http.ResponseWriter, r *http.Request) { hits.Add(1) })
+	r, _ := l.Resolve(context.Background(), "1.0")
+	r.Loader = "fabric"
+	dir := t.TempDir()
+	_, err := l.client().Install(context.Background(), dir, l, r, nil)
+	wantMessage(t, err, "1.0")
+	if left := entries(t, dir); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("%d downloads", n)
 	}
 }
 
@@ -183,7 +184,7 @@ func TestUnknownLoader(t *testing.T) {
 
 func TestNames(t *testing.T) {
 	c := NewClient("1.2.3")
-	if got := c.Names(); !slices.Equal(got, []string{"fabric"}) {
+	if got := c.Names(); !slices.Equal(got, []string{"fabric", "vanilla"}) {
 		t.Errorf("Names = %v", got)
 	}
 	for _, name := range c.Names() {
@@ -194,6 +195,9 @@ func TestNames(t *testing.T) {
 	}
 	if l, _ := c.Get("fabric"); l.AddonsDir() != "mods" {
 		t.Errorf("Fabric's addons are in %q", l.AddonsDir())
+	}
+	if l, err := c.Get("vanilla"); err != nil || l.AddonsDir() != "" {
+		t.Errorf("Vanilla: %v, %v", l, err)
 	}
 }
 
@@ -209,13 +213,28 @@ func TestNewClient(t *testing.T) {
 	}
 }
 
+// What each file of every loader shows while it downloads has a text, and
+// Mojang's jar shows as the game whatever loader it comes with.
 func TestStepsOfEveryLoaderAreTranslated(t *testing.T) {
-	for _, name := range NewClient("").Names() {
-		for _, f := range []File{{Hash: "sha1"}, {Hash: "sha256"}} {
-			key := downloadStep(Release{Loader: name}, f)
+	f := newFake(t)
+	c := f.client()
+	for _, name := range c.Names() {
+		l, err := c.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := l.Resolve(context.Background(), "26.3")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, file := range r.Files {
+			key := downloadStep(r, file)
+			if file.URL == f.srv.URL+"/objects/server.jar" && key != "loader.step.game" {
+				t.Errorf("%s: Mojang's jar shows as %q", name, key)
+			}
 			for _, lang := range []string{"en", "es"} {
 				if i18n.New(lang).T(key) == key {
-					t.Errorf("%s: %q has no entry", lang, key)
+					t.Errorf("%s: %s: %q has no entry", name, lang, key)
 				}
 			}
 		}

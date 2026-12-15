@@ -13,10 +13,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
-// checkStage is instance.Check; tests of other loaders replace it, as it only
-// knows Fabric's files.
-var checkStage = instance.Check
-
 var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // validate checks everything that ends up in a path or a URL, and what bounds
@@ -78,10 +74,10 @@ func safePath(p string) bool {
 	return first != ".mcsctl" && p != "mcsctl.json" && p != "eula.txt"
 }
 
-// downloadStep is the progress key for downloading f. Mojang's jar, the one that
-// comes with a SHA-1, is the Minecraft server; anything else is the loader's own.
+// downloadStep is the progress key for downloading f: Mojang's jar is the
+// Minecraft server, anything else is the loader's own.
 func downloadStep(r Release, f File) string {
-	if f.Hash == "sha1" {
+	if f.Game {
 		return "loader.step.game"
 	}
 	return r.Loader + ".step.launcher"
@@ -114,6 +110,10 @@ func newHash(name string) hash.Hash {
 func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, progress func(key string)) (m instance.Manifest, err error) {
 	if err := r.validate(); err != nil {
 		return m, err
+	}
+	// The manifest that l writes would describe files that r does not have.
+	if r.Loader != l.Name() {
+		return m, fail("loader.bad_release", r.Game)
 	}
 	step := func(key string) {
 		if progress != nil {
@@ -172,7 +172,7 @@ func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, p
 	if err := instance.WriteManifest(stage, m); err != nil {
 		return m, err
 	}
-	if err := checkStage(stage); err != nil {
+	if err := instance.Check(stage); err != nil {
 		return m, err
 	}
 	if err := ctx.Err(); err != nil {

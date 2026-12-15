@@ -28,6 +28,7 @@ var es = map[string]string{
 	"instance.mismatch_no_world":    "las versiones del juego no coinciden: el servidor está fijado en %s pero el juego instalado es %s",
 	"instance.mismatch_no_manifest": "las versiones del juego no coinciden: el juego instalado es %s y el mundo es de %s",
 	"instance.manifest_exists":      "el servidor ya tiene una ficha: %s",
+	"instance.two_loaders":          "%s tiene los ficheros de dos tipos de servidor, %s y %s, así que no se sabe cuál se usaba",
 	"instance.loader_mismatch":      "el servidor está fijado en el loader %s pero %s es del %s",
 	"loader.unknown":                "%s no es un tipo de servidor que mcsctl pueda instalar",
 	"loader.insecure_url":           "no descargo de %s: no es una dirección https",
@@ -52,6 +53,8 @@ var es = map[string]string{
 	"fabric.no_game":                "Fabric no lista ninguna versión estable del juego",
 	"fabric.no_stable":              "Fabric no lista ninguna versión estable de %s",
 	"fabric.step.launcher":          "Descargando el lanzador de Fabric",
+	"vanilla.unknown_version":       "Mojang no ha publicado ningún servidor para la versión de juego %s",
+	"vanilla.no_game":               "Mojang no lista ninguna versión publicada del juego",
 	"instance.cannot_write":         "no se puede escribir %s: %s",
 
 	"supervisor.not_running":      "el servidor no está en marcha",
