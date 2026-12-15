@@ -137,23 +137,33 @@ whether Minecraft was forced, had already stopped by itself, or that it is not k
 
 ### The interface
 
+Every screen has the tabs at the top, the content in the middle and, when it needs them,
+a row of buttons at the bottom. The keys are the same everywhere; the full list is in
+[docs/tui-controls.md](docs/tui-controls.md).
+
 | Key | What it does |
 |---|---|
-| Shift+Tab | go to the tabs |
-| Esc | one step back; the bar says which |
-| Shift+↑ / Shift+↓ | scroll 5 lines |
-| PgUp / PgDn (on a Mac, Fn+↑ / Fn+↓) | scroll a page |
-| End or Ctrl+End (on a Mac, Fn+→ or Ctrl+Fn+→) | back to the newest lines |
-| Ctrl+S, or a click on the state at the top right | the server menu |
-| Ctrl+F | filter the log |
-| Ctrl+T (Console), m (Summary) | free the mouse, to select text as in any terminal |
-| Tab (Console) | complete a command; again for the next candidate, Esc to undo |
-| Ctrl+C | quit |
+| ↑ / ↓ | move inside the content; they stop at the ends and never reach a button |
+| ← / → | change the value with the focus; in the tabs, a row of buttons or a pop-up, choose |
+| Space | mark a box, or choose an option |
+| Enter | act: press, edit, choose and go on |
+| Tab / Shift+Tab | to the next zone / the one before; from anywhere Shift+Tab reaches the tabs |
+| 1, 2, 3 | open a tab, unless something is being written |
+| Esc | one step back; the bar says which. It never changes the tab, quits or discards |
+| Ctrl+S, or the state at the right of the tabs | the server menu |
+| Ctrl+T | free the mouse, to select text as in any terminal, and take it again |
+| Ctrl+C | quit (it asks first if the settings have changes not saved) |
 
-On a Mac the bar at the bottom names the keys as a Mac keyboard has them.
+The bar at the bottom names first the key for what has the focus, and last how to quit.
+On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, End is Fn+→.
+
+The Console is a shell: Tab completes a command (again for the next candidate, Esc to
+undo), ↑ and ↓ bring back the commands sent before, and digits are text. Its log scrolls
+with PgUp / PgDn (on a Mac, Fn+↑ / Fn+↓), Shift+↑ / Shift+↓, and Ctrl+End (Ctrl+Fn+→) goes
+back to the newest lines. Ctrl+F filters the log and Ctrl+L chooses the level.
 
 To copy, drag over the text, or double click for a word and triple click for a line. If the
-terminal does not let programs copy, press Ctrl+T or m and select as usual, or hold Shift (most
+terminal does not let programs copy, press Ctrl+T and select as usual, or hold Shift (most
 terminals), Option (iTerm2) or Fn (Apple's Terminal) while you select. Inside tmux, add
 `set -g set-clipboard on` to `~/.tmux.conf`. In GNU screen with flow control on, Ctrl+S does
 not reach the program: click the state, or run `screen -X flow off`. With `NO_COLOR` set
@@ -167,12 +177,13 @@ A stop from the interface asks first, says who will be disconnected, and can be 
 during the countdown. If Minecraft does not stop, it offers to force it.
 
 In the Settings tab a change is not saved at once: it is marked with ●, and while there
-is one the foot of the box counts them and has two buttons, Save and Discard. Tab after
-the last setting goes to Save, Tab again to Discard; Shift+Tab goes back; Enter presses
-the button, and Esc goes back to the setting. The arrows never reach them. Save writes
-all of it, or nothing if a value is not valid or a file has changed meanwhile. Leaving
-the tab, the server menu and quitting ask first. `mcsctl config set` and `config edit`
-save at once.
+is one the foot of the box counts them and has two buttons, Save and Discard. Tab goes
+from any setting to Save, Tab again to Discard; Shift+Tab goes back; ← and → choose too;
+Enter presses the button, and Esc goes back to the setting. The arrows ↑ ↓ never reach
+them. Ctrl+O saves from anywhere in the tab, and Ctrl+E opens server.properties in the
+editor. Save writes all of it, or nothing if a value is not valid or a file has changed
+meanwhile. Leaving the tab, the server menu and quitting ask first. `mcsctl config set`
+and `config edit` save at once.
 
 ### Settings
 
