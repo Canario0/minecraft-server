@@ -1241,3 +1241,30 @@ func TestSetupChoicesIfTheBaselineFails(t *testing.T) {
 		}
 	}
 }
+
+// A recover of the server that a setup placed writes what that setup chose and could
+// not write, with the memory of the recover.
+func TestRecoverWritesTheChoicesOfItsSetup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.placed("this-setup")
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	// As if writing them had failed when the service began.
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.PendingSetup = &state.Setup{Install: "this-setup", Open: true, Hardcore: true, Memory: "3G"}
+	}))
+	_, err := r.setup(api.SetupRequest{Recover: true, Memory: "2G"})
+	must(t, err)
+	for key, want := range map[string]string{"hardcore": "true", "white-list": "false"} {
+		if v, err := instance.Property(m.p.ServerDir, key); err != nil || v != want {
+			t.Errorf("%s=%q, %v", key, v, err)
+		}
+	}
+	if c, _, err := config.Load(m.p.Config); err != nil || c.Server.Memory != "2G" {
+		t.Errorf("memory: %+v, %v", c.Server, err)
+	}
+	if p := r.d.state.Get().PendingSetup; p != nil {
+		t.Errorf("still pending: %+v", p)
+	}
+}

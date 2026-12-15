@@ -281,17 +281,29 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			return api.Fail(http.StatusConflict, "setup.recover_configured", d.p.Config)
 		}
 		d.record(user, opSetup, "recover")
-		// A setup that never placed this server has nothing to write to it.
-		if err := d.savePendingSetup(nil); err != nil {
-			return err
-		}
 		warn := func(msgs ...i18n.Message) {
 			for _, m := range msgs {
 				on(api.Progress{Warning: m})
 			}
 		}
-		if err := d.createConfig(r.Memory, warn); err != nil {
-			return err
+		if c := d.pendingFor(); c != nil {
+			// The setup that placed this server did not write what it chose: that is
+			// written now, with the memory asked for here.
+			choices := *c
+			if r.Memory != "" {
+				choices.Memory = r.Memory
+			}
+			if err := d.writeChoices(&choices, warn); err != nil {
+				return err
+			}
+		} else {
+			// A setup that never placed this server has nothing to write to it.
+			if err := d.savePendingSetup(nil); err != nil {
+				return err
+			}
+			if err := d.createConfig(r.Memory, warn); err != nil {
+				return err
+			}
 		}
 		on(api.Progress{Step: i18n.Message{Key: "setup.step.recovered", Args: []string{d.p.Config}}})
 		on(api.Progress{Step: i18n.Message{Key: "setup.step.memory", Args: []string{d.memory()}}})
