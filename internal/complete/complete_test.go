@@ -178,6 +178,7 @@ var completions = []struct {
 	{line: "enchant Ana sharp", start: 12, want: []string{"minecraft:sharpness"}, all: true},
 	{line: "say ", start: 4, hint: "<message>"},
 	{line: "say hello wor", start: 10, hint: "<message>"},
+	{line: "say hello  wor", start: 11, hint: "<message>"},
 	{line: "zzz ", start: 4},
 	{line: "list zzz ", start: 9},
 }

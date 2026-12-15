@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Format is the form of Data. What was kept in another one is learnt again: it would
@@ -337,6 +338,9 @@ func (d *Data) Complete(line string, players []string) Result {
 	}
 	here := []place{{node: d.Root, used: 1}}
 	for _, w := range ws[:len(ws)-1] {
+		if !slices.ContainsFunc(here, func(p place) bool { return p.node.Shape != "rest" }) {
+			break // the rest of the line is all one argument
+		}
 		if w.text == "" { // two spaces: Minecraft does not take that
 			return r
 		}
@@ -416,7 +420,7 @@ var coordinate = regexp.MustCompile(`^[~^]?[-+]?[0-9]*\.?[0-9]*$`)
 // not taken for a player, so that what follows it is what follows coordinates.
 func (d *Data) next(here []place, w string) []place {
 	var next []place
-	isCoordinate := coordinate.MatchString(w)
+	isCoordinate := sync.OnceValue(func() bool { return coordinate.MatchString(w) })
 	for _, p := range here {
 		if !p.full() {
 			next = append(next, place{p.node, p.used + 1, p.redirects})
@@ -429,7 +433,7 @@ func (d *Data) next(here []place, w string) []place {
 		children := nonNil(n.Children)
 		literal := slices.IndexFunc(children, func(c *Node) bool { return c.Literal && c.Name == w })
 		for i, c := range children {
-			if literal == i || literal < 0 && !c.Literal && !(isCoordinate && (c.Values == "players" || c.Values == "entities")) {
+			if literal == i || literal < 0 && !c.Literal && !((c.Values == "players" || c.Values == "entities") && isCoordinate()) {
 				next = append(next, place{c, 1, redirects})
 			}
 		}
