@@ -632,12 +632,12 @@ func TestOnlyRegularFilesOfTheServer(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 	// What was listed as a file and then becomes a pipe must not hold anybody.
-	fo, err := openFolder(nil, m.dir)
+	fo, err := openFolder(t.Context(), m.dir)
 	must(t, err)
 	defer fo.close()
 	must(t, os.Remove(m.path(latestLog)))
 	must(t, syscall.Mkfifo(m.path(latestLog), 0o644))
-	if _, err := fo.open(nil, 0); err != errChanged {
+	if _, err := fo.open(t.Context(), 0); err != errChanged {
 		t.Errorf("a pipe: %v", err)
 	}
 

@@ -176,7 +176,7 @@ func (f *follower) start() (bool, error) {
 
 // anchor returns a cursor to a file, nil if it is empty.
 func (fo *folder) anchor(i int) (*Cursor, error) {
-	r, err := fo.open(nil, i)
+	r, err := fo.open(context.Background(), i)
 	if err != nil {
 		return nil, err
 	}

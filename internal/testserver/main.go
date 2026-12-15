@@ -308,6 +308,9 @@ func console(mode string, delay time.Duration) {
 			say("Server thread/INFO", "Unknown or incomplete command, see below for error")
 		}
 	}
+	if err := in.Err(); err != nil { // a line too long, or stdin cannot be read
+		fmt.Fprintln(os.Stderr, "testserver: console:", err)
+	}
 	// Minecraft goes on without its console. This does too, but not for long, so that
 	// nothing is left behind if the tests are killed.
 	time.Sleep(orphanLife)
