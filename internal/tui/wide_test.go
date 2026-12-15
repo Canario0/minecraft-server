@@ -30,7 +30,7 @@ func box(t *testing.T, r *rig) (x, y, w, h int) {
 // what it has; the keys stay at the foot. The Console takes all of it.
 func TestLargeTerminal(t *testing.T) {
 	t.Parallel()
-	for _, size := range [][2]int{{120, 40}, {200, 60}} {
+	for _, size := range [][2]int{{120, 40}, {200, 60}, {93, 30}, {121, 40}, {201, 60}} {
 		r := newRig(t, newService(), "es", size[0], size[1])
 		r.until("a status", r.m.online)
 		x, _, w, h := box(t, r)

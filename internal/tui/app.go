@@ -700,7 +700,7 @@ func (m *model) base() block {
 		parts = m.parts()
 		title, body = content(parts)
 	}
-	b.place(m.top(w-2*parts.margin), parts.margin)
+	b.place(m.top(m.full()), parts.margin)
 	for len(b.rows) < m.frameRow() {
 		b.add("")
 	}
@@ -711,7 +711,7 @@ func (m *model) base() block {
 	if m.snug() {
 		h2 = min(h2, contentRows(body))
 	}
-	b.place(m.look.frame(title, body, w-2*parts.margin, h2+2), parts.margin)
+	b.place(m.look.frame(title, body, m.full(), h2+2), parts.margin)
 	b.place(block{rows: parts.notices}, parts.margin)
 	for len(b.rows) < h-len(parts.keys.rows) {
 		b.add("") // the keys at the foot
@@ -779,13 +779,22 @@ func (m *model) margin() int {
 // boxWidth is the most a box is wide, but the Console's.
 const boxWidth = 90
 
+// full is how wide the box is, between the margins: never more than boxWidth outside
+// the Console, also where the terminal is an odd number of columns wide.
+func (m *model) full() int {
+	if m.screen != console && m.width > boxWidth+2 {
+		return boxWidth // the odd column, if there is one, is in the right margin
+	}
+	return m.width - 2*m.margin()
+}
+
 // snug reports whether a box is as tall as what it has, rather than as the terminal:
 // where it is larger than the usual 80x24. The keys stay at the foot of the terminal.
 func (m *model) snug() bool { return m.height > 24 && m.screen != console }
 
 func (m *model) parts() parts {
 	p := parts{margin: m.margin()}
-	full := m.width - 2*p.margin
+	full := m.full()
 	p.w = full - 4
 	gap := 0
 	if m.height >= roomy {
@@ -846,7 +855,7 @@ func (m *model) top(w int) block {
 // lastTab is the last that the arrows reach on the tabs: the state of the server, if it
 // fits.
 func (m *model) lastTab() screen {
-	for _, z := range m.top(m.width - 2*m.margin()).zones {
+	for _, z := range m.top(m.full()).zones {
 		if z.do == openMenu {
 			return screens
 		}

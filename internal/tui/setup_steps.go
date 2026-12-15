@@ -18,7 +18,7 @@ import (
 func (m *model) onboardingPage() block {
 	w, h := m.width, m.height
 	margin := m.margin()
-	full := w - 2*margin
+	full := m.full()
 	v := m.onboardingView()
 	tall := h >= roomy
 	var b block
