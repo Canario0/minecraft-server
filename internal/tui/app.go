@@ -16,6 +16,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -34,6 +35,7 @@ type Backend interface {
 	Logs(context.Context, *logs.Cursor, int) (logs.Page, error)
 	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)
 	Follow(context.Context, logs.Cursor, func(logs.Line) error) error
+	Completion(context.Context) (*complete.Data, error) // nil if the service has none yet
 }
 
 var _ Backend = (*api.Client)(nil)
@@ -88,6 +90,7 @@ type timing struct {
 	copied  time.Duration // that what to do if it cannot be pasted is shown
 	click   time.Duration // the most between the clicks of a double one
 	creep   time.Duration // between one step and the next while text is dragged past the edge
+	relearn time.Duration // between questions for the commands of the game while the service has none
 	// typing is the most between the keys of somebody who writes. What comes that soon
 	// after the 2 that opened the Console, and after each other, was not written for it.
 	typing time.Duration
@@ -158,7 +161,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 			poll: 2 * time.Second, busy: 500 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
 			answer: 700 * time.Millisecond, typing: 300 * time.Millisecond, call: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
-			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond,
+			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond, relearn: 30 * time.Second,
 		},
 	}
 	m.console = newConsole(p)
@@ -260,7 +263,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.quit()
 	case beatMsg:
 		m.beating = false
-	case feedMsg, olderMsg, restartMsg, sentMsg:
+	case feedMsg, olderMsg, restartMsg, sentMsg, completionMsg:
 		return m.console.update(m, msg)
 	}
 	return nil
@@ -311,14 +314,15 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 func (m *model) setStatus(st api.Status) tea.Cmd {
 	started := m.phase() != supervisor.Running || !m.st.Since.Equal(st.Since)
 	m.st, m.known, m.err, m.failures = st, true, nil, 0
+	other := m.console.otherGame(m, st.GameVersion)
 	if m.phase() != supervisor.Running {
 		m.players.forget()
-		return nil
+		return other
 	}
 	if started {
 		m.players.forget()
 	}
-	return m.askPlayers(started)
+	return tea.Batch(other, m.askPlayers(started))
 }
 
 // online reports whether what is known of the server can be shown. One failure alone
@@ -385,6 +389,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.popup != nil {
 		return m.popupPressed(name)
 	}
+	if c := &m.console; c.comp.cycling() && name != escKey && consoleKeys.action(name) != completeLine {
+		c.comp.close() // whatever else is pressed keeps the candidate that is written
+	}
 	if a := everywhereKeys.action(name); a != none {
 		return m.do(a)
 	}
@@ -420,6 +427,8 @@ func (m *model) escape() (a action, label string) {
 	switch {
 	case m.tabbing:
 		return leaveTabs, m.p.T("tui.back")
+	case m.screen == console && c.comp.cycling():
+		return undoCompletion, m.p.T("tui.undo")
 	case m.screen == console && c.filtering:
 		return editFilter, m.p.T("tui.cancel")
 	case m.screen == console && len(c.log.lines) > 0 && !c.log.atEnd():

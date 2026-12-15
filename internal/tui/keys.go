@@ -35,7 +35,9 @@ const (
 	rowsUp
 	rowsDown
 	scrollToEnd
-	nothing // a key that is kept for later
+	completeLine    // the word under the cursor, or the next candidate
+	chooseCandidate // with a click: which one is the button of its zone
+	undoCompletion  // the word as it was before Tab
 )
 
 // binding is a key. Keys are the same in every language: only the words next to them
@@ -109,8 +111,8 @@ var (
 		{"end", "End", scrollToEnd},
 		{"ctrl+end", "^End", scrollToEnd},
 		{"shift+tab", "Shift+Tab", goToTabs},
-		{"tab", "Tab", nothing}, // it will complete commands
-		{"\t", "Tab", nothing},  // the same, if the terminal sends its text
+		{"tab", "Tab", completeLine}, // it never leaves the Console: Shift+Tab does
+		{"\t", "Tab", completeLine},  // the same, if the terminal sends its text
 	}
 )
 

@@ -197,6 +197,9 @@ func (m *model) mouseDown(x, y int) tea.Cmd {
 		s.clicks, s.clicked = before.clicks+1, before.clicked
 	} else {
 		m.armed = m.arm(page.at(x, y))
+		if a := m.armed.do; a != chooseCandidate && a != undoCompletion {
+			m.console.comp.close() // as with a key: the candidate that is written stays
+		}
 		if m.armed.do != none {
 			return cmd
 		}
@@ -243,8 +246,12 @@ func (m *model) mouseUp(x, y int) tea.Cmd {
 		if m.arm(page.at(x, y)) != a {
 			return nil
 		}
-		if a.do == pressButton {
+		switch a.do {
+		case pressButton:
 			return m.press(a.button)
+		case chooseCandidate:
+			m.console.pick(a.button)
+			return nil
 		}
 		return m.do(a.do)
 	}

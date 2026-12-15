@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -47,7 +48,8 @@ type service struct {
 	outcome string          // what a kill says instead, if it is not empty
 	asked   []api.StopOptions
 	cancels []string
-	epoch   string // the name of the log; the cursors of another one are stale
+	epoch   string         // the name of the log; the cursors of another one are stale
+	tree    *complete.Data // what completes the commands; nil if there is none yet
 }
 
 func newService() *service {
@@ -172,6 +174,16 @@ func (s *service) Kill(ctx context.Context, o api.KillOptions) (api.Killed, erro
 
 func (s *service) Command(ctx context.Context, line string) ([]string, error) {
 	return nil, s.do(ctx, "command "+line)
+}
+
+func (s *service) Completion(context.Context) (*complete.Data, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "completion")
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.tree, nil
 }
 
 func (s *service) Logs(ctx context.Context, before *logs.Cursor, n int) (logs.Page, error) {
@@ -399,6 +411,8 @@ func press(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyPgDown}
 	case "end":
 		return tea.KeyPressMsg{Code: tea.KeyEnd}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	}
 	if c, ok := strings.CutPrefix(name, "ctrl+"); ok {
 		return tea.KeyPressMsg{Code: rune(c[0]), Mod: tea.ModCtrl}

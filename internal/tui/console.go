@@ -53,6 +53,8 @@ type consoleScreen struct {
 	// What was being sent the last time, and what went wrong while leaving.
 	current string
 	failed  []string
+
+	comp completion // Tab
 }
 
 type (
@@ -94,10 +96,11 @@ func (c *consoleScreen) paint() {
 
 // open starts following the log the first time.
 func (c *consoleScreen) open(m *model) tea.Cmd {
+	ask := c.askCompletion(m) // so that the bar can say whether Tab completes
 	if c.feed != nil || c.loaded {
-		return nil
+		return ask
 	}
-	return c.follow(m, nil)
+	return tea.Batch(ask, c.follow(m, nil))
 }
 
 // follow goes on from a place, or starts again from the end if it is nil.
@@ -175,6 +178,8 @@ func (c *consoleScreen) update(m *model, msg tea.Msg) tea.Cmd {
 		if msg.feed == c.feed && (msg.feed != nil || c.resting) {
 			return c.follow(m, msg.from)
 		}
+	case completionMsg:
+		return c.gotCompletion(m, msg)
 	case sentMsg:
 		if m.left {
 			return nil
@@ -269,6 +274,7 @@ func (c *consoleScreen) edit(msg tea.Msg) (cmd tea.Cmd) {
 }
 
 func (c *consoleScreen) paste(m *model, text string) tea.Cmd {
+	c.comp.close()
 	text = logs.Sanitize(strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), " "))
 	if len(text)+len(c.input.Value()) > maxCommand {
 		m.fail(api.Fail(0, "api.too_large")) // a command cut short could be another one
@@ -343,6 +349,10 @@ func (c *consoleScreen) do(m *model, a action) tea.Cmd {
 		return c.scroll(m, someRows)
 	case scrollToEnd:
 		return c.toEnd(m)
+	case completeLine:
+		return c.completeLine(m)
+	case undoCompletion:
+		c.undo()
 	}
 	return nil
 }
@@ -455,7 +465,12 @@ func (c *consoleScreen) hints(m *model) []hint {
 	if c.filtering {
 		return append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply"))}, append(hints, level, tabs, server, alwaysKeys.hint(quit, m.p.T("tui.quit")), mouse)...)
 	}
-	return append(hints, tabs,
+	if c.comp.data != nil {
+		hints = append(hints, tabs, consoleKeys.hint(completeLine, m.p.T("tui.complete")))
+	} else {
+		hints = append(hints, tabs)
+	}
+	return append(hints,
 		hint{consoleKeys.pair(rowsUp, rowsDown), m.p.T("tui.scroll"), rowsUp},
 		consoleKeys.hint(previousLine, m.p.T("tui.previous")), consoleKeys.hint(editFilter, m.p.T("tui.filter")),
 		server, alwaysKeys.hint(quit, m.p.T("tui.quit")), level, mouse,
@@ -516,7 +531,10 @@ func (c *consoleScreen) view(m *model, w, h int) (title string, b block) {
 		b.add("")
 	}
 	b.crop(h - 2)
-	if h >= 2 {
+	switch {
+	case h >= 2 && c.comp.cycling():
+		b.place(c.candidates(m, w), 0)
+	case h >= 2:
 		b.place(c.divider(m, w), 0)
 	}
 	b.place(c.prompt(m, w), 0)
