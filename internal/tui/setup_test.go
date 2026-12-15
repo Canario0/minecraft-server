@@ -100,7 +100,7 @@ func TestNothingBeforeInstall(t *testing.T) {
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
 	r.toSummary()
-	r.keys("space", "tab", "tab")
+	r.keys("space", "tab")
 	r.keys("ctrl+c")
 	r.until("it leaves", func() bool { return r.quit })
 	if n := r.setups(s); n != 0 {
@@ -254,7 +254,7 @@ func TestOnboardingMouse(t *testing.T) {
 	}
 	r.keys("enter")
 	r.step(5, 5)
-	r.keys("tab", "tab", "enter")
+	r.keys("tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Loader = "paper"
@@ -342,7 +342,7 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.keys("enter", "enter")
 	r.step(5, 5)
 	r.shows("Fabric 26.4-rc-1, 14 GB of memory · test version")
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Version, want.Unstable = "26.4-rc-1", true
@@ -360,10 +360,7 @@ func TestOnboardingTestVersionWritten(t *testing.T) {
 	r.keys("enter")
 	r.shows("Other…")
 	r.keys("down", "down")
-	r.types("26.4-rc-2") // moving over it does not choose it: nothing is written
-	r.hides("26.4-rc-2")
-	r.keys("space")
-	r.types("26.4-rc-2")
+	r.types("26.4-rc-2") // with the focus on Other, it is written there
 	r.keys("enter")
 	r.shows("26.4-rc-2 is a test version; to choose it, mark “Include test versions”.")
 	r.step(2, 5)
@@ -387,7 +384,7 @@ func TestOnboardingProgress(t *testing.T) {
 			}
 			r := newRig(t, s, "en", 80, 24)
 			r.toSummary()
-			r.keys("space", "tab", "tab", "enter")
+			r.keys("space", "tab", "enter")
 			r.shows("Installing", "✓ Creating a Fabric server for Minecraft 26.3", "✓ Downloading the Fabric launcher",
 				"✓ Downloading the Minecraft server", "! the disk is almost full", "● Putting the files in place",
 				"It goes on in the service even if you close this.")
@@ -424,7 +421,7 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	s.waits["setup"] = make(chan struct{})
 	r := newRig(t, s, "en", 80, 24)
 	r.toSummary()
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("space", "tab", "enter")
 	r.shows("● Creating a Fabric server")
 	r.keys("ctrl+c")
 	r.until("it leaves", func() bool { return r.quit })
@@ -473,7 +470,7 @@ func TestOnboardingSmallTerminal(t *testing.T) {
 	r.step(5, 5)
 	r.fits(80, 24)
 	x, y := r.find("Install")
-	r.keys("space", "tab", "tab")
+	r.keys("space", "tab")
 	for _, size := range [][2]int{{40, 10}, {1, 1}, {0, 0}, {20, 8}, {79, 15}} {
 		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		r.text()
@@ -549,7 +546,7 @@ func TestOnboardingNoColor(t *testing.T) {
 	r.keys("tab")
 	r.shows("[ Install ]")
 	check()
-	r.keys("shift+tab")
+	r.keys("tab")
 	r.shows("[ Back ]")
 	check()
 }
@@ -616,7 +613,7 @@ func TestForeignAndRecover(t *testing.T) {
 	if r.says("EULA") {
 		t.Errorf("an EULA to recover:\n%s", r.text())
 	}
-	r.keys("tab", "enter")
+	r.keys("enter") // nothing to mark: the focus is on Recover
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	if got := s.requests(); got[0] != (api.SetupRequest{Recover: true, Memory: "13G"}) {
 		t.Errorf("%+v", got[0])
@@ -638,7 +635,7 @@ func TestOnboardingInterrupted(t *testing.T) {
 	r.pass(time.Second) // the Enter that started again was held
 	r.toSummary()
 	r.shows("First it removes what the interrupted installation left, and nothing else.")
-	r.keys("space", "tab", "tab", "enter")
+	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 }
 
@@ -703,7 +700,7 @@ func TestOnboardingFocusInSight(t *testing.T) {
 		sees("☐ I", "Space mark")
 		r.keys("tab")
 		sees("Install", "Enter install")
-		r.keys("shift+tab")
+		r.keys("tab")
 		sees("Back", "Enter back")
 		r.keys("esc") // from the buttons, back to the step
 		sees("☐ I", "Space mark")
@@ -835,30 +832,67 @@ func TestScrollWhereNothingHasTheFocus(t *testing.T) {
 	}
 }
 
-// PgUp and PgDn move the step away from the focus. The next key that moves the focus
-// brings it back, and does nothing else: what it would act on was not seen.
-func TestPageAwayFromTheFocus(t *testing.T) {
+// Where something takes the focus, PgUp and PgDn move it a page, as in the settings: the
+// step scrolls to it, and never away from it. Nothing is chosen on the way.
+func TestPageMovesTheFocus(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 40, 10)
 	r.step(1, 5)
 	r.keys("enter")
 	r.step(2, 5)
-	r.shows("● 26.3")
-	at, choice := r.m.ob.at, r.m.ob.choice
-	r.keys("pgdown", "pgdown")
-	r.shows("mcsctl will never change it")
-	r.hides("26.3")
-	r.hides("Enter next")
-	r.keys("down")
-	r.shows("26.3")
-	if r.m.ob.at != at || r.m.ob.choice != choice {
-		t.Errorf("the key acted: %+v %d", r.m.ob.at, r.m.ob.choice)
+	choice := r.m.ob.choice
+	r.keys("pgdown", "pgdown", "pgdown")
+	if f := r.m.ob.focused(r.m); f.kind != fieldTests || r.m.ob.hidden {
+		t.Errorf("on %+v, hidden %v", f, r.m.ob.hidden)
 	}
-	r.keys("pgdown", "enter")
-	r.step(2, 5)
-	if r.m.ob.choice != choice {
-		t.Errorf("Enter chose what was not seen: %d", r.m.ob.choice)
+	r.shows("Include test versions")
+	r.keys("pgup", "pgup", "pgup")
+	if f := r.m.ob.focused(r.m); f.kind != fieldList || f.option != 0 || r.m.ob.choice != choice {
+		t.Errorf("on %+v, choice %d", f, r.m.ob.choice)
+	}
+	r.shows("26.3")
+}
+
+// On the box of the test versions, Tab and Enter go on with the version chosen, and
+// Enter on Other, with nothing written in it, keeps it.
+func TestOnWithTheChosenVersion(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		for _, size := range [][2]int{{80, 24}, {40, 10}} {
+			s := newSetupService()
+			r := newRig(t, s, lang, size[0], size[1])
+			at := func(n int) {
+				t.Helper()
+				r.until(fmt.Sprint("step ", n), func() bool { return r.m.ob != nil && r.m.ob.base != nil && r.m.ob.step == n-1 })
+			}
+			at(1)
+			r.keys("enter")
+			at(2)
+			r.keys("down", "enter") // 26.2
+			at(2)                   // it is chosen: Enter goes on only once the plan is known
+			r.until("the plan", func() bool { return r.m.ob.planning == nil })
+			at(3)
+			r.keys("esc")
+			at(2)
+			r.keys("down", "enter") // from 26.2 to Other, with nothing written
+			if v := r.m.ob.version(); v != "26.2" {
+				t.Fatalf("%s %v: Enter on Other dropped the version: %q", lang, size, v)
+			}
+			r.keys("down") // the box
+			rows := strings.Split(r.text(), "\n")
+			bar := strings.Join(strings.Fields(rows[len(rows)-1]), " ")
+			if way := map[string]string{"en": "Tab", "es": "Tab"}[lang]; !strings.Contains(bar, way+" ") || !strings.Contains(bar, map[string]string{"en": "Next", "es": "Seguir"}[lang]) {
+				t.Errorf("%s %v: no way on in %q", lang, size, bar)
+			}
+			r.keys("tab")
+			r.pass(time.Second)
+			r.keys("enter")
+			at(3)
+			if v := r.m.ob.version(); v != "26.2" {
+				t.Errorf("%s %v: it went on with %q", lang, size, v)
+			}
+		}
 	}
 }
 
@@ -889,5 +923,81 @@ func TestInstalledAt40x10(t *testing.T) {
 			r.keys("enter")
 		}
 		r.until("the summary", func() bool { return r.m.screen == summary })
+	}
+}
+
+// The two rows of buttons go the same way: Tab enters on the first, the one that goes on,
+// and goes to the next; Shift+Tab goes back the same way, to where the focus came from.
+func TestButtonRowsGoTheSameWay(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	r := newRig(t, s, "en", 80, 24)
+	r.toSummary()
+	r.keys("tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
+		t.Errorf("Tab enters on %v", f.kind)
+	}
+	r.keys("tab", "tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldBack {
+		t.Errorf("Tab goes on to %v", f.kind)
+	}
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
+		t.Errorf("Shift+Tab goes back to %v", f.kind)
+	}
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldEULA {
+		t.Errorf("Shift+Tab leaves for %v", f.kind)
+	}
+
+	st := inSettings(t, newService(), "en", 80, 24)
+	st.toSetting("difficulty")
+	st.keys("right", "tab")
+	if b := st.m.settings.button; b != saveButton {
+		t.Errorf("Tab enters on %d", b)
+	}
+	st.keys("tab", "tab")
+	if b := st.m.settings.button; b != discardButton {
+		t.Errorf("Tab goes on to %d", b)
+	}
+	st.keys("shift+tab")
+	if b := st.m.settings.button; b != saveButton {
+		t.Errorf("Shift+Tab goes back to %d", b)
+	}
+	st.keys("shift+tab")
+	if b := st.m.settings.button; b != noButton || st.m.settings.focus != "difficulty" {
+		t.Errorf("Shift+Tab leaves for %d %s", b, st.m.settings.focus)
+	}
+}
+
+// While the versions are read, the box below them has the focus for now; once they come
+// the focus is on the version chosen, not left on the box.
+func TestFocusWaitsForTheList(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	hold := make(chan struct{})
+	s.options = func(loader string, unstable bool) (api.SetupOptions, error) {
+		if loader == "paper" {
+			select {
+			case <-hold:
+			case <-t.Context().Done():
+			}
+		}
+		return usualOptions(loader, unstable), nil
+	}
+	r := newRig(t, s, "en", 80, 24)
+	r.step(1, 5)
+	r.keys("down", "enter") // Paper, whose versions are not known yet
+	r.step(2, 5)
+	if r.m.ob.list() != nil {
+		t.Fatal("the versions are there already")
+	}
+	if f := r.m.ob.focused(r.m); f.kind != fieldTests {
+		t.Errorf("while it reads, on %v", f.kind)
+	}
+	close(hold)
+	r.until("the versions", func() bool { return r.m.ob.list() != nil })
+	if f := r.m.ob.focused(r.m); f.kind != fieldList || f.option != r.m.ob.choice {
+		t.Errorf("on %+v, the choice is %d", f, r.m.ob.choice)
 	}
 }

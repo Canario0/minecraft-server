@@ -176,7 +176,7 @@ func places(t *testing.T) []place {
 		{name: "step 4, hardcore", setup: true, first: "Space", reach: step(3, "down", "down", "down")},
 		{name: "step 5", setup: true, first: "Space", reach: step(4)},
 		{name: "step 5, Install", setup: true, first: "Enter", reach: step(4, "tab")},
-		{name: "step 5, Back", setup: true, first: "Enter", reach: step(4, "tab", "shift+tab")},
+		{name: "step 5, Back", setup: true, first: "Enter", reach: step(4, "tab", "tab")},
 		{name: "loading", setup: true, nofocus: true, serve: func(s *service) {
 			s.options = func(string, bool) (api.SetupOptions, error) {
 				<-t.Context().Done()
@@ -291,6 +291,33 @@ func TestControlsAreConsistent(t *testing.T) {
 						t.Errorf("Ctrl+C is not the last in %q", bar)
 					}
 					r.fits(size[0], size[1])
+
+					// On every step of the onboarding the bar names the way on, right after
+					// the key for the focus: Enter where it goes on, or Tab to the button.
+					if screen == onboarding && popup == nil && r.m.onboardingView() == viewForm {
+						hints := r.m.onboardingHints(viewForm, r.m.ob.hidden)
+						// In colour and without it, where the keys are parted by more room.
+						plainRows := strings.Split(r.plain(), "\n")
+						plainBar := strings.Join(strings.Fields(plainRows[len(plainRows)-1]), " ")
+						named := func(h hint) bool {
+							in := func(bar string) bool {
+								return strings.Contains(bar, h.key+" "+h.label) || h.short != "" && strings.Contains(bar, h.key+" "+h.short)
+							}
+							return in(bar) && in(plainBar)
+						}
+						onward := func(h hint) bool {
+							switch h.do {
+							case setupNext:
+								return h.label != r.m.p.T("tui.back")
+							case setupZone, setupLess:
+								return h.keep
+							}
+							return false
+						}
+						if !slices.ContainsFunc(hints[:min(2, len(hints))], func(h hint) bool { return onward(h) && named(h) }) {
+							t.Errorf("no way on in %q, or without colour in %q", bar, plainBar)
+						}
+					}
 
 					// The focus is seen: the cursor where letters are written, else what is
 					// marked. A pop-up begins on a harmless button, and is red only if its

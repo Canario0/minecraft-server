@@ -61,11 +61,9 @@ func (m *model) onboardingPage() block {
 		}
 		frame = max(2, h-len(b.rows)-gap-len(keys.rows))
 		title, body = m.onboardingBody(v, full-4, frame-2)
-		// It scrolls to what has the focus, unless PgUp or PgDn have moved it; and where
-		// nothing has it, only with them and ↑↓.
-		paged := m.ob != nil && m.ob.paged
+		// It scrolls to what has the focus; where nothing has it, with ↑↓ and PgUp/PgDn.
 		all := len(body.rows)
-		body = m.scroll(body, frame-2, &top, focusing(v) && !paged)
+		body = m.scroll(body, frame-2, &top, focusing(v))
 		if m.ob != nil {
 			m.ob.rows, m.ob.overflow = frame-2, all > frame-2
 		}
@@ -119,11 +117,8 @@ func focusing(v onboardingView) bool {
 // always there. If what has the focus is hidden, nothing that acts on it is.
 func (m *model) onboardingHints(v onboardingView, hidden bool) []hint {
 	hints := m.stepHints(v, hidden)
-	if o := m.ob; o != nil && o.overflow { // before how to leave, which is the last
-		key := setupKeys.shown(setupPageUp) + "/" + setupKeys.shown(setupPageDn)
-		if !focusing(v) {
-			key = setupKeys.pair(setupUp, setupDown) + " " + key
-		}
+	if o := m.ob; o != nil && o.overflow && !focusing(v) { // before how to leave, which is the last
+		key := setupKeys.pair(setupUp, setupDown) + " " + setupKeys.shown(setupPageUp) + "/" + setupKeys.shown(setupPageDn)
 		scroll := hint{key: key, label: m.p.T("tui.scroll"), do: setupPageDn}
 		hints = append(hints[:len(hints)-1], scroll, hints[len(hints)-1])
 	}
@@ -163,22 +158,39 @@ func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 	var hints []hint
 	f := o.focused(m)
 	next := m.p.T("tui.setup.next")
+	// The way on is named right after the key for the focus: Tab, to the button that goes
+	// on, or from Back, ← to it. Where they do not fit, the names of the buttons alone.
+	onward, button := m.p.T("tui.setup.to_next"), m.p.T("tui.setup.next_button")
+	switch {
+	case o.current(m) == stepSummary && m.recovering():
+		onward, button = m.p.T("tui.setup.to_recover"), m.p.T("tui.setup.recover")
+	case o.current(m) == stepSummary:
+		onward, button = m.p.T("tui.setup.to_install"), m.p.T("tui.setup.install")
+	}
+	way := setupKeys.hint(setupZone, onward).kept()
+	if f.kind == fieldBack {
+		way = setupKeys.hint(setupLess, onward).kept()
+	}
+	way.short = button
 	switch {
 	case hidden:
 	case f.kind == fieldList:
-		hints = append(hints, enter(next), setupKeys.hint(setupToggle, m.p.T("tui.popup.choose")))
+		hints = append(hints, enter(next), way, setupKeys.hint(setupToggle, m.p.T("tui.popup.choose")))
 	case f.kind == fieldSlider:
-		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept(), enter(next))
+		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept(), way,
+			setupKeys.hint(setupNext, next)) // the way on is named already
 	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA: // Enter marks it too
-		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept())
+		hints = append(hints, setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept(), way)
 	case f.kind == fieldBack:
-		hints = append(hints, enter(m.p.T("tui.back")))
+		hints = append(hints, enter(m.p.T("tui.back")), way)
+	case f.kind == fieldInstall && o.current(m) != stepSummary:
+		hints = append(hints, enter(next))
 	case f.kind == fieldInstall && m.recovering():
 		hints = append(hints, enter(m.p.T("tui.setup.recover_short")))
 	case f.kind == fieldInstall:
 		hints = append(hints, enter(m.p.T("tui.setup.install_short")))
-	default:
-		hints = append(hints, enter(next))
+	default: // a field to write in
+		hints = append(hints, enter(next), way)
 	}
 	all := o.fields(m)
 	switch {
@@ -187,13 +199,10 @@ func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 	case o.step > 0:
 		hints = append(hints, setupKeys.hint(setupBack, m.p.T("tui.setup.step_before")))
 	}
-	if f.onButtons() {
+	if f.onButtons() && o.hasBack() {
 		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.popup.choose"), do: setupMore})
-	} else if len(all) > 1 {
+	} else if !f.onButtons() && len(all) > 1 {
 		hints = append(hints, hint{key: setupKeys.pair(setupUp, setupDown), label: m.p.T("tui.move"), do: setupDown})
-	}
-	if o.hasButtons(m) && !f.onButtons() {
-		hints = append(hints, setupKeys.hint(setupZone, m.p.T("tui.setup.to_install")).kept())
 	}
 	return append(hints, setupKeys.hint(toggleMouse, m.mouseLabel()), leave)
 }
@@ -296,7 +305,23 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 		title, step = m.p.T("tui.setup.summary"), m.summaryStep(w)
 	}
 	b.place(step, 0)
+	if o.current(m) != stepSummary { // the last step draws its own, after what it says
+		b.add("")
+		b.place(m.stepButtons(m.p.T("tui.setup.next_button"), true, w), 0)
+	}
 	return title, b
+}
+
+// stepButtons are those of a step: the one that goes on first, and Back after it, as the
+// buttons of the draft in the settings.
+func (m *model) stepButtons(label string, enabled bool, w int) block {
+	o := m.ob
+	f := o.focused(m)
+	all := []setupButton{{label, clickInstall, f.kind == fieldInstall, enabled}}
+	if o.hasBack() {
+		all = append(all, setupButton{m.p.T("tui.setup.back"), clickBack, f.kind == fieldBack, true})
+	}
+	return m.buttonRow(all, w)
 }
 
 // item draws something that can be chosen, with the focus or not. Without colours the
@@ -473,8 +498,12 @@ func (m *model) versionStep(w int) (b block) {
 				note = m.look.yellow.Render(m.p.T("tui.setup.test"))
 			}
 			focused := f.is(field{kind: fieldList, option: i})
-			if c.version == "" && !c.retry && i == o.choice {
-				m.input(&b, i, &o.other, "● "+pad(label, size)+" ", focused, w)
+			if c.other() && (i == o.choice || focused) { // where the version is written
+				mark := "○ "
+				if i == o.choice {
+					mark = "● "
+				}
+				m.input(&b, i, &o.other, mark+pad(label, size)+" ", focused, w)
 				continue
 			}
 			m.option(&b, i, i == o.choice, focused, label, size, note, w)
@@ -597,10 +626,7 @@ func (m *model) summaryStep(w int) (b block) {
 		b.add("")
 		m.dimRows(&b, m.p.T("tui.setup.nothing_yet"), w)
 		b.add("")
-		b.place(m.buttonRow([]setupButton{
-			{m.p.T("tui.setup.back"), clickBack, f.kind == fieldBack, true},
-			{m.p.T("tui.setup.recover"), clickInstall, f.kind == fieldInstall, true},
-		}, w), 0)
+		b.place(m.stepButtons(m.p.T("tui.setup.recover"), true, w), 0)
 		return b
 	}
 	p := o.planned()
@@ -645,10 +671,7 @@ func (m *model) summaryStep(w int) (b block) {
 		}
 	}
 	b.add("")
-	b.place(m.buttonRow([]setupButton{
-		{m.p.T("tui.setup.back"), clickBack, f.kind == fieldBack, true},
-		{m.p.T("tui.setup.install"), clickInstall, f.kind == fieldInstall, o.ready(m)},
-	}, w), 0)
+	b.place(m.stepButtons(m.p.T("tui.setup.install"), o.ready(m), w), 0)
 	return b
 }
 

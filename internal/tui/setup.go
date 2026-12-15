@@ -21,22 +21,23 @@ type onboardingScreen struct {
 	lists map[listKey]*versionList // what the service has said, for each loader
 	base  *api.SetupOptions        // the first answer, for what does not depend on the loader
 
-	step     int
-	at       field // what has the focus
-	before   field // what had it in the step before going to its buttons
-	top      int   // the first row seen, when not all of them fit
-	loader   string
-	choice   int  // of the versions shown; the last one is Other
-	tests    bool // the test versions are shown too
-	other    textinput.Model
-	memory   int  // GB
-	moved    bool // the person has changed it
-	open     bool
-	admin    textinput.Model
-	hardcore bool
-	eula     bool
-	problem  string // what is wrong with what the focus is on
-	hint     string // what to do to go on
+	step        int
+	at          field // what has the focus
+	before      field // what had it in the step before going to its buttons
+	top         int   // the first row seen, when not all of them fit
+	loader      string
+	choice      int  // of the versions shown; the last one is Other
+	beforeOther int  // the one before Other, for when what is written in it is emptied
+	tests       bool // the test versions are shown too
+	other       textinput.Model
+	memory      int  // GB
+	moved       bool // the person has changed it
+	open        bool
+	admin       textinput.Model
+	hardcore    bool
+	eula        bool
+	problem     string // what is wrong with what the focus is on
+	hint        string // what to do to go on
 
 	plan     *api.SetupPlan // of the version that was chosen
 	planFor  planKey
@@ -47,7 +48,6 @@ type onboardingScreen struct {
 	watched  bool      // the installation of somebody else has been seen
 	ended    string    // what happened to it, if it ended without a server
 	hidden   bool      // what has the focus did not fit the last time it was drawn
-	paged    bool      // PgUp or PgDn has moved the text away from the focus
 	rows     int       // how many rows of the step were seen, the last time
 	overflow bool      // and whether there were more
 }
@@ -250,7 +250,7 @@ func (o *onboardingScreen) fields(m *model) []field {
 		}
 	case stepVersion:
 		for i, c := range o.choices() {
-			all = append(all, field{kind: fieldList, option: i, texts: c.version == "" && !c.retry && i == o.choice})
+			all = append(all, field{kind: fieldList, option: i, texts: c.other()}) // with the focus, it is written in
 		}
 		all = append(all, field{kind: fieldTests})
 	case stepMemory:
@@ -265,8 +265,12 @@ func (o *onboardingScreen) fields(m *model) []field {
 	return all
 }
 
-// hasButtons reports whether the step has buttons: only the last one does.
-func (o *onboardingScreen) hasButtons(m *model) bool { return o.current(m) == stepSummary }
+// hasButtons reports whether the step has buttons: every step has the one that goes on,
+// Next or Install, first, and Back after it from the second step.
+func (o *onboardingScreen) hasButtons(m *model) bool { return true }
+
+// hasBack reports whether the step has a Back button.
+func (o *onboardingScreen) hasBack() bool { return o.step > 0 }
 
 // focused is what has the focus. If that is not there any more, as an option of a list
 // that has changed, it is another of the same kind; if there is none, as while the list
@@ -300,7 +304,7 @@ func (o *onboardingScreen) slot(m *model, f field) int {
 
 // arrive puts the focus where a step begins: on what is chosen in it, if it is a list.
 func (o *onboardingScreen) arrive(m *model) {
-	o.top, o.problem, o.hint, o.paged = 0, "", "", false
+	o.top, o.problem, o.hint = 0, "", ""
 	o.at = field{kind: fieldList, option: o.chosen(m)}
 	// A list that is being read still gets the focus when it comes, not the box below it.
 	if all := o.fields(m); len(all) > 0 && !slices.Contains([]stepKind{stepType, stepVersion, stepAccess}, o.current(m)) {
@@ -325,8 +329,9 @@ func (o *onboardingScreen) chosen(m *model) int {
 }
 
 // pick chooses an option of the list of the step. Only Space, Enter and a click do:
-// moving the focus over it does not.
-func (o *onboardingScreen) pick(m *model, option int) {
+// moving the focus over it does not. Other, with nothing written in it, is not chosen:
+// the version chosen before stays, and it says to write one. It reports whether it chose.
+func (o *onboardingScreen) pick(m *model, option int) bool {
 	o.problem = ""
 	switch o.current(m) {
 	case stepType:
@@ -334,9 +339,28 @@ func (o *onboardingScreen) pick(m *model, option int) {
 			o.loader = all[option]
 		}
 	case stepVersion:
+		if all := o.choices(); option < len(all) && all[option].other() && strings.TrimSpace(o.other.Value()) == "" {
+			o.problem = m.p.T("tui.setup.write_version")
+			return false
+		}
 		o.choice = option
 	case stepAccess:
 		o.open = option == 1
+	}
+	return true
+}
+
+// wrote follows what is written in Other: with something in it, Other is the version
+// chosen; emptied, the one chosen before it is again.
+func (o *onboardingScreen) wrote() {
+	all := o.choices()
+	other := slices.IndexFunc(all, choice.other)
+	switch written := strings.TrimSpace(o.other.Value()) != ""; {
+	case other < 0:
+	case written && o.choice != other:
+		o.beforeOther, o.choice = o.choice, other
+	case !written && o.choice == other:
+		o.choice = min(o.beforeOther, other)
 	}
 }
 
@@ -345,6 +369,9 @@ type choice struct {
 	version string // empty for Other and for asking again
 	retry   bool
 }
+
+// other reports whether it is Other, where a version is written.
+func (c choice) other() bool { return c.version == "" && !c.retry }
 
 // choices are the newest versions and Other, or, if they could not be listed, asking
 // again and Other.
@@ -414,23 +441,17 @@ func (m *model) onboardingAct(a action) tea.Cmd {
 	switch a {
 	case toggleMouse:
 		return m.do(a)
-	case setupPageUp, setupPageDn:
-		o.paged = true
-		o.top = max(0, o.top+map[action]int{setupPageUp: -page, setupPageDn: page}[a]) // and at most the end, once drawn
-		return nil
-	case setupUp, setupDown:
-		if !focusing(v) { // with nothing to focus, they move the text
-			o.top = max(0, o.top+map[action]int{setupUp: -1, setupDown: 1}[a])
+	case setupPageUp, setupPageDn, setupUp, setupDown:
+		if !focusing(v) { // with nothing to focus, they move the text; else they move the focus
+			o.top = max(0, o.top+map[action]int{setupPageUp: -page, setupPageDn: page, setupUp: -1, setupDown: 1}[a]) // and at most the end, once drawn
 			return nil
 		}
 	}
 	switch a {
-	case setupUp, setupDown, setupLess, setupMore, setupToggle, setupNext, setupZone, setupUnzone:
+	case setupUp, setupDown, setupPageUp, setupPageDn, setupLess, setupMore, setupToggle, setupNext, setupZone, setupUnzone:
 		if m.focusHidden() {
-			o.paged = false // the first key goes back to what has the focus
-			return nil      // and does not act on it, as it is not on the screen
+			return nil // what it would act on, or go to, is not on the screen
 		}
-		o.paged = false
 	}
 	switch v {
 	case viewForm:
@@ -467,6 +488,7 @@ func (o *onboardingScreen) edit(m *model, msg tea.Msg) (cmd tea.Cmd) {
 		return cmd
 	}
 	o.other, cmd = o.other.Update(msg)
+	o.wrote()
 	return cmd
 }
 
@@ -485,15 +507,11 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 	o := m.ob
 	f := o.focused(m)
 	switch a {
-	case setupUp, setupDown:
+	case setupUp, setupDown, setupPageUp, setupPageDn:
 		if all := o.fields(m); !f.onButtons() && len(all) > 0 {
-			i := max(0, o.slot(m, f))
-			if a == setupUp {
-				i = max(0, i-1)
-			} else {
-				i = min(len(all)-1, i+1)
-			}
-			o.at = all[i]
+			page := max(1, (o.rows-2)/2) // a page of fields, as in the settings
+			i := max(0, o.slot(m, f)) + map[action]int{setupUp: -1, setupDown: 1, setupPageUp: -page, setupPageDn: page}[a]
+			o.at = all[max(0, min(len(all)-1, i))]
 		}
 	case setupLess, setupMore:
 		switch f.kind {
@@ -502,8 +520,10 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 			o.moved = true
 		case fieldTests, fieldHardcore, fieldEULA:
 			return o.toggle(m, f)
-		case fieldBack, fieldInstall:
-			o.at.kind = map[action]fieldKind{setupLess: fieldBack, setupMore: fieldInstall}[a]
+		case fieldBack, fieldInstall: // the one that goes on is the first
+			if o.hasBack() {
+				o.at.kind = map[action]fieldKind{setupLess: fieldInstall, setupMore: fieldBack}[a]
+			}
 		}
 	case setupToggle:
 		if f.kind == fieldList {
@@ -511,19 +531,21 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 			return nil
 		}
 		return o.toggle(m, f)
+	// Tab enters the buttons on the one that goes on, the first, and goes along them;
+	// Shift+Tab goes back the same way. As in the settings, and neither goes round.
 	case setupZone:
 		switch {
-		case !o.hasButtons(m):
+		case f.kind == fieldInstall && o.hasBack():
+			o.at.kind = fieldBack
 		case f.onButtons():
-			o.at.kind = fieldInstall
 		default:
-			o.before, o.at = f, field{kind: fieldInstall} // the button that goes on
+			o.before, o.at = f, field{kind: fieldInstall}
 		}
 	case setupUnzone:
 		switch {
-		case f.kind == fieldInstall:
-			o.at.kind = fieldBack
-		case f.kind == fieldBack && len(o.fields(m)) > 0:
+		case f.kind == fieldBack:
+			o.at.kind = fieldInstall
+		case f.kind == fieldInstall && len(o.fields(m)) > 0:
 			o.leaveButtons()
 		}
 	case setupBack:
@@ -577,9 +599,13 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 	f := o.focused(m)
 	switch f.kind {
 	case fieldList:
-		o.pick(m, f.option)
+		if !o.pick(m, f.option) {
+			return nil // Other, with nothing written yet
+		}
 	case fieldTests, fieldHardcore, fieldEULA: // Enter acts on a box as everywhere: it marks it
 		return o.toggle(m, f)
+	case fieldBack:
+		return o.back(m)
 	}
 	switch o.current(m) {
 	case stepType:
@@ -600,10 +626,7 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 		o.step++
 		o.arrive(m)
 	case stepSummary:
-		switch f.kind {
-		case fieldBack:
-			return o.back(m)
-		case fieldInstall:
+		if f.kind == fieldInstall {
 			return m.install()
 		}
 	}
@@ -818,17 +841,14 @@ func (m *model) onboardingClick(t int) tea.Cmd {
 	}
 	switch t {
 	case clickBack:
-		if o.hasButtons(m) {
+		if o.hasBack() {
 			o.at = field{kind: fieldBack}
 			return o.back(m)
 		}
 		return nil
 	case clickInstall:
-		if o.hasButtons(m) {
-			o.at = field{kind: fieldInstall}
-			return m.install()
-		}
-		return nil
+		o.at = field{kind: fieldInstall}
+		return o.next(m)
 	}
 	fields := o.fields(m)
 	if t < 0 || t >= len(fields) {

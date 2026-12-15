@@ -63,7 +63,7 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 				"leave": "Ctrl+C quit without changes", "next": "Enter next", "accept": "Enter accept", "open": "Enter open",
 				"choose": "←→ choose", "send": "Enter send", "close": "Esc close"},
 			"es": {"server": "Ctrl+S servidor", "quit": "Ctrl+C salir", "filter": "Ctrl+F filtrar", "apply": "Enter aplicar", "in": "Enter entrar",
-				"leave": "Ctrl+C salir sin cambios", "next": "Enter siguiente", "accept": "Enter aceptar", "open": "Enter abrir",
+				"leave": "Ctrl+C salir sin cambios", "next": "Enter seguir", "accept": "Enter aceptar", "open": "Enter abrir",
 				"choose": "←→ elegir", "send": "Enter enviar", "close": "Esc cerrar"},
 		}[lang]
 		bar := func(r *rig, what string, want ...string) {

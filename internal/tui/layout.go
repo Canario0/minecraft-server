@@ -113,23 +113,28 @@ func (l look) row(hints []hint, w int) block {
 			}
 		}
 		i := spare(hints)
-		if i < 0 && !shortened(hints) {
+		// Before one that is kept goes, the short labels may make room for it: first that
+		// of how to leave, as "quit" for "quit without changes", then the others.
+		if (i < 0 || hints[i].keep) && (shortened(hints, quit) || shortened(hints, none)) {
+			continue
+		}
+		if i < 0 {
 			return l.spaced(hints, 1, w)
 		}
-		if i >= 0 {
-			hints = slices.Delete(hints, i, i+1)
-		}
+		hints = slices.Delete(hints, i, i+1)
 	}
 }
 
-// shortened gives the short label to the hints that have one, and says whether any had.
-func shortened(hints []hint) (any bool) {
-	for i, h := range hints {
-		if h.short != "" && h.short != h.label {
-			hints[i].label, any = h.short, true
+// shortened gives its short label to the last hint that has one, of only those that do
+// a, unless a is none, and says whether one had.
+func shortened(hints []hint, a action) bool {
+	for i := len(hints) - 1; i >= 0; i-- {
+		if h := hints[i]; h.short != "" && h.short != h.label && (a == none || h.do == a) {
+			hints[i].label = h.short
+			return true
 		}
 	}
-	return any
+	return false
 }
 
 // spare is the hint to leave out first, or -1 if only those that always stay are left:
