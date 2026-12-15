@@ -66,7 +66,10 @@ type fake struct {
 func newFake(t *testing.T) *fake {
 	t.Helper()
 	f := &fake{overrides: map[string]http.HandlerFunc{}, files: map[string][]byte{}}
-	for _, name := range []string{"fabric/game.json", "fabric/loader.json", "fabric/installer.json", "mojang/version-26.3.json"} {
+	for _, name := range []string{
+		"fabric/game.json", "fabric/loader.json", "fabric/installer.json",
+		"mojang/version_manifest_v2.json", "mojang/version-26.3.json",
+	} {
 		f.files[filepath.Base(name)] = testdata(t, name)
 	}
 	f.launcher = zipOf(t, "install.properties", "fabric-loader-version=0.20.1\r\ngame-version=26.3\r\n")
@@ -89,6 +92,24 @@ func (f *fake) versionDoc() []byte {
 	return out
 }
 
+// versionManifest is the recorded manifest with every document on the fake, so
+// nothing goes to the network. Only 26.3's is served, and only its sum is right.
+func (f *fake) versionManifest() []byte {
+	var manifest map[string]any
+	if err := json.Unmarshal(f.files["version_manifest_v2.json"], &manifest); err != nil {
+		panic(err)
+	}
+	for _, v := range manifest["versions"].([]any) {
+		v := v.(map[string]any)
+		v["url"] = f.srv.URL + "/v1/packages/" + v["id"].(string) + ".json"
+		if v["id"] == "26.3" {
+			v["sha1"] = sha1Hex(f.versionDoc())
+		}
+	}
+	out, _ := json.Marshal(manifest)
+	return out
+}
+
 func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	f.hits.Store(r.URL.Path, r.UserAgent())
 	if h, ok := f.overrides[r.URL.Path]; ok {
@@ -101,9 +122,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	case "/v2/versions/loader/26.3/0.20.1/1.1.2/server/jar":
 		w.Write(f.launcher)
 	case "/mc/game/version_manifest_v2.json":
-		doc := f.versionDoc()
-		fmt.Fprintf(w, `{"latest": {}, "versions": [{"id": "26.3", "type": "release", "url": %q, "sha1": %q}]}`,
-			f.srv.URL+"/v1/packages/26.3.json", sha1Hex(doc))
+		w.Write(f.versionManifest())
 	case "/v1/packages/26.3.json":
 		w.Write(f.versionDoc())
 	case "/objects/server.jar":
@@ -195,7 +214,7 @@ func TestFabricReleaseFiles(t *testing.T) {
 		Loader: "fabric", Game: "26.3", Build: "0.20.1", JavaMajor: 25,
 		Files: []File{
 			{URL: f.srv.URL + "/v2/versions/loader/26.3/0.20.1/1.1.2/server/jar", Path: "fabric-server-launch.jar", Max: maxLauncher, Hash: "sha256"},
-			{URL: f.srv.URL + "/objects/server.jar", Path: ".fabric/server/26.3-server.jar", Size: int64(f.declaredSize), Hash: "sha1", Sum: f.declaredSHA1},
+			{URL: f.srv.URL + "/objects/server.jar", Path: ".fabric/server/26.3-server.jar", Size: int64(f.declaredSize), Hash: "sha1", Sum: f.declaredSHA1, Game: true},
 		},
 	}
 	if !reflect.DeepEqual(got, want) {

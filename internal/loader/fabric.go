@@ -103,7 +103,7 @@ func (l fabric) Resolve(ctx context.Context, game string) (Release, error) {
 					"/" + url.PathEscape(installer) + "/server/jar",
 				Path: instance.LaunchJar(m), Max: maxLauncher, Hash: "sha256",
 			},
-			{URL: s.URL, Path: filepath.ToSlash(instance.GameJar("", m)), Size: s.Size, Hash: "sha1", Sum: s.SHA1},
+			{URL: s.URL, Path: filepath.ToSlash(instance.GameJar("", m)), Size: s.Size, Hash: "sha1", Sum: s.SHA1, Game: true},
 		},
 	}, nil
 }

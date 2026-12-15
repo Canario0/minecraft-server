@@ -19,6 +19,7 @@ type File struct {
 	Max  int64  // the most to download when Size is 0
 	Hash string // "sha1" or "sha256"
 	Sum  string // expected; empty: HTTPS only, and the sum is recorded
+	Game bool   // Mojang's server jar, the game itself, not the loader's own
 }
 
 // Release is what installing one game version with one loader takes.
@@ -68,13 +69,15 @@ func NewClient(version string) *Client {
 }
 
 // Names returns the loaders there are, in the order that they are offered.
-func (c *Client) Names() []string { return []string{"fabric"} }
+func (c *Client) Names() []string { return []string{"fabric", "vanilla"} }
 
 // Get returns the loader called name. The error is an *Error.
 func (c *Client) Get(name string) (Loader, error) {
 	switch name {
 	case "fabric":
 		return fabric{c}, nil
+	case "vanilla":
+		return vanilla{c}, nil
 	}
 	return nil, fail("loader.unknown", name)
 }
