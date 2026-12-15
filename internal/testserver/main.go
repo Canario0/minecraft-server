@@ -387,6 +387,12 @@ func console(mode string, delay time.Duration) {
 			noise()
 		case "noise": // no answer at all
 			noise()
+		case "trace": // the answer, after a stack trace of another thread
+			say("Worker-Main-2/WARN", "Something went wrong")
+			fmt.Fprintln(output, "java.lang.IllegalStateException: Saved the game")
+			fmt.Fprintln(output, "\tat net.minecraft.Foo.bar(Foo.java:42)")
+			say("Server thread/INFO", rest)
+			fmt.Fprintln(output, "and a second line of it")
 		case "crash":
 			os.Exit(1)
 		case "crash-report":

@@ -362,6 +362,7 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 		return lines
 	}
 	size := 0
+	dropping := false // the last line with a prefix was not of the answer
 	end := time.After(d.o.maxReply)
 	for size < maxReplyBytes {
 		select {
@@ -370,7 +371,12 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 				late, owed, at = false, l, len(lines)
 				continue
 			}
-			if unrelated(l) {
+			// A line without a prefix goes with the one before it, as the lines of a
+			// stack trace do.
+			if prefixed, other := unrelated(l); prefixed {
+				dropping = other
+			}
+			if dropping {
 				continue
 			}
 			lines = append(lines, l)
@@ -400,20 +406,20 @@ var (
 		`(?:\[Not Secure\] )?<[^>]+> )`)
 )
 
-// unrelated reports whether a line of the console is not an answer to a command: one
-// from another thread than the server's, which answers them, or one of what the server
-// thread says by itself. Lines without a prefix, like those that follow one, count.
-func unrelated(line string) bool {
+// unrelated reports whether a line of the console has a prefix, and if it does, whether
+// it is not an answer to a command: one from another thread than the server's, which
+// answers them, or one of what the server thread says by itself.
+func unrelated(line string) (prefixed, other bool) {
 	var text string
 	if m := threadLine.FindStringSubmatch(line); m != nil {
 		if m[1] != "Server thread" {
-			return true
+			return true, true
 		}
 		text = m[2]
 	} else if m := paperLine.FindStringSubmatch(line); m != nil {
 		text = m[1]
 	} else {
-		return false
+		return false, false
 	}
-	return byItself.MatchString(text)
+	return true, byItself.MatchString(text)
 }

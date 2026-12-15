@@ -735,3 +735,24 @@ func TestShellCompletion(t *testing.T) {
 		}
 	}
 }
+
+// What comes back is what Minecraft said right after the command, which may not all be
+// its answer, and it says so.
+func TestCmdSaysWhatTheLinesAre(t *testing.T) {
+	b := &fakeBackend{lines: []string{"Added Ana to the whitelist"}}
+	serve(t, place(t), b)
+	for lang, want := range map[string][2]string{
+		"en": {"Minecraft said right after the command:\nAdded Ana to the whitelist\n", "Minecraft said nothing right after the command.\n"},
+		"es": {"Minecraft dijo justo después del comando:\nAdded Ana to the whitelist\n", "Minecraft no dijo nada justo después del comando.\n"},
+	} {
+		t.Setenv("LC_ALL", lang)
+		b.lines = []string{"Added Ana to the whitelist"}
+		if code, out, _ := call("cmd", "whitelist add Ana"); code != 0 || out != want[0] {
+			t.Errorf("%s: %d %q", lang, code, out)
+		}
+		b.lines = nil
+		if code, out, _ := call("cmd", "whitelist add Ana"); code != 0 || out != want[1] {
+			t.Errorf("%s, nothing: %d %q", lang, code, out)
+		}
+	}
+}

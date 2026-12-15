@@ -1641,3 +1641,18 @@ func TestCommandRepliesLeaveOutWhatMinecraftSaysByItself(t *testing.T) {
 		}
 	}
 }
+
+// A stack trace of another thread is not in the reply, and the lines that follow a line
+// of the answer are.
+func TestCommandRepliesLeaveOutAStackTraceOfAnotherThread(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	lines, err := r.Command(t.Context(), "trace Made Ana a server operator")
+	must(t, err)
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], "]: Made Ana a server operator") || lines[1] != "and a second line of it" {
+		t.Errorf("got %q", lines)
+	}
+}

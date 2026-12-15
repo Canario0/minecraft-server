@@ -138,7 +138,7 @@ mcsctl                          # the interface, in the Summary tab
 mcsctl logs                     # the last 50 lines of Minecraft's log
 mcsctl logs -n 200 -f           # the last 200, then new ones until Ctrl+C
 mcsctl logs --level warn --grep joined
-mcsctl cmd "whitelist add Ana"  # send a command and print the answer
+mcsctl cmd "whitelist add Ana"  # send a command and print what Minecraft says right after
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
 mcsctl restart
