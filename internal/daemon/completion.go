@@ -24,6 +24,9 @@ type learning struct {
 	done    chan struct{} // closed when the generator in progress ends; nil if none
 	starts  int           // generators started by this service
 	stopped bool          // no other may start
+	// unreadable is a cache that could be neither read nor removed, so as not to say it
+	// again.
+	unreadable string
 }
 
 // started is how many generators this service has started.
@@ -51,19 +54,33 @@ func (d *daemon) Completion() *complete.Data {
 	if err != nil {
 		return nil
 	}
-	d.learning.mu.Lock()
-	defer d.learning.mu.Unlock()
-	if data := d.learning.data; data != nil && data.Game == m.GameVersion {
+	path := d.completionPath(m.GameVersion)
+	l := &d.learning
+	l.mu.Lock()
+	if data := l.data; data != nil && data.Game == m.GameVersion {
+		l.mu.Unlock()
 		return data
 	}
-	data, err := readCompletion(d.completionPath(m.GameVersion))
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			d.log.Printf("cannot read the commands of Minecraft %s: %v", m.GameVersion, err)
+	data, err := readCompletion(path)
+	removed := false
+	switch {
+	case err == nil:
+		l.data = data
+	case errors.Is(err, os.ErrNotExist) || l.unreadable == path:
+	default:
+		// Removed, it is learnt again, and the log does not say this on every request.
+		d.log.Printf("cannot read the commands of Minecraft %s, so they are learnt again: %v", m.GameVersion, err)
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			d.log.Printf("cannot remove %s: %v", path, err)
+			l.unreadable = path
+		} else {
+			removed = true
 		}
-		return nil
 	}
-	d.learning.data = data
+	l.mu.Unlock()
+	if removed && d.sup.Snapshot().Phase == supervisor.Running {
+		d.learnCommands() // if it is not running, at its next start
+	}
 	return data
 }
 
