@@ -81,7 +81,7 @@ func jsonText(v any) string {
 func TestPaperOnlyStable(t *testing.T) {
 	f := newFake(t)
 	f.serveBuilds(50, "ALPHA", 49, "BETA", 48, "STABLE", 47, "STABLE")
-	r, err := f.paperLoader(t).Resolve(context.Background(), "26.3")
+	r, err := f.paperLoader(t).Resolve(context.Background(), "26.3", Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,10 +90,11 @@ func TestPaperOnlyStable(t *testing.T) {
 	}
 
 	// Without a stable build there is nothing to install, and no other version
-	// takes its place.
+	// takes its place. A BETA one would need the opt-in: see
+	// TestResolveRefusesUnstableWithoutOptIn.
 	f = newFake(t)
-	f.serveBuilds(50, "ALPHA", 49, "BETA")
-	r, err = f.paperLoader(t).Resolve(context.Background(), "26.3")
+	f.serveBuilds(50, "ALPHA")
+	r, err = f.paperLoader(t).Resolve(context.Background(), "26.3", Stable)
 	if err == nil {
 		t.Fatalf("got %+v", r)
 	}
@@ -114,7 +115,7 @@ func TestPaperOnlyStable(t *testing.T) {
 // lists 26.3's.
 func TestPaperResolveFiles(t *testing.T) {
 	f := newFake(t)
-	got, err := f.paperLoader(t).Resolve(context.Background(), "26.3")
+	got, err := f.paperLoader(t).Resolve(context.Background(), "26.3", Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func TestPaperResolveJava(t *testing.T) {
 		f := newFake(t)
 		setFill(f, tt.fill)
 		setMojang(f, tt.mojang)
-		if r, err := f.paperLoader(t).Resolve(context.Background(), "26.3"); err != nil || r.JavaMajor != tt.want {
+		if r, err := f.paperLoader(t).Resolve(context.Background(), "26.3", Stable); err != nil || r.JavaMajor != tt.want {
 			t.Errorf("Fill %v, Mojang %d: JavaMajor = %d, %v; want %d", tt.fill, tt.mojang, r.JavaMajor, err, tt.want)
 		}
 	}
@@ -168,10 +169,10 @@ func TestPaperUserAgent(t *testing.T) {
 	c := f.client()
 	c.Version = "1.2.3"
 	l, _ := c.Get("paper")
-	if _, err := l.Versions(context.Background()); err != nil {
+	if _, err := l.Versions(context.Background(), Stable); err != nil {
 		t.Fatal(err)
 	}
-	r, err := l.Resolve(context.Background(), "26.3")
+	r, err := l.Resolve(context.Background(), "26.3", Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestPaperVersions(t *testing.T) {
 	f := newFake(t)
 	// Paper lists 26.4 and its release candidates, which Mojang has not
 	// released, and 26.1.1 and 26.1.2 but not 26.1.
-	got, err := f.paperLoader(t).Versions(context.Background())
+	got, err := f.paperLoader(t).Versions(context.Background(), Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestPaperVersions(t *testing.T) {
 	// Only versions with a stable build.
 	f = newFake(t)
 	f.serveBuildsOf("26.2", 10, "BETA")
-	if got, err := f.paperLoader(t).Versions(context.Background()); err != nil || !slices.Equal(got, []string{"26.3"}) {
+	if got, err := f.paperLoader(t).Versions(context.Background(), Stable); err != nil || !slices.Equal(got, []string{"26.3"}) {
 		t.Errorf("Versions = %v, %v", got, err)
 	}
 
@@ -219,7 +220,7 @@ func TestPaperVersions(t *testing.T) {
 	f.overrides["/mc/game/version_manifest_v2.json"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"versions": [{"id": "26.4-pre1", "type": "snapshot"}, {"id": "../26.3", "type": "release"}, {"id": "26.3", "type": "release"}]}`))
 	}
-	if got, err := f.paperLoader(t).Versions(context.Background()); err != nil || !slices.Equal(got, []string{"26.3"}) {
+	if got, err := f.paperLoader(t).Versions(context.Background(), Stable); err != nil || !slices.Equal(got, []string{"26.3"}) {
 		t.Errorf("Versions = %v, %v", got, err)
 	}
 	if got := f.requested("/v3/projects/paper/versions/"); !slices.Equal(got, []string{"/v3/projects/paper/versions/26.3/builds"}) {
@@ -229,7 +230,7 @@ func TestPaperVersions(t *testing.T) {
 	// None: an error, not an empty list.
 	f = newFake(t)
 	f.serveBuilds(10, "ALPHA")
-	_, err = f.paperLoader(t).Versions(context.Background())
+	_, err = f.paperLoader(t).Versions(context.Background(), Stable)
 	var le *Error
 	if !errors.As(err, &le) || le.Msg.Key != "paper.no_game" {
 		t.Fatalf("err = %v", err)
@@ -252,7 +253,7 @@ func TestPaperVersionsWhenABuildListFails(t *testing.T) {
 	var logged []string
 	c.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
 	l, _ := c.Get("paper")
-	if got, err := l.Versions(context.Background()); err != nil || !slices.Equal(got, []string{"26.3"}) {
+	if got, err := l.Versions(context.Background(), Stable); err != nil || !slices.Equal(got, []string{"26.3"}) {
 		t.Errorf("Versions = %v, %v", got, err)
 	}
 	if len(logged) != 1 || !strings.Contains(logged[0], "26.2") || !strings.Contains(logged[0], "503") {
@@ -262,14 +263,14 @@ func TestPaperVersionsWhenABuildListFails(t *testing.T) {
 	// Without a log it says nothing.
 	f = newFake(t)
 	fails(f, "26.2")
-	if got, err := f.paperLoader(t).Versions(context.Background()); err != nil || !slices.Equal(got, []string{"26.3"}) {
+	if got, err := f.paperLoader(t).Versions(context.Background(), Stable); err != nil || !slices.Equal(got, []string{"26.3"}) {
 		t.Errorf("Versions = %v, %v", got, err)
 	}
 
 	// The newest cannot be known.
 	f = newFake(t)
 	fails(f, "26.3")
-	if got, err := f.paperLoader(t).Versions(context.Background()); err == nil {
+	if got, err := f.paperLoader(t).Versions(context.Background(), Stable); err == nil {
 		t.Fatalf("got %v", got)
 	} else {
 		wantMessage(t, err, "26.3")
@@ -277,7 +278,7 @@ func TestPaperVersionsWhenABuildListFails(t *testing.T) {
 	f = newFake(t)
 	f.serveBuildsOf("26.3", 10, "BETA")
 	fails(f, "26.2")
-	if got, err := f.paperLoader(t).Versions(context.Background()); err == nil {
+	if got, err := f.paperLoader(t).Versions(context.Background(), Stable); err == nil {
 		t.Fatalf("got %v", got)
 	} else {
 		wantMessage(t, err, "26.2")
@@ -290,7 +291,7 @@ func TestPaperResolveNeverSubstitutes(t *testing.T) {
 	for _, v := range []string{"26.1", "26.4", "26.4-rc-1", "26.3-rc1", "26.5", "26.3.1"} {
 		t.Run(v, func(t *testing.T) {
 			f := newFake(t)
-			r, err := f.paperLoader(t).Resolve(context.Background(), v)
+			r, err := f.paperLoader(t).Resolve(context.Background(), v, Stable)
 			if err == nil {
 				t.Fatalf("got %+v", r)
 			}
@@ -312,7 +313,7 @@ func TestPaperResolveNeverSubstitutes(t *testing.T) {
 func TestPaperResolveRejectsUnsafeVersions(t *testing.T) {
 	f := newFake(t)
 	for _, v := range []string{"", "../x", "a/b", "1..2", "-x", "26.3?x=1", "a b"} {
-		if _, err := f.paperLoader(t).Resolve(context.Background(), v); err == nil {
+		if _, err := f.paperLoader(t).Resolve(context.Background(), v, Stable); err == nil {
 			t.Errorf("%q accepted", v)
 		} else {
 			wantMessage(t, err, v)
@@ -346,7 +347,7 @@ func TestPaperResolveRejectsBadDownloads(t *testing.T) {
 				data, _ := json.Marshal(builds)
 				w.Write(data)
 			}
-			if r, err := f.paperLoader(t).Resolve(context.Background(), "26.3"); err == nil {
+			if r, err := f.paperLoader(t).Resolve(context.Background(), "26.3", Stable); err == nil {
 				t.Fatalf("got %+v", r)
 			} else {
 				wantMessage(t, err, "")
@@ -457,7 +458,7 @@ func TestPaperVersionsCancelled(t *testing.T) {
 		cancel()
 		<-r.Context().Done()
 	}
-	if got, err := f.paperLoader(t).Versions(ctx); !errors.Is(err, context.Canceled) {
+	if got, err := f.paperLoader(t).Versions(ctx, Stable); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }

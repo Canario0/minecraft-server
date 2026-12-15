@@ -22,6 +22,9 @@ type Manifest struct {
 	JavaMajor      int    `json:"java_major"`
 	LauncherSHA256 string `json:"launcher_sha256"`
 	GameJarSHA1    string `json:"game_jar_sha1"`
+	// Unstable is for a test version of the game, or a test build of the loader,
+	// which was installed only because somebody asked for those.
+	Unstable bool `json:"unstable,omitempty"`
 }
 
 var (

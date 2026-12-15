@@ -19,8 +19,11 @@ func (paper) Name() string      { return "paper" }
 func (paper) AddonsDir() string { return "plugins" }
 
 // paperStable is the channel of the builds that Paper recommends for servers,
-// unlike ALPHA and BETA.
-const paperStable = "STABLE"
+// and paperBeta that of its test builds. ALPHA ones are never offered.
+const (
+	paperStable = "STABLE"
+	paperBeta   = "BETA"
+)
 
 // fillBuild is a build in Fill's list of the builds of a version.
 type fillBuild struct {
@@ -56,25 +59,35 @@ func (l paper) listed(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
-// newestStable returns the first stable build of game, the newest as Fill sorts
-// them. found is false if there is none.
-func (l paper) newestStable(ctx context.Context, game string) (b fillBuild, found bool, err error) {
+// builds returns the builds of game, newest first as Fill sorts them.
+func (l paper) builds(ctx context.Context, game string) ([]fillBuild, error) {
 	var builds []fillBuild
-	if err := l.c.getJSON(ctx, l.versionURL(game)+"/builds", &builds); err != nil {
-		return b, false, err
-	}
-	for _, b := range builds {
-		if b.Channel == paperStable {
-			return b, true, nil
-		}
-	}
-	return b, false, nil
+	err := l.c.getJSON(ctx, l.versionURL(game)+"/builds", &builds)
+	return builds, err
 }
 
-// releases returns, newest first, the game versions that Mojang has released
-// and Paper lists, but none that could not be installed. Their builds are not
-// looked at.
-func (l paper) releases(ctx context.Context) ([]mojangVersion, error) {
+// newest returns the build of ch to install: the newest stable one, or with
+// Unstable, if there is none, the newest BETA one. found is false if there is
+// none.
+func newest(builds []fillBuild, ch Channel) (b fillBuild, found bool) {
+	channels := []string{paperStable}
+	if ch == Unstable {
+		channels = append(channels, paperBeta)
+	}
+	for _, c := range channels {
+		for _, b := range builds {
+			if b.Channel == c {
+				return b, true
+			}
+		}
+	}
+	return b, false
+}
+
+// releases returns, newest first, the game versions of ch that Mojang has
+// published and Paper lists with the same name, but none that could not be
+// installed. Their builds are not looked at.
+func (l paper) releases(ctx context.Context, ch Channel) ([]mojangVersion, error) {
 	listed, err := l.listed(ctx)
 	if err != nil {
 		return nil, err
@@ -85,7 +98,7 @@ func (l paper) releases(ctx context.Context) ([]mojangVersion, error) {
 	}
 	var out []mojangVersion
 	for _, v := range versions {
-		if v.Type == mojangRelease && listed[v.ID] && instance.ValidVersion(v.ID) {
+		if offered(v, ch) && listed[v.ID] && instance.ValidVersion(v.ID) {
 			out = append(out, v)
 		}
 	}
@@ -96,15 +109,17 @@ func (l paper) releases(ctx context.Context) ([]mojangVersion, error) {
 const maxParallel = 6
 
 // Versions returns the releases of Mojang that Paper has a stable build for,
-// newest first. A version whose builds cannot be read is left out, and noted
-// with Client.Logf, once a newer version is in the list. Before that it may be
-// the newest, which a setup takes by default, so Versions fails with its error.
-func (l paper) Versions(ctx context.Context) ([]string, error) {
-	releases, err := l.releases(ctx)
+// newest first. With Unstable, also Mojang's snapshots, and the versions that
+// only have BETA builds. A version whose builds cannot be read is left out, and
+// noted with Client.Logf, once a newer version is in the list. Before that it
+// may be the newest, which a setup takes by default, so Versions fails with its
+// error.
+func (l paper) Versions(ctx context.Context, ch Channel) ([]string, error) {
+	releases, err := l.releases(ctx, ch)
 	if err != nil {
 		return nil, err
 	}
-	stable := make([]bool, len(releases))
+	has := make([]bool, len(releases)) // a build of ch
 	errs := make([]error, len(releases))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, maxParallel)
@@ -113,7 +128,9 @@ func (l paper) Versions(ctx context.Context) ([]string, error) {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			if ctx.Err() == nil {
-				_, stable[i], errs[i] = l.newestStable(ctx, v.ID)
+				var builds []fillBuild
+				builds, errs[i] = l.builds(ctx, v.ID)
+				_, has[i] = newest(builds, ch)
 			}
 		})
 	}
@@ -130,7 +147,7 @@ func (l paper) Versions(ctx context.Context) ([]string, error) {
 			if l.c.Logf != nil {
 				l.c.Logf("Paper %s is not offered: %v", v.ID, errs[i])
 			}
-		case stable[i]:
+		case has[i]:
 			out = append(out, v.ID)
 		}
 	}
@@ -140,14 +157,14 @@ func (l paper) Versions(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// Resolve finds the newest stable build of Paper for the release game, with the
+// Resolve finds the build of Paper to install for game (see newest), with the
 // SHA-256 and size that Fill gives for it, and Mojang's jar of game, with its
 // SHA-1, so that Paper does not have to download it.
-func (l paper) Resolve(ctx context.Context, game string) (Release, error) {
+func (l paper) Resolve(ctx context.Context, game string, ch Channel) (Release, error) {
 	if !instance.ValidVersion(game) {
 		return Release{}, fail("loader.bad_version", game)
 	}
-	releases, err := l.releases(ctx)
+	releases, err := l.releases(ctx, Unstable)
 	if err != nil {
 		return Release{}, err
 	}
@@ -155,9 +172,16 @@ func (l paper) Resolve(ctx context.Context, game string) (Release, error) {
 	if i < 0 {
 		return Release{}, fail("paper.unknown_version", game)
 	}
-	b, found, err := l.newestStable(ctx, game)
+	if !offered(releases[i], ch) {
+		return Release{}, fail("loader.unstable", game)
+	}
+	builds, err := l.builds(ctx, game)
 	if err != nil {
 		return Release{}, err
+	}
+	b, found := newest(builds, ch)
+	if _, beta := newest(builds, Unstable); !found && beta {
+		return Release{}, fail("paper.only_beta", game)
 	}
 	if !found {
 		return Release{}, fail("paper.no_stable", game)
@@ -192,6 +216,7 @@ func (l paper) Resolve(ctx context.Context, game string) (Release, error) {
 	return Release{
 		Loader: "paper", Game: game, Build: strconv.Itoa(b.ID),
 		JavaMajor: max(s.JavaMajor, doc.Version.Java.Version.Minimum),
+		Unstable:  releases[i].Type == mojangSnapshot || b.Channel == paperBeta,
 		Files: []File{
 			{URL: d.URL, Path: instance.LaunchJar(m), Size: d.Size, Hash: "sha256", Sum: d.Checksums.SHA256},
 			{URL: s.URL, Path: filepath.ToSlash(instance.GameJar("", m)), Size: s.Size, Hash: "sha1", Sum: s.SHA1, Game: true},
@@ -200,7 +225,7 @@ func (l paper) Resolve(ctx context.Context, game string) (Release, error) {
 }
 
 func (paper) Manifest(r Release, sums map[string]string) instance.Manifest {
-	m := instance.Manifest{Loader: "paper", GameVersion: r.Game, LoaderVersion: r.Build, JavaMajor: r.JavaMajor}
+	m := instance.Manifest{Loader: "paper", GameVersion: r.Game, LoaderVersion: r.Build, JavaMajor: r.JavaMajor, Unstable: r.Unstable}
 	m.LauncherSHA256 = sums[instance.LaunchJar(m)]
 	m.GameJarSHA1 = sums[filepath.ToSlash(instance.GameJar("", m))]
 	return m

@@ -119,7 +119,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	}
 	if r.Version == "" {
 		step("setup.step.latest")
-		versions, err := l.Versions(op.ctx)
+		versions, err := l.Versions(op.ctx, loader.Stable)
 		if err != nil {
 			return err
 		}
@@ -129,7 +129,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		r.Version = versions[0]
 	}
 	step("setup.step.version", r.Version)
-	release, err := l.Resolve(op.ctx, r.Version)
+	release, err := l.Resolve(op.ctx, r.Version, loader.Stable)
 	if err != nil {
 		return err
 	}

@@ -169,7 +169,7 @@ func (m *machine) install() {
 	m.t.Helper()
 	l, err := m.down.Get("fabric")
 	must(m.t, err)
-	r, err := l.Resolve(m.t.Context(), "26.3")
+	r, err := l.Resolve(m.t.Context(), "26.3", loader.Stable)
 	must(m.t, err)
 	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, l, r, nil)
 	must(m.t, err)

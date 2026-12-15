@@ -29,17 +29,32 @@ type Release struct {
 	Build     string // Fabric loader version, Paper build, "" for Vanilla
 	JavaMajor int
 	Files     []File
+	// Unstable is for a test version of the game, or a test build of the loader.
+	Unstable bool
 }
+
+// Channel says which versions a loader offers.
+type Channel int
+
+const (
+	// Stable is only what is meant for servers.
+	Stable Channel = iota
+	// Unstable adds the test versions: Mojang's snapshots, which include its
+	// pre-releases and release candidates, the game versions that Fabric does
+	// not call stable, and Paper's BETA builds. Never Paper's ALPHA ones.
+	Unstable
+)
 
 // Loader is a kind of server.
 type Loader interface {
 	Name() string
-	// Versions returns the stable game versions, newest first. It fails rather
+	// Versions returns the game versions of ch, newest first. It fails rather
 	// than return none.
-	Versions(ctx context.Context) ([]string, error)
+	Versions(ctx context.Context, ch Channel) ([]string, error)
 	// Resolve finds what installing exactly game takes. It never substitutes
-	// another version: if the sources do not know game, it fails.
-	Resolve(ctx context.Context, game string) (Release, error)
+	// another version: if the sources do not know game, it fails. A test version
+	// needs Unstable: with Stable it fails, saying so.
+	Resolve(ctx context.Context, game string, ch Channel) (Release, error)
 	// Manifest returns the manifest of an install of r. sums has the hex digest
 	// of each file, by File.Path.
 	Manifest(r Release, sums map[string]string) instance.Manifest
