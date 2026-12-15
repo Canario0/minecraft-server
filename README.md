@@ -159,7 +159,12 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 The bar at the bottom names first the key for what has the focus, and last how to quit. A
 pop-up takes only its own keys, Ctrl+C too, until it is answered; a click does what the
 focus and Enter would. Red is for what acts on the server: stop, restart and force.
-On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, End is Fn+→.
+On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, Home is Fn+←, End is Fn+→.
+
+In the onboarding the versions are one list, the newest first under the name of each
+series, with the newest stable one chosen. ↓ and PgDn go on into the older ones, which
+are asked for as they come near; Home and End go to the newest and the oldest. Nothing is
+written: `mcsctl setup --version` takes any version.
 
 The Console is a shell: Tab completes a command (again for the next candidate, Esc to
 undo), ↑ and ↓ bring back the commands sent before, and digits are text. Its log scrolls
