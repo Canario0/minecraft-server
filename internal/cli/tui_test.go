@@ -153,7 +153,9 @@ func TestConsole(t *testing.T) {
 	b := &fakeBackend{status: func() api.Status { return up("running", time.Hour) }}
 	serve(t, p, b)
 	s := show(t, exec.Command(mcsctl, "console"))
-	s.shows("Console · live")
+	// If the status comes after the first frame, only the word changes on the screen.
+	s.shows("Console ·")
+	s.shows("live")
 	s.shows("hello there")
 	if strings.Contains(s.out.String(), "1 Summary") {
 		t.Error("it goes through the summary")
