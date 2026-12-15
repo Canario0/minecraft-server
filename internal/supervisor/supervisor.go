@@ -65,6 +65,9 @@ type Options struct {
 	// one call at a time and in order, with the state at that moment but without
 	// RSSBytes. Nothing waits for it, and if it panics the call is abandoned.
 	OnChange func(Snapshot)
+	// Exited, which may be nil, is only for tests. It is called when Java has ended:
+	// first before this knows it, with known false, and then before it is collected.
+	Exited func(known bool)
 }
 
 // Error is a problem with a translatable description.
@@ -295,27 +298,49 @@ func (s *Supervisor) Kill() error {
 type Killing struct {
 	// Cancelled is true if there was no Java: it was going to be launched, and it will not.
 	Cancelled bool
-	p         *process // the Java that got the signal, or nil
+	// Kept is true if Java had ended by itself during a Halt, which is then a stop.
+	Kept bool
+	p    *process // the Java that got the signal, or nil
 }
 
-// Forced reports whether Java ended because of the signal, and not by itself, waiting
+// Outcome is what a force did, as far as it is known.
+type Outcome int
+
+const (
+	// Unseen is when Java has not been seen to end: it may be stuck in the system, or
+	// it may have ended by itself just before.
+	Unseen Outcome = iota
+	Forced         // Java ended because of the force, without saving
+	Ended          // Java had ended by itself, or there was none
+)
+
+func (o Outcome) String() string {
+	return [...]string{Unseen: "unseen", Forced: "forced", Ended: "ended"}[o]
+}
+
+// Outcome says whether Java ended because of the signal, and not by itself, waiting
 // until it is seen or ctx ends.
-func (k Killing) Forced(ctx context.Context) bool {
+func (k Killing) Outcome(ctx context.Context) Outcome {
 	if k.p == nil {
-		return false
+		return Ended
 	}
 	select {
 	case <-k.p.collected:
-		return k.p.last.signal == syscall.SIGKILL
+		if k.p.last.signal == syscall.SIGKILL {
+			return Forced
+		}
+		return Ended
 	case <-ctx.Done():
-		return false
+		return Unseen
 	}
 }
 
 // KillIf is Kill, unless allow returns an error, which it returns. If Java has already
-// ended by itself it does nothing else: that is seen as if there had been no Kill. allow gets the state
-// in which Java would be ended, without RSSBytes: nothing can change meanwhile. It must
-// not call s. If again is true this is only a help for a Halt, and is remembered like it.
+// ended by itself it does nothing else: that is seen as if there had been no Kill, except
+// that a Halt in progress becomes a stop, unless again: see Killing.Kept. allow gets
+// the state in which Java would be ended, without RSSBytes: nothing can change meanwhile.
+// It must not call s. If again is true this is only a help for a Halt, and is remembered
+// like it.
 func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (k Killing, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -329,15 +354,22 @@ func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (k Kil
 	if err != nil {
 		return k, err
 	}
+	ended := func() (Killing, error) {
+		if ss := s.session; ss.ending && ss.intent == startAgain && !again && !s.closed {
+			s.end(ss, stayDown)
+			k.Kept = true
+		}
+		return k, nil
+	}
 	switch p := s.proc; {
 	case p == nil:
 		k.Cancelled = true
 	case p.exited:
-		return k, nil
+		return ended()
 	default:
 		err := p.os.Kill()
 		if errors.Is(err, os.ErrProcessDone) {
-			return k, nil
+			return ended()
 		}
 		if err != nil {
 			return k, &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}

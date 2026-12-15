@@ -67,39 +67,115 @@ func TestStopForce(t *testing.T) {
 
 // What it says before is what it asks for, and what it says after is what happened.
 func TestStopForceSaysWhatHappened(t *testing.T) {
-	for lang, tt := range map[string]struct{ before, forced, saved string }{
-		"en": {"Forcing Minecraft to stop\n", "Minecraft has been ended without saving the world\n", "Minecraft has stopped without being forced\n"},
-		"es": {"Forzando la parada de Minecraft\n", "Minecraft se ha cerrado sin guardar el mundo\n", "Minecraft se ha parado sin tener que forzarlo\n"},
+	for lang, tt := range map[string]struct{ before, forced, saved, unseen string }{
+		"en": {"Forcing Minecraft to stop\n", "Minecraft has been ended without saving the world\n", "Minecraft has stopped without being forced\n",
+			"It is not known whether Minecraft has been forced to end or had ended by itself, so it may not have saved the world. To see how it is: mcsctl status\n"},
+		"es": {"Forzando la parada de Minecraft\n", "Minecraft se ha cerrado sin guardar el mundo\n", "Minecraft se ha parado sin tener que forzarlo\n",
+			"No se sabe si Minecraft se ha cerrado a la fuerza o ya había terminado solo, así que puede que no haya guardado el mundo. Para ver cómo está: mcsctl status\n"},
 	} {
-		for _, saved := range []bool{false, true} {
-			var out syncBuffer
-			b := &fakeBackend{saved: saved}
-			ended, stopping := false, up("stopping", 0)
-			b.status = func() api.Status {
-				if ended {
-					return up("stopped", 0)
+		for _, outcome := range []string{"", api.Forced, api.Ended, api.Unseen} {
+			for _, saved := range []bool{false, true} {
+				if outcome != "" && saved {
+					continue // only an older service says it so
 				}
-				return stopping
-			}
-			b.kill = func(api.KillOptions) error { // it can take as long as a stop
-				if got := out.String(); got != tt.before {
-					t.Errorf("%s: while it waits it says %q", lang, got)
+				var out syncBuffer
+				b := &fakeBackend{saved: saved, outcome: outcome}
+				ended, stopping := false, up("stopping", 0)
+				b.status = func() api.Status {
+					if ended && outcome != api.Unseen { // it does not wait for that one
+						return up("stopped", 0)
+					}
+					return stopping
 				}
-				ended = true
-				return nil
-			}
-			p := place(t)
-			serve(t, p, b)
-			t.Setenv("LC_ALL", lang)
-			code := newApp("9.9", &out, io.Discard).run([]string{"stop", "--force", "--yes"})
-			want := tt.before + tt.forced
-			if saved {
-				want = tt.before + tt.saved
-			}
-			if got := out.String(); code != 0 || got != want {
-				t.Errorf("%s, saved %v: %d %q, want %q", lang, saved, code, got, want)
+				b.kill = func(api.KillOptions) error { // it can take as long as a stop
+					if got := out.String(); got != tt.before {
+						t.Errorf("%s: while it waits it says %q", lang, got)
+					}
+					ended = true
+					return nil
+				}
+				p := place(t)
+				serve(t, p, b)
+				t.Setenv("LC_ALL", lang)
+				code := newApp("9.9", &out, io.Discard).run([]string{"stop", "--force", "--yes"})
+				want, wantCode := tt.before+tt.forced, 0
+				switch {
+				case saved, outcome == api.Ended:
+					want = tt.before + tt.saved
+				case outcome == api.Unseen:
+					want, wantCode = tt.before+tt.unseen, 1
+				}
+				if got := out.String(); code != wantCode || got != want {
+					t.Errorf("%s, %q, saved %v: %d %q, want %q", lang, outcome, saved, code, got, want)
+				}
 			}
 		}
+	}
+}
+
+// The answer was for one Minecraft. If another has been launched when the request gets
+// there, it says so and asks again, and only a new yes ends it.
+func TestStopForceAsksAgainWhenTheRequestIsLate(t *testing.T) {
+	old, fresh := up("running", time.Hour), up("running", time.Minute)
+	for name, tt := range map[string]struct {
+		answers []string
+		code    int
+		forcing int
+	}{
+		"yes":    {[]string{"y\n", "y\n"}, 0, 2},
+		"no":     {[]string{"y\n", "n\n"}, 1, 1},
+		"nobody": {[]string{"y\n", ""}, 1, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now, over := old, false
+			var killed []time.Time
+			b := &fakeBackend{}
+			b.status = func() api.Status {
+				if over {
+					return up("stopped", 0)
+				}
+				return now
+			}
+			b.kill = func(o api.KillOptions) error {
+				killed = append(killed, o.Started)
+				if !o.Started.Equal(fresh.Started) {
+					now = fresh // it has been launched just before
+					return api.Fail(409, "daemon.other_run")
+				}
+				over = true
+				return nil
+			}
+			serve(t, place(t), b)
+			var out, errOut bytes.Buffer
+			a := newApp("9.9", &out, &errOut)
+			a.terminal = func() bool { return true }
+			asked := 0
+			a.in = readerFunc(func(p []byte) (int, error) {
+				if asked == len(tt.answers) {
+					t.Error("another question")
+					return 0, io.EOF
+				}
+				answer := tt.answers[asked]
+				asked++
+				if answer == "" {
+					return 0, io.EOF
+				}
+				return copy(p, answer), nil
+			})
+			code := a.run([]string{"stop", "--force"})
+			text := out.String()
+			again := strings.Index(text, "Minecraft has started again meanwhile")
+			if code != tt.code || asked != len(tt.answers) || again < 0 || strings.Count(text, "[y/N]") != 2 {
+				t.Errorf("%d, %d answers: %q %q", code, asked, text, &errOut)
+			}
+			if len(killed) != tt.forcing || !killed[0].Equal(old.Started) || over != (tt.code == 0) {
+				t.Errorf("killed %v, over %v", killed, over)
+			}
+			// Once for each Minecraft that the person agreed to end.
+			if n := strings.Count(text, "Forcing"); n != tt.forcing || strings.Index(text, "Forcing") > again {
+				t.Errorf("it says that it forces %d times: %q", n, text)
+			}
+		})
 	}
 }
 

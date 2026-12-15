@@ -28,7 +28,7 @@ type progress struct {
 	warned     bool // the players have been told
 	cancelling bool // asked, without an answer yet; likewise
 	forcing    bool
-	forced     bool
+	forced     string // what a force did, as the service says it: see api.Killed.Result
 	note       string // something that the person has to know
 	noted      bool   // that is about a failure
 	// What the service said before that poll does not count: it is from before an answer.
@@ -197,8 +197,13 @@ func (f *progress) done(m *model) *ending {
 	if f.name == "restart" {
 		e.title = m.p.T("cli.running")
 	}
-	if f.forced {
+	switch f.forced {
+	case api.Forced:
 		e.text = m.p.T("cli.forced") + "."
+	case api.Ended:
+		e.text = m.p.T("cli.not_forced") + "."
+	case api.Unseen:
+		e.text, e.stays = m.p.T("cli.force_unseen")+".", true
 	}
 	return e
 }
@@ -273,7 +278,10 @@ func (f *progress) force(m *model, restart string) tea.Cmd {
 func (f *progress) killed(m *model, k api.Killed, err error) {
 	f.forcing, f.poll = false, m.polls+1
 	if err == nil {
-		f.forced = f.forced || k.Forced
+		f.forced = surest(f.forced, k.Result())
+		if f.forced == api.Unseen { // Java may not end, and the person has to know it now
+			f.note = m.p.T("cli.force_unseen") + "."
+		}
 		return
 	}
 	switch api.Messages(err)[0].Key {
@@ -281,6 +289,17 @@ func (f *progress) killed(m *model, k api.Killed, err error) {
 	default:
 		f.note, f.noted = sentence(m.explain(err)), true
 	}
+}
+
+// surest is what two forces of one stop did together: if one forced it, it was forced;
+// if not, and one was not seen, it is not known.
+func surest(a, b string) string {
+	for _, o := range []string{api.Forced, api.Unseen, api.Ended} {
+		if a == o || b == o {
+			return o
+		}
+	}
+	return ""
 }
 
 func (f *progress) next(*model) dialog { return f }
@@ -311,7 +330,7 @@ func (f *progress) sheet(m *model) sheet {
 	if op != nil && op.ID != f.id {
 		op = nil
 	}
-	if m.st.StopOverdue && !f.forcing && !f.forced {
+	if m.st.StopOverdue && !f.forcing && f.forced == "" {
 		return f.overdue(m, s)
 	}
 	s.text = append(s.text, f.steps(m, op)...)
@@ -346,10 +365,10 @@ func (f *progress) steps(m *model, op *api.Operation) (all []para) {
 	}
 	took := ""
 	switch {
-	case f.forcing || f.forced && phase == supervisor.Stopping:
+	case f.forcing || f.forced != "" && phase == supervisor.Stopping:
 		doing(m.p.T("tui.step.forcing"))
 	case op != nil && op.Step == api.StepStarting, phase == supervisor.Starting:
-		if f.forced {
+		if f.forced == api.Forced {
 			done("tui.step.forced")
 		} else {
 			done("cli.stopped")

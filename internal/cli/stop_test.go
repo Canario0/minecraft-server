@@ -341,7 +341,8 @@ func TestStopForceWhileARestartLaunches(t *testing.T) {
 		return up("stopped", 0)
 	}
 	serve(t, place(t), b)
-	if code, out, errOut := call("stop", "--force", "--yes"); code != 0 || errOut != "" || len(killed) != 2 || !killed[0].IsZero() || !strings.HasSuffix(out, "Minecraft has been ended without saving the world\n") {
+	// It is said once: with --yes there is no Minecraft in particular.
+	if code, out, errOut := call("stop", "--force", "--yes"); code != 0 || errOut != "" || len(killed) != 2 || !killed[0].IsZero() || out != "Forcing Minecraft to stop\nMinecraft has been ended without saving the world\n" {
 		t.Errorf("%d %q %q %v", code, out, errOut, killed)
 	}
 }

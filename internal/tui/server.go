@@ -212,12 +212,9 @@ func (c *confirm) next(m *model) dialog {
 
 func (c *confirm) sheet(m *model) sheet {
 	key := "tui." + c.name
-	who := m.whoLeaves()
+	who, known := m.whoLeaves()
 	// Who leaves is a part of what is asked: if it changes, it is a new question.
-	id := []string{key}
-	for _, p := range who {
-		id = append(id, p.text)
-	}
+	id := []string{key, known}
 	s := sheet{id: strings.Join(id, "\x00"), title: m.p.T(key + ".title"), players: true, text: append(who, para{}, para{text: m.p.T(key + ".info")})}
 	if op := m.stopping(); op != nil && op.ID == c.during {
 		s.text = append(s.text, para{text: m.p.T("tui.stop.restart")})
@@ -230,10 +227,11 @@ func (c *confirm) sheet(m *model) sheet {
 	return s
 }
 
-// whoLeaves says who a stop disconnects. It always takes the same rows, so that the buttons
-// do not move when the answer comes.
-func (m *model) whoLeaves() []para {
-	say := func(text string) []para { return []para{{text: text}, {text: " ", spare: true}} }
+// whoLeaves says who a stop disconnects, and what is known of it. It always takes the same
+// rows, so that the buttons do not move when the answer comes. While it is being asked
+// again nothing more is known than before, so known does not change then.
+func (m *model) whoLeaves() (rows []para, known string) {
+	say := func(text string) ([]para, string) { return []para{{text: text}, {text: " ", spare: true}}, text }
 	switch m.phase() {
 	case supervisor.Running:
 	case supervisor.Stopping:
@@ -244,12 +242,14 @@ func (m *model) whoLeaves() []para {
 	now := m.players.online(m)
 	switch {
 	case now == nil && m.players.asking:
-		return say(m.p.T("tui.leaves.asking"))
+		rows, _ = say(m.p.T("tui.leaves.asking"))
+		return rows, m.p.T("tui.leaves.unknown")
 	case now == nil:
 		return say(m.p.T("tui.leaves.unknown"))
 	case now.Names == nil || now.Online == 0:
 		return say(m.count("tui.leaves", now.Online) + ".")
 	}
 	room := min(m.width, popupWidth) - 6
-	return []para{{text: m.count("tui.leaves", now.Online) + ":"}, {text: m.list(now.Names, room), style: m.look.bold.Render}}
+	return []para{{text: m.count("tui.leaves", now.Online) + ":"}, {text: m.list(now.Names, room), style: m.look.bold.Render}},
+		strings.Join(now.Names, "\x00")
 }

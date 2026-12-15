@@ -579,8 +579,8 @@ func overdue(t *testing.T, lang, restart string) (*rig, *service) {
 
 func TestForce(t *testing.T) {
 	for lang, tt := range map[string]struct{ late, title, lost, then, again, wait, force, forcing, forced, saved string }{
-		"en": {"! Not closing ▾", "Minecraft is not closing", "Forcing closes it WITHOUT SAVING: whatever was played last is lost.", "Then it stays stopped.", "Then it starts again", "Wait", "Force", "Forcing the stop…", "ended without saving the world", "✓ Done."},
-		"es": {"! No se cierra ▾", "Minecraft no se cierra", "Forzar lo cierra SIN GUARDAR: se pierde lo último que se jugó.", "Después se queda parado.", "Después vuelve a arrancar", "Esperar", "Forzar", "Forzando la parada…", "cerrado sin guardar el mundo", "✓ Listo."},
+		"en": {"! Not closing ▾", "Minecraft is not closing", "Forcing closes it WITHOUT SAVING: whatever was played last is lost.", "Then it stays stopped.", "Then it starts again", "Wait", "Force", "Forcing the stop…", "ended without saving the world", "✓ Minecraft has stopped without being forced."},
+		"es": {"! No se cierra ▾", "Minecraft no se cierra", "Forzar lo cierra SIN GUARDAR: se pierde lo último que se jugó.", "Después se queda parado.", "Después vuelve a arrancar", "Esperar", "Forzar", "Forzando la parada…", "cerrado sin guardar el mundo", "✓ Minecraft se ha parado sin tener que forzarlo."},
 	} {
 		for _, restart := range []string{"", "r-1"} {
 			for _, saved := range []bool{false, true} {
@@ -631,6 +631,56 @@ func TestForce(t *testing.T) {
 					t.Errorf("%s: it was saved\n%s", lang, r.text())
 				}
 			}
+		}
+	}
+}
+
+// What it says at the end is what the service knows: that it was forced, that it had
+// stopped by itself, or that nobody knows, which it says at once, since it may not end.
+func TestForceSaysWhatItKnows(t *testing.T) {
+	for outcome, want := range map[string]string{
+		api.Forced: "Minecraft has been ended without saving the world.",
+		api.Ended:  "Minecraft has stopped without being forced.",
+		api.Unseen: "It is not known whether Minecraft has been forced to end or had ended by itself, so it may not have saved the world.",
+	} {
+		r, s := overdue(t, "en", "")
+		s.change(func() { s.outcome = outcome })
+		r.accepts()
+		r.until("forces", func() bool { return s.called("kill") == 1 && len(r.m.ops) == 0 })
+		if outcome == api.Unseen {
+			r.shows(want)
+		}
+		s.ends("stopped")
+		r.shows("Minecraft has stopped", want)
+		for other, text := range map[string]string{api.Forced: "without saving", api.Ended: "without being forced", api.Unseen: "not known"} {
+			if other != outcome && r.says(text) {
+				t.Errorf("%s: it says %q\n%s", outcome, text, r.text())
+			}
+		}
+	}
+}
+
+// While the question about the players keeps failing, nothing new is known about who
+// leaves: it is the same question, and the focus stays where it was.
+func TestAFailingQuestionAboutThePlayersIsNotANewOne(t *testing.T) {
+	s := newService()
+	s.fails["players"] = api.ErrInterrupted
+	r := newRigOn(t, s, "en", 80, 24, console)
+	r.until("there is a status", func() bool { return r.m.online() })
+	r.keys("ctrl+s")
+	r.pass(time.Second)
+	r.keys("down")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.shows("It is not known whether anybody is connected.")
+	r.keys("right")
+	for range 3 {
+		asked := s.called("players")
+		r.pass(r.m.t.players + time.Second)
+		r.until("it asks again", func() bool { return s.called("players") > asked && !r.m.players.asking })
+		r.shows("It is not known whether anybody is connected.")
+		if r.m.popup.focus != 1 {
+			t.Fatalf("the focus has gone back to %d", r.m.popup.focus)
 		}
 	}
 }
@@ -778,7 +828,7 @@ func TestForcedRestartSaysIt(t *testing.T) {
 		now := r.m.now()
 		s.change(func() { s.st.Started = now })
 		s.ends("running")
-		r.shows("Minecraft is running", map[bool]string{false: "ended without saving the world.", true: "Done."}[saved])
+		r.shows("Minecraft is running", map[bool]string{false: "ended without saving the world.", true: "stopped without being forced."}[saved])
 	}
 }
 

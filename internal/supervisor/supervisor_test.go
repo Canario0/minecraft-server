@@ -1283,11 +1283,17 @@ func TestKillOfAJavaThatHasEnded(t *testing.T) {
 		{"stop", Stopped, 0},   // from the game, with its save
 		{"", Stopped, 0},       // it ends because of the force
 	} {
-		h := newHarness(t, "normal")
-		h.running()
 		ended, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		h := newHarness(t, "normal", func(o *Options) {
+			o.Exited = func(known bool) {
+				if known && tt.line != "" {
+					once.Do(func() { close(ended); <-release })
+				}
+			}
+		})
+		h.running()
 		if tt.line != "" {
-			afterExit = func() { close(ended); <-release }
 			must(t, h.Send(tt.line))
 			<-ended // and it has not been collected
 		}
@@ -1295,16 +1301,68 @@ func TestKillOfAJavaThatHasEnded(t *testing.T) {
 		if tt.line != "" {
 			close(release)
 		}
-		forced := k.Forced(t.Context())
-		afterExit = func() {}
-		if err != nil || forced != (tt.line == "") || k.Cancelled {
-			t.Errorf("%q: forced %v, %+v, %v", tt.line, forced, k, err)
+		got := k.Outcome(t.Context())
+		if want := map[bool]Outcome{false: Ended, true: Forced}[tt.line == ""]; err != nil || got != want || k.Cancelled {
+			t.Errorf("%q: %v, want %v, %+v, %v", tt.line, got, want, k, err)
 		}
 		h.until(tt.phase)
 		if st := h.store.Get(); len(st.Crashes) != tt.crashes || st.StoppedOnPurpose != (tt.phase == Stopped) {
 			t.Errorf("%q: %+v", tt.line, st)
 		}
 	}
+}
+
+// Java may have ended by itself in the moment before the force, without this knowing it
+// yet. If it crashed, that is a crash, although it stays stopped as the force asked.
+func TestCrashJustBeforeAKill(t *testing.T) {
+	ended, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h := newHarness(t, "normal", func(o *Options) {
+		o.Exited = func(known bool) {
+			if !known {
+				once.Do(func() { close(ended); <-release })
+			}
+		}
+	})
+	h.running()
+	must(t, h.Send("crash"))
+	<-ended
+	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	close(release)
+	if got := k.Outcome(t.Context()); err != nil || got != Ended {
+		t.Errorf("%v, %v", got, err)
+	}
+	h.until(Stopped)
+	if st, snap := h.store.Get(), h.Snapshot(); len(st.Crashes) != 1 || !st.StoppedOnPurpose || snap.Reason.Key != "supervisor.crashed" {
+		t.Errorf("%+v %+v", st, snap.Reason)
+	}
+}
+
+// If Java has not been seen to end when the wait ends, it is not known what happened.
+func TestKillThatIsNotSeen(t *testing.T) {
+	collecting, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h := newHarness(t, "normal", func(o *Options) {
+		o.Exited = func(known bool) {
+			if known {
+				once.Do(func() { close(collecting); <-release })
+			}
+		}
+	})
+	h.running()
+	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	must(t, err)
+	<-collecting
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if got := k.Outcome(ctx); got != Unseen {
+		t.Errorf("%v", got)
+	}
+	close(release)
+	if got := k.Outcome(t.Context()); got != Forced {
+		t.Errorf("later: %v", got)
+	}
+	h.until(Stopped)
 }
 
 // Before Java is launched again there is nothing to force: the start does not happen.
@@ -1315,7 +1373,7 @@ func TestKillBetweenLaunches(t *testing.T) {
 	h.until(Starting)
 	h.until(Starting) // waiting to start again
 	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
-	if err != nil || !k.Cancelled || k.Forced(t.Context()) {
+	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Ended {
 		t.Errorf("%+v %v", k, err)
 	}
 	h.until(Stopped)

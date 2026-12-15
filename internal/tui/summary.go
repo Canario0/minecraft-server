@@ -160,7 +160,12 @@ func (m *model) event(e state.Event) string {
 	switch e.Action {
 	case "command":
 		return m.p.T(key, user, detail)
-	case "start", "stop", "restart", "kill", "setup":
+	case "kill":
+		if e.Detail == api.Unseen {
+			return m.p.T(key+"_unseen", user)
+		}
+		return m.p.T(key, user)
+	case "start", "stop", "restart", "setup":
 		return m.p.T(key, user)
 	case "cancel":
 		if e.Detail == "stop" || e.Detail == "restart" {

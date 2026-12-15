@@ -169,7 +169,8 @@ func (d *daemon) startAgain(op *operation, err error) error {
 // Kill is for a person, who saw in the status a Minecraft launched at o.Started. It is not
 // an operation: it must work when one is stuck. Minecraft stays stopped, so it replaces a
 // restart like a stop does, unless o names that restart: then it is how it gets done.
-// Forced says whether Java ended because of it: it may have ended by itself just before.
+// The answer says whether Java ended because of it, or by itself just before, or whether
+// that is not known because it has not been seen to end yet.
 func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 	k, err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
 		if !snap.Started.Equal(o.Started) {
@@ -191,21 +192,22 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 		return api.Killed{}, err
 	}
 	// Java ends at once with the signal, unless it is stuck in the kernel.
-	seen, cancel := context.WithTimeout(context.Background(), killSeen)
+	seen, cancel := context.WithTimeout(context.Background(), d.o.killSeen)
 	defer cancel()
-	forced := k.Forced(seen)
-	switch {
-	case forced:
+	switch outcome := k.Outcome(seen); {
+	case outcome == supervisor.Forced:
 		d.record(user, "kill", "")
-	case k.Cancelled && o.Restart == "":
-		d.record(user, opStop, "") // it was going to start again, and it will not
+		return api.Killed{Outcome: api.Forced, Forced: true}, nil
+	case outcome == supervisor.Unseen:
+		d.record(user, "kill", api.Unseen)
+		return api.Killed{Outcome: api.Unseen}, nil
+	case k.Cancelled && o.Restart == "", k.Kept:
+		// It was going to start again, and it will not.
+		d.record(user, opStop, "")
 	}
 	// Otherwise Java had ended by itself, and that is what is said of it.
-	return api.Killed{Forced: forced}, nil
+	return api.Killed{Outcome: api.Ended}, nil
 }
-
-// killSeen is how long a force waits to see how Java ended.
-const killSeen = 10 * time.Second
 
 // endRestart is Kill for a restart that has ended one Minecraft and has not launched the
 // next. Nobody agreed to end that one without saving, so if it gets to be launched it is

@@ -274,6 +274,8 @@ var en = map[string]string{
 	"cli.forcing":        "Forcing Minecraft to stop",
 	"cli.forced":         "Minecraft has been ended without saving the world",
 	"cli.not_forced":     "Minecraft has stopped without being forced",
+	"cli.force_unseen":   "It is not known whether Minecraft has been forced to end or had ended by itself, so it may not have saved the world",
+	"cli.see_status":     "To see how it is: mcsctl status",
 
 	"tui.summary":            "Summary",
 	"tui.console":            "Console",
@@ -294,6 +296,7 @@ var en = map[string]string{
 	"tui.did.stop":           "%s stopped Minecraft",
 	"tui.did.restart":        "%s restarted Minecraft",
 	"tui.did.kill":           "%s forced Minecraft to end",
+	"tui.did.kill_unseen":    "%s forced Minecraft to end; it is not known whether it had saved",
 	"tui.did.cancel_stop":    "%s cancelled the stop",
 	"tui.did.cancel_restart": "%s cancelled the restart",
 	"tui.did.command":        "%s wrote: %s",

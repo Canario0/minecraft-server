@@ -192,6 +192,13 @@ func TestCancelInTheHistory(t *testing.T) {
 	r.shows("ana cancelled the stop", "luis cancelled the restart", "eva: cancel other")
 }
 
+func TestForceInTheHistory(t *testing.T) {
+	s := newService()
+	s.st.History = []state.Event{event(0, "ana", "kill", ""), event(0, "luis", "kill", api.Unseen)}
+	r := newRig(t, s, "en", 80, 24)
+	r.shows("ana forced Minecraft to end", "luis forced Minecraft to end; it is not known whether it had saved")
+}
+
 func (r *rig) accepts() {
 	r.t.Helper()
 	r.pass(time.Second)

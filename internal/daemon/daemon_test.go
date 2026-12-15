@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -119,6 +120,7 @@ func newMachine(t *testing.T) *machine {
 		uid: 1000, fabric: m.down, stderr: f, now: time.Now, poll: time.Millisecond,
 		quiet: 300 * time.Millisecond, maxReply: 3 * time.Second, restartDelay: time.Hour,
 		account: account{uid: os.Getuid()}, scanEvery: time.Hour, recheck: time.Hour, notice: time.Hour, recount: 10 * time.Millisecond,
+		killSeen: 10 * time.Second,
 	}
 	return m
 }
@@ -673,13 +675,69 @@ func TestOneChangeAtATime(t *testing.T) {
 func TestKillDuringStart(t *testing.T) {
 	_, r, started := waiting(t)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started}) // it waits to start again, without Java
-	if err != nil || k.Forced {
+	if err != nil || k.Forced || k.Outcome != api.Ended {
 		t.Errorf("%+v %v: there was nothing to end", k, err)
 	}
 	wantKey(t, <-started, "supervisor.start_cancelled")
 	r.until("stopped")
 	if e := r.status().History[0]; e.Action != "stop" {
 		t.Errorf("it is remembered as %+v", e)
+	}
+}
+
+// holdExit makes the next Java that ends wait, before it is collected, until release is
+// closed. exited is closed when it is there.
+func (m *machine) holdExit() (exited, release chan struct{}) {
+	exited, release = make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	m.o.exited = func(known bool) {
+		if known {
+			once.Do(func() { close(exited); <-release })
+		}
+	}
+	return exited, release
+}
+
+// When Java is not seen to end in time, nobody is told that it was or was not forced:
+// it is not known, and the history says so.
+func TestKillThatIsNotSeen(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	_, release := m.holdExit()
+	m.o.killSeen = 100 * time.Millisecond
+	r := m.boot()
+	r.until("running")
+	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
+	close(release)
+	if err != nil || k.Outcome != api.Unseen || k.Forced {
+		t.Errorf("%+v %v", k, err)
+	}
+	r.until("stopped")
+	if h := r.status().History; len(h) == 0 || h[0].Action != "kill" || h[0].Detail != api.Unseen {
+		t.Errorf("it is remembered as %+v", h)
+	}
+}
+
+// A force that replaces a restart keeps Minecraft stopped also if Java had just ended by
+// itself, and the history says who did it.
+func TestForceAfterTheRestartsJavaEnded(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	exited, release := m.holdExit()
+	r := m.boot()
+	r.until("running")
+	restarted := make(chan error, 1)
+	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{Now: true}) }()
+	<-exited
+	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
+	close(release)
+	if err != nil || k.Outcome != api.Ended || k.Forced {
+		t.Errorf("%+v %v", k, err)
+	}
+	wantKey(t, <-restarted, "daemon.replaced")
+	r.until("stopped")
+	if st := r.status(); len(st.History) != 2 || st.History[0].Action != "stop" || st.History[1].Action != "restart" || !m.state().Get().StoppedOnPurpose {
+		t.Errorf("%+v %+v", st.History, m.state().Get())
 	}
 }
 

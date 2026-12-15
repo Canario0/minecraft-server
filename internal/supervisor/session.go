@@ -107,9 +107,6 @@ func (p *process) crashReason() i18n.Message {
 	return msg("supervisor.game_crashed", p.report)
 }
 
-// afterExit is called when Java has ended, before it is collected. It is for tests.
-var afterExit = func() {}
-
 // exit is how Java ended. code is -1 if it was a signal or is not known.
 type exit struct {
 	code   int
@@ -353,10 +350,11 @@ func (s *Supervisor) watch(ss *session, p *process) exit {
 // leaves that for whoever takes over, unless that is Resume.
 func (s *Supervisor) collect(p *process) exit {
 	waitExit(p.os.Pid)
+	s.exitedHook(false)
 	s.mu.Lock()
 	p.exited = true
 	s.mu.Unlock()
-	afterExit()
+	s.exitedHook(true)
 	for {
 		s.mu.Lock()
 		resumed := s.detached
@@ -377,6 +375,12 @@ func (s *Supervisor) collect(p *process) exit {
 	p.last = e
 	close(p.collected)
 	return e
+}
+
+func (s *Supervisor) exitedHook(known bool) {
+	if s.o.Exited != nil {
+		s.o.Exited(known)
+	}
 }
 
 func (s *Supervisor) askToStop(ss *session, p *process) {
@@ -429,7 +433,17 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 		ss.end(stayDown)
 		ending = true
 	}
+	// It crashed just before a force, which then found it ended without knowing it.
+	crashedFirst := p.killed && e.signal != syscall.SIGKILL && (e.code > 0 && !e.termed() || p.crashed)
 	s.mu.Unlock()
+	if ending && crashedFirst {
+		if reason.Key == "" {
+			reason = msg("supervisor.crashed", e.String())
+		}
+		if _, err := s.saveCrash(false); err != nil {
+			reason = msg("supervisor.crash_unsaved", err.Error())
+		}
+	}
 	if ending {
 		return true, Stopped, reason
 	}

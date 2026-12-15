@@ -48,6 +48,7 @@ func (a *app) stop() *cobra.Command {
 func (a *app) forceStop(ctx context.Context, yes bool) error {
 	c := api.Dial(a.p.Socket)
 	var k api.Killed
+	said := false // with --yes it is about whichever Minecraft there is, so it is said once
 	for again := false; ; again = true {
 		st, err := a.agreeToForce(ctx, c, yes, again)
 		if err != nil {
@@ -64,7 +65,10 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 				continue
 			}
 		}
-		a.say("cli.forcing") // it can take as long as a stop
+		if !yes || !said {
+			a.say("cli.forcing") // it can take as long as a stop
+			said = true
+		}
 		k, err = c.Kill(ctx, api.KillOptions{Started: st.Started})
 		if err == nil {
 			break
@@ -73,13 +77,17 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 			return err
 		}
 	}
+	if k.Result() == api.Unseen { // Java may never end, and then nothing would
+		fmt.Fprintln(a.out, a.text.T("cli.force_unseen")+". "+a.text.T("cli.see_status"))
+		return &exitError{code: 1}
+	}
 	for { // Kill does not wait
 		st, err := c.Status(ctx)
 		if err != nil {
 			return err
 		}
 		if st.Phase != string(supervisor.Stopping) && !restarting(st) {
-			if k.Forced {
+			if k.Result() == api.Forced {
 				a.say("cli.forced")
 			} else {
 				a.say("cli.not_forced")

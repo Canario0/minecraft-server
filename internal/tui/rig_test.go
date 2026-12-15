@@ -38,6 +38,7 @@ type service struct {
 	changed chan struct{}   // closed when the log or err change
 	killed  api.KillOptions // the last ones
 	saved   bool            // a kill does not have to force anything
+	outcome string          // what a kill says instead, if it is not empty
 	asked   []api.StopOptions
 	cancels []string
 	epoch   string // the name of the log; the cursors of another one are stale
@@ -152,7 +153,12 @@ func (s *service) Cancel(ctx context.Context, id string) error {
 func (s *service) Kill(ctx context.Context, o api.KillOptions) (api.Killed, error) {
 	s.change(func() { s.killed = o })
 	err := s.do(ctx, "kill")
-	return api.Killed{Forced: !s.saved}, err
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.outcome != "" {
+		return api.Killed{Outcome: s.outcome, Forced: s.outcome == api.Forced}, err
+	}
+	return api.Killed{Forced: !s.saved}, err // as an older service says it
 }
 
 func (s *service) Command(ctx context.Context, line string) ([]string, error) {

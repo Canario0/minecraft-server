@@ -65,6 +65,8 @@ type options struct {
 	notice       time.Duration    // how long a handoff waits before the status says it
 	leastToSave  time.Duration    // when the service ends
 	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
+	killSeen     time.Duration    // how long a force waits to see how Java ended
+	exited       func(bool)       // see supervisor.Options; only for tests
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -81,6 +83,7 @@ func Run(p paths.Paths, version string) error {
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,
 		binary: binaryPath(), signals: signals, notice: time.Minute, leastToSave: leastToSave, recount: time.Second,
+		killSeen: 10 * time.Second,
 	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
@@ -182,7 +185,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	options := supervisor.Options{
 		Dir: p.ServerDir, Command: d.javaCommand, State: d.state, Now: o.now,
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },
-		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange,
+		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Exited: o.exited,
 	}
 	if in != nil {
 		d.sup, err = supervisor.Adopt(options, in.parts())
