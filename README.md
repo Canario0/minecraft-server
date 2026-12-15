@@ -80,12 +80,15 @@ install its Java:
 
 ```bash
 sudo apt install -y wget apt-transport-https gpg
-wget -qO - https://packages.adoptium.net/artifactory/api/gpg/key/public | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/adoptium.gpg > /dev/null
-echo "deb https://packages.adoptium.net/artifactory/deb $(awk -F= '/^VERSION_CODENAME/{print$2}' /etc/os-release) main" | sudo tee /etc/apt/sources.list.d/adoptium.list
+sudo install -d -m 755 /etc/apt/keyrings
+wget -qO - https://packages.adoptium.net/artifactory/api/gpg/key/public | gpg --dearmor | sudo tee /etc/apt/keyrings/adoptium.gpg > /dev/null
+echo "deb [signed-by=/etc/apt/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb $(awk -F= '/^VERSION_CODENAME/{print$2}' /etc/os-release) main" | sudo tee /etc/apt/sources.list.d/adoptium.list
 sudo apt update && sudo apt install temurin-25-jdk
 ```
 
-Then install the package, give yourself permission, and log in again:
+Then install the package, give yourself permission, and log in again. There are no
+releases yet: build the package with `make deb` (see [Build](#build)), which leaves it in
+`dist/`.
 
 ```bash
 sudo apt install ./mcsctl_<version>_linux_<arch>.deb
@@ -117,7 +120,7 @@ world, the backups or the user `minecraft`: to remove those, see
 
 ### Build
 
-Needs Go (the version in `go.mod`), and Docker for all but the first three:
+Needs Go (the version in `go.mod`), and Docker for all but the first two:
 
 ```bash
 make build        # ./mcsctl
@@ -154,21 +157,23 @@ when Minecraft is not running, and otherwise `mcsctl status` says to run
 
 ### Commands
 
-`setup` needs `--accept-eula`: with it you accept the
-[Minecraft EULA](https://aka.ms/MinecraftEULA), which every server has to. It needs
-`/var/lib/mcsctl/minecraft` empty.
+`mcsctl setup` with no options opens the onboarding, as `mcsctl` does when there is no
+server. With options it creates the server from the command line. Then it needs
+`--accept-eula`: with it you accept the
+[Minecraft EULA](https://aka.ms/MinecraftEULA), which every server has to. It also needs
+`/var/lib/mcsctl/minecraft` empty, except with `--recover`.
 
 | Option | Default |
 |---|---|
 | `--loader TYPE` | `fabric`: to add mods. `paper`, to use plugins (only the builds that Paper marks `STABLE`). `vanilla`, the game with nothing added. It cannot change once the world exists |
-| `--version V` | the newest stable Minecraft that the type has; any other version it has, too |
+| `--version V` | the newest Minecraft that the type has, stable unless `--unstable`; any other version it has, too |
 | `--memory SIZE` | Java's heap, like `512M` or `6G`: all that the machine or its container has but 2 GB, and at least 1 GB |
 | `--admin PLAYER` | nobody: the player who will be an administrator (op) |
 | `--no-whitelist` | with a whitelist, enforced: only who is on it can join. Without it, anybody who has the address of the server can |
 | `--hardcore` | off: whoever dies can only watch. Minecraft takes it when it creates the world |
 | `--unstable` | off: also snapshots, pre-releases and release candidates, and Paper's beta builds |
-| `--recover` | off: keep the server that is there, whose settings of mcsctl are missing, and only write them; it takes `--memory` |
-| `--accept-eula` | needed |
+| `--recover` | off: keep the server that is there, whose settings of mcsctl are missing, and only write them. It takes only `--memory`, and not `--accept-eula`: the server has its EULA already |
+| `--accept-eula` | needed to create a server |
 
 ```bash
 mcsctl setup --accept-eula      # a Fabric server: newest Minecraft, memory from the machine
