@@ -306,3 +306,34 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		}
 	}
 }
+
+// A player logging in, as vanilla, Fabric and Paper say it, and nothing that a player
+// or a plugin can say.
+func TestLoginLine(t *testing.T) {
+	logins := 0
+	for _, line := range paperConsole(t)["players"] {
+		if isLogin(FromPaper(line)) {
+			logins++
+		}
+		if isLogin(line) {
+			t.Errorf("%q is a login without knowing that it is Paper", line)
+		}
+	}
+	if logins != 3 {
+		t.Errorf("%d logins in the recording of Paper, want 3", logins)
+	}
+	for line, want := range map[string]bool{
+		"[18:46:25] [Server thread/INFO]: Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)": true,
+		"[18:46:25] [Server thread/INFO]: .Ana_2[/[::1]:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)":  true,
+		"[18:46:26] [Server thread/INFO]: System chat: Ana joined the game":                                       false,
+		"[18:46:25] [Server thread/INFO]: <Bob> Ana[/127.0.0.1:41662] logged in with entity id 45 at (0, 0, 0)":   false,
+		"[18:46:25] [Server thread/INFO]: [Server] Ana[/1.2.3.4:5] logged in with entity id 45 at (0, 0, 0)":      false,
+		"[18:46:25] [Server thread/INFO]: [Not Secure] <Bob> Ana[/1:5] logged in with entity id 45 at (0, 0, 0)":  false,
+		"[18:46:25] [Worker-Main-1/INFO]: Ana[/127.0.0.1:41662] logged in with entity id 45 at (0, 0, 0)":         false,
+		"Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)":                                  false,
+	} {
+		if isLogin(line) != want {
+			t.Errorf("%q: got %v", line, !want)
+		}
+	}
+}

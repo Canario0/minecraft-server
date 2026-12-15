@@ -120,9 +120,17 @@ func (d *daemon) countDown(op *operation, run javaRun, until time.Time, remind f
 	}
 }
 
+// countAge is how old the count of players in the answer to a ping can be. Vanilla
+// counts them again every 5 s of its own; a busy server takes longer.
+const countAge = 10 * time.Second
+
 // maybePlaying asks Minecraft whether somebody is playing, which leaves nothing in its
-// log. Without an answer it is possible.
+// log. Without an answer it is possible, and also when a player has logged in after
+// the count in the answer may have been made.
 func (d *daemon) maybePlaying(ctx context.Context) bool {
+	if login := d.sup.LastLogin(); !login.IsZero() && d.o.now().Sub(login) < countAge {
+		return true
+	}
 	ctx, cancel := context.WithTimeout(ctx, playersLimit)
 	defer cancel()
 	addr, _ := d.gameAddr.Load().(string)

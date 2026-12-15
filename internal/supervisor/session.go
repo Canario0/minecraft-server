@@ -87,11 +87,12 @@ type process struct {
 	settled chan struct{}
 	crash   bool
 
-	newWorld bool     // it has to create the world
-	paper    bool     // its console is Paper's, without threads
-	forced   bool     // a Kill came for it, maybe after it had ended; guarded by Supervisor.mu
-	killed   bool     // it got the signal of a Kill; guarded by Supervisor.mu
-	stopStep StopStep // guarded by Supervisor.mu
+	newWorld bool      // it has to create the world
+	paper    bool      // its console is Paper's, without threads
+	forced   bool      // a Kill came for it, maybe after it had ended; guarded by Supervisor.mu
+	killed   bool      // it got the signal of a Kill; guarded by Supervisor.mu
+	stopStep StopStep  // guarded by Supervisor.mu
+	login    time.Time // when a player last logged in; zero if none has; guarded by Supervisor.mu
 
 	// These belong to the goroutine that reads stdout until read is closed.
 	console *console
@@ -326,6 +327,11 @@ func (s *Supervisor) line(p *process, line string) {
 	if step := stopStep(line); step != "" {
 		s.mu.Lock()
 		p.stopStep = step
+		s.mu.Unlock()
+	}
+	if isLogin(line) {
+		s.mu.Lock()
+		p.login = s.o.Now()
 		s.mu.Unlock()
 	}
 }

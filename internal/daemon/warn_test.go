@@ -250,6 +250,26 @@ func TestEverybodyLeavesDuringTheWarning(t *testing.T) {
 	m.wantTold("[Server] The server will stop in 1000 seconds", "stop")
 }
 
+// Minecraft answers a ping with what it counted up to 5 s before, so a player who has just
+// logged in is not in the count yet. She is warned all the same, until the end.
+func TestPlayerWhoHasJustLoggedInIsWarned(t *testing.T) {
+	t.Parallel()
+	m, r := warned(t, "2s") // the count says nobody, and it does not change
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "players.txt"), []byte("Ana"), 0o644))
+	lines, leave := r.d.sup.Subscribe()
+	defer leave()
+	r.log("Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)")
+	r.log("the end")
+	// Lines are handled in order, so once the next one is out, the login has been seen.
+	for line := range lines {
+		if strings.HasSuffix(line, "]: the end") {
+			break
+		}
+	}
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	m.wantTold("[Server] The server will stop in 2 seconds", "[Server] The server will stop in 1 second", "stop")
+}
+
 func TestStopNow(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]string{opStop: "The server is stopping now", opRestart: "The server is restarting now: you can come back in a moment"} {

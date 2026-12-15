@@ -1629,3 +1629,40 @@ func TestAsLogged(t *testing.T) {
 		t.Errorf("after Paper ran: %q", got)
 	}
 }
+
+// When a player last logged in to the Java that runs: never, until Minecraft says it, and
+// never again for the next Java.
+func TestLastLogin(t *testing.T) {
+	h := newHarness(t, "")
+	h.running()
+	lines, leave := h.Subscribe()
+	defer leave()
+	// Lines are handled in order, so once the next one is out, the login has been seen.
+	said := func(text string) {
+		t.Helper()
+		must(t, h.Send("log "+text))
+		must(t, h.Send("log the end"))
+		for line := range lines {
+			if strings.HasSuffix(line, "]: the end") {
+				return
+			}
+		}
+	}
+	said("<Bob> Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)")
+	if got := h.LastLogin(); !got.IsZero() {
+		t.Errorf("a login at %v before anybody logged in", got)
+	}
+	h.clock.Store(5)
+	said("Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)")
+	if got, want := h.LastLogin(), time.Date(2026, 12, 13, 12, 0, 5, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("a login at %v, want %v", got, want)
+	}
+	must(t, h.Stop(t.Context()))
+	if got := h.LastLogin(); !got.IsZero() {
+		t.Errorf("a login at %v without Java", got)
+	}
+	h.running()
+	if got := h.LastLogin(); !got.IsZero() {
+		t.Errorf("a login at %v in a Java where nobody has logged in", got)
+	}
+}
