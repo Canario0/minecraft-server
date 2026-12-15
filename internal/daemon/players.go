@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"regexp"
@@ -85,6 +86,9 @@ func (d *daemon) playersNow(of javaRun) *api.Players {
 		go d.find(q)
 	}
 	p.mu.Unlock()
+	if d.o.waiting != nil {
+		d.o.waiting()
+	}
 	<-q.done
 	if runOf(d.sup.Snapshot()) != of { // another server may have answered
 		return nil
@@ -104,7 +108,7 @@ func (d *daemon) find(q *question) {
 		}
 		close(q.done)
 	}()
-	ctx, cancel := context.WithTimeout(d.ops.base, playersLimit)
+	ctx, cancel := context.WithTimeout(d.ops.base, cmp.Or(d.o.playersLimit, playersLimit))
 	defer cancel()
 	addr, _ := d.gameAddr.Load().(string)
 	res, err := ping.Do(ctx, addr)

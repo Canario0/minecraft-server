@@ -214,6 +214,9 @@ func TestPlayersAreAskedForEachTime(t *testing.T) {
 func TestConcurrentRequestsShareTheList(t *testing.T) {
 	m := newMachine(t)
 	g := newGame(t, m, "Ana", "Luis")
+	var waiting atomic.Int64
+	m.o.waiting = func() { waiting.Add(1) }
+	m.o.playersLimit = time.Hour // the ping is held until all of them wait
 	r := m.boot()
 	r.until("running")
 	hold := make(chan struct{})
@@ -223,7 +226,7 @@ func TestConcurrentRequestsShareTheList(t *testing.T) {
 	for range 50 {
 		all.Go(func() { r.want(2, "Ana", "Luis") })
 	}
-	time.Sleep(300 * time.Millisecond) // so that all of them arrive
+	eventually(t, "all of them wait", func() bool { return waiting.Load() == 50 })
 	close(hold)
 	all.Wait()
 	g.wantLists(1)

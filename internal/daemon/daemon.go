@@ -67,6 +67,10 @@ type options struct {
 	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
 	killSeen     time.Duration    // how long a force waits to see how Java ended
 	exited       func(bool)       // see supervisor.Options; only for tests
+	// For the tests only: playersLimit replaces the one of find if it is not zero, and
+	// waiting runs when somebody begins to wait for the players.
+	playersLimit time.Duration
+	waiting      func()
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
