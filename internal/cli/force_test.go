@@ -75,43 +75,38 @@ func TestStopForceSaysWhatHappened(t *testing.T) {
 			"No se sabe si Minecraft se ha cerrado a la fuerza o ya había terminado solo, así que puede que no haya guardado el mundo. Para ver cómo está: mcsctl status\n",
 			"Minecraft se había caído antes de forzarlo, así que puede que no guardara lo último. Se queda parado\n"},
 	} {
-		for _, outcome := range []string{"", api.Forced, api.Ended, api.Unseen, api.Crashed} {
-			for _, saved := range []bool{false, true} {
-				if outcome != "" && saved {
-					continue // only an older service says it so
+		for _, outcome := range []string{api.Forced, api.Ended, api.Unseen, api.Crashed} {
+			var out syncBuffer
+			b := &fakeBackend{outcome: outcome}
+			ended, stopping := false, up("stopping", 0)
+			b.status = func() api.Status {
+				if ended && outcome != api.Unseen { // it does not wait for that one
+					return up("stopped", 0)
 				}
-				var out syncBuffer
-				b := &fakeBackend{saved: saved, outcome: outcome}
-				ended, stopping := false, up("stopping", 0)
-				b.status = func() api.Status {
-					if ended && outcome != api.Unseen { // it does not wait for that one
-						return up("stopped", 0)
-					}
-					return stopping
+				return stopping
+			}
+			b.kill = func(api.KillOptions) error { // it can take as long as a stop
+				if got := out.String(); got != tt.before {
+					t.Errorf("%s: while it waits it says %q", lang, got)
 				}
-				b.kill = func(api.KillOptions) error { // it can take as long as a stop
-					if got := out.String(); got != tt.before {
-						t.Errorf("%s: while it waits it says %q", lang, got)
-					}
-					ended = true
-					return nil
-				}
-				p := place(t)
-				serve(t, p, b)
-				t.Setenv("LC_ALL", lang)
-				code := newApp("9.9", &out, io.Discard).run([]string{"stop", "--force", "--yes"})
-				want, wantCode := tt.before+tt.forced, 0
-				switch {
-				case saved, outcome == api.Ended:
-					want = tt.before + tt.saved
-				case outcome == api.Unseen:
-					want, wantCode = tt.before+tt.unseen, 1
-				case outcome == api.Crashed:
-					want = tt.before + tt.crashed
-				}
-				if got := out.String(); code != wantCode || got != want {
-					t.Errorf("%s, %q, saved %v: %d %q, want %q", lang, outcome, saved, code, got, want)
-				}
+				ended = true
+				return nil
+			}
+			p := place(t)
+			serve(t, p, b)
+			t.Setenv("LC_ALL", lang)
+			code := newApp("9.9", &out, io.Discard).run([]string{"stop", "--force", "--yes"})
+			want, wantCode := tt.before+tt.forced, 0
+			switch {
+			case outcome == api.Ended:
+				want = tt.before + tt.saved
+			case outcome == api.Unseen:
+				want, wantCode = tt.before+tt.unseen, 1
+			case outcome == api.Crashed:
+				want = tt.before + tt.crashed
+			}
+			if got := out.String(); code != wantCode || got != want {
+				t.Errorf("%s, %q: %d %q, want %q", lang, outcome, code, got, want)
 			}
 		}
 	}

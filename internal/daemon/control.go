@@ -204,7 +204,7 @@ func (d *daemon) noteKill(user string, k supervisor.Killing) api.Killed {
 	switch outcome := k.Outcome(seen); {
 	case outcome == supervisor.Forced:
 		d.record(user, "kill", "")
-		return api.Killed{Outcome: api.Forced, Forced: true}
+		return api.Killed{Outcome: api.Forced}
 	case outcome == supervisor.Unseen:
 		d.record(user, "kill", api.Unseen)
 		return api.Killed{Outcome: api.Unseen}

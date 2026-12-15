@@ -77,7 +77,7 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 			return err
 		}
 	}
-	if k.Result() == api.Unseen { // Java may never end, and then nothing would
+	if k.Outcome == api.Unseen { // Java may never end, and then nothing would
 		fmt.Fprintln(a.out, a.text.T("cli.force_unseen")+". "+a.text.T("cli.see_status"))
 		return &exitError{code: 1}
 	}
@@ -87,7 +87,7 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 			return err
 		}
 		if st.Phase != string(supervisor.Stopping) && !restarting(st) {
-			switch k.Result() {
+			switch k.Outcome {
 			case api.Forced:
 				a.say("cli.forced")
 			case api.Crashed:

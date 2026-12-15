@@ -267,14 +267,12 @@ func action(do func(Backend, string) error) func(*handler, *response, *request) 
 	}
 }
 
-// stopping is action for what takes options. Without a body they are the usual ones.
+// stopping is action for what takes options.
 func stopping(do func(Backend, string, StopOptions) error) func(*handler, *response, *request) error {
 	return func(h *handler, w *response, r *request) error {
 		var o StopOptions
-		if len(r.body) > 0 {
-			if err := r.decode(&o); err != nil {
-				return err
-			}
+		if err := r.decode(&o); err != nil {
+			return err
 		}
 		if !validID(o.ID) {
 			return Fail(http.StatusBadRequest, "api.bad_request", "id")

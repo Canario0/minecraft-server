@@ -28,7 +28,7 @@ type progress struct {
 	warned     bool // the players have been told
 	cancelling bool // asked, without an answer yet; likewise
 	forcing    bool
-	forced     string // what a force did, as the service says it: see api.Killed.Result
+	forced     string // what a force did, as the service says it: see api.Killed.Outcome
 	note       string // something that the person has to know
 	noted      bool   // that is about a failure
 	// What the service said before that poll does not count: it is from before an answer.
@@ -283,7 +283,7 @@ func (f *progress) force(m *model, restart string) tea.Cmd {
 func (f *progress) killed(m *model, k api.Killed, err error) {
 	f.forcing, f.poll = false, m.polls+1
 	if err == nil {
-		f.forced = surest(f.forced, k.Result())
+		f.forced = surest(f.forced, k.Outcome)
 		if f.forced == api.Unseen { // Java may not end, and the person has to know it now
 			f.note = m.p.T("cli.force_unseen") + "."
 		}

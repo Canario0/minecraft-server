@@ -2,9 +2,7 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"time"
@@ -130,11 +128,10 @@ func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done 
 		}
 	}
 	p.newLine()
-	var refused *api.Error
 	switch {
 	case err == nil:
 		a.say("cli.cancelled")
-	case p.begun, err == api.ErrTooLate, errors.As(err, &refused) && refused.Code == http.StatusNotFound: // an older service cannot
+	case p.begun, err == api.ErrTooLate:
 		a.say("cli.goes_on")
 	default:
 		a.say("cli.cancel_unknown")

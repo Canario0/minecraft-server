@@ -155,10 +155,13 @@ func (s *service) Kill(ctx context.Context, o api.KillOptions) (api.Killed, erro
 	err := s.do(ctx, "kill")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.outcome != "" {
-		return api.Killed{Outcome: s.outcome, Forced: s.outcome == api.Forced}, err
+	switch {
+	case s.outcome != "":
+		return api.Killed{Outcome: s.outcome}, err
+	case s.saved:
+		return api.Killed{Outcome: api.Ended}, err
 	}
-	return api.Killed{Forced: !s.saved}, err // as an older service says it
+	return api.Killed{Outcome: api.Forced}, err
 }
 
 func (s *service) Command(ctx context.Context, line string) ([]string, error) {

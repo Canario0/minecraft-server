@@ -90,7 +90,11 @@ func (b *fakeBackend) Restart(user string, o StopOptions) error {
 func options(o StopOptions) string                  { return fmt.Sprint(o.ID, " ", o.Now, " ", o.Started.UnixNano()) }
 func (b *fakeBackend) Cancel(user, id string) error { return b.do("cancel "+id, user) }
 func (b *fakeBackend) Kill(user string, o KillOptions) (Killed, error) {
-	return Killed{Forced: o.Restart == "b-2"}, b.do("kill "+o.Started.UTC().Format(time.RFC3339Nano)+" "+o.Restart, user)
+	k := Killed{Outcome: Ended}
+	if o.Restart == "b-2" {
+		k.Outcome = Forced
+	}
+	return k, b.do("kill "+o.Started.UTC().Format(time.RFC3339Nano)+" "+o.Restart, user)
 }
 func (b *fakeBackend) Command(user, line string) ([]string, error) {
 	return b.lines, b.do("command "+line, user)
@@ -218,7 +222,7 @@ func TestActions(t *testing.T) {
 	must(t, c.Restart(t.Context(), StopOptions{ID: "a-1", Now: true, Started: at}))
 	must(t, c.Cancel(t.Context(), "a-1"))
 	for _, restart := range []string{"b-2", ""} {
-		if k, err := c.Kill(t.Context(), KillOptions{at, restart}); err != nil || k.Forced != (restart != "") {
+		if k, err := c.Kill(t.Context(), KillOptions{at, restart}); err != nil || (k.Outcome == Forced) != (restart != "") {
 			t.Errorf("%q: %+v %v", restart, k, err)
 		}
 	}
@@ -235,18 +239,26 @@ func TestActions(t *testing.T) {
 // none is that call without options.
 func none(name string) string { return name + " " + options(StopOptions{}) }
 
-// An older mcsctl sends nothing.
+// The options are always sent, even when they are the usual ones.
 func TestStopWithoutABody(t *testing.T) {
 	b := &fakeBackend{}
 	s := serve(t, b)
 	for _, path := range []string{"/v1/stop", "/v1/restart"} {
-		if resp, body := s.raw(t, "POST", path, "", nil); resp.StatusCode != 204 {
+		if resp, body := s.raw(t, "POST", path, "", nil); resp.StatusCode != 400 || !strings.Contains(body, "api.bad_request") {
 			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
 		}
 	}
-	by := " by " + me(t)
-	if got, want := b.seen(), []string{none("stop") + by, none("restart") + by}; !slices.Equal(got, want) {
-		t.Errorf("calls %q, want %q", got, want)
+	if got := b.seen(); len(got) != 0 {
+		t.Errorf("calls %q", got)
+	}
+}
+
+// A kill answers with what it has done, and nothing else.
+func TestKillAnswer(t *testing.T) {
+	s := serve(t, &fakeBackend{})
+	resp, body := s.raw(t, "POST", "/v1/kill", `{"restart":"b-2"}`, nil)
+	if resp.StatusCode != 200 || body != `{"outcome":"forced"}`+"\n" {
+		t.Errorf("%d %q", resp.StatusCode, body)
 	}
 }
 

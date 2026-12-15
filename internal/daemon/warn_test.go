@@ -542,7 +542,7 @@ func TestForceBetweenTheHalvesOfARestart(t *testing.T) {
 	if m.state().Get().StoppedOnPurpose {
 		t.Error("it is remembered as a stop")
 	}
-	if k, err := r.Client.Kill(t.Context(), api.KillOptions{}); err != nil || k.Forced {
+	if k, err := r.Client.Kill(t.Context(), api.KillOptions{}); err != nil || k.Outcome == api.Forced {
 		t.Errorf("%+v %v", k, err)
 	}
 	wantKey(t, <-ended, "daemon.replaced")

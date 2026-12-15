@@ -675,7 +675,7 @@ func TestOneChangeAtATime(t *testing.T) {
 func TestKillDuringStart(t *testing.T) {
 	_, r, started := waiting(t)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started}) // it waits to start again, without Java
-	if err != nil || k.Forced || k.Outcome != api.Crashed {
+	if err != nil || k.Outcome != api.Crashed {
 		t.Errorf("%+v %v: there was nothing to end, after a crash", k, err)
 	}
 	wantKey(t, <-started, "supervisor.start_cancelled")
@@ -725,7 +725,7 @@ func forceAfterACrash(t *testing.T, known bool) {
 		<-exited
 		releaseDuring(release)
 		k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
-		if err != nil || k.Outcome != api.Crashed || k.Forced {
+		if err != nil || k.Outcome != api.Crashed {
 			t.Errorf("known %v: %+v %v", known, k, err)
 		}
 		r.until("stopped")
@@ -750,7 +750,7 @@ func TestKillThatIsNotSeen(t *testing.T) {
 	r.until("running")
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
 	close(release)
-	if err != nil || k.Outcome != api.Unseen || k.Forced {
+	if err != nil || k.Outcome != api.Unseen {
 		t.Errorf("%+v %v", k, err)
 	}
 	r.until("stopped")
@@ -778,7 +778,7 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	<-exited
 	releaseDuring(release)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
-	if err != nil || k.Outcome != api.Ended || k.Forced {
+	if err != nil || k.Outcome != api.Ended {
 		t.Errorf("%+v %v", k, err)
 	}
 	wantKey(t, <-restarted, "daemon.replaced")
@@ -891,7 +891,7 @@ func TestForceIsForOneRun(t *testing.T) {
 			t.Errorf("recorded what was not done: %+v", e)
 		}
 	}
-	if k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started}); err != nil || !k.Forced {
+	if k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started}); err != nil || k.Outcome != api.Forced {
 		t.Errorf("%+v %v", k, err)
 	}
 	r.until("stopped")

@@ -107,12 +107,12 @@ func TestInterruptedStop(t *testing.T) {
 		code    int
 		out     string
 	}{
-		"cancelled":            {[]error{nil}, true, 130, "Cancelled: Minecraft goes on"},
-		"before it begins":     {[]error{api.ErrOtherOperation, api.ErrOtherOperation, nil}, true, 130, "Cancelled: Minecraft goes on"},
-		"too late":             {[]error{api.ErrTooLate}, false, 130, "It goes on without this command"},
-		"older service":        {[]error{missing}, false, 130, "It goes on without this command"},
-		"it cannot tell":       {[]error{api.Fail(500, "api.internal")}, false, 130, "It is not known whether it has been cancelled"},
-		"it has just finished": {[]error{api.ErrOtherOperation}, true, 1, ""},
+		"cancelled":              {[]error{nil}, true, 130, "Cancelled: Minecraft goes on"},
+		"before it begins":       {[]error{api.ErrOtherOperation, api.ErrOtherOperation, nil}, true, 130, "Cancelled: Minecraft goes on"},
+		"too late":               {[]error{api.ErrTooLate}, false, 130, "It goes on without this command"},
+		"unknown to the service": {[]error{missing}, false, 130, "It is not known whether it has been cancelled"},
+		"it cannot tell":         {[]error{api.Fail(500, "api.internal")}, false, 130, "It is not known whether it has been cancelled"},
+		"it has just finished":   {[]error{api.ErrOtherOperation}, true, 1, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			press, ended := make(chan os.Signal, 1), make(chan struct{})

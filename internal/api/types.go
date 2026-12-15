@@ -91,11 +91,8 @@ type KillOptions struct {
 
 // Killed is what a kill has done.
 type Killed struct {
-	// Outcome is Forced, Ended, Unseen or Crashed. An older service does not say it, and an
-	// older client takes Crashed for Ended.
-	Outcome string `json:"outcome,omitempty"`
-	// Forced is whether Minecraft has been ended without saving, for an older client.
-	Forced bool `json:"forced"`
+	// Outcome is Forced, Ended, Unseen or Crashed.
+	Outcome string `json:"outcome"`
 }
 
 // What a kill has done: Minecraft has been ended without saving; or it had already
@@ -108,17 +105,6 @@ const (
 	Unseen  = "unseen"
 	Crashed = "crashed"
 )
-
-// Result is Outcome, also from an older service.
-func (k Killed) Result() string {
-	switch {
-	case k.Outcome != "":
-		return k.Outcome
-	case k.Forced:
-		return Forced
-	}
-	return Ended
-}
 
 const maxID = 64
 
