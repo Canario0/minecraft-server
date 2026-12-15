@@ -236,3 +236,38 @@ func TestASetupInAFolderThatCannotBeWrittenSaysWhyInWords(t *testing.T) {
 		}
 	}
 }
+
+// spanishOnly fails if what err says in Spanish has the words of the system in English.
+func spanishOnly(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("no error")
+	}
+	text := api.Text(i18n.New("es"), err)
+	if strings.Contains(text, "permission denied") || !strings.Contains(text, want) {
+		t.Errorf("%q", text)
+	}
+}
+
+func TestAStateThatCannotBeSavedSaysWhyInWords(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	t.Run("start", func(t *testing.T) {
+		m := newMachine(t)
+		m.install()
+		m.saveState(stoppedNow(t))
+		r := m.boot()
+		must(t, os.Chmod(m.p.StateDir, 0o555))
+		t.Cleanup(func() { os.Chmod(m.p.StateDir, 0o755) })
+		spanishOnly(t, r.Start(t.Context()), "permiso denegado")
+	})
+	t.Run("setup", func(t *testing.T) {
+		m := newMachine(t)
+		r := m.boot()
+		must(t, os.Chmod(m.p.StateDir, 0o555))
+		t.Cleanup(func() { os.Chmod(m.p.StateDir, 0o755) })
+		_, err := r.setup(api.SetupRequest{AcceptEULA: true, Loader: "fabric", Admin: "Ana"})
+		spanishOnly(t, err, "permiso denegado")
+	})
+}

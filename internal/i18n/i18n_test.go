@@ -150,3 +150,25 @@ func TestOnlyReasonsAreTranslatedInArguments(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestReasonOfAnErrorOutsideTheTable(t *testing.T) {
+	m := Message{Key: "error.other", Args: []string{Reason(&fs.PathError{Op: "rename", Path: "x", Err: syscall.EXDEV})}}
+	en, es := New("en").M(m), New("es").M(m)
+	if !strings.HasPrefix(en, "the system refused it (error ") || !strings.HasPrefix(es, "el sistema lo rechazó (error ") || strings.Contains(es, "cross-device") {
+		t.Errorf("%q, %q", en, es)
+	}
+}
+
+func TestReasonAtKeepsThePath(t *testing.T) {
+	err := fmt.Errorf("save: %w", &fs.PathError{Op: "open", Path: "/var/lib/mcsctl/state.json", Err: syscall.ENOSPC})
+	m := Message{Key: "supervisor.state_unsaved", Args: []string{ReasonAt(err)}}
+	if got, want := New("es").M(m), "no se pudo guardar el estado: /var/lib/mcsctl/state.json: no queda espacio en el disco"; !strings.HasSuffix(got, "/var/lib/mcsctl/state.json: no queda espacio en el disco") {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := ReasonAt(errors.New("odd")); got != "odd" {
+		t.Errorf("got %q", got)
+	}
+	if !IsReason(ReasonAt(err)) {
+		t.Error("it is a reason")
+	}
+}

@@ -334,7 +334,7 @@ func translated(err error) error {
 		return nil
 	}
 	if msgs := api.Messages(err); slices.ContainsFunc(msgs, func(m i18n.Message) bool { return m.Key == "error.other" }) {
-		return api.Fail(http.StatusInternalServerError, "settings.not_saved", err.Error())
+		return api.Fail(http.StatusInternalServerError, "settings.not_saved", i18n.ReasonAt(err))
 	}
 	return err
 }

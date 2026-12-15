@@ -440,7 +440,7 @@ func (s *Supervisor) kill(allow func(Snapshot) (again bool, err error)) (k Killi
 			case err == nil:
 				p.killed = true
 			case !errors.Is(err, os.ErrProcessDone): // it has just ended by itself
-				return Killing{}, &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}
+				return Killing{}, &Error{Msg: msg("supervisor.cannot_kill", i18n.Reason(err)), Err: err}
 			}
 		}
 		k.p, p.forced = p, true

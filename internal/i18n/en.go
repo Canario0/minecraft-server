@@ -144,6 +144,8 @@ var en = map[string]string{
 	"error.path":  "%s: %s",
 
 	// The reasons of the errors of the system, which Reason gives.
+	"os.other":          "the system refused it (error %s)",
+	"os.at":             "%s",
 	"os.read_only":      "the file system is read-only",
 	"os.permission":     "permission denied",
 	"os.no_space":       "no space is left on the disk",

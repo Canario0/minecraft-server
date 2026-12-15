@@ -2,15 +2,23 @@ package i18n
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 )
 
 // reasonPrefix marks the keys of the reasons, which M translates where they are an
-// argument.
-const reasonPrefix = "os."
+// argument. Two of them carry more, after sep: os.other the number of an error that has
+// no words of its own, and os.at a path and the reason.
+const (
+	reasonPrefix = "os."
+	sep          = "\x1f"
+	otherReason  = "os.other"
+	atReason     = "os.at"
+)
 
 // reasons are the errors of the system that a person can do something about.
 var reasons = []struct {
@@ -45,6 +53,9 @@ func Reason(err error) string {
 				return r.key
 			}
 		}
+		if errno != 0 {
+			return otherReason + sep + strconv.Itoa(int(errno))
+		}
 	}
 	var pe *fs.PathError
 	var le *os.LinkError
@@ -60,19 +71,38 @@ func Reason(err error) string {
 	return err.Error()
 }
 
-// IsReason reports whether a is the key of a reason, which Reason gives.
+// ReasonAt is Reason with the path that the error names, for a message that does not.
+func ReasonAt(err error) string {
+	var pe *fs.PathError
+	var le *os.LinkError
+	switch {
+	case errors.As(err, &pe):
+		return atReason + sep + pe.Path + sep + Reason(err)
+	case errors.As(err, &le):
+		return atReason + sep + le.New + sep + Reason(err)
+	}
+	return Reason(err)
+}
+
+// IsReason reports whether a is a reason that Reason or ReasonAt gives.
 func IsReason(a string) bool {
-	_, ok := en[a]
-	return ok && strings.HasPrefix(a, reasonPrefix)
+	key, _, _ := strings.Cut(a, sep)
+	_, ok := en[key]
+	return ok && strings.HasPrefix(key, reasonPrefix)
 }
 
 // arg is a in the language of the catalogue if it is a reason.
 func (p *Printer) arg(a string) string {
-	if !strings.HasPrefix(a, reasonPrefix) {
+	if !IsReason(a) {
 		return a
 	}
-	if t, ok := p.cat[a]; ok {
-		return t
+	key, rest, _ := strings.Cut(a, sep)
+	switch key {
+	case atReason:
+		path, reason, _ := strings.Cut(rest, sep)
+		return path + ": " + p.arg(reason)
+	case otherReason:
+		return fmt.Sprintf(p.cat[key], rest)
 	}
-	return a
+	return p.cat[key]
 }
