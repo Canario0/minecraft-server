@@ -143,7 +143,6 @@ var es = map[string]string{
 	"daemon.handover_incomplete":    "esta versión no puede seguir desde el mcsctl de antes: lo que le pasa no está completo",
 	"daemon.handover_format_of":     "esta versión no puede seguir desde mcsctl %s, que pasa lo que sabe de otra manera",
 	"daemon.handover_incomplete_of": "esta versión no puede seguir desde mcsctl %s: lo que le pasa no está completo",
-	"daemon.handover_detail":        "detalles: %s",
 
 	// What the players read in the game. Nothing that a person writes may get here.
 	"game.server":            "[Servidor]",

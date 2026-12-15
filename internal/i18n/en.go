@@ -143,7 +143,6 @@ var en = map[string]string{
 	"daemon.handover_incomplete":    "this version cannot go on from the mcsctl before it: what it passes on is not complete",
 	"daemon.handover_format_of":     "this version cannot go on from mcsctl %s, which passes on what it knows in another way",
 	"daemon.handover_incomplete_of": "this version cannot go on from mcsctl %s: what it passes on is not complete",
-	"daemon.handover_detail":        "details: %s",
 
 	// What the players read in the game. Nothing that a person writes may get here.
 	"game.server":            "[Server]",

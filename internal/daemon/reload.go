@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -83,8 +84,8 @@ func (d *daemon) payload(parts supervisor.Parts) (handoff.Payload, error) {
 }
 
 // readHandover returns what another service said, if this version can go on from it. If
-// not, the error says why, with the version of the other one if it is known, and then the
-// details in English, which are for the log.
+// not, the error says why, with the version of the other one if it is known, and has the
+// details for the log.
 func readHandover[F any](p *handoff.Payload, files map[string]F) (handover, error) {
 	var h handover
 	bad := func(key, format string, args ...any) (handover, error) {
@@ -92,8 +93,8 @@ func readHandover[F any](p *handoff.Payload, files map[string]F) (handover, erro
 		if h.Version != "" {
 			why = i18n.Message{Key: key + "_of", Args: []string{h.Version}}
 		}
-		detail := i18n.Message{Key: "daemon.handover_detail", Args: []string{fmt.Sprintf(format, args...)}}
-		return h, &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{why, detail}}
+		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{why}}
+		return h, &detailed{err: e, detail: fmt.Sprintf(format, args...)}
 	}
 	if err := json.Unmarshal(p.Data, &h); err != nil {
 		h.Version = "" // it may be anything
@@ -293,8 +294,23 @@ func notUsable(binary string, err error) error {
 	default: // in the words of the system
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_failed", err.Error())
 	}
-	if errors.As(err, &check) && check.Output != "" {
-		e.Msgs = append(e.Msgs, i18n.Message{Key: "daemon.reload_said", Args: []string{check.Output}})
+	if !errors.As(err, &check) {
+		return e
+	}
+	// The details of a check go to the log, and the rest to the person.
+	var said, details []string
+	for line := range strings.Lines(check.Output) {
+		if detail, ok := strings.CutPrefix(line, detailsMark); ok {
+			details = append(details, strings.TrimSpace(detail))
+		} else {
+			said = append(said, line)
+		}
+	}
+	if text := strings.TrimSpace(strings.Join(said, "")); text != "" {
+		e.Msgs = append(e.Msgs, i18n.Message{Key: "daemon.reload_said", Args: []string{text}})
+	}
+	if len(details) > 0 {
+		return &detailed{err: e, detail: strings.Join(details, "; ")}
 	}
 	return e
 }

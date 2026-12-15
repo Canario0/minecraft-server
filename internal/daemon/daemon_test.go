@@ -1342,7 +1342,7 @@ func TestCheck(t *testing.T) {
 			}
 			root := filepath.Dir(m.p.ServerDir)
 			before := tree(t, root)
-			wantKey(t, check(m.p, 1000, io.Discard), tt.want...)
+			wantKey(t, check(m.p, 1000, io.Discard, io.Discard), tt.want...)
 			if after := tree(t, root); !maps.Equal(before, after) {
 				t.Error("something changed")
 			}

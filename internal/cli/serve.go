@@ -12,7 +12,7 @@ func (a *app) serve() *cobra.Command {
 		Use: "serve", Short: a.text.T("cli.serve"), Args: noArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			if check {
-				return daemon.Check(a.p, a.out)
+				return daemon.Check(a.p, a.out, a.err)
 			}
 			return daemon.Run(a.p, a.version)
 		},

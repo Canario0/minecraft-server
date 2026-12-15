@@ -389,6 +389,27 @@ func TestReloadUnderLoad(t *testing.T) {
 	s.answers()
 }
 
+// When the new version cannot go on from the handover, the person is told why in their
+// words, with the version, and only the log gets the details.
+func TestReloadThatCannotReadTheHandover(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	s := m.serveRunning()
+	s.script(`[ "$check" ] && { MCSCTL_HANDOFF_CHECK=$(echo "$MCSCTL_HANDOFF_CHECK" | sed 's/"format":1/"format":99/'); export MCSCTL_HANDOFF_CHECK; }; exec "$LATE_REAL" "$@"`)
+	warnings := s.refused()
+	var said []string
+	for _, w := range warnings {
+		said = append(said, i18n.New("en").M(w))
+	}
+	text := strings.Join(said, "\n")
+	if !strings.Contains(text, "mcsctl "+oldVersion+", which passes on") || strings.Contains(text, "format 99") || strings.Contains(text, "details") {
+		t.Errorf("the person is told %q", text)
+	}
+	if !strings.Contains(m.logged(), "format 99") {
+		t.Errorf("the log does not say why: %s", m.logged())
+	}
+}
+
 func TestReloadBrokenBinary(t *testing.T) {
 	m := newMachine(t)
 	m.install()
@@ -1044,29 +1065,32 @@ func TestOtherVersionsOfTheHandover(t *testing.T) {
 		t.Setenv("MCSCTL_HANDOFF_CHECK", string(offer))
 		m := newMachine(t)
 		var out bytes.Buffer
-		err = check(m.p, 1000, &out)
+		err = check(m.p, 1000, &out, io.Discard)
 		if (err == nil) != tt.ok || (out.Len() > 0) != tt.ok {
 			t.Errorf("%s: %v %q", name, err, &out)
 		}
 		// Why, in words that are translated, with the version that it comes from if it
 		// is known; then the details, which are only data, in English, for the log.
 		if msgs := api.Messages(err); !tt.ok {
-			if len(msgs) != 2 || !strings.HasPrefix(msgs[0].Key, "daemon.handover_") || i18n.New("es").M(msgs[0]) == i18n.New("en").M(msgs[0]) {
+			if len(msgs) != 1 || !strings.HasPrefix(msgs[0].Key, "daemon.handover_") || i18n.New("es").M(msgs[0]) == i18n.New("en").M(msgs[0]) {
 				t.Errorf("%s: %+v", name, msgs)
 			} else if version := strings.Contains(tt.data, `"version":"7.0"`) && !strings.Contains(tt.detail, "unmarshal"); version != slices.Equal(msgs[0].Args, []string{"7.0"}) {
 				t.Errorf("%s: the version is not said: %+v", name, msgs[0])
 			}
-			if english := api.Text(i18n.New("en"), err); !strings.Contains(english, tt.detail) {
-				t.Errorf("%s: the log would say %q", name, english)
+			if text := english(err); !strings.Contains(text, tt.detail) {
+				t.Errorf("%s: the log would say %q", name, text)
+			}
+			if text := api.Text(i18n.New("en"), err); strings.Contains(text, tt.detail) {
+				t.Errorf("%s: the person would be told %q", name, text)
 			}
 		}
 		m.writeConfig("x")
 		out.Reset()
-		if err := check(m.p, 1000, &out); err == nil || out.Len() > 0 {
+		if err := check(m.p, 1000, &out, io.Discard); err == nil || out.Len() > 0 {
 			t.Errorf("%s: with bad settings %v %q", name, err, &out)
 		}
 	}
-	wantKey(t, check(newMachine(t).p, 0, io.Discard), "daemon.root")
+	wantKey(t, check(newMachine(t).p, 0, io.Discard, io.Discard), "daemon.root")
 }
 
 func TestKillJustBeforeAReload(t *testing.T) {

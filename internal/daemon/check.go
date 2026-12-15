@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -17,10 +18,14 @@ import (
 // Check reports whether this version understands the saved configuration and
 // state. It changes nothing, not even to repair it, and needs no service. If a
 // service is asking before it hands over, it also looks at what it would get from it,
-// and answers in out.
-func Check(p paths.Paths, out io.Writer) error { return check(p, os.Getuid(), out) }
+// and answers in out. Details for the log of that service go to log, in lines that
+// begin with detailsMark.
+func Check(p paths.Paths, out, log io.Writer) error { return check(p, os.Getuid(), out, log) }
 
-func check(p paths.Paths, uid int, out io.Writer) error {
+// detailsMark begins a line of details of a check, which only the log gets.
+const detailsMark = "details for the log: "
+
+func check(p paths.Paths, uid int, out, log io.Writer) error {
 	if uid == 0 {
 		return api.Fail(http.StatusForbidden, "daemon.root")
 	}
@@ -36,6 +41,9 @@ func check(p paths.Paths, uid int, out io.Writer) error {
 		return err
 	}
 	if _, err := readHandover(offer, offer.Files); err != nil {
+		if d, ok := errors.AsType[*detailed](err); ok {
+			fmt.Fprintln(log, detailsMark+d.detail)
+		}
 		return err
 	}
 	return handoff.Accept(out)
