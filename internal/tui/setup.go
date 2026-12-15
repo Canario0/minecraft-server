@@ -750,12 +750,7 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 			o.at.kind = fieldInstall
 		case f.kind == fieldInstall && len(o.fields(m)) > 0:
 			o.leaveButtons()
-		case !f.onButtons(): // in the step, the field before: no field keeps the focus
-			o.at = o.target(m, f, setupUp)
-			if o.at.kind == fieldList && o.current(m) == stepVersion {
-				o.cursor = o.at.option
-			}
-		}
+		} // in the step nothing comes before it: Shift+Tab does nothing there
 	case setupBack: // the step before, from the buttons too: Back is what goes there
 		if f.texts && o.admin.Value() != o.adminAt {
 			o.admin.SetValue(o.adminAt) // first what was written, as in any field

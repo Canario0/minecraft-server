@@ -10,7 +10,7 @@ Every screen has three zones: tabs at the top, content in the middle and, when i
 - **←→ change the value under focus, Space toggles, Enter acts.** Changing a value is always a deliberate key, never a side effect of moving.
 - **Esc undoes one step.** It never changes tab, quits or discards, so pressing it is always safe.
 - **Letters are never commands.** Whoever types a letter may be writing, and a stray key must not act.
-- **A focused text field takes what you type** at once, digits too. ↑↓, Tab and Shift+Tab still move, and Esc first undoes what was written there.
+- **A focused text field takes what you type** at once, digits too. ↑↓ and Tab still move, Shift+Tab is never written, and Esc first undoes what was written there.
 - **Dangerous actions happen only in pop-ups,** with the focus on Cancel. Pop-ups do not wrap, so one key too many never reaches the dangerous button.
 - **Pop-ups are modal.** Only their own keys work, and the bar names only those: even Ctrl+C waits until the pop-up is answered.
 - **Buttons look the same everywhere:** `[ Label ]` with focus. Red means it acts on the server (stop, restart, force); dropping unsaved edits is not red. Learned once, read everywhere.
@@ -35,7 +35,7 @@ The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C
 | Space | Toggle a box, or choose an option | Text: a space |
 | Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written |
 | Tab | Next zone | Console: complete |
-| Shift+Tab | Previous zone, up to the tab bar | Onboarding step: the field before |
+| Shift+Tab | Previous zone, up to the tab bar | |
 | 1…N | Open a tab | Text and Console: text |
 | Esc | Undo one step | Pop-up: Cancel. Onboarding: the step before, from its buttons too |
 | Ctrl+S | Server menu | Not in the onboarding |

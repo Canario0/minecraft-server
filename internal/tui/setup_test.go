@@ -1108,16 +1108,24 @@ func TestNameNeverTraps(t *testing.T) {
 	if v := r.m.ob.admin.Value(); v != "xsteve" {
 		t.Errorf("Home is not the start of the name: %q", v)
 	}
-	for _, key := range []string{"down", "up", "tab", "shift+tab"} {
+	for _, key := range []string{"down", "up", "tab"} {
 		r.keys(key)
 		if f := r.m.ob.focused(r.m); f.kind == fieldAdmin {
 			t.Errorf("%s stays in the name", key)
 		}
-		r.keys("shift+tab", "shift+tab", "shift+tab", "shift+tab") // up to the first field
-		r.keys("down", "down")                                     // the name again
+		if key == "tab" {
+			r.keys("shift+tab") // back from the buttons
+		}
+		r.keys("up", "up", "up", "up") // up to the first field
+		r.keys("down", "down")         // the name again
 		if f := r.m.ob.focused(r.m); f.kind != fieldAdmin {
 			t.Fatalf("after %s, not back in the name: %+v", key, f)
 		}
+	}
+	// Nothing comes before the step: Shift+Tab does nothing, and is not written.
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldAdmin || r.m.ob.admin.Value() != "xsteve" {
+		t.Errorf("Shift+Tab: on %+v, %q", f, r.m.ob.admin.Value())
 	}
 	r.keys("esc")
 	if r.m.ob.admin.Value() != "" || r.m.ob.step != 3 {

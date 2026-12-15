@@ -525,7 +525,9 @@ func TestControlsAreConsistent(t *testing.T) {
 
 					// A field to write in takes what is typed at once, and never traps the focus:
 					// ↑↓, Tab and Shift+Tab leave it, and Esc undoes what was written, or
-					// goes back. Only the Console has its own ↑↓ and Tab.
+					// goes back. Only the Console has its own ↑↓ and Tab. In a step of the
+					// onboarding no zone comes before the content, so there Shift+Tab may do
+					// nothing, but it is never written.
 					if pl.text && popup == nil && screen != console {
 						focus := func(r *rig) string { return strings.TrimSuffix(where(r), " "+values(r)) }
 						for _, key := range []string{"up", "down", "tab", "shift+tab", "esc"} {
@@ -534,6 +536,13 @@ func TestControlsAreConsistent(t *testing.T) {
 							r.keys("a", "b")
 							if values(r) == before {
 								t.Fatalf("ab is not written: %s", where(r))
+							}
+							if key == "shift+tab" && screen == onboarding {
+								typed := values(r)
+								if r.keys(key); focus(r) == at && values(r) != typed {
+									t.Errorf("Shift+Tab is written: %s", where(r))
+								}
+								continue
 							}
 							left := false
 							for range 2 {
