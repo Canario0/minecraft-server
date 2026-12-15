@@ -531,7 +531,11 @@ func (s *settingsScreen) onButton(m *model, a action) tea.Cmd {
 		}
 	case settingEnter:
 		return s.press(m, s.button)
-	case settingUp, settingDown, settingPageUp, settingPageDn, settingToggle:
+	case settingUp, settingDown, settingPageUp, settingPageDn:
+		// The buttons never scroll away, and the focus never leaves them this way: the
+		// settings scroll under them instead, as all of them can be read before a save.
+		s.top = max(0, s.top+map[action]int{settingUp: -1, settingDown: 1, settingPageUp: -s.page, settingPageDn: s.page}[a])
+	case settingToggle:
 	default:
 		return m.byKey(a)
 	}
@@ -1329,6 +1333,10 @@ func (s *settingsScreen) window(m *model, all block, from, to, h int) (b block) 
 	}
 	marks := h >= 3
 	top := min(max(s.top, 0), n-h)
+	if s.button != noButton { // the focus is on a button, which is always seen
+		s.top = top
+		return s.cut(m, all, top, h)
+	}
 	for range 2 {
 		above, below := 0, 0
 		if marks && top > 0 {
@@ -1395,6 +1403,13 @@ func (s *settingsScreen) window(m *model, all block, from, to, h int) (b block) 
 		}
 	}
 	s.top = top
+	return s.cut(m, all, top, h)
+}
+
+// cut is the part of the rows from top that fits in h, with what says there is more.
+func (s *settingsScreen) cut(m *model, all block, top, h int) (b block) {
+	n := len(all.rows)
+	marks := h >= 3
 	rows := slices.Clone(all.rows[top : top+h])
 	first, last := 0, h
 	if marks && top > 0 {
