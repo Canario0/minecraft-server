@@ -320,6 +320,12 @@ check_purge() {
 	echo backup >/var/lib/mcsctl/backups/x.tar.gz
 	echo '{}' >/var/lib/mcsctl/state.json
 	echo '{}' >/var/lib/mcsctl/completion/26.3.json
+	mkdir -p /var/lib/mcsctl/minecraft.old/world /var/lib/mcsctl/minecraft.written-after-removal-20261215-101010/world
+	echo level >/var/lib/mcsctl/minecraft.old/world/level.dat
+	echo level >/var/lib/mcsctl/minecraft.written-after-removal-20261215-101010/world/level.dat
+	echo notes >/var/lib/mcsctl/notes.txt
+	echo x >/var/lib/mcsctl/config.last.toml
+	echo x >/var/lib/mcsctl/.state.json.tmp-123
 	echo victim >$t/victim
 	ln -sfn $t/victim /var/lib/mcsctl/lock
 	printf "[server]\\ndir = '/srv/no'\\n\\n[backups]\\nevery = '24h'\\ndir = '/srv/backups'\\n\\n[ui]\\nlanguage = 'es'\\n" >/etc/mcsctl/config.toml
@@ -327,12 +333,20 @@ check_purge() {
 	has $t/elsewhere.out '/srv/backups'
 	has $t/elsewhere.out 'siguen en'
 	lacks $t/elsewhere.out '/srv/no|/var/lib/mcsctl/backups'
+	for f in state.json lock completion config.last.toml .state.json.tmp-123; do
+		if [ -e /var/lib/mcsctl/$f ] || [ -L /var/lib/mcsctl/$f ]; then fail "purge left /var/lib/mcsctl/$f"; fi
+	done
 	mkdir -p /etc/mcsctl
 	run purge postrm.sh purge
 	[ -f /var/lib/mcsctl/minecraft/world/level.dat ] || fail "purge deleted the world"
 	[ -f /var/lib/mcsctl/backups/x.tar.gz ] || fail "purge deleted the backups"
 	left=$(echo /var/lib/mcsctl/* /var/lib/mcsctl/.[!.]*)
-	[ "$left" = "/var/lib/mcsctl/backups /var/lib/mcsctl/minecraft /var/lib/mcsctl/.[!.]*" ] || fail "purge left $left"
+	[ "$left" = "/var/lib/mcsctl/backups /var/lib/mcsctl/minecraft /var/lib/mcsctl/minecraft.old /var/lib/mcsctl/minecraft.written-after-removal-20261215-101010 /var/lib/mcsctl/notes.txt /var/lib/mcsctl/.[!.]*" ] ||
+		fail "purge left $left"
+	[ -f /var/lib/mcsctl/minecraft.old/world/level.dat ] || fail "purge deleted minecraft.old"
+	has $t/purge.out 'Also kept in /var/lib/mcsctl: .*minecraft\.old'
+	has $t/purge.out 'notes\.txt'
+	rm -rf /var/lib/mcsctl/minecraft.old /var/lib/mcsctl/minecraft.written-after-removal-* /var/lib/mcsctl/notes.txt
 	[ "$(cat $t/victim)" = victim ] || fail "purge removed through a link"
 	[ ! -e /etc/mcsctl ] || fail "purge left /etc/mcsctl"
 	[ ! -e $state ] || fail "purge left $state"

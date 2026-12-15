@@ -47,13 +47,20 @@ esac
 if [ "$1" = purge ]; then
 	where=$(backups)
 	rm -rf /etc/mcsctl /var/lib/mcsctl-package
-	# Everything of the service but the server and the backups. rm does not follow the
-	# links that the service may have left.
+	# Only what the service makes for itself, by name: anything else may be a world or a
+	# backup, like a minecraft.old that somebody kept. rm does not follow the links that
+	# the service may have left.
+	others=
 	if [ -d $data ] && [ ! -L $data ]; then
-		find $data -mindepth 1 -maxdepth 1 ! -name minecraft ! -name backups -exec rm -rf {} +
+		rm -rf "$data/state.json" "$data/state.json.bad" "$data/lock" "$data/completion" "$data/config.last.toml"
+		find $data -mindepth 1 -maxdepth 1 \( -name '.state.json.tmp-*' -o -name '.config.last.toml.tmp-*' \) -exec rm -rf {} +
 		rmdir $data 2>/dev/null || true # empty
+		others=$(find $data -mindepth 1 -maxdepth 1 ! -name minecraft ! -name backups -printf '%f ' 2>/dev/null | sed 's/ $//')
 	fi
 	say "The server and its world are still in $data/minecraft, and the backups in $where. The user minecraft is still there too." \
 		"El servidor y su mundo siguen en $data/minecraft, y los backups en $where. El usuario minecraft también sigue."
+	if [ -n "$others" ]; then
+		say "Also kept in $data: $others" "También se conserva en $data: $others"
+	fi
 fi
 exit 0
