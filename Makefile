@@ -37,6 +37,10 @@ deb:
 		-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
 		$(GORELEASER_IMAGE) release --snapshot --clean --skip=publish
 
-# What the install and remove scripts do, in a Debian without systemd.
+# What the install and remove scripts do, in a Debian without systemd. They print their
+# texts with mcsctl, built here for the machine that runs the containers.
 deb-check:
-	docker run --rm --name mcsctl-deb-check-$$$$ -v "$(CURDIR)":/src:ro -w /src $(DEBIAN_IMAGE) sh packaging/scripts_test.sh
+	CGO_ENABLED=0 GOOS=linux GOARCH=$$(docker version -f '{{.Server.Arch}}') \
+		go build -trimpath -o dist/check/mcsctl ./cmd/mcsctl
+	docker run --rm --name mcsctl-deb-check-$$$$ -v "$(CURDIR)":/src:ro -w /src -e MCSCTL_REAL=/src/dist/check/mcsctl \
+		$(DEBIAN_IMAGE) sh packaging/scripts_test.sh

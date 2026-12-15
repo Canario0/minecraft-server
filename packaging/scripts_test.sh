@@ -1,12 +1,14 @@
 #!/bin/sh
 # The maintainer scripts of the package, for make deb-check. It runs as root in a throwaway
-# Debian container without systemd: systemctl, mcsctl, java and sleep are fakes that write
-# down what they are asked and answer as the test says.
+# Debian container without systemd: systemctl, java and sleep are fakes that write down
+# what they are asked and answer as the test says. mcsctl is a fake too, except for the
+# texts, which the real one at $MCSCTL_REAL prints.
 set -u
 
 dir=$(cd "$(dirname "$0")" && pwd)
 t=/tmp/check
 unit=/usr/lib/systemd/system/mcsctl.service
+state=/var/lib/mcsctl-package
 failed=0
 
 fail() {
@@ -45,6 +47,10 @@ fake() {
 }
 
 setup() {
+	[ -x "${MCSCTL_REAL:-}" ] || {
+		echo "MCSCTL_REAL must be a mcsctl built for this machine"
+		exit 1
+	}
 	export DEBIAN_FRONTEND=noninteractive
 	if ! { apt-get update -qq >/dev/null && apt-get install -y -qq shellcheck >/dev/null; }; then
 		echo "cannot install shellcheck"
@@ -58,7 +64,11 @@ setup() {
 		echo "\$*" >>$t/systemctl.log
 		case "\$*" in
 		"is-active --quiet mcsctl") [ -e $t/active ] ;;
+		"is-enabled --quiet mcsctl") [ -e $t/enabled ] ;;
 		"reload mcsctl") [ ! -e $t/takes-over ] || cp $t/new-version $t/running-version ;;
+		daemon-reload) [ ! -e $t/broken ] ;;
+		enable*) [ ! -e $t/broken ] && touch $t/enabled ;;
+		disable*) rm -f $t/enabled ;;
 		esac
 	EOF
 	# The status of an unconfigured server ends in 3, and game_version is a trap.
@@ -71,6 +81,7 @@ setup() {
 			printf '{\n  "phase": "stopped",\n  "game_version": "%s",\n  "version": "%s"\n}\n' "\$(cat $t/new-version)" "\$(cat $t/running-version)"
 			exit 3
 			;;
+		package-note) exec "$MCSCTL_REAL" "\$@" ;;
 		*) exit 2 ;;
 		esac
 	EOF
@@ -146,6 +157,15 @@ check_new_install() {
 	run english postinst.sh configure ""
 	unset LANG LC_ALL
 	has $t/english.out 'type mcsctl'
+
+	echo "== the language in the settings beats the locale"
+	printf '[ui]\nlanguage = "es"\n' >/etc/mcsctl/config.toml
+	LC_ALL=C
+	export LC_ALL
+	run settings postinst.sh configure ""
+	unset LC_ALL
+	has $t/settings.out 'escribe mcsctl para crear tu servidor'
+	echo 'x = 1' >/etc/mcsctl/config.toml
 }
 
 check_without_systemd() {
@@ -155,6 +175,80 @@ check_without_systemd() {
 	mkdir /run/systemd/system
 	has $t/systemctl.log '^enable mcsctl$'
 	lacks $t/systemctl.log 'daemon-reload|--now|reload|restart|stop'
+
+	echo "== a systemctl that does not work does not stop the install"
+	touch $t/broken
+	rmdir /run/systemd/system
+	run offline postinst.sh configure ""
+	mkdir /run/systemd/system
+	has $t/offline.out 'systemctl enable mcsctl did not work'
+	run nobus postinst.sh configure ""
+	rm $t/broken
+	has $t/nobus.out 'systemctl daemon-reload did not work'
+	has $t/nobus.out 'journalctl -u mcsctl'
+	has $t/nobus.out 'type mcsctl'
+}
+
+# What runs as minecraft can write in /var/lib/mcsctl. Nothing that it puts there makes
+# root write elsewhere, enable the service or say that the unit has changed.
+check_planted() {
+	echo "== links and files planted in /var/lib/mcsctl"
+	chown minecraft:minecraft /var/lib/mcsctl
+	echo victim >$t/victim
+	for f in unit.previous was-enabled was-active; do
+		ln -sfn $t/victim /var/lib/mcsctl/$f
+	done
+	ln -sfn $t/created-by-root /var/lib/mcsctl/removed
+	touch $t/active $t/enabled $t/takes-over
+	run planted-prerm prerm.sh upgrade 0.2.0
+	run planted-up postinst.sh configure 0.1.0
+	run planted-remove prerm.sh remove
+	[ "$(cat $t/victim)" = victim ] || fail "root wrote through a link: $(cat $t/victim)"
+	[ ! -e $t/created-by-root ] || fail "root made a file through a link"
+	rm -f $state/removed $state/was-enabled $state/was-active /var/lib/mcsctl/*
+
+	echo "== a planted removed and unit copy"
+	touch $t/active $t/enabled
+	: >/var/lib/mcsctl/removed
+	echo '[Service]' >/var/lib/mcsctl/unit.previous
+	systemctl disable mcsctl
+	run fake-removed postinst.sh configure 0.1.0
+	lacks $t/systemctl.log 'enable'
+	lacks $t/fake-removed.out 'unit|usermod'
+	rm -f /var/lib/mcsctl/*
+}
+
+check_abort() {
+	echo "== a remove that fails puts the service back"
+	touch $t/active $t/enabled
+	run abort-prerm prerm.sh remove
+	run abort postinst.sh abort-remove 0.2.0
+	has $t/systemctl.log '^enable mcsctl$'
+	has $t/systemctl.log '^start mcsctl$'
+	[ ! -e $state/removed ] || fail "abort-remove left it removed"
+
+	echo "== a disabled service stays so, running if it ran"
+	touch $t/active
+	rm -f $t/enabled
+	run abort-prerm prerm.sh remove
+	rm $t/active
+	run abort-off postinst.sh abort-remove 0.2.0
+	lacks $t/systemctl.log 'enable'
+	has $t/systemctl.log '^start mcsctl$'
+
+	echo "== a disabled and stopped service stays so"
+	run abort-prerm prerm.sh remove
+	run abort-none postinst.sh abort-remove 0.2.0
+	lacks $t/systemctl.log 'enable|start'
+
+	echo "== a failed upgrade stops nothing"
+	touch $t/active $t/enabled
+	run abort-prerm prerm.sh upgrade 0.2.0
+	run abort-up postinst.sh abort-upgrade 0.2.0
+	never_stops
+	lacks $t/systemctl.log 'disable'
+	[ ! -e $state/unit.previous ] || fail "abort-upgrade left the copy"
+	rm -f $state/removed
 }
 
 check_upgrade() {
@@ -162,7 +256,8 @@ check_upgrade() {
 	touch $t/active $t/takes-over
 	run prerm prerm.sh upgrade 0.2.0
 	lacks $t/systemctl.log '.'
-	cmp -s $unit /var/lib/mcsctl/unit.previous || fail "prerm upgrade did not keep the unit"
+	cmp -s $unit $state/unit.previous || fail "prerm upgrade did not keep the unit"
+	owned $state 'root:root 755'
 	run up postinst.sh configure 0.1.0
 	has $t/systemctl.log '^daemon-reload$'
 	has $t/systemctl.log '^reload mcsctl$'
@@ -170,7 +265,7 @@ check_upgrade() {
 	lacks $t/systemctl.log 'enable'
 	has $t/up.out '0\.2\.0'
 	lacks $t/up.out 'unit|usermod'
-	[ ! -e /var/lib/mcsctl/unit.previous ] || fail "the copy of the unit was left"
+	[ ! -e $state/unit.previous ] || fail "the copy of the unit was left"
 
 	echo "== an upgrade with another unit"
 	echo 0.1.0 >$t/running-version
@@ -212,7 +307,7 @@ check_remove() {
 	run reinstall postinst.sh configure 0.1.0
 	has $t/systemctl.log '^enable --now mcsctl$'
 	has $t/reinstall.out 'usermod'
-	[ ! -e /var/lib/mcsctl/removed ] || fail "it still looks removed"
+	[ ! -e $state/removed ] || fail "it still looks removed"
 	run up postinst.sh configure 0.1.0
 	lacks $t/systemctl.log 'enable'
 }
@@ -223,9 +318,10 @@ check_purge() {
 	echo level >/opt/minecraft/world/level.dat
 	echo backup >/opt/minecraft-backups/x.tar.gz
 	echo '{}' >/var/lib/mcsctl/state.json
-	printf '[server]\ndir = "/srv/no"\n\n[backups]\nevery = "24h"\ndir = "/srv/backups"\n' >/etc/mcsctl/config.toml
+	printf "[server]\\ndir = '/srv/no'\\n\\n[backups]\\nevery = '24h'\\ndir = '/srv/backups'\\n\\n[ui]\\nlanguage = 'es'\\n" >/etc/mcsctl/config.toml
 	run elsewhere postrm.sh purge
 	has $t/elsewhere.out '/srv/backups'
+	has $t/elsewhere.out 'siguen en'
 	lacks $t/elsewhere.out '/srv/no|/opt/minecraft-backups'
 	mkdir -p /etc/mcsctl
 	run purge postrm.sh purge
@@ -233,6 +329,7 @@ check_purge() {
 	[ -f /opt/minecraft-backups/x.tar.gz ] || fail "purge deleted the backups"
 	[ ! -e /etc/mcsctl ] || fail "purge left /etc/mcsctl"
 	[ ! -e /var/lib/mcsctl ] || fail "purge left /var/lib/mcsctl"
+	[ ! -e $state ] || fail "purge left $state"
 	getent passwd minecraft >/dev/null || fail "purge deleted the user"
 	getent group minecraft >/dev/null || fail "purge deleted the group"
 	owned /opt/minecraft 'minecraft:minecraft 750'
@@ -246,6 +343,8 @@ check_shellcheck
 check_new_install
 check_without_systemd
 check_upgrade
+check_planted
+check_abort
 check_remove
 check_purge
 if [ $failed = 0 ]; then

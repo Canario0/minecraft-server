@@ -3,13 +3,21 @@
 # or the user minecraft: only the settings of mcsctl and what it keeps for itself.
 set -e
 
-lang=en
-for v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
-	if [ -n "$v" ]; then
-		case $v in [Ee][Ss]*) lang=es ;; esac
-		break
-	fi
-done
+# mcsctl is gone by now, so this one text is here, in its two languages, chosen as mcsctl
+# does: ui.language in the settings, or else the first of LC_ALL, LC_MESSAGES and LANG.
+lang=$(sed -n "/^\[ui\]/,/^\[/s/^[[:space:]]*language[[:space:]]*=[[:space:]]*[\"']\([a-z]*\)[\"'].*/\1/p" /etc/mcsctl/config.toml 2>/dev/null | head -n 1)
+case $lang in
+en | es) ;;
+*)
+	lang=en
+	for v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+		if [ -n "$v" ]; then
+			case $v in [Ee][Ss]*) lang=es ;; esac
+			break
+		fi
+	done
+	;;
+esac
 
 # say ENGLISH SPANISH
 say() {
@@ -20,9 +28,10 @@ say() {
 	fi
 }
 
-# backups says where they are: the folder in the settings, if they say it.
+# backups says where they are: the folder in the settings, if they say it, between
+# double or single quotes.
 backups() {
-	dir=$(sed -n '/^\[backups\]/,/^\[/s/^[[:space:]]*dir[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /etc/mcsctl/config.toml 2>/dev/null | head -n 1)
+	dir=$(sed -n "/^\[backups\]/,/^\[/s/^[[:space:]]*dir[[:space:]]*=[[:space:]]*[\"']\([^\"']*\)[\"'].*/\1/p" /etc/mcsctl/config.toml 2>/dev/null | head -n 1)
 	echo "${dir:-/opt/minecraft-backups}"
 }
 
@@ -35,7 +44,7 @@ remove | purge)
 esac
 if [ "$1" = purge ]; then
 	where=$(backups)
-	rm -rf /etc/mcsctl /var/lib/mcsctl
+	rm -rf /etc/mcsctl /var/lib/mcsctl /var/lib/mcsctl-package
 	say "The server and its world are still in /opt/minecraft, and the backups in $where. The user minecraft is still there too." \
 		"El servidor y su mundo siguen en /opt/minecraft, y los backups en $where. El usuario minecraft también sigue."
 fi

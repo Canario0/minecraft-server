@@ -447,4 +447,17 @@ var en = map[string]string{
 	"tui.new_lines.many":        "%s new lines",
 	"tui.lines_below.one":       "1 line below",
 	"tui.lines_below.many":      "%s lines below",
+
+	"package.java":           "✓ Java %s",
+	"package.user_created":   "✓ User minecraft created, without root access",
+	"package.user_existed":   "✓ User minecraft, which already existed",
+	"package.permission":     "To use mcsctl without sudo, give yourself permission:\n  sudo usermod -aG minecraft $USER",
+	"package.relogin":        "After that, log out and log in again.",
+	"package.next":           "Then type mcsctl to create your server.",
+	"package.not_started":    "The service did not start. See why with: journalctl -u mcsctl",
+	"package.systemd_failed": "systemctl %s did not work. Run it yourself once systemd is running.",
+	"package.taken":          "mcsctl %s is running now, and nothing was stopped.",
+	"package.not_taken":      "The service does not use mcsctl %s yet: it will once Minecraft finishes starting or stopping, or the operation in progress ends. See how it goes with: mcsctl status",
+	"package.reload_failed":  "The service could not be asked to use mcsctl %s. Try again with: sudo systemctl reload mcsctl",
+	"package.unit_changed":   "The systemd unit has changed. That part applies at the next sudo systemctl restart mcsctl, which also restarts Minecraft.",
 }

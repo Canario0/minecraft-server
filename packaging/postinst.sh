@@ -4,28 +4,22 @@
 set -e
 
 unit=/usr/lib/systemd/system/mcsctl.service
-previous=/var/lib/mcsctl/unit.previous # of the old package, kept by its prerm
-removed=/var/lib/mcsctl/removed        # the package was removed, and its settings stayed
+# What the scripts keep for themselves, only root's: the service's own /var/lib/mcsctl
+# belongs to minecraft, and so to whatever runs as it.
+state=/var/lib/mcsctl-package
+previous=$state/unit.previous # of the old package, kept by its prerm
+removed=$state/removed        # the package was removed, and its settings stayed
 
-# As in mcsctl: the first of LC_ALL, LC_MESSAGES and LANG that is set says the language.
-lang=en
-for v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
-	if [ -n "$v" ]; then
-		case $v in [Ee][Ss]*) lang=es ;; esac
-		break
-	fi
-done
-
-# say ENGLISH SPANISH
-say() {
-	if [ "$lang" = es ]; then
-		printf '%s\n' "$2"
-	else
-		printf '%s\n' "$1"
-	fi
-}
+# note NAME [VALUE] prints a text of mcsctl, in the language of the person.
+note() { /usr/bin/mcsctl package-note "$@" || true; }
 
 systemd_runs() { [ -d /run/systemd/system ]; }
+
+# systemctl_or_say ARGS... runs systemctl, and only says so if it does not work, as in a
+# chroot.
+systemctl_or_say() {
+	systemctl "$@" || note systemd_failed "$*"
+}
 
 created=
 account() {
@@ -46,26 +40,25 @@ folder() {
 
 welcome() {
 	java=$(java -version 2>&1 | sed -n 's/.* version "\([0-9]*\).*/\1/p' | head -n 1)
-	[ -z "$java" ] || echo "✓ Java $java"
+	[ -z "$java" ] || note java "$java"
 	if [ -n "$created" ]; then
-		say "✓ User minecraft created, without root access" "✓ Usuario minecraft creado, sin acceso root"
+		note user_created
 	else
-		say "✓ User minecraft, which already existed" "✓ Usuario minecraft, que ya existía"
+		note user_existed
 	fi
 	echo
-	say "To use mcsctl without sudo, give yourself permission:" "Para usar mcsctl sin sudo, date permiso:"
-	echo "  sudo usermod -aG minecraft \$USER"
+	note permission
 	# Without sg, mcsctl cannot use the group before the next login.
-	command -v sg >/dev/null 2>&1 || say "After that, log out and log in again." "Luego cierra la sesión y vuelve a entrar."
+	command -v sg >/dev/null 2>&1 || note relogin
 	echo
-	say "Then type mcsctl to create your server." "Después escribe mcsctl para crear tu servidor."
+	note next
 }
 
 start() {
 	if ! systemd_runs; then
-		systemctl enable mcsctl
+		systemctl_or_say enable mcsctl
 	elif ! systemctl enable --now mcsctl; then
-		say "The service did not start. See why with: journalctl -u mcsctl" "El servicio no ha arrancado. Mira por qué con: journalctl -u mcsctl"
+		note not_started
 	fi
 }
 
@@ -97,18 +90,26 @@ upgrade() {
 	version=$(/usr/bin/mcsctl --version)
 	version=${version#mcsctl }
 	if ! systemctl reload mcsctl; then
-		say "The service could not be asked to use mcsctl $version. Try again with: sudo systemctl reload mcsctl" \
-			"No se ha podido pedir al servicio que use mcsctl $version. Prueba otra vez con: sudo systemctl reload mcsctl"
+		note reload_failed "$version"
 	elif taken "$version"; then
-		say "mcsctl $version is running, and Minecraft did not stop." "mcsctl $version está en marcha, y Minecraft no se ha parado."
+		note taken "$version"
 	else
-		say "The service does not use mcsctl $version yet: it will once Minecraft finishes starting or stopping, or the operation in progress ends. See how it goes with: mcsctl status" \
-			"El servicio aún no usa mcsctl $version: lo hará cuando Minecraft termine de arrancar o de pararse, o cuando acabe la operación en curso. Mira cómo va con: mcsctl status"
+		note not_taken "$version"
 	fi
 	if [ -n "$changed" ]; then
-		say "The systemd unit has changed. That part applies at the next sudo systemctl restart mcsctl, which also restarts Minecraft." \
-			"La unidad de systemd ha cambiado. Esa parte se aplica en el próximo sudo systemctl restart mcsctl, que también reinicia Minecraft."
+		note unit_changed
 	fi
+}
+
+# undo_remove puts the service back as it was before a prerm remove that failed.
+undo_remove() {
+	if [ -e "$state/was-enabled" ]; then
+		systemctl_or_say enable mcsctl
+	fi
+	if [ -e "$state/was-active" ] && systemd_runs; then
+		systemctl start mcsctl || note not_started
+	fi
+	rm -f "$removed" "$state/was-enabled" "$state/was-active"
 }
 
 case $1 in
@@ -118,15 +119,21 @@ configure)
 	folder minecraft minecraft 0750 /opt/minecraft-backups
 	folder root minecraft 2770 /etc/mcsctl # empty: the setup writes config.toml
 	if systemd_runs; then
-		systemctl daemon-reload
+		systemctl_or_say daemon-reload
 	fi
 	if [ -z "${2:-}" ] || [ -e "$removed" ]; then
-		rm -f "$removed"
+		rm -f "$removed" "$state/was-enabled" "$state/was-active"
 		start
 		welcome
 	else
 		upgrade
 	fi
+	;;
+abort-remove)
+	undo_remove
+	;;
+abort-upgrade)
+	rm -f "$previous" # nothing was stopped
 	;;
 esac
 exit 0
