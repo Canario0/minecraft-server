@@ -822,6 +822,26 @@ func TestShutdownDuringTheWarning(t *testing.T) {
 	}
 }
 
+// The status says that the players are being warned once they have been told, and
+// not while the warning is on its way: what ends the operation then, like a shutdown
+// that lets go of the console, would leave them without it.
+func TestWarningIsShownOnceItIsSent(t *testing.T) {
+	t.Parallel()
+	m, r := warned(t, forEver, "Ana")
+	thaw := r.freeze()
+	for r.d.sup.Send("say "+strings.Repeat("x", 4000)) == nil { // each one waits until it can
+	}
+	id := api.NewID()
+	done := r.asks(opStop, api.StopOptions{ID: id})
+	warning(t, r)
+	if !strings.Contains(m.logged(), "cannot tell the players") {
+		t.Error("the status says that the players are warned while the warning waits to be sent")
+	}
+	thaw()
+	must(t, r.Cancel(t.Context(), id))
+	wantKey(t, <-done, "daemon.cancelled")
+}
+
 // A Minecraft that reads nothing does not hold the stop.
 // In series: it measures how late the stop is.
 func TestWarningThatCannotBeSent(t *testing.T) {

@@ -38,15 +38,19 @@ func (d *daemon) warnPlayers(op *operation, now bool) error {
 	somebody := wait > 0 && run != (javaRun{}) && d.maybePlaying(op.ctx) && d.open(run)
 	m := d.newMegaphone()
 	until, told := time.Now().Add(wait), false
-	if somebody && !now && d.ops.warn(op, until) == nil { // it can have ended during the count
+	if somebody && !now && op.ctx.Err() == nil { // it can have ended during the count
+		// Told first, and only then shown: what ends op once the status says that the
+		// players are warned finds them warned.
 		told = true
 		d.log.Printf("%s by %s: warning the players for %v", op.name, op.user, wait)
 		m.tell("game."+op.name, m.length(wait))
-		d.countDown(op, run, until, func(left time.Duration) {
-			if left < wait {
-				m.tell("game."+op.name, m.length(left))
-			}
-		})
+		if d.ops.warn(op, until) == nil {
+			d.countDown(op, run, until, func(left time.Duration) {
+				if left < wait {
+					m.tell("game."+op.name, m.length(left))
+				}
+			})
+		}
 	}
 	err := d.ops.commit(op)
 	if err == nil {
