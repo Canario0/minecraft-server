@@ -641,8 +641,8 @@ func TestStaleLog(t *testing.T) {
 }
 
 // If the older lines are never there, it does not start again without rest.
+// In series, before the others: it counts what happens in 300 ms.
 func TestStaleAgainAndAgain(t *testing.T) {
-	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 3000)...)
 	s.fails["older"] = logs.ErrStale
