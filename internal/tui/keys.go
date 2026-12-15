@@ -52,8 +52,10 @@ const (
 	settingMore     // the value after
 	settingEnter    // edit a text or a number, or turn a box on or off
 	settingToggle   // turn a box on or off
-	saveSetting     // what is being written
+	keepSetting     // what is being written: to the draft
 	cancelSetting   // what is being written: as it was
+	saveSettings    // the whole draft
+	discardSettings // the whole draft
 	editFile        // server.properties, in the editor
 	pickSetting     // with a click: which one is the button of its zone
 	// In the onboarding.
@@ -165,7 +167,13 @@ var (
 	// While a setting is being written the rest of the keys are text, and Esc leaves it
 	// as it was.
 	editKeys = keymap{
-		{"enter", "Enter", saveSetting},
+		{"enter", "Enter", keepSetting},
+	}
+	// What has been changed in the settings and is not saved, also while a setting is
+	// being written. Discarding is not undone with a key: it is not a letter either.
+	draftKeys = keymap{
+		{"ctrl+o", "Ctrl+O", saveSettings},
+		{"ctrl+r", "Ctrl+R", discardSettings},
 	}
 
 	// The keys of the onboarding. What is not here is text, if a field takes it. No

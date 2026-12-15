@@ -148,6 +148,8 @@ whether Minecraft was forced, had already stopped by itself, or that it is not k
 | Ctrl+F | filter the log |
 | Ctrl+T (Console), m (Summary) | free the mouse, to select text as in any terminal |
 | Tab (Console) | complete a command; again for the next candidate, Esc to undo |
+| Ctrl+O (Settings) | save every change, all of them or none |
+| Ctrl+R (Settings) | discard every change |
 | Ctrl+C | quit |
 
 On a Mac the bar at the bottom names the keys as a Mac keyboard has them.
@@ -165,6 +167,11 @@ about 1 GB of memory for those seconds, so with less free it waits for a later s
 
 A stop from the interface asks first, says who will be disconnected, and can be cancelled
 during the countdown. If Minecraft does not stop, it offers to force it.
+
+In the Settings tab a change is not saved at once: it is marked with ●, and the line above
+the list counts what is not saved. Ctrl+O saves all of it, or nothing if a value is not
+valid or a file has changed meanwhile; Ctrl+R discards it. Leaving the tab, the server
+menu and quitting ask first. `mcsctl config set` and `config edit` save at once.
 
 ### Settings
 

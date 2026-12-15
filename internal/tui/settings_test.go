@@ -24,15 +24,16 @@ import (
 // settingsFake is what the service has of the settings. It is used with service.mu
 // held.
 type settingsFake struct {
-	items  []api.Setting
-	revs   map[string]int // of each file
-	calls  []api.SettingChange
-	refuse map[string]error // what a change of each one answers, instead of saving it
-	hold   chan struct{}    // a change waits for it, if it is not nil
-	reads  int
-	files  map[string]string // the content of each file
-	saved  []api.SettingsFile
-	answer error // what saving a file answers, instead of saving it
+	items   []api.Setting
+	revs    map[string]int      // of each file
+	calls   []api.SettingChange // what has been saved
+	batches int                 // how many saves have been asked for
+	refuse  map[string]error    // what a change of each one answers, instead of saving it
+	hold    chan struct{}       // a change waits for it, if it is not nil
+	reads   int
+	files   map[string]string // the content of each file
+	saved   []api.SettingsFile
+	answer  error // what saving a file answers, instead of saving it
 }
 
 // exampleSettings are those of the screens that were approved.
@@ -152,6 +153,67 @@ func (s *service) SetSetting(ctx context.Context, ch api.SettingChange) error {
 	return nil
 }
 
+// SetSettings keeps in calls each of the values, in the order of the catalog, with the
+// revision of its file that it was sent with.
+func (s *service) SetSettings(ctx context.Context, ch api.SettingsChanges) error {
+	s.mu.Lock()
+	f := s.fake()
+	var all []string
+	var sent []api.SettingChange
+	for _, it := range settings.Catalog {
+		if v, ok := ch.Values[it.Key]; ok {
+			all = append(all, it.Key+"="+v)
+			rev := ch.Config
+			if it.File == settings.Properties {
+				rev = ch.Properties
+			}
+			sent = append(sent, api.SettingChange{Key: it.Key, Value: v, Revision: rev})
+		}
+	}
+	s.calls = append(s.calls, "set "+strings.Join(all, " "))
+	f.batches++
+	hold := f.hold
+	s.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	bad := &api.Error{Code: 400}
+	for _, c := range sent {
+		if err := f.refuse[c.Key]; err != nil {
+			delete(f.refuse, c.Key)
+			return err
+		}
+		it, _ := settings.Find(c.Key)
+		if err := it.Check(c.Value); err != nil {
+			for _, m := range api.Messages(err) {
+				bad.Msgs, bad.Keys = append(bad.Msgs, m), append(bad.Keys, c.Key)
+			}
+		}
+	}
+	if len(bad.Msgs) > 0 {
+		return bad
+	}
+	for _, c := range sent {
+		if it, _ := settings.Find(c.Key); c.Revision != f.revision(it.File) {
+			return api.ErrSettingsChanged
+		}
+	}
+	for _, c := range sent {
+		f.put(c.Key, c.Value, true)
+	}
+	f.calls = append(f.calls, sent...)
+	return nil
+}
+
 func (s *service) SettingsFile(_ context.Context, name string) (api.SettingsFile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -241,6 +303,7 @@ func TestSettingsTab80x24(t *testing.T) {
 		// one goes on in the next row, and the name in the file is never cut.
 		r.toSetting("difficulty")
 		r.keys("right")
+		r.saves()
 		r.shows(map[string]string{"en": "needs restart", "es": "pide reinicio"}[lang])
 		r.toSetting("online-mode")
 		r.shows("(online-mode)")
@@ -270,6 +333,7 @@ func TestSettingsSmallTerminal(t *testing.T) {
 	t.Parallel()
 	r := inSettings(t, newService(), "es", 80, 24)
 	r.s.settings(func(f *settingsFake) { f.item("motd").Error = msg("settings.not_applied", "motd", "x", "disk full") })
+	r.keys("right") // with a draft, and the line that says so
 	for _, size := range [][2]int{{40, 10}, {30, 9}, {20, 8}, {19, 7}, {10, 3}, {1, 1}, {0, 0}, {80, 24}} {
 		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		for _, key := range []string{"down", "down", "down", "down", "down", "enter", "x", "esc", "up", "shift+tab", "esc"} {
@@ -283,15 +347,15 @@ func TestSettingsSmallTerminal(t *testing.T) {
 			}
 		}
 	}
+	r.keys("ctrl+r")
 	// The button that turns it off is pressed only if it is seen. Whether it is, and
 	// what Enter did, are known as soon as the keys are handled.
 	for _, size := range [][2]int{{40, 10}, {30, 9}, {20, 8}, {10, 3}} {
 		r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 		r.toSetting("online-mode")
-		r.until("on", func() bool { return r.m.settings.saving == "" && r.m.settings.seen["online-mode"] == "true" })
 		before := len(r.s.changes())
 		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		r.keys("right")
+		r.keys("right", "ctrl+o")
 		if r.m.popup == nil {
 			t.Fatalf("%v: no pop-up\n%s", size, r.text())
 		}
@@ -302,79 +366,38 @@ func TestSettingsSmallTerminal(t *testing.T) {
 		r.keys("enter")
 		r.fits(size[0], size[1])
 		if !seen {
-			if r.m.popup == nil || r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
+			if r.m.popup == nil || r.m.settings.sending != nil {
 				t.Errorf("%v: a button that is not seen has been pressed\n%s", size, r.text())
 			}
-			r.keys("esc")
+			r.keys("esc", "ctrl+r")
 			continue
 		}
-		r.until("turned off", func() bool { return len(r.s.changes()) == before+1 })
+		r.until("turned off", func() bool { return r.m.settings.sending == nil && len(r.s.changes()) == before+1 })
 		if c := r.s.changes()[before]; c.Key != "online-mode" || c.Value != "false" || r.m.popup != nil {
 			t.Errorf("%v: %+v", size, c)
 		}
-		r.until("read", func() bool { return r.m.settings.saving == "" })
 		r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-		r.keys("right") // on again
-		r.until("on again", func() bool { return len(r.s.changes()) == before+2 })
+		r.keys("right") // on again, without asking
+		r.saves()
+		if len(r.s.changes()) != before+2 {
+			t.Errorf("%v: not on again", size)
+		}
 	}
 }
 
-// ←→ save at once, one change after the other, and say what waits for a restart.
-func TestArrowSaves(t *testing.T) {
-	t.Parallel()
-	s := newService()
-	r := inSettings(t, s, "en", 80, 24)
-	r.toSetting("difficulty")
-	r.keys("right", "right")
-	r.until("two changes", func() bool { return len(s.changes()) == 2 })
-	if c := s.changes(); c[0].Value != "normal" || c[1].Value != "hard" || c[0].Key != "difficulty" || c[1].Revision == c[0].Revision {
-		t.Errorf("%+v", c)
-	}
-	r.shows("‹ Hard ›", "needs restart", "1 change waits for a restart. Ctrl+S to restart.")
-	r.until("answered", func() bool { return r.m.settings.saving == "" })
-	r.keys("right")
-	if r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
-		t.Errorf("past the last one: %q %+v", r.m.settings.saving, r.m.settings.queue)
-	}
-
-	r.toSetting("server.memory")
-	r.keys("right")
-	r.until("memory", func() bool { return len(s.changes()) == 3 })
-	if c := s.changes()[2]; c.Key != "server.memory" || c.Value != "7G" || c.Revision != "config1" {
-		t.Errorf("%+v", c)
-	}
-	r.shows("‹ 7 GB ›", "2 changes wait for a restart.")
-	if n := strings.Count(r.text(), "needs restart"); n != 2 {
-		t.Errorf("%d marks\n%s", n, r.text())
-	}
-
-	r.toSetting("white-list")
-	r.keys("left", "right") // asked, as for the accounts
-	r.pass(time.Second)
-	r.keys("enter")
-	r.until("off", func() bool { return len(s.changes()) == 4 && s.changes()[3].Value == "false" })
-	r.hides("enforced")
-	r.toSetting("server.warn_players")
-	r.keys("left")
-	r.until("no warning", func() bool { return len(s.changes()) == 5 })
-	if c := s.changes()[4]; c.Value != "0s" {
-		t.Errorf("%+v", c)
-	}
-}
-
-// Enter edits a text, which Esc leaves as it was and Enter saves.
+// Enter edits a text, which Esc leaves as it was and Enter puts in the draft.
 func TestTextEdit(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := inSettings(t, s, "en", 80, 24)
 	r.toSetting("motd")
 	r.keys("enter")
-	r.shows("Enter save", "Esc cancel")
+	r.shows("Enter done", "Esc cancel", "Ctrl+O save")
 	r.types("!!")
 	r.shows("El server de Pepe!!")
 	r.keys("esc")
-	if r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
-		t.Errorf("Esc saves: %q %+v", r.m.settings.saving, r.m.settings.queue)
+	if len(r.m.settings.draft) != 0 {
+		t.Errorf("Esc keeps it: %+v", r.m.settings.draft)
 	}
 	r.hides("Pepe!!")
 	r.shows("El server de Pepe", "Enter edit")
@@ -384,117 +407,41 @@ func TestTextEdit(t *testing.T) {
 	r.keys("enter")
 	r.types("!!")
 	r.keys("enter")
-	r.until("saved", func() bool { return len(s.changes()) == 1 })
-	if c := s.changes()[0]; c.Key != "motd" || c.Value != "El server de Pepe!!" {
+	r.shows("● Server list message", "El server de Pepe!!", "● 1 change not saved")
+	if r.m.settings.edit != nil || s.batches() != 0 {
+		t.Errorf("editing %v, saved %d", r.m.settings.edit != nil, s.batches())
+	}
+	r.saves()
+	if c := s.changes(); len(c) != 1 || c[0].Key != "motd" || c[0].Value != "El server de Pepe!!" {
 		t.Errorf("%+v", c)
 	}
-	r.until("no longer editing", func() bool { return r.m.settings.edit == nil })
 	// With the mark of the restart beside it, a long text is cut; Enter shows all of it.
 	r.shows("El server de Pep", "needs restart", "Enter edit")
 	if r.m.settings.seen["motd"] != "El server de Pepe!!" {
 		t.Errorf("%q", r.m.settings.seen["motd"])
 	}
-	// Enter with nothing changed saves nothing.
+	// Enter with nothing changed changes nothing.
 	r.keys("enter")
 	r.shows("› El server de Pepe!!")
 	r.keys("enter")
-	if r.m.settings.edit != nil || r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
-		t.Errorf("Enter with nothing changed: %+v %q", r.m.settings.edit, r.m.settings.saving)
+	if r.m.settings.edit != nil || len(r.m.settings.draft) != 0 {
+		t.Errorf("Enter with nothing changed: %+v", r.m.settings.draft)
+	}
+	// Ctrl+O while it is written saves it too.
+	r.keys("enter")
+	r.types("?")
+	r.saves()
+	if c := s.changes(); len(c) != 2 || c[1].Value != "El server de Pepe!!?" || r.m.settings.edit != nil {
+		t.Errorf("%+v", c)
 	}
 	// A paste is one line.
 	r.keys("enter")
 	r.send(tea.PasteMsg{Content: " y\nmás"})
-	r.shows("Pepe!! y más")
+	r.shows("Pepe!!? y más")
 }
 
-// While a value is written, Tab and Shift+Tab save it as Enter does, and then go to the
-// next field or the one before; from the first one, to the tabs. What is refused stays.
-func TestTabSavesAndMoves(t *testing.T) {
-	t.Parallel()
-	s := newService()
-	r := inSettings(t, s, "en", 80, 24)
-	next := func(key string) string {
-		i := slices.IndexFunc(settings.Catalog, func(it settings.Item) bool { return it.Key == key })
-		return settings.Catalog[i+1].Key
-	}
-
-	r.toSetting("motd")
-	r.keys("enter")
-	r.types("!")
-	r.keys("tab")
-	if r.m.settings.saving != "motd" || r.m.settings.focus != "motd" {
-		t.Errorf("Tab does not save first: %q on %s", r.m.settings.saving, r.m.settings.focus)
-	}
-	r.until("saved and moved", func() bool { return r.m.settings.edit == nil && r.m.settings.focus == next("motd") })
-	if c := s.changes(); len(c) != 1 || c[0].Key != "motd" || c[0].Value != "El server de Pepe!" {
-		t.Errorf("%+v", c)
-	}
-
-	// The arrows do the same, both ways.
-	r.toSetting("motd")
-	r.keys("enter")
-	r.types("?")
-	r.keys("up")
-	r.until("saved and moved up", func() bool { return r.m.settings.edit == nil && r.m.settings.focus == "white-list" })
-	r.toSetting("motd")
-	r.keys("enter")
-	r.types("¿")
-	r.keys("down")
-	r.until("saved and moved down", func() bool { return r.m.settings.edit == nil && r.m.settings.focus == next("motd") })
-	if c := s.changes(); len(c) != 3 || c[1].Value != "El server de Pepe!?" || c[2].Value != "El server de Pepe!?¿" {
-		t.Errorf("%+v", c)
-	}
-
-	// Nothing changed: it only moves.
-	r.toSetting("motd")
-	r.keys("enter", "shift+tab")
-	if r.m.settings.edit != nil || r.m.settings.saving != "" || r.m.settings.focus != "white-list" {
-		t.Errorf("on %s, saving %q", r.m.settings.focus, r.m.settings.saving)
-	}
-
-	// Refused: it stays, with what was written and why.
-	r.toSetting("max-players")
-	r.keys("enter", "backspace", "backspace")
-	r.types("0")
-	r.keys("tab")
-	r.shows("✗ max-players must be a whole number from 1 to 1000")
-	if e := r.m.settings.edit; e == nil || e.input.Value() != "0" || r.m.settings.focus != "max-players" {
-		t.Errorf("what was written has gone, or the focus: %s", r.m.settings.focus)
-	}
-	// And Enter after it saves without moving.
-	r.keys("backspace")
-	r.types("12")
-	r.keys("enter")
-	r.until("saved", func() bool { return r.m.settings.edit == nil })
-	if r.m.settings.focus != "max-players" {
-		t.Errorf("Enter has moved to %s", r.m.settings.focus)
-	}
-
-	// A file that changed meanwhile: it stays too.
-	r.keys("enter")
-	r.types("0")
-	s.settings(func(f *settingsFake) { f.put("motd", "Otro", false) })
-	r.shows("Otro")
-	r.keys("shift+tab")
-	r.shows("The file has changed", "What you wrote is still here.")
-	if e := r.m.settings.edit; e == nil || e.input.Value() != "120" || r.m.settings.focus != "max-players" {
-		t.Errorf("what was written has gone, or the focus: %s", r.m.settings.focus)
-	}
-	r.keys("esc")
-
-	// From the first field, Shift+Tab saves and goes to the tabs.
-	r.toSetting("server.memory")
-	r.keys("enter", "backspace", "backspace")
-	r.types("5G")
-	r.keys("shift+tab")
-	r.until("saved and on the tabs", func() bool { return r.m.settings.edit == nil && r.m.tabbing })
-	if c := s.changes(); c[len(c)-1].Key != "server.memory" || c[len(c)-1].Value != "5G" {
-		t.Errorf("%+v", c[len(c)-1])
-	}
-}
-
-// A change that has no answer does not hold the rest: it is said, and the next one is
-// saved and the values are read again.
+// A save that has no answer does not hold the rest: it is said, the draft stays, and it
+// can be saved again.
 func TestSaveWithoutAnswer(t *testing.T) {
 	t.Parallel()
 	s := newService()
@@ -504,20 +451,22 @@ func TestSaveWithoutAnswer(t *testing.T) {
 	s.settings(func(f *settingsFake) { f.hold = make(chan struct{}) }) // never answers
 	r.toSetting("difficulty")
 	r.keys("right")
-	r.until("given up", func() bool { return r.m.settings.saving == "" })
+	r.saves()
 	r.m.t.setting = time.Minute // the rest answers, however slow the machine is
-	if want := "mcsctl does not answer; the change may still be applied. Look again in a moment."; r.m.note.text != want || !r.m.note.bad {
+	if want := "mcsctl does not answer; what was saved may still be applied. Look again in a moment."; r.m.note.text != want || !r.m.note.bad {
 		t.Errorf("%+v", r.m.note)
 	}
-	r.shows("the change may still be applied")
+	r.shows("what was saved may still be applied", "● 1 change not saved", "‹ Normal ›")
 	s.settings(func(f *settingsFake) { f.hold = nil; f.put("max-players", "30", false) })
-	r.keys("right")
 	r.shows("‹ 30 ›")
-	r.until("saved after it", func() bool { return len(s.changes()) == 2 })
+	r.saves()
+	if c := s.changes(); len(c) != 1 || c[0].Value != "normal" {
+		t.Errorf("%+v", c)
+	}
 }
 
-// A change on a file that changed meanwhile is not saved: the values are read again,
-// it is said why, and what was written stays.
+// A save on a file that changed meanwhile saves nothing: the values are read again, it
+// is said why, and the draft stays on top of them, to be saved again.
 func TestConflict(t *testing.T) {
 	t.Parallel()
 	s := newService()
@@ -525,34 +474,39 @@ func TestConflict(t *testing.T) {
 	r.toSetting("motd")
 	r.keys("enter")
 	r.types(" y Ana")
-	s.settings(func(f *settingsFake) { f.put("max-players", "30", false) })
-	r.shows("‹ 30 ›")
 	r.keys("enter")
-	r.shows("El fichero ha cambiado; se han recargado los valores.", "Lo que has escrito sigue aquí.", "El server de Pepe y Ana")
-	if c := s.changes(); len(c) != 1 || r.m.settings.edit == nil {
-		t.Fatalf("%+v, editing: %v", c, r.m.settings.edit != nil)
-	}
-	r.keys("enter")
-	r.until("saved after it", func() bool { return len(s.changes()) == 2 })
-	r.shows("pide reinicio")
-	r.hides("El fichero ha cambiado")
-
-	// With an arrow there is nothing written: it is read again and said.
 	reads := func() int { s.mu.Lock(); defer s.mu.Unlock(); return s.fake().reads }
-	s.settings(func(f *settingsFake) { f.refuse["difficulty"] = api.ErrSettingsChanged })
-	r.toSetting("difficulty")
 	before := reads()
-	r.keys("right")
-	r.shows("El fichero ha cambiado; se han recargado los valores.", "‹ Fácil ›")
-	if reads() <= before {
-		t.Error("not read again")
+	s.mu.Lock()
+	s.fake().put("max-players", "30", false) // not seen yet
+	s.mu.Unlock()
+	r.saves()
+	r.shows("No se ha guardado nada: los ajustes cambiaron mientras tanto, desde el juego o a mano.", "‹ 30 ›",
+		"El server de Pepe y Ana", "● 1 cambio sin guardar")
+	if c := s.changes(); len(c) != 0 || reads() <= before {
+		t.Fatalf("%+v, read %d", c, reads()-before)
 	}
-	if strings.Contains(r.text(), "Lo que has escrito") {
-		t.Errorf("nothing was written\n%s", r.text())
+	r.saves()
+	if c := s.changes(); len(c) != 1 || c[0].Value != "El server de Pepe y Ana" {
+		t.Errorf("%+v", c)
 	}
+	r.shows("pide reinicio", "1 cambio guardado.")
+	r.hides("No se ha guardado nada")
+	r.hides("sin guardar")
+
+	// What the draft had is what there is now: it is no longer a change.
+	r.toSetting("difficulty")
+	r.keys("right", "right")
+	s.mu.Lock()
+	s.fake().put("difficulty", "hard", false)
+	s.mu.Unlock()
+	r.saves()
+	r.shows("‹ Difícil ›", "No se ha guardado nada")
+	r.hides("sin guardar")
 }
 
-// A value that the service refuses is said in its row, which keeps the value it had.
+// Nothing is saved if a value is not valid: its row says why and gets the focus, and the
+// draft stays.
 func TestInvalidValue(t *testing.T) {
 	t.Parallel()
 	s := newService()
@@ -561,28 +515,42 @@ func TestInvalidValue(t *testing.T) {
 	r.keys("enter", "backspace", "backspace")
 	r.types("0")
 	r.keys("enter")
-	r.shows("✗ max-players must be a whole number from 1 to 1000")
-	if r.m.settings.edit == nil {
-		t.Error("what was written has gone")
+	r.toSetting("server.memory")
+	r.keys("right")
+	r.saves()
+	r.shows("✗ max-players must be a whole number from 1 to 1000", "Nothing was saved: a value is not valid.", "● 2 changes not saved", "‹ 0 ›")
+	if r.m.settings.focus != "max-players" || len(s.changes()) != 0 {
+		t.Errorf("on %s, saved %+v", r.m.settings.focus, s.changes())
 	}
-	r.keys("esc")
-	r.shows("‹ 20 ›")
-	r.hides("whole number") // what Esc leaves is the value that there is
+	// Once it is right it is all saved.
+	r.keys("enter", "backspace")
+	r.types("12")
+	r.keys("enter")
+	r.hides("whole number")
+	r.saves()
+	if c := s.changes(); len(c) != 2 || c[0].Value != "7G" || c[1].Value != "12" {
+		t.Errorf("%+v", c)
+	}
 
 	s.settings(func(f *settingsFake) {
-		f.refuse["server.memory"] = &api.Error{Code: 400, Msgs: []i18n.Message{msg("settings.too_much_memory", "server.memory", "7G", "6 GB")}}
+		f.refuse["server.memory"] = &api.Error{Code: 400, Msgs: []i18n.Message{msg("settings.too_much_memory", "server.memory", "8G", "6 GB")},
+			Keys: []string{"server.memory"}}
 	})
 	r.toSetting("server.memory")
 	r.keys("right")
-	r.shows("✗ server.memory cannot be 7G: this machine has 6 GB", "‹ 6 GB ›")
-	r.hides("needs restart")
+	r.saves()
+	r.shows("✗ server.memory cannot be 8G: this machine has 6 GB", "‹ 8 GB ›")
+	r.keys("ctrl+r")
+	r.shows("‹ 7 GB ›")
+	r.hides("cannot be")
 
 	// What could not be applied before the last start, and what the service notes.
 	s.settings(func(f *settingsFake) { f.item("motd").Error = msg("settings.not_applied", "motd", "New", "disk full") })
 	r.shows("✗ motd=New could not be applied before Minecraft started (disk full)", "enforced: whoever is not on the list is kicked out")
 }
 
-// Turning off the check of accounts is asked in a pop-up with the focus on Cancel.
+// Turning off the check of accounts is asked when it is saved, in a pop-up with the focus
+// on Cancel.
 func TestOnlineModeAsks(t *testing.T) {
 	t.Parallel()
 	for lang, tt := range map[string]struct{ title, text, yes string }{
@@ -593,6 +561,10 @@ func TestOnlineModeAsks(t *testing.T) {
 		r := inSettings(t, s, lang, 80, 24)
 		r.toSetting("online-mode")
 		r.keys("right")
+		if r.m.popup != nil {
+			t.Fatalf("%s: asked before saving", lang)
+		}
+		r.keys("ctrl+o")
 		r.shows(tt.title, tt.yes)
 		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || !sheet.danger || r.m.popup.focus != 0 {
 			t.Errorf("%s: %+v, focus %d", lang, sheet, r.m.popup.focus)
@@ -600,8 +572,11 @@ func TestOnlineModeAsks(t *testing.T) {
 		r.pass(time.Second)
 		r.keys("enter") // Cancel
 		r.until("closed", func() bool { return r.m.popup == nil })
+		if s.batches() != 0 || r.m.settings.draft["online-mode"] != "false" {
+			t.Fatalf("%s: Cancel: %d, %+v", lang, s.batches(), r.m.settings.draft)
+		}
 		r.pass(time.Second)
-		r.keys("left")
+		r.keys("ctrl+o")
 		r.shows(tt.title)
 		r.pass(time.Second)
 		for _, key := range []string{"y", "s", "space", "1", "3"} {
@@ -610,41 +585,46 @@ func TestOnlineModeAsks(t *testing.T) {
 		r.pass(time.Second)
 		r.keys("enter")
 		r.until("closed by letters", func() bool { return r.m.popup == nil })
-		if r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
+		if s.batches() != 0 {
 			t.Fatalf("%s: a letter has turned it off", lang)
 		}
 		r.pass(time.Second)
-		r.keys("enter")
+		r.keys("ctrl+o")
 		r.shows(tt.title)
 		r.keys("right")
 		r.pass(time.Second)
 		r.keys("enter")
-		r.until("off", func() bool { return len(s.changes()) == 1 })
-		if c := s.changes()[0]; c.Key != "online-mode" || c.Value != "false" {
+		r.until("off", func() bool { return len(s.changes()) == 1 && r.m.settings.sending == nil })
+		if c := s.changes()[0]; c.Key != "online-mode" || c.Value != "false" || r.m.popup != nil {
 			t.Errorf("%+v", c)
 		}
-		r.until("closed", func() bool { return r.m.popup == nil })
 		r.shows("☐")
 		r.pass(time.Second)
 		r.keys("right") // on again, without asking
-		r.until("on", func() bool { return len(s.changes()) == 2 })
-		if r.m.popup != nil {
+		r.saves()
+		if len(s.changes()) != 2 || r.m.popup != nil {
 			t.Error("asks to turn it on")
 		}
 	}
 }
 
-// Turning off the whitelist is asked too, in the same way.
+// Turning off the whitelist is asked too, in the same way; with the accounts, both
+// together.
 func TestWhitelistAsks(t *testing.T) {
 	t.Parallel()
-	for lang, tt := range map[string]struct{ title, text, yes string }{
-		"en": {"Turn off the whitelist?", "Without the whitelist, anyone who finds the server can join.", "Turn it off"},
-		"es": {"¿Quitar la lista de invitados?", "Sin lista de invitados, cualquiera que encuentre el servidor puede entrar.", "Quitar la lista"},
+	for lang, tt := range map[string]struct{ title, text, yes, both, save string }{
+		"en": {"Turn off the whitelist?", "Without the whitelist, anyone who finds the server can join.", "Turn it off",
+			"Open the server to anyone?", "Save"},
+		"es": {"¿Quitar la lista de invitados?", "Sin lista de invitados, cualquiera que encuentre el servidor puede entrar.", "Quitar la lista",
+			"¿Abrir el servidor a cualquiera?", "Guardar"},
 	} {
 		s := newService()
 		r := inSettings(t, s, lang, 80, 24)
 		r.toSetting("white-list")
 		r.keys("space")
+		r.toSetting("difficulty")
+		r.keys("right") // saved with it
+		r.keys("ctrl+o")
 		r.shows(tt.title, tt.yes)
 		if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.text || !sheet.danger || r.m.popup.focus != 0 {
 			t.Errorf("%s: %+v, focus %d", lang, sheet, r.m.popup.focus)
@@ -652,36 +632,53 @@ func TestWhitelistAsks(t *testing.T) {
 		r.fits(80, 24)
 		r.pass(time.Second)
 		r.keys("enter") // Cancel
-		if r.m.popup != nil || r.m.settings.saving != "" || len(r.m.settings.queue) != 0 {
+		if r.m.popup != nil || s.batches() != 0 {
 			t.Fatalf("%s: Cancel has turned it off", lang)
 		}
 		r.pass(time.Second)
-		r.keys("enter")
+		r.keys("ctrl+o")
 		r.shows(tt.title)
 		r.keys("right")
 		r.pass(time.Second)
 		r.keys("enter")
-		r.until("off", func() bool { return len(s.changes()) == 1 })
-		if c := s.changes()[0]; c.Key != "white-list" || c.Value != "false" {
+		r.until("off", func() bool { return len(s.changes()) == 2 && r.m.settings.sending == nil })
+		if c := s.changes(); c[0].Key != "white-list" || c[0].Value != "false" || c[1].Key != "difficulty" {
 			t.Errorf("%+v", c)
 		}
 		r.shows("☐")
+		r.toSetting("white-list")
 		r.keys("space") // on again, without asking
-		r.until("on", func() bool { return len(s.changes()) == 2 })
-		if r.m.popup != nil {
+		r.saves()
+		if len(s.changes()) != 3 || r.m.popup != nil {
 			t.Error("asks to turn it on")
 		}
+
+		r.keys("space")
+		r.toSetting("online-mode")
+		r.keys("space")
+		r.pass(time.Second)
+		r.keys("ctrl+o")
+		r.shows(tt.both, tt.save)
+		if sheet := r.m.popup.dialog.sheet(r.m); len(sheet.text) != 3 || r.m.popup.focus != 0 {
+			t.Errorf("%s: %+v", lang, sheet)
+		}
+		r.fits(80, 24)
+		r.keys("right")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("both off", func() bool { return len(s.changes()) == 5 && r.m.settings.sending == nil })
 	}
 }
 
-// ui.language and ui.mouse are for this interface too, at once.
+// ui.language and ui.mouse are for this interface too, as soon as they are saved.
 func TestLanguageAppliesNow(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := inSettings(t, s, "en", 80, 24)
 	r.toSetting("ui.language")
 	r.keys("right", "right")
-	r.until("Spanish", func() bool { return len(s.changes()) == 2 })
+	r.shows("‹ Español ›", "Settings")
+	r.saves()
 	r.shows("Ajustes", "‹ Español ›", "Idioma", "↑↓ mover", "Rendimiento")
 	r.keys("shift+tab")
 	r.shows("1 Resumen   2 Consola   3 Ajustes")
@@ -691,7 +688,10 @@ func TestLanguageAppliesNow(t *testing.T) {
 		t.Fatal("no mouse to begin with")
 	}
 	r.keys("enter")
-	r.until("no mouse", func() bool { return len(s.changes()) == 3 })
+	if r.m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Fatal("the mouse is free before it is saved")
+	}
+	r.saves()
 	r.until("the mouse is free", func() bool { return r.m.View().MouseMode == tea.MouseModeNone })
 	r.shows("☐")
 }
@@ -785,7 +785,8 @@ func TestKeysInSettings(t *testing.T) {
 	}
 }
 
-// Without colours, what waits for a restart and where the focus is are read in the text.
+// Without colours, what is not saved, what waits for a restart and where the focus is
+// are read in the text.
 func TestSettingsNoColor(t *testing.T) {
 	t.Parallel()
 	s := newService()
@@ -793,6 +794,11 @@ func TestSettingsNoColor(t *testing.T) {
 	colour := regexp.MustCompile(`\x1b\[[0-9;]*(3[0-8]|4[0-8]|9[0-7]|10[0-7])[;m]`)
 	r.send(tea.ColorProfileMsg{Profile: colorprofile.ASCII})
 	r.keys("right")
+	r.shows("[‹ 7 GB ›]", "● Memory", "● 1 change not saved")
+	if n := strings.Count(r.text(), "["); n != 1 {
+		t.Errorf("%d brackets\n%s", n, r.text())
+	}
+	r.saves()
 	r.shows("[‹ 7 GB ›]", "needs restart", "☑")
 	if c := colour.FindString(r.raw()); c != "" {
 		t.Errorf("%q in %q", c, r.raw())
@@ -817,7 +823,7 @@ func TestChangeFromOutside(t *testing.T) {
 	r.shows("‹ Difícil ›", "! cambiado fuera de mcsctl")
 	r.toSetting("difficulty")
 	r.keys("left")
-	r.until("saved", func() bool { return len(s.changes()) == 1 })
+	r.saves()
 	r.hides("cambiado fuera de mcsctl")
 
 	// Somebody else, with mcsctl.
@@ -1023,5 +1029,310 @@ func TestScrollNeverBeginsInAName(t *testing.T) {
 		if !wrapped && size[0] <= 60 {
 			t.Errorf("%v: no name is long enough to go on in another row", size)
 		}
+	}
+}
+
+// saves presses Ctrl+O, and waits for the answer.
+func (r *rig) saves() {
+	r.t.Helper()
+	r.keys("ctrl+o")
+	if r.m.settings.sending == nil {
+		r.t.Fatalf("nothing is being saved\n%s", r.text())
+	}
+	r.until("the answer", func() bool { return r.m.settings.sending == nil })
+}
+
+// batches is how many saves have been asked of the service.
+func (s *service) batches() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fake().batches
+}
+
+// ←→ change the draft, which is saved all at once, and then says what waits for a
+// restart. Nothing is saved before.
+func TestArrowsMakeADraft(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.toSetting("difficulty")
+	r.keys("right", "right")
+	r.shows("‹ Hard ›", "● 1 change not saved", "● Difficulty", "Ctrl+O save", "Ctrl+R discard")
+	if s.batches() != 0 {
+		t.Fatal("saved at once")
+	}
+	r.keys("left", "left") // as it is
+	r.hides("not saved")
+	r.hides("● Difficulty")
+	r.hides("Ctrl+O")
+	r.hides("Ctrl+R")
+	r.keys("right", "right")
+	r.toSetting("server.memory")
+	r.keys("right")
+	r.shows("● 2 changes not saved", "● Memory", "‹ 7 GB ›")
+	r.fits(80, 24)
+	r.saves()
+	want := []api.SettingChange{{Key: "server.memory", Value: "7G", Revision: "config1"}, {Key: "difficulty", Value: "hard", Revision: "properties1"}}
+	if c := s.changes(); !slices.Equal(c, want) || s.batches() != 1 {
+		t.Errorf("%+v in %d", c, s.batches())
+	}
+	r.shows("‹ Hard ›", "‹ 7 GB ›", "2 changes saved.", "2 changes wait for a restart. Ctrl+S to restart.")
+	r.hides("not saved")
+	r.hides("●  Memory")
+	if n := strings.Count(r.text(), "needs restart"); n != 2 {
+		t.Errorf("%d marks\n%s", n, r.text())
+	}
+	r.toSetting("server.warn_players")
+	r.keys("left")
+	r.saves()
+	if c := s.changes(); c[len(c)-1].Value != "0s" {
+		t.Errorf("%+v", c)
+	}
+}
+
+// While a value is written, Tab and Shift+Tab put it in the draft, as the arrows do, and
+// go to the next field or the one before; from the first one, to the tabs. Nothing is
+// saved.
+func TestTabOnlyMoves(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	next := func(key string) string {
+		i := slices.IndexFunc(settings.Catalog, func(it settings.Item) bool { return it.Key == key })
+		return settings.Catalog[i+1].Key
+	}
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types("!")
+	r.keys("tab")
+	if r.m.settings.edit != nil || r.m.settings.focus != next("motd") || r.m.settings.draft["motd"] != "El server de Pepe!" {
+		t.Errorf("on %s: %+v", r.m.settings.focus, r.m.settings.draft)
+	}
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types("?")
+	r.keys("up")
+	if r.m.settings.edit != nil || r.m.settings.focus != "white-list" || r.m.settings.draft["motd"] != "El server de Pepe!?" {
+		t.Errorf("on %s: %+v", r.m.settings.focus, r.m.settings.draft)
+	}
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types("¿")
+	r.keys("down")
+	if r.m.settings.focus != next("motd") || r.m.settings.draft["motd"] != "El server de Pepe!?¿" {
+		t.Errorf("on %s: %+v", r.m.settings.focus, r.m.settings.draft)
+	}
+	// Nothing changed: it only moves.
+	r.toSetting("motd")
+	r.keys("enter", "shift+tab")
+	if r.m.settings.edit != nil || r.m.settings.focus != "white-list" || len(r.m.settings.draft) != 1 {
+		t.Errorf("on %s: %+v", r.m.settings.focus, r.m.settings.draft)
+	}
+	// A value that is not valid goes to the draft too: saving says why.
+	r.toSetting("max-players")
+	r.keys("enter", "backspace", "backspace")
+	r.types("0")
+	r.keys("tab")
+	if r.m.settings.draft["max-players"] != "0" || r.m.settings.focus != next("max-players") {
+		t.Errorf("on %s: %+v", r.m.settings.focus, r.m.settings.draft)
+	}
+	// From the first field, Shift+Tab goes to the tabs.
+	r.toSetting("server.memory")
+	r.keys("enter", "backspace", "backspace")
+	r.types("5G")
+	r.keys("shift+tab")
+	if !r.m.tabbing || r.m.settings.draft["server.memory"] != "5G" {
+		t.Errorf("tabs %v: %+v", r.m.tabbing, r.m.settings.draft)
+	}
+	r.keys("esc")
+	r.shows("● 3 changes not saved")
+	if s.batches() != 0 {
+		t.Error("saved")
+	}
+}
+
+// Ctrl+R puts back every value as the service has it, in one go, and reads them again.
+func TestDiscard(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	r.toSetting("difficulty")
+	r.keys("right")
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types("!")
+	r.keys("tab")
+	r.toSetting("server.memory")
+	r.keys("right")
+	r.shows("● 3 changes not saved", "Ctrl+R discard")
+	reads := func() int { s.mu.Lock(); defer s.mu.Unlock(); return s.fake().reads }
+	before := reads()
+	r.keys("ctrl+r")
+	r.shows("3 changes discarded.", "‹ Easy ›", "‹ 6 GB ›")
+	r.hides("not saved")
+	r.hides("Pepe!")
+	r.hides("Ctrl+R")
+	r.until("read again", func() bool { return reads() > before })
+	if s.batches() != 0 || len(r.m.settings.draft) != 0 {
+		t.Errorf("%d, %+v", s.batches(), r.m.settings.draft)
+	}
+	// What is being written goes too.
+	r.toSetting("motd")
+	r.keys("enter")
+	r.types("?")
+	r.keys("ctrl+r")
+	r.hides("Pepe?")
+	if r.m.settings.edit != nil || len(r.m.settings.draft) != 0 {
+		t.Errorf("%+v", r.m.settings.draft)
+	}
+}
+
+// Leaving the tab, opening the menu of the server or quitting with a draft asks first,
+// with the focus on Cancel: save it, discard it, or stay.
+func TestLeavingAsks(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := inSettings(t, s, "en", 80, 24)
+	asking := func() bool {
+		if r.m.popup == nil {
+			return false
+		}
+		_, ok := r.m.popup.dialog.(unsavedChanges)
+		return ok
+	}
+	r.toSetting("difficulty")
+	r.keys("right")
+	r.keys("1")
+	r.shows("Save the changes?", "1 change of the settings is not saved:", "● Difficulty", "Cancel", "Save", "Discard")
+	r.fits(80, 24)
+	if !asking() || r.m.popup.focus != 0 || r.m.screen != settingsTab {
+		t.Fatal("not asked")
+	}
+	r.pass(time.Second)
+	r.keys("enter") // Cancel
+	if r.m.popup != nil || r.m.screen != settingsTab || len(r.m.settings.draft) != 1 {
+		t.Fatal("Cancel has left")
+	}
+
+	// From the tabs too; Esc is Cancel.
+	r.toSetting("server.memory")
+	r.keys("shift+tab", "left")
+	r.pass(time.Second)
+	r.keys("enter")
+	if !asking() {
+		t.Fatal("not asked from the tabs")
+	}
+	r.keys("esc")
+	if r.m.popup != nil || r.m.screen != settingsTab {
+		t.Fatal("Esc has left")
+	}
+	r.keys("esc")
+
+	// Discard, and go.
+	r.keys("2")
+	r.pass(time.Second)
+	r.keys("right", "right")
+	r.pass(time.Second)
+	r.keys("enter")
+	if r.m.screen != console || len(r.m.settings.draft) != 0 || s.batches() != 0 {
+		t.Fatalf("on %v: %+v", r.m.screen, r.m.settings.draft)
+	}
+
+	// Save, and go once it is saved.
+	r.keys("shift+tab", "3")
+	r.toSetting("difficulty")
+	r.keys("right")
+	r.keys("1")
+	r.pass(time.Second)
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("saved and gone", func() bool { return r.m.screen == summary })
+	if c := s.changes(); len(c) != 1 || c[0].Value != "normal" {
+		t.Errorf("%+v", c)
+	}
+
+	// What is not saved keeps it here.
+	r.keys("3")
+	r.toSetting("max-players")
+	r.pass(time.Second)
+	r.keys("enter", "backspace", "backspace", "0", "tab")
+	r.keys("1")
+	r.pass(time.Second)
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("refused", func() bool { return r.m.settings.sending == nil && r.m.settings.errs["max-players"] != "" })
+	if r.m.screen != settingsTab || r.m.settings.focus != "max-players" {
+		t.Errorf("on %v, %s", r.m.screen, r.m.settings.focus)
+	}
+	r.keys("ctrl+r")
+
+	// The menu of the server, to restart.
+	r.toSetting("difficulty")
+	r.keys("right")
+	r.keys("ctrl+s")
+	if !asking() {
+		t.Fatal("not asked for the menu")
+	}
+	r.pass(time.Second)
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("the menu", func() bool {
+		if r.m.popup == nil {
+			return false
+		}
+		_, ok := r.m.popup.dialog.(menu)
+		return ok
+	})
+	if c := s.changes(); len(c) != 2 || c[1].Value != "hard" {
+		t.Errorf("%+v", c)
+	}
+	r.keys("esc")
+
+	// Quitting: Ctrl+C again does not drop it.
+	r.keys("left")
+	for _, key := range []string{"ctrl+c", "ctrl+c", "q"} {
+		r.keys(key)
+		if !asking() || r.quit || r.m.left {
+			t.Fatalf("%s: quits", key)
+		}
+	}
+	r.pass(time.Second)
+	r.keys("right", "right")
+	r.pass(time.Second)
+	r.keys("enter")
+	if !r.quit && !r.m.left {
+		t.Error("Discard does not quit")
+	}
+}
+
+// With a draft the bar keeps saving and discarding, the server, quitting and what the
+// focus is on, at 80x24, in both languages.
+func TestDraftKeysInTheBar(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string][]string{
+		"en": {"Ctrl+O save", "Ctrl+R discard", "Ctrl+S server", "Ctrl+C quit"},
+		"es": {"Ctrl+O guardar", "Ctrl+R descartar", "Ctrl+S servidor", "Ctrl+C salir"},
+	} {
+		r := inSettings(t, newService(), lang, 80, 24)
+		r.toSetting("difficulty")
+		r.keys("right")
+		for range len(settings.Catalog) {
+			r.keys("up")
+		}
+		for range len(settings.Catalog) {
+			r.shows(want...)
+			r.fits(80, 24)
+			if h := r.m.settings.hints(r.m)[0]; !strings.Contains(r.text(), h.key+" "+h.label) && !h.keep {
+				t.Errorf("%s: on %s: %+v", lang, r.m.settings.focus, h)
+			}
+			r.keys("down")
+		}
+		r.toSetting("motd")
+		r.keys("enter")
+		r.shows(append(want, map[string]string{"en": "Enter done", "es": "Enter listo"}[lang])...)
+		r.fits(80, 24)
 	}
 }
