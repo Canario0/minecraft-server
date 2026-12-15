@@ -125,10 +125,13 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 		for _, f := range []string{"/usr/share/bash-completion/completions/mcsctl", "/usr/share/zsh/vendor-completions/_mcsctl", "/usr/share/fish/vendor_completions.d/mcsctl.fish"} {
 			m.must(t, "test -s "+f)
 		}
-		// What bash offers after mcsctl and a space.
-		out := m.must(t, `runuser -u ana -- bash -c 'source /usr/share/bash-completion/completions/mcsctl
+		// What bash offers after mcsctl and a space, with bash-completion, which loads the
+		// completions of the packages.
+		m.apt(t, "install -y bash-completion")
+		out := m.must(t, `runuser -u ana -- bash -c 'source /usr/share/bash-completion/bash_completion
+			source /usr/share/bash-completion/completions/mcsctl
 			COMP_WORDS=(mcsctl ""); COMP_CWORD=1; COMP_LINE="mcsctl "; COMP_POINT=7
-			__start_mcsctl mcsctl "" mcsctl
+			__start_mcsctl mcsctl "" mcsctl 2>/dev/null # compopt says that no completion runs
 			printf "%s\n" "${COMPREPLY[@]}"'`)
 		offered := strings.Fields(out)
 		for _, w := range []string{"setup", "start", "stop", "restart", "status", "logs", "config"} {
