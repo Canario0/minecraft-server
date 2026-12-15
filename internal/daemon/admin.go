@@ -48,17 +48,23 @@ func (d *daemon) applyAdmin() ([]string, error) {
 }
 
 // watchAdmin adds the pending administrator, if there is one, when Minecraft
-// runs.
+// runs. A failure is logged when it is not the same as the last one.
 func (d *daemon) watchAdmin() {
 	if d.state.Get().PendingAdmin == "" {
 		return
 	}
 	d.background("admin", func() {
+		last := ""
 		for d.state.Get().PendingAdmin != "" {
 			if d.sup.Snapshot().Phase == supervisor.Running {
+				why := ""
 				if _, err := d.applyAdmin(); err != nil {
-					d.log.Printf("cannot add the administrator yet: %s", english(err))
+					why = english(err)
 				}
+				if why != "" && why != last {
+					d.log.Printf("cannot add the administrator yet: %s", why)
+				}
+				last = why
 			}
 			select {
 			case <-d.ops.base.Done():
