@@ -100,6 +100,16 @@ func (d *daemon) learnCommands() {
 	if l.done != nil || l.stopped || d.ops.base.Err() != nil {
 		return
 	}
+	free := d.o.freeMemory
+	if free == nil {
+		free = freeMemory
+	}
+	if n, known := free(); known && n < complete.Memory {
+		// Java could push Minecraft out of memory, or the system into swap.
+		d.log.Printf("not learning the commands of Minecraft %s now: %d MiB of memory are free and it needs %d MiB; it tries again when Minecraft starts again",
+			m.GameVersion, n>>20, complete.Memory>>20)
+		return
+	}
 	ctx, cancel := context.WithCancel(d.ops.base) // it ends when the service does
 	done := make(chan struct{})
 	l.cancel, l.done = cancel, done

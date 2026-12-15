@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +18,15 @@ const (
 	generateLimit = 2 * time.Minute
 	// maxSaid is how much of what the generator says is kept for an error.
 	maxSaid = 4 << 10
+	// Memory is the most that the generator should need: its heap of 512 MiB and the
+	// rest of the JVM, with some room. Less free than this, and it should not run.
+	Memory = 1 << 30
 )
+
+// javaOptions make the generator light. Its heap is capped, one thread collects the
+// garbage, and only the quick compiler runs: it works for a few seconds, and must not
+// take the memory that Minecraft needs.
+var javaOptions = []string{"-Xmx512M", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1"}
 
 // Generate runs Minecraft's report generator with java on jar, in a folder of its
 // own under work, and returns commands.json and registries.json. It leaves nothing
@@ -35,7 +44,7 @@ func Generate(ctx context.Context, java, jar, work string) (commands, registries
 	ctx, cancel := context.WithTimeout(ctx, generateLimit)
 	defer cancel()
 
-	args := []string{"-Xmx512M", "-DbundlerMainClass=net.minecraft.data.Main", "-jar", jar, "--reports", "--output", filepath.Join(dir, "out")}
+	args := append(slices.Clone(javaOptions), "-DbundlerMainClass=net.minecraft.data.Main", "-jar", jar, "--reports", "--output", filepath.Join(dir, "out"))
 	name := java
 	if nice, err := exec.LookPath("nice"); err == nil {
 		// Before Java starts, so that all of its threads get it.

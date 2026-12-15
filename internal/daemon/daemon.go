@@ -67,6 +67,9 @@ type options struct {
 	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
 	killSeen     time.Duration    // how long a force waits to see how Java ended
 	exited       func(bool)       // see supervisor.Options; only for tests
+	// freeMemory is how much memory can still be used, if it is known. nil is that of
+	// the machine.
+	freeMemory func() (uint64, bool)
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
