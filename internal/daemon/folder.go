@@ -43,6 +43,9 @@ type folderWatch struct {
 	seen  *folderID
 	looks atomic.Int64 // how many times it has looked; for the tests
 	told  atomic.Bool  // the log says it
+	// removed is whether it was gone while Minecraft ran: what is there before Minecraft
+	// ends is what Minecraft wrote after.
+	removed atomic.Bool
 }
 
 // watchFolder begins to watch dir, which was seen before if seen is not nil.
@@ -121,13 +124,33 @@ func (d *daemon) serverFolder() *i18n.Message {
 	if d.sup.Snapshot().PID != 0 {
 		if !d.server.told.Swap(true) {
 			d.log.Printf("the server folder %s was removed or replaced while Minecraft was running", d.p.ServerDir)
+			_, err := os.Stat(d.p.ServerDir)
+			d.server.removed.Store(errors.Is(err, os.ErrNotExist))
 		}
 		return &i18n.Message{Key: "daemon.server_folder_gone", Args: []string{d.p.ServerDir}}
+	}
+	if d.server.removed.Swap(false) {
+		d.setAside()
 	}
 	d.server.forget()
 	d.server.told.Store(false)
 	d.makeServerFolder()
 	return nil
+}
+
+// setAside moves away what Minecraft wrote in the folder of the server after somebody
+// removed it: Minecraft finds its files from the path of the folder, so its last save
+// makes the folder again, with part of the world. Nothing is deleted.
+func (d *daemon) setAside() {
+	if _, err := os.Stat(d.p.ServerDir); err != nil {
+		return
+	}
+	to := d.p.ServerDir + ".written-after-removal-" + d.o.now().Format("20060102-150405")
+	if err := os.Rename(d.p.ServerDir, to); err != nil {
+		d.log.Printf("cannot set aside what Minecraft wrote after its folder was removed: %s", english(cannotUse(d.p.ServerDir, err)))
+		return
+	}
+	d.log.Printf("what Minecraft wrote in %s after it was removed is now in %s", d.p.ServerDir, to)
 }
 
 // makeServerFolder makes the folder of the server if it is not there, as the owner of

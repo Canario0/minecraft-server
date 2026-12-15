@@ -125,7 +125,7 @@ func TestAServerFolderThatIsGoneWhileMinecraftRunsIsSaid(t *testing.T) {
 	m.install()
 	r := m.boot()
 	r.until("running")
-	must(t, os.Rename(m.p.ServerDir, m.p.ServerDir+".old"))
+	must(t, os.RemoveAll(m.p.ServerDir))
 	gone := func() bool {
 		return slices.ContainsFunc(r.status().Warnings, func(w i18n.Message) bool { return w.Key == "daemon.server_folder_gone" })
 	}
@@ -137,7 +137,36 @@ func TestAServerFolderThatIsGoneWhileMinecraftRunsIsSaid(t *testing.T) {
 		t.Fatal("it is said once Minecraft has stopped")
 	}
 	if st := r.status(); st.Setup != api.SetupNew {
-		t.Fatalf("setup %q", st.Setup)
+		t.Fatalf("setup %q: %+v", st.Setup, st)
+	}
+}
+
+// Minecraft finds its files from the path of its folder, so when it saves it makes the
+// folder again with part of the world. That is set aside, never removed.
+func TestWhatMinecraftWritesAfterItsFolderIsRemovedIsSetAside(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	must(t, os.RemoveAll(m.p.ServerDir))
+	if st := r.status(); !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "daemon.server_folder_gone" }) {
+		t.Fatalf("%+v", st)
+	}
+	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "world"), 0o755)) // as its save does
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	if st := r.status(); st.Setup != api.SetupNew {
+		t.Fatalf("setup %q: %+v", st.Setup, st)
+	}
+	empty(t, m.p.ServerDir)
+	aside, _ := filepath.Glob(m.p.ServerDir + ".written-after-removal-*")
+	if len(aside) != 1 {
+		t.Fatalf("set aside: %v", aside)
+	}
+	if _, err := os.Stat(filepath.Join(aside[0], "world")); err != nil {
+		t.Error(err)
+	}
+	if !strings.Contains(m.logged(), aside[0]) {
+		t.Errorf("the log does not say where:\n%s", m.logged())
 	}
 }
 

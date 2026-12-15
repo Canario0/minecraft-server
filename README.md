@@ -113,8 +113,10 @@ sudo rm -rf /var/lib/mcsctl/minecraft
 sudo systemctl start mcsctl
 ```
 
-Then `mcsctl` offers the setup again. If the folder is removed while the service runs, the
-service makes it again by itself once Minecraft is stopped. If the whole `/var/lib/mcsctl`
+Then `mcsctl` offers the setup again. If the folder is removed while Minecraft runs, the
+service makes it again by itself once Minecraft is stopped. Minecraft writes part of its world
+back when it stops; the service moves that to
+`/var/lib/mcsctl/minecraft.written-after-removal-DATE`, which you can remove. If the whole `/var/lib/mcsctl`
 is removed, the service cannot write in it until it starts again: it does so by itself
 when Minecraft is not running, and otherwise `mcsctl status` says to run
 `sudo systemctl restart mcsctl`.

@@ -412,7 +412,14 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 			t.Errorf("status does not say what to do:\n%s", out)
 		}
 		m.mcsctl(t, "stop") // it saves where nobody sees it any more
-		eventually(t, "a new folder", time.Minute, func() bool { return m.status(t).Setup == "new" })
+		var last status
+		defer func() {
+			if t.Failed() {
+				out, _ := m.run(t, "ls -la "+server)
+				t.Logf("the last status: %+v\n%s", last, out)
+			}
+		}()
+		eventually(t, "a new folder", time.Minute, func() bool { last = m.status(t); return last.Setup == "new" })
 		if got := m.must(t, "stat -c '%U %G %a' "+server); got != "minecraft minecraft 750\n" {
 			t.Errorf("the new folder is %q", got)
 		}
