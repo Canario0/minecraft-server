@@ -3,6 +3,10 @@ version: 2
 
 project_name: mcsctl
 
+before:
+  hooks:
+    - sh scripts/completions.sh
+
 builds:
   - id: mcsctl
     main: ./cmd/mcsctl
@@ -51,6 +55,18 @@ nfpms:
     contents:
       - src: packaging/mcsctl.service
         dst: /usr/lib/systemd/system/mcsctl.service
+        file_info:
+          mode: 0644
+      - src: completions/mcsctl.bash
+        dst: /usr/share/bash-completion/completions/mcsctl
+        file_info:
+          mode: 0644
+      - src: completions/mcsctl.zsh
+        dst: /usr/share/zsh/vendor-completions/_mcsctl
+        file_info:
+          mode: 0644
+      - src: completions/mcsctl.fish
+        dst: /usr/share/fish/vendor_completions.d/mcsctl.fish
         file_info:
           mode: 0644
       - src: packaging/needrestart.conf

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -117,6 +118,26 @@ func packageLife(t *testing.T, distro string, debs []string, player string) {
 		}
 		if st := m.status(t); st.Version != versions[1] {
 			t.Errorf("the service is %q", st.Version)
+		}
+	})
+
+	step("shell completion", func(t *testing.T) {
+		for _, f := range []string{"/usr/share/bash-completion/completions/mcsctl", "/usr/share/zsh/vendor-completions/_mcsctl", "/usr/share/fish/vendor_completions.d/mcsctl.fish"} {
+			m.must(t, "test -s "+f)
+		}
+		// What bash offers after mcsctl and a space.
+		out := m.must(t, `runuser -u ana -- bash -c 'source /usr/share/bash-completion/completions/mcsctl
+			COMP_WORDS=(mcsctl ""); COMP_CWORD=1; COMP_LINE="mcsctl "; COMP_POINT=7
+			__start_mcsctl mcsctl "" mcsctl
+			printf "%s\n" "${COMPREPLY[@]}"'`)
+		offered := strings.Fields(out)
+		for _, w := range []string{"setup", "start", "stop", "restart", "status", "logs", "config"} {
+			if !slices.Contains(offered, w) {
+				t.Errorf("bash does not offer %s:\n%s", w, out)
+			}
+		}
+		if slices.Contains(offered, "package-note") || slices.Contains(offered, "completion") {
+			t.Errorf("bash offers what is hidden:\n%s", out)
 		}
 	})
 

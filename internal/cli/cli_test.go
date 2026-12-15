@@ -707,3 +707,31 @@ func TestServiceKilledDuringRestart(t *testing.T) {
 	must(t, second.Process.Signal(syscall.SIGTERM))
 	must(t, second.Wait())
 }
+
+// The package installs the scripts of the shells, which ask mcsctl what comes next.
+func TestShellCompletion(t *testing.T) {
+	place(t)
+	for shell, want := range map[string]string{"bash": "__start_mcsctl", "zsh": "#compdef mcsctl", "fish": "complete -c mcsctl"} {
+		if code, out, _ := call("completion", shell); code != 0 || !strings.Contains(out, want) {
+			t.Errorf("%s: %d\n%s", shell, code, out)
+		}
+	}
+	code, out, _ := call("__complete", "")
+	var names []string
+	for line := range strings.Lines(out) {
+		name, _, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if name != "" && !strings.HasPrefix(name, ":") {
+			names = append(names, name)
+		}
+	}
+	for _, w := range []string{"setup", "start", "stop", "restart", "status", "logs", "config"} {
+		if !slices.Contains(names, w) {
+			t.Errorf("%d: no %s in %q", code, w, names)
+		}
+	}
+	for _, w := range []string{"package-note", "completion"} {
+		if slices.Contains(names, w) {
+			t.Errorf("%s is offered: %q", w, names)
+		}
+	}
+}
