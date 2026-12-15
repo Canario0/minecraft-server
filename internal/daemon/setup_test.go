@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
@@ -284,9 +285,15 @@ func TestSetupContinuesIfTheServerIsComplete(t *testing.T) {
 	}
 }
 
+// slowPanic takes its time to be written.
+type slowPanic string
+
+func (p slowPanic) String() string { time.Sleep(100 * time.Millisecond); return string(p) }
+
+// The answer says that the log has the details, so they are there before it.
 func TestPanicInSetup(t *testing.T) {
 	m := newMachine(t)
-	m.o.fabric = installer{m.down, func(fabric.Release) error { panic("boom") }}
+	m.o.fabric = installer{m.down, func(fabric.Release) error { panic(slowPanic("boom")) }}
 	r := m.boot()
 	_, err := r.setup(request())
 	wantKey(t, err, "api.internal")
