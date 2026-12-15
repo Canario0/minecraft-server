@@ -342,3 +342,42 @@ func TestBarWithoutColours(t *testing.T) {
 		}
 	}
 }
+
+// Every key that is shown comes from the keymaps, so that it is always the one that works.
+func TestKeysAreShownFromTheKeymaps(t *testing.T) {
+	maps := []*keymap{&popupKeys, &tabKeys, &consoleKeys, &summaryKeys}
+	saved := make([]keymap, len(maps))
+	for i, k := range maps {
+		saved[i] = slices.Clone(*k)
+		for j := range *k {
+			b := &(*k)[j]
+			b.shown = map[string]string{
+				"left": "<", "right": ">", "up": "^", "down": "v", "shift+up": "S^", "shift+down": "Sv", "1": "one", "2": "two",
+			}[b.key] + map[bool]string{true: b.shown}[b.key != "left" && b.key != "right" && b.key != "up" && b.key != "down" && b.key != "shift+up" && b.key != "shift+down" && b.key != "1" && b.key != "2"]
+		}
+	}
+	defer func() {
+		for i, k := range maps {
+			*k = saved[i]
+		}
+	}()
+	s := newService()
+	s.say(numbered(0, 100)...)
+	r := newRig(t, s, "en", 100, 24)
+	r.shows("● Running")
+	r.keys("2")
+	r.shows("S^v scroll")
+	r.keys("shift+tab")
+	r.shows("<> choose", "one-two go straight in")
+	r.keys("ctrl+s")
+	r.shows("^v choose")
+	r.keys("esc", "esc")
+	r.leaves()
+	r.keys("s")
+	r.shows("Stop Minecraft?", "<> choose", "one-two tabs")
+	for _, old := range []string{"←", "→", "↑", "↓", "1-2"} {
+		if strings.Contains(r.text(), old) {
+			t.Errorf("%s is written somewhere else\n%s", old, r.text())
+		}
+	}
+}

@@ -390,9 +390,9 @@ func (m *model) foot(s sheet, w int) (row, last string) {
 	if closes == "" {
 		closes = m.p.T("tui.popup.close")
 	}
-	choose, accept := "←→", m.p.T("tui.popup.accept")
+	choose, accept := popupKeys.of("left")+popupKeys.of("right"), m.p.T("tui.popup.accept")
 	if s.menu {
-		choose, accept = "↑↓", m.p.T("tui.popup.open")
+		choose, accept = popupKeys.of("up")+popupKeys.of("down"), m.p.T("tui.popup.open")
 	}
 	keys := []string{
 		choose + " " + m.p.T("tui.popup.choose"), popupKeys.shown(pressButton) + " " + accept,

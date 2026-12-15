@@ -11,7 +11,7 @@ import (
 )
 
 func (m *model) summaryHints() []hint {
-	hints := append(m.escapeHint(), hint{summaryKeys.shown(openSummary) + "-" + summaryKeys.shown(openConsole), m.p.T("tui.tabs"), openConsole})
+	hints := append(m.escapeHint(), hint{summaryKeys.span(openSummary, openConsole), m.p.T("tui.tabs"), openConsole})
 	o := m.offer()
 	if o.start {
 		hints = append(hints, summaryKeys.hint(askStart, m.p.T("tui.start")))

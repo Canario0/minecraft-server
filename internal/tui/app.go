@@ -673,8 +673,8 @@ func (m *model) tabs() block {
 // tabHints are the keys of the bar while the focus is on the tabs.
 func (m *model) tabHints() []hint {
 	return append(m.escapeHint(),
-		hint{"←→", m.p.T("tui.popup.choose"), nextTab}, tabKeys.hint(enterTab, m.p.T("tui.enter")),
-		hint{"1-2", m.p.T("tui.straight"), none},
+		hint{tabKeys.pair(previousTab, nextTab), m.p.T("tui.popup.choose"), nextTab}, tabKeys.hint(enterTab, m.p.T("tui.enter")),
+		hint{tabKeys.span(openSummary, openConsole), m.p.T("tui.straight"), none},
 		everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit")),
 	)
 }

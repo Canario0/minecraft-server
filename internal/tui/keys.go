@@ -136,6 +136,29 @@ func (k keymap) shown(do action) string {
 	return ""
 }
 
+// of is how a key is shown.
+func (k keymap) of(key string) string {
+	for _, b := range k {
+		if b.key == key {
+			return b.shown
+		}
+	}
+	return ""
+}
+
+// pair is two keys that go one way and the other, shown together: ←→, or Shift+↑↓.
+func (k keymap) pair(one, other action) string {
+	a, b := []rune(k.shown(one)), []rune(k.shown(other))
+	same := 0
+	for same < min(len(a), len(b))-1 && a[same] == b[same] {
+		same++
+	}
+	return string(a) + string(b[same:])
+}
+
+// span is from one key to another: 1-2.
+func (k keymap) span(first, last action) string { return k.shown(first) + "-" + k.shown(last) }
+
 // hint is a key of the bottom bar.
 type hint struct {
 	key, label string

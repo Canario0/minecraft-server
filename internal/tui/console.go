@@ -450,7 +450,7 @@ func (c *consoleScreen) hints(m *model) []hint {
 		return append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply"))}, append(hints, level, tabs, server, alwaysKeys.hint(quit, m.p.T("tui.quit")), mouse)...)
 	}
 	return append(hints, tabs,
-		hint{"Shift+↑↓", m.p.T("tui.scroll"), rowsUp},
+		hint{consoleKeys.pair(rowsUp, rowsDown), m.p.T("tui.scroll"), rowsUp},
 		consoleKeys.hint(previousLine, m.p.T("tui.previous")), consoleKeys.hint(editFilter, m.p.T("tui.filter")),
 		server, alwaysKeys.hint(quit, m.p.T("tui.quit")), level, mouse,
 	)
