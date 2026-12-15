@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/Canario0/minecraft-server/internal/instance"
@@ -14,6 +15,7 @@ import (
 // failures at exact points. afterMakeDirs, when set, runs once the directories
 // are made and before they are locked.
 var (
+	mkdir         = os.Mkdir
 	link          = os.Link
 	syncDir       = fsyncDir
 	afterMakeDirs func()
@@ -49,6 +51,9 @@ type target struct {
 	dir     string
 	lock    *os.File
 	created []mark // directories made for dir, outermost first
+	// missing is every directory that was not there when it began, innermost first: those
+	// that are not in created were made by another install meanwhile.
+	missing []string
 	placed  []mark // what place put in dir, in order
 	staged  bool   // .mcsctl is ours to remove
 	done    bool   // the manifest is in place: the install succeeded
@@ -84,7 +89,8 @@ func open(dir string) (*target, error) {
 		if lost {
 			// Whoever holds the lock owns the directory, and the parents that
 			// lead to it, now: removing them would break that install.
-			t.created = nil
+			t.forget()
+			t.missing = nil
 		}
 		return nil, t.fail(err)
 	}
@@ -106,8 +112,9 @@ func (t *target) makeDirs() error {
 			break
 		}
 	}
+	t.missing = missing
 	for i := len(missing) - 1; i >= 0; i-- {
-		err := os.Mkdir(missing[i], 0o755)
+		err := mkdir(missing[i], 0o755)
 		if errors.Is(err, os.ErrExist) {
 			continue // somebody else made it: not ours
 		}
@@ -348,30 +355,52 @@ func exists(path string, err error) error {
 }
 
 // rollback removes what this install put in place, in reverse, then the
-// directories it created. It only removes an entry that is still the one it
-// made, and a directory only if it is empty: whatever else appeared stays. As the
-// marks are open, another entry cannot have the number of one of them.
+// directories that were not there when it began, if they are empty: whatever else
+// appeared stays. It only removes an entry that is still the one it made, and as the
+// marks are open, another entry cannot have the number of one of them. A directory
+// that another install made meanwhile has no mark: it can only go if it is empty, and
+// then nothing is lost.
 func (t *target) rollback() error {
 	var errs []error
-	for _, list := range [][]mark{t.placed, t.created} {
-		for i := len(list) - 1; i >= 0; i-- {
-			m := list[i]
-			cur, err := os.Lstat(m.path)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				errs = append(errs, ioErr(m.path, err))
-				continue
-			}
-			if !os.SameFile(cur, m.info) {
-				continue
-			}
-			if err := os.Remove(m.path); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
-				errs = append(errs, ioErr(m.path, err))
-			}
+	for i := len(t.placed) - 1; i >= 0; i-- {
+		if err := t.placed[i].remove(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for _, path := range t.missing {
+		i := slices.IndexFunc(t.created, func(m mark) bool { return m.path == path })
+		var err error
+		if i >= 0 {
+			err = t.created[i].remove()
+		} else if err = syscall.Rmdir(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTEMPTY) ||
+			errors.Is(err, syscall.EEXIST) || errors.Is(err, syscall.ENOTDIR) {
+			err = nil // gone, or not empty, or not a directory any more: it stays
+		} else if err != nil {
+			err = ioErr(path, err)
+		}
+		if err != nil {
+			errs = append(errs, err)
 		}
 	}
 	t.forget()
+	t.missing = nil
 	return errors.Join(errs...)
+}
+
+// remove removes what m marks, if it is still there and, for a directory, empty.
+func (m mark) remove() error {
+	cur, err := os.Lstat(m.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return ioErr(m.path, err)
+	}
+	if !os.SameFile(cur, m.info) {
+		return nil
+	}
+	if err := os.Remove(m.path); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+		return ioErr(m.path, err)
+	}
+	return nil
 }

@@ -987,6 +987,47 @@ func TestLosingInstallLeavesTheDirectoryToTheWinner(t *testing.T) {
 	}
 }
 
+// Another install may make some of the directories at the same time, and then lose the
+// lock. If this one fails, the empty ones go too, as nobody had them before; one with
+// something in it stays, and so does what was there before.
+func TestFailureAfterARaceLeavesNoEmptyDirectories(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		f := newFake(t)
+		base := t.TempDir()
+		dir := filepath.Join(base, "a", "b", "srv")
+		other := filepath.Join(base, "a", "b") // what the other install makes first
+		setHook(t, &mkdir, func(path string, perm os.FileMode) error {
+			if path == other {
+				if err := os.Mkdir(path, perm); err != nil {
+					t.Fatal(err)
+				}
+				if full {
+					if err := os.WriteFile(filepath.Join(path, "theirs"), nil, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			return os.Mkdir(path, perm)
+		})
+		bad := f.release(t)
+		bad.ServerSHA1 = strings.Repeat("0", 40)
+		if _, err := f.client().Install(context.Background(), dir, bad, nil); err == nil {
+			t.Fatal("it was installed")
+		}
+		if full {
+			if _, err := os.Stat(filepath.Join(other, "theirs")); err != nil {
+				t.Error(err)
+			}
+			wantGone(t, dir)
+		} else {
+			wantGone(t, filepath.Join(base, "a"))
+		}
+		if _, err := os.Stat(base); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestTrailingSlashDoesNotHideABrokenSymlink(t *testing.T) {
 	f := newFake(t)
 	base := t.TempDir()
