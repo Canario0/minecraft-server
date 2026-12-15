@@ -913,8 +913,7 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 	h := newHarness(t, "normal")
 	h.running() // warm up
 	must(t, h.Stop(t.Context()))
-	// It floods until it is told to end, so that every sample is taken during the flood,
-	// however few of the lines this gets.
+	// It floods until it is told to end, so that every sample is taken during the flood.
 	h.mode.Store("flood-until-told")
 	_, cancel := h.Subscribe() // never read
 	defer cancel()
@@ -928,11 +927,20 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 	lines, stopReading := h.Subscribe()
 	defer stopReading()
 	h.running()
+	// A sample each 10,000 lines of the flood, by their number: this reader misses most
+	// of them, and that must not matter.
 	var most int64
-	for samples := 0; samples < 10; {
-		if l := <-lines; strings.Contains(l, "]: flood ") {
-			samples++
-			most = max(most, inUse()-before)
+	timeout := time.After(patience)
+	for next := 1; next <= 100_000; {
+		select {
+		case l := <-lines:
+			var n int
+			if _, err := fmt.Sscanf(l, "[00:00:00] [Server thread/INFO]: flood %d", &n); err == nil && n >= next {
+				most = max(most, inUse()-before)
+				next = n + 10_000
+			}
+		case <-timeout:
+			t.Fatal("the flood does not get to this reader")
 		}
 	}
 	must(t, os.WriteFile(filepath.Join(h.dir, "flood.stop"), nil, 0o644))
