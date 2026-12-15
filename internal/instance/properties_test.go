@@ -209,3 +209,26 @@ func TestPropertiesTextInLatin1(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// PrepareProperties makes what SetProperties would write, without writing it.
+func TestPrepareProperties(t *testing.T) {
+	dir := writeProperties(t, "max-players=20\nmotd=Hi\n", 0o640)
+	_, rev, err := Properties(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := PrepareProperties(dir, rev, map[string]string{"max-players": "10", "difficulty": "hard"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readProperties(t, dir); got != "max-players=20\nmotd=Hi\n" {
+		t.Errorf("written: %q", got)
+	}
+	if string(w.Data) != "max-players=10\nmotd=Hi\ndifficulty=hard\n" || string(w.Old) != "max-players=20\nmotd=Hi\n" ||
+		w.Mode != 0o640 || w.Path != filepath.Join(dir, "server.properties") {
+		t.Errorf("%+v", w)
+	}
+	if _, err := PrepareProperties(dir, "old", map[string]string{"motd": "x"}); !errors.Is(err, ErrChanged) {
+		t.Errorf("%v", err)
+	}
+}

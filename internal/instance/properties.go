@@ -282,42 +282,63 @@ func ReplaceProperties(dir string, base Revision, content []byte) error {
 	return edit(dir, base, func([]byte) ([]byte, error) { return content, nil })
 }
 
+// PrepareProperties returns what SetProperties would write, without writing it: with
+// the content that there is now and its mode, so that it can be written along with
+// other files. It fails as SetProperties does.
+func PrepareProperties(dir string, base Revision, changes map[string]string) (fsutil.Write, error) {
+	return prepare(dir, base, func(data []byte) ([]byte, error) {
+		for _, k := range slices.Sorted(maps.Keys(changes)) {
+			data = setLine(data, k, changes[k])
+		}
+		return data, nil
+	})
+}
+
 // edit replaces server.properties with what change makes of it, keeping its mode.
 func edit(dir string, base Revision, change func([]byte) ([]byte, error)) error {
+	w, err := prepare(dir, base, change)
+	if err != nil {
+		return err
+	}
+	if err := fsutil.WriteAtomic(w.Path, w.Data, w.Mode); err != nil && !errors.Is(err, fsutil.ErrNotDurable) {
+		return unwritable(w.Path, err)
+	}
+	return nil
+}
+
+// prepare is what edit writes, and what there is.
+func prepare(dir string, base Revision, change func([]byte) ([]byte, error)) (fsutil.Write, error) {
 	path := filepath.Join(dir, "server.properties")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) && base == "" {
 		if err := ApplyBaseline(dir, false, false); errors.Is(err, os.ErrExist) {
-			return ErrChanged
+			return fsutil.Write{}, ErrChanged
 		} else if err != nil {
-			return err
+			return fsutil.Write{}, err
 		}
 		if data, err = os.ReadFile(path); err != nil {
-			return unreadable(path, err)
+			return fsutil.Write{}, unreadable(path, err)
 		}
 		base = revision(data)
 	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return ErrChanged
+		return fsutil.Write{}, ErrChanged
 	case err != nil:
-		return unreadable(path, err)
+		return fsutil.Write{}, unreadable(path, err)
 	case revision(data) != base:
 		// Check then rename: an editor saving in between is overwritten.
-		return ErrChanged
+		return fsutil.Write{}, ErrChanged
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return unreadable(path, err)
+		return fsutil.Write{}, unreadable(path, err)
 	}
-	out, err := change(data)
+	out, err := change(slices.Clone(data))
 	if err != nil {
-		return err
+		return fsutil.Write{}, err
 	}
-	if err := fsutil.WriteAtomic(path, out, info.Mode().Perm()); err != nil && !errors.Is(err, fsutil.ErrNotDurable) {
-		return unwritable(path, err)
-	}
-	return nil
+	return fsutil.Write{Path: path, Data: out, Old: data, Mode: info.Mode().Perm()}, nil
 }
 
 // setLine writes key=value in the place of the last line of key in data, or at the

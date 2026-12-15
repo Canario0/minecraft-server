@@ -2,8 +2,10 @@ package config
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -112,35 +114,66 @@ func Set(path string, base Revision, key, value string) error {
 
 // set is Set for any known setting.
 func set(path string, base Revision, key, value string) error {
-	def, ok := settings[key]
-	if !ok {
-		return problem("config.unknown_setting", key)
-	}
-	data, err := readFile(path)
+	w, err := prepare(path, base, map[string]string{key: value})
 	if err != nil {
 		return err
+	}
+	return fsutil.WriteAtomic(path, w.Data, w.Mode)
+}
+
+// Prepare returns what Set would write for each of changes, all in the same file,
+// without writing it: with the content that there is now and its mode, so that it
+// can be written along with other files. It fails as Set does.
+func Prepare(path string, base Revision, changes map[string]string) (fsutil.Write, error) {
+	for _, key := range slices.Sorted(maps.Keys(changes)) {
+		if _, err := known(key); err != nil {
+			return fsutil.Write{}, err
+		}
+	}
+	return prepare(path, base, changes)
+}
+
+func prepare(path string, base Revision, changes map[string]string) (fsutil.Write, error) {
+	data, err := readFile(path)
+	if err != nil {
+		return fsutil.Write{}, err
 	}
 	// Check then rename: an editor saving in between is overwritten.
 	if revision(data) != base {
-		return ErrChanged
+		return fsutil.Write{}, ErrChanged
 	}
 	st, err := os.Stat(path)
 	if err != nil {
-		return err
+		return fsutil.Write{}, err
+	}
+	out := data
+	for _, key := range slices.Sorted(maps.Keys(changes)) {
+		if out, err = setIn(out, key, changes[key]); err != nil {
+			return fsutil.Write{}, err
+		}
+	}
+	return fsutil.Write{Path: path, Data: out, Old: data, Mode: st.Mode().Perm()}, nil
+}
+
+// setIn returns data with key set to value.
+func setIn(data []byte, key, value string) ([]byte, error) {
+	def, ok := settings[key]
+	if !ok {
+		return nil, problem("config.unknown_setting", key)
 	}
 	doc, err := tomledit.Parse(bytes.NewReader(data))
 	if err != nil {
-		return problem("config.invalid", err.Error())
+		return nil, problem("config.invalid", err.Error())
 	}
 
 	val, err := parser.ParseValue(literal(def.kind, value))
 	if err != nil {
-		return problem("config.invalid", key+": "+err.Error())
+		return nil, problem("config.invalid", key+": "+err.Error())
 	}
 	name, _ := parser.ParseKey(key)
 	table, leaf := name[:len(name)-1], name[len(name)-1:]
 	if e := doc.First(table...); e != nil && e.KeyValue != nil {
-		return problem("config.inline_table", strings.Join(table, "."))
+		return nil, problem("config.inline_table", strings.Join(table, "."))
 	}
 	line := 0 // of the setting in data, if it is there
 	if e := doc.First(name...); e != nil && e.KeyValue != nil {
@@ -160,10 +193,10 @@ func set(path string, base Revision, key, value string) error {
 
 	var out bytes.Buffer
 	if err := tomledit.Format(&out, doc); err != nil {
-		return err
+		return nil, err
 	}
 	if err := verify(out.Bytes(), name, val.String()); err != nil {
-		return err
+		return nil, err
 	}
 	result := out.Bytes()
 	// The formatter changes blanks here and there. Better the file as it was, with
@@ -171,7 +204,7 @@ func set(path string, base Revision, key, value string) error {
 	if only := spliced(data, line, val.String(), val.Trailer); only != nil && sameContent(only, result) {
 		result = only
 	}
-	return fsutil.WriteAtomic(path, result, st.Mode().Perm())
+	return result, nil
 }
 
 // spliced returns data with a new value in the setting at line (1-based), or nil
