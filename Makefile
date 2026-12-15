@@ -1,7 +1,11 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO_IMAGE := golang:1.27
+GORELEASER_IMAGE := goreleaser/goreleaser:v2.20.6@sha256:c936fa7223dad39e2f0dfee643bfc14d14a55acc96ae8a7bc68f02633e24a223
+DEBIAN_IMAGE := debian:13
+# In a git worktree the repository is elsewhere, and GoReleaser needs it.
+GIT_COMMON = $(abspath $(shell git rev-parse --git-common-dir 2>/dev/null || echo .git))
 
-.PHONY: build vet test test-linux e2e slowest
+.PHONY: build vet test test-linux e2e slowest deb deb-check
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o mcsctl ./cmd/mcsctl
@@ -26,3 +30,13 @@ test-linux:
 # It needs Docker and the network, and accepts Minecraft's EULA for that server.
 e2e:
 	sh scripts/e2e.sh
+
+# The packages for amd64 and arm64, in dist/.
+deb:
+	docker run --rm --name mcsctl-deb-$$$$ -v "$(CURDIR)":/src -v "$(GIT_COMMON)":"$(GIT_COMMON)":ro -w /src \
+		-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+		$(GORELEASER_IMAGE) release --snapshot --clean --skip=publish
+
+# What the install and remove scripts do, in a Debian without systemd.
+deb-check:
+	docker run --rm --name mcsctl-deb-check-$$$$ -v "$(CURDIR)":/src:ro -w /src $(DEBIAN_IMAGE) sh packaging/scripts_test.sh

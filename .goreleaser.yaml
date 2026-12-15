@@ -1,0 +1,64 @@
+# make deb builds the packages with this, in dist/.
+version: 2
+
+project_name: mcsctl
+
+builds:
+  - id: mcsctl
+    main: ./cmd/mcsctl
+    binary: mcsctl
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -X main.version={{.Version}}
+
+archives:
+  - formats: [binary]
+
+checksum:
+  disable: true
+
+changelog:
+  disable: true
+
+nfpms:
+  - id: mcsctl
+    package_name: mcsctl
+    formats:
+      - deb
+    license: GPL-3.0
+    maintainer: mcsctl <https://github.com/Canario0/minecraft-server>
+    homepage: https://github.com/Canario0/minecraft-server
+    description: |-
+      A Minecraft server as a systemd service.
+      mcsctl runs the server as the user minecraft, and manages it from a
+      terminal interface or the command line.
+    section: games
+    bindir: /usr/bin
+    dependencies:
+      - openjdk-25-jre-headless | java-runtime-headless (>= 25)
+      - procps
+      - systemd
+    # Nothing in /etc/mcsctl, /opt or /var/lib: postinst makes the folders, so that
+    # removing the package never deletes what is in them.
+    contents:
+      - src: packaging/mcsctl.service
+        dst: /usr/lib/systemd/system/mcsctl.service
+        file_info:
+          mode: 0644
+      - src: packaging/needrestart.conf
+        dst: /etc/needrestart/conf.d/mcsctl.conf
+        type: config
+        file_info:
+          mode: 0644
+    scripts:
+      postinstall: packaging/postinst.sh
+      preremove: packaging/prerm.sh
+      postremove: packaging/postrm.sh
