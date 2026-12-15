@@ -433,6 +433,16 @@ func lineRange(t *testing.T, text string) (first, last int) {
 	return first, last
 }
 
+// creeps waits for what, while the mouse is past an edge. The view moves a few rows each
+// step, so it can take long if the machine is slow: it only fails if the view stops.
+func (r *rig) creeps(what string, cond func() bool) {
+	r.t.Helper()
+	for !cond() {
+		was := r.numbers()
+		r.until(what, func() bool { return cond() || !slices.Equal(r.numbers(), was) })
+	}
+}
+
 // Past the edges it goes on, and asks for the lines that are not in memory.
 func TestDragPastTheEdges(t *testing.T) {
 	t.Parallel()
@@ -443,8 +453,8 @@ func TestDragPastTheEdges(t *testing.T) {
 	x, y := r.find("004990")
 	r.down(x+6, y)
 	r.move(x, 0)
-	r.until("it asks for older lines", func() bool { return s.called("older") > 1 && len(r.m.console.log.lines) >= 1000 })
-	r.until("it goes up", func() bool { return r.numbers()[0] < 4300 })
+	r.creeps("it asks for older lines", func() bool { return s.called("older") > 1 && len(r.m.console.log.lines) >= 1000 })
+	r.creeps("it goes up", func() bool { return r.numbers()[0] < 4300 })
 	x, y = r.find("line")
 	r.move(x, y+3)
 	top := r.numbers()
@@ -467,7 +477,7 @@ func TestDragPastTheEdges(t *testing.T) {
 	x, y = r.find("line")
 	r.down(x, y)
 	r.move(x, 23)
-	r.until("it goes down", func() bool { return r.numbers()[0] > from+700 })
+	r.creeps("it goes down", func() bool { return r.numbers()[0] > from+700 })
 	_, y = r.find("└")
 	at := r.numbers()
 	r.move(x+11, y-3)
@@ -541,11 +551,11 @@ func TestSelectionInAFullMemory(t *testing.T) {
 	}
 }
 
-// untilFull waits until the selection cannot grow, and then it must be said. While it
-// grows, which takes many steps, it only looks at the model, which is faster than the view.
+// untilFull waits until the selection cannot grow, and then it must be said. It grows in
+// many steps, so it only fails if the view stops before that.
 func (r *rig) untilFull(full string) {
 	r.t.Helper()
-	r.until("the selection is full", func() bool { return strings.Contains(r.m.note.text, full) })
+	r.creeps("the selection is full", func() bool { return strings.Contains(r.m.note.text, full) })
 	r.shows(full)
 }
 

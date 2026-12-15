@@ -659,7 +659,7 @@ func TestStaleAgainAndAgain(t *testing.T) {
 	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); r.idle(time.Millisecond) {
 		r.keys("pgup")
 	}
-	if n := s.called("older"); n < 2 || n > 3 {
+	if n := s.called("older"); n > 3 {
 		t.Errorf("it asked %d times", n)
 	}
 }

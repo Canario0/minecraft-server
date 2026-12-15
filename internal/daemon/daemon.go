@@ -75,6 +75,10 @@ type options struct {
 	// freeMemory is how much memory can still be used, if it is known. nil is that of
 	// the machine.
 	freeMemory func() (uint64, bool)
+	// playersLimit replaces the one of find if it is not zero, and waiting runs when
+	// somebody begins to wait for the players; only for tests.
+	playersLimit time.Duration
+	waiting      func()
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping

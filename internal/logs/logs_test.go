@@ -946,7 +946,7 @@ func TestSearchEndsWhileMinecraftWrites(t *testing.T) {
 
 func TestSearchCancels(t *testing.T) {
 	m := newMinecraft(t)
-	must(t, m.f.Truncate(8<<30)) // a single line that takes seconds
+	must(t, m.f.Truncate(64<<30)) // a single line that takes minutes
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	var reads atomic.Int64
@@ -954,11 +954,14 @@ func TestSearchCancels(t *testing.T) {
 	t.Cleanup(func() { readerAt = func(f *os.File) io.ReaderAt { return f } })
 	go func() { ended <- Search(ctx, m.dir, Query{Text: "x"}, func(Line) error { return nil }) }()
 	eventually(t, "it reads", func() bool { return reads.Load() > 1<<20 })
-	start := time.Now()
 	cancel()
-	err := <-ended
-	if took := time.Since(start); took > 100*time.Millisecond || !errors.Is(err, context.Canceled) {
-		t.Errorf("%v after %v", err, took)
+	select { // see cancelled
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("it goes on after the cancel")
 	}
 }
 

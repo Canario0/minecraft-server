@@ -1202,6 +1202,16 @@ func TestShutdownAnswersWhoeverWaits(t *testing.T) {
 	wantKey(t, <-started, "supervisor.shutting_down")
 }
 
+// The start can see that the server stopped before it sees why: it was cut short.
+func TestACutStartSaysWhy(t *testing.T) {
+	r := newMachine(t).boot()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(supervisor.ErrShuttingDown)
+	op := &operation{name: opStart, ctx: ctx}
+	wantKey(t, r.d.outcome(op, supervisor.ErrStartCancelled), "supervisor.shutting_down")
+	r.shutdown()
+}
+
 func TestShutdownDoesNotWaitForever(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
