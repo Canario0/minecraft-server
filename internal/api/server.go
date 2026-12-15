@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 )
@@ -44,6 +45,9 @@ type Backend interface {
 	// names.
 	Kill(user string, o KillOptions) (Killed, error)
 	Command(user, line string) ([]string, error)
+	// Completion returns what completes the commands of the installed game, or nil
+	// while there is none.
+	Completion() *complete.Data
 	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
 	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
 	// These are the functions of package logs: Matching, or Before if q is zero,
@@ -121,14 +125,15 @@ type route struct {
 }
 
 var routes = map[string]route{
-	"/v1/status":  {"GET", (*handler).status},
-	"/v1/start":   {"POST", action(Backend.Start)},
-	"/v1/stop":    {"POST", stopping(Backend.Stop)},
-	"/v1/restart": {"POST", stopping(Backend.Restart)},
-	"/v1/cancel":  {"POST", (*handler).cancel},
-	"/v1/kill":    {"POST", (*handler).kill},
-	"/v1/command": {"POST", (*handler).command},
-	"/v1/setup":   {"POST", (*handler).setup},
+	"/v1/status":     {"GET", (*handler).status},
+	"/v1/start":      {"POST", action(Backend.Start)},
+	"/v1/stop":       {"POST", stopping(Backend.Stop)},
+	"/v1/restart":    {"POST", stopping(Backend.Restart)},
+	"/v1/cancel":     {"POST", (*handler).cancel},
+	"/v1/kill":       {"POST", (*handler).kill},
+	"/v1/command":    {"POST", (*handler).command},
+	"/v1/completion": {"GET", (*handler).completion},
+	"/v1/setup":      {"POST", (*handler).setup},
 
 	"/v1/logs":        {"GET", (*handler).logs},
 	"/v1/logs/follow": {"GET", (*handler).follow},
@@ -328,6 +333,15 @@ func (h *handler) command(w *response, r *request) error {
 		return err
 	}
 	writeJSON(w, http.StatusOK, commandResponse{Lines: append([]string{}, lines...)})
+	return nil
+}
+
+func (h *handler) completion(w *response, r *request) error {
+	data := h.b.Completion()
+	if data == nil {
+		return Fail(http.StatusNotFound, "api.no_completion")
+	}
+	writeJSON(w, http.StatusOK, Completion{Data: data})
 	return nil
 }
 

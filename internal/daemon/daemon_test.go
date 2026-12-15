@@ -68,7 +68,13 @@ func TestMain(m *testing.M) {
 	if err == nil {
 		err = os.Setenv("JAVA_HOME", javaHome)
 	}
-	for _, v := range []string{"FAKE_MODE", "FAKE_DELAY", "FAKE_ORPHAN_LIFE", "NOTIFY_SOCKET"} {
+	if err == nil { // what its report generator writes
+		var fixtures string
+		if fixtures, err = filepath.Abs(filepath.Join("..", "complete", "testdata")); err == nil {
+			err = os.Setenv("FAKE_FIXTURES", fixtures)
+		}
+	}
+	for _, v := range []string{"FAKE_MODE", "FAKE_DELAY", "FAKE_ORPHAN_LIFE", "FAKE_REPORTS", "NOTIFY_SOCKET"} {
 		if err == nil {
 			err = os.Unsetenv(v)
 		}

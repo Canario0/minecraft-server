@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -172,6 +173,7 @@ func (b *fakeBackend) Command(_, line string) ([]string, error) {
 	}
 	return b.lines, b.do("command " + line)
 }
+func (b *fakeBackend) Completion() *complete.Data { return nil }
 func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on func(api.Progress)) error {
 	b.setup = r
 	for _, p := range b.steps {

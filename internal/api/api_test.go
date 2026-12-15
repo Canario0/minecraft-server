@@ -17,9 +17,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -52,6 +54,9 @@ type fakeBackend struct {
 	setup  func(ctx context.Context, r SetupRequest, on func(Progress)) error
 	logs   func(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
 	follow func(ctx context.Context, emit func(logs.Line) error) error // also for searches
+	// completion is what it answers, and wanted counts the questions.
+	completion atomic.Pointer[complete.Data]
+	wanted     atomic.Int32
 }
 
 func (b *fakeBackend) called(format string, args ...any) {
@@ -99,6 +104,11 @@ func (b *fakeBackend) Kill(user string, o KillOptions) (Killed, error) {
 func (b *fakeBackend) Command(user, line string) ([]string, error) {
 	return b.lines, b.do("command "+line, user)
 }
+func (b *fakeBackend) Completion() *complete.Data {
+	b.wanted.Add(1)
+	return b.completion.Load()
+}
+
 func (b *fakeBackend) Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error {
 	b.called("setup by %s", user)
 	return b.setup(ctx, r, on)
@@ -233,6 +243,42 @@ func TestActions(t *testing.T) {
 	by := " by " + me(t)
 	if got, want := b.seen(), []string{"start" + by, none("stop") + by, "restart a-1 true " + fmt.Sprint(at.UnixNano()) + by, "cancel a-1" + by, "kill 2026-01-02T02:04:05.678901234Z b-2" + by, "kill 2026-01-02T02:04:05.678901234Z " + by, "command say <hi>" + by}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+func TestCompletion(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if d, err := c.Completion(t.Context()); d != nil || err != nil {
+		t.Errorf("none yet: %+v, %v", d, err)
+	}
+	if resp, body := s.raw(t, "GET", "/v1/completion", "", nil); resp.StatusCode != 404 || !strings.Contains(body, "api.no_completion") {
+		t.Errorf("none yet: %d %s", resp.StatusCode, body)
+	}
+	want := &complete.Data{Game: "26.3", Root: &complete.Node{Children: []*complete.Node{
+		{Name: "give", Literal: true, Children: []*complete.Node{{Name: "targets", Values: "players"}}},
+		{Name: "run", Literal: true, Redirect: []string{}},
+	}}, Registries: map[string][]string{"minecraft:item": {"minecraft:diamond"}}}
+	b.completion.Store(want)
+	got, err := c.Completion(t.Context())
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if resp, _ := s.raw(t, "POST", "/v1/completion", "", nil); resp.StatusCode != 405 {
+		t.Errorf("POST: %d", resp.StatusCode)
+	}
+	if n := b.wanted.Load(); n != 3 {
+		t.Errorf("asked %d times", n)
+	}
+	// A service from before completion has none.
+	old := &service{socket: filepath.Join(shortDir(t), "s"), srv: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(protocolHeader, "1")
+		writeError(w, Fail(http.StatusNotFound, "api.not_found", r.URL.Path))
+	})}}
+	old.listen(t)
+	if d, err := Dial(old.socket).Completion(t.Context()); d != nil || err != nil {
+		t.Errorf("older service: %+v, %v", d, err)
 	}
 }
 

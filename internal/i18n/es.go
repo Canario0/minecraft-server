@@ -97,6 +97,7 @@ var es = map[string]string{
 	"api.method":         "%s no acepta %s",
 	"api.internal":       "mcsctl falló al hacer esto; su log tiene los detalles: journalctl -u mcsctl",
 	"api.unknown_peer":   "el sistema no dice qué cuenta hizo la petición",
+	"api.no_completion":  "mcsctl aún no conoce los comandos de este Minecraft: los aprende cuando el servidor ha arrancado",
 
 	"daemon.root":                   "mcsctl serve no se ejecuta como root. Usa el usuario minecraft: sudo systemctl start mcsctl, o sudo -u minecraft mcsctl serve",
 	"daemon.locked":                 "ya hay otro mcsctl serve en marcha: tiene bloqueado %s",
