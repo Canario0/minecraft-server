@@ -1270,3 +1270,53 @@ func TestStopStep(t *testing.T) {
 		t.Errorf("%q, want %q", steps, want)
 	}
 }
+
+// A force says what it did: Java ended because of it, or had ended by itself, and then it
+// is what it would have been without the force.
+func TestKillOfAJavaThatHasEnded(t *testing.T) {
+	for _, tt := range []struct {
+		line    string
+		phase   Phase
+		crashes int
+	}{
+		{"crash", Starting, 1}, // it is started again
+		{"stop", Stopped, 0},   // from the game, with its save
+		{"", Stopped, 0},       // it ends because of the force
+	} {
+		h := newHarness(t, "normal")
+		h.running()
+		ended, release := make(chan struct{}), make(chan struct{})
+		if tt.line != "" {
+			afterExit = func() { close(ended); <-release }
+			must(t, h.Send(tt.line))
+			<-ended // and it has not been collected
+		}
+		k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+		if tt.line != "" {
+			close(release)
+		}
+		forced := k.Forced(t.Context())
+		afterExit = func() {}
+		if err != nil || forced != (tt.line == "") || k.Cancelled {
+			t.Errorf("%q: forced %v, %+v, %v", tt.line, forced, k, err)
+		}
+		h.until(tt.phase)
+		if st := h.store.Get(); len(st.Crashes) != tt.crashes || st.StoppedOnPurpose != (tt.phase == Stopped) {
+			t.Errorf("%q: %+v", tt.line, st)
+		}
+	}
+}
+
+// Before Java is launched again there is nothing to force: the start does not happen.
+func TestKillBetweenLaunches(t *testing.T) {
+	var h *harness
+	h = newHarness(t, "crash-later", func(o *Options) { o.RestartDelay = time.Hour })
+	h.start()
+	h.until(Starting)
+	h.until(Starting) // waiting to start again
+	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil })
+	if err != nil || !k.Cancelled || k.Forced(t.Context()) {
+		t.Errorf("%+v %v", k, err)
+	}
+	h.until(Stopped)
+}

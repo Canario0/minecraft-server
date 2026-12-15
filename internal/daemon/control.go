@@ -169,8 +169,9 @@ func (d *daemon) startAgain(op *operation, err error) error {
 // Kill is for a person, who saw in the status a Minecraft launched at o.Started. It is not
 // an operation: it must work when one is stuck. Minecraft stays stopped, so it replaces a
 // restart like a stop does, unless o names that restart: then it is how it gets done.
+// Forced says whether Java ended because of it: it may have ended by itself just before.
 func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
-	ended, err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
+	k, err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
 		if !snap.Started.Equal(o.Started) {
 			return false, api.Fail(http.StatusConflict, "daemon.other_run")
 		}
@@ -189,13 +190,22 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 	if err != nil {
 		return api.Killed{}, err
 	}
-	if ended {
+	// Java ends at once with the signal, unless it is stuck in the kernel.
+	seen, cancel := context.WithTimeout(context.Background(), killSeen)
+	defer cancel()
+	forced := k.Forced(seen)
+	switch {
+	case forced:
 		d.record(user, "kill", "")
-	} else if o.Restart == "" {
-		d.record(user, opStop, "")
+	case k.Cancelled && o.Restart == "":
+		d.record(user, opStop, "") // it was going to start again, and it will not
 	}
-	return api.Killed{Forced: ended}, nil
+	// Otherwise Java had ended by itself, and that is what is said of it.
+	return api.Killed{Forced: forced}, nil
 }
+
+// killSeen is how long a force waits to see how Java ended.
+const killSeen = 10 * time.Second
 
 // endRestart is Kill for a restart that has ended one Minecraft and has not launched the
 // next. Nobody agreed to end that one without saving, so if it gets to be launched it is

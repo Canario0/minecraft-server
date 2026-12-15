@@ -78,6 +78,10 @@ type process struct {
 	stdout  *os.File
 	read    chan struct{} // closed when nobody reads stdout any more; another one after Resume
 	ended   bool          // it is being collected, so it cannot be handed over; guarded by Supervisor.mu
+	exited  bool          // it has ended, and maybe not been collected yet; guarded by Supervisor.mu
+	// collected is closed when how it ended is known, in last.
+	collected chan struct{}
+	last      exit
 
 	newWorld bool     // it has to create the world
 	killed   bool     // by Kill; guarded by Supervisor.mu
@@ -102,6 +106,9 @@ func (p *process) crashReason() i18n.Message {
 	}
 	return msg("supervisor.game_crashed", p.report)
 }
+
+// afterExit is called when Java has ended, before it is collected. It is for tests.
+var afterExit = func() {}
 
 // exit is how Java ended. code is -1 if it was a signal or is not known.
 type exit struct {
@@ -270,7 +277,7 @@ func (s *Supervisor) exec(ss *session, name string, args []string) (*process, er
 		stdoutR.Close()
 		return nil, err
 	}
-	p := &process{os: cmd.Process, started: s.o.Now(), stdin: input{f: stdinW}, stdout: stdoutR}
+	p := &process{os: cmd.Process, started: s.o.Now(), stdin: input{f: stdinW}, stdout: stdoutR, collected: make(chan struct{})}
 	s.proc, s.termedAt, s.gaveUp = p, time.Time{}, false
 	s.startReading(p, newConsole(stdoutR))
 	return p, nil
@@ -346,6 +353,10 @@ func (s *Supervisor) watch(ss *session, p *process) exit {
 // leaves that for whoever takes over, unless that is Resume.
 func (s *Supervisor) collect(p *process) exit {
 	waitExit(p.os.Pid)
+	s.mu.Lock()
+	p.exited = true
+	s.mu.Unlock()
+	afterExit()
 	for {
 		s.mu.Lock()
 		resumed := s.detached
@@ -363,6 +374,8 @@ func (s *Supervisor) collect(p *process) exit {
 			e.signal = ws.Signal()
 		}
 	}
+	p.last = e
+	close(p.collected)
 	return e
 }
 

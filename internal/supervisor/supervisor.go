@@ -291,32 +291,58 @@ func (s *Supervisor) Kill() error {
 	return err
 }
 
-// KillIf is Kill, unless allow returns an error, which it returns. allow gets the state
+// Killing is what a Kill has done.
+type Killing struct {
+	// Cancelled is true if there was no Java: it was going to be launched, and it will not.
+	Cancelled bool
+	p         *process // the Java that got the signal, or nil
+}
+
+// Forced reports whether Java ended because of the signal, and not by itself, waiting
+// until it is seen or ctx ends.
+func (k Killing) Forced(ctx context.Context) bool {
+	if k.p == nil {
+		return false
+	}
+	select {
+	case <-k.p.collected:
+		return k.p.last.signal == syscall.SIGKILL
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// KillIf is Kill, unless allow returns an error, which it returns. If Java has already
+// ended by itself it does nothing else: that is seen as if there had been no Kill. allow gets the state
 // in which Java would be ended, without RSSBytes: nothing can change meanwhile. It must
 // not call s. If again is true this is only a help for a Halt, and is remembered like it.
-//
-// ended is false if there was no Java to end: it had just ended by itself, or it was going
-// to be launched again.
-func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (ended bool, err error) {
+func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (k Killing, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.detached != nil {
-		return false, ErrHandingOver
+		return k, ErrHandingOver
 	}
 	if s.session == nil {
-		return false, ErrNotRunning
+		return k, ErrNotRunning
 	}
 	again, err := allow(s.now())
 	if err != nil {
-		return false, err
+		return k, err
 	}
-	if s.proc != nil {
-		err := s.proc.os.Kill()
-		if err != nil && !errors.Is(err, os.ErrProcessDone) {
-			return false, &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}
+	switch p := s.proc; {
+	case p == nil:
+		k.Cancelled = true
+	case p.exited:
+		return k, nil
+	default:
+		err := p.os.Kill()
+		if errors.Is(err, os.ErrProcessDone) {
+			return k, nil
 		}
-		ended = err == nil
-		s.proc.killed = s.proc.killed || ended
+		if err != nil {
+			return k, &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}
+		}
+		k.p, p.killed = p, true
 	}
 	in := stayDown
 	if s.closed {
@@ -325,7 +351,7 @@ func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error)) (ended
 		in = startAgain
 	}
 	s.end(s.session, in)
-	return ended, nil
+	return k, nil
 }
 
 // Shutdown is for when this service is told to exit. It sends SIGTERM to Java,

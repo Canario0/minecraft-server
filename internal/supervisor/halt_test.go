@@ -153,8 +153,8 @@ func TestKillDuringHalt(t *testing.T) {
 		halted := make(chan error, 1)
 		go func() { halted <- h.Halt(t.Context()) }()
 		h.remembered(false)
-		if ended, err := h.KillIf(func(Snapshot) (bool, error) { return again, nil }); err != nil || !ended {
-			t.Errorf("%v %v", ended, err)
+		if k, err := h.KillIf(func(Snapshot) (bool, error) { return again, nil }); err != nil || !k.Forced(t.Context()) {
+			t.Errorf("%+v %v", k, err)
 		}
 		must(t, <-halted)
 		h.wantRemembered(!again)
