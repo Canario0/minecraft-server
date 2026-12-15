@@ -164,6 +164,15 @@ func (fo *folder) locateBefore(ctx context.Context, c Cursor, end int) (int, err
 	best, most := -1, -1
 	for i := end - 1; i >= 0; i-- {
 		points, sure := fo.evidence(i, want, id)
+		if points == sameInode {
+			reused, err := fo.leftBefore(ctx, i, c.Offset, id)
+			if err != nil {
+				return 0, err
+			}
+			if reused {
+				points = 0
+			}
+		}
 		if points < most {
 			continue
 		}
@@ -181,6 +190,22 @@ func (fo *folder) locateBefore(ctx context.Context, c Cursor, end int) (int, err
 		return 0, ErrStale
 	}
 	return best, nil
+}
+
+// leftBefore reports whether a file before i has the content of id and was written
+// after the cursor was made: it can be the file of the cursor, compressed once
+// Minecraft left it, and then Linux may have given its inode to a newer file, so the
+// inode of i says nothing.
+func (fo *folder) leftBefore(ctx context.Context, i int, offset int64, id identity) (bool, error) {
+	for j := i - 1; j >= 0; j-- {
+		if fo.entries[j].mark().written <= id.own.written {
+			continue
+		}
+		if ok, err := fo.holds(ctx, j, offset, id, false); ok || err != nil {
+			return ok, err
+		}
+	}
+	return false, nil
 }
 
 // holds reports whether a file has the content that id describes before offset. If

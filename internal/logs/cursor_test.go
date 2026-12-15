@@ -409,6 +409,43 @@ func TestCursorWhenItsInodeIsReused(t *testing.T) {
 	}
 }
 
+// The inode of a cursor of latest.log went to a newer log that looks the same, while
+// the file it was about is still there, compressed after the cursor was made.
+func TestCursorWhoseInodeWentToANewerLog(t *testing.T) {
+	m := newMinecraft(t)
+	at := func(name string, second int64) {
+		t.Helper()
+		when := time.Unix(1_700_000_000+second, 0)
+		must(t, os.Chtimes(m.path(name), when, when))
+	}
+	m.put("2026-12-13-1.log.gz", "same\n")
+	at("2026-12-13-1.log.gz", 0)
+	m.write("same\n")
+	at(latestLog, 1)
+	p, err := Before(t.Context(), m.dir, nil, 1)
+	must(t, err)
+	// Rotated and compressed; the first one is deleted and the rest renumbered.
+	m.put("2026-12-13-2.log.gz", "same\n")
+	at("2026-12-13-2.log.gz", 2)
+	must(t, os.Remove(m.path(latestLog)))
+	must(t, os.Remove(m.path("2026-12-13-1.log.gz")))
+	must(t, os.Rename(m.path("2026-12-13-2.log.gz"), m.path("2026-12-13-1.log.gz")))
+	m.create()
+	m.write("same\nnew\n")
+	at(latestLog, 3)
+	// Linux gave it the inode of the first latest.log.
+	id, ok := parseIdentity(p.Next.ID)
+	if !ok {
+		t.Fatalf("cursor %+v", p.Next)
+	}
+	info, err := os.Stat(m.path(latestLog))
+	must(t, err)
+	id.own.inode = entry{info: info}.mark().inode
+	c := p.Next
+	c.ID = id.String()
+	follow(t, m.dir, c).want("same", "new")
+}
+
 // The file that was being read is gone, and the new one is not it.
 func TestFollowALogReplacedByAnEqualOne(t *testing.T) {
 	m := newMinecraft(t)
