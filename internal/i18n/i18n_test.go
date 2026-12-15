@@ -92,3 +92,15 @@ func TestWhitelistNoteSaysTheListIsOn(t *testing.T) {
 		}
 	}
 }
+
+// What a test version can do to the world is said as the owner of the project wrote it.
+func TestTestVersionWarning(t *testing.T) {
+	for lang, want := range map[string]string{
+		"en": "Test versions can have bugs that damage the world, and a world opened with one may not open again with a normal version.",
+		"es": "Las versiones de prueba pueden tener fallos que estropeen el mundo, y un mundo abierto con una de ellas puede no abrirse luego con una versión normal.",
+	} {
+		if got := map[string]map[string]string{"en": en, "es": es}[lang]["tui.setup.test_warning"]; got != want {
+			t.Errorf("%s: %q", lang, got)
+		}
+	}
+}

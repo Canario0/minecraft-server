@@ -297,13 +297,16 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.keys("tab", "space")
 	r.shows("☑ Include test versions", "26.4-rc-1", "test version")
 	r.keys("shift+tab", "enter")
-	r.shows("Test versions can break the world. Make a backup before playing for real.", "Cancel", "Use it")
+	r.shows("Test versions can have bugs", "Cancel", "Use it")
 	if p := r.m.popup; p == nil || p.focus != 0 {
 		t.Fatal("the focus is not on Cancel")
 	}
+	if text := r.m.popup.dialog.sheet(r.m).text[0].text; text != "Test versions can have bugs that damage the world, and a world opened with one may not open again with a normal version." {
+		t.Errorf("%q", text)
+	}
 	r.pass(time.Second)
 	r.keys("enter") // Cancel
-	r.hides("Test versions can break")
+	r.hides("Test versions can have bugs")
 	r.step(2, 5)
 	r.pass(time.Second)
 	r.keys("enter")

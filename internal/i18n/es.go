@@ -591,7 +591,7 @@ var es = map[string]string{
 	"tui.setup.checking":            "Comprobando %s…",
 	"tui.setup.write_version":       "Escribe una versión, como 26.1.",
 	"tui.setup.test_title":          "Una versión de prueba",
-	"tui.setup.test_warning":        "Las versiones de prueba pueden romper el mundo. Haz un backup antes de jugar en serio.",
+	"tui.setup.test_warning":        "Las versiones de prueba pueden tener fallos que estropeen el mundo, y un mundo abierto con una de ellas puede no abrirse luego con una versión normal.",
 	"tui.setup.test_yes":            "Usarla",
 	"tui.setup.memory":              "Memoria",
 	"tui.setup.memory.ask":          "¿Cuánta memoria puede usar el servidor?",
