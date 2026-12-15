@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"os"
@@ -280,6 +281,10 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			return api.Fail(http.StatusConflict, "setup.recover_configured", d.p.Config)
 		}
 		d.record(user, opSetup, "recover")
+		// A setup that never placed this server has nothing to write to it.
+		if err := d.savePendingSetup(nil); err != nil {
+			return err
+		}
 		warn := func(msgs ...i18n.Message) {
 			for _, m := range msgs {
 				on(api.Progress{Warning: m})
@@ -389,7 +394,8 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	if err := d.savePendingAdmin(r.Admin, by); err != nil {
 		return err
 	}
-	choices := &state.Setup{Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory}
+	release.Install = rand.Text()
+	choices := &state.Setup{Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory}
 	if err := d.savePendingSetup(choices); err != nil {
 		return err
 	}
@@ -422,8 +428,6 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	return err
 }
 
-// createConfig writes the configuration, or keeps the one that there is. memory
-// may be empty.
 // writeChoices writes what a setup chose and that is not in the files of the server:
 // the settings first, so that the memory is not lost if the rest fails, then
 // server.properties. Each is written only if it is not there. Only then are the choices
@@ -436,6 +440,20 @@ func (d *daemon) writeChoices(c *state.Setup, warn func(...i18n.Message)) error 
 		return err
 	}
 	return d.savePendingSetup(nil)
+}
+
+// pendingFor is what a setup still has to write, if it is for the server that is in the
+// folder now: the one it placed, and not one put there after it.
+func (d *daemon) pendingFor() *state.Setup {
+	c := d.state.Get().PendingSetup
+	if c == nil || c.Install == "" {
+		return nil
+	}
+	m, err := instance.ReadManifest(d.p.ServerDir)
+	if err != nil || m.Install != c.Install {
+		return nil
+	}
+	return c
 }
 
 func (d *daemon) savePendingSetup(c *state.Setup) error {
@@ -456,6 +474,13 @@ func (d *daemon) finishSetup() {
 	if c == nil || instance.Check(d.p.ServerDir) != nil {
 		return
 	}
+	if d.pendingFor() == nil {
+		d.log.Printf("the settings of a setup that did not finish are not for the server that is there now; forgetting them")
+		if err := d.savePendingSetup(nil); err != nil {
+			d.log.Printf("cannot forget them: %s", english(err))
+		}
+		return
+	}
 	d.log.Printf("a setup ended before writing its settings; writing them now")
 	err := d.writeChoices(c, func(msgs ...i18n.Message) {
 		for _, m := range msgs {
@@ -467,6 +492,8 @@ func (d *daemon) finishSetup() {
 	}
 }
 
+// createConfig writes the configuration, or keeps the one that there is. memory
+// may be empty.
 func (d *daemon) createConfig(memory string, warn func(...i18n.Message)) error {
 	c := config.Default()
 	if c.Server.Memory = memory; memory == "" {

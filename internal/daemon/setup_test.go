@@ -1079,26 +1079,21 @@ func TestBrokenManifestBesideACrash(t *testing.T) {
 // never a server with the settings that nobody chose.
 func TestSetupCutAfterTheFiles(t *testing.T) {
 	t.Parallel()
-	chosen := &state.Setup{Open: true, Hardcore: true, Memory: "3G"}
-	for _, cut := range []string{"placed", "properties", "settings"} {
+	chosen := &state.Setup{Install: "this-setup", Open: true, Hardcore: true, Memory: "3G"}
+	// The setup writes the settings, then server.properties.
+	for _, cut := range []string{"files placed", "settings written", "both written"} {
 		t.Run(cut, func(t *testing.T) {
 			t.Parallel()
 			m := newMachine(t)
-			l, err := m.down.Get("fabric")
-			must(t, err)
-			release, err := l.Resolve(t.Context(), "26.3", loader.Stable)
-			must(t, err)
-			_, err = m.down.Install(t.Context(), m.p.ServerDir, l, release, nil)
-			must(t, err)
-			m.writeFake()
-			if cut != "placed" {
-				must(t, instance.ApplyBaseline(m.p.ServerDir, true, true))
-			}
-			if cut == "settings" {
+			m.placed("this-setup")
+			if cut != "files placed" {
 				c := config.Default()
 				c.Server.Memory = "3G"
 				must(t, os.MkdirAll(filepath.Dir(m.p.Config), 0o755))
 				must(t, config.Create(m.p.Config, c))
+			}
+			if cut == "both written" {
+				must(t, instance.ApplyBaseline(m.p.ServerDir, true, true))
 			}
 			m.saveState(func(s *state.State) {
 				stoppedNow(t)(s) // so that it does not start: what is looked at is the folder
@@ -1120,6 +1115,76 @@ func TestSetupCutAfterTheFiles(t *testing.T) {
 				t.Errorf("still pending: %+v", p)
 			}
 		})
+	}
+}
+
+// placed puts the files of a server in place as the setup named install does, and
+// nothing else: no settings and no server.properties.
+func (m *machine) placed(install string) {
+	m.t.Helper()
+	l, err := m.down.Get("fabric")
+	must(m.t, err)
+	release, err := l.Resolve(m.t.Context(), "26.3", loader.Stable)
+	must(m.t, err)
+	release.Install = install
+	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, l, release, nil)
+	must(m.t, err)
+	m.writeFake()
+}
+
+// What a setup that was cut short chose is never written to a server that it did not
+// place, such as a backup put back in the folder: that one is recovered as any other.
+func TestSetupChoicesOfAnotherServer(t *testing.T) {
+	t.Parallel()
+	stale := &state.Setup{Install: "a-setup-that-was-cut", Open: true, Hardcore: true, Memory: "3G"}
+	for _, install := range []string{"", "another-setup"} {
+		t.Run(install, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.placed(install)
+			m.saveState(func(s *state.State) {
+				stoppedNow(t)(s)
+				s.PendingSetup = stale
+			})
+			r := m.boot()
+			if st := r.status(); st.Setup != api.SetupRecover {
+				t.Errorf("%+v", st)
+			}
+			if _, err := os.Stat(m.p.Config); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the settings: %v", err)
+			}
+			if p := r.d.state.Get().PendingSetup; p != nil {
+				t.Errorf("still pending: %+v", p)
+			}
+			// Nor at the first start, if they are still there when it comes.
+			must(t, r.d.state.Update(func(s *state.State) { s.PendingSetup = stale }))
+			must(t, r.Start(t.Context()))
+			for key, want := range map[string]string{"hardcore": "", "white-list": "true"} {
+				if v, err := instance.Property(m.p.ServerDir, key); err != nil || v != want {
+					t.Errorf("%s=%q, %v", key, v, err)
+				}
+			}
+		})
+	}
+}
+
+// A recover forgets what a setup that did not place the server had chosen.
+func TestRecoverForgetsTheChoices(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.PendingSetup = &state.Setup{Install: "a-setup-that-was-cut", Hardcore: true, Memory: "3G"}
+	}))
+	_, err := r.setup(api.SetupRequest{Recover: true, Memory: "2G"})
+	must(t, err)
+	if p := r.d.state.Get().PendingSetup; p != nil {
+		t.Errorf("still pending: %+v", p)
+	}
+	if c, _, err := config.Load(m.p.Config); err != nil || c.Server.Memory != "2G" {
+		t.Errorf("memory: %+v, %v", c.Server, err)
 	}
 }
 

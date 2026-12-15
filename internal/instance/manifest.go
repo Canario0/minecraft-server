@@ -25,6 +25,9 @@ type Manifest struct {
 	// Unstable is for a test version of the game, or a test build of the loader,
 	// which was installed only because somebody asked for those.
 	Unstable bool `json:"unstable,omitempty"`
+	// Install names the setup that placed the server, so that what it still has to
+	// write is never written to another one.
+	Install string `json:"install,omitempty"`
 }
 
 var (

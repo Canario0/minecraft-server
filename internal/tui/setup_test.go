@@ -686,3 +686,36 @@ func TestOnboardingHiddenFocus(t *testing.T) {
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	r.shows("Start again")
 }
+
+// Where the terminal is too small for the onboarding to be drawn at all, no key acts on
+// it, whatever had the focus before.
+func TestOnboardingTooSmall(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	r := newRig(t, s, "en", 80, 24)
+	r.toSummary()
+	r.shows("☐ I accept") // the focus is on it, and it is seen
+	for _, size := range [][2]int{{19, 8}, {40, 7}, {0, 0}} {
+		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		r.text()
+		r.keys("space", "enter", "tab", "space", "enter")
+		r.types("abc")
+		if r.m.ob.eula || r.setups(s) != 0 {
+			t.Errorf("%v: EULA %v, %d setups", size, r.m.ob.eula, r.setups(s))
+		}
+	}
+	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	r.shows("☐ I accept")
+	// On the step of the name, nothing is written either.
+	r.keys("esc")
+	r.step(4, 5)
+	r.keys("tab")
+	r.send(tea.WindowSizeMsg{Width: 10, Height: 5})
+	r.text()
+	r.types("Pepe")
+	r.keys("left", "right")
+	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if v := r.m.ob.admin.Value(); v != "" {
+		t.Errorf("written out of sight: %q", v)
+	}
+}

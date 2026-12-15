@@ -174,6 +174,7 @@ func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, p
 		files = append(files, f.Path)
 	}
 	m = l.Manifest(r, sums)
+	m.Install = r.Install
 
 	step("loader.step.verify")
 	if err := os.WriteFile(filepath.Join(stage, "eula.txt"), []byte("eula=true\n"), 0o644); err != nil {

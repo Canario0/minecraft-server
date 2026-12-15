@@ -243,7 +243,7 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	}
 	// What a setup chose and could not write yet is what is written then.
 	var c state.Setup
-	if pending := d.state.Get().PendingSetup; pending != nil {
+	if pending := d.pendingFor(); pending != nil {
 		c = *pending
 	}
 	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {

@@ -36,6 +36,7 @@ type State struct {
 // Setup is what a setup writes after the files of the server: it is kept until it is
 // written, so that a cut in between does not leave a server without it.
 type Setup struct {
+	Install  string `json:"install"` // the one in the manifest of the server it is for
 	Open     bool   `json:"open,omitempty"`
 	Hardcore bool   `json:"hardcore,omitempty"`
 	Memory   string `json:"memory,omitempty"`

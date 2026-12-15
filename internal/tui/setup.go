@@ -352,6 +352,9 @@ func (m *model) onboardingAct(a action) tea.Cmd {
 
 // focusHidden tells whether what has the focus does not fit on the screen as it is now.
 func (m *model) focusHidden() bool {
+	if m.width < minWidth || m.height < minHeight {
+		return true // the onboarding is not drawn at all
+	}
 	m.page()
 	return m.ob.hidden
 }
