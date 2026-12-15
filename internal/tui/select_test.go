@@ -931,13 +931,14 @@ func TestRandomSelection(t *testing.T) {
 				}
 				all += want
 			}
-			n := len(r.copied)
+			n, note := len(r.copied), r.m.note.id
 			r.up(endX, endY)
-			r.idle(time.Millisecond)
 			got := ""
-			if len(r.copied) > n {
-				got = r.copied[n]
+			if r.m.note.id != note && r.m.note.copied { // it is on its way, as in a terminal
+				got = r.copies()
 				copies++
+			} else if r.idle(time.Millisecond); len(r.copied) > n {
+				t.Fatalf("%s: it copies %q without saying so", what, r.copied[n:])
 			}
 			log := with
 			if w < 60 && w-4 < 3*clockWidth {
