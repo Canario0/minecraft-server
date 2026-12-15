@@ -67,9 +67,36 @@ jobs:
           go-version-file: go.mod
       - run: go build -trimpath -o mcsctl ./cmd/mcsctl
 
-  # A real Fabric server under a real systemd, in a container. The EULA of Minecraft is
-  # accepted for that server only, which is removed at the end.
+  # The packages, built as make deb does, and the scripts of the package tried in Debian.
+  deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # deb-check first: it writes dist/check as the runner, and make deb, in a container
+      # as root, would leave dist/ to root.
+      - run: make deb-check
+      - run: make deb
+
+  # A real server of each type under a real systemd, in a container, one after the other
+  # in one job: the image and the binaries are built once. The EULA of Minecraft is
+  # accepted for those servers only, which are removed at the end.
   e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30 # it took about 13 in run 49658838394
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make e2e
+
+  # The package installed, upgraded and purged in Debian and Ubuntu, with a real server.
+  # The EULA is accepted as in e2e.
+  e2e-package:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -77,4 +104,4 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: make e2e
+      - run: make e2e-package

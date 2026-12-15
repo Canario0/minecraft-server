@@ -904,10 +904,13 @@ func TestChangeFromOutside(t *testing.T) {
 	r.saves()
 	r.hides("cambiado fuera de mcsctl")
 
-	// Somebody else, with mcsctl.
-	s.change(func() { s.st.History = []state.Event{event(0, "ana", "setting", "max-players=12")} })
-	r.until("the history", func() bool { return len(r.m.st.History) == 1 })
+	// Somebody else, with mcsctl. The service writes the value, and then the history
+	// says who: a value read before that is from outside until the history comes. If
+	// the history came first, a read between the two would have the old value after
+	// that event, as when the value is changed back by hand below.
 	s.settings(func(f *settingsFake) { f.put("max-players", "12", true) })
+	r.shows("‹ 12 ›", "! cambiado fuera de mcsctl")
+	s.change(func() { s.st.History = []state.Event{event(0, "ana", "setting", "max-players=12")} })
 	r.shows("‹ 12 ›", "! cambiado por ana")
 	if strings.Contains(r.text(), "fuera de mcsctl") {
 		t.Error(r.text())
@@ -1697,6 +1700,10 @@ func TestReadFromBeforeTheSave(t *testing.T) {
 		r := inSettings(t, s, "en", 80, 24)
 		r.toSetting("difficulty")
 		r.keys("right")
+		// A status asks for the settings again, so one read can be under way, as here:
+		// until it is answered, load asks for nothing and returns nil.
+		r.run(r.m.settings.load(r.m))
+		r.until("no read under way", func() bool { return !r.m.settings.asking })
 		old := r.m.settings.load(r.m)().(settingsMsg) // asked before the save, and answered with what was
 		if file {
 			r.send(fileSavedMsg{})

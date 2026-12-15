@@ -29,7 +29,15 @@ trap 'exit 130' INT TERM
 
 case ${1:-} in
 lifecycle)
-	go test -tags e2e -count=1 -v -timeout 60m -run '^TestLifecycle$' ./test/e2e
+	# LOADER=fabric, paper or vanilla runs only that one.
+	case ${LOADER:-} in
+	"" | fabric | paper | vanilla) ;;
+	*)
+		echo "LOADER must be fabric, paper or vanilla, not $LOADER" >&2
+		exit 2
+		;;
+	esac
+	go test -tags e2e -count=1 -v -timeout 60m -run "^TestLifecycle\$${LOADER:+/^$LOADER\$}" ./test/e2e
 	;;
 package)
 	# Four versions of the package, one after the other, for the machine of Docker.

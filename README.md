@@ -61,47 +61,81 @@ Players connect on TCP 25565; open it on your firewall.
 
 ## mcsctl (in development)
 
-`mcsctl` is one program that will replace the scripts above: it installs a Fabric server,
-looks after it as a systemd service, and has a terminal interface for the console and the
-logs. It does not handle mods, backups or updates yet, so the scripts are still the way to
-run a real server. **Do not use it with a world that matters until backups exist.**
+`mcsctl` is one program that will replace the scripts above: it installs a Fabric, Paper
+or Vanilla server, looks after it as a systemd service, and has a terminal interface for
+the console, the logs and the settings. It does not handle mods, backups or updates of the
+game yet, so the scripts are still the way to run a real server. **Do not use it with a
+world that matters until backups exist.**
 
 Versions follow [semantic versioning](https://semver.org): `0.x` while it is in
 development, with one minor version for each stage.
 
+### Install
+
+mcsctl comes as a Debian package, for Debian 12 or newer and Ubuntu 24.04 or newer, on
+amd64 and arm64. It needs Java 25 or newer. Ubuntu and Debian 13 have it as
+`openjdk-25-jre-headless`, which apt installs with the package. Debian 12 does not: add
+the repository of [Eclipse Temurin](https://adoptium.net/installation/linux/) first, and
+install its Java:
+
+```bash
+sudo apt install -y wget apt-transport-https gpg
+sudo install -d -m 755 /etc/apt/keyrings
+wget -qO - https://packages.adoptium.net/artifactory/api/gpg/key/public | gpg --dearmor | sudo tee /etc/apt/keyrings/adoptium.gpg > /dev/null
+echo "deb [signed-by=/etc/apt/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb $(awk -F= '/^VERSION_CODENAME/{print$2}' /etc/os-release) main" | sudo tee /etc/apt/sources.list.d/adoptium.list
+sudo apt update && sudo apt install temurin-25-jdk
+```
+
+Then install the package, give yourself permission, and log in again. There are no
+releases yet: build the package with `make deb` (see [Build](#build)), which leaves it in
+`dist/`.
+
+```bash
+sudo apt install ./mcsctl_<version>_linux_<arch>.deb
+sudo usermod -aG minecraft $USER
+```
+
+The package creates the user `minecraft`, without root access, and starts the service
+`mcsctl`. Type `mcsctl` and it opens the onboarding, which creates the server: the type,
+the version, the memory and who administers it. Everything it asks for can also be given
+to `mcsctl setup` (see [Commands](#commands)).
+
+The server lives in `/var/lib/mcsctl/minecraft` and the backups will go in
+`/var/lib/mcsctl/backups`; systemd makes `/var/lib/mcsctl` for the service at every start.
+The settings of mcsctl are in `/etc/mcsctl/config.toml`. The package also installs the
+completion of `mcsctl` for bash, zsh and fish; bash needs the package `bash-completion`.
+
+People in the `minecraft` group can use every command; right after `usermod -aG minecraft`,
+before logging in again, `mcsctl` uses `sg` to get the group by itself.
+
+To update mcsctl, install the newer package the same way. The new version takes over from
+the running one and Minecraft goes on: nobody is disconnected. If it cannot take over yet
+(Minecraft is starting or stopping), it does so as soon as it can, and `mcsctl status`
+says how it goes.
+
+`sudo apt remove mcsctl` stops the service and Minecraft, and keeps everything else.
+`sudo apt purge mcsctl` also removes the settings of mcsctl, but never the server, the
+world, the backups or the user `minecraft`: to remove those, see
+[Start over](#start-over).
+
 ### Build
 
-Needs Go (the version in `go.mod`):
+Needs Go (the version in `go.mod`), and Docker for all but the first two:
 
 ```bash
 make build        # ./mcsctl
 make test         # the tests, with the race detector
 make test-linux   # the tests in a Linux container, as a normal user and as root
-make e2e          # a real Fabric server under a real systemd, in a container
+make deb          # the packages for amd64 and arm64, in dist/
+make deb-check    # the scripts of the package, in a Debian container
+make e2e          # a real server of each type under a real systemd, in a container
+make e2e-package  # the package installed, upgraded and purged in Debian and Ubuntu
 ```
 
-`make e2e` needs Docker and the network, and accepts the Minecraft EULA for the test server
-it creates. The container and its image are removed at the end; Docker's build cache keeps
-their layers, so the next run is faster (`docker builder prune` removes them).
-
-On a server, `mcsctl serve` runs as the `minecraft` user from `packaging/mcsctl.service`,
-with the program at `/usr/bin/mcsctl`. The package will need `procps`. Until there is a
-package, prepare the machine by hand: the unit does not start unless the `minecraft` user
-and `/etc/mcsctl` exist, and that folder has to be the user's. systemd makes
-`/var/lib/mcsctl` for the service at every start; the server goes in
-`/var/lib/mcsctl/minecraft`, which the service makes, and the backups in
-`/var/lib/mcsctl/backups`.
-
-```bash
-id minecraft || sudo useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin minecraft
-sudo install -d -o minecraft -g minecraft /etc/mcsctl
-sudo install -m 755 ./mcsctl /usr/bin/mcsctl
-sudo install -m 644 packaging/mcsctl.service /etc/systemd/system/mcsctl.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now mcsctl
-```
-
-`setup` needs `/var/lib/mcsctl/minecraft` empty.
+`make e2e` and `make e2e-package` need the network, and accept the Minecraft EULA for the
+test servers they create. Their containers and images are removed at the end; Docker's
+build cache keeps their layers, so the next run is faster (`docker builder prune` removes
+them).
 
 ### Start over
 
@@ -121,17 +155,29 @@ is removed, the service cannot write in it until it starts again: it does so by 
 when Minecraft is not running, and otherwise `mcsctl status` says to run
 `sudo systemctl restart mcsctl`.
 
-People in the `minecraft` group can use every command; right after `usermod -aG minecraft`,
-before logging in again, `mcsctl` uses `sg` to get the group by itself.
-
 ### Commands
 
-`setup` needs `--accept-eula`: with it you accept the
-[Minecraft EULA](https://aka.ms/MinecraftEULA), which every server has to.
+`mcsctl setup` with no options opens the onboarding, as `mcsctl` does when there is no
+server. With options it creates the server from the command line. Then it needs
+`--accept-eula`: with it you accept the
+[Minecraft EULA](https://aka.ms/MinecraftEULA), which every server has to. It also needs
+`/var/lib/mcsctl/minecraft` empty, except with `--recover`.
+
+| Option | Default |
+|---|---|
+| `--loader TYPE` | `fabric`: to add mods. `paper`, to use plugins (only the builds that Paper marks `STABLE`). `vanilla`, the game with nothing added. It cannot change once the world exists |
+| `--version V` | the newest Minecraft that the type has, stable unless `--unstable`; any other version it has, too |
+| `--memory SIZE` | Java's heap, like `512M` or `6G`: all that the machine or its container has but 2 GB, and at least 1 GB |
+| `--admin PLAYER` | nobody: the player who will be an administrator (op) |
+| `--no-whitelist` | with a whitelist, enforced: only who is on it can join. Without it, anybody who has the address of the server can |
+| `--hardcore` | off: whoever dies can only watch. Minecraft takes it when it creates the world |
+| `--unstable` | off: also snapshots, pre-releases and release candidates, and Paper's beta builds |
+| `--recover` | off: keep the server that is there, whose settings of mcsctl are missing, and only write them. It takes only `--memory`, and not `--accept-eula`: the server has its EULA already |
+| `--accept-eula` | needed to create a server |
 
 ```bash
-mcsctl setup --accept-eula      # create the server: newest Minecraft, memory from the machine
-mcsctl setup --accept-eula --version 26.3 --memory 4G
+mcsctl setup --accept-eula      # a Fabric server: newest Minecraft, memory from the machine
+mcsctl setup --accept-eula --loader paper --version 26.3 --memory 4G --admin Ana
 mcsctl status                   # how it is; exit 0 running, 3 not running, 4 failed
 mcsctl console                  # the interface, in the Console tab
 mcsctl                          # the interface, in the Summary tab
@@ -139,6 +185,9 @@ mcsctl logs                     # the last 50 lines of Minecraft's log
 mcsctl logs -n 200 -f           # the last 200, then new ones until Ctrl+C
 mcsctl logs --level warn --grep joined
 mcsctl cmd "whitelist add Ana"  # send a command and print what Minecraft says right after
+mcsctl config get               # the settings, with their keys; see Settings
+mcsctl config set max-players 10
+mcsctl config edit              # config.toml in your editor; --properties for server.properties
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
 mcsctl restart
@@ -206,7 +255,9 @@ there are no colours.
 
 Tab knows the commands of the installed Minecraft version, which the service learns from
 Minecraft itself a few seconds after it first starts with that version. That uses up to
-about 1 GB of memory for those seconds, so with less free it waits for a later start.
+about 1 GB of memory for those seconds, so with less free it waits for a later start. It
+learns them from the game as Mojang makes it, so it does not know the commands that mods
+or plugins add: those can still be typed and sent.
 
 A stop from the interface asks first, says who will be disconnected, and can be cancelled
 during the countdown. If Minecraft does not stop, it offers to force it.
@@ -223,13 +274,31 @@ and `config edit` save at once.
 
 ### Settings
 
-`/etc/mcsctl/config.toml`, read again when it changes:
+The Settings tab and `mcsctl config` show and change the same settings: those of mcsctl, in
+`/etc/mcsctl/config.toml`, and the usual ones of Minecraft, in `server.properties`. In the
+tab a change is a draft until it is saved (see above); `config set` and `config edit`
+save at once. Those marked *restart* apply when Minecraft starts again (`mcsctl restart`),
+and until then the tab and `config get` say so. What changes outside mcsctl, from the game
+as with `/whitelist on` or by hand in a file, is kept too, and the tab says who changed it.
 
-| Setting | Default | |
-|---|---|---|
-| `server.memory` | what the machine or its container allows, minus 2 GB, at least 1 GB | Java's heap |
-| `server.warn_players` | `10s` | warning before a stop or restart; `0s` does not warn |
-| `server.stop_timeout` | `1m` | how long `stop` waits before it says so and offers to force it; at most `1h` |
+| Key | In the tab | Default | Values | |
+|---|---|---|---|---|
+| `server.memory` | Memory | the machine or its container, minus 2 GB, at least 1 GB | like `512M` or `6G`, at most what the machine has | restart |
+| `server.stop_timeout` | Time to stop before offering to force | `1m` | how long `stop` waits before it says so and offers to force it; at most `1h` | |
+| `server.warn_players` | Warn players before a stop | `10s` | `0s` does not warn | |
+| `max-players` | Max players | `20` | 1 to 1000 | restart |
+| `white-list` | Invite only (whitelist) | `false`, and `true` after `setup` unless `--no-whitelist` | `true` or `false` | restart |
+| `motd` | Server list message | `A Minecraft Server` | one line, at most 120 characters | restart |
+| `difficulty` | Difficulty | `easy` | `peaceful`, `easy`, `normal`, `hard` | restart |
+| `gamemode` | Game mode | `survival` | `survival`, `creative`, `adventure`, `spectator` | restart |
+| `server-port` | Port | `25565` | 1024 to 65535 | restart |
+| `online-mode` | Check accounts with Mojang (online-mode) | `true` | `true` or `false`: without it, anyone can join with someone else's name | restart |
+| `view-distance` | View distance (chunks) | `10` | 3 to 32 | restart |
+| `simulation-distance` | Simulation distance (chunks) | `10` | 3 to 32 | restart |
+| `ui.language` | Language | `auto` | `auto`, `en`, `es` | |
+| `ui.mouse` | Mouse | `true` | `true` or `false` | |
+
+`config.toml` is read again when it changes.
 
 Nothing is forced by itself. When the service itself stops (`systemctl stop`, shutting the
 machine down), it gives Minecraft at least 5 minutes to save the world, or `stop_timeout`
@@ -237,10 +306,11 @@ if that is longer, and tells systemd to wait for it.
 
 Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`, with up to 7 old ones per day.
 
-### Updating mcsctl
+### Updating mcsctl without the package
 
-Put the new program next to the old one and rename it over it, so that the running one is
-never half written, then tell the service:
+The package does this by itself. With a program of your own, put it next to the old one
+and rename it over it, so that the running one is never half written, then tell the
+service:
 
 ```bash
 sudo install -m 755 ./mcsctl /usr/bin/mcsctl.new
