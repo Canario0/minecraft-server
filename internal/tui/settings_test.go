@@ -904,10 +904,13 @@ func TestChangeFromOutside(t *testing.T) {
 	r.saves()
 	r.hides("cambiado fuera de mcsctl")
 
-	// Somebody else, with mcsctl.
-	s.change(func() { s.st.History = []state.Event{event(0, "ana", "setting", "max-players=12")} })
-	r.until("the history", func() bool { return len(r.m.st.History) == 1 })
+	// Somebody else, with mcsctl. The service writes the value, and then the history
+	// says who: a value read before that is from outside until the history comes. If
+	// the history came first, a read between the two would have the old value after
+	// that event, as when the value is changed back by hand below.
 	s.settings(func(f *settingsFake) { f.put("max-players", "12", true) })
+	r.shows("‹ 12 ›", "! cambiado fuera de mcsctl")
+	s.change(func() { s.st.History = []state.Event{event(0, "ana", "setting", "max-players=12")} })
 	r.shows("‹ 12 ›", "! cambiado por ana")
 	if strings.Contains(r.text(), "fuera de mcsctl") {
 		t.Error(r.text())
