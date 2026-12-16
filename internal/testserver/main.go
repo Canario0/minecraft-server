@@ -368,7 +368,10 @@ func console(mode string, delay time.Duration) {
 		cmd, rest, _ := strings.Cut(strings.TrimPrefix(in.Text(), "/"), " ")
 		switch cmd {
 		case "list":
-			waitForLate()
+			if err := waitForLate(lateLimit); err != nil {
+				fmt.Fprintln(os.Stderr, "testserver: late.txt still there after", lateLimit)
+				os.Exit(1)
+			}
 			players := readPlayers()
 			say("Server thread/INFO", fmt.Sprintf("System chat: There are %d of a max of 20 players online: %s", len(players), strings.Join(players, ", ")))
 		case "log":
@@ -462,17 +465,24 @@ func console(mode string, delay time.Duration) {
 	os.Exit(1)
 }
 
-// waitForLate logs the lines of late.txt, if there is one, and waits until it is gone.
-func waitForLate() {
+const lateLimit = 30 * time.Second
+
+// waitForLate logs the lines of late.txt, if there is one, and waits until it is gone or the limit passes.
+func waitForLate(limit time.Duration) error {
 	data, err := os.ReadFile("late.txt")
 	if err == nil && len(data) > 0 {
 		for text := range strings.Lines(string(data)) {
 			say("Server thread/INFO", strings.TrimSuffix(text, "\n"))
 		}
 	}
+	deadline := time.Now().Add(limit)
 	for ; err == nil; _, err = os.Stat("late.txt") {
+		if time.Now().After(deadline) {
+			return errors.New("late.txt still there")
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	return nil
 }
 
 func readPlayers() []string {
