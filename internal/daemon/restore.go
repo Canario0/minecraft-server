@@ -57,6 +57,9 @@ type restoreJob struct {
 func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job restoreJob, plan api.RestorePlan, problems []error, err error) {
 	dir, folder := d.backupFolder(false)
 	d.noteFolder(dir, folder)
+	if err := d.trustedFolder(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return job, plan, nil, err
+	}
 	job.store = d.store(dir)
 	if job.info, err = job.store.Get(id); err != nil {
 		if folder != nil {

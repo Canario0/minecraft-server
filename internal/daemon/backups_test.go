@@ -551,6 +551,63 @@ func TestStopsWhenTheDiskFills(t *testing.T) {
 	}
 }
 
+// A folder of backups that others could fill or replace is never used: what is restored
+// from it runs as the service.
+func TestUntrustedBackupFolderIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		folder, parent fs.FileMode
+		other          bool // the folder is of another user than the service's
+		refused        bool
+	}{
+		"0750":                        {0o750, 0o755, false, false},
+		"a sticky parent":             {0o750, 0o777 | fs.ModeSticky, false, false},
+		"writable by the group":       {0o770, 0o755, false, true},
+		"of another user":             {0o750, 0o755, true, true},
+		"a parent writable by others": {0o750, 0o770, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			parent := filepath.Join(filepath.Dir(m.p.StateDir), "mnt")
+			dir := filepath.Join(parent, "backups")
+			must(t, os.MkdirAll(dir, 0o750))
+			m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n", dir))
+			id := "20261216-120000-ABCDE"
+			if tt.other {
+				m.o.account.uid = os.Getuid() + 1
+			}
+			r := m.stoppedServer()
+			if !tt.other {
+				id = r.made(api.BackupRequest{})
+			}
+			must(t, os.Chmod(dir, tt.folder))
+			must(t, os.Chmod(parent, tt.parent))
+			t.Cleanup(func() { os.Chmod(parent, 0o755) })
+			_, backupErr := r.backup(api.BackupRequest{})
+			_, restoreErr := r.RestorePlan(t.Context(), id)
+			del, err := r.DeletePlan(t.Context())
+			must(t, err)
+			freeErr := r.FreeBackups(t.Context(), []string{id})
+			if !tt.refused {
+				if backupErr != nil || restoreErr != nil || del.Problems != nil {
+					t.Errorf("%v, %v, %+v", backupErr, restoreErr, del)
+				}
+				return
+			}
+			wantKey(t, backupErr, "backup.dir_unsafe")
+			wantKey(t, restoreErr, "backup.dir_unsafe")
+			wantKey(t, freeErr, "backup.dir_unsafe")
+			if len(del.Problems) == 0 || del.Problems[0].Key != "backup.dir_unsafe" {
+				t.Errorf("%+v", del)
+			}
+			if text := api.Text(i18n.New("en"), backupErr); !strings.Contains(text, "sudo chown minecraft:minecraft "+dir+" && sudo chmod 0750 "+dir) {
+				t.Errorf("no fix: %s", text)
+			}
+		})
+	}
+}
+
 func TestUnmountedBackupDisk(t *testing.T) {
 	t.Parallel()
 	still := func(t *testing.T, r *running, key string) {

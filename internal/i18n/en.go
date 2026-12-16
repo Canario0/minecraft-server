@@ -955,4 +955,5 @@ var en = map[string]string{
 	"cli.flag.free_restore":           "make room to restore the backup `ID`",
 	"cli.flag.free_delete":            "make room to delete the server",
 	"cli.flag.free_backup":            "make room for a backup",
+	"backup.dir_unsafe":               "the backups folder %s must belong to minecraft and be writable by nobody else, and its parent %[3]s must belong to root or minecraft and be writable by nobody else unless it is sticky, because what is restored from it runs as minecraft: sudo chown minecraft:minecraft %[2]s && sudo chmod 0750 %[2]s",
 }

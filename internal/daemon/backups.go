@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -59,7 +60,7 @@ func (d *daemon) backupsDir() (dir string, own bool) {
 // folder is never created: it may be the mount point of a disk that is not mounted.
 func (d *daemon) backupFolder(create bool) (string, error) {
 	dir, own := d.backupsDir()
-	fi, err := os.Stat(dir)
+	_, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !own:
 		if !create {
@@ -75,8 +76,9 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 		return dir, api.Fail(http.StatusConflict, "backup.dir_missing", dir, dir, dir)
 	case err != nil:
 		return dir, cannotUse(dir, err)
-	case !fi.IsDir():
-		return dir, api.Fail(http.StatusConflict, "backup.dir_not_folder", dir)
+	}
+	if err := d.trustedFolder(dir); err != nil {
+		return dir, err
 	}
 	if own {
 		_, err := os.Lstat(filepath.Join(dir, markName))
@@ -102,6 +104,40 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 		return dir, api.Fail(http.StatusConflict, "backup.dir_not_writable", dir, dir)
 	}
 	return dir, nil
+}
+
+// trustedFolder refuses a folder of backups that is not the service's alone, or that
+// others could replace: what is restored from it runs as the service. The folder is the
+// service's; its parent is the service's or root's, and writable by others only if sticky.
+func (d *daemon) trustedFolder(dir string) error {
+	uid := d.o.account.uid
+	trusted := func(path string, parent bool) (bool, error) {
+		fi, err := os.Lstat(path)
+		if err != nil {
+			return false, cannotUse(path, err)
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		owned := ok && (int(st.Uid) == uid || parent && st.Uid == 0)
+		return owned && (fi.Mode().Perm()&0o022 == 0 || parent && fi.Mode()&fs.ModeSticky != 0), nil
+	}
+	fi, err := os.Lstat(dir)
+	switch {
+	case err != nil:
+		return cannotUse(dir, err)
+	case !fi.IsDir():
+		return api.Fail(http.StatusConflict, "backup.dir_not_folder", dir)
+	}
+	ok, err := trusted(dir, false)
+	if err == nil && ok {
+		ok, err = trusted(filepath.Dir(dir), true)
+	}
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return api.Fail(http.StatusConflict, "backup.dir_unsafe", dir, dir, filepath.Dir(dir))
+	}
+	return nil
 }
 
 // backups returns the store, or why backups cannot be made now (D6).

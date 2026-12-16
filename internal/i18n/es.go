@@ -955,4 +955,5 @@ var es = map[string]string{
 	"cli.flag.free_restore":           "hace sitio para restaurar el backup `ID`",
 	"cli.flag.free_delete":            "hace sitio para borrar el servidor",
 	"cli.flag.free_backup":            "hace sitio para un backup",
+	"backup.dir_unsafe":               "la carpeta de backups %s tiene que ser de minecraft y nadie más puede escribir en ella, y su carpeta superior %[3]s tiene que ser de root o de minecraft y nadie más puede escribir en ella salvo que sea sticky, porque lo que se restaura de ella se ejecuta como minecraft: sudo chown minecraft:minecraft %[2]s && sudo chmod 0750 %[2]s",
 }
