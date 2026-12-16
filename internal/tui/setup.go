@@ -7,12 +7,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 )
 
 // onboardingScreen creates a server, one step at a time. Until the last one is confirmed the
@@ -37,6 +39,8 @@ type onboardingScreen struct {
 	tests    bool   // the test versions are shown too
 	memory   int    // GB
 	moved    bool   // the person has changed it
+	memNow   string // what config.toml has, once it is known
+	backups  backupChoice
 	open     bool
 	admin    textinput.Model
 	hardcore bool
@@ -127,6 +131,10 @@ type (
 		p   api.SetupPlan
 		err error
 	}
+	configMsg struct {
+		s   api.Settings
+		err error
+	}
 	versionsMsg struct {
 		key listKey
 		v   api.SetupVersions
@@ -144,6 +152,7 @@ const (
 	stepVersion
 	stepMemory
 	stepAccess
+	stepBackups
 	stepSummary
 )
 
@@ -157,6 +166,8 @@ const (
 	fieldSlider
 	fieldAdmin
 	fieldHardcore
+	fieldEvery
+	fieldKeep
 	fieldEULA
 	fieldBack
 	fieldInstall
@@ -170,7 +181,7 @@ const (
 )
 
 func newOnboarding() *onboardingScreen {
-	o := &onboardingScreen{lists: map[listKey]*versionList{}, loader: "fabric", admin: textinput.New()}
+	o := &onboardingScreen{lists: map[listKey]*versionList{}, loader: "fabric", admin: textinput.New(), backups: backupsFrom(config.Default())}
 	in := &o.admin
 	in.Prompt = ""
 	in.SetVirtualCursor(false)
@@ -187,7 +198,40 @@ func (m *model) openOnboarding() tea.Cmd {
 	if m.ob == nil {
 		m.ob = newOnboarding()
 	}
-	return m.ob.ask(m, listKey{})
+	return tea.Batch(m.ob.ask(m, listKey{}), m.ob.readConfig(m))
+}
+
+// readConfig asks for the settings, which begin the steps of memory and backups with
+// what config.toml has: without it, with the defaults.
+func (o *onboardingScreen) readConfig(m *model) tea.Cmd {
+	ctx, b, limit := m.ctx, m.b, m.t.setting
+	return func() tea.Msg {
+		var got api.Settings
+		err := within(ctx, limit, func(ctx context.Context) (err error) { got, err = b.Settings(ctx); return err })
+		return configMsg{got, err}
+	}
+}
+
+func (o *onboardingScreen) gotConfig(msg configMsg) {
+	if msg.err != nil {
+		return
+	}
+	for _, it := range msg.s.Items {
+		switch it.Key {
+		case "server.memory":
+			if o.memNow = it.Value; !o.moved {
+				o.memory = max(1, gigabytes(it.Value))
+			}
+		case "backups.every":
+			if every, err := time.ParseDuration(it.Value); err == nil {
+				o.backups.setEvery(every)
+			}
+		case "backups.keep_automatic":
+			if keep, err := strconv.Atoi(it.Value); err == nil {
+				o.backups.setKeep(keep)
+			}
+		}
+	}
 }
 
 // recovering reports whether the server that is there is kept.
@@ -220,7 +264,9 @@ func (o *onboardingScreen) gotOptions(m *model, msg optionsMsg) tea.Cmd {
 	if !slices.Contains(msg.o.Loaders, o.loader) && len(msg.o.Loaders) > 0 {
 		o.loader = msg.o.Loaders[0]
 	}
-	o.memory = max(1, gigabytes(msg.o.MemoryDefault))
+	if o.memNow == "" {
+		o.memory = max(1, gigabytes(msg.o.MemoryDefault))
+	}
 	return o.resolve(m)
 }
 
@@ -337,10 +383,11 @@ func (o *onboardingScreen) most() int {
 	return max(int(o.base.MemoryTotal>>30), o.memory, gigabytes(o.base.MemoryDefault), 1)
 }
 
-// memorySetting is what is asked for: what the service would give if it was not moved.
+// memorySetting is what is asked for: nothing, if it was not moved, so that the service
+// keeps what config.toml has or gives its default.
 func (o *onboardingScreen) memorySetting() string {
-	if !o.moved && o.base != nil {
-		return o.base.MemoryDefault
+	if !o.moved {
+		return ""
 	}
 	return strconv.Itoa(o.memory) + "G"
 }
@@ -350,7 +397,7 @@ func (o *onboardingScreen) steps(m *model) []stepKind {
 	if m.recovering() {
 		return []stepKind{stepMemory, stepSummary}
 	}
-	return []stepKind{stepType, stepVersion, stepMemory, stepAccess, stepSummary}
+	return []stepKind{stepType, stepVersion, stepMemory, stepAccess, stepBackups, stepSummary}
 }
 
 func (o *onboardingScreen) current(m *model) stepKind {
@@ -392,6 +439,11 @@ func (o *onboardingScreen) fields(m *model) []field {
 		all = append(all, field{kind: fieldSlider})
 	case stepAccess:
 		all = append(all, field{kind: fieldList}, field{kind: fieldList, option: 1}, field{kind: fieldAdmin, texts: true}, field{kind: fieldHardcore})
+	case stepBackups:
+		all = append(all, field{kind: fieldEvery})
+		if o.backups.every > 0 {
+			all = append(all, field{kind: fieldKeep})
+		}
 	default:
 		if !m.recovering() {
 			all = append(all, field{kind: fieldEULA})
@@ -721,6 +773,8 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 		case fieldSlider:
 			o.memory = max(1, min(o.most(), o.memory+map[action]int{setupLess: -1, setupMore: 1}[a]))
 			o.moved = true
+		case fieldEvery, fieldKeep:
+			o.backups.move(f.kind, map[action]int{setupLess: -1, setupMore: 1}[a])
 		case fieldTests, fieldHardcore, fieldEULA:
 			return o.toggle(m, f)
 		case fieldBack, fieldInstall: // the one that goes on is the first
@@ -862,7 +916,7 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 		return o.ask(m, listKey{o.loader, o.tests})
 	case stepVersion:
 		return o.chooseVersion(m)
-	case stepMemory:
+	case stepMemory, stepBackups:
 		o.step++
 		o.arrive(m)
 	case stepAccess:
@@ -956,6 +1010,7 @@ func (o *onboardingScreen) request(m *model) api.SetupRequest {
 	return api.SetupRequest{
 		Loader: o.loader, Version: p.Version, Memory: o.memorySetting(), AcceptEULA: o.eula,
 		Admin: strings.TrimSpace(o.admin.Value()), Open: o.open, Unstable: p.Unstable, Hardcore: o.hardcore,
+		BackupsEvery: o.backups.everySetting(), BackupsKeep: o.backups.keepSetting(),
 	}
 }
 

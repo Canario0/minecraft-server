@@ -91,7 +91,7 @@ func places(t *testing.T) []place {
 		}
 	}
 	install := func(r *rig) {
-		step(4, "space", "tab")(r)
+		step(5, "space", "tab")(r)
 		r.pass(time.Second)
 		r.keys("enter")
 		r.until("the installation", func() bool { return r.m.ob.run != nil })
@@ -230,9 +230,13 @@ func places(t *testing.T) []place {
 		{name: "step 4, the other", setup: true, first: "Enter", reach: step(3, "down")},
 		{name: "step 4, the name", setup: true, text: true, first: "Enter", reach: step(3, "down", "down")},
 		{name: "step 4, hardcore", setup: true, first: "Space", reach: step(3, "down", "down", "down")},
-		{name: "step 5", setup: true, first: "Space", reach: step(4)},
-		{name: "step 5, Install", setup: true, first: "Enter", reach: step(4, "tab")},
+		{name: "step 5", setup: true, first: "←→", reach: step(4)},
+		{name: "step 5, keep", setup: true, first: "←→", reach: step(4, "down")},
+		{name: "step 5, Next", setup: true, first: "Enter", reach: step(4, "tab")},
 		{name: "step 5, Back", setup: true, first: "Enter", reach: step(4, "tab", "tab")},
+		{name: "step 6", setup: true, first: "Space", reach: step(5)},
+		{name: "step 6, Install", setup: true, first: "Enter", reach: step(5, "tab")},
+		{name: "step 6, Back", setup: true, first: "Enter", reach: step(5, "tab", "tab")},
 		{name: "loading", setup: true, nofocus: true, serve: func(s *service) {
 			s.options = func(string, bool) (api.SetupOptions, error) {
 				<-t.Context().Done()

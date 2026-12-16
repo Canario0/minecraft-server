@@ -111,14 +111,14 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 		bar(r, "menu", w["open"], w["close"])
 
 		o := newRig(t, newSetupService(), lang, 80, 24)
-		for step := 1; step <= 5; step++ {
+		for step := 1; step <= 6; step++ {
 			o.shows(stepText(lang, step))
 			first := w["next"]
-			if step == 5 { // the box of the EULA
+			if step == 6 { // the box of the EULA
 				first = map[string]string{"en": "Space mark", "es": "Space marcar"}[lang]
 			}
 			bar(o, stepText(lang, step), first, w["leave"])
-			if step < 5 {
+			if step < 6 {
 				o.keys("enter")
 			}
 		}
@@ -127,7 +127,7 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 
 func stepText(lang string, n int) string {
 	return map[string][]string{
-		"en": {"", "Step 1 of 5", "Step 2 of 5", "Step 3 of 5", "Step 4 of 5", "Step 5 of 5"},
-		"es": {"", "Paso 1 de 5", "Paso 2 de 5", "Paso 3 de 5", "Paso 4 de 5", "Paso 5 de 5"},
+		"en": {"", "Step 1 of 6", "Step 2 of 6", "Step 3 of 6", "Step 4 of 6", "Step 5 of 6", "Step 6 of 6"},
+		"es": {"", "Paso 1 de 6", "Paso 2 de 6", "Paso 3 de 6", "Paso 4 de 6", "Paso 5 de 6", "Paso 6 de 6"},
 	}[lang][n]
 }

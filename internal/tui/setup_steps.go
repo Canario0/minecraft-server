@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strconv"
@@ -190,7 +191,7 @@ func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 	case hidden:
 	case f.kind == fieldList:
 		hints = append(hints, enter(next), way, setupKeys.hint(setupToggle, m.p.T("tui.popup.choose")))
-	case f.kind == fieldSlider:
+	case f.kind == fieldSlider, f.kind == fieldEvery, f.kind == fieldKeep:
 		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept(), way,
 			setupKeys.hint(setupNext, next)) // the way on is named already
 	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA: // Enter marks it too
@@ -318,6 +319,8 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 		title, step = m.p.T("tui.setup.memory"), m.memoryStep(w)
 	case stepAccess:
 		title, step = m.p.T("tui.setup.access"), m.accessStep(w)
+	case stepBackups:
+		title, step = m.p.T("tui.backups"), m.backupsStep(w)
 	default:
 		title, step = m.p.T("tui.setup.summary"), m.summaryStep(w)
 	}
@@ -686,7 +689,7 @@ func (m *model) summaryStep(w int) (b block) {
 	o := m.ob
 	f := o.focused(m)
 	b.add(m.p.T("tui.setup.plan"), "")
-	labels := []string{m.p.T("tui.setup.server"), m.p.T("tui.setup.access"), m.p.T("tui.setup.mode"), "Java", m.p.T("tui.setup.memory")}
+	labels := []string{m.p.T("tui.setup.server"), m.p.T("tui.setup.access"), m.p.T("tui.setup.mode"), "Java", m.p.T("tui.setup.memory"), m.p.T("tui.backups")}
 	size := 0
 	for _, l := range labels {
 		size = max(size, width(l))
@@ -704,7 +707,7 @@ func (m *model) summaryStep(w int) (b block) {
 	plainStyle := lipgloss.NewStyle()
 	gb := strconv.Itoa(o.memory)
 	if !o.moved && o.base != nil {
-		gb = present.Gigabytes(m.p, memoryOf(o.base.MemoryDefault))
+		gb = present.Gigabytes(m.p, memoryOf(cmp.Or(o.memNow, o.base.MemoryDefault)))
 	}
 	if m.recovering() {
 		server := m.p.T("tui.setup.the_server")
@@ -747,6 +750,7 @@ func (m *model) summaryStep(w int) (b block) {
 		mode = m.p.T("tui.setup.yes")
 	}
 	line(labels[2], mode, plainStyle)
+	line(labels[5], m.backupsLine(), plainStyle)
 	switch {
 	case p == nil:
 		line(labels[3], "…", m.look.dim)

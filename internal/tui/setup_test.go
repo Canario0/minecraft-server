@@ -20,6 +20,7 @@ import (
 func newSetupService() *service {
 	s := newService()
 	s.st = api.Status{Phase: "stopped", Since: time.Now(), Setup: api.SetupNew, Version: "1.0.0"}
+	s.fake().item("server.memory").Value = "14G" // no config.toml yet: the default of the machine
 	return s
 }
 
@@ -47,16 +48,18 @@ func (r *rig) toEnd() {
 // toSummary goes through every step with what each has chosen.
 func (r *rig) toSummary() {
 	r.t.Helper()
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("enter")
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	r.shows("Recommended. The latest stable.")
 	r.keys("enter")
-	r.stepOf(3, 5)
+	r.stepOf(3, 6)
 	r.keys("enter")
-	r.stepOf(4, 5)
+	r.stepOf(4, 6)
 	r.keys("enter")
-	r.stepOf(5, 5)
+	r.stepOf(5, 6)
+	r.keys("enter")
+	r.stepOf(6, 6)
 	r.shows("already installed")
 }
 
@@ -72,13 +75,13 @@ func (r *rig) setups(s *service) int {
 	return n
 }
 
-var usualRequest = api.SetupRequest{Loader: "fabric", Version: "26.3", Memory: "14G", AcceptEULA: true}
+var usualRequest = api.SetupRequest{Loader: "fabric", Version: "26.3", AcceptEULA: true}
 
 func TestOnboardingSteps(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("mcsctl  Let's set up your server", "● ○ ○ ○ ○   Step 1 of 5", "Server type", "● Fabric", "Recommended.", "○ Paper", "○ Vanilla",
+	r.shows("mcsctl  Let's set up your server", "● ○ ○ ○ ○ ○   Step 1 of 6", "Server type", "● Fabric", "Recommended.", "○ Paper", "○ Vanilla",
 		"It cannot be changed once the world is created.")
 	r.toSummary()
 	r.shows("✓ ✓ ✓ ✓ ●", "Fabric 26.3, 14 GB of memory", "Only invited", "25, already installed", "☐ I accept the Minecraft EULA",
@@ -109,7 +112,7 @@ func TestNothingBeforeInstall(t *testing.T) {
 		t.Errorf("%d setups", n)
 	}
 	for _, c := range s.all() {
-		if !strings.HasPrefix(c, "status") && !strings.HasPrefix(c, "options") && !strings.HasPrefix(c, "plan") {
+		if !strings.HasPrefix(c, "status") && !strings.HasPrefix(c, "options") && !strings.HasPrefix(c, "settings") && !strings.HasPrefix(c, "plan") {
 			t.Errorf("%q before the setup was confirmed: %v", c, s.all())
 		}
 	}
@@ -137,23 +140,23 @@ func TestEscGoesBack(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("esc")
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	if r.quit || r.m.screen != onboarding {
 		t.Fatal("Esc left the first step")
 	}
 	r.keys("enter")
 	r.shows("26.2")
 	r.keys("down", "enter")
-	r.stepOf(3, 5)
+	r.stepOf(3, 6)
 	r.keys("esc")
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	r.shows("● 26.2")
 	r.keys("esc")
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("esc", "esc")
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	if r.quit {
 		t.Error("Esc left")
 	}
@@ -170,19 +173,19 @@ func TestVersionWithoutLoader(t *testing.T) {
 		return api.SetupPlan{Loader: loader, Version: version, JavaMajor: 25, JavaFound: true}, nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("enter")
 	r.shows("26.1")
 	r.keys("down", "down", "enter")
 	r.shows("404")
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	if s.called("plan fabric 26.1 false") != 1 {
 		t.Errorf("%v", s.all())
 	}
 	r.keys("up", "enter")
-	r.stepOf(3, 5)
-	r.keys("enter", "enter")
-	r.stepOf(5, 5)
+	r.stepOf(3, 6)
+	r.keys("enter", "enter", "enter")
+	r.stepOf(6, 6)
 	r.shows("Fabric 26.2")
 }
 
@@ -190,28 +193,32 @@ func TestAdminValidation(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("enter")
 	r.shows("Recommended. The latest stable.")
 	r.keys("enter")
-	r.stepOf(3, 5)
+	r.stepOf(3, 6)
 	r.keys("enter")
-	r.stepOf(4, 5)
+	r.stepOf(4, 6)
 	r.shows("Whoever is in the minecraft group controls the whole server.", "Hardcore mode")
 	r.keys("down", "down") // past the two options, to the name
 	r.types("a b")
 	r.keys("enter")
 	r.shows("3 to 16 letters")
-	r.stepOf(4, 5)
+	r.stepOf(4, 6)
 	r.keys("backspace", "backspace", "backspace")
 	r.keys("enter")
-	r.stepOf(5, 5)
-	r.keys("esc")
-	r.stepOf(4, 5)
+	r.stepOf(5, 6)
+	r.keys("enter")
+	r.stepOf(6, 6)
+	r.keys("esc", "esc")
+	r.stepOf(4, 6)
 	r.keys("down", "down")
 	r.types("Pepe_1")
 	r.keys("down", "enter", "up", "enter") // Enter marks the box, as Space does; on the name it goes on
-	r.stepOf(5, 5)
+	r.stepOf(5, 6)
+	r.keys("enter")
+	r.stepOf(6, 6)
 	r.shows("admin: Pepe_1", "Yes: whoever dies")
 	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
@@ -228,12 +235,12 @@ func TestOnboardingMouse(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("○ Paper")
 	r.click("Paper") // as the focus and Enter: it is chosen and it goes on
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	r.shows("Recommended")
 	r.keys("enter")
-	r.stepOf(3, 5)
-	r.keys("enter", "enter")
-	r.stepOf(5, 5)
+	r.stepOf(3, 6)
+	r.keys("enter", "enter", "enter")
+	r.stepOf(6, 6)
 	r.shows("Paper 26.3")
 	r.click("Install")
 	if n := r.setups(s); n != 0 {
@@ -241,15 +248,15 @@ func TestOnboardingMouse(t *testing.T) {
 	}
 	r.click("I accept")
 	r.shows("☑ I accept")
-	r.click("Back")
-	r.stepOf(4, 5)
+	r.click(" Back ") // Backups is in the summary too
+	r.stepOf(5, 6)
 	// Without the mouse, the keys do it all.
 	r.keys("ctrl+t")
 	if r.m.mouse {
 		t.Fatal("the mouse is still on")
 	}
 	r.keys("enter")
-	r.stepOf(5, 5)
+	r.stepOf(6, 6)
 	r.keys("tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
@@ -276,20 +283,20 @@ func TestOnboardingOffline(t *testing.T) {
 		return o, nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("enter")
 	r.shows("✗ The versions of Fabric could not be listed", "503", "Try again")
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	asked := s.called("options fabric false")
 	r.keys("enter")
 	r.until("asked again", func() bool { return s.called("options fabric false") > asked && r.m.ob.list() != nil })
 	r.shows("Try again")
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	down.Store(false)
 	r.keys("enter")
 	r.shows("● 26.3", "Recommended. The latest stable.")
 	r.keys("enter")
-	r.stepOf(3, 5)
+	r.stepOf(3, 6)
 	if n := s.setupCalls(); n != 0 {
 		t.Error("a setup")
 	}
@@ -299,7 +306,7 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("enter")
 	r.shows("☐ Include test versions")
 	r.toEnd()
@@ -317,23 +324,23 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter") // Cancel
 	r.hides("Test versions can have bugs")
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	r.pass(time.Second)
 	r.keys("enter")
 	r.shows("Use it")
 	r.keys("esc")
 	r.hides("Use it")
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	r.pass(time.Second)
 	r.keys("enter")
 	r.shows("Use it")
 	r.keys("right")
 	r.pass(time.Second)
 	r.keys("enter")
-	r.stepOf(3, 5)
+	r.stepOf(3, 6)
 	r.pass(time.Second) // the Enter of the pop-up does not go on to the next step
-	r.keys("enter", "enter")
-	r.stepOf(5, 5)
+	r.keys("enter", "enter", "enter")
+	r.stepOf(6, 6)
 	r.shows("Fabric 26.4-rc-1, 14 GB of memory · test version")
 	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
@@ -382,7 +389,7 @@ func TestOnboardingProgress(t *testing.T) {
 			}
 			r.shows("✗ Putting the files in place", "✗ The installation has failed", "Port 25565", "Ctrl+C quit")
 			r.keys("enter")
-			r.stepOf(5, 5)
+			r.stepOf(6, 6)
 			r.shows("Install")
 			r.keys("ctrl+c")
 			r.until("it leaves", func() bool { return r.quit })
@@ -418,7 +425,7 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	other.st.Configured, other.st.Loader, other.st.GameVersion = true, "fabric", "26.3"
 	again := newRig(t, other, "en", 80, 24)
 	again.shows("Installing, asked by pepe", "It goes on in the service even if you close this.")
-	if again.says("Step 1 of 5") || again.says("There is already a server") {
+	if again.says("Step 1 of 6") || again.says("There is already a server") {
 		t.Errorf("%s", again.text())
 	}
 	other.change(func() { other.st.Operation, other.st.Setup = nil, "" })
@@ -433,19 +440,21 @@ func TestOnboardingSmallTerminal(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.fits(80, 24)
 	r.keys("enter")
 	r.shows("Recommended. The latest stable.")
 	r.fits(80, 24)
 	r.keys("enter")
-	r.stepOf(3, 5)
+	r.stepOf(3, 6)
 	r.fits(80, 24)
 	r.keys("enter")
-	r.stepOf(4, 5)
+	r.stepOf(4, 6)
 	r.fits(80, 24)
 	r.keys("enter")
-	r.stepOf(5, 5)
+	r.stepOf(5, 6)
+	r.keys("enter")
+	r.stepOf(6, 6)
 	r.fits(80, 24)
 	x, y := r.find("Install")
 	r.keys("space", "tab")
@@ -487,7 +496,7 @@ func TestOnboardingNoColor(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("Step 1 of 5")
+	r.shows("Step 1 of 6")
 	if !colour.MatchString(r.raw()) {
 		t.Fatal("there are no colours to take away")
 	}
@@ -511,14 +520,16 @@ func TestOnboardingNoColor(t *testing.T) {
 	check()
 	r.toStart()
 	r.keys("enter")
-	r.stepOf(3, 5)
+	r.stepOf(3, 6)
 	r.shows("[●]")
 	check()
 	r.keys("enter")
-	r.stepOf(4, 5)
+	r.stepOf(4, 6)
 	check()
 	r.keys("enter")
-	r.stepOf(5, 5)
+	r.stepOf(5, 6)
+	r.keys("enter")
+	r.stepOf(6, 6)
 	r.shows("[☐ I accept the Minecraft EULA]")
 	check()
 	r.keys("tab")
@@ -533,19 +544,21 @@ func TestOnboardingSpanish(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "es", 80, 24)
-	r.shows("mcsctl  Vamos a preparar tu servidor", "Paso 1 de 5", "Tipo de servidor", "¿Qué servidor quieres?",
+	r.shows("mcsctl  Vamos a preparar tu servidor", "Paso 1 de 6", "Tipo de servidor", "¿Qué servidor quieres?",
 		"● Fabric", "Recomendado. Para añadir mods y mejorar el rendimiento.", "Para usar plugins. No admite mods de Fabric.",
 		"El juego original, sin añadidos.", "No se podrá cambiar después con el mundo ya creado.", "salir sin cambios")
 	r.keys("enter")
-	r.shows("Paso 2 de 5", "¿Qué versión de Minecraft?", "Recomendada. La última estable.",
+	r.shows("Paso 2 de 6", "¿Qué versión de Minecraft?", "Recomendada. La última estable.",
 		"Los jugadores tienen que usar la misma versión.", "mcsctl nunca la cambiará sin que lo pidas.", "Incluir versiones de prueba")
 	r.keys("enter")
-	r.shows("Paso 3 de 5", "¿Cuánta memoria puede usar el servidor?", "Tu máquina tiene 16 GB. Dejamos 2 GB para el sistema.")
+	r.shows("Paso 3 de 6", "¿Cuánta memoria puede usar el servidor?", "Tu máquina tiene 16 GB. Dejamos 2 GB para el sistema.")
 	r.keys("enter")
-	r.shows("Paso 4 de 5", "¿Quién puede entrar?", "Solo quien yo invite", "(whitelist)", "Cualquiera que tenga la dirección",
+	r.shows("Paso 4 de 6", "¿Quién puede entrar?", "Solo quien yo invite", "(whitelist)", "Cualquiera que tenga la dirección",
 		"Tu nombre en Minecraft, para ser administrador", "Modo extremo (hardcore)", "Quien esté en el grupo minecraft controla el servidor entero.")
 	r.keys("enter")
-	r.shows("Paso 5 de 5", "Esto es lo que vamos a hacer:", "Fabric 26.3, 14 GB de memoria", "Acepto la EULA de Minecraft",
+	r.shows("Paso 5 de 6", "¿Cada cuánto se copia el mundo?", "Hacer un backup cada", "‹ 1 d ›", "Guardar los últimos", "‹ 3 ›")
+	r.keys("enter")
+	r.shows("Paso 6 de 6", "Esto es lo que vamos a hacer:", "Fabric 26.3, 14 GB de memoria", "Acepto la EULA de Minecraft",
 		"Hasta aquí no se ha descargado ni creado nada.", "Atrás", "Instalar")
 }
 
@@ -572,7 +585,7 @@ func TestForeignAndRecover(t *testing.T) {
 	}
 	// Once the files are gone, it goes on by itself.
 	s.change(func() { s.st.Setup = api.SetupNew })
-	r.shows("Step 1 of 5")
+	r.shows("Step 1 of 6")
 
 	s = newSetupService()
 	s.st = newService().st // it runs without its settings
@@ -682,7 +695,7 @@ func TestOnboardingFocusInSight(t *testing.T) {
 		sees("Back", "Enter back")
 		r.keys("shift+tab", "shift+tab") // from the buttons, back to the step
 		sees("☐ I", "Space mark")
-		r.keys("esc") // the step before
+		r.keys("esc", "esc") // two steps before
 		if r.m.ob.step != 3 {
 			t.Fatalf("%dx%d: on step %d", w, h, r.m.ob.step+1)
 		}
@@ -705,12 +718,12 @@ func TestOnboardingFocusInSight(t *testing.T) {
 func TestOnboardingAt40x10(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
-		"en": {"Step 5 of 5", "Enter install", "Ctrl+C quit"},
-		"es": {"Paso 5 de 5", "Enter instalar", "Ctrl+C salir"},
+		"en": {"Step 6 of 6", "Enter install", "Ctrl+C quit"},
+		"es": {"Paso 6 de 6", "Enter instalar", "Ctrl+C salir"},
 	} {
 		s := newSetupService()
 		r := newRig(t, s, lang, 40, 10)
-		for step := 1; step <= 4; step++ {
+		for step := 1; step <= 5; step++ {
 			r.shows(stepText(lang, step))
 			r.fits(40, 10)
 			r.pass(time.Second)
@@ -749,8 +762,8 @@ func TestOnboardingTooSmall(t *testing.T) {
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	r.shows("☐ I accept")
 	// On the step of the name, nothing is written either.
-	r.keys("esc")
-	r.stepOf(4, 5)
+	r.keys("esc", "esc")
+	r.stepOf(4, 6)
 	r.keys("down", "down")
 	r.send(tea.WindowSizeMsg{Width: 10, Height: 5})
 	r.text()
@@ -814,9 +827,9 @@ func TestPageMovesTheFocus(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 40, 10)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("enter")
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	choice := r.m.ob.choice
 	for range 2 { // three fields down, of two a page
 		r.keys("pgdown")
@@ -878,12 +891,12 @@ func TestInstalledAt40x10(t *testing.T) {
 	for _, click := range []bool{false, true} {
 		s := newSetupService()
 		r := newRig(t, s, "en", 40, 10)
-		for step := 1; step <= 4; step++ {
+		for step := 1; step <= 5; step++ {
 			r.shows(stepText("en", step))
 			r.pass(time.Second)
 			r.keys("enter")
 		}
-		r.shows(stepText("en", 5))
+		r.shows(stepText("en", 6))
 		r.keys("space", "tab")
 		r.pass(time.Second)
 		r.keys("enter")
@@ -961,9 +974,9 @@ func TestFocusWaitsForTheList(t *testing.T) {
 		return usualOptions(loader, unstable), nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("down", "enter") // Paper, whose versions are not known yet
-	r.stepOf(2, 5)
+	r.stepOf(2, 6)
 	if r.m.ob.list() != nil {
 		t.Fatal("the versions are there already")
 	}
@@ -1058,12 +1071,12 @@ func TestBarWhileScrolledAway(t *testing.T) {
 		t.Errorf("step 5: %q", got)
 	}
 	r.keys("esc") // only brings the focus back
-	if r.m.ob.step != 4 {
+	if r.m.ob.step != 5 {
 		t.Errorf("Esc went to step %d", r.m.ob.step+1)
 	}
 
 	r = newRig(t, newSetupService(), "en", 40, 10)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	for range 10 {
 		r.keys("down")
 	}
@@ -1078,20 +1091,20 @@ func TestBackSaysItOnce(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "es", 80, 24)
-	for n := range 4 {
+	for n := range 5 {
 		r.until(fmt.Sprint("step ", n+1), func() bool {
 			return r.m.ob != nil && r.m.ob.base != nil && r.m.ob.step == n && r.m.ob.list() != nil && r.m.ob.planning == nil
 		})
 		r.keys("enter")
 	}
-	r.until("step 5", func() bool { return r.m.ob.step == 4 })
+	r.until("step 6", func() bool { return r.m.ob.step == 5 })
 	r.keys("tab")
 	r.shows("Enter instalar", "Esc paso anterior")
 	r.keys("tab")
 	r.shows("Enter atrás", "Esc paso anterior")
 	r.hides("volver")
 	r.keys("esc") // from the buttons too, the step before
-	if r.m.ob.step != 3 {
+	if r.m.ob.step != 4 {
 		t.Errorf("on step %d", r.m.ob.step+1)
 	}
 }
@@ -1102,7 +1115,7 @@ func TestNameNeverTraps(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, newSetupService(), "en", 80, 24)
 	r.toSummary()
-	r.keys("esc", "down", "down")
+	r.keys("esc", "esc", "down", "down")
 	r.types("steve")
 	r.keys("home", "x")
 	if v := r.m.ob.admin.Value(); v != "xsteve" {
@@ -1146,15 +1159,146 @@ func TestJavaHintCannotControlTheTerminal(t *testing.T) {
 		return api.SetupPlan{Loader: loader, Version: version, JavaMajor: 25, JavaHint: "sudo apt install \x1b_evil\x1b\\openjdk-25-jre-headless"}, nil
 	}
 	r := newRig(t, s, "en", 100, 30)
-	r.stepOf(1, 5)
+	r.stepOf(1, 6)
 	r.keys("enter", "enter")
-	r.stepOf(3, 5)
+	r.stepOf(3, 6)
 	r.keys("enter")
-	r.stepOf(4, 5)
+	r.stepOf(4, 6)
 	r.keys("enter")
-	r.stepOf(5, 5)
+	r.stepOf(5, 6)
+	r.keys("enter")
+	r.stepOf(6, 6)
 	r.shows("install it with: sudo apt install openjdk-25-jre-headless")
 	if strings.Contains(r.raw(), "\x1b_") {
 		t.Errorf("an APC reaches the terminal: %q", r.raw())
 	}
+}
+
+// toBackups goes through the steps before the one of the backups.
+func (r *rig) toBackups() {
+	r.t.Helper()
+	r.until("the settings", func() bool { return r.m.ob != nil && r.m.ob.memNow != "" })
+	for step := 1; step <= 4; step++ {
+		r.stepOf(step, 6)
+		r.pass(time.Second)
+		r.keys("enter")
+	}
+	r.stepOf(5, 6)
+}
+
+func TestOnboardingBackupsStep(t *testing.T) {
+	t.Parallel()
+	for _, size := range [][2]int{{80, 24}, {40, 10}} {
+		w, h := size[0], size[1]
+		s := newSetupService()
+		r := newRig(t, s, "en", w, h)
+		r.toBackups()
+		r.shows("Make a backup every", "‹ 1 d ›")
+		r.fits(w, h)
+		r.keys("right")
+		r.shows("‹ 2 d ›")
+		r.keys("left", "left")
+		r.shows("‹ 12 h ›")
+		r.keys("left", "left", "left") // not past the first
+		r.shows("‹ 6 h ›")
+		r.keys("down")
+		r.shows("Keep the last", "‹ 3 ›")
+		r.keys("left", "left", "left") // not below 1
+		r.shows("‹ 1 ›")
+		r.keys("up", "right", "right", "right", "right") // 2 d, then never
+		r.shows("‹ Never ›")
+		r.hides("Keep the last")
+		r.fits(w, h)
+		r.keys("enter")
+		r.stepOf(6, 6)
+		r.shows("Only when you ask")
+		r.keys("esc", "esc")
+		r.shows("Who can join?")
+		r.keys("enter", "enter")
+		r.stepOf(6, 6)
+		r.keys("space", "tab")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("the setup", func() bool { return s.setupCalls() == 1 })
+		want := usualRequest
+		want.BackupsEvery = "0s"
+		if got := s.requests(); got[0] != want {
+			t.Errorf("%dx%d: %+v", w, h, got[0])
+		}
+	}
+}
+
+func TestOnboardingBackupsChoices(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	r := newRig(t, s, "en", 80, 24)
+	r.toBackups()
+	r.keys("left", "down", "right", "right", "right", "right") // 12 h, and 7
+	r.keys("enter")
+	r.shows("Backups", "Every 12 h, 7 kept")
+	r.keys("space", "tab")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("the setup", func() bool { return s.setupCalls() == 1 })
+	got := s.requests()[0]
+	if got.BackupsEvery != "12h" || got.BackupsKeep == nil || *got.BackupsKeep != 7 {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The steps of memory and backups begin with what config.toml has, and what is not
+// changed is not asked.
+func TestOnboardingStartsFromTheConfig(t *testing.T) {
+	t.Parallel()
+	for _, change := range []bool{false, true} {
+		s := newSetupService()
+		s.settings(func(f *settingsFake) {
+			f.item("server.memory").Value, f.item("backups.every").Value, f.item("backups.keep_automatic").Value = "6G", "12h", "7"
+		})
+		r := newRig(t, s, "en", 80, 24)
+		r.until("the settings", func() bool { return r.m.ob != nil && r.m.ob.memNow == "6G" })
+		r.stepOf(1, 6)
+		r.keys("enter")
+		r.keys("enter")
+		r.shows("6 GB")
+		r.keys("enter", "enter")
+		r.stepOf(5, 6)
+		r.shows("‹ 12 h ›", "‹ 7 ›")
+		if change {
+			r.keys("right")
+			r.shows("‹ 1 d ›")
+		}
+		r.keys("enter")
+		r.shows("6 GB")
+		r.keys("space", "tab")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("the setup", func() bool { return s.setupCalls() == 1 })
+		want := api.SetupRequest{Loader: "fabric", Version: "26.3", AcceptEULA: true}
+		if change {
+			want.BackupsEvery = "24h"
+		}
+		if got := s.requests(); got[0] != want {
+			t.Errorf("changed %v: %+v", change, got[0])
+		}
+	}
+}
+
+// A time that config.toml has and the arrows do not go through is one of the choices.
+func TestOnboardingKeepsAnOddConfig(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.settings(func(f *settingsFake) {
+		f.item("backups.every").Value, f.item("backups.keep_automatic").Value = "5h", "50"
+	})
+	r := newRig(t, s, "en", 80, 24)
+	r.until("the settings", func() bool { return r.m.ob != nil && r.m.ob.backups.everyNow == 5*time.Hour })
+	r.toBackups()
+	r.shows("‹ 5 h ›", "‹ 50 ›")
+	r.keys("right")
+	r.shows("‹ 6 h ›")
+	r.keys("left", "left")
+	r.shows("‹ 5 h ›")
+	r.keys("down", "right")
+	r.shows("‹ 50 ›")
 }

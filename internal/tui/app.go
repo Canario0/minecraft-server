@@ -323,6 +323,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.settings.update(m, msg)
 	case backupsMsg, keptMsg, deletedMsg, freedMsg, backupCancelMsg:
 		return m.backups.update(m, msg)
+	case configMsg:
+		if m.ob != nil {
+			m.ob.gotConfig(msg)
+		}
 	case optionsMsg:
 		if m.ob != nil {
 			return m.ob.gotOptions(m, msg)
