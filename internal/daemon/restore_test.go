@@ -1004,7 +1004,7 @@ func (m *machine) playedOn(config string) *running {
 	return r
 }
 
-func TestRestoreChecksTheBackupsFolderBeforeStopping(t *testing.T) {
+func TestRestoreRefusesAnUnwritableFolderBeforeStopping(t *testing.T) {
 	t.Parallel()
 	notAsRoot(t)
 	m := newMachine(t)
