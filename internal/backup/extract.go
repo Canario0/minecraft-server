@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -30,6 +31,10 @@ var (
 	maxLinks   = 100_000
 )
 
+// maxName is the most bytes that the name of an entry, or the target of a link, may have:
+// PATH_MAX of Linux. It bounds what the checker keeps by bytes too.
+const maxName = 4096
+
 // checker tells which entries of an archive are safe to extract. It keeps the links seen,
 // to refuse what would be written through one.
 type checker struct {
@@ -45,8 +50,15 @@ func (c *checker) check(hdr *tar.Header) (string, error) {
 		return "", corrupt(c.archive, errors.New("too many entries"))
 	}
 	name := hdr.Name
-	if name == "" || strings.ContainsRune(name, 0) || path.IsAbs(name) {
+	if name == "" || len(name) > maxName || len(hdr.Linkname) > maxName || strings.ContainsRune(name, 0) || path.IsAbs(name) {
 		return "", unsafeEntry(name)
+	}
+	// archive/tar turns a sparse entry into a regular one of its full size, holes as
+	// zeros: a few bytes of archive could write any amount. Write never makes them.
+	for k := range hdr.PAXRecords {
+		if strings.HasPrefix(k, "GNU.sparse.") {
+			return "", unsafeEntry(name)
+		}
 	}
 	clean := path.Clean(name)
 	if !local(clean) {
@@ -198,7 +210,7 @@ func Check(ctx context.Context, archive string, want Info) (Verified, error) {
 				}
 			default:
 				if hdr.Typeflag == tar.TypeReg && !skipped(clean) {
-					content += hdr.Size
+					content = addSaturating(content, hdr.Size)
 				}
 				if path.Base(clean) == "level.dat" {
 					levels[clean] = hdr.Typeflag == tar.TypeReg
@@ -238,6 +250,14 @@ func Check(ctx context.Context, archive string, want Info) (Verified, error) {
 		}
 	}
 	return Verified{SHA256: sum, Content: content}, nil
+}
+
+// addSaturating is a+b for sizes, which are never negative, or MaxInt64 if that is more.
+func addSaturating(a, b int64) int64 {
+	if b > math.MaxInt64-a {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 // Extract writes the gzip file archive into dir, which must exist and be empty. It leaves

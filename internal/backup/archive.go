@@ -32,12 +32,12 @@ func Measure(ctx context.Context, src Source) (int64, error) {
 	}
 	defer w.root.Close()
 	var total int64
-	err = w.walk(".", nil, func(rel string, fi fs.FileInfo) error {
+	err = w.walk(w.root, ".", func(p place, fi fs.FileInfo) error {
 		switch {
 		case fi.Mode().IsRegular():
 			total += fi.Size()
 		case fi.Mode()&fs.ModeSymlink != 0:
-			if _, err := w.link(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if _, err := w.link(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
@@ -85,11 +85,11 @@ func write(ctx context.Context, w io.Writer, src Source, info Info, progress Pro
 		sizes:    map[string]int64{},
 		attempts: map[string]int{},
 	}
-	err = wk.walk(".", nil, a.add, a.vanished)
+	err = wk.walk(wk.root, ".", a.add, a.vanished)
 	for len(a.again) > 0 && err == nil {
 		rel := a.again[0]
 		a.again = a.again[1:]
-		err = a.file(rel)
+		err = a.file(place{wk.root, rel, rel}) // from the top: its folder is not open now
 	}
 	if err == nil {
 		err = ctx.Err()
@@ -167,12 +167,13 @@ func (a *writer) header(hdr *tar.Header) error {
 	return a.tw.WriteHeader(hdr)
 }
 
-func (a *writer) add(rel string, fi fs.FileInfo) error {
+func (a *writer) add(p place, fi fs.FileInfo) error {
+	rel := p.rel
 	switch mode := fi.Mode(); {
 	case mode.IsDir():
 		return a.header(&tar.Header{Name: rel + "/", Typeflag: tar.TypeDir, Mode: int64(mode.Perm()), ModTime: fi.ModTime()})
 	case mode&fs.ModeSymlink != 0:
-		target, err := a.link(rel)
+		target, err := a.link(p)
 		if errors.Is(err, fs.ErrNotExist) {
 			a.vanished(rel)
 			return nil
@@ -182,18 +183,19 @@ func (a *writer) add(rel string, fi fs.FileInfo) error {
 		}
 		return a.header(&tar.Header{Name: rel, Typeflag: tar.TypeSymlink, Linkname: target, Mode: 0o777, ModTime: fi.ModTime()})
 	case mode.IsRegular():
-		return a.file(rel)
+		return a.file(p)
 	}
 	return nil // FIFOs, sockets and devices are left out
 }
 
 // file adds the regular file rel, and queues it to be added again if it changed meanwhile.
 // A hard link is a file like any other.
-func (a *writer) file(rel string) error {
+func (a *writer) file(p place) error {
+	rel := p.rel
 	if err := a.ctx.Err(); err != nil {
 		return err
 	}
-	seen, err := a.root.Lstat(rel)
+	seen, err := p.dir.Lstat(p.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		a.vanished(rel)
 		return nil
@@ -210,14 +212,14 @@ func (a *writer) file(rel string) error {
 	}
 	// os.Root follows a link here despite O_NOFOLLOW (never out of the folder): the
 	// comparison with seen below is what tells.
-	f, err := a.root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := p.dir.OpenFile(p.name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		a.vanished(rel)
 		return nil
 	}
 	if err != nil {
 		// A link that leaves the folder, put there since Lstat, cannot be opened.
-		if now, lerr := a.root.Lstat(rel); lerr != nil || !same(seen, now) {
+		if now, lerr := p.dir.Lstat(p.name); lerr != nil || !same(seen, now) {
 			a.changed(rel)
 			return nil
 		}
@@ -248,7 +250,7 @@ func (a *writer) file(rel string) error {
 	if a.copied != nil {
 		a.copied(rel)
 	}
-	after, err := a.root.Lstat(rel)
+	after, err := p.dir.Lstat(p.name)
 	if err != nil { // gone after it was copied whole: the entry stands
 		return nil
 	}
@@ -362,33 +364,24 @@ func newWalker(ctx context.Context, dir string) (*walker, error) {
 	return &walker{ctx: ctx, dir: abs, real: real, root: root}, nil
 }
 
-// walk calls visit for each folder, regular file and link below rel, a folder before what
-// it holds, in the order of their names. seen is what Lstat said of rel, nil for the top.
-// What disappears before it is looked at, or a folder swapped since Lstat, goes to
-// vanished. At the top it leaves out Excluded and ArchiveManifest.
-func (w *walker) walk(rel string, seen fs.FileInfo, visit func(rel string, fi fs.FileInfo) error, vanished func(rel string)) error {
-	if w.beforeOpen != nil && seen != nil {
-		w.beforeOpen(rel)
-	}
-	// os.Root follows a link here despite O_NOFOLLOW (never out of the folder): the
-	// comparison with seen below is what tells.
-	d, err := w.root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
-	if err != nil && seen != nil {
-		if now, lerr := w.root.Lstat(rel); lerr != nil || !same(seen, now) {
-			vanished(rel) // gone, or swapped for something else
-			return nil
-		}
-	}
+// place is an entry of the server folder: its name in the folder dir, which is open, and
+// its path from the top, rel.
+type place struct {
+	dir  *os.Root
+	name string
+	rel  string
+}
+
+// walk calls visit for each folder, regular file and link in dir, whose path is rel, and
+// below it, a folder before what it holds, in the order of their names. Each folder is
+// opened as a root of its own, so what is below it is read from it even if a folder above
+// is swapped for a link meanwhile. What disappears before it is looked at, or a folder
+// swapped since Lstat, goes to vanished. At the top it leaves out Excluded and
+// ArchiveManifest.
+func (w *walker) walk(dir *os.Root, rel string, visit func(p place, fi fs.FileInfo) error, vanished func(rel string)) error {
+	d, err := dir.Open(".")
 	if err != nil {
 		return cannotRead(rel, err)
-	}
-	if seen != nil {
-		now, err := d.Stat()
-		if err != nil || !same(seen, now) { // swapped for a link, maybe
-			d.Close()
-			vanished(rel)
-			return nil
-		}
 	}
 	names, err := d.Readdirnames(-1)
 	d.Close()
@@ -403,20 +396,20 @@ func (w *walker) walk(rel string, seen fs.FileInfo, visit func(rel string, fi fs
 		if rel == "." && (name == ArchiveManifest || slices.Contains(Excluded, name)) {
 			continue
 		}
-		child := path.Join(rel, name)
-		fi, err := w.root.Lstat(child)
+		p := place{dir, name, path.Join(rel, name)}
+		fi, err := dir.Lstat(name)
 		if errors.Is(err, fs.ErrNotExist) {
-			vanished(child)
+			vanished(p.rel)
 			continue
 		}
 		if err != nil {
-			return cannotRead(child, err)
+			return cannotRead(p.rel, err)
 		}
-		if err := visit(child, fi); err != nil {
+		if err := visit(p, fi); err != nil {
 			return err
 		}
 		if fi.IsDir() {
-			if err := w.walk(child, fi, visit, vanished); err != nil {
+			if err := w.descend(p, fi, visit, vanished); err != nil {
 				return err
 			}
 		}
@@ -424,13 +417,37 @@ func (w *walker) walk(rel string, seen fs.FileInfo, visit func(rel string, fi fs
 	return nil
 }
 
+// descend walks the folder p, which Lstat saw as seen.
+func (w *walker) descend(p place, seen fs.FileInfo, visit func(p place, fi fs.FileInfo) error, vanished func(rel string)) error {
+	if w.beforeOpen != nil {
+		w.beforeOpen(p.rel)
+	}
+	// os.Root follows a link here (never out of dir): the comparison with seen is what
+	// tells.
+	sub, err := p.dir.OpenRoot(p.name)
+	if err != nil {
+		if now, lerr := p.dir.Lstat(p.name); lerr != nil || !same(seen, now) {
+			vanished(p.rel) // gone, or swapped for something else
+			return nil
+		}
+		return cannotRead(p.rel, err)
+	}
+	defer sub.Close()
+	if now, err := sub.Stat("."); err != nil || !same(seen, now) { // swapped for a link, maybe
+		vanished(p.rel)
+		return nil
+	}
+	return w.walk(sub, p.rel, visit, vanished)
+}
+
 // link is the target of the link rel as the archive keeps it, or else
 // backup.link_outside. Where it goes is worked out from the folder of the link, by the
 // path alone, and must be inside the server folder, whether by its absolute path or by
 // the real one. What is kept is that place, relative to the folder of the link and
 // cleaned, so ".." comes only at its start, as Extract wants.
-func (w *walker) link(rel string) (string, error) {
-	target, err := w.root.Readlink(rel)
+func (w *walker) link(p place) (string, error) {
+	rel := p.rel
+	target, err := p.dir.Readlink(p.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}

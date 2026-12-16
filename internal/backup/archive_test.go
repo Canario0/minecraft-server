@@ -628,3 +628,33 @@ func TestLinksAreKeptCleaned(t *testing.T) {
 		t.Fatal("world/z does not lead to sub/z")
 	}
 }
+
+// Each folder is read from the folder that was opened, so swapping a folder above for a
+// link midway does not change what is read below it.
+func TestParentSwappedForALink(t *testing.T) {
+	dir := tree(t, map[string]string{"world/level.dat": "level", "world/a/f1": "1", "world/a/f2": "mine", "other/f2": "other"})
+	swapped := false
+	path, _, err := archiveHooked(t, Source{Dir: dir, World: "world"}, func(rel string) {
+		if rel == "world/a/f1" && !swapped {
+			swapped = true
+			a := filepath.Join(dir, "world", "a")
+			if err := os.Rename(a, a+"-old"); err != nil {
+				t.Error(err)
+			}
+			if err := os.Symlink("../other", a); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries(t, path) {
+		if e.hdr.Name == "world/a/f2" && string(e.data) != "mine" {
+			t.Fatalf("world/a/f2 has %q, read through the link", e.data)
+		}
+	}
+	if !slices.Contains(fileNames(t, path), "world/a/f2") {
+		t.Fatal("world/a/f2 is not in the archive")
+	}
+}

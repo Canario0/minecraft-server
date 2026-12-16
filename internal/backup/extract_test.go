@@ -4,9 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -232,5 +236,102 @@ func TestTooManyEntries(t *testing.T) {
 			_, err := Check(t.Context(), path, Info{NoWorld: true})
 			wantKey(t, err, "backup.corrupt")
 		})
+	}
+}
+
+// rawBlock is a tar header block made by hand, of the USTAR format, or of the old GNU one
+// if gnu.
+func rawBlock(name string, kind byte, size int64, gnu bool) []byte {
+	b := make([]byte, 512)
+	copy(b[0:], name)
+	copy(b[100:], "0000644\x00")
+	copy(b[108:], "0000000\x00")
+	copy(b[116:], "0000000\x00")
+	copy(b[124:], fmt.Sprintf("%011o\x00", size))
+	copy(b[136:], "00000000000\x00")
+	b[156] = kind
+	if gnu {
+		copy(b[257:], "ustar  \x00")
+	} else {
+		copy(b[257:], "ustar\x0000")
+	}
+	for i := 148; i < 156; i++ {
+		b[i] = ' '
+	}
+	sum := 0
+	for _, c := range b {
+		sum += int(c)
+	}
+	copy(b[148:], fmt.Sprintf("%06o\x00 ", sum))
+	return b
+}
+
+func padded(b []byte) []byte {
+	for len(b)%512 != 0 {
+		b = append(b, 0)
+	}
+	return b
+}
+
+// paxRecord is one record of a PAX header: its length, counting itself, then key=value.
+func paxRecord(k, v string) string {
+	body := " " + k + "=" + v + "\n"
+	n := len(body)
+	for len(body)+len(strconv.Itoa(n)) != n {
+		n = len(body) + len(strconv.Itoa(n))
+	}
+	return strconv.Itoa(n) + body
+}
+
+// A sparse entry is read as a file of its full size with zeros for the holes: a few bytes
+// of archive could fill the disk. archive/tar cannot write one, so it is made by hand.
+func TestSparseEntriesAreRefused(t *testing.T) {
+	manifest := `{"no_world":true}`
+	end := append(append(rawBlock(ArchiveManifest, '0', int64(len(manifest)), false), padded([]byte(manifest))...), make([]byte, 1024)...)
+	records := paxRecord("GNU.sparse.size", strconv.Itoa(200<<20)) + paxRecord("GNU.sparse.numblocks", "1") +
+		paxRecord("GNU.sparse.map", "0,1") + paxRecord("GNU.sparse.name", "big")
+	var pax []byte
+	pax = append(pax, rawBlock("pax", 'x', int64(len(records)), false)...)
+	pax = append(pax, padded([]byte(records))...)
+	pax = append(pax, rawBlock("sparsefile", '0', 1, false)...)
+	pax = append(pax, padded([]byte("A"))...)
+	old := append(rawBlock("big", 'S', 0, true), end...)
+	for name, raw := range map[string][]byte{"pax": append(pax, end...), "old gnu": old} {
+		t.Run(name, func(t *testing.T) {
+			path := gzipped(t, raw)
+			_, err := Check(t.Context(), path, Info{NoWorld: true})
+			wantKey(t, err, "backup.unsafe_entry", "big")
+			dir := t.TempDir()
+			wantKey(t, Extract(t.Context(), path, dir, 200<<20, nil), "backup.unsafe_entry")
+			if names, _ := os.ReadDir(dir); len(names) != 0 {
+				t.Fatalf("%s has %v", dir, names)
+			}
+		})
+	}
+}
+
+func TestLongNamesAreRefused(t *testing.T) {
+	// One long part, so that without the check it fails at once and does not make
+	// thousands of folders.
+	long := strings.Repeat("x", maxName+1)
+	for name, e := range map[string]entry{
+		"name":   file(long, "x", 0o644),
+		"target": special("l", tar.TypeSymlink, strings.Repeat("./", maxName/2)+"x"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := gzipped(t, handmade(t, e))
+			wantKey(t, Extract(t.Context(), path, t.TempDir(), -1, nil), "backup.unsafe_entry")
+			_, err := Check(t.Context(), path, Info{NoWorld: true})
+			wantKey(t, err, "backup.unsafe_entry")
+		})
+	}
+}
+
+func TestContentNeverWraps(t *testing.T) {
+	if got := addSaturating(math.MaxInt64-1, 5); got != math.MaxInt64 {
+		t.Fatalf("got %d", got)
+	}
+	if got := addSaturating(2, 3); got != 5 {
+		t.Fatalf("got %d", got)
 	}
 }
