@@ -146,7 +146,7 @@ func (r *rig) opened(text ...string) {
 	r.pass(time.Second)
 }
 
-const restoreTitle = "Restore the backup of"
+const restoreTitle = "Restore backup"
 
 // otherVersion is a service whose last backup is of another version: its restore asks for it.
 func otherVersion() *service {
@@ -486,6 +486,27 @@ func TestBusyRestoreAndDeleteAreSaid(t *testing.T) {
 		r.shows(want)
 		if r.says("Nothing can be done") {
 			t.Errorf("%s: the menu says nothing", name)
+		}
+	}
+}
+
+// The restore pop-up fits 40x10 whatever the day of the backup says: the hour, "yesterday" or a date.
+func TestRestorePopupFitsWhateverDayTheBackupWas(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	for name, at := range map[string]time.Time{
+		"today": midnight, "yesterday": midnight.AddDate(0, 0, -1), "a date": midnight.AddDate(0, 0, -20),
+	} {
+		for _, lang := range []string{"en", "es"} {
+			t.Run(name+" "+lang, func(t *testing.T) {
+				t.Parallel()
+				s := otherVersion()
+				s.backs().items[2].Created = at
+				r := toRestore(t, s, lang, 40, 10, "end")
+				r.opened("[ ")
+				r.fits(40, 10)
+			})
 		}
 	}
 }

@@ -929,7 +929,7 @@ var en = map[string]string{
 	"cli.free_nothing":                "There are no old temporary backups to delete",
 	"cli.free_ask":                    "Delete them? It cannot be undone. [y/N]",
 	"cli.restore_ask_empty":           "Restore the backup of %s? [y/N]",
-	"tui.restore.title":               "Restore the backup of %s",
+	"tui.restore.title":               "Restore backup %s",
 	"tui.restore.menu":                "Restore…",
 	"tui.restore.loses":               "What was played since then is lost (%s).",
 	"tui.restore.before":              "A copy of the current state is saved first.",
