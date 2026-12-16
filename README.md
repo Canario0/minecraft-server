@@ -98,7 +98,9 @@ letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, 
 | `before-delete` | before `delete-server` | until you delete it |
 
 Automatic backups are made only while Minecraft is running, and one when the machine
-comes back, not one for each time missed. `backups.every = "0s"` turns them off: use
+comes back, not one for each time missed. A failed automatic backup is tried again an hour
+later (or after `backups.every`, if that is sooner), never in a loop, and a restore or a
+delete is never tried again by itself. `backups.every = "0s"` turns them off: use
 `mcsctl backup create --temp` from cron instead. Old temporary backups are deleted after
 a backup goes well, never a permanent one, the last valid one or the one being restored.
 `mcsctl backup keep ID` makes a temporary one permanent.
