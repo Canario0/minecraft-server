@@ -93,6 +93,7 @@ type options struct {
 	// backupsEvery is between looks at the folder of backups; never if zero.
 	backupsEvery time.Duration
 	freeSpace    func(dir string) (free, total uint64, err error) // backup.FreeSpace if nil
+	cleaning     func()                                           // tests only: when the leftovers of backups are looked for
 	backupWrap   func(io.Writer) io.Writer                        // tests only
 	backupCopied func(rel string)                                 // tests only
 	extractWrap  func(io.Writer) io.Writer                        // tests only: each file a restore extracts
@@ -195,6 +196,7 @@ type daemon struct {
 	seenMu    sync.Mutex
 	seen      atomic.Pointer[backupsSeen]
 	lookAgain chan struct{}
+	cleaned   chan struct{} // closed once no leftover of a backup can be taken for one being written
 	// backupWait is when an automatic backup may be tried again that the state does not say:
 	// after a cancel, or when the state could not be saved.
 	backupWait atomic.Pointer[time.Time]
@@ -215,7 +217,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		return nil, api.Fail(http.StatusForbidden, "daemon.root")
 	}
 	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1),
-		lookAgain: make(chan struct{}, 1)}
+		lookAgain: make(chan struct{}, 1), cleaned: make(chan struct{})}
 	if in != nil {
 		d.lock = in.files[fileLock] // it has never been free
 	} else {
@@ -301,7 +303,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		d.log.Printf("mcsctl %s goes on from %s; minecraft: %s", version, in.Version, describe(d.sup.Snapshot()))
 		d.sup.Resume()
 		if d.sup.Snapshot().Phase == supervisor.Running {
-			d.learnCommands() // the one before stopped its generator, if it had one
+			d.learnCommands()                   // the one before stopped its generator, if it had one
 			d.background(opRestore, d.restored) // the one before may have been replaced while it removed them
 		}
 	} else {
@@ -309,8 +311,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	}
 	d.watchAdmin()
 	d.watchOwners()
-	d.cleanBackups()
-	d.watchBackups()
+	d.watchBackups(in == nil)
 	if o.tick > 0 {
 		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask()}) })
 	}

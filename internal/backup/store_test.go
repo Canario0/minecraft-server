@@ -388,20 +388,25 @@ func TestDeleteRemovesBoth(t *testing.T) {
 func TestCleanOnlyOurs(t *testing.T) {
 	s := newStore(t)
 	kept := put(t, s, at(0, Manual, "AAAAA"), 5)
-	for _, n := range []string{".20261216-120001-BBBBB.tar.gz.part", "20261216-120002-CCCCC.tar.gz", ".20261216-120004-EEEEE.json.tmp-123"} {
+	for _, n := range []string{".20261216-120001-BBBBB.tar.gz.part", ".20261216-120004-EEEEE.json.tmp-123"} {
 		os.WriteFile(filepath.Join(s.Dir, n), []byte("x"), 0o640)
 	}
-	ours := []string{"notas.txt", "x.tar.gz", ".mcsctl-backups", ".bad.tar.gz.part", "20261216-120003-DDDDD.json", ".20261216-120005-FFFFF.json", ".20261216-120006-GGGGG.json.tmp-"}
+	orphan := "20261216-120002-CCCCC.tar.gz" // put there by a person, maybe
+	ours := []string{orphan, "notas.txt", "x.tar.gz", ".mcsctl-backups", ".bad.tar.gz.part", "20261216-120003-DDDDD.json", ".20261216-120005-FFFFF.json", ".20261216-120006-GGGGG.json.tmp-"}
 	for _, n := range ours {
 		os.WriteFile(filepath.Join(s.Dir, n), []byte("x"), 0o640)
 	}
-	if err := s.Clean(); err != nil {
+	var told []string
+	if err := s.Clean(func(archive string) { told = append(told, archive) }); err != nil {
 		t.Fatal(err)
 	}
 	want := append([]string{kept.ID + ".json", kept.ID + ".tar.gz"}, ours...)
 	sort.Strings(want)
 	if got := names(t, s.Dir); !slices.Equal(got, want) {
 		t.Fatalf("folder %v, want %v", got, want)
+	}
+	if !slices.Equal(told, []string{filepath.Join(s.Dir, orphan)}) {
+		t.Errorf("orphans %q", told)
 	}
 }
 
@@ -428,10 +433,10 @@ func TestCreateFailsIfItIsNotABackupAfterAll(t *testing.T) {
 // Clean runs before any Create can: what was written a moment ago is left over too.
 func TestCleanRemovesWhatIsRecent(t *testing.T) {
 	s := newStore(t)
-	for _, n := range []string{".20261216-120001-BBBBB.tar.gz.part", "20261216-120002-CCCCC.tar.gz", ".20261216-120004-EEEEE.json.tmp-9"} {
+	for _, n := range []string{".20261216-120001-BBBBB.tar.gz.part", ".20261216-120004-EEEEE.json.tmp-9"} {
 		writeFile(filepath.Join(s.Dir, n), "x")
 	}
-	if err := s.Clean(); err != nil || len(names(t, s.Dir)) != 0 {
+	if err := s.Clean(func(string) {}); err != nil || len(names(t, s.Dir)) != 0 {
 		t.Fatalf("left %v %v", names(t, s.Dir), err)
 	}
 }
@@ -558,6 +563,20 @@ func TestCreateRefusesAnIDOfAnotherSecond(t *testing.T) {
 }
 
 // Checking comes once, when the archive is whole and its ficha is not written yet.
+// The archive is checked before it takes its name: a cut while checking leaves only a .part.
+func TestCheckedBeforeItIsNamed(t *testing.T) {
+	s := newStore(t)
+	_, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, someInfo, CreateOptions{Checking: func() {
+		f, err := os.OpenFile(s.part(someInfo.ID), os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Write([]byte{0})
+		f.Close()
+	}})
+	wantKey(t, err, "backup.corrupt", "."+someInfo.ID+".tar.gz.part")
+}
+
 func TestCheckingComesBetweenWritingAndTheFicha(t *testing.T) {
 	s := newStore(t)
 	info := someInfo
@@ -570,7 +589,7 @@ func TestCheckingComesBetweenWritingAndTheFicha(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := [][]string{{got.ID + ".tar.gz"}}; !reflect.DeepEqual(seen, want) {
+	if want := [][]string{{"." + got.ID + ".tar.gz.part"}}; !reflect.DeepEqual(seen, want) {
 		t.Errorf("seen %q, want %q", seen, want)
 	}
 }

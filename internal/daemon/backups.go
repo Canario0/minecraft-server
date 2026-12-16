@@ -106,7 +106,7 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 
 // backups returns the store, or why backups cannot be made now (D6).
 func (d *daemon) backups() (backup.Store, error) {
-	dir, err := d.backupFolder(true)
+	dir, err := d.backupFolder(false)
 	d.noteFolder(dir, err)
 	return d.store(dir), err
 }
@@ -185,6 +185,9 @@ func (e *lowSpace) Message() i18n.Message {
 // room. The guard looks at the reserve again while writing.
 func (d *daemon) room(dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
 	free, total, err := d.freeSpace(dir)
+	if errors.Is(err, fs.ErrNotExist) { // the default folder, which the first backup makes
+		free, total, err = d.freeSpace(filepath.Dir(dir))
+	}
 	if err != nil {
 		return nil, cannotUse(dir, err)
 	}
@@ -197,10 +200,8 @@ func (d *daemon) room(dir string, size int64, store *backup.Store, protect ...st
 	if free < need {
 		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
-		if store != nil {
-			d.storeMu.Lock()
+		if store != nil { // only read: FreeBackups checks the offer again under storeMu
 			ids, freed := store.Freeable(need-free, protect...)
-			d.storeMu.Unlock()
 			if len(ids) > 0 && freed >= need-free {
 				e.Free = &api.FreeOffer{IDs: ids, Bytes: freed}
 			}
@@ -333,6 +334,15 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
 	running, err := d.steadyForBackup()
 	if err != nil {
+		return backup.Info{}, err
+	}
+	select {
+	case <-d.cleaned:
+	case <-op.ctx.Done():
+		return backup.Info{}, op.ctx.Err()
+	}
+	if dir, err := d.backupFolder(true); err != nil { // the plan never makes it
+		d.noteFolder(dir, err)
 		return backup.Info{}, err
 	}
 	if err := d.mark(p.store.Dir); err != nil {
@@ -686,22 +696,33 @@ func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string, pro
 	return err
 }
 
-// cleanBackups removes what an interrupted backup left. It runs at the start, before
-// anything can begin a backup, which it would take from under it.
+// cleanBackups removes what an interrupted backup left. No backup is written until it
+// is done (cleaned): it would take that one's files from under it.
 func (d *daemon) cleanBackups() {
+	if d.o.cleaning != nil {
+		d.o.cleaning()
+	}
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		return
 	}
-	if err := d.store(dir).Clean(); err != nil {
+	err = d.store(dir).Clean(func(archive string) {
+		d.log.Printf("an archive without a ficha is no backup, and stays as it is: %s", archive)
+	})
+	if err != nil {
 		d.log.Printf("cannot remove what an interrupted backup left in %s: %s", dir, english(err))
 	}
 }
 
-// watchBackups keeps backupsSeen up to date. The timer only looks at the folder; the
-// newest backup is read again when something changed.
-func (d *daemon) watchBackups() {
+// watchBackups keeps backupsSeen up to date, after it cleans the leftovers of backups on a
+// fresh start: after a handoff the process before cleaned them. The timer only looks at
+// the folder; the newest backup is read again when something changed.
+func (d *daemon) watchBackups(fresh bool) {
 	d.background("backups", func() {
+		if fresh {
+			d.cleanBackups()
+		}
+		close(d.cleaned)
 		d.readBackups(true)
 		var tick <-chan time.Time
 		if d.o.backupsEvery > 0 {

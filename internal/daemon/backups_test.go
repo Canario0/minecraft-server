@@ -458,6 +458,24 @@ func TestBackupPlan(t *testing.T) {
 	must(t, r.FreeBackups(t.Context(), p.Free.IDs))
 }
 
+// A plan is a look: it never makes the folder of backups, which the first backup makes.
+func TestPlansMakeNoFolder(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r := m.stoppedServer()
+	must(t, os.RemoveAll(m.backupsDir()))
+	if p, err := r.BackupPlan(t.Context()); err != nil || p.Problems != nil {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	if p, err := r.DeletePlan(t.Context()); err != nil || p.Problems != nil {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	if _, err := os.Stat(m.backupsDir()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("made by a plan: %v", err)
+	}
+	r.made(api.BackupRequest{})
+}
+
 func TestKeepsTheReserve(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -798,9 +816,48 @@ func TestLeftoversCleanedAtStart(t *testing.T) {
 	must(t, os.MkdirAll(m.backupsDir(), 0o750))
 	part := filepath.Join(m.backupsDir(), ".20261216-120000-ABCDE.tar.gz.part")
 	must(t, os.WriteFile(part, []byte("half"), 0o640)) // the machine is back a moment after a cut
+	orphan := filepath.Join(m.backupsDir(), "20261216-110000-ABCDE.tar.gz")
+	must(t, os.WriteFile(orphan, []byte("of a person"), 0o640))
 	m.boot()
-	if _, err := os.Stat(part); !errors.Is(err, fs.ErrNotExist) { // before the service answers
-		t.Errorf("left: %v", err)
+	eventually(t, "the leftover is removed", func() bool { _, err := os.Stat(part); return errors.Is(err, fs.ErrNotExist) })
+	if _, err := os.Stat(orphan); err != nil {
+		t.Errorf("an archive without a ficha: %v", err)
+	}
+	if !strings.Contains(m.logged(), orphan) {
+		t.Errorf("the log does not name it:\n%s", m.logged())
+	}
+}
+
+// A backups disk that hangs delays neither the start nor the API; a backup waits for the
+// leftovers to be cleaned.
+func TestHungBackupsDiskDelaysNothing(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	hung := make(chan struct{})
+	m.o.cleaning = func() { <-hung }
+	m.install()
+	r := m.boot()
+	r.until("running") // the API answers
+	backedUp := make(chan error, 1)
+	go func() { _, err := r.backup(api.BackupRequest{Now: true}); backedUp <- err }()
+	close(hung)
+	must(t, <-backedUp)
+}
+
+// After a handoff the process before has cleaned: the new one does not touch the disk for it.
+func TestNoCleanAfterAHandoff(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	must(t, os.MkdirAll(m.backupsDir(), 0o750))
+	part := filepath.Join(m.backupsDir(), ".20261216-120000-ABCDE.tar.gz.part")
+	must(t, os.WriteFile(part, []byte("of the one before"), 0o640))
+	var cleaned atomic.Bool
+	m.o.cleaning = func() { cleaned.Store(true) }
+	_, d := m.takeOver()
+	eventually(t, "the folder is looked at", func() bool { return d.seen.Load() != nil })
+	if _, err := os.Stat(part); err != nil || cleaned.Load() {
+		t.Errorf("cleaned: %v %v", cleaned.Load(), err)
 	}
 }
 

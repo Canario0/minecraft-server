@@ -108,8 +108,8 @@ func (c *counted) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Create writes .<ID>.tar.gz.part, hashing it while it is written, syncs it, renames it,
-// verifies it whole with Check and that sum as want.SHA256, and only then writes
+// Create writes .<ID>.tar.gz.part, hashing it while it is written, syncs it, verifies it
+// whole with Check and that sum as want.SHA256, renames it, and only then writes
 // <ID>.json. On any error nothing of it is left. info.ID and info.Created are made if
 // they are empty; Permanent follows Kind.
 func (s Store) Create(ctx context.Context, src Source, info Info, o CreateOptions) (Info, error) {
@@ -184,16 +184,18 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	}
 	info.SHA256 = hex.EncodeToString(sum.Sum(nil))
 	info.Size = out.n
+	if o.Checking != nil {
+		o.Checking()
+	}
+	// Checked before the rename, so that an archive without a ficha is never left by a
+	// cut during the check: Clean does not remove one.
+	if _, err := Check(ctx, s.part(info.ID), info); err != nil {
+		return info, err
+	}
 	if err := os.Rename(s.part(info.ID), s.Path(info.ID)); err != nil {
 		return info, err
 	}
 	if err := syncDir(s.Dir); err != nil {
-		return info, err
-	}
-	if o.Checking != nil {
-		o.Checking()
-	}
-	if _, err := Check(ctx, s.Path(info.ID), info); err != nil {
 		return info, err
 	}
 	data, err := json.MarshalIndent(info, "", "  ")
@@ -521,11 +523,12 @@ func (s Store) Newest() (Info, bool, error) {
 	return best, found, err
 }
 
-// Clean removes what an interrupted Create left: .<ID>.tar.gz.part files,
-// <ID>.tar.gz archives without a ficha and .<ID>.json.tmp-* files of an interrupted
-// write of a ficha, with a valid ID; nothing else. No Create may run meanwhile: it
-// would take what that one is writing.
-func (s Store) Clean() error {
+// Clean removes what an interrupted Create left: .<ID>.tar.gz.part files and
+// .<ID>.json.tmp-* files of an interrupted write of a ficha, with a valid ID; nothing
+// else. No Create may run meanwhile: it would take what that one is writing. A
+// <ID>.tar.gz without a ficha, which a person may have put there, stays: orphan is told
+// its path.
+func (s Store) Clean(orphan func(archive string)) error {
 	var first error
 	remove := func(name string) {
 		if err := os.Remove(filepath.Join(s.Dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
@@ -542,7 +545,7 @@ func (s Store) Clean() error {
 			}
 		} else if id, ok := strings.CutSuffix(name, ".tar.gz"); ok && ValidID(id) {
 			if _, err := os.Lstat(s.ficha(id)); errors.Is(err, fs.ErrNotExist) {
-				doomed = append(doomed, name)
+				orphan(s.Path(id))
 			}
 		}
 		if len(doomed) >= batch { // removed as they come: only a batch is held

@@ -336,7 +336,7 @@ func TestWhatAMinecraftTakenOverWritesIsSetAside(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	java := m.takeOver()
+	java, _ := m.takeOver()
 	must(t, os.RemoveAll(m.p.ServerDir))
 	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "world"), 0o755)) // as its save does
 	must(t, java.Process.Kill())
@@ -348,7 +348,7 @@ func TestWhatAMinecraftTakenOverWritesIsSetAside(t *testing.T) {
 
 // takeOver opens a service that goes on from one before, which had started the Java
 // it returns.
-func (m *machine) takeOver() *exec.Cmd {
+func (m *machine) takeOver() (*exec.Cmd, *daemon) {
 	t := m.t
 	t.Helper()
 	inR, inW, err := os.Pipe()
@@ -382,5 +382,5 @@ func (m *machine) takeOver() *exec.Cmd {
 	must(t, err)
 	t.Cleanup(func() { d.sup.Kill(); d.ops.close(); d.tasks.Wait(); d.listener.Close(); lock.Close() })
 	d.sup.Resume()
-	return java
+	return java, d
 }
