@@ -618,7 +618,9 @@ func TestInvalidValue(t *testing.T) {
 
 	// Whatever answers on the socket cannot send the terminal a sequence that it obeys:
 	// an APC goes through the renderer as it is.
-	s.settings(func(f *settingsFake) { f.item("motd").Error = msg("settings.not_applied", "motd", "New", "disk\x1b_evil\x1b\\ full") })
+	s.settings(func(f *settingsFake) {
+		f.item("motd").Error = msg("settings.not_applied", "motd", "New", "disk\x1b_evil\x1b\\ full")
+	})
 	r.shows("(disk full)")
 	if strings.Contains(r.raw(), "\x1b_") {
 		t.Errorf("an APC reaches the terminal: %q", r.raw())

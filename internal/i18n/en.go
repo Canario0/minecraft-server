@@ -99,6 +99,7 @@ var en = map[string]string{
 	"loader.step.install":           "Putting the files in place",
 	"loader.bad_manifest_sha1":      "the version list from Mojang has no valid checksum for %s",
 	"loader.bad_version_doc":        "the document %s has no valid server download",
+	"loader.no_server":              "Mojang gives no server for Minecraft %s, only the game for players: choose another version",
 	"loader.bad_dir":                "%s is not a folder that can be used (it may be a broken link)",
 	"loader.busy":                   "another install is running in %s",
 	"fabric.unknown_version":        "Fabric has no server for game version %s",

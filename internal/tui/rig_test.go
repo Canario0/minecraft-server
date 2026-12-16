@@ -419,8 +419,8 @@ type rig struct {
 	flight   sync.Mutex
 	gen      uint64 // of what the test sends
 	inFlight map[uint64]int
-	time time.Time
-	quit bool
+	time     time.Time
+	quit     bool
 	// copied is what was sent to the clipboard, each time.
 	copied []string
 	// older is where each older page that has come went before.

@@ -236,7 +236,7 @@ func TestTUIServerMenu(t *testing.T) {
 	}
 	s.answerable()
 	s.press("\r", "Stop Minecraft?")
-	s.answerable() // a Tab that soon would be taken for a part of what was typed
+	s.answerable()               // a Tab that soon would be taken for a part of what was typed
 	io.WriteString(s.keys, "\t") // to Stop; what it draws is a few colours
 	s.answerable()
 	io.WriteString(s.keys, "\r")

@@ -99,6 +99,7 @@ var es = map[string]string{
 	"loader.step.install":           "Colocando los ficheros",
 	"loader.bad_manifest_sha1":      "la lista de versiones de Mojang no tiene una suma de comprobación válida para %s",
 	"loader.bad_version_doc":        "el documento %s no tiene una descarga válida del servidor",
+	"loader.no_server":              "Mojang no da un servidor para Minecraft %s, solo el juego para jugadores: elige otra versión",
 	"loader.bad_dir":                "%s no es una carpeta que se pueda usar (puede ser un enlace roto)",
 	"loader.busy":                   "otra instalación se está ejecutando en %s",
 	"fabric.unknown_version":        "Fabric no tiene servidor para la versión de juego %s",

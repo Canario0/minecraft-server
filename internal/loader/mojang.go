@@ -60,11 +60,11 @@ func (c *Client) versionServer(ctx context.Context, v mojangVersion) (mojangServ
 	if sha1Hex(data) != v.SHA1 {
 		return mojangServer{}, fail("loader.checksum", v.URL)
 	}
-	return serverOf(v.URL, data)
+	return serverOf(v.ID, v.URL, data)
 }
 
-// serverOf reads the server download of a version document.
-func serverOf(docURL string, data []byte) (mojangServer, error) {
+// serverOf reads the server download of the version document of game.
+func serverOf(game, docURL string, data []byte) (mojangServer, error) {
 	var doc struct {
 		JavaVersion struct {
 			MajorVersion int `json:"majorVersion"`
@@ -82,6 +82,9 @@ func serverOf(docURL string, data []byte) (mojangServer, error) {
 	}
 	d := doc.Downloads.Server
 	s := mojangServer{JavaMajor: doc.JavaVersion.MajorVersion, URL: d.URL, SHA1: d.SHA1, Size: d.Size}
+	if s.URL == "" { // some old versions were only for players
+		return mojangServer{}, fail("loader.no_server", game)
+	}
 	if err := checkURL(s.URL); err != nil {
 		return mojangServer{}, err
 	}
