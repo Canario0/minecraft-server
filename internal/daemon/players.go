@@ -187,7 +187,7 @@ func (d *daemon) discardLate(of javaRun, lines <-chan string, unsent <-chan stru
 	for {
 		select {
 		case line := <-lines:
-			if d.isListAnswer(line) {
+			if isListAnswer(line) {
 				return
 			}
 		case <-unsent:
@@ -230,7 +230,7 @@ func listAnswer(line string) (names []string, ok bool) {
 }
 
 // isListAnswer says whether a line of the console is the answer to list.
-func (d *daemon) isListAnswer(line string) bool {
+func isListAnswer(line string) bool {
 	_, ok := listAnswer(line)
 	return ok
 }

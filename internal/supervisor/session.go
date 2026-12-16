@@ -201,7 +201,7 @@ func (s *Supervisor) launch(ss *session, first bool) (p *process, transient bool
 	if err != nil {
 		return nil, true, typed(err)
 	}
-	if _, err := s.checkJava(bin); err != nil {
+	if err := s.checkJava(bin); err != nil {
 		return nil, false, err
 	}
 	if first {
@@ -238,16 +238,16 @@ func typed(err error) error {
 }
 
 // checkJava refuses a Java that is too old for the game. Java itself says so
-// only in its stderr, which we do not see. It returns the manifest.
-func (s *Supervisor) checkJava(bin string) (instance.Manifest, error) {
+// only in its stderr, which we do not see.
+func (s *Supervisor) checkJava(bin string) error {
 	m, err := instance.ReadManifest(s.o.Dir)
 	if err != nil {
-		return m, err
+		return err
 	}
 	if v := releaseMajor(homeOf(bin)); v != 0 && v < m.JavaMajor {
-		return m, &Error{Msg: msg("supervisor.java_too_old", strconv.Itoa(m.JavaMajor), bin, strconv.Itoa(v))}
+		return &Error{Msg: msg("supervisor.java_too_old", strconv.Itoa(m.JavaMajor), bin, strconv.Itoa(v))}
 	}
-	return m, nil
+	return nil
 }
 
 // exec starts Java.

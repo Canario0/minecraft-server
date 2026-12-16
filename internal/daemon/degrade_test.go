@@ -8,8 +8,9 @@ import (
 func TestUnknownLinesDegrade(t *testing.T) {
 	t.Run("saved", func(t *testing.T) {
 		for line, want := range map[string]bool{
-			"garbage":        false,
-			"Saved the game": false,
+			"[12:00:01 INFO]: Saved the game":                   true,
+			"garbage":                                           false,
+			"Saved the game":                                    false,
 			"[12:00:01] [Worker/INFO]: Saved the game":          false,
 			"[12:00:01] [Server thread/NOTICE]: Saved the game": true,
 		} {
