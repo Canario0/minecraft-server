@@ -803,10 +803,10 @@ func TestStopFromTheGameDuringTheWarning(t *testing.T) {
 // The same just before the operation finds out.
 func TestStopFromTheGameIsSeenAtOnce(t *testing.T) {
 	t.Parallel()
-	begin := func(t *testing.T) (*machine, *running) {
+	begin := func(t *testing.T, poll time.Duration) (*machine, *running) {
 		m := newMachine(t)
 		m.fake("slow-stop", "2s")
-		m.o.poll = time.Second
+		m.o.poll = poll
 		return m, m.warned(forEver, "Ana")
 	}
 	stops := func(r *running) {
@@ -814,21 +814,24 @@ func TestStopFromTheGameIsSeenAtOnce(t *testing.T) {
 		eventually(r.t, "Minecraft says it", func() bool { return r.d.sup.Snapshot().Closing })
 	}
 	t.Run("cancelled", func(t *testing.T) {
-		_, r := begin(t)
+		// The operation looks at Minecraft only every poll, which never comes here, so
+		// it is still warning when the cancel comes, however slow the machine is.
+		m, r := begin(t, time.Hour)
 		id := api.NewID()
 		done := r.asks(opStop, api.StopOptions{ID: id})
 		warning(t, r)
 		stops(r)
 		if op := r.status().Operation; op == nil || op.Step != api.StepWarning {
-			t.Skip("too slow to see it") // it has found out
+			t.Fatalf("it found out without looking: %+v", op)
 		}
 		if err := r.Cancel(t.Context(), id); err != api.ErrTooLate {
 			t.Errorf("got %v", err)
 		}
+		m.game.have() // nobody plays any more, so the warning ends, and the stop goes on
 		must(t, <-done)
 	})
 	t.Run("asking", func(t *testing.T) {
-		m, r := begin(t)
+		m, r := begin(t, time.Second)
 		answer := make(chan struct{})
 		slow := func(int64) { <-answer }
 		m.game.late.Store(&slow)
