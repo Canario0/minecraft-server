@@ -2,10 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/tui"
 )
 
@@ -63,7 +65,7 @@ func (a *app) setup() *cobra.Command {
 	f.StringVar(&r.Version, "version", "", a.text.T("cli.flag.version_game"))
 	f.StringVar(&r.Memory, "memory", "", a.text.T("cli.flag.memory"))
 	f.StringVar(&r.BackupsEvery, "backups-every", "", a.text.T("cli.flag.backups_every"))
-	f.IntVar(&keep, "backups-keep", 0, a.text.T("cli.flag.backups_keep"))
+	f.IntVar(&keep, "backups-keep", 0, a.text.T("cli.flag.backups_keep", strconv.Itoa(config.KeepMax)))
 	f.StringVar(&r.Admin, "admin", "", a.text.T("cli.flag.admin"))
 	f.BoolVar(&r.Open, "no-whitelist", false, a.text.T("cli.flag.no_whitelist"))
 	f.BoolVar(&r.Unstable, "unstable", false, a.text.T("cli.flag.unstable"))

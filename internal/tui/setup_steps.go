@@ -367,16 +367,21 @@ func (m *model) option(b *block, t int, selected, focused bool, label string, la
 	if selected {
 		mark, style = "●", m.look.green
 	}
-	shown, drawn := m.item(mark+" "+pad(label, labelWidth), focused, style)
+	m.choiceRow(b, t, focused, mark+" "+pad(label, labelWidth), style, note, w)
+}
+
+// choiceRow adds a row that can be clicked and has the cursor when it has the focus,
+// with a note after it.
+func (m *model) choiceRow(b *block, t int, focused bool, text string, style lipgloss.Style, note string, w int) {
+	shown, drawn := m.item(text, focused, style)
 	b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: t})
 	if focused {
 		b.cursor = underline(1, len(b.rows))
 	}
-	row := shown
 	if note != "" {
-		row += "  " + fit(note, max(0, w-width(drawn)-2))
+		shown += "  " + fit(note, max(0, w-width(drawn)-2))
 	}
-	b.add(row)
+	b.add(shown)
 }
 
 // checkbox adds a box to mark, with its label and what is said of it.
@@ -385,16 +390,7 @@ func (m *model) checkbox(b *block, t int, marked, focused bool, label, note stri
 	if marked {
 		mark, style = "☑", m.look.green
 	}
-	shown, drawn := m.item(mark+" "+label, focused, style)
-	b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: t})
-	if focused {
-		b.cursor = underline(1, len(b.rows))
-	}
-	row := shown
-	if note != "" {
-		row += "  " + fit(note, max(0, w-width(drawn)-2))
-	}
-	b.add(row)
+	m.choiceRow(b, t, focused, mark+" "+label, style, note, w)
 }
 
 // input adds a field to write in, after a label.

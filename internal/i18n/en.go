@@ -859,7 +859,7 @@ var en = map[string]string{
 	"setup.backups_every":             "%s is not a valid time between backups; use one like 12h or 2h30m, or 0s for none",
 	"setup.backups_keep":              "How many backups to keep must be a number from 1 to %s",
 	"cli.flag.backups_every":          "`TIME` between automatic backups, like 12h; 0s turns them off; by default, what config.toml has, or 24h",
-	"cli.flag.backups_keep":           "`NUMBER` of automatic backups to keep, from 1 to 100; by default, what config.toml has, or 3",
+	"cli.flag.backups_keep":           "`NUMBER` of automatic backups to keep, from 1 to %s; by default, what config.toml has, or 3",
 	"tui.setup.backups.ask":           "How often should the world be copied?",
 	"tui.setup.backups.every":         "Make a backup every",
 	"tui.setup.backups.keep":          "Keep the last",

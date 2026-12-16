@@ -556,7 +556,7 @@ func TestOnboardingSpanish(t *testing.T) {
 	r.shows("Paso 4 de 6", "¿Quién puede entrar?", "Solo quien yo invite", "(whitelist)", "Cualquiera que tenga la dirección",
 		"Tu nombre en Minecraft, para ser administrador", "Modo extremo (hardcore)", "Quien esté en el grupo minecraft controla el servidor entero.")
 	r.keys("enter")
-	r.shows("Paso 5 de 6", "¿Cada cuánto se copia el mundo?", "Hacer un backup cada", "‹ 1 d ›", "Guardar los últimos", "‹ 3 ›")
+	r.shows("Paso 5 de 6", "¿Cada cuánto se copia el mundo?", "Hacer un backup cada", "‹ 24 h ›", "Guardar los últimos", "‹ 3 ›")
 	r.keys("enter")
 	r.shows("Paso 6 de 6", "Esto es lo que vamos a hacer:", "Fabric 26.3, 14 GB de memoria", "Acepto la EULA de Minecraft",
 		"Hasta aquí no se ha descargado ni creado nada.", "Atrás", "Instalar")
@@ -1193,7 +1193,7 @@ func TestOnboardingBackupsStep(t *testing.T) {
 		s := newSetupService()
 		r := newRig(t, s, "en", w, h)
 		r.toBackups()
-		r.shows("Make a backup every", "‹ 1 d ›")
+		r.shows("Make a backup every", "‹ 24 h ›")
 		r.fits(w, h)
 		r.keys("right")
 		r.shows("‹ 2 d ›")
@@ -1266,7 +1266,7 @@ func TestOnboardingStartsFromTheConfig(t *testing.T) {
 		r.shows("‹ 12 h ›", "‹ 7 ›")
 		if change {
 			r.keys("right")
-			r.shows("‹ 1 d ›")
+			r.shows("‹ 24 h ›")
 		}
 		r.keys("enter")
 		r.shows("6 GB")

@@ -76,13 +76,18 @@ func (b *backupChoice) keepSetting() *int {
 	if !b.movedKeep || b.every == 0 {
 		return nil
 	}
-	return &b.keep
+	keep := b.keep
+	return &keep
 }
 
-// every is how a time is said: the time between backups, or that there are none.
+// every is how a time between backups is said: whole hours up to two days, or that
+// there are none.
 func (m *model) every(d time.Duration) string {
 	if d == 0 {
 		return m.p.T("tui.setup.backups.never")
+	}
+	if d < 48*time.Hour && d%time.Hour == 0 {
+		return strconv.Itoa(int(d/time.Hour)) + " h"
 	}
 	return present.Duration(d, " ")
 }
@@ -93,23 +98,13 @@ func (m *model) backupsStep(w int) (b block) {
 	b.add(m.p.T("tui.setup.backups.ask"), "")
 	every, keep := m.p.T("tui.setup.backups.every"), m.p.T("tui.setup.backups.keep")
 	size := max(width(every), width(keep))
-	m.selector(&b, 0, f.kind == fieldEvery, pad(every, size), m.every(o.backups.every))
+	m.choiceRow(&b, 0, f.kind == fieldEvery, pad(every, size)+"  ‹ "+m.every(o.backups.every)+" ›", m.look.cyan, "", w)
 	if o.backups.every > 0 {
-		m.selector(&b, 1, f.kind == fieldKeep, pad(keep, size), strconv.Itoa(o.backups.keep))
+		m.choiceRow(&b, 1, f.kind == fieldKeep, pad(keep, size)+"  ‹ "+strconv.Itoa(o.backups.keep)+" ›", m.look.cyan, "", w)
 	}
 	b.add("")
 	m.dimRows(&b, m.p.T("tui.setup.backups.info"), w)
 	return b
-}
-
-// selector adds a value that ←→ change, after a label.
-func (m *model) selector(b *block, t int, focused bool, label, value string) {
-	shown, drawn := m.item(label+"  ‹ "+value+" ›", focused, m.look.cyan)
-	b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: t})
-	if focused {
-		b.cursor = underline(1, len(b.rows))
-	}
-	b.add(shown)
 }
 
 // backupsLine is what the summary says of them.
