@@ -139,8 +139,7 @@ func TestAServerFolderThatIsGoneWhileMinecraftRunsIsSaid(t *testing.T) {
 	m := newMachine(t)
 	m.o.folderEvery = 5 * time.Millisecond
 	m.install()
-	r := m.boot()
-	r.until("running")
+	r := m.settled() // the fake generator writes its calls in the server folder
 	must(t, os.RemoveAll(m.p.ServerDir))
 	gone := func() bool {
 		return slices.ContainsFunc(r.status().Warnings, func(w i18n.Message) bool { return w.Key == "daemon.server_folder_gone" })
@@ -188,8 +187,7 @@ func TestWhatMinecraftWritesAfterItsFolderIsRemovedIsSetAside(t *testing.T) {
 func TestAServerFolderPutInPlaceWhileNothingRunsIsUsed(t *testing.T) {
 	m := newMachine(t)
 	m.install()
-	r := m.boot()
-	r.until("running")
+	r := m.settled() // the fake generator writes its calls in the server folder
 	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	r.SetupOptions(t.Context(), "", false) // a look, with Minecraft stopped
 	must(t, os.Rename(m.p.ServerDir, m.p.ServerDir+".mine"))
@@ -347,7 +345,7 @@ func TestWhatAMinecraftTakenOverWritesIsSetAside(t *testing.T) {
 }
 
 // takeOver opens a service that goes on from one before, which had started the Java
-// it returns.
+// it returns, once it has learnt the commands of that Minecraft.
 func (m *machine) takeOver() (*exec.Cmd, *daemon) {
 	t := m.t
 	t.Helper()
@@ -382,5 +380,6 @@ func (m *machine) takeOver() (*exec.Cmd, *daemon) {
 	must(t, err)
 	t.Cleanup(func() { d.sup.Kill(); d.ops.close(); d.tasks.Wait(); d.listener.Close(); lock.Close() })
 	d.sup.Resume()
+	m.learnt()
 	return java, d
 }

@@ -134,11 +134,18 @@ func (m *machine) settled() *running {
 	r := m.boot()
 	r.until("running")
 	r.free()
+	m.learnt()
+	return r
+}
+
+// learnt waits until the commands are learnt: the fake generator writes its calls in the
+// server folder.
+func (m *machine) learnt() {
+	m.t.Helper()
 	eventually(m.t, "the commands are learnt", func() bool {
 		left, err := os.ReadDir(m.completionWork())
 		return len(m.reportCalls()) > 0 && (len(left) == 0 || errors.Is(err, fs.ErrNotExist))
 	})
-	return r
 }
 
 func (r *running) restore(req api.RestoreRequest) ([]api.Progress, error) {
@@ -636,7 +643,8 @@ func TestRestoreProtectsItsBackup(t *testing.T) {
 func TestRestoreWithoutServer(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	r := m.runningServer()
+	m.install()
+	r := m.settled() // the fake generator writes its calls in the server folder
 	m.world("backup", "Ana")
 	id := r.made(api.BackupRequest{})
 	must(t, r.Stop(t.Context(), api.StopOptions{}))
