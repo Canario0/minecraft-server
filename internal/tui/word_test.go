@@ -1,0 +1,470 @@
+package tui
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+// wordsFake is what the service answers about restoring and deleting the server. It is
+// used with service.mu held.
+type wordsFake struct {
+	restore    api.RestorePlan // its Backup is the one that is asked about
+	restoreErr error
+	remove     api.DeletePlan
+	removeErr  error
+	restores   []api.RestoreRequest
+	deletes    []api.DeleteRequest
+	plans      []string
+	steps      []api.Progress // what a restore or a deletion says before it waits
+}
+
+func (s *service) wordy() *wordsFake {
+	if s.words == nil {
+		s.words = &wordsFake{}
+	}
+	return s.words
+}
+
+func (s *service) RestorePlan(ctx context.Context, id string) (api.RestorePlan, error) {
+	if err := s.do(ctx, "restore plan"); err != nil {
+		return api.RestorePlan{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.wordy()
+	f.plans = append(f.plans, "restore "+id)
+	plan := f.restore
+	if i := s.backs().index(id); i >= 0 {
+		plan.Backup = s.backs().items[i]
+	}
+	return plan, f.restoreErr
+}
+
+func (s *service) Restore(ctx context.Context, r api.RestoreRequest, on func(api.Progress)) error {
+	s.mu.Lock()
+	f := s.wordy()
+	f.restores = append(f.restores, r)
+	steps := slices.Clone(f.steps)
+	s.mu.Unlock()
+	for _, p := range steps {
+		on(p)
+	}
+	return s.do(ctx, "restore")
+}
+
+func (s *service) DeletePlan(ctx context.Context) (api.DeletePlan, error) {
+	if err := s.do(ctx, "delete plan"); err != nil {
+		return api.DeletePlan{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.wordy()
+	f.plans = append(f.plans, "delete")
+	return f.remove, f.removeErr
+}
+
+func (s *service) DeleteServer(ctx context.Context, r api.DeleteRequest, on func(api.Progress)) error {
+	s.mu.Lock()
+	f := s.wordy()
+	f.deletes = append(f.deletes, r)
+	steps := slices.Clone(f.steps)
+	s.mu.Unlock()
+	for _, p := range steps {
+		on(p)
+	}
+	return s.do(ctx, "delete")
+}
+
+func (s *service) restoreRequests() []api.RestoreRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.wordy().restores)
+}
+
+func (s *service) deleteRequests() []api.DeleteRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.wordy().deletes)
+}
+
+func (s *service) planCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.wordy().plans)
+}
+
+// bar is the row of keys, without the spaces between them.
+func (r *rig) bar() string {
+	rows := strings.Split(r.plain(), "\n")
+	return strings.Join(strings.Fields(rows[len(rows)-1]), " ")
+}
+
+// goesToCancel is whether the focus is on the field of the pop-up: Enter there moves it.
+func (r *rig) goesToCancel() bool { return strings.Contains(r.bar(), "Enter go to Cancel") }
+
+// toRestore opens the window that restores the backup of a row of the tab.
+func toRestore(t *testing.T, s *service, lang string, w, h int, keys ...string) *rig {
+	t.Helper()
+	r := inBackups(t, s, lang, w, h)
+	r.keys(keys...)
+	r.keys("enter")
+	r.until("the menu", func() bool { return r.m.popup != nil })
+	r.pass(time.Second)
+	r.keys("down")
+	r.pass(time.Second)
+	r.keys("enter")
+	return r
+}
+
+// opened waits for a window, and for the moment when Tab and Enter count in it.
+func (r *rig) opened(text ...string) {
+	r.t.Helper()
+	r.shows(text...)
+	r.pass(time.Second)
+}
+
+const restoreTitle = "Restore the backup of"
+
+// otherVersion is a service whose last backup is of another version: its restore asks for it.
+func otherVersion() *service {
+	s := newService()
+	typical(s)
+	s.wordy().restore = api.RestorePlan{Confirm: "26.2", Current: &api.Found{}}
+	return s
+}
+
+func TestRestoreAsksTheVersion(t *testing.T) {
+	t.Parallel()
+	s := otherVersion()
+	id := s.backs().items[2].ID
+	r := toRestore(t, s, "en", 80, 24, "end")
+	r.opened(restoreTitle, "This backup is of 26.2", "Type 26.2 to continue:")
+	if !r.goesToCancel() {
+		t.Fatalf("the focus is not on the field: %q", r.bar())
+	}
+	r.types("26.3")
+	r.shows("[ 26.3")
+	r.keys("tab", "right")
+	r.pass(time.Second)
+	r.done(func() { r.keys("enter") })
+	r.shows("Type 26.2 first")
+	if got := s.restoreRequests(); len(got) != 0 {
+		t.Fatalf("restored with the wrong word: %v", got)
+	}
+	r.keys("backspace", "backspace", "backspace", "backspace")
+	r.types("26.2")
+	r.hides("Type 26.2 first")
+	r.keys("tab", "right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("the request", func() bool { return len(s.restoreRequests()) == 1 })
+	if got := s.restoreRequests()[0]; got.Confirm != "26.2" || got.Backup != id || got.ID == "" {
+		t.Errorf("asked for %+v", got)
+	}
+}
+
+func TestEnterInTheFieldNeverConfirms(t *testing.T) {
+	t.Parallel()
+	s := otherVersion()
+	r := toRestore(t, s, "en", 80, 24, "end")
+	r.opened("Type 26.2 to continue:")
+	r.types("26.2")
+	r.pass(time.Second)
+	r.done(func() { r.keys("enter") })
+	if r.goesToCancel() || !strings.Contains(r.plain(), "[ Cancel ]") {
+		t.Fatalf("the focus did not go to Cancel\n%s", r.plain())
+	}
+	r.pass(time.Second)
+	r.done(func() { r.keys("enter") }) // Cancel
+	if got := s.restoreRequests(); len(got) != 0 || r.m.popup != nil {
+		t.Errorf("Enter in the field restored %v, or the window stays", got)
+	}
+}
+
+func TestDigitsAndLettersAreText(t *testing.T) {
+	t.Parallel()
+	s := otherVersion()
+	r := toRestore(t, s, "en", 80, 24, "end")
+	r.opened("Type 26.2 to continue:")
+	r.types("14sy")
+	r.shows("[ 14sy")
+	if r.m.screen != backupsTab || r.m.popup == nil || len(s.restoreRequests()) != 0 {
+		t.Errorf("a letter did something: tab %v", r.m.screen)
+	}
+}
+
+func TestEscInTheField(t *testing.T) {
+	t.Parallel()
+	s := otherVersion()
+	r := toRestore(t, s, "en", 80, 24, "end")
+	r.opened("Type 26.2 to continue:")
+	r.types("26")
+	r.keys("esc")
+	r.hides("[ 26")
+	r.shows("Type 26.2 to continue:")
+	r.keys("esc")
+	if r.m.popup != nil {
+		t.Errorf("Esc on an empty field does not close it")
+	}
+}
+
+func TestRestoreSameVersionNoField(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	typical(s)
+	s.wordy().restore = api.RestorePlan{Current: &api.Found{}}
+	r := toRestore(t, s, "en", 80, 24)
+	r.shows(restoreTitle, "A copy of the current state is saved first.", "What was played since then is lost")
+	if r.says("Type") || !strings.Contains(r.plain(), "[ Cancel ]") {
+		t.Fatalf("there is a field, or the focus is not on Cancel\n%s", r.plain())
+	}
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("the request", func() bool { return len(s.restoreRequests()) == 1 })
+	if got := s.restoreRequests()[0]; got.Confirm != "" || got.Backup != s.backs().items[0].ID {
+		t.Errorf("asked for %+v", got)
+	}
+}
+
+func TestRestoreFollowsToRunning(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	typical(s)
+	s.wordy().restore = api.RestorePlan{Current: &api.Found{}}
+	s.waits["restore"] = make(chan struct{})
+	r := toRestore(t, s, "en", 80, 24)
+	r.shows(restoreTitle)
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("the request", func() bool { return len(s.restoreRequests()) == 1 })
+	id := s.restoreRequests()[0].ID
+	for step, words := range map[string]string{
+		api.StepExtracting: "Extracting the backup", api.StepSwapping: "Putting the backup in place", api.StepStarting: "Starting Minecraft",
+	} {
+		s.change(func() { s.st.Operation = &api.Operation{ID: id, Name: "restore", Step: step, Since: time.Now()} })
+		r.shows(words)
+	}
+	s.change(func() { s.st.Operation = nil })
+	close(s.waits["restore"])
+	r.shows("Minecraft is running")
+}
+
+func TestDeleteServerFromTheMenu(t *testing.T) {
+	t.Parallel()
+	for lang, word := range map[string]string{"en": "confirm", "es": "confirmar"} {
+		s := newService()
+		s.wordy().remove = api.DeletePlan{Dir: "/var/lib/mcsctl/minecraft", Backups: "/var/lib/mcsctl/backups"}
+		s.wordy().steps = []api.Progress{{Step: msg("delete.done", "20261216-101500-ABCDE", "/var/lib/mcsctl/minecraft.logs-1")}}
+		r := newRig(t, s, lang, 100, 30)
+		r.until("a status", r.m.online)
+		r.text()
+		r.keys("ctrl+s")
+		r.until("the menu", func() bool { return r.m.popup != nil })
+		buttons := r.m.popup.dialog.sheet(r.m).buttons
+		if last := buttons[len(buttons)-1]; !last.danger || !strings.Contains(last.label, "…") {
+			t.Fatalf("the last entry of the menu is %+v", last)
+		}
+		for range len(buttons) - 1 {
+			r.pass(time.Second)
+			r.keys("down")
+		}
+		r.pass(time.Second)
+		r.keys("enter")
+		r.opened(map[string]string{"en": "Type confirm to continue:", "es": "Escribe confirmar para continuar:"}[lang])
+		r.types(word)
+		r.keys("tab", "right")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("the request", func() bool { return len(s.deleteRequests()) == 1 })
+		if got := s.deleteRequests()[0]; got.Confirm != word || got.ID == "" {
+			t.Errorf("%s asked for %+v", lang, got)
+		}
+		s.change(func() { s.st = newSetupService().st })
+		r.until("the onboarding", func() bool { return r.m.screen == onboarding })
+	}
+}
+
+func TestWordPopups40x10AndNoColor(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		s := otherVersion()
+		s.wordy().remove = api.DeletePlan{Dir: "/var/lib/mcsctl/minecraft", Backups: "/var/lib/mcsctl/backups"}
+		r := toRestore(t, s, lang, 40, 10, "end")
+		r.opened("[ ")
+		r.types("26.2")
+		r.fits(40, 10)
+		plain := r.plain()
+		labels := map[string][2]string{"en": {"Cancel", "Restore"}, "es": {"Cancelar", "Restaurar"}}[lang]
+		for _, want := range []string{"[ 26.2", labels[0], labels[1]} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("%s: no %q in\n%s", lang, want, plain)
+			}
+		}
+
+		d := newService()
+		d.wordy().remove = api.DeletePlan{Dir: "/var/lib/mcsctl/minecraft", Backups: "/var/lib/mcsctl/backups"}
+		r = newRig(t, d, lang, 40, 10)
+		r.until("a status", r.m.online)
+		r.text()
+		r.keys("ctrl+s")
+		r.until("the menu", func() bool { return r.m.popup != nil })
+		for range len(r.m.popup.dialog.sheet(r.m).buttons) - 1 {
+			r.pass(time.Second)
+			r.keys("down")
+		}
+		r.pass(time.Second)
+		r.keys("enter")
+		r.opened("[ ")
+		word := map[string]string{"en": "confirm", "es": "confirmar"}[lang]
+		r.types(word)
+		r.fits(40, 10)
+		delete := map[string]string{"en": "Delete server", "es": "Borrar servidor"}[lang]
+		for _, want := range []string{"[ " + word, labels[0], delete} {
+			if plain := r.plain(); !strings.Contains(plain, want) {
+				t.Errorf("%s: no %q in\n%s", lang, want, plain)
+			}
+		}
+	}
+}
+
+func TestBlockedActionsSayWhy(t *testing.T) {
+	t.Parallel()
+	s := otherVersion()
+	old, backed := []string{s.backs().items[1].ID}, s.backs().items[2].ID
+	short := msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))
+	s.wordy().restore.Problems = []i18n.Message{short}
+	s.wordy().restore.Free = &api.FreeOffer{IDs: old, Bytes: 409 << 20}
+	r := toRestore(t, s, "en", 100, 30, "end")
+	r.shows(restoreTitle, "There is not enough room in", "Delete old backups…")
+	if r.says("Type") {
+		t.Fatalf("a blocked restore asks for the word\n%s", r.text())
+	}
+	r.pass(time.Second)
+	r.keys("down")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.shows("1 old temporary backup", "409 MB are freed")
+	if !strings.Contains(r.plain(), "[ Cancel ]") {
+		t.Fatalf("the offer does not begin on Cancel\n%s", r.plain())
+	}
+	s.change(func() { s.wordy().restore.Problems, s.wordy().restore.Free = nil, nil })
+	plans := s.planCount()
+	r.keys("right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("freed", func() bool { return len(s.freedBackups()) == 1 })
+	if got := s.freedBackups()[0]; !slices.Equal(got, old) {
+		t.Errorf("freed %v, not %v", got, old)
+	}
+	if got := s.backs().protect; len(got) != 1 || !slices.Equal(got[0], []string{backed}) {
+		t.Errorf("kept %v while freeing", got)
+	}
+	r.opened("Type 26.2 to continue:")
+	if s.planCount() <= plans {
+		t.Errorf("the plan was not asked again")
+	}
+
+	d := newService()
+	d.wordy().remove = api.DeletePlan{Problems: []i18n.Message{msg("delete.not_ours", "/var/lib/mcsctl/minecraft")}}
+	r = newRig(t, d, "en", 100, 30)
+	r.until("a status", r.m.online)
+	r.text()
+	r.keys("ctrl+s")
+	r.until("the menu", func() bool { return r.m.popup != nil })
+	for range len(r.m.popup.dialog.sheet(r.m).buttons) - 1 {
+		r.pass(time.Second)
+		r.keys("down")
+	}
+	r.pass(time.Second)
+	r.keys("enter")
+	r.shows("holds no server of mcsctl")
+	if r.says("Type") || r.says("Delete old backups…") || len(d.deleteRequests()) != 0 {
+		t.Errorf("a blocked deletion offers more\n%s", r.text())
+	}
+}
+
+func TestTheTabOffersToFreeSpaceAfterAutomaticFailures(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	typical(s)
+	short := msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))
+	s.backs().problem = []i18n.Message{short}
+	s.backs().free = &api.FreeOffer{IDs: []string{s.backs().items[1].ID}, Bytes: 409 << 20}
+	r := inBackups(t, s, "en", 100, 24)
+	r.shows("There is not enough room in", "Delete old backups…")
+	s.withBackups(func(f *backupsFake) { f.free, f.problem = nil, nil })
+	r.leaves()
+	r.keys("3")
+	r.hides("Delete old backups…")
+}
+
+func TestNewEntriesOfTheHistory(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.st.History = []state.Event{
+		event(time.Minute, "", "backup", "20261216-101500-ABCDE"), event(2*time.Minute, "", "backup_failed", ""),
+		event(3*time.Minute, "ana", "delete", "20261216-100000-ABCDE"), event(4*time.Minute, "ana", "delete_undone", "/srv/logs-1"),
+		event(5*time.Minute, "luis", "restore", "20261216-090000-ABCDE"), event(6*time.Minute, "eva", "cancel", "delete"),
+	}
+	r := newRig(t, s, "en", 140, 40)
+	r.shows("the automatic backup 20261216-101500-ABCDE was made", "the automatic backup could not be made",
+		"ana deleted the server, after the backup 20261216-100000-ABCDE", "the deletion of the server by ana was cut short",
+		"luis restored the backup 20261216-090000-ABCDE", "eva cancelled the deletion")
+}
+
+func TestNewErrorsAreWorded(t *testing.T) {
+	t.Parallel()
+	for key, want := range map[string]string{
+		"backup.restore_leftover": "is left from an earlier restore",
+		"backup.dir_not_writable": "sudo chown -R minecraft:minecraft /srv/b",
+	} {
+		s := newService()
+		typical(s)
+		s.wordy().restore = api.RestorePlan{Current: &api.Found{}}
+		s.fails["restore"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg(key, "/srv/b", "/srv/b")}}
+		r := toRestore(t, s, "en", 100, 30)
+		r.shows(restoreTitle)
+		r.keys("right")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.shows("The backup was not restored", want)
+	}
+
+	s := newService()
+	s.wordy().remove = api.DeletePlan{Dir: "/srv/m", Backups: "/srv/b"}
+	s.wordy().steps = []api.Progress{{Step: msg("delete.done", "20261216-101500-ABCDE", "/srv/m.logs-1")}, {Warning: msg("delete.leftover", "/srv/m.deleting-1", "busy")}}
+	r := newRig(t, s, "en", 100, 30)
+	r.until("a status", r.m.online)
+	r.text()
+	r.keys("ctrl+s")
+	r.until("the menu", func() bool { return r.m.popup != nil })
+	for range len(r.m.popup.dialog.sheet(r.m).buttons) - 1 {
+		r.pass(time.Second)
+		r.keys("down")
+	}
+	r.pass(time.Second)
+	r.keys("enter")
+	r.opened("Type confirm to continue:")
+	r.types("confirm")
+	r.keys("tab", "right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.shows("could not be removed", "remove it by hand")
+
+	s = newService()
+	s.st.Warnings = []i18n.Message{msg("delete.unfinished"), msg("backup.restore_unfinished")}
+	r = newRig(t, s, "en", 140, 40)
+	r.shows("a deletion of the server has not finished", "a restore was cut short")
+	if text := r.m.explain(api.Fail(409, "setup.config_unreadable", "/x/config.toml")); !strings.Contains(text, "/x/config.toml cannot be read") {
+		t.Errorf("config_unreadable says %q", text)
+	}
+}

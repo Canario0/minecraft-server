@@ -19,6 +19,7 @@ import (
 // offer is what can be done with the server now.
 type offer struct {
 	start, restart, stop bool
+	remove               bool   // delete the server
 	follow               bool   // it is being stopped or restarted: see how it goes
 	why                  string // why there is nothing
 }
@@ -48,10 +49,10 @@ func (m *model) offer() offer {
 	case supervisor.Stopping:
 		return offer{follow: true}
 	case supervisor.Running, supervisor.Starting:
-		return offer{restart: true, stop: true}
+		return offer{restart: true, stop: true, remove: m.st.Configured}
 	case supervisor.Stopped, supervisor.Failed:
 		if m.st.Configured {
-			return offer{start: true}
+			return offer{start: true, remove: true}
 		}
 		if m.st.Reason.Key != "" {
 			return offer{why: sentence(plain(m.p.M(m.st.Reason)))}
@@ -141,6 +142,9 @@ func (menu) sheet(m *model) sheet {
 	add(o.start, "tui.menu.start", func(m *model) tea.Cmd { m.close(); return m.do(askStart) })
 	add(o.restart, "tui.menu.restart", func(m *model) tea.Cmd { return m.open(newConfirm(m, "restart")) })
 	add(o.stop, "tui.menu.stop", func(m *model) tea.Cmd { return m.open(newConfirm(m, "stop")) })
+	if o.remove {
+		s.buttons = append(s.buttons, button{label: m.p.T("tui.delete.menu"), danger: true, press: (*model).planDelete})
+	}
 	if len(s.buttons) == 1 {
 		s.menu = false
 		s.text = append(s.text, para{text: o.why})

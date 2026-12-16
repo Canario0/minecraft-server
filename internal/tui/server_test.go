@@ -114,9 +114,9 @@ func TestTypingNeverActs(t *testing.T) {
 
 func TestMenu(t *testing.T) {
 	t.Parallel()
-	for lang, tt := range map[string]struct{ state, menu, players, start, restart, stop, follow, close string }{
-		"en": {"● Running ▾", "─ Server ─", "3 players", "Start", "Restart", "Stop", "See how it goes", "Close"},
-		"es": {"● En marcha ▾", "─ Servidor ─", "3 jugadores", "Arrancar", "Reiniciar", "Parar", "Ver cómo va", "Cerrar"},
+	for lang, tt := range map[string]struct{ state, menu, players, start, restart, stop, follow, close, remove string }{
+		"en": {"● Running ▾", "─ Server ─", "3 players", "Start", "Restart", "Stop", "See how it goes", "Close", "Delete server…"},
+		"es": {"● En marcha ▾", "─ Servidor ─", "3 jugadores", "Arrancar", "Reiniciar", "Parar", "Ver cómo va", "Cerrar", "Borrar servidor…"},
 	} {
 		for _, place := range [][]string{nil, {"2"}, {"2", "ctrl+f"}, {"shift+tab"}} {
 			for _, click := range []bool{false, true} {
@@ -130,7 +130,7 @@ func TestMenu(t *testing.T) {
 					r.keys("ctrl+s")
 				}
 				r.shows(tt.menu, tt.players)
-				if got := r.buttons(); !slices.Equal(got, []string{tt.close, tt.restart, tt.stop}) {
+				if got := r.buttons(); !slices.Equal(got, []string{tt.close, tt.restart, tt.stop, tt.remove}) {
 					t.Fatalf("%s: %q", lang, got)
 				}
 			}
@@ -143,12 +143,12 @@ func TestMenu(t *testing.T) {
 			change func()
 			want   []string
 		}{
-			{func() { s.st.Phase = "starting" }, []string{tt.close, tt.restart, tt.stop}},
+			{func() { s.st.Phase = "starting" }, []string{tt.close, tt.restart, tt.stop, tt.remove}},
 			{func() { s.st.Operation = &api.Operation{ID: "a", Name: "start"} }, []string{tt.close, tt.stop}},
 			{func() { s.st.Phase, s.st.Operation = "stopping", nil }, []string{tt.close, tt.follow}},
 			{func() { s.st.Operation = &api.Operation{ID: "b", Name: "restart", Step: api.StepStopping} }, []string{tt.close, tt.follow, tt.stop}},
-			{func() { s.st.Phase, s.st.Operation = "stopped", nil }, []string{tt.close, tt.start}},
-			{func() { s.st.Phase = "failed" }, []string{tt.close, tt.start}},
+			{func() { s.st.Phase, s.st.Operation = "stopped", nil }, []string{tt.close, tt.start, tt.remove}},
+			{func() { s.st.Phase = "failed" }, []string{tt.close, tt.start, tt.remove}},
 		} {
 			s.change(phase.change)
 			r.until(fmt.Sprintf("%s: offers %q", lang, phase.want), func() bool { return slices.Equal(r.buttons(), phase.want) })

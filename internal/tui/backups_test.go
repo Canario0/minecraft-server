@@ -22,6 +22,8 @@ type backupsFake struct {
 	problem []i18n.Message
 	queries []backup.Query
 	freed   [][]string
+	protect [][]string     // what each free asked to keep
+	free    *api.FreeOffer // what the first page offers
 	made    []api.BackupRequest
 	steps   []api.Progress // what a backup says before it waits for waits["backup"]
 }
@@ -91,6 +93,9 @@ func (s *service) Backups(_ context.Context, q backup.Query) (api.BackupList, er
 		limit = backup.MaxPage
 	}
 	list := api.BackupList{Dir: "/var/lib/mcsctl/backups", Every: f.every, KeepAutomatic: f.keep, Problem: f.problem}
+	if q.Before == "" && q.After == "" {
+		list.Free = f.free
+	}
 	for _, b := range f.items {
 		g := &list.Page.Totals.Temporary
 		if present.Permanent(b) {
@@ -156,10 +161,11 @@ func (s *service) DeleteBackup(ctx context.Context, id string) error {
 	return nil
 }
 
-func (s *service) FreeBackups(ctx context.Context, ids []string, _ ...string) error {
+func (s *service) FreeBackups(ctx context.Context, ids []string, protect ...string) error {
 	s.mu.Lock()
 	f := s.backs()
 	f.freed = append(f.freed, slices.Clone(ids))
+	f.protect = append(f.protect, slices.Clone(protect))
 	s.mu.Unlock()
 	if err := s.do(ctx, "free"); err != nil {
 		return err
@@ -315,13 +321,13 @@ func TestBackupRowMenu(t *testing.T) {
 	first := s.backs().items[0].ID
 	r.keys("enter")
 	r.until("the menu", func() bool { return r.m.popup != nil })
-	r.shows("Make permanent", "Delete…")
+	r.shows("Restore…", "Make permanent", "Delete…")
 	sheet := r.m.popup.dialog.sheet(r.m)
-	if r.m.popup.focus != 0 || sheet.buttons[0].label != "Close" || strings.Contains(r.text(), "Restore") {
+	if r.m.popup.focus != 0 || sheet.buttons[0].label != "Close" || sheet.buttons[1].label != "Restore…" {
 		t.Errorf("the menu: %d %+v\n%s", r.m.popup.focus, sheet.buttons, r.text())
 	}
 	r.pass(time.Second)
-	r.keys("down")
+	r.keys("down", "down")
 	r.pass(time.Second)
 	r.keys("enter")
 	r.until("kept", func() bool { return s.called("keep "+first) == 1 })
@@ -356,7 +362,7 @@ func TestDeleteABackupAsks(t *testing.T) {
 		r.keys("enter")
 		r.until("the menu", func() bool { return r.m.popup != nil })
 		r.pass(time.Second)
-		r.keys("down", "down")
+		r.keys("down", "down", "down")
 		r.pass(time.Second)
 		r.keys("enter") // Delete…
 		r.until("the question", func() bool { return strings.Contains(r.text(), "Delete the backup?") })
@@ -587,11 +593,11 @@ func TestABackupThatIsGone(t *testing.T) {
 		r.until("the menu", func() bool { return r.m.popup != nil })
 		r.pass(time.Second)
 		if action == "keep" {
-			r.keys("down")
+			r.keys("down", "down")
 			r.pass(time.Second)
 			r.keys("enter")
 		} else {
-			r.keys("down", "down")
+			r.keys("down", "down", "down")
 			r.pass(time.Second)
 			r.keys("enter")
 			r.pass(time.Second)

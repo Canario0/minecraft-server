@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -211,10 +212,17 @@ func (m *model) happened(e state.Event) string {
 		if name, ok := map[string]string{api.SettingsConfig: "config.toml", api.SettingsProperties: "server.properties"}[e.Detail]; ok {
 			return m.p.T(key, user, name)
 		}
-	case "backup", "backup_kept", "backup_deleted":
+	case "backup":
+		if e.User == "" { // the scheduled one
+			return m.p.T(key+"_auto", detail)
+		}
 		return m.p.T(key, user, detail)
+	case "backup_kept", "backup_deleted", "restore", "delete", "delete_undone":
+		return m.p.T(key, user, detail)
+	case "backup_failed":
+		return m.p.T(key)
 	case "cancel":
-		if e.Detail == "stop" || e.Detail == "restart" || e.Detail == "backup" {
+		if slices.Contains([]string{"stop", "restart", "backup", "restore", "delete"}, e.Detail) {
 			return m.p.T(key+"_"+e.Detail, user)
 		}
 	}
