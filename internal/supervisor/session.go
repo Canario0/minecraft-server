@@ -78,8 +78,7 @@ type process struct {
 	stdin   input
 	stdout  *os.File
 	read    chan struct{} // closed when nobody reads stdout any more; another one after Resume
-	ended   bool          // it is being collected, so it cannot be handed over; guarded by Supervisor.mu
-	exited  bool          // it has ended, and maybe not been collected yet; guarded by Supervisor.mu
+	exited  bool          // it has ended, maybe without being collected, and is not handed over; guarded by Supervisor.mu
 	// collected is closed when how it ended is known, in last.
 	collected chan struct{}
 	last      exit
@@ -377,7 +376,6 @@ func (s *Supervisor) collect(p *process) exit {
 	for {
 		s.mu.Lock()
 		resumed := s.detached
-		p.ended = resumed == nil
 		s.mu.Unlock()
 		if resumed == nil {
 			break

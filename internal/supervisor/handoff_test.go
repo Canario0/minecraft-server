@@ -443,6 +443,29 @@ func TestShutdownWhileDetached(t *testing.T) {
 	}
 }
 
+// Once Java has ended, it is not passed on: else handoffs could pass it on for ever,
+// each before the one that got it collects it.
+func TestNoDetachOnceJavaHasEnded(t *testing.T) {
+	ended, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h := newHarness(t, "normal", func(o *Options) {
+		o.Exited = func(known bool) {
+			if known {
+				once.Do(func() { close(ended); <-release })
+			}
+		}
+	})
+	h.running()
+	must(t, h.Send("crash"))
+	<-ended // and it has not been collected
+	_, err := h.Detach(t.Context())
+	close(release)
+	if err != ErrUnsteady {
+		t.Fatalf("got %v", err)
+	}
+	h.until(Starting)
+}
+
 // There is too much to pass on while something is happening.
 func TestDetachOnlyWhenNothingHappens(t *testing.T) {
 	unsteady := func(h *harness) {

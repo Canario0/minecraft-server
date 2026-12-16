@@ -46,7 +46,7 @@ func (s *Supervisor) Detach(ctx context.Context) (Parts, error) {
 	case s.detached != nil:
 		s.mu.Unlock()
 		return Parts{}, ErrHandingOver
-	case ss != nil && (p == nil || p.ended || ss.ending || s.phase != Running):
+	case ss != nil && (p == nil || p.exited || ss.ending || s.phase != Running):
 		s.mu.Unlock()
 		return Parts{}, ErrUnsteady
 	}
