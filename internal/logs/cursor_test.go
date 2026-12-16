@@ -171,7 +171,7 @@ func cancelled(t *testing.T, what string, f func(context.Context) error) {
 	ended := make(chan error, 1)
 	var asked atomic.Int64
 	go func() { ended <- f(asking{ctx, &asked}) }()
-	eventually(t, what+" reads", func() bool { return asked.Load() >= 10 || len(ended) > 0 })
+	eventually(t, what+" reads", func() bool { return asked.Load() >= reading || len(ended) > 0 })
 	start := time.Now()
 	cancel()
 	select {
@@ -183,6 +183,10 @@ func cancelled(t *testing.T, what string, f func(context.Context) error) {
 		t.Errorf("%s: it goes on after the cancel", what) // and it is left behind
 	}
 }
+
+// reading is how many times f asks its context by the time it is some blocks into the
+// file: it asks four or five times before it begins.
+const reading = 10
 
 // asking counts how often its context is asked whether it ended, which the logs do
 // before each block they read.
@@ -359,6 +363,21 @@ func TestFollowUntil(t *testing.T) {
 		case <-time.After(patience):
 			testutil.Stuck(t, "Follow")
 		}
+	}
+}
+
+// A stop that is already closed still gives the lines that are there.
+func TestFollowUntilStopped(t *testing.T) {
+	m := newMinecraft(t)
+	m.say(100)
+	m.rotate()
+	m.say(100)
+	stop := make(chan struct{})
+	close(stop)
+	var got []string
+	err := FollowUntil(t.Context(), stop, m.dir, Cursor{}, func(l Line) error { got = append(got, l.Text); return nil })
+	if err != nil || !slices.Equal(got, m.all) {
+		t.Errorf("%d lines of %d, %v", len(got), len(m.all), err)
 	}
 }
 

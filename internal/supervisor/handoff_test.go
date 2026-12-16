@@ -147,13 +147,18 @@ func TestHandOverHalfALine(t *testing.T) {
 			}
 		}
 		var parts Parts
-		eventually(t, tt.command+" is read", func() bool {
+		read := func() bool {
 			if parts = h.detach(); string(parts.Pending) == tt.pending && parts.Cut == tt.cut {
 				return true
 			}
 			h.Resume()
 			return false
-		})
+		}
+		for end := time.Now().Add(patience); !read(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: %d bytes are pending, cut %v", tt.command, len(parts.Pending), parts.Cut)
+			}
+		}
 		cancel()
 		h.adopt(parts)
 		lines, cancel := h.Subscribe() // before Resume, so nothing can be missed

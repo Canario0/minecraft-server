@@ -373,17 +373,27 @@ func TestTUISaysWhatWasNotSent(t *testing.T) {
 func TestTUIPanic(t *testing.T) {
 	place(t)
 	t.Setenv("TERM", "xterm-256color")
+	now := filepath.Join(t.TempDir(), "now")
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), helperVar+"=panic")
+	cmd.Env = append(os.Environ(), helperVar+"=panic", panicVar+"="+now)
 	s := show(t, cmd)
+	s.shows(enterScreen)
+	must(t, os.WriteFile(now, nil, 0o644))
 	s.shows("on purpose")
 	s.ends(1)
 }
 
+// panicVar is the file whose arrival makes the Status of panics panic.
+const panicVar = "CLI_TEST_PANIC_NOW"
+
 type panics struct{ tui.Backend }
 
 func (panics) Status(context.Context) (api.Status, error) {
-	time.Sleep(300 * time.Millisecond)
+	for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(os.Getenv(panicVar)); err == nil {
+			break
+		}
+	}
 	panic("on purpose")
 }
 

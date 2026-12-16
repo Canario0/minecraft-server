@@ -174,6 +174,9 @@ func sendCommand(t *testing.T, c *api.Client, line string) <-chan []string {
 	t.Helper()
 	p, err := c.Logs(t.Context(), nil, 2)
 	must(t, err)
+	if len(p.Lines) != 2 {
+		t.Fatalf("the log has %d lines", len(p.Lines))
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	seen := make(chan logs.Line)
