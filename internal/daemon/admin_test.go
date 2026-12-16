@@ -64,3 +64,49 @@ func TestAdminGivesUpWhileABackupHoldsTheConsole(t *testing.T) {
 		t.Errorf("PendingAdmin = %q, want Steve", got)
 	}
 }
+
+// An empty answer is no answer: the administrator stays pending.
+func TestAdminStaysPendingWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	m.fake("silent-admin", "0s")
+	r := m.boot()
+	go r.d.sup.Start(t.Context())
+	r.until("running")
+	if err := r.d.savePendingAdmin("Steve", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := r.d.applyAdmin(ctx)
+	if want := "Minecraft did not answer whitelist add Steve"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+	if got := m.state().Get().PendingAdmin; got != "Steve" {
+		t.Errorf("PendingAdmin = %q, want Steve", got)
+	}
+}
+
+// Whatever Minecraft answers, the administrator is done.
+func TestAdminDoneWithAnyAnswer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	go r.d.sup.Start(t.Context())
+	r.until("running")
+	if err := r.d.savePendingAdmin("Steve", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := r.d.applyAdmin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.state().Get().PendingAdmin; got != "" {
+		t.Errorf("PendingAdmin = %q, want nobody", got)
+	}
+}

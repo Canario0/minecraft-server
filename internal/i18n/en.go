@@ -215,6 +215,7 @@ var en = map[string]string{
 	"daemon.force_restart":          "that restart is not waiting for Minecraft to stop, so nothing has been forced",
 	"daemon.other_run":              "that Minecraft is not the one that there is now: it has stopped or started again meanwhile. Nothing has been done",
 	"daemon.restart_late":           "Minecraft has not stopped in time; it is still stopping, and it will start again when it ends. If it does not finish, you can end it without saving what is left, and it stays stopped: mcsctl stop --force",
+	"daemon.admin_no_answer":        "Minecraft did not answer %s",
 	"daemon.cancelled":              "cancelled by %s: Minecraft goes on",
 	"daemon.cancel_other":           "that operation is not in progress, so nothing has been cancelled",
 	"daemon.cancel_late":            "it is too late to cancel",

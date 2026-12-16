@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"net/http"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -48,6 +50,9 @@ func (d *daemon) applyAdmin(ctx context.Context) ([]string, error) {
 		}
 		for _, l := range lines {
 			d.log.Printf("%s: %q", command, l)
+		}
+		if len(lines) == 0 {
+			return replies, api.Fail(http.StatusBadGateway, "daemon.admin_no_answer", command)
 		}
 		replies = append(replies, lines...)
 	}

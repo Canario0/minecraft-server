@@ -19,7 +19,8 @@
 // prints a crash and goes on. stderr writes the rest of the line there. tellraw says nothing
 // in the log, like in the game, unless there is nobody to tell: what players read is in
 // told.txt, a line each with the time in milliseconds before it. stop, save-off, save-all
-// and save-on are there too; in mode no-save, save-all says nothing.
+// and save-on are there too; in mode no-save, save-all says nothing, and in mode
+// silent-admin whitelist and op say nothing.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
 // variables about handoffs. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
@@ -381,9 +382,15 @@ func console(mode string, delay time.Duration) {
 		case "tellraw":
 			tell(rest)
 		case "whitelist":
+			if mode == "silent-admin" {
+				break
+			}
 			_, name, _ := strings.Cut(rest, " ")
 			say("Server thread/INFO", "Added "+name+" to the whitelist")
 		case "op":
+			if mode == "silent-admin" {
+				break
+			}
 			say("Server thread/INFO", "Made "+rest+" a server operator")
 		case "noisy": // the answer, in the middle of what the server says by itself
 			noise()
