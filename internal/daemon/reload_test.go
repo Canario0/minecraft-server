@@ -33,6 +33,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 const (
@@ -109,19 +110,12 @@ func (m *machine) serve() *service {
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, s.cmd.Start())
 	group := -s.cmd.Process.Pid
-	// Nothing may outlive the tests, not even if they end without cleaning up.
-	watchdog := exec.Command("/bin/sh", "-c", "read x; kill -KILL -- "+strconv.Itoa(group))
-	stdin, err := watchdog.StdinPipe()
-	must(t, err)
-	must(t, watchdog.Start())
+	testutil.Guard(t, group, root)
 	go func() { s.cmd.Wait(); close(s.exited) }()
 	t.Cleanup(func() {
 		syscall.Kill(group, syscall.SIGKILL) // it has no effect if all went well
 		<-s.exited
 		eventually(t, "all the processes end", func() bool { return syscall.Kill(group, 0) != nil })
-		watchdog.Process.Kill() // before its stdin is closed
-		watchdog.Wait()
-		stdin.Close()
 		if _, err := os.Stat(filepath.Join(m.p.ServerDir, "two-servers.txt")); err == nil {
 			t.Error("there were two servers at once")
 		}
@@ -914,7 +908,7 @@ func TestAskingForPlayersDuringAHandoff(t *testing.T) {
 func TestClientsDuringTheCheck(t *testing.T) {
 	m := newMachine(t)
 	s := m.serveRunning()
-	s.script(`while [ ! -e "$LATE_GO" ]; do touch "$LATE_BEGUN"; sleep 0.02; done; exec "$LATE_REAL" "$@"`)
+	s.script(`while [ ! -e "$LATE_GO" ] && touch "$LATE_BEGUN"; do sleep 0.02; done; exec "$LATE_REAL" "$@"`)
 	s.signal(syscall.SIGHUP)
 	eventually(t, "the check", func() bool { _, err := os.Stat(s.begun); return err == nil })
 	for name, change := range map[string]func(context.Context) error{"start": s.Start, "stop": usual(s.Stop), "restart": usual(s.Restart)} {

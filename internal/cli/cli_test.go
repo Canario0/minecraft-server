@@ -31,6 +31,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 const patience = 30 * time.Second
@@ -659,6 +660,7 @@ func TestSigterm(t *testing.T) {
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 				must(t, cmd.Start())
 				defer syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				testutil.Guard(t, -cmd.Process.Pid, filepath.Dir(p.StateDir))
 				exited := make(chan error, 1)
 				go func() { exited <- cmd.Wait() }()
 
@@ -757,6 +759,7 @@ func startService(t *testing.T, p paths.Paths) *exec.Cmd {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, cmd.Start())
 	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	testutil.Guard(t, -cmd.Process.Pid, filepath.Dir(p.StateDir))
 	waitPhase(t, p, "running")
 	return cmd
 }

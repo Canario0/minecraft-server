@@ -17,6 +17,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // stopping is a status in the middle of that operation.
@@ -372,6 +373,7 @@ func inTerminal(t *testing.T, args ...string) *screen {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = program, program, program
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	must(t, cmd.Start())
+	testutil.Guard(t, -cmd.Process.Pid, filepath.Dir(os.Getenv("MCSCTL_STATE_DIR")))
 	go io.Copy(&s.out, person)
 	go func() { cmd.Wait(); close(s.done) }()
 	t.Cleanup(func() {

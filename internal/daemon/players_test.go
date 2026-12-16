@@ -20,6 +20,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func TestParsePlayerList(t *testing.T) {
@@ -323,15 +324,7 @@ func (r *running) freeze() (thaw func()) {
 	if pid <= 0 {
 		r.t.Fatal("no Minecraft to freeze")
 	}
-	guard := exec.Command("/bin/sh", "-c", "read x; kill -KILL "+strconv.Itoa(pid))
-	stdin, err := guard.StdinPipe()
-	must(r.t, err)
-	must(r.t, guard.Start())
-	r.t.Cleanup(func() {
-		guard.Process.Kill() // before its stdin is closed
-		guard.Wait()
-		stdin.Close()
-	})
+	testutil.Guard(r.t, pid, "")
 	kill(r.t, pid, syscall.SIGSTOP)
 	eventually(r.t, "it stops", func() bool { return stopped(pid) })
 	return func() { r.t.Helper(); kill(r.t, pid, syscall.SIGCONT) }
