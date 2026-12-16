@@ -149,6 +149,7 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 	lines, leave := d.sup.Subscribe()
 	unsent := make(chan struct{}) // closed if Minecraft will never read it
 	go func() {                   // it can wait for longer than ctx
+		// ==, not errors.Is: ErrNotSent wraps ErrNotReading and is the case that closes unsent.
 		if err := d.sup.Send("list"); err != nil && err != supervisor.ErrNotReading {
 			close(unsent)
 		}

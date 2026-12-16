@@ -170,7 +170,7 @@ func (d *daemon) tryToHandOver(ctx context.Context) error {
 		}
 		err = d.handOver(ctx)
 		d.ops.end(op)
-		again := errors.Is(err, supervisor.ErrUnsteady) || err == errBinaryChanged && attempt < maxAttempts
+		again := errors.Is(err, supervisor.ErrUnsteady) || errors.Is(err, errBinaryChanged) && attempt < maxAttempts
 		if !again || ctx.Err() != nil {
 			return err
 		}

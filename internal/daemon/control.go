@@ -78,11 +78,11 @@ func (d *daemon) operate(name string, by asker, f func(op *operation) error) err
 
 // outcome logs how op ended and, if it was cancelled, says why.
 func (d *daemon) outcome(op *operation, err error) error {
-	if err == nil || err == api.ErrAlreadyStopped {
+	if err == nil || errors.Is(err, api.ErrAlreadyStopped) {
 		return err
 	}
 	err = cause(op, err)
-	if errors.Is(err, supervisor.ErrStopTimeout) || err == errRestartLate {
+	if errors.Is(err, supervisor.ErrStopTimeout) || errors.Is(err, errRestartLate) {
 		if snap := d.sup.Snapshot(); snap.Phase == supervisor.Stopping {
 			d.overdue.Store(&snap.Since)
 		}
@@ -226,7 +226,7 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 		}
 		return true, nil
 	}, func(k supervisor.Killing) { killed = d.noteKill(user, k) })
-	if err == supervisor.ErrNotRunning && o.Restart == "" && d.ops.current() == opRestart {
+	if errors.Is(err, supervisor.ErrNotRunning) && o.Restart == "" && d.ops.current() == opRestart {
 		// Java had ended before the force, which stops it like always.
 		if err := d.endRestart(user); err != nil {
 			return api.Killed{}, err

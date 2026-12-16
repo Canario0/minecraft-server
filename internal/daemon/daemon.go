@@ -211,43 +211,108 @@ func cannotUse(path string, err error) error {
 // open prepares everything. From then on the clients can connect, and serve
 // answers them. in is nil unless another service was replaced by this one, and then
 // there should be little that can fail. Its files are still of the caller if this fails.
-func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, err error) {
+func open(p paths.Paths, version string, o options, in *inherited) (*daemon, error) {
 	if o.uid == 0 {
 		return nil, api.Fail(http.StatusForbidden, "daemon.root")
 	}
 	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1),
 		lookAgain: make(chan struct{}, 1), cleaned: make(chan struct{})}
 	if in != nil {
-		d.lock = in.files[fileLock] // it has never been free
-	} else {
-		if err := os.MkdirAll(p.StateDir, 0o750); err != nil {
-			return nil, cannotUse(p.StateDir, err)
-		}
-		if d.lock, err = lock(filepath.Join(p.StateDir, "lock")); err != nil {
-			return nil, err
-		}
+		return d.openInherited(in)
 	}
+	return d.openFresh()
+}
+
+// start is what differs between a service that begins and one that goes on from another.
+type start struct {
+	seen       *folderID // of the service folder, if it was seen before
+	beforeSup  func()    // the folders are watched, the supervisor is not there yet
+	supervisor func(supervisor.Options) (*supervisor.Supervisor, error)
+	listener   func() (*net.UnixListener, error)
+	begin      func() // the API is ready; Minecraft is launched, or taken on
+	first      bool   // nothing watches the backups yet
+}
+
+func (d *daemon) openFresh() (*daemon, error) {
+	if err := os.MkdirAll(d.p.StateDir, 0o750); err != nil {
+		return nil, cannotUse(d.p.StateDir, err)
+	}
+	var err error
+	if d.lock, err = lock(filepath.Join(d.p.StateDir, "lock")); err != nil {
+		return nil, err
+	}
+	if err := d.assemble(start{
+		beforeSup:  func() {},
+		supervisor: func(o supervisor.Options) (*supervisor.Supervisor, error) { return supervisor.New(o), nil },
+		listener:   func() (*net.UnixListener, error) { return listen(d.p.Socket) },
+		begin: func() {
+			d.finishRestore() // before anything launches Java
+			d.finishDelete()
+			d.finishSetup() // before anything looks at the server
+			d.autoStart()
+		},
+		first: true,
+	}); err != nil {
+		d.lock.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *daemon) openInherited(in *inherited) (*daemon, error) {
+	d.lock = in.files[fileLock] // it has never been free
+	if err := d.assemble(start{
+		seen: in.Folder,
+		beforeSup: func() {
+			if in.payload.ChildPID != 0 {
+				d.runChanged(supervisor.Snapshot{PID: in.payload.ChildPID}) // it has run, so its end is looked at
+			}
+		},
+		supervisor: func(o supervisor.Options) (*supervisor.Supervisor, error) {
+			return supervisor.Adopt(o, in.parts(d.o.now()))
+		},
+		listener: in.listener,
+		begin: func() {
+			d.heap.Store(in.Heap)
+			d.gameAddr.Store(in.GameAddr)
+			d.recovered = d.recovered || in.Recovered
+			if in.OwesList {
+				d.expectLateList()
+			}
+			d.log.Printf("mcsctl %s goes on from %s; minecraft: %s", d.version, in.Version, describe(d.sup.Snapshot()))
+			d.sup.Resume()
+			if d.sup.Snapshot().Phase == supervisor.Running {
+				d.learnCommands()                   // the one before stopped its generator, if it had one
+				d.background(opRestore, d.restored) // the one before may have been replaced while it removed them
+			}
+		},
+	}); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// assemble is the part of both ways to begin. If it fails, it undoes what it started.
+func (d *daemon) assemble(s start) (err error) {
 	defer func() {
 		if err != nil {
 			d.ops.close()
 			d.tasks.Wait()
-			if in == nil {
-				d.lock.Close()
-			}
 		}
 	}()
+	p, o := d.p, d.o
 	if d.state, d.recovered, err = state.Open(statePath(p)); err != nil {
-		return nil, cannotUse(statePath(p), err)
+		return cannotUse(statePath(p), err)
 	}
 	if d.recovered {
 		d.log.Print(i18n.New("en").M(d.recoveredMessage()))
 	}
 	d.forgetReports()
-	if in == nil {
+	if s.first {
 		d.undoHalfSaves() // before the settings are read
 	}
 	if err := d.openSettings(p); err != nil {
-		return nil, err
+		return err
 	}
 	options := supervisor.Options{
 		Dir: p.ServerDir, Command: d.javaCommand, State: d.state, Now: o.now,
@@ -260,61 +325,29 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	// The folders are watched before there is a supervisor, whose changes go to
 	// runChanged: Java can end as soon as it is taken over. A look at the folders that
 	// such an end asks for waits for the supervisor.
-	var seen *folderID
-	if in != nil {
-		seen = in.Folder
-	}
-	d.folder = watchFolder(p.StateDir, seen, o.readOnly)
+	d.folder = watchFolder(p.StateDir, s.seen, o.readOnly)
 	d.server = watchFolder(p.ServerDir, nil, nil)
-	if in != nil && in.payload.ChildPID != 0 {
-		d.runChanged(supervisor.Snapshot{PID: in.payload.ChildPID}) // it has run, so its end is looked at
-	}
+	s.beforeSup()
 	d.folderMu.Lock()
-	if in != nil {
-		d.sup, err = supervisor.Adopt(options, in.parts(o.now()))
-	} else {
-		d.sup = supervisor.New(options)
-	}
+	d.sup, err = s.supervisor(options)
 	d.folderMu.Unlock()
-	if err == nil && in != nil {
-		d.listener, err = in.listener()
-	} else if err == nil {
-		d.listener, err = listen(p.Socket)
+	if err == nil {
+		d.listener, err = s.listener()
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	d.checkFolders()
 	d.ops.settled = func() bool { return d.sup.Snapshot().Phase != supervisor.Starting }
 	d.http = api.NewServer(d, d.log)
-	if in == nil {
-		d.finishRestore() // before anything launches Java
-		d.finishDelete()
-		d.finishSetup() // before anything looks at the server
-	}
-	if in != nil {
-		d.heap.Store(in.Heap)
-		d.gameAddr.Store(in.GameAddr)
-		d.recovered = d.recovered || in.Recovered
-		if in.OwesList {
-			d.expectLateList()
-		}
-		d.log.Printf("mcsctl %s goes on from %s; minecraft: %s", version, in.Version, describe(d.sup.Snapshot()))
-		d.sup.Resume()
-		if d.sup.Snapshot().Phase == supervisor.Running {
-			d.learnCommands()                   // the one before stopped its generator, if it had one
-			d.background(opRestore, d.restored) // the one before may have been replaced while it removed them
-		}
-	} else {
-		d.autoStart()
-	}
+	s.begin()
 	d.watchAdmin()
 	d.watchOwners()
-	d.watchBackups(in == nil)
+	d.watchBackups(s.first)
 	if o.tick > 0 {
 		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask()}) })
 	}
-	return d, nil
+	return nil
 }
 
 // javaCommand runs before every launch, also after a crash, so it is what

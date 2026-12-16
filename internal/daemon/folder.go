@@ -182,7 +182,7 @@ func (d *daemon) folderGone() error {
 // not run. While it runs, it says that what it saves is lost.
 func (d *daemon) serverFolder() *i18n.Message {
 	running := d.sup.Snapshot().PID != 0
-	if d.server == nil || !d.server.changed() {
+	if !d.server.changed() {
 		_, err := os.Stat(d.p.ServerDir)
 		if errors.Is(err, os.ErrNotExist) {
 			d.makeServerFolder() // gone before there was one
