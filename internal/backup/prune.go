@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"slices"
 	"sort"
 )
@@ -78,19 +79,20 @@ func (s Store) Prune(keepAutomatic, keepBeforeChange int, protect ...string) (re
 		}
 		return nil
 	})
-	flush()
-	if walk != nil && err == nil {
-		err = walk
+	if walk != nil { // what was read last may be wrong: remove nothing more
+		return removed, errors.Join(err, walk)
 	}
+	flush()
 	sort.Strings(removed)
 	return removed, err
 }
 
 // Freeable chooses temporary backups to remove to free need bytes: the oldest first,
 // never a permanent one, the newest valid one or a protected ID. If all it may remove
-// is not enough, it returns that, with bytes < need. It reads the folder once per
-// page of candidates and holds at most MaxPage of them; a folder it cannot read gives
-// what it has found.
+// is not enough, it returns that, with bytes < need. It reads the folder once per page
+// of MaxPage candidates, so a folder of n backups costs about n*k/MaxPage reads for k
+// offered, and holds at most MaxPage of them. If the folder cannot be read it offers
+// nothing.
 func (s Store) Freeable(need uint64, protect ...string) (ids []string, bytes uint64) {
 	if need == 0 {
 		return nil, 0
@@ -116,7 +118,10 @@ func (s Store) Freeable(need uint64, protect ...string) (ids []string, bytes uin
 			}
 			return nil
 		})
-		if err != nil || len(page) == 0 {
+		if err != nil {
+			return nil, 0
+		}
+		if len(page) == 0 {
 			return ids, bytes
 		}
 		for _, c := range page {

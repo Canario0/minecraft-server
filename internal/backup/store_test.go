@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 )
 
 var epoch = time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
@@ -176,7 +178,7 @@ func TestDiskFullAtEachStep(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newStore(t)
 			_, err := s.Create(t.Context(), src, someInfo, o)
-			if key(err) != "backup.disk_full" {
+			if key(err) != "backup.disk_full" || !strings.Contains(err.Error(), s.Dir) {
 				t.Fatalf("error %v", err)
 			}
 			if got := names(t, s.Dir); len(got) != 0 {
@@ -267,7 +269,7 @@ func TestPageNewestFirst(t *testing.T) {
 	if !slices.Equal(ids(small.Items), ids(all[7:10])) {
 		t.Fatalf("after: %v", ids(small.Items))
 	}
-	if _, err := s.Page(Query{Before: all[0].ID, After: all[1].ID}); key(err) != "backup.bad_id" {
+	if _, err := s.Page(Query{Before: all[0].ID, After: all[1].ID}); key(err) != "backup.two_cursors" {
 		t.Fatalf("both cursors: %v", err)
 	}
 }
@@ -384,11 +386,12 @@ func TestDeleteRemovesBoth(t *testing.T) {
 
 func TestCleanOnlyOurs(t *testing.T) {
 	s := newStore(t)
+	s.Now = func() time.Time { return time.Now().Add(time.Hour) }
 	kept := put(t, s, at(0, Manual, "AAAAA"), 5)
-	for _, n := range []string{".20261216-120001-BBBBB.tar.gz.part", "20261216-120002-CCCCC.tar.gz"} {
+	for _, n := range []string{".20261216-120001-BBBBB.tar.gz.part", "20261216-120002-CCCCC.tar.gz", ".20261216-120004-EEEEE.json.tmp-123"} {
 		os.WriteFile(filepath.Join(s.Dir, n), []byte("x"), 0o640)
 	}
-	ours := []string{"notas.txt", "x.tar.gz", ".mcsctl-backups", ".bad.tar.gz.part", "20261216-120003-DDDDD.json"}
+	ours := []string{"notas.txt", "x.tar.gz", ".mcsctl-backups", ".bad.tar.gz.part", "20261216-120003-DDDDD.json", ".20261216-120005-FFFFF.json", ".20261216-120006-GGGGG.json.tmp-"}
 	for _, n := range ours {
 		os.WriteFile(filepath.Join(s.Dir, n), []byte("x"), 0o640)
 	}
@@ -406,4 +409,143 @@ func writeFile(path, s string) error { return os.WriteFile(path, []byte(s), 0o64
 
 func contextWithCancel(t *testing.T) (ctx context.Context, cancel context.CancelFunc) {
 	return context.WithCancel(t.Context())
+}
+
+func TestCleanDuringCreateKeepsTheBackup(t *testing.T) {
+	s := newStore(t)
+	o := CreateOptions{WriteInfo: func(path string, data []byte) error {
+		if err := s.Clean(); err != nil { // between the rename and the ficha
+			return err
+		}
+		return os.WriteFile(path, data, 0o640)
+	}}
+	got, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, someInfo, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(got.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateFailsIfItIsNotABackupAfterAll(t *testing.T) {
+	s := newStore(t)
+	o := CreateOptions{WriteInfo: func(path string, data []byte) error {
+		os.Remove(s.Path(someInfo.ID)) // something took the archive
+		return os.WriteFile(path, data, 0o640)
+	}}
+	if _, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, someInfo, o); err == nil {
+		t.Fatal("Create said it made a backup that is not there")
+	}
+	if got := names(t, s.Dir); len(got) != 0 {
+		t.Fatalf("left %v", got)
+	}
+}
+
+func TestCleanKeepsWhatIsRecent(t *testing.T) {
+	s := newStore(t)
+	files := []string{".20261216-120001-BBBBB.tar.gz.part", "20261216-120002-CCCCC.tar.gz", ".20261216-120004-EEEEE.json.tmp-9"}
+	for _, n := range files {
+		writeFile(filepath.Join(s.Dir, n), "x")
+	}
+	now := time.Now()
+	s.Now = func() time.Time { return now.Add(9 * time.Minute) }
+	if err := s.Clean(); err != nil || len(names(t, s.Dir)) != 3 {
+		t.Fatalf("recent files removed: %v %v", names(t, s.Dir), err)
+	}
+	s.Now = func() time.Time { return now.Add(11 * time.Minute) }
+	if err := s.Clean(); err != nil || len(names(t, s.Dir)) != 0 {
+		t.Fatalf("old files left: %v %v", names(t, s.Dir), err)
+	}
+}
+
+func TestReadErrorIsNotAbsence(t *testing.T) {
+	s := newStore(t)
+	a := put(t, s, at(1, Automatic, "AAAAA"), 5)
+	b := put(t, s, at(2, Automatic, "AAAAA"), 5)
+	newest := put(t, s, at(3, Automatic, "AAAAA"), 5)
+	s.ReadFicha = func(path string, max int64) ([]byte, error) {
+		if strings.HasSuffix(path, newest.ID+".json") {
+			return nil, &os.PathError{Op: "read", Path: path, Err: syscall.EIO}
+		}
+		return fsutil.ReadRegular(path, max)
+	}
+	removed, err := s.Prune(0, 0)
+	if key(err) != "backup.cannot_read" || len(removed) != 0 {
+		t.Fatalf("prune: %v %v", removed, err)
+	}
+	for _, id := range []string{a.ID, b.ID, newest.ID} {
+		if _, err := os.Stat(s.Path(id)); err != nil {
+			t.Fatalf("%s deleted: %v", id, err)
+		}
+	}
+	if _, _, err := s.Newest(); key(err) != "backup.cannot_read" {
+		t.Fatalf("newest: %v", err)
+	}
+	if ids, n := s.Freeable(1); len(ids) != 0 || n != 0 {
+		t.Fatalf("freeable: %v %d", ids, n)
+	}
+	if _, err := s.Page(Query{}); key(err) != "backup.cannot_read" {
+		t.Fatalf("page: %v", err)
+	}
+	if _, err := s.Get(newest.ID); key(err) != "backup.cannot_read" {
+		t.Fatalf("get: %v", err)
+	}
+}
+
+func TestPageCursorThatIsGone(t *testing.T) {
+	s := newStore(t)
+	var all []Info
+	for i := 0; i < 10; i++ {
+		all = append(all, put(t, s, at(i*2, Automatic, "AAAAA"), 1))
+	}
+	slices.Reverse(all)                  // newest first: seconds 18, 16, ... 0
+	gone := at(9, Automatic, "AAAAA").ID // between 8 and 10
+	older, err := s.Page(Query{Before: gone, Limit: 3})
+	if err != nil || !slices.Equal(ids(older.Items), ids(all[5:8])) || !older.More {
+		t.Fatalf("before: %v %v", ids(older.Items), err)
+	}
+	newer, err := s.Page(Query{After: gone, Limit: 3})
+	if err != nil || !slices.Equal(ids(newer.Items), ids(all[2:5])) || !newer.More {
+		t.Fatalf("after: %v %v", ids(newer.Items), err)
+	}
+	// Past the oldest: nothing older.
+	last, err := s.Page(Query{After: at(-5, Automatic, "AAAAA").ID, Limit: 50})
+	if err != nil || len(last.Items) != 10 || last.More {
+		t.Fatalf("after the oldest: %d %v %v", len(last.Items), last.More, err)
+	}
+	if _, err := s.Page(Query{Before: "nonsense"}); key(err) != "backup.bad_id" {
+		t.Fatalf("bad: %v", err)
+	}
+}
+
+func TestAFichaFromTheFutureIsNotABackup(t *testing.T) {
+	s := newStore(t)
+	real := put(t, s, at(1, Automatic, "AAAAA"), 5)
+	liar := at(2, Automatic, "BBBBB")
+	liar.Created = time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	put(t, s, liar, 5)
+	got, ok, err := s.Newest()
+	if err != nil || !ok || got.ID != real.ID {
+		t.Fatalf("newest %v %v %v", got.ID, ok, err)
+	}
+	if _, err := s.Get(liar.ID); key(err) != "backup.not_found" {
+		t.Fatalf("get: %v", err)
+	}
+}
+
+func TestSizeIsThatOfTheArchive(t *testing.T) {
+	s := newStore(t)
+	a := at(1, Automatic, "AAAAA")
+	put(t, s, a, 7)
+	data, _ := json.Marshal(Info{ID: a.ID, Created: a.Created, Kind: Automatic, Size: -1 << 40})
+	os.WriteFile(filepath.Join(s.Dir, a.ID+".json"), data, 0o640)
+	p, err := s.Page(Query{})
+	if err != nil || p.Items[0].Size != 7 || p.Totals.Temporary.Bytes != 7 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	put(t, s, at(2, Automatic, "BBBBB"), 1)
+	if _, n := s.Freeable(1 << 40); n != 7 {
+		t.Fatalf("freeable %d", n)
+	}
 }

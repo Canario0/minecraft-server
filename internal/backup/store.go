@@ -47,6 +47,20 @@ func ValidID(id string) bool { return idPattern.MatchString(id) }
 type Store struct {
 	Dir  string
 	Held func(n int) // tests only: how many fichas Page, Newest or Prune hold at once, after each read
+
+	Now       func() time.Time                             // tests only: the clock; time.Now if nil
+	ReadFicha func(path string, max int64) ([]byte, error) // tests only: replaces the read of <ID>.json
+}
+
+// cleanAge is how old a leftover must be for Clean to remove it, so that Clean never
+// takes what a Create that is running has just made.
+const cleanAge = 10 * time.Minute
+
+func (s Store) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
 }
 
 // CreateOptions are for tests, except Progress.
@@ -199,6 +213,10 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	if err := write(s.ficha(info.ID), data); err != nil {
 		return info, err
 	}
+	// It is made only if it is a backup now: something may have taken the archive.
+	if _, ok, err := s.read(info.ID); err != nil || !ok {
+		return info, fail(err, "backup.cannot_write", "os.unexpected")
+	}
 	return info, nil
 }
 
@@ -211,21 +229,40 @@ func syncDir(dir string) error {
 	return d.Sync()
 }
 
-// read is the ficha of id, if it is a backup: a readable ficha that is of that ID, with
-// its archive a regular file beside it.
-func (s Store) read(id string) (Info, bool) {
-	data, err := fsutil.ReadRegular(s.ficha(id), maxFicha)
-	if err != nil {
-		return Info{}, false
+// read is the ficha of id, if it is a backup: a readable ficha that is of that ID and
+// was made at the second its ID says, with its archive a regular file beside it. Size
+// is that of the archive. Only a ficha or archive that is missing or not what it
+// should be means "not a backup"; any other error is returned, so that a failing disk
+// is never taken for a folder without backups.
+func (s Store) read(id string) (Info, bool, error) {
+	readFicha := s.ReadFicha
+	if readFicha == nil {
+		readFicha = fsutil.ReadRegular
+	}
+	data, err := readFicha(s.ficha(id), maxFicha)
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, fsutil.ErrSymlink), errors.Is(err, fsutil.ErrNotRegular),
+		errors.Is(err, fsutil.ErrTooBig), errors.Is(err, syscall.EISDIR):
+		return Info{}, false, nil
+	default:
+		return Info{}, false, cannotRead(id+".json", err)
 	}
 	var info Info
-	if json.Unmarshal(data, &info) != nil || info.ID != id {
-		return Info{}, false
+	if json.Unmarshal(data, &info) != nil || info.ID != id || info.Created.UTC().Format("20060102-150405") != id[:15] {
+		return Info{}, false, nil
 	}
-	if fi, err := os.Lstat(s.Path(id)); err != nil || !fi.Mode().IsRegular() {
-		return Info{}, false
+	fi, err := os.Lstat(s.Path(id))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return Info{}, false, nil
+	case err != nil:
+		return Info{}, false, cannotRead(id+".tar.gz", err)
+	case !fi.Mode().IsRegular():
+		return Info{}, false, nil
 	}
-	return info, true
+	info.Size = fi.Size()
+	return info, true, nil
 }
 
 // names calls fn with each name in the folder, a batch at a time, so that the whole
@@ -262,10 +299,11 @@ func (s Store) each(fn func(Info) error) error {
 		if !ok || !ValidID(id) {
 			return nil
 		}
-		if info, ok := s.read(id); ok {
-			return fn(info)
+		info, ok, err := s.read(id)
+		if err != nil || !ok {
+			return err
 		}
-		return nil
+		return fn(info)
 	})
 }
 
@@ -295,7 +333,10 @@ func (s Store) Get(id string) (Info, error) {
 	if !ValidID(id) {
 		return Info{}, badID(id)
 	}
-	info, ok := s.read(id)
+	info, ok, err := s.read(id)
+	if err != nil {
+		return Info{}, err
+	}
 	if !ok {
 		return Info{}, notFound(id)
 	}
@@ -373,18 +414,38 @@ func (s Store) Page(q Query) (Page, error) {
 		limit = MaxPage
 	}
 	if q.Before != "" && q.After != "" {
-		return Page{}, badID(q.After)
+		return Page{}, fail(nil, "backup.two_cursors")
 	}
 	var cursor Info
 	cursorID := q.Before + q.After
+	synthetic := false // the cursor is gone: it stands where its ID says
 	if cursorID != "" {
 		var err error
 		if cursor, err = s.Get(cursorID); err != nil {
-			return Page{}, err
+			e, ok := errors.AsType[*Error](err)
+			if !ok || e.Msg.Key != "backup.not_found" {
+				return Page{}, err
+			}
+			created, perr := time.Parse("20060102-150405", cursorID[:15])
+			if perr != nil {
+				return Page{}, badID(cursorID)
+			}
+			cursor, synthetic = Info{ID: cursorID, Created: created}, true
 		}
+	}
+	// against is positive if c is newer than the cursor, negative if older.
+	against := func(c Info) int {
+		if !synthetic {
+			return order(cursor, c)
+		}
+		if d := c.Created.UTC().Truncate(time.Second).Compare(cursor.Created); d != 0 {
+			return d
+		}
+		return strings.Compare(c.ID, cursor.ID)
 	}
 	after := q.After != ""
 	p := Page{Items: []Info{}}
+	older := false // after: there is a backup older than the last item
 	err := s.each(func(c Info) error {
 		g := &p.Totals.Temporary
 		if c.permanent() {
@@ -394,9 +455,10 @@ func (s Store) Page(q Query) (Page, error) {
 		g.Bytes += c.Size
 		s.held(len(p.Items) + 1)
 		switch {
-		case after && !newer(c, cursor):
+		case after && against(c) <= 0:
+			older = true
 			return nil
-		case !after && cursorID != "" && !newer(cursor, c):
+		case !after && cursorID != "" && against(c) >= 0:
 			return nil
 		}
 		at, _ := slices.BinarySearchFunc(p.Items, c, order)
@@ -417,7 +479,7 @@ func (s Store) Page(q Query) (Page, error) {
 		return Page{}, err
 	}
 	if after {
-		p.More = true // the cursor itself is older than the last
+		p.More = older
 	}
 	return p, nil
 }
@@ -436,20 +498,29 @@ func (s Store) Newest() (Info, bool, error) {
 	return best, found, err
 }
 
-// Clean removes what an interrupted Create left: .<ID>.tar.gz.part files and
-// <ID>.tar.gz archives without a ficha, with a valid ID; nothing else. Call it when no
-// Create is running.
+// Clean removes what an interrupted Create left: .<ID>.tar.gz.part files,
+// <ID>.tar.gz archives without a ficha and .<ID>.json.tmp-* files of an interrupted
+// write of a ficha, with a valid ID and not modified in the last 10 minutes, so that
+// what a Create that is running has just made stays; nothing else.
 func (s Store) Clean() error {
 	var first error
+	now := s.now()
 	remove := func(name string) {
-		if err := os.Remove(filepath.Join(s.Dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
+		path := filepath.Join(s.Dir, name)
+		fi, err := os.Lstat(path)
+		if err != nil || now.Sub(fi.ModTime()) < cleanAge {
+			return
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
 			first = s.failed(err)
 		}
 	}
 	var doomed []string
 	err := s.names(func(name string) error {
-		if id, ok := strings.CutPrefix(name, "."); ok {
-			if id, ok := strings.CutSuffix(id, ".tar.gz.part"); ok && ValidID(id) {
+		if rest, ok := strings.CutPrefix(name, "."); ok {
+			if id, ok := strings.CutSuffix(rest, ".tar.gz.part"); ok && ValidID(id) {
+				doomed = append(doomed, name)
+			} else if id, tail, ok := strings.Cut(rest, ".json.tmp-"); ok && ValidID(id) && tail != "" {
 				doomed = append(doomed, name)
 			}
 		} else if id, ok := strings.CutSuffix(name, ".tar.gz"); ok && ValidID(id) {

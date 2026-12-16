@@ -278,6 +278,7 @@ var en = map[string]string{
 	"backup.disk_full":      "there is no room left in %s for the backup",
 	"backup.bad_id":         "%s is not the ID of a backup",
 	"backup.not_found":      "there is no backup %s",
+	"backup.two_cursors":    "ask for the backups before one or after one, not both",
 
 	"setup.eula":                "to create a server you must accept the Minecraft EULA, https://aka.ms/MinecraftEULA; if you do, add --accept-eula",
 	"setup.loader":              "%s is not a server type that mcsctl can install; it has: %s",
