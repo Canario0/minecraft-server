@@ -229,6 +229,11 @@ func TestClip(t *testing.T) {
 		{"multibyte at the cut", "ab" + "ééé", 6, "ab…"},
 		{"multibyte whole", "éé", 4, "éé"},
 		{"limit smaller than the ellipsis", "hello", 2, ""},
+		{"invalid in", "a\xffb", 10, "ab"},
+		{"invalid at the cut", "abc\xff\xffdefgh", 6, "abc…"},
+		{"emoji at the cut", "ab😀cd", 6, "ab…"},
+		{"empty", "", 5, ""},
+		{"limit 0", "hello", 0, ""},
 		{"limit as the ellipsis", "hello", 3, "…"},
 	} {
 		if got := Clip(tt.in, tt.limit); got != tt.want || len(got) > tt.limit {

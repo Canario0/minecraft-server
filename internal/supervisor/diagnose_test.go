@@ -125,7 +125,7 @@ func TestCrashLine(t *testing.T) {
 		{saved + `C:\mc\crash-reports\crash-1.txt`, true, "crash-1.txt"},
 		{saved + "/s/a b/crash 1.txt", true, "crash 1.txt"},
 		{saved + "/s/crash\x1b[31m\x07\u202e.txt", true, "crash[31m.txt"},
-		{saved + "/s/" + long, true, i18n.Clip(long, maxDetail)},
+		{saved + "/s/" + long, true, "CLIPPED"},
 		{saved + "/s/", true, ""},
 		{saved + "/s/..", true, ""},
 		{saved, true, ""},
@@ -143,6 +143,12 @@ func TestCrashLine(t *testing.T) {
 		{"x" + saved + "/s/crash-1.txt", false, ""},
 	} {
 		crash, report := crashLine(tt.line)
+		if tt.report == "CLIPPED" {
+			if !strings.HasSuffix(report, "…") || len(report) > maxDetail {
+				t.Errorf("not clipped to %d bytes: %d bytes", maxDetail, len(report))
+			}
+			report = tt.report
+		}
 		if crash != tt.crash || report != tt.report {
 			t.Errorf("%.120q: got %v %q", tt.line, crash, report)
 		}

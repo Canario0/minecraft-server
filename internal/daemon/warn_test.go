@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -505,6 +506,9 @@ func TestEndedWhileAsking(t *testing.T) {
 				}
 				wantKey(t, <-done, want)
 				m.wantTold(told...)
+				if end != "cancel" && end != "shutdown" && slices.ContainsFunc(r.status().History, func(e state.Event) bool { return e.Action == "cancel" }) {
+					t.Errorf("%s was recorded as a cancel: %+v", end, r.status().History)
+				}
 				if end == "cancel" {
 					if st := r.status(); st.Phase != "running" || st.Operation != nil || len(st.History) != 1 || st.History[0].Action != "cancel" {
 						t.Errorf("%+v", st)

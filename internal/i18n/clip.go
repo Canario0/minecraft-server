@@ -1,6 +1,9 @@
 package i18n
 
-import "unicode/utf8"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 const ellipsis = "…"
 
@@ -8,7 +11,7 @@ const ellipsis = "…"
 // without breaking a character.
 func Clip(s string, limit int) string {
 	if len(s) <= limit {
-		return s
+		return strings.ToValidUTF8(s, "")
 	}
 	end := limit - len(ellipsis)
 	if end < 0 {
@@ -17,5 +20,5 @@ func Clip(s string, limit int) string {
 	for end > 0 && !utf8.RuneStart(s[end]) {
 		end--
 	}
-	return s[:end] + ellipsis
+	return strings.ToValidUTF8(s[:end], "") + ellipsis
 }
