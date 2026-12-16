@@ -1014,3 +1014,15 @@ func TestToldIsPlain(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// A backup in progress is what the state says, with its countdown while the players are warned.
+func TestBackupInTheState(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := newRig(t, s, "en", 80, 24)
+	r.until("there is a status", func() bool { return r.m.online() })
+	r.warns("b-1", "backup", "luis", 9*time.Second)
+	r.shows("◐ Backup in 9 s ▾")
+	s.does("b-1", "backup", "luis", api.StepCopying)
+	r.shows("◐ Backing up ▾")
+}

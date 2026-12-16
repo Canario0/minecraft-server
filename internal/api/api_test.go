@@ -53,6 +53,8 @@ type fakeBackend struct {
 	act    func(name string) error
 	lines  []string
 	setup  func(ctx context.Context, r SetupRequest, on func(Progress)) error
+	backup func(ctx context.Context, r BackupRequest, on func(Progress)) error
+	list   BackupList
 	// options and plan answer for SetupOptions and SetupPlan.
 	options  func(loader string, unstable bool) (SetupOptions, error)
 	versions func(loader string, unstable bool) (SetupVersions, error)

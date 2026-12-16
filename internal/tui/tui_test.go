@@ -844,3 +844,15 @@ func TestPhases(t *testing.T) {
 		r.keys("esc")
 	}
 }
+
+func TestBackupsInTheHistory(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.st.History = []state.Event{
+		event(0, "ana", "backup", "20261216-120000-ABCDE"), event(0, "luis", "backup_kept", "20261215-120000-ABCDE"),
+		event(0, "eva", "backup_deleted", "20261214-120000-ABCDE"), event(0, "pepe", "cancel", "backup"),
+	}
+	r := newRig(t, s, "en", 80, 24)
+	r.shows("ana made the backup 20261216-120000-ABCDE", "luis kept the backup 20261215-120000-ABCDE",
+		"eva deleted the backup 20261214-120000-ABCDE", "pepe cancelled the backup")
+}

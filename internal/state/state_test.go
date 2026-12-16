@@ -37,6 +37,7 @@ func TestUpdateSurvivesReopen(t *testing.T) {
 		PendingAdmin:     "Ana",
 		History:          []Event{{At: at, User: "ana", Action: "stop", Detail: "d"}},
 		Launched:         &Launched{Memory: "6G", Properties: map[string]string{"max-players": "20"}},
+		BackupsMarked:    []string{"/mnt/backups"},
 	}
 	if err := s.Update(func(st *State) { *st = want }); err != nil {
 		t.Fatal(err)
@@ -282,5 +283,17 @@ func TestRepeatOnlyInARow(t *testing.T) {
 	s.Repeat(failed(63, motd), over("motd"))
 	if len(s.History) != 9 || s.History[0].Count != 0 {
 		t.Fatalf("with another failure of the same key in between: %+v", s.History)
+	}
+}
+
+// What Get returns can be changed without changing the state.
+func TestBackupsMarkedIsACopy(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "state.json"))
+	if err := s.Update(func(st *State) { st.BackupsMarked = []string{"/a"} }); err != nil {
+		t.Fatal(err)
+	}
+	s.Get().BackupsMarked[0] = "/b"
+	if got := s.Get().BackupsMarked; got[0] != "/a" {
+		t.Errorf("%q", got)
 	}
 }

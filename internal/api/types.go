@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -50,6 +51,11 @@ type Status struct {
 	// Pending are the settings that have been changed since Minecraft started, and
 	// that it only takes when it starts again. In the order of settings.Catalog.
 	Pending []string `json:"pending,omitempty"`
+	// LastBackup is the newest valid backup in the folder of backups, or nil if there is
+	// none or it is not known yet.
+	LastBackup *BackupBrief `json:"last_backup,omitempty"`
+	// NextBackup is when the next automatic backup is due; zero if there is none.
+	NextBackup time.Time `json:"next_backup,omitzero"`
 }
 
 // Operation is a change that is being made. There is never more than one.
@@ -63,6 +69,9 @@ type Operation struct {
 	Until time.Time `json:"until,omitzero"`
 	// Cancellable is whether Cancel can still end it.
 	Cancellable bool `json:"cancellable"`
+	// Done and Total are bytes, while a backup is copied, extracted or checked.
+	Done  int64 `json:"done,omitempty"`
+	Total int64 `json:"total,omitempty"`
 }
 
 // The steps of a stop and of a restart, in order. They skip those that are not needed.
@@ -72,6 +81,16 @@ const (
 	StepWarning  = "warning"  // the players know it and have until Until
 	StepStopping = "stopping" // see Status.StopStep and Status.StopOverdue
 	StepStarting = "starting"
+)
+
+// The steps of the operations on backups, after StepAsking and StepWarning.
+const (
+	StepSaving     = "saving" // save-off and save-all flush
+	StepCopying    = "copying"
+	StepChecking   = "checking"
+	StepExtracting = "extracting"
+	StepSwapping   = "swapping"
+	StepRemoving   = "removing"
 )
 
 // StopOptions are for a stop and for a restart. The zero value is what a person gets
@@ -290,14 +309,52 @@ type SetupPlan struct {
 	JavaHint string `json:"java_hint,omitempty"`
 }
 
-// Progress is one line of the answer to a setup. Each one has a single message.
-// The last one has Done, and the setup went well if none had an Error.
+// Progress is one line of the answer to a setup or a backup. Each one has a single
+// message. The last one has Done, and it went well if none had an Error.
 type Progress struct {
 	Step    i18n.Message `json:"step,omitzero"`
 	Warning i18n.Message `json:"warning,omitzero"`
 	Error   i18n.Message `json:"error,omitzero"`
 	Done    bool         `json:"done,omitempty"`
+	// Free is on the last line of an error, if the error has it: see Error.Free.
+	Free *FreeOffer `json:"free,omitempty"`
 }
+
+// BackupRequest asks for a backup now.
+type BackupRequest struct {
+	ID   string `json:"id,omitempty"`   // for Cancel, as StopOptions.ID
+	Temp bool   `json:"temp,omitempty"` // an automatic one, which retention removes, and not a manual one
+	Now  bool   `json:"now,omitempty"`  // without giving the players time; they are told all the same
+}
+
+// BackupBrief is a backup in a few words, as Status has the last one.
+type BackupBrief struct {
+	ID   string      `json:"id"`
+	At   time.Time   `json:"at"`
+	Kind backup.Kind `json:"kind"`
+	Size int64       `json:"size"` // of the archive
+}
+
+// BackupList is a page of the backups, and how they are made.
+type BackupList struct {
+	Dir           string         `json:"dir"`
+	Page          backup.Page    `json:"page"`
+	Every         time.Duration  `json:"every"` // 0 is off
+	KeepAutomatic int            `json:"keep_automatic"`
+	Next          time.Time      `json:"next,omitzero"`
+	Problem       []i18n.Message `json:"problem,omitempty"` // why a backup cannot be made now
+}
+
+// FreeOffer is the old temporary backups whose removal would leave room for a backup:
+// the oldest first, never a permanent one nor the newest of all. Bytes is what they take.
+type FreeOffer struct {
+	IDs   []string `json:"ids"`
+	Bytes uint64   `json:"bytes"`
+}
+
+// ErrFreeChanged is the answer to FreeBackups when the backups are not those that
+// would be offered now.
+var ErrFreeChanged error = Fail(http.StatusConflict, "backup.free_changed")
 
 // Error is a failure described by one or more translatable messages.
 type Error struct {
@@ -306,6 +363,9 @@ type Error struct {
 	// Keys, when there are, are the settings that each of Msgs is about, in the same
 	// order: the values of SettingsChanges that are not valid.
 	Keys []string
+	// Free, with backup.no_space, is what removing old backups would free, if that is
+	// enough.
+	Free *FreeOffer
 }
 
 // Fail returns an Error with one message.

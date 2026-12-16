@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
@@ -183,6 +184,20 @@ func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on 
 		on(p)
 	}
 	return b.do("setup")
+}
+
+func (b *fakeBackend) Backup(context.Context, string, api.BackupRequest, func(api.Progress)) error {
+	return b.do("backup")
+}
+func (b *fakeBackend) Backups(backup.Query) (api.BackupList, error) {
+	return api.BackupList{}, b.do("backups")
+}
+func (b *fakeBackend) KeepBackup(_, id string) (backup.Info, error) {
+	return backup.Info{}, b.do("keep " + id)
+}
+func (b *fakeBackend) DeleteBackup(_, id string) error { return b.do("delete " + id) }
+func (b *fakeBackend) FreeBackups(context.Context, string, []string) error {
+	return b.do("free")
 }
 
 func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (api.SetupOptions, error) {

@@ -40,7 +40,14 @@ type State struct {
 	// launch, by key. While it runs, Minecraft can write the whole file again with the
 	// values that it holds, so they are applied again before the next launch.
 	Requested map[string]Requested `json:"requested,omitempty"`
+	// BackupsMarked are the folders of backups, other than the one of the service, where
+	// a backup has left the mark .mcsctl-backups: if one of them is missing it, the disk
+	// may not be mounted. The newest last, at most MaxMarked.
+	BackupsMarked []string `json:"backups_marked,omitempty"`
 }
+
+// MaxMarked is how many folders BackupsMarked remembers.
+const MaxMarked = 10
 
 // Launched is what the running Java was launched with: the settings that Minecraft
 // only takes when it starts.
@@ -116,6 +123,7 @@ func (s State) clone() State {
 		s.Launched = &l
 	}
 	s.Requested = maps.Clone(s.Requested)
+	s.BackupsMarked = slices.Clone(s.BackupsMarked)
 	if s.PendingSetup != nil {
 		c := *s.PendingSetup
 		s.PendingSetup = &c

@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -87,7 +88,13 @@ type options struct {
 	// as when its folder is gone.
 	restartable bool
 	folderEvery time.Duration     // between looks at the folder of the server; never if zero
-	readOnly    func(string) bool // whether the folder of the service is read-only
+	readOnly    func(string) bool // whether a folder is read-only: that of the service or of the backups
+	saveWait    time.Duration     // how long Minecraft has to save before a backup; 60 s if zero
+	// freeSpace is how many bytes are free in the file system of dir, and its size. nil
+	// is backup.FreeSpace.
+	freeSpace    func(dir string) (free, total uint64, err error)
+	backupWrap   func(io.Writer) io.Writer // what a backup is written through; only for tests
+	backupCopied func(rel string)          // runs after each file of a backup; only for tests
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -106,6 +113,7 @@ func Run(p paths.Paths, version string) error {
 		binary: binaryPath(), signals: signals, notice: time.Minute, leastToSave: leastToSave, recount: time.Second,
 		killSeen:    10 * time.Second,
 		restartable: os.Getenv("NOTIFY_SOCKET") != "", folderEvery: 5 * time.Second, readOnly: readOnlyFolder,
+		saveWait: saveWait,
 	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
@@ -170,6 +178,10 @@ type daemon struct {
 	folderMu  sync.Mutex    // one look at the folders at a time, and none before there is a supervisor
 	lastCheck atomic.Pointer[folderCheck]
 	ranBefore atomic.Bool // Minecraft has run since its end was last seen
+
+	storeMu   sync.Mutex                 // held while the backups are changed, but not while one is made
+	last      atomic.Pointer[lastBackup] // the newest backup, of the folder that it was looked for in
+	lookAgain chan struct{}              // asks for the folder of backups to be looked at again
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }
@@ -186,7 +198,8 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	if o.uid == 0 {
 		return nil, api.Fail(http.StatusForbidden, "daemon.root")
 	}
-	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1)}
+	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1),
+		lookAgain: make(chan struct{}, 1)}
 	if in != nil {
 		d.lock = in.files[fileLock] // it has never been free
 	} else {
@@ -274,6 +287,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	}
 	d.watchAdmin()
 	d.watchOwners()
+	d.watchBackups()
 	return d, nil
 }
 

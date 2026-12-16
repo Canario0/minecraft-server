@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -195,7 +196,60 @@ func (c *Client) SaveSettingsFile(ctx context.Context, f SettingsFile) error {
 // Setup creates a server, calling on with each step and each warning. It goes on
 // in the service even if ctx ends.
 func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) error {
-	resp, err := c.send(ctx, http.MethodPost, "/v1/setup", r)
+	return c.progress(ctx, "/v1/setup", r, on)
+}
+
+// Backups returns a page of the backups, newest first: see backup.Query.
+func (c *Client) Backups(ctx context.Context, q backup.Query) (BackupList, error) {
+	v := url.Values{}
+	if q.Before != "" {
+		v.Set("before", q.Before)
+	}
+	if q.After != "" {
+		v.Set("after", q.After)
+	}
+	if q.Limit != 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	path := "/v1/backups"
+	if len(v) > 0 {
+		path += "?" + v.Encode()
+	}
+	var l BackupList
+	err := c.call(ctx, http.MethodGet, path, nil, &l)
+	return l, err
+}
+
+// CreateBackup makes a backup, calling on with each step and each warning; the last step
+// of one that went well is daemon.backup.done (see Backend.Backup). It goes on in the
+// service even if ctx ends. Without room the error has Free if removing old backups would
+// make it: see FreeBackups.
+func (c *Client) CreateBackup(ctx context.Context, r BackupRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/backups", r, on)
+}
+
+// KeepBackup makes a temporary backup permanent.
+func (c *Client) KeepBackup(ctx context.Context, id string) (backup.Info, error) {
+	var info backup.Info
+	err := c.call(ctx, http.MethodPost, "/v1/backups/keep", backupRequest{id}, &info)
+	return info, err
+}
+
+// DeleteBackup removes a backup, permanent or not.
+func (c *Client) DeleteBackup(ctx context.Context, id string) error {
+	return c.call(ctx, http.MethodPost, "/v1/backups/delete", backupRequest{id}, nil)
+}
+
+// FreeBackups removes the backups of a FreeOffer. If they are not those that would be
+// offered now, it removes nothing and returns ErrFreeChanged.
+func (c *Client) FreeBackups(ctx context.Context, ids []string) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/backups/free", freeRequest{ids}, nil))
+}
+
+// progress sends a request whose answer is a Progress a line, and calls on with each step
+// and each warning.
+func (c *Client) progress(ctx context.Context, path string, r any, on func(Progress)) error {
+	resp, err := c.send(ctx, http.MethodPost, path, r)
 	if err != nil {
 		return err
 	}
@@ -215,7 +269,7 @@ func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) e
 		}
 		if p.Done {
 			if failed != nil {
-				return &Error{Code: resp.StatusCode, Msgs: failed}
+				return &Error{Code: resp.StatusCode, Msgs: failed, Free: p.Free}
 			}
 			return nil
 		}
@@ -311,7 +365,7 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 
 // knownError makes these errors recognisable again.
 func knownError(err error) error {
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged} {
 		key := Messages(known)[0].Key
 		if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == key }) {
 			return known
@@ -381,7 +435,7 @@ func (c *Client) send(ctx context.Context, method, path string, in any) (*http.R
 	if len(e.Errors) == 0 {
 		return nil, Fail(resp.StatusCode, "api.bad_response", resp.Status)
 	}
-	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors, Keys: e.Keys}
+	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors, Keys: e.Keys, Free: e.Free}
 }
 
 func transportError(ctx context.Context, err error) error {

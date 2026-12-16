@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -84,10 +85,35 @@ type Backend interface {
 	Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
 	Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error
 	SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error
+	// Backup makes a backup now, with Minecraft running or stopped, and calls on from its
+	// own goroutine only. It goes on if the client leaves (ctx ends). The last Progress of
+	// one that went well has the Step daemon.backup.done, with the ID, the time (RFC 3339)
+	// and the size (i18n.Size) of the backup. Without room it fails with backup.no_space,
+	// and an Error with Free if removing old backups would make it.
+	Backup(ctx context.Context, user string, r BackupRequest, on func(Progress)) error
+	// Backups is a page of the backups, newest first, with the settings that make them.
+	Backups(q backup.Query) (BackupList, error)
+	// KeepBackup makes a temporary backup permanent.
+	KeepBackup(user, id string) (backup.Info, error)
+	DeleteBackup(user, id string) error
+	// FreeBackups removes exactly those backups, if they are still what a FreeOffer would
+	// name; if not, it removes nothing and fails with ErrFreeChanged.
+	FreeBackups(ctx context.Context, user string, ids []string) error
 }
 
 type cancelRequest struct {
 	ID string `json:"id"`
+}
+
+type backupRequest struct {
+	ID string `json:"id"`
+}
+
+// maxFree is the most backups that one FreeBackups removes.
+const maxFree = 10_000
+
+type freeRequest struct {
+	IDs []string `json:"ids"`
 }
 
 type commandRequest struct {
@@ -109,6 +135,7 @@ type streamed struct {
 type errorResponse struct {
 	Errors []i18n.Message `json:"errors"`
 	Keys   []string       `json:"keys,omitempty"` // see Error
+	Free   *FreeOffer     `json:"free,omitempty"` // see Error
 }
 
 // NewServer returns the server of the API, for a Unix socket. It has no limit on
@@ -169,6 +196,11 @@ var routes = map[string]route{
 	"/v1/settings":       {"GET": (*handler).settings, "POST": (*handler).setSetting},
 	"/v1/settings/batch": {"POST": (*handler).setSettings},
 	"/v1/settings/file":  {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
+
+	"/v1/backups":        {"GET": (*handler).backups, "POST": (*handler).backup},
+	"/v1/backups/keep":   {"POST": (*handler).keepBackup},
+	"/v1/backups/delete": {"POST": (*handler).deleteBackup},
+	"/v1/backups/free":   {"POST": (*handler).freeBackups},
 
 	"/v1/logs":        {"GET": (*handler).logs},
 	"/v1/logs/follow": {"GET": (*handler).follow},
@@ -296,7 +328,15 @@ func writeError(w http.ResponseWriter, err error) {
 	} else if translatable(err) {
 		code = http.StatusConflict
 	}
-	writeJSON(w, code, errorResponse{Errors: Messages(err), Keys: keys})
+	writeJSON(w, code, errorResponse{Errors: Messages(err), Keys: keys, Free: freeOf(err)})
+}
+
+// freeOf is the FreeOffer of err, or nil.
+func freeOf(err error) *FreeOffer {
+	if e, ok := errors.AsType[*Error](err); ok {
+		return e.Free
+	}
+	return nil
 }
 
 func action(do func(Backend, string) error) func(*handler, *response, *request) error {
@@ -450,6 +490,12 @@ func (h *handler) setup(w *response, r *request) error {
 	if err := r.decode(&req); err != nil {
 		return err
 	}
+	return progress(w, func(send func(Progress)) error { return h.b.Setup(r.Context(), r.user, req, send) })
+}
+
+// progress answers with a Progress a line, as run sends them, and its error at the end.
+// An error before the first line has its own status.
+func progress(w *response, run func(send func(Progress)) error) error {
 	enc, rc := json.NewEncoder(w), http.NewResponseController(w)
 	send := func(p Progress) {
 		if !w.begun {
@@ -458,17 +504,121 @@ func (h *handler) setup(w *response, r *request) error {
 		enc.Encode(p)
 		rc.Flush()
 	}
-	err := h.b.Setup(r.Context(), r.user, req, send)
+	err := run(send)
 	if err != nil && !w.begun {
 		return err // with its own status
 	}
 	msgs := Messages(err)
 	for i, m := range msgs {
-		send(Progress{Error: m, Done: i == len(msgs)-1})
+		last := i == len(msgs)-1
+		p := Progress{Error: m, Done: last}
+		if last {
+			p.Free = freeOf(err)
+		}
+		send(p)
 	}
 	if err == nil {
 		send(Progress{Done: true})
 	}
+	return nil
+}
+
+// backupID fails, as the client's mistake, if id cannot be the ID of a backup.
+func backupID(id string) error {
+	if !backup.ValidID(id) {
+		return Fail(http.StatusBadRequest, "backup.bad_id", logs.Sanitize(id))
+	}
+	return nil
+}
+
+func (h *handler) backups(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	q := backup.Query{Before: v.Get("before"), After: v.Get("after")}
+	for _, id := range []string{q.Before, q.After} {
+		if id != "" {
+			if err := backupID(id); err != nil {
+				return err
+			}
+		}
+	}
+	if q.Before != "" && q.After != "" {
+		return Fail(http.StatusBadRequest, "backup.two_cursors")
+	}
+	if v.Has("limit") {
+		if q.Limit, err = strconv.Atoi(v.Get("limit")); err != nil || q.Limit < 0 || q.Limit > backup.MaxPage {
+			return Fail(http.StatusBadRequest, "api.bad_request", "limit")
+		}
+	}
+	list, err := h.b.Backups(q)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, list)
+	return nil
+}
+
+func (h *handler) backup(w *response, r *request) error {
+	var req BackupRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.Backup(r.Context(), r.user, req, send) })
+}
+
+func (h *handler) keepBackup(w *response, r *request) error {
+	var req backupRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if err := backupID(req.ID); err != nil {
+		return err
+	}
+	info, err := h.b.KeepBackup(r.user, req.ID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, info)
+	return nil
+}
+
+func (h *handler) deleteBackup(w *response, r *request) error {
+	var req backupRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if err := backupID(req.ID); err != nil {
+		return err
+	}
+	if err := h.b.DeleteBackup(r.user, req.ID); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *handler) freeBackups(w *response, r *request) error {
+	var req freeRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > maxFree {
+		return Fail(http.StatusBadRequest, "api.bad_request", "ids")
+	}
+	for _, id := range req.IDs {
+		if err := backupID(id); err != nil {
+			return err
+		}
+	}
+	if err := h.b.FreeBackups(r.Context(), r.user, req.IDs); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

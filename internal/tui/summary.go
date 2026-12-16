@@ -190,8 +190,10 @@ func (m *model) happened(e state.Event) string {
 		if name, ok := map[string]string{api.SettingsConfig: "config.toml", api.SettingsProperties: "server.properties"}[e.Detail]; ok {
 			return m.p.T(key, user, name)
 		}
+	case "backup", "backup_kept", "backup_deleted":
+		return m.p.T(key, user, detail)
 	case "cancel":
-		if e.Detail == "stop" || e.Detail == "restart" {
+		if e.Detail == "stop" || e.Detail == "restart" || e.Detail == "backup" {
 			return m.p.T(key+"_"+e.Detail, user)
 		}
 	}

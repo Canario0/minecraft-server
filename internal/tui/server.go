@@ -102,6 +102,9 @@ func (m *model) state() (mark, words string, style lipgloss.Style) {
 		return "!", m.p.T("tui.state.overdue"), m.look.red
 	}
 	op := m.stopping()
+	if b := m.st.Operation; op == nil && b != nil && b.Name == "backup" {
+		op = b
+	}
 	if op == nil || op.Step == api.StepStarting {
 		return m.phaseWords()
 	}

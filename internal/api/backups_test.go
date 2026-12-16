@@ -1,0 +1,172 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+)
+
+func (b *fakeBackend) Backup(ctx context.Context, user string, r BackupRequest, on func(Progress)) error {
+	b.called("backup %s %v %v by %s", r.ID, r.Temp, r.Now, user)
+	return b.backup(ctx, r, on)
+}
+
+func (b *fakeBackend) Backups(q backup.Query) (BackupList, error) {
+	b.called("backups %s %s %d", q.Before, q.After, q.Limit)
+	return b.list, nil
+}
+
+func (b *fakeBackend) KeepBackup(user, id string) (backup.Info, error) {
+	if err := b.do("keep "+id, user); err != nil {
+		return backup.Info{}, err
+	}
+	return backup.Info{ID: id, Permanent: true}, nil
+}
+
+func (b *fakeBackend) DeleteBackup(user, id string) error { return b.do("delete "+id, user) }
+
+func (b *fakeBackend) FreeBackups(_ context.Context, user string, ids []string) error {
+	return b.do("free "+strings.Join(ids, ","), user)
+}
+
+const (
+	anID    = "20261216-120000-ABCDE"
+	otherID = "20261215-120000-QRST2"
+)
+
+func TestBackupsRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	want := BackupList{
+		Dir: "/srv/backups", Every: 24 * time.Hour, KeepAutomatic: 3, Next: at.Add(time.Hour),
+		Page: backup.Page{Items: []backup.Info{{ID: anID, Created: at, Kind: backup.Manual, Permanent: true, Size: 7}}, More: true,
+			Totals: backup.Totals{Permanent: backup.Group{Count: 1, Bytes: 7}}},
+		Problem: []i18n.Message{{Key: "backup.dir_missing", Args: []string{"/srv/backups"}}},
+	}
+	b := &fakeBackend{list: want}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	got, err := c.Backups(t.Context(), backup.Query{Before: anID, Limit: 20})
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	if _, err := c.Backups(t.Context(), backup.Query{After: otherID}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := c.KeepBackup(t.Context(), anID)
+	if err != nil || info.ID != anID || !info.Permanent {
+		t.Errorf("%+v %v", info, err)
+	}
+	must(t, c.DeleteBackup(t.Context(), otherID))
+	must(t, c.FreeBackups(t.Context(), []string{otherID, anID}))
+	by := " by " + me(t)
+	if got, want := b.seen(), []string{"backups " + anID + "  20", "backups  " + otherID + " 0", "keep " + anID + by, "delete " + otherID + by, "free " + otherID + "," + anID + by}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+func TestStatusHasTheBackups(t *testing.T) {
+	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	want := Status{
+		Phase: "running", Warnings: []i18n.Message{}, LastBackup: &BackupBrief{ID: anID, At: at, Kind: backup.Automatic, Size: 9},
+		NextBackup: at.Add(time.Hour),
+		Operation:  &Operation{ID: "x", Name: "backup", Since: at, Step: StepCopying, Done: 5, Total: 10},
+	}
+	s := serve(t, &fakeBackend{status: want})
+	got, err := Dial(s.socket).Status(t.Context())
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
+	}
+}
+
+// An ID that cannot be that of a backup is refused before the service is asked.
+func TestBadBackupIDs(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	for name, call := range map[string]func() error{
+		"keep":   func() error { _, err := c.KeepBackup(t.Context(), "../x"); return err },
+		"delete": func() error { return c.DeleteBackup(t.Context(), "20261216-120000-abcde") },
+		"free":   func() error { return c.FreeBackups(t.Context(), []string{anID, "x/y"}) },
+		"before": func() error { _, err := c.Backups(t.Context(), backup.Query{Before: "x"}); return err },
+		"after":  func() error { _, err := c.Backups(t.Context(), backup.Query{After: "x"}); return err },
+	} {
+		err := call()
+		e, ok := err.(*Error)
+		if !ok || e.Code != http.StatusBadRequest || e.Msgs[0].Key != "backup.bad_id" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, path := range []string{"/v1/backups?limit=51", "/v1/backups?limit=x", "/v1/backups?limit=-1", "/v1/backups?before=" + anID + "&after=" + otherID} {
+		if resp, body := s.raw(t, "GET", path, "", nil); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	if resp, body := s.raw(t, "POST", "/v1/backups", `{"id":"no spaces"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("an operation ID with a space: %d %s", resp.StatusCode, body)
+	}
+	if calls := b.seen(); len(calls) != 0 {
+		t.Errorf("the service was asked: %q", calls)
+	}
+}
+
+// A backup streams its progress as a setup does.
+func TestBackupStreams(t *testing.T) {
+	received := make(chan struct{})
+	done := i18n.Message{Key: "daemon.backup.done", Args: []string{anID, "2026-12-16T12:00:00Z", i18n.Size(7)}}
+	b := &fakeBackend{backup: func(_ context.Context, r BackupRequest, on func(Progress)) error {
+		on(Progress{Step: i18n.Message{Key: "daemon.backup.saving"}})
+		<-received
+		on(Progress{Warning: i18n.Message{Key: "backup.unsteady", Args: []string{"2"}}})
+		on(Progress{Step: done})
+		return nil
+	}}
+	s := serve(t, b)
+	var got []Progress
+	err := Dial(s.socket).CreateBackup(t.Context(), BackupRequest{ID: "op-1", Temp: true, Now: true}, func(p Progress) {
+		if got = append(got, p); len(got) == 1 {
+			close(received)
+		}
+	})
+	must(t, err)
+	want := []Progress{
+		{Step: i18n.Message{Key: "daemon.backup.saving"}},
+		{Warning: i18n.Message{Key: "backup.unsteady", Args: []string{"2"}}},
+		{Step: done},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
+	}
+	if calls := b.seen(); !slices.Equal(calls, []string{"backup op-1 true true by " + me(t)}) {
+		t.Errorf("%q", calls)
+	}
+}
+
+// Without room, the answer says which old backups would make it, before and after the
+// stream has begun.
+func TestBackupErrorsCarryTheOffer(t *testing.T) {
+	offer := &FreeOffer{IDs: []string{otherID}, Bytes: 5 << 30}
+	failure := &Error{Code: http.StatusConflict, Msgs: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", i18n.Size(1), i18n.Size(2), i18n.Size(3)}}}, Free: offer}
+	for name, steps := range map[string]int{"before any step": 0, "after a step": 1} {
+		t.Run(name, func(t *testing.T) {
+			s := serve(t, &fakeBackend{backup: func(_ context.Context, _ BackupRequest, on func(Progress)) error {
+				for range steps {
+					on(Progress{Step: i18n.Message{Key: "daemon.backup.saving"}})
+				}
+				return fmt.Errorf("wrapped: %w", failure)
+			}})
+			err := Dial(s.socket).CreateBackup(t.Context(), BackupRequest{}, func(Progress) {})
+			e, ok := err.(*Error)
+			if !ok || !reflect.DeepEqual(e.Msgs, failure.Msgs) || !reflect.DeepEqual(e.Free, offer) || steps == 0 && e.Code != http.StatusConflict {
+				t.Errorf("%#v", err)
+			}
+		})
+	}
+}

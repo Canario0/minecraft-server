@@ -20,6 +20,7 @@ const (
 	opStop    = "stop"
 	opRestart = "restart"
 	opReload  = "reload" // a handoff; not in the history
+	opBackup  = "backup"
 )
 
 // replaced is why an operation was cancelled if somebody stopped the server.
@@ -39,6 +40,7 @@ type operation struct {
 	cancel context.CancelCauseFunc
 	done   chan struct{}
 	took   bool // it has taken the place of another one
+	told   bool // the players were told about it; only its own goroutine uses it
 	// The rest is guarded by operations.mu.
 	yields bool          // a stop can take over, always from a start or a restart
 	info   api.Operation // what the clients see
@@ -111,7 +113,7 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
-		Cancellable: (name == opStop || name == opRestart) && !by.sure,
+		Cancellable: (name == opStop || name == opRestart || name == opBackup) && !by.sure,
 	}
 	if op.info.Cancellable {
 		op.info.Step = api.StepAsking
@@ -157,16 +159,29 @@ func (o *operations) warn(op *operation, until time.Time) error {
 	return nil
 }
 
-// commit is for when Minecraft is going to be stopped: from then on op cannot be
-// cancelled. If it has been already, it returns an error.
+// commit is for when op is going to do what the players were warned about: from then on
+// it cannot be cancelled. If it has been already, it returns an error. A stop or a
+// restart is then stopping; any other has no step until it says its own.
 func (o *operations) commit(op *operation) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if err := op.ctx.Err(); err != nil {
 		return err
 	}
-	op.info.Step, op.info.Until, op.info.Cancellable = api.StepStopping, time.Time{}, false
+	step := ""
+	if op.name == opStop || op.name == opRestart {
+		step = api.StepStopping
+	}
+	op.info.Step, op.info.Until, op.info.Cancellable = step, time.Time{}, false
 	return nil
+}
+
+// progress says what op is doing, and how many bytes of how many it has done; both are
+// zero if that is not counted.
+func (o *operations) progress(op *operation, step string, done, total int64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op.info.Step, op.info.Done, op.info.Total = step, done, total
 }
 
 // starting says that op is launching Minecraft.
