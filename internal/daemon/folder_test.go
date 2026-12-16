@@ -337,6 +337,21 @@ func TestWhatAMinecraftTakenOverWritesIsSetAside(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.install()
+	java := m.takeOver()
+	must(t, os.RemoveAll(m.p.ServerDir))
+	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "world"), 0o755)) // as its save does
+	must(t, java.Process.Kill())
+	eventually(t, "set aside", func() bool {
+		aside, _ := filepath.Glob(m.p.ServerDir + ".written-after-removal-*")
+		return len(aside) == 1
+	})
+}
+
+// takeOver opens a service that goes on from one before, which had started the Java
+// it returns.
+func (m *machine) takeOver() *exec.Cmd {
+	t := m.t
+	t.Helper()
 	inR, inW, err := os.Pipe()
 	must(t, err)
 	outR, outW, err := os.Pipe()
@@ -368,12 +383,5 @@ func TestWhatAMinecraftTakenOverWritesIsSetAside(t *testing.T) {
 	must(t, err)
 	t.Cleanup(func() { d.sup.Kill(); d.ops.close(); d.tasks.Wait(); d.listener.Close(); lock.Close() })
 	d.sup.Resume()
-
-	must(t, os.RemoveAll(m.p.ServerDir))
-	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "world"), 0o755)) // as its save does
-	must(t, java.Process.Kill())
-	eventually(t, "set aside", func() bool {
-		aside, _ := filepath.Glob(m.p.ServerDir + ".written-after-removal-*")
-		return len(aside) == 1
-	})
+	return java
 }

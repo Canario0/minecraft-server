@@ -302,6 +302,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		d.sup.Resume()
 		if d.sup.Snapshot().Phase == supervisor.Running {
 			d.learnCommands() // the one before stopped its generator, if it had one
+			d.background(opRestore, d.restored) // the one before may have been replaced while it removed them
 		}
 	} else {
 		d.autoStart()

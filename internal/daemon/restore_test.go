@@ -244,6 +244,23 @@ func TestRestoreForgetsTheSettingsOfBefore(t *testing.T) {
 	}
 }
 
+// What a restore set aside goes also if the service that ran it was replaced before it
+// could remove it: the Minecraft it restored runs on.
+func TestRestoreLeftoversGoAfterAHandoff(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	id := "20261216-120000-ABCDE"
+	old := filepath.Join(m.p.ServerDir, ".mcsctl", "restore-"+id+"-old")
+	must(t, os.MkdirAll(filepath.Join(old, "world"), 0o755))
+	m.saveState(func(s *state.State) { s.Restore = &state.Restore{Backup: id, Phase: phaseStarting} })
+	m.takeOver()
+	eventually(t, "the leftovers go", func() bool {
+		_, err := os.Stat(old)
+		return errors.Is(err, fs.ErrNotExist) && m.state().Get().Restore == nil
+	})
+}
+
 // §8.8: the game version never changes unless a person types it.
 func TestRestoreOtherVersionNeedsTheVersion(t *testing.T) {
 	t.Parallel()
