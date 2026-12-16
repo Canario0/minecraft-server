@@ -568,8 +568,11 @@ func (d *daemon) moveIfThere(from, to string) (moved bool, err error) {
 // placed notes that the backup is in place: what was set aside goes once Minecraft runs.
 func (d *daemon) placed(r state.Restore) error {
 	r.Phase = phaseStarting
-	if err := d.saveRestore(&r); err != nil {
-		return err
+	// What was launched and asked for is of the server that went: the backup's
+	// server.properties stands as it is.
+	err := d.state.Update(func(s *state.State) { s.Restore, s.Launched, s.Requested = &r, nil, nil })
+	if err != nil {
+		return cannotUse(statePath(d.p), err)
 	}
 	d.record(r.User, opRestore, r.Backup)
 	return nil

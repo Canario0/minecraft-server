@@ -224,6 +224,26 @@ func TestRestoreSameVersion(t *testing.T) {
 	}
 }
 
+// The restored server.properties is the backup's: nothing asked of mcsctl before is put
+// over it, and nothing in it is taken for a change outside mcsctl.
+func TestRestoreForgetsTheSettingsOfBefore(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r, id, then, _ := m.restorable()
+	must(t, r.set("motd", "after the backup"))
+	_, err := r.restore(api.RestoreRequest{Backup: id})
+	must(t, err)
+	sameView(t, view(t, m.p.ServerDir), then)
+	for _, e := range r.status().History {
+		if e.Action == actionGame {
+			t.Errorf("history %+v", e)
+		}
+	}
+	if s := m.state().Get(); s.Requested != nil {
+		t.Errorf("requested %+v", s.Requested)
+	}
+}
+
 // §8.8: the game version never changes unless a person types it.
 func TestRestoreOtherVersionNeedsTheVersion(t *testing.T) {
 	t.Parallel()
