@@ -246,11 +246,7 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 		}
 		d.ops.progress(op, api.StepStopping, 0, 0)
 		step("daemon.restore.stopping")
-		err := d.sup.Halt(op.ctx)
-		for errors.Is(err, supervisor.ErrStopTimeout) {
-			err = d.sup.Halt(op.ctx)
-		}
-		if err != nil {
+		if err := d.halt(op.ctx); err != nil {
 			return api.Progress{}, err
 		}
 	} else if err := d.ops.commit(op); err != nil {

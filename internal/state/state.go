@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 const maxHistory = 50
@@ -43,6 +44,15 @@ type State struct {
 	// BackupsMarked are own backup folders that had the mark: without it now, the disk may not be mounted.
 	BackupsMarked []string `json:"backups_marked,omitempty"`
 	Restore       *Restore `json:"restore,omitempty"` // in progress, or whose old files wait for Minecraft to run
+	// LastAutomatic is when the last automatic backup that went well was made.
+	LastAutomatic   time.Time `json:"last_automatic,omitzero"`
+	AutomaticFailed *Failure  `json:"automatic_failed,omitempty"` // since the last one that went well
+}
+
+// Failure is why something that mcsctl does by itself failed, and when.
+type Failure struct {
+	At     time.Time      `json:"at"`
+	Reason []i18n.Message `json:"reason"`
 }
 
 const MaxMarked = 10
@@ -148,6 +158,14 @@ func (s State) clone() State {
 			r.Kept = &k
 		}
 		s.Restore = &r
+	}
+	if s.AutomaticFailed != nil {
+		f := *s.AutomaticFailed
+		f.Reason = slices.Clone(f.Reason)
+		for i := range f.Reason {
+			f.Reason[i].Args = slices.Clone(f.Reason[i].Args)
+		}
+		s.AutomaticFailed = &f
 	}
 	return s
 }

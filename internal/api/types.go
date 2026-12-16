@@ -335,6 +335,7 @@ type BackupList struct {
 	KeepAutomatic int            `json:"keep_automatic"`
 	Next          time.Time      `json:"next,omitzero"`
 	Problem       []i18n.Message `json:"problem,omitempty"` // why a backup cannot be made now
+	Free          *FreeOffer     `json:"free,omitempty"`    // first page only: room for the automatic backup that had none
 }
 
 // RestorePlan is what restoring a backup would do, checked before anything is stopped.

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 func open(t *testing.T, path string) *Store {
@@ -295,6 +297,24 @@ func TestBackupsMarkedIsACopy(t *testing.T) {
 	s.Get().BackupsMarked[0] = "/b"
 	if got := s.Get().BackupsMarked; got[0] != "/a" {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestAutomaticFailedIsACopyAndLasts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s := open(t, path)
+	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	err := s.Update(func(st *State) {
+		st.LastAutomatic = at.Add(-time.Hour)
+		st.AutomaticFailed = &Failure{At: at, Reason: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b"}}}}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Get().AutomaticFailed.Reason[0].Args[0] = "/x"
+	got := open(t, path).Get()
+	if !got.LastAutomatic.Equal(at.Add(-time.Hour)) || !got.AutomaticFailed.At.Equal(at) || got.AutomaticFailed.Reason[0].Args[0] != "/b" || s.Get().AutomaticFailed.Reason[0].Args[0] != "/b" {
+		t.Errorf("%+v", got)
 	}
 }
 

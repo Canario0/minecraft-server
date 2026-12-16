@@ -100,6 +100,10 @@ type options struct {
 	// as if the service had died; tests only.
 	cut          func(step string) bool
 	startTimeout time.Duration // the supervisor's if zero; tests only
+	tick         time.Duration // between looks of the schedule; never if zero
+	// backupWarnings are when the players hear that an automatic backup stops the server.
+	backupWarnings []time.Duration
+	looked         func() // tests only: after each look of the schedule
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -119,6 +123,7 @@ func Run(p paths.Paths, version string) error {
 		killSeen:    10 * time.Second,
 		restartable: os.Getenv("NOTIFY_SOCKET") != "", folderEvery: 5 * time.Second, readOnly: readOnlyFolder,
 		saveWait: saveWait, backupsEvery: 30 * time.Second,
+		tick: time.Minute, backupWarnings: []time.Duration{5 * time.Minute, time.Minute, 10 * time.Second},
 	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
@@ -299,6 +304,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	d.watchAdmin()
 	d.watchOwners()
 	d.watchBackups()
+	if o.tick > 0 {
+		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask()}) })
+	}
 	return d, nil
 }
 

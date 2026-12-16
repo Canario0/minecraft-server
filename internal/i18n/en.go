@@ -810,4 +810,9 @@ var en = map[string]string{
 	"package.not_taken":      "The service does not use mcsctl %s yet: it will once Minecraft finishes starting or stopping, or the operation in progress ends. See how it goes with: mcsctl status",
 	"package.reload_failed":  "The service could not be asked to use mcsctl %s. Try again with: sudo systemctl reload mcsctl",
 	"package.unit_changed":   "The systemd unit has changed. That part applies at the next sudo systemctl restart mcsctl, which also restarts Minecraft.",
+
+	"game.backup_stop":           "The server will stop in %s for a backup",
+	"game.backup_stop_cancelled": "Cancelled: the server will not stop for a backup now",
+	"backup.automatic_failed":    "The last automatic backup could not be made: %s. mcsctl tries again within the hour.",
+	"tui.did.backup_failed":      "the automatic backup could not be made",
 }

@@ -20,10 +20,11 @@ import (
 func (d *daemon) Status(players bool) api.Status {
 	op := d.ops.show() // first, so that one that has ended is not seen without its result
 	snap := d.sup.Snapshot()
+	saved := d.state.Get()
 	st := api.Status{
 		Phase: string(snap.Phase), Since: snap.Since, Started: snap.Started, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
-		Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
+		Warnings: d.warnings(), History: saved.History, PlayersAsked: players,
 		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(),
 	}
 	folders := d.foldersNow()
@@ -33,6 +34,9 @@ func (d *daemon) Status(players bool) api.Status {
 	problem, last := d.backupsNow()
 	st.Warnings, st.LastBackup = append(st.Warnings, problem...), last
 	st.Warnings = append(st.Warnings, d.restoreWarnings(snap)...)
+	if f := saved.AutomaticFailed; f != nil {
+		st.Warnings = append(st.Warnings, i18n.Message{Key: "backup.automatic_failed", Args: []string{i18n.Embed(f.Reason...)}})
+	}
 	if since := d.overdue.Load(); since != nil {
 		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)
 	}
@@ -65,6 +69,9 @@ func (d *daemon) Status(players bool) api.Status {
 		if msg := api.Messages(err)[0]; msg.Key != st.Reason.Key || !slices.Equal(msg.Args, st.Reason.Args) {
 			st.Warnings = append(st.Warnings, msg)
 		}
+	}
+	if next, on := backupDue(d.o.now(), saved, d.settings.current()); on && st.Configured {
+		st.NextBackup = next
 	}
 	switch {
 	case creating:

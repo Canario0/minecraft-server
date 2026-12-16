@@ -49,6 +49,7 @@ func TestBackupsRoundTrip(t *testing.T) {
 		Page: backup.Page{Items: []backup.Info{{ID: anID, Created: at, Kind: backup.Manual, Permanent: true, Size: 7}}, More: true,
 			Totals: backup.Totals{Permanent: backup.Group{Count: 1, Bytes: 7}}},
 		Problem: []i18n.Message{{Key: "backup.dir_missing", Args: []string{"/srv/backups"}}},
+		Free:    &FreeOffer{IDs: []string{otherID}, Bytes: 7},
 	}
 	b := &fakeBackend{list: want}
 	s := serve(t, b)

@@ -529,9 +529,13 @@ func (d *daemon) backUp(op *operation, kind backup.Kind, user string, now bool, 
 	if err != nil {
 		return info, err
 	}
-	d.record(user, opBackup, info.ID)
-	d.prune(info.ID)
+	d.madeBackup(user, info.ID)
 	return info, nil
+}
+
+func (d *daemon) madeBackup(user, id string) {
+	d.record(user, opBackup, id)
+	d.prune(id)
 }
 
 // prune is not anybody's action, so it goes only to the log.
@@ -577,7 +581,16 @@ func (d *daemon) Backups(q backup.Query) (api.BackupList, error) {
 		problem = errors.Join(err, problem)
 	}
 	c := d.settings.current().Backups
-	return api.BackupList{Dir: dir, Page: page, Every: c.Every, KeepAutomatic: c.KeepAutomatic, Problem: api.Messages(problem)}, nil
+	l := api.BackupList{Dir: dir, Page: page, Every: c.Every, KeepAutomatic: c.KeepAutomatic, Problem: api.Messages(problem)}
+	if next, on := d.nextBackup(d.o.now()); on {
+		l.Next = next
+	}
+	// The first page offers to make room for the automatic backup that had none.
+	if f := d.state.Get().AutomaticFailed; f != nil && len(f.Reason) > 0 && f.Reason[0].Key == "backup.no_space" && q.Before == "" && q.After == "" {
+		l.Problem = append(l.Problem, f.Reason...)
+		l.Free = d.noSpaceOffer(d.store(dir), f.Reason[0])
+	}
+	return l, nil
 }
 
 // changeStore runs f with the store of a usable folder, locked.
@@ -649,15 +662,18 @@ func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string, pro
 	})
 	if len(removed) > 0 {
 		d.recordAll(user, "backup_deleted", removed)
+		d.forgetAutomaticFailure()
+		d.lookAtBackups()
 	}
 	return err
 }
 
 // watchBackups keeps backupsSeen up to date. Clean runs only at the start: later it could
-// take the archive of a slow backup before its ficha is written.
+// take the archive of a slow backup before its ficha is written. The timer only looks at
+// the folder; the newest backup is read again when something changed.
 func (d *daemon) watchBackups() {
 	d.background("backups", func() {
-		d.readBackups(true)
+		d.readBackups(true, true)
 		var tick <-chan time.Time
 		if d.o.backupsEvery > 0 {
 			t := time.NewTicker(d.o.backupsEvery)
@@ -665,13 +681,15 @@ func (d *daemon) watchBackups() {
 			tick = t.C
 		}
 		for {
+			changed := false
 			select {
 			case <-d.ops.base.Done():
 				return
 			case <-d.lookAgain:
+				changed = true
 			case <-tick:
 			}
-			d.readBackups(false)
+			d.readBackups(false, changed)
 		}
 	})
 }
@@ -683,10 +701,13 @@ func (d *daemon) lookAtBackups() {
 	}
 }
 
-func (d *daemon) readBackups(clean bool) {
+func (d *daemon) readBackups(clean, changed bool) {
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		d.noteFolder(dir, err)
+		return
+	}
+	if seen := d.seen.Load(); !changed && seen != nil && seen.dir == dir && seen.problem == nil {
 		return
 	}
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
