@@ -655,9 +655,7 @@ func TestOnlyRegularFilesOfTheServer(t *testing.T) {
 }
 
 func TestUnreadable(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root can read everything")
-	}
+	testutil.NotAsRoot(t)
 	m := newMinecraft(t)
 	m.put("2026-12-13-1.log.gz", "old\n")
 	m.put("2026-12-13-2.log.gz", "no\n")

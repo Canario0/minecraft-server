@@ -161,7 +161,7 @@ func TestConfigBackupsDir(t *testing.T) {
 	if code, out, _ := call("config", "get", "backups.dir"); code != 0 || out != dir+"\n" {
 		t.Errorf("get: %d %q", code, out)
 	}
-	if code, out, _ := call("config", "get"); code != 0 || !strings.Contains(out, "Backups folder ") {
+	if code, out, _ := call("config", "get"); code != 0 || !strings.Contains(out, "Backups folder") || !strings.Contains(out, dir) {
 		t.Errorf("list: %d %q", code, out)
 	}
 }

@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// NotAsRoot fails as root, which the service refuses. It does not skip the test, because
-// then all would seem well with the most important things unchecked.
+// NotAsRoot fails as root, which ignores file permissions and which the service refuses.
+// It never skips: the test would seem to pass with its checks unmade.
 func NotAsRoot(t testing.TB) {
 	t.Helper()
 	if os.Getuid() == 0 {

@@ -479,9 +479,7 @@ func TestConnectionErrors(t *testing.T) {
 // closed makes the socket unreachable for this account.
 func closed(t *testing.T, p paths.Paths) {
 	t.Helper()
-	if os.Getuid() == 0 {
-		t.Skip("root has permission for everything")
-	}
+	testutil.NotAsRoot(t)
 	dir := filepath.Join(filepath.Dir(p.Socket), "x")
 	must(t, os.Mkdir(dir, 0))
 	t.Setenv("MCSCTL_SOCKET", filepath.Join(dir, "s"))

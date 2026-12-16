@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func open(t *testing.T, path string) *Store {
@@ -192,9 +193,7 @@ func TestBootID(t *testing.T) {
 // The new state may be on disk already when the write fails: then what is in memory is
 // that one too, as it is what the next start reads.
 func TestUpdateThatFailsAfterItIsOnDisk(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root reads any folder")
-	}
+	testutil.NotAsRoot(t)
 	dir := filepath.Join(t.TempDir(), "d")
 	os.Mkdir(dir, 0o755)
 	path := filepath.Join(dir, "state.json")

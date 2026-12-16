@@ -31,11 +31,11 @@
 //	slow-stop         stop and SIGTERM take FAKE_DELAY
 //	crash-on-stop     stop and SIGTERM also print a crash
 //	ignore-stop       stop does nothing
-//	ignore-all        everything but a closed stdin does nothing
+//	ignore-all        stop and SIGTERM do nothing
 //
 // Every mode answers to these console commands: list, with the players in players.txt
-// and after what waitForLate does (it logs late.txt and waits, for 30s at most, until
-// the file is gone), log, which logs the rest of the line, say, whitelist add, op, and
+// and after what waitForLate does (it logs late.txt and waits until the file is gone,
+// or exits with code 1 after 30s), log, which logs the rest of the line, say, whitelist add, op, and
 // stop, which prints Saving players and Saving worlds before it exits with code 0.
 // crash exits with code 1, exit0 with code 0 without a word, and crash-report and
 // crash-unsaved fail like the game itself, with code 0. SIGTERM says that it stops,

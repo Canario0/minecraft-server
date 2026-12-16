@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func TestBaseline(t *testing.T) {
@@ -369,9 +370,7 @@ func TestFoundServer(t *testing.T) {
 // A lost+found that cannot be read is root's, as on a disk of its own; nothing
 // of a server is in it, and it is left as it is.
 func TestFoundServerUnreadableLostAndFound(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root reads everything")
-	}
+	testutil.NotAsRoot(t)
 	dir := t.TempDir()
 	lost := filepath.Join(dir, "lost+found")
 	write(t, filepath.Join(lost, "#1234"), []byte("x"))

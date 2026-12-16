@@ -516,9 +516,7 @@ func TestClientErrors(t *testing.T) {
 	if _, err := Dial(socket).Status(t.Context()); !errors.Is(err, ErrNoDaemon) {
 		t.Errorf("nobody behind the socket: %v", err)
 	}
-	if os.Getuid() == 0 {
-		t.Skip("root has permission for everything")
-	}
+	testutil.NotAsRoot(t)
 	must(t, os.Chmod(dir, 0))
 	defer os.Chmod(dir, 0o700)
 	if _, err := Dial(socket).Status(t.Context()); !errors.Is(err, ErrPermission) {
