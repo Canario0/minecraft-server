@@ -27,6 +27,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // world writes what tells one world from another: its level.dat, the whitelist, and a
@@ -1015,14 +1016,6 @@ func TestRestoreResetsTheAutomaticClock(t *testing.T) {
 	}
 }
 
-// notAsRoot fails, never skips: root can write anywhere, and nothing would be checked.
-func notAsRoot(t *testing.T) {
-	t.Helper()
-	if os.Getuid() == 0 {
-		t.Fatal("this test needs an account that is not root; make test-linux uses one")
-	}
-}
-
 // playedOn boots a server that runs with Ana playing and a warning of 1 s.
 func (m *machine) playedOn(config string) *running {
 	m.t.Helper()
@@ -1037,7 +1030,7 @@ func (m *machine) playedOn(config string) *running {
 
 func TestRestoreRefusesAnUnwritableFolderBeforeStopping(t *testing.T) {
 	t.Parallel()
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	m := newMachine(t)
 	dir := filepath.Join(filepath.Dir(m.p.StateDir), "mine")
 	must(t, os.Mkdir(dir, 0o750))

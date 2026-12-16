@@ -16,6 +16,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // up is a server in that phase for as long as it says.
@@ -233,7 +234,7 @@ func TestStatusHelpExplainsExitCodes(t *testing.T) {
 
 // The command against the real program.
 func TestStatusOfRealService(t *testing.T) {
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	p := place(t)
 	installServer(t, p.ServerDir)
 	must(t, os.WriteFile(filepath.Join(p.ServerDir, "server.properties"), []byte("server-port=1\n"), 0o644))

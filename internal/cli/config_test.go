@@ -36,10 +36,17 @@ func (f *fakeSettings) Settings() (api.Settings, error) {
 			s.Items = append(s.Items, item)
 		}
 	}
+	if v, ok := f.values["backups.dir"]; ok {
+		s.Items = append(s.Items, api.Setting{Key: "backups.dir", Value: v})
+	}
 	return s, nil
 }
 
 func (f *fakeSettings) SetSetting(_ string, ch api.SettingChange) error {
+	if ch.Key == "backups.dir" {
+		f.values[ch.Key] = ch.Value
+		return nil
+	}
 	it, ok := settings.Find(ch.Key)
 	if !ok {
 		return &api.Error{Code: 400, Msgs: api.Messages(settings.Unknown(ch.Key))}
@@ -141,6 +148,21 @@ func TestConfigCLI(t *testing.T) {
 	}
 	if code, _, errOut := call("config", "set", "max-players"); code != 1 || errOut == "" {
 		t.Errorf("without a value: %d %q", code, errOut)
+	}
+}
+
+func TestConfigBackupsDir(t *testing.T) {
+	settingsBackend(t)
+	t.Setenv("LC_ALL", "en")
+	dir := t.TempDir()
+	if code, out, errOut := call("config", "set", "backups.dir", dir); code != 0 || out != "Backups folder: "+dir+"\n" || errOut != "" {
+		t.Errorf("set: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ := call("config", "get", "backups.dir"); code != 0 || out != dir+"\n" {
+		t.Errorf("get: %d %q", code, out)
+	}
+	if code, out, _ := call("config", "get"); code != 0 || !strings.Contains(out, "Backups folder ") {
+		t.Errorf("list: %d %q", code, out)
 	}
 }
 

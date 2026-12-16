@@ -94,6 +94,9 @@ func (a *app) label(key string) string {
 	if s, ok := settings.Find(key); ok {
 		return a.text.T(s.Label)
 	}
+	if key == "backups.dir" { // not in the catalog: the Settings tab does not edit it
+		return a.text.T("config.label.backups_dir")
+	}
 	return key
 }
 

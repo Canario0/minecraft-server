@@ -18,6 +18,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func (r *running) deleteServer(req api.DeleteRequest) ([]api.Progress, error) {
@@ -427,7 +428,7 @@ func TestNothingIsPlacedWhileADeletionIsUnfinished(t *testing.T) {
 
 func TestDeleteChecksTheBackupsFolderBeforeStopping(t *testing.T) {
 	t.Parallel()
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	m := newMachine(t)
 	r := m.playedOn("")
 	if _, err := os.Stat(m.backupsDir()); err == nil {

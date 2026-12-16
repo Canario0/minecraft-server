@@ -208,7 +208,7 @@ func TestSetupRefusesABrokenConfig(t *testing.T) {
 }
 
 // A config.toml that breaks after the setup began fails it at the end, with the server in
-// place and its choices kept for a setup --recover.
+// place and its choices kept in the state, for finishSetup to write at the next start.
 func TestSetupConfigBreaksDuringSetup(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

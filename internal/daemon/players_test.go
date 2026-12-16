@@ -532,9 +532,7 @@ func warningKeys(st api.Status) []string {
 
 func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
 	t.Parallel()
-	if os.Getuid() == 0 {
-		t.Skip("root can read everything")
-	}
+	testutil.NotAsRoot(t)
 	for name, tt := range map[string]struct {
 		spoil func(m *machine) (undo func() error)
 		want  func(m *machine) string

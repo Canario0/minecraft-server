@@ -2,7 +2,7 @@
 // Minecraft server prints and fails in the same ways. It ignores its arguments,
 // works in the current directory and is controlled with environment variables:
 //
-//	FAKE_MODE         what to do, normal by default; see main
+//	FAKE_MODE         what to do, normal by default; the modes are below
 //	FAKE_DELAY        how long slow takes to start, slow-stop to save and crash-later to crash
 //	FAKE_ORPHAN_LIFE  how long it lives without its console, 15s by default
 //	FAKE_FORMAT       paper to print what Paper prints: no thread in stdout, but still in the log
@@ -10,22 +10,45 @@
 // Each can also be in a file fake.env in that directory, a KEY=value a line, so that tests
 // running at the same time can each have their own. A variable that is set wins.
 //
-// Every mode answers to these console commands: list, with the players in the lines
-// of players.txt and after what waitForLate does, log, which logs the rest of the line, say, whitelist add, op,
-// stop, crash, which exits with code 1, and crash-report and crash-unsaved, which
-// fail like the game itself, with code 0. SIGTERM says that it stops, writes
-// saved.txt and exits with code 143. half writes the rest of the line to stdout
+// The modes, which fail before the console is open:
+//
+//	incompatible-mod  a mod does not load; exit 1
+//	eula              the EULA is not accepted; exit 0
+//	mod-crash         a mod fails to start; exit 0
+//	port-in-use       the port is taken; exit 0
+//	crash-early       an error before it is ready; exit 1
+//	slow              says it is ready, and takes FAKE_DELAY to be
+//
+// The modes of a server that is up:
+//
+//	crash-later       exit 1 after FAKE_DELAY
+//	oom               killed with SIGKILL, with nothing said
+//	flood             prints 100000 lines and goes on
+//	flood-until-told  prints until there is a file flood.stop
+//	grandchild        leaves a child that keeps stdout open
+//	no-save           save-all says nothing
+//	silent-admin      whitelist and op say nothing
+//	slow-stop         stop and SIGTERM take FAKE_DELAY
+//	crash-on-stop     stop and SIGTERM also print a crash
+//	ignore-stop       stop does nothing
+//	ignore-all        everything but a closed stdin does nothing
+//
+// Every mode answers to these console commands: list, with the players in players.txt
+// and after what waitForLate does (it logs late.txt and waits, for 30s at most, until
+// the file is gone), log, which logs the rest of the line, say, whitelist add, op, and
+// stop, which prints Saving players and Saving worlds before it exits with code 0.
+// crash exits with code 1, exit0 with code 0 without a word, and crash-report and
+// crash-unsaved fail like the game itself, with code 0. SIGTERM says that it stops,
+// writes saved.txt and exits with code 143. half writes the rest of the line to stdout
 // without ending it, long does it with as many letters as it says, and crashing
 // prints a crash and goes on. stderr writes the rest of the line there. tellraw says nothing
 // in the log, like in the game, unless there is nobody to tell: what players read is in
-// told.txt, a line each with the time in milliseconds before it. stop, save-off, save-all
-// and save-on are there too; in mode no-save, save-all says nothing, and in mode
-// silent-admin whitelist and op say nothing. exit0 exits with code 0 without a word.
+// told.txt, a line each with the time in milliseconds before it. save-off, save-all
+// and save-on are there too.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
-// variables about handoffs. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
-// when its stdin is closed, so it never outlives a test that died; mode ignore-all
-// ignores everything else.
+// variables about handoffs. It exits when its stdin is closed, so it never outlives a
+// test that died.
 //
 // Like the game, it writes to logs/latest.log what it prints, after compressing the
 // one of the last time.
@@ -505,8 +528,6 @@ func readPlayers() []string {
 
 func raw(line string) { fmt.Fprintln(output, line) }
 
-// say prints a line like Minecraft's logger. source is "thread/LEVEL". Paper
-// leaves the thread out of stdout.
 // noise is what Minecraft says by itself, at any moment.
 func noise() {
 	say("Server thread/INFO", "Saving chunks for level 'ServerLevel[world]'/minecraft:the_end")
@@ -522,6 +543,8 @@ func noise() {
 	say("User Authenticator #1/INFO", "UUID of player Steve is 069a79f4-44e9-4726-a5be-fca90e38aaf5")
 }
 
+// say prints a line like Minecraft's logger. source is "thread/LEVEL". Paper
+// leaves the thread out of stdout.
 func say(source, text string) {
 	now := time.Now().Format("15:04:05")
 	if !paper {

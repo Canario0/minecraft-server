@@ -651,7 +651,7 @@ func installServer(t *testing.T, dir string) {
 // TestSigterm does what systemd does: it signals the service and Minecraft at the
 // same time.
 func TestSigterm(t *testing.T) {
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	for name, whole := range map[string]bool{"to both": true, "only to the service": false} {
 		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 			if whole && sig == syscall.SIGINT {
@@ -716,15 +716,6 @@ func TestSigterm(t *testing.T) {
 	}
 }
 
-// notAsRoot fails as root, which the service refuses. It does not skip the test, because
-// then all would seem well with the most important things unchecked.
-func notAsRoot(t *testing.T) {
-	t.Helper()
-	if os.Getuid() == 0 {
-		t.Fatal("this test needs an account that is not root; make test-linux uses one")
-	}
-}
-
 // make test-linux runs the tests with this ending as root.
 func TestServeRefusesRoot_AsRoot(t *testing.T) {
 	if os.Getuid() != 0 {
@@ -746,7 +737,7 @@ func TestServeRefusesRoot_AsRoot(t *testing.T) {
 
 func TestServeCheck(t *testing.T) {
 	p := place(t)
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	if code, out, errOut := call("serve", "--check"); code != 0 || errOut != "" {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
@@ -782,7 +773,7 @@ func waitPhase(t *testing.T, p paths.Paths, phase string) {
 }
 
 func TestServiceKilledDuringRestart(t *testing.T) {
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	p := place(t)
 	installServer(t, p.ServerDir)
 	t.Setenv("FAKE_MODE", "ignore-stop")

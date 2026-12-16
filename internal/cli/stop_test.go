@@ -386,7 +386,7 @@ func inTerminal(t *testing.T, args ...string) *screen {
 }
 
 func TestCtrlCDuringTheWarning(t *testing.T) {
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	p := place(t)
 	t.Setenv("TERM", "xterm")
 	installServer(t, p.ServerDir)

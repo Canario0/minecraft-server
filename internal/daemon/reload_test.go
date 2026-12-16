@@ -88,10 +88,7 @@ func (s *service) script(body string) {
 func (m *machine) serve() *service {
 	t := m.t
 	t.Helper()
-	if os.Getuid() == 0 {
-		// Not a skip: all would seem well without having tried a handoff.
-		t.Fatal("this test needs an account that is not root; make test-linux uses one")
-	}
+	testutil.NotAsRoot(t)
 	root := filepath.Dir(m.p.StateDir)
 	s := &service{Client: api.Dial(m.p.Socket), m: m, bin: filepath.Join(root, "mcsctl"), exited: make(chan struct{}),
 		begun: filepath.Join(root, "begun"), goOn: filepath.Join(root, "go")}
