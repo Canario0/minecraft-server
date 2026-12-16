@@ -45,7 +45,7 @@ The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C
 | Ctrl+E | | Settings: edit server.properties |
 | Ctrl+F / Ctrl+L | | Console: filter / level |
 | PgUp PgDn | Move the focus a page | Past the first or last focus, or nothing to focus: scroll. Console: scroll the log |
-| Home End | | Onboarding: the first and the last, as of the versions |
+| Home End | | Onboarding: the first and the last, as of the versions. Backups: the newest, and the last that is loaded |
 | Ctrl+T | Mouse on/off | |
 | Ctrl+Z | Suspend | |
 | Ctrl+C | Quit (asks first if a draft is unsaved) | Pop-up: nothing |

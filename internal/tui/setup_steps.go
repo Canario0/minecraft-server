@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strconv"
@@ -190,7 +191,7 @@ func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 	case hidden:
 	case f.kind == fieldList:
 		hints = append(hints, enter(next), way, setupKeys.hint(setupToggle, m.p.T("tui.popup.choose")))
-	case f.kind == fieldSlider:
+	case f.kind == fieldSlider, f.kind == fieldEvery, f.kind == fieldKeep:
 		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept(), way,
 			setupKeys.hint(setupNext, next)) // the way on is named already
 	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA: // Enter marks it too
@@ -318,6 +319,8 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 		title, step = m.p.T("tui.setup.memory"), m.memoryStep(w)
 	case stepAccess:
 		title, step = m.p.T("tui.setup.access"), m.accessStep(w)
+	case stepBackups:
+		title, step = m.p.T("tui.backups"), m.backupsStep(w)
 	default:
 		title, step = m.p.T("tui.setup.summary"), m.summaryStep(w)
 	}
@@ -364,16 +367,21 @@ func (m *model) option(b *block, t int, selected, focused bool, label string, la
 	if selected {
 		mark, style = "●", m.look.green
 	}
-	shown, drawn := m.item(mark+" "+pad(label, labelWidth), focused, style)
+	m.choiceRow(b, t, focused, mark+" "+pad(label, labelWidth), style, note, w)
+}
+
+// choiceRow adds a row that can be clicked and has the cursor when it has the focus,
+// with a note after it.
+func (m *model) choiceRow(b *block, t int, focused bool, text string, style lipgloss.Style, note string, w int) {
+	shown, drawn := m.item(text, focused, style)
 	b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: t})
 	if focused {
 		b.cursor = underline(1, len(b.rows))
 	}
-	row := shown
 	if note != "" {
-		row += "  " + fit(note, max(0, w-width(drawn)-2))
+		shown += "  " + fit(note, max(0, w-width(drawn)-2))
 	}
-	b.add(row)
+	b.add(shown)
 }
 
 // checkbox adds a box to mark, with its label and what is said of it.
@@ -382,16 +390,7 @@ func (m *model) checkbox(b *block, t int, marked, focused bool, label, note stri
 	if marked {
 		mark, style = "☑", m.look.green
 	}
-	shown, drawn := m.item(mark+" "+label, focused, style)
-	b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: setupClick, button: t})
-	if focused {
-		b.cursor = underline(1, len(b.rows))
-	}
-	row := shown
-	if note != "" {
-		row += "  " + fit(note, max(0, w-width(drawn)-2))
-	}
-	b.add(row)
+	m.choiceRow(b, t, focused, mark+" "+label, style, note, w)
 }
 
 // input adds a field to write in, after a label.
@@ -686,7 +685,7 @@ func (m *model) summaryStep(w int) (b block) {
 	o := m.ob
 	f := o.focused(m)
 	b.add(m.p.T("tui.setup.plan"), "")
-	labels := []string{m.p.T("tui.setup.server"), m.p.T("tui.setup.access"), m.p.T("tui.setup.mode"), "Java", m.p.T("tui.setup.memory")}
+	labels := []string{m.p.T("tui.setup.server"), m.p.T("tui.setup.access"), m.p.T("tui.setup.mode"), "Java", m.p.T("tui.setup.memory"), m.p.T("tui.backups")}
 	size := 0
 	for _, l := range labels {
 		size = max(size, width(l))
@@ -704,7 +703,7 @@ func (m *model) summaryStep(w int) (b block) {
 	plainStyle := lipgloss.NewStyle()
 	gb := strconv.Itoa(o.memory)
 	if !o.moved && o.base != nil {
-		gb = present.Gigabytes(m.p, memoryOf(o.base.MemoryDefault))
+		gb = present.Gigabytes(m.p, memoryOf(cmp.Or(o.memNow, o.base.MemoryDefault)))
 	}
 	if m.recovering() {
 		server := m.p.T("tui.setup.the_server")
@@ -747,6 +746,7 @@ func (m *model) summaryStep(w int) (b block) {
 		mode = m.p.T("tui.setup.yes")
 	}
 	line(labels[2], mode, plainStyle)
+	line(labels[5], m.backupsLine(), plainStyle)
 	switch {
 	case p == nil:
 		line(labels[3], "…", m.look.dim)

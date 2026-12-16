@@ -188,6 +188,10 @@ mcsctl cmd "whitelist add Ana"  # send a command and print what Minecraft says r
 mcsctl config get               # the settings, with their keys; see Settings
 mcsctl config set max-players 10
 mcsctl config edit              # config.toml in your editor; --properties for server.properties
+mcsctl backup create            # a permanent backup now; --temp for one that mcsctl deletes by itself
+mcsctl backup list              # a page at a time; --json for one line each
+mcsctl backup keep ID           # make a temporary backup permanent
+mcsctl backup delete ID         # asks first; --yes to skip it
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
 mcsctl restart

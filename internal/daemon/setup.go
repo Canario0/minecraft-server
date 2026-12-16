@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -258,7 +259,7 @@ func validate(r api.SetupRequest, loaders []string) error {
 		}
 	}
 	if r.Recover {
-		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable && !r.Hardcore, "setup.recover_only_memory")
+		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable && !r.Hardcore && r.BackupsEvery == "" && r.BackupsKeep == nil, "setup.recover_only_memory")
 	} else {
 		check(r.AcceptEULA, "setup.eula")
 		check(slices.Contains(loaders, r.Loader), "setup.loader", r.Loader, strings.Join(loaders, ", "))
@@ -270,11 +271,18 @@ func validate(r api.SetupRequest, loaders []string) error {
 			msgs = append(msgs, api.Messages(it.Check(r.Memory))...)
 		}
 	}
+	check(r.BackupsEvery == "" || validSetting("backups.every", r.BackupsEvery), "setup.backups_every", r.BackupsEvery)
+	check(r.BackupsKeep == nil || validSetting("backups.keep_automatic", strconv.Itoa(*r.BackupsKeep)), "setup.backups_keep", strconv.Itoa(config.KeepMax))
 	check(r.Recover || r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
 	if msgs != nil {
 		return &api.Error{Code: http.StatusBadRequest, Msgs: msgs}
 	}
 	return nil
+}
+
+func validSetting(key, value string) bool {
+	it, ok := catalog.Find(key)
+	return ok && it.Check(value) == nil
 }
 
 // checkNew refuses to set up a server over anything else. Install checks it too,
@@ -306,17 +314,17 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 		if err := d.unfinishedDeletion(); err != nil {
 			return err
 		}
-		state, _, err := d.setupState()
+		found, _, err := d.setupState()
 		switch {
 		case err != nil:
 			return err
-		case state == api.SetupNew:
+		case found == api.SetupNew:
 			return api.Fail(http.StatusConflict, "setup.recover_new", d.p.ServerDir)
-		case state == api.SetupForeign:
+		case found == api.SetupForeign:
 			return api.Fail(http.StatusConflict, "setup.recover_foreign", d.p.ServerDir)
-		case state == api.SetupInterrupted:
+		case found == api.SetupInterrupted:
 			return api.Fail(http.StatusConflict, "setup.recover_interrupted", d.p.ServerDir)
-		case state == "":
+		case found == "":
 			return api.Fail(http.StatusConflict, "setup.recover_configured", d.p.Config)
 		}
 		d.record(user, opSetup, "recover")
@@ -335,7 +343,7 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			if err := d.savePendingSetup(nil); err != nil {
 				return err
 			}
-			if err := d.createConfig(r.Memory); err != nil {
+			if err := d.createConfig(&state.Setup{Memory: r.Memory}); err != nil {
 				return err
 			}
 		}
@@ -349,6 +357,9 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 // leaves.
 func (d *daemon) Setup(ctx context.Context, user string, r api.SetupRequest, on func(api.Progress)) error {
 	if err := validate(r, d.o.loaders.Names()); err != nil {
+		return err
+	}
+	if err := d.checkConfig(r); err != nil {
 		return err
 	}
 	if r.Recover {
@@ -445,7 +456,10 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		return err
 	}
 	release.Install = rand.Text()
-	choices := &state.Setup{Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory}
+	choices := &state.Setup{
+		Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory,
+		BackupsEvery: r.BackupsEvery, BackupsKeep: r.BackupsKeep,
+	}
 	if err := d.savePendingSetup(choices); err != nil {
 		return err
 	}
@@ -482,7 +496,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 // the settings first, so that the memory is not lost if the rest fails, then
 // server.properties if it is not there. Only then are the choices forgotten.
 func (d *daemon) writeChoices(c *state.Setup) error {
-	if err := d.createConfig(c.Memory); err != nil {
+	if err := d.createConfig(c); err != nil {
 		return err
 	}
 	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
@@ -536,41 +550,86 @@ func (d *daemon) finishSetup() {
 	}
 }
 
-// createConfig writes the configuration, or what was chosen in the one that there is.
-// memory may be empty.
-func (d *daemon) createConfig(memory string) error {
-	c := config.Default()
-	if c.Server.Memory = memory; memory == "" {
-		c.Server.Memory = defaultMemory()
+// createConfig writes the configuration with what a setup chose. If there is one
+// already, what was chosen replaces what it has, and the rest of it stays.
+func (d *daemon) createConfig(c *state.Setup) error {
+	cfg := config.Default()
+	cfg.Server.Memory = cmp.Or(c.Memory, defaultMemory())
+	if every, err := time.ParseDuration(c.BackupsEvery); err == nil {
+		cfg.Backups.Every = every
+	}
+	if c.BackupsKeep != nil {
+		cfg.Backups.KeepAutomatic = *c.BackupsKeep
 	}
 	err := os.MkdirAll(filepath.Dir(d.p.Config), 0o770)
 	if err == nil {
-		err = config.Create(d.p.Config, c)
+		err = config.Create(d.p.Config, cfg)
 	}
 	switch {
 	case errors.Is(err, os.ErrExist):
-		err = d.chosenInConfig(memory)
-	case err == nil:
-		return d.openSettings(d.p) // the next launch needs it, before the watch notices
+		return d.chooseInConfig(c)
+	case err != nil:
+		return errors.Join(api.Fail(http.StatusInternalServerError, "setup.config_failed", d.p.Config), err)
 	}
+	return d.openSettings(d.p) // the next launch needs it, before the watch notices
+}
+
+// chooseInConfig writes what a setup chose in the configuration that there is, in one write.
+func (d *daemon) chooseInConfig(c *state.Setup) error {
+	wrote, err := d.writeChosen(c)
 	if err != nil {
 		return errors.Join(api.Fail(http.StatusInternalServerError, "setup.config_failed", d.p.Config), err)
 	}
-	return nil
-}
-
-// chosenInConfig writes what a setup chose in the configuration that there is, in one write.
-func (d *daemon) chosenInConfig(memory string) error {
-	if memory == "" {
+	if !wrote {
 		return nil
 	}
-	_, rev, err := config.Read(d.p.Config)
-	if err != nil {
-		return err
+	return d.openSettings(d.p) // the launch that follows needs it, before the watch notices
+}
+
+// writeChosen reads and writes the file as one change, as a save of the settings does.
+func (d *daemon) writeChosen(c *state.Setup) (wrote bool, err error) {
+	if !chosen(c.Memory, c.BackupsEvery, c.BackupsKeep) {
+		return false, nil
 	}
-	w, err := config.Prepare(d.p.Config, rev, map[string]string{"server.memory": memory})
+	d.settings.edit.Lock()
+	defer d.settings.edit.Unlock()
+	cur, rev, err := config.Load(d.p.Config)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return d.saved(fsutil.WriteAtomic(w.Path, w.Data, w.Mode))
+	changes := map[string]string{}
+	if c.Memory != "" && c.Memory != cur.Server.Memory {
+		changes["server.memory"] = c.Memory
+	}
+	if every, err := time.ParseDuration(c.BackupsEvery); err == nil && every != cur.Backups.Every {
+		changes["backups.every"] = config.FormatDuration(every)
+	}
+	if c.BackupsKeep != nil && *c.BackupsKeep != cur.Backups.KeepAutomatic {
+		changes["backups.keep_automatic"] = strconv.Itoa(*c.BackupsKeep)
+	}
+	if len(changes) == 0 {
+		return false, nil
+	}
+	w, err := config.Prepare(d.p.Config, rev, changes)
+	if err != nil {
+		return false, err
+	}
+	return true, fsutil.WriteAtomic(w.Path, w.Data, w.Mode)
+}
+
+func chosen(memory, every string, keep *int) bool {
+	return memory != "" || every != "" || keep != nil
+}
+
+// checkConfig refuses a setup whose choices could not be saved in the configuration
+// that there is, before it downloads or changes anything.
+func (d *daemon) checkConfig(r api.SetupRequest) error {
+	if !chosen(r.Memory, r.BackupsEvery, r.BackupsKeep) {
+		return nil
+	}
+	_, _, err := config.Load(d.p.Config)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return errors.Join(api.Fail(http.StatusConflict, "setup.config_unreadable", d.p.Config), err)
 }

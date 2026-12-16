@@ -252,6 +252,10 @@ func (m *model) mouseUp(x, y int) tea.Cmd {
 		case chooseCandidate:
 			m.console.pick(a.button)
 			return nil
+		case pickBackup:
+			return m.backups.pick(m, a.button)
+		case backupButton:
+			return m.backups.clicked(m, a.button)
 		case pickSetting:
 			return m.settings.pick(m, a.button)
 		case draftButton:

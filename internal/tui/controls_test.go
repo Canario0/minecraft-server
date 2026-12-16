@@ -55,9 +55,17 @@ func places(t *testing.T) []place {
 	}
 	settingsAt := func(key string, then ...string) func(r *rig) {
 		return func(r *rig) {
-			up("3")(r)
+			up("4")(r)
 			r.until("the settings", func() bool { return r.m.settings.loaded })
 			r.toSetting(key)
+			r.text()
+			r.keys(then...)
+		}
+	}
+	backupsAt := func(then ...string) func(r *rig) {
+		return func(r *rig) {
+			up("3")(r)
+			r.until("the backups", func() bool { return r.m.backups.loaded })
 			r.text()
 			r.keys(then...)
 		}
@@ -83,7 +91,7 @@ func places(t *testing.T) []place {
 		}
 	}
 	install := func(r *rig) {
-		step(4, "space", "tab")(r)
+		step(5, "space", "tab")(r)
 		r.pass(time.Second)
 		r.keys("enter")
 		r.until("the installation", func() bool { return r.m.ob.run != nil })
@@ -122,14 +130,55 @@ func places(t *testing.T) []place {
 		{name: "settings, a draft", first: "←→", reach: withDraft()},
 		{name: "settings, Save", first: "Enter", reach: withDraft("tab")},
 		{name: "settings, Discard", first: "Enter", reach: withDraft("tab", "tab")},
-		{name: "settings, offline", nofocus: true, first: "1-3", reach: func(r *rig) {
+		{name: "settings, offline", nofocus: true, first: "1-4", reach: func(r *rig) {
 			settingsAt("motd")(r)
 			r.s.change(func() { r.s.err = errors.New("down") })
 			r.until("offline", func() bool { return !r.m.online() })
 		}},
 		{name: "settings, failing", nofocus: true, serve: func(s *service) { s.fake().failRead = errors.New("busy") }, reach: func(r *rig) {
-			up("3")(r)
+			up("4")(r)
 			r.until("the error", func() bool { return r.m.settings.err != nil })
+		}},
+		{name: "backups, a row", first: "Enter", serve: typical, reach: backupsAt("down")},
+		{name: "backups, the last row", first: "Enter", serve: typical, reach: backupsAt("end")},
+		{name: "backups, Back up now", first: "Enter", serve: typical, reach: backupsAt("tab")},
+		{name: "backups, none", nofocus: true, reach: backupsAt()},
+		{name: "backups, offline", nofocus: true, serve: typical, reach: func(r *rig) {
+			backupsAt()(r)
+			r.s.change(func() { r.s.err = errors.New("down") })
+			r.until("offline", func() bool { return !r.m.online() })
+		}},
+		{name: "backups, menu", first: "Enter", serve: typical, reach: popup(backupsAt("enter"))},
+		{name: "backups, delete", first: "Enter", serve: typical, reach: func(r *rig) {
+			backupsAt("enter")(r)
+			r.until("the menu", func() bool { return r.m.popup != nil })
+			r.pass(time.Second)
+			r.keys("down", "down")
+			r.pass(time.Second)
+			r.keys("enter")
+			r.until("the question", func() bool {
+				return strings.Contains(r.text(), "Delete the backup?") || strings.Contains(r.text(), "¿Borrar el backup?")
+			})
+			r.pass(time.Second)
+		}},
+		{name: "backups, free room", first: "Enter", serve: typical, reach: func(r *rig) {
+			backupsAt()(r)
+			r.act(func(m *model) tea.Cmd {
+				m.backups.free = &api.FreeOffer{IDs: []string{r.s.backs().items[2].ID}, Bytes: 401 << 20}
+				m.backups.why = "No room"
+				return m.open(freeAsk{})
+			})
+			r.until("the window", func() bool { return r.m.popup != nil })
+			r.pass(time.Second)
+		}},
+		{name: "backups, running", first: "Enter", serve: func(s *service) {
+			typical(s)
+			s.st.Operation = &api.Operation{ID: "x", Name: "backup", Step: api.StepCopying, Done: 1 << 20, Total: 5 << 20}
+		}, reach: backupsAt("down")},
+		{name: "backup follow", first: "Enter", serve: func(s *service) { typical(s); s.waits["backup"] = make(chan struct{}) }, reach: func(r *rig) {
+			backupsAt("tab", "enter")(r)
+			r.until("the pop-up", func() bool { return r.m.popup != nil })
+			r.pass(time.Second)
 		}},
 		{name: "menu", first: "Enter", reach: popup(up("ctrl+s"))},
 		{name: "menu, stopped", serve: stopped, first: "Enter", reach: popup(up("ctrl+s"))},
@@ -181,9 +230,13 @@ func places(t *testing.T) []place {
 		{name: "step 4, the other", setup: true, first: "Enter", reach: step(3, "down")},
 		{name: "step 4, the name", setup: true, text: true, first: "Enter", reach: step(3, "down", "down")},
 		{name: "step 4, hardcore", setup: true, first: "Space", reach: step(3, "down", "down", "down")},
-		{name: "step 5", setup: true, first: "Space", reach: step(4)},
-		{name: "step 5, Install", setup: true, first: "Enter", reach: step(4, "tab")},
+		{name: "step 5", setup: true, first: "←→", reach: step(4)},
+		{name: "step 5, keep", setup: true, first: "←→", reach: step(4, "down")},
+		{name: "step 5, Next", setup: true, first: "Enter", reach: step(4, "tab")},
 		{name: "step 5, Back", setup: true, first: "Enter", reach: step(4, "tab", "tab")},
+		{name: "step 6", setup: true, first: "Space", reach: step(5)},
+		{name: "step 6, Install", setup: true, first: "Enter", reach: step(5, "tab")},
+		{name: "step 6, Back", setup: true, first: "Enter", reach: step(5, "tab", "tab")},
 		{name: "loading", setup: true, nofocus: true, serve: func(s *service) {
 			s.options = func(string, bool) (api.SetupOptions, error) {
 				<-t.Context().Done()
@@ -226,7 +279,7 @@ func where(r *rig) string {
 		all += fmt.Sprintf(" popup %v %d", reflect.TypeOf(p.dialog), p.focus)
 	}
 	s := &m.settings
-	all += fmt.Sprintf(" setting %s %d", s.focus, s.button)
+	all += fmt.Sprintf(" setting %s %d backup %s %d", s.focus, s.button, m.backups.focus, m.backups.button)
 	if s.edit != nil { // what is written is a value once it is in the draft
 		all += fmt.Sprintf(" writing %s %q", s.edit.key, s.edit.input.Value())
 	}
