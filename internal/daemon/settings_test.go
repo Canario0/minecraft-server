@@ -989,3 +989,26 @@ func TestBackupsDirIsSetAndRead(t *testing.T) {
 		t.Errorf("a refused value changed the file:\n%s", after)
 	}
 }
+
+func TestIgnoredSettingIsWarned(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[logs]\nkepe_days = 1\n[server]\nmemory = \"3G\"\n")
+	r := m.boot()
+
+	want := i18n.Message{Key: "config.ignored_setting", Args: []string{"logs.kepe_days", m.p.Config}}
+	if w := r.status().Warnings; !slices.ContainsFunc(w, func(got i18n.Message) bool {
+		return got.Key == want.Key && slices.Equal(got.Args, want.Args)
+	}) {
+		t.Errorf("warnings %v", w)
+	}
+	if got := r.d.settings.current().Server.Memory; got != "3G" {
+		t.Errorf("memory %q", got)
+	}
+	r.d.settings.get().Reload()
+	r.d.settings.get().Reload()
+	if n := strings.Count(m.logged(), "logs.kepe_days"); n != 1 {
+		t.Errorf("the ignored key is %d times in the log:\n%s", n, m.logged())
+	}
+}

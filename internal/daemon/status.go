@@ -88,12 +88,14 @@ func (d *daemon) Status(players bool) api.Status {
 }
 
 func (d *daemon) warnings(saved state.State) []i18n.Message {
-	problem := d.settings.get().Problem()
+	store := d.settings.get()
+	problem := store.Problem()
 	warnings := api.Messages(problem)
 	var invalid *config.ProblemError
 	if errors.As(problem, &invalid) {
 		warnings = append(warnings, configFix(d.p.Config, invalid)...)
 	}
+	warnings = append(warnings, d.ignoredSettings(store.Ignored())...)
 	if d.reloadWaits.Load() {
 		warnings = append(warnings, i18n.Message{Key: "daemon.reload_waiting"})
 	} else if msgs := d.notReplaced.Load(); msgs != nil {

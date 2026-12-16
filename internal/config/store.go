@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ type Store struct {
 
 	mu         sync.Mutex // guards the fields below; never held across disk I/O
 	cur        Config
+	ignored    []string // keys of the last valid file that are not settings
 	problem    error    // why the file on disk is being ignored
 	readFailed bool     // problem is a read error, which a Chmod may fix
 	seen       Revision // content of the file the last time it was read
@@ -94,6 +96,14 @@ func (s *Store) Current() Config {
 	return s.cur
 }
 
+// Ignored returns the keys of the last valid file that are not settings of
+// mcsctl, and so were ignored.
+func (s *Store) Ignored() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.ignored)
+}
+
 // Problem reports what is wrong, or nil. It can hold, joined, a *ProblemError
 // (the file on disk is being ignored), a *SaveError (the settings apply but
 // their safety copy could not be saved) and a *LastValidError (the safety copy
@@ -133,7 +143,7 @@ func (s *Store) reload() (Config, bool) {
 	if errors.Is(err, os.ErrNotExist) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.problem, s.readFailed, s.seen = nil, false, ""
+		s.problem, s.readFailed, s.seen, s.ignored = nil, false, "", nil
 		return s.cur, false
 	}
 	if err != nil {
@@ -156,7 +166,7 @@ func (s *Store) reload() (Config, bool) {
 	if same {
 		return cur, false
 	}
-	c, err := parse(data)
+	c, ignored, err := parse(data)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -165,7 +175,7 @@ func (s *Store) reload() (Config, bool) {
 		s.problem = err
 		return s.cur, false
 	}
-	s.problem, s.lastErr = nil, nil
+	s.problem, s.lastErr, s.ignored = nil, nil, ignored
 	changed := c != s.cur
 	s.cur = c
 	if s.lastValid != "" {

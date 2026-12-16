@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,33 @@ func TestStoreMissingFile(t *testing.T) {
 	}
 	if s.Current() != Default() || s.Problem() != nil {
 		t.Fatalf("%+v %v", s.Current(), s.Problem())
+	}
+}
+
+func TestStoreIgnored(t *testing.T) {
+	p := write(t, "nope = 1\n")
+	s, err := Open(p, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Ignored(); !slices.Equal(got, []string{"nope"}) {
+		t.Fatalf("ignored %q", got)
+	}
+	// An invalid file keeps those of the last valid one.
+	if err := os.WriteFile(p, []byte("nope = 1\nother = 1\n[server]\nmemory = 5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.Reload()
+	if got := s.Ignored(); s.Problem() == nil || !slices.Equal(got, []string{"nope"}) {
+		t.Fatalf("ignored %q, problem %v", got, s.Problem())
+	}
+	// Without a file there is nothing to ignore.
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	s.Reload()
+	if got := s.Ignored(); got != nil {
+		t.Fatalf("ignored %q", got)
 	}
 }
 

@@ -5,7 +5,6 @@
 package config
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -109,7 +108,7 @@ func Load(path string) (Config, Revision, error) {
 	if err != nil {
 		return Config{}, "", err
 	}
-	c, err := parse(data)
+	c, _, err := parse(data)
 	return c, revision(data), err
 }
 
@@ -127,37 +126,39 @@ func revision(data []byte) Revision {
 	return Revision(hex.EncodeToString(sum[:]))
 }
 
-func parse(data []byte) (Config, error) {
+// parse reads data as a config. It also returns the keys that it ignores, as they
+// are not settings of mcsctl, sorted.
+func parse(data []byte) (Config, []string, error) {
 	// Viper's own syntax errors carry no line number; go-toml does.
 	var raw map[string]any
 	if err := toml.Unmarshal(data, &raw); err != nil {
 		var de *toml.DecodeError
 		if errors.As(err, &de) {
 			row, _ := de.Position()
-			return Config{}, problem("config.syntax", strconv.Itoa(row), de.Error())
+			return Config{}, nil, problem("config.syntax", strconv.Itoa(row), de.Error())
 		}
-		return Config{}, problem("config.invalid", err.Error())
+		return Config{}, nil, problem("config.invalid", err.Error())
 	}
 
-	if err := checkKeys(raw); err != nil {
-		return Config{}, err
+	ignored, err := checkKeys(raw)
+	if err != nil {
+		return Config{}, nil, err
 	}
 
 	v := viper.New()
-	v.SetConfigType("toml")
-	if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
-		return Config{}, problem("config.invalid", err.Error())
+	if err := v.MergeConfigMap(raw); err != nil {
+		return Config{}, nil, problem("config.invalid", err.Error())
 	}
 	c := Default()
 	// Strict about types: "5" is not a number.
-	err := v.UnmarshalExact(&c, func(dc *mapstructure.DecoderConfig) { dc.WeaklyTypedInput = false })
+	err = v.UnmarshalExact(&c, func(dc *mapstructure.DecoderConfig) { dc.WeaklyTypedInput = false })
 	if err != nil {
-		return Config{}, problem("config.invalid", err.Error())
+		return Config{}, nil, problem("config.invalid", err.Error())
 	}
 	if err := validate(c); err != nil {
-		return Config{}, err
+		return Config{}, nil, err
 	}
-	return c, nil
+	return c, ignored, nil
 }
 
 var (
@@ -240,17 +241,20 @@ func validate(c Config) error {
 	return oneOf("ui.language", c.UI.Language, "auto", "en", "es")
 }
 
-// checkKeys rejects what Viper would let through: names that are not exactly
-// the documented lowercase ones (it lowercases keys, so Keep_Days would load),
-// empty unknown tables, fractional integers, and durations that are not strings.
-func checkKeys(raw map[string]any) error {
+// checkKeys removes from raw, and returns, the keys that are not exactly the
+// documented lowercase ones: Viper lowercases keys, so Keep_Days would load. It
+// rejects what Viper would let through: fractional integers, and durations that
+// are not strings.
+func checkKeys(raw map[string]any) (ignored []string, err error) {
 	tables := map[string]bool{}
 	for k := range settings {
 		tables[strings.SplitN(k, ".", 2)[0]] = true
 	}
 	for _, name := range slices.Sorted(maps.Keys(raw)) {
 		if !tables[name] {
-			return problem("config.unknown_setting", name)
+			ignored = append(ignored, name)
+			delete(raw, name)
+			continue
 		}
 		m, ok := raw[name].(map[string]any)
 		if !ok {
@@ -260,22 +264,25 @@ func checkKeys(raw map[string]any) error {
 			full := name + "." + k
 			st, ok := settings[full]
 			if !ok {
-				return problem("config.unknown_setting", full)
+				ignored = append(ignored, full)
+				delete(m, k)
+				continue
 			}
 			switch st.kind {
 			case kDuration:
 				s, ok := m[k].(string)
 				if _, err := time.ParseDuration(s); !ok || err != nil {
-					return problem("config.bad_duration", full)
+					return nil, problem("config.bad_duration", full)
 				}
 			case kInt:
 				if _, ok := m[k].(float64); ok {
-					return problem("config.bad_number", full, strconv.Itoa(st.min))
+					return nil, problem("config.bad_number", full, strconv.Itoa(st.min))
 				}
 			}
 		}
 	}
-	return nil
+	slices.Sort(ignored)
+	return ignored, nil
 }
 
 func oneOf(name, v string, allowed ...string) error {
@@ -297,7 +304,7 @@ func Create(path string, c Config) error {
 		return err
 	}
 	data := []byte(render(c))
-	if _, err := parse(data); err != nil {
+	if _, _, err := parse(data); err != nil {
 		return err
 	}
 	// 0664: the file is edited by members of the minecraft group.

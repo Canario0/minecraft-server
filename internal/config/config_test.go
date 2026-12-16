@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,6 @@ func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name, body, want string
 	}{
-		{"unknown key", "[logs]\nkepe_days = 1\n", "kepe_days"},
 		{"wrong type", "[logs]\nkeep_days = \"x\"\n", "logs.keep_days"},
 		{"syntax", "[backups]\nevery = 24h\n", "line 2"},
 		{"bad memory", "[server]\nmemory = \"lots\"\n", "server.memory"},
@@ -121,6 +121,41 @@ func TestLoadErrors(t *testing.T) {
 				t.Errorf("error should carry a translatable message, got %T", err)
 			}
 		})
+	}
+}
+
+func TestUnknownKeysAreIgnored(t *testing.T) {
+	tests := []struct {
+		name, body, memory string
+		ignored            []string
+	}{
+		{"misspelt key", "[logs]\nkepe_days = 1\n[server]\nmemory = \"3G\"\n", "3G", []string{"logs.kepe_days"}},
+		{"unknown table", "[nope]\nx = 1\n", "", []string{"nope"}},
+		{"case variant is ignored", "[server]\nMemory = \"64G\"\n", "", []string{"server.Memory"}},
+		{"case variant of a table", "[Server]\nmemory = \"64G\"\n", "", []string{"Server"}},
+		{"empty unknown table", "[logz]\n", "", []string{"logz"}},
+		{"unknown top-level key", "foo = 1\n", "", []string{"foo"}},
+		{"unknown nested table", "[server.sub]\nx = 1\n", "", []string{"server.sub"}},
+		{"sorted", "nope = 1\n[logs]\nkepe_days = 1\n", "", []string{"logs.kepe_days", "nope"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, ignored, err := parse([]byte(tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Server.Memory != tt.memory {
+				t.Errorf("memory %q, want %q", c.Server.Memory, tt.memory)
+			}
+			if !slices.Equal(ignored, tt.ignored) {
+				t.Errorf("ignored %q, want %q", ignored, tt.ignored)
+			}
+		})
+	}
+	_, _, err := parse([]byte("[server]\nmemory = \"0G\"\n"))
+	var pe *ProblemError
+	if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_memory" {
+		t.Errorf("a bad value of a known key: got %v", err)
 	}
 }
 
@@ -290,7 +325,7 @@ func TestEveryZeroIsOff(t *testing.T) {
 	if err != nil || c.Backups.Every != 0 {
 		t.Fatalf("%v %v", c.Backups.Every, err)
 	}
-	_, err = parse([]byte("[backups]\nevery = \"500ms\"\n"))
+	_, _, err = parse([]byte("[backups]\nevery = \"500ms\"\n"))
 	var pe *ProblemError
 	if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_duration" {
 		t.Errorf("got %v", err)
@@ -299,15 +334,15 @@ func TestEveryZeroIsOff(t *testing.T) {
 
 func TestKeepAtLeastOne(t *testing.T) {
 	for _, key := range []string{"keep_automatic", "keep_before_change"} {
-		_, err := parse([]byte("[backups]\n" + key + " = 101\n"))
+		_, _, err := parse([]byte("[backups]\n" + key + " = 101\n"))
 		var pe *ProblemError
 		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
 			t.Errorf("%s 101: %v", key, err)
 		}
-		if _, err := parse([]byte("[backups]\n" + key + " = 100\n")); err != nil {
+		if _, _, err := parse([]byte("[backups]\n" + key + " = 100\n")); err != nil {
 			t.Errorf("%s 100: %v", key, err)
 		}
-		_, err = parse([]byte("[backups]\n" + key + " = 0\n"))
+		_, _, err = parse([]byte("[backups]\n" + key + " = 0\n"))
 		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
 			t.Errorf("%s 0: %v", key, err)
 		}
@@ -374,7 +409,7 @@ func TestValidMemory(t *testing.T) {
 }
 
 func TestProblemIsTranslatable(t *testing.T) {
-	_, err := parse([]byte("[server]\nmemory = \"lots\"\n"))
+	_, _, err := parse([]byte("[server]\nmemory = \"lots\"\n"))
 	var m interface{ Message() i18n.Message }
 	if !errors.As(err, &m) || m.Message().Key != "config.bad_memory" {
 		t.Errorf("got %#v", err)
@@ -516,7 +551,7 @@ func TestPrepare(t *testing.T) {
 	if got, _ := os.ReadFile(p); string(got) != fullExample || string(w.Old) != fullExample || w.Path != p || w.Mode != 0o664 {
 		t.Fatalf("written, or not as it was: %+v", w)
 	}
-	c, err := parse(w.Data)
+	c, _, err := parse(w.Data)
 	if err != nil || c.Server.Memory != "4G" || c.UI.Mouse {
 		t.Fatalf("%+v %v\n%s", c, err, w.Data)
 	}

@@ -1500,7 +1500,7 @@ func TestProblemsAtStartAreLogged(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
 	m.writeConfig("[server]\nmemory = \"lots\"\n")
 	must(t, os.MkdirAll(m.p.StateDir, 0o755))
-	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("x = 1\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("[server]\nmemory = 5\n"), 0o644))
 	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "state.json"), []byte("{"), 0o644))
 	m.boot()
 	for _, want := range []string{"mcsctl.json", "server.memory must be a size", "config.last.toml", "the saved state was damaged"} {
@@ -1574,7 +1574,7 @@ func TestCheck(t *testing.T) {
 		{"bad config", "[server]\nmemory = 5\n", "", []string{"config.invalid"}},
 		{"bad state", "", "{", []string{"daemon.bad_state"}},
 		{"null state", "", "null", []string{"daemon.bad_state"}},
-		{"both", "x = 1\n", "{", []string{"config.unknown_setting", "daemon.bad_state"}},
+		{"both", "[server]\nmemory = 5\n", "{", []string{"config.invalid", "daemon.bad_state"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newMachine(t)
@@ -1638,7 +1638,7 @@ func TestConfigProblemWithoutAFolderIsLogged(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	must(t, os.MkdirAll(m.p.StateDir, 0o755))
-	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("x = 1\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("[server]\nmemory = 5\n"), 0o644))
 	m.boot().status()
 	if !strings.Contains(m.logged(), "using defaults") {
 		t.Errorf("log:\n%s", m.logged())

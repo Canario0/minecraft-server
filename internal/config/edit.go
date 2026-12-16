@@ -33,7 +33,7 @@ type setting struct {
 	future bool
 }
 
-// settings lists every known key; anything else in the file is rejected.
+// settings lists every known key; others in the file are ignored with a warning.
 var settings = map[string]setting{
 	"server.memory":              {kind: kString},
 	"server.stop_timeout":        {kind: kDuration},
@@ -83,7 +83,7 @@ func Replace(path string, base Revision, content []byte) error {
 	if len(content) > MaxFile { // it could not be read again
 		return tooBig(path)
 	}
-	if _, err := parse(content); err != nil {
+	if _, _, err := parse(content); err != nil {
 		return err
 	}
 	data, err := readFile(path)
@@ -250,7 +250,7 @@ func sameContent(a, b []byte) bool {
 // verify checks that the edited file is valid and holds the requested value, so
 // that Set cannot report success for an edit that has no effect.
 func verify(data []byte, key parser.Key, literal string) error {
-	if _, err := parse(data); err != nil {
+	if _, _, err := parse(data); err != nil {
 		return err
 	}
 	var raw, want map[string]any
