@@ -9,6 +9,9 @@ import (
 
 const getTermios = unix.TCGETS
 
+// inputQueued is the request for how much the program has to read.
+const inputQueued = unix.TIOCINQ
+
 // openPTY returns the side of the person and the one of the program.
 func openPTY() (person, program *os.File, err error) {
 	person, err = os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)

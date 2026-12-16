@@ -169,8 +169,9 @@ func cancelled(t *testing.T, what string, f func(context.Context) error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
-	go func() { ended <- f(ctx) }()
-	time.Sleep(50 * time.Millisecond)
+	var asked atomic.Int64
+	go func() { ended <- f(asking{ctx, &asked}) }()
+	eventually(t, what+" reads", func() bool { return asked.Load() >= 10 || len(ended) > 0 })
 	start := time.Now()
 	cancel()
 	select {
@@ -182,6 +183,15 @@ func cancelled(t *testing.T, what string, f func(context.Context) error) {
 		t.Errorf("%s: it goes on after the cancel", what) // and it is left behind
 	}
 }
+
+// asking counts how often its context is asked whether it ended, which the logs do
+// before each block they read.
+type asking struct {
+	context.Context
+	n *atomic.Int64
+}
+
+func (c asking) Err() error { c.n.Add(1); return c.Context.Err() }
 
 func TestCancelInACompressedFile(t *testing.T) {
 	m := newMinecraft(t)
@@ -326,13 +336,18 @@ func TestFollowUntil(t *testing.T) {
 		m := newMinecraft(t)
 		stop, ended := make(chan struct{}), make(chan error, 1)
 		var got []string
+		var given atomic.Int32
 		go func() {
-			ended <- FollowUntil(t.Context(), stop, m.dir, Cursor{}, func(l Line) error { got = append(got, l.Text); return nil })
+			ended <- FollowUntil(t.Context(), stop, m.dir, Cursor{}, func(l Line) error {
+				got = append(got, l.Text)
+				given.Add(1)
+				return nil
+			})
 		}()
 		m.say(100)
 		m.rotate()
 		m.say(100)
-		time.Sleep(20 * time.Millisecond) // it waits for more
+		eventually(t, "it waits for more", func() bool { return int(given.Load()) == len(m.all) })
 		start := time.Now()
 		close(stop)
 		select {

@@ -55,9 +55,12 @@ func TestDrainDoesNotWaitForSilentClients(t *testing.T) {
 	c, err := net.Dial("unix", s.socket)
 	must(t, err)
 	defer c.Close()
-	dialRaw(t, s, "/v1/status")
-	dialRaw(t, s, "/v1/logs/follow")
-	time.Sleep(50 * time.Millisecond)
+	for _, answered := range []net.Conn{dialRaw(t, s, "/v1/status"), dialRaw(t, s, "/v1/logs/follow")} {
+		answered.SetReadDeadline(time.Now().Add(patience))
+		if _, err := answered.Read(make([]byte, 1)); err != nil && err != io.EOF {
+			t.Fatal(err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	begin := time.Now()

@@ -1034,9 +1034,7 @@ func TestReloadKeepsTheLateList(t *testing.T) {
 	if st, err := s.StatusWithPlayers(t.Context()); err != nil || st.Players == nil || st.Players.Online != 1 || st.Players.Names != nil {
 		t.Errorf("%+v %v", st.Players, err)
 	}
-	lines := make(chan []string, 1)
-	go func() { got, _ := s.Command(t.Context(), "say hi"); lines <- got }()
-	time.Sleep(50 * time.Millisecond)
+	lines := sendCommand(t, s.Client, "say hi")
 	end()
 	if got := <-lines; len(got) != 1 || !strings.Contains(got[0], "hi") {
 		t.Errorf("the command got %q", got)

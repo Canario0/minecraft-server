@@ -78,6 +78,17 @@ func (s *screen) press(keys, text string) {
 	s.until(fmt.Sprintf("%q after %q", text, keys), func(out string) bool { return strings.Contains(out[from:], text) })
 }
 
+// typed waits until the program can read n bytes of what was typed, and reports
+// whether it can. Unlike until, it can be called outside the test's goroutine.
+func (s *screen) typed(n int) bool {
+	for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if queued, err := unix.IoctlGetInt(int(s.tty.Fd()), inputQueued); err == nil && queued >= n {
+			return true
+		}
+	}
+	return false
+}
+
 // answerable waits until a pop-up takes Enter: it refuses it for 700 ms after it opens
 // and 100 ms after its focus moves, so that a key meant for what was there before does
 // not answer it. Nothing on the screen says when that is over, unless Enter is pressed

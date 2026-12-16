@@ -146,11 +146,14 @@ func TestHandOverHalfALine(t *testing.T) {
 				t.Errorf("%s: got %.50q", tt.command, l)
 			}
 		}
-		time.Sleep(100 * time.Millisecond) // until it is written
-		parts := h.detach()
-		if string(parts.Pending) != tt.pending || parts.Cut != tt.cut {
-			t.Errorf("%s: %d bytes are pending, cut %v", tt.command, len(parts.Pending), parts.Cut)
-		}
+		var parts Parts
+		eventually(t, tt.command+" is read", func() bool {
+			if parts = h.detach(); string(parts.Pending) == tt.pending && parts.Cut == tt.cut {
+				return true
+			}
+			h.Resume()
+			return false
+		})
 		cancel()
 		h.adopt(parts)
 		lines, cancel := h.Subscribe() // before Resume, so nothing can be missed
