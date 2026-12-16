@@ -299,16 +299,22 @@ func TestConsoleRefusedDuringAHandoffOrAfterTheContext(t *testing.T) {
 	cancel()
 	refused := func(name string, ctx context.Context, want error) {
 		t.Helper()
-		if err := r.d.holdConsole(ctx, patience); !errors.Is(err, want) {
-			t.Errorf("%s: holdConsole = %v, want %v", name, err, want)
+		err := r.d.holdConsole(ctx, patience)
+		if err == nil {
 			r.d.letConsole()
+		}
+		if !errors.Is(err, want) {
+			t.Errorf("%s: holdConsole = %v, want %v", name, err, want)
 		}
 		if r.d.backingUp.Load() {
 			t.Errorf("%s: a backup is still marked as holding the console", name)
 		}
-		if err := r.d.useConsole(ctx, false); !errors.Is(err, want) {
-			t.Errorf("%s: useConsole = %v, want %v", name, err, want)
+		err = r.d.useConsole(ctx, false)
+		if err == nil {
 			r.d.console.RUnlock()
+		}
+		if !errors.Is(err, want) {
+			t.Errorf("%s: useConsole = %v, want %v", name, err, want)
 		}
 	}
 	refused("ended context", ended, context.Canceled)
