@@ -296,6 +296,9 @@ func notUsable(binary string, err error) error {
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_no_answer", handoff.CheckTimeout.String())
 	case errors.Is(err, handoff.ErrRefused):
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_refused")
+	case errors.Is(err, handoff.ErrTooBig): // the sizes go to the log
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_too_big")
+		details = append(details, err.Error())
 	case errors.As(err, &exit):
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_exit", strconv.Itoa(exit.ExitCode()))
 	case errors.Is(err, fs.ErrNotExist):

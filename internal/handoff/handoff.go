@@ -60,7 +60,7 @@ func (p Payload) encode(name string) (string, error) {
 	if v := name + "=" + string(data); len(v) < maxVar {
 		return v, nil
 	}
-	return "", fmt.Errorf("handoff: the payload takes %d bytes, the limit is %d", len(data), maxVar)
+	return "", fmt.Errorf("handoff: the payload takes %d bytes, the limit is %d: %w", len(data), maxVar, ErrTooBig)
 }
 
 func checkAbsolute(binary string) error {
@@ -85,7 +85,7 @@ func Exec(binary string, args []string, files map[string]*os.File, p Payload, si
 		return err
 	}
 	if len(p.Pending) > maxPending {
-		return fmt.Errorf("handoff: %d pending bytes, the limit is %d", len(p.Pending), maxPending)
+		return fmt.Errorf("handoff: %d pending bytes, the limit is %d: %w", len(p.Pending), maxPending, ErrTooBig)
 	}
 
 	if p.ChildPID != 0 {
@@ -254,7 +254,9 @@ func Check(ctx context.Context, binary string, p Payload) error {
 
 // Why Check may refuse a program, besides the errors of running it.
 var (
-	ErrRefused  = errors.New("it does not accept a handoff")
+	ErrRefused = errors.New("it does not accept a handoff")
+	// ErrTooBig is in the error when what has to be passed on does not fit.
+	ErrTooBig   = errors.New("too big to pass on")
 	ErrNoAnswer = fmt.Errorf("it does not answer in %v", CheckTimeout)
 )
 

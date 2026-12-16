@@ -230,6 +230,7 @@ var es = map[string]string{
 	"daemon.reload_waiting":         "el mcsctl instalado espera para tomar el relevo a que Minecraft termine de arrancar o de pararse, o a que acabe otra operación. Si Minecraft no termina de pararse, puedes forzarlo, sin guardar lo que falte: mcsctl stop --force",
 	"daemon.java_updated":           "Java se ha actualizado con Minecraft en marcha. Reinícialo cuando convenga: mcsctl restart",
 	"daemon.reload_log":             "los últimos mensajes sobre Minecraft no se pueden escribir en el registro de mcsctl",
+	"daemon.reload_too_big":         "lo que hay que pasar al mcsctl instalado es demasiado grande ahora, como mucha salida de Minecraft aún por leer; vuelve a intentarlo en un momento",
 	"daemon.reload_prepare":         "mcsctl no puede preparar el cambio: %s",
 	"daemon.handover_unreadable":    "esta versión no puede leer lo que le pasa el mcsctl de antes",
 	"daemon.handover_format":        "esta versión no puede seguir desde el mcsctl de antes, que pasa lo que sabe de otra manera",

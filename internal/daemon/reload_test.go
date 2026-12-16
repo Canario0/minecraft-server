@@ -1130,8 +1130,12 @@ func TestPayloadThatDoesNotFit(t *testing.T) {
 				}
 			}
 			st := r.status()
-			if len(st.Warnings) != 2 || !strings.Contains(st.Warnings[1].Args[0], "limit is") {
+			// The person is told why in their words, and the log has the sizes.
+			if len(st.Warnings) != 2 || st.Warnings[1].Key != "daemon.reload_too_big" {
 				t.Errorf("%+v", st.Warnings)
+			}
+			if !strings.Contains(m.logged(), "limit is") {
+				t.Errorf("the log does not say the sizes:\n%s", m.logged())
 			}
 			if got, err := r.Command(t.Context(), "say hi"); err != nil || !strings.HasSuffix(strings.Join(got, ""), "hi") {
 				t.Errorf("%.100q %v", got, err)
