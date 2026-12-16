@@ -348,11 +348,14 @@ func readJSON(ctx context.Context, resp *http.Response, out any) error {
 func (c *Client) send(ctx context.Context, method, path string, in any) (*http.Response, error) {
 	var body io.Reader
 	if in != nil {
-		data, err := json.Marshal(in)
-		if err != nil {
+		// Without the escapes for HTML, a <, > or & takes one byte, not six.
+		var data bytes.Buffer
+		enc := json.NewEncoder(&data)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(in); err != nil {
 			return nil, err
 		}
-		body = bytes.NewReader(data)
+		body = &data
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://mcsctl"+path, body)
 	if err != nil {

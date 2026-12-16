@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -50,14 +49,16 @@ func TestAnUnusualDialErrorIsTranslated(t *testing.T) {
 }
 
 // The biggest config.toml that is read can be saved: its request is not refused for its
-// size, with the quotes and the line ends that JSON escapes.
+// size, whatever characters it holds and however JSON writes them.
 func TestTheBiggestSettingsFileFitsInARequest(t *testing.T) {
-	content := strings.Repeat("a = \"b\"\n", config.MaxFile/8)
-	data, err := json.Marshal(SettingsFile{Name: SettingsConfig, Revision: strings.Repeat("0", 64), Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(data) > maxBody {
-		t.Errorf("a file of %d bytes takes a request of %d, more than %d", len(content), len(data), maxBody)
+	b := &fakeBackend{}
+	c := Dial(serve(t, b).socket)
+	// Each is a file of the most bytes that config.toml may have, of a character
+	// that JSON writes longer than itself, or of a plain one.
+	for _, char := range []string{"a", "&", "<", "\"", "\\", "\x01", "\xff"} {
+		content := strings.Repeat(char, config.MaxFile)
+		if err := c.SaveSettingsFile(t.Context(), SettingsFile{Name: SettingsConfig, Revision: strings.Repeat("0", 64), Content: content}); err != nil {
+			t.Errorf("a file of %d bytes of %q: %v", len(content), char, err)
+		}
 	}
 }

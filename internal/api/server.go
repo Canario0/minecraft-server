@@ -19,12 +19,15 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/complete"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 )
 
 const (
-	maxBody       = 64 << 10
+	// maxBody holds the biggest config.toml even when each of its bytes is one that
+	// JSON writes in six, such as a control character, with room for the rest.
+	maxBody       = 6*config.MaxFile + 16<<10
 	maxHeaders    = 16 << 10
 	headerTimeout = 10 * time.Second
 	bodyTimeout   = 10 * time.Second
