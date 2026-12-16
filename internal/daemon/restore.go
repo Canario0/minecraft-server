@@ -242,6 +242,9 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 	case plan.Confirm != "" && r.Confirm != plan.Confirm: // the game version never changes by itself
 		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
 	}
+	if err == nil && job.server { // before anything stops: the plan never makes the folder
+		_, err = d.backupFolder(true)
+	}
 	if err != nil {
 		err = d.outcome(op, err)
 		d.ops.end(op)

@@ -983,3 +983,43 @@ func TestRestoreResetsTheAutomaticClock(t *testing.T) {
 		t.Errorf("automatic backups %v", got)
 	}
 }
+
+// notAsRoot fails, never skips: root can write anywhere, and nothing would be checked.
+func notAsRoot(t *testing.T) {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Fatal("this test needs an account that is not root; make test-linux uses one")
+	}
+}
+
+// playedOn boots a server that runs with Ana playing and a warning of 1 s.
+func (m *machine) playedOn(config string) *running {
+	m.t.Helper()
+	newGame(m.t, m, "Ana")
+	m.writeConfig("[server]\nwarn_players = \"1s\"\n[ui]\nlanguage = \"en\"\n" + config)
+	m.world("backup", "Ana")
+	r := m.boot()
+	r.until("running")
+	r.free()
+	return r
+}
+
+func TestRestoreChecksTheBackupsFolderBeforeStopping(t *testing.T) {
+	t.Parallel()
+	notAsRoot(t)
+	m := newMachine(t)
+	dir := filepath.Join(filepath.Dir(m.p.StateDir), "mine")
+	must(t, os.Mkdir(dir, 0o750))
+	r := m.playedOn(fmt.Sprintf("[backups]\ndir = %q\n", dir))
+	id := r.made(api.BackupRequest{Now: true})
+	m.wantTold("[Server] A backup of the world begins now", "save-off", "save-all flush", "save-on", "[Server] The backup of the world is done")
+	must(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	before := r.status()
+	_, err := r.restore(api.RestoreRequest{Backup: id})
+	wantKey(t, err, "backup.dir_not_writable")
+	if st := r.status(); st.Phase != "running" || !st.Started.Equal(before.Started) {
+		t.Errorf("it was stopped: %+v", st)
+	}
+	m.wantTold("[Server] A backup of the world begins now", "save-off", "save-all flush", "save-on", "[Server] The backup of the world is done")
+}

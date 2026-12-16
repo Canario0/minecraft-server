@@ -92,6 +92,9 @@ func (d *daemon) DeleteServer(ctx context.Context, user string, r api.DeleteRequ
 	if err == nil && len(problems) > 0 {
 		err = problems[0]
 	}
+	if err == nil { // before anything stops: the plan never makes the folder
+		_, err = d.backupFolder(true)
+	}
 	if err != nil {
 		err = d.outcome(op, err)
 		d.ops.end(op)

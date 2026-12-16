@@ -424,3 +424,24 @@ func TestNothingIsPlacedWhileADeletionIsUnfinished(t *testing.T) {
 	}
 	empty(t, m.p.ServerDir)
 }
+
+func TestDeleteChecksTheBackupsFolderBeforeStopping(t *testing.T) {
+	t.Parallel()
+	notAsRoot(t)
+	m := newMachine(t)
+	r := m.playedOn("")
+	if _, err := os.Stat(m.backupsDir()); err == nil {
+		t.Fatal("the backups folder exists")
+	}
+	must(t, os.Chmod(m.p.StateDir, 0o500))
+	t.Cleanup(func() { os.Chmod(m.p.StateDir, 0o700) })
+	before := r.status()
+	_, err := r.deleteServer(api.DeleteRequest{Confirm: "confirm"})
+	if err == nil {
+		t.Fatal("it was deleted")
+	}
+	if st := r.status(); st.Phase != "running" || !st.Started.Equal(before.Started) {
+		t.Errorf("it was stopped: %+v", st)
+	}
+	m.wantTold()
+}
