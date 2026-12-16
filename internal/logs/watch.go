@@ -17,6 +17,9 @@ const lookEvery = time.Second
 // watchers.
 var newWatcher = fsutil.NewWatcher
 
+// closeWatcher lets the tests make a close hang, as the kernel's sometimes does.
+var closeWatcher = (*fsnotify.Watcher).Close
+
 // hubs has one hub for each folder that someone follows. Linux limits how many
 // watchers an account can have, and macOS opens every file of a watched folder.
 var hubs = struct {
@@ -44,18 +47,30 @@ func newWaker(dir string) *waker {
 	return w
 }
 
+// join makes a watcher outside hubs, since that can be slow. A waker that loses the
+// race to make the hub joins the winner's and closes its own.
 func (w *waker) join() {
+	if w.joinHub(nil) != nil {
+		return
+	}
+	fw, err := newWatcher()
+	if err != nil {
+		return
+	}
+	if fw.Add(w.dir) != nil || w.joinHub(fw).w != fw {
+		closeWatcher(fw)
+	}
+}
+
+// joinHub joins the folder's hub, made with fw if there is none. Without either it
+// returns nil.
+func (w *waker) joinHub(fw *fsnotify.Watcher) *hub {
 	hubs.Lock()
 	defer hubs.Unlock()
 	h := hubs.byDir[w.dir]
 	if h == nil {
-		fw, err := newWatcher()
-		if err != nil {
-			return
-		}
-		if fw.Add(w.dir) != nil {
-			fw.Close()
-			return
+		if fw == nil {
+			return nil
 		}
 		h = &hub{dir: w.dir, w: fw, wakers: map[*waker]struct{}{}}
 		hubs.byDir[w.dir] = h
@@ -63,19 +78,28 @@ func (w *waker) join() {
 	}
 	h.wakers[w] = struct{}{}
 	w.hub = h
+	return h
 }
 
 func (w *waker) close() {
 	if w.hub == nil {
 		return
 	}
+	if w.leave() {
+		closeWatcher(w.hub.w)
+	}
+}
+
+// leave reports whether w was the hub's last waker, whose watcher must be closed.
+func (w *waker) leave() bool {
 	hubs.Lock()
 	defer hubs.Unlock()
 	delete(w.hub.wakers, w)
-	if len(w.hub.wakers) == 0 {
-		delete(hubs.byDir, w.hub.dir)
-		w.hub.w.Close()
+	if len(w.hub.wakers) > 0 {
+		return false
 	}
+	delete(hubs.byDir, w.hub.dir)
+	return true
 }
 
 // run ends when the watcher is closed.
