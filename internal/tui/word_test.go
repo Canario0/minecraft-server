@@ -123,6 +123,22 @@ func toRestore(t *testing.T, s *service, lang string, w, h int, keys ...string) 
 	return r
 }
 
+// toDelete walks the menu of the server to its last entry, Delete server…, and presses it.
+// It returns that entry.
+func (r *rig) toDelete() button {
+	r.t.Helper()
+	r.keys("ctrl+s")
+	r.until("the menu", func() bool { return r.m.popup != nil })
+	buttons := r.m.popup.dialog.sheet(r.m).buttons
+	for range len(buttons) - 1 {
+		r.pass(time.Second)
+		r.keys("down")
+	}
+	r.pass(time.Second)
+	r.keys("enter")
+	return buttons[len(buttons)-1]
+}
+
 // opened waits for a window, and for the moment when Tab and Enter count in it.
 func (r *rig) opened(text ...string) {
 	r.t.Helper()
@@ -267,18 +283,9 @@ func TestDeleteServerFromTheMenu(t *testing.T) {
 		r := newRig(t, s, lang, 100, 30)
 		r.until("a status", r.m.online)
 		r.text()
-		r.keys("ctrl+s")
-		r.until("the menu", func() bool { return r.m.popup != nil })
-		buttons := r.m.popup.dialog.sheet(r.m).buttons
-		if last := buttons[len(buttons)-1]; !last.danger || !strings.Contains(last.label, "…") {
+		if last := r.toDelete(); !last.danger || !strings.Contains(last.label, "…") {
 			t.Fatalf("the last entry of the menu is %+v", last)
 		}
-		for range len(buttons) - 1 {
-			r.pass(time.Second)
-			r.keys("down")
-		}
-		r.pass(time.Second)
-		r.keys("enter")
 		r.opened(map[string]string{"en": "Type confirm to continue:", "es": "Escribe confirmar para continuar:"}[lang])
 		r.types(word)
 		r.keys("tab", "right")
@@ -315,14 +322,7 @@ func TestWordPopups40x10AndNoColor(t *testing.T) {
 		r = newRig(t, d, lang, 40, 10)
 		r.until("a status", r.m.online)
 		r.text()
-		r.keys("ctrl+s")
-		r.until("the menu", func() bool { return r.m.popup != nil })
-		for range len(r.m.popup.dialog.sheet(r.m).buttons) - 1 {
-			r.pass(time.Second)
-			r.keys("down")
-		}
-		r.pass(time.Second)
-		r.keys("enter")
+		r.toDelete()
 		r.opened("[ ")
 		word := map[string]string{"en": "confirm", "es": "confirmar"}[lang]
 		r.types(word)
@@ -378,14 +378,7 @@ func TestBlockedActionsSayWhy(t *testing.T) {
 	r = newRig(t, d, "en", 100, 30)
 	r.until("a status", r.m.online)
 	r.text()
-	r.keys("ctrl+s")
-	r.until("the menu", func() bool { return r.m.popup != nil })
-	for range len(r.m.popup.dialog.sheet(r.m).buttons) - 1 {
-		r.pass(time.Second)
-		r.keys("down")
-	}
-	r.pass(time.Second)
-	r.keys("enter")
+	r.toDelete()
 	r.shows("holds no server of mcsctl")
 	if r.says("Type") || r.says("Delete old backups…") || len(d.deleteRequests()) != 0 {
 		t.Errorf("a blocked deletion offers more\n%s", r.text())
@@ -445,14 +438,7 @@ func TestNewErrorsAreWorded(t *testing.T) {
 	r := newRig(t, s, "en", 100, 30)
 	r.until("a status", r.m.online)
 	r.text()
-	r.keys("ctrl+s")
-	r.until("the menu", func() bool { return r.m.popup != nil })
-	for range len(r.m.popup.dialog.sheet(r.m).buttons) - 1 {
-		r.pass(time.Second)
-		r.keys("down")
-	}
-	r.pass(time.Second)
-	r.keys("enter")
+	r.toDelete()
 	r.opened("Type confirm to continue:")
 	r.types("confirm")
 	r.keys("tab", "right")
@@ -466,5 +452,40 @@ func TestNewErrorsAreWorded(t *testing.T) {
 	r.shows("a deletion of the server has not finished", "a restore was cut short")
 	if text := r.m.explain(api.Fail(409, "setup.config_unreadable", "/x/config.toml")); !strings.Contains(text, "/x/config.toml cannot be read") {
 		t.Errorf("config_unreadable says %q", text)
+	}
+}
+
+func TestCancelledOfferLeavesTheTab(t *testing.T) {
+	t.Parallel()
+	s := otherVersion()
+	short := msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))
+	s.wordy().restore.Problems = []i18n.Message{short}
+	s.wordy().restore.Free = &api.FreeOffer{IDs: []string{s.backs().items[1].ID}, Bytes: 409 << 20}
+	r := toRestore(t, s, "en", 100, 30, "end")
+	r.opened("Delete old backups…")
+	r.keys("down")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.opened("1 old temporary backup")
+	r.keys("enter") // Cancel
+	r.until("closed", func() bool { return r.m.popup == nil })
+	if r.m.backups.free != nil {
+		t.Errorf("the tab took the offer of a window that was cancelled")
+	}
+}
+
+func TestBusyRestoreAndDeleteAreSaid(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{"restore": "is being restored", "delete": "is being deleted"} {
+		s := newService()
+		typical(s)
+		s.st.Operation = &api.Operation{ID: "x", Name: name, Since: time.Now()}
+		r := inBackups(t, s, "en", 100, 24)
+		r.shows(want)
+		r.keys("ctrl+s")
+		r.shows(want)
+		if r.says("Nothing can be done") {
+			t.Errorf("%s: the menu says nothing", name)
+		}
 	}
 }

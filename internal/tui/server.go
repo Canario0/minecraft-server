@@ -40,7 +40,7 @@ func (m *model) offer() offer {
 			return offer{follow: true, stop: true}
 		case "start":
 			return offer{stop: true}
-		case "setup", "reload":
+		case "setup", "reload", "restore", "delete":
 			return offer{why: sentence(m.p.T("daemon.busy_" + op.Name))}
 		}
 		return offer{why: nothing}

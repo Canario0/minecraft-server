@@ -265,7 +265,7 @@ func (s *backupsScreen) buttons(m *model) []tabButton {
 		all = append(all, tabButton{m.p.T("tui.backups.now"), s.backUp})
 	}
 	if s.free != nil {
-		all = append(all, tabButton{m.p.T("tui.backups.free"), func(m *model) tea.Cmd { return m.open(freeAsk{}) }})
+		all = append(all, tabButton{m.p.T("tui.backups.free"), func(m *model) tea.Cmd { return m.open(freeAsk{offer: s.free}) }})
 	}
 	return all
 }
@@ -493,8 +493,8 @@ func (s *backupsScreen) count(b backup.Info, n int) {
 
 // makeRoom deletes what the offer says. then is the restore that waits for the room: what
 // it is about is kept.
-func (s *backupsScreen) makeRoom(m *model, then *planning) tea.Cmd {
-	b, offer := m.b, s.free
+func (s *backupsScreen) makeRoom(m *model, offer *api.FreeOffer, then *planning) tea.Cmd {
+	b := m.b
 	var keep []string
 	if then != nil && then.id != "" {
 		keep = []string{then.id}
@@ -558,7 +558,10 @@ func (m *model) runStep(op *api.Operation) string {
 	case api.StepChecking:
 		return m.p.T("daemon.backup.checking")
 	case api.StepStopping:
-		return m.p.T(map[string]string{"restore": "daemon.restore.stopping", "delete": "delete.stopping"}[op.Name])
+		if op.Name == "delete" {
+			return m.p.T("delete.stopping")
+		}
+		return m.p.T("daemon.restore.stopping")
 	case api.StepExtracting:
 		return m.p.T("daemon.restore.extracting")
 	case api.StepSwapping:
@@ -765,20 +768,18 @@ func (d deleteAsk) sheet(m *model) sheet {
 
 // freeAsk asks before the old backups that would make room are deleted. then is what
 // waits for the room, if anything does: it asks again once there is.
-type freeAsk struct{ then *planning }
-
-func (d freeAsk) next(m *model) dialog {
-	if m.backups.free == nil {
-		return nil
-	}
-	return d
+type freeAsk struct {
+	offer *api.FreeOffer
+	then  *planning
 }
+
+func (d freeAsk) next(*model) dialog { return d }
 
 // freeListed is how many of the backups that go are named.
 const freeListed = 6
 
 func (d freeAsk) sheet(m *model) sheet {
-	offer := m.backups.free
+	offer := d.offer
 	s := sheet{id: "free " + strings.Join(offer.IDs, ","), title: m.p.T("tui.backups.free_title")}
 	s.text = []para{
 		{text: m.count("tui.backups.old", len(offer.IDs))},
@@ -799,7 +800,7 @@ func (d freeAsk) sheet(m *model) sheet {
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 		{label: m.p.T("tui.backups.delete_yes"), press: func(m *model) tea.Cmd {
 			m.close()
-			return m.backups.makeRoom(m, d.then)
+			return m.backups.makeRoom(m, d.offer, d.then)
 		}},
 	}
 	return s
@@ -909,6 +910,8 @@ func (s *backupsScreen) above(m *model, w int) (b block) {
 	}
 	if op := m.st.Operation; op != nil && op.Name == "backup" {
 		b.add(m.look.yellow.Render("◐ ") + fit(m.runStep(op), w-2))
+	} else if op != nil && (op.Name == "restore" || op.Name == "delete") {
+		b.add(m.look.yellow.Render("◐ ") + fit(sentence(m.p.T("daemon.busy_"+op.Name)), w-2))
 	}
 	return b
 }

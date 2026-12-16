@@ -930,4 +930,5 @@ var es = map[string]string{
 	"tui.did.backup_auto":             "se ha hecho el backup automático %s",
 	"tui.did.cancel_delete":           "%s ha cancelado el borrado del servidor",
 	"tui.delete.after":                "Después podrás crear otro.",
+	"tui.minutes":                     "min",
 }

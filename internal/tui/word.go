@@ -32,9 +32,9 @@ func (m *model) fieldOf(want string) *wordField {
 // prompt asks for the word, or says that it is wrong if the red button was pressed first.
 func (m *model) prompt(f *wordField) para {
 	if m.popup != nil && m.popup.wrong {
-		return para{text: m.p.T("tui.word.first", f.want), style: m.look.red.Render}
+		return para{text: m.p.T("tui.word.first", plain(f.want)), style: m.look.red.Render}
 	}
-	return para{text: m.p.T("tui.word.type", f.want)}
+	return para{text: m.p.T("tui.word.type", plain(f.want))}
 }
 
 // fieldRow draws the field: between brackets, so that it is seen without colour.
@@ -62,10 +62,10 @@ func spared(rows []para) []para {
 }
 
 // elapsed is a time in words, as in "5 h 12 min".
-func elapsed(d time.Duration) string {
+func (m *model) elapsed(d time.Duration) string {
 	text := present.Duration(d, " ")
-	if strings.HasSuffix(text, " m") {
-		text += "in"
+	if short, ok := strings.CutSuffix(text, " m"); ok {
+		return short + " " + m.p.T("tui.minutes")
 	}
 	return text
 }
@@ -167,8 +167,7 @@ func (d *blocked) sheet(m *model) sheet {
 	s.text = append(s.text, para{})
 	if d.free != nil && len(d.free.IDs) > 0 {
 		s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.free"), press: func(m *model) tea.Cmd {
-			m.backups.free, m.backups.listed, m.backups.why = d.free, false, m.reason(d.problems)
-			return m.open(freeAsk{then: d.again})
+			return m.open(freeAsk{offer: d.free, then: d.again})
 		}})
 	}
 	return s
@@ -183,7 +182,7 @@ func (d *restoreDialog) next(*model) dialog { return d }
 func (d *restoreDialog) sheet(m *model) sheet {
 	info := d.plan.Backup
 	s := sheet{title: m.p.T("tui.restore.title", m.whenAt(info.Created)), danger: true, players: true}
-	s.text = []para{{text: m.p.T("tui.restore.loses", elapsed(m.now().Sub(info.Created))), spare: true}}
+	s.text = []para{{text: m.p.T("tui.restore.loses", m.elapsed(m.now().Sub(info.Created))), spare: true}}
 	known := ""
 	if d.plan.Current != nil {
 		var who []para
@@ -195,7 +194,7 @@ func (d *restoreDialog) sheet(m *model) sheet {
 	s.text = append(s.text, para{})
 	if want := d.plan.Confirm; want != "" {
 		s.field = m.fieldOf(want)
-		s.text = append(s.text, para{text: m.p.T("tui.restore.version", want)}, m.prompt(s.field))
+		s.text = append(s.text, para{text: m.p.T("tui.restore.version", plain(want))}, m.prompt(s.field))
 	}
 	s.buttons = []button{
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},

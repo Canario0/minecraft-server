@@ -176,9 +176,7 @@ func places(t *testing.T) []place {
 		{name: "backups, free room", first: "Enter", serve: typical, reach: func(r *rig) {
 			backupsAt()(r)
 			r.act(func(m *model) tea.Cmd {
-				m.backups.free = &api.FreeOffer{IDs: []string{r.s.backs().items[2].ID}, Bytes: 401 << 20}
-				m.backups.why = "No room"
-				return m.open(freeAsk{})
+				return m.open(freeAsk{offer: &api.FreeOffer{IDs: []string{r.s.backs().items[2].ID}, Bytes: 401 << 20}})
 			})
 			r.until("the window", func() bool { return r.m.popup != nil })
 			r.pass(time.Second)
