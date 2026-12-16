@@ -106,7 +106,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(patience); !ok(); time.Sleep(2 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("never: %s", what)
+			testutil.Stuck(t, "waiting for "+what)
 		}
 	}
 }
@@ -279,7 +279,7 @@ func (r *running) shutdown() {
 			r.t.Errorf("serve: %v", err)
 		}
 	case <-time.After(patience):
-		r.t.Fatal("serve does not end")
+		testutil.Stuck(r.t, "serve")
 	}
 }
 
@@ -1275,6 +1275,9 @@ func TestNotify(t *testing.T) {
 		read := func() string {
 			b := make([]byte, 100)
 			n, err := l.Read(b)
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				testutil.Stuck(t, "the notification")
+			}
 			must(t, err)
 			return string(b[:n])
 		}

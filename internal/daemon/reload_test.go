@@ -226,7 +226,7 @@ func (s *service) ended() {
 	select {
 	case <-s.exited:
 	case <-time.After(patience):
-		s.m.t.Fatal("it does not exit")
+		testutil.Stuck(s.m.t, "the service", s.cmd.Process.Pid)
 	}
 }
 

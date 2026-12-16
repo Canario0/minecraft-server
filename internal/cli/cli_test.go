@@ -694,7 +694,7 @@ func TestSigterm(t *testing.T) {
 						t.Errorf("exit: %v\n%s", err, &stderr)
 					}
 				case <-time.After(patience):
-					t.Fatalf("it does not exit\n%s", &stderr)
+					testutil.Stuck(t, "serve", cmd.Process.Pid)
 				}
 				if _, err := os.Stat(filepath.Join(p.ServerDir, "saved.txt")); err != nil {
 					t.Error("Minecraft did not save")

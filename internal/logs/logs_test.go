@@ -23,6 +23,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -143,7 +144,7 @@ func (f *following) end() error {
 		f.ended <- err
 		return err
 	case <-time.After(patience):
-		f.t.Fatal("Follow does not end")
+		testutil.Stuck(f.t, "Follow")
 		return nil
 	}
 }

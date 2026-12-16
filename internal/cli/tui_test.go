@@ -22,6 +22,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 	"github.com/Canario0/minecraft-server/internal/tui"
 )
 
@@ -100,7 +101,7 @@ func (s *screen) ends(code int) {
 	select {
 	case <-s.done:
 	case <-time.After(patience):
-		s.t.Fatal("it does not end")
+		testutil.Stuck(s.t, "the screen", s.cmd.Process.Pid)
 	}
 	if got := s.cmd.ProcessState.ExitCode(); got != code {
 		s.t.Errorf("exit code %d, want %d: %q", got, code, s.out.String())

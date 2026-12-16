@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // starts are what several logs can have in common. Their lines have a time but no
@@ -340,7 +342,7 @@ func TestFollowUntil(t *testing.T) {
 				t.Fatalf("%d lines, %v", len(got), err)
 			}
 		case <-time.After(patience):
-			t.Fatal("it does not end")
+			testutil.Stuck(t, "Follow")
 		}
 	}
 }
