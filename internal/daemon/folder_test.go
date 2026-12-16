@@ -3,7 +3,9 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,7 +14,9 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // empty fails unless there is nothing in dir, which the service makes.
@@ -323,5 +327,52 @@ func TestAStateThatCannotBeSavedSaysWhyInWords(t *testing.T) {
 		t.Cleanup(func() { os.Chmod(m.p.StateDir, 0o755) })
 		_, err := r.setup(api.SetupRequest{AcceptEULA: true, Loader: "fabric", Admin: "Ana"})
 		spanishOnly(t, err, "permiso denegado")
+	})
+}
+
+// The same for a Minecraft that the service took over from the one before: it ran, so
+// what is there once it has ended may be what it wrote. The service watches the folders
+// before it takes Java over, so that Java cannot end before they are watched.
+func TestWhatAMinecraftTakenOverWritesIsSetAside(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	inR, inW, err := os.Pipe()
+	must(t, err)
+	outR, outW, err := os.Pipe()
+	must(t, err)
+	java := exec.Command("sleep", "600") // stands for Java, which the one before started
+	java.Stdin, java.Stdout = inR, outW
+	must(t, java.Start())
+	inR.Close()
+	outW.Close()
+	t.Cleanup(func() { java.Process.Kill() })
+
+	must(t, os.MkdirAll(filepath.Dir(m.p.Socket), 0o755))
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: m.p.Socket, Net: "unix"})
+	must(t, err)
+	listener, err := l.File()
+	must(t, err)
+	l.Close()
+	must(t, os.MkdirAll(m.p.StateDir, 0o750))
+	lock, err := os.Create(filepath.Join(m.p.StateDir, "lock"))
+	must(t, err)
+	now := time.Now()
+	in := &inherited{
+		handover: handover{Format: 1, Version: "1.0.0", Phase: supervisor.Running, Since: now, Started: now, Login: &time.Time{}},
+		payload:  &handoff.Payload{ChildPID: java.Process.Pid},
+		files:    map[string]*os.File{fileLock: lock, fileListener: listener, fileStdin: inW, fileStdout: outR},
+	}
+	d, err := open(m.p, "1.2.3", m.o, in)
+	must(t, err)
+	t.Cleanup(func() { d.sup.Kill(); d.ops.close(); d.tasks.Wait(); d.listener.Close(); lock.Close() })
+	d.sup.Resume()
+
+	must(t, os.RemoveAll(m.p.ServerDir))
+	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "world"), 0o755)) // as its save does
+	must(t, java.Process.Kill())
+	eventually(t, "set aside", func() bool {
+		aside, _ := filepath.Glob(m.p.ServerDir + ".written-after-removal-*")
+		return len(aside) == 1
 	})
 }
