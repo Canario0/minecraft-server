@@ -71,13 +71,19 @@ func statusCode(st api.Status) int {
 	return exitFailed
 }
 
-// printJSON writes st as it is. What could control the terminal goes as \u escapes,
-// which mean the same.
+// printJSON writes st as it is.
 func (a *app) printJSON(st api.Status) error {
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
+	_, err = fmt.Fprintln(a.out, escaped(data))
+	return err
+}
+
+// escaped is JSON where what could control the terminal goes as \u escapes, which mean
+// the same.
+func escaped(data []byte) string {
 	var b strings.Builder
 	for _, r := range string(data) {
 		if r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
@@ -88,8 +94,7 @@ func (a *app) printJSON(st api.Status) error {
 		}
 		b.WriteRune(r)
 	}
-	_, err = fmt.Fprintln(a.out, b.String())
-	return err
+	return b.String()
 }
 
 func (a *app) printStatus(st api.Status) {
@@ -107,6 +112,9 @@ func (a *app) printStatus(st api.Status) {
 	}
 	if st.Reason.Key != "" {
 		rows = append(rows, [2]string{a.text.T("cli.reason"), a.text.M(st.Reason)})
+	}
+	if st.Configured {
+		rows = append(rows, [2]string{a.text.T("tui.backup"), a.lastBackup(st)})
 	}
 	width := 13
 	if !unconfigured {
@@ -163,4 +171,16 @@ func (a *app) memory(st api.Status) string {
 		return used
 	}
 	return used + " / " + present.Gigabytes(a.text, st.MaxHeapBytes) + " GB"
+}
+
+// lastBackup is when the last backup was made, and when is the next one.
+func (a *app) lastBackup(st api.Status) string {
+	if st.LastBackup == nil {
+		return a.text.T("tui.backup.none")
+	}
+	text := a.text.T("tui.backup.ago", present.Duration(time.Since(st.LastBackup.At), " "))
+	if left := time.Until(st.NextBackup); !st.NextBackup.IsZero() && left > 0 {
+		text += " · " + a.text.T("tui.backups.next", present.Duration(left, " "))
+	}
+	return text
 }

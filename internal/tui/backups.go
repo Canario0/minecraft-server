@@ -74,8 +74,6 @@ type (
 	}
 )
 
-func permanent(i backup.Info) bool { return i.Permanent || !i.Kind.Temporary() }
-
 // open reads the list from its start, as it may have changed while the tab was not seen.
 func (s *backupsScreen) open(m *model) tea.Cmd { return s.reload(m) }
 
@@ -196,7 +194,7 @@ func (s *backupsScreen) at() int {
 func (s *backupsScreen) order() []backup.Info {
 	var temporary, kept []backup.Info
 	for _, i := range s.rows {
-		if permanent(i) {
+		if present.Permanent(i) {
 			kept = append(kept, i)
 		} else {
 			temporary = append(temporary, i)
@@ -453,7 +451,7 @@ func (s *backupsScreen) drop(id string) {
 // count adds n backups like b to the totals.
 func (s *backupsScreen) count(b backup.Info, n int) {
 	g := &s.list.Page.Totals.Temporary
-	if permanent(b) {
+	if present.Permanent(b) {
 		g = &s.list.Page.Totals.Permanent
 	}
 	g.Count += n
@@ -629,7 +627,7 @@ func (d backupMenu) sheet(m *model) sheet {
 	info, _ := m.backups.find(d.id)
 	s := sheet{id: "backup " + d.id, title: m.p.T("tui.backups.title", m.whenAt(info.Created)), menu: true,
 		text: []para{{text: m.backupFacts(info)}, {}}, buttons: []button{closing(m)}}
-	if !permanent(info) {
+	if !present.Permanent(info) {
 		s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.keep"), press: func(m *model) tea.Cmd {
 			m.close()
 			return m.backups.keep(m, d.id)
@@ -647,10 +645,7 @@ func (m *model) backupFacts(i backup.Info) string {
 }
 
 func (m *model) kindName(k backup.Kind) string {
-	if key := "tui.backups.kind." + string(k); m.p.T(key) != key {
-		return m.p.T(key)
-	}
-	return plain(string(k))
+	return plain(present.KindName(m.p, k))
 }
 
 // versionOf is the version of the game of a backup, and that it is not the one of the
@@ -839,15 +834,7 @@ func (s *backupsScreen) above(m *model, w int) (b block) {
 
 // schedule is how often they are made, and when is the next one.
 func (s *backupsScreen) schedule(m *model, w int) string {
-	l := s.list
-	if l.Every == 0 {
-		return fit(m.p.T("tui.backups.off"), w)
-	}
-	parts := []string{m.p.T("tui.backups.every", present.Duration(l.Every, " ")), m.p.T("tui.backups.keeps", strconv.Itoa(l.KeepAutomatic))}
-	if left := l.Next.Sub(m.now()); !l.Next.IsZero() && left > 0 {
-		parts = append(parts, m.p.T("tui.backups.next", present.Duration(left, " ")))
-	}
-	return fit(strings.Join(parts, " · "), w)
+	return fit(present.Schedule(m.p, s.list, m.now()), w)
 }
 
 // foot is the row of buttons, one under another where they do not fit.
@@ -912,13 +899,13 @@ func (s *backupsScreen) lines(m *model, w int) (b block) {
 		{"tui.backups.temporary", "tui.backups.temporary_note", t.Temporary, false},
 		{"tui.backups.permanent", "tui.backups.permanent_note", t.Permanent, true},
 	} {
-		if g.totals.Count == 0 && !slices.ContainsFunc(order, func(i backup.Info) bool { return permanent(i) == g.kept }) {
+		if g.totals.Count == 0 && !slices.ContainsFunc(order, func(i backup.Info) bool { return present.Permanent(i) == g.kept }) {
 			continue
 		}
 		head := m.look.bold.Render(m.p.T(g.name)) + m.look.dim.Render("  "+m.p.T(g.note)+" · "+present.Bytes(m.p, g.totals.Bytes))
 		b.add(fit(head, w))
 		for _, i := range order {
-			if permanent(i) != g.kept {
+			if present.Permanent(i) != g.kept {
 				continue
 			}
 			s.row(m, &b, n, i, c, w)

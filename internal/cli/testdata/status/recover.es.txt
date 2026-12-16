@@ -1,4 +1,5 @@
 ● En marcha  Fabric 26.3   3d 4h
 Jugadores    3/20   Ana, Luis, Pepe
 Memoria      3,1 / 6 GB
+Backup       hace 5 h · próximo en 19 h
 ! este servidor no tiene ajustes; para quedártelo y escribirlos: mcsctl setup --recover

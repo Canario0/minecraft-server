@@ -1,2 +1,3 @@
 ✗ Con error  Fabric 26.3   1h
 Motivo       el puerto 25565 ya lo está usando otro programa
+Backup       hace 3 h

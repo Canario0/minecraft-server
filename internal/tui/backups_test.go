@@ -10,6 +10,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/present"
 )
 
 // backupsFake is what the service has of the backups, newest first. It is used with
@@ -92,7 +93,7 @@ func (s *service) Backups(_ context.Context, q backup.Query) (api.BackupList, er
 	list := api.BackupList{Dir: "/var/lib/mcsctl/backups", Every: f.every, KeepAutomatic: f.keep, Problem: f.problem}
 	for _, b := range f.items {
 		g := &list.Page.Totals.Temporary
-		if permanent(b) {
+		if present.Permanent(b) {
 			g = &list.Page.Totals.Permanent
 		}
 		g.Count++
@@ -326,7 +327,7 @@ func TestBackupRowMenu(t *testing.T) {
 	r.until("kept", func() bool { return s.called("keep "+first) == 1 })
 	r.until("permanent", func() bool {
 		i, ok := r.m.backups.find(first)
-		return ok && permanent(i) && r.m.backups.list.Page.Totals.Permanent.Count == 2
+		return ok && present.Permanent(i) && r.m.backups.list.Page.Totals.Permanent.Count == 2
 	})
 	r.shows("only you delete them · 813 MB")
 	if r.m.popup != nil {
