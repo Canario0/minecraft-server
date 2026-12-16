@@ -24,10 +24,6 @@ func when(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
 
 func backupID(n int) string { return fmt.Sprintf("20261201-%06d-AAAAA", 999999-n) }
 
-func lacksRoom(free *api.FreeOffer) error {
-	return &api.Error{Code: 507, Msgs: []i18n.Message{msg("backup.no_space", "/b", i18n.Size(5<<30), i18n.Size(1<<30), i18n.Size(2<<30))}, Free: free}
-}
-
 // typing runs mcsctl for somebody who answers, one line at a time, in a terminal.
 func typing(text string, args ...string) (code int, stdout, stderr string) {
 	var out, errOut strings.Builder
@@ -67,21 +63,11 @@ func TestBackupCreate(t *testing.T) {
 }
 
 func TestBackupCreateFails(t *testing.T) {
-	b := &fakeBackend{}
+	b := &fakeBackend{err: api.Fail(409, "backup.not_steady")}
 	serve(t, place(t), b)
-	for name, tt := range map[string]struct {
-		err  error
-		want string
-	}{
-		"with an offer":    {lacksRoom(&api.FreeOffer{IDs: []string{backupID(1)}, Bytes: 3 << 30}), "You can free 3 GB with: mcsctl backup free\n"},
-		"without an offer": {lacksRoom(nil), "mcsctl always leaves 2 GB free on that disk\n"},
-		"another failure":  {api.Fail(409, "backup.not_steady"), "Minecraft is starting or stopping; make the backup when it has finished\n"},
-	} {
-		b.err = tt.err
-		code, out, errOut := call("backup", "create")
-		if code != 1 || out != "" || !strings.HasSuffix(errOut, tt.want) || strings.Contains(errOut, "backup free") != (tt.want[0] == 'Y') {
-			t.Errorf("%s: %d %q %q", name, code, out, errOut)
-		}
+	want := "Error: Minecraft is starting or stopping; make the backup when it has finished\n"
+	if code, out, errOut := call("backup", "create"); code != 1 || out != "" || errOut != want {
+		t.Errorf("%d %q %q", code, out, errOut)
 	}
 }
 
@@ -271,110 +257,15 @@ func typing2(text string) func(...string) (int, string, string) {
 	return func(args ...string) (int, string, string) { return typing(text, args...) }
 }
 
-// withOffer is a service whose backup lacks room, and that frees two of its old backups.
-func withOffer() (*fakeBackend, []string) {
-	b := listing(60)
-	ids := []string{backupID(58), backupID(52)} // oldest first
-	b.backup = func(api.BackupRequest, func(api.Progress)) error {
-		return lacksRoom(&api.FreeOffer{IDs: ids, Bytes: 700 << 20})
-	}
-	return b, ids
-}
-
-func TestBackupFree(t *testing.T) {
-	b, ids := withOffer()
-	serve(t, place(t), b)
-	free := "free " + strings.Join(ids, ",")
-	for lang, want := range map[string][2]string{
-		"en": {"These go, and 700 MB are freed:\n", "Old backups deleted: 700 MB freed\n"},
-		"es": {"Se borran estos, y se liberan 700 MB:\n", "Backups antiguos borrados: 700 MB liberados\n"},
-	} {
-		t.Setenv("LC_ALL", lang)
-		b.calls, b.requests = nil, nil
-		code, out, errOut := typing("y\n", "backup", "free")
-		if code != 0 || errOut != "" || !strings.HasPrefix(out, want[0]) || !strings.HasSuffix(out, want[1]) || !slices.Equal(b.calls, []string{free}) {
-			t.Errorf("%s: %d %q\n%s", lang, code, errOut, out)
-		}
-		if strings.Count(out, "AAAAA") != 2 || !strings.Contains(out, backupID(58)) || !strings.Contains(out, backupID(52)) {
-			t.Errorf("%s: it names what goes:\n%s", lang, out)
-		}
-		if len(b.requests) != 1 || !b.requests[0].Temp {
-			t.Errorf("%+v", b.requests)
-		}
-	}
-	t.Setenv("LC_ALL", "en")
-	_, out, _ := call("backup", "free", "--yes")
-	if !strings.Contains(out, "automatic  10 MB") || strings.Contains(out, "[y/N]") {
-		t.Errorf("--yes: %s", out)
-	}
-}
-
-func TestBackupFreeAsks(t *testing.T) {
-	b, _ := withOffer()
-	serve(t, place(t), b)
-	for name, tt := range map[string]struct {
-		run  func(...string) (int, string, string)
-		args []string
-		code int
-		err  string
-	}{
-		"no":          {typing2("n\n"), nil, 1, "Nothing was deleted"},
-		"nothing":     {typing2(""), nil, 1, "Nothing was deleted"},
-		"no terminal": {call, nil, 1, "--yes"},
-	} {
-		b.calls = nil
-		code, _, errOut := tt.run(append([]string{"backup", "free"}, tt.args...)...)
-		if code != tt.code || !strings.Contains(errOut, tt.err) || len(b.calls) != 0 {
-			t.Errorf("%s: %d %q %v", name, code, errOut, b.calls)
-		}
-	}
-}
-
-func TestBackupFreeHasNothingToFree(t *testing.T) {
-	b := &fakeBackend{}
-	serve(t, place(t), b)
-	for name, tt := range map[string]struct {
-		backup func(api.BackupRequest, func(api.Progress)) error
-		code   int
-		out    string
-		err    string
-	}{
-		"no offer": {func(api.BackupRequest, func(api.Progress)) error { return lacksRoom(nil) }, 0, "There are no temporary backups that can be removed\n", ""},
-		"empty offer": {func(api.BackupRequest, func(api.Progress)) error { return lacksRoom(&api.FreeOffer{}) }, 0,
-			"There are no temporary backups that can be removed\n", ""},
-		"room": {func(_ api.BackupRequest, on func(api.Progress)) error {
-			on(api.Progress{Step: msg("daemon.backup.done", backupID(0), madeAt.Format(time.RFC3339), i18n.Size(1<<20))})
-			return nil
-		}, 0, "Backup made: " + when(madeAt) + ", 1 MB\nThere is room, so no backup needs to be removed\n", ""},
-		"other failure": {func(api.BackupRequest, func(api.Progress)) error { return api.Fail(409, "backup.not_steady") }, 1, "", "make the backup when it has finished"},
-	} {
-		b.backup, b.calls = tt.backup, nil
-		code, out, errOut := call("backup", "free", "--yes")
-		if code != tt.code || out != tt.out || !strings.Contains(errOut, tt.err) || len(b.calls) != 0 {
-			t.Errorf("%s: %d %q %q %v", name, code, out, errOut, b.calls)
-		}
-	}
-}
-
-func TestBackupFreeChanged(t *testing.T) {
-	b, _ := withOffer()
-	serve(t, place(t), b)
-	b.err = api.ErrFreeChanged
-	if code, _, errOut := call("backup", "free", "--yes"); code != 1 || !strings.Contains(errOut, "not the ones that were offered") {
-		t.Errorf("%d %q", code, errOut)
-	}
-}
-
 func TestBackupHelp(t *testing.T) {
 	place(t)
 	for _, lang := range []string{"en", "es"} {
 		t.Setenv("LC_ALL", lang)
 		for args, words := range map[string][]string{
-			"backup":        {"create", "list", "keep", "delete", "free"},
+			"backup":        {"create", "list", "keep", "delete"},
 			"backup create": {"--temp", "--now"},
 			"backup list":   {"--json"},
 			"backup delete": {"--yes"},
-			"backup free":   {"--yes"},
 			"backup keep":   {"ID"},
 		} {
 			code, out, errOut := call(append(strings.Fields(args), "--help")...)

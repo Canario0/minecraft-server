@@ -192,7 +192,6 @@ mcsctl backup create            # a permanent backup now; --temp for one that mc
 mcsctl backup list              # a page at a time; --json for one line each
 mcsctl backup keep ID           # make a temporary backup permanent
 mcsctl backup delete ID         # asks first; --yes to skip it
-mcsctl backup free              # delete old temporary backups to make room
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
 mcsctl restart

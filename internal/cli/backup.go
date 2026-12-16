@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 	"unicode/utf8"
@@ -21,7 +20,7 @@ func (a *app) backup() *cobra.Command {
 		Use: "backup", Short: a.text.T("cli.backup"), Long: a.text.T("cli.backup_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(a.backupCreate(), a.backupList(), a.backupKeep(), a.backupDelete(), a.backupFree())
+	cmd.AddCommand(a.backupCreate(), a.backupList(), a.backupKeep(), a.backupDelete())
 	return cmd
 }
 
@@ -30,7 +29,7 @@ func (a *app) backupCreate() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "create", Short: a.text.T("cli.backup_create"), Long: a.text.T("cli.backup_create_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return offerFree(a.createBackup(cmd.Context(), api.BackupRequest{ID: api.NewID(), Temp: temp, Now: now}))
+			return a.createBackup(cmd.Context(), api.BackupRequest{ID: api.NewID(), Temp: temp, Now: now})
 		},
 	}
 	cmd.Flags().BoolVar(&temp, "temp", false, a.text.T("cli.flag.temp"))
@@ -105,17 +104,6 @@ func (a *app) saidBackup(done i18n.Message) {
 }
 
 func (a *app) when(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
-
-func noSpace(e *api.Error) bool { return len(e.Msgs) > 0 && e.Msgs[0].Key == "backup.no_space" }
-
-// offerFree adds to a lack of room how to make some, if it can be made.
-func offerFree(err error) error {
-	if e, ok := errors.AsType[*api.Error](err); ok && noSpace(e) && e.Free != nil && len(e.Free.IDs) > 0 {
-		hint := i18n.Message{Key: "cli.backup_free_hint", Args: []string{i18n.Size(int64(e.Free.Bytes))}}
-		return &api.Error{Code: e.Code, Msgs: append(e.Msgs[:len(e.Msgs):len(e.Msgs)], hint)}
-	}
-	return err
-}
 
 func (a *app) backupList() *cobra.Command {
 	var asJSON bool
@@ -282,70 +270,4 @@ func (a *app) backupDelete() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
 	return cmd
-}
-
-func (a *app) backupFree() *cobra.Command {
-	var yes bool
-	cmd := &cobra.Command{
-		Use: "free", Short: a.text.T("cli.backup_free"), Long: a.text.T("cli.backup_free_long"), Args: noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-			// The service gives the offer only with a backup that lacks room.
-			err := a.createBackup(ctx, api.BackupRequest{ID: api.NewID(), Temp: true})
-			e, failed := errors.AsType[*api.Error](err)
-			switch {
-			case err == nil:
-				a.say("cli.backup_free_room")
-				return nil
-			case !failed || !noSpace(e):
-				return err
-			case e.Free == nil || len(e.Free.IDs) == 0:
-				a.say("cli.backup_free_none")
-				return nil
-			}
-			c := api.Dial(a.p.Socket)
-			if err := a.listOffer(ctx, c, e.Free); err != nil {
-				return err
-			}
-			if err := a.agreed(yes, "cli.backup_free_ask"); err != nil {
-				return err
-			}
-			if err := c.FreeBackups(ctx, e.Free.IDs); err != nil {
-				return err
-			}
-			a.line(a.text.T("tui.backups.freed", present.Bytes(a.text, int64(e.Free.Bytes))))
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
-	return cmd
-}
-
-// listOffer shows the backups that an offer would delete, looking at the list one page
-// at a time.
-func (a *app) listOffer(ctx context.Context, c *api.Client, offer *api.FreeOffer) error {
-	a.line(a.text.T("tui.backups.free_info", present.Bytes(a.text, int64(offer.Bytes))))
-	left := make(map[string]bool, len(offer.IDs))
-	for _, id := range offer.IDs {
-		left[id] = true
-	}
-	for q := (backup.Query{Limit: backup.MaxPage}); len(left) > 0; {
-		l, err := c.Backups(ctx, q)
-		if err != nil {
-			return err
-		}
-		var rows []backup.Info
-		for _, i := range l.Page.Items {
-			if left[i.ID] {
-				rows = append(rows, i)
-				delete(left, i.ID)
-			}
-		}
-		a.rows(rows)
-		if !l.Page.More || len(l.Page.Items) == 0 {
-			break
-		}
-		q.Before = l.Page.Items[len(l.Page.Items)-1].ID
-	}
-	return nil
 }
