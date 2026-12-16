@@ -70,8 +70,8 @@ type options struct {
 	// setProperty applies again, before a launch, what Minecraft wrote over. Nil is
 	// instance.SetProperties; only for tests.
 	setProperty func(dir string, base instance.Revision, changes map[string]string) error
-	// rename puts the files of a change of several settings in place. Nil is
-	// os.Rename; only for tests.
+	// rename puts the files of a change of several settings, and of a restore, in place.
+	// Nil is os.Rename; only for tests.
 	rename   func(from, to string) error
 	exited   func(bool)                      // see supervisor.Options; only for tests
 	proc     string                          // where /proc is, if not there; only for tests

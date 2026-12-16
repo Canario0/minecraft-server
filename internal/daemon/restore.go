@@ -509,17 +509,17 @@ func (d *daemon) unswap(r state.Restore) error {
 	return nil
 }
 
-// dropRestore forgets r, what it extracted and its empty set-aside folder, for the
-// restore it kept if any.
+// dropRestore forgets r for the restore it kept, if any, and only then removes what it
+// extracted and its empty set-aside folder: a half-removed extraction is never placed.
 func (d *daemon) dropRestore(r state.Restore) error {
+	if err := d.state.Update(func(s *state.State) { s.Restore = r.Kept }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
 	if err := os.RemoveAll(d.extracted(r.Backup)); err != nil {
 		return cannotUse(d.extracted(r.Backup), err)
 	}
 	if err := os.Remove(d.setAsideDir(r.Backup)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return cannotUse(d.setAsideDir(r.Backup), err)
-	}
-	if err := d.state.Update(func(s *state.State) { s.Restore = r.Kept }); err != nil {
-		return cannotUse(statePath(d.p), err)
 	}
 	return nil
 }

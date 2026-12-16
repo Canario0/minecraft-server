@@ -858,3 +858,33 @@ func TestOnlyOneDiskIsSwapped(t *testing.T) {
 	must(t, onDiskOf(dir, filepath.Join(dir, "x")))
 	wantKey(t, onDiskOf(dir, "/dev/null"), "daemon.cannot_use")
 }
+
+// If what was extracted cannot all be removed after an undo, the server is still whole,
+// runs, and the next start never places what is left.
+func TestRestoreUndoneWithLeftovers(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	fail := failRename(4)
+	m.o.rename = func(from, to string) error {
+		err := fail(from, to)
+		if err != nil { // the world, not placed yet, cannot be removed from the extraction
+			worlds, _ := filepath.Glob(filepath.Join(m.p.ServerDir, ".mcsctl", "restore-*[A-Z2-7]", "world")) // not -old
+			world := worlds[0]
+			must(t, os.Chmod(world, 0o500))
+			t.Cleanup(func() { os.Chmod(world, 0o700) })
+		}
+		return err
+	}
+	r, id, _, now := m.restorable()
+	_, err := r.restore(api.RestoreRequest{Backup: id})
+	wantKey(t, err, "daemon.cannot_use")
+	r.until("running")
+	sameView(t, view(t, m.p.ServerDir), now)
+	if got := m.state().Get().Restore; got != nil {
+		t.Errorf("%+v", got)
+	}
+	r.shutdown()
+	r = m.boot()
+	r.until("running")
+	sameView(t, view(t, m.p.ServerDir), now)
+}
