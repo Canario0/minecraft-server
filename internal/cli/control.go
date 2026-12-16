@@ -152,7 +152,7 @@ func (a *app) ask(key string, args ...any) string {
 	if f, ok := a.in.(*os.File); ok {
 		dropTyped(int(f.Fd())) // it fails only if it is not a terminal
 	}
-	fmt.Fprint(a.out, a.text.T(key, args...)+" ")
+	fmt.Fprint(a.out, clean(a.text.T(key, args...))+" ")
 	answer, _ := bufio.NewReader(a.in).ReadString('\n')
 	return strings.TrimSpace(answer)
 }

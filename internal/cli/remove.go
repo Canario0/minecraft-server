@@ -16,6 +16,9 @@ func (a *app) deleteServer() *cobra.Command {
 		Use: "delete-server", Short: a.text.T("cli.delete_server"), Long: a.text.T("cli.delete_server_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := api.DeleteRequest{ID: api.NewID(), Now: now}
+			if word := a.text.T("delete.word"); confirm != "" && confirm != "confirm" && confirm != "confirmar" {
+				return fail("cli.delete_needs_confirm", word)
+			}
 			ctx := cmd.Context()
 			ask := func(c *api.Client) error {
 				plan, err := c.DeletePlan(ctx)

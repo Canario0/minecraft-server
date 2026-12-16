@@ -26,6 +26,10 @@ func TestDeleteServer(t *testing.T) {
 	if code, out, errOut := call("delete-server"); code != 1 || out != "" || !strings.Contains(errOut, "needs you to type confirm") || b.deletions != nil {
 		t.Errorf("no terminal: %d %q %q", code, out, errOut)
 	}
+	b.calls = nil
+	if code, _, errOut := call("delete-server", "--confirm", "yes"); code != 1 || b.deletions != nil || b.calls != nil || !strings.Contains(errOut, "type confirm") {
+		t.Errorf("another word: %d %q %v %v", code, errOut, b.deletions, b.calls)
+	}
 	if code, _, errOut := call("delete-server", "--yes"); code != 1 || !strings.Contains(errOut, "--yes is not an option") || b.deletions != nil {
 		t.Errorf("yes: %d %q", code, errOut)
 	}
@@ -35,16 +39,15 @@ func TestDeleteServer(t *testing.T) {
 		t.Fatalf("given: %d %q %q %+v", code, out, errOut, b.deletions)
 	}
 	for lang, tt := range map[string]struct {
-		typed, word string
-		sent        bool
+		typed, word, prompt string
 	}{
-		"en": {"confirm\n", "confirm", true},
-		"es": {"confirmar\n", "confirmar", true},
+		"en": {"confirm\n", "confirm", "To delete it, type confirm:"},
+		"es": {"confirmar\n", "confirmar", "Para borrarlo, teclea confirmar:"},
 	} {
 		t.Setenv("LC_ALL", lang)
 		b.deletions = nil
 		code, out, _ := typing(tt.typed, "delete-server")
-		if code != 0 || len(b.deletions) != 1 || b.deletions[0].Confirm != tt.word || !strings.Contains(out, "/var/lib/mcsctl/minecraft") || !strings.Contains(out, tt.word) {
+		if code != 0 || len(b.deletions) != 1 || b.deletions[0].Confirm != tt.word || !strings.Contains(out, "/var/lib/mcsctl/minecraft") || !strings.Contains(out, tt.prompt+"\n") && !strings.Contains(out, tt.prompt+" ") || strings.Contains(out, "%!") {
 			t.Errorf("%s: %d %q %+v", lang, code, out, b.deletions)
 		}
 	}
@@ -85,22 +88,15 @@ func TestServiceErrorsAreWorded(t *testing.T) {
 		err  i18n.Message
 		want string
 	}{
-		{[]string{"backup", "restore"}, msg("backup.restore_leftover", "/srv/restore-X"), "/srv/restore-X is left from an earlier restore"},
-		{[]string{"delete-server"}, msg("delete.unfinished"), "a deletion of the server has not finished"},
+		{[]string{"backup", "restore", backupID(1), "--yes"}, msg("backup.restore_leftover", "/srv/restore-X"), "/srv/restore-X is left from an earlier restore"},
+		{[]string{"delete-server", "--confirm", "confirm"}, msg("delete.unfinished"), "a deletion of the server has not finished"},
 		{[]string{"backup", "create"}, msg("backup.dir_not_writable", "/mnt/b", "/mnt/b"), "sudo chown -R minecraft:minecraft /mnt/b"},
 		{[]string{"backup", "create"}, msg("setup.config_unreadable", "/etc/mcsctl/config.toml"), "cannot be read"},
 	} {
 		b := deletable()
 		b.err = &api.Error{Code: 409, Msgs: []i18n.Message{tt.err}}
 		serve(t, place(t), b)
-		args := append(tt.args, "--confirm", "confirm")
-		if tt.args[0] == "backup" {
-			args = append(tt.args, backupID(1), "--yes")
-			if tt.args[1] == "create" {
-				args = tt.args
-			}
-		}
-		if code, _, errOut := call(args...); code != 1 || !strings.Contains(errOut, tt.want) {
+		if code, _, errOut := call(tt.args...); code != 1 || !strings.Contains(errOut, tt.want) {
 			t.Errorf("%v: %d %q", tt.args, code, errOut)
 		}
 	}

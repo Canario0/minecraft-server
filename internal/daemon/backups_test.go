@@ -729,6 +729,14 @@ func TestKeepAndDeleteBackups(t *testing.T) {
 	first := r.made(api.BackupRequest{Temp: true})
 	c.tick()
 	second := r.made(api.BackupRequest{Temp: true})
+	if info, err := r.BackupInfo(t.Context(), first); err != nil || info.ID != first || info.Permanent || info.Size == 0 {
+		t.Errorf("info %+v %v", info, err)
+	}
+	for id, key := range map[string]string{"../x": "backup.bad_id", "20261216-120000-ABCDE": "backup.not_found"} {
+		if _, err := r.BackupInfo(t.Context(), id); err == nil || !strings.Contains(fmt.Sprint(api.Messages(err)), key) {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
 	info, err := r.KeepBackup(t.Context(), first)
 	if err != nil || !info.Permanent || info.ID != first {
 		t.Errorf("%+v %v", info, err)

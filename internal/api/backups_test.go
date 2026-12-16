@@ -24,6 +24,11 @@ func (b *fakeBackend) Backups(q backup.Query) (BackupList, error) {
 	return b.list, nil
 }
 
+func (b *fakeBackend) BackupInfo(id string) (backup.Info, error) {
+	b.called("info %s", id)
+	return backup.Info{ID: id, Size: 7}, nil
+}
+
 func (b *fakeBackend) KeepBackup(user, id string) (backup.Info, error) {
 	if err := b.do("keep "+id, user); err != nil {
 		return backup.Info{}, err
@@ -61,6 +66,9 @@ func TestBackupsRoundTrip(t *testing.T) {
 	if _, err := c.Backups(t.Context(), backup.Query{After: otherID}); err != nil {
 		t.Fatal(err)
 	}
+	if info, err := c.BackupInfo(t.Context(), anID); err != nil || info.ID != anID || info.Size != 7 {
+		t.Errorf("%+v %v", info, err)
+	}
 	info, err := c.KeepBackup(t.Context(), anID)
 	if err != nil || info.ID != anID || !info.Permanent {
 		t.Errorf("%+v %v", info, err)
@@ -68,7 +76,7 @@ func TestBackupsRoundTrip(t *testing.T) {
 	must(t, c.DeleteBackup(t.Context(), otherID))
 	must(t, c.FreeBackups(t.Context(), []string{otherID}, anID))
 	by := " by " + me(t)
-	if got, want := b.seen(), []string{"backups " + anID + "  20", "backups  " + otherID + " 0", "keep " + anID + by, "delete " + otherID + by, "free " + otherID + " " + anID + by}; !slices.Equal(got, want) {
+	if got, want := b.seen(), []string{"backups " + anID + "  20", "backups  " + otherID + " 0", "info " + anID, "keep " + anID + by, "delete " + otherID + by, "free " + otherID + " " + anID + by}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 }
@@ -93,6 +101,7 @@ func TestBadBackupIDs(t *testing.T) {
 	s := serve(t, b)
 	c := Dial(s.socket)
 	for name, call := range map[string]func() error{
+		"info":    func() error { _, err := c.BackupInfo(t.Context(), "../x"); return err },
 		"keep":    func() error { _, err := c.KeepBackup(t.Context(), "../x"); return err },
 		"delete":  func() error { return c.DeleteBackup(t.Context(), "20261216-120000-abcde") },
 		"free":    func() error { return c.FreeBackups(t.Context(), []string{anID, "x/y"}) },

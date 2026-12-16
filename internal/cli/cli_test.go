@@ -150,6 +150,7 @@ type fakeBackend struct {
 	restores    []api.RestoreRequest
 	deletions   []api.DeleteRequest
 	freed       [][]string
+	info        backup.Info // what the lookup of one backup answers
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -213,6 +214,9 @@ func (b *fakeBackend) Backups(q backup.Query) (api.BackupList, error) {
 		return b.backups(q)
 	}
 	return api.BackupList{}, b.do("backups")
+}
+func (b *fakeBackend) BackupInfo(id string) (backup.Info, error) {
+	return b.info, b.do("info " + id)
 }
 func (b *fakeBackend) KeepBackup(_, id string) (backup.Info, error) {
 	return b.kept, b.do("keep " + id)

@@ -301,7 +301,7 @@ func restorable(confirm string) *fakeBackend {
 	id := backupID(3)
 	return &fakeBackend{restorePlan: api.RestorePlan{
 		Backup:  backup.Info{ID: id, Created: madeAt, Kind: backup.Manual, GameVersion: "26.2", Size: 412 << 20},
-		Confirm: confirm, Players: &api.Players{Online: 2, Max: 20},
+		Confirm: confirm, Players: &api.Players{Online: 2, Max: 20}, Current: &api.Found{GameVersion: "26.2"},
 	}}
 }
 
@@ -374,6 +374,16 @@ func TestRestoreOtherVersion(t *testing.T) {
 	}
 	if _, out, _ := typing("26.2\n", "backup", "restore", id); !strings.Contains(out, "26.2") {
 		t.Errorf("%q", out)
+	}
+}
+
+func TestRestoreWithoutAServerAsksShortly(t *testing.T) {
+	b := restorable("")
+	b.restorePlan.Current = nil
+	serve(t, place(t), b)
+	_, out, _ := typing("y\n", "backup", "restore", backupID(3))
+	if len(b.restores) != 1 || !strings.Contains(out, "Restore the backup of "+when(madeAt)+"? [y/N]") || strings.Contains(out, "how it is now") {
+		t.Errorf("%q %v", out, b.restores)
 	}
 }
 
@@ -480,7 +490,7 @@ func offering() *fakeBackend {
 func TestBackupFree(t *testing.T) {
 	b := offering()
 	serve(t, place(t), b)
-	if code, out, errOut := call("backup", "free"); code != 1 || !strings.Contains(out, "These go") || !strings.Contains(errOut, "--yes") || b.freed != nil {
+	if code, out, errOut := call("backup", "free"); code != 1 || out != "" || !strings.Contains(errOut, "--yes") || b.queries != nil || b.freed != nil {
 		t.Errorf("no terminal: %d %q %q %v", code, out, errOut, b.freed)
 	}
 	code, out, errOut := call("backup", "free", "--yes")
@@ -516,10 +526,8 @@ func TestBackupFreeHasNothingToFree(t *testing.T) {
 
 func TestBackupFreeChanged(t *testing.T) {
 	b := offering()
-	b.err = nil
+	b.err = api.ErrFreeChanged
 	serve(t, place(t), b)
-	b2 := &fakeBackend{backups: b.backups, err: api.ErrFreeChanged}
-	serve(t, place(t), b2)
 	if code, _, errOut := call("backup", "free", "--yes"); code != 1 || !strings.Contains(errOut, "not the ones that were offered") {
 		t.Errorf("%d %q", code, errOut)
 	}
@@ -527,13 +535,13 @@ func TestBackupFreeChanged(t *testing.T) {
 
 func TestDeleteBackupShowsWhatGoes(t *testing.T) {
 	id := backupID(3)
-	b := restorable("")
+	b := &fakeBackend{info: backup.Info{ID: id, Created: madeAt, Kind: backup.Manual, Size: 412 << 20}}
 	serve(t, place(t), b)
 	code, out, _ := typing("y\n", "backup", "delete", id)
 	if code != 0 || !strings.Contains(out, "Delete the backup of "+when(madeAt)+" (manual, 412 MB)? It cannot be undone.") {
 		t.Errorf("%d %q", code, out)
 	}
-	if b.calls[0] != "restore plan "+id || !slices.Contains(b.calls, "delete "+id) {
+	if b.calls[0] != "info "+id || !slices.Contains(b.calls, "delete "+id) {
 		t.Errorf("%v", b.calls)
 	}
 }

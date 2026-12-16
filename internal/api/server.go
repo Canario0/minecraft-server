@@ -89,6 +89,7 @@ type Backend interface {
 	// daemon.backup.done with the ID, the time (RFC 3339) and i18n.Size of the backup.
 	Backup(ctx context.Context, user string, r BackupRequest, on func(Progress)) error
 	Backups(q backup.Query) (BackupList, error)
+	BackupInfo(id string) (backup.Info, error)
 	KeepBackup(user, id string) (backup.Info, error)
 	DeleteBackup(user, id string) error
 	// FreeBackups removes nothing, with ErrFreeChanged, unless ids are what an offer
@@ -200,6 +201,7 @@ var routes = map[string]route{
 	"/v1/settings/file":  {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
 
 	"/v1/backups":         {"GET": (*handler).backups, "POST": (*handler).backup},
+	"/v1/backups/info":    {"GET": (*handler).backupInfo},
 	"/v1/backups/keep":    {"POST": (*handler).keepBackup},
 	"/v1/backups/delete":  {"POST": (*handler).deleteBackup},
 	"/v1/backups/free":    {"POST": (*handler).freeBackups},
@@ -581,6 +583,22 @@ func (h *handler) keepBackup(w *response, r *request) error {
 		return err
 	}
 	info, err := h.b.KeepBackup(r.user, req.ID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, info)
+	return nil
+}
+
+func (h *handler) backupInfo(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	if err := backupID(v.Get("id")); err != nil {
+		return err
+	}
+	info, err := h.b.BackupInfo(v.Get("id"))
 	if err != nil {
 		return err
 	}

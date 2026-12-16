@@ -301,11 +301,10 @@ func (a *app) backupDelete() *cobra.Command {
 			}
 			ask := []any{id}
 			if !yes && a.terminal() {
-				plan, err := c.RestorePlan(cmd.Context(), id) // the backup, to say which it is
+				i, err := c.BackupInfo(cmd.Context(), id) // to say which it is
 				if err != nil {
 					return err
 				}
-				i := plan.Backup
 				ask = []any{when(i.Created), present.KindName(a.text, i.Kind), present.Bytes(a.text, i.Size)}
 			}
 			if err := a.agreed(yes, "cli.nothing_deleted", "cli.backup_delete_ask", ask...); err != nil {
@@ -364,7 +363,11 @@ func (a *app) restoreAgreed(plan api.RestorePlan, given string, yes bool) (strin
 		if plan.Players != nil && !yes && a.terminal() {
 			a.line(present.Connected(a.text, plan.Players))
 		}
-		return "", a.agreed(yes, "cli.nothing_restored", "cli.restore_ask", date)
+		ask := "cli.restore_ask"
+		if plan.Current == nil {
+			ask = "cli.restore_ask_empty"
+		}
+		return "", a.agreed(yes, "cli.nothing_restored", ask, date)
 	}
 	if given == "" && a.terminal() {
 		given = a.ask("cli.restore_type", date, plan.Confirm)
@@ -384,6 +387,9 @@ func (a *app) backupFree() *cobra.Command {
 			c, err := a.connect(ctx)
 			if err != nil {
 				return err
+			}
+			if !yes && !a.terminal() {
+				return fail("cli.needs_yes_backup")
 			}
 			l, err := c.Backups(ctx, backup.Query{Limit: backup.MaxPage})
 			if err != nil {

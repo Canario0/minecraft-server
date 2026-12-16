@@ -604,6 +604,14 @@ func (d *daemon) changeStore(f func(backup.Store) error) error {
 	return f(d.store(dir))
 }
 
+// BackupInfo reads the ficha of a backup and nothing else.
+func (d *daemon) BackupInfo(id string) (backup.Info, error) {
+	dir, problem := d.backupFolder(false)
+	d.noteFolder(dir, problem)
+	info, err := d.store(dir).Get(id)
+	return info, backupError(err)
+}
+
 func (d *daemon) KeepBackup(user, id string) (backup.Info, error) {
 	var info backup.Info
 	err := d.changeStore(func(s backup.Store) (err error) {

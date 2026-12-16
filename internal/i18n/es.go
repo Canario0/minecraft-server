@@ -917,9 +917,10 @@ var es = map[string]string{
 	"cli.restore_needs_confirm":       "este backup cambia la versión del juego; para restaurarlo, teclea su versión en una terminal o añade --confirm %s (--yes no basta). Backup: %s",
 	"cli.nothing_restored":            "No se ha restaurado nada",
 	"cli.delete_info":                 "Esto borra el servidor de %s. Antes se le hace un backup, en %s.",
-	"cli.delete_type":                 "Para borrarlo, teclea confirmar:",
+	"cli.delete_type":                 "Para borrarlo, teclea %s:",
 	"cli.delete_needs_confirm":        "borrar el servidor pide teclear %[1]s en una terminal, o añadir --confirm %[1]s",
 	"cli.free_hint":                   "Puedes liberar %s con: mcsctl backup free",
 	"cli.free_nothing":                "No hay backups temporales antiguos que se puedan borrar",
 	"cli.free_ask":                    "¿Borrarlos? No se puede deshacer. [s/N]",
+	"cli.restore_ask_empty":           "¿Restaurar el backup del %s? [s/N]",
 }

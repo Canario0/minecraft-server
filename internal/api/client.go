@@ -224,6 +224,13 @@ func (c *Client) CreateBackup(ctx context.Context, r BackupRequest, on func(Prog
 	return c.progress(ctx, "/v1/backups", r, on)
 }
 
+// BackupInfo is the ficha of one backup.
+func (c *Client) BackupInfo(ctx context.Context, id string) (backup.Info, error) {
+	var info backup.Info
+	err := c.call(ctx, http.MethodGet, "/v1/backups/info?"+url.Values{"id": {id}}.Encode(), nil, &info)
+	return info, err
+}
+
 func (c *Client) KeepBackup(ctx context.Context, id string) (backup.Info, error) {
 	var info backup.Info
 	err := c.call(ctx, http.MethodPost, "/v1/backups/keep", backupRequest{id}, &info)
