@@ -28,7 +28,7 @@ var ErrUnsteady = errors.New("the server is changing")
 
 // Detach prepares another program to take over: it stops reading from Java and
 // collecting it if it ends, but Java goes on. It only works when the server is running,
-// stopped or failed, and otherwise returns ErrUnsteady. So nobody has asked Java to
+// stopped or failed, and otherwise returns ErrUnsteady, also once Minecraft announced its stop. So nobody has asked Java to
 // stop, and there is nothing to pass on about that or about a start.
 //
 // If a command was left halfway it waits a little for Java to read the rest, and fails
@@ -56,23 +56,23 @@ func (s *Supervisor) Detach(ctx context.Context) (Parts, error) {
 		return parts, nil
 	}
 
-	var closing bool
 	if err := p.stdin.hold(ctx); err != nil {
 		s.Resume()
 		return Parts{}, err
 	}
 	p.stdout.SetReadDeadline(time.Unix(1, 0))
 	<-p.read
-	if s.locked(func() { closing = p.stopStep != "" }); closing { // it said so while Detach began
-		s.Resume()
-		return Parts{}, ErrUnsteady
-	}
 	parts.PID, parts.Stdin, parts.Stdout = p.os.Pid, p.stdin.f, p.stdout
 	parts.Pending, parts.Cut = p.console.pending, p.console.cut
 	parts.Crashed, parts.Report = p.crashed, p.report
 	s.mu.Lock()
 	parts.Login = p.login
+	closing := p.stopStep != ""
 	s.mu.Unlock()
+	if closing { // Minecraft announced its stop while Detach began
+		s.Resume()
+		return Parts{}, ErrUnsteady
+	}
 	return parts, nil
 }
 

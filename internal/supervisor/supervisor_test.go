@@ -381,8 +381,24 @@ func TestExitWithoutAStopLineIsNotAStop(t *testing.T) {
 	must(t, h.Send("exit0"))
 	seen := h.until(Stopped)
 	wantReason(t, seen[len(seen)-1].reason, "by itself", "por sí solo")
-	if s := h.Snapshot(); s.Reason.Key != "supervisor.ended_itself" || h.launches.Load() != 1 {
+	if s := h.Snapshot(); s.Reason.Key != "supervisor.ended_itself" || h.launches.Load() != 1 || !h.store.Get().StoppedOnPurpose || h.AutoStart() {
 		t.Errorf("%+v, %d launches", s, h.launches.Load())
+	}
+}
+
+func TestDetachRefusesOnceTheGameAnnouncedItsStop(t *testing.T) {
+	h := newHarness(t, "slow-stop", func(o *Options) {
+		o.Command = func() (string, []string, error) { return fakeCommand("slow-stop", 2*time.Second) }
+	})
+	h.running()
+	must(t, h.Send("stop"))
+	eventually(t, "the stop is announced", func() bool { return h.Snapshot().Closing })
+	if _, err := h.Detach(t.Context()); err != ErrUnsteady {
+		t.Fatalf("got %v", err)
+	}
+	wantPhases(t, h.until(Stopped), Stopped)
+	if s := h.Snapshot(); s.Reason.Key != "" {
+		t.Errorf("%+v", s)
 	}
 }
 
