@@ -16,6 +16,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/ping"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/trylock"
 )
 
 const (
@@ -132,15 +133,14 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 	if d.owesList(of) {
 		return nil // its answer would pass for the one to another list
 	}
-	for !d.console.TryLock() {
+	handing := func() error {
 		if d.handing.Load() {
-			return nil // the handoff is waiting for who asks
+			return supervisor.ErrHandingOver // the handoff is waiting for who asks
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(5 * time.Millisecond):
-		}
+		return nil
+	}
+	if trylock.Wait(ctx, d.console.TryLock, handing) != nil {
+		return nil
 	}
 	defer d.console.Unlock()
 	if runOf(d.sup.Snapshot()) != of { // the wait was long

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/trylock"
 )
 
 const (
@@ -112,12 +114,8 @@ func (in *input) send(line string) error {
 func (in *input) hold(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	for !in.mu.TryLock() {
-		select {
-		case <-ctx.Done():
-			return ErrNotReading
-		case <-time.After(time.Millisecond):
-		}
+	if trylock.Wait(ctx, in.mu.TryLock, nil) != nil {
+		return ErrNotReading
 	}
 	defer in.mu.Unlock()
 	if len(in.unsent) > 0 {

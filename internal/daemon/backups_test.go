@@ -20,6 +20,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // backupsDir is where the backups go when the settings do not say.
@@ -286,6 +287,34 @@ func TestCancelledCommandNeverSent(t *testing.T) {
 	_, err := r.Command(t.Context(), "save-on")
 	must(t, err)
 	m.wantSaves("save-on")
+}
+
+// Neither a backup nor a command takes a free console during a handoff, or once its context ended.
+func TestConsoleRefusedDuringAHandoffOrAfterTheContext(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	refused := func(name string, ctx context.Context, want error) {
+		t.Helper()
+		if err := r.d.holdConsole(ctx, patience); !errors.Is(err, want) {
+			t.Errorf("%s: holdConsole = %v, want %v", name, err, want)
+			r.d.letConsole()
+		}
+		if r.d.backingUp.Load() {
+			t.Errorf("%s: a backup is still marked as holding the console", name)
+		}
+		if err := r.d.useConsole(ctx, false); !errors.Is(err, want) {
+			t.Errorf("%s: useConsole = %v, want %v", name, err, want)
+			r.d.console.RUnlock()
+		}
+	}
+	refused("ended context", ended, context.Canceled)
+	r.d.handing.Store(true)
+	refused("handoff", t.Context(), supervisor.ErrHandingOver)
+	r.d.handing.Store(false)
 }
 
 func TestBackupConsoleWaitIsBounded(t *testing.T) {

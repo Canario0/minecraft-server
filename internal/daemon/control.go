@@ -16,6 +16,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/trylock"
 )
 
 const (
@@ -332,24 +333,15 @@ func (d *daemon) Command(ctx context.Context, user, line string) ([]string, erro
 // useConsole locks the console for a command, unless there is going to be a handoff or
 // ctx ends. A person's command is refused at once while a backup has the console.
 func (d *daemon) useConsole(ctx context.Context, person bool) error {
-	for !d.handing.Load() {
-		if person && d.backingUp.Load() {
+	return trylock.Wait(ctx, d.console.TryRLock, func() error {
+		switch {
+		case d.handing.Load():
+			return supervisor.ErrHandingOver
+		case person && d.backingUp.Load():
 			return api.Fail(http.StatusConflict, "daemon.busy_backup")
 		}
-		if d.console.TryRLock() {
-			if err := ctx.Err(); err != nil {
-				d.console.RUnlock()
-				return err
-			}
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Millisecond):
-		}
-	}
-	return supervisor.ErrHandingOver
+		return nil
+	})
 }
 
 // holdConsole locks the console for a backup alone, waiting at most wait. Until
@@ -357,27 +349,19 @@ func (d *daemon) useConsole(ctx context.Context, person bool) error {
 func (d *daemon) holdConsole(ctx context.Context, wait time.Duration) error {
 	d.backingUp.Store(true)
 	end := time.Now().Add(wait)
-	for !d.console.TryLock() {
-		var err error
+	err := trylock.Wait(ctx, d.console.TryLock, func() error {
 		switch {
 		case d.handing.Load():
-			err = supervisor.ErrHandingOver
+			return supervisor.ErrHandingOver
 		case time.Now().After(end):
-			err = api.Fail(http.StatusConflict, "backup.console_busy")
+			return api.Fail(http.StatusConflict, "backup.console_busy")
 		}
-		if err == nil {
-			select {
-			case <-ctx.Done():
-				err = ctx.Err()
-			case <-time.After(time.Millisecond):
-			}
-		}
-		if err != nil {
-			d.backingUp.Store(false)
-			return err
-		}
+		return nil
+	})
+	if err != nil {
+		d.backingUp.Store(false)
 	}
-	return nil
+	return err
 }
 
 func (d *daemon) letConsole() {

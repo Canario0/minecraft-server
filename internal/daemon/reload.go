@@ -24,6 +24,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/trylock"
 )
 
 const (
@@ -352,21 +353,11 @@ var errStuckConsole error = api.Fail(http.StatusConflict, "daemon.reload_console
 func (d *daemon) quiet(ctx context.Context) (resume func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, quietLimit)
 	defer cancel()
-	lock := func(try func() bool) bool {
-		for !try() {
-			select {
-			case <-ctx.Done():
-				return false
-			case <-time.After(time.Millisecond):
-			}
-		}
-		return true
-	}
 	// In the order in which applyAdmin takes them.
-	if !lock(d.adminMu.TryLock) {
+	if trylock.Wait(ctx, d.adminMu.TryLock, nil) != nil {
 		return nil, errStuckConsole
 	}
-	if !lock(d.console.TryLock) {
+	if trylock.Wait(ctx, d.console.TryLock, nil) != nil {
 		d.adminMu.Unlock()
 		return nil, errStuckConsole
 	}

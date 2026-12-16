@@ -8,6 +8,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/trylock"
 )
 
 // adminWait is how long one attempt to add the administrator waits for the console.
@@ -28,12 +29,8 @@ func (d *daemon) savePendingAdmin(name, by string) error {
 // applyAdmin adds the pending administrator, if there is one, and returns what
 // Minecraft answered. If it fails the administrator is still pending.
 func (d *daemon) applyAdmin(ctx context.Context) ([]string, error) {
-	for !d.adminMu.TryLock() {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(time.Millisecond):
-		}
+	if err := trylock.Wait(ctx, d.adminMu.TryLock, nil); err != nil {
+		return nil, err
 	}
 	defer d.adminMu.Unlock()
 	pending := d.state.Get()
