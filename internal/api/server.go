@@ -85,20 +85,15 @@ type Backend interface {
 	Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
 	Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error
 	SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error
-	// Backup makes a backup now, with Minecraft running or stopped, and calls on from its
-	// own goroutine only. It goes on if the client leaves (ctx ends). The last Progress of
-	// one that went well has the Step daemon.backup.done, with the ID, the time (RFC 3339)
-	// and the size (i18n.Size) of the backup. Without room it fails with backup.no_space,
-	// and an Error with Free if removing old backups would make it.
+	// Backup calls on from its own goroutine only and goes on if ctx ends. Its last step is
+	// daemon.backup.done with the ID, the time (RFC 3339) and i18n.Size of the backup.
 	Backup(ctx context.Context, user string, r BackupRequest, on func(Progress)) error
-	// Backups is a page of the backups, newest first, with the settings that make them.
 	Backups(q backup.Query) (BackupList, error)
-	// KeepBackup makes a temporary backup permanent.
 	KeepBackup(user, id string) (backup.Info, error)
 	DeleteBackup(user, id string) error
-	// FreeBackups removes exactly those backups, if they are still what a FreeOffer would
-	// name; if not, it removes nothing and fails with ErrFreeChanged.
-	FreeBackups(ctx context.Context, user string, ids []string) error
+	// FreeBackups removes nothing, with ErrFreeChanged, unless ids are what an offer
+	// made with protect would name now.
+	FreeBackups(ctx context.Context, user string, ids []string, protect ...string) error
 }
 
 type cancelRequest struct {
@@ -109,11 +104,11 @@ type backupRequest struct {
 	ID string `json:"id"`
 }
 
-// maxFree is the most backups that one FreeBackups removes.
 const maxFree = 10_000
 
 type freeRequest struct {
-	IDs []string `json:"ids"`
+	IDs     []string `json:"ids"`
+	Protect []string `json:"protect,omitempty"`
 }
 
 type commandRequest struct {
@@ -331,7 +326,6 @@ func writeError(w http.ResponseWriter, err error) {
 	writeJSON(w, code, errorResponse{Errors: Messages(err), Keys: keys, Free: freeOf(err)})
 }
 
-// freeOf is the FreeOffer of err, or nil.
 func freeOf(err error) *FreeOffer {
 	if e, ok := errors.AsType[*Error](err); ok {
 		return e.Free
@@ -493,8 +487,7 @@ func (h *handler) setup(w *response, r *request) error {
 	return progress(w, func(send func(Progress)) error { return h.b.Setup(r.Context(), r.user, req, send) })
 }
 
-// progress answers with a Progress a line, as run sends them, and its error at the end.
-// An error before the first line has its own status.
+// progress answers with a Progress per line; an error before the first keeps its status.
 func progress(w *response, run func(send func(Progress)) error) error {
 	enc, rc := json.NewEncoder(w), http.NewResponseController(w)
 	send := func(p Progress) {
@@ -523,7 +516,6 @@ func progress(w *response, run func(send func(Progress)) error) error {
 	return nil
 }
 
-// backupID fails, as the client's mistake, if id cannot be the ID of a backup.
 func backupID(id string) error {
 	if !backup.ValidID(id) {
 		return Fail(http.StatusBadRequest, "backup.bad_id", logs.Sanitize(id))
@@ -610,12 +602,12 @@ func (h *handler) freeBackups(w *response, r *request) error {
 	if len(req.IDs) == 0 || len(req.IDs) > maxFree {
 		return Fail(http.StatusBadRequest, "api.bad_request", "ids")
 	}
-	for _, id := range req.IDs {
+	for _, id := range slices.Concat(req.IDs, req.Protect) {
 		if err := backupID(id); err != nil {
 			return err
 		}
 	}
-	if err := h.b.FreeBackups(r.Context(), r.user, req.IDs); err != nil {
+	if err := h.b.FreeBackups(r.Context(), r.user, req.IDs, req.Protect...); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

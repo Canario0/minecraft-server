@@ -36,9 +36,7 @@ func (d *daemon) warnPlayers(op *operation, now bool) error {
 	return d.warnFor(op, d.settings.current().Server.WarnPlayers, reminders, now, "game."+op.name)
 }
 
-// warnFor is warnPlayers with its own wait, reminders and texts: key with the time that
-// is left, key+"_now" and key+"_cancelled". op.told says afterwards whether the players
-// were told anything.
+// warnFor tells key, key+"_now" or key+"_cancelled", and sets op.told.
 func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Duration, now bool, key string) error {
 	run := runOf(d.sup.Snapshot())
 	somebody := wait > 0 && run != (javaRun{}) && d.maybePlaying(op.ctx) && d.open(run)
@@ -84,8 +82,8 @@ func (d *daemon) open(run javaRun) bool {
 	return runOf(snap) == run && !snap.Closing
 }
 
-// countDown waits until that moment, calling remind at each of reminders before it. It
-// returns before if op is cancelled, Minecraft ends or begins to, or nobody plays any more.
+// countDown waits until that moment, calling remind on the way. It returns before if op
+// is cancelled, Minecraft ends or begins to, or nobody plays any more.
 func (d *daemon) countDown(op *operation, run javaRun, until time.Time, reminders []time.Duration, remind func(left time.Duration)) {
 	ctx, cancel := context.WithCancel(op.ctx)
 	empty, counted := make(chan struct{}), make(chan struct{})

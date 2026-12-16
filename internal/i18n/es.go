@@ -267,6 +267,7 @@ var es = map[string]string{
 	"game.backup_now":        "Una copia de seguridad del mundo empieza ahora",
 	"game.backup_done":       "La copia de seguridad del mundo ha terminado",
 	"game.backup_cancelled":  "Cancelado: no habrá copia de seguridad ahora",
+	"game.backup_failed":     "No se ha podido hacer la copia de seguridad; seguid jugando",
 
 	"logs.stale":      "el log ha cambiado y esa parte ya no se encuentra",
 	"logs.bad_cursor": "la posición en el log no es válida",
@@ -288,7 +289,7 @@ var es = map[string]string{
 	"backup.bad_id":         "%s no es el ID de un backup",
 	"backup.not_found":      "no existe el backup %s",
 	"backup.two_cursors":    "pide los backups anteriores o posteriores a uno, no los dos",
-	"backup.dir_missing":    "la carpeta de backups %s no existe, y mcsctl solo crea la suya: créala (sudo install -d -o minecraft -g minecraft -m 0750 %s) y deja que mcsctl escriba en ella con sudo systemctl edit mcsctl, añadiendo [Service] y la línea ReadWritePaths=-%s",
+	"backup.dir_missing":    "la carpeta de backups %s no existe, y mcsctl solo crea la suya: créala (sudo install -d -o minecraft -g minecraft -m 0750 %s) y deja que mcsctl escriba en ella con sudo systemctl edit mcsctl, añadiendo [Service] y la línea ReadWritePaths=-%s, y después sudo systemctl restart mcsctl",
 	"backup.dir_not_folder": "la carpeta de backups %s no es una carpeta",
 	"backup.dir_unmounted":  "a la carpeta de backups %s le falta la marca %s que mcsctl dejó en ella: puede que su disco no esté montado, así que no se escribe ningún backup ahí hasta que vuelva",
 	"backup.dir_read_only":  "mcsctl no puede escribir en la carpeta de backups %s: permíteselo con sudo systemctl edit mcsctl, añadiendo [Service] y la línea ReadWritePaths=-%s, y después sudo systemctl restart mcsctl",

@@ -51,7 +51,7 @@ func (d *daemon) openSettings(p paths.Paths) error {
 			// It fails while the folder of the file does not exist.
 			err := store.Watch(ctx, func(config.Config) {
 				d.log.Print("the settings have changed")
-				d.lookAtBackups() // their folder may be another one
+				d.lookAtBackups()
 			})
 			if err != nil && !logged {
 				d.log.Printf("cannot follow changes in %s: %v", p.Config, err)

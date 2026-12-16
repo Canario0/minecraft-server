@@ -18,9 +18,8 @@
 // without ending it, long does it with as many letters as it says, and crashing
 // prints a crash and goes on. stderr writes the rest of the line there. tellraw says nothing
 // in the log, like in the game, unless there is nobody to tell: what players read is in
-// told.txt, a line each with the time in milliseconds before it. stop is there too, and so
-// are save-off, save-all (with what follows it) and save-on, which answer like the game; in
-// mode no-save, save-all says nothing.
+// told.txt, a line each with the time in milliseconds before it. stop, save-off, save-all
+// and save-on are there too; in mode no-save, save-all says nothing.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
 // variables about handoffs. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits

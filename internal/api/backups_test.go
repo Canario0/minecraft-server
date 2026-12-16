@@ -33,8 +33,8 @@ func (b *fakeBackend) KeepBackup(user, id string) (backup.Info, error) {
 
 func (b *fakeBackend) DeleteBackup(user, id string) error { return b.do("delete "+id, user) }
 
-func (b *fakeBackend) FreeBackups(_ context.Context, user string, ids []string) error {
-	return b.do("free "+strings.Join(ids, ","), user)
+func (b *fakeBackend) FreeBackups(_ context.Context, user string, ids []string, protect ...string) error {
+	return b.do("free "+strings.Join(ids, ",")+" "+strings.Join(protect, ","), user)
 }
 
 const (
@@ -65,9 +65,9 @@ func TestBackupsRoundTrip(t *testing.T) {
 		t.Errorf("%+v %v", info, err)
 	}
 	must(t, c.DeleteBackup(t.Context(), otherID))
-	must(t, c.FreeBackups(t.Context(), []string{otherID, anID}))
+	must(t, c.FreeBackups(t.Context(), []string{otherID}, anID))
 	by := " by " + me(t)
-	if got, want := b.seen(), []string{"backups " + anID + "  20", "backups  " + otherID + " 0", "keep " + anID + by, "delete " + otherID + by, "free " + otherID + "," + anID + by}; !slices.Equal(got, want) {
+	if got, want := b.seen(), []string{"backups " + anID + "  20", "backups  " + otherID + " 0", "keep " + anID + by, "delete " + otherID + by, "free " + otherID + " " + anID + by}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 }
@@ -92,11 +92,12 @@ func TestBadBackupIDs(t *testing.T) {
 	s := serve(t, b)
 	c := Dial(s.socket)
 	for name, call := range map[string]func() error{
-		"keep":   func() error { _, err := c.KeepBackup(t.Context(), "../x"); return err },
-		"delete": func() error { return c.DeleteBackup(t.Context(), "20261216-120000-abcde") },
-		"free":   func() error { return c.FreeBackups(t.Context(), []string{anID, "x/y"}) },
-		"before": func() error { _, err := c.Backups(t.Context(), backup.Query{Before: "x"}); return err },
-		"after":  func() error { _, err := c.Backups(t.Context(), backup.Query{After: "x"}); return err },
+		"keep":    func() error { _, err := c.KeepBackup(t.Context(), "../x"); return err },
+		"delete":  func() error { return c.DeleteBackup(t.Context(), "20261216-120000-abcde") },
+		"free":    func() error { return c.FreeBackups(t.Context(), []string{anID, "x/y"}) },
+		"protect": func() error { return c.FreeBackups(t.Context(), []string{anID}, "..") },
+		"before":  func() error { _, err := c.Backups(t.Context(), backup.Query{Before: "x"}); return err },
+		"after":   func() error { _, err := c.Backups(t.Context(), backup.Query{After: "x"}); return err },
 	} {
 		err := call()
 		e, ok := err.(*Error)

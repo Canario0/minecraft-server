@@ -67,12 +67,10 @@ func (s Store) now() time.Time {
 
 // CreateOptions are all optional.
 type CreateOptions struct {
-	Progress Progress
-	// Checking runs once the archive is written whole, before it is read again to check
-	// it: from then on the server folder is not read.
-	Checking  func()
-	Copied    func(rel string)                     // tests only
-	Wrap      func(io.Writer) io.Writer            // what the archive is written through, as the file is
+	Progress  Progress
+	Checking  func()           // the server folder is no longer read
+	Copied    func(rel string) // tests only
+	Wrap      func(io.Writer) io.Writer
 	WriteInfo func(path string, data []byte) error // tests only: replaces the write of <ID>.json
 }
 

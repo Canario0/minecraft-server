@@ -196,7 +196,7 @@ func (b *fakeBackend) KeepBackup(_, id string) (backup.Info, error) {
 	return backup.Info{}, b.do("keep " + id)
 }
 func (b *fakeBackend) DeleteBackup(_, id string) error { return b.do("delete " + id) }
-func (b *fakeBackend) FreeBackups(context.Context, string, []string) error {
+func (b *fakeBackend) FreeBackups(context.Context, string, []string, ...string) error {
 	return b.do("free")
 }
 

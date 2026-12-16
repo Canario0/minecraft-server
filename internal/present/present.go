@@ -65,9 +65,7 @@ func Gigabytes(p *i18n.Printer, n uint64) string {
 	return strings.Replace(text, ".", p.T("cli.decimal"), 1)
 }
 
-// Bytes writes n in binary units, as Gigabytes: MB under 1 GB, GB with one decimal, with
-// the decimal mark of p (cli.decimal). The command line and the terminal interface use
-// it for every size; a size in a message (i18n.Size) is written the same way.
+// Bytes is in i18n so that sizes in messages from the service are written the same way.
 func Bytes(p *i18n.Printer, n int64) string { return p.Bytes(n) }
 
 // Duration writes the two biggest units of d, or only one if it is under an hour. space

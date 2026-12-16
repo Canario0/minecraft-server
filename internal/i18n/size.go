@@ -6,14 +6,12 @@ import (
 	"strings"
 )
 
-// sizePrefix begins an argument that is a number of bytes, which Size makes.
 const sizePrefix = "\x1d"
 
-// Size is n bytes as the argument of a Message: M writes it as Bytes does, in the
-// language of whoever reads it.
+// Size is n bytes as an argument of a Message, written by M in the reader's language.
 func Size(n int64) string { return sizePrefix + strconv.FormatInt(n, 10) }
 
-// SizeOf is the number of bytes of an argument that Size made.
+// SizeOf reads what Size made.
 func SizeOf(a string) (int64, bool) {
 	digits, ok := strings.CutPrefix(a, sizePrefix)
 	if !ok {
@@ -23,15 +21,13 @@ func SizeOf(a string) (int64, bool) {
 	return n, err == nil
 }
 
-// Bytes writes n in binary units: whole MB under a gigabyte, and GB with one decimal,
-// with the decimal mark of the language. Something is never shown as nothing.
+// Bytes is in binary units: whole MB under a GB, GB with one decimal.
 func (p *Printer) Bytes(n int64) string {
 	const mb, gb = 1 << 20, 1 << 30
-	switch {
-	case n <= 0:
+	if n <= 0 {
 		return "0 MB"
-	case n < gb:
-		whole := int64(math.Round(float64(n) / mb))
+	}
+	if whole := int64(math.Round(float64(n) / mb)); whole < 1024 {
 		if whole == 0 {
 			return "<1 MB"
 		}

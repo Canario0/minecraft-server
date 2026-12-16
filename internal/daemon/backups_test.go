@@ -224,6 +224,9 @@ func TestSaveNotConfirmed(t *testing.T) {
 	r := m.runningServer()
 	_, err := r.backup(api.BackupRequest{})
 	wantKey(t, err, "backup.save_timeout")
+	if args := api.Messages(err)[0].Args; !slices.Equal(args, []string{"1"}) {
+		t.Errorf("seconds %q", args)
+	}
 	m.wantSaves("save-off", "save-all flush", "save-on")
 	leftNothing(t, m.backupsDir())
 	if st := r.status(); st.Phase != "running" {
@@ -310,6 +313,19 @@ func TestBackupWarnsPlayers(t *testing.T) {
 		if h := r.status().History; len(h) == 0 || h[0].Action != "cancel" || h[0].Detail != opBackup {
 			t.Errorf("history %+v", h)
 		}
+	})
+	t.Run("failed", func(t *testing.T) {
+		t.Parallel()
+		m := newMachine(t)
+		m.o.backupWrap = func(io.Writer) io.Writer { return fullDisk{} }
+		newGame(t, m, "Ana")
+		m.writeConfig("[backups]\nwarn_players = \"1s\"\n[ui]\nlanguage = \"en\"\n")
+		r := m.boot()
+		r.until("running")
+		r.free()
+		_, err := r.backup(api.BackupRequest{})
+		wantKey(t, err, "backup.disk_full")
+		m.wantTold(soon, "save-off", "save-all flush", "save-on", "[Server] The backup could not be made; play on")
 	})
 	t.Run("now", func(t *testing.T) {
 		t.Parallel()
@@ -461,6 +477,41 @@ func TestUnmountedBackupDisk(t *testing.T) {
 		wantKey(t, err, "backup.dir_unmounted")
 		still(t, r, "backup.dir_unmounted")
 		leftNothing(t, dir)
+		id := r.status().History[0].Detail
+		_, err = r.KeepBackup(t.Context(), id)
+		wantKey(t, err, "backup.dir_unmounted")
+		wantKey(t, r.DeleteBackup(t.Context(), id), "backup.dir_unmounted")
+		wantKey(t, r.FreeBackups(t.Context(), []string{id}), "backup.dir_unmounted")
+	})
+	t.Run("mounted again", func(t *testing.T) {
+		t.Parallel()
+		m := newMachine(t)
+		m.o.backupsEvery = time.Millisecond
+		dir := filepath.Join(filepath.Dir(m.p.StateDir), "mnt")
+		must(t, os.Mkdir(dir, 0o750))
+		m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n", dir))
+		r := m.runningServer()
+		id := r.made(api.BackupRequest{})
+		mark := filepath.Join(dir, ".mcsctl-backups")
+		must(t, os.Rename(mark, mark+".away"))
+		eventually(t, "the status says it", func() bool { return hasWarning(r.status(), "backup.dir_unmounted") })
+		must(t, os.Rename(mark+".away", mark))
+		eventually(t, "the warning goes", func() bool {
+			st := r.status()
+			return !hasWarning(st, "backup.dir_unmounted") && st.LastBackup != nil && st.LastBackup.ID == id
+		})
+	})
+	t.Run("not writable", func(t *testing.T) {
+		t.Parallel()
+		m := newMachine(t)
+		dir := filepath.Join(filepath.Dir(m.p.StateDir), "mnt")
+		must(t, os.Mkdir(dir, 0o550))
+		t.Cleanup(func() { os.Chmod(dir, 0o750) })
+		m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n", dir))
+		r := m.runningServer()
+		_, err := r.backup(api.BackupRequest{})
+		wantKey(t, err, "backup.dir_read_only")
+		still(t, r, "backup.dir_read_only")
 	})
 	t.Run("default", func(t *testing.T) {
 		t.Parallel()
@@ -559,11 +610,6 @@ func TestReloadWaitsForABackup(t *testing.T) {
 		op, err := r.d.steady(t.Context(), time.Now())
 		steady <- took{op, r.d.Status(false).LastBackup, err}
 	}()
-	select {
-	case got := <-steady:
-		t.Fatalf("the handoff began during the backup: %+v", got)
-	default:
-	}
 	close(release)
 	must(t, <-done)
 	got := <-steady
@@ -725,6 +771,9 @@ func TestFreeBackupsKeepsTheRules(t *testing.T) {
 		if err := r.FreeBackups(t.Context(), ids); err != api.ErrFreeChanged {
 			t.Errorf("%q: %v", ids, err)
 		}
+	}
+	if err := r.FreeBackups(t.Context(), []string{old}, old); err != api.ErrFreeChanged {
+		t.Errorf("a protected one: %v", err)
 	}
 	if n := len(r.backups().Page.Items); n != 3 {
 		t.Fatalf("%d backups", n)

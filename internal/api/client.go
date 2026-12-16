@@ -199,7 +199,6 @@ func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) e
 	return c.progress(ctx, "/v1/setup", r, on)
 }
 
-// Backups returns a page of the backups, newest first: see backup.Query.
 func (c *Client) Backups(ctx context.Context, q backup.Query) (BackupList, error) {
 	v := url.Values{}
 	if q.Before != "" {
@@ -220,34 +219,26 @@ func (c *Client) Backups(ctx context.Context, q backup.Query) (BackupList, error
 	return l, err
 }
 
-// CreateBackup makes a backup, calling on with each step and each warning; the last step
-// of one that went well is daemon.backup.done (see Backend.Backup). It goes on in the
-// service even if ctx ends. Without room the error has Free if removing old backups would
-// make it: see FreeBackups.
+// CreateBackup goes on in the service if ctx ends. Without room, the *Error may have Free.
 func (c *Client) CreateBackup(ctx context.Context, r BackupRequest, on func(Progress)) error {
 	return c.progress(ctx, "/v1/backups", r, on)
 }
 
-// KeepBackup makes a temporary backup permanent.
 func (c *Client) KeepBackup(ctx context.Context, id string) (backup.Info, error) {
 	var info backup.Info
 	err := c.call(ctx, http.MethodPost, "/v1/backups/keep", backupRequest{id}, &info)
 	return info, err
 }
 
-// DeleteBackup removes a backup, permanent or not.
 func (c *Client) DeleteBackup(ctx context.Context, id string) error {
 	return c.call(ctx, http.MethodPost, "/v1/backups/delete", backupRequest{id}, nil)
 }
 
-// FreeBackups removes the backups of a FreeOffer. If they are not those that would be
-// offered now, it removes nothing and returns ErrFreeChanged.
-func (c *Client) FreeBackups(ctx context.Context, ids []string) error {
-	return knownError(c.call(ctx, http.MethodPost, "/v1/backups/free", freeRequest{ids}, nil))
+// FreeBackups removes the IDs of a FreeOffer, made with protect, or gives ErrFreeChanged.
+func (c *Client) FreeBackups(ctx context.Context, ids []string, protect ...string) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/backups/free", freeRequest{ids, protect}, nil))
 }
 
-// progress sends a request whose answer is a Progress a line, and calls on with each step
-// and each warning.
 func (c *Client) progress(ctx context.Context, path string, r any, on func(Progress)) error {
 	resp, err := c.send(ctx, http.MethodPost, path, r)
 	if err != nil {

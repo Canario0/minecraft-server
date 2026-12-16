@@ -40,7 +40,7 @@ type operation struct {
 	cancel context.CancelCauseFunc
 	done   chan struct{}
 	took   bool // it has taken the place of another one
-	told   bool // the players were told about it; only its own goroutine uses it
+	told   bool // set by warnFor
 	// The rest is guarded by operations.mu.
 	yields bool          // a stop can take over, always from a start or a restart
 	info   api.Operation // what the clients see
@@ -159,9 +159,7 @@ func (o *operations) warn(op *operation, until time.Time) error {
 	return nil
 }
 
-// commit is for when op is going to do what the players were warned about: from then on
-// it cannot be cancelled. If it has been already, it returns an error. A stop or a
-// restart is then stopping; any other has no step until it says its own.
+// commit makes op no longer cancellable, or fails if it has been cancelled.
 func (o *operations) commit(op *operation) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -176,8 +174,6 @@ func (o *operations) commit(op *operation) error {
 	return nil
 }
 
-// progress says what op is doing, and how many bytes of how many it has done; both are
-// zero if that is not counted.
 func (o *operations) progress(op *operation, step string, done, total int64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()

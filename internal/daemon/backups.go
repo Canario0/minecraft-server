@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/config"
@@ -26,35 +28,25 @@ import (
 )
 
 const (
-	// saveWait is how long Minecraft has to say that it has saved the world before a backup.
 	saveWait = 60 * time.Second
-	// markName is the mark that a backup leaves in a folder of backups that is not the one
-	// of the service: without it, that folder may be the mount point of a disk that is not
-	// mounted, on the disk of the machine.
+	// markName tells an own folder from the empty mount point of a disk that is not mounted.
 	markName = ".mcsctl-backups"
-	// maxMods is how many jars a backup names.
-	maxMods = 500
+	maxMods  = 500
 )
 
-// lastBackup is the newest backup of a folder of backups: nil if it has none, or if it
-// could not be looked at then.
-type lastBackup struct {
-	dir    string
-	brief  *api.BackupBrief
-	failed time.Time // when the folder could not be looked at; zero if it could
+// backupsSeen is what the last look at a folder of backups found; Status only reads it,
+// so that a stalled disk never holds it.
+type backupsSeen struct {
+	dir     string
+	problem error
+	last    *api.BackupBrief
 }
-
-// lookRetry is how long a folder of backups that could not be looked at waits to be
-// looked at again for the status.
-const lookRetry = time.Minute
 
 func brief(info backup.Info) *api.BackupBrief {
 	return &api.BackupBrief{ID: info.ID, At: info.Created, Kind: info.Kind, Size: info.Size}
 }
 
-// backupsDir is the folder of backups of the settings, and whether it is one of the
-// person's own (D6). The default one is in the folder of the service, which systemd gives
-// it, so in production they are the same.
+// backupsDir maps the default folder into the state folder: the same path in production.
 func (d *daemon) backupsDir() (dir string, own bool) {
 	dir = d.settings.current().Backups.Dir
 	if dir == config.Default().Backups.Dir {
@@ -63,10 +55,8 @@ func (d *daemon) backupsDir() (dir string, own bool) {
 	return filepath.Clean(dir), true
 }
 
-// backupFolder is the folder of backups, or why a backup cannot be written there now (D6).
-// The one of the service is created if create is set and it is missing; one of the
-// person's own never is, so that a backup never goes to the disk of the machine in place
-// of a disk that is not mounted.
+// backupFolder is the folder of backups, or why none can be written there (D6). An own
+// folder is never created: it may be the mount point of a disk that is not mounted.
 func (d *daemon) backupFolder(create bool) (string, error) {
 	dir, own := d.backupsDir()
 	fi, err := os.Stat(dir)
@@ -78,7 +68,7 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 		if err := os.Mkdir(dir, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
 			return dir, cannotUse(dir, err)
 		}
-		if err := os.Chmod(dir, 0o750); err != nil {
+		if err := os.Chmod(dir, 0o750); err != nil { // whatever the umask
 			return dir, cannotUse(dir, err)
 		}
 	case errors.Is(err, fs.ErrNotExist):
@@ -99,7 +89,7 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 			return dir, cannotUse(dir, err)
 		}
 	}
-	if d.o.readOnly != nil && d.o.readOnly(dir) {
+	if d.o.readOnly != nil && d.o.readOnly(dir) || own && unix.Access(dir, unix.W_OK) != nil {
 		return dir, api.Fail(http.StatusConflict, "backup.dir_read_only", dir, dir)
 	}
 	return dir, nil
@@ -108,21 +98,36 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 // backups returns the store, or why backups cannot be made now (D6).
 func (d *daemon) backups() (backup.Store, error) {
 	dir, err := d.backupFolder(true)
+	d.noteFolder(dir, err)
 	return d.store(dir), err
 }
 
 func (d *daemon) store(dir string) backup.Store { return backup.Store{Dir: dir, Now: d.o.now} }
 
-// mark leaves the mark in a folder of the person's own, and remembers it, so that from
-// then on its absence says that the disk may not be mounted.
+// noteFolder keeps what a look at dir found, with the last backup if it is still of dir.
+func (d *daemon) noteFolder(dir string, problem error) {
+	d.seenMu.Lock()
+	defer d.seenMu.Unlock()
+	next := &backupsSeen{dir: dir, problem: problem}
+	if old := d.seen.Load(); old != nil && old.dir == dir {
+		next.last = old.last
+	}
+	d.seen.Store(next)
+}
+
+func (d *daemon) noteLast(dir string, last *api.BackupBrief) {
+	d.seenMu.Lock()
+	defer d.seenMu.Unlock()
+	d.seen.Store(&backupsSeen{dir: dir, last: last})
+}
+
 func (d *daemon) mark(dir string) error {
 	if _, own := d.backupsDir(); !own {
 		return nil
 	}
 	path := filepath.Join(dir, markName)
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		text := "This folder holds the backups of mcsctl. Do not remove this file: without it, mcsctl takes the folder for a disk that is not mounted.\n"
-		if err := fsutil.WriteAtomic(path, []byte(text), 0o640); err != nil {
+		if err := fsutil.WriteAtomic(path, []byte("mcsctl backups\n"), 0o640); err != nil {
 			return backupFailed(dir, err)
 		}
 	} else if err != nil {
@@ -143,7 +148,6 @@ func (d *daemon) mark(dir string) error {
 	return nil
 }
 
-// backupFailed is a failure to write in the folder of backups, in the words of the person.
 func backupFailed(dir string, err error) error {
 	return &detailed{err: api.Fail(http.StatusInternalServerError, "backup.cannot_write", i18n.Known(err)), detail: dir + ": " + err.Error()}
 }
@@ -155,8 +159,6 @@ func (d *daemon) freeSpace(dir string) (free, total uint64, err error) {
 	return backup.FreeSpace(dir)
 }
 
-// lowSpace is a disk of backups without room for one, and what removing old backups
-// would free, if that is enough.
 type lowSpace struct {
 	dir                  string
 	need, have, reserved uint64
@@ -168,10 +170,8 @@ func (e *lowSpace) Message() i18n.Message {
 	return i18n.Message{Key: "backup.no_space", Args: []string{e.dir, size(e.need), size(e.have), size(e.reserved)}}
 }
 
-// room checks that a backup of size bytes fits in the folder of store and leaves the
-// reserve of its disk free. It returns what it needs, the reserve and a check of the
-// reserve for while it is written. Without room the error is an *api.Error with the
-// old backups that would make it, if there are.
+// room fails if size bytes do not fit and leave the disk's reserve free, offering old
+// backups that would make room. check looks at the reserve again while writing.
 func (d *daemon) room(store backup.Store, size int64) (check func() error, err error) {
 	free, total, err := d.freeSpace(store.Dir)
 	if err != nil {
@@ -202,8 +202,7 @@ func (d *daemon) room(store backup.Store, size int64) (check func() error, err e
 	}, nil
 }
 
-// roomGuard looks at the free space again each time backup.Margin more bytes are
-// written, and stops the backup if it has gone below the reserve.
+// roomGuard runs check every backup.Margin bytes written.
 type roomGuard struct {
 	w     io.Writer
 	check func() error
@@ -220,8 +219,6 @@ func (g *roomGuard) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// steadyForBackup says whether Minecraft runs, which needs save-off, or is stopped, and
-// fails if it is starting or stopping.
 func (d *daemon) steadyForBackup() (running bool, err error) {
 	switch snap := d.sup.Snapshot(); {
 	case snap.Phase == supervisor.Running && !snap.Closing:
@@ -232,21 +229,40 @@ func (d *daemon) steadyForBackup() (running bool, err error) {
 	return false, api.Fail(http.StatusConflict, "backup.not_steady")
 }
 
-// backupSource is what a backup copies, and the info that describes it.
-func (d *daemon) backupSource(m instance.Manifest) (backup.Source, backup.Info) {
+// backupPlan is a backup that fits, ready to be copied.
+type backupPlan struct {
+	store backup.Store
+	src   backup.Source
+	info  backup.Info
+	size  int64
+	check func() error
+}
+
+func (d *daemon) planBackup(ctx context.Context) (backupPlan, error) {
+	m, err := d.manifest()
+	if err != nil {
+		return backupPlan{}, err
+	}
+	store, err := d.backups()
+	if err != nil {
+		return backupPlan{}, err
+	}
 	world, err := instance.Property(d.p.ServerDir, "level-name")
 	if err != nil || world == "" {
 		world = "world"
 	}
 	_, err = os.Lstat(filepath.Join(d.p.ServerDir, world, "level.dat"))
-	info := backup.Info{
+	p := backupPlan{store: store, src: backup.Source{Dir: d.p.ServerDir, World: world}, info: backup.Info{
 		Loader: m.Loader, GameVersion: m.GameVersion, LoaderVersion: m.LoaderVersion, World: world,
 		NoWorld: errors.Is(err, fs.ErrNotExist), Mods: jars(d.p.ServerDir), Version: d.version,
+	}}
+	if p.size, err = backup.Measure(ctx, p.src); err != nil {
+		return backupPlan{}, err
 	}
-	return backup.Source{Dir: d.p.ServerDir, World: world}, info
+	p.check, err = d.room(store, p.size)
+	return p, err
 }
 
-// jars are those in mods/ and plugins/, at most maxMods.
 func jars(dir string) []string {
 	var all []string
 	for _, sub := range []string{"mods", "plugins"} {
@@ -271,56 +287,23 @@ func jars(dir string) []string {
 	return all
 }
 
-// mayBackUp fails with why a backup cannot begin now, before anybody is warned.
-func (d *daemon) mayBackUp() error {
-	m, err := d.manifest()
-	if err != nil {
-		return err
-	}
-	if _, err := d.steadyForBackup(); err != nil {
-		return err
-	}
-	store, err := d.backups()
-	if err != nil {
-		return err
-	}
-	src, _ := d.backupSource(m)
-	size, err := backup.Measure(d.ops.base, src)
-	if err != nil {
-		return err
-	}
-	_, err = d.room(store, size)
-	return err
-}
-
-// makeBackup does the part that restore, delete and the schedule share: the folder and
-// space checks, save-off and save-on if Minecraft runs, Store.Create with op's progress,
-// and the cached newest. It does not warn the players: its caller does. Nor does it
-// remove old backups, which is done once the whole operation has gone well.
+// makeBackup is shared by restore, delete and the schedule. It neither warns the players
+// nor prunes: its caller does.
 func (d *daemon) makeBackup(op *operation, kind backup.Kind, user string, emit func(api.Progress)) (backup.Info, error) {
-	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
-	m, err := d.manifest()
+	p, err := d.planBackup(op.ctx)
 	if err != nil {
 		return backup.Info{}, err
 	}
+	return d.copyBackup(op, p, kind, user, emit)
+}
+
+func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user string, emit func(api.Progress)) (backup.Info, error) {
+	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
 	running, err := d.steadyForBackup()
 	if err != nil {
 		return backup.Info{}, err
 	}
-	store, err := d.backups()
-	if err != nil {
-		return backup.Info{}, err
-	}
-	src, info := d.backupSource(m)
-	size, err := backup.Measure(op.ctx, src)
-	if err != nil {
-		return backup.Info{}, err
-	}
-	check, err := d.room(store, size)
-	if err != nil {
-		return backup.Info{}, err
-	}
-	if err := d.mark(store.Dir); err != nil {
+	if err := d.mark(p.store.Dir); err != nil {
 		return backup.Info{}, err
 	}
 	saveOn := func() {}
@@ -329,48 +312,48 @@ func (d *daemon) makeBackup(op *operation, kind backup.Kind, user string, emit f
 		step("daemon.backup.saving")
 		on, err := d.saveOff(op)
 		saveOn = on
-		defer on() // always, also if the copy fails or the service shuts down
+		defer on()
 		if err != nil {
 			return backup.Info{}, err
 		}
 	}
-	d.ops.progress(op, api.StepCopying, 0, size)
+	d.ops.progress(op, api.StepCopying, 0, p.size)
 	step("daemon.backup.copying")
 	now := d.o.now()
+	info := p.info
 	info.ID, info.Created, info.Kind, info.User = backup.NewID(now), now.UTC(), kind, user
-	made, err := store.Create(op.ctx, src, info, backup.CreateOptions{
+	made, err := p.store.Create(op.ctx, p.src, info, backup.CreateOptions{
 		Progress: func(done, total int64) { d.ops.progress(op, api.StepCopying, done, total) },
 		Copied:   d.o.backupCopied,
 		Wrap: func(w io.Writer) io.Writer {
 			if d.o.backupWrap != nil {
 				w = d.o.backupWrap(w)
 			}
-			return &roomGuard{w: w, check: check}
+			return &roomGuard{w: w, check: p.check}
 		},
 		Checking: func() {
-			saveOn() // the server folder is not read any more
+			saveOn() // as soon as the server folder is no longer read
 			d.ops.progress(op, api.StepChecking, 0, 0)
 			step("daemon.backup.checking")
 		},
 	})
 	if low, ok := errors.AsType[*lowSpace](err); ok {
-		err = low // it is not a failure to write
+		err = low // not a failure to write
 	}
 	if err != nil {
 		return backup.Info{}, err
 	}
-	d.storeMu.Lock() // after any look at the folder that began before
-	d.last.Store(&lastBackup{dir: store.Dir, brief: brief(made)})
+	d.storeMu.Lock() // so that a look that began before does not overwrite it
+	d.noteLast(p.store.Dir, brief(made))
 	d.storeMu.Unlock()
 	if n := len(made.Unsteady); n > 0 {
-		d.log.Printf("backup %s: files that kept changing while they were copied: %q", made.ID, made.Unsteady)
+		d.log.Printf("backup %s: files that kept changing while copied: %q", made.ID, made.Unsteady)
 		emit(api.Progress{Warning: i18n.Message{Key: "backup.unsteady", Args: []string{strconv.Itoa(n)}}})
 	}
 	return made, nil
 }
 
-// saveOff tells Minecraft to stop saving and to save everything now, and waits until it
-// says that it has. saveOn tells it to save again, once, whatever happened: call it.
+// saveOff returns saveOn, which must always be called, also on error.
 func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
 	saveOn = sync.OnceFunc(func() {
 		if err := d.sup.Send("save-on"); err != nil {
@@ -401,15 +384,15 @@ func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
 				lines = nil
 			}
 		case <-timeout.C:
-			return saveOn, api.Fail(http.StatusConflict, "backup.save_timeout", strconv.Itoa(int(wait/time.Second)))
+			seconds := int((wait + time.Second - 1) / time.Second)
+			return saveOn, api.Fail(http.StatusConflict, "backup.save_timeout", strconv.Itoa(seconds))
 		case <-op.ctx.Done():
 			return saveOn, op.ctx.Err()
 		}
 	}
 }
 
-// saved reports whether a line of the console is Minecraft saying that the world is saved,
-// with its prefix or Paper's: never a player who writes it.
+// saved is Minecraft's or Paper's line, never a player writing the same words.
 func saved(line string) bool {
 	if m := threadLine.FindStringSubmatch(line); m != nil {
 		return m[1] == "Server thread" && m[2] == "Saved the game"
@@ -420,27 +403,22 @@ func saved(line string) bool {
 	return false
 }
 
-// Backup follows the pattern of Setup: it goes on if the client leaves.
+// Backup goes on if the client leaves, as Setup does.
 func (d *daemon) Backup(ctx context.Context, user string, r api.BackupRequest, on func(api.Progress)) error {
 	kind := backup.Manual
 	if r.Temp {
 		kind = backup.Automatic
 	}
-	// Neither while Minecraft starts nor while it stops, whatever operation does it.
 	if _, err := d.manifest(); err != nil {
 		return err
 	}
+	// Before the slot: a starting server holds it with its own start.
 	if _, err := d.steadyForBackup(); err != nil {
 		return err
 	}
 	op, err := d.ops.begin(opBackup, asker{user: user, id: r.ID})
 	if err != nil {
 		return err
-	}
-	// What can be told before anybody is warned has its own answer.
-	if err := d.mayBackUp(); err != nil {
-		defer d.ops.end(op)
-		return d.outcome(op, err)
 	}
 	progress := make(chan api.Progress, 64)
 	type ending struct {
@@ -449,21 +427,21 @@ func (d *daemon) Backup(ctx context.Context, user string, r api.BackupRequest, o
 	}
 	result := make(chan ending, 1)
 	d.background(opBackup, func() {
-		end := ending{err: api.Fail(http.StatusInternalServerError, "api.internal")} // if it panics
+		end := ending{err: api.Fail(http.StatusInternalServerError, "api.internal")}
 		defer func() {
 			if v := recover(); v != nil {
 				api.LogPanic(d.log, opBackup, v)
 			}
+			end.err = d.outcome(op, end.err)
 			d.ops.end(op)
 			result <- end
 		}()
 		end.info, end.err = d.backUp(op, kind, user, r.Now, func(p api.Progress) {
 			select {
 			case progress <- p:
-			default: // nobody reads, and the backup does not wait for anybody
+			default: // the backup never waits for a client
 			}
 		})
-		end.err = d.outcome(op, end.err)
 	})
 	for {
 		select {
@@ -485,9 +463,12 @@ func (d *daemon) Backup(ctx context.Context, user string, r api.BackupRequest, o
 	}
 }
 
-// backUp is a backup that a person asked for: warned, made, noted and followed by the
-// removal of what retention says.
 func (d *daemon) backUp(op *operation, kind backup.Kind, user string, now bool, emit func(api.Progress)) (backup.Info, error) {
+	// Checked before anybody is warned, and again if the warning took time.
+	p, err := d.planBackup(op.ctx)
+	if err != nil {
+		return backup.Info{}, err
+	}
 	if d.sup.Snapshot().Phase == supervisor.Running {
 		if err := d.warnFor(op, d.settings.current().Backups.WarnPlayers, reminders, now, "game.backup"); err != nil {
 			return backup.Info{}, err
@@ -495,20 +476,28 @@ func (d *daemon) backUp(op *operation, kind backup.Kind, user string, now bool, 
 	} else if err := d.ops.commit(op); err != nil {
 		return backup.Info{}, err
 	}
-	info, err := d.makeBackup(op, kind, user, emit)
+	if op.told && !now {
+		p, err = d.planBackup(op.ctx)
+	}
+	var info backup.Info
+	if err == nil {
+		info, err = d.copyBackup(op, p, kind, user, emit)
+	}
+	switch {
+	case err != nil && op.told:
+		d.newMegaphone().tell("game.backup_failed")
+	case op.told:
+		d.newMegaphone().tell("game.backup_done")
+	}
 	if err != nil {
 		return info, err
-	}
-	if op.told {
-		d.newMegaphone().tell("game.backup_done")
 	}
 	d.record(user, opBackup, info.ID)
 	d.prune(info.ID)
 	return info, nil
 }
 
-// prune removes the temporary backups that retention does not keep. It is not anybody's
-// action, so it only goes to the log.
+// prune is not anybody's action, so it goes only to the log.
 func (d *daemon) prune(protect ...string) {
 	dir, err := d.backupFolder(false)
 	if err != nil {
@@ -526,7 +515,6 @@ func (d *daemon) prune(protect ...string) {
 	}
 }
 
-// backupError gives the errors of the store the status that they deserve.
 func backupError(err error) error {
 	e, ok := errors.AsType[*backup.Error](err)
 	if !ok {
@@ -543,6 +531,7 @@ func backupError(err error) error {
 
 func (d *daemon) Backups(q backup.Query) (api.BackupList, error) {
 	dir, problem := d.backupFolder(false)
+	d.noteFolder(dir, problem)
 	page, err := d.store(dir).Page(q)
 	if err != nil {
 		return api.BackupList{}, backupError(err)
@@ -554,113 +543,117 @@ func (d *daemon) Backups(q backup.Query) (api.BackupList, error) {
 	return api.BackupList{Dir: dir, Page: page, Every: c.Every, KeepAutomatic: c.KeepAutomatic, Problem: api.Messages(problem)}, nil
 }
 
-func (d *daemon) KeepBackup(user, id string) (backup.Info, error) {
-	dir, _ := d.backupsDir()
-	d.storeMu.Lock()
-	info, err := d.store(dir).Keep(id)
-	d.storeMu.Unlock()
+// changeStore runs f with the store of a usable folder, locked.
+func (d *daemon) changeStore(f func(backup.Store) error) error {
+	dir, err := d.backupFolder(false)
+	d.noteFolder(dir, err)
 	if err != nil {
-		return backup.Info{}, backupError(err)
+		return err
+	}
+	d.storeMu.Lock()
+	defer d.storeMu.Unlock()
+	return f(d.store(dir))
+}
+
+func (d *daemon) KeepBackup(user, id string) (backup.Info, error) {
+	var info backup.Info
+	err := d.changeStore(func(s backup.Store) (err error) {
+		info, err = s.Keep(id)
+		return backupError(err)
+	})
+	if err != nil {
+		return backup.Info{}, err
 	}
 	d.record(user, "backup_kept", id)
 	return info, nil
 }
 
 func (d *daemon) DeleteBackup(user, id string) error {
-	dir, _ := d.backupsDir()
-	d.storeMu.Lock()
-	err := d.store(dir).Delete(id)
-	d.storeMu.Unlock()
+	err := d.changeStore(func(s backup.Store) error { return backupError(s.Delete(id)) })
 	if err != nil {
-		return backupError(err)
+		return err
 	}
 	d.record(user, "backup_deleted", id)
-	if last := d.last.Load(); last != nil && last.brief != nil && last.brief.ID == id {
+	if seen := d.seen.Load(); seen != nil && seen.last != nil && seen.last.ID == id {
 		d.lookAtBackups()
 	}
 	return nil
 }
 
-// FreeBackups removes those backups if they are exactly what Freeable gives for the
-// bytes that they take: the oldest temporary ones, without a permanent one or the newest
-// of all.
-func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string) error {
-	dir, _ := d.backupsDir()
-	store := d.store(dir)
-	d.storeMu.Lock()
-	defer d.storeMu.Unlock()
-	var bytes uint64
-	for i, id := range ids {
-		info, err := store.Get(id)
-		if e, ok := errors.AsType[*backup.Error](err); ok && e.Msg.Key == "backup.not_found" || slices.Contains(ids[:i], id) {
+// FreeBackups removes ids only if they are exactly what Freeable offers for their bytes.
+func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string, protect ...string) error {
+	var removed []string
+	err := d.changeStore(func(s backup.Store) error {
+		var bytes uint64
+		for i, id := range ids {
+			info, err := s.Get(id)
+			if e, ok := errors.AsType[*backup.Error](err); ok && e.Msg.Key == "backup.not_found" || slices.Contains(ids[:i], id) {
+				return api.ErrFreeChanged
+			}
+			if err != nil {
+				return backupError(err)
+			}
+			bytes += uint64(max(info.Size, 0))
+		}
+		offered, _ := s.Freeable(bytes, protect...)
+		if !slices.Equal(slices.Sorted(slices.Values(offered)), slices.Sorted(slices.Values(ids))) {
 			return api.ErrFreeChanged
 		}
-		if err != nil {
-			return backupError(err)
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := s.Delete(id); err != nil {
+				return backupError(err)
+			}
+			removed = append(removed, id)
 		}
-		bytes += uint64(max(info.Size, 0))
-	}
-	offered, _ := store.Freeable(bytes)
-	if !slices.Equal(slices.Sorted(slices.Values(offered)), slices.Sorted(slices.Values(ids))) {
-		return api.ErrFreeChanged
-	}
-	var removed []string
-	var first error
-	for _, id := range ids {
-		if ctx.Err() != nil && first == nil {
-			first = ctx.Err()
-		}
-		if first != nil {
-			break
-		}
-		if err := store.Delete(id); err != nil {
-			first = backupError(err)
-			break
-		}
-		removed = append(removed, id)
-	}
+		return nil
+	})
 	if len(removed) > 0 {
 		d.recordAll(user, "backup_deleted", removed)
 	}
-	return first
+	return err
 }
 
-// watchBackups looks at the folder of backups when the service begins, and again each
-// time lookAtBackups asks: it finds the newest backup. The first time it also removes
-// what an interrupted backup left, which Clean only takes if it is old: a backup that
-// begins meanwhile is not. Later a backup that takes long could lose its archive to it.
+// watchBackups keeps backupsSeen up to date. Clean runs only at the start: later it could
+// take the archive of a slow backup before its ficha is written.
 func (d *daemon) watchBackups() {
 	d.background("backups", func() {
 		d.readBackups(true)
+		var tick <-chan time.Time
+		if d.o.backupsEvery > 0 {
+			t := time.NewTicker(d.o.backupsEvery)
+			defer t.Stop()
+			tick = t.C
+		}
 		for {
 			select {
 			case <-d.ops.base.Done():
 				return
 			case <-d.lookAgain:
+			case <-tick:
 			}
 			d.readBackups(false)
 		}
 	})
 }
 
-// lookAtBackups asks for the folder of backups to be looked at again. It does not wait.
 func (d *daemon) lookAtBackups() {
 	select {
 	case d.lookAgain <- struct{}{}:
-	default: // it is asked already
+	default: // already asked
 	}
 }
 
-// readBackups finds the newest backup and, if clean is set, removes what an interrupted
-// backup left.
 func (d *daemon) readBackups(clean bool) {
-	dir, err := d.backupFolder(false) // the one of the service is made by the first backup
+	dir, err := d.backupFolder(false)
 	if err != nil {
-		d.last.Store(&lastBackup{dir: dir, failed: time.Now()})
+		d.noteFolder(dir, err)
 		return
 	}
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		d.last.Store(&lastBackup{dir: dir})
+		d.noteLast(dir, nil) // the first backup makes it
 		return
 	}
 	store := d.store(dir)
@@ -674,25 +667,21 @@ func (d *daemon) readBackups(clean bool) {
 	newest, ok, err := store.Newest()
 	switch {
 	case err != nil:
-		d.log.Printf("cannot look for the last backup: %s", english(err))
-		d.last.Store(&lastBackup{dir: dir, failed: time.Now()})
+		d.noteFolder(dir, err)
 	case ok:
-		d.last.Store(&lastBackup{dir: dir, brief: brief(newest)})
+		d.noteLast(dir, brief(newest))
 	default:
-		d.last.Store(&lastBackup{dir: dir})
+		d.noteLast(dir, nil)
 	}
 }
 
-// lastBackupNow is the newest backup of the folder of the settings, if it is known. It
-// asks for the folder to be looked at if it is another one, or if it could not be looked
-// at a while ago: a disk may have been mounted since.
-func (d *daemon) lastBackupNow(dir string) *api.BackupBrief {
-	last := d.last.Load()
-	if last == nil || last.dir != dir || !last.failed.IsZero() && time.Since(last.failed) > lookRetry {
+// backupsNow is the last look at the folder of the settings, never the disk itself.
+func (d *daemon) backupsNow() (problem []i18n.Message, last *api.BackupBrief) {
+	dir, _ := d.backupsDir()
+	seen := d.seen.Load()
+	if seen == nil || seen.dir != dir {
 		d.lookAtBackups()
+		return nil, nil
 	}
-	if last == nil || last.dir != dir {
-		return nil
-	}
-	return last.brief
+	return api.Messages(seen.problem), seen.last
 }

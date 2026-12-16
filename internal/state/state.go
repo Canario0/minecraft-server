@@ -40,13 +40,10 @@ type State struct {
 	// launch, by key. While it runs, Minecraft can write the whole file again with the
 	// values that it holds, so they are applied again before the next launch.
 	Requested map[string]Requested `json:"requested,omitempty"`
-	// BackupsMarked are the folders of backups, other than the one of the service, where
-	// a backup has left the mark .mcsctl-backups: if one of them is missing it, the disk
-	// may not be mounted. The newest last, at most MaxMarked.
+	// BackupsMarked are own backup folders that had the mark: without it now, the disk may not be mounted.
 	BackupsMarked []string `json:"backups_marked,omitempty"`
 }
 
-// MaxMarked is how many folders BackupsMarked remembers.
 const MaxMarked = 10
 
 // Launched is what the running Java was launched with: the settings that Minecraft

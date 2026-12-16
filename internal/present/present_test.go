@@ -59,8 +59,8 @@ func TestBytes(t *testing.T) {
 		en, es string
 	}{
 		{412 << 20, "412 MB", "412 MB"}, {1288490189, "1.2 GB", "1,2 GB"}, {0, "0 MB", "0 MB"},
-		{1, "<1 MB", "<1 MB"}, {-5, "0 MB", "0 MB"}, {2 << 30, "2 GB", "2 GB"}, {(1 << 30) - 1, "1024 MB", "1024 MB"},
-		{100 << 30, "100 GB", "100 GB"},
+		{1, "<1 MB", "<1 MB"}, {-5, "0 MB", "0 MB"}, {2 << 30, "2 GB", "2 GB"}, {(1 << 30) - 1, "1 GB", "1 GB"},
+		{100 << 30, "100 GB", "100 GB"}, {1023<<20 + 1<<19, "1 GB", "1 GB"}, {1023 << 20, "1023 MB", "1023 MB"},
 	} {
 		if got := Bytes(en, tt.n); got != tt.en {
 			t.Errorf("%d in English: %q, want %q", tt.n, got, tt.en)

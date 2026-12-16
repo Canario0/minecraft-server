@@ -267,6 +267,7 @@ var en = map[string]string{
 	"game.backup_now":        "A backup of the world begins now",
 	"game.backup_done":       "The backup of the world is done",
 	"game.backup_cancelled":  "Cancelled: there will be no backup now",
+	"game.backup_failed":     "The backup could not be made; play on",
 
 	"logs.stale":      "the log changed and that part of it cannot be found any more",
 	"logs.bad_cursor": "the position in the log is not valid",
@@ -288,7 +289,7 @@ var en = map[string]string{
 	"backup.bad_id":         "%s is not the ID of a backup",
 	"backup.not_found":      "there is no backup %s",
 	"backup.two_cursors":    "ask for the backups before one or after one, not both",
-	"backup.dir_missing":    "the backups folder %s does not exist, and mcsctl only creates its own: create it (sudo install -d -o minecraft -g minecraft -m 0750 %s) and let mcsctl write in it with sudo systemctl edit mcsctl, adding [Service] and the line ReadWritePaths=-%s",
+	"backup.dir_missing":    "the backups folder %s does not exist, and mcsctl only creates its own: create it (sudo install -d -o minecraft -g minecraft -m 0750 %s) and let mcsctl write in it with sudo systemctl edit mcsctl, adding [Service] and the line ReadWritePaths=-%s, and then sudo systemctl restart mcsctl",
 	"backup.dir_not_folder": "the backups folder %s is not a folder",
 	"backup.dir_unmounted":  "the backups folder %s is missing the mark %s that mcsctl left in it: its disk may not be mounted, so no backup is written there until it is back",
 	"backup.dir_read_only":  "mcsctl cannot write in the backups folder %s: allow it with sudo systemctl edit mcsctl, adding [Service] and the line ReadWritePaths=-%s, and then sudo systemctl restart mcsctl",
