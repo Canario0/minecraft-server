@@ -175,7 +175,7 @@ made, deletes nothing. Then it deletes the world, mods and settings of Minecraft
 leaves an empty folder: `mcsctl` offers the setup again. It keeps the backups, the logs
 (moved to `/var/lib/mcsctl/minecraft.logs-DATE`) and `config.toml`; a new `setup` writes
 into that `config.toml` what you choose. It only deletes a server that mcsctl created.
-Undoing a delete leaves the logs in `minecraft.logs-DATE`.
+If a delete is undone after the logs were moved, they stay in `minecraft.logs-DATE`.
 
 Deleting the folder by hand (`rm -rf /var/lib/mcsctl/minecraft`) is not needed. If it is
 done while Minecraft runs, the service makes the folder again once Minecraft stops, and

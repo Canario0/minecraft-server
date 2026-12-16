@@ -115,8 +115,7 @@ func (a *app) watch(ctx context.Context, c *api.Client) <-chan api.Status {
 	return news
 }
 
-// interrupted is the error after Ctrl+C left an operation running. It cancels the operation if Minecraft has not begun to stop,
-// and if it has, it only leaves, as with any other command. Another Ctrl+C leaves at once.
+// interrupted handles Ctrl+C: it cancels the operation, or leaves it running.
 func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done <-chan error, pressed <-chan os.Signal, cancelled string, end func(error) error) error {
 	ctx, cancel := context.WithTimeout(ctx, cancelLimit)
 	defer cancel()
