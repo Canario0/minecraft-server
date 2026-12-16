@@ -65,7 +65,7 @@ type Options struct {
 	JVMErrors *os.File
 	// OnChange, which may be nil, is called after every change of phase or reason,
 	// one call at a time and in order, with the state at that moment but without
-	// RSSBytes. Nothing waits for it, and if it panics the call is abandoned.
+	// RSSBytes. Nothing waits for it, and if it panics the call is abandoned and logged.
 	OnChange func(Snapshot)
 	// Log, which may be nil, gets what goes wrong without anyone to tell.
 	Log *log.Logger

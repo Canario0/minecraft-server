@@ -149,8 +149,8 @@ type harness struct {
 	dir      string
 	stateDir string
 	store    *state.Store
-	events   chan event
-	launches atomic.Int32 // calls to Command
+	events   atomic.Pointer[chan event] // nil once the test has ended
+	launches atomic.Int32               // calls to Command
 	mode     atomic.Value
 	clock    atomic.Int64 // seconds added to a fixed time
 }
@@ -185,7 +185,9 @@ func newHarness(t *testing.T, mode string, tweaks ...tweak) *harness {
 
 func newHarnessAt(t *testing.T, mode, dir, stateDir string, store *state.Store, tweaks ...tweak) *harness {
 	t.Helper()
-	h := &harness{t: t, dir: dir, stateDir: stateDir, store: store, events: make(chan event, 10_000)}
+	h := &harness{t: t, dir: dir, stateDir: stateDir, store: store}
+	events := make(chan event, 10_000)
+	h.events.Store(&events)
 	h.mode.Store(mode)
 	o := Options{
 		Dir: dir,
@@ -205,7 +207,7 @@ func newHarnessAt(t *testing.T, mode, dir, stateDir string, store *state.Store, 
 		f(&o)
 	}
 	h.Supervisor = New(o)
-	h.observe = func(p Phase, r i18n.Message) { h.events <- event{p, r} }
+	h.observe = h.note
 	t.Cleanup(func() {
 		h.Kill()
 		ctx, cancel := context.WithTimeout(context.Background(), patience)
@@ -216,9 +218,16 @@ func newHarnessAt(t *testing.T, mode, dir, stateDir string, store *state.Store, 
 		if _, err := os.Stat(filepath.Join(dir, "two-servers.txt")); err == nil {
 			t.Error("there were two servers at once")
 		}
-		h.events = nil // what Detach left behind keeps the harness, but not this
+		h.events.Store(nil) // what Detach left behind keeps the harness, but not this
 	})
 	return h
+}
+
+// note passes a change on to until, and drops it once the test has ended.
+func (h *harness) note(p Phase, r i18n.Message) {
+	if events := h.events.Load(); events != nil {
+		*events <- event{p, r}
+	}
 }
 
 // until waits for phase and returns it with everything that came before.
@@ -228,7 +237,7 @@ func (h *harness) until(phase Phase) []event {
 	timeout := time.After(patience)
 	for {
 		select {
-		case e := <-h.events:
+		case e := <-*h.events.Load():
 			if seen = append(seen, e); e.phase == phase {
 				return seen
 			}
@@ -1571,7 +1580,7 @@ func TestAPanicDoesNotKeepTheLock(t *testing.T) {
 				if armed.Swap(false) {
 					panic("on purpose")
 				}
-				h.events <- event{p, r}
+				h.note(p, r)
 			}
 			if name != "start" {
 				h.running()

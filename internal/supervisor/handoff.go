@@ -28,8 +28,8 @@ var ErrUnsteady = errors.New("the server is changing")
 
 // Detach prepares another program to take over: it stops reading from Java and
 // collecting it if it ends, but Java goes on. It only works when the server is running,
-// stopped or failed, and Minecraft has not announced its stop; otherwise it returns
-// ErrUnsteady. So nobody has asked Java to stop, and there is nothing to pass on about
+// stopped or failed, Java has not ended, and Minecraft has not announced its stop;
+// otherwise it returns ErrUnsteady. So nobody has asked Java to stop, and there is nothing to pass on about
 // that or about a start.
 //
 // If a command was left halfway it waits a little for Java to read the rest, and fails

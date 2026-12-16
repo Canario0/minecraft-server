@@ -171,8 +171,13 @@ func (d *daemon) tryToHandOver(ctx context.Context) error {
 		err = d.handOver(ctx)
 		d.ops.end(op)
 		again := errors.Is(err, supervisor.ErrUnsteady) || errors.Is(err, errBinaryChanged) && attempt < maxAttempts
-		if !again || ctx.Err() != nil {
+		if !again {
 			return err
+		}
+		select { // not one check after another while Java's end is not yet known
+		case <-ctx.Done():
+			return err
+		case <-time.After(d.o.poll):
 		}
 	}
 }

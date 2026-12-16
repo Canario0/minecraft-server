@@ -42,7 +42,7 @@ func TestConsoleInterrupted(t *testing.T) {
 	if !errors.Is(err, os.ErrDeadlineExceeded) || !slices.Equal(got, []string{"one"}) || string(c.pending) != "tw" {
 		t.Fatalf("got %q, pending %q, %v", got, c.pending, err)
 	}
-	if c.r != nil { // a Supervisor that was detached keeps it
+	if c.r != nil { // else a detached Supervisor would keep it
 		t.Error("the buffer is kept")
 	}
 }
