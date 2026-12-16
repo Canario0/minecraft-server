@@ -86,6 +86,9 @@ type Setup struct {
 	Open     bool   `json:"open,omitempty"`
 	Hardcore bool   `json:"hardcore,omitempty"`
 	Memory   string `json:"memory,omitempty"`
+	// BackupsEvery and BackupsKeep are as in api.SetupRequest.
+	BackupsEvery string `json:"backups_every,omitempty"`
+	BackupsKeep  *int   `json:"backups_keep,omitempty"`
 }
 
 // Record adds e as the newest event.
@@ -123,6 +126,10 @@ func (s State) clone() State {
 	s.BackupsMarked = slices.Clone(s.BackupsMarked)
 	if s.PendingSetup != nil {
 		c := *s.PendingSetup
+		if c.BackupsKeep != nil {
+			keep := *c.BackupsKeep
+			c.BackupsKeep = &keep
+		}
 		s.PendingSetup = &c
 	}
 	return s

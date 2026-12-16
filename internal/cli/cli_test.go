@@ -385,6 +385,30 @@ func TestSetupFlags(t *testing.T) {
 	}
 }
 
+func TestSetupBackupFlags(t *testing.T) {
+	b := &fakeBackend{}
+	serve(t, place(t), b)
+	for _, tt := range []struct {
+		args  []string
+		every string
+		keep  *int
+	}{
+		{[]string{"--accept-eula"}, "", nil},
+		{[]string{"--accept-eula", "--backups-every", "12h", "--backups-keep", "5"}, "12h", new(5)},
+		{[]string{"--accept-eula", "--backups-every", "0s"}, "0s", nil},
+		// What is out of range, the service refuses.
+		{[]string{"--accept-eula", "--backups-keep", "0"}, "", new(0)},
+	} {
+		b.setup = api.SetupRequest{}
+		if code, out, errOut := call(append([]string{"setup"}, tt.args...)...); code != 0 {
+			t.Errorf("%v: %d %q %q", tt.args, code, out, errOut)
+		}
+		if b.setup.BackupsEvery != tt.every || !reflect.DeepEqual(b.setup.BackupsKeep, tt.keep) {
+			t.Errorf("%v: %+v", tt.args, b.setup)
+		}
+	}
+}
+
 func TestSetupNeedsFlag(t *testing.T) {
 	b := &fakeBackend{}
 	serve(t, place(t), b)

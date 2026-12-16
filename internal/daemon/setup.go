@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
@@ -257,7 +259,7 @@ func validate(r api.SetupRequest, loaders []string) error {
 		}
 	}
 	if r.Recover {
-		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable && !r.Hardcore, "setup.recover_only_memory")
+		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable && !r.Hardcore && r.BackupsEvery == "" && r.BackupsKeep == nil, "setup.recover_only_memory")
 	} else {
 		check(r.AcceptEULA, "setup.eula")
 		check(slices.Contains(loaders, r.Loader), "setup.loader", r.Loader, strings.Join(loaders, ", "))
@@ -269,11 +271,18 @@ func validate(r api.SetupRequest, loaders []string) error {
 			msgs = append(msgs, api.Messages(it.Check(r.Memory))...)
 		}
 	}
+	check(r.BackupsEvery == "" || validSetting("backups.every", r.BackupsEvery), "setup.backups_every", r.BackupsEvery)
+	check(r.BackupsKeep == nil || validSetting("backups.keep_automatic", strconv.Itoa(*r.BackupsKeep)), "setup.backups_keep", strconv.Itoa(config.KeepMax))
 	check(r.Recover || r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
 	if msgs != nil {
 		return &api.Error{Code: http.StatusBadRequest, Msgs: msgs}
 	}
 	return nil
+}
+
+func validSetting(key, value string) bool {
+	it, ok := catalog.Find(key)
+	return ok && it.Check(value) == nil
 }
 
 // checkNew refuses to set up a server over anything else. Install checks it too,
@@ -299,17 +308,17 @@ func (d *daemon) checkNew() error {
 // recoverServer keeps the server that is there, which has no settings, and writes them.
 func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Progress)) error {
 	return d.operate(opSetup, asker{user: user}, func(*operation) error {
-		state, _, err := d.setupState()
+		found, _, err := d.setupState()
 		switch {
 		case err != nil:
 			return err
-		case state == api.SetupNew:
+		case found == api.SetupNew:
 			return api.Fail(http.StatusConflict, "setup.recover_new", d.p.ServerDir)
-		case state == api.SetupForeign:
+		case found == api.SetupForeign:
 			return api.Fail(http.StatusConflict, "setup.recover_foreign", d.p.ServerDir)
-		case state == api.SetupInterrupted:
+		case found == api.SetupInterrupted:
 			return api.Fail(http.StatusConflict, "setup.recover_interrupted", d.p.ServerDir)
-		case state == "":
+		case found == "":
 			return api.Fail(http.StatusConflict, "setup.recover_configured", d.p.Config)
 		}
 		d.record(user, opSetup, "recover")
@@ -333,7 +342,7 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			if err := d.savePendingSetup(nil); err != nil {
 				return err
 			}
-			if err := d.createConfig(r.Memory, warn); err != nil {
+			if err := d.createConfig(&state.Setup{Memory: r.Memory}, warn); err != nil {
 				return err
 			}
 		}
@@ -443,7 +452,10 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		return err
 	}
 	release.Install = rand.Text()
-	choices := &state.Setup{Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory}
+	choices := &state.Setup{
+		Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory,
+		BackupsEvery: r.BackupsEvery, BackupsKeep: r.BackupsKeep,
+	}
 	if err := d.savePendingSetup(choices); err != nil {
 		return err
 	}
@@ -481,7 +493,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 // server.properties. Each is written only if it is not there. Only then are the choices
 // forgotten.
 func (d *daemon) writeChoices(c *state.Setup, warn func(...i18n.Message)) error {
-	if err := d.createConfig(c.Memory, warn); err != nil {
+	if err := d.createConfig(c, warn); err != nil {
 		return err
 	}
 	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
@@ -540,25 +552,57 @@ func (d *daemon) finishSetup() {
 	}
 }
 
-// createConfig writes the configuration, or keeps the one that there is. memory
-// may be empty.
-func (d *daemon) createConfig(memory string, warn func(...i18n.Message)) error {
-	c := config.Default()
-	if c.Server.Memory = memory; memory == "" {
-		c.Server.Memory = defaultMemory()
+// createConfig writes the configuration with what a setup chose. If there is one
+// already, what was chosen replaces what it has, and the rest of it stays.
+func (d *daemon) createConfig(c *state.Setup, warn func(...i18n.Message)) error {
+	cfg := config.Default()
+	cfg.Server.Memory = cmp.Or(c.Memory, defaultMemory())
+	if every, err := time.ParseDuration(c.BackupsEvery); err == nil {
+		cfg.Backups.Every = every
+	}
+	if c.BackupsKeep != nil {
+		cfg.Backups.KeepAutomatic = *c.BackupsKeep
 	}
 	err := os.MkdirAll(filepath.Dir(d.p.Config), 0o770)
 	if err == nil {
-		err = config.Create(d.p.Config, c)
+		err = config.Create(d.p.Config, cfg)
 	}
 	switch {
 	case errors.Is(err, os.ErrExist):
-		if current := d.memory(); memory != "" && memory != current {
-			warn(i18n.Message{Key: "setup.config_kept", Args: []string{d.p.Config, current}})
-		}
-		return nil
+		return d.chooseInConfig(c, warn)
 	case err != nil:
 		return errors.Join(api.Fail(http.StatusInternalServerError, "setup.config_failed", d.p.Config), err)
 	}
 	return d.openSettings(d.p) // the next launch needs it, before the watch notices
+}
+
+// chooseInConfig writes what a setup chose in the configuration that there is, in one
+// write. A file that cannot be read is left as it is, and the setup says so.
+func (d *daemon) chooseInConfig(c *state.Setup, warn func(...i18n.Message)) error {
+	cur, rev, err := config.Load(d.p.Config)
+	if err != nil {
+		warn(i18n.Message{Key: "setup.config_kept", Args: []string{d.p.Config, d.memory()}})
+		return nil
+	}
+	changes := map[string]string{}
+	if c.Memory != "" && c.Memory != cur.Server.Memory {
+		changes["server.memory"] = c.Memory
+	}
+	if every, err := time.ParseDuration(c.BackupsEvery); err == nil && every != cur.Backups.Every {
+		changes["backups.every"] = config.FormatDuration(every)
+	}
+	if c.BackupsKeep != nil && *c.BackupsKeep != cur.Backups.KeepAutomatic {
+		changes["backups.keep_automatic"] = strconv.Itoa(*c.BackupsKeep)
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	w, err := config.Prepare(d.p.Config, rev, changes)
+	if err == nil {
+		err = fsutil.WriteAtomic(w.Path, w.Data, w.Mode)
+	}
+	if err != nil {
+		return errors.Join(api.Fail(http.StatusInternalServerError, "setup.config_failed", d.p.Config), err)
+	}
+	return d.openSettings(d.p) // the launch that follows needs it, before the watch notices
 }

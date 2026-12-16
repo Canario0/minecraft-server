@@ -247,6 +247,11 @@ type SetupRequest struct {
 	// Hardcore is for a world in which whoever dies can only watch. Minecraft reads
 	// it once, when it creates the world.
 	Hardcore bool `json:"hardcore"`
+	// BackupsEvery is a time like "12h", and "0s" turns the automatic backups off.
+	// BackupsKeep is how many of them are kept. What is not chosen stays as config.toml
+	// has it, or as the defaults if there is none.
+	BackupsEvery string `json:"backups_every"`
+	BackupsKeep  *int   `json:"backups_keep,omitempty"`
 }
 
 // SetupOptions is what a setup can choose from. It only reads what the services
