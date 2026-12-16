@@ -72,7 +72,7 @@ func (a *app) createBackup(ctx context.Context, r api.BackupRequest) error {
 		case err := <-done:
 			return end(err)
 		case <-pressed:
-			return a.interrupted(ctx, c, p, done, pressed, end)
+			return a.interrupted(ctx, c, p, done, pressed, "cli.nothing_done", end)
 		case st := <-news:
 			p.show(st)
 		case s := <-steps:
@@ -92,6 +92,9 @@ func (a *app) createBackup(ctx context.Context, r api.BackupRequest) error {
 // saidBackup says when a backup was made and how big it is, from its last step.
 func (a *app) saidBackup(done i18n.Message) {
 	if len(done.Args) != 3 {
+		if done.Key != "" {
+			a.line(a.text.M(done))
+		}
 		return
 	}
 	at, err := time.Parse(time.RFC3339, done.Args[1])
@@ -100,10 +103,10 @@ func (a *app) saidBackup(done i18n.Message) {
 		a.line(a.text.M(done))
 		return
 	}
-	a.line(a.text.T("tui.backups.made", a.when(at), present.Bytes(a.text, size)))
+	a.line(a.text.T("tui.backups.made", when(at), present.Bytes(a.text, size)))
 }
 
-func (a *app) when(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
+func when(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
 
 func (a *app) backupList() *cobra.Command {
 	var asJSON bool
@@ -160,26 +163,21 @@ func (a *app) printBackups(l api.BackupList, first, asJSON bool) error {
 			a.line(a.text.T("tui.backups.none"))
 		}
 	}
-	t := l.Page.Totals
-	for _, g := range []struct {
-		name, note string
-		totals     backup.Group
-		kept       bool
-	}{
-		{"tui.backups.temporary", "tui.backups.temporary_note", t.Temporary, false},
-		{"tui.backups.permanent", "tui.backups.permanent_note", t.Permanent, true},
-	} {
-		var rows []backup.Info
-		for _, i := range l.Page.Items {
-			if present.Permanent(i) == g.kept {
-				rows = append(rows, i)
+	if first {
+		t := l.Page.Totals
+		for _, g := range []struct {
+			name, note string
+			totals     backup.Group
+		}{
+			{"tui.backups.temporary", "tui.backups.temporary_note", t.Temporary},
+			{"tui.backups.permanent", "tui.backups.permanent_note", t.Permanent},
+		} {
+			if g.totals.Count > 0 {
+				a.line(a.text.T(g.name) + " · " + a.text.T(g.note) + " · " + present.Bytes(a.text, g.totals.Bytes))
 			}
 		}
-		if len(rows) > 0 {
-			a.line(a.text.T(g.name) + " · " + a.text.T(g.note) + " · " + present.Bytes(a.text, g.totals.Bytes))
-			a.rows(rows)
-		}
 	}
+	a.rows(l.Page.Items)
 	return nil
 }
 
@@ -189,7 +187,7 @@ func (a *app) rows(items []backup.Info) {
 	cells := make([][5]string, len(items))
 	var width [5]int
 	for n, i := range items {
-		cells[n] = [5]string{i.ID, a.when(i.Created), present.KindName(a.text, i.Kind), present.Bytes(a.text, i.Size), i.GameVersion}
+		cells[n] = [5]string{i.ID, when(i.Created), present.KindName(a.text, i.Kind), present.Bytes(a.text, i.Size), i.GameVersion}
 		for c, text := range cells[n] {
 			cells[n][c] = clean(text)
 			width[c] = max(width[c], utf8.RuneCountInString(cells[n][c]))
@@ -227,7 +225,7 @@ func (a *app) backupKeep() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a.line(a.text.T("tui.backups.kept", a.when(info.Created)))
+			a.line(a.text.T("tui.backups.kept", when(info.Created)))
 			return nil
 		},
 	}

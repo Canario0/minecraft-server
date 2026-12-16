@@ -52,7 +52,7 @@ func (a *app) stopping(name, before, after string, do func(*api.Client, context.
 			case err := <-done:
 				return end(err)
 			case <-pressed:
-				return a.interrupted(ctx, c, p, done, pressed, end)
+				return a.interrupted(ctx, c, p, done, pressed, "cli.cancelled", end)
 			case st := <-news:
 				p.show(st)
 			}
@@ -117,7 +117,7 @@ func (a *app) watch(ctx context.Context, c *api.Client) <-chan api.Status {
 
 // interrupted is for Ctrl+C. It cancels the operation if Minecraft has not begun to stop,
 // and if it has, it only leaves, as with any other command. Another Ctrl+C leaves at once.
-func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done <-chan error, pressed <-chan os.Signal, end func(error) error) error {
+func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done <-chan error, pressed <-chan os.Signal, cancelled string, end func(error) error) error {
 	ctx, cancel := context.WithTimeout(ctx, cancelLimit)
 	defer cancel()
 	go func() {
@@ -141,7 +141,7 @@ func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done 
 	p.newLine()
 	switch {
 	case err == nil:
-		a.say("cli.cancelled")
+		a.say(cancelled)
 	case p.begun, err == api.ErrTooLate:
 		a.say("cli.goes_on")
 	default:

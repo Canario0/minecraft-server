@@ -19,9 +19,6 @@ import (
 
 var madeAt = time.Date(2026, 12, 16, 10, 30, 0, 0, time.UTC)
 
-// when is how a date is written.
-func when(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
-
 func backupID(n int) string { return fmt.Sprintf("20261201-%06d-AAAAA", 999999-n) }
 
 // typing runs mcsctl for somebody who answers, one line at a time, in a terminal.
@@ -62,6 +59,16 @@ func TestBackupCreate(t *testing.T) {
 	}
 }
 
+func TestBackupCreateSaysAnOddDoneStep(t *testing.T) {
+	serve(t, place(t), &fakeBackend{backup: func(_ api.BackupRequest, on func(api.Progress)) error {
+		on(api.Progress{Step: msg("daemon.backup.done", backupID(0))})
+		return nil
+	}})
+	if code, out, _ := call("backup", "create"); code != 0 || !strings.Contains(out, backupID(0)) {
+		t.Errorf("%d %q", code, out)
+	}
+}
+
 func TestBackupCreateFails(t *testing.T) {
 	b := &fakeBackend{err: api.Fail(409, "backup.not_steady")}
 	serve(t, place(t), b)
@@ -88,7 +95,7 @@ func TestBackupCreateInterrupted(t *testing.T) {
 		return nil
 	}
 	serve(t, place(t), b)
-	if code, out, _ := interrupting(press, "backup", "create"); code != 130 || out != "Cancelled: Minecraft goes on\n" {
+	if code, out, _ := interrupting(press, "backup", "create"); code != 130 || out != "Minecraft has been left as it was\n" {
 		t.Errorf("%d %q", code, out)
 	}
 }
@@ -153,6 +160,11 @@ func TestBackupList(t *testing.T) {
 		}
 		if !strings.HasSuffix(out, w[2]) || strings.Count(out, backupID(0)) != 1 || strings.Count(out, "AAAAA") != 120 {
 			t.Errorf("%s:\n%s", lang, out)
+		}
+		for _, s := range w[:2] {
+			if strings.Count(out, s) != 1 {
+				t.Errorf("%s: %q is not once in\n%s", lang, s, out)
+			}
 		}
 	}
 	t.Setenv("LC_ALL", "en")

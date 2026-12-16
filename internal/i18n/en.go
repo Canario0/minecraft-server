@@ -845,7 +845,7 @@ var en = map[string]string{
 	"cli.backup":                      "make, list and manage backups of the server",
 	"cli.backup_long":                 "Examples:\n  mcsctl backup create            a backup that only you delete\n  mcsctl backup create --temp     one that mcsctl deletes by itself, like the automatic ones\n  mcsctl backup list              the backups, a page at a time\n  mcsctl backup keep ID           make a temporary backup permanent\n  mcsctl backup delete ID         delete one, whatever it is",
 	"cli.backup_create":               "make a backup now",
-	"cli.backup_create_long":          "Makes a backup of the server, running or stopped. If somebody is playing, they are told in the\ngame and have the seconds of backups.warn_players; meanwhile Ctrl+C cancels it. With --now\nnobody waits. After the copy starts, Ctrl+C only leaves and the backup goes on.\n\nIt keeps the world as it was saved: Minecraft saves it first and does not change it while it\nis copied. A backup never fills the disk: without room it does not begin and says how much it needs.",
+	"cli.backup_create_long":          "Makes a backup of the server, running or stopped. If somebody is playing, they are told in the\ngame and have the seconds of backups.warn_players; meanwhile Ctrl+C cancels it. With --now\nnobody waits. After the copy starts, Ctrl+C only leaves and the backup goes on.\n\nWithout room it does not begin and says how much it needs.",
 	"cli.backup_list":                 "list the backups, newest first",
 	"cli.backup_keep":                 "make a temporary backup permanent",
 	"cli.backup_delete":               "delete a backup",
