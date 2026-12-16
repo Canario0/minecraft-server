@@ -514,6 +514,12 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 
 	var kept backup.Info
 	step("delete the server", func(t *testing.T) {
+		// The first automatic backup is due since the server first ran: once it is made,
+		// the next is a day away and cannot take the turn of the deletion.
+		eventually(t, "the first automatic backup", 3*time.Minute, func() bool {
+			return slices.ContainsFunc(m.backups(t), func(i backup.Info) bool { return i.Kind == backup.Automatic }) &&
+				m.status(t).Operation == nil
+		})
 		out, code := m.mcsctl(t, "delete-server --confirm confirm --now")
 		t.Log(out)
 		if code != 0 {
