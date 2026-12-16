@@ -101,6 +101,7 @@ func (s *screen) ends(code int) {
 	select {
 	case <-s.done:
 	case <-time.After(patience):
+		s.t.Cleanup(func() { s.t.Logf("screen:\n%q", s.out.String()) })
 		testutil.Stuck(s.t, "the screen", s.cmd.Process.Pid)
 	}
 	if got := s.cmd.ProcessState.ExitCode(); got != code {

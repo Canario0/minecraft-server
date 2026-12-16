@@ -106,7 +106,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(patience); !ok(); time.Sleep(2 * time.Millisecond) {
 		if time.Now().After(end) {
-			testutil.Stuck(t, "waiting for "+what)
+			testutil.Stuck(t, "the wait for "+what)
 		}
 	}
 }

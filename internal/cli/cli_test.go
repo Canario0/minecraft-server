@@ -661,7 +661,7 @@ func TestSigterm(t *testing.T) {
 				p := place(t)
 				installServer(t, p.ServerDir)
 				cmd := exec.Command(mcsctl, "serve")
-				var stderr bytes.Buffer
+				var stderr syncBuffer
 				cmd.Stderr = &stderr
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 				must(t, cmd.Start())
@@ -694,6 +694,7 @@ func TestSigterm(t *testing.T) {
 						t.Errorf("exit: %v\n%s", err, &stderr)
 					}
 				case <-time.After(patience):
+					t.Cleanup(func() { t.Logf("serve stderr:\n%s", &stderr) })
 					testutil.Stuck(t, "serve", cmd.Process.Pid)
 				}
 				if _, err := os.Stat(filepath.Join(p.ServerDir, "saved.txt")); err != nil {

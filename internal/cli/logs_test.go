@@ -222,6 +222,7 @@ func (p *program) ends() int {
 			p.t.Errorf("got %q", l)
 		}
 	case <-time.After(patience):
+		p.t.Cleanup(func() { p.t.Logf("stderr:\n%s", &p.err) })
 		testutil.Stuck(p.t, "the program", p.cmd.Process.Pid)
 	}
 	p.cmd.Wait()
