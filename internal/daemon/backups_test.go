@@ -426,6 +426,38 @@ func TestNoSpaceDoesNotStart(t *testing.T) {
 	leftNothing(t, m.backupsDir())
 }
 
+// The plan of a backup says what it lacks and what would make room, and makes nothing.
+func TestBackupPlan(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c := m.clock()
+	var free atomic.Uint64
+	free.Store(1 << 50)
+	const total = 1 << 51
+	m.o.freeSpace = func(string) (uint64, uint64, error) { return free.Load(), total, nil }
+	r := m.stoppedServer()
+	if p, err := r.BackupPlan(t.Context()); err != nil || p.Problems != nil || p.Free != nil {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	var temps []string
+	for range 2 {
+		c.tick()
+		temps = append(temps, r.made(api.BackupRequest{Temp: true}))
+	}
+	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir, World: "world"})
+	must(t, err)
+	free.Store(uint64(copied) + backup.Margin + backup.Reserve(total) - 1)
+	p, err := r.BackupPlan(t.Context())
+	must(t, err)
+	if len(p.Problems) != 1 || p.Problems[0].Key != "backup.no_space" || p.Free == nil || !slices.Equal(p.Free.IDs, temps[:1]) {
+		t.Fatalf("%+v", p)
+	}
+	if got := ids(r.backups()); len(got) != 2 {
+		t.Errorf("backups %q", got)
+	}
+	must(t, r.FreeBackups(t.Context(), p.Free.IDs))
+}
+
 func TestKeepsTheReserve(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

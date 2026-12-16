@@ -233,6 +233,23 @@ func TestRestoreRoundTrip(t *testing.T) {
 	}
 }
 
+func (b *fakeBackend) BackupPlan(context.Context) (BackupPlan, error) {
+	b.called("backup plan")
+	return b.backupPlan, nil
+}
+
+func TestBackupPlanRoundTrip(t *testing.T) {
+	want := BackupPlan{
+		Problems: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", i18n.Size(1), i18n.Size(2), i18n.Size(3)}}},
+		Free:     &FreeOffer{IDs: []string{otherID}, Bytes: 7},
+	}
+	b := &fakeBackend{backupPlan: want}
+	got, err := Dial(serve(t, b).socket).BackupPlan(t.Context())
+	if err != nil || !reflect.DeepEqual(got, want) || !slices.Equal(b.seen(), []string{"backup plan"}) {
+		t.Fatalf("got %+v, %v, %q\nwant %+v", got, err, b.seen(), want)
+	}
+}
+
 func (b *fakeBackend) DeletePlan(context.Context) (DeletePlan, error) {
 	b.called("delete plan")
 	return b.deletePlan, nil

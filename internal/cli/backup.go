@@ -42,7 +42,7 @@ func (a *app) backupCreate() *cobra.Command {
 // createBackup makes a backup and says how it goes. Ctrl+C cancels it while the players
 // are warned.
 func (a *app) createBackup(ctx context.Context, r api.BackupRequest) error {
-	made, err := a.perform(ctx, r.ID, "daemon.backup.done", nil, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+	made, err := a.perform(ctx, r.ID, "daemon.backup.done", "--backup", nil, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 		return c.CreateBackup(ctx, r, on)
 	})
 	if err == nil {
@@ -54,7 +54,8 @@ func (a *app) createBackup(ctx context.Context, r api.BackupRequest) error {
 // perform connects, lets ask say whether to go on, and then runs do while it says how it
 // goes. Ctrl+C before that leaves everything as it was; after it, it cancels while the
 // players are warned. It returns the last step with the key hold, which it does not say.
-func (a *app) perform(ctx context.Context, id, hold string, ask func(*api.Client) error, do func(context.Context, *api.Client, func(api.Progress)) error) (i18n.Message, error) {
+// freeFor is the option of backup free that makes room for it.
+func (a *app) perform(ctx context.Context, id, hold, freeFor string, ask func(*api.Client) error, do func(context.Context, *api.Client, func(api.Progress)) error) (i18n.Message, error) {
 	pressed, ignore := a.interrupts()
 	defer ignore()
 	ctx, leave := context.WithCancel(ctx)
@@ -85,7 +86,7 @@ func (a *app) perform(ctx context.Context, id, hold string, ask func(*api.Client
 	var held i18n.Message
 	end := func(err error) error {
 		p.newLine()
-		return a.blocked(err)
+		return a.blocked(err, freeFor)
 	}
 	news := a.watch(ctx, c)
 	for {
@@ -112,22 +113,22 @@ func (a *app) perform(ctx context.Context, id, hold string, ask func(*api.Client
 
 // blocked says why an action could not begin, and how to make room if that is what it
 // needs. Other errors go on as they are.
-func (a *app) blocked(err error) error {
+func (a *app) blocked(err error, freeFor string) error {
 	var e *api.Error
 	if !errors.As(err, &e) || e.Free == nil {
 		return err
 	}
-	return a.refuse(e.Msgs, e.Free)
+	return a.refuse(e.Msgs, e.Free, freeFor)
 }
 
-// refuse says the reasons that an action cannot begin, and the way to free room if there
-// are old backups to delete.
-func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer) error {
+// refuse says the reasons that an action cannot begin, and the command of backup free,
+// with the option freeFor, if there are old backups to delete to make room.
+func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer, freeFor string) error {
 	for _, m := range reasons {
 		fmt.Fprintln(a.err, clean(a.text.T("cli.error", a.text.M(m))))
 	}
 	if free != nil && len(free.IDs) > 0 {
-		fmt.Fprintln(a.err, a.text.T("cli.free_hint", present.Bytes(a.text, int64(free.Bytes))))
+		fmt.Fprintln(a.err, a.text.T("cli.free_hint", present.Bytes(a.text, int64(free.Bytes)), freeFor))
 	}
 	return &exitError{1, nil}
 }
@@ -338,12 +339,12 @@ func (a *app) backupRestore() *cobra.Command {
 					return err
 				}
 				if len(plan.Problems) > 0 {
-					return a.refuse(plan.Problems, plan.Free)
+					return a.refuse(plan.Problems, plan.Free, "--restore "+r.Backup)
 				}
 				r.Confirm, err = a.restoreAgreed(plan, confirm, yes)
 				return err
 			}
-			_, err := a.perform(ctx, r.ID, "", ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+			_, err := a.perform(ctx, r.ID, "", "--restore "+r.Backup, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 				return c.Restore(ctx, r, on)
 			})
 			return err
@@ -379,10 +380,23 @@ func (a *app) restoreAgreed(plan api.RestorePlan, given string, yes bool) (strin
 }
 
 func (a *app) backupFree() *cobra.Command {
-	var yes bool
+	var yes, forDelete, forBackup bool
+	var forRestore string
 	cmd := &cobra.Command{
 		Use: "free", Short: a.text.T("cli.backup_free"), Long: a.text.T("cli.backup_free_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			named := 0
+			for _, on := range []bool{forRestore != "", forDelete, forBackup} {
+				if on {
+					named++
+				}
+			}
+			if named > 1 {
+				return fail("cli.free_one")
+			}
+			if forRestore != "" && !backup.ValidID(forRestore) {
+				return fail("backup.bad_id", forRestore)
+			}
 			ctx := cmd.Context()
 			c, err := a.connect(ctx)
 			if err != nil {
@@ -391,11 +405,17 @@ func (a *app) backupFree() *cobra.Command {
 			if !yes && !a.terminal() {
 				return fail("cli.needs_yes_backup")
 			}
+			offer, protect, err := planFree(ctx, c, forRestore, forDelete, forBackup)
+			if err != nil {
+				return err
+			}
 			l, err := c.Backups(ctx, backup.Query{Limit: backup.MaxPage})
 			if err != nil {
 				return err
 			}
-			offer := l.Free
+			if named == 0 {
+				offer = l.Free
+			}
 			if offer == nil || len(offer.IDs) == 0 {
 				a.say("cli.free_nothing")
 				return nil
@@ -427,7 +447,7 @@ func (a *app) backupFree() *cobra.Command {
 			if err := a.agreed(yes, "cli.nothing_deleted", "cli.free_ask"); err != nil {
 				return err
 			}
-			if err := c.FreeBackups(ctx, offer.IDs); err != nil {
+			if err := c.FreeBackups(ctx, offer.IDs, protect...); err != nil {
 				return err
 			}
 			a.line(a.text.T("tui.backups.freed", freed))
@@ -435,5 +455,25 @@ func (a *app) backupFree() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
+	cmd.Flags().StringVar(&forRestore, "restore", "", a.text.T("cli.flag.free_restore"))
+	cmd.Flags().BoolVar(&forDelete, "delete-server", false, a.text.T("cli.flag.free_delete"))
+	cmd.Flags().BoolVar(&forBackup, "backup", false, a.text.T("cli.flag.free_backup"))
 	return cmd
+}
+
+// planFree asks the plan of the action that frees for, if one is named, for its offer of
+// room, and what freeing for it keeps.
+func planFree(ctx context.Context, c *api.Client, restore string, del, create bool) (*api.FreeOffer, []string, error) {
+	switch {
+	case restore != "":
+		p, err := c.RestorePlan(ctx, restore)
+		return p.Free, []string{restore}, err
+	case del:
+		p, err := c.DeletePlan(ctx)
+		return p.Free, nil, err
+	case create:
+		p, err := c.BackupPlan(ctx)
+		return p.Free, nil, err
+	}
+	return nil, nil, nil
 }

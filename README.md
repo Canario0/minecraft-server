@@ -131,7 +131,9 @@ service finishes or cleans up the restore when it starts.
 A backup never fills the disk: it needs the size of the server, 64 MiB and a reserve of
 10% of the disk (at least 2 GiB) free in the backups folder, and a restore needs the same
 in both disks. Without it, nothing starts and the message says how much is missing. If
-deleting old temporary backups would be enough, `mcsctl backup free` shows which and how
+deleting old temporary backups would be enough, the message gives the command that frees
+them for that action (`mcsctl backup free --restore ID`, `--delete-server` or `--backup`;
+plain `mcsctl backup free` after an automatic backup had no room). It shows which and how
 much they free, and deletes them after you agree (`--yes` without a terminal).
 
 The Backups tab (`3`) lists them, makes one, and restores, makes permanent or deletes the

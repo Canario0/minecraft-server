@@ -458,6 +458,15 @@ func (d *daemon) Backup(ctx context.Context, user string, r api.BackupRequest, o
 	}, on)
 }
 
+// BackupPlan says whether a backup could be made now. It measures the server folder.
+func (d *daemon) BackupPlan(ctx context.Context) (api.BackupPlan, error) {
+	var plan api.BackupPlan
+	if _, err := d.planBackup(ctx); err != nil {
+		plan.Problems, plan.Free = blocking([]error{err})
+	}
+	return plan, nil
+}
+
 // stream runs f as op, which it ends, and passes on what f emits and, if it goes well, the
 // last step it returns. f goes on if ctx ends, and never waits for the client.
 func (d *daemon) stream(ctx context.Context, op *operation, f func(emit func(api.Progress)) (api.Progress, error), on func(api.Progress)) error {

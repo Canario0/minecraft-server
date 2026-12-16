@@ -95,6 +95,7 @@ type Backend interface {
 	// FreeBackups removes nothing, with ErrFreeChanged, unless ids are what an offer
 	// made with protect would name now.
 	FreeBackups(ctx context.Context, user string, ids []string, protect ...string) error
+	BackupPlan(ctx context.Context) (BackupPlan, error)
 	RestorePlan(ctx context.Context, id string) (RestorePlan, error)
 	// Restore calls on from its own goroutine only and goes on if ctx ends.
 	Restore(ctx context.Context, user string, r RestoreRequest, on func(Progress)) error
@@ -205,6 +206,7 @@ var routes = map[string]route{
 	"/v1/backups/keep":    {"POST": (*handler).keepBackup},
 	"/v1/backups/delete":  {"POST": (*handler).deleteBackup},
 	"/v1/backups/free":    {"POST": (*handler).freeBackups},
+	"/v1/backups/plan":    {"GET": (*handler).backupPlan},
 	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
 	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
 
@@ -638,6 +640,15 @@ func (h *handler) freeBackups(w *response, r *request) error {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *handler) backupPlan(w *response, r *request) error {
+	p, err := h.b.BackupPlan(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, p)
 	return nil
 }
 

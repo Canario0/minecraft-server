@@ -343,6 +343,12 @@ type BackupList struct {
 	Free          *FreeOffer     `json:"free,omitempty"`    // first page only: room for the automatic backup that had none
 }
 
+// BackupPlan says whether a backup could be made now. Nothing is made to learn it.
+type BackupPlan struct {
+	Problems []i18n.Message `json:"problems,omitempty"`
+	Free     *FreeOffer     `json:"free,omitempty"` // old backups whose removal makes room for it
+}
+
 // RestorePlan is what restoring a backup would do, checked before anything is stopped.
 type RestorePlan struct {
 	Backup  backup.Info `json:"backup"`

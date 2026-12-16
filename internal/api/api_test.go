@@ -55,6 +55,7 @@ type fakeBackend struct {
 	setup       func(ctx context.Context, r SetupRequest, on func(Progress)) error
 	backup      func(ctx context.Context, r BackupRequest, on func(Progress)) error
 	list        BackupList
+	backupPlan  BackupPlan
 	restorePlan RestorePlan
 	deletePlan  DeletePlan
 	// options and plan answer for SetupOptions and SetupPlan.

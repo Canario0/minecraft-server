@@ -246,6 +246,12 @@ func (c *Client) FreeBackups(ctx context.Context, ids []string, protect ...strin
 	return knownError(c.call(ctx, http.MethodPost, "/v1/backups/free", freeRequest{ids, protect}, nil))
 }
 
+func (c *Client) BackupPlan(ctx context.Context) (BackupPlan, error) {
+	var p BackupPlan
+	err := c.call(ctx, http.MethodGet, "/v1/backups/plan", nil, &p)
+	return p, err
+}
+
 func (c *Client) RestorePlan(ctx context.Context, id string) (RestorePlan, error) {
 	var p RestorePlan
 	err := c.call(ctx, http.MethodGet, "/v1/backups/restore?"+url.Values{"id": {id}}.Encode(), nil, &p)

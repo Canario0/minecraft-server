@@ -143,6 +143,7 @@ type fakeBackend struct {
 	queries  []backup.Query
 	kept     backup.Info // what keeping one answers
 	// Restoring and deleting the server: the plans, and what they do instead of noting the call.
+	backupPlan  api.BackupPlan
 	restorePlan api.RestorePlan
 	deletePlan  api.DeletePlan
 	restore     func(api.RestoreRequest, func(api.Progress)) error
@@ -150,6 +151,7 @@ type fakeBackend struct {
 	restores    []api.RestoreRequest
 	deletions   []api.DeleteRequest
 	freed       [][]string
+	protected   [][]string
 	info        backup.Info // what the lookup of one backup answers
 }
 
@@ -222,9 +224,12 @@ func (b *fakeBackend) KeepBackup(_, id string) (backup.Info, error) {
 	return b.kept, b.do("keep " + id)
 }
 func (b *fakeBackend) DeleteBackup(_, id string) error { return b.do("delete " + id) }
-func (b *fakeBackend) FreeBackups(_ context.Context, _ string, ids []string, _ ...string) error {
-	b.freed = append(b.freed, ids)
+func (b *fakeBackend) FreeBackups(_ context.Context, _ string, ids []string, protect ...string) error {
+	b.freed, b.protected = append(b.freed, ids), append(b.protected, protect)
 	return b.do("free " + strings.Join(ids, ","))
+}
+func (b *fakeBackend) BackupPlan(context.Context) (api.BackupPlan, error) {
+	return b.backupPlan, b.do("backup plan")
 }
 func (b *fakeBackend) RestorePlan(_ context.Context, id string) (api.RestorePlan, error) {
 	return b.restorePlan, b.do("restore plan " + id)
