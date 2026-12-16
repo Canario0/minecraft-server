@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -20,7 +22,7 @@ func (a *app) backup() *cobra.Command {
 		Use: "backup", Short: a.text.T("cli.backup"), Long: a.text.T("cli.backup_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(a.backupCreate(), a.backupList(), a.backupKeep(), a.backupDelete())
+	cmd.AddCommand(a.backupCreate(), a.backupList(), a.backupKeep(), a.backupDelete(), a.backupRestore(), a.backupFree())
 	return cmd
 }
 
@@ -40,39 +42,58 @@ func (a *app) backupCreate() *cobra.Command {
 // createBackup makes a backup and says how it goes. Ctrl+C cancels it while the players
 // are warned.
 func (a *app) createBackup(ctx context.Context, r api.BackupRequest) error {
+	made, err := a.perform(ctx, r.ID, "daemon.backup.done", nil, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+		return c.CreateBackup(ctx, r, on)
+	})
+	if err == nil {
+		a.saidBackup(made)
+	}
+	return err
+}
+
+// perform connects, lets ask say whether to go on, and then runs do while it says how it
+// goes. Ctrl+C before that leaves everything as it was; after it, it cancels while the
+// players are warned. It returns the last step with the key hold, which it does not say.
+func (a *app) perform(ctx context.Context, id, hold string, ask func(*api.Client) error, do func(context.Context, *api.Client, func(api.Progress)) error) (i18n.Message, error) {
 	pressed, ignore := a.interrupts()
 	defer ignore()
 	ctx, leave := context.WithCancel(ctx)
 	defer leave()
 	c, err := a.connectUnlessInterrupted(ctx, pressed)
 	if err != nil {
-		return err
+		return i18n.Message{}, err
+	}
+	if ask != nil {
+		ignore() // a question is answered or interrupted as usual
+		if err := ask(c); err != nil {
+			return i18n.Message{}, err
+		}
+		var again func()
+		pressed, again = a.interrupts()
+		defer again()
 	}
 	steps, done := make(chan api.Progress), make(chan error, 1)
 	go func() {
-		done <- c.CreateBackup(ctx, r, func(p api.Progress) {
+		done <- do(ctx, c, func(p api.Progress) {
 			select {
 			case steps <- p:
 			case <-ctx.Done():
 			}
 		})
 	}()
-	p := &progress{a: a, id: r.ID}
-	var made i18n.Message
+	p := &progress{a: a, id: id}
+	var held i18n.Message
 	end := func(err error) error {
 		p.newLine()
-		if err == nil {
-			a.saidBackup(made)
-		}
-		return err
+		return a.blocked(err)
 	}
 	news := a.watch(ctx, c)
 	for {
 		select {
 		case err := <-done:
-			return end(err)
+			return held, end(err)
 		case <-pressed:
-			return a.interrupted(ctx, c, p, done, pressed, "cli.nothing_done", end)
+			return held, a.interrupted(ctx, c, p, done, pressed, "cli.nothing_done", end)
 		case st := <-news:
 			p.show(st)
 		case s := <-steps:
@@ -80,13 +101,35 @@ func (a *app) createBackup(ctx context.Context, r api.BackupRequest) error {
 			switch {
 			case s.Warning.Key != "":
 				a.line("! " + a.text.M(s.Warning))
-			case s.Step.Key == "daemon.backup.done":
-				made = s.Step
+			case hold != "" && s.Step.Key == hold:
+				held = s.Step
 			default:
 				a.line(a.text.M(s.Step))
 			}
 		}
 	}
+}
+
+// blocked says why an action could not begin, and how to make room if that is what it
+// needs. Other errors go on as they are.
+func (a *app) blocked(err error) error {
+	var e *api.Error
+	if !errors.As(err, &e) || e.Free == nil {
+		return err
+	}
+	return a.refuse(e.Msgs, e.Free)
+}
+
+// refuse says the reasons that an action cannot begin, and the way to free room if there
+// are old backups to delete.
+func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer) error {
+	for _, m := range reasons {
+		fmt.Fprintln(a.err, clean(a.text.T("cli.error", a.text.M(m))))
+	}
+	if free != nil && len(free.IDs) > 0 {
+		fmt.Fprintln(a.err, a.text.T("cli.free_hint", present.Bytes(a.text, int64(free.Bytes))))
+	}
+	return &exitError{1, nil}
 }
 
 // saidBackup says when a backup was made and how big it is, from its last step.
@@ -232,13 +275,13 @@ func (a *app) backupKeep() *cobra.Command {
 }
 
 // agreed reports whether the person agrees, or says why not.
-func (a *app) agreed(yes bool, ask string, args ...any) error {
+func (a *app) agreed(yes bool, nothing, ask string, args ...any) error {
 	switch {
 	case yes:
 	case !a.terminal():
 		return fail("cli.needs_yes_backup")
 	case !a.confirm(ask, args...):
-		return fail("cli.nothing_deleted")
+		return fail(nothing)
 	}
 	return nil
 }
@@ -256,13 +299,132 @@ func (a *app) backupDelete() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.agreed(yes, "cli.backup_delete_ask", id); err != nil {
+			ask := []any{id}
+			if !yes && a.terminal() {
+				plan, err := c.RestorePlan(cmd.Context(), id) // the backup, to say which it is
+				if err != nil {
+					return err
+				}
+				i := plan.Backup
+				ask = []any{when(i.Created), present.KindName(a.text, i.Kind), present.Bytes(a.text, i.Size)}
+			}
+			if err := a.agreed(yes, "cli.nothing_deleted", "cli.backup_delete_ask", ask...); err != nil {
 				return err
 			}
 			if err := c.DeleteBackup(cmd.Context(), id); err != nil {
 				return err
 			}
 			a.line(a.text.T("cli.backup_deleted", id))
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
+	return cmd
+}
+
+func (a *app) backupRestore() *cobra.Command {
+	var confirm string
+	var yes, now bool
+	cmd := &cobra.Command{
+		Use: "restore ID", Short: a.text.T("cli.backup_restore"), Long: a.text.T("cli.backup_restore_long"), Args: oneBackup,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			r := api.RestoreRequest{ID: api.NewID(), Backup: args[0], Now: now}
+			if !backup.ValidID(r.Backup) {
+				return fail("backup.bad_id", r.Backup)
+			}
+			ctx := cmd.Context()
+			ask := func(c *api.Client) error {
+				plan, err := c.RestorePlan(ctx, r.Backup)
+				if err != nil {
+					return err
+				}
+				if len(plan.Problems) > 0 {
+					return a.refuse(plan.Problems, plan.Free)
+				}
+				r.Confirm, err = a.restoreAgreed(plan, confirm, yes)
+				return err
+			}
+			_, err := a.perform(ctx, r.ID, "", ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+				return c.Restore(ctx, r, on)
+			})
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&confirm, "confirm", "", a.text.T("cli.flag.confirm_version"))
+	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
+	cmd.Flags().BoolVar(&now, "now", false, a.text.T("cli.flag.now"))
+	return cmd
+}
+
+// restoreAgreed returns what the request carries as Confirm. A backup of another version
+// or loader needs its version typed; a yes never counts for it.
+func (a *app) restoreAgreed(plan api.RestorePlan, given string, yes bool) (string, error) {
+	date := when(plan.Backup.Created)
+	if plan.Confirm == "" {
+		if plan.Players != nil && !yes && a.terminal() {
+			a.line(present.Connected(a.text, plan.Players))
+		}
+		return "", a.agreed(yes, "cli.nothing_restored", "cli.restore_ask", date)
+	}
+	if given == "" && a.terminal() {
+		given = a.ask("cli.restore_type", date, plan.Confirm)
+	}
+	if given != plan.Confirm {
+		return "", fail("cli.restore_needs_confirm", plan.Confirm, plan.Backup.ID)
+	}
+	return given, nil
+}
+
+func (a *app) backupFree() *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use: "free", Short: a.text.T("cli.backup_free"), Long: a.text.T("cli.backup_free_long"), Args: noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			c, err := a.connect(ctx)
+			if err != nil {
+				return err
+			}
+			l, err := c.Backups(ctx, backup.Query{Limit: backup.MaxPage})
+			if err != nil {
+				return err
+			}
+			offer := l.Free
+			if offer == nil || len(offer.IDs) == 0 {
+				a.say("cli.free_nothing")
+				return nil
+			}
+			found := map[string]backup.Info{}
+			for {
+				for _, i := range l.Page.Items {
+					if slices.Contains(offer.IDs, i.ID) {
+						found[i.ID] = i
+					}
+				}
+				if len(found) == len(offer.IDs) || !l.Page.More || len(l.Page.Items) == 0 {
+					break
+				}
+				q := backup.Query{Limit: backup.MaxPage, Before: l.Page.Items[len(l.Page.Items)-1].ID}
+				if l, err = c.Backups(ctx, q); err != nil {
+					return err
+				}
+			}
+			var items []backup.Info
+			for _, id := range offer.IDs {
+				if i, ok := found[id]; ok {
+					items = append(items, i)
+				}
+			}
+			freed := present.Bytes(a.text, int64(offer.Bytes))
+			a.line(a.text.T("tui.backups.free_info", freed))
+			a.rows(items)
+			if err := a.agreed(yes, "cli.nothing_deleted", "cli.free_ask"); err != nil {
+				return err
+			}
+			if err := c.FreeBackups(ctx, offer.IDs); err != nil {
+				return err
+			}
+			a.line(a.text.T("tui.backups.freed", freed))
 			return nil
 		},
 	}

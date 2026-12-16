@@ -147,14 +147,19 @@ func over(st api.Status) bool {
 
 func restarting(st api.Status) bool { return st.Operation != nil && st.Operation.Name == "restart" }
 
-// confirm asks a question. Only an explicit yes counts, and nothing that was typed before.
-func (a *app) confirm(key string, args ...any) bool {
+// ask asks for a line, without what was typed before.
+func (a *app) ask(key string, args ...any) string {
 	if f, ok := a.in.(*os.File); ok {
 		dropTyped(int(f.Fd())) // it fails only if it is not a terminal
 	}
 	fmt.Fprint(a.out, a.text.T(key, args...)+" ")
 	answer, _ := bufio.NewReader(a.in).ReadString('\n')
-	answer = strings.ToLower(strings.TrimSpace(answer))
+	return strings.TrimSpace(answer)
+}
+
+// confirm asks a question. Only an explicit yes counts, and nothing that was typed before.
+func (a *app) confirm(key string, args ...any) bool {
+	answer := strings.ToLower(a.ask(key, args...))
 	return answer != "" && slices.Contains(strings.Fields(a.text.T("cli.yes_words")), answer)
 }
 

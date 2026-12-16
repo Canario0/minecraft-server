@@ -142,6 +142,14 @@ type fakeBackend struct {
 	requests []api.BackupRequest
 	queries  []backup.Query
 	kept     backup.Info // what keeping one answers
+	// Restoring and deleting the server: the plans, and what they do instead of noting the call.
+	restorePlan api.RestorePlan
+	deletePlan  api.DeletePlan
+	restore     func(api.RestoreRequest, func(api.Progress)) error
+	deleteAll   func(api.DeleteRequest, func(api.Progress)) error
+	restores    []api.RestoreRequest
+	deletions   []api.DeleteRequest
+	freed       [][]string
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -211,18 +219,27 @@ func (b *fakeBackend) KeepBackup(_, id string) (backup.Info, error) {
 }
 func (b *fakeBackend) DeleteBackup(_, id string) error { return b.do("delete " + id) }
 func (b *fakeBackend) FreeBackups(_ context.Context, _ string, ids []string, _ ...string) error {
+	b.freed = append(b.freed, ids)
 	return b.do("free " + strings.Join(ids, ","))
 }
 func (b *fakeBackend) RestorePlan(_ context.Context, id string) (api.RestorePlan, error) {
-	return api.RestorePlan{}, b.do("restore plan " + id)
+	return b.restorePlan, b.do("restore plan " + id)
 }
-func (b *fakeBackend) Restore(_ context.Context, _ string, r api.RestoreRequest, _ func(api.Progress)) error {
+func (b *fakeBackend) Restore(_ context.Context, _ string, r api.RestoreRequest, on func(api.Progress)) error {
+	b.restores = append(b.restores, r)
+	if b.restore != nil {
+		return b.restore(r, on)
+	}
 	return b.do("restore " + r.Backup)
 }
 func (b *fakeBackend) DeletePlan(context.Context) (api.DeletePlan, error) {
-	return api.DeletePlan{}, b.do("delete plan")
+	return b.deletePlan, b.do("delete plan")
 }
-func (b *fakeBackend) DeleteServer(context.Context, string, api.DeleteRequest, func(api.Progress)) error {
+func (b *fakeBackend) DeleteServer(_ context.Context, _ string, r api.DeleteRequest, on func(api.Progress)) error {
+	b.deletions = append(b.deletions, r)
+	if b.deleteAll != nil {
+		return b.deleteAll(r, on)
+	}
 	return b.do("delete server")
 }
 
@@ -483,7 +500,7 @@ func TestHelp(t *testing.T) {
 			if code != 0 || errOut != "" {
 				t.Errorf("%s %v: %d %q", lang, args, code, errOut)
 			}
-			for _, w := range append(words, "serve", "setup", "start", "stop", "restart", "cmd", "backup") {
+			for _, w := range append(words, "serve", "setup", "start", "stop", "restart", "cmd", "backup", "delete-server") {
 				if !strings.Contains(out, w) {
 					t.Errorf("%s %v: no %q in\n%s", lang, args, w, out)
 				}

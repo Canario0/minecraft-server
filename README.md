@@ -192,6 +192,9 @@ mcsctl backup create            # a permanent backup now; --temp for one that mc
 mcsctl backup list              # a page at a time; --json for one line each
 mcsctl backup keep ID           # make a temporary backup permanent
 mcsctl backup delete ID         # asks first; --yes to skip it
+mcsctl backup restore ID        # a backup of how it is now goes first; another game version needs it typed (--confirm VERSION)
+mcsctl backup free              # delete the old temporary backups that make room, after showing them; --yes to skip the question
+mcsctl delete-server            # after a permanent backup; asks you to type confirm (--confirm confirm)
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
 mcsctl restart
