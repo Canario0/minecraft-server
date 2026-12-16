@@ -294,6 +294,7 @@ var en = map[string]string{
 	"backup.dir_unmounted":      "the backups folder %s is missing the mark %s that mcsctl left in it: its disk may not be mounted, so no backup is written there until it is back",
 	"backup.dir_read_only":      "mcsctl cannot write in the backups folder %s: allow it with sudo systemctl edit mcsctl, adding [Service] and the line ReadWritePaths=-%s, and then sudo systemctl restart mcsctl",
 	"backup.no_space":           "there is not enough room in %s for a backup: it needs %s free and there is %s, because mcsctl always leaves %s free on that disk",
+	"backup.console_busy":       "the console of Minecraft stayed busy, so no backup was made; try again in a moment",
 	"backup.save_timeout":       "Minecraft did not say in %s seconds that it had saved the world, so no backup was made; it saves again as usual",
 	"backup.not_steady":         "Minecraft is starting or stopping; make the backup when it has finished",
 	"backup.unsteady":           "%s files kept changing while they were copied; the backup may not be coherent for them",

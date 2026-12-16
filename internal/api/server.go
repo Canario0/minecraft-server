@@ -50,7 +50,7 @@ type Backend interface {
 	// Kill refuses if the Minecraft that there is, or the restart, is not the one that o
 	// names.
 	Kill(user string, o KillOptions) (Killed, error)
-	Command(user, line string) ([]string, error)
+	Command(ctx context.Context, user, line string) ([]string, error)
 	// Completion returns what completes the commands of the installed game, or nil
 	// while there is none.
 	Completion() *complete.Data
@@ -410,7 +410,7 @@ func (h *handler) command(w *response, r *request) error {
 	if err := r.decode(&req); err != nil {
 		return err
 	}
-	lines, err := h.b.Command(r.user, req.Line)
+	lines, err := h.b.Command(r.Context(), r.user, req.Line)
 	if err != nil {
 		return err
 	}

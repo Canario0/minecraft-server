@@ -111,7 +111,7 @@ func (b *fakeBackend) Kill(user string, o KillOptions) (Killed, error) {
 	}
 	return k, b.do("kill "+o.Started.UTC().Format(time.RFC3339Nano)+" "+o.Restart, user)
 }
-func (b *fakeBackend) Command(user, line string) ([]string, error) {
+func (b *fakeBackend) Command(_ context.Context, user, line string) ([]string, error) {
 	return b.lines, b.do("command "+line, user)
 }
 func (b *fakeBackend) KnownPlayers() []string {

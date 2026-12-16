@@ -185,7 +185,7 @@ func (b *fakeBackend) Kill(_ string, o api.KillOptions) (api.Killed, error) {
 	}
 	return k, b.do("kill")
 }
-func (b *fakeBackend) Command(_, line string) ([]string, error) {
+func (b *fakeBackend) Command(_ context.Context, _, line string) ([]string, error) {
 	if b.hold != nil {
 		<-b.hold
 	}

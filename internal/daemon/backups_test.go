@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -234,9 +235,9 @@ func TestSaveNotConfirmed(t *testing.T) {
 	}
 }
 
-// A command sent while the backup waits for the save reaches Minecraft only after
-// save-on: its answer could pass for the save, or it could turn saving on.
-func TestCommandWaitsForSaveOn(t *testing.T) {
+// A person's command while a backup has the console is refused at once and never sent:
+// its answer could pass for the save, or it could turn saving on.
+func TestCommandRefusedDuringBackup(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.fake("no-save", "")
@@ -248,14 +249,60 @@ func TestCommandWaitsForSaveOn(t *testing.T) {
 		backedUp <- err
 	}()
 	m.wantSaves("save-off", "save-all flush")
+	_, err := r.Command(t.Context(), "save-all")
+	wantKey(t, err, "daemon.busy_backup")
+	select {
+	case err := <-backedUp:
+		t.Fatalf("the backup ended first: %v", err)
+	default:
+	}
+	wantKey(t, <-backedUp, "backup.save_timeout")
+	_, err = r.Command(t.Context(), "save-on")
+	must(t, err)
+	m.wantSaves("save-off", "save-all flush", "save-on", "save-on")
+}
+
+func TestCancelledCommandNeverSent(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r := m.runningServer()
+	r.d.console.Lock() // as our own list holds it
+	ctx, cancel := context.WithCancel(t.Context())
 	sent := make(chan error, 1)
 	go func() {
-		_, err := r.Command(t.Context(), "save-all")
+		_, err := r.d.Command(ctx, "", "save-all")
 		sent <- err
 	}()
-	wantKey(t, <-backedUp, "backup.save_timeout")
-	must(t, <-sent)
-	m.wantSaves("save-off", "save-all flush", "save-on", "save-all")
+	cancel()
+	select {
+	case err := <-sent:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the command: %v", err)
+		}
+	case <-time.After(patience):
+		t.Error("the command still waits after its request was cancelled")
+	}
+	r.d.console.Unlock()
+	_, err := r.Command(t.Context(), "save-on")
+	must(t, err)
+	m.wantSaves("save-on")
+}
+
+func TestBackupConsoleWaitIsBounded(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.saveWait = 50 * time.Millisecond
+	r := m.runningServer()
+	r.d.console.RLock() // as a command that does not end
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	err := r.CreateBackup(ctx, api.BackupRequest{}, func(api.Progress) {})
+	cancel()
+	r.d.console.RUnlock()
+	wantKey(t, err, "backup.console_busy")
+	leftNothing(t, m.backupsDir())
+	_, err = r.Command(t.Context(), "save-on")
+	must(t, err)
+	m.wantSaves("save-on") // nothing was sent for the backup
 }
 
 func TestBackupWhileStopped(t *testing.T) {

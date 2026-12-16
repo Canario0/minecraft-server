@@ -309,7 +309,7 @@ func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)
 	}
 }
 
-func (d *daemon) Command(user, line string) ([]string, error) {
+func (d *daemon) Command(ctx context.Context, user, line string) ([]string, error) {
 	if strings.ContainsFunc(line, invisible) {
 		return nil, api.Fail(http.StatusBadRequest, "daemon.control_chars")
 	}
@@ -320,7 +320,7 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 		return nil, supervisor.ErrNotRunning
 	}
 	// First of all, because with it a handoff waits for the answer.
-	if err := d.useConsole(); err != nil {
+	if err := d.useConsole(ctx, true); err != nil {
 		return nil, err
 	}
 	defer d.console.RUnlock()
@@ -328,22 +328,19 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 	return d.askLocked(user, line)
 }
 
-// useConsole locks the console for a command, unless there is going to be a handoff.
-func (d *daemon) useConsole() error {
+// useConsole locks the console for a command, unless there is going to be a handoff or
+// ctx ends. A person's command is refused at once while a backup has the console.
+func (d *daemon) useConsole(ctx context.Context, person bool) error {
 	for !d.handing.Load() {
-		if d.console.TryRLock() {
-			return nil
+		if person && d.backingUp.Load() {
+			return api.Fail(http.StatusConflict, "daemon.busy_backup")
 		}
-		time.Sleep(time.Millisecond)
-	}
-	return supervisor.ErrHandingOver
-}
-
-// holdConsole locks the console for us alone, unless there is going to be a handoff.
-func (d *daemon) holdConsole(ctx context.Context) error {
-	for !d.console.TryLock() {
-		if d.handing.Load() {
-			return supervisor.ErrHandingOver
+		if d.console.TryRLock() {
+			if err := ctx.Err(); err != nil {
+				d.console.RUnlock()
+				return err
+			}
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -351,11 +348,44 @@ func (d *daemon) holdConsole(ctx context.Context) error {
 		case <-time.After(time.Millisecond):
 		}
 	}
+	return supervisor.ErrHandingOver
+}
+
+// holdConsole locks the console for a backup alone, waiting at most wait. Until
+// letConsole, a person's command is refused.
+func (d *daemon) holdConsole(ctx context.Context, wait time.Duration) error {
+	d.backingUp.Store(true)
+	end := time.Now().Add(wait)
+	for !d.console.TryLock() {
+		var err error
+		switch {
+		case d.handing.Load():
+			err = supervisor.ErrHandingOver
+		case time.Now().After(end):
+			err = api.Fail(http.StatusConflict, "backup.console_busy")
+		}
+		if err == nil {
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-time.After(time.Millisecond):
+			}
+		}
+		if err != nil {
+			d.backingUp.Store(false)
+			return err
+		}
+	}
 	return nil
 }
 
+func (d *daemon) letConsole() {
+	d.backingUp.Store(false)
+	d.console.Unlock()
+}
+
 func (d *daemon) ask(user, line string) ([]string, error) {
-	if err := d.useConsole(); err != nil {
+	if err := d.useConsole(context.Background(), false); err != nil {
 		return nil, err
 	}
 	defer d.console.RUnlock()

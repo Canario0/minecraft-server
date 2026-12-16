@@ -171,6 +171,7 @@ type daemon struct {
 	stopped chan struct{} // closed when a shutdown has stopped Minecraft
 
 	handing     atomic.Bool                    // a handoff is about to happen, so no command begins
+	backingUp   atomic.Bool                    // a backup has or wants the console, so a person's command is refused
 	reloadWaits atomic.Bool                    // one has been waiting for long
 	overdue     atomic.Pointer[time.Time]      // since when Minecraft is stopping, if somebody waited for it in vain
 	notReplaced atomic.Pointer[[]i18n.Message] // why the last handoff failed, or nil
