@@ -151,6 +151,9 @@ sudo systemctl edit mcsctl
 ReadWritePaths=-/mnt/backups
 ```
 
+Then `sudo systemctl restart mcsctl`. The folder must belong to `minecraft`:
+`sudo install -d -o minecraft -g minecraft -m 0750 /mnt/backups`.
+
 The first backup there leaves a `.mcsctl-backups` file. If it is missing later, no backup
 is made: the disk may not be mounted, and the backups would fill the main one.
 
@@ -160,8 +163,8 @@ is made: the disk may not be mounted, and the backups would fill the main one.
 mcsctl delete-server --confirm confirm    # or just mcsctl delete-server, and type it
 ```
 
-It needs the word `confirm` (`confirmar` too), warns the players and stops Minecraft as `stop` does
-(`--now` does not wait), makes a permanent `before-delete` backup, and if that cannot be
+It needs the word `confirm` (`confirmar` too), warns the players and stops Minecraft as
+`stop` does (`--now` does not wait), makes a permanent `before-delete` backup, and if that cannot be
 made, deletes nothing. Then it deletes the world, mods and settings of Minecraft, and
 leaves an empty folder: `mcsctl` offers the setup again. It keeps the backups, the logs
 (moved to `/var/lib/mcsctl/minecraft.logs-DATE`) and `config.toml`; a new `setup` writes
