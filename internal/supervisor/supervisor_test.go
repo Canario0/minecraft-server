@@ -164,6 +164,14 @@ func fakeCommand(mode string, delay time.Duration) (string, []string, error) {
 	}, nil
 }
 
+// anyRun lets KillIf force whatever runs.
+func anyRun(Snapshot) (bool, error) { return false, nil }
+
+func (h *harness) Kill() error {
+	_, err := h.KillIf(anyRun, nil)
+	return err
+}
+
 func newHarness(t *testing.T, mode string, tweaks ...tweak) *harness {
 	t.Helper()
 	dir := t.TempDir()
@@ -419,6 +427,20 @@ func TestAutoStart(t *testing.T) {
 	must(t, reopened.Update(func(s *state.State) { s.BootID = "another" }))
 	if !New(Options{State: reopened}).AutoStart() {
 		t.Error("did not start after a reboot")
+	}
+}
+
+func TestUnsavedGiveUpIsLogged(t *testing.T) {
+	var l logged
+	h := newHarness(t, "normal", withLog(&l))
+	h.running()
+	must(t, h.Send("crash"))
+	h.until(Running)
+	must(t, os.RemoveAll(h.stateDir))
+	must(t, h.Send("crash"))
+	h.until(Failed)
+	if !strings.Contains(l.String(), "gave up") {
+		t.Errorf("the log does not say that giving up was not saved:\n%s", l.String())
 	}
 }
 
@@ -1394,7 +1416,7 @@ func TestKillOfAJavaThatHasEnded(t *testing.T) {
 			must(t, h.Send(tt.line))
 			<-ended // and it has not been collected
 		}
-		k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+		k, err := h.KillIf(anyRun, nil)
 		if tt.line != "" {
 			close(release)
 		}
@@ -1423,7 +1445,7 @@ func TestCrashJustBeforeAKill(t *testing.T) {
 	h.running()
 	must(t, h.Send("crash"))
 	<-ended
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	close(release)
 	if got := k.Outcome(t.Context()); err != nil || got != Crashed {
 		t.Errorf("%v, %v", got, err)
@@ -1446,7 +1468,7 @@ func TestKillThatIsNotSeen(t *testing.T) {
 		}
 	})
 	h.running()
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	must(t, err)
 	<-collecting
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
@@ -1469,7 +1491,7 @@ func TestKillBetweenLaunches(t *testing.T) {
 	h.start()
 	h.until(Starting)
 	h.until(Starting) // waiting to start again
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Crashed {
 		t.Errorf("%+v %v", k, err)
 	}
@@ -1486,7 +1508,7 @@ func TestKillBeforeTheFirstLaunch(t *testing.T) {
 	started := make(chan error, 1)
 	go func() { started <- h.Start(t.Context()) }()
 	<-asked
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	close(gate)
 	<-started
 	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Ended {
@@ -1515,7 +1537,7 @@ func TestKillAfterALaunchThatFailed(t *testing.T) {
 		t.Fatal("it started")
 	}
 	h.until(Failed)
-	if _, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil); err != ErrNotRunning {
+	if _, err := h.KillIf(anyRun, nil); err != ErrNotRunning {
 		t.Errorf("the first launch: %v", err)
 	}
 
@@ -1525,7 +1547,7 @@ func TestKillAfterALaunchThatFailed(t *testing.T) {
 	missing.Store(true)
 	must(t, h.Send("crash"))
 	eventually(t, "the launch after it fails", func() bool { return len(h.store.Get().Crashes) == 2 })
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Crashed {
 		t.Errorf("%+v %v", k, err)
 	}

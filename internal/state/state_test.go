@@ -344,3 +344,12 @@ func TestDeletionIsACopyAndLasts(t *testing.T) {
 		t.Errorf("%+v, %+v", again, s.Get().Deletion)
 	}
 }
+
+func TestHoldReleaseTwice(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "state.json"))
+	release := s.Hold()
+	release()
+	release()
+	release = s.Hold() // still usable
+	release()
+}

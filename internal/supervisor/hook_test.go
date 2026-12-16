@@ -3,7 +3,10 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"log"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +14,26 @@ import (
 )
 
 func withHook(f func(Snapshot)) tweak { return func(o *Options) { o.OnChange = f } }
+
+// logged is what the supervisor writes to its log.
+type logged struct {
+	mu    sync.Mutex
+	lines strings.Builder
+}
+
+func (l *logged) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lines.Write(p)
+}
+
+func (l *logged) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lines.String()
+}
+
+func withLog(l *logged) tweak { return func(o *Options) { o.Log = log.New(l, "", 0) } }
 
 func (h *harness) drained() {
 	h.t.Helper()
@@ -85,12 +108,16 @@ func TestBlockedHookDelaysNothing(t *testing.T) {
 
 func TestPanickingHookIsHarmless(t *testing.T) {
 	calls := 0
-	h := newHarness(t, "normal", withHook(func(Snapshot) { calls++; panic("boom") }))
+	var l logged
+	h := newHarness(t, "normal", withLog(&l), withHook(func(Snapshot) { calls++; panic("boom") }))
 	h.running()
 	must(t, h.Stop(t.Context()))
 	h.drained()
 	if calls != 4 {
 		t.Errorf("%d calls, want 4", calls)
+	}
+	if n := strings.Count(l.String(), "boom"); n != 4 {
+		t.Errorf("the log has %d panics, want 4:\n%s", n, l.String())
 	}
 }
 

@@ -244,10 +244,10 @@ func (s *Store) Get() State {
 }
 
 // Hold waits for the update in progress and prevents any other until release. Get
-// waits too.
+// waits too. Calling release again does nothing.
 func (s *Store) Hold() (release func()) {
 	s.mu.Lock()
-	return s.mu.Unlock
+	return sync.OnceFunc(s.mu.Unlock)
 }
 
 // Update applies fn and saves the result durably before returning. If saving

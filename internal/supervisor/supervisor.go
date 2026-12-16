@@ -5,6 +5,8 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"io"
+	"log"
 	"os"
 	"sync"
 	"syscall"
@@ -65,6 +67,8 @@ type Options struct {
 	// one call at a time and in order, with the state at that moment but without
 	// RSSBytes. Nothing waits for it, and if it panics the call is abandoned.
 	OnChange func(Snapshot)
+	// Log, which may be nil, gets what goes wrong without anyone to tell.
+	Log *log.Logger
 	// Exited, which may be nil, is only for tests. It is called when Java has ended:
 	// first before this knows it, with known false, and then before it is collected.
 	Exited func(known bool)
@@ -145,6 +149,9 @@ func New(o Options) *Supervisor {
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.Log == nil {
+		o.Log = log.New(io.Discard, "", 0)
 	}
 	return &Supervisor{o: o, phase: Stopped, since: o.Now(), subs: make(map[chan string]struct{})}
 }
@@ -345,16 +352,6 @@ func (s *Supervisor) end(ss *session, in intent) {
 	}
 }
 
-// Kill ends Java at once, without saving the world, and does not wait for it. It
-// counts as a stop on purpose, unless Shutdown came first.
-//
-//   - While stopped or failed: ErrNotRunning.
-//   - While waiting to start again, or before Java is launched: cancels it.
-func (s *Supervisor) Kill() error {
-	_, err := s.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
-	return err
-}
-
 // Killing is what a Kill has done.
 type Killing struct {
 	// Cancelled is true if there was no Java: it was going to be launched, and it will not.
@@ -410,6 +407,12 @@ func (k Killing) Outcome(ctx context.Context) Outcome {
 // KillIf sends SIGKILL to Java unless allow returns an error. allow sees the snapshot under
 // lock; again=true marks it as part of a Halt. noted runs before any other Stop or Halt is
 // accepted. allow must not call s.
+//
+// It ends Java at once, without saving the world, and does not wait for it. It counts
+// as a stop on purpose, unless Shutdown came first.
+//
+//   - While stopped or failed: ErrNotRunning.
+//   - While waiting to start again, or before Java is launched: cancels it.
 func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error), noted func(Killing)) (k Killing, err error) {
 	s.noting.Lock()
 	defer s.noting.Unlock()

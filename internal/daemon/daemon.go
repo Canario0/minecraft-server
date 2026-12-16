@@ -315,7 +315,7 @@ func (d *daemon) assemble(s start) (err error) {
 	options := supervisor.Options{
 		Dir: p.ServerDir, Command: d.javaCommand, State: d.state, Now: o.now,
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },
-		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Exited: o.exited,
+		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Log: d.log, Exited: o.exited,
 	}
 	if o.startTimeout > 0 {
 		options.StartTimeout = func(bool) time.Duration { return o.startTimeout }

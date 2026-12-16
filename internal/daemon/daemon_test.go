@@ -95,6 +95,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// anyRun lets KillIf force whatever runs.
+func anyRun(supervisor.Snapshot) (bool, error) { return false, nil }
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -259,7 +262,7 @@ func (m *machine) boot() *running {
 	r := &running{Client: api.Dial(m.p.Socket), t: m.t, d: d, stop: cancel, ended: make(chan error, 1)}
 	go func() { r.ended <- d.serve(ctx) }()
 	m.t.Cleanup(func() {
-		d.sup.Kill()
+		d.sup.KillIf(anyRun, nil)
 		r.shutdown()
 		if _, err := os.Stat(filepath.Join(m.p.ServerDir, "two-servers.txt")); err == nil {
 			m.t.Error("there were two servers at once")
@@ -1054,7 +1057,8 @@ func TestForceIsForOneRun(t *testing.T) {
 	m.fake("ignore-stop", "")
 	r := m.boot()
 	seen := r.until("running")
-	must(t, r.d.sup.Kill())
+	_, err := r.d.sup.KillIf(anyRun, nil)
+	must(t, err)
 	r.until("stopped")
 	wantKey(t, r.Kill(t.Context(), api.KillOptions{Started: seen.Started}), "supervisor.not_running")
 	must(t, r.Start(t.Context()))

@@ -375,7 +375,7 @@ func (m *machine) takeOver() (*exec.Cmd, *daemon) {
 	}
 	d, err := open(m.p, "1.2.3", m.o, in)
 	must(t, err)
-	t.Cleanup(func() { d.sup.Kill(); d.ops.close(); d.tasks.Wait(); d.listener.Close(); lock.Close() })
+	t.Cleanup(func() { d.sup.KillIf(anyRun, nil); d.ops.close(); d.tasks.Wait(); d.listener.Close(); lock.Close() })
 	d.sup.Resume()
 	m.learnt()
 	return java, d

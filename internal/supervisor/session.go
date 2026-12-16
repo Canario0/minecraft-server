@@ -172,8 +172,11 @@ func (s *Supervisor) run(ss *session, p *process) {
 	}
 }
 
+// reasoned is an error that people can read in their language.
+type reasoned interface{ Message() i18n.Message }
+
 func reasonOf(err error) i18n.Message {
-	var m interface{ Message() i18n.Message }
+	var m reasoned
 	if errors.As(err, &m) {
 		return m.Message()
 	}
@@ -230,7 +233,7 @@ func (s *Supervisor) command() (name string, args []string, err error) {
 
 // typed makes err translatable if it is not.
 func typed(err error) error {
-	var m interface{ Message() i18n.Message }
+	var m reasoned
 	if errors.As(err, &m) {
 		return err
 	}
@@ -511,7 +514,9 @@ func (s *Supervisor) finish(ss *session, first bool, phase Phase, reason i18n.Me
 	if gaveUp {
 		// Without this, only a restart of this service would bring the crashes
 		// back. It is not worth hiding why the server failed.
-		s.saveGaveUp()
+		if err := s.saveGaveUp(); err != nil {
+			s.o.Log.Printf("cannot save that the server gave up: %v", err)
+		}
 	}
 	for saved := unsaid; ; {
 		in, ended := s.close(ss, saved, phase, reason, gaveUp)
