@@ -45,7 +45,7 @@ func (d *daemon) undoHalfSaves() {
 	for _, r := range fsutil.Recover([]string{d.p.Config, instance.PropertiesPath(d.p.ServerDir)}) {
 		switch {
 		case r.Changed:
-			d.log.Printf("an interrupted save left %s changed since; it is kept, and the old content is in %s", r.Path, r.Kept)
+			d.log.Printf("%s was changed after an interrupted save; it is kept, and the old content is in %s", r.Path, r.Kept)
 			d.record("", actionChanged, r.Kept)
 		case r.Err != nil:
 			d.log.Printf("an interrupted save of %s could not be undone (%v); the old content is in %s", r.Path, r.Err, r.Kept)

@@ -118,7 +118,7 @@ func (d *daemon) learnCommands() {
 	}
 	if n, known := free(); known && n < complete.Memory {
 		// Java could push Minecraft out of memory, or the system into swap.
-		d.log.Printf("not learning the commands of Minecraft %s now: %d MiB are free and %d MiB are needed",
+		d.log.Printf("not learning the commands of Minecraft %s now: %d MiB are free and %d MiB are needed; it tries again at the next start",
 			m.GameVersion, n>>20, complete.Memory>>20)
 		return
 	}
