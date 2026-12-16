@@ -102,11 +102,11 @@ func (m *model) backupText() string {
 	if last == nil {
 		return m.p.T("tui.backup.none")
 	}
-	text := m.p.T("tui.backup.ago", present.Duration(m.now().Sub(last.At), " "))
+	ago := present.Duration(m.now().Sub(last.At), " ")
 	if left := m.st.NextBackup.Sub(m.now()); !m.st.NextBackup.IsZero() && left > 0 {
-		text += m.p.T("tui.backup.next", present.Duration(left, " "))
+		return m.p.T("tui.backup.ago_next", ago, present.Duration(left, " "))
 	}
-	return text
+	return m.p.T("tui.backup.ago", ago)
 }
 
 func (m *model) memoryText() string {

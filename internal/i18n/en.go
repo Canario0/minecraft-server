@@ -836,7 +836,7 @@ var en = map[string]string{
 	"tui.backups.old.many":            "%s old temporary backups",
 	"tui.backup":                      "Backup",
 	"tui.backup.ago":                  "%s ago",
-	"tui.backup.next":                 ", next in %s",
+	"tui.backup.ago_next":             "%s ago, next in %s",
 	"tui.backup.none":                 "none yet",
 	"tui.state.restore":               "Restoring",
 	"tui.state.restore_in":            "Restoring in %s s",

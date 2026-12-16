@@ -56,6 +56,7 @@ type (
 		err  error
 	}
 	keptMsg struct {
+		id   string
 		info backup.Info
 		err  error
 	}
@@ -104,13 +105,17 @@ func (s *backupsScreen) reload(m *model) tea.Cmd {
 
 func (s *backupsScreen) fetch(m *model, q backup.Query) tea.Cmd {
 	s.asking = true
-	gen, ctx, b := s.gen, m.ctx, m.b
-	return func() tea.Msg {
-		call, cancel := context.WithTimeout(ctx, backupCall)
-		defer cancel()
-		list, err := b.Backups(call, q)
+	gen, b := s.gen, m.b
+	return m.inService(func(ctx context.Context) tea.Msg {
+		list, err := b.Backups(ctx, q)
 		return backupsMsg{gen, q, list, err}
-	}
+	})
+}
+
+// notFound reports whether the backup that was asked about is not there any more.
+func notFound(err error) bool {
+	e, ok := errors.AsType[*api.Error](err)
+	return ok && len(e.Msgs) > 0 && e.Msgs[0].Key == "backup.not_found"
 }
 
 func (s *backupsScreen) update(m *model, msg tea.Msg) tea.Cmd {
@@ -136,6 +141,9 @@ func (s *backupsScreen) got(m *model, msg backupsMsg) tea.Cmd {
 	s.asking = false
 	if msg.err != nil {
 		s.err = msg.err
+		if notFound(msg.err) && s.loaded && (msg.q.Before != "" || msg.q.After != "") { // the row that is the cursor is gone
+			return s.reload(m)
+		}
 		return nil
 	}
 	s.err = nil
@@ -146,14 +154,14 @@ func (s *backupsScreen) got(m *model, msg backupsMsg) tea.Cmd {
 	case msg.q.Before != "":
 		s.rows = append(s.rows, items...)
 		s.more = page.More && len(items) > 0
-		if drop := len(s.rows) - backupWindow; drop > 0 {
+		if drop := min(len(s.rows)-backupWindow, max(s.at(), 0)); drop > 0 { // the focus stays
 			s.rows, s.top = slices.Clone(s.rows[drop:]), false
 		}
 	case msg.q.After != "":
 		s.rows = append(slices.Clone(items), s.rows...)
 		s.top = len(items) < backup.MaxPage
-		if drop := len(s.rows) - backupWindow; drop > 0 {
-			s.rows, s.more = s.rows[:backupWindow], true
+		if keep := max(backupWindow, s.at()+1); len(s.rows) > keep {
+			s.rows, s.more = s.rows[:keep], true
 		}
 	default:
 		s.rows, s.top, s.more = slices.Clone(items), true, page.More
@@ -171,20 +179,12 @@ func (s *backupsScreen) near(m *model) tea.Cmd {
 	}
 	i := s.at()
 	switch {
-	case s.more && (i >= len(s.rows)-backupNear || s.focus == s.lastShown()):
+	case s.more && i >= len(s.rows)-backupNear:
 		return s.fetch(m, backup.Query{Before: s.rows[len(s.rows)-1].ID, Limit: backup.MaxPage})
 	case !s.top && i < backupNear:
 		return s.fetch(m, backup.Query{After: s.rows[0].ID, Limit: backup.MaxPage})
 	}
 	return nil
-}
-
-// lastShown is the ID of the row that is shown the last.
-func (s *backupsScreen) lastShown() string {
-	if order := s.order(); len(order) > 0 {
-		return order[len(order)-1].ID
-	}
-	return ""
 }
 
 // at is where the focus is among the rows, newest first.
@@ -381,12 +381,23 @@ func (s *backupsScreen) keep(m *model, id string) tea.Cmd {
 	b := m.b
 	return m.inService(func(ctx context.Context) tea.Msg {
 		info, err := b.KeepBackup(ctx, id)
-		return keptMsg{info, err}
+		return keptMsg{id, info, err}
 	})
 }
 
+// gone is for a backup that another client has deleted: it is dropped, and the list is
+// read again.
+func (s *backupsScreen) gone(m *model, id string, err error) tea.Cmd {
+	m.fail(err)
+	s.drop(id)
+	return s.reload(m)
+}
+
 func (s *backupsScreen) kept(m *model, msg keptMsg) tea.Cmd {
-	if msg.err != nil {
+	switch {
+	case notFound(msg.err):
+		return s.gone(m, msg.id, msg.err)
+	case msg.err != nil:
 		m.fail(msg.err)
 		return nil
 	}
@@ -404,7 +415,10 @@ func (s *backupsScreen) remove(m *model, id string) tea.Cmd {
 }
 
 func (s *backupsScreen) deleted(m *model, msg deletedMsg) tea.Cmd {
-	if msg.err != nil {
+	switch {
+	case notFound(msg.err):
+		return s.gone(m, msg.id, msg.err)
+	case msg.err != nil:
 		m.fail(msg.err)
 		return nil
 	}
@@ -412,19 +426,28 @@ func (s *backupsScreen) deleted(m *model, msg deletedMsg) tea.Cmd {
 	if !ok {
 		return nil
 	}
-	order, i := s.index()
-	s.rows = slices.DeleteFunc(s.rows, func(b backup.Info) bool { return b.ID == msg.id })
-	s.count(info, -1)
-	if rest := slices.DeleteFunc(slices.Clone(order), func(b backup.Info) bool { return b.ID == msg.id }); len(rest) > 0 {
-		s.focus = rest[min(i, len(rest)-1)].ID
-	} else {
-		s.focus = ""
-	}
+	s.drop(msg.id)
 	say := m.good(m.p.T("tui.backups.deleted", m.whenAt(info.Created)))
 	if len(s.rows) == 0 && s.more && !s.asking {
 		return tea.Batch(say, s.reload(m))
 	}
 	return say
+}
+
+// drop takes a backup out of the rows, and the focus goes to the one next to it.
+func (s *backupsScreen) drop(id string) {
+	info, ok := s.find(id)
+	if !ok {
+		return
+	}
+	order, i := s.index()
+	s.rows = slices.DeleteFunc(s.rows, func(b backup.Info) bool { return b.ID == id })
+	s.count(info, -1)
+	if rest := slices.DeleteFunc(slices.Clone(order), func(b backup.Info) bool { return b.ID == id }); len(rest) > 0 {
+		s.focus = rest[min(i, len(rest)-1)].ID
+	} else {
+		s.focus = ""
+	}
 }
 
 // count adds n backups like b to the totals.
@@ -524,17 +547,14 @@ func (r *backupRun) next(*model) dialog { return r }
 
 func (r *backupRun) sheet(m *model) sheet {
 	if r.over {
-		return r.ended(m)
+		e := r.ending(m)
+		return endedSheet(m, &e)
 	}
 	s := sheet{id: "backup " + r.id, title: m.p.T("tui.backups.making"), closes: m.p.T("tui.popup.hide")}
 	hide := button{label: m.p.T("tui.button.hide"), press: func(m *model) tea.Cmd { m.close(); return nil }}
 	s.buttons = []button{hide}
 	if r.note != "" {
-		note := para{text: r.note, style: m.look.yellow.Render}
-		if r.noted {
-			note.style = m.look.red.Render
-		}
-		s.text = append(s.text, note)
+		s.text = append(s.text, m.notePara(r.note, r.noted))
 	}
 	s.text = append(s.text, para{})
 	if !m.online() {
@@ -554,19 +574,6 @@ func (r *backupRun) sheet(m *model) sheet {
 	} else {
 		s.foot = m.p.T("tui.follow.hidden")
 	}
-	return s
-}
-
-func (r *backupRun) ended(m *model) sheet {
-	e := r.ending(m)
-	s := sheet{id: "ended", title: e.title, brief: !e.stays, buttons: []button{closing(m)}}
-	mark := m.look.green.Render("✓")
-	if e.danger {
-		mark = m.look.red.Render("✗")
-	} else if e.stays {
-		mark = m.look.yellow.Render("!")
-	}
-	s.text = []para{{mark: mark, text: e.text}, {}}
 	return s
 }
 
@@ -596,27 +603,15 @@ func (r *backupRun) madeText(m *model) string {
 
 func (r *backupRun) cancel(m *model) tea.Cmd {
 	r.cancelling, r.note, r.noted = true, "", false
-	ctx, b, id := m.ctx, m.b, r.id
-	return func() tea.Msg {
-		call, stop := context.WithTimeout(ctx, cancelLimit)
-		defer stop()
-		return backupCancelMsg{r, b.Cancel(call, id)}
-	}
+	return m.askCancel(r.id, func(err error) tea.Msg { return backupCancelMsg{r, err} })
 }
 
 // cancelled is for the answer to the request to cancel. If it went well, the end of the
 // backup says so.
 func (r *backupRun) cancelled(m *model, err error) {
-	if err == nil || r.over {
-		return
-	}
-	r.cancelling = false
-	switch err {
-	case api.ErrOtherOperation: // it has just ended
-	case api.ErrTooLate:
-		r.note = m.p.T("tui.follow.too_late")
-	default:
-		r.note, r.noted = m.p.T("tui.follow.unknown"), true
+	if err != nil && !r.over {
+		r.cancelling = false
+		r.note, r.noted = m.cancelNote(err)
 	}
 }
 
@@ -784,25 +779,25 @@ func (s *backupsScreen) view(m *model, w, h int) (title string, b block) {
 	if line {
 		room--
 	}
-	top, pie := s.above(m, w), s.pie(m, w)
-	if room-len(top.rows) < 4 || room-len(top.rows)-1 < 3 { // the backups matter more than the line under them
-		pie = ""
+	top, schedule := s.above(m, w), s.schedule(m, w)
+	if room-len(top.rows) < 4 { // the backups matter more than the line under them
+		schedule = ""
 	}
 	listRows := room - len(top.rows)
-	if pie != "" {
+	if schedule != "" {
 		listRows--
 	}
 	if listRows < 3 {
-		top.crop(max(0, room-3-btoi(pie != "")))
-		listRows = room - len(top.rows) - btoi(pie != "")
+		top.crop(max(0, room-3-btoi(schedule != "")))
+		listRows = room - len(top.rows) - btoi(schedule != "")
 	}
 	s.page = max(1, listRows-2)
 	b.place(top, 0)
 	if listRows > 0 {
 		b.place(m.scrolled(s.lines(m, w), listRows, &s.scroll), 0)
 	}
-	if pie != "" {
-		b.add(m.look.dim.Render(pie))
+	if schedule != "" {
+		b.add(m.look.dim.Render(schedule))
 	}
 	for len(b.rows) < h-len(foot.rows)-btoi(line) && !m.snug() { // the buttons at the foot of the box
 		b.add("")
@@ -828,6 +823,9 @@ func (s *backupsScreen) above(m *model, w int) (b block) {
 		said = s.why
 		m.marked(&b, m.look.red.Render("✗"), s.why, w)
 	}
+	if s.err != nil { // the page that was asked for last
+		m.marked(&b, m.look.red.Render("✗"), sentence(m.explain(s.err)), w)
+	}
 	for _, p := range s.list.Problem {
 		if text := sentence(plain(m.p.M(p))); text != said {
 			m.marked(&b, m.look.yellow.Render("!"), text, w)
@@ -839,8 +837,8 @@ func (s *backupsScreen) above(m *model, w int) (b block) {
 	return b
 }
 
-// pie is how often they are made, and when is the next one.
-func (s *backupsScreen) pie(m *model, w int) string {
+// schedule is how often they are made, and when is the next one.
+func (s *backupsScreen) schedule(m *model, w int) string {
 	l := s.list
 	if l.Every == 0 {
 		return fit(m.p.T("tui.backups.off"), w)

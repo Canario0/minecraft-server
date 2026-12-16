@@ -100,6 +100,8 @@ func (s *service) Backups(_ context.Context, q backup.Query) (api.BackupList, er
 	}
 	from, to := 0, min(limit, len(f.items))
 	switch {
+	case q.Before != "" && f.index(q.Before) < 0, q.After != "" && f.index(q.After) < 0:
+		return api.BackupList{}, api.Fail(404, "backup.not_found", q.Before+q.After)
 	case q.Before != "":
 		from = f.index(q.Before) + 1
 		to = min(from+limit, len(f.items))
@@ -146,6 +148,9 @@ func (s *service) DeleteBackup(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.backs()
+	if f.index(id) < 0 {
+		return api.Fail(404, "backup.not_found", id)
+	}
 	f.items = slices.DeleteFunc(f.items, func(b backup.Info) bool { return b.ID == id })
 	return nil
 }
@@ -558,4 +563,58 @@ func sheetText(m *model) string {
 		words = append(words, p.text)
 	}
 	return strings.Join(words, " ")
+}
+
+// What another client deletes is dropped when it turns out not to be there: keeping or
+// deleting it, or asking for the page after it.
+func TestABackupThatIsGone(t *testing.T) {
+	t.Parallel()
+	gone := func(s *service, id string) {
+		s.withBackups(func(f *backupsFake) {
+			f.items = slices.DeleteFunc(f.items, func(b backup.Info) bool { return b.ID == id })
+		})
+	}
+	for _, action := range []string{"keep", "delete"} {
+		s := newService()
+		s.backs().items = someBackups(4, backup.Automatic)
+		ghost := s.backs().items[1].ID
+		r := inBackups(t, s, "en", 80, 24)
+		gone(s, ghost)
+		r.keys("down")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.until("the menu", func() bool { return r.m.popup != nil })
+		r.pass(time.Second)
+		if action == "keep" {
+			r.keys("down")
+			r.pass(time.Second)
+			r.keys("enter")
+		} else {
+			r.keys("down", "down")
+			r.pass(time.Second)
+			r.keys("enter")
+			r.pass(time.Second)
+			r.keys("right")
+			r.pass(time.Second)
+			r.keys("enter")
+		}
+		r.until(action+": dropped", func() bool {
+			_, there := r.m.backups.find(ghost)
+			return !there && len(r.m.backups.rows) == 3 && !r.m.backups.asking
+		})
+		r.shows("there is no backup")
+	}
+
+	s := newService()
+	s.backs().items = someBackups(80, backup.Automatic)
+	ghost := s.backs().items[49].ID
+	r := inBackups(t, s, "en", 80, 24)
+	gone(s, ghost)
+	for range 46 {
+		r.keys("down")
+	}
+	r.until("read again", func() bool {
+		_, there := r.m.backups.find(ghost)
+		return !there && len(r.m.backups.rows) >= 50 && !r.m.backups.asking && r.m.backups.err == nil
+	})
 }
