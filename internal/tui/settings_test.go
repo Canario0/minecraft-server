@@ -41,6 +41,7 @@ type settingsFake struct {
 func exampleSettings() *settingsFake {
 	values := map[string]string{
 		"server.memory": "6G", "server.stop_timeout": "1m", "server.warn_players": "10s",
+		"backups.every": "24h", "backups.keep_automatic": "3", "backups.keep_before_change": "3", "backups.warn_players": "30s", "backups.stop_server": "false",
 		"max-players": "20", "white-list": "true", "motd": "El server de Pepe", "difficulty": "easy", "gamemode": "survival",
 		"server-port": "25565", "online-mode": "true", "view-distance": "10", "simulation-distance": "10",
 		"ui.language": "auto", "ui.mouse": "true",
@@ -280,12 +281,12 @@ func TestSettingsTab80x24(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
 		"en": {"1 Summary   2 Console   3 Settings", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
-			"Minecraft", "Max players", "‹ 20 ›", "Invite only (whitelist)", "☑", "enforced: whoever is not on the list is kicked out",
-			"Server list message", "El server de Pepe", "‹ Easy ›", "‹ Survival ›", "Check accounts with Mojang (online-mode)", "Performance",
+			"Backups", "Backup every", "‹ 24h ›", "Stop the server for automatic backups",
+			"Minecraft", "Max players", "‹ 20 ›",
 			"↑↓ move", "←→ change", "Ctrl+C quit"},
 		"es": {"1 Resumen   2 Consola   3 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
-			"Minecraft", "Jugadores máximos", "Solo con invitación (whitelist)", "obligatoria: quien no está en la lista es expulsado",
-			"Mensaje de la lista de servidores", "‹ Fácil ›", "‹ Supervivencia ›", "Comprobar cuentas con Mojang (online-mode)", "Rendimiento",
+			"Backups", "Hacer un backup cada", "‹ 24h ›", "Parar el servidor en los automáticos",
+			"Minecraft", "Jugadores máximos",
 			"↑↓ mover", "←→ cambiar", "Ctrl+C salir"},
 	} {
 		r := inSettings(t, newService(), lang, 80, 24)
@@ -321,17 +322,17 @@ func TestSettingsTab80x24(t *testing.T) {
 			}
 		}
 
-		// Without the note of the whitelist all of it fits.
+		// Without the note of the whitelist, and with room, all of it fits.
 		s := newService()
 		s.settings(func(f *settingsFake) { f.item("white-list").Value = "false" })
-		r = inSettings(t, s, lang, 80, 24)
+		r = inSettings(t, s, lang, 80, 40)
 		if text := r.text(); strings.Contains(text, "↑ ") || strings.Contains(text, "↓ "+map[string]string{"en": "more", "es": "hay"}[lang]) {
 			t.Errorf("%s: it does not all fit\n%s", lang, text)
 		}
 		for _, it := range settings.Catalog {
 			r.shows(r.m.p.T(it.Label), r.m.p.T(settings.GroupLabel(it.Group)))
 		}
-		r.fits(80, 24)
+		r.fits(80, 40)
 	}
 }
 
@@ -536,7 +537,7 @@ func TestReadDuringASave(t *testing.T) {
 func TestConflict(t *testing.T) {
 	t.Parallel()
 	s := newService()
-	r := inSettings(t, s, "es", 80, 24)
+	r := inSettings(t, s, "es", 80, 40) // all the settings in view
 	r.toSetting("motd")
 	r.keys("enter")
 	r.types(" y Ana")
@@ -1627,7 +1628,7 @@ func TestPageThroughSettings(t *testing.T) {
 func TestClickLeavesTheButtons(t *testing.T) {
 	t.Parallel()
 	s := newService()
-	r := inSettings(t, s, "en", 80, 24)
+	r := inSettings(t, s, "en", 80, 40) // all the settings in view
 	r.toSetting("difficulty")
 	r.keys("right")
 	r.toButton(saveButton)
@@ -1782,5 +1783,20 @@ func TestTextSettingTakesTyping(t *testing.T) {
 	r.keys("x", "down")
 	if got := r.m.settings.draft["motd"]; got != "El server de Pepex" || r.m.settings.focus == "motd" {
 		t.Errorf("↓: draft %q, focus %s", got, r.m.settings.focus)
+	}
+}
+
+func TestBackupDurationsStep(t *testing.T) {
+	for _, tt := range []struct {
+		key, now string
+		dir      int
+		want     string
+	}{
+		{"backups.every", "24h", 1, "48h"}, {"backups.every", "24h", -1, "12h"}, {"backups.every", "1h", -1, "0s"},
+		{"backups.every", "168h", 1, ""}, {"backups.warn_players", "30s", 1, "1m"},
+	} {
+		if got := nextDuration(tt.key, tt.now, tt.dir); got != tt.want {
+			t.Errorf("%s %s %d: %q, want %q", tt.key, tt.now, tt.dir, got, tt.want)
+		}
 	}
 }

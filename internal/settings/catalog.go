@@ -39,6 +39,7 @@ const maxText = 120
 // The groups in which the settings are shown, in this order.
 const (
 	Server      = "server"      // what mcsctl does with Minecraft
+	Backups     = "backups"     // copies of the world and the settings
 	Minecraft   = "minecraft"   // what the game does with its players
 	Performance = "performance" // what costs the machine work
 	Interface   = "interface"   // how mcsctl looks
@@ -65,6 +66,13 @@ var Catalog = []Item{
 	{Key: "server.memory", File: Config, Group: Server, Kind: Size, Restart: true},
 	{Key: "server.stop_timeout", File: Config, Group: Server, Kind: Duration},
 	{Key: "server.warn_players", File: Config, Group: Server, Kind: Duration},
+
+	// backups.dir is not here: moving the folder needs sudo, so it is changed with config set or config edit.
+	{Key: "backups.every", File: Config, Group: Backups, Kind: Duration},
+	{Key: "backups.keep_automatic", File: Config, Group: Backups, Kind: Int, Min: 1, Max: 100},
+	{Key: "backups.keep_before_change", File: Config, Group: Backups, Kind: Int, Min: 1, Max: 100},
+	{Key: "backups.warn_players", File: Config, Group: Backups, Kind: Duration},
+	{Key: "backups.stop_server", File: Config, Group: Backups, Kind: Bool},
 
 	{Key: "max-players", File: Properties, Group: Minecraft, Kind: Int, Min: 1, Max: 1000, Restart: true, Default: "20"},
 	// Turning it on also turns on enforce-whitelist, unless the person has asked for it otherwise: see instance.Companions.

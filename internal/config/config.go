@@ -197,7 +197,7 @@ func validate(c Config) error {
 	}{
 		{"server.stop_timeout", c.Server.StopTimeout, time.Second},
 		{"server.warn_players", c.Server.WarnPlayers, 0}, // 0 disables the warning
-		{"backups.every", c.Backups.Every, time.Second},
+		{"backups.every", c.Backups.Every, 0},            // 0 turns automatic backups off
 		{"backups.warn_players", c.Backups.WarnPlayers, 0},
 		{"updates.check_every", c.Updates.CheckEvery, time.Second},
 	} {
@@ -214,8 +214,8 @@ func validate(c Config) error {
 		v    int
 		min  int
 	}{
-		{"backups.keep_automatic", c.Backups.KeepAutomatic, 0},
-		{"backups.keep_before_change", c.Backups.KeepBeforeChange, 0},
+		{"backups.keep_automatic", c.Backups.KeepAutomatic, 1},
+		{"backups.keep_before_change", c.Backups.KeepBeforeChange, 1},
 		{"logs.keep_days", c.Logs.KeepDays, 0}, // 0 disables log cleanup
 	} {
 		if n.v < n.min {
@@ -308,11 +308,27 @@ stop_timeout = %s
 # Before a stop or a restart, if somebody is playing. "0s" does not warn.
 warn_players = %s
 
+[backups]
+# Automatic backups: "0s" turns them off.
+every = %s
+# How many automatic backups are kept, and how many of those made before a change.
+keep_automatic = %d
+keep_before_change = %d
+# Before an automatic backup, if somebody is playing. "0s" does not warn.
+warn_players = %s
+# Stop the server for an automatic backup, instead of backing it up while it runs.
+stop_server = %t
+# Where the backups are. The service runs as its own user, so changing it needs
+# sudo, and the new folder must be writable by that user.
+# dir = "/var/lib/mcsctl/backups"
+
 [ui]
 language = %s # auto, en, es
 mouse = %t
 `,
 		tomlString(c.Server.Memory), tomlString(FormatDuration(c.Server.StopTimeout)), tomlString(FormatDuration(c.Server.WarnPlayers)),
+		tomlString(FormatDuration(c.Backups.Every)), c.Backups.KeepAutomatic, c.Backups.KeepBeforeChange,
+		tomlString(FormatDuration(c.Backups.WarnPlayers)), c.Backups.StopServer,
 		tomlString(c.UI.Language), c.UI.Mouse)
 }
 

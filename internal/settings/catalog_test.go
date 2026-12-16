@@ -16,6 +16,7 @@ func TestCatalog(t *testing.T) {
 	}
 	want := []string{
 		"server.memory", "server.stop_timeout", "server.warn_players",
+		"backups.every", "backups.keep_automatic", "backups.keep_before_change", "backups.warn_players", "backups.stop_server",
 		"max-players", "white-list", "motd", "difficulty", "gamemode", "server-port", "online-mode",
 		"view-distance", "simulation-distance",
 		"ui.language", "ui.mouse",
@@ -29,7 +30,7 @@ func TestCatalog(t *testing.T) {
 			groups = append(groups, it.Group)
 		}
 	}
-	if want := []string{Server, Minecraft, Performance, Interface}; !slices.Equal(groups, want) {
+	if want := []string{Server, Backups, Minecraft, Performance, Interface}; !slices.Equal(groups, want) {
 		t.Errorf("groups %v, want %v, each one together", groups, want)
 	}
 	for key, value := range map[string]string{"simulation-distance": "10", "online-mode": "true"} {
@@ -83,7 +84,7 @@ func TestCatalog(t *testing.T) {
 			}
 		}
 	}
-	if _, ok := Find("backups.every"); ok {
+	if _, ok := Find("updates.mode"); ok {
 		t.Error("a setting of a later version")
 	}
 	if _, ok := Find("pvp"); ok {
@@ -98,6 +99,44 @@ func check(t *testing.T, key, value string) error {
 		t.Fatalf("no %s", key)
 	}
 	return it.Check(value)
+}
+
+func TestBackupsGroup(t *testing.T) {
+	var groups []string
+	for _, it := range Catalog {
+		if len(groups) == 0 || groups[len(groups)-1] != it.Group {
+			groups = append(groups, it.Group)
+		}
+	}
+	if want := []string{"server", "backups", "minecraft", "performance", "interface"}; !slices.Equal(groups, want) {
+		t.Errorf("groups %v, want %v", groups, want)
+	}
+	if _, ok := Find("backups.dir"); ok {
+		t.Error("backups.dir is not in the catalog")
+	}
+	for _, key := range []string{"backups.keep_automatic", "backups.keep_before_change"} {
+		for v, ok := range map[string]bool{"0": false, "1": true, "100": true, "101": false} {
+			if err := check(t, key, v); (err == nil) != ok {
+				t.Errorf("%s=%s: %v", key, v, err)
+			}
+		}
+	}
+	for _, key := range []string{"backups.every", "backups.warn_players"} {
+		if err := check(t, key, "0s"); err != nil {
+			t.Errorf("%s=0s: %v", key, err)
+		}
+		if err := check(t, key, "500ms"); err == nil {
+			t.Errorf("%s=500ms accepted", key)
+		}
+	}
+	if err := check(t, "backups.stop_server", "maybe"); err == nil {
+		t.Error("maybe accepted")
+	}
+	for _, it := range Catalog {
+		if it.Group == Backups && it.Restart {
+			t.Errorf("%s asks for a restart", it.Key)
+		}
+	}
 }
 
 func TestCheck(t *testing.T) {

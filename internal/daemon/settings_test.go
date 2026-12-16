@@ -154,7 +154,7 @@ func TestSettingsAPI(t *testing.T) {
 
 	wantCode(t, r.set("max-players", "0"), 400, "settings.bad_number")
 	wantCode(t, r.set("nope", "1"), 400, "settings.unknown")
-	wantCode(t, r.set("backups.every", "1h"), 400, "config.not_yet")
+	wantCode(t, r.set("updates.mode", "auto"), 400, "config.not_yet")
 	if m.properties() != beforeProps {
 		t.Error("server.properties changed")
 	}
@@ -209,7 +209,7 @@ func TestSettingsWithoutServer(t *testing.T) {
 	m.writeConfig(commented)
 	r := m.boot()
 	s := r.settings()
-	if s.Properties != "" || len(s.Items) != 5 || values(s)["ui.language"] != "en" {
+	if s.Properties != "" || len(s.Items) != 10 || values(s)["ui.language"] != "en" {
 		t.Errorf("%+v", s)
 	}
 	wantKey(t, r.set("max-players", "10"), "daemon.not_configured")
