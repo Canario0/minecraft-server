@@ -275,6 +275,9 @@ var es = map[string]string{
 	"backup.no_manifest":    "%s no es un backup hecho por mcsctl: no tiene mcsctl-backup.json",
 	"backup.no_level_dat":   "el backup %s no tiene mundo: falta %s",
 	"backup.dir_not_empty":  "no se puede extraer el backup en %s porque no está vacía",
+	"backup.disk_full":      "no queda espacio en %s para el backup",
+	"backup.bad_id":         "%s no es el ID de un backup",
+	"backup.not_found":      "no existe el backup %s",
 
 	"setup.eula":                "para crear un servidor tienes que aceptar la EULA de Minecraft, https://aka.ms/MinecraftEULA; si la aceptas, añade --accept-eula",
 	"setup.loader":              "%s no es un tipo de servidor que mcsctl sepa instalar; tiene: %s",
