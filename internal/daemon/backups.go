@@ -50,11 +50,11 @@ func brief(info backup.Info) *api.BackupBrief {
 
 // backupsDir maps the default folder into the state folder: the same path in production.
 func (d *daemon) backupsDir() (dir string, own bool) {
-	dir = d.settings.current().Backups.Dir
-	if dir == config.Default().Backups.Dir {
+	dir = filepath.Clean(d.settings.current().Backups.Dir)
+	if dir == filepath.Clean(config.Default().Backups.Dir) {
 		return filepath.Join(d.p.StateDir, "backups"), false
 	}
-	return filepath.Clean(dir), true
+	return dir, true
 }
 
 // backupFolder is the folder of backups, or why none can be written there (D6). An own
@@ -619,6 +619,8 @@ func backupError(err error) error {
 		return &api.Error{Code: http.StatusNotFound, Msgs: []i18n.Message{e.Msg}}
 	case "backup.bad_id", "backup.two_cursors":
 		return &api.Error{Code: http.StatusBadRequest, Msgs: []i18n.Message{e.Msg}}
+	case "backup.cannot_read", "backup.cannot_extract":
+		return &api.Error{Code: http.StatusInternalServerError, Msgs: []i18n.Message{e.Msg}}
 	}
 	return err
 }

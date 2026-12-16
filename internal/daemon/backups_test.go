@@ -1038,3 +1038,25 @@ func TestSaved(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultBackupsDirWithASlash(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig("[backups]\ndir = \"/var/lib/mcsctl/backups/\"\n")
+	r := m.boot()
+	if dir, own := r.d.backupsDir(); own || dir != m.backupsDir() {
+		t.Errorf("got %q, own %v", dir, own)
+	}
+}
+
+func TestBackupReadErrorIs500(t *testing.T) {
+	t.Parallel()
+	for key, code := range map[string]int{
+		"backup.cannot_read":    500,
+		"backup.cannot_extract": 500,
+		"backup.not_found":      404,
+		"backup.bad_id":         400,
+	} {
+		wantCode(t, backupError(&backup.Error{Msg: i18n.Message{Key: key}}), code, key)
+	}
+}
