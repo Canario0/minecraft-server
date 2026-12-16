@@ -18,7 +18,7 @@ func TestErrorsSayNoSystemText(t *testing.T) {
 	_, writeErr := backup.Write(t.Context(), io.Discard, backup.Source{Dir: missing, World: "world"}, backup.Info{}, nil, nil)
 	_, measureErr := backup.Measure(t.Context(), backup.Source{Dir: missing})
 	_, verifyErr := backup.Verify(t.Context(), filepath.Join(missing, "x.tar.gz"), backup.Info{})
-	extractErr := backup.Extract(t.Context(), filepath.Join(missing, "x.tar.gz"), missing, nil)
+	extractErr := backup.Extract(t.Context(), filepath.Join(missing, "x.tar.gz"), missing, -1, nil)
 	for name, err := range map[string]error{"Write": writeErr, "Measure": measureErr, "Verify": verifyErr, "Extract": extractErr} {
 		if err == nil {
 			t.Fatalf("%s: no error", name)

@@ -288,7 +288,7 @@ func TestLinkOutsideFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := Extract(t.Context(), path, out, nil); err != nil {
+	if err := Extract(t.Context(), path, out, -1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if target, err := os.Readlink(filepath.Join(out, "a")); err != nil || target != "sub/b" {
@@ -339,7 +339,7 @@ func TestFileChangesDuringCopy(t *testing.T) {
 			t.Fatalf("Content %d, want %d", info.Content, want)
 		}
 		out := t.TempDir()
-		if err := Extract(t.Context(), path, out, nil); err != nil {
+		if err := Extract(t.Context(), path, out, -1, nil); err != nil {
 			t.Fatal(err)
 		}
 		if got := read(t, filepath.Join(out, p)); got != "player and more" {
@@ -406,7 +406,7 @@ func TestFileShrinksDuringCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := Extract(t.Context(), path, out, nil); err != nil {
+	if err := Extract(t.Context(), path, out, -1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, filepath.Join(out, p)); got != "01234" {
@@ -480,7 +480,7 @@ func TestCancelled(t *testing.T) {
 	if _, err := Verify(ctx, path, Info{World: "world"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Verify: %v, want context.Canceled", err)
 	}
-	if err := Extract(ctx, path, t.TempDir(), nil); !errors.Is(err, context.Canceled) {
+	if err := Extract(ctx, path, t.TempDir(), -1, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Extract: %v, want context.Canceled", err)
 	}
 	if _, err := Measure(ctx, Source{Dir: dir}); !errors.Is(err, context.Canceled) {
@@ -493,5 +493,138 @@ func TestKindTemporary(t *testing.T) {
 		if k.Temporary() != want {
 			t.Errorf("%s.Temporary() = %v", k, !want)
 		}
+	}
+}
+
+// archiveHooked is archive with a hook just before each file or folder is opened.
+func archiveHooked(t *testing.T, src Source, beforeOpen func(string)) (string, Info, error) {
+	t.Helper()
+	var buf bytes.Buffer
+	info, err := write(t.Context(), &buf, src, someInfo, nil, nil, beforeOpen)
+	if err != nil {
+		return "", info, err
+	}
+	return gzipped(t, buf.Bytes()), info, nil
+}
+
+func TestFileVanishesBeforeItIsOpened(t *testing.T) {
+	dir := tree(t, map[string]string{"world/level.dat": "level", "b.txt": "b"})
+	path, info, err := archiveHooked(t, Source{Dir: dir, World: "world"}, func(rel string) {
+		if rel == "b.txt" {
+			if err := os.Remove(filepath.Join(dir, "b.txt")); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(fileNames(t, path), "b.txt") {
+		t.Fatal("b.txt is in the archive")
+	}
+	if !slices.Equal(info.Unsteady, []string{"b.txt"}) {
+		t.Fatalf("Unsteady %q, want b.txt", info.Unsteady)
+	}
+}
+
+// os.Root follows a link in the last part of a name even with O_NOFOLLOW, so a file
+// swapped for a link after Lstat must be noticed by what is opened.
+func TestFileSwappedForALink(t *testing.T) {
+	secret := tree(t, map[string]string{"s": "secret"})
+	for name, target := range map[string]string{
+		"inside":  "../level.dat",
+		"outside": filepath.Join(secret, "s"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			const p = "world/playerdata/p.dat"
+			dir := tree(t, map[string]string{"world/level.dat": "level", p: "player"})
+			path, info, err := archiveHooked(t, Source{Dir: dir, World: "world"}, func(rel string) {
+				if rel == p {
+					full := filepath.Join(dir, p)
+					if fi, err := os.Lstat(full); err == nil && fi.Mode().IsRegular() {
+						if err := os.Remove(full); err != nil {
+							t.Error(err)
+						}
+						if err := os.Symlink(target, full); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+			})
+			if err != nil {
+				t.Fatalf("%v (%v)", err, errors.Unwrap(err))
+			}
+			for _, e := range entries(t, path) {
+				if e.hdr.Name == p || bytes.Contains(e.data, []byte("secret")) {
+					t.Fatalf("entry %s (%q) is in the archive", e.hdr.Name, e.data)
+				}
+			}
+			if !slices.Equal(info.Unsteady, []string{p}) {
+				t.Fatalf("Unsteady %q, want %s", info.Unsteady, p)
+			}
+		})
+	}
+}
+
+func TestFolderSwappedForALink(t *testing.T) {
+	dir := tree(t, map[string]string{"world/level.dat": "level", "world/sub/x": "x", "mods/a.jar": "a"})
+	path, info, err := archiveHooked(t, Source{Dir: dir, World: "world"}, func(rel string) {
+		if rel == "world/sub" {
+			full := filepath.Join(dir, "world", "sub")
+			if err := os.RemoveAll(full); err != nil {
+				t.Error(err)
+			}
+			if err := os.Symlink("../mods", full); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range fileNames(t, path) {
+		if strings.HasPrefix(name, "world/sub/") {
+			t.Fatalf("%s is in the archive: the walk went into the link", name)
+		}
+	}
+	if !slices.Equal(info.Unsteady, []string{"world/sub"}) {
+		t.Fatalf("Unsteady %q, want world/sub", info.Unsteady)
+	}
+}
+
+// A link is inside if where it goes, worked out from its folder, is inside the folder of
+// the server; it is kept cleaned. Absolute targets count by the real path too.
+func TestLinksAreKeptCleaned(t *testing.T) {
+	real := tree(t, map[string]string{"world/level.dat": "level", "y": "y", "sub/z": "z"})
+	if err := os.Symlink("sub/../y", filepath.Join(real, "x")); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(resolved, "sub", "z"), filepath.Join(real, "world", "z")); err != nil {
+		t.Fatal(err)
+	}
+	// The server folder through a link of its own, so its absolute path is not the real one.
+	via := filepath.Join(t.TempDir(), "server")
+	if err := os.Symlink(real, via); err != nil {
+		t.Fatal(err)
+	}
+	path, _, err := archive(t, Source{Dir: via, World: "world"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	if err := Extract(t.Context(), path, out, -1, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"x": "y", "world/z": "../sub/z"} {
+		if got, err := os.Readlink(filepath.Join(out, name)); err != nil || got != want {
+			t.Errorf("%s links to %q, %v; want %q", name, got, err, want)
+		}
+	}
+	if read(t, filepath.Join(out, "world", "z")) != "z" {
+		t.Fatal("world/z does not lead to sub/z")
 	}
 }

@@ -32,7 +32,7 @@ func Measure(ctx context.Context, src Source) (int64, error) {
 	}
 	defer w.root.Close()
 	var total int64
-	err = w.walk(".", func(rel string, fi fs.FileInfo) error {
+	err = w.walk(".", nil, func(rel string, fi fs.FileInfo) error {
 		switch {
 		case fi.Mode().IsRegular():
 			total += fi.Size()
@@ -49,13 +49,21 @@ func Measure(ctx context.Context, src Source) (int64, error) {
 // Write writes the tar of src to w, then info as ArchiveManifest, with its Content and
 // Unsteady filled. copied, nil in production, runs after each file is copied.
 //
-// It reads src.Dir through an os.Root, so nothing outside it is read even if a folder is
-// swapped for a link meanwhile. A file is opened only if it is regular, with O_NOFOLLOW
-// and O_NONBLOCK, so a FIFO never blocks it. A file whose size, time or identity changed
-// while it was copied is added again at the end, where it wins when the archive is
-// extracted, up to retries more times; then it is named in Unsteady. To stop it midway,
-// cancel ctx or fail a write to w: it returns at once, and w holds a part of a tar.
+// It reads src.Dir through an os.Root, so nothing outside it is read even if something
+// is swapped for a link meanwhile. os.Root follows a link in the last part of a name,
+// O_NOFOLLOW or not, so what is opened is compared with what Lstat saw: a file or folder
+// swapped since counts as changed, and a folder swapped is never gone into. A file is
+// opened only if Lstat says it is regular, and with O_NONBLOCK, so a FIFO never blocks it.
+// A file whose size, time or identity changed while it was copied is added again at the
+// end, where it wins when the archive is extracted, up to retries more times; then it is
+// named in Unsteady. To stop it midway, cancel ctx or fail a write to w: it returns at
+// once, and w holds a part of a tar.
 func Write(ctx context.Context, w io.Writer, src Source, info Info, progress Progress, copied func(rel string)) (Info, error) {
+	return write(ctx, w, src, info, progress, copied, nil)
+}
+
+// write is Write; beforeOpen, for tests, runs just before each file or folder is opened.
+func write(ctx context.Context, w io.Writer, src Source, info Info, progress Progress, copied, beforeOpen func(rel string)) (Info, error) {
 	total, err := Measure(ctx, src)
 	if err != nil {
 		return info, err
@@ -65,6 +73,7 @@ func Write(ctx context.Context, w io.Writer, src Source, info Info, progress Pro
 		return info, err
 	}
 	defer wk.root.Close()
+	wk.beforeOpen = beforeOpen
 	out := &sink{w: w}
 	a := &writer{
 		walker:   wk,
@@ -76,7 +85,7 @@ func Write(ctx context.Context, w io.Writer, src Source, info Info, progress Pro
 		sizes:    map[string]int64{},
 		attempts: map[string]int{},
 	}
-	err = wk.walk(".", a.add, a.vanished)
+	err = wk.walk(".", nil, a.add, a.vanished)
 	for len(a.again) > 0 && err == nil {
 		rel := a.again[0]
 		a.again = a.again[1:]
@@ -184,12 +193,34 @@ func (a *writer) file(rel string) error {
 	if err := a.ctx.Err(); err != nil {
 		return err
 	}
-	f, err := a.root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) { // gone, or a link now
+	seen, err := a.root.Lstat(rel)
+	if errors.Is(err, fs.ErrNotExist) {
 		a.vanished(rel)
 		return nil
 	}
 	if err != nil {
+		return cannotRead(rel, err)
+	}
+	if !seen.Mode().IsRegular() { // swapped for a link or something else
+		a.changed(rel)
+		return nil
+	}
+	if a.beforeOpen != nil {
+		a.beforeOpen(rel)
+	}
+	// os.Root follows a link here despite O_NOFOLLOW (never out of the folder): the
+	// comparison with seen below is what tells.
+	f, err := a.root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		a.vanished(rel)
+		return nil
+	}
+	if err != nil {
+		// A link that leaves the folder, put there since Lstat, cannot be opened.
+		if now, lerr := a.root.Lstat(rel); lerr != nil || !same(seen, now) {
+			a.changed(rel)
+			return nil
+		}
 		return cannotRead(rel, err)
 	}
 	defer f.Close()
@@ -197,7 +228,8 @@ func (a *writer) file(rel string) error {
 	if err != nil {
 		return cannotRead(rel, err)
 	}
-	if !before.Mode().IsRegular() { // swapped for something else since the walk
+	if !same(seen, before) { // swapped since Lstat
+		a.changed(rel)
 		return nil
 	}
 	size := before.Size()
@@ -220,16 +252,20 @@ func (a *writer) file(rel string) error {
 	if err != nil { // gone after it was copied whole: the entry stands
 		return nil
 	}
-	if os.SameFile(before, after) && after.Size() == size && after.ModTime().Equal(before.ModTime()) {
-		return nil
+	if !same(before, after) || after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
+		a.changed(rel)
 	}
+	return nil
+}
+
+// changed queues rel to be added again, or names it in Unsteady after retries times.
+func (a *writer) changed(rel string) {
 	if a.attempts[rel] < retries {
 		a.attempts[rel]++
 		a.again = append(a.again, rel)
 	} else {
 		a.vanished(rel)
 	}
-	return nil
 }
 
 func (a *writer) tick(n int64) {
@@ -300,9 +336,11 @@ func copyExactly(ctx context.Context, w io.Writer, r io.Reader, n int64, tick fu
 
 // walker goes through a server folder, leaving out what a backup does not copy.
 type walker struct {
-	ctx  context.Context
-	dir  string // absolute
-	root *os.Root
+	ctx        context.Context
+	dir        string // absolute
+	real       string // dir with its links resolved
+	root       *os.Root
+	beforeOpen func(rel string) // tests only
 }
 
 func newWalker(ctx context.Context, dir string) (*walker, error) {
@@ -313,24 +351,44 @@ func newWalker(ctx context.Context, dir string) (*walker, error) {
 	if err != nil {
 		return nil, cannotRead(dir, err)
 	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return nil, cannotRead(dir, err)
+	}
 	root, err := os.OpenRoot(abs)
 	if err != nil {
 		return nil, cannotRead(dir, err)
 	}
-	return &walker{ctx: ctx, dir: abs, root: root}, nil
+	return &walker{ctx: ctx, dir: abs, real: real, root: root}, nil
 }
 
 // walk calls visit for each folder, regular file and link below rel, a folder before what
-// it holds, in the order of their names. What disappears before it is looked at goes to
+// it holds, in the order of their names. seen is what Lstat said of rel, nil for the top.
+// What disappears before it is looked at, or a folder swapped since Lstat, goes to
 // vanished. At the top it leaves out Excluded and ArchiveManifest.
-func (w *walker) walk(rel string, visit func(rel string, fi fs.FileInfo) error, vanished func(rel string)) error {
+func (w *walker) walk(rel string, seen fs.FileInfo, visit func(rel string, fi fs.FileInfo) error, vanished func(rel string)) error {
+	if w.beforeOpen != nil && seen != nil {
+		w.beforeOpen(rel)
+	}
+	// os.Root follows a link here despite O_NOFOLLOW (never out of the folder): the
+	// comparison with seen below is what tells.
 	d, err := w.root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
-	if rel != "." && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR)) {
-		vanished(rel) // gone, or swapped for something else
-		return nil
+	if err != nil && seen != nil {
+		if now, lerr := w.root.Lstat(rel); lerr != nil || !same(seen, now) {
+			vanished(rel) // gone, or swapped for something else
+			return nil
+		}
 	}
 	if err != nil {
 		return cannotRead(rel, err)
+	}
+	if seen != nil {
+		now, err := d.Stat()
+		if err != nil || !same(seen, now) { // swapped for a link, maybe
+			d.Close()
+			vanished(rel)
+			return nil
+		}
 	}
 	names, err := d.Readdirnames(-1)
 	d.Close()
@@ -358,7 +416,7 @@ func (w *walker) walk(rel string, visit func(rel string, fi fs.FileInfo) error, 
 			return err
 		}
 		if fi.IsDir() {
-			if err := w.walk(child, visit, vanished); err != nil {
+			if err := w.walk(child, fi, visit, vanished); err != nil {
 				return err
 			}
 		}
@@ -366,8 +424,11 @@ func (w *walker) walk(rel string, visit func(rel string, fi fs.FileInfo) error, 
 	return nil
 }
 
-// link is the target of the link rel as the archive keeps it: relative to the folder of
-// the link and inside the server folder, or else backup.link_outside.
+// link is the target of the link rel as the archive keeps it, or else
+// backup.link_outside. Where it goes is worked out from the folder of the link, by the
+// path alone, and must be inside the server folder, whether by its absolute path or by
+// the real one. What is kept is that place, relative to the folder of the link and
+// cleaned, so ".." comes only at its start, as Extract wants.
 func (w *walker) link(rel string) (string, error) {
 	target, err := w.root.Readlink(rel)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -377,20 +438,33 @@ func (w *walker) link(rel string) (string, error) {
 		return "", cannotRead(rel, err)
 	}
 	outside := fail(nil, "backup.link_outside", shown(rel), shown(target))
+	var inside string // where it goes, relative to the server folder
 	if filepath.IsAbs(target) {
-		inside, err := filepath.Rel(w.dir, filepath.Clean(target))
-		if err != nil || inside != "." && !filepath.IsLocal(inside) {
+		found := false
+		for _, base := range []string{w.real, w.dir} {
+			if r, err := filepath.Rel(base, filepath.Clean(target)); err == nil && (r == "." || filepath.IsLocal(r)) {
+				inside, found = r, true
+				break
+			}
+		}
+		if !found {
 			return "", outside
 		}
-		if target, err = filepath.Rel(filepath.Join(w.dir, filepath.Dir(rel)), filepath.Clean(target)); err != nil {
+	} else {
+		inside = filepath.Join(filepath.Dir(rel), target)
+		if inside != "." && !filepath.IsLocal(inside) {
 			return "", outside
 		}
-		target = filepath.ToSlash(target)
 	}
-	if !linkInside(rel, target) {
+	kept, err := filepath.Rel(filepath.Dir(rel), inside)
+	if err != nil {
 		return "", outside
 	}
-	return target, nil
+	kept = filepath.ToSlash(kept)
+	if !linkInside(rel, kept) {
+		return "", outside
+	}
+	return kept, nil
 }
 
 // linkInside reports whether the link name, whose folders are not links, stays inside its
@@ -419,4 +493,10 @@ func linkInside(name, target string) bool {
 // local reports whether clean, a cleaned slash path, stays inside the folder it is from.
 func local(clean string) bool {
 	return clean != ".." && !strings.HasPrefix(clean, "../") && !path.IsAbs(clean)
+}
+
+// same reports whether a and b are the same file: the same inode is not enough, as the
+// system may give the number of one just removed to a link made in its place.
+func same(a, b fs.FileInfo) bool {
+	return os.SameFile(a, b) && a.Mode().Type() == b.Mode().Type()
 }

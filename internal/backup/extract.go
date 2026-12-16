@@ -22,12 +22,28 @@ import (
 // maxManifest is the most that the manifest of an archive may take.
 const maxManifest = 1 << 20
 
+// The most entries, and links, that an archive may have; more is backup.corrupt. A server
+// folder has far fewer; the bound keeps what Verify and Extract remember small. Variables
+// so that a test can lower them.
+var (
+	maxEntries = 10_000_000
+	maxLinks   = 100_000
+)
+
 // checker tells which entries of an archive are safe to extract. It keeps the links seen,
 // to refuse what would be written through one.
-type checker struct{ links map[string]bool }
+type checker struct {
+	archive string
+	entries int
+	links   map[string]bool
+}
 
-// check returns the cleaned name of hdr, or backup.unsafe_entry.
+// check returns the cleaned name of hdr, or backup.unsafe_entry, or backup.corrupt past
+// maxEntries entries or maxLinks links.
 func (c *checker) check(hdr *tar.Header) (string, error) {
+	if c.entries++; c.entries > maxEntries {
+		return "", corrupt(c.archive, errors.New("too many entries"))
+	}
 	name := hdr.Name
 	if name == "" || strings.ContainsRune(name, 0) || path.IsAbs(name) {
 		return "", unsafeEntry(name)
@@ -58,7 +74,9 @@ func (c *checker) check(hdr *tar.Header) (string, error) {
 		}
 	}
 	if hdr.Typeflag == tar.TypeSymlink {
-		c.links[clean] = true
+		if c.links[clean] = true; len(c.links) > maxLinks {
+			return "", corrupt(c.archive, errors.New("too many links"))
+		}
 	} else {
 		delete(c.links, clean)
 	}
@@ -78,11 +96,10 @@ type fileFailure struct{ err error }
 func (f *fileFailure) Error() string { return f.err.Error() }
 func (f *fileFailure) Unwrap() error { return f.err }
 
-// source reads an archive file until ctx ends, and counts what it read.
+// source reads an archive file until ctx ends.
 type source struct {
-	ctx  context.Context
-	r    io.Reader
-	read int64
+	ctx context.Context
+	r   io.Reader
 }
 
 func (s *source) Read(p []byte) (int, error) {
@@ -90,7 +107,6 @@ func (s *source) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	n, err := s.r.Read(p)
-	s.read += int64(n)
 	if err != nil && err != io.EOF {
 		err = &fileFailure{err}
 	}
@@ -99,12 +115,14 @@ func (s *source) Read(p []byte) (int, error) {
 
 // broken is err, from reading the archive at file, in the words of the person.
 func broken(ctx context.Context, file string, err error) error {
-	switch {
-	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return ctx.Err()
 	}
 	if ff, ok := errors.AsType[*fileFailure](err); ok {
 		return cannotRead(file, ff.err)
+	}
+	if e, ok := errors.AsType[*Error](err); ok {
+		return e
 	}
 	return corrupt(file, err)
 }
@@ -113,27 +131,45 @@ func corrupt(file string, err error) error {
 	return fail(err, "backup.corrupt", shown(filepath.Base(file)))
 }
 
-// Verify reads the whole gzip file archive and returns its SHA-256. Every entry must
-// be safe, ArchiveManifest must be there, and so must <World>/level.dat unless NoWorld.
-// If want.SHA256 is not empty and the sum differs, it fails with backup.corrupt. Where
-// want has neither World nor NoWorld, those of the manifest count.
+// Verified is what Check learns of an archive.
+type Verified struct {
+	SHA256 string
+	// Content is the sum of the sizes that the entries Extract writes declare, repeated
+	// entries included: at least the Content of the backup, and the most that Extract
+	// writes. Pass it to Extract as its limit, and check space with it.
+	Content int64
+}
+
+// Verify reads the whole gzip file archive and returns its SHA-256, as Check does.
 func Verify(ctx context.Context, archive string, want Info) (sum string, err error) {
+	v, err := Check(ctx, archive, want)
+	return v.SHA256, err
+}
+
+// Check reads the whole gzip file archive and returns its SHA-256 and the bytes that
+// Extract would write. Every entry must be safe and ArchiveManifest must be there. If
+// want.SHA256 is not empty and the sum differs, it fails with backup.corrupt.
+// <World>/level.dat must be there unless want.NoWorld; World is that of want, or, where
+// want has none, that of the manifest. The manifest never says there is no world: it is
+// in the archive, which anyone in the group can make, so callers pass the ficha as want.
+func Check(ctx context.Context, archive string, want Info) (Verified, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return Verified{}, err
 	}
 	f, err := os.Open(archive)
 	if err != nil {
-		return "", cannotRead(archive, err)
+		return Verified{}, cannotRead(archive, err)
 	}
 	defer f.Close()
 	h := sha256.New()
 	src := &source{ctx: ctx, r: io.TeeReader(f, h)}
 	zr, err := gzip.NewReader(src)
 	if err != nil {
-		return "", broken(ctx, archive, err)
+		return Verified{}, broken(ctx, archive, err)
 	}
 	tr := tar.NewReader(zr)
-	var c checker
+	c := checker{archive: archive}
+	var content int64
 	var unsafe error // the first unsafe entry; that the archive is damaged is said first
 	var manifest []byte
 	levels := map[string]bool{} // the names that end in level.dat: whether each is a file
@@ -143,72 +179,84 @@ func Verify(ctx context.Context, archive string, want Info) (sum string, err err
 			break
 		}
 		if err != nil {
-			return "", broken(ctx, archive, err)
+			return Verified{}, broken(ctx, archive, err)
 		}
 		if unsafe == nil {
 			clean, err := c.check(hdr)
 			switch {
 			case err != nil:
+				if e, ok := errors.AsType[*Error](err); ok && e.Msg.Key == "backup.corrupt" {
+					return Verified{}, err
+				}
 				unsafe = err
 			case clean == ArchiveManifest:
 				manifest = nil
 				if hdr.Typeflag == tar.TypeReg && hdr.Size <= maxManifest {
 					if manifest, err = io.ReadAll(tr); err != nil {
-						return "", broken(ctx, archive, err)
+						return Verified{}, broken(ctx, archive, err)
 					}
 				}
-			case path.Base(clean) == "level.dat":
-				levels[clean] = hdr.Typeflag == tar.TypeReg
+			default:
+				if hdr.Typeflag == tar.TypeReg && !skipped(clean) {
+					content += hdr.Size
+				}
+				if path.Base(clean) == "level.dat" {
+					levels[clean] = hdr.Typeflag == tar.TypeReg
+				}
 			}
 		}
 		if _, err := io.Copy(io.Discard, tr); err != nil {
-			return "", broken(ctx, archive, err)
+			return Verified{}, broken(ctx, archive, err)
 		}
 	}
 	// The rest of the gzip stream, which ends with its checksum, and of the file.
 	if _, err := io.Copy(io.Discard, zr); err != nil {
-		return "", broken(ctx, archive, err)
+		return Verified{}, broken(ctx, archive, err)
 	}
 	if _, err := io.Copy(io.Discard, src); err != nil {
-		return "", broken(ctx, archive, err)
+		return Verified{}, broken(ctx, archive, err)
 	}
-	sum = hex.EncodeToString(h.Sum(nil))
+	sum := hex.EncodeToString(h.Sum(nil))
 	if want.SHA256 != "" && !strings.EqualFold(sum, want.SHA256) {
-		return "", corrupt(archive, nil)
+		return Verified{}, corrupt(archive, nil)
 	}
 	if unsafe != nil {
-		return "", unsafe
+		return Verified{}, unsafe
 	}
 	if manifest == nil {
-		return "", fail(nil, "backup.no_manifest", shown(filepath.Base(archive)))
+		return Verified{}, fail(nil, "backup.no_manifest", shown(filepath.Base(archive)))
 	}
 	var inside Info
 	if err := json.Unmarshal(manifest, &inside); err != nil {
-		return "", corrupt(archive, err)
+		return Verified{}, corrupt(archive, err)
 	}
-	world, noWorld := want.World, want.NoWorld
-	if world == "" && !noWorld {
-		world, noWorld = inside.World, inside.NoWorld
-	}
-	if !noWorld {
+	if !want.NoWorld {
+		world := cmp.Or(want.World, inside.World)
 		level := path.Clean(world + "/level.dat")
 		if world == "" || !levels[level] {
-			return "", fail(nil, "backup.no_level_dat", shown(filepath.Base(archive)), shown(level))
+			return Verified{}, fail(nil, "backup.no_level_dat", shown(filepath.Base(archive)), shown(level))
 		}
 	}
-	return sum, nil
+	return Verified{SHA256: sum, Content: content}, nil
 }
 
 // Extract writes the gzip file archive into dir, which must exist and be empty. It leaves
 // out ArchiveManifest, and Excluded, which a restore never touches. On error the caller
 // removes dir.
 //
+// limit is the most bytes it writes, Verified.Content from Check; past it, it stops with
+// backup.corrupt before writing them. A negative limit is none, for tools and tests only:
+// an archive may declare files of any size. An entry with fewer bytes than its header
+// says is backup.corrupt at once. progress is told the bytes written and limit (0 if
+// there is none).
+//
 // It writes through an os.Root of dir and refuses (backup.unsafe_entry) absolute names,
 // names that leave dir, links that would, entries below a link, hard links, devices and
 // FIFOs. Files are made with O_CREATE|O_EXCL|O_NOFOLLOW; a repeated entry replaces the one
-// before. Modes lose setuid, setgid and sticky, and are at least 0600 for files and 0700
-// for folders; owners are ignored. Every file and folder is synced before it returns.
-func Extract(ctx context.Context, archive, dir string, progress Progress) error {
+// before. Modes are at most 0755 for folders and executables and 0644 for other files,
+// at least 0700 and 0600, without setuid, setgid or sticky; owners are ignored. Every
+// file and folder is synced before it returns.
+func Extract(ctx context.Context, archive, dir string, limit int64, progress Progress) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -229,24 +277,20 @@ func Extract(ctx context.Context, archive, dir string, progress Progress) error 
 		return cannotRead(archive, err)
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return cannotRead(archive, err)
-	}
 	x := &extractor{
 		ctx:      ctx,
+		archive:  archive,
 		root:     root,
-		src:      &source{ctx: ctx, r: f},
-		total:    fi.Size(),
+		limit:    limit,
 		progress: progress,
 		dirs:     map[string]bool{".": true},
 	}
-	zr, err := gzip.NewReader(x.src)
+	zr, err := gzip.NewReader(&source{ctx: ctx, r: f})
 	if err != nil {
 		return broken(ctx, archive, err)
 	}
 	tr := tar.NewReader(zr)
-	var c checker
+	c := checker{archive: archive}
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -260,41 +304,52 @@ func Extract(ctx context.Context, archive, dir string, progress Progress) error 
 			return err
 		}
 		if clean != "." && !skipped(clean) {
-			if err := x.entry(clean, hdr, tr, archive); err != nil {
+			if err := x.entry(clean, hdr, tr); err != nil {
 				return err
 			}
 		}
-		x.tick(0)
 	}
 	if _, err := io.Copy(io.Discard, zr); err != nil { // to its checksum
 		return broken(ctx, archive, err)
 	}
-	if err := x.sync(); err != nil {
-		return err
-	}
-	x.tick(0)
-	return nil
+	return x.sync()
 }
 
 type extractor struct {
 	ctx      context.Context
+	archive  string
 	root     *os.Root
-	src      *source
-	total    int64
+	limit    int64
+	written  int64
 	progress Progress
 	dirs     map[string]bool // to sync at the end
 }
 
-func (x *extractor) tick(int64) {
+func (x *extractor) tick(n int64) {
+	x.written += n
 	if x.progress != nil {
-		x.progress(min(x.src.read, x.total), x.total)
+		x.progress(x.written, max(x.limit, 0))
 	}
 }
 
-// entry writes the entry clean, whose content tr has, from the archive at file.
-func (x *extractor) entry(clean string, hdr *tar.Header, tr io.Reader, file string) error {
+// fileMode and dirMode are the permissions that an entry of mode gets.
+func fileMode(mode int64) fs.FileMode {
+	perm := fs.FileMode(mode).Perm()
+	if perm&0o111 != 0 {
+		return perm&0o755 | 0o700
+	}
+	return perm&0o644 | 0o600
+}
+
+func dirMode(mode int64) fs.FileMode { return fs.FileMode(mode).Perm()&0o755 | 0o700 }
+
+// entry writes the entry clean, whose content tr has.
+func (x *extractor) entry(clean string, hdr *tar.Header, tr io.Reader) error {
 	if err := x.ctx.Err(); err != nil {
 		return err
+	}
+	if hdr.Typeflag == tar.TypeReg && x.limit >= 0 && hdr.Size > x.limit-x.written {
+		return corrupt(x.archive, errors.New("more content than was verified"))
 	}
 	if parent := path.Dir(clean); parent != "." {
 		if err := x.root.MkdirAll(parent, 0o700); err != nil {
@@ -314,7 +369,6 @@ func (x *extractor) entry(clean string, hdr *tar.Header, tr io.Reader, file stri
 			return cannotExtract(clean, err)
 		}
 	}
-	mode := fs.FileMode(hdr.Mode).Perm()
 	switch hdr.Typeflag {
 	case tar.TypeDir:
 		if !exists || !old.IsDir() {
@@ -328,7 +382,7 @@ func (x *extractor) entry(clean string, hdr *tar.Header, tr io.Reader, file stri
 			return cannotExtract(clean, err)
 		}
 		defer d.Close()
-		if err := d.Chmod(mode | 0o700); err != nil {
+		if err := d.Chmod(dirMode(hdr.Mode)); err != nil {
 			return cannotExtract(clean, err)
 		}
 	case tar.TypeSymlink:
@@ -336,29 +390,55 @@ func (x *extractor) entry(clean string, hdr *tar.Header, tr io.Reader, file stri
 			return cannotExtract(clean, err)
 		}
 	case tar.TypeReg:
-		return x.file(clean, mode|0o600, hdr.Size, tr, file)
+		return x.file(clean, fileMode(hdr.Mode), hdr.Size, tr)
 	}
 	return nil
 }
 
-func (x *extractor) file(clean string, mode fs.FileMode, size int64, tr io.Reader, file string) error {
+// errShort is an entry with fewer bytes than its header says.
+var errShort = errors.New("an entry ends before its size")
+
+// copyAll copies n bytes of r to w, or fails with errShort if r has fewer: it never writes
+// what r does not have.
+func copyAll(ctx context.Context, w io.Writer, r io.Reader, n int64, tick func(int64)) error {
+	buf := make([]byte, min(chunk, max(n, 1)))
+	for n > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		m, err := r.Read(buf[:min(int64(len(buf)), n)])
+		if m > 0 {
+			if _, werr := w.Write(buf[:m]); werr != nil {
+				return werr
+			}
+			n -= int64(m)
+			tick(int64(m))
+		}
+		switch {
+		case n > 0 && (err == io.EOF || err == io.ErrUnexpectedEOF):
+			return &readFailure{errShort}
+		case err != nil && err != io.EOF:
+			return &readFailure{err}
+		}
+	}
+	return nil
+}
+
+func (x *extractor) file(clean string, mode fs.FileMode, size int64, tr io.Reader) error {
 	out, err := x.root.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return cannotExtract(clean, err)
 	}
 	defer out.Close()
-	n, err := copyExactly(x.ctx, out, tr, size, x.tick)
+	err = copyAll(x.ctx, out, tr, size, x.tick)
 	if rf, ok := errors.AsType[*readFailure](err); ok {
-		return broken(x.ctx, file, rf.err)
+		return broken(x.ctx, x.archive, rf.err)
 	}
 	if err != nil {
 		if x.ctx.Err() != nil && errors.Is(err, x.ctx.Err()) {
 			return x.ctx.Err()
 		}
 		return cannotExtract(clean, err)
-	}
-	if n != size {
-		return corrupt(file, io.ErrUnexpectedEOF)
 	}
 	if err := out.Chmod(mode); err != nil {
 		return cannotExtract(clean, err)
