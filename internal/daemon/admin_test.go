@@ -30,29 +30,36 @@ func TestAdminFailureIsLoggedOnce(t *testing.T) {
 	eventually(t, "nothing is pending", func() bool { return m.state().Get().PendingAdmin == "" })
 }
 
-// A backup can hold the console for long: the pending administrator gives up when its context ends.
+// A backup can hold the console for long: asking and adding the pending administrator give up when their context ends.
 func TestAdminGivesUpWhileABackupHoldsTheConsole(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	m.saveState(func(s *state.State) { stoppedNow(t)(s); s.PendingAdmin, s.PendingAdminBy = "Steve", "bob" })
+	m.saveState(stoppedNow(t))
 	r := m.boot()
 	go r.d.sup.Start(t.Context())
 	r.until("running")
 	r.d.console.Lock()
 	defer r.d.console.Unlock()
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { _, err := r.d.applyAdmin(ctx); done <- err }()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("err = %v, want deadline exceeded", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("applyAdmin waits for the console")
+	if err := r.d.savePendingAdmin("Steve", "bob"); err != nil {
+		t.Fatal(err)
 	}
+	giveUp := func(name string, f func(context.Context) error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- f(ctx) }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s: err = %v, want deadline exceeded", name, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s waits for the console", name)
+		}
+	}
+	giveUp("ask", func(ctx context.Context) error { _, err := r.d.ask(ctx, "", "list"); return err })
+	giveUp("applyAdmin", func(ctx context.Context) error { _, err := r.d.applyAdmin(ctx); return err })
 	if got := m.state().Get().PendingAdmin; got != "Steve" {
 		t.Errorf("PendingAdmin = %q, want Steve", got)
 	}
