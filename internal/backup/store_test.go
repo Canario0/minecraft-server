@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -560,5 +561,23 @@ func TestCreateRefusesAnIDOfAnotherSecond(t *testing.T) {
 	}
 	if got := names(t, s.Dir); len(got) != 0 {
 		t.Fatalf("left %v", got)
+	}
+}
+
+// Checking comes once, when the archive is whole and its ficha is not written yet.
+func TestCheckingComesBetweenWritingAndTheFicha(t *testing.T) {
+	s := newStore(t)
+	info := someInfo
+	info.ID = ""
+	info.Created = time.Time{}
+	var seen [][]string
+	got, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, info, CreateOptions{Checking: func() {
+		seen = append(seen, names(t, s.Dir))
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{got.ID + ".tar.gz"}}; !reflect.DeepEqual(seen, want) {
+		t.Errorf("seen %q, want %q", seen, want)
 	}
 }

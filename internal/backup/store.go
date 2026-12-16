@@ -65,11 +65,14 @@ func (s Store) now() time.Time {
 	return time.Now()
 }
 
-// CreateOptions are for tests, except Progress.
+// CreateOptions are all optional.
 type CreateOptions struct {
-	Progress  Progress
+	Progress Progress
+	// Checking runs once the archive is written whole, before it is read again to check
+	// it: from then on the server folder is not read.
+	Checking  func()
 	Copied    func(rel string)                     // tests only
-	Wrap      func(io.Writer) io.Writer            // tests only: what the archive is written through
+	Wrap      func(io.Writer) io.Writer            // what the archive is written through, as the file is
 	WriteInfo func(path string, data []byte) error // tests only: replaces the write of <ID>.json
 }
 
@@ -200,6 +203,9 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	}
 	if err := syncDir(s.Dir); err != nil {
 		return info, err
+	}
+	if o.Checking != nil {
+		o.Checking()
 	}
 	if _, err := Check(ctx, s.Path(info.ID), info); err != nil {
 		return info, err
