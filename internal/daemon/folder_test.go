@@ -159,8 +159,7 @@ func TestAServerFolderThatIsGoneWhileMinecraftRunsIsSaid(t *testing.T) {
 func TestWhatMinecraftWritesAfterItsFolderIsRemovedIsSetAside(t *testing.T) {
 	m := newMachine(t)
 	m.install()
-	r := m.boot()
-	r.until("running")
+	r := m.settled() // the fake generator writes its calls in the server folder
 	must(t, os.RemoveAll(m.p.ServerDir))
 	must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, "world"), 0o755)) // as its save does
 	must(t, r.Stop(t.Context(), api.StopOptions{}))
