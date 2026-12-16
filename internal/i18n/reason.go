@@ -105,6 +105,10 @@ func ReasonAt(err error) string {
 // embedPrefix begins an argument that holds messages, which Embed makes.
 const embedPrefix = "\x1e"
 
+// EmbedMark is how what Embed makes begins. JSON never holds it raw, so a text
+// can be cut where it starts.
+const EmbedMark = embedPrefix
+
 // Embed is msgs as one argument of another Message, which M translates where it is an
 // argument: for why something failed, said by another part, kept to be said later.
 func Embed(msgs ...Message) string {

@@ -350,7 +350,11 @@ func runningGame(t *testing.T) (*machine, *running, string) {
 
 // failure is the detail of a setting_failed event in English, as the TUI shows it.
 func failure(detail string) string {
-	setting, why, _ := strings.Cut(detail, ": ")
+	i := strings.LastIndex(detail, ": "+i18n.EmbedMark)
+	if i < 0 {
+		return "no embedded why in " + detail
+	}
+	setting, why := detail[:i], detail[i+2:]
 	return setting + ": " + i18n.New("en").M(i18n.Message{Key: "error.other", Args: []string{why}})
 }
 
@@ -554,13 +558,13 @@ func TestReapplyThatFails(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	held := m.properties()
-	must(t, r.set("motd", "New"))
+	must(t, r.set("motd", "Hi: all"))
 	m.gameWrites(held, nil)
 	failing.Store(true)
 	must(t, r.Restart(t.Context(), api.StopOptions{}))
 
 	// Why, in the words of the person, in each language.
-	const why = "motd=New could not be applied before Minecraft started (server.properties: no space is left on the disk); it is tried again at the next start"
+	const why = "motd=Hi: all could not be applied before Minecraft started (server.properties: no space is left on the disk); it is tried again at the next start"
 	st := r.status()
 	if !slices.Equal(st.Pending, []string{"motd"}) || !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
 		return w.Key == "settings.not_applied" && i18n.New("en").M(w) == why &&
@@ -570,10 +574,10 @@ func TestReapplyThatFails(t *testing.T) {
 	}
 	s := r.settings()
 	i := slices.IndexFunc(s.Items, func(it api.Setting) bool { return it.Key == "motd" })
-	if it := s.Items[i]; it.Value != "New" || !it.Pending || it.Error.Key != "settings.not_applied" || i18n.New("en").M(it.Error) != why {
+	if it := s.Items[i]; it.Value != "Hi: all" || !it.Pending || it.Error.Key != "settings.not_applied" || i18n.New("en").M(it.Error) != why {
 		t.Errorf("%+v", it)
 	}
-	if e := lastEvent(m); e.Action != "setting_failed" || failure(e.Detail) != "motd=New: server.properties: no space is left on the disk" {
+	if e := lastEvent(m); e.Action != "setting_failed" || failure(e.Detail) != "motd=Hi: all: server.properties: no space is left on the disk" {
 		t.Errorf("history %+v", e)
 	}
 
@@ -582,7 +586,7 @@ func TestReapplyThatFails(t *testing.T) {
 	if st := r.status(); st.Pending != nil || slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "settings.not_applied" }) {
 		t.Errorf("pending %v, warnings %v", st.Pending, st.Warnings)
 	}
-	if !strings.Contains(m.properties(), "motd=New\n") {
+	if !strings.Contains(m.properties(), "motd=Hi\\: all\n") {
 		t.Errorf("%s", m.properties())
 	}
 }
