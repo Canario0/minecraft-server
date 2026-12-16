@@ -3,10 +3,12 @@ package daemon
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -81,8 +83,9 @@ func TestAdminStaysPendingWithoutAnAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, err := r.d.applyAdmin(ctx)
-	if want := "Minecraft did not answer whitelist add Steve"; err == nil || err.Error() != want {
-		t.Errorf("err = %v, want %q", err, want)
+	var e *api.Error
+	if !errors.As(err, &e) || e.Code != http.StatusBadGateway || e.Msgs[0].Key != "daemon.admin_no_answer" || e.Msgs[0].Args[0] != "whitelist add Steve" {
+		t.Errorf("err = %v, want daemon.admin_no_answer for whitelist add Steve", err)
 	}
 	if got := m.state().Get().PendingAdmin; got != "Steve" {
 		t.Errorf("PendingAdmin = %q, want Steve", got)
