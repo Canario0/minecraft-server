@@ -13,6 +13,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/ping"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -155,7 +156,7 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 	for {
 		select {
 		case line := <-lines:
-			if names, ok := listAnswer(d.sup.AsLogged(line)); ok {
+			if names, ok := listAnswer(line); ok {
 				leave()
 				return names
 			}
@@ -214,26 +215,23 @@ func (d *daemon) owesList(of javaRun) bool {
 }
 
 var (
-	// Chat begins with who writes it, so it never matches. Minecraft 26.3 marks what
-	// is not chat and older versions do not.
-	listPrefix = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: (?:System chat: )?`)
-	listLine   = regexp.MustCompile(`^There are (\d+) of a max of \d+ players online:(.*)$`)
-	withUUID   = regexp.MustCompile(` \([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\)$`)
+	listLine = regexp.MustCompile(`^There are (\d+) of a max of \d+ players online:(.*)$`)
+	withUUID = regexp.MustCompile(` \([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\)$`)
 )
 
-// listAnswer is parsePlayerList for a whole line of the log. A line of the
-// console must be passed through supervisor.AsLogged first.
+// listAnswer is parsePlayerList for a whole line of the log or the console. Chat begins
+// with who writes it, so it never matches.
 func listAnswer(line string) (names []string, ok bool) {
-	prefix := listPrefix.FindString(line)
-	if prefix == "" {
+	l, ok := mcout.Parse(line)
+	if !ok || !l.Server() {
 		return nil, false
 	}
-	return parsePlayerList(line[len(prefix):])
+	return parsePlayerList(l.Text)
 }
 
 // isListAnswer says whether a line of the console is the answer to list.
 func (d *daemon) isListAnswer(line string) bool {
-	_, ok := listAnswer(d.sup.AsLogged(line))
+	_, ok := listAnswer(line)
 	return ok
 }
 

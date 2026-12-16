@@ -13,6 +13,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -453,9 +454,6 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 }
 
 var (
-	// The prefixes of the console: Minecraft's, with the thread, and Paper's, without it.
-	threadLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[([^\]]*)/[A-Z]+\]: (.*)$`)
-	paperLine  = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2} [A-Z]+\]: (.*)$`)
 	// What Minecraft says by itself, at any moment: saves, lag, players who come and go,
 	// and chat. Paper's console does not say the thread, so the others count too.
 	byItself = regexp.MustCompile(`^(?:` +
@@ -470,16 +468,9 @@ var (
 // it is not an answer to a command: one from another thread than the server's, which
 // answers them, or one of what the server thread says by itself.
 func unrelated(line string) (prefixed, other bool) {
-	var text string
-	if m := threadLine.FindStringSubmatch(line); m != nil {
-		if m[1] != "Server thread" {
-			return true, true
-		}
-		text = m[2]
-	} else if m := paperLine.FindStringSubmatch(line); m != nil {
-		text = m[1]
-	} else {
+	l, ok := mcout.Parse(line)
+	if !ok {
 		return false, false
 	}
-	return true, byItself.MatchString(text)
+	return true, !l.Server() || byItself.MatchString(l.Text)
 }

@@ -140,20 +140,6 @@ func (in *input) release() {
 	in.held = false
 }
 
-// AsLogged returns a line that Java wrote as Minecraft's log has it, so that what
-// reads it can follow Minecraft's own lines whatever the loader. Paper's console
-// leaves out the thread: while a Paper server runs, its lines get the prefix that
-// they have in the log (see FromPaper). Any other line is returned as it is.
-func (s *Supervisor) AsLogged(line string) string {
-	s.mu.Lock()
-	paper := s.proc != nil && s.proc.paper
-	s.mu.Unlock()
-	if paper {
-		return FromPaper(line)
-	}
-	return line
-}
-
 // Subscribe returns the lines that Java writes from now on. A subscriber that
 // does not keep up loses lines. cancel closes the channel.
 func (s *Supervisor) Subscribe() (lines <-chan string, cancel func()) {

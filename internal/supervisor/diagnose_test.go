@@ -284,17 +284,6 @@ func TestDiagnosePaperConsole(t *testing.T) {
 	if got := d.reason(); got.Key != "" {
 		t.Errorf("chat about the port: %+v", got)
 	}
-
-	// The lines with the thread are as they were.
-	for _, line := range []string{
-		`[21:49:28] [Server thread/INFO]: Done (1.419s)! For help, type "help"`,
-		`[21:49:28] [Worker-Main-2/INFO]: Done (1.419s)! For help, type "help"`,
-		"java.lang.IllegalStateException: Failed to bind to port",
-	} {
-		if got := FromPaper(line); got != line {
-			t.Errorf("%q became %q", line, got)
-		}
-	}
 }
 
 // A player logging in, as vanilla, Fabric and Paper say it, and nothing that a player

@@ -1603,39 +1603,6 @@ func TestPaperHandOver(t *testing.T) {
 	wantReason(t, seen[0].reason, reportName, reportName)
 }
 
-// Lines are as the log has them only while Paper runs: Fabric's and Vanilla's
-// stay as they are.
-func TestAsLogged(t *testing.T) {
-	const paper, logged = "[12:00:00 INFO]: System chat: There are 0 of a max of 20 players online: ",
-		"[12:00:00] [Server thread/INFO]: System chat: There are 0 of a max of 20 players online: "
-	h := newHarness(t, "normal")
-	h.running()
-	if got := h.AsLogged(paper); got != paper {
-		t.Errorf("Fabric: %q", got)
-	}
-	must(t, h.Stop(t.Context()))
-
-	h = newPaperHarness(t, "normal", 0)
-	if got := h.AsLogged(paper); got != paper {
-		t.Errorf("before Paper runs: %q", got)
-	}
-	h.running()
-	if got := h.AsLogged(paper); got != logged {
-		t.Errorf("Paper: %q", got)
-	}
-	if got := h.AsLogged(logged); got != logged {
-		t.Errorf("Paper, a line with the thread: %q", got)
-	}
-	h.handOver()
-	if got := h.AsLogged(paper); got != logged {
-		t.Errorf("Paper after a handoff: %q", got)
-	}
-	must(t, h.Stop(t.Context()))
-	if got := h.AsLogged(paper); got != paper {
-		t.Errorf("after Paper ran: %q", got)
-	}
-}
-
 // When a player last logged in to the Java that runs: never, until Minecraft says it, and
 // never again for the next Java.
 func TestLastLogin(t *testing.T) {

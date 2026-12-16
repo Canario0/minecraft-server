@@ -24,6 +24,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -471,13 +472,8 @@ func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
 // saved is Minecraft's or Paper's line, never a player writing the same words. Since
 // Minecraft 26 the answer to a command comes as system chat.
 func saved(line string) bool {
-	var text string
-	if m := threadLine.FindStringSubmatch(line); m != nil && m[1] == "Server thread" {
-		text = m[2]
-	} else if m := paperLine.FindStringSubmatch(line); m != nil {
-		text = m[1]
-	}
-	return strings.TrimPrefix(text, "System chat: ") == "Saved the game"
+	l, ok := mcout.Parse(line)
+	return ok && l.Server() && l.Text == "Saved the game"
 }
 
 // Backup goes on if the client leaves, as Setup does.
