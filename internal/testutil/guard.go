@@ -31,9 +31,6 @@ func Guard(t testing.TB, target int, root string) {
 // GuardMain removes root, a folder inside os.TempDir(), if the test process dies
 // before TestMain calls stop.
 func GuardMain(root string) (stop func(), err error) {
-	if root == "" {
-		return nil, errors.New("the guard needs a folder")
-	}
 	g, err := start(0, root)
 	if err != nil {
 		return nil, err
@@ -48,6 +45,9 @@ type guard struct {
 
 // start returns once the guard ignores the signals sent to end a test run.
 func start(target int, root string) (*guard, error) {
+	if target == 0 && root == "" {
+		return nil, errors.New("the guard has nothing to kill and nothing to remove")
+	}
 	if target != 0 && !ours(target) {
 		return nil, fmt.Errorf("the guard only kills a child of the test or its group, not %d", target)
 	}

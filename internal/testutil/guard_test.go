@@ -143,9 +143,8 @@ func TestGuardRefusesWhatItDidNotStart(t *testing.T) {
 		"not a group": -syscall.Getpid(), "gone": 1 << 22,
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := &fakeTB{TB: t}
-			Guard(f, target, "")
-			if !f.fatal {
+			if g, err := start(target, ""); err == nil {
+				g.stop()
 				t.Errorf("it took %d", target)
 			}
 		})
@@ -154,7 +153,7 @@ func TestGuardRefusesWhatItDidNotStart(t *testing.T) {
 
 func TestGuardTakesWhatItStarted(t *testing.T) {
 	pid := sleeper(t)
-	for _, target := range []int{0, pid, -pid} {
+	for _, target := range []int{pid, -pid} {
 		Guard(t, target, "")
 	}
 }
@@ -188,5 +187,13 @@ func TestGuardMainLeavesTheFolderWhenStopped(t *testing.T) {
 	stop()
 	if gone(root) {
 		t.Error("the folder went")
+	}
+}
+
+func TestGuardRefusesNothingToDo(t *testing.T) {
+	f := &fakeTB{TB: t}
+	Guard(f, 0, "")
+	if !f.fatal {
+		t.Error("it took no process and no folder")
 	}
 }
