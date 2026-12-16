@@ -66,10 +66,9 @@ func tempRoot(t *testing.T) string {
 
 func TestGuardOutlivesItsGroup(t *testing.T) {
 	pid, root := sleeper(t), tempRoot(t)
-	f := &fakeTB{TB: t}
-	g := start(f, -pid, root)
-	if f.fatal || g == nil {
-		t.Fatal("no guard")
+	g, err := start(-pid, root)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer g.stop()
 	guard := g.cmd.Process.Pid
@@ -162,11 +161,32 @@ func TestGuardTakesWhatItStarted(t *testing.T) {
 
 func TestGuardWithoutAProcessRemovesTheFolder(t *testing.T) {
 	root := tempRoot(t)
-	g := start(t, 0, root)
-	if g == nil {
-		t.Fatal("no guard")
+	g, err := start(0, root)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer g.stop()
 	g.stdin.Close()
 	eventually(t, "the folder goes", func() bool { return gone(root) })
+}
+
+func TestGuardMainRefusesAnythingButAFolderInsideTemp(t *testing.T) {
+	for _, root := range []string{"", os.TempDir(), "/nonexistent-guard-root", "relative"} {
+		if stop, err := GuardMain(root); err == nil {
+			stop()
+			t.Errorf("it took %q", root)
+		}
+	}
+}
+
+func TestGuardMainLeavesTheFolderWhenStopped(t *testing.T) {
+	root := tempRoot(t)
+	stop, err := GuardMain(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if gone(root) {
+		t.Error("the folder went")
+	}
 }

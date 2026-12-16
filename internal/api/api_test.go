@@ -26,6 +26,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func must(t *testing.T, err error) {
@@ -42,6 +43,7 @@ func shortDir(t *testing.T) string {
 	dir, err := os.MkdirTemp("", "api")
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	testutil.Guard(t, 0, dir)
 	return dir
 }
 

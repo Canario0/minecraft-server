@@ -67,6 +67,11 @@ func testMain(m *testing.M) int {
 		panic(err)
 	}
 	defer os.RemoveAll(dir)
+	stop, err := testutil.GuardMain(dir)
+	if err != nil {
+		panic(err)
+	}
+	defer stop()
 	javaHome, mcsctl = dir, filepath.Join(dir, "mcsctl")
 	for out, pkg := range map[string]string{filepath.Join(dir, "bin", "java"): "../testserver", mcsctl: "../../cmd/mcsctl"} {
 		cmd := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=9.9", "-o", out, pkg)

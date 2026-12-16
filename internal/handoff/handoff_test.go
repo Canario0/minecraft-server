@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 type report struct {
@@ -79,6 +81,7 @@ func startRelay(t *testing.T, bin string) (*relay, report) {
 	require(t, err == nil, "stdout: %v", err)
 	r.out = json.NewDecoder(stdout)
 	require(t, r.cmd.Start() == nil, "start relay")
+	testutil.Guard(t, r.cmd.Process.Pid, dir)
 	return r, r.next()
 }
 

@@ -46,6 +46,10 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	stop, err := testutil.GuardMain(dir)
+	if err != nil {
+		panic(err)
+	}
 	javaHome = dir
 	build := func(args ...string) (out []byte, err error) {
 		cmd := exec.Command("go", append([]string{"build", "-buildvcs=false"}, args...)...)
@@ -86,6 +90,7 @@ func TestMain(m *testing.M) {
 	} else {
 		code = m.Run()
 	}
+	stop()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

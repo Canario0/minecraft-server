@@ -3,6 +3,8 @@ package testutil
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -18,9 +20,25 @@ import (
 // root is a folder inside os.TempDir(), or empty for none.
 func Guard(t testing.TB, target int, root string) {
 	t.Helper()
-	if g := start(t, target, root); g != nil {
-		t.Cleanup(g.stop)
+	g, err := start(target, root)
+	if err != nil {
+		t.Fatal(err)
+		return
 	}
+	t.Cleanup(g.stop)
+}
+
+// GuardMain removes root, a folder inside os.TempDir(), if the test process dies
+// before TestMain calls stop.
+func GuardMain(root string) (stop func(), err error) {
+	if root == "" {
+		return nil, errors.New("the guard needs a folder")
+	}
+	g, err := start(0, root)
+	if err != nil {
+		return nil, err
+	}
+	return g.stop, nil
 }
 
 type guard struct {
@@ -29,17 +47,14 @@ type guard struct {
 }
 
 // start returns once the guard ignores the signals sent to end a test run.
-func start(t testing.TB, target int, root string) *guard {
-	t.Helper()
+func start(target int, root string) (*guard, error) {
 	if target != 0 && !ours(target) {
-		t.Fatalf("the guard only kills a child of the test or its group, not %d", target)
-		return nil
+		return nil, fmt.Errorf("the guard only kills a child of the test or its group, not %d", target)
 	}
 	if root != "" {
 		rel, err := filepath.Rel(os.TempDir(), root)
 		if err != nil || rel == "." || !filepath.IsLocal(rel) {
-			t.Fatalf("the guard only removes folders inside %s, not %q", os.TempDir(), root)
-			return nil
+			return nil, fmt.Errorf("the guard only removes folders inside %s, not %q", os.TempDir(), root)
 		}
 	}
 	cmd := exec.Command("/bin/sh", "-c", `trap '' INT TERM HUP; echo; read x
@@ -50,25 +65,21 @@ func start(t testing.TB, target int, root string) *guard {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		t.Fatal(err)
-		return nil
+		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		t.Fatal(err)
-		return nil
+		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-		return nil
+		return nil, err
 	}
 	g := &guard{cmd, stdin}
 	if _, err := bufio.NewReader(stdout).ReadString('\n'); err != nil {
 		g.stop()
-		t.Fatalf("the guard did not start: %v", err)
-		return nil
+		return nil, fmt.Errorf("the guard did not start: %w", err)
 	}
-	return g
+	return g, nil
 }
 
 // ours is whether target is a child of this process, or the group that one leads.

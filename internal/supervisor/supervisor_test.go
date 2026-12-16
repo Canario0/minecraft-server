@@ -27,12 +27,17 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 var testserver string
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "testserver")
+	if err != nil {
+		panic(err)
+	}
+	stop, err := testutil.GuardMain(dir)
 	if err != nil {
 		panic(err)
 	}
@@ -46,6 +51,7 @@ func TestMain(m *testing.M) {
 	} else {
 		code = m.Run()
 	}
+	stop()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
