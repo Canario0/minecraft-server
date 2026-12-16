@@ -23,7 +23,7 @@ func newSetupService() *service {
 	return s
 }
 
-func (r *rig) step(n, of int) {
+func (r *rig) stepOf(n, of int) {
 	r.t.Helper()
 	r.shows(fmt.Sprintf("Step %d of %d", n, of))
 }
@@ -47,16 +47,16 @@ func (r *rig) toEnd() {
 // toSummary goes through every step with what each has chosen.
 func (r *rig) toSummary() {
 	r.t.Helper()
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("enter")
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	r.shows("Recommended. The latest stable.")
 	r.keys("enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	r.keys("enter")
-	r.step(4, 5)
+	r.stepOf(4, 5)
 	r.keys("enter")
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.shows("already installed")
 }
 
@@ -137,23 +137,23 @@ func TestEscGoesBack(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("esc")
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	if r.quit || r.m.screen != onboarding {
 		t.Fatal("Esc left the first step")
 	}
 	r.keys("enter")
 	r.shows("26.2")
 	r.keys("down", "enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	r.keys("esc")
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	r.shows("● 26.2")
 	r.keys("esc")
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("esc", "esc")
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	if r.quit {
 		t.Error("Esc left")
 	}
@@ -170,19 +170,19 @@ func TestVersionWithoutLoader(t *testing.T) {
 		return api.SetupPlan{Loader: loader, Version: version, JavaMajor: 25, JavaFound: true}, nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("enter")
 	r.shows("26.1")
 	r.keys("down", "down", "enter")
 	r.shows("404")
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	if s.called("plan fabric 26.1 false") != 1 {
 		t.Errorf("%v", s.all())
 	}
 	r.keys("up", "enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	r.keys("enter", "enter")
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.shows("Fabric 26.2")
 }
 
@@ -190,28 +190,28 @@ func TestAdminValidation(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("enter")
 	r.shows("Recommended. The latest stable.")
 	r.keys("enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	r.keys("enter")
-	r.step(4, 5)
+	r.stepOf(4, 5)
 	r.shows("Whoever is in the minecraft group controls the whole server.", "Hardcore mode")
 	r.keys("down", "down") // past the two options, to the name
 	r.types("a b")
 	r.keys("enter")
 	r.shows("3 to 16 letters")
-	r.step(4, 5)
+	r.stepOf(4, 5)
 	r.keys("backspace", "backspace", "backspace")
 	r.keys("enter")
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.keys("esc")
-	r.step(4, 5)
+	r.stepOf(4, 5)
 	r.keys("down", "down")
 	r.types("Pepe_1")
 	r.keys("down", "enter", "up", "enter") // Enter marks the box, as Space does; on the name it goes on
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.shows("admin: Pepe_1", "Yes: whoever dies")
 	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
@@ -228,12 +228,12 @@ func TestOnboardingMouse(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("○ Paper")
 	r.click("Paper") // as the focus and Enter: it is chosen and it goes on
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	r.shows("Recommended")
 	r.keys("enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	r.keys("enter", "enter")
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.shows("Paper 26.3")
 	r.click("Install")
 	if n := r.setups(s); n != 0 {
@@ -242,14 +242,14 @@ func TestOnboardingMouse(t *testing.T) {
 	r.click("I accept")
 	r.shows("☑ I accept")
 	r.click("Back")
-	r.step(4, 5)
+	r.stepOf(4, 5)
 	// Without the mouse, the keys do it all.
 	r.keys("ctrl+t")
 	if r.m.mouse {
 		t.Fatal("the mouse is still on")
 	}
 	r.keys("enter")
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.keys("tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
@@ -276,20 +276,20 @@ func TestOnboardingOffline(t *testing.T) {
 		return o, nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("enter")
 	r.shows("✗ The versions of Fabric could not be listed", "503", "Try again")
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	asked := s.called("options fabric false")
 	r.keys("enter")
 	r.until("asked again", func() bool { return s.called("options fabric false") > asked && r.m.ob.list() != nil })
 	r.shows("Try again")
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	down.Store(false)
 	r.keys("enter")
 	r.shows("● 26.3", "Recommended. The latest stable.")
 	r.keys("enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	if n := s.setupCalls(); n != 0 {
 		t.Error("a setup")
 	}
@@ -299,7 +299,7 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("enter")
 	r.shows("☐ Include test versions")
 	r.toEnd()
@@ -317,23 +317,23 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter") // Cancel
 	r.hides("Test versions can have bugs")
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	r.pass(time.Second)
 	r.keys("enter")
 	r.shows("Use it")
 	r.keys("esc")
 	r.hides("Use it")
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	r.pass(time.Second)
 	r.keys("enter")
 	r.shows("Use it")
 	r.keys("right")
 	r.pass(time.Second)
 	r.keys("enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	r.pass(time.Second) // the Enter of the pop-up does not go on to the next step
 	r.keys("enter", "enter")
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.shows("Fabric 26.4-rc-1, 14 GB of memory · test version")
 	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
@@ -382,7 +382,7 @@ func TestOnboardingProgress(t *testing.T) {
 			}
 			r.shows("✗ Putting the files in place", "✗ The installation has failed", "Port 25565", "Ctrl+C quit")
 			r.keys("enter")
-			r.step(5, 5)
+			r.stepOf(5, 5)
 			r.shows("Install")
 			r.keys("ctrl+c")
 			r.until("it leaves", func() bool { return r.quit })
@@ -433,19 +433,19 @@ func TestOnboardingSmallTerminal(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.fits(80, 24)
 	r.keys("enter")
 	r.shows("Recommended. The latest stable.")
 	r.fits(80, 24)
 	r.keys("enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	r.fits(80, 24)
 	r.keys("enter")
-	r.step(4, 5)
+	r.stepOf(4, 5)
 	r.fits(80, 24)
 	r.keys("enter")
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.fits(80, 24)
 	x, y := r.find("Install")
 	r.keys("space", "tab")
@@ -511,14 +511,14 @@ func TestOnboardingNoColor(t *testing.T) {
 	check()
 	r.toStart()
 	r.keys("enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	r.shows("[●]")
 	check()
 	r.keys("enter")
-	r.step(4, 5)
+	r.stepOf(4, 5)
 	check()
 	r.keys("enter")
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.shows("[☐ I accept the Minecraft EULA]")
 	check()
 	r.keys("tab")
@@ -583,10 +583,10 @@ func TestForeignAndRecover(t *testing.T) {
 		return o, nil
 	}
 	r = newRig(t, s, "en", 80, 24)
-	r.step(1, 2)
+	r.stepOf(1, 2)
 	r.shows("How much memory")
 	r.keys("left", "enter")
-	r.step(2, 2)
+	r.stepOf(2, 2)
 	r.shows("Fabric 26.3, world mundo: it stays as it is", "13 GB", "This server has no settings", "mcsctl setup --recover", "Recover")
 	if r.says("EULA") {
 		t.Errorf("an EULA to recover:\n%s", r.text())
@@ -750,7 +750,7 @@ func TestOnboardingTooSmall(t *testing.T) {
 	r.shows("☐ I accept")
 	// On the step of the name, nothing is written either.
 	r.keys("esc")
-	r.step(4, 5)
+	r.stepOf(4, 5)
 	r.keys("down", "down")
 	r.send(tea.WindowSizeMsg{Width: 10, Height: 5})
 	r.text()
@@ -814,9 +814,9 @@ func TestPageMovesTheFocus(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 40, 10)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("enter")
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	choice := r.m.ob.choice
 	for range 2 { // three fields down, of two a page
 		r.keys("pgdown")
@@ -961,9 +961,9 @@ func TestFocusWaitsForTheList(t *testing.T) {
 		return usualOptions(loader, unstable), nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("down", "enter") // Paper, whose versions are not known yet
-	r.step(2, 5)
+	r.stepOf(2, 5)
 	if r.m.ob.list() != nil {
 		t.Fatal("the versions are there already")
 	}
@@ -1063,7 +1063,7 @@ func TestBarWhileScrolledAway(t *testing.T) {
 	}
 
 	r = newRig(t, newSetupService(), "en", 40, 10)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	for range 10 {
 		r.keys("down")
 	}
@@ -1146,13 +1146,13 @@ func TestJavaHintCannotControlTheTerminal(t *testing.T) {
 		return api.SetupPlan{Loader: loader, Version: version, JavaMajor: 25, JavaHint: "sudo apt install \x1b_evil\x1b\\openjdk-25-jre-headless"}, nil
 	}
 	r := newRig(t, s, "en", 100, 30)
-	r.step(1, 5)
+	r.stepOf(1, 5)
 	r.keys("enter", "enter")
-	r.step(3, 5)
+	r.stepOf(3, 5)
 	r.keys("enter")
-	r.step(4, 5)
+	r.stepOf(4, 5)
 	r.keys("enter")
-	r.step(5, 5)
+	r.stepOf(5, 5)
 	r.shows("install it with: sudo apt install openjdk-25-jre-headless")
 	if strings.Contains(r.raw(), "\x1b_") {
 		t.Errorf("an APC reaches the terminal: %q", r.raw())

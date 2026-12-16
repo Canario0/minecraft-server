@@ -199,6 +199,7 @@ var es = map[string]string{
 	"daemon.config_access":          "el servicio se ejecuta con el usuario %s, que debe poder leer %s. Permítelo con: sudo chmod %s %s",
 	"daemon.config_folder":          "%s debe ser un fichero. Aparta esa carpeta con: sudo mv %s %s",
 	"daemon.wrong_user":             "el servicio no se ejecuta con el usuario %s. Pon User=%s en la unidad, con: sudo systemctl edit mcsctl, y reinícialo, lo que también reinicia Minecraft: sudo systemctl restart mcsctl",
+	"daemon.rcon_on":                "RCON está activado en server.properties: abre un puerto con contraseña y mcsctl no lo necesita. Desactívalo con mcsctl config edit --properties (enable-rcon=false)",
 	"daemon.foreign_files":          "%s ficheros no son del usuario %s. Arréglalo con: sudo chown -R %s %s",
 	"daemon.foreign_file":           "1 fichero no es del usuario %s. Arréglalo con: sudo chown -R %s %s",
 	"daemon.not_configured":         "todavía no hay un servidor; crea uno con: mcsctl setup",

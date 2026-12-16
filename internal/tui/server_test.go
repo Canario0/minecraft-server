@@ -103,7 +103,7 @@ func TestTypingNeverActs(t *testing.T) {
 				}
 				r.send(tea.PasteMsg{Content: text})
 				r.keys("enter", "enter")
-				r.idle(2 * time.Millisecond) // that nothing dangerous is asked
+				r.polled() // that nothing dangerous is asked: a poll that comes after (a followed log never ends)
 				if dangerous(s) != 0 {
 					t.Fatalf("%s: %q each %v: %v", place, text, pace, s.all())
 				}
@@ -157,8 +157,7 @@ func TestMenu(t *testing.T) {
 		if r.m.popup.focus != 0 {
 			t.Errorf("%s: the focus begins on %d", lang, r.m.popup.focus)
 		}
-		r.keys("down", "enter")
-		r.idle(5 * time.Millisecond) // that it does not start before the pause
+		r.done(func() { r.keys("down", "enter") }) // that it does not start before the pause
 		if s.called("start") != 0 {
 			t.Error("at once")
 		}
@@ -455,7 +454,7 @@ func TestErrorStays(t *testing.T) {
 	r.until("there is a status", func() bool { return r.m.online() })
 	r.requested("r", "restart")
 	r.shows("It could not be restarted", "Port 25565")
-	r.idle(50 * time.Millisecond) // that the error is not taken away
+	r.polled() // that the error is not taken away: a poll that comes after
 	r.shows("Port 25565")
 	r.pass(time.Second)
 	r.keys("enter")
@@ -534,8 +533,7 @@ func TestQuestionChangesWithMinecraft(t *testing.T) {
 			r.pass(time.Minute)
 			s.change(func() { tt.change(s) })
 			r.shows(tt.want...)
-			r.keys("enter")              // it was for the question
-			r.idle(5 * time.Millisecond) // that nothing dangerous is asked
+			r.done(func() { r.keys("enter") }) // it was for the question: that nothing dangerous is asked
 			if dangerous(s) != 0 || r.m.popup == nil {
 				t.Errorf("%s: %v\n%s", name, s.all(), r.text())
 			}
@@ -974,8 +972,7 @@ func TestWhoLeavesIsPartOfTheQuestion(t *testing.T) {
 	s.change(func() { delete(s.fails, "players") })
 	r.pass(r.m.t.players + time.Second)
 	r.shows("Ana, Luis, Pepe")
-	r.keys("enter")
-	r.idle(5 * time.Millisecond) // that it does not stop at once
+	r.done(func() { r.keys("enter") }) // that it does not stop at once
 	if dangerous(s) != 0 {
 		t.Fatalf("it stops at once: %v", s.all())
 	}

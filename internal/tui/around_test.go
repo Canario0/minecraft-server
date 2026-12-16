@@ -70,8 +70,7 @@ func TestFocusOnTheTabs(t *testing.T) {
 			if r.m.tabbing || r.m.screen != console || r.m.View().Cursor == nil {
 				t.Error("Enter does not open the console")
 			}
-			r.keys("enter", "enter")     // held down: nothing is sent
-			r.idle(3 * time.Millisecond) // that nothing is sent: no event says so
+			r.done(func() { r.keys("enter", "enter") }) // held down: nothing is sent
 			if n := len(s.sent()); n != 0 {
 				t.Fatalf("it sends %q", s.sent())
 			}

@@ -239,7 +239,7 @@ func TestStartInTheConsole(t *testing.T) {
 			close(status)
 		}
 		r.shows("No permission")
-		r.idle(20 * time.Millisecond) // that the reason does not come twice
+		r.polled() // that the reason does not come twice: a poll that comes after
 		if n := strings.Count(r.text(), "sudo usermod"); n != 1 {
 			t.Fatalf("the reason is there %d times\n%s", n, r.text())
 		}
@@ -283,11 +283,12 @@ func TestASlowTypistSendsNothingByAccident(t *testing.T) {
 	r.leaves()
 	r.pass(time.Second)
 	r.keys("2")
-	for _, k := range []string{"s", "t", "o", "p", "enter"} {
-		r.pass(250 * time.Millisecond)
-		r.keys(k)
-	}
-	r.idle(20 * time.Millisecond) // that nothing is sent
+	r.done(func() { // that nothing is sent
+		for _, k := range []string{"s", "t", "o", "p", "enter"} {
+			r.pass(250 * time.Millisecond)
+			r.keys(k)
+		}
+	})
 	if n := s.called("command say hi"); n != 0 || r.m.screen != console || r.m.console.input.Value() != "say hi" {
 		t.Fatalf("%d sent, screen %v, it has %q", n, r.m.screen, r.m.console.input.Value())
 	}

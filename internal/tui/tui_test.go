@@ -119,8 +119,7 @@ func TestMouseTabs(t *testing.T) {
 	r.click("  Parar  ")
 	r.shows("¿Parar Minecraft?")
 	// Twice in the same place, whatever is there now.
-	r.click("  Parar  ")
-	r.idle(20 * time.Millisecond) // that a double click stops nothing
+	r.done(func() { r.click("  Parar  ") }) // that a double click stops nothing
 	if n := s.called("stop"); n != 0 {
 		t.Fatal("a double click stopped the server")
 	}
@@ -265,7 +264,7 @@ func TestPlayersAreAskedSlowly(t *testing.T) {
 	want := func(n int, when string) {
 		t.Helper()
 		r.until(fmt.Sprintf("asks %d times %s", n, when), func() bool { return s.called("players") >= n })
-		r.idle(40 * time.Millisecond) // many polls: that they do not ask again
+		r.polled() // that they do not ask again: a poll that comes after
 		if got := s.called("players"); got != n {
 			t.Fatalf("%s: asked %d times, want %d", when, got, n)
 		}
@@ -307,14 +306,18 @@ func TestSlowStatus(t *testing.T) {
 	// The one that was on its way comes, and the next one waits. Only one is asked at a
 	// time, so then no other can be on its way.
 	r.until("a question waits", func() bool { return s.holding() == 1 })
-	before := s.called("status")
+	before, polls := s.called("status"), r.m.polls
 	for range 5 { // each one asks for the status, too
 		r.ask("restart")
 		r.pass(time.Minute)
 		r.keys("y")
 		r.send(tea.ResumeMsg{})
 	}
-	r.idle(40 * time.Millisecond) // that no other request is made while one waits
+	// Nothing ends while the answer is held, so there is nothing to wait for: a request
+	// is begun by the model, which counts it, before its command runs.
+	if n := r.m.polls - polls; n != 0 {
+		t.Errorf("%d more polls while one waits", n)
+	}
 	if n := s.called("status") - before; n != 0 {
 		t.Errorf("%d more requests while one waits", n)
 	}
@@ -375,10 +378,11 @@ func TestProblems(t *testing.T) {
 		r := newRig(t, s, "es", 80, 24)
 		r.shows(tt.want)
 		r.fits(80, 24)
-		r.ask("stop")
-		r.ask("restart")
-		r.ask("start")
-		r.idle(10 * time.Millisecond) // that nothing is asked of the service
+		r.done(func() { // that nothing is asked of the service
+			r.ask("stop")
+			r.ask("restart")
+			r.ask("start")
+		})
 		if n := s.called("stop") + s.called("restart") + s.called("start"); n != 0 {
 			t.Errorf("%v: %v", tt.err, s.all())
 		}
@@ -430,7 +434,7 @@ func TestConsoleMemory(t *testing.T) {
 	before := s.called("logs")
 	for range 150 {
 		r.keys("pgup")
-		r.idle(time.Millisecond) // fast on purpose: what is in memory is bounded at any moment
+		r.step() // fast on purpose: what is in memory is bounded at any moment
 		most = max(most, len(r.m.console.log.lines))
 	}
 	r.until("asks for older lines", func() bool { return s.called("logs") > before })
@@ -481,7 +485,7 @@ func TestConsoleScrollsThroughEverything(t *testing.T) {
 		}
 		low = min(low, ns[0])
 		r.keys("pgup")
-		r.idle(200 * time.Microsecond) // fast on purpose: check holds whatever has come
+		r.step() // fast on purpose: check holds whatever has come
 	}
 	for high := 0; high < total-1; {
 		ns := r.numbers()
@@ -491,7 +495,7 @@ func TestConsoleScrollsThroughEverything(t *testing.T) {
 		}
 		high = max(high, ns[len(ns)-1])
 		r.keys("pgdown")
-		r.idle(200 * time.Microsecond) // the same
+		r.step() // the same
 	}
 	r.shows("Console · live")
 	s.say(info("one more"))
@@ -649,12 +653,14 @@ func TestStaleLog(t *testing.T) {
 	s.say(numbered(0, 3000)...)
 	r.shows("line 002999.")
 	r.m.console.log.top = &logs.Cursor{File: "gone", Offset: 5}
+	before := s.called("logs")
 	for range 30 {
 		r.keys("pgup")
 	}
 	r.shows("line 002999.")
-	before := s.called("logs")
-	r.idle(100 * time.Millisecond) // that it does not go on asking
+	for range 3 { // that it does not go on asking: polls that come after (a followed log never ends)
+		r.polled()
+	}
 	if n := s.called("logs") - before; n > 3 {
 		t.Errorf("it asked %d times more", n)
 	}
@@ -675,7 +681,7 @@ func TestStaleAgainAndAgain(t *testing.T) {
 		return s.called("older") >= 2
 	})
 	// For a while, that it does not go on asking: nothing would say so.
-	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); r.idle(time.Millisecond) {
+	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); r.step() {
 		r.keys("pgup")
 	}
 	if n := s.called("older"); n > 3 {

@@ -116,11 +116,12 @@ func TestPopupKeys(t *testing.T) {
 		if r.m.popup != nil {
 			t.Fatalf("%s: it is open", name)
 		}
-		for range 100 {
-			r.keys("enter")
-			r.pass(33 * time.Millisecond)
-		}
-		r.idle(5 * time.Millisecond) // that nothing is sent
+		r.done(func() { // that nothing is sent
+			for range 100 {
+				r.keys("enter")
+				r.pass(33 * time.Millisecond)
+			}
+		})
 		if got := r.s.sent(); len(got) != 0 {
 			t.Errorf("%s: it sends %q", name, got)
 		}
@@ -366,8 +367,7 @@ func TestWhatIsUnderAPopup(t *testing.T) {
 	r.send(tea.MouseWheelMsg{X: 5, Y: 5, Button: tea.MouseWheelUp})
 	r.send(tea.PasteMsg{Content: "stop"})
 	r.drags("line 00028", "line 00028")
-	r.keys("up", "down", "pgup", "end", "x")
-	r.idle(10 * time.Millisecond) // that nothing under the pop-up is copied
+	r.done(func() { r.keys("up", "down", "pgup", "end", "x") }) // that nothing under the pop-up is copied
 	if len(r.copied) != 1 {
 		t.Errorf("it copies %q", r.copied)
 	}
@@ -524,7 +524,7 @@ func TestOnlyPopupsAboutPlayersAskForThem(t *testing.T) {
 		n := r.s.called("status")
 		r.until("a poll", func() bool { return r.s.called("status") > n })
 	}
-	r.idle(5 * time.Millisecond) // that the players are not asked for
+	r.polled() // that the players are not asked for: a poll that comes after
 	if got := r.s.called("players"); got != before {
 		t.Errorf("a plan asks for the players: %d times", got-before)
 	}
