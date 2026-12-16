@@ -537,7 +537,7 @@ func TestReadDuringASave(t *testing.T) {
 func TestConflict(t *testing.T) {
 	t.Parallel()
 	s := newService()
-	r := inSettings(t, s, "es", 80, 40) // all the settings in view
+	r := inSettings(t, s, "es", 80, 24)
 	r.toSetting("motd")
 	r.keys("enter")
 	r.types(" y Ana")
@@ -550,7 +550,9 @@ func TestConflict(t *testing.T) {
 	r.saves()
 	r.toSetting("max-players")
 	r.shows("No se ha guardado nada: los ajustes cambiaron mientras tanto, desde el juego o a mano.", "‹ 30 ›",
-		"El server de Pepe y Ana", "● 1 cambio sin guardar")
+		"● 1 cambio sin guardar")
+	r.toSetting("motd")
+	r.shows("El server de Pepe y Ana")
 	if c := s.changes(); len(c) != 0 || reads() <= before {
 		t.Fatalf("%+v, read %d", c, reads()-before)
 	}
@@ -1628,7 +1630,7 @@ func TestPageThroughSettings(t *testing.T) {
 func TestClickLeavesTheButtons(t *testing.T) {
 	t.Parallel()
 	s := newService()
-	r := inSettings(t, s, "en", 80, 40) // all the settings in view
+	r := inSettings(t, s, "en", 80, 24)
 	r.toSetting("difficulty")
 	r.keys("right")
 	r.toButton(saveButton)
@@ -1643,6 +1645,7 @@ func TestClickLeavesTheButtons(t *testing.T) {
 		t.Fatalf("Enter after the click: %d saves, %+v", s.batches(), r.m.settings.button)
 	}
 	r.keys("esc")
+	r.toSetting("server-port") // scrolls, so that the game mode is in view
 	r.click("Survival")
 	r.pass(time.Second)
 	r.keys("enter")
@@ -1787,6 +1790,8 @@ func TestTextSettingTakesTyping(t *testing.T) {
 }
 
 func TestBackupDurationsStep(t *testing.T) {
+	t.Parallel()
+	// "" means there is no further step in that direction.
 	for _, tt := range []struct {
 		key, now string
 		dir      int

@@ -38,7 +38,7 @@ var settings = map[string]setting{
 	"server.memory":              {kind: kString},
 	"server.stop_timeout":        {kind: kDuration},
 	"server.warn_players":        {kind: kDuration}, // 0 disables the warning
-	"backups.every":              {kind: kDuration}, // 0 turns automatic backups off,
+	"backups.every":              {kind: kDuration}, // 0 turns automatic backups off
 	"backups.keep_automatic":     {kind: kInt},
 	"backups.keep_before_change": {kind: kInt},
 	"backups.warn_players":       {kind: kDuration},

@@ -96,6 +96,9 @@ func (d *daemon) Settings() (api.Settings, error) {
 		}
 		out.Items = append(out.Items, item)
 	}
+	for _, key := range extraKeys {
+		out.Items = append(out.Items, api.Setting{Key: key, Value: c.Backups.Dir})
+	}
 	return out, nil
 }
 
@@ -192,11 +195,18 @@ func badRequest(err error) error {
 	return &api.Error{Code: http.StatusBadRequest, Msgs: api.Messages(err)}
 }
 
+// extraKeys are settings of config.toml that are not in the Catalog, because the
+// Settings tab does not edit them, but that config get and config set handle.
+var extraKeys = []string{"backups.dir"}
+
 // checkSetting returns the setting of the Catalog called key, if value is valid
 // for it.
 func checkSetting(key, value string) (catalog.Item, error) {
 	it, ok := catalog.Find(key)
 	if !ok {
+		if slices.Contains(extraKeys, key) {
+			return catalog.Item{Key: key, File: catalog.Config}, config.Check(key, value)
+		}
 		var pe *config.ProblemError
 		if err := config.Check(key, value); errors.As(err, &pe) && pe.Msg.Key == "config.not_yet" {
 			return it, err
@@ -306,7 +316,11 @@ func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 	}
 	var all []string
 	for _, key := range inCatalogOrder(details) {
-		if it, _ := catalog.Find(key); written[d.p.Config] && it.File == catalog.Config || props != nil && it.File == catalog.Properties {
+		it, ok := catalog.Find(key)
+		if !ok && slices.Contains(extraKeys, key) {
+			it = catalog.Item{File: catalog.Config}
+		}
+		if written[d.p.Config] && it.File == catalog.Config || props != nil && it.File == catalog.Properties {
 			all = append(all, details[key])
 		}
 	}

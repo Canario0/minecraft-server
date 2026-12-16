@@ -299,11 +299,35 @@ func TestEveryZeroIsOff(t *testing.T) {
 
 func TestKeepAtLeastOne(t *testing.T) {
 	for _, key := range []string{"keep_automatic", "keep_before_change"} {
-		_, err := parse([]byte("[backups]\n" + key + " = 0\n"))
+		_, err := parse([]byte("[backups]\n" + key + " = 101\n"))
 		var pe *ProblemError
-		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_number" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" {
-			t.Errorf("%s: %v", key, err)
+		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
+			t.Errorf("%s 101: %v", key, err)
 		}
+		if _, err := parse([]byte("[backups]\n" + key + " = 100\n")); err != nil {
+			t.Errorf("%s 100: %v", key, err)
+		}
+		_, err = parse([]byte("[backups]\n" + key + " = 0\n"))
+		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
+			t.Errorf("%s 0: %v", key, err)
+		}
+	}
+}
+
+func TestCreatedFileShowsAChangedDir(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	c := Default()
+	c.Backups.Dir = "/srv/my backups"
+	if err := Create(p, c); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Load(p)
+	if err != nil || got.Backups.Dir != "/srv/my backups" {
+		t.Fatalf("%q %v", got.Backups.Dir, err)
+	}
+	body, _ := os.ReadFile(p)
+	if !strings.Contains(string(body), "\ndir = \"/srv/my backups\"\n") || strings.Contains(string(body), "# dir =") {
+		t.Errorf("dir:\n%s", body)
 	}
 }
 

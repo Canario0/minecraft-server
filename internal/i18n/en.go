@@ -9,6 +9,7 @@ var en = map[string]string{
 	"config.bad_window":          "%s must be a time range like 04:00-06:00",
 	"config.bad_duration":        "%s must be a duration like 30s, 5m or 24h",
 	"config.too_long":            "%s can be at most %s",
+	"config.bad_range":           "%s must be a whole number from %s to %s",
 	"config.bad_number":          "%s must be a whole number of at least %s",
 	"config.last_valid_unsaved":  "cannot save last valid config to %s: %s",
 	"config.unreadable":          "cannot read the config file: %s",
