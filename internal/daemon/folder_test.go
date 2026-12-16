@@ -343,6 +343,7 @@ func TestWhatAMinecraftTakenOverWritesIsSetAside(t *testing.T) {
 	must(t, err)
 	java := exec.Command("sleep", "600") // stands for Java, which the one before started
 	java.Stdin, java.Stdout = inR, outW
+	java.Dir = m.p.ServerDir // as Java: while it is there, the number of the removed folder is not given to a new one
 	must(t, java.Start())
 	inR.Close()
 	outW.Close()
