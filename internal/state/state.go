@@ -42,6 +42,7 @@ type State struct {
 	Requested map[string]Requested `json:"requested,omitempty"`
 	// BackupsMarked are own backup folders that had the mark: without it now, the disk may not be mounted.
 	BackupsMarked []string `json:"backups_marked,omitempty"`
+	Restore       *Restore `json:"restore,omitempty"` // in progress, or whose old files wait for Minecraft to run
 }
 
 const MaxMarked = 10
@@ -77,6 +78,18 @@ type Requested struct {
 	// Auto is for a change that mcsctl made with another one, which a change the
 	// person asks for themselves always takes the place of.
 	Auto bool `json:"auto,omitempty"`
+}
+
+// Restore is a restore that has begun to change the server folder, so that a cut can be
+// finished or undone.
+type Restore struct {
+	Backup string    `json:"backup"`
+	Before string    `json:"before,omitempty"` // the before-restore backup; empty without a server
+	Phase  string    `json:"phase"`            // "extracting", "swapping", "starting"
+	Names  []string  `json:"names,omitempty"`  // what is swapped, in order
+	Aside  []string  `json:"aside,omitempty"`  // what the backup does not have, set aside first
+	User   string    `json:"user"`
+	At     time.Time `json:"at"`
 }
 
 // Setup is what a setup writes after the files of the server: it is kept until it is
@@ -124,6 +137,11 @@ func (s State) clone() State {
 	if s.PendingSetup != nil {
 		c := *s.PendingSetup
 		s.PendingSetup = &c
+	}
+	if s.Restore != nil {
+		r := *s.Restore
+		r.Names, r.Aside = slices.Clone(r.Names), slices.Clone(r.Aside)
+		s.Restore = &r
 	}
 	return s
 }

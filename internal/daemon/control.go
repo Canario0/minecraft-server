@@ -266,8 +266,8 @@ func (d *daemon) endRestart(user string) error {
 // launch starts Minecraft and waits until it is ready or failed. Meanwhile a stop
 // can take over. If it is not patient it also ends when the start is taking too
 // long, although the start goes on. onReason, which may be nil, gets what goes
-// wrong before that.
-func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)) error {
+// wrong before that, and ends the wait if it returns true.
+func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message) (end bool)) error {
 	d.ops.yield(op)
 	d.ops.starting(op)
 	if err := d.sup.Start(op.ctx); err != nil {
@@ -286,8 +286,8 @@ func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)
 		case snap.Phase == supervisor.Stopped:
 			return supervisor.ErrStartCancelled
 		}
-		if snap.Reason.Key != last && snap.Reason.Key != "" && onReason != nil {
-			onReason(snap.Reason)
+		if snap.Reason.Key != last && snap.Reason.Key != "" && onReason != nil && onReason(snap.Reason) {
+			return &supervisor.Error{Msg: snap.Reason}
 		}
 		last = snap.Reason.Key
 		select {

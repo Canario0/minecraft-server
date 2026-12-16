@@ -297,3 +297,18 @@ func TestBackupsMarkedIsACopy(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestRestoreIsACopyAndLasts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s := open(t, path)
+	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	want := Restore{Backup: "b", Before: "p", Phase: "swapping", Names: []string{"world"}, Aside: []string{"old"}, User: "ana", At: at}
+	if err := s.Update(func(st *State) { r := want; st.Restore = &r }); err != nil {
+		t.Fatal(err)
+	}
+	got := s.Get().Restore
+	got.Names[0], got.Aside[0], got.Phase = "x", "y", "z"
+	if again := open(t, path).Get().Restore; again == nil || !reflect.DeepEqual(*again, want) || !reflect.DeepEqual(*s.Get().Restore, want) {
+		t.Errorf("%+v, %+v", again, s.Get().Restore)
+	}
+}

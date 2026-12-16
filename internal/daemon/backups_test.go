@@ -510,8 +510,11 @@ func TestUnmountedBackupDisk(t *testing.T) {
 		m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n", dir))
 		r := m.runningServer()
 		_, err := r.backup(api.BackupRequest{})
-		wantKey(t, err, "backup.dir_read_only")
-		still(t, r, "backup.dir_read_only")
+		wantKey(t, err, "backup.dir_not_writable")
+		still(t, r, "backup.dir_not_writable")
+		if text := api.Text(i18n.New("en"), err); !strings.Contains(text, "sudo chown -R minecraft:minecraft "+dir) {
+			t.Error(text)
+		}
 	})
 	t.Run("default", func(t *testing.T) {
 		t.Parallel()

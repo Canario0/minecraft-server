@@ -1,0 +1,541 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/loader"
+	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+// The phases of state.Restore, each noted before it begins.
+const (
+	phaseExtracting = "extracting"
+	phaseSwapping   = "swapping"
+	phaseStarting   = "starting"
+)
+
+// errCut ends a restore where options.cut says, as if the service had died there.
+var errCut = errors.New("cut short")
+
+func (d *daemon) cut(step string) bool { return d.o.cut != nil && d.o.cut(step) }
+
+// A restore works in the server folder, on its disk, so that placing the backup is renames.
+func (d *daemon) restoreWork() string          { return filepath.Join(d.p.ServerDir, ".mcsctl") }
+func (d *daemon) extracted(id string) string   { return filepath.Join(d.restoreWork(), "restore-"+id) }
+func (d *daemon) setAsideDir(id string) string { return d.extracted(id) + "-old" }
+
+// restoreJob is a restore that has passed what can be checked before anything stops.
+type restoreJob struct {
+	store   backup.Store
+	info    backup.Info
+	content int64 // the most that Extract writes
+	server  bool  // there is one, to stop and back up first
+	before  backupPlan
+	guard   *roomGuard // of the server disk, while extracting
+}
+
+// planRestore checks everything before anything stops. err means there is no plan;
+// problems block the restore.
+func (d *daemon) planRestore(ctx context.Context, id string) (job restoreJob, plan api.RestorePlan, problems []error, err error) {
+	dir, folder := d.backupFolder(false)
+	d.noteFolder(dir, folder)
+	job.store = d.store(dir)
+	if job.info, err = job.store.Get(id); err != nil {
+		if folder != nil {
+			return job, plan, nil, folder
+		}
+		return job, plan, nil, backupError(err)
+	}
+	plan.Backup = job.info
+	setup, m, err := d.setupState()
+	switch {
+	case err != nil:
+		return job, plan, nil, err
+	case setup == api.SetupForeign, setup == api.SetupInterrupted: // never over files of others
+		return job, plan, nil, &loader.Error{Msg: i18n.Message{Key: "loader.not_empty", Args: []string{d.p.ServerDir}}, Err: instance.ErrNotEmpty}
+	}
+	job.server = setup != api.SetupNew
+	if job.server {
+		if m.GameVersion != "" {
+			world, _ := instance.Property(d.p.ServerDir, "level-name")
+			plan.Current = &api.Found{Loader: m.Loader, GameVersion: m.GameVersion, World: world}
+		}
+		if m.GameVersion != job.info.GameVersion || m.Loader != job.info.Loader {
+			plan.Confirm = job.info.GameVersion
+		}
+	}
+	v, err := backup.Check(ctx, job.store.Path(id), job.info)
+	if ctx.Err() != nil {
+		return job, plan, nil, ctx.Err()
+	}
+	if err != nil {
+		problems = append(problems, unrestorable(err))
+	}
+	job.content = v.Content
+	if _, err := os.Lstat(d.setAsideDir(id)); !errors.Is(err, fs.ErrNotExist) {
+		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_leftover", d.setAsideDir(id)))
+	}
+	if job.server {
+		if err := d.unmovable(); err != nil {
+			problems = append(problems, err)
+		}
+	}
+	if err := d.restoreRoom(ctx, &job); err != nil {
+		problems = append(problems, err)
+	}
+	return job, plan, problems, nil
+}
+
+// unrestorable is a problem of the archive itself, which is a conflict.
+func unrestorable(err error) error {
+	if e, ok := errors.AsType[*backup.Error](err); ok && e.Msg.Key != "backup.cannot_read" {
+		return &detailed{err: &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{e.Msg}}, detail: e.Detail()}
+	}
+	return err
+}
+
+// unmovable is the first entry of the server folder that cannot be set aside, so that
+// placing the backup never stops halfway: moving a folder elsewhere writes in it.
+func (d *daemon) unmovable() error {
+	if err := unix.Access(d.p.ServerDir, unix.W_OK); err != nil {
+		return cannotUse(d.p.ServerDir, err)
+	}
+	entries, err := os.ReadDir(d.p.ServerDir)
+	if err != nil {
+		return cannotUse(d.p.ServerDir, err)
+	}
+	for _, e := range entries {
+		if e.IsDir() && !slices.Contains(backup.Excluded, e.Name()) {
+			path := filepath.Join(d.p.ServerDir, e.Name())
+			if err := unix.Access(path, unix.W_OK); err != nil {
+				return cannotUse(path, err)
+			}
+		}
+	}
+	return nil
+}
+
+// restoreRoom plans the backup before, and checks the room on the server disk for what is
+// extracted, and for that backup too if both are on one disk. Old backups that would
+// make room are offered, never the one restored.
+func (d *daemon) restoreRoom(ctx context.Context, job *restoreJob) error {
+	need, id := job.content, job.info.ID
+	var offer *backup.Store
+	if job.server {
+		var err error
+		if job.before, err = d.planBackup(ctx, id); err != nil {
+			return err
+		}
+		if sameDisk(job.store.Dir, d.p.ServerDir) {
+			need += job.before.size + backup.Margin
+			offer = &job.store
+		}
+	}
+	var err error
+	job.guard, err = d.room(d.p.ServerDir, need, offer, id)
+	return err
+}
+
+func sameDisk(a, b string) bool {
+	x, err := identify(a)
+	if err != nil {
+		return false
+	}
+	y, err := identify(b)
+	return err == nil && x.Dev == y.Dev
+}
+
+func (d *daemon) RestorePlan(ctx context.Context, id string) (api.RestorePlan, error) {
+	_, plan, problems, err := d.planRestore(ctx, id)
+	if err != nil {
+		return api.RestorePlan{}, err
+	}
+	plan.Players = d.playersNow(runOf(d.sup.Snapshot()))
+	for _, p := range problems {
+		plan.Problems = append(plan.Problems, api.Messages(p)...)
+		if e, ok := errors.AsType[*api.Error](p); ok && plan.Free == nil {
+			plan.Free = e.Free
+		}
+	}
+	return plan, nil
+}
+
+// Restore goes on if the client leaves. It changes nothing unless every check passes.
+func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest, on func(api.Progress)) error {
+	op, err := d.ops.begin(opRestore, asker{user: user, id: r.ID})
+	if err != nil {
+		return err
+	}
+	d.ops.progress(op, api.StepChecking, 0, 0)
+	job, plan, problems, err := d.planRestore(op.ctx, r.Backup)
+	switch {
+	case err != nil:
+	case len(problems) > 0:
+		err = problems[0]
+	case plan.Confirm != "" && r.Confirm != plan.Confirm: // the game version never changes by itself
+		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
+	}
+	if err != nil {
+		err = d.outcome(op, err)
+		d.ops.end(op)
+		return err
+	}
+	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
+		return d.restore(op, job, user, r.Now, emit)
+	}, on)
+}
+
+// restore follows D4: a cut anywhere leaves what finishRestore finishes or undoes.
+func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, emit func(api.Progress)) (api.Progress, error) {
+	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
+	id := job.info.ID
+	phase := d.sup.Snapshot().Phase
+	running := job.server && phase != supervisor.Stopped && phase != supervisor.Failed
+	if running {
+		if err := d.warnPlayers(op, now); err != nil {
+			return api.Progress{}, err
+		}
+		d.ops.progress(op, api.StepStopping, 0, 0)
+		step("daemon.restore.stopping")
+		err := d.sup.Halt(op.ctx)
+		for errors.Is(err, supervisor.ErrStopTimeout) {
+			err = d.sup.Halt(op.ctx)
+		}
+		if err != nil {
+			return api.Progress{}, err
+		}
+	} else if err := d.ops.commit(op); err != nil {
+		return api.Progress{}, err
+	}
+	if d.cut("stopped") {
+		return api.Progress{}, errCut
+	}
+	// Until the backup is being placed nothing has changed, and what there was runs again.
+	again := func(err error) (api.Progress, error) {
+		if running {
+			if err := d.launch(op, true, failed); err != nil {
+				d.log.Printf("cannot start Minecraft again after a restore failed: %s", english(err))
+			}
+		}
+		return api.Progress{}, err
+	}
+	var before backup.Info
+	if job.server {
+		var err error
+		if before, err = d.copyBackup(op, job.before, backup.BeforeRestore, user, emit); err != nil {
+			return again(err)
+		}
+	}
+	if d.cut("backed-up") {
+		return api.Progress{}, errCut
+	}
+	prev := d.state.Get().Restore
+	r := state.Restore{Backup: id, Before: before.ID, Phase: phaseExtracting, User: user, At: d.o.now()}
+	undo := func(err error) (api.Progress, error) {
+		if e := os.RemoveAll(d.extracted(id)); e != nil {
+			d.log.Printf("cannot remove what was extracted: %s", english(cannotUse(d.extracted(id), e)))
+		}
+		if e := d.state.Update(func(s *state.State) { s.Restore = prev }); e != nil {
+			d.log.Printf("cannot save the state: %v", e)
+		}
+		return again(err)
+	}
+	if err := d.beginExtracting(r); err != nil {
+		return undo(err)
+	}
+	d.ops.progress(op, api.StepExtracting, 0, job.content)
+	step("daemon.restore.extracting")
+	err := backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
+		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) }, d.extractWrap(job.guard))
+	if errors.Is(err, errCut) {
+		return api.Progress{}, err
+	}
+	if low, ok := errors.AsType[*lowSpace](err); ok {
+		err = low
+	}
+	if err == nil {
+		err = sameGame(d.extracted(id), job.info)
+	}
+	if err == nil && d.cut("extracted") {
+		return api.Progress{}, errCut
+	}
+	if err == nil {
+		r.Phase = phaseSwapping
+		r.Names, r.Aside, err = d.toSwap(d.extracted(id))
+	}
+	if err == nil {
+		err = d.saveRestore(&r)
+	}
+	if err != nil {
+		return undo(err)
+	}
+	d.ops.progress(op, api.StepSwapping, 0, 0)
+	step("daemon.restore.swapping")
+	if err := d.swap(r, d.cut); err != nil {
+		return api.Progress{}, err // finished when the service starts again
+	}
+	if err := d.placed(r); err != nil {
+		return api.Progress{}, err
+	}
+	if d.cut("starting") {
+		return api.Progress{}, errCut
+	}
+	step("daemon.restore.starting")
+	if err := d.launch(op, true, failed); err != nil {
+		if r.Before != "" { // it does not go back by itself
+			emit(api.Progress{Warning: d.keptOld(r)})
+		}
+		return api.Progress{}, err
+	}
+	if d.cut("started") {
+		return api.Progress{}, errCut
+	}
+	d.restored()
+	return api.Progress{Step: i18n.Message{Key: "daemon.restore.done", Args: []string{id}}}, nil
+}
+
+// failed ends the wait for a start at its first problem: the start goes on by itself.
+func failed(i18n.Message) bool { return true }
+
+// extractWrap is how each extracted file is written: guarded, and for tests, maybe cut.
+func (d *daemon) extractWrap(guard *roomGuard) func(io.Writer) io.Writer {
+	cut := sync.OnceValue(func() bool { return d.cut("extracting") })
+	return func(w io.Writer) io.Writer {
+		if d.o.extractWrap != nil {
+			w = d.o.extractWrap(w)
+		}
+		w = guard.wrap(w)
+		if d.o.cut != nil {
+			w = cutAfter{w, cut}
+		}
+		return w
+	}
+}
+
+type cutAfter struct {
+	w   io.Writer
+	cut func() bool
+}
+
+func (c cutAfter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	if err == nil && c.cut() {
+		err = errCut
+	}
+	return n, err
+}
+
+// sameGame refuses what was extracted unless it is of the game of the ficha, which is
+// what the person confirmed.
+func sameGame(dir string, info backup.Info) error {
+	m, err := instance.ReadManifest(dir)
+	if err != nil || m.Loader != info.Loader || m.GameVersion != info.GameVersion {
+		return api.Fail(http.StatusConflict, "backup.corrupt", info.ID+".tar.gz")
+	}
+	return nil
+}
+
+func (d *daemon) saveRestore(r *state.Restore) error {
+	if err := d.state.Update(func(s *state.State) { s.Restore = r }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	return nil
+}
+
+// beginExtracting notes the phase and makes the empty folder to extract to. Nothing that
+// removes what restores leave runs in between.
+func (d *daemon) beginExtracting(r state.Restore) error {
+	d.restoreMu.Lock()
+	defer d.restoreMu.Unlock()
+	if err := d.saveRestore(&r); err != nil {
+		return err
+	}
+	dir := d.extracted(r.Backup)
+	// The server folder may be made here: it is not one that Minecraft wrote.
+	d.folderMu.Lock()
+	defer d.folderMu.Unlock()
+	defer d.server.forget()
+	if err := os.MkdirAll(d.restoreWork(), 0o750); err != nil {
+		return cannotUse(d.restoreWork(), err)
+	}
+	if err := os.RemoveAll(dir); err != nil { // of an earlier attempt
+		return cannotUse(dir, err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return cannotUse(dir, err)
+	}
+	return nil
+}
+
+// toSwap is what the backup has at the top, and what the server has that it does not.
+func (d *daemon) toSwap(from string) (names, aside []string, err error) {
+	backed, err := os.ReadDir(from)
+	if err != nil {
+		return nil, nil, cannotUse(from, err)
+	}
+	for _, e := range backed {
+		names = append(names, e.Name())
+	}
+	there, err := os.ReadDir(d.p.ServerDir)
+	if err != nil {
+		return nil, nil, cannotUse(d.p.ServerDir, err)
+	}
+	for _, e := range there {
+		if !slices.Contains(backup.Excluded, e.Name()) && !instance.Unused(d.p.ServerDir, e) && !slices.Contains(names, e.Name()) {
+			aside = append(aside, e.Name())
+		}
+	}
+	return names, aside, nil
+}
+
+// swap sets aside what the backup does not have, and then, for each entry of the backup,
+// what is in its place, and puts it there. Done again after a cut, it goes on where it
+// was: an entry still in the extracted folder has not been placed.
+func (d *daemon) swap(r state.Restore, cut func(string) bool) error {
+	d.folderMu.Lock()
+	defer d.folderMu.Unlock()
+	defer d.server.forget() // the folder is the same, with other files
+	from, aside := d.extracted(r.Backup), d.setAsideDir(r.Backup)
+	if err := os.MkdirAll(aside, 0o700); err != nil {
+		return cannotUse(aside, err)
+	}
+	n := 0
+	done := func() bool { n++; return cut != nil && cut("swapping:"+strconv.Itoa(n)) }
+	server := func(name string) string { return filepath.Join(d.p.ServerDir, name) }
+	for _, name := range r.Aside {
+		if err := moveIfThere(server(name), filepath.Join(aside, name)); err != nil {
+			return err
+		}
+		if done() {
+			return errCut
+		}
+	}
+	for _, name := range r.Names {
+		if _, err := os.Lstat(filepath.Join(from, name)); err == nil {
+			if err := moveIfThere(server(name), filepath.Join(aside, name)); err != nil {
+				return err
+			}
+			if err := moveIfThere(filepath.Join(from, name), server(name)); err != nil {
+				return err
+			}
+		}
+		if done() {
+			return errCut
+		}
+	}
+	return nil
+}
+
+func moveIfThere(from, to string) error {
+	_, err := os.Lstat(from)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		err = fsutil.Move(from, to)
+	}
+	if err != nil {
+		return cannotUse(from, err)
+	}
+	return nil
+}
+
+// placed notes that the backup is in place: what was set aside goes once Minecraft runs.
+func (d *daemon) placed(r state.Restore) error {
+	r.Phase = phaseStarting
+	if err := d.saveRestore(&r); err != nil {
+		return err
+	}
+	d.record(r.User, opRestore, r.Backup)
+	return nil
+}
+
+// restored removes what restores set aside, once the restored Minecraft runs, and then
+// old backups, never the one restored.
+func (d *daemon) restored() {
+	d.restoreMu.Lock()
+	defer d.restoreMu.Unlock()
+	r := d.state.Get().Restore
+	if r == nil || r.Phase != phaseStarting {
+		return
+	}
+	left, err := filepath.Glob(filepath.Join(d.restoreWork(), "restore-*"))
+	for _, dir := range left {
+		if err == nil {
+			err = os.RemoveAll(dir)
+		}
+	}
+	if err == nil {
+		err = d.state.Update(func(s *state.State) { s.Restore = nil })
+	}
+	if err != nil {
+		d.log.Printf("cannot remove what the restore of %s set aside: %v", r.Backup, err)
+		return
+	}
+	d.prune(r.Backup)
+}
+
+// finishRestore finishes or undoes a restore that the service did not end, before
+// anything launches Java: never half one world and half another.
+func (d *daemon) finishRestore() {
+	r := d.state.Get().Restore
+	if r == nil {
+		return
+	}
+	var err error
+	switch r.Phase {
+	case phaseExtracting:
+		if err = os.RemoveAll(d.extracted(r.Backup)); err == nil {
+			err = d.state.Update(func(s *state.State) { s.Restore = nil })
+		}
+		if err == nil {
+			d.log.Printf("a restore of %s ended before it changed the server, which is as it was", r.Backup)
+		}
+	case phaseSwapping:
+		if err = d.swap(*r, nil); err == nil {
+			err = d.placed(*r)
+		}
+		if err == nil {
+			d.log.Printf("a restore of %s ended while it placed the backup; it is in place now", r.Backup)
+		}
+	}
+	if err != nil {
+		d.log.Printf("cannot finish the restore of %s: %s", r.Backup, english(err))
+	}
+}
+
+// restoreWarnings say what a restore left, unless one is in progress.
+func (d *daemon) restoreWarnings(snap supervisor.Snapshot) []i18n.Message {
+	r := d.state.Get().Restore
+	if r == nil || d.ops.current() == opRestore {
+		return nil
+	}
+	switch {
+	case r.Phase == phaseSwapping:
+		return []i18n.Message{{Key: "backup.restore_unfinished"}}
+	case r.Phase == phaseStarting && r.Before != "" && snap.Phase != supervisor.Running:
+		return []i18n.Message{d.keptOld(*r)}
+	}
+	return nil
+}
+
+func (d *daemon) keptOld(r state.Restore) i18n.Message {
+	return i18n.Message{Key: "backup.restore_kept_old", Args: []string{d.setAsideDir(r.Backup), r.Before}}
+}

@@ -199,6 +199,12 @@ func (b *fakeBackend) DeleteBackup(_, id string) error { return b.do("delete " +
 func (b *fakeBackend) FreeBackups(context.Context, string, []string, ...string) error {
 	return b.do("free")
 }
+func (b *fakeBackend) RestorePlan(_ context.Context, id string) (api.RestorePlan, error) {
+	return api.RestorePlan{}, b.do("restore plan " + id)
+}
+func (b *fakeBackend) Restore(_ context.Context, _ string, r api.RestoreRequest, _ func(api.Progress)) error {
+	return b.do("restore " + r.Backup)
+}
 
 func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (api.SetupOptions, error) {
 	if loader == "" {

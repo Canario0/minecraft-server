@@ -4,13 +4,16 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -334,4 +337,36 @@ func TestContentNeverWraps(t *testing.T) {
 	if got := addSaturating(2, 3); got != 5 {
 		t.Fatalf("got %d", got)
 	}
+}
+
+// writes counts what each file write gets, and fails after fail bytes.
+type writes struct {
+	w    io.Writer
+	n    *int64
+	fail int64
+}
+
+func (c writes) Write(p []byte) (int, error) {
+	if *c.n+int64(len(p)) > c.fail {
+		return 0, syscall.ENOSPC
+	}
+	n, err := c.w.Write(p)
+	*c.n += int64(n)
+	return n, err
+}
+
+func TestExtractWritesThroughWrap(t *testing.T) {
+	path := gzipped(t, handmade(t, file("a", "12345", 0o644), file("b/c", "678", 0o644), file(ArchiveManifest, "{}", 0o644)))
+	var n int64
+	wrap := func(w io.Writer) io.Writer { return writes{w, &n, math.MaxInt64} }
+	if err := ExtractWith(t.Context(), path, t.TempDir(), 8, nil, wrap); err != nil || n != 8 {
+		t.Fatalf("%d bytes through it: %v", n, err)
+	}
+	n = 0
+	wrap = func(w io.Writer) io.Writer { return writes{w, &n, 6} }
+	err := ExtractWith(t.Context(), path, t.TempDir(), 8, nil, wrap)
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("%v", err)
+	}
+	wantKey(t, err, "backup.cannot_extract")
 }

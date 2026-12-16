@@ -462,7 +462,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	}
 	step("setup.step.memory", d.memory())
 	step("setup.step.start")
-	if err := d.launch(op, true, func(m i18n.Message) { warn(m) }); err != nil {
+	if err := d.launch(op, true, func(m i18n.Message) bool { warn(m); return false }); err != nil {
 		return err
 	}
 	if r.Admin == "" {

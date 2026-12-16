@@ -32,6 +32,7 @@ func (d *daemon) Status(players bool) api.Status {
 	}
 	problem, last := d.backupsNow()
 	st.Warnings, st.LastBackup = append(st.Warnings, problem...), last
+	st.Warnings = append(st.Warnings, d.restoreWarnings(snap)...)
 	if since := d.overdue.Load(); since != nil {
 		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)
 	}

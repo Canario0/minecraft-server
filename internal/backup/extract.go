@@ -277,6 +277,11 @@ func addSaturating(a, b int64) int64 {
 // at least 0700 and 0600, without setuid, setgid or sticky; owners are ignored. Every
 // file and folder is synced before it returns.
 func Extract(ctx context.Context, archive, dir string, limit int64, progress Progress) error {
+	return ExtractWith(ctx, archive, dir, limit, progress, nil)
+}
+
+// ExtractWith is Extract writing each file through wrap, if it is not nil.
+func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress Progress, wrap func(io.Writer) io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -303,6 +308,7 @@ func Extract(ctx context.Context, archive, dir string, limit int64, progress Pro
 		root:     root,
 		limit:    limit,
 		progress: progress,
+		wrap:     wrap,
 		dirs:     map[string]bool{".": true},
 	}
 	zr, err := gzip.NewReader(&source{ctx: ctx, r: f})
@@ -342,6 +348,7 @@ type extractor struct {
 	limit    int64
 	written  int64
 	progress Progress
+	wrap     func(io.Writer) io.Writer
 	dirs     map[string]bool // to sync at the end
 }
 
@@ -450,7 +457,11 @@ func (x *extractor) file(clean string, mode fs.FileMode, size int64, tr io.Reade
 		return cannotExtract(clean, err)
 	}
 	defer out.Close()
-	err = copyAll(x.ctx, out, tr, size, x.tick)
+	var w io.Writer = out
+	if x.wrap != nil {
+		w = x.wrap(w)
+	}
+	err = copyAll(x.ctx, w, tr, size, x.tick)
 	if rf, ok := errors.AsType[*readFailure](err); ok {
 		return broken(x.ctx, x.archive, rf.err)
 	}

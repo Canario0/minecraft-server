@@ -89,8 +89,17 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 			return dir, cannotUse(dir, err)
 		}
 	}
-	if d.o.readOnly != nil && d.o.readOnly(dir) || own && unix.Access(dir, unix.W_OK) != nil {
+	if d.o.readOnly != nil && d.o.readOnly(dir) {
 		return dir, api.Fail(http.StatusConflict, "backup.dir_read_only", dir, dir)
+	}
+	if !own {
+		return dir, nil
+	}
+	switch err := unix.Access(dir, unix.W_OK); {
+	case errors.Is(err, unix.EROFS):
+		return dir, api.Fail(http.StatusConflict, "backup.dir_read_only", dir, dir)
+	case err != nil:
+		return dir, api.Fail(http.StatusConflict, "backup.dir_not_writable", dir, dir)
 	}
 	return dir, nil
 }
@@ -170,51 +179,60 @@ func (e *lowSpace) Message() i18n.Message {
 	return i18n.Message{Key: "backup.no_space", Args: []string{e.dir, size(e.need), size(e.have), size(e.reserved)}}
 }
 
-// room fails if size bytes do not fit and leave the disk's reserve free, offering old
-// backups that would make room. check looks at the reserve again while writing.
-func (d *daemon) room(store backup.Store, size int64) (check func() error, err error) {
-	free, total, err := d.freeSpace(store.Dir)
+// room fails if size bytes and the margin do not fit in dir and leave its disk's reserve
+// free. If store is on that disk, it offers its old backups, never protect, that would make
+// room. The guard looks at the reserve again while writing.
+func (d *daemon) room(dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
+	free, total, err := d.freeSpace(dir)
 	if err != nil {
-		return nil, cannotUse(store.Dir, err)
+		return nil, cannotUse(dir, err)
 	}
 	reserve := backup.Reserve(total)
 	need := uint64(max(size, 0)) + backup.Margin + reserve
 	if free < need {
-		low := &lowSpace{dir: store.Dir, need: need, have: free, reserved: reserve}
+		low := &lowSpace{dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
-		d.storeMu.Lock()
-		ids, freed := store.Freeable(need - free)
-		d.storeMu.Unlock()
-		if len(ids) > 0 && freed >= need-free {
-			e.Free = &api.FreeOffer{IDs: ids, Bytes: freed}
+		if store != nil {
+			d.storeMu.Lock()
+			ids, freed := store.Freeable(need-free, protect...)
+			d.storeMu.Unlock()
+			if len(ids) > 0 && freed >= need-free {
+				e.Free = &api.FreeOffer{IDs: ids, Bytes: freed}
+			}
 		}
 		return nil, e
 	}
-	return func() error {
-		free, _, err := d.freeSpace(store.Dir)
+	return &roomGuard{check: func() error {
+		free, _, err := d.freeSpace(dir)
 		if err != nil {
-			return cannotUse(store.Dir, err)
+			return cannotUse(dir, err)
 		}
 		if free < reserve {
-			return &lowSpace{dir: store.Dir, need: need, have: free, reserved: reserve}
+			return &lowSpace{dir: dir, need: need, have: free, reserved: reserve}
 		}
 		return nil
-	}, nil
+	}}, nil
 }
 
-// roomGuard runs check every backup.Margin bytes written.
+// roomGuard runs check every backup.Margin bytes written through any of its writers.
 type roomGuard struct {
-	w     io.Writer
 	check func() error
 	n     int64
 }
 
-func (g *roomGuard) Write(p []byte) (int, error) {
-	n, err := g.w.Write(p)
-	before := g.n
-	g.n += int64(n)
-	if err == nil && g.n/backup.Margin != before/backup.Margin {
-		err = g.check()
+func (g *roomGuard) wrap(w io.Writer) io.Writer { return guarded{w, g} }
+
+type guarded struct {
+	w io.Writer
+	g *roomGuard
+}
+
+func (w guarded) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	before := w.g.n
+	w.g.n += int64(n)
+	if err == nil && w.g.n/backup.Margin != before/backup.Margin {
+		err = w.g.check()
 	}
 	return n, err
 }
@@ -235,10 +253,11 @@ type backupPlan struct {
 	src   backup.Source
 	info  backup.Info
 	size  int64
-	check func() error
+	guard *roomGuard
 }
 
-func (d *daemon) planBackup(ctx context.Context) (backupPlan, error) {
+// planBackup checks that a backup can be made now; the room it offers to free never has protect.
+func (d *daemon) planBackup(ctx context.Context, protect ...string) (backupPlan, error) {
 	m, err := d.manifest()
 	if err != nil {
 		return backupPlan{}, err
@@ -259,7 +278,7 @@ func (d *daemon) planBackup(ctx context.Context) (backupPlan, error) {
 	if p.size, err = backup.Measure(ctx, p.src); err != nil {
 		return backupPlan{}, err
 	}
-	p.check, err = d.room(store, p.size)
+	p.guard, err = d.room(store.Dir, p.size, &store, protect...)
 	return p, err
 }
 
@@ -329,7 +348,7 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 			if d.o.backupWrap != nil {
 				w = d.o.backupWrap(w)
 			}
-			return &roomGuard{w: w, check: p.check}
+			return p.guard.wrap(w)
 		},
 		Checking: func() {
 			saveOn() // as soon as the server folder is no longer read
@@ -420,26 +439,36 @@ func (d *daemon) Backup(ctx context.Context, user string, r api.BackupRequest, o
 	if err != nil {
 		return err
 	}
+	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
+		info, err := d.backUp(op, kind, user, r.Now, emit)
+		return api.Progress{Step: i18n.Message{Key: "daemon.backup.done", Args: []string{
+			info.ID, info.Created.UTC().Format(time.RFC3339), i18n.Size(info.Size)}}}, err
+	}, on)
+}
+
+// stream runs f as op, which it ends, and passes on what f emits and, if it goes well, the
+// last step it returns. f goes on if ctx ends, and never waits for the client.
+func (d *daemon) stream(ctx context.Context, op *operation, f func(emit func(api.Progress)) (api.Progress, error), on func(api.Progress)) error {
 	progress := make(chan api.Progress, 64)
 	type ending struct {
-		info backup.Info
+		last api.Progress
 		err  error
 	}
 	result := make(chan ending, 1)
-	d.background(opBackup, func() {
+	d.background(op.name, func() {
 		end := ending{err: api.Fail(http.StatusInternalServerError, "api.internal")}
 		defer func() {
 			if v := recover(); v != nil {
-				api.LogPanic(d.log, opBackup, v)
+				api.LogPanic(d.log, op.name, v)
 			}
 			end.err = d.outcome(op, end.err)
 			d.ops.end(op)
 			result <- end
 		}()
-		end.info, end.err = d.backUp(op, kind, user, r.Now, func(p api.Progress) {
+		end.last, end.err = f(func(p api.Progress) {
 			select {
 			case progress <- p:
-			default: // the backup never waits for a client
+			default:
 			}
 		})
 	})
@@ -452,9 +481,7 @@ func (d *daemon) Backup(ctx context.Context, user string, r api.BackupRequest, o
 				on(<-progress)
 			}
 			if end.err == nil {
-				info := end.info
-				on(api.Progress{Step: i18n.Message{Key: "daemon.backup.done", Args: []string{
-					info.ID, info.Created.UTC().Format(time.RFC3339), i18n.Size(info.Size)}}})
+				on(end.last)
 			}
 			return end.err
 		case <-ctx.Done():

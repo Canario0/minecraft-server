@@ -171,3 +171,54 @@ func TestBackupErrorsCarryTheOffer(t *testing.T) {
 		})
 	}
 }
+
+func (b *fakeBackend) RestorePlan(_ context.Context, id string) (RestorePlan, error) {
+	b.called("restore plan %s", id)
+	return b.restorePlan, nil
+}
+
+func (b *fakeBackend) Restore(_ context.Context, user string, r RestoreRequest, on func(Progress)) error {
+	b.called("restore %s %s %s %v by %s", r.ID, r.Backup, r.Confirm, r.Now, user)
+	on(Progress{Step: i18n.Message{Key: "daemon.restore.extracting"}})
+	return nil
+}
+
+func TestRestoreRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	want := RestorePlan{
+		Backup:  backup.Info{ID: anID, Created: at, Kind: backup.Manual, GameVersion: "26.2", Loader: "fabric"},
+		Current: &Found{Loader: "fabric", GameVersion: "26.3", World: "world"}, Confirm: "26.2",
+		Players:  &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
+		Problems: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", i18n.Size(1), i18n.Size(2), i18n.Size(3)}}},
+		Free:     &FreeOffer{IDs: []string{otherID}, Bytes: 7},
+	}
+	b := &fakeBackend{restorePlan: want}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	got, err := c.RestorePlan(t.Context(), anID)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	var steps []Progress
+	must(t, c.Restore(t.Context(), RestoreRequest{ID: "op-1", Backup: anID, Confirm: "26.2", Now: true}, func(p Progress) { steps = append(steps, p) }))
+	if len(steps) != 1 || steps[0].Step.Key != "daemon.restore.extracting" {
+		t.Errorf("%+v", steps)
+	}
+	if got, want := b.seen(), []string{"restore plan " + anID, "restore op-1 " + anID + " 26.2 true by " + me(t)}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	for name, call := range map[string]func() error{
+		"plan":    func() error { _, err := c.RestorePlan(t.Context(), "../x"); return err },
+		"restore": func() error { return c.Restore(t.Context(), RestoreRequest{Backup: "x"}, func(Progress) {}) },
+	} {
+		if e, ok := call().(*Error); !ok || e.Code != http.StatusBadRequest || e.Msgs[0].Key != "backup.bad_id" {
+			t.Errorf("%s: %v", name, e)
+		}
+	}
+	if resp, body := s.raw(t, "POST", "/v1/backups/restore", `{"id":"no spaces","backup":"`+anID+`"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("an operation ID with a space: %d %s", resp.StatusCode, body)
+	}
+	if n := len(b.seen()); n != 2 {
+		t.Errorf("the service was asked: %q", b.seen())
+	}
+}

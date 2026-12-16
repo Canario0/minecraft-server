@@ -337,6 +337,25 @@ type BackupList struct {
 	Problem       []i18n.Message `json:"problem,omitempty"` // why a backup cannot be made now
 }
 
+// RestorePlan is what restoring a backup would do, checked before anything is stopped.
+type RestorePlan struct {
+	Backup  backup.Info `json:"backup"`
+	Current *Found      `json:"current,omitempty"` // the server there is now; nil if none
+	// Confirm is what has to be typed: the game version of the backup, when it or its
+	// loader is not the one there is now. Empty when a yes is enough.
+	Confirm  string         `json:"confirm,omitempty"`
+	Players  *Players       `json:"players,omitempty"`
+	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin: space, a broken archive
+	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room; protect Backup.ID
+}
+
+type RestoreRequest struct {
+	ID      string `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Backup  string `json:"backup"`
+	Confirm string `json:"confirm,omitempty"` // RestorePlan.Confirm, when it has one
+	Now     bool   `json:"now,omitempty"`     // as StopOptions.Now
+}
+
 // FreeOffer is the old temporary backups whose removal makes room (D13), oldest first.
 type FreeOffer struct {
 	IDs   []string `json:"ids"`

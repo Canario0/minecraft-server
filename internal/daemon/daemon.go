@@ -95,6 +95,10 @@ type options struct {
 	freeSpace    func(dir string) (free, total uint64, err error) // backup.FreeSpace if nil
 	backupWrap   func(io.Writer) io.Writer                        // tests only
 	backupCopied func(rel string)                                 // tests only
+	extractWrap  func(io.Writer) io.Writer                        // tests only: each file a restore extracts
+	// cut, if it says so at a step of a restore, ends it there without cleaning anything,
+	// as if the service had died; tests only.
+	cut func(step string) bool
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -180,6 +184,7 @@ type daemon struct {
 	ranBefore atomic.Bool // Minecraft has run since its end was last seen
 
 	storeMu   sync.Mutex // changes to the backups; not held while one is made
+	restoreMu sync.Mutex // what a restore leaves, and its removal once Minecraft runs
 	seenMu    sync.Mutex
 	seen      atomic.Pointer[backupsSeen]
 	lookAgain chan struct{}
@@ -269,7 +274,8 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	d.ops.settled = func() bool { return d.sup.Snapshot().Phase != supervisor.Starting }
 	d.http = api.NewServer(d, d.log)
 	if in == nil {
-		d.finishSetup() // before anything looks at the server
+		d.finishRestore() // before anything launches Java
+		d.finishSetup()   // before anything looks at the server
 	}
 	if in != nil {
 		d.heap.Store(in.Heap)
@@ -297,6 +303,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 func (d *daemon) javaCommand() (string, []string, error) {
 	if err := d.checkFolders().gone; err != nil {
 		return "", nil, err
+	}
+	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
+		return "", nil, api.Fail(http.StatusConflict, "backup.restore_unfinished") // half one world, half another
 	}
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	if err != nil {

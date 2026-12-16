@@ -94,6 +94,9 @@ type Backend interface {
 	// FreeBackups removes nothing, with ErrFreeChanged, unless ids are what an offer
 	// made with protect would name now.
 	FreeBackups(ctx context.Context, user string, ids []string, protect ...string) error
+	RestorePlan(ctx context.Context, id string) (RestorePlan, error)
+	// Restore calls on from its own goroutine only and goes on if ctx ends.
+	Restore(ctx context.Context, user string, r RestoreRequest, on func(Progress)) error
 }
 
 type cancelRequest struct {
@@ -192,10 +195,11 @@ var routes = map[string]route{
 	"/v1/settings/batch": {"POST": (*handler).setSettings},
 	"/v1/settings/file":  {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
 
-	"/v1/backups":        {"GET": (*handler).backups, "POST": (*handler).backup},
-	"/v1/backups/keep":   {"POST": (*handler).keepBackup},
-	"/v1/backups/delete": {"POST": (*handler).deleteBackup},
-	"/v1/backups/free":   {"POST": (*handler).freeBackups},
+	"/v1/backups":         {"GET": (*handler).backups, "POST": (*handler).backup},
+	"/v1/backups/keep":    {"POST": (*handler).keepBackup},
+	"/v1/backups/delete":  {"POST": (*handler).deleteBackup},
+	"/v1/backups/free":    {"POST": (*handler).freeBackups},
+	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
 
 	"/v1/logs":        {"GET": (*handler).logs},
 	"/v1/logs/follow": {"GET": (*handler).follow},
@@ -612,6 +616,36 @@ func (h *handler) freeBackups(w *response, r *request) error {
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+func (h *handler) restorePlan(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	if err := backupID(v.Get("id")); err != nil {
+		return err
+	}
+	p, err := h.b.RestorePlan(r.Context(), v.Get("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, p)
+	return nil
+}
+
+func (h *handler) restore(w *response, r *request) error {
+	var req RestoreRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	if err := backupID(req.Backup); err != nil {
+		return err
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.Restore(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) setupOptions(w *response, r *request) error {

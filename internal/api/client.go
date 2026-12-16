@@ -239,6 +239,17 @@ func (c *Client) FreeBackups(ctx context.Context, ids []string, protect ...strin
 	return knownError(c.call(ctx, http.MethodPost, "/v1/backups/free", freeRequest{ids, protect}, nil))
 }
 
+func (c *Client) RestorePlan(ctx context.Context, id string) (RestorePlan, error) {
+	var p RestorePlan
+	err := c.call(ctx, http.MethodGet, "/v1/backups/restore?"+url.Values{"id": {id}}.Encode(), nil, &p)
+	return p, err
+}
+
+// Restore goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) Restore(ctx context.Context, r RestoreRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/backups/restore", r, on)
+}
+
 func (c *Client) progress(ctx context.Context, path string, r any, on func(Progress)) error {
 	resp, err := c.send(ctx, http.MethodPost, path, r)
 	if err != nil {

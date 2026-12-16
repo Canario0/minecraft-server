@@ -64,3 +64,17 @@ func writeTemp(dir, base string, data []byte, mode os.FileMode) (name string, er
 	}
 	return f.Name(), nil
 }
+
+// Move renames from to to, and forces both folders to disk.
+func Move(from, to string) error {
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(from)); err != nil {
+		return err
+	}
+	if filepath.Dir(to) == filepath.Dir(from) {
+		return nil
+	}
+	return syncDir(filepath.Dir(to))
+}
