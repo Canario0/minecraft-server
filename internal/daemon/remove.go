@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 
@@ -30,17 +32,39 @@ func (d *daemon) planDelete(ctx context.Context) (job backupPlan, problems []err
 	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
 		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_unfinished"))
 	}
-	// The folder is renamed beside itself, so it must not be a mount point.
-	parent := filepath.Dir(d.p.ServerDir)
-	if err := unix.Access(parent, unix.W_OK); err != nil {
-		problems = append(problems, cannotUse(parent, err))
-	} else if err := onDiskOf(parent, d.p.ServerDir); err != nil {
+	if err := d.renamable(); err != nil {
 		problems = append(problems, err)
 	}
 	if job, err = d.planBackup(ctx); err != nil {
 		problems = append(problems, err)
 	}
 	return job, problems, nil
+}
+
+// renamable fails unless the server folder, its logs/ and its crash-reports/ can be renamed
+// beside it: a link would move only itself, and nothing moves off a mount point.
+func (d *daemon) renamable() error {
+	fi, err := os.Lstat(d.p.ServerDir)
+	switch {
+	case err != nil:
+		return cannotUse(d.p.ServerDir, err)
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return cannotUse(d.p.ServerDir, syscall.ELOOP)
+	}
+	parent := filepath.Dir(d.p.ServerDir)
+	if err := unix.Access(parent, unix.W_OK); err != nil {
+		return cannotUse(parent, err)
+	}
+	return onDiskOf(parent, d.p.ServerDir, filepath.Join(d.p.ServerDir, "logs"), filepath.Join(d.p.ServerDir, "crash-reports"))
+}
+
+// unfinishedDeletion refuses to place a server while a deletion is noted, which the next
+// start finishes.
+func (d *daemon) unfinishedDeletion() error {
+	if d.state.Get().Deletion != nil {
+		return api.Fail(http.StatusConflict, "delete.unfinished")
+	}
+	return nil
 }
 
 func (d *daemon) DeletePlan(ctx context.Context) (api.DeletePlan, error) {
@@ -121,8 +145,12 @@ func (d *daemon) deleteServer(op *operation, job backupPlan, user string, now bo
 	if d.cut("removing") {
 		return api.Progress{}, errCut
 	}
-	if err := d.deleted(del); err != nil {
+	left, err := d.deleted(del)
+	if err != nil {
 		return api.Progress{}, err
+	}
+	if left != nil {
+		emit(api.Progress{Warning: *left})
 	}
 	d.prune(info.ID)
 	return api.Progress{Step: i18n.Message{Key: "delete.done", Args: []string{info.ID, del.Logs}}}, nil
@@ -158,25 +186,25 @@ func (d *daemon) setServerAside(del state.Deletion) error {
 }
 
 // deleted removes what was the server folder and forgets what was of that server, but not
-// what is of the backups folder. A folder that cannot be removed is left, and said.
-func (d *daemon) deleted(del state.Deletion) error {
-	left := os.RemoveAll(del.Aside)
+// what is of the backups folder. A folder that cannot be removed is left, and is what left says.
+func (d *daemon) deleted(del state.Deletion) (left *i18n.Message, err error) {
+	if err := os.RemoveAll(del.Aside); err != nil {
+		left = &i18n.Message{Key: "delete.leftover", Args: []string{del.Aside, i18n.Reason(err)}}
+		d.log.Printf("%s", i18n.New("en").M(*left))
+	}
 	if d.cut("removed") {
-		return errCut
+		return nil, errCut
 	}
 	d.forgetAutomaticFailure()
-	err := d.state.Update(func(s *state.State) {
+	err = d.state.Update(func(s *state.State) {
 		s.Launched, s.Requested, s.PendingSetup, s.Restore, s.Deletion = nil, nil, nil, nil, nil
 		s.PendingAdmin, s.PendingAdminBy, s.Crashes, s.GaveUp, s.StoppedOnPurpose = "", "", nil, false, false
 	})
 	if err != nil {
-		return cannotUse(statePath(d.p), err)
+		return nil, cannotUse(statePath(d.p), err)
 	}
 	d.record(del.User, opDelete, del.Backup)
-	if left != nil {
-		return cannotUse(del.Aside, left)
-	}
-	return nil
+	return left, nil
 }
 
 // keepServer forgets a deletion that had not set the server folder aside. Logs it had
@@ -204,7 +232,7 @@ func (d *daemon) finishDelete() {
 		d.folderMu.Lock()
 		d.makeServerFolder()
 		d.folderMu.Unlock()
-		err = d.deleted(*del)
+		_, err = d.deleted(*del)
 		d.log.Printf("a deletion of the server ended after it set the folder aside; it is finished now")
 	} else {
 		err = d.keepServer(*del)

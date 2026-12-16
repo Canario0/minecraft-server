@@ -330,3 +330,73 @@ func TestDeleteRenameFails(t *testing.T) {
 		t.Errorf("%+v", l)
 	}
 }
+
+// A server folder that is a link is refused: renaming it would move only the link.
+func TestDeleteRefusesALinkedFolder(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	real := m.p.ServerDir + "-real"
+	must(t, os.Mkdir(real, 0o755))
+	must(t, os.Symlink(real, m.p.ServerDir))
+	m.install()
+	r := m.settled()
+	p, err := r.DeletePlan(t.Context())
+	must(t, err)
+	if len(p.Problems) != 1 || p.Problems[0].Key != "daemon.cannot_use" || p.Problems[0].Args[0] != m.p.ServerDir {
+		t.Fatalf("%+v", p.Problems)
+	}
+	_, err = r.deleteServer(api.DeleteRequest{Confirm: "confirm"})
+	wantKey(t, err, "daemon.cannot_use")
+	if fi, err := os.Lstat(m.p.ServerDir); err != nil || fi.Mode()&os.ModeSymlink == 0 || len(r.backups().Page.Items) != 0 {
+		t.Errorf("changed: %v", err)
+	}
+	r.until("running")
+}
+
+// An old folder that cannot be removed is said, but the server is deleted.
+func TestDeleteLeavesWhatItCannotRemove(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	stuck := filepath.Join(m.p.ServerDir, "stuck")
+	must(t, os.Mkdir(stuck, 0o755))
+	must(t, os.WriteFile(filepath.Join(stuck, "f"), nil, 0o644))
+	must(t, os.Chmod(stuck, 0o500))
+	r := m.settled()
+	ps, err := r.deleteServer(api.DeleteRequest{Confirm: "confirm"})
+	must(t, err)
+	aside := m.beside(".deleting-")
+	if len(aside) == 1 {
+		t.Cleanup(func() { os.Chmod(filepath.Join(aside[0], "stuck"), 0o700) })
+	}
+	i := slices.IndexFunc(ps, func(p api.Progress) bool { return p.Warning.Key == "delete.leftover" })
+	if len(aside) != 1 || i < 0 || ps[i].Warning.Args[0] != aside[0] || ps[len(ps)-1].Step.Key != "delete.done" {
+		t.Fatalf("%q, %+v", aside, ps)
+	}
+	empty(t, m.p.ServerDir)
+	if s := m.state().Get(); s.Deletion != nil || s.History[0].Action != opDelete {
+		t.Errorf("%+v", s)
+	}
+}
+
+// While a deletion is noted, no server is placed: the next start finishes the deletion.
+func TestNothingIsPlacedWhileADeletionIsUnfinished(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.settled()
+	id := r.made(api.BackupRequest{Now: true})
+	_, err := r.deleteServer(api.DeleteRequest{Confirm: "confirm"})
+	must(t, err)
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Deletion = &state.Deletion{Backup: id, Aside: m.p.ServerDir + ".deleting-x", Logs: m.p.ServerDir + ".logs-x"}
+	}))
+	_, err = r.setup(request())
+	wantCode(t, err, http.StatusConflict, "delete.unfinished")
+	_, err = r.setup(api.SetupRequest{Recover: true})
+	wantCode(t, err, http.StatusConflict, "delete.unfinished")
+	if p := r.plan(id); !slices.ContainsFunc(p.Problems, func(m i18n.Message) bool { return m.Key == "delete.unfinished" }) {
+		t.Errorf("%+v", p.Problems)
+	}
+	empty(t, m.p.ServerDir)
+}

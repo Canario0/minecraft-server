@@ -827,4 +827,6 @@ var es = map[string]string{
 	"game.delete_cancelled": "Cancelado: el servidor no se va a borrar ahora",
 	"tui.did.delete":        "%s ha borrado el servidor, después del backup %s",
 	"tui.did.delete_undone": "el borrado del servidor de %s se cortó y el servidor sigue; sus logs están en %s",
+	"delete.leftover":       "el servidor está borrado, pero no se ha podido quitar %s: %s; quítalo a mano",
+	"delete.unfinished":     "un borrado del servidor no ha terminado; termina cuando mcsctl vuelva a arrancar: sudo systemctl restart mcsctl",
 }

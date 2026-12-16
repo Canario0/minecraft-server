@@ -281,6 +281,9 @@ func validate(r api.SetupRequest, loaders []string) error {
 // but only after the downloads that find the version.
 func (d *daemon) checkNew() error {
 	dir := d.p.ServerDir
+	if err := d.unfinishedDeletion(); err != nil {
+		return err
+	}
 	state, m, err := d.setupState()
 	switch {
 	case err != nil:
@@ -300,6 +303,9 @@ func (d *daemon) checkNew() error {
 // recoverServer keeps the server that is there, which has no settings, and writes them.
 func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Progress)) error {
 	return d.operate(opSetup, asker{user: user}, func(*operation) error {
+		if err := d.unfinishedDeletion(); err != nil {
+			return err
+		}
 		state, _, err := d.setupState()
 		switch {
 		case err != nil:

@@ -827,4 +827,6 @@ var en = map[string]string{
 	"game.delete_cancelled": "Cancelled: the server will not be deleted now",
 	"tui.did.delete":        "%s deleted the server, after the backup %s",
 	"tui.did.delete_undone": "the deletion of the server by %s was cut short, and the server stays; its logs are in %s",
+	"delete.leftover":       "the server is deleted, but %s could not be removed: %s; remove it by hand",
+	"delete.unfinished":     "a deletion of the server has not finished; it finishes when mcsctl starts again: sudo systemctl restart mcsctl",
 }

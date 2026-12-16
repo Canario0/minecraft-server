@@ -100,6 +100,8 @@ func (d *daemon) planRestore(ctx context.Context, id string) (job restoreJob, pl
 		if err := d.unmovable(); err != nil {
 			problems = append(problems, err)
 		}
+	} else if err := d.unfinishedDeletion(); err != nil {
+		problems = append(problems, err)
 	}
 	if err := d.restoreRoom(ctx, &job); err != nil {
 		problems = append(problems, err)
