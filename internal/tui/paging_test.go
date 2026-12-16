@@ -134,10 +134,11 @@ func (r *rig) still(what string, d time.Duration) {
 	}
 	for end := time.After(d); ; {
 		select {
-		case m := <-r.msgs:
+		case q := <-r.msgs:
+			m := q.msg
 			r.text() // the notices share out the rows when it is drawn
 			live, h, before := log.live, log.h, shown()
-			r.send(m)
+			r.take(q)
 			if fed, ok := m.(feedMsg); live || ok && fed.page != nil {
 				continue // at the end, or going there
 			}
