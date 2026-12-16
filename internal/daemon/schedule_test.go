@@ -12,6 +12,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -420,6 +421,114 @@ func TestUnsavedAutomaticBacksOff(t *testing.T) {
 	r.wantAutomatic(1)
 	l.wait()
 	r.wantAutomatic(1)
+}
+
+func TestUnsavedFailureBacksOff(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, l := m.scheduled()
+	var full atomic.Bool
+	m.o.freeSpace = func(dir string) (uint64, uint64, error) {
+		if full.Load() {
+			return 10, 100 << 30, nil
+		}
+		return backup.FreeSpace(dir)
+	}
+	m.install()
+	m.lastAutomatic(m.o.now())
+	r := m.boot()
+	r.until("running")
+	r.free()
+	r.made(api.BackupRequest{}) // the folder of backups exists before the state folder is locked
+	must(t, os.Chmod(m.p.StateDir, 0o550))
+	t.Cleanup(func() { os.Chmod(m.p.StateDir, 0o750) })
+	full.Store(true)
+	tries := func() int { return strings.Count(m.logged(), "automatic backup failed") }
+	c.add(25 * time.Hour)
+	eventually(t, "the first try", func() bool { return tries() == 1 })
+	l.wait()
+	if n := tries(); n != 1 {
+		t.Fatalf("%d tries before the retry", n)
+	}
+	c.add(time.Hour)
+	eventually(t, "the retry", func() bool { return tries() == 2 })
+}
+
+func TestCancelledWaitSurvivesAReload(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, _ := m.scheduled()
+	newGame(t, m, "Ana")
+	m.writeConfig("[backups]\nwarn_players = \"" + forEver + "\"\n")
+	m.lastAutomatic(m.o.now())
+	r := m.boot()
+	r.until("running")
+	r.free()
+	c.add(25 * time.Hour)
+	must(t, r.Cancel(t.Context(), warning(t, r).ID))
+	r.free()
+	wait := r.status().NextBackup
+	if !wait.After(m.o.now()) {
+		t.Fatalf("no wait: %v", wait)
+	}
+	r.shutdown()
+	r = m.boot()
+	if next, on := r.d.nextBackup(m.o.now()); !on || !next.Equal(wait) {
+		t.Errorf("next %v %v, want %v", next, on, wait)
+	}
+}
+
+func TestWaitFarInTheFutureIsIgnored(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	var c config.Config
+	c.Backups.Every = 24 * time.Hour
+	far := now.Add(c.Backups.Every + time.Minute)
+	st := state.State{LastAutomatic: now.Add(-time.Hour)}
+	want, _ := backupDue(now, st, c)
+	t.Run("saved", func(t *testing.T) {
+		st := st
+		st.AutomaticWait = far
+		if got, on := (&daemon{}).dueBackup(now, st, c); !on || !got.Equal(want) {
+			t.Errorf("got %v %v, want %v", got, on, want)
+		}
+	})
+	t.Run("in memory", func(t *testing.T) {
+		d := &daemon{}
+		d.backupWait.Store(&far)
+		if got, on := d.dueBackup(now, st, c); !on || !got.Equal(want) {
+			t.Errorf("got %v %v, want %v", got, on, want)
+		}
+	})
+}
+
+func TestNotSteadyIsNotAFailure(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, _ := m.scheduled()
+	m.fake("slow-stop", "5s")
+	newGame(t, m, "Ana")
+	m.writeConfig("[backups]\nwarn_players = \"" + forEver + "\"\n")
+	m.lastAutomatic(m.o.now())
+	r := m.boot()
+	r.until("running")
+	r.free()
+	c.add(25 * time.Hour)
+	warning(t, r)
+	must(t, r.d.sup.Send("stop"))
+	eventually(t, "Minecraft says it", func() bool { return r.d.sup.Snapshot().Closing })
+	m.game.have()
+	r.free()
+	st := r.status()
+	if len(r.automatic()) != 0 || r.d.state.Get().AutomaticFailed != nil || hasWarning(st, "backup.automatic_failed") {
+		t.Errorf("%+v", st)
+	}
+	if slices.ContainsFunc(st.History, func(e state.Event) bool { return e.Action == "backup_failed" }) {
+		t.Errorf("history %+v", st.History)
+	}
+	if now := m.o.now(); st.NextBackup.After(now) {
+		t.Errorf("not due: next %v, now %v", st.NextBackup, now)
+	}
 }
 
 func TestClockSetBack(t *testing.T) {

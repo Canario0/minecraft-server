@@ -197,8 +197,7 @@ type daemon struct {
 	seen      atomic.Pointer[backupsSeen]
 	lookAgain chan struct{}
 	cleaned   chan struct{} // closed once no leftover of a backup can be taken for one being written
-	// backupWait is when an automatic backup may be tried again that the state does not say:
-	// after a cancel, or when the state could not be saved.
+	// backupWait is when an automatic backup may be tried again, when the state could not be saved.
 	backupWait atomic.Pointer[time.Time]
 }
 

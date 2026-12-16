@@ -966,13 +966,19 @@ func TestRestoreResetsTheAutomaticClock(t *testing.T) {
 	must(t, r.d.state.Update(func(s *state.State) {
 		s.LastAutomatic = start.Add(-2 * time.Hour)
 		s.AutomaticFailed = &state.Failure{At: start.Add(-50 * time.Minute), Reason: []i18n.Message{{Key: "backup.no_space"}}}
+		s.AutomaticWait = start.Add(30 * time.Minute)
 	}))
+	wait := start.Add(30 * time.Minute)
+	r.d.backupWait.Store(&wait)
 	_, err := r.restore(api.RestoreRequest{Backup: id})
 	must(t, err)
 	end := r.d.o.now()
 	st := r.d.state.Get()
 	if st.LastAutomatic.Before(start) || st.LastAutomatic.After(end) || st.AutomaticFailed != nil {
 		t.Fatalf("last %v failed %+v, restore between %v and %v", st.LastAutomatic, st.AutomaticFailed, start, end)
+	}
+	if !st.AutomaticWait.IsZero() || r.d.backupWait.Load() != nil {
+		t.Errorf("a wait survived the restore: %v %v", st.AutomaticWait, r.d.backupWait.Load())
 	}
 	if next, on := r.d.nextBackup(end); !on || !next.Equal(st.LastAutomatic.Add(time.Hour)) {
 		t.Errorf("next %v %v", next, on)

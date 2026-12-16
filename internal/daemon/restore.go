@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -575,7 +576,7 @@ func (d *daemon) placed(r state.Restore) error {
 	// server.properties stands as it is.
 	err := d.state.Update(func(s *state.State) {
 		s.Restore, s.Launched, s.Requested = &r, nil, nil
-		s.LastAutomatic, s.AutomaticFailed = d.o.now().UTC(), nil
+		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
 	})
 	if err != nil {
 		return cannotUse(statePath(d.p), err)

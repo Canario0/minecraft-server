@@ -47,6 +47,7 @@ type State struct {
 	// LastAutomatic is when the last automatic backup that went well, or the last restore, was made.
 	LastAutomatic   time.Time `json:"last_automatic,omitzero"`
 	AutomaticFailed *Failure  `json:"automatic_failed,omitempty"` // since the last one that went well
+	AutomaticWait   time.Time `json:"automatic_wait,omitzero"`    // no automatic backup before, after a cancel
 	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
 }
 
