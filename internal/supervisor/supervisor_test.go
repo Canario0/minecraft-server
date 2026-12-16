@@ -216,6 +216,7 @@ func newHarnessAt(t *testing.T, mode, dir, stateDir string, store *state.Store, 
 		if _, err := os.Stat(filepath.Join(dir, "two-servers.txt")); err == nil {
 			t.Error("there were two servers at once")
 		}
+		h.events = nil // what Detach left behind keeps the harness, but not this
 	})
 	return h
 }

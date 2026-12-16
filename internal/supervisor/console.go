@@ -42,6 +42,7 @@ func resumeConsole(r io.Reader, pending []byte, cut bool) *console {
 // nil at the end of the output. If it was interrupted by a deadline, the rest
 // is in pending.
 func (c *console) read(emit func(string)) error {
+	defer func() { c.r = nil }() // its buffer is big, and it is not read again
 	for {
 		chunk, err := c.r.ReadSlice('\n')
 		switch {

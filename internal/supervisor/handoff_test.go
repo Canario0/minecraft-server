@@ -360,8 +360,17 @@ func TestJavaEndsDuringAHandoff(t *testing.T) {
 		"at any moment": func(h *harness, end func(*harness, Parts)) {
 			p := h.detach()
 			h.Resume()
+			ended := make(chan struct{})
+			go func() { waitExit(p.PID); close(ended) }()
 			end(h, p)
 			for h.Snapshot().Phase == Running {
+				select {
+				case <-ended:
+					// Each handover leaves a Supervisor behind, and the one that has Java
+					// may notice its end only after any number of them.
+					return
+				default:
+				}
 				if p, err := h.Detach(h.t.Context()); err == nil {
 					h.adopt(p)
 					h.Resume()
