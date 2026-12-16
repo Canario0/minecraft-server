@@ -287,7 +287,7 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `server.stop_timeout` | Time to stop before offering to force | `1m` | how long `stop` waits before it says so and offers to force it; at most `1h` | |
 | `server.warn_players` | Warn players before a stop | `10s` | `0s` does not warn | |
 | `max-players` | Max players | `20` | 1 to 1000 | restart |
-| `white-list` | Invite only (whitelist) | `false`, and `true` after `setup` unless `--no-whitelist` | `true` or `false` | restart |
+| `white-list` | Invite only (whitelist) | `true` after `setup` unless `--no-whitelist`. In a server.properties without the line, the tab shows `false`, but Minecraft takes the default of its version, `true` from 26.4, and writes it at its next start | `true` or `false` | restart |
 | `motd` | Server list message | `A Minecraft Server` | one line, at most 120 characters | restart |
 | `difficulty` | Difficulty | `easy` | `peaceful`, `easy`, `normal`, `hard` | restart |
 | `gamemode` | Game mode | `survival` | `survival`, `creative`, `adventure`, `spectator` | restart |
