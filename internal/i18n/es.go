@@ -321,7 +321,7 @@ var es = map[string]string{
 	"setup.exists":              "ya hay un servidor en %s, con Minecraft %s",
 	"setup.exists_broken":       "ya hay un servidor en %s, pero su manifiesto no es válido; mira por qué con: mcsctl status",
 	"setup.config_failed":       "el servidor está instalado, pero no se pudieron guardar sus ajustes en %s. Puedes arrancarlo con: mcsctl start",
-	"setup.config_unreadable":   "No se puede leer %s, así que lo que has elegido no se puede guardar ahí. Arréglalo o apártalo, y vuelve a intentarlo",
+	"setup.config_unreadable":   "no se puede leer %s, así que lo que has elegido no se puede guardar ahí. Arréglalo o apártalo, y vuelve a intentarlo",
 	"setup.exists_unconfigured": "ya hay un servidor en %s, con Minecraft %s, pero sin sus ajustes; para quedártelo y escribirlos: mcsctl setup --recover",
 	"setup.versions_failed":     "no se han podido listar las versiones de %s; puedes volver a intentarlo, o escribir una versión",
 	"setup.recover_only_memory": "--recover se queda con el servidor que hay y solo escribe sus ajustes: admite --memory y nada más",

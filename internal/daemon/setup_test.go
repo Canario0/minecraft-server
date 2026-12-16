@@ -146,16 +146,15 @@ func TestSetupChoosesInExistingConfig(t *testing.T) {
 	const text = "# mine\n[server]\nmemory = \"1G\"\n\n[backups]\nevery = \"12h\" # twice a day\nkeep_automatic = 7\n"
 	keep := 5
 	for _, tt := range []struct {
-		name  string
-		req   func(*api.SetupRequest)
-		want  string
-		heap  uint64
-		warns bool
+		name string
+		req  func(*api.SetupRequest)
+		want string
+		heap uint64
 	}{
 		{"everything", func(r *api.SetupRequest) { r.BackupsEvery, r.BackupsKeep = "6h", &keep },
-			"# mine\n[server]\nmemory = \"768M\"\n\n[backups]\nevery = \"6h\" # twice a day\nkeep_automatic = 5\n", 768 << 20, false},
-		{"nothing", func(r *api.SetupRequest) { r.Memory = "" }, text, 1 << 30, false},
-		{"same", func(r *api.SetupRequest) { r.Memory, r.BackupsEvery = "1G", "12h" }, text, 1 << 30, false},
+			"# mine\n[server]\nmemory = \"768M\"\n\n[backups]\nevery = \"6h\" # twice a day\nkeep_automatic = 5\n", 768 << 20},
+		{"nothing", func(r *api.SetupRequest) { r.Memory = "" }, text, 1 << 30},
+		{"same", func(r *api.SetupRequest) { r.Memory, r.BackupsEvery = "1G", "12h" }, text, 1 << 30},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -183,7 +182,7 @@ func TestSetupRefusesABrokenConfig(t *testing.T) {
 	t.Parallel()
 	const text = "[server\nmemory = 1G\n"
 	for _, memory := range []string{"768M", ""} {
-		t.Run(memory, func(t *testing.T) {
+		t.Run(cmp.Or(memory, "nothing"), func(t *testing.T) {
 			t.Parallel()
 			m := newMachine(t)
 			m.writeConfig(text)
@@ -203,6 +202,55 @@ func TestSetupRefusesABrokenConfig(t *testing.T) {
 			}
 			if data, _ := os.ReadFile(m.p.Config); string(data) != text {
 				t.Errorf("config: %s", data)
+			}
+		})
+	}
+}
+
+// A config.toml that breaks after the setup began fails it at the end, with the server in
+// place and its choices kept for a setup --recover.
+func TestSetupConfigBreaksDuringSetup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig("[server]\nmemory = \"1G\"\n")
+	game := zipOf(t, "version.json", `{"id": "26.3", "java_version": 25}`)
+	m.down.jar = func(w http.ResponseWriter, _ *http.Request) {
+		must(t, os.WriteFile(m.p.Config, []byte("[server\n"), 0o664))
+		w.Write(game)
+	}
+	r := m.boot()
+	_, err := r.setup(request())
+	if msgs := api.Messages(err); len(msgs) != 2 || msgs[0].Key != "setup.config_failed" {
+		t.Errorf("got %v", msgs)
+	}
+	if p := r.d.state.Get().PendingSetup; p == nil || p.Memory != "768M" || instance.Check(m.p.ServerDir) != nil {
+		t.Errorf("pending %+v", p)
+	}
+}
+
+// When only the sync of the folder fails, config.toml has the choices: the setup goes on.
+func TestSetupConfigNotDurable(t *testing.T) {
+	t.Parallel()
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprint("existing=", existing), func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			if existing {
+				m.writeConfig("[server]\nmemory = \"1G\"\n")
+			}
+			dir := filepath.Dir(m.p.Config)
+			must(t, os.MkdirAll(dir, 0o755))
+			r := m.boot()
+			must(t, os.Chmod(dir, 0o300)) // written to, and not read: its sync fails
+			t.Cleanup(func() { os.Chmod(dir, 0o755) })
+			_, err := r.setup(request())
+			must(t, err)
+			must(t, os.Chmod(dir, 0o755))
+			if c, _, err := config.Load(m.p.Config); err != nil || c.Server.Memory != "768M" {
+				t.Errorf("%+v, %v", c.Server, err)
+			}
+			if st := r.status(); st.MaxHeapBytes != 768<<20 || st.Phase != "running" {
+				t.Errorf("%+v", st)
 			}
 		})
 	}

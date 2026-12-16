@@ -565,28 +565,25 @@ func (d *daemon) createConfig(c *state.Setup) error {
 	if err == nil {
 		err = config.Create(d.p.Config, cfg)
 	}
-	switch {
-	case errors.Is(err, os.ErrExist):
-		return d.chooseInConfig(c)
-	case err != nil:
-		return errors.Join(api.Fail(http.StatusInternalServerError, "setup.config_failed", d.p.Config), err)
+	wrote := true
+	if errors.Is(err, os.ErrExist) {
+		wrote, err = d.writeChosen(c)
 	}
-	return d.openSettings(d.p) // the next launch needs it, before the watch notices
-}
-
-// chooseInConfig writes what a setup chose in the configuration that there is, in one write.
-func (d *daemon) chooseInConfig(c *state.Setup) error {
-	wrote, err := d.writeChosen(c)
+	if errors.Is(err, fsutil.ErrNotDurable) {
+		d.log.Printf("the settings are saved, but %v", err)
+		err = nil
+	}
 	if err != nil {
 		return errors.Join(api.Fail(http.StatusInternalServerError, "setup.config_failed", d.p.Config), err)
 	}
 	if !wrote {
 		return nil
 	}
-	return d.openSettings(d.p) // the launch that follows needs it, before the watch notices
+	return d.openSettings(d.p) // the next launch needs it, before the watch notices
 }
 
-// writeChosen reads and writes the file as one change, as a save of the settings does.
+// writeChosen writes what a setup chose in the configuration that there is: it reads
+// and writes the file as one change, as a save of the settings does.
 func (d *daemon) writeChosen(c *state.Setup) (wrote bool, err error) {
 	if !chosen(c.Memory, c.BackupsEvery, c.BackupsKeep) {
 		return false, nil
