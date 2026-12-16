@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -102,7 +103,7 @@ func (d *daemon) warnings() []i18n.Message {
 	if n := d.foreign.Load(); n > 0 {
 		warnings = append(warnings, d.foreignMessage(n))
 	}
-	if v, err := instance.Property(d.p.ServerDir, "enable-rcon"); err == nil && v == "true" {
+	if v, err := instance.Property(d.p.ServerDir, "enable-rcon"); err == nil && strings.EqualFold(v, "true") {
 		warnings = append(warnings, i18n.Message{Key: "daemon.rcon_on"})
 	}
 	return warnings

@@ -14,6 +14,7 @@ func TestRconIsWarned(t *testing.T) {
 		warned     bool
 	}{
 		"on":      {"enable-rcon=true\n", true},
+		"upper":   {"enable-rcon=TRUE\n", true},
 		"off":     {"enable-rcon=false\n", false},
 		"missing": {"motd=hello\n", false},
 	} {

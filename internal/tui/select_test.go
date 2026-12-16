@@ -604,9 +604,13 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 	r.copies()
 	r.keys("ctrl+l") // another log
 	r.shows("No line matches")
+	n := len(r.copied)
 	r.keys("esc") // the log is followed again, which does not end: there is no done
 	r.shows("line 003999.")
-	r.nothing("after a filter", func() {})
+	r.polled() // a poll that comes after
+	if len(r.copied) != n || r.selected() != "" {
+		t.Errorf("after a filter: it copies %q and highlights %q", r.copied[n:], r.selected())
+	}
 
 	// Another log has other lines in the same places.
 	r.drags("line 003990", "line 003990")
