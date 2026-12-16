@@ -952,3 +952,34 @@ func TestRestoreUndoneWithLeftovers(t *testing.T) {
 	r.until("running")
 	sameView(t, view(t, m.p.ServerDir), now)
 }
+
+// What a restore brings back is not backed up at once: the clock of the automatic backups
+// starts again.
+func TestRestoreResetsTheAutomaticClock(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, l := m.scheduled()
+	m.writeConfig("[backups]\nevery = \"1h\"\n[ui]\nlanguage = \"en\"\n")
+	m.lastAutomatic(m.o.now()) // or the first look makes one
+	r, id, _, _ := m.restorable()
+	start := r.d.o.now()
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.LastAutomatic = start.Add(-2 * time.Hour)
+		s.AutomaticFailed = &state.Failure{At: start.Add(-50 * time.Minute), Reason: []i18n.Message{{Key: "backup.no_space"}}}
+	}))
+	_, err := r.restore(api.RestoreRequest{Backup: id})
+	must(t, err)
+	end := r.d.o.now()
+	st := r.d.state.Get()
+	if st.LastAutomatic.Before(start) || st.LastAutomatic.After(end) || st.AutomaticFailed != nil {
+		t.Fatalf("last %v failed %+v, restore between %v and %v", st.LastAutomatic, st.AutomaticFailed, start, end)
+	}
+	if next, on := r.d.nextBackup(end); !on || !next.Equal(st.LastAutomatic.Add(time.Hour)) {
+		t.Errorf("next %v %v", next, on)
+	}
+	c.add(15 * time.Minute)
+	l.wait()
+	if got := r.automatic(); len(got) != 0 {
+		t.Errorf("automatic backups %v", got)
+	}
+}

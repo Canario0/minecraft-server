@@ -44,7 +44,7 @@ type State struct {
 	// BackupsMarked are own backup folders that had the mark: without it now, the disk may not be mounted.
 	BackupsMarked []string `json:"backups_marked,omitempty"`
 	Restore       *Restore `json:"restore,omitempty"` // in progress, or whose old files wait for Minecraft to run
-	// LastAutomatic is when the last automatic backup that went well was made.
+	// LastAutomatic is when the last automatic backup that went well, or the last restore, was made.
 	LastAutomatic   time.Time `json:"last_automatic,omitzero"`
 	AutomaticFailed *Failure  `json:"automatic_failed,omitempty"` // since the last one that went well
 	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
