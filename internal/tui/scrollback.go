@@ -1,13 +1,13 @@
 package tui
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 )
 
 const (
@@ -31,8 +31,6 @@ type line struct {
 	at    logs.Cursor // just after it
 }
 
-var logPrefix = regexp.MustCompile(`^\[(\d\d:\d\d:\d\d)\] \[[^\]]*/[A-Z]+\]: `)
-
 func (s *scrollback) newLine(l logs.Line, now time.Time) line {
 	text, cut := shorten(l.Text)
 	n := line{text: plain(text), level: l.Level, at: l.At}
@@ -40,8 +38,8 @@ func (s *scrollback) newLine(l logs.Line, now time.Time) line {
 		n.by, n.clock = s.say("tui.sent_by", plain(l.By)), now.Format(time.TimeOnly)
 	} else if l.Level == logs.Damaged {
 		n.text = s.say("cli.damaged", n.text)
-	} else if m := logPrefix.FindStringSubmatch(n.text); m != nil {
-		n.clock, n.text = strings.Clone(m[1]), strings.TrimPrefix(n.text[len(m[0]):], "System chat: ")
+	} else if m, ok := mcout.Parse(n.text); ok {
+		n.clock, n.text = m.Clock, m.Text
 	}
 	if n.text = strings.Clone(n.text); cut {
 		n.text += "…"

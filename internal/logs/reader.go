@@ -9,9 +9,10 @@ import (
 	"io"
 	"math"
 	"os"
-	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Canario0/minecraft-server/internal/mcout"
 )
 
 const (
@@ -21,17 +22,13 @@ const (
 	ellipsis    = "…"
 )
 
-var (
-	errDamaged = errors.New("damaged log file")
-	levelRe    = regexp.MustCompile(`^\[\d\d:\d\d:\d\d\] \[[^\]]*/(TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\]: `)
-)
+var errDamaged = errors.New("damaged log file")
 
 // levelOf returns the level in the prefix of a line, empty if it has none.
 func levelOf(line []byte) string {
-	if m := levelRe.FindSubmatch(line[:min(len(line), 512)]); m != nil {
-		return string(m[1])
-	}
-	return ""
+	head := bytes.TrimRight(line[:min(len(line), 512)], "\r\n")
+	l, _ := mcout.Parse(string(head))
+	return l.Level
 }
 
 // rawLine is a line and the offsets where it starts and where the next one does.

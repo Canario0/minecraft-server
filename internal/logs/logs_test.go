@@ -1134,3 +1134,17 @@ func TestAnUnreadableLogSaysNoSystemText(t *testing.T) {
 		t.Error("the cause is lost")
 	}
 }
+
+func TestLevelOfAnyLevel(t *testing.T) {
+	for line, want := range map[string]string{
+		"[12:00:01] [Server thread/NOTICE]: x":    "NOTICE",
+		"[12:00:01] [Server thread/INFO]: x\r\n":  "INFO",
+		"[12:00:01 WARN]: x":                      "WARN",
+		"garbage":                                 "",
+		"\tat net.minecraft.Main.main(Main.java)": "",
+	} {
+		if got := levelOf([]byte(line)); got != want {
+			t.Errorf("levelOf(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
