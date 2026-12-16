@@ -804,3 +804,20 @@ func TestFreeBackupsKeepsTheRules(t *testing.T) {
 		t.Errorf("history %+v", h)
 	}
 }
+
+func TestSaved(t *testing.T) {
+	for line, want := range map[string]bool{
+		"[12:58:21] [Server thread/INFO]: Saved the game":               true,
+		"[12:58:21] [Server thread/INFO]: System chat: Saved the game":  true, // Minecraft 26
+		"[12:58:21 INFO]: Saved the game":                               true,
+		"[12:58:21 INFO]: System chat: Saved the game":                  true,
+		"[12:58:21] [Server thread/INFO]: <Ana> Saved the game":         false,
+		"[12:58:21] [Worker/INFO]: System chat: Saved the game":         false,
+		"[12:58:21 INFO]: <Ana> System chat: Saved the game":            false,
+		"[12:58:21] [Server thread/INFO]: System chat: Saving the game": false,
+	} {
+		if got := saved(line); got != want {
+			t.Errorf("%q: %v", line, got)
+		}
+	}
+}

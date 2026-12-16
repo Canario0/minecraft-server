@@ -421,15 +421,16 @@ func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
 	}
 }
 
-// saved is Minecraft's or Paper's line, never a player writing the same words.
+// saved is Minecraft's or Paper's line, never a player writing the same words. Since
+// Minecraft 26 the answer to a command comes as system chat.
 func saved(line string) bool {
-	if m := threadLine.FindStringSubmatch(line); m != nil {
-		return m[1] == "Server thread" && m[2] == "Saved the game"
+	var text string
+	if m := threadLine.FindStringSubmatch(line); m != nil && m[1] == "Server thread" {
+		text = m[2]
+	} else if m := paperLine.FindStringSubmatch(line); m != nil {
+		text = m[1]
 	}
-	if m := paperLine.FindStringSubmatch(line); m != nil {
-		return m[1] == "Saved the game"
-	}
-	return false
+	return strings.TrimPrefix(text, "System chat: ") == "Saved the game"
 }
 
 // Backup goes on if the client leaves, as Setup does.
