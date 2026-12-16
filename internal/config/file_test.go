@@ -49,7 +49,7 @@ func TestLoadReadsOnlyARegularFile(t *testing.T) {
 	if err := os.Symlink(write(t, fullExample), link); err != nil {
 		t.Fatal(err)
 	}
-	big := write(t, "# "+strings.Repeat("x", maxFile)+"\n")
+	big := write(t, "# "+strings.Repeat("x", MaxFile)+"\n")
 	for path, key := range map[string]string{
 		fifo: "config.not_regular", "/dev/zero": "config.not_regular",
 		zero: "config.symlink", link: "config.symlink", big: "config.too_big",

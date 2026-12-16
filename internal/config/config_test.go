@@ -466,3 +466,19 @@ func TestMemoryBytes(t *testing.T) {
 		}
 	}
 }
+
+// What is saved can always be read again: a file bigger than what is read is refused,
+// in words, before anything is written.
+func TestReplaceRefusesWhatCannotBeReadAgain(t *testing.T) {
+	p := write(t, fullExample)
+	_, rev, _ := Load(p)
+	big := "[server]\nmemory = \"2G\"\n" + strings.Repeat("# a comment of the person\n", MaxFile/26+1)
+	err := Replace(p, rev, []byte(big))
+	var m interface{ Message() i18n.Message }
+	if !errors.As(err, &m) || m.Message().Key != "config.too_big" {
+		t.Fatalf("got %v", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != fullExample {
+		t.Fatal("changed")
+	}
+}

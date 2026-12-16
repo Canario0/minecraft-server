@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
@@ -44,5 +46,18 @@ func TestAnUnusualDialErrorIsTranslated(t *testing.T) {
 	}
 	if text := Text(i18n.New("es"), err); strings.Contains(text, "connect:") || strings.Contains(text, "temporarily") {
 		t.Errorf("the person would be told %q", text)
+	}
+}
+
+// The biggest config.toml that is read can be saved: its request is not refused for its
+// size, with the quotes and the line ends that JSON escapes.
+func TestTheBiggestSettingsFileFitsInARequest(t *testing.T) {
+	content := strings.Repeat("a = \"b\"\n", config.MaxFile/8)
+	data, err := json.Marshal(SettingsFile{Name: SettingsConfig, Revision: strings.Repeat("0", 64), Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > maxBody {
+		t.Errorf("a file of %d bytes takes a request of %d, more than %d", len(content), len(data), maxBody)
 	}
 }
