@@ -8,12 +8,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
 
-// Guard kills target (a process, or a group if negative) and removes root, which
-// must be inside os.TempDir() or empty, if the test process dies before its cleanup.
+// Guard kills target and removes root if the test process dies before its cleanup.
+// target is a child of the test, or the group it leads if negative, or 0 for none;
+// root is a folder inside os.TempDir(), or empty for none.
 func Guard(t testing.TB, target int, root string) {
 	t.Helper()
 	if g := start(t, target, root); g != nil {
@@ -29,6 +31,10 @@ type guard struct {
 // start returns once the guard ignores the signals sent to end a test run.
 func start(t testing.TB, target int, root string) *guard {
 	t.Helper()
+	if target != 0 && !ours(target) {
+		t.Fatalf("the guard only kills a child of the test or its group, not %d", target)
+		return nil
+	}
 	if root != "" {
 		rel, err := filepath.Rel(os.TempDir(), root)
 		if err != nil || rel == "." || !filepath.IsLocal(rel) {
@@ -36,7 +42,10 @@ func start(t testing.TB, target int, root string) *guard {
 			return nil
 		}
 	}
-	cmd := exec.Command("/bin/sh", "-c", `trap '' INT TERM HUP; echo; read x; kill -KILL -- "$0"; [ -n "$1" ] && rm -rf -- "$1"`,
+	cmd := exec.Command("/bin/sh", "-c", `trap '' INT TERM HUP; echo; read x
+	# macOS can lose a signal during an exec: it tries again, for 10 s at most.
+	n=0; while [ "$0" != 0 ] && [ $n -lt 100 ] && kill -KILL "$0" 2>/dev/null; do n=$((n+1)); sleep 0.1; done
+	[ -n "$1" ] && rm -rf -- "$1"`,
 		strconv.Itoa(target), root)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
@@ -60,6 +69,18 @@ func start(t testing.TB, target int, root string) *guard {
 		return nil
 	}
 	return g
+}
+
+// ours is whether target is a child of this process, or the group that one leads.
+func ours(target int) bool {
+	pid := max(target, -target)
+	if target < 0 {
+		if group, err := syscall.Getpgid(pid); err != nil || group != pid {
+			return false
+		}
+	}
+	parent, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+	return err == nil && strings.TrimSpace(string(parent)) == strconv.Itoa(os.Getpid())
 }
 
 // stop kills the guard before it can read the end of its stdin.

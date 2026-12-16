@@ -95,6 +95,7 @@ func place(t *testing.T) paths.Paths {
 	root, err := os.MkdirTemp("", "c") // short, for the socket
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(root) })
+	testutil.Guard(t, 0, root)
 	for k, v := range map[string]string{
 		"MCSCTL_SERVER_DIR": filepath.Join(root, "server"), "MCSCTL_CONFIG": filepath.Join(root, "config.toml"),
 		"MCSCTL_STATE_DIR": filepath.Join(root, "state"), "MCSCTL_SOCKET": filepath.Join(root, "s"),
@@ -758,8 +759,8 @@ func startService(t *testing.T, p paths.Paths) *exec.Cmd {
 	cmd := exec.Command(mcsctl, "serve")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, cmd.Start())
-	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	testutil.Guard(t, -cmd.Process.Pid, filepath.Dir(p.StateDir))
+	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	waitPhase(t, p, "running")
 	return cmd
 }

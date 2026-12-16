@@ -478,7 +478,7 @@ func TestReloadBrokenBinary(t *testing.T) {
 		"says nothing": {func() { s.script("exit 0") }, []string{"daemon.reload_refused"}, ""},
 		// yes, because a loop of the shell can take longer than the check may on a slow machine.
 		"says nonsense":  {func() { s.script("yes nonsense | head -c 10000000; exit 0") }, []string{"daemon.reload_refused", "daemon.reload_said"}, "nonsense"},
-		"hangs":          {func() { s.script("sleep 60") }, []string{"daemon.reload_no_answer"}, "10s"},
+		"hangs":          {func() { s.script(`while [ -e "$0" ]; do sleep 0.1; done`) }, []string{"daemon.reload_no_answer"}, "10s"},
 		"not executable": {func() { s.write("#!/bin/sh\nexit 0\n", 0o644) }, []string{"daemon.reload_not_allowed"}, s.bin},
 		"another kind of machine": {func() {
 			s.write("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x16\x00"+strings.Repeat("\x00", 100), 0o755)
@@ -773,7 +773,7 @@ func TestExitDuringAReload(t *testing.T) {
 			t.Run(fmt.Sprintf("in the check/%v/%v", sig, whole), func(t *testing.T) {
 				t.Parallel()
 				s := newMachine(t).serveRunning()
-				s.script(`touch "$LATE_BEGUN"; sleep 30`)
+				s.script(`touch "$LATE_BEGUN"; while [ -e "$0" ]; do sleep 0.1; done`)
 				s.signal(syscall.SIGHUP)
 				eventually(t, "the check", func() bool { _, err := os.Stat(s.begun); return err == nil })
 				begin := time.Now()
@@ -908,7 +908,7 @@ func TestAskingForPlayersDuringAHandoff(t *testing.T) {
 func TestClientsDuringTheCheck(t *testing.T) {
 	m := newMachine(t)
 	s := m.serveRunning()
-	s.script(`while [ ! -e "$LATE_GO" ] && touch "$LATE_BEGUN"; do sleep 0.02; done; exec "$LATE_REAL" "$@"`)
+	s.script(`touch "$LATE_BEGUN"; while [ ! -e "$LATE_GO" ] && [ -e "$0" ]; do sleep 0.02; done; exec "$LATE_REAL" "$@"`)
 	s.signal(syscall.SIGHUP)
 	eventually(t, "the check", func() bool { _, err := os.Stat(s.begun); return err == nil })
 	for name, change := range map[string]func(context.Context) error{"start": s.Start, "stop": usual(s.Stop), "restart": usual(s.Restart)} {

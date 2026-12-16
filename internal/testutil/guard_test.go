@@ -93,9 +93,9 @@ func TestGuardOutlivesItsGroup(t *testing.T) {
 
 func TestGuardRefusesARootOutsideTemp(t *testing.T) {
 	f := &fakeTB{TB: t}
-	Guard(f, -sleeper(t), "/etc")
+	Guard(f, -sleeper(t), "/nonexistent-guard-root")
 	if !f.fatal {
-		t.Error("it took /etc")
+		t.Error("it took a folder outside the temporary one")
 	}
 }
 
@@ -135,5 +135,38 @@ func TestGuardActsWhenItsTestDies(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the group of the child ends", func() bool { return !alive(-pid) })
+	eventually(t, "the folder goes", func() bool { return gone(root) })
+}
+
+func TestGuardRefusesWhatItDidNotStart(t *testing.T) {
+	for name, target := range map[string]int{
+		"all": -1, "init": 1, "the parent": os.Getppid(), "the group of the parent": -os.Getppid(),
+		"not a group": -syscall.Getpid(), "gone": 1 << 22,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeTB{TB: t}
+			Guard(f, target, "")
+			if !f.fatal {
+				t.Errorf("it took %d", target)
+			}
+		})
+	}
+}
+
+func TestGuardTakesWhatItStarted(t *testing.T) {
+	pid := sleeper(t)
+	for _, target := range []int{0, pid, -pid} {
+		Guard(t, target, "")
+	}
+}
+
+func TestGuardWithoutAProcessRemovesTheFolder(t *testing.T) {
+	root := tempRoot(t)
+	g := start(t, 0, root)
+	if g == nil {
+		t.Fatal("no guard")
+	}
+	defer g.stop()
+	g.stdin.Close()
 	eventually(t, "the folder goes", func() bool { return gone(root) })
 }

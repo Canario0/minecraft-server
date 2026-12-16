@@ -33,6 +33,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // patience is how long to wait for something that must happen.
@@ -124,6 +125,7 @@ func newMachine(t *testing.T) *machine {
 	root, err := os.MkdirTemp("", "mc")
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(root) })
+	testutil.Guard(t, 0, root)
 	m := &machine{t: t, down: newDownloads(t), log: filepath.Join(root, "log"), p: paths.Paths{
 		ServerDir: filepath.Join(root, "server"), Config: filepath.Join(root, "etc", "config.toml"),
 		StateDir: filepath.Join(root, "state"), Socket: filepath.Join(root, "run", "s"),
