@@ -308,6 +308,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	}
 	d.watchAdmin()
 	d.watchOwners()
+	d.cleanBackups()
 	d.watchBackups()
 	if o.tick > 0 {
 		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask()}) })

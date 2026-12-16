@@ -50,19 +50,7 @@ type Store struct {
 	Dir  string
 	Held func(n int) // tests only: how many fichas Page, Newest or Prune hold at once, after each read
 
-	Now       func() time.Time                             // tests only: the clock; time.Now if nil
 	ReadFicha func(path string, max int64) ([]byte, error) // tests only: replaces the read of <ID>.json
-}
-
-// cleanAge is how old a leftover must be for Clean to remove it, so that Clean never
-// takes what a Create that is running has just made.
-const cleanAge = 10 * time.Minute
-
-func (s Store) now() time.Time {
-	if s.Now != nil {
-		return s.Now()
-	}
-	return time.Now()
 }
 
 // CreateOptions are all optional.
@@ -535,18 +523,12 @@ func (s Store) Newest() (Info, bool, error) {
 
 // Clean removes what an interrupted Create left: .<ID>.tar.gz.part files,
 // <ID>.tar.gz archives without a ficha and .<ID>.json.tmp-* files of an interrupted
-// write of a ficha, with a valid ID and not modified in the last 10 minutes, so that
-// what a Create that is running has just made stays; nothing else.
+// write of a ficha, with a valid ID; nothing else. No Create may run meanwhile: it
+// would take what that one is writing.
 func (s Store) Clean() error {
 	var first error
-	now := s.now()
 	remove := func(name string) {
-		path := filepath.Join(s.Dir, name)
-		fi, err := os.Lstat(path)
-		if err != nil || now.Sub(fi.ModTime()) < cleanAge {
-			return
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
+		if err := os.Remove(filepath.Join(s.Dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
 			first = s.failed(err)
 		}
 	}

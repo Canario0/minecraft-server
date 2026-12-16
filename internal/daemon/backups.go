@@ -111,7 +111,7 @@ func (d *daemon) backups() (backup.Store, error) {
 	return d.store(dir), err
 }
 
-func (d *daemon) store(dir string) backup.Store { return backup.Store{Dir: dir, Now: d.o.now} }
+func (d *daemon) store(dir string) backup.Store { return backup.Store{Dir: dir} }
 
 // noteFolder keeps what a look at dir found, with the last backup if it is still of dir.
 func (d *daemon) noteFolder(dir string, problem error) {
@@ -686,12 +686,23 @@ func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string, pro
 	return err
 }
 
-// watchBackups keeps backupsSeen up to date. Clean runs only at the start: later it could
-// take the archive of a slow backup before its ficha is written. The timer only looks at
-// the folder; the newest backup is read again when something changed.
+// cleanBackups removes what an interrupted backup left. It runs at the start, before
+// anything can begin a backup, which it would take from under it.
+func (d *daemon) cleanBackups() {
+	dir, err := d.backupFolder(false)
+	if err != nil {
+		return
+	}
+	if err := d.store(dir).Clean(); err != nil {
+		d.log.Printf("cannot remove what an interrupted backup left in %s: %s", dir, english(err))
+	}
+}
+
+// watchBackups keeps backupsSeen up to date. The timer only looks at the folder; the
+// newest backup is read again when something changed.
 func (d *daemon) watchBackups() {
 	d.background("backups", func() {
-		d.readBackups(true, true)
+		d.readBackups(true)
 		var tick <-chan time.Time
 		if d.o.backupsEvery > 0 {
 			t := time.NewTicker(d.o.backupsEvery)
@@ -707,7 +718,7 @@ func (d *daemon) watchBackups() {
 				changed = true
 			case <-tick:
 			}
-			d.readBackups(false, changed)
+			d.readBackups(changed)
 		}
 	})
 }
@@ -719,7 +730,7 @@ func (d *daemon) lookAtBackups() {
 	}
 }
 
-func (d *daemon) readBackups(clean, changed bool) {
+func (d *daemon) readBackups(changed bool) {
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		d.noteFolder(dir, err)
@@ -733,11 +744,6 @@ func (d *daemon) readBackups(clean, changed bool) {
 		return
 	}
 	store := d.store(dir)
-	if clean {
-		if err := store.Clean(); err != nil {
-			d.log.Printf("cannot remove what an interrupted backup left in %s: %s", dir, english(err))
-		}
-	}
 	d.storeMu.Lock()
 	defer d.storeMu.Unlock()
 	newest, ok, err := store.Newest()

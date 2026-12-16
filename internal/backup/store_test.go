@@ -387,7 +387,6 @@ func TestDeleteRemovesBoth(t *testing.T) {
 
 func TestCleanOnlyOurs(t *testing.T) {
 	s := newStore(t)
-	s.Now = func() time.Time { return time.Now().Add(time.Hour) }
 	kept := put(t, s, at(0, Manual, "AAAAA"), 5)
 	for _, n := range []string{".20261216-120001-BBBBB.tar.gz.part", "20261216-120002-CCCCC.tar.gz", ".20261216-120004-EEEEE.json.tmp-123"} {
 		os.WriteFile(filepath.Join(s.Dir, n), []byte("x"), 0o640)
@@ -412,23 +411,6 @@ func contextWithCancel(t *testing.T) (ctx context.Context, cancel context.Cancel
 	return context.WithCancel(t.Context())
 }
 
-func TestCleanDuringCreateKeepsTheBackup(t *testing.T) {
-	s := newStore(t)
-	o := CreateOptions{WriteInfo: func(path string, data []byte) error {
-		if err := s.Clean(); err != nil { // between the rename and the ficha
-			return err
-		}
-		return os.WriteFile(path, data, 0o640)
-	}}
-	got, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, someInfo, o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Get(got.ID); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestCreateFailsIfItIsNotABackupAfterAll(t *testing.T) {
 	s := newStore(t)
 	o := CreateOptions{WriteInfo: func(path string, data []byte) error {
@@ -443,20 +425,14 @@ func TestCreateFailsIfItIsNotABackupAfterAll(t *testing.T) {
 	}
 }
 
-func TestCleanKeepsWhatIsRecent(t *testing.T) {
+// Clean runs before any Create can: what was written a moment ago is left over too.
+func TestCleanRemovesWhatIsRecent(t *testing.T) {
 	s := newStore(t)
-	files := []string{".20261216-120001-BBBBB.tar.gz.part", "20261216-120002-CCCCC.tar.gz", ".20261216-120004-EEEEE.json.tmp-9"}
-	for _, n := range files {
+	for _, n := range []string{".20261216-120001-BBBBB.tar.gz.part", "20261216-120002-CCCCC.tar.gz", ".20261216-120004-EEEEE.json.tmp-9"} {
 		writeFile(filepath.Join(s.Dir, n), "x")
 	}
-	now := time.Now()
-	s.Now = func() time.Time { return now.Add(9 * time.Minute) }
-	if err := s.Clean(); err != nil || len(names(t, s.Dir)) != 3 {
-		t.Fatalf("recent files removed: %v %v", names(t, s.Dir), err)
-	}
-	s.Now = func() time.Time { return now.Add(11 * time.Minute) }
 	if err := s.Clean(); err != nil || len(names(t, s.Dir)) != 0 {
-		t.Fatalf("old files left: %v %v", names(t, s.Dir), err)
+		t.Fatalf("left %v %v", names(t, s.Dir), err)
 	}
 }
 

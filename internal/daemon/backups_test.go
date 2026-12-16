@@ -797,11 +797,11 @@ func TestLeftoversCleanedAtStart(t *testing.T) {
 	m := newMachine(t)
 	must(t, os.MkdirAll(m.backupsDir(), 0o750))
 	part := filepath.Join(m.backupsDir(), ".20261216-120000-ABCDE.tar.gz.part")
-	must(t, os.WriteFile(part, []byte("half"), 0o640))
-	old := time.Now().Add(-time.Hour)
-	must(t, os.Chtimes(part, old, old))
+	must(t, os.WriteFile(part, []byte("half"), 0o640)) // the machine is back a moment after a cut
 	m.boot()
-	eventually(t, "the leftover is removed", func() bool { _, err := os.Stat(part); return errors.Is(err, fs.ErrNotExist) })
+	if _, err := os.Stat(part); !errors.Is(err, fs.ErrNotExist) { // before the service answers
+		t.Errorf("left: %v", err)
+	}
 }
 
 func TestBackupDirChanged(t *testing.T) {
