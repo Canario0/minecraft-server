@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -49,6 +51,18 @@ func (m *machine) reportCalls() []reportCall {
 
 func (m *machine) completionWork() string {
 	return filepath.Join(m.p.StateDir, "completion", ".reports")
+}
+
+// knowCommands saves commands for the installed Minecraft, as if they had been learnt.
+func (m *machine) knowCommands() {
+	m.t.Helper()
+	man, err := instance.ReadManifest(m.p.ServerDir)
+	must(m.t, err)
+	data, err := json.Marshal(complete.Data{Format: complete.Format, Game: man.GameVersion, Root: &complete.Node{}})
+	must(m.t, err)
+	dir := filepath.Dir(m.completionWork())
+	must(m.t, os.MkdirAll(dir, 0o750))
+	must(m.t, os.WriteFile(filepath.Join(dir, man.GameVersion+".json"), data, 0o640))
 }
 
 // nothingLeft checks that no generator runs and that none left anything.

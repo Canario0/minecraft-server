@@ -661,12 +661,12 @@ func files(t *testing.T, pid int) string {
 func TestReloadTwentyTimes(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
+	// The program that learns the commands has a pipe to this service while it runs, and
+	// whether it runs depends on the memory of this machine: they are known already.
+	m.install()
+	m.knowCommands()
 	s := m.serveRunning()
 	java := s.java()
-	// The commands of Minecraft are learnt once, by a program that has a pipe to this
-	// service for as long as it runs, and that each reload starts again: before the
-	// count, not during it.
-	eventually(t, "the commands are learnt", func() bool { return strings.Contains(m.logged(), "learnt the commands of Minecraft") })
 	count := func() string {
 		last := ""
 		eventually(t, "nothing is being opened", func() bool {
@@ -698,6 +698,9 @@ func TestReloadTwentyTimes(t *testing.T) {
 	}
 	if last != first {
 		t.Errorf("%s open files, after the first one %s", last, first)
+	}
+	if strings.Contains(m.logged(), "the commands of Minecraft") {
+		t.Error("it tried to learn the commands, which were known")
 	}
 	if now := files(t, java); now != firstJava || s.java() != java {
 		t.Errorf("Minecraft has %s open files, it had %s", now, firstJava)
