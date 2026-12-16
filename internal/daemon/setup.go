@@ -173,7 +173,7 @@ func (d *daemon) SetupOptions(ctx context.Context, name string, unstable bool) (
 	if err != nil {
 		return api.SetupOptions{}, err
 	}
-	total, _ := totalMemory()
+	total := machineMemory()
 	o := api.SetupOptions{
 		State: saved, Dir: d.p.ServerDir, Loaders: d.o.loaders.Names(), Loader: l.Name(),
 		Versions: []string{}, MemoryTotal: total, MemoryDefault: defaultMemory(),
@@ -268,7 +268,7 @@ func validate(r api.SetupRequest, loaders []string) error {
 	check(r.Memory == "" || config.ValidMemory(r.Memory), "setup.memory", r.Memory)
 	if config.ValidMemory(r.Memory) { // no more than the machine has, as config set says
 		if it, ok := catalog.Find("server.memory"); ok {
-			msgs = append(msgs, api.Messages(it.Check(r.Memory))...)
+			msgs = append(msgs, api.Messages(it.Check(r.Memory, machineMemory()))...)
 		}
 	}
 	check(r.BackupsEvery == "" || validSetting("backups.every", r.BackupsEvery), "setup.backups_every", r.BackupsEvery)
@@ -282,7 +282,7 @@ func validate(r api.SetupRequest, loaders []string) error {
 
 func validSetting(key, value string) bool {
 	it, ok := catalog.Find(key)
-	return ok && it.Check(value) == nil
+	return ok && it.Check(value, machineMemory()) == nil
 }
 
 // checkNew refuses to set up a server over anything else. Install checks it too,

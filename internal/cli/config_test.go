@@ -51,7 +51,7 @@ func (f *fakeSettings) SetSetting(_ string, ch api.SettingChange) error {
 	if !ok {
 		return &api.Error{Code: 400, Msgs: api.Messages(settings.Unknown(ch.Key))}
 	}
-	if err := it.Check(ch.Value); err != nil {
+	if err := it.Check(ch.Value, 0); err != nil {
 		return &api.Error{Code: 400, Msgs: api.Messages(err)}
 	}
 	if want := map[string]string{settings.Config: "c1", settings.Properties: "p1"}[it.File]; ch.Revision != want {

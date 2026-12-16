@@ -63,7 +63,7 @@ func TestCatalog(t *testing.T) {
 		if properties == strings.Contains(it.Key, ".") || it.File != Properties && it.File != Config {
 			t.Errorf("%s is in %q", it.Key, it.File)
 		}
-		if err := it.Check(it.Default); properties && err != nil || !properties && it.Default != "" {
+		if err := it.Check(it.Default, 8<<30); properties && err != nil || !properties && it.Default != "" {
 			t.Errorf("%s: default %q, %v", it.Key, it.Default, err)
 		}
 		if it.Restart != (properties || it.Key == "server.memory") {
@@ -98,7 +98,7 @@ func check(t *testing.T, key, value string) error {
 	if !ok {
 		t.Fatalf("no %s", key)
 	}
-	return it.Check(value)
+	return it.Check(value, 8<<30)
 }
 
 func TestBackupsGroup(t *testing.T) {
@@ -140,8 +140,6 @@ func TestBackupsGroup(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	defer func(f func() (uint64, error)) { MachineMemory = f }(MachineMemory)
-	MachineMemory = func() (uint64, error) { return 8 << 30, nil }
 	for _, tt := range []struct{ key, value string }{
 		{"max-players", "0"}, {"max-players", "1001"}, {"max-players", "ten"}, {"max-players", " 5"},
 		{"server-port", "80"}, {"server-port", "65536"}, {"view-distance", "2"},
@@ -169,13 +167,16 @@ func TestCheck(t *testing.T) {
 			t.Errorf("%s=%q: %v", tt.key, tt.value, err)
 		}
 	}
+}
 
-	err := check(t, "server.memory", "64G")
-	if err == nil || !strings.Contains(err.Error(), "8 GB") {
+func TestTooMuchMemory(t *testing.T) {
+	it, _ := Find("server.memory")
+	err := it.Check("8G", 4<<30)
+	var m interface{ Message() i18n.Message }
+	if !errors.As(err, &m) || m.Message().Key != "settings.too_much_memory" || !strings.Contains(err.Error(), "4 GB") {
 		t.Errorf("more than the machine: %v", err)
 	}
-	MachineMemory = func() (uint64, error) { return 0, errors.New("unknown") }
-	if err := check(t, "server.memory", "64G"); err != nil {
+	if err := it.Check("8G", 0); err != nil {
 		t.Errorf("without knowing the machine: %v", err)
 	}
 }

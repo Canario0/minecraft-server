@@ -153,15 +153,8 @@ func (d *daemon) newMegaphone() *megaphone {
 	return &megaphone{d: d, text: i18n.New(i18n.Detect(d.settings.current().UI.Language, os.Getenv))}
 }
 
-// tell shows a text in the chat, in bold and in a colour.
-//
-// It uses tellraw because it is the only command that leaves nothing in the log of
-// Minecraft nor in the chat of the operators: say writes one line each time and title
-// another, about who has seen it. What a player writes always has the name before it and
-// cannot have a colour, so it does not pass for this.
-//
-// Waiting for a Minecraft that does not read would hold the stop, so after the first time
-// it says nothing else.
+// tell uses tellraw because, unlike say or title, it is not logged. After one failure it
+// stays silent so it never delays the stop.
 func (m *megaphone) tell(key string, args ...any) {
 	if m.off {
 		return

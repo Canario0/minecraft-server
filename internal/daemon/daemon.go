@@ -67,23 +67,7 @@ type options struct {
 	leastToSave  time.Duration    // when the service ends
 	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
 	killSeen     time.Duration    // how long a force waits to see how Java ended
-	// setProperty applies again, before a launch, what Minecraft wrote over. Nil is
-	// instance.SetProperties; only for tests.
-	setProperty func(dir string, base instance.Revision, changes map[string]string) error
-	// rename puts the files of a change of several settings, and of a restore, in place.
-	// Nil is os.Rename; only for tests.
-	rename   func(from, to string) error
-	exited   func(bool)                      // see supervisor.Options; only for tests
-	proc     string                          // where /proc is, if not there; only for tests
-	findJava func(major int) (string, error) // supervisor.FindJava if nil
-	// freeMemory is how much memory can still be used, if it is known. nil is that of
-	// the machine.
-	freeMemory func() (uint64, bool)
-	// playersLimit replaces the one of find if it is not zero, and waiting runs when
-	// somebody begins to wait for the players; only for tests.
-	playersLimit time.Duration
-	waiting      func()
-	drain        time.Duration // replaces drain if it is not zero; only for tests
+	testHooks
 	// restartable is whether systemd starts the service again if it ends with an error,
 	// as when its folder is gone.
 	restartable bool
@@ -93,18 +77,29 @@ type options struct {
 	// backupsEvery is between looks at the folder of backups; never if zero.
 	backupsEvery time.Duration
 	freeSpace    func(dir string) (free, total uint64, err error) // backup.FreeSpace if nil
-	cleaning     func()                                           // tests only: when the leftovers of backups are looked for
-	backupWrap   func(io.Writer) io.Writer                        // tests only
-	backupCopied func(rel string)                                 // tests only
-	extractWrap  func(io.Writer) io.Writer                        // tests only: each file a restore extracts
-	// cut, if it says so at a step of a restore or a deletion, ends it there without cleaning anything,
-	// as if the service had died; tests only.
-	cut          func(step string) bool
-	startTimeout time.Duration // the supervisor's if zero; tests only
-	tick         time.Duration // between looks of the schedule; never if zero
+	tick         time.Duration                                    // between looks of the schedule; never if zero
 	// backupWarnings are when the players hear that an automatic backup stops the server.
 	backupWarnings []time.Duration
-	looked         func() // tests only: after each look of the schedule
+}
+
+// testHooks are the options that only tests set; the zero value is the real behaviour.
+type testHooks struct {
+	setProperty  func(dir string, base instance.Revision, changes map[string]string) error // applies a setting again before a launch; instance.SetProperties
+	rename       func(from, to string) error                                               // puts the files of a restore and of a settings change in place; os.Rename
+	exited       func(bool)                                                                // see supervisor.Options
+	proc         string                                                                    // where /proc is
+	findJava     func(major int) (string, error)                                           // supervisor.FindJava
+	freeMemory   func() (uint64, bool)                                                     // memory that can still be used; that of the machine
+	playersLimit time.Duration                                                             // replaces that of find
+	waiting      func()                                                                    // somebody begins to wait for the players
+	drain        time.Duration                                                             // replaces drain
+	cleaning     func()                                                                    // the leftovers of backups are looked for
+	backupWrap   func(io.Writer) io.Writer
+	backupCopied func(rel string)
+	extractWrap  func(io.Writer) io.Writer // each file a restore extracts
+	cut          func(step string) bool    // true at a step of a restore or a deletion ends it there, as if the service had died
+	startTimeout time.Duration             // the supervisor's
+	looked       func()                    // after each look of the schedule
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping

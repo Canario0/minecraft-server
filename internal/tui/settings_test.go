@@ -149,7 +149,7 @@ func (s *service) SetSetting(ctx context.Context, ch api.SettingChange) error {
 	if !ok {
 		return &api.Error{Code: 400, Msgs: api.Messages(settings.Unknown(ch.Key))}
 	}
-	if err := it.Check(ch.Value); err != nil {
+	if err := it.Check(ch.Value, 0); err != nil {
 		return &api.Error{Code: 400, Msgs: api.Messages(err)}
 	}
 	if ch.Revision != f.revision(it.File) {
@@ -199,7 +199,7 @@ func (s *service) SetSettings(ctx context.Context, ch api.SettingsChanges) error
 			return err
 		}
 		it, _ := settings.Find(c.Key)
-		if err := it.Check(c.Value); err != nil {
+		if err := it.Check(c.Value, 0); err != nil {
 			for _, m := range api.Messages(err) {
 				bad.Msgs, bad.Keys = append(bad.Msgs, m), append(bad.Keys, c.Key)
 			}

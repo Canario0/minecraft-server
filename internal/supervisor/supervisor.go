@@ -407,16 +407,9 @@ func (k Killing) Outcome(ctx context.Context) Outcome {
 	}
 }
 
-// KillIf is Kill, unless allow returns an error, which it returns. Java may have ended by
-// itself just before: then it stays stopped all the same, and if it had crashed that is
-// recorded as a crash. A Halt in progress becomes a stop, unless again: see Killing.Kept.
-// allow gets the state in which Java would be ended, without RSSBytes: nothing can change
-// meanwhile. It must not call s. If again is true this is only a help for a Halt, and is
-// remembered like it.
-//
-// noted, which may be nil, is called after the force, unless it is refused. Like the
-// accepted of StopThen and HaltThen, no Stop or Halt is accepted until it returns, so what
-// it notes keeps the order of what happens. It may wait for Killing.Outcome.
+// KillIf sends SIGKILL to Java unless allow returns an error. allow sees the snapshot under
+// lock; again=true marks it as part of a Halt. noted runs before any other Stop or Halt is
+// accepted.
 func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error), noted func(Killing)) (k Killing, err error) {
 	s.noting.Lock()
 	defer s.noting.Unlock()

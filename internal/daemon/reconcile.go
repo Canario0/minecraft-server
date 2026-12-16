@@ -22,9 +22,7 @@ import (
 // from the game (Launched.Game), takes both into account, and applies its own again
 // before the next launch. When both have changed the same setting, the later wins.
 
-// What the history says of a setting that was changed outside mcsctl, from the game
-// or by hand in the file, for which there is no account to say who did it, and of a change that could not be applied
-// again before a launch.
+// History actions for a setting changed outside mcsctl, and for one that could not be reapplied.
 const (
 	actionGame   = "setting_game"
 	actionFailed = "setting_failed"

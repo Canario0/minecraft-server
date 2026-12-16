@@ -50,10 +50,7 @@ func (d *daemon) Status(players bool) api.Status {
 			st.Warnings = append(st.Warnings, i18n.Message{Key: "daemon.java_updated"})
 		}
 	}
-	// Halfway, the files of a setup would look like another server, or one without
-	// settings, or a broken manifest. It is what it found when it began, with the
-	// operation shown.
-	// So is half a manifest that an interrupted setup left.
+	// While a setup runs or after one was interrupted, its state replaces manifest errors.
 	creating := d.creating.Load()
 	setup, _, setupErr := d.foundSetup()
 	if folders.gone != nil {

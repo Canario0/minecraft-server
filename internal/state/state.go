@@ -22,8 +22,7 @@ type Event struct {
 	User   string    `json:"user"`
 	Action string    `json:"action"`
 	Detail string    `json:"detail"`
-	// Count is how many times the same happened with nothing that matters in
-	// between, when it is said once: 0 and 1 are once.
+	// Count is how many repeats this entry stands for; 0 means 1.
 	Count int `json:"count,omitempty"`
 }
 
@@ -132,9 +131,8 @@ func (s *State) Record(e Event) {
 	s.History = slices.Insert(s.History, 0, e)
 }
 
-// Repeat records e, or, if an event with the same action and detail comes before
-// any event that over does not pass, moves that one up with e's time and one more in
-// its count, so that what happens again and again does not push the rest out.
+// Repeat records e, merging it into an earlier identical event if only events accepted by
+// over lie between.
 func (s *State) Repeat(e Event, over func(Event) bool) {
 	for i, h := range s.History {
 		if h.Action == e.Action && h.Detail == e.Detail {

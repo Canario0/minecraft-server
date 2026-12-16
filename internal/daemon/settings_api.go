@@ -19,22 +19,20 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-func init() {
-	// A size of memory for Minecraft cannot be more than what it can have.
-	catalog.MachineMemory = totalMemory
+// machineMemory is the memory there is for Minecraft, or 0 if it is not known.
+func machineMemory() uint64 {
+	total, _ := totalMemory()
+	return total
 }
 
 // What the history says of a change of the settings.
 const (
 	actionSetting      = "setting"       // Detail is key=value
 	actionSettingsFile = "settings_file" // Detail is the name of the file
-	// A save of several settings ended between its files, and the one that had the new
-	// values got the old ones back: Detail is its name. Or it could not, and keeps
-	// them: Detail is where its old content is. Or it had been changed since, and is
-	// left as it is: Detail is where the content from before the save is.
-	actionUndone  = "settings_undone"
-	actionLeft    = "settings_left"
-	actionChanged = "settings_kept"
+	// A save of several settings ended between its files.
+	actionUndone  = "settings_undone" // the file with the new values got the old ones back; Detail is its name
+	actionLeft    = "settings_left"   // it could not, and keeps them; Detail is where its old content is
+	actionChanged = "settings_kept"   // it had been changed since, and is left as it is; Detail is where the old content is
 )
 
 // undoHalfSaves puts back what a save of several settings left half done, if the
@@ -214,7 +212,7 @@ func checkSetting(key, value string) (catalog.Item, error) {
 		}
 		return it, catalog.Unknown(key)
 	}
-	return it, it.Check(value)
+	return it, it.Check(value, machineMemory())
 }
 
 func (d *daemon) SetSetting(user string, ch api.SettingChange) error {
@@ -482,7 +480,7 @@ func checkProperties(content []byte) error {
 	var errs []error
 	for _, it := range catalog.Catalog {
 		if v, ok := props[it.Key]; ok && it.File == catalog.Properties {
-			if err := it.Check(v); err != nil {
+			if err := it.Check(v, machineMemory()); err != nil {
 				errs = append(errs, err)
 			}
 		}
