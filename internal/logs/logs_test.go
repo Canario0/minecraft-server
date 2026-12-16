@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,7 +125,7 @@ func follow(t *testing.T, dir string, from Cursor) *following {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &following{t: t, lines: make(chan Line), stop: cancel, ended: make(chan error, 1)}
 	go func() {
-		f.ended <- Follow(ctx, dir, from, func(l Line) error {
+		f.ended <- FollowUntil(ctx, nil, dir, from, func(l Line) error {
 			select {
 			case f.lines <- l:
 				return nil
@@ -338,7 +339,7 @@ func TestCursorsDuringRotation(t *testing.T) {
 			if _, err := Before(t.Context(), m.dir, &p.Lines[0].At, 1); err != ErrStale {
 				t.Errorf("a deleted file: %v", err)
 			}
-			if err := Follow(t.Context(), m.dir, p.Lines[0].At, nil); err != ErrStale {
+			if err := FollowUntil(t.Context(), nil, m.dir, p.Lines[0].At, nil); err != ErrStale {
 				t.Errorf("a deleted file: %v", err)
 			}
 		}
@@ -388,7 +389,7 @@ func TestFollowRandomRotations(t *testing.T) {
 				for end := time.Now().Add(patience); time.Now().Before(end); {
 					// They leave and come back at any moment.
 					ctx, cancel := context.WithTimeout(t.Context(), time.Duration(1+rng.IntN(60))*time.Millisecond)
-					err := Follow(ctx, m.dir, from, func(l Line) error {
+					err := FollowUntil(ctx, nil, m.dir, from, func(l Line) error {
 						results[i], from = append(results[i], l.Text), l.At
 						if l.Text == lastLine {
 							return io.EOF
@@ -617,7 +618,7 @@ func TestCursorCannotEscape(t *testing.T) {
 		if p, err := Before(t.Context(), m.dir, &tt.c, 10); err != tt.want {
 			t.Errorf("Before %+v: %+v, %v", tt.c, p, err)
 		}
-		if err := Follow(t.Context(), m.dir, tt.c, func(l Line) error { return fmt.Errorf("line %q", l.Text) }); err != tt.want {
+		if err := FollowUntil(t.Context(), nil, m.dir, tt.c, func(l Line) error { return fmt.Errorf("line %q", l.Text) }); err != tt.want {
 			t.Errorf("Follow %+v: %v", tt.c, err)
 		}
 	}
@@ -852,7 +853,7 @@ func TestHugeLineIsNotKept(t *testing.T) {
 
 // Follow1 follows from the start until n lines.
 func Follow1(t *testing.T, dir string, n int, each func()) error {
-	err := Follow(t.Context(), dir, Cursor{}, func(Line) error {
+	err := FollowUntil(t.Context(), nil, dir, Cursor{}, func(Line) error {
 		each()
 		if n--; n == 0 {
 			return io.EOF
@@ -1030,7 +1031,7 @@ func TestNoFileIsLeftOpen(t *testing.T) {
 		if _, err := Before(t.Context(), m.dir, &bad, 1); err == nil {
 			t.Error("no error")
 		}
-		if err := Follow(t.Context(), m.dir, bad, nil); err == nil {
+		if err := FollowUntil(t.Context(), nil, m.dir, bad, nil); err == nil {
 			t.Error("no error")
 		}
 	}
@@ -1146,5 +1147,26 @@ func TestLevelOfAnyLevel(t *testing.T) {
 		if got := levelOf([]byte(line)); got != want {
 			t.Errorf("levelOf(%q) = %q, want %q", line, got, want)
 		}
+	}
+}
+
+func TestListingGivesUpWithItsContext(t *testing.T) {
+	m := newMinecraft(t)
+	m.say(1)
+	ctx, cancel := context.WithCancel(t.Context())
+	n := 0
+	namesRead = func() {
+		if n++; n == 3 {
+			cancel()
+		}
+		must(t, os.WriteFile(m.path("2026-12-13-"+strconv.Itoa(n)+".log"), nil, 0o644))
+	}
+	t.Cleanup(func() { namesRead = func() {} })
+	start := time.Now()
+	if _, err := Before(ctx, m.dir, nil, 1); err != context.Canceled {
+		t.Errorf("got %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("it took %v", d)
 	}
 }

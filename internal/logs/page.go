@@ -69,7 +69,8 @@ var (
 	ErrStale error = &Error{Msg: i18n.Message{Key: "logs.stale"}}
 	// ErrCursor means that a cursor was not made by this package.
 	ErrCursor error = &Error{Msg: i18n.Message{Key: "logs.bad_cursor"}}
-	ErrBusy   error = &Error{Msg: i18n.Message{Key: "logs.busy"}}
+	// ErrBusy means that the log files kept changing for too long to be read.
+	ErrBusy error = &Error{Msg: i18n.Message{Key: "logs.busy"}}
 )
 
 func unreadable(name string, err error) error {
@@ -280,7 +281,7 @@ func (r *reader) startOf(end int64, room room) (int64, error) {
 func (r *reader) breaks(end int64, f func(int64) bool) error {
 	buf := make([]byte, block)
 	for pos := end; pos > 0; {
-		if err := ctxError(r.ctx); err != nil {
+		if err := r.ctx.Err(); err != nil {
 			return err
 		}
 		size := min(block, pos)

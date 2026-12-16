@@ -10,16 +10,11 @@ import (
 	"time"
 )
 
-// Follow calls emit with every line after from, and then with each one that
+// FollowUntil calls emit with every line after from, and then with each one that
 // Minecraft writes, until ctx ends or emit fails. It goes from a file to the next
 // one. The zero Cursor starts at the oldest line. It reads no further while emit
-// does not return.
-func Follow(ctx context.Context, dir string, from Cursor, emit func(Line) error) error {
-	return FollowUntil(ctx, nil, dir, from, emit)
-}
-
-// FollowUntil is Follow, but once stop is closed it ends, without an error, after
-// the lines that are there already.
+// does not return. Once stop is closed it ends, without an error, after the lines
+// that are there already; a nil stop never ends it.
 func FollowUntil(ctx context.Context, stop <-chan struct{}, dir string, from Cursor, emit func(Line) error) error {
 	if err := from.check(); err != nil {
 		return err
@@ -163,7 +158,7 @@ func (f *follower) start() (bool, error) {
 		return false, err
 	}
 	for j := i - 1; j >= 0 && f.prev == nil; j-- {
-		if f.prev, err = fo.anchor(j); err != nil {
+		if f.prev, err = fo.anchor(f.ctx, j); err != nil {
 			r.close()
 			return false, err
 		}
@@ -175,8 +170,8 @@ func (f *follower) start() (bool, error) {
 }
 
 // anchor returns a cursor to a file, nil if it is empty.
-func (fo *folder) anchor(i int) (*Cursor, error) {
-	r, err := fo.open(context.Background(), i)
+func (fo *folder) anchor(ctx context.Context, i int) (*Cursor, error) {
+	r, err := fo.open(ctx, i)
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +233,7 @@ func (f *follower) advance() (bool, error) {
 	}
 	prev := f.prev
 	if !empty {
-		if prev, err = fo.anchor(i); err != nil {
+		if prev, err = fo.anchor(f.ctx, i); err != nil {
 			return false, err
 		}
 	}

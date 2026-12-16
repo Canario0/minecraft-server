@@ -306,7 +306,7 @@ func (b *fakeBackend) Follow(ctx context.Context, from logs.Cursor, emit func(lo
 		emit(l)
 	default:
 	}
-	return logs.Follow(ctx, b.dir, from, emit)
+	return logs.FollowUntil(ctx, nil, b.dir, from, emit)
 }
 func (b *fakeBackend) SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error {
 	return logs.Search(ctx, b.dir, q, emit)

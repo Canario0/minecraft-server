@@ -49,7 +49,7 @@ func (m *minecraft) check(what string, i issued) {
 	if n == len(m.all) {
 		return
 	}
-	err := Follow(m.t.Context(), m.dir, i.c, func(l Line) error {
+	err := FollowUntil(m.t.Context(), nil, m.dir, i.c, func(l Line) error {
 		if l.Text != m.all[n] {
 			return fmt.Errorf("line %d is %.60q", n, l.Text)
 		}
@@ -124,7 +124,7 @@ func TestCursorIsTiedToItsPosition(t *testing.T) {
 	if p, err := Before(t.Context(), m.dir, &p.Next, 1); err != ErrStale {
 		t.Errorf("got %+v, %v", p, err)
 	}
-	if err := Follow(t.Context(), m.dir, p.Next, nil); err != ErrStale {
+	if err := FollowUntil(t.Context(), nil, m.dir, p.Next, nil); err != ErrStale {
 		t.Errorf("got %v", err)
 	}
 }
@@ -199,7 +199,7 @@ func TestCancelInACompressedFile(t *testing.T) {
 	})
 	cancelled(t, "Follow", func(ctx context.Context) error {
 		at := int64(len(sameLine) * (n - 1))
-		return Follow(ctx, m.dir, Cursor{File: "2026-12-13-1.log.gz", Offset: at}, func(Line) error { return nil })
+		return FollowUntil(ctx, nil, m.dir, Cursor{File: "2026-12-13-1.log.gz", Offset: at}, func(Line) error { return nil })
 	})
 }
 
@@ -302,7 +302,7 @@ func TestLogLeftByAKillAndRenumbered(t *testing.T) {
 			t.Errorf("renumbered %d times: got %q, want %q", renumbered, got, want)
 		}
 		var got []string
-		err := Follow(t.Context(), m.dir, Cursor{}, func(l Line) error {
+		err := FollowUntil(t.Context(), nil, m.dir, Cursor{}, func(l Line) error {
 			if got = append(got, l.Text); len(got) == len(want) {
 				return io.EOF
 			}

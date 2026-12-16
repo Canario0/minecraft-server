@@ -326,13 +326,13 @@ func (fo *folder) sameLog(ctx context.Context, log, gz entry) (bool, error) {
 	for done := 0; done < maxCompared; done += block {
 		n, errB := fill(b.r, bufB)
 		if m, _ := fill(a.r, bufA[:n]); m < n || !bytes.Equal(bufA[:n], bufB[:n]) {
-			return false, ctxError(ctx)
+			return false, ctx.Err()
 		}
 		if errB == io.EOF { // it is complete, so the other one must end here too
 			return a.size == int64(done+n), nil
 		}
 		if errB != nil {
-			return true, ctxError(ctx)
+			return true, ctx.Err()
 		}
 	}
 	return true, nil
