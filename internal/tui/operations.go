@@ -60,7 +60,8 @@ func (m *model) done(msg doneMsg) tea.Cmd {
 		say = m.good(m.p.T("cli.running"))
 	case op.name == "start":
 		m.fail(msg.err)
-	case op.name == "backup":
+	case op.name == "backup", op.name == "restore", op.name == "delete":
+		m.deleted = m.deleted || op.name == "delete" && msg.err == nil
 		say = m.backups.finish(m, msg.err)
 	case op.name == "kill" && f != nil:
 		f.killed(m, msg.killed, msg.err)

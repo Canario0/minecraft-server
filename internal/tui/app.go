@@ -54,6 +54,10 @@ type Backend interface {
 	KeepBackup(ctx context.Context, id string) (backup.Info, error)
 	DeleteBackup(ctx context.Context, id string) error
 	FreeBackups(ctx context.Context, ids []string, protect ...string) error
+	RestorePlan(ctx context.Context, id string) (api.RestorePlan, error)
+	Restore(context.Context, api.RestoreRequest, func(api.Progress)) error // it goes on in the service if ctx ends
+	DeletePlan(context.Context) (api.DeletePlan, error)
+	DeleteServer(context.Context, api.DeleteRequest, func(api.Progress)) error // likewise
 }
 
 var _ Backend = (*api.Client)(nil)
@@ -192,6 +196,8 @@ type model struct {
 
 	settings settingsScreen
 	backups  backupsScreen
+	run      *opRun // the last backup, restore or deletion that was asked for from here
+	deleted  bool   // the server was deleted from here: when the status says so, the onboarding opens
 }
 
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
@@ -268,6 +274,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.pressed(keyOf(msg))
 	case tea.PasteMsg:
 		switch {
+		case m.popup != nil && m.popup.field:
+			for _, r := range msg.Content {
+				m.popup.write(tea.KeyPressMsg{Code: r, Text: string(r)})
+			}
 		case m.popup != nil:
 			m.popup.typed(m.now(), m.t.answer)
 		case m.screen == console && !m.leaving && !m.tabbing:
@@ -323,6 +333,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.settings.update(m, msg)
 	case backupsMsg, keptMsg, deletedMsg, freedMsg, backupCancelMsg:
 		return m.backups.update(m, msg)
+	case plannedMsg:
+		msg.p.got(m, msg)
 	case configMsg:
 		if m.ob != nil {
 			m.ob.gotConfig(msg)
@@ -392,6 +404,10 @@ func (m *model) setStatus(st api.Status) tea.Cmd {
 	first := !m.known
 	m.st, m.known, m.err, m.failures = st, true, nil, 0
 	other := m.console.otherGame(m, st.GameVersion)
+	if m.deleted && st.Setup != "" {
+		m.deleted = false
+		other = tea.Batch(other, m.openOnboarding())
+	}
 	// Somebody who has no server yet, or who is creating it, sees how; and also who
 	// asked for it, with one or not.
 	if first && m.screen == summary && (m.wantSetup || st.Setup != "" || st.Operation != nil && st.Operation.Name == "setup") {
@@ -469,7 +485,7 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.popup != nil {
-		return m.popupPressed(name)
+		return m.popupPressed(k)
 	}
 	if m.screen == onboarding {
 		return m.onboardingPressed(k) // the menu of the server is not for a server being set up

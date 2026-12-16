@@ -11,9 +11,10 @@ Every screen has three zones: tabs at the top, content in the middle and, when i
 - **Esc undoes one step.** It never changes tab, quits or discards, so pressing it is always safe.
 - **Letters are never commands.** Whoever types a letter may be writing, and a stray key must not act.
 - **A focused text field takes what you type** at once, digits too. ↑↓ and Tab still move, Shift+Tab is never written, and Esc first undoes what was written there.
-- **Dangerous actions happen only in pop-ups,** with the focus on Cancel. Pop-ups do not wrap, so one key too many never reaches the dangerous button.
+- **Dangerous actions happen only in pop-ups,** with the focus on Cancel, or on the field of a pop-up that asks to type a word. Pop-ups do not wrap, so one key too many never reaches the dangerous button.
+- **A pop-up that asks to type a word begins on its field.** Enter there goes to Cancel and never confirms, and the dangerous button does nothing until the word is typed.
 - **Pop-ups are modal.** Only their own keys work, and the bar names only those: even Ctrl+C waits until the pop-up is answered.
-- **Buttons look the same everywhere:** `[ Label ]` with focus. Red means it acts on the server (stop, restart, force); dropping unsaved edits is not red. Learned once, read everywhere.
+- **Buttons look the same everywhere:** `[ Label ]` with focus. Red means it acts on the server (stop, restart, force, restore, delete the server); dropping unsaved edits is not red. Learned once, read everywhere.
 - **The mouse is optional,** and Ctrl+T turns it on and off. Every click has a keyboard path, and a click does what focus plus Enter would.
 - **Mac labels name the keys a Mac has:** PgUp is Fn+↑, Home is Fn+←, End is Fn+→ and Alt is Option. Ctrl stays Ctrl.
 - **The key bar shows the key for the focus first and, outside pop-ups, Ctrl+C last.** Those two never drop off, so nobody is left without a way on or out. Two keys that do the same are named once.
@@ -39,7 +40,7 @@ The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | |
 | 1…N | Open a tab | Text and Console: text |
-| Esc | Undo one step | Pop-up: Cancel. Onboarding: the step before, from its buttons too |
+| Esc | Undo one step | Pop-up: Cancel. Typed-word field: clears the text first, then closes the pop-up. Onboarding: the step before, from its buttons too |
 | Ctrl+S | Server menu | Not in the onboarding |
 | Ctrl+O | | Settings: save |
 | Ctrl+E | | Settings: edit server.properties |

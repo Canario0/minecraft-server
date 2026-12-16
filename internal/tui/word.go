@@ -1,0 +1,234 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/present"
+)
+
+// wordField is a line in a pop-up where the person types want before its dangerous
+// button acts (D12). What is typed is kept by the pop-up.
+type wordField struct {
+	want  string
+	typed string
+}
+
+// fieldOf is the field of the open pop-up for want, with what has been typed in it.
+func (m *model) fieldOf(want string) *wordField {
+	f := &wordField{want: want}
+	if m.popup != nil {
+		f.typed = m.popup.word
+	}
+	return f
+}
+
+// prompt asks for the word, or says that it is wrong if the red button was pressed first.
+func (m *model) prompt(f *wordField) para {
+	if m.popup != nil && m.popup.wrong {
+		return para{text: m.p.T("tui.word.first", plain(f.want)), style: m.look.red.Render}
+	}
+	return para{text: m.p.T("tui.word.type", plain(f.want))}
+}
+
+// fieldRow draws the field: between brackets, so that it is seen without colour.
+func (m *model) fieldRow(f *wordField, w int) (b block) {
+	size := min(max(width(f.want), 8), w-4)
+	text := []rune(f.typed)
+	text = text[max(0, len(text)-size):]
+	row := "[ " + pad(string(text), size) + " ]"
+	if focused := m.popup.focus == onField; focused {
+		row = m.look.bold.Render(row)
+		b.cursor = tea.NewCursor(2+width(string(text)), 0)
+		b.cursor.Shape = tea.CursorBar
+	}
+	b.add(row)
+	return b
+}
+
+// spared marks the rows of who as what can be left out where there is no room: the field
+// and the buttons matter more.
+func spared(rows []para) []para {
+	for i := range rows {
+		rows[i].spare = true
+	}
+	return rows
+}
+
+// elapsed is a time in words, as in "5 h 12 min".
+func (m *model) elapsed(d time.Duration) string {
+	text := present.Duration(d, " ")
+	if short, ok := strings.CutSuffix(text, " m"); ok {
+		return short + " " + m.p.T("tui.minutes")
+	}
+	return text
+}
+
+// planning asks the service what restoring a backup, or deleting the server, would do,
+// and becomes the window that asks for it, or the one that says why it cannot be done.
+type planning struct {
+	id   string // of the backup to restore; empty for the deletion of the server
+	then dialog
+}
+
+type plannedMsg struct {
+	p       *planning
+	restore api.RestorePlan
+	remove  api.DeletePlan
+	err     error
+}
+
+func (m *model) planRestore(id string) tea.Cmd { return m.plan(&planning{id: id}) }
+func (m *model) planDelete() tea.Cmd           { return m.plan(&planning{}) }
+
+func (m *model) plan(p *planning) tea.Cmd { return tea.Batch(m.open(p), p.ask(m)) }
+
+// again asks for the plan once more, if nothing else is open: room has been made.
+func (p *planning) again(m *model) tea.Cmd {
+	if p == nil || m.popup != nil {
+		return nil
+	}
+	return m.plan(&planning{id: p.id})
+}
+
+func (p *planning) ask(m *model) tea.Cmd {
+	b := m.b
+	return m.inService(func(ctx context.Context) tea.Msg {
+		if p.id == "" {
+			plan, err := b.DeletePlan(ctx)
+			return plannedMsg{p: p, remove: plan, err: err}
+		}
+		plan, err := b.RestorePlan(ctx, p.id)
+		return plannedMsg{p: p, restore: plan, err: err}
+	})
+}
+
+func (p *planning) got(m *model, msg plannedMsg) {
+	var problems []i18n.Message
+	var free *api.FreeOffer
+	title, plan := m.p.T("tui.delete.title"), dialog(&deleteDialog{plan: msg.remove})
+	if p.id != "" {
+		title, plan = m.p.T("tui.restore.title", m.whenAt(msg.restore.Backup.Created)), &restoreDialog{plan: msg.restore}
+	}
+	switch {
+	case msg.err != nil:
+		problems = api.Messages(msg.err)
+		if e, ok := errors.AsType[*api.Error](msg.err); ok {
+			free = e.Free
+		}
+	case p.id != "":
+		problems, free = msg.restore.Problems, msg.restore.Free
+	default:
+		problems, free = msg.remove.Problems, msg.remove.Free
+	}
+	p.then = plan
+	if len(problems) > 0 {
+		p.then = &blocked{title: title, problems: problems, free: free, again: p}
+	}
+}
+
+func (p *planning) next(*model) dialog {
+	if p.then != nil {
+		return p.then
+	}
+	return p
+}
+
+func (p *planning) sheet(m *model) sheet {
+	title := m.p.T("tui.delete.menu")
+	if p.id != "" {
+		title = m.p.T("tui.restore.menu")
+	}
+	return sheet{id: "planning", title: title, text: []para{{text: m.p.T("tui.word.checking"), style: m.look.dim.Render}, {}}, buttons: []button{closing(m)}}
+}
+
+// blocked says why a restore or a deletion cannot be done now (D13), and offers to make
+// room if that would do.
+type blocked struct {
+	title    string
+	problems []i18n.Message
+	free     *api.FreeOffer
+	again    *planning
+}
+
+func (d *blocked) next(*model) dialog { return d }
+
+func (d *blocked) sheet(m *model) sheet {
+	s := sheet{id: "blocked " + d.title, title: d.title, buttons: []button{closing(m)}}
+	for _, p := range d.problems {
+		s.text = append(s.text, para{mark: m.look.red.Render("✗"), text: sentence(plain(m.p.M(p)))})
+	}
+	s.text = append(s.text, para{})
+	if d.free != nil && len(d.free.IDs) > 0 {
+		s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.free"), press: func(m *model) tea.Cmd {
+			return m.open(freeAsk{offer: d.free, then: d.again})
+		}})
+	}
+	return s
+}
+
+// restoreDialog asks before a backup is restored. Another version of the game has to be
+// typed: the game never changes version without somebody asking for it.
+type restoreDialog struct{ plan api.RestorePlan }
+
+func (d *restoreDialog) next(*model) dialog { return d }
+
+func (d *restoreDialog) sheet(m *model) sheet {
+	info := d.plan.Backup
+	s := sheet{title: m.p.T("tui.restore.title", m.whenAt(info.Created)), danger: true, players: true}
+	s.text = []para{{text: m.p.T("tui.restore.loses", m.elapsed(m.now().Sub(info.Created))), spare: true}}
+	known := ""
+	if d.plan.Current != nil {
+		var who []para
+		who, known = m.whoLeaves()
+		s.text = append(s.text, spared(who)...)
+		s.text = append(s.text, para{text: m.p.T("tui.restore.before"), spare: true})
+	}
+	s.id = strings.Join([]string{"restore", info.ID, known}, "\x00")
+	s.text = append(s.text, para{})
+	if want := d.plan.Confirm; want != "" {
+		s.field = m.fieldOf(want)
+		s.text = append(s.text, para{text: m.p.T("tui.restore.version", plain(want))}, m.prompt(s.field))
+	}
+	s.buttons = []button{
+		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
+		{label: m.p.T("tui.restore.yes"), danger: true, press: func(m *model) tea.Cmd { return m.restore(d.plan) }},
+	}
+	return s
+}
+
+func (m *model) restore(plan api.RestorePlan) tea.Cmd {
+	run, b := &opRun{kind: "restore", id: api.NewID(), result: m.whenAt(plan.Backup.Created)}, m.b
+	req := api.RestoreRequest{ID: run.id, Backup: plan.Backup.ID, Confirm: plan.Confirm}
+	return m.runOp(run, func(ctx context.Context) error { return b.Restore(ctx, req, run.on) })
+}
+
+// deleteDialog asks before the server is deleted: its word is the one of the language of
+// the interface, which the service takes as well as the other.
+type deleteDialog struct{ plan api.DeletePlan }
+
+func (d *deleteDialog) next(*model) dialog { return d }
+
+func (d *deleteDialog) sheet(m *model) sheet {
+	who, known := m.whoLeaves()
+	s := sheet{id: "delete server\x00" + known, title: m.p.T("tui.delete.title"), danger: true, players: true, field: m.fieldOf(m.p.T("delete.word"))}
+	s.text = append([]para{{text: m.p.T("tui.delete.info", plain(d.plan.Backups), plain(d.plan.Dir))}, {text: m.p.T("tui.delete.after"), spare: true}}, spared(who)...)
+	s.text = append(s.text, para{}, m.prompt(s.field))
+	s.buttons = []button{
+		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
+		{label: m.p.T("tui.delete.yes"), danger: true, press: func(m *model) tea.Cmd { return m.deleteServer(s.field.want) }},
+	}
+	return s
+}
+
+func (m *model) deleteServer(word string) tea.Cmd {
+	run, b := &opRun{kind: "delete", id: api.NewID()}, m.b
+	req := api.DeleteRequest{ID: run.id, Confirm: word}
+	return m.runOp(run, func(ctx context.Context) error { return b.DeleteServer(ctx, req, run.on) })
+}
