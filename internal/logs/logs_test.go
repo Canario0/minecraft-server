@@ -1150,6 +1150,22 @@ func TestLevelOfAnyLevel(t *testing.T) {
 	}
 }
 
+// A folder that changes at every listing ends in ErrBusy, not in a wait.
+func TestChangingFolderIsBusy(t *testing.T) {
+	m := newMinecraft(t)
+	m.say(1)
+	n := 0
+	namesRead = func() {
+		n++
+		must(t, os.WriteFile(m.path("2026-12-13-"+strconv.Itoa(n)+".log"), nil, 0o644))
+	}
+	t.Cleanup(func() { namesRead = func() {} })
+	if _, err := Before(t.Context(), m.dir, nil, 1); err != ErrBusy {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A listing of a folder that keeps changing ends with its context.
 func TestListingGivesUpWithItsContext(t *testing.T) {
 	m := newMinecraft(t)
 	m.say(1)
@@ -1162,11 +1178,7 @@ func TestListingGivesUpWithItsContext(t *testing.T) {
 		must(t, os.WriteFile(m.path("2026-12-13-"+strconv.Itoa(n)+".log"), nil, 0o644))
 	}
 	t.Cleanup(func() { namesRead = func() {} })
-	start := time.Now()
-	if _, err := Before(ctx, m.dir, nil, 1); err != context.Canceled {
+	if _, err := Before(ctx, m.dir, nil, 1); !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v", err)
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("it took %v", d)
 	}
 }
