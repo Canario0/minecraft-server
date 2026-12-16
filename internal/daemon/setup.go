@@ -485,7 +485,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		return nil
 	}
 	step("setup.step.admin", r.Admin)
-	replies, err := d.applyAdmin()
+	replies, err := d.applyAdmin(op.ctx)
 	for _, line := range replies {
 		step("setup.step.reply", line)
 	}

@@ -384,8 +384,8 @@ func (d *daemon) letConsole() {
 	d.console.Unlock()
 }
 
-func (d *daemon) ask(user, line string) ([]string, error) {
-	if err := d.useConsole(context.Background(), false); err != nil {
+func (d *daemon) ask(ctx context.Context, user, line string) ([]string, error) {
+	if err := d.useConsole(ctx, false); err != nil {
 		return nil, err
 	}
 	defer d.console.RUnlock()

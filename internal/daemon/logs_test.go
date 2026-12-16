@@ -71,7 +71,7 @@ func TestSentByIsLiveOnly(t *testing.T) {
 	if _, err := r.Command(t.Context(), "say\x01"); err == nil {
 		t.Error("a bad command is accepted")
 	}
-	_, err = r.d.ask("", "say by itself")
+	_, err = r.d.ask(t.Context(), "", "say by itself")
 	must(t, err)
 	_, err = r.Command(t.Context(), "say two")
 	must(t, err)
@@ -116,7 +116,7 @@ func TestCommandThatIsNotSentIsNotShown(t *testing.T) {
 	lines, _ := r.follow()
 	_, err := r.Command(t.Context(), "say one")
 	wantKey(t, err, "supervisor.not_running")
-	if _, err := r.d.ask("ana", "say one"); err != supervisor.ErrNotRunning {
+	if _, err := r.d.ask(t.Context(), "ana", "say one"); err != supervisor.ErrNotRunning {
 		t.Errorf("got %v", err)
 	}
 	must(t, r.Start(t.Context()))
