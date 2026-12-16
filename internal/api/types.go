@@ -427,6 +427,14 @@ var (
 // failure: it stays stopped.
 var ErrAlreadyStopped error = Fail(http.StatusConflict, "daemon.already_stopped")
 
+// First returns the first message of err, or none if it has no messages.
+func First(err error) i18n.Message {
+	if msgs := Messages(err); len(msgs) > 0 {
+		return msgs[0]
+	}
+	return i18n.Message{}
+}
+
 // Messages returns everything that err says: all the parts if it is a join, and
 // the text as it is where there is no translation.
 func Messages(err error) []i18n.Message {

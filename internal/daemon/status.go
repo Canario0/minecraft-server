@@ -65,9 +65,9 @@ func (d *daemon) Status(players bool) api.Status {
 		st.Configured, st.Loader, st.GameVersion = true, m.Loader, m.GameVersion
 	case errors.Is(err, os.ErrNotExist), creating, setup == api.SetupInterrupted:
 	case st.Reason.Key == "":
-		st.Reason = api.Messages(err)[0]
+		st.Reason = api.First(err)
 	default: // Minecraft has its own reason, and this one must be seen too
-		if msg := api.Messages(err)[0]; msg.Key != st.Reason.Key || !slices.Equal(msg.Args, st.Reason.Args) {
+		if msg := api.First(err); msg.Key != st.Reason.Key || !slices.Equal(msg.Args, st.Reason.Args) {
 			st.Warnings = append(st.Warnings, msg)
 		}
 	}
@@ -78,9 +78,9 @@ func (d *daemon) Status(players bool) api.Status {
 	case creating:
 		st.Setup = api.SetupNew
 	case setupErr != nil && st.Reason.Key == "":
-		st.Setup, st.Reason = setup, api.Messages(setupErr)[0]
+		st.Setup, st.Reason = setup, api.First(setupErr)
 	case setupErr != nil: // Minecraft has its own reason
-		st.Setup, st.Warnings = setup, append(st.Warnings, api.Messages(setupErr)[0])
+		st.Setup, st.Warnings = setup, append(st.Warnings, api.First(setupErr))
 	default:
 		st.Setup = setup
 	}

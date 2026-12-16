@@ -225,7 +225,7 @@ func (f *progress) answered(m *model, err error) {
 		f.end = f.done(m)
 		return
 	}
-	switch msg := api.Messages(err)[0]; msg.Key {
+	switch msg := api.First(err); msg.Key {
 	case "supervisor.stop_timeout", "daemon.restart_late", "api.interrupted": // the status says how it goes
 	case "daemon.cancelled":
 		if f.cancelling {
@@ -306,7 +306,7 @@ func (f *progress) killed(m *model, k api.Killed, err error) {
 		}
 		return
 	}
-	switch api.Messages(err)[0].Key {
+	switch api.First(err).Key {
 	case "supervisor.not_running", "daemon.other_run", "daemon.force_restart": // it has ended by itself, and the status says so
 	default:
 		f.note, f.noted = sentence(m.explain(err)), true

@@ -73,7 +73,7 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 		if err == nil {
 			break
 		}
-		if api.Messages(err)[0].Key != "daemon.other_run" {
+		if api.First(err).Key != "daemon.other_run" {
 			return err
 		}
 	}

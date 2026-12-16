@@ -646,7 +646,7 @@ func (r *opRun) sheet(m *model) sheet {
 func (r *opRun) ending(m *model) ending {
 	words := runWords[r.kind]
 	if r.err != nil {
-		if api.Messages(r.err)[0].Key == "daemon.cancelled" {
+		if api.First(r.err).Key == "daemon.cancelled" {
 			return ending{title: m.p.T("tui.follow.cancelled"), text: m.p.T(words.cancelled)}
 		}
 		return ending{title: m.p.T(words.failed), text: sentence(m.explain(r.err)) + ".", danger: true, stays: true}

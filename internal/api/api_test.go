@@ -880,3 +880,35 @@ func TestLongRequestWithoutBodyIsNotCancelled(t *testing.T) {
 		t.Errorf("the request was cancelled: %v", err)
 	}
 }
+
+func TestFirstOfAnEmptyError(t *testing.T) {
+	if got := First(&Error{Code: 500}); got.Key != "" {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestKnownErrorKeepsSeveralMessages(t *testing.T) {
+	err := &Error{Code: 409, Msgs: []i18n.Message{First(ErrTooLate), {Key: "other.key"}}}
+	var got *Error
+	if !errors.As(knownError(err), &got) || len(got.Msgs) != 2 || got.Msgs[1].Key != "other.key" {
+		t.Errorf("got %v", knownError(err))
+	}
+	if errors.Is(knownError(err), ErrTooLate) {
+		t.Error("two messages were taken for one")
+	}
+}
+
+func TestOperationsKnowTheirErrors(t *testing.T) {
+	s := serve(t, &fakeBackend{act: func(string) error { return ErrOtherOperation }})
+	c := Dial(s.socket)
+	_, kill := c.Kill(t.Context(), KillOptions{})
+	for name, err := range map[string]error{
+		"start":   c.Start(t.Context()),
+		"restart": c.Restart(t.Context(), StopOptions{}),
+		"kill":    kill,
+	} {
+		if !errors.Is(err, ErrOtherOperation) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}

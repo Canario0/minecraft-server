@@ -969,7 +969,7 @@ func (o *onboardingScreen) gotPlan(m *model, msg planMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		o.problem = sentence(m.explain(msg.err))
-		if key := api.Messages(msg.err)[0].Key; !o.tests && (key == "loader.unstable" || key == "paper.only_beta") {
+		if key := api.First(msg.err).Key; !o.tests && (key == "loader.unstable" || key == "paper.only_beta") {
 			o.problem = m.p.T("tui.setup.is_test", plain(msg.key.version), m.p.T("tui.setup.tests"))
 		}
 		return nil
