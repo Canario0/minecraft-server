@@ -27,14 +27,15 @@ owned() {
 }
 
 # run NAME SCRIPT ARGS... runs a maintainer script with a clean log of systemctl. What it
-# prints is in $t/NAME.out, and it has to succeed.
+# prints is in $t/NAME.out, and it has to succeed, within a minute: a script that hangs
+# would hang apt.
 run() {
 	name=$1 script=$2
 	shift 2
 	: >"$t/systemctl.log"
 	: >"$t/sleeps"
-	if ! sh "$dir/$script" "$@" >"$t/$name.out" 2>&1; then
-		fail "$script $* failed:$(printf '\n'; cat "$t/$name.out")"
+	if ! timeout 60 sh "$dir/$script" "$@" >"$t/$name.out" 2>&1; then
+		fail "$script $* failed or did not end:$(printf '\n'; cat "$t/$name.out")"
 	fi
 }
 
@@ -362,6 +363,64 @@ check_purge() {
 	lacks $t/systemctl.log 'stop|restart'
 }
 
+# The service, and so Minecraft and its mods, can write in /etc/mcsctl: config.toml may
+# be a named pipe, which would make root wait for ever, or a link to /dev/zero, which
+# never ends, or a link to a file that is not the settings. Purge reads none of them,
+# and keeps the server and the backups all the same.
+check_purge_hostile() {
+	echo "== purge with a config.toml that is not a regular file"
+	printf '[ui]\nlanguage = "es"\n\n[backups]\ndir = "/srv/linked"\n' >$t/linked.toml
+	for kind in fifo zero linked; do
+		rm -rf /var/lib/mcsctl /etc/mcsctl
+		mkdir -p /var/lib/mcsctl/minecraft/world /var/lib/mcsctl/backups /var/lib/mcsctl/minecraft.old /etc/mcsctl
+		echo level >/var/lib/mcsctl/minecraft/world/level.dat
+		echo backup >/var/lib/mcsctl/backups/x.tar.gz
+		echo level >/var/lib/mcsctl/minecraft.old/level.dat
+		echo '{}' >/var/lib/mcsctl/state.json
+		case $kind in
+		fifo) mkfifo /etc/mcsctl/config.toml ;;
+		zero) ln -s /dev/zero /etc/mcsctl/config.toml ;;
+		linked) ln -s $t/linked.toml /etc/mcsctl/config.toml ;;
+		esac
+		LANG='' LC_ALL='' LC_MESSAGES='' run "hostile-$kind" postrm.sh purge
+		has "$t/hostile-$kind.out" 'The server and its world are still in /var/lib/mcsctl/minecraft, and the backups in /var/lib/mcsctl/backups\.'
+		lacks "$t/hostile-$kind.out" '/srv/linked'
+		[ -f /var/lib/mcsctl/minecraft/world/level.dat ] || fail "$kind: purge deleted the world"
+		[ -f /var/lib/mcsctl/backups/x.tar.gz ] || fail "$kind: purge deleted the backups"
+		[ -f /var/lib/mcsctl/minecraft.old/level.dat ] || fail "$kind: purge deleted minecraft.old"
+		[ ! -e /var/lib/mcsctl/state.json ] || fail "$kind: purge left state.json"
+		if [ -e /etc/mcsctl ] || [ -L /etc/mcsctl ]; then fail "$kind: purge left /etc/mcsctl"; fi
+	done
+	[ "$(cat $t/linked.toml)" != "" ] || fail "purge emptied the file that the link named"
+
+	echo "== purge with names that hold escape sequences"
+	rm -rf /var/lib/mcsctl
+	mkdir -p /var/lib/mcsctl/minecraft /etc/mcsctl
+	esc=$(printf '\033')
+	csi=$(printf '\302\233') # the C1 one, in UTF-8
+	touch "/var/lib/mcsctl/evil${esc}]0;owned$(printf '\007')name" "/var/lib/mcsctl/apc${esc}_x${esc}\\name" \
+		"/var/lib/mcsctl/c1${csi}[2Jname" "/var/lib/mcsctl/caf$(printf '\303\251')name"
+	printf '[backups]\ndir = "/srv/%s[2Jbackups"\n' "$esc" >/etc/mcsctl/config.toml
+	LANG='' LC_ALL='' LC_MESSAGES='' run escapes postrm.sh purge
+	if LC_ALL=C grep -q "$esc" $t/escapes.out || LC_ALL=C grep -q "$(printf '\007')" $t/escapes.out || LC_ALL=C grep -q "$csi" $t/escapes.out; then
+		fail "purge printed a control character:$(printf '\n'; od -c $t/escapes.out)"
+	fi
+	has $t/escapes.out 'Also kept in /var/lib/mcsctl: .*evil\]0;ownedname'
+	has $t/escapes.out 'apc_x\\name'
+	has $t/escapes.out 'c1\[2Jname'
+	has $t/escapes.out "caf$(printf '\303\251')name"
+	has $t/escapes.out 'the backups in /srv/\[2Jbackups\.'
+	[ "$(find /var/lib/mcsctl -maxdepth 1 -name '*name' | wc -l)" = 4 ] || fail "purge removed the files with those names"
+
+	echo "== purge with dotted keys"
+	rm -rf /var/lib/mcsctl
+	mkdir -p /var/lib/mcsctl/minecraft /etc/mcsctl
+	printf 'ui.language = "es"\nbackups.dir = "/srv/dotted"\n\n[server]\nmemory = "2G"\n' >/etc/mcsctl/config.toml
+	LANG='' LC_ALL='' LC_MESSAGES='' run dotted postrm.sh purge
+	has $t/dotted.out 'siguen en /var/lib/mcsctl/minecraft, y los backups en /srv/dotted\.'
+	rm -rf /var/lib/mcsctl
+}
+
 setup
 check_shellcheck
 check_new_install
@@ -371,6 +430,7 @@ check_planted
 check_abort
 check_remove
 check_purge
+check_purge_hostile
 if [ $failed = 0 ]; then
 	echo PASS
 fi

@@ -257,3 +257,13 @@ func mustResolve(t *testing.T, l Loader, game string) Release {
 	}
 	return r
 }
+
+// A version that Mojang gives without a server says so, and does not blame the address.
+func TestAVersionWithoutAServerSaysSo(t *testing.T) {
+	doc := `{"javaVersion":{"majorVersion":8},"downloads":{"client":{"url":"https://piston-data.mojang.com/x/client.jar","sha1":"` + strings.Repeat("a", 40) + `","size":1}}}`
+	_, err := serverOf("a1.0.4", "https://piston-meta.mojang.com/v1/packages/x/a1.0.4.json", []byte(doc))
+	var e *Error
+	if !errors.As(err, &e) || e.Msg.Key != "loader.no_server" || e.Msg.Args[0] != "a1.0.4" {
+		t.Fatalf("got %v", err)
+	}
+}

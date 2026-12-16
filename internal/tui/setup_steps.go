@@ -753,7 +753,7 @@ func (m *model) summaryStep(w int) (b block) {
 	case p.JavaFound:
 		line(labels[3], m.p.T("tui.setup.java_found", strconv.Itoa(p.JavaMajor)), plainStyle)
 	default:
-		line(labels[3], m.p.T("tui.setup.java_missing", strconv.Itoa(p.JavaMajor), p.JavaHint), m.look.red)
+		line(labels[3], m.p.T("tui.setup.java_missing", strconv.Itoa(p.JavaMajor), plain(p.JavaHint)), m.look.red)
 	}
 	b.add("")
 	m.checkbox(&b, 0, o.eula, f.kind == fieldEULA, m.p.T("tui.setup.eula"), m.look.cyan.Render("aka.ms/MinecraftEULA"), w)

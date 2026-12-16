@@ -167,7 +167,7 @@ type daemon struct {
 	folder    *folderWatch  // the one of the service, which systemd gives it
 	server    *folderWatch  // of the server, inside it
 	restart   chan struct{} // the folder is gone and nothing runs: the service ends
-	folderMu  sync.Mutex    // one look at the folders at a time
+	folderMu  sync.Mutex    // one look at the folders at a time, and none before there is a supervisor
 	lastCheck atomic.Pointer[folderCheck]
 	ranBefore atomic.Bool // Minecraft has run since its end was last seen
 }
@@ -224,24 +224,33 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },
 		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Exited: o.exited,
 	}
-	if in != nil {
-		d.sup, err = supervisor.Adopt(options, in.parts(o.now()))
-		if err == nil {
-			d.listener, err = in.listener()
-		}
-	} else {
-		d.sup = supervisor.New(options)
-		d.listener, err = listen(p.Socket)
-	}
-	if err != nil {
-		return nil, err
-	}
+	// The folders are watched before there is a supervisor, whose changes go to
+	// runChanged: Java can end as soon as it is taken over. A look at the folders that
+	// such an end asks for waits for the supervisor.
 	var seen *folderID
 	if in != nil {
 		seen = in.Folder
 	}
 	d.folder = watchFolder(p.StateDir, seen, o.readOnly)
 	d.server = watchFolder(p.ServerDir, nil, nil)
+	if in != nil && in.payload.ChildPID != 0 {
+		d.runChanged(supervisor.Snapshot{PID: in.payload.ChildPID}) // it has run, so its end is looked at
+	}
+	d.folderMu.Lock()
+	if in != nil {
+		d.sup, err = supervisor.Adopt(options, in.parts(o.now()))
+	} else {
+		d.sup = supervisor.New(options)
+	}
+	d.folderMu.Unlock()
+	if err == nil && in != nil {
+		d.listener, err = in.listener()
+	} else if err == nil {
+		d.listener, err = listen(p.Socket)
+	}
+	if err != nil {
+		return nil, err
+	}
 	d.checkFolders()
 	d.ops.settled = func() bool { return d.sup.Snapshot().Phase != supervisor.Starting }
 	d.http = api.NewServer(d, d.log)
@@ -348,10 +357,17 @@ func (d *daemon) logPanic(name string) {
 // english is err for the log, with its details if it has some.
 func english(err error) string {
 	text := api.Text(i18n.New("en"), err)
-	if d, ok := errors.AsType[*detailed](err); ok {
-		text += " (" + d.detail + ")"
+	if d, ok := errors.AsType[detailer](err); ok && d.Detail() != "" {
+		text += " (" + d.Detail() + ")"
 	}
 	return text
+}
+
+// detailer is an error with details in English that only the log gets, such as what
+// the system said, which the person is told in their words.
+type detailer interface {
+	error
+	Detail() string
 }
 
 // detailed is an error for the person, and details in English that only the log gets.
@@ -360,8 +376,9 @@ type detailed struct {
 	detail string
 }
 
-func (e *detailed) Error() string { return e.err.Error() + " (" + e.detail + ")" }
-func (e *detailed) Unwrap() error { return e.err }
+func (e *detailed) Error() string  { return e.err.Error() + " (" + e.detail + ")" }
+func (e *detailed) Unwrap() error  { return e.err }
+func (e *detailed) Detail() string { return e.detail }
 
 // serve answers the clients until ctx ends and then shuts everything down. If it is
 // asked for a handoff, and that works, it does not return.

@@ -69,6 +69,21 @@ func (s *screen) shows(text string) {
 	s.until(fmt.Sprintf("%q", text), func(out string) bool { return strings.Contains(out, text) })
 }
 
+// press writes keys, and waits until the program has drawn text after them.
+func (s *screen) press(keys, text string) {
+	s.t.Helper()
+	from := len(s.out.String())
+	io.WriteString(s.keys, keys)
+	s.until(fmt.Sprintf("%q after %q", text, keys), func(out string) bool { return strings.Contains(out[from:], text) })
+}
+
+// answerable waits until a pop-up takes Enter: it refuses it for 700 ms after it opens
+// and 100 ms after its focus moves, so that a key meant for what was there before does
+// not answer it. Nothing on the screen says when that is over, unless Enter is pressed
+// too soon, which makes it longer: this is the one wait that is a time, the one of the
+// program itself.
+func (s *screen) answerable() { time.Sleep(time.Second) }
+
 // until waits until what the program wrote is so.
 func (s *screen) until(what string, ok func(out string) bool) {
 	s.t.Helper()
@@ -210,24 +225,21 @@ func TestTUIServerMenu(t *testing.T) {
 		t.Error("the terminal still takes Ctrl+S")
 	}
 	// All at once, as in a paste without marks: down, Enter, Tab, Enter.
-	io.WriteString(s.keys, "draft\x13\x1b[B\r\t\r\r")
-	s.shows("Restart")
-	const pause = time.Second // longer than what any pop-up waits
-	time.Sleep(pause)
-	io.WriteString(s.keys, "\x1b")
-	time.Sleep(pause)
-	io.WriteString(s.keys, "\x13")
-	time.Sleep(pause)
-	io.WriteString(s.keys, "\x1b[B\x1b[B") // past Close and Restart
-	time.Sleep(pause)
+	s.press("draft\x13\x1b[B\r\t\r\r", "Too soon") // the Enters are refused
+	// The keys come in order, so once Esc has closed the menu, every key of the paste has
+	// been handled, and none of them asked for anything.
+	s.press("\x1b", "server")
+	s.press("\x13", "Restart")
+	s.press("\x1b[B\x1b[B", "Stop") // past Close and Restart
 	if len(asked) != 0 {
 		t.Fatal(<-asked)
 	}
-	io.WriteString(s.keys, "\r")
-	s.shows("Stop Minecraft?")
-	time.Sleep(pause)
-	io.WriteString(s.keys, "\t")
-	time.Sleep(pause)
+	s.answerable()
+	s.press("\r", "Stop Minecraft?")
+	s.answerable() // a Tab that soon would be taken for a part of what was typed
+	// To Stop, which is then drawn bold and in reverse.
+	s.press("\t", "1;7m  Stop  ")
+	s.answerable()
 	io.WriteString(s.keys, "\r")
 	select {
 	case name := <-asked:
@@ -237,8 +249,7 @@ func TestTUIServerMenu(t *testing.T) {
 	case <-time.After(patience):
 		t.Error("it does not stop")
 	}
-	io.WriteString(s.keys, "\x1b") // the pop-up of the stop is answered first: Esc hides it
-	time.Sleep(pause)
+	s.press("\x1b", "server") // the pop-up of the stop is answered first: Esc hides it
 	io.WriteString(s.keys, "\x03")
 	s.ends(0)
 }

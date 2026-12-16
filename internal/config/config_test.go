@@ -452,3 +452,33 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestMemoryBytes(t *testing.T) {
+	for s, want := range map[string]struct {
+		n  uint64
+		ok bool
+	}{
+		"512M": {512 << 20, true}, "6G": {6 << 30, true}, "": {0, false}, "0G": {0, false}, "lots": {0, false},
+		"17179869183G": {17179869183 << 30, true}, "17179869184G": {0, false}, "99999999999999999999G": {0, false},
+	} {
+		if n, ok := MemoryBytes(s); n != want.n || ok != want.ok {
+			t.Errorf("%q: %d %v, want %d %v", s, n, ok, want.n, want.ok)
+		}
+	}
+}
+
+// What is saved can always be read again: a file bigger than what is read is refused,
+// in words, before anything is written.
+func TestReplaceRefusesWhatCannotBeReadAgain(t *testing.T) {
+	p := write(t, fullExample)
+	_, rev, _ := Load(p)
+	big := "[server]\nmemory = \"2G\"\n" + strings.Repeat("# a comment of the person\n", MaxFile/26+1)
+	err := Replace(p, rev, []byte(big))
+	var m interface{ Message() i18n.Message }
+	if !errors.As(err, &m) || m.Message().Key != "config.too_big" {
+		t.Fatalf("got %v", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != fullExample {
+		t.Fatal("changed")
+	}
+}

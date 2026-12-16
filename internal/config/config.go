@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -165,6 +166,23 @@ var (
 // ValidMemory reports whether s can be the value of server.memory, other than
 // empty.
 func ValidMemory(s string) bool { return memoryRe.MatchString(s) }
+
+// MemoryBytes is the number of bytes that a memory size like 512M or 6G means. It is
+// not ok if s is not valid, or is more than a number can hold.
+func MemoryBytes(s string) (n uint64, ok bool) {
+	if !ValidMemory(s) {
+		return 0, false
+	}
+	shift := 20
+	if s[len(s)-1] == 'G' {
+		shift = 30
+	}
+	n, err := strconv.ParseUint(s[:len(s)-1], 10, 64)
+	if err != nil || n > math.MaxUint64>>shift {
+		return 0, false
+	}
+	return n << shift, true
+}
 
 func validate(c Config) error {
 	if c.Server.Memory != "" && !ValidMemory(c.Server.Memory) {

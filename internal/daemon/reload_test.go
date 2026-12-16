@@ -29,6 +29,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -1129,8 +1130,12 @@ func TestPayloadThatDoesNotFit(t *testing.T) {
 				}
 			}
 			st := r.status()
-			if len(st.Warnings) != 2 || !strings.Contains(st.Warnings[1].Args[0], "limit is") {
+			// The person is told why in their words, and the log has the sizes.
+			if len(st.Warnings) != 2 || st.Warnings[1].Key != "daemon.reload_too_big" {
 				t.Errorf("%+v", st.Warnings)
+			}
+			if !strings.Contains(m.logged(), "limit is") {
+				t.Errorf("the log does not say the sizes:\n%s", m.logged())
 			}
 			if got, err := r.Command(t.Context(), "say hi"); err != nil || !strings.HasSuffix(strings.Join(got, ""), "hi") {
 				t.Errorf("%.100q %v", got, err)
@@ -1508,5 +1513,44 @@ func TestReloadWaitsWhileMinecraftCloses(t *testing.T) {
 	r.d.ops.end(op)
 	if snap := r.d.sup.Snapshot(); snap.Phase == supervisor.Running {
 		t.Errorf("it did not wait until Minecraft ended: %+v", snap)
+	}
+}
+
+// What the system says when a change cannot be prepared goes to the log, and the person
+// is told in their words.
+func TestAChangeThatCannotBePreparedSaysNoSystemText(t *testing.T) {
+	errno := &net.OpError{Op: "file", Net: "unix", Err: os.NewSyscallError("dup", syscall.EMFILE)}
+	odd := errors.New("json: unsupported value: NaN")
+	exec := errors.New("fork/exec /usr/bin/mcsctl: something odd")
+	for name, tt := range map[string]struct {
+		err    error
+		raw    string
+		reason string
+	}{
+		"prepare, errno":    {cannotPrepare(errno), errno.Error(), "os.too_many_files"},
+		"prepare, no words": {cannotPrepare(odd), odd.Error(), "os.unexpected"},
+		"take over":         {notUsable("/usr/bin/mcsctl", exec), exec.Error(), "os.unexpected"},
+	} {
+		msgs := api.Messages(tt.err)
+		if len(msgs) != 1 || len(msgs[0].Args) != 1 || msgs[0].Args[0] != tt.reason {
+			t.Errorf("%s: got %+v, want the reason %s", name, msgs, tt.reason)
+		}
+		for _, lang := range []string{"es", "en"} {
+			if text := api.Text(i18n.New(lang), tt.err); strings.Contains(text, tt.raw) || strings.Contains(text, "dup") {
+				t.Errorf("%s: the person would be told %q", name, text)
+			}
+		}
+		if text := english(tt.err); !strings.Contains(text, tt.raw) {
+			t.Errorf("%s: the log would say %q, without %q", name, text, tt.raw)
+		}
+	}
+}
+
+// A download that fails says to the person why in their words, and to the log what the
+// system said.
+func TestTheLogHasWhatTheSystemSaidOfADownload(t *testing.T) {
+	err := fmt.Errorf("setup: %w", &loader.Error{Msg: i18n.Message{Key: "loader.no_connection", Args: []string{"https://x"}}, Err: errors.New("http2: odd")})
+	if text := english(err); !strings.Contains(text, "http2: odd") {
+		t.Errorf("the log would say %q", text)
 	}
 }

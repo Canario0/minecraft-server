@@ -132,6 +132,9 @@ func TestSetupValidatesFirst(t *testing.T) {
 		{func(r *api.SetupRequest) { r.Version = "../26.3" }, []string{"loader.bad_version"}},
 		{func(r *api.SetupRequest) { r.Memory = "lots" }, []string{"setup.memory"}},
 		{func(r *api.SetupRequest) { r.Memory = "0G" }, []string{"setup.memory"}},
+		// More than any machine has, which config set refuses too, before any download.
+		{func(r *api.SetupRequest) { r.Memory = "1048576G" }, []string{"settings.too_much_memory"}},
+		{func(r *api.SetupRequest) { *r = api.SetupRequest{Recover: true, Memory: "1048576G"} }, []string{"settings.too_much_memory"}},
 		{func(r *api.SetupRequest) { r.Admin = "ab" }, []string{"setup.admin"}},
 		{func(r *api.SetupRequest) { r.Admin = "Ana\nop Bob" }, []string{"setup.admin"}},
 		{func(r *api.SetupRequest) { r.Admin = "Ana\n" }, []string{"setup.admin"}},
@@ -908,13 +911,13 @@ func TestSetupRecover(t *testing.T) {
 	r := m.boot()
 	before, hits := tree(t, m.p.ServerDir), m.down.requests()
 	var got []api.Progress
-	err := r.Setup(t.Context(), api.SetupRequest{Recover: true, Memory: "3G"}, func(p api.Progress) { got = append(got, p) })
+	err := r.Setup(t.Context(), api.SetupRequest{Recover: true, Memory: "768M"}, func(p api.Progress) { got = append(got, p) })
 	must(t, err)
 	if want := "recovered memory"; steps(got) != want {
 		t.Errorf("steps %s, want %s", steps(got), want)
 	}
 	c, _, err := config.Load(m.p.Config)
-	if err != nil || c.Server.Memory != "3G" {
+	if err != nil || c.Server.Memory != "768M" {
 		t.Errorf("memory %q, %v", c.Server.Memory, err)
 	}
 	if after := tree(t, m.p.ServerDir); !maps.Equal(before, after) {
@@ -927,7 +930,7 @@ func TestSetupRecover(t *testing.T) {
 		t.Errorf("%+v, %v", v, err)
 	}
 	st := r.status()
-	if st.Setup != "" || st.MaxHeapBytes != 3<<30 || len(st.History) != 1 || st.History[0].Action != "setup" || st.History[0].Detail != "recover" {
+	if st.Setup != "" || st.MaxHeapBytes != 768<<20 || len(st.History) != 1 || st.History[0].Action != "setup" || st.History[0].Detail != "recover" {
 		t.Errorf("%+v", st)
 	}
 	// Now there is nothing to keep.

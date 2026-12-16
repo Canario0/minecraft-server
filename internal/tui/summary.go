@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -175,7 +176,13 @@ func (m *model) happened(e state.Event) string {
 		return m.p.T(key, user)
 	case "start", "restart", "setup":
 		return m.p.T(key, user)
-	case "setting", "setting_failed":
+	case "setting":
+		return m.p.T(key, user, detail)
+	case "setting_failed":
+		// Why is said in the language of the person, where the service kept it so.
+		if setting, why, ok := failedSetting(e.Detail); ok {
+			detail = plain(setting) + ": " + plain(m.p.M(i18n.Message{Key: "error.other", Args: []string{why}}))
+		}
 		return m.p.T(key, user, detail)
 	case "setting_game", "settings_undone", "settings_left", "settings_kept":
 		return m.p.T(key, detail)
@@ -209,4 +216,16 @@ func (m *model) problem(w int) (b block) {
 		b.add(m.look.dim.Render(row))
 	}
 	return b
+}
+
+// failedSetting cuts the detail of a failed setting, key=value: why, into its
+// setting and why. A value may hold ": ", but the why the service keeps begins
+// with the mark of an embedded message, which JSON never leaves raw, so the cut is
+// at the last ": " before that mark. Entries kept before the mark was used are cut
+// at the first ": ".
+func failedSetting(detail string) (setting, why string, ok bool) {
+	if i := strings.LastIndex(detail, ": "+i18n.EmbedMark); i >= 0 {
+		return detail[:i], detail[i+2:], true
+	}
+	return strings.Cut(detail, ": ")
 }

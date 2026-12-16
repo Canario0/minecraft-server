@@ -19,6 +19,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
+	catalog "github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -263,6 +264,11 @@ func validate(r api.SetupRequest, loaders []string) error {
 		check(r.Version == "" || instance.ValidVersion(r.Version), "loader.bad_version", r.Version)
 	}
 	check(r.Memory == "" || config.ValidMemory(r.Memory), "setup.memory", r.Memory)
+	if config.ValidMemory(r.Memory) { // no more than the machine has, as config set says
+		if it, ok := catalog.Find("server.memory"); ok {
+			msgs = append(msgs, api.Messages(it.Check(r.Memory))...)
+		}
+	}
 	check(r.Recover || r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
 	if msgs != nil {
 		return &api.Error{Code: http.StatusBadRequest, Msgs: msgs}

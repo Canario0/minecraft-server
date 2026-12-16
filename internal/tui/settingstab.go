@@ -19,6 +19,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/editor"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -879,27 +880,7 @@ func (s *settingsScreen) gotFile(m *model, msg fileMsg) tea.Cmd {
 }
 
 func (s *settingsScreen) openEditor(k keptFile) tea.Cmd {
-	return s.runEditor(editorCommand(k.path), func(err error) tea.Msg { return editedMsg{k, err} })
-}
-
-// editor is $VISUAL, $EDITOR, editor or vi, the first that there is, as for the command
-// line. The variables can have options, as in "code --wait".
-func editor() string {
-	editor := os.Getenv("VISUAL")
-	if editor == "" {
-		editor = os.Getenv("EDITOR")
-	}
-	if editor == "" {
-		editor = "vi"
-		if _, err := exec.LookPath("editor"); err == nil { // Debian's choice
-			editor = "editor"
-		}
-	}
-	return editor
-}
-
-func editorCommand(path string) *exec.Cmd {
-	return exec.Command("/bin/sh", "-c", editor()+` "$1"`, "sh", path)
+	return s.runEditor(editor.Command(k.path), func(err error) tea.Msg { return editedMsg{k, err} })
 }
 
 // edited sends what was written, if anything was.
@@ -915,12 +896,12 @@ func (s *settingsScreen) edited(m *model, msg editedMsg) tea.Cmd {
 		s.kept = nil
 		os.RemoveAll(k.dir)
 		if msg.err != nil {
-			m.fail(api.Fail(0, "cli.editor_failed", editor(), msg.err.Error()))
+			m.fail(&api.Error{Msgs: []i18n.Message{editor.Failed(msg.err)}})
 			return nil
 		}
 		return m.good(m.p.T("cli.config_unchanged"))
 	case msg.err != nil:
-		s.keep(m, k, api.Fail(0, "cli.editor_failed", editor(), msg.err.Error()))
+		s.keep(m, k, &api.Error{Msgs: []i18n.Message{editor.Failed(msg.err)}})
 		return nil
 	}
 	ctx, b, limit := m.ctx, m.b, m.t.setting

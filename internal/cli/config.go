@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -14,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/editor"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/settings"
@@ -256,26 +256,15 @@ func (a *app) warn(key string) {
 	fmt.Fprintln(a.err, clean(a.text.T("cli.warning", a.text.T(key))))
 }
 
-// runEditor opens path in $VISUAL, $EDITOR, editor or vi, the first that there is.
-// The variables can have options, as in "code --wait".
+// runEditor opens path in the editor of the person.
 func (a *app) runEditor(path string) error {
-	editor := os.Getenv("VISUAL")
-	if editor == "" {
-		editor = os.Getenv("EDITOR")
-	}
-	if editor == "" {
-		editor = "vi"
-		if _, err := exec.LookPath("editor"); err == nil { // Debian's choice
-			editor = "editor"
-		}
-	}
-	cmd := exec.Command("/bin/sh", "-c", editor+` "$1"`, "sh", path)
+	cmd := editor.Command(path)
 	if f, ok := a.in.(*os.File); ok {
 		cmd.Stdin = f
 	}
 	cmd.Stdout, cmd.Stderr = a.out, a.err
 	if err := cmd.Run(); err != nil {
-		return fail("cli.editor_failed", editor, err.Error())
+		return &api.Error{Msgs: []i18n.Message{editor.Failed(err)}}
 	}
 	return nil
 }

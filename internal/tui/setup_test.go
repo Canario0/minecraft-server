@@ -1136,3 +1136,25 @@ func TestNameNeverTraps(t *testing.T) {
 		t.Errorf("the second Esc: step %d", r.m.ob.step+1)
 	}
 }
+
+// What the service says to install Java is shown without what would control the
+// terminal: an APC goes through the renderer as it is.
+func TestJavaHintCannotControlTheTerminal(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.plan = func(loader, version string, unstable bool) (api.SetupPlan, error) {
+		return api.SetupPlan{Loader: loader, Version: version, JavaMajor: 25, JavaHint: "sudo apt install \x1b_evil\x1b\\openjdk-25-jre-headless"}, nil
+	}
+	r := newRig(t, s, "en", 100, 30)
+	r.step(1, 5)
+	r.keys("enter", "enter")
+	r.step(3, 5)
+	r.keys("enter")
+	r.step(4, 5)
+	r.keys("enter")
+	r.step(5, 5)
+	r.shows("install it with: sudo apt install openjdk-25-jre-headless")
+	if strings.Contains(r.raw(), "\x1b_") {
+		t.Errorf("an APC reaches the terminal: %q", r.raw())
+	}
+}

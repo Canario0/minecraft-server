@@ -4,7 +4,6 @@
 package settings
 
 import (
-	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -69,6 +68,9 @@ var Catalog = []Item{
 
 	{Key: "max-players", File: Properties, Group: Minecraft, Kind: Int, Min: 1, Max: 1000, Restart: true, Default: "20"},
 	// Turning it on also turns on enforce-whitelist, unless the person has asked for it otherwise: see instance.Companions.
+	// Its default depends on the version: false before 26.4, true from it. setup always
+	// writes it, so the default only shows in a file without the line, edited by hand,
+	// until Minecraft starts and writes its own (README, settings).
 	{Key: "white-list", File: Properties, Group: Minecraft, Kind: Bool, Restart: true, Default: "false"},
 	{Key: "motd", File: Properties, Group: Minecraft, Kind: Text, Restart: true, Default: "A Minecraft Server"},
 	{Key: "difficulty", File: Properties, Group: Minecraft, Kind: Choice, Choices: []string{"peaceful", "easy", "normal", "hard"}, Restart: true, Default: "easy"},
@@ -182,7 +184,7 @@ func (i Item) Check(value string) error {
 		if !config.ValidMemory(value) {
 			return fail("config.bad_memory", i.Key)
 		}
-		if total, err := MachineMemory(); err == nil && total > 0 && sizeBytes(value) > total {
+		if total, err := MachineMemory(); err == nil && total > 0 && !fits(value, total) {
 			return fail("settings.too_much_memory", i.Key, value, describeBytes(total))
 		}
 	}
@@ -192,17 +194,10 @@ func (i Item) Check(value string) error {
 	return nil
 }
 
-// sizeBytes is what a valid memory size means.
-func sizeBytes(s string) uint64 {
-	shift := 20
-	if s[len(s)-1] == 'G' {
-		shift = 30
-	}
-	n, err := strconv.ParseUint(s[:len(s)-1], 10, 64)
-	if err != nil || n > math.MaxUint64>>shift {
-		return math.MaxUint64
-	}
-	return n << shift
+// fits reports whether the valid memory size s is at most total bytes.
+func fits(s string, total uint64) bool {
+	n, ok := config.MemoryBytes(s)
+	return ok && n <= total // not ok: more than a number can hold
 }
 
 func describeBytes(n uint64) string {

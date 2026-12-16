@@ -80,6 +80,9 @@ func Check(key, value string) error {
 // base, and otherwise fails with ErrChanged. Content that is not a valid config is
 // refused. The file keeps its mode.
 func Replace(path string, base Revision, content []byte) error {
+	if len(content) > MaxFile { // it could not be read again
+		return tooBig(path)
+	}
 	if _, err := parse(content); err != nil {
 		return err
 	}

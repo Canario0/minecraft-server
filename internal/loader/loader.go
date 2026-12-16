@@ -114,6 +114,15 @@ func (e *Error) Error() string         { return i18n.New("en").M(e.Msg) }
 func (e *Error) Unwrap() error         { return e.Err }
 func (e *Error) Message() i18n.Message { return e.Msg }
 
+// Detail is what the system said, in English, for the log of the service; the
+// person gets Msg.
+func (e *Error) Detail() string {
+	if e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
 func msg(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
 
 func fail(key string, args ...string) error { return &Error{Msg: msg(key, args...)} }

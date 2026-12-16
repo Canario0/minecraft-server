@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -32,7 +34,10 @@ const (
 // need not send megabytes.
 var maxJSON int64 = 8 << 20
 
-var errIdle = errors.New("no data received")
+var (
+	errIdle             = errors.New("no data received")
+	errTooManyRedirects = errors.New("too many redirects")
+)
 
 // projectURL is where mcsctl is made, for the services it downloads from.
 const projectURL = "https://github.com/Canario0/minecraft-server"
@@ -99,7 +104,7 @@ func (c *Client) get(ctx context.Context, raw string) (*body, *http.Response, er
 	if err != nil {
 		timer.Stop()
 		cancel()
-		return nil, nil, fail("loader.fetch_failed", raw, err.Error())
+		return nil, nil, fetchFailed(raw, err)
 	}
 	version := c.Version
 	if version == "" {
@@ -128,7 +133,7 @@ func (c *Client) get(ctx context.Context, raw string) (*body, *http.Response, er
 
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
-		return errors.New("too many redirects")
+		return errTooManyRedirects
 	}
 	// A redirect never takes a connection from https to plain http, not even to
 	// loopback.
@@ -152,7 +157,36 @@ func (c *Client) netErr(ctx context.Context, raw string, err error, timedOut boo
 	case timedOut || errors.Is(err, errIdle):
 		return fail("loader.timeout", raw)
 	}
-	return fail("loader.fetch_failed", raw, err.Error())
+	return fetchFailed(raw, err)
+}
+
+// fetchFailed says why raw could not be downloaded in the words of the person. What
+// the system said stays in the error, for the log.
+func fetchFailed(raw string, err error) error {
+	host := raw
+	if u, perr := url.Parse(raw); perr == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	var dns *net.DNSError
+	var verify *tls.CertificateVerificationError
+	var header tls.RecordHeaderError
+	var alert tls.AlertError
+	var hostname x509.HostnameError
+	var authority x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(err, &dns):
+		return &Error{Msg: msg("loader.no_host", host), Err: err}
+	case errors.As(err, &verify), errors.As(err, &header), errors.As(err, &alert),
+		errors.As(err, &hostname), errors.As(err, &authority), errors.As(err, &invalid):
+		return &Error{Msg: msg("loader.tls", host), Err: err}
+	case errors.Is(err, errTooManyRedirects):
+		return &Error{Msg: msg("loader.redirects", raw), Err: err}
+	}
+	if reason := i18n.Reason(err); i18n.IsReason(reason) {
+		return &Error{Msg: msg("loader.fetch_failed", raw, reason), Err: err}
+	}
+	return &Error{Msg: msg("loader.no_connection", raw), Err: err}
 }
 
 // readAll reads at most max bytes of the response of raw.

@@ -412,10 +412,15 @@ type rig struct {
 	t    *testing.T
 	s    *service
 	m    *model
-	msgs chan tea.Msg
+	msgs chan queued
 	mu   sync.Mutex
-	time time.Time
-	quit bool
+	// The commands still running, or whose message is not handled yet, of each
+	// generation: see done.
+	flight   sync.Mutex
+	gen      uint64 // of what the test sends
+	inFlight map[uint64]int
+	time     time.Time
+	quit     bool
 	// copied is what was sent to the clipboard, each time.
 	copied []string
 	// older is where each older page that has come went before.
@@ -439,7 +444,7 @@ func newRigWith(t *testing.T, s *service, lang string, w, h int, o Options) *rig
 	if o.Console {
 		first = console
 	}
-	r := &rig{t: t, s: s, msgs: make(chan tea.Msg), time: time.Now()}
+	r := &rig{t: t, s: s, msgs: make(chan queued), time: time.Now(), inFlight: map[uint64]int{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	r.m = newModel(ctx, s, i18n.New(lang), true)
@@ -454,27 +459,66 @@ func newRigWith(t *testing.T, s *service, lang string, w, h int, o Options) *rig
 	return r
 }
 
-func (r *rig) run(cmd tea.Cmd) {
+// queued is a message that a command sent, with the generation of that command.
+type queued struct {
+	msg tea.Msg
+	gen uint64
+}
+
+// run runs cmd as the test does, in the generation of the test.
+func (r *rig) run(cmd tea.Cmd) { r.runAs(r.testGen(), cmd) }
+
+// runAs runs cmd in the background. Its message, and those of the commands in a
+// batch, are handled with the generation gen, which the commands that they start
+// inherit.
+func (r *rig) runAs(gen uint64, cmd tea.Cmd) {
 	if cmd == nil {
 		return
 	}
+	r.flying(gen, 1)
 	go func() {
 		switch m := cmd().(type) {
 		case nil:
+			r.flying(gen, -1)
 		case tea.BatchMsg:
 			for _, c := range m {
-				r.run(c)
+				r.runAs(gen, c)
 			}
+			r.flying(gen, -1)
 		default:
 			select {
-			case r.msgs <- m:
+			case r.msgs <- queued{m, gen}: // it lands when it is handled
 			case <-r.t.Context().Done():
+				r.flying(gen, -1)
 			}
 		}
 	}()
 }
 
-func (r *rig) send(m tea.Msg) {
+func (r *rig) flying(gen uint64, n int) {
+	r.flight.Lock()
+	defer r.flight.Unlock()
+	if r.inFlight[gen] += n; r.inFlight[gen] == 0 {
+		delete(r.inFlight, gen)
+	}
+}
+
+func (r *rig) testGen() uint64 {
+	r.flight.Lock()
+	defer r.flight.Unlock()
+	return r.gen
+}
+
+// take handles a message that a command sent.
+func (r *rig) take(q queued) {
+	r.sendAs(q.gen, q.msg)
+	r.flying(q.gen, -1)
+}
+
+// send handles m as if the test sent it.
+func (r *rig) send(m tea.Msg) { r.sendAs(r.testGen(), m) }
+
+func (r *rig) sendAs(gen uint64, m tea.Msg) {
 	if _, ok := m.(tea.QuitMsg); ok {
 		r.quit = true
 		return
@@ -488,7 +532,30 @@ func (r *rig) send(m tea.Msg) {
 		r.older = append(r.older, o.before)
 	}
 	_, cmd := r.m.Update(m)
-	r.run(cmd)
+	r.runAs(gen, cmd)
+}
+
+// done does act, and then handles the messages until everything that it set going has
+// ended: the commands that it started, those that their messages started, and so on.
+// What was going before, like the polls, is not waited for. It is how a test knows
+// that something does not happen, without waiting for a time: whatever could have
+// made it happen is over. An act that sets going something that never ends, like a
+// poll of its own, makes it fail.
+func (r *rig) done(act func()) {
+	r.t.Helper()
+	r.flight.Lock()
+	r.gen++
+	gen := r.gen
+	r.flight.Unlock()
+	act()
+	r.flight.Lock()
+	r.gen++ // what the test sends after is not waited for
+	r.flight.Unlock()
+	r.until("what the test did is over", func() bool {
+		r.flight.Lock()
+		defer r.flight.Unlock()
+		return r.inFlight[gen] == 0
+	})
 }
 
 func (r *rig) pass(d time.Duration) { r.mu.Lock(); defer r.mu.Unlock(); r.time = r.time.Add(d) }
@@ -514,8 +581,8 @@ func (r *rig) consoleSettled() {
 func (r *rig) idle(d time.Duration) {
 	for end := time.After(d); ; {
 		select {
-		case m := <-r.msgs:
-			r.send(m)
+		case q := <-r.msgs:
+			r.take(q)
 		case <-end:
 			return
 		}
@@ -536,8 +603,8 @@ func (r *rig) until(what string, cond func() bool) {
 	seen, still, limit := r.raw(), time.Now().Add(patience), time.Now().Add(10*patience)
 	for !cond() {
 		select {
-		case m := <-r.msgs:
-			r.send(m)
+		case q := <-r.msgs:
+			r.take(q)
 			wait = time.Millisecond
 		case <-time.After(wait):
 			wait = min(2*wait, 20*time.Millisecond)

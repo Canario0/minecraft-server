@@ -74,8 +74,7 @@ func TestTabCompletes(t *testing.T) {
 	if row := r.candidates(); row != "" {
 		t.Errorf("one candidate, and a row: %q", row)
 	}
-	r.keys("tab")
-	r.idle(5 * time.Millisecond) // that the second Tab changes nothing
+	r.done(func() { r.keys("tab") }) // the second Tab changes nothing
 	if r.line() != "whitelist" || r.candidates() != "" {
 		t.Errorf("%q %q", r.line(), r.candidates())
 	}
@@ -236,10 +235,11 @@ func TestTabNeverLeavesTheConsole(t *testing.T) {
 				r.shows(note)
 			}
 			told := r.m.note.id
-			for range 5 {
-				r.keys("tab")
-			}
-			r.idle(5 * time.Millisecond) // that Tab never leaves the Console
+			r.done(func() { // Tab never leaves the Console
+				for range 5 {
+					r.keys("tab")
+				}
+			})
 			if r.m.screen != console || r.m.tabbing || r.m.popup != nil || r.quit {
 				t.Errorf("%s %v:\n%s", lang, known, r.text())
 			}
@@ -265,8 +265,7 @@ func TestCompletionAsksOnce(t *testing.T) {
 	r.keys("tab")
 	r.lineIs("whitelist")
 	r.leaves()
-	r.keys("2", "tab")
-	r.idle(5 * time.Millisecond) // that they are not asked for again
+	r.done(func() { r.keys("2", "tab") }) // they are not asked for again
 	if n := s.called("completion"); n != 1 {
 		t.Errorf("%d calls", n)
 	}
@@ -370,9 +369,10 @@ func TestCompletionWithoutService(t *testing.T) {
 	r := newRigOn(t, s, "en", 80, 24, console)
 	r.until("asks", func() bool { return s.called("completion") == 1 && !r.m.console.comp.asking })
 	r.types("wh")
-	r.keys("tab")
-	r.until("asks again", func() bool { return s.called("completion") == 2 && !r.m.console.comp.asking })
-	r.idle(20 * time.Millisecond) // that they are not asked for a third time
+	r.done(func() { r.keys("tab") }) // asks again, and what it gets does not ask a third time
+	if r.m.console.comp.asking {
+		t.Error("still asking")
+	}
 	if n := s.called("completion"); n != 2 || r.line() != "wh" {
 		t.Errorf("%d calls, %q", n, r.line())
 	}

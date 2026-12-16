@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Canario0/minecraft-server/internal/config"
 )
 
 // defaultMemory is what Minecraft gets on this machine if nobody says otherwise.
@@ -30,20 +32,10 @@ func memoryFor(total uint64) string {
 }
 
 // memoryBytes returns the size that a setting like 512M or 6G means, 0 if it is
-// none.
+// none or not valid.
 func memoryBytes(s string) uint64 {
-	if s == "" {
-		return 0
-	}
-	shift := 20
-	if s[len(s)-1] == 'G' {
-		shift = 30
-	}
-	n, err := strconv.ParseUint(s[:len(s)-1], 10, 64)
-	if err != nil || n > math.MaxUint64>>shift {
-		return 0
-	}
-	return n << shift
+	n, _ := config.MemoryBytes(s)
+	return n
 }
 
 // limitedMemory returns total, or less if a cgroup of this process limits its memory,

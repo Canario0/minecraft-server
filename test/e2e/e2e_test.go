@@ -210,8 +210,13 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 			if nnp := field(status, "NoNewPrivs"); nnp != "1" {
 				t.Errorf("%s %s: NoNewPrivs %s", pid, name, nnp)
 			}
+			// No capability can be had, not even by a program that has it in its file.
+			if caps := field(status, "CapBnd"); caps != "0000000000000000" {
+				t.Errorf("%s %s: CapBnd %s", pid, name, caps)
+			}
 			mounts := mountsOf(m.must(t, "cat /proc/"+pid+"/mountinfo"))
-			for path, want := range map[string]string{"/": "ro", data: "rw", "/etc/mcsctl": "rw", "/home": "ro", "/tmp": "rw"} {
+			for path, want := range map[string]string{"/": "ro", data: "rw", "/etc/mcsctl": "rw", "/home": "ro", "/tmp": "rw",
+				"/proc/sys": "ro", "/sys/fs/cgroup": "ro"} {
 				if got := mounts[path].mode; got != want {
 					t.Errorf("%s %s sees %s %q, want %s", pid, name, path, got, want)
 				}
@@ -219,6 +224,19 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 			// The /tmp of the unit is a folder of its own in that of the machine.
 			if root := mounts["/tmp"].root; !strings.Contains(root, "/systemd-private-") || !strings.Contains(root, "-mcsctl.service-") {
 				t.Errorf("%s %s has /tmp from %q", pid, name, root)
+			}
+		}
+		// What cannot be seen from inside a container, whose own filter of system calls
+		// and /proc/sys hide it, is at least what systemd took.
+		sandbox := m.must(t, "systemctl show -p SystemCallArchitectures,RestrictAddressFamilies,RestrictNamespaces,LockPersonality,"+
+			"RestrictRealtime,RestrictSUIDSGID,PrivateDevices,ProtectClock,ProtectHostname,ProtectKernelTunables,ProtectKernelModules,"+
+			"ProtectKernelLogs,ProtectControlGroups,MemoryDenyWriteExecute mcsctl")
+		for _, want := range []string{"SystemCallArchitectures=native", "RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX", // as systemd sorts them
+			"RestrictNamespaces=yes", "LockPersonality=yes", "RestrictRealtime=yes", "RestrictSUIDSGID=yes", "PrivateDevices=yes",
+			"ProtectClock=yes", "ProtectHostname=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes",
+			"ProtectControlGroups=yes", "MemoryDenyWriteExecute=no"} { // Java writes the code that it runs
+			if !strings.Contains("\n"+sandbox, "\n"+want+"\n") {
+				t.Errorf("the unit does not have %s:\n%s", want, sandbox)
 			}
 		}
 		ports := m.must(t, "ss -Hlntu")
