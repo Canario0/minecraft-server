@@ -7,46 +7,54 @@ import (
 	"unicode"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 )
 
 var (
-	logLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[([^\]]*)/([A-Z]+)\]: (.*)$`)
-
-	// The whole text, because mods also log "Done (" from the server thread.
-	doneLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: Done \(\d+[.,]\d+s\)! For help, type "help"$`)
+	// Only the start, as mods also log "Done (" from the server thread.
+	doneText = regexp.MustCompile(`^Done \(\d+(?:[.,]\d+)?s\)!`)
 
 	// The game's own crash handler, in all its outcomes. After any of them in the
 	// server thread Minecraft exits with code 0. The watchdog exits with 1.
-	crashRe = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[(?:Server thread|Server Watchdog)/ERROR\]: ` +
-		`(?:This crash report has been saved to: (.*)|We were unable to save this crash report to disk\.|Uncaught exception in server thread)$`)
+	crashText = regexp.MustCompile(`^(?:This crash report has been saved to: (.*)|` +
+		`We were unable to save this crash report to disk\.|Uncaught exception in server thread)$`)
+
+	// A player logging in. The name, before the address, has no spaces, brackets or
+	// angle brackets, so chat cannot pass for it. An address of IPv6 has brackets.
+	loginText = regexp.MustCompile(`^[^\s\[\]<>]+\[.*\] logged in with entity id \d+ at \(`)
 )
 
-// loginLine is a player logging in. The name, before the address, has no spaces,
-// brackets or angle brackets, so chat cannot pass for it. An address of IPv6 has brackets.
-var loginLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: [^\s\[\]<>]+\[.*\] logged in with entity id \d+ at \(`)
+// serverInfo returns the text of a line that the server thread logged as INFO.
+func serverInfo(line string) (string, bool) {
+	l, ok := mcout.Parse(line)
+	return l.Text, ok && l.Server() && l.Level == "INFO"
+}
 
-// IsLogin reports whether a line of Minecraft's log or console, with the thread as in
-// the log, says that a player logged in.
-func IsLogin(line string) bool { return loginLine.MatchString(line) }
-
-var stopLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: Saving (players|worlds)$`)
+// IsLogin reports whether a line of Minecraft's log or console says that a player logged in.
+func IsLogin(line string) bool {
+	text, ok := serverInfo(line)
+	return ok && loginText.MatchString(text)
+}
 
 // stopStep returns the step that a line announces, or nothing. Minecraft 26.4 does not say
 // anything when it has saved the world.
 func stopStep(line string) StopStep {
-	if !strings.Contains(line, "]: Saving ") { // most of them
+	text, ok := serverInfo(line)
+	switch {
+	case !ok:
 		return ""
-	}
-	switch m := stopLine.FindStringSubmatch(line); {
-	case m == nil:
-		return ""
-	case m[1] == "players":
+	case text == "Saving players":
 		return SavingPlayers
+	case text == "Saving worlds":
+		return SavingWorld
 	}
-	return SavingWorld
+	return ""
 }
 
-func isDone(line string) bool { return doneLine.MatchString(line) }
+func isDone(line string) bool {
+	text, ok := serverInfo(line)
+	return ok && doneText.MatchString(text)
+}
 
 // paperLine is the prefix of Paper's console, which leaves out the thread that
 // its log keeps.
@@ -85,15 +93,15 @@ type diagnosis struct {
 }
 
 func (d *diagnosis) feed(line string) {
-	m := logLine.FindStringSubmatch(line)
-	if m == nil {
+	l, ok := mcout.Parse(line)
+	if !ok {
 		d.feedContinuation(line)
 		return
 	}
-	thread, level, text := m[1], m[2], m[3]
-	d.inError = level == "ERROR" || level == "FATAL"
+	text := l.Text
+	d.inError = l.Level == "ERROR" || l.Level == "FATAL"
 	d.inMods = false
-	if addr, ok := strings.CutPrefix(text, "Starting Minecraft server on "); ok && thread == "Server thread" {
+	if addr, ok := strings.CutPrefix(text, "Starting Minecraft server on "); ok && l.Server() {
 		d.address = clip(addr)
 	}
 	if cause, ok := strings.CutPrefix(text, "The exception was: "); ok && d.cause == "supervisor.port_in_use" && d.detail == "" {
@@ -102,16 +110,16 @@ func (d *diagnosis) feed(line string) {
 	if d.cause != "" {
 		return
 	}
-	switch thread + "/" + level {
-	case "Server thread/WARN":
+	switch {
+	case l.Server() && l.Level == "WARN":
 		if strings.HasPrefix(text, "**** FAILED TO BIND TO PORT!") {
 			d.cause = "supervisor.port_in_use"
 		}
-	case "main/INFO":
+	case l.Thread == "main" && l.Level == "INFO":
 		if strings.HasPrefix(text, "You need to agree to the EULA in order to run the server.") {
 			d.cause = "supervisor.eula"
 		}
-	case "main/ERROR":
+	case l.Thread == "main" && l.Level == "ERROR":
 		// Fabric Loader translates the lines that follow, but not this one.
 		if text == "Incompatible mods found!" {
 			d.cause, d.inMods = "supervisor.mods", true
@@ -182,7 +190,11 @@ func clip(s string) string {
 // crashLine reports whether line says that the game crashed, and the name of the
 // report file if there is one.
 func crashLine(line string) (crash bool, report string) {
-	m := crashRe.FindStringSubmatch(line)
+	l, ok := mcout.Parse(line)
+	if !ok || l.Level != "ERROR" || !l.Server() && l.Thread != "Server Watchdog" {
+		return false, ""
+	}
+	m := crashText.FindStringSubmatch(l.Text)
 	if m == nil {
 		return false, ""
 	}

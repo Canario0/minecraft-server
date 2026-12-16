@@ -306,9 +306,6 @@ func (s *Supervisor) startReading(p *process, c *console) {
 // line handles a line that Java wrote.
 func (s *Supervisor) line(p *process, line string) {
 	s.broadcast(line) // first, so that who subscribes once it runs does not get it
-	if p.paper {
-		line = FromPaper(line)
-	}
 	if !p.ready {
 		if isDone(line) {
 			s.locked(func() {
