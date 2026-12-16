@@ -10,6 +10,7 @@ import (
 
 // While the administrator cannot be added for the same reason, the log says it once.
 func TestAdminFailureIsLoggedOnce(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.saveState(func(s *state.State) { stoppedNow(t)(s); s.PendingAdmin, s.PendingAdminBy = "Ana", "bob" })

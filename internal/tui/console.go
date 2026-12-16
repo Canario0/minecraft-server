@@ -53,6 +53,8 @@ type consoleScreen struct {
 	// What was being sent the last time, and what went wrong while leaving.
 	current string
 	failed  []string
+
+	comp completion // Tab
 }
 
 type (
@@ -94,10 +96,11 @@ func (c *consoleScreen) paint() {
 
 // open starts following the log the first time.
 func (c *consoleScreen) open(m *model) tea.Cmd {
+	ask := c.askCompletion(m) // so that the bar can say whether Tab completes
 	if c.feed != nil || c.loaded {
-		return nil
+		return ask
 	}
-	return c.follow(m, nil)
+	return tea.Batch(ask, c.follow(m, nil))
 }
 
 // follow goes on from a place, or starts again from the end if it is nil.
@@ -175,6 +178,10 @@ func (c *consoleScreen) update(m *model, msg tea.Msg) tea.Cmd {
 		if msg.feed == c.feed && (msg.feed != nil || c.resting) {
 			return c.follow(m, msg.from)
 		}
+	case completionMsg:
+		return c.gotCompletion(m, msg)
+	case knownMsg:
+		c.gotKnown(msg)
 	case sentMsg:
 		if m.left {
 			return nil
@@ -246,7 +253,7 @@ func (c *consoleScreen) startAgain(m *model) tea.Cmd {
 
 func (c *consoleScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 	a := consoleKeys.action(k.String())
-	text := a == none || a == scrollToEnd && c.log.live // then it is for the text
+	text := a == none // then it is for the text
 	// Of the word that had the 2, Enter too: it would send what was left written.
 	if (text && k.Text != "" || a == sendLine) && m.now().Before(m.typingTo) {
 		m.typingTo = m.now().Add(m.t.typing)
@@ -269,6 +276,7 @@ func (c *consoleScreen) edit(msg tea.Msg) (cmd tea.Cmd) {
 }
 
 func (c *consoleScreen) paste(m *model, text string) tea.Cmd {
+	c.comp.close()
 	text = logs.Sanitize(strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), " "))
 	if len(text)+len(c.input.Value()) > maxCommand {
 		m.fail(api.Fail(0, "api.too_large")) // a command cut short could be another one
@@ -343,6 +351,10 @@ func (c *consoleScreen) do(m *model, a action) tea.Cmd {
 		return c.scroll(m, someRows)
 	case scrollToEnd:
 		return c.toEnd(m)
+	case completeLine:
+		return c.completeLine(m)
+	case undoCompletion:
+		c.undo()
 	}
 	return nil
 }
@@ -447,18 +459,32 @@ func (c *consoleScreen) resize(m *model) tea.Cmd {
 
 // hints are the keys of the bar, the most important first.
 func (c *consoleScreen) hints(m *model) []hint {
-	hints := m.escapeHint()
 	tabs := consoleKeys.hint(goToTabs, m.p.T("tui.tabs"))
 	server := everywhereKeys.hint(openMenu, m.p.T("tui.server"))
 	level := consoleKeys.hint(nextLevel, m.p.T("tui.level"))
-	mouse := consoleKeys.hint(toggleMouse, m.mouseLabel())
+	mouse := everywhereKeys.hint(toggleMouse, m.mouseLabel())
+	quitting := alwaysKeys.hint(quit, m.p.T("tui.quit"))
+	// What is written is what has the focus, and Enter sends it. The way out, to the
+	// tabs, is never left out: Tab completes here, so it is not what anyone would guess.
+	// How to filter the log is kept longer than the rest.
+	// Where even those do not fit, Enter and then Ctrl+C are named by their keys alone.
+	tabs = tabs.kept()
+	tabs.bare, quitting.bare = true, true
+	send := consoleKeys.hint(sendLine, m.p.T("tui.send")).kept()
+	send.bare = true
 	if c.filtering {
-		return append([]hint{consoleKeys.hint(sendLine, m.p.T("tui.apply"))}, append(hints, level, tabs, server, alwaysKeys.hint(quit, m.p.T("tui.quit")), mouse)...)
+		send.label = m.p.T("tui.apply")
+		hints := append([]hint{send}, m.escapeHint()...)
+		return append(hints, level, tabs, mouse, server, quitting)
 	}
-	return append(hints, tabs,
-		hint{consoleKeys.pair(rowsUp, rowsDown), m.p.T("tui.scroll"), rowsUp},
-		consoleKeys.hint(previousLine, m.p.T("tui.previous")), consoleKeys.hint(editFilter, m.p.T("tui.filter")),
-		server, alwaysKeys.hint(quit, m.p.T("tui.quit")), level, mouse,
+	hints := append([]hint{send}, m.escapeHint()...)
+	if c.comp.data != nil {
+		hints = append(hints, consoleKeys.hint(completeLine, m.p.T("tui.complete")).kept())
+	}
+	return append(hints, consoleKeys.hint(editFilter, m.p.T("tui.filter")).kept(), tabs,
+		hint{key: consoleKeys.pair(rowsUp, rowsDown), label: m.p.T("tui.scroll"), do: rowsUp},
+		consoleKeys.hint(previousLine, m.p.T("tui.previous")),
+		level, mouse, server, quitting,
 	)
 }
 
@@ -516,7 +542,12 @@ func (c *consoleScreen) view(m *model, w, h int) (title string, b block) {
 		b.add("")
 	}
 	b.crop(h - 2)
-	if h >= 2 {
+	switch {
+	case h >= 2 && c.comp.cycling():
+		b.place(c.candidates(m, w), 0)
+	case h >= 2 && c.comp.hint != "":
+		b.place(c.hinted(m, w), 0)
+	case h >= 2:
 		b.place(c.divider(m, w), 0)
 	}
 	b.place(c.prompt(m, w), 0)

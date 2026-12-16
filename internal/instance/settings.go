@@ -46,16 +46,29 @@ func IsLeftover(e fs.DirEntry) bool {
 	return e.Type().IsRegular() && strings.HasPrefix(e.Name(), tempPrefix)
 }
 
-// ApplyBaseline creates server.properties in dir with the baseline settings. It
-// fails, wrapping os.ErrExist, if the file is already there. It never leaves a
-// partial one, which would start a server without a whitelist.
-func ApplyBaseline(dir string) error {
+// openBaseline is the baseline without a whitelist: anybody who has the address of the
+// server can join.
+const openBaseline = `white-list=false
+enforce-whitelist=false
+enforce-secure-profile=false
+enable-rcon=false
+enable-query=false
+hide-online-players=true
+op-permission-level=2
+`
+
+// ApplyBaseline creates server.properties in dir with the baseline settings,
+// or with open ones if open: the same but without a whitelist. hardcore adds
+// hardcore=true, which Minecraft only reads when it creates the world. It fails,
+// wrapping os.ErrExist, if the file is already there. It never leaves a partial
+// one, which would start a server without a whitelist.
+func ApplyBaseline(dir string, open, hardcore bool) error {
 	path := filepath.Join(dir, "server.properties")
 	if _, err := os.Lstat(path); err == nil {
 		return unwritable(path, os.ErrExist)
 	}
 	removeLeftovers(dir)
-	tmp, err := writeBaseline(dir)
+	tmp, err := writeBaseline(dir, open, hardcore)
 	if err != nil {
 		return unwritable(path, err)
 	}
@@ -94,13 +107,20 @@ func removeLeftovers(dir string) {
 }
 
 // writeBaseline puts the settings, safe on disk, in a temporary file in dir.
-func writeBaseline(dir string) (name string, err error) {
+func writeBaseline(dir string, open, hardcore bool) (name string, err error) {
 	f, err := os.CreateTemp(dir, tempPrefix+"*")
 	if err != nil {
 		return "", err
 	}
 	step("created")
-	_, err = f.WriteString(baseline)
+	text := baseline
+	if open {
+		text = openBaseline
+	}
+	if hardcore {
+		text += "hardcore=true\n"
+	}
+	_, err = f.WriteString(text)
 	if err == nil {
 		err = f.Chmod(0o644)
 	}
@@ -115,4 +135,47 @@ func writeBaseline(dir string) (name string, err error) {
 		return "", err
 	}
 	return f.Name(), nil
+}
+
+// Unused reports whether e, an entry of dir, leaves dir as good as empty for a
+// new server: the .mcsctl folder and the leftovers of a killed setup, and a
+// lost+found folder, which a disk mounted on dir has, as long as it is empty or
+// is not ours to read (fsck makes it for root). None of them is ever removed.
+func Unused(dir string, e fs.DirEntry) bool {
+	switch {
+	case e.Name() == ".mcsctl" && e.IsDir(), IsLeftover(e):
+		return true
+	case e.Name() != "lost+found" || !e.IsDir():
+		return false
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, e.Name()))
+	return errors.Is(err, os.ErrPermission) || err == nil && len(entries) == 0
+}
+
+// FoundServer says what there is in dir: "new" when there is nothing that
+// counts (see Unused), "server" when there is a server of mcsctl, whose valid
+// manifest is m, "broken" when there is a manifest of mcsctl that is not valid,
+// and "foreign" when there is anything else. err is for a dir that cannot be
+// read.
+func FoundServer(dir string) (state string, m Manifest, err error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "new", m, nil
+	}
+	if err != nil {
+		return "", m, unreadable(dir, err)
+	}
+	m, err = ReadManifest(dir)
+	switch {
+	case err == nil:
+		return "server", m, nil
+	case !errors.Is(err, os.ErrNotExist):
+		return "broken", Manifest{}, nil
+	}
+	for _, e := range entries {
+		if !Unused(dir, e) {
+			return "foreign", m, nil
+		}
+	}
+	return "new", m, nil
 }

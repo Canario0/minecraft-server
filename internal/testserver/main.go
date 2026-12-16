@@ -2,8 +2,13 @@
 // Minecraft server prints and fails in the same ways. It ignores its arguments,
 // works in the current directory and is controlled with environment variables:
 //
-//	FAKE_MODE   what to do, normal by default; see main
-//	FAKE_DELAY  how long slow takes to start, slow-stop to save and crash-later to crash
+//	FAKE_MODE         what to do, normal by default; see main
+//	FAKE_DELAY        how long slow takes to start, slow-stop to save and crash-later to crash
+//	FAKE_ORPHAN_LIFE  how long it lives without its console, 15s by default
+//	FAKE_FORMAT       paper to print what Paper prints: no thread in stdout, but still in the log
+//
+// Each can also be in a file fake.env in that directory, a KEY=value a line, so that tests
+// running at the same time can each have their own. A variable that is set wins.
 //
 // Every mode answers to these console commands: list, with the players in the lines
 // of players.txt and after what waitForLate does, log, which logs the rest of the line, say, whitelist add, op,
@@ -25,17 +30,28 @@
 //
 // If another one is already running in the same directory it exits at once and
 // leaves a file there, two-servers.txt.
+//
+// With --reports --output DIR it is the report generator of the game instead: it
+// copies commands.json and registries.json from the folder FAKE_FIXTURES to
+// DIR/reports, after extracting some libraries in the current directory like the real
+// one. It notes each call in reports-calls.txt, in the folder of the server, which is
+// the nearest one above the jar with an mcsctl.json, and reads FAKE_REPORTS from the
+// fake.env there: fail makes it fail and hang makes it wait, for a minute at most.
+// Each line of reports-calls.txt has its PID, its working directory and its arguments.
 package main
 
 import (
 	"bufio"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -50,17 +66,27 @@ const (
 	floodMost = 5_000_000
 )
 
-var output io.Writer = os.Stdout
+var (
+	output io.Writer = os.Stdout
+	// logOut is the log alone, where Paper writes the thread that it leaves out
+	// of stdout.
+	logOut io.Writer = io.Discard
+	paper  bool
+)
 
 func main() {
+	if slices.Contains(os.Args[1:], "--reports") {
+		reports(os.Args[1:])
+		return
+	}
 	inherited := inheritedThings() // before opening anything
-	mode := os.Getenv("FAKE_MODE")
+	mode := setting("FAKE_MODE")
 	if mode == "hold-stdout" { // the child of mode grandchild
 		time.Sleep(30 * time.Second)
 		return
 	}
 	var delay time.Duration
-	if v := os.Getenv("FAKE_DELAY"); v != "" {
+	if v := setting("FAKE_DELAY"); v != "" {
 		var err error
 		if delay, err = time.ParseDuration(v); err != nil {
 			fmt.Fprintln(os.Stderr, "testserver:", err)
@@ -68,6 +94,7 @@ func main() {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "testserver: mode", mode)
+	paper = setting("FAKE_FORMAT") == "paper"
 	lock := lockDir()
 	defer lock.Close() // keeps it reachable: the lock goes with the file
 
@@ -97,8 +124,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "testserver: log:", err)
 		os.Exit(2)
 	}
-	raw("Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture")
-	say("main/INFO", "Loading Minecraft 26.3 with Fabric Loader 0.20.1")
+	if paper {
+		raw("Applying patches")
+		raw("Starting org.bukkit.craftbukkit.Main")
+		say("ServerMain/INFO", "[bootstrap] Loading Paper 26.3-277-ver/26.3@1f0289c (2026-12-12T21:58:22Z) for Minecraft 26.3")
+	} else {
+		raw("Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture")
+		say("main/INFO", "Loading Minecraft 26.3 with Fabric Loader 0.20.1")
+	}
 	switch mode {
 	case "incompatible-mod":
 		incompatibleMod()
@@ -148,6 +181,78 @@ func main() {
 		grandchild()
 	}
 	console(mode, delay)
+}
+
+// setting is the environment variable key, or else its value in fake.env.
+func setting(key string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return settingIn(".", key)
+}
+
+// settingIn is the value of key in the fake.env of dir.
+func settingIn(dir, key string) string {
+	data, _ := os.ReadFile(filepath.Join(dir, "fake.env")) // none, if it is not there
+	for line := range strings.Lines(string(data)) {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
+
+// reports stands in for Minecraft's report generator.
+func reports(args []string) {
+	fail := func(err error) {
+		fmt.Fprintln(os.Stderr, "testserver: reports:", err)
+		os.Exit(1)
+	}
+	after := func(flag string) string {
+		if i := slices.Index(args, flag); i >= 0 && i+1 < len(args) {
+			return args[i+1]
+		}
+		fail(errors.New("no " + flag))
+		return ""
+	}
+	jar, output := after("-jar"), after("--output")
+	server := filepath.Dir(jar)
+	for !exists(filepath.Join(server, "mcsctl.json")) {
+		if server == filepath.Dir(server) {
+			fail(errors.New("no server above " + jar))
+		}
+		server = filepath.Dir(server)
+	}
+	calls, err := os.OpenFile(filepath.Join(server, "reports-calls.txt"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		fail(err)
+	}
+	cwd, _ := os.Getwd()
+	fmt.Fprintln(calls, os.Getpid(), cwd, strings.Join(args, " "))
+	calls.Close()
+	if err := os.MkdirAll(filepath.Join("libraries", "com"), 0o755); err != nil {
+		fail(err)
+	}
+	switch settingIn(server, "FAKE_REPORTS") {
+	case "fail":
+		fail(errors.New("Error: Unable to access jarfile"))
+	case "hang":
+		fmt.Println("Starting provider: commands")
+		time.Sleep(time.Minute)
+		os.Exit(1)
+	}
+	if err := os.MkdirAll(filepath.Join(output, "reports"), 0o755); err != nil {
+		fail(err)
+	}
+	for _, name := range []string{"commands.json", "registries.json"} {
+		data, err := os.ReadFile(filepath.Join(os.Getenv("FAKE_FIXTURES"), name))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(output, "reports", name), data, 0o644)
+		}
+		if err != nil {
+			fail(err)
+		}
+	}
 }
 
 // stopping prints what Minecraft prints when it stops. Only slow-stop says all of it.
@@ -250,7 +355,7 @@ func openLog() error {
 		os.Remove(name)
 	}
 	f, err := os.Create(latest)
-	output = io.MultiWriter(f, os.Stdout)
+	output, logOut = io.MultiWriter(f, os.Stdout), f
 	return err
 }
 
@@ -276,6 +381,18 @@ func console(mode string, delay time.Duration) {
 			say("Server thread/INFO", "Added "+name+" to the whitelist")
 		case "op":
 			say("Server thread/INFO", "Made "+rest+" a server operator")
+		case "noisy": // the answer, in the middle of what the server says by itself
+			noise()
+			say("Server thread/INFO", rest)
+			noise()
+		case "noise": // no answer at all
+			noise()
+		case "trace": // the answer, after a stack trace of another thread
+			say("Worker-Main-2/WARN", "Something went wrong")
+			fmt.Fprintln(output, "java.lang.IllegalStateException: Saved the game")
+			fmt.Fprintln(output, "\tat net.minecraft.Foo.bar(Foo.java:42)")
+			say("Server thread/INFO", rest)
+			fmt.Fprintln(output, "and a second line of it")
 		case "crash":
 			os.Exit(1)
 		case "crash-report":
@@ -313,7 +430,16 @@ func console(mode string, delay time.Duration) {
 	}
 	// Minecraft goes on without its console. This does too, but not for long, so that
 	// nothing is left behind if the tests are killed.
-	time.Sleep(orphanLife)
+	life := 15 * time.Second
+	if v := setting("FAKE_ORPHAN_LIFE"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "testserver:", err)
+		} else {
+			life = d
+		}
+	}
+	time.Sleep(life)
 	os.Exit(1)
 }
 
@@ -340,12 +466,33 @@ func readPlayers() []string {
 
 func raw(line string) { fmt.Fprintln(output, line) }
 
-// say prints a line like Minecraft's logger. source is "thread/LEVEL".
-func say(source, text string) {
-	fmt.Fprintf(output, "[%s] [%s]: %s\n", time.Now().Format("15:04:05"), source, text)
+// say prints a line like Minecraft's logger. source is "thread/LEVEL". Paper
+// leaves the thread out of stdout.
+// noise is what Minecraft says by itself, at any moment.
+func noise() {
+	say("Server thread/INFO", "Saving chunks for level 'ServerLevel[world]'/minecraft:the_end")
+	say("Server thread/INFO", "ThreadedAnvilChunkStorage: All dimensions are saved")
+	say("Worker-Main-3/INFO", "Preparing spawn area: 83%")
+	say("Server thread/WARN", "Can't keep up! Is the server overloaded? Running 2034ms or 40 ticks behind")
+	say("Server thread/INFO", "Steve joined the game")
+	say("Server thread/INFO", "Steve[/127.0.0.1:50122] logged in with entity id 42 at (0.5, 64.0, 0.5)")
+	say("Server thread/INFO", "<Steve> Saved the game")
+	say("Server thread/INFO", "[Not Secure] <Steve> hi")
+	say("Server thread/INFO", "Steve lost connection: Disconnected")
+	say("Server thread/INFO", "Steve left the game")
+	say("User Authenticator #1/INFO", "UUID of player Steve is 069a79f4-44e9-4726-a5be-fca90e38aaf5")
 }
 
-const orphanLife = 15 * time.Second
+func say(source, text string) {
+	now := time.Now().Format("15:04:05")
+	if !paper {
+		fmt.Fprintf(output, "[%s] [%s]: %s\n", now, source, text)
+		return
+	}
+	_, level, _ := strings.Cut(source, "/")
+	fmt.Fprintf(logOut, "[%s] [%s]: %s\n", now, source, text)
+	fmt.Fprintf(os.Stdout, "[%s %s]: %s\n", now, level, text)
+}
 
 const savedReport = "This crash report has been saved to: /srv/minecraft/crash-reports/crash-2026-12-13_22.33.22-server.txt"
 

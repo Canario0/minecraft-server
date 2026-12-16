@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -64,9 +66,30 @@ func (s *screen) termios() unix.Termios {
 
 func (s *screen) shows(text string) {
 	s.t.Helper()
-	for end := time.Now().Add(patience); !strings.Contains(s.out.String(), text); time.Sleep(5 * time.Millisecond) {
+	s.until(fmt.Sprintf("%q", text), func(out string) bool { return strings.Contains(out, text) })
+}
+
+// press writes keys, and waits until the program has drawn text after them.
+func (s *screen) press(keys, text string) {
+	s.t.Helper()
+	from := len(s.out.String())
+	io.WriteString(s.keys, keys)
+	s.until(fmt.Sprintf("%q after %q", text, keys), func(out string) bool { return strings.Contains(out[from:], text) })
+}
+
+// answerable waits until a pop-up takes Enter: it refuses it for 700 ms after it opens
+// and 100 ms after its focus moves, so that a key meant for what was there before does
+// not answer it. Nothing on the screen says when that is over, unless Enter is pressed
+// too soon, which makes it longer: this is the one wait that is a time, the one of the
+// program itself.
+func (s *screen) answerable() { time.Sleep(time.Second) }
+
+// until waits until what the program wrote is so.
+func (s *screen) until(what string, ok func(out string) bool) {
+	s.t.Helper()
+	for end := time.Now().Add(patience); !ok(s.out.String()); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
-			s.t.Fatalf("no %q in %q", text, s.out.String())
+			s.t.Fatalf("never %s in %q", what, s.out.String())
 		}
 	}
 }
@@ -104,7 +127,6 @@ func TestTUI(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	serve(t, p, &fakeBackend{status: func() api.Status { return up("running", time.Hour) }})
 	for name, leave := range map[string]func(*screen){
-		"q":       func(s *screen) { io.WriteString(s.keys, "q") },
 		"ctrl+c":  func(s *screen) { io.WriteString(s.keys, "\x03") },
 		"SIGTERM": func(s *screen) { s.cmd.Process.Signal(syscall.SIGTERM) },
 		"SIGINT":  func(s *screen) { s.cmd.Process.Signal(syscall.SIGINT) },
@@ -153,7 +175,12 @@ func TestConsole(t *testing.T) {
 	b := &fakeBackend{status: func() api.Status { return up("running", time.Hour) }}
 	serve(t, p, b)
 	s := show(t, exec.Command(mcsctl, "console"))
-	s.shows("Console · live")
+	// If the status comes after the first frame, only the word after the title is drawn
+	// again, so the title is live once its last state word is.
+	s.until("the console is live", func(out string) bool {
+		live := strings.LastIndex(out, "live")
+		return live > strings.LastIndex(out, "Console ·") && live > strings.LastIndex(out, "offline") && live > strings.LastIndex(out, "history")
+	})
 	s.shows("hello there")
 	if strings.Contains(s.out.String(), "1 Summary") {
 		t.Error("it goes through the summary")
@@ -165,7 +192,7 @@ func TestConsole(t *testing.T) {
 	s.shows("[2 Console]")
 	io.WriteString(s.keys, "1")
 	s.shows("Fabric 26.3")
-	io.WriteString(s.keys, "q")
+	io.WriteString(s.keys, "\x03")
 	s.ends(0)
 	if want := []string{"command say hi"}; !slices.Equal(b.calls, want) {
 		t.Errorf("got %q", b.calls)
@@ -198,24 +225,21 @@ func TestTUIServerMenu(t *testing.T) {
 		t.Error("the terminal still takes Ctrl+S")
 	}
 	// All at once, as in a paste without marks: down, Enter, Tab, Enter.
-	io.WriteString(s.keys, "draft\x13\x1b[B\r\t\r\r")
-	s.shows("Restart")
-	const pause = time.Second // longer than what any pop-up waits
-	time.Sleep(pause)
-	io.WriteString(s.keys, "\x1b")
-	time.Sleep(pause)
-	io.WriteString(s.keys, "\x13")
-	time.Sleep(pause)
-	io.WriteString(s.keys, "\x1b[B")
-	time.Sleep(pause)
+	s.press("draft\x13\x1b[B\r\t\r\r", "Too soon") // the Enters are refused
+	// The keys come in order, so once Esc has closed the menu, every key of the paste has
+	// been handled, and none of them asked for anything.
+	s.press("\x1b", "server")
+	s.press("\x13", "Restart")
+	s.press("\x1b[B\x1b[B", "Stop") // past Close and Restart
 	if len(asked) != 0 {
 		t.Fatal(<-asked)
 	}
-	io.WriteString(s.keys, "\r")
-	s.shows("Stop Minecraft?")
-	time.Sleep(pause)
-	io.WriteString(s.keys, "\t")
-	time.Sleep(pause)
+	s.answerable()
+	s.press("\r", "Stop Minecraft?")
+	s.answerable() // a Tab that soon would be taken for a part of what was typed
+	// To Stop, which is then drawn bold and in reverse.
+	s.press("\t", "1;7m  Stop  ")
+	s.answerable()
 	io.WriteString(s.keys, "\r")
 	select {
 	case name := <-asked:
@@ -225,6 +249,7 @@ func TestTUIServerMenu(t *testing.T) {
 	case <-time.After(patience):
 		t.Error("it does not stop")
 	}
+	s.press("\x1b", "server") // the pop-up of the stop is answered first: Esc hides it
 	io.WriteString(s.keys, "\x03")
 	s.ends(0)
 }
@@ -433,7 +458,7 @@ func TestTUIRelaunch(t *testing.T) {
 	for _, tt := range [][2]string{{"outsider", ""}, {"useless", "1"}} {
 		s := run(tt[0], tt[1])
 		s.shows("usermod -aG minecraft $USER")
-		io.WriteString(s.keys, "q")
+		io.WriteString(s.keys, "\x03")
 		s.ends(0)
 		if strings.Contains(s.out.String(), "relaunched") {
 			t.Errorf("%v: %q", tt, s.out.String())
@@ -456,5 +481,62 @@ func TestTUIBackend(t *testing.T) {
 	}
 	if _, err := b.Logs(t.Context(), nil, logs.MaxLimit); err != nil {
 		t.Error(err)
+	}
+}
+
+// Without a server, mcsctl begins by setting one up, and so does mcsctl setup without
+// options. Without a terminal, setup says what it needs.
+func TestBareMcsctlOpensOnboarding(t *testing.T) {
+	p := place(t)
+	t.Setenv("TERM", "xterm-256color")
+	var server atomic.Bool
+	b := &fakeBackend{status: func() api.Status {
+		if server.Load() {
+			return up("running", time.Hour)
+		}
+		return api.Status{Phase: "stopped", Setup: api.SetupNew}
+	}}
+	serve(t, p, b)
+	for _, args := range [][]string{nil, {"setup"}} {
+		s := show(t, exec.Command(mcsctl, args...))
+		s.shows("Let's set up your server")
+		s.shows("Step 1 of 5")
+		io.WriteString(s.keys, "\x03")
+		s.ends(0)
+	}
+	if b.setup != (api.SetupRequest{}) {
+		t.Errorf("a setup: %+v", b.setup)
+	}
+	pty, tty, err := openPTY()
+	must(t, err)
+	t.Cleanup(func() { pty.Close(); tty.Close() })
+	for _, lang := range []string{"en", "es"} {
+		t.Setenv("LC_ALL", lang)
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		cmd := exec.CommandContext(ctx, mcsctl, "setup")
+		cmd.Stdout = tty
+		var errs strings.Builder
+		cmd.Stderr = &errs
+		cmd.Run()
+		cancel()
+		out := errs.String()
+		for _, option := range []string{"--accept-eula", "--loader", "--version", "--memory", "--admin", "--no-whitelist", "--hardcore", "--recover"} {
+			if !strings.Contains(out, option) {
+				t.Errorf("%s: no %s in %q", lang, option, out)
+			}
+		}
+		if code := cmd.ProcessState.ExitCode(); code != 1 {
+			t.Errorf("%s: %d", lang, code)
+		}
+	}
+	// With a server, mcsctl shows it.
+	server.Store(true)
+	t.Setenv("LC_ALL", "en")
+	s := show(t, exec.Command(mcsctl))
+	s.shows("● Running")
+	io.WriteString(s.keys, "\x03")
+	s.ends(0)
+	if strings.Contains(s.out.String(), "Let's set up") {
+		t.Error("the onboarding with a server")
 	}
 }

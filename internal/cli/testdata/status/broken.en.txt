@@ -1,2 +1,2 @@
 ✗ Failed
-Reason       the server manifest /opt/minecraft/mcsctl.json has a missing or invalid loader
+Reason       the server manifest /var/lib/mcsctl/minecraft/mcsctl.json has a missing or invalid loader

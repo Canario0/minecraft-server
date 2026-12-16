@@ -38,6 +38,7 @@ func busyConsole(t *testing.T) (*rig, chan struct{}) {
 }
 
 func TestWaitingCommandsAreShown(t *testing.T) {
+	t.Parallel()
 	r, answer := busyConsole(t)
 	r.shows("Waiting to be sent: two · three")
 	close(answer)
@@ -46,15 +47,16 @@ func TestWaitingCommandsAreShown(t *testing.T) {
 
 // Leaving sends first what was entered, each command once.
 func TestLeavingSendsWhatWaits(t *testing.T) {
+	t.Parallel()
 	for _, back := range []bool{false, true} {
 		r, answer := busyConsole(t)
 		if back {
 			r.leaves()
-			r.keys("q")
+			r.keys("q", "ctrl+c") // a letter does nothing
 		} else {
 			r.keys("ctrl+c")
 		}
-		r.idle(20 * time.Millisecond)
+		r.idle(20 * time.Millisecond) // that it does not quit while a command has no answer
 		if r.quit {
 			t.Fatal("it does not wait")
 		}
@@ -73,7 +75,8 @@ func TestLeavingSendsWhatWaits(t *testing.T) {
 
 // If there is no time it says what was not sent, and what may have been.
 func TestLeavingDoesNotWaitForEver(t *testing.T) {
-	for name, again := range map[string]bool{"the time is over": false, "a second ^C": true} {
+	t.Parallel()
+	for name, again := range map[string]bool{"the time is over": false, "a second Ctrl+C": true} {
 		r, answer := busyConsole(t)
 		r.m.t.leave = 50 * time.Millisecond
 		if again {
@@ -89,7 +92,7 @@ func TestLeavingDoesNotWaitForEver(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 		close(answer)
-		r.idle(20 * time.Millisecond)
+		r.idle(20 * time.Millisecond) // that nothing else is sent after leaving
 		if got := r.s.sent(); !slices.Equal(got, []string{"one"}) {
 			t.Errorf("%s: sent %q after leaving", name, got)
 		}
@@ -97,6 +100,7 @@ func TestLeavingDoesNotWaitForEver(t *testing.T) {
 }
 
 func TestLeavingTellsWhatFailed(t *testing.T) {
+	t.Parallel()
 	r, answer := busyConsole(t)
 	r.s.change(func() { r.s.fails["command two"] = api.Fail(409, "supervisor.not_running") })
 	r.keys("ctrl+c")

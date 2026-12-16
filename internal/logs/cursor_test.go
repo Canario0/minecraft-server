@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -140,27 +141,49 @@ func TestCursorIsTiedToItsStart(t *testing.T) {
 	}
 }
 
-// repeated writes a .gz with n equal lines, which takes very little space.
-func (m *minecraft) repeated(name string, n int) {
-	m.put(name, strings.Repeat("[12:00:00] [x/INFO]: y\n", n))
+// endless writes a .gz of equal lines that would take minutes to read: the same
+// compressed part many times over, which gzip reads as one stream.
+func (m *minecraft) endless(name string) (lines int) {
+	m.t.Helper()
+	part := compressed(m.t, []byte(strings.Repeat(sameLine, linesInPart)))
+	f, err := os.Create(m.path(name))
+	must(m.t, err)
+	defer f.Close()
+	_, err = f.Write(bytes.Repeat(part, parts))
+	must(m.t, err)
+	return linesInPart * parts
 }
 
+const (
+	sameLine    = "[12:00:00] [x/INFO]: y\n"
+	linesInPart = 1_000_000
+	parts       = 1000 // 23 GB of text
+)
+
+// cancelled checks that f stops soon after its context is cancelled. Soon is two
+// seconds, which a loaded machine can take for a moment, but f would go on for far
+// longer, and the check is between every few thousand lines.
 func cancelled(t *testing.T, what string, f func(context.Context) error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	go func() { ended <- f(ctx) }()
-	time.Sleep(50 * time.Millisecond) // it takes much longer
+	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
 	cancel()
-	if err, took := <-ended, time.Since(start); !errors.Is(err, context.Canceled) || took > 100*time.Millisecond {
-		t.Errorf("%s: %v after %v", what, err, took)
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v after %v", what, err, time.Since(start))
+		}
+	case <-time.After(2 * time.Second):
+		t.Errorf("%s: it goes on after the cancel", what) // and it is left behind
 	}
 }
 
 func TestCancelInACompressedFile(t *testing.T) {
 	m := newMinecraft(t)
-	m.repeated("2026-12-13-1.log.gz", 8_000_000)
+	n := m.endless("2026-12-13-1.log.gz")
 	cancelled(t, "Search", func(ctx context.Context) error {
 		return Search(ctx, m.dir, Query{Text: "z"}, func(Line) error { return nil })
 	})
@@ -173,7 +196,8 @@ func TestCancelInACompressedFile(t *testing.T) {
 		return err
 	})
 	cancelled(t, "Follow", func(ctx context.Context) error {
-		return Follow(ctx, m.dir, Cursor{File: "2026-12-13-1.log.gz", Offset: 23 * 7_999_999}, func(Line) error { return nil })
+		at := int64(len(sameLine) * (n - 1))
+		return Follow(ctx, m.dir, Cursor{File: "2026-12-13-1.log.gz", Offset: at}, func(Line) error { return nil })
 	})
 }
 
@@ -407,6 +431,43 @@ func TestCursorWhenItsInodeIsReused(t *testing.T) {
 		m.sameTime()
 		follow(t, m.dir, p.Lines[0].At).want("other", "same")
 	}
+}
+
+// The inode of a cursor of latest.log went to a newer log that looks the same, while
+// the file it was about is still there, compressed after the cursor was made.
+func TestCursorWhoseInodeWentToANewerLog(t *testing.T) {
+	m := newMinecraft(t)
+	at := func(name string, second int64) {
+		t.Helper()
+		when := time.Unix(1_700_000_000+second, 0)
+		must(t, os.Chtimes(m.path(name), when, when))
+	}
+	m.put("2026-12-13-1.log.gz", "same\n")
+	at("2026-12-13-1.log.gz", 0)
+	m.write("same\n")
+	at(latestLog, 1)
+	p, err := Before(t.Context(), m.dir, nil, 1)
+	must(t, err)
+	// Rotated and compressed; the first one is deleted and the rest renumbered.
+	m.put("2026-12-13-2.log.gz", "same\n")
+	at("2026-12-13-2.log.gz", 2)
+	must(t, os.Remove(m.path(latestLog)))
+	must(t, os.Remove(m.path("2026-12-13-1.log.gz")))
+	must(t, os.Rename(m.path("2026-12-13-2.log.gz"), m.path("2026-12-13-1.log.gz")))
+	m.create()
+	m.write("same\nnew\n")
+	at(latestLog, 3)
+	// Linux gave it the inode of the first latest.log.
+	id, ok := parseIdentity(p.Next.ID)
+	if !ok {
+		t.Fatalf("cursor %+v", p.Next)
+	}
+	info, err := os.Stat(m.path(latestLog))
+	must(t, err)
+	id.own.inode = entry{info: info}.mark().inode
+	c := p.Next
+	c.ID = id.String()
+	follow(t, m.dir, c).want("same", "new")
 }
 
 // A new latest.log can get the inode of the one that a cursor is about, once that was

@@ -1,0 +1,4 @@
+● Running    Fabric 26.3   3d 4h
+Players      3/20   Ana, Luis, Pepe
+Memory       3.1 / 6 GB
+! this server has no settings; to keep it and write them: mcsctl setup --recover

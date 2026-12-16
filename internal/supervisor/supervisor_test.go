@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -85,6 +86,49 @@ func writeServer(t *testing.T, dir, pinned, installed string) {
 	must(t, os.WriteFile(filepath.Join(dir, "fabric-server-launch.jar"), launcher, 0o644))
 	must(t, os.WriteFile(instance.GameJar(dir, m), game, 0o644))
 	must(t, instance.WriteManifest(dir, m))
+}
+
+// writePaperServer fills dir with a Paper server of 26.3 that instance.Check
+// accepts.
+func writePaperServer(t *testing.T, dir string) {
+	t.Helper()
+	paper := jar(t, "version.json", `{"id": "26.3", "java_version": 25}`)
+	game := jar(t, "version.json", `{"id": "26.3", "java_version": 25, "x": 1}`)
+	s256, s1 := sha256.Sum256(paper), sha1.Sum(game)
+	m := instance.Manifest{
+		Loader: "paper", GameVersion: "26.3", LoaderVersion: "277", JavaMajor: 25,
+		LauncherSHA256: hex.EncodeToString(s256[:]), GameJarSHA1: hex.EncodeToString(s1[:]),
+	}
+	must(t, os.MkdirAll(filepath.Dir(instance.GameJar(dir, m)), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "paper.jar"), paper, 0o644))
+	must(t, os.WriteFile(instance.GameJar(dir, m), game, 0o644))
+	must(t, instance.WriteManifest(dir, m))
+}
+
+// paperCommand runs the fake server printing what Paper prints.
+func paperCommand(mode string, delay time.Duration) (string, []string, error) {
+	name, args, err := fakeCommand(mode, delay)
+	return name, append([]string{"FAKE_FORMAT=paper"}, args...), err
+}
+
+// newPaperHarness is newHarness for a Paper server, whose console has no threads.
+func newPaperHarness(t *testing.T, mode string, delay time.Duration, tweaks ...tweak) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	writePaperServer(t, dir)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	must(t, os.Mkdir(stateDir, 0o755))
+	store, _, err := state.Open(filepath.Join(stateDir, "state.json"))
+	must(t, err)
+	var h *harness
+	command := func(o *Options) {
+		o.Command = func() (string, []string, error) {
+			h.launches.Add(1)
+			return paperCommand(h.mode.Load().(string), delay)
+		}
+	}
+	h = newHarnessAt(t, mode, dir, stateDir, store, append([]tweak{command}, tweaks...)...)
+	return h
 }
 
 type event struct {
@@ -249,6 +293,26 @@ func (h *harness) freeze() {
 		stdin.Close()
 	})
 	must(h.t, syscall.Kill(pid, syscall.SIGSTOP))
+	eventually(h.t, "it stops", func() bool { return stopped(pid) })
+}
+
+// stopped reports whether every thread of pid has stopped. A SIGSTOP only asks for it:
+// the threads stop when they next run, and meanwhile they still read.
+func stopped(pid int) bool {
+	tasks, err := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	if err != nil { // no /proc: ps says it for the whole process
+		out, err := exec.Command("ps", "-o", "state=", "-p", strconv.Itoa(pid)).Output()
+		return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "T")
+	}
+	for _, task := range tasks {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%s/stat", pid, task.Name()))
+		// The state follows the name, which is in parentheses and may have spaces.
+		i := strings.LastIndexByte(string(stat), ')')
+		if err != nil || i < 0 || i+2 >= len(stat) || stat[i+2] != 'T' {
+			return false
+		}
+	}
+	return true
 }
 
 func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
@@ -849,7 +913,8 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 	h := newHarness(t, "normal")
 	h.running() // warm up
 	must(t, h.Stop(t.Context()))
-	h.mode.Store("flood")
+	// It floods until it is told to end, so that every sample is taken during the flood.
+	h.mode.Store("flood-until-told")
 	_, cancel := h.Subscribe() // never read
 	defer cancel()
 	inUse := func() int64 {
@@ -860,27 +925,26 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 	}
 	before := inUse()
 	lines, stopReading := h.Subscribe()
+	defer stopReading()
 	h.running()
-	stopped := make(chan error, 1)
-	go func() {
-		stopped <- h.Stop(context.Background()) // it reads the console once the flood is over
-		stopReading()
-	}()
+	// A sample each 10,000 lines of the flood, by their number: this reader misses most
+	// of them, and that must not matter.
 	var most int64
-	samples, flood := 0, 0
-	for l := range lines {
-		if !strings.Contains(l, "]: flood ") {
-			continue
-		}
-		if flood++; flood%64 == 1 {
-			samples++
-			most = max(most, inUse()-before)
+	timeout := time.After(patience)
+	for next := 1; next <= 100_000; {
+		select {
+		case l := <-lines:
+			var n int
+			if _, err := fmt.Sscanf(l, "[00:00:00] [Server thread/INFO]: flood %d", &n); err == nil && n >= next {
+				most = max(most, inUse()-before)
+				next = n + 10_000
+			}
+		case <-timeout:
+			t.Fatal("the flood does not get to this reader")
 		}
 	}
-	must(t, <-stopped)
-	if samples < 5 {
-		t.Errorf("only %d samples during the flood", samples)
-	}
+	must(t, os.WriteFile(filepath.Join(h.dir, "flood.stop"), nil, 0o644))
+	must(t, h.Stop(t.Context())) // it reads the console once the flood is over
 	if most = max(most, inUse()-before); most > 5<<20 {
 		t.Errorf("grew %d bytes", most)
 	}
@@ -1473,5 +1537,137 @@ func TestAPanicDoesNotKeepTheLock(t *testing.T) {
 				t.Fatal("the lock was kept")
 			}
 		})
+	}
+}
+
+var paperPrefix = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2} INFO\]: `)
+
+func TestPaperLifecycle(t *testing.T) {
+	h := newPaperHarness(t, "slow-stop", time.Second)
+	h.start()
+	wantPhases(t, h.until(Running), Starting, Running)
+
+	lines, cancel := h.Subscribe()
+	defer cancel()
+	must(t, h.Send("log hello"))
+	if line := wait(t, lines, "hello"); !paperPrefix.MatchString(line) {
+		t.Fatalf("%q is not what Paper prints", line)
+	}
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.Stop(t.Context()) }()
+	var steps []StopStep
+	for done := false; !done; time.Sleep(time.Millisecond) {
+		select {
+		case err := <-stopped:
+			must(t, err)
+			done = true
+		default:
+		}
+		if s := h.Snapshot(); s.StopStep != "" && !slices.Contains(steps, s.StopStep) {
+			steps = append(steps, s.StopStep)
+		}
+	}
+	if want := []StopStep{SavingPlayers, SavingWorld}; !slices.Equal(steps, want) {
+		t.Errorf("%q, want %q", steps, want)
+	}
+	wantPhases(t, h.until(Stopped), Stopping, Stopped)
+	if s := h.Snapshot(); s.Phase != Stopped || s.Reason.Key != "" {
+		t.Errorf("stopped: %+v", s)
+	}
+}
+
+func TestPaperGameCrash(t *testing.T) {
+	h := newPaperHarness(t, "normal", 0)
+	h.running()
+	must(t, h.Send("crash-report"))
+	seen := h.until(Running)
+	wantPhases(t, seen, Starting, Running)
+	wantReason(t, seen[0].reason, reportName, reportName)
+}
+
+// A Paper server that another supervisor started is still read as Paper.
+func TestPaperHandOver(t *testing.T) {
+	h := newPaperHarness(t, "normal", 0)
+	h.running()
+	h.handOver()
+	must(t, h.Send("crash-report"))
+	seen := h.until(Running)
+	wantPhases(t, seen, Starting, Running)
+	wantReason(t, seen[0].reason, reportName, reportName)
+}
+
+// Lines are as the log has them only while Paper runs: Fabric's and Vanilla's
+// stay as they are.
+func TestAsLogged(t *testing.T) {
+	const paper, logged = "[12:00:00 INFO]: System chat: There are 0 of a max of 20 players online: ",
+		"[12:00:00] [Server thread/INFO]: System chat: There are 0 of a max of 20 players online: "
+	h := newHarness(t, "normal")
+	h.running()
+	if got := h.AsLogged(paper); got != paper {
+		t.Errorf("Fabric: %q", got)
+	}
+	must(t, h.Stop(t.Context()))
+
+	h = newPaperHarness(t, "normal", 0)
+	if got := h.AsLogged(paper); got != paper {
+		t.Errorf("before Paper runs: %q", got)
+	}
+	h.running()
+	if got := h.AsLogged(paper); got != logged {
+		t.Errorf("Paper: %q", got)
+	}
+	if got := h.AsLogged(logged); got != logged {
+		t.Errorf("Paper, a line with the thread: %q", got)
+	}
+	h.handOver()
+	if got := h.AsLogged(paper); got != logged {
+		t.Errorf("Paper after a handoff: %q", got)
+	}
+	must(t, h.Stop(t.Context()))
+	if got := h.AsLogged(paper); got != paper {
+		t.Errorf("after Paper ran: %q", got)
+	}
+}
+
+// When a player last logged in to the Java that runs: never, until Minecraft says it, and
+// never again for the next Java.
+func TestLastLogin(t *testing.T) {
+	h := newHarness(t, "")
+	h.running()
+	lines, leave := h.Subscribe()
+	defer leave()
+	// Lines are handled in order, so once the next one is out, the login has been seen.
+	said := func(text string) {
+		t.Helper()
+		must(t, h.Send("log "+text))
+		must(t, h.Send("log the end"))
+		for line := range lines {
+			if strings.HasSuffix(line, "]: the end") {
+				return
+			}
+		}
+	}
+	said("<Bob> Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)")
+	if got := h.LastLogin(); !got.IsZero() {
+		t.Errorf("a login at %v before anybody logged in", got)
+	}
+	h.clock.Store(5)
+	said("Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)")
+	want := time.Date(2026, 12, 13, 12, 0, 5, 0, time.UTC)
+	if got := h.LastLogin(); !got.Equal(want) {
+		t.Errorf("a login at %v, want %v", got, want)
+	}
+	h.handOver() // to another Supervisor, as a live update does
+	if got := h.LastLogin(); !got.Equal(want) {
+		t.Errorf("after a handover, a login at %v, want %v", got, want)
+	}
+	must(t, h.Stop(t.Context()))
+	if got := h.LastLogin(); !got.IsZero() {
+		t.Errorf("a login at %v without Java", got)
+	}
+	h.running()
+	if got := h.LastLogin(); !got.IsZero() {
+		t.Errorf("a login at %v in a Java where nobody has logged in", got)
 	}
 }

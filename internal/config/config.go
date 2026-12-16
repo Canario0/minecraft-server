@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -88,7 +89,7 @@ func Default() Config {
 	c.Backups.KeepAutomatic = 3
 	c.Backups.KeepBeforeChange = 3
 	c.Backups.WarnPlayers = 30 * time.Second
-	c.Backups.Dir = "/opt/minecraft-backups"
+	c.Backups.Dir = "/var/lib/mcsctl/backups"
 	c.Updates.Mode = "notify"
 	c.Updates.CheckEvery = 12 * time.Hour
 	c.Updates.Window = "04:00-06:00"
@@ -107,6 +108,15 @@ func Load(path string) (Config, Revision, error) {
 	}
 	c, err := parse(data)
 	return c, revision(data), err
+}
+
+// Read returns the content of the file at path, valid or not, and its revision.
+func Read(path string) ([]byte, Revision, error) {
+	data, err := readFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, revision(data), nil
 }
 
 func revision(data []byte) Revision {
@@ -157,6 +167,23 @@ var (
 // empty.
 func ValidMemory(s string) bool { return memoryRe.MatchString(s) }
 
+// MemoryBytes is the number of bytes that a memory size like 512M or 6G means. It is
+// not ok if s is not valid, or is more than a number can hold.
+func MemoryBytes(s string) (n uint64, ok bool) {
+	if !ValidMemory(s) {
+		return 0, false
+	}
+	shift := 20
+	if s[len(s)-1] == 'G' {
+		shift = 30
+	}
+	n, err := strconv.ParseUint(s[:len(s)-1], 10, 64)
+	if err != nil || n > math.MaxUint64>>shift {
+		return 0, false
+	}
+	return n << shift, true
+}
+
 func validate(c Config) error {
 	if c.Server.Memory != "" && !ValidMemory(c.Server.Memory) {
 		return problem("config.bad_memory", "server.memory")
@@ -180,7 +207,7 @@ func validate(c Config) error {
 	}
 	// More would be of no use, and it is added to other times.
 	if c.Server.StopTimeout > MaxStopTimeout {
-		return problem("config.too_long", "server.stop_timeout", fmtDuration(MaxStopTimeout))
+		return problem("config.too_long", "server.stop_timeout", FormatDuration(MaxStopTimeout))
 	}
 	for _, n := range []struct {
 		name string
@@ -231,7 +258,8 @@ func checkKeys(raw map[string]any) error {
 			}
 			switch st.kind {
 			case kDuration:
-				if _, ok := m[k].(string); !ok {
+				s, ok := m[k].(string)
+				if _, err := time.ParseDuration(s); !ok || err != nil {
 					return problem("config.bad_duration", full)
 				}
 			case kInt:
@@ -284,11 +312,12 @@ warn_players = %s
 language = %s # auto, en, es
 mouse = %t
 `,
-		tomlString(c.Server.Memory), tomlString(fmtDuration(c.Server.StopTimeout)), tomlString(fmtDuration(c.Server.WarnPlayers)),
+		tomlString(c.Server.Memory), tomlString(FormatDuration(c.Server.StopTimeout)), tomlString(FormatDuration(c.Server.WarnPlayers)),
 		tomlString(c.UI.Language), c.UI.Mouse)
 }
 
-func fmtDuration(d time.Duration) string {
+// FormatDuration writes d as a value of the file, with the largest unit that fits.
+func FormatDuration(d time.Duration) string {
 	switch {
 	case d != 0 && d%time.Hour == 0:
 		return strconv.FormatInt(int64(d/time.Hour), 10) + "h"

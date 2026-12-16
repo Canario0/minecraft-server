@@ -19,13 +19,33 @@ TimeoutStopSec=330
 OOMPolicy=continue
 RuntimeDirectory=minecraft
 RuntimeDirectoryMode=0750
+# The server, in minecraft, and its backups, in backups, are in /var/lib/mcsctl. systemd
+# makes it at every start, so whatever happens to it, the service can write in it again
+# once it starts.
 StateDirectory=mcsctl
+StateDirectoryMode=0750
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/opt/minecraft /etc/mcsctl
-ReadWritePaths=-/opt/minecraft-backups
+ReadWritePaths=/etc/mcsctl
+# Minecraft and its mods run here, and they face the network: what they do not need is
+# taken away. mcsctl only lowers its own priority and reads the cgroup of its memory.
+# Not MemoryDenyWriteExecute: Java writes the code that it runs.
+CapabilityBoundingSet=
+PrivateDevices=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target

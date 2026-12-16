@@ -420,15 +420,23 @@ func TestLogsFailsAfterStale(t *testing.T) {
 func TestLogsFiltersFromTheEnd(t *testing.T) {
 	p := place(t)
 	serve(t, p, &fakeBackend{})
-	write(t, p, "2026-12-13-1.log", strings.Repeat(info("x")+"\n", 3_000_000))
+	write(t, p, "2026-12-13-1.log", info("x"))
+	// The rest of it is a line of a terabyte, which nobody reads in the limit below,
+	// however fast or loaded the machine is.
+	must(t, os.Truncate(filepath.Join(p.ServerDir, "logs", "2026-12-13-1.log"), 1<<40))
 	write(t, p, "latest.log", warn("1"), warn("2"))
-	start := time.Now()
-	code, out, errOut := call("logs", "--level", "warn", "-n", "2")
-	if code != 0 || out != warn("1")+"\n"+warn("2")+"\n" || errOut != "" {
-		t.Errorf("%d %q %q", code, out, errOut)
-	}
-	if took := time.Since(start); took > 500*time.Millisecond {
-		t.Errorf("it takes %v", took)
+	done := make(chan [3]any, 1)
+	go func() {
+		code, out, errOut := call("logs", "--level", "warn", "-n", "2")
+		done <- [3]any{code, out, errOut}
+	}()
+	select {
+	case got := <-done:
+		if got != [3]any{0, warn("1") + "\n" + warn("2") + "\n", ""} {
+			t.Errorf("%q", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("it reads the rest") // and it is left behind
 	}
 }
 

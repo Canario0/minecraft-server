@@ -2,8 +2,10 @@ package tui
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,10 +66,14 @@ func (p *plan) wants(t *testing.T, when string, want ...string) {
 }
 
 func TestPopupKeys(t *testing.T) {
+	t.Parallel()
 	r, p := planned(t, 80, 24)
 	for _, tt := range []struct{ keys, want string }{
-		{"", "Keep it"}, {"right", "Delete"}, {"right right", "Keep it"}, {"left", "Delete"}, {"tab", "Delete"},
-		{"shift+tab", "Delete"}, {"down", "Delete"}, {"down up", "Keep it"}, {"tab shift+tab", "Keep it"},
+		// None goes round: one too many from the first is never the last, which is the
+		// dangerous one, nor the other way.
+		{"", "Keep it"}, {"right", "Delete"}, {"right right", "Delete"}, {"left", "Keep it"}, {"tab", "Delete"},
+		{"tab tab tab", "Delete"}, {"shift+tab", "Keep it"}, {"down", "Delete"}, {"down down", "Delete"}, {"up", "Keep it"},
+		{"down up", "Keep it"}, {"tab shift+tab", "Keep it"}, {"right right left", "Keep it"},
 		{"right x", "Keep it"}, {"x tab", "Keep it"}, {"x right", "Delete"}, // whoever writes is not choosing
 	} {
 		r.run(r.m.open(p))
@@ -77,13 +83,18 @@ func TestPopupKeys(t *testing.T) {
 		r.keys("enter")
 		p.wants(t, tt.keys, tt.want)
 	}
-	for _, key := range []string{"d", "D", "k", "y", "Y", "s", "space", "1", "2", "q", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+t", "ctrl+s", "shift+up"} {
+	for _, key := range []string{"d", "D", "k", "y", "Y", "s", "space", "1", "2", "q", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+c", "ctrl+s", "shift+up"} { // it is modal: Ctrl+C too
 		r.pass(time.Second)
 		r.keys(key)
-		if len(p.pressed) != 0 || r.m.popup == nil || r.m.console.filtering || r.m.console.filtered() || !r.m.mouse || !r.m.console.log.live || r.m.console.input.Value() != "" {
+		if len(p.pressed) != 0 || r.m.popup == nil || r.m.console.filtering || r.m.console.filtered() || !r.m.mouse || !r.m.console.log.live || r.m.console.input.Value() != "" || r.quit || r.m.left {
 			t.Fatalf("%s does something: %q\n%s", key, p.pressed, r.text())
 		}
 	}
+	r.keys("ctrl+t") // the mouse, as on every screen
+	if r.m.mouse || r.m.popup == nil {
+		t.Error("Ctrl+T does not free the mouse in a pop-up")
+	}
+	r.keys("ctrl+t")
 	r.keys("esc")
 	if r.m.popup != nil || len(p.pressed) != 0 {
 		t.Error("Esc does not close it, or does more")
@@ -109,7 +120,7 @@ func TestPopupKeys(t *testing.T) {
 			r.keys("enter")
 			r.pass(33 * time.Millisecond)
 		}
-		r.idle(5 * time.Millisecond)
+		r.idle(5 * time.Millisecond) // that nothing is sent
 		if got := r.s.sent(); len(got) != 0 {
 			t.Errorf("%s: it sends %q", name, got)
 		}
@@ -121,6 +132,7 @@ func TestPopupKeys(t *testing.T) {
 
 // Enter counts only after a pause, whatever there was before it.
 func TestPopupIgnoresHeldKeys(t *testing.T) {
+	t.Parallel()
 	for _, first := range []time.Duration{0, 250 * time.Millisecond, 650 * time.Millisecond} {
 		for _, every := range []time.Duration{time.Millisecond, 33 * time.Millisecond, 500 * time.Millisecond} {
 			r, p := planned(t, 80, 24)
@@ -160,6 +172,7 @@ func TestPopupIgnoresHeldKeys(t *testing.T) {
 
 // A paste without the marks of one is like typing very fast, and Tab and Enter are in it.
 func TestPastingOverAPopup(t *testing.T) {
+	t.Parallel()
 	texts := []string{"delete\ty\n", "\ty\n\n", "\t\n", "a\t\t\t\n\n\n", "say Restart\n", "\n\n\t\n"}
 	for _, pace := range []time.Duration{0, time.Millisecond, 80 * time.Millisecond} {
 		for _, text := range texts {
@@ -195,88 +208,141 @@ func TestPastingOverAPopup(t *testing.T) {
 	}
 }
 
+// popupSizes are the edges, and a fixed sample of the sizes from 16×4 to 100×26. With
+// MCSCTL_LONG_TESTS=1 they are all those of a grid over the same sizes instead of the sample.
+func popupSizes() (sizes [][2]int) {
+	for _, w := range []int{0, 1, minWidth - 1, minWidth} {
+		for _, h := range []int{0, 1, minHeight - 1, minHeight, 24} {
+			sizes = append(sizes, [2]int{w, h})
+		}
+	}
+	for _, h := range []int{0, 1, minHeight - 1, 24} {
+		sizes = append(sizes, [2]int{80, h})
+	}
+	if longTests() {
+		for w := 16; w <= 100; w += 1 + w/30*9 {
+			for h := 4; h <= 26; h += 1 + h/9*3 {
+				sizes = append(sizes, [2]int{w, h})
+			}
+		}
+		return sizes
+	}
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for range 6 {
+		sizes = append(sizes, [2]int{16 + rnd.IntN(85), 4 + rnd.IntN(23)})
+	}
+	return sizes
+}
+
 // In each cell of many sizes: what is seen is what is pressed, and there are all the
 // buttons or none.
 func TestPopupSizes(t *testing.T) {
-	drawn, small := 0, 0
-	for _, menu := range []bool{false, true} {
-		for w := 16; w <= 100; w += 1 + w/30*9 {
-			for h := 4; h <= 26; h += 1 + h/9*3 {
-				where := fmt.Sprintf("menu %v %dx%d", menu, w, h)
-				p := &plan{title: "Delete it?", text: "It is the only one.", labels: []string{"Keep it", "Delete"}, menu: menu}
-				m := newModel(t.Context(), newService(), i18n.New("en"), true)
-				clock := time.Now()
-				m.now = func() time.Time { return clock }
-				m.Update(tea.WindowSizeMsg{Width: w, Height: h})
-				m.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
-				m.open(p)
-				clock = clock.Add(time.Minute)
-				rows := strings.Split(ansi.Strip(m.View().Content), "\n")
-				all := strings.Join(rows, "\n")
-				if len(rows) > h {
-					t.Fatalf("%s: %d rows", where, len(rows))
-				}
-				seen := strings.Contains(all, "Keep it")
-				if seen {
-					drawn++
-				} else {
-					small++
-				}
-				if seen != strings.Contains(all, "Delete it?") || seen != strings.Contains(all, "one.") || seen != (strings.Count(all, "Delete") == 2) {
-					t.Fatalf("%s: a part is missing\n%s", where, all)
-				}
-				if !seen && (w >= 24 && h >= 8 || w >= minWidth && h >= 12) {
-					t.Fatalf("%s: it should fit\n%s", where, all)
-				}
-				for y := range h {
-					if w%3 != 0 && h > 8 && !slices.ContainsFunc(p.labels, func(l string) bool { return y < len(rows) && strings.Contains(rows[y], "  "+l+"  ") }) {
-						continue // the others in one size of each three
+	t.Parallel()
+	var drawn, small atomic.Int64
+	t.Run("sizes", func(t *testing.T) {
+		for _, menu := range []bool{false, true} {
+			for _, size := range popupSizes() {
+				w, h := size[0], size[1]
+				t.Run(fmt.Sprintf("menu %v %dx%d", menu, w, h), func(t *testing.T) {
+					t.Parallel()
+					if popupAt(t, menu, w, h) {
+						drawn.Add(1)
+					} else {
+						small.Add(1)
 					}
-					for x := range w {
-						m.open(p)
-						clock = clock.Add(time.Minute)
-						want := ""
-						if y < len(rows) {
-							for _, l := range p.labels {
-								if before, _, ok := strings.Cut(rows[y], "  "+l+"  "); ok && !strings.Contains(rows[y], "it?") {
-									x0, x1 := width(before), width(before)+width(l)+4
-									if menu { // to the same distance from the border
-										left := before[strings.LastIndex(before, "│"):]
-										inside, _, _ := strings.Cut(rows[y][len(before):], "│")
-										x1 = x0 + width(inside) - width(left) + 1
-									}
-									if x >= x0 && x < x1 {
-										want = l
-									}
-								}
-							}
-						}
-						m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-						m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
-						if got := strings.Join(p.pressed, ","); got != want {
-							t.Fatalf("%s: a click on %d,%d presses %q, want %q\n%s", where, x, y, got, want, all)
-						}
-						p.pressed = nil
-					}
-				}
-				m.open(p)
-				clock = clock.Add(time.Minute)
-				m.Update(press("right"))
-				clock = clock.Add(time.Minute)
-				m.Update(press("enter"))
-				if pressed := len(p.pressed) == 1; pressed != seen {
-					t.Fatalf("%s: seen %v, pressed %v\n%s", where, seen, pressed, all)
-				}
+				})
 			}
 		}
+	})
+	enough := int64(15) // drawn
+	if longTests() {
+		enough = 50
 	}
-	if drawn < 50 || small < 20 {
-		t.Errorf("%d drawn, %d too small", drawn, small)
+	if drawn.Load() < enough || small.Load() < 20 {
+		t.Errorf("%d drawn, %d too small", drawn.Load(), small.Load())
 	}
+}
+
+// popupAt clicks in a pop-up of that size and says whether it is seen. It clicks every
+// cell of the rows with buttons, and of all the rows in the sizes of 8 rows or less; with
+// MCSCTL_LONG_TESTS=1, also in one width of each three.
+func popupAt(t *testing.T, menu bool, w, h int) (seen bool) {
+	t.Helper()
+	everyRow := h <= 8 || longTests() && w%3 == 0
+	where := fmt.Sprintf("menu %v %dx%d", menu, w, h)
+	p := &plan{title: "Delete it?", text: "It is the only one.", labels: []string{"Keep it", "Delete"}, menu: menu}
+	m := newModel(t.Context(), newService(), i18n.New("en"), true)
+	clock := time.Now()
+	m.now = func() time.Time { return clock }
+	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	m.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	m.open(p)
+	clock = clock.Add(time.Minute)
+	all := ansi.Strip(m.View().Content)
+	rows := strings.Split(all, "\n")
+	if all == "" {
+		rows = nil // none, in a terminal without rows
+	}
+	if len(rows) > h {
+		t.Fatalf("%s: %d rows", where, len(rows))
+	}
+	seen = strings.Contains(all, "Keep it")
+	if seen != strings.Contains(all, "Delete it?") || seen != strings.Contains(all, "one.") || seen != (strings.Count(all, "Delete") == 2) {
+		t.Fatalf("%s: a part is missing\n%s", where, all)
+	}
+	if !seen && (w >= 24 && h >= 8 || w >= minWidth && h >= 12) {
+		t.Fatalf("%s: it should fit\n%s", where, all)
+	}
+	for y := range h {
+		if !everyRow && !slices.ContainsFunc(p.labels, func(l string) bool { return y < len(rows) && strings.Contains(rows[y], "  "+l+"  ") }) {
+			continue
+		}
+		for x := range w {
+			m.open(p)
+			clock = clock.Add(time.Minute)
+			want := ""
+			if y < len(rows) {
+				for _, l := range p.labels {
+					if before, _, ok := strings.Cut(rows[y], "  "+l+"  "); ok && !strings.Contains(rows[y], "it?") {
+						x0, x1 := width(before), width(before)+width(l)+4
+						if menu { // to the same distance from the border
+							left := before[strings.LastIndex(before, "│"):]
+							inside, _, _ := strings.Cut(rows[y][len(before):], "│")
+							x1 = x0 + width(inside) - width(left) + 1
+						}
+						if x >= x0 && x < x1 {
+							want = l
+						}
+					}
+				}
+			}
+			for _, enter := range []string{"Enter accept", "Enter open"} { // in the bar: the key that presses the focus
+				if before, _, ok := strings.Cut(rows[min(y, len(rows)-1)], enter); ok && y < len(rows) && x >= width(before) && x < width(before)+width(enter) {
+					want = p.labels[0]
+				}
+			}
+			m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+			m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+			if got := strings.Join(p.pressed, ","); got != want {
+				t.Fatalf("%s: a click on %d,%d presses %q, want %q\n%s", where, x, y, got, want, all)
+			}
+			p.pressed = nil
+		}
+	}
+	m.open(p)
+	clock = clock.Add(time.Minute)
+	m.Update(press("right"))
+	clock = clock.Add(time.Minute)
+	m.Update(press("enter"))
+	if pressed := len(p.pressed) == 1; pressed != seen {
+		t.Fatalf("%s: seen %v, pressed %v\n%s", where, seen, pressed, all)
+	}
+	return seen
 }
 
 // A pop-up takes the wheel and the mouse, and everything is as it was afterwards.
 func TestWhatIsUnderAPopup(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 300)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -290,7 +356,7 @@ func TestWhatIsUnderAPopup(t *testing.T) {
 	r.drags("line 000285", "line 000286")
 	r.copies()
 	r.pass(time.Minute)
-	r.idle(10 * time.Millisecond)
+	r.polled() // what a minute later looks like is drawn
 	before, cursor := r.raw(), *r.m.View().Cursor
 	p := &plan{title: "Delete it?", text: "It is the only one.", labels: []string{"Keep it", "Delete"}}
 	r.run(r.m.open(p))
@@ -301,7 +367,7 @@ func TestWhatIsUnderAPopup(t *testing.T) {
 	r.send(tea.PasteMsg{Content: "stop"})
 	r.drags("line 00028", "line 00028")
 	r.keys("up", "down", "pgup", "end", "x")
-	r.idle(10 * time.Millisecond)
+	r.idle(10 * time.Millisecond) // that nothing under the pop-up is copied
 	if len(r.copied) != 1 {
 		t.Errorf("it copies %q", r.copied)
 	}
@@ -353,6 +419,7 @@ func (r *rig) reversed() (all string) {
 // The focus can be told without colours, and the cursor of the terminal is on it. As on
 // the tabs, the brackets say where one is: only the focused button has them.
 func TestPopupFocusWithoutColours(t *testing.T) {
+	t.Parallel()
 	popups := map[string]func(t *testing.T) *rig{
 		"plan": func(t *testing.T) *rig {
 			r, p := planned(t, 80, 24)
@@ -375,7 +442,7 @@ func TestPopupFocusWithoutColours(t *testing.T) {
 		"confirm": func(t *testing.T) *rig {
 			r := newRig(t, newService(), "en", 80, 24)
 			r.shows("● Running ▾")
-			r.keys("s")
+			r.ask("stop")
 			r.shows("Stop Minecraft?", "Ana, Luis, Pepe")
 			return r
 		},
@@ -384,7 +451,7 @@ func TestPopupFocusWithoutColours(t *testing.T) {
 			r.until("there is a status", func() bool { return r.m.online() })
 			r.warns("x", "stop", "luis", time.Hour)
 			r.shows("Stopping in")
-			r.keys("s")
+			r.ask("stop")
 			r.shows("Hide")
 			return r
 		},
@@ -447,15 +514,17 @@ func TestPopupFocusWithoutColours(t *testing.T) {
 
 // Only a pop-up that shows who is playing makes Minecraft say it, which it writes in its log.
 func TestOnlyPopupsAboutPlayersAskForThem(t *testing.T) {
+	t.Parallel()
 	r, _ := planned(t, 80, 24)
-	r.idle(5 * time.Millisecond)
+	r.until("the pop-up", func() bool { return r.m.popup != nil })
+	r.polled()
 	before := r.s.called("players")
 	for range 3 {
 		r.pass(r.m.t.players + time.Second)
 		n := r.s.called("status")
 		r.until("a poll", func() bool { return r.s.called("status") > n })
 	}
-	r.idle(5 * time.Millisecond)
+	r.idle(5 * time.Millisecond) // that the players are not asked for
 	if got := r.s.called("players"); got != before {
 		t.Errorf("a plan asks for the players: %d times", got-before)
 	}

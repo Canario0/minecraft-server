@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
 // Parts is everything that another Supervisor needs to go on with the same server.
@@ -20,6 +22,7 @@ type Parts struct {
 	Snapshot Snapshot // running with Java, and stopped or failed without it
 	GaveUp   bool     // see Supervisor
 	TermedAt time.Time
+	Login    time.Time // see LastLogin; zero if no player has logged in to this Java
 }
 
 // ErrUnsteady means that the server is starting, stopping, or has just ended.
@@ -64,6 +67,9 @@ func (s *Supervisor) Detach(ctx context.Context) (Parts, error) {
 	parts.PID, parts.Stdin, parts.Stdout = p.os.Pid, p.stdin.f, p.stdout
 	parts.Pending, parts.Cut = p.console.pending, p.console.cut
 	parts.Crashed, parts.Report = p.crashed, p.report
+	s.mu.Lock()
+	parts.Login = p.login
+	s.mu.Unlock()
 	return parts, nil
 }
 
@@ -116,11 +122,15 @@ func Adopt(o Options, parts Parts) (*Supervisor, error) {
 	if started.IsZero() { // the other one is of a version that did not say it
 		started = snap.Since
 	}
+	// The version cannot have changed while it ran, nor the loader. Without a
+	// manifest, its console is read as Minecraft's own.
+	m, err := instance.ReadManifest(o.Dir)
 	p := &process{
+		paper:     err == nil && m.Loader == "paper",
 		collected: make(chan struct{}), settled: make(chan struct{}),
 		os: proc, started: started, stdin: input{f: parts.Stdin, held: true}, stdout: parts.Stdout, read: read,
 		console: &console{pending: parts.Pending, cut: parts.Cut},
-		ready:   true, crashed: parts.Crashed, report: parts.Report,
+		ready:   true, crashed: parts.Crashed, report: parts.Report, login: parts.Login,
 	}
 	ss := newSession()
 	close(ss.launched)

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"regexp"
@@ -85,6 +86,9 @@ func (d *daemon) playersNow(of javaRun) *api.Players {
 		go d.find(q)
 	}
 	p.mu.Unlock()
+	if d.o.waiting != nil {
+		d.o.waiting()
+	}
 	<-q.done
 	if runOf(d.sup.Snapshot()) != of { // another server may have answered
 		return nil
@@ -104,7 +108,7 @@ func (d *daemon) find(q *question) {
 		}
 		close(q.done)
 	}()
-	ctx, cancel := context.WithTimeout(d.ops.base, playersLimit)
+	ctx, cancel := context.WithTimeout(d.ops.base, cmp.Or(d.o.playersLimit, playersLimit))
 	defer cancel()
 	addr, _ := d.gameAddr.Load().(string)
 	res, err := ping.Do(ctx, addr)
@@ -151,7 +155,7 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 	for {
 		select {
 		case line := <-lines:
-			if names, ok := listAnswer(line); ok {
+			if names, ok := listAnswer(d.sup.AsLogged(line)); ok {
 				leave()
 				return names
 			}
@@ -182,7 +186,7 @@ func (d *daemon) discardLate(of javaRun, lines <-chan string, unsent <-chan stru
 	for {
 		select {
 		case line := <-lines:
-			if isListAnswer(line) {
+			if d.isListAnswer(line) {
 				return
 			}
 		case <-unsent:
@@ -217,7 +221,8 @@ var (
 	withUUID   = regexp.MustCompile(` \([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\)$`)
 )
 
-// listAnswer is parsePlayerList for a whole line of the log.
+// listAnswer is parsePlayerList for a whole line of the log. A line of the
+// console must be passed through supervisor.AsLogged first.
 func listAnswer(line string) (names []string, ok bool) {
 	prefix := listPrefix.FindString(line)
 	if prefix == "" {
@@ -226,8 +231,9 @@ func listAnswer(line string) (names []string, ok bool) {
 	return parsePlayerList(line[len(prefix):])
 }
 
-func isListAnswer(line string) bool {
-	_, ok := listAnswer(line)
+// isListAnswer says whether a line of the console is the answer to list.
+func (d *daemon) isListAnswer(line string) bool {
+	_, ok := listAnswer(d.sup.AsLogged(line))
 	return ok
 }
 

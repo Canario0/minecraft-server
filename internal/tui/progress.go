@@ -144,7 +144,9 @@ func (f *progress) look(m *model) {
 		return
 	case f.mine && !f.began: // what the service does is still from before
 		return
-	case other != nil: // it has taken the place of this one
+	case other != nil && f.forced == "": // it has taken the place of this one
+		// After a force, what it did is the end of this, also if a restart is between its
+		// halves: it finds no Java and launches none.
 		f.take(m)
 		if !f.mine && f.by != "" {
 			f.note, f.by = m.p.T("tui.follow.now_"+f.name, f.by), ""
@@ -345,7 +347,7 @@ func (f *progress) sheet(m *model) sheet {
 	s.buttons = []button{hide}
 	if op != nil && op.Cancellable && !f.cancelling {
 		press := func(m *model) tea.Cmd { return f.cancel(m) }
-		s.buttons = []button{{label: m.p.T("tui.follow.cancel_" + f.name), press: press}, hide}
+		s.buttons = []button{hide, {label: m.p.T("tui.follow.cancel_" + f.name), press: press}}
 	} else {
 		s.foot = m.p.T("tui.follow.hidden")
 	}
@@ -431,7 +433,8 @@ func (f *progress) overdue(m *model, s sheet) sheet {
 
 func (f *progress) ended(m *model) sheet {
 	e := f.end
-	s := sheet{id: "ended", title: e.title, danger: e.danger, brief: !e.stays, buttons: []button{closing(m)}}
+	// What failed has a red mark; the frame is not red, as that is for what acts on the server.
+	s := sheet{id: "ended", title: e.title, brief: !e.stays, buttons: []button{closing(m)}}
 	mark := m.look.green.Render("✓")
 	if e.danger {
 		mark = m.look.red.Render("✗")

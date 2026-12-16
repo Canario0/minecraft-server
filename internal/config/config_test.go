@@ -17,7 +17,7 @@ keep_automatic = 3
 keep_before_change = 3
 warn_players = "30s"
 stop_server = false
-dir = "/opt/minecraft-backups"
+dir = "/var/lib/mcsctl/backups"
 
 [server]
 memory = "6G"
@@ -58,7 +58,7 @@ func TestLoadFullExample(t *testing.T) {
 	if c.Server.Memory != "6G" || c.Server.StopTimeout != time.Minute || c.Server.WarnPlayers != 10*time.Second {
 		t.Errorf("server: %+v", c.Server)
 	}
-	if c.Backups.KeepAutomatic != 3 || c.Backups.Every != 24*time.Hour || c.Backups.Dir != "/opt/minecraft-backups" {
+	if c.Backups.KeepAutomatic != 3 || c.Backups.Every != 24*time.Hour || c.Backups.Dir != "/var/lib/mcsctl/backups" {
 		t.Errorf("backups: %+v", c.Backups)
 	}
 	if c.Updates.Mode != "notify" || c.Updates.CheckEvery != 12*time.Hour {
@@ -134,7 +134,7 @@ func TestLoadMissingFile(t *testing.T) {
 func TestSetKeepsCommentsAndCase(t *testing.T) {
 	p := write(t, "# edited by hand\n\n"+fullExample+"\n# end of file\n")
 	_, rev, _ := Load(p)
-	if err := Set(p, rev, "logs.keep_days", "7"); err != nil {
+	if err := set(p, rev, "logs.keep_days", "7"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(p)
@@ -153,7 +153,7 @@ func TestSetKeepsCommentsAndCase(t *testing.T) {
 func TestSetKeepsTrailingComment(t *testing.T) {
 	p := write(t, fullExample)
 	_, rev, _ := Load(p)
-	if err := Set(p, rev, "updates.mode", "auto"); err != nil {
+	if err := set(p, rev, "updates.mode", "auto"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(p)
@@ -165,11 +165,11 @@ func TestSetKeepsTrailingComment(t *testing.T) {
 func TestSetAddsMissingKeyAndTable(t *testing.T) {
 	p := write(t, "# mine\n[logs]\n")
 	_, rev, _ := Load(p)
-	if err := Set(p, rev, "logs.keep_days", "5"); err != nil {
+	if err := set(p, rev, "logs.keep_days", "5"); err != nil {
 		t.Fatal(err)
 	}
 	_, rev, _ = Load(p)
-	if err := Set(p, rev, "server.memory", "4G"); err != nil {
+	if err := set(p, rev, "server.memory", "4G"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(p)
@@ -204,7 +204,7 @@ func TestSetDetectsExternalChange(t *testing.T) {
 	if err := os.WriteFile(p, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := Set(p, rev, "logs.keep_days", "7")
+	err := set(p, rev, "logs.keep_days", "7")
 	if !errors.Is(err, ErrChanged) {
 		t.Fatalf("got %v, want ErrChanged", err)
 	}
@@ -274,7 +274,7 @@ func TestKeepDaysZeroDisablesCleanup(t *testing.T) {
 	}
 	p := write(t, fullExample)
 	_, rev, _ := Load(p)
-	if err := Set(p, rev, "logs.keep_days", "0"); err != nil {
+	if err := set(p, rev, "logs.keep_days", "0"); err != nil {
 		t.Fatal(err)
 	}
 	c, _, err = Load(p)
@@ -303,5 +303,182 @@ func TestLongestStopTimeout(t *testing.T) {
 	c, _, err := Load(write(t, "[server]\nstop_timeout = \"1h\"\n"))
 	if err != nil || c.Server.StopTimeout != time.Hour {
 		t.Errorf("%v %v", c.Server.StopTimeout, err)
+	}
+}
+
+func TestFutureKeysAreRefused(t *testing.T) {
+	p := write(t, fullExample) // it has [backups] and the rest, and loads
+	_, rev, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"backups.every", "updates.mode", "logs.keep_days"} {
+		err := Set(p, rev, key, "12h")
+		var pe *ProblemError
+		if !errors.As(err, &pe) || pe.Msg.Key != "config.not_yet" || pe.Msg.Args[0] != key {
+			t.Errorf("%s: %v", key, err)
+		}
+		if err := Check(key, "12h"); !errors.As(err, &pe) || pe.Msg.Key != "config.not_yet" {
+			t.Errorf("check %s: %v", key, err)
+		}
+	}
+	if got, _ := os.ReadFile(p); string(got) != fullExample {
+		t.Errorf("changed:\n%s", got)
+	}
+	if err := Set(p, rev, "server.stop_timeout", "90s"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, err := Load(p); err != nil || c.Server.StopTimeout != 90*time.Second || c.Backups.Every != 24*time.Hour {
+		t.Errorf("%+v %v", c, err)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	for _, tt := range []struct{ key, value, problem string }{
+		{"server.memory", "6G", ""},
+		{"server.memory", "lots", "config.bad_memory"},
+		{"server.stop_timeout", "2m", ""},
+		{"server.stop_timeout", "2h", "config.too_long"},
+		{"server.warn_players", "0s", ""},
+		{"server.warn_players", "soon", "config.bad_duration"},
+		{"ui.language", "es", ""},
+		{"ui.language", "fr", "config.bad_choice"},
+		{"ui.mouse", "false", ""},
+		{"nope.nope", "1", "config.unknown_setting"},
+	} {
+		err := Check(tt.key, tt.value)
+		var pe *ProblemError
+		switch {
+		case tt.problem == "" && err != nil:
+			t.Errorf("%s=%s: %v", tt.key, tt.value, err)
+		case tt.problem != "" && (!errors.As(err, &pe) || pe.Msg.Key != tt.problem):
+			t.Errorf("%s=%s: got %v, want %s", tt.key, tt.value, err, tt.problem)
+		}
+	}
+}
+
+func TestReplace(t *testing.T) {
+	p := write(t, fullExample)
+	if err := os.Chmod(p, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	_, rev, _ := Load(p)
+	if err := Replace(p, rev, []byte("[server]\nmemory = \"lots\"\n")); err == nil {
+		t.Error("an invalid file was saved")
+	}
+	if err := Replace(p, rev, []byte("[server\n")); err == nil {
+		t.Error("a broken file was saved")
+	}
+	if err := Replace(p, "other", []byte("[server]\nmemory = \"2G\"\n")); !errors.Is(err, ErrChanged) {
+		t.Errorf("got %v", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != fullExample {
+		t.Fatalf("changed:\n%s", got)
+	}
+	edited := "# mine\n[server]\nmemory = \"2G\"\n"
+	if err := Replace(p, rev, []byte(edited)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != edited {
+		t.Errorf("%q", got)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o664 {
+		t.Errorf("mode %v", st.Mode())
+	}
+}
+
+// Only the line of the setting changes: a person wrote the rest.
+func TestSetChangesOneLine(t *testing.T) {
+	body := "# mine\r\n\r\n[server]\r\n# plenty\r\nmemory   =  \"1G\"\t# what it has\r\nstop_timeout=\"1m\"\r\n[ui]\r\n  mouse = true\r\n"
+	for _, tt := range []struct{ key, value, from, to string }{
+		{"server.memory", "2G", "\"1G\"", "\"2G\""},
+		{"server.stop_timeout", "90s", `stop_timeout="1m"`, `stop_timeout="90s"`},
+		{"ui.mouse", "false", "mouse = true", "mouse = false"},
+	} {
+		p := write(t, body)
+		if err := Set(p, revisionOf(t, p), tt.key, tt.value); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := readString(t, p), strings.Replace(body, tt.from, tt.to, 1); got != want {
+			t.Errorf("%s:\n%q\nwant\n%q", tt.key, got, want)
+		}
+	}
+	// A value in more than one line is left to the formatter.
+	p := write(t, "[server]\nmemory = \"\"\"\n1G\"\"\"\n")
+	if err := Set(p, revisionOf(t, p), "server.memory", "2G"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, err := Load(p); err != nil || c.Server.Memory != "2G" {
+		t.Errorf("%+v %v", c.Server, err)
+	}
+}
+
+func readString(t *testing.T, p string) string {
+	t.Helper()
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// Prepare makes what Set would write for several settings, without writing it.
+func TestPrepare(t *testing.T) {
+	p := write(t, fullExample)
+	must(t, os.Chmod(p, 0o664))
+	_, rev, _ := Load(p)
+	w, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "ui.mouse": "false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != fullExample || string(w.Old) != fullExample || w.Path != p || w.Mode != 0o664 {
+		t.Fatalf("written, or not as it was: %+v", w)
+	}
+	c, err := parse(w.Data)
+	if err != nil || c.Server.Memory != "4G" || c.UI.Mouse {
+		t.Fatalf("%+v %v\n%s", c, err, w.Data)
+	}
+	if _, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "backups.every": "1h"}); err == nil {
+		t.Error("a setting that cannot be changed yet")
+	}
+	if _, err := Prepare(p, "old", map[string]string{"server.memory": "4G"}); !errors.Is(err, ErrChanged) {
+		t.Errorf("%v", err)
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMemoryBytes(t *testing.T) {
+	for s, want := range map[string]struct {
+		n  uint64
+		ok bool
+	}{
+		"512M": {512 << 20, true}, "6G": {6 << 30, true}, "": {0, false}, "0G": {0, false}, "lots": {0, false},
+		"17179869183G": {17179869183 << 30, true}, "17179869184G": {0, false}, "99999999999999999999G": {0, false},
+	} {
+		if n, ok := MemoryBytes(s); n != want.n || ok != want.ok {
+			t.Errorf("%q: %d %v, want %d %v", s, n, ok, want.n, want.ok)
+		}
+	}
+}
+
+// What is saved can always be read again: a file bigger than what is read is refused,
+// in words, before anything is written.
+func TestReplaceRefusesWhatCannotBeReadAgain(t *testing.T) {
+	p := write(t, fullExample)
+	_, rev, _ := Load(p)
+	big := "[server]\nmemory = \"2G\"\n" + strings.Repeat("# a comment of the person\n", MaxFile/26+1)
+	err := Replace(p, rev, []byte(big))
+	var m interface{ Message() i18n.Message }
+	if !errors.As(err, &m) || m.Message().Key != "config.too_big" {
+		t.Fatalf("got %v", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != fullExample {
+		t.Fatal("changed")
 	}
 }

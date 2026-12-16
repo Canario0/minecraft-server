@@ -1,0 +1,14 @@
+Memoria                                     server.memory        6G (pide reinicio)
+Espera antes de ofrecer forzar              server.stop_timeout  1m
+Avisar a los jugadores antes de parar       server.warn_players  10s
+Jugadores máximos                           max-players          20 (pide reinicio)
+Solo con invitación (whitelist)             white-list           true (pide reinicio) (obligatoria: quien no está en la lista es expulsado)
+Mensaje de la lista de servidores           motd                 Café  (pide reinicio) (motd=New no se ha podido aplicar antes de arrancar Minecraft (disk full); se intentará otra vez en el próximo arranque)
+Dificultad                                  difficulty           easy (pide reinicio)
+Modo de juego                               gamemode             survival (pide reinicio)
+Puerto                                      server-port          25565
+Comprobar cuentas con Mojang (online-mode)  online-mode          true (pide reinicio)
+Distancia de visión (chunks)                view-distance        10 (pide reinicio)
+Distancia de simulación (chunks)            simulation-distance  8 (pide reinicio)
+Idioma                                      ui.language          auto
+Ratón                                       ui.mouse             true

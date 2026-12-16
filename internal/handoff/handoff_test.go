@@ -268,7 +268,11 @@ func TestCheckNeedsAnAnswer(t *testing.T) {
 	for body, said := range map[string]string{
 		"exit 0": "", "echo garbage": "garbage", "echo mcsctl: handoff accepted; echo more": "mcsctl: handoff accepted\nmore", "yes": "",
 	} {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		limit := time.Minute // they end by themselves
+		if body == "yes" {
+			limit = time.Second
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
 		defer cancel()
 		err := Check(ctx, writeScript(t, body, 0o755), Payload{})
 		require(t, err != nil && len(err.Error()) < 2*maxOutput, "%s: err = %.200v", body, err)
@@ -350,9 +354,18 @@ func TestGuard(t *testing.T) {
 	defer child.Process.Kill()
 	g, err := startGuard(child.Process.Pid)
 	require(t, err == nil, "guard: %v", err)
-	g.Dismiss()
-	g.Dismiss() // harmless
+	require(t, g.PID() > 0, "the guard has no PID")
+	err = g.Dismiss()
+	require(t, err == nil, "dismiss: %v", err)               // it was collected
+	require(t, g.Dismiss() == nil, "a second dismiss fails") // harmless
 	require(t, unix.Kill(g.pid, 0) == unix.ESRCH, "the guard is still there")
+
+	// A guard that is not a child of this process cannot be collected, and it says so.
+	r, w, err := os.Pipe()
+	require(t, err == nil, "pipe: %v", err)
+	defer r.Close()
+	err = (&Guard{pid: os.Getppid(), file: w}).Dismiss()
+	require(t, errors.Is(err, unix.ECHILD), "dismiss of a stranger: %v", err)
 	require(t, child.Process.Signal(unix.Signal(0)) == nil, "the child is gone")
 
 	// A failed exec leaves no guard.
@@ -362,7 +375,8 @@ func TestGuard(t *testing.T) {
 	require(t, err == nil, "wait: %v", err) // the child is the only one left, and runs
 	require(t, child.Process.Signal(unix.Signal(0)) == nil, "the child is gone")
 
-	(*Guard)(nil).Dismiss()
+	require(t, (*Guard)(nil).Dismiss() == nil, "a nil guard fails")
+	require(t, (*Guard)(nil).PID() == 0, "a nil guard has a PID")
 }
 
 // Helper processes of the next test.
@@ -423,9 +437,10 @@ func TestCheckStopsHungBinary(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	// The shell's own child keeps the output pipe open after the shell is killed.
-	err := Check(ctx, writeScript(t, "sleep 8; exit 0", 0o755), Payload{})
+	// Waiting for it would take five minutes, far more than a loaded machine needs.
+	err := Check(ctx, writeScript(t, "sleep 300; exit 0", 0o755), Payload{})
 	require(t, errors.Is(err, context.DeadlineExceeded), "err = %v", err)
-	require(t, time.Since(start) < 5*time.Second, "took %v", time.Since(start))
+	require(t, time.Since(start) < 30*time.Second, "took %v", time.Since(start))
 }
 
 func closesOnExec(t *testing.T, f *os.File) bool {

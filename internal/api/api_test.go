@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -17,9 +18,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -50,8 +53,16 @@ type fakeBackend struct {
 	act    func(name string) error
 	lines  []string
 	setup  func(ctx context.Context, r SetupRequest, on func(Progress)) error
-	logs   func(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
-	follow func(ctx context.Context, emit func(logs.Line) error) error // also for searches
+	// options and plan answer for SetupOptions and SetupPlan.
+	options  func(loader string, unstable bool) (SetupOptions, error)
+	versions func(loader string, unstable bool) (SetupVersions, error)
+	plan     func(loader, version string, unstable bool) (SetupPlan, error)
+	logs     func(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
+	follow   func(ctx context.Context, emit func(logs.Line) error) error // also for searches
+	// completion is what it answers, and wanted counts the questions.
+	completion atomic.Pointer[complete.Data]
+	known      atomic.Pointer[[]string]
+	wanted     atomic.Int32
 }
 
 func (b *fakeBackend) called(format string, args ...any) {
@@ -99,9 +110,57 @@ func (b *fakeBackend) Kill(user string, o KillOptions) (Killed, error) {
 func (b *fakeBackend) Command(user, line string) ([]string, error) {
 	return b.lines, b.do("command "+line, user)
 }
+func (b *fakeBackend) KnownPlayers() []string {
+	if names := b.known.Load(); names != nil {
+		return *names
+	}
+	return nil
+}
+
+func (b *fakeBackend) Completion() *complete.Data {
+	b.wanted.Add(1)
+	return b.completion.Load()
+}
+
+func (b *fakeBackend) Settings() (Settings, error) {
+	return Settings{Items: []Setting{{Key: "max-players", Value: "10", Pending: true}}, Config: "c1", Properties: "p1"}, nil
+}
+
+func (b *fakeBackend) SetSetting(user string, ch SettingChange) error {
+	return b.do(fmt.Sprintf("set %s=%s at %s", ch.Key, ch.Value, ch.Revision), user)
+}
+
+func (b *fakeBackend) SetSettings(user string, ch SettingsChanges) error {
+	var all []string
+	for _, k := range slices.Sorted(maps.Keys(ch.Values)) {
+		all = append(all, k+"="+ch.Values[k])
+	}
+	return b.do(fmt.Sprintf("set %s at %s %s", strings.Join(all, " "), ch.Config, ch.Properties), user)
+}
+
+func (b *fakeBackend) SettingsFile(name string) (SettingsFile, error) {
+	return SettingsFile{Name: name, Content: "motd=x\n", Revision: "p1"}, nil
+}
+
+func (b *fakeBackend) SaveSettingsFile(user string, f SettingsFile) error {
+	return b.do(fmt.Sprintf("save %s %q at %s", f.Name, f.Content, f.Revision), user)
+}
+
 func (b *fakeBackend) Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error {
 	b.called("setup by %s", user)
 	return b.setup(ctx, r, on)
+}
+
+func (b *fakeBackend) SetupOptions(_ context.Context, loader string, unstable bool) (SetupOptions, error) {
+	return b.options(loader, unstable)
+}
+
+func (b *fakeBackend) SetupVersions(_ context.Context, loader string, unstable bool) (SetupVersions, error) {
+	return b.versions(loader, unstable)
+}
+
+func (b *fakeBackend) SetupPlan(_ context.Context, loader, version string, unstable bool) (SetupPlan, error) {
+	return b.plan(loader, version, unstable)
 }
 
 // syncBuffer is a log that can be read while it is written.
@@ -233,6 +292,119 @@ func TestActions(t *testing.T) {
 	by := " by " + me(t)
 	if got, want := b.seen(), []string{"start" + by, none("stop") + by, "restart a-1 true " + fmt.Sprint(at.UnixNano()) + by, "cancel a-1" + by, "kill 2026-01-02T02:04:05.678901234Z b-2" + by, "kill 2026-01-02T02:04:05.678901234Z " + by, "command say <hi>" + by}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	got, err := c.Settings(t.Context())
+	if want, _ := b.Settings(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if resp, body := s.raw(t, "GET", "/v1/settings", "", nil); !strings.Contains(body, `"config_revision":"c1","properties_revision":"p1"`) ||
+		!strings.Contains(body, `{"key":"max-players","value":"10","pending":true}`) {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	must(t, c.SetSetting(t.Context(), SettingChange{Key: "motd", Value: "hi", Revision: "p1"}))
+	f, err := c.SettingsFile(t.Context(), SettingsProperties)
+	if err != nil || f != (SettingsFile{Name: "properties", Content: "motd=x\n", Revision: "p1"}) {
+		t.Errorf("%+v %v", f, err)
+	}
+	must(t, c.SaveSettingsFile(t.Context(), SettingsFile{Name: "config", Content: "[ui]\n", Revision: "c1"}))
+	by := " by " + me(t)
+	if got, want := b.seen(), []string{"set motd=hi at p1" + by, `save config "[ui]\n" at c1` + by}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+
+	b.calls = nil
+	must(t, c.SetSettings(t.Context(), SettingsChanges{Values: map[string]string{"motd": "hi", "ui.mouse": "true"}, Config: "c1", Properties: "p1"}))
+	if got, want := b.seen(), []string{"set motd=hi ui.mouse=true at c1 p1" + by}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	// Which setting each problem is about goes with it.
+	b.act = func(string) error {
+		return &Error{Code: 400, Msgs: []i18n.Message{{Key: "settings.bad_number", Args: []string{"max-players"}}, {Key: "config.bad_memory"}}, Keys: []string{"max-players", "server.memory"}}
+	}
+	var bad *Error
+	if err := c.SetSettings(t.Context(), SettingsChanges{}); !errors.As(err, &bad) || bad.Code != 400 || !slices.Equal(bad.Keys, []string{"max-players", "server.memory"}) || len(bad.Msgs) != 2 {
+		t.Errorf("got %#v", err)
+	}
+	if _, body := s.raw(t, "POST", "/v1/settings/batch", "{}", nil); !strings.Contains(body, `"keys":["max-players","server.memory"]`) {
+		t.Errorf("%s", body)
+	}
+
+	b.act = func(string) error { return ErrSettingsChanged }
+	if err := c.SetSettings(t.Context(), SettingsChanges{}); err != ErrSettingsChanged {
+		t.Errorf("got %v", err)
+	}
+	if err := c.SetSetting(t.Context(), SettingChange{Key: "motd"}); err != ErrSettingsChanged {
+		t.Errorf("got %v", err)
+	}
+	if err := c.SaveSettingsFile(t.Context(), SettingsFile{}); err != ErrSettingsChanged {
+		t.Errorf("got %v", err)
+	}
+	if resp, _ := s.raw(t, "DELETE", "/v1/settings", "", nil); resp.StatusCode != 405 || resp.Header.Get("Allow") != "GET, POST" {
+		t.Errorf("DELETE: %d %q", resp.StatusCode, resp.Header.Get("Allow"))
+	}
+}
+
+func TestCompletion(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if d, err := c.Completion(t.Context()); d != nil || err != nil {
+		t.Errorf("none yet: %+v, %v", d, err)
+	}
+	if resp, body := s.raw(t, "GET", "/v1/completion", "", nil); resp.StatusCode != 404 || !strings.Contains(body, "api.no_completion") {
+		t.Errorf("none yet: %d %s", resp.StatusCode, body)
+	}
+	want := &complete.Data{Game: "26.3", Root: &complete.Node{Children: []*complete.Node{
+		{Name: "give", Literal: true, Children: []*complete.Node{{Name: "targets", Values: "players"}}},
+		{Name: "run", Literal: true, Redirect: []string{}},
+	}}, Registries: map[string][]string{"minecraft:item": {"minecraft:diamond"}}}
+	b.completion.Store(want)
+	got, err := c.Completion(t.Context())
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if resp, _ := s.raw(t, "POST", "/v1/completion", "", nil); resp.StatusCode != 405 {
+		t.Errorf("POST: %d", resp.StatusCode)
+	}
+	if n := b.wanted.Load(); n != 3 {
+		t.Errorf("asked %d times", n)
+	}
+	// A service from before completion has none.
+	old := &service{socket: filepath.Join(shortDir(t), "s"), srv: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(protocolHeader, "1")
+		writeError(w, Fail(http.StatusNotFound, "api.not_found", r.URL.Path))
+	})}}
+	old.listen(t)
+	if d, err := Dial(old.socket).Completion(t.Context()); d != nil || err != nil {
+		t.Errorf("older service: %+v, %v", d, err)
+	}
+	if names, err := Dial(old.socket).KnownPlayers(t.Context()); names != nil || err != nil {
+		t.Errorf("older service: %q, %v", names, err)
+	}
+}
+
+func TestKnownPlayers(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if names, err := c.KnownPlayers(t.Context()); len(names) != 0 || err != nil {
+		t.Errorf("none: %q, %v", names, err)
+	}
+	if _, body := s.raw(t, "GET", "/v1/players/known", "", nil); !strings.Contains(body, `"names":[]`) {
+		t.Errorf("none: %s", body)
+	}
+	b.known.Store(&[]string{"Ana", "Luis"})
+	if names, err := c.KnownPlayers(t.Context()); !slices.Equal(names, []string{"Ana", "Luis"}) || err != nil {
+		t.Errorf("got %q, %v", names, err)
+	}
+	if resp, _ := s.raw(t, "POST", "/v1/players/known", "", nil); resp.StatusCode != 405 {
+		t.Errorf("POST: %d", resp.StatusCode)
 	}
 }
 
@@ -466,7 +638,7 @@ func TestSetupStreams(t *testing.T) {
 		if r.Admin != "Ana" || !r.AcceptEULA || r.Memory != "2G" || r.Version != "26.3" || r.Loader != "fabric" {
 			return fmt.Errorf("request %+v", r)
 		}
-		on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+		on(Progress{Step: i18n.Message{Key: "loader.step.game"}})
 		<-received // the client must get the line before the end
 		on(Progress{Warning: i18n.Message{Key: "error.other", Args: []string{"careful"}}})
 		return nil
@@ -480,11 +652,101 @@ func TestSetupStreams(t *testing.T) {
 	})
 	must(t, err)
 	want := []Progress{
-		{Step: i18n.Message{Key: "fabric.step.game"}},
+		{Step: i18n.Message{Key: "loader.step.game"}},
 		{Warning: i18n.Message{Key: "error.other", Args: []string{"careful"}}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v", got)
+	}
+}
+
+func TestSetupOptions(t *testing.T) {
+	want := SetupOptions{
+		State: SetupRecover, Dir: "/var/lib/mcsctl/minecraft", Loaders: []string{"fabric", "paper"}, Loader: "paper",
+		VersionsError: []i18n.Message{{Key: "setup.versions_failed", Args: []string{"Paper"}}},
+		MemoryTotal:   8 << 30, MemoryDefault: "6G", Found: &Found{Loader: "fabric", GameVersion: "26.3", World: "mundo"},
+		MoreVersions: true,
+		Entries:      []string{"world"}, EntryCount: 2,
+	}
+	var asked []string
+	b := &fakeBackend{options: func(loader string, unstable bool) (SetupOptions, error) {
+		asked = append(asked, fmt.Sprint(loader, " ", unstable))
+		if loader == "x&y" {
+			return SetupOptions{}, Fail(http.StatusBadRequest, "loader.unknown", loader)
+		}
+		return want, nil
+	}}
+	c := Dial(serve(t, b).socket)
+	got, err := c.SetupOptions(t.Context(), "paper", true)
+	must(t, err)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if _, err := c.SetupOptions(t.Context(), "", false); err != nil {
+		t.Error(err)
+	}
+	_, err = c.SetupOptions(t.Context(), "x&y", false)
+	var e *Error
+	if !errors.As(err, &e) || e.Code != http.StatusBadRequest || e.Msgs[0].Key != "loader.unknown" {
+		t.Errorf("got %#v", err)
+	}
+	if want := []string{"paper true", " false", "x&y false"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+}
+
+// All the versions of a loader, for the list of the onboarding, once its first ones
+// are not enough.
+func TestSetupVersions(t *testing.T) {
+	want := SetupVersions{Loader: "paper", Versions: []string{"26.4-rc-1", "26.3", "26.2"}}
+	var asked []string
+	b := &fakeBackend{versions: func(loader string, unstable bool) (SetupVersions, error) {
+		asked = append(asked, fmt.Sprint(loader, " ", unstable))
+		if loader == "x&y" {
+			return SetupVersions{}, Fail(http.StatusBadRequest, "loader.unknown", loader)
+		}
+		return want, nil
+	}}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	got, err := c.SetupVersions(t.Context(), "paper", true)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	_, err = c.SetupVersions(t.Context(), "x&y", false)
+	var e *Error
+	if !errors.As(err, &e) || e.Code != http.StatusBadRequest || e.Msgs[0].Key != "loader.unknown" {
+		t.Errorf("got %#v", err)
+	}
+	if want := []string{"paper true", "x&y false"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+	if resp, _ := s.raw(t, "POST", "/v1/setup/versions", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d", resp.StatusCode)
+	}
+}
+
+func TestSetupPlan(t *testing.T) {
+	want := SetupPlan{Loader: "paper", Version: "26.4-snapshot-2", Build: "11", Unstable: true, JavaMajor: 29, JavaHint: "sudo apt install openjdk-29-jre-headless"}
+	var asked []string
+	b := &fakeBackend{plan: func(loader, version string, unstable bool) (SetupPlan, error) {
+		asked = append(asked, fmt.Sprint(loader, " ", version, " ", unstable))
+		return want, nil
+	}}
+	c := Dial(serve(t, b).socket)
+	got, err := c.SetupPlan(t.Context(), "paper", "26.4-snapshot-2", true)
+	if err != nil || got != want {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := c.SetupPlan(t.Context(), "fabric", "", false); err != nil {
+		t.Error(err)
+	}
+	if want := []string{"paper 26.4-snapshot-2 true", "fabric  false"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+	s := serve(t, b)
+	if resp, _ := s.raw(t, "POST", "/v1/setup/plan", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d", resp.StatusCode)
 	}
 }
 
@@ -495,7 +757,7 @@ func TestSetupErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := serve(t, &fakeBackend{setup: func(_ context.Context, _ SetupRequest, on func(Progress)) error {
 				for range steps {
-					on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+					on(Progress{Step: i18n.Message{Key: "loader.step.game"}})
 				}
 				return failure
 			}})
@@ -510,7 +772,7 @@ func TestSetupErrors(t *testing.T) {
 
 func TestSetupInterrupted(t *testing.T) {
 	s := serve(t, &fakeBackend{setup: func(_ context.Context, _ SetupRequest, on func(Progress)) error {
-		on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+		on(Progress{Step: i18n.Message{Key: "loader.step.game"}})
 		panic("boom")
 	}})
 	if err := Dial(s.socket).Setup(t.Context(), SetupRequest{}, func(Progress) {}); !errors.Is(err, ErrInterrupted) {
@@ -581,7 +843,7 @@ func TestLongAnswerOutlivesTheBodyLimit(t *testing.T) {
 				return errors.New("cancelled")
 			case <-time.After(limit):
 			}
-			on(Progress{Step: i18n.Message{Key: "fabric.step.game"}})
+			on(Progress{Step: i18n.Message{Key: "loader.step.game"}})
 		}
 		return ctx.Err()
 	}}

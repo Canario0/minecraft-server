@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -95,7 +96,7 @@ func place(t *testing.T) paths.Paths {
 	for k, v := range map[string]string{
 		"MCSCTL_SERVER_DIR": filepath.Join(root, "server"), "MCSCTL_CONFIG": filepath.Join(root, "config.toml"),
 		"MCSCTL_STATE_DIR": filepath.Join(root, "state"), "MCSCTL_SOCKET": filepath.Join(root, "s"),
-		"LC_ALL": "C", "JAVA_HOME": javaHome, "NOTIFY_SOCKET": "", "FAKE_MODE": "", "MCSCTL_SG": "",
+		"LC_ALL": "C", "JAVA_HOME": javaHome, "NOTIFY_SOCKET": "", "FAKE_MODE": "", "FAKE_ORPHAN_LIFE": "", "MCSCTL_SG": "",
 	} {
 		t.Setenv(k, v)
 	}
@@ -132,6 +133,8 @@ type fakeBackend struct {
 	cancel  func(id string) error
 	// Whether somebody has asked for the players.
 	players bool
+	// What answers about the settings; may be nil.
+	settings *fakeSettings
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -172,12 +175,43 @@ func (b *fakeBackend) Command(_, line string) ([]string, error) {
 	}
 	return b.lines, b.do("command " + line)
 }
+func (b *fakeBackend) Completion() *complete.Data { return nil }
+func (b *fakeBackend) KnownPlayers() []string     { return nil }
 func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on func(api.Progress)) error {
 	b.setup = r
 	for _, p := range b.steps {
 		on(p)
 	}
 	return b.do("setup")
+}
+
+func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (api.SetupOptions, error) {
+	if loader == "" {
+		loader = "fabric"
+	}
+	return api.SetupOptions{
+		State: b.Status(false).Setup, Dir: "/var/lib/mcsctl/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
+		Versions: []string{"26.3", "26.2"}, MemoryTotal: 8 << 30, MemoryDefault: "6G",
+	}, b.do("options")
+}
+func (b *fakeBackend) SetupPlan(context.Context, string, string, bool) (api.SetupPlan, error) {
+	return api.SetupPlan{}, b.do("plan")
+}
+func (b *fakeBackend) SetupVersions(_ context.Context, loader string, _ bool) (api.SetupVersions, error) {
+	return api.SetupVersions{Loader: loader, Versions: []string{"26.3", "26.2"}}, b.do("versions")
+}
+func (b *fakeBackend) Settings() (api.Settings, error) { return b.settings.Settings() }
+func (b *fakeBackend) SetSetting(user string, ch api.SettingChange) error {
+	return b.settings.SetSetting(user, ch)
+}
+func (b *fakeBackend) SetSettings(string, api.SettingsChanges) error {
+	return errors.New("the command line saves one at a time")
+}
+func (b *fakeBackend) SettingsFile(name string) (api.SettingsFile, error) {
+	return b.settings.SettingsFile(name)
+}
+func (b *fakeBackend) SaveSettingsFile(user string, f api.SettingsFile) error {
+	return b.settings.SaveSettingsFile(user, f)
 }
 
 func (b *fakeBackend) Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error) {
@@ -277,7 +311,7 @@ func TestOnlyStatusAsksForThePlayers(t *testing.T) {
 }
 
 func TestSetup(t *testing.T) {
-	b := &fakeBackend{steps: []api.Progress{{Step: msg("fabric.step.game")}, {Warning: msg("error.other", "careful")}}}
+	b := &fakeBackend{steps: []api.Progress{{Step: msg("loader.step.game")}, {Warning: msg("error.other", "careful")}}}
 	serve(t, place(t), b)
 	code, out, errOut := call("setup", "--accept-eula", "--version", "26.3", "--memory", "4G", "--admin", "Ana")
 	if code != 0 || !strings.Contains(out, "Downloading the Minecraft server\n") || !strings.Contains(errOut, "careful") || strings.Contains(out, "careful") {
@@ -289,6 +323,36 @@ func TestSetup(t *testing.T) {
 	b.err = errors.New("no luck")
 	if code, _, errOut := call("setup", "--accept-eula"); code != 1 || !strings.Contains(errOut, "no luck") {
 		t.Errorf("%d %q", code, errOut)
+	}
+}
+
+func TestSetupFlags(t *testing.T) {
+	b := &fakeBackend{}
+	serve(t, place(t), b)
+	for _, tt := range []struct {
+		args []string
+		want api.SetupRequest
+	}{
+		{[]string{"--accept-eula", "--loader", "paper"}, api.SetupRequest{Loader: "paper", AcceptEULA: true}},
+		{[]string{"--accept-eula", "--no-whitelist"}, api.SetupRequest{Loader: "fabric", AcceptEULA: true, Open: true}},
+		{[]string{"--accept-eula", "--loader", "vanilla", "--unstable", "--version", "26.4-snapshot-1"},
+			api.SetupRequest{Loader: "vanilla", Version: "26.4-snapshot-1", AcceptEULA: true, Unstable: true}},
+		{[]string{"--accept-eula", "--hardcore"}, api.SetupRequest{Loader: "fabric", AcceptEULA: true, Hardcore: true}},
+		// It keeps the server that is there, so there is no EULA to accept.
+		{[]string{"--recover"}, api.SetupRequest{Recover: true}},
+		{[]string{"--recover", "--memory", "3G"}, api.SetupRequest{Recover: true, Memory: "3G"}},
+		// What does not go with it, the service refuses.
+		{[]string{"--recover", "--loader", "paper"}, api.SetupRequest{Recover: true, Loader: "paper"}},
+	} {
+		b.setup = api.SetupRequest{}
+		code, out, errOut := call(append([]string{"setup"}, tt.args...)...)
+		if code != 0 || b.setup != tt.want {
+			t.Errorf("%v: %d %q %q, %+v", tt.args, code, out, errOut, b.setup)
+		}
+		private, open := strings.Contains(out, "Only the players in the whitelist"), strings.Contains(out, "anybody")
+		if private != (!tt.want.Recover && !tt.want.Open) || open != tt.want.Open {
+			t.Errorf("%v: %q", tt.args, out)
+		}
 	}
 }
 
@@ -359,7 +423,7 @@ func TestHelp(t *testing.T) {
 					t.Errorf("%s %v: no %q in\n%s", lang, args, w, out)
 				}
 			}
-			for _, w := range []string{"ctrl+t", "Shift", "Option", "Fn", "iTerm2"} { // to copy text
+			for _, w := range []string{"Ctrl+T", "Shift", "Option", "Fn", "iTerm2"} { // to copy text
 				if !strings.Contains(out, w) {
 					t.Errorf("%s %v: no %q in\n%s", lang, args, w, out)
 				}
@@ -621,6 +685,7 @@ func TestServiceKilledDuringRestart(t *testing.T) {
 	p := place(t)
 	installServer(t, p.ServerDir)
 	t.Setenv("FAKE_MODE", "ignore-stop")
+	t.Setenv("FAKE_ORPHAN_LIFE", "1s") // without its service, so that the next one does not wait 15 s
 	first := startService(t, p)
 	ended := make(chan error, 1)
 	go func() { ended <- api.Dial(p.Socket).Restart(t.Context(), api.StopOptions{Now: true}) }()
@@ -645,4 +710,53 @@ func TestServiceKilledDuringRestart(t *testing.T) {
 	second := startService(t, p) // and it starts Minecraft
 	must(t, second.Process.Signal(syscall.SIGTERM))
 	must(t, second.Wait())
+}
+
+// The package installs the scripts of the shells, which ask mcsctl what comes next.
+func TestShellCompletion(t *testing.T) {
+	place(t)
+	for shell, want := range map[string]string{"bash": "__start_mcsctl", "zsh": "#compdef mcsctl", "fish": "complete -c mcsctl"} {
+		if code, out, _ := call("completion", shell); code != 0 || !strings.Contains(out, want) {
+			t.Errorf("%s: %d\n%s", shell, code, out)
+		}
+	}
+	code, out, _ := call("__complete", "")
+	var names []string
+	for line := range strings.Lines(out) {
+		name, _, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if name != "" && !strings.HasPrefix(name, ":") {
+			names = append(names, name)
+		}
+	}
+	for _, w := range []string{"setup", "start", "stop", "restart", "status", "logs", "config"} {
+		if !slices.Contains(names, w) {
+			t.Errorf("%d: no %s in %q", code, w, names)
+		}
+	}
+	for _, w := range []string{"package-note", "completion"} {
+		if slices.Contains(names, w) {
+			t.Errorf("%s is offered: %q", w, names)
+		}
+	}
+}
+
+// What comes back is what Minecraft said right after the command, which may not all be
+// its answer, and it says so.
+func TestCmdSaysWhatTheLinesAre(t *testing.T) {
+	b := &fakeBackend{lines: []string{"Added Ana to the whitelist"}}
+	serve(t, place(t), b)
+	for lang, want := range map[string][2]string{
+		"en": {"Minecraft said right after the command:\nAdded Ana to the whitelist\n", "Minecraft said nothing right after the command.\n"},
+		"es": {"Minecraft dijo justo después del comando:\nAdded Ana to the whitelist\n", "Minecraft no dijo nada justo después del comando.\n"},
+	} {
+		t.Setenv("LC_ALL", lang)
+		b.lines = []string{"Added Ana to the whitelist"}
+		if code, out, _ := call("cmd", "whitelist add Ana"); code != 0 || out != want[0] {
+			t.Errorf("%s: %d %q", lang, code, out)
+		}
+		b.lines = nil
+		if code, out, _ := call("cmd", "whitelist add Ana"); code != 0 || out != want[1] {
+			t.Errorf("%s, nothing: %d %q", lang, code, out)
+		}
+	}
 }

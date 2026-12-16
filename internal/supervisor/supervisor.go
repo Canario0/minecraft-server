@@ -195,6 +195,17 @@ func (s *Supervisor) Snapshot() Snapshot {
 	return snap
 }
 
+// LastLogin returns when Minecraft last said that a player logged in to the Java that
+// runs now, or zero. A handover passes it on. Its answer to a ping can be older than that.
+func (s *Supervisor) LastLogin() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proc == nil {
+		return time.Time{}
+	}
+	return s.proc.login
+}
+
 // Start launches Java and returns, without waiting for Minecraft to be ready. If
 // it cannot be launched the phase is failed. ctx only limits the wait: once
 // begun, the start goes on.
@@ -440,7 +451,7 @@ func (s *Supervisor) kill(allow func(Snapshot) (again bool, err error)) (k Killi
 			case err == nil:
 				p.killed = true
 			case !errors.Is(err, os.ErrProcessDone): // it has just ended by itself
-				return Killing{}, &Error{Msg: msg("supervisor.cannot_kill", err.Error()), Err: err}
+				return Killing{}, &Error{Msg: msg("supervisor.cannot_kill", i18n.Reason(err)), Err: err}
 			}
 		}
 		k.p, p.forced = p, true

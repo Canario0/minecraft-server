@@ -20,16 +20,17 @@ func (e *MissingJavaError) Message() i18n.Message {
 	return msg("supervisor.java_missing", major, major)
 }
 
-// JavaCommand returns the command that runs the Fabric server in dir, which must
-// be its working directory, on Java major or newer. memory is like 512M or 6G.
-func JavaCommand(dir string, major int, memory string) (name string, args []string, err error) {
+// JavaCommand returns the command that runs the server in dir, which must be its
+// working directory, on Java major or newer. memory is like 512M or 6G, and jar
+// is the one that starts the server, relative to dir.
+func JavaCommand(dir string, major int, memory, jar string) (name string, args []string, err error) {
 	name, err = FindJava(major)
 	if err != nil {
 		return "", nil, err
 	}
 	return name, []string{
 		"-Xms" + memory, "-Xmx" + memory, "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=200",
-		"-jar", "fabric-server-launch.jar", "nogui",
+		"-jar", jar, "nogui",
 	}, nil
 }
 

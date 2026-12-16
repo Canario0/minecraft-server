@@ -1,0 +1,172 @@
+## start
+Downloading mojang_26.3.jar
+Applying patches
+Starting org.bukkit.craftbukkit.Main
+[10:13:25 INFO]: [bootstrap] Running Java 25 (OpenJDK 64-Bit Server VM 25.0.5.1+2-LTS; Eclipse Adoptium Temurin-25.0.5.1+2) on Linux 7.0.14-linuxkit (aarch64)
+[10:13:25 INFO]: [bootstrap] Loading Paper 26.3-277-ver/26.3@1f0289c (2026-12-12T21:58:22Z) for Minecraft 26.3
+[10:13:25 INFO]: [PluginInitializerManager] Initializing plugins...
+[10:13:25 INFO]: [PluginInitializerManager] Initialized 0 plugins
+[10:13:27 INFO]: [ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry] Initialising converters for DataConverter...
+[10:13:27 INFO]: [com.destroystokyo.paper.profile.PaperServicesDiscoveryService] Environment: Environment[discoveryUrl=https://discovery.minecraftservices.com/minecraft/client, name=PROD]
+[10:13:27 INFO]: [ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry] Finished initialising converters for DataConverter in 194.7ms
+[10:13:27 INFO]: Found new data pack paper, loading it automatically
+[10:13:28 INFO]: No existing world data, creating new world
+[10:13:28 INFO]: Loaded 1866 advancements
+[10:13:28 INFO]: Starting minecraft server version 26.3
+[10:13:28 WARN]: ****************************
+[10:13:28 WARN]: YOU ARE RUNNING THIS SERVER AS AN ADMINISTRATIVE OR ROOT USER. THIS IS NOT ADVISED.
+[10:13:28 WARN]: YOU ARE OPENING YOURSELF UP TO POTENTIAL RISKS WHEN DOING THIS.
+[10:13:28 WARN]: FOR MORE INFORMATION, SEE https://madelinemiller.dev/blog/root-minecraft-server/
+[10:13:28 WARN]: ****************************
+[10:13:28 INFO]: Loading properties
+[10:13:28 INFO]: This server is running Paper version 26.3-277-ver/26.3@1f0289c (2026-12-12T21:58:22Z) (Implementing API version 26.3.build.277-stable)
+[10:13:28 INFO]: [spark] This server bundles the spark profiler. For more information please visit https://docs.papermc.io/paper/profiling
+[10:13:28 INFO]: Server Ping Player Sample Count: 12
+[10:13:28 INFO]: Using 4 threads for Netty based IO
+[10:13:28 INFO]: [ca.spottedleaf.moonrise.common.util.FMA] FMA supported: true (ARMv8 baseline)
+[10:13:28 INFO]: [MoonriseCommon] Paper is using 2 worker threads, 1 I/O threads
+[10:13:28 INFO]: Default game type: SURVIVAL
+[10:13:28 INFO]: Generating keypair
+[10:13:28 INFO]: Starting Minecraft server on *:25565
+[10:13:28 INFO]: Paper: Using libdeflate (Linux aarch64) compression from Velocity.
+[10:13:28 INFO]: Paper: Using OpenSSL 3.x.x (Linux aarch64) cipher from Velocity.
+[10:13:28 INFO]: Preparing level "world"
+[10:13:29 INFO]: Selecting spawn point for level 'minecraft:overworld'...
+[10:13:30 INFO]: Selecting spawn point for level 'minecraft:the_nether'...
+[10:13:30 INFO]: Selecting spawn point for level 'minecraft:the_end'...
+[10:13:30 INFO]: Loading 0 persistent chunks for level 'minecraft:overworld'...
+[10:13:30 INFO]: Preparing spawn area: 100%
+[10:13:30 INFO]: Prepared spawn area in 1283 ms
+[10:13:30 INFO]: Loading 0 persistent chunks for level 'minecraft:the_nether'...
+[10:13:30 INFO]: Preparing spawn area: 100%
+[10:13:30 INFO]: Prepared spawn area in 326 ms
+[10:13:30 INFO]: Loading 0 persistent chunks for level 'minecraft:the_end'...
+[10:13:30 INFO]: Preparing spawn area: 100%
+[10:13:30 INFO]: Prepared spawn area in 106 ms
+[10:13:30 INFO]: Done preparing level "world" (1.430s)
+[10:13:30 INFO]: [spark] Starting background profiler...
+[10:13:30 INFO]: Saving chunks for level 'ServerLevel[world]'/minecraft:overworld
+[10:13:30 INFO]: Saving chunks for level 'ServerLevel[world]'/minecraft:the_nether
+[10:13:30 INFO]: Saving chunks for level 'ServerLevel[world]'/minecraft:the_end
+[10:13:30 INFO]: Running delayed init tasks
+[10:13:30 INFO]: Done (5.385s)! For help, type "help"
+[10:13:30 INFO]: *************************************************************************************
+[10:13:30 INFO]: This is the first time you're starting this server.
+[10:13:30 INFO]: It's recommended you read our 'Getting Started' documentation for guidance.
+[10:13:30 INFO]: View this and more helpful information here: https://docs.papermc.io/paper/next-steps
+[10:13:30 INFO]: *************************************************************************************
+## list
+[10:13:30 INFO]: System chat: There are 0 of a max of 20 players online: 
+## stop
+[10:13:38 INFO]: System chat: Stopping the server
+[10:13:38 INFO]: Stopping server
+[10:13:38 INFO]: Saving players
+[10:13:38 INFO]: Saving worlds
+[10:13:38 INFO]: Saving chunks for level 'ServerLevel[world]'/minecraft:overworld
+[10:13:38 INFO]: [ChunkHolderManager] Waiting 60s for chunk system to halt for world 'minecraft:overworld'
+[10:13:38 INFO]: [ChunkHolderManager] Halted chunk system for world 'minecraft:overworld'
+[10:13:38 INFO]: [ChunkHolderManager] Saving all chunkholders for world 'minecraft:overworld'
+[10:13:38 INFO]: [ChunkHolderManager] Saved 0 block chunks, 0 entity chunks, 0 poi chunks in world 'minecraft:overworld' in 0.00s
+[10:13:38 INFO]: [ChunkHolderManager] Waiting 60s for chunk I/O to halt for world 'minecraft:overworld'
+[10:13:38 INFO]: [ChunkHolderManager] Halted I/O scheduler for world 'minecraft:overworld'
+[10:13:38 INFO]: Saving chunks for level 'ServerLevel[world]'/minecraft:the_nether
+[10:13:38 INFO]: [ChunkHolderManager] Waiting 60s for chunk system to halt for world 'minecraft:the_nether'
+[10:13:38 INFO]: [ChunkHolderManager] Halted chunk system for world 'minecraft:the_nether'
+[10:13:38 INFO]: [ChunkHolderManager] Saving all chunkholders for world 'minecraft:the_nether'
+[10:13:38 INFO]: [ChunkHolderManager] Saved 0 block chunks, 0 entity chunks, 0 poi chunks in world 'minecraft:the_nether' in 0.00s
+[10:13:38 INFO]: [ChunkHolderManager] Waiting 60s for chunk I/O to halt for world 'minecraft:the_nether'
+[10:13:38 INFO]: [ChunkHolderManager] Halted I/O scheduler for world 'minecraft:the_nether'
+[10:13:38 INFO]: Saving chunks for level 'ServerLevel[world]'/minecraft:the_end
+[10:13:38 INFO]: [ChunkHolderManager] Waiting 60s for chunk system to halt for world 'minecraft:the_end'
+[10:13:38 INFO]: [ChunkHolderManager] Halted chunk system for world 'minecraft:the_end'
+[10:13:38 INFO]: [ChunkHolderManager] Saving all chunkholders for world 'minecraft:the_end'
+[10:13:38 INFO]: [ChunkHolderManager] Saved 0 block chunks, 0 entity chunks, 0 poi chunks in world 'minecraft:the_end' in 0.00s
+[10:13:38 INFO]: [ChunkHolderManager] Waiting 60s for chunk I/O to halt for world 'minecraft:the_end'
+[10:13:38 INFO]: [ChunkHolderManager] Halted I/O scheduler for world 'minecraft:the_end'
+[10:13:38 INFO]: Waiting for all RegionFile I/O tasks to complete...
+[10:13:38 INFO]: All RegionFile I/O tasks to complete
+[10:13:38 INFO]: [MoonriseCommon] Awaiting termination of worker pool for up to 60s...
+[10:13:38 INFO]: [MoonriseCommon] Awaiting termination of I/O pool for up to 60s...
+## port in use
+Applying patches
+Starting org.bukkit.craftbukkit.Main
+[10:13:35 INFO]: [bootstrap] Running Java 25 (OpenJDK 64-Bit Server VM 25.0.5.1+2-LTS; Eclipse Adoptium Temurin-25.0.5.1+2) on Linux 7.0.14-linuxkit (aarch64)
+[10:13:35 INFO]: [bootstrap] Loading Paper 26.3-277-ver/26.3@1f0289c (2026-12-12T21:58:22Z) for Minecraft 26.3
+[10:13:35 INFO]: [PluginInitializerManager] Initializing plugins...
+[10:13:35 INFO]: [PluginInitializerManager] Initialized 0 plugins
+[10:13:37 INFO]: [ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry] Initialising converters for DataConverter...
+[10:13:37 INFO]: [com.destroystokyo.paper.profile.PaperServicesDiscoveryService] Environment: Environment[discoveryUrl=https://discovery.minecraftservices.com/minecraft/client, name=PROD]
+[10:13:37 INFO]: [ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry] Finished initialising converters for DataConverter in 238.3ms
+[10:13:37 INFO]: Found new data pack paper, loading it automatically
+[10:13:37 INFO]: No existing world data, creating new world
+[10:13:38 INFO]: Loaded 1866 advancements
+[10:13:38 INFO]: Starting minecraft server version 26.3
+[10:13:38 WARN]: ****************************
+[10:13:38 WARN]: YOU ARE RUNNING THIS SERVER AS AN ADMINISTRATIVE OR ROOT USER. THIS IS NOT ADVISED.
+[10:13:38 WARN]: YOU ARE OPENING YOURSELF UP TO POTENTIAL RISKS WHEN DOING THIS.
+[10:13:38 WARN]: FOR MORE INFORMATION, SEE https://madelinemiller.dev/blog/root-minecraft-server/
+[10:13:38 WARN]: ****************************
+[10:13:38 INFO]: Loading properties
+[10:13:38 INFO]: This server is running Paper version 26.3-277-ver/26.3@1f0289c (2026-12-12T21:58:22Z) (Implementing API version 26.3.build.277-stable)
+[10:13:38 INFO]: [spark] This server bundles the spark profiler. For more information please visit https://docs.papermc.io/paper/profiling
+[10:13:38 INFO]: Server Ping Player Sample Count: 12
+[10:13:38 INFO]: Using 4 threads for Netty based IO
+[10:13:38 INFO]: [ca.spottedleaf.moonrise.common.util.FMA] FMA supported: true (ARMv8 baseline)
+[10:13:38 INFO]: [MoonriseCommon] Paper is using 2 worker threads, 1 I/O threads
+[10:13:38 INFO]: Default game type: SURVIVAL
+[10:13:38 INFO]: Generating keypair
+[10:13:38 INFO]: Starting Minecraft server on *:25565
+[10:13:38 INFO]: Paper: Using libdeflate (Linux aarch64) compression from Velocity.
+[10:13:38 INFO]: Paper: Using OpenSSL 3.x.x (Linux aarch64) cipher from Velocity.
+[10:13:38 WARN]: **** FAILED TO BIND TO PORT!
+[10:13:38 WARN]: The exception was: io.netty.channel.unix.Errors$NativeIoException: bind(..) failed with error(-98): Address already in use
+[10:13:38 WARN]: Perhaps a server is already running on that port?
+[10:13:38 ERROR]: Encountered an unexpected exception
+java.lang.IllegalStateException: Failed to bind to port
+	at net.minecraft.server.dedicated.DedicatedServer.initServer(DedicatedServer.java:292) ~[paper-26.3.jar:26.3-277-1f0289c]
+	at net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:1251) ~[paper-26.3.jar:26.3-277-1f0289c]
+	at net.minecraft.server.MinecraftServer.lambda$spin$0(MinecraftServer.java:300) ~[paper-26.3.jar:26.3-277-1f0289c]
+	at java.base/java.lang.Thread.run(Unknown Source) ~[?:?]
+Caused by: io.netty.channel.unix.Errors$NativeIoException: bind(..) failed with error(-98): Address already in use
+	Suppressed: java.util.concurrent.CompletionException: Rethrowing promise failure cause
+		at io.netty.util.concurrent.DefaultPromise.rethrowIfFailed(DefaultPromise.java:686)
+		at io.netty.util.concurrent.DefaultPromise.syncUninterruptibly(DefaultPromise.java:427)
+		at io.netty.channel.DefaultChannelPromise.syncUninterruptibly(DefaultChannelPromise.java:125)
+		at io.netty.channel.DefaultChannelPromise.syncUninterruptibly(DefaultChannelPromise.java:30)
+		at net.minecraft.server.network.ServerConnectionListener.startTcpServerListener(ServerConnectionListener.java:145)
+		at net.minecraft.server.dedicated.DedicatedServer.initServer(DedicatedServer.java:287) ~[paper-26.3.jar:26.3-277-1f0289c]
+		at net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:1251) ~[paper-26.3.jar:26.3-277-1f0289c]
+		at net.minecraft.server.MinecraftServer.lambda$spin$0(MinecraftServer.java:300) ~[paper-26.3.jar:26.3-277-1f0289c]
+		at java.base/java.lang.Thread.run(Unknown Source) ~[?:?]
+[10:13:38 ERROR]: This crash report has been saved to: /srv2/crash-reports/crash-2026-12-15_10.13.38-server.txt
+[10:13:38 INFO]: Stopping server
+[10:13:38 INFO]: Saving players
+[10:13:38 INFO]: Saving worlds
+[10:13:38 INFO]: Waiting for all RegionFile I/O tasks to complete...
+[10:13:38 INFO]: All RegionFile I/O tasks to complete
+[10:13:38 INFO]: [MoonriseCommon] Awaiting termination of worker pool for up to 60s...
+[10:13:38 INFO]: [MoonriseCommon] Awaiting termination of I/O pool for up to 60s...
+## players
+[10:35:27 INFO]: System chat: There are 0 of a max of 20 players online: 
+[10:35:31 INFO]: UUID of player Ana is b5818402-8af5-3f8b-8787-f636ab2dc42f
+[10:35:33 INFO]: System chat: Ana joined the game
+[10:35:33 INFO]: Ana[/127.0.0.1:51108] logged in with entity id 29 at ([minecraft:overworld]-1.5, 68.0, -3.5)
+[10:35:35 INFO]: System chat: There are 1 of a max of 20 players online: Ana
+[10:35:36 INFO]: UUID of player Pepe is 6eed0e07-3df7-3e33-9aa2-baa999bb44ee
+[10:35:36 INFO]: UUID of player Luis_2 is 7eca1e97-008b-3bb8-a0bb-9fb512f2c6e5
+[10:35:36 INFO]: System chat: Luis_2 joined the game
+[10:35:36 INFO]: Luis_2[/127.0.0.1:51142] logged in with entity id 381 at ([minecraft:overworld]0.5, 68.0, -3.5)
+[10:35:36 INFO]: System chat: Pepe joined the game
+[10:35:36 INFO]: Pepe[/127.0.0.1:51132] logged in with entity id 382 at ([minecraft:overworld]9.5, 74.0, 8.5)
+[10:35:41 INFO]: System chat: There are 3 of a max of 20 players online: Ana, Luis_2, Pepe
+[10:35:42 INFO]: System chat: There are 3 of a max of 20 players online: Ana (b5818402-8af5-3f8b-8787-f636ab2dc42f), Luis_2 (7eca1e97-008b-3bb8-a0bb-9fb512f2c6e5), Pepe (6eed0e07-3df7-3e33-9aa2-baa999bb44ee)
+[10:35:43 INFO]: [Not Secure] [Server] Done (1.0s)! For help, type "help"
+[10:35:44 INFO]: System chat: Stopping the server
+[10:35:44 INFO]: Stopping server
+[10:35:44 INFO]: Saving players
+[10:35:44 INFO]: Ana lost connection: Server closed
+[10:35:44 INFO]: System chat: Ana left the game
+[10:35:44 INFO]: Pepe lost connection: Server closed
+[10:35:44 INFO]: System chat: Pepe left the game
+[10:35:44 INFO]: Luis_2 lost connection: Server closed
+[10:35:44 INFO]: System chat: Luis_2 left the game

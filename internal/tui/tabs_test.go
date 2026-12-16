@@ -13,9 +13,10 @@ import (
 // The first thing that the bar says is how to go to the other tabs, and the numbers are
 // only in the titles where they are not text. At the right there is always the server.
 func TestWayToTheOtherTab(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string]struct{ here, away, summaryTabs, consoleTabs, running, live, last, filter, cancel string }{
-		"en": {"1-2 tabs", "Shift+Tab tabs", "1 Summary   2 Console", "Summary   Console", "● Running", "Console · live", "^C quit", "filter ›", "Esc cancel"},
-		"es": {"1-2 pestañas", "Shift+Tab pestañas", "1 Resumen   2 Consola", "Resumen   Consola", "● En marcha", "Consola · en vivo", "^C salir", "filtrar ›", "Esc cancelar"},
+		"en": {"←→ choose Ctrl+S server", "Enter send Ctrl+F filter Shift+Tab tabs", "[1 Summary]  2 Console   3 Settings", "Summary   Console   Settings", "● Running", "Console · live", "Ctrl+C quit", "filter ›", "Esc cancel"},
+		"es": {"←→ elegir Ctrl+S servidor", "Enter enviar Ctrl+F filtrar Shift+Tab pestañas", "[1 Resumen]  2 Consola   3 Ajustes", "Resumen   Consola   Ajustes", "● En marcha", "Consola · en vivo", "Ctrl+C salir", "filtrar ›", "Esc cancelar"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)
@@ -24,10 +25,10 @@ func TestWayToTheOtherTab(t *testing.T) {
 		looks := func(tabs, first string) {
 			t.Helper()
 			rows := strings.Split(r.text(), "\n")
-			if got := rows[0]; !strings.HasPrefix(strings.TrimSpace(got), tabs+"  ") || !strings.HasSuffix(got, tt.running+" ▾") {
+			if got := rows[0]; !strings.HasPrefix(strings.TrimSpace(got), tabs+"  ") || !strings.HasSuffix(strings.TrimRight(got, " "), tt.running+" ▾") {
 				t.Errorf("%s: the tabs are %q, want %q", lang, got, tabs)
 			}
-			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+first+" ") {
+			if bar := strings.Join(strings.Fields(rows[len(rows)-1]), " "); !strings.HasPrefix(bar, first+" ") {
 				t.Errorf("%s: the bar is %q, want first %q", lang, bar, first)
 			}
 			r.fits(80, 24)
@@ -55,13 +56,16 @@ func TestWayToTheOtherTab(t *testing.T) {
 		r.shows(tt.filter+" 12", tt.cancel)
 		r.keys("esc") // only the filter
 		r.shows("› say 12")
-		r.keys("end")
+		r.keys("ctrl+end")
 		looks(tt.consoleTabs, tt.away)
 
-		r.click(tt.away)
+		r.click("Shift+Tab")
+		if !r.m.tabbing {
+			t.Errorf("%s: a click on Shift+Tab does not go to the tabs", lang)
+		}
 		r.keys("1")
 		looks(tt.summaryTabs, tt.here)
-		r.click(tt.here)
+		r.click(strings.Fields(tt.consoleTabs)[1])
 		r.shows("› say 12")
 		r.click(strings.Fields(tt.consoleTabs)[0])
 		looks(tt.summaryTabs, tt.here)
@@ -71,8 +75,10 @@ func TestWayToTheOtherTab(t *testing.T) {
 	}
 }
 
-// It is kept for completing commands.
+// Tab never takes the focus anywhere: it only completes commands, in the Console. Here
+// the service has none yet, which is said.
 func TestTabDoesNothing(t *testing.T) {
+	t.Parallel()
 	// Without its text and with it, as some terminals send it.
 	tabs := []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyTab, Text: "\t"}}
 	r := newRig(t, newService(), "en", 80, 24)
@@ -82,12 +88,19 @@ func TestTabDoesNothing(t *testing.T) {
 			r.keys(where)
 			r.types("say ")
 		}
-		r.idle(5 * time.Millisecond)
+		r.consoleSettled()
 		before, tab := r.text(), r.m.screen
 		for _, k := range tabs {
 			r.send(k)
 		}
-		if r.m.screen != tab || r.text() != before {
+		if where == "2" {
+			r.shows("Commands cannot be completed yet")
+			before = r.text()
+			for _, k := range tabs { // said once
+				r.send(k)
+			}
+		}
+		if r.m.screen != tab || r.m.tabbing != (tab == summary) || r.text() != before {
 			t.Errorf("after %q it was\n%s\nand is\n%s", where, before, r.text())
 		}
 	}
@@ -97,6 +110,7 @@ func TestTabDoesNothing(t *testing.T) {
 }
 
 func TestPastedTab(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, newService(), "en", 80, 24)
 	r.shows("● Running")
 	r.send(tea.PasteMsg{Content: "a\tb\t"})
@@ -111,6 +125,7 @@ func TestPastedTab(t *testing.T) {
 }
 
 func TestWaitingText(t *testing.T) {
+	t.Parallel()
 	for lang, want := range map[string]string{"en": "This updates by itself once it is solved.", "es": "Esto se actualizará solo en cuanto se resuelva."} {
 		s := newService()
 		s.err = api.ErrNoDaemon
@@ -120,10 +135,11 @@ func TestWaitingText(t *testing.T) {
 
 // The way to see the whole log again is said.
 func TestEscClearsTheFilter(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("家", 60)
 	for lang, tt := range map[string]struct{ clear, cancel, apply, title, level, none, how, running, live string }{
-		"en": {"Esc clear filter", "Esc cancel", "↵ apply", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
-		"es": {"Esc quitar filtro", "Esc cancelar", "↵ aplicar", "filtro: ", "WARN o más grave", "Ninguna línea coincide con el filtro.", "Esc lo quita.", "● En marcha", "Consola · en vivo"},
+		"en": {"Esc clear filter", "Esc cancel", "Enter apply", "filter: ", "WARN or worse", "No line matches the filter.", "Esc clears it.", "● Running", "Console · live"},
+		"es": {"Esc quitar filtro", "Esc cancelar", "Enter aplicar", "filtro: ", "WARN o más grave", "Ninguna línea coincide con el filtro.", "Esc lo quita.", "● En marcha", "Consola · en vivo"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)
@@ -135,7 +151,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 		first := func(want string) {
 			t.Helper()
 			rows := strings.Split(r.text(), "\n")
-			if bar := rows[len(rows)-1]; !strings.HasPrefix(bar, " "+want+" ") || !strings.Contains(bar, "^C ") {
+			if bar := strings.Join(strings.Fields(rows[len(rows)-1]), " "); !strings.HasPrefix(bar, want+" ") || !strings.Contains(bar, "Ctrl+C ") {
 				t.Errorf("%s: the bar is %q, want first %q, and how to leave", lang, bar, want)
 			}
 			r.fits(80, 24)
@@ -147,7 +163,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 			if strings.Contains(title(), tt.title) || !r.m.console.log.live {
 				t.Errorf("%s: %s", lang, r.text())
 			}
-			first("Shift+Tab")
+			first(map[string]string{"en": "Enter send Ctrl+F filter", "es": "Enter enviar Ctrl+F filtrar"}[lang])
 		}
 		filter := func(text string) {
 			r.keys("ctrl+f", "ctrl+u")
@@ -158,13 +174,13 @@ func TestEscClearsTheFilter(t *testing.T) {
 		filter("00012")
 		r.shows("line 000129.", tt.live+" · "+tt.title+"«00012»")
 		r.hides("line 000499.")
-		first(tt.clear)
+		first(map[string]string{"en": "Enter send ", "es": "Enter enviar "}[lang] + tt.clear)
 		r.keys("esc")
 		whole()
 
 		r.keys("ctrl+l")
 		r.shows(tt.title+tt.level, tt.none+" "+tt.how)
-		first(tt.clear)
+		first(map[string]string{"en": "Enter send ", "es": "Enter enviar "}[lang] + tt.clear)
 		filter("00012")
 		r.shows(tt.title + tt.level + " · «00012»")
 		r.keys("ctrl+f") // the line is open: Esc is about it
@@ -196,6 +212,7 @@ func TestEscClearsTheFilter(t *testing.T) {
 
 // The console can be the first tab. Everything is as when it is opened later.
 func TestStartInTheConsole(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("hello there"))
 	r := newRigOn(t, s, "en", 80, 24, console)
@@ -222,7 +239,7 @@ func TestStartInTheConsole(t *testing.T) {
 			close(status)
 		}
 		r.shows("No permission")
-		r.idle(20 * time.Millisecond)
+		r.idle(20 * time.Millisecond) // that the reason does not come twice
 		if n := strings.Count(r.text(), "sudo usermod"); n != 1 {
 			t.Fatalf("the reason is there %d times\n%s", n, r.text())
 		}
@@ -237,6 +254,7 @@ func TestStartInTheConsole(t *testing.T) {
 // Whoever writes 2 and more letters on the Summary, without a pause, is writing: the
 // letters are not for the Console that the 2 opens.
 func TestWhatIsWrittenWithTheTwoIsNotForTheConsole(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, newService(), "en", 80, 24)
 	r.m.t.typing = 300 * time.Millisecond
 	r.until("there is a status", func() bool { return r.m.online() })
@@ -256,6 +274,7 @@ func TestWhatIsWrittenWithTheTwoIsNotForTheConsole(t *testing.T) {
 // Somebody slower, who writes a word with the 2 and ends it with Enter, sends nothing: not
 // what was left written in the Console before, either. After a pause, Enter sends.
 func TestASlowTypistSendsNothingByAccident(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRigOn(t, s, "en", 80, 24, console)
 	r.m.t.typing = 300 * time.Millisecond
@@ -268,7 +287,7 @@ func TestASlowTypistSendsNothingByAccident(t *testing.T) {
 		r.pass(250 * time.Millisecond)
 		r.keys(k)
 	}
-	r.idle(20 * time.Millisecond)
+	r.idle(20 * time.Millisecond) // that nothing is sent
 	if n := s.called("command say hi"); n != 0 || r.m.screen != console || r.m.console.input.Value() != "say hi" {
 		t.Fatalf("%d sent, screen %v, it has %q", n, r.m.screen, r.m.console.input.Value())
 	}

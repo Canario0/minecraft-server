@@ -3,12 +3,14 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
@@ -25,9 +27,9 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
-	"github.com/Canario0/minecraft-server/internal/fabric"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -60,6 +62,22 @@ func TestMain(m *testing.M) {
 	}
 	if err == nil {
 		err = os.WriteFile(filepath.Join(dir, "release"), []byte("JAVA_VERSION=\"25.0.1\"\n"), 0o644)
+	}
+	// Once for all, so that the tests can run at the same time. Each server has its own
+	// mode, in its fake.env.
+	if err == nil {
+		err = os.Setenv("JAVA_HOME", javaHome)
+	}
+	if err == nil { // what its report generator writes
+		var fixtures string
+		if fixtures, err = filepath.Abs(filepath.Join("..", "complete", "testdata")); err == nil {
+			err = os.Setenv("FAKE_FIXTURES", fixtures)
+		}
+	}
+	for _, v := range []string{"FAKE_MODE", "FAKE_DELAY", "FAKE_ORPHAN_LIFE", "FAKE_REPORTS", "NOTIFY_SOCKET"} {
+		if err == nil {
+			err = os.Unsetenv(v)
+		}
 	}
 	code := 1
 	if err != nil {
@@ -97,6 +115,7 @@ type machine struct {
 	game *game // once there is a server; nobody plays in it
 	// prepare, if set, changes the daemon before it serves.
 	prepare func(*daemon)
+	fakeEnv string // see fake
 }
 
 func newMachine(t *testing.T) *machine {
@@ -105,10 +124,6 @@ func newMachine(t *testing.T) *machine {
 	root, err := os.MkdirTemp("", "mc")
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(root) })
-	t.Setenv("JAVA_HOME", javaHome)
-	t.Setenv("FAKE_MODE", "")
-	t.Setenv("FAKE_DELAY", "")
-	t.Setenv("NOTIFY_SOCKET", "")
 	m := &machine{t: t, down: newDownloads(t), log: filepath.Join(root, "log"), p: paths.Paths{
 		ServerDir: filepath.Join(root, "server"), Config: filepath.Join(root, "etc", "config.toml"),
 		StateDir: filepath.Join(root, "state"), Socket: filepath.Join(root, "run", "s"),
@@ -117,12 +132,31 @@ func newMachine(t *testing.T) *machine {
 	must(t, err)
 	t.Cleanup(func() { f.Close() })
 	m.o = options{
-		uid: 1000, fabric: m.down, stderr: f, now: time.Now, poll: time.Millisecond,
+		uid: 1000, loaders: m.down, stderr: f, now: time.Now, poll: time.Millisecond,
 		quiet: 300 * time.Millisecond, maxReply: 3 * time.Second, restartDelay: time.Hour,
 		account: account{uid: os.Getuid()}, scanEvery: time.Hour, recheck: time.Hour, notice: time.Hour, recount: 10 * time.Millisecond,
 		killSeen: 10 * time.Second,
+		// Whatever this machine has free now, the commands are learnt.
+		freeMemory: func() (uint64, bool) { return 8 << 30, true },
 	}
 	return m
+}
+
+// fake says how the fake server behaves from its next start: its mode and FAKE_DELAY. They
+// go to fake.env in the folder of the server, or there once it is installed.
+func (m *machine) fake(mode, delay string) {
+	m.t.Helper()
+	m.fakeEnv = "FAKE_MODE=" + mode + "\nFAKE_DELAY=" + delay + "\n"
+	if _, err := os.Stat(m.p.ServerDir); err == nil {
+		m.writeFake()
+	}
+}
+
+func (m *machine) writeFake() {
+	m.t.Helper()
+	if m.fakeEnv != "" {
+		must(m.t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte(m.fakeEnv), 0o644))
+	}
 }
 
 func (m *machine) logged() string {
@@ -135,11 +169,14 @@ func (m *machine) logged() string {
 // install puts a finished server in place, as an earlier setup would.
 func (m *machine) install() {
 	m.t.Helper()
-	r, err := m.down.Resolve(m.t.Context(), "26.3")
+	l, err := m.down.Get("fabric")
 	must(m.t, err)
-	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, r, nil)
+	r, err := l.Resolve(m.t.Context(), "26.3", loader.Stable)
 	must(m.t, err)
-	must(m.t, instance.ApplyBaseline(m.p.ServerDir))
+	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, l, r, nil)
+	must(m.t, err)
+	must(m.t, instance.ApplyBaseline(m.p.ServerDir, false, false))
+	m.writeFake()
 	m.game = m.play()
 	m.gameAt(m.game.addr)
 }
@@ -193,7 +230,15 @@ func (r *running) Kill(ctx context.Context, o api.KillOptions) error {
 
 func (m *machine) boot() *running {
 	m.t.Helper()
-	d, err := open(m.p, "1.2.3", m.o, nil)
+	var d *daemon
+	var err error
+	// A process that another test is starting holds a copy of the lock of a service that
+	// has just ended, between its fork and its exec.
+	eventually(m.t, "the lock", func() bool {
+		d, err = open(m.p, "1.2.3", m.o, nil)
+		msgs := api.Messages(err)
+		return len(msgs) == 0 || msgs[0].Key != "daemon.locked"
+	})
 	must(m.t, err)
 	if m.prepare != nil {
 		m.prepare(d)
@@ -304,6 +349,7 @@ func me(t *testing.T) string {
 	return strconv.Itoa(os.Getuid())
 }
 
+// In series: the umask belongs to the whole process.
 func TestSocketPermissions(t *testing.T) {
 	for _, umask := range []int{0, 0o077} {
 		m := newMachine(t)
@@ -320,6 +366,7 @@ func TestSocketPermissions(t *testing.T) {
 }
 
 // Whoever manages to connect must find the final permissions.
+// In series: the umask belongs to the whole process.
 func TestSocketIsNeverOpenToOthers(t *testing.T) {
 	old := syscall.Umask(0)
 	defer syscall.Umask(old)
@@ -347,6 +394,7 @@ func TestSocketIsNeverOpenToOthers(t *testing.T) {
 }
 
 func TestExistingSocketFolderIsKept(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	dir := filepath.Dir(m.p.Socket)
 	must(t, os.Mkdir(dir, 0o755))
@@ -357,6 +405,7 @@ func TestExistingSocketFolderIsKept(t *testing.T) {
 }
 
 func TestStaleSocketIsReplaced(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	must(t, os.MkdirAll(filepath.Dir(m.p.Socket), 0o755))
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: m.p.Socket})
@@ -367,12 +416,14 @@ func TestStaleSocketIsReplaced(t *testing.T) {
 }
 
 func TestNotASocketIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	for name, create := range map[string]func(path string) error{
 		"file":   func(p string) error { return os.WriteFile(p, []byte("mine"), 0o644) },
 		"folder": func(p string) error { return os.Mkdir(p, 0o755) },
 		"link":   func(p string) error { return os.Symlink("elsewhere", p) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			must(t, os.MkdirAll(filepath.Dir(m.p.Socket), 0o755))
 			must(t, create(m.p.Socket))
@@ -386,6 +437,7 @@ func TestNotASocketIsLeftAlone(t *testing.T) {
 }
 
 func TestSecondDaemonRefuses(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	first := m.boot()
 	second := *m
@@ -402,6 +454,7 @@ func TestSecondDaemonRefuses(t *testing.T) {
 }
 
 func TestRefusesRoot(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.uid = 0
 	err := run(t.Context(), m.p, "1", m.o)
@@ -415,6 +468,7 @@ func TestRefusesRoot(t *testing.T) {
 }
 
 func TestPeerUserRecorded(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	r := m.boot()
@@ -446,6 +500,7 @@ func TestPeerUserRecorded(t *testing.T) {
 }
 
 func TestCommandCollectsReply(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.maxReply = time.Hour // only the silence can end it
 	m.install()
@@ -461,6 +516,7 @@ func TestCommandCollectsReply(t *testing.T) {
 }
 
 func TestCommandEndsWithoutSilence(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.quiet, m.o.maxReply = time.Hour, 50*time.Millisecond
 	m.install()
@@ -475,6 +531,7 @@ func TestCommandEndsWithoutSilence(t *testing.T) {
 }
 
 func TestCommandRejected(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.saveState(stoppedNow(t))
@@ -505,6 +562,7 @@ func stoppedNow(t *testing.T) func(*state.State) {
 
 // A stop of a Minecraft that is not running says so, and nobody has stopped it.
 func TestStopWhenStopped(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.saveState(stoppedNow(t))
@@ -525,6 +583,7 @@ func TestStopWhenStopped(t *testing.T) {
 }
 
 func TestAutoStart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	r := m.boot()
@@ -540,6 +599,7 @@ func TestAutoStart(t *testing.T) {
 }
 
 func TestUnconfigured(t *testing.T) {
+	t.Parallel()
 	r := newMachine(t).boot()
 	st := r.status()
 	if st.Configured || st.Phase != "stopped" || st.Reason.Key != "" || len(st.Warnings) != 0 {
@@ -555,19 +615,21 @@ func TestUnconfigured(t *testing.T) {
 }
 
 func TestFailedStartKeepsTheService(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	t.Setenv("FAKE_MODE", "port-in-use")
+	m.fake("port-in-use", "")
 	r := m.boot()
 	if st := r.until("failed"); st.Reason.Key != "supervisor.port_in_use" {
 		t.Errorf("%+v", st)
 	}
 	wantKey(t, r.Start(t.Context()), "supervisor.port_in_use")
-	t.Setenv("FAKE_MODE", "")
+	m.fake("", "")
 	must(t, r.Start(t.Context()))
 }
 
 func TestBrokenManifestIsShown(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte(`{"loader": "fabric"}`), 0o644))
@@ -579,6 +641,7 @@ func TestBrokenManifestIsShown(t *testing.T) {
 }
 
 func TestInvalidConfigStillStarts(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.writeConfig("[server]\nmemory = \"lots\"\n")
@@ -599,6 +662,7 @@ func TestInvalidConfigStillStarts(t *testing.T) {
 }
 
 func TestConfigChangesApplyAtNextStart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.writeConfig("[server]\nmemory = \"3G\"\n")
@@ -621,6 +685,7 @@ func launched(m *machine) bool {
 }
 
 func TestPropertiesBeforeEveryLaunch(t *testing.T) {
+	t.Parallel()
 	t.Run("missing", func(t *testing.T) {
 		m := newMachine(t)
 		m.install()
@@ -664,7 +729,7 @@ func waiting(t *testing.T) (*machine, *running, chan error) {
 	m := newMachine(t)
 	m.install()
 	m.saveState(stoppedNow(t))
-	t.Setenv("FAKE_MODE", "crash-early")
+	m.fake("crash-early", "")
 	r := m.boot()
 	started := make(chan error, 1)
 	go func() { started <- r.Start(t.Context()) }()
@@ -673,6 +738,7 @@ func waiting(t *testing.T) (*machine, *running, chan error) {
 }
 
 func TestOneChangeAtATime(t *testing.T) {
+	t.Parallel()
 	m, r, started := waiting(t)
 	wantKey(t, r.Start(t.Context()), "daemon.busy_start")
 	wantKey(t, r.Restart(t.Context(), api.StopOptions{}), "daemon.busy_start")
@@ -689,11 +755,12 @@ func TestOneChangeAtATime(t *testing.T) {
 	if !m.state().Get().StoppedOnPurpose {
 		t.Error("the stop was not remembered")
 	}
-	t.Setenv("FAKE_MODE", "")
+	m.fake("", "")
 	must(t, r.Start(t.Context()))
 }
 
 func TestKillDuringStart(t *testing.T) {
+	t.Parallel()
 	_, r, started := waiting(t)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started}) // it waits to start again, without Java
 	if err != nil || k.Outcome != api.Crashed {
@@ -729,8 +796,9 @@ func releaseDuring(release chan struct{}) {
 // A force right after a crash, noticed or not, leaves Minecraft stopped: the crash counts
 // and the history says who kept it stopped.
 func TestForceAfterACrash(t *testing.T) {
+	t.Parallel()
 	for _, known := range []bool{false, true} {
-		t.Run(fmt.Sprint(known), func(t *testing.T) { forceAfterACrash(t, known) })
+		t.Run(fmt.Sprint(known), func(t *testing.T) { t.Parallel(); forceAfterACrash(t, known) })
 	}
 }
 
@@ -763,6 +831,7 @@ func forceAfterACrash(t *testing.T, known bool) {
 // When Java is not seen to end in time, nobody is told that it was or was not forced:
 // it is not known, and the history says so.
 func TestKillThatIsNotSeen(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	_, release := m.holdExit(true)
@@ -783,8 +852,9 @@ func TestKillThatIsNotSeen(t *testing.T) {
 // A force that replaces a restart keeps Minecraft stopped also if Java had just ended by
 // itself, noticed or not, and the history says who did it.
 func TestForceAfterTheRestartsJavaEnded(t *testing.T) {
+	t.Parallel()
 	for _, known := range []bool{false, true} {
-		t.Run(fmt.Sprint(known), func(t *testing.T) { forceAfterTheRestartsJavaEnded(t, known) })
+		t.Run(fmt.Sprint(known), func(t *testing.T) { t.Parallel(); forceAfterTheRestartsJavaEnded(t, known) })
 	}
 }
 
@@ -796,7 +866,11 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	r.until("running")
 	restarted := make(chan error, 1)
 	go func() { restarted <- r.Restart(t.Context(), api.StopOptions{Now: true}) }()
-	<-exited
+	select {
+	case <-exited:
+	case err := <-restarted:
+		t.Fatalf("the restart ended before Java did: %v", err)
+	}
 	releaseDuring(release)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
 	if err != nil || k.Outcome != api.Ended {
@@ -809,9 +883,64 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	}
 }
 
+// A force between the halves of a restart finds no Java to end: it says that Minecraft had
+// ended, keeps it stopped, and the restart launches nothing.
+func TestKillBetweenRestartHalves(t *testing.T) {
+	t.Parallel()
+	m, r := warned(t, forEver)
+	m.fake("slow", "2s") // a launch would be seen starting
+	seen := r.status().Started
+	op, err := r.d.ops.begin(opRestart, asker{user: "luis"})
+	must(t, err)
+	must(t, r.d.sup.HaltThen(op.ctx, func() { r.d.record("luis", opRestart, "") }))
+	launched := filepath.Join(m.p.ServerDir, "inherited.txt") // every Java writes it
+	must(t, os.Remove(launched))
+	ended := make(chan error, 1)
+	go func() {
+		defer r.d.ops.end(op)
+		<-op.ctx.Done()
+		ended <- r.d.outcome(op, r.d.startAgain(op, nil))
+	}()
+	t.Cleanup(func() { op.cancel(nil) })
+	if st := r.status(); st.Phase != "stopped" || st.Operation == nil || st.Operation.Name != opRestart {
+		t.Fatalf("not between the halves: %+v", st)
+	}
+
+	in, err := json.Marshal(api.KillOptions{Started: seen})
+	must(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://mcsctl/v1/kill", bytes.NewReader(in))
+	must(t, err)
+	req.Header.Set("Mcsctl-Protocol", strconv.Itoa(api.Protocol))
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", m.p.Socket)
+	}}
+	resp, err := tr.RoundTrip(req)
+	must(t, err)
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	must(t, err)
+	if got := strings.TrimSpace(string(body)); resp.StatusCode != http.StatusOK || got != `{"outcome":"ended"}` {
+		t.Errorf("%d %s", resp.StatusCode, got)
+	}
+
+	wantKey(t, <-ended, "daemon.replaced")
+	r.free()
+	st := r.status()
+	if st.Phase != "stopped" || !st.Started.Equal(seen) && !st.Started.IsZero() || !m.state().Get().StoppedOnPurpose {
+		t.Errorf("%+v", st)
+	}
+	if h := st.History; len(h) != 2 || h[0].Action != opStop || h[0].User != me(t) || h[1].Action != opRestart {
+		t.Errorf("%+v", h)
+	}
+	if _, err := os.Stat(launched); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Java was launched again: %v", err)
+	}
+}
+
 // While the service shuts down, a force that finds a crash keeps nothing stopped: Minecraft
 // starts at the next boot, and the history does not say otherwise.
 func TestForceAfterACrashWhileTheServiceShutsDown(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	exited, release := m.holdExit(true)
@@ -838,10 +967,10 @@ func TestForceAfterACrashWhileTheServiceShutsDown(t *testing.T) {
 
 // A restart that is refused because the service is shutting down is not in the history.
 func TestRestartWhileTheServiceShutsDown(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	t.Setenv("FAKE_MODE", "slow-stop")
-	t.Setenv("FAKE_DELAY", "2s")
+	m.fake("slow-stop", "2s")
 	r := m.boot()
 	r.until("running")
 	go r.d.sup.Shutdown(context.Background())
@@ -853,10 +982,11 @@ func TestRestartWhileTheServiceShutsDown(t *testing.T) {
 }
 
 func TestStopThatTakesTooLong(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
-	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.fake("ignore-stop", "")
 	r := m.boot()
 	r.until("running")
 	restarted := make(chan error, 1)
@@ -891,9 +1021,10 @@ func TestStopThatTakesTooLong(t *testing.T) {
 
 // What a person agrees to is to end one Minecraft, not the one that comes after it.
 func TestForceIsForOneRun(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.fake("ignore-stop", "")
 	r := m.boot()
 	seen := r.until("running")
 	must(t, r.d.sup.Kill())
@@ -923,14 +1054,15 @@ func TestForceIsForOneRun(t *testing.T) {
 
 // In any phase, and it is the same run in all of them. Nobody wants it back.
 func TestForceInEveryPhase(t *testing.T) {
+	t.Parallel()
 	for phase, mode := range map[string]string{"starting": "slow", "running": "", "stopping": "ignore-stop"} {
 		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			m.install()
 			m.saveState(stoppedNow(t))
 			m.o.restartDelay = 50 * time.Millisecond
-			t.Setenv("FAKE_MODE", mode)
-			t.Setenv("FAKE_DELAY", "2s") // of mode slow, or that phase would be too short to be seen
+			m.fake(mode, "2s") // of mode slow, or that phase would be too short to be seen
 			r := m.boot()
 			started := make(chan error, 1)
 			go func() { started <- r.Start(t.Context()) }()
@@ -962,9 +1094,10 @@ func TestForceInEveryPhase(t *testing.T) {
 }
 
 func TestStopDuringRestartWins(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.fake("ignore-stop", "")
 	r := m.boot()
 	r.until("running")
 	restarted, stopped := make(chan error, 1), make(chan error, 1)
@@ -977,7 +1110,7 @@ func TestStopDuringRestartWins(t *testing.T) {
 	wantKey(t, <-restarted, "daemon.replaced")
 	// At once: the service could die before Minecraft ends.
 	eventually(t, "the stop is remembered", func() bool { return m.state().Get().StoppedOnPurpose })
-	must(t, syscall.Kill(r.d.sup.Snapshot().PID, syscall.SIGTERM))
+	kill(t, r.d.sup.Snapshot().PID, syscall.SIGTERM)
 	must(t, <-stopped)
 	if st := r.status(); st.Phase != "stopped" {
 		t.Errorf("%+v", st)
@@ -985,22 +1118,24 @@ func TestStopDuringRestartWins(t *testing.T) {
 }
 
 func TestRestartWithAFailedSecondHalf(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	r := m.boot()
 	r.until("running")
-	t.Setenv("FAKE_MODE", "port-in-use")
+	m.fake("port-in-use", "")
 	wantKey(t, r.Restart(t.Context(), api.StopOptions{}), "supervisor.port_in_use")
 	if m.state().Get().StoppedOnPurpose {
 		t.Error("a restart was remembered as a stop")
 	}
 	r.shutdown()
-	t.Setenv("FAKE_MODE", "")
+	m.fake("", "")
 	m.boot().until("running")
 }
 
 // A stop can come at any moment of a start, and it must win.
 func TestStopWinsOverStart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.saveState(stoppedNow(t))
@@ -1029,6 +1164,7 @@ func TestStopWinsOverStart(t *testing.T) {
 }
 
 func TestShutdownSavesAndStartsNextTime(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	r := m.boot()
@@ -1048,9 +1184,10 @@ func TestShutdownSavesAndStartsNextTime(t *testing.T) {
 
 // Whoever asked for a restart wants the server to run in the end.
 func TestShutdownDuringRestart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	t.Setenv("FAKE_MODE", "ignore-stop")
+	m.fake("ignore-stop", "")
 	r := m.boot()
 	r.until("running")
 	restarted := make(chan error, 1)
@@ -1058,21 +1195,33 @@ func TestShutdownDuringRestart(t *testing.T) {
 	r.until("stopping")
 	r.shutdown()
 	wantKey(t, <-restarted, "supervisor.shutting_down")
-	t.Setenv("FAKE_MODE", "")
+	m.fake("", "")
 	m.boot().until("running")
 }
 
 func TestShutdownAnswersWhoeverWaits(t *testing.T) {
+	t.Parallel()
 	_, r, started := waiting(t)
 	r.shutdown()
 	wantKey(t, <-started, "supervisor.shutting_down")
 }
 
+// The start can see that the server stopped before it sees why: it was cut short.
+func TestACutStartSaysWhy(t *testing.T) {
+	r := newMachine(t).boot()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(supervisor.ErrShuttingDown)
+	op := &operation{name: opStart, ctx: ctx}
+	wantKey(t, r.d.outcome(op, supervisor.ErrStartCancelled), "supervisor.shutting_down")
+	r.shutdown()
+}
+
 func TestShutdownDoesNotWaitForever(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
-	t.Setenv("FAKE_MODE", "ignore-all")
+	m.fake("ignore-all", "")
 	r := m.boot()
 	r.until("running")
 	r.shutdown()
@@ -1081,6 +1230,7 @@ func TestShutdownDoesNotWaitForever(t *testing.T) {
 	}
 }
 
+// In series: NOTIFY_SOCKET is in the environment of the process.
 func TestNotify(t *testing.T) {
 	names := []string{""}
 	if runtime.GOOS == "linux" {
@@ -1133,12 +1283,12 @@ func TestNotify(t *testing.T) {
 // The limit is shorter than what the world needs, and at the end of this one there is a
 // SIGKILL.
 func TestShutdownGivesMoreTimeThanAStop(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
 	m.o.leastToSave = leastToSave
-	t.Setenv("FAKE_MODE", "slow-stop")
-	t.Setenv("FAKE_DELAY", "2s")
+	m.fake("slow-stop", "2s")
 	r := m.boot()
 	r.until("running")
 	r.shutdown()
@@ -1151,6 +1301,7 @@ func TestShutdownGivesMoreTimeThanAStop(t *testing.T) {
 }
 
 func TestPanicInHandlerKeepsServer(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	var explode atomic.Bool
@@ -1184,6 +1335,7 @@ func TestPanicInHandlerKeepsServer(t *testing.T) {
 	}
 }
 
+// In series: it counts the files and goroutines of the whole process.
 func TestNothingIsLeftOpen(t *testing.T) {
 	m := newMachine(t)
 	m.install()
@@ -1217,6 +1369,7 @@ func (m *machine) changes() []string {
 }
 
 func TestLogHasCrashAndRestart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.restartDelay = time.Millisecond
 	m.install()
@@ -1254,6 +1407,7 @@ func (w slowLog) Write(p []byte) (int, error) {
 }
 
 func TestLogHasTheEndOfAShutdown(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	r := m.boot()
@@ -1266,6 +1420,7 @@ func TestLogHasTheEndOfAShutdown(t *testing.T) {
 }
 
 func TestChangeIsOneLine(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	d := &daemon{log: newLog(&out)}
 	d.logChange(supervisor.Snapshot{Phase: supervisor.Failed, Reason: message("supervisor.mods", "a\nb\x1b[2J")})
@@ -1275,6 +1430,7 @@ func TestChangeIsOneLine(t *testing.T) {
 }
 
 func TestNothingForgesTheLog(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	l := newLog(&out)
 	l.Printf("failed: %s", "x\nstop by root\r\x1b[31m\u009b\u2028\u202e")
@@ -1285,9 +1441,9 @@ func TestNothingForgesTheLog(t *testing.T) {
 
 	// Through an operation, with the name of a mod.
 	m := newMachine(t)
-	m.o.fabric = installer{m.down, func(fabric.Release) error {
+	m.o.loaders = installer{m.down, func(loader.Release) error {
 		os.Remove(filepath.Join(m.p.ServerDir, "mcsctl.json"))
-		return &fabric.Error{Msg: message("fabric.io", "x\nstop by root", "y")}
+		return &loader.Error{Msg: message("loader.io", "x\nstop by root", "y")}
 	}}
 	if _, err := m.boot().setup(request()); err == nil {
 		t.Error("no error")
@@ -1298,6 +1454,7 @@ func TestNothingForgesTheLog(t *testing.T) {
 }
 
 func TestCancelledOperationsAreExplainedInTheLog(t *testing.T) {
+	t.Parallel()
 	m, r, started := waiting(t)
 	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	<-started
@@ -1307,6 +1464,7 @@ func TestCancelledOperationsAreExplainedInTheLog(t *testing.T) {
 }
 
 func TestProblemsAtStartAreLogged(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
@@ -1335,6 +1493,7 @@ func TestProblemsAtStartAreLogged(t *testing.T) {
 }
 
 func TestNothingToReportAtStart(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	must(t, os.MkdirAll(filepath.Dir(m.p.Config), 0o755))
 	m.boot().status()
@@ -1344,6 +1503,7 @@ func TestNothingToReportAtStart(t *testing.T) {
 }
 
 func TestAPIServesAgainAfterAPanic(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	var explode atomic.Bool
@@ -1374,6 +1534,7 @@ func TestAPIServesAgainAfterAPanic(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, config, state string
 		want                []string
@@ -1406,6 +1567,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestMemorySizes(t *testing.T) {
+	t.Parallel()
 	for total, want := range map[uint64]string{
 		0: "1G", 1 << 30: "1G", 3 << 30: "1G", 4 << 30: "2G", 8 << 30: "6G", 16 << 30: "14G",
 		3<<30 + 512<<20 + 12345: "1536M",
@@ -1426,6 +1588,7 @@ func TestMemorySizes(t *testing.T) {
 }
 
 func TestLongCommandsAreCutInHistory(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.install()
 	r := m.boot()
@@ -1442,11 +1605,54 @@ func message(key string, args ...string) i18n.Message { return i18n.Message{Key:
 
 // The file cannot be followed yet, so only the first look can tell.
 func TestConfigProblemWithoutAFolderIsLogged(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	must(t, os.MkdirAll(m.p.StateDir, 0o755))
 	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("x = 1\n"), 0o644))
 	m.boot().status()
 	if !strings.Contains(m.logged(), "using defaults") {
 		t.Errorf("log:\n%s", m.logged())
+	}
+}
+
+func TestCommandRepliesLeaveOutWhatMinecraftSaysByItself(t *testing.T) {
+	t.Parallel()
+	for _, paper := range []bool{false, true} {
+		m := newMachine(t)
+		if paper {
+			m.installPaper()
+		} else {
+			m.install()
+		}
+		r := m.boot()
+		r.until("running")
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		lines, err := r.Command(ctx, "noisy Added Canario0 to the whitelist")
+		must(t, err)
+		if len(lines) != 1 || !strings.HasSuffix(lines[0], "]: Added Canario0 to the whitelist") {
+			t.Errorf("paper %v: got %q", paper, lines)
+		}
+		// Better nothing than something that is not the answer.
+		lines, err = r.Command(ctx, "noise")
+		cancel()
+		must(t, err)
+		if len(lines) != 0 {
+			t.Errorf("paper %v: got %q", paper, lines)
+		}
+	}
+}
+
+// A stack trace of another thread is not in the reply, and the lines that follow a line
+// of the answer are.
+func TestCommandRepliesLeaveOutAStackTraceOfAnotherThread(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	lines, err := r.Command(t.Context(), "trace Made Ana a server operator")
+	must(t, err)
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], "]: Made Ana a server operator") || lines[1] != "and a second line of it" {
+		t.Errorf("got %q", lines)
 	}
 }

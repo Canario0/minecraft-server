@@ -11,6 +11,7 @@ import (
 )
 
 func TestFocusOnTheTabs(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 100)...)
 	for _, place := range [][]string{{"1"}, {"2"}, {"2", "ctrl+f"}, {"2", "shift+up"}} {
@@ -34,14 +35,22 @@ func TestFocusOnTheTabs(t *testing.T) {
 					t.Errorf("%v: the cursor is at %+v; reversed is %q", place, c, r.reversed())
 				}
 			}
-			names := []string{"1 Summary", "2 Console"}
+			// The state of the server is the last of them. Nothing goes round, and Shift+Tab
+			// goes nowhere from the first zone.
+			names := []string{"1 Summary", "2 Console", "3 Settings", "● Running ▾"}
 			marked(names[at])
-			for i, key := range []string{"right", "right", "right", "left", "left", "shift+tab", "shift+tab", "shift+tab"} {
+			at4 := int(at)
+			for _, key := range []string{"right", "right", "right", "right", "left", "left", "left", "left", "right", "shift+tab", "shift+tab"} {
 				r.keys(key)
-				marked(names[(int(at)+i+1)%2])
+				switch key {
+				case "left":
+					at4 = max(0, at4-1)
+				case "right":
+					at4 = min(3, at4+1)
+				}
+				marked(names[at4])
 			}
-			r.keys("shift+tab")
-			for _, key := range []string{"x", "s", "r", "q", "a", "m", "3", "0", "9", "up", "down", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+t", "shift+up"} {
+			for _, key := range []string{"x", "s", "r", "q", "a", "m", "4", "0", "9", "up", "down", "pgup", "end", "ctrl+f", "ctrl+l", "shift+up", "shift+tab"} {
 				r.keys(key)
 			}
 			r.send(tea.PasteMsg{Content: "2\nsay hello\n"})
@@ -54,15 +63,15 @@ func TestFocusOnTheTabs(t *testing.T) {
 				t.Errorf("%v: it was\n%s\nand is\n%s", place, was, now)
 			}
 			r.keys("shift+tab", "1")
-			if r.m.tabbing || r.m.screen != summary {
-				t.Error("1 does not open the summary")
+			if !r.m.tabbing || r.m.screen != summary {
+				t.Error("1 does not open the summary, with the focus on the tabs")
 			}
 			r.keys("shift+tab", "right", "enter")
 			if r.m.tabbing || r.m.screen != console || r.m.View().Cursor == nil {
 				t.Error("Enter does not open the console")
 			}
-			r.keys("enter", "enter") // held down: nothing is sent
-			r.idle(3 * time.Millisecond)
+			r.keys("enter", "enter")     // held down: nothing is sent
+			r.idle(3 * time.Millisecond) // that nothing is sent: no event says so
 			if n := len(s.sent()); n != 0 {
 				t.Fatalf("it sends %q", s.sent())
 			}
@@ -79,6 +88,7 @@ func TestFocusOnTheTabs(t *testing.T) {
 
 // Esc undoes one step each time, the bar says which, and it never takes away what is written.
 func TestEsc(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string][]string{
 		"en": {"cancel", "back", "newest", "clear filter"},
 		"es": {"cancelar", "volver", "lo último", "quitar filtro"},
@@ -134,14 +144,15 @@ func TestEsc(t *testing.T) {
 }
 
 func TestNoticeOfNewLines(t *testing.T) {
+	t.Parallel()
 	for lang, tt := range map[string]struct{ many, one, below string }{
 		"en": {"↓ 24 new lines · Esc", "↓ 1 new line · Esc", "↓ 5 lines below · Esc"},
 		"es": {"↓ 24 líneas nuevas · Esc", "↓ 1 línea nueva · Esc", "↓ 5 líneas más abajo · Esc"},
 	} {
 		for what, back := range map[string]func(*rig){
-			"Esc":     func(r *rig) { r.keys("esc") },
-			"End":     func(r *rig) { r.keys("end") },
-			"a click": func(r *rig) { r.click(tt.many) },
+			"Esc":      func(r *rig) { r.keys("esc") },
+			"Ctrl+End": func(r *rig) { r.keys("ctrl+end") },
+			"a click":  func(r *rig) { r.click(tt.many) },
 			"scrolling": func(r *rig) {
 				for range 10 {
 					r.keys("shift+down")
@@ -186,13 +197,14 @@ func TestNoticeOfNewLines(t *testing.T) {
 	r := newRigOn(t, s, "en", 80, 24, console)
 	r.shows("line 000099.")
 	r.keys("shift+up", "ctrl+f")
-	r.shows("5 lines below · End")
-	r.keys("end")
+	r.shows("5 lines below · Ctrl+End")
+	r.keys("ctrl+end")
 	r.hides("below")
 }
 
 // The log, the filter and what is being written of each tab are as they were.
 func TestTabsKeepTheirState(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 300)...)
 	r := newRigOn(t, s, "en", 80, 24, console)
@@ -219,43 +231,72 @@ func TestTabsKeepTheirState(t *testing.T) {
 	}
 }
 
-// The least important keys are the ones that go when there is no room.
+// The least important keys are the ones that go when there is no room. What is written,
+// which has the focus, and how to leave always stay; the filter, the tabs and the server
+// go last, and at 80 columns there is room for them.
 func TestBarOfTheConsole(t *testing.T) {
+	t.Parallel()
 	for lang, all := range map[string][]string{
-		"en": {"Shift+Tab tabs", "Shift+↑↓ scroll", "↑ previous", "^F filter", "^S server", "^C quit", "^L level", "^T mouse: on"},
-		"es": {"Shift+Tab pestañas", "Shift+↑↓ mover", "↑ anterior", "^F filtrar", "^S servidor", "^C salir", "^L nivel", "^T ratón: sí"},
+		"en": {"Enter send", "Ctrl+F filter", "Shift+Tab tabs", "Shift+↑↓ scroll", "↑ previous", "Ctrl+L level", "Ctrl+T mouse: on", "Ctrl+S server", "Ctrl+C quit"},
+		"es": {"Enter enviar", "Ctrl+F filtrar", "Shift+Tab pestañas", "Shift+↑↓ mover", "↑ anterior", "Ctrl+L nivel", "Ctrl+T ratón: sí", "Ctrl+S servidor", "Ctrl+C salir"},
 	} {
-		most, wide := 0, 0
-		for w := minWidth; w <= 130; w++ {
+		stays := []string{all[0], all[1], all[2], all[7], all[8]}
+		most := 0
+		for w := minWidth; w <= 140; w++ {
 			r := newRigOn(t, newService(), lang, w, 24, console)
 			rows := strings.Split(r.text(), "\n")
-			// The first ones that fit, and how to leave, which always stays.
-			bar, n := strings.TrimSpace(rows[len(rows)-1]), 0
-			for _, h := range all {
-				if strings.Contains(bar, h) {
-					n++
+			bar := strings.Join(strings.Fields(rows[len(rows)-1]), " ")
+			// Where nothing else fits, Enter, Ctrl+C and Shift+Tab are their keys alone.
+			bare := map[string]string{"Enter": all[0], "Shift+Tab": all[2], "Ctrl+C": all[8]}
+			words := strings.Fields(bar)
+			for i, word := range words {
+				if full, ok := bare[word]; ok && (i+1 == len(words) || strings.ContainsAny(words[i+1], "+↑↓") || words[i+1] == "Enter") {
+					words[i] = full
 				}
 			}
-			want := slices.Clone(all[:max(n-1, 0)])
-			if n <= 6 {
-				want = append(want, all[5])
-			} else {
-				want = all[:n]
+			bar = strings.Join(words, " ")
+			// Those that stay, if they fit, and the first of the others that fit.
+			var want []string
+			others := 0
+			for _, h := range all {
+				if strings.Contains(bar, h) && !slices.Contains(stays, h) {
+					others++
+				}
 			}
-			if got := strings.Join(strings.Fields(bar), " "); got != strings.Join(want, " ") {
-				t.Errorf("%s %d: %q", lang, w, bar)
+			seen := 0
+			for _, h := range all {
+				if slices.Contains(stays, h) {
+					if strings.Contains(bar, h) {
+						want = append(want, h)
+					}
+					continue
+				}
+				if seen < others {
+					want = append(want, h)
+					seen++
+				}
 			}
-			room := w
-			if w >= 60 {
-				room -= 2 // the margins
+			if got := strings.Join(want, " "); got != bar {
+				t.Errorf("%s %d: %q, want %q", lang, w, bar, got)
 			}
-			if n < most && room >= wide || w == 80 && n < 6 {
-				t.Errorf("%s: %d keys in %d columns, %q", lang, n, w, bar)
+			if !strings.HasSuffix(bar, all[8]) || w >= 30 && !strings.HasPrefix(bar, all[0]) {
+				t.Errorf("%s %d: no focus or no way to leave in %q", lang, w, bar)
 			}
-			most, wide = n, room
+			n := strings.Count(bar, "Ctrl+") + strings.Count(bar, "Shift+") + strings.Count(bar, "↑ ") + strings.Count(bar, "Enter ")
+			if w >= 80 {
+				for _, h := range stays {
+					if !strings.Contains(bar, h) {
+						t.Errorf("%s %d: no %s in %q", lang, w, h, bar)
+					}
+				}
+			}
+			if n < most && w != 60 { // from 60 there is a margin at each side
+				t.Errorf("%s %d: fewer keys than with less room: %q", lang, w, bar)
+			}
+			most = n
 			r.fits(w, 24)
 		}
-		if most != len(all) {
+		if most < len(all) {
 			t.Errorf("%s: only %d keys", lang, most)
 		}
 	}
@@ -263,13 +304,13 @@ func TestBarOfTheConsole(t *testing.T) {
 	s := newService()
 	s.say(numbered(0, 100)...)
 	for click, want := range map[string]func(m *model) bool{
-		"Shift+Tab":   func(m *model) bool { return m.tabbing },
-		"Shift+↑↓":    func(m *model) bool { return !m.console.log.live },
-		"^F filter":   func(m *model) bool { return m.console.filtering },
-		"^S server":   func(m *model) bool { return m.popup != nil },
-		"● Running ▾": func(m *model) bool { return m.popup != nil },
+		"Shift+Tab":     func(m *model) bool { return m.tabbing },
+		"Shift+↑↓":      func(m *model) bool { return !m.console.log.live },
+		"Ctrl+F filter": func(m *model) bool { return m.console.filtering },
+		"Ctrl+S server": func(m *model) bool { return m.popup != nil },
+		"● Running ▾":   func(m *model) bool { return m.popup != nil },
 	} {
-		r := newRigOn(t, s, "en", 80, 24, console)
+		r := newRigOn(t, s, "en", 140, 24, console) // with room for all of them
 		r.shows("line 000099.", "● Running")
 		r.click(click)
 		if !want(r.m) {
@@ -280,6 +321,7 @@ func TestBarOfTheConsole(t *testing.T) {
 
 // What is pressed is what was seen, although the focus goes away from the tabs.
 func TestClicksWithTheFocusOnTheTabs(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 100)...)
 	for _, lang := range []string{"en", "es"} {
@@ -293,8 +335,8 @@ func TestClicksWithTheFocusOnTheTabs(t *testing.T) {
 				r.up(x, z.y)
 				m := r.m
 				ok := map[action]bool{
-					leaveTabs: !m.tabbing && m.screen == console, nextTab: m.tabbing && m.chosen == summary, enterTab: !m.tabbing && m.screen == console,
-					openSummary: m.screen == summary && !m.tabbing, openConsole: m.screen == console && !m.tabbing,
+					leaveTabs: !m.tabbing && m.screen == console, nextTab: m.tabbing && m.chosen == settingsTab, enterTab: !m.tabbing && m.screen == console,
+					openSummary: m.screen == summary && m.tabbing, toggleMouse: !m.mouse && m.tabbing, openConsole: m.screen == console && !m.tabbing, openSettings: m.screen == settingsTab && !m.tabbing,
 					openMenu: m.popup != nil, quit: m.left, none: !m.tabbing && m.screen == console,
 				}
 				if !ok[z.do] || m.console.filtering || z.do != openMenu && m.popup != nil {
@@ -314,6 +356,7 @@ func (r *rig) zonesOfTabs() []zone {
 
 // Without colours the keys of the bar are told from their words only by the space between.
 func TestBarWithoutColours(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 100)...)
 	for _, lang := range []string{"en", "es"} {
@@ -323,7 +366,7 @@ func TestBarWithoutColours(t *testing.T) {
 				r.send(tea.ColorProfileMsg{Profile: profile})
 				r.shows("▾")
 				r.keys(place...)
-				r.idle(5 * time.Millisecond)
+				r.consoleSettled()
 				var bar []zone
 				for _, z := range r.m.base().zones {
 					if z.y == r.m.height-1 {
@@ -344,16 +387,17 @@ func TestBarWithoutColours(t *testing.T) {
 }
 
 // Every key that is shown comes from the keymaps, so that it is always the one that works.
+// In series, before the others: it changes the keymaps of everybody.
 func TestKeysAreShownFromTheKeymaps(t *testing.T) {
-	maps := []*keymap{&popupKeys, &tabKeys, &consoleKeys, &summaryKeys}
+	maps := []*keymap{&popupKeys, &tabKeys, &consoleKeys, &everywhereKeys, &settingsKeys, &setupKeys}
 	saved := make([]keymap, len(maps))
 	for i, k := range maps {
 		saved[i] = slices.Clone(*k)
 		for j := range *k {
 			b := &(*k)[j]
 			b.shown = map[string]string{
-				"left": "<", "right": ">", "up": "^", "down": "v", "shift+up": "S^", "shift+down": "Sv", "1": "one", "2": "two",
-			}[b.key] + map[bool]string{true: b.shown}[b.key != "left" && b.key != "right" && b.key != "up" && b.key != "down" && b.key != "shift+up" && b.key != "shift+down" && b.key != "1" && b.key != "2"]
+				"left": "<", "right": ">", "up": "^", "down": "v", "shift+up": "S^", "shift+down": "Sv", "1": "one", "2": "two", "3": "three",
+			}[b.key] + map[bool]string{true: b.shown}[b.key != "left" && b.key != "right" && b.key != "up" && b.key != "down" && b.key != "shift+up" && b.key != "shift+down" && b.key != "1" && b.key != "2" && b.key != "3"]
 		}
 	}
 	defer func() {
@@ -368,14 +412,15 @@ func TestKeysAreShownFromTheKeymaps(t *testing.T) {
 	r.keys("2")
 	r.shows("S^v scroll")
 	r.keys("shift+tab")
-	r.shows("<> choose", "one-two go straight in")
+	r.shows("<> choose", "one-three go straight in")
 	r.keys("ctrl+s")
 	r.shows("^v choose")
 	r.keys("esc", "esc")
 	r.leaves()
-	r.keys("s")
-	r.shows("Stop Minecraft?", "<> choose", "one-two tabs")
-	for _, old := range []string{"←", "→", "↑", "↓", "1-2"} {
+	r.shows("one-three go straight in")
+	r.ask("stop")
+	r.shows("Stop Minecraft?", "<> choose")
+	for _, old := range []string{"←", "→", "↑", "↓", "1-3"} {
 		if strings.Contains(r.text(), old) {
 			t.Errorf("%s is written somewhere else\n%s", old, r.text())
 		}

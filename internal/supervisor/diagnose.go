@@ -21,6 +21,14 @@ var (
 		`(?:This crash report has been saved to: (.*)|We were unable to save this crash report to disk\.|Uncaught exception in server thread)$`)
 )
 
+// loginLine is a player logging in. The name, before the address, has no spaces,
+// brackets or angle brackets, so chat cannot pass for it. An address of IPv6 has brackets.
+var loginLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: [^\s\[\]<>]+\[.*\] logged in with entity id \d+ at \(`)
+
+// IsLogin reports whether a line of Minecraft's log or console, with the thread as in
+// the log, says that a player logged in.
+func IsLogin(line string) bool { return loginLine.MatchString(line) }
+
 var stopLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: Saving (players|worlds)$`)
 
 // stopStep returns the step that a line announces, or nothing. Minecraft 26.4 does not say
@@ -39,6 +47,23 @@ func stopStep(line string) StopStep {
 }
 
 func isDone(line string) bool { return doneLine.MatchString(line) }
+
+// paperLine is the prefix of Paper's console, which leaves out the thread that
+// its log keeps.
+var paperLine = regexp.MustCompile(`^\[(\d{2}:\d{2}:\d{2}) (INFO|WARN|ERROR)\]: `)
+
+// FromPaper gives a line of Paper's console the prefix that it has in the log,
+// as if it came from the server thread, so that the rules above apply to it as
+// they are: only lines anchored on what Minecraft itself says count. A plugin
+// could still print one of those, but plugins are code that the owner installed;
+// players cannot, as Paper prefixes what they say. Other lines are left alone.
+func FromPaper(line string) string {
+	m := paperLine.FindStringSubmatchIndex(line)
+	if m == nil {
+		return line
+	}
+	return "[" + line[m[2]:m[3]] + "] [Server thread/" + line[m[4]:m[5]] + "]: " + line[m[1]:]
+}
 
 const (
 	maxModLines = 3

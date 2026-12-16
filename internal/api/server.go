@@ -7,21 +7,27 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 )
 
 const (
-	maxBody       = 64 << 10
+	// maxBody holds the biggest config.toml even when each of its bytes is one that
+	// JSON writes in six, such as a control character, with room for the rest.
+	maxBody       = 6*config.MaxFile + 16<<10
 	maxHeaders    = 16 << 10
 	headerTimeout = 10 * time.Second
 	bodyTimeout   = 10 * time.Second
@@ -44,8 +50,34 @@ type Backend interface {
 	// names.
 	Kill(user string, o KillOptions) (Killed, error)
 	Command(user, line string) ([]string, error)
+	// Completion returns what completes the commands of the installed game, or nil
+	// while there is none.
+	Completion() *complete.Data
+	// KnownPlayers returns the names of the whitelist and of the players that the
+	// server has seen, which a command line can complete.
+	KnownPlayers() []string
+	// Settings returns the value of each setting of settings.Catalog.
+	Settings() (Settings, error)
+	// SetSetting saves a value. It fails with ErrSettingsChanged if the file is not
+	// the one of ch.Revision.
+	SetSetting(user string, ch SettingChange) error
+	// SetSettings saves all the values of ch, or none. A value that is not valid is
+	// an Error with the setting in Keys; it fails with ErrSettingsChanged if a file
+	// that would change is not the one of its revision.
+	SetSettings(user string, ch SettingsChanges) error
+	// SettingsFile returns the content of SettingsConfig or SettingsProperties.
+	SettingsFile(name string) (SettingsFile, error)
+	// SaveSettingsFile replaces the content of one, if it is valid. It fails with
+	// ErrSettingsChanged if the file is not the one of f.Revision.
+	SaveSettingsFile(user string, f SettingsFile) error
 	// Setup calls on from its own goroutine only. ctx ends if the client leaves.
 	Setup(ctx context.Context, user string, r SetupRequest, on func(Progress)) error
+	// SetupOptions and SetupPlan only read what the loaders publish. An empty loader
+	// is the first one, and an empty version the newest. ctx ends if the client leaves.
+	SetupOptions(ctx context.Context, loader string, unstable bool) (SetupOptions, error)
+	SetupPlan(ctx context.Context, loader, version string, unstable bool) (SetupPlan, error)
+	// SetupVersions has all the versions of which SetupOptions has the newest.
+	SetupVersions(ctx context.Context, loader string, unstable bool) (SetupVersions, error)
 	// These are the functions of package logs: Matching, or Before if q is zero,
 	// FollowUntil and Search. ctx ends if the client leaves or the server shuts
 	// down. Follow only returns nil when there will be no more lines.
@@ -76,6 +108,7 @@ type streamed struct {
 
 type errorResponse struct {
 	Errors []i18n.Message `json:"errors"`
+	Keys   []string       `json:"keys,omitempty"` // see Error
 }
 
 // NewServer returns the server of the API, for a Unix socket. It has no limit on
@@ -115,24 +148,31 @@ type request struct {
 	body []byte
 }
 
-type route struct {
-	method string
-	serve  func(*handler, *response, *request) error
-}
+// route serves a path, with a function for each method.
+type route map[string]func(*handler, *response, *request) error
 
 var routes = map[string]route{
-	"/v1/status":  {"GET", (*handler).status},
-	"/v1/start":   {"POST", action(Backend.Start)},
-	"/v1/stop":    {"POST", stopping(Backend.Stop)},
-	"/v1/restart": {"POST", stopping(Backend.Restart)},
-	"/v1/cancel":  {"POST", (*handler).cancel},
-	"/v1/kill":    {"POST", (*handler).kill},
-	"/v1/command": {"POST", (*handler).command},
-	"/v1/setup":   {"POST", (*handler).setup},
+	"/v1/status":        {"GET": (*handler).status},
+	"/v1/start":         {"POST": action(Backend.Start)},
+	"/v1/stop":          {"POST": stopping(Backend.Stop)},
+	"/v1/restart":       {"POST": stopping(Backend.Restart)},
+	"/v1/cancel":        {"POST": (*handler).cancel},
+	"/v1/kill":          {"POST": (*handler).kill},
+	"/v1/command":       {"POST": (*handler).command},
+	"/v1/completion":    {"GET": (*handler).completion},
+	"/v1/players/known": {"GET": (*handler).knownPlayers},
+	"/v1/setup":         {"POST": (*handler).setup},
 
-	"/v1/logs":        {"GET", (*handler).logs},
-	"/v1/logs/follow": {"GET", (*handler).follow},
-	"/v1/logs/search": {"GET", (*handler).search},
+	"/v1/setup/options":  {"GET": (*handler).setupOptions},
+	"/v1/setup/plan":     {"GET": (*handler).setupPlan},
+	"/v1/setup/versions": {"GET": (*handler).setupVersions},
+	"/v1/settings":       {"GET": (*handler).settings, "POST": (*handler).setSetting},
+	"/v1/settings/batch": {"POST": (*handler).setSettings},
+	"/v1/settings/file":  {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
+
+	"/v1/logs":        {"GET": (*handler).logs},
+	"/v1/logs/follow": {"GET": (*handler).follow},
+	"/v1/logs/search": {"GET": (*handler).search},
 }
 
 // response remembers whether the answer has begun.
@@ -201,8 +241,9 @@ func (h *handler) route(w *response, r *http.Request) error {
 	if !ok {
 		return Fail(http.StatusNotFound, "api.not_found", r.URL.Path)
 	}
-	if r.Method != rt.method {
-		w.Header().Set("Allow", rt.method)
+	serve, ok := rt[r.Method]
+	if !ok {
+		w.Header().Set("Allow", strings.Join(slices.Sorted(maps.Keys(rt)), ", "))
 		return Fail(http.StatusMethodNotAllowed, "api.method", r.URL.Path, r.Method)
 	}
 	who, ok := r.Context().Value(peerKey{}).(peer)
@@ -214,7 +255,7 @@ func (h *handler) route(w *response, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return rt.serve(h, w, &request{Request: r, user: accountName(who.uid), body: body})
+	return serve(h, w, &request{Request: r, user: accountName(who.uid), body: body})
 }
 
 func (h *handler) readBody(w *response, r *http.Request) ([]byte, error) {
@@ -249,12 +290,13 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func writeError(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
 	var e *Error
+	var keys []string
 	if errors.As(err, &e) {
-		code = e.Code
+		code, keys = e.Code, e.Keys
 	} else if translatable(err) {
 		code = http.StatusConflict
 	}
-	writeJSON(w, code, errorResponse{Errors: Messages(err)})
+	writeJSON(w, code, errorResponse{Errors: Messages(err), Keys: keys})
 }
 
 func action(do func(Backend, string) error) func(*handler, *response, *request) error {
@@ -331,6 +373,78 @@ func (h *handler) command(w *response, r *request) error {
 	return nil
 }
 
+func (h *handler) completion(w *response, r *request) error {
+	data := h.b.Completion()
+	if data == nil {
+		return Fail(http.StatusNotFound, "api.no_completion")
+	}
+	writeJSON(w, http.StatusOK, Completion{Data: data})
+	return nil
+}
+
+func (h *handler) knownPlayers(w *response, r *request) error {
+	writeJSON(w, http.StatusOK, KnownPlayers{Names: append([]string{}, h.b.KnownPlayers()...)})
+	return nil
+}
+
+func (h *handler) settings(w *response, r *request) error {
+	s, err := h.b.Settings()
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, s)
+	return nil
+}
+
+func (h *handler) setSetting(w *response, r *request) error {
+	var ch SettingChange
+	if err := r.decode(&ch); err != nil {
+		return err
+	}
+	if err := h.b.SetSetting(r.user, ch); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *handler) setSettings(w *response, r *request) error {
+	var ch SettingsChanges
+	if err := r.decode(&ch); err != nil {
+		return err
+	}
+	if err := h.b.SetSettings(r.user, ch); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *handler) settingsFile(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	f, err := h.b.SettingsFile(v.Get("name"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, f)
+	return nil
+}
+
+func (h *handler) saveSettingsFile(w *response, r *request) error {
+	var f SettingsFile
+	if err := r.decode(&f); err != nil {
+		return err
+	}
+	if err := h.b.SaveSettingsFile(r.user, f); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (h *handler) setup(w *response, r *request) error {
 	var req SetupRequest
 	if err := r.decode(&req); err != nil {
@@ -355,6 +469,45 @@ func (h *handler) setup(w *response, r *request) error {
 	if err == nil {
 		send(Progress{Done: true})
 	}
+	return nil
+}
+
+func (h *handler) setupOptions(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	o, err := h.b.SetupOptions(r.Context(), v.Get("loader"), v.Get("unstable") == "1")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, o)
+	return nil
+}
+
+func (h *handler) setupVersions(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	o, err := h.b.SetupVersions(r.Context(), v.Get("loader"), v.Get("unstable") == "1")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, o)
+	return nil
+}
+
+func (h *handler) setupPlan(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	p, err := h.b.SetupPlan(r.Context(), v.Get("loader"), v.Get("version"), v.Get("unstable") == "1")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, p)
 	return nil
 }
 

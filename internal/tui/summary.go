@@ -1,30 +1,16 @@
 package tui
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
-
-func (m *model) summaryHints() []hint {
-	hints := append(m.escapeHint(), hint{summaryKeys.span(openSummary, openConsole), m.p.T("tui.tabs"), openConsole})
-	o := m.offer()
-	if o.start {
-		hints = append(hints, summaryKeys.hint(askStart, m.p.T("tui.start")))
-	}
-	if o.restart {
-		hints = append(hints, summaryKeys.hint(askRestart, m.p.T("tui.restart")))
-	}
-	if o.stop {
-		hints = append(hints, summaryKeys.hint(askStop, m.p.T("tui.stop")))
-	}
-	return append(hints, everywhereKeys.hint(openMenu, m.p.T("tui.server")),
-		summaryKeys.hint(toggleMouse, m.mouseLabel()), summaryKeys.hint(quit, m.p.T("tui.quit")))
-}
 
 func (m *model) mouseLabel() string {
 	if m.mouse {
@@ -36,29 +22,39 @@ func (m *model) mouseLabel() string {
 // summary is the first tab: whether it works, who is there and what there is to do.
 func (m *model) summary(w, h int) (title string, b block) {
 	if !m.online() {
-		return "mcsctl", m.problem(w)
+		return "mcsctl", m.fitted(m.problem(w), h)
 	}
 	title = "mcsctl"
 	if m.st.Configured {
 		title = present.Server(m.st)
 	}
 	m.head(&b, w)
-	if len(m.st.Warnings) > 0 {
+	if len(m.st.Warnings) > 0 || len(m.st.Pending) > 0 {
 		b.add("", m.look.bold.Render(m.p.T("tui.pending")))
+		if n := len(m.st.Pending); n > 0 {
+			text := m.p.T("tui.restart_waiting.one")
+			if n > 1 {
+				text = m.p.T("tui.restart_waiting.many", strconv.Itoa(n))
+			}
+			m.marked(&b, m.look.cyan.Render("i"), text, w)
+		}
 		for _, warning := range m.st.Warnings {
 			m.marked(&b, m.look.yellow.Render("!"), plain(m.p.M(warning)), w)
 		}
-	}
-	if len(b.rows) > h {
-		b.crop(h - 1)
-		b.add(m.look.dim.Render("…"))
-		return title, b
 	}
 	if room := min(h-len(b.rows)-2, len(m.st.History)); room > 0 {
 		b.add("", m.look.bold.Render(m.p.T("tui.latest")))
 		m.events(&b, m.st.History[:room], w)
 	}
-	return title, b
+	// What does not fit moves with ↑↓ and PgUp/PgDn, as it says.
+	return title, m.fitted(b, h)
+}
+
+// fitted is the part of the summary that is seen in h rows: what does not fit moves with
+// ↑↓ and PgUp/PgDn, as the bar says.
+func (m *model) fitted(b block, h int) block {
+	m.summaryRows, m.summaryMore = h, len(b.rows) > h
+	return m.scroll(b, h, &m.summaryTop, false)
 }
 
 // marked adds a paragraph with something before its first row.
@@ -155,6 +151,14 @@ func (m *model) when(at time.Time) string {
 }
 
 func (m *model) event(e state.Event) string {
+	text := m.happened(e)
+	if e.Count > 1 { // the same, again and again (see state.Repeat)
+		text += " ×" + strconv.Itoa(e.Count)
+	}
+	return text
+}
+
+func (m *model) happened(e state.Event) string {
 	user, detail := plain(e.User), plain(e.Detail)
 	key := "tui.did." + e.Action
 	switch e.Action {
@@ -172,6 +176,20 @@ func (m *model) event(e state.Event) string {
 		return m.p.T(key, user)
 	case "start", "restart", "setup":
 		return m.p.T(key, user)
+	case "setting":
+		return m.p.T(key, user, detail)
+	case "setting_failed":
+		// Why is said in the language of the person, where the service kept it so.
+		if setting, why, ok := failedSetting(e.Detail); ok {
+			detail = plain(setting) + ": " + plain(m.p.M(i18n.Message{Key: "error.other", Args: []string{why}}))
+		}
+		return m.p.T(key, user, detail)
+	case "setting_game", "settings_undone", "settings_left", "settings_kept":
+		return m.p.T(key, detail)
+	case "settings_file":
+		if name, ok := map[string]string{api.SettingsConfig: "config.toml", api.SettingsProperties: "server.properties"}[e.Detail]; ok {
+			return m.p.T(key, user, name)
+		}
 	case "cancel":
 		if e.Detail == "stop" || e.Detail == "restart" {
 			return m.p.T(key+"_"+e.Detail, user)
@@ -198,4 +216,16 @@ func (m *model) problem(w int) (b block) {
 		b.add(m.look.dim.Render(row))
 	}
 	return b
+}
+
+// failedSetting cuts the detail of a failed setting, key=value: why, into its
+// setting and why. A value may hold ": ", but the why the service keeps begins
+// with the mark of an embedded message, which JSON never leaves raw, so the cut is
+// at the last ": " before that mark. Entries kept before the mark was used are cut
+// at the first ": ".
+func failedSetting(detail string) (setting, why string, ok bool) {
+	if i := strings.LastIndex(detail, ": "+i18n.EmbedMark); i >= 0 {
+		return detail[:i], detail[i+2:], true
+	}
+	return strings.Cut(detail, ": ")
 }

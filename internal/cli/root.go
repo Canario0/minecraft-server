@@ -18,6 +18,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/paths"
+	"github.com/Canario0/minecraft-server/internal/tui"
 )
 
 // Execute runs the command in the arguments of the process and returns its exit
@@ -99,14 +100,14 @@ func (a *app) root() *cobra.Command {
 		Use: "mcsctl", Short: a.text.T("cli.root"), Version: a.version,
 		SilenceErrors: true, SilenceUsage: true,
 		Long:              a.text.T("cli.interface") + "\n\n" + a.text.T("cli.copying"),
-		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
-		Args:              cobra.ArbitraryArgs, // so that unknown commands get here
+		CompletionOptions: cobra.CompletionOptions{HiddenDefaultCmd: true}, // for the package
+		Args:              cobra.ArbitraryArgs,                             // so that unknown commands get here
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return fail("cli.unknown", args[0])
 			}
 			if a.hasScreen() {
-				return a.tui(cmd.Context(), false)
+				return a.tui(cmd.Context(), tui.Options{})
 			}
 			return cmd.Help()
 		},
@@ -129,7 +130,7 @@ func (a *app) root() *cobra.Command {
 			return cmd.Help()
 		},
 	})
-	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd(), a.console(), a.logs(), a.status())
+	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd(), a.console(), a.logs(), a.status(), a.config(), a.packageNote())
 	return root
 }
 

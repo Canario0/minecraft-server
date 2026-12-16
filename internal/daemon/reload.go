@@ -62,11 +62,16 @@ type handover struct {
 	Report   string           `json:"report,omitempty"`
 	GaveUp   bool             `json:"gave_up,omitempty"`
 	TermedAt time.Time        `json:"termed_at,omitzero"`
+	// Login is always there, also when it is zero: without it, the other one is of a
+	// version that did not say it.
+	Login *time.Time `json:"login"`
 
 	Heap      uint64 `json:"heap"` // see daemon for these
 	GameAddr  string `json:"game_addr"`
 	OwesList  bool   `json:"owes_list,omitempty"`
 	Recovered bool   `json:"recovered,omitempty"`
+	// The folder of the service that it began with, which may be gone.
+	Folder *folderID `json:"folder,omitempty"`
 }
 
 // payload describes this service. parts can have only its Snapshot and PID, to ask
@@ -77,8 +82,9 @@ func (d *daemon) payload(parts supervisor.Parts) (handoff.Payload, error) {
 	data, err := json.Marshal(handover{
 		Format: handoverFormat, Version: d.version,
 		Phase: s.Phase, Since: s.Since, Started: s.Started, Reason: s.Reason, Cut: parts.Cut, Crashed: parts.Crashed, Report: parts.Report,
-		GaveUp: parts.GaveUp, TermedAt: parts.TermedAt,
+		GaveUp: parts.GaveUp, TermedAt: parts.TermedAt, Login: &parts.Login,
 		Heap: d.heap.Load(), GameAddr: addr, OwesList: d.owesList(runOf(s)), Recovered: d.recovered,
+		Folder: d.folder.id(),
 	})
 	return handoff.Payload{ChildPID: parts.PID, Pending: parts.Pending, Data: data}, err
 }
@@ -228,6 +234,10 @@ func (d *daemon) handOver(ctx context.Context) error {
 
 	d.handing.Store(true)
 	defer d.handing.Store(false)
+	// The Java of the report generator would go on in the new process, with nobody to
+	// wait for it.
+	d.stopLearning()
+	defer d.learnAgain()
 	resume, err := d.quiet(ctx)
 	if err != nil {
 		return err
@@ -280,11 +290,15 @@ func notUsable(binary string, err error) error {
 	var exit *exec.ExitError
 	var check *handoff.CheckError
 	var e *api.Error
+	var details []string // for the log
 	switch {
 	case errors.Is(err, handoff.ErrNoAnswer):
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_no_answer", handoff.CheckTimeout.String())
 	case errors.Is(err, handoff.ErrRefused):
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_refused")
+	case errors.Is(err, handoff.ErrTooBig): // the sizes go to the log
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_too_big")
+		details = append(details, err.Error())
 	case errors.As(err, &exit):
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_exit", strconv.Itoa(exit.ExitCode()))
 	case errors.Is(err, fs.ErrNotExist):
@@ -293,14 +307,18 @@ func notUsable(binary string, err error) error {
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_not_allowed", binary)
 	case errors.Is(err, syscall.ENOEXEC):
 		e = api.Fail(http.StatusInternalServerError, "daemon.reload_other_machine", binary)
-	default: // in the words of the system
-		e = api.Fail(http.StatusInternalServerError, "daemon.reload_failed", err.Error())
+	default: // what the system said goes to the log
+		e = api.Fail(http.StatusInternalServerError, "daemon.reload_failed", i18n.Known(err))
+		details = append(details, err.Error())
 	}
 	if !errors.As(err, &check) {
+		if len(details) > 0 {
+			return &detailed{err: e, detail: strings.Join(details, "; ")}
+		}
 		return e
 	}
 	// The details of a check go to the log, and the rest to the person.
-	var said, details []string
+	var said []string
 	for line := range strings.Lines(check.Output) {
 		if detail, ok := strings.CutPrefix(line, detailsMark); ok {
 			details = append(details, strings.TrimSpace(detail))
@@ -317,8 +335,10 @@ func notUsable(binary string, err error) error {
 	return e
 }
 
+// cannotPrepare tells the person why in their words, and the log what the system said.
 func cannotPrepare(err error) error {
-	return api.Fail(http.StatusInternalServerError, "daemon.reload_prepare", err.Error())
+	e := api.Fail(http.StatusInternalServerError, "daemon.reload_prepare", i18n.Known(err))
+	return &detailed{err: e, detail: err.Error()}
 }
 
 func sameBinary(a, b os.FileInfo) bool {
@@ -392,14 +412,28 @@ func takeOver(ctx context.Context, p paths.Paths, version string, o options, in 
 		l.Printf("cannot take over, so Minecraft will stop: %s", english(err))
 		got.closeListener() // or the clients would wait for an answer
 		abandon(l, in.ChildPID, files[fileStdout], timeToSave(p))
-		in.Guard.Dismiss()
+		dismiss(l, in.Guard)
 		for _, f := range files { // the lock too, now that Minecraft has ended
 			f.Close()
 		}
 		return err
 	}
-	in.Guard.Dismiss()
+	dismiss(l, in.Guard)
 	return d.serve(ctx)
+}
+
+// dismiss ends the guard of a change, if there is one, and leaves in the log that it has
+// ended: it lives too short a time to be seen otherwise. Not as ", PID", which says
+// what Minecraft is in the log.
+func dismiss(l *log.Logger, g *handoff.Guard) {
+	if g == nil {
+		return
+	}
+	if err := g.Dismiss(); err != nil {
+		l.Printf("cannot collect the guard of the change (PID %d): %v", g.PID(), err)
+		return
+	}
+	l.Printf("the guard of the change has ended (PID %d)", g.PID())
 }
 
 // abandon makes Minecraft save and exit, and waits for it.
@@ -464,10 +498,17 @@ type inherited struct {
 	socket  *net.UnixListener // from listener
 }
 
-func (in *inherited) parts() supervisor.Parts {
+// parts is what the supervisor goes on from. now is when: if the other one did not say
+// when a player last logged in, it may have been a moment ago, and a stop warns them as
+// if it had been now. That costs at most a warning when nobody plays.
+func (in *inherited) parts(now time.Time) supervisor.Parts {
+	login := now
+	if in.Login != nil {
+		login = *in.Login
+	}
 	return supervisor.Parts{
 		PID: in.payload.ChildPID, Stdin: in.files[fileStdin], Stdout: in.files[fileStdout], Pending: in.payload.Pending,
-		Cut: in.Cut, Crashed: in.Crashed, Report: in.Report, GaveUp: in.GaveUp, TermedAt: in.TermedAt,
+		Cut: in.Cut, Crashed: in.Crashed, Report: in.Report, GaveUp: in.GaveUp, TermedAt: in.TermedAt, Login: login,
 		Snapshot: supervisor.Snapshot{Phase: in.Phase, Since: in.Since, Started: in.Started, Reason: in.Reason, PID: in.payload.ChildPID},
 	}
 }

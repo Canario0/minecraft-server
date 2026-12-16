@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -21,7 +23,11 @@ func (d *daemon) Status(players bool) api.Status {
 		Phase: string(snap.Phase), Since: snap.Since, Started: snap.Started, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
 		Warnings: d.warnings(), History: d.state.Get().History, PlayersAsked: players,
-		Operation: op, StopStep: string(snap.StopStep),
+		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(),
+	}
+	folders := d.foldersNow()
+	if folders.server != nil {
+		st.Warnings = append(st.Warnings, *folders.server)
 	}
 	if since := d.overdue.Load(); since != nil {
 		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)
@@ -31,13 +37,40 @@ func (d *daemon) Status(players bool) api.Status {
 	}
 	if snap.PID != 0 {
 		st.MaxHeapBytes = d.heap.Load()
+		if d.javaUpdated(snap.PID) {
+			st.Warnings = append(st.Warnings, i18n.Message{Key: "daemon.java_updated"})
+		}
+	}
+	// Halfway, the files of a setup would look like another server, or one without
+	// settings, or a broken manifest. It is what it found when it began, with the
+	// operation shown.
+	// So is half a manifest that an interrupted setup left.
+	creating := d.creating.Load()
+	setup, _, setupErr := d.foundSetup()
+	if folders.gone != nil {
+		setup, setupErr = "", folders.gone
 	}
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	switch {
 	case err == nil:
 		st.Configured, st.Loader, st.GameVersion = true, m.Loader, m.GameVersion
-	case !errors.Is(err, os.ErrNotExist) && st.Reason.Key == "":
+	case errors.Is(err, os.ErrNotExist), creating, setup == api.SetupInterrupted:
+	case st.Reason.Key == "":
 		st.Reason = api.Messages(err)[0]
+	default: // Minecraft has its own reason, and this one must be seen too
+		if msg := api.Messages(err)[0]; msg.Key != st.Reason.Key || !slices.Equal(msg.Args, st.Reason.Args) {
+			st.Warnings = append(st.Warnings, msg)
+		}
+	}
+	switch {
+	case creating:
+		st.Setup = api.SetupNew
+	case setupErr != nil && st.Reason.Key == "":
+		st.Setup, st.Reason = setup, api.Messages(setupErr)[0]
+	case setupErr != nil: // Minecraft has its own reason
+		st.Setup, st.Warnings = setup, append(st.Warnings, api.Messages(setupErr)[0])
+	default:
+		st.Setup = setup
 	}
 	return st
 }
@@ -56,6 +89,12 @@ func (d *daemon) warnings() []i18n.Message {
 	}
 	if d.recovered {
 		warnings = append(warnings, d.recoveredMessage())
+	}
+	requested := d.state.Get().Requested
+	for _, k := range slices.Sorted(maps.Keys(requested)) {
+		if requested[k].Failed != "" {
+			warnings = append(warnings, notApplied(k, requested[k]))
+		}
 	}
 	if d.o.account.changed {
 		warnings = append(warnings, i18n.Message{Key: "daemon.wrong_user", Args: []string{serviceUser, serviceUser}})

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,12 +17,18 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 const patience = 20 * time.Second
+
+// longTests is whether the tests that take a sample go through all of it instead.
+// make test-linux and CI set MCSCTL_LONG_TESTS=1: a variable, because a flag of go test
+// would fail in the packages that do not define it.
+func longTests() bool { return os.Getenv("MCSCTL_LONG_TESTS") == "1" }
 
 func msg(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
 
@@ -44,7 +51,17 @@ type service struct {
 	outcome string          // what a kill says instead, if it is not empty
 	asked   []api.StopOptions
 	cancels []string
-	epoch   string // the name of the log; the cursors of another one are stale
+	epoch   string         // the name of the log; the cursors of another one are stale
+	tree    *complete.Data // what completes the commands; nil if there is none yet
+	known   []string       // the names of the whitelist and of who has played
+	held    int            // questions for the status that wait now
+	set     *settingsFake  // see settings_test.go
+	// What the onboarding is told: see newSetupService. Each can be nil.
+	options  func(loader string, unstable bool) (api.SetupOptions, error)
+	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options
+	plan     func(loader, version string, unstable bool) (api.SetupPlan, error)
+	progress []api.Progress // what a setup says, before it waits for waits["setup"]
+	setups   []api.SetupRequest
 }
 
 func newService() *service {
@@ -76,6 +93,13 @@ func (s *service) say(lines ...string) {
 			s.log = append(s.log, logs.Line{Text: l, Level: level, At: logs.Cursor{File: s.epoch, Offset: int64(len(s.log) + 1)}})
 		}
 	})
+}
+
+// holding is how many questions for the status wait now.
+func (s *service) holding() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held
 }
 
 func (s *service) all() []string {
@@ -121,12 +145,18 @@ func (s *service) status(players bool) (api.Status, error) {
 	if !players {
 		s.calls = append(s.calls, "status")
 	}
+	if wait != nil && !players {
+		s.held++
+	}
 	s.mu.Unlock()
 	if wait != nil {
 		<-wait
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if wait != nil && !players {
+		s.held--
+	}
 	st := s.st
 	if st.PlayersAsked = players; players {
 		s.calls = append(s.calls, "players")
@@ -169,6 +199,139 @@ func (s *service) Kill(ctx context.Context, o api.KillOptions) (api.Killed, erro
 
 func (s *service) Command(ctx context.Context, line string) ([]string, error) {
 	return nil, s.do(ctx, "command "+line)
+}
+
+func (s *service) Completion(context.Context) (*complete.Data, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "completion")
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.tree, nil
+}
+
+func (s *service) KnownPlayers(context.Context) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "known")
+	if s.err != nil {
+		return nil, s.err
+	}
+	return slices.Clone(s.known), nil
+}
+
+func (s *service) SetupOptions(_ context.Context, loader string, unstable bool) (api.SetupOptions, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, fmt.Sprintf("options %s %v", loader, unstable))
+	options, err := s.options, s.err
+	s.mu.Unlock()
+	if err != nil {
+		return api.SetupOptions{}, err
+	}
+	if options != nil {
+		return options(loader, unstable)
+	}
+	return usualOptions(loader, unstable), nil
+}
+
+func (s *service) SetupVersions(_ context.Context, loader string, unstable bool) (api.SetupVersions, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, fmt.Sprintf("versions %s %v", loader, unstable))
+	versions, options, err := s.versions, s.options, s.err
+	s.mu.Unlock()
+	switch {
+	case err != nil:
+		return api.SetupVersions{}, err
+	case versions != nil:
+		return versions(loader, unstable)
+	case options != nil:
+		o, err := options(loader, unstable)
+		return api.SetupVersions{Loader: o.Loader, Versions: o.Versions}, err
+	}
+	return api.SetupVersions{Loader: loader, Versions: usualOptions(loader, unstable).Versions}, nil
+}
+
+// manyVersions are n versions, newest first, five of each series: 1.<n/5-1>.4 down to
+// 1.0.0. With unstable, each series begins with a test version.
+func manyVersions(n int, unstable bool) []string {
+	var all []string
+	for i := range n {
+		series, v := (n-1-i)/5, 4-i%5
+		if unstable && v == 4 { // as a meta does: the test versions among all the others
+			all = append(all, fmt.Sprintf("1.%d-rc-1", series+1))
+		}
+		all = append(all, fmt.Sprintf("1.%d.%d", series, v))
+	}
+	return all
+}
+
+// withVersions makes s offer n versions of each loader: the first ten with the options,
+// and the rest when they are asked for.
+func withVersions(s *service, n int) {
+	s.options = func(loader string, unstable bool) (api.SetupOptions, error) {
+		o := usualOptions(loader, unstable)
+		all := manyVersions(n, unstable)
+		o.Versions, o.MoreVersions = all[:min(n, api.MaxVersions)], n > api.MaxVersions
+		return o, nil
+	}
+	s.versions = func(loader string, unstable bool) (api.SetupVersions, error) {
+		if loader == "" {
+			loader = "fabric"
+		}
+		return api.SetupVersions{Loader: loader, Versions: manyVersions(n, unstable)}, nil
+	}
+}
+
+// usualOptions are those of a machine with 16 GB and no server.
+func usualOptions(loader string, unstable bool) api.SetupOptions {
+	if loader == "" {
+		loader = "fabric"
+	}
+	versions := []string{"26.3", "26.2", "26.1"}
+	if unstable {
+		versions = []string{"26.4-rc-1", "26.3", "26.2"}
+	}
+	return api.SetupOptions{
+		State: api.SetupNew, Dir: "/var/lib/mcsctl/minecraft", Loaders: []string{"fabric", "paper", "vanilla"}, Loader: loader,
+		Versions: versions, MemoryTotal: 16 << 30, MemoryDefault: "14G",
+	}
+}
+
+func (s *service) SetupPlan(_ context.Context, loader, version string, unstable bool) (api.SetupPlan, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, fmt.Sprintf("plan %s %s %v", loader, version, unstable))
+	plan, err := s.plan, s.err
+	s.mu.Unlock()
+	if err != nil {
+		return api.SetupPlan{}, err
+	}
+	if plan != nil {
+		return plan(loader, version, unstable)
+	}
+	test := strings.Contains(version, "-")
+	if test && !unstable {
+		return api.SetupPlan{}, api.Fail(409, "loader.unstable", version)
+	}
+	return api.SetupPlan{Loader: loader, Version: version, Build: "0.20.1", Unstable: test, JavaMajor: 25, JavaFound: true}, nil
+}
+
+func (s *service) Setup(ctx context.Context, r api.SetupRequest, on func(api.Progress)) error {
+	s.mu.Lock()
+	s.setups = append(s.setups, r)
+	progress := slices.Clone(s.progress)
+	s.mu.Unlock()
+	for _, p := range progress {
+		on(p)
+	}
+	return s.do(ctx, "setup")
+}
+
+// requests are the setups that have been asked for.
+func (s *service) requests() []api.SetupRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.setups)
 }
 
 func (s *service) Logs(ctx context.Context, before *logs.Cursor, n int) (logs.Page, error) {
@@ -249,12 +412,19 @@ type rig struct {
 	t    *testing.T
 	s    *service
 	m    *model
-	msgs chan tea.Msg
+	msgs chan queued
 	mu   sync.Mutex
-	time time.Time
-	quit bool
+	// The commands still running, or whose message is not handled yet, of each
+	// generation: see done.
+	flight   sync.Mutex
+	gen      uint64 // of what the test sends
+	inFlight map[uint64]int
+	time     time.Time
+	quit     bool
 	// copied is what was sent to the clipboard, each time.
 	copied []string
+	// older is where each older page that has come went before.
+	older []logs.Cursor
 }
 
 func newRig(t *testing.T, s *service, lang string, w, h int) *rig {
@@ -264,41 +434,91 @@ func newRig(t *testing.T, s *service, lang string, w, h int) *rig {
 
 func newRigOn(t *testing.T, s *service, lang string, w, h int, first screen) *rig {
 	t.Helper()
-	r := &rig{t: t, s: s, msgs: make(chan tea.Msg), time: time.Now()}
+	return newRigWith(t, s, lang, w, h, Options{Console: first == console})
+}
+
+// newRigWith begins as Run does with o, but always with the mouse.
+func newRigWith(t *testing.T, s *service, lang string, w, h int, o Options) *rig {
+	t.Helper()
+	first := summary
+	if o.Console {
+		first = console
+	}
+	r := &rig{t: t, s: s, msgs: make(chan queued), time: time.Now(), inFlight: map[uint64]int{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	r.m = newModel(ctx, s, i18n.New(lang), true)
+	r.m.wantSetup = o.Setup
 	r.m.now = func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.time }
 	r.m.t.poll, r.m.t.retry, r.m.t.batch, r.m.t.creep = 5*time.Millisecond, 5*time.Millisecond, time.Millisecond, time.Millisecond
 	r.m.t.typing = 0 // the clock of the tests only moves when they say: see TestWhatIsWrittenWithTheTwoIsNotForTheConsole
-	r.m.screen = first
+	r.m.begin(first)
 	r.run(r.m.Init())
 	r.send(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	r.send(tea.WindowSizeMsg{Width: w, Height: h})
 	return r
 }
 
-func (r *rig) run(cmd tea.Cmd) {
+// queued is a message that a command sent, with the generation of that command.
+type queued struct {
+	msg tea.Msg
+	gen uint64
+}
+
+// run runs cmd as the test does, in the generation of the test.
+func (r *rig) run(cmd tea.Cmd) { r.runAs(r.testGen(), cmd) }
+
+// runAs runs cmd in the background. Its message, and those of the commands in a
+// batch, are handled with the generation gen, which the commands that they start
+// inherit.
+func (r *rig) runAs(gen uint64, cmd tea.Cmd) {
 	if cmd == nil {
 		return
 	}
+	r.flying(gen, 1)
 	go func() {
 		switch m := cmd().(type) {
 		case nil:
+			r.flying(gen, -1)
 		case tea.BatchMsg:
 			for _, c := range m {
-				r.run(c)
+				r.runAs(gen, c)
 			}
+			r.flying(gen, -1)
 		default:
 			select {
-			case r.msgs <- m:
+			case r.msgs <- queued{m, gen}: // it lands when it is handled
 			case <-r.t.Context().Done():
+				r.flying(gen, -1)
 			}
 		}
 	}()
 }
 
-func (r *rig) send(m tea.Msg) {
+func (r *rig) flying(gen uint64, n int) {
+	r.flight.Lock()
+	defer r.flight.Unlock()
+	if r.inFlight[gen] += n; r.inFlight[gen] == 0 {
+		delete(r.inFlight, gen)
+	}
+}
+
+func (r *rig) testGen() uint64 {
+	r.flight.Lock()
+	defer r.flight.Unlock()
+	return r.gen
+}
+
+// take handles a message that a command sent.
+func (r *rig) take(q queued) {
+	r.sendAs(q.gen, q.msg)
+	r.flying(q.gen, -1)
+}
+
+// send handles m as if the test sent it.
+func (r *rig) send(m tea.Msg) { r.sendAs(r.testGen(), m) }
+
+func (r *rig) sendAs(gen uint64, m tea.Msg) {
 	if _, ok := m.(tea.QuitMsg); ok {
 		r.quit = true
 		return
@@ -308,33 +528,93 @@ func (r *rig) send(m tea.Msg) {
 		r.copied = append(r.copied, reflect.ValueOf(m).String())
 		return
 	}
+	if o, ok := m.(olderMsg); ok {
+		r.older = append(r.older, o.before)
+	}
 	_, cmd := r.m.Update(m)
-	r.run(cmd)
+	r.runAs(gen, cmd)
+}
+
+// done does act, and then handles the messages until everything that it set going has
+// ended: the commands that it started, those that their messages started, and so on.
+// What was going before, like the polls, is not waited for. It is how a test knows
+// that something does not happen, without waiting for a time: whatever could have
+// made it happen is over. An act that sets going something that never ends, like a
+// poll of its own, makes it fail.
+func (r *rig) done(act func()) {
+	r.t.Helper()
+	r.flight.Lock()
+	r.gen++
+	gen := r.gen
+	r.flight.Unlock()
+	act()
+	r.flight.Lock()
+	r.gen++ // what the test sends after is not waited for
+	r.flight.Unlock()
+	r.until("what the test did is over", func() bool {
+		r.flight.Lock()
+		defer r.flight.Unlock()
+		return r.inFlight[gen] == 0
+	})
 }
 
 func (r *rig) pass(d time.Duration) { r.mu.Lock(); defer r.mu.Unlock(); r.time = r.time.Add(d) }
 
-// idle lets the model work for a moment.
+// polled waits until a status that was asked for after now has been answered, and so
+// what the clock of the rig says now is drawn.
+func (r *rig) polled() {
+	r.t.Helper()
+	n := r.m.polls
+	r.until("a poll", func() bool { return r.m.polls > n && !r.m.polling })
+}
+
+// consoleSettled waits until the Console, if it is open, has its log and is not asking
+// for more of it.
+func (r *rig) consoleSettled() {
+	r.t.Helper()
+	r.until("the log", func() bool { return r.m.screen != console || r.m.console.loaded && r.m.console.asking == 0 })
+}
+
+// idle lets the model work for a moment. It is only for checking that something does
+// not happen, where there is nothing that would say so to wait for: whatever has to
+// happen is waited for with until.
 func (r *rig) idle(d time.Duration) {
 	for end := time.After(d); ; {
 		select {
-		case m := <-r.msgs:
-			r.send(m)
+		case q := <-r.msgs:
+			r.take(q)
 		case <-end:
 			return
 		}
 	}
 }
 
+// until handles the messages until cond holds. It looks after each message, and without
+// them less and less often, up to every 20 ms, so that many tests can wait at once.
+//
+// It gives up when the screen has not changed for patience. On a busy machine much work,
+// like thousands of lines, takes longer than that, but then the screen shows that it
+// goes on.
 func (r *rig) until(what string, cond func() bool) {
 	r.t.Helper()
-	for end := time.After(patience); !cond(); {
+	wait := time.Millisecond
+	look := time.NewTicker(patience / 40)
+	defer look.Stop()
+	seen, still, limit := r.raw(), time.Now().Add(patience), time.Now().Add(10*patience)
+	for !cond() {
 		select {
-		case m := <-r.msgs:
-			r.send(m)
-		case <-time.After(time.Millisecond):
-		case <-end:
-			r.t.Fatalf("never: %s\n%s\ncalls %v", what, r.text(), r.s.all())
+		case q := <-r.msgs:
+			r.take(q)
+			wait = time.Millisecond
+		case <-time.After(wait):
+			wait = min(2*wait, 20*time.Millisecond)
+		case now := <-look.C:
+			if shown := r.raw(); shown != seen {
+				seen, still = shown, now.Add(patience)
+			}
+			if now.After(still) || now.After(limit) {
+				r.t.Fatalf("never: %s\n%s\ncalls %v", what, r.text(), r.s.all())
+			}
 		}
 	}
 }
@@ -391,6 +671,10 @@ func press(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyPgDown}
 	case "end":
 		return tea.KeyPressMsg{Code: tea.KeyEnd}
+	case "ctrl+end":
+		return tea.KeyPressMsg{Code: tea.KeyEnd, Mod: tea.ModCtrl}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	}
 	if c, ok := strings.CutPrefix(name, "ctrl+"); ok {
 		return tea.KeyPressMsg{Code: rune(c[0]), Mod: tea.ModCtrl}
@@ -476,4 +760,33 @@ func numbered(from, to int) (lines []string) {
 
 func event(ago time.Duration, user, action, detail string) state.Event {
 	return state.Event{At: time.Now().Add(-ago), User: user, Action: action, Detail: detail}
+}
+
+// act does f to the model as a key or a click would, and then what the model does after
+// each of them.
+func (r *rig) act(f func(*model) tea.Cmd) {
+	cmd := f(r.m)
+	_, after := r.m.Update(nil)
+	r.run(tea.Batch(cmd, after))
+}
+
+// ask is what the menu of the server does with Start, Restart and Stop, or, if it cannot,
+// with what it offers instead: no key does it straight away. name is start, stop or
+// restart. As with a key, nothing happens under a pop-up.
+func (r *rig) ask(name string) {
+	r.t.Helper()
+	r.act(func(m *model) tea.Cmd {
+		if m.popup != nil || m.leaving || m.screen == onboarding {
+			return nil
+		}
+		switch o := m.offer(); {
+		case name == "start": // as a Start that was offered a moment ago
+			return m.do(askStart)
+		case name == "stop" && o.stop, name == "restart" && o.restart:
+			return m.open(newConfirm(m, name))
+		case name != "start" && o.follow:
+			return m.openFollow()
+		}
+		return nil
+	})
 }

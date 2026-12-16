@@ -2,36 +2,274 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
-	"github.com/Canario0/minecraft-server/internal/fabric"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/loader"
+	catalog "github.com/Canario0/minecraft-server/internal/settings"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 var playerName = regexp.MustCompile(`^[A-Za-z0-9_]{3,16}$`)
 
+// versionsKept is how long a list of versions is kept: a setup asks for it on
+// every screen, and Paper's takes a request for each game version.
+const versionsKept = 5 * time.Minute
+
+// versionLists keeps the lists of versions that the loaders have given, but not
+// their failures, so that one can be asked again at once.
+type versionLists struct {
+	mu   sync.Mutex
+	kept map[versionsOf]keptVersions
+}
+
+type versionsOf struct {
+	loader string
+	ch     loader.Channel
+}
+
+type keptVersions struct {
+	at   time.Time
+	list []string
+}
+
+func (v *versionLists) get(ctx context.Context, now time.Time, l loader.Loader, ch loader.Channel) ([]string, error) {
+	key := versionsOf{l.Name(), ch}
+	v.mu.Lock()
+	k, ok := v.kept[key]
+	v.mu.Unlock()
+	if ok && now.Sub(k.at) < versionsKept && now.Sub(k.at) >= 0 {
+		return k.list, nil
+	}
+	list, err := l.Versions(ctx, ch)
+	if err != nil {
+		return nil, err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.kept == nil {
+		v.kept = map[versionsOf]keptVersions{}
+	}
+	v.kept[key] = keptVersions{now, list}
+	return list, nil
+}
+
+func channel(unstable bool) loader.Channel {
+	if unstable {
+		return loader.Unstable
+	}
+	return loader.Stable
+}
+
+// title is the name of a loader for people.
+func title(name string) string {
+	if name == "" {
+		return name
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+// loader returns the loader called name, or the first one if it is empty.
+func (d *daemon) loader(name string) (loader.Loader, error) {
+	names := d.o.loaders.Names()
+	if name == "" && len(names) > 0 {
+		name = names[0]
+	}
+	if !slices.Contains(names, name) {
+		return nil, api.Fail(http.StatusBadRequest, "setup.loader", name, strings.Join(names, ", "))
+	}
+	return d.o.loaders.Get(name)
+}
+
+func (d *daemon) findJava(major int) (string, error) {
+	if d.o.findJava != nil {
+		return d.o.findJava(major)
+	}
+	return supervisor.FindJava(major)
+}
+
+// setupState says what a setup would find in the folder of the server, as
+// Status.Setup, and the manifest if there is a server. err is for a folder that
+// cannot be read.
+func (d *daemon) setupState() (string, instance.Manifest, error) {
+	if err := d.checkFolders().gone; err != nil {
+		return "", instance.Manifest{}, err
+	}
+	return d.foundSetup()
+}
+
+// foundSetup is setupState without a look at the folders, for the status.
+func (d *daemon) foundSetup() (string, instance.Manifest, error) {
+	found, m, err := instance.FoundServer(d.p.ServerDir)
+	switch {
+	case err != nil:
+		return "", m, err
+	case found == "new":
+		return api.SetupNew, m, nil
+	case found == "foreign":
+		return d.foreignOrInterrupted(), m, nil
+	}
+	// A configuration that cannot be read is a problem of its own, in the warnings.
+	_, err = os.Stat(d.p.Config)
+	switch {
+	case found == "server" && errors.Is(err, os.ErrNotExist):
+		return api.SetupRecover, m, nil
+	case found == "broken" && errors.Is(err, os.ErrNotExist):
+		return d.foreignOrInterrupted(), m, nil
+	}
+	// Our server, perhaps with a broken manifest, which the status gives as the
+	// reason: never somebody else's.
+	return "", m, nil
+}
+
+// foreignOrInterrupted tells the files of a setup that was cut short, perhaps by a
+// power cut while it placed them, from any others. Only the first ones can go away.
+func (d *daemon) foreignOrInterrupted() string {
+	if loader.Interrupted(d.p.ServerDir) {
+		return api.SetupInterrupted
+	}
+	return api.SetupForeign
+}
+
+// entries are the first names of what there is in dir that counts, and how many
+// there are.
+func entries(dir string) (names []string, n int) {
+	all, _ := os.ReadDir(dir) // sorted by name
+	for _, e := range all {
+		if instance.Unused(dir, e) {
+			continue
+		}
+		if n++; len(names) < api.MaxEntries {
+			names = append(names, e.Name())
+		}
+	}
+	return names, n
+}
+
+// SetupOptions does not fail if the versions cannot be listed: it says why, so
+// that they can be asked for again, and gives the rest.
+func (d *daemon) SetupOptions(ctx context.Context, name string, unstable bool) (api.SetupOptions, error) {
+	l, err := d.loader(name)
+	if err != nil {
+		return api.SetupOptions{}, err
+	}
+	state, m, err := d.setupState()
+	if err != nil {
+		return api.SetupOptions{}, err
+	}
+	total, _ := totalMemory()
+	o := api.SetupOptions{
+		State: state, Dir: d.p.ServerDir, Loaders: d.o.loaders.Names(), Loader: l.Name(),
+		Versions: []string{}, MemoryTotal: total, MemoryDefault: defaultMemory(),
+	}
+	if state == api.SetupForeign {
+		o.Entries, o.EntryCount = entries(d.p.ServerDir)
+	}
+	if state == api.SetupRecover {
+		world, _ := instance.Property(d.p.ServerDir, "level-name") // the world is not what is asked
+		o.Found = &api.Found{Loader: m.Loader, GameVersion: m.GameVersion, World: world}
+	}
+	versions, err := d.versions.get(ctx, d.o.now(), l, channel(unstable))
+	switch {
+	case ctx.Err() != nil:
+		return api.SetupOptions{}, ctx.Err()
+	case err != nil:
+		d.log.Printf("cannot list the versions of %s: %s", l.Name(), english(err))
+		o.VersionsError = append([]i18n.Message{{Key: "setup.versions_failed", Args: []string{title(l.Name())}}}, api.Messages(err)...)
+	default:
+		o.Versions = versions[:min(len(versions), api.MaxVersions)]
+		o.MoreVersions = len(versions) > api.MaxVersions
+	}
+	return o, nil
+}
+
+// SetupVersions has all the versions, from the same list as SetupOptions: once that has
+// been asked, the loader is not asked again for a while.
+func (d *daemon) SetupVersions(ctx context.Context, name string, unstable bool) (api.SetupVersions, error) {
+	l, err := d.loader(name)
+	if err != nil {
+		return api.SetupVersions{}, err
+	}
+	versions, err := d.versions.get(ctx, d.o.now(), l, channel(unstable))
+	if err != nil {
+		if ctx.Err() == nil {
+			d.log.Printf("cannot list the versions of %s: %s", l.Name(), english(err))
+		}
+		return api.SetupVersions{}, err
+	}
+	return api.SetupVersions{Loader: l.Name(), Versions: versions}, nil
+}
+
+// SetupPlan finds what a setup would install, as the setup does, and looks for
+// its Java.
+func (d *daemon) SetupPlan(ctx context.Context, name, version string, unstable bool) (api.SetupPlan, error) {
+	l, err := d.loader(name)
+	if err != nil {
+		return api.SetupPlan{}, err
+	}
+	if version != "" && !instance.ValidVersion(version) {
+		return api.SetupPlan{}, api.Fail(http.StatusBadRequest, "loader.bad_version", version)
+	}
+	ch := channel(unstable)
+	if version == "" {
+		versions, err := d.versions.get(ctx, d.o.now(), l, ch)
+		if err != nil {
+			return api.SetupPlan{}, err
+		}
+		if len(versions) == 0 { // a loader fails instead
+			return api.SetupPlan{}, api.Fail(http.StatusInternalServerError, "api.internal")
+		}
+		version = versions[0]
+	}
+	r, err := l.Resolve(ctx, version, ch)
+	if err != nil {
+		return api.SetupPlan{}, err
+	}
+	p := api.SetupPlan{Loader: r.Loader, Version: r.Game, Build: r.Build, Unstable: r.Unstable, JavaMajor: r.JavaMajor}
+	if _, err := d.findJava(r.JavaMajor); err == nil {
+		p.JavaFound = true
+	} else {
+		p.JavaHint = "sudo apt install openjdk-" + strconv.Itoa(r.JavaMajor) + "-jre-headless"
+	}
+	return p, nil
+}
+
 // validate reports everything that is wrong with a request.
-func validate(r api.SetupRequest) error {
+func validate(r api.SetupRequest, loaders []string) error {
 	var msgs []i18n.Message
 	check := func(ok bool, key string, args ...string) {
 		if !ok {
 			msgs = append(msgs, i18n.Message{Key: key, Args: args})
 		}
 	}
-	check(r.AcceptEULA, "setup.eula")
-	check(r.Loader == "fabric", "setup.loader", r.Loader)
-	check(r.Version == "" || instance.ValidVersion(r.Version), "fabric.bad_version", r.Version)
+	if r.Recover {
+		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable && !r.Hardcore, "setup.recover_only_memory")
+	} else {
+		check(r.AcceptEULA, "setup.eula")
+		check(slices.Contains(loaders, r.Loader), "setup.loader", r.Loader, strings.Join(loaders, ", "))
+		check(r.Version == "" || instance.ValidVersion(r.Version), "loader.bad_version", r.Version)
+	}
 	check(r.Memory == "" || config.ValidMemory(r.Memory), "setup.memory", r.Memory)
-	check(r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
+	if config.ValidMemory(r.Memory) { // no more than the machine has, as config set says
+		if it, ok := catalog.Find("server.memory"); ok {
+			msgs = append(msgs, api.Messages(it.Check(r.Memory))...)
+		}
+	}
+	check(r.Recover || r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
 	if msgs != nil {
 		return &api.Error{Code: http.StatusBadRequest, Msgs: msgs}
 	}
@@ -40,43 +278,97 @@ func validate(r api.SetupRequest) error {
 
 // checkNew refuses to set up a server over anything else. Install checks it too,
 // but only after the downloads that find the version.
-func checkNew(dir string) error {
-	if m, err := instance.ReadManifest(dir); err == nil {
+func (d *daemon) checkNew() error {
+	dir := d.p.ServerDir
+	state, m, err := d.setupState()
+	switch {
+	case err != nil:
+		return err
+	case state == api.SetupNew, state == api.SetupInterrupted: // Install removes what it left
+		return nil
+	case state == api.SetupRecover:
+		return api.Fail(http.StatusConflict, "setup.exists_unconfigured", dir, m.GameVersion)
+	case state == "" && m.GameVersion == "": // its manifest is broken
+		return api.Fail(http.StatusConflict, "setup.exists_broken", dir)
+	case state == "":
 		return api.Fail(http.StatusConflict, "setup.exists", dir, m.GameVersion)
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil // it does not exist, or Install will explain it
-	}
-	for _, e := range entries {
-		// Those are what a killed setup leaves.
-		if !(e.Name() == ".mcsctl" && e.IsDir()) && !instance.IsLeftover(e) {
-			return &fabric.Error{Msg: i18n.Message{Key: "fabric.not_empty", Args: []string{dir}}, Err: instance.ErrNotEmpty}
+	return &loader.Error{Msg: i18n.Message{Key: "loader.not_empty", Args: []string{dir}}, Err: instance.ErrNotEmpty}
+}
+
+// recoverServer keeps the server that is there, which has no settings, and writes them.
+func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Progress)) error {
+	return d.operate(opSetup, asker{user: user}, func(*operation) error {
+		state, _, err := d.setupState()
+		switch {
+		case err != nil:
+			return err
+		case state == api.SetupNew:
+			return api.Fail(http.StatusConflict, "setup.recover_new", d.p.ServerDir)
+		case state == api.SetupForeign:
+			return api.Fail(http.StatusConflict, "setup.recover_foreign", d.p.ServerDir)
+		case state == api.SetupInterrupted:
+			return api.Fail(http.StatusConflict, "setup.recover_interrupted", d.p.ServerDir)
+		case state == "":
+			return api.Fail(http.StatusConflict, "setup.recover_configured", d.p.Config)
 		}
-	}
-	return nil
+		d.record(user, opSetup, "recover")
+		warn := func(msgs ...i18n.Message) {
+			for _, m := range msgs {
+				on(api.Progress{Warning: m})
+			}
+		}
+		if c := d.pendingFor(); c != nil {
+			// The setup that placed this server did not write what it chose: that is
+			// written now, with the memory asked for here.
+			choices := *c
+			if r.Memory != "" {
+				choices.Memory = r.Memory
+			}
+			if err := d.writeChoices(&choices, warn); err != nil {
+				return err
+			}
+		} else {
+			// A setup that never placed this server has nothing to write to it.
+			if err := d.savePendingSetup(nil); err != nil {
+				return err
+			}
+			if err := d.createConfig(r.Memory, warn); err != nil {
+				return err
+			}
+		}
+		on(api.Progress{Step: i18n.Message{Key: "setup.step.recovered", Args: []string{d.p.Config}}})
+		on(api.Progress{Step: i18n.Message{Key: "setup.step.memory", Args: []string{d.memory()}}})
+		return nil
+	})
 }
 
 // Setup creates a server and waits until it runs. It goes on if the client
 // leaves.
 func (d *daemon) Setup(ctx context.Context, user string, r api.SetupRequest, on func(api.Progress)) error {
-	if err := validate(r); err != nil {
+	if err := validate(r, d.o.loaders.Names()); err != nil {
 		return err
+	}
+	if r.Recover {
+		return d.recoverServer(user, r, on)
 	}
 	op, err := d.ops.begin(opSetup, asker{user: user})
 	if err != nil {
 		return err
 	}
-	if err := checkNew(d.p.ServerDir); err != nil {
+	if err := d.checkNew(); err != nil {
 		d.ops.end(op)
 		return err
 	}
+	// The files that it places, before its settings, are not another server.
+	d.creating.Store(true)
 
 	progress := make(chan api.Progress, 64)
 	result := make(chan error, 1)
 	d.background(opSetup, func() {
 		err := error(api.Fail(http.StatusInternalServerError, "api.internal")) // if it panics
 		defer func() {
+			d.creating.Store(false) // before the operation ends, so the status never shows neither
 			// The panic is in the log before the person is told to look there.
 			if v := recover(); v != nil {
 				api.LogPanic(d.log, opSetup, v)
@@ -117,46 +409,55 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		}
 	}
 
+	l, err := d.o.loaders.Get(r.Loader)
+	if err != nil {
+		return err
+	}
 	if r.Version == "" {
 		step("setup.step.latest")
-		latest, err := d.o.fabric.Latest(op.ctx)
+		versions, err := l.Versions(op.ctx, channel(r.Unstable))
 		if err != nil {
 			return err
 		}
-		r.Version = latest
+		if len(versions) == 0 {
+			return api.Fail(http.StatusInternalServerError, "api.internal")
+		}
+		r.Version = versions[0]
 	}
-	step("setup.step.version", r.Version)
-	release, err := d.o.fabric.Resolve(op.ctx, r.Version)
+	step("setup.step.version", title(r.Loader), r.Version)
+	release, err := l.Resolve(op.ctx, r.Version, channel(r.Unstable))
 	if err != nil {
 		return err
 	}
 	// The launch would find out too, but after all the downloads.
-	if _, err := supervisor.FindJava(release.JavaMajor); err != nil {
+	if _, err := d.findJava(release.JavaMajor); err != nil {
 		return err
 	}
 	by := ""
 	if r.Admin != "" {
 		by = user
 	}
-	// Before there is a server, so that a kill cannot leave one without it.
+	// Before there is a server, so that a kill or a cut cannot leave one without them:
+	// if the service ends before it writes them, it writes them when it begins again.
 	if err := d.savePendingAdmin(r.Admin, by); err != nil {
 		return err
 	}
-	_, err = d.o.fabric.Install(op.ctx, d.p.ServerDir, release, func(key string) { step(key) })
+	release.Install = rand.Text()
+	choices := &state.Setup{Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory}
+	if err := d.savePendingSetup(choices); err != nil {
+		return err
+	}
+	_, err = d.o.loaders.Install(op.ctx, d.p.ServerDir, l, release, func(key string) { step(key) })
 	if err != nil {
 		if instance.Check(d.p.ServerDir) != nil {
-			return errors.Join(err, d.savePendingAdmin("", ""))
+			return errors.Join(err, d.savePendingAdmin("", ""), d.savePendingSetup(nil))
 		}
 		d.log.Printf("the server is installed, with problems: %s", english(err))
 		warn(api.Messages(err)...)
 	}
 	defer d.watchAdmin() // whatever happens now, there is a server
 
-	// First, so that the memory is not lost if the rest fails.
-	if err := d.createConfig(r.Memory, warn); err != nil {
-		return err
-	}
-	if err := ensureProperties(d.p.ServerDir); err != nil {
+	if err := d.writeChoices(choices, warn); err != nil {
 		return err
 	}
 	step("setup.step.memory", d.memory())
@@ -173,6 +474,70 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		step("setup.step.reply", line)
 	}
 	return err
+}
+
+// writeChoices writes what a setup chose and that is not in the files of the server:
+// the settings first, so that the memory is not lost if the rest fails, then
+// server.properties. Each is written only if it is not there. Only then are the choices
+// forgotten.
+func (d *daemon) writeChoices(c *state.Setup, warn func(...i18n.Message)) error {
+	if err := d.createConfig(c.Memory, warn); err != nil {
+		return err
+	}
+	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
+		return err
+	}
+	return d.savePendingSetup(nil)
+}
+
+// pendingFor is what a setup still has to write, if it is for the server that is in the
+// folder now: the one it placed, and not one put there after it.
+func (d *daemon) pendingFor() *state.Setup {
+	c := d.state.Get().PendingSetup
+	if c == nil || c.Install == "" {
+		return nil
+	}
+	m, err := instance.ReadManifest(d.p.ServerDir)
+	if err != nil || m.Install != c.Install {
+		return nil
+	}
+	return c
+}
+
+func (d *daemon) savePendingSetup(c *state.Setup) error {
+	if d.state.Get().PendingSetup == nil && c == nil {
+		return nil
+	}
+	if err := d.state.Update(func(s *state.State) { s.PendingSetup = c }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	return nil
+}
+
+// finishSetup writes what a setup chose, if the service ended after the files of the
+// server were in place and before it wrote them. Without the files the choices wait for
+// the next setup, which replaces them.
+func (d *daemon) finishSetup() {
+	c := d.state.Get().PendingSetup
+	if c == nil || instance.Check(d.p.ServerDir) != nil {
+		return
+	}
+	if d.pendingFor() == nil {
+		d.log.Printf("the settings of a setup that did not finish are not for the server that is there now; forgetting them")
+		if err := d.savePendingSetup(nil); err != nil {
+			d.log.Printf("cannot forget them: %s", english(err))
+		}
+		return
+	}
+	d.log.Printf("a setup ended before writing its settings; writing them now")
+	err := d.writeChoices(c, func(msgs ...i18n.Message) {
+		for _, m := range msgs {
+			d.log.Printf("%s", i18n.New("en").M(m))
+		}
+	})
+	if err != nil {
+		d.log.Printf("cannot write the settings of the setup: %s", english(err))
+	}
 }
 
 // createConfig writes the configuration, or keeps the one that there is. memory

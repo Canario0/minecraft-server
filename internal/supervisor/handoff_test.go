@@ -259,7 +259,8 @@ func TestDetachWithAHalfWrittenCommand(t *testing.T) {
 	if _, err := h.Detach(t.Context()); err != ErrNotReading {
 		t.Errorf("got %v", err)
 	}
-	if took := time.Since(begin); took > sendTimeout+time.Second {
+	// It gives up after sendTimeout; a Minecraft that is frozen would keep it for ever.
+	if took := time.Since(begin); took > sendTimeout+10*time.Second {
 		t.Errorf("it took %v", took)
 	}
 	pid := h.pid()
@@ -291,7 +292,13 @@ func TestJavaEndsDuringAHandoff(t *testing.T) {
 		return func(h *harness, p Parts) { p.Stdin.WriteString(line + "\n") }
 	}
 	kill := func(sig syscall.Signal) func(*harness, Parts) {
-		return func(h *harness, p Parts) { syscall.Kill(p.PID, sig) }
+		return func(h *harness, p Parts) {
+			// 0 would send it to the whole group, go test too.
+			if p.PID <= 0 {
+				h.t.Fatalf("no Java to send %v to: PID %d", sig, p.PID)
+			}
+			syscall.Kill(p.PID, sig)
+		}
 	}
 	ways := map[string]struct {
 		before  string // a command

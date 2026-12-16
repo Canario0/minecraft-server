@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/tui"
 )
 
 func (a *app) setup() *cobra.Command {
@@ -13,7 +14,16 @@ func (a *app) setup() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "setup --accept-eula", Short: a.text.T("cli.setup"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !r.AcceptEULA {
+			if cmd.Flags().NFlag() == 0 {
+				if !a.hasScreen() {
+					return fail("cli.setup_needs_screen")
+				}
+				return a.tui(cmd.Context(), tui.Options{Setup: true})
+			}
+			if r.Recover && !cmd.Flags().Changed("loader") {
+				r.Loader = "" // it keeps the one that is there
+			}
+			if !r.AcceptEULA && !r.Recover {
 				return fail("setup.eula")
 			}
 			c, err := a.connect(cmd.Context())
@@ -28,11 +38,18 @@ func (a *app) setup() *cobra.Command {
 					fmt.Fprintln(a.out, clean(a.text.M(p.Step)))
 				}
 			})
-			if err != nil {
+			switch {
+			case err != nil:
 				return err
+			case r.Recover:
+				return nil
 			}
 			a.say("cli.ready")
-			a.say("cli.whitelist")
+			if r.Open {
+				a.say("cli.open")
+			} else {
+				a.say("cli.whitelist")
+			}
 			return nil
 		},
 	}
@@ -42,5 +59,9 @@ func (a *app) setup() *cobra.Command {
 	f.StringVar(&r.Version, "version", "", a.text.T("cli.flag.version_game"))
 	f.StringVar(&r.Memory, "memory", "", a.text.T("cli.flag.memory"))
 	f.StringVar(&r.Admin, "admin", "", a.text.T("cli.flag.admin"))
+	f.BoolVar(&r.Open, "no-whitelist", false, a.text.T("cli.flag.no_whitelist"))
+	f.BoolVar(&r.Unstable, "unstable", false, a.text.T("cli.flag.unstable"))
+	f.BoolVar(&r.Hardcore, "hardcore", false, a.text.T("cli.flag.hardcore"))
+	f.BoolVar(&r.Recover, "recover", false, a.text.T("cli.flag.recover"))
 	return cmd
 }

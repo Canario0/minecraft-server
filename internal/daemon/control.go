@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -33,16 +34,31 @@ func (d *daemon) manifest() (instance.Manifest, error) {
 // record leaves in the log and in the history who asked for what. Not being able
 // to save it does not prevent the action.
 func (d *daemon) record(user, action, detail string) {
-	if detail == "" {
-		d.log.Printf("%s by %s", action, user)
-	} else {
-		d.log.Printf("%s by %s: %q", action, user, detail)
+	d.recordAll(user, action, []string{detail})
+}
+
+// recordAll is record for several things done at once: an entry for each, all at
+// the same time.
+func (d *daemon) recordAll(user, action string, details []string) {
+	now := d.o.now()
+	var events []state.Event
+	for _, detail := range details {
+		if detail == "" {
+			d.log.Printf("%s by %s", action, user)
+		} else {
+			d.log.Printf("%s by %s: %q", action, user, detail)
+		}
+		if r := []rune(detail); len(r) > maxDetail {
+			detail = string(r[:maxDetail]) + "…"
+		}
+		events = append(events, state.Event{At: now, User: user, Action: action, Detail: detail})
 	}
-	if r := []rune(detail); len(r) > maxDetail {
-		detail = string(r[:maxDetail]) + "…"
-	}
-	e := state.Event{At: d.o.now(), User: user, Action: action, Detail: detail}
-	if err := d.state.Update(func(s *state.State) { s.Record(e) }); err != nil {
+	err := d.state.Update(func(s *state.State) {
+		for _, e := range events {
+			s.Record(e)
+		}
+	})
+	if err != nil {
 		d.log.Printf("cannot save the history: %v", err)
 	}
 }
@@ -63,9 +79,11 @@ func (d *daemon) outcome(op *operation, err error) error {
 	if err == nil || err == api.ErrAlreadyStopped {
 		return err
 	}
+	// A launch that was cut short has its own error. It may first see the server that
+	// stopped because of it, and not that it was cut short.
 	why := context.Cause(op.ctx)
-	if _, ok := why.(replaced); ok || why != nil && errors.Is(err, context.Canceled) {
-		err = why // a launch that was cut short has its own error
+	if _, ok := why.(replaced); ok || why != nil && (errors.Is(err, context.Canceled) || errors.Is(err, supervisor.ErrStartCancelled)) {
+		err = why
 	}
 	if errors.Is(err, supervisor.ErrStopTimeout) || err == errRestartLate {
 		if snap := d.sup.Snapshot(); snap.Phase == supervisor.Stopping {
@@ -196,7 +214,11 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 		return true, nil
 	}, func(k supervisor.Killing) { killed = d.noteKill(user, k) })
 	if err == supervisor.ErrNotRunning && o.Restart == "" && d.ops.current() == opRestart {
-		return api.Killed{}, d.endRestart(user)
+		// Java had ended before the force, which stops it like always.
+		if err := d.endRestart(user); err != nil {
+			return api.Killed{}, err
+		}
+		return api.Killed{Outcome: api.Ended}, nil
 	}
 	if err != nil {
 		return api.Killed{}, err
@@ -281,6 +303,9 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 		return nil, api.Fail(http.StatusBadRequest, "daemon.control_chars")
 	}
 	if d.sup.Snapshot().Phase != supervisor.Running {
+		if _, err := d.manifest(); err != nil {
+			return nil, err // there is no server
+		}
 		return nil, supervisor.ErrNotRunning
 	}
 	// First of all, because with it a handoff waits for the answer.
@@ -312,7 +337,8 @@ func (d *daemon) ask(user, line string) ([]string, error) {
 }
 
 // askLocked sends a command to Minecraft and returns what it writes until it is silent
-// for a moment. The console does not tell what is an answer and what is not. Whoever
+// for a moment, without what Minecraft says by itself (see unrelated). The console does
+// not tell what is an answer and what is not. Whoever
 // follows the log sees that user sent it, unless user is empty.
 //
 // If Minecraft owes an answer to our own list, the first one is left out. But if this
@@ -330,18 +356,27 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 	var lines []string
 	owed, at := "", 0 // the line that was left out, and where it goes
 	reply := func() []string {
-		if owed != "" && strings.TrimPrefix(strings.TrimSpace(line), "/") == "list" && !slices.ContainsFunc(lines, isListAnswer) {
+		if owed != "" && strings.TrimPrefix(strings.TrimSpace(line), "/") == "list" && !slices.ContainsFunc(lines, d.isListAnswer) {
 			return slices.Insert(lines, at, owed)
 		}
 		return lines
 	}
 	size := 0
+	dropping := false // the last line with a prefix was not of the answer
 	end := time.After(d.o.maxReply)
 	for size < maxReplyBytes {
 		select {
 		case l := <-output:
-			if late && isListAnswer(l) {
+			if late && d.isListAnswer(l) {
 				late, owed, at = false, l, len(lines)
+				continue
+			}
+			// A line without a prefix goes with the one before it, as the lines of a
+			// stack trace do.
+			if prefixed, other := unrelated(l); prefixed {
+				dropping = other
+			}
+			if dropping {
 				continue
 			}
 			lines = append(lines, l)
@@ -355,4 +390,36 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 		}
 	}
 	return reply(), nil
+}
+
+var (
+	// The prefixes of the console: Minecraft's, with the thread, and Paper's, without it.
+	threadLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[([^\]]*)/[A-Z]+\]: (.*)$`)
+	paperLine  = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2} [A-Z]+\]: (.*)$`)
+	// What Minecraft says by itself, at any moment: saves, lag, players who come and go,
+	// and chat. Paper's console does not say the thread, so the others count too.
+	byItself = regexp.MustCompile(`^(?:` +
+		`Saving chunks for level '|ThreadedAnvilChunkStorage|All dimensions are saved|All chunks are saved|` +
+		`Can't keep up! |Preparing spawn area|UUID of player |` +
+		`[A-Za-z0-9_]{1,16} (?:joined|left) the game$|[A-Za-z0-9_]{1,16} lost connection: |` +
+		`[A-Za-z0-9_]{1,16}\[[^\]]*\] logged in with entity id |` +
+		`(?:\[Not Secure\] )?<[^>]+> )`)
+)
+
+// unrelated reports whether a line of the console has a prefix, and if it does, whether
+// it is not an answer to a command: one from another thread than the server's, which
+// answers them, or one of what the server thread says by itself.
+func unrelated(line string) (prefixed, other bool) {
+	var text string
+	if m := threadLine.FindStringSubmatch(line); m != nil {
+		if m[1] != "Server thread" {
+			return true, true
+		}
+		text = m[2]
+	} else if m := paperLine.FindStringSubmatch(line); m != nil {
+		text = m[1]
+	} else {
+		return false, false
+	}
+	return true, byItself.MatchString(text)
 }

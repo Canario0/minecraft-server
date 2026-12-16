@@ -134,6 +134,11 @@ func (m *model) notices(w, most int) []string {
 		}
 		add(mark, text)
 	}
+	if m.screen == settingsTab {
+		if text := m.settings.waiting(m); text != "" {
+			add(m.look.yellow.Render("↻"), text)
+		}
+	}
 	// What stops Minecraft is said at the top.
 	if i := slices.IndexFunc(m.ops, func(op operation) bool { return op.name == "start" }); i >= 0 {
 		add(m.look.yellow.Render("…"), m.p.T("cli.starting")+" · "+present.Duration(m.now().Sub(m.ops[i].since), " "))

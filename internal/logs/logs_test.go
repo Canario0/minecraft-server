@@ -21,9 +21,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/fsnotify/fsnotify"
-
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/fsnotify/fsnotify"
 )
 
 type counter struct {
@@ -947,7 +947,7 @@ func TestSearchEndsWhileMinecraftWrites(t *testing.T) {
 
 func TestSearchCancels(t *testing.T) {
 	m := newMinecraft(t)
-	must(t, m.f.Truncate(8<<30)) // a single line that takes seconds
+	must(t, m.f.Truncate(64<<30)) // a single line that takes minutes
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	var reads atomic.Int64
@@ -955,11 +955,14 @@ func TestSearchCancels(t *testing.T) {
 	t.Cleanup(func() { readerAt = func(f *os.File) io.ReaderAt { return f } })
 	go func() { ended <- Search(ctx, m.dir, Query{Text: "x"}, func(Line) error { return nil }) }()
 	eventually(t, "it reads", func() bool { return reads.Load() > 1<<20 })
-	start := time.Now()
 	cancel()
-	err := <-ended
-	if took := time.Since(start); took > 100*time.Millisecond || !errors.Is(err, context.Canceled) {
-		t.Errorf("%v after %v", err, took)
+	select { // see cancelled
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("it goes on after the cancel")
 	}
 }
 
@@ -1113,4 +1116,20 @@ func FuzzSanitize(f *testing.F) {
 			t.Errorf("%q gives %q", s, got)
 		}
 	})
+}
+
+// A log that cannot be read is said in the words of the person, never of the system.
+func TestAnUnreadableLogSaysNoSystemText(t *testing.T) {
+	cause := &fs.PathError{Op: "open", Path: "/var/lib/mcsctl/minecraft/logs/latest.log", Err: syscall.EACCES}
+	err := unreadable("latest.log", cause)
+	var e *Error
+	if !errors.As(err, &e) || e.Msg.Key != "logs.unreadable" || !slices.Equal(e.Msg.Args, []string{"latest.log", "os.permission"}) {
+		t.Fatalf("got %+v", err)
+	}
+	if text := i18n.New("es").M(e.Msg); text != "no se puede leer el log latest.log: permiso denegado" {
+		t.Errorf("got %q", text)
+	}
+	if !errors.Is(err, syscall.EACCES) {
+		t.Error("the cause is lost")
+	}
 }

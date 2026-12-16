@@ -98,47 +98,99 @@ func (b *block) dropHidden() {
 }
 
 // row lays out some hints, the most important first, in one row. The last ones are left out
-// if they do not fit, but before that they go closer to each other. How to leave always
-// stays.
+// if they do not fit, but before that they go closer to each other. The first, which is
+// the key for what has the focus, and how to leave, the last, never are.
 func (l look) row(hints []hint, w int) block {
 	gaps := []int{2, 1}
 	if l.plainButtons { // the keys may look like their words, and only a wide space parts them
 		gaps = gaps[:1]
 	}
-	hints = slices.Clone(hints)
+	// Two keys that do the same are named once, by the first: the bar never says
+	// "Enter close" and "Esc close".
+	var seen []string
+	hints = slices.DeleteFunc(slices.Clone(hints), func(h hint) bool {
+		if slices.Contains(seen, h.label) {
+			return true
+		}
+		seen = append(seen, h.label)
+		return false
+	})
 	for {
 		for _, gap := range gaps {
 			if b := l.spaced(hints, gap, w); len(b.rows) == 1 && width(b.rows[0]) <= w {
 				return b
 			}
 		}
-		i := len(hints) - 1
-		for i >= 0 && hints[i].do == quit {
-			i--
+		i := spare(hints)
+		// Before one that is kept goes, the short labels may make room for it: first that
+		// of how to leave, as "quit" for "quit without changes", then the others.
+		if (i < 0 || hints[i].keep) && (shortened(hints, quit) || shortened(hints, none)) {
+			continue
 		}
-		if i < 0 || len(hints) == 1 {
-			return l.spaced(hints, 2, w)
+		if i < 0 && bared(hints) { // only those that never go are left
+			continue
+		}
+		if i < 0 {
+			return l.spaced(hints, 1, w)
 		}
 		hints = slices.Delete(hints, i, i+1)
 	}
 }
 
-// bar lays out some hints, in more than one row if they do not fit. If there are more
-// than most rows it leaves out hints, but never the last one, which is how to leave.
-func (l look) bar(hints []hint, w, most int) block {
-	for {
-		b := l.spaced(hints, 2, w)
-		if len(b.rows) <= most || len(hints) == 1 {
-			return b
+// shortened gives its short label to the last hint that has one, of only those that do
+// a, unless a is none, and says whether one had.
+func shortened(hints []hint, a action) bool {
+	for i := len(hints) - 1; i >= 0; i-- {
+		if h := hints[i]; h.short != "" && h.short != h.label && (a == none || h.do == a) {
+			hints[i].label = h.short
+			return true
 		}
-		hints = append(hints[:len(hints)-2:len(hints)-2], hints[len(hints)-1])
 	}
+	return false
+}
+
+// bared leaves a hint that may be its key alone without its label: the first, then the
+// last, how to leave, then the rest. It says whether there was one.
+func bared(hints []hint) bool {
+	order := []int{0, len(hints) - 1}
+	for i := 1; i < len(hints)-1; i++ {
+		order = append(order, i)
+	}
+	for _, i := range order {
+		if h := hints[i]; h.bare && h.label != "" {
+			hints[i].label, hints[i].short = "", ""
+			return true
+		}
+	}
+	return false
+}
+
+// spare is the hint to leave out first, or -1 if only those that always stay are left:
+// the last of the rest, then the server, then the last of those that are kept. The first
+// one, how to leave and the way out of the Console never go.
+func spare(hints []hint) int {
+	for _, can := range []func(hint) bool{
+		func(h hint) bool { return !h.stays() },
+		func(h hint) bool { return h.do == openMenu },
+		func(h hint) bool { return h.do != quit && h.do != goToTabs }, // nor the way out of the Console
+	} {
+		for i := len(hints) - 1; i > 0; i-- {
+			if can(hints[i]) {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func (l look) spaced(hints []hint, gap, w int) (b block) {
 	row, x := "", 0
 	for _, h := range hints {
-		size := width(h.key) + 1 + width(h.label)
+		text := h.key // a key alone, where there was no room for what it does
+		if h.label != "" {
+			text += " " + h.label
+		}
+		size := width(text)
 		if x > 0 && x+gap+size > w {
 			b.add(row)
 			row, x = "", 0
@@ -147,8 +199,8 @@ func (l look) spaced(hints []hint, gap, w int) (b block) {
 			row += strings.Repeat(" ", gap)
 			x += gap
 		}
-		b.zones = append(b.zones, zone{x0: x, y: len(b.rows), text: h.key + " " + h.label, do: h.do})
-		row += l.key.Render(h.key) + " " + h.label
+		b.zones = append(b.zones, zone{x0: x, y: len(b.rows), text: text, do: h.do})
+		row += l.key.Render(h.key) + strings.TrimPrefix(text, h.key)
 		x += size
 	}
 	b.add(row)
@@ -170,8 +222,79 @@ func (l look) frame(title string, b block, w, h int) block {
 	}
 	out.place(inner, 2)
 	for i := 1; i < len(out.rows); i++ {
+		if strings.HasPrefix(strings.TrimLeft(out.rows[i], " "), separator) {
+			out.rows[i] = "├" + strings.Repeat("─", max(0, w-2)) + "┤"
+			continue
+		}
 		out.rows[i] = "│ " + out.rows[i] + " │"
 	}
 	out.add("└" + strings.Repeat("─", max(0, w-2)) + "┘")
+	return out
+}
+
+// scrolled is the part of b that fits in h rows with its cursor in it, from *top if that
+// can be, which it changes. The first and the last rows say whether there is more above
+// or below, if there is room for them.
+func (m *model) scrolled(b block, h int, top *int) block { return m.scroll(b, h, top, true) }
+
+// scroll is scrolled, but it only goes to the cursor if follow says so: else it stays at
+// *top, and the cursor is left out if it is not seen.
+func (m *model) scroll(b block, h int, top *int, follow bool) block {
+	n := len(b.rows)
+	if n <= h || h <= 0 {
+		*top = 0
+		return b
+	}
+	marks := h >= 3
+	seen := func(t int) (first, last int) {
+		first, last = t, t+h-1
+		if marks && t > 0 {
+			first++
+		}
+		if marks && t+h < n {
+			last--
+		}
+		return first, last
+	}
+	t := min(max(*top, 0), n-h)
+	if c := b.cursor; c != nil && follow {
+		if first, _ := seen(t); c.Y < first {
+			if t = c.Y; t > 0 && marks {
+				t--
+			}
+		}
+		if _, last := seen(t); c.Y > last {
+			if t = c.Y - h + 1; t+h < n && marks {
+				t++
+			}
+		}
+		t = min(max(t, 0), n-h)
+	}
+	*top = t
+	first, last := seen(t)
+	out := block{rows: slices.Clone(b.rows[t : t+h]), texts: b.texts}
+	if first > t {
+		out.rows[0] = m.look.dim.Render("↑ " + m.p.T("tui.settings.more_above"))
+	}
+	if last < t+h-1 {
+		out.rows[h-1] = m.look.dim.Render("↓ " + m.p.T("tui.settings.more_below"))
+	}
+	for _, z := range b.zones {
+		if z.y >= first && z.y <= last {
+			z.y -= t
+			out.zones = append(out.zones, z)
+		}
+	}
+	for _, p := range b.pieces {
+		if p.y >= first && p.y <= last {
+			p.y -= t
+			out.pieces = append(out.pieces, p)
+		}
+	}
+	if c := b.cursor; c != nil && c.Y >= first && c.Y <= last {
+		moved := *c
+		moved.Y -= t
+		out.cursor = &moved
+	}
 	return out
 }

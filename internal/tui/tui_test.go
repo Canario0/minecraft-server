@@ -21,17 +21,18 @@ import (
 )
 
 func TestSummary80x24(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.History = []state.Event{event(0, "pepe", "start", ""), event(48*time.Hour, "ana", "command", "say hola")}
 	r := newRig(t, s, "es", 80, 24)
 	r.shows("Fabric 26.3", "● En marcha   desde hace 3 d 4 h", "3 de 20    Ana, Luis, Pepe", "3,1 de 6 GB",
 		"1 Resumen", "2 Consola", "Lo último", "pepe ha arrancado Minecraft", "ana ha escrito: say hola",
-		"s parar", "r reiniciar", "q salir")
+		"←→ elegir", "Ctrl+S servidor", "Ctrl+C salir", "[1 Resumen]")
 	r.fits(80, 24)
 	if n := len(strings.Split(r.text(), "\n")); n != 24 {
 		t.Errorf("%d lines", n)
 	}
-	for _, not := range []string{"Pendiente", "Mods", "Backup", "Updates", "Ajustes", "tui.", "%!"} {
+	for _, not := range []string{"Pendiente", "Mods", "Backup", "Updates", "tui.", "%!"} {
 		if strings.Contains(r.text(), not) {
 			t.Errorf("it shows %q\n%s", not, r.text())
 		}
@@ -42,8 +43,9 @@ func TestSummary80x24(t *testing.T) {
 }
 
 func TestSmallTerminal(t *testing.T) {
+	t.Parallel()
 	s := newService()
-	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:", "/opt/minecraft")}
+	s.st.Warnings = []i18n.Message{msg("daemon.foreign_files", "3", "minecraft", "minecraft:", "/var/lib/mcsctl/minecraft")}
 	s.st.Reason = msg("supervisor.mods", "abc")
 	s.say(numbered(0, 50)...)
 	s.say(info("%s", strings.Repeat("long ", 100)), info("%s", strings.Repeat("家", 200)))
@@ -53,7 +55,7 @@ func TestSmallTerminal(t *testing.T) {
 			r.shows("26.3")
 			for _, keys := range [][]string{nil, {"s"}, {"esc", "2"}, {"pgup"}, {"ctrl+s"}, {"esc", "shift+tab"}} {
 				r.keys(keys...)
-				r.idle(5 * time.Millisecond)
+				r.consoleSettled()
 				r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 				r.fits(size[0], size[1])
 				r.down(0, 0)
@@ -68,6 +70,7 @@ func TestSmallTerminal(t *testing.T) {
 }
 
 func TestKeys(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("hello there"))
 	r := newRig(t, s, "en", 80, 24)
@@ -83,7 +86,15 @@ func TestKeys(t *testing.T) {
 	r.keys("1", "2")
 	r.shows("› 1qsm")
 	r.leaves()
-	r.keys("q")
+	for _, l := range []string{"q", "s", "r", "a", "m"} { // letters are never commands, now or later
+		if _, cmd := r.m.Update(press(l)); cmd != nil {
+			t.Errorf("%q gives something to do", l)
+		}
+	}
+	if r.quit || r.m.popup != nil || !r.m.mouse {
+		t.Fatalf("a letter did something\n%s", r.text())
+	}
+	r.keys("ctrl+c")
 	r.until("quits", func() bool { return r.quit })
 	r.quit = false
 	r.keys("2", "ctrl+c")
@@ -94,6 +105,7 @@ func TestKeys(t *testing.T) {
 }
 
 func TestMouseTabs(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("hello there"))
 	r := newRig(t, s, "es", 80, 24)
@@ -102,21 +114,19 @@ func TestMouseTabs(t *testing.T) {
 	r.shows("hello there")
 	r.click("Resumen")
 	r.shows("En marcha")
-	r.click("pestañas")
-	r.shows("hello there")
-	r.leaves()
-	r.click("s parar")
+	r.click("● En marcha ▾")
+	r.pass(time.Minute)
+	r.click("  Parar  ")
 	r.shows("¿Parar Minecraft?")
 	// Twice in the same place, whatever is there now.
 	r.click("  Parar  ")
-	r.idle(20 * time.Millisecond)
+	r.idle(20 * time.Millisecond) // that a double click stops nothing
 	if n := s.called("stop"); n != 0 {
 		t.Fatal("a double click stopped the server")
 	}
 	r.pass(time.Minute) // then the players are asked again, and the question waits again
 	n := s.called("players")
 	r.until("asks", func() bool { return s.called("players") > n && !r.m.players.asking })
-	r.idle(5 * time.Millisecond)
 	r.pass(time.Second)
 	r.click("Cancelar")
 	r.hides("¿Parar")
@@ -127,25 +137,36 @@ func TestMouseTabs(t *testing.T) {
 	r.pass(time.Minute)
 	r.click("Esc cerrar")
 	r.hides("¿Parar")
-	r.click("s parar")
+	r.click("● En marcha ▾")
+	r.pass(time.Minute)
+	r.click("  Parar  ")
 	r.pass(time.Minute)
 	r.click("  Parar  ")
 	r.until("stops", func() bool { return s.called("stop") == 1 })
 }
 
 func TestMouseSetting(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, newService(), "en", 80, 24)
 	r.shows("Running")
 	if r.m.View().MouseMode != tea.MouseModeCellMotion || !r.m.View().AltScreen {
 		t.Error("no mouse, or not in its own screen")
 	}
 	r.keys("m")
-	if r.m.View().MouseMode != tea.MouseModeNone {
-		t.Error("m does not free the mouse")
-	}
-	r.keys("m", "2", "m")
 	if r.m.View().MouseMode == tea.MouseModeNone {
-		t.Error("m is text in the console")
+		t.Error("a letter frees the mouse")
+	}
+	r.keys("ctrl+t")
+	if r.m.View().MouseMode != tea.MouseModeNone {
+		t.Error("Ctrl+T does not free the mouse")
+	}
+	r.keys("2", "m", "ctrl+t")
+	if r.m.View().MouseMode == tea.MouseModeNone || r.m.console.input.Value() != "m" {
+		t.Error("Ctrl+T is not the same in the console, or m is not text there")
+	}
+	r.keys("3", "ctrl+t")
+	if r.m.View().MouseMode != tea.MouseModeNone {
+		t.Error("Ctrl+T does not free the mouse in the settings")
 	}
 	if off := newModel(t.Context(), newService(), i18n.New("en"), false); off.View().MouseMode != tea.MouseModeNone {
 		t.Error("the setting is ignored")
@@ -154,6 +175,7 @@ func TestMouseSetting(t *testing.T) {
 
 // Only the words are translated.
 func TestSameKeysInEveryLanguage(t *testing.T) {
+	t.Parallel()
 	keys := func(lang string) (all []string) {
 		s := newService()
 		s.say(numbered(0, 100)...)
@@ -186,6 +208,7 @@ func TestSameKeysInEveryLanguage(t *testing.T) {
 }
 
 func TestCancelInTheHistory(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.History = []state.Event{event(0, "ana", "cancel", "stop"), event(0, "luis", "cancel", "restart"), event(0, "eva", "cancel", "other")}
 	r := newRig(t, s, "en", 80, 24)
@@ -193,6 +216,7 @@ func TestCancelInTheHistory(t *testing.T) {
 }
 
 func TestForceInTheHistory(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.History = []state.Event{event(0, "ana", "kill", ""), event(0, "luis", "kill", api.Unseen), event(0, "eva", "stop", api.Crashed)}
 	r := newRig(t, s, "en", 80, 24)
@@ -209,14 +233,16 @@ func (r *rig) accepts() {
 }
 
 func TestLongOperations(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.waits["restart"] = make(chan struct{})
 	s.fails["start"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("daemon.busy_restart")}}
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Running")
-	r.keys("r")
+	r.ask("restart")
 	r.accepts()
 	r.shows("Restarting Minecraft")
+	r.until("the restart is asked for", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.asked) > 0 })
 	s.change(func() { // between both halves
 		s.st.Phase, s.st.Operation = "stopped", &api.Operation{ID: s.asked[0].ID, Name: "restart", Step: api.StepStarting}
 	})
@@ -224,7 +250,7 @@ func TestLongOperations(t *testing.T) {
 	r.keys("esc", "2", "x")
 	r.shows("› x") // it does not wait
 	r.leaves()
-	r.keys("a")
+	r.ask("start")
 	r.shows("the server is being restarted; try again when that ends")
 	s.change(func() { s.st.Phase, s.st.Operation = "running", nil })
 	close(s.waits["restart"])
@@ -233,12 +259,13 @@ func TestLongOperations(t *testing.T) {
 }
 
 func TestPlayersAreAskedSlowly(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
 	want := func(n int, when string) {
 		t.Helper()
 		r.until(fmt.Sprintf("asks %d times %s", n, when), func() bool { return s.called("players") >= n })
-		r.idle(40 * time.Millisecond) // many polls
+		r.idle(40 * time.Millisecond) // many polls: that they do not ask again
 		if got := s.called("players"); got != n {
 			t.Fatalf("%s: asked %d times, want %d", when, got, n)
 		}
@@ -270,24 +297,24 @@ func TestPlayersAreAskedSlowly(t *testing.T) {
 
 // A service that takes long to answer gets no more questions meanwhile.
 func TestSlowStatus(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Ana, Luis, Pepe")
-	r.idle(40 * time.Millisecond)
-	if n := s.called("status"); n < 2 {
-		t.Fatalf("asked %d times", n)
-	}
+	r.until("it asks again", func() bool { return s.called("status") >= 2 })
 	answer := make(chan struct{})
 	s.change(func() { s.waits["status"], s.waits["restart"] = answer, answer })
-	r.idle(20 * time.Millisecond) // the one that was on its way, and the one that waits
+	// The one that was on its way comes, and the next one waits. Only one is asked at a
+	// time, so then no other can be on its way.
+	r.until("a question waits", func() bool { return s.holding() == 1 })
 	before := s.called("status")
 	for range 5 { // each one asks for the status, too
-		r.keys("r")
+		r.ask("restart")
 		r.pass(time.Minute)
 		r.keys("y")
 		r.send(tea.ResumeMsg{})
 	}
-	r.idle(40 * time.Millisecond)
+	r.idle(40 * time.Millisecond) // that no other request is made while one waits
 	if n := s.called("status") - before; n != 0 {
 		t.Errorf("%d more requests while one waits", n)
 	}
@@ -297,6 +324,7 @@ func TestSlowStatus(t *testing.T) {
 }
 
 func TestUnknownNumbers(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.RSSBytes = 0
 	r := newRig(t, s, "en", 80, 24)
@@ -332,6 +360,7 @@ func TestUnknownNumbers(t *testing.T) {
 }
 
 func TestProblems(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		err  error
 		want string
@@ -346,8 +375,10 @@ func TestProblems(t *testing.T) {
 		r := newRig(t, s, "es", 80, 24)
 		r.shows(tt.want)
 		r.fits(80, 24)
-		r.keys("s", "r", "a")
-		r.idle(10 * time.Millisecond)
+		r.ask("stop")
+		r.ask("restart")
+		r.ask("start")
+		r.idle(10 * time.Millisecond) // that nothing is asked of the service
 		if n := s.called("stop") + s.called("restart") + s.called("start"); n != 0 {
 			t.Errorf("%v: %v", tt.err, s.all())
 		}
@@ -374,13 +405,14 @@ func TestProblems(t *testing.T) {
 	if strings.Contains(r.text(), "arrancar") {
 		t.Errorf("there is nothing to start\n%s", r.text())
 	}
-	s.change(func() { s.st.Reason = msg("instance.bad_manifest", "/opt/minecraft/mcsctl.json", "loader") })
-	r.shows("✗ Con error", "Motivo", "/opt/minecraft/mcsctl.json")
+	s.change(func() { s.st.Reason = msg("instance.bad_manifest", "/var/lib/mcsctl/minecraft/mcsctl.json", "loader") })
+	r.shows("✗ Con error", "Motivo", "/var/lib/mcsctl/minecraft/mcsctl.json")
 	s.change(func() { s.st = newService().st })
 	r.shows("● En marcha")
 }
 
 func TestConsoleMemory(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 10)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -398,7 +430,7 @@ func TestConsoleMemory(t *testing.T) {
 	before := s.called("logs")
 	for range 150 {
 		r.keys("pgup")
-		r.idle(time.Millisecond)
+		r.idle(time.Millisecond) // fast on purpose: what is in memory is bounded at any moment
 		most = max(most, len(r.m.console.log.lines))
 	}
 	r.until("asks for older lines", func() bool { return s.called("logs") > before })
@@ -419,6 +451,7 @@ func (r *rig) numbers() (ns []int) {
 
 // From the end to the first line and back, every line is seen, in order.
 func TestConsoleScrollsThroughEverything(t *testing.T) {
+	t.Parallel()
 	const total = 7000
 	s := newService()
 	s.say(numbered(0, total)...)
@@ -448,7 +481,7 @@ func TestConsoleScrollsThroughEverything(t *testing.T) {
 		}
 		low = min(low, ns[0])
 		r.keys("pgup")
-		r.idle(200 * time.Microsecond)
+		r.idle(200 * time.Microsecond) // fast on purpose: check holds whatever has come
 	}
 	for high := 0; high < total-1; {
 		ns := r.numbers()
@@ -458,7 +491,7 @@ func TestConsoleScrollsThroughEverything(t *testing.T) {
 		}
 		high = max(high, ns[len(ns)-1])
 		r.keys("pgdown")
-		r.idle(200 * time.Microsecond)
+		r.idle(200 * time.Microsecond) // the same
 	}
 	r.shows("Console · live")
 	s.say(info("one more"))
@@ -466,6 +499,7 @@ func TestConsoleScrollsThroughEverything(t *testing.T) {
 }
 
 func TestConsoleKeepsPosition(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 300)...)
 	r := newRig(t, s, "es", 80, 24)
@@ -483,11 +517,11 @@ func TestConsoleKeepsPosition(t *testing.T) {
 		t.Errorf("it moved from %v to %v", before, after)
 	}
 	s.say(numbered(310, 9000)...)
-	r.idle(200 * time.Millisecond)
+	r.until("they arrive", func() bool { l := &r.m.console.log; return l.cut || len(l.lines) >= 9000 })
 	if after := r.numbers(); !slices.Equal(before, after) {
 		t.Errorf("it moved from %v to %v", before, after)
 	}
-	r.keys("end")
+	r.keys("ctrl+end")
 	r.shows("line 008999.", "en vivo")
 	r.hides("más abajo")
 	r.send(tea.MouseWheelMsg{X: 5, Y: 5, Button: tea.MouseWheelUp})
@@ -497,6 +531,7 @@ func TestConsoleKeepsPosition(t *testing.T) {
 }
 
 func TestHostileChat(t *testing.T) {
+	t.Parallel()
 	const bad = "\x1b[2J\x1b]0;x\x07\u202e\r\n\u009b31m"
 	s := newService()
 	s.st.GameVersion += bad
@@ -531,6 +566,7 @@ func TestHostileChat(t *testing.T) {
 }
 
 func TestWideText(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	text := "<Ana> 家族 👨‍👩‍👧‍👦 👍🏽 ❤️ 🇪🇸 e\u0301n\u0303 ก็ 한국어 "
 	s.say(info("%s", strings.Repeat(text, 10)))
@@ -554,6 +590,7 @@ func TestWideText(t *testing.T) {
 }
 
 func TestReconnect(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 5)...)
 	r := newRig(t, s, "es", 80, 24)
@@ -576,6 +613,7 @@ func TestReconnect(t *testing.T) {
 
 // A live update cuts everything for less than a second.
 func TestShortInterruption(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Ana")
@@ -588,6 +626,7 @@ func TestShortInterruption(t *testing.T) {
 }
 
 func TestStaleLog(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 3000)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -615,13 +654,14 @@ func TestStaleLog(t *testing.T) {
 	}
 	r.shows("line 002999.")
 	before := s.called("logs")
-	r.idle(100 * time.Millisecond)
+	r.idle(100 * time.Millisecond) // that it does not go on asking
 	if n := s.called("logs") - before; n > 3 {
 		t.Errorf("it asked %d times more", n)
 	}
 }
 
 // If the older lines are never there, it does not start again without rest.
+// In series, before the others: it counts what happens in 300 ms.
 func TestStaleAgainAndAgain(t *testing.T) {
 	s := newService()
 	s.say(numbered(0, 3000)...)
@@ -629,15 +669,22 @@ func TestStaleAgainAndAgain(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.keys("2")
 	r.shows("line 002999.")
+	// The first time it starts again at once, however long that takes here.
+	r.until("it asks again", func() bool {
+		r.keys("pgup")
+		return s.called("older") >= 2
+	})
+	// For a while, that it does not go on asking: nothing would say so.
 	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); r.idle(time.Millisecond) {
 		r.keys("pgup")
 	}
-	if n := s.called("older"); n < 2 || n > 3 {
+	if n := s.called("older"); n > 3 {
 		t.Errorf("it asked %d times", n)
 	}
 }
 
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(info("hello there"))
 	s.fails["command bad"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("supervisor.not_running")}}
@@ -675,7 +722,7 @@ func TestCommands(t *testing.T) {
 	r.keys("enter")
 	r.types("new")
 	s.change(func() { close(s.waits["command bad"]) })
-	r.idle(20 * time.Millisecond)
+	r.until("the answer", func() bool { return !r.m.console.sending() })
 	r.shows("› new", "not running")
 	r.keys("ctrl+u")
 	r.send(tea.PasteMsg{Content: strings.Repeat("x", 100<<10)})
@@ -683,6 +730,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestFilter(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	for i := range 500 {
 		s.say(info("<Ana> number %d", i), strings.Replace(info("careful %d", i), "INFO", "WARN", 1))
@@ -708,6 +756,7 @@ func TestFilter(t *testing.T) {
 	r.shows("<Ana> yes", "<Luis> no", "careful 499")
 }
 
+// In series, before the others: it measures how fast the pages are.
 func TestHugeLines(t *testing.T) {
 	s := newService()
 	for range 30 {
@@ -735,6 +784,7 @@ func TestHugeLines(t *testing.T) {
 }
 
 func TestNoColor(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.st.Warnings = []i18n.Message{msg("error.other", "careful")}
 	s.say(info("Ana joined the game"), strings.Replace(info("slow"), "INFO", "WARN", 1))
@@ -758,24 +808,33 @@ func TestNoColor(t *testing.T) {
 	r.shows("✗ Failed", "port 25565")
 }
 
-// Every phase can be told from the others, with its own keys.
+// Every phase can be told from the others, with what the menu of the server offers.
 func TestPhases(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
-	for phase, tt := range map[string]struct{ shows, hides string }{
-		string(supervisor.Running):  {"s stop", "a start"},
-		string(supervisor.Starting): {"s stop", "a start"},
-		string(supervisor.Stopping): {"◐ Stopping", "a start"},
-		string(supervisor.Stopped):  {"a start", "s stop"},
-		string(supervisor.Failed):   {"a start", "s stop"},
-		"dreaming":                  {"◐ dreaming", "a start"},
+	for phase, tt := range map[string]struct{ shows, offers, not string }{
+		string(supervisor.Running):  {"● Running", "Stop", "Start"},
+		string(supervisor.Starting): {"◐ Starting", "Stop", "Start"},
+		string(supervisor.Stopping): {"◐ Stopping", "See how it goes", "Start"},
+		string(supervisor.Stopped):  {"Stopped", "Start", "Stop"},
+		string(supervisor.Failed):   {"Failed", "Start", "Stop"},
+		"dreaming":                  {"◐ dreaming", "Close", "Start"},
 	} {
 		s.change(func() { s.st.Phase = phase })
-		_, words, _ := strings.Cut(tt.shows, "◐ ")
-		r.shows(tt.shows, words)
-		r.hides(tt.hides)
+		r.shows(tt.shows)
+		r.keys("ctrl+s")
+		r.until("the menu", func() bool { return r.m.popup != nil })
+		var labels []string
+		for _, b := range r.m.popup.dialog.sheet(r.m).buttons {
+			labels = append(labels, b.label)
+		}
+		if !slices.Contains(labels, tt.offers) || slices.Contains(labels, tt.not) {
+			t.Errorf("%s: %q", phase, labels)
+		}
 		if strings.Contains(r.text(), "tui.") || strings.Contains(r.text(), "cli.") {
 			t.Errorf("%s:\n%s", phase, r.text())
 		}
+		r.keys("esc")
 	}
 }

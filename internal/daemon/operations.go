@@ -57,29 +57,58 @@ type operations struct {
 	cancel context.CancelCauseFunc
 	closed bool
 	cur    *operation
+	// settled reports whether the server is no longer starting: running, failed or
+	// stopped. Then a start that is still in progress has nothing left to do but to end.
+	// nil is never.
+	settled func() bool
 }
+
+// finishing is how long a start that has nothing left to do may take to end. It looks at
+// the server every poll, and it is never that long.
+const finishing = time.Second
 
 func newOperations() *operations {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	return &operations{base: ctx, cancel: cancel}
 }
 
-// begin takes the slot, or fails naming who has it. The caller must call end.
+// begin takes the slot, or fails naming who has it. The caller must call end. A start
+// whose server is no longer starting does not refuse anybody: the status already says
+// how it went, so whoever saw that waits for it to end.
 func (o *operations) begin(name string, by asker) (*operation, error) {
+	op, ending, err := o.take(name, by)
+	if ending == nil || o.settled == nil || !o.settled() {
+		return op, err
+	}
+	select {
+	case <-ending:
+	case <-time.After(finishing):
+		return nil, err
+	}
+	op, _, err = o.take(name, by)
+	return op, err
+}
+
+// take is begin without waiting for a start that ends. If a start that may be ending has
+// the slot, ending is when it has ended.
+func (o *operations) take(name string, by asker) (op *operation, ending <-chan struct{}, err error) {
 	o.mu.Lock()
 	if o.closed {
 		o.mu.Unlock()
-		return nil, supervisor.ErrShuttingDown
+		return nil, nil, supervisor.ErrShuttingDown
 	}
 	prev := o.cur
 	if prev != nil {
 		if name != opStop || !prev.yields {
+			if prev.info.Step == api.StepStarting {
+				ending = prev.done
+			}
 			o.mu.Unlock()
-			return nil, api.Fail(http.StatusConflict, "daemon.busy_"+prev.name)
+			return nil, ending, api.Fail(http.StatusConflict, "daemon.busy_"+prev.name)
 		}
 		prev.cancel(replaced{by.user})
 	}
-	op := &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart}
+	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
 		Cancellable: (name == opStop || name == opRestart) && !by.sure,
@@ -97,7 +126,7 @@ func (o *operations) begin(name string, by asker) (*operation, error) {
 		// cannot come too early.
 		<-prev.done
 	}
-	return op, nil
+	return op, nil, nil
 }
 
 func (o *operations) end(op *operation) {

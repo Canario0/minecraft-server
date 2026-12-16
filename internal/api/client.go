@@ -12,10 +12,12 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"syscall"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 )
@@ -97,6 +99,97 @@ func (c *Client) Command(ctx context.Context, line string) ([]string, error) {
 	var r commandResponse
 	err := c.call(ctx, http.MethodPost, "/v1/command", commandRequest{line}, &r)
 	return r.Lines, err
+}
+
+// Completion returns what completes the commands of the installed game, or nil
+// while the service does not know them, which is also the case of a service too old
+// to learn them.
+func (c *Client) Completion(ctx context.Context) (*complete.Data, error) {
+	var r Completion
+	err := c.call(ctx, http.MethodGet, "/v1/completion", nil, &r)
+	if e, ok := err.(*Error); ok && e.Code == http.StatusNotFound {
+		return nil, nil
+	}
+	return r.Data, err
+}
+
+// KnownPlayers returns the names of the whitelist and of the players that the server
+// has seen. A service too old to say them has none.
+func (c *Client) KnownPlayers(ctx context.Context) ([]string, error) {
+	var r KnownPlayers
+	err := c.call(ctx, http.MethodGet, "/v1/players/known", nil, &r)
+	if e, ok := err.(*Error); ok && e.Code == http.StatusNotFound {
+		return nil, nil
+	}
+	return r.Names, err
+}
+
+// SetupOptions returns what a setup can choose from, with the versions of loader,
+// or of the first one if it is empty. With unstable they include test versions.
+func (c *Client) SetupOptions(ctx context.Context, loader string, unstable bool) (SetupOptions, error) {
+	var o SetupOptions
+	err := c.call(ctx, http.MethodGet, "/v1/setup/options?"+setupParams(loader, "", unstable), nil, &o)
+	return o, err
+}
+
+// SetupVersions returns all the versions of loader, newest first. With unstable they
+// include test versions.
+func (c *Client) SetupVersions(ctx context.Context, loader string, unstable bool) (SetupVersions, error) {
+	var o SetupVersions
+	err := c.call(ctx, http.MethodGet, "/v1/setup/versions?"+setupParams(loader, "", unstable), nil, &o)
+	return o, err
+}
+
+// SetupPlan returns what a setup of version with loader would install, without
+// installing anything. An empty version is the newest.
+func (c *Client) SetupPlan(ctx context.Context, loader, version string, unstable bool) (SetupPlan, error) {
+	var p SetupPlan
+	err := c.call(ctx, http.MethodGet, "/v1/setup/plan?"+setupParams(loader, version, unstable), nil, &p)
+	return p, err
+}
+
+func setupParams(loader, version string, unstable bool) string {
+	v := url.Values{"loader": {loader}}
+	if version != "" {
+		v.Set("version", version)
+	}
+	if unstable {
+		v.Set("unstable", "1")
+	}
+	return v.Encode()
+}
+
+// Settings returns the value of each setting.
+func (c *Client) Settings(ctx context.Context) (Settings, error) {
+	var s Settings
+	err := c.call(ctx, http.MethodGet, "/v1/settings", nil, &s)
+	return s, err
+}
+
+// SetSetting saves a value, which Minecraft takes at once or when it starts again,
+// as settings.Catalog says. If the file has changed since its revision it returns
+// ErrSettingsChanged.
+func (c *Client) SetSetting(ctx context.Context, ch SettingChange) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/settings", ch, nil))
+}
+
+// SetSettings saves all the values of ch, or none: see Backend.
+func (c *Client) SetSettings(ctx context.Context, ch SettingsChanges) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/settings/batch", ch, nil))
+}
+
+// SettingsFile returns the whole content of a file of settings: SettingsConfig or
+// SettingsProperties.
+func (c *Client) SettingsFile(ctx context.Context, name string) (SettingsFile, error) {
+	var f SettingsFile
+	err := c.call(ctx, http.MethodGet, "/v1/settings/file?"+url.Values{"name": {name}}.Encode(), nil, &f)
+	return f, err
+}
+
+// SaveSettingsFile puts f in place of the file, if it is valid. If the file has
+// changed since f.Revision it returns ErrSettingsChanged.
+func (c *Client) SaveSettingsFile(ctx context.Context, f SettingsFile) error {
+	return knownError(c.call(ctx, http.MethodPut, "/v1/settings/file", f, nil))
 }
 
 // Setup creates a server, calling on with each step and each warning. It goes on
@@ -218,7 +311,7 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 
 // knownError makes these errors recognisable again.
 func knownError(err error) error {
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged} {
 		key := Messages(known)[0].Key
 		if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == key }) {
 			return known
@@ -255,11 +348,14 @@ func readJSON(ctx context.Context, resp *http.Response, out any) error {
 func (c *Client) send(ctx context.Context, method, path string, in any) (*http.Response, error) {
 	var body io.Reader
 	if in != nil {
-		data, err := json.Marshal(in)
-		if err != nil {
+		// Without the escapes for HTML, a <, > or & takes one byte, not six.
+		var data bytes.Buffer
+		enc := json.NewEncoder(&data)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(in); err != nil {
 			return nil, err
 		}
-		body = bytes.NewReader(data)
+		body = &data
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://mcsctl"+path, body)
 	if err != nil {
@@ -285,7 +381,7 @@ func (c *Client) send(ctx context.Context, method, path string, in any) (*http.R
 	if len(e.Errors) == 0 {
 		return nil, Fail(resp.StatusCode, "api.bad_response", resp.Status)
 	}
-	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors}
+	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors, Keys: e.Keys}
 }
 
 func transportError(ctx context.Context, err error) error {
@@ -298,7 +394,7 @@ func transportError(ctx context.Context, err error) error {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED):
 		return ErrNoDaemon
 	case errors.As(err, &op) && op.Op == "dial":
-		return Fail(0, "api.cannot_connect", op.Err.Error())
+		return Fail(0, "api.cannot_connect", i18n.Known(op.Err))
 	}
 	return ErrInterrupted // it was there and went away
 }

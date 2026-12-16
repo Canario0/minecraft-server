@@ -1,6 +1,8 @@
 package supervisor
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -143,6 +145,195 @@ func TestCrashLine(t *testing.T) {
 		crash, report := crashLine(tt.line)
 		if crash != tt.crash || report != tt.report {
 			t.Errorf("%.120q: got %v %q", tt.line, crash, report)
+		}
+	}
+}
+
+// paperConsole returns the sections of what a real Paper 26.3 (build 277)
+// printed to stdout, by their titles.
+func paperConsole(t *testing.T) map[string][]string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "paper-console.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]string{}
+	title := ""
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSuffix(line, "\n")
+		if s, ok := strings.CutPrefix(line, "## "); ok {
+			title = s
+			continue
+		}
+		out[title] = append(out[title], line)
+	}
+	return out
+}
+
+// The console of Paper does not say the thread. Its lines count as Minecraft's
+// own only for a Paper server, and only where they would with the thread.
+func TestDiagnosePaperConsole(t *testing.T) {
+	console := paperConsole(t)
+	for _, name := range []string{"start", "list", "stop", "port in use", "players"} {
+		if len(console[name]) == 0 {
+			t.Fatalf("no %q in the recording", name)
+		}
+	}
+
+	var d diagnosis
+	ready := false
+	for _, line := range console["start"] {
+		if isDone(FromPaper(line)) {
+			ready = true
+		} else if !ready {
+			d.feed(FromPaper(line))
+		}
+		if isDone(line) {
+			t.Errorf("%q is done without knowing that it is Paper", line)
+		}
+		if crash, _ := crashLine(FromPaper(line)); crash {
+			t.Errorf("%q is a crash", line)
+		}
+	}
+	if !ready {
+		t.Fatal("the start never ends")
+	}
+	if got := d.reason(); got.Key != "" {
+		t.Errorf("a normal start has a cause of failure: %+v", got)
+	}
+
+	var steps []StopStep
+	for _, line := range console["stop"] {
+		if step := stopStep(FromPaper(line)); step != "" {
+			steps = append(steps, step)
+		}
+		if stopStep(line) != "" {
+			t.Errorf("%q is a stop step without knowing that it is Paper", line)
+		}
+	}
+	if len(steps) != 2 || steps[0] != SavingPlayers || steps[1] != SavingWorld {
+		t.Errorf("stop steps %q", steps)
+	}
+
+	// Paper saves a crash report when the port is in use.
+	d = diagnosis{}
+	crashed, report := false, ""
+	for _, line := range console["port in use"] {
+		d.feed(FromPaper(line))
+		if c, r := crashLine(FromPaper(line)); c {
+			crashed, report = true, r
+		}
+		if c, _ := crashLine(line); c {
+			t.Errorf("%q is a crash without knowing that it is Paper", line)
+		}
+	}
+	got := d.reason()
+	if got.Key != "supervisor.port_in_use" || !strings.Contains(i18n.New("en").M(got), "25565") {
+		t.Errorf("port in use: %+v", got)
+	}
+	if !crashed || report != "crash-2026-12-15_10.13.38-server.txt" {
+		t.Errorf("crash %v, report %q", crashed, report)
+	}
+
+	// What players and plugins say is not Minecraft's.
+	for _, line := range []string{
+		`[12:00:00 INFO]: <Ana> Done (1.0s)! For help, type "help"`,
+		`[12:00:00 INFO]: [Server] Done (1.0s)! For help, type "help"`,
+		`[12:00:00 INFO]: [SomePlugin] Done (1.0s)! For help, type "help"`,
+		`[12:00:00 WARN]: Done (1.0s)! For help, type "help"`,
+		`[12:00:00 INFO] Done (1.0s)! For help, type "help"`,
+		`[12:00 INFO]: Done (1.0s)! For help, type "help"`,
+		`x [12:00:00 INFO]: Done (1.0s)! For help, type "help"`,
+		`Done (1.0s)! For help, type "help"`,
+	} {
+		if isDone(FromPaper(line)) {
+			t.Errorf("%q is done", line)
+		}
+	}
+	// Chat that the server does not sign, as Paper prints it, and what /say
+	// prints (a real line).
+	for _, line := range []string{
+		`[12:00:00 INFO]: [Not Secure] <Ana> Done (1.0s)! For help, type "help"`,
+		`[10:35:43 INFO]: [Not Secure] [Server] Done (1.0s)! For help, type "help"`,
+		"[12:00:00 INFO]: [Not Secure] <Ana> Saving worlds",
+		"[12:00:00 INFO]: [Not Secure] <Ana> Saving players",
+		"[12:00:00 ERROR]: [Not Secure] <Ana> This crash report has been saved to: /s/crash-1.txt",
+		"[12:00:00 INFO]: [Not Secure] <Ana> **** FAILED TO BIND TO PORT!",
+	} {
+		l := FromPaper(line)
+		if c, _ := crashLine(l); c || isDone(l) || stopStep(l) != "" {
+			t.Errorf("%q counts", line)
+		}
+		var d diagnosis
+		d.feed(FromPaper("[12:00:00 INFO]: Starting Minecraft server on *:25565"))
+		d.feed(l)
+		if got := d.reason(); got.Key != "" {
+			t.Errorf("%q: %+v", line, got)
+		}
+	}
+	for _, line := range []string{
+		"[12:00:00 INFO]: <Ana> Saving worlds",
+		"[12:00:00 INFO]: [Server] Saving players",
+	} {
+		if stopStep(FromPaper(line)) != "" {
+			t.Errorf("%q is a stop step", line)
+		}
+	}
+	for _, line := range []string{
+		"[12:00:00 INFO]: <Ana> This crash report has been saved to: /s/crash-1.txt",
+		"[12:00:00 INFO]: This crash report has been saved to: /s/crash-1.txt",
+		"[12:00:00 ERROR]: [SomePlugin] This crash report has been saved to: /s/crash-1.txt",
+	} {
+		if c, _ := crashLine(FromPaper(line)); c {
+			t.Errorf("%q is a crash", line)
+		}
+	}
+	d = diagnosis{}
+	d.feed(FromPaper("[12:00:00 INFO]: Starting Minecraft server on *:25565"))
+	d.feed(FromPaper("[12:00:00 INFO]: <Ana> **** FAILED TO BIND TO PORT!"))
+	if got := d.reason(); got.Key != "" {
+		t.Errorf("chat about the port: %+v", got)
+	}
+
+	// The lines with the thread are as they were.
+	for _, line := range []string{
+		`[21:49:28] [Server thread/INFO]: Done (1.419s)! For help, type "help"`,
+		`[21:49:28] [Worker-Main-2/INFO]: Done (1.419s)! For help, type "help"`,
+		"java.lang.IllegalStateException: Failed to bind to port",
+	} {
+		if got := FromPaper(line); got != line {
+			t.Errorf("%q became %q", line, got)
+		}
+	}
+}
+
+// A player logging in, as vanilla, Fabric and Paper say it, and nothing that a player
+// or a plugin can say.
+func TestLoginLine(t *testing.T) {
+	logins := 0
+	for _, line := range paperConsole(t)["players"] {
+		if IsLogin(FromPaper(line)) {
+			logins++
+		}
+		if IsLogin(line) {
+			t.Errorf("%q is a login without knowing that it is Paper", line)
+		}
+	}
+	if logins != 3 {
+		t.Errorf("%d logins in the recording of Paper, want 3", logins)
+	}
+	for line, want := range map[string]bool{
+		"[18:46:25] [Server thread/INFO]: Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)": true,
+		"[18:46:25] [Server thread/INFO]: .Ana_2[/[::1]:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)":  true,
+		"[18:46:26] [Server thread/INFO]: System chat: Ana joined the game":                                       false,
+		"[18:46:25] [Server thread/INFO]: <Bob> Ana[/127.0.0.1:41662] logged in with entity id 45 at (0, 0, 0)":   false,
+		"[18:46:25] [Server thread/INFO]: [Server] Ana[/1.2.3.4:5] logged in with entity id 45 at (0, 0, 0)":      false,
+		"[18:46:25] [Server thread/INFO]: [Not Secure] <Bob> Ana[/1:5] logged in with entity id 45 at (0, 0, 0)":  false,
+		"[18:46:25] [Worker-Main-1/INFO]: Ana[/127.0.0.1:41662] logged in with entity id 45 at (0, 0, 0)":         false,
+		"Ana[/127.0.0.1:41662] logged in with entity id 45 at (0.5, 70.0, -7.5)":                                  false,
+	} {
+		if IsLogin(line) != want {
+			t.Errorf("%q: got %v", line, !want)
 		}
 	}
 }

@@ -50,15 +50,17 @@ func late(t *testing.T, first int) (r *rig, answer func()) {
 	for r.m.console.asking == 0 {
 		r.keys("pgup")
 	}
+	held := *r.m.console.log.top // what that page goes before
 	return r, func() {
 		s.change(func() { delete(s.waits, "older") })
 		close(wait)
-		r.idle(30 * time.Millisecond)
+		r.until("the late page comes", func() bool { return slices.Contains(r.older, held) })
 	}
 }
 
 // What the page goes before is dropped while it is on its way.
 func TestLateOlderPage(t *testing.T) {
+	t.Parallel()
 	r, answer := late(t, 3000)
 	r.s.say(numbered(3000, 4500)...)
 	r.until("it is full", func() bool { return len(r.m.console.log.lines) == maxLines })
@@ -73,6 +75,7 @@ func TestLateOlderPage(t *testing.T) {
 
 // The place is near the end of a full memory when the older page comes.
 func TestLateOlderPageKeepsThePlace(t *testing.T) {
+	t.Parallel()
 	r, answer := late(t, 3000)
 	r.s.say(numbered(3000, 4500)...)
 	r.until("it is full", func() bool { return len(r.m.console.log.lines) == maxLines })
@@ -90,6 +93,7 @@ func TestLateOlderPageKeepsThePlace(t *testing.T) {
 
 // The page comes after asking for the end, and before it.
 func TestLateOlderPageAfterEnd(t *testing.T) {
+	t.Parallel()
 	r, answer := late(t, 3000)
 	r.s.say(numbered(3000, 4500)...)
 	r.until("it is full", func() bool { return len(r.m.console.log.lines) == maxLines })
@@ -130,10 +134,11 @@ func (r *rig) still(what string, d time.Duration) {
 	}
 	for end := time.After(d); ; {
 		select {
-		case m := <-r.msgs:
+		case q := <-r.msgs:
+			m := q.msg
 			r.text() // the notices share out the rows when it is drawn
 			live, h, before := log.live, log.h, shown()
-			r.send(m)
+			r.take(q)
 			if fed, ok := m.(feedMsg); live || ok && fed.page != nil {
 				continue // at the end, or going there
 			}
@@ -154,8 +159,13 @@ func (r *rig) still(what string, d time.Duration) {
 }
 
 func TestRandomPaging(t *testing.T) {
+	t.Parallel()
 	seeds := [][2]uint64{{18, 77}} // it found a jump with a late page
-	for seed := range uint64(12) {
+	n := uint64(2)                 // the first ones
+	if longTests() {
+		n = 12
+	}
+	for seed := range n {
 		seeds = append(seeds, [2]uint64{seed, 1}, [2]uint64{seed, 77})
 	}
 	for _, seed := range seeds {
@@ -187,7 +197,7 @@ func readRandomly(t *testing.T, rnd *rand.Rand) {
 				r.keys("pgdown")
 			}
 		case n < 12:
-			r.keys("end")
+			r.keys("ctrl+end")
 		case n < 15:
 			more := 1 + rnd.IntN(700)
 			s.say(numbered(total, total+more)...)
@@ -212,7 +222,7 @@ func readRandomly(t *testing.T, rnd *rand.Rand) {
 
 	// All of it can still be read, from the end to the beginning.
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-	r.keys("end")
+	r.keys("ctrl+end")
 	r.shows(fmt.Sprintf("line %06d.", total-1))
 	for low, end := total, time.Now().Add(patience); low > 0; {
 		ns := r.numbers()
@@ -221,13 +231,14 @@ func readRandomly(t *testing.T, rnd *rand.Rand) {
 		}
 		low = min(low, ns[0])
 		r.keys("pgup")
-		r.idle(200 * time.Microsecond)
+		r.idle(200 * time.Microsecond) // fast on purpose: whole holds whatever has come
 		r.whole("going up")
 	}
 }
 
 // The place is still there when the window is big again.
 func TestShortTerminalKeepsThePlace(t *testing.T) {
+	t.Parallel()
 	s := newService()
 	s.say(numbered(0, 400)...)
 	r := newRig(t, s, "en", 80, 24)
@@ -252,6 +263,7 @@ func TestShortTerminalKeepsThePlace(t *testing.T) {
 
 // Nobody can take a line of one log for one of another, however far back each one goes.
 func TestLineNumbersAreOfOneLog(t *testing.T) {
+	t.Parallel()
 	s := scrollback{live: true, w: 40, h: 5, say: func(string, ...any) string { return "" }}
 	page := func(n int) logs.Page {
 		return logs.Page{Lines: make([]logs.Line, n), Prev: &logs.Cursor{File: "x"}}

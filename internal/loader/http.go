@@ -1,9 +1,11 @@
-package fabric
+package loader
 
 import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +18,8 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 const (
@@ -30,7 +34,13 @@ const (
 // need not send megabytes.
 var maxJSON int64 = 8 << 20
 
-var errIdle = errors.New("no data received")
+var (
+	errIdle             = errors.New("no data received")
+	errTooManyRedirects = errors.New("too many redirects")
+)
+
+// projectURL is where mcsctl is made, for the services it downloads from.
+const projectURL = "https://github.com/Canario0/minecraft-server"
 
 // checkURL accepts https URLs, and plain http only for loopback hosts, which
 // is how tests reach their local servers.
@@ -41,7 +51,7 @@ func checkURL(raw string) error {
 			return nil
 		}
 	}
-	return fail("fabric.insecure_url", raw)
+	return fail("loader.insecure_url", raw)
 }
 
 func isLoopback(host string) bool {
@@ -94,13 +104,14 @@ func (c *Client) get(ctx context.Context, raw string) (*body, *http.Response, er
 	if err != nil {
 		timer.Stop()
 		cancel()
-		return nil, nil, fail("fabric.fetch_failed", raw, err.Error())
+		return nil, nil, fetchFailed(raw, err)
 	}
 	version := c.Version
 	if version == "" {
 		version = "dev"
 	}
-	req.Header.Set("User-Agent", "mcsctl/"+version)
+	// Paper's API asks every client to say how to reach whoever makes it.
+	req.Header.Set("User-Agent", "mcsctl/"+version+" ("+projectURL+")")
 	hc := http.Client{CheckRedirect: checkRedirect}
 	if c.HTTP != nil {
 		hc = *c.HTTP
@@ -115,20 +126,20 @@ func (c *Client) get(ctx context.Context, raw string) (*body, *http.Response, er
 	b := &body{ReadCloser: resp.Body, timer: timer, idle: idle, cancel: cancel, timedOut: &timedOut}
 	if resp.StatusCode != http.StatusOK {
 		b.Close()
-		return nil, nil, fail("fabric.http_status", raw, strconv.Itoa(resp.StatusCode))
+		return nil, nil, fail("loader.http_status", raw, strconv.Itoa(resp.StatusCode))
 	}
 	return b, resp, nil
 }
 
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
-		return errors.New("too many redirects")
+		return errTooManyRedirects
 	}
 	// A redirect never takes a connection from https to plain http, not even to
 	// loopback.
 	for _, v := range via {
 		if v.URL.Scheme == "https" && req.URL.Scheme != "https" {
-			return fail("fabric.insecure_url", req.URL.String())
+			return fail("loader.insecure_url", req.URL.String())
 		}
 	}
 	return checkURL(req.URL.String())
@@ -144,9 +155,38 @@ func (c *Client) netErr(ctx context.Context, raw string, err error, timedOut boo
 	case errors.As(err, &te):
 		return te // a refused redirect
 	case timedOut || errors.Is(err, errIdle):
-		return fail("fabric.timeout", raw)
+		return fail("loader.timeout", raw)
 	}
-	return fail("fabric.fetch_failed", raw, err.Error())
+	return fetchFailed(raw, err)
+}
+
+// fetchFailed says why raw could not be downloaded in the words of the person. What
+// the system said stays in the error, for the log.
+func fetchFailed(raw string, err error) error {
+	host := raw
+	if u, perr := url.Parse(raw); perr == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	var dns *net.DNSError
+	var verify *tls.CertificateVerificationError
+	var header tls.RecordHeaderError
+	var alert tls.AlertError
+	var hostname x509.HostnameError
+	var authority x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(err, &dns):
+		return &Error{Msg: msg("loader.no_host", host), Err: err}
+	case errors.As(err, &verify), errors.As(err, &header), errors.As(err, &alert),
+		errors.As(err, &hostname), errors.As(err, &authority), errors.As(err, &invalid):
+		return &Error{Msg: msg("loader.tls", host), Err: err}
+	case errors.Is(err, errTooManyRedirects):
+		return &Error{Msg: msg("loader.redirects", raw), Err: err}
+	}
+	if reason := i18n.Reason(err); i18n.IsReason(reason) {
+		return &Error{Msg: msg("loader.fetch_failed", raw, reason), Err: err}
+	}
+	return &Error{Msg: msg("loader.no_connection", raw), Err: err}
 }
 
 // readAll reads at most max bytes of the response of raw.
@@ -161,7 +201,7 @@ func (c *Client) readAll(ctx context.Context, raw string, max int64) ([]byte, er
 		return nil, c.netErr(ctx, raw, err, false)
 	}
 	if int64(len(data)) > max {
-		return nil, fail("fabric.too_big", raw)
+		return nil, fail("loader.too_big", raw)
 	}
 	return data, nil
 }
@@ -176,7 +216,7 @@ func (c *Client) getJSON(ctx context.Context, raw string, v any) error {
 
 func decode(raw string, data []byte, v any) error {
 	if err := json.Unmarshal(data, v); err != nil {
-		return fail("fabric.bad_response", raw, err.Error())
+		return fail("loader.bad_response", raw, err.Error())
 	}
 	return nil
 }
@@ -192,7 +232,7 @@ func (c *Client) download(ctx context.Context, raw, path string, max, want int64
 	}
 	defer b.Close()
 	if resp.ContentLength > max {
-		return "", fail("fabric.too_big", raw)
+		return "", fail("loader.too_big", raw)
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -207,14 +247,14 @@ func (c *Client) download(ctx context.Context, raw, path string, max, want int64
 		return "", c.netErr(ctx, raw, err, false)
 	}
 	if n > max {
-		return "", fail("fabric.too_big", raw)
+		return "", fail("loader.too_big", raw)
 	}
 	if err := f.Close(); err != nil {
 		return "", ioErr(path, err)
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	if want != 0 && n != want || wantSum != "" && sum != wantSum {
-		return "", fail("fabric.checksum", raw)
+		return "", fail("loader.checksum", raw)
 	}
 	return sum, nil
 }
@@ -223,17 +263,5 @@ func newSHA1() hash.Hash   { return sha1.New() }
 func newSHA256() hash.Hash { return sha256.New() }
 
 func ioErr(path string, err error) error {
-	reason := err
-	var pe *os.PathError
-	var le *os.LinkError
-	var se *os.SyscallError
-	switch {
-	case errors.As(err, &pe):
-		reason = pe.Err
-	case errors.As(err, &le):
-		reason = le.Err
-	case errors.As(err, &se):
-		reason = se.Err
-	}
-	return &Error{Msg: msg("fabric.io", path, reason.Error()), Err: err}
+	return &Error{Msg: msg("loader.io", path, i18n.Reason(err)), Err: err}
 }

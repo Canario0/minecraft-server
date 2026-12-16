@@ -1,5 +1,10 @@
 package tui
 
+import (
+	"runtime"
+	"strings"
+)
+
 // action is something that can be done with a key or with the mouse.
 type action int
 
@@ -7,9 +12,8 @@ const (
 	none action = iota
 	openSummary
 	openConsole
+	openSettings
 	askStart
-	askStop
-	askRestart
 	openMenu // of the server
 	goToTabs
 	previousTab
@@ -18,7 +22,8 @@ const (
 	leaveTabs
 	previousButton
 	nextButton
-	pressButton
+	pressButton  // with a click: which one is the button of its zone
+	pressFocused // the button with the focus
 	closePopup
 	clearNote
 	toggleMouse
@@ -35,7 +40,47 @@ const (
 	rowsUp
 	rowsDown
 	scrollToEnd
-	nothing // a key that is kept for later
+	completeLine    // the word under the cursor, or the next candidate
+	chooseCandidate // with a click: which one is the button of its zone
+	undoCompletion  // the word as it was before Tab
+	// In the settings.
+	settingUp     // the setting before
+	settingDown   // the setting after
+	settingPageUp // a page of settings before, or the first
+	settingPageDn // a page of settings after, or the last
+	settingLess   // the value before; on the buttons, the one at the left
+	settingMore   // the value after; on the buttons, the one at the right
+	settingEnter  // edit a text or a number, turn a box on or off, or press a button
+	settingToggle // turn a box on or off
+	keepSetting   // what is being written: to the draft
+	cancelSetting // what is being written: as it was
+	settingsZone  // Tab: from the settings to the buttons of the draft, and along them
+	settingsBack  // Shift+Tab: along the buttons back to the settings, and from them to the tabs
+	saveDraft     // all of the draft, at once
+	draftButton   // with a click: which one is the button of its zone
+	leaveButtons  // back to the setting that the focus came from
+	editFile      // server.properties, in the editor
+	pickSetting   // with a click: which one is the button of its zone
+	// The text of the summary, which has nothing that takes the focus.
+	summaryUp
+	summaryDown
+	summaryPageUp
+	summaryPageDn
+	// In the onboarding.
+	setupUp     // what is above in the step
+	setupDown   // what is below in the step
+	setupLess   // a smaller value, or a box; on the buttons, the one at the left
+	setupMore   // a bigger value, or a box; on the buttons, the one at the right
+	setupToggle // mark or unmark a box, or choose an option
+	setupNext   // choose and go on to the next step, or press the button
+	setupBack   // the step before
+	setupZone   // Tab: from the step to its buttons, and along them
+	setupUnzone // Shift+Tab: along the buttons back to the step
+	setupPageUp // the text a page up, whatever has the focus
+	setupPageDn // the text a page down
+	setupHome   // the first of the step, or of its list
+	setupEnd    // the last of the step, or of its list
+	setupClick  // with a click: which one is the button of its zone
 )
 
 // binding is a key. Keys are the same in every language: only the words next to them
@@ -51,15 +96,18 @@ type keymap []binding
 var (
 	// Whatever there is on the screen.
 	alwaysKeys = keymap{
-		{"ctrl+c", "^C", quit},
-		{"ctrl+z", "^Z", suspend},
+		{"ctrl+c", "Ctrl+C", quit},
+		{"ctrl+z", "Ctrl+Z", suspend},
 	}
 	// In every tab, also while something is being written. A pop-up gets its own keys and
 	// none of the following.
 	everywhereKeys = keymap{
-		{"ctrl+s", "^S", openMenu},
+		{"ctrl+s", "Ctrl+S", openMenu},
+		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
-	// In a pop-up. No letter does anything: whoever presses one may be writing.
+	// In a pop-up, which is modal: only these, and the mouse. No letter does anything:
+	// whoever presses one may be writing, and neither does Ctrl+C. None goes round from the
+	// last button to the first, or back: the first is the harmless one.
 	popupKeys = keymap{
 		{"left", "←", previousButton},
 		{"right", "→", nextButton},
@@ -67,50 +115,88 @@ var (
 		{"down", "↓", nextButton},
 		{"shift+tab", "Shift+Tab", previousButton},
 		{"tab", "Tab", nextButton},
-		{"\t", "Tab", nextButton}, // the same, if the terminal sends its text
-		{"enter", "↵", pressButton},
+		{"enter", "Enter", pressFocused},
 		{"esc", "Esc", closePopup},
+		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
-	// While the focus is on the tabs. The rest of the keys do nothing.
+	// While the focus is on the tabs, the first zone. After the last tab comes the state
+	// of the server, whose menu Enter opens. Tab goes down to what the tab shows, and
+	// never to another tab. The rest of the keys do nothing.
 	tabKeys = keymap{
 		{"left", "←", previousTab},
 		{"right", "→", nextTab},
-		{"shift+tab", "Shift+Tab", nextTab},
 		{"tab", "Tab", leaveTabs},
 		{"\t", "Tab", leaveTabs},
-		{"enter", "↵", enterTab},
+		{"enter", "Enter", enterTab},
+		{"up", "↑", summaryUp}, // the summary has nothing to focus: they move its text
+		{"down", "↓", summaryDown},
+		{"pgup", "PgUp", summaryPageUp},
+		{"pgdown", "PgDn", summaryPageDn},
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
+		{"3", "3", openSettings},
 	}
-	// The keys of a tab. Shift+Tab is here, and not in the ones for everywhere, because in
-	// a form it is the field before, and only from the first one the tabs.
-	summaryKeys = keymap{
-		{"1", "1", openSummary},
-		{"2", "2", openConsole},
-		{"a", "a", askStart},
-		{"s", "s", askStop},
-		{"r", "r", askRestart},
-		{"m", "m", toggleMouse},
-		{"q", "q", quit},
-		{"shift+tab", "Shift+Tab", goToTabs},
-	}
-	// The rest of the keys of the console are text.
+	// The rest of the keys of the console are text: it is a shell, the one exception.
+	// Tab completes and the arrows go through the commands sent, as in bash. The log only
+	// moves with keys that do not write: End is the end of the line.
 	consoleKeys = keymap{
-		{"enter", "↵", sendLine},
+		{"enter", "Enter", sendLine},
 		{"up", "↑", previousLine},
 		{"down", "↓", nextLine},
-		{"ctrl+f", "^F", editFilter},
-		{"ctrl+l", "^L", nextLevel},
-		{"ctrl+t", "^T", toggleMouse},
+		{"ctrl+f", "Ctrl+F", editFilter},
+		{"ctrl+l", "Ctrl+L", nextLevel},
 		{"pgup", "PgUp", scrollUp},
 		{"pgdown", "PgDn", scrollDown},
 		{"shift+up", "Shift+↑", rowsUp},
 		{"shift+down", "Shift+↓", rowsDown},
-		{"end", "End", scrollToEnd},
-		{"ctrl+end", "^End", scrollToEnd},
+		{"ctrl+end", "Ctrl+End", scrollToEnd},
 		{"shift+tab", "Shift+Tab", goToTabs},
-		{"tab", "Tab", nothing}, // it will complete commands
-		{"\t", "Tab", nothing},  // the same, if the terminal sends its text
+		{"tab", "Tab", completeLine}, // it never leaves the Console: Shift+Tab does
+	}
+	// The keys of the settings, while nothing is being written. None changes the server,
+	// and no letter does anything. The arrows stay among the settings, and only Tab goes
+	// to the buttons of the draft.
+	settingsKeys = keymap{
+		{"1", "1", openSummary},
+		{"2", "2", openConsole},
+		{"3", "3", openSettings},
+		{"up", "↑", settingUp},
+		{"down", "↓", settingDown},
+		{"pgup", "PgUp", settingPageUp},
+		{"pgdown", "PgDn", settingPageDn},
+		{"left", "←", settingLess},
+		{"right", "→", settingMore},
+		{"enter", "Enter", settingEnter},
+		{"space", "Space", settingToggle},
+		{"tab", "Tab", settingsZone},
+		{"shift+tab", "Shift+Tab", settingsBack},
+		{"ctrl+o", "Ctrl+O", saveDraft},
+		{"ctrl+e", "Ctrl+E", editFile},
+	}
+	// While a setting is being written the rest of the keys are text, and Esc leaves it
+	// as it was. Ctrl+O saves it with the rest; Ctrl+E is the end of the line there.
+	editKeys = keymap{
+		{"enter", "Enter", keepSetting},
+		{"ctrl+o", "Ctrl+O", saveDraft},
+	}
+
+	// The keys of the onboarding. What is not here is text, if a field takes it. No
+	// letter does anything else: whoever presses one may be writing a name.
+	setupKeys = keymap{
+		{"up", "↑", setupUp},
+		{"down", "↓", setupDown},
+		{"left", "←", setupLess},
+		{"right", "→", setupMore},
+		{"space", "Space", setupToggle},
+		{"enter", "Enter", setupNext},
+		{"esc", "Esc", setupBack},
+		{"tab", "Tab", setupZone},
+		{"shift+tab", "Shift+Tab", setupUnzone},
+		{"pgup", "PgUp", setupPageUp},
+		{"pgdown", "PgDn", setupPageDn},
+		{"home", "Home", setupHome},
+		{"end", "End", setupEnd},
+		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
 )
 
@@ -130,7 +216,7 @@ func (k keymap) action(key string) action {
 func (k keymap) shown(do action) string {
 	for _, b := range k {
 		if b.do == do {
-			return b.shown
+			return label(b.shown, onMac)
 		}
 	}
 	return ""
@@ -140,10 +226,32 @@ func (k keymap) shown(do action) string {
 func (k keymap) of(key string) string {
 	for _, b := range k {
 		if b.key == key {
-			return b.shown
+			return label(b.shown, onMac)
 		}
 	}
 	return ""
+}
+
+// onMac is whether the keys are named as on a Mac.
+var onMac = runtime.GOOS == "darwin"
+
+// macKeys are the names on a Mac of the keys that its keyboards do not have, or call
+// otherwise. Ctrl is Ctrl there too.
+var macKeys = strings.NewReplacer(
+	"Ctrl+End", "Ctrl+Fn+→",
+	"PgUp", "Fn+↑",
+	"PgDn", "Fn+↓",
+	"End", "Fn+→",
+	"Home", "Fn+←",
+	"Alt+", "Option+",
+)
+
+// label is how a key is named: as on a Mac, or as on any other keyboard.
+func label(shown string, mac bool) string {
+	if mac {
+		return macKeys.Replace(shown)
+	}
+	return shown
 }
 
 // pair is two keys that go one way and the other, shown together: ←→, or Shift+↑↓.
@@ -162,7 +270,19 @@ func (k keymap) span(first, last action) string { return k.shown(first) + "-" + 
 // hint is a key of the bottom bar.
 type hint struct {
 	key, label string
+	short      string // the label where the bar has no room for it, if it has a shorter one
 	do         action
+	keep       bool // it is what the focus is on: it is never left out
+	bare       bool // where nothing else makes room, its key alone, as "Enter"
 }
 
-func (k keymap) hint(do action, label string) hint { return hint{k.shown(do), label, do} }
+// kept is a hint that is never left out of the bar.
+func (h hint) kept() hint { h.keep = true; return h }
+
+// stays is whether a hint is never left out: how to leave, the server, and what the
+// focus is on.
+func (h hint) stays() bool { return h.keep || h.do == quit || h.do == openMenu }
+
+func (k keymap) hint(do action, label string) hint {
+	return hint{key: k.shown(do), label: label, do: do}
+}

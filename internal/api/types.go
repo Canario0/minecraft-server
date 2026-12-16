@@ -6,10 +6,12 @@ package api
 import (
 	"crypto/rand"
 	"errors"
+	"io/fs"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -28,7 +30,10 @@ type Status struct {
 	Since       time.Time    `json:"since"`
 	Started     time.Time    `json:"started,omitzero"` // of this Java, which tells it from any other; zero without it
 	Configured  bool         `json:"configured"`       // there is a server with a valid manifest
-	StopOverdue bool         `json:"stop_overdue"`     // Minecraft is stopping and somebody has already waited for it in vain
+	// Setup is what a setup would find: SetupNew, SetupRecover, SetupInterrupted or
+	// SetupForeign. It is empty when there is a server with its settings.
+	Setup       string `json:"setup,omitempty"`
+	StopOverdue bool   `json:"stop_overdue"` // Minecraft is stopping and somebody has already waited for it in vain
 	// StopStep is what Minecraft has said that it is doing while it stops, as in
 	// supervisor.StopStep. It is empty if it has said nothing.
 	StopStep string `json:"stop_step,omitempty"`
@@ -42,6 +47,9 @@ type Status struct {
 	Warnings     []i18n.Message `json:"warnings"`
 	History      []state.Event  `json:"history"` // newest first
 	Version      string         `json:"version"` // of the running service
+	// Pending are the settings that have been changed since Minecraft started, and
+	// that it only takes when it starts again. In the order of settings.Catalog.
+	Pending []string `json:"pending,omitempty"`
 }
 
 // Operation is a change that is being made. There is never more than one.
@@ -118,11 +126,93 @@ func validID(id string) bool {
 	})
 }
 
+// Completion is what completes the commands of the installed game.
+type Completion struct {
+	Data *complete.Data `json:"data"`
+}
+
+// KnownPlayers are the names that a command line can complete.
+type KnownPlayers struct {
+	Names []string `json:"names"`
+}
+
 type Players struct {
 	Online int      `json:"online"`
 	Max    int      `json:"max"`
 	Names  []string `json:"names"` // all of them, or nil if only the count is known
 }
+
+// What a setup finds in the folder of the server: nothing, so it can create a
+// server there; a server of mcsctl without its settings, which it can keep
+// (see SetupRequest.Recover); what a setup that was interrupted left, which a new
+// one removes before it begins; or files that mcsctl did not install, over which
+// it never creates a server.
+const (
+	SetupNew         = "new"
+	SetupRecover     = "recover"
+	SetupInterrupted = "interrupted"
+	SetupForeign     = "foreign"
+)
+
+// Settings are the values of the settings of settings.Catalog, with the revisions
+// of the files that they were read from. Those of server.properties are missing
+// while there is no server.
+type Settings struct {
+	Items      []Setting `json:"items"`
+	Config     string    `json:"config_revision"`     // config.Revision of config.toml
+	Properties string    `json:"properties_revision"` // instance.Revision of server.properties
+}
+
+type Setting struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	// Pending is for a value that has been saved, but Minecraft runs with another one.
+	Pending bool `json:"pending"`
+	// Error says why a saved value could not be applied before the last start; it
+	// is tried again at the next one.
+	Error i18n.Message `json:"error,omitzero"`
+	// Note says something more about the value, such as that turning the whitelist
+	// on has also enforced it.
+	Note i18n.Message `json:"note,omitzero"`
+}
+
+// SettingChange gives a setting a value. Revision is that of the file of the
+// setting, as Settings said it: if the file has changed since, nothing is changed.
+type SettingChange struct {
+	Key      string `json:"key"`
+	Value    string `json:"value"`
+	Revision string `json:"revision"`
+}
+
+// SettingsChanges gives several settings a value at once: all of them or none.
+// Config and Properties are the revisions of the files, as Settings said them: if a
+// file that would change has changed since, nothing is changed.
+type SettingsChanges struct {
+	Values     map[string]string `json:"values"`
+	Config     string            `json:"config_revision"`
+	Properties string            `json:"properties_revision"`
+}
+
+// SettingsFile is the whole content of a file of settings, to edit it by hand.
+type SettingsFile struct {
+	Name     string `json:"name"` // SettingsConfig or SettingsProperties
+	Content  string `json:"content"`
+	Revision string `json:"revision"` // of the content that was read, when it is saved
+	// Encoding is "latin1" for a server.properties in Latin-1, which Minecraft also
+	// accepts: Content is its text, and it is saved in Latin-1 again. JSON could not
+	// carry its bytes.
+	Encoding string `json:"encoding,omitempty"`
+}
+
+// The files that SettingsFile can be.
+const (
+	SettingsConfig     = "config"     // config.toml
+	SettingsProperties = "properties" // server.properties
+)
+
+// ErrSettingsChanged is the answer to a change of a file that is no longer the one
+// that was read.
+var ErrSettingsChanged error = Fail(http.StatusConflict, "settings.changed")
 
 // SetupRequest asks for a new server. Version, Memory and Admin may be empty:
 // the newest game version, a value worked out from the machine, and nobody.
@@ -132,6 +222,72 @@ type SetupRequest struct {
 	Memory     string `json:"memory"`
 	AcceptEULA bool   `json:"accept_eula"`
 	Admin      string `json:"admin"`
+	// Open is for a server without a whitelist: anybody who has its address can join.
+	Open bool `json:"open"`
+	// Recover keeps the server that is there and only writes its settings, with
+	// Memory. It takes nothing else.
+	Recover bool `json:"recover"`
+	// Unstable lets Version be a test version of the game.
+	Unstable bool `json:"unstable"`
+	// Hardcore is for a world in which whoever dies can only watch. Minecraft reads
+	// it once, when it creates the world.
+	Hardcore bool `json:"hardcore"`
+}
+
+// SetupOptions is what a setup can choose from. It only reads what the services
+// of the loaders publish: nothing is downloaded or written.
+type SetupOptions struct {
+	State   string   `json:"state"` // as Status.Setup
+	Dir     string   `json:"dir"`   // of the server
+	Loaders []string `json:"loaders"`
+	Loader  string   `json:"loader"` // the one that Versions are of
+	// Versions are the newest first, at most MaxVersions. They include test versions
+	// only if they were asked for. MoreVersions says that there are older ones, which
+	// SetupVersions has.
+	Versions     []string `json:"versions"`
+	MoreVersions bool     `json:"more_versions,omitempty"`
+	// VersionsError says why there are no Versions. It can be asked again.
+	VersionsError []i18n.Message `json:"versions_error,omitempty"`
+	MemoryTotal   uint64         `json:"memory_total"`    // bytes, or what a cgroup limits it to; 0 if not known
+	MemoryDefault string         `json:"memory_default"`  // what Minecraft gets without a choice, like 6G
+	Found         *Found         `json:"found,omitempty"` // the server that is there, with State SetupRecover
+	// Entries are the names of what there is in the folder, sorted and at most
+	// MaxEntries, with State SetupForeign. EntryCount is how many there are.
+	Entries    []string `json:"entries,omitempty"`
+	EntryCount int      `json:"entry_count,omitempty"`
+}
+
+// SetupVersions are all the game versions of a loader, newest first, as SetupOptions
+// has the first of them.
+type SetupVersions struct {
+	Loader   string   `json:"loader"`
+	Versions []string `json:"versions"`
+}
+
+// MaxEntries is how many names SetupOptions.Entries has, at most.
+const MaxEntries = 6
+
+// MaxVersions is how many game versions SetupOptions has, at most.
+const MaxVersions = 10
+
+// Found is a server of mcsctl that is already there.
+type Found struct {
+	Loader      string `json:"loader"`
+	GameVersion string `json:"game_version"`
+	World       string `json:"world"` // its level-name
+}
+
+// SetupPlan is what a setup of a version would install, and whether the machine
+// has the Java that it needs.
+type SetupPlan struct {
+	Loader    string `json:"loader"`
+	Version   string `json:"version"`
+	Build     string `json:"build"` // of the loader: a Fabric loader version or a Paper build; empty for Vanilla
+	Unstable  bool   `json:"unstable"`
+	JavaMajor int    `json:"java_major"`
+	JavaFound bool   `json:"java_found"`
+	// JavaHint is the command that installs that Java, when it is missing.
+	JavaHint string `json:"java_hint,omitempty"`
 }
 
 // Progress is one line of the answer to a setup. Each one has a single message.
@@ -147,6 +303,9 @@ type Progress struct {
 type Error struct {
 	Code int // the HTTP status
 	Msgs []i18n.Message
+	// Keys, when there are, are the settings that each of Msgs is about, in the same
+	// order: the values of SettingsChanges that are not valid.
+	Keys []string
 }
 
 // Fail returns an Error with one message.
@@ -194,7 +353,19 @@ func Messages(err error) []i18n.Message {
 	if translatable(err) {
 		return Messages(errors.Unwrap(err))
 	}
-	return []i18n.Message{{Key: "error.other", Args: []string{err.Error()}}}
+	return []i18n.Message{systemMessage(err)}
+}
+
+// systemMessage is err without a translation, said with the words of the person where
+// it is an error of the system: what the system says never reaches them as it is.
+func systemMessage(err error) i18n.Message {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return i18n.Message{Key: "error.path", Args: []string{pe.Path, i18n.Reason(err)}}
+	}
+	if reason := i18n.Reason(err); i18n.IsReason(reason) {
+		return i18n.Message{Key: "error.other", Args: []string{reason}}
+	}
+	return i18n.Message{Key: "error.other", Args: []string{err.Error()}}
 }
 
 // translatable reports whether there is a translation somewhere in err.

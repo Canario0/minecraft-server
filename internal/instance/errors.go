@@ -25,12 +25,7 @@ func problem(key string, args ...string) error {
 // unreadable reports that path could not be read or understood. It hides
 // os.ErrNotExist, which callers could take for "there is no world yet".
 func unreadable(path string, err error) error {
-	reason := err
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		reason = pe.Err // the message already names the path
-	}
-	e := &ProblemError{Msg: i18n.Message{Key: "instance.unreadable", Args: []string{path, reason.Error()}}}
+	e := &ProblemError{Msg: i18n.Message{Key: "instance.unreadable", Args: []string{path, i18n.Reason(err)}}}
 	if !errors.Is(err, fs.ErrNotExist) {
 		e.Err = err
 	}
@@ -57,10 +52,5 @@ func (e *MismatchError) Message() i18n.Message {
 // unwritable reports that path could not be written. Unlike unreadable it keeps
 // os.ErrExist visible, which callers rely on.
 func unwritable(path string, err error) error {
-	reason := err
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		reason = pe.Err
-	}
-	return &ProblemError{Msg: i18n.Message{Key: "instance.cannot_write", Args: []string{path, reason.Error()}}, Err: err}
+	return &ProblemError{Msg: i18n.Message{Key: "instance.cannot_write", Args: []string{path, i18n.Reason(err)}}, Err: err}
 }

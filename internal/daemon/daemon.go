@@ -3,9 +3,9 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/fabric"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -40,17 +40,17 @@ const (
 	leastToSave = 5 * time.Minute
 )
 
-// downloader is what setup needs from a fabric.Client.
-type downloader interface {
-	Latest(ctx context.Context) (string, error)
-	Resolve(ctx context.Context, game string) (fabric.Release, error)
-	Install(ctx context.Context, dir string, r fabric.Release, progress func(string)) (instance.Manifest, error)
+// loaders is what setup needs from a loader.Client.
+type loaders interface {
+	Names() []string
+	Get(name string) (loader.Loader, error)
+	Install(ctx context.Context, dir string, l loader.Loader, r loader.Release, progress func(string)) (instance.Manifest, error)
 }
 
 // options are what Run chooses and the tests change.
 type options struct {
 	uid          int
-	fabric       downloader
+	loaders      loaders
 	stderr       *os.File // for the log and for what the JVM says
 	now          func() time.Time
 	poll         time.Duration // between looks at the server while waiting for it
@@ -66,7 +66,28 @@ type options struct {
 	leastToSave  time.Duration    // when the service ends
 	recount      time.Duration    // between looks at whether somebody is still playing, during a warning
 	killSeen     time.Duration    // how long a force waits to see how Java ended
-	exited       func(bool)       // see supervisor.Options; only for tests
+	// setProperty applies again, before a launch, what Minecraft wrote over. Nil is
+	// instance.SetProperties; only for tests.
+	setProperty func(dir string, base instance.Revision, changes map[string]string) error
+	// rename puts the files of a change of several settings in place. Nil is
+	// os.Rename; only for tests.
+	rename   func(from, to string) error
+	exited   func(bool)                      // see supervisor.Options; only for tests
+	proc     string                          // where /proc is, if not there; only for tests
+	findJava func(major int) (string, error) // supervisor.FindJava if nil
+	// freeMemory is how much memory can still be used, if it is known. nil is that of
+	// the machine.
+	freeMemory func() (uint64, bool)
+	// playersLimit replaces the one of find if it is not zero, and waiting runs when
+	// somebody begins to wait for the players; only for tests.
+	playersLimit time.Duration
+	waiting      func()
+	drain        time.Duration // replaces drain if it is not zero; only for tests
+	// restartable is whether systemd starts the service again if it ends with an error,
+	// as when its folder is gone.
+	restartable bool
+	folderEvery time.Duration     // between looks at the folder of the server; never if zero
+	readOnly    func(string) bool // whether the folder of the service is read-only
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -75,15 +96,16 @@ type options struct {
 func Run(p paths.Paths, version string) error {
 	signals := handoff.Watch() // before anything else
 	in, files, err := handoff.Inherited()
-	client := fabric.NewClient()
-	client.Version = version
+	loaders := loader.NewClient(version)
+	loaders.Logf = newLog(os.Stderr).Printf
 	o := options{
-		uid: os.Getuid(), fabric: client, stderr: os.Stderr, now: time.Now,
+		uid: os.Getuid(), loaders: loaders, stderr: os.Stderr, now: time.Now,
 		poll: 100 * time.Millisecond, quiet: 300 * time.Millisecond, maxReply: 3 * time.Second,
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,
 		binary: binaryPath(), signals: signals, notice: time.Minute, leastToSave: leastToSave, recount: time.Second,
-		killSeen: 10 * time.Second,
+		killSeen:    10 * time.Second,
+		restartable: os.Getenv("NOTIFY_SOCKET") != "", folderEvery: 5 * time.Second, readOnly: readOnlyFolder,
 	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
@@ -100,10 +122,13 @@ func run(ctx context.Context, p paths.Paths, version string, o options) error {
 }
 
 type daemon struct {
-	o       options
-	p       paths.Paths
-	version string
-	log     *log.Logger
+	// namesSaid is why each file of names gave none, the last time that the log said
+	// it, so that it says it once, and again only if it changes.
+	namesSaid sync.Map
+	o         options
+	p         paths.Paths
+	version   string
+	log       *log.Logger
 
 	lock     *os.File // held until the end
 	listener *net.UnixListener
@@ -133,17 +158,25 @@ type daemon struct {
 	notReplaced atomic.Pointer[[]i18n.Message] // why the last handoff failed, or nil
 
 	adminMu sync.Mutex // held while the pending administrator is being added
+
+	learning learning // the commands of the game
+
+	versions versionLists // for the setup
+	creating atomic.Bool  // a setup that found a new folder is in progress
+
+	folder    *folderWatch  // the one of the service, which systemd gives it
+	server    *folderWatch  // of the server, inside it
+	restart   chan struct{} // the folder is gone and nothing runs: the service ends
+	folderMu  sync.Mutex    // one look at the folders at a time, and none before there is a supervisor
+	lastCheck atomic.Pointer[folderCheck]
+	ranBefore atomic.Bool // Minecraft has run since its end was last seen
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }
 
 // cannotUse says that path gave an error, without repeating the path.
 func cannotUse(path string, err error) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		err = pe.Err
-	}
-	return api.Fail(http.StatusInternalServerError, "daemon.cannot_use", path, err.Error())
+	return api.Fail(http.StatusInternalServerError, "daemon.cannot_use", path, i18n.Reason(err))
 }
 
 // open prepares everything. From then on the clients can connect, and serve
@@ -153,7 +186,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	if o.uid == 0 {
 		return nil, api.Fail(http.StatusForbidden, "daemon.root")
 	}
-	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{})}
+	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1)}
 	if in != nil {
 		d.lock = in.files[fileLock] // it has never been free
 	} else {
@@ -179,6 +212,10 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	if d.recovered {
 		d.log.Print(i18n.New("en").M(d.recoveredMessage()))
 	}
+	d.forgetReports()
+	if in == nil {
+		d.undoHalfSaves() // before the settings are read
+	}
 	if err := d.openSettings(p); err != nil {
 		return nil, err
 	}
@@ -187,19 +224,39 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },
 		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Exited: o.exited,
 	}
+	// The folders are watched before there is a supervisor, whose changes go to
+	// runChanged: Java can end as soon as it is taken over. A look at the folders that
+	// such an end asks for waits for the supervisor.
+	var seen *folderID
 	if in != nil {
-		d.sup, err = supervisor.Adopt(options, in.parts())
-		if err == nil {
-			d.listener, err = in.listener()
-		}
+		seen = in.Folder
+	}
+	d.folder = watchFolder(p.StateDir, seen, o.readOnly)
+	d.server = watchFolder(p.ServerDir, nil, nil)
+	if in != nil && in.payload.ChildPID != 0 {
+		d.runChanged(supervisor.Snapshot{PID: in.payload.ChildPID}) // it has run, so its end is looked at
+	}
+	d.folderMu.Lock()
+	if in != nil {
+		d.sup, err = supervisor.Adopt(options, in.parts(o.now()))
 	} else {
 		d.sup = supervisor.New(options)
+	}
+	d.folderMu.Unlock()
+	if err == nil && in != nil {
+		d.listener, err = in.listener()
+	} else if err == nil {
 		d.listener, err = listen(p.Socket)
 	}
 	if err != nil {
 		return nil, err
 	}
+	d.checkFolders()
+	d.ops.settled = func() bool { return d.sup.Snapshot().Phase != supervisor.Starting }
 	d.http = api.NewServer(d, d.log)
+	if in == nil {
+		d.finishSetup() // before anything looks at the server
+	}
 	if in != nil {
 		d.heap.Store(in.Heap)
 		d.gameAddr.Store(in.GameAddr)
@@ -209,6 +266,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		}
 		d.log.Printf("mcsctl %s goes on from %s; minecraft: %s", version, in.Version, describe(d.sup.Snapshot()))
 		d.sup.Resume()
+		if d.sup.Snapshot().Phase == supervisor.Running {
+			d.learnCommands() // the one before stopped its generator, if it had one
+		}
 	} else {
 		d.autoStart()
 	}
@@ -220,24 +280,35 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 // javaCommand runs before every launch, also after a crash, so it is what
 // guarantees that Minecraft never makes up its own server.properties.
 func (d *daemon) javaCommand() (string, []string, error) {
+	if err := d.checkFolders().gone; err != nil {
+		return "", nil, err
+	}
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	if err != nil {
 		return "", nil, err
 	}
-	if err := ensureProperties(d.p.ServerDir); err != nil {
+	// What a setup chose and could not write yet is what is written then.
+	var c state.Setup
+	if pending := d.pendingFor(); pending != nil {
+		c = *pending
+	}
+	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
 		return "", nil, err
 	}
 	memory := d.memory()
 	d.heap.Store(memoryBytes(memory))
 	d.gameAddr.Store(gameAddress(d.p.ServerDir))
-	return supervisor.JavaCommand(d.p.ServerDir, m.JavaMajor, memory)
+	d.launchWith(memory)
+	return supervisor.JavaCommand(d.p.ServerDir, m.JavaMajor, memory, instance.LaunchJar(m))
 }
 
-func ensureProperties(dir string) error {
+// ensureProperties creates server.properties, with or without a whitelist, and
+// hardcore or not, if it is missing.
+func ensureProperties(dir string, open, hardcore bool) error {
 	path := filepath.Join(dir, "server.properties")
 	_, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return instance.ApplyBaseline(dir)
+		return instance.ApplyBaseline(dir, open, hardcore)
 	}
 	if err != nil {
 		return cannotUse(path, err)
@@ -286,10 +357,17 @@ func (d *daemon) logPanic(name string) {
 // english is err for the log, with its details if it has some.
 func english(err error) string {
 	text := api.Text(i18n.New("en"), err)
-	if d, ok := errors.AsType[*detailed](err); ok {
-		text += " (" + d.detail + ")"
+	if d, ok := errors.AsType[detailer](err); ok && d.Detail() != "" {
+		text += " (" + d.Detail() + ")"
 	}
 	return text
+}
+
+// detailer is an error with details in English that only the log gets, such as what
+// the system said, which the person is told in their words.
+type detailer interface {
+	error
+	Detail() string
 }
 
 // detailed is an error for the person, and details in English that only the log gets.
@@ -298,8 +376,9 @@ type detailed struct {
 	detail string
 }
 
-func (e *detailed) Error() string { return e.err.Error() + " (" + e.detail + ")" }
-func (e *detailed) Unwrap() error { return e.err }
+func (e *detailed) Error() string  { return e.err.Error() + " (" + e.detail + ")" }
+func (e *detailed) Unwrap() error  { return e.err }
+func (e *detailed) Detail() string { return e.detail }
 
 // serve answers the clients until ctx ends and then shuts everything down. If it is
 // asked for a handoff, and that works, it does not return.
@@ -312,6 +391,12 @@ func (d *daemon) serve(ctx context.Context) error {
 	if d.o.signals != nil {
 		requests = d.o.signals.Requests()
 	}
+	var look <-chan time.Time
+	if d.o.folderEvery > 0 {
+		t := time.NewTicker(d.o.folderEvery)
+		defer t.Stop()
+		look = t.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -319,6 +404,11 @@ func (d *daemon) serve(ctx context.Context) error {
 			return nil
 		case <-requests:
 			d.reload(ctx)
+		case <-look:
+			d.checkFolders()
+		case <-d.restart:
+			d.shutdown()
+			return d.folderRestart()
 		}
 	}
 }
@@ -396,7 +486,7 @@ func (d *daemon) notify(state string) {
 func (d *daemon) shutdown() {
 	timeout := max(d.o.leastToSave, d.settings.current().Server.StopTimeout)
 	// The world may need longer to be saved than what the unit allows.
-	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+drain+margin)/time.Microsecond)
+	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+cmp.Or(d.o.drain, drain)+margin)/time.Microsecond)
 	d.notify("STOPPING=1\nEXTEND_TIMEOUT_USEC=" + strconv.FormatUint(extend, 10))
 	d.log.Print("shutting down")
 	opDone := d.ops.close() // before the listener, so that accept knows why it ends

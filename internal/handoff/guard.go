@@ -36,10 +36,20 @@ func startGuard(child int) (*Guard, error) {
 	return &Guard{cmd.Process.Pid, w}, nil
 }
 
-// Dismiss ends the guard, once somebody else takes care of the child. g may be nil.
-func (g *Guard) Dismiss() {
+// PID is that of the guard, or 0 if g is nil.
+func (g *Guard) PID() int {
+	if g == nil {
+		return 0
+	}
+	return g.pid
+}
+
+// Dismiss ends the guard, once somebody else takes care of the child, and collects it.
+// The error says why it could not be collected; it is nil if g is nil or was dismissed
+// already.
+func (g *Guard) Dismiss() error {
 	if g == nil || g.file == nil {
-		return
+		return nil
 	}
 	g.file.WriteString("ok\n")
 	g.file.Close()
@@ -47,7 +57,7 @@ func (g *Guard) Dismiss() {
 	for {
 		// It may not be there any more: it is a child like any other.
 		if _, err := syscall.Wait4(g.pid, nil, 0, nil); err != syscall.EINTR {
-			return
+			return err
 		}
 	}
 }

@@ -23,6 +23,7 @@ import (
 )
 
 func TestParsePlayerList(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		line  string
 		names []string
@@ -166,6 +167,7 @@ func (g *game) slow(lines ...string) (end func()) {
 }
 
 func TestNothingHappensIfNobodyAsksForThePlayers(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m)
 	r := m.boot()
@@ -193,6 +195,7 @@ func TestNothingHappensIfNobodyAsksForThePlayers(t *testing.T) {
 }
 
 func TestPlayersAreAskedForEachTime(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m)
 	r := m.boot()
@@ -212,8 +215,12 @@ func TestPlayersAreAskedForEachTime(t *testing.T) {
 }
 
 func TestConcurrentRequestsShareTheList(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana", "Luis")
+	var waiting atomic.Int64
+	m.o.waiting = func() { waiting.Add(1) }
+	m.o.playersLimit = time.Hour // the ping is held until all of them wait
 	r := m.boot()
 	r.until("running")
 	hold := make(chan struct{})
@@ -223,7 +230,7 @@ func TestConcurrentRequestsShareTheList(t *testing.T) {
 	for range 50 {
 		all.Go(func() { r.want(2, "Ana", "Luis") })
 	}
-	time.Sleep(300 * time.Millisecond) // so that all of them arrive
+	eventually(t, "all of them wait", func() bool { return waiting.Load() == 50 })
 	close(hold)
 	all.Wait()
 	g.wantLists(1)
@@ -234,6 +241,7 @@ func TestConcurrentRequestsShareTheList(t *testing.T) {
 
 // The last player leaves just after the ping.
 func TestEverybodyLeavesBeforeTheList(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
 	r := m.boot()
@@ -244,6 +252,7 @@ func TestEverybodyLeavesBeforeTheList(t *testing.T) {
 	g.wantLists(1)
 }
 
+// In series: it measures how long an answer takes.
 func TestLateListIsNotUsed(t *testing.T) {
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
@@ -253,7 +262,9 @@ func TestLateListIsNotUsed(t *testing.T) {
 	for range 3 {
 		start := time.Now()
 		r.want(1)
-		if took := time.Since(start); took > time.Second {
+		// It gives up on the list after playersLimit. Waiting for it would be for
+		// ever: until end, below.
+		if took := time.Since(start); took > playersLimit+5*time.Second {
 			t.Errorf("it took %v", took)
 		}
 	}
@@ -276,6 +287,7 @@ func TestLateListIsNotUsed(t *testing.T) {
 
 // What a person gets from list when Minecraft still owes an answer to ours.
 func TestPersonAlwaysGetsTheirList(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
 	r := m.boot()
@@ -308,6 +320,9 @@ func TestPersonAlwaysGetsTheirList(t *testing.T) {
 func (r *running) freeze() (thaw func()) {
 	r.t.Helper()
 	pid := r.d.sup.Snapshot().PID
+	if pid <= 0 {
+		r.t.Fatal("no Minecraft to freeze")
+	}
 	guard := exec.Command("/bin/sh", "-c", "read x; kill -KILL "+strconv.Itoa(pid))
 	stdin, err := guard.StdinPipe()
 	must(r.t, err)
@@ -317,12 +332,14 @@ func (r *running) freeze() (thaw func()) {
 		guard.Wait()
 		stdin.Close()
 	})
-	must(r.t, syscall.Kill(pid, syscall.SIGSTOP))
-	return func() { r.t.Helper(); must(r.t, syscall.Kill(pid, syscall.SIGCONT)) }
+	kill(r.t, pid, syscall.SIGSTOP)
+	eventually(r.t, "it stops", func() bool { return stopped(pid) })
+	return func() { r.t.Helper(); kill(r.t, pid, syscall.SIGCONT) }
 }
 
 // Nothing is owed for a list that did not get to Minecraft.
 func TestListThatIsNotSentOwesNothing(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Ana")
 	r := m.boot()
@@ -344,8 +361,10 @@ func TestListThatIsNotSentOwesNothing(t *testing.T) {
 
 // The wait for the console can outlive Java.
 func TestListIsNotSentToAnotherJava(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
+	m.writeConfig("[server]\nwarn_players = \"1s\"\n") // Ana is warned, for less than the 10 s
 	r := m.boot()
 	r.until("running")
 	old := runOf(r.d.sup.Snapshot())
@@ -359,6 +378,7 @@ func TestListIsNotSentToAnotherJava(t *testing.T) {
 }
 
 func TestChatDoesNotChangeTheNames(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana", "Luis")
 	const list = "There are 2 of a max of 20 players online: Eva, Eve"
@@ -372,6 +392,7 @@ func TestChatDoesNotChangeTheNames(t *testing.T) {
 }
 
 func TestHostileNames(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "A\x1b]0;x\x07na", "\u202eLuis\u009b2J")
 	r := m.boot()
@@ -380,6 +401,7 @@ func TestHostileNames(t *testing.T) {
 }
 
 func TestNamesWithCommas(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Ana, the Great", "Luis")
 	r := m.boot()
@@ -388,9 +410,11 @@ func TestNamesWithCommas(t *testing.T) {
 }
 
 func TestPlayersUnknown(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana")
 	g.online.Store(-1)
+	m.writeConfig("[server]\nwarn_players = \"1s\"\n") // whoever may play, for less than the 10 s
 	r := m.boot()
 	r.until("running")
 	if p := r.players(); p != nil {
@@ -405,6 +429,7 @@ func TestPlayersUnknown(t *testing.T) {
 }
 
 // Something listens on the port and never answers.
+// In series: it measures how long an answer takes.
 func TestStatusFast(t *testing.T) {
 	m := newMachine(t)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -412,17 +437,21 @@ func TestStatusFast(t *testing.T) {
 	defer l.Close()
 	m.install()
 	m.gameAt(l.Addr().String())
+	// What it must not wait for is the answer to a command, which takes maxReply: far
+	// from what the ping and playersLimit take, half a second and less than one.
+	m.o.maxReply = time.Hour
 	r := m.boot()
 	r.until("running")
 	start := time.Now()
 	p := r.players()
-	if took := time.Since(start); took > time.Second || p != nil {
+	if took := time.Since(start); took > 10*time.Second || p != nil {
 		t.Errorf("%v %+v", took, p)
 	}
 }
 
 // The answer to our list must not be in the answer to what a person sends.
 func TestCommandsAreNotMixedWithOurList(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.quiet = 50 * time.Millisecond
 	g := newGame(t, m, "Ana")
@@ -454,6 +483,7 @@ func TestCommandsAreNotMixedWithOurList(t *testing.T) {
 }
 
 func TestGameAddress(t *testing.T) {
+	t.Parallel()
 	for properties, want := range map[string]string{
 		"":                                  "127.0.0.1:25565",
 		"server-ip=\nserver-port=25570":     "127.0.0.1:25570",
@@ -479,6 +509,7 @@ func warningKeys(st api.Status) []string {
 }
 
 func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root can read everything")
 	}
@@ -511,6 +542,7 @@ func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			m.writeConfig("[server]\nmemory = \"3G\"\n")
 			undo := tt.spoil(m)
@@ -527,6 +559,7 @@ func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
 }
 
 func TestForeignFilesWarning(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.account.uid++
 	m.o.scanEvery = 5 * time.Millisecond
@@ -563,6 +596,7 @@ func TestForeignFilesWarning(t *testing.T) {
 
 // Whoever runs the command must not see the warning for another hour.
 func TestForeignFilesAreLookedAtAgainOnceFixed(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.o.account.uid++
 	m.o.recheck = 5 * time.Millisecond
@@ -582,6 +616,7 @@ func TestForeignFilesAreLookedAtAgainOnceFixed(t *testing.T) {
 }
 
 func TestServiceAccount(t *testing.T) {
+	t.Parallel()
 	lookup := func(name string) (int, bool) { return 990, name == "minecraft" }
 	nobody := func(string) (int, bool) { return 0, false }
 	for _, tt := range []struct {
@@ -610,11 +645,111 @@ func TestServiceAccount(t *testing.T) {
 }
 
 func TestShellQuote(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
-		"/opt/minecraft": "/opt/minecraft", "/a b": "'/a b'", "/it's": `'/it'\''s'`, "": "''", "/ñ;x": "'/ñ;x'",
+		"/var/lib/mcsctl/minecraft": "/var/lib/mcsctl/minecraft", "/a b": "'/a b'", "/it's": `'/it'\''s'`, "": "''", "/ñ;x": "'/ñ;x'",
 	} {
 		if got := shellQuote(in); got != want {
 			t.Errorf("%q: %s", in, got)
+		}
+	}
+}
+
+// A disk of its own mounted on the folder has a lost+found that root owns, which
+// nobody has to give to the service.
+func TestForeignFilesSkipLostAndFound(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(dir, "lost+found", "#12"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(dir, "world", "lost+found"), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "server.jar"), nil, 0o644))
+	me := os.Getuid()
+	// As if this account were root, and the service another one.
+	if n, last := countForeignOf(t.Context(), dir, me+1, me); n != 4 || strings.Contains(last, "#12") {
+		t.Errorf("%d foreign files, the last %s", n, last)
+	}
+	// One that the service owns is looked at like any other folder.
+	if n, _ := countForeignOf(t.Context(), dir, me+1, me+2); n != 6 {
+		t.Errorf("%d foreign files when root does not own it", n)
+	}
+}
+
+// kill sends sig to the process pid. Never 0 or less, as when Minecraft is not running:
+// those send it to the whole group, go test too, and SIGSTOP would stop all of it.
+func kill(t *testing.T, pid int, sig syscall.Signal) {
+	t.Helper()
+	if pid <= 0 {
+		t.Fatalf("no process to send %v to: PID %d", sig, pid)
+	}
+	must(t, syscall.Kill(pid, sig))
+}
+
+// stopped reports whether every thread of pid has stopped. A SIGSTOP only asks for it:
+// the threads stop when they next run, and meanwhile they still read.
+func stopped(pid int) bool {
+	tasks, err := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	if err != nil { // no /proc: ps says it for the whole process
+		out, err := exec.Command("ps", "-o", "state=", "-p", strconv.Itoa(pid)).Output()
+		return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "T")
+	}
+	for _, task := range tasks {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%s/stat", pid, task.Name()))
+		// The state follows the name, which is in parentheses and may have spaces.
+		i := strings.LastIndexByte(string(stat), ')')
+		if err != nil || i < 0 || i+2 >= len(stat) || stat[i+2] != 'T' {
+			return false
+		}
+	}
+	return true
+}
+
+// The names that a line can complete are those of the whitelist and of the players
+// that the server has seen, each once, and only names that Minecraft takes.
+func TestKnownPlayers(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
+		t.Errorf("without files: %q, %v", names, err)
+	}
+	write := func(name, text string) {
+		must(t, os.WriteFile(filepath.Join(m.p.ServerDir, name), []byte(text), 0o644))
+	}
+	write("whitelist.json", `[{"uuid": "1", "name": "Ana"}, {"uuid": "2", "name": "Pepe_2"}]`)
+	write("usercache.json", `[{"name": "Luis", "uuid": "3", "expiresOn": "2027-01-15 10:00:00 +0000"},
+		{"name": "Ana", "uuid": "1"}, {"name": "x\u001b[2Jy"}, {"name": "far_too_long_a_name"}, {"name": ""}, {"name": "a b"}]`)
+	names, err := r.KnownPlayers(t.Context())
+	if err != nil || !slices.Equal(names, []string{"Ana", "Luis", "Pepe_2"}) {
+		t.Errorf("got %q, %v", names, err)
+	}
+	// What cannot be read is left out.
+	write("usercache.json", `{"not": "a list"`)
+	if names, err := r.KnownPlayers(t.Context()); err != nil || !slices.Equal(names, []string{"Ana", "Pepe_2"}) {
+		t.Errorf("got %q, %v", names, err)
+	}
+	write("whitelist.json", strings.Repeat(" ", 5<<20)+`[{"name": "Big"}]`)
+	if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
+		t.Errorf("got %q, %v", names, err)
+	}
+	// A named pipe is not waited for, and a link is not followed. Why a file gives no
+	// names is said once, until it changes.
+	whitelist, cache := filepath.Join(m.p.ServerDir, "whitelist.json"), filepath.Join(m.p.ServerDir, "usercache.json")
+	must(t, os.Remove(whitelist))
+	must(t, syscall.Mkfifo(whitelist, 0o644))
+	elsewhere := filepath.Join(t.TempDir(), "cache.json")
+	must(t, os.WriteFile(elsewhere, []byte(`[{"name": "Linked"}]`), 0o644))
+	must(t, os.Remove(cache))
+	must(t, os.Symlink(elsewhere, cache))
+	logged := len(m.logged())
+	for range 3 {
+		if names, err := r.KnownPlayers(t.Context()); err != nil || len(names) != 0 {
+			t.Errorf("fifo and link: %q, %v", names, err)
+		}
+	}
+	for _, file := range []string{whitelist, cache} {
+		if n := strings.Count(m.logged()[logged:], "cannot read the names in "+file); n != 1 {
+			t.Errorf("%s: said %d times in\n%s", file, n, m.logged())
 		}
 	}
 }

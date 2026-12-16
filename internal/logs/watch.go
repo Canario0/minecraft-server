@@ -6,9 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
-
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/fsnotify/fsnotify"
 )
 
 // lookEvery is how often to look at a log if nothing says that it changed.
