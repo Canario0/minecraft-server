@@ -34,6 +34,8 @@ const batch = 256
 var idPattern = regexp.MustCompile(`^\d{8}-\d{6}-[A-Z2-7]{5}$`)
 
 // NewID is a new ID for a backup made at now: ordering IDs by name orders them by date.
+// Read the clock once and use it for both NewID and Info.Created, which Create requires
+// to fall in the second of the ID.
 func NewID(now time.Time) string {
 	return now.UTC().Format("20060102-150405") + "-" + rand.Text()[:5]
 }
@@ -128,8 +130,8 @@ func (s Store) Create(ctx context.Context, src Source, info Info, o CreateOption
 	if info.ID == "" {
 		info.ID = NewID(info.Created)
 	}
-	if !ValidID(info.ID) {
-		return info, badID(info.ID)
+	if !ValidID(info.ID) || info.Created.UTC().Format("20060102-150405") != info.ID[:15] {
+		return info, badID(info.ID) // an ID of another second than Created is not a backup
 	}
 	info.Permanent = !info.Kind.Temporary()
 	info.SHA256, info.Size = "", 0

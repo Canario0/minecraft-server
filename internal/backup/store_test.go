@@ -549,3 +549,16 @@ func TestSizeIsThatOfTheArchive(t *testing.T) {
 		t.Fatalf("freeable %d", n)
 	}
 }
+
+func TestCreateRefusesAnIDOfAnotherSecond(t *testing.T) {
+	s := newStore(t)
+	info := someInfo
+	info.Created = info.Created.Add(time.Second)
+	_, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, info, CreateOptions{})
+	if key(err) != "backup.bad_id" {
+		t.Fatalf("error %v", err)
+	}
+	if got := names(t, s.Dir); len(got) != 0 {
+		t.Fatalf("left %v", got)
+	}
+}
