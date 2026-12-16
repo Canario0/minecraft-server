@@ -445,8 +445,10 @@ func nextMemory(now string, dir int) string {
 
 // The times that the arrows go through: those in between can be written.
 var durationSteps = map[string][]time.Duration{
-	"server.stop_timeout": {10 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 30 * time.Minute, time.Hour},
-	"server.warn_players": {0, 10 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute},
+	"server.stop_timeout":  {10 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 30 * time.Minute, time.Hour},
+	"server.warn_players":  {0, 10 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute},
+	"backups.every":        {0, time.Hour, 6 * time.Hour, 12 * time.Hour, 24 * time.Hour, 48 * time.Hour, 7 * 24 * time.Hour},
+	"backups.warn_players": {0, 10 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute},
 }
 
 func nextDuration(key, now string, dir int) string {

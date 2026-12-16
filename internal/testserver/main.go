@@ -18,7 +18,8 @@
 // without ending it, long does it with as many letters as it says, and crashing
 // prints a crash and goes on. stderr writes the rest of the line there. tellraw says nothing
 // in the log, like in the game, unless there is nobody to tell: what players read is in
-// told.txt, a line each with the time in milliseconds before it. stop is there too.
+// told.txt, a line each with the time in milliseconds before it. stop, save-off, save-all
+// and save-on are there too; in mode no-save, save-all says nothing.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
 // variables about handoffs. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
@@ -387,6 +388,11 @@ func console(mode string, delay time.Duration) {
 			noise()
 		case "noise": // no answer at all
 			noise()
+		case "slow": // the answer, after a while, as a busy machine gives it
+			wait, text, _ := strings.Cut(rest, " ")
+			d, _ := time.ParseDuration(wait)
+			time.Sleep(d)
+			say("Server thread/INFO", text)
 		case "trace": // the answer, after a stack trace of another thread
 			say("Worker-Main-2/WARN", "Something went wrong")
 			fmt.Fprintln(output, "java.lang.IllegalStateException: Saved the game")
@@ -410,6 +416,19 @@ func console(mode string, delay time.Duration) {
 		case "long":
 			n, _ := strconv.Atoi(rest)
 			fmt.Print(strings.Repeat("x", n))
+		case "save-off":
+			told("save-off")
+			say("Server thread/INFO", "Automatic saving is now disabled")
+		case "save-all":
+			told(strings.TrimSpace("save-all " + rest))
+			if mode == "no-save" {
+				continue
+			}
+			say("Server thread/INFO", "Saving the game (this may take a moment!)")
+			say("Server thread/INFO", "System chat: Saved the game") // as Minecraft 26 says it
+		case "save-on":
+			told("save-on")
+			say("Server thread/INFO", "Automatic saving is now enabled")
 		case "stop":
 			told("stop")
 			if mode == "ignore-stop" || mode == "ignore-all" {

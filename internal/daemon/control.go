@@ -79,18 +79,24 @@ func (d *daemon) outcome(op *operation, err error) error {
 	if err == nil || err == api.ErrAlreadyStopped {
 		return err
 	}
-	// A launch that was cut short has its own error. It may first see the server that
-	// stopped because of it, and not that it was cut short.
-	why := context.Cause(op.ctx)
-	if _, ok := why.(replaced); ok || why != nil && (errors.Is(err, context.Canceled) || errors.Is(err, supervisor.ErrStartCancelled)) {
-		err = why
-	}
+	err = cause(op, err)
 	if errors.Is(err, supervisor.ErrStopTimeout) || err == errRestartLate {
 		if snap := d.sup.Snapshot(); snap.Phase == supervisor.Stopping {
 			d.overdue.Store(&snap.Since)
 		}
 	}
 	d.log.Printf("%s failed: %s", op.name, english(err))
+	return err
+}
+
+// cause is err, or why op was cancelled if that is what ended it.
+func cause(op *operation, err error) error {
+	// A launch that was cut short has its own error. It may first see the server that
+	// stopped because of it, and not that it was cut short.
+	why := context.Cause(op.ctx)
+	if _, ok := why.(replaced); ok || why != nil && (errors.Is(err, context.Canceled) || errors.Is(err, supervisor.ErrStartCancelled)) {
+		return why
+	}
 	return err
 }
 
@@ -174,15 +180,20 @@ func (d *daemon) Restart(user string, o api.StopOptions) error {
 		goesOn = true
 		d.background("restart", func() {
 			defer d.ops.end(op)
-			err := error(supervisor.ErrStopTimeout)
-			for errors.Is(err, supervisor.ErrStopTimeout) {
-				err = d.sup.Halt(op.ctx)
-			}
-			d.outcome(op, d.startAgain(op, err))
+			d.outcome(op, d.startAgain(op, d.halt(op.ctx)))
 		})
 		return d.outcome(op, errRestartLate)
 	}
 	return d.outcome(op, d.startAgain(op, err))
+}
+
+// halt stops Minecraft for whoever starts it again, however long it takes to save.
+func (d *daemon) halt(ctx context.Context) error {
+	err := d.sup.Halt(ctx)
+	for errors.Is(err, supervisor.ErrStopTimeout) {
+		err = d.sup.Halt(ctx)
+	}
+	return err
 }
 
 // startAgain is the second half of a restart. err is how the first one ended.
@@ -266,8 +277,8 @@ func (d *daemon) endRestart(user string) error {
 // launch starts Minecraft and waits until it is ready or failed. Meanwhile a stop
 // can take over. If it is not patient it also ends when the start is taking too
 // long, although the start goes on. onReason, which may be nil, gets what goes
-// wrong before that.
-func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)) error {
+// wrong before that, and ends the wait if it returns true.
+func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message) (end bool)) error {
 	d.ops.yield(op)
 	d.ops.starting(op)
 	if err := d.sup.Start(op.ctx); err != nil {
@@ -286,8 +297,8 @@ func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)
 		case snap.Phase == supervisor.Stopped:
 			return supervisor.ErrStartCancelled
 		}
-		if snap.Reason.Key != last && snap.Reason.Key != "" && onReason != nil {
-			onReason(snap.Reason)
+		if snap.Reason.Key != last && snap.Reason.Key != "" && onReason != nil && onReason(snap.Reason) {
+			return &supervisor.Error{Msg: snap.Reason}
 		}
 		last = snap.Reason.Key
 		select {
@@ -298,7 +309,7 @@ func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)
 	}
 }
 
-func (d *daemon) Command(user, line string) ([]string, error) {
+func (d *daemon) Command(ctx context.Context, user, line string) ([]string, error) {
 	if strings.ContainsFunc(line, invisible) {
 		return nil, api.Fail(http.StatusBadRequest, "daemon.control_chars")
 	}
@@ -309,7 +320,7 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 		return nil, supervisor.ErrNotRunning
 	}
 	// First of all, because with it a handoff waits for the answer.
-	if err := d.useConsole(); err != nil {
+	if err := d.useConsole(ctx, true); err != nil {
 		return nil, err
 	}
 	defer d.console.RUnlock()
@@ -317,19 +328,64 @@ func (d *daemon) Command(user, line string) ([]string, error) {
 	return d.askLocked(user, line)
 }
 
-// useConsole locks the console for a command, unless there is going to be a handoff.
-func (d *daemon) useConsole() error {
+// useConsole locks the console for a command, unless there is going to be a handoff or
+// ctx ends. A person's command is refused at once while a backup has the console.
+func (d *daemon) useConsole(ctx context.Context, person bool) error {
 	for !d.handing.Load() {
+		if person && d.backingUp.Load() {
+			return api.Fail(http.StatusConflict, "daemon.busy_backup")
+		}
 		if d.console.TryRLock() {
+			if err := ctx.Err(); err != nil {
+				d.console.RUnlock()
+				return err
+			}
 			return nil
 		}
-		time.Sleep(time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
 	}
 	return supervisor.ErrHandingOver
 }
 
+// holdConsole locks the console for a backup alone, waiting at most wait. Until
+// letConsole, a person's command is refused.
+func (d *daemon) holdConsole(ctx context.Context, wait time.Duration) error {
+	d.backingUp.Store(true)
+	end := time.Now().Add(wait)
+	for !d.console.TryLock() {
+		var err error
+		switch {
+		case d.handing.Load():
+			err = supervisor.ErrHandingOver
+		case time.Now().After(end):
+			err = api.Fail(http.StatusConflict, "backup.console_busy")
+		}
+		if err == nil {
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-time.After(time.Millisecond):
+			}
+		}
+		if err != nil {
+			d.backingUp.Store(false)
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *daemon) letConsole() {
+	d.backingUp.Store(false)
+	d.console.Unlock()
+}
+
 func (d *daemon) ask(user, line string) ([]string, error) {
-	if err := d.useConsole(); err != nil {
+	if err := d.useConsole(context.Background(), false); err != nil {
 		return nil, err
 	}
 	defer d.console.RUnlock()
@@ -365,6 +421,10 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 	dropping := false // the last line with a prefix was not of the answer
 	end := time.After(d.o.maxReply)
 	for size < maxReplyBytes {
+		var silence <-chan time.Time // a busy Minecraft may take a while to begin its answer
+		if len(lines) > 0 || owed != "" {
+			silence = time.After(d.o.quiet)
+		}
 		select {
 		case l := <-output:
 			if late && d.isListAnswer(l) {
@@ -381,7 +441,7 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 			}
 			lines = append(lines, l)
 			size += len(l) + 1
-		case <-time.After(d.o.quiet):
+		case <-silence:
 			return reply(), nil
 		case <-end:
 			return reply(), nil

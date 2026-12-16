@@ -137,9 +137,15 @@ func (d *daemon) foldersNow() folderCheck {
 // runChanged is told every change of Minecraft. When a run ends, the folders are
 // looked at at once, so that what Minecraft wrote after its folder was removed is
 // known for what it is whenever the last look was.
+// Once a restored Minecraft runs, what the restore set aside goes.
 func (d *daemon) runChanged(s supervisor.Snapshot) {
 	if d.server == nil { // before the service has begun to watch
 		return
+	}
+	if s.Phase == supervisor.Running {
+		if r := d.state.Get().Restore; r != nil && r.Phase == phaseStarting {
+			d.background(opRestore, d.restored)
+		}
 	}
 	if s.PID != 0 {
 		d.server.ran.Store(true)

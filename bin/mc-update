@@ -20,6 +20,7 @@ KEEP=3                      # backups pre-update que se conservan
 UNIT=minecraft
 FIFO=/run/minecraft.stdin
 WARN_SECS=${WARN_SECS:-30}  # aviso en el chat antes de parar (WARN_SECS=0 para no esperar)
+[[ $WARN_SECS =~ ^(0|[1-9][0-9]*)$ ]] || { echo "ERROR: WARN_SECS debe ser un numero entero" >&2; exit 1; }
 WAIT_START=300
 MR=https://api.modrinth.com/v2
 FM=https://meta.fabricmc.net/v2
@@ -27,7 +28,8 @@ UA="mc-update/1.0 (private server)"
 
 die(){ echo "ERROR: $*" >&2; exit 1; }
 as_mc(){ runuser -u "$MCUSER" -- "$@"; }                      # todo lo no privilegiado
-api(){ as_mc curl -fsS --retry 2 -A "$UA" "$@"; }
+api(){ as_mc curl -q -fsS --retry 2 -A "$UA" "$@"; }   # -q: sin ~/.curlrc, que $MCUSER puede escribir
+clean(){ tr -d '\000-\010\013-\037\177'; }                 # sin caracteres de control lo que viene de fuera y se imprime
 post(){ api -X POST -H 'Content-Type: application/json' -d @- "$1"; }
 
 usage(){ sed -n '2,13p' "$0"; exit 1; }
@@ -38,7 +40,7 @@ for a in "$@"; do
   case $a in
     -y|--yes) yes=1 ;;
     --loader) [[ $scope == mods ]] && scope=loader ;;
-    --patch)  [[ $scope != version ]] && scope=patch ;;
+    --patch)  [[ $scope != version ]] && scope="patch" ;;
     -*)       usage ;;
     *)        target=$a; scope=version ;;
   esac
@@ -81,7 +83,12 @@ if [[ $scope == mods ]]; then new_loader=$cur_loader; else new_loader=$latest_lo
 # ---------- Java requerido por la version objetivo
 jurl=$(api https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r --arg v "$target" '.versions[]|select(.id==$v)|.url')
 need_java=$(api "$jurl" | jq -r '.javaVersion.majorVersion')
-have_java=$(as_mc java -version 2>&1 | grep -oP 'version "\K[0-9]+' | head -1)
+have_java=$(as_mc java -version 2>&1 | grep -oP 'version "\K[0-9]+' | head -1) || true
+
+# need_java viene de Mojang y have_java de la salida de java: dentro de (( )) un texto se evalua como expresion
+# (y con ceros delante, como numero en octal), asi que se comprueba antes de imprimirlo o compararlo
+[[ $need_java =~ ^[1-9][0-9]{0,3}$ && $have_java =~ ^[1-9][0-9]{0,3}$ ]] \
+  || die "version de Java no valida (necesita '$(clean <<<"$need_java")', tienes '$(clean <<<"$have_java")'); no se puede comparar"
 
 # ---------- mods: identificar por hash en Modrinth y buscar la ultima version para $target
 local_json=$(as_mc find "$DIR/mods" -maxdepth 1 -type f -name '*.jar' -exec sha512sum {} + \
@@ -110,18 +117,18 @@ plan=$(jq -n --argjson loc "$local_json" --argjson cur "$current" --argjson upd 
 
 # ---------- informe
 echo "Modo:    $scope"
-echo "Juego:   $cur_game -> $target"
-echo "Loader:  $cur_loader -> $new_loader"
-if [[ $scope == mods && $latest_loader != "$cur_loader" ]]; then echo "         (hay loader $latest_loader: usa --loader)"; fi
-if [[ $scope == mods || $scope == loader ]] && [[ $patch != "$cur_game" ]]; then echo "         (hay parche $patch: usa --patch)"; fi
-if [[ $newest != "$target" && $newest != "$patch" ]]; then echo "         (ultima version del juego: $newest; compatibilidad: mc-update check $newest)"; fi
-echo "Java:    tienes $have_java, $target necesita $need_java"
+echo "Juego:   $(clean <<<"$cur_game") -> $(clean <<<"$target")"
+echo "Loader:  $(clean <<<"$cur_loader") -> $(clean <<<"$new_loader")"
+if [[ $scope == mods && $latest_loader != "$cur_loader" ]]; then echo "         (hay loader $(clean <<<"$latest_loader"): usa --loader)"; fi
+if [[ $scope == mods || $scope == loader ]] && [[ $patch != "$cur_game" ]]; then echo "         (hay parche $(clean <<<"$patch"): usa --patch)"; fi
+if [[ $newest != "$target" && $newest != "$patch" ]]; then echo "         (ultima version del juego: $(clean <<<"$newest"); compatibilidad: mc-update check $(clean <<<"$newest"))"; fi
+echo "Java:    tienes $have_java, $(clean <<<"$target") necesita $need_java"
 echo "Mods:"
 jq -r '.[] |
   if .status=="update" then "  ↑ \(.file)\n      \(.from) -> \(.to)\n      changelog: \(.link)"
   elif .status=="ok" then "  = \(.file)"
   elif .status=="manual" then "  ? \(.file)  (no esta en Modrinth: revisalo a mano)"
-  else "  ✗ \(.file)  (SIN version para el juego objetivo)" end' <<<"$plan"
+  else "  ✗ \(.file)  (SIN version para el juego objetivo)" end' <<<"$plan" | clean
 
 blockers=()
 (( have_java < need_java )) && blockers+=("Java $have_java < $need_java requerido")
@@ -130,7 +137,7 @@ jq -e 'any(.[]; .status=="missing")' <<<"$plan" >/dev/null && blockers+=("hay mo
   && blockers+=("hay mods fuera de Modrinth; con cambio de version no puedo validarlos")
 newdeps=$(jq -c '[.[].newdeps//[]|.[]]|unique' <<<"$plan")
 if [[ $newdeps != "[]" ]]; then
-  names=$(api -G "$MR/projects" --data-urlencode "ids=$newdeps" | jq -r '[.[].slug]|join(", ")')
+  names=$(api -G "$MR/projects" --data-urlencode "ids=$newdeps" | jq -r '[.[].slug]|join(", ")' | clean)
   blockers+=("alguna actualizacion pide mods nuevos que no tienes: $names")
 fi
 
@@ -141,7 +148,7 @@ fi
 if (( ${#blockers[@]} )); then
   echo; printf 'BLOQUEADO: %s\n' "${blockers[@]}"; exit 2
 fi
-(( same_game == 0 )) && echo -e "\nOJO: cambia la version del juego; todos los jugadores tendran que usar $target."
+(( same_game == 0 )) && echo -e "\nOJO: cambia la version del juego; todos los jugadores tendran que usar $(clean <<<"$target")."
 [[ $cmd == check ]] && { echo; echo "Para aplicarlo: mc-update apply $args"; exit 0; }
 
 if (( yes == 0 )); then
@@ -221,5 +228,5 @@ done
 as_mc find "$BACKUPS" -maxdepth 1 -name 'pre-update-*.tar.gz' -printf '%T@ %p\n' \
   | sort -rn | tail -n +$((KEEP+1)) | cut -d' ' -f2- | while read -r old; do as_mc rm -f "$old"; done
 echo "OK: actualizado y arrancado. Backup previo: $bk"
-(( same_game == 0 )) && echo "Recuerda: los jugadores tienen que pasar a $target."
+(( same_game == 0 )) && echo "Recuerda: los jugadores tienen que pasar a $(clean <<<"$target")."
 exit 0

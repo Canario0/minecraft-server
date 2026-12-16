@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,19 +90,249 @@ func TestSetupWritesConfig(t *testing.T) {
 	}
 }
 
+// A setup over a config.toml that exists writes what it chose there, and only that.
 func TestSetupKeepsConfig(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
 	const text = "# mine\n[server]\nmemory = \"1G\"\n"
+	for _, tt := range []struct{ memory, want string }{
+		{"768M", "# mine\n[server]\nmemory = \"768M\"\n"},
+		{"", text},
+	} {
+		t.Run(tt.memory, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.writeConfig(text)
+			r := m.boot()
+			req := request()
+			req.Memory = tt.memory
+			got, err := r.setup(req)
+			must(t, err)
+			if data, _ := os.ReadFile(m.p.Config); string(data) != tt.want {
+				t.Errorf("config: %s", data)
+			}
+			heap, _ := config.MemoryBytes(cmp.Or(tt.memory, "1G"))
+			if slices.ContainsFunc(got, func(p api.Progress) bool { return p.Warning.Key != "" }) || r.status().MaxHeapBytes != heap {
+				t.Errorf("%+v, %+v", got, r.status())
+			}
+		})
+	}
+}
+
+func TestSetupAfterADeleteUsesTheMemory(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	const text = "# mine\n[server]\n# the most it may take\nmemory = \"1G\"\n"
 	m.writeConfig(text)
-	r := m.boot()
-	got, err := r.setup(request())
+	m.install()
+	r := m.settled()
+	_, err := r.deleteServer(api.DeleteRequest{Confirm: "confirm"})
 	must(t, err)
-	if data, _ := os.ReadFile(m.p.Config); string(data) != text {
+	req := request()
+	req.Memory = "896M"
+	got, err := r.setup(req)
+	must(t, err)
+	if data, _ := os.ReadFile(m.p.Config); string(data) != strings.Replace(text, "1G", "896M", 1) {
 		t.Errorf("config: %s", data)
 	}
-	if !slices.ContainsFunc(got, func(p api.Progress) bool { return p.Warning.Key == "setup.config_kept" }) || r.status().MaxHeapBytes != 1<<30 {
+	if slices.ContainsFunc(got, func(p api.Progress) bool { return p.Warning.Key != "" }) || r.status().MaxHeapBytes != 896<<20 {
 		t.Errorf("%+v, %+v", got, r.status())
+	}
+}
+
+// What a setup chooses replaces what config.toml has, in the same write and without
+// touching the rest of the file; what it does not choose stays.
+func TestSetupChoosesInExistingConfig(t *testing.T) {
+	t.Parallel()
+	const text = "# mine\n[server]\nmemory = \"1G\"\n\n[backups]\nevery = \"12h\" # twice a day\nkeep_automatic = 7\n"
+	keep := 5
+	for _, tt := range []struct {
+		name string
+		req  func(*api.SetupRequest)
+		want string
+		heap uint64
+	}{
+		{"everything", func(r *api.SetupRequest) { r.BackupsEvery, r.BackupsKeep = "6h", &keep },
+			"# mine\n[server]\nmemory = \"768M\"\n\n[backups]\nevery = \"6h\" # twice a day\nkeep_automatic = 5\n", 768 << 20},
+		{"nothing", func(r *api.SetupRequest) { r.Memory = "" }, text, 1 << 30},
+		{"same", func(r *api.SetupRequest) { r.Memory, r.BackupsEvery = "1G", "12h" }, text, 1 << 30},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.writeConfig(text)
+			r := m.boot()
+			req := request()
+			tt.req(&req)
+			got, err := r.setup(req)
+			must(t, err)
+			if data, _ := os.ReadFile(m.p.Config); string(data) != tt.want {
+				t.Errorf("config: %s", data)
+			}
+			if slices.ContainsFunc(got, func(p api.Progress) bool { return p.Warning.Key != "" }) {
+				t.Errorf("%+v", got)
+			}
+			eventually(t, "the settings", func() bool { return r.status().MaxHeapBytes == tt.heap })
+		})
+	}
+}
+
+// A config.toml that cannot be read stops a setup that chose something before it
+// downloads or writes anything; one that chose nothing goes on and leaves the file.
+func TestSetupRefusesABrokenConfig(t *testing.T) {
+	t.Parallel()
+	const text = "[server\nmemory = 1G\n"
+	for _, memory := range []string{"768M", ""} {
+		t.Run(cmp.Or(memory, "nothing"), func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.writeConfig(text)
+			r := m.boot()
+			req := request()
+			req.Memory = memory
+			_, err := r.setup(req)
+			if memory == "" {
+				must(t, err)
+			} else {
+				if msgs := api.Messages(err); len(msgs) != 2 || msgs[0].Key != "setup.config_unreadable" || msgs[0].Args[0] != m.p.Config {
+					t.Errorf("got %v", msgs)
+				}
+				if files, _ := os.ReadDir(m.p.ServerDir); m.down.requests() != 0 || len(files) != 0 {
+					t.Errorf("downloads %v, files %v", m.down.hits, files)
+				}
+			}
+			if data, _ := os.ReadFile(m.p.Config); string(data) != text {
+				t.Errorf("config: %s", data)
+			}
+		})
+	}
+}
+
+// A config.toml that breaks after the setup began fails it at the end, with the server in
+// place and its choices kept for a setup --recover.
+func TestSetupConfigBreaksDuringSetup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig("[server]\nmemory = \"1G\"\n")
+	game := zipOf(t, "version.json", `{"id": "26.3", "java_version": 25}`)
+	m.down.jar = func(w http.ResponseWriter, _ *http.Request) {
+		must(t, os.WriteFile(m.p.Config, []byte("[server\n"), 0o664))
+		w.Write(game)
+	}
+	r := m.boot()
+	_, err := r.setup(request())
+	if msgs := api.Messages(err); len(msgs) != 2 || msgs[0].Key != "setup.config_failed" {
+		t.Errorf("got %v", msgs)
+	}
+	if p := r.d.state.Get().PendingSetup; p == nil || p.Memory != "768M" || instance.Check(m.p.ServerDir) != nil {
+		t.Errorf("pending %+v", p)
+	}
+}
+
+// When only the sync of the folder fails, config.toml has the choices: the setup goes on.
+func TestSetupConfigNotDurable(t *testing.T) {
+	t.Parallel()
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprint("existing=", existing), func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			if existing {
+				m.writeConfig("[server]\nmemory = \"1G\"\n")
+			}
+			dir := filepath.Dir(m.p.Config)
+			must(t, os.MkdirAll(dir, 0o755))
+			r := m.boot()
+			must(t, os.Chmod(dir, 0o300)) // written to, and not read: its sync fails
+			t.Cleanup(func() { os.Chmod(dir, 0o755) })
+			_, err := r.setup(request())
+			must(t, err)
+			must(t, os.Chmod(dir, 0o755))
+			if c, _, err := config.Load(m.p.Config); err != nil || c.Server.Memory != "768M" {
+				t.Errorf("%+v, %v", c.Server, err)
+			}
+			if st := r.status(); st.MaxHeapBytes != 768<<20 || st.Phase != "running" {
+				t.Errorf("%+v", st)
+			}
+		})
+	}
+}
+
+func TestSetupWritesBackupChoices(t *testing.T) {
+	t.Parallel()
+	five := 5
+	for _, tt := range []struct {
+		name   string
+		every  string
+		keep   *int
+		wantEv time.Duration
+		wantKp int
+	}{
+		{"chosen", "12h", &five, 12 * time.Hour, 5},
+		{"off", "0s", nil, 0, config.Default().Backups.KeepAutomatic},
+		{"default", "", nil, config.Default().Backups.Every, config.Default().Backups.KeepAutomatic},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			r := m.boot()
+			req := request()
+			req.BackupsEvery, req.BackupsKeep = tt.every, tt.keep
+			_, err := r.setup(req)
+			must(t, err)
+			c, _, err := config.Load(m.p.Config)
+			if err != nil || c.Backups.Every != tt.wantEv || c.Backups.KeepAutomatic != tt.wantKp {
+				t.Errorf("%v %d, %v", c.Backups.Every, c.Backups.KeepAutomatic, err)
+			}
+		})
+	}
+}
+
+func TestSetupRejectsBadBackups(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r := m.boot()
+	n := func(v int) *int { return &v }
+	for _, tt := range []struct {
+		change func(*api.SetupRequest)
+		keys   []string
+	}{
+		{func(r *api.SetupRequest) { r.BackupsEvery = "1ms" }, []string{"setup.backups_every"}},
+		{func(r *api.SetupRequest) { r.BackupsEvery = "x" }, []string{"setup.backups_every"}},
+		{func(r *api.SetupRequest) { r.BackupsKeep = n(0) }, []string{"setup.backups_keep"}},
+		{func(r *api.SetupRequest) { r.BackupsKeep = n(101) }, []string{"setup.backups_keep"}},
+		{func(r *api.SetupRequest) {
+			r.AcceptEULA, r.Memory, r.BackupsEvery, r.BackupsKeep = false, "x", "x", n(0)
+		},
+			[]string{"setup.eula", "setup.memory", "setup.backups_every", "setup.backups_keep"}},
+		{func(r *api.SetupRequest) { *r = api.SetupRequest{Recover: true, BackupsKeep: n(3)} }, []string{"setup.recover_only_memory"}},
+	} {
+		req := request()
+		tt.change(&req)
+		_, err := r.setup(req)
+		wantKey(t, err, tt.keys...)
+		var e *api.Error
+		if !errors.As(err, &e) || e.Code != 400 {
+			t.Errorf("%+v: %#v", req, err)
+		}
+	}
+	if m.down.requests() != 0 {
+		t.Errorf("downloads %v", m.down.hits)
+	}
+}
+
+// As TestSetupCutAfterTheFiles: the service ended before it wrote the settings.
+func TestSetupCutKeepsBackupChoices(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.placed("this-setup")
+	keep := 9
+	m.saveState(func(s *state.State) {
+		stoppedNow(t)(s)
+		s.PendingSetup = &state.Setup{Install: "this-setup", Memory: "3G", BackupsEvery: "6h", BackupsKeep: &keep}
+	})
+	m.boot()
+	c, _, err := config.Load(m.p.Config)
+	if err != nil || c.Server.Memory != "3G" || c.Backups.Every != 6*time.Hour || c.Backups.KeepAutomatic != 9 {
+		t.Errorf("%+v, %v", c.Backups, err)
 	}
 }
 
@@ -360,7 +591,9 @@ func TestSetupWithUnwritableConfig(t *testing.T) {
 	// A file where the folder should be fails for root too.
 	must(t, os.WriteFile(filepath.Dir(m.p.Config), nil, 0o644))
 	r := m.boot()
-	_, err := r.setup(request())
+	req := request()
+	req.Memory = "" // with a choice it is refused before it begins, as with a broken file
+	_, err := r.setup(req)
 	if msgs := api.Messages(err); len(msgs) != 2 || msgs[0].Key != "setup.config_failed" {
 		t.Errorf("got %v", msgs)
 	}

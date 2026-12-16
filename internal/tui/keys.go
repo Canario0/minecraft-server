@@ -12,6 +12,7 @@ const (
 	none action = iota
 	openSummary
 	openConsole
+	openBackups
 	openSettings
 	askStart
 	openMenu // of the server
@@ -61,6 +62,21 @@ const (
 	leaveButtons  // back to the setting that the focus came from
 	editFile      // server.properties, in the editor
 	pickSetting   // with a click: which one is the button of its zone
+	// In the backups.
+	backupUp           // the backup before
+	backupDown         // the backup after
+	backupPageUp       // a page of backups before
+	backupPageDn       // a page of backups after
+	backupHome         // the newest
+	backupEnd          // the last that is loaded
+	backupLeft         // on the buttons, the one at the left
+	backupRight        // on the buttons, the one at the right
+	backupEnter        // open the menu of a backup, or press a button
+	backupsZone        // Tab: from the list to the buttons, and along them
+	backupsBack        // Shift+Tab: along the buttons back to the list, and from it to the tabs
+	leaveBackupButtons // back to the backup that the focus came from
+	pickBackup         // with a click: which one is the button of its zone
+	backupButton       // with a click: which one is the button of its zone
 	// The text of the summary, which has nothing that takes the focus.
 	summaryUp
 	summaryDown
@@ -134,7 +150,8 @@ var (
 		{"pgdown", "PgDn", summaryPageDn},
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
-		{"3", "3", openSettings},
+		{"3", "3", openBackups},
+		{"4", "4", openSettings},
 	}
 	// The rest of the keys of the console are text: it is a shell, the one exception.
 	// Tab completes and the arrows go through the commands sent, as in bash. The log only
@@ -159,7 +176,8 @@ var (
 	settingsKeys = keymap{
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
-		{"3", "3", openSettings},
+		{"3", "3", openBackups},
+		{"4", "4", openSettings},
 		{"up", "↑", settingUp},
 		{"down", "↓", settingDown},
 		{"pgup", "PgUp", settingPageUp},
@@ -178,6 +196,26 @@ var (
 	editKeys = keymap{
 		{"enter", "Enter", keepSetting},
 		{"ctrl+o", "Ctrl+O", saveDraft},
+	}
+
+	// The keys of the backups, while no pop-up is open. None changes anything: what does
+	// is asked in a pop-up, with the focus on what undoes it.
+	backupsKeys = keymap{
+		{"1", "1", openSummary},
+		{"2", "2", openConsole},
+		{"3", "3", openBackups},
+		{"4", "4", openSettings},
+		{"up", "↑", backupUp},
+		{"down", "↓", backupDown},
+		{"pgup", "PgUp", backupPageUp},
+		{"pgdown", "PgDn", backupPageDn},
+		{"home", "Home", backupHome},
+		{"end", "End", backupEnd},
+		{"left", "←", backupLeft},
+		{"right", "→", backupRight},
+		{"enter", "Enter", backupEnter},
+		{"tab", "Tab", backupsZone},
+		{"shift+tab", "Shift+Tab", backupsBack},
 	}
 
 	// The keys of the onboarding. What is not here is text, if a field takes it. No

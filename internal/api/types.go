@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -49,7 +50,9 @@ type Status struct {
 	Version      string         `json:"version"` // of the running service
 	// Pending are the settings that have been changed since Minecraft started, and
 	// that it only takes when it starts again. In the order of settings.Catalog.
-	Pending []string `json:"pending,omitempty"`
+	Pending    []string     `json:"pending,omitempty"`
+	LastBackup *BackupBrief `json:"last_backup,omitempty"`
+	NextBackup time.Time    `json:"next_backup,omitzero"`
 }
 
 // Operation is a change that is being made. There is never more than one.
@@ -62,7 +65,9 @@ type Operation struct {
 	// Until is when the warning ends and Minecraft begins to stop. Only in StepWarning.
 	Until time.Time `json:"until,omitzero"`
 	// Cancellable is whether Cancel can still end it.
-	Cancellable bool `json:"cancellable"`
+	Cancellable bool  `json:"cancellable"`
+	Done        int64 `json:"done,omitempty"` // bytes
+	Total       int64 `json:"total,omitempty"`
 }
 
 // The steps of a stop and of a restart, in order. They skip those that are not needed.
@@ -72,6 +77,16 @@ const (
 	StepWarning  = "warning"  // the players know it and have until Until
 	StepStopping = "stopping" // see Status.StopStep and Status.StopOverdue
 	StepStarting = "starting"
+)
+
+// The steps of the operations on backups.
+const (
+	StepSaving     = "saving" // save-off and save-all flush
+	StepCopying    = "copying"
+	StepChecking   = "checking"
+	StepExtracting = "extracting"
+	StepSwapping   = "swapping"
+	StepRemoving   = "removing"
 )
 
 // StopOptions are for a stop and for a restart. The zero value is what a person gets
@@ -232,6 +247,11 @@ type SetupRequest struct {
 	// Hardcore is for a world in which whoever dies can only watch. Minecraft reads
 	// it once, when it creates the world.
 	Hardcore bool `json:"hardcore"`
+	// BackupsEvery is a time like "12h", and "0s" turns the automatic backups off.
+	// BackupsKeep is how many of them are kept. What is not chosen stays as config.toml
+	// has it, or as the defaults if there is none.
+	BackupsEvery string `json:"backups_every"`
+	BackupsKeep  *int   `json:"backups_keep,omitempty"`
 }
 
 // SetupOptions is what a setup can choose from. It only reads what the services
@@ -290,14 +310,87 @@ type SetupPlan struct {
 	JavaHint string `json:"java_hint,omitempty"`
 }
 
-// Progress is one line of the answer to a setup. Each one has a single message.
-// The last one has Done, and the setup went well if none had an Error.
+// Progress is one line of the answer to a setup or a backup, each with one message. The
+// last one has Done, and it went well if none had an Error.
 type Progress struct {
 	Step    i18n.Message `json:"step,omitzero"`
 	Warning i18n.Message `json:"warning,omitzero"`
 	Error   i18n.Message `json:"error,omitzero"`
 	Done    bool         `json:"done,omitempty"`
+	Free    *FreeOffer   `json:"free,omitempty"` // on the last error line, as Error.Free
 }
+
+type BackupRequest struct {
+	ID   string `json:"id,omitempty"`   // for Cancel, as StopOptions.ID
+	Temp bool   `json:"temp,omitempty"` // automatic, so retention may remove it
+	Now  bool   `json:"now,omitempty"`  // as StopOptions.Now
+}
+
+type BackupBrief struct {
+	ID   string      `json:"id"`
+	At   time.Time   `json:"at"`
+	Kind backup.Kind `json:"kind"`
+	Size int64       `json:"size"` // of the archive
+}
+
+type BackupList struct {
+	Dir           string         `json:"dir"`
+	Page          backup.Page    `json:"page"`
+	Every         time.Duration  `json:"every"` // 0 is off
+	KeepAutomatic int            `json:"keep_automatic"`
+	Next          time.Time      `json:"next,omitzero"`
+	Problem       []i18n.Message `json:"problem,omitempty"` // why a backup cannot be made now
+	Free          *FreeOffer     `json:"free,omitempty"`    // first page only: room for the automatic backup that had none
+}
+
+// BackupPlan says whether a backup could be made now. Nothing is made to learn it.
+type BackupPlan struct {
+	Problems []i18n.Message `json:"problems,omitempty"`
+	Free     *FreeOffer     `json:"free,omitempty"` // old backups whose removal makes room for it
+}
+
+// RestorePlan is what restoring a backup would do, checked before anything is stopped.
+type RestorePlan struct {
+	Backup  backup.Info `json:"backup"`
+	Current *Found      `json:"current,omitempty"` // the server there is now; nil if none
+	// Confirm is what has to be typed: the game version of the backup, when it or its
+	// loader is not the one there is now. Empty when a yes is enough.
+	Confirm  string         `json:"confirm,omitempty"`
+	Players  *Players       `json:"players,omitempty"`
+	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin: space, a broken archive
+	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room; protect Backup.ID
+}
+
+type RestoreRequest struct {
+	ID      string `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Backup  string `json:"backup"`
+	Confirm string `json:"confirm,omitempty"` // RestorePlan.Confirm, when it has one
+	Now     bool   `json:"now,omitempty"`     // as StopOptions.Now
+}
+
+// DeletePlan is what deleting the server would do. It has no word to type: requests carry
+// no language, so each client shows its own (delete.word), and the service takes either.
+type DeletePlan struct {
+	Dir      string         `json:"dir"`
+	Backups  string         `json:"backups"` // where its backup goes
+	Players  *Players       `json:"players,omitempty"`
+	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin: the backup cannot be made
+	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room for it
+}
+
+type DeleteRequest struct {
+	ID      string `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Confirm string `json:"confirm"`      // "confirm" or "confirmar", exactly
+	Now     bool   `json:"now,omitempty"`
+}
+
+// FreeOffer is the old temporary backups whose removal makes room (D13), oldest first.
+type FreeOffer struct {
+	IDs   []string `json:"ids"`
+	Bytes uint64   `json:"bytes"`
+}
+
+var ErrFreeChanged error = Fail(http.StatusConflict, "backup.free_changed")
 
 // Error is a failure described by one or more translatable messages.
 type Error struct {
@@ -306,6 +399,7 @@ type Error struct {
 	// Keys, when there are, are the settings that each of Msgs is about, in the same
 	// order: the values of SettingsChanges that are not valid.
 	Keys []string
+	Free *FreeOffer // with backup.no_space
 }
 
 // Fail returns an Error with one message.

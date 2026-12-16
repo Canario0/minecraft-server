@@ -55,11 +55,31 @@ func places(t *testing.T) []place {
 	}
 	settingsAt := func(key string, then ...string) func(r *rig) {
 		return func(r *rig) {
-			up("3")(r)
+			up("4")(r)
 			r.until("the settings", func() bool { return r.m.settings.loaded })
 			r.toSetting(key)
 			r.text()
 			r.keys(then...)
+		}
+	}
+	backupsAt := func(then ...string) func(r *rig) {
+		return func(r *rig) {
+			up("3")(r)
+			r.until("the backups", func() bool { return r.m.backups.loaded })
+			r.text()
+			r.keys(then...)
+		}
+	}
+	restoreAt := func(then ...string) func(r *rig) {
+		return func(r *rig) {
+			backupsAt(append(then, "enter")...)(r)
+			r.until("the menu", func() bool { return r.m.popup != nil })
+			r.pass(time.Second)
+			r.keys("down")
+			r.pass(time.Second)
+			r.keys("enter")
+			r.until("the window", func() bool { _, asking := r.m.popup.dialog.(*planning); return !asking })
+			r.pass(time.Second)
 		}
 	}
 	withDraft := func(then ...string) func(r *rig) {
@@ -83,7 +103,7 @@ func places(t *testing.T) []place {
 		}
 	}
 	install := func(r *rig) {
-		step(4, "space", "tab")(r)
+		step(5, "space", "tab")(r)
 		r.pass(time.Second)
 		r.keys("enter")
 		r.until("the installation", func() bool { return r.m.ob.run != nil })
@@ -122,14 +142,74 @@ func places(t *testing.T) []place {
 		{name: "settings, a draft", first: "←→", reach: withDraft()},
 		{name: "settings, Save", first: "Enter", reach: withDraft("tab")},
 		{name: "settings, Discard", first: "Enter", reach: withDraft("tab", "tab")},
-		{name: "settings, offline", nofocus: true, first: "1-3", reach: func(r *rig) {
+		{name: "settings, offline", nofocus: true, first: "1-4", reach: func(r *rig) {
 			settingsAt("motd")(r)
 			r.s.change(func() { r.s.err = errors.New("down") })
 			r.until("offline", func() bool { return !r.m.online() })
 		}},
 		{name: "settings, failing", nofocus: true, serve: func(s *service) { s.fake().failRead = errors.New("busy") }, reach: func(r *rig) {
-			up("3")(r)
+			up("4")(r)
 			r.until("the error", func() bool { return r.m.settings.err != nil })
+		}},
+		{name: "backups, a row", first: "Enter", serve: typical, reach: backupsAt("down")},
+		{name: "backups, the last row", first: "Enter", serve: typical, reach: backupsAt("end")},
+		{name: "backups, Back up now", first: "Enter", serve: typical, reach: backupsAt("tab")},
+		{name: "backups, none", nofocus: true, reach: backupsAt()},
+		{name: "backups, offline", nofocus: true, serve: typical, reach: func(r *rig) {
+			backupsAt()(r)
+			r.s.change(func() { r.s.err = errors.New("down") })
+			r.until("offline", func() bool { return !r.m.online() })
+		}},
+		{name: "backups, menu", first: "Enter", serve: typical, reach: popup(backupsAt("enter"))},
+		{name: "backups, delete", first: "Enter", serve: typical, reach: func(r *rig) {
+			backupsAt("enter")(r)
+			r.until("the menu", func() bool { return r.m.popup != nil })
+			r.pass(time.Second)
+			r.keys("down", "down", "down")
+			r.pass(time.Second)
+			r.keys("enter")
+			r.until("the question", func() bool {
+				return strings.Contains(r.text(), "Delete the backup?") || strings.Contains(r.text(), "¿Borrar el backup?")
+			})
+			r.pass(time.Second)
+		}},
+		{name: "backups, free room", first: "Enter", serve: typical, reach: func(r *rig) {
+			backupsAt()(r)
+			r.act(func(m *model) tea.Cmd {
+				return m.open(freeAsk{offer: &api.FreeOffer{IDs: []string{r.s.backs().items[2].ID}, Bytes: 401 << 20}})
+			})
+			r.until("the window", func() bool { return r.m.popup != nil })
+			r.pass(time.Second)
+		}},
+		{name: "backups, running", first: "Enter", serve: func(s *service) {
+			typical(s)
+			s.st.Operation = &api.Operation{ID: "x", Name: "backup", Step: api.StepCopying, Done: 1 << 20, Total: 5 << 20}
+		}, reach: backupsAt("down")},
+		{name: "backup follow", first: "Enter", serve: func(s *service) { typical(s); s.waits["backup"] = make(chan struct{}) }, reach: func(r *rig) {
+			backupsAt("tab", "enter")(r)
+			r.until("the pop-up", func() bool { return r.m.popup != nil })
+			r.pass(time.Second)
+		}},
+		{name: "restore, a version", text: true, first: "Enter", harmful: true, serve: restorable("26.2"), reach: restoreAt("end")},
+		{name: "restore, the same version", first: "Enter", harmful: true, serve: restorable(""), reach: restoreAt()},
+		{name: "restore, blocked", first: "Enter", serve: func(s *service) {
+			restorable("26.2")(s)
+			s.wordy().restore.Problems = []i18n.Message{msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))}
+			s.wordy().restore.Free = &api.FreeOffer{IDs: []string{s.backs().items[1].ID}, Bytes: 409 << 20}
+		}, reach: restoreAt("end")},
+		{name: "delete server", text: true, first: "Enter", harmful: true, serve: func(s *service) {
+			s.wordy().remove = api.DeletePlan{Dir: "/var/lib/mcsctl/minecraft", Backups: "/var/lib/mcsctl/backups"}
+		}, reach: func(r *rig) {
+			up("ctrl+s")(r)
+			r.until("the menu", func() bool { return r.m.popup != nil })
+			for range len(r.m.popup.dialog.sheet(r.m).buttons) - 1 {
+				r.pass(time.Second)
+				r.keys("down")
+			}
+			r.pass(time.Second)
+			r.keys("enter")
+			r.until("the field", func() bool { return r.m.popup.field })
+			r.pass(time.Second)
 		}},
 		{name: "menu", first: "Enter", reach: popup(up("ctrl+s"))},
 		{name: "menu, stopped", serve: stopped, first: "Enter", reach: popup(up("ctrl+s"))},
@@ -181,9 +261,13 @@ func places(t *testing.T) []place {
 		{name: "step 4, the other", setup: true, first: "Enter", reach: step(3, "down")},
 		{name: "step 4, the name", setup: true, text: true, first: "Enter", reach: step(3, "down", "down")},
 		{name: "step 4, hardcore", setup: true, first: "Space", reach: step(3, "down", "down", "down")},
-		{name: "step 5", setup: true, first: "Space", reach: step(4)},
-		{name: "step 5, Install", setup: true, first: "Enter", reach: step(4, "tab")},
+		{name: "step 5", setup: true, first: "←→", reach: step(4)},
+		{name: "step 5, keep", setup: true, first: "←→", reach: step(4, "down")},
+		{name: "step 5, Next", setup: true, first: "Enter", reach: step(4, "tab")},
 		{name: "step 5, Back", setup: true, first: "Enter", reach: step(4, "tab", "tab")},
+		{name: "step 6", setup: true, first: "Space", reach: step(5)},
+		{name: "step 6, Install", setup: true, first: "Enter", reach: step(5, "tab")},
+		{name: "step 6, Back", setup: true, first: "Enter", reach: step(5, "tab", "tab")},
 		{name: "loading", setup: true, nofocus: true, serve: func(s *service) {
 			s.options = func(string, bool) (api.SetupOptions, error) {
 				<-t.Context().Done()
@@ -217,6 +301,14 @@ func places(t *testing.T) []place {
 	}
 }
 
+// restorable is a service whose restore asks for the version, or for nothing.
+func restorable(confirm string) func(s *service) {
+	return func(s *service) {
+		typical(s)
+		s.wordy().restore = api.RestorePlan{Confirm: confirm, Current: &api.Found{}}
+	}
+}
+
 // where is all that tells where the focus is and what is chosen: two equal ones are the
 // same place, with the same values.
 func where(r *rig) string {
@@ -226,7 +318,7 @@ func where(r *rig) string {
 		all += fmt.Sprintf(" popup %v %d", reflect.TypeOf(p.dialog), p.focus)
 	}
 	s := &m.settings
-	all += fmt.Sprintf(" setting %s %d", s.focus, s.button)
+	all += fmt.Sprintf(" setting %s %d backup %s %d", s.focus, s.button, m.backups.focus, m.backups.button)
 	if s.edit != nil { // what is written is a value once it is in the draft
 		all += fmt.Sprintf(" writing %s %q", s.edit.key, s.edit.input.Value())
 	}
@@ -243,6 +335,9 @@ func values(r *rig) string {
 	m := r.m
 	s := &m.settings
 	all := fmt.Sprintf("draft %v", s.draft)
+	if p := m.popup; p != nil {
+		all += fmt.Sprintf(" word %q", p.word)
+	}
 	all += fmt.Sprintf(" console %q %q", m.console.input.Value(), m.console.filter.Value())
 	if e := s.edit; e != nil { // what is being written, where it is not what there was
 		if r, _, ok := s.focused(); !ok || e.input.Value() != s.value(r) {
@@ -367,11 +462,15 @@ func TestControlsAreConsistent(t *testing.T) {
 					}
 					if popup != nil {
 						sheet := popup.dialog.sheet(r.m)
-						if popup.focus != 0 || !slices.Contains(harmless, sheet.buttons[0].label) || sheet.buttons[0].danger {
+						begin := 0
+						if sheet.field != nil {
+							begin = onField
+						}
+						if popup.focus != begin || !slices.Contains(harmless, sheet.buttons[0].label) || sheet.buttons[0].danger {
 							t.Errorf("it begins on %d: %+v", popup.focus, sheet.buttons)
 						}
 						danger := slices.ContainsFunc(sheet.buttons, func(b button) bool { return b.danger })
-						if sheet.danger != pl.harmful || danger != pl.harmful {
+						if sheet.danger != pl.harmful || !sheet.menu && danger != pl.harmful {
 							t.Errorf("red %v, a red button %v, want %v", sheet.danger, danger, pl.harmful)
 						}
 					}
@@ -561,17 +660,17 @@ func TestControlsAreConsistent(t *testing.T) {
 					// A pop-up does not go round: one key too many stays on the last button.
 					if popup != nil {
 						r = open()
-						last := len(r.m.popup.dialog.sheet(r.m).buttons) - 1
+						last, first := len(r.m.popup.dialog.sheet(r.m).buttons)-1, r.m.popup.home()
 						for _, tt := range []struct {
 							keys []string
 							want int
 						}{
 							{[]string{"right", "right", "right", "right"}, last},
-							{[]string{"left", "left", "left", "left"}, 0},
+							{[]string{"left", "left", "left", "left"}, first},
 							{[]string{"tab", "tab", "tab", "tab"}, last},
-							{[]string{"shift+tab", "shift+tab", "shift+tab", "shift+tab"}, 0},
+							{[]string{"shift+tab", "shift+tab", "shift+tab", "shift+tab"}, first},
 							{[]string{"down", "down", "down", "down"}, last},
-							{[]string{"up", "up", "up", "up"}, 0},
+							{[]string{"up", "up", "up", "up"}, first},
 						} {
 							r.keys(tt.keys...)
 							if r.m.popup == nil || r.m.popup.focus != tt.want {

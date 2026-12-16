@@ -1,0 +1,1056 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/present"
+)
+
+const (
+	backupWindow = 4 * backup.MaxPage // the most rows in memory
+	backupNear   = 5                  // rows from the end of what is loaded where the next page is asked for
+	backupCall   = 30 * time.Second   // the most that a call about backups takes
+)
+
+// backupsScreen is the tab of the backups. It holds at most backupWindow of them, newest
+// first: pages are asked for as the focus nears either end, and the farthest is let go.
+type backupsScreen struct {
+	rows   []backup.Info
+	list   api.BackupList // as the last answer, without its rows
+	loaded bool
+	err    error // why they could not be read the last time
+	top    bool  // the first row is the newest backup
+	more   bool  // there are older ones than the last row
+	// What is asked for is counted: an answer of an older generation, from before the list
+	// was read again from the start, says nothing new.
+	gen    int
+	asking bool
+	last   string // the newest backup that the status said the last time
+
+	focus  string // the ID of the backup with the focus
+	button int    // of the buttons, from 1; 0 if the focus is on the list
+	scroll int    // the first row seen, when not all of them fit
+	page   int    // how many rows PgUp and PgDn go over
+
+	free *api.FreeOffer // what makes room, after a backup that lacked it; why is what it said
+	why  string
+	// listed is whether the offer came with the list: the next list that has none takes it
+	// away, while one that came from a failed backup stays until room is made.
+	listed bool
+}
+
+type (
+	backupsMsg struct {
+		gen  int
+		q    backup.Query
+		list api.BackupList
+		err  error
+	}
+	keptMsg struct {
+		id   string
+		info backup.Info
+		err  error
+	}
+	deletedMsg struct {
+		id  string
+		err error
+	}
+	freedMsg struct {
+		bytes uint64
+		err   error
+		then  *planning // what was waiting for the room, if anything
+	}
+	backupCancelMsg struct {
+		run *opRun
+		err error
+	}
+)
+
+// open reads the list from its start, as it may have changed while the tab was not seen.
+func (s *backupsScreen) open(m *model) tea.Cmd { return s.reload(m) }
+
+// refresh asks again for what could not be read, and for the list when there is a newer
+// backup than the last time.
+func (s *backupsScreen) refresh(m *model) tea.Cmd {
+	last := ""
+	if b := m.st.LastBackup; b != nil {
+		last = b.ID
+	}
+	changed := last != s.last
+	s.last = last
+	switch {
+	case m.screen != backupsTab || s.asking:
+		return nil
+	case !s.loaded && s.err != nil, changed && s.loaded && s.top:
+		return s.reload(m)
+	}
+	return nil
+}
+
+// reload reads the first page, and keeps the focus where it was if that backup is there.
+func (s *backupsScreen) reload(m *model) tea.Cmd {
+	s.gen++
+	return s.fetch(m, backup.Query{Limit: backup.MaxPage})
+}
+
+func (s *backupsScreen) fetch(m *model, q backup.Query) tea.Cmd {
+	s.asking = true
+	gen, b := s.gen, m.b
+	return m.inService(func(ctx context.Context) tea.Msg {
+		list, err := b.Backups(ctx, q)
+		return backupsMsg{gen, q, list, err}
+	})
+}
+
+// notFound reports whether the backup that was asked about is not there any more.
+func notFound(err error) bool {
+	e, ok := errors.AsType[*api.Error](err)
+	return ok && len(e.Msgs) > 0 && e.Msgs[0].Key == "backup.not_found"
+}
+
+func (s *backupsScreen) update(m *model, msg tea.Msg) tea.Cmd {
+	switch msg := msg.(type) {
+	case backupsMsg:
+		return s.got(m, msg)
+	case keptMsg:
+		return s.kept(m, msg)
+	case deletedMsg:
+		return s.deleted(m, msg)
+	case freedMsg:
+		return s.freed(m, msg)
+	case backupCancelMsg:
+		msg.run.cancelled(m, msg.err)
+	}
+	return nil
+}
+
+func (s *backupsScreen) got(m *model, msg backupsMsg) tea.Cmd {
+	if msg.gen != s.gen {
+		return nil
+	}
+	s.asking = false
+	if msg.err != nil {
+		s.err = msg.err
+		if notFound(msg.err) && s.loaded && (msg.q.Before != "" || msg.q.After != "") { // the row that is the cursor is gone
+			return s.reload(m)
+		}
+		return nil
+	}
+	s.err = nil
+	if msg.q.Before == "" && msg.q.After == "" {
+		s.offered(m, msg.list)
+	}
+	items, page := msg.list.Page.Items, msg.list.Page
+	s.list = msg.list
+	s.list.Page.Items = nil
+	switch {
+	case msg.q.Before != "":
+		s.rows = append(s.rows, items...)
+		s.more = page.More && len(items) > 0
+		if drop := min(len(s.rows)-backupWindow, max(s.at(), 0)); drop > 0 { // the focus stays
+			s.rows, s.top = slices.Clone(s.rows[drop:]), false
+		}
+	case msg.q.After != "":
+		s.rows = append(slices.Clone(items), s.rows...)
+		s.top = len(items) < backup.MaxPage
+		if keep := max(backupWindow, s.at()+1); len(s.rows) > keep {
+			s.rows, s.more = s.rows[:keep], true
+		}
+	default:
+		s.rows, s.top, s.more = slices.Clone(items), true, page.More
+	}
+	s.loaded = true
+	s.index() // the focus is on a row that is there
+	return s.near(m)
+}
+
+// offered takes the offer to make room that the first page of the list has, or drops the
+// one that an earlier list had.
+func (s *backupsScreen) offered(m *model, list api.BackupList) {
+	if list.Free != nil && len(list.Free.IDs) > 0 {
+		s.free, s.listed, s.why = list.Free, true, m.reason(list.Problem)
+	} else if s.listed {
+		s.free, s.listed, s.why = nil, false, ""
+	}
+}
+
+// reason is the problem that the offer to make room is for: the lack of room if it is
+// among them.
+func (m *model) reason(problems []i18n.Message) string {
+	i := slices.IndexFunc(problems, func(p i18n.Message) bool { return p.Key == "backup.no_space" })
+	if i < 0 && len(problems) > 0 {
+		i = 0
+	}
+	if i < 0 {
+		return ""
+	}
+	return sentence(plain(m.p.M(problems[i])))
+}
+
+// near asks for the next page when the focus is close to the end of what is loaded, or
+// for the one before when it is close to the start.
+func (s *backupsScreen) near(m *model) tea.Cmd {
+	if s.asking || !s.loaded || len(s.rows) == 0 {
+		return nil
+	}
+	i := s.at()
+	switch {
+	case s.more && i >= len(s.rows)-backupNear:
+		return s.fetch(m, backup.Query{Before: s.rows[len(s.rows)-1].ID, Limit: backup.MaxPage})
+	case !s.top && i < backupNear:
+		return s.fetch(m, backup.Query{After: s.rows[0].ID, Limit: backup.MaxPage})
+	}
+	return nil
+}
+
+// at is where the focus is among the rows, newest first.
+func (s *backupsScreen) at() int {
+	return slices.IndexFunc(s.rows, func(i backup.Info) bool { return i.ID == s.focus })
+}
+
+// order is the rows as they are shown: the temporary ones, then the permanent ones.
+func (s *backupsScreen) order() []backup.Info {
+	var temporary, kept []backup.Info
+	for _, i := range s.rows {
+		if present.Permanent(i) {
+			kept = append(kept, i)
+		} else {
+			temporary = append(temporary, i)
+		}
+	}
+	return append(temporary, kept...)
+}
+
+// index is where the focus is in order. If it is nowhere, it goes to the first row.
+func (s *backupsScreen) index() ([]backup.Info, int) {
+	order := s.order()
+	if len(order) == 0 {
+		return nil, -1
+	}
+	i := slices.IndexFunc(order, func(b backup.Info) bool { return b.ID == s.focus })
+	if i < 0 {
+		i, s.focus = 0, order[0].ID
+	}
+	return order, i
+}
+
+func (s *backupsScreen) find(id string) (backup.Info, bool) {
+	i := slices.IndexFunc(s.rows, func(b backup.Info) bool { return b.ID == id })
+	if i < 0 {
+		return backup.Info{}, false
+	}
+	return s.rows[i], true
+}
+
+type tabButton struct {
+	label string
+	press func(*model) tea.Cmd
+}
+
+// buttons are the actions of the tab, in the order of Tab.
+func (s *backupsScreen) buttons(m *model) []tabButton {
+	var all []tabButton
+	if m.online() && m.st.Operation == nil {
+		all = append(all, tabButton{m.p.T("tui.backups.now"), s.backUp})
+	}
+	if s.free != nil {
+		all = append(all, tabButton{m.p.T("tui.backups.free"), func(m *model) tea.Cmd { return m.open(freeAsk{offer: s.free}) }})
+	}
+	return all
+}
+
+func (s *backupsScreen) do(m *model, a action) tea.Cmd {
+	if !m.online() && a != backupsBack {
+		return nil
+	}
+	buttons := s.buttons(m)
+	s.button = min(s.button, len(buttons))
+	switch a {
+	case leaveBackupButtons:
+		s.button = 0
+	case backupsBack:
+		switch {
+		case s.button > 0:
+			s.button--
+		default:
+			return m.do(goToTabs)
+		}
+	case backupsZone:
+		s.button = min(len(buttons), s.button+1)
+	case backupLeft:
+		if s.button > 1 {
+			s.button--
+		}
+	case backupRight:
+		if s.button > 0 {
+			s.button = min(len(buttons), s.button+1)
+		}
+	case backupEnter:
+		if s.button > 0 {
+			return buttons[s.button-1].press(m)
+		}
+		if _, i := s.index(); i >= 0 {
+			return m.open(backupMenu{s.focus})
+		}
+	default:
+		return s.move(m, a)
+	}
+	return nil
+}
+
+// move takes the focus along the rows, and asks for more of them if it nears the end.
+func (s *backupsScreen) move(m *model, a action) tea.Cmd {
+	s.button = 0 // ↑↓ never stay on a button
+	order, i := s.index()
+	if i < 0 {
+		return nil
+	}
+	switch a {
+	case backupUp:
+		i--
+	case backupDown:
+		i++
+	case backupPageUp:
+		i -= max(1, s.page)
+	case backupPageDn:
+		i += max(1, s.page)
+	case backupHome:
+		if !s.top { // the newest are not loaded
+			s.focus = ""
+			return s.reload(m)
+		}
+		i = 0
+	case backupEnd:
+		i = len(order) - 1
+	}
+	s.focus = order[min(max(i, 0), len(order)-1)].ID
+	return s.near(m)
+}
+
+// pick is a click on a backup: the same as the focus on it and Enter.
+func (s *backupsScreen) pick(m *model, i int) tea.Cmd {
+	order := s.order()
+	if i < 0 || i >= len(order) {
+		return nil
+	}
+	s.focus, s.button, m.tabbing = order[i].ID, 0, false
+	return s.do(m, backupEnter)
+}
+
+// clicked is a click on a button: the same as the focus on it and Enter.
+func (s *backupsScreen) clicked(m *model, i int) tea.Cmd {
+	m.tabbing, s.button = false, i
+	return s.do(m, backupEnter)
+}
+
+// backUp makes a backup, and follows it.
+func (s *backupsScreen) backUp(m *model) tea.Cmd {
+	run, b := &opRun{kind: "backup", id: api.NewID()}, m.b
+	return m.runOp(run, func(ctx context.Context) error {
+		return b.CreateBackup(ctx, api.BackupRequest{ID: run.id}, run.on)
+	})
+}
+
+// runOp asks for a backup, a restore or a deletion, and follows it.
+func (m *model) runOp(run *opRun, do func(context.Context) error) tea.Cmd {
+	m.run = run
+	ask := m.operate(run.kind, run.id, func(ctx context.Context) (api.Killed, error) { return api.Killed{}, do(ctx) })
+	return tea.Batch(ask, m.open(run))
+}
+
+// finish is for the end of the backup, restore or deletion that was asked for from here.
+func (s *backupsScreen) finish(m *model, err error) tea.Cmd {
+	run := m.run
+	if run == nil {
+		return nil
+	}
+	run.over, run.err = true, err
+	if e, ok := errors.AsType[*api.Error](err); ok && e.Free != nil && len(e.Free.IDs) > 0 && len(e.Msgs) > 0 && e.Msgs[0].Key == "backup.no_space" {
+		s.free, s.listed, s.why = e.Free, false, sentence(plain(m.p.M(e.Msgs[0])))
+	} else if err == nil {
+		s.free, s.listed = nil, false
+	}
+	var say tea.Cmd
+	if !m.popupIs(run) { // nobody sees how it ended
+		if end := run.ending(m); end.danger {
+			m.note = note{id: m.note.id + 1, text: end.text, bad: true}
+		} else {
+			say = m.good(end.text)
+		}
+	}
+	if m.screen != backupsTab {
+		return say
+	}
+	return tea.Batch(say, s.reload(m))
+}
+
+// popupIs reports whether the pop-up is d.
+func (m *model) popupIs(d dialog) bool { return m.popup != nil && m.popup.dialog == d }
+
+// inService runs a request for the service in the background.
+func (m *model) inService(do func(context.Context) tea.Msg) tea.Cmd {
+	ctx := m.ctx
+	return func() tea.Msg {
+		call, cancel := context.WithTimeout(ctx, backupCall)
+		defer cancel()
+		return do(call)
+	}
+}
+
+func (s *backupsScreen) keep(m *model, id string) tea.Cmd {
+	b := m.b
+	return m.inService(func(ctx context.Context) tea.Msg {
+		info, err := b.KeepBackup(ctx, id)
+		return keptMsg{id, info, err}
+	})
+}
+
+// gone is for a backup that another client has deleted: it is dropped, and the list is
+// read again.
+func (s *backupsScreen) gone(m *model, id string, err error) tea.Cmd {
+	m.fail(err)
+	s.drop(id)
+	return s.reload(m)
+}
+
+func (s *backupsScreen) kept(m *model, msg keptMsg) tea.Cmd {
+	switch {
+	case notFound(msg.err):
+		return s.gone(m, msg.id, msg.err)
+	case msg.err != nil:
+		m.fail(msg.err)
+		return nil
+	}
+	if i := slices.IndexFunc(s.rows, func(b backup.Info) bool { return b.ID == msg.info.ID }); i >= 0 {
+		s.count(s.rows[i], -1)
+		s.rows[i] = msg.info
+		s.count(msg.info, 1)
+	}
+	return m.good(m.p.T("tui.backups.kept", m.whenAt(msg.info.Created)))
+}
+
+func (s *backupsScreen) remove(m *model, id string) tea.Cmd {
+	b := m.b
+	return m.inService(func(ctx context.Context) tea.Msg { return deletedMsg{id, b.DeleteBackup(ctx, id)} })
+}
+
+func (s *backupsScreen) deleted(m *model, msg deletedMsg) tea.Cmd {
+	switch {
+	case notFound(msg.err):
+		return s.gone(m, msg.id, msg.err)
+	case msg.err != nil:
+		m.fail(msg.err)
+		return nil
+	}
+	info, ok := s.find(msg.id)
+	if !ok {
+		return nil
+	}
+	s.drop(msg.id)
+	say := m.good(m.p.T("tui.backups.deleted", m.whenAt(info.Created)))
+	if len(s.rows) == 0 && s.more && !s.asking {
+		return tea.Batch(say, s.reload(m))
+	}
+	return say
+}
+
+// drop takes a backup out of the rows, and the focus goes to the one next to it.
+func (s *backupsScreen) drop(id string) {
+	info, ok := s.find(id)
+	if !ok {
+		return
+	}
+	order, i := s.index()
+	s.rows = slices.DeleteFunc(s.rows, func(b backup.Info) bool { return b.ID == id })
+	s.count(info, -1)
+	if rest := slices.DeleteFunc(slices.Clone(order), func(b backup.Info) bool { return b.ID == id }); len(rest) > 0 {
+		s.focus = rest[min(i, len(rest)-1)].ID
+	} else {
+		s.focus = ""
+	}
+}
+
+// count adds n backups like b to the totals.
+func (s *backupsScreen) count(b backup.Info, n int) {
+	g := &s.list.Page.Totals.Temporary
+	if present.Permanent(b) {
+		g = &s.list.Page.Totals.Permanent
+	}
+	g.Count += n
+	g.Bytes += int64(n) * b.Size
+}
+
+// makeRoom deletes what the offer says. then is the restore that waits for the room: what
+// it is about is kept.
+func (s *backupsScreen) makeRoom(m *model, offer *api.FreeOffer, then *planning) tea.Cmd {
+	b := m.b
+	var keep []string
+	if then != nil && then.id != "" {
+		keep = []string{then.id}
+	}
+	return m.inService(func(ctx context.Context) tea.Msg {
+		return freedMsg{offer.Bytes, b.FreeBackups(ctx, offer.IDs, keep...), then}
+	})
+}
+
+func (s *backupsScreen) freed(m *model, msg freedMsg) tea.Cmd {
+	var say tea.Cmd
+	switch {
+	case msg.err == nil:
+		say = m.good(m.p.T("tui.backups.freed", present.Bytes(m.p, int64(msg.bytes))))
+		s.free, s.listed = nil, false
+	case errors.Is(msg.err, api.ErrFreeChanged): // what was offered is not what there is
+		m.fail(msg.err)
+		s.free, s.listed = nil, false
+	default:
+		m.fail(msg.err)
+		return nil
+	}
+	return tea.Batch(say, s.reload(m), msg.then.again(m))
+}
+
+// whenAt is the day and the hour of a backup.
+func (m *model) whenAt(at time.Time) string {
+	clock := at.Local().Format("15:04")
+	switch m.daysAgo(at) {
+	case 0:
+		return m.p.T("tui.today") + " " + clock
+	case 1:
+		return m.p.T("tui.yesterday") + " " + clock
+	}
+	return m.when(at) + " " + clock
+}
+
+// idTime is when the backup with an ID was made, if the ID says it.
+func idTime(id string) (time.Time, bool) {
+	if !backup.ValidID(id) {
+		return time.Time{}, false
+	}
+	at, err := time.Parse("20060102-150405", id[:15])
+	return at, err == nil
+}
+
+// runStep says what a backup, a restore or a deletion is doing.
+func (m *model) runStep(op *api.Operation) string {
+	switch op.Step {
+	case api.StepWarning:
+		if left, ok := present.Countdown(m.st, m.now()); ok {
+			return m.p.T("tui.warning", left)
+		}
+	case api.StepSaving:
+		return m.p.T("daemon.backup.saving")
+	case api.StepCopying:
+		if op.Total > 0 {
+			return m.p.T("tui.backups.copying", present.Bytes(m.p, op.Done), present.Bytes(m.p, op.Total))
+		}
+		return m.p.T("daemon.backup.copying")
+	case api.StepChecking:
+		return m.p.T("daemon.backup.checking")
+	case api.StepStopping:
+		if op.Name == "delete" {
+			return m.p.T("delete.stopping")
+		}
+		return m.p.T("daemon.restore.stopping")
+	case api.StepExtracting:
+		return m.p.T("daemon.restore.extracting")
+	case api.StepSwapping:
+		return m.p.T("daemon.restore.swapping")
+	case api.StepStarting:
+		return m.p.T("daemon.restore.starting")
+	case api.StepRemoving:
+		return m.p.T("delete.removing")
+	}
+	return m.p.T("tui.state." + op.Name)
+}
+
+// opRun is a backup, a restore or a deletion that was asked for from here, and what is
+// said of it.
+type opRun struct {
+	kind   string // backup, restore or delete
+	id     string
+	result string // what a restore says when it has gone well: which backup
+	// made is the step that says that it has ended, and warnings are what it warned of.
+	// They are written while the call goes on, and read after the call has ended.
+	made       i18n.Message
+	warnings   []i18n.Message
+	over       bool
+	err        error
+	cancelling bool
+	note       string
+	noted      bool
+}
+
+// runWords are the keys of what each kind says when it is being done, when it fails and
+// when it is cancelled.
+var runWords = map[string]struct{ making, failed, cancelled string }{
+	"backup":  {"tui.backups.making", "tui.backups.not_made", "tui.backups.cancelled"},
+	"restore": {"tui.restore.making", "tui.restore.not_done", "tui.restore.cancelled"},
+	"delete":  {"tui.delete.making", "tui.delete.not_done", "tui.delete.cancelled"},
+}
+
+func (r *opRun) on(p api.Progress) {
+	if strings.HasSuffix(p.Step.Key, ".done") {
+		r.made = p.Step
+	}
+	if p.Warning.Key != "" {
+		r.warnings = append(r.warnings, p.Warning)
+	}
+}
+
+func (r *opRun) next(*model) dialog { return r }
+
+func (r *opRun) sheet(m *model) sheet {
+	if r.over {
+		e := r.ending(m)
+		return endedSheet(m, &e)
+	}
+	s := sheet{id: r.kind + " " + r.id, title: m.p.T(runWords[r.kind].making), closes: m.p.T("tui.popup.hide")}
+	hide := button{label: m.p.T("tui.button.hide"), press: func(m *model) tea.Cmd { m.close(); return nil }}
+	s.buttons = []button{hide}
+	if r.note != "" {
+		s.text = append(s.text, m.notePara(r.note, r.noted))
+	}
+	s.text = append(s.text, para{})
+	if !m.online() {
+		s.text = append(s.text, para{text: sentence(m.explain(m.err))}, para{})
+		return s
+	}
+	line := m.p.T("tui.state." + r.kind)
+	op := m.st.Operation
+	if op != nil && op.ID == r.id {
+		line = m.runStep(op)
+	} else {
+		op = nil
+	}
+	s.text = append(s.text, para{mark: m.look.yellow.Render("◐"), text: line}, para{})
+	if op != nil && op.Cancellable && !r.cancelling {
+		s.buttons = append(s.buttons, button{label: m.p.T("tui.button.cancel"), press: r.cancel})
+	} else {
+		s.foot = m.p.T("tui.follow.hidden")
+	}
+	return s
+}
+
+// ending is how it ended. Its text is the one of the note, if nobody is looking.
+func (r *opRun) ending(m *model) ending {
+	words := runWords[r.kind]
+	if r.err != nil {
+		if api.Messages(r.err)[0].Key == "daemon.cancelled" {
+			return ending{title: m.p.T("tui.follow.cancelled"), text: m.p.T(words.cancelled)}
+		}
+		return ending{title: m.p.T(words.failed), text: sentence(m.explain(r.err)) + ".", danger: true, stays: true}
+	}
+	e := ending{title: m.p.T("tui.backups"), text: r.madeText(m)}
+	switch r.kind {
+	case "restore":
+		e.title, e.text = m.p.T("cli.running"), m.p.T("tui.restore.done", r.result)
+	case "delete":
+		e.title = m.p.T("tui.delete.done")
+	}
+	for _, w := range r.warnings { // what it did, and what it could not do
+		e.text += ". " + sentence(plain(m.p.M(w)))
+		e.stays = true
+	}
+	return e
+}
+
+// madeText says how it ended, as the service says it: for a backup, when it was made and
+// how big it is.
+func (r *opRun) madeText(m *model) string {
+	if r.kind == "backup" && len(r.made.Args) == 3 {
+		at, err := time.Parse(time.RFC3339, r.made.Args[1])
+		size, ok := i18n.SizeOf(r.made.Args[2])
+		if err == nil && ok {
+			return m.p.T("tui.backups.made", m.whenAt(at), present.Bytes(m.p, size))
+		}
+	}
+	if r.kind != "backup" && r.made.Key != "" {
+		return plain(m.p.M(r.made))
+	}
+	return m.p.T("tui.follow.done")
+}
+
+func (r *opRun) cancel(m *model) tea.Cmd {
+	r.cancelling, r.note, r.noted = true, "", false
+	return m.askCancel(r.id, func(err error) tea.Msg { return backupCancelMsg{r, err} })
+}
+
+// cancelled is for the answer to the request to cancel. If it went well, the end of the
+// operation says so.
+func (r *opRun) cancelled(m *model, err error) {
+	if err != nil && !r.over {
+		r.cancelling = false
+		r.note, r.noted = m.cancelNote(err)
+	}
+}
+
+// backupMenu is what can be done with a backup.
+type backupMenu struct{ id string }
+
+func (d backupMenu) next(m *model) dialog {
+	if _, ok := m.backups.find(d.id); !ok {
+		return nil
+	}
+	return d
+}
+
+func (d backupMenu) sheet(m *model) sheet {
+	info, _ := m.backups.find(d.id)
+	s := sheet{id: "backup " + d.id, title: m.p.T("tui.backups.title", m.whenAt(info.Created)), menu: true,
+		text: []para{{text: m.backupFacts(info)}, {}}, buttons: []button{closing(m)}}
+	s.buttons = append(s.buttons, button{label: m.p.T("tui.restore.menu"), press: func(m *model) tea.Cmd { return m.planRestore(d.id) }})
+	if !present.Permanent(info) {
+		s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.keep"), press: func(m *model) tea.Cmd {
+			m.close()
+			return m.backups.keep(m, d.id)
+		}})
+	}
+	s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.delete"), press: func(m *model) tea.Cmd {
+		return m.open(deleteAsk{d.id})
+	}})
+	return s
+}
+
+// backupFacts is what is known of a backup, in a line.
+func (m *model) backupFacts(i backup.Info) string {
+	return strings.Join([]string{m.kindName(i.Kind), present.Bytes(m.p, i.Size), m.versionOf(i)}, " · ")
+}
+
+func (m *model) kindName(k backup.Kind) string {
+	return plain(present.KindName(m.p, k))
+}
+
+// versionOf is the version of the game of a backup, and that it is not the one of the
+// server, if so.
+func (m *model) versionOf(i backup.Info) string {
+	v := plain(i.GameVersion)
+	if m.online() && i.GameVersion != m.st.GameVersion {
+		return m.p.T("tui.backups.other", v)
+	}
+	return v
+}
+
+// deleteAsk asks before a backup is deleted. It is not red: it does not act on the server.
+type deleteAsk struct{ id string }
+
+func (d deleteAsk) next(m *model) dialog {
+	if _, ok := m.backups.find(d.id); !ok {
+		return nil
+	}
+	return d
+}
+
+func (d deleteAsk) sheet(m *model) sheet {
+	info, _ := m.backups.find(d.id)
+	return sheet{
+		id: "delete " + d.id, title: m.p.T("tui.backups.delete_title"),
+		text: []para{{text: m.p.T("tui.backups.delete_info", m.whenAt(info.Created), present.Bytes(m.p, info.Size))}, {}},
+		buttons: []button{
+			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
+			{label: m.p.T("tui.backups.delete_yes"), press: func(m *model) tea.Cmd {
+				m.close()
+				return m.backups.remove(m, d.id)
+			}},
+		},
+	}
+}
+
+// freeAsk asks before the old backups that would make room are deleted. then is what
+// waits for the room, if anything does: it asks again once there is.
+type freeAsk struct {
+	offer *api.FreeOffer
+	then  *planning
+}
+
+func (d freeAsk) next(*model) dialog { return d }
+
+// freeListed is how many of the backups that go are named.
+const freeListed = 6
+
+func (d freeAsk) sheet(m *model) sheet {
+	offer := d.offer
+	s := sheet{id: "free " + strings.Join(offer.IDs, ","), title: m.p.T("tui.backups.free_title")}
+	s.text = []para{
+		{text: m.count("tui.backups.old", len(offer.IDs))},
+		{text: m.p.T("tui.backups.free_info", present.Bytes(m.p, int64(offer.Bytes)))},
+		{},
+	}
+	for i, id := range offer.IDs {
+		if i == freeListed {
+			s.text = append(s.text, para{text: m.p.T("tui.backups.free_more", strconv.Itoa(len(offer.IDs)-i)), style: m.look.dim.Render, spare: true})
+			break
+		}
+		if at, ok := idTime(id); ok {
+			s.text = append(s.text, para{mark: "·", text: m.whenAt(at.Local()), spare: i >= 3})
+		}
+	}
+	s.text = append(s.text, para{})
+	s.buttons = []button{
+		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
+		{label: m.p.T("tui.backups.delete_yes"), press: func(m *model) tea.Cmd {
+			m.close()
+			return m.backups.makeRoom(m, d.offer, d.then)
+		}},
+	}
+	return s
+}
+
+// hints are the keys of the bar: the one for the focus first, then Esc, the keys of the
+// tab, the server, and how to leave.
+func (s *backupsScreen) hints(m *model) []hint {
+	server, quitting := everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit"))
+	mouse := everywhereKeys.hint(toggleMouse, m.mouseLabel())
+	tabs := hint{key: backupsKeys.span(openSummary, openSettings), label: m.p.T("tui.tabs"), do: goToTabs}
+	if !m.online() || !s.loaded {
+		return []hint{tabs, mouse, server, quitting}
+	}
+	buttons := s.buttons(m)
+	var hints []hint
+	switch {
+	case s.button > 0 && s.button <= len(buttons):
+		hints = append(hints, backupsKeys.hint(backupEnter, buttons[s.button-1].label).kept())
+	case len(s.rows) > 0:
+		hints = append(hints, backupsKeys.hint(backupEnter, m.p.T("tui.popup.open")).kept())
+	}
+	hints = append(hints, m.escapeHint()...)
+	if len(buttons) > 0 && s.button == 0 {
+		hints = append(hints, backupsKeys.hint(backupsZone, buttons[0].label).kept())
+	}
+	if len(buttons) > 1 && s.button > 0 {
+		hints = append(hints, hint{key: backupsKeys.pair(backupLeft, backupRight), label: m.p.T("tui.popup.choose"), do: backupRight, keep: true})
+	}
+	if len(s.rows) > 0 {
+		hints = append(hints, hint{key: backupsKeys.pair(backupUp, backupDown), label: m.p.T("tui.move"), do: backupDown, keep: true})
+	}
+	return append(hints, tabs, mouse, server, quitting)
+}
+
+// view shows the backups in their groups, and as many as fit around the focus.
+func (s *backupsScreen) view(m *model, w, h int) (title string, b block) {
+	title = m.p.T("tui.backups")
+	switch {
+	case !m.online():
+		return title, m.problem(w)
+	case !s.loaded && s.err != nil:
+		m.marked(&b, m.look.red.Render("✗"), m.explain(s.err), w)
+		return title, b
+	case !s.loaded:
+		b.add(m.look.dim.Render(m.p.T("tui.loading")))
+		return title, b
+	}
+	title += " · " + plain(s.list.Dir)
+	foot := s.foot(m, w)
+	line := m.height >= roomy
+	room := h - len(foot.rows)
+	if line {
+		room--
+	}
+	top, schedule := s.above(m, w), s.schedule(m, w)
+	if room-len(top.rows) < 4 { // the backups matter more than the line under them
+		schedule = ""
+	}
+	listRows := room - len(top.rows)
+	if schedule != "" {
+		listRows--
+	}
+	if listRows < 3 {
+		top.crop(max(0, room-3-btoi(schedule != "")))
+		listRows = room - len(top.rows) - btoi(schedule != "")
+	}
+	s.page = max(1, listRows-2)
+	b.place(top, 0)
+	if listRows > 0 {
+		b.place(m.scrolled(s.lines(m, w), listRows, &s.scroll), 0)
+	}
+	if schedule != "" {
+		b.add(m.look.dim.Render(schedule))
+	}
+	for len(b.rows) < h-len(foot.rows)-btoi(line) && !m.snug() { // the buttons at the foot of the box
+		b.add("")
+	}
+	if line {
+		b.add(separator)
+	}
+	b.place(foot, 0)
+	return title, b
+}
+
+func btoi(ok bool) int {
+	if ok {
+		return 1
+	}
+	return 0
+}
+
+// above is what is over the backups: why one cannot be made, and what is being made.
+func (s *backupsScreen) above(m *model, w int) (b block) {
+	said := ""
+	if s.free != nil {
+		said = s.why
+		m.marked(&b, m.look.red.Render("✗"), s.why, w)
+	}
+	if s.err != nil { // the page that was asked for last
+		m.marked(&b, m.look.red.Render("✗"), sentence(m.explain(s.err)), w)
+	}
+	for _, p := range s.list.Problem {
+		if text := sentence(plain(m.p.M(p))); text != said {
+			m.marked(&b, m.look.yellow.Render("!"), text, w)
+		}
+	}
+	if op := m.st.Operation; op != nil && op.Name == "backup" {
+		b.add(m.look.yellow.Render("◐ ") + fit(m.runStep(op), w-2))
+	} else if op != nil && (op.Name == "restore" || op.Name == "delete") {
+		b.add(m.look.yellow.Render("◐ ") + fit(sentence(m.p.T("daemon.busy_"+op.Name)), w-2))
+	}
+	return b
+}
+
+// schedule is how often they are made, and when is the next one.
+func (s *backupsScreen) schedule(m *model, w int) string {
+	return fit(present.Schedule(m.p, s.list, m.now()), w)
+}
+
+// foot is the row of buttons, one under another where they do not fit.
+func (s *backupsScreen) foot(m *model, w int) (b block) {
+	buttons := s.buttons(m)
+	s.button = min(s.button, len(buttons))
+	row, x := "", 0
+	flush := func() {
+		if row != "" {
+			b.add(strings.TrimRight(row, " "))
+		}
+		row, x = "", 0
+	}
+	for i, it := range buttons {
+		focused := s.button == i+1 && !m.tabbing && m.popup == nil
+		text := "  " + it.label + "  "
+		if focused && m.look.plainButtons {
+			text = "[ " + it.label + " ]"
+		}
+		if x > 0 && x+2+width(text) > w {
+			flush()
+		}
+		if x > 0 {
+			row, x = row+"  ", x+2
+		}
+		b.zones = append(b.zones, zone{x0: x, y: len(b.rows), text: text, do: backupButton, button: i + 1})
+		if focused {
+			b.cursor = underline(x+2, len(b.rows))
+		}
+		row += m.look.button(focused, false).Render(text)
+		x += width(text)
+	}
+	flush()
+	return b
+}
+
+// column widths of the rows.
+type backupColumns struct{ when, kind, size, version, state int }
+
+// lines are the groups with their rows.
+func (s *backupsScreen) lines(m *model, w int) (b block) {
+	order := s.order()
+	if len(order) == 0 && s.list.Page.Totals == (backup.Totals{}) {
+		b.add(m.look.dim.Render(fit(m.p.T("tui.backups.none"), w)))
+		return b
+	}
+	var c backupColumns
+	for _, i := range order {
+		c.when = max(c.when, width(m.whenAt(i.Created)))
+		c.kind = max(c.kind, width(m.kindName(i.Kind)))
+		c.size = max(c.size, width(present.Bytes(m.p, i.Size)))
+		c.version = max(c.version, width(m.versionOf(i)))
+		c.state = max(c.state, width(m.stateOf(i, false)))
+	}
+	t := s.list.Page.Totals
+	n := 0 // the position in order, which is what a click says
+	for _, g := range []struct {
+		name, note string
+		totals     backup.Group
+		kept       bool
+	}{
+		{"tui.backups.temporary", "tui.backups.temporary_note", t.Temporary, false},
+		{"tui.backups.permanent", "tui.backups.permanent_note", t.Permanent, true},
+	} {
+		if g.totals.Count == 0 && !slices.ContainsFunc(order, func(i backup.Info) bool { return present.Permanent(i) == g.kept }) {
+			continue
+		}
+		head := m.look.bold.Render(m.p.T(g.name)) + m.look.dim.Render("  "+m.p.T(g.note)+" · "+present.Bytes(m.p, g.totals.Bytes))
+		b.add(fit(head, w))
+		for _, i := range order {
+			if present.Permanent(i) != g.kept {
+				continue
+			}
+			s.row(m, &b, n, i, c, w)
+			n++
+		}
+	}
+	return b
+}
+
+// stateOf is whether a backup was copied as it was.
+func (m *model) stateOf(i backup.Info, short bool) string {
+	text := m.p.T("tui.backups.verified")
+	if len(i.Unsteady) > 0 {
+		text = m.p.T("tui.backups.changed")
+	}
+	if short {
+		return string([]rune(text)[:1])
+	}
+	return text
+}
+
+// row adds a backup. Where there is no room, the type goes first, and then the words
+// of whether it is verified: their marks stay.
+func (s *backupsScreen) row(m *model, b *block, n int, i backup.Info, c backupColumns, w int) {
+	focused := i.ID == s.focus && s.button == 0 && !m.tabbing && m.popup == nil
+	state, other := m.look.green, m.versionOf(i) != plain(i.GameVersion)
+	if len(i.Unsteady) > 0 {
+		state = m.look.yellow
+	}
+	version := pad(m.versionOf(i), c.version)
+	if other {
+		version = m.look.yellow.Render(version)
+	}
+	when, mark, after := pad(m.whenAt(i.Created), c.when), "  ", "  "
+	if focused { // without colours the brackets say where the focus is
+		mark = m.look.cyan.Render("▸") + " "
+		if m.look.plainButtons {
+			mark, after = "▸[", "] "
+		}
+		when = m.look.bold.Render(when)
+	}
+	size := strings.Repeat(" ", c.size-width(present.Bytes(m.p, i.Size))) + present.Bytes(m.p, i.Size)
+	full := func(kind, short bool) string {
+		row := mark + when + after
+		if kind {
+			row += pad(m.kindName(i.Kind), c.kind) + "  "
+		}
+		return row + size + "  " + version + "  " + state.Render(m.stateOf(i, short))
+	}
+	line := full(true, false)
+	for _, try := range [][2]bool{{false, false}, {false, true}} {
+		if width(line) <= w {
+			break
+		}
+		line = full(try[0], try[1])
+	}
+	line = fit(line, w)
+	y := len(b.rows)
+	b.add(line)
+	b.zones = append(b.zones, zone{x0: 0, y: y, text: strings.TrimRight(ansi.Strip(line), " "), do: pickBackup, button: n})
+	if focused {
+		b.cursor = underline(2, y)
+	}
+}

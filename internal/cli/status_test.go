@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -40,6 +41,8 @@ func statuses() map[string]struct {
 	running := up("running", 76*time.Hour+59*time.Minute)
 	running.RSSBytes = 31 * (1 << 30) / 10
 	running.Players = &api.Players{Online: 3, Max: 20, Names: []string{"Ana", "Luis", "Pepe"}}
+	running.LastBackup = &api.BackupBrief{At: time.Now().Add(-5*time.Hour - 300*time.Millisecond)}
+	running.NextBackup = time.Now().Add(19*time.Hour + time.Second)
 	unknown := up("running", 12*time.Minute+30*time.Second)
 	unknown.MaxHeapBytes = 1500 << 20
 	empty := up("running", 45*time.Second)
@@ -47,6 +50,7 @@ func statuses() map[string]struct {
 	empty.Players = &api.Players{Max: 20, Names: []string{}}
 	failed := up("failed", time.Hour)
 	failed.Reason = msg("supervisor.port_in_use", "25565")
+	failed.LastBackup = &api.BackupBrief{At: time.Now().Add(-3*time.Hour - 300*time.Millisecond)}
 	recover := running // it starts without its settings
 	recover.Setup = api.SetupRecover
 	restarting := up("starting", 3*time.Second)
@@ -155,6 +159,8 @@ func TestStatusJSON(t *testing.T) {
 	want.Players = &api.Players{Online: 1, Max: 20, Names: []string{"A\u009b2J‮\x1b[2Jña"}}
 	want.Warnings = []i18n.Message{msg("daemon.fix_config", "/x")}
 	want.History = []state.Event{{At: want.Since, User: "ana", Action: "stop"}}
+	want.LastBackup = &api.BackupBrief{ID: "20261216-103000-AAAAA", At: time.Date(2026, 12, 16, 10, 30, 0, 0, time.UTC), Kind: backup.Manual, Size: 1 << 20}
+	want.NextBackup = time.Date(2026, 12, 17, 10, 30, 0, 0, time.UTC)
 	serve(t, place(t), &fakeBackend{status: func() api.Status { return want }})
 	code, out, errOut := call("status", "--json")
 	if code != 0 || errOut != "" || !strings.HasSuffix(out, "}\n") {
@@ -234,7 +240,7 @@ func TestStatusOfRealService(t *testing.T) {
 	must(t, os.WriteFile(p.Config, []byte("[server]\nmemory = \"1G\"\n"), 0o644))
 	startService(t, p)
 	code, out, errOut := call("status")
-	if code != 0 || errOut != "" || !strings.HasPrefix(out, "● Running    Fabric 26.3   ") || !strings.Contains(out, "\nPlayers      unknown\n") || !strings.HasSuffix(out, "/ 1 GB\n") {
+	if code != 0 || errOut != "" || !strings.HasPrefix(out, "● Running    Fabric 26.3   ") || !strings.Contains(out, "\nPlayers      unknown\n") || !strings.HasSuffix(out, "/ 1 GB\nBackup       none yet\n") {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
 }

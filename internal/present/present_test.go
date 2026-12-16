@@ -1,6 +1,7 @@
 package present
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -46,5 +47,40 @@ func TestGigabytes(t *testing.T) {
 		if got := Gigabytes(i18n.New("es"), n); got != want {
 			t.Errorf("%d: %s, want %s", n, got, want)
 		}
+	}
+}
+
+// Sizes are in binary units, MB under a gigabyte and GB with one decimal, with the
+// decimal mark of the language.
+func TestBytes(t *testing.T) {
+	en, es := i18n.New("en"), i18n.New("es")
+	for _, tt := range []struct {
+		n      int64
+		en, es string
+	}{
+		{412 << 20, "412 MB", "412 MB"}, {1288490189, "1.2 GB", "1,2 GB"}, {0, "0 MB", "0 MB"},
+		{1, "<1 MB", "<1 MB"}, {-5, "0 MB", "0 MB"}, {2 << 30, "2 GB", "2 GB"}, {(1 << 30) - 1, "1 GB", "1 GB"},
+		{100 << 30, "100 GB", "100 GB"}, {1023<<20 + 1<<19, "1 GB", "1 GB"}, {1023 << 20, "1023 MB", "1023 MB"},
+	} {
+		if got := Bytes(en, tt.n); got != tt.en {
+			t.Errorf("%d in English: %q, want %q", tt.n, got, tt.en)
+		}
+		if got := Bytes(es, tt.n); got != tt.es {
+			t.Errorf("%d in Spanish: %q, want %q", tt.n, got, tt.es)
+		}
+	}
+}
+
+// A size that the service puts in a message is written in the language of whoever reads it.
+func TestBytesInAMessage(t *testing.T) {
+	m := i18n.Message{Key: "error.other", Args: []string{i18n.Size(1288490189)}}
+	if got := i18n.New("es").M(m); !strings.Contains(got, "1,2 GB") {
+		t.Errorf("%q", got)
+	}
+	if n, ok := i18n.SizeOf(m.Args[0]); !ok || n != 1288490189 {
+		t.Errorf("%d %v", n, ok)
+	}
+	if _, ok := i18n.SizeOf("12"); ok {
+		t.Error("a plain number is not a size")
 	}
 }

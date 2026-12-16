@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -64,6 +65,9 @@ func Gigabytes(p *i18n.Printer, n uint64) string {
 	}
 	return strings.Replace(text, ".", p.T("cli.decimal"), 1)
 }
+
+// Bytes is in i18n so that sizes in messages from the service are written the same way.
+func Bytes(p *i18n.Printer, n int64) string { return p.Bytes(n) }
 
 // Duration writes the two biggest units of d, or only one if it is under an hour. space
 // goes between each number and its unit.
@@ -139,4 +143,28 @@ func Connected(p *i18n.Printer, players *api.Players) string {
 		return p.T("online.one")
 	}
 	return p.T("online.many", strconv.Itoa(players.Online))
+}
+
+// Permanent reports whether only the person deletes the backup.
+func Permanent(i backup.Info) bool { return i.Permanent || !i.Kind.Temporary() }
+
+// KindName is why a backup was made, or the kind as it is if it is not one we know.
+func KindName(p *i18n.Printer, k backup.Kind) string {
+	if key := "tui.backups.kind." + string(k); p.T(key) != key {
+		return p.T(key)
+	}
+	return string(k)
+}
+
+// Schedule is how often the automatic backups are made, how many are kept, and when is
+// the next one; or that there are none.
+func Schedule(p *i18n.Printer, l api.BackupList, now time.Time) string {
+	if l.Every == 0 {
+		return p.T("tui.backups.off")
+	}
+	parts := []string{p.T("tui.backups.every", Duration(l.Every, " ")), p.T("tui.backups.keeps", strconv.Itoa(l.KeepAutomatic))}
+	if left := l.Next.Sub(now); !l.Next.IsZero() && left > 0 {
+		parts = append(parts, p.T("tui.backups.next", Duration(left, " ")))
+	}
+	return strings.Join(parts, " · ")
 }

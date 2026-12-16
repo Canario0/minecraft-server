@@ -56,6 +56,8 @@ type service struct {
 	known   []string       // the names of the whitelist and of who has played
 	held    int            // questions for the status that wait now
 	set     *settingsFake  // see settings_test.go
+	backups *backupsFake   // see backups_test.go
+	words   *wordsFake     // see word_test.go
 	// What the onboarding is told: see newSetupService. Each can be nil.
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
 	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options
@@ -575,16 +577,26 @@ func (r *rig) consoleSettled() {
 	r.until("the log", func() bool { return r.m.screen != console || r.m.console.loaded && r.m.console.asking == 0 })
 }
 
-// idle lets the model work for a moment. It is only for checking that something does
-// not happen, where there is nothing that would say so to wait for: whatever has to
-// happen is waited for with until.
-func (r *rig) idle(d time.Duration) {
-	for end := time.After(d); ; {
+// step handles exactly one message that a command sent, waiting for it to come, for as
+// long as until waits for a change. A test that looks at the model after each one sees
+// it in each of the states that it goes through, without waiting for a time.
+func (r *rig) step() {
+	r.t.Helper()
+	look := time.NewTicker(patience / 40)
+	defer look.Stop()
+	seen, still := r.raw(), time.Now().Add(patience)
+	for {
 		select {
 		case q := <-r.msgs:
 			r.take(q)
-		case <-end:
 			return
+		case now := <-look.C:
+			if shown := r.raw(); shown != seen {
+				seen, still = shown, now.Add(patience)
+			}
+			if now.After(still) {
+				r.t.Fatalf("never: a message\n%s\ncalls %v", r.text(), r.s.all())
+			}
 		}
 	}
 }

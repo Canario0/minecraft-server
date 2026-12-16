@@ -47,12 +47,17 @@ func shortDir(t *testing.T) string {
 
 // fakeBackend records its calls and answers with its functions.
 type fakeBackend struct {
-	mu     sync.Mutex
-	calls  []string
-	status Status
-	act    func(name string) error
-	lines  []string
-	setup  func(ctx context.Context, r SetupRequest, on func(Progress)) error
+	mu          sync.Mutex
+	calls       []string
+	status      Status
+	act         func(name string) error
+	lines       []string
+	setup       func(ctx context.Context, r SetupRequest, on func(Progress)) error
+	backup      func(ctx context.Context, r BackupRequest, on func(Progress)) error
+	list        BackupList
+	backupPlan  BackupPlan
+	restorePlan RestorePlan
+	deletePlan  DeletePlan
 	// options and plan answer for SetupOptions and SetupPlan.
 	options  func(loader string, unstable bool) (SetupOptions, error)
 	versions func(loader string, unstable bool) (SetupVersions, error)
@@ -107,7 +112,7 @@ func (b *fakeBackend) Kill(user string, o KillOptions) (Killed, error) {
 	}
 	return k, b.do("kill "+o.Started.UTC().Format(time.RFC3339Nano)+" "+o.Restart, user)
 }
-func (b *fakeBackend) Command(user, line string) ([]string, error) {
+func (b *fakeBackend) Command(_ context.Context, user, line string) ([]string, error) {
 	return b.lines, b.do("command "+line, user)
 }
 func (b *fakeBackend) KnownPlayers() []string {

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -49,7 +50,7 @@ type Backend interface {
 	// Kill refuses if the Minecraft that there is, or the restart, is not the one that o
 	// names.
 	Kill(user string, o KillOptions) (Killed, error)
-	Command(user, line string) ([]string, error)
+	Command(ctx context.Context, user, line string) ([]string, error)
 	// Completion returns what completes the commands of the installed game, or nil
 	// while there is none.
 	Completion() *complete.Data
@@ -84,10 +85,39 @@ type Backend interface {
 	Logs(ctx context.Context, before *logs.Cursor, q logs.Query, limit int) (logs.Page, error)
 	Follow(ctx context.Context, from logs.Cursor, emit func(logs.Line) error) error
 	SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error
+	// Backup calls on from its own goroutine only and goes on if ctx ends. Its last step is
+	// daemon.backup.done with the ID, the time (RFC 3339) and i18n.Size of the backup.
+	Backup(ctx context.Context, user string, r BackupRequest, on func(Progress)) error
+	Backups(q backup.Query) (BackupList, error)
+	BackupInfo(id string) (backup.Info, error)
+	KeepBackup(user, id string) (backup.Info, error)
+	DeleteBackup(user, id string) error
+	// FreeBackups removes nothing, with ErrFreeChanged, unless ids are what an offer
+	// made with protect would name now.
+	FreeBackups(ctx context.Context, user string, ids []string, protect ...string) error
+	BackupPlan(ctx context.Context) (BackupPlan, error)
+	RestorePlan(ctx context.Context, id string) (RestorePlan, error)
+	// Restore calls on from its own goroutine only and goes on if ctx ends.
+	Restore(ctx context.Context, user string, r RestoreRequest, on func(Progress)) error
+	DeletePlan(ctx context.Context) (DeletePlan, error)
+	// DeleteServer calls on from its own goroutine only and goes on if ctx ends. Its last
+	// step is delete.done with the ID of its backup and where the logs went.
+	DeleteServer(ctx context.Context, user string, r DeleteRequest, on func(Progress)) error
 }
 
 type cancelRequest struct {
 	ID string `json:"id"`
+}
+
+type backupRequest struct {
+	ID string `json:"id"`
+}
+
+const maxFree = 10_000
+
+type freeRequest struct {
+	IDs     []string `json:"ids"`
+	Protect []string `json:"protect,omitempty"`
 }
 
 type commandRequest struct {
@@ -109,6 +139,7 @@ type streamed struct {
 type errorResponse struct {
 	Errors []i18n.Message `json:"errors"`
 	Keys   []string       `json:"keys,omitempty"` // see Error
+	Free   *FreeOffer     `json:"free,omitempty"` // see Error
 }
 
 // NewServer returns the server of the API, for a Unix socket. It has no limit on
@@ -169,6 +200,15 @@ var routes = map[string]route{
 	"/v1/settings":       {"GET": (*handler).settings, "POST": (*handler).setSetting},
 	"/v1/settings/batch": {"POST": (*handler).setSettings},
 	"/v1/settings/file":  {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
+
+	"/v1/backups":         {"GET": (*handler).backups, "POST": (*handler).backup},
+	"/v1/backups/info":    {"GET": (*handler).backupInfo},
+	"/v1/backups/keep":    {"POST": (*handler).keepBackup},
+	"/v1/backups/delete":  {"POST": (*handler).deleteBackup},
+	"/v1/backups/free":    {"POST": (*handler).freeBackups},
+	"/v1/backups/plan":    {"GET": (*handler).backupPlan},
+	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
+	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
 
 	"/v1/logs":        {"GET": (*handler).logs},
 	"/v1/logs/follow": {"GET": (*handler).follow},
@@ -296,7 +336,14 @@ func writeError(w http.ResponseWriter, err error) {
 	} else if translatable(err) {
 		code = http.StatusConflict
 	}
-	writeJSON(w, code, errorResponse{Errors: Messages(err), Keys: keys})
+	writeJSON(w, code, errorResponse{Errors: Messages(err), Keys: keys, Free: freeOf(err)})
+}
+
+func freeOf(err error) *FreeOffer {
+	if e, ok := errors.AsType[*Error](err); ok {
+		return e.Free
+	}
+	return nil
 }
 
 func action(do func(Backend, string) error) func(*handler, *response, *request) error {
@@ -365,7 +412,7 @@ func (h *handler) command(w *response, r *request) error {
 	if err := r.decode(&req); err != nil {
 		return err
 	}
-	lines, err := h.b.Command(r.user, req.Line)
+	lines, err := h.b.Command(r.Context(), r.user, req.Line)
 	if err != nil {
 		return err
 	}
@@ -450,6 +497,11 @@ func (h *handler) setup(w *response, r *request) error {
 	if err := r.decode(&req); err != nil {
 		return err
 	}
+	return progress(w, func(send func(Progress)) error { return h.b.Setup(r.Context(), r.user, req, send) })
+}
+
+// progress answers with a Progress per line; an error before the first keeps its status.
+func progress(w *response, run func(send func(Progress)) error) error {
 	enc, rc := json.NewEncoder(w), http.NewResponseController(w)
 	send := func(p Progress) {
 		if !w.begun {
@@ -458,18 +510,196 @@ func (h *handler) setup(w *response, r *request) error {
 		enc.Encode(p)
 		rc.Flush()
 	}
-	err := h.b.Setup(r.Context(), r.user, req, send)
+	err := run(send)
 	if err != nil && !w.begun {
 		return err // with its own status
 	}
 	msgs := Messages(err)
 	for i, m := range msgs {
-		send(Progress{Error: m, Done: i == len(msgs)-1})
+		last := i == len(msgs)-1
+		p := Progress{Error: m, Done: last}
+		if last {
+			p.Free = freeOf(err)
+		}
+		send(p)
 	}
 	if err == nil {
 		send(Progress{Done: true})
 	}
 	return nil
+}
+
+func backupID(id string) error {
+	if !backup.ValidID(id) {
+		return Fail(http.StatusBadRequest, "backup.bad_id", logs.Sanitize(id))
+	}
+	return nil
+}
+
+func (h *handler) backups(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	q := backup.Query{Before: v.Get("before"), After: v.Get("after")}
+	for _, id := range []string{q.Before, q.After} {
+		if id != "" {
+			if err := backupID(id); err != nil {
+				return err
+			}
+		}
+	}
+	if q.Before != "" && q.After != "" {
+		return Fail(http.StatusBadRequest, "backup.two_cursors")
+	}
+	if v.Has("limit") {
+		if q.Limit, err = strconv.Atoi(v.Get("limit")); err != nil || q.Limit < 0 || q.Limit > backup.MaxPage {
+			return Fail(http.StatusBadRequest, "api.bad_request", "limit")
+		}
+	}
+	list, err := h.b.Backups(q)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, list)
+	return nil
+}
+
+func (h *handler) backup(w *response, r *request) error {
+	var req BackupRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.Backup(r.Context(), r.user, req, send) })
+}
+
+func (h *handler) keepBackup(w *response, r *request) error {
+	var req backupRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if err := backupID(req.ID); err != nil {
+		return err
+	}
+	info, err := h.b.KeepBackup(r.user, req.ID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, info)
+	return nil
+}
+
+func (h *handler) backupInfo(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	if err := backupID(v.Get("id")); err != nil {
+		return err
+	}
+	info, err := h.b.BackupInfo(v.Get("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, info)
+	return nil
+}
+
+func (h *handler) deleteBackup(w *response, r *request) error {
+	var req backupRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if err := backupID(req.ID); err != nil {
+		return err
+	}
+	if err := h.b.DeleteBackup(r.user, req.ID); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *handler) freeBackups(w *response, r *request) error {
+	var req freeRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > maxFree {
+		return Fail(http.StatusBadRequest, "api.bad_request", "ids")
+	}
+	for _, id := range slices.Concat(req.IDs, req.Protect) {
+		if err := backupID(id); err != nil {
+			return err
+		}
+	}
+	if err := h.b.FreeBackups(r.Context(), r.user, req.IDs, req.Protect...); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *handler) backupPlan(w *response, r *request) error {
+	p, err := h.b.BackupPlan(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, p)
+	return nil
+}
+
+func (h *handler) restorePlan(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	if err := backupID(v.Get("id")); err != nil {
+		return err
+	}
+	p, err := h.b.RestorePlan(r.Context(), v.Get("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, p)
+	return nil
+}
+
+func (h *handler) restore(w *response, r *request) error {
+	var req RestoreRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	if err := backupID(req.Backup); err != nil {
+		return err
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.Restore(r.Context(), r.user, req, send) })
+}
+
+func (h *handler) deletePlan(w *response, r *request) error {
+	p, err := h.b.DeletePlan(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, p)
+	return nil
+}
+
+func (h *handler) deleteServer(w *response, r *request) error {
+	var req DeleteRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.DeleteServer(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) setupOptions(w *response, r *request) error {

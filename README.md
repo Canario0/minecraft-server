@@ -1,71 +1,14 @@
-# minecraft-server
+# mcsctl
 
-Install and run a Fabric Minecraft Java server on Debian or Ubuntu with systemd, plus two
-small console tools.
-
-## Install
-
-```bash
-git clone <this repo> && cd minecraft-server
-sudo ./install.sh --accept-eula
-```
-
-| Option | Default |
-|---|---|
-| `--version V` | Newest stable game version that Fabric and every mod support |
-| `--heap SIZE` | Total RAM minus 2 GB (at least `1G`) |
-| `--mods "a b c"` | `fabric-api lithium ferrite-core easyauth skinrestorer essential-commands` (Modrinth slugs) |
-| `--no-defaults` | Skip the baseline settings below |
-
-The script installs the Java version the game needs, creates a `minecraft` user, downloads
-the Fabric launcher and the mods (each checked against its Modrinth SHA-512), installs the
-units and the CLI, starts the server once to generate its configs, then applies:
-
-- `server.properties`: whitelist on and enforced, no RCON or query, online players hidden
-  from the server list, `op-permission-level=2`.
-- EasyAuth: premium players log in automatically; non-premium players need a password
-  created by an admin; a non-premium client cannot use a premium player's name.
-- Essential Commands: only `/tpa` and its companions are enabled.
-
-It checks every mod before downloading anything, so a mod without a build for the chosen
-version stops the install before it changes the system.
-
-## CLI
-
-```bash
-mc list                       # send a console command, print its output
-mc whitelist add <name>
-mc-update check               # show available mod / loader / game updates
-mc-update apply               # mods only, with confirmation
-mc-update apply --loader      # mods + Fabric loader
-mc-update apply --patch       # mods + loader + game patch (e.g. 26.3 -> 26.3.1)
-mc-update check 26.4          # can all mods move to 26.4 yet?
-```
-
-`mc-update apply` backs up the whole server to `/opt/minecraft-backups` (keeps 3), swaps the
-files, starts the server and rolls back by itself if it does not reach `Done`. Root only
-runs `systemctl` and `journalctl`; downloads and file changes run as `minecraft`.
-
-## systemd
-
-| Unit | What it does |
-|---|---|
-| `minecraft.service` | Runs the server as `minecraft`, sandboxed (`ProtectSystem=strict`, only `/opt/minecraft` writable) |
-| `minecraft.socket` | FIFO at `/run/minecraft.stdin` wired to the server's stdin; `mc` writes to it |
-| `minecraft.service.d/console.conf` | Connects the FIFO, sends output to the journal, treats exit 143 (SIGTERM) as a clean stop |
-
-Java heap: `MC_HEAP` in `/etc/default/minecraft` (for example `MC_HEAP=4G`), then
-`systemctl restart minecraft`.
-
-Players connect on TCP 25565; open it on your firewall.
+Install, run and look after a Minecraft Java server (Fabric, Paper or Vanilla) on Debian
+or Ubuntu with systemd, from the command line or a terminal interface.
 
 ## mcsctl (in development)
 
-`mcsctl` is one program that will replace the scripts above: it installs a Fabric, Paper
-or Vanilla server, looks after it as a systemd service, and has a terminal interface for
-the console, the logs and the settings. It does not handle mods, backups or updates of the
-game yet, so the scripts are still the way to run a real server. **Do not use it with a
-world that matters until backups exist.**
+`mcsctl` is one program that installs a Fabric, Paper or Vanilla server, looks after it as
+a systemd service, makes and restores backups of it, and has a terminal interface for the
+console, the logs, the backups and the settings. It does not handle mods or updates of the
+game yet.
 
 Versions follow [semantic versioning](https://semver.org): `0.x` while it is in
 development, with one minor version for each stage.
@@ -100,8 +43,9 @@ The package creates the user `minecraft`, without root access, and starts the se
 the version, the memory and who administers it. Everything it asks for can also be given
 to `mcsctl setup` (see [Commands](#commands)).
 
-The server lives in `/var/lib/mcsctl/minecraft` and the backups will go in
+The server lives in `/var/lib/mcsctl/minecraft` and the backups go in
 `/var/lib/mcsctl/backups`; systemd makes `/var/lib/mcsctl` for the service at every start.
+Players connect on TCP 25565; open it on your firewall.
 The settings of mcsctl are in `/etc/mcsctl/config.toml`. The package also installs the
 completion of `mcsctl` for bash, zsh and fish; bash needs the package `bash-completion`.
 
@@ -115,8 +59,8 @@ says how it goes.
 
 `sudo apt remove mcsctl` stops the service and Minecraft, and keeps everything else.
 `sudo apt purge mcsctl` also removes the settings of mcsctl, but never the server, the
-world, the backups or the user `minecraft`: to remove those, see
-[Start over](#start-over).
+world, the backups or the user `minecraft`: to delete the server, see
+[Delete the server](#delete-the-server).
 
 ### Build
 
@@ -137,23 +81,108 @@ test servers they create. Their containers and images are removed at the end; Do
 build cache keeps their layers, so the next run is faster (`docker builder prune` removes
 them).
 
-### Start over
+### Backups
 
-To remove the server and its world and set up a new one:
+A backup is the server folder in a `.tar.gz`, taken while Minecraft runs: the service
+turns saving off, saves the world, copies, and turns saving on again. `logs/`,
+`crash-reports/` and `.mcsctl/` are left out. Backups are in `/var/lib/mcsctl/backups`,
+each one as `ID.tar.gz` with its `ID.json`; the ID is the UTC date and time and five
+letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, and
+`mcsctl backup list` shows only those that are complete.
+
+| Kind | When | Kept |
+|---|---|---|
+| `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep_automatic` (3) |
+| `before-restore` | before a restore | the newest `backups.keep_before_change` (3) |
+| `manual` | `backup create` | until you delete it |
+| `before-delete` | before `delete-server` | until you delete it |
+
+Automatic backups are made only while Minecraft is running, and one when the machine
+comes back, not one for each time missed. A failed automatic backup is tried again an hour
+later (or after `backups.every`, if that is sooner), never in a loop, and a restore or a
+delete is never tried again by itself. `backups.every = "0s"` turns them off: use
+`mcsctl backup create --temp` from cron instead. Old temporary backups are deleted after
+a backup goes well, never a permanent one, the last valid one or the one being restored.
+`mcsctl backup keep ID` makes a temporary one permanent.
 
 ```bash
-sudo systemctl stop mcsctl
-sudo rm -rf /var/lib/mcsctl/minecraft
-sudo systemctl start mcsctl
+mcsctl backup create                  # permanent; --temp for one that mcsctl deletes by itself
+mcsctl backup list                    # newest first, a page at a time; --json for scripts
+mcsctl backup keep 20261216-093000-K3QZP
+mcsctl backup restore 20261216-093000-K3QZP
+mcsctl backup delete 20261216-093000-K3QZP --yes
 ```
 
-Then `mcsctl` offers the setup again. If the folder is removed while Minecraft runs, the
-service makes it again by itself once Minecraft is stopped. Minecraft writes part of its world
-back when it stops; the service moves that to
-`/var/lib/mcsctl/minecraft.written-after-removal-DATE`, which you can remove. If the whole `/var/lib/mcsctl`
-is removed, the service cannot write in it until it starts again: it does so by itself
-when Minecraft is not running, and otherwise `mcsctl status` says to run
-`sudo systemctl restart mcsctl`.
+```cron
+0 4 * * * mcsctl backup create --temp --now
+```
+
+If somebody is playing, they are told in the game: a backup waits `backups.warn_players`
+(30s), a restore or a delete waits `server.warn_players`. Ctrl+C cancels while it waits;
+`--now` does not wait. With `stop_server = true`, an automatic backup stops Minecraft
+instead, with warnings at 5 minutes, 1 minute and 10 seconds.
+
+Restoring stops Minecraft, makes a `before-restore` backup, puts the backup in place and
+starts Minecraft again, even if it was stopped. `logs/`, `crash-reports/` and `.mcsctl/`
+stay as they are. If Minecraft does not start after it, nothing is undone by itself:
+`mcsctl status` says so, and the `before-restore` backup is there. A backup of another
+game version or loader changes the game, so it asks for the version typed:
+`--confirm VERSION`, or in a terminal; `--yes` is not enough. After a power cut, the
+service finishes or cleans up the restore when it starts.
+
+A backup never fills the disk: it needs the size of the server, 64 MiB and a reserve of
+10% of the disk (at least 2 GiB) free in the backups folder, and a restore needs the same
+in both disks. Without it, nothing starts and the message says how much is missing. If
+deleting old temporary backups would be enough, the message gives the command that frees
+them for that action (`mcsctl backup free --restore ID`, `--delete-server` or `--backup`;
+plain `mcsctl backup free` after an automatic backup had no room). It shows which and how
+much they free, and deletes them after you agree (`--yes` without a terminal).
+
+The Backups tab (`3`) lists them, makes one, and restores, makes permanent or deletes the
+one chosen.
+
+#### Another folder for the backups
+
+Set `backups.dir` with `mcsctl config edit` (it is not in the Settings tab). The folder
+must exist, and the service must be allowed to write in it, which needs:
+
+```bash
+sudo systemctl edit mcsctl
+```
+
+```ini
+[Service]
+ReadWritePaths=-/mnt/backups
+```
+
+Then `sudo systemctl restart mcsctl`. The folder must belong to `minecraft` and nobody
+else may write in it: `sudo install -d -o minecraft -g minecraft -m 0750 /mnt/backups`.
+Its parent must belong to root or `minecraft`, and nobody else may write in it unless it is
+sticky. What is restored from the folder runs as `minecraft`, so mcsctl uses no other.
+
+The first backup there leaves a `.mcsctl-backups` file. If it is missing later, no backup
+is made: the disk may not be mounted, and the backups would fill the main one.
+
+### Delete the server
+
+```bash
+mcsctl delete-server --confirm confirm    # or just mcsctl delete-server, and type it
+```
+
+It needs the word `confirm` (`confirmar` too), warns the players and stops Minecraft as
+`stop` does (`--now` does not wait), makes a permanent `before-delete` backup, and if that cannot be
+made, deletes nothing. Then it deletes the world, mods and settings of Minecraft, and
+leaves an empty folder: `mcsctl` offers the setup again. It keeps the backups, the logs
+(moved to `/var/lib/mcsctl/minecraft.logs-DATE`) and `config.toml`; a new `setup` writes
+into that `config.toml` what you choose. It only deletes a server that mcsctl created.
+
+Deleting the folder by hand (`rm -rf /var/lib/mcsctl/minecraft`) is not needed. If it is
+done while Minecraft runs, the service makes the folder again once Minecraft stops, and
+moves what Minecraft wrote on stopping to
+`/var/lib/mcsctl/minecraft.written-after-removal-DATE`, which you can remove. If the whole
+`/var/lib/mcsctl` is removed, the service cannot write in it until it starts again: it
+does so by itself when Minecraft is not running, and otherwise `mcsctl status` says to
+run `sudo systemctl restart mcsctl`.
 
 ### Commands
 
@@ -172,6 +201,8 @@ server. With options it creates the server from the command line. Then it needs
 | `--no-whitelist` | with a whitelist, enforced: only who is on it can join. Without it, anybody who has the address of the server can |
 | `--hardcore` | off: whoever dies can only watch. Minecraft takes it when it creates the world |
 | `--unstable` | off: also snapshots, pre-releases and release candidates, and Paper's beta builds |
+| `--backups-every TIME` | `config.toml`'s, or `24h`: time between automatic backups; `0s` turns them off |
+| `--backups-keep NUMBER` | `config.toml`'s, or `3`: automatic backups kept, 1 to 100 |
 | `--recover` | off: keep the server that is there, whose settings of mcsctl are missing, and only write them. It takes only `--memory`, and not `--accept-eula`: the server has its EULA already |
 | `--accept-eula` | needed to create a server |
 
@@ -188,6 +219,8 @@ mcsctl cmd "whitelist add Ana"  # send a command and print what Minecraft says r
 mcsctl config get               # the settings, with their keys; see Settings
 mcsctl config set max-players 10
 mcsctl config edit              # config.toml in your editor; --properties for server.properties
+mcsctl backup create            # see Backups; also list, restore, keep, delete and free
+mcsctl delete-server            # after a permanent backup; see Delete the server
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
 mcsctl restart
@@ -217,7 +250,7 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 | Space | mark a box, or choose an option |
 | Enter | act: press, edit, mark a box, choose and go on |
 | Tab / Shift+Tab | to the next zone / the one before; from anywhere Shift+Tab reaches the tabs |
-| 1, 2, 3 | open a tab, unless something is being written |
+| 1, 2, 3, 4 | open a tab, unless something is being written |
 | Esc | one step back; the bar says which. It never changes the tab, quits or discards |
 | PgUp / PgDn | move the focus a page; past the first or the last, or where nothing has the focus, they scroll |
 | Ctrl+S, or the state at the right of the tabs | the server menu |
@@ -274,7 +307,7 @@ and `config edit` save at once.
 
 ### Settings
 
-The Settings tab and `mcsctl config` show and change the same settings: those of mcsctl, in
+The Settings tab (`4`) and `mcsctl config` show and change the same settings: those of mcsctl, in
 `/etc/mcsctl/config.toml`, and the usual ones of Minecraft, in `server.properties`. In the
 tab a change is a draft until it is saved (see above); `config set` and `config edit`
 save at once. Those marked *restart* apply when Minecraft starts again (`mcsctl restart`),
@@ -295,6 +328,11 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `online-mode` | Check accounts with Mojang (online-mode) | `true` | `true` or `false`: without it, anyone can join with someone else's name | restart |
 | `view-distance` | View distance (chunks) | `10` | 3 to 32 | restart |
 | `simulation-distance` | Simulation distance (chunks) | `10` | 3 to 32 | restart |
+| `backups.every` | Backup every | `24h` | `0s` turns automatic backups off | |
+| `backups.keep_automatic` | Automatic ones kept | `3` | 1 to 100 | |
+| `backups.keep_before_change` | Kept before a change | `3` | 1 to 100 | |
+| `backups.warn_players` | Warn players before a backup | `30s` | `0s` does not warn | |
+| `backups.stop_server` | Stop the server for automatic backups | `false` | `true` or `false` | |
 | `ui.language` | Language | `auto` | `auto`, `en`, `es` | |
 | `ui.mouse` | Mouse | `true` | `true` or `false` | |
 
@@ -305,6 +343,11 @@ machine down), it gives Minecraft at least 5 minutes to save the world, or `stop
 if that is longer, and tells systemd to wait for it.
 
 Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`, with up to 7 old ones per day.
+
+### The old scripts
+
+`bin/mc-update` stays in this repository for servers installed with the old bash script,
+until `mcsctl` has updates of its own. It does not work on a server of `mcsctl`.
 
 ### Updating mcsctl without the package
 

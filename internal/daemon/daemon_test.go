@@ -169,9 +169,14 @@ func (m *machine) logged() string {
 // install puts a finished server in place, as an earlier setup would.
 func (m *machine) install() {
 	m.t.Helper()
+	m.installAt("26.3")
+}
+
+func (m *machine) installAt(version string) {
+	m.t.Helper()
 	l, err := m.down.Get("fabric")
 	must(m.t, err)
-	r, err := l.Resolve(m.t.Context(), "26.3", loader.Stable)
+	r, err := l.Resolve(m.t.Context(), version, loader.Stable)
 	must(m.t, err)
 	_, err = m.down.Install(m.t.Context(), m.p.ServerDir, l, r, nil)
 	must(m.t, err)
@@ -526,6 +531,21 @@ func TestCommandEndsWithoutSilence(t *testing.T) {
 	defer cancel()
 	lines, err := r.Command(ctx, "list")
 	if err != nil || len(lines) != 1 {
+		t.Errorf("got %q, %v", lines, err)
+	}
+}
+
+// A busy machine may take longer to answer than the silence that ends a reply: the reply
+// is waited for until it begins.
+func TestCommandWaitsForASlowAnswer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.quiet, m.o.maxReply = 20*time.Millisecond, patience
+	m.install()
+	r := m.boot()
+	r.until("running")
+	lines, err := r.Command(t.Context(), "slow 300ms Made Ana a server operator")
+	if err != nil || len(lines) != 1 || !strings.HasSuffix(lines[0], "]: Made Ana a server operator") {
 		t.Errorf("got %q, %v", lines, err)
 	}
 }

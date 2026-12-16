@@ -33,7 +33,11 @@ var reminders = []time.Duration{3 * time.Second, 2 * time.Second, time.Second, 0
 // Minecraft may end meanwhile, by itself or because somebody stops or forces it. Then
 // there is nobody to wait for, and what comes next is the same.
 func (d *daemon) warnPlayers(op *operation, now bool) error {
-	wait := d.settings.current().Server.WarnPlayers
+	return d.warnFor(op, d.settings.current().Server.WarnPlayers, reminders, now, "game."+op.name)
+}
+
+// warnFor tells key, key+"_now" or key+"_cancelled", and sets op.told.
+func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Duration, now bool, key string) error {
 	run := runOf(d.sup.Snapshot())
 	somebody := wait > 0 && run != (javaRun{}) && d.maybePlaying(op.ctx) && d.open(run)
 	m := d.newMegaphone()
@@ -43,11 +47,11 @@ func (d *daemon) warnPlayers(op *operation, now bool) error {
 		// players are warned finds them warned.
 		told = true
 		d.log.Printf("%s by %s: warning the players for %v", op.name, op.user, wait)
-		m.tell("game."+op.name, m.length(wait))
+		m.tell(key, m.length(wait))
 		if d.ops.warn(op, until) == nil {
-			d.countDown(op, run, until, func(left time.Duration) {
+			d.countDown(op, run, until, reminders, func(left time.Duration) {
 				if left < wait {
-					m.tell("game."+op.name, m.length(left))
+					m.tell(key, m.length(left))
 				}
 			})
 		}
@@ -55,15 +59,17 @@ func (d *daemon) warnPlayers(op *operation, now bool) error {
 	err := d.ops.commit(op)
 	if err == nil {
 		if somebody && now {
-			m.tell("game." + op.name + "_now")
+			told = true
+			m.tell(key + "_now")
 		}
+		op.told = told
 		return nil
 	}
 	var by cancelled
 	if errors.As(context.Cause(op.ctx), &by) {
 		d.record(by.user, "cancel", op.name)
 		if told {
-			m.tell("game." + op.name + "_cancelled")
+			m.tell(key + "_cancelled")
 		}
 	}
 	return err
@@ -78,7 +84,7 @@ func (d *daemon) open(run javaRun) bool {
 
 // countDown waits until that moment, calling remind on the way. It returns before if op
 // is cancelled, Minecraft ends or begins to, or nobody plays any more.
-func (d *daemon) countDown(op *operation, run javaRun, until time.Time, remind func(left time.Duration)) {
+func (d *daemon) countDown(op *operation, run javaRun, until time.Time, reminders []time.Duration, remind func(left time.Duration)) {
 	ctx, cancel := context.WithCancel(op.ctx)
 	empty, counted := make(chan struct{}), make(chan struct{})
 	go func() { // a server that does not answer takes its time

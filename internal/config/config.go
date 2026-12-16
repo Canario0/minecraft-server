@@ -62,6 +62,9 @@ type Revision string
 // ErrChanged is returned by Set when the file is not the one that was loaded.
 var ErrChanged = errors.New("config changed on disk")
 
+// KeepMax is the most backups of a kind that can be kept.
+const KeepMax = 100
+
 // MaxStopTimeout is the longest server.stop_timeout.
 const MaxStopTimeout = time.Hour
 
@@ -197,7 +200,7 @@ func validate(c Config) error {
 	}{
 		{"server.stop_timeout", c.Server.StopTimeout, time.Second},
 		{"server.warn_players", c.Server.WarnPlayers, 0}, // 0 disables the warning
-		{"backups.every", c.Backups.Every, time.Second},
+		{"backups.every", c.Backups.Every, 0},            // 0 turns automatic backups off
 		{"backups.warn_players", c.Backups.WarnPlayers, 0},
 		{"updates.check_every", c.Updates.CheckEvery, time.Second},
 	} {
@@ -210,15 +213,18 @@ func validate(c Config) error {
 		return problem("config.too_long", "server.stop_timeout", FormatDuration(MaxStopTimeout))
 	}
 	for _, n := range []struct {
-		name string
-		v    int
-		min  int
+		name     string
+		v        int
+		min, max int // max 0: no limit
 	}{
-		{"backups.keep_automatic", c.Backups.KeepAutomatic, 0},
-		{"backups.keep_before_change", c.Backups.KeepBeforeChange, 0},
-		{"logs.keep_days", c.Logs.KeepDays, 0}, // 0 disables log cleanup
+		{"backups.keep_automatic", c.Backups.KeepAutomatic, 1, KeepMax},
+		{"backups.keep_before_change", c.Backups.KeepBeforeChange, 1, KeepMax},
+		{"logs.keep_days", c.Logs.KeepDays, 0, 0}, // 0 disables log cleanup
 	} {
-		if n.v < n.min {
+		switch {
+		case n.max > 0 && (n.v < n.min || n.v > n.max):
+			return problem("config.bad_range", n.name, strconv.Itoa(n.min), strconv.Itoa(n.max))
+		case n.v < n.min:
 			return problem("config.bad_number", n.name, strconv.Itoa(n.min))
 		}
 	}
@@ -308,12 +314,38 @@ stop_timeout = %s
 # Before a stop or a restart, if somebody is playing. "0s" does not warn.
 warn_players = %s
 
+[backups]
+# Automatic backups: "0s" turns them off.
+every = %s
+# How many automatic backups are kept, and how many of those made before a change.
+keep_automatic = %d
+keep_before_change = %d
+# Before an automatic backup, if somebody is playing. "0s" does not warn.
+warn_players = %s
+# Stop the server for an automatic backup, instead of backing it up while it runs.
+stop_server = %t
+# Where the backups are. The service runs as its own user, so changing it needs
+# sudo, and the new folder must be writable by that user.
+%s
+
 [ui]
 language = %s # auto, en, es
 mouse = %t
 `,
 		tomlString(c.Server.Memory), tomlString(FormatDuration(c.Server.StopTimeout)), tomlString(FormatDuration(c.Server.WarnPlayers)),
+		tomlString(FormatDuration(c.Backups.Every)), c.Backups.KeepAutomatic, c.Backups.KeepBeforeChange,
+		tomlString(FormatDuration(c.Backups.WarnPlayers)), c.Backups.StopServer,
+		backupsDir(c.Backups.Dir),
 		tomlString(c.UI.Language), c.UI.Mouse)
+}
+
+// backupsDir is the line of backups.dir: live if it is not the default.
+func backupsDir(dir string) string {
+	def := Default().Backups.Dir
+	if dir == def {
+		return "# dir = " + tomlString(def)
+	}
+	return "dir = " + tomlString(dir)
 }
 
 // FormatDuration writes d as a value of the file, with the largest unit that fits.

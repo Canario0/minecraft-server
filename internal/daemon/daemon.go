@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -69,8 +70,8 @@ type options struct {
 	// setProperty applies again, before a launch, what Minecraft wrote over. Nil is
 	// instance.SetProperties; only for tests.
 	setProperty func(dir string, base instance.Revision, changes map[string]string) error
-	// rename puts the files of a change of several settings in place. Nil is
-	// os.Rename; only for tests.
+	// rename puts the files of a change of several settings, and of a restore, in place.
+	// Nil is os.Rename; only for tests.
 	rename   func(from, to string) error
 	exited   func(bool)                      // see supervisor.Options; only for tests
 	proc     string                          // where /proc is, if not there; only for tests
@@ -87,7 +88,23 @@ type options struct {
 	// as when its folder is gone.
 	restartable bool
 	folderEvery time.Duration     // between looks at the folder of the server; never if zero
-	readOnly    func(string) bool // whether the folder of the service is read-only
+	readOnly    func(string) bool // whether a folder is read-only
+	saveWait    time.Duration     // 60 s if zero
+	// backupsEvery is between looks at the folder of backups; never if zero.
+	backupsEvery time.Duration
+	freeSpace    func(dir string) (free, total uint64, err error) // backup.FreeSpace if nil
+	cleaning     func()                                           // tests only: when the leftovers of backups are looked for
+	backupWrap   func(io.Writer) io.Writer                        // tests only
+	backupCopied func(rel string)                                 // tests only
+	extractWrap  func(io.Writer) io.Writer                        // tests only: each file a restore extracts
+	// cut, if it says so at a step of a restore or a deletion, ends it there without cleaning anything,
+	// as if the service had died; tests only.
+	cut          func(step string) bool
+	startTimeout time.Duration // the supervisor's if zero; tests only
+	tick         time.Duration // between looks of the schedule; never if zero
+	// backupWarnings are when the players hear that an automatic backup stops the server.
+	backupWarnings []time.Duration
+	looked         func() // tests only: after each look of the schedule
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -106,6 +123,8 @@ func Run(p paths.Paths, version string) error {
 		binary: binaryPath(), signals: signals, notice: time.Minute, leastToSave: leastToSave, recount: time.Second,
 		killSeen:    10 * time.Second,
 		restartable: os.Getenv("NOTIFY_SOCKET") != "", folderEvery: 5 * time.Second, readOnly: readOnlyFolder,
+		saveWait: saveWait, backupsEvery: 30 * time.Second,
+		tick: time.Minute, backupWarnings: []time.Duration{5 * time.Minute, time.Minute, 10 * time.Second},
 	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
@@ -153,6 +172,7 @@ type daemon struct {
 	stopped chan struct{} // closed when a shutdown has stopped Minecraft
 
 	handing     atomic.Bool                    // a handoff is about to happen, so no command begins
+	backingUp   atomic.Bool                    // a backup has or wants the console, so a person's command is refused
 	reloadWaits atomic.Bool                    // one has been waiting for long
 	overdue     atomic.Pointer[time.Time]      // since when Minecraft is stopping, if somebody waited for it in vain
 	notReplaced atomic.Pointer[[]i18n.Message] // why the last handoff failed, or nil
@@ -170,6 +190,16 @@ type daemon struct {
 	folderMu  sync.Mutex    // one look at the folders at a time, and none before there is a supervisor
 	lastCheck atomic.Pointer[folderCheck]
 	ranBefore atomic.Bool // Minecraft has run since its end was last seen
+
+	storeMu   sync.Mutex // changes to the backups; not held while one is made
+	restoreMu sync.Mutex // what a restore leaves, and its removal once Minecraft runs
+	seenMu    sync.Mutex
+	seen      atomic.Pointer[backupsSeen]
+	lookAgain chan struct{}
+	cleaned   chan struct{} // closed once no leftover of a backup can be taken for one being written
+	// backupWait is when an automatic backup may be tried again that the state does not say:
+	// after a cancel, or when the state could not be saved.
+	backupWait atomic.Pointer[time.Time]
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }
@@ -186,7 +216,8 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	if o.uid == 0 {
 		return nil, api.Fail(http.StatusForbidden, "daemon.root")
 	}
-	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1)}
+	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1),
+		lookAgain: make(chan struct{}, 1), cleaned: make(chan struct{})}
 	if in != nil {
 		d.lock = in.files[fileLock] // it has never been free
 	} else {
@@ -224,6 +255,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },
 		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Exited: o.exited,
 	}
+	if o.startTimeout > 0 {
+		options.StartTimeout = func(bool) time.Duration { return o.startTimeout }
+	}
 	// The folders are watched before there is a supervisor, whose changes go to
 	// runChanged: Java can end as soon as it is taken over. A look at the folders that
 	// such an end asks for waits for the supervisor.
@@ -255,6 +289,8 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	d.ops.settled = func() bool { return d.sup.Snapshot().Phase != supervisor.Starting }
 	d.http = api.NewServer(d, d.log)
 	if in == nil {
+		d.finishRestore() // before anything launches Java
+		d.finishDelete()
 		d.finishSetup() // before anything looks at the server
 	}
 	if in != nil {
@@ -267,13 +303,18 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		d.log.Printf("mcsctl %s goes on from %s; minecraft: %s", version, in.Version, describe(d.sup.Snapshot()))
 		d.sup.Resume()
 		if d.sup.Snapshot().Phase == supervisor.Running {
-			d.learnCommands() // the one before stopped its generator, if it had one
+			d.learnCommands()                   // the one before stopped its generator, if it had one
+			d.background(opRestore, d.restored) // the one before may have been replaced while it removed them
 		}
 	} else {
 		d.autoStart()
 	}
 	d.watchAdmin()
 	d.watchOwners()
+	d.watchBackups(in == nil)
+	if o.tick > 0 {
+		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask()}) })
+	}
 	return d, nil
 }
 
@@ -282,6 +323,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 func (d *daemon) javaCommand() (string, []string, error) {
 	if err := d.checkFolders().gone; err != nil {
 		return "", nil, err
+	}
+	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
+		return "", nil, api.Fail(http.StatusConflict, "backup.restore_unfinished") // half one world, half another
 	}
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	if err != nil {

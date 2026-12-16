@@ -292,14 +292,14 @@ EOF`)
 		})
 	}
 
-	level := ""
+	level, made := "", ""
 	step("purge", func(t *testing.T) {
 		level = strings.TrimSpace(m.must(t, "sed -n 's/^level-name=//p' "+server+"/server.properties"))
-		// A backup, as mcsctl will make them.
-		backup := data + "/backups/e2e.tar.gz"
-		m.must(t, "runuser -u minecraft -- mkdir "+data+"/backups")
-		m.must(t, "runuser -u minecraft -- tar -czf "+backup+" -C "+server+" "+level+"/level.dat")
-		sum := m.must(t, "sha256sum "+backup)
+		m.must(t, "runuser -u ana -- mcsctl backup create")
+		made = m.manual(t).ID
+		backup := data + "/backups/" + made
+		sums := "sha256sum " + backup + ".tar.gz " + backup + ".json"
+		sum := m.must(t, sums)
 		out := m.apt(t, "purge -y mcsctl")
 		t.Logf("apt:\n%s", out)
 		if want := "The server and its world are still in " + server + ", and the backups in " + data + "/backups."; !strings.Contains(out, want) {
@@ -308,7 +308,7 @@ EOF`)
 		if out, code := m.run(t, "test -f "+server+"/"+level+"/level.dat"); code != 0 {
 			t.Errorf("the world is gone: %s", out)
 		}
-		if got, _ := m.run(t, "sha256sum "+backup); got != sum {
+		if got, _ := m.run(t, sums); got != sum {
 			t.Errorf("the backup was %s and is %s", sum, got)
 		}
 		if out, code := m.run(t, "ls -d /etc/mcsctl"); code == 0 {
@@ -329,6 +329,9 @@ EOF`)
 		install(t, 4)
 		if st := m.status(t); st.Setup != "recover" || !st.Configured {
 			t.Errorf("after the install: %+v", st)
+		}
+		if got := m.manual(t).ID; got != made {
+			t.Errorf("the backup %s is not listed, but %s", made, got)
 		}
 		dir := t.TempDir()
 		m.copyOut(t, server, dir, "mcsctl.json", "server.properties", level+"/level.dat")

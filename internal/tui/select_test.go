@@ -100,11 +100,12 @@ func (r *rig) wants(what, want string) {
 	}
 }
 
-// nothing fails if something is copied or highlighted.
-func (r *rig) nothing(what string) {
+// nothing does act, and fails if something is copied or highlighted until all that it
+// set going is over.
+func (r *rig) nothing(what string, act func()) {
 	r.t.Helper()
 	n := len(r.copied)
-	r.idle(5 * time.Millisecond) // that nothing is copied nor highlighted
+	r.done(act)
 	if len(r.copied) != n || r.selected() != "" {
 		r.t.Errorf("%s: it copies %q and highlights %q", what, r.copied[n:], r.selected())
 	}
@@ -166,10 +167,11 @@ func TestSelectInTheLog(t *testing.T) {
 
 		// What has no text is nothing, and neither is the space where a row ends.
 		x, y = r.find("aquí")
-		r.down(x+10, y)
-		r.move(x+20, y)
-		r.up(x+20, y)
-		r.nothing("after the text")
+		r.nothing("after the text", func() {
+			r.down(x+10, y)
+			r.move(x+20, y)
+			r.up(x+20, y)
+		})
 		r.down(x+10, y)
 		r.move(x+10, y+1)
 		r.up(x+10, y+1)
@@ -183,8 +185,7 @@ func TestSelectInTheLog(t *testing.T) {
 		r.wants("the space of the hour", "    at")
 
 		// A click takes the selection away.
-		r.click("the last")
-		r.nothing("a click")
+		r.nothing("a click", func() { r.click("the last") })
 		if s.called("stop")+s.called("restart") != 0 || len(r.s.sent()) != 0 {
 			t.Errorf("%v", s.all())
 		}
@@ -223,8 +224,7 @@ func TestDoubleAndTripleClick(t *testing.T) {
 		{"Ana", "Ana"}, {"mcsctl", "/etc/mcsctl/config.toml"}, {"vale", "vale"}, {"18:41", "18:41:07"}, {"家", "家"}, {"xx", strings.Repeat("x", 100)},
 	} {
 		r.pass(time.Minute)
-		r.click(tt.on)
-		r.nothing("one click")
+		r.nothing("one click", func() { r.click(tt.on) })
 		r.pass(100 * time.Millisecond)
 		r.click(tt.on)
 		r.wants("two clicks on "+tt.on, tt.word)
@@ -236,21 +236,20 @@ func TestDoubleAndTripleClick(t *testing.T) {
 		}
 		r.wants("three clicks", want)
 		r.pass(100 * time.Millisecond)
-		r.click(tt.on)
-		r.nothing("the fourth one")
+		r.nothing("the fourth one", func() { r.click(tt.on) })
 	}
 	r.pass(time.Minute)
 	r.click("mira")
 	r.pass(time.Second)
-	r.click("mira")
-	r.nothing("two slow clicks")
+	r.nothing("two slow clicks", func() { r.click("mira") })
 	r.pass(time.Minute)
 	x, y := r.find(" mira")
-	for range 2 {
-		r.down(x, y)
-		r.up(x, y)
-	}
-	r.nothing("a space")
+	r.nothing("a space", func() {
+		for range 2 {
+			r.down(x, y)
+			r.up(x, y)
+		}
+	})
 
 	// The text is the one of the first click, although it has moved.
 	s.say(numbered(0, 30)...)
@@ -380,14 +379,13 @@ func TestSelectWhileLinesArrive(t *testing.T) {
 		t.Errorf("%q is still seen", got)
 	}
 	r.keys("pgdown", "pgdown", "pgdown")
+	n := len(r.copied)
 	for _, size := range [][2]int{{40, 20}, {22, 24}, {200, 60}, {80, 24}} {
-		r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		r.done(func() { r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]}) }) // that a new size does not copy again
 		if got := strings.ReplaceAll(r.selected(), "|", " "); got != first {
 			t.Errorf("%v: %q is selected", size, got)
 		}
 	}
-	n := len(r.copied)
-	r.idle(5 * time.Millisecond) // that a new size does not copy again
 	if len(r.copied) != n {
 		t.Errorf("it copies again: %q", r.copied)
 	}
@@ -458,7 +456,7 @@ func TestDragPastTheEdges(t *testing.T) {
 	x, y = r.find("line")
 	r.move(x, y+3)
 	top := r.numbers()
-	r.idle(20 * time.Millisecond) // that it does not creep on while the mouse is still
+	r.until("it stops creeping", func() bool { return !r.m.sel.creeping }) // while the mouse is still
 	if now := r.numbers(); !slices.Equal(now, top) {
 		t.Errorf("it goes on inside: from %v to %v", top, now)
 	}
@@ -509,7 +507,8 @@ func TestSelectionInAFullMemory(t *testing.T) {
 			s.say(numbered(6000, 9000)...)
 			r.untilFull(full)
 			asked := s.called("older") + s.called("follow")
-			r.idle(50 * time.Millisecond) // that it asks for nothing more
+			creeps := r.m.creeps // that it asks for nothing more, while it creeps on
+			r.until("it creeps on", func() bool { return r.m.creeps >= creeps+5 })
 			if n := s.called("older") + s.called("follow"); n != asked {
 				t.Errorf("it asks %d times more", n-asked)
 			}
@@ -605,9 +604,13 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 	r.copies()
 	r.keys("ctrl+l") // another log
 	r.shows("No line matches")
-	r.keys("esc")
+	n := len(r.copied)
+	r.keys("esc") // the log is followed again, which does not end: there is no done
 	r.shows("line 003999.")
-	r.nothing("after a filter")
+	r.polled() // a poll that comes after
+	if len(r.copied) != n || r.selected() != "" {
+		t.Errorf("after a filter: it copies %q and highlights %q", r.copied[n:], r.selected())
+	}
 
 	// Another log has other lines in the same places.
 	r.drags("line 003990", "line 003990")
@@ -648,9 +651,10 @@ func TestSelectionLeavesTheMemory(t *testing.T) {
 			t.Fatalf("%s: nothing is selected", what)
 		}
 		change()
-		r.move(x+7, y+1)
-		r.up(x+7, y+1)
-		r.nothing(what)
+		r.nothing(what, func() {
+			r.move(x+7, y+1)
+			r.up(x+7, y+1)
+		})
 		if !r.m.console.log.live {
 			t.Errorf("%s: it does not go back to the newest lines", what)
 		}
@@ -726,11 +730,12 @@ func TestSelectInTheSummary(t *testing.T) {
 	s.change(func() { s.st.Reason = msg("error.other", reason) })
 	r.shows("el puerto")
 	x, y = r.find("el puerto")
-	r.ask("stop") // a question is over the rest
-	r.down(x, y)
-	r.move(x+20, y)
-	r.up(x+20, y)
-	r.idle(5 * time.Millisecond) // that nothing under the question is copied
+	r.ask("stop")   // a question is over the rest
+	r.done(func() { // that nothing under the question is copied
+		r.down(x, y)
+		r.move(x+20, y)
+		r.up(x+20, y)
+	})
 	if n := len(r.copied); r.m.sel.on || r.copied[n-1] != "pepe" {
 		t.Errorf("under a question it copies %q", r.copied[n-1])
 	}
@@ -747,13 +752,13 @@ func TestSelectionAtMidnight(t *testing.T) {
 	r.wants("an action", "pepe ha")
 	r.pass(24 * time.Hour)
 	r.shows("ayer")
-	r.idle(20 * time.Millisecond) // that the selection is not lost when the day changes
+	r.polled() // that the selection is not lost when the day changes
 	if got := r.selected(); got != "pepe ha" {
 		t.Errorf("%q is selected\n%s", got, r.text())
 	}
 	r.pass(24 * time.Hour)
 	r.hides("ayer")
-	r.idle(20 * time.Millisecond) // the same
+	r.polled() // the same
 	if got := r.selected(); got != "pepe ha" {
 		t.Errorf("%q is selected\n%s", got, r.text())
 	}
@@ -770,7 +775,7 @@ func TestSelectTheProblem(t *testing.T) {
 		r.shows(command)
 		r.drags(command, command)
 		r.wants("in tab "+tab, command)
-		r.idle(20 * time.Millisecond) // it goes on failing: that the selection is not lost
+		r.polled() // it goes on failing: that the selection is not lost
 		if got := r.selected(); got != command {
 			t.Errorf("%q", got)
 		}
@@ -822,8 +827,7 @@ func TestButtonsWhileDragging(t *testing.T) {
 	r.up(x, y)
 	r.keys("esc")
 	r.ask("stop")
-	r.up(x, y)
-	r.idle(10 * time.Millisecond) // that no click answered a question
+	r.done(func() { r.up(x, y) }) // that no click answered a question
 	if dangerous(s) != 0 {
 		t.Errorf("%v", s.all())
 	}
@@ -960,8 +964,7 @@ func TestRandomSelection(t *testing.T) {
 					endX, endY := x1, y1
 					text, _ := r.highlighted()
 					if x == x1 && y == y1 {
-						r.up(x, y)
-						r.nothing(what)
+						r.nothing(what, func() { r.up(x, y) })
 						continue
 					}
 					if y > y1 || y == y1 && x > x1 {
@@ -986,10 +989,10 @@ func TestRandomSelection(t *testing.T) {
 						all += want
 					}
 					n := len(r.copied)
-					r.up(endX, endY)
 					if solid(all) == "" { // nothing to copy, and that is what is checked
-						r.idle(time.Millisecond)
+						r.done(func() { r.up(endX, endY) })
 					} else { // however busy this machine is
+						r.up(endX, endY)
 						r.until("a copy", func() bool { return len(r.copied) > n })
 					}
 					got := ""

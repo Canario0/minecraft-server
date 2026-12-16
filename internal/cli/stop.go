@@ -37,43 +37,54 @@ func (a *app) stopping(name, before, after string, do func(*api.Client, context.
 		defer ignore()
 		ctx, leave := context.WithCancel(cmd.Context())
 		defer leave()
-		var c *api.Client
-		connected := make(chan error, 1)
-		go func() { // it can take long
-			var err error
-			c, err = a.connect(ctx)
-			connected <- err
-		}()
-		select {
-		case <-pressed:
-			return a.leftAlone()
-		case err := <-connected:
-			if err != nil {
-				return err
-			}
-		}
-		select { // at the same time
-		case <-pressed:
-			return a.leftAlone()
-		default:
+		c, err := a.connectUnlessInterrupted(ctx, pressed)
+		if err != nil {
+			return err
 		}
 		o := api.StopOptions{ID: api.NewID(), Now: now}
 		done := make(chan error, 1)
 		go func() { done <- do(c, ctx, o) }()
 		p := &progress{a: a, id: o.ID, before: before}
+		end := func(err error) error { return p.end(err, after) }
 		news := a.watch(ctx, c)
 		for {
 			select {
 			case err := <-done:
-				return p.end(err, after)
+				return end(err)
 			case <-pressed:
-				return a.interrupted(ctx, c, p, done, pressed, after)
+				return a.interrupted(ctx, c, p, done, pressed, "cli.cancelled", end)
 			case st := <-news:
 				p.show(st)
 			}
 		}
 	}
 	return cmd
+}
+
+// connectUnlessInterrupted connects while Ctrl+C still works. If it was pressed by the time
+// that the service answers, nothing has been asked for and the command leaves.
+func (a *app) connectUnlessInterrupted(ctx context.Context, pressed <-chan os.Signal) (*api.Client, error) {
+	var c *api.Client
+	connected := make(chan error, 1)
+	go func() { // it can take long
+		var err error
+		c, err = a.connect(ctx)
+		connected <- err
+	}()
+	select {
+	case <-pressed:
+		return nil, a.leftAlone()
+	case err := <-connected:
+		if err != nil {
+			return nil, err
+		}
+	}
+	select { // at the same time
+	case <-pressed:
+		return nil, a.leftAlone()
+	default:
+	}
+	return c, nil
 }
 
 // leftAlone is for Ctrl+C before anything has been asked for.
@@ -106,7 +117,7 @@ func (a *app) watch(ctx context.Context, c *api.Client) <-chan api.Status {
 
 // interrupted is for Ctrl+C. It cancels the operation if Minecraft has not begun to stop,
 // and if it has, it only leaves, as with any other command. Another Ctrl+C leaves at once.
-func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done <-chan error, pressed <-chan os.Signal, after string) error {
+func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done <-chan error, pressed <-chan os.Signal, cancelled string, end func(error) error) error {
 	ctx, cancel := context.WithTimeout(ctx, cancelLimit)
 	defer cancel()
 	go func() {
@@ -120,7 +131,7 @@ func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done 
 	for err == api.ErrOtherOperation {
 		select {
 		case err := <-done: // it has ended by itself
-			return p.end(err, after)
+			return end(err)
 		case <-ctx.Done():
 			err = ctx.Err()
 		case <-time.After(lookEvery / 5): // it has not begun yet
@@ -130,7 +141,7 @@ func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done 
 	p.newLine()
 	switch {
 	case err == nil:
-		a.say("cli.cancelled")
+		a.say(cancelled)
 	case p.begun, err == api.ErrTooLate:
 		a.say("cli.goes_on")
 	default:

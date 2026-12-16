@@ -114,7 +114,8 @@ func TestSettingsAPI(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
-	if len(s.Items) != len(catalog.Catalog) || s.Items[0].Key != "server.memory" || pending(s) != nil {
+	if len(s.Items) != len(catalog.Catalog)+1 || // and backups.dir
+		s.Items[0].Key != "server.memory" || pending(s) != nil {
 		t.Errorf("%+v", s.Items)
 	}
 
@@ -154,7 +155,7 @@ func TestSettingsAPI(t *testing.T) {
 
 	wantCode(t, r.set("max-players", "0"), 400, "settings.bad_number")
 	wantCode(t, r.set("nope", "1"), 400, "settings.unknown")
-	wantCode(t, r.set("backups.every", "1h"), 400, "config.not_yet")
+	wantCode(t, r.set("updates.mode", "auto"), 400, "config.not_yet")
 	if m.properties() != beforeProps {
 		t.Error("server.properties changed")
 	}
@@ -209,7 +210,7 @@ func TestSettingsWithoutServer(t *testing.T) {
 	m.writeConfig(commented)
 	r := m.boot()
 	s := r.settings()
-	if s.Properties != "" || len(s.Items) != 5 || values(s)["ui.language"] != "en" {
+	if s.Properties != "" || len(s.Items) != 11 || values(s)["ui.language"] != "en" {
 		t.Errorf("%+v", s)
 	}
 	wantKey(t, r.set("max-players", "10"), "daemon.not_configured")
@@ -962,5 +963,29 @@ func TestSettingsSaveInterruptedThenEdited(t *testing.T) {
 	}
 	if e := lastEvent(m); e.Action != "settings_kept" || e.Detail != kept {
 		t.Errorf("history %+v", e)
+	}
+}
+
+// backups.dir is not in the Catalog, but config get and config set handle it.
+func TestBackupsDirIsSetAndRead(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig(commented)
+	r := m.boot()
+	if got := r.value("backups.dir"); got != "/var/lib/mcsctl/backups" {
+		t.Errorf("backups.dir = %q", got)
+	}
+	must(t, r.set("backups.dir", "/srv/backups"))
+	if got := r.value("backups.dir"); got != "/srv/backups" {
+		t.Errorf("after set: %q", got)
+	}
+	if e := m.state().Get().History[0]; e.Action != "setting" || e.Detail != "backups.dir=/srv/backups" {
+		t.Errorf("history %+v", e)
+	}
+	before, _ := os.ReadFile(m.p.Config)
+	wantCode(t, r.set("backups.dir", "relative/path"), 400, "config.bad_path")
+	wantCode(t, r.set("backups.keep_automatic", "101"), 400, "settings.bad_number")
+	if after, _ := os.ReadFile(m.p.Config); string(after) != string(before) {
+		t.Errorf("a refused value changed the file:\n%s", after)
 	}
 }

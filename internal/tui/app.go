@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -48,6 +49,15 @@ type Backend interface {
 	SetupPlan(ctx context.Context, loader, version string, unstable bool) (api.SetupPlan, error)
 	SetupVersions(ctx context.Context, loader string, unstable bool) (api.SetupVersions, error)
 	Setup(context.Context, api.SetupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
+	Backups(context.Context, backup.Query) (api.BackupList, error)
+	CreateBackup(context.Context, api.BackupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
+	KeepBackup(ctx context.Context, id string) (backup.Info, error)
+	DeleteBackup(ctx context.Context, id string) error
+	FreeBackups(ctx context.Context, ids []string, protect ...string) error
+	RestorePlan(ctx context.Context, id string) (api.RestorePlan, error)
+	Restore(context.Context, api.RestoreRequest, func(api.Progress)) error // it goes on in the service if ctx ends
+	DeletePlan(context.Context) (api.DeletePlan, error)
+	DeleteServer(context.Context, api.DeleteRequest, func(api.Progress)) error // likewise
 }
 
 var _ Backend = (*api.Client)(nil)
@@ -118,6 +128,7 @@ type screen int
 const (
 	summary screen = iota
 	console
+	backupsTab
 	settingsTab
 	screens // how many tabs there are
 	// onboarding is not a tab: it takes the place of all of them until there is a server.
@@ -184,6 +195,9 @@ type model struct {
 	creeps    int // only the timer of the last one counts
 
 	settings settingsScreen
+	backups  backupsScreen
+	run      *opRun // the last backup, restore or deletion that was asked for from here
+	deleted  bool   // the server was deleted from here: when the status says so, the onboarding opens
 }
 
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
@@ -260,6 +274,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.pressed(keyOf(msg))
 	case tea.PasteMsg:
 		switch {
+		case m.popup != nil && m.popup.field:
+			for _, r := range msg.Content {
+				m.popup.write(tea.KeyPressMsg{Code: r, Text: string(r)})
+			}
 		case m.popup != nil:
 			m.popup.typed(m.now(), m.t.answer)
 		case m.screen == console && !m.leaving && !m.tabbing:
@@ -313,6 +331,14 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.console.update(m, msg)
 	case settingsMsg, savedMsg, fileMsg, editedMsg, fileSavedMsg:
 		return m.settings.update(m, msg)
+	case backupsMsg, keptMsg, deletedMsg, freedMsg, backupCancelMsg:
+		return m.backups.update(m, msg)
+	case plannedMsg:
+		msg.p.got(m, msg)
+	case configMsg:
+		if m.ob != nil {
+			m.ob.gotConfig(msg)
+		}
 	case optionsMsg:
 		if m.ob != nil {
 			return m.ob.gotOptions(m, msg)
@@ -361,7 +387,7 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 		m.failures++
 		wait = m.t.retry
 	} else {
-		cmds = append(cmds, m.setStatus(msg.st), m.settings.refresh(m))
+		cmds = append(cmds, m.setStatus(msg.st), m.settings.refresh(m), m.backups.refresh(m))
 		if m.busy() {
 			wait = min(wait, m.t.busy)
 		}
@@ -378,6 +404,10 @@ func (m *model) setStatus(st api.Status) tea.Cmd {
 	first := !m.known
 	m.st, m.known, m.err, m.failures = st, true, nil, 0
 	other := m.console.otherGame(m, st.GameVersion)
+	if m.deleted && st.Setup != "" {
+		m.deleted = false
+		other = tea.Batch(other, m.openOnboarding())
+	}
 	// Somebody who has no server yet, or who is creating it, sees how; and also who
 	// asked for it, with one or not.
 	if first && m.screen == summary && (m.wantSetup || st.Setup != "" || st.Operation != nil && st.Operation.Name == "setup") {
@@ -455,7 +485,7 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.popup != nil {
-		return m.popupPressed(name)
+		return m.popupPressed(k)
 	}
 	if m.screen == onboarding {
 		return m.onboardingPressed(k) // the menu of the server is not for a server being set up
@@ -491,6 +521,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.screen == settingsTab {
 		return m.settings.pressed(m, k)
+	}
+	if m.screen == backupsTab {
+		return m.byKey(backupsKeys.action(name))
 	}
 	return nil
 }
@@ -528,6 +561,8 @@ func (m *model) escape() (a action, label string) {
 		return cancelSetting, m.p.T("tui.cancel")
 	case m.screen == settingsTab && m.settings.button != noButton:
 		return leaveButtons, m.p.T("tui.back")
+	case m.screen == backupsTab && m.backups.button != 0:
+		return leaveBackupButtons, m.p.T("tui.back")
 	case m.screen == console && c.comp.undoable():
 		return undoCompletion, m.p.T("tui.undo")
 	case m.screen == console && c.filtering:
@@ -564,8 +599,13 @@ func (m *model) do(a action) tea.Cmd {
 		return m.leaveFor(summary)
 	case openConsole:
 		return m.leaveFor(console)
+	case openBackups:
+		return m.leaveFor(backupsTab)
 	case openSettings:
 		return m.enter(settingsTab)
+	case backupUp, backupDown, backupPageUp, backupPageDn, backupHome, backupEnd, backupEnter, backupLeft, backupRight,
+		backupsZone, backupsBack, leaveBackupButtons:
+		return m.backups.do(m, a)
 	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
 		return m.settings.do(m, a)
@@ -637,6 +677,10 @@ func (m *model) enter(s screen) tea.Cmd {
 		m.screen = s
 		return m.settings.open(m)
 	}
+	if s == backupsTab {
+		m.screen = s
+		return m.backups.open(m)
+	}
 	if m.screen == s {
 		return nil
 	}
@@ -692,6 +736,8 @@ func (m *model) base() block {
 			return m.console.view(m, p.w, p.h)
 		case settingsTab:
 			return m.settings.view(m, p.w, p.h)
+		case backupsTab:
+			return m.backups.view(m, p.w, p.h)
 		}
 		return m.summary(p.w, p.h)
 	}
@@ -811,6 +857,8 @@ func (m *model) parts() parts {
 		p.keys = m.look.row(m.tabHints(), full)
 	case m.screen == console:
 		p.keys = m.look.row(m.console.hints(m), full)
+	case m.screen == backupsTab:
+		p.keys = m.look.row(m.backups.hints(m), full)
 	default:
 		p.keys = m.look.row(m.settings.hints(m), full)
 	}
@@ -872,13 +920,13 @@ func (m *model) lastTab() screen {
 func (m *model) tabs(cut int) block {
 	var b block
 	row, x := "", 0
-	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console"), m.p.T("tui.settings")} {
+	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console"), m.p.T("tui.backups"), m.p.T("tui.settings")} {
 		if r := []rune(name); cut > 0 && len(r) > cut+1 {
 			name = string(r[:cut]) + "."
 		}
 		text, style := " "+name+" ", m.look.dim
 		// In the console a number is text, and so it is in a setting that is being written.
-		if m.popup == nil && (m.tabbing || m.screen == summary || m.screen == settingsTab && m.settings.edit == nil) {
+		if m.popup == nil && (m.tabbing || m.screen == summary || m.screen == backupsTab || m.screen == settingsTab && m.settings.edit == nil) {
 			text = " " + string(rune('1'+i)) + text
 		}
 		current, chosen := screen(i) == m.screen, m.tabbing && m.popup == nil && screen(i) == m.chosen

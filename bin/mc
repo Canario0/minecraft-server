@@ -1,9 +1,0 @@
-#!/bin/sh
-# Uso: mc <comando>   (ej: mc list, mc whitelist add Pepe)
-FIFO=/run/minecraft.stdin
-[ $# -eq 0 ] && { echo "Uso: mc <comando>   (ej: mc list)"; exit 1; }
-[ -p "$FIFO" ] || { echo "El servidor no está en marcha. Arráncalo con: systemctl start minecraft"; exit 1; }
-since=$(date '+%Y-%m-%d %H:%M:%S')
-printf '%s\n' "$*" > "$FIFO"
-sleep 1
-journalctl -u minecraft --since "$since" --no-pager -o cat

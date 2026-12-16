@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
@@ -135,6 +136,23 @@ type fakeBackend struct {
 	players bool
 	// What answers about the settings; may be nil.
 	settings *fakeSettings
+	// The backups: what they do instead of noting the call, if they are not nil.
+	backup   func(api.BackupRequest, func(api.Progress)) error
+	backups  func(backup.Query) (api.BackupList, error)
+	requests []api.BackupRequest
+	queries  []backup.Query
+	kept     backup.Info // what keeping one answers
+	// Restoring and deleting the server: the plans, and what they do instead of noting the call.
+	backupPlan  api.BackupPlan
+	restorePlan api.RestorePlan
+	deletePlan  api.DeletePlan
+	restore     func(api.RestoreRequest, func(api.Progress)) error
+	deleteAll   func(api.DeleteRequest, func(api.Progress)) error
+	restores    []api.RestoreRequest
+	deletions   []api.DeleteRequest
+	freed       [][]string
+	protected   [][]string
+	info        backup.Info // what the lookup of one backup answers
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -169,7 +187,7 @@ func (b *fakeBackend) Kill(_ string, o api.KillOptions) (api.Killed, error) {
 	}
 	return k, b.do("kill")
 }
-func (b *fakeBackend) Command(_, line string) ([]string, error) {
+func (b *fakeBackend) Command(_ context.Context, _, line string) ([]string, error) {
 	if b.hold != nil {
 		<-b.hold
 	}
@@ -183,6 +201,55 @@ func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on 
 		on(p)
 	}
 	return b.do("setup")
+}
+
+func (b *fakeBackend) Backup(_ context.Context, _ string, r api.BackupRequest, on func(api.Progress)) error {
+	b.requests = append(b.requests, r)
+	if b.backup != nil {
+		return b.backup(r, on)
+	}
+	return b.do("backup")
+}
+func (b *fakeBackend) Backups(q backup.Query) (api.BackupList, error) {
+	b.queries = append(b.queries, q)
+	if b.backups != nil {
+		return b.backups(q)
+	}
+	return api.BackupList{}, b.do("backups")
+}
+func (b *fakeBackend) BackupInfo(id string) (backup.Info, error) {
+	return b.info, b.do("info " + id)
+}
+func (b *fakeBackend) KeepBackup(_, id string) (backup.Info, error) {
+	return b.kept, b.do("keep " + id)
+}
+func (b *fakeBackend) DeleteBackup(_, id string) error { return b.do("delete " + id) }
+func (b *fakeBackend) FreeBackups(_ context.Context, _ string, ids []string, protect ...string) error {
+	b.freed, b.protected = append(b.freed, ids), append(b.protected, protect)
+	return b.do("free " + strings.Join(ids, ","))
+}
+func (b *fakeBackend) BackupPlan(context.Context) (api.BackupPlan, error) {
+	return b.backupPlan, b.do("backup plan")
+}
+func (b *fakeBackend) RestorePlan(_ context.Context, id string) (api.RestorePlan, error) {
+	return b.restorePlan, b.do("restore plan " + id)
+}
+func (b *fakeBackend) Restore(_ context.Context, _ string, r api.RestoreRequest, on func(api.Progress)) error {
+	b.restores = append(b.restores, r)
+	if b.restore != nil {
+		return b.restore(r, on)
+	}
+	return b.do("restore " + r.Backup)
+}
+func (b *fakeBackend) DeletePlan(context.Context) (api.DeletePlan, error) {
+	return b.deletePlan, b.do("delete plan")
+}
+func (b *fakeBackend) DeleteServer(_ context.Context, _ string, r api.DeleteRequest, on func(api.Progress)) error {
+	b.deletions = append(b.deletions, r)
+	if b.deleteAll != nil {
+		return b.deleteAll(r, on)
+	}
+	return b.do("delete server")
 }
 
 func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (api.SetupOptions, error) {
@@ -356,6 +423,30 @@ func TestSetupFlags(t *testing.T) {
 	}
 }
 
+func TestSetupBackupFlags(t *testing.T) {
+	b := &fakeBackend{}
+	serve(t, place(t), b)
+	for _, tt := range []struct {
+		args  []string
+		every string
+		keep  *int
+	}{
+		{[]string{"--accept-eula"}, "", nil},
+		{[]string{"--accept-eula", "--backups-every", "12h", "--backups-keep", "5"}, "12h", new(5)},
+		{[]string{"--accept-eula", "--backups-every", "0s"}, "0s", nil},
+		// What is out of range, the service refuses.
+		{[]string{"--accept-eula", "--backups-keep", "0"}, "", new(0)},
+	} {
+		b.setup = api.SetupRequest{}
+		if code, out, errOut := call(append([]string{"setup"}, tt.args...)...); code != 0 {
+			t.Errorf("%v: %d %q %q", tt.args, code, out, errOut)
+		}
+		if b.setup.BackupsEvery != tt.every || !reflect.DeepEqual(b.setup.BackupsKeep, tt.keep) {
+			t.Errorf("%v: %+v", tt.args, b.setup)
+		}
+	}
+}
+
 func TestSetupNeedsFlag(t *testing.T) {
 	b := &fakeBackend{}
 	serve(t, place(t), b)
@@ -418,7 +509,7 @@ func TestHelp(t *testing.T) {
 			if code != 0 || errOut != "" {
 				t.Errorf("%s %v: %d %q", lang, args, code, errOut)
 			}
-			for _, w := range append(words, "serve", "setup", "start", "stop", "restart", "cmd") {
+			for _, w := range append(words, "serve", "setup", "start", "stop", "restart", "cmd", "backup", "delete-server") {
 				if !strings.Contains(out, w) {
 					t.Errorf("%s %v: no %q in\n%s", lang, args, w, out)
 				}

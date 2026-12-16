@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -35,6 +36,9 @@ type sheet struct {
 	// players is for a sheet that says who is playing: while it is open, Minecraft is asked
 	// now and then, which it writes in its log.
 	players bool
+	// field is a line where a word is typed before the red button acts (D12). The sheet
+	// begins on it, and its Enter only goes to the first button.
+	field *wordField
 }
 
 // para is a paragraph. An empty one is a space, which goes away if there is no room.
@@ -64,7 +68,15 @@ type popup struct {
 	players bool // its sheet says who is playing
 	// text is until when Tab can be a part of something that is being written or pasted.
 	text time.Time
+	// What is written in the field of its sheet, if it has one, and whether the red button
+	// was pressed before it was right.
+	field bool
+	word  string
+	wrong bool
 }
+
+// onField is the focus when it is on the field of the sheet and not on a button.
+const onField = -1
 
 type popupMsg struct {
 	p    *popup
@@ -107,7 +119,7 @@ func (m *model) keepPopup() tea.Cmd {
 		return nil
 	}
 	s := p.dialog.sheet(m)
-	p.players = s.players
+	p.players, p.field = s.players, s.field != nil
 	id := s.identity()
 	if id == p.shown {
 		return nil
@@ -143,7 +155,38 @@ func (p *popup) wait(now time.Time, d time.Duration) {
 // typed is for what can be a part of some text. Whoever writes it has not chosen a button.
 func (p *popup) typed(now time.Time, d time.Duration) {
 	p.wait(now, d)
-	p.text, p.focus = p.from, 0
+	p.text, p.focus = p.from, p.home()
+}
+
+// home is where the focus begins: on the field, if the sheet has one, else on the first
+// button.
+func (p *popup) home() int {
+	if p.field {
+		return onField
+	}
+	return 0
+}
+
+// wordMost is the most that is written in a field: no word is longer.
+const wordMost = 24
+
+// write puts what is typed in the field, and takes the focus there. It reports whether
+// the key was for the field.
+func (p *popup) write(k tea.KeyPressMsg) bool {
+	switch {
+	case k.String() == "backspace":
+		if r := []rune(p.word); len(r) > 0 {
+			p.word = string(r[:len(r)-1])
+		}
+	case typed(k) && !strings.ContainsFunc(k.Text, unicode.IsSpace):
+		if text := p.word + k.Text; len([]rune(text)) <= wordMost {
+			p.word = text
+		}
+	default:
+		return false
+	}
+	p.focus, p.wrong = onField, false
+	return true
 }
 
 // refuse is for what was pressed too soon.
@@ -154,9 +197,12 @@ func (m *model) refuse() tea.Cmd {
 	return tea.Tick(m.t.answer, func(time.Time) tea.Msg { return popupMsg{} }) // only to draw it again
 }
 
-func (m *model) popupPressed(key string) tea.Cmd {
-	p := m.popup
+func (m *model) popupPressed(k tea.KeyPressMsg) tea.Cmd {
+	p, key := m.popup, k.String()
 	a := popupKeys.action(key)
+	if p.field && a == none && p.write(k) {
+		return nil
+	}
 	if a == none || (key == "tab" || key == "\t") && m.now().Before(p.text) {
 		p.typed(m.now(), m.t.answer)
 		return nil
@@ -172,16 +218,24 @@ func (m *model) popupDo(a action) tea.Cmd {
 	n := len(p.dialog.sheet(m).buttons)
 	switch a {
 	case previousButton: // never round: one too many is never the other end
-		p.focus = max(0, p.focus-1)
+		p.focus = max(p.home(), p.focus-1)
 	case nextButton:
 		p.focus = min(n-1, p.focus+1)
 	case pressFocused:
+		if p.focus == onField { // Enter there never acts: it only goes to the harmless button
+			p.focus = 0
+			break
+		}
 		if m.tooSoon() {
 			return m.refuse()
 		}
 		m.release() // if this closes it, what is under it gets the next one
 		return m.press(p.focus)
 	case closePopup:
+		if p.focus == onField && p.word != "" {
+			p.word, p.wrong = "", false
+			return nil
+		}
 		m.close()
 		return nil
 	}
@@ -196,10 +250,23 @@ func (m *model) press(i int) tea.Cmd {
 	if !slices.ContainsFunc(page.zones, func(z zone) bool { return z.do == pressButton && z.button == i }) {
 		return nil
 	}
-	return m.popup.dialog.sheet(m).buttons[i].press(m)
+	s := m.popup.dialog.sheet(m)
+	if f := s.field; f != nil && s.buttons[i].danger && f.typed != f.want {
+		m.popup.wrong = true // the red button does nothing until the word is right
+		return nil
+	}
+	return s.buttons[i].press(m)
 }
 
 const popupWidth = 48
+
+// popupSide is the border and what is empty after it, on each side, in a pop-up w wide.
+func popupSide(w int) int {
+	if w <= 40 {
+		return 2
+	}
+	return 3
+}
 
 // cover draws the pop-up over b, above its keys, which are those of the pop-up; or over
 // them too, if that is the only way that it fits. It is not ok if what matters does not.
@@ -252,10 +319,7 @@ func (m *model) each(c *lipgloss.Canvas, x0, y0, x1, y1 int, change func(*uv.Cel
 // keys, and then what is spare; the rest has to be there.
 func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 	const spaces, keys, spare = 1, 2, 3
-	side := 3 // the border and what is empty after it
-	if w < 40 {
-		side = 2
-	}
+	side := popupSide(w)
 	inside := w - 2*side
 	if inside < 10 || width(s.title) > w-6 {
 		return b, false
@@ -273,6 +337,9 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 			} else if !p.spare || less < spare {
 				in.add(p.draw(inside)...)
 			}
+		}
+		if s.field != nil {
+			in.place(m.fieldRow(s.field, inside), 0)
 		}
 		gap()
 		buttons, fits := m.buttons(s, inside)
@@ -405,10 +472,7 @@ func (m *model) foot(s sheet, w int) string {
 // is under it. The arrows go as its buttons do: across, or up and down.
 func (m *model) popupHints() []hint {
 	s := m.popup.dialog.sheet(m)
-	side := 3
-	if min(m.width, popupWidth) < 40 {
-		side = 2
-	}
+	side := popupSide(min(m.width, popupWidth))
 	choose, accept := popupKeys.pair(previousButton, nextButton), m.p.T("tui.popup.accept")
 	if _, _, column := spacing(s, min(m.width, popupWidth)-2*side); column {
 		choose = popupKeys.of("up") + popupKeys.of("down")
@@ -416,6 +480,12 @@ func (m *model) popupHints() []hint {
 	closes := s.closes
 	if closes == "" {
 		closes = m.p.T("tui.popup.close")
+	}
+	if m.popup.focus == onField {
+		accept = m.p.T("tui.popup.to_cancel")
+		if m.popup.word != "" {
+			closes = m.p.T("tui.popup.clear")
+		}
 	}
 	if s.menu { // on its Close, Enter closes it
 		accept = m.p.T("tui.popup.open")

@@ -500,7 +500,7 @@ func TestBareMcsctlOpensOnboarding(t *testing.T) {
 	for _, args := range [][]string{nil, {"setup"}} {
 		s := show(t, exec.Command(mcsctl, args...))
 		s.shows("Let's set up your server")
-		s.shows("Step 1 of 5")
+		s.shows("Step 1 of 6")
 		io.WriteString(s.keys, "\x03")
 		s.ends(0)
 	}

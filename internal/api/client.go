@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -195,7 +196,86 @@ func (c *Client) SaveSettingsFile(ctx context.Context, f SettingsFile) error {
 // Setup creates a server, calling on with each step and each warning. It goes on
 // in the service even if ctx ends.
 func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) error {
-	resp, err := c.send(ctx, http.MethodPost, "/v1/setup", r)
+	return c.progress(ctx, "/v1/setup", r, on)
+}
+
+func (c *Client) Backups(ctx context.Context, q backup.Query) (BackupList, error) {
+	v := url.Values{}
+	if q.Before != "" {
+		v.Set("before", q.Before)
+	}
+	if q.After != "" {
+		v.Set("after", q.After)
+	}
+	if q.Limit != 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	path := "/v1/backups"
+	if len(v) > 0 {
+		path += "?" + v.Encode()
+	}
+	var l BackupList
+	err := c.call(ctx, http.MethodGet, path, nil, &l)
+	return l, err
+}
+
+// CreateBackup goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) CreateBackup(ctx context.Context, r BackupRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/backups", r, on)
+}
+
+// BackupInfo is the ficha of one backup.
+func (c *Client) BackupInfo(ctx context.Context, id string) (backup.Info, error) {
+	var info backup.Info
+	err := c.call(ctx, http.MethodGet, "/v1/backups/info?"+url.Values{"id": {id}}.Encode(), nil, &info)
+	return info, err
+}
+
+func (c *Client) KeepBackup(ctx context.Context, id string) (backup.Info, error) {
+	var info backup.Info
+	err := c.call(ctx, http.MethodPost, "/v1/backups/keep", backupRequest{id}, &info)
+	return info, err
+}
+
+func (c *Client) DeleteBackup(ctx context.Context, id string) error {
+	return c.call(ctx, http.MethodPost, "/v1/backups/delete", backupRequest{id}, nil)
+}
+
+// FreeBackups removes the IDs of a FreeOffer, made with protect, or gives ErrFreeChanged.
+func (c *Client) FreeBackups(ctx context.Context, ids []string, protect ...string) error {
+	return knownError(c.call(ctx, http.MethodPost, "/v1/backups/free", freeRequest{ids, protect}, nil))
+}
+
+func (c *Client) BackupPlan(ctx context.Context) (BackupPlan, error) {
+	var p BackupPlan
+	err := c.call(ctx, http.MethodGet, "/v1/backups/plan", nil, &p)
+	return p, err
+}
+
+func (c *Client) RestorePlan(ctx context.Context, id string) (RestorePlan, error) {
+	var p RestorePlan
+	err := c.call(ctx, http.MethodGet, "/v1/backups/restore?"+url.Values{"id": {id}}.Encode(), nil, &p)
+	return p, err
+}
+
+// Restore goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) Restore(ctx context.Context, r RestoreRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/backups/restore", r, on)
+}
+
+func (c *Client) DeletePlan(ctx context.Context) (DeletePlan, error) {
+	var p DeletePlan
+	err := c.call(ctx, http.MethodGet, "/v1/server/delete", nil, &p)
+	return p, err
+}
+
+// DeleteServer goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) DeleteServer(ctx context.Context, r DeleteRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/server/delete", r, on)
+}
+
+func (c *Client) progress(ctx context.Context, path string, r any, on func(Progress)) error {
+	resp, err := c.send(ctx, http.MethodPost, path, r)
 	if err != nil {
 		return err
 	}
@@ -215,7 +295,7 @@ func (c *Client) Setup(ctx context.Context, r SetupRequest, on func(Progress)) e
 		}
 		if p.Done {
 			if failed != nil {
-				return &Error{Code: resp.StatusCode, Msgs: failed}
+				return &Error{Code: resp.StatusCode, Msgs: failed, Free: p.Free}
 			}
 			return nil
 		}
@@ -311,7 +391,7 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 
 // knownError makes these errors recognisable again.
 func knownError(err error) error {
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged} {
 		key := Messages(known)[0].Key
 		if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == key }) {
 			return known
@@ -381,7 +461,7 @@ func (c *Client) send(ctx context.Context, method, path string, in any) (*http.R
 	if len(e.Errors) == 0 {
 		return nil, Fail(resp.StatusCode, "api.bad_response", resp.Status)
 	}
-	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors, Keys: e.Keys}
+	return nil, &Error{Code: resp.StatusCode, Msgs: e.Errors, Keys: e.Keys, Free: e.Free}
 }
 
 func transportError(ctx context.Context, err error) error {

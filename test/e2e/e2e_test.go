@@ -30,7 +30,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -423,6 +425,140 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		m.must(t, "runuser -u ana -- mcsctl start")
 	})
 
+	var made backup.Info
+	step("a backup with a player", func(t *testing.T) {
+		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+		m.must(t, `runuser -u ana -- mcsctl cmd "whitelist add Ana"`)
+		from := m.logLines(t)
+		p := m.player(t, "Ana", 600, "backup")
+		eventually(t, "Ana joins", time.Minute, func() bool {
+			return strings.Contains(m.logSince(t, from), "Ana joined the game")
+		})
+		out, code := m.mcsctl(t, "backup create --now")
+		t.Log(out)
+		if code != 0 {
+			t.Fatalf("backup create exits with %d", code)
+		}
+		m.must(t, `runuser -u ana -- mcsctl cmd "kick Ana"`)
+		t.Logf("the player:\n%s", p.wait(t))
+		log := strings.Split(m.logSince(t, from), "\n")
+		if off, on := lastLine(log, "Automatic saving is now disabled"), lastLine(log, "Automatic saving is now enabled"); off < 0 || on < off {
+			t.Errorf("the log of Minecraft does not turn saving off and on again:\n%s", strings.Join(log, "\n"))
+		}
+		made = m.manual(t)
+		got := m.must(t, "cd "+data+"/backups && stat -c %s "+made.ID+".tar.gz && sha256sum "+made.ID+".tar.gz")
+		if want := fmt.Sprintf("%d\n%s  %s.tar.gz\n", made.Size, made.SHA256, made.ID); got != want {
+			t.Errorf("the archive is:\n%s\nand its ficha says:\n%s", got, want)
+		}
+	})
+
+	step("restore it", func(t *testing.T) {
+		m.must(t, `runuser -u ana -- mcsctl cmd "whitelist remove Ana"`)
+		if m.whitelisted(t, "Ana") {
+			t.Fatal("Ana is still on the whitelist")
+		}
+		first := m.must(t, "head -n 3 "+latestLog)
+		java := m.javaPID(t)
+		out, code := m.mcsctl(t, "backup restore "+made.ID+" --yes --now")
+		t.Log(out)
+		if code != 0 {
+			t.Fatalf("backup restore exits with %d", code)
+		}
+		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+		if !m.whitelisted(t, "Ana") {
+			t.Error("Ana is not on the whitelist")
+		}
+		if got := m.javaPID(t); got == java {
+			t.Errorf("Java is still %d", got)
+		}
+		// Minecraft rolls latest.log when it starts: the old one is still in logs/.
+		if logs := m.must(t, "zcat -f "+server+"/logs/*"); !strings.Contains(logs, first) {
+			t.Errorf("logs/ lost the start of the log before:\n%s", first)
+		}
+		if !slices.ContainsFunc(m.backups(t), func(i backup.Info) bool { return i.Kind == backup.BeforeRestore }) {
+			t.Errorf("no before-restore backup: %+v", m.backups(t))
+		}
+	})
+
+	step("a backup of another version", func(t *testing.T) {
+		m.must(t, "cat >/tmp/e2e-other.sh <<'EOF'\n"+otherBackup+"EOF")
+		id := strings.TrimSpace(m.must(t, "runuser -u minecraft -- bash /tmp/e2e-other.sh "+made.ID+" "+other))
+		if !backup.ValidID(id) {
+			t.Fatalf("the new ID %q", id)
+		}
+		if got := m.must(t, "cd "+data+"/backups && stat -c '%a %U %G' "+id+".tar.gz "+id+".json"); got != strings.Repeat("640 minecraft minecraft\n", 2) {
+			t.Errorf("its files: %q", got)
+		}
+		list := m.must(t, "runuser -u ana -- mcsctl backup list --json")
+		if !slices.ContainsFunc(m.backups(t), func(i backup.Info) bool { return i.ID == id && i.GameVersion == other }) {
+			t.Fatalf("not listed:\n%s", list)
+		}
+		java := m.javaPID(t)
+		out, code := m.mcsctl(t, "backup restore "+id+" --yes")
+		t.Log(out)
+		en := i18n.New("en")
+		if code != 1 || !strings.Contains(out, en.T("cli.restore_needs_confirm", other, id)) ||
+			strings.Contains(out, en.T("backup.corrupt", id+".tar.gz")) || strings.Contains(out, en.T("backup.not_found", id)) {
+			t.Errorf("backup restore exits with %d", code)
+		}
+		if !m.whitelisted(t, "Ana") {
+			t.Error("Ana is not on the whitelist")
+		}
+		if got := m.javaPID(t); got != java {
+			t.Errorf("Java was %d and is %d", java, got)
+		}
+		if got := m.must(t, "runuser -u ana -- mcsctl backup list --json"); got != list {
+			t.Errorf("the backups were:\n%s\nand are:\n%s", list, got)
+		}
+	})
+
+	var kept backup.Info
+	step("delete the server", func(t *testing.T) {
+		// The first automatic backup is due since the server first ran: once it is made,
+		// the next is a day away and cannot take the turn of the deletion.
+		eventually(t, "the first automatic backup", 3*time.Minute, func() bool {
+			return slices.ContainsFunc(m.backups(t), func(i backup.Info) bool { return i.Kind == backup.Automatic }) &&
+				m.status(t).Operation == nil
+		})
+		out, code := m.mcsctl(t, "delete-server --confirm confirm --now")
+		t.Log(out)
+		if code != 0 {
+			t.Fatalf("delete-server exits with %d", code)
+		}
+		if out, _ := m.mcsctl(t, "status"); !strings.Contains(out, "mcsctl setup") {
+			t.Errorf("status:\n%s", out)
+		}
+		list := m.backups(t)
+		i := slices.IndexFunc(list, func(i backup.Info) bool { return i.Kind == backup.BeforeDelete })
+		if i < 0 || !list[i].Permanent {
+			t.Fatalf("no permanent before-delete backup: %+v", list)
+		}
+		kept = list[i]
+		m.must(t, "ls "+server+".logs-*/logs/latest.log")
+	})
+
+	step("restore it without a server", func(t *testing.T) {
+		from := len(m.journal(t))
+		out, code := m.mcsctl(t, "backup restore "+kept.ID+" --yes")
+		t.Log(out)
+		if code != 0 {
+			t.Fatalf("backup restore exits with %d", code)
+		}
+		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+		if out, code := m.mcsctl(t, "status"); code != 0 {
+			t.Errorf("status exits with %d:\n%s", code, out)
+		}
+		if !m.whitelisted(t, "Ana") {
+			t.Error("Ana is not on the whitelist")
+		}
+		if journal := m.journal(t)[from:]; strings.Contains(strings.ToLower(journal), "download") {
+			t.Errorf("the service downloaded something:\n%s", journal)
+		}
+		if out, _ := m.run(t, "grep -i download "+latestLog); out != "" {
+			t.Errorf("Minecraft downloaded something:\n%s", out)
+		}
+	})
+
 	if loader != "vanilla" { // the quickest to set up again
 		return
 	}
@@ -482,6 +618,66 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 			t.Fatalf("after a new setup: %+v", st)
 		}
 	})
+}
+
+// otherBackup makes, from the backup $1, one of the game version $2, as anyone in the
+// group could, and prints its ID.
+const otherBackup = `set -euo pipefail
+dir=` + data + `/backups
+now=$(date -u +%s)
+id=$(date -u -d "@$now" +%Y%m%d-%H%M%S)-OTHER
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+tar -xzf "$dir/$1.tar.gz" -C "$work"
+cd "$work"
+for f in mcsctl-backup.json mcsctl.json; do
+	jq --arg v "$2" '.game_version = $v' "$f" >"$f.new"
+	mv "$f.new" "$f"
+done
+mapfile -t names < <(ls -A | grep -vxF mcsctl-backup.json)
+tar -czf "$dir/$id.tar.gz" "${names[@]}" mcsctl-backup.json
+jq --arg id "$id" --arg at "$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)" --arg v "$2" \
+	--argjson size "$(stat -c %s "$dir/$id.tar.gz")" --arg sum "$(sha256sum "$dir/$id.tar.gz" | cut -d " " -f 1)" \
+	'.id = $id | .created = $at | .game_version = $v | .size = $size | .sha256 = $sum' "$dir/$1.json" >"$dir/$id.json"
+chmod 640 "$dir/$id.tar.gz" "$dir/$id.json"
+echo "$id"
+`
+
+// backups returns what backup list --json says, newest first.
+func (m *machine) backups(t *testing.T) []backup.Info {
+	t.Helper()
+	var list []backup.Info
+	for line := range strings.Lines(m.must(t, "runuser -u ana -- mcsctl backup list --json")) {
+		var i backup.Info
+		if err := json.Unmarshal([]byte(line), &i); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		list = append(list, i)
+	}
+	return list
+}
+
+// manual returns the only manual backup. The others are automatic: the first comes when
+// the server first runs.
+func (m *machine) manual(t *testing.T) backup.Info {
+	t.Helper()
+	var found []backup.Info
+	for _, i := range m.backups(t) {
+		if i.Kind == backup.Manual {
+			found = append(found, i)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("the manual backups: %+v", found)
+	}
+	return found[0]
+}
+
+// whitelisted reports whether name is in whitelist.json.
+func (m *machine) whitelisted(t *testing.T, name string) bool {
+	t.Helper()
+	out := m.must(t, `jq --arg n `+name+` 'any(.[]; .name == $n)' `+server+`/whitelist.json`)
+	return out == "true\n"
 }
 
 // gameVersions returns the version to install, and another real one.

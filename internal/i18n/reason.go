@@ -140,10 +140,13 @@ func IsReason(a string) bool {
 	return ok && strings.HasPrefix(key, reasonPrefix)
 }
 
-// arg is a in the language of the catalogue if it is a reason or what Embed makes.
+// arg is a in the language of the catalogue if it is a reason, a Size or what Embed makes.
 func (p *Printer) arg(a string) string {
 	if text, ok := p.embedded(a); ok {
 		return text
+	}
+	if n, ok := SizeOf(a); ok {
+		return p.Bytes(n)
 	}
 	if !IsReason(a) {
 		return a

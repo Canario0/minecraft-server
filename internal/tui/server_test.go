@@ -103,7 +103,7 @@ func TestTypingNeverActs(t *testing.T) {
 				}
 				r.send(tea.PasteMsg{Content: text})
 				r.keys("enter", "enter")
-				r.idle(2 * time.Millisecond) // that nothing dangerous is asked
+				r.polled() // that nothing dangerous is asked: a poll that comes after (a followed log never ends)
 				if dangerous(s) != 0 {
 					t.Fatalf("%s: %q each %v: %v", place, text, pace, s.all())
 				}
@@ -114,9 +114,9 @@ func TestTypingNeverActs(t *testing.T) {
 
 func TestMenu(t *testing.T) {
 	t.Parallel()
-	for lang, tt := range map[string]struct{ state, menu, players, start, restart, stop, follow, close string }{
-		"en": {"● Running ▾", "─ Server ─", "3 players", "Start", "Restart", "Stop", "See how it goes", "Close"},
-		"es": {"● En marcha ▾", "─ Servidor ─", "3 jugadores", "Arrancar", "Reiniciar", "Parar", "Ver cómo va", "Cerrar"},
+	for lang, tt := range map[string]struct{ state, menu, players, start, restart, stop, follow, close, remove string }{
+		"en": {"● Running ▾", "─ Server ─", "3 players", "Start", "Restart", "Stop", "See how it goes", "Close", "Delete server…"},
+		"es": {"● En marcha ▾", "─ Servidor ─", "3 jugadores", "Arrancar", "Reiniciar", "Parar", "Ver cómo va", "Cerrar", "Borrar servidor…"},
 	} {
 		for _, place := range [][]string{nil, {"2"}, {"2", "ctrl+f"}, {"shift+tab"}} {
 			for _, click := range []bool{false, true} {
@@ -130,7 +130,7 @@ func TestMenu(t *testing.T) {
 					r.keys("ctrl+s")
 				}
 				r.shows(tt.menu, tt.players)
-				if got := r.buttons(); !slices.Equal(got, []string{tt.close, tt.restart, tt.stop}) {
+				if got := r.buttons(); !slices.Equal(got, []string{tt.close, tt.restart, tt.stop, tt.remove}) {
 					t.Fatalf("%s: %q", lang, got)
 				}
 			}
@@ -143,12 +143,12 @@ func TestMenu(t *testing.T) {
 			change func()
 			want   []string
 		}{
-			{func() { s.st.Phase = "starting" }, []string{tt.close, tt.restart, tt.stop}},
+			{func() { s.st.Phase = "starting" }, []string{tt.close, tt.restart, tt.stop, tt.remove}},
 			{func() { s.st.Operation = &api.Operation{ID: "a", Name: "start"} }, []string{tt.close, tt.stop}},
 			{func() { s.st.Phase, s.st.Operation = "stopping", nil }, []string{tt.close, tt.follow}},
 			{func() { s.st.Operation = &api.Operation{ID: "b", Name: "restart", Step: api.StepStopping} }, []string{tt.close, tt.follow, tt.stop}},
-			{func() { s.st.Phase, s.st.Operation = "stopped", nil }, []string{tt.close, tt.start}},
-			{func() { s.st.Phase = "failed" }, []string{tt.close, tt.start}},
+			{func() { s.st.Phase, s.st.Operation = "stopped", nil }, []string{tt.close, tt.start, tt.remove}},
+			{func() { s.st.Phase = "failed" }, []string{tt.close, tt.start, tt.remove}},
 		} {
 			s.change(phase.change)
 			r.until(fmt.Sprintf("%s: offers %q", lang, phase.want), func() bool { return slices.Equal(r.buttons(), phase.want) })
@@ -157,8 +157,7 @@ func TestMenu(t *testing.T) {
 		if r.m.popup.focus != 0 {
 			t.Errorf("%s: the focus begins on %d", lang, r.m.popup.focus)
 		}
-		r.keys("down", "enter")
-		r.idle(5 * time.Millisecond) // that it does not start before the pause
+		r.done(func() { r.keys("down", "enter") }) // that it does not start before the pause
 		if s.called("start") != 0 {
 			t.Error("at once")
 		}
@@ -455,7 +454,7 @@ func TestErrorStays(t *testing.T) {
 	r.until("there is a status", func() bool { return r.m.online() })
 	r.requested("r", "restart")
 	r.shows("It could not be restarted", "Port 25565")
-	r.idle(50 * time.Millisecond) // that the error is not taken away
+	r.polled() // that the error is not taken away: a poll that comes after
 	r.shows("Port 25565")
 	r.pass(time.Second)
 	r.keys("enter")
@@ -534,8 +533,7 @@ func TestQuestionChangesWithMinecraft(t *testing.T) {
 			r.pass(time.Minute)
 			s.change(func() { tt.change(s) })
 			r.shows(tt.want...)
-			r.keys("enter")              // it was for the question
-			r.idle(5 * time.Millisecond) // that nothing dangerous is asked
+			r.done(func() { r.keys("enter") }) // it was for the question: that nothing dangerous is asked
 			if dangerous(s) != 0 || r.m.popup == nil {
 				t.Errorf("%s: %v\n%s", name, s.all(), r.text())
 			}
@@ -690,8 +688,8 @@ func TestForceSaysWhatItKnows(t *testing.T) {
 		s.change(func() { s.outcome = outcome })
 		r.accepts()
 		r.until("forces", func() bool { return s.called("kill") == 1 && len(r.m.ops) == 0 })
-		if outcome == api.Unseen {
-			r.shows(want)
+		if outcome == api.Unseen { // the summary behind the pop-up may be in the middle of its rows
+			r.until("it says it", func() bool { return r.m.popup != nil && strings.Contains(sheetText(r.m), want) })
 		}
 		s.ends("stopped")
 		r.shows("Minecraft has stopped", want)
@@ -974,8 +972,7 @@ func TestWhoLeavesIsPartOfTheQuestion(t *testing.T) {
 	s.change(func() { delete(s.fails, "players") })
 	r.pass(r.m.t.players + time.Second)
 	r.shows("Ana, Luis, Pepe")
-	r.keys("enter")
-	r.idle(5 * time.Millisecond) // that it does not stop at once
+	r.done(func() { r.keys("enter") }) // that it does not stop at once
 	if dangerous(s) != 0 {
 		t.Fatalf("it stops at once: %v", s.all())
 	}
@@ -1016,4 +1013,16 @@ func TestToldIsPlain(t *testing.T) {
 	if got := (told{title: "Stopped", text: "said"}).sheet(r.m); got.danger || got.text[0].mark != "" {
 		t.Errorf("%+v", got)
 	}
+}
+
+// A backup in progress is what the state says, with its countdown while the players are warned.
+func TestBackupInTheState(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := newRig(t, s, "en", 80, 24)
+	r.until("there is a status", func() bool { return r.m.online() })
+	r.warns("b-1", "backup", "luis", 9*time.Second)
+	r.shows("◐ Backup in 9 s ▾")
+	s.does("b-1", "backup", "luis", api.StepCopying)
+	r.shows("◐ Backing up ▾")
 }

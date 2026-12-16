@@ -250,25 +250,38 @@ func (f *progress) cancelled(m *model) *ending {
 
 func (f *progress) cancel(m *model) tea.Cmd {
 	f.cancelling, f.note, f.noted = true, "", false
-	ctx, b, id := m.ctx, m.b, f.id
+	return m.askCancel(f.id, func(err error) tea.Msg { return cancelMsg{f, err} })
+}
+
+// askCancel asks the service to cancel an operation, and turns the answer into a message.
+func (m *model) askCancel(id string, answer func(error) tea.Msg) tea.Cmd {
+	ctx, b := m.ctx, m.b
 	return func() tea.Msg {
 		call, stop := context.WithTimeout(ctx, cancelLimit)
 		defer stop()
-		return cancelMsg{f, b.Cancel(call, id)}
+		return answer(b.Cancel(call, id))
 	}
+}
+
+// cancelNote says what is known after a request to cancel that did not go well. Nothing
+// is said if the operation has just ended.
+func (m *model) cancelNote(err error) (text string, bad bool) {
+	switch err {
+	case api.ErrOtherOperation:
+		return "", false
+	case api.ErrTooLate:
+		return m.p.T("tui.follow.too_late"), false
+	}
+	return m.p.T("tui.follow.unknown"), true
 }
 
 func (m *model) gotCancel(msg cancelMsg) tea.Cmd {
 	f := msg.f
 	if f.end == nil {
-		switch msg.err {
-		case nil:
+		if msg.err == nil {
 			f.end = f.cancelled(m)
-		case api.ErrOtherOperation: // it has just ended
-		case api.ErrTooLate:
-			f.note = m.p.T("tui.follow.too_late")
-		default:
-			f.note, f.noted = m.p.T("tui.follow.unknown"), true
+		} else {
+			f.note, f.noted = m.cancelNote(msg.err)
 		}
 	}
 	f.cancelling, f.poll = false, m.polls+1
@@ -321,11 +334,7 @@ func (f *progress) sheet(m *model) sheet {
 		return f.ended(m)
 	}
 	if f.note != "" {
-		note := para{text: f.note, style: m.look.yellow.Render}
-		if f.noted {
-			note.style = m.look.red.Render
-		}
-		s.text = append(s.text, note)
+		s.text = append(s.text, m.notePara(f.note, f.noted))
 	}
 	if f.by != "" {
 		s.text = append(s.text, para{text: m.p.T("tui.follow.by", f.by)})
@@ -431,8 +440,10 @@ func (f *progress) overdue(m *model, s sheet) sheet {
 	return s
 }
 
-func (f *progress) ended(m *model) sheet {
-	e := f.end
+func (f *progress) ended(m *model) sheet { return endedSheet(m, f.end) }
+
+// endedSheet tells how something ended.
+func endedSheet(m *model, e *ending) sheet {
 	// What failed has a red mark; the frame is not red, as that is for what acts on the server.
 	s := sheet{id: "ended", title: e.title, brief: !e.stays, buttons: []button{closing(m)}}
 	mark := m.look.green.Render("✓")
@@ -459,4 +470,12 @@ func (m *model) length(d time.Duration) string {
 		return m.p.T("game.seconds", strconv.Itoa(n))
 	}
 	return m.p.T("game.minutes", strconv.Itoa(n/60))
+}
+
+// notePara is something that the person has to know: in red if it is about a failure.
+func (m *model) notePara(text string, bad bool) para {
+	if bad {
+		return para{text: text, style: m.look.red.Render}
+	}
+	return para{text: text, style: m.look.yellow.Render}
 }

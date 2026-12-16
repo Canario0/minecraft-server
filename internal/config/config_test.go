@@ -254,7 +254,7 @@ func TestCreate(t *testing.T) {
 		t.Error("created file has no comments")
 	}
 	// Only the settings that do something so far; the rest come from Default.
-	for _, table := range []string{"[backups]", "[updates]", "[logs]"} {
+	for _, table := range []string{"[updates]", "[logs]"} {
 		if strings.Contains(string(body), table) {
 			t.Errorf("created file has %s:\n%s", table, body)
 		}
@@ -264,6 +264,88 @@ func TestCreate(t *testing.T) {
 	}
 	if again, _ := os.ReadFile(p); string(again) != string(body) {
 		t.Error("existing file was overwritten")
+	}
+}
+
+func TestBackupSettingsCanBeSet(t *testing.T) {
+	p := write(t, fullExample)
+	_, rev, _ := Load(p)
+	for _, tt := range []struct{ key, value string }{{"backups.every", "12h"}, {"backups.keep_automatic", "5"}, {"backups.stop_server", "true"}, {"backups.dir", "/otra/ruta"}} {
+		if err := Check(tt.key, tt.value); err != nil {
+			t.Fatalf("check %s: %v", tt.key, err)
+		}
+		if err := Set(p, rev, tt.key, tt.value); err != nil {
+			t.Fatalf("%s: %v", tt.key, err)
+		}
+		_, rev, _ = Load(p)
+	}
+	c, _, err := Load(p)
+	if err != nil || c.Backups.Every != 12*time.Hour || c.Backups.KeepAutomatic != 5 || !c.Backups.StopServer || c.Backups.Dir != "/otra/ruta" {
+		t.Errorf("%+v %v", c.Backups, err)
+	}
+}
+
+func TestEveryZeroIsOff(t *testing.T) {
+	c, _, err := Load(write(t, "[backups]\nevery = \"0s\"\n"))
+	if err != nil || c.Backups.Every != 0 {
+		t.Fatalf("%v %v", c.Backups.Every, err)
+	}
+	_, err = parse([]byte("[backups]\nevery = \"500ms\"\n"))
+	var pe *ProblemError
+	if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_duration" {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestKeepAtLeastOne(t *testing.T) {
+	for _, key := range []string{"keep_automatic", "keep_before_change"} {
+		_, err := parse([]byte("[backups]\n" + key + " = 101\n"))
+		var pe *ProblemError
+		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
+			t.Errorf("%s 101: %v", key, err)
+		}
+		if _, err := parse([]byte("[backups]\n" + key + " = 100\n")); err != nil {
+			t.Errorf("%s 100: %v", key, err)
+		}
+		_, err = parse([]byte("[backups]\n" + key + " = 0\n"))
+		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
+			t.Errorf("%s 0: %v", key, err)
+		}
+	}
+}
+
+func TestCreatedFileShowsAChangedDir(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	c := Default()
+	c.Backups.Dir = "/srv/my backups"
+	if err := Create(p, c); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Load(p)
+	if err != nil || got.Backups.Dir != "/srv/my backups" {
+		t.Fatalf("%q %v", got.Backups.Dir, err)
+	}
+	body, _ := os.ReadFile(p)
+	if !strings.Contains(string(body), "\ndir = \"/srv/my backups\"\n") || strings.Contains(string(body), "# dir =") {
+		t.Errorf("dir:\n%s", body)
+	}
+}
+
+func TestCreatedFileHasBackups(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	if err := Create(p, Default()); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := Load(p)
+	b := c.Backups
+	if err != nil || b.Every != 24*time.Hour || b.KeepAutomatic != 3 || b.KeepBeforeChange != 3 || b.WarnPlayers != 30*time.Second || b.StopServer {
+		t.Fatalf("%+v %v", b, err)
+	}
+	body, _ := os.ReadFile(p)
+	for _, want := range []string{"[backups]\n#", "# dir = \"/var/lib/mcsctl/backups\"", "sudo"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("no %q:\n%s", want, body)
+		}
 	}
 }
 
@@ -312,7 +394,7 @@ func TestFutureKeysAreRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"backups.every", "updates.mode", "logs.keep_days"} {
+	for _, key := range []string{"updates.mode", "logs.keep_days"} {
 		err := Set(p, rev, key, "12h")
 		var pe *ProblemError
 		if !errors.As(err, &pe) || pe.Msg.Key != "config.not_yet" || pe.Msg.Args[0] != key {
@@ -438,7 +520,7 @@ func TestPrepare(t *testing.T) {
 	if err != nil || c.Server.Memory != "4G" || c.UI.Mouse {
 		t.Fatalf("%+v %v\n%s", c, err, w.Data)
 	}
-	if _, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "backups.every": "1h"}); err == nil {
+	if _, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "updates.mode": "auto"}); err == nil {
 		t.Error("a setting that cannot be changed yet")
 	}
 	if _, err := Prepare(p, "old", map[string]string{"server.memory": "4G"}); !errors.Is(err, ErrChanged) {

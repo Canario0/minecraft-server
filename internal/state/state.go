@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 const maxHistory = 50
@@ -40,7 +41,32 @@ type State struct {
 	// launch, by key. While it runs, Minecraft can write the whole file again with the
 	// values that it holds, so they are applied again before the next launch.
 	Requested map[string]Requested `json:"requested,omitempty"`
+	// BackupsMarked are own backup folders that had the mark: without it now, the disk may not be mounted.
+	BackupsMarked []string `json:"backups_marked,omitempty"`
+	Restore       *Restore `json:"restore,omitempty"` // in progress, or whose old files wait for Minecraft to run
+	// LastAutomatic is when the last automatic backup that went well was made.
+	LastAutomatic   time.Time `json:"last_automatic,omitzero"`
+	AutomaticFailed *Failure  `json:"automatic_failed,omitempty"` // since the last one that went well
+	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
 }
+
+// Deletion is a deletion of the server that has begun to move its files, so that a cut
+// can be finished or undone.
+type Deletion struct {
+	Backup string    `json:"backup"`
+	Aside  string    `json:"aside"` // the folder being removed
+	Logs   string    `json:"logs"`  // where logs/ and crash-reports/ went
+	User   string    `json:"user"`
+	At     time.Time `json:"at"`
+}
+
+// Failure is why something that mcsctl does by itself failed, and when.
+type Failure struct {
+	At     time.Time      `json:"at"`
+	Reason []i18n.Message `json:"reason"`
+}
+
+const MaxMarked = 10
 
 // Launched is what the running Java was launched with: the settings that Minecraft
 // only takes when it starts.
@@ -75,6 +101,19 @@ type Requested struct {
 	Auto bool `json:"auto,omitempty"`
 }
 
+// Restore is a restore that has begun to change the server folder, so that a cut can be
+// finished or undone.
+type Restore struct {
+	Backup string    `json:"backup"`
+	Before string    `json:"before,omitempty"` // the before-restore backup; empty without a server
+	Phase  string    `json:"phase"`            // "extracting", "swapping", "starting"
+	Names  []string  `json:"names,omitempty"`  // what is swapped, in order
+	Aside  []string  `json:"aside,omitempty"`  // what the backup does not have, set aside first
+	User   string    `json:"user"`
+	At     time.Time `json:"at"`
+	Kept   *Restore  `json:"kept,omitempty"` // an earlier one whose set-aside files still wait for Minecraft to run
+}
+
 // Setup is what a setup writes after the files of the server: it is kept until it is
 // written, so that a cut in between does not leave a server without it.
 type Setup struct {
@@ -82,6 +121,9 @@ type Setup struct {
 	Open     bool   `json:"open,omitempty"`
 	Hardcore bool   `json:"hardcore,omitempty"`
 	Memory   string `json:"memory,omitempty"`
+	// BackupsEvery and BackupsKeep are as in api.SetupRequest.
+	BackupsEvery string `json:"backups_every,omitempty"`
+	BackupsKeep  *int   `json:"backups_keep,omitempty"`
 }
 
 // Record adds e as the newest event.
@@ -116,9 +158,36 @@ func (s State) clone() State {
 		s.Launched = &l
 	}
 	s.Requested = maps.Clone(s.Requested)
+	s.BackupsMarked = slices.Clone(s.BackupsMarked)
 	if s.PendingSetup != nil {
 		c := *s.PendingSetup
+		if c.BackupsKeep != nil {
+			keep := *c.BackupsKeep
+			c.BackupsKeep = &keep
+		}
 		s.PendingSetup = &c
+	}
+	if s.Restore != nil {
+		r := *s.Restore
+		r.Names, r.Aside = slices.Clone(r.Names), slices.Clone(r.Aside)
+		if r.Kept != nil {
+			k := *r.Kept
+			k.Names, k.Aside = slices.Clone(k.Names), slices.Clone(k.Aside)
+			r.Kept = &k
+		}
+		s.Restore = &r
+	}
+	if s.AutomaticFailed != nil {
+		f := *s.AutomaticFailed
+		f.Reason = slices.Clone(f.Reason)
+		for i := range f.Reason {
+			f.Reason[i].Args = slices.Clone(f.Reason[i].Args)
+		}
+		s.AutomaticFailed = &f
+	}
+	if s.Deletion != nil {
+		d := *s.Deletion
+		s.Deletion = &d
 	}
 	return s
 }
