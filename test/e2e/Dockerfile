@@ -4,7 +4,7 @@ FROM debian:13
 
 RUN apt-get update \
 	&& DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-		systemd systemd-sysv dbus procps iproute2 login passwd ca-certificates \
+		systemd systemd-sysv dbus procps iproute2 login passwd ca-certificates jq \
 		openjdk-25-jre-headless \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& systemctl mask getty.target console-getty.service systemd-firstboot.service
