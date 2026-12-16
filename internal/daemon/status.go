@@ -13,6 +13,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -24,8 +25,8 @@ func (d *daemon) Status(players bool) api.Status {
 	st := api.Status{
 		Phase: string(snap.Phase), Since: snap.Since, Started: snap.Started, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
-		Warnings: d.warnings(), History: saved.History, PlayersAsked: players,
-		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(),
+		Warnings: d.warnings(saved), History: saved.History, PlayersAsked: players,
+		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(saved),
 	}
 	folders := d.foldersNow()
 	if folders.server != nil {
@@ -86,7 +87,7 @@ func (d *daemon) Status(players bool) api.Status {
 	return st
 }
 
-func (d *daemon) warnings() []i18n.Message {
+func (d *daemon) warnings(saved state.State) []i18n.Message {
 	problem := d.settings.get().Problem()
 	warnings := api.Messages(problem)
 	var invalid *config.ProblemError
@@ -101,7 +102,7 @@ func (d *daemon) warnings() []i18n.Message {
 	if d.recovered {
 		warnings = append(warnings, d.recoveredMessage())
 	}
-	requested := d.state.Get().Requested
+	requested := saved.Requested
 	for _, k := range slices.Sorted(maps.Keys(requested)) {
 		if requested[k].Failed != "" {
 			warnings = append(warnings, notApplied(k, requested[k]))

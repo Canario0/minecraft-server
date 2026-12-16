@@ -178,8 +178,8 @@ func (d *daemon) pending(st state.State, c config.Config, props map[string]strin
 
 // pendingNow is pending, from the files. While a save holds the settings, it is
 // the last list that was calculated.
-func (d *daemon) pendingNow() []string {
-	if d.state.Get().Launched == nil || d.sup.Snapshot().PID == 0 {
+func (d *daemon) pendingNow(st state.State) []string {
+	if st.Launched == nil || d.sup.Snapshot().PID == 0 {
 		return nil // without reading anything
 	}
 	if !d.settings.edit.TryLock() {
@@ -193,7 +193,7 @@ func (d *daemon) pendingNow() []string {
 	if err != nil {
 		props = nil
 	}
-	keys := d.pending(d.state.Get(), d.settings.current(), props)
+	keys := d.pending(st, d.settings.current(), props)
 	d.settings.pending.Store(&keys)
 	return slices.Clone(keys)
 }

@@ -32,7 +32,7 @@ const (
 
 // tracked are the settings of server.properties whose changes are followed: those
 // of the Catalog, and those that changing one of them changes too.
-func tracked() []string {
+var tracked = func() []string {
 	var keys []string
 	for _, it := range catalog.Catalog {
 		if it.File == catalog.Properties {
@@ -40,7 +40,7 @@ func tracked() []string {
 		}
 	}
 	return append(keys, slices.Sorted(maps.Keys(instance.CompanionDefaults))...)
-}
+}()
 
 // valueOf is the value that Minecraft takes for a tracked setting.
 func valueOf(props map[string]string, key string) string {
@@ -85,7 +85,7 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	// has written the file. Then every value in it is one that it holds, also one
 	// that is what mcsctl asked for: /whitelist on after mcsctl turned it on.
 	rewritten := false
-	for _, k := range tracked() {
+	for _, k := range tracked {
 		held, known := st.Launched.Holds(k)
 		asked, requested := st.Requested[k]
 		if known && requested && asked.Failed == "" && asked.Value != held && valueOf(props, k) == held {
@@ -95,7 +95,7 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	game := map[string]string{}
 	var dropped []string
 	var events []state.Event
-	for _, k := range tracked() {
+	for _, k := range tracked {
 		held, known := st.Launched.Holds(k)
 		if !known {
 			continue
@@ -214,7 +214,7 @@ func (d *daemon) requestChanges(user string, before map[string]string, content [
 	}
 	st := d.state.Get()
 	changed := map[string]string{}
-	for _, k := range tracked() {
+	for _, k := range tracked {
 		if v := valueOf(after, k); v != nextOf(st, before, k) {
 			changed[k] = v
 		}
@@ -260,7 +260,7 @@ func (d *daemon) launchWith(memory string) {
 	l := &state.Launched{Memory: memory}
 	if props, _, err := instance.Properties(d.p.ServerDir); err == nil {
 		l.Properties = map[string]string{}
-		for _, k := range tracked() {
+		for _, k := range tracked {
 			l.Properties[k] = valueOf(props, k)
 		}
 	}
