@@ -29,8 +29,10 @@ func (d *daemon) planDelete(ctx context.Context) (job backupPlan, problems []err
 	if setup != "" && setup != api.SetupRecover { // never a folder of others, nor an empty one
 		return job, nil, api.Fail(http.StatusConflict, "delete.not_ours", d.p.ServerDir)
 	}
-	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
-		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_unfinished"))
+	for _, check := range []func() error{d.unfinishedRestore, d.unfinishedDeletion} {
+		if err := check(); err != nil {
+			problems = append(problems, err)
+		}
 	}
 	if err := d.renamable(); err != nil {
 		problems = append(problems, err)
@@ -89,15 +91,10 @@ func (d *daemon) DeleteServer(ctx context.Context, user string, r api.DeleteRequ
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, problems, err := d.planDelete(op.ctx)
-	if err == nil && len(problems) > 0 {
-		err = problems[0]
-	}
-	if err == nil { // before anything stops: the plan never makes the folder
+	if err == nil && len(problems) == 0 { // before anything stops: the plan never makes the folder
 		_, err = d.backupFolder(true)
 	}
-	if err != nil {
-		err = d.outcome(op, err)
-		d.ops.end(op)
+	if err = d.checked(op, problems, err); err != nil {
 		return err
 	}
 	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {

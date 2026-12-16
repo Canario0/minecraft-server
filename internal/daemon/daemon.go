@@ -174,6 +174,7 @@ type daemon struct {
 	handing     atomic.Bool                    // a handoff is about to happen, so no command begins
 	backingUp   atomic.Bool                    // a backup has or wants the console, so a person's command is refused
 	reloadWaits atomic.Bool                    // one has been waiting for long
+	restoreErr  atomic.Pointer[error]          // why the last finishRestore failed
 	overdue     atomic.Pointer[time.Time]      // since when Minecraft is stopping, if somebody waited for it in vain
 	notReplaced atomic.Pointer[[]i18n.Message] // why the last handoff failed, or nil
 
@@ -356,8 +357,8 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	if err := d.checkFolders().gone; err != nil {
 		return "", nil, err
 	}
-	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
-		return "", nil, api.Fail(http.StatusConflict, "backup.restore_unfinished") // half one world, half another
+	if err := d.unfinishedRestore(); err != nil { // half one world, half another
+		return "", nil, err
 	}
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	if err != nil {

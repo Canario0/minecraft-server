@@ -854,6 +854,31 @@ func TestRestoreSwapFails(t *testing.T) {
 	})
 }
 
+// A restore that cannot be finished says why, not only that a restart finishes it.
+func TestUnfinishedRestoreShowsWhy(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.cut = func(s string) bool { return s == "swapping:3" }
+	r, id, _, _ := m.restorable()
+	if _, err := r.restore(api.RestoreRequest{Backup: id}); err == nil {
+		t.Fatal("not cut")
+	}
+	r.shutdown()
+	m.o.cut = nil
+	m.o.rename = func(from, to string) error {
+		if strings.Contains(from+to, "restore-") {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EACCES}
+		}
+		return os.Rename(from, to)
+	}
+	r = m.boot()
+	st := r.status()
+	i := slices.IndexFunc(st.Warnings, func(m i18n.Message) bool { return m.Key == "backup.restore_unfinished_why" })
+	if i < 0 || len(st.Warnings[i].Args) != 1 || st.Warnings[i].Args[0] == "" {
+		t.Errorf("%+v", st.Warnings)
+	}
+}
+
 // Finishing a restore can itself be cut, and finished again.
 func TestRestoreRecoveryCut(t *testing.T) {
 	t.Parallel()

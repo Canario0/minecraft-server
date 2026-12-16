@@ -445,3 +445,18 @@ func TestDeleteChecksTheBackupsFolderBeforeStopping(t *testing.T) {
 	}
 	m.wantTold()
 }
+
+func TestDeleteWaitsForAnUnfinishedDeletion(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.settled()
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Deletion = &state.Deletion{Aside: m.p.ServerDir + ".deleting-x", Logs: m.p.ServerDir + ".logs-x"}
+	}))
+	plan, err := r.d.DeletePlan(t.Context())
+	must(t, err)
+	if !slices.ContainsFunc(plan.Problems, func(m i18n.Message) bool { return m.Key == "delete.unfinished" }) {
+		t.Errorf("%+v", plan.Problems)
+	}
+}

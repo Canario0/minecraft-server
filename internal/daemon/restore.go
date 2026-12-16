@@ -104,8 +104,8 @@ func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job re
 	if _, err := os.Lstat(d.setAsideDir(id)); !errors.Is(err, fs.ErrNotExist) {
 		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_leftover", d.setAsideDir(id)))
 	}
-	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
-		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_unfinished"))
+	if err := d.unfinishedRestore(); err != nil {
+		problems = append(problems, err)
 	}
 	if job.server {
 		if err := d.unmovable(); err != nil {
@@ -236,21 +236,35 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, true)
-	switch {
-	case err != nil:
-	case len(problems) > 0:
-		err = problems[0]
-	case plan.Confirm != "" && r.Confirm != plan.Confirm: // the game version never changes by itself
+	if err == nil && len(problems) == 0 && plan.Confirm != "" && r.Confirm != plan.Confirm { // the game version never changes by itself
 		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
 	}
-	if err != nil {
-		err = d.outcome(op, err)
-		d.ops.end(op)
+	if err = d.checked(op, problems, err); err != nil {
 		return err
 	}
 	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
 		return d.restore(op, job, user, r.Now, emit)
 	}, on)
+}
+
+// checked is err, or the first problem if there is none, and it ends op when there is one.
+func (d *daemon) checked(op *operation, problems []error, err error) error {
+	if err == nil && len(problems) > 0 {
+		err = problems[0]
+	}
+	if err != nil {
+		err = d.outcome(op, err)
+		d.ops.end(op)
+	}
+	return err
+}
+
+// unfinishedRestore refuses while a restore is cut halfway, which the next start finishes.
+func (d *daemon) unfinishedRestore() error {
+	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
+		return api.Fail(http.StatusConflict, "backup.restore_unfinished")
+	}
+	return nil
 }
 
 // restore follows D4: a cut anywhere leaves what finishRestore finishes or undoes.
@@ -619,6 +633,13 @@ func (d *daemon) finishRestore() {
 		return
 	}
 	var err error
+	defer func() {
+		if err == nil || errors.Is(err, errCut) {
+			d.restoreErr.Store(nil)
+			return
+		}
+		d.restoreErr.Store(&err)
+	}()
 	switch r.Phase {
 	case phaseExtracting:
 		if err = d.dropRestore(*r); err == nil {
@@ -650,6 +671,9 @@ func (d *daemon) restoreWarnings(snap supervisor.Snapshot) []i18n.Message {
 	}
 	switch {
 	case r.Phase == phaseSwapping:
+		if why := d.restoreErr.Load(); why != nil {
+			return []i18n.Message{{Key: "backup.restore_unfinished_why", Args: []string{english(*why)}}}
+		}
 		return []i18n.Message{{Key: "backup.restore_unfinished"}}
 	case r.Phase == phaseStarting && r.Before != "" && snap.Phase != supervisor.Running:
 		return []i18n.Message{d.keptOld(*r)}
