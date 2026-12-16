@@ -266,6 +266,16 @@ var es = map[string]string{
 	"logs.long_text":  "el texto que se busca es demasiado largo",
 	"logs.unreadable": "no se puede leer el log %s: %s",
 
+	"backup.cannot_read":    "no se puede leer %s: %s",
+	"backup.cannot_write":   "no se puede escribir el backup: %s",
+	"backup.cannot_extract": "no se puede escribir %s al extraer el backup: %s",
+	"backup.link_outside":   "%s es un enlace a %s, fuera de la carpeta del servidor, así que un backup no puede guardarlo; mueve lo que enlaza a la carpeta del servidor o quita el enlace",
+	"backup.unsafe_entry":   "el backup tiene una entrada que no es segura de extraer: %s",
+	"backup.corrupt":        "el backup %s está dañado o se cambió después de hacerse",
+	"backup.no_manifest":    "%s no es un backup hecho por mcsctl: no tiene mcsctl-backup.json",
+	"backup.no_level_dat":   "el backup %s no tiene mundo: falta %s",
+	"backup.dir_not_empty":  "no se puede extraer el backup en %s porque no está vacía",
+
 	"setup.eula":                "para crear un servidor tienes que aceptar la EULA de Minecraft, https://aka.ms/MinecraftEULA; si la aceptas, añade --accept-eula",
 	"setup.loader":              "%s no es un tipo de servidor que mcsctl sepa instalar; tiene: %s",
 	"setup.memory":              "%s no es una cantidad de memoria válida; usa una como 512M o 6G",

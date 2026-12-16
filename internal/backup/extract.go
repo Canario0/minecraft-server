@@ -1,0 +1,399 @@
+package backup
+
+import (
+	"archive/tar"
+	"cmp"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+)
+
+// maxManifest is the most that the manifest of an archive may take.
+const maxManifest = 1 << 20
+
+// checker tells which entries of an archive are safe to extract. It keeps the links seen,
+// to refuse what would be written through one.
+type checker struct{ links map[string]bool }
+
+// check returns the cleaned name of hdr, or backup.unsafe_entry.
+func (c *checker) check(hdr *tar.Header) (string, error) {
+	name := hdr.Name
+	if name == "" || strings.ContainsRune(name, 0) || path.IsAbs(name) {
+		return "", unsafeEntry(name)
+	}
+	clean := path.Clean(name)
+	if !local(clean) {
+		return "", unsafeEntry(name)
+	}
+	switch hdr.Typeflag {
+	case tar.TypeDir:
+	case tar.TypeReg:
+		if clean == "." {
+			return "", unsafeEntry(name)
+		}
+	case tar.TypeSymlink:
+		if clean == "." || !linkInside(clean, hdr.Linkname) {
+			return "", unsafeEntry(name)
+		}
+	default: // hard links, devices, FIFOs and anything else
+		return "", unsafeEntry(name)
+	}
+	if c.links == nil {
+		c.links = map[string]bool{}
+	}
+	for p := path.Dir(clean); p != "."; p = path.Dir(p) {
+		if c.links[p] {
+			return "", unsafeEntry(name)
+		}
+	}
+	if hdr.Typeflag == tar.TypeSymlink {
+		c.links[clean] = true
+	} else {
+		delete(c.links, clean)
+	}
+	return clean, nil
+}
+
+// skipped reports whether the entry clean is not extracted: the manifest, and what a
+// backup leaves out, which a restore never touches.
+func skipped(clean string) bool {
+	top, _, _ := strings.Cut(clean, "/")
+	return clean == ArchiveManifest || slices.Contains(Excluded, top)
+}
+
+// fileFailure is an error reading the archive file itself, not what it holds.
+type fileFailure struct{ err error }
+
+func (f *fileFailure) Error() string { return f.err.Error() }
+func (f *fileFailure) Unwrap() error { return f.err }
+
+// source reads an archive file until ctx ends, and counts what it read.
+type source struct {
+	ctx  context.Context
+	r    io.Reader
+	read int64
+}
+
+func (s *source) Read(p []byte) (int, error) {
+	if err := s.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := s.r.Read(p)
+	s.read += int64(n)
+	if err != nil && err != io.EOF {
+		err = &fileFailure{err}
+	}
+	return n, err
+}
+
+// broken is err, from reading the archive at file, in the words of the person.
+func broken(ctx context.Context, file string, err error) error {
+	switch {
+	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		return ctx.Err()
+	}
+	if ff, ok := errors.AsType[*fileFailure](err); ok {
+		return cannotRead(file, ff.err)
+	}
+	return corrupt(file, err)
+}
+
+func corrupt(file string, err error) error {
+	return fail(err, "backup.corrupt", shown(filepath.Base(file)))
+}
+
+// Verify reads the whole gzip file archive and returns its SHA-256. Every entry must
+// be safe, ArchiveManifest must be there, and so must <World>/level.dat unless NoWorld.
+// If want.SHA256 is not empty and the sum differs, it fails with backup.corrupt. Where
+// want has neither World nor NoWorld, those of the manifest count.
+func Verify(ctx context.Context, archive string, want Info) (sum string, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	f, err := os.Open(archive)
+	if err != nil {
+		return "", cannotRead(archive, err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	src := &source{ctx: ctx, r: io.TeeReader(f, h)}
+	zr, err := gzip.NewReader(src)
+	if err != nil {
+		return "", broken(ctx, archive, err)
+	}
+	tr := tar.NewReader(zr)
+	var c checker
+	var unsafe error // the first unsafe entry; that the archive is damaged is said first
+	var manifest []byte
+	levels := map[string]bool{} // the names that end in level.dat: whether each is a file
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", broken(ctx, archive, err)
+		}
+		if unsafe == nil {
+			clean, err := c.check(hdr)
+			switch {
+			case err != nil:
+				unsafe = err
+			case clean == ArchiveManifest:
+				manifest = nil
+				if hdr.Typeflag == tar.TypeReg && hdr.Size <= maxManifest {
+					if manifest, err = io.ReadAll(tr); err != nil {
+						return "", broken(ctx, archive, err)
+					}
+				}
+			case path.Base(clean) == "level.dat":
+				levels[clean] = hdr.Typeflag == tar.TypeReg
+			}
+		}
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			return "", broken(ctx, archive, err)
+		}
+	}
+	// The rest of the gzip stream, which ends with its checksum, and of the file.
+	if _, err := io.Copy(io.Discard, zr); err != nil {
+		return "", broken(ctx, archive, err)
+	}
+	if _, err := io.Copy(io.Discard, src); err != nil {
+		return "", broken(ctx, archive, err)
+	}
+	sum = hex.EncodeToString(h.Sum(nil))
+	if want.SHA256 != "" && !strings.EqualFold(sum, want.SHA256) {
+		return "", corrupt(archive, nil)
+	}
+	if unsafe != nil {
+		return "", unsafe
+	}
+	if manifest == nil {
+		return "", fail(nil, "backup.no_manifest", shown(filepath.Base(archive)))
+	}
+	var inside Info
+	if err := json.Unmarshal(manifest, &inside); err != nil {
+		return "", corrupt(archive, err)
+	}
+	world, noWorld := want.World, want.NoWorld
+	if world == "" && !noWorld {
+		world, noWorld = inside.World, inside.NoWorld
+	}
+	if !noWorld {
+		level := path.Clean(world + "/level.dat")
+		if world == "" || !levels[level] {
+			return "", fail(nil, "backup.no_level_dat", shown(filepath.Base(archive)), shown(level))
+		}
+	}
+	return sum, nil
+}
+
+// Extract writes the gzip file archive into dir, which must exist and be empty. It leaves
+// out ArchiveManifest, and Excluded, which a restore never touches. On error the caller
+// removes dir.
+//
+// It writes through an os.Root of dir and refuses (backup.unsafe_entry) absolute names,
+// names that leave dir, links that would, entries below a link, hard links, devices and
+// FIFOs. Files are made with O_CREATE|O_EXCL|O_NOFOLLOW; a repeated entry replaces the one
+// before. Modes lose setuid, setgid and sticky, and are at least 0600 for files and 0700
+// for folders; owners are ignored. Every file and folder is synced before it returns.
+func Extract(ctx context.Context, archive, dir string, progress Progress) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	there, err := os.ReadDir(dir)
+	if err != nil {
+		return cannotExtract(dir, err)
+	}
+	if len(there) > 0 {
+		return fail(nil, "backup.dir_not_empty", shown(dir))
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return cannotExtract(dir, err)
+	}
+	defer root.Close()
+	f, err := os.Open(archive)
+	if err != nil {
+		return cannotRead(archive, err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return cannotRead(archive, err)
+	}
+	x := &extractor{
+		ctx:      ctx,
+		root:     root,
+		src:      &source{ctx: ctx, r: f},
+		total:    fi.Size(),
+		progress: progress,
+		dirs:     map[string]bool{".": true},
+	}
+	zr, err := gzip.NewReader(x.src)
+	if err != nil {
+		return broken(ctx, archive, err)
+	}
+	tr := tar.NewReader(zr)
+	var c checker
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return broken(ctx, archive, err)
+		}
+		clean, err := c.check(hdr)
+		if err != nil {
+			return err
+		}
+		if clean != "." && !skipped(clean) {
+			if err := x.entry(clean, hdr, tr, archive); err != nil {
+				return err
+			}
+		}
+		x.tick(0)
+	}
+	if _, err := io.Copy(io.Discard, zr); err != nil { // to its checksum
+		return broken(ctx, archive, err)
+	}
+	if err := x.sync(); err != nil {
+		return err
+	}
+	x.tick(0)
+	return nil
+}
+
+type extractor struct {
+	ctx      context.Context
+	root     *os.Root
+	src      *source
+	total    int64
+	progress Progress
+	dirs     map[string]bool // to sync at the end
+}
+
+func (x *extractor) tick(int64) {
+	if x.progress != nil {
+		x.progress(min(x.src.read, x.total), x.total)
+	}
+}
+
+// entry writes the entry clean, whose content tr has, from the archive at file.
+func (x *extractor) entry(clean string, hdr *tar.Header, tr io.Reader, file string) error {
+	if err := x.ctx.Err(); err != nil {
+		return err
+	}
+	if parent := path.Dir(clean); parent != "." {
+		if err := x.root.MkdirAll(parent, 0o700); err != nil {
+			return cannotExtract(parent, err)
+		}
+		for p := parent; p != "."; p = path.Dir(p) {
+			x.dirs[p] = true
+		}
+	}
+	old, err := x.root.Lstat(clean)
+	exists := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return cannotExtract(clean, err)
+	}
+	if exists && !(hdr.Typeflag == tar.TypeDir && old.IsDir()) {
+		if err := x.root.Remove(clean); err != nil { // an entry again
+			return cannotExtract(clean, err)
+		}
+	}
+	mode := fs.FileMode(hdr.Mode).Perm()
+	switch hdr.Typeflag {
+	case tar.TypeDir:
+		if !exists || !old.IsDir() {
+			if err := x.root.Mkdir(clean, 0o700); err != nil {
+				return cannotExtract(clean, err)
+			}
+		}
+		x.dirs[clean] = true
+		d, err := x.root.OpenFile(clean, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+		if err != nil {
+			return cannotExtract(clean, err)
+		}
+		defer d.Close()
+		if err := d.Chmod(mode | 0o700); err != nil {
+			return cannotExtract(clean, err)
+		}
+	case tar.TypeSymlink:
+		if err := x.root.Symlink(hdr.Linkname, clean); err != nil {
+			return cannotExtract(clean, err)
+		}
+	case tar.TypeReg:
+		return x.file(clean, mode|0o600, hdr.Size, tr, file)
+	}
+	return nil
+}
+
+func (x *extractor) file(clean string, mode fs.FileMode, size int64, tr io.Reader, file string) error {
+	out, err := x.root.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return cannotExtract(clean, err)
+	}
+	defer out.Close()
+	n, err := copyExactly(x.ctx, out, tr, size, x.tick)
+	if rf, ok := errors.AsType[*readFailure](err); ok {
+		return broken(x.ctx, file, rf.err)
+	}
+	if err != nil {
+		if x.ctx.Err() != nil && errors.Is(err, x.ctx.Err()) {
+			return x.ctx.Err()
+		}
+		return cannotExtract(clean, err)
+	}
+	if n != size {
+		return corrupt(file, io.ErrUnexpectedEOF)
+	}
+	if err := out.Chmod(mode); err != nil {
+		return cannotExtract(clean, err)
+	}
+	if err := out.Sync(); err != nil {
+		return cannotExtract(clean, err)
+	}
+	if err := out.Close(); err != nil {
+		return cannotExtract(clean, err)
+	}
+	return nil
+}
+
+// sync forces every folder to disk, the deepest first.
+func (x *extractor) sync() error {
+	dirs := make([]string, 0, len(x.dirs))
+	for d := range x.dirs {
+		dirs = append(dirs, d)
+	}
+	slices.SortFunc(dirs, func(a, b string) int {
+		return cmp.Or(cmp.Compare(strings.Count(b, "/"), strings.Count(a, "/")), strings.Compare(a, b))
+	})
+	for _, d := range dirs {
+		if err := x.ctx.Err(); err != nil {
+			return err
+		}
+		f, err := x.root.OpenFile(d, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+		if err != nil {
+			return cannotExtract(d, err)
+		}
+		err = f.Sync()
+		f.Close()
+		if err != nil {
+			return cannotExtract(d, err)
+		}
+	}
+	return nil
+}
