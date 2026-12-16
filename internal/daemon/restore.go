@@ -200,13 +200,19 @@ func (d *daemon) RestorePlan(ctx context.Context, id string) (api.RestorePlan, e
 		return api.RestorePlan{}, err
 	}
 	plan.Players = d.playersNow(runOf(d.sup.Snapshot()))
+	plan.Problems, plan.Free = blocking(problems)
+	return plan, nil
+}
+
+// blocking is what a plan says of its problems, and the first offer of room among them.
+func blocking(problems []error) (msgs []i18n.Message, free *api.FreeOffer) {
 	for _, p := range problems {
-		plan.Problems = append(plan.Problems, api.Messages(p)...)
-		if e, ok := errors.AsType[*api.Error](p); ok && plan.Free == nil {
-			plan.Free = e.Free
+		msgs = append(msgs, api.Messages(p)...)
+		if e, ok := errors.AsType[*api.Error](p); ok && free == nil {
+			free = e.Free
 		}
 	}
-	return plan, nil
+	return msgs, free
 }
 
 // Restore goes on if the client leaves. It changes nothing unless every check passes.
@@ -238,35 +244,23 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, emit func(api.Progress)) (api.Progress, error) {
 	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
 	id := job.info.ID
-	phase := d.sup.Snapshot().Phase
-	running := job.server && phase != supervisor.Stopped && phase != supervisor.Failed
-	if running {
-		if err := d.warnPlayers(op, now); err != nil {
-			return api.Progress{}, err
-		}
-		d.ops.progress(op, api.StepStopping, 0, 0)
-		step("daemon.restore.stopping")
-		if err := d.halt(op.ctx); err != nil {
-			return api.Progress{}, err
-		}
-	} else if err := d.ops.commit(op); err != nil {
+	var running bool
+	var err error
+	if job.server {
+		running, err = d.stopFor(op, now, "daemon.restore.stopping", emit)
+	} else {
+		err = d.ops.commit(op)
+	}
+	if err != nil {
 		return api.Progress{}, err
 	}
 	if d.cut("stopped") {
 		return api.Progress{}, errCut
 	}
 	// Until the backup is being placed nothing has changed, and what there was runs again.
-	again := func(err error) (api.Progress, error) {
-		if running {
-			if err := d.launch(op, true, failed); err != nil {
-				d.log.Printf("cannot start Minecraft again after a restore failed: %s", english(err))
-			}
-		}
-		return api.Progress{}, err
-	}
+	again := func(err error) (api.Progress, error) { return d.relaunch(op, running, err) }
 	var before backup.Info
 	if job.server {
-		var err error
 		if before, err = d.copyBackup(op, job.before, backup.BeforeRestore, user, emit); err != nil {
 			return again(err)
 		}
@@ -289,7 +283,7 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	}
 	d.ops.progress(op, api.StepExtracting, 0, job.content)
 	step("daemon.restore.extracting")
-	err := backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
+	err = backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
 		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) }, d.extractWrap(job.guard))
 	if errors.Is(err, errCut) {
 		return api.Progress{}, err
@@ -341,6 +335,30 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	}
 	d.restored()
 	return api.Progress{Step: i18n.Message{Key: "daemon.restore.done", Args: []string{id}}}, nil
+}
+
+// stopFor warns the players and stops Minecraft for op, if it runs; else op only commits.
+// ran is whether it ran, so that it is started again if op fails.
+func (d *daemon) stopFor(op *operation, now bool, key string, emit func(api.Progress)) (ran bool, err error) {
+	if phase := d.sup.Snapshot().Phase; phase == supervisor.Stopped || phase == supervisor.Failed {
+		return false, d.ops.commit(op)
+	}
+	if err := d.warnPlayers(op, now); err != nil {
+		return false, err
+	}
+	d.ops.progress(op, api.StepStopping, 0, 0)
+	emit(api.Progress{Step: i18n.Message{Key: key}})
+	return true, d.halt(op.ctx)
+}
+
+// relaunch starts Minecraft again after op failed with err, if it ran before.
+func (d *daemon) relaunch(op *operation, ran bool, err error) (api.Progress, error) {
+	if ran {
+		if err := d.launch(op, true, failed); err != nil {
+			d.log.Printf("cannot start Minecraft again after a %s failed: %s", op.name, english(err))
+		}
+	}
+	return api.Progress{}, err
 }
 
 // failed ends the wait for a start at its first problem, but a slow one: the start goes on

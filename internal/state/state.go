@@ -47,6 +47,17 @@ type State struct {
 	// LastAutomatic is when the last automatic backup that went well was made.
 	LastAutomatic   time.Time `json:"last_automatic,omitzero"`
 	AutomaticFailed *Failure  `json:"automatic_failed,omitempty"` // since the last one that went well
+	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
+}
+
+// Deletion is a deletion of the server that has begun to move its files, so that a cut
+// can be finished or undone.
+type Deletion struct {
+	Backup string    `json:"backup"`
+	Aside  string    `json:"aside"` // the folder being removed
+	Logs   string    `json:"logs"`  // where logs/ and crash-reports/ went
+	User   string    `json:"user"`
+	At     time.Time `json:"at"`
 }
 
 // Failure is why something that mcsctl does by itself failed, and when.
@@ -166,6 +177,10 @@ func (s State) clone() State {
 			f.Reason[i].Args = slices.Clone(f.Reason[i].Args)
 		}
 		s.AutomaticFailed = &f
+	}
+	if s.Deletion != nil {
+		d := *s.Deletion
+		s.Deletion = &d
 	}
 	return s
 }

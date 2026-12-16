@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,18 +90,51 @@ func TestSetupWritesConfig(t *testing.T) {
 	}
 }
 
+// A setup over a config.toml that exists writes what it chose there, and only that.
 func TestSetupKeepsConfig(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
 	const text = "# mine\n[server]\nmemory = \"1G\"\n"
+	for _, tt := range []struct{ memory, want string }{
+		{"768M", "# mine\n[server]\nmemory = \"768M\"\n"},
+		{"", text},
+	} {
+		t.Run(tt.memory, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.writeConfig(text)
+			r := m.boot()
+			req := request()
+			req.Memory = tt.memory
+			got, err := r.setup(req)
+			must(t, err)
+			if data, _ := os.ReadFile(m.p.Config); string(data) != tt.want {
+				t.Errorf("config: %s", data)
+			}
+			heap, _ := config.MemoryBytes(cmp.Or(tt.memory, "1G"))
+			if slices.ContainsFunc(got, func(p api.Progress) bool { return p.Warning.Key != "" }) || r.status().MaxHeapBytes != heap {
+				t.Errorf("%+v, %+v", got, r.status())
+			}
+		})
+	}
+}
+
+func TestSetupAfterADeleteUsesTheMemory(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	const text = "# mine\n[server]\n# the most it may take\nmemory = \"1G\"\n"
 	m.writeConfig(text)
-	r := m.boot()
-	got, err := r.setup(request())
+	m.install()
+	r := m.settled()
+	_, err := r.deleteServer(api.DeleteRequest{Confirm: "confirm"})
 	must(t, err)
-	if data, _ := os.ReadFile(m.p.Config); string(data) != text {
+	req := request()
+	req.Memory = "896M"
+	got, err := r.setup(req)
+	must(t, err)
+	if data, _ := os.ReadFile(m.p.Config); string(data) != strings.Replace(text, "1G", "896M", 1) {
 		t.Errorf("config: %s", data)
 	}
-	if !slices.ContainsFunc(got, func(p api.Progress) bool { return p.Warning.Key == "setup.config_kept" }) || r.status().MaxHeapBytes != 1<<30 {
+	if slices.ContainsFunc(got, func(p api.Progress) bool { return p.Warning.Key != "" }) || r.status().MaxHeapBytes != 896<<20 {
 		t.Errorf("%+v, %+v", got, r.status())
 	}
 }

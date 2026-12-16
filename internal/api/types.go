@@ -357,6 +357,22 @@ type RestoreRequest struct {
 	Now     bool   `json:"now,omitempty"`     // as StopOptions.Now
 }
 
+// DeletePlan is what deleting the server would do. It has no word to type: requests carry
+// no language, so each client shows its own (delete.word), and the service takes either.
+type DeletePlan struct {
+	Dir      string         `json:"dir"`
+	Backups  string         `json:"backups"` // where its backup goes
+	Players  *Players       `json:"players,omitempty"`
+	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin: the backup cannot be made
+	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room for it
+}
+
+type DeleteRequest struct {
+	ID      string `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Confirm string `json:"confirm"`      // "confirm" or "confirmar", exactly
+	Now     bool   `json:"now,omitempty"`
+}
+
 // FreeOffer is the old temporary backups whose removal makes room (D13), oldest first.
 type FreeOffer struct {
 	IDs   []string `json:"ids"`

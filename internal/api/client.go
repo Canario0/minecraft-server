@@ -250,6 +250,17 @@ func (c *Client) Restore(ctx context.Context, r RestoreRequest, on func(Progress
 	return c.progress(ctx, "/v1/backups/restore", r, on)
 }
 
+func (c *Client) DeletePlan(ctx context.Context) (DeletePlan, error) {
+	var p DeletePlan
+	err := c.call(ctx, http.MethodGet, "/v1/server/delete", nil, &p)
+	return p, err
+}
+
+// DeleteServer goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) DeleteServer(ctx context.Context, r DeleteRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/server/delete", r, on)
+}
+
 func (c *Client) progress(ctx context.Context, path string, r any, on func(Progress)) error {
 	resp, err := c.send(ctx, http.MethodPost, path, r)
 	if err != nil {

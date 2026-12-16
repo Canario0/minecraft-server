@@ -96,7 +96,7 @@ type options struct {
 	backupWrap   func(io.Writer) io.Writer                        // tests only
 	backupCopied func(rel string)                                 // tests only
 	extractWrap  func(io.Writer) io.Writer                        // tests only: each file a restore extracts
-	// cut, if it says so at a step of a restore, ends it there without cleaning anything,
+	// cut, if it says so at a step of a restore or a deletion, ends it there without cleaning anything,
 	// as if the service had died; tests only.
 	cut          func(step string) bool
 	startTimeout time.Duration // the supervisor's if zero; tests only
@@ -287,7 +287,8 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 	d.http = api.NewServer(d, d.log)
 	if in == nil {
 		d.finishRestore() // before anything launches Java
-		d.finishSetup()   // before anything looks at the server
+		d.finishDelete()
+		d.finishSetup() // before anything looks at the server
 	}
 	if in != nil {
 		d.heap.Store(in.Heap)

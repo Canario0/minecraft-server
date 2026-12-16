@@ -56,6 +56,7 @@ type fakeBackend struct {
 	backup      func(ctx context.Context, r BackupRequest, on func(Progress)) error
 	list        BackupList
 	restorePlan RestorePlan
+	deletePlan  DeletePlan
 	// options and plan answer for SetupOptions and SetupPlan.
 	options  func(loader string, unstable bool) (SetupOptions, error)
 	versions func(loader string, unstable bool) (SetupVersions, error)

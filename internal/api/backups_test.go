@@ -223,3 +223,40 @@ func TestRestoreRoundTrip(t *testing.T) {
 		t.Errorf("the service was asked: %q", b.seen())
 	}
 }
+
+func (b *fakeBackend) DeletePlan(context.Context) (DeletePlan, error) {
+	b.called("delete plan")
+	return b.deletePlan, nil
+}
+
+func (b *fakeBackend) DeleteServer(_ context.Context, user string, r DeleteRequest, on func(Progress)) error {
+	b.called("delete %s %s %v by %s", r.ID, r.Confirm, r.Now, user)
+	on(Progress{Step: i18n.Message{Key: "delete.removing"}})
+	return nil
+}
+
+func TestDeleteRoundTrip(t *testing.T) {
+	want := DeletePlan{
+		Dir: "/srv/minecraft", Backups: "/b", Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
+		Problems: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", i18n.Size(1), i18n.Size(2), i18n.Size(3)}}},
+		Free:     &FreeOffer{IDs: []string{otherID}, Bytes: 7},
+	}
+	b := &fakeBackend{deletePlan: want}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	got, err := c.DeletePlan(t.Context())
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	var steps []Progress
+	must(t, c.DeleteServer(t.Context(), DeleteRequest{ID: "op-1", Confirm: "confirmar", Now: true}, func(p Progress) { steps = append(steps, p) }))
+	if len(steps) != 1 || steps[0].Step.Key != "delete.removing" {
+		t.Errorf("%+v", steps)
+	}
+	if resp, body := s.raw(t, "POST", "/v1/server/delete", `{"id":"no spaces","confirm":"confirm"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("an operation ID with a space: %d %s", resp.StatusCode, body)
+	}
+	if got, want := b.seen(), []string{"delete plan", "delete op-1 confirmar true by " + me(t)}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}

@@ -332,3 +332,16 @@ func TestRestoreIsACopyAndLasts(t *testing.T) {
 		t.Errorf("%+v, %+v", again, s.Get().Restore)
 	}
 }
+
+func TestDeletionIsACopyAndLasts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s := open(t, path)
+	want := Deletion{Backup: "b", Aside: "/s.deleting-1", Logs: "/s.logs-1", User: "ana", At: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
+	if err := s.Update(func(st *State) { d := want; st.Deletion = &d }); err != nil {
+		t.Fatal(err)
+	}
+	s.Get().Deletion.Aside = "x"
+	if again := open(t, path).Get().Deletion; again == nil || *again != want || *s.Get().Deletion != want {
+		t.Errorf("%+v, %+v", again, s.Get().Deletion)
+	}
+}

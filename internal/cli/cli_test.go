@@ -205,6 +205,12 @@ func (b *fakeBackend) RestorePlan(_ context.Context, id string) (api.RestorePlan
 func (b *fakeBackend) Restore(_ context.Context, _ string, r api.RestoreRequest, _ func(api.Progress)) error {
 	return b.do("restore " + r.Backup)
 }
+func (b *fakeBackend) DeletePlan(context.Context) (api.DeletePlan, error) {
+	return api.DeletePlan{}, b.do("delete plan")
+}
+func (b *fakeBackend) DeleteServer(context.Context, string, api.DeleteRequest, func(api.Progress)) error {
+	return b.do("delete server")
+}
 
 func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (api.SetupOptions, error) {
 	if loader == "" {

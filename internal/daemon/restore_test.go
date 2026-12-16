@@ -121,18 +121,24 @@ func (m *machine) restorable(more ...func()) (r *running, id string, then, now m
 	for _, f := range more {
 		f()
 	}
-	r = m.boot()
+	r = m.settled()
+	id = r.made(api.BackupRequest{})
+	m.world("now")
+	return r, id, inArchive(m.t, m.backupsDir(), id), view(m.t, m.p.ServerDir)
+}
+
+// settled boots a server that runs and whose commands are learnt: learning them writes in
+// the folder once, so that what is there is the same for every test.
+func (m *machine) settled() *running {
+	m.t.Helper()
+	r := m.boot()
 	r.until("running")
 	r.free()
-	// The commands are learnt once, and that writes in the folder: before, so that every
-	// restore has the same files to swap.
 	eventually(m.t, "the commands are learnt", func() bool {
 		left, err := os.ReadDir(m.completionWork())
 		return len(m.reportCalls()) > 0 && (len(left) == 0 || errors.Is(err, fs.ErrNotExist))
 	})
-	id = r.made(api.BackupRequest{})
-	m.world("now")
-	return r, id, inArchive(m.t, m.backupsDir(), id), view(m.t, m.p.ServerDir)
+	return r
 }
 
 func (r *running) restore(req api.RestoreRequest) ([]api.Progress, error) {

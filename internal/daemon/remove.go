@@ -1,0 +1,216 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+const opDelete = "delete"
+
+// planDelete checks everything before anything stops. err means there is no server of
+// mcsctl to delete; problems block the deletion (D13).
+func (d *daemon) planDelete(ctx context.Context) (job backupPlan, problems []error, err error) {
+	setup, _, err := d.setupState()
+	if err != nil {
+		return job, nil, err
+	}
+	if setup != "" && setup != api.SetupRecover { // never a folder of others, nor an empty one
+		return job, nil, api.Fail(http.StatusConflict, "delete.not_ours", d.p.ServerDir)
+	}
+	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
+		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_unfinished"))
+	}
+	// The folder is renamed beside itself, so it must not be a mount point.
+	parent := filepath.Dir(d.p.ServerDir)
+	if err := unix.Access(parent, unix.W_OK); err != nil {
+		problems = append(problems, cannotUse(parent, err))
+	} else if err := onDiskOf(parent, d.p.ServerDir); err != nil {
+		problems = append(problems, err)
+	}
+	if job, err = d.planBackup(ctx); err != nil {
+		problems = append(problems, err)
+	}
+	return job, problems, nil
+}
+
+func (d *daemon) DeletePlan(ctx context.Context) (api.DeletePlan, error) {
+	_, problems, err := d.planDelete(ctx)
+	if err != nil {
+		return api.DeletePlan{}, err
+	}
+	dir, _ := d.backupsDir()
+	plan := api.DeletePlan{Dir: d.p.ServerDir, Backups: dir, Players: d.playersNow(runOf(d.sup.Snapshot()))}
+	plan.Problems, plan.Free = blocking(problems)
+	return plan, nil
+}
+
+// DeleteServer goes on if the client leaves. It changes nothing unless every check passes.
+func (d *daemon) DeleteServer(ctx context.Context, user string, r api.DeleteRequest, on func(api.Progress)) error {
+	if r.Confirm != "confirm" && r.Confirm != "confirmar" { // either language's word, whatever the client's
+		return api.Fail(http.StatusConflict, "delete.confirm")
+	}
+	op, err := d.ops.begin(opDelete, asker{user: user, id: r.ID})
+	if err != nil {
+		return err
+	}
+	d.ops.progress(op, api.StepChecking, 0, 0)
+	job, problems, err := d.planDelete(op.ctx)
+	if err == nil && len(problems) > 0 {
+		err = problems[0]
+	}
+	if err != nil {
+		err = d.outcome(op, err)
+		d.ops.end(op)
+		return err
+	}
+	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
+		return d.deleteServer(op, job, user, r.Now, emit)
+	}, on)
+}
+
+// deleteServer follows D7: a cut anywhere leaves what finishDelete finishes or undoes.
+func (d *daemon) deleteServer(op *operation, job backupPlan, user string, now bool, emit func(api.Progress)) (api.Progress, error) {
+	ran, err := d.stopFor(op, now, "delete.stopping", emit)
+	if err != nil {
+		return api.Progress{}, err
+	}
+	if d.cut("stopped") {
+		return api.Progress{}, errCut
+	}
+	info, err := d.copyBackup(op, job, backup.BeforeDelete, user, emit)
+	if err != nil {
+		return d.relaunch(op, ran, err)
+	}
+	stamp := d.o.now().Format("20060102-150405")
+	del := state.Deletion{Backup: info.ID, Aside: d.p.ServerDir + ".deleting-" + stamp, Logs: d.p.ServerDir + ".logs-" + stamp,
+		User: user, At: d.o.now()}
+	if err := d.state.Update(func(s *state.State) { s.Deletion = &del }); err != nil {
+		return d.relaunch(op, ran, cannotUse(statePath(d.p), err))
+	}
+	if d.cut("backed-up") {
+		return api.Progress{}, errCut
+	}
+	d.ops.progress(op, api.StepRemoving, 0, 0)
+	emit(api.Progress{Step: i18n.Message{Key: "delete.removing"}})
+	err = d.moveLogs(del)
+	if err == nil && d.cut("logs-moved") {
+		return api.Progress{}, errCut
+	}
+	if err == nil {
+		err = d.setServerAside(del)
+	}
+	if errors.Is(err, errCut) {
+		return api.Progress{}, err
+	}
+	if err != nil {
+		if e := d.keepServer(del); e != nil {
+			d.log.Printf("cannot forget the deletion: %s", english(e))
+		}
+		return d.relaunch(op, ran, err)
+	}
+	if d.cut("removing") {
+		return api.Progress{}, errCut
+	}
+	if err := d.deleted(del); err != nil {
+		return api.Progress{}, err
+	}
+	d.prune(info.ID)
+	return api.Progress{Step: i18n.Message{Key: "delete.done", Args: []string{info.ID, del.Logs}}}, nil
+}
+
+// moveLogs sets logs/ and crash-reports/ aside without opening them: they are Minecraft's.
+func (d *daemon) moveLogs(del state.Deletion) error {
+	if err := os.Mkdir(del.Logs, 0o750); err != nil {
+		return cannotUse(del.Logs, err)
+	}
+	for _, name := range []string{"logs", "crash-reports"} {
+		if _, err := d.moveIfThere(filepath.Join(d.p.ServerDir, name), filepath.Join(del.Logs, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setServerAside puts an empty folder in the place of the server's, which the watch of
+// the folder takes as its own and not as one removed by hand.
+func (d *daemon) setServerAside(del state.Deletion) error {
+	d.folderMu.Lock()
+	defer d.folderMu.Unlock()
+	defer d.server.forget()
+	if _, err := d.moveIfThere(d.p.ServerDir, del.Aside); err != nil {
+		return err
+	}
+	if d.cut("renamed") {
+		return errCut
+	}
+	d.makeServerFolder()
+	return nil
+}
+
+// deleted removes what was the server folder and forgets what was of that server, but not
+// what is of the backups folder. A folder that cannot be removed is left, and said.
+func (d *daemon) deleted(del state.Deletion) error {
+	left := os.RemoveAll(del.Aside)
+	if d.cut("removed") {
+		return errCut
+	}
+	d.forgetAutomaticFailure()
+	err := d.state.Update(func(s *state.State) {
+		s.Launched, s.Requested, s.PendingSetup, s.Restore, s.Deletion = nil, nil, nil, nil, nil
+		s.PendingAdmin, s.PendingAdminBy, s.Crashes, s.GaveUp, s.StoppedOnPurpose = "", "", nil, false, false
+	})
+	if err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	d.record(del.User, opDelete, del.Backup)
+	if left != nil {
+		return cannotUse(del.Aside, left)
+	}
+	return nil
+}
+
+// keepServer forgets a deletion that had not set the server folder aside. Logs it had
+// moved stay where they went, which the history says.
+func (d *daemon) keepServer(del state.Deletion) error {
+	os.Remove(del.Logs) // only if nothing went there
+	if err := d.state.Update(func(s *state.State) { s.Deletion = nil }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	if _, err := os.Lstat(del.Logs); err == nil {
+		d.record(del.User, "delete_undone", del.Logs)
+	}
+	return nil
+}
+
+// finishDelete finishes or undoes a deletion that the service did not end, before anything
+// launches Java: never a server that is half deleted.
+func (d *daemon) finishDelete() {
+	del := d.state.Get().Deletion
+	if del == nil {
+		return
+	}
+	var err error
+	if _, aside := os.Lstat(del.Aside); aside == nil || !hasManifest(d.p.ServerDir) { // set aside, or removed already
+		d.folderMu.Lock()
+		d.makeServerFolder()
+		d.folderMu.Unlock()
+		err = d.deleted(*del)
+		d.log.Printf("a deletion of the server ended after it set the folder aside; it is finished now")
+	} else {
+		err = d.keepServer(*del)
+		d.log.Printf("a deletion of the server ended before it set the folder aside; the server stays")
+	}
+	if err != nil {
+		d.log.Printf("cannot finish the deletion of the server: %s", english(err))
+	}
+}

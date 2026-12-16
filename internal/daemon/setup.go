@@ -16,6 +16,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
@@ -313,11 +314,6 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			return api.Fail(http.StatusConflict, "setup.recover_configured", d.p.Config)
 		}
 		d.record(user, opSetup, "recover")
-		warn := func(msgs ...i18n.Message) {
-			for _, m := range msgs {
-				on(api.Progress{Warning: m})
-			}
-		}
 		if c := d.pendingFor(); c != nil {
 			// The setup that placed this server did not write what it chose: that is
 			// written now, with the memory asked for here.
@@ -325,7 +321,7 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			if r.Memory != "" {
 				choices.Memory = r.Memory
 			}
-			if err := d.writeChoices(&choices, warn); err != nil {
+			if err := d.writeChoices(&choices); err != nil {
 				return err
 			}
 		} else {
@@ -333,7 +329,7 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			if err := d.savePendingSetup(nil); err != nil {
 				return err
 			}
-			if err := d.createConfig(r.Memory, warn); err != nil {
+			if err := d.createConfig(r.Memory); err != nil {
 				return err
 			}
 		}
@@ -457,7 +453,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	}
 	defer d.watchAdmin() // whatever happens now, there is a server
 
-	if err := d.writeChoices(choices, warn); err != nil {
+	if err := d.writeChoices(choices); err != nil {
 		return err
 	}
 	step("setup.step.memory", d.memory())
@@ -478,10 +474,9 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 
 // writeChoices writes what a setup chose and that is not in the files of the server:
 // the settings first, so that the memory is not lost if the rest fails, then
-// server.properties. Each is written only if it is not there. Only then are the choices
-// forgotten.
-func (d *daemon) writeChoices(c *state.Setup, warn func(...i18n.Message)) error {
-	if err := d.createConfig(c.Memory, warn); err != nil {
+// server.properties if it is not there. Only then are the choices forgotten.
+func (d *daemon) writeChoices(c *state.Setup) error {
+	if err := d.createConfig(c.Memory); err != nil {
 		return err
 	}
 	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
@@ -530,19 +525,14 @@ func (d *daemon) finishSetup() {
 		return
 	}
 	d.log.Printf("a setup ended before writing its settings; writing them now")
-	err := d.writeChoices(c, func(msgs ...i18n.Message) {
-		for _, m := range msgs {
-			d.log.Printf("%s", i18n.New("en").M(m))
-		}
-	})
-	if err != nil {
+	if err := d.writeChoices(c); err != nil {
 		d.log.Printf("cannot write the settings of the setup: %s", english(err))
 	}
 }
 
-// createConfig writes the configuration, or keeps the one that there is. memory
-// may be empty.
-func (d *daemon) createConfig(memory string, warn func(...i18n.Message)) error {
+// createConfig writes the configuration, or what was chosen in the one that there is.
+// memory may be empty.
+func (d *daemon) createConfig(memory string) error {
 	c := config.Default()
 	if c.Server.Memory = memory; memory == "" {
 		c.Server.Memory = defaultMemory()
@@ -553,12 +543,28 @@ func (d *daemon) createConfig(memory string, warn func(...i18n.Message)) error {
 	}
 	switch {
 	case errors.Is(err, os.ErrExist):
-		if current := d.memory(); memory != "" && memory != current {
-			warn(i18n.Message{Key: "setup.config_kept", Args: []string{d.p.Config, current}})
-		}
-		return nil
-	case err != nil:
+		err = d.chosenInConfig(memory)
+	case err == nil:
+		return d.openSettings(d.p) // the next launch needs it, before the watch notices
+	}
+	if err != nil {
 		return errors.Join(api.Fail(http.StatusInternalServerError, "setup.config_failed", d.p.Config), err)
 	}
-	return d.openSettings(d.p) // the next launch needs it, before the watch notices
+	return nil
+}
+
+// chosenInConfig writes what a setup chose in the configuration that there is, in one write.
+func (d *daemon) chosenInConfig(memory string) error {
+	if memory == "" {
+		return nil
+	}
+	_, rev, err := config.Read(d.p.Config)
+	if err != nil {
+		return err
+	}
+	w, err := config.Prepare(d.p.Config, rev, map[string]string{"server.memory": memory})
+	if err != nil {
+		return err
+	}
+	return d.saved(fsutil.WriteAtomic(w.Path, w.Data, w.Mode))
 }

@@ -97,6 +97,10 @@ type Backend interface {
 	RestorePlan(ctx context.Context, id string) (RestorePlan, error)
 	// Restore calls on from its own goroutine only and goes on if ctx ends.
 	Restore(ctx context.Context, user string, r RestoreRequest, on func(Progress)) error
+	DeletePlan(ctx context.Context) (DeletePlan, error)
+	// DeleteServer calls on from its own goroutine only and goes on if ctx ends. Its last
+	// step is delete.done with the ID of its backup and where the logs went.
+	DeleteServer(ctx context.Context, user string, r DeleteRequest, on func(Progress)) error
 }
 
 type cancelRequest struct {
@@ -200,6 +204,7 @@ var routes = map[string]route{
 	"/v1/backups/delete":  {"POST": (*handler).deleteBackup},
 	"/v1/backups/free":    {"POST": (*handler).freeBackups},
 	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
+	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
 
 	"/v1/logs":        {"GET": (*handler).logs},
 	"/v1/logs/follow": {"GET": (*handler).follow},
@@ -646,6 +651,26 @@ func (h *handler) restore(w *response, r *request) error {
 		return err
 	}
 	return progress(w, func(send func(Progress)) error { return h.b.Restore(r.Context(), r.user, req, send) })
+}
+
+func (h *handler) deletePlan(w *response, r *request) error {
+	p, err := h.b.DeletePlan(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, p)
+	return nil
+}
+
+func (h *handler) deleteServer(w *response, r *request) error {
+	var req DeleteRequest
+	if err := r.decode(&req); err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.DeleteServer(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) setupOptions(w *response, r *request) error {
