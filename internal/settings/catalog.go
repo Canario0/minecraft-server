@@ -4,7 +4,6 @@
 package settings
 
 import (
-	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -182,7 +181,7 @@ func (i Item) Check(value string) error {
 		if !config.ValidMemory(value) {
 			return fail("config.bad_memory", i.Key)
 		}
-		if total, err := MachineMemory(); err == nil && total > 0 && sizeBytes(value) > total {
+		if total, err := MachineMemory(); err == nil && total > 0 && !fits(value, total) {
 			return fail("settings.too_much_memory", i.Key, value, describeBytes(total))
 		}
 	}
@@ -192,17 +191,10 @@ func (i Item) Check(value string) error {
 	return nil
 }
 
-// sizeBytes is what a valid memory size means.
-func sizeBytes(s string) uint64 {
-	shift := 20
-	if s[len(s)-1] == 'G' {
-		shift = 30
-	}
-	n, err := strconv.ParseUint(s[:len(s)-1], 10, 64)
-	if err != nil || n > math.MaxUint64>>shift {
-		return math.MaxUint64
-	}
-	return n << shift
+// fits reports whether the valid memory size s is at most total bytes.
+func fits(s string, total uint64) bool {
+	n, ok := config.MemoryBytes(s)
+	return ok && n <= total // not ok: more than a number can hold
 }
 
 func describeBytes(n uint64) string {

@@ -452,3 +452,17 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestMemoryBytes(t *testing.T) {
+	for s, want := range map[string]struct {
+		n  uint64
+		ok bool
+	}{
+		"512M": {512 << 20, true}, "6G": {6 << 30, true}, "": {0, false}, "0G": {0, false}, "lots": {0, false},
+		"17179869183G": {17179869183 << 30, true}, "17179869184G": {0, false}, "99999999999999999999G": {0, false},
+	} {
+		if n, ok := MemoryBytes(s); n != want.n || ok != want.ok {
+			t.Errorf("%q: %d %v, want %d %v", s, n, ok, want.n, want.ok)
+		}
+	}
+}

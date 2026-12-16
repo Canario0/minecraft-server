@@ -132,6 +132,9 @@ func TestSetupValidatesFirst(t *testing.T) {
 		{func(r *api.SetupRequest) { r.Version = "../26.3" }, []string{"loader.bad_version"}},
 		{func(r *api.SetupRequest) { r.Memory = "lots" }, []string{"setup.memory"}},
 		{func(r *api.SetupRequest) { r.Memory = "0G" }, []string{"setup.memory"}},
+		// More than any machine has, which config set refuses too, before any download.
+		{func(r *api.SetupRequest) { r.Memory = "1048576G" }, []string{"settings.too_much_memory"}},
+		{func(r *api.SetupRequest) { *r = api.SetupRequest{Recover: true, Memory: "1048576G"} }, []string{"settings.too_much_memory"}},
 		{func(r *api.SetupRequest) { r.Admin = "ab" }, []string{"setup.admin"}},
 		{func(r *api.SetupRequest) { r.Admin = "Ana\nop Bob" }, []string{"setup.admin"}},
 		{func(r *api.SetupRequest) { r.Admin = "Ana\n" }, []string{"setup.admin"}},
