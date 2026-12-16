@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net"
 	"regexp"
 	"strconv"
@@ -149,8 +150,8 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 	lines, leave := d.sup.Subscribe()
 	unsent := make(chan struct{}) // closed if Minecraft will never read it
 	go func() {                   // it can wait for longer than ctx
-		// ==, not errors.Is: ErrNotSent wraps ErrNotReading and is the case that closes unsent.
-		if err := d.sup.Send("list"); err != nil && err != supervisor.ErrNotReading {
+		// ErrNotSent wraps ErrNotReading but will never be read.
+		if err := d.sup.Send("list"); err != nil && (!errors.Is(err, supervisor.ErrNotReading) || errors.Is(err, supervisor.ErrNotSent)) {
 			close(unsent)
 		}
 	}()
