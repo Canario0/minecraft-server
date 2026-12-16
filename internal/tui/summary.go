@@ -90,7 +90,23 @@ func (m *model) head(b *block, w int) {
 	if m.phase() == supervisor.Running {
 		label := func(key string) string { return pad(m.p.T(key), 12) }
 		b.add("", label("cli.players")+m.playersText(w-12), label("cli.memory")+m.memoryText())
+	} else {
+		b.add("")
 	}
+	b.add(pad(m.p.T("tui.backup"), 12) + m.backupText())
+}
+
+// backupText is when the last backup was made, and when is the next one.
+func (m *model) backupText() string {
+	last := m.st.LastBackup
+	if last == nil {
+		return m.p.T("tui.backup.none")
+	}
+	text := m.p.T("tui.backup.ago", present.Duration(m.now().Sub(last.At), " "))
+	if left := m.st.NextBackup.Sub(m.now()); !m.st.NextBackup.IsZero() && left > 0 {
+		text += m.p.T("tui.backup.next", present.Duration(left, " "))
+	}
+	return text
 }
 
 func (m *model) memoryText() string {
@@ -137,17 +153,22 @@ func (m *model) events(b *block, events []state.Event, w int) {
 	}
 }
 
-// when is the hour if it was today, and the day if it was not.
-func (m *model) when(at time.Time) string {
+// daysAgo is how many days by the calendar ago that was, at most 2.
+func (m *model) daysAgo(at time.Time) int {
 	at, now := at.Local(), m.now().Local()
 	day := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 12, 0, 0, 0, time.UTC) }
-	switch day(now).Sub(day(at)) {
+	return min(2, int(day(now).Sub(day(at))/(24*time.Hour)))
+}
+
+// when is the hour if it was today, and the day if it was not.
+func (m *model) when(at time.Time) string {
+	switch m.daysAgo(at) {
 	case 0:
-		return at.Format("15:04")
-	case 24 * time.Hour:
+		return at.Local().Format("15:04")
+	case 1:
 		return m.p.T("tui.yesterday")
 	}
-	return m.p.T("tui.date", at.Format("2"), strings.Fields(m.p.T("tui.months"))[at.Month()-1])
+	return m.p.T("tui.date", at.Local().Format("2"), strings.Fields(m.p.T("tui.months"))[at.Local().Month()-1])
 }
 
 func (m *model) event(e state.Event) string {

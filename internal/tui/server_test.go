@@ -688,8 +688,8 @@ func TestForceSaysWhatItKnows(t *testing.T) {
 		s.change(func() { s.outcome = outcome })
 		r.accepts()
 		r.until("forces", func() bool { return s.called("kill") == 1 && len(r.m.ops) == 0 })
-		if outcome == api.Unseen {
-			r.shows(want)
+		if outcome == api.Unseen { // the summary behind the pop-up may be in the middle of its rows
+			r.until("it says it", func() bool { return r.m.popup != nil && strings.Contains(sheetText(r.m), want) })
 		}
 		s.ends("stopped")
 		r.shows("Minecraft has stopped", want)

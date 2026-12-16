@@ -32,7 +32,7 @@ func TestSummary80x24(t *testing.T) {
 	if n := len(strings.Split(r.text(), "\n")); n != 24 {
 		t.Errorf("%d lines", n)
 	}
-	for _, not := range []string{"Pendiente", "Mods", "Backup", "Updates", "tui.", "%!"} {
+	for _, not := range []string{"Pendiente", "Mods", "Updates", "tui.", "%!"} {
 		if strings.Contains(r.text(), not) {
 			t.Errorf("it shows %q\n%s", not, r.text())
 		}
@@ -163,7 +163,7 @@ func TestMouseSetting(t *testing.T) {
 	if r.m.View().MouseMode == tea.MouseModeNone || r.m.console.input.Value() != "m" {
 		t.Error("Ctrl+T is not the same in the console, or m is not text there")
 	}
-	r.keys("3", "ctrl+t")
+	r.keys("4", "ctrl+t")
 	if r.m.View().MouseMode != tea.MouseModeNone {
 		t.Error("Ctrl+T does not free the mouse in the settings")
 	}

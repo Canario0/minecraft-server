@@ -56,6 +56,7 @@ type service struct {
 	known   []string       // the names of the whitelist and of who has played
 	held    int            // questions for the status that wait now
 	set     *settingsFake  // see settings_test.go
+	backups *backupsFake   // see backups_test.go
 	// What the onboarding is told: see newSetupService. Each can be nil.
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
 	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options
