@@ -382,17 +382,18 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 	return made, nil
 }
 
-// saveOff returns saveOn, which must always be called, also on error.
+// saveOff returns saveOn, which must always be called, also on error. The console is
+// ours alone until save-on: no command can turn saving on, nor answer for the save.
 func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
+	if err := d.holdConsole(op.ctx); err != nil {
+		return func() {}, err
+	}
 	saveOn = sync.OnceFunc(func() {
+		defer d.console.Unlock()
 		if err := d.sup.Send("save-on"); err != nil {
 			d.log.Printf("cannot tell Minecraft to save again: %s", english(err))
 		}
 	})
-	if err := d.useConsole(); err != nil {
-		return saveOn, err
-	}
-	defer d.console.RUnlock()
 	lines, leave := d.sup.Subscribe()
 	defer leave()
 	for _, line := range []string{"save-off", "save-all flush"} {

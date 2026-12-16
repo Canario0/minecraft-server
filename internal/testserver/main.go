@@ -420,7 +420,7 @@ func console(mode string, delay time.Duration) {
 				continue
 			}
 			say("Server thread/INFO", "Saving the game (this may take a moment!)")
-			say("Server thread/INFO", "Saved the game")
+			say("Server thread/INFO", "System chat: Saved the game") // as Minecraft 26 says it
 		case "save-on":
 			told("save-on")
 			say("Server thread/INFO", "Automatic saving is now enabled")

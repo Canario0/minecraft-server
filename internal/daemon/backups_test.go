@@ -234,6 +234,30 @@ func TestSaveNotConfirmed(t *testing.T) {
 	}
 }
 
+// A command sent while the backup waits for the save reaches Minecraft only after
+// save-on: its answer could pass for the save, or it could turn saving on.
+func TestCommandWaitsForSaveOn(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.fake("no-save", "")
+	m.o.saveWait = 3 * time.Second
+	r := m.runningServer()
+	backedUp := make(chan error, 1)
+	go func() {
+		_, err := r.backup(api.BackupRequest{})
+		backedUp <- err
+	}()
+	m.wantSaves("save-off", "save-all flush")
+	sent := make(chan error, 1)
+	go func() {
+		_, err := r.Command(t.Context(), "save-all")
+		sent <- err
+	}()
+	wantKey(t, <-backedUp, "backup.save_timeout")
+	must(t, <-sent)
+	m.wantSaves("save-off", "save-all flush", "save-on", "save-all")
+}
+
 func TestBackupWhileStopped(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

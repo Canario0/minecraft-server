@@ -339,6 +339,21 @@ func (d *daemon) useConsole() error {
 	return supervisor.ErrHandingOver
 }
 
+// holdConsole locks the console for us alone, unless there is going to be a handoff.
+func (d *daemon) holdConsole(ctx context.Context) error {
+	for !d.console.TryLock() {
+		if d.handing.Load() {
+			return supervisor.ErrHandingOver
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+	return nil
+}
+
 func (d *daemon) ask(user, line string) ([]string, error) {
 	if err := d.useConsole(); err != nil {
 		return nil, err
