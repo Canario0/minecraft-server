@@ -892,6 +892,7 @@ func (s *settingsScreen) edited(m *model, msg editedMsg) tea.Cmd {
 	switch {
 	case err != nil:
 		s.kept = nil
+		os.RemoveAll(k.dir)
 		m.fail(err)
 		return nil
 	case string(data) == k.f.Content:

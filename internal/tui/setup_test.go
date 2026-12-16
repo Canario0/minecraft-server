@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -1301,4 +1302,17 @@ func TestOnboardingKeepsAnOddConfig(t *testing.T) {
 	r.shows("‹ 5 h ›")
 	r.keys("down", "right")
 	r.shows("‹ 50 ›")
+}
+
+func TestSetupReadEndsWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r := &setupRun{news: make(chan setupMsg)}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- r.read(ctx)() }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("read outlives its context")
+	}
 }

@@ -1040,7 +1040,7 @@ func (m *model) install() tea.Cmd {
 		err := b.Setup(ctx, run.req, func(p api.Progress) { tell(setupMsg{run: run, p: &p}) })
 		tell(setupMsg{run: run, end: true, err: err})
 	}()
-	return tea.Batch(run.read(), m.poll())
+	return tea.Batch(run.read(m.ctx), m.poll())
 }
 
 // setupRun is an installation asked from here. It goes on in the service if this
@@ -1066,8 +1066,15 @@ type setupMsg struct {
 	err error
 }
 
-func (r *setupRun) read() tea.Cmd {
-	return func() tea.Msg { return <-r.news }
+func (r *setupRun) read(ctx context.Context) tea.Cmd {
+	return func() tea.Msg {
+		select {
+		case msg := <-r.news:
+			return msg
+		case <-ctx.Done():
+			return nil
+		}
+	}
 }
 
 func (m *model) gotSetup(msg setupMsg) tea.Cmd {
@@ -1088,7 +1095,7 @@ func (m *model) gotSetup(msg setupMsg) tea.Cmd {
 		}
 		return m.poll()
 	}
-	return r.read()
+	return r.read(m.ctx)
 }
 
 // finished is Enter once the installation has ended: the summary if there is a server,

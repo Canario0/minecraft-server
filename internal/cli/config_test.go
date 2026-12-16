@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -284,5 +285,13 @@ func TestConfigEditSaysWhyTheEditorFailed(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != configBody {
 		t.Errorf("changed: %q", got)
+	}
+}
+
+func TestAskReadsEveryPipedAnswer(t *testing.T) {
+	a := newApp("9.9", io.Discard, io.Discard)
+	a.in = strings.NewReader("bad\n4G\n")
+	if first, second := a.ask("cli.restore_type"), a.ask("cli.restore_type"); first != "bad" || second != "4G" {
+		t.Errorf("%q %q", first, second)
 	}
 }

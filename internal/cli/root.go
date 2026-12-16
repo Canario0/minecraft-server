@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ type app struct {
 	p        paths.Paths
 	text     *i18n.Printer
 	in       io.Reader
+	reader   *bufio.Reader
 	out, err io.Writer
 	// group says whether the account is in the minecraft group, and whether this
 	// process has it, which needs logging in again.
