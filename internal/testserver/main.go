@@ -388,6 +388,11 @@ func console(mode string, delay time.Duration) {
 			noise()
 		case "noise": // no answer at all
 			noise()
+		case "slow": // the answer, after a while, as a busy machine gives it
+			wait, text, _ := strings.Cut(rest, " ")
+			d, _ := time.ParseDuration(wait)
+			time.Sleep(d)
+			say("Server thread/INFO", text)
 		case "trace": // the answer, after a stack trace of another thread
 			say("Worker-Main-2/WARN", "Something went wrong")
 			fmt.Fprintln(output, "java.lang.IllegalStateException: Saved the game")

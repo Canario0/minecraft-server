@@ -535,6 +535,21 @@ func TestCommandEndsWithoutSilence(t *testing.T) {
 	}
 }
 
+// A busy machine may take longer to answer than the silence that ends a reply: the reply
+// is waited for until it begins.
+func TestCommandWaitsForASlowAnswer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.quiet, m.o.maxReply = 20*time.Millisecond, patience
+	m.install()
+	r := m.boot()
+	r.until("running")
+	lines, err := r.Command(t.Context(), "slow 300ms Made Ana a server operator")
+	if err != nil || len(lines) != 1 || !strings.HasSuffix(lines[0], "]: Made Ana a server operator") {
+		t.Errorf("got %q, %v", lines, err)
+	}
+}
+
 func TestCommandRejected(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

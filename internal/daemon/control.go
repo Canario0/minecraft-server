@@ -421,6 +421,10 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 	dropping := false // the last line with a prefix was not of the answer
 	end := time.After(d.o.maxReply)
 	for size < maxReplyBytes {
+		var silence <-chan time.Time // a busy Minecraft may take a while to begin its answer
+		if len(lines) > 0 || owed != "" {
+			silence = time.After(d.o.quiet)
+		}
 		select {
 		case l := <-output:
 			if late && d.isListAnswer(l) {
@@ -437,7 +441,7 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 			}
 			lines = append(lines, l)
 			size += len(l) + 1
-		case <-time.After(d.o.quiet):
+		case <-silence:
 			return reply(), nil
 		case <-end:
 			return reply(), nil
