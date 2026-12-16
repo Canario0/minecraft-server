@@ -555,9 +555,6 @@ func (d *daemon) finishSetup() {
 // createConfig writes the configuration with what a setup chose. If there is one
 // already, what was chosen replaces what it has, and the rest of it stays.
 func (d *daemon) createConfig(c *state.Setup, warn func(...i18n.Message)) error {
-	if _, err := os.Lstat(d.p.Config); err == nil {
-		return d.chooseInConfig(c, warn)
-	}
 	cfg := config.Default()
 	cfg.Server.Memory = cmp.Or(c.Memory, defaultMemory())
 	if every, err := time.ParseDuration(c.BackupsEvery); err == nil {
@@ -582,7 +579,10 @@ func (d *daemon) createConfig(c *state.Setup, warn func(...i18n.Message)) error 
 // chooseInConfig writes what a setup chose in the configuration that there is, in one
 // write. A file that cannot be read is left as it is, and the setup says so.
 func (d *daemon) chooseInConfig(c *state.Setup, warn func(...i18n.Message)) error {
-	wrote, err := d.writeChosen(c, warn)
+	wrote, readable, err := d.writeChosen(c)
+	if !readable {
+		warn(i18n.Message{Key: "setup.config_kept", Args: []string{d.p.Config, d.memory()}})
+	}
 	if err != nil || !wrote {
 		return err
 	}
@@ -590,13 +590,12 @@ func (d *daemon) chooseInConfig(c *state.Setup, warn func(...i18n.Message)) erro
 }
 
 // writeChosen reads and writes the file as one change, as a save of the settings does.
-func (d *daemon) writeChosen(c *state.Setup, warn func(...i18n.Message)) (wrote bool, err error) {
+func (d *daemon) writeChosen(c *state.Setup) (wrote, readable bool, err error) {
 	d.settings.edit.Lock()
 	defer d.settings.edit.Unlock()
 	cur, rev, err := config.Load(d.p.Config)
 	if err != nil {
-		warn(i18n.Message{Key: "setup.config_kept", Args: []string{d.p.Config, d.memory()}})
-		return false, nil
+		return false, false, nil
 	}
 	changes := map[string]string{}
 	if c.Memory != "" && c.Memory != cur.Server.Memory {
@@ -609,14 +608,14 @@ func (d *daemon) writeChosen(c *state.Setup, warn func(...i18n.Message)) (wrote 
 		changes["backups.keep_automatic"] = strconv.Itoa(*c.BackupsKeep)
 	}
 	if len(changes) == 0 {
-		return false, nil
+		return false, true, nil
 	}
 	w, err := config.Prepare(d.p.Config, rev, changes)
 	if err == nil {
 		err = fsutil.WriteAtomic(w.Path, w.Data, w.Mode)
 	}
 	if err != nil {
-		return false, errors.Join(api.Fail(http.StatusInternalServerError, "setup.config_failed", d.p.Config), err)
+		return false, true, errors.Join(api.Fail(http.StatusInternalServerError, "setup.config_failed", d.p.Config), err)
 	}
-	return true, nil
+	return true, true, nil
 }
