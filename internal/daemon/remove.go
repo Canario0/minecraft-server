@@ -80,7 +80,7 @@ func (d *daemon) DeletePlan(ctx context.Context) (api.DeletePlan, error) {
 
 // DeleteServer goes on if the client leaves. It changes nothing unless every check passes.
 func (d *daemon) DeleteServer(ctx context.Context, user string, r api.DeleteRequest, on func(api.Progress)) error {
-	if r.Confirm != "confirm" && r.Confirm != "confirmar" { // either language's word, whatever the client's
+	if !api.DeleteWord(r.Confirm) { // either language's word, whatever the client's
 		return api.Fail(http.StatusConflict, "delete.confirm")
 	}
 	op, err := d.ops.begin(opDelete, asker{user: user, id: r.ID})

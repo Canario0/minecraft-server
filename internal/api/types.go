@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -378,9 +379,14 @@ type DeletePlan struct {
 	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room for it
 }
 
+var deleteWords = []string{"confirm", "confirmar"}
+
+// DeleteWord reports whether s is, exactly, a word that confirms deleting the server.
+func DeleteWord(s string) bool { return slices.Contains(deleteWords, s) }
+
 type DeleteRequest struct {
 	ID      string `json:"id,omitempty"` // of the operation, as StopOptions.ID
-	Confirm string `json:"confirm"`      // "confirm" or "confirmar", exactly
+	Confirm string `json:"confirm"`      // a DeleteWord
 	Now     bool   `json:"now,omitempty"`
 }
 

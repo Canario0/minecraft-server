@@ -912,3 +912,14 @@ func TestOperationsKnowTheirErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryLanguageDeleteWordIsAccepted(t *testing.T) {
+	for _, lang := range []string{"en", "es"} {
+		if word := i18n.New(lang).T("delete.word"); !DeleteWord(word) {
+			t.Errorf("%s: %q is not accepted", lang, word)
+		}
+	}
+	if DeleteWord("Confirm") {
+		t.Error("Confirm is accepted")
+	}
+}
