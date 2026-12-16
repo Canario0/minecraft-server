@@ -262,7 +262,7 @@ func TestShutdownShowsTheEndAndLeaves(t *testing.T) {
 		for len(all[i]) > 0 {
 			got = append(got, (<-all[i]).Text)
 		}
-		if len(got) != 1 || !strings.HasSuffix(got[0], "]: Stopping server") {
+		if len(got) != 3 || !strings.HasSuffix(got[2], "]: Saving worlds") {
 			t.Errorf("the last lines are %q", got)
 		}
 	}
@@ -296,7 +296,7 @@ func TestShutdownWaitsForFollowers(t *testing.T) {
 	}()
 	<-first
 	r.shutdown()
-	if err := <-ended; err != api.ErrInterrupted || n < 20000 || !strings.HasSuffix(last, "]: Stopping server") {
+	if err := <-ended; err != api.ErrInterrupted || n < 20000 || !strings.HasSuffix(last, "]: Saving worlds") {
 		t.Errorf("%d lines until %q, %v", n, last, err)
 	}
 }

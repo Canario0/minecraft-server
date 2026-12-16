@@ -137,6 +137,7 @@ var en = map[string]string{
 	"supervisor.java_too_old":     "the server needs Java %s or newer, but %s is Java %s",
 	"supervisor.java_class":       "something in the server needs a newer Java: %s",
 	"supervisor.slow_start":       "the start is taking longer than expected",
+	"supervisor.ended_itself":     "Minecraft ended by itself, without saying why",
 	"supervisor.oom":              "the system ended Minecraft, probably because the machine ran out of memory",
 	"supervisor.crashed":          "Minecraft exited unexpectedly (exit status %s)",
 	"supervisor.crashed_starting": "Minecraft exited unexpectedly before it finished starting (exit status %s)",

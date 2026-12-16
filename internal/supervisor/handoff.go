@@ -56,12 +56,17 @@ func (s *Supervisor) Detach(ctx context.Context) (Parts, error) {
 		return parts, nil
 	}
 
+	var closing bool
 	if err := p.stdin.hold(ctx); err != nil {
 		s.Resume()
 		return Parts{}, err
 	}
 	p.stdout.SetReadDeadline(time.Unix(1, 0))
 	<-p.read
+	if s.locked(func() { closing = p.stopStep != "" }); closing { // it said so while Detach began
+		s.Resume()
+		return Parts{}, ErrUnsteady
+	}
 	parts.PID, parts.Stdin, parts.Stdout = p.os.Pid, p.stdin.f, p.stdout
 	parts.Pending, parts.Cut = p.console.pending, p.console.cut
 	parts.Crashed, parts.Report = p.crashed, p.report

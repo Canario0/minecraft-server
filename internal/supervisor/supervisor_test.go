@@ -375,6 +375,17 @@ func TestInGameStop(t *testing.T) {
 	}
 }
 
+func TestExitWithoutAStopLineIsNotAStop(t *testing.T) {
+	h := newHarness(t, "normal")
+	h.running()
+	must(t, h.Send("exit0"))
+	seen := h.until(Stopped)
+	wantReason(t, seen[len(seen)-1].reason, "by itself", "por sí solo")
+	if s := h.Snapshot(); s.Reason.Key != "supervisor.ended_itself" || h.launches.Load() != 1 {
+		t.Errorf("%+v, %d launches", s, h.launches.Load())
+	}
+}
+
 func TestAutoStart(t *testing.T) {
 	h := newHarness(t, "normal")
 	if !h.AutoStart() {

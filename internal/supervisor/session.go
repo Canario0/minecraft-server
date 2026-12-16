@@ -448,6 +448,9 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 	if !ending && p.ready && e.code == 0 && !p.crashed { // stopped from the game
 		ss.end(stayDown)
 		ending = true
+		if p.stopStep == "" && reason.Key == "" {
+			reason = msg("supervisor.ended_itself")
+		}
 	}
 	// It crashed just before a force, which may have found it ended without knowing it.
 	byForce := p.killed && e.signal == syscall.SIGKILL

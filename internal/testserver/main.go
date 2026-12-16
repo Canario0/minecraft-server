@@ -20,7 +20,7 @@
 // in the log, like in the game, unless there is nobody to tell: what players read is in
 // told.txt, a line each with the time in milliseconds before it. stop, save-off, save-all
 // and save-on are there too; in mode no-save, save-all says nothing, and in mode
-// silent-admin whitelist and op say nothing.
+// silent-admin whitelist and op say nothing. exit0 exits with code 0 without a word.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
 // variables about handoffs. In mode crash-on-stop, stop and SIGTERM also print a crash. It exits
@@ -257,13 +257,14 @@ func reports(args []string) {
 	}
 }
 
-// stopping prints what Minecraft prints when it stops. Only slow-stop says all of it.
+// stopping prints what Minecraft prints when it stops. Only slow-stop takes its time.
 func stopping(mode string, delay time.Duration) {
 	say("Server thread/INFO", "Stopping server")
+	say("Server thread/INFO", "Saving players")
 	if mode != "slow-stop" {
+		say("Server thread/INFO", "Saving worlds")
 		return
 	}
-	say("Server thread/INFO", "Saving players")
 	time.Sleep(delay / 4)
 	for _, name := range readPlayers() {
 		say("Server thread/INFO", name+" lost connection: Server closed")
@@ -411,6 +412,8 @@ func console(mode string, delay time.Duration) {
 			fmt.Fprintln(output, "and a second line of it")
 		case "crash":
 			os.Exit(1)
+		case "exit0":
+			os.Exit(0)
 		case "crash-report":
 			gameCrash(savedReport)
 			os.Exit(0) // like the real one
