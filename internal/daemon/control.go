@@ -180,11 +180,7 @@ func (d *daemon) Restart(user string, o api.StopOptions) error {
 		goesOn = true
 		d.background("restart", func() {
 			defer d.ops.end(op)
-			err := error(supervisor.ErrStopTimeout)
-			for errors.Is(err, supervisor.ErrStopTimeout) {
-				err = d.sup.Halt(op.ctx)
-			}
-			d.outcome(op, d.startAgain(op, err))
+			d.outcome(op, d.startAgain(op, d.halt(op.ctx)))
 		})
 		return d.outcome(op, errRestartLate)
 	}

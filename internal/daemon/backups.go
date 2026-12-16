@@ -577,12 +577,11 @@ func (d *daemon) Backups(q backup.Query) (api.BackupList, error) {
 	if err != nil {
 		return api.BackupList{}, backupError(err)
 	}
-	if _, err := d.manifest(); err != nil {
-		problem = errors.Join(err, problem)
-	}
+	_, noServer := d.manifest()
+	problem = errors.Join(noServer, problem)
 	c := d.settings.current().Backups
 	l := api.BackupList{Dir: dir, Page: page, Every: c.Every, KeepAutomatic: c.KeepAutomatic, Problem: api.Messages(problem)}
-	if next, on := d.nextBackup(d.o.now()); on {
+	if next, on := d.nextBackup(d.o.now()); on && noServer == nil {
 		l.Next = next
 	}
 	// The first page offers to make room for the automatic backup that had none.

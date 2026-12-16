@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -114,7 +116,7 @@ func TestFirstAutomaticAtOnce(t *testing.T) {
 	_, l := m.scheduled()
 	r := m.boot()
 	l.wait()
-	if st := r.status(); st.Configured || !st.NextBackup.IsZero() {
+	if st := r.status(); st.Configured || !st.NextBackup.IsZero() || !r.backups().Next.IsZero() {
 		t.Errorf("without a server: %+v", st)
 	}
 	r.shutdown()
@@ -260,6 +262,9 @@ func TestFailedAutomaticRetries(t *testing.T) {
 	if len(failed.Reason) == 0 || failed.Reason[0].Key != "backup.no_space" {
 		t.Errorf("%+v", failed)
 	}
+	if strings.Contains(failed.At.String(), "m=") || failed.At.Location() != time.UTC {
+		t.Errorf("not on the wall clock in UTC: %v", failed.At)
+	}
 	st := r.status()
 	if !hasWarning(st, "backup.automatic_failed") || !st.NextBackup.Equal(failed.At.Add(time.Hour)) {
 		t.Errorf("%v %v", st.Warnings, st.NextBackup)
@@ -368,4 +373,79 @@ func TestTheTimerReadsTheBackupsOnlyAfterAChange(t *testing.T) {
 	}
 	r.d.lookAtBackups() // as a change does
 	eventually(t, "the backups read again", func() bool { return r.status().LastBackup == nil })
+}
+
+func TestCancelledAutomaticWaitsQuietly(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, l := m.scheduled()
+	newGame(t, m, "Ana")
+	m.writeConfig("[backups]\nwarn_players = \"" + forEver + "\"\n")
+	m.lastAutomatic(m.o.now())
+	r := m.boot()
+	r.until("running")
+	r.free()
+	c.add(25 * time.Hour)
+	op := warning(t, r)
+	must(t, r.Cancel(t.Context(), op.ID))
+	r.free()
+	l.wait()
+	st := r.status()
+	if r.status().Operation != nil || hasWarning(st, "backup.automatic_failed") || r.d.state.Get().AutomaticFailed != nil {
+		t.Errorf("%+v", st)
+	}
+	if slices.ContainsFunc(st.History, func(e state.Event) bool { return e.Action == "backup_failed" }) {
+		t.Errorf("history %+v", st.History)
+	}
+	if now := m.o.now(); !st.NextBackup.After(now) || st.NextBackup.After(now.Add(time.Hour)) {
+		t.Errorf("next %v", st.NextBackup)
+	}
+	c.add(time.Hour)
+	warning(t, r)
+}
+
+func TestUnsavedAutomaticBacksOff(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, l := m.scheduled()
+	m.install()
+	m.lastAutomatic(m.o.now())
+	r := m.boot()
+	r.until("running")
+	r.free()
+	r.made(api.BackupRequest{}) // the folder of backups exists before the state folder is locked
+	must(t, os.Chmod(m.p.StateDir, 0o550))
+	t.Cleanup(func() { os.Chmod(m.p.StateDir, 0o750) })
+	c.add(25 * time.Hour)
+	r.wantAutomatic(1)
+	l.wait()
+	r.wantAutomatic(1)
+}
+
+func TestClockSetBack(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		set  func(s *state.State, ahead time.Time)
+	}{
+		{"last", func(s *state.State, ahead time.Time) { s.LastAutomatic = ahead }},
+		{"failed", func(s *state.State, ahead time.Time) {
+			s.LastAutomatic = ahead.Add(-72 * time.Hour)
+			s.AutomaticFailed = &state.Failure{At: ahead, Reason: []i18n.Message{{Key: "backup.no_space"}}}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.scheduled()
+			m.install()
+			m.saveState(func(s *state.State) { tt.set(s, m.o.now().Add(48*time.Hour)) })
+			r := m.boot()
+			r.until("running")
+			r.wantAutomatic(1)
+			if next := r.status().NextBackup; next.Sub(m.o.now()) > 25*time.Hour {
+				t.Error(fmt.Sprint("next ", next))
+			}
+		})
+	}
 }

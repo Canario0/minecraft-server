@@ -70,7 +70,7 @@ func (d *daemon) Status(players bool) api.Status {
 			st.Warnings = append(st.Warnings, msg)
 		}
 	}
-	if next, on := backupDue(d.o.now(), saved, d.settings.current()); on && st.Configured {
+	if next, on := d.dueBackup(d.o.now(), saved, d.settings.current()); on && st.Configured {
 		st.NextBackup = next
 	}
 	switch {

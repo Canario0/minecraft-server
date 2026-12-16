@@ -60,21 +60,30 @@ func backupDue(now time.Time, st state.State, c config.Config) (time.Time, bool)
 	switch {
 	case every <= 0:
 		return time.Time{}, false
-	case st.AutomaticFailed != nil:
+	case st.AutomaticFailed != nil && !st.AutomaticFailed.At.After(now): // later: the clock went back
 		return st.AutomaticFailed.At.Add(min(retryFailed, every)), true
-	case st.LastAutomatic.IsZero():
+	case st.LastAutomatic.IsZero(), st.LastAutomatic.After(now):
 		return now, true
 	}
 	return st.LastAutomatic.Add(every), true
 }
 
+// dueBackup is backupDue, but not before the wait kept in memory.
+func (d *daemon) dueBackup(now time.Time, st state.State, c config.Config) (time.Time, bool) {
+	at, on := backupDue(now, st, c)
+	if wait := d.backupWait.Load(); on && wait != nil && wait.After(at) {
+		at = *wait
+	}
+	return at, on
+}
+
 // nextBackup is when the next automatic backup is due, and whether there is one.
 func (d *daemon) nextBackup(now time.Time) (time.Time, bool) {
-	return backupDue(now, d.state.Get(), d.settings.current())
+	return d.dueBackup(now, d.state.Get(), d.settings.current())
 }
 
 func (d *daemon) backupTask() task {
-	return task{name: "automatic backup", due: backupDue, run: d.automaticBackup}
+	return task{name: "automatic backup", due: d.dueBackup, run: d.automaticBackup}
 }
 
 // automaticBackup is made only while Minecraft runs (D8): otherwise, or while there is
@@ -96,7 +105,12 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 		return err // the service ends: it is still due when it starts again
 	}
 	err = cause(op, err)
-	now := d.o.now()
+	now := d.o.now().UTC() // the wall clock, never the monotonic one
+	retry := now.Add(min(retryFailed, d.settings.current().Backups.Every))
+	if _, ok := errors.AsType[cancelled](err); ok { // somebody did not want it now
+		d.backupWait.Store(&retry)
+		return nil
+	}
 	saved := d.state.Update(func(s *state.State) {
 		if err == nil {
 			s.LastAutomatic, s.AutomaticFailed = info.Created, nil
@@ -105,8 +119,15 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 		s.AutomaticFailed = &state.Failure{At: now, Reason: api.Messages(err)}
 		s.Repeat(state.Event{At: now, Action: "backup_failed"}, func(state.Event) bool { return false })
 	})
-	if saved != nil {
+	switch {
+	case saved != nil: // never again at every look
 		d.log.Printf("cannot save how the automatic backup went: %v", saved)
+		if err == nil {
+			retry = now.Add(d.settings.current().Backups.Every)
+		}
+		d.backupWait.Store(&retry)
+	case err == nil:
+		d.backupWait.Store(nil)
 	}
 	return err
 }
@@ -126,8 +147,12 @@ func (d *daemon) automatic(op *operation) (backup.Info, error) {
 	if _, err := d.planBackup(op.ctx); err != nil { // before anybody is warned
 		return backup.Info{}, err
 	}
-	w := d.o.backupWarnings
-	if err := d.warnFor(op, w[0], append(slices.Clone(w[1:]), 0), false, "game.backup_stop"); err != nil {
+	var wait time.Duration
+	reminders := []time.Duration{0}
+	if w := d.o.backupWarnings; len(w) > 0 {
+		wait, reminders = w[0], append(slices.Clone(w[1:]), 0)
+	}
+	if err := d.warnFor(op, wait, reminders, false, "game.backup_stop"); err != nil {
 		return backup.Info{}, err
 	}
 	d.ops.progress(op, api.StepStopping, 0, 0)
@@ -165,6 +190,7 @@ func (d *daemon) noSpaceOffer(store backup.Store, msg i18n.Message) *api.FreeOff
 // forgetAutomaticFailure is for when its reason may be gone: room was freed, or the server
 // it was for was deleted.
 func (d *daemon) forgetAutomaticFailure() {
+	d.backupWait.Store(nil)
 	if d.state.Get().AutomaticFailed == nil {
 		return
 	}
