@@ -114,7 +114,7 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
-		Cancellable: (name == opStop || name == opRestart || name == opBackup || name == opRestore) && !by.sure,
+		Cancellable: (name == opStop || name == opRestart || name == opBackup || name == opRestore || name == opDelete) && !by.sure,
 	}
 	if op.info.Cancellable {
 		op.info.Step = api.StepAsking

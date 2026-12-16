@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -124,6 +125,29 @@ func TestDeleteServer(t *testing.T) {
 				t.Errorf("history %+v", h)
 			}
 		})
+	}
+}
+
+// A deletion can be cancelled while the players are warned, like a stop.
+func TestDeleteWarnsPlayers(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	newGame(t, m, "Ana")
+	m.writeConfig(fmt.Sprintf("[server]\nwarn_players = %q\n[ui]\nlanguage = \"en\"\n", forEver))
+	r := m.boot()
+	r.until("running")
+	r.free()
+	done := make(chan error, 1)
+	go func() { _, err := r.deleteServer(api.DeleteRequest{ID: "d-1", Confirm: "confirm"}); done <- err }()
+	op := warning(t, r)
+	if op.Name != opDelete || !op.Cancellable || op.ID != "d-1" {
+		t.Errorf("%+v", op)
+	}
+	must(t, r.Cancel(t.Context(), "d-1"))
+	wantKey(t, <-done, "daemon.cancelled")
+	m.wantTold("[Server] The server will stop in 1000 seconds to be deleted", "[Server] Cancelled: the server will not be deleted now")
+	if st := r.status(); st.Phase != "running" || len(r.backups().Page.Items) != 0 || len(m.beside(".logs-")) != 0 {
+		t.Errorf("%+v", st)
 	}
 }
 
