@@ -117,12 +117,12 @@ plan=$(jq -n --argjson loc "$local_json" --argjson cur "$current" --argjson upd 
 
 # ---------- informe
 echo "Modo:    $scope"
-echo "Juego:   $cur_game -> $target"
-echo "Loader:  $cur_loader -> $new_loader"
+echo "Juego:   $(clean <<<"$cur_game") -> $(clean <<<"$target")"
+echo "Loader:  $(clean <<<"$cur_loader") -> $(clean <<<"$new_loader")"
 if [[ $scope == mods && $latest_loader != "$cur_loader" ]]; then echo "         (hay loader $(clean <<<"$latest_loader"): usa --loader)"; fi
 if [[ $scope == mods || $scope == loader ]] && [[ $patch != "$cur_game" ]]; then echo "         (hay parche $(clean <<<"$patch"): usa --patch)"; fi
 if [[ $newest != "$target" && $newest != "$patch" ]]; then echo "         (ultima version del juego: $(clean <<<"$newest"); compatibilidad: mc-update check $(clean <<<"$newest"))"; fi
-echo "Java:    tienes $have_java, $target necesita $need_java"
+echo "Java:    tienes $have_java, $(clean <<<"$target") necesita $need_java"
 echo "Mods:"
 jq -r '.[] |
   if .status=="update" then "  ↑ \(.file)\n      \(.from) -> \(.to)\n      changelog: \(.link)"
@@ -148,7 +148,7 @@ fi
 if (( ${#blockers[@]} )); then
   echo; printf 'BLOQUEADO: %s\n' "${blockers[@]}"; exit 2
 fi
-(( same_game == 0 )) && echo -e "\nOJO: cambia la version del juego; todos los jugadores tendran que usar $target."
+(( same_game == 0 )) && echo -e "\nOJO: cambia la version del juego; todos los jugadores tendran que usar $(clean <<<"$target")."
 [[ $cmd == check ]] && { echo; echo "Para aplicarlo: mc-update apply $args"; exit 0; }
 
 if (( yes == 0 )); then
@@ -228,5 +228,5 @@ done
 as_mc find "$BACKUPS" -maxdepth 1 -name 'pre-update-*.tar.gz' -printf '%T@ %p\n' \
   | sort -rn | tail -n +$((KEEP+1)) | cut -d' ' -f2- | while read -r old; do as_mc rm -f "$old"; done
 echo "OK: actualizado y arrancado. Backup previo: $bk"
-(( same_game == 0 )) && echo "Recuerda: los jugadores tienen que pasar a $target."
+(( same_game == 0 )) && echo "Recuerda: los jugadores tienen que pasar a $(clean <<<"$target")."
 exit 0
