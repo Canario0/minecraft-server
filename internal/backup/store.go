@@ -241,11 +241,50 @@ func syncDir(dir string) error {
 // should be means "not a backup"; any other error is returned, so that a failing disk
 // is never taken for a folder without backups.
 func (s Store) read(id string) (Info, bool, error) {
-	readFicha := s.ReadFicha
-	if readFicha == nil {
-		readFicha = fsutil.ReadRegular
+	info, ok, err := s.readFicha(id)
+	if !ok {
+		return Info{}, false, err
 	}
-	data, err := readFicha(s.ficha(id), maxFicha)
+	fi, err := os.Lstat(s.Path(id))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return Info{}, false, nil
+	case err != nil:
+		return Info{}, false, cannotRead(id+".tar.gz", err)
+	case !fi.Mode().IsRegular():
+		return Info{}, false, nil
+	}
+	info.Size = fi.Size()
+	return info, true, nil
+}
+
+// Sized fails with backup.corrupt unless the archive of id has the size its ficha says.
+// It reads none of the archive: Check is the whole look.
+func (s Store) Sized(id string) error {
+	info, ok, err := s.readFicha(id)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return notFound(id)
+	}
+	fi, err := os.Stat(s.Path(id))
+	if err != nil {
+		return cannotRead(id+".tar.gz", err)
+	}
+	if fi.Size() != info.Size {
+		return corrupt(s.Path(id), nil)
+	}
+	return nil
+}
+
+// readFicha is the ficha of id as it was written, if it is one of that ID.
+func (s Store) readFicha(id string) (Info, bool, error) {
+	load := s.ReadFicha
+	if load == nil {
+		load = fsutil.ReadRegular
+	}
+	data, err := load(s.ficha(id), maxFicha)
 	switch {
 	case err == nil:
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, fsutil.ErrSymlink), errors.Is(err, fsutil.ErrNotRegular),
@@ -258,16 +297,6 @@ func (s Store) read(id string) (Info, bool, error) {
 	if json.Unmarshal(data, &info) != nil || info.ID != id || info.Created.UTC().Format("20060102-150405") != id[:15] {
 		return Info{}, false, nil
 	}
-	fi, err := os.Lstat(s.Path(id))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return Info{}, false, nil
-	case err != nil:
-		return Info{}, false, cannotRead(id+".tar.gz", err)
-	case !fi.Mode().IsRegular():
-		return Info{}, false, nil
-	}
-	info.Size = fi.Size()
 	return info, true, nil
 }
 

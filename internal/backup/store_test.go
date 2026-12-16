@@ -551,6 +551,23 @@ func TestSizeIsThatOfTheArchive(t *testing.T) {
 	}
 }
 
+func TestSizedComparesTheArchiveWithItsFicha(t *testing.T) {
+	s := newStore(t)
+	a := put(t, s, at(1, Automatic, "AAAAA"), 7)
+	if err := s.Sized(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.Path(a.ID), make([]byte, 8), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sized(a.ID); key(err) != "backup.corrupt" {
+		t.Errorf("%v", err)
+	}
+	if err := s.Sized(at(2, Automatic, "BBBBB").ID); key(err) != "backup.not_found" {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestCreateRefusesAnIDOfAnotherSecond(t *testing.T) {
 	s := newStore(t)
 	info := someInfo

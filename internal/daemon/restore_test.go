@@ -279,9 +279,18 @@ func TestRestoreOtherVersionNeedsTheVersion(t *testing.T) {
 	}
 }
 
+// A plan only looks at the size of the archive, so that it answers at once; the restore
+// reads it whole before anything stops.
 func TestRestoreBrokenArchive(t *testing.T) {
 	t.Parallel()
 	for name, harm := range map[string]func(t *testing.T, store backup.Store, id string){
+		"the size": func(t *testing.T, store backup.Store, id string) {
+			f, err := os.OpenFile(store.Path(id), os.O_WRONLY|os.O_APPEND, 0)
+			must(t, err)
+			defer f.Close()
+			_, err = f.Write([]byte{0})
+			must(t, err)
+		},
 		"a byte": func(t *testing.T, store backup.Store, id string) {
 			f, err := os.OpenFile(store.Path(id), os.O_RDWR, 0)
 			must(t, err)
@@ -312,14 +321,18 @@ func TestRestoreBrokenArchive(t *testing.T) {
 			m := newMachine(t)
 			r, id, _, now := m.restorable()
 			harm(t, backup.Store{Dir: m.backupsDir()}, id)
-			before := r.status()
-			if p := r.plan(id); len(p.Problems) != 1 || p.Problems[0].Key != "backup.corrupt" {
-				t.Errorf("%+v", p)
+			before, told := r.status(), len(m.told())
+			var problems []string
+			for _, m := range r.plan(id).Problems {
+				problems = append(problems, m.Key)
+			}
+			if want := map[string]string{"the size": "backup.corrupt"}[name]; strings.Join(problems, " ") != want {
+				t.Errorf("plan: %q", problems)
 			}
 			_, err := r.restore(api.RestoreRequest{Backup: id})
 			wantKey(t, err, "backup.corrupt")
-			if st := r.status(); st.Phase != "running" || !st.Started.Equal(before.Started) {
-				t.Errorf("%+v", st)
+			if st := r.status(); st.Phase != "running" || !st.Started.Equal(before.Started) || len(m.told()) != told {
+				t.Errorf("%+v, told %v", st, m.told())
 			}
 			sameView(t, view(t, m.p.ServerDir), now)
 			if n := len(r.backups().Page.Items); n != 1 {

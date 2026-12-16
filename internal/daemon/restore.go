@@ -53,8 +53,8 @@ type restoreJob struct {
 }
 
 // planRestore checks everything before anything stops. err means there is no plan;
-// problems block the restore.
-func (d *daemon) planRestore(ctx context.Context, id string) (job restoreJob, plan api.RestorePlan, problems []error, err error) {
+// problems block the restore. Only whole reads the archive whole; else the ficha stands for it.
+func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job restoreJob, plan api.RestorePlan, problems []error, err error) {
 	dir, folder := d.backupFolder(false)
 	d.noteFolder(dir, folder)
 	job.store = d.store(dir)
@@ -82,14 +82,21 @@ func (d *daemon) planRestore(ctx context.Context, id string) (job restoreJob, pl
 			plan.Confirm = job.info.GameVersion
 		}
 	}
-	v, err := backup.Check(ctx, job.store.Path(id), job.info)
-	if ctx.Err() != nil {
-		return job, plan, nil, ctx.Err()
+	if whole {
+		v, err := backup.Check(ctx, job.store.Path(id), job.info)
+		if ctx.Err() != nil {
+			return job, plan, nil, ctx.Err()
+		}
+		if err != nil {
+			problems = append(problems, unrestorable(err))
+		}
+		job.content = v.Content
+	} else {
+		if err := job.store.Sized(id); err != nil {
+			problems = append(problems, unrestorable(err))
+		}
+		job.content = job.info.Content
 	}
-	if err != nil {
-		problems = append(problems, unrestorable(err))
-	}
-	job.content = v.Content
 	if _, err := os.Lstat(d.setAsideDir(id)); !errors.Is(err, fs.ErrNotExist) {
 		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_leftover", d.setAsideDir(id)))
 	}
@@ -197,7 +204,7 @@ func sameDisk(a, b string) bool {
 }
 
 func (d *daemon) RestorePlan(ctx context.Context, id string) (api.RestorePlan, error) {
-	_, plan, problems, err := d.planRestore(ctx, id)
+	_, plan, problems, err := d.planRestore(ctx, id, false)
 	if err != nil {
 		return api.RestorePlan{}, err
 	}
@@ -224,7 +231,7 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 		return err
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	job, plan, problems, err := d.planRestore(op.ctx, r.Backup)
+	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, true)
 	switch {
 	case err != nil:
 	case len(problems) > 0:
