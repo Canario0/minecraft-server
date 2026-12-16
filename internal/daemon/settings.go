@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/config"
@@ -14,11 +15,12 @@ const watchRetry = 30 * time.Second
 
 // settings is the configuration in use, which follows the file.
 type settings struct {
-	mu     sync.Mutex
-	store  *config.Store
-	cancel context.CancelFunc // of the watch on store
-	logged string             // the last problem that went to the log
-	edit   sync.Mutex         // held while a person changes a file of settings
+	mu      sync.Mutex
+	store   *config.Store
+	cancel  context.CancelFunc       // of the watch on store
+	logged  string                   // the last problem that went to the log
+	edit    sync.Mutex               // held while a person changes a file of settings
+	pending atomic.Pointer[[]string] // the last list of changes that wait for a restart
 }
 
 func (s *settings) get() *config.Store {
