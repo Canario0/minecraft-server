@@ -1,17 +1,16 @@
 package daemon
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/handoff"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -48,7 +47,7 @@ func check(p paths.Paths, uid int, out, log io.Writer) error {
 	}
 	if _, err := readHandover(offer, offer.Files); err != nil {
 		if d, ok := errors.AsType[*detailed](err); ok {
-			fmt.Fprintln(log, detailsMark+cut(d.detail, maxCheckDetails))
+			fmt.Fprintln(log, detailsMark+i18n.Clip(d.detail, maxCheckDetails))
 		}
 		return err
 	}
@@ -63,26 +62,8 @@ func checkState(path string) error {
 	if err != nil {
 		return cannotUse(path, err)
 	}
-	var st *state.State // stays nil if the content is null
-	err = json.Unmarshal(data, &st)
-	if err == nil && st == nil {
-		err = errors.New("null")
-	}
-	if err != nil {
+	if err := state.Validate(data); err != nil {
 		return api.Fail(http.StatusInternalServerError, "daemon.bad_state", path, err.Error())
 	}
 	return nil
-}
-
-// cut returns the beginning of s, of at most max bytes, without breaking a character.
-func cut(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	const more = "…"
-	end := max - len(more)
-	for end > 0 && !utf8.RuneStart(s[end]) {
-		end--
-	}
-	return s[:end] + more
 }

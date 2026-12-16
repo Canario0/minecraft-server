@@ -125,7 +125,7 @@ func TestCrashLine(t *testing.T) {
 		{saved + `C:\mc\crash-reports\crash-1.txt`, true, "crash-1.txt"},
 		{saved + "/s/a b/crash 1.txt", true, "crash 1.txt"},
 		{saved + "/s/crash\x1b[31m\x07\u202e.txt", true, "crash[31m.txt"},
-		{saved + "/s/" + long, true, clip(long)},
+		{saved + "/s/" + long, true, i18n.Clip(long, maxDetail)},
 		{saved + "/s/", true, ""},
 		{saved + "/s/..", true, ""},
 		{saved, true, ""},

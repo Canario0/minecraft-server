@@ -416,11 +416,6 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	step := func(key string, args ...string) {
 		emit(api.Progress{Step: i18n.Message{Key: key, Args: args}})
 	}
-	warn := func(msgs ...i18n.Message) {
-		for _, m := range msgs {
-			emit(api.Progress{Warning: m})
-		}
-	}
 
 	l, err := d.o.loaders.Get(r.Loader)
 	if err != nil {
@@ -469,7 +464,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 			return errors.Join(err, d.savePendingAdmin("", ""), d.savePendingSetup(nil))
 		}
 		d.log.Printf("the server is installed, with problems: %s", english(err))
-		warn(api.Messages(err)...)
+		warn(emit, api.Messages(err)...)
 	}
 	defer d.watchAdmin() // whatever happens now, there is a server
 
@@ -478,7 +473,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	}
 	step("setup.step.memory", d.memory())
 	step("setup.step.start")
-	if err := d.launch(op, true, func(m i18n.Message) bool { warn(m); return false }); err != nil {
+	if err := d.launch(op, true, func(m i18n.Message) bool { warn(emit, m); return false }); err != nil {
 		return err
 	}
 	if r.Admin == "" {

@@ -150,7 +150,7 @@ func (d *daemon) deleteServer(op *operation, job backupPlan, user string, now bo
 		return api.Progress{}, err
 	}
 	if left != nil {
-		emit(api.Progress{Warning: *left})
+		warn(emit, *left)
 	}
 	d.prune(info.ID)
 	return api.Progress{Step: i18n.Message{Key: "delete.done", Args: []string{info.ID, del.Logs}}}, nil

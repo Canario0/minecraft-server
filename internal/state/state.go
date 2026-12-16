@@ -212,8 +212,8 @@ func Open(path string) (s *Store, recovered bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	var st *State // stays nil if the content is null
-	if err := json.Unmarshal(data, &st); err != nil || st == nil {
+	st, err := decode(data)
+	if err != nil {
 		if err := os.Rename(path, path+".bad"); err != nil {
 			return nil, false, fmt.Errorf("set aside corrupt state: %w", err)
 		}
@@ -221,6 +221,21 @@ func Open(path string) (s *Store, recovered bool, err error) {
 	}
 	s.cur = *st
 	return s, false, nil
+}
+
+// Validate says whether data is a saved state.
+func Validate(data []byte) error {
+	_, err := decode(data)
+	return err
+}
+
+func decode(data []byte) (*State, error) {
+	var st *State // stays nil if the content is null
+	err := json.Unmarshal(data, &st)
+	if err == nil && st == nil {
+		err = errors.New("null")
+	}
+	return st, err
 }
 
 // Get returns a copy of the state.

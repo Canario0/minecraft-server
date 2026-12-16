@@ -216,3 +216,23 @@ func TestEmbeddedMessagesAreTranslated(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestClip(t *testing.T) {
+	for _, tt := range []struct {
+		name, in string
+		limit    int
+		want     string
+	}{
+		{"short ASCII", "hello", 10, "hello"},
+		{"exactly at the limit", "hello", 5, "hello"},
+		{"cut ASCII", "hello world", 8, "hello…"},
+		{"multibyte at the cut", "ab" + "ééé", 6, "ab…"},
+		{"multibyte whole", "éé", 4, "éé"},
+		{"limit smaller than the ellipsis", "hello", 2, ""},
+		{"limit as the ellipsis", "hello", 3, "…"},
+	} {
+		if got := Clip(tt.in, tt.limit); got != tt.want || len(got) > tt.limit {
+			t.Errorf("%s: Clip(%q, %d) = %q, want %q", tt.name, tt.in, tt.limit, got, tt.want)
+		}
+	}
+}

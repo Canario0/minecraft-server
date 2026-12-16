@@ -85,10 +85,10 @@ func (d *diagnosis) feed(line string) {
 	d.inError = l.Level == "ERROR" || l.Level == "FATAL"
 	d.inMods = false
 	if addr, ok := strings.CutPrefix(text, "Starting Minecraft server on "); ok && l.Server() {
-		d.address = clip(addr)
+		d.address = i18n.Clip(addr, maxDetail)
 	}
 	if cause, ok := strings.CutPrefix(text, "The exception was: "); ok && d.cause == "supervisor.port_in_use" && d.detail == "" {
-		d.detail = clip(cause)
+		d.detail = i18n.Clip(cause, maxDetail)
 	}
 	if d.cause != "" {
 		return
@@ -121,9 +121,9 @@ func (d *diagnosis) feedContinuation(line string) {
 			d.newList = true // a title
 		case d.newList:
 			// The last list says what is wrong, the others what to do.
-			d.mods, d.moreMods, d.newList = []string{clip(item)}, 0, false
+			d.mods, d.moreMods, d.newList = []string{i18n.Clip(item, maxDetail)}, 0, false
 		case len(d.mods) < maxModLines:
-			d.mods = append(d.mods, clip(item))
+			d.mods = append(d.mods, i18n.Clip(item, maxDetail))
 		default:
 			d.moreMods++
 		}
@@ -132,7 +132,7 @@ func (d *diagnosis) feedContinuation(line string) {
 	if d.cause == "" && d.inError {
 		text := strings.TrimPrefix(line, "Caused by: ")
 		if detail, ok := strings.CutPrefix(text, "java.lang.UnsupportedClassVersionError: "); ok {
-			d.cause, d.detail = "supervisor.java_class", clip(detail)
+			d.cause, d.detail = "supervisor.java_class", i18n.Clip(detail, maxDetail)
 		}
 	}
 }
@@ -163,13 +163,6 @@ func (d *diagnosis) reason() i18n.Message {
 	return msg(d.cause)
 }
 
-func clip(s string) string {
-	if len(s) > maxDetail {
-		s = strings.ToValidUTF8(s[:maxDetail], "") + "…"
-	}
-	return s
-}
-
 // crashLine reports whether line says that the game crashed, and the name of the
 // report file if there is one.
 func crashLine(line string) (crash bool, report string) {
@@ -191,5 +184,5 @@ func crashLine(line string) (crash bool, report string) {
 	if name == "." || name == ".." {
 		name = ""
 	}
-	return true, clip(name)
+	return true, i18n.Clip(name, maxDetail)
 }

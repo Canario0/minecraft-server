@@ -424,7 +424,7 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 	d.storeMu.Unlock()
 	if n := len(made.Unsteady); n > 0 {
 		d.log.Printf("backup %s: files that kept changing while copied: %q", made.ID, made.Unsteady)
-		emit(api.Progress{Warning: i18n.Message{Key: "backup.unsteady", Args: []string{strconv.Itoa(n)}}})
+		warn(emit, i18n.Message{Key: "backup.unsteady", Args: []string{strconv.Itoa(n)}})
 	}
 	return made, nil
 }

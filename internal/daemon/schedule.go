@@ -115,7 +115,7 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 	if msgs := api.Messages(err); len(msgs) > 0 && msgs[0].Key == "backup.not_steady" {
 		return nil // nothing was made: it stays due
 	}
-	if _, ok := errors.AsType[cancelled](err); ok { // somebody did not want it now
+	if c, ok := errors.AsType[cancellation](err); ok && c.key == keyCancelled { // somebody did not want it now
 		if saved := d.state.Update(func(s *state.State) { s.AutomaticWait = retry }); saved != nil {
 			d.log.Printf("cannot save the wait for the automatic backup: %v", saved)
 			d.backupWait.Store(&retry)

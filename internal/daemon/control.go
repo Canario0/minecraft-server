@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	maxDetail     = 200       // runes of a command that the history keeps
+	maxDetail     = 200       // bytes of a command that the history keeps
 	maxReplyBytes = 256 << 10 // a flood of output ends the reply to a command
 )
 
@@ -50,10 +50,7 @@ func (d *daemon) recordAll(user, action string, details []string) {
 		} else {
 			d.log.Printf("%s by %s: %q", action, user, detail)
 		}
-		if r := []rune(detail); len(r) > maxDetail {
-			detail = string(r[:maxDetail]) + "…"
-		}
-		events = append(events, state.Event{At: now, User: user, Action: action, Detail: detail})
+		events = append(events, state.Event{At: now, User: user, Action: action, Detail: i18n.Clip(detail, maxDetail)})
 	}
 	err := d.state.Update(func(s *state.State) {
 		for _, e := range events {
@@ -96,7 +93,7 @@ func cause(op *operation, err error) error {
 	// A launch that was cut short has its own error. It may first see the server that
 	// stopped because of it, and not that it was cut short.
 	why := context.Cause(op.ctx)
-	if _, ok := why.(replaced); ok || why != nil && (errors.Is(err, context.Canceled) || errors.Is(err, supervisor.ErrStartCancelled)) {
+	if c, ok := why.(cancellation); ok && c.key == keyReplaced || why != nil && (errors.Is(err, context.Canceled) || errors.Is(err, supervisor.ErrStartCancelled)) {
 		return why
 	}
 	return err

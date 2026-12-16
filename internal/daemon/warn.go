@@ -14,12 +14,11 @@ import (
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
-// cancelled is why an operation ended if a person did not want it any more.
-type cancelled struct{ user string }
-
-func (c cancelled) Error() string { return english(c) }
-func (c cancelled) Message() i18n.Message {
-	return i18n.Message{Key: "daemon.cancelled", Args: []string{c.user}}
+// warn reports each of msgs as a warning of the operation in progress.
+func warn(emit func(api.Progress), msgs ...i18n.Message) {
+	for _, m := range msgs {
+		emit(api.Progress{Warning: m})
+	}
 }
 
 // reminders are how long before the stop the players are told again, and the end.
@@ -65,8 +64,7 @@ func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Dur
 		op.told = told
 		return nil
 	}
-	var by cancelled
-	if errors.As(context.Cause(op.ctx), &by) {
+	if by, ok := errors.AsType[cancellation](context.Cause(op.ctx)); ok && by.key == keyCancelled {
 		d.record(by.user, "cancel", op.name)
 		if told {
 			m.tell(key + "_cancelled")
@@ -198,7 +196,7 @@ func (m *megaphone) length(t time.Duration) string {
 func (d *daemon) Cancel(user, id string) error {
 	snap := d.sup.Snapshot()
 	late := snap.Phase != supervisor.Running || snap.Closing // maybe op has not seen it yet
-	ended, err := d.ops.cancelOne(id, late, cancelled{user})
+	ended, err := d.ops.cancelOne(id, late, cancelledBy(user))
 	if err != nil {
 		return err
 	}
