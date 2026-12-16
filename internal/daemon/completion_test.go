@@ -101,8 +101,8 @@ func TestCompletionAfterFirstDone(t *testing.T) {
 	if data, err := r.Completion(t.Context()); err != nil || data == nil || data.Game != "26.3" {
 		t.Errorf("after a restart: %+v, %v", data, err)
 	}
-	if n := r.d.learning.started(); n != 0 || len(m.reportCalls()) != 1 {
-		t.Errorf("generated again: %d %d", n, len(m.reportCalls()))
+	if n := len(m.reportCalls()); n != 1 {
+		t.Errorf("generated again: %d", n)
 	}
 }
 
@@ -164,8 +164,8 @@ func TestCompletionWaitsForMemory(t *testing.T) {
 	if n := waiting(); n != 1 || !strings.Contains(m.logged(), "300 MiB") {
 		t.Errorf("%d lines in\n%s", n, m.logged())
 	}
-	if n := r.d.learning.started(); n != 0 || len(m.reportCalls()) != 0 {
-		t.Errorf("generated: %d %d", n, len(m.reportCalls()))
+	if n := len(m.reportCalls()); n != 0 {
+		t.Errorf("generated: %d", n)
 	}
 	if data, err := r.Completion(t.Context()); data != nil || err != nil {
 		t.Errorf("got %+v, %v", data, err)

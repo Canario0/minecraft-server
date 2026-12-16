@@ -61,11 +61,6 @@ func nextOf(st state.State, props map[string]string, key string) string {
 	return valueOf(props, key)
 }
 
-// nextValue is nextOf for a setting of the Catalog.
-func nextValue(st state.State, props map[string]string, it catalog.Item) string {
-	return nextOf(st, props, it.Key)
-}
-
 // observe reads server.properties, and takes into account what has been changed in
 // it from the game since Minecraft was launched. d.settings.edit must be held.
 func (d *daemon) observe() (map[string]string, instance.Revision, error) {

@@ -165,7 +165,7 @@ func (d *daemon) folderGone() error {
 		return nil
 	}
 	if !d.folder.told.Swap(true) {
-		d.log.Printf("the folder %s was removed or replaced; the service cannot write in the new one until it starts again", d.p.StateDir)
+		d.log.Printf("the folder %s was removed or replaced, and the service must start again to use it", d.p.StateDir)
 	}
 	if d.o.restartable && d.idle() {
 		select {

@@ -169,19 +169,19 @@ func (d *daemon) SetupOptions(ctx context.Context, name string, unstable bool) (
 	if err != nil {
 		return api.SetupOptions{}, err
 	}
-	state, m, err := d.setupState()
+	saved, m, err := d.setupState()
 	if err != nil {
 		return api.SetupOptions{}, err
 	}
 	total, _ := totalMemory()
 	o := api.SetupOptions{
-		State: state, Dir: d.p.ServerDir, Loaders: d.o.loaders.Names(), Loader: l.Name(),
+		State: saved, Dir: d.p.ServerDir, Loaders: d.o.loaders.Names(), Loader: l.Name(),
 		Versions: []string{}, MemoryTotal: total, MemoryDefault: defaultMemory(),
 	}
-	if state == api.SetupForeign {
+	if saved == api.SetupForeign {
 		o.Entries, o.EntryCount = entries(d.p.ServerDir)
 	}
-	if state == api.SetupRecover {
+	if saved == api.SetupRecover {
 		world, _ := instance.Property(d.p.ServerDir, "level-name") // the world is not what is asked
 		o.Found = &api.Found{Loader: m.Loader, GameVersion: m.GameVersion, World: world}
 	}
@@ -292,17 +292,17 @@ func (d *daemon) checkNew() error {
 	if err := d.unfinishedDeletion(); err != nil {
 		return err
 	}
-	state, m, err := d.setupState()
+	saved, m, err := d.setupState()
 	switch {
 	case err != nil:
 		return err
-	case state == api.SetupNew, state == api.SetupInterrupted: // Install removes what it left
+	case saved == api.SetupNew, saved == api.SetupInterrupted: // Install removes what it left
 		return nil
-	case state == api.SetupRecover:
+	case saved == api.SetupRecover:
 		return api.Fail(http.StatusConflict, "setup.exists_unconfigured", dir, m.GameVersion)
-	case state == "" && m.GameVersion == "": // its manifest is broken
+	case saved == "" && m.GameVersion == "": // its manifest is broken
 		return api.Fail(http.StatusConflict, "setup.exists_broken", dir)
-	case state == "":
+	case saved == "":
 		return api.Fail(http.StatusConflict, "setup.exists", dir, m.GameVersion)
 	}
 	return &loader.Error{Msg: i18n.Message{Key: "loader.not_empty", Args: []string{dir}}, Err: instance.ErrNotEmpty}

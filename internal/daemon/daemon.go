@@ -227,11 +227,12 @@ func open(p paths.Paths, version string, o options, in *inherited) (*daemon, err
 // start is what differs between a service that begins and one that goes on from another.
 type start struct {
 	seen       *folderID // of the service folder, if it was seen before
-	beforeSup  func()    // the folders are watched, the supervisor is not there yet
+	prepare    func()    // before the settings are read; may be nil
+	beforeSup  func()    // the folders are watched, the supervisor is not there yet; may be nil
 	supervisor func(supervisor.Options) (*supervisor.Supervisor, error)
 	listener   func() (*net.UnixListener, error)
 	begin      func() // the API is ready; Minecraft is launched, or taken on
-	first      bool   // nothing watches the backups yet
+	backups    func() // watches the backups
 }
 
 func (d *daemon) openFresh() (*daemon, error) {
@@ -243,7 +244,7 @@ func (d *daemon) openFresh() (*daemon, error) {
 		return nil, err
 	}
 	if err := d.assemble(start{
-		beforeSup:  func() {},
+		prepare:    d.undoHalfSaves, // before the settings are read
 		supervisor: func(o supervisor.Options) (*supervisor.Supervisor, error) { return supervisor.New(o), nil },
 		listener:   func() (*net.UnixListener, error) { return listen(d.p.Socket) },
 		begin: func() {
@@ -252,7 +253,7 @@ func (d *daemon) openFresh() (*daemon, error) {
 			d.finishSetup() // before anything looks at the server
 			d.autoStart()
 		},
-		first: true,
+		backups: func() { d.watchBackups(true) },
 	}); err != nil {
 		d.lock.Close()
 		return nil, err
@@ -273,6 +274,7 @@ func (d *daemon) openInherited(in *inherited) (*daemon, error) {
 			return supervisor.Adopt(o, in.parts(d.o.now()))
 		},
 		listener: in.listener,
+		backups:  func() { d.watchBackups(false) },
 		begin: func() {
 			d.heap.Store(in.Heap)
 			d.gameAddr.Store(in.GameAddr)
@@ -309,8 +311,8 @@ func (d *daemon) assemble(s start) (err error) {
 		d.log.Print(i18n.New("en").M(d.recoveredMessage()))
 	}
 	d.forgetReports()
-	if s.first {
-		d.undoHalfSaves() // before the settings are read
+	if s.prepare != nil {
+		s.prepare()
 	}
 	if err := d.openSettings(p); err != nil {
 		return err
@@ -328,7 +330,9 @@ func (d *daemon) assemble(s start) (err error) {
 	// such an end asks for waits for the supervisor.
 	d.folder = watchFolder(p.StateDir, s.seen, o.readOnly)
 	d.server = watchFolder(p.ServerDir, nil, nil)
-	s.beforeSup()
+	if s.beforeSup != nil {
+		s.beforeSup()
+	}
 	d.folderMu.Lock()
 	d.sup, err = s.supervisor(options)
 	d.folderMu.Unlock()
@@ -344,7 +348,7 @@ func (d *daemon) assemble(s start) (err error) {
 	s.begin()
 	d.watchAdmin()
 	d.watchOwners()
-	d.watchBackups(s.first)
+	s.backups()
 	if o.tick > 0 {
 		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask()}) })
 	}

@@ -45,13 +45,13 @@ func (d *daemon) undoHalfSaves() {
 	for _, r := range fsutil.Recover([]string{d.p.Config, instance.PropertiesPath(d.p.ServerDir)}) {
 		switch {
 		case r.Changed:
-			d.log.Printf("a save of the settings was interrupted, and %s has been changed since: it is left as it is, and the content from before that save is in %s", r.Path, r.Kept)
+			d.log.Printf("an interrupted save left %s changed since; it is kept, and the old content is in %s", r.Path, r.Kept)
 			d.record("", actionChanged, r.Kept)
 		case r.Err != nil:
-			d.log.Printf("a save of the settings was interrupted, and %s could not be put back (%v): its old content is in %s", r.Path, r.Err, r.Kept)
+			d.log.Printf("an interrupted save of %s could not be undone (%v); the old content is in %s", r.Path, r.Err, r.Kept)
 			d.record("", actionLeft, r.Kept)
 		default:
-			d.log.Printf("a save of the settings was interrupted: %s is as it was before it", r.Path)
+			d.log.Printf("an interrupted save of %s was undone", r.Path)
 			d.record("", actionUndone, filepath.Base(r.Path))
 		}
 	}
@@ -80,7 +80,7 @@ func (d *daemon) Settings() (api.Settings, error) {
 			if props == nil {
 				continue // there is no server
 			}
-			value = nextValue(st, props, it)
+			value = nextOf(st, props, it.Key)
 		} else {
 			value = configValue(c, it.Key)
 		}
@@ -100,14 +100,6 @@ func (d *daemon) Settings() (api.Settings, error) {
 		out.Items = append(out.Items, api.Setting{Key: key, Value: c.Backups.Dir})
 	}
 	return out, nil
-}
-
-// propertyValue is the value that Minecraft takes for a setting of the Catalog.
-func propertyValue(props map[string]string, it catalog.Item) string {
-	if v, ok := props[it.Key]; ok {
-		return v
-	}
-	return it.Default
 }
 
 // configNow returns the settings in the file, or those in use if it is not valid,
@@ -167,7 +159,7 @@ func (d *daemon) pending(st state.State, c config.Config, props map[string]strin
 			differs = memoryBytes(configValue(c, it.Key)) != memoryBytes(launched.Memory)
 		case it.File == catalog.Properties && props != nil:
 			held, known := launched.Holds(it.Key) // not known if it is from an older service
-			differs = known && nextValue(st, props, it) != held
+			differs = known && nextOf(st, props, it.Key) != held
 		}
 		if differs {
 			keys = append(keys, it.Key)
