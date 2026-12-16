@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 
@@ -92,6 +93,9 @@ func (d *daemon) planRestore(ctx context.Context, id string) (job restoreJob, pl
 	if _, err := os.Lstat(d.setAsideDir(id)); !errors.Is(err, fs.ErrNotExist) {
 		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_leftover", d.setAsideDir(id)))
 	}
+	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
+		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_unfinished"))
+	}
 	if job.server {
 		if err := d.unmovable(); err != nil {
 			problems = append(problems, err)
@@ -112,7 +116,8 @@ func unrestorable(err error) error {
 }
 
 // unmovable is the first entry of the server folder that cannot be set aside, so that
-// placing the backup never stops halfway: moving a folder elsewhere writes in it.
+// placing the backup never stops halfway: moving a folder elsewhere writes in it, and
+// nothing moves to another disk or off a mount point.
 func (d *daemon) unmovable() error {
 	if err := unix.Access(d.p.ServerDir, unix.W_OK); err != nil {
 		return cannotUse(d.p.ServerDir, err)
@@ -121,12 +126,39 @@ func (d *daemon) unmovable() error {
 	if err != nil {
 		return cannotUse(d.p.ServerDir, err)
 	}
+	paths := []string{d.restoreWork()}
 	for _, e := range entries {
-		if e.IsDir() && !slices.Contains(backup.Excluded, e.Name()) {
-			path := filepath.Join(d.p.ServerDir, e.Name())
+		if slices.Contains(backup.Excluded, e.Name()) {
+			continue
+		}
+		path := filepath.Join(d.p.ServerDir, e.Name())
+		if e.IsDir() {
 			if err := unix.Access(path, unix.W_OK); err != nil {
 				return cannotUse(path, err)
 			}
+		}
+		paths = append(paths, path)
+	}
+	return onDiskOf(d.p.ServerDir, paths...)
+}
+
+// onDiskOf fails with the first of paths that is on another device than dir; one that
+// is not there is not.
+func onDiskOf(dir string, paths ...string) error {
+	disk, err := identify(dir)
+	if err != nil {
+		return cannotUse(dir, err)
+	}
+	for _, path := range paths {
+		fi, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return cannotUse(path, err)
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || uint64(st.Dev) != disk.Dev {
+			return cannotUse(path, syscall.EXDEV)
 		}
 	}
 	return nil
@@ -246,14 +278,13 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	if d.cut("backed-up") {
 		return api.Progress{}, errCut
 	}
-	prev := d.state.Get().Restore
 	r := state.Restore{Backup: id, Before: before.ID, Phase: phaseExtracting, User: user, At: d.o.now()}
+	if prev := d.state.Get().Restore; prev != nil && prev.Phase == phaseStarting {
+		r.Kept, prev.Kept = prev, nil
+	}
 	undo := func(err error) (api.Progress, error) {
-		if e := os.RemoveAll(d.extracted(id)); e != nil {
-			d.log.Printf("cannot remove what was extracted: %s", english(cannotUse(d.extracted(id), e)))
-		}
-		if e := d.state.Update(func(s *state.State) { s.Restore = prev }); e != nil {
-			d.log.Printf("cannot save the state: %v", e)
+		if e := d.dropRestore(r); e != nil {
+			d.log.Printf("cannot remove what the restore extracted: %s", english(e))
 		}
 		return again(err)
 	}
@@ -267,9 +298,7 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	if errors.Is(err, errCut) {
 		return api.Progress{}, err
 	}
-	if low, ok := errors.AsType[*lowSpace](err); ok {
-		err = low
-	}
+	err = plainLow(err)
 	if err == nil {
 		err = sameGame(d.extracted(id), job.info)
 	}
@@ -289,7 +318,14 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	d.ops.progress(op, api.StepSwapping, 0, 0)
 	step("daemon.restore.swapping")
 	if err := d.swap(r, d.cut); err != nil {
-		return api.Progress{}, err // finished when the service starts again
+		if errors.Is(err, errCut) {
+			return api.Progress{}, err
+		}
+		if e := d.unswap(r); e != nil { // finished or undone when the service starts again
+			d.log.Printf("cannot put the server back as it was: %s", english(e))
+			return api.Progress{}, err
+		}
+		return undo(err)
 	}
 	if err := d.placed(r); err != nil {
 		return api.Progress{}, err
@@ -311,8 +347,9 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	return api.Progress{Step: i18n.Message{Key: "daemon.restore.done", Args: []string{id}}}, nil
 }
 
-// failed ends the wait for a start at its first problem: the start goes on by itself.
-func failed(i18n.Message) bool { return true }
+// failed ends the wait for a start at its first problem, but a slow one: the start goes on
+// by itself.
+func failed(m i18n.Message) bool { return m.Key != "supervisor.slow_start" }
 
 // extractWrap is how each extracted file is written: guarded, and for tests, maybe cut.
 func (d *daemon) extractWrap(guard *roomGuard) func(io.Writer) io.Writer {
@@ -420,7 +457,7 @@ func (d *daemon) swap(r state.Restore, cut func(string) bool) error {
 	done := func() bool { n++; return cut != nil && cut("swapping:"+strconv.Itoa(n)) }
 	server := func(name string) string { return filepath.Join(d.p.ServerDir, name) }
 	for _, name := range r.Aside {
-		if err := moveIfThere(server(name), filepath.Join(aside, name)); err != nil {
+		if _, err := d.moveIfThere(server(name), filepath.Join(aside, name)); err != nil {
 			return err
 		}
 		if done() {
@@ -429,10 +466,14 @@ func (d *daemon) swap(r state.Restore, cut func(string) bool) error {
 	}
 	for _, name := range r.Names {
 		if _, err := os.Lstat(filepath.Join(from, name)); err == nil {
-			if err := moveIfThere(server(name), filepath.Join(aside, name)); err != nil {
+			moved, err := d.moveIfThere(server(name), filepath.Join(aside, name))
+			if err != nil {
 				return err
 			}
-			if err := moveIfThere(filepath.Join(from, name), server(name)); err != nil {
+			if moved && cut != nil && cut("aside:"+strconv.Itoa(n+1)) {
+				return errCut
+			}
+			if _, err := d.moveIfThere(filepath.Join(from, name), server(name)); err != nil {
 				return err
 			}
 		}
@@ -443,18 +484,62 @@ func (d *daemon) swap(r state.Restore, cut func(string) bool) error {
 	return nil
 }
 
-func moveIfThere(from, to string) error {
-	_, err := os.Lstat(from)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+// unswap puts back what swap moved, deduced from what there is: the server as it was.
+func (d *daemon) unswap(r state.Restore) error {
+	d.folderMu.Lock()
+	defer d.folderMu.Unlock()
+	defer d.server.forget()
+	from, aside := d.extracted(r.Backup), d.setAsideDir(r.Backup)
+	server := func(name string) string { return filepath.Join(d.p.ServerDir, name) }
+	for _, name := range slices.Backward(r.Names) {
+		if _, err := os.Lstat(filepath.Join(from, name)); errors.Is(err, fs.ErrNotExist) { // placed
+			if _, err := d.moveIfThere(server(name), filepath.Join(from, name)); err != nil {
+				return err
+			}
+		}
+		if _, err := d.moveIfThere(filepath.Join(aside, name), server(name)); err != nil {
+			return err
+		}
 	}
-	if err == nil {
-		err = fsutil.Move(from, to)
-	}
-	if err != nil {
-		return cannotUse(from, err)
+	for _, name := range r.Aside {
+		if _, err := d.moveIfThere(filepath.Join(aside, name), server(name)); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// dropRestore forgets r, what it extracted and its empty set-aside folder, for the
+// restore it kept if any.
+func (d *daemon) dropRestore(r state.Restore) error {
+	if err := os.RemoveAll(d.extracted(r.Backup)); err != nil {
+		return cannotUse(d.extracted(r.Backup), err)
+	}
+	if err := os.Remove(d.setAsideDir(r.Backup)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return cannotUse(d.setAsideDir(r.Backup), err)
+	}
+	if err := d.state.Update(func(s *state.State) { s.Restore = r.Kept }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	return nil
+}
+
+func (d *daemon) moveIfThere(from, to string) (moved bool, err error) {
+	_, err = os.Lstat(from)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err == nil {
+		rename := d.o.rename
+		if rename == nil {
+			rename = os.Rename
+		}
+		err = fsutil.MoveWith(from, to, rename)
+	}
+	if err != nil {
+		return false, cannotUse(from, err)
+	}
+	return true, nil
 }
 
 // placed notes that the backup is in place: what was set aside goes once Minecraft runs.
@@ -502,18 +587,20 @@ func (d *daemon) finishRestore() {
 	var err error
 	switch r.Phase {
 	case phaseExtracting:
-		if err = os.RemoveAll(d.extracted(r.Backup)); err == nil {
-			err = d.state.Update(func(s *state.State) { s.Restore = nil })
-		}
-		if err == nil {
+		if err = d.dropRestore(*r); err == nil {
 			d.log.Printf("a restore of %s ended before it changed the server, which is as it was", r.Backup)
 		}
 	case phaseSwapping:
-		if err = d.swap(*r, nil); err == nil {
+		if err = d.swap(*r, d.cut); err == nil {
 			err = d.placed(*r)
+		} else if !errors.Is(err, errCut) {
+			d.log.Printf("cannot finish placing the backup %s, so the server is put back: %s", r.Backup, english(err))
+			if err = d.unswap(*r); err == nil {
+				err = d.dropRestore(*r)
+			}
 		}
 		if err == nil {
-			d.log.Printf("a restore of %s ended while it placed the backup; it is in place now", r.Backup)
+			d.log.Printf("a restore of %s ended while it placed the backup; it is finished or undone now", r.Backup)
 		}
 	}
 	if err != nil {

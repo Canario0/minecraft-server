@@ -98,7 +98,8 @@ type options struct {
 	extractWrap  func(io.Writer) io.Writer                        // tests only: each file a restore extracts
 	// cut, if it says so at a step of a restore, ends it there without cleaning anything,
 	// as if the service had died; tests only.
-	cut func(step string) bool
+	cut          func(step string) bool
+	startTimeout time.Duration // the supervisor's if zero; tests only
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -242,6 +243,9 @@ func open(p paths.Paths, version string, o options, in *inherited) (_ *daemon, e
 		Dir: p.ServerDir, Command: d.javaCommand, State: d.state, Now: o.now,
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },
 		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Exited: o.exited,
+	}
+	if o.startTimeout > 0 {
+		options.StartTimeout = func(bool) time.Duration { return o.startTimeout }
 	}
 	// The folders are watched before there is a supervisor, whose changes go to
 	// runChanged: Java can end as soon as it is taken over. A look at the folders that

@@ -169,6 +169,7 @@ func (d *daemon) freeSpace(dir string) (free, total uint64, err error) {
 }
 
 type lowSpace struct {
+	key                  string
 	dir                  string
 	need, have, reserved uint64
 }
@@ -176,7 +177,7 @@ type lowSpace struct {
 func (e *lowSpace) Error() string { return english(e) }
 func (e *lowSpace) Message() i18n.Message {
 	size := func(n uint64) string { return i18n.Size(int64(min(n, 1<<62))) }
-	return i18n.Message{Key: "backup.no_space", Args: []string{e.dir, size(e.need), size(e.have), size(e.reserved)}}
+	return i18n.Message{Key: e.key, Args: []string{e.dir, size(e.need), size(e.have), size(e.reserved)}}
 }
 
 // room fails if size bytes and the margin do not fit in dir and leave its disk's reserve
@@ -189,8 +190,12 @@ func (d *daemon) room(dir string, size int64, store *backup.Store, protect ...st
 	}
 	reserve := backup.Reserve(total)
 	need := uint64(max(size, 0)) + backup.Margin + reserve
+	key := "backup.no_space"
+	if dir == d.p.ServerDir {
+		key = "backup.no_space_restore"
+	}
 	if free < need {
-		low := &lowSpace{dir: dir, need: need, have: free, reserved: reserve}
+		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
 		if store != nil {
 			d.storeMu.Lock()
@@ -208,10 +213,18 @@ func (d *daemon) room(dir string, size int64, store *backup.Store, protect ...st
 			return cannotUse(dir, err)
 		}
 		if free < reserve {
-			return &lowSpace{dir: dir, need: need, have: free, reserved: reserve}
+			return &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		}
 		return nil
 	}}, nil
+}
+
+// plainLow is err, or the lowSpace in it: that is no failure to write.
+func plainLow(err error) error {
+	if low, ok := errors.AsType[*lowSpace](err); ok {
+		return low
+	}
+	return err
 }
 
 // roomGuard runs check every backup.Margin bytes written through any of its writers.
@@ -356,11 +369,8 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 			step("daemon.backup.checking")
 		},
 	})
-	if low, ok := errors.AsType[*lowSpace](err); ok {
-		err = low // not a failure to write
-	}
 	if err != nil {
-		return backup.Info{}, err
+		return backup.Info{}, plainLow(err)
 	}
 	d.storeMu.Lock() // so that a look that began before does not overwrite it
 	d.noteLast(p.store.Dir, brief(made))

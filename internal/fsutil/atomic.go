@@ -66,8 +66,11 @@ func writeTemp(dir, base string, data []byte, mode os.FileMode) (name string, er
 }
 
 // Move renames from to to, and forces both folders to disk.
-func Move(from, to string) error {
-	if err := os.Rename(from, to); err != nil {
+func Move(from, to string) error { return MoveWith(from, to, os.Rename) }
+
+// MoveWith is Move with another rename.
+func MoveWith(from, to string, rename func(from, to string) error) error {
+	if err := rename(from, to); err != nil {
 		return err
 	}
 	if err := syncDir(filepath.Dir(from)); err != nil {

@@ -90,6 +90,7 @@ type Restore struct {
 	Aside  []string  `json:"aside,omitempty"`  // what the backup does not have, set aside first
 	User   string    `json:"user"`
 	At     time.Time `json:"at"`
+	Kept   *Restore  `json:"kept,omitempty"` // an earlier one whose set-aside files still wait for Minecraft to run
 }
 
 // Setup is what a setup writes after the files of the server: it is kept until it is
@@ -141,6 +142,11 @@ func (s State) clone() State {
 	if s.Restore != nil {
 		r := *s.Restore
 		r.Names, r.Aside = slices.Clone(r.Names), slices.Clone(r.Aside)
+		if r.Kept != nil {
+			k := *r.Kept
+			k.Names, k.Aside = slices.Clone(k.Names), slices.Clone(k.Aside)
+			r.Kept = &k
+		}
 		s.Restore = &r
 	}
 	return s

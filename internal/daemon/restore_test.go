@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -122,6 +124,12 @@ func (m *machine) restorable(more ...func()) (r *running, id string, then, now m
 	r = m.boot()
 	r.until("running")
 	r.free()
+	// The commands are learnt once, and that writes in the folder: before, so that every
+	// restore has the same files to swap.
+	eventually(m.t, "the commands are learnt", func() bool {
+		left, err := os.ReadDir(m.completionWork())
+		return len(m.reportCalls()) > 0 && (len(left) == 0 || errors.Is(err, fs.ErrNotExist))
+	})
 	id = r.made(api.BackupRequest{})
 	m.world("now")
 	return r, id, inArchive(m.t, m.backupsDir(), id), view(m.t, m.p.ServerDir)
@@ -336,11 +344,15 @@ func TestRestoreNoSpace(t *testing.T) {
 			}
 			before := r.status()
 			p := r.plan(id)
-			if len(p.Problems) != 1 || p.Problems[0].Key != "backup.no_space" {
+			key := "backup.no_space"
+			if name != "little" {
+				key = "backup.no_space_restore"
+			}
+			if len(p.Problems) != 1 || p.Problems[0].Key != key {
 				t.Fatalf("%+v", p)
 			}
 			_, err = r.restore(api.RestoreRequest{Backup: id})
-			wantCode(t, err, http.StatusConflict, "backup.no_space")
+			wantCode(t, err, http.StatusConflict, key)
 			if name != "little" {
 				if msg := api.Messages(err)[0]; msg.Args[0] != m.p.ServerDir {
 					t.Errorf("%q", msg.Args)
@@ -474,7 +486,7 @@ func TestRestoreDiskFull(t *testing.T) {
 		noise := make([]byte, backup.Margin+8<<20) // more than 64 MiB to extract
 		rand.Read(noise)
 		r, id, _, now := m.restorable(func() { must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "noise.dat"), noise, 0o644)) })
-		check(t, m, r, id, now, "backup.no_space")
+		check(t, m, r, id, now, "backup.no_space_restore")
 		if extracted.Load() < backup.Margin || extracted.Load() >= int64(len(noise)) {
 			t.Errorf("%d bytes extracted", extracted.Load())
 		}
@@ -707,4 +719,142 @@ func TestRestoreWarnsPlayers(t *testing.T) {
 	if n := len(r.backups().Page.Items); n != 1 {
 		t.Errorf("%d backups", n)
 	}
+}
+
+// A start that is only slow is no failed restore: it waits until Minecraft runs.
+func TestRestoreSlowStartIsNoFailure(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.startTimeout = time.Millisecond
+	m.fake("slow", "1s")
+	r, id, then, _ := m.restorable()
+	ps, err := r.restore(api.RestoreRequest{Backup: id})
+	must(t, err)
+	if slices.ContainsFunc(ps, func(p api.Progress) bool { return p.Warning.Key != "" }) {
+		t.Errorf("%+v", ps)
+	}
+	st := r.status()
+	if st.Phase != "running" || hasWarning(st, "backup.restore_kept_old") {
+		t.Errorf("%+v", st)
+	}
+	sameView(t, view(t, m.p.ServerDir), then)
+	if left := m.restoring(); len(left) != 0 {
+		t.Errorf("left %q", left)
+	}
+}
+
+// failRename fails the nth rename into or out of the restore folders, as one to another disk would.
+func failRename(n int64) func(from, to string) error {
+	var count atomic.Int64
+	return func(from, to string) error {
+		if strings.Contains(from+to, "restore-") && count.Add(1) == n {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EXDEV}
+		}
+		return os.Rename(from, to)
+	}
+}
+
+// A rename that fails halfway puts back what was moved: the server is whole again.
+func TestRestoreSwapFails(t *testing.T) {
+	t.Parallel()
+	t.Run("while restoring", func(t *testing.T) {
+		t.Parallel()
+		m := newMachine(t)
+		m.o.rename = failRename(4)
+		r, id, _, now := m.restorable()
+		_, err := r.restore(api.RestoreRequest{Backup: id})
+		wantKey(t, err, "daemon.cannot_use")
+		sameView(t, view(t, m.p.ServerDir), now)
+		r.until("running")
+		if left := m.restoring(); len(left) != 0 || m.state().Get().Restore != nil {
+			t.Errorf("left %q", left)
+		}
+	})
+	t.Run("while finishing", func(t *testing.T) {
+		t.Parallel()
+		m := newMachine(t)
+		m.o.cut = func(s string) bool { return s == "swapping:3" }
+		r, id, _, now := m.restorable()
+		_, err := r.restore(api.RestoreRequest{Backup: id})
+		if err == nil {
+			t.Fatal("not cut")
+		}
+		r.shutdown()
+		m.o.cut, m.o.rename = nil, failRename(2)
+		r = m.boot()
+		r.until("running")
+		sameView(t, view(t, m.p.ServerDir), now)
+		if left := m.restoring(); len(left) != 0 || m.state().Get().Restore != nil {
+			t.Errorf("left %q", left)
+		}
+	})
+}
+
+// Finishing a restore can itself be cut, and finished again.
+func TestRestoreRecoveryCut(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.cut = func(s string) bool { return s == "swapping:2" }
+	r, id, then, _ := m.restorable()
+	if _, err := r.restore(api.RestoreRequest{Backup: id}); err == nil {
+		t.Fatal("not cut")
+	}
+	r.shutdown()
+	var cut atomic.Bool
+	m.o.cut = func(s string) bool { return s == "aside:6" && !cut.Swap(true) }
+	r = m.boot()
+	if !cut.Load() {
+		t.Fatal("the recovery was not cut")
+	}
+	if st := r.status(); st.Phase == "running" || !hasWarning(st, "backup.restore_unfinished") {
+		t.Errorf("%+v", st)
+	}
+	r.shutdown()
+	m.o.cut = nil
+	r = m.boot()
+	r.until("running")
+	sameView(t, view(t, m.p.ServerDir), then)
+	eventually(t, "nothing of the restore is left", func() bool { return len(m.restoring()) == 0 && m.state().Get().Restore == nil })
+}
+
+// A restore cut before it changed anything leaves an earlier one's kept files known.
+func TestRestoreCutKeepsWhatWasKept(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.world("backup", "Ana")
+	r := m.boot()
+	r.until("running")
+	r.free()
+	m.fake("crash-early", "")
+	id := r.made(api.BackupRequest{})
+	m.fake("", "")
+	m.world("now")
+	if _, err := r.restore(api.RestoreRequest{Backup: id}); err == nil {
+		t.Fatal("the restored server started")
+	}
+	kept := m.state().Get().Restore
+	before := r.backups().Page.Items[0].ID
+	r.shutdown()
+	m.saveState(stoppedNow(t)) // the crashing server stays stopped
+	m.o.cut = func(s string) bool { return s == "extracting" }
+	r = m.boot()
+	if _, err := r.restore(api.RestoreRequest{Backup: before}); err == nil || m.state().Get().Restore.Phase != phaseExtracting {
+		t.Fatalf("not cut: %v", err)
+	}
+	r.shutdown()
+	m.o.cut = nil
+	r = m.boot()
+	if got := m.state().Get().Restore; got == nil || got.Backup != kept.Backup || got.Before != kept.Before || got.Phase != phaseStarting {
+		t.Errorf("%+v, was %+v", got, kept)
+	}
+	eventually(t, "the kept files are said", func() bool { return hasWarning(r.status(), "backup.restore_kept_old") })
+}
+
+func TestOnlyOneDiskIsSwapped(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(dir, "x"), nil, 0o644))
+	must(t, onDiskOf(dir, filepath.Join(dir, "x")))
+	wantKey(t, onDiskOf(dir, "/dev/null"), "daemon.cannot_use")
 }
