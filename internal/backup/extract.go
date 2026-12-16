@@ -31,6 +31,21 @@ var (
 	maxLinks   = 100_000
 )
 
+// block is the least that an entry takes on a disk. Each counts at least that much against
+// the limit of Extract and, through its wrap, against the room of the disk, so that
+// millions of empty entries cannot fill it.
+const block = 4096
+
+var zeros = make([]byte, block)
+
+// cost is what an entry that Extract writes counts for: its content, and at least a block.
+func cost(hdr *tar.Header) int64 {
+	if hdr.Typeflag == tar.TypeReg {
+		return max(hdr.Size, block)
+	}
+	return block
+}
+
 // maxName is the most bytes that the name of an entry, or the target of a link, may have:
 // PATH_MAX of Linux. It bounds what the checker keeps by bytes too.
 const maxName = 4096
@@ -147,8 +162,8 @@ func corrupt(file string, err error) error {
 type Verified struct {
 	SHA256 string
 	// Content is the sum of the sizes that the entries Extract writes declare, repeated
-	// entries included: at least the Content of the backup, and the most that Extract
-	// writes. Pass it to Extract as its limit, and check space with it.
+	// entries included, each at least a block: more than the Content of the backup, and the
+	// most that Extract counts. Pass it to Extract as its limit, and check space with it.
 	Content int64
 }
 
@@ -209,8 +224,8 @@ func Check(ctx context.Context, archive string, want Info) (Verified, error) {
 					}
 				}
 			default:
-				if hdr.Typeflag == tar.TypeReg && !skipped(clean) {
-					content = addSaturating(content, hdr.Size)
+				if clean != "." && !skipped(clean) {
+					content = addSaturating(content, cost(hdr))
 				}
 				if path.Base(clean) == "level.dat" {
 					levels[clean] = hdr.Typeflag == tar.TypeReg
@@ -350,6 +365,21 @@ type extractor struct {
 	progress Progress
 	wrap     func(io.Writer) io.Writer
 	dirs     map[string]bool // to sync at the end
+	meta     io.Writer       // what is not content goes through wrap here
+}
+
+// charge counts n bytes that clean takes on the disk besides its content.
+func (x *extractor) charge(clean string, n int64) error {
+	if x.meta == nil {
+		x.meta = io.Discard
+		if x.wrap != nil {
+			x.meta = x.wrap(io.Discard)
+		}
+	}
+	if _, err := x.meta.Write(zeros[:n]); err != nil {
+		return cannotExtract(clean, err)
+	}
+	return nil
 }
 
 func (x *extractor) tick(n int64) {
@@ -375,7 +405,8 @@ func (x *extractor) entry(clean string, hdr *tar.Header, tr io.Reader) error {
 	if err := x.ctx.Err(); err != nil {
 		return err
 	}
-	if hdr.Typeflag == tar.TypeReg && x.limit >= 0 && hdr.Size > x.limit-x.written {
+	c := cost(hdr)
+	if x.limit >= 0 && c > x.limit-x.written {
 		return corrupt(x.archive, errors.New("more content than was verified"))
 	}
 	if parent := path.Dir(clean); parent != "." {
@@ -383,9 +414,21 @@ func (x *extractor) entry(clean string, hdr *tar.Header, tr io.Reader) error {
 			return cannotExtract(parent, err)
 		}
 		for p := parent; p != "."; p = path.Dir(p) {
+			if !x.dirs[p] {
+				if err := x.charge(p, block); err != nil { // the disk only: Check does not see it
+					return err
+				}
+			}
 			x.dirs[p] = true
 		}
 	}
+	if hdr.Typeflag == tar.TypeReg {
+		c -= hdr.Size // counted as it is written
+	}
+	if err := x.charge(clean, c); err != nil {
+		return err
+	}
+	x.tick(c)
 	old, err := x.root.Lstat(clean)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

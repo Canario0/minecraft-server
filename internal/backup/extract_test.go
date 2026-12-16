@@ -149,8 +149,8 @@ func TestExtractRepeatedEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Content != int64(len("first")+len("second")) {
-		t.Fatalf("Content %d: the manifest does not count, both entries of a do", v.Content)
+	if v.Content != 2*block {
+		t.Fatalf("Content %d: the manifest does not count, both entries of a do, a block each", v.Content)
 	}
 	var done, total int64
 	if err := Extract(t.Context(), path, dir, v.Content, func(d, n int64) { done, total = d, n }); err != nil {
@@ -161,6 +161,54 @@ func TestExtractRepeatedEntry(t *testing.T) {
 	}
 	if done != total || total != v.Content {
 		t.Fatalf("progress ended at %d of %d", done, total)
+	}
+}
+
+// quota fails writes once more than max bytes went through it, as a disk at its reserve.
+type quota struct {
+	n   *int64
+	max int64
+}
+
+func (q quota) Write(p []byte) (int, error) {
+	if *q.n += int64(len(p)); *q.n > q.max {
+		return 0, syscall.ENOSPC
+	}
+	return len(p), nil
+}
+
+// Every entry counts at least a block, also one without content, against the limit and
+// the room of the disk: millions of them cannot fill it.
+func TestEmptyEntriesCount(t *testing.T) {
+	all := []entry{file(ArchiveManifest, "{}", 0o644)}
+	for i := range 50 {
+		all = append(all, file(fmt.Sprint("f", i), "", 0o644), folder(fmt.Sprint("d", i), 0o755), special(fmt.Sprint("l", i), tar.TypeSymlink, "f0"))
+	}
+	path := gzipped(t, handmade(t, all...))
+	v, err := Check(t.Context(), path, Info{NoWorld: true})
+	if err != nil || v.Content != 150*block {
+		t.Fatalf("Content %d, %v", v.Content, err)
+	}
+	made := func(dir string) int {
+		es, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(es)
+	}
+	dir := t.TempDir()
+	wantKey(t, Extract(t.Context(), path, dir, 10*block, nil), "backup.corrupt")
+	if n := made(dir); n > 10 {
+		t.Errorf("%d entries made past the limit", n)
+	}
+	var n int64
+	dir = t.TempDir()
+	err = ExtractWith(t.Context(), path, dir, -1, nil, func(io.Writer) io.Writer { return quota{&n, 10 * block} })
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("%v", err)
+	}
+	if n := made(dir); n > 10 {
+		t.Errorf("%d entries made past the room", n)
 	}
 }
 
@@ -202,11 +250,11 @@ func TestExtractStopsAtATruncatedEntry(t *testing.T) {
 func TestExtractLimit(t *testing.T) {
 	path := gzipped(t, handmade(t, file("a", "0123456789", 0o644), file("b", "0123456789", 0o644)))
 	dir := t.TempDir()
-	wantKey(t, Extract(t.Context(), path, dir, 15, nil), "backup.corrupt")
+	wantKey(t, Extract(t.Context(), path, dir, 2*block-1, nil), "backup.corrupt")
 	if fi, err := os.Lstat(filepath.Join(dir, "b")); err == nil {
 		t.Fatalf("b was written, %d bytes, past the limit", fi.Size())
 	}
-	if err := Extract(t.Context(), path, t.TempDir(), 20, nil); err != nil {
+	if err := Extract(t.Context(), path, t.TempDir(), 2*block, nil); err != nil {
 		t.Fatalf("with the limit of its content: %v", err)
 	}
 }
@@ -359,12 +407,13 @@ func TestExtractWritesThroughWrap(t *testing.T) {
 	path := gzipped(t, handmade(t, file("a", "12345", 0o644), file("b/c", "678", 0o644), file(ArchiveManifest, "{}", 0o644)))
 	var n int64
 	wrap := func(w io.Writer) io.Writer { return writes{w, &n, math.MaxInt64} }
-	if err := ExtractWith(t.Context(), path, t.TempDir(), 8, nil, wrap); err != nil || n != 8 {
+	// a, b/c and the folder b: a block each
+	if err := ExtractWith(t.Context(), path, t.TempDir(), 2*block, nil, wrap); err != nil || n != 3*block {
 		t.Fatalf("%d bytes through it: %v", n, err)
 	}
 	n = 0
 	wrap = func(w io.Writer) io.Writer { return writes{w, &n, 6} }
-	err := ExtractWith(t.Context(), path, t.TempDir(), 8, nil, wrap)
+	err := ExtractWith(t.Context(), path, t.TempDir(), 2*block, nil, wrap)
 	if !errors.Is(err, syscall.ENOSPC) {
 		t.Fatalf("%v", err)
 	}
