@@ -615,6 +615,14 @@ func TestInvalidValue(t *testing.T) {
 	// What could not be applied before the last start, and what the service notes.
 	s.settings(func(f *settingsFake) { f.item("motd").Error = msg("settings.not_applied", "motd", "New", "disk full") })
 	r.shows("✗ motd=New could not be applied before Minecraft started (disk full)", "enforced: whoever is not on the list is kicked out")
+
+	// Whatever answers on the socket cannot send the terminal a sequence that it obeys:
+	// an APC goes through the renderer as it is.
+	s.settings(func(f *settingsFake) { f.item("motd").Error = msg("settings.not_applied", "motd", "New", "disk\x1b_evil\x1b\\ full") })
+	r.shows("(disk full)")
+	if strings.Contains(r.raw(), "\x1b_") {
+		t.Errorf("an APC reaches the terminal: %q", r.raw())
+	}
 }
 
 // Turning off the check of accounts is asked when it is saved, in a pop-up with the focus
