@@ -87,19 +87,19 @@ type testHooks struct {
 	setProperty  func(dir string, base instance.Revision, changes map[string]string) error // applies a setting again before a launch; instance.SetProperties
 	rename       func(from, to string) error                                               // puts the files of a restore and of a settings change in place; os.Rename
 	exited       func(bool)                                                                // see supervisor.Options
-	proc         string                                                                    // where /proc is
+	proc         string                                                                    // replaces /proc
 	findJava     func(major int) (string, error)                                           // supervisor.FindJava
 	freeMemory   func() (uint64, bool)                                                     // memory that can still be used; that of the machine
 	playersLimit time.Duration                                                             // replaces that of find
 	waiting      func()                                                                    // somebody begins to wait for the players
 	drain        time.Duration                                                             // replaces drain
 	cleaning     func()                                                                    // the leftovers of backups are looked for
-	backupWrap   func(io.Writer) io.Writer
-	backupCopied func(rel string)
-	extractWrap  func(io.Writer) io.Writer // each file a restore extracts
-	cut          func(step string) bool    // true at a step of a restore or a deletion ends it there, as if the service had died
-	startTimeout time.Duration             // the supervisor's
-	looked       func()                    // after each look of the schedule
+	backupWrap   func(io.Writer) io.Writer                                                 // wraps the writer of a backup
+	backupCopied func(rel string)                                                          // called after each file a backup copies
+	extractWrap  func(io.Writer) io.Writer                                                 // each file a restore extracts
+	cut          func(step string) bool                                                    // true at a step of a restore or a deletion ends it there, as if the service had died
+	startTimeout time.Duration                                                             // replaces the supervisor's
+	looked       func()                                                                    // after each look of the schedule
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping

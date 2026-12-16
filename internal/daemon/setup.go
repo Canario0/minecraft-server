@@ -253,6 +253,7 @@ func (d *daemon) SetupPlan(ctx context.Context, name, version string, unstable b
 // validate reports everything that is wrong with a request.
 func validate(r api.SetupRequest, loaders []string) error {
 	var msgs []i18n.Message
+	memory := machineMemory()
 	check := func(ok bool, key string, args ...string) {
 		if !ok {
 			msgs = append(msgs, i18n.Message{Key: key, Args: args})
@@ -268,11 +269,11 @@ func validate(r api.SetupRequest, loaders []string) error {
 	check(r.Memory == "" || config.ValidMemory(r.Memory), "setup.memory", r.Memory)
 	if config.ValidMemory(r.Memory) { // no more than the machine has, as config set says
 		if it, ok := catalog.Find("server.memory"); ok {
-			msgs = append(msgs, api.Messages(it.Check(r.Memory, machineMemory()))...)
+			msgs = append(msgs, api.Messages(it.Check(r.Memory, memory))...)
 		}
 	}
-	check(r.BackupsEvery == "" || validSetting("backups.every", r.BackupsEvery), "setup.backups_every", r.BackupsEvery)
-	check(r.BackupsKeep == nil || validSetting("backups.keep_automatic", strconv.Itoa(*r.BackupsKeep)), "setup.backups_keep", strconv.Itoa(config.KeepMax))
+	check(r.BackupsEvery == "" || validSetting("backups.every", r.BackupsEvery, memory), "setup.backups_every", r.BackupsEvery)
+	check(r.BackupsKeep == nil || validSetting("backups.keep_automatic", strconv.Itoa(*r.BackupsKeep), memory), "setup.backups_keep", strconv.Itoa(config.KeepMax))
 	check(r.Recover || r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
 	if msgs != nil {
 		return &api.Error{Code: http.StatusBadRequest, Msgs: msgs}
@@ -280,9 +281,9 @@ func validate(r api.SetupRequest, loaders []string) error {
 	return nil
 }
 
-func validSetting(key, value string) bool {
+func validSetting(key, value string, memory uint64) bool {
 	it, ok := catalog.Find(key)
-	return ok && it.Check(value, machineMemory()) == nil
+	return ok && it.Check(value, memory) == nil
 }
 
 // checkNew refuses to set up a server over anything else. Install checks it too,

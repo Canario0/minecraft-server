@@ -409,7 +409,7 @@ func (k Killing) Outcome(ctx context.Context) Outcome {
 
 // KillIf sends SIGKILL to Java unless allow returns an error. allow sees the snapshot under
 // lock; again=true marks it as part of a Halt. noted runs before any other Stop or Halt is
-// accepted.
+// accepted. allow must not call s.
 func (s *Supervisor) KillIf(allow func(Snapshot) (again bool, err error), noted func(Killing)) (k Killing, err error) {
 	s.noting.Lock()
 	defer s.noting.Unlock()

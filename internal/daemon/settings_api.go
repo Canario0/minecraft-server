@@ -200,7 +200,7 @@ var extraKeys = []string{"backups.dir"}
 
 // checkSetting returns the setting of the Catalog called key, if value is valid
 // for it.
-func checkSetting(key, value string) (catalog.Item, error) {
+func checkSetting(key, value string, memory uint64) (catalog.Item, error) {
 	it, ok := catalog.Find(key)
 	if !ok {
 		if slices.Contains(extraKeys, key) {
@@ -212,11 +212,11 @@ func checkSetting(key, value string) (catalog.Item, error) {
 		}
 		return it, catalog.Unknown(key)
 	}
-	return it, it.Check(value, machineMemory())
+	return it, it.Check(value, memory)
 }
 
 func (d *daemon) SetSetting(user string, ch api.SettingChange) error {
-	if _, err := checkSetting(ch.Key, ch.Value); err != nil {
+	if _, err := checkSetting(ch.Key, ch.Value, machineMemory()); err != nil {
 		return badRequest(err)
 	}
 	changes := api.SettingsChanges{Values: map[string]string{ch.Key: ch.Value}, Config: ch.Revision, Properties: ch.Revision}
@@ -230,8 +230,9 @@ func (d *daemon) SetSettings(user string, ch api.SettingsChanges) error {
 func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 	bad := &api.Error{Code: http.StatusBadRequest}
 	values := map[string]map[string]string{catalog.Config: {}, catalog.Properties: {}}
+	memory := machineMemory()
 	for _, key := range inCatalogOrder(ch.Values) {
-		it, err := checkSetting(key, ch.Values[key])
+		it, err := checkSetting(key, ch.Values[key], memory)
 		if err != nil {
 			for _, m := range api.Messages(err) {
 				bad.Msgs, bad.Keys = append(bad.Msgs, m), append(bad.Keys, key)
@@ -478,9 +479,10 @@ func checkProperties(content []byte) error {
 		return err
 	}
 	var errs []error
+	memory := machineMemory()
 	for _, it := range catalog.Catalog {
 		if v, ok := props[it.Key]; ok && it.File == catalog.Properties {
-			if err := it.Check(v, machineMemory()); err != nil {
+			if err := it.Check(v, memory); err != nil {
 				errs = append(errs, err)
 			}
 		}
