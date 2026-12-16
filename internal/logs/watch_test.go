@@ -13,6 +13,15 @@ import (
 )
 
 func TestAStuckCloseBlocksNobody(t *testing.T) {
+	dir1, dir2 := t.TempDir(), t.TempDir()
+	for _, dir := range []string{dir1, dir2} {
+		must(t, os.Mkdir(filepath.Join(dir, folderName), 0o755))
+	}
+
+	a := newWaker(dir1)
+	if a.hub == nil {
+		t.Fatal("the folder cannot be watched")
+	}
 	stuck, release := make(chan struct{}), make(chan struct{})
 	var closed atomic.Bool
 	closeWatcher = func(w *fsnotify.Watcher) error {
@@ -28,12 +37,6 @@ func TestAStuckCloseBlocksNobody(t *testing.T) {
 		running.Wait()
 		closeWatcher = (*fsnotify.Watcher).Close
 	})
-	dir1, dir2 := t.TempDir(), t.TempDir()
-	for _, dir := range []string{dir1, dir2} {
-		must(t, os.Mkdir(filepath.Join(dir, folderName), 0o755))
-	}
-
-	a := newWaker(dir1)
 	running.Go(a.close)
 	select {
 	case <-stuck:
@@ -82,5 +85,20 @@ func TestRacingWakersCloseEveryWatcher(t *testing.T) {
 	racing.Wait()
 	if len(hubs.byDir) != 0 || made.Load() != closed.Load() {
 		t.Errorf("%d hubs left, %d watchers made, %d closed", len(hubs.byDir), made.Load(), closed.Load())
+	}
+}
+
+func TestASecondCloseKeepsTheNewHub(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.Mkdir(filepath.Join(dir, folderName), 0o755))
+	a := newWaker(dir)
+	a.close()
+	b := newWaker(dir)
+	defer b.close()
+	a.close()
+	hubs.Lock()
+	defer hubs.Unlock()
+	if hubs.byDir[b.dir] != b.hub {
+		t.Error("a second close removed a newer hub")
 	}
 }

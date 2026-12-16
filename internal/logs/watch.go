@@ -98,7 +98,9 @@ func (w *waker) leave() bool {
 	if len(w.hub.wakers) > 0 {
 		return false
 	}
-	delete(hubs.byDir, w.hub.dir)
+	if hubs.byDir[w.hub.dir] == w.hub {
+		delete(hubs.byDir, w.hub.dir)
+	}
 	return true
 }
 
