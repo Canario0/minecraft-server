@@ -180,6 +180,7 @@ func (d *daemon) pending(st state.State, c config.Config, props map[string]strin
 // the last list that was calculated.
 func (d *daemon) pendingNow(st state.State) []string {
 	if st.Launched == nil || d.sup.Snapshot().PID == 0 {
+		d.settings.pending.Store(nil)
 		return nil // without reading anything
 	}
 	if !d.settings.edit.TryLock() {
