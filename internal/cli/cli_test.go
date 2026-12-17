@@ -166,6 +166,10 @@ type fakeBackend struct {
 	updatePlan func(hotfix, disableMissing bool) api.ChangePlan
 	applying   []api.ApplyRequest
 	apply      func(api.ApplyRequest, func(api.Progress)) error
+	// Upgrades: the plan by the version asked, and what a change does instead of noting the call.
+	upgradePlan func(version string, unstable bool) api.ChangePlan
+	upgrading   []api.UpgradeRequest
+	upgrade     func(api.UpgradeRequest) error
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -268,7 +272,10 @@ func (b *fakeBackend) UpdatePlan(_ context.Context, hotfix, disableMissing bool)
 	}
 	return api.ChangePlan{}, b.do("update plan")
 }
-func (b *fakeBackend) UpgradePlan(context.Context, string, bool) (api.ChangePlan, error) {
+func (b *fakeBackend) UpgradePlan(_ context.Context, version string, unstable bool) (api.ChangePlan, error) {
+	if b.upgradePlan != nil {
+		return b.upgradePlan(version, unstable), b.do("upgrade plan")
+	}
 	return api.ChangePlan{}, b.do("upgrade plan")
 }
 func (b *fakeBackend) ApplyUpdates(_ context.Context, _ string, r api.ApplyRequest, on func(api.Progress)) error {
@@ -278,7 +285,11 @@ func (b *fakeBackend) ApplyUpdates(_ context.Context, _ string, r api.ApplyReque
 	}
 	return b.do("apply updates")
 }
-func (b *fakeBackend) Upgrade(context.Context, string, api.UpgradeRequest, func(api.Progress)) error {
+func (b *fakeBackend) Upgrade(_ context.Context, _ string, r api.UpgradeRequest, _ func(api.Progress)) error {
+	b.upgrading = append(b.upgrading, r)
+	if b.upgrade != nil {
+		return b.upgrade(r)
+	}
 	return b.do("upgrade")
 }
 func (b *fakeBackend) DeleteServer(_ context.Context, _ string, r api.DeleteRequest, on func(api.Progress)) error {
@@ -301,8 +312,12 @@ func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (ap
 func (b *fakeBackend) SetupPlan(context.Context, string, string, bool) (api.SetupPlan, error) {
 	return api.SetupPlan{}, b.do("plan")
 }
-func (b *fakeBackend) SetupVersions(_ context.Context, loader string, _ bool) (api.SetupVersions, error) {
-	return api.SetupVersions{Loader: loader, Versions: []string{"26.3", "26.2"}}, b.do("versions")
+func (b *fakeBackend) SetupVersions(_ context.Context, loader string, unstable bool) (api.SetupVersions, error) {
+	v := []string{"26.3", "26.2"}
+	if unstable {
+		v = append([]string{"26.4-rc-1"}, v...)
+	}
+	return api.SetupVersions{Loader: loader, Versions: v}, b.do("versions")
 }
 func (b *fakeBackend) Settings() (api.Settings, error) { return b.settings.Settings() }
 func (b *fakeBackend) SetSetting(user string, ch api.SettingChange) error {

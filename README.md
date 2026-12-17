@@ -182,6 +182,22 @@ hotfix only if every mod has a version for it or with `--disable-missing`, which
 the ones that lack it. `--now` does not wait for the players. If the backup does not fit,
 `mcsctl backup free --update` makes room. `mcsctl status` says how many updates there are.
 
+### Change the game version
+
+```bash
+mcsctl upgrade --list [--unstable]        # the versions there are; the installed one is marked
+mcsctl upgrade 26.2 --check               # what it would change, nothing is changed
+mcsctl upgrade 26.2                       # shows it, and asks you to type 26.2 to agree
+mcsctl upgrade 26.2 --confirm 26.2        # the same without a terminal
+```
+
+The version of the game never changes without being asked, so there is no `--yes`: you type
+the version again (exactly), or give it with `--confirm`. It makes a backup, stops Minecraft
+for a moment, changes the game, the loader and the mods that have a version for it, and starts
+it; if it does not start, the backup is put back. The mods that have none are turned off, and
+going to an older version may break the world: both are shown first. `--now` does not wait for
+the players. If the backup does not fit, `mcsctl backup free --upgrade 26.2` makes room.
+
 ### Delete the server
 
 ```bash

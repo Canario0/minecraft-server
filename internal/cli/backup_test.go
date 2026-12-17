@@ -276,7 +276,8 @@ func TestBackupHelp(t *testing.T) {
 		for args, words := range map[string][]string{
 			"backup":         {"create", "list", "keep", "delete", "restore", "free"},
 			"backup restore": {"--confirm", "--yes", "--now"},
-			"backup free":    {"--yes", "--restore", "--delete-server", "--backup"},
+			"backup free":    {"--yes", "--restore", "--delete-server", "--backup", "--update", "--upgrade"},
+			"upgrade":        {"--check", "--list", "--confirm", "--unstable", "--now"},
 			"delete-server":  {"--confirm", "--now"},
 			"backup create":  {"--temp", "--now"},
 			"backup list":    {"--json"},
@@ -585,5 +586,24 @@ func TestDeleteBackupShowsWhatGoes(t *testing.T) {
 	}
 	if b.calls[0] != "info "+id || !slices.Contains(b.calls, "delete "+id) {
 		t.Errorf("%v", b.calls)
+	}
+}
+
+func TestBackupFreeForAChange(t *testing.T) {
+	offer := &api.FreeOffer{IDs: []string{backupID(4), backupID(2)}, Bytes: 20 << 20}
+	b := listing(5)
+	b.updatePlan = func(bool, bool) api.ChangePlan { return api.ChangePlan{Free: offer} }
+	b.upgradePlan = func(string, bool) api.ChangePlan { return api.ChangePlan{Free: offer} }
+	serve(t, place(t), b)
+	want := []string{backupID(4), backupID(2)}
+	for _, args := range [][]string{{"backup", "free", "--update", "--yes"}, {"backup", "free", "--upgrade", "26.2", "--yes"}} {
+		b.freed = nil
+		code, out, errOut := call(args...)
+		if code != 0 || len(b.freed) != 1 || !slices.Equal(b.freed[0], want) || !strings.Contains(out, "20 MB freed") {
+			t.Errorf("%v: %d %q %q %v", args, code, out, errOut, b.freed)
+		}
+	}
+	if code, _, errOut := call("backup", "free", "--update", "--backup", "--yes"); code != 1 || !strings.Contains(errOut, "only one") {
+		t.Errorf("two: %d %q", code, errOut)
 	}
 }

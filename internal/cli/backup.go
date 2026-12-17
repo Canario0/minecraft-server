@@ -381,13 +381,13 @@ func (a *app) restoreAgreed(plan api.RestorePlan, given string, yes bool) (strin
 }
 
 func (a *app) backupFree() *cobra.Command {
-	var yes, forDelete, forBackup bool
-	var forRestore string
+	var yes, forDelete, forBackup, forUpdate bool
+	var forRestore, forUpgrade string
 	cmd := &cobra.Command{
 		Use: "free", Short: a.text.T("cli.backup_free"), Long: a.text.T("cli.backup_free_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			named := 0
-			for _, on := range []bool{forRestore != "", forDelete, forBackup} {
+			for _, on := range []bool{forRestore != "", forDelete, forBackup, forUpdate, forUpgrade != ""} {
 				if on {
 					named++
 				}
@@ -406,7 +406,7 @@ func (a *app) backupFree() *cobra.Command {
 			if !yes && !a.terminal() {
 				return fail("cli.needs_yes_backup")
 			}
-			offer, protect, err := planFree(ctx, c, forRestore, forDelete, forBackup)
+			offer, protect, err := planFree(ctx, c, forRestore, forUpgrade, forDelete, forBackup, forUpdate)
 			if err != nil {
 				return err
 			}
@@ -459,12 +459,14 @@ func (a *app) backupFree() *cobra.Command {
 	cmd.Flags().StringVar(&forRestore, "restore", "", a.text.T("cli.flag.free_restore"))
 	cmd.Flags().BoolVar(&forDelete, "delete-server", false, a.text.T("cli.flag.free_delete"))
 	cmd.Flags().BoolVar(&forBackup, "backup", false, a.text.T("cli.flag.free_backup"))
+	cmd.Flags().BoolVar(&forUpdate, "update", false, a.text.T("cli.flag.free_update"))
+	cmd.Flags().StringVar(&forUpgrade, "upgrade", "", a.text.T("cli.flag.free_upgrade"))
 	return cmd
 }
 
 // planFree asks the plan of the action that frees for, if one is named, for its offer of
 // room, and what freeing for it keeps.
-func planFree(ctx context.Context, c *api.Client, restore string, del, create bool) (*api.FreeOffer, []string, error) {
+func planFree(ctx context.Context, c *api.Client, restore, upgrade string, del, create, update bool) (*api.FreeOffer, []string, error) {
 	switch {
 	case restore != "":
 		p, err := c.RestorePlan(ctx, restore)
@@ -474,6 +476,12 @@ func planFree(ctx context.Context, c *api.Client, restore string, del, create bo
 		return p.Free, nil, err
 	case create:
 		p, err := c.BackupPlan(ctx)
+		return p.Free, nil, err
+	case update:
+		p, err := c.UpdatePlan(ctx, false, false)
+		return p.Free, nil, err
+	case upgrade != "":
+		p, err := c.UpgradePlan(ctx, upgrade, true) // only the room is asked; any version has one
 		return p.Free, nil, err
 	}
 	return nil, nil, nil

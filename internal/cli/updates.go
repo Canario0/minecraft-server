@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -280,4 +281,120 @@ func (a *app) hotfixChoice() string {
 		return "disable"
 	}
 	return ""
+}
+
+func (a *app) upgrade() *cobra.Command {
+	var check, list, unstable, now bool
+	var confirm string
+	cmd := &cobra.Command{
+		Use: "upgrade VERSION", Short: a.text.T("cli.upgrade"), Long: a.text.T("cli.upgrade_long"),
+		Args: func(_ *cobra.Command, args []string) error {
+			if list && len(args) > 0 || !list && len(args) != 1 {
+				return fail("cli.upgrade_args")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			if list {
+				return a.upgradeList(ctx, unstable)
+			}
+			r := api.UpgradeRequest{ID: api.NewID(), Version: args[0], Unstable: unstable, Now: now}
+			if check {
+				c, err := a.connect(ctx)
+				if err != nil {
+					return err
+				}
+				_, err = a.planUpgrade(ctx, c, r)
+				return err
+			}
+			ask := func(c *api.Client) error {
+				plan, err := a.planUpgrade(ctx, c, r)
+				if err != nil {
+					return err
+				}
+				r.Confirm, err = a.upgradeAgreed(plan, confirm)
+				return err
+			}
+			_, err := a.perform(ctx, r.ID, "", "--upgrade "+r.Version, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+				return c.Upgrade(ctx, r, on)
+			})
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&check, "check", false, a.text.T("cli.flag.upgrade_check"))
+	cmd.Flags().BoolVar(&list, "list", false, a.text.T("cli.flag.upgrade_list"))
+	cmd.Flags().StringVar(&confirm, "confirm", "", a.text.T("cli.flag.confirm_upgrade"))
+	cmd.Flags().BoolVar(&unstable, "unstable", false, a.text.T("cli.flag.unstable"))
+	cmd.Flags().BoolVar(&now, "now", false, a.text.T("cli.flag.now"))
+	return cmd
+}
+
+// upgradeList says the game versions that the loader has, and which one is installed.
+func (a *app) upgradeList(ctx context.Context, unstable bool) error {
+	c, err := a.connect(ctx)
+	if err != nil {
+		return err
+	}
+	st, err := c.Status(ctx)
+	if err != nil {
+		return err
+	}
+	if !st.Configured {
+		return fail("daemon.not_configured")
+	}
+	v, err := c.SetupVersions(ctx, st.Loader, unstable)
+	if err != nil {
+		return err
+	}
+	for _, version := range v.Versions {
+		if version == st.GameVersion {
+			version += "  " + a.text.T("cli.upgrade_installed")
+		}
+		a.line(version)
+	}
+	return nil
+}
+
+// planUpgrade shows what changing the game would do, or refuses if it cannot begin.
+func (a *app) planUpgrade(ctx context.Context, c *api.Client, r api.UpgradeRequest) (api.ChangePlan, error) {
+	plan, err := c.UpgradePlan(ctx, r.Version, r.Unstable)
+	if err != nil {
+		return plan, err
+	}
+	if len(plan.Problems) > 0 {
+		return plan, a.refuse(plan.Problems, plan.Free, "--upgrade "+r.Version)
+	}
+	a.showPlan(plan)
+	if plan.Unstable {
+		a.line("! " + a.text.T("cli.upgrade_unstable"))
+	}
+	if plan.Down {
+		a.line("! " + a.text.T("cli.upgrade_down"))
+	}
+	if plan.JavaFound {
+		a.line("  " + a.text.T("cli.upgrade_java", strconv.Itoa(plan.JavaMajor)))
+	} else {
+		missing := a.text.T("cli.upgrade_java_missing", strconv.Itoa(plan.JavaMajor))
+		if plan.JavaHint != "" {
+			missing += ": " + plan.JavaHint
+		}
+		a.line("! " + missing)
+	}
+	return plan, nil
+}
+
+// upgradeAgreed returns the version that the person typed, exactly, as the request's
+// Confirm. A yes never counts for changing the game.
+func (a *app) upgradeAgreed(plan api.ChangePlan, given string) (string, error) {
+	if given == "" && a.terminal() {
+		if plan.Players != nil {
+			a.line(present.Connected(a.text, plan.Players))
+		}
+		given = a.askExact("cli.upgrade_type", plan.Confirm)
+	}
+	if given != plan.Confirm {
+		return "", fail("cli.upgrade_needs_confirm", plan.Confirm)
+	}
+	return given, nil
 }

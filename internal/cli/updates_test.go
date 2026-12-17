@@ -2,6 +2,7 @@ package cli
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -239,5 +240,129 @@ func TestUpdatesBusyKeepsEachLine(t *testing.T) {
 	_, _, errOut := call("updates", "apply", "--yes")
 	if strings.Count(errOut, "Error: ") != 2 || !strings.Contains(errOut, "it should end around 16:40 (in about 10 min)") {
 		t.Errorf("%q", errOut)
+	}
+}
+
+// upgrading is a service that has the game at 26.2 and a plan to any version.
+func upgrading() (*fakeBackend, *atomic.Value) {
+	game := new(atomic.Value)
+	game.Store("26.2")
+	b := &fakeBackend{
+		status: func() api.Status {
+			return api.Status{Configured: true, Loader: "fabric", GameVersion: game.Load().(string)}
+		},
+		upgradePlan: func(version string, unstable bool) api.ChangePlan {
+			return api.ChangePlan{
+				Kind: "upgrade", From: game.Load().(string), To: version, Loader: "fabric", Confirm: version, Down: version < game.Load().(string),
+				Off:       []state.Jar{{File: "easyauth.jar", Name: "EasyAuth", Why: "no_version"}},
+				Unchecked: []state.Jar{{File: "own.jar", Name: "own", Why: "not_on_modrinth"}},
+				JavaMajor: 25, JavaFound: true, Players: &api.Players{Online: 2, Max: 20},
+			}
+		},
+		upgrade: func(r api.UpgradeRequest) error { game.Store(r.Version); return nil },
+	}
+	return b, game
+}
+
+func TestUpgradeCheck(t *testing.T) {
+	b, _ := upgrading()
+	serve(t, place(t), b)
+	code, out, errOut := call("upgrade", "--check", "26.3")
+	if code != 0 || errOut != "" || b.upgrading != nil {
+		t.Fatalf("%d %q %q %v", code, out, errOut, b.upgrading)
+	}
+	for _, w := range []string{"game 26.2 → 26.3", "turned off: EasyAuth (no version for the game)", "not on Modrinth: own.jar", "Java 25"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("no %q in %q", w, out)
+		}
+	}
+	if strings.Contains(out, "may break the world") {
+		t.Errorf("not older: %q", out)
+	}
+	_, out, _ = call("upgrade", "--check", "26.1")
+	if !strings.Contains(out, "older version: Minecraft may not start, or may break the world") {
+		t.Errorf("older: %q", out)
+	}
+	t.Setenv("LC_ALL", "es")
+	if _, out, _ = call("upgrade", "--check", "26.3"); !strings.Contains(out, "Java 25") || !strings.Contains(out, "juego 26.2 → 26.3") {
+		t.Errorf("es: %q", out)
+	}
+}
+
+func TestUpgradeNeedsConfirm(t *testing.T) {
+	b, game := upgrading()
+	serve(t, place(t), b)
+	cases := map[string]func() (int, string, string){
+		"no terminal":   func() (int, string, string) { return call("upgrade", "26.3") },
+		"wrong":         func() (int, string, string) { return call("upgrade", "26.3", "--confirm", "26.1") },
+		"space":         func() (int, string, string) { return call("upgrade", "26.3", "--confirm", "26.3 ") },
+		"typed space":   func() (int, string, string) { return typing("26.3 \n", "upgrade", "26.3") },
+		"typed nothing": func() (int, string, string) { return typing("\n", "upgrade", "26.3") },
+		"yes":           func() (int, string, string) { return call("upgrade", "26.3", "--yes") },
+	}
+	for name, run := range cases {
+		code, _, errOut := run()
+		if code != 1 || len(b.upgrading) != 0 || game.Load() != "26.2" {
+			t.Errorf("%s: %d %q %v", name, code, errOut, b.upgrading)
+		}
+		want := "--confirm 26.3"
+		if name == "yes" {
+			want = "is not an option"
+		}
+		if !strings.Contains(errOut, want) {
+			t.Errorf("%s: no %q in %q", name, want, errOut)
+		}
+	}
+}
+
+func TestUpgradeRuns(t *testing.T) {
+	b, game := upgrading()
+	serve(t, place(t), b)
+	if code, out, errOut := call("upgrade", "26.3", "--confirm", "26.3", "--now"); code != 0 || len(b.upgrading) != 1 || game.Load() != "26.3" {
+		t.Fatalf("%d %q %q %v", code, out, errOut, b.upgrading)
+	}
+	if r := b.upgrading[0]; r.Version != "26.3" || r.Confirm != "26.3" || !r.Now || r.Unstable || r.ID == "" {
+		t.Errorf("%+v", r)
+	}
+	if _, out, _ := call("status"); !strings.Contains(out, "26.3") {
+		t.Errorf("status: %q", out)
+	}
+	code, out, errOut := typing("26.2\n", "upgrade", "26.2", "--unstable")
+	if code != 0 || len(b.upgrading) != 2 || !b.upgrading[1].Unstable || !strings.Contains(out, "type its version, 26.2") || !strings.Contains(out, "older version") {
+		t.Errorf("typed: %d %q %q %v", code, out, errOut, b.upgrading)
+	}
+}
+
+func TestUpgradeList(t *testing.T) {
+	b, _ := upgrading()
+	serve(t, place(t), b)
+	code, out, errOut := call("upgrade", "--list")
+	if code != 0 || errOut != "" || out != "26.3\n26.2  (installed)\n" {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if _, out, _ = call("upgrade", "--list", "--unstable"); out != "26.4-rc-1\n26.3\n26.2  (installed)\n" {
+		t.Errorf("unstable: %q", out)
+	}
+	if code, _, errOut = call("upgrade", "--list", "26.3"); code != 1 || errOut == "" {
+		t.Errorf("list with a version: %d %q", code, errOut)
+	}
+	if code, _, errOut = call("upgrade"); code != 1 || errOut == "" {
+		t.Errorf("no version: %d %q", code, errOut)
+	}
+}
+
+func TestUpgradeNoSpace(t *testing.T) {
+	b, _ := upgrading()
+	free := &api.FreeOffer{IDs: []string{backupID(8)}, Bytes: 3 << 30}
+	base := b.upgradePlan
+	b.upgradePlan = func(v string, u bool) api.ChangePlan {
+		p := base(v, u)
+		p.Problems, p.Free = []i18n.Message{msg("update.no_space", "/srv", "9 GB", "1 GB", "2 GB")}, free
+		return p
+	}
+	serve(t, place(t), b)
+	code, _, errOut := call("upgrade", "26.3", "--confirm", "26.3")
+	if hint := "You can free 3 GB with: mcsctl backup free --upgrade 26.3\n"; code != 1 || !strings.HasSuffix(errOut, hint) || len(b.upgrading) != 0 {
+		t.Errorf("%d %q", code, errOut)
 	}
 }
