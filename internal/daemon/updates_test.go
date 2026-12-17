@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -371,4 +372,56 @@ func TestUpdatesWithoutServer(t *testing.T) {
 	if st := r.status(); st.Updates != nil {
 		t.Errorf("status says %+v", st.Updates)
 	}
+}
+
+// A mod that a change of the game turned off is offered again once a version for the
+// new game is published, and is placed on, as any other.
+func TestReenableWhenAVersionComes(t *testing.T) {
+	t.Parallel()
+	m, r, s := withAllUpdates(t)
+	m.world("a")
+	m.fakeGame("26.3.1")
+	_, err := r.apply(api.ApplyRequest{Game: "26.3.1", DisableMissing: true})
+	must(t, err)
+	easyauth3 := modVersion("EaSy0003", "aZj58GfX", "EasyAuth", "3.0.0", 3, "26.3.1")
+	s.Set(lithium1, lithium2, lithium3, easyauth1, easyauth2, easyauth3, luckperms)
+
+	eventually(t, "the look of the change ends", func() bool { return r.d.checkMu.TryLock() })
+	r.d.checkMu.Unlock()
+	u, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	want := state.ModUpdate{File: "easyauth.jar.disabled", Project: "aZj58GfX", Name: "EasyAuth", From: "1.0.0", To: "3.0.0", Reenable: true}
+	if u.Found == nil || !slices.Contains(u.Found.Mods, want) {
+		t.Fatalf("found %s", jsonText(u.Found))
+	}
+	_, err = r.apply(api.ApplyRequest{})
+	must(t, err)
+	if got, want := m.mods(), []string{"EaSy0003.jar", "LiTh0003.jar", "own.jar"}; !slices.Equal(got, want) {
+		t.Errorf("mods %q, want %q", got, want)
+	}
+	if got := m.state().Get().Updates.ByChange; len(got) != 0 {
+		t.Errorf("by change %q", got)
+	}
+	m.changed()
+}
+
+// A jar that its owner turned off is not offered as turned off by a change.
+func TestOwnerDisabledIsNotReenabled(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	dir := filepath.Join(m.p.ServerDir, "mods")
+	must(t, os.Rename(filepath.Join(dir, "lithium.jar"), filepath.Join(dir, "foo.jar.disabled")))
+	u, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	if u.Found == nil || !slices.ContainsFunc(u.Found.Mods, func(v state.ModUpdate) bool {
+		return v.File == "foo.jar.disabled" && v.To == "0.15.0" && !v.Reenable && v.Disabled
+	}) {
+		t.Fatalf("found %s", jsonText(u.Found))
+	}
+	_, err = r.apply(api.ApplyRequest{})
+	must(t, err)
+	if got, want := m.mods(), []string{"LiTh0002.jar.disabled", "easyauth.jar", "own.jar"}; !slices.Equal(got, want) {
+		t.Errorf("mods %q, want %q", got, want)
+	}
+	m.changed()
 }
