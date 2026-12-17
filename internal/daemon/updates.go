@@ -64,6 +64,7 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 		return api.Fail(http.StatusConflict, "update.checking")
 	}
 	defer d.checkMu.Unlock()
+	forgotten := d.forgotten.Load() // first: a change may end before the next line
 	if err := d.notChanging(); err != nil {
 		return err
 	}
@@ -76,13 +77,20 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 		return err
 	}
 	now := d.o.now()
+	stale := false
 	saved := d.state.Update(func(s *state.State) {
+		if stale = d.forgotten.Load() != forgotten; stale {
+			return
+		}
 		if err != nil {
 			s.Updates.CheckFailed = &state.Failure{At: now, Reason: api.Messages(err)}
 			return
 		}
 		s.Updates.Checked, s.Updates.Found, s.Updates.CheckFailed = now, &found, nil
 	})
+	if stale {
+		return api.Fail(http.StatusConflict, "update.changed")
+	}
 	if err != nil {
 		d.log.Printf("cannot look for updates: %s", logs.Sanitize(english(err)))
 		return err
@@ -102,13 +110,12 @@ func (d *daemon) notChanging() error {
 	return nil
 }
 
-// forgetUpdates drops what was found for files of the server that go; a look in
-// progress cannot save over it, since it holds checkMu until it has saved.
+// forgetUpdates drops, with update, what was found for files of the server that go. A
+// look in progress then saves nothing.
 func (d *daemon) forgetUpdates(update func(*state.State)) error {
-	d.checkMu.Lock()
-	defer d.checkMu.Unlock()
 	return d.state.Update(func(s *state.State) {
 		s.Updates.Found, s.Updates.Checked, s.Updates.CheckFailed, s.Updates.Held = nil, time.Time{}, nil, nil
+		d.forgotten.Add(1)
 		update(s)
 	})
 }

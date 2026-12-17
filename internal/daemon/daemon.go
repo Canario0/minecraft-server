@@ -219,7 +219,8 @@ type daemon struct {
 	// backupWait is when an automatic backup may be tried again, when the state could not be saved.
 	backupWait atomic.Pointer[time.Time]
 
-	checkMu sync.Mutex // one look for updates at a time
+	checkMu   sync.Mutex    // one look for updates at a time
+	forgotten atomic.Uint64 // how many times what was found has been forgotten
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }

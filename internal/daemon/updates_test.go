@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,7 +17,6 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -254,21 +254,57 @@ func TestChangeDuringTheCheck(t *testing.T) {
 	m := newMachine(t)
 	m.modrinth(lithium1, lithium2)
 	var d atomic.Pointer[daemon]
-	var op *operation
+	type began struct {
+		op  *operation
+		err error
+	}
+	ops := make(chan began, 1)
 	m.o.modrinth = hooked{m.o.modrinth.(*mods.Client), func() {
-		var err error
-		op, err = d.Load().ops.begin(opRestore, asker{})
-		must(t, err)
+		op, err := d.Load().ops.begin(opRestore, asker{})
+		ops <- began{op, err}
 	}}
 	r := m.stoppedServer()
 	d.Store(r.d)
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
 	_, err := r.CheckUpdates(t.Context())
 	wantKey(t, err, "daemon.busy_restore")
-	r.d.ops.end(op)
+	b := <-ops
+	must(t, b.err)
+	r.d.ops.end(b.op)
 	if u := m.state().Get().Updates; u.Found != nil || u.CheckFailed != nil {
 		t.Errorf("saved %s", jsonText(u))
 	}
+}
+
+// A restore never waits for a look in progress, which then saves nothing.
+func TestRestoreDoesNotWaitForTheCheck(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2)
+	var rp atomic.Pointer[running]
+	var id atomic.Value
+	restored := make(chan error, 1)
+	m.o.modrinth = hooked{m.o.modrinth.(*mods.Client), func() {
+		done := make(chan error, 1)
+		go func() {
+			_, err := rp.Load().restore(api.RestoreRequest{Backup: id.Load().(string), Now: true})
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			restored <- err
+		case <-time.After(patience):
+			restored <- errors.New("the restore waits for the look")
+		}
+	}}
+	r, backup, _, _ := m.restorable()
+	rp.Store(r)
+	id.Store(backup)
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	_, err := r.CheckUpdates(t.Context())
+	must(t, <-restored)
+	wantKey(t, err, "update.changed")
+	forgotten(t, m)
 }
 
 // what was found before, to be forgotten.

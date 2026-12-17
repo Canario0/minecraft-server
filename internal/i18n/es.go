@@ -838,6 +838,7 @@ var es = map[string]string{
 	"daemon.busy_delete":    "se está borrando el servidor; inténtalo cuando acabe",
 	"daemon.busy_update":    "se está actualizando el servidor; inténtalo cuando acabe",
 	"daemon.busy_upgrade":   "se está cambiando la versión del juego; inténtalo cuando acabe",
+	"update.changed":        "los ficheros del servidor cambiaron mientras se buscaban actualizaciones; vuelve a buscar",
 	"update.checking":       "ya se están buscando actualizaciones; inténtalo cuando acabe",
 	"game.delete":           "El servidor se parará en %s para borrarlo",
 	"game.delete_now":       "El servidor se para ahora para borrarlo",
