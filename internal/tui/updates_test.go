@@ -6,9 +6,6 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/colorprofile"
-
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -373,7 +370,127 @@ func TestUpdatesTabFits(t *testing.T) {
 	if text := r.plain(); !strings.Contains(text, "[ Check now ]") {
 		t.Errorf("without colours the focus is not seen\n%s", text)
 	}
-	r.send(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+}
+
+// hotfixOnly is a service that found only a hotfix: a plan without it has nothing to do,
+// as the service says. missing are the mods that lack it.
+func hotfixOnly(missing []state.Jar) *service {
+	s := newService()
+	s.updates().u = api.Updates{Checked: time.Now(), Found: &state.Found{Game: "26.3", Hotfix: &state.Hotfix{Version: "26.3.1", Missing: missing}}}
+	s.updates().plan = func(hotfix, disable bool) api.ChangePlan {
+		p := api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", JavaFound: true, Hotfix: &state.Hotfix{Version: "26.3.1", Missing: missing}}
+		switch {
+		case !hotfix:
+			p.Problems = []i18n.Message{msg("update.nothing")}
+		case disable:
+			p.To, p.Off = "26.3.1", missing
+		default:
+			p.To = "26.3.1"
+		}
+		return p
+	}
+	return s
+}
+
+// A hotfix alone is an update too, as on Vanilla, where it is the only kind there is.
+func TestUpdatesHotfixOnly(t *testing.T) {
+	t.Parallel()
+	s := hotfixOnly(nil)
+	r := inUpdates(t, s, "en", 80, 24)
+	r.keys("right", "enter")
+	r.opened("game 26.3 → 26.3.1")
+	r.press("Apply")
+	r.until("the request", func() bool { return len(s.seenUpdates().applied) == 1 })
+	if got := s.seenUpdates().applied[0]; got.Game != "26.3.1" || got.DisableMissing {
+		t.Errorf("applied %+v", got)
+	}
+
+	s = hotfixOnly([]state.Jar{{File: "iris.jar", Name: "Iris", Why: "no_version"}})
+	r = inUpdates(t, s, "en", 80, 24)
+	r.keys("right", "enter")
+	r.opened("Some mods have no version for the hotfix 26.3.1")
+	if labels := r.labels(); slices.Contains(labels, "Wait for them") { // there is nothing else to apply
+		t.Errorf("it offers %q", labels)
+	}
+	r.press("Turn them off")
+	r.opened("turned off: Iris")
+	r.press("Apply")
+	r.until("the request", func() bool { return len(s.seenUpdates().applied) == 1 })
+	if got := s.seenUpdates().applied[0]; got.Game != "26.3.1" || !got.DisableMissing {
+		t.Errorf("applied %+v", got)
+	}
+}
+
+// labels are those of the buttons of the pop-up.
+func (r *rig) labels() (all []string) {
+	for _, b := range r.m.popup.dialog.sheet(r.m).buttons {
+		all = append(all, b.label)
+	}
+	return all
+}
+
+// Where there is little room, what goes is never the change of the game version.
+func TestUpdatesSayTheGameChangesAt40x10(t *testing.T) {
+	t.Parallel()
+	for _, missing := range [][]state.Jar{nil, {{File: "iris.jar", Name: "Iris", Why: "no_version"}}} {
+		s := hotfixOnly(missing)
+		s.updates().u.Found.Mods = someUpdates().Found.Mods
+		inner := s.updates().plan
+		s.updates().plan = func(hotfix, disable bool) api.ChangePlan {
+			p := inner(hotfix, disable)
+			p.Problems, p.Mods, p.LoaderFrom, p.LoaderTo = nil, someUpdates().Found.Mods, "0.16.0", "0.17.0"
+			return p
+		}
+		r := inUpdates(t, s, "en", 40, 10)
+		r.keys("right", "enter")
+		r.until("the window", func() bool { _, ok := r.m.popup.dialog.(*planning); return !ok })
+		r.shows("26.3.1")
+		r.fits(40, 10)
+	}
+}
+
+// A plan that comes after its window was closed opens nothing: not over another window.
+func TestALatePlanOpensNothing(t *testing.T) {
+	t.Parallel()
+	s := hotfixOnly(nil)
+	r := inUpdates(t, s, "en", 80, 24)
+	r.keys("ctrl+s")
+	r.until("the menu", func() bool { return r.m.popup != nil })
+	menu := r.m.popup.dialog
+	plan, _ := s.UpdatePlan(t.Context(), false, false)
+	r.done(func() { r.send(plannedMsg{p: &planning{change: &gameChange{}}, change: plan}) })
+	if r.m.popup == nil || r.m.popup.dialog != menu || len(s.seenUpdates().plans) != 1 {
+		t.Errorf("the pop-up is %T, plans %v", r.m.popup, s.seenUpdates().plans)
+	}
+}
+
+// The versions shown are those of the last question: an older answer is let go, and while
+// the new one comes none can be chosen.
+func TestVersionPickTakesTheLastAnswer(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	tests := make(chan struct{})
+	s.versions = func(loader string, unstable bool) (api.SetupVersions, error) {
+		if unstable {
+			<-tests
+		}
+		return api.SetupVersions{Loader: loader, Versions: usualOptions(loader, unstable).Versions}, nil
+	}
+	r := inUpdates(t, s, "en", 80, 24)
+	r.keys("right", "enter")
+	r.opened("Change version", "26.2")
+	d := r.m.popup.dialog.(*versionPick)
+	r.press("Include test versions")
+	r.until("it asks", func() bool { return d.asking })
+	if labels := r.labels(); slices.Contains(labels, "26.2") {
+		t.Errorf("the old list can be chosen: %q", labels)
+	}
+	r.send(pickedMsg{d: d, seq: d.seq - 1, v: api.SetupVersions{Versions: []string{"9.9"}}})
+	if labels := r.labels(); slices.Contains(labels, "9.9") || !d.asking {
+		t.Errorf("an older answer is taken: %q", labels)
+	}
+	close(tests)
+	r.shows("26.4-rc-1")
 }
 
 func TestSummaryShowsUpdates(t *testing.T) {
@@ -384,6 +501,9 @@ func TestSummaryShowsUpdates(t *testing.T) {
 	r.shows("Updates     2 mods, loader 0.17.0, game hotfix 26.3.1")
 	s.change(func() { s.st.Updates = &api.UpdatesBrief{Checked: time.Now()} })
 	r.shows("Everything is up to date.")
+	s.change(func() { s.st.Updates = &api.UpdatesBrief{Checked: time.Now(), Failed: true} })
+	r.shows("The last look failed")
+	r.hides("up to date")
 	es := newService()
 	es.st.Updates = &api.UpdatesBrief{Mods: 1}
 	newRig(t, es, "es", 80, 24).shows("Novedades   1 mod")

@@ -302,10 +302,10 @@ func unchecked(in mods.Input, us []mods.Unchecked) []state.Jar {
 
 // updatesBrief is what the status says of u, or nil before the first look.
 func updatesBrief(u state.Updates) *api.UpdatesBrief {
-	if u.Found == nil && u.Checked.IsZero() {
+	if u.Found == nil && u.Checked.IsZero() && u.CheckFailed == nil {
 		return nil
 	}
-	b := &api.UpdatesBrief{Checked: u.Checked}
+	b := &api.UpdatesBrief{Checked: u.Checked, Failed: u.CheckFailed != nil}
 	if f := u.Found; f != nil {
 		b.Mods, b.Loader, b.Hotfix = len(f.Mods), stepTo(f.Loader), hotfixVersion(f.Hotfix)
 	}

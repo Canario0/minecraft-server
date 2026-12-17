@@ -396,6 +396,7 @@ type UpdatesBrief struct {
 	Loader  string    `json:"loader,omitempty"`
 	Hotfix  string    `json:"hotfix,omitempty"`
 	Checked time.Time `json:"checked,omitzero"`
+	Failed  bool      `json:"failed,omitempty"` // the last look failed
 }
 
 type BackupBrief struct {

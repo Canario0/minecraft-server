@@ -356,26 +356,31 @@ func (p *planning) gotChange(m *model, msg plannedMsg) tea.Cmd {
 			free = offer
 		}
 	}
+	// As in the command line, the hotfix is chosen before the problems: without it, an
+	// update that is only the hotfix has nothing to do.
 	switch h := plan.Hotfix; {
-	case len(problems) > 0:
-		p.then = &blocked{title: c.title(m), problems: problems, free: free, again: p}
 	case c.version == "" && c.game == "" && h != nil && len(h.Missing) == 0:
+		if !m.popupIs(p) { // closed meanwhile: nobody asks for it any more
+			return nil
+		}
 		return m.plan(&planning{change: &gameChange{game: h.Version}})
 	case c.version == "" && c.game == "" && h != nil:
 		p.then = &hotfixAsk{plan: plan}
+	case len(problems) > 0:
+		p.then = &blocked{title: c.title(m), problems: problems, free: free, again: p}
 	default:
 		p.then = &changeDialog{c: *c, plan: plan}
 	}
 	return nil
 }
 
-// planText is what a change would do, and what it warns of: what it does can be left out
-// where there is no room.
+// planText is what a change would do, and what it warns of. Where there is no room, what
+// it does is left out, but for the change of the game version, which comes first.
 func (m *model) planText(plan api.ChangePlan) []para {
 	var text []para
 	lines, warnings := present.PlanLines(m.p, plan)
-	for _, l := range lines {
-		text = append(text, para{mark: "·", text: plain(l), spare: true})
+	for i, l := range lines {
+		text = append(text, para{mark: "·", text: plain(l), spare: i > 0 || plan.To == plan.From})
 	}
 	for _, w := range warnings {
 		text = append(text, para{mark: m.look.yellow.Render("!"), text: sentence(plain(w))})
@@ -391,18 +396,18 @@ func (d *hotfixAsk) next(*model) dialog { return d }
 
 func (d *hotfixAsk) sheet(m *model) sheet {
 	s := sheet{title: m.p.T("tui.update.title"), danger: true, players: true}
-	s.text = append(m.planText(d.plan), para{}, para{text: m.p.T("tui.update.hotfix_ask")})
+	s.text = append(m.planText(d.plan), para{}, para{text: m.p.T("tui.update.hotfix_ask", plain(d.plan.Hotfix.Version))})
 	who, known := m.whoLeaves()
 	s.text = append(s.text, spared(who)...)
 	s.id = "hotfix\x00" + known
 	version := d.plan.Hotfix.Version
-	s.buttons = []button{
-		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-		{label: m.p.T("tui.update.wait"), danger: true, press: func(m *model) tea.Cmd { return m.apply(gameChange{}) }},
-		{label: m.p.T("tui.update.disable"), press: func(m *model) tea.Cmd {
-			return m.plan(&planning{change: &gameChange{game: version, disable: true}})
-		}},
+	s.buttons = []button{{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }}}
+	if len(d.plan.Problems) == 0 { // the rest can be applied without the hotfix
+		s.buttons = append(s.buttons, button{label: m.p.T("tui.update.wait"), danger: true, press: func(m *model) tea.Cmd { return m.apply(gameChange{}) }})
 	}
+	s.buttons = append(s.buttons, button{label: m.p.T("tui.update.disable"), press: func(m *model) tea.Cmd {
+		return m.plan(&planning{change: &gameChange{game: version, disable: true}})
+	}})
 	return s
 }
 
@@ -481,29 +486,31 @@ func (m *model) upgrade(c gameChange, typed string) tea.Cmd {
 type versionPick struct {
 	unstable bool
 	asking   bool
+	seq      int // of the last question: only its answer counts
 	err      error
 	versions []string // newest first, without the installed one
 	from     int      // the first one shown
 }
 
 type pickedMsg struct {
-	d        *versionPick
-	unstable bool
-	v        api.SetupVersions
-	err      error
+	d   *versionPick
+	seq int
+	v   api.SetupVersions
+	err error
 }
 
 func (d *versionPick) ask(m *model) tea.Cmd {
+	d.seq++
 	d.asking = true
-	b, loader, unstable := m.b, m.st.Loader, d.unstable
+	b, loader, unstable, seq := m.b, m.st.Loader, d.unstable, d.seq
 	return m.inServiceFor(loaderCalls*m.t.call, func(ctx context.Context) tea.Msg {
 		v, err := b.SetupVersions(ctx, loader, unstable)
-		return pickedMsg{d, unstable, v, err}
+		return pickedMsg{d: d, seq: seq, v: v, err: err}
 	})
 }
 
 func (d *versionPick) got(m *model, msg pickedMsg) {
-	if msg.unstable != d.unstable {
+	if msg.seq != d.seq {
 		return
 	}
 	d.asking, d.err, d.from, d.versions = false, msg.err, 0, nil
@@ -532,7 +539,10 @@ func (d *versionPick) sheet(m *model) sheet {
 		s.text = append(s.text, para{text: m.p.T("tui.upgrade.none"), style: m.look.dim.Render}, para{})
 	}
 	s.buttons = []button{closing(m)}
-	if d.from > 0 {
+	if d.asking { // the list shown is not the one asked for
+		page = 0
+	}
+	if d.from > 0 && !d.asking {
 		s.buttons = append(s.buttons, button{label: m.p.T("tui.upgrade.newer"), press: func(*model) tea.Cmd {
 			d.from = max(0, d.from-page)
 			return nil
@@ -543,7 +553,7 @@ func (d *versionPick) sheet(m *model) sheet {
 			return m.plan(&planning{change: &gameChange{version: v, unstable: d.unstable}})
 		}})
 	}
-	if d.from+page < len(d.versions) {
+	if d.from+page < len(d.versions) && !d.asking {
 		s.buttons = append(s.buttons, button{label: m.p.T("tui.upgrade.older"), press: func(*model) tea.Cmd {
 			d.from += page
 			return nil

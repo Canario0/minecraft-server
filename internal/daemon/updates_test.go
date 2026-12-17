@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -424,4 +425,18 @@ func TestOwnerDisabledIsNotReenabled(t *testing.T) {
 		t.Errorf("mods %q, want %q", got, want)
 	}
 	m.changed()
+}
+
+// The status says that the last look failed, also before any look has worked.
+func TestBriefSaysTheLookFailed(t *testing.T) {
+	t.Parallel()
+	failed := &state.Failure{At: time.Now(), Reason: []i18n.Message{{Key: "fetch.no_host", Args: []string{"x"}}}}
+	for _, u := range []state.Updates{{CheckFailed: failed}, {Checked: time.Now(), CheckFailed: failed}} {
+		if b := updatesBrief(u); b == nil || !b.Failed {
+			t.Errorf("%+v says %+v", u, b)
+		}
+	}
+	if b := updatesBrief(state.Updates{Checked: time.Now()}); b == nil || b.Failed {
+		t.Errorf("a look that worked says %+v", b)
+	}
 }

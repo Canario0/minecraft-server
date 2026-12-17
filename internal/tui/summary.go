@@ -107,7 +107,12 @@ func (m *model) head(b *block, w int) {
 // updatesText is what the last look for updates found, in short.
 func (m *model) updatesText(u api.UpdatesBrief) string {
 	found := present.UpdatesFound(m.p, u)
-	if len(found) == 0 {
+	switch {
+	case u.Failed && len(found) == 0:
+		return m.p.T("tui.updates.failed")
+	case u.Failed:
+		return plain(strings.Join(found, ", ")) + "; " + m.p.T("tui.updates.failed_too")
+	case len(found) == 0:
 		return m.p.T("cli.updates_none")
 	}
 	return plain(strings.Join(found, ", "))
