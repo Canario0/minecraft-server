@@ -728,7 +728,7 @@ var es = map[string]string{
 	"tui.setup.test_yes":            "Usarla",
 	"tui.setup.memory":              "Memoria",
 	"tui.setup.memory.ask":          "¿Cuánta memoria puede usar el servidor?",
-	"tui.setup.memory.machine":      "Tu máquina tiene %s GB. Dejamos 2 GB para el sistema.",
+	"tui.setup.memory.machine":      "Tu máquina tiene %s. Dejamos 2 GB para el sistema.",
 	"tui.setup.memory.unknown":      "No se sabe cuánta memoria tiene esta máquina.",
 	"tui.setup.access":              "Acceso",
 	"tui.setup.access.ask":          "¿Quién puede entrar?",

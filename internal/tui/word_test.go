@@ -572,3 +572,15 @@ func TestBackupMenuFitsWhateverDayTheBackupWas(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupMachineMemoryIsNeverMoreThanItHas(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string]string{"en": "has 7.9 GB.", "es": "tiene 7,9 GB."} {
+		m := newModel(t.Context(), newService(), i18n.New(lang), true)
+		m.ob = &onboardingScreen{base: &api.SetupOptions{MemoryTotal: 8<<30 - 1}, memory: 1}
+		b := m.memoryStep(80)
+		if text := strings.Join(b.rows, " "); !strings.Contains(text, want) {
+			t.Errorf("%s: no %q in %q", lang, want, text)
+		}
+	}
+}

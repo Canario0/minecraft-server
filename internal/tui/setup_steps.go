@@ -12,6 +12,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
 
@@ -635,7 +636,7 @@ func (m *model) memoryStep(w int) (b block) {
 	b.add("")
 	text := m.p.T("tui.setup.memory.unknown")
 	if o.base != nil && o.base.MemoryTotal > 0 {
-		text = m.p.T("tui.setup.memory.machine", present.Gigabytes(m.p, o.base.MemoryTotal-o.base.MemoryTotal%(1<<30/10)))
+		text = m.p.T("tui.setup.memory.machine", m.p.Bytes(i18n.RoundedDown(o.base.MemoryTotal)))
 	}
 	value := strconv.Itoa(o.memory) + unit
 	for i, row := range wrap(text, max(1, w-4-width(value)-3)) {

@@ -181,7 +181,7 @@ func (i Item) Check(value string, memory uint64) error {
 			return fail("config.bad_memory", i.Key)
 		}
 		if memory > 0 && !fits(value, memory) {
-			return fail("settings.too_much_memory", i.Key, value, i18n.Size(int64(memory-memory%tenthGB)))
+			return fail("settings.too_much_memory", i.Key, value, i18n.Size(i18n.RoundedDown(memory)))
 		}
 	}
 	if i.File == Config {
@@ -189,10 +189,6 @@ func (i Item) Check(value string, memory uint64) error {
 	}
 	return nil
 }
-
-// tenthGB is the precision of the machine memory in the message: rounded down, so that
-// what is shown is never as much as what was refused.
-const tenthGB = 1 << 30 / 10
 
 // fits reports whether the valid memory size s is at most total bytes.
 func fits(s string, total uint64) bool {
