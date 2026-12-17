@@ -477,7 +477,11 @@ func (s *service) UpdatePlan(ctx context.Context, hotfix, disable bool) (api.Cha
 
 func (s *service) ApplyUpdates(ctx context.Context, r api.ApplyRequest, _ func(api.Progress)) error {
 	s.change(func() { f := s.updates(); f.applied = append(f.applied, r) })
-	return s.do(ctx, "update")
+	if err := s.do(ctx, "update"); err != nil {
+		return err
+	}
+	s.change(func() { s.updates().u.Found = nil })
+	return nil
 }
 
 func (s *service) UpgradePlan(ctx context.Context, version string, unstable bool) (api.ChangePlan, error) {

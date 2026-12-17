@@ -525,3 +525,73 @@ func TestSummaryShowsUpdates(t *testing.T) {
 	es.st.Updates = &api.UpdatesBrief{Mods: 1}
 	newRig(t, es, "es", 80, 24).shows("Novedades   1 mod")
 }
+
+// Enter on Cancel applies nothing; Apply runs to the end and the list empties.
+func TestApplyDialog(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.updates().u = oneMod()
+	s.updates().plan = func(bool, bool) api.ChangePlan {
+		return api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Mods: oneMod().Found.Mods, JavaFound: true}
+	}
+	r := inUpdates(t, s, "en", 80, 24)
+	r.keys("right", "enter")
+	r.opened("Apply the updates", "Lithium 0.14.0 → 0.15.0")
+	r.keys("enter")
+	r.hides("Apply the updates")
+	if got := s.seenUpdates().applied; len(got) != 0 {
+		t.Fatalf("Cancel applied %+v", got)
+	}
+	r.pass(time.Second)
+	r.keys("enter")
+	r.opened("Apply the updates")
+	r.press("Apply")
+	r.shows("Done.", "Everything is up to date.")
+	r.hides("Lithium")
+}
+
+// No letter chooses in the question about the hotfix; only the buttons do.
+func TestApplyHotfixChoice(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.updates().u = oneMod()
+	s.updates().plan = func(hotfix, disable bool) api.ChangePlan {
+		return api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Mods: oneMod().Found.Mods, JavaFound: true,
+			Hotfix: &state.Hotfix{Version: "26.3.1", Missing: []state.Jar{{File: "iris.jar", Name: "Iris", Why: "no_version"}}}}
+	}
+	r := inUpdates(t, s, "en", 80, 24)
+	r.keys("right", "enter")
+	r.opened("Some mods have no version for the hotfix")
+	for _, c := range "abcdefghijklmnopqrstuvwxyzAWDYN0123456789 " {
+		r.keys(string(c))
+	}
+	r.pass(time.Second)
+	if len(s.seenUpdates().applied) != 0 || r.m.popup == nil {
+		t.Fatalf("a letter chose: applied %+v\n%s", s.seenUpdates().applied, r.plain())
+	}
+	r.keys("enter")
+	r.hides("Some mods have no version for the hotfix")
+	if got := s.seenUpdates().applied; len(got) != 0 {
+		t.Fatalf("Cancel applied %+v", got)
+	}
+}
+
+// Problems in the plan block it with the reason, and nothing is applied.
+func TestApplyBlocked(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.updates().u = oneMod()
+	s.updates().plan = func(bool, bool) api.ChangePlan {
+		return api.ChangePlan{Problems: []i18n.Message{msg("update.no_space", "/srv", "2 GB", "1 GB", "1 GB")}}
+	}
+	r := inUpdates(t, s, "en", 80, 24)
+	r.keys("right", "enter")
+	r.opened("There is not enough room in /srv for the update")
+	if strings.Contains(r.plain(), "Delete old backups…") {
+		t.Fatalf("offers to free room that is not there\n%s", r.plain())
+	}
+	r.keys("enter")
+	if got := s.seenUpdates().applied; len(got) != 0 {
+		t.Fatalf("applied %+v", got)
+	}
+}
