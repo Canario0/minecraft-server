@@ -203,14 +203,14 @@ func TestBackupsTab80x24(t *testing.T) {
 	r.shows("Backups · /var/lib/mcsctl/backups", "Temporary", "deleted by themselves · 821 MB", "Permanent", "only you delete them · 401 MB",
 		"automatic", "412 MB", "manual", "26.2 (other)", "✓ verified", "Every 1 d · 3 temporary kept")
 	rows := strings.Split(r.text(), "\n")
-	if tabs := rows[0]; !strings.Contains(tabs, "3 Backups") || !strings.Contains(tabs, "4 Settings") {
+	if tabs := rows[0]; !strings.Contains(tabs, "3 Backups") || !strings.Contains(tabs, "4 Updates") || !strings.Contains(tabs, "5 Settings") {
 		t.Errorf("the tabs: %q", tabs)
 	}
 	r.fits(80, 24)
-	r.keys("4")
+	r.keys("5")
 	r.shows("Memory")
 	if r.m.screen != settingsTab {
-		t.Errorf("4 opens %v", r.m.screen)
+		t.Errorf("5 opens %v", r.m.screen)
 	}
 }
 

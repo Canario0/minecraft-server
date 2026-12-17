@@ -99,6 +99,18 @@ func (m *model) head(b *block, w int) {
 		b.add("")
 	}
 	b.add(pad(m.p.T("tui.backup"), 12) + m.backupText())
+	if u := st.Updates; u != nil {
+		b.add(pad(m.p.T("tui.updates"), 12) + fit(m.updatesText(*u), w-12))
+	}
+}
+
+// updatesText is what the last look for updates found, in short.
+func (m *model) updatesText(u api.UpdatesBrief) string {
+	found := present.UpdatesFound(m.p, u)
+	if len(found) == 0 {
+		return m.p.T("cli.updates_none")
+	}
+	return plain(strings.Join(found, ", "))
 }
 
 // backupText is when the last backup was made, and when is the next one.

@@ -13,6 +13,7 @@ const (
 	openSummary
 	openConsole
 	openBackups
+	openUpdates
 	openSettings
 	askStart
 	openMenu // of the server
@@ -77,6 +78,17 @@ const (
 	leaveBackupButtons // back to the backup that the focus came from
 	pickBackup         // with a click: which one is the button of its zone
 	backupButton       // with a click: which one is the button of its zone
+	// In the updates, where only the buttons take the focus.
+	updatesUp     // the text a row up
+	updatesDown   // the text a row down
+	updatesPageUp // the text a page up
+	updatesPageDn // the text a page down
+	updatesLeft   // the button at the left
+	updatesRight  // the button at the right
+	updatesEnter  // press the button
+	updatesZone   // Tab: along the buttons
+	updatesBack   // Shift+Tab: along the buttons back, and from the first to the tabs
+	updateButton  // with a click: which one is the button of its zone
 	// The text of the summary, which has nothing that takes the focus.
 	summaryUp
 	summaryDown
@@ -151,7 +163,8 @@ var (
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
 		{"3", "3", openBackups},
-		{"4", "4", openSettings},
+		{"4", "4", openUpdates},
+		{"5", "5", openSettings},
 	}
 	// The rest of the keys of the console are text: it is a shell, the one exception.
 	// Tab completes and the arrows go through the commands sent, as in bash. The log only
@@ -177,7 +190,8 @@ var (
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
 		{"3", "3", openBackups},
-		{"4", "4", openSettings},
+		{"4", "4", openUpdates},
+		{"5", "5", openSettings},
 		{"up", "↑", settingUp},
 		{"down", "↓", settingDown},
 		{"pgup", "PgUp", settingPageUp},
@@ -204,7 +218,8 @@ var (
 		{"1", "1", openSummary},
 		{"2", "2", openConsole},
 		{"3", "3", openBackups},
-		{"4", "4", openSettings},
+		{"4", "4", openUpdates},
+		{"5", "5", openSettings},
 		{"up", "↑", backupUp},
 		{"down", "↓", backupDown},
 		{"pgup", "PgUp", backupPageUp},
@@ -216,6 +231,26 @@ var (
 		{"enter", "Enter", backupEnter},
 		{"tab", "Tab", backupsZone},
 		{"shift+tab", "Shift+Tab", backupsBack},
+	}
+
+	// The keys of the updates, while no pop-up is open. None changes anything: what does
+	// is asked in a pop-up. Only the buttons take the focus; the arrows up and down move
+	// the text.
+	updatesKeys = keymap{
+		{"1", "1", openSummary},
+		{"2", "2", openConsole},
+		{"3", "3", openBackups},
+		{"4", "4", openUpdates},
+		{"5", "5", openSettings},
+		{"up", "↑", updatesUp},
+		{"down", "↓", updatesDown},
+		{"pgup", "PgUp", updatesPageUp},
+		{"pgdown", "PgDn", updatesPageDn},
+		{"left", "←", updatesLeft},
+		{"right", "→", updatesRight},
+		{"enter", "Enter", updatesEnter},
+		{"tab", "Tab", updatesZone},
+		{"shift+tab", "Shift+Tab", updatesBack},
 	}
 
 	// The keys of the onboarding. What is not here is text, if a field takes it. No

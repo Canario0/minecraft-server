@@ -163,7 +163,7 @@ func TestMouseSetting(t *testing.T) {
 	if r.m.View().MouseMode == tea.MouseModeNone || r.m.console.input.Value() != "m" {
 		t.Error("Ctrl+T is not the same in the console, or m is not text there")
 	}
-	r.keys("4", "ctrl+t")
+	r.keys("5", "ctrl+t")
 	if r.m.View().MouseMode != tea.MouseModeNone {
 		t.Error("Ctrl+T does not free the mouse in the settings")
 	}

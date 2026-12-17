@@ -2,6 +2,8 @@
 
 Every screen has three zones: tabs at the top, content in the middle and, when it needs them, a row of buttons at the bottom. Moving around never changes anything. No key ever does something dangerous by surprise. Keys are written out, and they are the same in every language. Everything works without colour (NO_COLOR) and in a 40x10 window. On a larger terminal a box is at most 90 columns wide, as tall as its content and centred, with the keys at the foot; only the Console takes the whole screen.
 
+The tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings.
+
 ## Rules
 
 - **↑↓ move inside the content.** They never land on a button, so overshooting is harmless. Past the first or the last item that takes the focus they scroll the rest of the content, and the next other key only brings the focus back into view.
@@ -29,6 +31,11 @@ Where nothing can complete what goes there, such as a number or coordinates, Tab
 While candidates are shown, Enter keeps the one written and the next Enter sends the line, as shown.
 The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C; where there is no room, by the keys alone.
 
+## Updates
+
+Only its buttons take the focus: Check now, Apply…, Change version… and, after an update that lacked room, Delete old backups…. ←→ and Tab go along them, Shift+Tab from the first goes to the tabs, and ↑↓ PgUp PgDn scroll what was found.
+Apply… and Change version… only ask, in a pop-up. Changing the version is chosen from a list, a page at a time, and asks to type the version: no key alone changes it.
+
 ## Keys
 
 | Key | Everywhere | Where it differs |
@@ -39,7 +46,7 @@ The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C
 | Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written |
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | |
-| 1…N | Open a tab | Text and Console: text |
+| 1…5 | Open a tab | Text and Console: text |
 | Esc | Undo one step | Pop-up: Cancel. Typed-word field: clears the text first, then closes the pop-up. Onboarding: the step before, from its buttons too |
 | Ctrl+S | Server menu | Not in the onboarding |
 | Ctrl+O | | Settings: save |

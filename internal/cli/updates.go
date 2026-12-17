@@ -100,100 +100,21 @@ func (a *app) automatic(u api.Updates) string {
 
 // foundLines says each update found, and whether there was any.
 func (a *app) foundLines(f *state.Found) bool {
-	var step state.Step
-	if f.Loader != nil {
-		step = *f.Loader
+	lines, any := present.FoundLines(a.text, f)
+	for _, l := range lines {
+		a.line("  " + l)
 	}
-	return a.changeLines(f.Mods, step.From, step.To, f.Hotfix, nil, f.Unchecked)
-}
-
-// changeLines says the mods, the loader, the hotfix and the jars that are turned off or
-// stay, and whether there was anything to say.
-func (a *app) changeLines(mods []state.ModUpdate, loaderFrom, loaderTo string, hotfix *state.Hotfix, off, unchecked []state.Jar) bool {
-	for _, m := range mods {
-		a.line("  " + a.modLine(m))
-	}
-	if loaderTo != "" && loaderTo != loaderFrom {
-		a.line("  " + a.text.T("cli.update_loader", loaderFrom, loaderTo))
-	}
-	if hotfix != nil {
-		a.line("  " + a.hotfixLine(hotfix))
-	}
-	for _, j := range off {
-		a.line("  " + a.text.T("cli.update_off", a.jarName(j), a.why(j)))
-	}
-	for _, j := range unchecked {
-		a.line("  " + a.why(j) + ": " + j.File)
-	}
-	return len(mods) > 0 || loaderTo != "" && loaderTo != loaderFrom || hotfix != nil || len(off) > 0
-}
-
-func (a *app) modLine(m state.ModUpdate) string {
-	switch {
-	case m.Dependency:
-		return a.text.T("cli.update_dependency", m.Name)
-	case m.Reenable:
-		return a.text.T("cli.update_reenable", m.Name, m.From, m.To)
-	case m.Disabled:
-		return a.text.T("cli.update_stays_off", m.Name, m.From, m.To)
-	}
-	return a.text.T("cli.update_mod", m.Name, m.From, m.To)
-}
-
-// hotfixLine says the hotfix, and the mods that have no version for it yet.
-func (a *app) hotfixLine(h *state.Hotfix) string {
-	var names []string
-	for _, j := range h.Missing {
-		names = append(names, a.jarName(j))
-	}
-	switch len(names) {
-	case 0:
-		return a.text.T("cli.update_hotfix", h.Version)
-	case 1:
-		return a.text.T("cli.update_hotfix_missing_one", h.Version, names[0])
-	}
-	return a.text.T("cli.update_hotfix_missing", h.Version, strings.Join(names, ", "))
-}
-
-func (a *app) jarName(j state.Jar) string {
-	if j.Name != "" {
-		return j.Name
-	}
-	return j.File
-}
-
-// why says the reason that a jar is turned off or stays, in words.
-func (a *app) why(j state.Jar) string {
-	if j.Why == "missing_dependency" && j.Needs == "" {
-		return a.text.T("cli.why.unknown_dependency")
-	}
-	switch j.Why {
-	case "missing_dependency":
-		return a.text.T("cli.why.missing_dependency", j.Needs)
-	case "no_version", "not_on_modrinth", "unknown_dependency", "name_taken":
-		return a.text.T("cli.why." + j.Why)
-	}
-	return j.Why // of a newer service
+	return any
 }
 
 // showPlan says what a change would do.
 func (a *app) showPlan(p api.ChangePlan) {
-	if p.To != p.From {
-		a.line("  " + a.text.T("cli.update_game", p.From, p.To))
+	lines, warnings := present.PlanLines(a.text, p)
+	for _, l := range lines {
+		a.line("  " + l)
 	}
-	hotfix := p.Hotfix
-	if p.To != p.From {
-		hotfix = nil // it is the change
-	}
-	a.changeLines(p.Mods, p.LoaderFrom, p.LoaderTo, hotfix, p.Off, p.Unchecked)
-	if len(p.Conflicts) > 0 {
-		a.line("! " + a.text.T("cli.update_conflicts", strings.Join(p.Conflicts, ", ")))
-	}
-	if p.Cut {
-		a.line("! " + a.text.T("cli.update_cut"))
-	}
-	if p.FailedBefore {
-		a.line("! " + a.text.T("cli.update_failed_before"))
+	for _, w := range warnings {
+		a.line("! " + w)
 	}
 }
 

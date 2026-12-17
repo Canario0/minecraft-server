@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -195,19 +194,7 @@ func (a *app) lastBackup(st api.Status) string {
 
 // updatesBrief says what the last look found, and where to see more.
 func (a *app) updatesBrief(u api.UpdatesBrief) string {
-	var found []string
-	switch {
-	case u.Mods == 1:
-		found = append(found, a.text.T("cli.updates_mod_one"))
-	case u.Mods > 1:
-		found = append(found, a.text.T("cli.updates_mods", strconv.Itoa(u.Mods)))
-	}
-	if u.Loader != "" {
-		found = append(found, a.text.T("cli.updates_loader", u.Loader))
-	}
-	if u.Hotfix != "" {
-		found = append(found, a.text.T("cli.update_hotfix", u.Hotfix))
-	}
+	found := present.UpdatesFound(a.text, u)
 	if len(found) == 0 {
 		return a.text.T("cli.updates_none_brief")
 	}

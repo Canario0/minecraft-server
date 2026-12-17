@@ -63,6 +63,8 @@ func (m *model) done(msg doneMsg) tea.Cmd {
 	case op.name == "backup", op.name == "restore", op.name == "delete":
 		m.deleted = m.deleted || op.name == "delete" && msg.err == nil
 		say = m.backups.finish(m, msg.err)
+	case op.name == "update", op.name == "upgrade":
+		say = m.updates.finish(m, msg.err)
 	case op.name == "kill" && f != nil:
 		f.killed(m, msg.killed, msg.err)
 	case f != nil && f.id == op.service:

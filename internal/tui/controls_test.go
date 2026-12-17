@@ -55,7 +55,7 @@ func places(t *testing.T) []place {
 	}
 	settingsAt := func(key string, then ...string) func(r *rig) {
 		return func(r *rig) {
-			up("4")(r)
+			up("5")(r)
 			r.until("the settings", func() bool { return r.m.settings.loaded })
 			r.toSetting(key)
 			r.text()
@@ -142,13 +142,13 @@ func places(t *testing.T) []place {
 		{name: "settings, a draft", first: "←→", reach: withDraft()},
 		{name: "settings, Save", first: "Enter", reach: withDraft("tab")},
 		{name: "settings, Discard", first: "Enter", reach: withDraft("tab", "tab")},
-		{name: "settings, offline", nofocus: true, first: "1-4", reach: func(r *rig) {
+		{name: "settings, offline", nofocus: true, first: "1-5", reach: func(r *rig) {
 			settingsAt("motd")(r)
 			r.s.change(func() { r.s.err = errors.New("down") })
 			r.until("offline", func() bool { return !r.m.online() })
 		}},
 		{name: "settings, failing", nofocus: true, serve: func(s *service) { s.fake().failRead = errors.New("busy") }, reach: func(r *rig) {
-			up("4")(r)
+			up("5")(r)
 			r.until("the error", func() bool { return r.m.settings.err != nil })
 		}},
 		{name: "backups, a row", first: "Enter", serve: typical, reach: backupsAt("down")},

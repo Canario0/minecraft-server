@@ -70,17 +70,20 @@ func (m *model) elapsed(d time.Duration) string {
 	return text
 }
 
-// planning asks the service what restoring a backup, or deleting the server, would do,
-// and becomes the window that asks for it, or the one that says why it cannot be done.
+// planning asks the service what restoring a backup, deleting the server, updating it or
+// changing its version would do, and becomes the window that asks for it, or the one that
+// says why it cannot be done.
 type planning struct {
-	id   string // of the backup to restore; empty for the deletion of the server
-	then dialog
+	id     string      // of the backup to restore; empty for the deletion of the server
+	change *gameChange // an update or a change of version instead, if not nil
+	then   dialog
 }
 
 type plannedMsg struct {
 	p       *planning
 	restore api.RestorePlan
 	remove  api.DeletePlan
+	change  api.ChangePlan
 	err     error
 }
 
@@ -94,12 +97,19 @@ func (p *planning) again(m *model) tea.Cmd {
 	if p == nil || m.popup != nil {
 		return nil
 	}
-	return m.plan(&planning{id: p.id})
+	return m.plan(&planning{id: p.id, change: p.change})
 }
 
 func (p *planning) ask(m *model) tea.Cmd {
-	b := m.b
-	return m.inService(func(ctx context.Context) tea.Msg {
+	b, limit := m.b, backupCall
+	if p.change != nil {
+		limit = changeCall
+	}
+	return m.inServiceFor(limit, func(ctx context.Context) tea.Msg {
+		if c := p.change; c != nil {
+			plan, err := c.ask(ctx, b)
+			return plannedMsg{p: p, change: plan, err: err}
+		}
 		if p.id == "" {
 			plan, err := b.DeletePlan(ctx)
 			return plannedMsg{p: p, remove: plan, err: err}
@@ -109,7 +119,10 @@ func (p *planning) ask(m *model) tea.Cmd {
 	})
 }
 
-func (p *planning) got(m *model, msg plannedMsg) {
+func (p *planning) got(m *model, msg plannedMsg) tea.Cmd {
+	if p.change != nil {
+		return p.gotChange(m, msg)
+	}
 	var problems []i18n.Message
 	var free *api.FreeOffer
 	title, plan := m.p.T("tui.delete.title"), dialog(&deleteDialog{plan: msg.remove})
@@ -131,6 +144,7 @@ func (p *planning) got(m *model, msg plannedMsg) {
 	if len(problems) > 0 {
 		p.then = &blocked{title: title, problems: problems, free: free, again: p}
 	}
+	return nil
 }
 
 func (p *planning) next(*model) dialog {
@@ -142,14 +156,17 @@ func (p *planning) next(*model) dialog {
 
 func (p *planning) sheet(m *model) sheet {
 	title := m.p.T("tui.delete.menu")
-	if p.id != "" {
+	switch {
+	case p.change != nil:
+		title = p.change.title(m)
+	case p.id != "":
 		title = m.p.T("tui.restore.menu")
 	}
 	return sheet{id: "planning", title: title, text: []para{{text: m.p.T("tui.word.checking"), style: m.look.dim.Render}, {}}, buttons: []button{closing(m)}}
 }
 
-// blocked says why a restore or a deletion cannot be done now (D13), and offers to make
-// room if that would do.
+// blocked says why a restore, a deletion, an update or a change of version cannot be done
+// now (D13), and offers to make room if that would do.
 type blocked struct {
 	title    string
 	problems []i18n.Message

@@ -251,7 +251,7 @@ func inSettings(t *testing.T, s *service, lang string, w, h int) *rig {
 	t.Helper()
 	r := newRig(t, s, lang, w, h)
 	r.shows(map[string]string{"en": "● Running", "es": "● En marcha"}[lang])
-	r.keys("4")
+	r.keys("5")
 	r.until("the settings", func() bool { return r.m.settings.loaded })
 	return r
 }
@@ -282,11 +282,11 @@ func (r *rig) toSetting(key string) {
 func TestSettingsTab80x24(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
-		"en": {"1 Summary   2 Console   3 Backups   4 Settings", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
+		"en": {"1 Summary   2 Console   3 Backups   4 Updates   5 Settings", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
 			"Backups", "Backup every", "‹ 24h ›", "Stop the server for automatic backups",
 			"Minecraft", "Max players", "‹ 20 ›",
 			"↑↓ move", "←→ change", "Ctrl+C quit"},
-		"es": {"1 Resumen   2 Consola   3 Backups   4 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
+		"es": {"1 Resumen   2 Consola   3 Backups   4 Novedades   5 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
 			"Backups", "Hacer un backup cada", "‹ 24h ›", "Parar el servidor en los automáticos",
 			"Minecraft", "Jugadores máximos",
 			"↑↓ mover", "←→ cambiar", "Ctrl+C salir"},
@@ -766,7 +766,7 @@ func TestLanguageAppliesNow(t *testing.T) {
 	r.saves()
 	r.shows("Ajustes", "‹ Español ›", "Idioma", "↑↓ mover", "Rendimiento")
 	r.keys("shift+tab")
-	r.shows("3 Backups  [4 Ajustes]")
+	r.shows("4 Novedades  [5 Ajustes]")
 	r.keys("esc")
 	r.toSetting("ui.mouse")
 	if r.m.View().MouseMode != tea.MouseModeCellMotion {
@@ -808,8 +808,8 @@ func TestKeysInSettings(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("● Running", "1-4 go straight in")
-	r.keys("4")
+	r.shows("● Running", "1-5 go straight in")
+	r.keys("5")
 	r.shows("Memory", "‹ 6 GB ›")
 	if r.m.screen != settingsTab {
 		t.Fatal("3 does not open the settings")
@@ -835,30 +835,30 @@ func TestKeysInSettings(t *testing.T) {
 		t.Errorf("Tab moves: on %s", r.m.settings.focus)
 	}
 	r.keys("shift+tab")
-	r.shows("[4 Settings]")
+	r.shows("[5 Settings]")
 	r.keys("esc")
 	if r.m.tabbing || r.m.screen != settingsTab || r.m.settings.focus != "server.stop_timeout" {
 		t.Error("Esc does not come back to the same field")
 	}
-	r.keys("shift+tab", "left", "left", "enter")
+	r.keys("shift+tab", "left", "left", "left", "enter")
 	r.shows("Console · live")
-	r.keys("shift+tab", "4")
+	r.keys("shift+tab", "5")
 	r.shows("Warn players before a stop")
 	r.keys("shift+tab", "left", "tab") // into what is open, whatever is chosen
 	if r.m.screen != settingsTab || r.m.tabbing {
 		t.Error("Tab on the tabs changes the tab, or does not go into it")
 	}
-	r.keys("shift+tab", "left", "left")
+	r.keys("shift+tab", "left", "left", "left")
 	r.pass(time.Second) // a second Enter is not one held down
 	r.keys("enter")
 	r.shows("Console · live")
-	r.keys("shift+tab", "right", "right")
+	r.keys("shift+tab", "right", "right", "right")
 	r.pass(time.Second)
 	r.keys("enter")
-	r.shows("Warn players before a stop") // from the console the next one is the settings
+	r.shows("Warn players before a stop") // from the console the third one is the settings
 	r.leaves()
 	r.shows("● Running")
-	r.keys("4")
+	r.keys("5")
 	r.shows("Warn players before a stop")
 
 	// The letters do nothing here, nor do the keys of other tabs: nothing is asked of
@@ -1372,7 +1372,7 @@ func TestLeavingAsks(t *testing.T) {
 	}
 
 	// Save, and go once it is saved.
-	r.keys("shift+tab", "4")
+	r.keys("shift+tab", "5")
 	r.toSetting("difficulty")
 	r.keys("right")
 	r.keys("1")
@@ -1386,7 +1386,7 @@ func TestLeavingAsks(t *testing.T) {
 	}
 
 	// What is not saved keeps it here.
-	r.keys("4")
+	r.keys("5")
 	r.toSetting("max-players")
 	r.pass(time.Second)
 	r.keys("enter", "backspace", "backspace", "0", "tab")
@@ -1428,7 +1428,7 @@ func TestLeavingAsks(t *testing.T) {
 	if r.m.screen != summary {
 		t.Fatalf("on %v", r.m.screen)
 	}
-	r.keys("4")
+	r.keys("5")
 
 	// The menu of the server, to restart.
 	r.toSetting("difficulty")
