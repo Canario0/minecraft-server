@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -107,13 +106,17 @@ func (d *daemon) busyForScheduled() bool {
 	return d.notChanging() != nil
 }
 
-const heldByPlayers = "update.held.players"
+// What holds an automatic apply only until the next round of the schedule.
+const (
+	heldByPlayers = "update.held.players"
+	heldNoCount   = "update.held.no_count"
+)
 
 // applyDue is now inside the window, when the owner's switches have something found
-// for them and nothing but players holds it.
+// for them and nothing but the players holds it.
 func applyDue(now time.Time, st state.State, c config.Config) (time.Time, bool) {
 	u, f, h := c.Updates, st.Updates.Found, st.Updates.Held
-	if f == nil || h != nil && !byPlayers(h.Reason) || !config.InWindow(u.Window, now) {
+	if f == nil || h != nil && !forPlayers(h.Reason) || !config.InWindow(u.Window, now) {
 		return time.Time{}, false
 	}
 	if f.Hotfix != nil && u.AutoHotfix || modsFound(c, f) {
@@ -122,7 +125,9 @@ func applyDue(now time.Time, st state.State, c config.Config) (time.Time, bool) 
 	return time.Time{}, false
 }
 
-func byPlayers(why []i18n.Message) bool { return len(why) > 0 && why[0].Key == heldByPlayers }
+func forPlayers(why []i18n.Message) bool {
+	return len(why) > 0 && (why[0].Key == heldByPlayers || why[0].Key == heldNoCount)
+}
 
 // modsFound reports whether f has updates for the mods or the loader that c applies.
 func modsFound(c config.Config, f *state.Found) bool {
@@ -134,20 +139,22 @@ func (d *daemon) applyTask() task {
 }
 
 // autoApply applies what was found, only while Minecraft runs with nobody playing.
-// Whatever a person would have to decide holds it, with the reason in Held, until the
-// next look; players only until the next round.
+// Anything else that stops it, a failure or a cancel too, holds it with the reason in
+// Held until the next look; the players only until the next round.
 func (d *daemon) autoApply(ctx context.Context) error {
 	if _, err := d.manifest(); err != nil || d.busyForScheduled() || !d.runs() {
 		return nil
 	}
-	if d.maybePlaying(ctx) {
-		d.hold(i18n.Message{Key: heldByPlayers})
+	forgotten := d.forgotten.Load() // what is held is for what was found until now
+	if err := d.nobodyPlays(ctx); err != nil {
+		d.hold(forgotten, api.Messages(err)...)
 		return nil
 	}
 	op, err := d.ops.begin(opUpdate, asker{})
 	if err != nil {
 		return nil
 	}
+	op.auto = true
 	d.settleChange()
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	c, f := d.settings.current(), d.state.Get().Updates.Found
@@ -166,7 +173,7 @@ func (d *daemon) autoApply(ctx context.Context) error {
 	}
 	if game == "" && !modsFound(c, f) {
 		d.ops.end(op)
-		d.hold(why...)
+		d.hold(forgotten, why...)
 		return nil
 	}
 	job, plan, problems, err := d.planChange(op.ctx, opUpdate, game, false, false)
@@ -174,12 +181,11 @@ func (d *daemon) autoApply(ctx context.Context) error {
 		d.ops.end(op)
 		return err // the service ends: it is still due when it starts again
 	}
-	if reasons := heldBy(plan, append(problems, err)); len(reasons) > 0 {
+	if reasons := heldBy(plan, append(problems, cause(op, err))); len(reasons) > 0 {
 		d.ops.end(op)
-		d.hold(append(why, reasons...)...)
+		d.hold(forgotten, append(why, reasons...)...)
 		return nil
 	}
-	job.auto = true
 	d.log.Printf("applying the updates by itself, to the game %s", logs.Sanitize(job.to))
 	err = d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
 		if names := jarNames(plan.Unchecked); names != "" {
@@ -191,8 +197,8 @@ func (d *daemon) autoApply(ctx context.Context) error {
 			d.log.Printf("automatic update: %s", english(&api.Error{Msgs: []i18n.Message{p.Warning}}))
 		}
 	})
-	if msgs := api.Messages(err); byPlayers(msgs) {
-		d.hold(msgs[0])
+	if err != nil && ctx.Err() == nil { // never again every minute
+		d.hold(forgotten, heldBy(api.ChangePlan{}, []error{err})...)
 	}
 	return nil
 }
@@ -254,18 +260,27 @@ func jarNames(jars []state.Jar) string {
 	return strings.Join(names, ", ")
 }
 
-// hold saves why the automatic apply waits, and says it in the log when it is new.
-func (d *daemon) hold(why ...i18n.Message) {
-	if h := d.state.Get().Updates.Held; len(why) == 0 || h != nil && reflect.DeepEqual(h.Reason, why) {
+// hold saves why the automatic apply waits, and says it in the log when it is new,
+// unless what was found has been forgotten since forgotten.
+func (d *daemon) hold(forgotten uint64, why ...i18n.Message) {
+	same := func(h *state.Failure) bool { return h != nil && slices.EqualFunc(h.Reason, why, sameMessage) }
+	if len(why) == 0 || same(d.state.Get().Updates.Held) {
 		return
 	}
-	d.log.Printf("the updates wait: %s", english(&api.Error{Msgs: why}))
-	now := d.o.now().UTC()
-	saved := d.state.Update(func(s *state.State) { s.Updates.Held = &state.Failure{At: now, Reason: why} })
+	now, held := d.o.now().UTC(), false
+	saved := d.state.Update(func(s *state.State) {
+		if held = d.forgotten.Load() == forgotten && !same(s.Updates.Held); held {
+			s.Updates.Held = &state.Failure{At: now, Reason: why}
+		}
+	})
 	if err := d.syncedLater(saved, "why the updates wait"); err != nil {
 		d.log.Printf("cannot save why the updates wait: %v", err)
+	} else if held {
+		d.log.Printf("the updates wait: %s", english(&api.Error{Msgs: why}))
 	}
 }
+
+func sameMessage(a, b i18n.Message) bool { return a.Key == b.Key && slices.Equal(a.Args, b.Args) }
 
 // dueBackup is backupDue, but not before the later wait, saved or in memory. A wait
 // beyond one whole period is from a clock that went back.

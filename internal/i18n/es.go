@@ -866,6 +866,7 @@ var es = map[string]string{
 	"update.held.room":          "no hay sitio suficiente para la actualización y su backup",
 	"update.held.failed_before": "estas mismas actualizaciones ya no arrancaron; espera a otras",
 	"update.held.players":       "hay alguien jugando; espera a que no haya nadie",
+	"update.held.no_count":      "no se puede saber si alguien juega: Minecraft no responde al estado; espera",
 	"update.unchecked":          "estos mods no se pueden comprobar y se quedan como están: %s",
 	"game.update":               "El servidor se parará en %s para actualizarlo",
 	"game.update_now":           "El servidor se para ahora para actualizarlo",

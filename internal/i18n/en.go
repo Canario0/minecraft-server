@@ -866,6 +866,7 @@ var en = map[string]string{
 	"update.held.room":          "there is not enough room for the update and its backup",
 	"update.held.failed_before": "these same updates did not start before; it waits for others",
 	"update.held.players":       "somebody is playing; it waits until nobody is",
+	"update.held.no_count":      "cannot tell whether somebody is playing: Minecraft does not answer the status; it waits",
 	"update.unchecked":          "these mods cannot be checked and stay as they are: %s",
 	"game.update":               "The server will stop in %s to update it",
 	"game.update_now":           "The server is stopping now to update it",

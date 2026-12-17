@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -849,6 +852,9 @@ func TestAutoPlayerJoinsDuringTheWarning(t *testing.T) {
 		t.Errorf("Minecraft stopped: %+v", st)
 	}
 	sameView(t, view(t, m.p.ServerDir), files)
+	if strings.Contains(m.logged(), "warning the players") {
+		t.Error("the players were warned: it counted down")
+	}
 	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
 		t.Errorf("mods %q, %d backups", got, r.beforeChanges())
 	}
@@ -957,5 +963,122 @@ func TestAutoOnlyWhileRunning(t *testing.T) {
 	l.wait()
 	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
 		t.Errorf("mods %q", got)
+	}
+}
+
+// refusing is a Modrinth whose downloads fail, or with wait, last until they are cancelled.
+type refusing struct {
+	modrinth
+	n    *atomic.Int64
+	wait bool
+}
+
+func (f refusing) Download(ctx context.Context, _ mods.File, _ string) error {
+	f.n.Add(1)
+	if f.wait {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return api.Fail(http.StatusBadGateway, "fetch.http_status", "502")
+}
+
+// A failed automatic change waits for the next look, never tried again every round.
+func TestAutoFailureIsHeld(t *testing.T) {
+	t.Parallel()
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	var n atomic.Int64
+	m.o.modrinth = refusing{modrinth: m.o.modrinth, n: &n}
+	r := m.running()
+	started := r.status().Started
+	r.wantHeld("fetch.http_status", "502")
+	for range 4 {
+		l.wait()
+	}
+	if got := n.Load(); got != 1 {
+		t.Errorf("%d downloads", got)
+	}
+	if st := r.status(); !st.Started.Equal(started) || st.Phase != "running" {
+		t.Errorf("Minecraft stopped: %+v", st)
+	}
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Errorf("mods %q", got)
+	}
+	m.changed()
+}
+
+// An owner who cancels an automatic change means "not now": it waits for the next look.
+func TestAutoCancelIsHeld(t *testing.T) {
+	t.Parallel()
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	var n atomic.Int64
+	m.o.modrinth = refusing{modrinth: m.o.modrinth, n: &n, wait: true}
+	r := m.running()
+	eventually(t, "the download", func() bool { return n.Load() == 1 })
+	op := r.status().Operation
+	if op == nil || op.Name != opUpdate {
+		t.Fatalf("operation %+v", op)
+	}
+	must(t, r.Cancel(t.Context(), op.ID))
+	eventually(t, "held by the cancel", func() bool { h := held(r); return len(h) > 0 && h[0].Key == keyCancelled })
+	for range 4 {
+		l.wait()
+	}
+	if got := n.Load(); got != 1 {
+		t.Errorf("%d downloads", got)
+	}
+	m.changed()
+}
+
+// Without an answer to the status, nobody is said to play, and nothing is applied.
+func TestAutoUnknownPlayers(t *testing.T) {
+	t.Parallel()
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	m.game.online.Store(-1)
+	r := m.running()
+	r.wantHeld("update.held.no_count")
+	l.wait()
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Fatalf("mods %q", got)
+	}
+	m.game.online.Store(0)
+	r.wantMods(m, "LiTh0002.jar")
+}
+
+// A reason found for what has been forgotten since is not kept.
+func TestHoldForgottenMeanwhile(t *testing.T) {
+	t.Parallel()
+	r := newMachine(t).stoppedServer()
+	before := r.d.forgotten.Load()
+	must(t, r.d.forgetUpdates(func(*state.State) {}))
+	r.d.hold(before, i18n.Message{Key: "update.held.room"})
+	if h := held(r); h != nil {
+		t.Errorf("held %+v", h)
+	}
+	r.d.hold(r.d.forgotten.Load(), i18n.Message{Key: "update.held.room"})
+	if h := held(r); len(h) != 1 || h[0].Key != "update.held.room" {
+		t.Errorf("held %+v", h)
+	}
+}
+
+// Fabric API is a mod like any other for the hotfix: without a version it is missing,
+// while a jar that cannot be checked is not.
+func TestHotfixMissingCountsFabricAPI(t *testing.T) {
+	t.Parallel()
+	fabricAPI := modVersion("FaPi0001", "P7dR8mSH", "Fabric API", "0.92.0", 0, "26.3")
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium3, fabricAPI)
+	m.o.findJava = onlyJava25
+	r := m.stoppedServer()
+	m.down.offer("26.3.1")
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "fabric-api.jar": fabricAPI.Jar, "own.jar": modrinthtest.FabricJar("own", "1")})
+	u, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	want := &state.Hotfix{
+		Version:   "26.3.1",
+		Missing:   []state.Jar{{File: "fabric-api.jar", Name: "Fabric API", Why: string(mods.NoVersion)}},
+		Unchecked: []state.Jar{own},
+	}
+	if u.Found == nil || !reflect.DeepEqual(u.Found.Hotfix, want) {
+		t.Errorf("hotfix %s", jsonText(u.Found))
 	}
 }

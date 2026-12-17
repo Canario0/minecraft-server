@@ -43,7 +43,6 @@ type changeJob struct {
 	combination    string
 	build          string     // of the loader after the change
 	staying        []mods.Jar // the active jars that it leaves as they are
-	auto           bool       // made by the service by itself: it never stops for players
 }
 
 // planChange checks a change before anything stops, downloading nothing. kind is
@@ -372,7 +371,7 @@ func (d *daemon) worldFrom() string {
 // again; a failure from then on leaves the Change to be rolled back.
 func (d *daemon) change(op *operation, job changeJob, user string, now bool, emit func(api.Progress)) (api.Progress, error) {
 	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
-	c := state.Change{ID: api.NewID(), Kind: job.kind, User: user, At: d.o.now().UTC(), From: job.from, To: job.to, Combination: job.combination, Auto: job.auto}
+	c := state.Change{ID: api.NewID(), Kind: job.kind, User: user, At: d.o.now().UTC(), From: job.from, To: job.to, Combination: job.combination, Auto: op.auto}
 	work := d.changeWork(c.ID)
 	forget := func() {
 		if e := d.dropChange(work); e != nil {
@@ -391,9 +390,6 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	}
 	if d.cut("change:prepared") {
 		return api.Progress{}, errCut
-	}
-	if job.auto && d.maybePlaying(op.ctx) { // somebody came: it waits as if cancelled (P9)
-		return drop(api.Fail(http.StatusConflict, "update.held.players"))
 	}
 	running, err := d.stopFor(op, now, "update.stopping", emit)
 	if err != nil {

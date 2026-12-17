@@ -52,6 +52,7 @@ type operation struct {
 	done   chan struct{}
 	took   bool // it has taken the place of another one
 	told   bool // set by warnFor
+	auto   bool // a change that the service makes by itself, set before it begins
 	// The rest is guarded by operations.mu.
 	yields bool          // a stop can take over, always from a start or a restart
 	info   api.Operation // what the clients see
