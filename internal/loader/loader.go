@@ -88,18 +88,31 @@ func NewClient(version string) *Client {
 	}
 }
 
+// loaders are the loaders there are, in the order that they are offered.
+var loaders = []struct {
+	name string
+	new  func(*Client) Loader
+}{
+	{"fabric", func(c *Client) Loader { return fabric{c} }},
+	{"paper", func(c *Client) Loader { return paper{c} }},
+	{"vanilla", func(c *Client) Loader { return vanilla{c} }},
+}
+
 // Names returns the loaders there are, in the order that they are offered.
-func (c *Client) Names() []string { return []string{"fabric", "paper", "vanilla"} }
+func (c *Client) Names() []string {
+	names := make([]string, len(loaders))
+	for i, l := range loaders {
+		names[i] = l.name
+	}
+	return names
+}
 
 // Get returns the loader called name. The error is an *i18n.Error.
 func (c *Client) Get(name string) (Loader, error) {
-	switch name {
-	case "fabric":
-		return fabric{c}, nil
-	case "paper":
-		return paper{c}, nil
-	case "vanilla":
-		return vanilla{c}, nil
+	for _, l := range loaders {
+		if l.name == name {
+			return l.new(c), nil
+		}
 	}
 	return nil, fail("loader.unknown", name)
 }
