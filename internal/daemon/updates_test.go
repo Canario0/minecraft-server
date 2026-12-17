@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,8 +11,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
 
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
@@ -203,6 +207,12 @@ func TestManyJarsAreSaid(t *testing.T) {
 	m.addMods(jars)
 	u, err := r.CheckUpdates(t.Context())
 	must(t, err)
+	if u.Found == nil || u.Found.Cut || len(u.Found.Unchecked) != mods.MaxJars {
+		t.Errorf("with %d jars: found %d unchecked, cut %v", mods.MaxJars, len(u.Found.Unchecked), u.Found.Cut)
+	}
+	m.addMods(map[string][]byte{"j500.jar": []byte("one more")})
+	u, err = r.CheckUpdates(t.Context())
+	must(t, err)
 	if u.Found == nil || !u.Found.Cut || len(u.Found.Unchecked) != mods.MaxJars {
 		t.Errorf("found %d unchecked, cut %v", len(u.Found.Unchecked), u.Found.Cut)
 	}
@@ -215,7 +225,7 @@ func TestManyJarsAreSaid(t *testing.T) {
 func TestNoCheckDuringAChange(t *testing.T) {
 	t.Parallel()
 	_, r, s := withUpdates(t, lithium1)
-	for _, name := range []string{opUpdate, opUpgrade} {
+	for _, name := range []string{opSetup, opRestore, opDelete, opUpdate, opUpgrade} {
 		op, err := r.d.ops.begin(name, asker{})
 		must(t, err)
 		_, err = r.CheckUpdates(t.Context())
@@ -225,6 +235,91 @@ func TestNoCheckDuringAChange(t *testing.T) {
 	if hits := s.Hits(); len(hits) != 0 {
 		t.Errorf("Modrinth was asked: %q", hits)
 	}
+}
+
+// hooked is a Modrinth that calls during at each Identify.
+type hooked struct {
+	*mods.Client
+	during func()
+}
+
+func (h hooked) Identify(ctx context.Context, hashes []string) (map[string]mods.Version, error) {
+	h.during()
+	return h.Client.Identify(ctx, hashes)
+}
+
+// What a look finds is not saved if a change of the server tree began during it.
+func TestChangeDuringTheCheck(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2)
+	var d atomic.Pointer[daemon]
+	var op *operation
+	m.o.modrinth = hooked{m.o.modrinth.(*mods.Client), func() {
+		var err error
+		op, err = d.Load().ops.begin(opRestore, asker{})
+		must(t, err)
+	}}
+	r := m.stoppedServer()
+	d.Store(r.d)
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	_, err := r.CheckUpdates(t.Context())
+	wantKey(t, err, "daemon.busy_restore")
+	r.d.ops.end(op)
+	if u := m.state().Get().Updates; u.Found != nil || u.CheckFailed != nil {
+		t.Errorf("saved %s", jsonText(u))
+	}
+}
+
+// what was found before, to be forgotten.
+var foundBefore = state.Found{Game: "26.3", Mods: []state.ModUpdate{{File: "a.jar", Name: "A", From: "1", To: "2"}}}
+
+func forgotten(t *testing.T, m *machine) {
+	t.Helper()
+	if u := m.state().Get().Updates; u.Found != nil || !u.Checked.IsZero() {
+		t.Errorf("what was found stays: %s", jsonText(u))
+	}
+}
+
+func TestRestoreForgetsTheUpdates(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r, id, _, _ := m.restorable()
+	must(t, r.d.state.Update(func(s *state.State) { s.Updates.Found, s.Updates.Checked = &foundBefore, time.Now() }))
+	_, err := r.restore(api.RestoreRequest{Backup: id})
+	must(t, err)
+	forgotten(t, m)
+}
+
+func TestDeleteForgetsTheUpdates(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	newGame(t, m)
+	r := m.settled()
+	must(t, r.d.state.Update(func(s *state.State) { s.Updates.Found, s.Updates.Checked = &foundBefore, time.Now() }))
+	_, err := r.deleteServer(api.DeleteRequest{Confirm: "confirm", Now: true})
+	must(t, err)
+	forgotten(t, m)
+}
+
+func TestSetupForgetsTheUpdates(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.saveState(func(s *state.State) { s.Updates.Found, s.Updates.Checked = &foundBefore, time.Now() })
+	r := m.boot()
+	_, err := r.setup(request())
+	must(t, err)
+	forgotten(t, m)
+}
+
+// A second look does not wait for the one in progress.
+func TestOneCheckAtATime(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withUpdates(t, lithium1)
+	r.d.checkMu.Lock()
+	_, err := r.CheckUpdates(t.Context())
+	r.d.checkMu.Unlock()
+	wantKey(t, err, "update.checking")
 }
 
 func TestUpdatesWithoutServer(t *testing.T) {

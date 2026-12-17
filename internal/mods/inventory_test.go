@@ -82,7 +82,7 @@ dependencies:
 	}
 	write("readme.txt", []byte("hi"))
 
-	got, err := mods.Scan(dir)
+	got, _, err := mods.Scan(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,17 +104,23 @@ dependencies:
 
 func TestScanKeepsTheFirstJars(t *testing.T) {
 	dir := t.TempDir()
-	for i := range mods.MaxJars + 1 {
+	for i := range mods.MaxJars {
 		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("j%03d.jar", mods.MaxJars-i)), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got, err := mods.Scan(dir)
+	if got, cut, err := mods.Scan(dir); err != nil || cut || len(got) != mods.MaxJars {
+		t.Fatalf("with %d jars Scan kept %d, cut %v, %v", mods.MaxJars, len(got), cut, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "j000.jar"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, cut, err := mods.Scan(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != mods.MaxJars {
-		t.Fatalf("Scan kept %d jars", len(got))
+	if len(got) != mods.MaxJars || !cut {
+		t.Fatalf("Scan kept %d jars, cut %v", len(got), cut)
 	}
 	if got[0].File != "j000.jar" || got[len(got)-1].File != "j499.jar" {
 		t.Errorf("Scan kept from %s to %s", got[0].File, got[len(got)-1].File)
@@ -122,7 +128,7 @@ func TestScanKeepsTheFirstJars(t *testing.T) {
 }
 
 func TestScanMissingFolder(t *testing.T) {
-	got, err := mods.Scan(filepath.Join(t.TempDir(), "mods"))
+	got, _, err := mods.Scan(filepath.Join(t.TempDir(), "mods"))
 	if got != nil || err != nil {
 		t.Errorf("Scan = %v, %v; want nil, nil", got, err)
 	}
@@ -158,7 +164,7 @@ func TestScanBoundsTheZipDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "many.jar"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := mods.Scan(dir)
+	got, _, err := mods.Scan(dir)
 	want := []mods.Jar{{File: "many.jar", SHA512: sum(data), Size: int64(len(data))}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("Scan = %+v, %v; want the hash and no meta", got, err)

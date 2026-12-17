@@ -589,7 +589,7 @@ func (d *daemon) placed(r state.Restore) error {
 	r.Phase = phaseStarting
 	// What was launched and asked for is of the server that went: the backup's
 	// server.properties stands as it is.
-	err := d.state.Update(func(s *state.State) {
+	err := d.forgetUpdates(func(s *state.State) {
 		s.Restore, s.Launched, s.Requested = &r, nil, nil
 		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
 	})

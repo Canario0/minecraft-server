@@ -65,27 +65,27 @@ func (j Jar) Label() string {
 }
 
 // Scan reads the jars of dir, sorted by name; a missing dir has none. A jar that
-// cannot be read is kept with what could be read of it.
-func Scan(dir string) ([]Jar, error) {
+// cannot be read is kept with what could be read of it. cut is whether dir has more
+// than MaxJars jars, of which only the first are read.
+func Scan(dir string) (jars []Jar, cut bool, err error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var jars []Jar
 	for _, e := range entries {
 		base, disabled := strings.CutSuffix(e.Name(), ".disabled")
 		if !e.Type().IsRegular() || !strings.HasSuffix(base, ".jar") {
 			continue
 		}
 		if len(jars) == MaxJars {
-			break
+			return jars, true, nil
 		}
 		jars = append(jars, read(dir, e, disabled))
 	}
-	return jars, nil
+	return jars, false, nil
 }
 
 func read(dir string, e fs.DirEntry, disabled bool) Jar {

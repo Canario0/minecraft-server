@@ -197,7 +197,7 @@ func (d *daemon) deleted(del state.Deletion) (left *i18n.Message, err error) {
 		return nil, errCut
 	}
 	d.forgetAutomaticFailure()
-	err = d.syncedLater(d.state.Update(func(s *state.State) {
+	err = d.syncedLater(d.forgetUpdates(func(s *state.State) {
 		s.Launched, s.Requested, s.PendingSetup, s.Restore, s.Deletion = nil, nil, nil, nil, nil
 		s.PendingAdmin, s.PendingAdminBy, s.Crashes, s.GaveUp, s.StoppedOnPurpose = "", "", nil, false, false
 	}), "the end of the deletion")

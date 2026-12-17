@@ -446,8 +446,9 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory,
 		BackupsEvery: r.BackupsEvery, BackupsKeep: r.BackupsKeep,
 	}
-	if err := d.savePendingSetup(choices); err != nil {
-		return err
+	// What was found for any server before is not of this one.
+	if err := d.syncedLater(d.forgetUpdates(func(s *state.State) { s.PendingSetup = choices }), "the pending setup"); err != nil {
+		return cannotUse(statePath(d.p), err)
 	}
 	_, err = d.o.loaders.Install(op.ctx, d.p.ServerDir, l, release, func(key string) { step(key) })
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/instance"
@@ -59,7 +60,9 @@ func (d *daemon) CheckUpdates(ctx context.Context, user string) (api.Updates, er
 // checkUpdates looks for updates, one look at a time, and saves what it finds or why
 // it failed.
 func (d *daemon) checkUpdates(ctx context.Context) error {
-	d.checkMu.Lock()
+	if !d.checkMu.TryLock() {
+		return api.Fail(http.StatusConflict, "update.checking")
+	}
 	defer d.checkMu.Unlock()
 	if err := d.notChanging(); err != nil {
 		return err
@@ -89,12 +92,25 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 	return d.syncedLater(saved, "what the look for updates found")
 }
 
-// notChanging fails if a change of the server's game, loader or mods is in progress.
+// notChanging fails if an operation that replaces or removes the files of the server
+// is in progress.
 func (d *daemon) notChanging() error {
-	if op := d.ops.current(); op == opUpdate || op == opUpgrade {
+	switch op := d.ops.current(); op {
+	case opSetup, opRestore, opDelete, opUpdate, opUpgrade:
 		return api.Fail(http.StatusConflict, "daemon.busy_"+op)
 	}
 	return nil
+}
+
+// forgetUpdates drops what was found for files of the server that go; a look in
+// progress cannot save over it, since it holds checkMu until it has saved.
+func (d *daemon) forgetUpdates(update func(*state.State)) error {
+	d.checkMu.Lock()
+	defer d.checkMu.Unlock()
+	return d.state.Update(func(s *state.State) {
+		s.Updates.Found, s.Updates.Checked, s.Updates.CheckFailed, s.Updates.Held = nil, time.Time{}, nil, nil
+		update(s)
+	})
 }
 
 // findUpdates finds the newer versions of the mods and of the loader for the game
@@ -112,11 +128,11 @@ func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
 	var jars []mods.Jar
 	if dir := l.AddonsDir(); dir != "" {
 		path := filepath.Join(d.p.ServerDir, dir)
-		if jars, err = mods.Scan(path); err != nil {
+		if jars, found.Cut, err = mods.Scan(path); err != nil {
 			return found, cannotUse(path, err)
 		}
-		if found.Cut = len(jars) == mods.MaxJars; found.Cut {
-			d.log.Printf("only the first %d jars of %s are looked at", mods.MaxJars, path)
+		if found.Cut {
+			d.log.Printf("only the first %d jars of %s are looked at", mods.MaxJars, logs.Sanitize(path))
 		}
 	}
 	r, newer, err := d.o.loaders.LoaderUpdate(ctx, l, m)
