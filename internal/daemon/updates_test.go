@@ -341,6 +341,28 @@ func TestDeleteForgetsTheUpdates(t *testing.T) {
 	forgotten(t, m)
 }
 
+// A change stuck on the deleted server, and what changes noted on it, go with it: a
+// new server sets up and starts.
+func TestDeleteForgetsAStuckChange(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	newGame(t, m)
+	r := m.settled()
+	id := r.made(api.BackupRequest{Now: true})
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Change = &state.Change{ID: "x", Kind: opUpgrade, Phase: "stuck", From: "26.3", To: "26.2", Backup: id}
+		s.Updates.ByChange, s.Updates.Failed = []string{"a.jar"}, []string{"fabric 26.2"}
+	}))
+	_, err := r.deleteServer(api.DeleteRequest{Confirm: "confirm", Now: true})
+	must(t, err)
+	if s := m.state().Get(); s.Change != nil || s.Updates.ByChange != nil || s.Updates.Failed != nil {
+		t.Errorf("change %+v, updates %s", s.Change, jsonText(s.Updates))
+	}
+	_, err = r.setup(request())
+	must(t, err)
+	r.until("running")
+}
+
 func TestSetupForgetsTheUpdates(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
