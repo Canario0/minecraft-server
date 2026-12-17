@@ -99,6 +99,7 @@ var en = map[string]string{
 	"fetch.too_big":              "%s is bigger than it should be",
 	"fetch.bad_response":         "the answer from %s is not valid: %s",
 	"fetch.checksum":             "%s does not match its checksum, so it was not installed",
+	"mods.bad_answer":            "the answer from Modrinth about %s cannot be used safely",
 	"loader.bad_version":         "%s is not a valid version",
 	"loader.unstable":            "%s is a test version of the game: it is installed only if you ask for test versions (mcsctl setup --unstable)",
 	"loader.bad_release":         "the download information for %s is not valid",
