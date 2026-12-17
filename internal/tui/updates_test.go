@@ -215,6 +215,7 @@ func TestUpdatesApply(t *testing.T) {
 	}
 	r.press("Apply")
 	r.shows("Updating the server")
+	r.until("the request", func() bool { return len(s.seenUpdates().applied) == 1 })
 	f := s.seenUpdates()
 	if len(f.applied) != 1 || f.applied[0].Game != "" || f.applied[0].DisableMissing || f.applied[0].ID == "" || !slices.Equal(f.plans, []string{"update false false"}) {
 		t.Fatalf("asked %v, applied %+v", f.plans, f.applied)
