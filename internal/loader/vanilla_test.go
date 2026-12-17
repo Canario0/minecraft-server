@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -64,7 +65,7 @@ func TestVanillaVersionsSkipsWhatCannotBeAFileName(t *testing.T) {
 		w.Write([]byte(`{"versions": [{"id": "26.4-snapshot-1", "type": "snapshot"}]}`))
 	}
 	_, err := f.vanilla(t).Versions(context.Background(), Stable)
-	var le *Error
+	var le *i18n.Error
 	if !errors.As(err, &le) || le.Msg.Key != "vanilla.no_game" {
 		t.Fatalf("err = %v", err)
 	}
@@ -116,7 +117,7 @@ func TestVanillaResolveNeverSubstitutes(t *testing.T) {
 			if err == nil {
 				t.Fatalf("got %+v", r)
 			}
-			var le *Error
+			var le *i18n.Error
 			if !errors.As(err, &le) || le.Msg.Key != "vanilla.unknown_version" {
 				t.Errorf("err = %v", err)
 			}
@@ -262,7 +263,7 @@ func mustResolve(t *testing.T, l Loader, game string) Release {
 func TestAVersionWithoutAServerSaysSo(t *testing.T) {
 	doc := `{"javaVersion":{"majorVersion":8},"downloads":{"client":{"url":"https://piston-data.mojang.com/x/client.jar","sha1":"` + strings.Repeat("a", 40) + `","size":1}}}`
 	_, err := serverOf("a1.0.4", "https://piston-meta.mojang.com/v1/packages/x/a1.0.4.json", []byte(doc))
-	var e *Error
+	var e *i18n.Error
 	if !errors.As(err, &e) || e.Msg.Key != "loader.no_server" || e.Msg.Args[0] != "a1.0.4" {
 		t.Fatalf("got %v", err)
 	}

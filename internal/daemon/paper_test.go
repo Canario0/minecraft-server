@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/instance"
-	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // installPaper puts a finished Paper server in place, whose fake prints what
@@ -115,16 +114,11 @@ func TestPaperListAnswers(t *testing.T) {
 		{"[10:35:43 INFO]: [Not Secure] <Ana> There are 1 of a max of 20 players online: Bob", nil, false},
 		{"[10:35:43 INFO]: [Not Secure] [Server] There are 1 of a max of 20 players online: Bob", nil, false},
 		{"[10:35:43 INFO]: <Ana> System chat: There are 1 of a max of 20 players online: Bob", nil, false},
-		{"[10:35:43 WARN]: System chat: There are 1 of a max of 20 players online: Bob", nil, false},
+		{"[10:35:43 WARN]: System chat: There are 1 of a max of 20 players online: Bob", []string{"Bob"}, true}, // any level
 	} {
-		// Read as Paper's, the way the supervisor gives it for a Paper server.
-		names, ok := listAnswer(supervisor.FromPaper(tt.line))
+		names, ok := listAnswer(tt.line)
 		if ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
 			t.Errorf("%q: %q %v", tt.line, names, ok)
-		}
-		// Anything else reads lines with the thread only.
-		if _, ok := listAnswer(tt.line); ok {
-			t.Errorf("%q is an answer without knowing it is Paper's", tt.line)
 		}
 	}
 }

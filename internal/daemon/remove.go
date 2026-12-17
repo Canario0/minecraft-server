@@ -29,8 +29,10 @@ func (d *daemon) planDelete(ctx context.Context) (job backupPlan, problems []err
 	if setup != "" && setup != api.SetupRecover { // never a folder of others, nor an empty one
 		return job, nil, api.Fail(http.StatusConflict, "delete.not_ours", d.p.ServerDir)
 	}
-	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
-		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_unfinished"))
+	for _, check := range []func() error{d.unfinishedRestore, d.unfinishedDeletion} {
+		if err := check(); err != nil {
+			problems = append(problems, err)
+		}
 	}
 	if err := d.renamable(); err != nil {
 		problems = append(problems, err)
@@ -80,7 +82,7 @@ func (d *daemon) DeletePlan(ctx context.Context) (api.DeletePlan, error) {
 
 // DeleteServer goes on if the client leaves. It changes nothing unless every check passes.
 func (d *daemon) DeleteServer(ctx context.Context, user string, r api.DeleteRequest, on func(api.Progress)) error {
-	if r.Confirm != "confirm" && r.Confirm != "confirmar" { // either language's word, whatever the client's
+	if !api.DeleteWord(r.Confirm) { // either language's word, whatever the client's
 		return api.Fail(http.StatusConflict, "delete.confirm")
 	}
 	op, err := d.ops.begin(opDelete, asker{user: user, id: r.ID})
@@ -89,12 +91,10 @@ func (d *daemon) DeleteServer(ctx context.Context, user string, r api.DeleteRequ
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, problems, err := d.planDelete(op.ctx)
-	if err == nil && len(problems) > 0 {
-		err = problems[0]
+	if err == nil && len(problems) == 0 { // before anything stops: the plan never makes the folder
+		_, err = d.backupFolder(true)
 	}
-	if err != nil {
-		err = d.outcome(op, err)
-		d.ops.end(op)
+	if err = d.checked(op, problems, err); err != nil {
 		return err
 	}
 	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
@@ -118,6 +118,7 @@ func (d *daemon) deleteServer(op *operation, job backupPlan, user string, now bo
 	stamp := d.o.now().Format("20060102-150405")
 	del := state.Deletion{Backup: info.ID, Aside: d.p.ServerDir + ".deleting-" + stamp, Logs: d.p.ServerDir + ".logs-" + stamp,
 		User: user, At: d.o.now()}
+	// Not synced means refused: the record is what lets a crash finish the deletion.
 	if err := d.state.Update(func(s *state.State) { s.Deletion = &del }); err != nil {
 		return d.relaunch(op, ran, cannotUse(statePath(d.p), err))
 	}
@@ -150,7 +151,7 @@ func (d *daemon) deleteServer(op *operation, job backupPlan, user string, now bo
 		return api.Progress{}, err
 	}
 	if left != nil {
-		emit(api.Progress{Warning: *left})
+		warn(emit, *left)
 	}
 	d.prune(info.ID)
 	return api.Progress{Step: i18n.Message{Key: "delete.done", Args: []string{info.ID, del.Logs}}}, nil
@@ -196,10 +197,10 @@ func (d *daemon) deleted(del state.Deletion) (left *i18n.Message, err error) {
 		return nil, errCut
 	}
 	d.forgetAutomaticFailure()
-	err = d.state.Update(func(s *state.State) {
+	err = d.syncedLater(d.state.Update(func(s *state.State) {
 		s.Launched, s.Requested, s.PendingSetup, s.Restore, s.Deletion = nil, nil, nil, nil, nil
 		s.PendingAdmin, s.PendingAdminBy, s.Crashes, s.GaveUp, s.StoppedOnPurpose = "", "", nil, false, false
-	})
+	}), "the end of the deletion")
 	if err != nil {
 		return nil, cannotUse(statePath(d.p), err)
 	}
@@ -211,7 +212,7 @@ func (d *daemon) deleted(del state.Deletion) (left *i18n.Message, err error) {
 // moved stay where they went, which the history says.
 func (d *daemon) keepServer(del state.Deletion) error {
 	os.Remove(del.Logs) // only if nothing went there
-	if err := d.state.Update(func(s *state.State) { s.Deletion = nil }); err != nil {
+	if err := d.syncedLater(d.state.Update(func(s *state.State) { s.Deletion = nil }), "the end of the deletion"); err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
 	if _, err := os.Lstat(del.Logs); err == nil {

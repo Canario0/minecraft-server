@@ -85,40 +85,31 @@ func (fo *folder) close() {
 	}
 }
 
-// openFolder lists the logs of the server in dir. It looks until it sees the same
-// twice, because a listing made during a rotation can miss a file or have it
-// twice.
+// openFolder lists the logs of the server in dir twice and returns errChanged if
+// the listings differ, because one made during a rotation can miss a file or have
+// it twice.
 func openFolder(ctx context.Context, dir string) (*folder, error) {
-	var last *folder
-	for range changeTries {
-		if err := ctxError(ctx); err != nil {
-			if last != nil {
-				last.close()
-			}
-			return nil, err
-		}
-		fo, err := readFolder(dir)
-		if err != nil {
-			if last != nil {
-				last.close()
-			}
-			return nil, err
-		}
-		if last != nil {
-			last.close()
-			if slices.EqualFunc(last.entries, fo.entries, sameEntry) {
-				if err := fo.splitTwins(ctx); err != nil {
-					fo.close()
-					return nil, err
-				}
-				return fo, nil
-			}
-			time.Sleep(time.Millisecond)
-		}
-		last = fo
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	last.close()
-	return nil, ErrBusy
+	first, err := readFolder(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer first.close()
+	fo, err := readFolder(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.EqualFunc(first.entries, fo.entries, sameEntry) {
+		fo.close()
+		return nil, errChanged
+	}
+	if err := fo.splitTwins(ctx); err != nil {
+		fo.close()
+		return nil, err
+	}
+	return fo, nil
 }
 
 func sameEntry(a, b entry) bool {

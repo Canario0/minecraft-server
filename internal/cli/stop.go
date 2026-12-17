@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -10,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
 
@@ -29,7 +31,8 @@ func interrupts() (<-chan os.Signal, func()) {
 
 // stopping is a command that stops Minecraft: before and after are what it says.
 func (a *app) stopping(name, before, after string, do func(*api.Client, context.Context, api.StopOptions) error) *cobra.Command {
-	cmd := &cobra.Command{Use: name, Short: a.text.T("cli." + name), Long: a.text.T("cli." + name + "_long"), Args: noArgs}
+	def := config.Default().Server
+	cmd := &cobra.Command{Use: name, Short: a.text.T("cli." + name), Long: a.text.T("cli."+name+"_long", config.FormatDuration(def.WarnPlayers), config.FormatDuration(def.StopTimeout)), Args: noArgs}
 	var now bool
 	cmd.Flags().BoolVar(&now, "now", false, a.text.T("cli.flag.now"))
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -115,8 +118,7 @@ func (a *app) watch(ctx context.Context, c *api.Client) <-chan api.Status {
 	return news
 }
 
-// interrupted is for Ctrl+C. It cancels the operation if Minecraft has not begun to stop,
-// and if it has, it only leaves, as with any other command. Another Ctrl+C leaves at once.
+// interrupted handles Ctrl+C: it cancels the operation, or leaves it running.
 func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done <-chan error, pressed <-chan os.Signal, cancelled string, end func(error) error) error {
 	ctx, cancel := context.WithTimeout(ctx, cancelLimit)
 	defer cancel()
@@ -128,7 +130,7 @@ func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done 
 		}
 	}()
 	err := c.Cancel(ctx, p.id)
-	for err == api.ErrOtherOperation {
+	for errors.Is(err, api.ErrOtherOperation) {
 		select {
 		case err := <-done: // it has ended by itself
 			return end(err)
@@ -142,7 +144,7 @@ func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done 
 	switch {
 	case err == nil:
 		a.say(cancelled)
-	case p.begun, err == api.ErrTooLate:
+	case p.begun, errors.Is(err, api.ErrTooLate):
 		a.say("cli.goes_on")
 	default:
 		a.say("cli.cancel_unknown")
@@ -200,7 +202,7 @@ func (p *progress) newLine() {
 }
 
 func (p *progress) end(err error, after string) error {
-	if err == api.ErrAlreadyStopped {
+	if errors.Is(err, api.ErrAlreadyStopped) {
 		p.newLine()
 		p.a.say("daemon.already_stopped")
 		return nil

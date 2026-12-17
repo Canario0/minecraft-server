@@ -27,12 +27,17 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 var testserver string
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "testserver")
+	if err != nil {
+		panic(err)
+	}
+	stop, err := testutil.GuardMain(dir)
 	if err != nil {
 		panic(err)
 	}
@@ -46,6 +51,7 @@ func TestMain(m *testing.M) {
 	} else {
 		code = m.Run()
 	}
+	stop()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
@@ -143,8 +149,8 @@ type harness struct {
 	dir      string
 	stateDir string
 	store    *state.Store
-	events   chan event
-	launches atomic.Int32 // calls to Command
+	events   atomic.Pointer[chan event] // nil once the test has ended
+	launches atomic.Int32               // calls to Command
 	mode     atomic.Value
 	clock    atomic.Int64 // seconds added to a fixed time
 }
@@ -156,6 +162,14 @@ func fakeCommand(mode string, delay time.Duration) (string, []string, error) {
 		"FAKE_MODE=" + mode, "FAKE_DELAY=" + delay.String(),
 		testserver, "-Xms1G", "-Xmx1G", "-jar", "fabric-server-launch.jar", "nogui",
 	}, nil
+}
+
+// anyRun lets KillIf force whatever runs.
+func anyRun(Snapshot) (bool, error) { return false, nil }
+
+func (h *harness) Kill() error {
+	_, err := h.KillIf(anyRun, nil)
+	return err
 }
 
 func newHarness(t *testing.T, mode string, tweaks ...tweak) *harness {
@@ -171,7 +185,9 @@ func newHarness(t *testing.T, mode string, tweaks ...tweak) *harness {
 
 func newHarnessAt(t *testing.T, mode, dir, stateDir string, store *state.Store, tweaks ...tweak) *harness {
 	t.Helper()
-	h := &harness{t: t, dir: dir, stateDir: stateDir, store: store, events: make(chan event, 10_000)}
+	h := &harness{t: t, dir: dir, stateDir: stateDir, store: store}
+	events := make(chan event, 10_000)
+	h.events.Store(&events)
 	h.mode.Store(mode)
 	o := Options{
 		Dir: dir,
@@ -191,7 +207,7 @@ func newHarnessAt(t *testing.T, mode, dir, stateDir string, store *state.Store, 
 		f(&o)
 	}
 	h.Supervisor = New(o)
-	h.observe = func(p Phase, r i18n.Message) { h.events <- event{p, r} }
+	h.observe = h.note
 	t.Cleanup(func() {
 		h.Kill()
 		ctx, cancel := context.WithTimeout(context.Background(), patience)
@@ -202,8 +218,16 @@ func newHarnessAt(t *testing.T, mode, dir, stateDir string, store *state.Store, 
 		if _, err := os.Stat(filepath.Join(dir, "two-servers.txt")); err == nil {
 			t.Error("there were two servers at once")
 		}
+		h.events.Store(nil) // what Detach left behind keeps the harness, but not this
 	})
 	return h
+}
+
+// note passes a change on to until, and drops it once the test has ended.
+func (h *harness) note(p Phase, r i18n.Message) {
+	if events := h.events.Load(); events != nil {
+		*events <- event{p, r}
+	}
 }
 
 // until waits for phase and returns it with everything that came before.
@@ -213,7 +237,7 @@ func (h *harness) until(phase Phase) []event {
 	timeout := time.After(patience)
 	for {
 		select {
-		case e := <-h.events:
+		case e := <-*h.events.Load():
 			if seen = append(seen, e); e.phase == phase {
 				return seen
 			}
@@ -369,6 +393,33 @@ func TestInGameStop(t *testing.T) {
 	}
 }
 
+func TestExitWithoutAStopLineIsNotAStop(t *testing.T) {
+	h := newHarness(t, "normal")
+	h.running()
+	must(t, h.Send("exit0"))
+	seen := h.until(Stopped)
+	wantReason(t, seen[len(seen)-1].reason, "by itself", "por sí solo")
+	if s := h.Snapshot(); s.Reason.Key != "supervisor.ended_itself" || h.launches.Load() != 1 || !h.store.Get().StoppedOnPurpose || h.AutoStart() {
+		t.Errorf("%+v, %d launches", s, h.launches.Load())
+	}
+}
+
+func TestDetachRefusesOnceTheGameAnnouncedItsStop(t *testing.T) {
+	h := newHarness(t, "slow-stop", func(o *Options) {
+		o.Command = func() (string, []string, error) { return fakeCommand("slow-stop", 2*time.Second) }
+	})
+	h.running()
+	must(t, h.Send("stop"))
+	eventually(t, "the stop is announced", func() bool { return h.Snapshot().Closing })
+	if _, err := h.Detach(t.Context()); err != ErrUnsteady {
+		t.Fatalf("got %v", err)
+	}
+	wantPhases(t, h.until(Stopped), Stopped)
+	if s := h.Snapshot(); s.Reason.Key != "" {
+		t.Errorf("%+v", s)
+	}
+}
+
 func TestAutoStart(t *testing.T) {
 	h := newHarness(t, "normal")
 	if !h.AutoStart() {
@@ -386,6 +437,20 @@ func TestAutoStart(t *testing.T) {
 	must(t, reopened.Update(func(s *state.State) { s.BootID = "another" }))
 	if !New(Options{State: reopened}).AutoStart() {
 		t.Error("did not start after a reboot")
+	}
+}
+
+func TestUnsavedGiveUpIsLogged(t *testing.T) {
+	var l logged
+	h := newHarness(t, "normal", withLog(&l))
+	h.running()
+	must(t, h.Send("crash"))
+	h.until(Running)
+	must(t, os.RemoveAll(h.stateDir))
+	must(t, h.Send("crash"))
+	h.until(Failed)
+	if !strings.Contains(l.String(), "gave up") {
+		t.Errorf("the log does not say that giving up was not saved:\n%s", l.String())
 	}
 }
 
@@ -1361,7 +1426,7 @@ func TestKillOfAJavaThatHasEnded(t *testing.T) {
 			must(t, h.Send(tt.line))
 			<-ended // and it has not been collected
 		}
-		k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+		k, err := h.KillIf(anyRun, nil)
 		if tt.line != "" {
 			close(release)
 		}
@@ -1390,7 +1455,7 @@ func TestCrashJustBeforeAKill(t *testing.T) {
 	h.running()
 	must(t, h.Send("crash"))
 	<-ended
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	close(release)
 	if got := k.Outcome(t.Context()); err != nil || got != Crashed {
 		t.Errorf("%v, %v", got, err)
@@ -1413,7 +1478,7 @@ func TestKillThatIsNotSeen(t *testing.T) {
 		}
 	})
 	h.running()
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	must(t, err)
 	<-collecting
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
@@ -1436,7 +1501,7 @@ func TestKillBetweenLaunches(t *testing.T) {
 	h.start()
 	h.until(Starting)
 	h.until(Starting) // waiting to start again
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Crashed {
 		t.Errorf("%+v %v", k, err)
 	}
@@ -1453,7 +1518,7 @@ func TestKillBeforeTheFirstLaunch(t *testing.T) {
 	started := make(chan error, 1)
 	go func() { started <- h.Start(t.Context()) }()
 	<-asked
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	close(gate)
 	<-started
 	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Ended {
@@ -1482,7 +1547,7 @@ func TestKillAfterALaunchThatFailed(t *testing.T) {
 		t.Fatal("it started")
 	}
 	h.until(Failed)
-	if _, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil); err != ErrNotRunning {
+	if _, err := h.KillIf(anyRun, nil); err != ErrNotRunning {
 		t.Errorf("the first launch: %v", err)
 	}
 
@@ -1492,7 +1557,7 @@ func TestKillAfterALaunchThatFailed(t *testing.T) {
 	missing.Store(true)
 	must(t, h.Send("crash"))
 	eventually(t, "the launch after it fails", func() bool { return len(h.store.Get().Crashes) == 2 })
-	k, err := h.KillIf(func(Snapshot) (bool, error) { return false, nil }, nil)
+	k, err := h.KillIf(anyRun, nil)
 	if err != nil || !k.Cancelled || k.Outcome(t.Context()) != Crashed {
 		t.Errorf("%+v %v", k, err)
 	}
@@ -1515,7 +1580,7 @@ func TestAPanicDoesNotKeepTheLock(t *testing.T) {
 				if armed.Swap(false) {
 					panic("on purpose")
 				}
-				h.events <- event{p, r}
+				h.note(p, r)
 			}
 			if name != "start" {
 				h.running()
@@ -1595,39 +1660,6 @@ func TestPaperHandOver(t *testing.T) {
 	seen := h.until(Running)
 	wantPhases(t, seen, Starting, Running)
 	wantReason(t, seen[0].reason, reportName, reportName)
-}
-
-// Lines are as the log has them only while Paper runs: Fabric's and Vanilla's
-// stay as they are.
-func TestAsLogged(t *testing.T) {
-	const paper, logged = "[12:00:00 INFO]: System chat: There are 0 of a max of 20 players online: ",
-		"[12:00:00] [Server thread/INFO]: System chat: There are 0 of a max of 20 players online: "
-	h := newHarness(t, "normal")
-	h.running()
-	if got := h.AsLogged(paper); got != paper {
-		t.Errorf("Fabric: %q", got)
-	}
-	must(t, h.Stop(t.Context()))
-
-	h = newPaperHarness(t, "normal", 0)
-	if got := h.AsLogged(paper); got != paper {
-		t.Errorf("before Paper runs: %q", got)
-	}
-	h.running()
-	if got := h.AsLogged(paper); got != logged {
-		t.Errorf("Paper: %q", got)
-	}
-	if got := h.AsLogged(logged); got != logged {
-		t.Errorf("Paper, a line with the thread: %q", got)
-	}
-	h.handOver()
-	if got := h.AsLogged(paper); got != logged {
-		t.Errorf("Paper after a handoff: %q", got)
-	}
-	must(t, h.Stop(t.Context()))
-	if got := h.AsLogged(paper); got != paper {
-		t.Errorf("after Paper ran: %q", got)
-	}
 }
 
 // When a player last logged in to the Java that runs: never, until Minecraft says it, and

@@ -31,6 +31,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 const patience = 30 * time.Second
@@ -66,6 +67,11 @@ func testMain(m *testing.M) int {
 		panic(err)
 	}
 	defer os.RemoveAll(dir)
+	stop, err := testutil.GuardMain(dir)
+	if err != nil {
+		panic(err)
+	}
+	defer stop()
 	javaHome, mcsctl = dir, filepath.Join(dir, "mcsctl")
 	for out, pkg := range map[string]string{filepath.Join(dir, "bin", "java"): "../testserver", mcsctl: "../../cmd/mcsctl"} {
 		cmd := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=9.9", "-o", out, pkg)
@@ -94,6 +100,7 @@ func place(t *testing.T) paths.Paths {
 	root, err := os.MkdirTemp("", "c") // short, for the socket
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(root) })
+	testutil.Guard(t, 0, root)
 	for k, v := range map[string]string{
 		"MCSCTL_SERVER_DIR": filepath.Join(root, "server"), "MCSCTL_CONFIG": filepath.Join(root, "config.toml"),
 		"MCSCTL_STATE_DIR": filepath.Join(root, "state"), "MCSCTL_SOCKET": filepath.Join(root, "s"),
@@ -299,7 +306,7 @@ func (b *fakeBackend) Follow(ctx context.Context, from logs.Cursor, emit func(lo
 		emit(l)
 	default:
 	}
-	return logs.Follow(ctx, b.dir, from, emit)
+	return logs.FollowUntil(ctx, nil, b.dir, from, emit)
 }
 func (b *fakeBackend) SearchLogs(ctx context.Context, q logs.Query, emit func(logs.Line) error) error {
 	return logs.Search(ctx, b.dir, q, emit)
@@ -472,9 +479,7 @@ func TestConnectionErrors(t *testing.T) {
 // closed makes the socket unreachable for this account.
 func closed(t *testing.T, p paths.Paths) {
 	t.Helper()
-	if os.Getuid() == 0 {
-		t.Skip("root has permission for everything")
-	}
+	testutil.NotAsRoot(t)
 	dir := filepath.Join(filepath.Dir(p.Socket), "x")
 	must(t, os.Mkdir(dir, 0))
 	t.Setenv("MCSCTL_SOCKET", filepath.Join(dir, "s"))
@@ -644,7 +649,7 @@ func installServer(t *testing.T, dir string) {
 // TestSigterm does what systemd does: it signals the service and Minecraft at the
 // same time.
 func TestSigterm(t *testing.T) {
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	for name, whole := range map[string]bool{"to both": true, "only to the service": false} {
 		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 			if whole && sig == syscall.SIGINT {
@@ -654,11 +659,12 @@ func TestSigterm(t *testing.T) {
 				p := place(t)
 				installServer(t, p.ServerDir)
 				cmd := exec.Command(mcsctl, "serve")
-				var stderr bytes.Buffer
+				var stderr syncBuffer
 				cmd.Stderr = &stderr
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 				must(t, cmd.Start())
 				defer syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				testutil.Guard(t, -cmd.Process.Pid, filepath.Dir(p.StateDir))
 				exited := make(chan error, 1)
 				go func() { exited <- cmd.Wait() }()
 
@@ -686,7 +692,8 @@ func TestSigterm(t *testing.T) {
 						t.Errorf("exit: %v\n%s", err, &stderr)
 					}
 				case <-time.After(patience):
-					t.Fatalf("it does not exit\n%s", &stderr)
+					t.Cleanup(func() { t.Logf("serve stderr:\n%s", &stderr) })
+					testutil.Stuck(t, "serve", cmd.Process.Pid)
 				}
 				if _, err := os.Stat(filepath.Join(p.ServerDir, "saved.txt")); err != nil {
 					t.Error("Minecraft did not save")
@@ -704,15 +711,6 @@ func TestSigterm(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// notAsRoot fails as root, which the service refuses. It does not skip the test, because
-// then all would seem well with the most important things unchecked.
-func notAsRoot(t *testing.T) {
-	t.Helper()
-	if os.Getuid() == 0 {
-		t.Fatal("this test needs an account that is not root; make test-linux uses one")
 	}
 }
 
@@ -737,7 +735,7 @@ func TestServeRefusesRoot_AsRoot(t *testing.T) {
 
 func TestServeCheck(t *testing.T) {
 	p := place(t)
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	if code, out, errOut := call("serve", "--check"); code != 0 || errOut != "" {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
@@ -756,6 +754,7 @@ func startService(t *testing.T, p paths.Paths) *exec.Cmd {
 	cmd := exec.Command(mcsctl, "serve")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, cmd.Start())
+	testutil.Guard(t, -cmd.Process.Pid, filepath.Dir(p.StateDir))
 	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	waitPhase(t, p, "running")
 	return cmd
@@ -772,7 +771,7 @@ func waitPhase(t *testing.T, p paths.Paths, phase string) {
 }
 
 func TestServiceKilledDuringRestart(t *testing.T) {
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	p := place(t)
 	installServer(t, p.ServerDir)
 	t.Setenv("FAKE_MODE", "ignore-stop")

@@ -21,6 +21,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
+	"github.com/Canario0/minecraft-server/internal/present"
 	catalog "github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -75,14 +76,6 @@ func channel(unstable bool) loader.Channel {
 		return loader.Unstable
 	}
 	return loader.Stable
-}
-
-// title is the name of a loader for people.
-func title(name string) string {
-	if name == "" {
-		return name
-	}
-	return strings.ToUpper(name[:1]) + name[1:]
 }
 
 // loader returns the loader called name, or the first one if it is empty.
@@ -169,19 +162,19 @@ func (d *daemon) SetupOptions(ctx context.Context, name string, unstable bool) (
 	if err != nil {
 		return api.SetupOptions{}, err
 	}
-	state, m, err := d.setupState()
+	saved, m, err := d.setupState()
 	if err != nil {
 		return api.SetupOptions{}, err
 	}
-	total, _ := totalMemory()
+	total := machineMemory()
 	o := api.SetupOptions{
-		State: state, Dir: d.p.ServerDir, Loaders: d.o.loaders.Names(), Loader: l.Name(),
+		State: saved, Dir: d.p.ServerDir, Loaders: d.o.loaders.Names(), Loader: l.Name(),
 		Versions: []string{}, MemoryTotal: total, MemoryDefault: defaultMemory(),
 	}
-	if state == api.SetupForeign {
+	if saved == api.SetupForeign {
 		o.Entries, o.EntryCount = entries(d.p.ServerDir)
 	}
-	if state == api.SetupRecover {
+	if saved == api.SetupRecover {
 		world, _ := instance.Property(d.p.ServerDir, "level-name") // the world is not what is asked
 		o.Found = &api.Found{Loader: m.Loader, GameVersion: m.GameVersion, World: world}
 	}
@@ -191,7 +184,7 @@ func (d *daemon) SetupOptions(ctx context.Context, name string, unstable bool) (
 		return api.SetupOptions{}, ctx.Err()
 	case err != nil:
 		d.log.Printf("cannot list the versions of %s: %s", l.Name(), english(err))
-		o.VersionsError = append([]i18n.Message{{Key: "setup.versions_failed", Args: []string{title(l.Name())}}}, api.Messages(err)...)
+		o.VersionsError = append([]i18n.Message{{Key: "setup.versions_failed", Args: []string{present.Capital(l.Name())}}}, api.Messages(err)...)
 	default:
 		o.Versions = versions[:min(len(versions), api.MaxVersions)]
 		o.MoreVersions = len(versions) > api.MaxVersions
@@ -253,6 +246,7 @@ func (d *daemon) SetupPlan(ctx context.Context, name, version string, unstable b
 // validate reports everything that is wrong with a request.
 func validate(r api.SetupRequest, loaders []string) error {
 	var msgs []i18n.Message
+	memory := machineMemory()
 	check := func(ok bool, key string, args ...string) {
 		if !ok {
 			msgs = append(msgs, i18n.Message{Key: key, Args: args})
@@ -268,11 +262,11 @@ func validate(r api.SetupRequest, loaders []string) error {
 	check(r.Memory == "" || config.ValidMemory(r.Memory), "setup.memory", r.Memory)
 	if config.ValidMemory(r.Memory) { // no more than the machine has, as config set says
 		if it, ok := catalog.Find("server.memory"); ok {
-			msgs = append(msgs, api.Messages(it.Check(r.Memory))...)
+			msgs = append(msgs, api.Messages(it.Check(r.Memory, memory))...)
 		}
 	}
-	check(r.BackupsEvery == "" || validSetting("backups.every", r.BackupsEvery), "setup.backups_every", r.BackupsEvery)
-	check(r.BackupsKeep == nil || validSetting("backups.keep_automatic", strconv.Itoa(*r.BackupsKeep)), "setup.backups_keep", strconv.Itoa(config.KeepMax))
+	check(r.BackupsEvery == "" || validSetting("backups.every", r.BackupsEvery, memory), "setup.backups_every", r.BackupsEvery)
+	check(r.BackupsKeep == nil || validSetting("backups.keep", strconv.Itoa(*r.BackupsKeep), memory), "setup.backups_keep", strconv.Itoa(config.KeepMax))
 	check(r.Recover || r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
 	if msgs != nil {
 		return &api.Error{Code: http.StatusBadRequest, Msgs: msgs}
@@ -280,9 +274,9 @@ func validate(r api.SetupRequest, loaders []string) error {
 	return nil
 }
 
-func validSetting(key, value string) bool {
+func validSetting(key, value string, memory uint64) bool {
 	it, ok := catalog.Find(key)
-	return ok && it.Check(value) == nil
+	return ok && it.Check(value, memory) == nil
 }
 
 // checkNew refuses to set up a server over anything else. Install checks it too,
@@ -292,20 +286,20 @@ func (d *daemon) checkNew() error {
 	if err := d.unfinishedDeletion(); err != nil {
 		return err
 	}
-	state, m, err := d.setupState()
+	saved, m, err := d.setupState()
 	switch {
 	case err != nil:
 		return err
-	case state == api.SetupNew, state == api.SetupInterrupted: // Install removes what it left
+	case saved == api.SetupNew, saved == api.SetupInterrupted: // Install removes what it left
 		return nil
-	case state == api.SetupRecover:
+	case saved == api.SetupRecover:
 		return api.Fail(http.StatusConflict, "setup.exists_unconfigured", dir, m.GameVersion)
-	case state == "" && m.GameVersion == "": // its manifest is broken
+	case saved == "" && m.GameVersion == "": // its manifest is broken
 		return api.Fail(http.StatusConflict, "setup.exists_broken", dir)
-	case state == "":
+	case saved == "":
 		return api.Fail(http.StatusConflict, "setup.exists", dir, m.GameVersion)
 	}
-	return &loader.Error{Msg: i18n.Message{Key: "loader.not_empty", Args: []string{dir}}, Err: instance.ErrNotEmpty}
+	return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", dir)
 }
 
 // recoverServer keeps the server that is there, which has no settings, and writes them.
@@ -416,11 +410,6 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	step := func(key string, args ...string) {
 		emit(api.Progress{Step: i18n.Message{Key: key, Args: args}})
 	}
-	warn := func(msgs ...i18n.Message) {
-		for _, m := range msgs {
-			emit(api.Progress{Warning: m})
-		}
-	}
 
 	l, err := d.o.loaders.Get(r.Loader)
 	if err != nil {
@@ -437,7 +426,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		}
 		r.Version = versions[0]
 	}
-	step("setup.step.version", title(r.Loader), r.Version)
+	step("setup.step.version", present.Capital(r.Loader), r.Version)
 	release, err := l.Resolve(op.ctx, r.Version, channel(r.Unstable))
 	if err != nil {
 		return err
@@ -469,7 +458,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 			return errors.Join(err, d.savePendingAdmin("", ""), d.savePendingSetup(nil))
 		}
 		d.log.Printf("the server is installed, with problems: %s", english(err))
-		warn(api.Messages(err)...)
+		warn(emit, api.Messages(err)...)
 	}
 	defer d.watchAdmin() // whatever happens now, there is a server
 
@@ -478,14 +467,14 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	}
 	step("setup.step.memory", d.memory())
 	step("setup.step.start")
-	if err := d.launch(op, true, func(m i18n.Message) bool { warn(m); return false }); err != nil {
+	if err := d.launch(op, true, func(m i18n.Message) bool { warn(emit, m); return false }); err != nil {
 		return err
 	}
 	if r.Admin == "" {
 		return nil
 	}
 	step("setup.step.admin", r.Admin)
-	replies, err := d.applyAdmin()
+	replies, err := d.applyAdmin(op.ctx)
 	for _, line := range replies {
 		step("setup.step.reply", line)
 	}
@@ -523,7 +512,7 @@ func (d *daemon) savePendingSetup(c *state.Setup) error {
 	if d.state.Get().PendingSetup == nil && c == nil {
 		return nil
 	}
-	if err := d.state.Update(func(s *state.State) { s.PendingSetup = c }); err != nil {
+	if err := d.syncedLater(d.state.Update(func(s *state.State) { s.PendingSetup = c }), "the pending setup"); err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
 	return nil
@@ -559,7 +548,7 @@ func (d *daemon) createConfig(c *state.Setup) error {
 		cfg.Backups.Every = every
 	}
 	if c.BackupsKeep != nil {
-		cfg.Backups.KeepAutomatic = *c.BackupsKeep
+		cfg.Backups.Keep = *c.BackupsKeep
 	}
 	err := os.MkdirAll(filepath.Dir(d.p.Config), 0o770)
 	if err == nil {
@@ -579,7 +568,8 @@ func (d *daemon) createConfig(c *state.Setup) error {
 	if !wrote {
 		return nil
 	}
-	return d.openSettings(d.p) // the next launch needs it, before the watch notices
+	d.openSettings(d.p) // the next launch needs it, before the watch notices
+	return nil
 }
 
 // writeChosen writes what a setup chose in the configuration that there is: it reads
@@ -601,8 +591,8 @@ func (d *daemon) writeChosen(c *state.Setup) (wrote bool, err error) {
 	if every, err := time.ParseDuration(c.BackupsEvery); err == nil && every != cur.Backups.Every {
 		changes["backups.every"] = config.FormatDuration(every)
 	}
-	if c.BackupsKeep != nil && *c.BackupsKeep != cur.Backups.KeepAutomatic {
-		changes["backups.keep_automatic"] = strconv.Itoa(*c.BackupsKeep)
+	if c.BackupsKeep != nil && *c.BackupsKeep != cur.Backups.Keep {
+		changes["backups.keep"] = strconv.Itoa(*c.BackupsKeep)
 	}
 	if len(changes) == 0 {
 		return false, nil

@@ -22,18 +22,10 @@ type learning struct {
 	data    *complete.Data // the last one read or learnt; nil if none
 	cancel  context.CancelFunc
 	done    chan struct{} // closed when the generator in progress ends; nil if none
-	starts  int           // generators started by this service
 	stopped bool          // no other may start
 	// unreadable is a cache that could be neither read nor removed, so as not to say it
 	// again.
 	unreadable string
-}
-
-// started is how many generators this service has started.
-func (l *learning) started() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.starts
 }
 
 // completionDir is where the commands of each version are, out of the server folder,
@@ -126,14 +118,13 @@ func (d *daemon) learnCommands() {
 	}
 	if n, known := free(); known && n < complete.Memory {
 		// Java could push Minecraft out of memory, or the system into swap.
-		d.log.Printf("not learning the commands of Minecraft %s now: %d MiB of memory are free and it needs %d MiB; it tries again when Minecraft starts again",
+		d.log.Printf("not learning the commands of Minecraft %s now: %d MiB are free and %d MiB are needed; it tries again at the next start",
 			m.GameVersion, n>>20, complete.Memory>>20)
 		return
 	}
 	ctx, cancel := context.WithCancel(d.ops.base) // it ends when the service does
 	done := make(chan struct{})
 	l.cancel, l.done = cancel, done
-	l.starts++
 	d.background("learning the commands", func() {
 		defer func() {
 			cancel()

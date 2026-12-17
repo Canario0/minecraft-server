@@ -13,6 +13,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -24,8 +25,8 @@ func (d *daemon) Status(players bool) api.Status {
 	st := api.Status{
 		Phase: string(snap.Phase), Since: snap.Since, Started: snap.Started, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
-		Warnings: d.warnings(), History: saved.History, PlayersAsked: players,
-		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(),
+		Warnings: d.warnings(saved), History: saved.History, PlayersAsked: players,
+		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(saved),
 	}
 	folders := d.foldersNow()
 	if folders.server != nil {
@@ -49,10 +50,7 @@ func (d *daemon) Status(players bool) api.Status {
 			st.Warnings = append(st.Warnings, i18n.Message{Key: "daemon.java_updated"})
 		}
 	}
-	// Halfway, the files of a setup would look like another server, or one without
-	// settings, or a broken manifest. It is what it found when it began, with the
-	// operation shown.
-	// So is half a manifest that an interrupted setup left.
+	// While a setup runs or after one was interrupted, its state replaces manifest errors.
 	creating := d.creating.Load()
 	setup, _, setupErr := d.foundSetup()
 	if folders.gone != nil {
@@ -64,9 +62,9 @@ func (d *daemon) Status(players bool) api.Status {
 		st.Configured, st.Loader, st.GameVersion = true, m.Loader, m.GameVersion
 	case errors.Is(err, os.ErrNotExist), creating, setup == api.SetupInterrupted:
 	case st.Reason.Key == "":
-		st.Reason = api.Messages(err)[0]
+		st.Reason = api.First(err)
 	default: // Minecraft has its own reason, and this one must be seen too
-		if msg := api.Messages(err)[0]; msg.Key != st.Reason.Key || !slices.Equal(msg.Args, st.Reason.Args) {
+		if msg := api.First(err); msg.Key != st.Reason.Key || !slices.Equal(msg.Args, st.Reason.Args) {
 			st.Warnings = append(st.Warnings, msg)
 		}
 	}
@@ -77,22 +75,24 @@ func (d *daemon) Status(players bool) api.Status {
 	case creating:
 		st.Setup = api.SetupNew
 	case setupErr != nil && st.Reason.Key == "":
-		st.Setup, st.Reason = setup, api.Messages(setupErr)[0]
+		st.Setup, st.Reason = setup, api.First(setupErr)
 	case setupErr != nil: // Minecraft has its own reason
-		st.Setup, st.Warnings = setup, append(st.Warnings, api.Messages(setupErr)[0])
+		st.Setup, st.Warnings = setup, append(st.Warnings, api.First(setupErr))
 	default:
 		st.Setup = setup
 	}
 	return st
 }
 
-func (d *daemon) warnings() []i18n.Message {
-	problem := d.settings.get().Problem()
+func (d *daemon) warnings(saved state.State) []i18n.Message {
+	store := d.settings.get()
+	problem := store.Problem()
 	warnings := api.Messages(problem)
 	var invalid *config.ProblemError
 	if errors.As(problem, &invalid) {
 		warnings = append(warnings, configFix(d.p.Config, invalid)...)
 	}
+	warnings = append(warnings, d.ignoredSettings(store.Ignored())...)
 	if d.reloadWaits.Load() {
 		warnings = append(warnings, i18n.Message{Key: "daemon.reload_waiting"})
 	} else if msgs := d.notReplaced.Load(); msgs != nil {
@@ -101,7 +101,7 @@ func (d *daemon) warnings() []i18n.Message {
 	if d.recovered {
 		warnings = append(warnings, d.recoveredMessage())
 	}
-	requested := d.state.Get().Requested
+	requested := saved.Requested
 	for _, k := range slices.Sorted(maps.Keys(requested)) {
 		if requested[k].Failed != "" {
 			warnings = append(warnings, notApplied(k, requested[k]))

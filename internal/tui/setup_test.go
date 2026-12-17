@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -1253,7 +1254,7 @@ func TestOnboardingStartsFromTheConfig(t *testing.T) {
 	for _, change := range []bool{false, true} {
 		s := newSetupService()
 		s.settings(func(f *settingsFake) {
-			f.item("server.memory").Value, f.item("backups.every").Value, f.item("backups.keep_automatic").Value = "6G", "12h", "7"
+			f.item("server.memory").Value, f.item("backups.every").Value, f.item("backups.keep").Value = "6G", "12h", "7"
 		})
 		r := newRig(t, s, "en", 80, 24)
 		r.until("the settings", func() bool { return r.m.ob != nil && r.m.ob.memNow == "6G" })
@@ -1289,7 +1290,7 @@ func TestOnboardingKeepsAnOddConfig(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	s.settings(func(f *settingsFake) {
-		f.item("backups.every").Value, f.item("backups.keep_automatic").Value = "5h", "50"
+		f.item("backups.every").Value, f.item("backups.keep").Value = "5h", "50"
 	})
 	r := newRig(t, s, "en", 80, 24)
 	r.until("the settings", func() bool { return r.m.ob != nil && r.m.ob.backups.everyNow == 5*time.Hour })
@@ -1301,4 +1302,17 @@ func TestOnboardingKeepsAnOddConfig(t *testing.T) {
 	r.shows("‹ 5 h ›")
 	r.keys("down", "right")
 	r.shows("‹ 50 ›")
+}
+
+func TestSetupReadEndsWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r := &setupRun{news: make(chan setupMsg)}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- r.read(ctx)() }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("read outlives its context")
+	}
 }

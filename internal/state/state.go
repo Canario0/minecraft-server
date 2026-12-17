@@ -22,8 +22,7 @@ type Event struct {
 	User   string    `json:"user"`
 	Action string    `json:"action"`
 	Detail string    `json:"detail"`
-	// Count is how many times the same happened with nothing that matters in
-	// between, when it is said once: 0 and 1 are once.
+	// Count is how many repeats this entry stands for; 0 means 1.
 	Count int `json:"count,omitempty"`
 }
 
@@ -44,9 +43,10 @@ type State struct {
 	// BackupsMarked are own backup folders that had the mark: without it now, the disk may not be mounted.
 	BackupsMarked []string `json:"backups_marked,omitempty"`
 	Restore       *Restore `json:"restore,omitempty"` // in progress, or whose old files wait for Minecraft to run
-	// LastAutomatic is when the last automatic backup that went well was made.
+	// LastAutomatic is when the last automatic backup that went well, or the last restore, was made.
 	LastAutomatic   time.Time `json:"last_automatic,omitzero"`
 	AutomaticFailed *Failure  `json:"automatic_failed,omitempty"` // since the last one that went well
+	AutomaticWait   time.Time `json:"automatic_wait,omitzero"`    // no automatic backup before, after a cancel
 	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
 }
 
@@ -131,9 +131,8 @@ func (s *State) Record(e Event) {
 	s.History = slices.Insert(s.History, 0, e)
 }
 
-// Repeat records e, or, if an event with the same action and detail comes before
-// any event that over does not pass, moves that one up with e's time and one more in
-// its count, so that what happens again and again does not push the rest out.
+// Repeat records e, merging it into an earlier identical event if only events accepted by
+// over lie between.
 func (s *State) Repeat(e Event, over func(Event) bool) {
 	for i, h := range s.History {
 		if h.Action == e.Action && h.Detail == e.Detail {
@@ -194,16 +193,23 @@ func (s State) clone() State {
 
 // Store holds the state and its copy on disk. It is safe for concurrent use.
 type Store struct {
-	path string
-	mu   sync.Mutex
-	cur  State
+	path  string
+	write func(path string, data []byte, mode os.FileMode) error
+	mu    sync.Mutex
+	cur   State
 }
 
 // Open loads the state saved at path, or an empty one if there is none. If the
 // content is corrupt it starts empty, keeps the old file with a .bad suffix and
 // reports recovered. A file that cannot be read is an error and stays in place.
 func Open(path string) (s *Store, recovered bool, err error) {
-	s = &Store{path: path}
+	return OpenWith(path, fsutil.WriteAtomic)
+}
+
+// OpenWith is Open with another way to write the file, for the tests of what happens
+// when it cannot be synced.
+func OpenWith(path string, write func(path string, data []byte, mode os.FileMode) error) (s *Store, recovered bool, err error) {
+	s = &Store{path: path, write: write}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, false, nil
@@ -211,8 +217,8 @@ func Open(path string) (s *Store, recovered bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	var st *State // stays nil if the content is null
-	if err := json.Unmarshal(data, &st); err != nil || st == nil {
+	st, err := decode(data)
+	if err != nil {
 		if err := os.Rename(path, path+".bad"); err != nil {
 			return nil, false, fmt.Errorf("set aside corrupt state: %w", err)
 		}
@@ -220,6 +226,21 @@ func Open(path string) (s *Store, recovered bool, err error) {
 	}
 	s.cur = *st
 	return s, false, nil
+}
+
+// Validate says whether data is a saved state.
+func Validate(data []byte) error {
+	_, err := decode(data)
+	return err
+}
+
+func decode(data []byte) (*State, error) {
+	var st *State // stays nil if the content is null
+	err := json.Unmarshal(data, &st)
+	if err == nil && st == nil {
+		err = errors.New("null")
+	}
+	return st, err
 }
 
 // Get returns a copy of the state.
@@ -230,10 +251,10 @@ func (s *Store) Get() State {
 }
 
 // Hold waits for the update in progress and prevents any other until release. Get
-// waits too.
+// waits too. Calling release again does nothing.
 func (s *Store) Hold() (release func()) {
 	s.mu.Lock()
-	return s.mu.Unlock
+	return sync.OnceFunc(s.mu.Unlock)
 }
 
 // Update applies fn and saves the result durably before returning. If saving
@@ -251,7 +272,7 @@ func (s *Store) Update(fn func(*State)) error {
 	if err != nil {
 		return err
 	}
-	err = fsutil.WriteAtomic(s.path, append(data, '\n'), 0o644)
+	err = s.write(s.path, append(data, '\n'), 0o644)
 	if err != nil && !errors.Is(err, fsutil.ErrNotDurable) {
 		return err
 	}

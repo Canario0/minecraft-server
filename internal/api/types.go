@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -225,6 +226,17 @@ const (
 	SettingsProperties = "properties" // server.properties
 )
 
+// SettingsFileName is the name on disk of the file kind, or "" if it is not one.
+func SettingsFileName(kind string) string {
+	switch kind {
+	case SettingsConfig:
+		return "config.toml"
+	case SettingsProperties:
+		return "server.properties"
+	}
+	return ""
+}
+
 // ErrSettingsChanged is the answer to a change of a file that is no longer the one
 // that was read.
 var ErrSettingsChanged error = Fail(http.StatusConflict, "settings.changed")
@@ -334,13 +346,13 @@ type BackupBrief struct {
 }
 
 type BackupList struct {
-	Dir           string         `json:"dir"`
-	Page          backup.Page    `json:"page"`
-	Every         time.Duration  `json:"every"` // 0 is off
-	KeepAutomatic int            `json:"keep_automatic"`
-	Next          time.Time      `json:"next,omitzero"`
-	Problem       []i18n.Message `json:"problem,omitempty"` // why a backup cannot be made now
-	Free          *FreeOffer     `json:"free,omitempty"`    // first page only: room for the automatic backup that had none
+	Dir     string         `json:"dir"`
+	Page    backup.Page    `json:"page"`
+	Every   time.Duration  `json:"every"` // 0 is off
+	Keep    int            `json:"keep"`
+	Next    time.Time      `json:"next,omitzero"`
+	Problem []i18n.Message `json:"problem,omitempty"` // why a backup cannot be made now
+	Free    *FreeOffer     `json:"free,omitempty"`    // first page only: room for the automatic backup that had none
 }
 
 // BackupPlan says whether a backup could be made now. Nothing is made to learn it.
@@ -378,9 +390,14 @@ type DeletePlan struct {
 	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room for it
 }
 
+var deleteWords = []string{"confirm", "confirmar"}
+
+// DeleteWord reports whether s is, exactly, a word that confirms deleting the server.
+func DeleteWord(s string) bool { return slices.Contains(deleteWords, s) }
+
 type DeleteRequest struct {
 	ID      string `json:"id,omitempty"` // of the operation, as StopOptions.ID
-	Confirm string `json:"confirm"`      // "confirm" or "confirmar", exactly
+	Confirm string `json:"confirm"`      // a DeleteWord
 	Now     bool   `json:"now,omitempty"`
 }
 
@@ -426,6 +443,14 @@ var (
 // ErrAlreadyStopped is the answer to a stop when Minecraft was not running. It is not a
 // failure: it stays stopped.
 var ErrAlreadyStopped error = Fail(http.StatusConflict, "daemon.already_stopped")
+
+// First returns the first message of err, or none if it has no messages.
+func First(err error) i18n.Message {
+	if msgs := Messages(err); len(msgs) > 0 {
+		return msgs[0]
+	}
+	return i18n.Message{}
+}
 
 // Messages returns everything that err says: all the parts if it is a join, and
 // the text as it is where there is no translation.

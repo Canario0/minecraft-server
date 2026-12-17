@@ -16,6 +16,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // up is a server in that phase for as long as it says.
@@ -233,7 +234,7 @@ func TestStatusHelpExplainsExitCodes(t *testing.T) {
 
 // The command against the real program.
 func TestStatusOfRealService(t *testing.T) {
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	p := place(t)
 	installServer(t, p.ServerDir)
 	must(t, os.WriteFile(filepath.Join(p.ServerDir, "server.properties"), []byte("server-port=1\n"), 0o644))
@@ -255,5 +256,15 @@ func TestStatusUnknownMaximum(t *testing.T) {
 		if !strings.Contains(out, want+"\n") || strings.Contains(out, "/") {
 			t.Errorf("%d: %q", rss, out)
 		}
+	}
+}
+
+func TestStatusSkipsAnEmptyWarning(t *testing.T) {
+	st := up("running", 0)
+	st.Warnings = []i18n.Message{{}, msg("daemon.java_updated")}
+	serve(t, place(t), &fakeBackend{status: func() api.Status { return st }})
+	_, out, _ := call("status")
+	if strings.Contains(out, "! \n") || strings.Count(out, "!") != 1 {
+		t.Errorf("%q", out)
 	}
 }

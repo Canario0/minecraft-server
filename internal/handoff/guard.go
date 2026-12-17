@@ -51,7 +51,7 @@ func (g *Guard) Dismiss() error {
 	if g == nil || g.file == nil {
 		return nil
 	}
-	g.file.WriteString("ok\n")
+	g.file.WriteString("ok\n") // a guard that cannot read it has ended, and is collected all the same
 	g.file.Close()
 	g.file = nil
 	for {

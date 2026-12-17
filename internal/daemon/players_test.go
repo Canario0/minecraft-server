@@ -20,6 +20,8 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func TestParsePlayerList(t *testing.T) {
@@ -166,6 +168,44 @@ func (g *game) slow(lines ...string) (end func()) {
 	return func() { g.t.Helper(); must(g.t, os.Remove(path)) }
 }
 
+// sendCommand sends a person's command and returns, once Minecraft has been sent it,
+// where its answer comes.
+func sendCommand(t *testing.T, c *api.Client, line string) <-chan []string {
+	t.Helper()
+	p, err := c.Logs(t.Context(), nil, 2)
+	must(t, err)
+	if len(p.Lines) != 2 {
+		t.Fatalf("the log has %d lines", len(p.Lines))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	seen := make(chan logs.Line)
+	go c.Follow(ctx, p.Lines[0].At, func(l logs.Line) error {
+		select {
+		case seen <- l:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	next := func() logs.Line {
+		t.Helper()
+		select {
+		case l := <-seen:
+			return l
+		case <-time.After(patience):
+			t.Fatalf("%q is not sent", line)
+			return logs.Line{}
+		}
+	}
+	next() // the last line again: it follows
+	answer := make(chan []string, 1)
+	go func() { got, _ := c.Command(t.Context(), line); answer <- got }()
+	for l := next(); l.By == "" || l.Text != line; l = next() {
+	}
+	return answer
+}
+
 func TestNothingHappensIfNobodyAsksForThePlayers(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -269,12 +309,7 @@ func TestLateListIsNotUsed(t *testing.T) {
 		}
 	}
 	// A person gets only the answer to what they send.
-	lines := make(chan []string, 1)
-	go func() {
-		got, _ := r.Command(t.Context(), "say hi")
-		lines <- got
-	}()
-	time.Sleep(50 * time.Millisecond)
+	lines := sendCommand(t, r.Client, "say hi")
 	end()
 	if got := <-lines; len(got) != 1 || !strings.Contains(got[0], "hi") {
 		t.Errorf("the command got %q", got)
@@ -302,12 +337,7 @@ func TestPersonAlwaysGetsTheirList(t *testing.T) {
 
 	end := g.slow()
 	r.want(1)
-	lines := make(chan []string, 1)
-	go func() {
-		got, _ := r.Command(t.Context(), "list")
-		lines <- got
-	}()
-	time.Sleep(50 * time.Millisecond)
+	lines := sendCommand(t, r.Client, "list")
 	end()
 	if got := <-lines; len(got) != 1 {
 		t.Errorf("with both answers it got %q", got)
@@ -323,15 +353,7 @@ func (r *running) freeze() (thaw func()) {
 	if pid <= 0 {
 		r.t.Fatal("no Minecraft to freeze")
 	}
-	guard := exec.Command("/bin/sh", "-c", "read x; kill -KILL "+strconv.Itoa(pid))
-	stdin, err := guard.StdinPipe()
-	must(r.t, err)
-	must(r.t, guard.Start())
-	r.t.Cleanup(func() {
-		guard.Process.Kill() // before its stdin is closed
-		guard.Wait()
-		stdin.Close()
-	})
+	testutil.Guard(r.t, pid, "")
 	kill(r.t, pid, syscall.SIGSTOP)
 	eventually(r.t, "it stops", func() bool { return stopped(pid) })
 	return func() { r.t.Helper(); kill(r.t, pid, syscall.SIGCONT) }
@@ -510,9 +532,7 @@ func warningKeys(st api.Status) []string {
 
 func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
 	t.Parallel()
-	if os.Getuid() == 0 {
-		t.Skip("root can read everything")
-	}
+	testutil.NotAsRoot(t)
 	for name, tt := range map[string]struct {
 		spoil func(m *machine) (undo func() error)
 		want  func(m *machine) string

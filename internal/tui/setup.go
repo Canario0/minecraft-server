@@ -17,6 +17,9 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 )
 
+// loaderCalls is how many call timeouts a loader request gets.
+const loaderCalls = 10
+
 // onboardingScreen creates a server, one step at a time. Until the last one is confirmed the
 // service is only asked questions: nothing is downloaded or created before that.
 type onboardingScreen struct {
@@ -226,7 +229,7 @@ func (o *onboardingScreen) gotConfig(msg configMsg) {
 			if every, err := time.ParseDuration(it.Value); err == nil {
 				o.backups.setEvery(every)
 			}
-		case "backups.keep_automatic":
+		case "backups.keep":
 			if keep, err := strconv.Atoi(it.Value); err == nil {
 				o.backups.setKeep(keep)
 			}
@@ -246,7 +249,7 @@ func (o *onboardingScreen) ask(m *model, k listKey) tea.Cmd {
 	o.lists[k] = &versionList{asking: true}
 	ctx, b, limit := m.ctx, m.b, m.t.call
 	return func() tea.Msg {
-		call, cancel := context.WithTimeout(ctx, 10*limit) // the loader is asked, through the network
+		call, cancel := context.WithTimeout(ctx, loaderCalls*limit) // the loader is asked, through the network
 		defer cancel()
 		opts, err := b.SetupOptions(call, k.loader, k.unstable)
 		return optionsMsg{k, opts, err}
@@ -281,7 +284,7 @@ func (o *onboardingScreen) fetch(m *model, k listKey) tea.Cmd {
 	l.fetching = true
 	ctx, b, limit := m.ctx, m.b, m.t.call
 	cmd := func() tea.Msg {
-		call, cancel := context.WithTimeout(ctx, 10*limit)
+		call, cancel := context.WithTimeout(ctx, loaderCalls*limit)
 		defer cancel()
 		v, err := b.SetupVersions(call, k.loader, k.unstable)
 		return versionsMsg{k, v, err}
@@ -360,19 +363,10 @@ func (o *onboardingScreen) list() *versionList {
 	return nil
 }
 
-// gigabytes is how many whole ones a size like 6G or 1536M has.
+// gigabytes is how many whole ones a size like 6G or 1536M has, or 0 if it is not one.
 func gigabytes(size string) int {
-	if size == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(size[:len(size)-1])
-	if err != nil {
-		return 0
-	}
-	if strings.HasSuffix(size, "M") {
-		return n >> 10
-	}
-	return n
+	n, _ := config.MemoryBytes(size)
+	return int(n >> 30)
 }
 
 // most is the top of the memory bar, in GB.
@@ -452,26 +446,20 @@ func (o *onboardingScreen) fields(m *model) []field {
 	return all
 }
 
-// hasButtons reports whether the step has buttons: every step has the one that goes on,
-// Next or Install, first, and Back after it from the second step.
-func (o *onboardingScreen) hasButtons(m *model) bool { return true }
-
 // hasBack reports whether the step has a Back button.
 func (o *onboardingScreen) hasBack() bool { return o.step > 0 }
 
 // focused is what has the focus. If that is not there any more, as an option of a list
-// that has changed, it is another of the same kind; if there is none, as while the list
-// is read again, it is the first field for now.
+// that has changed, it is another of the same kind; if there is no field, also while
+// the list of a loader is not read yet, it is Install.
 func (o *onboardingScreen) focused(m *model) field {
 	all := o.fields(m)
 	switch {
-	case o.at.onButtons() && o.hasButtons(m):
-		return o.at
-	case len(all) == 0 && o.hasButtons(m):
-		o.at = field{kind: fieldInstall}
+	case o.at.onButtons():
 		return o.at
 	case len(all) == 0:
-		return field{} // what had it may come back, as a list that is being read again
+		o.at = field{kind: fieldInstall}
+		return o.at
 	}
 	i := o.slot(m, o.at)
 	if i < 0 {
@@ -952,7 +940,7 @@ func (o *onboardingScreen) chooseVersion(m *model) tea.Cmd {
 	o.planning, o.problem = &k, ""
 	ctx, b, limit := m.ctx, m.b, m.t.call
 	return func() tea.Msg {
-		call, cancel := context.WithTimeout(ctx, 10*limit)
+		call, cancel := context.WithTimeout(ctx, loaderCalls*limit)
 		defer cancel()
 		p, err := b.SetupPlan(call, k.loader, k.version, k.unstable)
 		return planMsg{k, p, err}
@@ -969,7 +957,7 @@ func (o *onboardingScreen) gotPlan(m *model, msg planMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		o.problem = sentence(m.explain(msg.err))
-		if key := api.Messages(msg.err)[0].Key; !o.tests && (key == "loader.unstable" || key == "paper.only_beta") {
+		if key := api.First(msg.err).Key; !o.tests && (key == "loader.unstable" || key == "paper.only_beta") {
 			o.problem = m.p.T("tui.setup.is_test", plain(msg.key.version), m.p.T("tui.setup.tests"))
 		}
 		return nil
@@ -1040,7 +1028,7 @@ func (m *model) install() tea.Cmd {
 		err := b.Setup(ctx, run.req, func(p api.Progress) { tell(setupMsg{run: run, p: &p}) })
 		tell(setupMsg{run: run, end: true, err: err})
 	}()
-	return tea.Batch(run.read(), m.poll())
+	return tea.Batch(run.read(m.ctx), m.poll())
 }
 
 // setupRun is an installation asked from here. It goes on in the service if this
@@ -1066,8 +1054,15 @@ type setupMsg struct {
 	err error
 }
 
-func (r *setupRun) read() tea.Cmd {
-	return func() tea.Msg { return <-r.news }
+func (r *setupRun) read(ctx context.Context) tea.Cmd {
+	return func() tea.Msg {
+		select {
+		case msg := <-r.news:
+			return msg
+		case <-ctx.Done():
+			return nil
+		}
+	}
 }
 
 func (m *model) gotSetup(msg setupMsg) tea.Cmd {
@@ -1088,7 +1083,7 @@ func (m *model) gotSetup(msg setupMsg) tea.Cmd {
 		}
 		return m.poll()
 	}
-	return r.read()
+	return r.read(m.ctx)
 }
 
 // finished is Enter once the installation has ended: the summary if there is a server,

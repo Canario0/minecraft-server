@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/Canario0/minecraft-server/internal/logs"
 )
 
 // packageNotes are the texts that the scripts of the package print, and how many values
@@ -31,7 +33,7 @@ func (a *app) packageNote() *cobra.Command {
 				values[i] = v
 			}
 			for line := range strings.Lines(a.text.T("package."+args[0], values...)) {
-				fmt.Fprintln(a.out, clean(strings.TrimSuffix(line, "\n")))
+				fmt.Fprintln(a.out, logs.Sanitize(strings.TrimSuffix(line, "\n")))
 			}
 			return nil
 		},

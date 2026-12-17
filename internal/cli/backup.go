@@ -14,6 +14,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
 
@@ -125,10 +126,10 @@ func (a *app) blocked(err error, freeFor string) error {
 // with the option freeFor, if there are old backups to delete to make room.
 func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer, freeFor string) error {
 	for _, m := range reasons {
-		fmt.Fprintln(a.err, clean(a.text.T("cli.error", a.text.M(m))))
+		fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.error", a.text.M(m))))
 	}
 	if free != nil && len(free.IDs) > 0 {
-		fmt.Fprintln(a.err, a.text.T("cli.free_hint", present.Bytes(a.text, int64(free.Bytes)), freeFor))
+		fmt.Fprintln(a.err, a.text.T("cli.free_hint", a.text.Bytes(int64(free.Bytes)), freeFor))
 	}
 	return &exitError{1, nil}
 }
@@ -147,7 +148,7 @@ func (a *app) saidBackup(done i18n.Message) {
 		a.line(a.text.M(done))
 		return
 	}
-	a.line(a.text.T("tui.backups.made", when(at), present.Bytes(a.text, size)))
+	a.line(a.text.T("tui.backups.made", when(at), a.text.Bytes(size)))
 }
 
 func when(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
@@ -217,7 +218,7 @@ func (a *app) printBackups(l api.BackupList, first, asJSON bool) error {
 			{"tui.backups.permanent", "tui.backups.permanent_note", t.Permanent},
 		} {
 			if g.totals.Count > 0 {
-				a.line(a.text.T(g.name) + " · " + a.text.T(g.note) + " · " + present.Bytes(a.text, g.totals.Bytes))
+				a.line(a.text.T(g.name) + " · " + a.text.T(g.note) + " · " + a.text.Bytes(g.totals.Bytes))
 			}
 		}
 	}
@@ -231,9 +232,9 @@ func (a *app) rows(items []backup.Info) {
 	cells := make([][5]string, len(items))
 	var width [5]int
 	for n, i := range items {
-		cells[n] = [5]string{i.ID, when(i.Created), present.KindName(a.text, i.Kind), present.Bytes(a.text, i.Size), i.GameVersion}
+		cells[n] = [5]string{i.ID, when(i.Created), present.KindName(a.text, i.Kind), a.text.Bytes(i.Size), i.GameVersion}
 		for c, text := range cells[n] {
-			cells[n][c] = clean(text)
+			cells[n][c] = logs.Sanitize(text)
 			width[c] = max(width[c], utf8.RuneCountInString(cells[n][c]))
 		}
 	}
@@ -306,7 +307,7 @@ func (a *app) backupDelete() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				ask = []any{when(i.Created), present.KindName(a.text, i.Kind), present.Bytes(a.text, i.Size)}
+				ask = []any{when(i.Created), present.KindName(a.text, i.Kind), a.text.Bytes(i.Size)}
 			}
 			if err := a.agreed(yes, "cli.nothing_deleted", "cli.backup_delete_ask", ask...); err != nil {
 				return err
@@ -441,7 +442,7 @@ func (a *app) backupFree() *cobra.Command {
 					items = append(items, i)
 				}
 			}
-			freed := present.Bytes(a.text, int64(offer.Bytes))
+			freed := a.text.Bytes(int64(offer.Bytes))
 			a.line(a.text.T("tui.backups.free_info", freed))
 			a.rows(items)
 			if err := a.agreed(yes, "cli.nothing_deleted", "cli.free_ask"); err != nil {

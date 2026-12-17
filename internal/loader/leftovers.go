@@ -2,8 +2,6 @@ package loader
 
 import (
 	"bytes"
-	"crypto/sha1"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"hash"
@@ -12,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -98,10 +97,10 @@ func expected(m instance.Manifest) map[string]content {
 			return err == nil && string(data) == "eula=true\n"
 		},
 		"mcsctl.json": func(string) bool { return false }, // it is in the stage while it is not in place
-		game:          sum(sha1.New, m.GameJarSHA1),
+		game:          sum(hashes["sha1"], m.GameJarSHA1),
 	}
 	if launch := instance.LaunchJar(m); launch != game {
-		files[launch] = sum(sha256.New, m.LauncherSHA256)
+		files[launch] = sum(hashes["sha256"], m.LauncherSHA256)
 	}
 	return files
 }
@@ -160,7 +159,7 @@ var sums struct {
 type sumOf struct {
 	path      string
 	size, mod int64
-	kind      string
+	digest    string
 }
 
 func sum(kind func() hash.Hash, want string) content {
@@ -202,12 +201,12 @@ func sum(kind func() hash.Hash, want string) content {
 func clearLeftovers(dir string) error {
 	list, ok := leftovers(dir)
 	if !ok {
-		return &Error{Msg: msg("loader.not_empty", dir), Err: instance.ErrNotEmpty}
+		return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", dir)
 	}
 	for _, l := range list {
 		now, err := os.Lstat(l.path)
 		if err != nil || !os.SameFile(now, l.info) {
-			return &Error{Msg: msg("loader.not_empty", dir), Err: instance.ErrNotEmpty}
+			return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", dir)
 		}
 		if err := os.Remove(l.path); err != nil {
 			return exists(l.path, err)

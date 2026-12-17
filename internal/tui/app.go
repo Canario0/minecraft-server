@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -86,7 +87,7 @@ func Run(ctx context.Context, b Backend, p *i18n.Printer, o Options, out io.Writ
 		m.begin(console)
 	}
 	m.wantSetup = o.Setup
-	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithEnvironment(env)).Run()
+	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithEnvironment(env), tea.WithOutput(indexed{os.Stdout})).Run()
 	fmt.Fprint(out, m.goodbye())
 	if errors.Is(err, tea.ErrProgramPanic) {
 		time.Sleep(panicTime) // another goroutine is writing what happened
@@ -98,6 +99,20 @@ func Run(ctx context.Context, b Backend, p *i18n.Printer, o Options, out io.Writ
 }
 
 const panicTime = 500 * time.Millisecond
+
+// indexed moves down a row with an index (ESC D) where the renderer writes a line feed.
+// The renderer counts on staying in the same column, and a line feed goes back to the
+// first one where the tty maps it (onlcr) or the terminal does (LNM, xterm.js convertEol).
+type indexed struct{ *os.File }
+
+func (f indexed) Write(p []byte) (int, error) {
+	if _, err := f.File.Write(bytes.ReplaceAll(p, []byte("\n"), []byte(ansi.Index))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (f indexed) WriteString(s string) (int, error) { return f.Write([]byte(s)) }
 
 // timing is how long things take. The tests change it.
 type timing struct {

@@ -78,8 +78,7 @@ type process struct {
 	stdin   input
 	stdout  *os.File
 	read    chan struct{} // closed when nobody reads stdout any more; another one after Resume
-	ended   bool          // it is being collected, so it cannot be handed over; guarded by Supervisor.mu
-	exited  bool          // it has ended, and maybe not been collected yet; guarded by Supervisor.mu
+	exited  bool          // it has ended, maybe without being collected, and is not handed over; guarded by Supervisor.mu
 	// collected is closed when how it ended is known, in last.
 	collected chan struct{}
 	last      exit
@@ -88,7 +87,6 @@ type process struct {
 	crash   bool
 
 	newWorld bool      // it has to create the world
-	paper    bool      // its console is Paper's, without threads
 	forced   bool      // a Kill came for it, maybe after it had ended; guarded by Supervisor.mu
 	killed   bool      // it got the signal of a Kill; guarded by Supervisor.mu
 	stopStep StopStep  // guarded by Supervisor.mu
@@ -173,8 +171,11 @@ func (s *Supervisor) run(ss *session, p *process) {
 	}
 }
 
+// reasoned is an error that people can read in their language.
+type reasoned interface{ Message() i18n.Message }
+
 func reasonOf(err error) i18n.Message {
-	var m interface{ Message() i18n.Message }
+	var m reasoned
 	if errors.As(err, &m) {
 		return m.Message()
 	}
@@ -202,8 +203,7 @@ func (s *Supervisor) launch(ss *session, first bool) (p *process, transient bool
 	if err != nil {
 		return nil, true, typed(err)
 	}
-	m, err := s.checkJava(bin)
-	if err != nil {
+	if err := s.checkJava(bin); err != nil {
 		return nil, false, err
 	}
 	if first {
@@ -212,7 +212,7 @@ func (s *Supervisor) launch(ss *session, first bool) (p *process, transient bool
 		}
 	}
 	world, worldErr := instance.WorldVersion(s.o.Dir) // before Java creates it
-	p, err = s.exec(ss, name, args, m.Loader == "paper")
+	p, err = s.exec(ss, name, args)
 	if err != nil {
 		return nil, true, typed(err)
 	}
@@ -232,7 +232,7 @@ func (s *Supervisor) command() (name string, args []string, err error) {
 
 // typed makes err translatable if it is not.
 func typed(err error) error {
-	var m interface{ Message() i18n.Message }
+	var m reasoned
 	if errors.As(err, &m) {
 		return err
 	}
@@ -240,20 +240,20 @@ func typed(err error) error {
 }
 
 // checkJava refuses a Java that is too old for the game. Java itself says so
-// only in its stderr, which we do not see. It returns the manifest.
-func (s *Supervisor) checkJava(bin string) (instance.Manifest, error) {
+// only in its stderr, which we do not see.
+func (s *Supervisor) checkJava(bin string) error {
 	m, err := instance.ReadManifest(s.o.Dir)
 	if err != nil {
-		return m, err
+		return err
 	}
 	if v := releaseMajor(homeOf(bin)); v != 0 && v < m.JavaMajor {
-		return m, &Error{Msg: msg("supervisor.java_too_old", strconv.Itoa(m.JavaMajor), bin, strconv.Itoa(v))}
+		return &Error{Msg: msg("supervisor.java_too_old", strconv.Itoa(m.JavaMajor), bin, strconv.Itoa(v))}
 	}
-	return m, nil
+	return nil
 }
 
-// exec starts Java. paper says that its console is Paper's.
-func (s *Supervisor) exec(ss *session, name string, args []string, paper bool) (*process, error) {
+// exec starts Java.
+func (s *Supervisor) exec(ss *session, name string, args []string) (*process, error) {
 	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -285,7 +285,7 @@ func (s *Supervisor) exec(ss *session, name string, args []string, paper bool) (
 		return nil, err
 	}
 	p := &process{
-		os: cmd.Process, started: s.o.Now(), stdin: input{f: stdinW}, stdout: stdoutR, paper: paper,
+		os: cmd.Process, started: s.o.Now(), stdin: input{f: stdinW}, stdout: stdoutR,
 		collected: make(chan struct{}), settled: make(chan struct{}),
 	}
 	s.proc, s.termedAt, s.gaveUp, ss.crashed = p, time.Time{}, false, false
@@ -306,9 +306,6 @@ func (s *Supervisor) startReading(p *process, c *console) {
 // line handles a line that Java wrote.
 func (s *Supervisor) line(p *process, line string) {
 	s.broadcast(line) // first, so that who subscribes once it runs does not get it
-	if p.paper {
-		line = FromPaper(line)
-	}
 	if !p.ready {
 		if isDone(line) {
 			s.locked(func() {
@@ -379,7 +376,6 @@ func (s *Supervisor) collect(p *process) exit {
 	for {
 		s.mu.Lock()
 		resumed := s.detached
-		p.ended = resumed == nil
 		s.mu.Unlock()
 		if resumed == nil {
 			break
@@ -453,6 +449,9 @@ func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase 
 	if !ending && p.ready && e.code == 0 && !p.crashed { // stopped from the game
 		ss.end(stayDown)
 		ending = true
+		if p.stopStep == "" && reason.Key == "" {
+			reason = msg("supervisor.ended_itself")
+		}
 	}
 	// It crashed just before a force, which may have found it ended without knowing it.
 	byForce := p.killed && e.signal == syscall.SIGKILL
@@ -513,7 +512,9 @@ func (s *Supervisor) finish(ss *session, first bool, phase Phase, reason i18n.Me
 	if gaveUp {
 		// Without this, only a restart of this service would bring the crashes
 		// back. It is not worth hiding why the server failed.
-		s.saveGaveUp()
+		if err := s.saveGaveUp(); err != nil {
+			s.o.Log.Printf("cannot save that the server gave up: %v", err)
+		}
 	}
 	for saved := unsaid; ; {
 		in, ended := s.close(ss, saved, phase, reason, gaveUp)

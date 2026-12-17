@@ -20,7 +20,7 @@ func TestIsDone(t *testing.T) {
 		`[21:49:28] [Server thread/WARN]: Done (1.419s)! For help, type "help"`:                     false,
 		`Done (1.419s)! For help, type "help"`:                                                      false,
 		`x [21:49:28] [Server thread/INFO]: Done (1.419s)! For help, type "help"`:                   false,
-		`[21:49:28] [Server thread/INFO]: Done (1.419s)! For help, type "help" [extra]`:             false,
+		`[21:49:28] [Server thread/INFO]: Done (1.419s)! For help, type "help" [extra]`:             true,
 		`[21:49:28] [Server thread/INFO]: [21:49:28] [Server thread/INFO]: Done (1.419s)! For help`: false,
 	} {
 		if got := isDone(line); got != want {
@@ -125,7 +125,7 @@ func TestCrashLine(t *testing.T) {
 		{saved + `C:\mc\crash-reports\crash-1.txt`, true, "crash-1.txt"},
 		{saved + "/s/a b/crash 1.txt", true, "crash 1.txt"},
 		{saved + "/s/crash\x1b[31m\x07\u202e.txt", true, "crash[31m.txt"},
-		{saved + "/s/" + long, true, clip(long)},
+		{saved + "/s/" + long, true, "CLIPPED"},
 		{saved + "/s/", true, ""},
 		{saved + "/s/..", true, ""},
 		{saved, true, ""},
@@ -143,6 +143,12 @@ func TestCrashLine(t *testing.T) {
 		{"x" + saved + "/s/crash-1.txt", false, ""},
 	} {
 		crash, report := crashLine(tt.line)
+		if tt.report == "CLIPPED" {
+			if !strings.HasSuffix(report, "…") || len(report) > maxDetail {
+				t.Errorf("not clipped to %d bytes: %d bytes", maxDetail, len(report))
+			}
+			report = tt.report
+		}
 		if crash != tt.crash || report != tt.report {
 			t.Errorf("%.120q: got %v %q", tt.line, crash, report)
 		}
@@ -171,7 +177,7 @@ func paperConsole(t *testing.T) map[string][]string {
 }
 
 // The console of Paper does not say the thread. Its lines count as Minecraft's
-// own only for a Paper server, and only where they would with the thread.
+// own where they would with the thread.
 func TestDiagnosePaperConsole(t *testing.T) {
 	console := paperConsole(t)
 	for _, name := range []string{"start", "list", "stop", "port in use", "players"} {
@@ -183,15 +189,12 @@ func TestDiagnosePaperConsole(t *testing.T) {
 	var d diagnosis
 	ready := false
 	for _, line := range console["start"] {
-		if isDone(FromPaper(line)) {
+		if isDone(line) {
 			ready = true
 		} else if !ready {
-			d.feed(FromPaper(line))
+			d.feed(line)
 		}
-		if isDone(line) {
-			t.Errorf("%q is done without knowing that it is Paper", line)
-		}
-		if crash, _ := crashLine(FromPaper(line)); crash {
+		if crash, _ := crashLine(line); crash {
 			t.Errorf("%q is a crash", line)
 		}
 	}
@@ -204,11 +207,8 @@ func TestDiagnosePaperConsole(t *testing.T) {
 
 	var steps []StopStep
 	for _, line := range console["stop"] {
-		if step := stopStep(FromPaper(line)); step != "" {
+		if step := stopStep(line); step != "" {
 			steps = append(steps, step)
-		}
-		if stopStep(line) != "" {
-			t.Errorf("%q is a stop step without knowing that it is Paper", line)
 		}
 	}
 	if len(steps) != 2 || steps[0] != SavingPlayers || steps[1] != SavingWorld {
@@ -219,12 +219,9 @@ func TestDiagnosePaperConsole(t *testing.T) {
 	d = diagnosis{}
 	crashed, report := false, ""
 	for _, line := range console["port in use"] {
-		d.feed(FromPaper(line))
-		if c, r := crashLine(FromPaper(line)); c {
+		d.feed(line)
+		if c, r := crashLine(line); c {
 			crashed, report = true, r
-		}
-		if c, _ := crashLine(line); c {
-			t.Errorf("%q is a crash without knowing that it is Paper", line)
 		}
 	}
 	got := d.reason()
@@ -246,7 +243,7 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		`x [12:00:00 INFO]: Done (1.0s)! For help, type "help"`,
 		`Done (1.0s)! For help, type "help"`,
 	} {
-		if isDone(FromPaper(line)) {
+		if isDone(line) {
 			t.Errorf("%q is done", line)
 		}
 	}
@@ -260,13 +257,12 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		"[12:00:00 ERROR]: [Not Secure] <Ana> This crash report has been saved to: /s/crash-1.txt",
 		"[12:00:00 INFO]: [Not Secure] <Ana> **** FAILED TO BIND TO PORT!",
 	} {
-		l := FromPaper(line)
-		if c, _ := crashLine(l); c || isDone(l) || stopStep(l) != "" {
+		if c, _ := crashLine(line); c || isDone(line) || stopStep(line) != "" {
 			t.Errorf("%q counts", line)
 		}
 		var d diagnosis
-		d.feed(FromPaper("[12:00:00 INFO]: Starting Minecraft server on *:25565"))
-		d.feed(l)
+		d.feed("[12:00:00 INFO]: Starting Minecraft server on *:25565")
+		d.feed(line)
 		if got := d.reason(); got.Key != "" {
 			t.Errorf("%q: %+v", line, got)
 		}
@@ -275,7 +271,7 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		"[12:00:00 INFO]: <Ana> Saving worlds",
 		"[12:00:00 INFO]: [Server] Saving players",
 	} {
-		if stopStep(FromPaper(line)) != "" {
+		if stopStep(line) != "" {
 			t.Errorf("%q is a stop step", line)
 		}
 	}
@@ -284,26 +280,15 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		"[12:00:00 INFO]: This crash report has been saved to: /s/crash-1.txt",
 		"[12:00:00 ERROR]: [SomePlugin] This crash report has been saved to: /s/crash-1.txt",
 	} {
-		if c, _ := crashLine(FromPaper(line)); c {
+		if c, _ := crashLine(line); c {
 			t.Errorf("%q is a crash", line)
 		}
 	}
 	d = diagnosis{}
-	d.feed(FromPaper("[12:00:00 INFO]: Starting Minecraft server on *:25565"))
-	d.feed(FromPaper("[12:00:00 INFO]: <Ana> **** FAILED TO BIND TO PORT!"))
+	d.feed("[12:00:00 INFO]: Starting Minecraft server on *:25565")
+	d.feed("[12:00:00 INFO]: <Ana> **** FAILED TO BIND TO PORT!")
 	if got := d.reason(); got.Key != "" {
 		t.Errorf("chat about the port: %+v", got)
-	}
-
-	// The lines with the thread are as they were.
-	for _, line := range []string{
-		`[21:49:28] [Server thread/INFO]: Done (1.419s)! For help, type "help"`,
-		`[21:49:28] [Worker-Main-2/INFO]: Done (1.419s)! For help, type "help"`,
-		"java.lang.IllegalStateException: Failed to bind to port",
-	} {
-		if got := FromPaper(line); got != line {
-			t.Errorf("%q became %q", line, got)
-		}
 	}
 }
 
@@ -312,11 +297,8 @@ func TestDiagnosePaperConsole(t *testing.T) {
 func TestLoginLine(t *testing.T) {
 	logins := 0
 	for _, line := range paperConsole(t)["players"] {
-		if IsLogin(FromPaper(line)) {
-			logins++
-		}
 		if IsLogin(line) {
-			t.Errorf("%q is a login without knowing that it is Paper", line)
+			logins++
 		}
 	}
 	if logins != 3 {
@@ -334,6 +316,38 @@ func TestLoginLine(t *testing.T) {
 	} {
 		if IsLogin(line) != want {
 			t.Errorf("%q: got %v", line, !want)
+		}
+	}
+}
+
+func TestDoneTolerant(t *testing.T) {
+	for line, want := range map[string]bool{
+		"[12:00:01] [Server thread/INFO]: Done (12,345s)!":                    true,
+		`[12:00:01] [Server thread/INFO]: Done (3.2s)! For help, type "help"`: true,
+		"[12:00:01] [Server thread/INFO]: Done (3s)! Ready":                   true,
+		`[12:00:01 INFO]: Done (3.2s)! For help, type "help"`:                 true,
+		`[12:00:01] [Worker-Main-1/INFO]: Done (3.2s)! For help, type "help"`: false,
+		"[12:00:01] [Server thread/INFO]: Done (3.2.1s)!":                     false,
+		"[12:00:01] [Server thread/INFO]: Done (s)!":                          false,
+		"Done (3.2s)!": false,
+		"hello":        false,
+	} {
+		if got := isDone(line); got != want {
+			t.Errorf("%q: got %v", line, got)
+		}
+	}
+}
+
+func TestStopStepOnlyFromTheServer(t *testing.T) {
+	for line, want := range map[string]StopStep{
+		"[12:00:00] [Server thread/INFO]: Saving players": SavingPlayers,
+		"[12:00:00 INFO]: Saving worlds":                  SavingWorld,
+		"[12:00:00] [Worker-Main-1/INFO]: Saving players": "",
+		"[12:00:00] [Server thread/WARN]: Saving worlds":  "",
+		"Saving players": "",
+	} {
+		if got := stopStep(line); got != want {
+			t.Errorf("%q: got %q", line, got)
 		}
 	}
 }

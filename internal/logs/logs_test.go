@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -123,7 +125,7 @@ func follow(t *testing.T, dir string, from Cursor) *following {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &following{t: t, lines: make(chan Line), stop: cancel, ended: make(chan error, 1)}
 	go func() {
-		f.ended <- Follow(ctx, dir, from, func(l Line) error {
+		f.ended <- FollowUntil(ctx, nil, dir, from, func(l Line) error {
 			select {
 			case f.lines <- l:
 				return nil
@@ -143,7 +145,7 @@ func (f *following) end() error {
 		f.ended <- err
 		return err
 	case <-time.After(patience):
-		f.t.Fatal("Follow does not end")
+		testutil.Stuck(f.t, "Follow")
 		return nil
 	}
 }
@@ -337,7 +339,7 @@ func TestCursorsDuringRotation(t *testing.T) {
 			if _, err := Before(t.Context(), m.dir, &p.Lines[0].At, 1); err != ErrStale {
 				t.Errorf("a deleted file: %v", err)
 			}
-			if err := Follow(t.Context(), m.dir, p.Lines[0].At, nil); err != ErrStale {
+			if err := FollowUntil(t.Context(), nil, m.dir, p.Lines[0].At, nil); err != ErrStale {
 				t.Errorf("a deleted file: %v", err)
 			}
 		}
@@ -387,7 +389,7 @@ func TestFollowRandomRotations(t *testing.T) {
 				for end := time.Now().Add(patience); time.Now().Before(end); {
 					// They leave and come back at any moment.
 					ctx, cancel := context.WithTimeout(t.Context(), time.Duration(1+rng.IntN(60))*time.Millisecond)
-					err := Follow(ctx, m.dir, from, func(l Line) error {
+					err := FollowUntil(ctx, nil, m.dir, from, func(l Line) error {
 						results[i], from = append(results[i], l.Text), l.At
 						if l.Text == lastLine {
 							return io.EOF
@@ -616,7 +618,7 @@ func TestCursorCannotEscape(t *testing.T) {
 		if p, err := Before(t.Context(), m.dir, &tt.c, 10); err != tt.want {
 			t.Errorf("Before %+v: %+v, %v", tt.c, p, err)
 		}
-		if err := Follow(t.Context(), m.dir, tt.c, func(l Line) error { return fmt.Errorf("line %q", l.Text) }); err != tt.want {
+		if err := FollowUntil(t.Context(), nil, m.dir, tt.c, func(l Line) error { return fmt.Errorf("line %q", l.Text) }); err != tt.want {
 			t.Errorf("Follow %+v: %v", tt.c, err)
 		}
 	}
@@ -646,16 +648,14 @@ func TestOnlyRegularFilesOfTheServer(t *testing.T) {
 	dir, outside := t.TempDir(), t.TempDir()
 	must(t, os.WriteFile(filepath.Join(outside, latestLog), []byte("secret\n"), 0o644))
 	must(t, os.Symlink(outside, filepath.Join(dir, folderName)))
-	var e *Error
+	var e *i18n.Error
 	if p, err := Before(t.Context(), dir, nil, 10); !errors.As(err, &e) {
 		t.Errorf("a folder outside: %+v, %v", p, err)
 	}
 }
 
 func TestUnreadable(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root can read everything")
-	}
+	testutil.NotAsRoot(t)
 	m := newMinecraft(t)
 	m.put("2026-12-13-1.log.gz", "old\n")
 	m.put("2026-12-13-2.log.gz", "no\n")
@@ -851,7 +851,7 @@ func TestHugeLineIsNotKept(t *testing.T) {
 
 // Follow1 follows from the start until n lines.
 func Follow1(t *testing.T, dir string, n int, each func()) error {
-	err := Follow(t.Context(), dir, Cursor{}, func(Line) error {
+	err := FollowUntil(t.Context(), nil, dir, Cursor{}, func(Line) error {
 		each()
 		if n--; n == 0 {
 			return io.EOF
@@ -922,7 +922,7 @@ func TestSearch(t *testing.T) {
 		}
 	}
 	for _, q := range []Query{{Level: "loud"}, {Level: Damaged}, {Text: strings.Repeat("x", maxQuery+1)}} {
-		var e *Error
+		var e *i18n.Error
 		if err := Search(t.Context(), m.dir, q, nil); !errors.As(err, &e) {
 			t.Errorf("%v: %v", q.Level, err)
 		}
@@ -1029,7 +1029,7 @@ func TestNoFileIsLeftOpen(t *testing.T) {
 		if _, err := Before(t.Context(), m.dir, &bad, 1); err == nil {
 			t.Error("no error")
 		}
-		if err := Follow(t.Context(), m.dir, bad, nil); err == nil {
+		if err := FollowUntil(t.Context(), nil, m.dir, bad, nil); err == nil {
 			t.Error("no error")
 		}
 	}
@@ -1122,7 +1122,7 @@ func FuzzSanitize(f *testing.F) {
 func TestAnUnreadableLogSaysNoSystemText(t *testing.T) {
 	cause := &fs.PathError{Op: "open", Path: "/var/lib/mcsctl/minecraft/logs/latest.log", Err: syscall.EACCES}
 	err := unreadable("latest.log", cause)
-	var e *Error
+	var e *i18n.Error
 	if !errors.As(err, &e) || e.Msg.Key != "logs.unreadable" || !slices.Equal(e.Msg.Args, []string{"latest.log", "os.permission"}) {
 		t.Fatalf("got %+v", err)
 	}
@@ -1131,5 +1131,52 @@ func TestAnUnreadableLogSaysNoSystemText(t *testing.T) {
 	}
 	if !errors.Is(err, syscall.EACCES) {
 		t.Error("the cause is lost")
+	}
+}
+
+func TestLevelOfAnyLevel(t *testing.T) {
+	for line, want := range map[string]string{
+		"[12:00:01] [Server thread/NOTICE]: x":    "NOTICE",
+		"[12:00:01] [Server thread/INFO]: x\r\n":  "INFO",
+		"[12:00:01 WARN]: x":                      "WARN",
+		"garbage":                                 "",
+		"\tat net.minecraft.Main.main(Main.java)": "",
+	} {
+		if got := levelOf([]byte(line)); got != want {
+			t.Errorf("levelOf(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+// A folder that changes at every listing ends in ErrBusy, not in a wait.
+func TestChangingFolderIsBusy(t *testing.T) {
+	m := newMinecraft(t)
+	m.say(1)
+	n := 0
+	namesRead = func() {
+		n++
+		must(t, os.WriteFile(m.path("2026-12-13-"+strconv.Itoa(n)+".log"), nil, 0o644))
+	}
+	t.Cleanup(func() { namesRead = func() {} })
+	if _, err := Before(t.Context(), m.dir, nil, 1); err != ErrBusy {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A listing of a folder that keeps changing ends with its context.
+func TestListingGivesUpWithItsContext(t *testing.T) {
+	m := newMinecraft(t)
+	m.say(1)
+	ctx, cancel := context.WithCancel(t.Context())
+	n := 0
+	namesRead = func() {
+		if n++; n == 3 {
+			cancel()
+		}
+		must(t, os.WriteFile(m.path("2026-12-13-"+strconv.Itoa(n)+".log"), nil, 0o644))
+	}
+	t.Cleanup(func() { namesRead = func() {} })
+	if _, err := Before(ctx, m.dir, nil, 1); !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v", err)
 	}
 }

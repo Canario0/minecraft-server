@@ -29,10 +29,10 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
-	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 const (
@@ -87,10 +87,7 @@ func (s *service) script(body string) {
 func (m *machine) serve() *service {
 	t := m.t
 	t.Helper()
-	if os.Getuid() == 0 {
-		// Not a skip: all would seem well without having tried a handoff.
-		t.Fatal("this test needs an account that is not root; make test-linux uses one")
-	}
+	testutil.NotAsRoot(t)
 	root := filepath.Dir(m.p.StateDir)
 	s := &service{Client: api.Dial(m.p.Socket), m: m, bin: filepath.Join(root, "mcsctl"), exited: make(chan struct{}),
 		begun: filepath.Join(root, "begun"), goOn: filepath.Join(root, "go")}
@@ -109,19 +106,12 @@ func (m *machine) serve() *service {
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, s.cmd.Start())
 	group := -s.cmd.Process.Pid
-	// Nothing may outlive the tests, not even if they end without cleaning up.
-	watchdog := exec.Command("/bin/sh", "-c", "read x; kill -KILL -- "+strconv.Itoa(group))
-	stdin, err := watchdog.StdinPipe()
-	must(t, err)
-	must(t, watchdog.Start())
+	testutil.Guard(t, group, root)
 	go func() { s.cmd.Wait(); close(s.exited) }()
 	t.Cleanup(func() {
 		syscall.Kill(group, syscall.SIGKILL) // it has no effect if all went well
 		<-s.exited
 		eventually(t, "all the processes end", func() bool { return syscall.Kill(group, 0) != nil })
-		watchdog.Process.Kill() // before its stdin is closed
-		watchdog.Wait()
-		stdin.Close()
 		if _, err := os.Stat(filepath.Join(m.p.ServerDir, "two-servers.txt")); err == nil {
 			t.Error("there were two servers at once")
 		}
@@ -232,7 +222,7 @@ func (s *service) ended() {
 	select {
 	case <-s.exited:
 	case <-time.After(patience):
-		s.m.t.Fatal("it does not exit")
+		testutil.Stuck(s.m.t, "the service", s.cmd.Process.Pid)
 	}
 }
 
@@ -484,7 +474,7 @@ func TestReloadBrokenBinary(t *testing.T) {
 		"says nothing": {func() { s.script("exit 0") }, []string{"daemon.reload_refused"}, ""},
 		// yes, because a loop of the shell can take longer than the check may on a slow machine.
 		"says nonsense":  {func() { s.script("yes nonsense | head -c 10000000; exit 0") }, []string{"daemon.reload_refused", "daemon.reload_said"}, "nonsense"},
-		"hangs":          {func() { s.script("sleep 60") }, []string{"daemon.reload_no_answer"}, "10s"},
+		"hangs":          {func() { s.script(`while [ -e "$0" ]; do sleep 0.1; done`) }, []string{"daemon.reload_no_answer"}, "10s"},
 		"not executable": {func() { s.write("#!/bin/sh\nexit 0\n", 0o644) }, []string{"daemon.reload_not_allowed"}, s.bin},
 		"another kind of machine": {func() {
 			s.write("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x16\x00"+strings.Repeat("\x00", 100), 0o755)
@@ -670,12 +660,12 @@ func files(t *testing.T, pid int) string {
 func TestReloadTwentyTimes(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
+	// The program that learns the commands has a pipe to this service while it runs, and
+	// whether it runs depends on the memory of this machine: they are known already.
+	m.install()
+	m.knowCommands()
 	s := m.serveRunning()
 	java := s.java()
-	// The commands of Minecraft are learnt once, by a program that has a pipe to this
-	// service for as long as it runs, and that each reload starts again: before the
-	// count, not during it.
-	eventually(t, "the commands are learnt", func() bool { return strings.Contains(m.logged(), "learnt the commands of Minecraft") })
 	count := func() string {
 		last := ""
 		eventually(t, "nothing is being opened", func() bool {
@@ -707,6 +697,9 @@ func TestReloadTwentyTimes(t *testing.T) {
 	}
 	if last != first {
 		t.Errorf("%s open files, after the first one %s", last, first)
+	}
+	if strings.Contains(m.logged(), "the commands of Minecraft") {
+		t.Error("it tried to learn the commands, which were known")
 	}
 	if now := files(t, java); now != firstJava || s.java() != java {
 		t.Errorf("Minecraft has %s open files, it had %s", now, firstJava)
@@ -779,7 +772,7 @@ func TestExitDuringAReload(t *testing.T) {
 			t.Run(fmt.Sprintf("in the check/%v/%v", sig, whole), func(t *testing.T) {
 				t.Parallel()
 				s := newMachine(t).serveRunning()
-				s.script(`touch "$LATE_BEGUN"; sleep 30`)
+				s.script(`touch "$LATE_BEGUN"; while [ -e "$0" ]; do sleep 0.1; done`)
 				s.signal(syscall.SIGHUP)
 				eventually(t, "the check", func() bool { _, err := os.Stat(s.begun); return err == nil })
 				begin := time.Now()
@@ -914,7 +907,7 @@ func TestAskingForPlayersDuringAHandoff(t *testing.T) {
 func TestClientsDuringTheCheck(t *testing.T) {
 	m := newMachine(t)
 	s := m.serveRunning()
-	s.script(`while [ ! -e "$LATE_GO" ]; do touch "$LATE_BEGUN"; sleep 0.02; done; exec "$LATE_REAL" "$@"`)
+	s.script(`touch "$LATE_BEGUN"; while [ ! -e "$LATE_GO" ] && [ -e "$0" ]; do sleep 0.02; done; exec "$LATE_REAL" "$@"`)
 	s.signal(syscall.SIGHUP)
 	eventually(t, "the check", func() bool { _, err := os.Stat(s.begun); return err == nil })
 	for name, change := range map[string]func(context.Context) error{"start": s.Start, "stop": usual(s.Stop), "restart": usual(s.Restart)} {
@@ -1040,9 +1033,7 @@ func TestReloadKeepsTheLateList(t *testing.T) {
 	if st, err := s.StatusWithPlayers(t.Context()); err != nil || st.Players == nil || st.Players.Online != 1 || st.Players.Names != nil {
 		t.Errorf("%+v %v", st.Players, err)
 	}
-	lines := make(chan []string, 1)
-	go func() { got, _ := s.Command(t.Context(), "say hi"); lines <- got }()
-	time.Sleep(50 * time.Millisecond)
+	lines := sendCommand(t, s.Client, "say hi")
 	end()
 	if got := <-lines; len(got) != 1 || !strings.Contains(got[0], "hi") {
 		t.Errorf("the command got %q", got)
@@ -1549,7 +1540,7 @@ func TestAChangeThatCannotBePreparedSaysNoSystemText(t *testing.T) {
 // A download that fails says to the person why in their words, and to the log what the
 // system said.
 func TestTheLogHasWhatTheSystemSaidOfADownload(t *testing.T) {
-	err := fmt.Errorf("setup: %w", &loader.Error{Msg: i18n.Message{Key: "loader.no_connection", Args: []string{"https://x"}}, Err: errors.New("http2: odd")})
+	err := fmt.Errorf("setup: %w", i18n.NewError(errors.New("http2: odd"), "loader.no_connection", "https://x"))
 	if text := english(err); !strings.Contains(text, "http2: odd") {
 		t.Errorf("the log would say %q", text)
 	}

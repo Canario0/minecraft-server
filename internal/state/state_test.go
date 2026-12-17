@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func open(t *testing.T, path string) *Store {
@@ -192,9 +193,7 @@ func TestBootID(t *testing.T) {
 // The new state may be on disk already when the write fails: then what is in memory is
 // that one too, as it is what the next start reads.
 func TestUpdateThatFailsAfterItIsOnDisk(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root reads any folder")
-	}
+	testutil.NotAsRoot(t)
 	dir := filepath.Join(t.TempDir(), "d")
 	os.Mkdir(dir, 0o755)
 	path := filepath.Join(dir, "state.json")
@@ -344,4 +343,13 @@ func TestDeletionIsACopyAndLasts(t *testing.T) {
 	if again := open(t, path).Get().Deletion; again == nil || *again != want || *s.Get().Deletion != want {
 		t.Errorf("%+v, %+v", again, s.Get().Deletion)
 	}
+}
+
+func TestHoldReleaseTwice(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "state.json"))
+	release := s.Hold()
+	release()
+	release()
+	release = s.Hold() // still usable
+	release()
 }

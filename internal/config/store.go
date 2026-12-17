@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ type Store struct {
 
 	mu         sync.Mutex // guards the fields below; never held across disk I/O
 	cur        Config
+	ignored    []string // keys of the last valid file that are not settings
 	problem    error    // why the file on disk is being ignored
 	readFailed bool     // problem is a read error, which a Chmod may fix
 	seen       Revision // content of the file the last time it was read
@@ -42,38 +44,24 @@ type Store struct {
 // SaveError means the settings apply but the copy of them kept for the next
 // start could not be written. Without it, a broken file after a reboot would
 // fall back to the defaults.
-type SaveError struct {
-	Path string
-	Err  error
-}
+type SaveError struct{ translatable }
 
-func (e *SaveError) Error() string { return english(e.Message()) }
-func (e *SaveError) Unwrap() error { return e.Err }
-
-func (e *SaveError) Message() i18n.Message {
-	return i18n.Message{Key: "config.last_valid_unsaved", Args: []string{e.Path, i18n.Reason(e.Err)}}
+func saveFailed(path string, err error) error {
+	return &SaveError{*i18n.NewError(err, "config.last_valid_unsaved", path, i18n.Reason(err))}
 }
 
 // LastValidError means the saved copy of the last valid settings could not be
 // used at Open, so, until a valid file is read, the defaults are in effect.
-type LastValidError struct {
-	Path string
-	Err  error
+type LastValidError struct{ translatable }
+
+func lastValidUnusable(path string, err error) error {
+	return &LastValidError{*i18n.NewError(err, "config.last_valid_unusable", path, i18n.Reason(err))}
 }
-
-func (e *LastValidError) Error() string { return english(e.Message()) }
-func (e *LastValidError) Unwrap() error { return e.Err }
-
-func (e *LastValidError) Message() i18n.Message {
-	return i18n.Message{Key: "config.last_valid_unusable", Args: []string{e.Path, i18n.Reason(e.Err)}}
-}
-
-func english(m i18n.Message) string { return i18n.New("en").M(m) }
 
 // Open loads the configuration. A missing file is not an error: the last valid
 // configuration is used, or the defaults if there is none. A saved copy that
 // exists but cannot be used is reported through Problem as a *LastValidError.
-func Open(path, lastValidPath string) (*Store, error) {
+func Open(path, lastValidPath string) *Store {
 	s := &Store{path: path, lastValid: lastValidPath, cur: Default()}
 	if lastValidPath != "" {
 		c, _, err := Load(lastValidPath)
@@ -81,17 +69,25 @@ func Open(path, lastValidPath string) (*Store, error) {
 		case err == nil:
 			s.cur = c
 		case !errors.Is(err, os.ErrNotExist):
-			s.lastErr = &LastValidError{Path: lastValidPath, Err: err}
+			s.lastErr = lastValidUnusable(lastValidPath, err)
 		}
 	}
 	s.reload()
-	return s, nil
+	return s
 }
 
 func (s *Store) Current() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.cur
+}
+
+// Ignored returns the keys of the last valid file that are not settings of
+// mcsctl, and so were ignored.
+func (s *Store) Ignored() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.ignored)
 }
 
 // Problem reports what is wrong, or nil. It can hold, joined, a *ProblemError
@@ -133,7 +129,7 @@ func (s *Store) reload() (Config, bool) {
 	if errors.Is(err, os.ErrNotExist) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.problem, s.readFailed, s.seen = nil, false, ""
+		s.problem, s.readFailed, s.seen, s.ignored = nil, false, "", nil
 		return s.cur, false
 	}
 	if err != nil {
@@ -141,8 +137,8 @@ func (s *Store) reload() (Config, bool) {
 		defer s.mu.Unlock()
 		// Forget what was seen: the same content may well come back readable.
 		s.problem, s.readFailed, s.seen = err, false, ""
-		if _, ok := err.(*ProblemError); !ok { // what is there is not a file to read
-			s.problem = &ProblemError{Msg: i18n.Message{Key: "config.unreadable", Args: []string{i18n.ReasonAt(err)}}, Err: err}
+		if !errors.As(err, new(*ProblemError)) { // what is there is not a file to read
+			s.problem = &ProblemError{*i18n.NewError(err, "config.unreadable", i18n.ReasonAt(err))}
 			s.readFailed = true
 		}
 		return s.cur, false
@@ -156,7 +152,7 @@ func (s *Store) reload() (Config, bool) {
 	if same {
 		return cur, false
 	}
-	c, err := parse(data)
+	c, ignored, err := parse(data)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -165,7 +161,7 @@ func (s *Store) reload() (Config, bool) {
 		s.problem = err
 		return s.cur, false
 	}
-	s.problem, s.lastErr = nil, nil
+	s.problem, s.lastErr, s.ignored = nil, nil, ignored
 	changed := c != s.cur
 	s.cur = c
 	if s.lastValid != "" {
@@ -188,7 +184,7 @@ func (s *Store) savePending() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
-		s.saveErr = &SaveError{Path: s.lastValid, Err: err}
+		s.saveErr = saveFailed(s.lastValid, err)
 		return
 	}
 	s.pending, s.saveErr = nil, nil

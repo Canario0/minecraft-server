@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -41,7 +42,7 @@ type settingsFake struct {
 func exampleSettings() *settingsFake {
 	values := map[string]string{
 		"server.memory": "6G", "server.stop_timeout": "1m", "server.warn_players": "10s",
-		"backups.every": "24h", "backups.keep_automatic": "3", "backups.keep_before_change": "3", "backups.warn_players": "30s", "backups.stop_server": "false",
+		"backups.every": "24h", "backups.keep": "3", "backups.warn_players": "30s", "backups.stop_server": "false",
 		"max-players": "20", "white-list": "true", "motd": "El server de Pepe", "difficulty": "easy", "gamemode": "survival",
 		"server-port": "25565", "online-mode": "true", "view-distance": "10", "simulation-distance": "10",
 		"ui.language": "auto", "ui.mouse": "true",
@@ -148,7 +149,7 @@ func (s *service) SetSetting(ctx context.Context, ch api.SettingChange) error {
 	if !ok {
 		return &api.Error{Code: 400, Msgs: api.Messages(settings.Unknown(ch.Key))}
 	}
-	if err := it.Check(ch.Value); err != nil {
+	if err := it.Check(ch.Value, 0); err != nil {
 		return &api.Error{Code: 400, Msgs: api.Messages(err)}
 	}
 	if ch.Revision != f.revision(it.File) {
@@ -198,7 +199,7 @@ func (s *service) SetSettings(ctx context.Context, ch api.SettingsChanges) error
 			return err
 		}
 		it, _ := settings.Find(c.Key)
-		if err := it.Check(c.Value); err != nil {
+		if err := it.Check(c.Value, 0); err != nil {
 			for _, m := range api.Messages(err) {
 				bad.Msgs, bad.Keys = append(bad.Msgs, m), append(bad.Keys, c.Key)
 			}
@@ -1803,5 +1804,15 @@ func TestBackupDurationsStep(t *testing.T) {
 		if got := nextDuration(tt.key, tt.now, tt.dir); got != tt.want {
 			t.Errorf("%s %s %d: %q, want %q", tt.key, tt.now, tt.dir, got, tt.want)
 		}
+	}
+}
+
+func TestEditedRemovesItsFolderOnReadError(t *testing.T) {
+	r := newRig(t, newService(), "en", 100, 30)
+	dir := t.TempDir()
+	k := keptFile{dir: dir, path: filepath.Join(dir, "server.properties")}
+	(&settingsScreen{}).edited(r.m, editedMsg{k: k})
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("the folder is still there: %v", err)
 	}
 }

@@ -54,26 +54,17 @@ type Page struct {
 	Next  Cursor  `json:"next"`
 }
 
-// Error is a failure with a translation.
-type Error struct {
-	Msg i18n.Message
-	Err error // may be nil
-}
-
-func (e *Error) Error() string         { return i18n.New("en").M(e.Msg) }
-func (e *Error) Message() i18n.Message { return e.Msg }
-func (e *Error) Unwrap() error         { return e.Err }
-
 var (
 	// ErrStale means that the content that a cursor was about is not there.
-	ErrStale error = &Error{Msg: i18n.Message{Key: "logs.stale"}}
+	ErrStale error = i18n.NewError(nil, "logs.stale")
 	// ErrCursor means that a cursor was not made by this package.
-	ErrCursor error = &Error{Msg: i18n.Message{Key: "logs.bad_cursor"}}
-	ErrBusy   error = &Error{Msg: i18n.Message{Key: "logs.busy"}}
+	ErrCursor error = i18n.NewError(nil, "logs.bad_cursor")
+	// ErrBusy means that the log files kept changing for too long to be read.
+	ErrBusy error = i18n.NewError(nil, "logs.busy")
 )
 
 func unreadable(name string, err error) error {
-	return &Error{Msg: i18n.Message{Key: "logs.unreadable", Args: []string{name, i18n.Known(err)}}, Err: err}
+	return i18n.NewError(err, "logs.unreadable", name, i18n.Known(err))
 }
 
 func (c Cursor) check() error {
@@ -280,7 +271,7 @@ func (r *reader) startOf(end int64, room room) (int64, error) {
 func (r *reader) breaks(end int64, f func(int64) bool) error {
 	buf := make([]byte, block)
 	for pos := end; pos > 0; {
-		if err := ctxError(r.ctx); err != nil {
+		if err := r.ctx.Err(); err != nil {
 			return err
 		}
 		size := min(block, pos)

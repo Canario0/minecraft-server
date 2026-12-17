@@ -5,27 +5,14 @@ import (
 	"github.com/Canario0/minecraft-server/internal/logs"
 )
 
-// Error is a problem with a translatable description, as the other packages have.
-type Error struct {
-	Msg i18n.Message
-	Err error // may be nil
-}
+// Error is what the package fails with, so that others can tell it from other errors.
+type Error struct{ translatable }
 
-func (e *Error) Error() string         { return i18n.New("en").M(e.Msg) }
-func (e *Error) Unwrap() error         { return e.Err }
-func (e *Error) Message() i18n.Message { return e.Msg }
-
-// Detail is what the system said, in English, for the log of the service; the person
-// gets Msg.
-func (e *Error) Detail() string {
-	if e.Err == nil {
-		return ""
-	}
-	return e.Err.Error()
-}
+// translatable is named apart because a field called Error would hide the method.
+type translatable = i18n.Error
 
 func fail(err error, key string, args ...string) error {
-	return &Error{Msg: i18n.Message{Key: key, Args: args}, Err: err}
+	return &Error{*i18n.NewError(err, key, args...)}
 }
 
 // shown is a name from a folder or an archive as it can be shown to a person.

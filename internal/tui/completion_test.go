@@ -304,7 +304,8 @@ func TestCompletionRow80x24AndNoColor(t *testing.T) {
 			r.keys("tab")
 			first := r.line()
 			r.until("the row", func() bool { return r.candidates() != "" })
-			all := r.m.console.comp.data.Complete("give Ana d", []string{"Ana"}).Candidates.Slice()
+			found := r.m.console.comp.data.Complete("give Ana d", []string{"Ana"}).Candidates
+			all := found.Window(0, found.Len())
 			if len(all) < 20 {
 				t.Fatalf("only %d", len(all))
 			}

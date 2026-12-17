@@ -33,24 +33,23 @@ type setting struct {
 	future bool
 }
 
-// settings lists every known key; anything else in the file is rejected.
+// settings lists every known key; others in the file are ignored with a warning.
 var settings = map[string]setting{
-	"server.memory":              {kind: kString},
-	"server.stop_timeout":        {kind: kDuration},
-	"server.warn_players":        {kind: kDuration}, // 0 disables the warning
-	"backups.every":              {kind: kDuration}, // 0 turns automatic backups off
-	"backups.keep_automatic":     {kind: kInt},
-	"backups.keep_before_change": {kind: kInt},
-	"backups.warn_players":       {kind: kDuration},
-	"backups.stop_server":        {kind: kBool},
-	"backups.dir":                {kind: kString},
-	"updates.mode":               {kind: kString, future: true},
-	"updates.check_every":        {kind: kDuration, future: true},
-	"updates.window":             {kind: kString, future: true},
-	"updates.loader":             {kind: kBool, future: true},
-	"logs.keep_days":             {kind: kInt, future: true}, // 0 disables log cleanup
-	"ui.language":                {kind: kString},
-	"ui.mouse":                   {kind: kBool},
+	"server.memory":        {kind: kString},
+	"server.stop_timeout":  {kind: kDuration},
+	"server.warn_players":  {kind: kDuration}, // 0 disables the warning
+	"backups.every":        {kind: kDuration}, // 0 turns automatic backups off
+	"backups.keep":         {kind: kInt},
+	"backups.warn_players": {kind: kDuration},
+	"backups.stop_server":  {kind: kBool},
+	"backups.dir":          {kind: kString},
+	"updates.mode":         {kind: kString, future: true},
+	"updates.check_every":  {kind: kDuration, future: true},
+	"updates.window":       {kind: kString, future: true},
+	"updates.loader":       {kind: kBool, future: true},
+	"logs.keep_days":       {kind: kInt, future: true}, // 0 disables log cleanup
+	"ui.language":          {kind: kString},
+	"ui.mouse":             {kind: kBool},
 }
 
 // known returns the setting called key, if it can be changed.
@@ -65,7 +64,7 @@ func known(key string) (setting, error) {
 	return def, nil
 }
 
-// Check reports whether Set would accept value for key, without a file.
+// Check reports whether Prepare would accept value for key, without a file.
 func Check(key, value string) error {
 	def, err := known(key)
 	if err != nil {
@@ -83,7 +82,7 @@ func Replace(path string, base Revision, content []byte) error {
 	if len(content) > MaxFile { // it could not be read again
 		return tooBig(path)
 	}
-	if _, err := parse(content); err != nil {
+	if _, _, err := parse(content); err != nil {
 		return err
 	}
 	data, err := readFile(path)
@@ -100,33 +99,11 @@ func Replace(path string, base Revision, content []byte) error {
 	return fsutil.WriteAtomic(path, content, st.Mode().Perm())
 }
 
-// Set changes one setting (key like "server.memory"). Comments, key order and
-// untouched values are kept. Usually only the line of the setting changes; when
-// it is added, or its value takes more than one line, the formatter may also
-// normalise whitespace (for example the spacing before trailing comments). It
-// fails with ErrChanged if the file is no longer the one base was computed from,
-// and writes nothing if the result would not be a valid config.
-//
-// Only the settings of what mcsctl already does can be changed.
-func Set(path string, base Revision, key, value string) error {
-	if _, err := known(key); err != nil {
-		return err
-	}
-	return set(path, base, key, value)
-}
-
-// set is Set for any known setting.
-func set(path string, base Revision, key, value string) error {
-	w, err := prepare(path, base, map[string]string{key: value})
-	if err != nil {
-		return err
-	}
-	return fsutil.WriteAtomic(path, w.Data, w.Mode)
-}
-
-// Prepare returns what Set would write for each of changes, all in the same file,
-// without writing it: with the content that there is now and its mode, so that it
-// can be written along with other files. It fails as Set does.
+// Prepare returns what to write to change each of changes, all in the same file:
+// the new content and the mode, so that it can be written along with other files.
+// Comments, key order and untouched values are kept. It fails with ErrChanged if
+// the file is no longer the one base was computed from, and nothing is to be
+// written if the result would not be a valid config.
 func Prepare(path string, base Revision, changes map[string]string) (fsutil.Write, error) {
 	for _, key := range slices.Sorted(maps.Keys(changes)) {
 		if _, err := known(key); err != nil {
@@ -248,9 +225,9 @@ func sameContent(a, b []byte) bool {
 }
 
 // verify checks that the edited file is valid and holds the requested value, so
-// that Set cannot report success for an edit that has no effect.
+// that Prepare cannot report success for an edit that has no effect.
 func verify(data []byte, key parser.Key, literal string) error {
-	if _, err := parse(data); err != nil {
+	if _, _, err := parse(data); err != nil {
 		return err
 	}
 	var raw, want map[string]any

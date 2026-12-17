@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -16,7 +18,7 @@ import (
 // are made and before they are locked.
 var (
 	link          = os.Link
-	syncDir       = fsyncDir
+	syncDir       = fsutil.SyncDir
 	afterMakeDirs func()
 )
 
@@ -160,15 +162,6 @@ func (t *target) fail(err error) error {
 	return err
 }
 
-func fsyncDir(path string) error {
-	d, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
-}
-
 func syncFile(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -223,7 +216,7 @@ func (t *target) checkEmpty() error {
 		if instance.Unused(t.dir, e) {
 			continue
 		}
-		return &Error{Msg: msg("loader.not_empty", t.dir), Err: instance.ErrNotEmpty}
+		return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", t.dir)
 	}
 	return nil
 }
@@ -368,19 +361,14 @@ func (t *target) copyFile(src, dst string) error {
 // exists turns "something is already there" into ErrNotEmpty.
 func exists(path string, err error) error {
 	if errors.Is(err, os.ErrExist) {
-		return &Error{Msg: msg("loader.not_empty", filepath.Dir(path)), Err: instance.ErrNotEmpty}
+		return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", filepath.Dir(path))
 	}
 	return ioErr(path, err)
 }
 
-// rollback removes what this install put in place, in reverse, then the
-// directories it created. It only removes an entry that is still the one it
-// made, and a directory only if it is empty: whatever else appeared stays. As the
-// marks are open, another entry cannot have the number of one of them.
-//
-// A directory that somebody else made meanwhile stays, even empty: nothing tells one
-// made by another install from one made for something else, or from what a link put
-// in its place, and that install may still need it.
+// rollback removes, in reverse, what this install placed and then the directories it
+// created. It removes only an entry that is still its own and a directory only if empty;
+// a directory another install made stays, even empty.
 func (t *target) rollback() error {
 	var errs []error
 	for _, list := range [][]mark{t.placed, t.created} {

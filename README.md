@@ -92,8 +92,8 @@ letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, 
 
 | Kind | When | Kept |
 |---|---|---|
-| `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep_automatic` (3) |
-| `before-restore` | before a restore | the newest `backups.keep_before_change` (3) |
+| `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore |
+| `before-restore` | before a restore | the newest `backups.keep` (3), counted together with automatic |
 | `manual` | `backup create` | until you delete it |
 | `before-delete` | before `delete-server` | until you delete it |
 
@@ -175,6 +175,7 @@ made, deletes nothing. Then it deletes the world, mods and settings of Minecraft
 leaves an empty folder: `mcsctl` offers the setup again. It keeps the backups, the logs
 (moved to `/var/lib/mcsctl/minecraft.logs-DATE`) and `config.toml`; a new `setup` writes
 into that `config.toml` what you choose. It only deletes a server that mcsctl created.
+If a delete is undone after the logs were moved, they stay in `minecraft.logs-DATE`.
 
 Deleting the folder by hand (`rm -rf /var/lib/mcsctl/minecraft`) is not needed. If it is
 done while Minecraft runs, the service makes the folder again once Minecraft stops, and
@@ -202,7 +203,7 @@ server. With options it creates the server from the command line. Then it needs
 | `--hardcore` | off: whoever dies can only watch. Minecraft takes it when it creates the world |
 | `--unstable` | off: also snapshots, pre-releases and release candidates, and Paper's beta builds |
 | `--backups-every TIME` | `config.toml`'s, or `24h`: time between automatic backups; `0s` turns them off |
-| `--backups-keep NUMBER` | `config.toml`'s, or `3`: automatic backups kept, 1 to 100 |
+| `--backups-keep NUMBER` | `config.toml`'s, or `3`: temporary backups kept, 1 to 100 |
 | `--recover` | off: keep the server that is there, whose settings of mcsctl are missing, and only write them. It takes only `--memory`, and not `--accept-eula`: the server has its EULA already |
 | `--accept-eula` | needed to create a server |
 
@@ -329,8 +330,7 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `view-distance` | View distance (chunks) | `10` | 3 to 32 | restart |
 | `simulation-distance` | Simulation distance (chunks) | `10` | 3 to 32 | restart |
 | `backups.every` | Backup every | `24h` | `0s` turns automatic backups off | |
-| `backups.keep_automatic` | Automatic ones kept | `3` | 1 to 100 | |
-| `backups.keep_before_change` | Kept before a change | `3` | 1 to 100 | |
+| `backups.keep` | Temporary backups kept | `3` | 1 to 100 | |
 | `backups.warn_players` | Warn players before a backup | `30s` | `0s` does not warn | |
 | `backups.stop_server` | Stop the server for automatic backups | `false` | `true` or `false` | |
 | `ui.language` | Language | `auto` | `auto`, `en`, `es` | |

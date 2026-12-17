@@ -9,40 +9,33 @@ import (
 
 // ProblemError is a problem with the server's files, with a translatable
 // description. It wraps the cause, if there is one.
-type ProblemError struct {
-	Msg i18n.Message
-	Err error
-}
+type ProblemError struct{ translatable }
 
-func (e *ProblemError) Error() string         { return i18n.New("en").M(e.Msg) }
-func (e *ProblemError) Unwrap() error         { return e.Err }
-func (e *ProblemError) Message() i18n.Message { return e.Msg }
+// translatable is named apart because a field called Error would hide the method.
+type translatable = i18n.Error
 
 func problem(key string, args ...string) error {
-	return &ProblemError{Msg: i18n.Message{Key: key, Args: args}}
+	return &ProblemError{*i18n.NewError(nil, key, args...)}
 }
 
 // unreadable reports that path could not be read or understood. It hides
 // os.ErrNotExist, which callers could take for "there is no world yet".
 func unreadable(path string, err error) error {
-	e := &ProblemError{Msg: i18n.Message{Key: "instance.unreadable", Args: []string{path, i18n.Reason(err)}}}
-	if !errors.Is(err, fs.ErrNotExist) {
-		e.Err = err
+	reason := i18n.Reason(err)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
 	}
-	return e
+	return &ProblemError{*i18n.NewError(err, "instance.unreadable", path, reason)}
 }
 
 // MismatchError means that the game versions of the manifest, the jar that Java
-// would run and the world are not the same. World is empty when there is none,
-// and Manifest when it was missing (see Reconstruct).
+// would run and the world are not the same. World is empty when there is none.
 type MismatchError struct{ Manifest, Jar, World string }
 
 func (e *MismatchError) Error() string { return i18n.New("en").M(e.Message()) }
 
 func (e *MismatchError) Message() i18n.Message {
 	switch {
-	case e.Manifest == "":
-		return i18n.Message{Key: "instance.mismatch_no_manifest", Args: []string{e.Jar, e.World}}
 	case e.World == "":
 		return i18n.Message{Key: "instance.mismatch_no_world", Args: []string{e.Manifest, e.Jar}}
 	}
@@ -52,5 +45,5 @@ func (e *MismatchError) Message() i18n.Message {
 // unwritable reports that path could not be written. Unlike unreadable it keeps
 // os.ErrExist visible, which callers rely on.
 func unwritable(path string, err error) error {
-	return &ProblemError{Msg: i18n.Message{Key: "instance.cannot_write", Args: []string{path, i18n.Reason(err)}}, Err: err}
+	return &ProblemError{*i18n.NewError(err, "instance.cannot_write", path, i18n.Reason(err))}
 }

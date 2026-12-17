@@ -24,6 +24,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -49,11 +50,11 @@ func brief(info backup.Info) *api.BackupBrief {
 
 // backupsDir maps the default folder into the state folder: the same path in production.
 func (d *daemon) backupsDir() (dir string, own bool) {
-	dir = d.settings.current().Backups.Dir
-	if dir == config.Default().Backups.Dir {
+	dir = filepath.Clean(d.settings.current().Backups.Dir)
+	if dir == filepath.Clean(config.Default().Backups.Dir) {
 		return filepath.Join(d.p.StateDir, "backups"), false
 	}
-	return filepath.Clean(dir), true
+	return dir, true
 }
 
 // backupFolder is the folder of backups, or why none can be written there (D6). An own
@@ -181,12 +182,12 @@ func (d *daemon) mark(dir string) error {
 	if slices.Contains(d.state.Get().BackupsMarked, dir) {
 		return nil
 	}
-	err := d.state.Update(func(s *state.State) {
+	err := d.syncedLater(d.state.Update(func(s *state.State) {
 		s.BackupsMarked = append(slices.DeleteFunc(s.BackupsMarked, func(m string) bool { return m == dir }), dir)
 		if n := len(s.BackupsMarked); n > state.MaxMarked {
 			s.BackupsMarked = s.BackupsMarked[n-state.MaxMarked:]
 		}
-	})
+	}), "the mark of the backups folder")
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
@@ -423,7 +424,7 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 	d.storeMu.Unlock()
 	if n := len(made.Unsteady); n > 0 {
 		d.log.Printf("backup %s: files that kept changing while copied: %q", made.ID, made.Unsteady)
-		emit(api.Progress{Warning: i18n.Message{Key: "backup.unsteady", Args: []string{strconv.Itoa(n)}}})
+		warn(emit, i18n.Message{Key: "backup.unsteady", Args: []string{strconv.Itoa(n)}})
 	}
 	return made, nil
 }
@@ -471,13 +472,8 @@ func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
 // saved is Minecraft's or Paper's line, never a player writing the same words. Since
 // Minecraft 26 the answer to a command comes as system chat.
 func saved(line string) bool {
-	var text string
-	if m := threadLine.FindStringSubmatch(line); m != nil && m[1] == "Server thread" {
-		text = m[2]
-	} else if m := paperLine.FindStringSubmatch(line); m != nil {
-		text = m[1]
-	}
-	return strings.TrimPrefix(text, "System chat: ") == "Saved the game"
+	l, ok := mcout.Parse(line)
+	return ok && l.Server() && l.Text == "Saved the game"
 }
 
 // Backup goes on if the client leaves, as Setup does.
@@ -603,7 +599,7 @@ func (d *daemon) prune(protect ...string) {
 	}
 	c := d.settings.current().Backups
 	d.storeMu.Lock()
-	removed, err := d.store(dir).Prune(c.KeepAutomatic, c.KeepBeforeChange, protect...)
+	removed, err := d.store(dir).Prune(c.Keep, protect...)
 	d.storeMu.Unlock()
 	if len(removed) > 0 {
 		d.log.Printf("old backups removed: %s", strings.Join(removed, ", "))
@@ -623,6 +619,8 @@ func backupError(err error) error {
 		return &api.Error{Code: http.StatusNotFound, Msgs: []i18n.Message{e.Msg}}
 	case "backup.bad_id", "backup.two_cursors":
 		return &api.Error{Code: http.StatusBadRequest, Msgs: []i18n.Message{e.Msg}}
+	case "backup.cannot_read", "backup.cannot_extract":
+		return &api.Error{Code: http.StatusInternalServerError, Msgs: []i18n.Message{e.Msg}}
 	}
 	return err
 }
@@ -637,7 +635,7 @@ func (d *daemon) Backups(q backup.Query) (api.BackupList, error) {
 	_, noServer := d.manifest()
 	problem = errors.Join(noServer, problem)
 	c := d.settings.current().Backups
-	l := api.BackupList{Dir: dir, Page: page, Every: c.Every, KeepAutomatic: c.KeepAutomatic, Problem: api.Messages(problem)}
+	l := api.BackupList{Dir: dir, Page: page, Every: c.Every, Keep: c.Keep, Problem: api.Messages(problem)}
 	if next, on := d.nextBackup(d.o.now()); on && noServer == nil {
 		l.Next = next
 	}

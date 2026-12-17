@@ -15,13 +15,13 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
-// saysNoSystemText fails unless err is an *Error whose words all come from the
+// saysNoSystemText fails unless err is an *i18n.Error whose words all come from the
 // catalogues: the address or its host, or reasons that are translated.
 func saysNoSystemText(t *testing.T, err error, raw string) i18n.Message {
 	t.Helper()
-	var e *Error
+	var e *i18n.Error
 	if !errors.As(err, &e) {
-		t.Fatalf("got %T %v, want an *Error", err, err)
+		t.Fatalf("got %T %v, want an *i18n.Error", err, err)
 	}
 	u, _ := url.Parse(raw)
 	for _, a := range e.Msg.Args {

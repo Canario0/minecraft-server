@@ -4,17 +4,18 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 const fullExample = `[backups]
 every = "24h"
-keep_automatic = 3
-keep_before_change = 3
+keep = 3
 warn_players = "30s"
 stop_server = false
 dir = "/var/lib/mcsctl/backups"
@@ -58,7 +59,7 @@ func TestLoadFullExample(t *testing.T) {
 	if c.Server.Memory != "6G" || c.Server.StopTimeout != time.Minute || c.Server.WarnPlayers != 10*time.Second {
 		t.Errorf("server: %+v", c.Server)
 	}
-	if c.Backups.KeepAutomatic != 3 || c.Backups.Every != 24*time.Hour || c.Backups.Dir != "/var/lib/mcsctl/backups" {
+	if c.Backups.Keep != 3 || c.Backups.Every != 24*time.Hour || c.Backups.Dir != "/var/lib/mcsctl/backups" {
 		t.Errorf("backups: %+v", c.Backups)
 	}
 	if c.Updates.Mode != "notify" || c.Updates.CheckEvery != 12*time.Hour {
@@ -92,7 +93,6 @@ func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name, body, want string
 	}{
-		{"unknown key", "[logs]\nkepe_days = 1\n", "kepe_days"},
 		{"wrong type", "[logs]\nkeep_days = \"x\"\n", "logs.keep_days"},
 		{"syntax", "[backups]\nevery = 24h\n", "line 2"},
 		{"bad memory", "[server]\nmemory = \"lots\"\n", "server.memory"},
@@ -105,7 +105,7 @@ func TestLoadErrors(t *testing.T) {
 		{"bare number as warning", "[server]\nwarn_players = 10\n", "server.warn_players"},
 		{"bad window", "[updates]\nwindow = \"night\"\n", "updates.window"},
 		{"bad language", "[ui]\nlanguage = \"fr\"\n", "ui.language"},
-		{"negative keep", "[backups]\nkeep_automatic = -1\n", "backups.keep_automatic"},
+		{"negative keep", "[backups]\nkeep = -1\n", "backups.keep"},
 		{"negative keep days", "[logs]\nkeep_days = -1\n", "logs.keep_days"},
 		{"stop timeout too long", "[server]\nstop_timeout = \"61m\"\n", "server.stop_timeout can be at most 1h"},
 		{"huge stop timeout", "[server]\nstop_timeout = \"2562047h\"\n", "server.stop_timeout can be at most 1h"},
@@ -121,6 +121,45 @@ func TestLoadErrors(t *testing.T) {
 				t.Errorf("error should carry a translatable message, got %T", err)
 			}
 		})
+	}
+}
+
+func TestUnknownKeysAreIgnored(t *testing.T) {
+	tests := []struct {
+		name, body, memory string
+		ignored            []string
+	}{
+		{"misspelt key", "[logs]\nkepe_days = 1\n[server]\nmemory = \"3G\"\n", "3G", []string{"logs.kepe_days"}},
+		{"unknown table", "[nope]\nx = 1\n", "", []string{"nope"}},
+		{"old keep keys are ignored", "[backups]\nkeep_automatic = 5\nkeep_before_change = 7\n", "", []string{"backups.keep_automatic", "backups.keep_before_change"}},
+		{"case variant is ignored", "[server]\nMemory = \"64G\"\n", "", []string{"server.Memory"}},
+		{"case variant of a table", "[Server]\nmemory = \"64G\"\n", "", []string{"Server"}},
+		{"empty unknown table", "[logz]\n", "", []string{"logz"}},
+		{"unknown top-level key", "foo = 1\n", "", []string{"foo"}},
+		{"unknown nested table", "[server.sub]\nx = 1\n", "", []string{"server.sub"}},
+		{"sorted", "nope = 1\n[logs]\nkepe_days = 1\n", "", []string{"logs.kepe_days", "nope"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, ignored, err := parse([]byte(tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Backups.Keep != 3 {
+				t.Errorf("keep %d, want the default", c.Backups.Keep)
+			}
+			if c.Server.Memory != tt.memory {
+				t.Errorf("memory %q, want %q", c.Server.Memory, tt.memory)
+			}
+			if !slices.Equal(ignored, tt.ignored) {
+				t.Errorf("ignored %q, want %q", ignored, tt.ignored)
+			}
+		})
+	}
+	_, _, err := parse([]byte("[server]\nmemory = \"0G\"\n"))
+	var pe *ProblemError
+	if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_memory" {
+		t.Errorf("a bad value of a known key: got %v", err)
 	}
 }
 
@@ -188,7 +227,7 @@ func TestSetKeepsFileMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rev, _ := Load(p)
-	if err := Set(p, rev, "ui.mouse", "false"); err != nil {
+	if err := setKnown(p, rev, "ui.mouse", "false"); err != nil {
 		t.Fatal(err)
 	}
 	st, _ := os.Stat(p)
@@ -225,7 +264,7 @@ func TestSetRejectsInvalid(t *testing.T) {
 	} {
 		p := write(t, fullExample)
 		_, rev, _ := Load(p)
-		if err := Set(p, rev, tt.key, tt.value); err == nil {
+		if err := setKnown(p, rev, tt.key, tt.value); err == nil {
 			t.Errorf("%s=%s: expected an error", tt.key, tt.value)
 		}
 		if got, _ := os.ReadFile(p); string(got) != fullExample {
@@ -270,17 +309,17 @@ func TestCreate(t *testing.T) {
 func TestBackupSettingsCanBeSet(t *testing.T) {
 	p := write(t, fullExample)
 	_, rev, _ := Load(p)
-	for _, tt := range []struct{ key, value string }{{"backups.every", "12h"}, {"backups.keep_automatic", "5"}, {"backups.stop_server", "true"}, {"backups.dir", "/otra/ruta"}} {
+	for _, tt := range []struct{ key, value string }{{"backups.every", "12h"}, {"backups.keep", "5"}, {"backups.stop_server", "true"}, {"backups.dir", "/otra/ruta"}} {
 		if err := Check(tt.key, tt.value); err != nil {
 			t.Fatalf("check %s: %v", tt.key, err)
 		}
-		if err := Set(p, rev, tt.key, tt.value); err != nil {
+		if err := setKnown(p, rev, tt.key, tt.value); err != nil {
 			t.Fatalf("%s: %v", tt.key, err)
 		}
 		_, rev, _ = Load(p)
 	}
 	c, _, err := Load(p)
-	if err != nil || c.Backups.Every != 12*time.Hour || c.Backups.KeepAutomatic != 5 || !c.Backups.StopServer || c.Backups.Dir != "/otra/ruta" {
+	if err != nil || c.Backups.Every != 12*time.Hour || c.Backups.Keep != 5 || !c.Backups.StopServer || c.Backups.Dir != "/otra/ruta" {
 		t.Errorf("%+v %v", c.Backups, err)
 	}
 }
@@ -290,7 +329,7 @@ func TestEveryZeroIsOff(t *testing.T) {
 	if err != nil || c.Backups.Every != 0 {
 		t.Fatalf("%v %v", c.Backups.Every, err)
 	}
-	_, err = parse([]byte("[backups]\nevery = \"500ms\"\n"))
+	_, _, err = parse([]byte("[backups]\nevery = \"500ms\"\n"))
 	var pe *ProblemError
 	if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_duration" {
 		t.Errorf("got %v", err)
@@ -298,19 +337,15 @@ func TestEveryZeroIsOff(t *testing.T) {
 }
 
 func TestKeepAtLeastOne(t *testing.T) {
-	for _, key := range []string{"keep_automatic", "keep_before_change"} {
-		_, err := parse([]byte("[backups]\n" + key + " = 101\n"))
-		var pe *ProblemError
-		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
-			t.Errorf("%s 101: %v", key, err)
+	var pe *ProblemError
+	for _, v := range []string{"101", "0"} {
+		_, _, err := parse([]byte("[backups]\nkeep = " + v + "\n"))
+		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups.keep" || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
+			t.Errorf("keep %s: %v", v, err)
 		}
-		if _, err := parse([]byte("[backups]\n" + key + " = 100\n")); err != nil {
-			t.Errorf("%s 100: %v", key, err)
-		}
-		_, err = parse([]byte("[backups]\n" + key + " = 0\n"))
-		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
-			t.Errorf("%s 0: %v", key, err)
-		}
+	}
+	if _, _, err := parse([]byte("[backups]\nkeep = 100\n")); err != nil {
+		t.Errorf("keep 100: %v", err)
 	}
 }
 
@@ -338,7 +373,7 @@ func TestCreatedFileHasBackups(t *testing.T) {
 	}
 	c, _, err := Load(p)
 	b := c.Backups
-	if err != nil || b.Every != 24*time.Hour || b.KeepAutomatic != 3 || b.KeepBeforeChange != 3 || b.WarnPlayers != 30*time.Second || b.StopServer {
+	if err != nil || b.Every != 24*time.Hour || b.Keep != 3 || b.WarnPlayers != 30*time.Second || b.StopServer {
 		t.Fatalf("%+v %v", b, err)
 	}
 	body, _ := os.ReadFile(p)
@@ -374,7 +409,7 @@ func TestValidMemory(t *testing.T) {
 }
 
 func TestProblemIsTranslatable(t *testing.T) {
-	_, err := parse([]byte("[server]\nmemory = \"lots\"\n"))
+	_, _, err := parse([]byte("[server]\nmemory = \"lots\"\n"))
 	var m interface{ Message() i18n.Message }
 	if !errors.As(err, &m) || m.Message().Key != "config.bad_memory" {
 		t.Errorf("got %#v", err)
@@ -395,7 +430,7 @@ func TestFutureKeysAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"updates.mode", "logs.keep_days"} {
-		err := Set(p, rev, key, "12h")
+		err := setKnown(p, rev, key, "12h")
 		var pe *ProblemError
 		if !errors.As(err, &pe) || pe.Msg.Key != "config.not_yet" || pe.Msg.Args[0] != key {
 			t.Errorf("%s: %v", key, err)
@@ -407,7 +442,7 @@ func TestFutureKeysAreRefused(t *testing.T) {
 	if got, _ := os.ReadFile(p); string(got) != fullExample {
 		t.Errorf("changed:\n%s", got)
 	}
-	if err := Set(p, rev, "server.stop_timeout", "90s"); err != nil {
+	if err := setKnown(p, rev, "server.stop_timeout", "90s"); err != nil {
 		t.Fatal(err)
 	}
 	if c, _, err := Load(p); err != nil || c.Server.StopTimeout != 90*time.Second || c.Backups.Every != 24*time.Hour {
@@ -478,7 +513,7 @@ func TestSetChangesOneLine(t *testing.T) {
 		{"ui.mouse", "false", "mouse = true", "mouse = false"},
 	} {
 		p := write(t, body)
-		if err := Set(p, revisionOf(t, p), tt.key, tt.value); err != nil {
+		if err := setKnown(p, revisionOf(t, p), tt.key, tt.value); err != nil {
 			t.Fatal(err)
 		}
 		if got, want := readString(t, p), strings.Replace(body, tt.from, tt.to, 1); got != want {
@@ -487,7 +522,7 @@ func TestSetChangesOneLine(t *testing.T) {
 	}
 	// A value in more than one line is left to the formatter.
 	p := write(t, "[server]\nmemory = \"\"\"\n1G\"\"\"\n")
-	if err := Set(p, revisionOf(t, p), "server.memory", "2G"); err != nil {
+	if err := setKnown(p, revisionOf(t, p), "server.memory", "2G"); err != nil {
 		t.Fatal(err)
 	}
 	if c, _, err := Load(p); err != nil || c.Server.Memory != "2G" {
@@ -516,7 +551,7 @@ func TestPrepare(t *testing.T) {
 	if got, _ := os.ReadFile(p); string(got) != fullExample || string(w.Old) != fullExample || w.Path != p || w.Mode != 0o664 {
 		t.Fatalf("written, or not as it was: %+v", w)
 	}
-	c, err := parse(w.Data)
+	c, _, err := parse(w.Data)
 	if err != nil || c.Server.Memory != "4G" || c.UI.Mouse {
 		t.Fatalf("%+v %v\n%s", c, err, w.Data)
 	}
@@ -563,4 +598,30 @@ func TestReplaceRefusesWhatCannotBeReadAgain(t *testing.T) {
 	if got, _ := os.ReadFile(p); string(got) != fullExample {
 		t.Fatal("changed")
 	}
+}
+
+func TestBackupsDirLineIgnoresPathSpelling(t *testing.T) {
+	for _, dir := range []string{"/var/lib/mcsctl/backups/", "/var/lib//mcsctl/backups", "/var/lib/mcsctl/x/../backups"} {
+		if got := backupsDir(dir); !strings.HasPrefix(got, "# dir") {
+			t.Errorf("%q: %q", dir, got)
+		}
+	}
+}
+
+// set writes one setting without checking that the key is a known one.
+func set(path string, base Revision, key, value string) error {
+	w, err := prepare(path, base, map[string]string{key: value})
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteAtomic(path, w.Data, w.Mode)
+}
+
+// setKnown writes one setting as the owner can: only a known key is accepted.
+func setKnown(path string, base Revision, key, value string) error {
+	w, err := Prepare(path, base, map[string]string{key: value})
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteAtomic(path, w.Data, w.Mode)
 }

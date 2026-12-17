@@ -9,6 +9,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -146,7 +147,7 @@ func (r *rig) opened(text ...string) {
 	r.pass(time.Second)
 }
 
-const restoreTitle = "Restore the backup of"
+const restoreTitle = "Restore backup"
 
 // otherVersion is a service whose last backup is of another version: its restore asks for it.
 func otherVersion() *service {
@@ -486,6 +487,100 @@ func TestBusyRestoreAndDeleteAreSaid(t *testing.T) {
 		r.shows(want)
 		if r.says("Nothing can be done") {
 			t.Errorf("%s: the menu says nothing", name)
+		}
+	}
+}
+
+// The restore pop-up fits 40x10 whatever the day of the backup says: the hour, "yesterday" or a date.
+func TestRestorePopupFitsWhateverDayTheBackupWas(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	for name, at := range map[string]time.Time{
+		"today": midnight, "yesterday": midnight.AddDate(0, 0, -1), "a date": midnight.AddDate(0, 0, -20),
+	} {
+		for _, lang := range []string{"en", "es"} {
+			t.Run(name+" "+lang, func(t *testing.T) {
+				t.Parallel()
+				s := otherVersion()
+				s.backs().items[2].Created = at
+				r := toRestore(t, s, lang, 40, 10, "end")
+				r.opened("[ ")
+				r.fits(40, 10)
+			})
+		}
+	}
+}
+
+func TestGigabytesAreTranslated(t *testing.T) {
+	t.Parallel()
+	m := newModel(t.Context(), newService(), i18n.New("es"), true)
+	gb, mb := m.p.T("unit.gb"), m.p.T("unit.mb")
+	if gb == "unit.gb" || mb == "unit.mb" {
+		t.Fatal("the catalog has no unit for sizes")
+	}
+	item, _ := settings.Find("server.memory")
+	s := &settingsScreen{}
+	for value, want := range map[string]string{"4G": "‹ 4 " + gb + " ›", "512M": "‹ 512 " + mb + " ›"} {
+		if got := s.text(m, shownSetting{it: item, set: api.Setting{Value: value}}); got != want {
+			t.Errorf("%s: %q, want %q", value, got, want)
+		}
+	}
+}
+
+func TestEmptyMessagesAreNotShown(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.st.Warnings = []i18n.Message{{}, msg("delete.unfinished")}
+	r := newRig(t, s, "en", 140, 40)
+	r.shows("a deletion of the server has not finished")
+	if got := r.m.explain(api.Fail(409, "setup.config_unreadable", "/x")); strings.Contains(got, "; ") {
+		t.Errorf("one message: %q", got)
+	}
+	if got := r.m.explain(&api.Error{Code: 500, Msgs: []i18n.Message{{}, msg("setup.config_unreadable", "/x")}}); strings.HasPrefix(got, ";") || strings.Contains(got, "; ") {
+		t.Errorf("an empty message adds %q", got)
+	}
+	for _, row := range strings.Split(r.text(), "\n") {
+		if strings.Contains(row, "!") && strings.TrimSpace(strings.Trim(row, "│! ")) == "" {
+			t.Errorf("a warning without text: %q", row)
+		}
+	}
+}
+
+// The menu of a backup fits 40x10 whatever the day of the backup says.
+func TestBackupMenuFitsWhateverDayTheBackupWas(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	for name, at := range map[string]time.Time{
+		"today": midnight, "yesterday": midnight.AddDate(0, 0, -1), "a date": midnight.AddDate(0, 0, -20),
+	} {
+		for _, lang := range []string{"en", "es"} {
+			t.Run(name+" "+lang, func(t *testing.T) {
+				t.Parallel()
+				s := otherVersion()
+				s.backs().items[2].Created = at
+				r := inBackups(t, s, lang, 40, 10)
+				r.keys("end", "enter")
+				r.until("the menu", func() bool { return r.m.popup != nil })
+				r.pass(time.Second)
+				r.fits(40, 10)
+				if title := r.m.p.T("tui.backups.title", r.m.whenAt(at)); !strings.Contains(r.text(), title) {
+					t.Errorf("no %q in\n%s", title, r.text())
+				}
+			})
+		}
+	}
+}
+
+func TestSetupMachineMemoryIsNeverMoreThanItHas(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string]string{"en": "has 7.9 GB.", "es": "tiene 7,9 GB."} {
+		m := newModel(t.Context(), newService(), i18n.New(lang), true)
+		m.ob = &onboardingScreen{base: &api.SetupOptions{MemoryTotal: 8<<30 - 1}, memory: 1}
+		b := m.memoryStep(80)
+		if text := strings.Join(b.rows, " "); !strings.Contains(text, want) {
+			t.Errorf("%s: no %q in %q", lang, want, text)
 		}
 	}
 }

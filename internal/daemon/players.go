@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net"
 	"regexp"
 	"strconv"
@@ -13,8 +14,10 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/ping"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/trylock"
 )
 
 const (
@@ -131,15 +134,14 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 	if d.owesList(of) {
 		return nil // its answer would pass for the one to another list
 	}
-	for !d.console.TryLock() {
+	handing := func() error {
 		if d.handing.Load() {
-			return nil // the handoff is waiting for who asks
+			return supervisor.ErrHandingOver // the handoff is waiting for who asks
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(5 * time.Millisecond):
-		}
+		return nil
+	}
+	if trylock.Wait(ctx, d.console.TryLock, handing) != nil {
+		return nil
 	}
 	defer d.console.Unlock()
 	if runOf(d.sup.Snapshot()) != of { // the wait was long
@@ -148,14 +150,15 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 	lines, leave := d.sup.Subscribe()
 	unsent := make(chan struct{}) // closed if Minecraft will never read it
 	go func() {                   // it can wait for longer than ctx
-		if err := d.sup.Send("list"); err != nil && err != supervisor.ErrNotReading {
+		// ErrNotSent wraps ErrNotReading but will never be read.
+		if err := d.sup.Send("list"); err != nil && (!errors.Is(err, supervisor.ErrNotReading) || errors.Is(err, supervisor.ErrNotSent)) {
 			close(unsent)
 		}
 	}()
 	for {
 		select {
 		case line := <-lines:
-			if names, ok := listAnswer(d.sup.AsLogged(line)); ok {
+			if names, ok := listAnswer(line); ok {
 				leave()
 				return names
 			}
@@ -186,7 +189,7 @@ func (d *daemon) discardLate(of javaRun, lines <-chan string, unsent <-chan stru
 	for {
 		select {
 		case line := <-lines:
-			if d.isListAnswer(line) {
+			if isListAnswer(line) {
 				return
 			}
 		case <-unsent:
@@ -214,26 +217,23 @@ func (d *daemon) owesList(of javaRun) bool {
 }
 
 var (
-	// Chat begins with who writes it, so it never matches. Minecraft 26.3 marks what
-	// is not chat and older versions do not.
-	listPrefix = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[Server thread/INFO\]: (?:System chat: )?`)
-	listLine   = regexp.MustCompile(`^There are (\d+) of a max of \d+ players online:(.*)$`)
-	withUUID   = regexp.MustCompile(` \([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\)$`)
+	listLine = regexp.MustCompile(`^There are (\d+) of a max of \d+ players online:(.*)$`)
+	withUUID = regexp.MustCompile(` \([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\)$`)
 )
 
-// listAnswer is parsePlayerList for a whole line of the log. A line of the
-// console must be passed through supervisor.AsLogged first.
+// listAnswer is parsePlayerList for a whole line of the log or the console. Chat begins
+// with who writes it, so it never matches.
 func listAnswer(line string) (names []string, ok bool) {
-	prefix := listPrefix.FindString(line)
-	if prefix == "" {
+	l, ok := mcout.Parse(line)
+	if !ok || !l.Server() {
 		return nil, false
 	}
-	return parsePlayerList(line[len(prefix):])
+	return parsePlayerList(l.Text)
 }
 
 // isListAnswer says whether a line of the console is the answer to list.
-func (d *daemon) isListAnswer(line string) bool {
-	_, ok := listAnswer(d.sup.AsLogged(line))
+func isListAnswer(line string) bool {
+	_, ok := listAnswer(line)
 	return ok
 }
 

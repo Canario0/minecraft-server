@@ -42,7 +42,7 @@ const (
 // older version: the fields that are here cannot change. It can take 128 KiB once
 // encoded, so Data has to stay small; Exec fails if it does not fit.
 type Payload struct {
-	Files    map[string]uintptr `json:"files"` // "stdin", "stdout", "listener", "lock"
+	Files    map[string]uintptr `json:"files"`
 	ChildPID int                `json:"child_pid"`
 	GuardPID int                `json:"guard_pid"` // filled in by Exec
 	Pending  []byte             `json:"pending"`   // bytes read from stdout without a newline yet

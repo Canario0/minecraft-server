@@ -1,11 +1,18 @@
 package daemon
 
 import (
+	"context"
+	"net/http"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/trylock"
 )
+
+// adminWait is how long one attempt to add the administrator waits for the console.
+const adminWait = 30 * time.Second
 
 // savePendingAdmin remembers who must be made an administrator as soon as
 // Minecraft runs, and which account asked for it. Empty is nobody.
@@ -13,7 +20,8 @@ func (d *daemon) savePendingAdmin(name, by string) error {
 	if s := d.state.Get(); s.PendingAdmin == name && s.PendingAdminBy == by {
 		return nil
 	}
-	if err := d.state.Update(func(s *state.State) { s.PendingAdmin, s.PendingAdminBy = name, by }); err != nil {
+	err := d.syncedLater(d.state.Update(func(s *state.State) { s.PendingAdmin, s.PendingAdminBy = name, by }), "the pending administrator")
+	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
 	return nil
@@ -21,8 +29,10 @@ func (d *daemon) savePendingAdmin(name, by string) error {
 
 // applyAdmin adds the pending administrator, if there is one, and returns what
 // Minecraft answered. If it fails the administrator is still pending.
-func (d *daemon) applyAdmin() ([]string, error) {
-	d.adminMu.Lock()
+func (d *daemon) applyAdmin(ctx context.Context) ([]string, error) {
+	if err := trylock.Wait(ctx, d.adminMu.TryLock, nil); err != nil {
+		return nil, err
+	}
 	defer d.adminMu.Unlock()
 	pending := d.state.Get()
 	name := pending.PendingAdmin
@@ -32,12 +42,15 @@ func (d *daemon) applyAdmin() ([]string, error) {
 	pid := d.sup.Snapshot().PID
 	var replies []string
 	for _, command := range []string{"whitelist add " + name, "op " + name} {
-		lines, err := d.ask(pending.PendingAdminBy, command)
+		lines, err := d.ask(ctx, pending.PendingAdminBy, command)
 		if err != nil {
 			return replies, err
 		}
 		for _, l := range lines {
 			d.log.Printf("%s: %q", command, l)
+		}
+		if len(lines) == 0 {
+			return replies, api.Fail(http.StatusBadGateway, "daemon.admin_no_answer", command)
 		}
 		replies = append(replies, lines...)
 	}
@@ -58,9 +71,11 @@ func (d *daemon) watchAdmin() {
 		for d.state.Get().PendingAdmin != "" {
 			if d.sup.Snapshot().Phase == supervisor.Running {
 				why := ""
-				if _, err := d.applyAdmin(); err != nil {
+				ctx, cancel := context.WithTimeout(d.ops.base, adminWait)
+				if _, err := d.applyAdmin(ctx); err != nil {
 					why = english(err)
 				}
+				cancel()
 				if why != "" && why != last {
 					d.log.Printf("cannot add the administrator yet: %s", why)
 				}

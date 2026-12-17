@@ -55,9 +55,12 @@ func TestDrainDoesNotWaitForSilentClients(t *testing.T) {
 	c, err := net.Dial("unix", s.socket)
 	must(t, err)
 	defer c.Close()
-	dialRaw(t, s, "/v1/status")
-	dialRaw(t, s, "/v1/logs/follow")
-	time.Sleep(50 * time.Millisecond)
+	for _, answered := range []net.Conn{dialRaw(t, s, "/v1/status"), dialRaw(t, s, "/v1/logs/follow")} {
+		answered.SetReadDeadline(time.Now().Add(patience))
+		if _, err := answered.Read(make([]byte, 1)); err != nil && err != io.EOF {
+			t.Fatal(err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	begin := time.Now()
@@ -65,5 +68,12 @@ func TestDrainDoesNotWaitForSilentClients(t *testing.T) {
 	// It gives up with ctx; the clients would keep it for ever.
 	if took := time.Since(begin); took > 10*time.Second {
 		t.Errorf("it took %v", took)
+	}
+}
+
+func TestDrainWithAnUnexpectedHandler(t *testing.T) {
+	srv := &http.Server{Handler: http.NotFoundHandler()}
+	if err := Drain(t.Context(), srv); err == nil {
+		t.Error("it did not fail")
 	}
 }

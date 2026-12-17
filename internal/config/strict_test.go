@@ -3,19 +3,15 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestLoadStrict(t *testing.T) {
 	tests := []struct{ name, body, want string }{
-		{"wrong case key", "[logs]\nKeep_Days = 3\n", "logs.Keep_Days"},
-		{"wrong case table", "[Logs]\nkeep_days = 3\n", "Logs"},
-		{"empty unknown table", "[logz]\n", "logz"},
-		{"unknown top-level key", "foo = 1\n", "foo"},
-		{"unknown nested table", "[logs.sub]\n", "logs.sub"},
 		{"fractional integer", "[logs]\nkeep_days = 0.5\n", "logs.keep_days"},
-		{"fractional keep", "[backups]\nkeep_automatic = 2.5\n", "backups.keep_automatic"},
+		{"fractional keep", "[backups]\nkeep = 2.5\n", "backups.keep"},
 		{"bare number duration", "[server]\nstop_timeout = 300\n", "server.stop_timeout"},
 		{"duration without unit", "[server]\nstop_timeout = \"300\"\n", "server.stop_timeout"},
 		{"relative backup dir", "[backups]\ndir = \"backups\"\n", "backups.dir"},
@@ -33,24 +29,24 @@ func TestLoadStrict(t *testing.T) {
 	}
 }
 
-func TestSetCaseVariantKeyFails(t *testing.T) {
-	// Without strict key names Set would add a second, lowercase key that
-	// Load ignores in favour of the first.
-	body := "[logs]\nKeep_Days = 3\n"
-	p := write(t, body)
-	err := set(p, revisionOf(t, p), "logs.keep_days", "5")
-	if err == nil {
-		t.Fatal("expected an error")
+func TestSetBesideCaseVariantKey(t *testing.T) {
+	// The case variant is ignored, so the lowercase key that Set adds is the one
+	// that applies.
+	p := write(t, "[logs]\nKeep_Days = 3\n")
+	if err := set(p, revisionOf(t, p), "logs.keep_days", "5"); err != nil {
+		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(p); string(got) != body {
-		t.Fatalf("file was modified:\n%s", got)
+	data, _ := os.ReadFile(p)
+	c, ignored, err := parse(data)
+	if err != nil || c.Logs.KeepDays != 5 || !slices.Equal(ignored, []string{"logs.Keep_Days"}) {
+		t.Fatalf("%d %q %v:\n%s", c.Logs.KeepDays, ignored, err, data)
 	}
 }
 
 func TestSetOnInlineTable(t *testing.T) {
 	body := "server = { memory = \"4G\" }\n"
 	p := write(t, body)
-	err := Set(p, revisionOf(t, p), "server.stop_timeout", "60s")
+	err := setKnown(p, revisionOf(t, p), "server.stop_timeout", "60s")
 	if err == nil {
 		t.Fatal("expected a clear error for an inline table")
 	}

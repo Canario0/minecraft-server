@@ -5,8 +5,6 @@ import (
 	"errors"
 	"os"
 	"time"
-
-	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
 // Parts is everything that another Supervisor needs to go on with the same server.
@@ -30,8 +28,9 @@ var ErrUnsteady = errors.New("the server is changing")
 
 // Detach prepares another program to take over: it stops reading from Java and
 // collecting it if it ends, but Java goes on. It only works when the server is running,
-// stopped or failed, and otherwise returns ErrUnsteady. So nobody has asked Java to
-// stop, and there is nothing to pass on about that or about a start.
+// stopped or failed, Java has not ended, and Minecraft has not announced its stop;
+// otherwise it returns ErrUnsteady. So nobody has asked Java to stop, and there is nothing to pass on about
+// that or about a start.
 //
 // If a command was left halfway it waits a little for Java to read the rest, and fails
 // with ErrNotReading if it does not. Until Resume, which undoes it, the methods that
@@ -47,7 +46,7 @@ func (s *Supervisor) Detach(ctx context.Context) (Parts, error) {
 	case s.detached != nil:
 		s.mu.Unlock()
 		return Parts{}, ErrHandingOver
-	case ss != nil && (p == nil || p.ended || ss.ending || s.phase != Running):
+	case ss != nil && (p == nil || p.exited || ss.ending || s.phase != Running):
 		s.mu.Unlock()
 		return Parts{}, ErrUnsteady
 	}
@@ -69,7 +68,12 @@ func (s *Supervisor) Detach(ctx context.Context) (Parts, error) {
 	parts.Crashed, parts.Report = p.crashed, p.report
 	s.mu.Lock()
 	parts.Login = p.login
+	closing := p.stopStep != ""
 	s.mu.Unlock()
+	if closing { // Minecraft announced its stop while Detach began
+		s.Resume()
+		return Parts{}, ErrUnsteady
+	}
 	return parts, nil
 }
 
@@ -122,11 +126,7 @@ func Adopt(o Options, parts Parts) (*Supervisor, error) {
 	if started.IsZero() { // the other one is of a version that did not say it
 		started = snap.Since
 	}
-	// The version cannot have changed while it ran, nor the loader. Without a
-	// manifest, its console is read as Minecraft's own.
-	m, err := instance.ReadManifest(o.Dir)
 	p := &process{
-		paper:     err == nil && m.Loader == "paper",
 		collected: make(chan struct{}), settled: make(chan struct{}),
 		os: proc, started: started, stdin: input{f: parts.Stdin, held: true}, stdout: parts.Stdout, read: read,
 		console: &console{pending: parts.Pending, cut: parts.Cut},

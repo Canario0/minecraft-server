@@ -68,11 +68,16 @@ func backupDue(now time.Time, st state.State, c config.Config) (time.Time, bool)
 	return st.LastAutomatic.Add(every), true
 }
 
-// dueBackup is backupDue, but not before the wait kept in memory.
+// dueBackup is backupDue, but not before the later wait, saved or in memory. A wait
+// beyond one whole period is from a clock that went back.
 func (d *daemon) dueBackup(now time.Time, st state.State, c config.Config) (time.Time, bool) {
 	at, on := backupDue(now, st, c)
-	if wait := d.backupWait.Load(); on && wait != nil && wait.After(at) {
-		at = *wait
+	wait := st.AutomaticWait
+	if w := d.backupWait.Load(); w != nil && w.After(wait) {
+		wait = *w
+	}
+	if on && wait.After(at) && !wait.After(now.Add(c.Backups.Every)) {
+		at = wait
 	}
 	return at, on
 }
@@ -107,11 +112,18 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 	err = cause(op, err)
 	now := d.o.now().UTC() // the wall clock, never the monotonic one
 	retry := now.Add(min(retryFailed, d.settings.current().Backups.Every))
-	if _, ok := errors.AsType[cancelled](err); ok { // somebody did not want it now
-		d.backupWait.Store(&retry)
+	if msgs := api.Messages(err); len(msgs) > 0 && msgs[0].Key == "backup.not_steady" {
+		return nil // nothing was made: it stays due
+	}
+	if c, ok := errors.AsType[cancellation](err); ok && c.key == keyCancelled { // somebody did not want it now
+		if saved := d.state.Update(func(s *state.State) { s.AutomaticWait = retry }); saved != nil {
+			d.log.Printf("cannot save the wait for the automatic backup: %v", saved)
+			d.backupWait.Store(&retry)
+		}
 		return nil
 	}
 	saved := d.state.Update(func(s *state.State) {
+		s.AutomaticWait = time.Time{}
 		if err == nil {
 			s.LastAutomatic, s.AutomaticFailed = info.Created, nil
 			return
@@ -126,7 +138,7 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 			retry = now.Add(d.settings.current().Backups.Every)
 		}
 		d.backupWait.Store(&retry)
-	case err == nil:
+	default:
 		d.backupWait.Store(nil)
 	}
 	return err
@@ -191,10 +203,10 @@ func (d *daemon) noSpaceOffer(store backup.Store, msg i18n.Message) *api.FreeOff
 // it was for was deleted.
 func (d *daemon) forgetAutomaticFailure() {
 	d.backupWait.Store(nil)
-	if d.state.Get().AutomaticFailed == nil {
+	if st := d.state.Get(); st.AutomaticFailed == nil && st.AutomaticWait.IsZero() {
 		return
 	}
-	if err := d.state.Update(func(s *state.State) { s.AutomaticFailed = nil }); err != nil {
+	if err := d.state.Update(func(s *state.State) { s.AutomaticFailed, s.AutomaticWait = nil, time.Time{} }); err != nil {
 		d.log.Printf("cannot save the state: %v", err)
 	}
 }

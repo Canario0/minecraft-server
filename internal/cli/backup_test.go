@@ -130,7 +130,7 @@ func listing(n int) *fakeBackend {
 			Page: backup.Page{Items: items[from:to], More: to < n, Totals: backup.Totals{
 				Temporary: backup.Group{Count: 80, Bytes: 1288490189}, Permanent: backup.Group{Count: 40, Bytes: 778 << 20},
 			}},
-			Every: 12 * time.Hour, KeepAutomatic: 3, Next: time.Now().Add(19*time.Hour + 10*time.Second),
+			Every: 12 * time.Hour, Keep: 3, Next: time.Now().Add(19*time.Hour + 10*time.Second),
 		}, nil
 	}}
 }
@@ -145,8 +145,8 @@ func TestBackupList(t *testing.T) {
 	}
 	want := []backup.Query{{Limit: 50}, {Before: backupID(49), Limit: 50}, {Before: backupID(99), Limit: 50}}
 	for lang, w := range map[string][]string{
-		"en": {"Temporary · deleted by themselves · 1.2 GB\n", "Permanent · only you delete them · 778 MB\n", "Every 12 h · 3 automatic kept · next in 19 h\n"},
-		"es": {"Temporales · se borran solos · 1,2 GB\n", "Permanentes · solo los borras tú · 778 MB\n", "Cada 12 h · se guardan 3 automáticos · próximo en 19 h\n"},
+		"en": {"Temporary · deleted by themselves · 1.2 GB\n", "Permanent · only you delete them · 778 MB\n", "Every 12 h · 3 temporary kept · next in 19 h\n"},
+		"es": {"Temporales · se borran solos · 1,2 GB\n", "Permanentes · solo los borras tú · 778 MB\n", "Cada 12 h · se guardan 3 temporales · próximo en 19 h\n"},
 	} {
 		t.Setenv("LC_ALL", lang)
 		code, out, errOut := call("backup", "list")

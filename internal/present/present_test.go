@@ -62,10 +62,10 @@ func TestBytes(t *testing.T) {
 		{1, "<1 MB", "<1 MB"}, {-5, "0 MB", "0 MB"}, {2 << 30, "2 GB", "2 GB"}, {(1 << 30) - 1, "1 GB", "1 GB"},
 		{100 << 30, "100 GB", "100 GB"}, {1023<<20 + 1<<19, "1 GB", "1 GB"}, {1023 << 20, "1023 MB", "1023 MB"},
 	} {
-		if got := Bytes(en, tt.n); got != tt.en {
+		if got := en.Bytes(tt.n); got != tt.en {
 			t.Errorf("%d in English: %q, want %q", tt.n, got, tt.en)
 		}
-		if got := Bytes(es, tt.n); got != tt.es {
+		if got := es.Bytes(tt.n); got != tt.es {
 			t.Errorf("%d in Spanish: %q, want %q", tt.n, got, tt.es)
 		}
 	}

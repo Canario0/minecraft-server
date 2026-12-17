@@ -19,22 +19,20 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-func init() {
-	// A size of memory for Minecraft cannot be more than what it can have.
-	catalog.MachineMemory = totalMemory
+// machineMemory is the memory there is for Minecraft, or 0 if it is not known.
+func machineMemory() uint64 {
+	total, _ := totalMemory()
+	return total
 }
 
 // What the history says of a change of the settings.
 const (
 	actionSetting      = "setting"       // Detail is key=value
 	actionSettingsFile = "settings_file" // Detail is the name of the file
-	// A save of several settings ended between its files, and the one that had the new
-	// values got the old ones back: Detail is its name. Or it could not, and keeps
-	// them: Detail is where its old content is. Or it had been changed since, and is
-	// left as it is: Detail is where the content from before the save is.
-	actionUndone  = "settings_undone"
-	actionLeft    = "settings_left"
-	actionChanged = "settings_kept"
+	// A save of several settings ended between its files.
+	actionUndone  = "settings_undone" // the file with the new values got the old ones back; Detail is its name
+	actionLeft    = "settings_left"   // it could not, and keeps them; Detail is where its old content is
+	actionChanged = "settings_kept"   // it had been changed since, and is left as it is; Detail is where the old content is
 )
 
 // undoHalfSaves puts back what a save of several settings left half done, if the
@@ -45,13 +43,13 @@ func (d *daemon) undoHalfSaves() {
 	for _, r := range fsutil.Recover([]string{d.p.Config, instance.PropertiesPath(d.p.ServerDir)}) {
 		switch {
 		case r.Changed:
-			d.log.Printf("a save of the settings was interrupted, and %s has been changed since: it is left as it is, and the content from before that save is in %s", r.Path, r.Kept)
+			d.log.Printf("%s was changed after an interrupted save; it is kept, and the old content is in %s", r.Path, r.Kept)
 			d.record("", actionChanged, r.Kept)
 		case r.Err != nil:
-			d.log.Printf("a save of the settings was interrupted, and %s could not be put back (%v): its old content is in %s", r.Path, r.Err, r.Kept)
+			d.log.Printf("an interrupted save of %s could not be undone (%v); the old content is in %s", r.Path, r.Err, r.Kept)
 			d.record("", actionLeft, r.Kept)
 		default:
-			d.log.Printf("a save of the settings was interrupted: %s is as it was before it", r.Path)
+			d.log.Printf("an interrupted save of %s was undone", r.Path)
 			d.record("", actionUndone, filepath.Base(r.Path))
 		}
 	}
@@ -80,7 +78,7 @@ func (d *daemon) Settings() (api.Settings, error) {
 			if props == nil {
 				continue // there is no server
 			}
-			value = nextValue(st, props, it)
+			value = nextOf(st, props, it.Key)
 		} else {
 			value = configValue(c, it.Key)
 		}
@@ -100,14 +98,6 @@ func (d *daemon) Settings() (api.Settings, error) {
 		out.Items = append(out.Items, api.Setting{Key: key, Value: c.Backups.Dir})
 	}
 	return out, nil
-}
-
-// propertyValue is the value that Minecraft takes for a setting of the Catalog.
-func propertyValue(props map[string]string, it catalog.Item) string {
-	if v, ok := props[it.Key]; ok {
-		return v
-	}
-	return it.Default
 }
 
 // configNow returns the settings in the file, or those in use if it is not valid,
@@ -131,10 +121,8 @@ func configValue(c config.Config, key string) string {
 		return config.FormatDuration(c.Server.WarnPlayers)
 	case "backups.every":
 		return config.FormatDuration(c.Backups.Every)
-	case "backups.keep_automatic":
-		return strconv.Itoa(c.Backups.KeepAutomatic)
-	case "backups.keep_before_change":
-		return strconv.Itoa(c.Backups.KeepBeforeChange)
+	case "backups.keep":
+		return strconv.Itoa(c.Backups.Keep)
 	case "backups.warn_players":
 		return config.FormatDuration(c.Backups.WarnPlayers)
 	case "backups.stop_server":
@@ -167,7 +155,7 @@ func (d *daemon) pending(st state.State, c config.Config, props map[string]strin
 			differs = memoryBytes(configValue(c, it.Key)) != memoryBytes(launched.Memory)
 		case it.File == catalog.Properties && props != nil:
 			held, known := launched.Holds(it.Key) // not known if it is from an older service
-			differs = known && nextValue(st, props, it) != held
+			differs = known && nextOf(st, props, it.Key) != held
 		}
 		if differs {
 			keys = append(keys, it.Key)
@@ -176,18 +164,27 @@ func (d *daemon) pending(st state.State, c config.Config, props map[string]strin
 	return keys
 }
 
-// pendingNow is pending, from the files.
-func (d *daemon) pendingNow() []string {
-	if d.state.Get().Launched == nil || d.sup.Snapshot().PID == 0 {
+// pendingNow is pending, from the files. While a save holds the settings, it is
+// the last list that was calculated.
+func (d *daemon) pendingNow(st state.State) []string {
+	if st.Launched == nil || d.sup.Snapshot().PID == 0 {
+		d.settings.pending.Store(nil)
 		return nil // without reading anything
 	}
-	d.settings.edit.Lock()
+	if !d.settings.edit.TryLock() {
+		if last := d.settings.pending.Load(); last != nil {
+			return slices.Clone(*last)
+		}
+		return nil
+	}
 	defer d.settings.edit.Unlock()
 	props, _, err := d.observe()
 	if err != nil {
 		props = nil
 	}
-	return d.pending(d.state.Get(), d.settings.current(), props)
+	keys := d.pending(st, d.settings.current(), props)
+	d.settings.pending.Store(&keys)
+	return slices.Clone(keys)
 }
 
 // badRequest is err as a value that is not accepted.
@@ -201,7 +198,7 @@ var extraKeys = []string{"backups.dir"}
 
 // checkSetting returns the setting of the Catalog called key, if value is valid
 // for it.
-func checkSetting(key, value string) (catalog.Item, error) {
+func checkSetting(key, value string, memory uint64) (catalog.Item, error) {
 	it, ok := catalog.Find(key)
 	if !ok {
 		if slices.Contains(extraKeys, key) {
@@ -213,11 +210,11 @@ func checkSetting(key, value string) (catalog.Item, error) {
 		}
 		return it, catalog.Unknown(key)
 	}
-	return it, it.Check(value)
+	return it, it.Check(value, memory)
 }
 
 func (d *daemon) SetSetting(user string, ch api.SettingChange) error {
-	if _, err := checkSetting(ch.Key, ch.Value); err != nil {
+	if _, err := checkSetting(ch.Key, ch.Value, machineMemory()); err != nil {
 		return badRequest(err)
 	}
 	changes := api.SettingsChanges{Values: map[string]string{ch.Key: ch.Value}, Config: ch.Revision, Properties: ch.Revision}
@@ -231,8 +228,9 @@ func (d *daemon) SetSettings(user string, ch api.SettingsChanges) error {
 func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 	bad := &api.Error{Code: http.StatusBadRequest}
 	values := map[string]map[string]string{catalog.Config: {}, catalog.Properties: {}}
+	memory := machineMemory()
 	for _, key := range inCatalogOrder(ch.Values) {
-		it, err := checkSetting(key, ch.Values[key])
+		it, err := checkSetting(key, ch.Values[key], memory)
 		if err != nil {
 			for _, m := range api.Messages(err) {
 				bad.Msgs, bad.Keys = append(bad.Msgs, m), append(bad.Keys, key)
@@ -288,7 +286,7 @@ func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 	if rename == nil {
 		rename = os.Rename
 	}
-	err := fsutil.WriteAllWith(writes, rename)
+	err := fsutil.WriteAll(writes, rename)
 	if errors.Is(err, fsutil.ErrNotDurable) {
 		d.log.Printf("the settings are saved, but %v", err)
 		err = nil
@@ -479,9 +477,10 @@ func checkProperties(content []byte) error {
 		return err
 	}
 	var errs []error
+	memory := machineMemory()
 	for _, it := range catalog.Catalog {
 		if v, ok := props[it.Key]; ok && it.File == catalog.Properties {
-			if err := it.Check(v); err != nil {
+			if err := it.Check(v, memory); err != nil {
 				errs = append(errs, err)
 			}
 		}

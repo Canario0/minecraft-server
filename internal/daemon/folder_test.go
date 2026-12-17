@@ -17,6 +17,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // empty fails unless there is nothing in dir, which the service makes.
@@ -273,9 +274,7 @@ func TestOnlyAServiceThatIsStartedAgainEndsByItself(t *testing.T) {
 }
 
 func TestASetupInAFolderThatCannotBeWrittenSaysWhyInWords(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root writes anywhere")
-	}
+	testutil.NotAsRoot(t)
 	m := newMachine(t)
 	must(t, os.MkdirAll(m.p.ServerDir, 0o555))
 	t.Cleanup(func() { os.Chmod(m.p.ServerDir, 0o755) })
@@ -305,9 +304,7 @@ func spanishOnly(t *testing.T, err error, want string) {
 }
 
 func TestAStateThatCannotBeSavedSaysWhyInWords(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root writes anywhere")
-	}
+	testutil.NotAsRoot(t)
 	t.Run("start", func(t *testing.T) {
 		m := newMachine(t)
 		m.install()
@@ -378,7 +375,7 @@ func (m *machine) takeOver() (*exec.Cmd, *daemon) {
 	}
 	d, err := open(m.p, "1.2.3", m.o, in)
 	must(t, err)
-	t.Cleanup(func() { d.sup.Kill(); d.ops.close(); d.tasks.Wait(); d.listener.Close(); lock.Close() })
+	t.Cleanup(func() { d.sup.KillIf(anyRun, nil); d.ops.close(); d.tasks.Wait(); d.listener.Close(); lock.Close() })
 	d.sup.Resume()
 	m.learnt()
 	return java, d

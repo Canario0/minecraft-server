@@ -11,6 +11,8 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
 
@@ -445,19 +447,11 @@ func (m *model) typeStep(w int) (b block) {
 		if name == "fabric" {
 			note = m.look.bold.Render(m.p.T("tui.setup.recommended")) + " " + note
 		}
-		m.option(&b, i, name == o.loader, focused, loaderTitle(name), size, note, w)
+		m.option(&b, i, name == o.loader, focused, present.Capital(name), size, note, w)
 	}
 	b.add("")
 	m.dimRows(&b, m.p.T("tui.setup.type.later"), w)
 	return b
-}
-
-// loaderTitle is the name of a loader for people.
-func loaderTitle(name string) string {
-	if name == "" {
-		return name
-	}
-	return strings.ToUpper(name[:1]) + name[1:]
 }
 
 // clickVersion is added to the place of a version in its list, for a click on it.
@@ -527,7 +521,7 @@ func (m *model) versionStep(w, h int) (b block) {
 	f := o.focused(m)
 	switch {
 	case l == nil:
-		m.dimRows(&b, m.p.T("tui.setup.looking", loaderTitle(o.loader)), w)
+		m.dimRows(&b, m.p.T("tui.setup.looking", present.Capital(o.loader)), w)
 	default:
 		if l.failed() {
 			msgs := l.o.VersionsError
@@ -625,7 +619,8 @@ func (m *model) memoryStep(w int) (b block) {
 	o := m.ob
 	b.add(m.p.T("tui.setup.memory.ask"), "")
 	most := o.most()
-	low, high := "1 GB", strconv.Itoa(most)+" GB"
+	unit := " " + m.p.T("unit.gb")
+	low, high := "1"+unit, strconv.Itoa(most)+unit
 	cells := max(4, min(40, w-6-width(low)-width(high)))
 	at := 0
 	if most > 1 {
@@ -641,9 +636,9 @@ func (m *model) memoryStep(w int) (b block) {
 	b.add("")
 	text := m.p.T("tui.setup.memory.unknown")
 	if o.base != nil && o.base.MemoryTotal > 0 {
-		text = m.p.T("tui.setup.memory.machine", present.Gigabytes(m.p, o.base.MemoryTotal))
+		text = m.p.T("tui.setup.memory.machine", m.p.Bytes(i18n.RoundedDown(o.base.MemoryTotal)))
 	}
-	value := strconv.Itoa(o.memory) + " GB"
+	value := strconv.Itoa(o.memory) + unit
 	for i, row := range wrap(text, max(1, w-4-width(value)-3)) {
 		lead := strings.Repeat(" ", width(value))
 		if i == 0 {
@@ -703,16 +698,17 @@ func (m *model) summaryStep(w int) (b block) {
 	plainStyle := lipgloss.NewStyle()
 	gb := strconv.Itoa(o.memory)
 	if !o.moved && o.base != nil {
-		gb = present.Gigabytes(m.p, memoryOf(cmp.Or(o.memNow, o.base.MemoryDefault)))
+		bytes, _ := config.MemoryBytes(cmp.Or(o.memNow, o.base.MemoryDefault))
+		gb = present.Gigabytes(m.p, bytes)
 	}
 	if m.recovering() {
 		server := m.p.T("tui.setup.the_server")
 		if o.base != nil && o.base.Found != nil {
 			f := o.base.Found
-			server = m.p.T("tui.setup.found", loaderTitle(plain(f.Loader)), plain(f.GameVersion), plain(f.World))
+			server = m.p.T("tui.setup.found", present.Capital(plain(f.Loader)), plain(f.GameVersion), plain(f.World))
 		}
 		line(labels[0], server, plainStyle)
-		line(labels[4], gb+" GB", plainStyle)
+		line(labels[4], gb+" "+m.p.T("unit.gb"), plainStyle)
 		b.add("")
 		para := func(text string, style lipgloss.Style) {
 			for _, row := range wrap(text, w) {
@@ -728,7 +724,7 @@ func (m *model) summaryStep(w int) (b block) {
 		return b
 	}
 	p := o.planned()
-	server := m.p.T("tui.setup.server_line", loaderTitle(o.loader), plain(o.version()), gb)
+	server := m.p.T("tui.setup.server_line", present.Capital(o.loader), plain(o.version()), gb)
 	if p != nil && p.Unstable {
 		server += " · " + m.p.T("tui.setup.test")
 	}
@@ -772,21 +768,6 @@ func (m *model) summaryStep(w int) (b block) {
 	b.add("")
 	b.place(m.stepButtons(m.p.T("tui.setup.install"), o.ready(m), w), 0)
 	return b
-}
-
-// memoryOf is the bytes of a size like 6G or 1536M.
-func memoryOf(size string) uint64 {
-	if size == "" {
-		return 0
-	}
-	n, err := strconv.ParseUint(size[:len(size)-1], 10, 64)
-	if err != nil {
-		return 0
-	}
-	if strings.HasSuffix(size, "G") {
-		return n << 30
-	}
-	return n << 20
 }
 
 type setupButton struct {

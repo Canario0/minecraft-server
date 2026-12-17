@@ -22,6 +22,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 	"github.com/Canario0/minecraft-server/internal/tui"
 )
 
@@ -77,6 +78,17 @@ func (s *screen) press(keys, text string) {
 	s.until(fmt.Sprintf("%q after %q", text, keys), func(out string) bool { return strings.Contains(out[from:], text) })
 }
 
+// typed waits until the program can read n bytes of what was typed, and reports
+// whether it can. Unlike until, it can be called outside the test's goroutine.
+func (s *screen) typed(n int) bool {
+	for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if queued, err := unix.IoctlGetInt(int(s.tty.Fd()), inputQueued); err == nil && queued >= n {
+			return true
+		}
+	}
+	return false
+}
+
 // answerable waits until a pop-up takes Enter: it refuses it for 700 ms after it opens
 // and 100 ms after its focus moves, so that a key meant for what was there before does
 // not answer it. Nothing on the screen says when that is over, unless Enter is pressed
@@ -100,7 +112,8 @@ func (s *screen) ends(code int) {
 	select {
 	case <-s.done:
 	case <-time.After(patience):
-		s.t.Fatal("it does not end")
+		s.t.Cleanup(func() { s.t.Logf("screen:\n%q", s.out.String()) })
+		testutil.Stuck(s.t, "the screen", s.cmd.Process.Pid)
 	}
 	if got := s.cmd.ProcessState.ExitCode(); got != code {
 		s.t.Errorf("exit code %d, want %d: %q", got, code, s.out.String())
@@ -360,17 +373,27 @@ func TestTUISaysWhatWasNotSent(t *testing.T) {
 func TestTUIPanic(t *testing.T) {
 	place(t)
 	t.Setenv("TERM", "xterm-256color")
+	now := filepath.Join(t.TempDir(), "now")
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), helperVar+"=panic")
+	cmd.Env = append(os.Environ(), helperVar+"=panic", panicVar+"="+now)
 	s := show(t, cmd)
+	s.shows(enterScreen)
+	must(t, os.WriteFile(now, nil, 0o644))
 	s.shows("on purpose")
 	s.ends(1)
 }
 
+// panicVar is the file whose arrival makes the Status of panics panic.
+const panicVar = "CLI_TEST_PANIC_NOW"
+
 type panics struct{ tui.Backend }
 
 func (panics) Status(context.Context) (api.Status, error) {
-	time.Sleep(300 * time.Millisecond)
+	for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(os.Getenv(panicVar)); err == nil {
+			break
+		}
+	}
 	panic("on purpose")
 }
 

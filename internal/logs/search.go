@@ -28,10 +28,10 @@ func severity(level string) int { return slices.Index(levels, strings.ToUpper(le
 // Check returns an error if the query is not valid.
 func (q Query) Check() error {
 	if q.Level != "" && severity(q.Level) < 0 {
-		return &Error{Msg: i18n.Message{Key: "logs.bad_level", Args: []string{q.Level, strings.ToLower(strings.Join(levels, ", "))}}}
+		return i18n.NewError(nil, "logs.bad_level", q.Level, strings.ToLower(strings.Join(levels, ", ")))
 	}
 	if len(q.Text) > maxQuery {
-		return &Error{Msg: i18n.Message{Key: "logs.long_text"}}
+		return i18n.NewError(nil, "logs.long_text")
 	}
 	return nil
 }
@@ -101,7 +101,7 @@ func (s *searcher) pass() error {
 	i := len(fo.entries)
 	if s.last != nil {
 		i, err = fo.locateReader(s.ctx, s.last)
-		if err == ErrStale {
+		if errors.Is(err, ErrStale) {
 			// Minecraft deletes the first ones of a day and renumbers the rest, so
 			// the ones before were deleted too.
 			i = 0

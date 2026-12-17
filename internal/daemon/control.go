@@ -13,12 +13,14 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/trylock"
 )
 
 const (
-	maxDetail     = 200       // runes of a command that the history keeps
+	maxDetail     = 200       // bytes of a command that the history keeps
 	maxReplyBytes = 256 << 10 // a flood of output ends the reply to a command
 )
 
@@ -44,14 +46,11 @@ func (d *daemon) recordAll(user, action string, details []string) {
 	var events []state.Event
 	for _, detail := range details {
 		if detail == "" {
-			d.log.Printf("%s by %s", action, user)
+			d.log.Print(who(user, action))
 		} else {
-			d.log.Printf("%s by %s: %q", action, user, detail)
+			d.log.Printf("%s: %q", who(user, action), detail)
 		}
-		if r := []rune(detail); len(r) > maxDetail {
-			detail = string(r[:maxDetail]) + "…"
-		}
-		events = append(events, state.Event{At: now, User: user, Action: action, Detail: detail})
+		events = append(events, state.Event{At: now, User: user, Action: action, Detail: i18n.Clip(detail, maxDetail)})
 	}
 	err := d.state.Update(func(s *state.State) {
 		for _, e := range events {
@@ -61,6 +60,18 @@ func (d *daemon) recordAll(user, action string, details []string) {
 	if err != nil {
 		d.log.Printf("cannot save the history: %v", err)
 	}
+}
+
+// who says in the log what was done and by whom. No user means nobody asked: the
+// schedule made the backup, or the change came from outside.
+func who(user, action string) string {
+	switch {
+	case user != "":
+		return action + " by " + user
+	case action == opBackup:
+		return "automatic backup"
+	}
+	return action
 }
 
 // operate runs f as the only operation in progress. It does not depend on the
@@ -76,11 +87,11 @@ func (d *daemon) operate(name string, by asker, f func(op *operation) error) err
 
 // outcome logs how op ended and, if it was cancelled, says why.
 func (d *daemon) outcome(op *operation, err error) error {
-	if err == nil || err == api.ErrAlreadyStopped {
+	if err == nil || errors.Is(err, api.ErrAlreadyStopped) {
 		return err
 	}
 	err = cause(op, err)
-	if errors.Is(err, supervisor.ErrStopTimeout) || err == errRestartLate {
+	if errors.Is(err, supervisor.ErrStopTimeout) || errors.Is(err, errRestartLate) {
 		if snap := d.sup.Snapshot(); snap.Phase == supervisor.Stopping {
 			d.overdue.Store(&snap.Since)
 		}
@@ -94,7 +105,7 @@ func cause(op *operation, err error) error {
 	// A launch that was cut short has its own error. It may first see the server that
 	// stopped because of it, and not that it was cut short.
 	why := context.Cause(op.ctx)
-	if _, ok := why.(replaced); ok || why != nil && (errors.Is(err, context.Canceled) || errors.Is(err, supervisor.ErrStartCancelled)) {
+	if c, ok := why.(cancellation); ok && c.key == keyReplaced || why != nil && (errors.Is(err, context.Canceled) || errors.Is(err, supervisor.ErrStartCancelled)) {
 		return why
 	}
 	return err
@@ -224,7 +235,7 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 		}
 		return true, nil
 	}, func(k supervisor.Killing) { killed = d.noteKill(user, k) })
-	if err == supervisor.ErrNotRunning && o.Restart == "" && d.ops.current() == opRestart {
+	if errors.Is(err, supervisor.ErrNotRunning) && o.Restart == "" && d.ops.current() == opRestart {
 		// Java had ended before the force, which stops it like always.
 		if err := d.endRestart(user); err != nil {
 			return api.Killed{}, err
@@ -331,24 +342,15 @@ func (d *daemon) Command(ctx context.Context, user, line string) ([]string, erro
 // useConsole locks the console for a command, unless there is going to be a handoff or
 // ctx ends. A person's command is refused at once while a backup has the console.
 func (d *daemon) useConsole(ctx context.Context, person bool) error {
-	for !d.handing.Load() {
-		if person && d.backingUp.Load() {
+	return trylock.Wait(ctx, d.console.TryRLock, func() error {
+		switch {
+		case d.handing.Load():
+			return supervisor.ErrHandingOver
+		case person && d.backingUp.Load():
 			return api.Fail(http.StatusConflict, "daemon.busy_backup")
 		}
-		if d.console.TryRLock() {
-			if err := ctx.Err(); err != nil {
-				d.console.RUnlock()
-				return err
-			}
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Millisecond):
-		}
-	}
-	return supervisor.ErrHandingOver
+		return nil
+	})
 }
 
 // holdConsole locks the console for a backup alone, waiting at most wait. Until
@@ -356,27 +358,19 @@ func (d *daemon) useConsole(ctx context.Context, person bool) error {
 func (d *daemon) holdConsole(ctx context.Context, wait time.Duration) error {
 	d.backingUp.Store(true)
 	end := time.Now().Add(wait)
-	for !d.console.TryLock() {
-		var err error
+	err := trylock.Wait(ctx, d.console.TryLock, func() error {
 		switch {
 		case d.handing.Load():
-			err = supervisor.ErrHandingOver
+			return supervisor.ErrHandingOver
 		case time.Now().After(end):
-			err = api.Fail(http.StatusConflict, "backup.console_busy")
+			return api.Fail(http.StatusConflict, "backup.console_busy")
 		}
-		if err == nil {
-			select {
-			case <-ctx.Done():
-				err = ctx.Err()
-			case <-time.After(time.Millisecond):
-			}
-		}
-		if err != nil {
-			d.backingUp.Store(false)
-			return err
-		}
+		return nil
+	})
+	if err != nil {
+		d.backingUp.Store(false)
 	}
-	return nil
+	return err
 }
 
 func (d *daemon) letConsole() {
@@ -384,8 +378,8 @@ func (d *daemon) letConsole() {
 	d.console.Unlock()
 }
 
-func (d *daemon) ask(user, line string) ([]string, error) {
-	if err := d.useConsole(context.Background(), false); err != nil {
+func (d *daemon) ask(ctx context.Context, user, line string) ([]string, error) {
+	if err := d.useConsole(ctx, false); err != nil {
 		return nil, err
 	}
 	defer d.console.RUnlock()
@@ -412,7 +406,7 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 	var lines []string
 	owed, at := "", 0 // the line that was left out, and where it goes
 	reply := func() []string {
-		if owed != "" && strings.TrimPrefix(strings.TrimSpace(line), "/") == "list" && !slices.ContainsFunc(lines, d.isListAnswer) {
+		if owed != "" && strings.TrimPrefix(strings.TrimSpace(line), "/") == "list" && !slices.ContainsFunc(lines, isListAnswer) {
 			return slices.Insert(lines, at, owed)
 		}
 		return lines
@@ -427,7 +421,7 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 		}
 		select {
 		case l := <-output:
-			if late && d.isListAnswer(l) {
+			if late && isListAnswer(l) {
 				late, owed, at = false, l, len(lines)
 				continue
 			}
@@ -453,9 +447,6 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 }
 
 var (
-	// The prefixes of the console: Minecraft's, with the thread, and Paper's, without it.
-	threadLine = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] \[([^\]]*)/[A-Z]+\]: (.*)$`)
-	paperLine  = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2} [A-Z]+\]: (.*)$`)
 	// What Minecraft says by itself, at any moment: saves, lag, players who come and go,
 	// and chat. Paper's console does not say the thread, so the others count too.
 	byItself = regexp.MustCompile(`^(?:` +
@@ -470,16 +461,9 @@ var (
 // it is not an answer to a command: one from another thread than the server's, which
 // answers them, or one of what the server thread says by itself.
 func unrelated(line string) (prefixed, other bool) {
-	var text string
-	if m := threadLine.FindStringSubmatch(line); m != nil {
-		if m[1] != "Server thread" {
-			return true, true
-		}
-		text = m[2]
-	} else if m := paperLine.FindStringSubmatch(line); m != nil {
-		text = m[1]
-	} else {
+	l, ok := mcout.Parse(line)
+	if !ok {
 		return false, false
 	}
-	return true, byItself.MatchString(text)
+	return true, !l.Server() || byItself.MatchString(l.Text)
 }

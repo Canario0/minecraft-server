@@ -188,8 +188,9 @@ func TestStopForceIgnoresWhatWasTypedBefore(t *testing.T) {
 	b.kill = func(api.KillOptions) error {
 		kills++
 		now = up("running", time.Minute)
-		io.WriteString(s.keys, "y\ny\n")
-		time.Sleep(100 * time.Millisecond) // the terminal may take it a bit later
+		if io.WriteString(s.keys, "y\ny\n"); !s.typed(len("y\ny\n")) {
+			t.Error("the terminal does not take what was typed")
+		}
 		return api.Fail(409, "daemon.other_run")
 	}
 	serve(t, p, b)

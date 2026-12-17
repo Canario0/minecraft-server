@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -20,7 +21,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
-	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -73,7 +73,7 @@ func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job re
 	case err != nil:
 		return job, plan, nil, err
 	case setup == api.SetupForeign, setup == api.SetupInterrupted: // never over files of others
-		return job, plan, nil, &loader.Error{Msg: i18n.Message{Key: "loader.not_empty", Args: []string{d.p.ServerDir}}, Err: instance.ErrNotEmpty}
+		return job, plan, nil, i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", d.p.ServerDir)
 	}
 	job.server = setup != api.SetupNew
 	if job.server {
@@ -103,8 +103,8 @@ func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job re
 	if _, err := os.Lstat(d.setAsideDir(id)); !errors.Is(err, fs.ErrNotExist) {
 		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_leftover", d.setAsideDir(id)))
 	}
-	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
-		problems = append(problems, api.Fail(http.StatusConflict, "backup.restore_unfinished"))
+	if err := d.unfinishedRestore(); err != nil {
+		problems = append(problems, err)
 	}
 	if job.server {
 		if err := d.unmovable(); err != nil {
@@ -235,21 +235,35 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, true)
-	switch {
-	case err != nil:
-	case len(problems) > 0:
-		err = problems[0]
-	case plan.Confirm != "" && r.Confirm != plan.Confirm: // the game version never changes by itself
+	if err == nil && len(problems) == 0 && plan.Confirm != "" && r.Confirm != plan.Confirm { // the game version never changes by itself
 		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
 	}
-	if err != nil {
-		err = d.outcome(op, err)
-		d.ops.end(op)
+	if err = d.checked(op, problems, err); err != nil {
 		return err
 	}
 	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
 		return d.restore(op, job, user, r.Now, emit)
 	}, on)
+}
+
+// checked is err, or the first problem if there is none, and it ends op when there is one.
+func (d *daemon) checked(op *operation, problems []error, err error) error {
+	if err == nil && len(problems) > 0 {
+		err = problems[0]
+	}
+	if err != nil {
+		err = d.outcome(op, err)
+		d.ops.end(op)
+	}
+	return err
+}
+
+// unfinishedRestore refuses while a restore is cut halfway, which the next start finishes.
+func (d *daemon) unfinishedRestore() error {
+	if r := d.state.Get().Restore; r != nil && r.Phase == phaseSwapping {
+		return api.Fail(http.StatusConflict, "backup.restore_unfinished")
+	}
+	return nil
 }
 
 // restore follows D4: a cut anywhere leaves what finishRestore finishes or undoes.
@@ -415,6 +429,8 @@ func sameGame(dir string, info backup.Info) error {
 	return nil
 }
 
+// saveRestore refuses when the record cannot be synced: after a crash, it is what lets the
+// service finish or undo the restore.
 func (d *daemon) saveRestore(r *state.Restore) error {
 	if err := d.state.Update(func(s *state.State) { s.Restore = r }); err != nil {
 		return cannotUse(statePath(d.p), err)
@@ -573,10 +589,14 @@ func (d *daemon) placed(r state.Restore) error {
 	r.Phase = phaseStarting
 	// What was launched and asked for is of the server that went: the backup's
 	// server.properties stands as it is.
-	err := d.state.Update(func(s *state.State) { s.Restore, s.Launched, s.Requested = &r, nil, nil })
+	err := d.state.Update(func(s *state.State) {
+		s.Restore, s.Launched, s.Requested = &r, nil, nil
+		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
+	})
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
+	d.backupWait.Store(nil)
 	d.record(r.User, opRestore, r.Backup)
 	return nil
 }
@@ -597,7 +617,7 @@ func (d *daemon) restored() {
 		}
 	}
 	if err == nil {
-		err = d.state.Update(func(s *state.State) { s.Restore = nil })
+		err = d.syncedLater(d.state.Update(func(s *state.State) { s.Restore = nil }), "the end of the restore")
 	}
 	if err != nil {
 		d.log.Printf("cannot remove what the restore of %s set aside: %v", r.Backup, err)
@@ -614,6 +634,13 @@ func (d *daemon) finishRestore() {
 		return
 	}
 	var err error
+	defer func() {
+		if err == nil || errors.Is(err, errCut) {
+			d.restoreErr.Store(nil)
+			return
+		}
+		d.restoreErr.Store(&err)
+	}()
 	switch r.Phase {
 	case phaseExtracting:
 		if err = d.dropRestore(*r); err == nil {
@@ -645,6 +672,9 @@ func (d *daemon) restoreWarnings(snap supervisor.Snapshot) []i18n.Message {
 	}
 	switch {
 	case r.Phase == phaseSwapping:
+		if why := d.restoreErr.Load(); why != nil {
+			return []i18n.Message{{Key: "backup.restore_unfinished_why", Args: []string{i18n.Embed(api.Messages(*why)...)}}}
+		}
 		return []i18n.Message{{Key: "backup.restore_unfinished"}}
 	case r.Phase == phaseStarting && r.Before != "" && snap.Phase != supervisor.Running:
 		return []i18n.Message{d.keptOld(*r)}

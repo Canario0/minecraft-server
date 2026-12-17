@@ -5,7 +5,6 @@
 package config
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -34,12 +33,11 @@ type Config struct {
 		WarnPlayers time.Duration `mapstructure:"warn_players"`
 	} `mapstructure:"server"`
 	Backups struct {
-		Every            time.Duration `mapstructure:"every"`
-		KeepAutomatic    int           `mapstructure:"keep_automatic"`
-		KeepBeforeChange int           `mapstructure:"keep_before_change"`
-		WarnPlayers      time.Duration `mapstructure:"warn_players"`
-		StopServer       bool          `mapstructure:"stop_server"`
-		Dir              string        `mapstructure:"dir"`
+		Every       time.Duration `mapstructure:"every"`
+		Keep        int           `mapstructure:"keep"`
+		WarnPlayers time.Duration `mapstructure:"warn_players"`
+		StopServer  bool          `mapstructure:"stop_server"`
+		Dir         string        `mapstructure:"dir"`
 	} `mapstructure:"backups"`
 	Updates struct {
 		Mode       string        `mapstructure:"mode"`
@@ -59,27 +57,24 @@ type Config struct {
 // Revision identifies the exact content of a config file (sha256, hex).
 type Revision string
 
-// ErrChanged is returned by Set when the file is not the one that was loaded.
+// ErrChanged is returned by Prepare when the file is not the one that was loaded.
 var ErrChanged = errors.New("config changed on disk")
 
-// KeepMax is the most backups of a kind that can be kept.
+// KeepMax is the most temporary backups that can be kept.
 const KeepMax = 100
 
 // MaxStopTimeout is the longest server.stop_timeout.
 const MaxStopTimeout = time.Hour
 
-// ProblemError is a config problem with a translatable description.
-type ProblemError struct {
-	Msg i18n.Message
-	Err error // the cause, if it was not the content of the file
-}
+// ProblemError is a config problem with a translatable description. Err is the
+// cause, if it was not the content of the file.
+type ProblemError struct{ translatable }
 
-func (e *ProblemError) Error() string         { return i18n.New("en").M(e.Msg) }
-func (e *ProblemError) Unwrap() error         { return e.Err }
-func (e *ProblemError) Message() i18n.Message { return e.Msg }
+// translatable is named apart because a field called Error would hide the method.
+type translatable = i18n.Error
 
 func problem(key string, args ...string) error {
-	return &ProblemError{Msg: i18n.Message{Key: key, Args: args}}
+	return &ProblemError{*i18n.NewError(nil, key, args...)}
 }
 
 // Default returns the settings used for anything the file leaves out. Memory is
@@ -89,8 +84,7 @@ func Default() Config {
 	c.Server.StopTimeout = time.Minute
 	c.Server.WarnPlayers = 10 * time.Second
 	c.Backups.Every = 24 * time.Hour
-	c.Backups.KeepAutomatic = 3
-	c.Backups.KeepBeforeChange = 3
+	c.Backups.Keep = 3
 	c.Backups.WarnPlayers = 30 * time.Second
 	c.Backups.Dir = "/var/lib/mcsctl/backups"
 	c.Updates.Mode = "notify"
@@ -109,7 +103,7 @@ func Load(path string) (Config, Revision, error) {
 	if err != nil {
 		return Config{}, "", err
 	}
-	c, err := parse(data)
+	c, _, err := parse(data)
 	return c, revision(data), err
 }
 
@@ -127,37 +121,39 @@ func revision(data []byte) Revision {
 	return Revision(hex.EncodeToString(sum[:]))
 }
 
-func parse(data []byte) (Config, error) {
+// parse reads data as a config. It also returns the keys that it ignores, as they
+// are not settings of mcsctl, sorted.
+func parse(data []byte) (Config, []string, error) {
 	// Viper's own syntax errors carry no line number; go-toml does.
 	var raw map[string]any
 	if err := toml.Unmarshal(data, &raw); err != nil {
 		var de *toml.DecodeError
 		if errors.As(err, &de) {
 			row, _ := de.Position()
-			return Config{}, problem("config.syntax", strconv.Itoa(row), de.Error())
+			return Config{}, nil, problem("config.syntax", strconv.Itoa(row), de.Error())
 		}
-		return Config{}, problem("config.invalid", err.Error())
+		return Config{}, nil, problem("config.invalid", err.Error())
 	}
 
-	if err := checkKeys(raw); err != nil {
-		return Config{}, err
+	ignored, err := checkKeys(raw)
+	if err != nil {
+		return Config{}, nil, err
 	}
 
 	v := viper.New()
-	v.SetConfigType("toml")
-	if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
-		return Config{}, problem("config.invalid", err.Error())
+	if err := v.MergeConfigMap(raw); err != nil {
+		return Config{}, nil, problem("config.invalid", err.Error())
 	}
 	c := Default()
 	// Strict about types: "5" is not a number.
-	err := v.UnmarshalExact(&c, func(dc *mapstructure.DecoderConfig) { dc.WeaklyTypedInput = false })
+	err = v.UnmarshalExact(&c, func(dc *mapstructure.DecoderConfig) { dc.WeaklyTypedInput = false })
 	if err != nil {
-		return Config{}, problem("config.invalid", err.Error())
+		return Config{}, nil, problem("config.invalid", err.Error())
 	}
 	if err := validate(c); err != nil {
-		return Config{}, err
+		return Config{}, nil, err
 	}
-	return c, nil
+	return c, ignored, nil
 }
 
 var (
@@ -217,8 +213,7 @@ func validate(c Config) error {
 		v        int
 		min, max int // max 0: no limit
 	}{
-		{"backups.keep_automatic", c.Backups.KeepAutomatic, 1, KeepMax},
-		{"backups.keep_before_change", c.Backups.KeepBeforeChange, 1, KeepMax},
+		{"backups.keep", c.Backups.Keep, 1, KeepMax},
 		{"logs.keep_days", c.Logs.KeepDays, 0, 0}, // 0 disables log cleanup
 	} {
 		switch {
@@ -240,17 +235,26 @@ func validate(c Config) error {
 	return oneOf("ui.language", c.UI.Language, "auto", "en", "es")
 }
 
-// checkKeys rejects what Viper would let through: names that are not exactly
-// the documented lowercase ones (it lowercases keys, so Keep_Days would load),
-// empty unknown tables, fractional integers, and durations that are not strings.
-func checkKeys(raw map[string]any) error {
+// Retired maps the keys that older versions wrote to the setting that replaced them.
+var Retired = map[string]string{
+	"backups.keep_automatic":     "backups.keep",
+	"backups.keep_before_change": "backups.keep",
+}
+
+// checkKeys removes from raw, and returns, the keys that are not exactly the
+// documented lowercase ones: Viper lowercases keys, so Keep_Days would load. It
+// rejects what Viper would let through: fractional integers, and durations that
+// are not strings.
+func checkKeys(raw map[string]any) (ignored []string, err error) {
 	tables := map[string]bool{}
 	for k := range settings {
 		tables[strings.SplitN(k, ".", 2)[0]] = true
 	}
 	for _, name := range slices.Sorted(maps.Keys(raw)) {
 		if !tables[name] {
-			return problem("config.unknown_setting", name)
+			ignored = append(ignored, name)
+			delete(raw, name)
+			continue
 		}
 		m, ok := raw[name].(map[string]any)
 		if !ok {
@@ -260,22 +264,25 @@ func checkKeys(raw map[string]any) error {
 			full := name + "." + k
 			st, ok := settings[full]
 			if !ok {
-				return problem("config.unknown_setting", full)
+				ignored = append(ignored, full)
+				delete(m, k)
+				continue
 			}
 			switch st.kind {
 			case kDuration:
 				s, ok := m[k].(string)
 				if _, err := time.ParseDuration(s); !ok || err != nil {
-					return problem("config.bad_duration", full)
+					return nil, problem("config.bad_duration", full)
 				}
 			case kInt:
 				if _, ok := m[k].(float64); ok {
-					return problem("config.bad_number", full, strconv.Itoa(st.min))
+					return nil, problem("config.bad_number", full, strconv.Itoa(st.min))
 				}
 			}
 		}
 	}
-	return nil
+	slices.Sort(ignored)
+	return ignored, nil
 }
 
 func oneOf(name, v string, allowed ...string) error {
@@ -297,7 +304,7 @@ func Create(path string, c Config) error {
 		return err
 	}
 	data := []byte(render(c))
-	if _, err := parse(data); err != nil {
+	if _, _, err := parse(data); err != nil {
 		return err
 	}
 	// 0664: the file is edited by members of the minecraft group.
@@ -317,9 +324,8 @@ warn_players = %s
 [backups]
 # Automatic backups: "0s" turns them off.
 every = %s
-# How many automatic backups are kept, and how many of those made before a change.
-keep_automatic = %d
-keep_before_change = %d
+# How many temporary backups are kept, of every kind together.
+keep = %d
 # Before an automatic backup, if somebody is playing. "0s" does not warn.
 warn_players = %s
 # Stop the server for an automatic backup, instead of backing it up while it runs.
@@ -333,7 +339,7 @@ language = %s # auto, en, es
 mouse = %t
 `,
 		tomlString(c.Server.Memory), tomlString(FormatDuration(c.Server.StopTimeout)), tomlString(FormatDuration(c.Server.WarnPlayers)),
-		tomlString(FormatDuration(c.Backups.Every)), c.Backups.KeepAutomatic, c.Backups.KeepBeforeChange,
+		tomlString(FormatDuration(c.Backups.Every)), c.Backups.Keep,
 		tomlString(FormatDuration(c.Backups.WarnPlayers)), c.Backups.StopServer,
 		backupsDir(c.Backups.Dir),
 		tomlString(c.UI.Language), c.UI.Mouse)
@@ -342,7 +348,7 @@ mouse = %t
 // backupsDir is the line of backups.dir: live if it is not the default.
 func backupsDir(dir string) string {
 	def := Default().Backups.Dir
-	if dir == def {
+	if filepath.Clean(dir) == filepath.Clean(def) {
 		return "# dir = " + tomlString(def)
 	}
 	return "dir = " + tomlString(dir)

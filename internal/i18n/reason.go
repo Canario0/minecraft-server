@@ -102,12 +102,9 @@ func ReasonAt(err error) string {
 	return Reason(err)
 }
 
-// embedPrefix begins an argument that holds messages, which Embed makes.
-const embedPrefix = "\x1e"
-
-// EmbedMark is how what Embed makes begins. JSON never holds it raw, so a text
-// can be cut where it starts.
-const EmbedMark = embedPrefix
+// EmbedMark is how what Embed makes begins: an argument that holds messages. JSON
+// never holds it raw, so a text can be cut where it starts.
+const EmbedMark = "\x1e"
 
 // Embed is msgs as one argument of another Message, which M translates where it is an
 // argument: for why something failed, said by another part, kept to be said later.
@@ -116,12 +113,12 @@ func Embed(msgs ...Message) string {
 	if err != nil {
 		return "" // a Message is only strings
 	}
-	return embedPrefix + string(data)
+	return EmbedMark + string(data)
 }
 
 // embedded is the translation of a, if it is what Embed makes.
 func (p *Printer) embedded(a string) (string, bool) {
-	data, ok := strings.CutPrefix(a, embedPrefix)
+	data, ok := strings.CutPrefix(a, EmbedMark)
 	var msgs []Message
 	if !ok || json.Unmarshal([]byte(data), &msgs) != nil {
 		return "", false

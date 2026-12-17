@@ -14,12 +14,11 @@ import (
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
-// cancelled is why an operation ended if a person did not want it any more.
-type cancelled struct{ user string }
-
-func (c cancelled) Error() string { return english(c) }
-func (c cancelled) Message() i18n.Message {
-	return i18n.Message{Key: "daemon.cancelled", Args: []string{c.user}}
+// warn reports each of msgs as a warning of the operation in progress.
+func warn(emit func(api.Progress), msgs ...i18n.Message) {
+	for _, m := range msgs {
+		emit(api.Progress{Warning: m})
+	}
 }
 
 // reminders are how long before the stop the players are told again, and the end.
@@ -65,8 +64,7 @@ func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Dur
 		op.told = told
 		return nil
 	}
-	var by cancelled
-	if errors.As(context.Cause(op.ctx), &by) {
+	if by, ok := errors.AsType[cancellation](context.Cause(op.ctx)); ok && by.key == keyCancelled {
 		d.record(by.user, "cancel", op.name)
 		if told {
 			m.tell(key + "_cancelled")
@@ -155,15 +153,8 @@ func (d *daemon) newMegaphone() *megaphone {
 	return &megaphone{d: d, text: i18n.New(i18n.Detect(d.settings.current().UI.Language, os.Getenv))}
 }
 
-// tell shows a text in the chat, in bold and in a colour.
-//
-// It uses tellraw because it is the only command that leaves nothing in the log of
-// Minecraft nor in the chat of the operators: say writes one line each time and title
-// another, about who has seen it. What a player writes always has the name before it and
-// cannot have a colour, so it does not pass for this.
-//
-// Waiting for a Minecraft that does not read would hold the stop, so after the first time
-// it says nothing else.
+// tell uses tellraw because, unlike say or title, it is not logged. After one failure it
+// stays silent so it never delays the stop.
 func (m *megaphone) tell(key string, args ...any) {
 	if m.off {
 		return
@@ -198,7 +189,7 @@ func (m *megaphone) length(t time.Duration) string {
 func (d *daemon) Cancel(user, id string) error {
 	snap := d.sup.Snapshot()
 	late := snap.Phase != supervisor.Running || snap.Closing // maybe op has not seen it yet
-	ended, err := d.ops.cancelOne(id, late, cancelled{user})
+	ended, err := d.ops.cancelOne(id, late, cancelledBy(user))
 	if err != nil {
 		return err
 	}

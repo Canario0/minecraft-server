@@ -22,9 +22,7 @@ import (
 // from the game (Launched.Game), takes both into account, and applies its own again
 // before the next launch. When both have changed the same setting, the later wins.
 
-// What the history says of a setting that was changed outside mcsctl, from the game
-// or by hand in the file, for which there is no account to say who did it, and of a change that could not be applied
-// again before a launch.
+// History actions for a setting changed outside mcsctl, and for one that could not be reapplied.
 const (
 	actionGame   = "setting_game"
 	actionFailed = "setting_failed"
@@ -32,7 +30,7 @@ const (
 
 // tracked are the settings of server.properties whose changes are followed: those
 // of the Catalog, and those that changing one of them changes too.
-func tracked() []string {
+var tracked = func() []string {
 	var keys []string
 	for _, it := range catalog.Catalog {
 		if it.File == catalog.Properties {
@@ -40,7 +38,7 @@ func tracked() []string {
 		}
 	}
 	return append(keys, slices.Sorted(maps.Keys(instance.CompanionDefaults))...)
-}
+}()
 
 // valueOf is the value that Minecraft takes for a tracked setting.
 func valueOf(props map[string]string, key string) string {
@@ -59,11 +57,6 @@ func nextOf(st state.State, props map[string]string, key string) string {
 		return r.Value
 	}
 	return valueOf(props, key)
-}
-
-// nextValue is nextOf for a setting of the Catalog.
-func nextValue(st state.State, props map[string]string, it catalog.Item) string {
-	return nextOf(st, props, it.Key)
 }
 
 // observe reads server.properties, and takes into account what has been changed in
@@ -85,7 +78,7 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	// has written the file. Then every value in it is one that it holds, also one
 	// that is what mcsctl asked for: /whitelist on after mcsctl turned it on.
 	rewritten := false
-	for _, k := range tracked() {
+	for _, k := range tracked {
 		held, known := st.Launched.Holds(k)
 		asked, requested := st.Requested[k]
 		if known && requested && asked.Failed == "" && asked.Value != held && valueOf(props, k) == held {
@@ -95,7 +88,7 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	game := map[string]string{}
 	var dropped []string
 	var events []state.Event
-	for _, k := range tracked() {
+	for _, k := range tracked {
 		held, known := st.Launched.Holds(k)
 		if !known {
 			continue
@@ -214,7 +207,7 @@ func (d *daemon) requestChanges(user string, before map[string]string, content [
 	}
 	st := d.state.Get()
 	changed := map[string]string{}
-	for _, k := range tracked() {
+	for _, k := range tracked {
 		if v := valueOf(after, k); v != nextOf(st, before, k) {
 			changed[k] = v
 		}
@@ -260,7 +253,7 @@ func (d *daemon) launchWith(memory string) {
 	l := &state.Launched{Memory: memory}
 	if props, _, err := instance.Properties(d.p.ServerDir); err == nil {
 		l.Properties = map[string]string{}
-		for _, k := range tracked() {
+		for _, k := range tracked {
 			l.Properties[k] = valueOf(props, k)
 		}
 	}

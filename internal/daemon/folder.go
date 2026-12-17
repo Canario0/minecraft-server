@@ -165,7 +165,7 @@ func (d *daemon) folderGone() error {
 		return nil
 	}
 	if !d.folder.told.Swap(true) {
-		d.log.Printf("the folder %s was removed or replaced; the service cannot write in the new one until it starts again", d.p.StateDir)
+		d.log.Printf("the folder %s was removed or replaced, and the service must start again to use it", d.p.StateDir)
 	}
 	if d.o.restartable && d.idle() {
 		select {
@@ -182,7 +182,7 @@ func (d *daemon) folderGone() error {
 // not run. While it runs, it says that what it saves is lost.
 func (d *daemon) serverFolder() *i18n.Message {
 	running := d.sup.Snapshot().PID != 0
-	if d.server == nil || !d.server.changed() {
+	if !d.server.changed() {
 		_, err := os.Stat(d.p.ServerDir)
 		if errors.Is(err, os.ErrNotExist) {
 			d.makeServerFolder() // gone before there was one

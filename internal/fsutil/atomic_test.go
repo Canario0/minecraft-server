@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func TestWriteAtomicReplacesContent(t *testing.T) {
@@ -61,9 +63,7 @@ func TestWriteAtomicMissingDir(t *testing.T) {
 
 // If only making it durable fails, the new content is in place, and the error says so.
 func TestWriteAtomicThatIsNotDurable(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root reads any folder")
-	}
+	testutil.NotAsRoot(t)
 	dir := filepath.Join(t.TempDir(), "d")
 	if err := os.Mkdir(dir, 0o300); err != nil { // it can be written to, and not read
 		t.Fatal(err)

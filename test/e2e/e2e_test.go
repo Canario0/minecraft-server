@@ -478,6 +478,9 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		if !slices.ContainsFunc(m.backups(t), func(i backup.Info) bool { return i.Kind == backup.BeforeRestore }) {
 			t.Errorf("no before-restore backup: %+v", m.backups(t))
 		}
+		if left := time.Until(m.status(t).NextBackup); left < 23*time.Hour || left > 25*time.Hour {
+			t.Errorf("the next automatic backup is in %s, not a day after the restore", left)
+		}
 	})
 
 	step("a backup of another version", func(t *testing.T) {
@@ -514,12 +517,8 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 
 	var kept backup.Info
 	step("delete the server", func(t *testing.T) {
-		// The first automatic backup is due since the server first ran: once it is made,
-		// the next is a day away and cannot take the turn of the deletion.
-		eventually(t, "the first automatic backup", 3*time.Minute, func() bool {
-			return slices.ContainsFunc(m.backups(t), func(i backup.Info) bool { return i.Kind == backup.Automatic }) &&
-				m.status(t).Operation == nil
-		})
+		// The restore restarted the automatic backup clock: only an operation can still be running.
+		eventually(t, "no operation", 3*time.Minute, func() bool { return m.status(t).Operation == nil })
 		out, code := m.mcsctl(t, "delete-server --confirm confirm --now")
 		t.Log(out)
 		if code != 0 {
@@ -915,6 +914,7 @@ type status struct {
 	Warnings    []struct{ Key string }
 	Version     string
 	Started     time.Time
+	NextBackup  time.Time `json:"next_backup"`
 }
 
 func (m *machine) status(t *testing.T) status {

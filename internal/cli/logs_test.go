@@ -19,6 +19,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/paths"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func info(format string, args ...any) string {
@@ -221,7 +222,8 @@ func (p *program) ends() int {
 			p.t.Errorf("got %q", l)
 		}
 	case <-time.After(patience):
-		p.t.Fatal("it does not end")
+		p.t.Cleanup(func() { p.t.Logf("stderr:\n%s", &p.err) })
+		testutil.Stuck(p.t, "the program", p.cmd.Process.Pid)
 	}
 	p.cmd.Wait()
 	return p.cmd.ProcessState.ExitCode()

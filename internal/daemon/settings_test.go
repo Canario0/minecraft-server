@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -210,7 +212,7 @@ func TestSettingsWithoutServer(t *testing.T) {
 	m.writeConfig(commented)
 	r := m.boot()
 	s := r.settings()
-	if s.Properties != "" || len(s.Items) != 11 || values(s)["ui.language"] != "en" {
+	if s.Properties != "" || len(s.Items) != 10 || values(s)["ui.language"] != "en" {
 		t.Errorf("%+v", s)
 	}
 	wantKey(t, r.set("max-players", "10"), "daemon.not_configured")
@@ -908,7 +910,8 @@ func TestSettingsSaveInterrupted(t *testing.T) {
 	token := "0123456789abcdef"
 	write := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
 	dir, name := filepath.Split(m.p.Config)
-	must(t, os.Link(m.p.Config, filepath.Join(dir, "."+name+".saving-placed-"+token)))
+	sum := sha256.Sum256([]byte(edited))
+	write(filepath.Join(dir, "."+name+".saving-placed-"+token), hex.EncodeToString(sum[:]))
 	write(filepath.Join(dir, "."+name+".saving-old-"+token), commented)
 	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-new-"+token), props+"motd=New\n")
 	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-old-"+token), props)
@@ -984,8 +987,63 @@ func TestBackupsDirIsSetAndRead(t *testing.T) {
 	}
 	before, _ := os.ReadFile(m.p.Config)
 	wantCode(t, r.set("backups.dir", "relative/path"), 400, "config.bad_path")
-	wantCode(t, r.set("backups.keep_automatic", "101"), 400, "settings.bad_number")
+	wantCode(t, r.set("backups.keep", "101"), 400, "settings.bad_number")
 	if after, _ := os.ReadFile(m.p.Config); string(after) != string(before) {
 		t.Errorf("a refused value changed the file:\n%s", after)
+	}
+}
+
+func TestRetiredSettingIsSaid(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[backups]\nkeep_automatic = 5\n")
+	r := m.boot()
+	want := i18n.Message{Key: "config.retired_setting", Args: []string{"backups.keep_automatic", m.p.Config, "backups.keep"}}
+	if w := r.status().Warnings; !slices.ContainsFunc(w, func(got i18n.Message) bool {
+		return got.Key == want.Key && slices.Equal(got.Args, want.Args)
+	}) {
+		t.Errorf("warnings %v", w)
+	}
+	for lang, text := range map[string]string{"en": "the number of temporary backups to keep is now backups.keep", "es": "el número de backups temporales que se guardan es ahora backups.keep"} {
+		if got := i18n.New(lang).M(want); !strings.HasSuffix(got, text) {
+			t.Errorf("%s: %s", lang, got)
+		}
+	}
+}
+
+func TestIgnoredSettingIsWarned(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[logs]\nkepe_days = 1\n[server]\nmemory = \"3G\"\n")
+	r := m.boot()
+
+	want := i18n.Message{Key: "config.ignored_setting", Args: []string{"logs.kepe_days", m.p.Config}}
+	if w := r.status().Warnings; !slices.ContainsFunc(w, func(got i18n.Message) bool {
+		return got.Key == want.Key && slices.Equal(got.Args, want.Args)
+	}) {
+		t.Errorf("warnings %v", w)
+	}
+	if got := r.d.settings.current().Server.Memory; got != "3G" {
+		t.Errorf("memory %q", got)
+	}
+	r.d.settings.get().Reload()
+	r.d.settings.get().Reload()
+	if n := strings.Count(m.logged(), "logs.kepe_days"); n != 1 {
+		t.Errorf("the ignored key is %d times in the log:\n%s", n, m.logged())
+	}
+}
+
+func TestOutsideChangeLogNamesNoEmptyUser(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.d.record("", actionChanged, "/old")
+	logged, err := os.ReadFile(m.log)
+	must(t, err)
+	if strings.Contains(string(logged), "by :") || strings.Contains(string(logged), "by \"") || !strings.Contains(string(logged), actionChanged+`: "/old"`) {
+		t.Errorf("log:\n%s", logged)
 	}
 }

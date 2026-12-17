@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,15 +36,22 @@ func (f *fakeSettings) Settings() (api.Settings, error) {
 			s.Items = append(s.Items, item)
 		}
 	}
+	if v, ok := f.values["backups.dir"]; ok {
+		s.Items = append(s.Items, api.Setting{Key: "backups.dir", Value: v})
+	}
 	return s, nil
 }
 
 func (f *fakeSettings) SetSetting(_ string, ch api.SettingChange) error {
+	if ch.Key == "backups.dir" {
+		f.values[ch.Key] = ch.Value
+		return nil
+	}
 	it, ok := settings.Find(ch.Key)
 	if !ok {
 		return &api.Error{Code: 400, Msgs: api.Messages(settings.Unknown(ch.Key))}
 	}
-	if err := it.Check(ch.Value); err != nil {
+	if err := it.Check(ch.Value, 0); err != nil {
 		return &api.Error{Code: 400, Msgs: api.Messages(err)}
 	}
 	if want := map[string]string{settings.Config: "c1", settings.Properties: "p1"}[it.File]; ch.Revision != want {
@@ -140,6 +148,21 @@ func TestConfigCLI(t *testing.T) {
 	}
 	if code, _, errOut := call("config", "set", "max-players"); code != 1 || errOut == "" {
 		t.Errorf("without a value: %d %q", code, errOut)
+	}
+}
+
+func TestConfigBackupsDir(t *testing.T) {
+	settingsBackend(t)
+	t.Setenv("LC_ALL", "en")
+	dir := t.TempDir()
+	if code, out, errOut := call("config", "set", "backups.dir", dir); code != 0 || out != "Backups folder: "+dir+"\n" || errOut != "" {
+		t.Errorf("set: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ := call("config", "get", "backups.dir"); code != 0 || out != dir+"\n" {
+		t.Errorf("get: %d %q", code, out)
+	}
+	if code, out, _ := call("config", "get"); code != 0 || !strings.Contains(out, "Backups folder") || !strings.Contains(out, dir) {
+		t.Errorf("list: %d %q", code, out)
 	}
 }
 
@@ -284,5 +307,13 @@ func TestConfigEditSaysWhyTheEditorFailed(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != configBody {
 		t.Errorf("changed: %q", got)
+	}
+}
+
+func TestAskReadsEveryPipedAnswer(t *testing.T) {
+	a := newApp("9.9", io.Discard, io.Discard)
+	a.in = strings.NewReader("bad\n4G\n")
+	if first, second := a.ask("cli.restore_type"), a.ask("cli.restore_type"); first != "bad" || second != "4G" {
+		t.Errorf("%q %q", first, second)
 	}
 }

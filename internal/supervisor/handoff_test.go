@@ -146,10 +146,18 @@ func TestHandOverHalfALine(t *testing.T) {
 				t.Errorf("%s: got %.50q", tt.command, l)
 			}
 		}
-		time.Sleep(100 * time.Millisecond) // until it is written
-		parts := h.detach()
-		if string(parts.Pending) != tt.pending || parts.Cut != tt.cut {
-			t.Errorf("%s: %d bytes are pending, cut %v", tt.command, len(parts.Pending), parts.Cut)
+		var parts Parts
+		read := func() bool {
+			if parts = h.detach(); string(parts.Pending) == tt.pending && parts.Cut == tt.cut {
+				return true
+			}
+			h.Resume()
+			return false
+		}
+		for end := time.Now().Add(patience); !read(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: %d bytes are pending, cut %v", tt.command, len(parts.Pending), parts.Cut)
+			}
 		}
 		cancel()
 		h.adopt(parts)
@@ -352,8 +360,17 @@ func TestJavaEndsDuringAHandoff(t *testing.T) {
 		"at any moment": func(h *harness, end func(*harness, Parts)) {
 			p := h.detach()
 			h.Resume()
+			ended := make(chan struct{})
+			go func() { waitExit(p.PID); close(ended) }()
 			end(h, p)
 			for h.Snapshot().Phase == Running {
+				select {
+				case <-ended:
+					// Each handover leaves a Supervisor behind, and the one that has Java
+					// may notice its end only after any number of them.
+					return
+				default:
+				}
 				if p, err := h.Detach(h.t.Context()); err == nil {
 					h.adopt(p)
 					h.Resume()
@@ -433,6 +450,29 @@ func TestShutdownWhileDetached(t *testing.T) {
 	if _, err := h.Detach(t.Context()); err != ErrShuttingDown {
 		t.Errorf("got %v", err)
 	}
+}
+
+// Once Java has ended, it is not passed on: else handoffs could pass it on for ever,
+// each before the one that got it collects it.
+func TestNoDetachOnceJavaHasEnded(t *testing.T) {
+	ended, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h := newHarness(t, "normal", func(o *Options) {
+		o.Exited = func(known bool) {
+			if known {
+				once.Do(func() { close(ended); <-release })
+			}
+		}
+	})
+	h.running()
+	must(t, h.Send("crash"))
+	<-ended // and it has not been collected
+	_, err := h.Detach(t.Context())
+	close(release)
+	if err != ErrUnsteady {
+		t.Fatalf("got %v", err)
+	}
+	h.until(Starting)
 }
 
 // There is too much to pass on while something is happening.

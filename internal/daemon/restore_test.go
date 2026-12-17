@@ -27,6 +27,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // world writes what tells one world from another: its level.dat, the whitelist, and a
@@ -616,7 +617,7 @@ func TestRestoreProtectsItsBackup(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	c := m.clock()
-	m.writeConfig("[backups]\nkeep_before_change = 1\n")
+	m.writeConfig("[backups]\nkeep = 1\n")
 	m.install()
 	m.world("backup", "Ana")
 	m.saveState(stoppedNow(t))
@@ -854,6 +855,34 @@ func TestRestoreSwapFails(t *testing.T) {
 	})
 }
 
+// A restore that cannot be finished says why, not only that a restart finishes it.
+func TestUnfinishedRestoreShowsWhy(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.cut = func(s string) bool { return s == "swapping:3" }
+	r, id, _, _ := m.restorable()
+	if _, err := r.restore(api.RestoreRequest{Backup: id}); err == nil {
+		t.Fatal("not cut")
+	}
+	r.shutdown()
+	m.o.cut = nil
+	m.o.rename = func(from, to string) error {
+		if strings.Contains(from+to, "restore-") {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EACCES}
+		}
+		return os.Rename(from, to)
+	}
+	r = m.boot()
+	st := r.status()
+	i := slices.IndexFunc(st.Warnings, func(m i18n.Message) bool { return m.Key == "backup.restore_unfinished_why" })
+	if i < 0 || len(st.Warnings[i].Args) != 1 || !strings.HasPrefix(st.Warnings[i].Args[0], i18n.EmbedMark) {
+		t.Fatalf("%+v", st.Warnings)
+	}
+	if got := i18n.New("es").M(st.Warnings[i]); strings.Contains(got, "permission denied") || strings.Contains(got, "cannot") {
+		t.Errorf("the reason is not in Spanish: %s", got)
+	}
+}
+
 // Finishing a restore can itself be cut, and finished again.
 func TestRestoreRecoveryCut(t *testing.T) {
 	t.Parallel()
@@ -951,4 +980,97 @@ func TestRestoreUndoneWithLeftovers(t *testing.T) {
 	r = m.boot()
 	r.until("running")
 	sameView(t, view(t, m.p.ServerDir), now)
+}
+
+// What a restore brings back is not backed up at once: the clock of the automatic backups
+// starts again.
+func TestRestoreResetsTheAutomaticClock(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, l := m.scheduled()
+	m.writeConfig("[backups]\nevery = \"1h\"\n[ui]\nlanguage = \"en\"\n")
+	m.lastAutomatic(m.o.now()) // or the first look makes one
+	r, id, _, _ := m.restorable()
+	start := r.d.o.now()
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.LastAutomatic = start.Add(-2 * time.Hour)
+		s.AutomaticFailed = &state.Failure{At: start.Add(-50 * time.Minute), Reason: []i18n.Message{{Key: "backup.no_space"}}}
+		s.AutomaticWait = start.Add(30 * time.Minute)
+	}))
+	wait := start.Add(30 * time.Minute)
+	r.d.backupWait.Store(&wait)
+	_, err := r.restore(api.RestoreRequest{Backup: id})
+	must(t, err)
+	end := r.d.o.now()
+	st := r.d.state.Get()
+	if st.LastAutomatic.Before(start) || st.LastAutomatic.After(end) || st.AutomaticFailed != nil {
+		t.Fatalf("last %v failed %+v, restore between %v and %v", st.LastAutomatic, st.AutomaticFailed, start, end)
+	}
+	if !st.AutomaticWait.IsZero() || r.d.backupWait.Load() != nil {
+		t.Errorf("a wait survived the restore: %v %v", st.AutomaticWait, r.d.backupWait.Load())
+	}
+	if next, on := r.d.nextBackup(end); !on || !next.Equal(st.LastAutomatic.Add(time.Hour)) {
+		t.Errorf("next %v %v", next, on)
+	}
+	c.add(15 * time.Minute)
+	l.wait()
+	if got := r.automatic(); len(got) != 0 {
+		t.Errorf("automatic backups %v", got)
+	}
+}
+
+// playedOn boots a server that runs with Ana playing and a warning of 1 s.
+func (m *machine) playedOn(config string) *running {
+	m.t.Helper()
+	newGame(m.t, m, "Ana")
+	m.writeConfig("[server]\nwarn_players = \"1s\"\n[ui]\nlanguage = \"en\"\n" + config)
+	m.world("backup", "Ana")
+	r := m.boot()
+	r.until("running")
+	r.free()
+	return r
+}
+
+func TestRestoreRefusesAnUnwritableFolderBeforeStopping(t *testing.T) {
+	t.Parallel()
+	testutil.NotAsRoot(t)
+	m := newMachine(t)
+	dir := filepath.Join(filepath.Dir(m.p.StateDir), "mine")
+	must(t, os.Mkdir(dir, 0o750))
+	r := m.playedOn(fmt.Sprintf("[backups]\ndir = %q\n", dir))
+	id := r.made(api.BackupRequest{Now: true})
+	m.wantTold("[Server] A backup of the world begins now", "save-off", "save-all flush", "save-on", "[Server] The backup of the world is done")
+	must(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	before := r.status()
+	_, err := r.restore(api.RestoreRequest{Backup: id})
+	wantKey(t, err, "backup.dir_not_writable")
+	if st := r.status(); st.Phase != "running" || !st.Started.Equal(before.Started) {
+		t.Errorf("it was stopped: %+v", st)
+	}
+	m.wantTold("[Server] A backup of the world begins now", "save-off", "save-all flush", "save-on", "[Server] The backup of the world is done")
+}
+
+func TestRestorePrunesTemporariesTogether(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c := m.clock()
+	m.writeConfig("[backups]\nkeep = 2\n")
+	m.install()
+	m.world("backup", "Ana")
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	older := r.made(api.BackupRequest{Temp: true})
+	c.tick()
+	newer := r.made(api.BackupRequest{Temp: true})
+	c.tick()
+	_, err := r.restore(api.RestoreRequest{Backup: newer})
+	must(t, err)
+	var got []string
+	for _, b := range r.backups().Page.Items {
+		got = append(got, b.ID)
+	}
+	if len(got) != 2 || got[1] != newer || slices.Contains(got, older) {
+		t.Errorf("backups %q, newer %s, older %s", got, newer, older)
+	}
 }

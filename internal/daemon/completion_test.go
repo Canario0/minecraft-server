@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -51,6 +53,18 @@ func (m *machine) completionWork() string {
 	return filepath.Join(m.p.StateDir, "completion", ".reports")
 }
 
+// knowCommands saves commands for the installed Minecraft, as if they had been learnt.
+func (m *machine) knowCommands() {
+	m.t.Helper()
+	man, err := instance.ReadManifest(m.p.ServerDir)
+	must(m.t, err)
+	data, err := json.Marshal(complete.Data{Format: complete.Format, Game: man.GameVersion, Root: &complete.Node{}})
+	must(m.t, err)
+	dir := filepath.Dir(m.completionWork())
+	must(m.t, os.MkdirAll(dir, 0o750))
+	must(m.t, os.WriteFile(filepath.Join(dir, man.GameVersion+".json"), data, 0o640))
+}
+
 // nothingLeft checks that no generator runs and that none left anything.
 func (m *machine) nothingLeft() {
 	m.t.Helper()
@@ -74,7 +88,7 @@ func TestCompletionAfterFirstDone(t *testing.T) {
 	if err != nil || data == nil || data.Game != "26.3" {
 		t.Fatalf("got %+v, %v", data, err)
 	}
-	if r := data.Complete("whitelist a", nil); r.Start != 10 || !slices.Equal(r.Candidates.Slice(), []string{"add"}) {
+	if r := data.Complete("whitelist a", nil); r.Start != 10 || !slices.Equal(r.Candidates.Window(0, r.Candidates.Len()), []string{"add"}) {
 		t.Errorf("whitelist: %+v", r)
 	}
 	calls := m.reportCalls()
@@ -101,8 +115,8 @@ func TestCompletionAfterFirstDone(t *testing.T) {
 	if data, err := r.Completion(t.Context()); err != nil || data == nil || data.Game != "26.3" {
 		t.Errorf("after a restart: %+v, %v", data, err)
 	}
-	if n := r.d.learning.started(); n != 0 || len(m.reportCalls()) != 1 {
-		t.Errorf("generated again: %d %d", n, len(m.reportCalls()))
+	if n := len(m.reportCalls()); n != 1 {
+		t.Errorf("generated again: %d", n)
 	}
 }
 
@@ -164,8 +178,8 @@ func TestCompletionWaitsForMemory(t *testing.T) {
 	if n := waiting(); n != 1 || !strings.Contains(m.logged(), "300 MiB") {
 		t.Errorf("%d lines in\n%s", n, m.logged())
 	}
-	if n := r.d.learning.started(); n != 0 || len(m.reportCalls()) != 0 {
-		t.Errorf("generated: %d %d", n, len(m.reportCalls()))
+	if n := len(m.reportCalls()); n != 0 {
+		t.Errorf("generated: %d", n)
 	}
 	if data, err := r.Completion(t.Context()); data != nil || err != nil {
 		t.Errorf("got %+v, %v", data, err)

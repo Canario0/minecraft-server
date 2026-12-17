@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // starts are what several logs can have in common. Their lines have a time but no
@@ -47,7 +49,7 @@ func (m *minecraft) check(what string, i issued) {
 	if n == len(m.all) {
 		return
 	}
-	err := Follow(m.t.Context(), m.dir, i.c, func(l Line) error {
+	err := FollowUntil(m.t.Context(), nil, m.dir, i.c, func(l Line) error {
 		if l.Text != m.all[n] {
 			return fmt.Errorf("line %d is %.60q", n, l.Text)
 		}
@@ -122,7 +124,7 @@ func TestCursorIsTiedToItsPosition(t *testing.T) {
 	if p, err := Before(t.Context(), m.dir, &p.Next, 1); err != ErrStale {
 		t.Errorf("got %+v, %v", p, err)
 	}
-	if err := Follow(t.Context(), m.dir, p.Next, nil); err != ErrStale {
+	if err := FollowUntil(t.Context(), nil, m.dir, p.Next, nil); err != ErrStale {
 		t.Errorf("got %v", err)
 	}
 }
@@ -167,8 +169,9 @@ func cancelled(t *testing.T, what string, f func(context.Context) error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
-	go func() { ended <- f(ctx) }()
-	time.Sleep(50 * time.Millisecond)
+	var asked atomic.Int64
+	go func() { ended <- f(asking{ctx, &asked}) }()
+	eventually(t, what+" reads", func() bool { return asked.Load() >= reading || len(ended) > 0 })
 	start := time.Now()
 	cancel()
 	select {
@@ -180,6 +183,19 @@ func cancelled(t *testing.T, what string, f func(context.Context) error) {
 		t.Errorf("%s: it goes on after the cancel", what) // and it is left behind
 	}
 }
+
+// reading is how many times f asks its context by the time it is some blocks into the
+// file: it asks four or five times before it begins.
+const reading = 10
+
+// asking counts how often its context is asked whether it ended, which the logs do
+// before each block they read.
+type asking struct {
+	context.Context
+	n *atomic.Int64
+}
+
+func (c asking) Err() error { c.n.Add(1); return c.Context.Err() }
 
 func TestCancelInACompressedFile(t *testing.T) {
 	m := newMinecraft(t)
@@ -197,7 +213,7 @@ func TestCancelInACompressedFile(t *testing.T) {
 	})
 	cancelled(t, "Follow", func(ctx context.Context) error {
 		at := int64(len(sameLine) * (n - 1))
-		return Follow(ctx, m.dir, Cursor{File: "2026-12-13-1.log.gz", Offset: at}, func(Line) error { return nil })
+		return FollowUntil(ctx, nil, m.dir, Cursor{File: "2026-12-13-1.log.gz", Offset: at}, func(Line) error { return nil })
 	})
 }
 
@@ -300,7 +316,7 @@ func TestLogLeftByAKillAndRenumbered(t *testing.T) {
 			t.Errorf("renumbered %d times: got %q, want %q", renumbered, got, want)
 		}
 		var got []string
-		err := Follow(t.Context(), m.dir, Cursor{}, func(l Line) error {
+		err := FollowUntil(t.Context(), nil, m.dir, Cursor{}, func(l Line) error {
 			if got = append(got, l.Text); len(got) == len(want) {
 				return io.EOF
 			}
@@ -324,13 +340,18 @@ func TestFollowUntil(t *testing.T) {
 		m := newMinecraft(t)
 		stop, ended := make(chan struct{}), make(chan error, 1)
 		var got []string
+		var given atomic.Int32
 		go func() {
-			ended <- FollowUntil(t.Context(), stop, m.dir, Cursor{}, func(l Line) error { got = append(got, l.Text); return nil })
+			ended <- FollowUntil(t.Context(), stop, m.dir, Cursor{}, func(l Line) error {
+				got = append(got, l.Text)
+				given.Add(1)
+				return nil
+			})
 		}()
 		m.say(100)
 		m.rotate()
 		m.say(100)
-		time.Sleep(20 * time.Millisecond) // it waits for more
+		eventually(t, "it waits for more", func() bool { return int(given.Load()) == len(m.all) })
 		start := time.Now()
 		close(stop)
 		select {
@@ -340,8 +361,23 @@ func TestFollowUntil(t *testing.T) {
 				t.Fatalf("%d lines, %v", len(got), err)
 			}
 		case <-time.After(patience):
-			t.Fatal("it does not end")
+			testutil.Stuck(t, "Follow")
 		}
+	}
+}
+
+// A stop that is already closed still gives the lines that are there.
+func TestFollowUntilStopped(t *testing.T) {
+	m := newMinecraft(t)
+	m.say(100)
+	m.rotate()
+	m.say(100)
+	stop := make(chan struct{})
+	close(stop)
+	var got []string
+	err := FollowUntil(t.Context(), stop, m.dir, Cursor{}, func(l Line) error { got = append(got, l.Text); return nil })
+	if err != nil || !slices.Equal(got, m.all) {
+		t.Errorf("%d lines of %d, %v", len(got), len(m.all), err)
 	}
 }
 

@@ -24,12 +24,20 @@ const (
 	opRestore = "restore"
 )
 
-// replaced is why an operation was cancelled if somebody stopped the server.
-type replaced struct{ user string }
+const (
+	keyCancelled = "daemon.cancelled" // a person did not want the operation any more
+	keyReplaced  = "daemon.replaced"  // somebody stopped the server
+)
 
-func (r replaced) Error() string { return english(r) }
-func (r replaced) Message() i18n.Message {
-	return i18n.Message{Key: "daemon.replaced", Args: []string{r.user}}
+// cancellation is why an operation was cancelled, and by whom.
+type cancellation struct{ key, user string }
+
+func cancelledBy(user string) cancellation { return cancellation{keyCancelled, user} }
+func replacedBy(user string) cancellation  { return cancellation{keyReplaced, user} }
+
+func (c cancellation) Error() string { return english(c) }
+func (c cancellation) Message() i18n.Message {
+	return i18n.Message{Key: c.key, Args: []string{c.user}}
 }
 
 // operation is one change in progress. ctx ends if the service shuts down or a
@@ -109,7 +117,7 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 			o.mu.Unlock()
 			return nil, ending, api.Fail(http.StatusConflict, "daemon.busy_"+prev.name)
 		}
-		prev.cancel(replaced{by.user})
+		prev.cancel(replacedBy(by.user))
 	}
 	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
@@ -214,7 +222,7 @@ func (o *operations) replaceRestart(user string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.cur != nil && o.cur.name == opRestart {
-		o.cur.cancel(replaced{user})
+		o.cur.cancel(replacedBy(user))
 	}
 }
 

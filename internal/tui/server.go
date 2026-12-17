@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -67,8 +65,7 @@ func sentence(s string) string {
 	if strings.HasPrefix(s, "mcsctl") {
 		return s
 	}
-	r, n := utf8.DecodeRuneInString(s)
-	return string(unicode.ToUpper(r)) + s[n:]
+	return present.Capital(s)
 }
 
 // stopping is the operation in progress if it stops Minecraft, or nil.
@@ -154,10 +151,16 @@ func (menu) sheet(m *model) sheet {
 
 // count says how many there are of something: key has an ending for none, one and many.
 func (m *model) count(key string, n int) string {
-	switch n {
-	case 0:
+	if n == 0 {
 		return m.p.T(key + ".none")
-	case 1:
+	}
+	return m.plural(key, n)
+}
+
+// plural says how many there are of something that cannot be none: key has an ending
+// for one and many.
+func (m *model) plural(key string, n int) string {
+	if n == 1 {
 		return m.p.T(key + ".one")
 	}
 	return m.p.T(key+".many", strconv.Itoa(n))

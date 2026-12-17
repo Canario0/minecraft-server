@@ -13,11 +13,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 type report struct {
@@ -79,6 +82,7 @@ func startRelay(t *testing.T, bin string) (*relay, report) {
 	require(t, err == nil, "stdout: %v", err)
 	r.out = json.NewDecoder(stdout)
 	require(t, r.cmd.Start() == nil, "start relay")
+	testutil.Guard(t, r.cmd.Process.Pid, dir)
 	return r, r.next()
 }
 
@@ -332,7 +336,10 @@ func TestChildIsToldIfTheProcessEndsDuringAHandoff(t *testing.T) {
 	for _, sig := range []unix.Signal{unix.SIGTERM, unix.SIGINT, unix.SIGKILL} {
 		r, before := startRelay(t, v1)
 		r.send("exec " + v2)
-		time.Sleep(200 * time.Millisecond)
+		for end := time.Now().Add(10 * time.Second); !runs(before.PID, v2); time.Sleep(5 * time.Millisecond) {
+			require(t, time.Now().Before(end), "%v: %s does not start", sig, v2)
+		}
+		time.Sleep(200 * time.Millisecond) // in which the child must not be told
 		saved := r.socket + ".saved"
 		_, err := os.Stat(saved)
 		require(t, errors.Is(err, fs.ErrNotExist), "%v: the child was told too early: %v", sig, err)
@@ -345,6 +352,12 @@ func TestChildIsToldIfTheProcessEndsDuringAHandoff(t *testing.T) {
 			require(t, time.Now().Before(end), "%v: the child was not told", sig)
 		}
 	}
+}
+
+// runs reports whether the process pid is running bin.
+func runs(pid int, bin string) bool {
+	out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
+	return err == nil && filepath.Base(strings.TrimSpace(string(out))) == filepath.Base(bin)
 }
 
 func TestGuard(t *testing.T) {

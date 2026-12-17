@@ -69,8 +69,7 @@ var Catalog = []Item{
 
 	// backups.dir is not here: moving the folder needs sudo, so it is changed with config set or config edit.
 	{Key: "backups.every", File: Config, Group: Backups, Kind: Duration},
-	{Key: "backups.keep_automatic", File: Config, Group: Backups, Kind: Int, Min: 1, Max: config.KeepMax},
-	{Key: "backups.keep_before_change", File: Config, Group: Backups, Kind: Int, Min: 1, Max: config.KeepMax},
+	{Key: "backups.keep", File: Config, Group: Backups, Kind: Int, Min: 1, Max: config.KeepMax},
 	{Key: "backups.warn_players", File: Config, Group: Backups, Kind: Duration},
 	{Key: "backups.stop_server", File: Config, Group: Backups, Kind: Bool},
 
@@ -137,20 +136,7 @@ func Opened(before, after map[string]string) []string {
 // ChoiceLabel is the i18n key of the name of one of its choices.
 func (i Item) ChoiceLabel(choice string) string { return i.Label + "." + choice }
 
-// MachineMemory returns how much memory there is for Minecraft. If it fails, a
-// memory size is not compared with it.
-var MachineMemory = func() (uint64, error) { return 0, nil }
-
-// Error is a value that a setting does not accept, or a setting that does not
-// exist.
-type Error struct{ Msg i18n.Message }
-
-func (e *Error) Error() string         { return i18n.New("en").M(e.Msg) }
-func (e *Error) Message() i18n.Message { return e.Msg }
-
-func fail(key string, args ...string) error {
-	return &Error{Msg: i18n.Message{Key: key, Args: args}}
-}
+func fail(key string, args ...string) error { return i18n.NewError(nil, key, args...) }
 
 // Unknown is the error for a setting called key that is not in the Catalog. It
 // says which ones there are.
@@ -164,8 +150,9 @@ func Unknown(key string) error {
 
 var number = regexp.MustCompile(`^(0|-?[1-9][0-9]{0,9})$`)
 
-// Check reports whether value can be that of the setting. The error names it.
-func (i Item) Check(value string) error {
+// Check reports whether value can be that of the setting. The error names it. A
+// memory size is compared with memory, the bytes there are for Minecraft; 0 is unknown.
+func (i Item) Check(value string, memory uint64) error {
 	switch i.Kind {
 	case Int:
 		n, err := strconv.Atoi(value)
@@ -192,8 +179,8 @@ func (i Item) Check(value string) error {
 		if !config.ValidMemory(value) {
 			return fail("config.bad_memory", i.Key)
 		}
-		if total, err := MachineMemory(); err == nil && total > 0 && !fits(value, total) {
-			return fail("settings.too_much_memory", i.Key, value, describeBytes(total))
+		if memory > 0 && !fits(value, memory) {
+			return fail("settings.too_much_memory", i.Key, value, i18n.Size(i18n.RoundedDown(memory)))
 		}
 	}
 	if i.File == Config {
@@ -206,11 +193,4 @@ func (i Item) Check(value string) error {
 func fits(s string, total uint64) bool {
 	n, ok := config.MemoryBytes(s)
 	return ok && n <= total // not ok: more than a number can hold
-}
-
-func describeBytes(n uint64) string {
-	if n%(1<<30) == 0 {
-		return strconv.FormatUint(n>>30, 10) + " GB"
-	}
-	return strconv.FormatUint(n>>20, 10) + " MB"
 }

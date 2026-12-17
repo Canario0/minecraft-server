@@ -33,6 +33,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // patience is how long to wait for something that must happen.
@@ -42,6 +43,10 @@ var javaHome string // a fake one
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "jdk")
+	if err != nil {
+		panic(err)
+	}
+	stop, err := testutil.GuardMain(dir)
 	if err != nil {
 		panic(err)
 	}
@@ -85,9 +90,13 @@ func TestMain(m *testing.M) {
 	} else {
 		code = m.Run()
 	}
+	stop()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
+
+// anyRun lets KillIf force whatever runs.
+func anyRun(supervisor.Snapshot) (bool, error) { return false, nil }
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -100,7 +109,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(patience); !ok(); time.Sleep(2 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("never: %s", what)
+			testutil.Stuck(t, "the wait for "+what)
 		}
 	}
 }
@@ -124,6 +133,7 @@ func newMachine(t *testing.T) *machine {
 	root, err := os.MkdirTemp("", "mc")
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(root) })
+	testutil.Guard(t, 0, root)
 	m := &machine{t: t, down: newDownloads(t), log: filepath.Join(root, "log"), p: paths.Paths{
 		ServerDir: filepath.Join(root, "server"), Config: filepath.Join(root, "etc", "config.toml"),
 		StateDir: filepath.Join(root, "state"), Socket: filepath.Join(root, "run", "s"),
@@ -136,9 +146,9 @@ func newMachine(t *testing.T) *machine {
 		quiet: 300 * time.Millisecond, maxReply: 3 * time.Second, restartDelay: time.Hour,
 		account: account{uid: os.Getuid()}, scanEvery: time.Hour, recheck: time.Hour, notice: time.Hour, recount: 10 * time.Millisecond,
 		killSeen: 10 * time.Second,
-		// Whatever this machine has free now, the commands are learnt.
-		freeMemory: func() (uint64, bool) { return 8 << 30, true },
 	}
+	// Whatever this machine has free now, the commands are learnt.
+	m.o.freeMemory = func() (uint64, bool) { return 8 << 30, true }
 	return m
 }
 
@@ -252,7 +262,7 @@ func (m *machine) boot() *running {
 	r := &running{Client: api.Dial(m.p.Socket), t: m.t, d: d, stop: cancel, ended: make(chan error, 1)}
 	go func() { r.ended <- d.serve(ctx) }()
 	m.t.Cleanup(func() {
-		d.sup.Kill()
+		d.sup.KillIf(anyRun, nil)
 		r.shutdown()
 		if _, err := os.Stat(filepath.Join(m.p.ServerDir, "two-servers.txt")); err == nil {
 			m.t.Error("there were two servers at once")
@@ -272,7 +282,7 @@ func (r *running) shutdown() {
 			r.t.Errorf("serve: %v", err)
 		}
 	case <-time.After(patience):
-		r.t.Fatal("serve does not end")
+		testutil.Stuck(r.t, "serve")
 	}
 }
 
@@ -1047,7 +1057,8 @@ func TestForceIsForOneRun(t *testing.T) {
 	m.fake("ignore-stop", "")
 	r := m.boot()
 	seen := r.until("running")
-	must(t, r.d.sup.Kill())
+	_, err := r.d.sup.KillIf(anyRun, nil)
+	must(t, err)
 	r.until("stopped")
 	wantKey(t, r.Kill(t.Context(), api.KillOptions{Started: seen.Started}), "supervisor.not_running")
 	must(t, r.Start(t.Context()))
@@ -1268,6 +1279,9 @@ func TestNotify(t *testing.T) {
 		read := func() string {
 			b := make([]byte, 100)
 			n, err := l.Read(b)
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				testutil.Stuck(t, "the notification")
+			}
 			must(t, err)
 			return string(b[:n])
 		}
@@ -1463,7 +1477,7 @@ func TestNothingForgesTheLog(t *testing.T) {
 	m := newMachine(t)
 	m.o.loaders = installer{m.down, func(loader.Release) error {
 		os.Remove(filepath.Join(m.p.ServerDir, "mcsctl.json"))
-		return &loader.Error{Msg: message("loader.io", "x\nstop by root", "y")}
+		return i18n.NewError(nil, "loader.io", "x\nstop by root", "y")
 	}}
 	if _, err := m.boot().setup(request()); err == nil {
 		t.Error("no error")
@@ -1490,7 +1504,7 @@ func TestProblemsAtStartAreLogged(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mcsctl.json"), []byte("{"), 0o644))
 	m.writeConfig("[server]\nmemory = \"lots\"\n")
 	must(t, os.MkdirAll(m.p.StateDir, 0o755))
-	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("x = 1\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("[server]\nmemory = 5\n"), 0o644))
 	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "state.json"), []byte("{"), 0o644))
 	m.boot()
 	for _, want := range []string{"mcsctl.json", "server.memory must be a size", "config.last.toml", "the saved state was damaged"} {
@@ -1564,7 +1578,7 @@ func TestCheck(t *testing.T) {
 		{"bad config", "[server]\nmemory = 5\n", "", []string{"config.invalid"}},
 		{"bad state", "", "{", []string{"daemon.bad_state"}},
 		{"null state", "", "null", []string{"daemon.bad_state"}},
-		{"both", "x = 1\n", "{", []string{"config.unknown_setting", "daemon.bad_state"}},
+		{"both", "[server]\nmemory = 5\n", "{", []string{"config.invalid", "daemon.bad_state"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newMachine(t)
@@ -1628,7 +1642,7 @@ func TestConfigProblemWithoutAFolderIsLogged(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	must(t, os.MkdirAll(m.p.StateDir, 0o755))
-	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("x = 1\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(m.p.StateDir, "config.last.toml"), []byte("[server]\nmemory = 5\n"), 0o644))
 	m.boot().status()
 	if !strings.Contains(m.logged(), "using defaults") {
 		t.Errorf("log:\n%s", m.logged())

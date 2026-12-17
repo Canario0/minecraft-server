@@ -26,6 +26,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func must(t *testing.T, err error) {
@@ -42,6 +43,7 @@ func shortDir(t *testing.T) string {
 	dir, err := os.MkdirTemp("", "api")
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	testutil.Guard(t, 0, dir)
 	return dir
 }
 
@@ -514,9 +516,7 @@ func TestClientErrors(t *testing.T) {
 	if _, err := Dial(socket).Status(t.Context()); !errors.Is(err, ErrNoDaemon) {
 		t.Errorf("nobody behind the socket: %v", err)
 	}
-	if os.Getuid() == 0 {
-		t.Skip("root has permission for everything")
-	}
+	testutil.NotAsRoot(t)
 	must(t, os.Chmod(dir, 0))
 	defer os.Chmod(dir, 0o700)
 	if _, err := Dial(socket).Status(t.Context()); !errors.Is(err, ErrPermission) {
@@ -876,5 +876,48 @@ func TestLongRequestWithoutBodyIsNotCancelled(t *testing.T) {
 	must(t, Dial(s.socket).Stop(t.Context(), StopOptions{}))
 	if err := <-ended; err != nil {
 		t.Errorf("the request was cancelled: %v", err)
+	}
+}
+
+func TestFirstOfAnEmptyError(t *testing.T) {
+	if got := First(&Error{Code: 500}); got.Key != "" {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestKnownErrorKeepsSeveralMessages(t *testing.T) {
+	err := &Error{Code: 409, Msgs: []i18n.Message{First(ErrTooLate), {Key: "other.key"}}}
+	var got *Error
+	if !errors.As(knownError(err), &got) || len(got.Msgs) != 2 || got.Msgs[1].Key != "other.key" {
+		t.Errorf("got %v", knownError(err))
+	}
+	if errors.Is(knownError(err), ErrTooLate) {
+		t.Error("two messages were taken for one")
+	}
+}
+
+func TestOperationsKnowTheirErrors(t *testing.T) {
+	s := serve(t, &fakeBackend{act: func(string) error { return ErrOtherOperation }})
+	c := Dial(s.socket)
+	_, kill := c.Kill(t.Context(), KillOptions{})
+	for name, err := range map[string]error{
+		"start":   c.Start(t.Context()),
+		"restart": c.Restart(t.Context(), StopOptions{}),
+		"kill":    kill,
+	} {
+		if !errors.Is(err, ErrOtherOperation) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+func TestEveryLanguageDeleteWordIsAccepted(t *testing.T) {
+	for _, lang := range []string{"en", "es"} {
+		if word := i18n.New(lang).T("delete.word"); !DeleteWord(word) {
+			t.Errorf("%s: %q is not accepted", lang, word)
+		}
+	}
+	if DeleteWord("Confirm") {
+		t.Error("Confirm is accepted")
 	}
 }

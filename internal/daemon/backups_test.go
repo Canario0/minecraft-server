@@ -20,6 +20,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // backupsDir is where the backups go when the settings do not say.
@@ -286,6 +287,40 @@ func TestCancelledCommandNeverSent(t *testing.T) {
 	_, err := r.Command(t.Context(), "save-on")
 	must(t, err)
 	m.wantSaves("save-on")
+}
+
+// Neither a backup nor a command takes a free console during a handoff, or once its context ended.
+func TestConsoleRefusedDuringAHandoffOrAfterTheContext(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	refused := func(name string, ctx context.Context, want error) {
+		t.Helper()
+		err := r.d.holdConsole(ctx, patience)
+		if err == nil {
+			r.d.letConsole()
+		}
+		if !errors.Is(err, want) {
+			t.Errorf("%s: holdConsole = %v, want %v", name, err, want)
+		}
+		if r.d.backingUp.Load() {
+			t.Errorf("%s: a backup is still marked as holding the console", name)
+		}
+		err = r.d.useConsole(ctx, false)
+		if err == nil {
+			r.d.console.RUnlock()
+		}
+		if !errors.Is(err, want) {
+			t.Errorf("%s: useConsole = %v, want %v", name, err, want)
+		}
+	}
+	refused("ended context", ended, context.Canceled)
+	r.d.handing.Store(true)
+	refused("handoff", t.Context(), supervisor.ErrHandingOver)
+	r.d.handing.Store(false)
 }
 
 func TestBackupConsoleWaitIsBounded(t *testing.T) {
@@ -817,7 +852,7 @@ func TestRetentionAfterABackup(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	c := m.clock()
-	m.writeConfig("[backups]\nkeep_automatic = 2\n")
+	m.writeConfig("[backups]\nkeep = 2\n")
 	r := m.stoppedServer()
 	manual := r.made(api.BackupRequest{})
 	var temps []string
@@ -1036,5 +1071,44 @@ func TestSaved(t *testing.T) {
 		if got := saved(line); got != want {
 			t.Errorf("%q: %v", line, got)
 		}
+	}
+}
+
+func TestDefaultBackupsDirWithASlash(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig("[backups]\ndir = \"/var/lib/mcsctl/backups/\"\n")
+	r := m.boot()
+	if dir, own := r.d.backupsDir(); own || dir != m.backupsDir() {
+		t.Errorf("got %q, own %v", dir, own)
+	}
+}
+
+func TestBackupReadErrorIs500(t *testing.T) {
+	t.Parallel()
+	for key, code := range map[string]int{
+		"backup.cannot_read":    500,
+		"backup.cannot_extract": 500,
+		"backup.not_found":      404,
+		"backup.bad_id":         400,
+	} {
+		wantCode(t, backupError(backupFailure(key)), code, key)
+	}
+}
+
+func backupFailure(key string) *backup.Error {
+	e := &backup.Error{}
+	e.Msg = i18n.Message{Key: key}
+	return e
+}
+
+func TestUnrestorableLeavesOtherErrorsAlone(t *testing.T) {
+	t.Parallel()
+	other := i18n.NewError(nil, "loader.not_empty", "/x")
+	if got := unrestorable(other); got != error(other) {
+		t.Errorf("a non-backup error became %T", got)
+	}
+	if _, ok := unrestorable(backupFailure("backup.corrupt")).(*detailed); !ok {
+		t.Error("a backup error was not made a conflict")
 	}
 }

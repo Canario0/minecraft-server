@@ -38,8 +38,9 @@ var (
 	buildRe = regexp.MustCompile(`^[1-9][0-9]{0,8}$`)
 )
 
-// validVersion reports whether v is a plain version, safe in a file name.
-func validVersion(v string) bool {
+// ValidVersion reports whether v is a plain version, safe in a file name or a
+// URL: the rule that manifests follow.
+func ValidVersion(v string) bool {
 	return versionRe.MatchString(v) && !strings.Contains(v, "..")
 }
 
@@ -51,7 +52,7 @@ func ReadManifest(dir string) (Manifest, error) {
 	path := manifestPath(dir)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Manifest{}, &ProblemError{Msg: i18n.Message{Key: "instance.no_manifest", Args: []string{path}}, Err: err}
+		return Manifest{}, &ProblemError{*i18n.NewError(err, "instance.no_manifest", path)}
 	}
 	if err != nil {
 		return Manifest{}, unreadable(path, err)
@@ -90,7 +91,7 @@ func (m Manifest) validate(path string) error {
 		ok   bool
 	}{
 		{"loader", fabric || paper || vanilla},
-		{"game_version", validVersion(m.GameVersion)},
+		{"game_version", ValidVersion(m.GameVersion)},
 		{"loader_version", fabric && m.LoaderVersion != "" || paper && buildRe.MatchString(m.LoaderVersion) ||
 			vanilla && m.LoaderVersion == ""},
 		{"java_major", m.JavaMajor > 0},
@@ -143,7 +144,3 @@ func GameJar(dir string, m Manifest) string {
 	}
 	return ""
 }
-
-// ValidVersion reports whether v is a plain version, safe in a file name or a
-// URL: the rule that manifests follow.
-func ValidVersion(v string) bool { return validVersion(v) }

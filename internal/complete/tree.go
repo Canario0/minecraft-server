@@ -6,10 +6,10 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 )
 
 // Format is the form of Data. What was kept in another one is learnt again: it would
@@ -203,7 +203,7 @@ func (d *Data) convert(name string, r *rawNode, registries map[string]json.RawMe
 			}
 		}
 	}
-	for _, key := range slices.Sorted(mapKeys(r.Children)) {
+	for _, key := range slices.Sorted(maps.Keys(r.Children)) {
 		c := r.Children[key]
 		if c == nil || c.Type != "literal" && c.Type != "argument" {
 			continue // a kind of node that this version does not know
@@ -255,18 +255,8 @@ func (d *Data) values(parser string, props json.RawMessage, registries map[strin
 	if json.Unmarshal(registries[v], &reg) != nil || len(reg.Entries) == 0 {
 		return ""
 	}
-	d.Registries[v] = slices.Sorted(mapKeys(reg.Entries))
+	d.Registries[v] = slices.Sorted(maps.Keys(reg.Entries))
 	return v
-}
-
-func mapKeys[V any](m map[string]V) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }
 
 // word is part of a line, and where it begins.
@@ -441,8 +431,11 @@ var coordinate = regexp.MustCompile(`^[~^]?[-+]?[0-9]*\.?[0-9]*$`)
 // not taken for a player, so that what follows it is what follows coordinates.
 func (d *Data) next(here []place, w string, steps *int) []place {
 	var next []place
-	isCoordinate := sync.OnceValue(func() bool { return coordinate.MatchString(w) })
+	isCoordinate := coordinate.MatchString(w)
 	for _, p := range here {
+		if *steps >= maxSteps {
+			break
+		}
 		if !p.full() {
 			*steps++
 			next = append(next, place{p.node, p.used + 1, p.redirects})
@@ -455,7 +448,10 @@ func (d *Data) next(here []place, w string, steps *int) []place {
 		children := nonNil(n.Children)
 		literal := slices.IndexFunc(children, func(c *Node) bool { return c.Literal && c.Name == w })
 		for i, c := range children {
-			if literal == i || literal < 0 && !c.Literal && !((c.Values == "players" || c.Values == "entities") && isCoordinate()) {
+			if *steps >= maxSteps {
+				break
+			}
+			if literal == i || literal < 0 && !c.Literal && !((c.Values == "players" || c.Values == "entities") && isCoordinate) {
 				*steps++
 				next = append(next, place{c, 1, redirects})
 			}
@@ -478,7 +474,7 @@ func (d *Data) children(p place, steps *int) []*Node {
 func (d *Data) resolve(p place, steps *int) (*Node, int) {
 	n, redirects := p.node, p.redirects
 	for n != nil && n.Redirect != nil {
-		if redirects >= maxRedirects {
+		if redirects >= maxRedirects || *steps >= maxSteps {
 			return nil, redirects
 		}
 		*steps++

@@ -10,7 +10,7 @@ import (
 
 // ErrNotDurable is in the error of WriteAtomic when the new content is in place, but
 // may not survive a power cut.
-var ErrNotDurable = errors.New("the new content is in place, but it may not survive a power cut")
+var ErrNotDurable = errors.New("not durable")
 
 // WriteAtomic replaces path with data so that readers see either the old or the
 // new content, never a partial file. The result has exactly the given mode,
@@ -25,15 +25,20 @@ func WriteAtomic(path string, data []byte, mode os.FileMode) error {
 		os.Remove(tmp)
 		return err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrNotDurable, err)
-	}
-	defer d.Close()
-	if err := d.Sync(); err != nil {
+	if err := SyncDir(dir); err != nil {
 		return fmt.Errorf("%w: %w", ErrNotDurable, err)
 	}
 	return nil
+}
+
+// SyncDir forces the entries of dir to disk.
+func SyncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 // writeTemp creates, fills and syncs a temp file next to the target, removing
@@ -73,11 +78,11 @@ func MoveWith(from, to string, rename func(from, to string) error) error {
 	if err := rename(from, to); err != nil {
 		return err
 	}
-	if err := syncDir(filepath.Dir(from)); err != nil {
+	if err := SyncDir(filepath.Dir(from)); err != nil {
 		return err
 	}
 	if filepath.Dir(to) == filepath.Dir(from) {
 		return nil
 	}
-	return syncDir(filepath.Dir(to))
+	return SyncDir(filepath.Dir(to))
 }

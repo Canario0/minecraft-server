@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,6 +41,9 @@ func (m *model) summary(w, h int) (title string, b block) {
 			m.marked(&b, m.look.cyan.Render("i"), text, w)
 		}
 		for _, warning := range m.st.Warnings {
+			if warning.Key == "" {
+				continue
+			}
 			m.marked(&b, m.look.yellow.Render("!"), plain(m.p.M(warning)), w)
 		}
 	}
@@ -124,7 +128,7 @@ func (m *model) memoryText() string {
 	// All the memory of Java can be a bit more than the one for the game.
 	full := int(min(cells, (m.st.RSSBytes*cells+m.st.MaxHeapBytes/2)/m.st.MaxHeapBytes))
 	return m.look.green.Render(strings.Repeat("█", full)) + m.look.dim.Render(strings.Repeat("░", cells-full)) +
-		"  " + m.p.T("tui.of", used, most) + " GB"
+		"  " + m.p.T("tui.of", used, most) + " " + m.p.T("unit.gb")
 }
 
 // events adds the latest actions, one in each row.
@@ -209,7 +213,7 @@ func (m *model) happened(e state.Event) string {
 	case "setting_game", "settings_undone", "settings_left", "settings_kept":
 		return m.p.T(key, detail)
 	case "settings_file":
-		if name, ok := map[string]string{api.SettingsConfig: "config.toml", api.SettingsProperties: "server.properties"}[e.Detail]; ok {
+		if name := api.SettingsFileName(e.Detail); name != "" {
 			return m.p.T(key, user, name)
 		}
 	case "backup":
@@ -236,7 +240,7 @@ func (m *model) problem(w int) (b block) {
 		return b
 	}
 	title := "tui.no_service"
-	if m.err == api.ErrPermission {
+	if errors.Is(m.err, api.ErrPermission) {
 		title = "tui.no_permission"
 	}
 	b.add(m.look.red.Render("✗ "+m.p.T(title)), "")

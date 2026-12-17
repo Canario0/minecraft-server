@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -159,7 +160,7 @@ func (s *selection) span(line int) (a, b int, ok bool) {
 	if !s.on || line < from.line || line > to.line {
 		return 0, 0, false
 	}
-	a, b = 0, int(^uint(0)>>1)
+	a, b = 0, math.MaxInt
 	if line == from.line {
 		a = from.at
 	}

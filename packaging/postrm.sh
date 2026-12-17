@@ -6,12 +6,17 @@ data=/var/lib/mcsctl # with the server in minecraft and the backups in backups
 set -e
 
 # The settings, read once. The service, and so Minecraft and its mods, can write in
-# /etc/mcsctl, so config.toml is read only if it is a regular file and not a link, and
-# at most 1 MiB in 5 s: it could become a named pipe or a link to /dev/zero meanwhile.
+# /etc/mcsctl, so config.toml is read only if it is a regular file and not a link, in
+# 5 s at most: it could become a named pipe or a link to /dev/zero meanwhile. As the
+# service does, a file over 32 KiB (config.MaxFile) is ignored, as if there were none.
 conf=/etc/mcsctl/config.toml
 settings=
 if [ -f $conf ] && [ ! -L $conf ]; then
-	settings=$(timeout 5 head -c 1048576 $conf 2>/dev/null || true)
+	settings=$({ timeout 5 head -c 32769 $conf 2>/dev/null || true; echo x; })
+	settings=${settings%x}
+	if [ "$(printf %s "$settings" | wc -c)" -gt 32768 ]; then
+		settings=
+	fi
 fi
 
 # setting TABLE KEY prints the value of a text setting, in double or single quotes, in

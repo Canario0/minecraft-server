@@ -9,9 +9,10 @@ import (
 	"io"
 	"math"
 	"os"
-	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Canario0/minecraft-server/internal/mcout"
 )
 
 const (
@@ -21,17 +22,13 @@ const (
 	ellipsis    = "…"
 )
 
-var (
-	errDamaged = errors.New("damaged log file")
-	levelRe    = regexp.MustCompile(`^\[\d\d:\d\d:\d\d\] \[[^\]]*/(TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\]: `)
-)
+var errDamaged = errors.New("damaged log file")
 
 // levelOf returns the level in the prefix of a line, empty if it has none.
 func levelOf(line []byte) string {
-	if m := levelRe.FindSubmatch(line[:min(len(line), 512)]); m != nil {
-		return string(m[1])
-	}
-	return ""
+	head := bytes.TrimRight(line[:min(len(line), 512)], "\r\n")
+	l, _ := mcout.Parse(string(head))
+	return l.Level
 }
 
 // rawLine is a line and the offsets where it starts and where the next one does.
@@ -114,8 +111,8 @@ func (l *lines) take() rawLine {
 // compressed, the prefix that identifies it.
 type reader struct {
 	entry
-	ctx  context.Context // nil means no limit
-	f    *os.File        // nil if it could not be opened
+	ctx  context.Context
+	f    *os.File // nil if it could not be opened
 	at   io.ReaderAt
 	size int64    // when it was opened, as it is on disk
 	head []byte   // only if compressed
@@ -159,13 +156,13 @@ func (fo *folder) openEntry(ctx context.Context, e entry, prev string, before ma
 		r.identify()
 		return r, r.seek(0) // which cannot fail
 	}
-	gz, err := gzip.NewReader(bufio.NewReaderSize(limited{ctx, f}, block))
+	gz, err := gzip.NewReader(bufio.NewReaderSize(ctxReader{ctx, f}, block))
 	if err == nil {
 		r.head = make([]byte, prefixLength)
 		n, _ := io.ReadFull(gz, r.head) // gz gives the same error again
 		r.head = r.head[:n]
 	}
-	if ctxErr := ctxError(ctx); ctxErr != nil { // which does not mean that it is damaged
+	if ctxErr := ctx.Err(); ctxErr != nil { // which does not mean that it is damaged
 		r.close()
 		return nil, ctxErr
 	}
@@ -175,7 +172,7 @@ func (fo *folder) openEntry(ctx context.Context, e entry, prev string, before ma
 	}
 	r.identify()
 	// A little of a compressed file can be a lot of text, so ctx counts here too.
-	r.r = bufio.NewReaderSize(limited{ctx, io.MultiReader(bytes.NewReader(r.head), gz)}, block/2)
+	r.r = bufio.NewReaderSize(ctxReader{ctx, io.MultiReader(bytes.NewReader(r.head), gz)}, block/2)
 	return r, nil
 }
 
@@ -185,22 +182,14 @@ func (r *reader) close() {
 	}
 }
 
-// limited stops reading when its context ends.
-type limited struct {
+// ctxReader stops reading when its context ends.
+type ctxReader struct {
 	ctx context.Context
 	r   io.Reader
 }
 
-// ctxError accepts a nil ctx.
-func ctxError(ctx context.Context) error {
-	if ctx == nil {
-		return nil
-	}
-	return ctx.Err()
-}
-
-func (l limited) Read(p []byte) (int, error) {
-	if err := ctxError(l.ctx); err != nil {
+func (l ctxReader) Read(p []byte) (int, error) {
+	if err := l.ctx.Err(); err != nil {
 		return 0, err
 	}
 	return l.r.Read(p)
@@ -209,7 +198,7 @@ func (l limited) Read(p []byte) (int, error) {
 // seek goes to the start of a line of a file that is not compressed.
 func (r *reader) seek(offset int64) error {
 	past, err := r.tailAt(offset)
-	src := limited{r.ctx, io.NewSectionReader(r.at, offset, math.MaxInt64-offset)}
+	src := ctxReader{r.ctx, io.NewSectionReader(r.at, offset, math.MaxInt64-offset)}
 	r.lines = lines{r: bufio.NewReaderSize(src, block/2), start: offset, pos: offset, past: past}
 	return err
 }
@@ -248,7 +237,7 @@ func (r *reader) pass(offset int64) error {
 
 // streamError says what an error other than io.EOF means.
 func (r *reader) streamError(err error) error {
-	if ctxErr := ctxError(r.ctx); ctxErr != nil {
+	if ctxErr := r.ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
 	if r.latest() {

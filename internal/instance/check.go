@@ -13,18 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
-// Check is the gate before every launch of Java: opening a world with a newer
-// game converts it for good. It returns nil only if the manifest, the jars that
-// Java runs and the world, if there is one, are all of the same game version,
-// and the jars are the ones that were installed: for Fabric its launcher and
-// Mojang's jar, for Paper paper.jar and Mojang's jar, for Vanilla Mojang's
-// server.jar. Anything of that it cannot read is an error. It does not look at
-// what the loader generates or downloads by itself, such as
-// .fabric/server/fabric-loader-server-*.jar or the jar that Paper patches.
+// Check reports whether the manifest, the installed jars and the world agree on the
+// game version and the jars match their recorded checksums. Files the loader generates
+// itself are not checked.
 func Check(dir string) error {
 	m, err := ReadManifest(dir)
 	if err != nil {
@@ -86,150 +79,6 @@ func checkLaunched(dir string, m Manifest, launcher jarInfo, launcherErr error) 
 		return launcherErr
 	}
 	return jarErr
-}
-
-// Reconstruct works out a missing manifest from the files in dir, without
-// writing it. It refuses if there is a manifest, even a broken one, if there is
-// no world to confirm the version, if jars and world do not agree, or if there
-// are the jars of more than one kind of server, as any of them may have been the
-// one that ran.
-func Reconstruct(dir string) (Manifest, error) {
-	path := manifestPath(dir)
-	if _, err := os.Lstat(path); err == nil {
-		return Manifest{}, &ProblemError{Msg: i18n.Message{Key: "instance.manifest_exists", Args: []string{path}}, Err: os.ErrExist}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Manifest{}, unreadable(path, err)
-	}
-	var found []string // loaders
-	var jars []string
-	for _, loader := range []string{"fabric", "paper", "vanilla"} {
-		jar := LaunchJar(Manifest{Loader: loader})
-		ok, err := exists(filepath.Join(dir, jar))
-		if err != nil {
-			return Manifest{}, err
-		}
-		if ok {
-			found, jars = append(found, loader), append(jars, jar)
-		}
-	}
-	switch {
-	case len(found) > 1:
-		return Manifest{}, problem("instance.two_loaders", dir, strings.Join(jars, ", "))
-	case len(found) == 0 || found[0] == "fabric":
-		return reconstructFabric(dir, path)
-	case found[0] == "paper":
-		return reconstructPaper(dir, path)
-	}
-	return reconstructVanilla(dir, path)
-}
-
-func reconstructVanilla(dir, path string) (Manifest, error) {
-	m := Manifest{Loader: "vanilla"}
-	jar, err := readGameJar(GameJar(dir, m), "")
-	if err != nil {
-		return Manifest{}, err
-	}
-	world, err := WorldVersion(dir)
-	if err != nil {
-		return Manifest{}, err
-	}
-	if world == "" {
-		return Manifest{}, problem("instance.no_world", dir)
-	}
-	if jar.game != world {
-		return Manifest{}, &MismatchError{Jar: jar.game, World: world}
-	}
-	m.GameVersion, m.JavaMajor, m.GameJarSHA1 = jar.game, jar.java, jar.sum
-	if err := m.validate(path); err != nil {
-		return Manifest{}, err
-	}
-	return m, nil
-}
-
-func reconstructFabric(dir, path string) (Manifest, error) {
-	launcher, err := readLauncher(dir, "")
-	if err != nil {
-		return Manifest{}, err
-	}
-	// Jars of other versions may be around; the launcher decides which one runs.
-	m := Manifest{
-		Loader: "fabric", GameVersion: launcher.game, LoaderVersion: launcher.loader,
-		LauncherSHA256: launcher.sum,
-	}
-	jar, err := readGameJar(GameJar(dir, m), "")
-	if err != nil {
-		return Manifest{}, err
-	}
-	world, err := WorldVersion(dir)
-	if err != nil {
-		return Manifest{}, err
-	}
-	if world == "" {
-		return Manifest{}, problem("instance.no_world", dir)
-	}
-	if runs := willRun(launcher, jar, world); runs != world {
-		return Manifest{}, &MismatchError{Jar: runs, World: world}
-	}
-	m.JavaMajor, m.GameJarSHA1 = jar.java, jar.sum
-	if err := m.validate(path); err != nil {
-		return Manifest{}, err
-	}
-	return m, nil
-}
-
-func reconstructPaper(dir, path string) (Manifest, error) {
-	paper, err := readPaperJar(dir, "")
-	if err != nil {
-		return Manifest{}, err
-	}
-	m := Manifest{Loader: "paper", GameVersion: paper.game, LauncherSHA256: paper.sum}
-	jar, err := readGameJar(GameJar(dir, m), "")
-	if err != nil {
-		return Manifest{}, err
-	}
-	world, err := WorldVersion(dir)
-	if err != nil {
-		return Manifest{}, err
-	}
-	if world == "" {
-		return Manifest{}, problem("instance.no_world", dir)
-	}
-	if runs := willRun(paper, jar, world); runs != world {
-		return Manifest{}, &MismatchError{Jar: runs, World: world}
-	}
-	if m.LoaderVersion, err = paperBuild(dir, paper); err != nil {
-		return Manifest{}, err
-	}
-	m.JavaMajor, m.GameJarSHA1 = max(jar.java, paper.java), jar.sum
-	if err := m.validate(path); err != nil {
-		return Manifest{}, err
-	}
-	return m, nil
-}
-
-// paperBuild reads the build of paper.jar, which only the jar that it makes on
-// its first run says, if that jar is the one paper.jar lists.
-func paperBuild(dir string, paper jarInfo) (string, error) {
-	path := filepath.Join(dir, "versions", paper.game, "paper-"+paper.game+".jar")
-	if paper.patched == "" {
-		return "", unreadable(path, errors.New(paperJar+" does not list it"))
-	}
-	info, err := readJar(path, paper.patched, sha256.New(), func(read func(string) ([]byte, error), j *jarInfo) error {
-		data, err := read("META-INF/MANIFEST.MF")
-		if err != nil {
-			return err
-		}
-		for line := range strings.Lines(string(data)) {
-			if v, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "Build-Number: "); ok {
-				j.loader = v
-			}
-		}
-		if !buildRe.MatchString(j.loader) {
-			return errors.New("META-INF/MANIFEST.MF: no valid Build-Number")
-		}
-		return nil
-	})
-	return info.loader, err
 }
 
 // exists reports whether there is anything at path, without following a link.
@@ -322,7 +171,7 @@ func readVersionJSON(read func(string) ([]byte, error), j *jarInfo) error {
 }
 
 func checkGame(name, game string) error {
-	if !validVersion(game) {
+	if !ValidVersion(game) {
 		return fmt.Errorf("%s: no valid game version", name)
 	}
 	return nil

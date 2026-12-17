@@ -18,6 +18,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func (r *running) deleteServer(req api.DeleteRequest) ([]api.Progress, error) {
@@ -423,4 +424,40 @@ func TestNothingIsPlacedWhileADeletionIsUnfinished(t *testing.T) {
 		t.Errorf("%+v", p.Problems)
 	}
 	empty(t, m.p.ServerDir)
+}
+
+func TestDeleteChecksTheBackupsFolderBeforeStopping(t *testing.T) {
+	t.Parallel()
+	testutil.NotAsRoot(t)
+	m := newMachine(t)
+	r := m.playedOn("")
+	if _, err := os.Stat(m.backupsDir()); err == nil {
+		t.Fatal("the backups folder exists")
+	}
+	must(t, os.Chmod(m.p.StateDir, 0o500))
+	t.Cleanup(func() { os.Chmod(m.p.StateDir, 0o700) })
+	before := r.status()
+	_, err := r.deleteServer(api.DeleteRequest{Confirm: "confirm"})
+	if err == nil {
+		t.Fatal("it was deleted")
+	}
+	if st := r.status(); st.Phase != "running" || !st.Started.Equal(before.Started) {
+		t.Errorf("it was stopped: %+v", st)
+	}
+	m.wantTold()
+}
+
+func TestDeleteWaitsForAnUnfinishedDeletion(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.settled()
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Deletion = &state.Deletion{Aside: m.p.ServerDir + ".deleting-x", Logs: m.p.ServerDir + ".logs-x"}
+	}))
+	plan, err := r.d.DeletePlan(t.Context())
+	must(t, err)
+	if !slices.ContainsFunc(plan.Problems, func(m i18n.Message) bool { return m.Key == "delete.unfinished" }) {
+		t.Errorf("%+v", plan.Problems)
+	}
 }

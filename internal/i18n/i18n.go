@@ -13,6 +13,9 @@ type Message struct {
 	Args []string `json:"args,omitempty"`
 }
 
+// forceTail ends the texts that offer to force a stop.
+const forceTail = ": mcsctl stop --force"
+
 var catalogues = map[string]map[string]string{"en": en, "es": es}
 
 type Printer struct{ cat map[string]string }

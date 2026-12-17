@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"syscall"
 
@@ -64,7 +63,7 @@ func (c *Client) StatusWithPlayers(ctx context.Context) (Status, error) {
 
 // Start starts Minecraft and waits until it is ready, or returns why it is not.
 func (c *Client) Start(ctx context.Context) error {
-	return c.call(ctx, http.MethodPost, "/v1/start", nil, nil)
+	return knownError(c.call(ctx, http.MethodPost, "/v1/start", nil, nil))
 }
 
 // Stop tells the players, gives them some time and waits until Minecraft has stopped.
@@ -76,7 +75,7 @@ func (c *Client) Stop(ctx context.Context, o StopOptions) error {
 
 // Restart is Stop and Start.
 func (c *Client) Restart(ctx context.Context, o StopOptions) error {
-	return c.call(ctx, http.MethodPost, "/v1/restart", o, nil)
+	return knownError(c.call(ctx, http.MethodPost, "/v1/restart", o, nil))
 }
 
 // Cancel ends the stop or the restart called id and returns when it has ended, with
@@ -91,7 +90,7 @@ func (c *Client) Cancel(ctx context.Context, id string) error {
 func (c *Client) Kill(ctx context.Context, o KillOptions) (Killed, error) {
 	var k Killed
 	err := c.call(ctx, http.MethodPost, "/v1/kill", o, &k)
-	return k, err
+	return k, knownError(err)
 }
 
 // Command sends a line to the console and returns what Minecraft wrote just
@@ -389,11 +388,15 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 	return ErrInterrupted
 }
 
-// knownError makes these errors recognisable again.
+// knownError makes these errors recognisable again. An error with several messages
+// stays as it is: turning it into one would lose the others.
 func knownError(err error) error {
+	msgs := Messages(err)
+	if len(msgs) != 1 {
+		return err
+	}
 	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged} {
-		key := Messages(known)[0].Key
-		if slices.ContainsFunc(Messages(err), func(m i18n.Message) bool { return m.Key == key }) {
+		if First(known).Key == msgs[0].Key {
 			return known
 		}
 	}

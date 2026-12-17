@@ -508,7 +508,7 @@ func (s *backupsScreen) freed(m *model, msg freedMsg) tea.Cmd {
 	var say tea.Cmd
 	switch {
 	case msg.err == nil:
-		say = m.good(m.p.T("tui.backups.freed", present.Bytes(m.p, int64(msg.bytes))))
+		say = m.good(m.p.T("tui.backups.freed", m.p.Bytes(int64(msg.bytes))))
 		s.free, s.listed = nil, false
 	case errors.Is(msg.err, api.ErrFreeChanged): // what was offered is not what there is
 		m.fail(msg.err)
@@ -552,7 +552,7 @@ func (m *model) runStep(op *api.Operation) string {
 		return m.p.T("daemon.backup.saving")
 	case api.StepCopying:
 		if op.Total > 0 {
-			return m.p.T("tui.backups.copying", present.Bytes(m.p, op.Done), present.Bytes(m.p, op.Total))
+			return m.p.T("tui.backups.copying", m.p.Bytes(op.Done), m.p.Bytes(op.Total))
 		}
 		return m.p.T("daemon.backup.copying")
 	case api.StepChecking:
@@ -646,7 +646,7 @@ func (r *opRun) sheet(m *model) sheet {
 func (r *opRun) ending(m *model) ending {
 	words := runWords[r.kind]
 	if r.err != nil {
-		if api.Messages(r.err)[0].Key == "daemon.cancelled" {
+		if api.First(r.err).Key == "daemon.cancelled" {
 			return ending{title: m.p.T("tui.follow.cancelled"), text: m.p.T(words.cancelled)}
 		}
 		return ending{title: m.p.T(words.failed), text: sentence(m.explain(r.err)) + ".", danger: true, stays: true}
@@ -672,7 +672,7 @@ func (r *opRun) madeText(m *model) string {
 		at, err := time.Parse(time.RFC3339, r.made.Args[1])
 		size, ok := i18n.SizeOf(r.made.Args[2])
 		if err == nil && ok {
-			return m.p.T("tui.backups.made", m.whenAt(at), present.Bytes(m.p, size))
+			return m.p.T("tui.backups.made", m.whenAt(at), m.p.Bytes(size))
 		}
 	}
 	if r.kind != "backup" && r.made.Key != "" {
@@ -724,7 +724,7 @@ func (d backupMenu) sheet(m *model) sheet {
 
 // backupFacts is what is known of a backup, in a line.
 func (m *model) backupFacts(i backup.Info) string {
-	return strings.Join([]string{m.kindName(i.Kind), present.Bytes(m.p, i.Size), m.versionOf(i)}, " · ")
+	return strings.Join([]string{m.kindName(i.Kind), m.p.Bytes(i.Size), m.versionOf(i)}, " · ")
 }
 
 func (m *model) kindName(k backup.Kind) string {
@@ -755,7 +755,7 @@ func (d deleteAsk) sheet(m *model) sheet {
 	info, _ := m.backups.find(d.id)
 	return sheet{
 		id: "delete " + d.id, title: m.p.T("tui.backups.delete_title"),
-		text: []para{{text: m.p.T("tui.backups.delete_info", m.whenAt(info.Created), present.Bytes(m.p, info.Size))}, {}},
+		text: []para{{text: m.p.T("tui.backups.delete_info", m.whenAt(info.Created), m.p.Bytes(info.Size))}, {}},
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 			{label: m.p.T("tui.backups.delete_yes"), press: func(m *model) tea.Cmd {
@@ -783,7 +783,7 @@ func (d freeAsk) sheet(m *model) sheet {
 	s := sheet{id: "free " + strings.Join(offer.IDs, ","), title: m.p.T("tui.backups.free_title")}
 	s.text = []para{
 		{text: m.count("tui.backups.old", len(offer.IDs))},
-		{text: m.p.T("tui.backups.free_info", present.Bytes(m.p, int64(offer.Bytes)))},
+		{text: m.p.T("tui.backups.free_info", m.p.Bytes(int64(offer.Bytes)))},
 		{},
 	}
 	for i, id := range offer.IDs {
@@ -871,7 +871,7 @@ func (s *backupsScreen) view(m *model, w, h int) (title string, b block) {
 	s.page = max(1, listRows-2)
 	b.place(top, 0)
 	if listRows > 0 {
-		b.place(m.scrolled(s.lines(m, w), listRows, &s.scroll), 0)
+		b.place(m.scroll(s.lines(m, w), listRows, &s.scroll, true), 0)
 	}
 	if schedule != "" {
 		b.add(m.look.dim.Render(schedule))
@@ -969,7 +969,7 @@ func (s *backupsScreen) lines(m *model, w int) (b block) {
 	for _, i := range order {
 		c.when = max(c.when, width(m.whenAt(i.Created)))
 		c.kind = max(c.kind, width(m.kindName(i.Kind)))
-		c.size = max(c.size, width(present.Bytes(m.p, i.Size)))
+		c.size = max(c.size, width(m.p.Bytes(i.Size)))
 		c.version = max(c.version, width(m.versionOf(i)))
 		c.state = max(c.state, width(m.stateOf(i, false)))
 	}
@@ -986,7 +986,7 @@ func (s *backupsScreen) lines(m *model, w int) (b block) {
 		if g.totals.Count == 0 && !slices.ContainsFunc(order, func(i backup.Info) bool { return present.Permanent(i) == g.kept }) {
 			continue
 		}
-		head := m.look.bold.Render(m.p.T(g.name)) + m.look.dim.Render("  "+m.p.T(g.note)+" · "+present.Bytes(m.p, g.totals.Bytes))
+		head := m.look.bold.Render(m.p.T(g.name)) + m.look.dim.Render("  "+m.p.T(g.note)+" · "+m.p.Bytes(g.totals.Bytes))
 		b.add(fit(head, w))
 		for _, i := range order {
 			if present.Permanent(i) != g.kept {
@@ -1031,7 +1031,7 @@ func (s *backupsScreen) row(m *model, b *block, n int, i backup.Info, c backupCo
 		}
 		when = m.look.bold.Render(when)
 	}
-	size := strings.Repeat(" ", c.size-width(present.Bytes(m.p, i.Size))) + present.Bytes(m.p, i.Size)
+	size := strings.Repeat(" ", c.size-width(m.p.Bytes(i.Size))) + m.p.Bytes(i.Size)
 	full := func(kind, short bool) string {
 		row := mark + when + after
 		if kind {

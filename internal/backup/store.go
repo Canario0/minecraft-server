@@ -195,7 +195,7 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	if err := os.Rename(s.part(info.ID), s.Path(info.ID)); err != nil {
 		return info, err
 	}
-	if err := syncDir(s.Dir); err != nil {
+	if err := fsutil.SyncDir(s.Dir); err != nil {
 		return info, err
 	}
 	data, err := json.MarshalIndent(info, "", "  ")
@@ -214,15 +214,6 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 		return info, fail(err, "backup.cannot_write", "os.unexpected")
 	}
 	return info, nil
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // read is the ficha of id, if it is a backup: a readable ficha that is of that ID and

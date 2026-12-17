@@ -134,7 +134,7 @@ func wantKey(t *testing.T, err error, key string, args ...string) {
 	t.Helper()
 	var e *Error
 	if !errors.As(err, &e) {
-		t.Fatalf("error %v (%T), want a backup.Error with %s", err, err, key)
+		t.Fatalf("error %v (%T), want a *backup.Error with %s", err, err, key)
 	}
 	if e.Msg.Key != key {
 		t.Fatalf("key %s (%v), want %s", e.Msg.Key, e.Msg.Args, key)

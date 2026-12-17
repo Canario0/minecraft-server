@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/trylock"
 )
 
 const (
@@ -40,6 +42,7 @@ func resumeConsole(r io.Reader, pending []byte, cut bool) *console {
 // nil at the end of the output. If it was interrupted by a deadline, the rest
 // is in pending.
 func (c *console) read(emit func(string)) error {
+	defer func() { c.r = nil }() // its buffer is big, and it is not read again
 	for {
 		chunk, err := c.r.ReadSlice('\n')
 		switch {
@@ -112,12 +115,8 @@ func (in *input) send(line string) error {
 func (in *input) hold(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	for !in.mu.TryLock() {
-		select {
-		case <-ctx.Done():
-			return ErrNotReading
-		case <-time.After(time.Millisecond):
-		}
+	if trylock.Wait(ctx, in.mu.TryLock, nil) != nil {
+		return ErrNotReading
 	}
 	defer in.mu.Unlock()
 	if len(in.unsent) > 0 {
@@ -138,20 +137,6 @@ func (in *input) release() {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	in.held = false
-}
-
-// AsLogged returns a line that Java wrote as Minecraft's log has it, so that what
-// reads it can follow Minecraft's own lines whatever the loader. Paper's console
-// leaves out the thread: while a Paper server runs, its lines get the prefix that
-// they have in the log (see FromPaper). Any other line is returned as it is.
-func (s *Supervisor) AsLogged(line string) string {
-	s.mu.Lock()
-	paper := s.proc != nil && s.proc.paper
-	s.mu.Unlock()
-	if paper {
-		return FromPaper(line)
-	}
-	return line
 }
 
 // Subscribe returns the lines that Java writes from now on. A subscriber that

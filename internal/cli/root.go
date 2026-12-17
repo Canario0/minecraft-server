@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ type app struct {
 	p        paths.Paths
 	text     *i18n.Printer
 	in       io.Reader
+	reader   *bufio.Reader
 	out, err io.Writer
 	// group says whether the account is in the minecraft group, and whether this
 	// process has it, which needs logging in again.
@@ -67,7 +69,7 @@ func (a *app) run(args []string) int {
 		code, err = exit.code, exit.err
 	}
 	for _, m := range api.Messages(err) {
-		fmt.Fprintln(a.err, clean(a.text.T("cli.error", a.text.M(m))))
+		fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.error", a.text.M(m))))
 	}
 	return code
 }
@@ -90,10 +92,6 @@ func (e *exitError) Unwrap() error { return e.err }
 
 // say prints a line for people.
 func (a *app) say(key string) { fmt.Fprintln(a.out, a.text.T(key)) }
-
-// clean removes what could control the terminal: some of the text that we show
-// comes from players and from files.
-func clean(s string) string { return logs.Sanitize(s) }
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{

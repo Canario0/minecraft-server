@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -225,7 +226,7 @@ func (f *progress) answered(m *model, err error) {
 		f.end = f.done(m)
 		return
 	}
-	switch msg := api.Messages(err)[0]; msg.Key {
+	switch msg := api.First(err); msg.Key {
 	case "supervisor.stop_timeout", "daemon.restart_late", "api.interrupted": // the status says how it goes
 	case "daemon.cancelled":
 		if f.cancelling {
@@ -266,10 +267,10 @@ func (m *model) askCancel(id string, answer func(error) tea.Msg) tea.Cmd {
 // cancelNote says what is known after a request to cancel that did not go well. Nothing
 // is said if the operation has just ended.
 func (m *model) cancelNote(err error) (text string, bad bool) {
-	switch err {
-	case api.ErrOtherOperation:
+	switch {
+	case errors.Is(err, api.ErrOtherOperation):
 		return "", false
-	case api.ErrTooLate:
+	case errors.Is(err, api.ErrTooLate):
 		return m.p.T("tui.follow.too_late"), false
 	}
 	return m.p.T("tui.follow.unknown"), true
@@ -306,7 +307,7 @@ func (f *progress) killed(m *model, k api.Killed, err error) {
 		}
 		return
 	}
-	switch api.Messages(err)[0].Key {
+	switch api.First(err).Key {
 	case "supervisor.not_running", "daemon.other_run", "daemon.force_restart": // it has ended by itself, and the status says so
 	default:
 		f.note, f.noted = sentence(m.explain(err)), true

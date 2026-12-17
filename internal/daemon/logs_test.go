@@ -71,7 +71,7 @@ func TestSentByIsLiveOnly(t *testing.T) {
 	if _, err := r.Command(t.Context(), "say\x01"); err == nil {
 		t.Error("a bad command is accepted")
 	}
-	_, err = r.d.ask("", "say by itself")
+	_, err = r.d.ask(t.Context(), "", "say by itself")
 	must(t, err)
 	_, err = r.Command(t.Context(), "say two")
 	must(t, err)
@@ -116,7 +116,7 @@ func TestCommandThatIsNotSentIsNotShown(t *testing.T) {
 	lines, _ := r.follow()
 	_, err := r.Command(t.Context(), "say one")
 	wantKey(t, err, "supervisor.not_running")
-	if _, err := r.d.ask("ana", "say one"); err != supervisor.ErrNotRunning {
+	if _, err := r.d.ask(t.Context(), "ana", "say one"); err != supervisor.ErrNotRunning {
 		t.Errorf("got %v", err)
 	}
 	must(t, r.Start(t.Context()))
@@ -262,7 +262,7 @@ func TestShutdownShowsTheEndAndLeaves(t *testing.T) {
 		for len(all[i]) > 0 {
 			got = append(got, (<-all[i]).Text)
 		}
-		if len(got) != 1 || !strings.HasSuffix(got[0], "]: Stopping server") {
+		if len(got) != 3 || !strings.HasSuffix(got[2], "]: Saving worlds") {
 			t.Errorf("the last lines are %q", got)
 		}
 	}
@@ -296,7 +296,7 @@ func TestShutdownWaitsForFollowers(t *testing.T) {
 	}()
 	<-first
 	r.shutdown()
-	if err := <-ended; err != api.ErrInterrupted || n < 20000 || !strings.HasSuffix(last, "]: Stopping server") {
+	if err := <-ended; err != api.ErrInterrupted || n < 20000 || !strings.HasSuffix(last, "]: Saving worlds") {
 		t.Errorf("%d lines until %q, %v", n, last, err)
 	}
 }

@@ -13,7 +13,8 @@ const (
 	BeforeDelete  Kind = "before-delete"
 )
 
-// Temporary reports whether a backup of k is one that retention may remove.
+// Temporary reports whether a backup of k is one that retention may remove; a kind that
+// is not listed here is kept for ever.
 func (k Kind) Temporary() bool { return k == Automatic || k == BeforeRestore }
 
 // Info is the record of a backup: its ficha, <ID>.json, and the last entry of its archive.

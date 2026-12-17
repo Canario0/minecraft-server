@@ -2,6 +2,8 @@ package loader
 
 import (
 	"context"
+	"crypto/sha1"
+	"crypto/sha256"
 	"errors"
 	"hash"
 	"os"
@@ -87,30 +89,13 @@ func downloadStep(r Release, f File) string {
 	return r.Loader + ".step.launcher"
 }
 
-func newHash(name string) hash.Hash {
-	if name == "sha1" {
-		return newSHA1()
-	}
-	return newSHA256()
-}
+var hashes = map[string]func() hash.Hash{"sha1": sha1.New, "sha256": sha256.New}
 
-// Install puts a server of release r, made by l, in dir, which must be empty or
-// not exist, and returns its manifest. instance.Check passes on the result.
-//
-// It writes eula.txt with eula=true: the caller must call Install only after
-// the person accepted Mojang's EULA.
-//
-// Install holds a lock on dir, so a second install in it fails with a message
-// instead of interfering. Everything is downloaded and verified in dir/.mcsctl
-// and then placed without replacing anything, the manifest last and after the
-// rest is on disk. Where hard links do not work a kill can still leave a
-// truncated manifest, so what tells a finished server is instance.Check. On
-// error or cancellation Install removes exactly what it created, never anything
-// else, and reports a failure to do so along with the error. Leftovers of a
-// killed run in .mcsctl are discarded, and so are the files that it was placing,
-// if they are still the ones of its stage and there is nothing else (see
-// Interrupted). Anything else in dir makes Install refuse with
-// instance.ErrNotEmpty.
+// Install downloads r, made by l, into dir (empty or missing) under a lock, verifies
+// and places it without replacing anything, the manifest last, and on failure removes
+// only what it created, joining a failed cleanup to the error. A non-empty dir gives
+// instance.ErrNotEmpty. It writes eula.txt with eula=true: call it only after the EULA
+// was accepted.
 //
 // progress, which may be nil, receives i18n keys describing each step.
 func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, progress func(key string)) (m instance.Manifest, err error) {
@@ -166,7 +151,7 @@ func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, p
 		if max == 0 {
 			max = f.Max
 		}
-		sum, err := c.download(ctx, f.URL, path, max, f.Size, newHash(f.Hash), f.Sum)
+		sum, err := c.download(ctx, f.URL, path, max, f.Size, hashes[f.Hash](), f.Sum)
 		if err != nil {
 			return m, err
 		}

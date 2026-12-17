@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -57,12 +56,9 @@ type viewer struct {
 	match func(logs.Line) bool
 }
 
-func (v *viewer) printTo(w io.Writer, text string) error {
-	_, err := fmt.Fprintln(w, logs.Sanitize(text))
-	return err
+func (v *viewer) warn(text string) {
+	fmt.Fprintln(v.err, logs.Sanitize(v.text.T("cli.warning", text)))
 }
-
-func (v *viewer) warn(text string) { v.printTo(v.err, v.text.T("cli.warning", text)) }
 
 func (v *viewer) print(l logs.Line) error {
 	switch {
@@ -70,9 +66,11 @@ func (v *viewer) print(l logs.Line) error {
 		v.warn(v.text.T("cli.damaged", l.Text))
 		return nil
 	case l.By != "":
-		return v.printTo(v.out, v.text.T("cli.sent_by", l.By, l.Text))
+		_, err := fmt.Fprintln(v.out, logs.Sanitize(v.text.T("cli.sent_by", l.By, l.Text)))
+		return err
 	}
-	return v.printTo(v.out, l.Text)
+	_, err := fmt.Fprintln(v.out, logs.Sanitize(l.Text))
+	return err
 }
 
 func (v *viewer) printAll(ls []logs.Line) error {

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -73,7 +74,7 @@ func (a *app) forceStop(ctx context.Context, yes bool) error {
 		if err == nil {
 			break
 		}
-		if api.Messages(err)[0].Key != "daemon.other_run" {
+		if api.First(err).Key != "daemon.other_run" {
 			return err
 		}
 	}
@@ -147,13 +148,21 @@ func over(st api.Status) bool {
 
 func restarting(st api.Status) bool { return st.Operation != nil && st.Operation.Name == "restart" }
 
+// lines is the one reader of the input: a second one would lose what the first buffered.
+func (a *app) lines() *bufio.Reader {
+	if a.reader == nil {
+		a.reader = bufio.NewReader(a.in)
+	}
+	return a.reader
+}
+
 // ask asks for a line, without what was typed before.
 func (a *app) ask(key string, args ...any) string {
 	if f, ok := a.in.(*os.File); ok {
 		dropTyped(int(f.Fd())) // it fails only if it is not a terminal
 	}
-	fmt.Fprint(a.out, clean(a.text.T(key, args...))+" ")
-	answer, _ := bufio.NewReader(a.in).ReadString('\n')
+	fmt.Fprint(a.out, logs.Sanitize(a.text.T(key, args...))+" ")
+	answer, _ := a.lines().ReadString('\n')
 	return strings.TrimSpace(answer)
 }
 
@@ -213,7 +222,7 @@ func (a *app) cmd() *cobra.Command {
 			}
 			a.say("cli.cmd_said")
 			for _, l := range lines {
-				fmt.Fprintln(a.out, clean(l))
+				fmt.Fprintln(a.out, logs.Sanitize(l))
 			}
 			return nil
 		},

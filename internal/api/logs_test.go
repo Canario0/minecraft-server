@@ -302,7 +302,7 @@ func TestSlowFollower(t *testing.T) {
 	must(t, err)
 	defer f.Close()
 	b := &fakeBackend{follow: func(ctx context.Context, emit func(logs.Line) error) error {
-		return logs.Follow(ctx, dir, logs.Cursor{}, emit)
+		return logs.FollowUntil(ctx, nil, dir, logs.Cursor{}, emit)
 	}}
 	c := Dial(serve(t, b).socket)
 	const chunks, perChunk = 60, 1000 // 1 MB each

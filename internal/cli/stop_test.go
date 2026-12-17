@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 // stopping is a status in the middle of that operation.
@@ -291,6 +293,29 @@ func TestStopAndRestartHelp(t *testing.T) {
 	}
 }
 
+func TestStopHelpShowsTheDefaults(t *testing.T) {
+	place(t)
+	def := config.Default().Server
+	shown := []string{config.FormatDuration(def.WarnPlayers), config.FormatDuration(def.StopTimeout)}
+	stale := map[string][]string{"en": {"10 seconds", "a minute"}, "es": {"10 segundos", "un minuto"}}
+	for lang, old := range stale {
+		t.Setenv("LC_ALL", lang)
+		for _, name := range []string{"stop", "restart"} {
+			_, out, _ := call(name, "--help")
+			for _, w := range shown {
+				if !strings.Contains(out, " "+w+" ") {
+					t.Errorf("%s %s: no %q in %s", lang, name, w, out)
+				}
+			}
+			for _, w := range old {
+				if strings.Contains(out, w) {
+					t.Errorf("%s %s: stale %q in %s", lang, name, w, out)
+				}
+			}
+		}
+	}
+}
+
 // It leaves Minecraft stopped, so it waits until the restart has ended too. What it says
 // is the same in every step.
 func TestStopForceDuringARestart(t *testing.T) {
@@ -372,6 +397,7 @@ func inTerminal(t *testing.T, args ...string) *screen {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = program, program, program
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	must(t, cmd.Start())
+	testutil.Guard(t, -cmd.Process.Pid, filepath.Dir(os.Getenv("MCSCTL_STATE_DIR")))
 	go io.Copy(&s.out, person)
 	go func() { cmd.Wait(); close(s.done) }()
 	t.Cleanup(func() {
@@ -384,7 +410,7 @@ func inTerminal(t *testing.T, args ...string) *screen {
 }
 
 func TestCtrlCDuringTheWarning(t *testing.T) {
-	notAsRoot(t)
+	testutil.NotAsRoot(t)
 	p := place(t)
 	t.Setenv("TERM", "xterm")
 	installServer(t, p.ServerDir)

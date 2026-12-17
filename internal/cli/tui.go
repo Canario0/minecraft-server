@@ -75,7 +75,7 @@ func (b backend) StatusWithPlayers(ctx context.Context) (api.Status, error) {
 }
 
 func (b backend) complete(st api.Status, err error) (api.Status, error) {
-	if err == api.ErrPermission {
+	if errors.Is(err, api.ErrPermission) {
 		if _, ok := b.app.canRelaunch(); ok {
 			b.leave(err)
 		}

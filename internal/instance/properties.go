@@ -236,20 +236,11 @@ func ParseProperties(data []byte) (map[string]string, error) {
 	return props, nil
 }
 
-// SetProperty changes one setting of server.properties, if it is still the one of
-// base, and otherwise fails with ErrChanged. Only the line of the setting changes,
+// SetProperties changes settings of server.properties, if it is still the one of
+// base, and otherwise fails with ErrChanged. Only the line of each setting changes,
 // the last one if it is repeated; one that is not there is added at the end. The
-// rest of the file stays as it was, byte for byte. Turning on white-list also turns
-// on enforce-whitelist, as when the server was created. Without the file it is
-// first created as always, so that the server never starts without a whitelist.
-func SetProperty(dir string, base Revision, key, value string) error {
-	changes := map[string]string{key: value}
-	maps.Copy(changes, Companions(key, value))
-	return SetProperties(dir, base, changes)
-}
-
-// SetProperties is SetProperty for several settings at once, and for those alone:
-// nothing else is turned on with them.
+// rest of the file stays as it was, byte for byte. Without the file it is first
+// created as always, so that the server never starts without a whitelist.
 func SetProperties(dir string, base Revision, changes map[string]string) error {
 	return edit(dir, base, func(data []byte) ([]byte, error) {
 		for _, k := range slices.Sorted(maps.Keys(changes)) {
@@ -259,11 +250,11 @@ func SetProperties(dir string, base Revision, changes map[string]string) error {
 	})
 }
 
-// CompanionDefaults are the settings that SetProperty can change besides the one it
+// CompanionDefaults are the settings that Companions can change besides the one it
 // is asked for, with the value that Minecraft takes when the file does not have them.
 var CompanionDefaults = map[string]string{"enforce-whitelist": "false"}
 
-// Companions returns what SetProperty changes besides key: a whitelist that is
+// Companions returns what goes with key: a whitelist that is
 // turned on is also enforced, as when the server was created.
 func Companions(key, value string) map[string]string {
 	if key == "white-list" && value == "true" {

@@ -88,41 +88,33 @@ func NewClient(version string) *Client {
 	}
 }
 
-// Names returns the loaders there are, in the order that they are offered.
-func (c *Client) Names() []string { return []string{"fabric", "paper", "vanilla"} }
+// loaders are the loaders there are, in the order that they are offered.
+var loaders = []struct {
+	name string
+	new  func(*Client) Loader
+}{
+	{"fabric", func(c *Client) Loader { return fabric{c} }},
+	{"paper", func(c *Client) Loader { return paper{c} }},
+	{"vanilla", func(c *Client) Loader { return vanilla{c} }},
+}
 
-// Get returns the loader called name. The error is an *Error.
+// Names returns the loaders there are, in the order that they are offered.
+func (c *Client) Names() []string {
+	names := make([]string, len(loaders))
+	for i, l := range loaders {
+		names[i] = l.name
+	}
+	return names
+}
+
+// Get returns the loader called name. The error is an *i18n.Error.
 func (c *Client) Get(name string) (Loader, error) {
-	switch name {
-	case "fabric":
-		return fabric{c}, nil
-	case "paper":
-		return paper{c}, nil
-	case "vanilla":
-		return vanilla{c}, nil
+	for _, l := range loaders {
+		if l.name == name {
+			return l.new(c), nil
+		}
 	}
 	return nil, fail("loader.unknown", name)
 }
 
-// Error is a problem with a translatable description.
-type Error struct {
-	Msg i18n.Message
-	Err error
-}
-
-func (e *Error) Error() string         { return i18n.New("en").M(e.Msg) }
-func (e *Error) Unwrap() error         { return e.Err }
-func (e *Error) Message() i18n.Message { return e.Msg }
-
-// Detail is what the system said, in English, for the log of the service; the
-// person gets Msg.
-func (e *Error) Detail() string {
-	if e.Err == nil {
-		return ""
-	}
-	return e.Err.Error()
-}
-
-func msg(key string, args ...string) i18n.Message { return i18n.Message{Key: key, Args: args} }
-
-func fail(key string, args ...string) error { return &Error{Msg: msg(key, args...)} }
+func fail(key string, args ...string) error { return i18n.NewError(nil, key, args...) }

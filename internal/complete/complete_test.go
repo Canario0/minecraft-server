@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,7 +108,7 @@ func TestParseKeepsWhatCompletes(t *testing.T) {
 	if run := child(child(back.Root, "execute"), "run"); run == nil || run.Redirect == nil {
 		t.Errorf("after JSON, run %+v", run)
 	}
-	if r := back.Complete("execute run li", nil); r.Start != 12 || !slices.Equal(r.Candidates.Slice(), []string{"list"}) {
+	if r := back.Complete("execute run li", nil); r.Start != 12 || !slices.Equal(r.Candidates.slice(), []string{"list"}) {
 		t.Errorf("after JSON: %+v", r)
 	}
 	if r := back.Complete("tp 1 ", nil); r.Hint != "<y> <z>" {
@@ -195,7 +196,7 @@ func TestComplete(t *testing.T) {
 		d := parsed(t, v.dir, v.game)
 		for _, tt := range completions {
 			r := d.Complete(tt.line, []string{"Ana", "Luis"})
-			got := r.Candidates.Slice()
+			got := r.Candidates.slice()
 			if r.Candidates.Len() != len(got) || r.Candidates != nil && len(got) == 0 {
 				t.Errorf("%s %q: %d candidates, %d walked", v.game, tt.line, r.Candidates.Len(), len(got))
 			}
@@ -205,14 +206,14 @@ func TestComplete(t *testing.T) {
 			}
 		}
 		// Whole ids, each one once, and literals before values.
-		if r := d.Complete("give Ana dia", nil); slices.ContainsFunc(r.Candidates.Slice(), func(s string) bool { return !strings.HasPrefix(s, "minecraft:dia") }) {
-			t.Errorf("%s give: %q", v.game, r.Candidates.Slice())
+		if r := d.Complete("give Ana dia", nil); slices.ContainsFunc(r.Candidates.slice(), func(s string) bool { return !strings.HasPrefix(s, "minecraft:dia") }) {
+			t.Errorf("%s give: %q", v.game, r.Candidates.slice())
 		}
 		if r := d.Complete("give A", nil); r.Candidates != nil || r.Hint != "<targets>" {
 			t.Errorf("%s without players: %+v", v.game, r)
 		}
 		// The booleans of game rules.
-		if r := d.Complete("gamerule keep_inventory ", nil); !slices.Equal(r.Candidates.Slice(), []string{"false", "true"}) {
+		if r := d.Complete("gamerule keep_inventory ", nil); !slices.Equal(r.Candidates.slice(), []string{"false", "true"}) {
 			t.Errorf("%s gamerule: %+v", v.game, r)
 		}
 	}
@@ -265,8 +266,8 @@ func TestCompleteUnknownParsersAndLoops(t *testing.T) {
 		if steps > maxSteps {
 			t.Errorf("%.40q took %d steps", tt.line, steps)
 		}
-		if !slices.Equal(r.Candidates.Slice(), tt.want) {
-			t.Errorf("%.40q: %q, want %q", tt.line, r.Candidates.Slice(), tt.want)
+		if !slices.Equal(r.Candidates.slice(), tt.want) {
+			t.Errorf("%.40q: %q, want %q", tt.line, r.Candidates.slice(), tt.want)
 		}
 	}
 	if r := d.Complete("future ", nil); r.Hint != "<thing>" {
@@ -316,7 +317,7 @@ func TestCandidatesAreLazy(t *testing.T) {
 		}
 	}
 	if c := d.Complete("give Ana thing_0099", nil).Candidates; c.Len() != 10 || c.At(9) != "minecraft:thing_00999" {
-		t.Errorf("thing_0099: %d %q", c.Len(), c.Slice())
+		t.Errorf("thing_0099: %d %q", c.Len(), c.slice())
 	}
 	small, err := Parse("26.3", commands, thingsRegistry(100), nil)
 	must(t, err)
@@ -357,7 +358,7 @@ func TestCandidatesOfSeveralArguments(t *testing.T) {
 	must(t, err)
 	c := d.Complete("x ", []string{"Zed", "Ana"}).Candidates
 	want := []string{"zeta", "Ana", "Zed", "minecraft:apple", "minecraft:dirt", "minecraft:stone", "other:apple", "@p", "@a", "@r", "@s", "@e", "@n"}
-	if got := c.Slice(); !slices.Equal(got, want) || c.Len() != len(want) {
+	if got := c.slice(); !slices.Equal(got, want) || c.Len() != len(want) {
 		t.Errorf("%q, %d", got, c.Len())
 	}
 	if !c.Foreign() {
@@ -375,7 +376,7 @@ func TestCandidatesOfSeveralArguments(t *testing.T) {
 		}
 	}
 	var nothing *Candidates
-	if nothing.Len() != 0 || nothing.At(0) != "" || nothing.Slice() != nil || nothing.Window(0, 3) != nil || nothing.Foreign() {
+	if nothing.Len() != 0 || nothing.At(0) != "" || nothing.slice() != nil || nothing.Window(0, 3) != nil || nothing.Foreign() {
 		t.Error("nil candidates")
 	}
 }
@@ -449,7 +450,7 @@ func TestGenerateReadsTheData(t *testing.T) {
 	must(t, json.Unmarshal(r.Pack, &pack))
 	got := map[string][]string{}
 	for name, reg := range pack {
-		got[name] = slices.Sorted(mapKeys(reg.Entries))
+		got[name] = slices.Sorted(maps.Keys(reg.Entries))
 	}
 	want := map[string][]string{
 		"minecraft:enchantment":    {"minecraft:sharpness", "minecraft:unbreaking"},
@@ -462,7 +463,7 @@ func TestGenerateReadsTheData(t *testing.T) {
 	}
 	d, err := Parse("26.3", r.Commands, r.Registries, r.Pack)
 	must(t, err)
-	if c := d.Complete("in the_", nil).Candidates.Slice(); !slices.Equal(c, []string{"minecraft:the_end", "minecraft:the_nether"}) {
+	if c := d.Complete("in the_", nil).Candidates.slice(); !slices.Equal(c, []string{"minecraft:the_end", "minecraft:the_nether"}) {
 		t.Errorf("in: %q", c)
 	}
 	if left, err := os.ReadDir(work); err != nil || len(left) != 0 {
@@ -499,10 +500,10 @@ func TestGenerate(t *testing.T) {
 	must(t, err)
 	d, err := Parse("real", r.Commands, r.Registries, r.Pack)
 	must(t, err)
-	if c := d.Complete("whitelist ", nil).Candidates.Slice(); !slices.Contains(c, "add") {
+	if c := d.Complete("whitelist ", nil).Candidates.slice(); !slices.Contains(c, "add") {
 		t.Errorf("whitelist: %q", c)
 	}
-	if c := d.Complete("enchant @p sharp", nil).Candidates.Slice(); !slices.Contains(c, "minecraft:sharpness") {
+	if c := d.Complete("enchant @p sharp", nil).Candidates.slice(); !slices.Contains(c, "minecraft:sharpness") {
 		t.Errorf("enchant: %q", c)
 	}
 	if left, err := os.ReadDir(work); err != nil || len(left) != 0 {
@@ -576,5 +577,22 @@ func TestGenerateCancelled(t *testing.T) {
 	}
 	if left, err := os.ReadDir(work); err != nil || len(left) != 0 {
 		t.Errorf("left in work: %v %v", left, err)
+	}
+}
+
+func TestWorstLineStaysWithinTheBound(t *testing.T) {
+	var args []string
+	for i := range 100 {
+		args = append(args, fmt.Sprintf(`"a%d": {"type": "argument", "parser": "minecraft:future_thing", "redirect": ["wide"]}`, i))
+	}
+	commands := fmt.Sprintf(`{"type": "root", "children": {"wide": {"type": "literal", "children": {%s}}}}`, strings.Join(args, ","))
+	d, err := Parse("99.1", []byte(commands), []byte(`{}`), nil)
+	must(t, err)
+	r, steps := d.complete("wide "+strings.Repeat("x ", 20)+"y", nil)
+	if steps > maxSteps {
+		t.Errorf("took %d steps, the bound is %d", steps, maxSteps)
+	}
+	if r.Candidates.Len() != 0 {
+		t.Errorf("the line has no candidates, got %q", r.Candidates.slice())
 	}
 }

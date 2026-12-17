@@ -2,8 +2,6 @@ package loader
 
 import (
 	"context"
-	"crypto/sha1"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -148,7 +146,7 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 // netErr turns an error of the transport into one for the user. A cancelled
 // context is passed on as is.
 func (c *Client) netErr(ctx context.Context, raw string, err error, timedOut bool) error {
-	var te *Error
+	var te *i18n.Error
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -176,17 +174,17 @@ func fetchFailed(raw string, err error) error {
 	var invalid x509.CertificateInvalidError
 	switch {
 	case errors.As(err, &dns):
-		return &Error{Msg: msg("loader.no_host", host), Err: err}
+		return i18n.NewError(err, "loader.no_host", host)
 	case errors.As(err, &verify), errors.As(err, &header), errors.As(err, &alert),
 		errors.As(err, &hostname), errors.As(err, &authority), errors.As(err, &invalid):
-		return &Error{Msg: msg("loader.tls", host), Err: err}
+		return i18n.NewError(err, "loader.tls", host)
 	case errors.Is(err, errTooManyRedirects):
-		return &Error{Msg: msg("loader.redirects", raw), Err: err}
+		return i18n.NewError(err, "loader.redirects", raw)
 	}
 	if reason := i18n.Reason(err); i18n.IsReason(reason) {
-		return &Error{Msg: msg("loader.fetch_failed", raw, reason), Err: err}
+		return i18n.NewError(err, "loader.fetch_failed", raw, reason)
 	}
-	return &Error{Msg: msg("loader.no_connection", raw), Err: err}
+	return i18n.NewError(err, "loader.no_connection", raw)
 }
 
 // readAll reads at most max bytes of the response of raw.
@@ -241,7 +239,8 @@ func (c *Client) download(ctx context.Context, raw, path string, max, want int64
 	defer f.Close()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(b, max+1))
 	if err != nil {
-		if _, ok := err.(*os.PathError); ok {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
 			return "", ioErr(path, err)
 		}
 		return "", c.netErr(ctx, raw, err, false)
@@ -259,9 +258,6 @@ func (c *Client) download(ctx context.Context, raw, path string, max, want int64
 	return sum, nil
 }
 
-func newSHA1() hash.Hash   { return sha1.New() }
-func newSHA256() hash.Hash { return sha256.New() }
-
 func ioErr(path string, err error) error {
-	return &Error{Msg: msg("loader.io", path, i18n.Reason(err)), Err: err}
+	return i18n.NewError(err, "loader.io", path, i18n.Reason(err))
 }

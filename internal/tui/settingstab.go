@@ -423,18 +423,14 @@ func (s *settingsScreen) step(m *model, r shownSetting, dir int) {
 
 // nextMemory goes to the next whole gigabyte, from 1 GB.
 func nextMemory(now string, dir int) string {
-	if !config.ValidMemory(now) {
+	bytes, ok := config.MemoryBytes(now)
+	if !ok {
 		return ""
 	}
-	n, _ := strconv.Atoi(now[:len(now)-1])
-	mb := n
-	if now[len(now)-1] == 'G' {
-		mb = n << 10
-	}
-	gb := mb >> 10
+	gb := int(bytes >> 30)
 	if dir > 0 {
 		gb++
-	} else if mb%1024 == 0 {
+	} else if bytes%(1<<30) == 0 {
 		gb--
 	}
 	if gb < 1 {
@@ -663,7 +659,7 @@ func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 			}
 			s.here(m, k, v)
 		}
-		cmds := []tea.Cmd{m.good(s.count(m, "tui.settings.saved", len(msg.values)))}
+		cmds := []tea.Cmd{m.good(m.plural("tui.settings.saved", len(msg.values)))}
 		if msg.serr != nil {
 			cmds = append(cmds, s.load(m))
 		}
@@ -694,7 +690,7 @@ func (s *settingsScreen) saved(m *model, msg savedMsg) tea.Cmd {
 				break
 			}
 		}
-		m.note = note{id: m.note.id + 1, text: s.count(m, "tui.settings.invalid", len(byKey)), bad: true}
+		m.note = note{id: m.note.id + 1, text: m.plural("tui.settings.invalid", len(byKey)), bad: true}
 	default:
 		m.note = note{id: m.note.id + 1, text: s.explain(m, msg.err), bad: true}
 	}
@@ -721,16 +717,8 @@ func (s *settingsScreen) discard(m *model) tea.Cmd {
 	if n == 0 {
 		return nil
 	}
-	text := strings.TrimSuffix(s.count(m, "tui.settings.discarded", n), ".") + ": " + strings.Join(names, ", ") + "."
+	text := strings.TrimSuffix(m.plural("tui.settings.discarded", n), ".") + ": " + strings.Join(names, ", ") + "."
 	return tea.Batch(m.good(text), s.load(m))
-}
-
-// count is one of two texts, for one thing or for n.
-func (s *settingsScreen) count(m *model, key string, n int) string {
-	if n == 1 {
-		return m.p.T(key + ".one")
-	}
-	return m.p.T(key+".many", strconv.Itoa(n))
 }
 
 // explain says why a change was not saved. Without an answer it may still be: the
@@ -804,7 +792,7 @@ func (u unsavedChanges) next(m *model) dialog {
 
 func (u unsavedChanges) sheet(m *model) sheet {
 	s := &m.settings
-	text := []para{{text: s.count(m, "tui.settings.unsaved", len(s.draft))}}
+	text := []para{{text: m.plural("tui.settings.unsaved", len(s.draft))}}
 	for _, r := range s.rows() {
 		if _, ok := s.draft[r.it.Key]; ok {
 			text = append(text, para{mark: "●", text: m.p.T(r.it.Label), style: m.look.yellow.Render})
@@ -892,6 +880,7 @@ func (s *settingsScreen) edited(m *model, msg editedMsg) tea.Cmd {
 	switch {
 	case err != nil:
 		s.kept = nil
+		os.RemoveAll(k.dir)
 		m.fail(err)
 		return nil
 	case string(data) == k.f.Content:
@@ -1104,7 +1093,7 @@ func (s *settingsScreen) foot(m *model, w int, title *string) (b block, line boo
 		size += width(it.label) + 4
 	}
 	size += 4 * (len(buttons) - 1)
-	count := m.look.yellow.Render("●") + " " + s.count(m, "tui.settings.draft", n)
+	count := m.look.yellow.Render("●") + " " + m.plural("tui.settings.draft", n)
 	start := w - size - 1
 	if width(count)+2 > start {
 		*title += " · " + m.p.T("tui.settings.draft.title", strconv.Itoa(n))
@@ -1224,7 +1213,7 @@ func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, r
 		lead := "› "
 		e.input.SetWidth(max(1, room-width(lead)-3))
 		e.input, _ = e.input.Update(nil) // so that it looks at the width
-		shown, _ := s.item(m, lead+strings.TrimRight(e.input.View(), " "), true, m.look.cyan)
+		shown, _ := m.item(lead+strings.TrimRight(e.input.View(), " "), true, m.look.cyan)
 		line += shown
 		if c := e.input.Cursor(); c != nil && focused {
 			c.X, c.Y = min(x+1+width(lead)+c.X, w-1), y
@@ -1240,7 +1229,7 @@ func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, r
 		case r.it.Kind == settings.Bool:
 			style = lipgloss.NewStyle()
 		}
-		shown, drawn := s.item(m, text, focused, style)
+		shown, drawn := m.item(text, focused, style)
 		b.zones = append(b.zones, zone{x0: x, y: y, text: drawn, do: pickSetting, button: i})
 		if focused {
 			b.cursor = underline(x+1, y)
@@ -1287,21 +1276,6 @@ func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, r
 	}
 }
 
-// item draws a value, with the focus or not. Without colours the brackets say where the
-// focus is, and only that.
-func (s *settingsScreen) item(m *model, text string, focused bool, style lipgloss.Style) (shown, drawn string) {
-	switch {
-	case focused && m.look.plainButtons:
-		drawn = "[" + text + "]"
-		return m.look.tab.Bold(true).Render(drawn), drawn
-	case focused:
-		drawn = " " + text + " "
-		return m.look.tab.Bold(true).Render(drawn), drawn
-	}
-	drawn = " " + text + " "
-	return style.Render(drawn), drawn
-}
-
 // text is how a value is shown.
 func (s *settingsScreen) text(m *model, r shownSetting) string {
 	v := s.value(r)
@@ -1317,7 +1291,11 @@ func (s *settingsScreen) text(m *model, r shownSetting) string {
 		}
 	case settings.Size:
 		if config.ValidMemory(v) {
-			v = v[:len(v)-1] + map[byte]string{'G': " GB", 'M': " MB"}[v[len(v)-1]]
+			unit := "unit.mb"
+			if v[len(v)-1] == 'G' {
+				unit = "unit.gb"
+			}
+			v = v[:len(v)-1] + " " + m.p.T(unit)
 		}
 	case settings.Text:
 		return plain(v)

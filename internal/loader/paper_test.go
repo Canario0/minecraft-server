@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -98,7 +99,7 @@ func TestPaperOnlyStable(t *testing.T) {
 	if err == nil {
 		t.Fatalf("got %+v", r)
 	}
-	var le *Error
+	var le *i18n.Error
 	if !errors.As(err, &le) || le.Msg.Key != "paper.no_stable" {
 		t.Fatalf("err = %v", err)
 	}
@@ -231,7 +232,7 @@ func TestPaperVersions(t *testing.T) {
 	f = newFake(t)
 	f.serveBuilds(10, "ALPHA")
 	_, err = f.paperLoader(t).Versions(context.Background(), Stable)
-	var le *Error
+	var le *i18n.Error
 	if !errors.As(err, &le) || le.Msg.Key != "paper.no_game" {
 		t.Fatalf("err = %v", err)
 	}
@@ -295,7 +296,7 @@ func TestPaperResolveNeverSubstitutes(t *testing.T) {
 			if err == nil {
 				t.Fatalf("got %+v", r)
 			}
-			var le *Error
+			var le *i18n.Error
 			if !errors.As(err, &le) || le.Msg.Key != "paper.unknown_version" {
 				t.Errorf("err = %v", err)
 			}

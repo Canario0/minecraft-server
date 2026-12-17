@@ -36,7 +36,11 @@ func (s *Supervisor) deliver(done chan struct{}) {
 }
 
 func (s *Supervisor) callHook(snap Snapshot) {
-	defer func() { recover() }()
+	defer func() {
+		if v := recover(); v != nil {
+			s.o.Log.Printf("the hook of a change panicked: %v", v)
+		}
+	}()
 	s.o.OnChange(snap)
 }
 
