@@ -16,6 +16,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/editor"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/settings"
 )
 
@@ -131,7 +132,7 @@ func (a *app) listSettings(ctx context.Context) error {
 	for _, it := range s.Items {
 		name := a.label(it.Key)
 		name += strings.Repeat(" ", names-utf8.RuneCountInString(name))
-		fmt.Fprintln(a.out, clean(fmt.Sprintf("%s  %-*s  %s", name, keys, it.Key, a.value(it))))
+		fmt.Fprintln(a.out, logs.Sanitize(fmt.Sprintf("%s  %-*s  %s", name, keys, it.Key, a.value(it))))
 	}
 	if !server {
 		a.say("cli.config_no_server")
@@ -149,7 +150,7 @@ func (a *app) getSetting(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(a.out, clean(it.Value))
+	fmt.Fprintln(a.out, logs.Sanitize(it.Value))
 	return nil
 }
 
@@ -165,7 +166,7 @@ func (a *app) setSetting(ctx context.Context, key, value string) error {
 			rev = s.Properties
 		}
 		err = c.SetSetting(ctx, api.SettingChange{Key: key, Value: value, Revision: rev})
-		if err == api.ErrSettingsChanged && try < conflicts {
+		if errors.Is(err, api.ErrSettingsChanged) && try < conflicts {
 			continue
 		}
 		if err != nil {
@@ -178,7 +179,7 @@ func (a *app) setSetting(ctx context.Context, key, value string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(a.out, clean(a.label(it.Key)+": "+a.value(it)))
+		fmt.Fprintln(a.out, logs.Sanitize(a.label(it.Key)+": "+a.value(it)))
 		if text := settings.Opens(it.Key, it.Value); text != "" {
 			a.warn(text)
 		}
@@ -207,7 +208,7 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 	// a folder of their own, and they are told where.
 	defer func() {
 		if edited, err := os.ReadFile(path); err == nil && !saved && !bytes.Equal(edited, []byte(f.Content)) {
-			fmt.Fprintln(a.out, clean(a.text.T("cli.config_kept", path)))
+			fmt.Fprintln(a.out, logs.Sanitize(a.text.T("cli.config_kept", path)))
 			return
 		}
 		os.RemoveAll(dir)
@@ -243,7 +244,7 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 			return nil
 		case errors.As(err, &invalid) && invalid.Code == 400:
 			for _, m := range api.Messages(err) {
-				fmt.Fprintln(a.err, clean(a.text.T("cli.error", a.text.M(m))))
+				fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.error", a.text.M(m))))
 			}
 			if !a.confirm("cli.config_again") {
 				return &exitError{code: 1}
@@ -256,7 +257,7 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 
 // warn says what is to be known of something that was done.
 func (a *app) warn(key string) {
-	fmt.Fprintln(a.err, clean(a.text.T("cli.warning", a.text.T(key))))
+	fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.warning", a.text.T(key))))
 }
 
 // runEditor opens path in the editor of the person.

@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -146,7 +147,7 @@ func (a *app) printStatus(st api.Status) {
 	}
 }
 
-func (a *app) line(text string) { fmt.Fprintln(a.out, strings.TrimRight(clean(text), " ")) }
+func (a *app) line(text string) { fmt.Fprintln(a.out, strings.TrimRight(logs.Sanitize(text), " ")) }
 
 func (a *app) players(p *api.Players) string {
 	if p == nil {

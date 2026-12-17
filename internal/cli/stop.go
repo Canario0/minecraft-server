@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -129,7 +130,7 @@ func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done 
 		}
 	}()
 	err := c.Cancel(ctx, p.id)
-	for err == api.ErrOtherOperation {
+	for errors.Is(err, api.ErrOtherOperation) {
 		select {
 		case err := <-done: // it has ended by itself
 			return end(err)
@@ -143,7 +144,7 @@ func (a *app) interrupted(ctx context.Context, c *api.Client, p *progress, done 
 	switch {
 	case err == nil:
 		a.say(cancelled)
-	case p.begun, err == api.ErrTooLate:
+	case p.begun, errors.Is(err, api.ErrTooLate):
 		a.say("cli.goes_on")
 	default:
 		a.say("cli.cancel_unknown")
@@ -201,7 +202,7 @@ func (p *progress) newLine() {
 }
 
 func (p *progress) end(err error, after string) error {
-	if err == api.ErrAlreadyStopped {
+	if errors.Is(err, api.ErrAlreadyStopped) {
 		p.newLine()
 		p.a.say("daemon.already_stopped")
 		return nil

@@ -14,6 +14,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
 
@@ -125,7 +126,7 @@ func (a *app) blocked(err error, freeFor string) error {
 // with the option freeFor, if there are old backups to delete to make room.
 func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer, freeFor string) error {
 	for _, m := range reasons {
-		fmt.Fprintln(a.err, clean(a.text.T("cli.error", a.text.M(m))))
+		fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.error", a.text.M(m))))
 	}
 	if free != nil && len(free.IDs) > 0 {
 		fmt.Fprintln(a.err, a.text.T("cli.free_hint", present.Bytes(a.text, int64(free.Bytes)), freeFor))
@@ -233,7 +234,7 @@ func (a *app) rows(items []backup.Info) {
 	for n, i := range items {
 		cells[n] = [5]string{i.ID, when(i.Created), present.KindName(a.text, i.Kind), present.Bytes(a.text, i.Size), i.GameVersion}
 		for c, text := range cells[n] {
-			cells[n][c] = clean(text)
+			cells[n][c] = logs.Sanitize(text)
 			width[c] = max(width[c], utf8.RuneCountInString(cells[n][c]))
 		}
 	}

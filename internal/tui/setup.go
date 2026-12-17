@@ -17,6 +17,9 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 )
 
+// loaderCalls is how many times the time of a status call the loader gets to answer.
+const loaderCalls = 10
+
 // onboardingScreen creates a server, one step at a time. Until the last one is confirmed the
 // service is only asked questions: nothing is downloaded or created before that.
 type onboardingScreen struct {
@@ -246,7 +249,7 @@ func (o *onboardingScreen) ask(m *model, k listKey) tea.Cmd {
 	o.lists[k] = &versionList{asking: true}
 	ctx, b, limit := m.ctx, m.b, m.t.call
 	return func() tea.Msg {
-		call, cancel := context.WithTimeout(ctx, 10*limit) // the loader is asked, through the network
+		call, cancel := context.WithTimeout(ctx, loaderCalls*limit) // the loader is asked, through the network
 		defer cancel()
 		opts, err := b.SetupOptions(call, k.loader, k.unstable)
 		return optionsMsg{k, opts, err}
@@ -281,7 +284,7 @@ func (o *onboardingScreen) fetch(m *model, k listKey) tea.Cmd {
 	l.fetching = true
 	ctx, b, limit := m.ctx, m.b, m.t.call
 	cmd := func() tea.Msg {
-		call, cancel := context.WithTimeout(ctx, 10*limit)
+		call, cancel := context.WithTimeout(ctx, loaderCalls*limit)
 		defer cancel()
 		v, err := b.SetupVersions(call, k.loader, k.unstable)
 		return versionsMsg{k, v, err}
@@ -452,10 +455,6 @@ func (o *onboardingScreen) fields(m *model) []field {
 	return all
 }
 
-// hasButtons reports whether the step has buttons: every step has the one that goes on,
-// Next or Install, first, and Back after it from the second step.
-func (o *onboardingScreen) hasButtons(m *model) bool { return true }
-
 // hasBack reports whether the step has a Back button.
 func (o *onboardingScreen) hasBack() bool { return o.step > 0 }
 
@@ -465,13 +464,11 @@ func (o *onboardingScreen) hasBack() bool { return o.step > 0 }
 func (o *onboardingScreen) focused(m *model) field {
 	all := o.fields(m)
 	switch {
-	case o.at.onButtons() && o.hasButtons(m):
-		return o.at
-	case len(all) == 0 && o.hasButtons(m):
-		o.at = field{kind: fieldInstall}
+	case o.at.onButtons():
 		return o.at
 	case len(all) == 0:
-		return field{} // what had it may come back, as a list that is being read again
+		o.at = field{kind: fieldInstall}
+		return o.at
 	}
 	i := o.slot(m, o.at)
 	if i < 0 {
@@ -952,7 +949,7 @@ func (o *onboardingScreen) chooseVersion(m *model) tea.Cmd {
 	o.planning, o.problem = &k, ""
 	ctx, b, limit := m.ctx, m.b, m.t.call
 	return func() tea.Msg {
-		call, cancel := context.WithTimeout(ctx, 10*limit)
+		call, cancel := context.WithTimeout(ctx, loaderCalls*limit)
 		defer cancel()
 		p, err := b.SetupPlan(call, k.loader, k.version, k.unstable)
 		return planMsg{k, p, err}

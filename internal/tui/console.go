@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -169,7 +170,7 @@ func (c *consoleScreen) update(m *model, msg tea.Msg) tea.Cmd {
 			return c.startAgain(m)
 		default:
 			c.blocked = true
-			if m.online() && msg.err != api.ErrInterrupted {
+			if m.online() && !errors.Is(msg.err, api.ErrInterrupted) {
 				m.fail(msg.err)
 			}
 		}

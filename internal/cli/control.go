@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -160,7 +161,7 @@ func (a *app) ask(key string, args ...any) string {
 	if f, ok := a.in.(*os.File); ok {
 		dropTyped(int(f.Fd())) // it fails only if it is not a terminal
 	}
-	fmt.Fprint(a.out, clean(a.text.T(key, args...))+" ")
+	fmt.Fprint(a.out, logs.Sanitize(a.text.T(key, args...))+" ")
 	answer, _ := a.lines().ReadString('\n')
 	return strings.TrimSpace(answer)
 }
@@ -221,7 +222,7 @@ func (a *app) cmd() *cobra.Command {
 			}
 			a.say("cli.cmd_said")
 			for _, l := range lines {
-				fmt.Fprintln(a.out, clean(l))
+				fmt.Fprintln(a.out, logs.Sanitize(l))
 			}
 			return nil
 		},

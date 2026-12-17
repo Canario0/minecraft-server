@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -236,7 +237,7 @@ func (m *model) problem(w int) (b block) {
 		return b
 	}
 	title := "tui.no_service"
-	if m.err == api.ErrPermission {
+	if errors.Is(m.err, api.ErrPermission) {
 		title = "tui.no_permission"
 	}
 	b.add(m.look.red.Render("✗ "+m.p.T(title)), "")

@@ -871,7 +871,7 @@ func (s *backupsScreen) view(m *model, w, h int) (title string, b block) {
 	s.page = max(1, listRows-2)
 	b.place(top, 0)
 	if listRows > 0 {
-		b.place(m.scrolled(s.lines(m, w), listRows, &s.scroll), 0)
+		b.place(m.scroll(s.lines(m, w), listRows, &s.scroll, true), 0)
 	}
 	if schedule != "" {
 		b.add(m.look.dim.Render(schedule))

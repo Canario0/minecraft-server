@@ -8,6 +8,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/tui"
 )
 
@@ -38,10 +39,10 @@ func (a *app) setup() *cobra.Command {
 			}
 			err = c.Setup(cmd.Context(), r, func(p api.Progress) {
 				if p.Warning.Key != "" {
-					fmt.Fprintln(a.err, clean(a.text.T("cli.warning", a.text.M(p.Warning))))
+					fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.warning", a.text.M(p.Warning))))
 				}
 				if p.Step.Key != "" {
-					fmt.Fprintln(a.out, clean(a.text.M(p.Step)))
+					fmt.Fprintln(a.out, logs.Sanitize(a.text.M(p.Step)))
 				}
 			})
 			switch {

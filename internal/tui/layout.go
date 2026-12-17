@@ -232,13 +232,10 @@ func (l look) frame(title string, b block, w, h int) block {
 	return out
 }
 
-// scrolled is the part of b that fits in h rows with its cursor in it, from *top if that
-// can be, which it changes. The first and the last rows say whether there is more above
-// or below, if there is room for them.
-func (m *model) scrolled(b block, h int, top *int) block { return m.scroll(b, h, top, true) }
-
-// scroll is scrolled, but it only goes to the cursor if follow says so: else it stays at
-// *top, and the cursor is left out if it is not seen.
+// scroll is the part of b that fits in h rows, from *top if that can be, which it changes.
+// The first and the last rows say whether there is more above or below, if there is room
+// for them. It goes to the cursor if follow says so: else it stays at *top, and the
+// cursor is left out if it is not seen.
 func (m *model) scroll(b block, h int, top *int, follow bool) block {
 	n := len(b.rows)
 	if n <= h || h <= 0 {
