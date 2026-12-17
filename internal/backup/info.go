@@ -11,11 +11,12 @@ const (
 	BeforeRestore Kind = "before-restore"
 	Manual        Kind = "manual"
 	BeforeDelete  Kind = "before-delete"
+	BeforeChange  Kind = "before-change"
 )
 
 // Temporary reports whether a backup of k is one that retention may remove; a kind that
 // is not listed here is kept for ever.
-func (k Kind) Temporary() bool { return k == Automatic || k == BeforeRestore }
+func (k Kind) Temporary() bool { return k == Automatic || k == BeforeRestore || k == BeforeChange }
 
 // Info is the record of a backup: its ficha, <ID>.json, and the last entry of its archive.
 type Info struct {

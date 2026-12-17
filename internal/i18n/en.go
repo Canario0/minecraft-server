@@ -847,6 +847,7 @@ var en = map[string]string{
 	"tui.backups.kind.before-restore": "before a restore",
 	"tui.backups.kind.manual":         "manual",
 	"tui.backups.kind.before-delete":  "before deleting the server",
+	"tui.backups.kind.before-change":  "before a change",
 	"tui.backups.verified":            "✓ verified",
 	"tui.backups.changed":             "! changed while copying",
 	"tui.backups.other":               "%s (other)",

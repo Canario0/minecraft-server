@@ -92,8 +92,9 @@ letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, 
 
 | Kind | When | Kept |
 |---|---|---|
-| `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore |
-| `before-restore` | before a restore | the newest `backups.keep` (3), counted together with automatic |
+| `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore and before-change |
+| `before-restore` | before a restore | the newest `backups.keep` (3), counted together with automatic and before-change |
+| `before-change` | before an update or upgrade | the newest `backups.keep` (3), counted together with automatic and before-restore |
 | `manual` | `backup create` | until you delete it |
 | `before-delete` | before `delete-server` | until you delete it |
 

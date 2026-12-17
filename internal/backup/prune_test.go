@@ -119,3 +119,26 @@ func TestFreeableOverManyPages(t *testing.T) {
 		t.Fatalf("%d %d", len(got), n)
 	}
 }
+
+func TestBeforeChangeIsTemporary(t *testing.T) {
+	if !BeforeChange.Temporary() {
+		t.Fatal("before-change is not temporary")
+	}
+	s := newStore(t)
+	var c []Info
+	for i := 1; i <= 4; i++ {
+		c = append(c, put(t, s, at(i, BeforeChange, "AAAAA"), 5))
+	}
+	m := put(t, s, at(5, Manual, "AAAAA"), 5)
+	if _, err := s.Prune(2); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.Page(Query{})
+	left := ids(p.Items)
+	want := []string{c[2].ID, c[3].ID, m.ID}
+	sort.Strings(want)
+	sort.Strings(left)
+	if !slices.Equal(left, want) {
+		t.Fatalf("left %v want %v", left, want)
+	}
+}
