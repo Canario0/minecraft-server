@@ -140,6 +140,9 @@ func (a *app) printStatus(st api.Status) {
 		a.line(a.text.T("cli."+st.Operation.Name+"s_in", left))
 	}
 	for _, w := range st.Warnings {
+		if w.Key == "" {
+			continue
+		}
 		a.line("! " + a.text.M(w))
 	}
 	if present.OlderVersion(st.Version, a.version) {
@@ -167,11 +170,11 @@ func (a *app) memory(st api.Status) string {
 	}
 	if st.MaxHeapBytes == 0 { // not known
 		if st.RSSBytes > 0 {
-			used += " GB"
+			used += " " + a.text.T("unit.gb")
 		}
 		return used
 	}
-	return used + " / " + present.Gigabytes(a.text, st.MaxHeapBytes) + " GB"
+	return used + " / " + present.Gigabytes(a.text, st.MaxHeapBytes) + " " + a.text.T("unit.gb")
 }
 
 // lastBackup is when the last backup was made, and when is the next one.

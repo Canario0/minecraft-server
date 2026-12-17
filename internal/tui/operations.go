@@ -99,7 +99,9 @@ func (m *model) fail(err error) {
 func (m *model) explain(err error) string {
 	var parts []string
 	for _, msg := range api.Messages(err) {
-		parts = append(parts, plain(m.p.M(msg)))
+		if msg.Key != "" {
+			parts = append(parts, plain(m.p.M(msg)))
+		}
 	}
 	return strings.Join(parts, "; ")
 }

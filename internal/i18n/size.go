@@ -25,14 +25,14 @@ func SizeOf(a string) (int64, bool) {
 func (p *Printer) Bytes(n int64) string {
 	const mb, gb = 1 << 20, 1 << 30
 	if n <= 0 {
-		return "0 MB"
+		return "0 " + p.T("unit.mb")
 	}
 	if whole := int64(math.Round(float64(n) / mb)); whole < 1024 {
 		if whole == 0 {
-			return "<1 MB"
+			return "<1 " + p.T("unit.mb")
 		}
-		return strconv.FormatInt(whole, 10) + " MB"
+		return strconv.FormatInt(whole, 10) + " " + p.T("unit.mb")
 	}
 	text := strings.TrimSuffix(strconv.FormatFloat(float64(n)/gb, 'f', 1, 64), ".0")
-	return strings.Replace(text, ".", p.T("cli.decimal"), 1) + " GB"
+	return strings.Replace(text, ".", p.T("cli.decimal"), 1) + " " + p.T("unit.gb")
 }

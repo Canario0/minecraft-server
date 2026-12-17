@@ -444,6 +444,8 @@ var en = map[string]string{
 	"cli.reason":             "Reason",
 	"cli.no_data":            "unknown",
 	"cli.decimal":            ".",
+	"unit.gb":                "GB",
+	"unit.mb":                "MB",
 
 	"cli.flag.force":     "end Minecraft at once, without saving the world. Try mcsctl stop first",
 	"cli.flag.yes":       "do not ask",

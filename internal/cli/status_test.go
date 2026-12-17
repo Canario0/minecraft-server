@@ -258,3 +258,13 @@ func TestStatusUnknownMaximum(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusSkipsAnEmptyWarning(t *testing.T) {
+	st := up("running", 0)
+	st.Warnings = []i18n.Message{{}, msg("daemon.java_updated")}
+	serve(t, place(t), &fakeBackend{status: func() api.Status { return st }})
+	_, out, _ := call("status")
+	if strings.Contains(out, "! \n") || strings.Count(out, "!") != 1 {
+		t.Errorf("%q", out)
+	}
+}

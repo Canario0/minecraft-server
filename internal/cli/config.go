@@ -202,7 +202,7 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, map[string]string{api.SettingsConfig: "config.toml", api.SettingsProperties: "server.properties"}[name])
+	path := filepath.Join(dir, api.SettingsFileName(name))
 	saved := false
 	// What the person wrote is never thrown away: unless it was saved, it stays in
 	// a folder of their own, and they are told where.

@@ -181,7 +181,7 @@ func (i Item) Check(value string, memory uint64) error {
 			return fail("config.bad_memory", i.Key)
 		}
 		if memory > 0 && !fits(value, memory) {
-			return fail("settings.too_much_memory", i.Key, value, describeBytes(memory))
+			return fail("settings.too_much_memory", i.Key, value, i18n.Size(int64(memory)))
 		}
 	}
 	if i.File == Config {
@@ -194,11 +194,4 @@ func (i Item) Check(value string, memory uint64) error {
 func fits(s string, total uint64) bool {
 	n, ok := config.MemoryBytes(s)
 	return ok && n <= total // not ok: more than a number can hold
-}
-
-func describeBytes(n uint64) string {
-	if n%(1<<30) == 0 {
-		return strconv.FormatUint(n>>30, 10) + " GB"
-	}
-	return strconv.FormatUint(n>>20, 10) + " MB"
 }

@@ -226,6 +226,11 @@ const (
 	SettingsProperties = "properties" // server.properties
 )
 
+// SettingsFileName is the name on disk of the file kind, or "" if it is not one.
+func SettingsFileName(kind string) string {
+	return map[string]string{SettingsConfig: "config.toml", SettingsProperties: "server.properties"}[kind]
+}
+
 // ErrSettingsChanged is the answer to a change of a file that is no longer the one
 // that was read.
 var ErrSettingsChanged error = Fail(http.StatusConflict, "settings.changed")

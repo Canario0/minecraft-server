@@ -363,19 +363,10 @@ func (o *onboardingScreen) list() *versionList {
 	return nil
 }
 
-// gigabytes is how many whole ones a size like 6G or 1536M has.
+// gigabytes is how many whole ones a size like 6G or 1536M has, or 0 if it is not one.
 func gigabytes(size string) int {
-	if size == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(size[:len(size)-1])
-	if err != nil {
-		return 0
-	}
-	if strings.HasSuffix(size, "M") {
-		return n >> 10
-	}
-	return n
+	n, _ := config.MemoryBytes(size)
+	return int(n >> 30)
 }
 
 // most is the top of the memory bar, in GB.

@@ -46,10 +46,11 @@ func Phase(p *i18n.Printer, st api.Status) (mark, words string) {
 
 // Server names the loader and the version of the game, ready to be shown.
 func Server(st api.Status) string {
-	return capital(logs.Sanitize(st.Loader)) + " " + logs.Sanitize(st.GameVersion)
+	return Capital(logs.Sanitize(st.Loader)) + " " + logs.Sanitize(st.GameVersion)
 }
 
-func capital(s string) string {
+// Capital puts a capital letter at the beginning of s.
+func Capital(s string) string {
 	r, n := utf8.DecodeRuneInString(s)
 	if n == 0 {
 		return s
@@ -65,9 +66,6 @@ func Gigabytes(p *i18n.Printer, n uint64) string {
 	}
 	return strings.Replace(text, ".", p.T("cli.decimal"), 1)
 }
-
-// Bytes is in i18n so that sizes in messages from the service are written the same way.
-func Bytes(p *i18n.Printer, n int64) string { return p.Bytes(n) }
 
 // Duration writes the two biggest units of d, or only one if it is under an hour. space
 // goes between each number and its unit.

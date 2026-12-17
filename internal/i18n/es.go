@@ -444,6 +444,8 @@ var es = map[string]string{
 	"cli.reason":             "Motivo",
 	"cli.no_data":            "no se sabe",
 	"cli.decimal":            ",",
+	"unit.gb":                "GB",
+	"unit.mb":                "MB",
 
 	"cli.flag.force":     "cierra Minecraft al momento, sin guardar el mundo. Prueba antes mcsctl stop",
 	"cli.flag.yes":       "no pregunta",
