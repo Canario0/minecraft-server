@@ -1,0 +1,126 @@
+package mods_test
+
+import (
+	"crypto/sha512"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Canario0/minecraft-server/internal/mods"
+	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
+)
+
+func sum(data []byte) string {
+	s := sha512.Sum512(data)
+	return hex.EncodeToString(s[:])
+}
+
+func TestScan(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) mods.Jar {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return mods.Jar{File: name, SHA512: sum(data), Size: int64(len(data))}
+	}
+
+	lithium := write("lithium.jar", modrinthtest.FabricJar("lithium", "0.14.0", "fabricloader", "minecraft"))
+	lithium.Meta = mods.Meta{ID: "lithium", Name: "lithium", Version: "0.14.0", Depends: []string{"fabricloader", "minecraft"}}
+
+	provides := write("api.jar", modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(
+		`{"id":"fabric-api","name":"Fabric API","version":"0.92.0","provides":["fabric"],"depends":{"fabricloader":">=0.15"},"entrypoints":{"main":["a.B"]}}`)}))
+	provides.Meta = mods.Meta{ID: "fabric-api", Name: "Fabric API", Version: "0.92.0", Depends: []string{"fabricloader"}, Provides: []string{"fabric"}}
+
+	plugin := write("EasyAuth.jar", modrinthtest.PluginJar("EasyAuth", "3.0", "LuckPerms"))
+	plugin.Meta = mods.Meta{ID: "EasyAuth", Name: "EasyAuth", Version: "3.0", Depends: []string{"LuckPerms"}}
+
+	paper := write("Shop.jar", modrinthtest.Zip(map[string][]byte{"paper-plugin.yml": []byte(`name: Shop
+version: 1.0
+main: a.Shop
+dependencies:
+  bootstrap:
+    Boot: {}
+  server:
+    Vault:
+      load: BEFORE
+      required: false
+    LuckPerms:
+      load: BEFORE
+`)}))
+	paper.Meta = mods.Meta{ID: "Shop", Name: "Shop", Version: "1.0", Depends: []string{"LuckPerms"}}
+
+	disabled := write("x.jar.disabled", modrinthtest.FabricJar("x", "1"))
+	disabled.Disabled = true
+	disabled.Meta = mods.Meta{ID: "x", Name: "x", Version: "1"}
+
+	notZip := write("broken.jar", []byte("not a zip"))
+
+	huge := write("huge.jar", modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(
+		`{"id":"huge","pad":"` + strings.Repeat("a", 2<<20) + `"}`)}))
+
+	big := filepath.Join(dir, "big.jar")
+	if err := os.WriteFile(big, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, mods.MaxJarSize+1); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Mkdir(filepath.Join(dir, "folder.jar"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "lithium.jar"), filepath.Join(dir, "link.jar")); err != nil {
+		t.Fatal(err)
+	}
+	write("readme.txt", []byte("hi"))
+
+	got, err := mods.Scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []mods.Jar{plugin, paper, provides, {File: "big.jar", Size: mods.MaxJarSize + 1}, notZip, huge, lithium, disabled}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Scan =\n%+v\nwant\n%+v", got, want)
+	}
+
+	if b := disabled.Base(); b != "x.jar" {
+		t.Errorf("Base = %q", b)
+	}
+	if l := provides.Label(); l != "Fabric API" {
+		t.Errorf("Label = %q", l)
+	}
+	if l := notZip.Label(); l != "broken.jar" {
+		t.Errorf("Label without meta = %q", l)
+	}
+}
+
+func TestScanKeepsTheFirstJars(t *testing.T) {
+	dir := t.TempDir()
+	for i := range mods.MaxJars + 1 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("j%03d.jar", mods.MaxJars-i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := mods.Scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != mods.MaxJars {
+		t.Fatalf("Scan kept %d jars", len(got))
+	}
+	if got[0].File != "j000.jar" || got[len(got)-1].File != "j499.jar" {
+		t.Errorf("Scan kept from %s to %s", got[0].File, got[len(got)-1].File)
+	}
+}
+
+func TestScanMissingFolder(t *testing.T) {
+	got, err := mods.Scan(filepath.Join(t.TempDir(), "mods"))
+	if got != nil || err != nil {
+		t.Errorf("Scan = %v, %v; want nil, nil", got, err)
+	}
+}
