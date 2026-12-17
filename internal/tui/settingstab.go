@@ -1291,7 +1291,11 @@ func (s *settingsScreen) text(m *model, r shownSetting) string {
 		}
 	case settings.Size:
 		if config.ValidMemory(v) {
-			v = v[:len(v)-1] + " " + m.p.T(map[byte]string{'G': "unit.gb", 'M': "unit.mb"}[v[len(v)-1]])
+			unit := "unit.mb"
+			if v[len(v)-1] == 'G' {
+				unit = "unit.gb"
+			}
+			v = v[:len(v)-1] + " " + m.p.T(unit)
 		}
 	case settings.Text:
 		return plain(v)

@@ -635,7 +635,7 @@ func (m *model) memoryStep(w int) (b block) {
 	b.add("")
 	text := m.p.T("tui.setup.memory.unknown")
 	if o.base != nil && o.base.MemoryTotal > 0 {
-		text = m.p.T("tui.setup.memory.machine", present.Gigabytes(m.p, o.base.MemoryTotal))
+		text = m.p.T("tui.setup.memory.machine", present.Gigabytes(m.p, o.base.MemoryTotal-o.base.MemoryTotal%(1<<30/10)))
 	}
 	value := strconv.Itoa(o.memory) + unit
 	for i, row := range wrap(text, max(1, w-4-width(value)-3)) {

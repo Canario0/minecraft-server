@@ -211,3 +211,17 @@ func TestOpens(t *testing.T) {
 		t.Errorf("a setting that is not there: %q", got)
 	}
 }
+
+func TestTooMuchMemoryNeverShowsTheRefusedValue(t *testing.T) {
+	it, _ := Find("server.memory")
+	err := it.Check("8G", 8<<30-1<<20)
+	var m interface{ Message() i18n.Message }
+	if !errors.As(err, &m) {
+		t.Fatalf("not refused: %v", err)
+	}
+	for _, lang := range []string{"en", "es"} {
+		if text := i18n.New(lang).M(m.Message()); strings.Contains(text, "tiene 8 GB") || strings.Contains(text, "has 8 GB") {
+			t.Errorf("%s: %q", lang, text)
+		}
+	}
+}

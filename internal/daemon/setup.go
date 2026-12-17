@@ -21,6 +21,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
+	"github.com/Canario0/minecraft-server/internal/present"
 	catalog "github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -75,14 +76,6 @@ func channel(unstable bool) loader.Channel {
 		return loader.Unstable
 	}
 	return loader.Stable
-}
-
-// title is the name of a loader for people.
-func title(name string) string {
-	if name == "" {
-		return name
-	}
-	return strings.ToUpper(name[:1]) + name[1:]
 }
 
 // loader returns the loader called name, or the first one if it is empty.
@@ -191,7 +184,7 @@ func (d *daemon) SetupOptions(ctx context.Context, name string, unstable bool) (
 		return api.SetupOptions{}, ctx.Err()
 	case err != nil:
 		d.log.Printf("cannot list the versions of %s: %s", l.Name(), english(err))
-		o.VersionsError = append([]i18n.Message{{Key: "setup.versions_failed", Args: []string{title(l.Name())}}}, api.Messages(err)...)
+		o.VersionsError = append([]i18n.Message{{Key: "setup.versions_failed", Args: []string{present.Capital(l.Name())}}}, api.Messages(err)...)
 	default:
 		o.Versions = versions[:min(len(versions), api.MaxVersions)]
 		o.MoreVersions = len(versions) > api.MaxVersions
@@ -433,7 +426,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		}
 		r.Version = versions[0]
 	}
-	step("setup.step.version", title(r.Loader), r.Version)
+	step("setup.step.version", present.Capital(r.Loader), r.Version)
 	release, err := l.Resolve(op.ctx, r.Version, channel(r.Unstable))
 	if err != nil {
 		return err

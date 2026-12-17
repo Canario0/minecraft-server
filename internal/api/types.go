@@ -228,7 +228,13 @@ const (
 
 // SettingsFileName is the name on disk of the file kind, or "" if it is not one.
 func SettingsFileName(kind string) string {
-	return map[string]string{SettingsConfig: "config.toml", SettingsProperties: "server.properties"}[kind]
+	switch kind {
+	case SettingsConfig:
+		return "config.toml"
+	case SettingsProperties:
+		return "server.properties"
+	}
+	return ""
 }
 
 // ErrSettingsChanged is the answer to a change of a file that is no longer the one
