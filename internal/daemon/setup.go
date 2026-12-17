@@ -266,7 +266,7 @@ func validate(r api.SetupRequest, loaders []string) error {
 		}
 	}
 	check(r.BackupsEvery == "" || validSetting("backups.every", r.BackupsEvery, memory), "setup.backups_every", r.BackupsEvery)
-	check(r.BackupsKeep == nil || validSetting("backups.keep_automatic", strconv.Itoa(*r.BackupsKeep), memory), "setup.backups_keep", strconv.Itoa(config.KeepMax))
+	check(r.BackupsKeep == nil || validSetting("backups.keep", strconv.Itoa(*r.BackupsKeep), memory), "setup.backups_keep", strconv.Itoa(config.KeepMax))
 	check(r.Recover || r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
 	if msgs != nil {
 		return &api.Error{Code: http.StatusBadRequest, Msgs: msgs}
@@ -548,7 +548,7 @@ func (d *daemon) createConfig(c *state.Setup) error {
 		cfg.Backups.Every = every
 	}
 	if c.BackupsKeep != nil {
-		cfg.Backups.KeepAutomatic = *c.BackupsKeep
+		cfg.Backups.Keep = *c.BackupsKeep
 	}
 	err := os.MkdirAll(filepath.Dir(d.p.Config), 0o770)
 	if err == nil {
@@ -591,8 +591,8 @@ func (d *daemon) writeChosen(c *state.Setup) (wrote bool, err error) {
 	if every, err := time.ParseDuration(c.BackupsEvery); err == nil && every != cur.Backups.Every {
 		changes["backups.every"] = config.FormatDuration(every)
 	}
-	if c.BackupsKeep != nil && *c.BackupsKeep != cur.Backups.KeepAutomatic {
-		changes["backups.keep_automatic"] = strconv.Itoa(*c.BackupsKeep)
+	if c.BackupsKeep != nil && *c.BackupsKeep != cur.Backups.Keep {
+		changes["backups.keep"] = strconv.Itoa(*c.BackupsKeep)
 	}
 	if len(changes) == 0 {
 		return false, nil

@@ -29,26 +29,18 @@ func (n *newest) has(id string) bool {
 	return slices.ContainsFunc(n.items, func(i Info) bool { return i.ID == id })
 }
 
-// Prune removes the temporary backups beyond the keepAutomatic newest automatic ones
-// and the keepBeforeChange newest before-restore ones. It never removes a permanent
-// backup, the newest valid one of all, or a protected ID; so at least one backup always
-// stays. It reads the folder twice and holds only the IDs it keeps. It returns the IDs
-// it removed, sorted.
-func (s Store) Prune(keepAutomatic, keepBeforeChange int, protect ...string) (removed []string, err error) {
-	auto := &newest{max: keepAutomatic}
-	before := &newest{max: keepBeforeChange}
+// Prune removes the temporary backups beyond the keep newest ones, of any kind. It
+// never removes a permanent backup, the newest valid one of all, or a protected ID; so
+// at least one backup always stays. It reads the folder twice and holds only the IDs it
+// keeps. It returns the IDs it removed, sorted.
+func (s Store) Prune(keep int, protect ...string) (removed []string, err error) {
+	temporary := &newest{max: keep}
 	last := &newest{max: 1}
 	err = s.each(func(c Info) error {
-		s.held(len(auto.items) + len(before.items) + len(last.items) + 1)
+		s.held(len(temporary.items) + len(last.items) + 1)
 		last.add(c)
-		if c.permanent() {
-			return nil
-		}
-		switch c.Kind {
-		case Automatic:
-			auto.add(c)
-		case BeforeRestore:
-			before.add(c)
+		if !c.permanent() {
+			temporary.add(c)
 		}
 		return nil
 	})
@@ -70,7 +62,7 @@ func (s Store) Prune(keepAutomatic, keepBeforeChange int, protect ...string) (re
 		doomed = doomed[:0]
 	}
 	walk := s.each(func(c Info) error {
-		if c.permanent() || last.has(c.ID) || auto.has(c.ID) || before.has(c.ID) || slices.Contains(protect, c.ID) {
+		if c.permanent() || last.has(c.ID) || temporary.has(c.ID) || slices.Contains(protect, c.ID) {
 			return nil
 		}
 		doomed = append(doomed, c.ID)

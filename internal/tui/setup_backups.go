@@ -26,7 +26,7 @@ type backupChoice struct {
 
 func backupsFrom(c config.Config) backupChoice {
 	b := c.Backups
-	return backupChoice{every: b.Every, everyNow: b.Every, keep: b.KeepAutomatic, keepNow: b.KeepAutomatic}
+	return backupChoice{every: b.Every, everyNow: b.Every, keep: b.Keep, keepNow: b.Keep}
 }
 
 // setEvery and setKeep take what config.toml has, without undoing a choice.

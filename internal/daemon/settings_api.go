@@ -121,10 +121,8 @@ func configValue(c config.Config, key string) string {
 		return config.FormatDuration(c.Server.WarnPlayers)
 	case "backups.every":
 		return config.FormatDuration(c.Backups.Every)
-	case "backups.keep_automatic":
-		return strconv.Itoa(c.Backups.KeepAutomatic)
-	case "backups.keep_before_change":
-		return strconv.Itoa(c.Backups.KeepBeforeChange)
+	case "backups.keep":
+		return strconv.Itoa(c.Backups.Keep)
 	case "backups.warn_players":
 		return config.FormatDuration(c.Backups.WarnPlayers)
 	case "backups.stop_server":

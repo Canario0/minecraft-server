@@ -229,7 +229,7 @@ func (o *onboardingScreen) gotConfig(msg configMsg) {
 			if every, err := time.ParseDuration(it.Value); err == nil {
 				o.backups.setEvery(every)
 			}
-		case "backups.keep_automatic":
+		case "backups.keep":
 			if keep, err := strconv.Atoi(it.Value); err == nil {
 				o.backups.setKeep(keep)
 			}

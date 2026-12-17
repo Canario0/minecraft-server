@@ -214,7 +214,7 @@ func TestNewestBySameSecond(t *testing.T) {
 	if err != nil || !ok || got.ID != newer.ID {
 		t.Fatalf("newest %v %v %v", got.ID, ok, err)
 	}
-	removed, err := s.Prune(1, 1)
+	removed, err := s.Prune(1)
 	if err != nil || !slices.Equal(removed, []string{older.ID}) {
 		t.Fatalf("removed %v %v", removed, err)
 	}
@@ -363,7 +363,7 @@ func TestKeep(t *testing.T) {
 	if err != nil || !again.Permanent || !fi1.ModTime().Equal(fi2.ModTime()) || fi2.Mode().Perm() != 0o640 {
 		t.Fatalf("again %+v %v", again, err)
 	}
-	if removed, _ := s.Prune(0, 0); len(removed) != 0 {
+	if removed, _ := s.Prune(0); len(removed) != 0 {
 		t.Fatalf("a kept backup was pruned: %v", removed)
 	}
 	if _, err := s.Keep("20261216-120000-NONEX"); key(err) != "backup.not_found" {
@@ -452,7 +452,7 @@ func TestReadErrorIsNotAbsence(t *testing.T) {
 		}
 		return fsutil.ReadRegular(path, max)
 	}
-	removed, err := s.Prune(0, 0)
+	removed, err := s.Prune(0)
 	if key(err) != "backup.cannot_read" || len(removed) != 0 {
 		t.Fatalf("prune: %v %v", removed, err)
 	}

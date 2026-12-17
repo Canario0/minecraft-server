@@ -212,7 +212,7 @@ func TestSettingsWithoutServer(t *testing.T) {
 	m.writeConfig(commented)
 	r := m.boot()
 	s := r.settings()
-	if s.Properties != "" || len(s.Items) != 11 || values(s)["ui.language"] != "en" {
+	if s.Properties != "" || len(s.Items) != 10 || values(s)["ui.language"] != "en" {
 		t.Errorf("%+v", s)
 	}
 	wantKey(t, r.set("max-players", "10"), "daemon.not_configured")
@@ -987,7 +987,7 @@ func TestBackupsDirIsSetAndRead(t *testing.T) {
 	}
 	before, _ := os.ReadFile(m.p.Config)
 	wantCode(t, r.set("backups.dir", "relative/path"), 400, "config.bad_path")
-	wantCode(t, r.set("backups.keep_automatic", "101"), 400, "settings.bad_number")
+	wantCode(t, r.set("backups.keep", "101"), 400, "settings.bad_number")
 	if after, _ := os.ReadFile(m.p.Config); string(after) != string(before) {
 		t.Errorf("a refused value changed the file:\n%s", after)
 	}

@@ -346,13 +346,13 @@ type BackupBrief struct {
 }
 
 type BackupList struct {
-	Dir           string         `json:"dir"`
-	Page          backup.Page    `json:"page"`
-	Every         time.Duration  `json:"every"` // 0 is off
-	KeepAutomatic int            `json:"keep_automatic"`
-	Next          time.Time      `json:"next,omitzero"`
-	Problem       []i18n.Message `json:"problem,omitempty"` // why a backup cannot be made now
-	Free          *FreeOffer     `json:"free,omitempty"`    // first page only: room for the automatic backup that had none
+	Dir     string         `json:"dir"`
+	Page    backup.Page    `json:"page"`
+	Every   time.Duration  `json:"every"` // 0 is off
+	Keep    int            `json:"keep"`
+	Next    time.Time      `json:"next,omitzero"`
+	Problem []i18n.Message `json:"problem,omitempty"` // why a backup cannot be made now
+	Free    *FreeOffer     `json:"free,omitempty"`    // first page only: room for the automatic backup that had none
 }
 
 // BackupPlan says whether a backup could be made now. Nothing is made to learn it.

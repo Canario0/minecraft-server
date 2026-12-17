@@ -599,7 +599,7 @@ func (d *daemon) prune(protect ...string) {
 	}
 	c := d.settings.current().Backups
 	d.storeMu.Lock()
-	removed, err := d.store(dir).Prune(c.KeepAutomatic, c.KeepBeforeChange, protect...)
+	removed, err := d.store(dir).Prune(c.Keep, protect...)
 	d.storeMu.Unlock()
 	if len(removed) > 0 {
 		d.log.Printf("old backups removed: %s", strings.Join(removed, ", "))
@@ -635,7 +635,7 @@ func (d *daemon) Backups(q backup.Query) (api.BackupList, error) {
 	_, noServer := d.manifest()
 	problem = errors.Join(noServer, problem)
 	c := d.settings.current().Backups
-	l := api.BackupList{Dir: dir, Page: page, Every: c.Every, KeepAutomatic: c.KeepAutomatic, Problem: api.Messages(problem)}
+	l := api.BackupList{Dir: dir, Page: page, Every: c.Every, Keep: c.Keep, Problem: api.Messages(problem)}
 	if next, on := d.nextBackup(d.o.now()); on && noServer == nil {
 		l.Next = next
 	}

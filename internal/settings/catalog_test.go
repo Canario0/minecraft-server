@@ -16,7 +16,7 @@ func TestCatalog(t *testing.T) {
 	}
 	want := []string{
 		"server.memory", "server.stop_timeout", "server.warn_players",
-		"backups.every", "backups.keep_automatic", "backups.keep_before_change", "backups.warn_players", "backups.stop_server",
+		"backups.every", "backups.keep", "backups.warn_players", "backups.stop_server",
 		"max-players", "white-list", "motd", "difficulty", "gamemode", "server-port", "online-mode",
 		"view-distance", "simulation-distance",
 		"ui.language", "ui.mouse",
@@ -114,7 +114,7 @@ func TestBackupsGroup(t *testing.T) {
 	if _, ok := Find("backups.dir"); ok {
 		t.Error("backups.dir is not in the catalog")
 	}
-	for _, key := range []string{"backups.keep_automatic", "backups.keep_before_change"} {
+	for _, key := range []string{"backups.keep"} {
 		for v, ok := range map[string]bool{"0": false, "1": true, "100": true, "101": false} {
 			if err := check(t, key, v); (err == nil) != ok {
 				t.Errorf("%s=%s: %v", key, v, err)

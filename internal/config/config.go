@@ -33,12 +33,11 @@ type Config struct {
 		WarnPlayers time.Duration `mapstructure:"warn_players"`
 	} `mapstructure:"server"`
 	Backups struct {
-		Every            time.Duration `mapstructure:"every"`
-		KeepAutomatic    int           `mapstructure:"keep_automatic"`
-		KeepBeforeChange int           `mapstructure:"keep_before_change"`
-		WarnPlayers      time.Duration `mapstructure:"warn_players"`
-		StopServer       bool          `mapstructure:"stop_server"`
-		Dir              string        `mapstructure:"dir"`
+		Every       time.Duration `mapstructure:"every"`
+		Keep        int           `mapstructure:"keep"`
+		WarnPlayers time.Duration `mapstructure:"warn_players"`
+		StopServer  bool          `mapstructure:"stop_server"`
+		Dir         string        `mapstructure:"dir"`
 	} `mapstructure:"backups"`
 	Updates struct {
 		Mode       string        `mapstructure:"mode"`
@@ -85,8 +84,7 @@ func Default() Config {
 	c.Server.StopTimeout = time.Minute
 	c.Server.WarnPlayers = 10 * time.Second
 	c.Backups.Every = 24 * time.Hour
-	c.Backups.KeepAutomatic = 3
-	c.Backups.KeepBeforeChange = 3
+	c.Backups.Keep = 3
 	c.Backups.WarnPlayers = 30 * time.Second
 	c.Backups.Dir = "/var/lib/mcsctl/backups"
 	c.Updates.Mode = "notify"
@@ -215,8 +213,7 @@ func validate(c Config) error {
 		v        int
 		min, max int // max 0: no limit
 	}{
-		{"backups.keep_automatic", c.Backups.KeepAutomatic, 1, KeepMax},
-		{"backups.keep_before_change", c.Backups.KeepBeforeChange, 1, KeepMax},
+		{"backups.keep", c.Backups.Keep, 1, KeepMax},
 		{"logs.keep_days", c.Logs.KeepDays, 0, 0}, // 0 disables log cleanup
 	} {
 		switch {
@@ -321,9 +318,8 @@ warn_players = %s
 [backups]
 # Automatic backups: "0s" turns them off.
 every = %s
-# How many automatic backups are kept, and how many of those made before a change.
-keep_automatic = %d
-keep_before_change = %d
+# How many temporary backups are kept, of every kind together.
+keep = %d
 # Before an automatic backup, if somebody is playing. "0s" does not warn.
 warn_players = %s
 # Stop the server for an automatic backup, instead of backing it up while it runs.
@@ -337,7 +333,7 @@ language = %s # auto, en, es
 mouse = %t
 `,
 		tomlString(c.Server.Memory), tomlString(FormatDuration(c.Server.StopTimeout)), tomlString(FormatDuration(c.Server.WarnPlayers)),
-		tomlString(FormatDuration(c.Backups.Every)), c.Backups.KeepAutomatic, c.Backups.KeepBeforeChange,
+		tomlString(FormatDuration(c.Backups.Every)), c.Backups.Keep,
 		tomlString(FormatDuration(c.Backups.WarnPlayers)), c.Backups.StopServer,
 		backupsDir(c.Backups.Dir),
 		tomlString(c.UI.Language), c.UI.Mouse)

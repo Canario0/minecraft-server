@@ -617,7 +617,7 @@ func TestRestoreProtectsItsBackup(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	c := m.clock()
-	m.writeConfig("[backups]\nkeep_before_change = 1\n")
+	m.writeConfig("[backups]\nkeep = 1\n")
 	m.install()
 	m.world("backup", "Ana")
 	m.saveState(stoppedNow(t))
@@ -1046,4 +1046,28 @@ func TestRestoreRefusesAnUnwritableFolderBeforeStopping(t *testing.T) {
 		t.Errorf("it was stopped: %+v", st)
 	}
 	m.wantTold("[Server] A backup of the world begins now", "save-off", "save-all flush", "save-on", "[Server] The backup of the world is done")
+}
+
+func TestRestorePrunesTemporariesTogether(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c := m.clock()
+	m.writeConfig("[backups]\nkeep = 2\n")
+	m.install()
+	m.world("backup", "Ana")
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	older := r.made(api.BackupRequest{Temp: true})
+	c.tick()
+	newer := r.made(api.BackupRequest{Temp: true})
+	c.tick()
+	_, err := r.restore(api.RestoreRequest{Backup: newer})
+	must(t, err)
+	var got []string
+	for _, b := range r.backups().Page.Items {
+		got = append(got, b.ID)
+	}
+	if len(got) != 2 || got[1] != newer || slices.Contains(got, older) {
+		t.Errorf("backups %q, newer %s, older %s", got, newer, older)
+	}
 }

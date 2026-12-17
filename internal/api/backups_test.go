@@ -50,7 +50,7 @@ const (
 func TestBackupsRoundTrip(t *testing.T) {
 	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	want := BackupList{
-		Dir: "/srv/backups", Every: 24 * time.Hour, KeepAutomatic: 3, Next: at.Add(time.Hour),
+		Dir: "/srv/backups", Every: 24 * time.Hour, Keep: 3, Next: at.Add(time.Hour),
 		Page: backup.Page{Items: []backup.Info{{ID: anID, Created: at, Kind: backup.Manual, Permanent: true, Size: 7}}, More: true,
 			Totals: backup.Totals{Permanent: backup.Group{Count: 1, Bytes: 7}}},
 		Problem: []i18n.Message{{Key: "backup.dir_missing", Args: []string{"/srv/backups"}}},

@@ -92,8 +92,8 @@ letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, 
 
 | Kind | When | Kept |
 |---|---|---|
-| `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep_automatic` (3) |
-| `before-restore` | before a restore | the newest `backups.keep_before_change` (3) |
+| `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore |
+| `before-restore` | before a restore | the newest `backups.keep` (3), counted together with automatic |
 | `manual` | `backup create` | until you delete it |
 | `before-delete` | before `delete-server` | until you delete it |
 
@@ -330,8 +330,7 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `view-distance` | View distance (chunks) | `10` | 3 to 32 | restart |
 | `simulation-distance` | Simulation distance (chunks) | `10` | 3 to 32 | restart |
 | `backups.every` | Backup every | `24h` | `0s` turns automatic backups off | |
-| `backups.keep_automatic` | Automatic ones kept | `3` | 1 to 100 | |
-| `backups.keep_before_change` | Kept before a change | `3` | 1 to 100 | |
+| `backups.keep` | Temporary backups kept | `3` | 1 to 100 | |
 | `backups.warn_players` | Warn players before a backup | `30s` | `0s` does not warn | |
 | `backups.stop_server` | Stop the server for automatic backups | `false` | `true` or `false` | |
 | `ui.language` | Language | `auto` | `auto`, `en`, `es` | |

@@ -160,7 +160,7 @@ func Schedule(p *i18n.Printer, l api.BackupList, now time.Time) string {
 	if l.Every == 0 {
 		return p.T("tui.backups.off")
 	}
-	parts := []string{p.T("tui.backups.every", Duration(l.Every, " ")), p.T("tui.backups.keeps", strconv.Itoa(l.KeepAutomatic))}
+	parts := []string{p.T("tui.backups.every", Duration(l.Every, " ")), p.T("tui.backups.keeps", strconv.Itoa(l.Keep))}
 	if left := l.Next.Sub(now); !l.Next.IsZero() && left > 0 {
 		parts = append(parts, p.T("tui.backups.next", Duration(left, " ")))
 	}

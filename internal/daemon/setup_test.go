@@ -143,7 +143,7 @@ func TestSetupAfterADeleteUsesTheMemory(t *testing.T) {
 // touching the rest of the file; what it does not choose stays.
 func TestSetupChoosesInExistingConfig(t *testing.T) {
 	t.Parallel()
-	const text = "# mine\n[server]\nmemory = \"1G\"\n\n[backups]\nevery = \"12h\" # twice a day\nkeep_automatic = 7\n"
+	const text = "# mine\n[server]\nmemory = \"1G\"\n\n[backups]\nevery = \"12h\" # twice a day\nkeep = 7\n"
 	keep := 5
 	for _, tt := range []struct {
 		name string
@@ -152,7 +152,7 @@ func TestSetupChoosesInExistingConfig(t *testing.T) {
 		heap uint64
 	}{
 		{"everything", func(r *api.SetupRequest) { r.BackupsEvery, r.BackupsKeep = "6h", &keep },
-			"# mine\n[server]\nmemory = \"768M\"\n\n[backups]\nevery = \"6h\" # twice a day\nkeep_automatic = 5\n", 768 << 20},
+			"# mine\n[server]\nmemory = \"768M\"\n\n[backups]\nevery = \"6h\" # twice a day\nkeep = 5\n", 768 << 20},
 		{"nothing", func(r *api.SetupRequest) { r.Memory = "" }, text, 1 << 30},
 		{"same", func(r *api.SetupRequest) { r.Memory, r.BackupsEvery = "1G", "12h" }, text, 1 << 30},
 	} {
@@ -267,8 +267,8 @@ func TestSetupWritesBackupChoices(t *testing.T) {
 		wantKp int
 	}{
 		{"chosen", "12h", &five, 12 * time.Hour, 5},
-		{"off", "0s", nil, 0, config.Default().Backups.KeepAutomatic},
-		{"default", "", nil, config.Default().Backups.Every, config.Default().Backups.KeepAutomatic},
+		{"off", "0s", nil, 0, config.Default().Backups.Keep},
+		{"default", "", nil, config.Default().Backups.Every, config.Default().Backups.Keep},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -279,8 +279,8 @@ func TestSetupWritesBackupChoices(t *testing.T) {
 			_, err := r.setup(req)
 			must(t, err)
 			c, _, err := config.Load(m.p.Config)
-			if err != nil || c.Backups.Every != tt.wantEv || c.Backups.KeepAutomatic != tt.wantKp {
-				t.Errorf("%v %d, %v", c.Backups.Every, c.Backups.KeepAutomatic, err)
+			if err != nil || c.Backups.Every != tt.wantEv || c.Backups.Keep != tt.wantKp {
+				t.Errorf("%v %d, %v", c.Backups.Every, c.Backups.Keep, err)
 			}
 		})
 	}
@@ -331,7 +331,7 @@ func TestSetupCutKeepsBackupChoices(t *testing.T) {
 	})
 	m.boot()
 	c, _, err := config.Load(m.p.Config)
-	if err != nil || c.Server.Memory != "3G" || c.Backups.Every != 6*time.Hour || c.Backups.KeepAutomatic != 9 {
+	if err != nil || c.Server.Memory != "3G" || c.Backups.Every != 6*time.Hour || c.Backups.Keep != 9 {
 		t.Errorf("%+v, %v", c.Backups, err)
 	}
 }

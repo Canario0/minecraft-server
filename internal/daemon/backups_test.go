@@ -852,7 +852,7 @@ func TestRetentionAfterABackup(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	c := m.clock()
-	m.writeConfig("[backups]\nkeep_automatic = 2\n")
+	m.writeConfig("[backups]\nkeep = 2\n")
 	r := m.stoppedServer()
 	manual := r.made(api.BackupRequest{})
 	var temps []string

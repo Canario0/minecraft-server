@@ -11,7 +11,7 @@ import (
 func TestLoadStrict(t *testing.T) {
 	tests := []struct{ name, body, want string }{
 		{"fractional integer", "[logs]\nkeep_days = 0.5\n", "logs.keep_days"},
-		{"fractional keep", "[backups]\nkeep_automatic = 2.5\n", "backups.keep_automatic"},
+		{"fractional keep", "[backups]\nkeep = 2.5\n", "backups.keep"},
 		{"bare number duration", "[server]\nstop_timeout = 300\n", "server.stop_timeout"},
 		{"duration without unit", "[server]\nstop_timeout = \"300\"\n", "server.stop_timeout"},
 		{"relative backup dir", "[backups]\ndir = \"backups\"\n", "backups.dir"},

@@ -69,8 +69,7 @@ var Catalog = []Item{
 
 	// backups.dir is not here: moving the folder needs sudo, so it is changed with config set or config edit.
 	{Key: "backups.every", File: Config, Group: Backups, Kind: Duration},
-	{Key: "backups.keep_automatic", File: Config, Group: Backups, Kind: Int, Min: 1, Max: config.KeepMax},
-	{Key: "backups.keep_before_change", File: Config, Group: Backups, Kind: Int, Min: 1, Max: config.KeepMax},
+	{Key: "backups.keep", File: Config, Group: Backups, Kind: Int, Min: 1, Max: config.KeepMax},
 	{Key: "backups.warn_players", File: Config, Group: Backups, Kind: Duration},
 	{Key: "backups.stop_server", File: Config, Group: Backups, Kind: Bool},
 

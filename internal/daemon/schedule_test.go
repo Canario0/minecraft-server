@@ -298,7 +298,7 @@ func TestRetentionKeepsAutomatic(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	c, _ := m.scheduled()
-	m.writeConfig("[backups]\nkeep_automatic = 3\n")
+	m.writeConfig("[backups]\nkeep = 3\n")
 	m.install()
 	m.lastAutomatic(m.o.now().Add(-25 * time.Hour))
 	r := m.boot()

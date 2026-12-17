@@ -92,7 +92,7 @@ func (s *service) Backups(_ context.Context, q backup.Query) (api.BackupList, er
 	if limit <= 0 {
 		limit = backup.MaxPage
 	}
-	list := api.BackupList{Dir: "/var/lib/mcsctl/backups", Every: f.every, KeepAutomatic: f.keep, Problem: f.problem}
+	list := api.BackupList{Dir: "/var/lib/mcsctl/backups", Every: f.every, Keep: f.keep, Problem: f.problem}
 	if q.Before == "" && q.After == "" {
 		list.Free = f.free
 	}
@@ -201,7 +201,7 @@ func TestBackupsTab80x24(t *testing.T) {
 	typical(s)
 	r := inBackups(t, s, "en", 80, 24)
 	r.shows("Backups · /var/lib/mcsctl/backups", "Temporary", "deleted by themselves · 821 MB", "Permanent", "only you delete them · 401 MB",
-		"automatic", "412 MB", "manual", "26.2 (other)", "✓ verified", "Every 1 d · 3 automatic kept")
+		"automatic", "412 MB", "manual", "26.2 (other)", "✓ verified", "Every 1 d · 3 temporary kept")
 	rows := strings.Split(r.text(), "\n")
 	if tabs := rows[0]; !strings.Contains(tabs, "3 Backups") || !strings.Contains(tabs, "4 Settings") {
 		t.Errorf("the tabs: %q", tabs)

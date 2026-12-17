@@ -1254,7 +1254,7 @@ func TestOnboardingStartsFromTheConfig(t *testing.T) {
 	for _, change := range []bool{false, true} {
 		s := newSetupService()
 		s.settings(func(f *settingsFake) {
-			f.item("server.memory").Value, f.item("backups.every").Value, f.item("backups.keep_automatic").Value = "6G", "12h", "7"
+			f.item("server.memory").Value, f.item("backups.every").Value, f.item("backups.keep").Value = "6G", "12h", "7"
 		})
 		r := newRig(t, s, "en", 80, 24)
 		r.until("the settings", func() bool { return r.m.ob != nil && r.m.ob.memNow == "6G" })
@@ -1290,7 +1290,7 @@ func TestOnboardingKeepsAnOddConfig(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	s.settings(func(f *settingsFake) {
-		f.item("backups.every").Value, f.item("backups.keep_automatic").Value = "5h", "50"
+		f.item("backups.every").Value, f.item("backups.keep").Value = "5h", "50"
 	})
 	r := newRig(t, s, "en", 80, 24)
 	r.until("the settings", func() bool { return r.m.ob != nil && r.m.ob.backups.everyNow == 5*time.Hour })

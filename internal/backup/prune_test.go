@@ -6,53 +6,43 @@ import (
 	"testing"
 )
 
-func TestPruneNeverDeletes(t *testing.T) {
+func TestPruneCountsTemporariesTogether(t *testing.T) {
 	s := newStore(t)
-	a := []Info{put(t, s, at(1, Automatic, "AAAAA"), 5), put(t, s, at(2, Automatic, "AAAAA"), 5), put(t, s, at(3, Automatic, "AAAAA"), 5)}
-	r := []Info{put(t, s, at(4, BeforeRestore, "AAAAA"), 5), put(t, s, at(5, BeforeRestore, "AAAAA"), 5), put(t, s, at(6, BeforeRestore, "AAAAA"), 5)}
-	m1 := put(t, s, at(7, Manual, "AAAAA"), 5)
-	m2 := put(t, s, at(8, Manual, "AAAAA"), 5)
-	d := put(t, s, at(9, BeforeDelete, "AAAAA"), 5)
-	protected := a[0].ID // the oldest automatic
-	removed, err := s.Prune(1, 1, protected)
+	a1 := put(t, s, at(1, Automatic, "AAAAA"), 5)
+	r1 := put(t, s, at(2, BeforeRestore, "AAAAA"), 5)
+	a2 := put(t, s, at(3, Automatic, "AAAAA"), 5)
+	r2 := put(t, s, at(4, BeforeRestore, "AAAAA"), 5)
+	m1 := put(t, s, at(5, Manual, "AAAAA"), 5)
+	d := put(t, s, at(6, BeforeDelete, "AAAAA"), 5)
+	removed, err := s.Prune(2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Kept: newest automatic, newest before-restore, permanents, the protected one.
-	want := []string{a[1].ID, r[0].ID, r[1].ID}
+	want := []string{a1.ID, r1.ID}
 	sort.Strings(want)
 	if !slices.Equal(removed, want) {
 		t.Fatalf("removed %v want %v", removed, want)
 	}
 	p, _ := s.Page(Query{})
 	left := ids(p.Items)
-	for _, i := range []Info{a[0], a[2], r[2], m1, m2, d} {
+	for _, i := range []Info{a2, r2, m1, d} {
 		if !slices.Contains(left, i.ID) {
 			t.Errorf("%s gone", i.ID)
 		}
 	}
-	if len(left) != 6 {
-		t.Fatalf("left %v", left)
-	}
 }
 
-func TestPruneKeepsTheNewestEvenOfAFullGroup(t *testing.T) {
+func TestPruneNeverRemovesTheProtectedOne(t *testing.T) {
 	s := newStore(t)
-	r1 := put(t, s, at(1, BeforeRestore, "AAAAA"), 5)
-	a1 := put(t, s, at(2, Automatic, "AAAAA"), 5)
-	r2 := put(t, s, at(3, BeforeRestore, "AAAAA"), 5) // newest of all, in a full group
-	removed, err := s.Prune(1, 0)
-	if err != nil {
-		t.Fatal(err)
+	old := put(t, s, at(1, Automatic, "AAAAA"), 5)
+	put(t, s, at(2, BeforeRestore, "AAAAA"), 5)
+	put(t, s, at(3, Automatic, "AAAAA"), 5)
+	put(t, s, at(4, BeforeRestore, "AAAAA"), 5)
+	removed, err := s.Prune(1, old.ID)
+	if err != nil || len(removed) != 2 || slices.Contains(removed, old.ID) {
+		t.Fatalf("removed %v %v", removed, err)
 	}
-	_ = r1
-	if !slices.Equal(removed, []string{r1.ID}) {
-		t.Fatalf("removed %v", removed)
-	}
-	if _, err := s.Get(r2.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Get(a1.ID); err != nil {
+	if _, err := s.Get(old.ID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -60,14 +50,14 @@ func TestPruneKeepsTheNewestEvenOfAFullGroup(t *testing.T) {
 func TestPruneKeepsTheLastValid(t *testing.T) {
 	s := newStore(t)
 	a := put(t, s, at(1, Automatic, "AAAAA"), 5)
-	if removed, err := s.Prune(0, 0); err != nil || len(removed) != 0 {
+	if removed, err := s.Prune(0); err != nil || len(removed) != 0 {
 		t.Fatalf("%v %v", removed, err)
 	}
 	// A newer archive without ficha is not a valid backup.
 	if err := writeFile(s.Path(at(5, Automatic, "BBBBB").ID), "x"); err != nil {
 		t.Fatal(err)
 	}
-	if removed, err := s.Prune(0, 0); err != nil || len(removed) != 0 {
+	if removed, err := s.Prune(0); err != nil || len(removed) != 0 {
 		t.Fatalf("with orphan: %v %v", removed, err)
 	}
 	if _, err := s.Get(a.ID); err != nil {
@@ -86,11 +76,11 @@ func TestPruneIsBounded(t *testing.T) {
 	}
 	most := 0
 	s.Held = func(n int) { most = max(most, n) }
-	removed, err := s.Prune(3, 3, at(0, BeforeRestore, "AAAAA").ID)
-	if err != nil || len(removed) != 600-3-3-1 { // the protected one is one of the oldest
+	removed, err := s.Prune(6, at(0, BeforeRestore, "AAAAA").ID)
+	if err != nil || len(removed) != 600-6-1 { // the protected one is one of the oldest
 		t.Fatalf("removed %d, %v", len(removed), err)
 	}
-	if most == 0 || most > 3+3+2 {
+	if most == 0 || most > 6+2 {
 		t.Fatalf("held %d at once", most)
 	}
 }
