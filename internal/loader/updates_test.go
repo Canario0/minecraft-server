@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -13,13 +14,19 @@ import (
 )
 
 // serveLoaders makes the fake list these stable Fabric loaders, newest first.
-func (f *fake) serveLoaders(versions ...string) {
+// It returns how many times the list was asked for.
+func (f *fake) serveLoaders(versions ...string) *atomic.Int32 {
 	var list []map[string]any
 	for _, v := range versions {
 		list = append(list, map[string]any{"version": v, "stable": true})
 	}
 	data, _ := json.Marshal(list)
-	f.overrides["/v2/versions/loader"] = func(w http.ResponseWriter, r *http.Request) { w.Write(data) }
+	var asked atomic.Int32
+	f.overrides["/v2/versions/loader"] = func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Write(data)
+	}
+	return &asked
 }
 
 // serve262 makes the fake serve 26.2 with the documents of 26.3.
@@ -44,14 +51,19 @@ func (f *fake) serve262() {
 // fabricKeeps makes the fake answer for loader on game: 200 with that loader,
 // or the status.
 func (f *fake) fabricKeeps(game, loader string, status int) {
+	f.fabricAnswers(game, loader, loader, status)
+}
+
+// fabricAnswers is fabricKeeps naming named in the answer.
+func (f *fake) fabricAnswers(game, loader, named string, status int) {
 	f.overrides["/v2/versions/loader/"+game+"/"+loader] = func(w http.ResponseWriter, r *http.Request) {
 		if status != http.StatusOK {
 			w.WriteHeader(status)
 			w.Write([]byte("no loader version found for " + loader))
 			return
 		}
-		w.Write([]byte(`{"loader": {"separator": ".", "build": 1, "maven": "net.fabricmc:fabric-loader:` + loader +
-			`", "version": "` + loader + `", "stable": true}, "intermediary": {}, "launcherMeta": {}}`))
+		w.Write([]byte(`{"loader": {"separator": ".", "build": 1, "maven": "net.fabricmc:fabric-loader:` + named +
+			`", "version": "` + named + `", "stable": true}, "intermediary": {}, "launcherMeta": {}}`))
 	}
 }
 
@@ -79,7 +91,7 @@ func TestFabricLoaderUpdate(t *testing.T) {
 		want      bool
 	}{{"0.20.1", true}, {"0.20.2", false}, {"0.19.9", false}} {
 		f := newFake(t)
-		f.serveLoaders("0.20.2", "0.20.1")
+		asked := f.serveLoaders("0.20.2", "0.20.1")
 		c, l := loaderOf(t, f, "fabric")
 		m := instance.Manifest{Loader: "fabric", GameVersion: "26.3", LoaderVersion: tt.installed}
 		r, ok, err := c.LoaderUpdate(context.Background(), l, m)
@@ -88,6 +100,9 @@ func TestFabricLoaderUpdate(t *testing.T) {
 		}
 		if ok && (r.Build != "0.20.2" || r.Game != "26.3") {
 			t.Errorf("%s: got %+v", tt.installed, r)
+		}
+		if n := asked.Load(); n != 1 {
+			t.Errorf("%s: asked for the loaders %d times", tt.installed, n)
 		}
 	}
 }
@@ -151,7 +166,11 @@ func TestOlder(t *testing.T) {
 	for _, tt := range []struct {
 		game, target string
 		want         bool
-	}{{"26.3", "26.2", true}, {"26.3", "26.4", false}, {"26.1", "26.4", true}} {
+	}{
+		{"26.3", "26.2", true}, {"26.3", "26.4", false}, {"26.3", "26.3", false},
+		{"26.1", "26.2", false}, // installed not listed
+		{"26.3", "26.0", false}, // target not listed
+	} {
 		if got := Older(tt.game, tt.target, offered); got != tt.want {
 			t.Errorf("Older(%s, %s) = %v, want %v", tt.game, tt.target, got, tt.want)
 		}
@@ -160,13 +179,14 @@ func TestOlder(t *testing.T) {
 
 func TestResolveChange(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		loader string
-		setup  func(*fake)
-		ch     Channel
-		down   bool
-		build  string
-		err    string
+		name      string
+		loader    string
+		installed string // Fabric's, if not 0.20.1
+		setup     func(*fake)
+		ch        Channel
+		down      bool
+		build     string
+		err       string
 	}{
 		{name: "fabric keeps a loader that serves", loader: "fabric", down: true, build: "0.20.1",
 			setup: func(f *fake) { f.fabricKeeps("26.2", "0.20.1", http.StatusOK) }},
@@ -176,6 +196,12 @@ func TestResolveChange(t *testing.T) {
 			setup: func(f *fake) { f.fabricKeeps("26.2", "0.20.1", http.StatusBadRequest) }},
 		{name: "fabric going up takes the newest", loader: "fabric", build: "0.20.2",
 			setup: func(f *fake) { f.fabricKeeps("26.2", "0.20.1", http.StatusOK) }},
+		{name: "fabric 200 naming another loader takes the newest", loader: "fabric", down: true, build: "0.20.2",
+			setup: func(f *fake) { f.fabricAnswers("26.2", "0.20.1", "0.19.0", http.StatusOK) }},
+		{name: "fabric without a loader takes the newest", loader: "fabric", installed: "-", down: true, build: "0.20.2",
+			setup: func(f *fake) {}},
+		{name: "fabric with a bad loader takes the newest", loader: "fabric", installed: "0..1", down: true, build: "0.20.2",
+			setup: func(f *fake) {}},
 		{name: "fabric 503 is an error", loader: "fabric", down: true, err: "fetch.http_status",
 			setup: func(f *fake) { f.fabricKeeps("26.2", "0.20.1", http.StatusServiceUnavailable) }},
 		{name: "paper down takes STABLE", loader: "paper", down: true, ch: Unstable, build: "120",
@@ -192,6 +218,13 @@ func TestResolveChange(t *testing.T) {
 			tt.setup(f)
 			c, l := loaderOf(t, f, tt.loader)
 			installed := map[string]string{"fabric": "0.20.1", "paper": "130"}[tt.loader]
+			switch tt.installed {
+			case "":
+			case "-":
+				installed = ""
+			default:
+				installed = tt.installed
+			}
 			m := instance.Manifest{Loader: tt.loader, GameVersion: "26.3", LoaderVersion: installed}
 			r, err := c.ResolveChange(context.Background(), l, m, "26.2", tt.ch, tt.down)
 			if tt.err != "" {
@@ -203,6 +236,11 @@ func TestResolveChange(t *testing.T) {
 			}
 			if tt.loader == "fabric" && !strings.Contains(r.Files[0].URL, "/26.2/"+tt.build+"/") {
 				t.Errorf("launcher from %s, want loader %s", r.Files[0].URL, tt.build)
+			}
+			if tt.installed != "" {
+				if got := f.requested("/v2/versions/loader/26.2/"); len(got) != 0 {
+					t.Errorf("asked Fabric Meta %v", got)
+				}
 			}
 		})
 	}

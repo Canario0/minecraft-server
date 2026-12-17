@@ -231,11 +231,19 @@ func (l paper) resolve(ctx context.Context, game string, ch, builds Channel) (Re
 	}, nil
 }
 
-// newer says whether build has a greater number than installed.
-func (paper) newer(_ context.Context, installed, build string) (bool, error) {
-	i, err1 := strconv.Atoi(installed)
-	b, err2 := strconv.Atoi(build)
-	return err1 == nil && err2 == nil && b > i, nil
+// update resolves the game of m if the build to install has a greater number
+// than the installed one.
+func (l paper) update(ctx context.Context, m instance.Manifest, ch Channel) (Release, bool, error) {
+	r, err := l.Resolve(ctx, m.GameVersion, ch)
+	if err != nil {
+		return Release{}, false, err
+	}
+	i, err1 := strconv.Atoi(m.LoaderVersion)
+	b, err2 := strconv.Atoi(r.Build)
+	if err1 != nil || err2 != nil || b <= i {
+		return Release{}, false, nil
+	}
+	return r, true, nil
 }
 
 func (paper) Manifest(r Release, sums map[string]string) instance.Manifest {

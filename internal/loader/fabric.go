@@ -71,6 +71,9 @@ func (l fabric) resolve(ctx context.Context, game string, ch Channel, loader str
 	if !instance.ValidVersion(game) {
 		return Release{}, fail("loader.bad_version", game)
 	}
+	if loader != "" && !instance.ValidVersion(loader) {
+		return Release{}, fail("loader.bad_version", loader)
+	}
 	games, err := l.versions(ctx, "game")
 	if err != nil {
 		return Release{}, err
@@ -139,18 +142,26 @@ func (l fabric) serves(ctx context.Context, game, loader string) (bool, error) {
 	return err == nil && info.Loader.Version == loader, err
 }
 
-// newer says whether build comes before installed in Fabric's list of loaders,
-// which has the newest first. It is false if installed is not in the list.
-func (l fabric) newer(ctx context.Context, installed, build string) (bool, error) {
+// update resolves the game of m with the newest stable loader if that comes
+// before the installed one in Fabric's list, which has the newest first. There
+// is none if the installed one is not in the list.
+func (l fabric) update(ctx context.Context, m instance.Manifest, ch Channel) (Release, bool, error) {
 	list, err := l.versions(ctx, "loader")
 	if err != nil {
-		return false, err
+		return Release{}, false, err
+	}
+	newest, ok := newestStable(list)
+	if !ok {
+		return Release{}, false, fail("fabric.no_stable", "loader")
 	}
 	at := func(v string) int {
 		return slices.IndexFunc(list, func(f fabricVersion) bool { return f.Version == v })
 	}
-	i, b := at(installed), at(build)
-	return i >= 0 && b >= 0 && b < i, nil
+	if i := at(m.LoaderVersion); i < 0 || at(newest) >= i {
+		return Release{}, false, nil
+	}
+	r, err := l.resolve(ctx, m.GameVersion, ch, newest)
+	return r, err == nil, err
 }
 
 func (fabric) Manifest(r Release, sums map[string]string) instance.Manifest {
