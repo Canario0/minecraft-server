@@ -50,6 +50,8 @@ type State struct {
 	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
 	Updates         Updates   `json:"updates,omitzero"`
 	Change          *Change   `json:"change,omitempty"` // of the game, loader or mods, in progress
+	// Took is how long the last operation of each kind that went well took, by its name.
+	Took map[string]time.Duration `json:"took,omitempty"`
 }
 
 // Deletion is a deletion of the server that has begun to move its files, so that a cut
@@ -176,6 +178,7 @@ func (s State) clone() State {
 		s.Launched = &l
 	}
 	s.Requested = maps.Clone(s.Requested)
+	s.Took = maps.Clone(s.Took)
 	s.BackupsMarked = slices.Clone(s.BackupsMarked)
 	if s.PendingSetup != nil {
 		c := *s.PendingSetup

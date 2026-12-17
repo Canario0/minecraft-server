@@ -365,7 +365,7 @@ func (d *daemon) useConsole(ctx context.Context, person bool) error {
 		case d.handing.Load():
 			return supervisor.ErrHandingOver
 		case person && d.backingUp.Load():
-			return api.Fail(http.StatusConflict, "daemon.busy_backup")
+			return d.busy(opBackup)
 		}
 		return nil
 	})

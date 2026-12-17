@@ -231,7 +231,7 @@ func TestNoCheckDuringAChange(t *testing.T) {
 		op, err := r.d.ops.begin(name, asker{})
 		must(t, err)
 		_, err = r.CheckUpdates(t.Context())
-		wantKey(t, err, "daemon.busy_"+name)
+		wantKey(t, err, busyKeys(name)...)
 		r.d.ops.end(op)
 	}
 	if hits := s.Hits(); len(hits) != 0 {

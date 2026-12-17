@@ -149,7 +149,8 @@ func TestEveryZeroIsOff(t *testing.T) {
 func TestBusyWaits(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	c, l := m.scheduled()
+	c, _ := m.scheduled()
+	m.shortWaits()
 	newGame(t, m, "Ana")
 	m.writeConfig("[server]\nwarn_players = \"" + forEver + "\"\n[backups]\nwarn_players = \"0s\"\n")
 	m.lastAutomatic(m.o.now())
@@ -159,7 +160,7 @@ func TestBusyWaits(t *testing.T) {
 	done := r.asks(opRestart, api.StopOptions{ID: "r-1"})
 	warning(t, r)
 	c.add(25 * time.Hour)
-	l.wait()
+	r.waitsFor("automatic backup", opRestart)
 	r.wantAutomatic(0)
 	if op := r.status().Operation; op == nil || op.Name != opRestart {
 		t.Fatalf("%+v", op)
@@ -586,6 +587,7 @@ func withScheduledChecks(t *testing.T, set func(s *state.State, now time.Time)) 
 	m := newMachine(t)
 	s := m.modrinth(lithium1, lithium2)
 	c, l := m.scheduled()
+	m.shortWaits()
 	m.install()
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
 	m.saveState(func(st *state.State) {
@@ -685,15 +687,17 @@ func TestCheckRetriesAfterAnHour(t *testing.T) {
 	eventually(t, "the failure goes", func() bool { return r.d.state.Get().Updates.CheckFailed == nil })
 }
 
-// While a change of the server is in progress the look waits: nothing is asked or saved.
+// While a change of the server is in progress the look waits: nothing is asked or saved
+// until it ends.
 func TestBusyCheckStaysDue(t *testing.T) {
 	t.Parallel()
-	c, l, r, s := withScheduledChecks(t, func(st *state.State, now time.Time) { st.Updates.Checked = now.Add(-11 * time.Hour) })
+	c, _, r, s := withScheduledChecks(t, func(st *state.State, now time.Time) {
+		st.Updates.Checked, st.LastAutomatic = now.Add(-11*time.Hour), now // no backup waits first
+	})
 	op, err := r.d.ops.begin(opUpdate, asker{})
 	must(t, err)
 	c.add(time.Hour)
-	l.wait()
-	l.wait()
+	r.waitsFor("look for updates", opUpdate)
 	wantChecks(t, s, 0)
 	if u := r.d.state.Get().Updates; u.CheckFailed != nil {
 		t.Errorf("failure saved: %+v", u.CheckFailed)

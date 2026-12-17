@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -20,6 +21,10 @@ import (
 // unless every is sooner.
 const retryFailed = time.Hour
 
+// idleWait is how long a task waits for another operation before the log says so and it
+// waits again.
+const idleWait = 15 * time.Minute
+
 // task is something that the service does at its time. Tasks run one after another.
 type task struct {
 	name string
@@ -28,7 +33,7 @@ type task struct {
 }
 
 // schedule looks every o.tick for tasks that are due, until ctx ends. A task that finds
-// another operation waits for the next look.
+// another operation waits for it to end.
 func (d *daemon) schedule(ctx context.Context, tasks []task) {
 	t := time.NewTicker(d.o.tick)
 	defer t.Stop()
@@ -50,11 +55,72 @@ func (d *daemon) schedule(ctx context.Context, tasks []task) {
 	}
 }
 
+// runTask runs k once no other operation is in progress and k is still due. If another
+// one begins first, k waits again.
 func (d *daemon) runTask(ctx context.Context, k task) {
 	defer d.logPanic(k.name)
-	if err := k.run(ctx); err != nil {
-		d.log.Printf("%s failed: %s", k.name, english(err))
+	since := time.Now()
+	for {
+		if d.waitForOthers(ctx, k.name, since) != nil {
+			return
+		}
+		now := d.o.now()
+		if at, on := k.due(now, d.state.Get(), d.settings.current()); !on || now.Before(at) {
+			return
+		}
+		err := k.run(ctx)
+		if isBusy(err) {
+			continue
+		}
+		if err != nil {
+			d.log.Printf("%s failed: %s", k.name, english(err))
+		}
+		return
 	}
+}
+
+// waitForOthers waits until no operation is in progress, in stretches of idleWait that
+// the log says when they pass. It fails only when ctx ends.
+func (d *daemon) waitForOthers(ctx context.Context, task string, since time.Time) error {
+	for {
+		err := d.waitIdle(ctx, cmp.Or(d.o.idleWait, idleWait))
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		if op := d.ops.current(); op != "" {
+			d.log.Printf("%s waits for %s since %s", task, logs.Sanitize(op), since.Format(time.DateTime))
+		}
+	}
+}
+
+// waitIdle waits until no operation is in progress, at most max, without polling.
+func (d *daemon) waitIdle(ctx context.Context, max time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, max)
+	defer cancel()
+	for {
+		ending := d.ops.ending()
+		if ending == nil {
+			return nil
+		}
+		select {
+		case <-ending:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// busyOnly is err if another operation took the slot first, for the task to wait for it.
+func busyOnly(err error) error {
+	if isBusy(err) {
+		return err
+	}
+	return nil
+}
+
+// isBusy reports whether err is the refusal of another operation in progress.
+func isBusy(err error) bool {
+	return strings.HasPrefix(api.First(err).Key, "daemon.busy_")
 }
 
 // backupDue follows D8: absolute time from the last automatic backup that went well, so a
@@ -90,20 +156,16 @@ func (d *daemon) checkTask() task {
 	return task{name: "look for updates", due: checkDue, run: d.scheduledCheck}
 }
 
-// scheduledCheck looks for updates if there is a server and no other operation keeps
-// it waiting, and then it stays due. checkUpdates saves and logs how it went.
+// scheduledCheck looks for updates if there is a server. checkUpdates saves and logs how
+// it went; only an operation that begins meanwhile makes it wait and try again.
 func (d *daemon) scheduledCheck(ctx context.Context) error {
-	if _, err := d.manifest(); err != nil || d.busyForScheduled() {
+	if _, err := d.manifest(); err != nil {
 		return nil
 	}
-	_ = d.checkUpdates(ctx) // it logs and saves a failure; a refusal leaves it due
-	return nil
-}
-
-// busyForScheduled is the one place that says whether another operation keeps a
-// scheduled look for updates or apply waiting.
-func (d *daemon) busyForScheduled() bool {
-	return d.notChanging() != nil
+	if err := d.checkUpdates(ctx); isBusy(err) {
+		return err
+	}
+	return nil // a failure is saved; another refusal leaves it due
 }
 
 // What holds an automatic apply only until the next round of the schedule.
@@ -142,7 +204,7 @@ func (d *daemon) applyTask() task {
 // Anything else that stops it, a failure or a cancel too, holds it with the reason in
 // Held until the next look; the players only until the next round.
 func (d *daemon) autoApply(ctx context.Context) error {
-	if _, err := d.manifest(); err != nil || d.busyForScheduled() || !d.runs() {
+	if _, err := d.manifest(); err != nil || !d.runs() {
 		return nil
 	}
 	forgotten := d.forgotten.Load() // what is held is for what was found until now
@@ -152,7 +214,7 @@ func (d *daemon) autoApply(ctx context.Context) error {
 	}
 	op, err := d.ops.begin(opUpdate, asker{})
 	if err != nil {
-		return nil
+		return busyOnly(err)
 	}
 	op.auto = true
 	d.settleChange()
@@ -305,15 +367,14 @@ func (d *daemon) backupTask() task {
 	return task{name: "automatic backup", due: d.dueBackup, run: d.automaticBackup}
 }
 
-// automaticBackup is made only while Minecraft runs (D8): otherwise, or while there is
-// another operation, it stays due.
+// automaticBackup is made only while Minecraft runs (D8): otherwise it stays due.
 func (d *daemon) automaticBackup(ctx context.Context) error {
 	if _, err := d.manifest(); err != nil || d.creating.Load() || !d.runs() {
 		return nil
 	}
 	op, err := d.ops.begin(opBackup, asker{})
 	if err != nil {
-		return nil
+		return busyOnly(err)
 	}
 	defer d.ops.end(op)
 	if !d.runs() {
@@ -387,7 +448,7 @@ func (d *daemon) automatic(op *operation) (backup.Info, error) {
 	}
 	info, err := d.makeBackup(op, backup.Automatic, "", quiet)
 	if err == nil {
-		d.madeBackup("", info.ID)
+		d.madeBackup(op, "", info.ID)
 	}
 	if err := d.launch(op, true, failed); err != nil {
 		d.log.Printf("cannot start Minecraft again after an automatic backup: %s", english(err))

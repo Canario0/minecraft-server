@@ -108,6 +108,7 @@ type testHooks struct {
 	cut          func(step string) bool                                                    // true at a step of a restore or a deletion ends it there, as if the service had died
 	startTimeout time.Duration                                                             // replaces the supervisor's
 	looked       func()                                                                    // after each look of the schedule
+	idleWait     time.Duration                                                             // replaces idleWait
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -251,6 +252,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (*daemon, err
 	}
 	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1),
 		lookAgain: make(chan struct{}, 1), cleaned: make(chan struct{})}
+	d.ops.busy = d.busy
 	if in != nil {
 		return d.openInherited(in)
 	}

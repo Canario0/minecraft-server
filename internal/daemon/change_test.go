@@ -323,9 +323,9 @@ func TestNoPlanDuringAChange(t *testing.T) {
 		op, err := r.d.ops.begin(name, asker{})
 		must(t, err)
 		_, err = r.UpdatePlan(t.Context(), false, false)
-		wantKey(t, err, "daemon.busy_"+name)
+		wantKey(t, err, busyKeys(name)...)
 		_, err = r.UpgradePlan(t.Context(), "26.2", false)
-		wantKey(t, err, "daemon.busy_"+name)
+		wantKey(t, err, busyKeys(name)...)
 		r.d.ops.end(op)
 	}
 }
@@ -587,7 +587,7 @@ func TestRestoreWaitsForAnUpdate(t *testing.T) {
 	t.Parallel()
 	_, r, done := updating(t)
 	err := r.d.Restore(t.Context(), "ana", api.RestoreRequest{Backup: "x"}, func(api.Progress) {})
-	wantKey(t, err, "daemon.busy_update")
+	wantKey(t, err, busyKeys(opUpdate)...)
 	must(t, r.Cancel(t.Context(), "u-1"))
 	<-done
 }
@@ -638,8 +638,8 @@ func TestStopDuringAChangeIsRefused(t *testing.T) {
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
 	_, err := r.apply(api.ApplyRequest{})
 	must(t, err)
-	wantKey(t, <-refused, "daemon.busy_update")
-	wantKey(t, <-refused, "daemon.busy_update")
+	wantKey(t, <-refused, busyKeys(opUpdate)...)
+	wantKey(t, <-refused, busyKeys(opUpdate)...)
 	if st := r.status(); st.Phase != "running" {
 		t.Errorf("phase %s", st.Phase)
 	}

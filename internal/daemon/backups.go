@@ -585,12 +585,13 @@ func (d *daemon) backUp(op *operation, kind backup.Kind, user string, now bool, 
 	if err != nil {
 		return info, err
 	}
-	d.madeBackup(user, info.ID)
+	d.madeBackup(op, user, info.ID)
 	return info, nil
 }
 
-func (d *daemon) madeBackup(user, id string) {
+func (d *daemon) madeBackup(op *operation, user, id string) {
 	d.record(user, opBackup, id)
+	d.timed(op)
 	d.prune(id)
 }
 

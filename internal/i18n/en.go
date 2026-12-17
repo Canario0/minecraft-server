@@ -233,6 +233,7 @@ var en = map[string]string{
 	"daemon.busy_restart":           "the server is being restarted; try again when that ends",
 	"daemon.busy_reload":            "mcsctl is being updated; try again in a moment",
 	"daemon.busy_backup":            "a backup is being made; try again when it ends",
+	"daemon.busy_until":             "it should end around %s (in about %s)",
 	"daemon.backup.saving":          "Saving the world",
 	"daemon.backup.copying":         "Copying the server",
 	"daemon.backup.checking":        "Checking the backup",

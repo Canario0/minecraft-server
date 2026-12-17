@@ -109,7 +109,7 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 func (d *daemon) notChanging() error {
 	switch op := d.ops.current(); op {
 	case opSetup, opRestore, opDelete, opUpdate, opUpgrade:
-		return api.Fail(http.StatusConflict, "daemon.busy_"+op)
+		return d.busy(op)
 	}
 	return nil
 }

@@ -445,6 +445,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if err := d.confirmChange(&c); err != nil {
 		return api.Progress{}, err
 	}
+	d.timed(op)
 	if d.cut("change:confirmed") {
 		return api.Progress{}, errCut
 	}
