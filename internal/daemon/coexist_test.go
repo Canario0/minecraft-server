@@ -232,7 +232,24 @@ func busyKeys(name string) []string {
 	return []string{"daemon.busy_" + name}
 }
 
-// A task that could do nothing now does not wait: the others go on.
+// A task kept from running by an operation that stops Minecraft waits for it, in the log.
+func TestWaitsForAnOperationThatStopsMinecraft(t *testing.T) {
+	t.Parallel()
+	m, c := lithiumServer(t)
+	r := m.running()
+	r.free()
+	op, err := r.d.ops.begin(opRestore, asker{})
+	must(t, err)
+	must(t, r.d.halt(t.Context()))
+	c.add(25 * time.Hour)
+	r.waitsFor("automatic backup", opRestore)
+	r.wantAutomatic(0)
+	must(t, r.d.launch(op, false, nil))
+	r.d.ops.end(op)
+	r.wantAutomatic(1)
+}
+
+// With nothing in progress, a task that could do nothing now stays due, quietly.
 func TestNothingToDoDoesNotWait(t *testing.T) {
 	t.Parallel()
 	m, _ := lithiumServer(t)
@@ -241,11 +258,9 @@ func TestNothingToDoDoesNotWait(t *testing.T) {
 	m.lastAutomatic(m.o.now().Add(-25 * time.Hour)) // due, but Minecraft does not run
 	r := m.boot()
 	r.until("stopped")
-	op, err := r.d.ops.begin(opRestore, asker{})
-	must(t, err)
 	l.wait()
 	l.wait()
-	r.d.ops.end(op)
+	r.wantAutomatic(0)
 	if strings.Contains(m.logged(), " waits for ") {
 		t.Errorf("a task waited:\n%s", m.logged())
 	}

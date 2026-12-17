@@ -491,7 +491,7 @@ func TestBusyRestoreAndDeleteAreSaid(t *testing.T) {
 	}
 }
 
-// Whoever finds the server busy sees when the operation should end, in the server's clock.
+// Whoever finds the server busy sees when the operation should end, in the TUI's own time zone.
 func TestBusySaysWhenItShouldEnd(t *testing.T) {
 	t.Parallel()
 	ends := time.Now().Add(4*time.Minute + 30*time.Second)

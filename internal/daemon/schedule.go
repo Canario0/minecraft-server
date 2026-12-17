@@ -57,11 +57,12 @@ func (d *daemon) schedule(ctx context.Context, tasks []task) {
 }
 
 // runTask runs k once no other operation is in progress and k is still due and can do
-// something. If another one begins first, k waits again.
+// something. If another one begins first, k waits again. When k can do nothing, it waits
+// only for an operation in progress, which may be why.
 func (d *daemon) runTask(ctx context.Context, k task) {
 	defer d.logPanic(k.name)
 	since := time.Now()
-	for k.can() {
+	for k.can() || d.ops.current() != "" {
 		if d.waitForOthers(ctx, k.name, since) != nil {
 			return
 		}
