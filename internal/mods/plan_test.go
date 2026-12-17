@@ -35,6 +35,14 @@ func jar(file, sha string) mods.Jar {
 	return mods.Jar{File: file, SHA512: sha, Disabled: strings.HasSuffix(file, ".disabled")}
 }
 
+func off(file, name, needs string, why mods.Reason) mods.Off {
+	return mods.Off{File: file, Name: name, Needs: needs, Why: why}
+}
+
+func unchecked(j mods.Jar, why mods.Reason, needs string) mods.Unchecked {
+	return mods.Unchecked{Jar: j, Why: why, Needs: needs}
+}
+
 func update(file string, from, to mods.Version, name string) mods.Update {
 	f, _ := to.Primary()
 	return mods.Update{Jar: file, To: f, Project: to.Project, Name: name,
@@ -42,7 +50,7 @@ func update(file string, from, to mods.Version, name string) mods.Update {
 }
 
 func TestBuild(t *testing.T) {
-	names := map[string]string{"lith": "Lithium", "perms": "LuckPerms", "sod": "Sodium", "pa": "A", "pb": "B", "x": "X"}
+	names := map[string]string{"lith": "Lithium", "perms": "LuckPerms", "sod": "Sodium", "pa": "A", "pb": "B", "pz": "Z", "x": "X"}
 	lith := jar("lithium.jar", "l1")
 	v1 := ver("lith", "v1", day1, "26.3")
 	v2 := ver("lith", "v2", day2, "26.3")
@@ -55,6 +63,8 @@ func TestBuild(t *testing.T) {
 	owner.Disabled = true
 	dependency := mods.Update{To: perms.Files[0], Project: "perms", Name: "LuckPerms", ToNumber: "p1.0", Version: "p1", Dependency: true}
 	byVersion := needs(v2, mods.Dep{Version: "s1", Required: true})
+	asIs := mods.Update{Jar: "lithium.jar.disabled", Project: "lith", Name: "Lithium", FromNumber: "v1.0", ToNumber: "v1.0", Version: "v1", Reenable: true}
+	aAsIs := mods.Update{Jar: "a.jar.disabled", Project: "pa", Name: "A", FromNumber: "a1.0", ToNumber: "a1.0", Version: "a1", Reenable: true}
 
 	cChain := jar("c.jar", "")
 	cChain.Meta = mods.Meta{ID: "cmod", Name: "C", Depends: []string{"bmod", "minecraft", "fabricloader"}}
@@ -81,7 +91,7 @@ func TestBuild(t *testing.T) {
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": ver("lith", "v2", day2, "26.2")}}, mods.Plan{}},
 		{"version change, other game", mods.Input{Game: "26.4", Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": v2}},
-			mods.Plan{Off: []mods.Off{{File: "lithium.jar", Name: "Lithium"}}}},
+			mods.Plan{Off: []mods.Off{off("lithium.jar", "Lithium", "", mods.NoVersion)}}},
 		{"version change, newer for target", mods.Input{Game: "26.4", Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": ver("lith", "v2", day2, "26.4")}},
 			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, ver("lith", "v2", day2, "26.4"), "Lithium")}}},
@@ -94,11 +104,15 @@ func TestBuild(t *testing.T) {
 			Latest:    map[string]mods.Version{"l1": ver("lith", "v0", day0, "26.2")}}, mods.Plan{}},
 		{"version change, no version", mods.Input{Game: "26.4", Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}},
-			mods.Plan{Off: []mods.Off{{File: "lithium.jar", Name: "Lithium"}}}},
+			mods.Plan{Off: []mods.Off{off("lithium.jar", "Lithium", "", mods.NoVersion)}}},
 		{"dependent chain", mods.Input{Game: "26.4", Jars: []mods.Jar{jar("a.jar", "a1"), bChain, cChain},
 			Installed: map[string]mods.Version{"a1": ver("pa", "a1", day1, "26.3"), "b1": ver("pb", "b1", day1, "26.3")},
 			Latest:    map[string]mods.Version{"b1": needs(ver("pb", "b2", day2, "26.4"), mods.Dep{Project: "pa", Required: true})}},
-			mods.Plan{Off: []mods.Off{{File: "a.jar", Name: "A"}, {File: "b.jar", Name: "B", Needs: "A"}, {File: "c.jar", Name: "C", Needs: "B"}}}},
+			mods.Plan{Off: []mods.Off{off("a.jar", "A", "", mods.NoVersion), off("b.jar", "B", "A", mods.MissingDependency), off("c.jar", "C", "B", mods.MissingDependency)}}},
+		{"off by file", mods.Input{Game: "26.4", Jars: []mods.Jar{jar("b.jar", "b1"), jar("z.jar", "z1")},
+			Installed: map[string]mods.Version{"b1": ver("pb", "b1", day1, "26.3"), "z1": ver("pz", "z1", day1, "26.3")},
+			Latest:    map[string]mods.Version{"b1": needs(ver("pb", "b2", day2, "26.4"), mods.Dep{Project: "pz", Required: true})}},
+			mods.Plan{Off: []mods.Off{off("b.jar", "B", "Z", mods.MissingDependency), off("z.jar", "Z", "", mods.NoVersion)}}},
 		{"new dependency", mods.Input{Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})},
 			Deps: map[string]mods.Version{"perms": perms}},
@@ -111,18 +125,36 @@ func TestBuild(t *testing.T) {
 		{"dependency without version", mods.Input{Game: "26.4", Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1},
 			Latest:    map[string]mods.Version{"l1": needs(ver("lith", "v2", day2, "26.4"), mods.Dep{Project: "perms", Required: true})}},
-			mods.Plan{Off: []mods.Off{{File: "lithium.jar", Name: "Lithium", Needs: "LuckPerms"}}}},
+			mods.Plan{Off: []mods.Off{off("lithium.jar", "Lithium", "LuckPerms", mods.MissingDependency)}}},
 		{"same game, dependency without version", mods.Input{Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})}},
-			mods.Plan{Unchecked: []mods.Jar{lith}}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(lith, mods.MissingDependency, "LuckPerms")}}},
+		{"dependency the owner disabled", mods.Input{Jars: []mods.Jar{lith, jar("perms.jar.disabled", "p1")},
+			Installed: map[string]mods.Version{"l1": v1, "p1": perms}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})},
+			Deps: map[string]mods.Version{"perms": ver("perms", "p2", day2, "26.3")}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(lith, mods.MissingDependency, "LuckPerms")}}},
+		{"dependency of itself", mods.Input{Jars: []mods.Jar{lith},
+			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})},
+			Deps: map[string]mods.Version{"perms": needs(perms, mods.Dep{Project: "perms", Required: true})}},
+			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, v2, "Lithium"), dependency}}},
+		{"dependency cycle", mods.Input{Jars: []mods.Jar{lith},
+			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})},
+			Deps: map[string]mods.Version{"perms": needs(perms, mods.Dep{Project: "sod", Required: true}),
+				"sod": needs(ver("sod", "s1", day1, "26.3"), mods.Dep{Project: "perms", Required: true})}},
+			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, v2, "Lithium"),
+				{To: perms.Files[0], Project: "perms", Name: "LuckPerms", ToNumber: "p1.0", Version: "p1", Dependency: true},
+				{To: mods.File{Name: "sod-s1.jar", Primary: true}, Project: "sod", Name: "Sodium", ToNumber: "s1.0", Version: "s1", Dependency: true}}}},
 		{"dependency by version, installed", mods.Input{Jars: []mods.Jar{lith, jar("sodium.jar", "s1")},
 			Installed: map[string]mods.Version{"l1": v1, "s1": ver("sod", "s1", day1, "26.3")}, Latest: map[string]mods.Version{"l1": byVersion}},
 			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, byVersion, "Lithium")}}},
 		{"dependency by version, unknown", mods.Input{Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": byVersion}},
-			mods.Plan{Unchecked: []mods.Jar{lith}}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(lith, mods.UnknownDependency, "")}}},
+		{"version change, dependency by version, unknown", mods.Input{Game: "26.4", Jars: []mods.Jar{lith},
+			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(ver("lith", "v2", day2, "26.4"), mods.Dep{Version: "s1", Required: true})}},
+			mods.Plan{Off: []mods.Off{off("lithium.jar", "Lithium", "", mods.UnknownDependency)}}},
 		{"not on Modrinth", mods.Input{Game: "26.4", Jars: []mods.Jar{jar("own.jar", "o1"), jar("other.jar.disabled", "o2"), jar("broken.jar", "")}},
-			mods.Plan{Unchecked: []mods.Jar{jar("broken.jar", ""), jar("own.jar", "o1")}}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(jar("broken.jar", ""), mods.NotOnModrinth, ""), unchecked(jar("own.jar", "o1"), mods.NotOnModrinth, "")}}},
 		{"owner disabled", mods.Input{Jars: []mods.Jar{disabled},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": v2}},
 			mods.Plan{Updates: []mods.Update{owner}}},
@@ -131,6 +163,18 @@ func TestBuild(t *testing.T) {
 		{"by change, now has a version", mods.Input{Jars: []mods.Jar{disabled}, ByChange: []string{"lithium.jar"},
 			Installed: map[string]mods.Version{"l1": ver("lith", "v1", day1, "26.2")}, Latest: map[string]mods.Version{"l1": ver("lith", "v0", day0, "26.3")}},
 			mods.Plan{Updates: []mods.Update{reenable}}},
+		{"by change, back on its game", mods.Input{Game: "26.3", Jars: []mods.Jar{disabled}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": v1}},
+			mods.Plan{Updates: []mods.Update{asIs}}},
+		{"by change, still on its game", mods.Input{Jars: []mods.Jar{disabled}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": v1}},
+			mods.Plan{Updates: []mods.Update{asIs}}},
+		{"by change, back with what it needs", mods.Input{Jars: []mods.Jar{jar("a.jar.disabled", "a1"), disabled}, ByChange: []string{"a.jar", "lithium.jar"},
+			Installed: map[string]mods.Version{"a1": ver("pa", "a1", day1, "26.3"), "l1": needs(v1, mods.Dep{Project: "pa", Required: true})}},
+			mods.Plan{Updates: []mods.Update{aAsIs, {Jar: "lithium.jar.disabled", Project: "lith", Name: "Lithium", FromNumber: "v1.0", ToNumber: "v1.0", Version: "v1", Reenable: true}}}},
+		{"by change, back but its name is taken", mods.Input{Jars: []mods.Jar{jar("lithium.jar", "l2"), disabled}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": v1, "l2": v2}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(disabled, mods.NameTaken, "")}}},
 		{"by change, no version", mods.Input{Jars: []mods.Jar{disabled}, ByChange: []string{"lithium.jar"},
 			Installed: map[string]mods.Version{"l1": ver("lith", "v1", day1, "26.2")}}, mods.Plan{}},
 		{"by change, needs a mod that stays off", mods.Input{Jars: []mods.Jar{jar("a.jar.disabled", "a1"), disabled}, ByChange: []string{"a.jar", "lithium.jar"},
@@ -139,12 +183,16 @@ func TestBuild(t *testing.T) {
 		{"name taken", mods.Input{Jars: []mods.Jar{jar("a.jar", "a1"), jar("b.jar", "b1")},
 			Installed: map[string]mods.Version{"a1": ver("pa", "a1", day1, "26.3"), "b1": ver("pb", "b1", day1, "26.3")},
 			Latest:    map[string]mods.Version{"a1": named(ver("pa", "a2", day2, "26.3"), "b.jar")}},
-			mods.Plan{Unchecked: []mods.Jar{jar("a.jar", "a1")}}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(jar("a.jar", "a1"), mods.NameTaken, "")}}},
+		{"version change, name taken", mods.Input{Game: "26.4", Jars: []mods.Jar{jar("a.jar", "a1"), jar("b.jar", "b1")},
+			Installed: map[string]mods.Version{"a1": ver("pa", "a1", day1, "26.3"), "b1": ver("pb", "b1", day1, "26.3", "26.4")},
+			Latest:    map[string]mods.Version{"a1": named(ver("pa", "a2", day2, "26.4"), "b.jar")}},
+			mods.Plan{Off: []mods.Off{off("a.jar", "A", "", mods.NameTaken)}}},
 		{"both forms", mods.Input{Jars: []mods.Jar{jar("x.jar", "x1"), jar("x.jar.disabled", "x0")}, ByChange: []string{"x.jar"},
 			Installed: map[string]mods.Version{"x1": ver("x", "x1", day1, "26.3"), "x0": ver("x", "x0", day0, "26.2")},
 			Latest:    map[string]mods.Version{"x1": named(ver("x", "x2", day2, "26.3"), "x.jar"), "x0": named(ver("x", "x2", day2, "26.3"), "x.jar")}},
 			mods.Plan{Updates: []mods.Update{update("x.jar", ver("x", "x1", day1), named(ver("x", "x2", day2), "x.jar"), "X")},
-				Unchecked: []mods.Jar{jar("x.jar.disabled", "x0")}}},
+				Unchecked: []mods.Unchecked{unchecked(jar("x.jar.disabled", "x0"), mods.NameTaken, "")}}},
 		{"incompatible", mods.Input{Jars: []mods.Jar{lith, jar("sodium.jar", "s1")},
 			Installed: map[string]mods.Version{"l1": v1, "s1": ver("sod", "s1", day1, "26.3")},
 			Latest:    map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "sod", Incompatible: true})}},
@@ -164,7 +212,7 @@ func TestBuild(t *testing.T) {
 }
 
 func TestPlanEmpty(t *testing.T) {
-	if !(mods.Plan{Unchecked: []mods.Jar{jar("own.jar", "")}}).Empty() {
+	if !(mods.Plan{Unchecked: []mods.Unchecked{unchecked(jar("own.jar", ""), mods.NotOnModrinth, "")}}).Empty() {
 		t.Error("a plan with only unchecked jars changes something")
 	}
 	if (mods.Plan{Off: []mods.Off{{File: "a.jar"}}}).Empty() || (mods.Plan{Updates: []mods.Update{{}}}).Empty() {
