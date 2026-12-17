@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -352,4 +353,141 @@ func TestHoldReleaseTwice(t *testing.T) {
 	release()
 	release = s.Hold() // still usable
 	release()
+}
+
+func TestChangeJSONIsSnakeCase(t *testing.T) {
+	at := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	st := State{
+		Updates: Updates{
+			Checked: at,
+			Found: &Found{
+				Game:      "1.21.11",
+				Mods:      []ModUpdate{{File: "a.jar", Project: "p", Name: "A", From: "1", To: "2", Dependency: true, Reenable: true, Disabled: true}},
+				Loader:    &Step{From: "0.16", To: "0.17"},
+				Hotfix:    &Hotfix{Version: "1.21.11", Missing: []string{"b"}, Unchecked: []string{"c.jar"}},
+				Unchecked: []string{"d.jar"},
+			},
+			CheckFailed: &Failure{At: at},
+			Held:        &Failure{At: at},
+			Failed:      []string{"x"},
+			ByChange:    []string{"e.jar"},
+		},
+		Change: &Change{
+			ID: "1", Kind: "upgrade", User: "ana", At: at, From: "1.21.10", To: "1.21.11",
+			Backup: "b", Phase: "starting", Combination: "c", Log: LogMark{Inode: 7, MTime: 9},
+			Auto: true, Reason: []i18n.Message{{Key: "k"}},
+		},
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys func(v any)
+	seen := map[string]bool{}
+	keys = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				seen[k] = true
+				keys(x)
+			}
+		case []any:
+			for _, x := range v {
+				keys(x)
+			}
+		}
+	}
+	var tree any
+	if err := json.Unmarshal(data, &tree); err != nil {
+		t.Fatal(err)
+	}
+	keys(tree)
+	for _, k := range []string{"updates", "checked", "found", "check_failed", "held", "failed", "by_change", "game", "mods", "loader", "hotfix", "unchecked",
+		"file", "project", "name", "from", "to", "dependency", "reenable", "disabled", "version", "missing",
+		"change", "id", "kind", "user", "at", "backup", "phase", "combination", "log", "inode", "mtime", "auto", "reason"} {
+		if !seen[k] {
+			t.Errorf("no key %q in %s", k, data)
+		}
+	}
+	for k := range seen {
+		if strings.ToLower(k) != k {
+			t.Errorf("key %q is not snake_case", k)
+		}
+	}
+}
+
+func TestCloneCopiesUpdates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s := open(t, path)
+	fill := func(st *State) {
+		st.Updates = Updates{
+			Found:    &Found{Game: "g", Mods: []ModUpdate{{Name: "A"}}, Loader: &Step{From: "1", To: "2"}, Hotfix: &Hotfix{Missing: []string{"m"}, Unchecked: []string{"u"}}, Unchecked: []string{"j"}},
+			Held:     &Failure{Reason: []i18n.Message{{Key: "k", Args: []string{"h"}}}},
+			Failed:   []string{"f"},
+			ByChange: []string{"b"},
+		}
+		st.Change = &Change{ID: "1", Phase: "starting", Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}}}
+	}
+	if err := s.Update(fill); err != nil {
+		t.Fatal(err)
+	}
+	var want State
+	fill(&want)
+	got := s.Get()
+	got.Updates.Found.Mods[0].Name = "x"
+	got.Updates.Found.Loader.To = "x"
+	got.Updates.Found.Hotfix.Missing[0] = "x"
+	got.Updates.Found.Hotfix.Unchecked[0] = "x"
+	got.Updates.Found.Unchecked[0] = "x"
+	got.Updates.Held.Reason[0].Args[0] = "x"
+	got.Updates.Failed[0] = "x"
+	got.Updates.ByChange[0] = "x"
+	got.Change.Reason[0].Args[0] = "x"
+	got.Change.Phase = "x"
+	now := s.Get()
+	if !reflect.DeepEqual(now.Updates, want.Updates) || !reflect.DeepEqual(*now.Change, *want.Change) {
+		t.Errorf("%+v, %+v", now.Updates, now.Change)
+	}
+	if again := open(t, path).Get(); !reflect.DeepEqual(again.Updates, want.Updates) || !reflect.DeepEqual(*again.Change, *want.Change) {
+		t.Errorf("reopened: %+v, %+v", again.Updates, again.Change)
+	}
+}
+
+func TestNoteFailed(t *testing.T) {
+	var u Updates
+	for i := range 25 {
+		u.NoteFailed(fmt.Sprint(i))
+	}
+	if len(u.Failed) != MaxFailed || u.Failed[0] != "24" || u.Failed[MaxFailed-1] != "5" {
+		t.Fatalf("%v", u.Failed)
+	}
+	u.NoteFailed("10")
+	if len(u.Failed) != MaxFailed || u.Failed[0] != "10" || u.Failed[1] != "24" || slices.Index(u.Failed[1:], "10") >= 0 {
+		t.Errorf("%v", u.Failed)
+	}
+}
+
+func TestOldStateLoads(t *testing.T) {
+	old := `{
+  "stopped_on_purpose": true,
+  "boot_id": "b",
+  "crashes": null,
+  "gave_up": false,
+  "history": [{"at": "2026-12-16T12:00:00Z", "user": "ana", "action": "start", "detail": ""}],
+  "launched": {"memory": "2G", "properties": {"pvp": "true"}},
+  "last_automatic": "2026-12-16T11:00:00Z",
+  "deletion": null
+}
+`
+	if err := Validate([]byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := open(t, path).Get()
+	if !got.StoppedOnPurpose || got.Launched.Memory != "2G" || got.Change != nil || !reflect.DeepEqual(got.Updates, Updates{}) {
+		t.Errorf("%+v", got)
+	}
 }

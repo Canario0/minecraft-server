@@ -48,6 +48,8 @@ type State struct {
 	AutomaticFailed *Failure  `json:"automatic_failed,omitempty"` // since the last one that went well
 	AutomaticWait   time.Time `json:"automatic_wait,omitzero"`    // no automatic backup before, after a cancel
 	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
+	Updates         Updates   `json:"updates,omitzero"`
+	Change          *Change   `json:"change,omitempty"` // of the game, loader or mods, in progress
 }
 
 // Deletion is a deletion of the server that has begun to move its files, so that a cut
@@ -64,6 +66,23 @@ type Deletion struct {
 type Failure struct {
 	At     time.Time      `json:"at"`
 	Reason []i18n.Message `json:"reason"`
+}
+
+func (f *Failure) clone() *Failure {
+	if f == nil {
+		return nil
+	}
+	c := *f
+	c.Reason = cloneMessages(c.Reason)
+	return &c
+}
+
+func cloneMessages(m []i18n.Message) []i18n.Message {
+	m = slices.Clone(m)
+	for i := range m {
+		m[i].Args = slices.Clone(m[i].Args)
+	}
+	return m
 }
 
 const MaxMarked = 10
@@ -176,18 +195,13 @@ func (s State) clone() State {
 		}
 		s.Restore = &r
 	}
-	if s.AutomaticFailed != nil {
-		f := *s.AutomaticFailed
-		f.Reason = slices.Clone(f.Reason)
-		for i := range f.Reason {
-			f.Reason[i].Args = slices.Clone(f.Reason[i].Args)
-		}
-		s.AutomaticFailed = &f
-	}
+	s.AutomaticFailed = s.AutomaticFailed.clone()
 	if s.Deletion != nil {
 		d := *s.Deletion
 		s.Deletion = &d
 	}
+	s.Updates = s.Updates.clone()
+	s.Change = s.Change.clone()
 	return s
 }
 
