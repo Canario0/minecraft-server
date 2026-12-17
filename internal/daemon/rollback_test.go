@@ -153,8 +153,9 @@ func TestSlowStartRestores(t *testing.T) {
 
 // A backup that cannot be put back leaves the change stuck, with the steps to take by
 // hand, and nothing launches Java; a restore by hand ends it (Review Focus 3, P4).
-func TestRollbackFailsLeavesClearSteps(t *testing.T) {
-	t.Parallel()
+// stuckUpdate is a stopped server whose update failed and whose backup could not be put
+// back, while broken is set.
+func stuckUpdate(t *testing.T) (*machine, *running, *atomic.Bool) {
 	var broken atomic.Bool
 	broken.Store(true)
 	m := newMachine(t)
@@ -171,6 +172,13 @@ func TestRollbackFailsLeavesClearSteps(t *testing.T) {
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
 	_, err := r.apply(api.ApplyRequest{})
 	wantKey(t, err, "update.failed", "update.stuck")
+	return m, r, &broken
+}
+
+func TestRollbackFailsLeavesClearSteps(t *testing.T) {
+	t.Parallel()
+	m, r, broken := stuckUpdate(t)
+	var err error
 	id := r.beforeChange()
 	c := m.state().Get().Change
 	if c == nil || c.Phase != "stuck" || c.Backup != id || len(c.Reason) == 0 {
@@ -322,4 +330,47 @@ func TestRollbackTrustsTheFolderLikeARestore(t *testing.T) {
 		t.Errorf("change %+v", c)
 	}
 	must(t, os.Chmod(m.backupsDir(), 0o750))
+}
+
+// The manual steps leave the server of the backup and no work of the change: the next
+// start of the service forgets the stuck change, and only then (N1).
+func TestStuckUndoneByHand(t *testing.T) {
+	t.Parallel()
+	for name, other := range map[string]bool{"the backup": false, "something else": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, r, _ := stuckUpdate(t)
+			id := r.beforeChange()
+			r.shutdown()
+			server := m.p.ServerDir
+			fresh := server + "-" + id
+			must(t, os.Mkdir(fresh, 0o755))
+			must(t, backup.Extract(t.Context(), backup.Store{Dir: m.backupsDir()}.Path(id), fresh, -1, nil))
+			if other {
+				man, err := instance.ReadManifest(fresh)
+				must(t, err)
+				man.LoaderVersion = "0.20.2"
+				must(t, instance.WriteManifest(fresh, man))
+			}
+			must(t, os.Rename(server, server+"-failed-"+id))
+			must(t, os.Rename(fresh, server))
+			r = m.boot()
+			if other {
+				eventually(t, "the start of the service is over", func() bool { return r.status().Operation == nil })
+				st := r.status()
+				if c := m.state().Get().Change; c == nil || c.Phase != "stuck" || st.Phase == "running" || st.Phase == "starting" ||
+					!slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "update.stuck" }) {
+					t.Errorf("change %+v, status %+v", c, st)
+				}
+				return
+			}
+			st := r.until("running")
+			if c := m.state().Get().Change; c != nil || slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "update.stuck" }) {
+				t.Errorf("change %+v, warnings %+v", c, st.Warnings)
+			}
+			if !strings.Contains(m.logged(), "the stuck change") {
+				t.Error("not logged")
+			}
+		})
+	}
 }

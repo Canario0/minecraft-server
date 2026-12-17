@@ -282,6 +282,7 @@ func (d *daemon) openFresh() (*daemon, error) {
 		listener:   func() (*net.UnixListener, error) { return listen(d.p.Socket) },
 		begin: func() {
 			d.finishRestore() // before anything launches Java
+			d.forgetUndoneByHand()
 			d.finishDelete()
 			d.finishSetup() // before anything looks at the server
 			d.autoStart()

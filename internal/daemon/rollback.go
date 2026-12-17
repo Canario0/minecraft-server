@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -166,4 +168,31 @@ func (d *daemon) unfinishedChange() error {
 		return api.Fail(http.StatusConflict, "update.unfinished")
 	}
 	return nil
+}
+
+// forgetUndoneByHand forgets, touching no file, a stuck change that the manual steps
+// undid: its work is gone from the server folder, and the server is the game of its
+// backup. Anything else stays stuck.
+func (d *daemon) forgetUndoneByHand() {
+	c := d.state.Get().Change
+	if c == nil || c.Phase != changeStuck {
+		return
+	}
+	if _, err := os.Lstat(d.changeWork(c.ID)); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	m, err := instance.ReadManifest(d.p.ServerDir)
+	if err != nil {
+		return
+	}
+	dir, _ := d.backupFolder(false)
+	info, err := d.store(dir).Get(c.Backup)
+	if err != nil || m.Loader != info.Loader || m.GameVersion != info.GameVersion || m.LoaderVersion != info.LoaderVersion {
+		return
+	}
+	if err := d.state.Update(func(s *state.State) { s.Change = nil }); err != nil {
+		d.log.Printf("cannot forget the stuck change %s: %v", c.ID, err)
+		return
+	}
+	d.log.Printf("the stuck change %s was undone by hand; starting", c.ID)
 }
