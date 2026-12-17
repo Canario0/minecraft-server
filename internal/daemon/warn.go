@@ -64,13 +64,19 @@ func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Dur
 		op.told = told
 		return nil
 	}
-	if by, ok := errors.AsType[cancellation](context.Cause(op.ctx)); ok && by.key == keyCancelled {
-		d.record(by.user, "cancel", op.name)
-		if told {
-			m.tell(key + "_cancelled")
-		}
+	if d.noteCancel(op) && told {
+		m.tell(key + "_cancelled")
 	}
 	return err
+}
+
+// noteCancel records in the history who cancelled op, if a person did.
+func (d *daemon) noteCancel(op *operation) bool {
+	by, ok := errors.AsType[cancellation](context.Cause(op.ctx))
+	if ok && by.key == keyCancelled {
+		d.record(by.user, "cancel", op.name)
+	}
+	return ok && by.key == keyCancelled
 }
 
 // open reports whether that Minecraft still runs and has not begun to stop. The phase

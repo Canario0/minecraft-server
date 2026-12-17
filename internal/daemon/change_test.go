@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
@@ -22,6 +25,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func problemKeys(msgs []i18n.Message) []string {
@@ -609,5 +613,225 @@ func TestByChange(t *testing.T) {
 	}
 	if got, want := byChange([]string{"a.jar", "c.jar", "e.jar"}, p), []string{"c.jar", "e.jar", "d.jar"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// A change does not yield: a stop during its start is refused, and the change confirms.
+func TestStopDuringAChangeIsRefused(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2, easyauth1)
+	m.o.findJava = onlyJava25
+	var r *running
+	refused := make(chan error, 2)
+	m.o.cut = func(step string) bool {
+		if step == "change:starting" {
+			refused <- r.d.Stop("ana", api.StopOptions{})
+			refused <- r.d.Restart("ana", api.StopOptions{})
+		}
+		return false
+	}
+	r = m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	wantKey(t, <-refused, "daemon.busy_update")
+	wantKey(t, <-refused, "daemon.busy_update")
+	if st := r.status(); st.Phase != "running" {
+		t.Errorf("phase %s", st.Phase)
+	}
+	m.changed()
+}
+
+// A hotfix that some mods lack turns them off, and remembers them (D7).
+func TestHotfixTurnsOffWhatItLacks(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withAllUpdates(t)
+	_, err := r.apply(api.ApplyRequest{Game: "26.3.1", DisableMissing: true})
+	must(t, err)
+	if got, want := m.mods(), []string{"LiTh0003.jar", "easyauth.jar.disabled", "own.jar"}; !slices.Equal(got, want) {
+		t.Errorf("mods %q, want %q", got, want)
+	}
+	if got := m.state().Get().Updates.ByChange; !slices.Equal(got, []string{"easyauth.jar"}) {
+		t.Errorf("by change %q", got)
+	}
+	if man, err := instance.ReadManifest(m.p.ServerDir); err != nil || man.GameVersion != "26.3.1" {
+		t.Errorf("manifest %+v, %v", man, err)
+	}
+	m.changed()
+}
+
+// A jar that a change turned off comes back as it is once it works again.
+func TestReenabledAsItIs(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, easyauth1)
+	dir := filepath.Join(m.p.ServerDir, "mods")
+	must(t, os.Rename(filepath.Join(dir, "easyauth.jar"), filepath.Join(dir, "easyauth.jar.disabled")))
+	must(t, r.d.state.Update(func(s *state.State) { s.Updates.ByChange = []string{"easyauth.jar", "other.jar"} }))
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	if got, want := m.mods(), []string{"easyauth.jar", "lithium.jar", "own.jar"}; !slices.Equal(got, want) {
+		t.Errorf("mods %q, want %q", got, want)
+	}
+	if got := m.state().Get().Updates.ByChange; !slices.Equal(got, []string{"other.jar"}) {
+		t.Errorf("by change %q", got)
+	}
+	m.changed()
+}
+
+// The downloads keep the disk's reserve, as a backup does.
+func TestDownloadsKeepTheReserve(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	var s *modrinthtest.Server
+	m.o.freeSpace = func(string) (uint64, uint64, error) {
+		if slices.ContainsFunc(s.Hits(), func(h string) bool { return strings.Contains(h, "/files/") }) {
+			return 0, 1 << 40, nil
+		}
+		return 1 << 39, 1 << 40, nil
+	}
+	m.o.findJava = onlyJava25
+	s = m.modrinth(lithium1, lithium2, easyauth1, easyauth2, luckperms)
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	_, err := r.apply(api.ApplyRequest{})
+	wantKey(t, err, "backup.no_space_restore") // the room for a rollback
+	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar", "lithium.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+	if n := len(r.backups().Page.Items); n != 0 {
+		t.Errorf("%d backups", n)
+	}
+	m.changed()
+}
+
+// A mods folder that cannot be changed is refused before anything stops.
+func TestUnwritableModsRefused(t *testing.T) {
+	t.Parallel()
+	testutil.NotAsRoot(t)
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	dir := filepath.Join(m.p.ServerDir, "mods")
+	must(t, os.Chmod(dir, 0o555))
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	p, err := r.UpdatePlan(t.Context(), false, false)
+	must(t, err)
+	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"daemon.cannot_use"}) || p.Problems[0].Args[0] != dir {
+		t.Errorf("problems %+v", p.Problems)
+	}
+	_, err = r.apply(api.ApplyRequest{})
+	wantKey(t, err, "daemon.cannot_use")
+	if n := len(r.backups().Page.Items); n != 0 {
+		t.Errorf("%d backups", n)
+	}
+	m.changed()
+}
+
+// The save after a change has the console to itself, as a backup's does.
+func TestSettleHoldsTheConsole(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2, easyauth1)
+	m.o.findJava = onlyJava25
+	m.o.saveWait = 50 * time.Millisecond
+	var r *running
+	m.o.cut = func(step string) bool {
+		if step == "change:confirmed" {
+			r.d.console.RLock() // a command of somebody that does not end
+		}
+		return false
+	}
+	r = m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	_, err := r.apply(api.ApplyRequest{})
+	r.d.console.RUnlock()
+	must(t, err)
+	if c := m.state().Get().Change; c == nil || c.Phase != "confirmed" {
+		t.Errorf("change %+v", c)
+	}
+	if !strings.Contains(m.logged(), "did not save after it") {
+		t.Error("not logged")
+	}
+}
+
+// A jar that its owner removes meanwhile is not put back by its update.
+func TestRemovedJarIsNotReplaced(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2, easyauth1, easyauth2, luckperms)
+	m.o.findJava = onlyJava25
+	m.o.cut = func(step string) bool {
+		if step == "change:backed-up" {
+			os.Remove(filepath.Join(m.p.ServerDir, "mods", "lithium.jar"))
+		}
+		return false
+	}
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	if got, want := m.mods(), []string{"EaSy0002.jar", "LuCk0001.jar"}; !slices.Equal(got, want) {
+		t.Errorf("mods %q, want %q", got, want)
+	}
+	if !strings.Contains(m.logged(), "lithium.jar is gone") {
+		t.Error("not logged")
+	}
+	m.changed()
+}
+
+// A cancel during the downloads is in the history, like one during the warning.
+func TestCancelDuringTheDownloads(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	downloading, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var fake http.Handler
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/files/") {
+			once.Do(func() { close(downloading) })
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	fake = modrinthtest.Handler(func() []modrinthtest.Version { return []modrinthtest.Version{lithium1, lithium2, easyauth1} }, srv.URL)
+	c := mods.NewClient("test")
+	c.API = srv.URL + "/v2"
+	m.o.modrinth = c
+	m.o.findJava = onlyJava25
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	must(t, r.Start(t.Context())) // what is cancelled is the stop
+	r.until("running")
+	r.free()
+	done := make(chan error, 1)
+	go func() { _, err := r.apply(api.ApplyRequest{ID: "u-1"}); done <- err }()
+	<-downloading
+	must(t, r.Cancel(t.Context(), "u-1"))
+	wantKey(t, <-done, "daemon.cancelled")
+	h := m.state().Get().History
+	if !slices.ContainsFunc(h, func(e state.Event) bool { return e.Action == "cancel" && e.Detail == opUpdate }) {
+		t.Errorf("history %+v", h)
+	}
+	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar", "lithium.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+	m.changed()
+}
+
+// A server on a test version of the game stays marked so after a stable loader build.
+func TestUnstableIsKept(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, easyauth1)
+	m.setGame("26.3", true)
+	m.down.newLoader.Store(true)
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	if man, err := instance.ReadManifest(m.p.ServerDir); err != nil || !man.Unstable || man.LoaderVersion != "0.20.2" {
+		t.Errorf("manifest %+v, %v", man, err)
 	}
 }

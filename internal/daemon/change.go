@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,12 +15,15 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -28,6 +32,7 @@ import (
 type changeJob struct {
 	kind, from, to string
 	installed      instance.Manifest
+	addons         string          // the folder of mods or plugins, or ""
 	release        *loader.Release // nil: the loader and the game jars stay
 	mods           mods.Plan
 	downloads      int64
@@ -109,7 +114,7 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 	if err != nil {
 		return job, plan, nil, err
 	}
-	plan.Cut = cut
+	plan.Cut, job.addons = cut, l.AddonsDir()
 	if hotfix != "" {
 		plan.Hotfix = &state.Hotfix{Version: hotfix}
 	}
@@ -171,6 +176,9 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 	if err := d.changeRoom(ctx, &job); err != nil {
 		problems = append(problems, err)
 	}
+	if err := d.unchangeable(job); err != nil {
+		problems = append(problems, err)
+	}
 	return job, plan, problems, nil
 }
 
@@ -202,6 +210,42 @@ func (d *daemon) changeRoom(ctx context.Context, job *changeJob) error {
 	}
 	job.guard, err = d.room(dir, need, offer)
 	return err
+}
+
+// unchangeable is the first folder that the change moves files in, the work area among
+// them, that cannot be written or is not on the disk of the server folder: there a move
+// would fail after the stop.
+func (d *daemon) unchangeable(job changeJob) error {
+	disk, err := identify(d.p.ServerDir)
+	if err != nil {
+		return cannotUse(d.p.ServerDir, err)
+	}
+	dirs := []string{".", ".mcsctl", job.addons}
+	if r := job.release; r != nil {
+		for _, f := range r.Files {
+			dirs = append(dirs, filepath.Dir(filepath.FromSlash(f.Path)))
+		}
+	}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		path := filepath.Join(d.p.ServerDir, dir)
+		id, err := identify(path) // through a link: the files inside are what move
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = unix.Access(path, unix.W_OK)
+		}
+		if err == nil && id.Dev != disk.Dev {
+			err = syscall.EXDEV
+		}
+		if err != nil {
+			return cannotUse(path, err)
+		}
+	}
+	return nil
 }
 
 // combination tells one set of game, loader build and active mods from another: the
@@ -287,6 +331,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	drop := func(err error) (api.Progress, error) { forget(); return api.Progress{}, err }
 	installed, err := d.fetchChange(op, job, work, step)
 	if err != nil {
+		d.noteCancel(op)
 		return drop(err)
 	}
 	c.Phase = changePreparing
@@ -314,6 +359,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	}
 	d.ops.progress(op, api.StepReplacing, 0, 0)
 	step("update.replacing")
+	job.mods = d.present(job.addons, job.mods)
 	if err := d.replace(job, installed, work); err != nil {
 		return api.Progress{}, err
 	}
@@ -393,9 +439,13 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 	if job.downloads > 0 {
 		step("update.downloading")
 	}
+	// The disk's reserve is looked at before each download and after the last.
 	for _, u := range job.mods.Updates {
 		if u.To.Name == "" { // enabled again as it is
 			continue
+		}
+		if err := job.guard.check(); err != nil {
+			return installed, err
 		}
 		if err := d.o.modrinth.Download(op.ctx, u.To, filepath.Join(news, u.To.Name)); err != nil {
 			return installed, err
@@ -405,15 +455,36 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 	}
 	if r := job.release; r != nil {
 		l, err := d.o.loaders.Get(r.Loader)
+		if err == nil {
+			err = job.guard.check()
+		}
+		if err == nil {
+			installed, err = d.o.loaders.Install(op.ctx, filepath.Join(work, "install"), l, *r, nil)
+		}
 		if err != nil {
 			return installed, err
 		}
-		if installed, err = d.o.loaders.Install(op.ctx, filepath.Join(work, "install"), l, *r, nil); err != nil {
-			return installed, err
-		}
 		installed.Install = job.installed.Install // the server that the setup placed
+		// The game stays a test version with a stable build of the loader.
+		installed.Unstable = installed.Unstable || job.installed.Unstable && job.to == job.from
 	}
-	return installed, nil
+	return installed, job.guard.check()
+}
+
+// present is p without what it does to jars that are gone since it was made, which
+// stay gone: their updates are left out.
+func (d *daemon) present(addons string, p mods.Plan) mods.Plan {
+	there := func(file string) bool {
+		_, err := os.Lstat(filepath.Join(d.p.ServerDir, addons, file))
+		if errors.Is(err, fs.ErrNotExist) {
+			d.log.Printf("%s is gone, so its update is left out", logs.Sanitize(file))
+			return false
+		}
+		return true
+	}
+	p.Updates = slices.DeleteFunc(slices.Clone(p.Updates), func(u mods.Update) bool { return u.Jar != "" && !there(u.Jar) })
+	p.Off = slices.DeleteFunc(slices.Clone(p.Off), func(o mods.Off) bool { return !there(o.File) })
+	return p
 }
 
 // replace sets aside in old/ the jars that change and puts the new ones in place, the
@@ -423,9 +494,6 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 func (d *daemon) replace(job changeJob, installed instance.Manifest, work string) error {
 	n := 0
 	move := func(from, to string) error {
-		if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) && strings.HasPrefix(to, work) {
-			return nil // nothing to set aside
-		}
 		if err := moveNew(from, to); err != nil {
 			return err
 		}
@@ -437,11 +505,7 @@ func (d *daemon) replace(job changeJob, installed instance.Manifest, work string
 	}
 	server, old := func(rel string) string { return filepath.Join(d.p.ServerDir, rel) }, filepath.Join(work, "old")
 	aside := func(rel string) error { return move(server(rel), filepath.Join(old, rel)) }
-	l, err := d.o.loaders.Get(job.installed.Loader)
-	if err != nil {
-		return err
-	}
-	addons := l.AddonsDir()
+	addons := job.addons
 	for _, u := range job.mods.Updates {
 		if u.Jar != "" && u.To.Name != "" {
 			if err := aside(filepath.Join(addons, u.Jar)); err != nil {
@@ -470,11 +534,15 @@ func (d *daemon) replace(job changeJob, installed instance.Manifest, work string
 		return nil
 	}
 	launcher, game := instance.LaunchJar(job.installed), filepath.ToSlash(instance.GameJar("", job.installed))
-	if err := aside(launcher); err != nil {
-		return err
-	}
+	jars := []string{launcher}
 	if job.to != job.from && game != launcher {
-		if err := aside(game); err != nil {
+		jars = append(jars, game)
+	}
+	for _, jar := range jars {
+		if _, err := os.Lstat(server(jar)); errors.Is(err, fs.ErrNotExist) {
+			continue // Paper downloads its game jar again, and a server may lack it
+		}
+		if err := aside(jar); err != nil {
 			return err
 		}
 	}
@@ -541,7 +609,11 @@ func logMark(server string) state.LogMark {
 // (D4). If Minecraft does not save, the change stays confirmed. Either way what was found
 // for the files of before is forgotten.
 func (d *daemon) settle(ctx context.Context, work string) {
-	err := d.flush(ctx)
+	err := d.holdConsole(ctx, cmp.Or(d.o.saveWait, saveWait))
+	if err == nil {
+		err = d.flush(ctx)
+		d.letConsole()
+	}
 	if err != nil {
 		d.log.Printf("the change is in place, but Minecraft did not save after it: %s", english(err))
 	} else if e := os.RemoveAll(work); e != nil {
