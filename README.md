@@ -334,6 +334,11 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `backups.keep` | Temporary backups kept | `3` | 1 to 100 | |
 | `backups.warn_players` | Warn players before a backup | `30s` | `0s` does not warn | |
 | `backups.stop_server` | Stop the server for automatic backups | `false` | `true` or `false` | |
+| `updates.auto_mods` | Update mods and loader by themselves | `false` | `true` or `false` | |
+| `updates.auto_hotfix` | Apply game hotfixes by themselves | `false` | `true` or `false`; a hotfix is applied only if every mod has a version for it | |
+| `updates.check_every` | Look for updates every | `12h` | `0s` does not look by itself; otherwise at least `1h` | |
+| `updates.window` | Hours for updates by themselves | `04:00-06:00` | `HH:MM-HH:MM`, local time; it may cross midnight | |
+| `updates.start_timeout` | Time to start after an update | `30m` | `1m` to `24h` | |
 | `ui.language` | Language | `auto` | `auto`, `en`, `es` | |
 | `ui.mouse` | Mouse | `true` | `true` or `false` | |
 

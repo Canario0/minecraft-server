@@ -530,7 +530,7 @@ func TestControlsAreConsistent(t *testing.T) {
 						below := "↓ " + r.m.p.T("tui.settings.more_below")
 						for _, way := range [][2]string{{"up", above}, {"pgup", above}, {"down", below}, {"pgdown", below}} {
 							r = open()
-							for range 40 {
+							for range 60 {
 								r.keys(way[0])
 							}
 							if text := r.plain(); strings.Contains(text, way[1]) {

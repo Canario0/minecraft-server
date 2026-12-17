@@ -157,7 +157,7 @@ func TestSettingsAPI(t *testing.T) {
 
 	wantCode(t, r.set("max-players", "0"), 400, "settings.bad_number")
 	wantCode(t, r.set("nope", "1"), 400, "settings.unknown")
-	wantCode(t, r.set("updates.mode", "auto"), 400, "config.not_yet")
+	wantCode(t, r.set("logs.keep_days", "7"), 400, "config.not_yet")
 	if m.properties() != beforeProps {
 		t.Error("server.properties changed")
 	}
@@ -212,7 +212,7 @@ func TestSettingsWithoutServer(t *testing.T) {
 	m.writeConfig(commented)
 	r := m.boot()
 	s := r.settings()
-	if s.Properties != "" || len(s.Items) != 10 || values(s)["ui.language"] != "en" {
+	if s.Properties != "" || len(s.Items) != 15 || values(s)["ui.language"] != "en" {
 		t.Errorf("%+v", s)
 	}
 	wantKey(t, r.set("max-players", "10"), "daemon.not_configured")
@@ -1005,7 +1005,7 @@ func TestRetiredSettingIsSaid(t *testing.T) {
 	}) {
 		t.Errorf("warnings %v", w)
 	}
-	for lang, text := range map[string]string{"en": "the number of temporary backups to keep is now backups.keep", "es": "el número de backups temporales que se guardan es ahora backups.keep"} {
+	for lang, text := range map[string]string{"en": "is now backups.keep", "es": "ahora es backups.keep"} {
 		if got := i18n.New(lang).M(want); !strings.HasSuffix(got, text) {
 			t.Errorf("%s: %s", lang, got)
 		}

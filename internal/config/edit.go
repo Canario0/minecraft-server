@@ -35,21 +35,22 @@ type setting struct {
 
 // settings lists every known key; others in the file are ignored with a warning.
 var settings = map[string]setting{
-	"server.memory":        {kind: kString},
-	"server.stop_timeout":  {kind: kDuration},
-	"server.warn_players":  {kind: kDuration}, // 0 disables the warning
-	"backups.every":        {kind: kDuration}, // 0 turns automatic backups off
-	"backups.keep":         {kind: kInt},
-	"backups.warn_players": {kind: kDuration},
-	"backups.stop_server":  {kind: kBool},
-	"backups.dir":          {kind: kString},
-	"updates.mode":         {kind: kString, future: true},
-	"updates.check_every":  {kind: kDuration, future: true},
-	"updates.window":       {kind: kString, future: true},
-	"updates.loader":       {kind: kBool, future: true},
-	"logs.keep_days":       {kind: kInt, future: true}, // 0 disables log cleanup
-	"ui.language":          {kind: kString},
-	"ui.mouse":             {kind: kBool},
+	"server.memory":         {kind: kString},
+	"server.stop_timeout":   {kind: kDuration},
+	"server.warn_players":   {kind: kDuration}, // 0 disables the warning
+	"backups.every":         {kind: kDuration}, // 0 turns automatic backups off
+	"backups.keep":          {kind: kInt},
+	"backups.warn_players":  {kind: kDuration},
+	"backups.stop_server":   {kind: kBool},
+	"backups.dir":           {kind: kString},
+	"updates.auto_mods":     {kind: kBool},
+	"updates.auto_hotfix":   {kind: kBool},
+	"updates.check_every":   {kind: kDuration}, // 0 turns the search off
+	"updates.window":        {kind: kString},
+	"updates.start_timeout": {kind: kDuration},
+	"logs.keep_days":        {kind: kInt, future: true}, // 0 disables log cleanup
+	"ui.language":           {kind: kString},
+	"ui.mouse":              {kind: kBool},
 }
 
 // known returns the setting called key, if it can be changed.

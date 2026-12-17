@@ -43,6 +43,7 @@ func exampleSettings() *settingsFake {
 	values := map[string]string{
 		"server.memory": "6G", "server.stop_timeout": "1m", "server.warn_players": "10s",
 		"backups.every": "24h", "backups.keep": "3", "backups.warn_players": "30s", "backups.stop_server": "false",
+		"updates.auto_mods": "false", "updates.auto_hotfix": "false", "updates.check_every": "12h", "updates.window": "04:00-06:00", "updates.start_timeout": "30m",
 		"max-players": "20", "white-list": "true", "motd": "El server de Pepe", "difficulty": "easy", "gamemode": "survival",
 		"server-port": "25565", "online-mode": "true", "view-distance": "10", "simulation-distance": "10",
 		"ui.language": "auto", "ui.mouse": "true",
@@ -618,6 +619,7 @@ func TestInvalidValue(t *testing.T) {
 
 	// What could not be applied before the last start, and what the service notes.
 	s.settings(func(f *settingsFake) { f.item("motd").Error = msg("settings.not_applied", "motd", "New", "disk full") })
+	r.toSetting("motd")
 	r.shows("✗ motd=New could not be applied before Minecraft started (disk full)", "enforced: whoever is not on the list is kicked out")
 
 	// Whatever answers on the socket cannot send the terminal a sequence that it obeys:
@@ -841,7 +843,7 @@ func TestKeysInSettings(t *testing.T) {
 	r.keys("shift+tab", "left", "left", "enter")
 	r.shows("Console · live")
 	r.keys("shift+tab", "4")
-	r.shows("Memory")
+	r.shows("Warn players before a stop")
 	r.keys("shift+tab", "left", "tab") // into what is open, whatever is chosen
 	if r.m.screen != settingsTab || r.m.tabbing {
 		t.Error("Tab on the tabs changes the tab, or does not go into it")
@@ -853,11 +855,11 @@ func TestKeysInSettings(t *testing.T) {
 	r.keys("shift+tab", "right", "right")
 	r.pass(time.Second)
 	r.keys("enter")
-	r.shows("Memory") // from the console the next one is the settings
+	r.shows("Warn players before a stop") // from the console the next one is the settings
 	r.leaves()
 	r.shows("● Running")
 	r.keys("4")
-	r.shows("Memory")
+	r.shows("Warn players before a stop")
 
 	// The letters do nothing here, nor do the keys of other tabs: nothing is asked of
 	// the service, which would be a command.
@@ -891,7 +893,7 @@ func TestSettingsNoColor(t *testing.T) {
 	}
 	r.saves()
 	r.toSetting("server.memory")
-	r.shows("[‹ 7 GB ›]", "needs restart", "☑")
+	r.shows("[‹ 7 GB ›]", "needs restart", "☐")
 	if c := colour.FindString(r.raw()); c != "" {
 		t.Errorf("%q in %q", c, r.raw())
 	}
@@ -912,8 +914,8 @@ func TestChangeFromOutside(t *testing.T) {
 	s := newService()
 	r := inSettings(t, s, "es", 80, 24)
 	s.settings(func(f *settingsFake) { f.put("difficulty", "hard", false) })
-	r.shows("‹ Difícil ›", "! cambiado fuera de mcsctl")
 	r.toSetting("difficulty")
+	r.shows("‹ Difícil ›", "! cambiado fuera de mcsctl")
 	r.keys("left")
 	r.saves()
 	r.hides("cambiado fuera de mcsctl")
@@ -1060,7 +1062,9 @@ func TestSettingsWithoutServer(t *testing.T) {
 		f.items = slices.DeleteFunc(f.items, func(it api.Setting) bool { s, _ := settings.Find(it.Key); return s.File == settings.Properties })
 	})
 	r := inSettings(t, s, "en", 80, 24)
-	r.shows("Memory", "Language", "The settings of server.properties appear when there is a server: mcsctl setup")
+	r.shows("Memory")
+	r.toSetting("ui.language")
+	r.shows("Language", "The settings of server.properties appear when there is a server: mcsctl setup")
 	r.fits(80, 24)
 	// It answers the key at once, with why, and asks the service for nothing.
 	r.keys("ctrl+e")
@@ -1201,11 +1205,14 @@ func TestArrowsMakeADraft(t *testing.T) {
 	if c := s.changes(); !slices.Equal(c, want) || s.batches() != 1 {
 		t.Errorf("%+v in %d", c, s.batches())
 	}
-	r.toSetting("server.memory")
-	r.shows("‹ Hard ›", "‹ 7 GB ›", "2 changes saved.", "2 changes wait for a restart. Ctrl+S to restart.")
+	r.toSetting("difficulty")
+	r.shows("‹ Hard ›", "2 changes saved.", "2 changes wait for a restart. Ctrl+S to restart.")
 	r.hides("not saved")
+	r.toSetting("server.memory")
+	r.shows("‹ 7 GB ›")
 	r.hides("●  Memory")
-	if n := strings.Count(r.text(), "needs restart"); n != 2 {
+	// The screen is too short for both.
+	if n := strings.Count(r.text(), "needs restart"); n != 1 {
 		t.Errorf("%d marks\n%s", n, r.text())
 	}
 	r.toSetting("server.warn_players")
