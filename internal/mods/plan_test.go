@@ -129,6 +129,9 @@ func TestBuild(t *testing.T) {
 		{"same game, dependency without version", mods.Input{Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})}},
 			mods.Plan{Unchecked: []mods.Unchecked{unchecked(lith, mods.MissingDependency, "LuckPerms")}}},
+		{"dependency without a title", mods.Input{Jars: []mods.Jar{lith},
+			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "gone", Required: true})}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(lith, mods.UnknownDependency, "")}}},
 		{"dependency the owner disabled", mods.Input{Jars: []mods.Jar{lith, jar("perms.jar.disabled", "p1")},
 			Installed: map[string]mods.Version{"l1": v1, "p1": perms}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})},
 			Deps: map[string]mods.Version{"perms": ver("perms", "p2", day2, "26.3")}},
@@ -175,11 +178,26 @@ func TestBuild(t *testing.T) {
 		{"by change, back but its name is taken", mods.Input{Jars: []mods.Jar{jar("lithium.jar", "l2"), disabled}, ByChange: []string{"lithium.jar"},
 			Installed: map[string]mods.Version{"l1": v1, "l2": v2}},
 			mods.Plan{Unchecked: []mods.Unchecked{unchecked(disabled, mods.NameTaken, "")}}},
+		{"by change, newer blocked", mods.Input{Game: "26.3", Jars: []mods.Jar{disabled}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})}},
+			mods.Plan{Updates: []mods.Update{asIs}}},
+		{"by change, same game, newer blocked", mods.Input{Jars: []mods.Jar{disabled}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Version: "zz", Required: true})}},
+			mods.Plan{Updates: []mods.Update{asIs}}},
+		{"by change, newer name taken", mods.Input{Jars: []mods.Jar{disabled, jar("x.jar", "x1")}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": v1, "x1": ver("x", "x1", day1, "26.3")}, Latest: map[string]mods.Version{"l1": named(v2, "x.jar")}},
+			mods.Plan{Updates: []mods.Update{asIs}}},
+		{"by change, needs what the owner disabled", mods.Input{Jars: []mods.Jar{disabled, jar("perms.jar.disabled", "p1")}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": needs(v1, mods.Dep{Project: "perms", Required: true}), "p1": perms}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(disabled, mods.MissingDependency, "LuckPerms")}}},
+		{"by change, back but incompatible", mods.Input{Jars: []mods.Jar{disabled, jar("sodium.jar", "s1")}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": needs(v1, mods.Dep{Project: "sod", Incompatible: true}), "s1": ver("sod", "s1", day1, "26.3")}},
+			mods.Plan{Updates: []mods.Update{asIs}, Conflicts: []string{"Sodium"}}},
 		{"by change, no version", mods.Input{Jars: []mods.Jar{disabled}, ByChange: []string{"lithium.jar"},
 			Installed: map[string]mods.Version{"l1": ver("lith", "v1", day1, "26.2")}}, mods.Plan{}},
 		{"by change, needs a mod that stays off", mods.Input{Jars: []mods.Jar{jar("a.jar.disabled", "a1"), disabled}, ByChange: []string{"a.jar", "lithium.jar"},
 			Installed: map[string]mods.Version{"a1": ver("pa", "a1", day1, "26.2"), "l1": ver("lith", "v1", day1, "26.2")},
-			Latest:    map[string]mods.Version{"l1": needs(ver("lith", "v0", day0, "26.3"), mods.Dep{Project: "pa", Required: true})}}, mods.Plan{}},
+			Latest:    map[string]mods.Version{"l1": needs(ver("lith", "v0", day0, "26.3"), mods.Dep{Project: "pa", Required: true})}}, mods.Plan{Unchecked: []mods.Unchecked{unchecked(disabled, mods.MissingDependency, "A")}}},
 		{"name taken", mods.Input{Jars: []mods.Jar{jar("a.jar", "a1"), jar("b.jar", "b1")},
 			Installed: map[string]mods.Version{"a1": ver("pa", "a1", day1, "26.3"), "b1": ver("pb", "b1", day1, "26.3")},
 			Latest:    map[string]mods.Version{"a1": named(ver("pa", "a2", day2, "26.3"), "b.jar")}},
@@ -217,5 +235,65 @@ func TestPlanEmpty(t *testing.T) {
 	}
 	if (mods.Plan{Off: []mods.Off{{File: "a.jar"}}}).Empty() || (mods.Plan{Updates: []mods.Update{{}}}).Empty() {
 		t.Error("a plan that turns off or updates a jar is empty")
+	}
+}
+
+// TestBuildCycles walks A→B→C→A with D→A from every start: the walk ends and all four
+// get the same fate.
+func TestBuildCycles(t *testing.T) {
+	ids := []string{"a", "b", "c", "d"}
+	on := map[string]string{"a": "b", "b": "c", "c": "a", "d": "a"}
+	for _, start := range ids[:3] {
+		t.Run("installed, "+start+" without version", func(t *testing.T) {
+			in := mods.Input{Game: "26.4", Installed: map[string]mods.Version{}}
+			for _, id := range ids {
+				j := jar(id+".jar", id+"1")
+				j.Meta = mods.Meta{ID: id, Name: strings.ToUpper(id), Depends: []string{on[id]}}
+				in.Jars = append(in.Jars, j)
+				games := []string{"26.3", "26.4"}
+				if id == start {
+					games = games[:1]
+				}
+				in.Installed[id+"1"] = ver("p"+id, id+"1", day1, games...)
+			}
+			got := mods.Build(in)
+			if len(got.Off) != 4 || len(got.Updates)+len(got.Unchecked) != 0 {
+				t.Fatalf("Build = %+v, want the four jars off", got)
+			}
+			for _, o := range got.Off {
+				want := mods.MissingDependency
+				if o.File == start+".jar" {
+					want = mods.NoVersion
+				}
+				if o.Why != want {
+					t.Errorf("%s off for %s, want %s", o.File, o.Why, want)
+				}
+			}
+		})
+	}
+	for _, start := range ids {
+		t.Run("new dependencies from "+start, func(t *testing.T) {
+			deps := map[string]mods.Version{}
+			for _, id := range ids {
+				deps["p"+id] = needs(ver("p"+id, id+"1", day1, "26.3"), mods.Dep{Project: "p" + on[id], Required: true})
+			}
+			in := mods.Input{Game: "26.3", Same: true, Jars: []mods.Jar{jar("lithium.jar", "l1")}, Deps: deps,
+				Installed: map[string]mods.Version{"l1": ver("lith", "v1", day1, "26.3")},
+				Latest:    map[string]mods.Version{"l1": needs(ver("lith", "v2", day2, "26.3"), mods.Dep{Project: "p" + start, Required: true})}}
+			got := mods.Build(in)
+			want := []string{"lith"}
+			if start == "d" {
+				want = append(want, "pa", "pb", "pc", "pd")
+			} else {
+				want = append(want, "pa", "pb", "pc")
+			}
+			var projects []string
+			for _, u := range got.Updates {
+				projects = append(projects, u.Project)
+			}
+			if !reflect.DeepEqual(projects, want) || len(got.Off)+len(got.Unchecked) != 0 {
+				t.Errorf("Build = %+v, want updates of %v", got, want)
+			}
+		})
 	}
 }

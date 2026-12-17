@@ -133,20 +133,17 @@ func (b *builder) choose(it *item) {
 		}
 		return
 	}
-	works := slices.Contains(it.from.Games, b.in.Game)
-	next, ok := b.in.Latest[it.SHA512]
 	why := NoVersion
-	switch {
-	case ok && b.newer(it, next, works):
+	if next, ok := b.in.Latest[it.SHA512]; ok && b.newer(it, next) {
 		f, _ := next.Primary()
 		if b.claim(it, f.Name) {
 			it.to = &next
 			return
 		}
 		why = NameTaken
-	case it.byChange && works:
-		if b.claim(it, it.Base()) {
-			it.to, it.asIs = &it.from, true
+	}
+	if it.byChange && b.works(it) {
+		if b.reenable(it) {
 			return
 		}
 		why = NameTaken
@@ -154,14 +151,25 @@ func (b *builder) choose(it *item) {
 	b.leave(it, why, "")
 }
 
+func (b *builder) works(it *item) bool { return slices.Contains(it.from.Games, b.in.Game) }
+
+// reenable brings back a jar disabled by a change as it is, if its name is free.
+func (b *builder) reenable(it *item) bool {
+	if !b.claim(it, it.Base()) {
+		return false
+	}
+	it.to, it.asIs = &it.from, true
+	return true
+}
+
 // newer reports whether next may replace the installed version: of the same project,
 // for the game and, unless the jar must move to another game, published later.
-func (b *builder) newer(it *item, next Version, works bool) bool {
+func (b *builder) newer(it *item, next Version) bool {
 	_, primary := next.Primary()
 	if !primary || next.Project != it.from.Project || next.ID == it.from.ID || !slices.Contains(next.Games, b.in.Game) {
 		return false
 	}
-	if works || b.in.Same && !it.byChange {
+	if b.works(it) || b.in.Same && !it.byChange {
 		return !it.from.Published.IsZero() && next.Published.After(it.from.Published)
 	}
 	return true
@@ -184,10 +192,10 @@ func (b *builder) claim(it *item, name string) bool {
 func (b *builder) leave(it *item, why Reason, needs string) {
 	switch {
 	case it.Disabled:
-		if why == NameTaken {
-			it.why = why
+		if why != NoVersion {
+			it.why, it.needs = why, needs
 		}
-	case !b.in.Same && !slices.Contains(it.from.Games, b.in.Game):
+	case !b.in.Same && !b.works(it):
 		b.turnOff(it, needs, why)
 	case why != NoVersion:
 		it.why, it.needs = why, needs
@@ -199,7 +207,11 @@ func (b *builder) block(it *item) {
 	if it.to == nil || !it.runs() {
 		return
 	}
-	if needs, why := b.lacks(*it.to, map[string]bool{}, nil); why != "" {
+	needs, why := b.lacks(*it.to, map[string]bool{}, nil)
+	if why != "" && !it.asIs && it.byChange && b.works(it) && b.reenable(it) {
+		needs, why = b.lacks(*it.to, map[string]bool{}, nil)
+	}
+	if why != "" {
 		it.to, it.asIs = nil, false
 		b.leave(it, why, needs)
 	}
@@ -222,7 +234,10 @@ func (b *builder) lacks(v Version, seen map[string]bool, add func(Version)) (str
 		dep, ok := b.in.Deps[d.Project]
 		f, primary := dep.Primary()
 		if !ok || dep.Project != d.Project || !slices.Contains(dep.Games, b.in.Game) || !primary || b.taken[f.Name] {
-			return b.name(d.Project, d.Project), MissingDependency
+			if name := b.in.Names[d.Project]; name != "" {
+				return name, MissingDependency
+			}
+			return "", UnknownDependency
 		}
 		seen[d.Project] = true
 		if add != nil {
@@ -256,7 +271,9 @@ func (b *builder) cascade() {
 			for _, k := range wanted(it) {
 				if name, ok := down[k]; ok && !up[k] {
 					it.to, it.asIs = nil, false
-					if !it.Disabled {
+					if it.Disabled {
+						it.why, it.needs = MissingDependency, name
+					} else {
 						b.turnOff(it, name, MissingDependency)
 					}
 					changed = true
@@ -341,10 +358,8 @@ func (b *builder) finish() Plan {
 		b.plan.Updates = append(b.plan.Updates, Update{Jar: it.File, To: f, Project: it.to.Project, Name: b.label(it),
 			FromNumber: it.from.Number, ToNumber: it.to.Number, Version: it.to.ID,
 			Reenable: it.byChange, Disabled: it.owner()})
-		if it.runs() && !it.asIs {
-			installs = append(installs, *it.to)
-		}
 		if it.runs() {
+			installs = append(installs, *it.to)
 			b.lacks(*it.to, seen, func(v Version) { deps[v.Project] = v })
 		}
 	}
