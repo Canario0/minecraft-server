@@ -953,6 +953,32 @@ func (b *fakeBackend) ApplyUpdates(_ context.Context, user string, r ApplyReques
 	return nil
 }
 
+func (b *fakeBackend) Upgrade(_ context.Context, user string, r UpgradeRequest, on func(Progress)) error {
+	b.called("upgrade %s %q %q %v %v by %s", r.ID, r.Version, r.Confirm, r.Unstable, r.Now, user)
+	on(Progress{Step: i18n.Message{Key: "update.downloading"}})
+	return nil
+}
+
+func TestUpgradeRoute(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	var steps []Progress
+	must(t, c.Upgrade(t.Context(), UpgradeRequest{ID: "op-1", Version: "26.4-rc-1", Confirm: "26.4-rc-1", Unstable: true, Now: true}, func(p Progress) { steps = append(steps, p) }))
+	if len(steps) != 1 || steps[0].Step.Key != "update.downloading" {
+		t.Errorf("%+v", steps)
+	}
+	if got, want := b.seen(), []string{`upgrade op-1 "26.4-rc-1" "26.4-rc-1" true true by ` + me(t)}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	if resp, body := s.raw(t, "POST", "/v1/upgrade", `{"id":"no spaces"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("an operation ID with a space: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := s.raw(t, "GET", "/v1/upgrade", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("upgrade with GET: %d %s", resp.StatusCode, body)
+	}
+}
+
 func TestApplyUpdatesRoute(t *testing.T) {
 	b := &fakeBackend{}
 	s := serve(t, b)

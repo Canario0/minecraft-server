@@ -264,6 +264,9 @@ func (b *fakeBackend) UpgradePlan(context.Context, string, bool) (api.ChangePlan
 func (b *fakeBackend) ApplyUpdates(context.Context, string, api.ApplyRequest, func(api.Progress)) error {
 	return b.do("apply updates")
 }
+func (b *fakeBackend) Upgrade(context.Context, string, api.UpgradeRequest, func(api.Progress)) error {
+	return b.do("upgrade")
+}
 func (b *fakeBackend) DeleteServer(_ context.Context, _ string, r api.DeleteRequest, on func(api.Progress)) error {
 	b.deletions = append(b.deletions, r)
 	if b.deleteAll != nil {

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // changeJob is a change that has passed what can be checked before anything stops.
@@ -52,6 +54,7 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable, disa
 
 // planning is planChange; with anyHotfix, an update takes the hotfix found now, if any.
 func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unstable, disableMissing bool) (job changeJob, plan api.ChangePlan, problems []error, err error) {
+	d.settleChange() // one whose save failed
 	m, l, err := d.installed()
 	if err != nil {
 		return job, plan, nil, err
@@ -319,6 +322,49 @@ func (d *daemon) ApplyUpdates(ctx context.Context, user string, r api.ApplyReque
 	}, on)
 }
 
+// Upgrade changes the game to r.Version, only when r.Confirm repeats it, and goes on if
+// the client leaves. Going down, the world stays as it is, and the progress warns of it.
+func (d *daemon) Upgrade(ctx context.Context, user string, r api.UpgradeRequest, on func(api.Progress)) error {
+	if r.Confirm != r.Version { // the game version never changes by itself
+		return api.Fail(http.StatusConflict, "update.confirm_version", r.Version)
+	}
+	op, err := d.ops.begin(opUpgrade, asker{user: user, id: r.ID})
+	if err != nil {
+		return err
+	}
+	d.ops.progress(op, api.StepChecking, 0, 0)
+	job, plan, problems, err := d.planChange(op.ctx, opUpgrade, r.Version, r.Unstable, false)
+	if err = d.checked(op, problems, err); err != nil {
+		return err
+	}
+	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
+		if plan.Down {
+			emit(api.Progress{Warning: i18n.Message{Key: "update.down", Args: []string{job.from, job.to}}})
+		}
+		return d.change(op, job, user, r.Now, emit)
+	}, on)
+}
+
+// startTimeout is how long a start may take: the owner's updates.start_timeout while a
+// change starts, the supervisor's default otherwise.
+func (d *daemon) startTimeout(first bool) time.Duration {
+	if d.o.startTimeout > 0 {
+		return d.o.startTimeout
+	}
+	if c := d.state.Get().Change; c != nil && c.Phase == changeStarting {
+		return d.settings.current().Updates.StartTimeout
+	}
+	return supervisor.DefaultStartTimeout(first)
+}
+
+// worldFrom is the game version whose world a change that has started converts, or "".
+func (d *daemon) worldFrom() string {
+	if c := d.state.Get().Change; c != nil && (c.Phase == changeStarting || c.Phase == changeConfirmed) {
+		return c.From
+	}
+	return ""
+}
+
 // change follows §5.3 and D3: each phase is noted before it begins, so that a cut is
 // finished or undone. Until the files are replaced nothing has changed, and what ran runs
 // again; a failure from then on leaves the Change to be rolled back.
@@ -388,7 +434,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		return api.Progress{}, errCut
 	}
 	c.Phase = changeConfirmed
-	err = d.state.Update(func(s *state.State) {
+	err = d.forgetUpdates(func(s *state.State) { // found for the files of before
 		s.Change = &c
 		s.Updates.ByChange = byChange(s.Updates.ByChange, job.mods)
 	})
@@ -399,7 +445,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		return api.Progress{}, errCut
 	}
 	d.ops.progress(op, api.StepConfirming, 0, 0)
-	d.settle(op.ctx, work)
+	d.settleChange()
 	d.record(user, job.kind, before.ID)
 	d.prune(before.ID)
 	d.recheck(op)
@@ -624,10 +670,17 @@ func logMark(server string) state.LogMark {
 	return state.LogMark{Inode: uint64(st.Ino), MTime: fi.ModTime().UnixNano()}
 }
 
-// settle saves the world of a confirmed change and then forgets the change and its work
-// (D4). If Minecraft does not save, the change stays confirmed. Either way what was found
-// for the files of before is forgotten.
-func (d *daemon) settle(ctx context.Context, work string) {
+// settleChange saves the world of a confirmed change and then forgets the change and its
+// work (D4), once however many ask. It needs Minecraft running: if it does not save, the
+// change stays confirmed, to be settled at its next start or before the next change.
+func (d *daemon) settleChange() {
+	d.changeMu.Lock()
+	defer d.changeMu.Unlock()
+	c := d.state.Get().Change
+	if c == nil || c.Phase != changeConfirmed || d.sup.Snapshot().Phase != supervisor.Running {
+		return
+	}
+	ctx := d.ops.base
 	err := d.holdConsole(ctx, cmp.Or(d.o.saveWait, saveWait))
 	if err == nil {
 		err = d.flush(ctx)
@@ -635,15 +688,14 @@ func (d *daemon) settle(ctx context.Context, work string) {
 	}
 	if err != nil {
 		d.log.Printf("the change is in place, but Minecraft did not save after it: %s", english(err))
-	} else if e := os.RemoveAll(work); e != nil {
+		return
+	}
+	work := d.changeWork(c.ID)
+	if e := os.RemoveAll(work); e != nil {
 		d.log.Printf("cannot remove what the change set aside: %s", english(cannotUse(work, e)))
 	}
-	if e := d.forgetUpdates(func(s *state.State) {
-		if err == nil {
-			s.Change = nil
-		}
-	}); e != nil {
-		d.log.Printf("cannot note the end of the change: %v", e)
+	if err := d.state.Update(func(s *state.State) { s.Change = nil }); err != nil {
+		d.log.Printf("cannot note the end of the change: %v", err)
 	}
 }
 

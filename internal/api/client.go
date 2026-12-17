@@ -296,6 +296,11 @@ func (c *Client) UpgradePlan(ctx context.Context, version string, unstable bool)
 	return p, err
 }
 
+// Upgrade goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) Upgrade(ctx context.Context, r UpgradeRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/upgrade", r, on)
+}
+
 func (c *Client) RestorePlan(ctx context.Context, id string) (RestorePlan, error) {
 	var p RestorePlan
 	err := c.call(ctx, http.MethodGet, "/v1/backups/restore?"+url.Values{"id": {id}}.Encode(), nil, &p)

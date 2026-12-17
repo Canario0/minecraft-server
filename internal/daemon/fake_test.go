@@ -171,6 +171,13 @@ func (d *downloads) requests() int {
 	return len(d.hits)
 }
 
+// fakeGame makes the fake server save its world as the game version v from its next save.
+func (m *machine) fakeGame(v string) {
+	m.t.Helper()
+	m.fakeEnv += "FAKE_GAME=" + v + "\n"
+	m.writeFake()
+}
+
 // modrinth makes the service ask a fake Modrinth that has versions.
 func (m *machine) modrinth(versions ...modrinthtest.Version) *modrinthtest.Server {
 	s := modrinthtest.New(m.t, versions...)

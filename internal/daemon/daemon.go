@@ -213,6 +213,7 @@ type daemon struct {
 
 	storeMu   sync.Mutex // changes to the backups; not held while one is made
 	restoreMu sync.Mutex // what a restore leaves, and its removal once Minecraft runs
+	changeMu  sync.Mutex // the end of a confirmed change
 	seenMu    sync.Mutex
 	seen      atomic.Pointer[backupsSeen]
 	lookAgain chan struct{}
@@ -319,6 +320,7 @@ func (d *daemon) openInherited(in *inherited) (*daemon, error) {
 			if d.sup.Snapshot().Phase == supervisor.Running {
 				d.learnCommands()                   // the one before stopped its generator, if it had one
 				d.background(opRestore, d.restored) // the one before may have been replaced while it removed them
+				d.background("change", d.settleChange)
 			}
 		},
 	}); err != nil {
@@ -355,9 +357,7 @@ func (d *daemon) assemble(s start) (err error) {
 		Dir: p.ServerDir, Command: d.javaCommand, State: d.state, Now: o.now,
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },
 		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Log: d.log, Exited: o.exited,
-	}
-	if o.startTimeout > 0 {
-		options.StartTimeout = func(bool) time.Duration { return o.startTimeout }
+		StartTimeout: d.startTimeout, WorldFrom: d.worldFrom,
 	}
 	// The folders are watched before there is a supervisor, whose changes go to
 	// runChanged: Java can end as soon as it is taken over. A look at the folders that

@@ -845,6 +845,8 @@ var es = map[string]string{
 	"update.not_the_hotfix":  "%s no es el hotfix que hay ahora; vuelve a buscar actualizaciones",
 	"update.hotfix_missing":  "estos mods aún no tienen versión para el hotfix: %s; espera a que la tengan, o aplícalo desactivándolos",
 	"update.java":            "el cambio necesita Java %s o posterior, que no está instalado; en Debian o Ubuntu: %s",
+	"update.confirm_version": "para cambiar la versión del juego, escríbela tal cual: %s",
+	"update.down":            "Pasar de %s a %s deja el mundo como está: Minecraft puede no arrancar, o romper el mundo",
 	"update.unfinished":      "un cambio del servidor se cortó y no ha terminado; mira mcsctl status",
 	"update.no_space":        "no hay sitio suficiente en %s para la actualización y, si falla, para volver a poner el backup: hacen falta %s libres y hay %s, porque mcsctl siempre deja %s libres en ese disco",
 	"update.downloading":     "Descargando las actualizaciones",

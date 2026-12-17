@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -643,10 +644,13 @@ func TestStopDuringAChangeIsRefused(t *testing.T) {
 	m.changed()
 }
 
-// A hotfix that some mods lack turns them off, and remembers them (D7).
-func TestHotfixTurnsOffWhatItLacks(t *testing.T) {
+// A hotfix that some mods lack turns them off, and remembers them (D7). Minecraft
+// starts on the world of before, and the save after confirming makes it the new one.
+func TestHotfixApplied(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withAllUpdates(t)
+	m.world("a")
+	m.fakeGame("26.3.1")
 	_, err := r.apply(api.ApplyRequest{Game: "26.3.1", DisableMissing: true})
 	must(t, err)
 	if got, want := m.mods(), []string{"LiTh0003.jar", "easyauth.jar.disabled", "own.jar"}; !slices.Equal(got, want) {
@@ -655,8 +659,17 @@ func TestHotfixTurnsOffWhatItLacks(t *testing.T) {
 	if got := m.state().Get().Updates.ByChange; !slices.Equal(got, []string{"easyauth.jar"}) {
 		t.Errorf("by change %q", got)
 	}
-	if man, err := instance.ReadManifest(m.p.ServerDir); err != nil || man.GameVersion != "26.3.1" {
-		t.Errorf("manifest %+v, %v", man, err)
+	man, err := instance.ReadManifest(m.p.ServerDir)
+	must(t, err)
+	if man.GameVersion != "26.3.1" {
+		t.Errorf("manifest %+v", man)
+	}
+	if _, err := os.Stat(instance.GameJar(m.p.ServerDir, man)); err != nil {
+		t.Error(err)
+	}
+	must(t, instance.Check(m.p.ServerDir))
+	if st := r.status(); st.Phase != "running" {
+		t.Errorf("phase %s", st.Phase)
 	}
 	m.changed()
 }
@@ -880,4 +893,230 @@ func TestOrphans(t *testing.T) {
 	if got := withoutOrphans([]mods.Update{a, b, x, y}); !reflect.DeepEqual(got, []mods.Update{a, b, x, y}) {
 		t.Errorf("%+v", got)
 	}
+}
+
+func (r *running) upgrade(req api.UpgradeRequest) ([]api.Progress, error) {
+	var got []api.Progress
+	err := r.Upgrade(r.t.Context(), req, func(p api.Progress) { got = append(got, p) })
+	return got, err
+}
+
+// upgradable is a stopped Fabric 26.3 server with loader 0.20.1, a world and no mods,
+// whose Minecraft saves its world as game.
+func upgradable(t *testing.T, game string) (*machine, *running) {
+	m := newMachine(t)
+	m.modrinth()
+	m.o.findJava = onlyJava25
+	r := m.stoppedServer()
+	m.world("a")
+	m.fakeGame(game)
+	return m, r
+}
+
+func (m *machine) manifest() instance.Manifest {
+	m.t.Helper()
+	man, err := instance.ReadManifest(m.p.ServerDir)
+	must(m.t, err)
+	return man
+}
+
+// The game changes only to the version typed again, as it is (spec §13).
+func TestUpgradeNeedsTheTypedVersion(t *testing.T) {
+	t.Parallel()
+	m, r := upgradable(t, "26.2")
+	server := tree(t, m.p.ServerDir)
+	for _, typed := range []string{"", "yes", "26.2 "} {
+		_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: typed})
+		wantKey(t, err, "update.confirm_version")
+	}
+	if !reflect.DeepEqual(tree(t, m.p.ServerDir), server) {
+		t.Error("the server changed")
+	}
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
+	must(t, err)
+	if man := m.manifest(); man.GameVersion != "26.2" {
+		t.Errorf("manifest %+v", man)
+	}
+	if st := r.status(); st.Phase != "running" {
+		t.Errorf("phase %s", st.Phase)
+	}
+	h := m.state().Get().History
+	if !slices.ContainsFunc(h, func(e state.Event) bool { return e.Action == opUpgrade }) {
+		t.Errorf("history %+v", h)
+	}
+	m.changed()
+}
+
+func inode(t *testing.T, path string) uint64 {
+	t.Helper()
+	fi, err := os.Stat(path)
+	must(t, err)
+	return fi.Sys().(*syscall.Stat_t).Ino
+}
+
+// Going down keeps the world and the loader that serves the version (D13).
+func TestDowngradeKeepsTheWorld(t *testing.T) {
+	t.Parallel()
+	m, r := upgradable(t, "26.2")
+	m.down.newLoader.Store(true)
+	world := filepath.Join(m.p.ServerDir, "world")
+	before := inode(t, world)
+	ps, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
+	must(t, err)
+	if !slices.ContainsFunc(ps, func(p api.Progress) bool {
+		return p.Warning.Key == "update.down" && slices.Equal(p.Warning.Args, []string{"26.3", "26.2"})
+	}) {
+		t.Errorf("progress %+v", ps)
+	}
+	if inode(t, world) != before {
+		t.Error("another world")
+	}
+	if man := m.manifest(); man.GameVersion != "26.2" || man.LoaderVersion != "0.20.1" {
+		t.Errorf("manifest %+v", man)
+	}
+	must(t, instance.Check(m.p.ServerDir))
+	m.changed()
+}
+
+// Going up takes the newest loader.
+func TestUpgradeTakesTheNewestLoader(t *testing.T) {
+	t.Parallel()
+	m, r := upgradable(t, "26.4")
+	m.down.offer("26.4")
+	m.down.newLoader.Store(true)
+	ps, err := r.upgrade(api.UpgradeRequest{Version: "26.4", Confirm: "26.4"})
+	must(t, err)
+	if slices.ContainsFunc(ps, func(p api.Progress) bool { return p.Warning.Key != "" }) {
+		t.Errorf("progress %+v", ps)
+	}
+	if man := m.manifest(); man.GameVersion != "26.4" || man.LoaderVersion != "0.20.2" {
+		t.Errorf("manifest %+v", man)
+	}
+	must(t, instance.Check(m.p.ServerDir))
+	m.changed()
+}
+
+func TestUnstableNeedsTheSwitch(t *testing.T) {
+	t.Parallel()
+	m, r := upgradable(t, "26.4-rc-1")
+	server := tree(t, m.p.ServerDir)
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.4-rc-1", Confirm: "26.4-rc-1"})
+	wantKey(t, err, "loader.unstable")
+	if !reflect.DeepEqual(tree(t, m.p.ServerDir), server) {
+		t.Error("the server changed")
+	}
+	m.changed()
+}
+
+// The jar of the old game goes once the change is confirmed; the libraries of the loader stay.
+func TestOldGameFilesGoAway(t *testing.T) {
+	t.Parallel()
+	m, r := upgradable(t, "26.4")
+	m.down.offer("26.4")
+	lib := filepath.Join(m.p.ServerDir, ".fabric", "remappedJars", "minecraft-26.3", "lib.jar")
+	must(t, os.MkdirAll(filepath.Dir(lib), 0o755))
+	must(t, os.WriteFile(lib, []byte("lib"), 0o644))
+	old := filepath.Join(m.p.ServerDir, ".fabric", "server", "26.3-server.jar")
+	if _, err := os.Stat(old); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.4", Confirm: "26.4"})
+	must(t, err)
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("the jar of 26.3: %v", err)
+	}
+	if _, err := os.Stat(lib); err != nil {
+		t.Error(err)
+	}
+	m.changed()
+}
+
+// While a change starts, a start may take the owner's updates.start_timeout (P8).
+func TestStartTimeoutOfAChange(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig("[updates]\nstart_timeout = \"45m\"\n")
+	r := m.boot()
+	if got := r.d.startTimeout(false); got != 300*time.Second {
+		t.Errorf("without a change: %s", got)
+	}
+	if got := r.d.startTimeout(true); got != 600*time.Second {
+		t.Errorf("a first start without a change: %s", got)
+	}
+	for phase, want := range map[string]time.Duration{"starting": 45 * time.Minute, "confirmed": 300 * time.Second} {
+		must(t, r.d.state.Update(func(s *state.State) { s.Change = &state.Change{ID: "x", Phase: phase, From: "26.3", To: "26.4"} }))
+		if got := r.d.startTimeout(false); got != want {
+			t.Errorf("%s: %s, want %s", phase, got, want)
+		}
+	}
+}
+
+// A change whose start passes its limit fails, and is left for its rollback.
+func TestSlowStartFailsTheChange(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth()
+	m.o.findJava = onlyJava25
+	m.o.startTimeout = time.Millisecond
+	r := m.stoppedServer()
+	m.fake("slow", "1s")
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
+	wantKey(t, err, "supervisor.slow_start")
+	if c := m.state().Get().Change; c == nil || c.Phase != "starting" {
+		t.Errorf("change %+v", c)
+	}
+}
+
+// Two settles at once save the world once (P19).
+func TestSettleChangeOnce(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	r.free()
+	must(t, os.MkdirAll(r.d.changeWork("x"), 0o700))
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Change = &state.Change{ID: "x", Kind: opUpdate, Phase: "confirmed", From: "26.3", To: "26.3"}
+	}))
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(r.d.settleChange)
+	}
+	wg.Wait()
+	m.wantTold("save-all flush")
+	m.changed()
+}
+
+// A change whose save failed after it was confirmed is settled before the next plan.
+func TestUnsavedChangeIsSettledLater(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	r.free()
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Change = &state.Change{ID: "x", Kind: opUpdate, Phase: "confirmed", From: "26.3", To: "26.3"}
+	}))
+	p, err := r.UpdatePlan(t.Context(), false, false)
+	must(t, err)
+	if slices.Contains(problemKeys(p.Problems), "update.unfinished") {
+		t.Errorf("problems %+v", p.Problems)
+	}
+	m.changed()
+}
+
+// A confirmed change is settled once Minecraft runs.
+func TestConfirmedChangeSettlesOnStart(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(func(s *state.State) {
+		s.Change = &state.Change{ID: "x", Kind: opUpdate, Phase: "confirmed", From: "26.3", To: "26.3"}
+	})
+	r := m.boot()
+	r.until("running")
+	eventually(t, "the change is settled", func() bool { return m.state().Get().Change == nil })
+	m.changed()
 }

@@ -445,6 +445,15 @@ type ApplyRequest struct {
 	Now            bool   `json:"now,omitempty"`             // as StopOptions.Now
 }
 
+// UpgradeRequest changes the game to Version, which Confirm must repeat as typed.
+type UpgradeRequest struct {
+	ID       string `json:"id,omitempty"`       // of the operation, as StopOptions.ID
+	Version  string `json:"version"`            // the game version to change to
+	Confirm  string `json:"confirm"`            // Version, typed again
+	Unstable bool   `json:"unstable,omitempty"` // test versions may be installed
+	Now      bool   `json:"now,omitempty"`      // as StopOptions.Now
+}
+
 // DeletePlan is what deleting the server would do. It has no word to type: requests carry
 // no language, so each client shows its own (delete.word), and the service takes either.
 type DeletePlan struct {
