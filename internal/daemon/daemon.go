@@ -398,6 +398,9 @@ func (d *daemon) javaCommand() (string, []string, error) {
 	if err := d.unfinishedRestore(); err != nil { // half one world, half another
 		return "", nil, err
 	}
+	if err := d.unfinishedChange(); err != nil {
+		return "", nil, err
+	}
 	m, err := instance.ReadManifest(d.p.ServerDir)
 	if err != nil {
 		return "", nil, err

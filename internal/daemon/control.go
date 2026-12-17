@@ -116,6 +116,9 @@ func (d *daemon) Start(user string) error {
 		if _, err := d.manifest(); err != nil {
 			return err
 		}
+		if err := d.unfinishedChange(); err != nil {
+			return err
+		}
 		d.record(user, opStart, "")
 		return d.launch(op, false, nil)
 	})

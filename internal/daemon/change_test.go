@@ -1056,22 +1056,6 @@ func TestStartTimeoutOfAChange(t *testing.T) {
 	}
 }
 
-// A change whose start passes its limit fails, and is left for its rollback.
-func TestSlowStartFailsTheChange(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.modrinth()
-	m.o.findJava = onlyJava25
-	m.o.startTimeout = time.Millisecond
-	r := m.stoppedServer()
-	m.fake("slow", "1s")
-	_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
-	wantKey(t, err, "supervisor.slow_start")
-	if c := m.state().Get().Change; c == nil || c.Phase != "starting" {
-		t.Errorf("change %+v", c)
-	}
-}
-
 // Two settles at once save the world once (P19).
 func TestSettleChangeOnce(t *testing.T) {
 	t.Parallel()

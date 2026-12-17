@@ -48,6 +48,7 @@ type restoreJob struct {
 	info    backup.Info
 	content int64 // the most that Extract writes
 	server  bool  // there is one, to stop and back up first
+	ran     bool  // Minecraft ran, and runs again if the backup is not placed
 	before  backupPlan
 	guard   *roomGuard // of the server disk, while extracting
 }
@@ -268,7 +269,6 @@ func (d *daemon) unfinishedRestore() error {
 
 // restore follows D4: a cut anywhere leaves what finishRestore finishes or undoes.
 func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, emit func(api.Progress)) (api.Progress, error) {
-	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
 	id := job.info.ID
 	var running bool
 	var err error
@@ -283,18 +283,27 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	if d.cut("stopped") {
 		return api.Progress{}, errCut
 	}
-	// Until the backup is being placed nothing has changed, and what there was runs again.
-	again := func(err error) (api.Progress, error) { return d.relaunch(op, running, err) }
 	var before backup.Info
 	if job.server {
 		if before, err = d.copyBackup(op, job.before, backup.BeforeRestore, user, emit); err != nil {
-			return again(err)
+			return d.relaunch(op, running, err)
 		}
 	}
 	if d.cut("backed-up") {
 		return api.Progress{}, errCut
 	}
-	r := state.Restore{Backup: id, Before: before.ID, Phase: phaseExtracting, User: user, At: d.o.now()}
+	job.ran = running
+	return d.putBack(op, job, state.Restore{Backup: id, Before: before.ID, User: user, At: d.o.now()}, emit)
+}
+
+// putBack extracts the backup of job and puts it in place of the server, which must be
+// stopped, and starts it. Until the backup is being placed nothing has changed, and
+// Minecraft runs again if job.ran.
+func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit func(api.Progress)) (api.Progress, error) {
+	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
+	id := job.info.ID
+	again := func(err error) (api.Progress, error) { return d.relaunch(op, job.ran, err) }
+	r.Phase = phaseExtracting
 	if prev := d.state.Get().Restore; prev != nil && prev.Phase == phaseStarting {
 		r.Kept, prev.Kept = prev, nil
 	}
@@ -309,7 +318,7 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	}
 	d.ops.progress(op, api.StepExtracting, 0, job.content)
 	step("daemon.restore.extracting")
-	err = backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
+	err := backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
 		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) }, d.extractWrap(job.guard))
 	if errors.Is(err, errCut) {
 		return api.Progress{}, err
@@ -588,13 +597,22 @@ func (d *daemon) moveIfThere(from, to string) (moved bool, err error) {
 func (d *daemon) placed(r state.Restore) error {
 	r.Phase = phaseStarting
 	// What was launched and asked for is of the server that went: the backup's
-	// server.properties stands as it is.
+	// server.properties stands as it is. So is a change that failed (P4).
+	var undone *state.Change
 	err := d.forgetUpdates(func(s *state.State) {
 		s.Restore, s.Launched, s.Requested = &r, nil, nil
 		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
+		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring) {
+			undone, s.Change = c, nil
+		}
 	})
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
+	}
+	if undone != nil {
+		if err := os.RemoveAll(d.changeWork(undone.ID)); err != nil {
+			d.log.Printf("cannot remove what the %s set aside: %s", undone.Kind, english(cannotUse(d.changeWork(undone.ID), err)))
+		}
 	}
 	d.backupWait.Store(nil)
 	d.record(r.User, opRestore, r.Backup)

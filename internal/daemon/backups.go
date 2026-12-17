@@ -594,11 +594,15 @@ func (d *daemon) madeBackup(user, id string) {
 	d.prune(id)
 }
 
-// prune is not anybody's action, so it goes only to the log.
+// prune is not anybody's action, so it goes only to the log. The backup of an
+// unfinished change stays: it may be the only good one (P5).
 func (d *daemon) prune(protect ...string) {
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		return
+	}
+	if c := d.state.Get().Change; c != nil && c.Backup != "" {
+		protect = append(protect, c.Backup)
 	}
 	c := d.settings.current().Backups
 	d.storeMu.Lock()
