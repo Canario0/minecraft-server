@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/sha512"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -51,7 +51,10 @@ type Dep struct {
 }
 
 // Project is a project on Modrinth.
-type Project struct{ ID, Title string }
+type Project struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
 
 // Primary is the file marked primary, or else the first.
 func (v Version) Primary() (File, bool) {
@@ -75,11 +78,17 @@ func Loaders(loader string) []string {
 	return nil
 }
 
-// usable reports whether f can be downloaded and placed in a folder safely.
-func (f File) usable() bool {
+// usable reports whether f can be downloaded and placed in a folder safely; a
+// plain http URL only when the API is one too, the local fake.
+func (c *Client) usable(f File) bool {
 	return len(f.Name) <= 200 && validName.MatchString(f.Name) && !strings.Contains(f.Name, "..") &&
 		checksum.Valid("sha512", f.SHA512) && fetch.CheckURL(f.URL) == nil &&
+		(strings.HasPrefix(f.URL, "https://") || c.local()) &&
 		f.Size > 0 && f.Size <= MaxJarSize
+}
+
+func (c *Client) local() bool {
+	return strings.HasPrefix(c.API, "http://") && fetch.CheckURL(c.API) == nil
 }
 
 // wireVersion is a version as Modrinth sends it.
@@ -107,8 +116,13 @@ type wireVersion struct {
 	} `json:"dependencies"`
 }
 
-// version is w if it is whole and its file can be used safely.
-func (w wireVersion) version() (Version, bool) {
+// version reads one version that Modrinth sent; it is false unless the version
+// is whole and its file can be used safely.
+func (c *Client) version(raw json.RawMessage) (Version, bool) {
+	var w wireVersion
+	if json.Unmarshal(raw, &w) != nil {
+		return Version{}, false
+	}
 	published, err := time.Parse(time.RFC3339, w.Published)
 	if err != nil || !validID.MatchString(w.ID) || !validID.MatchString(w.Project) {
 		return Version{}, false
@@ -118,13 +132,27 @@ func (w wireVersion) version() (Version, bool) {
 		v.Files = append(v.Files, File{URL: f.URL, Name: f.Name, SHA512: f.Hashes.SHA512, Size: f.Size, Primary: f.Primary})
 	}
 	for _, d := range w.Deps {
-		if validID.MatchString(d.Project) {
-			v.Deps = append(v.Deps, Dep{Project: d.Project, Version: d.Version,
-				Required: d.Type == "required", Incompatible: d.Type == "incompatible"})
+		dep := Dep{Project: id(d.Project), Version: id(d.Version), Required: d.Type == "required", Incompatible: d.Type == "incompatible"}
+		if dep.Project != "" || dep.Version != "" {
+			v.Deps = append(v.Deps, dep)
 		}
 	}
 	f, ok := v.Primary()
-	return v, ok && f.usable()
+	return v, ok && c.usable(f)
+}
+
+// id is s if it is a Modrinth id, else empty.
+func id(s string) string {
+	if validID.MatchString(s) {
+		return s
+	}
+	return ""
+}
+
+// fits reports whether v is for game, one of loaders and a channel of unstable.
+func fits(v Version, loaders []string, game string, unstable bool) bool {
+	return slices.Contains(v.Games, game) && slices.Contains(types(unstable), v.Type) &&
+		slices.ContainsFunc(v.Loaders, func(l string) bool { return slices.Contains(loaders, l) })
 }
 
 // Client asks Modrinth's API at API.
@@ -147,7 +175,9 @@ func types(unstable bool) []string {
 
 // Identify finds the versions whose files have the SHA-512 hashes, by hash.
 func (c *Client) Identify(ctx context.Context, hashes []string) (map[string]Version, error) {
-	return c.byHash(ctx, "/version_files", hashes, "", nil)
+	return c.byHash(ctx, "/version_files", hashes, nil, func(h string, v Version) bool {
+		return slices.ContainsFunc(v.Files, func(f File) bool { return f.SHA512 == h })
+	})
 }
 
 // Latest finds the newest version for loader and game of the projects of the
@@ -157,13 +187,15 @@ func (c *Client) Latest(ctx context.Context, hashes []string, loader, game strin
 	if loaders == nil {
 		return map[string]Version{}, nil
 	}
-	return c.byHash(ctx, "/version_files/update", hashes, game, map[string]any{
-		"loaders": loaders, "game_versions": []string{game}, "version_types": types(unstable)})
+	filters := map[string]any{"loaders": loaders, "game_versions": []string{game}, "version_types": types(unstable)}
+	return c.byHash(ctx, "/version_files/update", hashes, filters, func(_ string, v Version) bool {
+		return fits(v, loaders, game, unstable)
+	})
 }
 
 // byHash posts the valid hashes to path in batches, with filters, and keeps the
-// usable versions of the hashes asked for that have game, if any.
-func (c *Client) byHash(ctx context.Context, path string, hashes []string, game string, filters map[string]any) (map[string]Version, error) {
+// usable versions of the hashes asked for that keep accepts.
+func (c *Client) byHash(ctx context.Context, path string, hashes []string, filters map[string]any, keep func(string, Version) bool) (map[string]Version, error) {
 	hashes = slices.DeleteFunc(slices.Clone(hashes), func(h string) bool { return !checksum.Valid("sha512", h) })
 	out := map[string]Version{}
 	for part := range slices.Chunk(hashes, batch) {
@@ -171,13 +203,12 @@ func (c *Client) byHash(ctx context.Context, path string, hashes []string, game 
 		for k, v := range filters {
 			req[k] = v
 		}
-		var answer map[string]wireVersion
+		var answer map[string]json.RawMessage
 		if err := c.PostJSON(ctx, c.API+path, req, &answer); err != nil {
 			return nil, err
 		}
 		for _, h := range part {
-			w, found := answer[h]
-			if v, ok := w.version(); found && ok && (game == "" || slices.Contains(v.Games, game)) {
+			if v, ok := c.version(answer[h]); ok && keep(h, v) {
 				out[h] = v
 			}
 		}
@@ -190,16 +221,14 @@ func (c *Client) Projects(ctx context.Context, ids []string) (map[string]Project
 	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !validID.MatchString(id) })
 	out := map[string]Project{}
 	for part := range slices.Chunk(ids, batch) {
-		var answer []struct {
-			ID    string `json:"id"`
-			Title string `json:"title"`
-		}
+		var answer []json.RawMessage
 		if err := c.JSON(ctx, c.API+"/projects?ids="+url.QueryEscape(jsonList(part)), &answer); err != nil {
 			return nil, err
 		}
-		for _, p := range answer {
-			if slices.Contains(part, p.ID) {
-				out[p.ID] = Project{ID: p.ID, Title: p.Title}
+		for _, raw := range answer {
+			var p Project
+			if json.Unmarshal(raw, &p) == nil && slices.Contains(part, p.ID) {
+				out[p.ID] = p
 			}
 		}
 	}
@@ -213,17 +242,16 @@ func (c *Client) ProjectLatest(ctx context.Context, project, loader, game string
 	if loaders == nil || !validID.MatchString(project) {
 		return Version{}, false, nil
 	}
-	query := url.Values{"loaders": {jsonList(loaders)}, "game_versions": {jsonList([]string{game})}}
-	var answer []wireVersion
+	query := url.Values{"loaders": {jsonList(loaders)}, "game_versions": {jsonList([]string{game})}, "include_changelog": {"false"}}
+	var answer []json.RawMessage
 	if err := c.JSON(ctx, c.API+"/project/"+project+"/version?"+query.Encode(), &answer); err != nil {
 		return Version{}, false, err
 	}
 	var best Version
 	found := false
-	for _, w := range answer {
-		v, ok := w.version()
-		if ok && v.Project == project && slices.Contains(v.Games, game) && slices.Contains(types(unstable), v.Type) &&
-			(!found || v.Published.After(best.Published)) {
+	for _, raw := range answer {
+		v, ok := c.version(raw)
+		if ok && v.Project == project && fits(v, loaders, game, unstable) && (!found || v.Published.After(best.Published)) {
 			best, found = v, true
 		}
 	}
@@ -233,15 +261,24 @@ func (c *Client) ProjectLatest(ctx context.Context, project, loader, game string
 // Download saves f to path, a file that must not exist, checking its SHA-512.
 // Nothing is left at path if it fails.
 func (c *Client) Download(ctx context.Context, f File, path string) error {
-	if !f.usable() {
+	if !c.usable(f) {
 		return i18n.NewError(nil, "mods.bad_answer", f.Name)
 	}
-	_, before := os.Lstat(path)
-	_, err := c.Client.Download(ctx, f.URL, path, MaxJarSize, f.Size, sha512.New(), f.SHA512)
-	if err != nil && errors.Is(before, os.ErrNotExist) {
-		os.Remove(path)
+	// It is downloaded into a folder of its own and linked into place, which
+	// never replaces a file, so a failure removes only what this call made.
+	tmp, err := os.MkdirTemp(filepath.Dir(path), ".download-")
+	if err != nil {
+		return i18n.NewError(err, "fetch.io", path, i18n.Reason(err))
 	}
-	return err
+	defer os.RemoveAll(tmp)
+	part := filepath.Join(tmp, f.Name)
+	if _, err := c.Client.Download(ctx, f.URL, part, MaxJarSize, f.Size, sha512.New(), f.SHA512); err != nil {
+		return err
+	}
+	if err := os.Link(part, path); err != nil {
+		return i18n.NewError(err, "fetch.io", path, i18n.Reason(err))
+	}
+	return nil
 }
 
 func jsonList(s []string) string {

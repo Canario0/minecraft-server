@@ -6,9 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +66,7 @@ func TestIdentify(t *testing.T) {
 		Games: []string{"26.3"}, Loaders: []string{"fabric"}, Jar: modrinthtest.FabricJar("lithium", "0.14.0")}
 	sodium := modrinthtest.Version{ID: "SoDi0001", Project: "AANobbMI", Number: "0.6.0", Published: day.Add(time.Hour),
 		Games: []string{"26.3"}, Loaders: []string{"fabric"}, Jar: modrinthtest.FabricJar("sodium", "0.6.0"),
-		Deps: []mods.Dep{{Project: "P7dR8mSH", Required: true}, {Project: "YL57xq9U", Incompatible: true}}}
+		Deps: []mods.Dep{{Project: "P7dR8mSH", Required: true}, {Project: "YL57xq9U", Incompatible: true}, {Version: "VeRs0001", Required: true}}}
 	s := modrinthtest.New(t, lithium, sodium)
 	unknown := sum([]byte("not on modrinth"))
 
@@ -116,16 +120,41 @@ func TestCallsGoInBatches(t *testing.T) {
 	if len(hits) != 9 {
 		t.Fatalf("%d requests, want 3 of each: %q", len(hits), hits)
 	}
-	for _, h := range hits[:6] {
-		if n := len(body(t, h)["hashes"].([]any)); n > 100 {
-			t.Errorf("%d hashes in one request", n)
+	sent := func(hits []string, values func(string) []any) {
+		t.Helper()
+		var all []string
+		for _, h := range hits {
+			vs := values(h)
+			if len(vs) > 100 {
+				t.Errorf("%d values in one request", len(vs))
+			}
+			for _, v := range vs {
+				all = append(all, v.(string))
+			}
+		}
+		slices.Sort(all)
+		want := slices.Sorted(slices.Values(hashes))
+		if strings.HasPrefix(hits[0], "GET") {
+			want = slices.Sorted(slices.Values(ids))
+		}
+		if !slices.Equal(all, want) {
+			t.Errorf("sent %d values, want each of %d once", len(all), len(want))
 		}
 	}
-	for _, h := range hits[6:] {
-		if !strings.HasPrefix(h, "GET /v2/projects?ids=") {
-			t.Errorf("hit %q", h)
+	hashesOf := func(h string) []any { return body(t, h)["hashes"].([]any) }
+	sent(hits[:3], hashesOf)
+	sent(hits[3:6], hashesOf)
+	sent(hits[6:], func(h string) []any {
+		u, err := url.Parse(strings.TrimPrefix(h, "GET "))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
+		var ids []any
+		if err := json.Unmarshal([]byte(u.Query().Get("ids")), &ids); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	})
 }
 
 func TestLatest(t *testing.T) {
@@ -226,7 +255,7 @@ func TestProjectLatest(t *testing.T) {
 	if _, ok, err := c.ProjectLatest(ctx, "P7dR8mSH", "fabric", "26.2", false); err != nil || ok {
 		t.Errorf("no version for 26.2: %v, %v", ok, err)
 	}
-	if h := s.Hits(); len(h) == 0 || h[0] != `GET /v2/project/P7dR8mSH/version?game_versions=%5B%2226.3%22%5D&loaders=%5B%22fabric%22%5D` {
+	if h := s.Hits(); len(h) == 0 || h[0] != `GET /v2/project/P7dR8mSH/version?game_versions=%5B%2226.3%22%5D&include_changelog=false&loaders=%5B%22fabric%22%5D` {
 		t.Errorf("hits %q", h)
 	}
 	if _, ok, err := c.ProjectLatest(ctx, "../x", "fabric", "26.3", false); err != nil || ok || len(s.Hits()) != 3 {
@@ -316,52 +345,89 @@ func TestOddAnswersDegrade(t *testing.T) {
 	c := client(s)
 	ctx := context.Background()
 	odd := map[string]func(v, file map[string]any){
-		"otherGame": func(v, _ map[string]any) { v["game_versions"] = list("26.4") },
-		"noFiles":   func(v, _ map[string]any) { v["files"] = []any{} },
-		"escape":    func(_, f map[string]any) { f["filename"] = "../x.jar" },
-		"folder":    func(_, f map[string]any) { f["filename"] = "a/b.jar" },
-		"shortSum":  func(_, f map[string]any) { f["hashes"] = map[string]any{"sha512": sum(nil)[1:]} },
-		"plainHttp": func(_, f map[string]any) { f["url"] = "http://example.com/x.jar" },
-		"noSize":    func(_, f map[string]any) { f["size"] = 0 },
-		"badDate":   func(v, _ map[string]any) { v["date_published"] = "yesterday" },
-		"badID":     func(v, _ map[string]any) { v["id"] = "../x" },
-		"badProj":   func(v, _ map[string]any) { v["project_id"] = "" },
+		"otherGame":    func(v, _ map[string]any) { v["game_versions"] = list("26.4") },
+		"alpha":        func(v, _ map[string]any) { v["version_type"] = "alpha" },
+		"betaOnStable": func(v, _ map[string]any) { v["version_type"] = "beta" },
+		"otherLoader":  func(v, _ map[string]any) { v["loaders"] = list("quilt", "forge") },
+		"noFiles":      func(v, _ map[string]any) { v["files"] = []any{} },
+		"escape":       func(_, f map[string]any) { f["filename"] = "../x.jar" },
+		"folder":       func(_, f map[string]any) { f["filename"] = "a/b.jar" },
+		"shortSum":     func(_, f map[string]any) { f["hashes"] = map[string]any{"sha512": sum(nil)[1:]} },
+		"plainHttp":    func(_, f map[string]any) { f["url"] = "http://example.com/x.jar" },
+		"noSize":       func(_, f map[string]any) { f["size"] = 0 },
+		"sizeText":     func(_, f map[string]any) { f["size"] = "10" },
+		"badDate":      func(v, _ map[string]any) { v["date_published"] = "yesterday" },
+		"badID":        func(v, _ map[string]any) { v["id"] = "../x" },
+		"numberID":     func(v, _ map[string]any) { v["id"] = 5 },
+		"badProj":      func(v, _ map[string]any) { v["project_id"] = "" },
 		"notPrime": func(v, f map[string]any) {
 			v["files"] = []any{f, map[string]any{"url": "https://cdn.modrinth.com/x.jar", "filename": "../x.jar",
 				"primary": true, "size": 10, "hashes": map[string]any{"sha512": sum(nil)}}}
 			f["primary"] = false
 		},
+		// a good update, but not the file asked about
+		"newFile": func(_, f map[string]any) { f["hashes"] = map[string]any{"sha512": sum([]byte("someone else"))} },
 	}
-	answer := map[string]any{sum([]byte("good")): wire("Good0001", nil)}
-	var hashes []string
+	good := wire("Good0001", func(v, _ map[string]any) {
+		v["dependencies"] = []any{
+			map[string]any{"project_id": "P7dR8mSH", "version_id": "../x", "dependency_type": "required"},
+			map[string]any{"project_id": nil, "version_id": "VeRs0001", "dependency_type": "required"},
+			map[string]any{"project_id": "a/b", "version_id": nil, "dependency_type": "incompatible"},
+		}
+	})
+	answer := map[string]any{sum([]byte("Good0001")): good}
+	hashes := []string{sum([]byte("Good0001"))}
 	for name, change := range odd {
-		h := sum([]byte(name))
-		answer[h] = wire(name, change)
-		hashes = append(hashes, h)
+		answer[sum([]byte(name))] = wire(name, change)
+		hashes = append(hashes, sum([]byte(name)))
 	}
-	hashes = append(hashes, sum([]byte("good")))
 	data, err := json.Marshal(answer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.Raw(data)
+	kept := func(got map[string]mods.Version) []string {
+		var ids []string
+		for _, v := range got {
+			ids = append(ids, v.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
 
 	got, err := c.Latest(ctx, hashes, "fabric", "26.3", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[sum([]byte("good"))].ID != "Good0001" {
-		t.Errorf("got %v, want only the good one", got)
+	if ids := kept(got); !slices.Equal(ids, []string{"Good0001", "newFile"}) {
+		t.Errorf("Latest kept %v", ids)
+	}
+	wantDeps := []mods.Dep{{Project: "P7dR8mSH", Required: true}, {Version: "VeRs0001", Required: true}}
+	if d := got[sum([]byte("Good0001"))].Deps; !reflect.DeepEqual(d, wantDeps) {
+		t.Errorf("deps = %+v, want %+v", d, wantDeps)
 	}
 	got, err = c.Identify(ctx, hashes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got[sum([]byte("otherGame"))]; len(got) != 2 || !ok {
-		t.Errorf("Identify kept %d, want the good one and the one of another game", len(got))
+	if ids := kept(got); !slices.Equal(ids, []string{"Good0001", "alpha", "betaOnStable", "otherGame", "otherLoader"}) {
+		t.Errorf("Identify kept %v", ids)
 	}
-	if got, err := c.Identify(ctx, hashes[:1]); err != nil || len(got) != 0 {
+	if got, err := c.Identify(ctx, []string{sum([]byte("absent"))}); err != nil || len(got) != 0 {
 		t.Errorf("a version not asked for was kept: %v, %v", got, err)
+	}
+
+	s.Raw([]byte(`[{"id":"AAAA1111","title":"A"},{"id":5,"title":"B"},{"id":"BBBB2222","title":["B"]}]`))
+	if got, err := c.Projects(ctx, []string{"AAAA1111", "BBBB2222"}); err != nil || !reflect.DeepEqual(got, map[string]mods.Project{"AAAA1111": {ID: "AAAA1111", Title: "A"}}) {
+		t.Errorf("projects: %v, %v", got, err)
+	}
+	versions, err := json.Marshal([]any{wire("numberID", odd["numberID"]), wire("ProjGood", func(v, _ map[string]any) { v["project_id"] = "P7dR8mSH" })})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Raw(versions)
+	if v, ok, err := c.ProjectLatest(ctx, "P7dR8mSH", "fabric", "26.3", false); err != nil || !ok || v.ID != "ProjGood" {
+		t.Errorf("project versions: %+v, %v, %v", v, ok, err)
 	}
 
 	s.Raw(bytes.Repeat([]byte(" "), 9<<20))
@@ -379,5 +445,49 @@ func TestOddAnswersDegrade(t *testing.T) {
 		if n := len(s.Hits()) - before; n != 1 {
 			t.Errorf("%d: %d requests, want 1", code, n)
 		}
+	}
+}
+
+func TestDownloadURLsFollowTheAPI(t *testing.T) {
+	answer, err := json.Marshal(map[string]any{
+		sum([]byte("Safe0001")):  wire("Safe0001", nil),
+		sum([]byte("Local0001")): wire("Local0001", func(_, f map[string]any) { f["url"] = "http://127.0.0.1:1/x.jar" }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(answer) }))
+	defer srv.Close()
+	c := mods.NewClient("test")
+	c.API, c.HTTP = srv.URL+"/v2", srv.Client()
+
+	got, err := c.Identify(context.Background(), []string{sum([]byte("Safe0001")), sum([]byte("Local0001"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got[sum([]byte("Safe0001"))]; len(got) != 1 || !ok {
+		t.Errorf("with an https API, a plain http file was kept: %v", got)
+	}
+	f := mods.File{URL: "http://127.0.0.1:1/x.jar", Name: "x.jar", SHA512: sum([]byte("x")), Size: 1}
+	if err := mods.NewClient("test").Download(context.Background(), f, filepath.Join(t.TempDir(), "x.jar")); err == nil || errKey(t, err) != "mods.bad_answer" {
+		t.Errorf("real API, loopback file: err = %v, want mods.bad_answer", err)
+	}
+}
+
+func TestDownloadKeepsAFileThatAppears(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.jar")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		os.WriteFile(path, []byte("theirs"), 0o644)
+		w.Write([]byte("x"))
+	}))
+	defer srv.Close()
+	c := mods.NewClient("test")
+	c.API = srv.URL + "/v2"
+	f := mods.File{URL: srv.URL + "/x.jar", Name: "x.jar", SHA512: sum([]byte("x")), Size: 1}
+	if err := c.Download(context.Background(), f, path); err == nil {
+		t.Fatal("downloaded over a file")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "theirs" {
+		t.Errorf("the file that appeared was removed or changed: %q", data)
 	}
 }
