@@ -588,8 +588,11 @@ func TestWorstLineStaysWithinTheBound(t *testing.T) {
 	commands := fmt.Sprintf(`{"type": "root", "children": {"wide": {"type": "literal", "children": {%s}}}}`, strings.Join(args, ","))
 	d, err := Parse("99.1", []byte(commands), []byte(`{}`), nil)
 	must(t, err)
-	_, steps := d.complete("wide "+strings.Repeat("x ", 20)+"y", nil)
+	r, steps := d.complete("wide "+strings.Repeat("x ", 20)+"y", nil)
 	if steps > maxSteps {
 		t.Errorf("took %d steps, the bound is %d", steps, maxSteps)
+	}
+	if r.Candidates.Len() != 0 {
+		t.Errorf("the line has no candidates, got %q", r.Candidates.slice())
 	}
 }

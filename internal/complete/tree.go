@@ -431,7 +431,7 @@ var coordinate = regexp.MustCompile(`^[~^]?[-+]?[0-9]*\.?[0-9]*$`)
 // not taken for a player, so that what follows it is what follows coordinates.
 func (d *Data) next(here []place, w string, steps *int) []place {
 	var next []place
-	var isCoordinate *bool
+	isCoordinate := coordinate.MatchString(w)
 	for _, p := range here {
 		if *steps >= maxSteps {
 			break
@@ -451,22 +451,13 @@ func (d *Data) next(here []place, w string, steps *int) []place {
 			if *steps >= maxSteps {
 				break
 			}
-			if literal == i || literal < 0 && !c.Literal && !((c.Values == "players" || c.Values == "entities") && coordinateWord(&isCoordinate, w)) {
+			if literal == i || literal < 0 && !c.Literal && !((c.Values == "players" || c.Values == "entities") && isCoordinate) {
 				*steps++
 				next = append(next, place{c, 1, redirects})
 			}
 		}
 	}
 	return next[:min(len(next), maxPaths)]
-}
-
-// coordinateWord reports whether w is a coordinate, matching it once and keeping the answer.
-func coordinateWord(known **bool, w string) bool {
-	if *known == nil {
-		is := coordinate.MatchString(w)
-		*known = &is
-	}
-	return **known
 }
 
 // children returns those of the node of p, or of where it leads.
