@@ -103,6 +103,10 @@ type Backend interface {
 	// DeleteServer calls on from its own goroutine only and goes on if ctx ends. Its last
 	// step is delete.done with the ID of its backup and where the logs went.
 	DeleteServer(ctx context.Context, user string, r DeleteRequest, on func(Progress)) error
+	// Updates is what the last look found, without looking again.
+	Updates() (Updates, error)
+	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
+	CheckUpdates(ctx context.Context, user string) (Updates, error)
 }
 
 type cancelRequest struct {
@@ -209,6 +213,9 @@ var routes = map[string]route{
 	"/v1/backups/plan":    {"GET": (*handler).backupPlan},
 	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
 	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
+
+	"/v1/updates":       {"GET": (*handler).updates},
+	"/v1/updates/check": {"POST": (*handler).checkUpdates},
 
 	"/v1/logs":        {"GET": (*handler).logs},
 	"/v1/logs/follow": {"GET": (*handler).follow},
@@ -599,6 +606,16 @@ func (h *handler) freeBackups(w *response, r *request) error {
 		}
 	}
 	return jsonOf(w, nil, h.b.FreeBackups(r.Context(), r.user, req.IDs, req.Protect...))
+}
+
+func (h *handler) updates(w *response, r *request) error {
+	u, err := h.b.Updates()
+	return jsonOf(w, u, err)
+}
+
+func (h *handler) checkUpdates(w *response, r *request) error {
+	u, err := h.b.CheckUpdates(r.Context(), r.user)
+	return jsonOf(w, u, err)
 }
 
 func (h *handler) backupPlan(w *response, r *request) error {

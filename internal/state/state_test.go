@@ -364,8 +364,9 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 				Game:      "1.21.11",
 				Mods:      []ModUpdate{{File: "a.jar", Project: "p", Name: "A", From: "1", To: "2", Dependency: true, Reenable: true, Disabled: true}},
 				Loader:    &Step{From: "0.16", To: "0.17"},
-				Hotfix:    &Hotfix{Version: "1.21.11", Missing: []string{"b"}, Unchecked: []string{"c.jar"}},
-				Unchecked: []string{"d.jar"},
+				Hotfix:    &Hotfix{Version: "1.21.11", Missing: []Jar{{File: "b.jar", Name: "B", Why: "no_version", Needs: "N"}}, Unchecked: []Jar{{File: "c.jar"}}},
+				Unchecked: []Jar{{File: "d.jar"}},
+				Cut:       true,
 			},
 			CheckFailed: &Failure{At: at},
 			Held:        &Failure{At: at},
@@ -403,7 +404,7 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 	}
 	keys(tree)
 	for _, k := range []string{"updates", "checked", "found", "check_failed", "held", "failed", "by_change", "game", "mods", "loader", "hotfix", "unchecked",
-		"file", "project", "name", "from", "to", "dependency", "reenable", "disabled", "version", "missing",
+		"file", "project", "name", "from", "to", "dependency", "reenable", "disabled", "version", "missing", "why", "needs", "cut",
 		"change", "id", "kind", "user", "at", "backup", "phase", "combination", "log", "inode", "mtime", "auto", "reason"} {
 		if !seen[k] {
 			t.Errorf("no key %q in %s", k, data)
@@ -421,7 +422,7 @@ func TestCloneCopiesUpdates(t *testing.T) {
 	s := open(t, path)
 	fill := func(st *State) {
 		st.Updates = Updates{
-			Found:    &Found{Game: "g", Mods: []ModUpdate{{Name: "A"}}, Loader: &Step{From: "1", To: "2"}, Hotfix: &Hotfix{Missing: []string{"m"}, Unchecked: []string{"u"}}, Unchecked: []string{"j"}},
+			Found:    &Found{Game: "g", Mods: []ModUpdate{{Name: "A"}}, Loader: &Step{From: "1", To: "2"}, Hotfix: &Hotfix{Missing: []Jar{{File: "m"}}, Unchecked: []Jar{{File: "u"}}}, Unchecked: []Jar{{File: "j"}}},
 			Held:     &Failure{Reason: []i18n.Message{{Key: "k", Args: []string{"h"}}}},
 			Failed:   []string{"f"},
 			ByChange: []string{"b"},
@@ -436,9 +437,9 @@ func TestCloneCopiesUpdates(t *testing.T) {
 	got := s.Get()
 	got.Updates.Found.Mods[0].Name = "x"
 	got.Updates.Found.Loader.To = "x"
-	got.Updates.Found.Hotfix.Missing[0] = "x"
-	got.Updates.Found.Hotfix.Unchecked[0] = "x"
-	got.Updates.Found.Unchecked[0] = "x"
+	got.Updates.Found.Hotfix.Missing[0].File = "x"
+	got.Updates.Found.Hotfix.Unchecked[0].File = "x"
+	got.Updates.Found.Unchecked[0].File = "x"
 	got.Updates.Held.Reason[0].Args[0] = "x"
 	got.Updates.Failed[0] = "x"
 	got.Updates.ByChange[0] = "x"

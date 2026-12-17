@@ -1,0 +1,242 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/mods"
+	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+var published = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+// modVersion is a version of a Fabric mod on the fake Modrinth, published days after published.
+func modVersion(id, project, title, number string, days int, games ...string) modrinthtest.Version {
+	return modrinthtest.Version{
+		ID: id, Project: project, Title: title, Number: number, Published: published.AddDate(0, 0, days),
+		Games: games, Loaders: []string{"fabric"}, Jar: modrinthtest.FabricJar(strings.ToLower(title), number),
+	}
+}
+
+var (
+	lithium1  = modVersion("LiTh0001", "gvQqBUqZ", "Lithium", "0.14.0", 0, "26.3")
+	lithium2  = modVersion("LiTh0002", "gvQqBUqZ", "Lithium", "0.15.0", 1, "26.3")
+	lithium3  = modVersion("LiTh0003", "gvQqBUqZ", "Lithium", "0.15.1", 2, "26.3.1")
+	easyauth1 = modVersion("EaSy0001", "aZj58GfX", "EasyAuth", "1.0.0", 0, "26.3")
+	easyauth2 = func() modrinthtest.Version {
+		v := modVersion("EaSy0002", "aZj58GfX", "EasyAuth", "2.0.0", 1, "26.3")
+		v.Deps = []mods.Dep{{Project: "Vebnzrzj", Required: true}}
+		return v
+	}()
+	luckperms = modVersion("LuCk0001", "Vebnzrzj", "LuckPerms", "5.4.0", 1, "26.3", "26.3.1")
+)
+
+// addMods puts the jars of versions in the mods folder, as file names.
+func (m *machine) addMods(jars map[string][]byte) {
+	m.t.Helper()
+	dir := filepath.Join(m.p.ServerDir, "mods")
+	must(m.t, os.MkdirAll(dir, 0o755))
+	for name, data := range jars {
+		must(m.t, os.WriteFile(filepath.Join(dir, name), data, 0o644))
+	}
+}
+
+// withUpdates is a stopped Fabric 26.3 server with loader 0.20.1 and the mods
+// lithium, easyauth and own.jar, for which Modrinth has versions.
+func withUpdates(t *testing.T, versions ...modrinthtest.Version) (*machine, *running, *modrinthtest.Server) {
+	m := newMachine(t)
+	s := m.modrinth(versions...)
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar, "own.jar": modrinthtest.FabricJar("own", "1")})
+	return m, r, s
+}
+
+func TestCheckFindsUpdates(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, lithium3, easyauth1, easyauth2, luckperms)
+	m.down.newLoader.Store(true)
+	m.down.offer("26.3.1")
+
+	u, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	own := state.Jar{File: "own.jar", Name: "own", Why: string(mods.NotOnModrinth)}
+	want := state.Found{
+		Game: "26.3",
+		Mods: []state.ModUpdate{
+			{File: "easyauth.jar", Project: "aZj58GfX", Name: "EasyAuth", From: "1.0.0", To: "2.0.0"},
+			{File: "lithium.jar", Project: "gvQqBUqZ", Name: "Lithium", From: "0.14.0", To: "0.15.0"},
+			{Project: "Vebnzrzj", Name: "LuckPerms", To: "5.4.0", Dependency: true},
+		},
+		Loader: &state.Step{From: "0.20.1", To: "0.20.2"},
+		Hotfix: &state.Hotfix{
+			Version:   "26.3.1",
+			Missing:   []state.Jar{{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.NoVersion)}},
+			Unchecked: []state.Jar{own},
+		},
+		Unchecked: []state.Jar{own},
+	}
+	if u.Found == nil || !reflect.DeepEqual(*u.Found, want) {
+		t.Fatalf("found %s\nwant  %s", jsonText(u.Found), jsonText(want))
+	}
+	if u.Checked.IsZero() || u.Problem != nil || u.Window != "04:00-06:00" || u.AutoMods || u.AutoHotfix {
+		t.Errorf("updates %+v", u)
+	}
+	if saved := m.state().Get().Updates; saved.Found == nil || !reflect.DeepEqual(*saved.Found, want) || !saved.Checked.Equal(u.Checked) {
+		t.Errorf("saved %s", jsonText(saved))
+	}
+	brief := r.status().Updates
+	if brief == nil || brief.Mods != 3 || brief.Loader != "0.20.2" || brief.Hotfix != "26.3.1" || !brief.Checked.Equal(u.Checked) {
+		t.Errorf("status says %+v", brief)
+	}
+	if again, err := r.Updates(t.Context()); err != nil || !reflect.DeepEqual(again.Found, u.Found) {
+		t.Errorf("Updates gives %+v, %v", again, err)
+	}
+}
+
+func jsonText(v any) string {
+	data, _ := json.Marshal(v)
+	return string(data)
+}
+
+// A mod whose newest version is only for a newer game, which the loaders offer, has
+// no update: the game never changes by itself (spec §13).
+func TestNewerGameIsNotAnUpdate(t *testing.T) {
+	t.Parallel()
+	lithium4 := modVersion("LiTh0004", "gvQqBUqZ", "Lithium", "0.16.0", 3, "26.4")
+	m := newMachine(t)
+	m.down.offer("26.4")
+	m.modrinth(lithium1, lithium4)
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+
+	u, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	if u.Found == nil || u.Found.Game != "26.3" || u.Found.Mods != nil || u.Found.Hotfix != nil || u.Found.Loader != nil || u.Found.Unchecked != nil {
+		t.Errorf("found %s", jsonText(u.Found))
+	}
+
+	// Modrinth itself answers the question for 26.3 with the version for 26.4.
+	m2 := newMachine(t)
+	var fake http.Handler
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/version_files/update" {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(strings.NewReader(strings.ReplaceAll(string(body), `"26.3"`, `"26.4"`)))
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	fake = modrinthtest.Handler(func() []modrinthtest.Version { return []modrinthtest.Version{lithium1, lithium4} }, srv.URL)
+	c := mods.NewClient("test")
+	c.API = srv.URL + "/v2"
+	m2.o.modrinth = c
+	r2 := m2.stoppedServer()
+	m2.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	u, err = r2.CheckUpdates(t.Context())
+	must(t, err)
+	if u.Found == nil || u.Found.Mods != nil || u.Found.Unchecked != nil {
+		t.Errorf("a version for 26.4 is offered for 26.3: %s", jsonText(u.Found))
+	}
+}
+
+func TestCheckFailureIsShown(t *testing.T) {
+	t.Parallel()
+	_, r, s := withUpdates(t, lithium1, lithium2)
+	before, err := r.CheckUpdates(t.Context())
+	must(t, err)
+
+	s.Fail(http.StatusServiceUnavailable)
+	_, err = r.CheckUpdates(t.Context())
+	wantKey(t, err, "fetch.http_status")
+	u, err := r.Updates(t.Context())
+	must(t, err)
+	if len(u.Problem) == 0 || u.Problem[0].Key != "fetch.http_status" {
+		t.Errorf("problem %v", u.Problem)
+	}
+	if !reflect.DeepEqual(u.Found, before.Found) || !u.Checked.Equal(before.Checked) {
+		t.Errorf("found %s, want what was found before: %s", jsonText(u.Found), jsonText(before.Found))
+	}
+
+	s.Fail(0)
+	u, err = r.CheckUpdates(t.Context())
+	must(t, err)
+	if u.Problem != nil {
+		t.Errorf("the problem stays: %v", u.Problem)
+	}
+}
+
+// A required dependency that cannot be had is named, and the mod that needs it waits.
+func TestMissingDependencyIsNamed(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withUpdates(t, lithium1, easyauth1, easyauth2, modVersion("LuCk0002", "Vebnzrzj", "LuckPerms", "5.5.0", 1, "26.4"))
+	u, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	want := []state.Jar{
+		{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.MissingDependency), Needs: "LuckPerms"},
+		{File: "own.jar", Name: "own", Why: string(mods.NotOnModrinth)},
+	}
+	if u.Found == nil || u.Found.Mods != nil || !reflect.DeepEqual(u.Found.Unchecked, want) {
+		t.Errorf("found %s", jsonText(u.Found))
+	}
+}
+
+// Only the first mods.MaxJars jars are looked at, and that is said.
+func TestManyJarsAreSaid(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth()
+	r := m.stoppedServer()
+	jars := map[string][]byte{}
+	for i := range mods.MaxJars {
+		jars[fmt.Sprintf("j%03d.jar", i)] = []byte{byte(i), byte(i >> 8)}
+	}
+	m.addMods(jars)
+	u, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	if u.Found == nil || !u.Found.Cut || len(u.Found.Unchecked) != mods.MaxJars {
+		t.Errorf("found %d unchecked, cut %v", len(u.Found.Unchecked), u.Found.Cut)
+	}
+	if !strings.Contains(m.logged(), "only the first 500 jars of") {
+		t.Error("the log does not say it")
+	}
+}
+
+// No look begins while the server's mods, loader or game change.
+func TestNoCheckDuringAChange(t *testing.T) {
+	t.Parallel()
+	_, r, s := withUpdates(t, lithium1)
+	for _, name := range []string{opUpdate, opUpgrade} {
+		op, err := r.d.ops.begin(name, asker{})
+		must(t, err)
+		_, err = r.CheckUpdates(t.Context())
+		wantKey(t, err, "daemon.busy_"+name)
+		r.d.ops.end(op)
+	}
+	if hits := s.Hits(); len(hits) != 0 {
+		t.Errorf("Modrinth was asked: %q", hits)
+	}
+}
+
+func TestUpdatesWithoutServer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth()
+	r := m.boot()
+	_, err := r.Updates(t.Context())
+	wantKey(t, err, "daemon.not_configured")
+	_, err = r.CheckUpdates(t.Context())
+	wantKey(t, err, "daemon.not_configured")
+	if st := r.status(); st.Updates != nil {
+		t.Errorf("status says %+v", st.Updates)
+	}
+}

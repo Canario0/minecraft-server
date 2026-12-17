@@ -51,9 +51,10 @@ type Status struct {
 	Version      string         `json:"version"` // of the running service
 	// Pending are the settings that have been changed since Minecraft started, and
 	// that it only takes when it starts again. In the order of settings.Catalog.
-	Pending    []string     `json:"pending,omitempty"`
-	LastBackup *BackupBrief `json:"last_backup,omitempty"`
-	NextBackup time.Time    `json:"next_backup,omitzero"`
+	Pending    []string      `json:"pending,omitempty"`
+	LastBackup *BackupBrief  `json:"last_backup,omitempty"`
+	NextBackup time.Time     `json:"next_backup,omitzero"`
+	Updates    *UpdatesBrief `json:"updates,omitempty"` // nil before the first look, or without a server
 }
 
 // Operation is a change that is being made. There is never more than one.
@@ -336,6 +337,26 @@ type BackupRequest struct {
 	ID   string `json:"id,omitempty"`   // for Cancel, as StopOptions.ID
 	Temp bool   `json:"temp,omitempty"` // automatic, so retention may remove it
 	Now  bool   `json:"now,omitempty"`  // as StopOptions.Now
+}
+
+// Updates is what the last look for updates found, and how they are applied.
+type Updates struct {
+	Found      *state.Found   `json:"found,omitempty"`
+	Checked    time.Time      `json:"checked,omitzero"`
+	Next       time.Time      `json:"next,omitzero"`
+	AutoMods   bool           `json:"auto_mods"`
+	AutoHotfix bool           `json:"auto_hotfix"`
+	Window     string         `json:"window"`
+	Problem    []i18n.Message `json:"problem,omitempty"` // the last look failed
+	Held       []i18n.Message `json:"held,omitempty"`    // why the automatic apply waits
+}
+
+// UpdatesBrief is what the status says of the updates found.
+type UpdatesBrief struct {
+	Mods    int       `json:"mods,omitempty"`
+	Loader  string    `json:"loader,omitempty"`
+	Hotfix  string    `json:"hotfix,omitempty"`
+	Checked time.Time `json:"checked,omitzero"`
 }
 
 type BackupBrief struct {

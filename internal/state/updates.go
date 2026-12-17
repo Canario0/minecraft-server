@@ -26,7 +26,17 @@ type Found struct {
 	Mods      []ModUpdate `json:"mods,omitempty"`
 	Loader    *Step       `json:"loader,omitempty"`
 	Hotfix    *Hotfix     `json:"hotfix,omitempty"`
-	Unchecked []string    `json:"unchecked,omitempty"` // names of the jars that are not on Modrinth
+	Unchecked []Jar       `json:"unchecked,omitempty"` // jars that stay as they are
+	Cut       bool        `json:"cut,omitempty"`       // a folder had more jars than were looked at
+}
+
+// Jar is a jar that the updates leave as it is or turn off. Why is a mods.Reason,
+// and Needs the dependency that it lacks, if it is known.
+type Jar struct {
+	File  string `json:"file"`
+	Name  string `json:"name"`
+	Why   string `json:"why"`
+	Needs string `json:"needs,omitempty"`
 }
 
 // Step is a change from one version to another.
@@ -49,9 +59,9 @@ type ModUpdate struct {
 
 // Hotfix is a newer game version of the same line, and the mods it still lacks.
 type Hotfix struct {
-	Version   string   `json:"version"`
-	Missing   []string `json:"missing,omitempty"`
-	Unchecked []string `json:"unchecked,omitempty"`
+	Version   string `json:"version"`
+	Missing   []Jar  `json:"missing,omitempty"` // active jars that it would turn off
+	Unchecked []Jar  `json:"unchecked,omitempty"`
 }
 
 // LogMark tells one latest.log from another that took its place.

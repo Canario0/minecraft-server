@@ -60,6 +60,7 @@ type fakeBackend struct {
 	backupPlan  BackupPlan
 	restorePlan RestorePlan
 	deletePlan  DeletePlan
+	updates     Updates
 	// options and plan answer for SetupOptions and SetupPlan.
 	options  func(loader string, unstable bool) (SetupOptions, error)
 	versions func(loader string, unstable bool) (SetupVersions, error)
@@ -919,5 +920,60 @@ func TestEveryLanguageDeleteWordIsAccepted(t *testing.T) {
 	}
 	if DeleteWord("Confirm") {
 		t.Error("Confirm is accepted")
+	}
+}
+
+func (b *fakeBackend) Updates() (Updates, error) {
+	b.called("updates")
+	return b.updates, nil
+}
+
+func (b *fakeBackend) CheckUpdates(_ context.Context, user string) (Updates, error) {
+	b.called("check updates by %s", user)
+	return b.updates, b.do("check", user)
+}
+
+func TestUpdatesRoutes(t *testing.T) {
+	at := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	want := Updates{
+		Found: &state.Found{
+			Game:      "26.3",
+			Mods:      []state.ModUpdate{{File: "a.jar", Project: "p", Name: "A", From: "1", To: "2"}},
+			Loader:    &state.Step{From: "0.20.1", To: "0.20.2"},
+			Hotfix:    &state.Hotfix{Version: "26.3.1", Missing: []state.Jar{{File: "b.jar", Name: "B", Why: "no_version"}}},
+			Unchecked: []state.Jar{{File: "c.jar", Name: "C", Why: "missing_dependency", Needs: "D"}},
+			Cut:       true,
+		},
+		Checked: at, Next: at.Add(time.Hour), AutoMods: true, Window: "04:00-06:00",
+		Problem: []i18n.Message{{Key: "fetch.http_status", Args: []string{"x", "503"}}},
+		Held:    []i18n.Message{{Key: "k"}},
+	}
+	b := &fakeBackend{updates: want}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	got, err := c.Updates(t.Context())
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	if got, err = c.CheckUpdates(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("check: got %+v, %v", got, err)
+	}
+	b.act = func(string) error { return Fail(http.StatusBadGateway, "fetch.http_status", "x", "503") }
+	if _, err := c.CheckUpdates(t.Context()); len(Messages(err)) == 0 || Messages(err)[0].Key != "fetch.http_status" {
+		t.Errorf("a failed check: %v", err)
+	}
+	if got, want := b.seen(), []string{"updates", "check updates by " + me(t), "check by " + me(t), "check updates by " + me(t), "check by " + me(t)}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	if resp, body := s.raw(t, "GET", "/v1/updates/check", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("a check with GET: %d %s", resp.StatusCode, body)
+	}
+
+	b.status = Status{Updates: &UpdatesBrief{Mods: 3, Loader: "0.20.2", Hotfix: "26.3.1", Checked: at}}
+	if st, err := c.Status(t.Context()); err != nil || !reflect.DeepEqual(st.Updates, b.status.Updates) {
+		t.Errorf("status %+v, %v", st.Updates, err)
+	}
+	if _, body := s.raw(t, "GET", "/v1/status", "", nil); !strings.Contains(body, `"updates":{"mods":3,"loader":"0.20.2","hotfix":"26.3.1","checked":`) {
+		t.Errorf("status in JSON: %s", body)
 	}
 }

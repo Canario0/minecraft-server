@@ -71,6 +71,9 @@ func (d *daemon) Status(players bool) api.Status {
 	if next, on := d.dueBackup(d.o.now(), saved, d.settings.current()); on && st.Configured {
 		st.NextBackup = next
 	}
+	if st.Configured {
+		st.Updates = updatesBrief(saved.Updates)
+	}
 	switch {
 	case creating:
 		st.Setup = api.SetupNew

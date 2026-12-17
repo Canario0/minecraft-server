@@ -836,6 +836,8 @@ var es = map[string]string{
 	"delete.removing":       "Borrando el servidor",
 	"delete.done":           "Servidor borrado. Su backup es %s, y sus logs están en %s",
 	"daemon.busy_delete":    "se está borrando el servidor; inténtalo cuando acabe",
+	"daemon.busy_update":    "se está actualizando el servidor; inténtalo cuando acabe",
+	"daemon.busy_upgrade":   "se está cambiando la versión del juego; inténtalo cuando acabe",
 	"game.delete":           "El servidor se parará en %s para borrarlo",
 	"game.delete_now":       "El servidor se para ahora para borrarlo",
 	"game.delete_cancelled": "Cancelado: el servidor no se va a borrar ahora",

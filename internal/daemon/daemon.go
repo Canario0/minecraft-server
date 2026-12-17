@@ -18,11 +18,14 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -47,12 +50,14 @@ type loaders interface {
 	Names() []string
 	Get(name string) (loader.Loader, error)
 	Install(ctx context.Context, dir string, l loader.Loader, r loader.Release, progress func(string)) (instance.Manifest, error)
+	LoaderUpdate(ctx context.Context, l loader.Loader, m instance.Manifest) (loader.Release, bool, error)
 }
 
 // options are what Run chooses and the tests change.
 type options struct {
 	uid          int
 	loaders      loaders
+	modrinth     modrinth
 	stderr       *os.File // for the log and for what the JVM says
 	now          func() time.Time
 	poll         time.Duration // between looks at the server while waiting for it
@@ -110,10 +115,11 @@ type testHooks struct {
 func Run(p paths.Paths, version string) error {
 	signals := handoff.Watch() // before anything else
 	in, files, err := handoff.Inherited()
+	logger := newLog(os.Stderr)
 	loaders := loader.NewClient(version)
-	loaders.Logf = newLog(os.Stderr).Printf
+	loaders.Logf = logger.Printf
 	o := options{
-		uid: os.Getuid(), loaders: loaders, stderr: os.Stderr, now: time.Now,
+		uid: os.Getuid(), loaders: loaders, modrinth: modrinthClient(version, logger), stderr: os.Stderr, now: time.Now,
 		poll: 100 * time.Millisecond, quiet: 300 * time.Millisecond, maxReply: 3 * time.Second,
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,
@@ -127,6 +133,21 @@ func Run(p paths.Paths, version string) error {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
 	}
 	return run(signals.Context(), p, version, o)
+}
+
+// modrinthClient asks the Modrinth of MCSCTL_MODRINTH, if it is set and can be used,
+// or else the real one.
+func modrinthClient(version string, logger *log.Logger) *mods.Client {
+	c := mods.NewClient(version)
+	if other := os.Getenv("MCSCTL_MODRINTH"); other != "" {
+		if err := fetch.CheckURL(other); err != nil {
+			logger.Printf("MCSCTL_MODRINTH is not used: %s", logs.Sanitize(english(err)))
+		} else {
+			c.API = other
+			logger.Printf("Modrinth is asked at %s", logs.Sanitize(other))
+		}
+	}
+	return c
 }
 
 func run(ctx context.Context, p paths.Paths, version string, o options) error {
@@ -197,6 +218,8 @@ type daemon struct {
 	cleaned   chan struct{} // closed once no leftover of a backup can be taken for one being written
 	// backupWait is when an automatic backup may be tried again, when the state could not be saved.
 	backupWait atomic.Pointer[time.Time]
+
+	checkMu sync.Mutex // one look for updates at a time
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }

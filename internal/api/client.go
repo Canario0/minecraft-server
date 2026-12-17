@@ -251,6 +251,20 @@ func (c *Client) BackupPlan(ctx context.Context) (BackupPlan, error) {
 	return p, err
 }
 
+// Updates is what the service found the last time that it looked, without looking again.
+func (c *Client) Updates(ctx context.Context) (Updates, error) {
+	var u Updates
+	err := c.call(ctx, http.MethodGet, "/v1/updates", nil, &u)
+	return u, err
+}
+
+// CheckUpdates makes the service look for updates now, and returns what it found.
+func (c *Client) CheckUpdates(ctx context.Context) (Updates, error) {
+	var u Updates
+	err := c.call(ctx, http.MethodPost, "/v1/updates/check", nil, &u)
+	return u, err
+}
+
 func (c *Client) RestorePlan(ctx context.Context, id string) (RestorePlan, error) {
 	var p RestorePlan
 	err := c.call(ctx, http.MethodGet, "/v1/backups/restore?"+url.Values{"id": {id}}.Encode(), nil, &p)
