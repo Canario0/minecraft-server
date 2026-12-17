@@ -280,6 +280,11 @@ func (c *Client) UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (C
 	return p, err
 }
 
+// ApplyUpdates goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) ApplyUpdates(ctx context.Context, r ApplyRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/updates/apply", r, on)
+}
+
 // UpgradePlan is what changing the game to version would do.
 func (c *Client) UpgradePlan(ctx context.Context, version string, unstable bool) (ChangePlan, error) {
 	v := url.Values{"version": {version}}

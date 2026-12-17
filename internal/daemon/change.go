@@ -4,13 +4,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/mods"
@@ -20,6 +27,7 @@ import (
 // changeJob is a change that has passed what can be checked before anything stops.
 type changeJob struct {
 	kind, from, to string
+	installed      instance.Manifest
 	release        *loader.Release // nil: the loader and the game jars stay
 	mods           mods.Plan
 	downloads      int64
@@ -42,7 +50,7 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 		return job, plan, nil, err
 	}
 	plan = api.ChangePlan{Kind: kind, From: m.GameVersion, To: m.GameVersion, Loader: m.Loader, LoaderFrom: m.LoaderVersion, LoaderTo: m.LoaderVersion}
-	job.kind, job.from = kind, m.GameVersion
+	job.kind, job.from, job.installed = kind, m.GameVersion, m
 	if d.state.Get().Change != nil {
 		problems = append(problems, api.Fail(http.StatusConflict, "update.unfinished"))
 	}
@@ -235,4 +243,323 @@ func (d *daemon) changePlan(ctx context.Context, kind, to string, anyHotfix, uns
 	plan.Players = d.playersNow(runOf(d.sup.Snapshot()))
 	plan.Problems, plan.Free = blocking(problems)
 	return plan, nil
+}
+
+// The phases of state.Change, each noted before it begins (D3).
+const (
+	changePreparing = "preparing"
+	changeReplacing = "replacing"
+	changeStarting  = "starting"
+	changeConfirmed = "confirmed"
+)
+
+// changeWork is where a change downloads, installs and sets aside, on the server disk (D2).
+func (d *daemon) changeWork(id string) string { return filepath.Join(d.restoreWork(), "change-"+id) }
+
+// ApplyUpdates goes on if the client leaves. It changes nothing unless every check passes.
+func (d *daemon) ApplyUpdates(ctx context.Context, user string, r api.ApplyRequest, on func(api.Progress)) error {
+	op, err := d.ops.begin(opUpdate, asker{user: user, id: r.ID})
+	if err != nil {
+		return err
+	}
+	d.ops.progress(op, api.StepChecking, 0, 0)
+	job, _, problems, err := d.planChange(op.ctx, opUpdate, r.Game, false, r.DisableMissing)
+	if err = d.checked(op, problems, err); err != nil {
+		return err
+	}
+	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
+		return d.change(op, job, user, r.Now, emit)
+	}, on)
+}
+
+// change follows §5.3 and D3: each phase is noted before it begins, so that a cut is
+// finished or undone. Until the files are replaced nothing has changed, and what ran runs
+// again; a failure from then on leaves the Change to be rolled back.
+func (d *daemon) change(op *operation, job changeJob, user string, now bool, emit func(api.Progress)) (api.Progress, error) {
+	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
+	c := state.Change{ID: api.NewID(), Kind: job.kind, User: user, At: d.o.now().UTC(), From: job.from, To: job.to, Combination: job.combination}
+	work := d.changeWork(c.ID)
+	forget := func() {
+		if e := d.dropChange(work); e != nil {
+			d.log.Printf("cannot remove what the %s left: %s", job.kind, english(e))
+		}
+	}
+	drop := func(err error) (api.Progress, error) { forget(); return api.Progress{}, err }
+	installed, err := d.fetchChange(op, job, work, step)
+	if err != nil {
+		return drop(err)
+	}
+	c.Phase = changePreparing
+	if err := d.saveChange(&c); err != nil {
+		return drop(err)
+	}
+	if d.cut("change:prepared") {
+		return api.Progress{}, errCut
+	}
+	running, err := d.stopFor(op, now, "update.stopping", emit)
+	if err != nil {
+		return drop(err)
+	}
+	again := func(err error) (api.Progress, error) { forget(); return d.relaunch(op, running, err) }
+	before, err := d.copyBackup(op, job.before, backup.BeforeChange, user, emit)
+	if err != nil {
+		return again(err)
+	}
+	if d.cut("change:backed-up") {
+		return api.Progress{}, errCut
+	}
+	c.Phase, c.Backup = changeReplacing, before.ID
+	if err := d.saveChange(&c); err != nil {
+		return again(err)
+	}
+	d.ops.progress(op, api.StepReplacing, 0, 0)
+	step("update.replacing")
+	if err := d.replace(job, installed, work); err != nil {
+		return api.Progress{}, err
+	}
+	if d.cut("change:replaced") {
+		return api.Progress{}, errCut
+	}
+	c.Phase, c.Log = changeStarting, logMark(d.p.ServerDir)
+	if err := d.saveChange(&c); err != nil {
+		return api.Progress{}, err
+	}
+	step("update.starting")
+	if err := d.ignite(op); err != nil {
+		return api.Progress{}, err
+	}
+	if d.cut("change:starting") {
+		return api.Progress{}, errCut
+	}
+	if err := d.ready(op, false, failed); err != nil {
+		return api.Progress{}, err
+	}
+	if d.cut("change:started") {
+		return api.Progress{}, errCut
+	}
+	c.Phase = changeConfirmed
+	err = d.state.Update(func(s *state.State) {
+		s.Change = &c
+		s.Updates.ByChange = byChange(s.Updates.ByChange, job.mods)
+	})
+	if err != nil {
+		return api.Progress{}, cannotUse(statePath(d.p), err)
+	}
+	if d.cut("change:confirmed") {
+		return api.Progress{}, errCut
+	}
+	d.ops.progress(op, api.StepConfirming, 0, 0)
+	d.settle(op.ctx, work)
+	d.record(user, job.kind, before.ID)
+	d.prune(before.ID)
+	d.recheck(op)
+	return api.Progress{Step: i18n.Message{Key: "update.done", Args: []string{before.ID}}}, nil
+}
+
+// saveChange refuses when the journal cannot be synced: after a crash, it is what lets
+// the service finish or undo the change.
+func (d *daemon) saveChange(c *state.Change) error {
+	if err := d.state.Update(func(s *state.State) { s.Change = c }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	return nil
+}
+
+// dropChange forgets a change that has not touched the server, and then removes its work.
+func (d *daemon) dropChange(work string) error {
+	if err := d.state.Update(func(s *state.State) { s.Change = nil }); err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	if err := os.RemoveAll(work); err != nil {
+		return cannotUse(work, err)
+	}
+	return nil
+}
+
+// fetchChange downloads the new mods into new/ and installs the new loader, if any, in
+// install/, returning its manifest. Nothing of the server changes.
+func (d *daemon) fetchChange(op *operation, job changeJob, work string, step func(string)) (installed instance.Manifest, err error) {
+	news := filepath.Join(work, "new")
+	if err := os.MkdirAll(d.restoreWork(), 0o750); err != nil {
+		return installed, cannotUse(d.restoreWork(), err)
+	}
+	for _, dir := range []string{work, news} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return installed, cannotUse(dir, err)
+		}
+	}
+	var done int64
+	d.ops.progress(op, api.StepDownloading, done, job.downloads)
+	if job.downloads > 0 {
+		step("update.downloading")
+	}
+	for _, u := range job.mods.Updates {
+		if u.To.Name == "" { // enabled again as it is
+			continue
+		}
+		if err := d.o.modrinth.Download(op.ctx, u.To, filepath.Join(news, u.To.Name)); err != nil {
+			return installed, err
+		}
+		done += u.To.Size
+		d.ops.progress(op, api.StepDownloading, done, job.downloads)
+	}
+	if r := job.release; r != nil {
+		l, err := d.o.loaders.Get(r.Loader)
+		if err != nil {
+			return installed, err
+		}
+		if installed, err = d.o.loaders.Install(op.ctx, filepath.Join(work, "install"), l, *r, nil); err != nil {
+			return installed, err
+		}
+		installed.Install = job.installed.Install // the server that the setup placed
+	}
+	return installed, nil
+}
+
+// replace sets aside in old/ the jars that change and puts the new ones in place, the
+// disabled ones as .disabled; with a new release, the same for the launcher and, if the
+// game changes, its jar, and the manifest last. A cut after the nth move is
+// change:replacing:n.
+func (d *daemon) replace(job changeJob, installed instance.Manifest, work string) error {
+	n := 0
+	move := func(from, to string) error {
+		if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) && strings.HasPrefix(to, work) {
+			return nil // nothing to set aside
+		}
+		if err := moveNew(from, to); err != nil {
+			return err
+		}
+		n++
+		if d.cut("change:replacing:" + strconv.Itoa(n)) {
+			return errCut
+		}
+		return nil
+	}
+	server, old := func(rel string) string { return filepath.Join(d.p.ServerDir, rel) }, filepath.Join(work, "old")
+	aside := func(rel string) error { return move(server(rel), filepath.Join(old, rel)) }
+	l, err := d.o.loaders.Get(job.installed.Loader)
+	if err != nil {
+		return err
+	}
+	addons := l.AddonsDir()
+	for _, u := range job.mods.Updates {
+		if u.Jar != "" && u.To.Name != "" {
+			if err := aside(filepath.Join(addons, u.Jar)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, o := range job.mods.Off {
+		if err := move(server(filepath.Join(addons, o.File)), server(filepath.Join(addons, o.File+".disabled"))); err != nil {
+			return err
+		}
+	}
+	for _, u := range job.mods.Updates {
+		from, to := filepath.Join(work, "new", u.To.Name), u.To.Name
+		if u.To.Name == "" {
+			from, to = server(filepath.Join(addons, u.Jar)), strings.TrimSuffix(u.Jar, ".disabled")
+		} else if u.Disabled {
+			to += ".disabled"
+		}
+		if err := move(from, server(filepath.Join(addons, to))); err != nil {
+			return err
+		}
+	}
+	r := job.release
+	if r == nil {
+		return nil
+	}
+	launcher, game := instance.LaunchJar(job.installed), filepath.ToSlash(instance.GameJar("", job.installed))
+	if err := aside(launcher); err != nil {
+		return err
+	}
+	if job.to != job.from && game != launcher {
+		if err := aside(game); err != nil {
+			return err
+		}
+	}
+	for _, f := range r.Files {
+		if !f.Game || job.to != job.from { // the same game keeps its jar
+			if err := move(filepath.Join(work, "install", f.Path), server(f.Path)); err != nil {
+				return err
+			}
+		}
+	}
+	return instance.WriteManifest(d.p.ServerDir, installed)
+}
+
+// moveNew moves the file from to to, making its folder, and fails if to is there: a link
+// never replaces a file.
+func moveNew(from, to string) error {
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return cannotUse(filepath.Dir(to), err)
+	}
+	if err := os.Link(from, to); err != nil {
+		return cannotUse(to, err)
+	}
+	if err := os.Remove(from); err != nil {
+		return cannotUse(from, err)
+	}
+	for _, dir := range []string{filepath.Dir(to), filepath.Dir(from)} {
+		if err := fsutil.SyncDir(dir); err != nil {
+			return cannotUse(dir, err)
+		}
+	}
+	return nil
+}
+
+// byChange is list without the jars that p enables again and with those it turns off.
+func byChange(list []string, p mods.Plan) []string {
+	for _, u := range p.Updates {
+		if u.Reenable {
+			list = slices.DeleteFunc(list, func(f string) bool { return f == strings.TrimSuffix(u.Jar, ".disabled") })
+		}
+	}
+	for _, o := range p.Off {
+		if !slices.Contains(list, o.File) {
+			list = append(list, o.File)
+		}
+	}
+	return list
+}
+
+// logMark tells latest.log as it is now from one that takes its place (P6); zero if
+// there is none.
+func logMark(server string) state.LogMark {
+	fi, err := os.Lstat(filepath.Join(server, "logs", "latest.log"))
+	if err != nil {
+		return state.LogMark{}
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return state.LogMark{}
+	}
+	return state.LogMark{Inode: uint64(st.Ino), MTime: fi.ModTime().UnixNano()}
+}
+
+// settle saves the world of a confirmed change and then forgets the change and its work
+// (D4). If Minecraft does not save, the change stays confirmed. Either way what was found
+// for the files of before is forgotten.
+func (d *daemon) settle(ctx context.Context, work string) {
+	err := d.flush(ctx)
+	if err != nil {
+		d.log.Printf("the change is in place, but Minecraft did not save after it: %s", english(err))
+	} else if e := os.RemoveAll(work); e != nil {
+		d.log.Printf("cannot remove what the change set aside: %s", english(cannotUse(work, e)))
+	}
+	if e := d.forgetUpdates(func(s *state.State) {
+		if err == nil {
+			s.Change = nil
+		}
+	}); e != nil {
+		d.log.Printf("cannot note the end of the change: %v", e)
+	}
+}
+
+// recheck looks for updates again once op has ended: the server has other files.
+func (d *daemon) recheck(op *operation) {
+	d.background("updates", func() {
+		<-op.done
+		d.checkUpdates(d.ops.base)
+	})
 }

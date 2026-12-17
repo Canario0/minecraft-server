@@ -290,11 +290,21 @@ func (d *daemon) endRestart(user string) error {
 // long, although the start goes on. onReason, which may be nil, gets what goes
 // wrong before that, and ends the wait if it returns true.
 func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message) (end bool)) error {
-	d.ops.yield(op)
-	d.ops.starting(op)
-	if err := d.sup.Start(op.ctx); err != nil {
+	if err := d.ignite(op); err != nil {
 		return err
 	}
+	return d.ready(op, patient, onReason)
+}
+
+// ignite launches Java for op. From then on a stop can take over.
+func (d *daemon) ignite(op *operation) error {
+	d.ops.yield(op)
+	d.ops.starting(op)
+	return d.sup.Start(op.ctx)
+}
+
+// ready is the wait of launch, once Java is launched.
+func (d *daemon) ready(op *operation, patient bool, onReason func(i18n.Message) (end bool)) error {
 	last := ""
 	for {
 		snap := d.sup.Snapshot()

@@ -442,12 +442,19 @@ func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
 			d.log.Printf("cannot tell Minecraft to save again: %s", english(err))
 		}
 	})
+	if err := d.sup.Send("save-off"); err != nil {
+		return saveOn, err
+	}
+	return saveOn, d.flush(op.ctx)
+}
+
+// flush has Minecraft write the world to disk, and waits until it says so.
+func (d *daemon) flush(ctx context.Context) error {
+	wait := cmp.Or(d.o.saveWait, saveWait)
 	lines, leave := d.sup.Subscribe()
 	defer leave()
-	for _, line := range []string{"save-off", "save-all flush"} {
-		if err := d.sup.Send(line); err != nil {
-			return saveOn, err
-		}
+	if err := d.sup.Send("save-all flush"); err != nil {
+		return err
 	}
 	timeout := time.NewTimer(wait)
 	defer timeout.Stop()
@@ -455,16 +462,16 @@ func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
 		select {
 		case line, ok := <-lines:
 			if ok && saved(line) {
-				return saveOn, nil
+				return nil
 			}
 			if !ok {
 				lines = nil
 			}
 		case <-timeout.C:
 			seconds := int((wait + time.Second - 1) / time.Second)
-			return saveOn, api.Fail(http.StatusConflict, "backup.save_timeout", strconv.Itoa(seconds))
-		case <-op.ctx.Done():
-			return saveOn, op.ctx.Err()
+			return api.Fail(http.StatusConflict, "backup.save_timeout", strconv.Itoa(seconds))
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 }

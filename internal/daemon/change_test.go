@@ -1,9 +1,17 @@
 package daemon
 
 import (
+	"archive/zip"
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -352,5 +360,254 @@ func TestCombination(t *testing.T) {
 		if other == base {
 			t.Errorf("another %s has the same combination", name)
 		}
+	}
+}
+
+func (r *running) apply(req api.ApplyRequest) ([]api.Progress, error) {
+	var got []api.Progress
+	err := r.ApplyUpdates(r.t.Context(), req, func(p api.Progress) { got = append(got, p) })
+	return got, err
+}
+
+// mods are the files of the mods folder.
+func (m *machine) mods() []string {
+	m.t.Helper()
+	entries, err := os.ReadDir(filepath.Join(m.p.ServerDir, "mods"))
+	must(m.t, err)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// changed checks that a change has ended and left nothing behind.
+func (m *machine) changed() {
+	m.t.Helper()
+	if c := m.state().Get().Change; c != nil {
+		m.t.Errorf("change %+v", c)
+	}
+	left, err := filepath.Glob(filepath.Join(m.p.ServerDir, ".mcsctl", "change-*"))
+	must(m.t, err)
+	if len(left) != 0 {
+		m.t.Errorf("left %q", left)
+	}
+}
+
+func TestApplyUpdatesMods(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1, easyauth2, luckperms)
+	ps, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	if last := ps[len(ps)-1].Step; last.Key != "update.done" {
+		t.Errorf("progress %+v", ps)
+	}
+	if got, want := m.mods(), []string{"EaSy0002.jar", "LiTh0002.jar", "LuCk0001.jar", "own.jar"}; !slices.Equal(got, want) {
+		t.Errorf("mods %q, want %q", got, want)
+	}
+	if own, err := os.ReadFile(filepath.Join(m.p.ServerDir, "mods", "own.jar")); err != nil || !bytes.Equal(own, modrinthtest.FabricJar("own", "1")) {
+		t.Errorf("own.jar changed: %v", err)
+	}
+	var before []backup.Info
+	for _, b := range r.backups().Page.Items {
+		if b.Kind == backup.BeforeChange {
+			before = append(before, b)
+		}
+	}
+	if len(before) != 1 {
+		t.Fatalf("backups before the change: %+v", before)
+	}
+	valid(t, m.backupsDir(), before[0].ID)
+	if got := inArchive(t, m.backupsDir(), before[0].ID); got["mods/lithium.jar"] != string(lithium1.Jar) {
+		t.Error("the backup is not of the mods before")
+	}
+	if st := r.status(); st.Phase != "running" {
+		t.Errorf("phase %s", st.Phase)
+	}
+	h := m.state().Get().History
+	if len(h) == 0 || !slices.ContainsFunc(h, func(e state.Event) bool { return e.Action == opUpdate && e.Detail == before[0].ID }) {
+		t.Errorf("history %+v", h)
+	}
+	m.changed()
+	must(t, instance.Check(m.p.ServerDir))
+}
+
+func TestApplyUpdatesLoader(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, easyauth1)
+	m.down.newLoader.Store(true)
+	old, err := instance.ReadManifest(m.p.ServerDir)
+	must(t, err)
+	_, err = r.apply(api.ApplyRequest{})
+	must(t, err)
+	man, err := instance.ReadManifest(m.p.ServerDir)
+	must(t, err)
+	if man.LoaderVersion != "0.20.2" || man.GameVersion != "26.3" || man.LauncherSHA256 == old.LauncherSHA256 ||
+		man.GameJarSHA1 != old.GameJarSHA1 || man.Install != old.Install {
+		t.Errorf("manifest %+v, was %+v", man, old)
+	}
+	z, err := zip.OpenReader(filepath.Join(m.p.ServerDir, instance.LaunchJar(man)))
+	must(t, err)
+	defer z.Close()
+	f, err := z.Open("install.properties")
+	must(t, err)
+	props, err := io.ReadAll(f)
+	must(t, err)
+	if !strings.Contains(string(props), "fabric-loader-version=0.20.2") {
+		t.Errorf("the launcher is %q", props)
+	}
+	must(t, instance.Check(m.p.ServerDir))
+	if st := r.status(); st.Phase != "running" {
+		t.Errorf("phase %s", st.Phase)
+	}
+	m.changed()
+}
+
+// Each point where a change can be cut is reached, in order (P1).
+func TestChangeCutPointsAreCalled(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	var mu sync.Mutex
+	var seen []string
+	m.o.cut = func(step string) bool {
+		if strings.HasPrefix(step, "change:") {
+			mu.Lock()
+			seen = append(seen, step)
+			mu.Unlock()
+		}
+		return false
+	}
+	m.modrinth(lithium1, lithium2, easyauth1)
+	m.o.findJava = onlyJava25
+	r := m.stoppedServer()
+	m.down.newLoader.Store(true)
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"change:prepared", "change:backed-up"}
+	for i := range len(seen) - 6 {
+		want = append(want, "change:replacing:"+strconv.Itoa(i+1))
+	}
+	want = append(want, "change:replaced", "change:starting", "change:started", "change:confirmed")
+	// Lithium and the launcher, each set aside and placed.
+	if !slices.Equal(seen, want) || len(seen) != 6+4 {
+		t.Errorf("cut points %q", seen)
+	}
+}
+
+// A jar that its owner turned off is updated, and stays off (Review Focus 5).
+func TestDisabledStaysDisabled(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	must(t, os.Rename(filepath.Join(m.p.ServerDir, "mods", "lithium.jar"), filepath.Join(m.p.ServerDir, "mods", "x.jar.disabled")))
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	if got, want := m.mods(), []string{"LiTh0002.jar.disabled", "easyauth.jar", "own.jar"}; !slices.Equal(got, want) {
+		t.Errorf("mods %q, want %q", got, want)
+	}
+	m.changed()
+}
+
+// A backup that cannot be made leaves the server as it was, and running (spec §13).
+func TestBackupFailsChangesNothing(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1, easyauth2, luckperms)
+	var full atomic.Bool
+	m.o.backupWrap = func(w io.Writer) io.Writer {
+		if full.Load() {
+			return fullDisk{}
+		}
+		return w
+	}
+	r.shutdown()
+	r = m.boot()
+	must(t, r.Start(t.Context()))
+	r.until("running")
+	r.free()
+	m.learnt()
+	before, started := view(t, m.p.ServerDir), r.status().Started
+	full.Store(true)
+	_, err := r.apply(api.ApplyRequest{})
+	wantKey(t, err, "backup.disk_full")
+	sameView(t, view(t, m.p.ServerDir), before)
+	if st := r.until("running"); st.Started.Equal(started) {
+		t.Errorf("it was not stopped: %+v", st)
+	}
+	m.changed()
+}
+
+// updating boots a server with Ana playing and a long warning, and begins to apply the
+// updates of its mods, which waits for the warning to end.
+func updating(t *testing.T) (*machine, *running, <-chan error) {
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2, easyauth1)
+	m.o.findJava = onlyJava25
+	newGame(t, m, "Ana")
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	m.writeConfig(fmt.Sprintf("[server]\nwarn_players = %q\n[ui]\nlanguage = \"en\"\n", forEver))
+	r := m.boot()
+	r.until("running")
+	r.free()
+	done := make(chan error, 1)
+	go func() { _, err := r.apply(api.ApplyRequest{ID: "u-1"}); done <- err }()
+	if op := warning(t, r); op.Name != opUpdate || !op.Cancellable || op.ID != "u-1" {
+		t.Errorf("%+v", op)
+	}
+	return m, r, done
+}
+
+func TestApplyCancelledDuringTheWarning(t *testing.T) {
+	t.Parallel()
+	m, r, done := updating(t)
+	must(t, r.Cancel(t.Context(), "u-1"))
+	wantKey(t, <-done, "daemon.cancelled")
+	m.wantTold("[Server] The server will stop in 1000 seconds to update it", "[Server] Cancelled: the server will not be updated now")
+	if got, want := m.mods(), []string{"easyauth.jar", "lithium.jar"}; !slices.Equal(got, want) {
+		t.Errorf("mods %q", got)
+	}
+	if n := len(r.backups().Page.Items); n != 0 {
+		t.Errorf("%d backups", n)
+	}
+	if st := r.status(); st.Phase != "running" {
+		t.Errorf("phase %s", st.Phase)
+	}
+	m.changed()
+}
+
+func TestRestoreWaitsForAnUpdate(t *testing.T) {
+	t.Parallel()
+	_, r, done := updating(t)
+	err := r.d.Restore(t.Context(), "ana", api.RestoreRequest{Backup: "x"}, func(api.Progress) {})
+	wantKey(t, err, "daemon.busy_update")
+	must(t, r.Cancel(t.Context(), "u-1"))
+	<-done
+}
+
+// The game changes only to the hotfix that there is now (spec §13).
+func TestUpdateHasNoGameOption(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withAllUpdates(t)
+	server := tree(t, m.p.ServerDir)
+	for _, game := range []string{"26.4", "26.3", "26.2"} {
+		_, err := r.apply(api.ApplyRequest{Game: game, DisableMissing: true})
+		wantKey(t, err, "update.not_the_hotfix")
+	}
+	if !reflect.DeepEqual(tree(t, m.p.ServerDir), server) {
+		t.Error("the server changed")
+	}
+	m.changed()
+}
+
+// The jars that a change turns off are remembered once, and those it enables again forgotten.
+func TestByChange(t *testing.T) {
+	t.Parallel()
+	p := mods.Plan{
+		Updates: []mods.Update{{Jar: "a.jar.disabled", Reenable: true}, {Jar: "b.jar"}},
+		Off:     []mods.Off{{File: "c.jar"}, {File: "d.jar"}},
+	}
+	if got, want := byChange([]string{"a.jar", "c.jar", "e.jar"}, p), []string{"c.jar", "e.jar", "d.jar"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }

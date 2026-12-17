@@ -91,6 +91,14 @@ const (
 	StepRemoving   = "removing"
 )
 
+// The steps of an update and of a change of the game version, besides those of a stop,
+// a backup and a start.
+const (
+	StepDownloading = "downloading"
+	StepReplacing   = "replacing"
+	StepConfirming  = "confirming" // save-all flush once Minecraft runs
+)
+
 // StopOptions are for a stop and for a restart. The zero value is what a person gets
 // without asking for anything else.
 type StopOptions struct {
@@ -427,6 +435,14 @@ type RestoreRequest struct {
 	Backup  string `json:"backup"`
 	Confirm string `json:"confirm,omitempty"` // RestorePlan.Confirm, when it has one
 	Now     bool   `json:"now,omitempty"`     // as StopOptions.Now
+}
+
+// ApplyRequest applies the updates found: mods, loader and, if Game names it, the hotfix.
+type ApplyRequest struct {
+	ID             string `json:"id,omitempty"`              // of the operation, as StopOptions.ID
+	Game           string `json:"game,omitempty"`            // the hotfix accepted; empty: none
+	DisableMissing bool   `json:"disable_missing,omitempty"` // turn off the mods that the hotfix lacks
+	Now            bool   `json:"now,omitempty"`             // as StopOptions.Now
 }
 
 // DeletePlan is what deleting the server would do. It has no word to type: requests carry

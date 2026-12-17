@@ -111,6 +111,8 @@ type Backend interface {
 	// with the hotfix if asked, or changing the game to version would do.
 	UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (ChangePlan, error)
 	UpgradePlan(ctx context.Context, version string, unstable bool) (ChangePlan, error)
+	// ApplyUpdates calls on from its own goroutine only and goes on if ctx ends.
+	ApplyUpdates(ctx context.Context, user string, r ApplyRequest, on func(Progress)) error
 }
 
 type cancelRequest struct {
@@ -221,6 +223,7 @@ var routes = map[string]route{
 	"/v1/updates":       {"GET": (*handler).updates},
 	"/v1/updates/check": {"POST": (*handler).checkUpdates},
 	"/v1/updates/plan":  {"GET": (*handler).updatePlan},
+	"/v1/updates/apply": {"POST": (*handler).applyUpdates},
 	"/v1/upgrade/plan":  {"GET": (*handler).upgradePlan},
 
 	"/v1/logs":        {"GET": (*handler).logs},
@@ -631,6 +634,17 @@ func (h *handler) updatePlan(w *response, r *request) error {
 	}
 	p, err := h.b.UpdatePlan(r.Context(), v.Get("hotfix") == "1", v.Get("disable_missing") == "1")
 	return jsonOf(w, p, err)
+}
+
+func (h *handler) applyUpdates(w *response, r *request) error {
+	req, err := decoded[ApplyRequest](r)
+	if err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.ApplyUpdates(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) upgradePlan(w *response, r *request) error {
