@@ -88,7 +88,7 @@ func TestCompletionAfterFirstDone(t *testing.T) {
 	if err != nil || data == nil || data.Game != "26.3" {
 		t.Fatalf("got %+v, %v", data, err)
 	}
-	if r := data.Complete("whitelist a", nil); r.Start != 10 || !slices.Equal(r.Candidates.Slice(), []string{"add"}) {
+	if r := data.Complete("whitelist a", nil); r.Start != 10 || !slices.Equal(r.Candidates.Window(0, 100), []string{"add"}) {
 		t.Errorf("whitelist: %+v", r)
 	}
 	calls := m.reportCalls()
