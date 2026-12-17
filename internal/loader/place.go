@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -223,7 +224,7 @@ func (t *target) checkEmpty() error {
 		if instance.Unused(t.dir, e) {
 			continue
 		}
-		return &Error{Msg: msg("loader.not_empty", t.dir), Err: instance.ErrNotEmpty}
+		return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", t.dir)
 	}
 	return nil
 }
@@ -368,7 +369,7 @@ func (t *target) copyFile(src, dst string) error {
 // exists turns "something is already there" into ErrNotEmpty.
 func exists(path string, err error) error {
 	if errors.Is(err, os.ErrExist) {
-		return &Error{Msg: msg("loader.not_empty", filepath.Dir(path)), Err: instance.ErrNotEmpty}
+		return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", filepath.Dir(path))
 	}
 	return ioErr(path, err)
 }

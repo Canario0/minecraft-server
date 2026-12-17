@@ -54,27 +54,17 @@ type Page struct {
 	Next  Cursor  `json:"next"`
 }
 
-// Error is a failure with a translation.
-type Error struct {
-	Msg i18n.Message
-	Err error // may be nil
-}
-
-func (e *Error) Error() string         { return i18n.New("en").M(e.Msg) }
-func (e *Error) Message() i18n.Message { return e.Msg }
-func (e *Error) Unwrap() error         { return e.Err }
-
 var (
 	// ErrStale means that the content that a cursor was about is not there.
-	ErrStale error = &Error{Msg: i18n.Message{Key: "logs.stale"}}
+	ErrStale error = i18n.NewError(nil, "logs.stale")
 	// ErrCursor means that a cursor was not made by this package.
-	ErrCursor error = &Error{Msg: i18n.Message{Key: "logs.bad_cursor"}}
+	ErrCursor error = i18n.NewError(nil, "logs.bad_cursor")
 	// ErrBusy means that the log files kept changing for too long to be read.
-	ErrBusy error = &Error{Msg: i18n.Message{Key: "logs.busy"}}
+	ErrBusy error = i18n.NewError(nil, "logs.busy")
 )
 
 func unreadable(name string, err error) error {
-	return &Error{Msg: i18n.Message{Key: "logs.unreadable", Args: []string{name, i18n.Known(err)}}, Err: err}
+	return i18n.NewError(err, "logs.unreadable", name, i18n.Known(err))
 }
 
 func (c Cursor) check() error {

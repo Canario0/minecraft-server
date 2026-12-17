@@ -610,7 +610,7 @@ func (d *daemon) prune(protect ...string) {
 }
 
 func backupError(err error) error {
-	e, ok := errors.AsType[*backup.Error](err)
+	e, ok := errors.AsType[*i18n.Error](err)
 	if !ok {
 		return err
 	}
@@ -699,7 +699,7 @@ func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string, pro
 		var bytes uint64
 		for i, id := range ids {
 			info, err := s.Get(id)
-			if e, ok := errors.AsType[*backup.Error](err); ok && e.Msg.Key == "backup.not_found" || slices.Contains(ids[:i], id) {
+			if e, ok := errors.AsType[*i18n.Error](err); ok && e.Msg.Key == "backup.not_found" || slices.Contains(ids[:i], id) {
 				return api.ErrFreeChanged
 			}
 			if err != nil {

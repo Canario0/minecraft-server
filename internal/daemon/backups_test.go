@@ -1092,6 +1092,6 @@ func TestBackupReadErrorIs500(t *testing.T) {
 		"backup.not_found":      404,
 		"backup.bad_id":         400,
 	} {
-		wantCode(t, backupError(&backup.Error{Msg: i18n.Message{Key: key}}), code, key)
+		wantCode(t, backupError(i18n.NewError(nil, key)), code, key)
 	}
 }

@@ -306,7 +306,7 @@ func (d *daemon) checkNew() error {
 	case saved == "":
 		return api.Fail(http.StatusConflict, "setup.exists", dir, m.GameVersion)
 	}
-	return &loader.Error{Msg: i18n.Message{Key: "loader.not_empty", Args: []string{dir}}, Err: instance.ErrNotEmpty}
+	return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", dir)
 }
 
 // recoverServer keeps the server that is there, which has no settings, and writes them.

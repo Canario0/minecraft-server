@@ -515,7 +515,7 @@ func TestSetupContinuesIfTheServerIsComplete(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.o.loaders = installer{m.down, func(loader.Release) error {
-		return errors.Join(&loader.Error{Msg: message("loader.io", "x", "sync")}, io.ErrShortWrite)
+		return errors.Join(i18n.NewError(nil, "loader.io", "x", "sync"), io.ErrShortWrite)
 	}}
 	got, err := m.boot().setup(request())
 	must(t, err)

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -202,12 +203,12 @@ func sum(kind func() hash.Hash, want string) content {
 func clearLeftovers(dir string) error {
 	list, ok := leftovers(dir)
 	if !ok {
-		return &Error{Msg: msg("loader.not_empty", dir), Err: instance.ErrNotEmpty}
+		return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", dir)
 	}
 	for _, l := range list {
 		now, err := os.Lstat(l.path)
 		if err != nil || !os.SameFile(now, l.info) {
-			return &Error{Msg: msg("loader.not_empty", dir), Err: instance.ErrNotEmpty}
+			return i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", dir)
 		}
 		if err := os.Remove(l.path); err != nil {
 			return exists(l.path, err)

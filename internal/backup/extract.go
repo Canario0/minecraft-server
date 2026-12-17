@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 // maxManifest is the most that the manifest of an archive may take.
@@ -148,14 +150,14 @@ func broken(ctx context.Context, file string, err error) error {
 	if ff, ok := errors.AsType[*fileFailure](err); ok {
 		return cannotRead(file, ff.err)
 	}
-	if e, ok := errors.AsType[*Error](err); ok {
+	if e, ok := errors.AsType[*i18n.Error](err); ok {
 		return e
 	}
 	return corrupt(file, err)
 }
 
 func corrupt(file string, err error) error {
-	return fail(err, "backup.corrupt", shown(filepath.Base(file)))
+	return i18n.NewError(err, "backup.corrupt", shown(filepath.Base(file)))
 }
 
 // Verified is what Check learns of an archive.
@@ -212,7 +214,7 @@ func Check(ctx context.Context, archive string, want Info) (Verified, error) {
 			clean, err := c.check(hdr)
 			switch {
 			case err != nil:
-				if e, ok := errors.AsType[*Error](err); ok && e.Msg.Key == "backup.corrupt" {
+				if e, ok := errors.AsType[*i18n.Error](err); ok && e.Msg.Key == "backup.corrupt" {
 					return Verified{}, err
 				}
 				unsafe = err
@@ -251,7 +253,7 @@ func Check(ctx context.Context, archive string, want Info) (Verified, error) {
 		return Verified{}, unsafe
 	}
 	if manifest == nil {
-		return Verified{}, fail(nil, "backup.no_manifest", shown(filepath.Base(archive)))
+		return Verified{}, i18n.NewError(nil, "backup.no_manifest", shown(filepath.Base(archive)))
 	}
 	var inside Info
 	if err := json.Unmarshal(manifest, &inside); err != nil {
@@ -261,7 +263,7 @@ func Check(ctx context.Context, archive string, want Info) (Verified, error) {
 		world := cmp.Or(want.World, inside.World)
 		level := path.Clean(world + "/level.dat")
 		if world == "" || !levels[level] {
-			return Verified{}, fail(nil, "backup.no_level_dat", shown(filepath.Base(archive)), shown(level))
+			return Verified{}, i18n.NewError(nil, "backup.no_level_dat", shown(filepath.Base(archive)), shown(level))
 		}
 	}
 	return Verified{SHA256: sum, Content: content}, nil
@@ -305,7 +307,7 @@ func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress
 		return cannotExtract(dir, err)
 	}
 	if len(there) > 0 {
-		return fail(nil, "backup.dir_not_empty", shown(dir))
+		return i18n.NewError(nil, "backup.dir_not_empty", shown(dir))
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {

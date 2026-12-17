@@ -148,12 +148,12 @@ func (a *writer) failure(err error) error {
 	case a.ctx.Err() != nil && errors.Is(err, a.ctx.Err()):
 		return a.ctx.Err()
 	case a.out.err != nil:
-		return fail(a.out.err, "backup.cannot_write", i18n.Known(a.out.err))
+		return i18n.NewError(a.out.err, "backup.cannot_write", i18n.Known(a.out.err))
 	}
-	if _, ok := errors.AsType[*Error](err); ok {
+	if _, ok := errors.AsType[*i18n.Error](err); ok {
 		return err
 	}
-	return fail(err, "backup.cannot_write", i18n.Known(err))
+	return i18n.NewError(err, "backup.cannot_write", i18n.Known(err))
 }
 
 func (a *writer) vanished(rel string) {
@@ -454,7 +454,7 @@ func (w *walker) link(p place) (string, error) {
 	if err != nil {
 		return "", cannotRead(rel, err)
 	}
-	outside := fail(nil, "backup.link_outside", shown(rel), shown(target))
+	outside := i18n.NewError(nil, "backup.link_outside", shown(rel), shown(target))
 	var inside string // where it goes, relative to the server folder
 	if filepath.IsAbs(target) {
 		found := false

@@ -1477,7 +1477,7 @@ func TestNothingForgesTheLog(t *testing.T) {
 	m := newMachine(t)
 	m.o.loaders = installer{m.down, func(loader.Release) error {
 		os.Remove(filepath.Join(m.p.ServerDir, "mcsctl.json"))
-		return &loader.Error{Msg: message("loader.io", "x\nstop by root", "y")}
+		return i18n.NewError(nil, "loader.io", "x\nstop by root", "y")
 	}}
 	if _, err := m.boot().setup(request()); err == nil {
 		t.Error("no error")

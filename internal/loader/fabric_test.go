@@ -1180,7 +1180,7 @@ func TestTrailingSlashDoesNotHideABrokenSymlink(t *testing.T) {
 	os.Symlink(missing, dir)
 	_, err := f.install(context.Background(), t, dir+"/", f.release(t), nil)
 	wantMessage(t, err, dir)
-	var fe *Error
+	var fe *i18n.Error
 	if !errors.As(err, &fe) || fe.Msg.Key != "loader.bad_dir" {
 		t.Errorf("err = %v, want it to be recognised as a broken link", err)
 	}

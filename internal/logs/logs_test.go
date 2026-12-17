@@ -648,7 +648,7 @@ func TestOnlyRegularFilesOfTheServer(t *testing.T) {
 	dir, outside := t.TempDir(), t.TempDir()
 	must(t, os.WriteFile(filepath.Join(outside, latestLog), []byte("secret\n"), 0o644))
 	must(t, os.Symlink(outside, filepath.Join(dir, folderName)))
-	var e *Error
+	var e *i18n.Error
 	if p, err := Before(t.Context(), dir, nil, 10); !errors.As(err, &e) {
 		t.Errorf("a folder outside: %+v, %v", p, err)
 	}
@@ -922,7 +922,7 @@ func TestSearch(t *testing.T) {
 		}
 	}
 	for _, q := range []Query{{Level: "loud"}, {Level: Damaged}, {Text: strings.Repeat("x", maxQuery+1)}} {
-		var e *Error
+		var e *i18n.Error
 		if err := Search(t.Context(), m.dir, q, nil); !errors.As(err, &e) {
 			t.Errorf("%v: %v", q.Level, err)
 		}
@@ -1122,7 +1122,7 @@ func FuzzSanitize(f *testing.F) {
 func TestAnUnreadableLogSaysNoSystemText(t *testing.T) {
 	cause := &fs.PathError{Op: "open", Path: "/var/lib/mcsctl/minecraft/logs/latest.log", Err: syscall.EACCES}
 	err := unreadable("latest.log", cause)
-	var e *Error
+	var e *i18n.Error
 	if !errors.As(err, &e) || e.Msg.Key != "logs.unreadable" || !slices.Equal(e.Msg.Args, []string{"latest.log", "os.permission"}) {
 		t.Fatalf("got %+v", err)
 	}

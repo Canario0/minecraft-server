@@ -29,7 +29,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
-	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -1541,7 +1540,7 @@ func TestAChangeThatCannotBePreparedSaysNoSystemText(t *testing.T) {
 // A download that fails says to the person why in their words, and to the log what the
 // system said.
 func TestTheLogHasWhatTheSystemSaidOfADownload(t *testing.T) {
-	err := fmt.Errorf("setup: %w", &loader.Error{Msg: i18n.Message{Key: "loader.no_connection", Args: []string{"https://x"}}, Err: errors.New("http2: odd")})
+	err := fmt.Errorf("setup: %w", i18n.NewError(errors.New("http2: odd"), "loader.no_connection", "https://x"))
 	if text := english(err); !strings.Contains(text, "http2: odd") {
 		t.Errorf("the log would say %q", text)
 	}

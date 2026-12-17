@@ -21,7 +21,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
-	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -74,7 +73,7 @@ func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job re
 	case err != nil:
 		return job, plan, nil, err
 	case setup == api.SetupForeign, setup == api.SetupInterrupted: // never over files of others
-		return job, plan, nil, &loader.Error{Msg: i18n.Message{Key: "loader.not_empty", Args: []string{d.p.ServerDir}}, Err: instance.ErrNotEmpty}
+		return job, plan, nil, i18n.NewError(instance.ErrNotEmpty, "loader.not_empty", d.p.ServerDir)
 	}
 	job.server = setup != api.SetupNew
 	if job.server {
@@ -122,7 +121,7 @@ func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job re
 
 // unrestorable is a problem of the archive itself, which is a conflict.
 func unrestorable(err error) error {
-	if e, ok := errors.AsType[*backup.Error](err); ok && e.Msg.Key != "backup.cannot_read" {
+	if e, ok := errors.AsType[*i18n.Error](err); ok && e.Msg.Key != "backup.cannot_read" {
 		return &detailed{err: &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{e.Msg}}, detail: e.Detail()}
 	}
 	return err

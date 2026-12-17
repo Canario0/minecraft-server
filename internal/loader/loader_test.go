@@ -175,7 +175,7 @@ func TestInstallRefusesTheReleaseOfAnotherLoader(t *testing.T) {
 
 func TestUnknownLoader(t *testing.T) {
 	_, err := NewClient("1.2.3").Get("forge")
-	var le *Error
+	var le *i18n.Error
 	if !errors.As(err, &le) || le.Msg.Key != "loader.unknown" {
 		t.Fatalf("err = %v", err)
 	}

@@ -137,16 +137,7 @@ func Opened(before, after map[string]string) []string {
 // ChoiceLabel is the i18n key of the name of one of its choices.
 func (i Item) ChoiceLabel(choice string) string { return i.Label + "." + choice }
 
-// Error is a value that a setting does not accept, or a setting that does not
-// exist.
-type Error struct{ Msg i18n.Message }
-
-func (e *Error) Error() string         { return i18n.New("en").M(e.Msg) }
-func (e *Error) Message() i18n.Message { return e.Msg }
-
-func fail(key string, args ...string) error {
-	return &Error{Msg: i18n.Message{Key: key, Args: args}}
-}
+func fail(key string, args ...string) error { return i18n.NewError(nil, key, args...) }
 
 // Unknown is the error for a setting called key that is not in the Catalog. It
 // says which ones there are.

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -74,7 +75,7 @@ func TestResolveRefusesUnstableWithoutOptIn(t *testing.T) {
 				t.Fatal(err)
 			}
 			r, err := l.Resolve(context.Background(), tt.game, Stable)
-			var le *Error
+			var le *i18n.Error
 			if !errors.As(err, &le) || le.Msg.Key != tt.key {
 				t.Fatalf("got %+v, %v; want %s", r, err, tt.key)
 			}
