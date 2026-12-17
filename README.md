@@ -385,11 +385,6 @@ if that is longer, and tells systemd to wait for it.
 
 Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`, with up to 7 old ones per day.
 
-### The old scripts
-
-`bin/mc-update` stays in this repository for servers installed with the old bash script,
-until `mcsctl` has updates of its own. It does not work on a server of `mcsctl`.
-
 ### Updating mcsctl without the package
 
 The package does this by itself. With a program of your own, put it next to the old one
