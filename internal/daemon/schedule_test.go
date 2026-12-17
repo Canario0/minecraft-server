@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -573,5 +575,130 @@ func TestAutomaticBackupLogNamesNoEmptyUser(t *testing.T) {
 	must(t, err)
 	if strings.Contains(string(logged), "by :") || !strings.Contains(string(logged), "automatic backup: "+strconv.Quote(id)) {
 		t.Errorf("log:\n%s", logged)
+	}
+}
+
+// withScheduledChecks is withUpdates with the schedule on and set by its clock.
+func withScheduledChecks(t *testing.T, set func(s *state.State, now time.Time)) (*clock, *looks, *running, *modrinthtest.Server) {
+	m := newMachine(t)
+	s := m.modrinth(lithium1, lithium2)
+	c, l := m.scheduled()
+	m.install()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	m.saveState(func(st *state.State) {
+		stoppedNow(t)(st)
+		set(st, m.o.now())
+	})
+	r := m.boot()
+	r.until("stopped")
+	return c, l, r, s
+}
+
+// checks is how many looks for updates asked Modrinth.
+func checks(s *modrinthtest.Server) int {
+	return len(slices.DeleteFunc(s.Hits(), func(h string) bool { return !strings.HasPrefix(h, "POST /v2/version_files {") }))
+}
+
+func wantChecks(t *testing.T, s *modrinthtest.Server, n int) {
+	t.Helper()
+	eventually(t, "the looks for updates", func() bool { return checks(s) >= n })
+	if got := checks(s); got != n {
+		t.Fatalf("%d looks for updates, want %d", got, n)
+	}
+}
+
+func TestCheckIsScheduled(t *testing.T) {
+	t.Parallel()
+	c, l, r, s := withScheduledChecks(t, func(st *state.State, now time.Time) { st.Updates.Checked = now.Add(-11 * time.Hour) })
+	l.wait()
+	wantChecks(t, s, 0)
+	c.add(time.Hour)
+	wantChecks(t, s, 1)
+	l.wait()
+	l.wait()
+	wantChecks(t, s, 1)
+	u, err := r.Updates(t.Context())
+	must(t, err)
+	if u.Found == nil || len(u.Found.Mods) != 1 || u.Problem != nil {
+		t.Errorf("found %s, problem %v", jsonText(u.Found), u.Problem)
+	}
+	if strings.Contains(u.Checked.String(), "m=") || !u.Next.Equal(u.Checked.Add(12*time.Hour)) {
+		t.Errorf("checked %v, next %v", u.Checked, u.Next)
+	}
+}
+
+func TestCheckOff(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(lithium1)
+	_, l := m.scheduled()
+	m.writeConfig("[updates]\ncheck_every = \"0s\"\n")
+	r := m.stoppedServer()
+	l.wait()
+	wantChecks(t, s, 0)
+	if u, err := r.Updates(t.Context()); err != nil || !u.Next.IsZero() {
+		t.Errorf("next %v, %v", u.Next, err)
+	}
+}
+
+// Without a server there is nothing to look for, and that is no failure.
+func TestNoScheduledCheckWithoutServer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(lithium1)
+	_, l := m.scheduled()
+	r := m.boot()
+	l.wait()
+	if u := r.d.state.Get().Updates; u.CheckFailed != nil || len(s.Hits()) != 0 {
+		t.Errorf("failure %+v, Modrinth asked %q", u.CheckFailed, s.Hits())
+	}
+}
+
+func TestCheckRetriesAfterAnHour(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(lithium1, lithium2)
+	s.Fail(http.StatusServiceUnavailable)
+	c, l := m.scheduled()
+	m.install()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	r.until("stopped")
+	wantChecks(t, s, 1)
+	var failed *state.Failure
+	eventually(t, "the failure", func() bool { failed = r.d.state.Get().Updates.CheckFailed; return failed != nil })
+	if u, err := r.Updates(t.Context()); err != nil || !u.Next.Equal(failed.At.Add(time.Hour)) {
+		t.Errorf("next %v, failed at %v, %v", u.Next, failed.At, err)
+	}
+	l.wait()
+	wantChecks(t, s, 1)
+	c.add(time.Hour)
+	wantChecks(t, s, 2)
+	s.Fail(0)
+	c.add(time.Hour)
+	wantChecks(t, s, 3)
+	eventually(t, "the failure goes", func() bool { return r.d.state.Get().Updates.CheckFailed == nil })
+}
+
+func TestMachineOffChecksOnce(t *testing.T) {
+	t.Parallel()
+	_, l, _, s := withScheduledChecks(t, func(st *state.State, now time.Time) { st.Updates.Checked = now.Add(-72 * time.Hour) })
+	wantChecks(t, s, 1)
+	l.wait()
+	wantChecks(t, s, 1)
+}
+
+// A look saved in the future is from a clock that went back: one is due now.
+func TestCheckDueAfterTheClockWentBack(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	c := config.Default()
+	for _, u := range []state.Updates{
+		{Checked: now.Add(48 * time.Hour)},
+		{Checked: now.Add(-72 * time.Hour), CheckFailed: &state.Failure{At: now.Add(48 * time.Hour)}},
+	} {
+		if at, on := checkDue(now, state.State{Updates: u}, c); !on || at.After(now) {
+			t.Errorf("%+v: due %v %v", u, at, on)
+		}
 	}
 }

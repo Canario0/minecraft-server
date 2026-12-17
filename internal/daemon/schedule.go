@@ -13,7 +13,8 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// retryFailed is how soon a failed automatic backup is tried again, unless every is sooner.
+// retryFailed is how soon a failed automatic backup or look for updates is tried again,
+// unless every is sooner.
 const retryFailed = time.Hour
 
 // task is something that the service does at its time. Tasks run one after another.
@@ -66,6 +67,40 @@ func backupDue(now time.Time, st state.State, c config.Config) (time.Time, bool)
 		return now, true
 	}
 	return st.LastAutomatic.Add(every), true
+}
+
+// checkDue is backupDue for the looks for updates.
+func checkDue(now time.Time, st state.State, c config.Config) (time.Time, bool) {
+	every, u := c.Updates.CheckEvery, st.Updates
+	switch {
+	case every <= 0:
+		return time.Time{}, false
+	case u.CheckFailed != nil && !u.CheckFailed.At.After(now): // later: the clock went back
+		return u.CheckFailed.At.Add(min(retryFailed, every)), true
+	case u.Checked.IsZero(), u.Checked.After(now):
+		return now, true
+	}
+	return u.Checked.Add(every), true
+}
+
+func (d *daemon) checkTask() task {
+	return task{name: "look for updates", due: checkDue, run: d.scheduledCheck}
+}
+
+// scheduledCheck looks for updates if there is a server and no other operation keeps
+// it waiting, and then it stays due. checkUpdates saves and logs how it went.
+func (d *daemon) scheduledCheck(ctx context.Context) error {
+	if _, err := d.manifest(); err != nil || d.busyForCheck() {
+		return nil
+	}
+	d.checkUpdates(ctx)
+	return nil
+}
+
+// busyForCheck is the one place that says whether another operation keeps a scheduled
+// look for updates waiting.
+func (d *daemon) busyForCheck() bool {
+	return d.notChanging() != nil
 }
 
 // dueBackup is backupDue, but not before the later wait, saved or in memory. A wait

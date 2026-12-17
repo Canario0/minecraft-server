@@ -34,13 +34,17 @@ func (d *daemon) Updates() (api.Updates, error) {
 	if _, err := d.manifest(); err != nil {
 		return api.Updates{}, err
 	}
-	saved, c := d.state.Get().Updates, d.settings.current().Updates
+	st, settings := d.state.Get(), d.settings.current()
+	saved, c := st.Updates, settings.Updates
 	u := api.Updates{Found: saved.Found, Checked: saved.Checked, AutoMods: c.AutoMods, AutoHotfix: c.AutoHotfix, Window: c.Window}
 	if saved.CheckFailed != nil {
 		u.Problem = saved.CheckFailed.Reason
 	}
 	if saved.Held != nil {
 		u.Held = saved.Held.Reason
+	}
+	if next, on := checkDue(d.o.now(), st, settings); on {
+		u.Next = next
 	}
 	return u, nil
 }
@@ -76,7 +80,7 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 	} else if ctx.Err() != nil { // nobody waits for it any more
 		return err
 	}
-	now := d.o.now()
+	now := d.o.now().UTC() // the wall clock, never the monotonic one
 	stale := false
 	saved := d.state.Update(func(s *state.State) {
 		if stale = d.forgotten.Load() != forgotten; stale {
