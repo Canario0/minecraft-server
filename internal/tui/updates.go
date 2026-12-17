@@ -25,9 +25,9 @@ type updatesScreen struct {
 	err      error // why they could not be read, or looked for, the last time
 	asking   bool
 	checking bool
-	gen      int       // only the answer to the last question counts
-	seen     time.Time // the last look that the status said
-	button   int       // the one with the focus, from 0
+	gen      int              // only the answer to the last question counts
+	seen     api.UpdatesBrief // what the status said of the last look
+	button   int              // the one with the focus, from 0
 	scroll   int
 	page     int
 	more     bool // not all of the text fits
@@ -46,14 +46,14 @@ type updatesMsg struct {
 // open reads them again, as they may have changed while the tab was not seen.
 func (s *updatesScreen) open(m *model) tea.Cmd { return s.reload(m) }
 
-// refresh reads them again when the status says that there has been another look, or
-// when they could not be read.
+// refresh reads them again when the status says that there has been another look, that
+// worked or failed, or when they could not be read.
 func (s *updatesScreen) refresh(m *model) tea.Cmd {
-	var seen time.Time
+	var seen api.UpdatesBrief // a look that works changes Checked; one that fails, Failed
 	if b := m.st.Updates; b != nil {
-		seen = b.Checked
+		seen = *b
 	}
-	changed := !seen.Equal(s.seen)
+	changed := !seen.Checked.Equal(s.seen.Checked) || seen.Failed != s.seen.Failed
 	s.seen = seen
 	switch {
 	case m.screen != updatesTab || s.asking:

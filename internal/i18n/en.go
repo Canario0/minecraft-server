@@ -1073,6 +1073,7 @@ var en = map[string]string{
 	"cli.updates_mods":                "%s mods",
 	"cli.updates_loader":              "loader %s",
 	"cli.updates_none_brief":          "none",
+	"cli.updates_look_failed":         "the last look failed",
 	"cli.updates_brief":               "%s (mcsctl updates)",
 	"tui.did.update_auto":             "the server was updated by itself, after the backup %s",
 	"tui.updates":                     "Updates",

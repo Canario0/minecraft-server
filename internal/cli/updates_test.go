@@ -201,6 +201,19 @@ func TestStatusShowsUpdates(t *testing.T) {
 	if _, out, _ = call("status"); !strings.Contains(out, "none") {
 		t.Errorf("%q", out)
 	}
+	// A failed look never reads as if nothing was found; before any look there is no row.
+	st.Updates = &api.UpdatesBrief{Failed: true}
+	if _, out, _ = call("status"); !strings.Contains(out, "Updates      the last look failed (mcsctl updates)\n") {
+		t.Errorf("%q", out)
+	}
+	st.Updates = &api.UpdatesBrief{Mods: 1, Checked: madeAt, Failed: true}
+	if _, out, _ = call("status"); !strings.Contains(out, "1 mod; the last look failed (mcsctl updates)") {
+		t.Errorf("%q", out)
+	}
+	st.Updates = nil
+	if _, out, _ = call("status"); strings.Contains(out, "Updates") {
+		t.Errorf("%q", out)
+	}
 }
 
 func TestUpdatesNoSpace(t *testing.T) {

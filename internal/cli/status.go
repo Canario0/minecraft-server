@@ -194,9 +194,14 @@ func (a *app) lastBackup(st api.Status) string {
 
 // updatesBrief says what the last look found, and where to see more.
 func (a *app) updatesBrief(u api.UpdatesBrief) string {
-	found := present.UpdatesFound(a.text, u)
-	if len(found) == 0 {
+	found := strings.Join(present.UpdatesFound(a.text, u), ", ")
+	switch {
+	case u.Failed && found != "":
+		found += "; " + a.text.T("cli.updates_look_failed")
+	case u.Failed:
+		found = a.text.T("cli.updates_look_failed")
+	case found == "":
 		return a.text.T("cli.updates_none_brief")
 	}
-	return a.text.T("cli.updates_brief", strings.Join(found, ", "))
+	return a.text.T("cli.updates_brief", found)
 }

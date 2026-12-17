@@ -3,6 +3,7 @@ package tui
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,6 +104,21 @@ func TestUpdatesTab(t *testing.T) {
 	es.updates().u = someUpdates()
 	r = inUpdates(t, es, "es", 80, 24)
 	r.shows("4 Novedades", "5 Ajustes", "Lithium 0.14.0 → 0.15.0", "dependencia nueva: Cloth Config", "Buscar ahora")
+}
+
+// A look that fails while the tab is open is shown at once, as one that works is.
+func TestUpdatesTabSeesAFailedLook(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.updates().u = oneMod()
+	s.st.Updates = &api.UpdatesBrief{Mods: 1, Checked: s.updates().u.Checked}
+	r := inUpdates(t, s, "en", 80, 24)
+	r.shows("Lithium 0.14.0 → 0.15.0")
+	s.change(func() {
+		s.updates().u.Problem = []i18n.Message{msg("fetch.no_host", "api.modrinth.com")}
+		s.st.Updates.Failed = true
+	})
+	r.shows("The last look failed: cannot find api.modrinth.com")
 }
 
 func TestUpdatesUpToDate(t *testing.T) {
@@ -444,7 +460,7 @@ func TestUpdatesSayTheGameChangesAt40x10(t *testing.T) {
 		r := inUpdates(t, s, "en", 40, 10)
 		r.keys("right", "enter")
 		r.until("the window", func() bool { _, ok := r.m.popup.dialog.(*planning); return !ok })
-		r.shows("26.3.1")
+		r.shows(map[bool]string{true: "game 26.3 → 26.3.1", false: "hotfix 26.3.1:"}[missing == nil]) // only the window says it
 		r.fits(40, 10)
 	}
 }
@@ -469,7 +485,8 @@ func TestALatePlanOpensNothing(t *testing.T) {
 func TestVersionPickTakesTheLastAnswer(t *testing.T) {
 	t.Parallel()
 	s := newService()
-	tests := make(chan struct{})
+	tests, once := make(chan struct{}), sync.Once{}
+	t.Cleanup(func() { once.Do(func() { close(tests) }) })
 	s.versions = func(loader string, unstable bool) (api.SetupVersions, error) {
 		if unstable {
 			<-tests
@@ -489,7 +506,7 @@ func TestVersionPickTakesTheLastAnswer(t *testing.T) {
 	if labels := r.labels(); slices.Contains(labels, "9.9") || !d.asking {
 		t.Errorf("an older answer is taken: %q", labels)
 	}
-	close(tests)
+	once.Do(func() { close(tests) })
 	r.shows("26.4-rc-1")
 }
 
