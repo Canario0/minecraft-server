@@ -239,6 +239,12 @@ func validate(c Config) error {
 // documented lowercase ones: Viper lowercases keys, so Keep_Days would load. It
 // rejects what Viper would let through: fractional integers, and durations that
 // are not strings.
+// Retired maps the keys that older versions wrote to the setting that replaced them.
+var Retired = map[string]string{
+	"backups.keep_automatic":     "backups.keep",
+	"backups.keep_before_change": "backups.keep",
+}
+
 func checkKeys(raw map[string]any) (ignored []string, err error) {
 	tables := map[string]bool{}
 	for k := range settings {

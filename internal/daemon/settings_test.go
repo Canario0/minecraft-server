@@ -993,6 +993,20 @@ func TestBackupsDirIsSetAndRead(t *testing.T) {
 	}
 }
 
+func TestRetiredSettingIsSaid(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeConfig("[backups]\nkeep_automatic = 5\n")
+	r := m.boot()
+	want := i18n.Message{Key: "config.retired_setting", Args: []string{"backups.keep_automatic", m.p.Config, "backups.keep"}}
+	if w := r.status().Warnings; !slices.ContainsFunc(w, func(got i18n.Message) bool {
+		return got.Key == want.Key && slices.Equal(got.Args, want.Args)
+	}) {
+		t.Errorf("warnings %v", w)
+	}
+}
+
 func TestIgnoredSettingIsWarned(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

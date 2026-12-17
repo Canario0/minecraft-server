@@ -101,6 +101,9 @@ func (d *daemon) ignoredSettings(keys []string) []i18n.Message {
 	msgs := make([]i18n.Message, len(keys))
 	for i, k := range keys {
 		msgs[i] = i18n.Message{Key: "config.ignored_setting", Args: []string{k, d.p.Config}}
+		if now, ok := config.Retired[k]; ok {
+			msgs[i] = i18n.Message{Key: "config.retired_setting", Args: []string{k, d.p.Config, now}}
+		}
 	}
 	return msgs
 }

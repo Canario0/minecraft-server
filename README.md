@@ -203,7 +203,7 @@ server. With options it creates the server from the command line. Then it needs
 | `--hardcore` | off: whoever dies can only watch. Minecraft takes it when it creates the world |
 | `--unstable` | off: also snapshots, pre-releases and release candidates, and Paper's beta builds |
 | `--backups-every TIME` | `config.toml`'s, or `24h`: time between automatic backups; `0s` turns them off |
-| `--backups-keep NUMBER` | `config.toml`'s, or `3`: automatic backups kept, 1 to 100 |
+| `--backups-keep NUMBER` | `config.toml`'s, or `3`: temporary backups kept, 1 to 100 |
 | `--recover` | off: keep the server that is there, whose settings of mcsctl are missing, and only write them. It takes only `--memory`, and not `--accept-eula`: the server has its EULA already |
 | `--accept-eula` | needed to create a server |
 

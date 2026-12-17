@@ -145,6 +145,9 @@ func TestUnknownKeysAreIgnored(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if c.Backups.Keep != 3 {
+				t.Errorf("keep %d, want the default", c.Backups.Keep)
+			}
 			if c.Server.Memory != tt.memory {
 				t.Errorf("memory %q, want %q", c.Server.Memory, tt.memory)
 			}
@@ -334,19 +337,15 @@ func TestEveryZeroIsOff(t *testing.T) {
 }
 
 func TestKeepAtLeastOne(t *testing.T) {
-	for _, key := range []string{"keep"} {
-		_, _, err := parse([]byte("[backups]\n" + key + " = 101\n"))
-		var pe *ProblemError
-		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
-			t.Errorf("%s 101: %v", key, err)
+	var pe *ProblemError
+	for _, v := range []string{"101", "0"} {
+		_, _, err := parse([]byte("[backups]\nkeep = " + v + "\n"))
+		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups.keep" || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
+			t.Errorf("keep %s: %v", v, err)
 		}
-		if _, _, err := parse([]byte("[backups]\n" + key + " = 100\n")); err != nil {
-			t.Errorf("%s 100: %v", key, err)
-		}
-		_, _, err = parse([]byte("[backups]\n" + key + " = 0\n"))
-		if !errors.As(err, &pe) || pe.Msg.Key != "config.bad_range" || pe.Msg.Args[0] != "backups."+key || pe.Msg.Args[1] != "1" || pe.Msg.Args[2] != "100" {
-			t.Errorf("%s 0: %v", key, err)
-		}
+	}
+	if _, _, err := parse([]byte("[backups]\nkeep = 100\n")); err != nil {
+		t.Errorf("keep 100: %v", err)
 	}
 }
 
@@ -625,11 +624,4 @@ func setKnown(path string, base Revision, key, value string) error {
 		return err
 	}
 	return fsutil.WriteAtomic(path, w.Data, w.Mode)
-}
-
-func TestOldKeepKeysLoadWithTheDefault(t *testing.T) {
-	c, ignored, err := parse([]byte("[backups]\nkeep_automatic = 5\nkeep_before_change = 7\n"))
-	if err != nil || c.Backups.Keep != 3 || !slices.Equal(ignored, []string{"backups.keep_automatic", "backups.keep_before_change"}) {
-		t.Fatalf("%d %q %v", c.Backups.Keep, ignored, err)
-	}
 }

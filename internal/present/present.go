@@ -154,7 +154,7 @@ func KindName(p *i18n.Printer, k backup.Kind) string {
 	return string(k)
 }
 
-// Schedule is how often the automatic backups are made, how many are kept, and when is
+// Schedule is how often the automatic backups are made, how many temporary ones are kept, and when is
 // the next one; or that there are none.
 func Schedule(p *i18n.Printer, l api.BackupList, now time.Time) string {
 	if l.Every == 0 {
