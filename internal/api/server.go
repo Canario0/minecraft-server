@@ -312,9 +312,23 @@ func (h *handler) readBody(w *response, r *http.Request) ([]byte, error) {
 	return body, nil
 }
 
-func (r *request) decode(v any) error {
-	if err := json.Unmarshal(r.body, v); err != nil {
-		return Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+// decoded reads the JSON body of r.
+func decoded[T any](r *request) (v T, err error) {
+	if err = json.Unmarshal(r.body, &v); err != nil {
+		err = Fail(http.StatusBadRequest, "api.bad_request", err.Error())
+	}
+	return v, err
+}
+
+// jsonOf answers err if there is one, else v, or no content if v is nil.
+func jsonOf(w *response, v any, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case v == nil:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeJSON(w, http.StatusOK, v)
 	}
 	return nil
 }
@@ -348,19 +362,15 @@ func freeOf(err error) *FreeOffer {
 
 func action(do func(Backend, string) error) func(*handler, *response, *request) error {
 	return func(h *handler, w *response, r *request) error {
-		if err := do(h.b, r.user); err != nil {
-			return err
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return nil
+		return jsonOf(w, nil, do(h.b, r.user))
 	}
 }
 
 // stopping is action for what takes options.
 func stopping(do func(Backend, string, StopOptions) error) func(*handler, *response, *request) error {
 	return func(h *handler, w *response, r *request) error {
-		var o StopOptions
-		if err := r.decode(&o); err != nil {
+		o, err := decoded[StopOptions](r)
+		if err != nil {
 			return err
 		}
 		if !validID(o.ID) {
@@ -371,31 +381,23 @@ func stopping(do func(Backend, string, StopOptions) error) func(*handler, *respo
 }
 
 func (h *handler) cancel(w *response, r *request) error {
-	var req cancelRequest
-	if err := r.decode(&req); err != nil {
+	req, err := decoded[cancelRequest](r)
+	if err != nil {
 		return err
 	}
-	if err := h.b.Cancel(r.user, req.ID); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	return jsonOf(w, nil, h.b.Cancel(r.user, req.ID))
 }
 
 func (h *handler) kill(w *response, r *request) error {
-	var o KillOptions
-	if err := r.decode(&o); err != nil {
+	o, err := decoded[KillOptions](r)
+	if err != nil {
 		return err
 	}
 	if !validID(o.Restart) {
 		return Fail(http.StatusBadRequest, "api.bad_request", "restart")
 	}
 	k, err := h.b.Kill(r.user, o)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, k)
-	return nil
+	return jsonOf(w, k, err)
 }
 
 func (h *handler) status(w *response, r *request) error {
@@ -408,16 +410,12 @@ func (h *handler) status(w *response, r *request) error {
 }
 
 func (h *handler) command(w *response, r *request) error {
-	var req commandRequest
-	if err := r.decode(&req); err != nil {
-		return err
-	}
-	lines, err := h.b.Command(r.Context(), r.user, req.Line)
+	req, err := decoded[commandRequest](r)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, commandResponse{Lines: append([]string{}, lines...)})
-	return nil
+	lines, err := h.b.Command(r.Context(), r.user, req.Line)
+	return jsonOf(w, commandResponse{Lines: append([]string{}, lines...)}, err)
 }
 
 func (h *handler) completion(w *response, r *request) error {
@@ -436,35 +434,23 @@ func (h *handler) knownPlayers(w *response, r *request) error {
 
 func (h *handler) settings(w *response, r *request) error {
 	s, err := h.b.Settings()
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, s)
-	return nil
+	return jsonOf(w, s, err)
 }
 
 func (h *handler) setSetting(w *response, r *request) error {
-	var ch SettingChange
-	if err := r.decode(&ch); err != nil {
+	ch, err := decoded[SettingChange](r)
+	if err != nil {
 		return err
 	}
-	if err := h.b.SetSetting(r.user, ch); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	return jsonOf(w, nil, h.b.SetSetting(r.user, ch))
 }
 
 func (h *handler) setSettings(w *response, r *request) error {
-	var ch SettingsChanges
-	if err := r.decode(&ch); err != nil {
+	ch, err := decoded[SettingsChanges](r)
+	if err != nil {
 		return err
 	}
-	if err := h.b.SetSettings(r.user, ch); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	return jsonOf(w, nil, h.b.SetSettings(r.user, ch))
 }
 
 func (h *handler) settingsFile(w *response, r *request) error {
@@ -473,28 +459,20 @@ func (h *handler) settingsFile(w *response, r *request) error {
 		return err
 	}
 	f, err := h.b.SettingsFile(v.Get("name"))
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, f)
-	return nil
+	return jsonOf(w, f, err)
 }
 
 func (h *handler) saveSettingsFile(w *response, r *request) error {
-	var f SettingsFile
-	if err := r.decode(&f); err != nil {
+	f, err := decoded[SettingsFile](r)
+	if err != nil {
 		return err
 	}
-	if err := h.b.SaveSettingsFile(r.user, f); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	return jsonOf(w, nil, h.b.SaveSettingsFile(r.user, f))
 }
 
 func (h *handler) setup(w *response, r *request) error {
-	var req SetupRequest
-	if err := r.decode(&req); err != nil {
+	req, err := decoded[SetupRequest](r)
+	if err != nil {
 		return err
 	}
 	return progress(w, func(send func(Progress)) error { return h.b.Setup(r.Context(), r.user, req, send) })
@@ -558,16 +536,12 @@ func (h *handler) backups(w *response, r *request) error {
 		}
 	}
 	list, err := h.b.Backups(q)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, list)
-	return nil
+	return jsonOf(w, list, err)
 }
 
 func (h *handler) backup(w *response, r *request) error {
-	var req BackupRequest
-	if err := r.decode(&req); err != nil {
+	req, err := decoded[BackupRequest](r)
+	if err != nil {
 		return err
 	}
 	if !validID(req.ID) {
@@ -577,19 +551,15 @@ func (h *handler) backup(w *response, r *request) error {
 }
 
 func (h *handler) keepBackup(w *response, r *request) error {
-	var req backupRequest
-	if err := r.decode(&req); err != nil {
+	req, err := decoded[backupRequest](r)
+	if err != nil {
 		return err
 	}
 	if err := backupID(req.ID); err != nil {
 		return err
 	}
 	info, err := h.b.KeepBackup(r.user, req.ID)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, info)
-	return nil
+	return jsonOf(w, info, err)
 }
 
 func (h *handler) backupInfo(w *response, r *request) error {
@@ -601,31 +571,23 @@ func (h *handler) backupInfo(w *response, r *request) error {
 		return err
 	}
 	info, err := h.b.BackupInfo(v.Get("id"))
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, info)
-	return nil
+	return jsonOf(w, info, err)
 }
 
 func (h *handler) deleteBackup(w *response, r *request) error {
-	var req backupRequest
-	if err := r.decode(&req); err != nil {
+	req, err := decoded[backupRequest](r)
+	if err != nil {
 		return err
 	}
 	if err := backupID(req.ID); err != nil {
 		return err
 	}
-	if err := h.b.DeleteBackup(r.user, req.ID); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	return jsonOf(w, nil, h.b.DeleteBackup(r.user, req.ID))
 }
 
 func (h *handler) freeBackups(w *response, r *request) error {
-	var req freeRequest
-	if err := r.decode(&req); err != nil {
+	req, err := decoded[freeRequest](r)
+	if err != nil {
 		return err
 	}
 	if len(req.IDs) == 0 || len(req.IDs) > maxFree {
@@ -636,20 +598,12 @@ func (h *handler) freeBackups(w *response, r *request) error {
 			return err
 		}
 	}
-	if err := h.b.FreeBackups(r.Context(), r.user, req.IDs, req.Protect...); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	return jsonOf(w, nil, h.b.FreeBackups(r.Context(), r.user, req.IDs, req.Protect...))
 }
 
 func (h *handler) backupPlan(w *response, r *request) error {
 	p, err := h.b.BackupPlan(r.Context())
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, p)
-	return nil
+	return jsonOf(w, p, err)
 }
 
 func (h *handler) restorePlan(w *response, r *request) error {
@@ -661,16 +615,12 @@ func (h *handler) restorePlan(w *response, r *request) error {
 		return err
 	}
 	p, err := h.b.RestorePlan(r.Context(), v.Get("id"))
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, p)
-	return nil
+	return jsonOf(w, p, err)
 }
 
 func (h *handler) restore(w *response, r *request) error {
-	var req RestoreRequest
-	if err := r.decode(&req); err != nil {
+	req, err := decoded[RestoreRequest](r)
+	if err != nil {
 		return err
 	}
 	if !validID(req.ID) {
@@ -684,16 +634,12 @@ func (h *handler) restore(w *response, r *request) error {
 
 func (h *handler) deletePlan(w *response, r *request) error {
 	p, err := h.b.DeletePlan(r.Context())
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, p)
-	return nil
+	return jsonOf(w, p, err)
 }
 
 func (h *handler) deleteServer(w *response, r *request) error {
-	var req DeleteRequest
-	if err := r.decode(&req); err != nil {
+	req, err := decoded[DeleteRequest](r)
+	if err != nil {
 		return err
 	}
 	if !validID(req.ID) {
@@ -708,11 +654,7 @@ func (h *handler) setupOptions(w *response, r *request) error {
 		return err
 	}
 	o, err := h.b.SetupOptions(r.Context(), v.Get("loader"), v.Get("unstable") == "1")
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, o)
-	return nil
+	return jsonOf(w, o, err)
 }
 
 func (h *handler) setupVersions(w *response, r *request) error {
@@ -721,11 +663,7 @@ func (h *handler) setupVersions(w *response, r *request) error {
 		return err
 	}
 	o, err := h.b.SetupVersions(r.Context(), v.Get("loader"), v.Get("unstable") == "1")
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, o)
-	return nil
+	return jsonOf(w, o, err)
 }
 
 func (h *handler) setupPlan(w *response, r *request) error {
@@ -734,11 +672,7 @@ func (h *handler) setupPlan(w *response, r *request) error {
 		return err
 	}
 	p, err := h.b.SetupPlan(r.Context(), v.Get("loader"), v.Get("version"), v.Get("unstable") == "1")
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, p)
-	return nil
+	return jsonOf(w, p, err)
 }
 
 // query returns the parameters of a request.

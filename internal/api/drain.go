@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"time"
@@ -10,13 +11,29 @@ import (
 // arrivalLimit is how long Drain waits for the request of who has connected.
 const arrivalLimit = 500 * time.Millisecond
 
+var errUnexpectedHandler = errors.New("api: server was not made by NewServer")
+
 // Drain ends a server of NewServer that does not accept connections any more, like its
 // Shutdown and, when ctx ends, its Close. But Shutdown drops the request of who has
 // connected and not been read yet, and this answers it.
 func Drain(ctx context.Context, srv *http.Server) error {
-	h := srv.Handler.(*handler)
-	for end := time.Now().Add(arrivalLimit); !h.allArrived() && time.Now().Before(end) && ctx.Err() == nil; {
-		time.Sleep(time.Millisecond)
+	h, ok := srv.Handler.(*handler)
+	if !ok {
+		return errUnexpectedHandler
+	}
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	arrival := time.NewTimer(arrivalLimit)
+	defer arrival.Stop()
+wait:
+	for !h.allArrived() {
+		select {
+		case <-tick.C:
+		case <-arrival.C:
+			break wait
+		case <-ctx.Done():
+			break wait
+		}
 	}
 	err := srv.Shutdown(ctx)
 	if err != nil {

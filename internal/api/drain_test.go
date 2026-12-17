@@ -70,3 +70,10 @@ func TestDrainDoesNotWaitForSilentClients(t *testing.T) {
 		t.Errorf("it took %v", took)
 	}
 }
+
+func TestDrainWithAnUnexpectedHandler(t *testing.T) {
+	srv := &http.Server{Handler: http.NotFoundHandler()}
+	if err := Drain(t.Context(), srv); err == nil {
+		t.Error("it did not fail")
+	}
+}
