@@ -2,6 +2,8 @@ package loader
 
 import (
 	"context"
+	"crypto/sha1"
+	"crypto/sha256"
 	"errors"
 	"hash"
 	"os"
@@ -87,12 +89,7 @@ func downloadStep(r Release, f File) string {
 	return r.Loader + ".step.launcher"
 }
 
-func newHash(name string) hash.Hash {
-	if name == "sha1" {
-		return newSHA1()
-	}
-	return newSHA256()
-}
+var hashes = map[string]func() hash.Hash{"sha1": sha1.New, "sha256": sha256.New}
 
 // Install puts a server of release r, made by l, in dir, which must be empty or
 // not exist, and returns its manifest. instance.Check passes on the result.
@@ -166,7 +163,7 @@ func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, p
 		if max == 0 {
 			max = f.Max
 		}
-		sum, err := c.download(ctx, f.URL, path, max, f.Size, newHash(f.Hash), f.Sum)
+		sum, err := c.download(ctx, f.URL, path, max, f.Size, hashes[f.Hash](), f.Sum)
 		if err != nil {
 			return m, err
 		}

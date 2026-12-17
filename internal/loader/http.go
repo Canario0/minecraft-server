@@ -2,8 +2,6 @@ package loader
 
 import (
 	"context"
-	"crypto/sha1"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -241,7 +239,8 @@ func (c *Client) download(ctx context.Context, raw, path string, max, want int64
 	defer f.Close()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(b, max+1))
 	if err != nil {
-		if _, ok := err.(*os.PathError); ok {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
 			return "", ioErr(path, err)
 		}
 		return "", c.netErr(ctx, raw, err, false)
@@ -258,9 +257,6 @@ func (c *Client) download(ctx context.Context, raw, path string, max, want int64
 	}
 	return sum, nil
 }
-
-func newSHA1() hash.Hash   { return sha1.New() }
-func newSHA256() hash.Hash { return sha256.New() }
 
 func ioErr(path string, err error) error {
 	return i18n.NewError(err, "loader.io", path, i18n.Reason(err))

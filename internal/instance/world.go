@@ -21,7 +21,7 @@ const (
 	// The game also limits what the data takes in memory, by its own count:
 	// per value at most 48 bytes, plus 64 for a name or 4 in a list, and at most
 	// 2 for each byte of its content. valueCost rounds the fixed part up.
-	maxLevelCost = 104857600
+	maxLevelCost = 100 << 20
 	valueCost    = 128
 )
 

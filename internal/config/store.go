@@ -137,7 +137,7 @@ func (s *Store) reload() (Config, bool) {
 		defer s.mu.Unlock()
 		// Forget what was seen: the same content may well come back readable.
 		s.problem, s.readFailed, s.seen = err, false, ""
-		if _, ok := err.(*ProblemError); !ok { // what is there is not a file to read
+		if !errors.As(err, new(*ProblemError)) { // what is there is not a file to read
 			s.problem = &ProblemError{*i18n.NewError(err, "config.unreadable", i18n.ReasonAt(err))}
 			s.readFailed = true
 		}

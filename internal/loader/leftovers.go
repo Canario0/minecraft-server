@@ -2,8 +2,6 @@ package loader
 
 import (
 	"bytes"
-	"crypto/sha1"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"hash"
@@ -99,10 +97,10 @@ func expected(m instance.Manifest) map[string]content {
 			return err == nil && string(data) == "eula=true\n"
 		},
 		"mcsctl.json": func(string) bool { return false }, // it is in the stage while it is not in place
-		game:          sum(sha1.New, m.GameJarSHA1),
+		game:          sum(hashes["sha1"], m.GameJarSHA1),
 	}
 	if launch := instance.LaunchJar(m); launch != game {
-		files[launch] = sum(sha256.New, m.LauncherSHA256)
+		files[launch] = sum(hashes["sha256"], m.LauncherSHA256)
 	}
 	return files
 }
@@ -161,7 +159,7 @@ var sums struct {
 type sumOf struct {
 	path      string
 	size, mod int64
-	kind      string
+	digest    string
 }
 
 func sum(kind func() hash.Hash, want string) content {

@@ -176,7 +176,7 @@ func readVersionJSON(read func(string) ([]byte, error), j *jarInfo) error {
 }
 
 func checkGame(name, game string) error {
-	if !validVersion(game) {
+	if !ValidVersion(game) {
 		return fmt.Errorf("%s: no valid game version", name)
 	}
 	return nil
