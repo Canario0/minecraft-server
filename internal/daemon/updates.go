@@ -90,7 +90,7 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 			s.Updates.CheckFailed = &state.Failure{At: now, Reason: api.Messages(err)}
 			return
 		}
-		s.Updates.Checked, s.Updates.Found, s.Updates.CheckFailed = now, &found, nil
+		s.Updates.Checked, s.Updates.Found, s.Updates.CheckFailed, s.Updates.Held = now, &found, nil, nil
 	})
 	if stale {
 		return api.Fail(http.StatusConflict, "update.changed")

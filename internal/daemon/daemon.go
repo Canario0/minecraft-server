@@ -386,7 +386,7 @@ func (d *daemon) assemble(s start) (err error) {
 	d.watchOwners()
 	s.backups()
 	if o.tick > 0 {
-		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask(), d.checkTask()}) })
+		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask(), d.checkTask(), d.applyTask()}) })
 	}
 	return nil
 }
