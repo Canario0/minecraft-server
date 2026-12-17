@@ -17,8 +17,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 // tree makes a server folder with files, named by their slash path, and returns it.
@@ -134,9 +132,9 @@ func fileNames(t *testing.T, path string) []string {
 
 func wantKey(t *testing.T, err error, key string, args ...string) {
 	t.Helper()
-	var e *i18n.Error
+	var e *Error
 	if !errors.As(err, &e) {
-		t.Fatalf("error %v (%T), want a backup.Error with %s", err, err, key)
+		t.Fatalf("error %v (%T), want a *backup.Error with %s", err, err, key)
 	}
 	if e.Msg.Key != key {
 		t.Fatalf("key %s (%v), want %s", e.Msg.Key, e.Msg.Args, key)

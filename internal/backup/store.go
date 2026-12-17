@@ -75,9 +75,9 @@ func (s Store) held(n int) {
 	}
 }
 
-func badID(id string) error { return i18n.NewError(nil, "backup.bad_id", shown(id)) }
+func badID(id string) error { return fail(nil, "backup.bad_id", shown(id)) }
 
-func notFound(id string) error { return i18n.NewError(nil, "backup.not_found", shown(id)) }
+func notFound(id string) error { return fail(nil, "backup.not_found", shown(id)) }
 
 // failed is err in the words of the person: the disk being full is said as that, with
 // the folder; a context error stays as it is.
@@ -88,12 +88,12 @@ func (s Store) failed(err error) error {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
-		return i18n.NewError(err, "backup.disk_full", shown(s.Dir))
+		return fail(err, "backup.disk_full", shown(s.Dir))
 	}
-	if _, ok := errors.AsType[*i18n.Error](err); ok {
+	if _, ok := errors.AsType[*Error](err); ok {
 		return err
 	}
-	return i18n.NewError(err, "backup.cannot_write", i18n.Known(err))
+	return fail(err, "backup.cannot_write", i18n.Known(err))
 }
 
 // counted counts the bytes that were written through it.
@@ -126,7 +126,7 @@ func (s Store) Create(ctx context.Context, src Source, info Info, o CreateOption
 	info.SHA256, info.Size = "", 0
 	for _, p := range []string{s.ficha(info.ID), s.Path(info.ID)} {
 		if _, err := os.Lstat(p); err == nil {
-			return info, i18n.NewError(syscall.EEXIST, "backup.cannot_write", "os.exists")
+			return info, fail(syscall.EEXIST, "backup.cannot_write", "os.exists")
 		}
 	}
 	done, err := s.create(ctx, src, info, o)
@@ -211,7 +211,7 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	}
 	// It is made only if it is a backup now: something may have taken the archive.
 	if _, ok, err := s.read(info.ID); err != nil || !ok {
-		return info, i18n.NewError(err, "backup.cannot_write", "os.unexpected")
+		return info, fail(err, "backup.cannot_write", "os.unexpected")
 	}
 	return info, nil
 }
@@ -439,7 +439,7 @@ func (s Store) Page(q Query) (Page, error) {
 		limit = MaxPage
 	}
 	if q.Before != "" && q.After != "" {
-		return Page{}, i18n.NewError(nil, "backup.two_cursors")
+		return Page{}, fail(nil, "backup.two_cursors")
 	}
 	var cursor Info
 	cursorID := q.Before + q.After
@@ -447,7 +447,7 @@ func (s Store) Page(q Query) (Page, error) {
 	if cursorID != "" {
 		var err error
 		if cursor, err = s.Get(cursorID); err != nil {
-			e, ok := errors.AsType[*i18n.Error](err)
+			e, ok := errors.AsType[*Error](err)
 			if !ok || e.Msg.Key != "backup.not_found" {
 				return Page{}, err
 			}

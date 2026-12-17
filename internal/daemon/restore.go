@@ -121,7 +121,7 @@ func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job re
 
 // unrestorable is a problem of the archive itself, which is a conflict.
 func unrestorable(err error) error {
-	if e, ok := errors.AsType[*i18n.Error](err); ok && e.Msg.Key != "backup.cannot_read" {
+	if e, ok := errors.AsType[*backup.Error](err); ok && e.Msg.Key != "backup.cannot_read" {
 		return &detailed{err: &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{e.Msg}}, detail: e.Detail()}
 	}
 	return err

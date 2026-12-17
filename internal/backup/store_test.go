@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
-	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 var epoch = time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
@@ -76,7 +75,7 @@ func ids(items []Info) []string {
 }
 
 func key(err error) string {
-	if e, ok := errors.AsType[*i18n.Error](err); ok {
+	if e, ok := errors.AsType[*Error](err); ok {
 		return e.Msg.Key
 	}
 	return ""

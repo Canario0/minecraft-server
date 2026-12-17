@@ -1092,6 +1092,23 @@ func TestBackupReadErrorIs500(t *testing.T) {
 		"backup.not_found":      404,
 		"backup.bad_id":         400,
 	} {
-		wantCode(t, backupError(i18n.NewError(nil, key)), code, key)
+		wantCode(t, backupError(backupFailure(key)), code, key)
+	}
+}
+
+func backupFailure(key string) *backup.Error {
+	e := &backup.Error{}
+	e.Msg = i18n.Message{Key: key}
+	return e
+}
+
+func TestUnrestorableLeavesOtherErrorsAlone(t *testing.T) {
+	t.Parallel()
+	other := i18n.NewError(nil, "loader.not_empty", "/x")
+	if got := unrestorable(other); got != error(other) {
+		t.Errorf("a non-backup error became %T", got)
+	}
+	if _, ok := unrestorable(backupFailure("backup.corrupt")).(*detailed); !ok {
+		t.Error("a backup error was not made a conflict")
 	}
 }
