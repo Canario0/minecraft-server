@@ -192,7 +192,7 @@ func (d *daemon) noSpaceOffer(store backup.Store, msg i18n.Message) *api.FreeOff
 	if !ok || !ok2 {
 		return nil
 	}
-	_, err := d.room(store.Dir, need-backup.Margin-reserve, &store)
+	_, err := d.room("backup.no_space", store.Dir, need-backup.Margin-reserve, &store)
 	if e, ok := errors.AsType[*api.Error](err); ok {
 		return e.Free
 	}

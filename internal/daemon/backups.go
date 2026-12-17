@@ -217,10 +217,10 @@ func (e *lowSpace) Message() i18n.Message {
 	return i18n.Message{Key: e.key, Args: []string{e.dir, size(e.need), size(e.have), size(e.reserved)}}
 }
 
-// room fails if size bytes and the margin do not fit in dir and leave its disk's reserve
-// free. If store is on that disk, it offers its old backups, never protect, that would make
-// room. The guard looks at the reserve again while writing.
-func (d *daemon) room(dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
+// room fails with key if size bytes and the margin do not fit in dir and leave its disk's
+// reserve free. If store is on that disk, it offers its old backups, never protect, that
+// would make room. The guard looks at the reserve again while writing.
+func (d *daemon) room(key, dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
 	free, total, err := d.freeSpace(dir)
 	if errors.Is(err, fs.ErrNotExist) { // the default folder, which the first backup makes
 		free, total, err = d.freeSpace(filepath.Dir(dir))
@@ -230,10 +230,6 @@ func (d *daemon) room(dir string, size int64, store *backup.Store, protect ...st
 	}
 	reserve := backup.Reserve(total)
 	need := uint64(max(size, 0)) + backup.Margin + reserve
-	key := "backup.no_space"
-	if dir == d.p.ServerDir {
-		key = "backup.no_space_restore"
-	}
 	if free < need {
 		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
@@ -329,7 +325,7 @@ func (d *daemon) planBackup(ctx context.Context, protect ...string) (backupPlan,
 	if p.size, err = backup.Measure(ctx, p.src); err != nil {
 		return backupPlan{}, err
 	}
-	p.guard, err = d.room(store.Dir, p.size, &store, protect...)
+	p.guard, err = d.room("backup.no_space", store.Dir, p.size, &store, protect...)
 	return p, err
 }
 

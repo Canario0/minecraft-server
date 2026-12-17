@@ -43,6 +43,12 @@ func unchecked(j mods.Jar, why mods.Reason, needs string) mods.Unchecked {
 	return mods.Unchecked{Jar: j, Why: why, Needs: needs}
 }
 
+// needing is u, which needs the new dependencies of projects.
+func needing(u mods.Update, projects ...string) mods.Update {
+	u.Needs = projects
+	return u
+}
+
 func update(file string, from, to mods.Version, name string) mods.Update {
 	f, _ := to.Primary()
 	return mods.Update{Jar: file, To: f, Project: to.Project, Name: name,
@@ -116,11 +122,11 @@ func TestBuild(t *testing.T) {
 		{"new dependency", mods.Input{Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})},
 			Deps: map[string]mods.Version{"perms": perms}},
-			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, v2, "Lithium"), dependency}}},
+			mods.Plan{Updates: []mods.Update{needing(update("lithium.jar", v1, v2, "Lithium"), "perms"), dependency}}},
 		{"new dependency of a dependency", mods.Input{Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "sod", Required: true})},
 			Deps: map[string]mods.Version{"sod": needs(ver("sod", "s1", day1, "26.3"), mods.Dep{Project: "perms", Required: true}), "perms": perms}},
-			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, v2, "Lithium"), dependency,
+			mods.Plan{Updates: []mods.Update{needing(update("lithium.jar", v1, v2, "Lithium"), "sod", "perms"), dependency,
 				{To: mods.File{Name: "sod-s1.jar", Primary: true}, Project: "sod", Name: "Sodium", ToNumber: "s1.0", Version: "s1", Dependency: true}}}},
 		{"dependency without version", mods.Input{Game: "26.4", Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1},
@@ -139,12 +145,12 @@ func TestBuild(t *testing.T) {
 		{"dependency of itself", mods.Input{Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})},
 			Deps: map[string]mods.Version{"perms": needs(perms, mods.Dep{Project: "perms", Required: true})}},
-			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, v2, "Lithium"), dependency}}},
+			mods.Plan{Updates: []mods.Update{needing(update("lithium.jar", v1, v2, "Lithium"), "perms"), dependency}}},
 		{"dependency cycle", mods.Input{Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})},
 			Deps: map[string]mods.Version{"perms": needs(perms, mods.Dep{Project: "sod", Required: true}),
 				"sod": needs(ver("sod", "s1", day1, "26.3"), mods.Dep{Project: "perms", Required: true})}},
-			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, v2, "Lithium"),
+			mods.Plan{Updates: []mods.Update{needing(update("lithium.jar", v1, v2, "Lithium"), "perms", "sod"),
 				{To: perms.Files[0], Project: "perms", Name: "LuckPerms", ToNumber: "p1.0", Version: "p1", Dependency: true},
 				{To: mods.File{Name: "sod-s1.jar", Primary: true}, Project: "sod", Name: "Sodium", ToNumber: "s1.0", Version: "s1", Dependency: true}}}},
 		{"dependency by version, installed", mods.Input{Jars: []mods.Jar{lith, jar("sodium.jar", "s1")},

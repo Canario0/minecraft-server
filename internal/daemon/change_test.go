@@ -271,7 +271,7 @@ func TestChangeNeedsRoomForTheRollback(t *testing.T) {
 	free.Store(enough - 1)
 	p, err := r.UpdatePlan(t.Context(), false, false)
 	must(t, err)
-	if len(p.Problems) != 1 || p.Problems[0].Key != "backup.no_space" || p.Problems[0].Args[0] != m.backupsDir() {
+	if len(p.Problems) != 1 || p.Problems[0].Key != "update.no_space" || p.Problems[0].Args[0] != m.backupsDir() {
 		t.Fatalf("problems %+v", p.Problems)
 	}
 	if p.Free == nil || !slices.Equal(p.Free.IDs, temps[:1]) {
@@ -695,7 +695,7 @@ func TestDownloadsKeepTheReserve(t *testing.T) {
 	r := m.stoppedServer()
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
 	_, err := r.apply(api.ApplyRequest{})
-	wantKey(t, err, "backup.no_space_restore") // the room for a rollback
+	wantKey(t, err, "update.no_space")
 	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar", "lithium.jar"}) {
 		t.Errorf("mods %q", got)
 	}
@@ -833,5 +833,51 @@ func TestUnstableIsKept(t *testing.T) {
 	must(t, err)
 	if man, err := instance.ReadManifest(m.p.ServerDir); err != nil || !man.Unstable || man.LoaderVersion != "0.20.2" {
 		t.Errorf("manifest %+v, %v", man, err)
+	}
+}
+
+// A dependency that only a left-out update brought is left out with it, and the
+// combination noted is the one tried.
+func TestDroppedUpdateTakesItsDependency(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2, easyauth1, easyauth2, luckperms)
+	m.o.findJava = onlyJava25
+	var noted string
+	m.o.cut = func(step string) bool {
+		switch step {
+		case "change:backed-up":
+			os.Remove(filepath.Join(m.p.ServerDir, "mods", "easyauth.jar"))
+		case "change:replaced":
+			if c := m.state().Get().Change; c != nil {
+				noted = c.Combination
+			}
+		}
+		return false
+	}
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	if got, want := m.mods(), []string{"LiTh0002.jar"}; !slices.Equal(got, want) {
+		t.Errorf("mods %q, want %q", got, want)
+	}
+	if want := combination("26.3", "0.20.1", []mods.Update{{Project: lithium2.Project, Version: lithium2.ID}}, nil); noted != want {
+		t.Errorf("combination %q, want %q", noted, want)
+	}
+	m.changed()
+}
+
+func TestOrphans(t *testing.T) {
+	t.Parallel()
+	a := mods.Update{Jar: "a.jar", Project: "a", Needs: []string{"x", "y"}}
+	b := mods.Update{Jar: "b.jar", Project: "b", Needs: []string{"y"}}
+	x := mods.Update{Project: "x", Dependency: true}
+	y := mods.Update{Project: "y", Dependency: true}
+	if got := withoutOrphans([]mods.Update{b, x, y}); !reflect.DeepEqual(got, []mods.Update{b, y}) {
+		t.Errorf("%+v", got)
+	}
+	if got := withoutOrphans([]mods.Update{a, b, x, y}); !reflect.DeepEqual(got, []mods.Update{a, b, x, y}) {
+		t.Errorf("%+v", got)
 	}
 }

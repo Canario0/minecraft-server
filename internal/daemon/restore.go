@@ -193,7 +193,7 @@ func (d *daemon) restoreRoom(ctx context.Context, job *restoreJob) error {
 		}
 	}
 	var err error
-	job.guard, err = d.room(d.p.ServerDir, need, offer, id)
+	job.guard, err = d.room("backup.no_space_restore", d.p.ServerDir, need, offer, id)
 	return err
 }
 

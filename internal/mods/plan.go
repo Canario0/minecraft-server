@@ -24,6 +24,7 @@ type Update struct {
 	To                                           File
 	Project, Name, FromNumber, ToNumber, Version string
 	Dependency, Reenable, Disabled               bool
+	Needs                                        []string // projects of the new dependencies it needs, all the way down
 }
 
 // Reason says why a jar is turned off or left as it is.
@@ -355,13 +356,15 @@ func (b *builder) finish() Plan {
 		if !it.asIs {
 			f, _ = it.to.Primary()
 		}
-		b.plan.Updates = append(b.plan.Updates, Update{Jar: it.File, To: f, Project: it.to.Project, Name: b.label(it),
+		u := Update{Jar: it.File, To: f, Project: it.to.Project, Name: b.label(it),
 			FromNumber: it.from.Number, ToNumber: it.to.Number, Version: it.to.ID,
-			Reenable: it.byChange, Disabled: it.owner()})
+			Reenable: it.byChange, Disabled: it.owner()}
 		if it.runs() {
 			installs = append(installs, *it.to)
 			b.lacks(*it.to, seen, func(v Version) { deps[v.Project] = v })
+			b.lacks(*it.to, map[string]bool{}, func(v Version) { u.Needs = append(u.Needs, v.Project) })
 		}
+		b.plan.Updates = append(b.plan.Updates, u)
 	}
 	news := slices.SortedFunc(maps.Values(deps), func(x, y Version) int {
 		fx, _ := x.Primary()

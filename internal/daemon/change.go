@@ -39,6 +39,8 @@ type changeJob struct {
 	before         backupPlan
 	guard          *roomGuard // the server disk: downloads + extraction for a rollback
 	combination    string
+	build          string     // of the loader after the change
+	staying        []mods.Jar // the active jars that it leaves as they are
 }
 
 // planChange checks a change before anything stops, downloading nothing. kind is
@@ -171,7 +173,8 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 	for _, u := range job.mods.Updates {
 		job.downloads += u.To.Size
 	}
-	job.combination = combination(job.to, plan.LoaderTo, job.mods.Updates, staying(jars, job.mods))
+	job.build, job.staying = plan.LoaderTo, staying(jars, job.mods)
+	job.combination = combination(job.to, job.build, job.mods.Updates, job.staying)
 	plan.FailedBefore = slices.Contains(d.state.Get().Updates.Failed, job.combination)
 	if err := d.changeRoom(ctx, &job); err != nil {
 		problems = append(problems, err)
@@ -208,7 +211,7 @@ func (d *daemon) changeRoom(ctx context.Context, job *changeJob) error {
 	if store := job.before.store; sameDisk(store.Dir, d.p.ServerDir) {
 		dir, need, offer = store.Dir, need+job.before.size+backup.Margin, &store
 	}
-	job.guard, err = d.room(dir, need, offer)
+	job.guard, err = d.room("update.no_space", dir, need, offer)
 	return err
 }
 
@@ -353,13 +356,14 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if d.cut("change:backed-up") {
 		return api.Progress{}, errCut
 	}
+	job.mods = d.present(job.addons, job.mods)
 	c.Phase, c.Backup = changeReplacing, before.ID
+	c.Combination = combination(job.to, job.build, job.mods.Updates, job.staying) // what is really tried
 	if err := d.saveChange(&c); err != nil {
 		return again(err)
 	}
 	d.ops.progress(op, api.StepReplacing, 0, 0)
 	step("update.replacing")
-	job.mods = d.present(job.addons, job.mods)
 	if err := d.replace(job, installed, work); err != nil {
 		return api.Progress{}, err
 	}
@@ -482,9 +486,24 @@ func (d *daemon) present(addons string, p mods.Plan) mods.Plan {
 		}
 		return true
 	}
-	p.Updates = slices.DeleteFunc(slices.Clone(p.Updates), func(u mods.Update) bool { return u.Jar != "" && !there(u.Jar) })
+	updates := slices.DeleteFunc(slices.Clone(p.Updates), func(u mods.Update) bool { return u.Jar != "" && !there(u.Jar) })
+	if len(updates) < len(p.Updates) {
+		updates = withoutOrphans(updates)
+	}
+	p.Updates = updates
 	p.Off = slices.DeleteFunc(slices.Clone(p.Off), func(o mods.Off) bool { return !there(o.File) })
 	return p
+}
+
+// withoutOrphans is updates without the new dependencies that none of the others needs.
+func withoutOrphans(updates []mods.Update) []mods.Update {
+	needed := map[string]bool{}
+	for _, u := range updates {
+		for _, n := range u.Needs {
+			needed[n] = true
+		}
+	}
+	return slices.DeleteFunc(updates, func(u mods.Update) bool { return u.Dependency && !needed[u.Project] })
 }
 
 // replace sets aside in old/ the jars that change and puts the new ones in place, the
