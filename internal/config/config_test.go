@@ -639,13 +639,25 @@ func TestUpdatesDefaults(t *testing.T) {
 	if !strings.Contains(text, "[updates]") {
 		t.Fatalf("no [updates]:\n%s", text)
 	}
-	for _, line := range strings.Split(text[strings.Index(text, "[updates]"):], "\n") {
-		if strings.HasPrefix(line, "[ui]") {
+	lines := strings.Split(text[strings.Index(text, "[updates]"):], "\n")
+	keys := 0
+	for i, line := range lines[1:] {
+		if line == "" {
 			break
 		}
-		if strings.Count(line, "#") > 1 {
-			t.Errorf("not a one-line comment: %q", line)
+		if strings.HasPrefix(line, "#") {
+			if strings.HasPrefix(lines[i+2], "#") {
+				t.Errorf("a comment of more than one line: %q", line)
+			}
+			continue
 		}
+		keys++
+		if !strings.HasPrefix(lines[i], "#") {
+			t.Errorf("no comment above %q", line)
+		}
+	}
+	if keys != 5 {
+		t.Errorf("%d keys in:\n%s", keys, text)
 	}
 }
 
@@ -655,6 +667,7 @@ func TestUpdatesLimits(t *testing.T) {
 		{"updates.check_every", "0s", ""},
 		{"updates.check_every", "1h", ""},
 		{"updates.start_timeout", "30s", "config.too_short"},
+		{"updates.start_timeout", "0s", "config.too_short"},
 		{"updates.start_timeout", "25h", "config.too_long"},
 		{"updates.start_timeout", "1m", ""},
 		{"updates.start_timeout", "24h", ""},

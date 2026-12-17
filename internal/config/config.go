@@ -208,7 +208,6 @@ func validate(c Config) error {
 		{"server.warn_players", c.Server.WarnPlayers, 0}, // 0 disables the warning
 		{"backups.every", c.Backups.Every, 0},            // 0 turns automatic backups off
 		{"backups.warn_players", c.Backups.WarnPlayers, 0},
-		{"updates.start_timeout", c.Updates.StartTimeout, time.Second},
 	} {
 		if d.v < d.min || (d.v > 0 && d.v < time.Second) {
 			return problem("config.bad_duration", d.name)

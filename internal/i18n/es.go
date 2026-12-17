@@ -50,7 +50,7 @@ var es = map[string]string{
 	"settings.updates.auto_mods":     "Actualizar mods y loader solos",
 	"settings.updates.auto_hotfix":   "Aplicar hotfix del juego solos",
 	"settings.updates.check_every":   "Buscar actualizaciones cada",
-	"settings.updates.window":        "Horas para actualizar solo",
+	"settings.updates.window":        "Horas para actualizar solos",
 	"settings.updates.start_timeout": "Tiempo para arrancar tras actualizar",
 	"settings.ui.language":           "Idioma",
 	"settings.ui.language.auto":      "Automático",

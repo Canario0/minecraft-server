@@ -3,12 +3,13 @@ package config
 import (
 	"testing"
 	"time"
+	_ "time/tzdata" // the zone does not depend on the machine
 )
 
 func TestInWindow(t *testing.T) {
 	madrid, err := time.LoadLocation("Europe/Madrid")
 	if err != nil {
-		t.Skip("no tzdata")
+		t.Fatal(err)
 	}
 	at := func(s string) time.Time {
 		tm, err := time.ParseInLocation("2006-01-02 15:04", s, madrid)
@@ -45,7 +46,7 @@ func TestInWindow(t *testing.T) {
 func TestDoubleHourBothTimes(t *testing.T) {
 	madrid, err := time.LoadLocation("Europe/Madrid")
 	if err != nil {
-		t.Skip("no tzdata")
+		t.Fatal(err)
 	}
 	first := time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC) // 02:30 CEST
 	for _, tm := range []time.Time{first, first.Add(time.Hour)} {

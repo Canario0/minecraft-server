@@ -894,6 +894,9 @@ func TestSettingsNoColor(t *testing.T) {
 	r.saves()
 	r.toSetting("server.memory")
 	r.shows("[‹ 7 GB ›]", "needs restart", "☐")
+	r.toSetting("white-list")
+	r.shows("☑")
+	r.toSetting("server.memory")
 	if c := colour.FindString(r.raw()); c != "" {
 		t.Errorf("%q in %q", c, r.raw())
 	}
@@ -1206,7 +1209,7 @@ func TestArrowsMakeADraft(t *testing.T) {
 		t.Errorf("%+v in %d", c, s.batches())
 	}
 	r.toSetting("difficulty")
-	r.shows("‹ Hard ›", "2 changes saved.", "2 changes wait for a restart. Ctrl+S to restart.")
+	r.shows("‹ Hard ›", "needs restart", "2 changes saved.", "2 changes wait for a restart. Ctrl+S to restart.")
 	r.hides("not saved")
 	r.toSetting("server.memory")
 	r.shows("‹ 7 GB ›")
