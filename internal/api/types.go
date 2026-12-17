@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,6 +67,8 @@ type Operation struct {
 	Step  string    `json:"step,omitempty"` // one of the next ones, or empty if it has none
 	// Until is when the warning ends and Minecraft begins to stop. Only in StepWarning.
 	Until time.Time `json:"until,omitzero"`
+	// Ends is when it should end, if that can be said.
+	Ends time.Time `json:"ends,omitzero"`
 	// Cancellable is whether Cancel can still end it.
 	Cancellable bool  `json:"cancellable"`
 	Done        int64 `json:"done,omitempty"` // bytes
@@ -517,6 +520,16 @@ var (
 // ErrAlreadyStopped is the answer to a stop when Minecraft was not running. It is not a
 // failure: it stays stopped.
 var ErrAlreadyStopped error = Fail(http.StatusConflict, "daemon.already_stopped")
+
+// EndsAround says that an operation should end at until, in this machine's clock, and
+// in how many minutes from now.
+func EndsAround(until, now time.Time) i18n.Message {
+	in := i18n.Message{Key: "game.minute"}
+	if n := (until.Sub(now) + time.Minute - 1) / time.Minute; n > 1 {
+		in = i18n.Message{Key: "game.minutes", Args: []string{strconv.FormatInt(int64(n), 10)}}
+	}
+	return i18n.Message{Key: "daemon.busy_until", Args: []string{until.Local().Format("15:04 MST"), i18n.Embed(in)}}
+}
 
 // First returns the first message of err, or none if it has no messages.
 func First(err error) i18n.Message {

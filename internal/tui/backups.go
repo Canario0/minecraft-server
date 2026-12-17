@@ -911,7 +911,7 @@ func (s *backupsScreen) above(m *model, w int) (b block) {
 	if op := m.st.Operation; op != nil && op.Name == "backup" {
 		b.add(m.look.yellow.Render("◐ ") + fit(m.runStep(op), w-2))
 	} else if op != nil && (op.Name == "restore" || op.Name == "delete") {
-		b.add(m.look.yellow.Render("◐ ") + fit(sentence(m.p.T("daemon.busy_"+op.Name)), w-2))
+		m.marked(&b, m.look.yellow.Render("◐"), m.busyWith(op), w)
 	}
 	return b
 }

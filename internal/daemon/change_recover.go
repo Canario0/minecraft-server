@@ -41,7 +41,7 @@ func (d *daemon) finishChange() {
 			d.undoChange(*c)
 			return
 		}
-		if err := d.confirmChange(c); err != nil {
+		if err := d.confirmChange(c, nil); err != nil {
 			d.log.Printf("cannot note that the %s started: %s", c.Kind, english(err))
 			return
 		}

@@ -38,10 +38,8 @@ func (m *model) offer() offer {
 			return offer{follow: true, stop: true}
 		case "start":
 			return offer{stop: true}
-		case "setup", "reload", "restore", "delete":
-			return offer{why: sentence(m.p.T("daemon.busy_" + op.Name))}
 		}
-		return offer{why: nothing}
+		return offer{why: m.busyWith(op)}
 	}
 	switch m.phase() {
 	case supervisor.Stopping:
@@ -61,6 +59,15 @@ func (m *model) offer() offer {
 }
 
 // sentence puts a capital letter at the beginning, if that is not the name of a command.
+// busyWith says that op is in progress, and when it should end if the service can say.
+func (m *model) busyWith(op *api.Operation) string {
+	text := m.p.T("daemon.busy_" + op.Name)
+	if now := m.now(); op.Ends.After(now) {
+		text += "; " + m.p.M(api.EndsAround(op.Ends, now))
+	}
+	return sentence(text)
+}
+
 func sentence(s string) string {
 	if strings.HasPrefix(s, "mcsctl") {
 		return s

@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -23,11 +24,11 @@ func (m *machine) shortWaits() { m.o.idleWait = 20 * time.Millisecond }
 // waitsFor waits until the log has said twice that task waits for op: two stretches.
 func (r *running) waitsFor(task, op string) {
 	r.t.Helper()
-	line := task + " waits for " + op + " since "
-	eventually(r.t, line, func() bool {
+	line := regexp.MustCompile(task + " waits for " + op + ` since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+\n`)
+	eventually(r.t, line.String(), func() bool {
 		logged, err := os.ReadFile(r.d.o.stderr.Name())
 		must(r.t, err)
-		return strings.Count(string(logged), line) >= 2
+		return len(line.FindAll(logged, -1)) >= 2
 	})
 }
 
@@ -231,11 +232,30 @@ func busyKeys(name string) []string {
 	return []string{"daemon.busy_" + name}
 }
 
+// A task that could do nothing now does not wait: the others go on.
+func TestNothingToDoDoesNotWait(t *testing.T) {
+	t.Parallel()
+	m, _ := lithiumServer(t)
+	_, l := m.scheduled()
+	m.saveState(stoppedNow(t))
+	m.lastAutomatic(m.o.now().Add(-25 * time.Hour)) // due, but Minecraft does not run
+	r := m.boot()
+	r.until("stopped")
+	op, err := r.d.ops.begin(opRestore, asker{})
+	must(t, err)
+	l.wait()
+	l.wait()
+	r.d.ops.end(op)
+	if strings.Contains(m.logged(), " waits for ") {
+		t.Errorf("a task waited:\n%s", m.logged())
+	}
+}
+
 // wantETA checks that err refuses with key, and says that op should end after took.
 func wantETA(t *testing.T, err error, key string, op *operation, took time.Duration) {
 	t.Helper()
 	wantKey(t, err, key, "daemon.busy_until")
-	until := op.info.Since.Add(took).Local().Format("15:04")
+	until := op.info.Since.Add(took).Local().Format("15:04 MST")
 	minutes := fmt.Sprint(int(took / time.Minute))
 	for lang, want := range map[string]string{
 		"en": "should end around " + until + " (in about " + minutes + " minutes)",
@@ -254,6 +274,9 @@ func TestManualIsRefusedWithETA(t *testing.T) {
 	must(t, err)
 	_, err = r.backup(api.BackupRequest{})
 	wantETA(t, err, "daemon.busy_update", op, 30*time.Minute) // updates.start_timeout
+	if st := r.status(); st.Operation == nil || !st.Operation.Ends.Equal(op.info.Since.Add(30*time.Minute)) {
+		t.Errorf("the status does not say when it should end: %+v", st.Operation)
+	}
 	r.d.ops.end(op)
 
 	r.made(api.BackupRequest{})
@@ -272,6 +295,9 @@ func TestManualIsRefusedWithETA(t *testing.T) {
 	must(t, err)
 	_, err = r.apply(api.ApplyRequest{})
 	wantKey(t, err, "daemon.busy_backup")
+	if st := r.status(); st.Operation == nil || !st.Operation.Ends.IsZero() {
+		t.Errorf("an end that cannot be said: %+v", st.Operation)
+	}
 	r.d.ops.end(op)
 }
 

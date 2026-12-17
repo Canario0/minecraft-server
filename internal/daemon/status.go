@@ -20,6 +20,9 @@ import (
 // Status never waits for an operation, and less than a second for Minecraft.
 func (d *daemon) Status(players bool) api.Status {
 	op := d.ops.show() // first, so that one that has ended is not seen without its result
+	if name, until, ok := d.eta(); op != nil && ok && name == op.Name {
+		op.Ends = until
+	}
 	snap := d.sup.Snapshot()
 	saved := d.state.Get()
 	st := api.Status{

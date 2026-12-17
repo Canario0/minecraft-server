@@ -442,10 +442,9 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if d.cut("change:started") {
 		return api.Progress{}, errCut
 	}
-	if err := d.confirmChange(&c); err != nil {
+	if err := d.confirmChange(&c, op); err != nil {
 		return api.Progress{}, err
 	}
-	d.timed(op)
 	if d.cut("change:confirmed") {
 		return api.Progress{}, errCut
 	}
@@ -456,14 +455,21 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 }
 
 // confirmChange notes that c started, in the history too: it is never undone from then
-// on (D4).
-func (d *daemon) confirmChange(c *state.Change) error {
+// on (D4). op is the change, or nil when the service finishes one that it found.
+func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 	c.Phase = changeConfirmed
 	e := d.event(d.o.now(), c.User, c.Kind, c.Backup)
+	var took time.Duration
+	if op != nil {
+		took = d.ops.took(op)
+	}
 	err := d.forgetUpdates(func(s *state.State) { // found for the files of before
 		s.Change = c
 		s.Updates.ByChange = c.ByChange
 		s.Record(e)
+		if op != nil {
+			timed(s, op, took)
+		}
 	})
 	if err != nil {
 		return cannotUse(statePath(d.p), err)

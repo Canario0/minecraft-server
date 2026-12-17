@@ -590,8 +590,10 @@ func (d *daemon) backUp(op *operation, kind backup.Kind, user string, now bool, 
 }
 
 func (d *daemon) madeBackup(op *operation, user, id string) {
-	d.record(user, opBackup, id)
-	d.timed(op)
+	e, took := d.event(d.o.now(), user, opBackup, id), d.ops.took(op)
+	if err := d.state.Update(func(s *state.State) { s.Record(e); timed(s, op, took) }); err != nil {
+		d.log.Printf("cannot save the history: %v", err)
+	}
 	d.prune(id)
 }
 

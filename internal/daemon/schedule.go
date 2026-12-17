@@ -29,6 +29,7 @@ const idleWait = 15 * time.Minute
 type task struct {
 	name string
 	due  func(now time.Time, st state.State, c config.Config) (at time.Time, on bool)
+	can  func() bool // whether it could do anything now, before and after it waits
 	run  func(ctx context.Context) error
 }
 
@@ -55,17 +56,17 @@ func (d *daemon) schedule(ctx context.Context, tasks []task) {
 	}
 }
 
-// runTask runs k once no other operation is in progress and k is still due. If another
-// one begins first, k waits again.
+// runTask runs k once no other operation is in progress and k is still due and can do
+// something. If another one begins first, k waits again.
 func (d *daemon) runTask(ctx context.Context, k task) {
 	defer d.logPanic(k.name)
 	since := time.Now()
-	for {
+	for k.can() {
 		if d.waitForOthers(ctx, k.name, since) != nil {
 			return
 		}
 		now := d.o.now()
-		if at, on := k.due(now, d.state.Get(), d.settings.current()); !on || now.Before(at) {
+		if at, on := k.due(now, d.state.Get(), d.settings.current()); !on || now.Before(at) || !k.can() {
 			return
 		}
 		err := k.run(ctx)
@@ -88,7 +89,7 @@ func (d *daemon) waitForOthers(ctx context.Context, task string, since time.Time
 			return err
 		}
 		if op := d.ops.current(); op != "" {
-			d.log.Printf("%s waits for %s since %s", task, logs.Sanitize(op), since.Format(time.DateTime))
+			d.log.Printf("%s waits for %s since %s", task, logs.Sanitize(op), since.Format(time.DateTime+" MST"))
 		}
 	}
 }
@@ -153,15 +154,17 @@ func checkDue(now time.Time, st state.State, c config.Config) (time.Time, bool) 
 }
 
 func (d *daemon) checkTask() task {
-	return task{name: "look for updates", due: checkDue, run: d.scheduledCheck}
+	return task{name: "look for updates", due: checkDue, can: d.hasServer, run: d.scheduledCheck}
 }
 
-// scheduledCheck looks for updates if there is a server. checkUpdates saves and logs how
-// it went; only an operation that begins meanwhile makes it wait and try again.
+func (d *daemon) hasServer() bool {
+	_, err := d.manifest()
+	return err == nil
+}
+
+// scheduledCheck looks for updates. checkUpdates saves and logs how it went; only an
+// operation that begins meanwhile makes it wait and try again.
 func (d *daemon) scheduledCheck(ctx context.Context) error {
-	if _, err := d.manifest(); err != nil {
-		return nil
-	}
 	if err := d.checkUpdates(ctx); isBusy(err) {
 		return err
 	}
@@ -197,16 +200,16 @@ func modsFound(c config.Config, f *state.Found) bool {
 }
 
 func (d *daemon) applyTask() task {
-	return task{name: "automatic update", due: applyDue, run: d.autoApply}
+	return task{name: "automatic update", due: applyDue, can: d.servesNow, run: d.autoApply}
 }
+
+// servesNow is whether there is a server and Minecraft runs steady.
+func (d *daemon) servesNow() bool { return d.hasServer() && d.runs() }
 
 // autoApply applies what was found, only while Minecraft runs with nobody playing.
 // Anything else that stops it, a failure or a cancel too, holds it with the reason in
 // Held until the next look; the players only until the next round.
 func (d *daemon) autoApply(ctx context.Context) error {
-	if _, err := d.manifest(); err != nil || !d.runs() {
-		return nil
-	}
 	forgotten := d.forgotten.Load() // what is held is for what was found until now
 	if err := d.nobodyPlays(ctx); err != nil {
 		d.hold(forgotten, api.Messages(err)...)
@@ -364,14 +367,12 @@ func (d *daemon) nextBackup(now time.Time) (time.Time, bool) {
 }
 
 func (d *daemon) backupTask() task {
-	return task{name: "automatic backup", due: d.dueBackup, run: d.automaticBackup}
+	can := func() bool { return !d.creating.Load() && d.servesNow() }
+	return task{name: "automatic backup", due: d.dueBackup, can: can, run: d.automaticBackup}
 }
 
 // automaticBackup is made only while Minecraft runs (D8): otherwise it stays due.
 func (d *daemon) automaticBackup(ctx context.Context) error {
-	if _, err := d.manifest(); err != nil || d.creating.Load() || !d.runs() {
-		return nil
-	}
 	op, err := d.ops.begin(opBackup, asker{})
 	if err != nil {
 		return busyOnly(err)

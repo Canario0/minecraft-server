@@ -491,6 +491,27 @@ func TestBusyRestoreAndDeleteAreSaid(t *testing.T) {
 	}
 }
 
+// Whoever finds the server busy sees when the operation should end, in the server's clock.
+func TestBusySaysWhenItShouldEnd(t *testing.T) {
+	t.Parallel()
+	ends := time.Now().Add(4*time.Minute + 30*time.Second)
+	clock := ends.Local().Format("15:04 MST")
+	for _, name := range []string{"restore", "update", "backup"} {
+		s := newService()
+		typical(s)
+		s.st.Operation = &api.Operation{ID: "x", Name: name, Since: time.Now(), Ends: ends}
+		r := newRig(t, s, "en", 100, 24)
+		r.until("a status", r.m.online)
+		r.keys("ctrl+s")
+		r.shows("should end around " + clock + " (in about 5 minutes)")
+	}
+	s := newService()
+	typical(s)
+	s.st.Operation = &api.Operation{ID: "x", Name: "restore", Since: time.Now(), Ends: ends}
+	r := inBackups(t, s, "es", 100, 24)
+	r.shows("debería acabar hacia las " + clock)
+}
+
 // The restore pop-up fits 40x10 whatever the day of the backup says: the hour, "yesterday" or a date.
 func TestRestorePopupFitsWhateverDayTheBackupWas(t *testing.T) {
 	t.Parallel()

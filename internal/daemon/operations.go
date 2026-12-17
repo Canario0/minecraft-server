@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -328,28 +327,16 @@ func (d *daemon) eta() (op string, until time.Time, ok bool) {
 // is the one in progress and that can be said.
 func (d *daemon) busy(name string) error {
 	err := api.Fail(http.StatusConflict, "daemon.busy_"+name)
-	op, until, ok := d.eta()
-	if !ok || op != name {
-		return err
+	if op, until, ok := d.eta(); ok && op == name {
+		err.Msgs = append(err.Msgs, api.EndsAround(until, time.Now()))
 	}
-	in := i18n.Message{Key: "game.minute"}
-	if n := (time.Until(until) + time.Minute - 1) / time.Minute; n > 1 {
-		in = i18n.Message{Key: "game.minutes", Args: []string{strconv.Itoa(int(n))}}
-	}
-	err.Msgs = append(err.Msgs, i18n.Message{Key: "daemon.busy_until", Args: []string{until.Local().Format("15:04"), i18n.Embed(in)}})
 	return err
 }
 
-// timed notes how long op took, for when the next one of its kind should end.
-func (d *daemon) timed(op *operation) {
-	took := d.ops.took(op)
-	err := d.state.Update(func(s *state.State) {
-		if s.Took == nil {
-			s.Took = map[string]time.Duration{}
-		}
-		s.Took[op.name] = took
-	})
-	if err != nil {
-		d.log.Printf("cannot save how long the %s took: %v", op.name, err)
+// timed notes in s how long op took, for when the next one of its kind should end.
+func timed(s *state.State, op *operation, took time.Duration) {
+	if s.Took == nil {
+		s.Took = map[string]time.Duration{}
 	}
+	s.Took[op.name] = took
 }
