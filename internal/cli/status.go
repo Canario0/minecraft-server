@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -117,6 +118,9 @@ func (a *app) printStatus(st api.Status) {
 	if st.Configured {
 		rows = append(rows, [2]string{a.text.T("tui.backup"), a.lastBackup(st)})
 	}
+	if st.Updates != nil {
+		rows = append(rows, [2]string{a.text.T("cli.updates_label"), a.updatesBrief(*st.Updates)})
+	}
 	width := 13
 	if !unconfigured {
 		for _, r := range rows {
@@ -187,4 +191,25 @@ func (a *app) lastBackup(st api.Status) string {
 		text += " · " + a.text.T("tui.backups.next", present.Duration(left, " "))
 	}
 	return text
+}
+
+// updatesBrief says what the last look found, and where to see more.
+func (a *app) updatesBrief(u api.UpdatesBrief) string {
+	var found []string
+	switch {
+	case u.Mods == 1:
+		found = append(found, a.text.T("cli.updates_mod_one"))
+	case u.Mods > 1:
+		found = append(found, a.text.T("cli.updates_mods", strconv.Itoa(u.Mods)))
+	}
+	if u.Loader != "" {
+		found = append(found, a.text.T("cli.updates_loader", u.Loader))
+	}
+	if u.Hotfix != "" {
+		found = append(found, a.text.T("cli.update_hotfix", u.Hotfix))
+	}
+	if len(found) == 0 {
+		return a.text.T("cli.updates_none_brief")
+	}
+	return a.text.T("cli.updates_brief", strings.Join(found, ", "))
 }

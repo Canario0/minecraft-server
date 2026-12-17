@@ -160,6 +160,12 @@ type fakeBackend struct {
 	freed       [][]string
 	protected   [][]string
 	info        backup.Info // what the lookup of one backup answers
+	// Updates: what they say, and what a look finds; the plan by the options it is asked with.
+	updates    api.Updates
+	found      api.Updates
+	updatePlan func(hotfix, disableMissing bool) api.ChangePlan
+	applying   []api.ApplyRequest
+	apply      func(api.ApplyRequest, func(api.Progress)) error
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -251,17 +257,25 @@ func (b *fakeBackend) Restore(_ context.Context, _ string, r api.RestoreRequest,
 func (b *fakeBackend) DeletePlan(context.Context) (api.DeletePlan, error) {
 	return b.deletePlan, b.do("delete plan")
 }
-func (b *fakeBackend) Updates() (api.Updates, error) { return api.Updates{}, b.do("updates") }
+func (b *fakeBackend) Updates() (api.Updates, error) { return b.updates, b.do("updates") }
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {
-	return api.Updates{}, b.do("check updates")
+	b.updates = b.found
+	return b.found, b.do("check updates")
 }
-func (b *fakeBackend) UpdatePlan(context.Context, bool, bool) (api.ChangePlan, error) {
+func (b *fakeBackend) UpdatePlan(_ context.Context, hotfix, disableMissing bool) (api.ChangePlan, error) {
+	if b.updatePlan != nil {
+		return b.updatePlan(hotfix, disableMissing), b.do("update plan")
+	}
 	return api.ChangePlan{}, b.do("update plan")
 }
 func (b *fakeBackend) UpgradePlan(context.Context, string, bool) (api.ChangePlan, error) {
 	return api.ChangePlan{}, b.do("upgrade plan")
 }
-func (b *fakeBackend) ApplyUpdates(context.Context, string, api.ApplyRequest, func(api.Progress)) error {
+func (b *fakeBackend) ApplyUpdates(_ context.Context, _ string, r api.ApplyRequest, on func(api.Progress)) error {
+	b.applying = append(b.applying, r)
+	if b.apply != nil {
+		return b.apply(r, on)
+	}
 	return b.do("apply updates")
 }
 func (b *fakeBackend) Upgrade(context.Context, string, api.UpgradeRequest, func(api.Progress)) error {

@@ -221,7 +221,12 @@ func (m *model) happened(e state.Event) string {
 			return m.p.T(key+"_auto", detail)
 		}
 		return m.p.T(key, user, detail)
-	case "backup_kept", "backup_deleted", "restore", "delete", "delete_undone", "update", "upgrade":
+	case "update":
+		if e.User == "" { // the scheduled one
+			return m.p.T(key+"_auto", detail)
+		}
+		return m.p.T(key, user, detail)
+	case "backup_kept", "backup_deleted", "restore", "delete", "delete_undone", "upgrade":
 		return m.p.T(key, user, detail)
 	case "backup_failed":
 		return m.p.T(key)

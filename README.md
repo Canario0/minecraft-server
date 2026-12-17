@@ -7,8 +7,8 @@ or Ubuntu with systemd, from the command line or a terminal interface.
 
 `mcsctl` is one program that installs a Fabric, Paper or Vanilla server, looks after it as
 a systemd service, makes and restores backups of it, and has a terminal interface for the
-console, the logs, the backups and the settings. It does not handle mods or updates of the
-game yet.
+console, the logs, the backups and the settings. It looks for updates of the mods and the
+loader, and applies them; it does not install mods yet.
 
 Versions follow [semantic versioning](https://semver.org): `0.x` while it is in
 development, with one minor version for each stage.
@@ -164,6 +164,24 @@ sticky. What is restored from the folder runs as `minecraft`, so mcsctl uses no 
 The first backup there leaves a `.mcsctl-backups` file. If it is missing later, no backup
 is made: the disk may not be mounted, and the backups would fill the main one.
 
+### Updates
+
+```bash
+mcsctl updates                  # what the last look found: mods, loader, game hotfix
+mcsctl updates check            # look now
+mcsctl updates apply            # shows what would change, asks, and applies it
+```
+
+The service looks for updates by itself (`updates.check_every`). Applying them makes a
+backup first, stops Minecraft for a moment, replaces the files and starts it; if it does
+not start, the backup is put back. `updates apply` changes the mods and the loader. A game
+hotfix changes the version of the game, so it is applied only when you agree: in a terminal
+it asks, and if some mods have no version for it yet, you choose between waiting for them
+and turning them off. Without a terminal, `--yes` applies the mods and the loader, and the
+hotfix only if every mod has a version for it or with `--disable-missing`, which turns off
+the ones that lack it. `--now` does not wait for the players. If the backup does not fit,
+`mcsctl backup free --update` makes room. `mcsctl status` says how many updates there are.
+
 ### Delete the server
 
 ```bash
@@ -222,6 +240,7 @@ mcsctl config get               # the settings, with their keys; see Settings
 mcsctl config set max-players 10
 mcsctl config edit              # config.toml in your editor; --properties for server.properties
 mcsctl backup create            # see Backups; also list, restore, keep, delete and free
+mcsctl updates                  # see Updates; also check and apply
 mcsctl delete-server            # after a permanent backup; see Delete the server
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops

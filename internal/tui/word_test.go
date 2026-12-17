@@ -415,6 +415,14 @@ func TestNewEntriesOfTheHistory(t *testing.T) {
 		"luis restored the backup 20261216-090000-ABCDE", "eva cancelled the deletion")
 }
 
+func TestAutomaticUpdateInTheHistory(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.st.History = []state.Event{event(time.Minute, "", "update", "20261216-101500-ABCDE"), event(2*time.Minute, "ana", "update", "20261216-091500-ABCDE")}
+	r := newRig(t, s, "en", 140, 40)
+	r.shows("the server was updated by itself, after the backup 20261216-101500-ABCDE", "ana updated the server, after the backup 20261216-091500-ABCDE")
+}
+
 func TestNewErrorsAreWorded(t *testing.T) {
 	t.Parallel()
 	for key, want := range map[string]string{
