@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/testutil"
 )
@@ -286,6 +287,29 @@ func TestStopAndRestartHelp(t *testing.T) {
 			for _, w := range want {
 				if !strings.Contains(out, w) {
 					t.Errorf("%s: no %q in %s", lang, w, out)
+				}
+			}
+		}
+	}
+}
+
+func TestStopHelpShowsTheDefaults(t *testing.T) {
+	place(t)
+	def := config.Default().Server
+	shown := []string{config.FormatDuration(def.WarnPlayers), config.FormatDuration(def.StopTimeout)}
+	stale := map[string][]string{"en": {"10 seconds", "a minute"}, "es": {"10 segundos", "un minuto"}}
+	for lang, old := range stale {
+		t.Setenv("LC_ALL", lang)
+		for _, name := range []string{"stop", "restart"} {
+			_, out, _ := call(name, "--help")
+			for _, w := range shown {
+				if !strings.Contains(out, " "+w+" ") {
+					t.Errorf("%s %s: no %q in %s", lang, name, w, out)
+				}
+			}
+			for _, w := range old {
+				if strings.Contains(out, w) {
+					t.Errorf("%s %s: stale %q in %s", lang, name, w, out)
 				}
 			}
 		}

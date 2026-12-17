@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
 
@@ -29,7 +30,8 @@ func interrupts() (<-chan os.Signal, func()) {
 
 // stopping is a command that stops Minecraft: before and after are what it says.
 func (a *app) stopping(name, before, after string, do func(*api.Client, context.Context, api.StopOptions) error) *cobra.Command {
-	cmd := &cobra.Command{Use: name, Short: a.text.T("cli." + name), Long: a.text.T("cli." + name + "_long"), Args: noArgs}
+	def := config.Default().Server
+	cmd := &cobra.Command{Use: name, Short: a.text.T("cli." + name), Long: a.text.T("cli."+name+"_long", config.FormatDuration(def.WarnPlayers), config.FormatDuration(def.StopTimeout)), Args: noArgs}
 	var now bool
 	cmd.Flags().BoolVar(&now, "now", false, a.text.T("cli.flag.now"))
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
