@@ -675,10 +675,31 @@ func TestCheckRetriesAfterAnHour(t *testing.T) {
 	wantChecks(t, s, 1)
 	c.add(time.Hour)
 	wantChecks(t, s, 2)
+	eventually(t, "the second failure", func() bool { return r.d.state.Get().Updates.CheckFailed.At.After(failed.At) })
 	s.Fail(0)
 	c.add(time.Hour)
 	wantChecks(t, s, 3)
 	eventually(t, "the failure goes", func() bool { return r.d.state.Get().Updates.CheckFailed == nil })
+}
+
+// While a change of the server is in progress the look waits: nothing is asked or saved.
+func TestBusyCheckStaysDue(t *testing.T) {
+	t.Parallel()
+	c, l, r, s := withScheduledChecks(t, func(st *state.State, now time.Time) { st.Updates.Checked = now.Add(-11 * time.Hour) })
+	op, err := r.d.ops.begin(opUpdate, asker{})
+	must(t, err)
+	c.add(time.Hour)
+	l.wait()
+	l.wait()
+	wantChecks(t, s, 0)
+	if u := r.d.state.Get().Updates; u.CheckFailed != nil {
+		t.Errorf("failure saved: %+v", u.CheckFailed)
+	}
+	if next, on := checkDue(r.d.o.now(), r.d.state.Get(), r.d.settings.current()); !on || next.After(r.d.o.now()) {
+		t.Errorf("not due: %v %v", next, on)
+	}
+	r.d.ops.end(op)
+	wantChecks(t, s, 1)
 }
 
 func TestMachineOffChecksOnce(t *testing.T) {

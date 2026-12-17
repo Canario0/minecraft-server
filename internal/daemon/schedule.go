@@ -93,7 +93,7 @@ func (d *daemon) scheduledCheck(ctx context.Context) error {
 	if _, err := d.manifest(); err != nil || d.busyForCheck() {
 		return nil
 	}
-	d.checkUpdates(ctx)
+	_ = d.checkUpdates(ctx) // it logs and saves a failure; a refusal leaves it due
 	return nil
 }
 
