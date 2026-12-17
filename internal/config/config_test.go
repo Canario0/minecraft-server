@@ -609,6 +609,7 @@ func TestBackupsDirLineIgnoresPathSpelling(t *testing.T) {
 	}
 }
 
+// set writes one setting without checking that the key is a known one.
 func set(path string, base Revision, key, value string) error {
 	w, err := prepare(path, base, map[string]string{key: value})
 	if err != nil {
@@ -617,6 +618,7 @@ func set(path string, base Revision, key, value string) error {
 	return fsutil.WriteAtomic(path, w.Data, w.Mode)
 }
 
+// setKnown writes one setting as the owner can: only a known key is accepted.
 func setKnown(path string, base Revision, key, value string) error {
 	w, err := Prepare(path, base, map[string]string{key: value})
 	if err != nil {
