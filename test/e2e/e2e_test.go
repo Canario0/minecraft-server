@@ -34,6 +34,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -515,6 +516,10 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		}
 	})
 
+	if loader != "vanilla" { // Vanilla has no mods
+		step("a mod update", func(t *testing.T) { m.modUpdate(t, game) })
+	}
+
 	var kept backup.Info
 	step("delete the server", func(t *testing.T) {
 		// The restore restarted the automatic backup clock: only an operation can still be running.
@@ -642,6 +647,61 @@ chmod 640 "$dir/$id.tar.gz" "$dir/$id.json"
 echo "$id"
 `
 
+// modUpdate puts version 1 of a mod, or a plugin with Paper, in the server, and
+// updates it to version 2 from a local Modrinth. Neither has any class: a Fabric mod
+// without entrypoints needs none, and Paper says that the plugin cannot load and goes
+// on.
+func (m *machine) modUpdate(t *testing.T, game string) {
+	dir, jar := server+"/mods", modrinthtest.FabricJar
+	if m.loader == "paper" {
+		dir, jar = server+"/plugins", modrinthtest.PluginJar
+	}
+	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	version := func(n int) modrinthtest.Version {
+		number := fmt.Sprintf("%d.0.0", n)
+		return modrinthtest.Version{ID: fmt.Sprintf("e2emod%d", n), Project: "e2emod", Title: "E2E Mod", Number: number,
+			Published: day.AddDate(0, 0, n), Games: []string{game}, Loaders: []string{m.loader},
+			Jar: jar("e2emod", number), File: "e2e-mod-" + number + ".jar"}
+	}
+	v1, v2 := version(1), version(2)
+	old := filepath.Join(t.TempDir(), v1.File)
+	if err := os.WriteFile(old, v1.Jar, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.copyIn(t, old, "/root/"+v1.File) // /tmp is a tmpfs that docker cp does not see
+	m.must(t, "runuser -u minecraft -- mkdir -p "+dir+" && install -o minecraft -g minecraft -m 640 /root/"+v1.File+" "+dir+"/"+v1.File)
+	m.fakeModrinth(t, v1, v2)
+	eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+
+	en := i18n.New("en")
+	out, code := m.mcsctl(t, "updates check")
+	t.Log(out)
+	if want := en.T("cli.update_mod", v1.Title, v1.Number, v2.Number); code != 0 || !strings.Contains(out, want) {
+		t.Fatalf("updates check exits with %d, without %q", code, want)
+	}
+	out, code = m.mcsctl(t, "updates apply --yes")
+	t.Log(out)
+	if code != 0 {
+		t.Fatalf("updates apply exits with %d", code)
+	}
+	if got := m.must(t, "ls "+dir); !strings.Contains(got, v2.File) || strings.Contains(got, v1.File) {
+		t.Errorf("%s has:\n%s", dir, got)
+	}
+	if out, code := m.mcsctl(t, "status"); code != 0 {
+		t.Errorf("status exits with %d:\n%s", code, out)
+	}
+	if !slices.ContainsFunc(m.backups(t), func(i backup.Info) bool { return i.Kind == backup.BeforeChange }) {
+		t.Errorf("no before-change backup: %+v", m.backups(t))
+	}
+	out, code = m.mcsctl(t, `cmd "list"`)
+	if code != 0 || !regexp.MustCompile(`There are 0 of a max of \d+ players online`).MatchString(out) {
+		t.Errorf("cmd list exits with %d:\n%s", code, out)
+	}
+	// What Minecraft said of it, to be seen, not checked: its words are not ours.
+	said, _ := m.run(t, "grep -i -A2 e2emod "+latestLog)
+	t.Logf("the log of Minecraft on the mod:\n%s", said)
+}
+
 // backups returns what backup list --json says, newest first.
 func (m *machine) backups(t *testing.T) []backup.Info {
 	t.Helper()
@@ -722,9 +782,10 @@ func gameVersions(t *testing.T) (game, other string) {
 	panic("unreachable")
 }
 
-type binaries struct{ older, newer, player string }
+type binaries struct{ older, newer, player, modrinth string }
 
-// buildAll builds mcsctl twice, with two versions, and the player, for the machine of Docker.
+// buildAll builds mcsctl twice, with two versions, the player and the fake Modrinth, for
+// the machine of Docker.
 func buildAll(t *testing.T) binaries {
 	t.Helper()
 	arch := strings.TrimSpace(docker(t, "version", "--format", "{{.Server.Arch}}"))
@@ -739,9 +800,10 @@ func buildAll(t *testing.T) binaries {
 		return path
 	}
 	return binaries{
-		older:  build("mcsctl-old", "../../cmd/mcsctl", "-ldflags", "-X main.version="+oldVersion),
-		newer:  build("mcsctl-new", "../../cmd/mcsctl", "-ldflags", "-X main.version="+newVersion),
-		player: build("player", "./player"),
+		older:    build("mcsctl-old", "../../cmd/mcsctl", "-ldflags", "-X main.version="+oldVersion),
+		newer:    build("mcsctl-new", "../../cmd/mcsctl", "-ldflags", "-X main.version="+newVersion),
+		player:   build("player", "./player"),
+		modrinth: build("modrinth", "./modrinth"),
 	}
 }
 
@@ -855,9 +917,10 @@ func (m *machine) install(t *testing.T, bin binaries) {
 	t.Helper()
 	m.copyIn(t, bin.older, "/usr/bin/mcsctl")
 	m.copyIn(t, bin.player, "/usr/local/bin/player")
+	m.copyIn(t, bin.modrinth, "/usr/local/bin/modrinth")
 	m.copyIn(t, "../../packaging/mcsctl.service", "/etc/systemd/system/mcsctl.service")
 	m.must(t, `set -e
-		chmod 755 /usr/bin/mcsctl /usr/local/bin/player
+		chmod 755 /usr/bin/mcsctl /usr/local/bin/player /usr/local/bin/modrinth
 		chmod 644 /etc/systemd/system/mcsctl.service
 		useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin minecraft
 		install -d -o minecraft -g minecraft /etc/mcsctl
@@ -869,6 +932,48 @@ func (m *machine) install(t *testing.T, bin binaries) {
 	if code != 3 || !strings.Contains(out, "mcsctl setup") {
 		t.Fatalf("before setup, status exits with %d:\n%s", code, out)
 	}
+}
+
+// fakeModrinth serves versions from a fake Modrinth in the machine, and restarts the
+// service to ask it instead of the real one.
+func (m *machine) fakeModrinth(t *testing.T, versions ...modrinthtest.Version) {
+	t.Helper()
+	const dir = "/srv/modrinth"
+	local := t.TempDir()
+	type entry struct {
+		modrinthtest.Version
+		Path string
+	}
+	var index []entry
+	for _, v := range versions {
+		name := v.ID + ".jar"
+		if err := os.WriteFile(filepath.Join(local, name), v.Jar, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		v.Jar = nil
+		index = append(index, entry{v, dir + "/" + name})
+	}
+	data, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(local, "index.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.must(t, "mkdir -p "+dir)
+	docker(t, "cp", local+"/.", m.name+":"+dir)
+	m.must(t, `set -e
+		chown -R root:root `+dir+`
+		systemd-run --unit e2e-modrinth -p User=nobody /usr/local/bin/modrinth -addr 127.0.0.1:8090 -index `+dir+`/index.json
+		for i in $(seq 100); do
+			(exec 3<>/dev/tcp/127.0.0.1/8090) 2>/dev/null && break
+			sleep 0.1
+		done
+		(exec 3<>/dev/tcp/127.0.0.1/8090) 2>/dev/null || { systemctl status e2e-modrinth --no-pager; echo "the fake Modrinth does not answer in 10 s"; exit 1; }
+		mkdir -p /etc/systemd/system/mcsctl.service.d
+		printf '[Service]\nEnvironment=MCSCTL_MODRINTH=http://127.0.0.1:8090/v2\n' >/etc/systemd/system/mcsctl.service.d/e2e-modrinth.conf
+		systemctl daemon-reload
+		systemctl restart mcsctl`)
 }
 
 // run runs a script as root in the machine and returns what it wrote and its exit code.
