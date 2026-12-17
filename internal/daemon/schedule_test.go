@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -556,5 +557,21 @@ func TestClockSetBack(t *testing.T) {
 				t.Error(fmt.Sprint("next ", next))
 			}
 		})
+	}
+}
+
+func TestAutomaticBackupLogNamesNoEmptyUser(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.scheduled()
+	m.install()
+	m.lastAutomatic(m.o.now().Add(-25 * time.Hour))
+	r := m.boot()
+	r.until("running")
+	id := r.wantAutomatic(1)[0]
+	logged, err := os.ReadFile(m.log)
+	must(t, err)
+	if strings.Contains(string(logged), "by :") || !strings.Contains(string(logged), "automatic backup: "+strconv.Quote(id)) {
+		t.Errorf("log:\n%s", logged)
 	}
 }

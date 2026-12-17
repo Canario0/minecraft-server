@@ -46,9 +46,9 @@ func (d *daemon) recordAll(user, action string, details []string) {
 	var events []state.Event
 	for _, detail := range details {
 		if detail == "" {
-			d.log.Printf("%s by %s", action, user)
+			d.log.Print(who(user, action))
 		} else {
-			d.log.Printf("%s by %s: %q", action, user, detail)
+			d.log.Printf("%s: %q", who(user, action), detail)
 		}
 		events = append(events, state.Event{At: now, User: user, Action: action, Detail: i18n.Clip(detail, maxDetail)})
 	}
@@ -60,6 +60,18 @@ func (d *daemon) recordAll(user, action string, details []string) {
 	if err != nil {
 		d.log.Printf("cannot save the history: %v", err)
 	}
+}
+
+// who says in the log what was done and by whom. No user means nobody asked: the
+// schedule made the backup, or the change came from outside.
+func who(user, action string) string {
+	switch {
+	case user != "":
+		return action + " by " + user
+	case action == opBackup:
+		return "automatic backup"
+	}
+	return action
 }
 
 // operate runs f as the only operation in progress. It does not depend on the

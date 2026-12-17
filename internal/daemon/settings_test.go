@@ -1029,3 +1029,16 @@ func TestIgnoredSettingIsWarned(t *testing.T) {
 		t.Errorf("the ignored key is %d times in the log:\n%s", n, m.logged())
 	}
 }
+
+func TestOutsideChangeLogNamesNoEmptyUser(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.d.record("", actionChanged, "/old")
+	logged, err := os.ReadFile(m.log)
+	must(t, err)
+	if strings.Contains(string(logged), "by :") || strings.Contains(string(logged), "by \"") || !strings.Contains(string(logged), actionChanged+`: "/old"`) {
+		t.Errorf("log:\n%s", logged)
+	}
+}
