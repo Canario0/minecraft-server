@@ -62,14 +62,16 @@ start() {
 	fi
 }
 
-# taken VERSION waits up to 60 s for the service to run that mcsctl.
+# taken VERSION waits for the service to run that mcsctl: 60 tries, a probe of at most
+# 5 s and a pause of 1 s each. It counts tries, not the clock, which can step back.
 taken() {
-	end=$(($(date +%s) + 60))
-	while [ "$(date +%s)" -lt "$end" ]; do
+	i=0
+	while [ "$i" -lt 60 ]; do
 		if timeout 5 /usr/bin/mcsctl status --json 2>/dev/null | grep -qF "\"version\": \"$1\""; then
 			return 0
 		fi
 		sleep 1
+		i=$((i + 1))
 	done
 	return 1
 }

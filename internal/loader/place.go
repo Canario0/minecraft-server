@@ -367,7 +367,8 @@ func exists(path string, err error) error {
 }
 
 // rollback removes, in reverse, what this install placed and then the directories it
-// created. It removes only an entry that is still its own and a directory only if empty.
+// created. It removes only an entry that is still its own and a directory only if empty;
+// a directory another install made stays, even empty.
 func (t *target) rollback() error {
 	var errs []error
 	for _, list := range [][]mark{t.placed, t.created} {

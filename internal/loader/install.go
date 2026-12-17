@@ -92,8 +92,10 @@ func downloadStep(r Release, f File) string {
 var hashes = map[string]func() hash.Hash{"sha1": sha1.New, "sha256": sha256.New}
 
 // Install downloads r, made by l, into dir (empty or missing) under a lock, verifies
-// and places it without replacing anything, and on failure removes only what it
-// created. It writes eula.txt with eula=true: call it only after the EULA was accepted.
+// and places it without replacing anything, the manifest last, and on failure removes
+// only what it created, joining a failed cleanup to the error. A non-empty dir gives
+// instance.ErrNotEmpty. It writes eula.txt with eula=true: call it only after the EULA
+// was accepted.
 //
 // progress, which may be nil, receives i18n keys describing each step.
 func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, progress func(key string)) (m instance.Manifest, err error) {

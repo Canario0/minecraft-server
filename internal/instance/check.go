@@ -16,7 +16,8 @@ import (
 )
 
 // Check reports whether the manifest, the installed jars and the world agree on the
-// game version and the jars match their recorded checksums.
+// game version and the jars match their recorded checksums. Files the loader generates
+// itself are not checked.
 func Check(dir string) error {
 	m, err := ReadManifest(dir)
 	if err != nil {
