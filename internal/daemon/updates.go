@@ -153,7 +153,7 @@ func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
 	if hotfix != "" {
 		games = append(games, hotfix)
 	}
-	ins, err := d.modInputs(ctx, m, jars, games)
+	ins, err := d.modInputs(ctx, m, jars, games, m.Unstable)
 	if err != nil {
 		return found, err
 	}
@@ -220,9 +220,9 @@ func offJars(off []mods.Off) []state.Jar {
 	return out
 }
 
-// modInputs asks Modrinth what plans of jars for each of games are made of, the first
-// game being the one installed.
-func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods.Jar, games []string) ([]mods.Input, error) {
+// modInputs asks Modrinth what plans of jars for each of games are made of, with test
+// versions of mods if unstable.
+func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods.Jar, games []string, unstable bool) ([]mods.Input, error) {
 	c := d.o.modrinth
 	var hashes []string
 	for _, j := range jars {
@@ -243,7 +243,7 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 	var ins []mods.Input
 	for _, game := range games {
 		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}}
-		if in.Latest, err = c.Latest(ctx, hashes, m.Loader, game, m.Unstable); err != nil {
+		if in.Latest, err = c.Latest(ctx, hashes, m.Loader, game, unstable); err != nil {
 			return nil, err
 		}
 		// The required projects that no jar has, and those that they require.
@@ -257,7 +257,7 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 					continue
 				}
 				asked[dep.Project], known[dep.Project] = true, true
-				next, ok, err := c.ProjectLatest(ctx, dep.Project, m.Loader, game, m.Unstable)
+				next, ok, err := c.ProjectLatest(ctx, dep.Project, m.Loader, game, unstable)
 				if err != nil {
 					return nil, err
 				}

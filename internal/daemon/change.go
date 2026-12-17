@@ -31,7 +31,12 @@ type changeJob struct {
 // planChange checks a change before anything stops, downloading nothing. kind is
 // opUpdate, with to the hotfix accepted or "", or opUpgrade, with to the game version.
 // err means there is no plan; problems block the change.
-func (d *daemon) planChange(ctx context.Context, kind, to string, unstable, disableMissing bool) (job changeJob, plan api.ChangePlan, problems []error, err error) {
+func (d *daemon) planChange(ctx context.Context, kind, to string, unstable, disableMissing bool) (changeJob, api.ChangePlan, []error, error) {
+	return d.planning(ctx, kind, to, false, unstable, disableMissing)
+}
+
+// planning is planChange; with anyHotfix, an update takes the hotfix found now, if any.
+func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unstable, disableMissing bool) (job changeJob, plan api.ChangePlan, problems []error, err error) {
 	m, l, err := d.installed()
 	if err != nil {
 		return job, plan, nil, err
@@ -53,7 +58,7 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable, disa
 		if to == m.GameVersion {
 			return job, plan, append(problems, api.Fail(http.StatusConflict, "update.same_version", to)), nil
 		}
-		offered, err := l.Versions(ctx, channel(unstable))
+		offered, err := l.Versions(ctx, channel(unstable || m.Unstable)) // a test version finds itself
 		if err != nil {
 			return job, plan, nil, err
 		}
@@ -67,6 +72,9 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable, disa
 	} else {
 		if hotfix, err = hotfixOf(ctx, l, m); err != nil {
 			return job, plan, nil, err
+		}
+		if anyHotfix {
+			to = hotfix
 		}
 		switch {
 		case to == "":
@@ -102,7 +110,11 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable, disa
 		if hotfix != "" && hotfix != job.to {
 			games = append(games, hotfix)
 		}
-		ins, err := d.modInputs(ctx, m, jars, games)
+		modsUnstable := m.Unstable
+		if kind == opUpgrade {
+			modsUnstable = unstable
+		}
+		ins, err := d.modInputs(ctx, m, jars, games, modsUnstable)
 		if err != nil {
 			return job, plan, nil, err
 		}
@@ -204,32 +216,19 @@ func combination(game, build string, updates []mods.Update, jars []mods.Jar) str
 
 // UpdatePlan is what applying the updates would do, with the hotfix found now if asked.
 func (d *daemon) UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (api.ChangePlan, error) {
-	if err := d.notChanging(); err != nil {
-		return api.ChangePlan{}, err
-	}
-	to := ""
-	if hotfix {
-		m, l, err := d.installed()
-		if err != nil {
-			return api.ChangePlan{}, err
-		}
-		if to, err = hotfixOf(ctx, l, m); err != nil {
-			return api.ChangePlan{}, err
-		}
-	}
-	return d.changePlan(ctx, opUpdate, to, false, disableMissing)
+	return d.changePlan(ctx, opUpdate, "", hotfix, false, disableMissing)
 }
 
 // UpgradePlan is what changing the game to version would do.
 func (d *daemon) UpgradePlan(ctx context.Context, version string, unstable bool) (api.ChangePlan, error) {
+	return d.changePlan(ctx, opUpgrade, version, false, unstable, false)
+}
+
+func (d *daemon) changePlan(ctx context.Context, kind, to string, anyHotfix, unstable, disableMissing bool) (api.ChangePlan, error) {
 	if err := d.notChanging(); err != nil {
 		return api.ChangePlan{}, err
 	}
-	return d.changePlan(ctx, opUpgrade, version, unstable, false)
-}
-
-func (d *daemon) changePlan(ctx context.Context, kind, to string, unstable, disableMissing bool) (api.ChangePlan, error) {
-	_, plan, problems, err := d.planChange(ctx, kind, to, unstable, disableMissing)
+	_, plan, problems, err := d.planning(ctx, kind, to, anyHotfix, unstable, disableMissing)
 	if err != nil {
 		return api.ChangePlan{}, err
 	}

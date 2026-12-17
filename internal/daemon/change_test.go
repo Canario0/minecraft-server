@@ -10,6 +10,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -36,7 +37,7 @@ func withAllUpdates(t *testing.T) (*machine, *running, *modrinthtest.Server) {
 
 func TestUpdatePlan(t *testing.T) {
 	t.Parallel()
-	_, r, _ := withAllUpdates(t)
+	m, r, _ := withAllUpdates(t)
 	hotfix := &state.Hotfix{
 		Version:   "26.3.1",
 		Missing:   []state.Jar{{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.NoVersion)}},
@@ -70,8 +71,12 @@ func TestUpdatePlan(t *testing.T) {
 		t.Errorf("mods %s", jsonText(p.Mods))
 	}
 
+	lists := m.down.listed()
 	p, err = r.UpdatePlan(t.Context(), true, true)
 	must(t, err)
+	if n := m.down.listed() - lists; n != 2 { // once for the hotfix, once in Resolve
+		t.Errorf("the game versions were listed %d times", n)
+	}
 	off := []state.Jar{{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.NoVersion)}}
 	if p.To != "26.3.1" || !reflect.DeepEqual(p.Off, off) || !reflect.DeepEqual(p.Mods, lithium) || p.Problems != nil || p.Confirm != "" || p.Down {
 		t.Errorf("hotfix plan that turns off %s", jsonText(p))
@@ -147,6 +152,80 @@ func TestUpgradePlan(t *testing.T) {
 	if p.JavaMajor != 29 || p.JavaFound || p.JavaHint != hint || len(p.Problems) != 1 || p.Problems[0].Key != "update.java" ||
 		!slices.Equal(p.Problems[0].Args, []string{"29", hint}) {
 		t.Errorf("without its Java: %s", jsonText(p))
+	}
+}
+
+// setGame makes the manifest say that the server has game, maybe a test version.
+func (m *machine) setGame(game string, unstable bool) {
+	m.t.Helper()
+	man, err := instance.ReadManifest(m.p.ServerDir)
+	must(m.t, err)
+	man.GameVersion, man.Unstable = game, unstable
+	must(m.t, instance.WriteManifest(m.p.ServerDir, man))
+}
+
+// Down is told by the list that has the installed version: a test version finds
+// itself among the test versions, and one that is not listed is warned as down (D12).
+func TestUpgradeDirection(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t)
+	m.down.newLoader.Store(true)
+	m.down.offer("26.4")
+	m.down.mu.Lock()
+	m.down.games = `[{"version": "26.4", "stable": true}, {"version": "26.4-rc-1", "stable": false}, {"version": "26.3", "stable": true}, {"version": "26.2", "stable": true}]`
+	m.down.mu.Unlock()
+
+	m.setGame("26.4-rc-1", true)
+	p, err := r.UpgradePlan(t.Context(), "26.4", false)
+	must(t, err)
+	if p.Down || p.To != "26.4" || p.LoaderTo != "0.20.2" || p.Problems != nil {
+		t.Errorf("from the release candidate to its release: %s", jsonText(p))
+	}
+
+	m.setGame("26.1", false)
+	p, err = r.UpgradePlan(t.Context(), "26.2", false)
+	must(t, err)
+	if !p.Down || p.LoaderTo != "0.20.2" || p.Problems != nil {
+		t.Errorf("from a version not listed: %s", jsonText(p))
+	}
+}
+
+// An upgrade looks for mods on the channel asked for; an update keeps the server's.
+func TestModsChannel(t *testing.T) {
+	t.Parallel()
+	lithium0 := modVersion("LiTh0000", "gvQqBUqZ", "Lithium", "0.13.0", -1, "26.2")
+	beta262 := modVersion("LiTh000B", "gvQqBUqZ", "Lithium", "0.13.1-beta", 0, "26.2")
+	beta263 := modVersion("LiTh002B", "gvQqBUqZ", "Lithium", "0.15.1-beta", 3, "26.3")
+	beta262.Type, beta263.Type = "beta", "beta"
+	m, r, _ := withUpdates(t, lithium0, beta262, lithium1, lithium2, beta263, easyauth1)
+	to := func(p api.ChangePlan) string {
+		for _, u := range p.Mods {
+			if u.File == "lithium.jar" {
+				return u.To
+			}
+		}
+		return ""
+	}
+	for _, row := range []struct {
+		unstable bool
+		want     string
+	}{{false, "0.13.0"}, {true, "0.13.1-beta"}} {
+		p, err := r.UpgradePlan(t.Context(), "26.2", row.unstable)
+		must(t, err)
+		if to(p) != row.want {
+			t.Errorf("upgrade, unstable %v: lithium to %q, want %q", row.unstable, to(p), row.want)
+		}
+	}
+	for _, row := range []struct {
+		unstable bool
+		want     string
+	}{{false, "0.15.0"}, {true, "0.15.1-beta"}} {
+		m.setGame("26.3", row.unstable)
+		p, err := r.UpdatePlan(t.Context(), false, false)
+		must(t, err)
+		if to(p) != row.want {
+			t.Errorf("update of a server with unstable %v: lithium to %q, want %q", row.unstable, to(p), row.want)
+		}
 	}
 }
 
