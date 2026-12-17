@@ -41,6 +41,10 @@ const patience = 30 * time.Second
 
 var javaHome string // a fake one
 
+// freeMemoryFlag gives the programs of mcsctl that the tests run plenty of free memory,
+// whatever the machine has, as m.o.freeMemory does in the tests' own services.
+const freeMemoryFlag = "github.com/Canario0/minecraft-server/internal/daemon.fixedFreeMemory=8589934592"
+
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "jdk")
 	if err != nil {
@@ -59,7 +63,7 @@ func TestMain(m *testing.M) {
 	out, err := build("-o", filepath.Join(dir, "bin", "java"), "../testserver")
 	for _, v := range []string{oldVersion, newVersion} {
 		if err == nil {
-			out, err = build("-o", program(v), "-ldflags", "-X main.version="+v, "../../cmd/mcsctl")
+			out, err = build("-o", program(v), "-ldflags", "-X main.version="+v+" -X "+freeMemoryFlag, "../../cmd/mcsctl")
 		}
 	}
 	if err == nil {

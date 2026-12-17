@@ -12,6 +12,10 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 )
 
+// fixedFreeMemory, set at build time with -X by the tests that run mcsctl itself, is
+// the free memory in bytes that the service sees instead of the machine's.
+var fixedFreeMemory string
+
 // defaultMemory is what Minecraft gets on this machine if nobody says otherwise.
 func defaultMemory() string {
 	total, _ := totalMemory() // 0 gives the minimum

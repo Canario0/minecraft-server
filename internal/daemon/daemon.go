@@ -131,6 +131,9 @@ func Run(p paths.Paths, version string) error {
 		saveWait: saveWait, backupsEvery: 30 * time.Second,
 		tick: time.Minute, backupWarnings: []time.Duration{5 * time.Minute, time.Minute, 10 * time.Second},
 	}
+	if n, err := strconv.ParseUint(fixedFreeMemory, 10, 64); err == nil {
+		o.freeMemory = func() (uint64, bool) { return n, true }
+	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
 	}
