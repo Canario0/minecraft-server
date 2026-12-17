@@ -485,7 +485,7 @@ func TestSetupCanBeRepeatedAfterAnError(t *testing.T) {
 	req := request()
 	req.Admin = "Ana"
 	_, err := r.setup(req)
-	wantKey(t, err, "loader.http_status")
+	wantKey(t, err, "fetch.http_status")
 	if st := r.status(); st.Configured || st.Phase != "stopped" || m.state().Get().PendingAdmin != "" {
 		t.Errorf("%+v", st)
 	}
@@ -980,7 +980,7 @@ func TestSetupOptionsOffline(t *testing.T) {
 	for _, msg := range o.VersionsError {
 		keys = append(keys, msg.Key)
 	}
-	if len(o.Versions) != 0 || !slices.Equal(keys, []string{"setup.versions_failed", "loader.http_status"}) || o.MemoryDefault == "" {
+	if len(o.Versions) != 0 || !slices.Equal(keys, []string{"setup.versions_failed", "fetch.http_status"}) || o.MemoryDefault == "" {
 		t.Fatalf("%+v", o)
 	}
 	text := i18n.New("en").M(o.VersionsError[0])

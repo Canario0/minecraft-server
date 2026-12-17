@@ -33,7 +33,7 @@ func newestStable(list []fabricVersion) (string, bool) {
 
 func (l fabric) versions(ctx context.Context, kind string) ([]fabricVersion, error) {
 	var list []fabricVersion
-	err := l.c.getJSON(ctx, l.c.FabricMeta+"/versions/"+kind, &list)
+	err := l.c.JSON(ctx, l.c.FabricMeta+"/versions/"+kind, &list)
 	return list, err
 }
 

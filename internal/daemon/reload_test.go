@@ -1540,7 +1540,7 @@ func TestAChangeThatCannotBePreparedSaysNoSystemText(t *testing.T) {
 // A download that fails says to the person why in their words, and to the log what the
 // system said.
 func TestTheLogHasWhatTheSystemSaidOfADownload(t *testing.T) {
-	err := fmt.Errorf("setup: %w", i18n.NewError(errors.New("http2: odd"), "loader.no_connection", "https://x"))
+	err := fmt.Errorf("setup: %w", i18n.NewError(errors.New("http2: odd"), "fetch.no_connection", "https://x"))
 	if text := english(err); !strings.Contains(text, "http2: odd") {
 		t.Errorf("the log would say %q", text)
 	}

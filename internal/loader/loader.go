@@ -5,8 +5,8 @@ package loader
 import (
 	"context"
 	"net/http"
-	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
@@ -68,15 +68,9 @@ type Loader interface {
 type Client struct {
 	// FabricMeta is Fabric's meta API, Piston is Mojang's and Fill is Paper's.
 	FabricMeta, Piston, Fill string
-	HTTP                     *http.Client
-	// Version goes in the User-Agent: mcsctl/<Version> and where the project is.
-	// Empty means "dev".
-	Version string
 	// Logf, if set, notes what goes wrong without making a call fail.
 	Logf func(format string, args ...any)
-	// IdleTimeout is how long a request may go without receiving data. There is
-	// no limit on the total time, so a slow link still works. Zero means 30s.
-	IdleTimeout time.Duration
+	fetch.Client
 }
 
 // NewClient returns a Client for the real services. version goes in the
@@ -84,7 +78,7 @@ type Client struct {
 func NewClient(version string) *Client {
 	return &Client{
 		FabricMeta: "https://meta.fabricmc.net/v2", Piston: "https://piston-meta.mojang.com",
-		Fill: "https://fill.papermc.io", HTTP: &http.Client{}, Version: version, IdleTimeout: defaultIdle,
+		Fill: "https://fill.papermc.io", Client: fetch.Client{HTTP: &http.Client{}, Version: version, IdleTimeout: fetch.DefaultIdle},
 	}
 }
 
@@ -118,3 +112,15 @@ func (c *Client) Get(name string) (Loader, error) {
 }
 
 func fail(key string, args ...string) error { return i18n.NewError(nil, key, args...) }
+
+const (
+	// maxLauncher is far above the real launcher, which is a few hundred KiB.
+	maxLauncher = 64 << 20
+	// maxGameJar bounds the size that a version document may declare.
+	maxGameJar = 1 << 30
+)
+
+// ioErr says that the local file path could not be used.
+func ioErr(path string, err error) error {
+	return i18n.NewError(err, "loader.io", path, i18n.Reason(err))
+}

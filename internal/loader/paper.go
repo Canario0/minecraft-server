@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/Canario0/minecraft-server/internal/checksum"
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -48,7 +49,7 @@ func (l paper) listed(ctx context.Context) (map[string]bool, error) {
 	var project struct {
 		Versions map[string][]string `json:"versions"` // by version group
 	}
-	if err := l.c.getJSON(ctx, l.c.Fill+"/v3/projects/paper", &project); err != nil {
+	if err := l.c.JSON(ctx, l.c.Fill+"/v3/projects/paper", &project); err != nil {
 		return nil, err
 	}
 	out := map[string]bool{}
@@ -63,7 +64,7 @@ func (l paper) listed(ctx context.Context) (map[string]bool, error) {
 // builds returns the builds of game, newest first as Fill sorts them.
 func (l paper) builds(ctx context.Context, game string) ([]fillBuild, error) {
 	var builds []fillBuild
-	err := l.c.getJSON(ctx, l.versionURL(game)+"/builds", &builds)
+	err := l.c.JSON(ctx, l.versionURL(game)+"/builds", &builds)
 	return builds, err
 }
 
@@ -191,7 +192,7 @@ func (l paper) Resolve(ctx context.Context, game string, ch Channel) (Release, e
 	if !ok || b.ID <= 0 {
 		return Release{}, fail("loader.bad_release", game)
 	}
-	if err := checkURL(d.URL); err != nil {
+	if err := fetch.CheckURL(d.URL); err != nil {
 		return Release{}, err
 	}
 	if !checksum.Valid("sha256", d.Checksums.SHA256) || d.Size <= 0 || d.Size > maxGameJar {
@@ -206,7 +207,7 @@ func (l paper) Resolve(ctx context.Context, game string, ch Channel) (Release, e
 			} `json:"java"`
 		} `json:"version"`
 	}
-	if err := l.c.getJSON(ctx, l.versionURL(game), &doc); err != nil {
+	if err := l.c.JSON(ctx, l.versionURL(game), &doc); err != nil {
 		return Release{}, err
 	}
 	s, err := l.c.versionServer(ctx, releases[i])

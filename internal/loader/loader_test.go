@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
@@ -55,7 +56,7 @@ func newOneFile(t *testing.T, game string, serve http.HandlerFunc) oneFile {
 }
 
 func (l oneFile) client() *Client {
-	return &Client{HTTP: l.srv.Client(), IdleTimeout: 2 * time.Second}
+	return &Client{Client: fetch.Client{HTTP: l.srv.Client(), IdleTimeout: 2 * time.Second}}
 }
 
 func TestInstallIsLoaderAgnostic(t *testing.T) {

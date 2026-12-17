@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/checksum"
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -26,7 +27,7 @@ func (r Release) validate() error {
 	}
 	paths := map[string]bool{}
 	for _, f := range r.Files {
-		if err := checkURL(f.URL); err != nil {
+		if err := fetch.CheckURL(f.URL); err != nil {
 			return err
 		}
 		if !f.valid() || paths[f.Path] {
@@ -138,7 +139,7 @@ func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, p
 		if max == 0 {
 			max = f.Max
 		}
-		sum, err := c.download(ctx, f.URL, path, max, f.Size, checksum.New(f.Hash), f.Sum)
+		sum, err := c.Download(ctx, f.URL, path, max, f.Size, checksum.New(f.Hash), f.Sum)
 		if err != nil {
 			return m, err
 		}

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/loader"
 )
 
@@ -102,7 +103,7 @@ func newDownloads(t *testing.T) *downloads {
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	d.Client = &loader.Client{FabricMeta: srv.URL + "/v2", Piston: srv.URL, HTTP: srv.Client(), IdleTimeout: 10 * time.Second}
+	d.Client = &loader.Client{FabricMeta: srv.URL + "/v2", Piston: srv.URL, Client: fetch.Client{HTTP: srv.Client(), IdleTimeout: 10 * time.Second}}
 	return d
 }
 

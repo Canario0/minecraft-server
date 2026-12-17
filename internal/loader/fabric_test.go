@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
@@ -173,7 +174,7 @@ func (f *fake) paperBuilds() []byte {
 func (f *fake) client() *Client {
 	return &Client{
 		FabricMeta: f.srv.URL + "/v2", Piston: f.srv.URL, Fill: f.srv.URL,
-		HTTP: f.srv.Client(), IdleTimeout: 2 * time.Second,
+		Client: fetch.Client{HTTP: f.srv.Client(), IdleTimeout: 2 * time.Second},
 	}
 }
 
@@ -416,7 +417,7 @@ func TestHTTPSOnlyExceptLoopback(t *testing.T) {
 		"https:///nohost":           false,
 		"example.com/a":             false,
 	} {
-		if err := checkURL(url); (err == nil) != ok {
+		if err := fetch.CheckURL(url); (err == nil) != ok {
 			t.Errorf("%s: err = %v, want ok=%v", url, err, ok)
 		}
 	}
@@ -443,14 +444,14 @@ func TestRedirectCannotDowngrade(t *testing.T) {
 		http.Redirect(w, r, "http://example.com/x", http.StatusFound)
 	}))
 	defer srv.Close()
-	c := &Client{FabricMeta: srv.URL + "/v2", Piston: srv.URL, HTTP: srv.Client()}
+	c := &Client{FabricMeta: srv.URL + "/v2", Piston: srv.URL, Client: fetch.Client{HTTP: srv.Client()}}
 	_, err := fabricOf(t, c).Versions(context.Background(), Stable)
 	wantMessage(t, err, "http://example.com/x")
 }
 
 func TestJSONResponsesAreCapped(t *testing.T) {
-	defer func(old int64) { maxJSON = old }(maxJSON)
-	maxJSON = 100
+	defer func(old int64) { fetch.MaxJSON = old }(fetch.MaxJSON)
+	fetch.MaxJSON = 100
 	f := newFake(t)
 	f.overrides["/v2/versions/game"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("[" + strings.Repeat(" ", 200) + "]"))
@@ -1095,7 +1096,7 @@ func TestRedirectFromHTTPSToLoopbackHTTPIsRefused(t *testing.T) {
 		http.Redirect(w, r, plain.URL, http.StatusFound)
 	}))
 	defer srv.Close()
-	c := &Client{FabricMeta: srv.URL, HTTP: srv.Client()}
+	c := &Client{FabricMeta: srv.URL, Client: fetch.Client{HTTP: srv.Client()}}
 	_, err := fabricOf(t, c).Versions(context.Background(), Stable)
 	wantMessage(t, err, plain.URL)
 	if hits.Load() != 0 {
