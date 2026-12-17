@@ -101,7 +101,7 @@ func (s *searcher) pass() error {
 	i := len(fo.entries)
 	if s.last != nil {
 		i, err = fo.locateReader(s.ctx, s.last)
-		if err == ErrStale {
+		if errors.Is(err, ErrStale) {
 			// Minecraft deletes the first ones of a day and renumbers the rest, so
 			// the ones before were deleted too.
 			i = 0

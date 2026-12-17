@@ -17,7 +17,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 )
 
-// loaderCalls is how many times the time of a status call the loader gets to answer.
+// loaderCalls is how many call timeouts a loader request gets.
 const loaderCalls = 10
 
 // onboardingScreen creates a server, one step at a time. Until the last one is confirmed the
@@ -459,8 +459,8 @@ func (o *onboardingScreen) fields(m *model) []field {
 func (o *onboardingScreen) hasBack() bool { return o.step > 0 }
 
 // focused is what has the focus. If that is not there any more, as an option of a list
-// that has changed, it is another of the same kind; if there is none, as while the list
-// is read again, it is the first field for now.
+// that has changed, it is another of the same kind; if there is no field, also while
+// the list of a loader is not read yet, it is Install.
 func (o *onboardingScreen) focused(m *model) field {
 	all := o.fields(m)
 	switch {

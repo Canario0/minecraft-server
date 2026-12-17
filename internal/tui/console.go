@@ -166,7 +166,7 @@ func (c *consoleScreen) update(m *model, msg tea.Msg) tea.Cmd {
 			// The lines that it goes before are not there any more.
 		case msg.err == nil:
 			c.log.prepend(msg.page, m.now())
-		case msg.err == logs.ErrStale:
+		case errors.Is(msg.err, logs.ErrStale):
 			return c.startAgain(m)
 		default:
 			c.blocked = true

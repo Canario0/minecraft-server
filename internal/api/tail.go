@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -71,7 +72,7 @@ func (t *Tail) Run(ctx context.Context, from *logs.Cursor) error {
 		switch {
 		case ctx.Err() != nil:
 			return nil
-		case err == logs.ErrStale:
+		case errors.Is(err, logs.ErrStale):
 			if failed == 0 {
 				warn = true
 				wait = 0
@@ -80,7 +81,7 @@ func (t *Tail) Run(ctx context.Context, from *logs.Cursor) error {
 			}
 			failed++
 			stale = true
-		case err == ErrInterrupted, err == ErrNoDaemon, lost && err == ErrPermission: // not ready yet
+		case errors.Is(err, ErrInterrupted), errors.Is(err, ErrNoDaemon), lost && errors.Is(err, ErrPermission): // not ready yet
 			if !lost {
 				lost = true
 				t.Lost()

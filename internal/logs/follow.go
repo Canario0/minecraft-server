@@ -140,7 +140,7 @@ func (f *follower) start() (bool, error) {
 	i := 0
 	if f.from.File != "" {
 		i, err = fo.locate(f.ctx, f.from)
-		if err == ErrStale && f.from == (Cursor{File: latestLog}) {
+		if errors.Is(err, ErrStale) && f.from == (Cursor{File: latestLog}) {
 			return false, nil // it will come
 		}
 		if err != nil {
@@ -223,7 +223,7 @@ func (f *follower) advance() (bool, error) {
 	defer fo.close()
 	i, err := fo.locateReader(f.ctx, f.cur)
 	empty := f.cur.id.length == 0 && f.cur.bad == nil
-	if err == ErrStale && empty { // it was deleted, with nothing in it
+	if errors.Is(err, ErrStale) && empty { // it was deleted, with nothing in it
 		if i, err = -1, nil; f.prev != nil {
 			i, err = fo.locate(f.ctx, *f.prev)
 		}

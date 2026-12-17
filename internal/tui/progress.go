@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -266,10 +267,10 @@ func (m *model) askCancel(id string, answer func(error) tea.Msg) tea.Cmd {
 // cancelNote says what is known after a request to cancel that did not go well. Nothing
 // is said if the operation has just ended.
 func (m *model) cancelNote(err error) (text string, bad bool) {
-	switch err {
-	case api.ErrOtherOperation:
+	switch {
+	case errors.Is(err, api.ErrOtherOperation):
 		return "", false
-	case api.ErrTooLate:
+	case errors.Is(err, api.ErrTooLate):
 		return m.p.T("tui.follow.too_late"), false
 	}
 	return m.p.T("tui.follow.unknown"), true
