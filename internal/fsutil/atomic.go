@@ -10,7 +10,7 @@ import (
 
 // ErrNotDurable is in the error of WriteAtomic when the new content is in place, but
 // may not survive a power cut.
-var ErrNotDurable = errors.New("the new content is in place, but it may not survive a power cut")
+var ErrNotDurable = errors.New("not durable")
 
 // WriteAtomic replaces path with data so that readers see either the old or the
 // new content, never a partial file. The result has exactly the given mode,

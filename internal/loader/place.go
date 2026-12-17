@@ -366,14 +366,8 @@ func exists(path string, err error) error {
 	return ioErr(path, err)
 }
 
-// rollback removes what this install put in place, in reverse, then the
-// directories it created. It only removes an entry that is still the one it
-// made, and a directory only if it is empty: whatever else appeared stays. As the
-// marks are open, another entry cannot have the number of one of them.
-//
-// A directory that somebody else made meanwhile stays, even empty: nothing tells one
-// made by another install from one made for something else, or from what a link put
-// in its place, and that install may still need it.
+// rollback removes, in reverse, what this install placed and then the directories it
+// created. It removes only an entry that is still its own and a directory only if empty.
 func (t *target) rollback() error {
 	var errs []error
 	for _, list := range [][]mark{t.placed, t.created} {

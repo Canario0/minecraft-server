@@ -7,11 +7,11 @@ set -e
 
 # The settings, read once. The service, and so Minecraft and its mods, can write in
 # /etc/mcsctl, so config.toml is read only if it is a regular file and not a link, and
-# at most 1 MiB in 5 s: it could become a named pipe or a link to /dev/zero meanwhile.
+# at most 32 KiB (config.MaxFile) in 5 s: it could become a named pipe or a link to /dev/zero meanwhile.
 conf=/etc/mcsctl/config.toml
 settings=
 if [ -f $conf ] && [ ! -L $conf ]; then
-	settings=$(timeout 5 head -c 1048576 $conf 2>/dev/null || true)
+	settings=$(timeout 5 head -c 32768 $conf 2>/dev/null || true)
 fi
 
 # setting TABLE KEY prints the value of a text setting, in double or single quotes, in

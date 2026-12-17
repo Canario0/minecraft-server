@@ -65,13 +65,11 @@ start() {
 # taken VERSION waits up to 60 s for the service to run that mcsctl.
 taken() {
 	end=$(($(date +%s) + 60))
-	i=0
-	while [ "$i" -lt 60 ] && [ "$(date +%s)" -lt "$end" ]; do
+	while [ "$(date +%s)" -lt "$end" ]; do
 		if timeout 5 /usr/bin/mcsctl status --json 2>/dev/null | grep -qF "\"version\": \"$1\""; then
 			return 0
 		fi
 		sleep 1
-		i=$((i + 1))
 	done
 	return 1
 }

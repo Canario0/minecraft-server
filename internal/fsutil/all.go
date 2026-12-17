@@ -64,13 +64,10 @@ func beside(path, mark, token string) string {
 	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+mark+token)
 }
 
-// WriteAll replaces several files so that either all of them have their new content
-// or none: each is first written in full next to its file, with a copy of what it has
-// now, and only then are they put in place. If one cannot be put in place, those
-// before it get their old content back. Readers never see a partial file. As with
-// WriteAtomic, an error that wraps ErrNotDurable means that all of them are in place.
-// If the process ends in between, Recover finds out at the next start. rename is
-// os.Rename, or another to see what happens when it fails.
+// WriteAll replaces several files so that all get their new content or none do: if one
+// cannot be put in place, those before it get their old content back. An error wrapping
+// ErrNotDurable means all are in place. After a crash in between, Recover restores them.
+// rename is os.Rename, or a stand-in for tests.
 func WriteAll(writes []Write, rename func(from, to string) error) error {
 	if len(writes) == 0 {
 		return nil
@@ -219,11 +216,9 @@ type Recovered struct {
 	Err     error // why it could not
 }
 
-// Recover looks for what a WriteAll of some of paths left when the process ended in
-// the middle. If some files had their new content and others not, the first get
-// their old content back, so that it is none, and are returned; but a file that has
-// changed since is left as it is, and its old content is kept. Whatever else it left
-// is removed; nothing that it did not write is, and no kept file.
+// Recover finishes what a WriteAll left after a crash: a half-done set gets its old
+// content back, except a file changed since, which stays and has its old content kept.
+// It removes the leftovers, never a kept file or anything it did not write.
 func Recover(paths []string) []Recovered {
 	var tokens []string
 	seen := map[string]bool{}

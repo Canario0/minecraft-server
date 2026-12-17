@@ -15,14 +15,8 @@ import (
 	"strings"
 )
 
-// Check is the gate before every launch of Java: opening a world with a newer
-// game converts it for good. It returns nil only if the manifest, the jars that
-// Java runs and the world, if there is one, are all of the same game version,
-// and the jars are the ones that were installed: for Fabric its launcher and
-// Mojang's jar, for Paper paper.jar and Mojang's jar, for Vanilla Mojang's
-// server.jar. Anything of that it cannot read is an error. It does not look at
-// what the loader generates or downloads by itself, such as
-// .fabric/server/fabric-loader-server-*.jar or the jar that Paper patches.
+// Check reports whether the manifest, the installed jars and the world agree on the
+// game version and the jars match their recorded checksums.
 func Check(dir string) error {
 	m, err := ReadManifest(dir)
 	if err != nil {
