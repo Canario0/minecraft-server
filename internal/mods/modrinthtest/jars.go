@@ -5,6 +5,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -35,14 +37,15 @@ func PluginJar(name, version string, depend ...string) []byte {
 	return Zip(map[string][]byte{"plugin.yml": data})
 }
 
-// Zip is a jar with files, by their path inside it.
+// Zip is a jar with files, by their path inside it, in name order so that the same
+// files make the same bytes.
 func Zip(files map[string][]byte) []byte {
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
-	for name, data := range files {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
 		f, err := w.Create(name)
 		if err == nil {
-			_, err = f.Write(data)
+			_, err = f.Write(files[name])
 		}
 		if err != nil {
 			panic(err)

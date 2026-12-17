@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,9 @@ const (
 	MaxJarSize = 256 << 20
 	// maxEntry is the size of the largest file read inside a jar.
 	maxEntry = 1 << 20
+	// maxDirectory is how much zip.NewReader may read: it keeps every entry it finds,
+	// reading until a bad one whatever count the jar declares.
+	maxDirectory = 8 << 20
 )
 
 // Jar is a mod or plugin file and what it says of itself.
@@ -101,10 +105,25 @@ func read(dir string, e fs.DirEntry, disabled bool) Jar {
 		return j
 	}
 	j.SHA512 = hex.EncodeToString(h.Sum(nil))
-	if z, err := zip.NewReader(whole, j.Size); err == nil {
+	r := &budget{r: whole, left: maxDirectory}
+	if z, err := zip.NewReader(r, j.Size); err == nil {
+		r.left = math.MaxInt64 // entries are bounded by maxEntry
 		j.Meta = meta(z)
 	}
 	return j
+}
+
+// budget fails the reads that go past left bytes.
+type budget struct {
+	r    io.ReaderAt
+	left int64
+}
+
+func (b *budget) ReadAt(p []byte, off int64) (int, error) {
+	if b.left -= int64(len(p)); b.left < 0 {
+		return 0, errors.New("the zip directory is too big")
+	}
+	return b.r.ReadAt(p, off)
 }
 
 // formats are the files where a jar describes itself, in the order they are looked for.

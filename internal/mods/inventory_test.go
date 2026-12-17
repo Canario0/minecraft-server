@@ -1,7 +1,10 @@
 package mods_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/sha512"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -122,5 +125,42 @@ func TestScanMissingFolder(t *testing.T) {
 	got, err := mods.Scan(filepath.Join(t.TempDir(), "mods"))
 	if got != nil || err != nil {
 		t.Errorf("Scan = %v, %v; want nil, nil", got, err)
+	}
+}
+
+// lyingJar has a fabric.mod.json and 65536 more entries with long names, but its end
+// record says it has 1 entry, which archive/zip takes as it compares counts modulo 65536.
+func lyingJar(t *testing.T) []byte {
+	files := map[string][]byte{"fabric.mod.json": []byte(`{"id":"many","version":"1"}`)}
+	for i := range 1 << 16 {
+		files[fmt.Sprintf("%0200d", i)] = nil
+	}
+	data := modrinthtest.Zip(files)
+	// With that many entries the writer put zip64 records (56 + 20 bytes) before the 22-byte end record.
+	cut := len(data) - 98
+	z64 := data[cut:]
+	end := make([]byte, 22)
+	binary.LittleEndian.PutUint32(end, 0x06054b50)
+	binary.LittleEndian.PutUint16(end[8:], 1)
+	binary.LittleEndian.PutUint16(end[10:], 1)
+	binary.LittleEndian.PutUint32(end[12:], uint32(binary.LittleEndian.Uint64(z64[40:])))
+	binary.LittleEndian.PutUint32(end[16:], uint32(binary.LittleEndian.Uint64(z64[48:])))
+	data = append(data[:cut:cut], end...)
+	if z, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err != nil || len(z.File) != 1<<16+1 {
+		t.Fatalf("the lying jar is not read whole by archive/zip: %v", err)
+	}
+	return data
+}
+
+func TestScanBoundsTheZipDirectory(t *testing.T) {
+	dir := t.TempDir()
+	data := lyingJar(t)
+	if err := os.WriteFile(filepath.Join(dir, "many.jar"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := mods.Scan(dir)
+	want := []mods.Jar{{File: "many.jar", SHA512: sum(data), Size: int64(len(data))}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("Scan = %+v, %v; want the hash and no meta", got, err)
 	}
 }
