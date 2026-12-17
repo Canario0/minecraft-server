@@ -82,7 +82,8 @@ type Change struct {
 	Backup      string         `json:"backup"`
 	Phase       string         `json:"phase"` // preparing, replacing, starting, confirmed, restoring, stuck
 	Combination string         `json:"combination,omitempty"`
-	Log         LogMark        `json:"log,omitzero"` // latest.log when starting began
+	Log         LogMark        `json:"log,omitzero"`        // latest.log when starting began
+	ByChange    []string       `json:"by_change,omitempty"` // Updates.ByChange once it is confirmed
 	Auto        bool           `json:"auto,omitempty"`
 	Reason      []i18n.Message `json:"reason,omitempty"` // when stuck
 }
@@ -121,6 +122,6 @@ func (c *Change) clone() *Change {
 		return nil
 	}
 	d := *c
-	d.Reason = cloneMessages(d.Reason)
+	d.Reason, d.ByChange = cloneMessages(d.Reason), slices.Clone(d.ByChange)
 	return &d
 }

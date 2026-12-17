@@ -851,6 +851,7 @@ var es = map[string]string{
 	"update.put_back":        "el servidor vuelve a estar como antes del cambio, con el backup %s",
 	"update.log_tail":        "Las últimas líneas del log de Minecraft:\n%s",
 	"update.stuck":           "un cambio falló y no se ha deshecho: %[2]s. Vuelve a poner su backup %[1]s con: mcsctl backup restore %[1]s. Si eso también falla, nunca lo extraigas encima del servidor: para el servicio (sudo systemctl stop mcsctl); extrae el backup en una carpeta nueva vacía como %[7]s (sudo mkdir %[4]s && sudo chown %[7]s: %[4]s && sudo -u %[7]s tar -xzf %[3]s -C %[4]s); aparta el servidor roto y pon la carpeta nueva en su lugar (sudo mv %[5]s %[6]s && sudo mv %[4]s %[5]s); el fichero %[8]s de dentro se puede borrar; luego arranca el servicio (sudo systemctl start mcsctl)",
+	"update.cut_short":       "el servicio se paró antes de que Minecraft arrancara con él",
 	"update.not_stopped":     "no se pudo parar Minecraft para volver a poner el backup: %s",
 	"update.unfinished":      "un cambio del servidor se cortó y no ha terminado; mira mcsctl status",
 	"update.no_space":        "no hay sitio suficiente en %s para la actualización y, si falla, para volver a poner el backup: hacen falta %s libres y hay %s, porque mcsctl siempre deja %s libres en ese disco",

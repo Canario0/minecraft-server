@@ -1,0 +1,117 @@
+package daemon
+
+import (
+	"bufio"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+// maxDoneLog is how much of latest.log is read to find "Done (".
+const maxDoneLog = 64 << 20
+
+// finishChange finishes or undoes, by D3, a change that the service did not end, after
+// finishRestore and before anything launches Java. A rollback to begin runs as an
+// operation, so that autoStart finds it busy; it starts Minecraft at its end.
+func (d *daemon) finishChange() {
+	c := d.state.Get().Change
+	d.sweepChanges(c)
+	if c == nil {
+		return
+	}
+	switch c.Phase {
+	case changePreparing:
+		if err := d.dropChange(d.changeWork(c.ID)); err != nil {
+			d.log.Printf("cannot forget the %s that ended before it changed the server: %s", c.Kind, english(err))
+			return
+		}
+		d.log.Printf("a %s ended before it changed the server, which is as it was", c.Kind)
+	case changeStarting:
+		if !doneSince(d.p.ServerDir, c.Log) {
+			d.undoChange(*c)
+			return
+		}
+		if err := d.confirmChange(c); err != nil {
+			d.log.Printf("cannot note that the %s started: %s", c.Kind, english(err))
+			return
+		}
+		d.log.Printf("a %s ended once Minecraft had started; it is kept, and saved once Minecraft runs", c.Kind)
+	case changeReplacing:
+		d.undoChange(*c)
+	case changeRestoring:
+		if r := d.state.Get().Restore; r == nil || r.Phase != phaseSwapping { // not begun, or undone by finishRestore
+			d.undoChange(*c)
+		}
+	}
+}
+
+// sweepChanges removes the work of changes that ended, all but that of c.
+func (d *daemon) sweepChanges(c *state.Change) {
+	left, err := filepath.Glob(filepath.Join(d.restoreWork(), "change-*"))
+	if err != nil {
+		return
+	}
+	for _, dir := range left {
+		if c != nil && dir == d.changeWork(c.ID) {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			d.log.Printf("cannot remove what a change left: %s", english(cannotUse(dir, err)))
+		}
+	}
+}
+
+// undoChange puts back the backup of c in an operation of its own.
+func (d *daemon) undoChange(c state.Change) {
+	op, err := d.ops.begin(c.Kind, asker{user: c.User})
+	if err == nil {
+		err = d.ops.commit(op)
+		if err != nil {
+			d.ops.end(op)
+		}
+	}
+	if err != nil {
+		d.log.Printf("cannot undo the %s that the service did not end: %s", c.Kind, english(err))
+		return
+	}
+	d.log.Printf("a %s ended before Minecraft started with it; its backup %s is put back", c.Kind, c.Backup)
+	d.background(c.Kind, func() {
+		defer d.ops.end(op)
+		_, err := d.rollback(op, c, api.Fail(http.StatusConflict, "update.cut_short"), func(api.Progress) {})
+		d.outcome(op, err)
+	})
+}
+
+// doneSince reports whether latest.log is another file than the one of mark and says
+// that Minecraft started (P6). It reads at most maxDoneLog of it.
+func doneSince(server string, mark state.LogMark) bool {
+	if logMark(server) == mark {
+		return false
+	}
+	f, err := os.Open(filepath.Join(server, "logs", "latest.log"))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	r := bufio.NewReader(io.LimitReader(f, maxDoneLog))
+	for {
+		line, err := r.ReadSlice('\n')
+		for errors.Is(err, bufio.ErrBufferFull) { // too long to be "Done ("
+			line = nil
+			_, err = r.ReadSlice('\n')
+		}
+		if supervisor.IsDone(strings.TrimRight(string(line), "\r\n")) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+	}
+}

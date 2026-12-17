@@ -285,6 +285,7 @@ func (d *daemon) openFresh() (*daemon, error) {
 			d.forgetUndoneByHand()
 			d.finishDelete()
 			d.finishSetup() // before anything looks at the server
+			d.finishChange()
 			d.autoStart()
 		},
 		backups: func() { d.watchBackups(true) },

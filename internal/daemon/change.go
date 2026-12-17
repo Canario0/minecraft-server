@@ -406,6 +406,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	job.mods = d.present(job.addons, job.mods)
 	c.Phase, c.Backup = changeReplacing, before.ID
 	c.Combination = combination(job.to, job.build, job.mods.Updates, job.staying) // what is really tried
+	c.ByChange = byChange(d.state.Get().Updates.ByChange, job.mods)
 	if err := d.saveChange(&c); err != nil {
 		return again(err)
 	}
@@ -441,23 +442,29 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if d.cut("change:started") {
 		return api.Progress{}, errCut
 	}
-	c.Phase = changeConfirmed
-	err = d.forgetUpdates(func(s *state.State) { // found for the files of before
-		s.Change = &c
-		s.Updates.ByChange = byChange(s.Updates.ByChange, job.mods)
-	})
-	if err != nil {
-		return api.Progress{}, cannotUse(statePath(d.p), err)
+	if err := d.confirmChange(&c); err != nil {
+		return api.Progress{}, err
 	}
 	if d.cut("change:confirmed") {
 		return api.Progress{}, errCut
 	}
 	d.ops.progress(op, api.StepConfirming, 0, 0)
 	d.settleChange()
-	d.record(user, job.kind, before.ID)
-	d.prune(before.ID)
 	d.recheck(op)
 	return api.Progress{Step: i18n.Message{Key: "update.done", Args: []string{before.ID}}}, nil
+}
+
+// confirmChange notes that c started: it is never undone from then on (D4).
+func (d *daemon) confirmChange(c *state.Change) error {
+	c.Phase = changeConfirmed
+	err := d.forgetUpdates(func(s *state.State) { // found for the files of before
+		s.Change = c
+		s.Updates.ByChange = c.ByChange
+	})
+	if err != nil {
+		return cannotUse(statePath(d.p), err)
+	}
+	return nil
 }
 
 // saveChange refuses when the journal cannot be synced: after a crash, it is what lets
@@ -678,9 +685,10 @@ func logMark(server string) state.LogMark {
 	return state.LogMark{Inode: uint64(st.Ino), MTime: fi.ModTime().UnixNano()}
 }
 
-// settleChange saves the world of a confirmed change and then forgets the change and its
-// work (D4), once however many ask. It needs Minecraft running: if it does not save, the
-// change stays confirmed, to be settled at its next start or before the next change.
+// settleChange saves the world of a confirmed change, then forgets the change and its
+// work (D4) and notes it in the history, once however many ask. It needs Minecraft
+// running: if it does not save, the change stays confirmed, to be settled at its next
+// start or before the next change.
 func (d *daemon) settleChange() {
 	d.changeMu.Lock()
 	defer d.changeMu.Unlock()
@@ -704,7 +712,10 @@ func (d *daemon) settleChange() {
 	}
 	if err := d.state.Update(func(s *state.State) { s.Change = nil }); err != nil {
 		d.log.Printf("cannot note the end of the change: %v", err)
+		return
 	}
+	d.record(c.User, c.Kind, c.Backup)
+	d.prune(c.Backup)
 }
 
 // recheck looks for updates again once op has ended: the server has other files.

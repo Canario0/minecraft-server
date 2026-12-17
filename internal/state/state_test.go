@@ -376,7 +376,7 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 		Change: &Change{
 			ID: "1", Kind: "upgrade", User: "ana", At: at, From: "1.21.10", To: "1.21.11",
 			Backup: "b", Phase: "starting", Combination: "c", Log: LogMark{Inode: 7, MTime: 9},
-			Auto: true, Reason: []i18n.Message{{Key: "k"}},
+			Auto: true, Reason: []i18n.Message{{Key: "k"}}, ByChange: []string{"f.jar"},
 		},
 	}
 	data, err := json.Marshal(st)

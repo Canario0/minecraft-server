@@ -540,17 +540,23 @@ func saveAll() {
 	say("Server thread/INFO", "System chat: Saved the game") // as Minecraft 26 says it
 }
 
+// writeLevel replaces level.dat whole, as the game does, so that an exit halfway never
+// leaves half of one.
 func writeLevel(game string) error {
 	if err := os.MkdirAll("world", 0o755); err != nil {
 		return err
 	}
-	f, err := os.Create(filepath.Join("world", "level.dat"))
+	next := filepath.Join("world", "level.dat_new")
+	f, err := os.Create(next)
 	if err != nil {
 		return err
 	}
 	w := gzip.NewWriter(f)
 	w.Write(testutil.LevelNBT(game))
-	return errors.Join(w.Close(), f.Close())
+	if err := errors.Join(w.Close(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(next, filepath.Join("world", "level.dat"))
 }
 
 func raw(line string) { fmt.Fprintln(output, line) }
