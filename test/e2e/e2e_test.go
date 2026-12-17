@@ -520,6 +520,8 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		step("a mod update", func(t *testing.T) { m.modUpdate(t, game) })
 	}
 
+	step("a version change and back", func(t *testing.T) { m.versionChange(t, game) })
+
 	var kept backup.Info
 	step("delete the server", func(t *testing.T) {
 		// The restore restarted the automatic backup clock: only an operation can still be running.
@@ -652,24 +654,9 @@ echo "$id"
 // without entrypoints needs none, and Paper says that the plugin cannot load and goes
 // on.
 func (m *machine) modUpdate(t *testing.T, game string) {
-	dir, jar := server+"/mods", modrinthtest.FabricJar
-	if m.loader == "paper" {
-		dir, jar = server+"/plugins", modrinthtest.PluginJar
-	}
-	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	version := func(n int) modrinthtest.Version {
-		number := fmt.Sprintf("%d.0.0", n)
-		return modrinthtest.Version{ID: fmt.Sprintf("e2emod%d", n), Project: "e2emod", Title: "E2E Mod", Number: number,
-			Published: day.AddDate(0, 0, n), Games: []string{game}, Loaders: []string{m.loader},
-			Jar: jar("e2emod", number), File: "e2e-mod-" + number + ".jar"}
-	}
-	v1, v2 := version(1), version(2)
-	old := filepath.Join(t.TempDir(), v1.File)
-	if err := os.WriteFile(old, v1.Jar, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m.copyIn(t, old, "/root/"+v1.File) // /tmp is a tmpfs that docker cp does not see
-	m.must(t, "runuser -u minecraft -- mkdir -p "+dir+" && install -o minecraft -g minecraft -m 640 /root/"+v1.File+" "+dir+"/"+v1.File)
+	dir := m.modDir()
+	v1, v2 := m.mod("mod", 1, game), m.mod("mod", 2, game)
+	m.putJar(t, v1)
 	m.fakeModrinth(t, v1, v2)
 	eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
 
@@ -700,6 +687,186 @@ func (m *machine) modUpdate(t *testing.T, game string) {
 	// What Minecraft said of it, to be seen, not checked: its words are not ours.
 	said, _ := m.run(t, "grep -i -A2 e2emod "+latestLog)
 	t.Logf("the log of Minecraft on the mod:\n%s", said)
+}
+
+// modDir is where the server keeps its mods, or its plugins with Paper.
+func (m *machine) modDir() string {
+	if m.loader == "paper" {
+		return server + "/plugins"
+	}
+	return server + "/mods"
+}
+
+// mod returns version n of the mod e2e-name, as Modrinth has it for games.
+func (m *machine) mod(name string, n int, games ...string) modrinthtest.Version {
+	jar := modrinthtest.FabricJar
+	if m.loader == "paper" {
+		jar = modrinthtest.PluginJar
+	}
+	number := fmt.Sprintf("%d.0.0", n)
+	return modrinthtest.Version{ID: fmt.Sprintf("e2e%s%d", name, n), Project: "e2e" + name, Title: "E2E " + strings.ToUpper(name[:1]) + name[1:],
+		Number: number, Published: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, n), Games: games, Loaders: []string{m.loader},
+		Jar: jar("e2e"+name, number), File: "e2e-" + name + "-" + number + ".jar"}
+}
+
+// putJar puts the jar of v among the mods of the server, as its owner would.
+func (m *machine) putJar(t *testing.T, v modrinthtest.Version) {
+	t.Helper()
+	local := filepath.Join(t.TempDir(), v.File)
+	if err := os.WriteFile(local, v.Jar, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.copyIn(t, local, "/root/"+v.File) // /tmp is a tmpfs that docker cp does not see
+	dir := m.modDir()
+	m.must(t, "runuser -u minecraft -- mkdir -p "+dir+" && install -o minecraft -g minecraft -m 640 /root/"+v.File+" "+dir+"/"+v.File)
+}
+
+// versionChange changes the game to another version and back. A mod that only has a
+// version for game is turned off there, and can be turned on again back in game.
+// Minecraft may refuse an older version with a newer world: then the change is undone,
+// and either outcome is right.
+func (m *machine) versionChange(t *testing.T, game string) {
+	to, newer := m.changeTarget(t, game)
+	t.Logf("from %s to %s, newer: %v", game, to, newer)
+	mods := m.loader != "vanilla" // Vanilla has no mods
+	var old modrinthtest.Version
+	if mods {
+		old = m.mod("old", 1, game)
+		m.putJar(t, old)
+		m.fakeModrinth(t, m.mod("mod", 2, game, to), old)
+		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+	}
+
+	en := i18n.New("en")
+	out, code := m.mcsctl(t, "upgrade --check "+to)
+	t.Log(out)
+	if code != 0 {
+		t.Fatalf("upgrade --check exits with %d", code)
+	}
+	if off := en.T("cli.update_off", old.Title, en.T("cli.why.no_version")); mods && !strings.Contains(out, off) {
+		t.Errorf("upgrade --check does not say %q", off)
+	}
+	if _, changed := m.changeGame(t, game, to, newer); !changed {
+		t.Logf("Minecraft %s did not start with the world of %s: the server is back as it was", to, game)
+		return
+	}
+	if mods {
+		if got := m.must(t, "ls "+m.modDir()); !strings.Contains(got, old.File+".disabled\n") {
+			t.Errorf("%s is not turned off:\n%s", old.File, got)
+		}
+	}
+	out, code = m.mcsctl(t, "restart")
+	t.Log(out)
+	eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+	if out, scode := m.mcsctl(t, "status"); code != 0 || scode != 0 {
+		t.Fatalf("restart exits with %d, and status with %d:\n%s", code, scode, out)
+	}
+
+	back, changed := m.changeGame(t, to, game, false)
+	if !changed {
+		t.Logf("back: Minecraft %s did not start with the world of %s: the server stays in %s", game, to, to)
+		return
+	}
+	t.Logf("back: the server is in %s again", game)
+	// The change back turns on again what the change there turned off.
+	if mods {
+		if on := en.T("cli.update_reenable", old.Title, old.Number, old.Number); !strings.Contains(back, on) {
+			t.Errorf("upgrade does not say %q", on)
+		}
+		if got := m.must(t, "ls "+m.modDir()); !strings.Contains(got, old.File+"\n") {
+			t.Errorf("%s is not turned on:\n%s", old.File, got)
+		}
+	}
+}
+
+// changeTarget returns the version to change game to: the first listed that is newer,
+// or else the first other one, which is older.
+func (m *machine) changeTarget(t *testing.T, game string) (to string, newer bool) {
+	t.Helper()
+	out, code := m.mcsctl(t, "upgrade --list")
+	if code != 0 {
+		t.Fatalf("upgrade --list exits with %d:\n%s", code, out)
+	}
+	mark := "  " + i18n.New("en").T("cli.upgrade_installed")
+	var versions []string
+	installed := -1
+	for i, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		v, ok := strings.CutSuffix(line, mark)
+		if ok && v == game {
+			installed = i
+		}
+		versions = append(versions, v)
+	}
+	if installed < 0 || len(versions) < 2 {
+		t.Fatalf("upgrade --list does not mark %s as installed, or has nothing else:\n%s", game, out)
+	}
+	if installed > 0 {
+		return versions[0], true
+	}
+	return versions[1], false
+}
+
+// changeGame changes the game from one version to another, and returns what upgrade
+// said and whether it changed.
+// If it must not, the other outcome is also right: Minecraft did not start, and the
+// server is back as it was, from a new before-change backup.
+func (m *machine) changeGame(t *testing.T, from, to string, must bool) (string, bool) {
+	t.Helper()
+	before := m.backups(t)
+	out, code := m.mcsctl(t, "upgrade "+to+" --confirm "+to)
+	t.Log(out)
+	eventually(t, "the change ends", 5*time.Minute, func() bool {
+		st := m.status(t)
+		return st.Operation == nil && st.Phase == "running"
+	})
+	if st, scode := m.mcsctl(t, "status"); scode != 0 {
+		t.Fatalf("status exits with %d:\n%s", scode, st)
+	}
+	game := m.status(t).GameVersion
+	if game == to {
+		if code != 0 {
+			t.Fatalf("upgrade exits with %d, and the server is in %s", code, to)
+		}
+		// The world is saved once Minecraft has started, and the change is forgotten.
+		eventually(t, "the change is settled", 2*time.Minute, func() bool {
+			_, code := m.run(t, "jq -e '.change == null' "+data+"/state.json")
+			return code == 0
+		})
+		if v := m.worldVersion(t); v != to {
+			t.Errorf("the world is of %q, not %s", v, to)
+		}
+		return out, true
+	}
+	if must || game != from || code == 0 {
+		t.Fatalf("upgrade exits with %d, and the server is in %s", code, game)
+	}
+	i := slices.IndexFunc(m.backups(t), func(b backup.Info) bool {
+		return b.Kind == backup.BeforeChange && !slices.ContainsFunc(before, func(o backup.Info) bool { return o.ID == b.ID })
+	})
+	if i < 0 {
+		t.Fatalf("no new before-change backup: %+v", m.backups(t))
+	}
+	en := i18n.New("en")
+	failed, _, _ := strings.Cut(en.T("update.failed", "\x00"), "\x00")
+	if back := en.T("update.put_back", m.backups(t)[i].ID); !strings.Contains(out, failed) || !strings.Contains(out, back) {
+		t.Errorf("upgrade does not say %q and %q", failed, back)
+	}
+	if v := m.worldVersion(t); v != from {
+		t.Errorf("the world is of %q, not %s", v, from)
+	}
+	return out, false
+}
+
+// worldVersion returns the game version that the world was last saved with.
+func (m *machine) worldVersion(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	m.copyOut(t, server, dir, "server.properties", "world/level.dat")
+	v, err := instance.WorldVersion(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }
 
 // backups returns what backup list --json says, newest first.
@@ -964,6 +1131,7 @@ func (m *machine) fakeModrinth(t *testing.T, versions ...modrinthtest.Version) {
 	docker(t, "cp", local+"/.", m.name+":"+dir)
 	m.must(t, `set -e
 		chown -R root:root `+dir+`
+		systemctl stop e2e-modrinth 2>/dev/null || true
 		systemd-run --unit e2e-modrinth -p User=nobody /usr/local/bin/modrinth -addr 127.0.0.1:8090 -index `+dir+`/index.json
 		for i in $(seq 100); do
 			(exec 3<>/dev/tcp/127.0.0.1/8090) 2>/dev/null && break
