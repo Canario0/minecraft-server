@@ -46,7 +46,7 @@ func TestSetBesideCaseVariantKey(t *testing.T) {
 func TestSetOnInlineTable(t *testing.T) {
 	body := "server = { memory = \"4G\" }\n"
 	p := write(t, body)
-	err := Set(p, revisionOf(t, p), "server.stop_timeout", "60s")
+	err := setKnown(p, revisionOf(t, p), "server.stop_timeout", "60s")
 	if err == nil {
 		t.Fatal("expected a clear error for an inline table")
 	}

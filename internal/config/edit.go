@@ -65,7 +65,7 @@ func known(key string) (setting, error) {
 	return def, nil
 }
 
-// Check reports whether Set would accept value for key, without a file.
+// Check reports whether Prepare would accept value for key, without a file.
 func Check(key, value string) error {
 	def, err := known(key)
 	if err != nil {
@@ -100,33 +100,11 @@ func Replace(path string, base Revision, content []byte) error {
 	return fsutil.WriteAtomic(path, content, st.Mode().Perm())
 }
 
-// Set changes one setting (key like "server.memory"). Comments, key order and
-// untouched values are kept. Usually only the line of the setting changes; when
-// it is added, or its value takes more than one line, the formatter may also
-// normalise whitespace (for example the spacing before trailing comments). It
-// fails with ErrChanged if the file is no longer the one base was computed from,
-// and writes nothing if the result would not be a valid config.
-//
-// Only the settings of what mcsctl already does can be changed.
-func Set(path string, base Revision, key, value string) error {
-	if _, err := known(key); err != nil {
-		return err
-	}
-	return set(path, base, key, value)
-}
-
-// set is Set for any known setting.
-func set(path string, base Revision, key, value string) error {
-	w, err := prepare(path, base, map[string]string{key: value})
-	if err != nil {
-		return err
-	}
-	return fsutil.WriteAtomic(path, w.Data, w.Mode)
-}
-
-// Prepare returns what Set would write for each of changes, all in the same file,
-// without writing it: with the content that there is now and its mode, so that it
-// can be written along with other files. It fails as Set does.
+// Prepare returns what to write to change each of changes, all in the same file:
+// the new content and the mode, so that it can be written along with other files.
+// Comments, key order and untouched values are kept. It fails with ErrChanged if
+// the file is no longer the one base was computed from, and nothing is to be
+// written if the result would not be a valid config.
 func Prepare(path string, base Revision, changes map[string]string) (fsutil.Write, error) {
 	for _, key := range slices.Sorted(maps.Keys(changes)) {
 		if _, err := known(key); err != nil {
@@ -248,7 +226,7 @@ func sameContent(a, b []byte) bool {
 }
 
 // verify checks that the edited file is valid and holds the requested value, so
-// that Set cannot report success for an edit that has no effect.
+// that Prepare cannot report success for an edit that has no effect.
 func verify(data []byte, key parser.Key, literal string) error {
 	if _, _, err := parse(data); err != nil {
 		return err

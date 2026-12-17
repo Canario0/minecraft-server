@@ -29,16 +29,13 @@ func unreadable(path string, err error) error {
 }
 
 // MismatchError means that the game versions of the manifest, the jar that Java
-// would run and the world are not the same. World is empty when there is none,
-// and Manifest when it was missing (see Reconstruct).
+// would run and the world are not the same. World is empty when there is none.
 type MismatchError struct{ Manifest, Jar, World string }
 
 func (e *MismatchError) Error() string { return i18n.New("en").M(e.Message()) }
 
 func (e *MismatchError) Message() i18n.Message {
 	switch {
-	case e.Manifest == "":
-		return i18n.Message{Key: "instance.mismatch_no_manifest", Args: []string{e.Jar, e.World}}
 	case e.World == "":
 		return i18n.Message{Key: "instance.mismatch_no_world", Args: []string{e.Manifest, e.Jar}}
 	}

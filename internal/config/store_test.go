@@ -20,10 +20,7 @@ func TestStoreKeepsLastValid(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := Open(p, last)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := Open(p, last)
 	if s.Current().Server.Memory != "6G" || s.Problem() != nil {
 		t.Fatalf("%+v %v", s.Current(), s.Problem())
 	}
@@ -47,10 +44,7 @@ func TestStoreKeepsLastValid(t *testing.T) {
 	}
 
 	// A new store with the file still broken starts from the saved copy.
-	s2, err := Open(p, last)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s2 := Open(p, last)
 	if s2.Current().Server.Memory != "6G" || s2.Problem() == nil {
 		t.Fatalf("%+v %v", s2.Current(), s2.Problem())
 	}
@@ -58,10 +52,7 @@ func TestStoreKeepsLastValid(t *testing.T) {
 
 func TestStoreMissingFile(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(filepath.Join(dir, "config.toml"), filepath.Join(dir, "last.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := Open(filepath.Join(dir, "config.toml"), filepath.Join(dir, "last.toml"))
 	if s.Current() != Default() || s.Problem() != nil {
 		t.Fatalf("%+v %v", s.Current(), s.Problem())
 	}
@@ -69,10 +60,7 @@ func TestStoreMissingFile(t *testing.T) {
 
 func TestStoreIgnored(t *testing.T) {
 	p := write(t, "nope = 1\n")
-	s, err := Open(p, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := Open(p, "")
 	if got := s.Ignored(); !slices.Equal(got, []string{"nope"}) {
 		t.Fatalf("ignored %q", got)
 	}
@@ -100,10 +88,7 @@ func TestWatchSeesRenameSave(t *testing.T) {
 	if err := os.WriteFile(p, []byte(fullExample), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(p, filepath.Join(dir, "last.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := Open(p, filepath.Join(dir, "last.toml"))
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	changed := make(chan Config, 8)
@@ -151,10 +136,7 @@ func TestWatchRecoversAfterFix(t *testing.T) {
 	if err := os.WriteFile(p, []byte("[logs]\nkeep_days = \"x\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(p, filepath.Join(dir, "last.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := Open(p, filepath.Join(dir, "last.toml"))
 	if s.Problem() == nil {
 		t.Fatal("expected a problem")
 	}
@@ -200,10 +182,7 @@ func TestStoreReportsUnsavedLastValid(t *testing.T) {
 	if err := os.WriteFile(p, []byte(fullExample), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(p, last)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := Open(p, last)
 	if s.Current().Server.Memory != "6G" {
 		t.Errorf("settings not applied: %+v", s.Current())
 	}
@@ -236,7 +215,7 @@ func TestProblemKeepsBothKinds(t *testing.T) {
 	p := filepath.Join(dir, "config.toml")
 	last := filepath.Join(dir, "state", "last.toml")
 	os.WriteFile(p, []byte(fullExample), 0o644)
-	s, _ := Open(p, last)
+	s := Open(p, last)
 	os.WriteFile(p, []byte("[logs]\nkeep_days = \"x\"\n"), 0o644)
 	s.reload()
 	var se *SaveError

@@ -28,10 +28,7 @@ func openIn(t *testing.T, body string) (*Store, string, string) {
 		t.Fatal(err)
 	}
 	last := filepath.Join(dir, "last.toml")
-	s, err := Open(p, last)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := Open(p, last)
 	return s, p, last
 }
 
@@ -120,10 +117,7 @@ func TestOpenReportsUnusableLastValid(t *testing.T) {
 	p := filepath.Join(dir, "config.toml") // missing
 	last := filepath.Join(dir, "last.toml")
 	os.WriteFile(last, []byte("[logs]\nkeep_days = \"x\"\n"), 0o644)
-	s, err := Open(p, last)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := Open(p, last)
 	var le *LastValidError
 	if err := s.Problem(); !errors.As(err, &le) {
 		t.Fatalf("got %v, want a LastValidError", err)
@@ -142,7 +136,7 @@ func TestOpenReportsUnusableLastValid(t *testing.T) {
 
 func TestMissingLastValidIsNotAProblem(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := Open(filepath.Join(dir, "c.toml"), filepath.Join(dir, "none.toml"))
+	s := Open(filepath.Join(dir, "c.toml"), filepath.Join(dir, "none.toml"))
 	if s.Problem() != nil {
 		t.Fatalf("got %v", s.Problem())
 	}
@@ -153,7 +147,7 @@ func TestPendingSaveRetriedWhileFileMissing(t *testing.T) {
 	p := filepath.Join(dir, "config.toml")
 	last := filepath.Join(dir, "state", "last.toml")
 	os.WriteFile(p, []byte(fullExample), 0o644)
-	s, _ := Open(p, last)
+	s := Open(p, last)
 	var se *SaveError
 	if !errors.As(s.Problem(), &se) {
 		t.Fatalf("got %v", s.Problem())

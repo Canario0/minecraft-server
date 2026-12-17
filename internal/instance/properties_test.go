@@ -2,6 +2,7 @@ package instance
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,13 +40,19 @@ func readProperties(t *testing.T, dir string) string {
 	return string(data)
 }
 
+func setWithCompanions(dir string, base Revision, key, value string) error {
+	changes := map[string]string{key: value}
+	maps.Copy(changes, Companions(key, value))
+	return SetProperties(dir, base, changes)
+}
+
 func set(t *testing.T, dir, key, value string) {
 	t.Helper()
 	_, rev, err := Properties(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SetProperty(dir, rev, key, value); err != nil {
+	if err := setWithCompanions(dir, rev, key, value); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -124,7 +131,7 @@ func TestSetPropertyConflict(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "server.properties"), []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetProperty(dir, rev, "max-players", "10"); !errors.Is(err, ErrChanged) {
+	if err := setWithCompanions(dir, rev, "max-players", "10"); !errors.Is(err, ErrChanged) {
 		t.Fatalf("got %v", err)
 	}
 	if got := readProperties(t, dir); got != edited {
@@ -152,7 +159,7 @@ func TestSetPropertyWithoutTheFile(t *testing.T) {
 	if err != nil || rev != "" || len(props) != 0 {
 		t.Fatal(props, rev, err)
 	}
-	if err := SetProperty(dir, "", "max-players", "7"); err != nil {
+	if err := setWithCompanions(dir, "", "max-players", "7"); err != nil {
 		t.Fatal(err)
 	}
 	props, _, _ = Properties(dir)

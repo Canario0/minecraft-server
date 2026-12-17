@@ -61,7 +61,7 @@ func lastValidUnusable(path string, err error) error {
 // Open loads the configuration. A missing file is not an error: the last valid
 // configuration is used, or the defaults if there is none. A saved copy that
 // exists but cannot be used is reported through Problem as a *LastValidError.
-func Open(path, lastValidPath string) (*Store, error) {
+func Open(path, lastValidPath string) *Store {
 	s := &Store{path: path, lastValid: lastValidPath, cur: Default()}
 	if lastValidPath != "" {
 		c, _, err := Load(lastValidPath)
@@ -73,7 +73,7 @@ func Open(path, lastValidPath string) (*Store, error) {
 		}
 	}
 	s.reload()
-	return s, nil
+	return s
 }
 
 func (s *Store) Current() Config {

@@ -58,7 +58,7 @@ type Config struct {
 // Revision identifies the exact content of a config file (sha256, hex).
 type Revision string
 
-// ErrChanged is returned by Set when the file is not the one that was loaded.
+// ErrChanged is returned by Prepare when the file is not the one that was loaded.
 var ErrChanged = errors.New("config changed on disk")
 
 // KeepMax is the most backups of a kind that can be kept.

@@ -575,7 +575,8 @@ func (d *daemon) createConfig(c *state.Setup) error {
 	if !wrote {
 		return nil
 	}
-	return d.openSettings(d.p) // the next launch needs it, before the watch notices
+	d.openSettings(d.p) // the next launch needs it, before the watch notices
+	return nil
 }
 
 // writeChosen writes what a setup chose in the configuration that there is: it reads

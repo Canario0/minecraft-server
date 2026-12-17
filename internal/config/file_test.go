@@ -59,13 +59,10 @@ func TestLoadReadsOnlyARegularFile(t *testing.T) {
 		if !strings.Contains(err.Error(), path) {
 			t.Errorf("%s: %q does not say which file", path, err)
 		}
-		err = within(t, func() error { return Set(path, "", "server.memory", "2G") })
+		err = within(t, func() error { return setKnown(path, "", "server.memory", "2G") })
 		wantProblem(t, err, key)
 
-		s, err := Open(path, "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		s := Open(path, "")
 		wantProblem(t, s.Problem(), key)
 		if s.Current() != Default() {
 			t.Errorf("%s: %+v", path, s.Current())

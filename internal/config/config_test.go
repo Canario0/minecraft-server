@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
@@ -223,7 +224,7 @@ func TestSetKeepsFileMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rev, _ := Load(p)
-	if err := Set(p, rev, "ui.mouse", "false"); err != nil {
+	if err := setKnown(p, rev, "ui.mouse", "false"); err != nil {
 		t.Fatal(err)
 	}
 	st, _ := os.Stat(p)
@@ -260,7 +261,7 @@ func TestSetRejectsInvalid(t *testing.T) {
 	} {
 		p := write(t, fullExample)
 		_, rev, _ := Load(p)
-		if err := Set(p, rev, tt.key, tt.value); err == nil {
+		if err := setKnown(p, rev, tt.key, tt.value); err == nil {
 			t.Errorf("%s=%s: expected an error", tt.key, tt.value)
 		}
 		if got, _ := os.ReadFile(p); string(got) != fullExample {
@@ -309,7 +310,7 @@ func TestBackupSettingsCanBeSet(t *testing.T) {
 		if err := Check(tt.key, tt.value); err != nil {
 			t.Fatalf("check %s: %v", tt.key, err)
 		}
-		if err := Set(p, rev, tt.key, tt.value); err != nil {
+		if err := setKnown(p, rev, tt.key, tt.value); err != nil {
 			t.Fatalf("%s: %v", tt.key, err)
 		}
 		_, rev, _ = Load(p)
@@ -430,7 +431,7 @@ func TestFutureKeysAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"updates.mode", "logs.keep_days"} {
-		err := Set(p, rev, key, "12h")
+		err := setKnown(p, rev, key, "12h")
 		var pe *ProblemError
 		if !errors.As(err, &pe) || pe.Msg.Key != "config.not_yet" || pe.Msg.Args[0] != key {
 			t.Errorf("%s: %v", key, err)
@@ -442,7 +443,7 @@ func TestFutureKeysAreRefused(t *testing.T) {
 	if got, _ := os.ReadFile(p); string(got) != fullExample {
 		t.Errorf("changed:\n%s", got)
 	}
-	if err := Set(p, rev, "server.stop_timeout", "90s"); err != nil {
+	if err := setKnown(p, rev, "server.stop_timeout", "90s"); err != nil {
 		t.Fatal(err)
 	}
 	if c, _, err := Load(p); err != nil || c.Server.StopTimeout != 90*time.Second || c.Backups.Every != 24*time.Hour {
@@ -513,7 +514,7 @@ func TestSetChangesOneLine(t *testing.T) {
 		{"ui.mouse", "false", "mouse = true", "mouse = false"},
 	} {
 		p := write(t, body)
-		if err := Set(p, revisionOf(t, p), tt.key, tt.value); err != nil {
+		if err := setKnown(p, revisionOf(t, p), tt.key, tt.value); err != nil {
 			t.Fatal(err)
 		}
 		if got, want := readString(t, p), strings.Replace(body, tt.from, tt.to, 1); got != want {
@@ -522,7 +523,7 @@ func TestSetChangesOneLine(t *testing.T) {
 	}
 	// A value in more than one line is left to the formatter.
 	p := write(t, "[server]\nmemory = \"\"\"\n1G\"\"\"\n")
-	if err := Set(p, revisionOf(t, p), "server.memory", "2G"); err != nil {
+	if err := setKnown(p, revisionOf(t, p), "server.memory", "2G"); err != nil {
 		t.Fatal(err)
 	}
 	if c, _, err := Load(p); err != nil || c.Server.Memory != "2G" {
@@ -606,4 +607,20 @@ func TestBackupsDirLineIgnoresPathSpelling(t *testing.T) {
 			t.Errorf("%q: %q", dir, got)
 		}
 	}
+}
+
+func set(path string, base Revision, key, value string) error {
+	w, err := prepare(path, base, map[string]string{key: value})
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteAtomic(path, w.Data, w.Mode)
+}
+
+func setKnown(path string, base Revision, key, value string) error {
+	w, err := Prepare(path, base, map[string]string{key: value})
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteAtomic(path, w.Data, w.Mode)
 }

@@ -309,9 +309,7 @@ func (d *daemon) assemble(s start) (err error) {
 	if s.prepare != nil {
 		s.prepare()
 	}
-	if err := d.openSettings(p); err != nil {
-		return err
-	}
+	d.openSettings(p)
 	options := supervisor.Options{
 		Dir: p.ServerDir, Command: d.javaCommand, State: d.state, Now: o.now,
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },

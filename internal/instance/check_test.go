@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -394,86 +393,6 @@ func TestVanillaManifestRejectsBadValues(t *testing.T) {
 	}
 }
 
-func TestReconstruct(t *testing.T) {
-	remove := func(dir string) { os.Remove(filepath.Join(dir, "mcsctl.json")) }
-
-	dir, want := newServer(t, "26.3", "26.3", "26.3")
-	// Left over from an earlier version: not what the launcher runs.
-	write(t, filepath.Join(dir, ".fabric", "server", "26.2-server.jar"), zipOf(t, versionJSON("26.2")))
-	if _, err := Reconstruct(dir); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("with a manifest in place: %v", err)
-	}
-	remove(dir)
-	got, err := Reconstruct(dir)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+v, %v; want %+v", got, err, want)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "mcsctl.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("Reconstruct wrote the manifest")
-	}
-
-	for _, v := range [][3]string{{"26.3", "26.3", "26.4"}, {"26.3", "26.4", "26.3"}, {"26.4", "26.3", "26.3"}, {"26.4", "26.4", "26.3"}} {
-		dir, _ := newServer(t, v[0], v[1], v[2])
-		remove(dir)
-		var mm *MismatchError
-		if _, err := Reconstruct(dir); !errors.As(err, &mm) {
-			t.Errorf("%v: got %v, want a MismatchError", v, err)
-		} else {
-			wantRefusal(t, err, v[2])
-		}
-	}
-
-	// With no world there is nothing to confirm the jar against.
-	dir, _ = newServer(t, "26.3", "26.3", "")
-	remove(dir)
-	_, err = Reconstruct(dir)
-	wantRefusal(t, err, dir)
-}
-
-func TestReconstructLauncherWithPath(t *testing.T) {
-	dir, _ := newServer(t, "26.3", "26.3", "26.3")
-	os.Remove(filepath.Join(dir, "mcsctl.json"))
-	write(t, launcherPath(dir), launcherZip(t, "../../26.3"))
-	_, err := Reconstruct(dir)
-	wantRefusal(t, err, launcherPath(dir))
-}
-
-func TestReconstructVanilla(t *testing.T) {
-	remove := func(dir string) { os.Remove(filepath.Join(dir, "mcsctl.json")) }
-
-	dir, want := newServerOf(t, "vanilla", "26.3", "26.3", "26.3")
-	remove(dir)
-	got, err := Reconstruct(dir)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+v, %v; want %+v", got, err, want)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "mcsctl.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("Reconstruct wrote the manifest")
-	}
-
-	for _, v := range [][2]string{{"26.4", "26.3"}, {"26.3", "26.4"}} {
-		dir, _ := newServerOf(t, "vanilla", v[0], v[0], v[1])
-		remove(dir)
-		var mm *MismatchError
-		if _, err := Reconstruct(dir); !errors.As(err, &mm) || *mm != (MismatchError{Jar: v[0], World: v[1]}) {
-			t.Errorf("%v: got %v, want a MismatchError", v, err)
-		}
-	}
-
-	// With no world there is nothing to confirm the jar against.
-	dir, _ = newServerOf(t, "vanilla", "26.3", "26.3", "")
-	remove(dir)
-	_, err = Reconstruct(dir)
-	wantRefusal(t, err, dir)
-
-	// A corrupt server.jar is named.
-	dir, _ = newServerOf(t, "vanilla", "26.3", "26.3", "26.3")
-	remove(dir)
-	write(t, filepath.Join(dir, "server.jar"), []byte("PK"))
-	_, err = Reconstruct(dir)
-	wantRefusal(t, err, filepath.Join(dir, "server.jar"))
-}
-
 func TestPaperManifestRejectsBadValues(t *testing.T) {
 	dir, good := newServerOf(t, "paper", "26.3", "26.3", "")
 	path := filepath.Join(dir, "mcsctl.json")
@@ -498,102 +417,6 @@ func TestPaperManifestRejectsBadValues(t *testing.T) {
 	}
 	if now, _ := os.ReadFile(path); !bytes.Equal(now, valid) {
 		t.Fatal("a rejected manifest changed the file")
-	}
-}
-
-func TestReconstructPaper(t *testing.T) {
-	remove := func(dir string) { os.Remove(filepath.Join(dir, "mcsctl.json")) }
-
-	dir, want := newServerOf(t, "paper", "26.3", "26.3", "26.3")
-	// Left over from an earlier version: not what paper.jar runs.
-	write(t, filepath.Join(dir, "cache", "mojang_26.2.jar"), zipOf(t, versionJSON("26.2")))
-	remove(dir)
-	got, err := Reconstruct(dir)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+v, %v; want %+v", got, err, want)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "mcsctl.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("Reconstruct wrote the manifest")
-	}
-
-	for _, v := range [][3]string{{"26.3", "26.3", "26.4"}, {"26.3", "26.4", "26.3"}, {"26.4", "26.4", "26.3"}} {
-		dir, _ := newServerOf(t, "paper", v[0], v[1], v[2])
-		remove(dir)
-		var mm *MismatchError
-		if _, err := Reconstruct(dir); !errors.As(err, &mm) {
-			t.Errorf("%v: got %v, want a MismatchError", v, err)
-		} else {
-			wantRefusal(t, err, v[2])
-		}
-	}
-
-	// With no world there is nothing to confirm the jar against.
-	dir, _ = newServerOf(t, "paper", "26.3", "26.3", "")
-	remove(dir)
-	_, err = Reconstruct(dir)
-	wantRefusal(t, err, dir)
-
-	// The build is only in the jar that Paper makes: without it, or with one
-	// that paper.jar did not make, it is unknown.
-	for name, breakIt := range map[string]func(dir string){
-		"none":       func(dir string) { os.Remove(patchedPath(dir, "26.3")) },
-		"another":    func(dir string) { write(t, patchedPath(dir, "26.3"), patchedPaper(t, "276")) },
-		"no build":   func(dir string) { write(t, patchedPath(dir, "26.3"), zipOf(t, entry{"a", "b"})) },
-		"bad number": func(dir string) { writeListed(t, dir, patchedPaper(t, "../2")) },
-		"no number": func(dir string) {
-			writeListed(t, dir, zipOf(t, entry{"META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n"}))
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir, _ := newServerOf(t, "paper", "26.3", "26.3", "26.3")
-			remove(dir)
-			breakIt(dir)
-			_, err := Reconstruct(dir)
-			wantRefusal(t, err, patchedPath(dir, "26.3"))
-		})
-	}
-
-	// A list that points out of the folder is not followed.
-	dir, _ = newServerOf(t, "paper", "26.3", "26.3", "26.3")
-	remove(dir)
-	patched := patchedPaper(t, "277")
-	write(t, filepath.Join(dir, "elsewhere.jar"), patched)
-	write(t, paperPath(dir), zipOf(t, versionJSON("26.3"),
-		entry{"META-INF/versions.list", sha256Hex(patched) + "\t26.3\t../../elsewhere.jar\n"}))
-	os.Remove(patchedPath(dir, "26.3"))
-	if _, err := Reconstruct(dir); err == nil {
-		t.Fatal("followed the list out of the folder")
-	}
-}
-
-// writeListed puts patched where Paper leaves it, and a paper.jar of 26.3 that
-// lists it.
-func writeListed(t *testing.T, dir string, patched []byte) {
-	write(t, patchedPath(dir, "26.3"), patched)
-	write(t, paperPath(dir), paperZip(t, "26.3", patched))
-}
-
-// With the files of two kinds of server, which one ran is anyone's guess.
-func TestReconstructRefusesTwoLoaders(t *testing.T) {
-	for _, loader := range loaders {
-		dir, _ := newServerOf(t, loader, "26.3", "26.3", "26.3")
-		os.Remove(filepath.Join(dir, "mcsctl.json"))
-		write(t, launcherPath(dir), launcherZip(t, "26.3"))
-		write(t, filepath.Join(dir, "server.jar"), zipOf(t, versionJSON("26.3")))
-		_, err := Reconstruct(dir)
-		wantRefusal(t, err, "server.jar")
-		wantRefusal(t, err, "fabric-server-launch.jar")
-		if _, err := os.Stat(filepath.Join(dir, "mcsctl.json")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal("Reconstruct wrote the manifest")
-		}
-	}
-	for _, other := range []string{"server.jar", "fabric-server-launch.jar"} {
-		dir, _ := newServerOf(t, "paper", "26.3", "26.3", "26.3")
-		os.Remove(filepath.Join(dir, "mcsctl.json"))
-		write(t, filepath.Join(dir, other), zipOf(t, versionJSON("26.3")))
-		_, err := Reconstruct(dir)
-		wantRefusal(t, err, "paper.jar")
-		wantRefusal(t, err, other)
 	}
 }
 

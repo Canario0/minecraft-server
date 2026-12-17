@@ -36,11 +36,8 @@ func (s *settings) current() config.Config { return s.get().Current() }
 
 // openSettings reads the configuration now and follows it from then on. It can be
 // called again when the file has just been created and cannot wait.
-func (d *daemon) openSettings(p paths.Paths) error {
-	store, err := config.Open(p.Config, filepath.Join(p.StateDir, "config.last.toml"))
-	if err != nil {
-		return cannotUse(p.Config, err)
-	}
+func (d *daemon) openSettings(p paths.Paths) {
+	store := config.Open(p.Config, filepath.Join(p.StateDir, "config.last.toml"))
 	store.OnReload = func() { d.logProblem(store) }
 	d.logProblem(store)
 	ctx, cancel := context.WithCancel(d.ops.base)
@@ -69,7 +66,6 @@ func (d *daemon) openSettings(p paths.Paths) error {
 			}
 		}
 	})
-	return nil
 }
 
 // logProblem leaves in the log what is wrong with the settings, and the keys that
