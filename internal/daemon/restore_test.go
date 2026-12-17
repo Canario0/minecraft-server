@@ -875,8 +875,11 @@ func TestUnfinishedRestoreShowsWhy(t *testing.T) {
 	r = m.boot()
 	st := r.status()
 	i := slices.IndexFunc(st.Warnings, func(m i18n.Message) bool { return m.Key == "backup.restore_unfinished_why" })
-	if i < 0 || len(st.Warnings[i].Args) != 1 || st.Warnings[i].Args[0] == "" {
-		t.Errorf("%+v", st.Warnings)
+	if i < 0 || len(st.Warnings[i].Args) != 1 || !strings.HasPrefix(st.Warnings[i].Args[0], i18n.EmbedMark) {
+		t.Fatalf("%+v", st.Warnings)
+	}
+	if got := i18n.New("es").M(st.Warnings[i]); strings.Contains(got, "permission denied") || strings.Contains(got, "cannot") {
+		t.Errorf("the reason is not in Spanish: %s", got)
 	}
 }
 

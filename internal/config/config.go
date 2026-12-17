@@ -60,7 +60,7 @@ type Revision string
 // ErrChanged is returned by Prepare when the file is not the one that was loaded.
 var ErrChanged = errors.New("config changed on disk")
 
-// KeepMax is the most backups of a kind that can be kept.
+// KeepMax is the most temporary backups that can be kept.
 const KeepMax = 100
 
 // MaxStopTimeout is the longest server.stop_timeout.
@@ -235,16 +235,16 @@ func validate(c Config) error {
 	return oneOf("ui.language", c.UI.Language, "auto", "en", "es")
 }
 
-// checkKeys removes from raw, and returns, the keys that are not exactly the
-// documented lowercase ones: Viper lowercases keys, so Keep_Days would load. It
-// rejects what Viper would let through: fractional integers, and durations that
-// are not strings.
 // Retired maps the keys that older versions wrote to the setting that replaced them.
 var Retired = map[string]string{
 	"backups.keep_automatic":     "backups.keep",
 	"backups.keep_before_change": "backups.keep",
 }
 
+// checkKeys removes from raw, and returns, the keys that are not exactly the
+// documented lowercase ones: Viper lowercases keys, so Keep_Days would load. It
+// rejects what Viper would let through: fractional integers, and durations that
+// are not strings.
 func checkKeys(raw map[string]any) (ignored []string, err error) {
 	tables := map[string]bool{}
 	for k := range settings {

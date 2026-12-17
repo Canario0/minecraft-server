@@ -617,7 +617,7 @@ func (d *daemon) restored() {
 		}
 	}
 	if err == nil {
-		err = d.state.Update(func(s *state.State) { s.Restore = nil })
+		err = d.syncedLater(d.state.Update(func(s *state.State) { s.Restore = nil }), "the end of the restore")
 	}
 	if err != nil {
 		d.log.Printf("cannot remove what the restore of %s set aside: %v", r.Backup, err)
@@ -673,7 +673,7 @@ func (d *daemon) restoreWarnings(snap supervisor.Snapshot) []i18n.Message {
 	switch {
 	case r.Phase == phaseSwapping:
 		if why := d.restoreErr.Load(); why != nil {
-			return []i18n.Message{{Key: "backup.restore_unfinished_why", Args: []string{english(*why)}}}
+			return []i18n.Message{{Key: "backup.restore_unfinished_why", Args: []string{i18n.Embed(api.Messages(*why)...)}}}
 		}
 		return []i18n.Message{{Key: "backup.restore_unfinished"}}
 	case r.Phase == phaseStarting && r.Before != "" && snap.Phase != supervisor.Running:

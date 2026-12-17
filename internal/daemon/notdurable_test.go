@@ -80,3 +80,27 @@ func TestRestoreRefusesWhenItsRecordCannotBeSynced(t *testing.T) {
 	wantKey(t, err, "daemon.cannot_use")
 	sameView(t, view(t, m.p.ServerDir), now)
 }
+
+// A deletion that is done is not a failed one because the last record was not synced.
+func TestDeleteSucceedsWhenTheFinalSyncFails(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	newGame(t, m, "Ana")
+	var closing atomic.Bool
+	m.o.writeState = func(path string, data []byte, mode os.FileMode) error {
+		err := fsutil.WriteAtomic(path, data, mode)
+		if closing.Load() && err == nil && !strings.Contains(string(data), `"deletion"`) {
+			return fmt.Errorf("%w: disk gone", fsutil.ErrNotDurable)
+		}
+		return err
+	}
+	r := m.settled()
+	closing.Store(true)
+	if _, err := r.deleteServer(api.DeleteRequest{Confirm: "confirmar", Now: true}); err != nil {
+		t.Fatal(err)
+	}
+	if h := r.status().History; len(h) == 0 || h[0].Action != opDelete {
+		t.Errorf("history %+v", h)
+	}
+	empty(t, m.p.ServerDir)
+}

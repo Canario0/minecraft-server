@@ -202,7 +202,7 @@ type daemon struct {
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }
 
 // syncedLater is err, unless the new state is in place and only its sync failed: the record is
-// then kept, and the log says so. Only for records that nothing depends on after a crash.
+// then kept, and the log says so. Only for records whose loss in a crash costs no data.
 func (d *daemon) syncedLater(err error, what string) error {
 	if errors.Is(err, fsutil.ErrNotDurable) {
 		d.log.Printf("%s is saved, but %v", what, err)

@@ -197,10 +197,10 @@ func (d *daemon) deleted(del state.Deletion) (left *i18n.Message, err error) {
 		return nil, errCut
 	}
 	d.forgetAutomaticFailure()
-	err = d.state.Update(func(s *state.State) {
+	err = d.syncedLater(d.state.Update(func(s *state.State) {
 		s.Launched, s.Requested, s.PendingSetup, s.Restore, s.Deletion = nil, nil, nil, nil, nil
 		s.PendingAdmin, s.PendingAdminBy, s.Crashes, s.GaveUp, s.StoppedOnPurpose = "", "", nil, false, false
-	})
+	}), "the end of the deletion")
 	if err != nil {
 		return nil, cannotUse(statePath(d.p), err)
 	}
@@ -212,7 +212,7 @@ func (d *daemon) deleted(del state.Deletion) (left *i18n.Message, err error) {
 // moved stay where they went, which the history says.
 func (d *daemon) keepServer(del state.Deletion) error {
 	os.Remove(del.Logs) // only if nothing went there
-	if err := d.state.Update(func(s *state.State) { s.Deletion = nil }); err != nil {
+	if err := d.syncedLater(d.state.Update(func(s *state.State) { s.Deletion = nil }), "the end of the deletion"); err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
 	if _, err := os.Lstat(del.Logs); err == nil {

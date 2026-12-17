@@ -1005,6 +1005,11 @@ func TestRetiredSettingIsSaid(t *testing.T) {
 	}) {
 		t.Errorf("warnings %v", w)
 	}
+	for lang, text := range map[string]string{"en": "the number of temporary backups to keep is now backups.keep", "es": "el número de backups temporales que se guardan es ahora backups.keep"} {
+		if got := i18n.New(lang).M(want); !strings.HasSuffix(got, text) {
+			t.Errorf("%s: %s", lang, got)
+		}
+	}
 }
 
 func TestIgnoredSettingIsWarned(t *testing.T) {
