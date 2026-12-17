@@ -46,7 +46,9 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 		c.Phase = changeRestoring
 		err = d.forgetUpdates(func(s *state.State) { // found for the files that failed
 			s.Change = &c
-			s.Updates.NoteFailed(c.Combination)
+			if !errors.Is(why, errChangeCut) { // a cut is no failure
+				s.Updates.NoteFailed(c.Combination)
+			}
 		})
 		if err != nil {
 			err = cannotUse(statePath(d.p), err)

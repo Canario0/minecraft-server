@@ -540,8 +540,7 @@ func saveAll() {
 	say("Server thread/INFO", "System chat: Saved the game") // as Minecraft 26 says it
 }
 
-// writeLevel replaces level.dat whole, as the game does, so that an exit halfway never
-// leaves half of one.
+// writeLevel replaces level.dat whole, so that an exit halfway never leaves half of one.
 func writeLevel(game string) error {
 	if err := os.MkdirAll("world", 0o755); err != nil {
 		return err

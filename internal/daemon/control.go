@@ -45,12 +45,7 @@ func (d *daemon) recordAll(user, action string, details []string) {
 	now := d.o.now()
 	var events []state.Event
 	for _, detail := range details {
-		if detail == "" {
-			d.log.Print(who(user, action))
-		} else {
-			d.log.Printf("%s: %q", who(user, action), detail)
-		}
-		events = append(events, state.Event{At: now, User: user, Action: action, Detail: i18n.Clip(detail, maxDetail)})
+		events = append(events, d.event(now, user, action, detail))
 	}
 	err := d.state.Update(func(s *state.State) {
 		for _, e := range events {
@@ -60,6 +55,16 @@ func (d *daemon) recordAll(user, action string, details []string) {
 	if err != nil {
 		d.log.Printf("cannot save the history: %v", err)
 	}
+}
+
+// event is what record saves, and leaves in the log.
+func (d *daemon) event(at time.Time, user, action, detail string) state.Event {
+	if detail == "" {
+		d.log.Print(who(user, action))
+	} else {
+		d.log.Printf("%s: %q", who(user, action), detail)
+	}
+	return state.Event{At: at, User: user, Action: action, Detail: i18n.Clip(detail, maxDetail)}
 }
 
 // who says in the log what was done and by whom. No user means nobody asked: the

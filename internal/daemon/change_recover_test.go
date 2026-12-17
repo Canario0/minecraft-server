@@ -90,9 +90,6 @@ func TestChangeCutAtEachPhase(t *testing.T) {
 				if got := m.manifest(); got != man {
 					t.Errorf("manifest %+v, was %+v", got, man)
 				}
-				if got := m.state().Get().Updates.Failed; len(got) != 1 {
-					t.Errorf("failed %q", got)
-				}
 			default:
 				r.until("running")
 				eventually(t, "the change is settled", func() bool {
@@ -101,9 +98,9 @@ func TestChangeCutAtEachPhase(t *testing.T) {
 				if got := m.manifest(); got.GameVersion != "26.2" {
 					t.Errorf("manifest %+v", got)
 				}
-				if got := m.state().Get().Updates.Failed; len(got) != 0 {
-					t.Errorf("failed %q", got)
-				}
+			}
+			if got := m.state().Get().Updates.Failed; len(got) != 0 { // a cut is no failure
+				t.Errorf("failed %q", got)
 			}
 			eventually(t, "nothing of the change is left", func() bool {
 				left, err := filepath.Glob(filepath.Join(m.p.ServerDir, ".mcsctl", "change-*"))
@@ -270,5 +267,53 @@ func TestRecoveredChangeKeepsWhatItTurnedOff(t *testing.T) {
 	}
 	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar.disabled"}) {
 		t.Errorf("mods %q", got)
+	}
+}
+
+// A change cut before it replaced anything leaves running the server that ran (D3).
+func TestCutInPreparingStartsAgain(t *testing.T) {
+	t.Parallel()
+	var cut atomic.Bool
+	m, r := cutUpgrade(t, "26.2", func(s string) bool { return s == "change:backed-up" && !cut.Swap(true) })
+	must(t, r.Start(t.Context()))
+	r.until("running")
+	if _, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2", Now: true}); err == nil || !cut.Load() {
+		t.Fatalf("not cut: %v", err)
+	}
+	r.shutdown()
+	r = m.boot()
+	r.until("running")
+	if got := m.manifest(); got.GameVersion != "26.3" {
+		t.Errorf("manifest %+v", got)
+	}
+	m.changed()
+}
+
+// A change is in the history once confirmed, even if a later change takes the place
+// of it before its world is saved.
+func TestConfirmedChangeIsInTheHistory(t *testing.T) {
+	t.Parallel()
+	var m *machine
+	m, r := cutUpgrade(t, "", func(s string) bool {
+		if s == "change:replaced" { // the world is never saved, so the change stays confirmed
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte("FAKE_MODE=no-save\n"), 0o644))
+		}
+		return false
+	})
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
+	must(t, err)
+	if c := m.state().Get().Change; c == nil || c.Phase != changeConfirmed {
+		t.Fatalf("change %+v", c)
+	}
+	upgrade := m.state().Get().Change.ID
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	m.down.newLoader.Store(true)
+	r.apply(api.ApplyRequest{}) // it takes the place of the change, whatever its end
+	s := m.state().Get()
+	if s.Change != nil && s.Change.ID == upgrade {
+		t.Fatalf("change %+v", s.Change)
+	}
+	if !slices.ContainsFunc(s.History, func(e state.Event) bool { return e.Action == opUpgrade }) {
+		t.Errorf("history %+v", s.History)
 	}
 }

@@ -17,6 +17,9 @@ import (
 // maxDoneLog is how much of latest.log is read to find "Done (".
 const maxDoneLog = 64 << 20
 
+// errChangeCut is why a change that the service did not end is undone.
+var errChangeCut = api.Fail(http.StatusConflict, "update.cut_short")
+
 // finishChange finishes or undoes, by D3, a change that the service did not end, after
 // finishRestore and before anything launches Java. A rollback to begin runs as an
 // operation, so that autoStart finds it busy; it starts Minecraft at its end.
@@ -84,7 +87,7 @@ func (d *daemon) undoChange(c state.Change) {
 	d.log.Printf("a %s ended before Minecraft started with it; its backup %s is put back", c.Kind, c.Backup)
 	d.background(c.Kind, func() {
 		defer d.ops.end(op)
-		_, err := d.rollback(op, c, api.Fail(http.StatusConflict, "update.cut_short"), func(api.Progress) {})
+		_, err := d.rollback(op, c, errChangeCut, func(api.Progress) {})
 		d.outcome(op, err)
 	})
 }

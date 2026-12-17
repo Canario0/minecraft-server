@@ -454,12 +454,15 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	return api.Progress{Step: i18n.Message{Key: "update.done", Args: []string{before.ID}}}, nil
 }
 
-// confirmChange notes that c started: it is never undone from then on (D4).
+// confirmChange notes that c started, in the history too: it is never undone from then
+// on (D4).
 func (d *daemon) confirmChange(c *state.Change) error {
 	c.Phase = changeConfirmed
+	e := d.event(d.o.now(), c.User, c.Kind, c.Backup)
 	err := d.forgetUpdates(func(s *state.State) { // found for the files of before
 		s.Change = c
 		s.Updates.ByChange = c.ByChange
+		s.Record(e)
 	})
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
@@ -686,7 +689,7 @@ func logMark(server string) state.LogMark {
 }
 
 // settleChange saves the world of a confirmed change, then forgets the change and its
-// work (D4) and notes it in the history, once however many ask. It needs Minecraft
+// work (D4), once however many ask. It needs Minecraft
 // running: if it does not save, the change stays confirmed, to be settled at its next
 // start or before the next change.
 func (d *daemon) settleChange() {
@@ -714,7 +717,6 @@ func (d *daemon) settleChange() {
 		d.log.Printf("cannot note the end of the change: %v", err)
 		return
 	}
-	d.record(c.User, c.Kind, c.Backup)
 	d.prune(c.Backup)
 }
 
