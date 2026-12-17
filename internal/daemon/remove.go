@@ -118,6 +118,7 @@ func (d *daemon) deleteServer(op *operation, job backupPlan, user string, now bo
 	stamp := d.o.now().Format("20060102-150405")
 	del := state.Deletion{Backup: info.ID, Aside: d.p.ServerDir + ".deleting-" + stamp, Logs: d.p.ServerDir + ".logs-" + stamp,
 		User: user, At: d.o.now()}
+	// Not synced means refused: the record is what lets a crash finish the deletion.
 	if err := d.state.Update(func(s *state.State) { s.Deletion = &del }); err != nil {
 		return d.relaunch(op, ran, cannotUse(statePath(d.p), err))
 	}

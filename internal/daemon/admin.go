@@ -20,7 +20,8 @@ func (d *daemon) savePendingAdmin(name, by string) error {
 	if s := d.state.Get(); s.PendingAdmin == name && s.PendingAdminBy == by {
 		return nil
 	}
-	if err := d.state.Update(func(s *state.State) { s.PendingAdmin, s.PendingAdminBy = name, by }); err != nil {
+	err := d.syncedLater(d.state.Update(func(s *state.State) { s.PendingAdmin, s.PendingAdminBy = name, by }), "the pending administrator")
+	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
 	return nil

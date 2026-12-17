@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
@@ -85,6 +86,7 @@ type options struct {
 // testHooks are the options that only tests set; the zero value is the real behaviour.
 type testHooks struct {
 	setProperty  func(dir string, base instance.Revision, changes map[string]string) error // applies a setting again before a launch; instance.SetProperties
+	writeState   func(path string, data []byte, mode os.FileMode) error                    // writes the state file; fsutil.WriteAtomic
 	rename       func(from, to string) error                                               // puts the files of a restore and of a settings change in place; os.Rename
 	exited       func(bool)                                                                // see supervisor.Options
 	proc         string                                                                    // replaces /proc
@@ -199,6 +201,16 @@ type daemon struct {
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }
 
+// syncedLater is err, unless the new state is in place and only its sync failed: the record is
+// then kept, and the log says so. Only for records that nothing depends on after a crash.
+func (d *daemon) syncedLater(err error, what string) error {
+	if errors.Is(err, fsutil.ErrNotDurable) {
+		d.log.Printf("%s is saved, but %v", what, err)
+		return nil
+	}
+	return err
+}
+
 // cannotUse says that path gave an error, without repeating the path.
 func cannotUse(path string, err error) error {
 	return api.Fail(http.StatusInternalServerError, "daemon.cannot_use", path, i18n.Reason(err))
@@ -299,7 +311,11 @@ func (d *daemon) assemble(s start) (err error) {
 		}
 	}()
 	p, o := d.p, d.o
-	if d.state, d.recovered, err = state.Open(statePath(p)); err != nil {
+	write := o.writeState
+	if write == nil {
+		write = fsutil.WriteAtomic
+	}
+	if d.state, d.recovered, err = state.OpenWith(statePath(p), write); err != nil {
 		return cannotUse(statePath(p), err)
 	}
 	if d.recovered {

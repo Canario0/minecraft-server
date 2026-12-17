@@ -512,7 +512,7 @@ func (d *daemon) savePendingSetup(c *state.Setup) error {
 	if d.state.Get().PendingSetup == nil && c == nil {
 		return nil
 	}
-	if err := d.state.Update(func(s *state.State) { s.PendingSetup = c }); err != nil {
+	if err := d.syncedLater(d.state.Update(func(s *state.State) { s.PendingSetup = c }), "the pending setup"); err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
 	return nil

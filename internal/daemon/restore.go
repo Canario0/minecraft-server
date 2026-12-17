@@ -429,6 +429,8 @@ func sameGame(dir string, info backup.Info) error {
 	return nil
 }
 
+// saveRestore refuses when the record cannot be synced: after a crash, it is what lets the
+// service finish or undo the restore.
 func (d *daemon) saveRestore(r *state.Restore) error {
 	if err := d.state.Update(func(s *state.State) { s.Restore = r }); err != nil {
 		return cannotUse(statePath(d.p), err)

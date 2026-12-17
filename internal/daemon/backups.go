@@ -182,12 +182,12 @@ func (d *daemon) mark(dir string) error {
 	if slices.Contains(d.state.Get().BackupsMarked, dir) {
 		return nil
 	}
-	err := d.state.Update(func(s *state.State) {
+	err := d.syncedLater(d.state.Update(func(s *state.State) {
 		s.BackupsMarked = append(slices.DeleteFunc(s.BackupsMarked, func(m string) bool { return m == dir }), dir)
 		if n := len(s.BackupsMarked); n > state.MaxMarked {
 			s.BackupsMarked = s.BackupsMarked[n-state.MaxMarked:]
 		}
-	})
+	}), "the mark of the backups folder")
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}

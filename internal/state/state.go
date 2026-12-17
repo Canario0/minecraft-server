@@ -193,16 +193,23 @@ func (s State) clone() State {
 
 // Store holds the state and its copy on disk. It is safe for concurrent use.
 type Store struct {
-	path string
-	mu   sync.Mutex
-	cur  State
+	path  string
+	write func(path string, data []byte, mode os.FileMode) error
+	mu    sync.Mutex
+	cur   State
 }
 
 // Open loads the state saved at path, or an empty one if there is none. If the
 // content is corrupt it starts empty, keeps the old file with a .bad suffix and
 // reports recovered. A file that cannot be read is an error and stays in place.
 func Open(path string) (s *Store, recovered bool, err error) {
-	s = &Store{path: path}
+	return OpenWith(path, fsutil.WriteAtomic)
+}
+
+// OpenWith is Open with another way to write the file, for the tests of what happens
+// when it cannot be synced.
+func OpenWith(path string, write func(path string, data []byte, mode os.FileMode) error) (s *Store, recovered bool, err error) {
+	s = &Store{path: path, write: write}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, false, nil
@@ -265,7 +272,7 @@ func (s *Store) Update(fn func(*State)) error {
 	if err != nil {
 		return err
 	}
-	err = fsutil.WriteAtomic(s.path, append(data, '\n'), 0o644)
+	err = s.write(s.path, append(data, '\n'), 0o644)
 	if err != nil && !errors.Is(err, fsutil.ErrNotDurable) {
 		return err
 	}
