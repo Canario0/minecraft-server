@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
-	"hash"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
 
+	"github.com/Canario0/minecraft-server/internal/checksum"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
@@ -97,10 +97,10 @@ func expected(m instance.Manifest) map[string]content {
 			return err == nil && string(data) == "eula=true\n"
 		},
 		"mcsctl.json": func(string) bool { return false }, // it is in the stage while it is not in place
-		game:          sum(hashes["sha1"], m.GameJarSHA1),
+		game:          sum("sha1", m.GameJarSHA1),
 	}
 	if launch := instance.LaunchJar(m); launch != game {
-		files[launch] = sum(hashes["sha256"], m.LauncherSHA256)
+		files[launch] = sum("sha256", m.LauncherSHA256)
 	}
 	return files
 }
@@ -162,7 +162,7 @@ type sumOf struct {
 	digest    string
 }
 
-func sum(kind func() hash.Hash, want string) content {
+func sum(algo, want string) content {
 	return func(path string) bool {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {
@@ -177,7 +177,7 @@ func sum(kind func() hash.Hash, want string) content {
 			if err != nil {
 				return false
 			}
-			h := kind()
+			h := checksum.New(algo)
 			_, err = io.Copy(h, f)
 			f.Close()
 			if err != nil {

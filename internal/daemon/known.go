@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
 // maxNamesFile is the most of a file of names that is read. The whitelist and the
@@ -49,7 +50,7 @@ func namesIn(path string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if playerName.MatchString(e.Name) { // and nothing that a terminal would act on
+		if instance.ValidPlayerName(e.Name) { // and nothing that a terminal would act on
 			names = append(names, e.Name)
 		}
 	}

@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Canario0/minecraft-server/internal/checksum"
 )
 
 // Check reports whether the manifest, the installed jars and the world agree on the
@@ -146,7 +148,7 @@ func readPaperJar(dir, wantSum string) (jarInfo, error) {
 		}
 		for line := range strings.Lines(string(data)) {
 			f := strings.Split(strings.TrimRight(line, "\r\n"), "\t")
-			if len(f) == 3 && f[1] == j.game && f[2] == j.game+"/paper-"+j.game+".jar" && sha256Re.MatchString(f[0]) {
+			if len(f) == 3 && f[1] == j.game && f[2] == j.game+"/paper-"+j.game+".jar" && checksum.Valid("sha256", f[0]) {
 				j.patched = f[0]
 			}
 		}

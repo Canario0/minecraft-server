@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/Canario0/minecraft-server/internal/checksum"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -193,7 +194,7 @@ func (l paper) Resolve(ctx context.Context, game string, ch Channel) (Release, e
 	if err := checkURL(d.URL); err != nil {
 		return Release{}, err
 	}
-	if !sha256Re.MatchString(d.Checksums.SHA256) || d.Size <= 0 || d.Size > maxGameJar {
+	if !checksum.Valid("sha256", d.Checksums.SHA256) || d.Size <= 0 || d.Size > maxGameJar {
 		return Release{}, fail("loader.bad_release", game)
 	}
 	var doc struct {

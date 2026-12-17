@@ -4,10 +4,9 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
-	"regexp"
-)
 
-var sha1Re = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	"github.com/Canario0/minecraft-server/internal/checksum"
+)
 
 // mojangServer is what Mojang says about the server of one game version.
 type mojangServer struct {
@@ -50,7 +49,7 @@ func (c *Client) mojang(ctx context.Context, game string) (s mojangServer, found
 // versionServer reads the version document of v, checked against the SHA-1 that
 // the manifest gives for it.
 func (c *Client) versionServer(ctx context.Context, v mojangVersion) (mojangServer, error) {
-	if !sha1Re.MatchString(v.SHA1) {
+	if !checksum.Valid("sha1", v.SHA1) {
 		return mojangServer{}, fail("loader.bad_manifest_sha1", v.ID)
 	}
 	data, err := c.readAll(ctx, v.URL, maxJSON)
@@ -88,7 +87,7 @@ func serverOf(game, docURL string, data []byte) (mojangServer, error) {
 	if err := checkURL(s.URL); err != nil {
 		return mojangServer{}, err
 	}
-	if !sha1Re.MatchString(s.SHA1) || s.Size <= 0 || s.Size > maxGameJar || s.JavaMajor <= 0 {
+	if !checksum.Valid("sha1", s.SHA1) || s.Size <= 0 || s.Size > maxGameJar || s.JavaMajor <= 0 {
 		return mojangServer{}, fail("loader.bad_version_doc", docURL)
 	}
 	return s, nil

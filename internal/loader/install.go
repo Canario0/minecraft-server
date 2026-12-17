@@ -2,20 +2,15 @@ package loader
 
 import (
 	"context"
-	"crypto/sha1"
-	"crypto/sha256"
 	"errors"
-	"hash"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 
+	"github.com/Canario0/minecraft-server/internal/checksum"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
-
-var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // validate checks everything that ends up in a path or a URL, and what bounds
 // the downloads.
@@ -50,13 +45,7 @@ func (r Release) validate() error {
 }
 
 func (f File) valid() bool {
-	sumOK := false
-	switch f.Hash {
-	case "sha1":
-		sumOK = f.Sum == "" || sha1Re.MatchString(f.Sum)
-	case "sha256":
-		sumOK = f.Sum == "" || sha256Re.MatchString(f.Sum)
-	}
+	sumOK := checksum.New(f.Hash) != nil && (f.Sum == "" || checksum.Valid(f.Hash, f.Sum))
 	sizeOK := f.Size > 0 && f.Size <= maxGameJar || f.Size == 0 && f.Max > 0 && f.Max <= maxGameJar
 	return sumOK && sizeOK && safePath(f.Path)
 }
@@ -88,8 +77,6 @@ func downloadStep(r Release, f File) string {
 	}
 	return r.Loader + ".step.launcher"
 }
-
-var hashes = map[string]func() hash.Hash{"sha1": sha1.New, "sha256": sha256.New}
 
 // Install downloads r, made by l, into dir (empty or missing) under a lock, verifies
 // and places it without replacing anything, the manifest last, and on failure removes
@@ -151,7 +138,7 @@ func (c *Client) Install(ctx context.Context, dir string, l Loader, r Release, p
 		if max == 0 {
 			max = f.Max
 		}
-		sum, err := c.download(ctx, f.URL, path, max, f.Size, hashes[f.Hash](), f.Sum)
+		sum, err := c.download(ctx, f.URL, path, max, f.Size, checksum.New(f.Hash), f.Sum)
 		if err != nil {
 			return m, err
 		}
