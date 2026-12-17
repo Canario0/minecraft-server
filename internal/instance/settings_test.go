@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/testutil"
 )
@@ -214,9 +215,9 @@ func TestBaselineKeepsADanglingLink(t *testing.T) {
 func TestBaselineIsOnDisk(t *testing.T) {
 	dir := t.TempDir()
 	var steps []string
-	defer func(f, d func(*os.File) error) { syncFile, syncFolder, atStep = f, d, nil }(syncFile, syncFolder)
+	defer func(f func(*os.File) error, d func(string) error) { syncFile, syncFolder, atStep = f, d, nil }(syncFile, syncFolder)
 	syncFile = func(f *os.File) error { steps = append(steps, "sync file"); return f.Sync() }
-	syncFolder = func(f *os.File) error { steps = append(steps, "sync folder"); return f.Sync() }
+	syncFolder = func(dir string) error { steps = append(steps, "sync folder"); return fsutil.SyncDir(dir) }
 	atStep = func(s string) { steps = append(steps, s) }
 	if err := ApplyBaseline(dir, false, false); err != nil {
 		t.Fatal(err)

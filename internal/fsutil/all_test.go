@@ -16,7 +16,7 @@ func TestWriteAll(t *testing.T) {
 	must(t, os.WriteFile(a, []byte("a1"), 0o640))
 	must(t, os.WriteFile(b, []byte("b1"), 0o600))
 	writes := []Write{{Path: a, Data: []byte("a2"), Old: []byte("a1"), Mode: 0o640}, {Path: b, Data: []byte("b2"), Old: []byte("b1"), Mode: 0o600}}
-	if err := WriteAll(writes); err != nil && !errors.Is(err, ErrNotDurable) {
+	if err := WriteAll(writes, os.Rename); err != nil && !errors.Is(err, ErrNotDurable) {
 		t.Fatal(err)
 	}
 	same(t, a, "a2", 0o640)
@@ -40,7 +40,7 @@ func TestWriteAllPutsTheFirstBack(t *testing.T) {
 	}
 	writes := []Write{{Path: a, Data: []byte("a2"), Old: []byte("a1"), Mode: 0o640}, {Path: b, Data: []byte("b2"), Old: []byte("b1"), Mode: 0o600}}
 	var failed *WriteError
-	if err := WriteAllWith(writes, rename); !errors.As(err, &failed) || failed.Path != b || failed.Err.Error() != "the disk is full" {
+	if err := WriteAll(writes, rename); !errors.As(err, &failed) || failed.Path != b || failed.Err.Error() != "the disk is full" {
 		t.Fatalf("%v", err)
 	}
 	same(t, a, "a1", 0o640)
@@ -51,7 +51,7 @@ func TestWriteAllPutsTheFirstBack(t *testing.T) {
 	must(t, os.Chmod(dir, 0o500))
 	defer os.Chmod(dir, 0o700)
 	if os.Geteuid() != 0 {
-		if err := WriteAll(writes); !errors.As(err, &failed) || failed.Path != a {
+		if err := WriteAll(writes, os.Rename); !errors.As(err, &failed) || failed.Path != a {
 			t.Fatalf("written in a folder that cannot be written: %v", err)
 		}
 		same(t, a, "a1", 0o640)
@@ -76,7 +76,7 @@ func TestWriteAllCannotPutBack(t *testing.T) {
 	}
 	writes := []Write{{Path: a, Data: []byte("a2"), Old: []byte("a1"), Mode: 0o640}, {Path: b, Data: []byte("b2"), Old: []byte("b1"), Mode: 0o600}}
 	var kept *PutBackError
-	if err := WriteAllWith(writes, rename); !errors.As(err, &kept) || kept.Err.Path != b || len(kept.Kept) != 1 {
+	if err := WriteAll(writes, rename); !errors.As(err, &kept) || kept.Err.Path != b || len(kept.Kept) != 1 {
 		t.Fatalf("%#v", err)
 	}
 	same(t, a, "a2", 0o640)
@@ -185,8 +185,7 @@ func TestRecoverAfterAnEditInPlace(t *testing.T) {
 	same(t, b, "b1", 0o640)
 }
 
-// The record of what was put in place can be missing, cut short or of an older mcsctl,
-// which kept the content itself. Only a record that says that the file has what was put
+// The record of what was put in place can be missing or cut short. Only a record that says that the file has what was put
 // there lets its old content back over it; anything else keeps the file as it is.
 func TestRecoverWithAnyRecord(t *testing.T) {
 	sum := record([]byte("a2"))
@@ -196,7 +195,6 @@ func TestRecoverWithAnyRecord(t *testing.T) {
 		changed bool
 	}{
 		{"ours", sum, false},
-		{"of an older mcsctl", []byte("a2"), false},
 		{"missing", nil, true},
 		{"cut short", sum[:20], true},
 		{"of other content", record([]byte("a3")), true},
@@ -259,7 +257,7 @@ func TestWriteAllRecordsWhatItWrote(t *testing.T) {
 		}
 		return os.Rename(from, to)
 	}
-	if err := WriteAllWith([]Write{{Path: a, Data: []byte("a2"), Old: []byte("a1"), Mode: 0o640}, {Path: b, Data: []byte("b2"), Old: []byte("b1"), Mode: 0o640}}, rename); err != nil && !errors.Is(err, ErrNotDurable) {
+	if err := WriteAll([]Write{{Path: a, Data: []byte("a2"), Old: []byte("a1"), Mode: 0o640}, {Path: b, Data: []byte("b2"), Old: []byte("b1"), Mode: 0o640}}, rename); err != nil && !errors.Is(err, ErrNotDurable) {
 		t.Fatal(err)
 	}
 	if string(seen) != string(record([]byte("a2"))) {
@@ -321,4 +319,21 @@ func left(t *testing.T, dir string) {
 		}
 		return nil
 	})
+}
+
+func TestWriteAllNothing(t *testing.T) {
+	if err := WriteAll(nil, os.Rename); err != nil {
+		t.Errorf("err = %v, want nil", err)
+	}
+}
+
+func TestPutBackErrorIsStable(t *testing.T) {
+	kept := map[string]string{"/c": "/c.old", "/a": "/a.old", "/b": "/b.old"}
+	err := &PutBackError{Err: &WriteError{Path: "/d", Err: errors.New("full")}, Kept: kept}
+	want := "/d: full; with the new content: /a (the old one is in /a.old), /b (the old one is in /b.old), /c (the old one is in /c.old)"
+	for range 20 {
+		if got := err.Error(); got != want {
+			t.Fatalf("got  %s\nwant %s", got, want)
+		}
+	}
 }

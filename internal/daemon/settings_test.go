@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -908,7 +910,8 @@ func TestSettingsSaveInterrupted(t *testing.T) {
 	token := "0123456789abcdef"
 	write := func(path, text string) { must(t, os.WriteFile(path, []byte(text), 0o640)) }
 	dir, name := filepath.Split(m.p.Config)
-	must(t, os.Link(m.p.Config, filepath.Join(dir, "."+name+".saving-placed-"+token)))
+	sum := sha256.Sum256([]byte(edited))
+	write(filepath.Join(dir, "."+name+".saving-placed-"+token), hex.EncodeToString(sum[:]))
 	write(filepath.Join(dir, "."+name+".saving-old-"+token), commented)
 	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-new-"+token), props+"motd=New\n")
 	write(filepath.Join(m.p.ServerDir, ".server.properties.saving-old-"+token), props)

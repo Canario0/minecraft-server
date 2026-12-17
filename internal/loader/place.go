@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
@@ -17,7 +18,7 @@ import (
 // are made and before they are locked.
 var (
 	link          = os.Link
-	syncDir       = fsyncDir
+	syncDir       = fsutil.SyncDir
 	afterMakeDirs func()
 )
 
@@ -159,15 +160,6 @@ func (t *target) fail(err error) error {
 		return errors.Join(err, rbErr)
 	}
 	return err
-}
-
-func fsyncDir(path string) error {
-	d, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 func syncFile(path string) error {

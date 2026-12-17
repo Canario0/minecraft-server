@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 )
 
 // ErrNotEmpty means a directory that should be new already has content.
@@ -30,7 +32,7 @@ var (
 	link       = os.Link
 	renameNew  = renameNoReplace
 	syncFile   = (*os.File).Sync
-	syncFolder = (*os.File).Sync
+	syncFolder = fsutil.SyncDir
 	atStep     func(string)
 )
 
@@ -86,12 +88,7 @@ func ApplyBaseline(dir string, open, hardcore bool) error {
 		return unwritable(path, err)
 	}
 	step("placed")
-	d, err := os.Open(dir)
-	if err != nil {
-		return unwritable(path, err)
-	}
-	defer d.Close()
-	if err := syncFolder(d); err != nil {
+	if err := syncFolder(dir); err != nil {
 		return unwritable(path, err)
 	}
 	return nil

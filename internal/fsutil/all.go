@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -39,8 +41,8 @@ type PutBackError struct {
 
 func (e *PutBackError) Error() string {
 	var kept []string
-	for path, old := range e.Kept {
-		kept = append(kept, path+" (the old one is in "+old+")")
+	for _, path := range slices.Sorted(maps.Keys(e.Kept)) {
+		kept = append(kept, path+" (the old one is in "+e.Kept[path]+")")
 	}
 	return e.Err.Error() + "; with the new content: " + strings.Join(kept, ", ")
 }
@@ -67,11 +69,12 @@ func beside(path, mark, token string) string {
 // now, and only then are they put in place. If one cannot be put in place, those
 // before it get their old content back. Readers never see a partial file. As with
 // WriteAtomic, an error that wraps ErrNotDurable means that all of them are in place.
-// If the process ends in between, Recover finds out at the next start.
-func WriteAll(writes []Write) error { return WriteAllWith(writes, os.Rename) }
-
-// WriteAllWith is WriteAll with another os.Rename, to see what happens when it fails.
-func WriteAllWith(writes []Write, rename func(from, to string) error) error {
+// If the process ends in between, Recover finds out at the next start. rename is
+// os.Rename, or another to see what happens when it fails.
+func WriteAll(writes []Write, rename func(from, to string) error) error {
+	if len(writes) == 0 {
+		return nil
+	}
 	token, err := newToken()
 	if err != nil {
 		return &WriteError{Path: writes[0].Path, Err: err}
@@ -129,14 +132,11 @@ func record(data []byte) []byte {
 }
 
 // unchanged reports whether a file still has the content that WriteAll put there, as
-// placed records it. An older mcsctl left in placed the content itself.
+// placed records it.
 func unchanged(path, placed string) bool {
 	ours, err := os.ReadFile(placed)
 	if err != nil {
 		return false
-	}
-	if _, err := hex.DecodeString(string(ours)); err != nil || len(ours) != 2*sha256.Size {
-		ours = record(ours)
 	}
 	now, err := os.ReadFile(path)
 	return err == nil && bytes.Equal(record(now), ours)
@@ -200,21 +200,12 @@ func syncDirs(writes []Write) error {
 	for _, w := range writes {
 		if dir := filepath.Dir(w.Path); !seen[dir] {
 			seen[dir] = true
-			if err := syncDir(dir); err != nil {
+			if err := SyncDir(dir); err != nil {
 				errs = append(errs, err)
 			}
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // Recovered is a file that a WriteAll that did not end had already put in place,
@@ -278,7 +269,7 @@ func Recover(paths []string) []Recovered {
 					}
 				}
 				done = append(done, r)
-				syncDir(filepath.Dir(path))
+				SyncDir(filepath.Dir(path))
 			}
 		}
 		for _, mark := range []string{newMark, placedMark, oldMark} { // the new contents first

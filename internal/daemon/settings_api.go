@@ -288,7 +288,7 @@ func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 	if rename == nil {
 		rename = os.Rename
 	}
-	err := fsutil.WriteAllWith(writes, rename)
+	err := fsutil.WriteAll(writes, rename)
 	if errors.Is(err, fsutil.ErrNotDurable) {
 		d.log.Printf("the settings are saved, but %v", err)
 		err = nil
