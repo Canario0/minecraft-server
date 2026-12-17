@@ -21,11 +21,12 @@ import (
 )
 
 // failAfterReplacing makes the fake Minecraft fail in mode once a change has replaced the
-// files, after its backup.
-func (m *machine) failAfterReplacing(mode string) {
+// files, after its backup; more are other lines of fake.env.
+func (m *machine) failAfterReplacing(mode string, more ...string) {
+	env := strings.Join(append([]string{"FAKE_MODE=" + mode}, more...), "\n") + "\n"
 	m.o.cut = func(step string) bool {
 		if step == "change:replaced" {
-			must(m.t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte("FAKE_MODE="+mode+"\n"), 0o644))
+			must(m.t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte(env), 0o644))
 		}
 		return false
 	}
@@ -36,10 +37,10 @@ func failingUpgrade(t *testing.T, mode string) (*machine, *running) {
 	return failingUpgradeOf(newMachine(t), mode)
 }
 
-func failingUpgradeOf(m *machine, mode string) (*machine, *running) {
+func failingUpgradeOf(m *machine, mode string, more ...string) (*machine, *running) {
 	m.modrinth()
 	m.o.findJava = onlyJava25
-	m.failAfterReplacing(mode)
+	m.failAfterReplacing(mode, more...)
 	r := m.stoppedServer()
 	m.world("a")
 	m.fakeGame("26.2")
@@ -190,7 +191,13 @@ func TestRollbackFailsLeavesClearSteps(t *testing.T) {
 	text := i18n.New("en").M(*w)
 	archive := backup.Store{Dir: m.backupsDir()}.Path(id)
 	fresh := m.p.ServerDir + "-" + id
-	for _, want := range []string{"mcsctl backup restore " + id, "mkdir " + fresh + " ", "tar -xzf " + archive + " -C " + fresh + ")"} {
+	server := m.p.ServerDir
+	for _, want := range []string{
+		"mcsctl backup restore " + id,
+		"sudo mkdir " + fresh + " && sudo chown minecraft: " + fresh + " && sudo -u minecraft tar -xzf " + archive + " -C " + fresh,
+		"sudo mv " + server + " " + server + "-failed-" + id + " && sudo mv " + fresh + " " + server,
+		"mcsctl-backup.json",
+	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%q lacks %q", text, want)
 		}
@@ -248,4 +255,71 @@ func TestStuckBackupIsKept(t *testing.T) {
 	if got, want := ids(r.backups()), []string{temps[2], temps[1], id}; !slices.Equal(got, want) {
 		t.Errorf("backups %q, want %q", got, want)
 	}
+}
+
+// A start that never ends is ended by the rollback, which puts the backup back (I1).
+func TestHungStartIsEnded(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig("[server]\nstop_timeout = \"1s\"\n")
+	m.o.startTimeout = time.Millisecond
+	m, r := failingUpgradeOf(m, "slow", "FAKE_DELAY=1h")
+	ps, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
+	restoredAfter(t, m, r, ps, err, "supervisor.slow_start", "")
+	if man := m.manifest(); man.GameVersion != "26.3" {
+		t.Errorf("manifest %+v", man)
+	}
+}
+
+// The tail of the log is only of a latest.log that the change's start wrote (I2).
+func TestLogTailIsOfTheNewLog(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r := m.boot()
+	dir := filepath.Join(m.p.ServerDir, "logs")
+	must(t, os.MkdirAll(dir, 0o755))
+	line := func(s string) string { return "[12:00:00] [Server thread/INFO]: " + s + "\n" }
+	must(t, os.WriteFile(filepath.Join(dir, "2026-12-16-1.log"), []byte(line("older")), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, "latest.log"), []byte(line("before")), 0o644))
+	tail := func(phase string, mark state.LogMark) []string {
+		return r.d.logTail(t.Context(), state.Change{Phase: phase, Log: mark}, 10)
+	}
+	mark := logMark(m.p.ServerDir)
+	if got := tail("starting", mark); got != nil {
+		t.Errorf("the same log: %q", got)
+	}
+	if got := tail("replacing", state.LogMark{}); got != nil {
+		t.Errorf("Java did not run: %q", got)
+	}
+	if got := tail("starting", state.LogMark{}); len(got) != 1 || !strings.Contains(got[0], "before") {
+		t.Errorf("no log before the start: %q", got)
+	}
+	must(t, os.Rename(filepath.Join(dir, "latest.log"), filepath.Join(dir, "2026-12-17-1.log")))
+	must(t, os.WriteFile(filepath.Join(dir, "latest.log"), []byte(line("new")), 0o644))
+	if got := tail("starting", mark); len(got) != 1 || !strings.Contains(got[0], "new") {
+		t.Errorf("a new log: %q", got)
+	}
+}
+
+// A backup folder that others could change is not restored from: the change is stuck (M1).
+func TestRollbackTrustsTheFolderLikeARestore(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth()
+	m.o.findJava = onlyJava25
+	m.o.cut = func(step string) bool {
+		if step == "change:replaced" {
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte("FAKE_MODE=crash-early\n"), 0o644))
+			must(t, os.Chmod(m.backupsDir(), 0o777))
+		}
+		return false
+	}
+	r := m.stoppedServer()
+	m.world("a")
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
+	wantKey(t, err, "update.failed", "update.stuck")
+	if c := m.state().Get().Change; c == nil || c.Phase != "stuck" || !slices.ContainsFunc(c.Reason, func(m i18n.Message) bool { return m.Key == "backup.dir_unsafe" }) {
+		t.Errorf("change %+v", c)
+	}
+	must(t, os.Chmod(m.backupsDir(), 0o750))
 }
