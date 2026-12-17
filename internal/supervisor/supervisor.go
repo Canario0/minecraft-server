@@ -53,8 +53,11 @@ type Options struct {
 	// Command returns the program to run in Dir. It is asked before every launch.
 	Command func() (name string, args []string, err error)
 	// StartTimeout is how long a start may take before Reason says that it is
-	// slow: by default 300 s, and 600 s when there is no world yet.
+	// slow, DefaultStartTimeout by default.
 	StartTimeout func(firstStart bool) time.Duration
+	// WorldFrom, which may be nil, returns the game version of a change whose world
+	// the new version converts, or "". It is asked before every launch.
+	WorldFrom func() string
 	// StopTimeout is how long Stop waits, 60 s by default.
 	StopTimeout  func() time.Duration
 	RestartDelay time.Duration // after a crash, 5 s by default
@@ -132,14 +135,21 @@ type Supervisor struct {
 	observe func(Phase, i18n.Message)
 }
 
+// DefaultStartTimeout is how long a start may take: 300 s, and 600 s when there is
+// no world yet.
+func DefaultStartTimeout(firstStart bool) time.Duration {
+	if firstStart {
+		return 600 * time.Second
+	}
+	return 300 * time.Second
+}
+
 func New(o Options) *Supervisor {
 	if o.StartTimeout == nil {
-		o.StartTimeout = func(firstStart bool) time.Duration {
-			if firstStart {
-				return 600 * time.Second
-			}
-			return 300 * time.Second
-		}
+		o.StartTimeout = DefaultStartTimeout
+	}
+	if o.WorldFrom == nil {
+		o.WorldFrom = func() string { return "" }
 	}
 	if o.StopTimeout == nil {
 		o.StopTimeout = func() time.Duration { return time.Minute }

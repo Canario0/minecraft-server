@@ -3,6 +3,7 @@ package supervisor
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -777,6 +778,9 @@ func TestStartTimeout(t *testing.T) {
 
 func TestDefaultTimeouts(t *testing.T) {
 	s := New(Options{})
+	if a, b := DefaultStartTimeout(false), DefaultStartTimeout(true); a != 300*time.Second || b != 600*time.Second {
+		t.Errorf("default start: %v %v", a, b)
+	}
 	if a, b := s.o.StartTimeout(false), s.o.StartTimeout(true); a != 300*time.Second || b != 600*time.Second {
 		t.Errorf("start: %v %v", a, b)
 	}
@@ -836,6 +840,31 @@ func TestVersionMismatchOnAutomaticRestart(t *testing.T) {
 	if n := h.launches.Load(); n != 1 {
 		t.Errorf("Command called %d times", n)
 	}
+}
+
+func TestWorldFromLetsTheChangeStart(t *testing.T) {
+	for from, want := range map[string]Phase{"26.3": Running, "": Failed} {
+		t.Run(from, func(t *testing.T) {
+			h := newHarness(t, "normal", func(o *Options) { o.WorldFrom = func() string { return from } })
+			writeServer(t, h.dir, "26.4", "26.4")
+			must(t, os.MkdirAll(filepath.Join(h.dir, "world"), 0o755))
+			must(t, os.WriteFile(filepath.Join(h.dir, "world", "level.dat"), gzipped(t, testutil.LevelNBT("26.3")), 0o644))
+			h.Start(t.Context())
+			h.until(want)
+			if r := h.Snapshot().Reason; want == Failed && r.Key != "instance.mismatch" {
+				t.Errorf("reason %+v", r)
+			}
+		})
+	}
+}
+
+func gzipped(t *testing.T, data []byte) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	w.Write(data)
+	must(t, w.Close())
+	return b.Bytes()
 }
 
 func TestLaunchErrors(t *testing.T) {

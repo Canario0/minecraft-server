@@ -20,20 +20,24 @@ import (
 // Check reports whether the manifest, the installed jars and the world agree on the
 // game version and the jars match their recorded checksums. Files the loader generates
 // itself are not checked.
-func Check(dir string) error {
+func Check(dir string) error { return CheckChange(dir, "") }
+
+// CheckChange is Check for a change of game version from from, whose world the new
+// version converts: a world of from is also accepted.
+func CheckChange(dir, from string) error {
 	m, err := ReadManifest(dir)
 	if err != nil {
 		return err
 	}
 	switch m.Loader {
 	case "vanilla":
-		return checkVanilla(dir, m)
+		return checkVanilla(dir, m, from)
 	case "paper":
 		paper, err := readPaperJar(dir, m.LauncherSHA256)
-		return checkLaunched(dir, m, paper, err)
+		return checkLaunched(dir, m, from, paper, err)
 	}
 	launcher, err := readLauncher(dir, m.LauncherSHA256)
-	if err := checkLaunched(dir, m, launcher, err); err != nil {
+	if err := checkLaunched(dir, m, from, launcher, err); err != nil {
 		return err
 	}
 	if launcher.loader != m.LoaderVersion {
@@ -42,7 +46,7 @@ func Check(dir string) error {
 	return nil
 }
 
-func checkVanilla(dir string, m Manifest) error {
+func checkVanilla(dir string, m Manifest, from string) error {
 	jar, jarErr := readGameJar(GameJar(dir, m), m.GameJarSHA1)
 	if jarErr != nil && jar.game == "" {
 		return jarErr
@@ -51,7 +55,7 @@ func checkVanilla(dir string, m Manifest) error {
 	if err != nil {
 		return err
 	}
-	if jar.game != m.GameVersion || world != "" && world != m.GameVersion {
+	if jar.game != m.GameVersion || !worldFits(world, m.GameVersion, from) {
 		return &MismatchError{Manifest: m.GameVersion, Jar: jar.game, World: world}
 	}
 	return jarErr
@@ -60,7 +64,7 @@ func checkVanilla(dir string, m Manifest) error {
 // checkLaunched checks a server whose launcher, the jar that Java runs, runs
 // Mojang's jar of the game version that it carries: Fabric's launcher or
 // paper.jar. launcher and launcherErr are what reading it gave.
-func checkLaunched(dir string, m Manifest, launcher jarInfo, launcherErr error) error {
+func checkLaunched(dir string, m Manifest, from string, launcher jarInfo, launcherErr error) error {
 	if launcherErr != nil && launcher.game == "" {
 		return launcherErr
 	}
@@ -74,13 +78,19 @@ func checkLaunched(dir string, m Manifest, launcher jarInfo, launcherErr error) 
 		return err
 	}
 	// A version mismatch says more than the checksum that comes with it.
-	if runs := willRun(launcher, jar, m.GameVersion); runs != m.GameVersion || world != "" && world != m.GameVersion {
+	if runs := willRun(launcher, jar, m.GameVersion); runs != m.GameVersion || !worldFits(world, m.GameVersion, from) {
 		return &MismatchError{Manifest: m.GameVersion, Jar: runs, World: world}
 	}
 	if launcherErr != nil {
 		return launcherErr
 	}
 	return jarErr
+}
+
+// worldFits reports whether a world of version world can run on game: there is
+// none, it is of game, or it is of from, the version of a change.
+func worldFits(world, game, from string) bool {
+	return world == "" || world == game || world == from
 }
 
 // exists reports whether there is anything at path, without following a link.

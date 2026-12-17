@@ -6,6 +6,7 @@
 //	FAKE_DELAY        how long slow takes to start, slow-stop to save and crash-later to crash
 //	FAKE_ORPHAN_LIFE  how long it lives without its console, 15s by default
 //	FAKE_FORMAT       paper to print what Paper prints: no thread in stdout, but still in the log
+//	FAKE_GAME         the game version whose world save-all writes, none by default
 //
 // Each can also be in a file fake.env in that directory, a KEY=value a line, so that tests
 // running at the same time can each have their own. A variable that is set wins.
@@ -83,6 +84,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 const (
@@ -460,8 +463,7 @@ func console(mode string, delay time.Duration) {
 			if mode == "no-save" {
 				continue
 			}
-			say("Server thread/INFO", "Saving the game (this may take a moment!)")
-			say("Server thread/INFO", "System chat: Saved the game") // as Minecraft 26 says it
+			saveAll()
 		case "save-on":
 			told("save-on")
 			say("Server thread/INFO", "Automatic saving is now enabled")
@@ -524,6 +526,31 @@ func readPlayers() []string {
 		return nil
 	}
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// saveAll saves the game, which writes the world as the version FAKE_GAME if it is set.
+func saveAll() {
+	say("Server thread/INFO", "Saving the game (this may take a moment!)")
+	if game := setting("FAKE_GAME"); game != "" {
+		if err := writeLevel(game); err != nil {
+			say("Server thread/ERROR", "Failed to save: "+err.Error())
+			return
+		}
+	}
+	say("Server thread/INFO", "System chat: Saved the game") // as Minecraft 26 says it
+}
+
+func writeLevel(game string) error {
+	if err := os.MkdirAll("world", 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(filepath.Join("world", "level.dat"))
+	if err != nil {
+		return err
+	}
+	w := gzip.NewWriter(f)
+	w.Write(testutil.LevelNBT(game))
+	return errors.Join(w.Close(), f.Close())
 }
 
 func raw(line string) { fmt.Fprintln(output, line) }
