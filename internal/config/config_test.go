@@ -599,3 +599,11 @@ func TestReplaceRefusesWhatCannotBeReadAgain(t *testing.T) {
 		t.Fatal("changed")
 	}
 }
+
+func TestBackupsDirLineIgnoresPathSpelling(t *testing.T) {
+	for _, dir := range []string{"/var/lib/mcsctl/backups/", "/var/lib//mcsctl/backups", "/var/lib/mcsctl/x/../backups"} {
+		if got := backupsDir(dir); !strings.HasPrefix(got, "# dir") {
+			t.Errorf("%q: %q", dir, got)
+		}
+	}
+}

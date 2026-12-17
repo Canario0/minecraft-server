@@ -51,7 +51,7 @@ func ReadManifest(dir string) (Manifest, error) {
 	path := manifestPath(dir)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Manifest{}, &ProblemError{Msg: i18n.Message{Key: "instance.no_manifest", Args: []string{path}}, Err: err}
+		return Manifest{}, &ProblemError{*i18n.NewError(err, "instance.no_manifest", path)}
 	}
 	if err != nil {
 		return Manifest{}, unreadable(path, err)

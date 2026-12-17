@@ -96,7 +96,7 @@ func checkLaunched(dir string, m Manifest, launcher jarInfo, launcherErr error) 
 func Reconstruct(dir string) (Manifest, error) {
 	path := manifestPath(dir)
 	if _, err := os.Lstat(path); err == nil {
-		return Manifest{}, &ProblemError{Msg: i18n.Message{Key: "instance.manifest_exists", Args: []string{path}}, Err: os.ErrExist}
+		return Manifest{}, &ProblemError{*i18n.NewError(os.ErrExist, "instance.manifest_exists", path)}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Manifest{}, unreadable(path, err)
 	}

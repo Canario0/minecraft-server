@@ -67,18 +67,15 @@ const KeepMax = 100
 // MaxStopTimeout is the longest server.stop_timeout.
 const MaxStopTimeout = time.Hour
 
-// ProblemError is a config problem with a translatable description.
-type ProblemError struct {
-	Msg i18n.Message
-	Err error // the cause, if it was not the content of the file
-}
+// ProblemError is a config problem with a translatable description. Err is the
+// cause, if it was not the content of the file.
+type ProblemError struct{ translatable }
 
-func (e *ProblemError) Error() string         { return i18n.New("en").M(e.Msg) }
-func (e *ProblemError) Unwrap() error         { return e.Err }
-func (e *ProblemError) Message() i18n.Message { return e.Msg }
+// translatable is named apart because a field called Error would hide the method.
+type translatable = i18n.Error
 
 func problem(key string, args ...string) error {
-	return &ProblemError{Msg: i18n.Message{Key: key, Args: args}}
+	return &ProblemError{*i18n.NewError(nil, key, args...)}
 }
 
 // Default returns the settings used for anything the file leaves out. Memory is
@@ -349,7 +346,7 @@ mouse = %t
 // backupsDir is the line of backups.dir: live if it is not the default.
 func backupsDir(dir string) string {
 	def := Default().Backups.Dir
-	if dir == def {
+	if filepath.Clean(dir) == filepath.Clean(def) {
 		return "# dir = " + tomlString(def)
 	}
 	return "dir = " + tomlString(dir)

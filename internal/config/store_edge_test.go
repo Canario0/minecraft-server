@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -166,13 +167,14 @@ func TestPendingSaveRetriedWhileFileMissing(t *testing.T) {
 }
 
 func TestSaveErrorTextMatchesCatalogue(t *testing.T) {
-	e := &SaveError{Path: "/x", Err: errors.New("disk full")}
-	if got := (&ProblemError{Msg: e.Message()}).Error(); got != e.Error() {
-		t.Errorf("%q != %q", got, e.Error())
-	}
-	l := &LastValidError{Path: "/x", Err: errors.New("bad")}
-	if got := (&ProblemError{Msg: l.Message()}).Error(); got != l.Error() {
-		t.Errorf("%q != %q", got, l.Error())
+	for _, e := range []error{
+		saveFailed("/x", errors.New("disk full")),
+		lastValidUnusable("/x", errors.New("bad")),
+	} {
+		var m interface{ Message() i18n.Message }
+		if !errors.As(e, &m) || strings.Contains(e.Error(), "%!") || !strings.Contains(e.Error(), "/x") || m.Message().Key == e.Error() {
+			t.Errorf("%q, %v", e, m)
+		}
 	}
 }
 
