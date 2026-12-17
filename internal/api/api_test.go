@@ -61,6 +61,7 @@ type fakeBackend struct {
 	restorePlan RestorePlan
 	deletePlan  DeletePlan
 	updates     Updates
+	changePlan  ChangePlan
 	// options and plan answer for SetupOptions and SetupPlan.
 	options  func(loader string, unstable bool) (SetupOptions, error)
 	versions func(loader string, unstable bool) (SetupVersions, error)
@@ -931,6 +932,60 @@ func (b *fakeBackend) Updates() (Updates, error) {
 func (b *fakeBackend) CheckUpdates(_ context.Context, user string) (Updates, error) {
 	b.called("check updates by %s", user)
 	return b.updates, b.do("check", user)
+}
+
+func (b *fakeBackend) UpdatePlan(_ context.Context, hotfix, disableMissing bool) (ChangePlan, error) {
+	b.called("update plan %v %v", hotfix, disableMissing)
+	return b.changePlan, nil
+}
+
+func (b *fakeBackend) UpgradePlan(_ context.Context, version string, unstable bool) (ChangePlan, error) {
+	b.called("upgrade plan %q %v", version, unstable)
+	if b.act != nil {
+		return ChangePlan{}, b.act("upgrade plan")
+	}
+	return b.changePlan, nil
+}
+
+func TestChangePlanRoutes(t *testing.T) {
+	want := ChangePlan{
+		Kind: "upgrade", From: "26.3", To: "26.2", Loader: "fabric", LoaderFrom: "0.20.1", LoaderTo: "0.20.1",
+		Mods:      []state.ModUpdate{{File: "a.jar", Project: "p", Name: "A", From: "2", To: "1"}},
+		Off:       []state.Jar{{File: "b.jar", Name: "B", Why: "no_version"}, {File: "c.jar", Name: "C", Why: "missing_dependency", Needs: "B"}},
+		Unchecked: []state.Jar{{File: "own.jar", Name: "own", Why: "not_on_modrinth"}},
+		Conflicts: []string{"D"}, Cut: true, Hotfix: &state.Hotfix{Version: "26.3.1"}, Down: true, Unstable: true, FailedBefore: true,
+		JavaMajor: 29, JavaHint: "sudo apt install openjdk-29-jre-headless", Confirm: "26.2",
+		Players:  &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
+		Problems: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", "1 GB", "1 MB", "5 GB"}}},
+		Free:     &FreeOffer{IDs: []string{"x"}, Bytes: 7},
+	}
+	b := &fakeBackend{changePlan: want}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	for _, call := range []func() (ChangePlan, error){
+		func() (ChangePlan, error) { return c.UpdatePlan(t.Context(), false, false) },
+		func() (ChangePlan, error) { return c.UpdatePlan(t.Context(), true, true) },
+		func() (ChangePlan, error) { return c.UpgradePlan(t.Context(), "26.2", false) },
+		func() (ChangePlan, error) { return c.UpgradePlan(t.Context(), "26.4-rc-1", true) },
+	} {
+		if got, err := call(); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
+		}
+	}
+	if got, want := b.seen(), []string{"update plan false false", "update plan true true", `upgrade plan "26.2" false`, `upgrade plan "26.4-rc-1" true`}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	b.act = func(string) error { return Fail(http.StatusBadRequest, "loader.bad_version", "x") }
+	if _, err := c.UpgradePlan(t.Context(), "x", false); len(Messages(err)) == 0 || Messages(err)[0].Key != "loader.bad_version" {
+		t.Errorf("a failed plan: %v", err)
+	}
+	if resp, body := s.raw(t, "POST", "/v1/upgrade/plan", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("a plan with POST: %d %s", resp.StatusCode, body)
+	}
+	if _, body := s.raw(t, "GET", "/v1/updates/plan", "", nil); !strings.Contains(body, `"kind":"upgrade","from":"26.3","to":"26.2","loader":"fabric","loader_from":"0.20.1"`) ||
+		!strings.Contains(body, `"failed_before":true,"java_major":29,"java_found":false,"java_hint":`) {
+		t.Errorf("plan in JSON: %s", body)
+	}
 }
 
 func TestUpdatesRoutes(t *testing.T) {

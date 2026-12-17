@@ -1,0 +1,277 @@
+package daemon
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mods"
+	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+func problemKeys(msgs []i18n.Message) []string {
+	var keys []string
+	for _, m := range msgs {
+		keys = append(keys, m.Key)
+	}
+	return keys
+}
+
+var own = state.Jar{File: "own.jar", Name: "own", Why: string(mods.NotOnModrinth)}
+
+// withAllUpdates is the case of TestCheckFindsUpdates: mods, the loader 0.20.2 and the
+// hotfix 26.3.1, on a machine with Java 25.
+func withAllUpdates(t *testing.T) (*machine, *running, *modrinthtest.Server) {
+	m, r, s := withUpdates(t, lithium1, lithium2, lithium3, easyauth1, easyauth2, luckperms)
+	m.down.newLoader.Store(true)
+	m.down.offer("26.3.1")
+	return m, r, s
+}
+
+func TestUpdatePlan(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withAllUpdates(t)
+	hotfix := &state.Hotfix{
+		Version:   "26.3.1",
+		Missing:   []state.Jar{{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.NoVersion)}},
+		Unchecked: []state.Jar{own},
+	}
+	p, err := r.UpdatePlan(t.Context(), false, false)
+	must(t, err)
+	want := api.ChangePlan{
+		Kind: "update", From: "26.3", To: "26.3", Loader: "fabric", LoaderFrom: "0.20.1", LoaderTo: "0.20.2",
+		Mods: []state.ModUpdate{
+			{File: "easyauth.jar", Project: "aZj58GfX", Name: "EasyAuth", From: "1.0.0", To: "2.0.0"},
+			{File: "lithium.jar", Project: "gvQqBUqZ", Name: "Lithium", From: "0.14.0", To: "0.15.0"},
+			{Project: "Vebnzrzj", Name: "LuckPerms", To: "5.4.0", Dependency: true},
+		},
+		Unchecked: []state.Jar{own}, Hotfix: hotfix, JavaMajor: 25, JavaFound: true,
+	}
+	if !reflect.DeepEqual(p, want) {
+		t.Fatalf("plan %s\nwant %s", jsonText(p), jsonText(want))
+	}
+
+	p, err = r.UpdatePlan(t.Context(), true, false)
+	must(t, err)
+	if p.From != "26.3" || p.To != "26.3.1" || p.LoaderTo != "0.20.2" || p.Off != nil || !reflect.DeepEqual(p.Hotfix, hotfix) {
+		t.Errorf("hotfix plan %s", jsonText(p))
+	}
+	if len(p.Problems) != 1 || p.Problems[0].Key != "update.hotfix_missing" || !slices.Equal(p.Problems[0].Args, []string{"EasyAuth"}) {
+		t.Errorf("problems %+v", p.Problems)
+	}
+	lithium := []state.ModUpdate{{File: "lithium.jar", Project: "gvQqBUqZ", Name: "Lithium", From: "0.14.0", To: "0.15.1"}}
+	if !reflect.DeepEqual(p.Mods, lithium) {
+		t.Errorf("mods %s", jsonText(p.Mods))
+	}
+
+	p, err = r.UpdatePlan(t.Context(), true, true)
+	must(t, err)
+	off := []state.Jar{{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.NoVersion)}}
+	if p.To != "26.3.1" || !reflect.DeepEqual(p.Off, off) || !reflect.DeepEqual(p.Mods, lithium) || p.Problems != nil || p.Confirm != "" || p.Down {
+		t.Errorf("hotfix plan that turns off %s", jsonText(p))
+	}
+
+	// A change cut short, or a restore, that has not finished.
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Change = &state.Change{ID: "x", Kind: "update", From: "26.3", To: "26.3", Phase: "stuck"}
+		s.Restore = &state.Restore{Backup: "y", Phase: phaseSwapping}
+	}))
+	p, err = r.UpdatePlan(t.Context(), false, false)
+	must(t, err)
+	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.unfinished", "backup.restore_unfinished"}) {
+		t.Errorf("problems %q", got)
+	}
+}
+
+func TestNothingToUpdate(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withUpdates(t, lithium1, easyauth1)
+	p, err := r.UpdatePlan(t.Context(), false, false)
+	must(t, err)
+	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.nothing"}) || p.Hotfix != nil || p.LoaderTo != "0.20.1" {
+		t.Errorf("plan %s", jsonText(p))
+	}
+	// Asked for a hotfix that there is not, it is the same plan.
+	if q, err := r.UpdatePlan(t.Context(), true, false); err != nil || !reflect.DeepEqual(q, p) {
+		t.Errorf("%s, %v", jsonText(q), err)
+	}
+}
+
+func TestUpgradePlan(t *testing.T) {
+	t.Parallel()
+	lithium0 := modVersion("LiTh0000", "gvQqBUqZ", "Lithium", "0.13.0", -1, "26.2")
+	addon1 := modVersion("AdDo0001", "aDd0nPrj", "Addon", "1.0.0", 0, "26.3")
+	addon0 := modVersion("AdDo0000", "aDd0nPrj", "Addon", "0.9.0", -1, "26.2")
+	for _, v := range []*modrinthtest.Version{&addon1, &addon0} {
+		v.Deps = []mods.Dep{{Project: "aZj58GfX", Required: true}}
+	}
+	m, r, _ := withUpdates(t, lithium0, lithium1, easyauth1, addon0, addon1)
+	m.addMods(map[string][]byte{"addon.jar": addon1.Jar})
+	m.down.newLoader.Store(true)
+
+	p, err := r.UpgradePlan(t.Context(), "26.2", false)
+	must(t, err)
+	want := api.ChangePlan{
+		Kind: "upgrade", From: "26.3", To: "26.2", Loader: "fabric", LoaderFrom: "0.20.1", LoaderTo: "0.20.1",
+		Mods: []state.ModUpdate{{File: "lithium.jar", Project: "gvQqBUqZ", Name: "Lithium", From: "0.14.0", To: "0.13.0"}},
+		Off: []state.Jar{
+			{File: "addon.jar", Name: "Addon", Why: string(mods.MissingDependency), Needs: "EasyAuth"},
+			{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.NoVersion)},
+		},
+		Unchecked: []state.Jar{own}, Down: true, Confirm: "26.2", JavaMajor: 25, JavaFound: true,
+	}
+	if !reflect.DeepEqual(p, want) {
+		t.Fatalf("plan %s\nwant %s", jsonText(p), jsonText(want))
+	}
+
+	p, err = r.UpgradePlan(t.Context(), "26.3", false)
+	must(t, err)
+	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.same_version"}) {
+		t.Errorf("to the same version: %q", got)
+	}
+	_, err = r.UpgradePlan(t.Context(), "26.9", false)
+	wantKey(t, err, "fabric.unknown_version")
+	_, err = r.UpgradePlan(t.Context(), "../x", false)
+	wantKey(t, err, "loader.bad_version")
+
+	m.down.java = 29
+	p, err = r.UpgradePlan(t.Context(), "26.2", false)
+	must(t, err)
+	hint := "sudo apt install openjdk-29-jre-headless"
+	if p.JavaMajor != 29 || p.JavaFound || p.JavaHint != hint || len(p.Problems) != 1 || p.Problems[0].Key != "update.java" ||
+		!slices.Equal(p.Problems[0].Args, []string{"29", hint}) {
+		t.Errorf("without its Java: %s", jsonText(p))
+	}
+}
+
+// The rollback of a change needs the backup, its extraction and the downloads on one
+// disk (Review Focus 3).
+func TestChangeNeedsRoomForTheRollback(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c := m.clock()
+	var free atomic.Uint64
+	free.Store(1 << 50)
+	const total = 1 << 51
+	m.o.freeSpace = func(string) (uint64, uint64, error) { return free.Load(), total, nil }
+	m.o.findJava = onlyJava25
+	m.modrinth(lithium1, lithium2, easyauth1, easyauth2, luckperms)
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	var temps []string
+	for range 3 {
+		c.tick()
+		temps = append(temps, r.made(api.BackupRequest{Temp: true}))
+	}
+	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir, World: "world"})
+	must(t, err)
+	downloads := len(lithium2.Jar) + len(easyauth2.Jar) + len(luckperms.Jar)
+	enough := uint64(2*copied+int64(downloads)) + 2*backup.Margin + backup.Reserve(total)
+	if enough-1 < uint64(copied)+backup.Margin+backup.Reserve(total) {
+		t.Fatal("no room for the backup itself")
+	}
+
+	free.Store(enough - 1)
+	p, err := r.UpdatePlan(t.Context(), false, false)
+	must(t, err)
+	if len(p.Problems) != 1 || p.Problems[0].Key != "backup.no_space" || p.Problems[0].Args[0] != m.backupsDir() {
+		t.Fatalf("problems %+v", p.Problems)
+	}
+	if p.Free == nil || !slices.Equal(p.Free.IDs, temps[:1]) {
+		t.Errorf("offer %+v", p.Free)
+	}
+
+	free.Store(enough)
+	if p, err := r.UpdatePlan(t.Context(), false, false); err != nil || p.Problems != nil || p.Free != nil {
+		t.Errorf("%+v, %v", p, err)
+	}
+}
+
+// A plan downloads nothing and writes nothing.
+func TestPlanChangesNothing(t *testing.T) {
+	t.Parallel()
+	m, r, s := withAllUpdates(t)
+	r.made(api.BackupRequest{})
+	server, backups := tree(t, m.p.ServerDir), tree(t, m.backupsDir())
+	hits := m.down.requests()
+
+	_, err := r.UpdatePlan(t.Context(), true, true)
+	must(t, err)
+	_, err = r.UpgradePlan(t.Context(), "26.2", false)
+	must(t, err)
+	if !reflect.DeepEqual(tree(t, m.p.ServerDir), server) || !reflect.DeepEqual(tree(t, m.backupsDir()), backups) {
+		t.Error("a plan changed files")
+	}
+	m.down.mu.Lock()
+	asked := slices.Clone(m.down.hits[hits:])
+	m.down.mu.Unlock()
+	for _, path := range slices.Concat(asked, s.Hits()) {
+		if strings.HasPrefix(path, "/jar/") || strings.HasSuffix(path, "/server/jar") || strings.HasPrefix(path, "/files/") {
+			t.Errorf("it downloaded %s", path)
+		}
+	}
+	if len(asked) == 0 || len(s.Hits()) == 0 {
+		t.Errorf("asked the loaders %q and Modrinth %q", asked, s.Hits())
+	}
+}
+
+// No plan is made while the files of the server change.
+func TestNoPlanDuringAChange(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withAllUpdates(t)
+	for _, name := range []string{opSetup, opRestore, opDelete, opUpdate, opUpgrade} {
+		op, err := r.d.ops.begin(name, asker{})
+		must(t, err)
+		_, err = r.UpdatePlan(t.Context(), false, false)
+		wantKey(t, err, "daemon.busy_"+name)
+		_, err = r.UpgradePlan(t.Context(), "26.2", false)
+		wantKey(t, err, "daemon.busy_"+name)
+		r.d.ops.end(op)
+	}
+}
+
+func TestFailedBefore(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withAllUpdates(t)
+	job, p, _, err := r.d.planChange(t.Context(), "update", "", false, false)
+	must(t, err)
+	if p.FailedBefore || len(job.combination) != 64 {
+		t.Fatalf("combination %q, failed before %v", job.combination, p.FailedBefore)
+	}
+	must(t, r.d.state.Update(func(s *state.State) { s.Updates.NoteFailed(job.combination) }))
+	if p, err := r.UpdatePlan(t.Context(), false, false); err != nil || !p.FailedBefore {
+		t.Errorf("%+v, %v", p, err)
+	}
+	if p, err := r.UpdatePlan(t.Context(), true, true); err != nil || p.FailedBefore {
+		t.Errorf("the hotfix failed before: %+v, %v", p, err)
+	}
+}
+
+func TestCombination(t *testing.T) {
+	t.Parallel()
+	a := mods.Update{Project: "a", Version: "a1"}
+	b := mods.Update{Project: "b", Version: "b1"}
+	off := mods.Update{Project: "c", Version: "c1", Disabled: true}
+	jar := mods.Jar{File: "own.jar", SHA512: "00"}
+	base := combination("26.3", "0.20.1", []mods.Update{a, b}, []mods.Jar{jar})
+	if combination("26.3", "0.20.1", []mods.Update{b, a, off}, []mods.Jar{jar}) != base {
+		t.Error("the order or a disabled jar changes it")
+	}
+	for name, other := range map[string]string{
+		"game":    combination("26.3.1", "0.20.1", []mods.Update{a, b}, []mods.Jar{jar}),
+		"build":   combination("26.3", "0.20.2", []mods.Update{a, b}, []mods.Jar{jar}),
+		"version": combination("26.3", "0.20.1", []mods.Update{a, {Project: "b", Version: "b2"}}, []mods.Jar{jar}),
+		"jar":     combination("26.3", "0.20.1", []mods.Update{a, b}, []mods.Jar{{File: "own.jar", SHA512: "01"}}),
+		"fewer":   combination("26.3", "0.20.1", []mods.Update{a}, []mods.Jar{jar}),
+	} {
+		if other == base {
+			t.Errorf("another %s has the same combination", name)
+		}
+	}
+}

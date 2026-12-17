@@ -255,6 +255,12 @@ func (b *fakeBackend) Updates() (api.Updates, error) { return api.Updates{}, b.d
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {
 	return api.Updates{}, b.do("check updates")
 }
+func (b *fakeBackend) UpdatePlan(context.Context, bool, bool) (api.ChangePlan, error) {
+	return api.ChangePlan{}, b.do("update plan")
+}
+func (b *fakeBackend) UpgradePlan(context.Context, string, bool) (api.ChangePlan, error) {
+	return api.ChangePlan{}, b.do("upgrade plan")
+}
 func (b *fakeBackend) DeleteServer(_ context.Context, _ string, r api.DeleteRequest, on func(api.Progress)) error {
 	b.deletions = append(b.deletions, r)
 	if b.deleteAll != nil {

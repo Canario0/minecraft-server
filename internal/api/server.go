@@ -107,6 +107,10 @@ type Backend interface {
 	Updates() (Updates, error)
 	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
 	CheckUpdates(ctx context.Context, user string) (Updates, error)
+	// UpdatePlan and UpgradePlan change nothing: they say what applying the updates,
+	// with the hotfix if asked, or changing the game to version would do.
+	UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (ChangePlan, error)
+	UpgradePlan(ctx context.Context, version string, unstable bool) (ChangePlan, error)
 }
 
 type cancelRequest struct {
@@ -216,6 +220,8 @@ var routes = map[string]route{
 
 	"/v1/updates":       {"GET": (*handler).updates},
 	"/v1/updates/check": {"POST": (*handler).checkUpdates},
+	"/v1/updates/plan":  {"GET": (*handler).updatePlan},
+	"/v1/upgrade/plan":  {"GET": (*handler).upgradePlan},
 
 	"/v1/logs":        {"GET": (*handler).logs},
 	"/v1/logs/follow": {"GET": (*handler).follow},
@@ -616,6 +622,24 @@ func (h *handler) updates(w *response, r *request) error {
 func (h *handler) checkUpdates(w *response, r *request) error {
 	u, err := h.b.CheckUpdates(r.Context(), r.user)
 	return jsonOf(w, u, err)
+}
+
+func (h *handler) updatePlan(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	p, err := h.b.UpdatePlan(r.Context(), v.Get("hotfix") == "1", v.Get("disable_missing") == "1")
+	return jsonOf(w, p, err)
+}
+
+func (h *handler) upgradePlan(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	p, err := h.b.UpgradePlan(r.Context(), v.Get("version"), v.Get("unstable") == "1")
+	return jsonOf(w, p, err)
 }
 
 func (h *handler) backupPlan(w *response, r *request) error {

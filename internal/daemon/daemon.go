@@ -45,12 +45,13 @@ const (
 	leastToSave = 5 * time.Minute
 )
 
-// loaders is what setup needs from a loader.Client.
+// loaders is what setup and the updates need from a loader.Client.
 type loaders interface {
 	Names() []string
 	Get(name string) (loader.Loader, error)
 	Install(ctx context.Context, dir string, l loader.Loader, r loader.Release, progress func(string)) (instance.Manifest, error)
 	LoaderUpdate(ctx context.Context, l loader.Loader, m instance.Manifest) (loader.Release, bool, error)
+	ResolveChange(ctx context.Context, l loader.Loader, m instance.Manifest, game string, ch loader.Channel, down bool) (loader.Release, error)
 }
 
 // options are what Run chooses and the tests change.

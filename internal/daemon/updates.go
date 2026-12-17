@@ -96,7 +96,7 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 		return err
 	}
 	d.log.Printf("looked for updates: %d of mods, loader %s, game %s", len(found.Mods),
-		logs.Sanitize(cmp.Or(stepTo(found.Loader), "none")), logs.Sanitize(cmp.Or(hotfixOf(found.Hotfix), "none")))
+		logs.Sanitize(cmp.Or(stepTo(found.Loader), "none")), logs.Sanitize(cmp.Or(hotfixVersion(found.Hotfix), "none")))
 	return d.syncedLater(saved, "what the look for updates found")
 }
 
@@ -123,24 +123,14 @@ func (d *daemon) forgetUpdates(update func(*state.State)) error {
 // findUpdates finds the newer versions of the mods and of the loader for the game
 // installed, and the hotfix of the game with the mods it would turn off.
 func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
-	m, err := d.manifest()
-	if err != nil {
-		return state.Found{}, err
-	}
-	l, err := d.o.loaders.Get(m.Loader)
+	m, l, err := d.installed()
 	if err != nil {
 		return state.Found{}, err
 	}
 	found := state.Found{Game: m.GameVersion}
-	var jars []mods.Jar
-	if dir := l.AddonsDir(); dir != "" {
-		path := filepath.Join(d.p.ServerDir, dir)
-		if jars, found.Cut, err = mods.Scan(path); err != nil {
-			return found, cannotUse(path, err)
-		}
-		if found.Cut {
-			d.log.Printf("only the first %d jars of %s are looked at", mods.MaxJars, logs.Sanitize(path))
-		}
+	jars, cut, err := d.addons(l)
+	if found.Cut = cut; err != nil {
+		return found, err
 	}
 	r, newer, err := d.o.loaders.LoaderUpdate(ctx, l, m)
 	if err != nil {
@@ -149,19 +139,18 @@ func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
 	if newer {
 		found.Loader = &state.Step{From: m.LoaderVersion, To: r.Build}
 	}
-	offered, err := l.Versions(ctx, loader.Stable)
+	hotfix, err := hotfixOf(ctx, l, m)
 	if err != nil {
 		return found, err
 	}
-	hotfix, ok := loader.Hotfix(m.GameVersion, offered)
-	if ok {
+	if hotfix != "" {
 		found.Hotfix = &state.Hotfix{Version: hotfix}
 	}
 	if len(jars) == 0 {
 		return found, nil
 	}
 	games := []string{m.GameVersion}
-	if ok {
+	if hotfix != "" {
 		games = append(games, hotfix)
 	}
 	ins, err := d.modInputs(ctx, m, jars, games)
@@ -169,19 +158,66 @@ func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
 		return found, err
 	}
 	now := mods.Build(ins[0])
-	for _, u := range now.Updates {
-		found.Mods = append(found.Mods, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: u.FromNumber, To: u.ToNumber,
-			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled})
-	}
-	found.Unchecked = unchecked(ins[0], now.Unchecked)
-	if ok {
+	found.Mods, found.Unchecked = modUpdates(now), unchecked(ins[0], now.Unchecked)
+	if hotfix != "" {
 		then := mods.Build(ins[1])
-		for _, o := range then.Off {
-			found.Hotfix.Missing = append(found.Hotfix.Missing, state.Jar{File: o.File, Name: o.Name, Why: string(o.Why), Needs: o.Needs})
-		}
-		found.Hotfix.Unchecked = unchecked(ins[1], then.Unchecked)
+		found.Hotfix.Missing, found.Hotfix.Unchecked = offJars(then.Off), unchecked(ins[1], then.Unchecked)
 	}
 	return found, nil
+}
+
+// installed is the manifest of the server and its loader.
+func (d *daemon) installed() (instance.Manifest, loader.Loader, error) {
+	m, err := d.manifest()
+	if err != nil {
+		return m, nil, err
+	}
+	l, err := d.o.loaders.Get(m.Loader)
+	return m, l, err
+}
+
+// addons reads the jars of the folder of mods or plugins of l, and says in the log when
+// it has more than are read.
+func (d *daemon) addons(l loader.Loader) (jars []mods.Jar, cut bool, err error) {
+	dir := l.AddonsDir()
+	if dir == "" {
+		return nil, false, nil
+	}
+	path := filepath.Join(d.p.ServerDir, dir)
+	if jars, cut, err = mods.Scan(path); err != nil {
+		return nil, false, cannotUse(path, err)
+	}
+	if cut {
+		d.log.Printf("only the first %d jars of %s are looked at", mods.MaxJars, logs.Sanitize(path))
+	}
+	return jars, cut, nil
+}
+
+// hotfixOf is the hotfix of the game of m that l offers now, or "".
+func hotfixOf(ctx context.Context, l loader.Loader, m instance.Manifest) (string, error) {
+	offered, err := l.Versions(ctx, loader.Stable)
+	if err != nil {
+		return "", err
+	}
+	hotfix, _ := loader.Hotfix(m.GameVersion, offered)
+	return hotfix, nil
+}
+
+func modUpdates(p mods.Plan) []state.ModUpdate {
+	var out []state.ModUpdate
+	for _, u := range p.Updates {
+		out = append(out, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: u.FromNumber, To: u.ToNumber,
+			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled})
+	}
+	return out
+}
+
+func offJars(off []mods.Off) []state.Jar {
+	var out []state.Jar
+	for _, o := range off {
+		out = append(out, state.Jar{File: o.File, Name: o.Name, Why: string(o.Why), Needs: o.Needs})
+	}
+	return out
 }
 
 // modInputs asks Modrinth what plans of jars for each of games are made of, the first
@@ -267,7 +303,7 @@ func updatesBrief(u state.Updates) *api.UpdatesBrief {
 	}
 	b := &api.UpdatesBrief{Checked: u.Checked}
 	if f := u.Found; f != nil {
-		b.Mods, b.Loader, b.Hotfix = len(f.Mods), stepTo(f.Loader), hotfixOf(f.Hotfix)
+		b.Mods, b.Loader, b.Hotfix = len(f.Mods), stepTo(f.Loader), hotfixVersion(f.Hotfix)
 	}
 	return b
 }
@@ -279,7 +315,7 @@ func stepTo(s *state.Step) string {
 	return s.To
 }
 
-func hotfixOf(h *state.Hotfix) string {
+func hotfixVersion(h *state.Hotfix) string {
 	if h == nil {
 		return ""
 	}

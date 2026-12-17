@@ -56,10 +56,11 @@ func (m *machine) addMods(jars map[string][]byte) {
 }
 
 // withUpdates is a stopped Fabric 26.3 server with loader 0.20.1 and the mods
-// lithium, easyauth and own.jar, for which Modrinth has versions.
+// lithium, easyauth and own.jar, for which Modrinth has versions, on a machine with Java 25.
 func withUpdates(t *testing.T, versions ...modrinthtest.Version) (*machine, *running, *modrinthtest.Server) {
 	m := newMachine(t)
 	s := m.modrinth(versions...)
+	m.o.findJava = onlyJava25
 	r := m.stoppedServer()
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar, "own.jar": modrinthtest.FabricJar("own", "1")})
 	return m, r, s

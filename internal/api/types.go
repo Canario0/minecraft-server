@@ -351,6 +351,34 @@ type Updates struct {
 	Held       []i18n.Message `json:"held,omitempty"`    // why the automatic apply waits
 }
 
+// ChangePlan is what an update or a change of the game version would do, checked
+// before anything is stopped. Nothing is downloaded to learn it.
+type ChangePlan struct {
+	Kind       string            `json:"kind"` // "update" or "upgrade"
+	From       string            `json:"from"` // game versions; equal when it stays
+	To         string            `json:"to"`
+	Loader     string            `json:"loader"`
+	LoaderFrom string            `json:"loader_from,omitempty"`
+	LoaderTo   string            `json:"loader_to,omitempty"`
+	Mods       []state.ModUpdate `json:"mods,omitempty"`
+	Off        []state.Jar       `json:"off,omitempty"`       // active jars that it turns off
+	Unchecked  []state.Jar       `json:"unchecked,omitempty"` // jars that stay as they are
+	Conflicts  []string          `json:"conflicts,omitempty"` // installed mods that a new version says it breaks
+	Cut        bool              `json:"cut,omitempty"`       // a folder had more jars than were looked at
+	Hotfix     *state.Hotfix     `json:"hotfix,omitempty"`    // update only: what ApplyRequest.Game may name
+	Down       bool              `json:"down,omitempty"`      // to an older game version, or from one not listed
+	Unstable   bool              `json:"unstable,omitempty"`
+	// FailedBefore is when the same game, loader and mods did not start before.
+	FailedBefore bool           `json:"failed_before,omitempty"`
+	JavaMajor    int            `json:"java_major"`
+	JavaFound    bool           `json:"java_found"`
+	JavaHint     string         `json:"java_hint,omitempty"` // the command that installs that Java, when it is missing
+	Confirm      string         `json:"confirm,omitempty"`   // upgrade: the version to type
+	Players      *Players       `json:"players,omitempty"`
+	Problems     []i18n.Message `json:"problems,omitempty"` // why it cannot begin
+	Free         *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room
+}
+
 // UpdatesBrief is what the status says of the updates found.
 type UpdatesBrief struct {
 	Mods    int       `json:"mods,omitempty"`

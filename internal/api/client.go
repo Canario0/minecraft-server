@@ -265,6 +265,32 @@ func (c *Client) CheckUpdates(ctx context.Context) (Updates, error) {
 	return u, err
 }
 
+// UpdatePlan is what applying the updates would do, with the hotfix if asked and its
+// missing mods turned off if disableMissing.
+func (c *Client) UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (ChangePlan, error) {
+	v := url.Values{}
+	if hotfix {
+		v.Set("hotfix", "1")
+	}
+	if disableMissing {
+		v.Set("disable_missing", "1")
+	}
+	var p ChangePlan
+	err := c.call(ctx, http.MethodGet, "/v1/updates/plan?"+v.Encode(), nil, &p)
+	return p, err
+}
+
+// UpgradePlan is what changing the game to version would do.
+func (c *Client) UpgradePlan(ctx context.Context, version string, unstable bool) (ChangePlan, error) {
+	v := url.Values{"version": {version}}
+	if unstable {
+		v.Set("unstable", "1")
+	}
+	var p ChangePlan
+	err := c.call(ctx, http.MethodGet, "/v1/upgrade/plan?"+v.Encode(), nil, &p)
+	return p, err
+}
+
 func (c *Client) RestorePlan(ctx context.Context, id string) (RestorePlan, error) {
 	var p RestorePlan
 	err := c.call(ctx, http.MethodGet, "/v1/backups/restore?"+url.Values{"id": {id}}.Encode(), nil, &p)
