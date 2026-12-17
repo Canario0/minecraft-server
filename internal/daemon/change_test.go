@@ -3,6 +3,8 @@ package daemon
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -928,6 +930,9 @@ func TestUpgradeNeedsTheTypedVersion(t *testing.T) {
 	for _, typed := range []string{"", "yes", "26.2 "} {
 		_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: typed})
 		wantKey(t, err, "update.confirm_version")
+		if e, ok := errors.AsType[*api.Error](err); !ok || e.Code != http.StatusBadRequest {
+			t.Errorf("%#v", err)
+		}
 	}
 	if !reflect.DeepEqual(tree(t, m.p.ServerDir), server) {
 		t.Error("the server changed")
@@ -1075,6 +1080,7 @@ func TestSettleChangeOnce(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	r.free()
+	must(t, r.d.sup.WaitForHook(t.Context()))
 	must(t, os.MkdirAll(r.d.changeWork("x"), 0o700))
 	must(t, r.d.state.Update(func(s *state.State) {
 		s.Change = &state.Change{ID: "x", Kind: opUpdate, Phase: "confirmed", From: "26.3", To: "26.3"}
@@ -1088,23 +1094,80 @@ func TestSettleChangeOnce(t *testing.T) {
 	m.changed()
 }
 
-// A change whose save failed after it was confirmed is settled before the next plan.
-func TestUnsavedChangeIsSettledLater(t *testing.T) {
-	t.Parallel()
+// confirmedServer is a running server with a change that is confirmed and not yet saved.
+func confirmedServer(t *testing.T) (*machine, *running) {
 	m := newMachine(t)
+	m.modrinth()
+	m.o.findJava = onlyJava25
 	m.install()
 	r := m.boot()
 	r.until("running")
 	r.free()
+	must(t, r.d.sup.WaitForHook(t.Context())) // its start, before there was a change, is told
 	must(t, r.d.state.Update(func(s *state.State) {
 		s.Change = &state.Change{ID: "x", Kind: opUpdate, Phase: "confirmed", From: "26.3", To: "26.3"}
 	}))
+	return m, r
+}
+
+// A change whose save failed after it was confirmed does not hold up a plan, which
+// changes nothing, and is settled by the next change.
+func TestUnsavedChangeIsSettledLater(t *testing.T) {
+	t.Parallel()
+	m, r := confirmedServer(t)
 	p, err := r.UpdatePlan(t.Context(), false, false)
 	must(t, err)
-	if slices.Contains(problemKeys(p.Problems), "update.unfinished") {
-		t.Errorf("problems %+v", p.Problems)
+	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.nothing"}) {
+		t.Errorf("problems %q", got)
 	}
+	if c := m.state().Get().Change; c == nil || len(m.told()) != 0 {
+		t.Errorf("the plan settled it: %+v, told %+v", c, m.told())
+	}
+	_, err = r.apply(api.ApplyRequest{})
+	wantKey(t, err, "update.nothing")
 	m.changed()
+}
+
+// A settle that cannot have the console during a backup leaves a person's commands refused.
+func TestSettleKeepsTheBackupsRefusal(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.saveWait = 50 * time.Millisecond
+	m.install()
+	r := m.boot()
+	r.until("running")
+	r.free()
+	must(t, r.d.sup.WaitForHook(t.Context())) // its start, before there was a change, is told
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Change = &state.Change{ID: "x", Kind: opUpdate, Phase: "confirmed", From: "26.3", To: "26.3"}
+	}))
+	must(t, r.d.holdConsole(t.Context(), time.Second)) // a backup
+	r.d.settleChange()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := r.d.Command(ctx, "ana", "list")
+	r.d.letConsole()
+	wantKey(t, err, "daemon.busy_backup")
+	if c := m.state().Get().Change; c == nil {
+		t.Error("settled without saving")
+	}
+}
+
+// Only a change that has started lets Minecraft start on the world of before.
+func TestWorldFrom(t *testing.T) {
+	t.Parallel()
+	r := newMachine(t).boot()
+	for phase, want := range map[string]string{"": "", "preparing": "", "replacing": "", "starting": "26.3", "confirmed": "26.3", "stuck": ""} {
+		must(t, r.d.state.Update(func(s *state.State) {
+			s.Change = nil
+			if phase != "" {
+				s.Change = &state.Change{ID: "x", Phase: phase, From: "26.3", To: "26.4"}
+			}
+		}))
+		if got := r.d.worldFrom(); got != want {
+			t.Errorf("%q: %q, want %q", phase, got, want)
+		}
+	}
 }
 
 // A confirmed change is settled once Minecraft runs.

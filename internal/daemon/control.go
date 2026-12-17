@@ -366,7 +366,7 @@ func (d *daemon) useConsole(ctx context.Context, person bool) error {
 // holdConsole locks the console for a backup alone, waiting at most wait. Until
 // letConsole, a person's command is refused.
 func (d *daemon) holdConsole(ctx context.Context, wait time.Duration) error {
-	d.backingUp.Store(true)
+	mine := d.backingUp.CompareAndSwap(false, true) // another holder's refusal stays
 	end := time.Now().Add(wait)
 	err := trylock.Wait(ctx, d.console.TryLock, func() error {
 		switch {
@@ -377,7 +377,7 @@ func (d *daemon) holdConsole(ctx context.Context, wait time.Duration) error {
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && mine {
 		d.backingUp.Store(false)
 	}
 	return err

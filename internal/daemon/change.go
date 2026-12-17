@@ -54,14 +54,13 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable, disa
 
 // planning is planChange; with anyHotfix, an update takes the hotfix found now, if any.
 func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unstable, disableMissing bool) (job changeJob, plan api.ChangePlan, problems []error, err error) {
-	d.settleChange() // one whose save failed
 	m, l, err := d.installed()
 	if err != nil {
 		return job, plan, nil, err
 	}
 	plan = api.ChangePlan{Kind: kind, From: m.GameVersion, To: m.GameVersion, Loader: m.Loader, LoaderFrom: m.LoaderVersion, LoaderTo: m.LoaderVersion}
 	job.kind, job.from, job.installed = kind, m.GameVersion, m
-	if d.state.Get().Change != nil {
+	if c := d.state.Get().Change; c != nil && c.Phase != changeConfirmed { // a confirmed one is settled first
 		problems = append(problems, api.Fail(http.StatusConflict, "update.unfinished"))
 	}
 	if err := d.unfinishedRestore(); err != nil {
@@ -312,6 +311,7 @@ func (d *daemon) ApplyUpdates(ctx context.Context, user string, r api.ApplyReque
 	if err != nil {
 		return err
 	}
+	d.settleChange() // one whose save failed
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, _, problems, err := d.planChange(op.ctx, opUpdate, r.Game, false, r.DisableMissing)
 	if err = d.checked(op, problems, err); err != nil {
@@ -326,12 +326,13 @@ func (d *daemon) ApplyUpdates(ctx context.Context, user string, r api.ApplyReque
 // the client leaves. Going down, the world stays as it is, and the progress warns of it.
 func (d *daemon) Upgrade(ctx context.Context, user string, r api.UpgradeRequest, on func(api.Progress)) error {
 	if r.Confirm != r.Version { // the game version never changes by itself
-		return api.Fail(http.StatusConflict, "update.confirm_version", r.Version)
+		return api.Fail(http.StatusBadRequest, "update.confirm_version", r.Version)
 	}
 	op, err := d.ops.begin(opUpgrade, asker{user: user, id: r.ID})
 	if err != nil {
 		return err
 	}
+	d.settleChange()
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, plan, problems, err := d.planChange(op.ctx, opUpgrade, r.Version, r.Unstable, false)
 	if err = d.checked(op, problems, err); err != nil {
