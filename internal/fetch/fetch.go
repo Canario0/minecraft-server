@@ -301,3 +301,14 @@ func fail(key string, args ...string) error { return i18n.NewError(nil, key, arg
 func ioErr(path string, err error) error {
 	return i18n.NewError(err, "fetch.io", path, i18n.Reason(err))
 }
+
+// Status returns the HTTP status of a response other than 200 that made err, or
+// 0 if err is not one.
+func Status(err error) int {
+	var e *i18n.Error
+	if !errors.As(err, &e) || e.Msg.Key != "fetch.http_status" || len(e.Msg.Args) != 2 {
+		return 0
+	}
+	code, _ := strconv.Atoi(e.Msg.Args[1])
+	return code
+}

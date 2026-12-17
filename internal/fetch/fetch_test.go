@@ -154,3 +154,22 @@ func TestPostJSONRefusesPlainHTTP(t *testing.T) {
 		t.Errorf("got %+v", m)
 	}
 }
+
+func TestStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gone" {
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{}
+	_, err := c.Bytes(context.Background(), srv.URL+"/gone", 10)
+	if got := Status(err); got != http.StatusNotFound {
+		t.Errorf("Status = %d, want 404 (err %v)", got, err)
+	}
+	for _, err := range []error{nil, errors.New("x"), fail("fetch.timeout", srv.URL)} {
+		if got := Status(err); got != 0 {
+			t.Errorf("Status(%v) = %d, want 0", err, got)
+		}
+	}
+}
