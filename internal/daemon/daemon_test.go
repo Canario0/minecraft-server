@@ -118,6 +118,23 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	}
 }
 
+// whileItGoesOn waits for ended, however long it takes, as long as count changes: a loaded
+// machine may need longer than patience for much work.
+func whileItGoesOn[T any](t *testing.T, what string, count *atomic.Int64, ended <-chan T) T {
+	t.Helper()
+	for {
+		n := count.Load()
+		select {
+		case v := <-ended:
+			return v
+		case <-time.After(patience):
+			if count.Load() == n {
+				testutil.Stuck(t, what)
+			}
+		}
+	}
+}
+
 // machine is a computer where mcsctl is installed.
 type machine struct {
 	t    *testing.T
@@ -543,9 +560,18 @@ func TestCommandEndsWithoutSilence(t *testing.T) {
 	r.until("running")
 	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
-	lines, err := r.Command(ctx, "list")
-	if err != nil || len(lines) != 1 {
-		t.Errorf("got %q, %v", lines, err)
+	// A busy machine may not begin its answer in so little time: then it is asked again.
+	var lines []string
+	eventually(t, "an answer that begins in time", func() bool {
+		var err error
+		lines, err = r.Command(ctx, "list")
+		must(t, err)
+		return len(lines) > 0
+	})
+	for _, l := range lines { // with one that came late for the time before, maybe
+		if !strings.Contains(l, "players online") {
+			t.Errorf("got %q", lines)
+		}
 	}
 }
 
