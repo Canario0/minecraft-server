@@ -120,17 +120,16 @@ func offByChange(s state.State) []string {
 	return s.Updates.ByChange
 }
 
-// mayComeBack is list, jars that a change of the game turned off, without the mods that a
-// pending change wants off, whatever the copy: a plan turns on none but these.
+// mayComeBack is list, jars that a change of the game turned off, without the mods that have
+// a pending change, whatever it is and on whatever copy, as their owner has yet to decide: a
+// plan turns on none but these.
 func mayComeBack(list []string, pending []state.PendingChange, jars []mods.Jar, known map[string]state.KnownMod) []string {
 	for _, c := range pending {
-		if c.Action == string(mods.ActionDisable) {
-			j, ok := mods.Find(jars, c.File, c.SHA512)
-			if !ok {
-				j = mods.Jar{File: c.File, SHA512: c.SHA512, Disabled: strings.HasSuffix(c.File, ".disabled")}
-			}
-			list = turnedOff(list, basesOf(jars, j, c.Project, known))
+		j, ok := mods.Find(jars, c.File, c.SHA512)
+		if !ok {
+			j = mods.Jar{File: c.File, SHA512: c.SHA512, Disabled: strings.HasSuffix(c.File, ".disabled")}
 		}
+		list = turnedOff(list, basesOf(jars, j, c.Project, known))
 	}
 	return list
 }
@@ -245,13 +244,10 @@ func markPending(s *state.State, jars []mods.Jar, j mods.Jar, change state.Pendi
 			return "", "", api.Fail(http.StatusConflict, "mods.other_copy", change.Name, other.File)
 		}
 	}
-	keepsOff := change.Action == string(mods.ActionDisable) && turnedOffByChange(offByChange(*s), jars, j)
+	keepsOff := !same && change.Action == string(mods.ActionDisable) && turnedOffByChange(offByChange(*s), jars, j)
 	so := change.Action == string(mods.ActionEnable) && !j.Disabled || change.Action == string(mods.ActionDisable) && j.Disabled
 	switch {
 	case same && before.Action == change.Action:
-		if keepsOff {
-			did = modKeepOff
-		}
 	case same && so && before.Action != string(mods.ActionUpdate):
 		s.Pending = slices.Delete(s.Pending, at, at+1)
 		did = modDiscard

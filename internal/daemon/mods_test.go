@@ -289,32 +289,78 @@ func TestMarkingAndByChange(t *testing.T) {
 	}
 }
 
-// A mod marked to be off, which a change turns off meanwhile, comes back only if that mark
-// is discarded, and never once its owner says it of the one that is off.
-func TestPendingDisableHidesFromByChange(t *testing.T) {
+// Whatever its owner has marked on a mod that a change turned off, it does not come back
+// until they discard it.
+func TestPendingChangeHidesFromByChange(t *testing.T) {
 	t.Parallel()
-	m, r, _ := withUpdates(t, lithium1, lithium2)
-	must(t, r.mark(mods.ActionDisable, "lithium.jar"))
-	m.renameMod("lithium.jar", "lithium.jar.disabled")
-	r.byChange("lithium.jar")
-	back := func(want bool) {
-		t.Helper()
-		p, err := r.UpdatePlan(t.Context())
-		must(t, err)
-		if got := slices.ContainsFunc(p.Mods, func(u state.ModUpdate) bool { return u.Reenable }); got != want {
-			t.Errorf("comes back %v: %+v", got, p.Mods)
-		}
+	for _, action := range []mods.Action{mods.ActionDisable, mods.ActionRemove, mods.ActionEnable, mods.ActionUpdate} {
+		t.Run(string(action), func(t *testing.T) {
+			t.Parallel()
+			m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1, easyauth2, luckperms)
+			if action == mods.ActionDisable { // marked before the change turned it off
+				must(t, r.mark(action, "lithium.jar"))
+			}
+			m.renameMod("lithium.jar", "lithium.jar.disabled")
+			r.byChange("lithium.jar")
+			if action != mods.ActionDisable {
+				must(t, r.mark(action, "lithium.jar.disabled"))
+			}
+			back := func(want bool) {
+				t.Helper()
+				p, err := r.UpdatePlan(t.Context())
+				must(t, err)
+				if got := slices.ContainsFunc(p.Mods, func(u state.ModUpdate) bool { return u.Reenable }); got != want {
+					t.Errorf("comes back %v: %+v", got, p.Mods)
+				}
+			}
+			back(false)
+			_, err := r.apply(api.ApplyRequest{}) // of easyauth, and lithium stays off
+			must(t, err)
+			if slices.ContainsFunc(r.listed().Installed, func(i api.Mod) bool { return i.ID == "lithium" && !i.Disabled }) {
+				t.Errorf("turned on: %q", m.mods())
+			}
+			_, err = r.DiscardMods(t.Context(), api.DiscardRequest{All: true})
+			must(t, err)
+			back(true)
+		})
 	}
-	back(false)
-	pending := r.listed().Pending
-	_, err := r.DiscardMods(t.Context(), api.DiscardRequest{All: true})
-	must(t, err)
-	back(true)
-	must(t, r.d.state.Update(func(s *state.State) { s.Pending = pending }))
-	must(t, r.mark(mods.ActionDisable, "lithium.jar.disabled"))
-	_, err = r.DiscardMods(t.Context(), api.DiscardRequest{All: true})
-	must(t, err)
-	back(false)
+}
+
+// Marking the opposite of a pending change only takes that change off. The next disable, with
+// nothing pending, keeps the mod off.
+func TestMarkingTheOppositeKeepsByChange(t *testing.T) {
+	t.Parallel()
+	for _, action := range []mods.Action{mods.ActionEnable, mods.ActionRemove, mods.ActionDisable} {
+		t.Run(string(action), func(t *testing.T) {
+			t.Parallel()
+			m, r, _ := withUpdates(t, lithium1)
+			if action == mods.ActionDisable {
+				must(t, r.mark(action, "lithium.jar"))
+			}
+			m.renameMod("lithium.jar", "lithium.jar.disabled")
+			r.byChange("lithium.jar")
+			wantOff := func(want ...string) {
+				t.Helper()
+				if got := r.d.state.Get().Updates.ByChange; !slices.Equal(got, want) {
+					t.Errorf("by change %q, want %q", got, want)
+				}
+			}
+			if action == mods.ActionDisable { // the same again changes nothing
+				must(t, r.mark(mods.ActionDisable, "lithium.jar.disabled"))
+				r.wantPending("disable lithium.jar")
+				_, err := r.DiscardMods(t.Context(), api.DiscardRequest{All: true})
+				must(t, err)
+			} else {
+				must(t, r.mark(action, "lithium.jar.disabled"))
+				must(t, r.mark(mods.ActionDisable, "lithium.jar.disabled"))
+			}
+			r.wantPending()
+			wantOff("lithium.jar")
+			must(t, r.mark(mods.ActionDisable, "lithium.jar.disabled"))
+			r.wantPending()
+			wantOff()
+		})
+	}
 }
 
 func TestMayComeBack(t *testing.T) {
@@ -325,7 +371,7 @@ func TestMayComeBack(t *testing.T) {
 	for want, pending := range map[string]state.PendingChange{
 		"b.jar":           {Action: "disable", File: "a.jar", SHA512: "a1"}, // every copy
 		"a-old.jar":       {Action: "disable", File: "b.jar.disabled", SHA512: "b"},
-		"a-old.jar b.jar": {Action: "remove", File: "b.jar.disabled", SHA512: "b"},
+		"a-old.jar b.jar": {Action: "disable", File: "c.jar", SHA512: "c"},
 	} {
 		if got := strings.Join(mayComeBack(list, []state.PendingChange{pending}, jars, known), " "); got != want {
 			t.Errorf("%+v: %q, want %q", pending, got, want)

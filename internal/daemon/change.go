@@ -747,9 +747,13 @@ func moveNew(from, to string) error {
 	return nil
 }
 
-// byChange is list without the jars that p enables again and with those it turns off.
+// byChange is list without the jars that p enables again, with those it turns off, and with
+// the new names of those that it updates and leaves off.
 func byChange(list []string, p mods.Plan) []string {
 	for _, u := range p.Updates {
+		if i := slices.Index(list, strings.TrimSuffix(u.Jar, ".disabled")); i >= 0 && u.Disabled {
+			list[i] = u.To.Name
+		}
 		if u.Reenable {
 			list = slices.DeleteFunc(list, func(f string) bool { return f == strings.TrimSuffix(u.Jar, ".disabled") })
 		}
