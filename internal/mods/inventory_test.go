@@ -102,6 +102,29 @@ dependencies:
 	}
 }
 
+// What a jar says of itself is kept short, and still matches what others say of it.
+func TestScanClipsWhatAJarSays(t *testing.T) {
+	dir, long := t.TempDir(), strings.Repeat("a", 100<<10)
+	for file, data := range map[string][]byte{"a.jar": modrinthtest.PluginJar(long, long), "b.jar": modrinthtest.PluginJar("b", "1", long)} {
+		if err := os.WriteFile(filepath.Join(dir, file), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jars, _, err := mods.Scan(dir)
+	if err != nil || len(jars) != 2 {
+		t.Fatalf("%d jars, %v", len(jars), err)
+	}
+	a, b := jars[0].Meta, jars[1].Meta
+	for _, s := range append([]string{a.ID, a.Name, a.Version}, b.Depends...) {
+		if len(s) == 0 || len(s) > 200 {
+			t.Errorf("%d bytes", len(s))
+		}
+	}
+	if len(b.Depends) != 1 || b.Depends[0] != a.ID {
+		t.Errorf("b does not depend on a")
+	}
+}
+
 func TestScanKeepsTheFirstJars(t *testing.T) {
 	dir := t.TempDir()
 	for i := range mods.MaxJars {

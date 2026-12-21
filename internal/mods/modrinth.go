@@ -277,9 +277,10 @@ func (c *Client) Download(ctx context.Context, f File, path string) error {
 	}
 	// It is downloaded into a folder of its own and linked into place, which
 	// never replaces a file, so a failure removes only what this call made.
+	ioErr := func(err error) error { return i18n.NewError(err, "fetch.io", path, i18n.Reason(err)) }
 	tmp, err := os.MkdirTemp(filepath.Dir(path), ".download-")
 	if err != nil {
-		return i18n.NewError(err, "fetch.io", path, i18n.Reason(err))
+		return ioErr(err)
 	}
 	defer os.RemoveAll(tmp)
 	part := filepath.Join(tmp, f.Name)
@@ -287,7 +288,7 @@ func (c *Client) Download(ctx context.Context, f File, path string) error {
 		return err
 	}
 	if err := os.Link(part, path); err != nil {
-		return i18n.NewError(err, "fetch.io", path, i18n.Reason(err))
+		return ioErr(err)
 	}
 	return nil
 }

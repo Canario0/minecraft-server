@@ -19,6 +19,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 const (
@@ -31,6 +32,8 @@ const (
 	// maxDirectory is how much zip.NewReader may read: it keeps every entry it finds,
 	// reading until a bad one whatever count the jar declares.
 	maxDirectory = 8 << 20
+	// maxText is how many bytes are kept of each name, id and version in a jar.
+	maxText = 200
 )
 
 // Jar is a mod or plugin file and what it says of itself.
@@ -108,7 +111,7 @@ func read(dir string, e fs.DirEntry, disabled bool) Jar {
 	r := &budget{r: whole, left: maxDirectory}
 	if z, err := zip.NewReader(r, j.Size); err == nil {
 		r.left = math.MaxInt64 // entries are bounded by maxEntry
-		j.Meta = meta(z)
+		j.Meta = clipped(meta(z))
 	}
 	return j
 }
@@ -150,6 +153,19 @@ func meta(z *zip.Reader) Meta {
 		}
 	}
 	return Meta{}
+}
+
+// clipped is m with each text cut to maxText, ids alike, so that they still match.
+func clipped(m Meta) Meta {
+	for _, s := range []*string{&m.ID, &m.Name, &m.Version} {
+		*s = i18n.Clip(*s, maxText)
+	}
+	for _, list := range [][]string{m.Depends, m.Provides} {
+		for i, s := range list {
+			list[i] = i18n.Clip(s, maxText)
+		}
+	}
+	return m
 }
 
 // entry is the content of f, or nil if it is larger than maxEntry or unreadable.
