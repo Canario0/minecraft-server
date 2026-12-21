@@ -379,7 +379,7 @@ type ChangePlan struct {
 	Cut        bool              `json:"cut,omitempty"`       // a folder had more jars than were looked at
 	Down       bool              `json:"down,omitempty"`      // to an older game version, or from one not listed
 	Unstable   bool              `json:"unstable,omitempty"`
-	// FailedBefore is when the same game, loader and mods did not start before.
+	// FailedBefore is when the same game, loader and mods failed before.
 	FailedBefore bool           `json:"failed_before,omitempty"`
 	JavaMajor    int            `json:"java_major"`
 	JavaFound    bool           `json:"java_found"`

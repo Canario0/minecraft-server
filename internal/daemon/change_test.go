@@ -1324,8 +1324,8 @@ func TestMoveNeedsOnlyTheFolder(t *testing.T) {
 	}
 }
 
-// A combination that Minecraft was never started with is undone, but did not fail to start.
-func TestNotTriedIsNotFailed(t *testing.T) {
+// A combination that fails before Minecraft is started with it counts as failed too.
+func TestFailedBeforeTheStart(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.modrinth(lithium1, lithium2, easyauth1)
@@ -1344,10 +1344,10 @@ func TestNotTriedIsNotFailed(t *testing.T) {
 	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar", "lithium.jar"}) {
 		t.Errorf("mods %q", got)
 	}
-	if got := m.state().Get().Updates.Failed; len(got) != 0 {
+	if got := m.state().Get().Updates.Failed; len(got) != 1 {
 		t.Errorf("failed %q", got)
 	}
-	if p, err := r.UpdatePlan(t.Context()); err != nil || p.FailedBefore {
+	if p, err := r.UpdatePlan(t.Context()); err != nil || !p.FailedBefore {
 		t.Errorf("%+v, %v", p, err)
 	}
 	m.changed()

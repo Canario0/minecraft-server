@@ -425,12 +425,11 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		return again(err)
 	}
 	// From here on, a failure puts the backup back.
-	launched := false
 	undo := func(err error) (api.Progress, error) {
 		if errors.Is(err, errCut) {
 			return api.Progress{}, err
 		}
-		return d.rollback(op, c, err, launched, emit)
+		return d.rollback(op, c, err, emit)
 	}
 	d.ops.progress(op, api.StepReplacing, 0, 0)
 	step("update.replacing")
@@ -448,7 +447,6 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if err := d.ignite(op); err != nil {
 		return undo(err)
 	}
-	launched = true
 	if d.cut("change:starting") {
 		return api.Progress{}, errCut
 	}

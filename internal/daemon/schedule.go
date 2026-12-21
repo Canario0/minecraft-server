@@ -256,7 +256,7 @@ func heldBy(plan api.ChangePlan, problems []error) []i18n.Message {
 		if m.Dependency {
 			deps = append(deps, m.Name)
 		}
-		if m.Older {
+		if m.Older && !m.Disabled {
 			older = append(older, m.Name)
 		}
 	}

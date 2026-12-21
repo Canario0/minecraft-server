@@ -1088,6 +1088,16 @@ func TestShortCheckEveryIsRaised(t *testing.T) {
 	if !strings.Contains(m.logged(), "updates.check_every in") {
 		t.Error("not in the log")
 	}
+	// The value shown is that of the file, so that 1h is a change that can be saved.
+	st, err := r.d.Settings()
+	must(t, err)
+	if i := slices.IndexFunc(st.Items, func(s api.Setting) bool { return s.Key == "updates.check_every" }); st.Items[i].Value != "30m" {
+		t.Errorf("shown as %s", st.Items[i].Value)
+	}
+	must(t, r.d.SetSettings("ana", api.SettingsChanges{Values: map[string]string{"updates.check_every": "1h"}, Config: st.Config}))
+	if got := r.status().Warnings; slices.ContainsFunc(got, func(w i18n.Message) bool { return w.Key == "config.raised" }) {
+		t.Errorf("warnings %+v", got)
+	}
 }
 
 // With the defaults in use because the file cannot be read, no backup goes for a
