@@ -682,6 +682,9 @@ func (d *daemon) placed(r state.Restore) error {
 		movePending(s, movedByRestore(*s, now, old))
 		if s.ModsBefore != nil {
 			gone, s.ModsBefore, s.NoUndo = s.ModsBefore.ID, nil, opRestore
+			if undone != nil && undone.Phase == changeRestoring && undone.Kind != opMods { // its own backup, put back
+				s.NoUndo = "failed_" + undone.Kind
+			}
 		}
 	})
 	if err != nil {

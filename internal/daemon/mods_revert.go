@@ -148,6 +148,9 @@ func (d *daemon) whyNoRevert(st state.State, addons string, jars []mods.Jar) err
 	if b == nil {
 		return noUndo(st.NoUndo)
 	}
+	if op := d.ops.current(); changesFiles(op) {
+		return api.Fail(http.StatusConflict, "daemon.busy_"+op)
+	}
 	if p := d.unfinished(); len(p) > 0 {
 		return p[0]
 	}
@@ -192,9 +195,11 @@ func (d *daemon) keptJars(b *state.ModsBefore, addons string) []mods.Jar {
 func (d *daemon) revertable(addons string, jars, kept []mods.Jar, moves []state.Move) error {
 	left, taken := map[string]bool{}, map[string]bool{}
 	for _, m := range moves {
-		list, key := kept, "mods.revert_lost"
+		list, key := kept, "mods.revert_changed"
 		if filepath.Dir(m.From) == addons {
-			list, key = jars, "mods.revert_changed"
+			list = jars
+		} else if missing(filepath.Join(d.p.ServerDir, m.From)) {
+			key = "mods.revert_lost"
 		}
 		if !d.isThere(m, list) {
 			return api.Fail(http.StatusConflict, key, filepath.Base(m.From))

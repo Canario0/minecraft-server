@@ -466,7 +466,7 @@ type ModsPlan struct {
 	Broken    []ModConflict         `json:"broken,omitempty"`    // mods that do not go together
 	Missing   []ModConflict         `json:"missing,omitempty"`   // mods that lack another
 	MayHave   []string              `json:"may_have,omitempty"`  // jars that cannot be read whole and may have what is lacked
-	Stale     []StaleChange         `json:"stale,omitempty"`     // they cannot be done, and nothing is applied until they go
+	Stale     []StaleChange         `json:"stale,omitempty"`     // they cannot be done: they block the plan of the list until they go, not that of an undo, which only names them
 	Done      []state.PendingChange `json:"done,omitempty"`      // they are so already
 	Cut       bool                  `json:"cut,omitempty"`       // as Mods.Cut
 	Offline   bool                  `json:"offline,omitempty"`   // Modrinth did not answer: it is made with the jars and what the last look found
@@ -593,7 +593,6 @@ type ApplyRequest struct {
 	Plan string `json:"plan,omitempty"`
 }
 
-// ApplyModsRequest applies the pending changes to mods.
 // ApplyModsRequest applies the pending changes, or undoes the last ones applied.
 type ApplyModsRequest struct {
 	ID   string `json:"id,omitempty"`  // of the operation, as StopOptions.ID

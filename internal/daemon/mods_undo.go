@@ -206,7 +206,11 @@ func (d *daemon) stick(c state.Change, err error) i18n.Message {
 }
 
 func (d *daemon) stuckMods(c state.Change) i18n.Message {
-	return i18n.Message{Key: "mods.stuck", Args: []string{i18n.Embed(c.Reason...), d.changeWork(c.ID), filepath.Clean(d.p.ServerDir)}}
+	args := []string{i18n.Embed(c.Reason...), d.changeWork(c.ID), filepath.Clean(d.p.ServerDir)}
+	if c.Reverts != "" { // the mods that came back are the only copy of the set of before
+		return i18n.Message{Key: "mods.stuck_revert", Args: append(args, d.changeWork(c.Reverts))}
+	}
+	return i18n.Message{Key: "mods.stuck", Args: args}
 }
 
 // changeNow is the change in saved, as this service knows it.

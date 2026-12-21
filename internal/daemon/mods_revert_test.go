@@ -12,6 +12,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -267,6 +268,9 @@ func TestRevertRefused(t *testing.T) {
 		"in the way": {func(m *machine) {
 			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mods", "gone.jar"), []byte("mine"), 0o644))
 		}, []string{"mods.name_taken"}},
+		"a kept one changed": {func(m *machine) {
+			must(t, os.WriteFile(filepath.Join(m.works()[0], "old", "mods", "lithium.jar"), []byte("mine"), 0o644))
+		}, []string{"mods.revert_changed"}},
 		"a kept one gone": {func(m *machine) {
 			must(t, os.Remove(filepath.Join(m.works()[0], "old", "mods", "lithium.jar")))
 		}, []string{"mods.revert_lost"}},
@@ -455,4 +459,84 @@ func TestRevertOnAFullDisk(t *testing.T) {
 	_, err = r.revert(api.ApplyModsRequest{Plan: p.ID, Backup: &no})
 	must(t, err)
 	sameView(t, m.modsView(), before)
+}
+
+// A stuck undo says which jars are the kept ones of before, and how to keep them.
+func TestStuckRevert(t *testing.T) {
+	t.Parallel()
+	var armed atomic.Bool
+	var m *machine
+	m = markable(t, func(step string) bool {
+		if armed.Load() && step == "change:replaced" {
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte("FAKE_MODE=crash-early\n"), 0o644))
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mods", "LiTh0002.jar"), []byte("mine"), 0o644))
+		}
+		return false
+	})
+	r := m.stoppedServer()
+	applied(t, m, r)
+	kept := m.works()[0]
+	armed.Store(true)
+	_, err := r.revert(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.stuck_revert")
+	st := r.status()
+	i := slices.IndexFunc(st.Warnings, func(w i18n.Message) bool { return w.Key == "mods.stuck_revert" })
+	if i < 0 || !slices.Contains(st.Warnings[i].Args, kept) {
+		t.Errorf("warnings %+v, kept %s", st.Warnings, kept)
+	}
+}
+
+// While an apply runs, the list says so, not that one was cut short.
+func TestNoRevertWhileItApplies(t *testing.T) {
+	t.Parallel()
+	var r *running
+	var seen []string
+	var armed atomic.Bool
+	m := markable(t, func(step string) bool {
+		if armed.Load() && step == "change:replacing:1" {
+			l, err := r.Mods(t.Context())
+			must(t, err)
+			seen = problemKeys(l.NoUndo)
+		}
+		return false
+	})
+	r = m.stoppedServer()
+	applied(t, m, r)
+	must(t, r.mark(mods.ActionDisable, "stays.jar"))
+	armed.Store(true)
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	if !slices.Equal(seen, []string{"daemon.busy_mods"}) {
+		t.Errorf("no undo %q", seen)
+	}
+}
+
+// An update that fails and is put back by its own backup ends the undo with its own reason.
+func TestNoRevertAfterAFailedUpdate(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	m.world("a")
+	must(t, r.mark(mods.ActionDisable, "own.jar"))
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	env := filepath.Join(m.p.ServerDir, "fake.env")
+	r.d.o.cut = func(step string) bool {
+		switch step {
+		case "change:replaced":
+			must(t, os.WriteFile(env, []byte("FAKE_MODE=crash-early\n"), 0o644))
+		case "starting":
+			os.Remove(env)
+		}
+		return false
+	}
+	if _, err := r.apply(api.ApplyRequest{}); err == nil {
+		t.Fatal("it went well")
+	}
+	eventually(t, "it is settled", func() bool { return r.status().Operation == nil })
+	if st := m.state().Get(); st.ModsBefore != nil || st.NoUndo != "failed_"+opUpdate {
+		t.Errorf("state %s", jsonText(st))
+	}
+	if l := r.listed(); !slices.Equal(problemKeys(l.NoUndo), []string{"mods.no_undo_failed_update"}) {
+		t.Errorf("no undo %+v", l.NoUndo)
+	}
 }
