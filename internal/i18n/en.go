@@ -854,7 +854,7 @@ var en = map[string]string{
 	"update.failed":             "the change failed: %s",
 	"update.put_back":           "the server is back as it was before the change, from the backup %s",
 	"update.log_tail":           "The last lines of the log of Minecraft:\n%s",
-	"update.not_noted":          "a change of the server is in place and Minecraft started with it, but that could not be noted in %s; look at the room and the permissions there: it is tried again when the service starts",
+	"update.not_noted":          "a change of the server is in place and Minecraft started with it, but that could not be noted in %s; look at the room and the permissions there: it is tried again every minute while Minecraft runs. Until then, do not restart the service: it could undo the change",
 	"update.name_taken":         "%s cannot be turned off, because %s is there already; move or remove one of them",
 	"update.stuck":              "a change failed and was not undone: %[2]s. Put its backup %[1]s back with: mcsctl backup restore %[1]s. If that fails too, never extract it over the server: stop the service (sudo systemctl stop mcsctl); extract the backup into a new empty folder as %[7]s (sudo -u %[7]s mkdir %[4]s && sudo -u %[7]s tar -xzf %[3]s -C %[4]s); move the broken server aside and put the new folder in its place (sudo -u %[7]s mv -T %[5]s %[6]s && sudo -u %[7]s mv -T %[4]s %[5]s); the file %[8]s in it can be deleted; then start the service (sudo systemctl start mcsctl)",
 	"update.cut_short":          "the service ended before Minecraft started with it",

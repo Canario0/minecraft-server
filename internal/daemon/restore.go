@@ -597,12 +597,13 @@ func (d *daemon) moveIfThere(from, to string) (moved bool, err error) {
 func (d *daemon) placed(r state.Restore) error {
 	r.Phase = phaseStarting
 	// What was launched and asked for is of the server that went: the backup's
-	// server.properties stands as it is. So is a change that failed.
+	// server.properties stands as it is. So is a change that failed, or that
+	// could not be noted when it started.
 	var undone *state.Change
 	err := d.forgetUpdates(func(s *state.State) {
 		s.Restore, s.Launched, s.Requested = &r, nil, nil
 		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
-		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring) {
+		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting) {
 			undone, s.Change = c, nil
 		}
 	})

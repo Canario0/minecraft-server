@@ -854,7 +854,7 @@ var es = map[string]string{
 	"update.failed":             "el cambio falló: %s",
 	"update.put_back":           "el servidor vuelve a estar como antes del cambio, con el backup %s",
 	"update.log_tail":           "Las últimas líneas del log de Minecraft:\n%s",
-	"update.not_noted":          "un cambio del servidor está en su sitio y Minecraft arrancó con él, pero no se pudo apuntar en %s; mira el sitio libre y los permisos: se vuelve a intentar cuando arranque el servicio",
+	"update.not_noted":          "un cambio del servidor está en su sitio y Minecraft arrancó con él, pero no se pudo apuntar en %s; mira el sitio libre y los permisos: se vuelve a intentar cada minuto mientras Minecraft funcione. Hasta entonces no reinicies el servicio: podría deshacer el cambio",
 	"update.name_taken":         "%s no se puede desactivar, porque ya existe %s; mueve o borra uno de los dos",
 	"update.stuck":              "un cambio falló y no se ha deshecho: %[2]s. Vuelve a poner su backup %[1]s con: mcsctl backup restore %[1]s. Si eso también falla, nunca lo extraigas encima del servidor: para el servicio (sudo systemctl stop mcsctl); extrae el backup en una carpeta nueva vacía como %[7]s (sudo -u %[7]s mkdir %[4]s && sudo -u %[7]s tar -xzf %[3]s -C %[4]s); aparta el servidor roto y pon la carpeta nueva en su lugar (sudo -u %[7]s mv -T %[5]s %[6]s && sudo -u %[7]s mv -T %[4]s %[5]s); el fichero %[8]s de dentro se puede borrar; luego arranca el servicio (sudo systemctl start mcsctl)",
 	"update.cut_short":          "el servicio se paró antes de que Minecraft arrancara con él",

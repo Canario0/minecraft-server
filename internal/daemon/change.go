@@ -476,12 +476,15 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 // on. op is the change, or nil when the service finishes one that it found.
 func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 	c.Phase = changeConfirmed
-	e := d.event(d.o.now(), c.User, c.Kind, c.Backup)
+	e := state.Event{At: d.o.now(), User: c.User, Action: c.Kind, Detail: c.Backup}
 	var took time.Duration
 	if op != nil {
 		took = d.ops.took(op)
 	}
 	err := d.forgetUpdates(func(s *state.State) { // found for the files of before
+		if s.Change == nil || s.Change.ID != c.ID { // ended meanwhile
+			return
+		}
 		s.Change = c
 		s.Updates.ByChange = c.ByChange
 		s.Record(e)
@@ -492,7 +495,30 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
+	d.logEvent(c.User, c.Kind, c.Backup) // once it is saved, as it may be tried again
 	return nil
+}
+
+// unnoted is the change in saved that started but could not be noted, or nil: Minecraft
+// runs with its files, and no operation goes on (idle).
+func unnoted(saved state.State, phase supervisor.Phase, idle bool) *state.Change {
+	if c := saved.Change; c != nil && c.Phase == changeStarting && idle && phase == supervisor.Running {
+		return c
+	}
+	return nil
+}
+
+// noteStarted tries once to note a change that is unnoted: the next start of the service
+// may not find in latest.log that it started, and would undo it. The status says that it
+// fails, and not the log, at every look.
+func (d *daemon) noteStarted() {
+	idle := d.ops.current() == ""
+	c := unnoted(d.state.Get(), d.sup.Snapshot().Phase, idle)
+	if c == nil || d.confirmChange(c, nil) != nil {
+		return
+	}
+	d.log.Printf("the %s that could not be noted when it started is noted now", c.Kind)
+	d.background("change", d.settleChange)
 }
 
 // saveChange refuses when the journal cannot be synced: after a crash, it is what lets

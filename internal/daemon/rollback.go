@@ -156,15 +156,12 @@ func (d *daemon) stuck(c state.Change) i18n.Message {
 	}}
 }
 
-// changeWarnings say what to do with a change that is stuck, or that started, as Minecraft
-// runs and no operation goes on (idle), but could not be noted.
+// changeWarnings say what to do with a change that is stuck, or unnoted.
 func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool) []i18n.Message {
-	c := saved.Change
-	switch {
-	case c == nil:
-	case c.Phase == changeStuck:
+	if c := saved.Change; c != nil && c.Phase == changeStuck {
 		return []i18n.Message{d.stuck(*c)}
-	case c.Phase == changeStarting && idle && phase == supervisor.Running:
+	}
+	if unnoted(saved, phase, idle) != nil {
 		return []i18n.Message{{Key: "update.not_noted", Args: []string{statePath(d.p)}}}
 	}
 	return nil

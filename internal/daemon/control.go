@@ -59,12 +59,16 @@ func (d *daemon) recordAll(user, action string, details []string) {
 
 // event is what record saves, and leaves in the log.
 func (d *daemon) event(at time.Time, user, action, detail string) state.Event {
+	d.logEvent(user, action, detail)
+	return state.Event{At: at, User: user, Action: action, Detail: i18n.Clip(detail, maxDetail)}
+}
+
+func (d *daemon) logEvent(user, action, detail string) {
 	if detail == "" {
 		d.log.Print(who(user, action))
 	} else {
 		d.log.Printf("%s: %q", who(user, action), detail)
 	}
-	return state.Event{At: at, User: user, Action: action, Detail: i18n.Clip(detail, maxDetail)}
 }
 
 // who says in the log what was done and by whom. No user means nobody asked: the

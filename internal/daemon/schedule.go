@@ -34,7 +34,7 @@ type task struct {
 }
 
 // schedule looks every o.tick for tasks that are due, until ctx ends. A task that finds
-// another operation waits for it to end.
+// another operation waits for it to end. Each look first notes a change that could not be.
 func (d *daemon) schedule(ctx context.Context, tasks []task) {
 	t := time.NewTicker(d.o.tick)
 	defer t.Stop()
@@ -44,6 +44,7 @@ func (d *daemon) schedule(ctx context.Context, tasks []task) {
 			return
 		case <-t.C:
 		}
+		d.noteStarted()
 		now, st, c := d.o.now(), d.state.Get(), d.settings.current()
 		for _, k := range tasks {
 			if at, on := k.due(now, st, c); on && !now.Before(at) {

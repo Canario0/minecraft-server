@@ -729,6 +729,75 @@ func TestStartedChangeThatCannotBeNoted(t *testing.T) {
 	}
 }
 
+// A change that started and could not be noted is noted by a later look of the schedule.
+// From then on, no other latest.log makes the service undo it and lose what was played.
+func TestStartedChangeIsNotedLater(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2)
+	m.o.findJava = onlyJava25
+	m.scheduled()
+	var full atomic.Bool
+	var tries atomic.Int64
+	m.o.writeState = func(path string, data []byte, mode os.FileMode) error {
+		if full.Load() && bytes.Contains(data, []byte(`"confirmed"`)) {
+			tries.Add(1)
+			return syscall.ENOSPC
+		}
+		return fsutil.WriteAtomic(path, data, mode)
+	}
+	r := m.stoppedServer()
+	m.world("a")
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	full.Store(true)
+	if _, err := r.apply(api.ApplyRequest{}); err == nil {
+		t.Fatal("noted")
+	}
+	run := r.status().Started
+	eventually(t, "more tries", func() bool { return tries.Load() > 5 })
+	if logged := m.logged(); strings.Count(logged, "update by ") != 0 || strings.Count(logged, "no space is left") != 1 {
+		t.Errorf("the tries are in the log:\n%s", logged)
+	}
+	full.Store(false)
+	eventually(t, "the change ends", func() bool { return r.d.state.Get().Change == nil })
+	if st := r.status(); st.Phase != "running" || !st.Started.Equal(run) || slices.Contains(problemKeys(st.Warnings), "update.not_noted") {
+		t.Errorf("phase %s, warnings %+v", st.Phase, st.Warnings)
+	}
+	if h := m.state().Get().History; !slices.ContainsFunc(h, func(e state.Event) bool { return e.Action == opUpdate }) {
+		t.Errorf("history %+v", h)
+	}
+
+	played := filepath.Join(m.p.ServerDir, "world", "played")
+	must(t, os.WriteFile(played, nil, 0o644))
+	r.shutdown()
+	latest := filepath.Join(m.p.ServerDir, "logs", "latest.log")
+	must(t, os.Rename(latest, filepath.Join(filepath.Dir(latest), "2026-12-17-9.log")))
+	must(t, os.WriteFile(latest, []byte("[00:00:01] [Server thread/INFO]: Ana joined the game\n"), 0o644))
+	r = m.boot()
+	r.until("running")
+	if _, err := os.Stat(played); err != nil {
+		t.Errorf("what was played is gone: %v", err)
+	}
+	if got := m.mods(); !slices.Equal(got, []string{"LiTh0002.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+}
+
+// A backup restored by hand ends a change that could not be noted: it is of other files.
+func TestRestoreEndsAChangeNotNoted(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r, id, _, _ := m.restorable()
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Change = &state.Change{ID: "x", Kind: opUpdate, Phase: changeStarting, From: "26.3", To: "26.3", Backup: id}
+	}))
+	_, err := r.restore(api.RestoreRequest{Backup: id})
+	must(t, err)
+	if c := r.d.state.Get().Change; c != nil {
+		t.Errorf("change %+v", c)
+	}
+}
+
 // A jar that a change turned off comes back as it is once it works again.
 func TestReenabledAsItIs(t *testing.T) {
 	t.Parallel()
