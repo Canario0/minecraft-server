@@ -15,6 +15,7 @@ The tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings.
 - **A focused text field takes what you type** at once, digits too. ↑↓ and Tab still move, Shift+Tab is never written, and Esc first undoes what was written there.
 - **Dangerous actions happen only in pop-ups,** with the focus on Cancel, or on the field of a pop-up that asks to type a word. Pop-ups do not wrap, so one key too many never reaches the dangerous button.
 - **A pop-up that asks to type a word begins on its field.** Enter there goes to Cancel and never confirms, and the dangerous button does nothing until the word is typed.
+- **A box in a pop-up is above the place where the focus begins:** Shift+Tab, ← or ↑ goes to it, and Space, Enter or a click marks it. Space anywhere else in the pop-up never does.
 - **Pop-ups are modal.** Only their own keys work, and the bar names only those: even Ctrl+C waits until the pop-up is answered.
 - **Buttons look the same everywhere:** `[ Label ]` with focus. Red means it acts on the server (stop, restart, force, restore, delete the server); dropping unsaved edits is not red. Learned once, read everywhere.
 - **The mouse is optional,** and Ctrl+T turns it on and off. Every click has a keyboard path, and a click does what focus plus Enter would.
@@ -40,7 +41,7 @@ Apply… and Change version… only ask, in a pop-up. Changing the version is ch
 
 | Key | Everywhere | Where it differs |
 |---|---|---|
-| ↑ ↓ | Move inside the content | Past the first or last focus, or nothing to focus: scroll. Console: earlier commands. Pop-up: buttons |
+| ↑ ↓ | Move inside the content | Past the first or last focus, or nothing to focus: scroll. Console: earlier commands. Pop-up: its box, its field and its buttons |
 | ← → | Change the value under focus | Tab bar, button row, pop-up: choose. Text: cursor |
 | Space | Toggle a box, or choose an option | Text: a space |
 | Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written |

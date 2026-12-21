@@ -26,6 +26,7 @@ const (
 	nextButton
 	pressButton  // with a click: which one is the button of its zone
 	pressFocused // the button with the focus
+	toggleBox    // of the pop-up
 	closePopup
 	clearNote
 	toggleMouse
@@ -144,6 +145,7 @@ var (
 		{"shift+tab", "Shift+Tab", previousButton},
 		{"tab", "Tab", nextButton},
 		{"enter", "Enter", pressFocused},
+		{"space", "Space", toggleBox},
 		{"esc", "Esc", closePopup},
 		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}

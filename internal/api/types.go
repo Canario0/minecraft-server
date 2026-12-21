@@ -432,6 +432,17 @@ type RestorePlan struct {
 	Players  *Players       `json:"players,omitempty"`
 	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin: space, a broken archive
 	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room; protect Backup.ID
+	// BackupFirst has the problems and the offer of the same restore with
+	// RestoreRequest.BackupFirst; nil if there is no server to back up.
+	BackupFirst *BackupPlan `json:"backup_first,omitempty"`
+}
+
+// Of returns the problems and the offer of the restore, with or without the backup first.
+func (p RestorePlan) Of(backupFirst bool) BackupPlan {
+	if backupFirst && p.BackupFirst != nil {
+		return *p.BackupFirst
+	}
+	return BackupPlan{Problems: p.Problems, Free: p.Free}
 }
 
 type RestoreRequest struct {
@@ -439,6 +450,8 @@ type RestoreRequest struct {
 	Backup  string `json:"backup"`
 	Confirm string `json:"confirm,omitempty"` // RestorePlan.Confirm, when it has one
 	Now     bool   `json:"now,omitempty"`     // as StopOptions.Now
+	// BackupFirst makes a backup of the server there is now before anything replaces it.
+	BackupFirst bool `json:"backup_first,omitempty"`
 }
 
 // ApplyRequest applies the updates found: mods, loader and, if Game names it, the hotfix.

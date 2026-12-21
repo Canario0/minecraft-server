@@ -46,6 +46,39 @@ type para struct {
 	mark, text string
 	style      func(...string) string // nil if it has none
 	spare      bool                   // it can be left out if there is no room
+	last       bool                   // likewise, but only once leaving out the spare ones is not enough
+	box        *boxField              // instead of the text
+}
+
+// boxField is a box to mark. A sheet has at most one, above what the focus begins on.
+type boxField struct {
+	label  string
+	marked bool
+	toggle func()
+}
+
+// box is the one of s, if it has any.
+func (s *sheet) box() *boxField {
+	for _, p := range s.text {
+		if p.box != nil {
+			return p.box
+		}
+	}
+	return nil
+}
+
+// stops are the places of the focus, in order.
+func (s *sheet) stops() (all []int) {
+	if s.box() != nil {
+		all = append(all, onBox)
+	}
+	if s.field != nil {
+		all = append(all, onField)
+	}
+	for i := range s.buttons {
+		all = append(all, i)
+	}
+	return all
 }
 
 type button struct {
@@ -59,7 +92,7 @@ type popup struct {
 	dialog dialog
 	shown  string // the identity of its sheet
 	turn   int    // how many it has had, for its timer
-	focus  int    // of the buttons
+	focus  int    // of the buttons, or onField or onBox
 	// from is when Enter and the clicks begin to count. Before that they can be of
 	// something else: a word that somebody writes, a key that is held down, or the second
 	// click of a double one. Each of those starts the wait again.
@@ -75,8 +108,11 @@ type popup struct {
 	wrong bool
 }
 
-// onField is the focus when it is on the field of the sheet and not on a button.
-const onField = -1
+// The focus when it is on the field or on the box of the sheet, and not on a button.
+const (
+	onField = -1
+	onBox   = -2
+)
 
 type popupMsg struct {
 	p    *popup
@@ -200,6 +236,9 @@ func (m *model) refuse() tea.Cmd {
 func (m *model) popupPressed(k tea.KeyPressMsg) tea.Cmd {
 	p, key := m.popup, k.String()
 	a := popupKeys.action(key)
+	if a == toggleBox && p.focus != onBox {
+		a = none // it may be of something that is being written
+	}
 	if p.field && a == none && p.write(k) {
 		return nil
 	}
@@ -215,12 +254,27 @@ func (m *model) popupDo(a action) tea.Cmd {
 	if p == nil {
 		return nil
 	}
-	n := len(p.dialog.sheet(m).buttons)
+	s := p.dialog.sheet(m)
+	stops := s.stops()
+	at := slices.Index(stops, p.focus)
+	if a == pressFocused && p.focus == onBox {
+		a = toggleBox
+	}
 	switch a {
 	case previousButton: // never round: one too many is never the other end
-		p.focus = max(p.home(), p.focus-1)
+		p.focus = stops[max(0, at-1)]
 	case nextButton:
-		p.focus = min(n-1, p.focus+1)
+		p.focus = stops[min(len(stops)-1, at+1)]
+	case toggleBox:
+		if !m.seen(func(z zone) bool { return z.do == toggleBox }) {
+			return nil
+		}
+		s.box().toggle()
+		cmd := m.keepPopup() // now, as other buttons take the focus from the box
+		p.focus = onBox
+		p.early = false
+		p.wait(m.now(), m.t.settle)
+		return cmd
 	case pressFocused:
 		if p.focus == onField { // Enter there never acts: it only goes to the harmless button
 			p.focus = 0
@@ -244,10 +298,15 @@ func (m *model) popupDo(a action) tea.Cmd {
 	return nil
 }
 
+// seen is whether the person can see a zone that is what is asked.
+func (m *model) seen(is func(zone) bool) bool {
+	page := m.page()
+	return slices.ContainsFunc(page.zones, is)
+}
+
 // press does what a button says, if the person can see it.
 func (m *model) press(i int) tea.Cmd {
-	page := m.page()
-	if !slices.ContainsFunc(page.zones, func(z zone) bool { return z.do == pressButton && z.button == i }) {
+	if !m.seen(func(z zone) bool { return z.do == pressButton && z.button == i }) {
 		return nil
 	}
 	s := m.popup.dialog.sheet(m)
@@ -316,15 +375,15 @@ func (m *model) each(c *lipgloss.Canvas, x0, y0, x1, y1 int, change func(*uv.Cel
 }
 
 // box draws a sheet in w columns and at most h rows. First the spaces go away, then the
-// keys, and then what is spare; the rest has to be there.
+// keys, then what is spare, and then what goes last; the rest has to be there.
 func (m *model) box(s sheet, w, h int) (b block, ok bool) {
-	const spaces, keys, spare = 1, 2, 3
+	const spaces, keys, spare, last = 1, 2, 3, 4
 	side := popupSide(w)
 	inside := w - 2*side
 	if inside < 10 || width(s.title) > w-6 {
 		return b, false
 	}
-	for less := 0; less <= spare; less++ {
+	for less := 0; less <= last; less++ {
 		var in block
 		gap := func() {
 			if less < spaces && len(in.rows) > 0 && in.rows[len(in.rows)-1] != "" {
@@ -332,9 +391,13 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 			}
 		}
 		for _, p := range s.text {
-			if p.text == "" {
+			switch {
+			case p.box != nil:
+				in.place(m.boxRows(p.box, inside), 0)
+			case p.text == "":
 				gap()
-			} else if !p.spare || less < spare {
+			case p.spare && less >= spare, p.last && less >= last:
+			default:
 				in.add(p.draw(inside)...)
 			}
 		}
@@ -365,6 +428,33 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 		}
 	}
 	return b, false
+}
+
+// boxRows draws the box as those of the settings and the onboarding, in as many rows as
+// its label needs.
+func (m *model) boxRows(f *boxField, w int) (b block) {
+	mark, style := "☐ ", lipgloss.NewStyle()
+	if f.marked {
+		mark, style = "☑ ", m.look.green
+	}
+	focused := m.popup.focus == onBox
+	if focused {
+		b.cursor = underline(1, 0)
+	}
+	rows := wrap(f.label, w-2-width(mark))
+	widest := 0
+	for _, row := range rows {
+		widest = max(widest, width(row))
+	}
+	for i, row := range rows {
+		if i > 0 {
+			mark = strings.Repeat(" ", width(mark))
+		}
+		shown, drawn := m.item(mark+pad(row, widest), focused, style)
+		b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: toggleBox})
+		b.add(shown)
+	}
+	return b
 }
 
 func (p para) draw(w int) (rows []string) {
@@ -494,6 +584,9 @@ func (m *model) popupHints() []hint {
 		}
 	}
 	hints := []hint{popupKeys.hint(pressFocused, accept).kept()}
+	if m.popup.focus == onBox {
+		hints[0] = popupKeys.hint(toggleBox, m.p.T("tui.setup.mark")).kept()
+	}
 	if len(s.buttons) > 1 {
 		hints = append(hints, hint{key: choose, label: m.p.T("tui.popup.choose"), do: nextButton, keep: true})
 	}

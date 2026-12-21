@@ -187,48 +187,59 @@ func ids(l api.BackupList) []string {
 
 func TestRestoreSameVersion(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
-	r, id, then, _ := m.restorable()
-	mine := filepath.Join(m.p.ServerDir, "logs", "mine.txt")
-	must(t, os.WriteFile(mine, []byte("of the logs"), 0o644))
-	logs, err := os.Stat(mine)
-	must(t, err)
-	before := r.status()
-	plan := r.plan(id)
-	if plan.Confirm != "" || plan.Backup.ID != id || plan.Current == nil || plan.Current.GameVersion != "26.3" || len(plan.Problems) != 0 || plan.Free != nil {
-		t.Fatalf("%+v", plan)
-	}
-	ps, err := r.restore(api.RestoreRequest{Backup: id})
-	must(t, err)
-	if got, want := steps(ps), "daemon.restore.stopping daemon.backup.copying daemon.backup.checking daemon.restore.extracting daemon.restore.swapping daemon.restore.starting daemon.restore.done"; got != want {
-		t.Errorf("steps %s\nwant %s", got, want)
-	}
-	if done := ps[len(ps)-1].Step; !slices.Equal(done.Args, []string{id}) {
-		t.Errorf("%+v", done)
-	}
-	sameView(t, view(t, m.p.ServerDir), then)
-	if data, err := os.ReadFile(filepath.Join(m.p.ServerDir, "whitelist.json")); err != nil || !strings.Contains(string(data), "Ana") {
-		t.Errorf("whitelist %q %v", data, err)
-	}
-	if now, err := os.Stat(mine); err != nil || !os.SameFile(now, logs) {
-		t.Errorf("the logs were touched: %v", err)
-	}
-	l := r.backups()
-	if len(l.Page.Items) != 2 || l.Page.Items[0].Kind != backup.BeforeRestore || l.Page.Items[0].Permanent || l.Page.Items[1].ID != id {
-		t.Errorf("%+v", l.Page.Items)
-	}
-	if left := m.restoring(); len(left) != 0 {
-		t.Errorf("left %q", left)
-	}
-	st := r.status()
-	if st.Phase != "running" || st.Started.Equal(before.Started) {
-		t.Errorf("%+v", st)
-	}
-	if h := st.History; len(h) == 0 || h[0].Action != opRestore || h[0].Detail != id || h[0].User != me(t) {
-		t.Errorf("history %+v", h)
-	}
-	if m.state().Get().Restore != nil {
-		t.Error("the restore is still in the state")
+	for first, copied := range map[bool]string{false: "", true: "daemon.backup.copying daemon.backup.checking "} {
+		t.Run(fmt.Sprintf("backup first %v", first), func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			r, id, then, _ := m.restorable()
+			mine := filepath.Join(m.p.ServerDir, "logs", "mine.txt")
+			must(t, os.WriteFile(mine, []byte("of the logs"), 0o644))
+			logs, err := os.Stat(mine)
+			must(t, err)
+			before := r.status()
+			plan := r.plan(id)
+			if plan.Confirm != "" || plan.Backup.ID != id || plan.Current == nil || plan.Current.GameVersion != "26.3" || len(plan.Problems) != 0 || plan.Free != nil || plan.BackupFirst == nil || len(plan.BackupFirst.Problems) != 0 {
+				t.Fatalf("%+v", plan)
+			}
+			ps, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: first})
+			must(t, err)
+			if got, want := steps(ps), "daemon.restore.stopping "+copied+"daemon.restore.extracting daemon.restore.swapping daemon.restore.starting daemon.restore.done"; got != want {
+				t.Errorf("steps %s\nwant %s", got, want)
+			}
+			if done := ps[len(ps)-1].Step; !slices.Equal(done.Args, []string{id}) {
+				t.Errorf("%+v", done)
+			}
+			sameView(t, view(t, m.p.ServerDir), then)
+			if data, err := os.ReadFile(filepath.Join(m.p.ServerDir, "whitelist.json")); err != nil || !strings.Contains(string(data), "Ana") {
+				t.Errorf("whitelist %q %v", data, err)
+			}
+			if now, err := os.Stat(mine); err != nil || !os.SameFile(now, logs) {
+				t.Errorf("the logs were touched: %v", err)
+			}
+			items := r.backups().Page.Items
+			if first {
+				if items[0].Kind != backup.BeforeRestore || items[0].Permanent {
+					t.Errorf("%+v", items[0])
+				}
+				items = items[1:]
+			}
+			if len(items) != 1 || items[0].ID != id {
+				t.Errorf("%+v", items)
+			}
+			if left := m.restoring(); len(left) != 0 {
+				t.Errorf("left %q", left)
+			}
+			st := r.status()
+			if st.Phase != "running" || st.Started.Equal(before.Started) {
+				t.Errorf("%+v", st)
+			}
+			if h := st.History; len(h) == 0 || h[0].Action != opRestore || h[0].Detail != id || h[0].User != me(t) {
+				t.Errorf("history %+v", h)
+			}
+			if m.state().Get().Restore != nil {
+				t.Error("the restore is still in the state")
+			}
+		})
 	}
 }
 
@@ -389,38 +400,51 @@ func TestRestoreBrokenArchive(t *testing.T) {
 
 func TestRestoreNoSpace(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"little", "not the reserve"} {
+	const total = 100 << 30
+	for name, tt := range map[string]struct {
+		first bool
+		free  func(content, copied int64) int64 // over the reserve; the server and the backups share the disk
+		key   string                            // empty if there is room
+	}{
+		"for the backup before": {true, func(_, _ int64) int64 { return 0 }, "backup.no_space"},
+		"for both": {true, func(content, copied int64) int64 {
+			return content + backup.Margin + copied + backup.Margin - 1
+		}, "backup.no_space_restore"},
+		"without the backup":         {false, func(content, _ int64) int64 { return content + backup.Margin - 1 }, "backup.no_space_restore"},
+		"enough, without the backup": {false, func(content, _ int64) int64 { return content + backup.Margin + 1<<20 }, ""},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := newMachine(t)
 			var free atomic.Uint64
 			free.Store(1 << 50)
-			const total = 100 << 30
 			m.o.freeSpace = func(string) (uint64, uint64, error) { return free.Load(), total, nil }
-			r, id, _, now := m.restorable()
+			r, id, then, now := m.restorable()
 			copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir, World: "world"})
 			must(t, err)
-			if name == "little" {
-				free.Store(10)
-			} else { // the server and the backups share the disk
-				content := valid(t, m.backupsDir(), id).Content
-				free.Store(uint64(content+backup.Margin+copied+backup.Margin) + backup.Reserve(total) - 1)
-			}
+			free.Store(uint64(tt.free(valid(t, m.backupsDir(), id).Content, copied)) + backup.Reserve(total))
 			before := r.status()
-			p := r.plan(id)
-			key := "backup.no_space"
-			if name != "little" {
-				key = "backup.no_space_restore"
+			plan := r.plan(id)
+			problems := plan.Problems
+			if tt.first {
+				problems = plan.BackupFirst.Problems
 			}
-			if len(p.Problems) != 1 || p.Problems[0].Key != key {
-				t.Fatalf("%+v", p)
-			}
-			_, err = r.restore(api.RestoreRequest{Backup: id})
-			wantCode(t, err, http.StatusConflict, key)
-			if name != "little" {
-				if msg := api.Messages(err)[0]; msg.Args[0] != m.p.ServerDir {
-					t.Errorf("%q", msg.Args)
+			if tt.key == "" {
+				if len(problems) != 0 || len(plan.BackupFirst.Problems) != 1 {
+					t.Fatalf("%+v", plan)
 				}
+				_, err = r.restore(api.RestoreRequest{Backup: id})
+				must(t, err)
+				sameView(t, view(t, m.p.ServerDir), then)
+				return
+			}
+			if len(problems) != 1 || problems[0].Key != tt.key {
+				t.Fatalf("%+v", plan)
+			}
+			_, err = r.restore(api.RestoreRequest{Backup: id, BackupFirst: tt.first})
+			wantCode(t, err, http.StatusConflict, tt.key)
+			if dir := api.Messages(err)[0].Args[0]; tt.key == "backup.no_space_restore" && dir != m.p.ServerDir {
+				t.Errorf("no room in %s", dir)
 			}
 			if st := r.status(); st.Phase != "running" || !st.Started.Equal(before.Started) {
 				t.Errorf("%+v", st)
@@ -431,6 +455,34 @@ func TestRestoreNoSpace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What only the backup before cannot read or write stops nothing but that backup.
+func TestRestoreWithoutTheBackupThatCannotBeMade(t *testing.T) {
+	t.Parallel()
+	testutil.NotAsRoot(t)
+	m := newMachine(t)
+	r, id, then, now := m.restorable()
+	secret := filepath.Join(m.p.ServerDir, "secret")
+	must(t, os.Mkdir(secret, 0o300))
+	t.Cleanup(func() { os.Chmod(secret, 0o700) })
+	before := r.status()
+	plan := r.plan(id)
+	if len(plan.Problems) != 0 || len(plan.BackupFirst.Problems) != 1 {
+		t.Fatalf("%+v", plan)
+	}
+	_, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true})
+	wantKey(t, err, plan.BackupFirst.Problems[0].Key)
+	if st := r.status(); st.Phase != "running" || !st.Started.Equal(before.Started) {
+		t.Errorf("it was stopped: %+v", st)
+	}
+	must(t, os.Chmod(secret, 0o700))
+	now["secret"] = "/"
+	sameView(t, view(t, m.p.ServerDir), now)
+	must(t, os.Chmod(secret, 0o300))
+	_, err = r.restore(api.RestoreRequest{Backup: id})
+	must(t, err)
+	sameView(t, view(t, m.p.ServerDir), then)
 }
 
 // D13: a restore that cannot make its backup before is blocked, and offers the old
@@ -457,7 +509,7 @@ func TestRestoreBlockedWithoutSpaceForItsBackup(t *testing.T) {
 	must(t, err)
 	free.Store(uint64(copied) + backup.Margin + backup.Reserve(total) - 1)
 	restored := temps[0]
-	p := r.plan(restored)
+	p := r.plan(restored).BackupFirst
 	if len(p.Problems) != 1 || p.Problems[0].Key != "backup.no_space" || p.Problems[0].Args[0] != m.backupsDir() {
 		t.Fatalf("%+v", p.Problems)
 	}
@@ -465,7 +517,7 @@ func TestRestoreBlockedWithoutSpaceForItsBackup(t *testing.T) {
 		t.Fatalf("offer %+v", p.Free)
 	}
 	files := view(t, m.p.ServerDir)
-	_, err = r.restore(api.RestoreRequest{Backup: restored})
+	_, err = r.restore(api.RestoreRequest{Backup: restored, BackupFirst: true})
 	wantCode(t, err, http.StatusConflict, "backup.no_space")
 	if e, ok := err.(*api.Error); !ok || e.Free == nil || !slices.Equal(e.Free.IDs, p.Free.IDs) {
 		t.Errorf("%#v", err)
@@ -476,7 +528,7 @@ func TestRestoreBlockedWithoutSpaceForItsBackup(t *testing.T) {
 	}
 	must(t, r.FreeBackups(t.Context(), p.Free.IDs, restored))
 	free.Store(1 << 50)
-	_, err = r.restore(api.RestoreRequest{Backup: restored})
+	_, err = r.restore(api.RestoreRequest{Backup: restored, BackupFirst: true})
 	must(t, err)
 	sameView(t, view(t, m.p.ServerDir), inArchive(t, m.backupsDir(), restored))
 }
@@ -494,7 +546,7 @@ func TestPreRestoreBackupFails(t *testing.T) {
 	r, id, _, now := m.restorable()
 	before := r.status()
 	full.Store(true)
-	_, err := r.restore(api.RestoreRequest{Backup: id})
+	_, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true})
 	wantKey(t, err, "backup.disk_full")
 	sameView(t, view(t, m.p.ServerDir), now)
 	if st := r.until("running"); st.Started.Equal(before.Started) {
@@ -586,7 +638,7 @@ func TestRestoreCutAtEachStep(t *testing.T) {
 			return false
 		}
 		r, id, _, _ := m.restorable()
-		_, err := r.restore(api.RestoreRequest{Backup: id})
+		_, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true})
 		must(t, err)
 	}
 	swaps := slices.IndexFunc(all, func(s string) bool { return strings.HasPrefix(s, "swapping:") })
@@ -594,14 +646,15 @@ func TestRestoreCutAtEachStep(t *testing.T) {
 		!slices.Equal(all[len(all)-2:], []string{"starting", "started"}) {
 		t.Fatalf("steps %q", all)
 	}
-	for i, step := range all {
-		t.Run(step, func(t *testing.T) {
+	for n := range 2 * len(all) {
+		i, step, first := n/2, all[n/2], n%2 == 1
+		t.Run(fmt.Sprintf("%s, backup first %v", step, first), func(t *testing.T) {
 			t.Parallel()
 			m := newMachine(t)
 			var cut atomic.Bool
 			m.o.cut = func(s string) bool { return s == step && !cut.Swap(true) }
 			r, id, then, now := m.restorable()
-			_, err := r.restore(api.RestoreRequest{Backup: id})
+			_, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: first})
 			if err == nil || !cut.Load() {
 				t.Fatalf("not cut: %v", err)
 			}
@@ -615,7 +668,7 @@ func TestRestoreCutAtEachStep(t *testing.T) {
 			sameView(t, view(t, m.p.ServerDir), want)
 			eventually(t, "nothing of the restore is left", func() bool { return len(m.restoring()) == 0 && m.state().Get().Restore == nil })
 			valid(t, m.backupsDir(), id)
-			if i >= 2 { // backed up
+			if first && i >= 2 { // backed up
 				l := r.backups()
 				if len(l.Page.Items) != 2 || l.Page.Items[0].Kind != backup.BeforeRestore {
 					t.Fatalf("%+v", l.Page.Items)
@@ -638,7 +691,7 @@ func TestRestoreProtectsItsBackup(t *testing.T) {
 	r := m.boot()
 	first := r.made(api.BackupRequest{})
 	c.tick()
-	_, err := r.restore(api.RestoreRequest{Backup: first})
+	_, err := r.restore(api.RestoreRequest{Backup: first, BackupFirst: true})
 	must(t, err)
 	l := r.backups()
 	oldest := l.Page.Items[0]
@@ -646,7 +699,7 @@ func TestRestoreProtectsItsBackup(t *testing.T) {
 		t.Fatalf("%+v", l.Page.Items)
 	}
 	c.tick()
-	_, err = r.restore(api.RestoreRequest{Backup: oldest.ID})
+	_, err = r.restore(api.RestoreRequest{Backup: oldest.ID, BackupFirst: true})
 	must(t, err)
 	l = r.backups()
 	if len(l.Page.Items) != 3 || l.Page.Items[1].ID != oldest.ID || l.Page.Items[0].Kind != backup.BeforeRestore {
@@ -668,10 +721,10 @@ func TestRestoreWithoutServer(t *testing.T) {
 	r.d.checkFolders()
 	eventually(t, "there is no server", func() bool { return r.status().Setup == api.SetupNew })
 	p := r.plan(id)
-	if p.Current != nil || p.Confirm != "" || len(p.Problems) != 0 {
+	if p.Current != nil || p.Confirm != "" || len(p.Problems) != 0 || p.BackupFirst != nil {
 		t.Fatalf("%+v", p)
 	}
-	ps, err := r.restore(api.RestoreRequest{Backup: id})
+	ps, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true}) // there is nothing to back up
 	must(t, err)
 	if got, want := steps(ps), "daemon.restore.extracting daemon.restore.swapping daemon.restore.starting daemon.restore.done"; got != want {
 		t.Errorf("steps %s", got)
@@ -702,7 +755,7 @@ func TestRestoredServerDoesNotStart(t *testing.T) {
 	id := r.made(api.BackupRequest{})
 	m.fake("", "")
 	m.world("now")
-	ps, err := r.restore(api.RestoreRequest{Backup: id})
+	ps, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true})
 	st := r.status()
 	if st.Reason.Key == "" || len(api.Messages(err)) == 0 || api.Messages(err)[0].Key != st.Reason.Key {
 		t.Errorf("%v, %+v", err, st)
@@ -729,6 +782,79 @@ func TestRestoredServerDoesNotStart(t *testing.T) {
 	}
 	if st.Phase == "running" {
 		t.Errorf("%+v", st)
+	}
+}
+
+// crashing makes a backup of a server that does not start, and leaves another that does.
+func (m *machine) crashing(r *running, tag string) string {
+	m.t.Helper()
+	m.fake("crash-early", "")
+	m.world(tag)
+	id := r.made(api.BackupRequest{})
+	m.fake("", "")
+	return id
+}
+
+// Without a backup of it, what a restore replaced is all there is of the old server: it
+// stays, and is said, until a restored one runs, also if another restore fails after it.
+func TestRestoredWithoutABackupDoesNotStart(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig("[backups]\nkeep = 1\n")
+	m.install()
+	m.world("good", "Ana")
+	r := m.boot()
+	r.until("running")
+	r.free()
+	good := r.made(api.BackupRequest{})
+	first, second := m.crashing(r, "first"), m.crashing(r, "second")
+	temporary := []string{r.made(api.BackupRequest{Temp: true})}
+	m.world("now")
+	now := view(t, m.p.ServerDir)
+	aside := func(id string) string { return filepath.Join(m.p.ServerDir, ".mcsctl", "restore-"+id+"-old") }
+	said := func(ids ...string) {
+		t.Helper()
+		var got, want []string
+		for _, w := range r.status().Warnings {
+			if w.Key == "backup.restore_kept_unsaved" {
+				got = append(got, w.Args...)
+			}
+		}
+		for _, id := range ids {
+			want = append(want, aside(id))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("said %q, want %q", got, want)
+		}
+		sameView(t, view(t, aside(first)), now)
+	}
+	ps, err := r.restore(api.RestoreRequest{Backup: first})
+	if err == nil {
+		t.Fatal("it started")
+	}
+	if !slices.ContainsFunc(ps, func(p api.Progress) bool {
+		return p.Warning.Key == "backup.restore_kept_unsaved" && slices.Equal(p.Warning.Args, []string{aside(first)})
+	}) {
+		t.Errorf("%+v", ps)
+	}
+	said(first)
+	_, err = r.restore(api.RestoreRequest{Backup: first})
+	wantKey(t, err, "backup.restore_leftover")
+	if _, err := r.restore(api.RestoreRequest{Backup: second}); err == nil {
+		t.Fatal("it started")
+	}
+	said(second, first)
+	r.shutdown()
+	m.saveState(stoppedNow(t))
+	r = m.boot()
+	said(second, first)
+	_, err = r.restore(api.RestoreRequest{Backup: good})
+	must(t, err)
+	if st := r.status(); hasWarning(st, "backup.restore_kept_unsaved") || len(m.restoring()) != 0 || m.state().Get().Restore != nil {
+		t.Errorf("%+v, left %q", st.Warnings, m.restoring())
+	}
+	if got := ids(r.backups()); !slices.Equal(got, append(temporary, second, first, good)) {
+		t.Errorf("backups %q", got)
 	}
 }
 
@@ -937,7 +1063,7 @@ func TestRestoreCutKeepsWhatWasKept(t *testing.T) {
 	id := r.made(api.BackupRequest{})
 	m.fake("", "")
 	m.world("now")
-	if _, err := r.restore(api.RestoreRequest{Backup: id}); err == nil {
+	if _, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true}); err == nil {
 		t.Fatal("the restored server started")
 	}
 	kept := m.state().Get().Restore
@@ -946,7 +1072,7 @@ func TestRestoreCutKeepsWhatWasKept(t *testing.T) {
 	m.saveState(stoppedNow(t)) // the crashing server stays stopped
 	m.o.cut = func(s string) bool { return s == "extracting" }
 	r = m.boot()
-	if _, err := r.restore(api.RestoreRequest{Backup: before}); err == nil || m.state().Get().Restore.Phase != phaseExtracting {
+	if _, err := r.restore(api.RestoreRequest{Backup: before, BackupFirst: true}); err == nil || m.state().Get().Restore.Phase != phaseExtracting {
 		t.Fatalf("not cut: %v", err)
 	}
 	r.shutdown()
@@ -1057,7 +1183,7 @@ func TestRestoreRefusesAnUnwritableFolderBeforeStopping(t *testing.T) {
 	must(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	before := r.status()
-	_, err := r.restore(api.RestoreRequest{Backup: id})
+	_, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true})
 	wantKey(t, err, "backup.dir_not_writable")
 	if st := r.status(); st.Phase != "running" || !st.Started.Equal(before.Started) {
 		t.Errorf("it was stopped: %+v", st)
@@ -1078,7 +1204,7 @@ func TestRestorePrunesTemporariesTogether(t *testing.T) {
 	c.tick()
 	newer := r.made(api.BackupRequest{Temp: true})
 	c.tick()
-	_, err := r.restore(api.RestoreRequest{Backup: newer})
+	_, err := r.restore(api.RestoreRequest{Backup: newer, BackupFirst: true})
 	must(t, err)
 	var got []string
 	for _, b := range r.backups().Page.Items {

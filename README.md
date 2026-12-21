@@ -93,7 +93,7 @@ letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, 
 | Kind | When | Kept |
 |---|---|---|
 | `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore and before-change |
-| `before-restore` | before a restore | the newest `backups.keep` (3), counted together with automatic and before-change |
+| `before-restore` | before a restore, with `--backup-first` | the newest `backups.keep` (3), counted together with automatic and before-change |
 | `before-change` | before an update or upgrade | the newest `backups.keep` (3), counted together with automatic and before-restore |
 | `manual` | `backup create` | until you delete it |
 | `before-delete` | before `delete-server` | until you delete it |
@@ -110,7 +110,7 @@ a backup goes well, never a permanent one, the last valid one or the one being r
 mcsctl backup create                  # permanent; --temp for one that mcsctl deletes by itself
 mcsctl backup list                    # newest first, a page at a time; --json for scripts
 mcsctl backup keep 20261216-093000-K3QZP
-mcsctl backup restore 20261216-093000-K3QZP
+mcsctl backup restore 20261216-093000-K3QZP --backup-first
 mcsctl backup delete 20261216-093000-K3QZP --yes
 ```
 
@@ -123,21 +123,26 @@ If somebody is playing, they are told in the game: a backup waits `backups.warn_
 `--now` does not wait. With `stop_server = true`, an automatic backup stops Minecraft
 instead, with warnings at 5 minutes, 1 minute and 10 seconds.
 
-Restoring stops Minecraft, makes a `before-restore` backup, puts the backup in place and
-starts Minecraft again, even if it was stopped. `logs/`, `crash-reports/` and `.mcsctl/`
-stay as they are. If Minecraft does not start after it, nothing is undone by itself:
-`mcsctl status` says so, and the `before-restore` backup is there. A backup of another
-game version or loader changes the game, so it asks for the version typed:
-`--confirm VERSION`, or in a terminal; `--yes` is not enough. After a power cut, the
-service finishes or cleans up the restore when it starts.
+Restoring stops Minecraft, puts the backup in place and starts Minecraft again, even if it
+was stopped. `logs/`, `crash-reports/` and `.mcsctl/` stay as they are. **What there was
+before is lost once the restored server starts**, unless a `before-restore` backup of it is
+made first: `--backup-first`, or the box in the interface, which is not marked by default.
+If Minecraft does not start after a restore, nothing is undone by itself: what there was
+stays set aside, and `mcsctl status` says where, until Minecraft runs or the server is
+deleted. A backup of another game version or loader changes the game, so it asks for the
+version typed: `--confirm VERSION`, or in a terminal; `--yes` is not enough. After a power
+cut, the service finishes or cleans up the restore when it starts.
 
 A backup never fills the disk: it needs the size of the server, 64 MiB and a reserve of
-10% of the disk (at least 2 GiB) free in the backups folder, and a restore needs the same
-in both disks. Without it, nothing starts and the message says how much is missing. If
-deleting old temporary backups would be enough, the message gives the command that frees
-them for that action (`mcsctl backup free --restore ID`, `--delete-server` or `--backup`;
-plain `mcsctl backup free` after an automatic backup had no room). It shows which and how
-much they free, and deletes them after you agree (`--yes` without a terminal).
+10% of the disk (at least 2 GiB) free in the backups folder. A restore needs the
+size of what it extracts, and the same margin and reserve, on the disk of the server; with
+`--backup-first`, also the room of that backup. If there is not enough, nothing starts and
+the message says how much is missing. If deleting old temporary backups would be enough,
+the message gives the command that frees them for that action
+(`mcsctl backup free --restore ID`, with `--backup-first` if the restore has it,
+`--delete-server` or `--backup`; plain `mcsctl backup free` after an automatic backup had
+no room). It shows which and how much they free, and deletes them after you agree (`--yes`
+without a terminal).
 
 The Backups tab (`3`) lists them, makes one, and restores, makes permanent or deletes the
 one chosen.

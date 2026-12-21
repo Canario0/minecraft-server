@@ -663,7 +663,7 @@ func (m *model) do(a action) tea.Cmd {
 		m.chosen, m.tabbing = m.screen, m.screen == summary
 	case openMenu:
 		return m.beforeLeaving(func(m *model) tea.Cmd { return m.open(menu{}) })
-	case previousButton, nextButton, pressFocused, closePopup:
+	case previousButton, nextButton, pressFocused, toggleBox, closePopup:
 		return m.popupDo(a)
 	case askStart:
 		if m.online() && !m.alive() {

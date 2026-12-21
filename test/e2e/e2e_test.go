@@ -460,7 +460,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		}
 		first := m.must(t, "head -n 3 "+latestLog)
 		java := m.javaPID(t)
-		out, code := m.mcsctl(t, "backup restore "+made.ID+" --yes --now")
+		out, code := m.mcsctl(t, "backup restore "+made.ID+" --yes --now --backup-first")
 		t.Log(out)
 		if code != 0 {
 			t.Fatalf("backup restore exits with %d", code)
@@ -481,6 +481,29 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		}
 		if left := time.Until(m.status(t).NextBackup); left < 23*time.Hour || left > 25*time.Hour {
 			t.Errorf("the next automatic backup is in %s, not a day after the restore", left)
+		}
+	})
+
+	step("restore it without a backup first", func(t *testing.T) {
+		m.must(t, `runuser -u ana -- mcsctl cmd "whitelist remove Ana"`)
+		if m.whitelisted(t, "Ana") {
+			t.Fatal("Ana is still on the whitelist")
+		}
+		before := m.backups(t)
+		out, code := m.mcsctl(t, "backup restore "+made.ID+" --yes --now")
+		t.Log(out)
+		if code != 0 || !strings.Contains(out, i18n.New("en").T("cli.restore_loses")) {
+			t.Fatalf("backup restore exits with %d", code)
+		}
+		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+		if !m.whitelisted(t, "Ana") {
+			t.Error("Ana is not on the whitelist")
+		}
+		if got := m.backups(t); len(got) != len(before) {
+			t.Errorf("the backups were %+v and are %+v", before, got)
+		}
+		if left := m.must(t, "ls "+server+"/.mcsctl"); strings.Contains(left, "restore-") {
+			t.Errorf("left in .mcsctl: %s", left)
 		}
 	})
 

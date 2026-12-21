@@ -76,6 +76,7 @@ func (m *model) elapsed(d time.Duration) string {
 type planning struct {
 	id     string      // of the backup to restore; empty for the deletion of the server
 	change *gameChange // an update or a change of version instead, if not nil
+	first  bool        // the backup before a restore is chosen already
 	then   dialog
 }
 
@@ -97,7 +98,7 @@ func (p *planning) again(m *model) tea.Cmd {
 	if p == nil || m.popup != nil {
 		return nil
 	}
-	return m.plan(&planning{id: p.id, change: p.change})
+	return m.plan(&planning{id: p.id, change: p.change, first: p.first})
 }
 
 func (p *planning) ask(m *model) tea.Cmd {
@@ -127,7 +128,7 @@ func (p *planning) got(m *model, msg plannedMsg) tea.Cmd {
 	var free *api.FreeOffer
 	title, plan := m.p.T("tui.delete.title"), dialog(&deleteDialog{plan: msg.remove})
 	if p.id != "" {
-		title, plan = m.p.T("tui.restore.title", m.whenAt(msg.restore.Backup.Created)), &restoreDialog{plan: msg.restore}
+		title, plan = m.p.T("tui.restore.title", m.whenAt(msg.restore.Backup.Created)), &restoreDialog{plan: msg.restore, first: p.first && msg.restore.BackupFirst != nil}
 	}
 	switch {
 	case msg.err != nil:
@@ -178,51 +179,82 @@ func (d *blocked) next(*model) dialog { return d }
 
 func (d *blocked) sheet(m *model) sheet {
 	s := sheet{id: "blocked " + d.title, title: d.title, buttons: []button{closing(m)}}
-	for _, p := range d.problems {
-		s.text = append(s.text, para{mark: m.look.red.Render("✗"), text: sentence(plain(m.p.M(p)))})
-	}
+	s.refused(m, d.problems)
 	s.text = append(s.text, para{})
-	if d.free != nil && len(d.free.IDs) > 0 {
-		s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.free"), press: func(m *model) tea.Cmd {
-			return m.open(freeAsk{offer: d.free, then: d.again})
-		}})
-	}
+	s.offer(m, d.free, d.again)
 	return s
 }
 
+// offer adds the button that makes room, if old backups would do; then waits for the room.
+func (s *sheet) offer(m *model, free *api.FreeOffer, then *planning) {
+	if free != nil && len(free.IDs) > 0 {
+		s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.free"), press: func(m *model) tea.Cmd {
+			return m.open(freeAsk{offer: free, then: then})
+		}})
+	}
+}
+
+// refused adds why something cannot be done.
+func (s *sheet) refused(m *model, problems []i18n.Message) {
+	for _, p := range problems {
+		s.text = append(s.text, para{mark: m.look.red.Render("✗"), text: sentence(plain(m.p.M(p)))})
+	}
+}
+
 // restoreDialog asks before a backup is restored. Another version of the game has to be
-// typed: the game never changes version without somebody asking for it.
-type restoreDialog struct{ plan api.RestorePlan }
+// typed: the game never changes version without somebody asking for it. The backup of what
+// there is now is a choice, which first says.
+type restoreDialog struct {
+	plan  api.RestorePlan
+	first bool
+}
 
 func (d *restoreDialog) next(*model) dialog { return d }
 
 func (d *restoreDialog) sheet(m *model) sheet {
 	info := d.plan.Backup
-	s := sheet{title: m.p.T("tui.restore.title", m.whenAt(info.Created)), danger: true, players: true}
+	s := sheet{title: m.p.T("tui.restore.title", m.whenAt(info.Created))}
+	cancel := button{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }}
+	box := para{box: &boxField{label: m.p.T("tui.restore.first"), marked: d.first, toggle: func() { d.first = !d.first }}}
+	if p := d.plan.Of(d.first); len(p.Problems) > 0 { // only with the backup first: without it, there is no dialog
+		s.id, s.buttons = "restore refused\x00"+info.ID, []button{cancel}
+		s.text = append(s.text, box)
+		s.refused(m, p.Problems)
+		s.text = append(s.text, para{})
+		s.offer(m, p.Free, &planning{id: info.ID, first: true})
+		return s
+	}
+	s.danger, s.players = true, true
 	s.text = []para{{text: m.p.T("tui.restore.loses", m.elapsed(m.now().Sub(info.Created))), spare: true}}
 	known := ""
 	if d.plan.Current != nil {
 		var who []para
 		who, known = m.whoLeaves()
 		s.text = append(s.text, spared(who)...)
-		s.text = append(s.text, para{text: m.p.T("tui.restore.before"), spare: true})
+	}
+	if d.plan.BackupFirst != nil {
+		if d.first {
+			s.text = append(s.text, para{text: m.p.T("tui.restore.before"), spare: true})
+		} else {
+			s.text = append(s.text, para{text: m.p.T("tui.restore.now_lost")})
+		}
+		s.text = append(s.text, box)
 	}
 	s.id = strings.Join([]string{"restore", info.ID, known}, "\x00")
 	s.text = append(s.text, para{})
 	if want := d.plan.Confirm; want != "" {
 		s.field = m.fieldOf(want)
-		s.text = append(s.text, para{text: m.p.T("tui.restore.version", plain(want))}, m.prompt(s.field))
+		s.text = append(s.text, para{text: m.p.T("tui.restore.version", plain(want)), last: true}, m.prompt(s.field))
 	}
-	s.buttons = []button{
-		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-		{label: m.p.T("tui.restore.yes"), danger: true, press: func(m *model) tea.Cmd { return m.restore(d.plan) }},
+	s.buttons = []button{cancel,
+		{label: m.p.T("tui.restore.yes"), danger: true, press: func(m *model) tea.Cmd { return m.restore(d.plan, d.first) }},
 	}
 	return s
 }
 
-func (m *model) restore(plan api.RestorePlan) tea.Cmd {
+func (m *model) restore(plan api.RestorePlan, first bool) tea.Cmd {
 	run, b := &opRun{kind: "restore", id: api.NewID(), result: m.whenAt(plan.Backup.Created)}, m.b
-	req := api.RestoreRequest{ID: run.id, Backup: plan.Backup.ID, Confirm: plan.Confirm}
+	req := api.RestoreRequest{ID: run.id, Backup: plan.Backup.ID, Confirm: plan.Confirm, BackupFirst: first}
 	return m.runOp(run, func(ctx context.Context) error { return b.Restore(ctx, req, run.on) })
 }
 

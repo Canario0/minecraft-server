@@ -126,13 +126,25 @@ type Requested struct {
 // finished or undone.
 type Restore struct {
 	Backup string    `json:"backup"`
-	Before string    `json:"before,omitempty"` // the before-restore backup; empty without a server
+	Before string    `json:"before,omitempty"` // the before-restore backup, if one was made
 	Phase  string    `json:"phase"`            // "extracting", "swapping", "starting"
 	Names  []string  `json:"names,omitempty"`  // what is swapped, in order
 	Aside  []string  `json:"aside,omitempty"`  // what the backup does not have, set aside first
 	User   string    `json:"user"`
 	At     time.Time `json:"at"`
 	Kept   *Restore  `json:"kept,omitempty"` // an earlier one whose set-aside files still wait for Minecraft to run
+	// Unsaved is for a server that was replaced without a backup: what is set aside is
+	// all there is of it.
+	Unsaved bool `json:"unsaved,omitempty"`
+}
+
+func (r *Restore) clone() *Restore {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	c.Names, c.Aside, c.Kept = slices.Clone(r.Names), slices.Clone(r.Aside), r.Kept.clone()
+	return &c
 }
 
 // Setup is what a setup writes after the files of the server: it is kept until it is
@@ -188,16 +200,7 @@ func (s State) clone() State {
 		}
 		s.PendingSetup = &c
 	}
-	if s.Restore != nil {
-		r := *s.Restore
-		r.Names, r.Aside = slices.Clone(r.Names), slices.Clone(r.Aside)
-		if r.Kept != nil {
-			k := *r.Kept
-			k.Names, k.Aside = slices.Clone(k.Names), slices.Clone(k.Aside)
-			r.Kept = &k
-		}
-		s.Restore = &r
-	}
+	s.Restore = s.Restore.clone()
 	s.AutomaticFailed = s.AutomaticFailed.clone()
 	if s.Deletion != nil {
 		d := *s.Deletion

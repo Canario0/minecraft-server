@@ -325,49 +325,58 @@ func (a *app) backupDelete() *cobra.Command {
 
 func (a *app) backupRestore() *cobra.Command {
 	var confirm string
-	var yes, now bool
+	var yes, now, first bool
 	cmd := &cobra.Command{
 		Use: "restore ID", Short: a.text.T("cli.backup_restore"), Long: a.text.T("cli.backup_restore_long"), Args: oneBackup,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r := api.RestoreRequest{ID: api.NewID(), Backup: args[0], Now: now}
+			r := api.RestoreRequest{ID: api.NewID(), Backup: args[0], Now: now, BackupFirst: first}
 			if !backup.ValidID(r.Backup) {
 				return fail("backup.bad_id", r.Backup)
 			}
-			ctx := cmd.Context()
+			ctx, freeFor := cmd.Context(), "--restore "+r.Backup
+			if first {
+				freeFor += " --backup-first"
+			}
 			ask := func(c *api.Client) error {
 				plan, err := c.RestorePlan(ctx, r.Backup)
 				if err != nil {
 					return err
 				}
-				if len(plan.Problems) > 0 {
-					return a.refuse(plan.Problems, plan.Free, "--restore "+r.Backup)
+				if p := plan.Of(first); len(p.Problems) > 0 {
+					return a.refuse(p.Problems, p.Free, freeFor)
 				}
-				r.Confirm, err = a.restoreAgreed(plan, confirm, yes)
+				r.Confirm, err = a.restoreAgreed(plan, first, confirm, yes)
 				return err
 			}
-			_, err := a.perform(ctx, r.ID, "", "--restore "+r.Backup, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+			_, err := a.perform(ctx, r.ID, "", freeFor, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 				return c.Restore(ctx, r, on)
 			})
 			return err
 		},
 	}
 	cmd.Flags().StringVar(&confirm, "confirm", "", a.text.T("cli.flag.confirm_version"))
+	cmd.Flags().BoolVar(&first, "backup-first", false, a.text.T("cli.flag.backup_first"))
 	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
 	cmd.Flags().BoolVar(&now, "now", false, a.text.T("cli.flag.now"))
 	return cmd
 }
 
 // restoreAgreed returns what the request carries as Confirm. A backup of another version
-// or loader needs its version typed; a yes never counts for it.
-func (a *app) restoreAgreed(plan api.RestorePlan, given string, yes bool) (string, error) {
+// or loader needs its version typed; a yes never counts for it. Without a backup first, it
+// always says what is lost.
+func (a *app) restoreAgreed(plan api.RestorePlan, first bool, given string, yes bool) (string, error) {
 	date := when(plan.Backup.Created)
+	ask := "cli.restore_ask_short"
+	switch {
+	case plan.BackupFirst == nil: // no server: nothing is lost
+	case first:
+		ask = "cli.restore_ask"
+	default:
+		a.say("cli.restore_loses")
+	}
 	if plan.Confirm == "" {
 		if plan.Players != nil && !yes && a.terminal() {
 			a.line(present.Connected(a.text, plan.Players))
-		}
-		ask := "cli.restore_ask"
-		if plan.Current == nil {
-			ask = "cli.restore_ask_empty"
 		}
 		return "", a.agreed(yes, "cli.nothing_restored", ask, date)
 	}
@@ -381,7 +390,7 @@ func (a *app) restoreAgreed(plan api.RestorePlan, given string, yes bool) (strin
 }
 
 func (a *app) backupFree() *cobra.Command {
-	var yes, forDelete, forBackup, forUpdate bool
+	var yes, first, forDelete, forBackup, forUpdate bool
 	var forRestore, forUpgrade string
 	cmd := &cobra.Command{
 		Use: "free", Short: a.text.T("cli.backup_free"), Long: a.text.T("cli.backup_free_long"), Args: noArgs,
@@ -395,6 +404,9 @@ func (a *app) backupFree() *cobra.Command {
 			if named > 1 {
 				return fail("cli.free_one")
 			}
+			if first && forRestore == "" {
+				return fail("cli.free_first")
+			}
 			if forRestore != "" && !backup.ValidID(forRestore) {
 				return fail("backup.bad_id", forRestore)
 			}
@@ -406,7 +418,7 @@ func (a *app) backupFree() *cobra.Command {
 			if !yes && !a.terminal() {
 				return fail("cli.needs_yes_backup")
 			}
-			offer, protect, err := planFree(ctx, c, forRestore, forUpgrade, forDelete, forBackup, forUpdate)
+			offer, protect, err := planFree(ctx, c, forRestore, first, forUpgrade, forDelete, forBackup, forUpdate)
 			if err != nil {
 				return err
 			}
@@ -457,6 +469,7 @@ func (a *app) backupFree() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
 	cmd.Flags().StringVar(&forRestore, "restore", "", a.text.T("cli.flag.free_restore"))
+	cmd.Flags().BoolVar(&first, "backup-first", false, a.text.T("cli.flag.free_first"))
 	cmd.Flags().BoolVar(&forDelete, "delete-server", false, a.text.T("cli.flag.free_delete"))
 	cmd.Flags().BoolVar(&forBackup, "backup", false, a.text.T("cli.flag.free_backup"))
 	cmd.Flags().BoolVar(&forUpdate, "update", false, a.text.T("cli.flag.free_update"))
@@ -466,11 +479,11 @@ func (a *app) backupFree() *cobra.Command {
 
 // planFree asks the plan of the action that frees for, if one is named, for its offer of
 // room, and what freeing for it keeps.
-func planFree(ctx context.Context, c *api.Client, restore, upgrade string, del, create, update bool) (*api.FreeOffer, []string, error) {
+func planFree(ctx context.Context, c *api.Client, restore string, first bool, upgrade string, del, create, update bool) (*api.FreeOffer, []string, error) {
 	switch {
 	case restore != "":
 		p, err := c.RestorePlan(ctx, restore)
-		return p.Free, []string{restore}, err
+		return p.Of(first).Free, []string{restore}, err
 	case del:
 		p, err := c.DeletePlan(ctx)
 		return p.Free, nil, err
