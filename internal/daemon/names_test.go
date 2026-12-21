@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -47,6 +48,28 @@ func TestBackupNames(t *testing.T) {
 		t.Errorf("%+v %v", info, err)
 	}
 	history := len(r.status().History)
+	ficha := filepath.Join(m.backupsDir(), first+".json")
+	was, err := os.ReadFile(ficha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	odd := strings.Replace(string(was), `"loader"`, `"LOADER": "paper", "loader"`, 1)
+	odd = strings.Replace(odd, `"world"`, `"World": "other", "world"`, 1)
+	odd = strings.Replace(odd, `"permanent": false`, `"permanent": false, "Permanent": true`, 1)
+	if err := os.WriteFile(ficha, []byte(odd), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.RenameBackup(t.Context(), first, "x")
+	wantKey(t, err, "backup.corrupt")
+	if e, ok := err.(*api.Error); !ok || e.Code != 409 {
+		t.Errorf("%v", err)
+	}
+	if now, _ := os.ReadFile(ficha); string(now) != odd {
+		t.Errorf("the record changed: %s", now)
+	}
+	if err := os.WriteFile(ficha, was, 0o640); err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range [][3]string{{"20261216-120000-ABCDE", "x", "backup.not_found"}, {first, strings.Repeat("x", 61), "backup.bad_name"}} {
 		_, err := r.RenameBackup(t.Context(), tt[0], tt[1])
 		wantKey(t, err, tt[2])

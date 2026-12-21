@@ -43,6 +43,8 @@ type backupsScreen struct {
 	scroll int    // the first row seen, when not all of them fit
 	page   int    // how many rows PgUp and PgDn go over
 
+	name string // of the new backup that failed the last time: it is there when it is asked for again
+
 	free *api.FreeOffer // what makes room, after a backup that lacked it; why is what it said
 	why  string
 	// listed is whether the offer came with the list: the next list that has none takes it
@@ -57,11 +59,11 @@ type (
 		list api.BackupList
 		err  error
 	}
-	keptMsg struct { // or renamed
-		id      string
-		info    backup.Info
-		renamed bool
-		err     error
+	keptMsg struct {
+		id   string
+		info backup.Info
+		ask  *renameAsk // the pop-up that asked, if it is renamed
+		err  error
 	}
 	deletedMsg struct {
 		id  string
@@ -263,7 +265,7 @@ type tabButton struct {
 func (s *backupsScreen) buttons(m *model) []tabButton {
 	var all []tabButton
 	if m.online() && m.st.Operation == nil {
-		all = append(all, tabButton{m.p.T("tui.backups.now"), func(m *model) tea.Cmd { return m.openText(backupAsk{}, "") }})
+		all = append(all, tabButton{m.p.T("tui.backups.now"), func(m *model) tea.Cmd { return m.openText(backupAsk{}, s.name) }})
 	}
 	if s.free != nil {
 		all = append(all, tabButton{m.p.T("tui.backups.free"), func(m *model) tea.Cmd { return m.open(freeAsk{offer: s.free}) }})
@@ -390,6 +392,12 @@ func (s *backupsScreen) finish(m *model, err error) tea.Cmd {
 	} else if err == nil {
 		s.free, s.listed = nil, false
 	}
+	if run.kind == "backup" {
+		s.name = ""
+		if err != nil {
+			s.name = run.name
+		}
+	}
 	say := m.ended(run, err)
 	if m.screen != backupsTab {
 		return say
@@ -450,11 +458,11 @@ func (s *backupsScreen) keep(m *model, id string) tea.Cmd {
 	})
 }
 
-func (s *backupsScreen) rename(m *model, id, name string) tea.Cmd {
-	b := m.b
+func (s *backupsScreen) rename(m *model, ask *renameAsk, name string) tea.Cmd {
+	b, id := m.b, ask.id
 	return m.inService(func(ctx context.Context) tea.Msg {
 		info, err := b.RenameBackup(ctx, id, name)
-		return keptMsg{id: id, info: info, renamed: true, err: err}
+		return keptMsg{id: id, info: info, ask: ask, err: err}
 	})
 }
 
@@ -467,13 +475,9 @@ func (s *backupsScreen) gone(m *model, id string, err error) tea.Cmd {
 }
 
 func (s *backupsScreen) kept(m *model, msg keptMsg) tea.Cmd {
-	var asking bool
-	if m.popup != nil {
-		d, ok := m.popup.dialog.(*renameAsk)
-		asking = ok && msg.renamed && d.id == msg.id
-		if asking {
-			d.saving = false
-		}
+	asking := msg.ask != nil && m.popupIs(msg.ask)
+	if asking {
+		msg.ask.saving = false
 	}
 	switch {
 	case notFound(msg.err):
@@ -496,7 +500,7 @@ func (s *backupsScreen) kept(m *model, msg keptMsg) tea.Cmd {
 	at := m.whenAt(msg.info.Created)
 	return m.goodNamed(msg.info.Name, func(name string) string {
 		switch {
-		case !msg.renamed:
+		case msg.ask == nil:
 			return m.p.T("tui.backups.kept", dated(at, name))
 		case name == "":
 			return m.p.T("tui.backups.unnamed", at)
@@ -873,7 +877,7 @@ func (d *renameAsk) save(m *model, name string) tea.Cmd {
 		return nil
 	}
 	d.saving, m.popup.refused = true, ""
-	return m.backups.rename(m, d.id, name)
+	return m.backups.rename(m, d, name)
 }
 
 // deleteAsk asks before a backup is deleted. It is not red: it does not act on the server.

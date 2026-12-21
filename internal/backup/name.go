@@ -56,5 +56,5 @@ func (s Store) Rename(id, name string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	return s.change(id, "name", name)
+	return s.change(id, "name", func(i *Info) any { i.Name = name; return name })
 }

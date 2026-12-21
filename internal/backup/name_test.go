@@ -170,6 +170,37 @@ func TestChangingTheRecordKeepsWhatItDoesNotKnow(t *testing.T) {
 	}
 }
 
+// A record that a person wrote may be read in another way once it is written again: then it
+// stays as it is.
+func TestARecordThatWouldChangeStays(t *testing.T) {
+	for name, tt := range map[string]struct{ old, new string }{
+		"permanent twice":    {`"permanent":false`, `"permanent":false,"Permanent":true`},
+		"the size twice":     {`"size":5`, `"size":7,"Size":5`},
+		"the loader twice":   {`"loader":""`, `"loader":"paper","LOADER":"fabric"`},
+		"too big afterwards": {`"loader":""`, `"loader":"","future":[1` + strings.Repeat(",1", 300_000) + `]`},
+	} {
+		s := newStore(t)
+		a := put(t, s, at(0, Automatic, "AAAAA"), 5)
+		was := strings.Replace(readBack(t, s, a.ID), tt.old, tt.new, 1)
+		if !strings.Contains(was, tt.new) {
+			t.Fatalf("%s: no %s in %s", name, tt.old, was)
+		}
+		if err := os.WriteFile(s.ficha(a.ID), []byte(was), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		before, err := s.Get(a.ID)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if _, err := s.Rename(a.ID, "x"); key(err) != "backup.corrupt" {
+			t.Errorf("%s: %v", name, err)
+		}
+		if after, err := s.Get(a.ID); err != nil || !reflect.DeepEqual(after, before) || readBack(t, s, a.ID) != was {
+			t.Errorf("%s: it was %+v, and is %+v %v", name, before, after, err)
+		}
+	}
+}
+
 func TestNameInTheRecord(t *testing.T) {
 	s := newStore(t)
 	a := put(t, s, at(0, Manual, "AAAAA"), 5)

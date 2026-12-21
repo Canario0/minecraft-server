@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -388,13 +389,14 @@ func (s Store) Get(id string) (Info, error) {
 
 // Keep makes a backup permanent. The ID does not change.
 func (s Store) Keep(id string) (Info, error) {
-	return s.change(id, "permanent", true)
+	return s.change(id, "permanent", func(i *Info) any { i.Permanent = true; return true })
 }
 
-// change writes a field of the ficha of a backup, if that changes anything. The rest stays
-// as it was written: what a later mcsctl may have added, and the size, which tells an
-// archive that was cut (see Sized).
-func (s Store) change(id, field string, value any) (Info, error) {
+// change writes a field of the ficha of a backup, whose new value is what set leaves in the
+// Info and returns, if that changes anything. The rest stays as it was written: what a
+// later mcsctl may have added, and the size, which tells an archive that was cut (see
+// Sized). It fails if what is written would be read in any other way.
+func (s Store) change(id, field string, set func(*Info) any) (Info, error) {
 	found, err := s.Get(id)
 	if err != nil {
 		return found, err
@@ -403,9 +405,15 @@ func (s Store) change(id, field string, value any) (Info, error) {
 	if err != nil {
 		return found, err
 	}
+	was, ok := parseFicha(id, data)
 	var record map[string]json.RawMessage
-	if json.Unmarshal(data, &record) != nil { // it has gone since
+	if !ok || json.Unmarshal(data, &record) != nil { // it has gone since
 		return found, notFound(id)
+	}
+	want := was
+	value := set(&want)
+	if reflect.DeepEqual(want, was) {
+		return found, nil
 	}
 	maps.DeleteFunc(record, func(key string, _ json.RawMessage) bool { return strings.EqualFold(key, field) }) // as it is read
 	if value != "" {
@@ -416,12 +424,8 @@ func (s Store) change(id, field string, value any) (Info, error) {
 	if data, err = json.MarshalIndent(record, "", "  "); err != nil {
 		return found, err
 	}
-	after, ok := parseFicha(id, data)
-	if !ok {
-		return found, notFound(id)
-	}
-	if after.Name == found.Name && after.Permanent == found.Permanent {
-		return found, nil
+	if after, ok := parseFicha(id, data); !ok || len(data) > maxFicha || !reflect.DeepEqual(after, want) {
+		return found, corrupt(s.ficha(id), nil)
 	}
 	write := s.WriteFicha
 	if write == nil {
@@ -430,8 +434,8 @@ func (s Store) change(id, field string, value any) (Info, error) {
 	if err := write(s.ficha(id), data); err != nil {
 		return found, s.failed(err)
 	}
-	after.Size = found.Size
-	return after, nil
+	want.Size = found.Size
+	return want, nil
 }
 
 // Delete removes the ficha, so that it stops being a backup, and then the archive.

@@ -315,7 +315,11 @@ func TestNotesWithLongNames(t *testing.T) {
 						run := &opRun{kind: did, id: "x", name: name, date: at}
 						switch did {
 						case "keep", "rename":
-							return m.backups.kept(m, keptMsg{id: info.ID, info: info, renamed: did == "rename"})
+							msg := keptMsg{id: info.ID, info: info}
+							if did == "rename" {
+								msg.ask = &renameAsk{id: info.ID}
+							}
+							return m.backups.kept(m, msg)
 						case "delete":
 							cmd := m.backups.deleted(m, deletedMsg{id: info.ID})
 							m.backups.rows = slices.Insert(m.backups.rows, 0, info)
@@ -395,6 +399,74 @@ func TestSavingANameOnce(t *testing.T) {
 	r.keys("esc")
 	r.act(func(*model) tea.Cmd { return asked })
 	r.until("the note", func() bool { return strings.Contains(r.m.note.text, "older mcsctl") })
+}
+
+// The answer to a save is for the pop-up that asked, not for another of the same backup.
+func TestTheAnswerIsForThePopUpThatAsked(t *testing.T) {
+	t.Parallel()
+	for _, fails := range []bool{false, true} {
+		s := newService()
+		typical(s)
+		if fails {
+			s.fails["rename "+s.backs().items[0].ID+" x"] = api.Fail(404, "api.old_service")
+		}
+		r := inBackups(t, s, "en", 80, 24)
+		r.toRename()
+		first := r.m.popup.dialog.(*renameAsk).save(r.m, "x")
+		r.keys("esc")
+		r.toRename()
+		r.keys("ctrl+a")
+		r.types("second")
+		r.act(func(*model) tea.Cmd { return first })
+		r.until("the note", func() bool { return r.m.note.text != "" && r.m.note.bad == fails })
+		if p := r.m.popup; p == nil || p.input.Value() != "second" || p.refused != "" {
+			t.Errorf("fails %v:\n%s", fails, r.text())
+		}
+	}
+}
+
+func TestWhatIsWrittenWhileSavingStaysIfItFails(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	typical(s)
+	s.fails["rename "+s.backs().items[0].ID+" x"] = api.Fail(404, "api.old_service")
+	r := inBackups(t, s, "en", 80, 24)
+	r.toRename()
+	r.types("x")
+	saving := r.m.popup.dialog.(*renameAsk).save(r.m, "x")
+	r.types("yz")
+	r.act(func(*model) tea.Cmd { return saving })
+	r.shows("The service is an older mcsctl", "[ xyz")
+}
+
+// A new backup that is refused gives its name back when it is asked for again.
+func TestTheNameOfARefusedBackupComesBack(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	typical(s)
+	s.fails["backup"] = api.Fail(409, "daemon.busy_backup")
+	r := inBackups(t, s, "en", 80, 24)
+	again := func() {
+		r.keys("tab", "enter")
+		r.shows("Name, if you want one:")
+		r.pass(time.Second)
+	}
+	again()
+	r.types(wedding)
+	r.keys("enter")
+	r.shows("The backup was not made")
+	r.keys("esc")
+	r.act(func(m *model) tea.Cmd { return m.backups.buttons(m)[0].press(m) })
+	r.shows("[ " + wedding)
+	r.pass(time.Second)
+	s.change(func() { delete(s.fails, "backup") })
+	r.keys("enter")
+	r.until("made", func() bool { return s.called("backup") == 2 && r.m.run != nil && r.m.run.over })
+	r.keys("esc")
+	r.act(func(m *model) tea.Cmd { return m.backups.buttons(m)[0].press(m) })
+	if got := r.m.popup.input.Value(); got != "" {
+		t.Errorf("it comes back after a good one: %q", got)
+	}
 }
 
 // Where there is room for all, a name takes it from what is said elsewhere: first the type.
