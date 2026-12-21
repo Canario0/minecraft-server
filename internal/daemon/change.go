@@ -442,7 +442,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	}
 	d.ops.progress(op, api.StepReplacing, 0, 0)
 	step("update.replacing")
-	if err := d.replace(job, installed, work); err != nil {
+	if err := d.replace(job, installed, d.moves(job, work)); err != nil {
 		return undo(err)
 	}
 	if d.cut("change:replaced") {
@@ -662,51 +662,34 @@ func withoutOrphans(updates []mods.Update) []mods.Update {
 	return slices.DeleteFunc(updates, func(u mods.Update) bool { return u.Dependency && !needed[u.Project] })
 }
 
-// replace sets aside in old/ the jars that change and puts the new ones in place, the
-// disabled ones as .disabled; with a new release, the same for the launcher and, if the
-// game changes, its jar, and the manifest last. A cut after the nth move is
-// change:replacing:n.
-func (d *daemon) replace(job changeJob, installed instance.Manifest, work string) error {
-	n := 0
-	move := func(from, to string) error {
-		if err := moveNew(from, to); err != nil {
-			return err
-		}
-		n++
-		if d.cut("change:replacing:" + strconv.Itoa(n)) {
-			return errCut
-		}
-		return nil
-	}
-	server, old := func(rel string) string { return filepath.Join(d.p.ServerDir, rel) }, filepath.Join(work, "old")
-	aside := func(rel string) error { return move(server(rel), filepath.Join(old, rel)) }
-	addons := job.addons
+// moves are those that put job in place, in order, by their paths in the server folder: the
+// jars that change are set aside in old/ of work, and the new ones placed, the disabled ones
+// as .disabled; with a new release, the same for the launcher and, if the game changes, its jar.
+func (d *daemon) moves(job changeJob, work string) (moves []state.Move) {
+	work = strings.TrimPrefix(work, filepath.Clean(d.p.ServerDir)+string(filepath.Separator))
+	add := func(from, to string) { moves = append(moves, state.Move{From: from, To: to}) }
+	aside := func(rel string) { add(rel, filepath.Join(work, "old", rel)) }
+	addon := func(name string) string { return filepath.Join(job.addons, name) }
 	for _, u := range job.mods.Updates {
 		if u.Jar != "" && u.To.Name != "" {
-			if err := aside(filepath.Join(addons, u.Jar)); err != nil {
-				return err
-			}
+			aside(addon(u.Jar))
 		}
 	}
 	for _, o := range job.mods.Off {
-		if err := move(server(filepath.Join(addons, o.File)), server(filepath.Join(addons, o.File+".disabled"))); err != nil {
-			return err
-		}
+		add(addon(o.File), addon(o.File+".disabled"))
 	}
 	for _, u := range job.mods.Updates {
 		from, to := filepath.Join(work, "new", u.To.Name), u.To.Name
 		if u.To.Name == "" {
-			from, to = server(filepath.Join(addons, u.Jar)), strings.TrimSuffix(u.Jar, ".disabled")
+			from, to = addon(u.Jar), strings.TrimSuffix(u.Jar, ".disabled")
 		} else if u.Disabled {
 			to += ".disabled"
 		}
-		if err := move(from, server(filepath.Join(addons, to))); err != nil {
-			return err
-		}
+		add(from, addon(to))
 	}
 	r := job.release
 	if r == nil {
-		return nil
+		return moves
 	}
 	launcher, game := instance.LaunchJar(job.installed), filepath.ToSlash(instance.GameJar("", job.installed))
 	jars := []string{launcher}
@@ -714,19 +697,32 @@ func (d *daemon) replace(job changeJob, installed instance.Manifest, work string
 		jars = append(jars, game)
 	}
 	for _, jar := range jars {
-		if _, err := os.Lstat(server(jar)); errors.Is(err, fs.ErrNotExist) {
-			continue // Paper downloads its game jar again, and a server may lack it
-		}
-		if err := aside(jar); err != nil {
-			return err
+		// Paper downloads its game jar again, and a server may lack it.
+		if _, err := os.Lstat(filepath.Join(d.p.ServerDir, jar)); !errors.Is(err, fs.ErrNotExist) {
+			aside(jar)
 		}
 	}
 	for _, f := range r.Files {
 		if !f.Game || job.to != job.from { // the same game keeps its jar
-			if err := move(filepath.Join(work, "install", f.Path), server(f.Path)); err != nil {
-				return err
-			}
+			add(filepath.Join(work, "install", f.Path), f.Path)
 		}
+	}
+	return moves
+}
+
+// replace does moves and, with a new release, writes the manifest last. A cut after the nth
+// move is change:replacing:n.
+func (d *daemon) replace(job changeJob, installed instance.Manifest, moves []state.Move) error {
+	for i, m := range moves {
+		if err := moveNew(filepath.Join(d.p.ServerDir, m.From), filepath.Join(d.p.ServerDir, m.To)); err != nil {
+			return err
+		}
+		if d.cut("change:replacing:" + strconv.Itoa(i+1)) {
+			return errCut
+		}
+	}
+	if job.release == nil {
+		return nil
 	}
 	return instance.WriteManifest(d.p.ServerDir, installed)
 }

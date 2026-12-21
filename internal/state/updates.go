@@ -55,6 +55,12 @@ type Moved struct {
 	ToSHA512 string `json:"to_sha512,omitempty"`
 }
 
+// Move is a file that a change moves, by its paths in the server folder.
+type Move struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 // Found are the updates for the game version Game.
 type Found struct {
 	Game      string      `json:"game"`
