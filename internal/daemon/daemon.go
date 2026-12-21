@@ -105,7 +105,7 @@ type testHooks struct {
 	backupWrap   func(io.Writer) io.Writer                                                 // wraps the writer of a backup
 	backupCopied func(rel string)                                                          // called after each file a backup copies
 	extractWrap  func(io.Writer) io.Writer                                                 // each file a restore extracts
-	extractSync  func(*os.File) error                                                      // makes what a restore extracted durable; fsutil.SyncTree
+	syncTree     func(*os.File) error                                                      // makes what a restore extracted or a change downloaded durable; fsutil.SyncTree
 	cut          func(step string) bool                                                    // true at a step of a restore or a deletion ends it there, as if the service had died
 	startTimeout time.Duration                                                             // replaces the supervisor's
 	looked       func()                                                                    // after each look of the schedule
@@ -216,9 +216,10 @@ type daemon struct {
 	lastCheck atomic.Pointer[folderCheck]
 	ranBefore atomic.Bool // Minecraft has run since its end was last seen
 
-	storeMu   sync.Mutex // changes to the backups; not held while one is made
-	restoreMu sync.Mutex // what a restore leaves, and its removal once Minecraft runs
-	changeMu  sync.Mutex // the end of a confirmed change
+	storeMu   sync.Mutex             // changes to the backups; not held while one is made
+	restoreMu sync.Mutex             // what a restore leaves, and its removal once Minecraft runs
+	changeMu  sync.Mutex             // the end of a confirmed change
+	changing  atomic.Pointer[string] // the ID of the change that an operation makes now
 	seenMu    sync.Mutex
 	seen      atomic.Pointer[backupsSeen]
 	lookAgain chan struct{}

@@ -56,7 +56,7 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable bool)
 	}
 	plan = api.ChangePlan{Kind: kind, From: m.GameVersion, To: m.GameVersion, Loader: m.Loader, LoaderFrom: m.LoaderVersion, LoaderTo: m.LoaderVersion}
 	job.kind, job.from, job.installed = kind, m.GameVersion, m
-	if c := d.state.Get().Change; c != nil && c.Phase != changeConfirmed { // a confirmed one is settled first
+	if c := d.state.Get().Change; c != nil && c.Phase != changeConfirmed && c.Phase != changePreparing { // these are settled first
 		problems = append(problems, api.Fail(http.StatusConflict, "update.unfinished"))
 	}
 	if err := d.unfinishedRestore(); err != nil {
@@ -369,6 +369,8 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		return drop(err)
 	}
 	c.Phase = changePreparing
+	d.changing.Store(&c.ID)
+	defer d.changing.Store(nil)
 	if err := d.saveChange(&c); err != nil {
 		return drop(err)
 	}
@@ -399,11 +401,12 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		return again(err)
 	}
 	// From here on, a failure puts the backup back.
+	launched := false
 	undo := func(err error) (api.Progress, error) {
 		if errors.Is(err, errCut) {
 			return api.Progress{}, err
 		}
-		return d.rollback(op, c, err, emit)
+		return d.rollback(op, c, err, launched, emit)
 	}
 	d.ops.progress(op, api.StepReplacing, 0, 0)
 	step("update.replacing")
@@ -421,6 +424,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if err := d.ignite(op); err != nil {
 		return undo(err)
 	}
+	launched = true
 	if d.cut("change:starting") {
 		return api.Progress{}, errCut
 	}
@@ -500,15 +504,17 @@ func (d *daemon) saveChange(c *state.Change) error {
 	return nil
 }
 
-// dropChange forgets a change that has not touched the server, and then removes its work.
+// dropChange removes the work of a change that has not touched the server, which may be
+// what fills the disk, and then forgets it.
 func (d *daemon) dropChange(work string) error {
-	if err := d.state.Update(func(s *state.State) { s.Change = nil }); err != nil {
-		return cannotUse(statePath(d.p), err)
+	err := os.RemoveAll(work)
+	if err != nil {
+		err = cannotUse(work, err)
 	}
-	if err := os.RemoveAll(work); err != nil {
-		return cannotUse(work, err)
+	if e := d.state.Update(func(s *state.State) { s.Change = nil }); e != nil {
+		return cannotUse(statePath(d.p), e)
 	}
-	return nil
+	return err
 }
 
 // sized is how many bytes job downloads, without the files whose size is not known before,
@@ -528,7 +534,7 @@ func (job *changeJob) sized() (n int64) {
 }
 
 // fetchChange downloads the new mods into new/ and installs the new loader, if any, in
-// install/, returning its manifest. Nothing of the server changes.
+// install/, returning its manifest, and makes it all durable. Nothing of the server changes.
 func (d *daemon) fetchChange(op *operation, job changeJob, work string, step func(string)) (installed instance.Manifest, err error) {
 	news := filepath.Join(work, "new")
 	if err := os.MkdirAll(d.restoreWork(), 0o750); err != nil {
@@ -539,6 +545,11 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 			return installed, cannotUse(dir, err)
 		}
 	}
+	written, err := os.Open(work) // before the first write: see fsutil.SyncTree
+	if err != nil {
+		return installed, cannotUse(work, err)
+	}
+	defer written.Close()
 	done, total := int64(0), job.sized()
 	d.ops.progress(op, api.StepDownloading, 0, total)
 	ctx := fetch.Counting(op.ctx, func(n int64) {
@@ -575,7 +586,17 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 		// The game stays a test version with a stable build of the loader.
 		installed.Unstable = installed.Unstable || job.installed.Unstable && job.to == job.from
 	}
-	return installed, job.guard.check()
+	if err := job.guard.check(); err != nil {
+		return installed, err
+	}
+	sync := d.o.syncTree
+	if sync == nil {
+		sync = fsutil.SyncTree
+	}
+	if err := sync(written); err != nil {
+		return installed, cannotUse(work, err)
+	}
+	return installed, nil
 }
 
 // present is p without what it does to jars that are gone since it was made, which
@@ -678,17 +699,13 @@ func (d *daemon) replace(job changeJob, installed instance.Manifest, work string
 	return instance.WriteManifest(d.p.ServerDir, installed)
 }
 
-// moveNew moves the file from to to, making its folder, and fails if to is there: a link
-// never replaces a file.
+// moveNew moves the file from to to, making its folder, and fails if to is there.
 func moveNew(from, to string) error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return cannotUse(filepath.Dir(to), err)
 	}
-	if err := os.Link(from, to); err != nil {
+	if err := fsutil.RenameNew(from, to); err != nil {
 		return cannotUse(to, err)
-	}
-	if err := os.Remove(from); err != nil {
-		return cannotUse(from, err)
 	}
 	for _, dir := range []string{filepath.Dir(to), filepath.Dir(from)} {
 		if err := fsutil.SyncDir(dir); err != nil {
@@ -713,6 +730,38 @@ func byChange(list []string, p mods.Plan) []string {
 	return list
 }
 
+// active are the names in the folder of mods or plugins, those of the jars in use among
+// them; none if it cannot be read.
+func (d *daemon) active() (names []string) {
+	m, err := instance.ReadManifest(d.p.ServerDir)
+	if err != nil {
+		return nil
+	}
+	l, err := d.o.loaders.Get(m.Loader)
+	if err != nil || l.AddonsDir() == "" {
+		return nil
+	}
+	entries, _ := os.ReadDir(filepath.Join(d.p.ServerDir, l.AddonsDir()))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// turnedOff is list, jars that a change turned off, without those that are active: if one
+// is off later, its owner did it.
+func turnedOff(list, active []string) []string {
+	return slices.DeleteFunc(slices.Clone(list), func(f string) bool { return slices.Contains(active, f) })
+}
+
+// noteActive keeps in Updates.ByChange only what is still off. Not while a change replaces
+// the files, which are not its owner's doing and may be undone.
+func noteActive(s *state.State, active []string) {
+	if c := s.Change; c == nil || c.Phase == changePreparing || c.Phase == changeConfirmed {
+		s.Updates.ByChange = turnedOff(s.Updates.ByChange, active)
+	}
+}
+
 // logMark tells latest.log as it is now from one that takes its place; zero if
 // there is none.
 func logMark(server string) state.LogMark {
@@ -730,11 +779,21 @@ func logMark(server string) state.LogMark {
 // settleChange saves the world of a confirmed change, then forgets the change and its
 // work, once however many ask. It needs Minecraft
 // running: if it does not save, the change stays confirmed, to be settled at its next
-// start or before the next change.
+// start or before the next change. One whose operation ended while it prepared, and could
+// not be forgotten then, is forgotten now.
 func (d *daemon) settleChange() {
 	d.changeMu.Lock()
 	defer d.changeMu.Unlock()
 	c := d.state.Get().Change
+	if c != nil && c.Phase == changePreparing {
+		if id := d.changing.Load(); id != nil && *id == c.ID {
+			return
+		}
+		if err := d.dropChange(d.changeWork(c.ID)); err != nil {
+			d.log.Printf("cannot forget the %s that ended before it changed the server: %s", c.Kind, english(err))
+		}
+		return
+	}
 	if c == nil || c.Phase != changeConfirmed || d.sup.Snapshot().Phase != supervisor.Running {
 		return
 	}

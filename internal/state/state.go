@@ -136,6 +136,8 @@ type Restore struct {
 	// Unsaved is for a server that was replaced without a backup: what is set aside is
 	// all there is of it.
 	Unsaved bool `json:"unsaved,omitempty"`
+	// ByChange is Updates.ByChange of the server in the backup.
+	ByChange []string `json:"by_change,omitempty"`
 }
 
 func (r *Restore) clone() *Restore {
@@ -144,6 +146,7 @@ func (r *Restore) clone() *Restore {
 	}
 	c := *r
 	c.Names, c.Aside, c.Kept = slices.Clone(r.Names), slices.Clone(r.Aside), r.Kept.clone()
+	c.ByChange = slices.Clone(r.ByChange)
 	return &c
 }
 

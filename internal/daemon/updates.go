@@ -194,6 +194,12 @@ func (d *daemon) addons(l loader.Loader) (jars []mods.Jar, cut bool, err error) 
 	if cut {
 		d.log.Printf("only the first %d jars of %s are looked at", mods.MaxJars, logs.Sanitize(path))
 	}
+	list, active := d.state.Get().Updates.ByChange, d.active()
+	if len(turnedOff(list, active)) < len(list) {
+		if err := d.state.Update(func(s *state.State) { noteActive(s, active) }); err != nil {
+			d.log.Printf("cannot note which mods are on again: %v", err)
+		}
+	}
 	return jars, cut, nil
 }
 

@@ -1304,3 +1304,243 @@ func TestConfirmedChangeSettlesOnStart(t *testing.T) {
 	eventually(t, "the change is settled", func() bool { return m.state().Get().Change == nil })
 	m.changed()
 }
+
+// link(2) refuses a folder with EPERM, as Linux does for a file of another user
+// (fs.protected_hardlinks), and neither needs more than its folder to be renamed.
+func TestMoveNeedsOnlyTheFolder(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "from"), filepath.Join(dir, "old", "mods", "to")
+	must(t, os.Mkdir(from, 0o755))
+	must(t, moveNew(from, to))
+	if _, err := os.Stat(to); err != nil {
+		t.Error(err)
+	}
+	must(t, os.Mkdir(from, 0o755))
+	if err := moveNew(from, to); err == nil {
+		t.Error("it replaced what was there")
+	}
+}
+
+// A combination that Minecraft was never started with is undone, but did not fail to start.
+func TestNotTriedIsNotFailed(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2, easyauth1)
+	m.o.findJava = onlyJava25
+	taken := filepath.Join(m.p.ServerDir, "mods", "LiTh0002.jar")
+	m.o.cut = func(step string) bool {
+		if step == "change:backed-up" {
+			must(t, os.WriteFile(taken, []byte("mine"), 0o644))
+		}
+		return false
+	}
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	_, err := r.apply(api.ApplyRequest{})
+	wantKey(t, err, "update.failed", "update.put_back")
+	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar", "lithium.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+	if got := m.state().Get().Updates.Failed; len(got) != 0 {
+		t.Errorf("failed %q", got)
+	}
+	if p, err := r.UpdatePlan(t.Context()); err != nil || p.FailedBefore {
+		t.Errorf("%+v, %v", p, err)
+	}
+	m.changed()
+}
+
+// withEasyauthOff is a server on 26.2 after an upgrade that turned easyauth.jar off, and the
+// backup made before it.
+func withEasyauthOff(t *testing.T) (*machine, *running, string) {
+	lithium0 := modVersion("LiTh0000", "gvQqBUqZ", "Lithium", "0.13.0", -1, "26.2")
+	m, r, _ := withUpdates(t, lithium0, lithium1, easyauth1)
+	m.world("a")
+	m.fakeGame("26.2")
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
+	must(t, err)
+	if got := m.state().Get().Updates.ByChange; !slices.Equal(got, []string{"easyauth.jar"}) {
+		t.Fatalf("by change %q", got)
+	}
+	return m, r, r.beforeChange()
+}
+
+func (m *machine) renameMod(from, to string) {
+	m.t.Helper()
+	dir := filepath.Join(m.p.ServerDir, "mods")
+	must(m.t, os.Rename(filepath.Join(dir, from), filepath.Join(dir, to)))
+}
+
+// staysOff checks that the owner, who turns easyauth.jar off now, finds it so after an apply.
+func staysOff(t *testing.T, m *machine, r *running) {
+	t.Helper()
+	m.renameMod("easyauth.jar", "easyauth.jar.disabled")
+	p, err := r.UpdatePlan(t.Context())
+	must(t, err)
+	if len(p.Mods) != 0 {
+		t.Errorf("the plan has %+v", p.Mods)
+	}
+	r.apply(api.ApplyRequest{})
+	if got := m.mods(); !slices.Contains(got, "easyauth.jar.disabled") {
+		t.Errorf("turned on again: %q", got)
+	}
+}
+
+// A restore, or its owner, turns on again a mod that a change turned off: from then on, it
+// is off only if its owner turned it off.
+func TestTurnedOffByTheOwnerStaysOff(t *testing.T) {
+	t.Parallel()
+	for name, on := range map[string]func(*machine, *running, string){
+		"a restore": func(m *machine, r *running, before string) {
+			_, err := r.restore(api.RestoreRequest{Backup: before, Confirm: "26.3", NoBackup: true})
+			must(t, err)
+		},
+		"by hand, seen by a plan": func(m *machine, r *running, _ string) {
+			m.renameMod("easyauth.jar.disabled", "easyauth.jar")
+			_, err := r.UpdatePlan(t.Context())
+			must(t, err)
+		},
+		"by hand, seen by a start": func(m *machine, r *running, _ string) {
+			m.renameMod("easyauth.jar.disabled", "easyauth.jar")
+			must(t, r.Restart(t.Context(), api.StopOptions{}))
+			r.until("running")
+			r.free()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, r, before := withEasyauthOff(t)
+			on(m, r, before)
+			if got := m.state().Get().Updates.ByChange; len(got) != 0 {
+				t.Errorf("by change %q", got)
+			}
+			staysOff(t, m, r)
+		})
+	}
+}
+
+// The backup says what a change had turned off when it was made, and its restore brings
+// that back, whatever was done since.
+func TestRestoreBringsWhatAChangeTurnedOff(t *testing.T) {
+	t.Parallel()
+	m, r, before := withEasyauthOff(t)
+	after := r.made(api.BackupRequest{})
+	_, err := r.restore(api.RestoreRequest{Backup: before, Confirm: "26.3", NoBackup: true})
+	must(t, err)
+	_, err = r.restore(api.RestoreRequest{Backup: after, Confirm: "26.2", NoBackup: true})
+	must(t, err)
+	if got := m.state().Get().Updates.ByChange; !slices.Equal(got, []string{"easyauth.jar"}) {
+		t.Errorf("by change %q", got)
+	}
+}
+
+// A change undone leaves the list as it was, also with what it had turned on again.
+func TestUndoneChangeKeepsWhatWasTurnedOff(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, easyauth1)
+	m.o.findJava = onlyJava25
+	m.failAfterReplacing("incompatible-mod")
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar.disabled": easyauth1.Jar})
+	must(t, r.d.state.Update(func(s *state.State) { s.Updates.ByChange = []string{"easyauth.jar"} }))
+	_, err := r.apply(api.ApplyRequest{})
+	wantKey(t, err, "update.failed", "update.put_back")
+	if got := m.state().Get().Updates.ByChange; !slices.Equal(got, []string{"easyauth.jar"}) {
+		t.Errorf("by change %q", got)
+	}
+}
+
+// A disk that fills during the backup of a change does not let its end be noted either.
+// Room made later is enough: no restart of the service is needed.
+func TestChangeAfterAFullDisk(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	r.shutdown()
+	var full, arm atomic.Bool
+	m.o.writeState = func(path string, data []byte, mode os.FileMode) error {
+		if full.Load() {
+			return syscall.ENOSPC
+		}
+		return fsutil.WriteAtomic(path, data, mode)
+	}
+	m.o.backupWrap = func(w io.Writer) io.Writer {
+		if arm.Load() {
+			full.Store(true)
+			return fullDisk{}
+		}
+		return w
+	}
+	r = m.boot()
+	arm.Store(true)
+	_, err := r.apply(api.ApplyRequest{})
+	wantKey(t, err, "backup.disk_full")
+	if left, _ := filepath.Glob(filepath.Join(m.p.ServerDir, ".mcsctl", "change-*")); len(left) != 0 {
+		t.Errorf("the downloads stay in the full disk: %q", left)
+	}
+	full.Store(false)
+	arm.Store(false)
+	p, err := r.UpdatePlan(t.Context())
+	must(t, err)
+	if len(p.Problems) != 0 {
+		t.Errorf("problems %q", problemKeys(p.Problems))
+	}
+	_, err = r.apply(api.ApplyRequest{})
+	must(t, err)
+	m.changed()
+}
+
+// A change in "preparing" is of the operation that makes it: no settle forgets it.
+func TestSettleLeavesTheChangeInProgress(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2)
+	m.o.findJava = onlyJava25
+	var r *running
+	var kept bool
+	m.o.cut = func(step string) bool {
+		if step == "change:prepared" {
+			r.d.settleChange()
+			kept = m.state().Get().Change != nil
+		}
+		return false
+	}
+	r = m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	if !kept {
+		t.Error("forgotten")
+	}
+}
+
+// What was downloaded is on disk, all with one sync, before the change is noted as replacing.
+func TestDownloadsAreSyncedFirst(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1, easyauth2, luckperms)
+	var synced [][]string
+	fail := error(syscall.EIO)
+	r.d.o.syncTree = func(dir *os.File) error {
+		if c := m.state().Get().Change; c != nil {
+			t.Errorf("noted before: %+v", c)
+		}
+		jars, err := filepath.Glob(filepath.Join(dir.Name(), "new", "*.jar"))
+		must(t, err)
+		synced = append(synced, jars)
+		return fail
+	}
+	before := m.mods()
+	_, err := r.apply(api.ApplyRequest{})
+	wantKey(t, err, "daemon.cannot_use")
+	if got := m.mods(); !slices.Equal(got, before) || len(r.backups().Page.Items) != 0 {
+		t.Errorf("it went on: %q", got)
+	}
+	m.changed()
+	fail = nil
+	_, err = r.apply(api.ApplyRequest{})
+	must(t, err)
+	if len(synced) != 2 || len(synced[1]) != 3 {
+		t.Errorf("synced %q", synced)
+	}
+}

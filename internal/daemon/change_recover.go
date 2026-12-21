@@ -89,7 +89,7 @@ func (d *daemon) undoChange(c state.Change) {
 	d.log.Printf("a %s ended before Minecraft started with it; its backup %s is put back", c.Kind, c.Backup)
 	d.background(c.Kind, func() {
 		defer d.ops.end(op)
-		_, err := d.rollback(op, c, errChangeCut, func(api.Progress) {})
+		_, err := d.rollback(op, c, errChangeCut, false, func(api.Progress) {})
 		d.outcome(op, err)
 	})
 }

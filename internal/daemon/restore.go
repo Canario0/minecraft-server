@@ -352,7 +352,7 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
 	id := job.info.ID
 	again := func(err error) (api.Progress, error) { return d.relaunch(op, job.ran, err) }
-	r.Phase = phaseExtracting
+	r.Phase, r.ByChange = phaseExtracting, job.info.ByChange
 	if prev := d.state.Get().Restore; prev != nil && (prev.Phase == phaseStarting || prev.Phase == phaseRan) {
 		r.Kept = prev
 	}
@@ -369,7 +369,7 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	step("daemon.restore.extracting")
 	err := backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
 		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) },
-		backup.Disk{Wrap: d.extractWrap(job.guard), Sync: d.o.extractSync, Syncing: func() {
+		backup.Disk{Wrap: d.extractWrap(job.guard), Sync: d.o.syncTree, Syncing: func() {
 			d.ops.progress(op, api.StepSyncing, 0, 0)
 			step("daemon.restore.syncing")
 		}})
@@ -654,8 +654,10 @@ func (d *daemon) placed(r state.Restore) error {
 	// server.properties stands as it is. So is a change that failed, or that
 	// could not be noted when it started.
 	var undone *state.Change
+	active := d.active()
 	err := d.forgetUpdates(func(s *state.State) {
 		s.Restore, s.Launched, s.Requested = &r, nil, nil
+		s.Updates.ByChange = turnedOff(r.ByChange, active)
 		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
 		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting) {
 			undone, s.Change = c, nil

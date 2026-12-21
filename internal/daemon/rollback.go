@@ -32,8 +32,9 @@ const (
 
 // rollback puts back the backup of c, a change that failed with why once its files were
 // replaced, without a backup before nor a typed version. If it cannot, c is stuck
-// and the status says what to do by hand.
-func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(api.Progress)) (api.Progress, error) {
+// and the status says what to do by hand. launched is whether Java was, and so what was
+// tried did not start.
+func (d *daemon) rollback(op *operation, c state.Change, why error, launched bool, emit func(api.Progress)) (api.Progress, error) {
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
 	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
 	if err != nil && op.ctx.Err() == nil {
@@ -46,7 +47,7 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 		c.Phase = changeRestoring
 		err = d.forgetUpdates(func(s *state.State) { // found for the files that failed
 			s.Change = &c
-			if !errors.Is(why, errChangeCut) { // a cut is no failure
+			if launched {
 				s.Updates.NoteFailed(c.Combination)
 			}
 		})

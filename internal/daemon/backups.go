@@ -355,6 +355,7 @@ func (d *daemon) planBackup(ctx context.Context, protect ...string) (backupPlan,
 	p := backupPlan{store: store, src: backup.Source{Dir: d.p.ServerDir, World: world}, info: backup.Info{
 		Loader: m.Loader, GameVersion: m.GameVersion, LoaderVersion: m.LoaderVersion, World: world,
 		NoWorld: errors.Is(err, fs.ErrNotExist), Mods: jars(d.p.ServerDir), Version: d.version,
+		ByChange: turnedOff(d.state.Get().Updates.ByChange, d.active()),
 	}}
 	if p.content, err = backup.Measure(ctx, p.src); err != nil {
 		return backupPlan{}, err
