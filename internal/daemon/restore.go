@@ -676,7 +676,12 @@ func (d *daemon) placed(r state.Restore) error {
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
-	if undone != nil {
+	if undone != nil && undone.Kind == opMods { // its jars of before go with the rest of the old server, once Minecraft runs
+		work := d.changeWork(undone.ID)
+		if err := moveNew(work, filepath.Join(d.setAsideDir(r.Backup), ".mcsctl", filepath.Base(work))); err != nil {
+			d.log.Printf("cannot keep the mods from before the stuck change with the old server: %s", english(err))
+		}
+	} else if undone != nil {
 		if err := os.RemoveAll(d.changeWork(undone.ID)); err != nil {
 			d.log.Printf("cannot remove what the %s set aside: %s", undone.Kind, english(cannotUse(d.changeWork(undone.ID), err)))
 		}

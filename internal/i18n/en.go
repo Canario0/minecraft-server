@@ -1171,6 +1171,8 @@ var en = map[string]string{
 	"mods.conflict":       "%s does not work with %s; discard one of the changes, or turn one of them off",
 	"mods.two_changes":    "%s has more than one copy with a change: %s; leave only one and discard the others",
 	"mods.no_space":       "there is not enough room in %s for the new files: it needs %s free and there is %s, because mcsctl always leaves %s free on that disk",
+	"mods.kept_space":     "%s of that are mods downloaded for the pending changes; they go if the list is discarded",
+	"mods.not_stopped":    "Minecraft could not be stopped to put the mods of before back: %s",
 	"daemon.busy_mods":    "changes to mods are being applied; try again when that ends",
 	"game.mods":           "The server will stop in %s to change its mods",
 	"game.mods_now":       "The server is stopping now to change its mods",
@@ -1190,5 +1192,5 @@ var en = map[string]string{
 	"mods.down":           "Minecraft stays stopped since a change to mods failed: %s. Look at mcsctl logs, fix it and start it with: mcsctl start",
 	"mods.in_the_way":     "there are now other files called %s where the ones of before go; move or remove them",
 	"mods.no_journal":     "what was moved is not known",
-	"mods.stuck":          "a change to mods failed and the ones of before are not back: %s. Minecraft does not start until they are. Fix that and use mcsctl start, which tries again. By hand: move what is in the folder old of %s to its place in %s, remove the new mods and that work folder, and use mcsctl start",
+	"mods.stuck":          "a change to mods failed and the ones of before are not back: %s. Minecraft does not start until they are. Fix that and use mcsctl start, which tries again. By hand: move what is in the folder old of %s to its place in %s, remove the new mods and that work folder, and use mcsctl start. There is no backup to put back for it; a restore of any backup also ends it, and keeps those jars with the old server until Minecraft runs",
 }

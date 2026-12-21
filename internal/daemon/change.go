@@ -423,7 +423,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		err = job.same() // now that the new jars can be read
 	}
 	if err != nil {
-		if _, low := errors.AsType[*lowSpace](err); low && job.kind == opMods {
+		if _, low := errors.AsType[*lowSpace](err); (low || errors.Is(err, syscall.ENOSPC)) && job.kind == opMods {
 			d.dropNews()
 		}
 		d.noteCancel(op)

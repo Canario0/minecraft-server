@@ -112,14 +112,16 @@ func (d *daemon) buildMods(job *modsJob) {
 	job.downloads = job.sized()
 }
 
-// placesFree fails if a file will be where a jar goes: the move would fail after the stop.
+// placesFree fails if a file, or a jar that an earlier move puts there, will be where a jar
+// goes: the move would fail after the stop.
 func (d *daemon) placesFree(job changeJob) error {
-	left := map[string]bool{}
+	left, taken := map[string]bool{}, map[string]bool{}
 	for _, m := range d.moves(job, d.changeWork("plan")) {
-		if _, err := os.Lstat(filepath.Join(d.p.ServerDir, m.To)); err == nil && !left[m.To] {
+		_, err := os.Lstat(filepath.Join(d.p.ServerDir, m.To))
+		if err == nil && !left[m.To] || taken[m.To] {
 			return api.Fail(http.StatusConflict, "mods.name_taken", filepath.Base(m.To))
 		}
-		left[m.From] = true
+		left[m.From], taken[m.From], taken[m.To] = true, false, true
 	}
 	return nil
 }

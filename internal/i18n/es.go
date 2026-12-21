@@ -1171,6 +1171,8 @@ var es = map[string]string{
 	"mods.conflict":       "%s no funciona con %s; descarta uno de los cambios o desactiva uno de los dos",
 	"mods.two_changes":    "%s tiene más de una copia con un cambio: %s; deja solo uno y descarta los demás",
 	"mods.no_space":       "no hay sitio suficiente en %s para los ficheros nuevos: hacen falta %s libres y hay %s, porque mcsctl siempre deja %s libres en ese disco",
+	"mods.kept_space":     "%s de eso son mods descargados para los cambios pendientes; se van si se descarta la lista",
+	"mods.not_stopped":    "no se pudo parar Minecraft para volver a poner los mods de antes: %s",
 	"daemon.busy_mods":    "se están aplicando cambios de mods; inténtalo cuando acabe",
 	"game.mods":           "El servidor se parará en %s para cambiar sus mods",
 	"game.mods_now":       "El servidor se para ahora para cambiar sus mods",
@@ -1190,5 +1192,5 @@ var es = map[string]string{
 	"mods.down":           "Minecraft se queda parado desde que falló un cambio de mods: %s. Mira mcsctl logs, arréglalo y arráncalo con: mcsctl start",
 	"mods.in_the_way":     "ahora hay otros ficheros llamados %s donde van los de antes; muévelos o bórralos",
 	"mods.no_journal":     "no se sabe qué se movió",
-	"mods.stuck":          "un cambio de mods falló y los de antes no han vuelto: %s. Minecraft no arranca hasta que vuelvan. Arréglalo y usa mcsctl start, que lo intenta otra vez. A mano: mueve lo que hay en la carpeta old de %s a su sitio en %s, quita los mods nuevos y esa carpeta de trabajo, y usa mcsctl start",
+	"mods.stuck":          "un cambio de mods falló y los de antes no han vuelto: %s. Minecraft no arranca hasta que vuelvan. Arréglalo y usa mcsctl start, que lo intenta otra vez. A mano: mueve lo que hay en la carpeta old de %s a su sitio en %s, quita los mods nuevos y esa carpeta de trabajo, y usa mcsctl start. No hay backup que volver a poner para él; restaurar cualquier backup también lo acaba, y guarda esos jars con el servidor viejo hasta que Minecraft funcione",
 }

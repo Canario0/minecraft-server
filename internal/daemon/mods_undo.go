@@ -96,12 +96,12 @@ func (d *daemon) putJarsBack(c state.Change, why *i18n.Message) (lost []string, 
 	work, before := d.changeWork(c.ID), c.Phase
 	if before != changeRestoring {
 		c.Phase, c.Reason = changeRestoring, nil
-		err := d.syncedLater(d.state.Update(func(s *state.State) {
+		err := d.state.Update(func(s *state.State) {
 			s.Change = &c
 			if before != changeStuck && why != nil { // else it is noted already
 				s.ModsFailed = &state.ModsFailure{Failure: state.Failure{At: d.o.now().UTC(), Reason: []i18n.Message{*why}}}
 			}
-		}), "that the mods of before are put back")
+		})
 		if err != nil {
 			return nil, cannotUse(statePath(d.p), err)
 		}

@@ -37,7 +37,7 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
 	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
 	if err != nil && op.ctx.Err() == nil {
-		err = api.Fail(http.StatusConflict, "update.not_stopped", i18n.Embed(api.Messages(err)...))
+		err = notStopped(c.Kind, err)
 	}
 	if tail := d.logTail(op.ctx, c, tailLines); len(tail) > 0 { // once Java has said all
 		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
@@ -80,6 +80,15 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 		msgs = append(msgs, api.Messages(err)...)
 	}
 	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
+}
+
+// notStopped is err, said as why the change of kind could not be undone.
+func notStopped(kind string, err error) error {
+	key := "update.not_stopped"
+	if kind == opMods {
+		key = "mods.not_stopped"
+	}
+	return api.Fail(http.StatusConflict, key, i18n.Embed(api.Messages(err)...))
 }
 
 // endRun stops Java of the run launched at started, or kills it if it does not stop in

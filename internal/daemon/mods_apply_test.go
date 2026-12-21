@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -16,6 +18,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -265,9 +268,9 @@ func TestApplyModsCutAtEachPhase(t *testing.T) {
 // Going back is cut too, at each move, and goes on in the next service.
 func TestGoingBackCutAtEachMove(t *testing.T) {
 	t.Parallel()
-	for n := 1; n <= 8; n++ {
-		step := fmt.Sprintf("change:restoring:%d", n)
-		t.Run(step, func(t *testing.T) {
+	for i := range 16 {
+		step, ran := fmt.Sprintf("change:restoring:%d", i%8+1), i >= 8
+		t.Run(fmt.Sprintf("%s ran %v", step, ran), func(t *testing.T) {
 			t.Parallel()
 			var cut atomic.Bool
 			var m *machine
@@ -279,15 +282,21 @@ func TestGoingBackCutAtEachMove(t *testing.T) {
 			})
 			r := m.stoppedServer()
 			allMarked(t, m, r)
+			if ran {
+				must(t, r.Start(t.Context()))
+			}
 			before := m.modsView()
 			if _, err := r.applyMods(api.ApplyModsRequest{}); err == nil || !cut.Load() {
 				t.Fatalf("not cut: %v", err)
 			}
 			r.shutdown()
+			must(t, os.Remove(filepath.Join(m.p.ServerDir, "fake.env")))
 			r = m.boot()
 			eventually(t, "it is undone", func() bool { return m.state().Get().Change == nil && r.status().Operation == nil })
 			sameView(t, m.modsView(), before)
-			if st := r.status(); st.Phase != "stopped" {
+			if ran {
+				r.until("running")
+			} else if st := r.status(); st.Phase != "stopped" {
 				t.Errorf("phase %s", st.Phase)
 			}
 		})
@@ -296,7 +305,7 @@ func TestGoingBackCutAtEachMove(t *testing.T) {
 
 // failingMods is a server with everything of allMarked, whose Minecraft fails in mode with
 // the new files, and with the old ones too if both.
-func failingMods(t *testing.T, mode string, ran, both bool) (*machine, *running) {
+func failingMods(t *testing.T, mode string, ran, both bool, before ...func(*machine)) (*machine, *running) {
 	var m *machine
 	m = markable(t, func(step string) bool {
 		env := filepath.Join(m.p.ServerDir, "fake.env")
@@ -308,6 +317,9 @@ func failingMods(t *testing.T, mode string, ran, both bool) (*machine, *running)
 		}
 		return false
 	})
+	for _, f := range before {
+		f(m)
+	}
 	r := m.stoppedServer()
 	allMarked(t, m, r)
 	if ran {
@@ -909,5 +921,171 @@ func TestDeleteForgetsTheWayBack(t *testing.T) {
 	must(t, err)
 	if st := m.state().Get(); st.ModsBefore != nil || st.ModsFailed != nil {
 		t.Errorf("state %s", jsonText(st))
+	}
+}
+
+// The note that the jars go back is on disk before the first one moves.
+func TestGoingBackIsNotedFirst(t *testing.T) {
+	t.Parallel()
+	var flaky atomic.Bool
+	m, r := failingMods(t, "crash-early", true, false, func(m *machine) {
+		m.o.writeState = func(path string, data []byte, mode os.FileMode) error {
+			if err := fsutil.WriteAtomic(path, data, mode); err != nil || !flaky.Load() || !strings.Contains(string(data), `"phase": "restoring"`) {
+				return err
+			}
+			return fsutil.ErrNotDurable
+		}
+	})
+	before := m.modsView()
+	flaky.Store(true)
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.stuck")
+	if got := m.mods(); !slices.Equal(got, afterAll) {
+		t.Errorf("mods %q", got)
+	}
+	flaky.Store(false)
+	os.Remove(filepath.Join(m.p.ServerDir, "fake.env"))
+	must(t, r.Start(t.Context()))
+	sameView(t, m.modsView(), before)
+}
+
+// A restore of a backup ends a stuck change, and keeps its old jars with the rest of the old
+// server until Minecraft runs.
+func TestRestoreKeepsTheOldJars(t *testing.T) {
+	t.Parallel()
+	m, r := failingMods(t, "crash-early", false, false)
+	m.world("a")
+	id := r.made(api.BackupRequest{})
+	taken := filepath.Join(m.p.ServerDir, "mods", "gone.jar")
+	cut := r.d.o.cut
+	r.d.o.cut = func(step string) bool {
+		if step == "change:replaced" {
+			must(t, os.WriteFile(taken, []byte("mine"), 0o644))
+		}
+		return cut(step)
+	}
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.stuck")
+	c := m.state().Get().Change
+	old := filepath.Join(m.p.ServerDir, ".mcsctl", "restore-"+id+"-old", ".mcsctl", "change-"+c.ID, "old", "mods", "gone.jar")
+	seen := false
+	r.d.o.cut = func(step string) bool {
+		if step == "starting" {
+			_, err := os.Stat(old)
+			seen = err == nil
+		}
+		return false
+	}
+	_, err = r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
+	must(t, err)
+	if !seen {
+		t.Error("the old jars were not kept")
+	}
+	if _, err := os.Stat(old); err == nil || m.state().Get().Change != nil {
+		t.Errorf("left: %v", err)
+	}
+}
+
+// Two moves to one place are refused before anything stops.
+func TestOnePlaceForTwoMoves(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth()
+	r := m.stoppedServer()
+	job := changeJob{kind: opMods, addons: "mods", mods: mods.Plan{
+		Enabled: []mods.On{{File: "a.jar.disabled"}},
+		Updates: []mods.Update{{To: mods.File{Name: "a.jar", SHA512: "f0"}, Dependency: true}},
+	}}
+	wantKey(t, r.d.placesFree(job), "mods.name_taken")
+}
+
+// The downloads that are kept are never removed under an apply that uses them.
+func TestDownloadsStayWhileTheyAreUsed(t *testing.T) {
+	t.Parallel()
+	var m *machine
+	var r *running
+	m = markable(t, func(step string) bool {
+		if step == "change:prepared" {
+			done := make(chan struct{})
+			go func() { r.d.dropUnusedNews(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+		return false
+	})
+	r = m.stoppedServer()
+	allMarked(t, m, r)
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	if got := m.mods(); !slices.Equal(got, afterAll) {
+		t.Errorf("mods %q", got)
+	}
+}
+
+// failingDownloads is a Modrinth whose downloads fail with err after the first.
+type failingDownloads struct {
+	modrinth
+	n   atomic.Int64
+	err error
+}
+
+func (f *failingDownloads) Download(ctx context.Context, file mods.File, path string) error {
+	if f.n.Add(1) > 1 {
+		return f.err
+	}
+	return f.modrinth.Download(ctx, file, path)
+}
+
+// A disk that fills in the middle of a download does not keep what was downloaded.
+func TestFullDiskWhileDownloading(t *testing.T) {
+	t.Parallel()
+	m := markable(t, nil)
+	r := m.stoppedServer()
+	allMarked(t, m, r)
+	r.d.o.modrinth = &failingDownloads{modrinth: r.d.o.modrinth, err: i18n.NewError(&fs.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}, "fetch.io", "x", "full")}
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "fetch.io")
+	if len(m.kept()) != 0 {
+		t.Errorf("kept %q", m.kept())
+	}
+}
+
+// The downloads that are kept give way to what needs room, but to an apply that uses them,
+// which says that they are there.
+func TestKeptDownloadsGiveWay(t *testing.T) {
+	t.Parallel()
+	m, r := failingMods(t, "crash-early", false, false)
+	m.world("a")
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.put_back")
+	if len(m.kept()) == 0 {
+		t.Fatal("nothing kept")
+	}
+	plan, yes := r.modsPlan(), true
+	r.d.o.freeSpace = func(string) (uint64, uint64, error) { return 0, 100 << 30, nil }
+	_, err = r.applyMods(api.ApplyModsRequest{Plan: plan.ID, Backup: &yes})
+	if keys := problemKeys(api.Messages(err)); !slices.Contains(keys, "mods.kept_space") {
+		t.Errorf("%v", keys)
+	}
+	if len(m.kept()) == 0 {
+		t.Fatal("the apply removed them")
+	}
+	r.d.o.freeSpace = func(string) (uint64, uint64, error) { // room only without them
+		if len(m.kept()) > 0 {
+			return 0, 100 << 30, nil
+		}
+		return 100 << 30, 100 << 30, nil
+	}
+	r.made(api.BackupRequest{})
+	if len(m.kept()) != 0 {
+		t.Errorf("kept %q", m.kept())
+	}
+}
+
+func TestNotStoppedForMods(t *testing.T) {
+	for kind, want := range map[string]string{opMods: "mods.not_stopped", opUpdate: "update.not_stopped"} {
+		wantKey(t, notStopped(kind, errors.New("x")), want)
 	}
 }

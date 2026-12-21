@@ -30,11 +30,14 @@ func (d *daemon) ApplyMods(ctx context.Context, user string, r api.ApplyModsRequ
 	}
 	d.settleChange() // one whose save failed
 	d.ops.progress(op, api.StepChecking, 0, 0)
+	d.newsMu.Lock() // until it ends: nobody removes what it downloads
 	job, err := d.agreedMods(op, r)
 	if err != nil {
+		d.newsMu.Unlock()
 		return err
 	}
 	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
+		defer d.newsMu.Unlock()
 		return d.change(op, job, user, r.Now, emit)
 	}, on)
 }
@@ -119,6 +122,27 @@ func (d *daemon) sweepNews(in mods.Input) {
 }
 
 func (d *daemon) dropNews() { d.remove(d.newsDir()) }
+
+// dropUnusedNews removes the downloads if there are no pending changes for them, once no
+// apply uses them.
+func (d *daemon) dropUnusedNews() {
+	d.newsMu.Lock()
+	defer d.newsMu.Unlock()
+	if len(d.state.Get().Pending) == 0 {
+		d.dropNews()
+	}
+}
+
+// keptSize is how many bytes the downloads that are kept take.
+func (d *daemon) keptSize() (n int64) {
+	entries, _ := os.ReadDir(d.newsDir())
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil {
+			n += info.Size()
+		}
+	}
+	return n
+}
 
 // marked is moves with what tells the jars that cannot be read.
 func (d *daemon) marked(moves []state.Move) []state.Move {

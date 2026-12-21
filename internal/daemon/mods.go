@@ -363,7 +363,7 @@ func (d *daemon) editPending(user string, edit func(*state.State) (did, detail s
 		d.logEvent(user, "mod_"+did, detail)
 	}
 	if empty {
-		d.dropNews()
+		d.dropUnusedNews()
 	}
 	return d.Mods()
 }

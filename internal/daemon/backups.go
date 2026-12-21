@@ -239,9 +239,25 @@ func (d *daemon) roomDownTo(floor func(total uint64) uint64, key, dir string, si
 	}
 	reserve := backup.Reserve(total)
 	fits := uint64(max(size, 0)) + backup.Margin
+	kept := int64(0)
+	if sameDisk(dir, d.p.ServerDir) {
+		kept = d.keptSize()
+	}
+	if free < fits+floor(total) && kept > 0 && d.newsMu.TryLock() { // no apply uses them: they go first
+		d.log.Printf("the mods downloaded for the pending changes are removed to make room")
+		d.dropNews()
+		d.newsMu.Unlock()
+		if free, total, err = d.freeSpace(dir); err != nil {
+			return nil, cannotUse(dir, err)
+		}
+		kept = 0
+	}
 	if need := fits + reserve; free < fits+floor(total) {
 		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
+		if kept > 0 {
+			e.Msgs = append(e.Msgs, i18n.Message{Key: "mods.kept_space", Args: []string{i18n.Size(kept)}})
+		}
 		if store != nil { // only read: FreeBackups checks the offer again under storeMu
 			ids, freed := store.Freeable(need-free, append(protect, d.changeBackup()...)...)
 			if len(ids) > 0 && freed >= need-free {
