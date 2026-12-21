@@ -549,7 +549,9 @@ func TestVanillaHasNoMods(t *testing.T) {
 	_, mark := r.MarkMod(ctx, api.MarkRequest{Action: "disable", File: "a.jar"})
 	_, discard := r.DiscardMods(ctx, api.DiscardRequest{All: true})
 	_, plan := r.ModsPlan(ctx)
-	for _, err := range []error{list, mark, discard, plan} {
+	_, check := r.CheckMod(ctx, "a.jar")
+	_, versions := r.ModVersions(ctx, "a.jar")
+	for _, err := range []error{list, mark, discard, plan, check, versions} {
 		wantKey(t, err, "mods.vanilla")
 	}
 }

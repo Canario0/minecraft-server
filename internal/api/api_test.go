@@ -64,6 +64,8 @@ type fakeBackend struct {
 	changePlan  ChangePlan
 	mods        Mods
 	modsPlan    ModsPlan
+	modCheck    ModCheck
+	modVersions ModVersions
 	// options and plan answer for SetupOptions and SetupPlan.
 	options  func(loader string, unstable bool) (SetupOptions, error)
 	versions func(loader string, unstable bool) (SetupVersions, error)
@@ -964,6 +966,55 @@ func (b *fakeBackend) RevertPlan(context.Context) (ModsPlan, error) {
 func (b *fakeBackend) RevertMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error {
 	b.called("revert")
 	return b.ApplyMods(ctx, user, r, on)
+}
+
+func (b *fakeBackend) CheckMod(_ context.Context, user, file string) (ModCheck, error) {
+	b.called("check %q by %s", file, user)
+	return b.modCheck, b.do("check", user)
+}
+
+func (b *fakeBackend) ModVersions(_ context.Context, file string) (ModVersions, error) {
+	b.called("versions %q", file)
+	return b.modVersions, nil
+}
+
+func TestOneModRoutes(t *testing.T) {
+	step := state.ModUpdate{File: "a b.jar", Project: "p", Name: "A", From: "1", To: "2"}
+	b := &fakeBackend{
+		modCheck: ModCheck{File: "a b.jar", Name: "A", Update: &step, With: []state.ModUpdate{{File: "c.jar", Name: "C", From: "1", To: "3"}}, Why: "older_version", Needs: "C"},
+		modVersions: ModVersions{File: "a b.jar", Name: "A", Games: []GameSupport{{Game: "26.4", Version: "2", Beta: true}, {Game: "26.3", Version: "1", Installed: true}},
+			Own: true, Declared: "26.3", OrLater: true},
+	}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if got, err := c.CheckMod(t.Context(), "a b.jar"); err != nil || !reflect.DeepEqual(got, b.modCheck) {
+		t.Errorf("check: %+v, %v", got, err)
+	}
+	if got, err := c.ModVersions(t.Context(), "a b.jar"); err != nil || !reflect.DeepEqual(got, b.modVersions) {
+		t.Errorf("versions: %+v, %v", got, err)
+	}
+	for _, path := range []string{"/v1/mods/check", "/v1/mods/versions?file="} {
+		if resp, body := s.raw(t, "GET", path, "", nil); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s without a file: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	want := []string{`check "a b.jar" by ` + me(t), "check by " + me(t), `versions "a b.jar"`}
+	if got := b.seen(); !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	for _, path := range []string{"/v1/mods/check", "/v1/mods/versions"} {
+		if resp, body := s.raw(t, "POST", path+"?file=a.jar", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	if _, err := c.CheckMod(t.Context(), "a.jar"); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
+	}
+	if _, err := c.ModVersions(t.Context(), "a.jar"); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
+	}
 }
 
 func TestApplyModsRoute(t *testing.T) {

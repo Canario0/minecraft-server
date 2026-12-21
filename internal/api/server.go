@@ -115,6 +115,10 @@ type Backend interface {
 	// ApplyMods calls on from its own goroutine only and goes on if ctx ends. It fails with
 	// ErrPlanChanged, and nothing touched, if it would not do what r.Plan said.
 	ApplyMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error
+	// CheckMod asks Modrinth now for a newer version of the jar file of the folder, and saves
+	// it with what the last look for updates found. ModVersions saves nothing.
+	CheckMod(ctx context.Context, user, file string) (ModCheck, error)
+	ModVersions(ctx context.Context, file string) (ModVersions, error)
 	// RevertPlan and RevertMods are as ModsPlan and ApplyMods, to undo the last changes to
 	// mods that were applied.
 	RevertPlan(ctx context.Context) (ModsPlan, error)
@@ -244,12 +248,14 @@ var routes = map[string]route{
 	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
 	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
 
-	"/v1/mods":         {"GET": (*handler).mods},
-	"/v1/mods/mark":    {"POST": (*handler).markMod},
-	"/v1/mods/discard": {"POST": (*handler).discardMods},
-	"/v1/mods/plan":    {"GET": (*handler).modsPlan},
-	"/v1/mods/apply":   {"POST": (*handler).applyMods},
-	"/v1/mods/undo":    {"GET": (*handler).revertPlan, "POST": (*handler).revertMods},
+	"/v1/mods":          {"GET": (*handler).mods},
+	"/v1/mods/mark":     {"POST": (*handler).markMod},
+	"/v1/mods/discard":  {"POST": (*handler).discardMods},
+	"/v1/mods/plan":     {"GET": (*handler).modsPlan},
+	"/v1/mods/apply":    {"POST": (*handler).applyMods},
+	"/v1/mods/undo":     {"GET": (*handler).revertPlan, "POST": (*handler).revertMods},
+	"/v1/mods/check":    {"GET": (*handler).checkMod},
+	"/v1/mods/versions": {"GET": (*handler).modVersions},
 
 	"/v1/updates":       {"GET": (*handler).updates},
 	"/v1/updates/check": {"POST": (*handler).checkUpdates},
@@ -682,6 +688,33 @@ func (h *handler) discardMods(w *response, r *request) error {
 	}
 	m, err := h.b.DiscardMods(r.user, req)
 	return jsonOf(w, m, err)
+}
+
+func (h *handler) checkMod(w *response, r *request) error {
+	file, err := r.file()
+	if err != nil {
+		return err
+	}
+	c, err := h.b.CheckMod(r.Context(), r.user, file)
+	return jsonOf(w, c, err)
+}
+
+func (h *handler) modVersions(w *response, r *request) error {
+	file, err := r.file()
+	if err != nil {
+		return err
+	}
+	v, err := h.b.ModVersions(r.Context(), file)
+	return jsonOf(w, v, err)
+}
+
+// file is the jar that the request names.
+func (r *request) file() (string, error) {
+	v, err := r.query()
+	if err == nil && v.Get("file") == "" {
+		err = Fail(http.StatusBadRequest, "api.bad_request", "file")
+	}
+	return v.Get("file"), err
 }
 
 func (h *handler) modsPlan(w *response, r *request) error {

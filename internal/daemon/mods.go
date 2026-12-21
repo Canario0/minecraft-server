@@ -186,17 +186,24 @@ const (
 
 // jarToMark is the jar of r, if it is as it was shown.
 func jarToMark(jars []mods.Jar, r api.MarkRequest) (mods.Jar, error) {
-	i := slices.IndexFunc(jars, func(j mods.Jar) bool { return j.File == r.File })
+	j, err := jarNamed(jars, r.File)
+	if err == nil && j.SHA512 != r.SHA512 {
+		err = api.Fail(http.StatusConflict, "mods.changed", j.File)
+	}
+	return j, err
+}
+
+// jarNamed is the jar of the folder that Mods shows as file.
+func jarNamed(jars []mods.Jar, file string) (mods.Jar, error) {
+	i := slices.IndexFunc(jars, func(j mods.Jar) bool { return j.File == file })
 	if i < 0 { // JSON changes each byte that is not UTF-8, as string does
-		i = slices.IndexFunc(jars, func(j mods.Jar) bool { return string([]rune(j.File)) == r.File })
+		i = slices.IndexFunc(jars, func(j mods.Jar) bool { return string([]rune(j.File)) == file })
 	}
 	switch {
 	case i < 0:
-		return mods.Jar{}, api.Fail(http.StatusConflict, "mods.gone", logs.Sanitize(r.File))
+		return mods.Jar{}, api.Fail(http.StatusConflict, "mods.gone", logs.Sanitize(file))
 	case !utf8.ValidString(jars[i].File):
 		return mods.Jar{}, api.Fail(http.StatusConflict, "mods.bad_name", logs.Sanitize(string([]rune(jars[i].File))))
-	case jars[i].SHA512 != r.SHA512:
-		return mods.Jar{}, api.Fail(http.StatusConflict, "mods.changed", jars[i].File)
 	}
 	return jars[i], nil
 }

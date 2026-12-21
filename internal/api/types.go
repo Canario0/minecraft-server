@@ -480,6 +480,37 @@ type ModsPlan struct {
 	Notes     []i18n.Message        `json:"notes,omitempty"`    // what to know before agreeing
 }
 
+// ModCheck is what Modrinth says now of one jar: a newer version, as the look for updates
+// finds them, or Why there is none.
+type ModCheck struct {
+	File   string            `json:"file"`
+	Name   string            `json:"name"`
+	Update *state.ModUpdate  `json:"update,omitempty"`
+	With   []state.ModUpdate `json:"with,omitempty"`  // what the update needs too: newer versions of other installed mods, and new ones
+	Why    string            `json:"why,omitempty"`   // a mods.Reason; empty if it has the newest version
+	Needs  string            `json:"needs,omitempty"` // the mod that Why is about
+}
+
+// ModVersions are the games for which a jar has a version with the loader of the server.
+type ModVersions struct {
+	File  string        `json:"file"`
+	Name  string        `json:"name"`
+	Games []GameSupport `json:"games,omitempty"` // from Modrinth, newest game first
+	// Own is a jar that Modrinth does not know: Declared is then the range of games that it
+	// gives itself, empty if it is not known; OrLater if it is a plugin's api-version.
+	Own      bool   `json:"own,omitempty"`
+	Declared string `json:"declared,omitempty"`
+	OrLater  bool   `json:"or_later,omitempty"`
+}
+
+// GameSupport is the newest version of a mod for Game; Beta if there are only test ones.
+type GameSupport struct {
+	Game      string `json:"game"`
+	Version   string `json:"version"`
+	Beta      bool   `json:"beta,omitempty"`
+	Installed bool   `json:"installed,omitempty"` // it is the game of the server
+}
+
 // ModsApplied are changes to mods that were applied, by User at At, to the mods Names.
 type ModsApplied struct {
 	User  string    `json:"user"`

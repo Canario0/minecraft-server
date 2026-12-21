@@ -26,6 +26,7 @@ type modrinth interface {
 	Latest(ctx context.Context, hashes []string, loader, game string, unstable bool) (map[string]mods.Version, error)
 	Projects(ctx context.Context, ids []string) (map[string]mods.Project, error)
 	ProjectLatest(ctx context.Context, project, loader, game string, unstable bool) (mods.Version, bool, error)
+	ProjectVersions(ctx context.Context, project, loader string) ([]mods.Version, error)
 	Download(ctx context.Context, f mods.File, path string) error
 }
 

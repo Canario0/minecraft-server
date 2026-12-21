@@ -304,6 +304,18 @@ func (c *Client) ApplyMods(ctx context.Context, r ApplyModsRequest, on func(Prog
 	return knownError(oldService(c.progress(ctx, "/v1/mods/apply", r, on)))
 }
 
+// CheckMod asks Modrinth now for a newer version of the jar file.
+func (c *Client) CheckMod(ctx context.Context, file string) (m ModCheck, err error) {
+	err = c.mods(ctx, http.MethodGet, "/check?"+url.Values{"file": {file}}.Encode(), nil, &m)
+	return m, err
+}
+
+// ModVersions are the games for which the jar file has a version with the loader.
+func (c *Client) ModVersions(ctx context.Context, file string) (v ModVersions, err error) {
+	err = c.mods(ctx, http.MethodGet, "/versions?"+url.Values{"file": {file}}.Encode(), nil, &v)
+	return v, err
+}
+
 // RevertPlan is what undoing the last changes to mods that were applied would do.
 func (c *Client) RevertPlan(ctx context.Context) (p ModsPlan, err error) {
 	err = c.mods(ctx, http.MethodGet, "/undo", nil, &p)
