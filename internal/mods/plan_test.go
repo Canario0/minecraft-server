@@ -41,6 +41,11 @@ func jar(file, sha string) mods.Jar {
 	return mods.Jar{File: file, SHA512: sha, Disabled: strings.HasSuffix(file, ".disabled")}
 }
 
+func withID(j mods.Jar, id string) mods.Jar {
+	j.Meta.ID = id
+	return j
+}
+
 func off(file, name, needs string, why mods.Reason) mods.Off {
 	return mods.Off{File: file, Name: name, Needs: needs, Why: why}
 }
@@ -187,9 +192,11 @@ func TestBuild(t *testing.T) {
 		{"by change, back with what it needs", mods.Input{Jars: []mods.Jar{jar("a.jar.disabled", "a1"), disabled}, ByChange: []string{"a.jar", "lithium.jar"},
 			Installed: map[string]mods.Version{"a1": ver("pa", "a1", day1, "26.3"), "l1": needs(v1, mods.Dep{Project: "pa", Required: true})}},
 			mods.Plan{Updates: []mods.Update{aAsIs, {Jar: "lithium.jar.disabled", Project: "lith", Name: "Lithium", FromNumber: "v1.0", ToNumber: "v1.0", Version: "v1", Reenable: true}}}},
-		{"by change, back but its name is taken", mods.Input{Jars: []mods.Jar{jar("lithium.jar", "l2"), disabled}, ByChange: []string{"lithium.jar"},
-			Installed: map[string]mods.Version{"l1": v1, "l2": v2}},
+		{"by change, back but its name is taken", mods.Input{Jars: []mods.Jar{jar("lithium.jar", "s1"), disabled}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": v1, "s1": ver("sod", "s1", day1, "26.3")}},
 			mods.Plan{Unchecked: []mods.Unchecked{unchecked(disabled, mods.NameTaken, "")}}},
+		{"by change, but the owner has a newer copy in use", mods.Input{Jars: []mods.Jar{jar("lithium.jar", "l2"), disabled}, ByChange: []string{"lithium.jar"},
+			Installed: map[string]mods.Version{"l1": v1, "l2": v2}}, mods.Plan{}},
 		{"by change, newer blocked", mods.Input{Game: "26.3", Jars: []mods.Jar{disabled}, ByChange: []string{"lithium.jar"},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "perms", Required: true})}},
 			mods.Plan{Updates: []mods.Update{asIs}}},
@@ -251,6 +258,34 @@ func TestBuild(t *testing.T) {
 			Deps: map[string]mods.Version{"perms": perms, "sod": named(ver("sod", "s1", day1, "26.3"), perms.Files[0].Name)}},
 			mods.Plan{Updates: []mods.Update{needing(update("a.jar", ver("pa", "a1", day1), ver("pa", "a2", day2), "A"), "perms"), dependency},
 				Unchecked: []mods.Unchecked{unchecked(jar("b.jar", "b1"), mods.MissingDependency, "Sodium")}}},
+		{"by change, but another copy is in use, first", mods.Input{Jars: []mods.Jar{jar("a-old.jar.disabled", "a0"), jar("a.jar", "a1")}, ByChange: []string{"a-old.jar"},
+			Installed: map[string]mods.Version{"a0": ver("pa", "a0", day0, "26.3"), "a1": ver("pa", "a1", day1, "26.3")},
+			Latest:    map[string]mods.Version{"a0": ver("pa", "a2", day2, "26.3"), "a1": ver("pa", "a2", day2, "26.3")}},
+			mods.Plan{Updates: []mods.Update{update("a.jar", ver("pa", "a1", day1), ver("pa", "a2", day2), "A")},
+				Unchecked: []mods.Unchecked{unchecked(jar("a-old.jar.disabled", "a0"), mods.NameTaken, "")}}},
+		{"by change, but another copy is in use, last", mods.Input{Jars: []mods.Jar{jar("a.jar", "a1"), jar("z-old.jar.disabled", "a0")}, ByChange: []string{"z-old.jar"},
+			Installed: map[string]mods.Version{"a0": ver("pa", "a0", day0, "26.3"), "a1": ver("pa", "a1", day1, "26.3")},
+			Latest:    map[string]mods.Version{"a0": ver("pa", "a2", day2, "26.3"), "a1": ver("pa", "a2", day2, "26.3")}},
+			mods.Plan{Updates: []mods.Update{update("a.jar", ver("pa", "a1", day1), ver("pa", "a2", day2), "A")},
+				Unchecked: []mods.Unchecked{unchecked(jar("z-old.jar.disabled", "a0"), mods.NameTaken, "")}}},
+		{"version change, by change, but another copy is in use, first", mods.Input{Game: "26.4", Jars: []mods.Jar{jar("a-old.jar.disabled", "a0"), jar("a.jar", "a1")}, ByChange: []string{"a-old.jar"},
+			Installed: map[string]mods.Version{"a0": ver("pa", "a0", day0, "26.4"), "a1": ver("pa", "a1", day1, "26.3")},
+			Latest:    map[string]mods.Version{"a0": ver("pa", "a2", day2, "26.4"), "a1": ver("pa", "a2", day2, "26.4")}},
+			mods.Plan{Updates: []mods.Update{update("a.jar", ver("pa", "a1", day1), ver("pa", "a2", day2), "A")},
+				Unchecked: []mods.Unchecked{unchecked(jar("a-old.jar.disabled", "a0"), mods.NameTaken, "")}}},
+		{"version change, by change, but another copy is in use, last", mods.Input{Game: "26.4", Jars: []mods.Jar{jar("a.jar", "a1"), jar("z-old.jar.disabled", "a0")}, ByChange: []string{"z-old.jar"},
+			Installed: map[string]mods.Version{"a0": ver("pa", "a0", day0, "26.4"), "a1": ver("pa", "a1", day1, "26.3")},
+			Latest:    map[string]mods.Version{"a0": ver("pa", "a2", day2, "26.4"), "a1": ver("pa", "a2", day2, "26.4")}},
+			mods.Plan{Updates: []mods.Update{update("a.jar", ver("pa", "a1", day1), ver("pa", "a2", day2), "A")},
+				Unchecked: []mods.Unchecked{unchecked(jar("z-old.jar.disabled", "a0"), mods.NameTaken, "")}}},
+		{"by change, but a copy that is not on Modrinth is in use", mods.Input{Jars: []mods.Jar{withID(jar("a.jar", "own"), "amod"), withID(jar("z-old.jar.disabled", "a0"), "amod")}, ByChange: []string{"z-old.jar"},
+			Installed: map[string]mods.Version{"a0": ver("pa", "a0", day0, "26.3")}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(withID(jar("a.jar", "own"), "amod"), mods.NotOnModrinth, "")}}},
+		{"a mod in use takes its file before one turned off by a change", mods.Input{Jars: []mods.Jar{jar("a.jar.disabled", "a1"), jar("b.jar", "b1")}, ByChange: []string{"a.jar"},
+			Installed: map[string]mods.Version{"a1": ver("pa", "a1", day1, "26.2"), "b1": ver("pb", "b1", day1, "26.3")},
+			Latest:    map[string]mods.Version{"a1": named(ver("pa", "a2", day2, "26.3"), "x.jar"), "b1": named(ver("pb", "b2", day2, "26.3"), "x.jar")}},
+			mods.Plan{Updates: []mods.Update{update("b.jar", ver("pb", "b1", day1), named(ver("pb", "b2", day2), "x.jar"), "B")},
+				Unchecked: []mods.Unchecked{unchecked(jar("a.jar.disabled", "a1"), mods.NameTaken, "")}}},
 		{"incompatible", mods.Input{Jars: []mods.Jar{lith, jar("sodium.jar", "s1")},
 			Installed: map[string]mods.Version{"l1": v1, "s1": ver("sod", "s1", day1, "26.3")},
 			Latest:    map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "sod", Incompatible: true})}},

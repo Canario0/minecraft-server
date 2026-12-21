@@ -77,6 +77,18 @@ type item struct {
 
 func (it *item) owner() bool { return it.Disabled && !it.byChange }
 
+// turn is when the jar chooses its file: those in use first, then those that a change
+// turned off, and those that the owner did last.
+func (it *item) turn() int {
+	switch {
+	case !it.Disabled:
+		return 0
+	case it.byChange:
+		return 1
+	}
+	return 2
+}
+
 // runs reports whether the jar is active after the change.
 func (it *item) runs() bool { return !it.off && (!it.Disabled || it.byChange && it.to != nil) }
 
@@ -104,8 +116,14 @@ type builder struct {
 func Build(in Input) Plan {
 	b := builder{in: in, taken: map[string]bool{}, depFiles: map[string]string{}, have: map[string]bool{}, ownerOff: map[string]string{}}
 	jars := slices.SortedFunc(slices.Values(in.Jars), func(x, y Jar) int { return strings.Compare(x.File, y.File) })
+	project := func(j Jar) string { return in.Installed[j.SHA512].Project }
+	inUse := func(j Jar) bool { // another copy, as when the owner put a newer one by hand
+		return slices.ContainsFunc(jars, func(o Jar) bool {
+			return !o.Disabled && (project(j) != "" && project(o) == project(j) || j.Meta.ID != "" && o.Meta.ID == j.Meta.ID)
+		})
+	}
 	for _, j := range jars {
-		it := &item{Jar: j, byChange: j.Disabled && slices.Contains(in.ByChange, j.Base())}
+		it := &item{Jar: j, byChange: j.Disabled && slices.Contains(in.ByChange, j.Base()) && !inUse(j)}
 		if v, ok := in.Installed[j.SHA512]; ok && j.SHA512 != "" {
 			it.from = v
 		}
@@ -119,12 +137,8 @@ func Build(in Input) Plan {
 		b.taken[j.File] = true
 		b.items = append(b.items, it)
 	}
-	for _, owner := range []bool{false, true} { // a mod in use takes its file before a copy turned off
-		for _, it := range b.items {
-			if it.owner() == owner {
-				b.choose(it)
-			}
-		}
+	for _, it := range slices.SortedStableFunc(slices.Values(b.items), func(x, y *item) int { return x.turn() - y.turn() }) {
+		b.choose(it)
 	}
 	for _, it := range b.items {
 		b.block(it)
