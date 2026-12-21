@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -202,8 +204,8 @@ func TestRollbackFailsLeavesClearSteps(t *testing.T) {
 	server := m.p.ServerDir
 	for _, want := range []string{
 		"mcsctl backup restore " + id,
-		"sudo mkdir " + fresh + " && sudo chown minecraft: " + fresh + " && sudo -u minecraft tar -xzf " + archive + " -C " + fresh,
-		"sudo mv " + server + " " + server + "-failed-" + id + " && sudo mv " + fresh + " " + server,
+		"sudo -u minecraft mkdir " + fresh + " && sudo -u minecraft tar -xzf " + archive + " -C " + fresh,
+		"sudo -u minecraft mv -T " + server + " " + server + "-failed-" + id + " && sudo -u minecraft mv -T " + fresh + " " + server,
 		"mcsctl-backup.json",
 	} {
 		if !strings.Contains(text, want) {
@@ -212,6 +214,14 @@ func TestRollbackFailsLeavesClearSteps(t *testing.T) {
 	}
 	if _, err := os.Stat(archive); err != nil {
 		t.Error(err)
+	}
+	// minecraft owns the folder of the server, and could leave a link there for root.
+	for _, lang := range []string{"en", "es"} {
+		for _, part := range strings.Split(i18n.New(lang).M(*w), "sudo ")[1:] {
+			if !strings.HasPrefix(part, "-u minecraft ") && !strings.HasPrefix(part, "systemctl ") {
+				t.Errorf("%s: as root: %s", lang, part)
+			}
+		}
 	}
 
 	// Nothing launches Java: not a person, nor the service when it starts.
@@ -263,6 +273,42 @@ func TestStuckBackupIsKept(t *testing.T) {
 	if got, want := ids(r.backups()), []string{temps[2], temps[1], id}; !slices.Equal(got, want) {
 		t.Errorf("backups %q, want %q", got, want)
 	}
+}
+
+// The backup of a change that is stuck is neither offered to make room nor deleted.
+func TestStuckBackupIsNotDeleted(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c := m.clock()
+	r := m.stoppedServer()
+	id := r.made(api.BackupRequest{Temp: true})
+	c.tick()
+	old := r.made(api.BackupRequest{Temp: true})
+	c.tick()
+	last := r.made(api.BackupRequest{Temp: true})
+	set := func(change *state.Change) {
+		must(t, r.d.state.Update(func(s *state.State) { s.Change = change }))
+	}
+	set(&state.Change{ID: "x", Kind: opUpgrade, Phase: "stuck", From: "26.3", To: "26.2", Backup: id})
+	wantCode(t, r.DeleteBackup(t.Context(), id), http.StatusConflict, "backup.of_change")
+	if err := r.FreeBackups(t.Context(), []string{id}); err != api.ErrFreeChanged {
+		t.Errorf("freed: %v", err)
+	}
+	store := r.d.store(m.backupsDir())
+	_, err := r.d.room("backup.no_space", store.Dir, 1<<62, &store)
+	if e, ok := errors.AsType[*api.Error](err); !ok || e.Free != nil {
+		t.Fatalf("room %v", err)
+	}
+	r.d.o.freeSpace = func(string) (uint64, uint64, error) { return backup.Reserve(1<<40) + backup.Margin - 1, 1 << 40, nil }
+	_, err = r.d.room("backup.no_space", store.Dir, 0, &store)
+	if e, ok := errors.AsType[*api.Error](err); !ok || e.Free == nil || !slices.Equal(e.Free.IDs, []string{old}) {
+		t.Errorf("room %v", err)
+	}
+	if got, want := ids(r.backups()), []string{last, old, id}; !slices.Equal(got, want) {
+		t.Errorf("backups %q, want %q", got, want)
+	}
+	set(nil)
+	must(t, r.DeleteBackup(t.Context(), id))
 }
 
 // A start that never ends is ended by the rollback, which puts the backup back.

@@ -234,7 +234,7 @@ func (d *daemon) room(key, dir string, size int64, store *backup.Store, protect 
 		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
 		if store != nil { // only read: FreeBackups checks the offer again under storeMu
-			ids, freed := store.Freeable(need-free, protect...)
+			ids, freed := store.Freeable(need-free, append(protect, d.changeBackup()...)...)
 			if len(ids) > 0 && freed >= need-free {
 				e.Free = &api.FreeOffer{IDs: ids, Bytes: freed}
 			}
@@ -597,16 +597,22 @@ func (d *daemon) madeBackup(op *operation, user, id string) {
 	d.prune(id)
 }
 
-// prune is not anybody's action, so it goes only to the log. The backup of an
-// unfinished change stays: it may be the only good one.
+// changeBackup is the backup of an unfinished change, if any, which is never removed: it
+// may be the only good one.
+func (d *daemon) changeBackup() []string {
+	if c := d.state.Get().Change; c != nil && c.Backup != "" {
+		return []string{c.Backup}
+	}
+	return nil
+}
+
+// prune is not anybody's action, so it goes only to the log.
 func (d *daemon) prune(protect ...string) {
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		return
 	}
-	if c := d.state.Get().Change; c != nil && c.Backup != "" {
-		protect = append(protect, c.Backup)
-	}
+	protect = append(protect, d.changeBackup()...)
 	c := d.settings.current().Backups
 	d.storeMu.Lock()
 	removed, err := d.store(dir).Prune(c.Keep, protect...)
@@ -691,7 +697,12 @@ func (d *daemon) KeepBackup(user, id string) (backup.Info, error) {
 }
 
 func (d *daemon) DeleteBackup(user, id string) error {
-	err := d.changeStore(func(s backup.Store) error { return backupError(s.Delete(id)) })
+	err := d.changeStore(func(s backup.Store) error {
+		if slices.Contains(d.changeBackup(), id) {
+			return api.Fail(http.StatusConflict, "backup.of_change", id)
+		}
+		return backupError(s.Delete(id))
+	})
 	if err != nil {
 		return err
 	}
@@ -717,7 +728,7 @@ func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string, pro
 			}
 			bytes += uint64(max(info.Size, 0))
 		}
-		offered, _ := s.Freeable(bytes, protect...)
+		offered, _ := s.Freeable(bytes, append(protect, d.changeBackup()...)...)
 		if !slices.Equal(slices.Sorted(slices.Values(offered)), slices.Sorted(slices.Values(ids))) {
 			return api.ErrFreeChanged
 		}

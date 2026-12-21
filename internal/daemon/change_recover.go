@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -93,12 +95,13 @@ func (d *daemon) undoChange(c state.Change) {
 }
 
 // doneSince reports whether latest.log is another file than the one of mark and says
-// that Minecraft started. It reads at most maxDoneLog of it.
+// that Minecraft started. It reads at most maxDoneLog of it, and only a regular file: a mod
+// could leave a named pipe there, which would hold the service.
 func doneSince(server string, mark state.LogMark) bool {
 	if logMark(server) == mark {
 		return false
 	}
-	f, err := os.Open(filepath.Join(server, "logs", "latest.log"))
+	f, _, err := fsutil.OpenRegular(filepath.Join(server, "logs", "latest.log"), math.MaxInt64)
 	if err != nil {
 		return false
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -205,6 +206,56 @@ func TestDoneSinceNeedsANewLog(t *testing.T) {
 	write("[12:00:00] [Server thread/INFO]: <Bob> Done (1.234s)! For help, type \"help\"\n")
 	if doneSince(server, mark) {
 		t.Error("without Done (")
+	}
+}
+
+// pipeFor puts a named pipe at path. Whoever still waits to read it after a while fails
+// the test, and is let go.
+func pipeFor(t *testing.T, path string) {
+	t.Helper()
+	must(t, os.RemoveAll(path))
+	must(t, syscall.Mkfifo(path, 0o644))
+	hung := time.AfterFunc(10*time.Second, func() {
+		t.Error("it waits for a named pipe")
+		if f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+	})
+	t.Cleanup(func() { hung.Stop() })
+}
+
+// A latest.log that is no regular file never holds the service, and tells of no start.
+func TestDoneSinceNeedsARegularLog(t *testing.T) {
+	t.Parallel()
+	server := t.TempDir()
+	dir := filepath.Join(server, "logs")
+	must(t, os.MkdirAll(dir, 0o755))
+	latest, other := filepath.Join(dir, "latest.log"), filepath.Join(dir, "other.log")
+	must(t, os.WriteFile(other, []byte("[12:00:00] [Server thread/INFO]: Done (1.234s)! For help, type \"help\"\n"), 0o644))
+	must(t, os.Symlink(other, latest))
+	if doneSince(server, state.LogMark{}) {
+		t.Error("a link")
+	}
+	pipeFor(t, latest)
+	if doneSince(server, state.LogMark{}) {
+		t.Error("a pipe")
+	}
+}
+
+// A mod that leaves a named pipe as the log of the start does not stop the rollback.
+func TestPipeAsLogIsRolledBack(t *testing.T) {
+	t.Parallel()
+	m, r := cutUpgrade(t, "26.2", func(s string) bool { return s == "change:started" })
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
+	if err == nil {
+		t.Fatal("not cut")
+	}
+	r.shutdown()
+	pipeFor(t, filepath.Join(m.p.ServerDir, "logs", "latest.log"))
+	r = m.boot()
+	eventually(t, "the change is undone", func() bool { return r.d.state.Get().Change == nil })
+	if got := m.manifest(); got.GameVersion != "26.3" {
+		t.Errorf("manifest %+v", got)
 	}
 }
 
