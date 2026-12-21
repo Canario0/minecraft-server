@@ -56,9 +56,12 @@ func (a *app) updatesCheck() *cobra.Command {
 // showUpdates says what the last look found, and when the service looks again and
 // applies them by itself.
 func (a *app) showUpdates(u api.Updates) {
-	if u.Checked.IsZero() {
+	switch {
+	case u.Checked.IsZero() && u.Found != nil: // a check of one mod before any look
+		a.say("cli.mods_some_checked")
+	case u.Checked.IsZero():
 		a.say("cli.updates_never")
-	} else {
+	default:
 		a.line(a.text.T("cli.updates_checked", when(u.Checked)))
 	}
 	for _, m := range u.Problem {

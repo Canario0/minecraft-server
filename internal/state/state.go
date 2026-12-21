@@ -13,6 +13,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 )
 
 const maxHistory = 50
@@ -86,6 +87,22 @@ type Blamed struct {
 	Reason string `json:"reason"`
 	Other  string `json:"other,omitempty"`
 	Offer  bool   `json:"offer,omitempty"` // it can be marked to be turned off: it is on, with no pending change
+}
+
+// withOther are the reasons whose text names the other mod or version.
+var withOther = []string{mcout.Needs, mcout.Breaks, mcout.Java}
+
+// Message says why b is blamed.
+func (b Blamed) Message() i18n.Message {
+	m := i18n.Message{Key: "mods.blamed." + b.Reason, Args: []string{b.Name}}
+	switch {
+	case !slices.Contains(withOther, b.Reason):
+	case b.Other == "":
+		m.Key += ".alone"
+	default:
+		m.Args = append(m.Args, b.Other)
+	}
+	return m
 }
 
 func (f *Failure) clone() *Failure {

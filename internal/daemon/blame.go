@@ -168,21 +168,11 @@ func (d *daemon) failedChange(list []state.Blamed, msgs []i18n.Message, note str
 	return append(msgs, i18n.Message{Key: "mods.blamed", Args: []string{blamedText(list)}})
 }
 
-// withOther are the reasons whose text names the other mod or version.
-var withOther = []string{mcout.Needs, mcout.Breaks, mcout.Java}
-
 // blamedText says list, with why each is blamed.
 func blamedText(list []state.Blamed) string {
 	msgs := make([]i18n.Message, len(list))
 	for i, b := range list {
-		msgs[i] = i18n.Message{Key: "mods.blamed." + b.Reason, Args: []string{b.Name}}
-		switch {
-		case !slices.Contains(withOther, b.Reason):
-		case b.Other == "":
-			msgs[i].Key += ".alone"
-		default:
-			msgs[i].Args = append(msgs[i].Args, b.Other)
-		}
+		msgs[i] = b.Message()
 	}
 	return i18n.Embed(msgs...)
 }

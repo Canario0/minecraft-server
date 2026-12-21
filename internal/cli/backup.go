@@ -76,7 +76,8 @@ func (a *app) createBackup(ctx context.Context, r api.BackupRequest) error {
 // perform connects, lets ask say whether to go on, and then runs do while it says how it
 // goes. Ctrl+C before that leaves everything as it was; after it, it cancels while the
 // players are warned. It returns the last step with the key hold, which it does not say.
-// freeFor is the option of backup free that makes room for it.
+// freeFor is the option of backup free that makes room for it; if it is empty, a lack of room
+// is left to the caller.
 func (a *app) perform(ctx context.Context, id, hold, freeFor string, ask func(*api.Client) error, do func(context.Context, *api.Client, func(api.Progress)) error) (i18n.Message, error) {
 	pressed, ignore := a.interrupts()
 	defer ignore()
@@ -108,7 +109,10 @@ func (a *app) perform(ctx context.Context, id, hold, freeFor string, ask func(*a
 	var held i18n.Message
 	end := func(err error) error {
 		p.newLine()
-		return a.blocked(err, freeFor)
+		if freeFor != "" {
+			err = a.blocked(err, freeFor)
+		}
+		return a.blamedHints(ctx, c, err)
 	}
 	news := a.watch(ctx, c)
 	for {
@@ -146,11 +150,28 @@ func (a *app) blocked(err error, freeFor string) error {
 // refuse says the reasons that an action cannot begin, and the command of backup free,
 // with the option freeFor, if there are old backups to delete to make room.
 func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer, freeFor string) error {
-	for _, m := range reasons {
-		fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.error", a.text.M(m))))
-	}
+	a.sayErrors(reasons)
 	if free != nil && len(free.IDs) > 0 {
 		fmt.Fprintln(a.err, a.text.T("cli.free_hint", a.text.Bytes(int64(free.Bytes)), freeFor))
+	}
+	return &exitError{1, nil}
+}
+
+// blamedHints says err and, if a start failed with mods that the log blames, how to turn off
+// those that can be.
+func (a *app) blamedHints(ctx context.Context, c *api.Client, err error) error {
+	if !slices.ContainsFunc(api.Messages(err), func(m i18n.Message) bool { return m.Key == "mods.blamed" }) {
+		return err
+	}
+	st, serr := c.Status(ctx)
+	if serr != nil {
+		return err
+	}
+	a.sayErrors(api.Messages(err))
+	for _, b := range st.Blamed {
+		if b.Offer {
+			fmt.Fprintln(a.err, logs.Sanitize(a.disableHint(b)))
+		}
 	}
 	return &exitError{1, nil}
 }
@@ -491,13 +512,13 @@ func (a *app) sayUnsaved(all []api.SetAside) {
 }
 
 func (a *app) backupFree() *cobra.Command {
-	var yes, first, forDelete, forBackup, forUpdate bool
+	var yes, first, forDelete, forBackup, forUpdate, forMods, forUndo bool
 	var forRestore, forUpgrade string
 	cmd := &cobra.Command{
 		Use: "free", Short: a.text.T("cli.backup_free"), Long: a.text.T("cli.backup_free_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			named := 0
-			for _, on := range []bool{forRestore != "", forDelete, forBackup, forUpdate, forUpgrade != ""} {
+			for _, on := range []bool{forRestore != "", forDelete, forBackup, forUpdate, forUpgrade != "", forMods, forUndo} {
 				if on {
 					named++
 				}
@@ -505,7 +526,7 @@ func (a *app) backupFree() *cobra.Command {
 			if named > 1 {
 				return fail("cli.free_one")
 			}
-			if first && forRestore == "" {
+			if first && forRestore == "" && !forMods && !forUndo {
 				return fail("cli.free_first")
 			}
 			if forRestore != "" && !backup.ValidID(forRestore) {
@@ -519,7 +540,7 @@ func (a *app) backupFree() *cobra.Command {
 			if !yes && !a.terminal() {
 				return fail("cli.needs_yes_backup")
 			}
-			offer, protect, err := planFree(ctx, c, forRestore, first, forUpgrade, forDelete, forBackup, forUpdate)
+			offer, protect, err := planFree(ctx, c, freeing{forRestore, first, forUpgrade, forDelete, forBackup, forUpdate, forMods, forUndo})
 			if err != nil {
 				return err
 			}
@@ -575,28 +596,50 @@ func (a *app) backupFree() *cobra.Command {
 	cmd.Flags().BoolVar(&forBackup, "backup", false, a.text.T("cli.flag.free_backup"))
 	cmd.Flags().BoolVar(&forUpdate, "update", false, a.text.T("cli.flag.free_update"))
 	cmd.Flags().StringVar(&forUpgrade, "upgrade", "", a.text.T("cli.flag.free_upgrade"))
+	cmd.Flags().BoolVar(&forMods, "mods", false, a.text.T("cli.flag.free_mods"))
+	cmd.Flags().BoolVar(&forUndo, "mods-undo", false, a.text.T("cli.flag.free_mods_undo"))
 	return cmd
+}
+
+// freeing is what backup free makes room for: at most one of them, with first for a restore
+// and the changes to mods.
+type freeing struct {
+	restore             string
+	first               bool
+	upgrade             string
+	del, create, update bool
+	mods, modsUndo      bool
 }
 
 // planFree asks the plan of the action that frees for, if one is named, for its offer of
 // room, and what freeing for it keeps.
-func planFree(ctx context.Context, c *api.Client, restore string, first bool, upgrade string, del, create, update bool) (*api.FreeOffer, []string, error) {
+func planFree(ctx context.Context, c *api.Client, f freeing) (*api.FreeOffer, []string, error) {
 	switch {
-	case restore != "":
-		p, err := c.RestorePlan(ctx, restore)
-		return p.Of(first).Free, []string{restore}, err
-	case del:
+	case f.restore != "":
+		p, err := c.RestorePlan(ctx, f.restore)
+		return p.Of(f.first).Free, []string{f.restore}, err
+	case f.del:
 		p, err := c.DeletePlan(ctx)
 		return p.Free, nil, err
-	case create:
+	case f.create:
 		p, err := c.BackupPlan(ctx)
 		return p.Free, nil, err
-	case update:
+	case f.update:
 		p, err := c.UpdatePlan(ctx)
 		return p.Free, nil, err
-	case upgrade != "":
-		p, err := c.UpgradePlan(ctx, upgrade, true) // only the room is asked; any version has one
+	case f.upgrade != "":
+		p, err := c.UpgradePlan(ctx, f.upgrade, true) // only the room is asked; any version has one
 		return p.Free, nil, err
+	case f.mods, f.modsUndo:
+		plan := (*api.Client).ModsPlan
+		if f.modsUndo {
+			plan = (*api.Client).RevertPlan
+		}
+		p, err := plan(c, ctx)
+		if f.first {
+			return p.Free, nil, err
+		}
+		return p.NoBackup.Free, nil, err
 	}
 	return nil, nil, nil
 }

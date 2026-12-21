@@ -170,6 +170,19 @@ type fakeBackend struct {
 	upgradePlan func(version string, unstable bool) api.ChangePlan
 	upgrading   []api.UpgradeRequest
 	upgrade     func(api.UpgradeRequest) error
+	// Mods: the list, which marks and discards change, the plans, and what applying and undoing
+	// do instead of noting the request; a check and the versions by file.
+	modList      api.Mods
+	marks        []api.MarkRequest
+	mark         func(api.MarkRequest) error
+	discards     []api.DiscardRequest
+	modsPlan     func() api.ModsPlan
+	revertPlan   func() api.ModsPlan
+	modsApplying []api.ApplyModsRequest
+	applyMods    func(api.ApplyModsRequest, func(api.Progress)) error
+	reverting    []api.ApplyModsRequest
+	modChecks    map[string]api.ModCheck
+	modVersions  map[string]api.ModVersions
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -266,30 +279,70 @@ func (b *fakeBackend) Restore(_ context.Context, _ string, r api.RestoreRequest,
 func (b *fakeBackend) DeletePlan(context.Context) (api.DeletePlan, error) {
 	return b.deletePlan, b.do("delete plan")
 }
-func (b *fakeBackend) Mods() (api.Mods, error) { return api.Mods{}, b.do("mods") }
-func (b *fakeBackend) MarkMod(_ string, r api.MarkRequest) (api.Mods, error) {
-	return api.Mods{}, b.do("mark " + r.Action + " " + r.File)
+func (b *fakeBackend) Mods() (api.Mods, error) { return b.modList, b.do("mods") }
+func (b *fakeBackend) MarkMod(user string, r api.MarkRequest) (api.Mods, error) {
+	b.marks = append(b.marks, r)
+	if b.mark != nil {
+		if err := b.mark(r); err != nil {
+			return api.Mods{}, err
+		}
+	}
+	m := &b.modList
+	at := slices.IndexFunc(m.Pending, func(p state.PendingChange) bool { return p.File == r.File && p.SHA512 == r.SHA512 })
+	if at >= 0 { // the opposite, or the same again
+		if m.Pending[at].Action != r.Action {
+			m.Pending = slices.Delete(m.Pending, at, at+1)
+		}
+		return *m, b.do("mark " + r.Action + " " + r.File)
+	}
+	name := r.File
+	if i := slices.IndexFunc(m.Installed, func(j api.Mod) bool { return j.File == r.File }); i >= 0 {
+		if j := &m.Installed[i]; j.ByChange && r.Action == "disable" { // its owner keeps it off
+			j.ByChange = false
+			return *m, b.do("mark " + r.Action + " " + r.File)
+		}
+		name = m.Installed[i].Name
+	}
+	m.Pending = append(m.Pending, state.PendingChange{Action: r.Action, File: r.File, SHA512: r.SHA512, Name: name, User: user, At: madeAt})
+	return *m, b.do("mark " + r.Action + " " + r.File)
 }
-func (b *fakeBackend) DiscardMods(string, api.DiscardRequest) (api.Mods, error) {
-	return api.Mods{}, b.do("discard mods")
+func (b *fakeBackend) DiscardMods(_ string, r api.DiscardRequest) (api.Mods, error) {
+	b.discards = append(b.discards, r)
+	m := &b.modList
+	m.Pending = slices.DeleteFunc(m.Pending, func(p state.PendingChange) bool { return r.All || p.File == r.File && p.SHA512 == r.SHA512 })
+	return *m, b.do("discard mods")
 }
 func (b *fakeBackend) ModsPlan(context.Context) (api.ModsPlan, error) {
+	if b.modsPlan != nil {
+		return b.modsPlan(), b.do("mods plan")
+	}
 	return api.ModsPlan{}, b.do("mods plan")
 }
-func (b *fakeBackend) ApplyMods(context.Context, string, api.ApplyModsRequest, func(api.Progress)) error {
+func (b *fakeBackend) ApplyMods(_ context.Context, _ string, r api.ApplyModsRequest, on func(api.Progress)) error {
+	b.modsApplying = append(b.modsApplying, r)
+	if b.applyMods != nil {
+		return b.applyMods(r, on)
+	}
 	return b.do("apply mods")
 }
 func (b *fakeBackend) RevertPlan(context.Context) (api.ModsPlan, error) {
+	if b.revertPlan != nil {
+		return b.revertPlan(), b.do("undo plan")
+	}
 	return api.ModsPlan{}, b.do("undo plan")
 }
-func (b *fakeBackend) RevertMods(context.Context, string, api.ApplyModsRequest, func(api.Progress)) error {
+func (b *fakeBackend) RevertMods(_ context.Context, _ string, r api.ApplyModsRequest, on func(api.Progress)) error {
+	b.reverting = append(b.reverting, r)
+	if b.applyMods != nil {
+		return b.applyMods(r, on)
+	}
 	return b.do("undo mods")
 }
-func (b *fakeBackend) CheckMod(context.Context, string, string) (api.ModCheck, error) {
-	return api.ModCheck{}, b.do("check mod")
+func (b *fakeBackend) CheckMod(_ context.Context, _, file string) (api.ModCheck, error) {
+	return b.modChecks[file], b.do("check mod " + file)
 }
-func (b *fakeBackend) ModVersions(context.Context, string) (api.ModVersions, error) {
-	return api.ModVersions{}, b.do("mod versions")
+func (b *fakeBackend) ModVersions(_ context.Context, file string) (api.ModVersions, error) {
+	return b.modVersions[file], b.do("mod versions " + file)
 }
 func (b *fakeBackend) Updates() (api.Updates, error) { return b.updates, b.do("updates") }
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {

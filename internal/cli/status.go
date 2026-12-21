@@ -72,8 +72,8 @@ func statusCode(st api.Status) int {
 	return exitFailed
 }
 
-// printJSON writes st as it is.
-func (a *app) printJSON(st api.Status) error {
+// printJSON writes st, what the service said, as it is.
+func (a *app) printJSON(st any) error {
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
@@ -147,6 +147,14 @@ func (a *app) printStatus(st api.Status) {
 			continue
 		}
 		a.line("! " + a.text.M(w))
+	}
+	if st.BlamedNote.Key != "" {
+		a.line("! " + a.text.M(st.BlamedNote))
+		for _, b := range st.Blamed {
+			if b.Offer {
+				a.line("  " + a.disableHint(b))
+			}
+		}
 	}
 	if present.OlderVersion(st.Version, a.version) {
 		a.line("! " + a.text.T("cli.old_service", st.Version, a.version))
