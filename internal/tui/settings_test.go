@@ -1857,7 +1857,7 @@ func TestBackupDurationsStep(t *testing.T) {
 		want     string
 	}{
 		{"backups.every", "24h", 1, "48h"}, {"backups.every", "24h", -1, "12h"}, {"backups.every", "1h", -1, "0s"},
-		{"backups.every", "168h", 1, ""}, {"backups.warn_players", "30s", 1, "1m"},
+		{"backups.every", "168h", 1, ""}, {"backups.warn_players", "30s", 1, "1m"}, {"updates.check_every", "30m", 1, "1h"},
 	} {
 		if got := nextDuration(tt.key, tt.now, tt.dir); got != tt.want {
 			t.Errorf("%s %s %d: %q, want %q", tt.key, tt.now, tt.dir, got, tt.want)

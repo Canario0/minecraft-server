@@ -738,7 +738,8 @@ func (m *machine) mod(name string, n int, games ...string) modrinthtest.Version 
 		Jar: jar("e2e"+name, number), File: "e2e-" + name + "-" + number + ".jar"}
 }
 
-// putJar puts the jar of v among the mods of the server, as its owner would.
+// putJar puts the jar of v among the mods of the server, as its owner would with sudo cp:
+// the jar is of root, and the service has to move it all the same.
 func (m *machine) putJar(t *testing.T, v modrinthtest.Version) {
 	t.Helper()
 	local := filepath.Join(t.TempDir(), v.File)
@@ -747,7 +748,7 @@ func (m *machine) putJar(t *testing.T, v modrinthtest.Version) {
 	}
 	m.copyIn(t, local, "/root/"+v.File) // /tmp is a tmpfs that docker cp does not see
 	dir := m.modDir()
-	m.must(t, "runuser -u minecraft -- mkdir -p "+dir+" && install -o minecraft -g minecraft -m 640 /root/"+v.File+" "+dir+"/"+v.File)
+	m.must(t, "runuser -u minecraft -- mkdir -p "+dir+" && install -o root -g root -m 644 /root/"+v.File+" "+dir+"/"+v.File)
 }
 
 // versionChange changes the game to another version and back. A mod that only has a

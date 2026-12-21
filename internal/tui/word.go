@@ -88,6 +88,8 @@ type planning struct {
 	change *gameChange // an update or a change of version instead, if not nil
 	first  bool        // the backup before a restore is chosen already
 	then   dialog
+
+	changed bool // what was agreed to is not what it would do any more
 }
 
 type plannedMsg struct {

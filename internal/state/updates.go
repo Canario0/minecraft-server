@@ -7,7 +7,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
-// MaxFailed is how many combinations that did not start are remembered.
+// MaxFailed is how many combinations that failed are remembered.
 const MaxFailed = 20
 
 // Updates is what the last check for updates found, and why they wait.
@@ -16,7 +16,7 @@ type Updates struct {
 	Found       *Found    `json:"found,omitempty"`
 	CheckFailed *Failure  `json:"check_failed,omitempty"`
 	Held        *Failure  `json:"waits,omitempty"`     // why the automatic apply waits; "held" of before could be for a hotfix
-	Failed      []string  `json:"failed,omitempty"`    // combinations that did not start, newest first
+	Failed      []string  `json:"failed,omitempty"`    // combinations that failed, newest first
 	ByChange    []string  `json:"by_change,omitempty"` // jars that a change of the game disabled, without .disabled
 }
 
@@ -59,6 +59,7 @@ type ModUpdate struct {
 	Dependency bool   `json:"dependency,omitempty"`
 	Reenable   bool   `json:"reenable,omitempty"`
 	Disabled   bool   `json:"disabled,omitempty"`
+	Older      bool   `json:"older,omitempty"` // To is a lower number than From
 }
 
 // Hotfix is a newer game version of the same line, and the mods it still lacks.
@@ -92,7 +93,7 @@ type Change struct {
 	Reason      []i18n.Message `json:"reason,omitempty"` // when stuck
 }
 
-// NoteFailed remembers that the combination c did not start, as the newest.
+// NoteFailed remembers that the combination c failed, as the newest.
 func (u *Updates) NoteFailed(c string) {
 	u.Failed = slices.DeleteFunc(u.Failed, func(f string) bool { return f == c })
 	u.Failed = slices.Insert(u.Failed, 0, c)

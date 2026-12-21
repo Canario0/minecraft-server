@@ -257,8 +257,10 @@ func (d *daemon) launchWith(memory string) {
 			l.Properties[k] = valueOf(props, k)
 		}
 	}
+	active := d.active()
 	err := d.state.Update(func(s *state.State) {
 		s.Launched, s.Requested = l, nil
+		noteActive(s, active)
 		if len(failed) > 0 {
 			s.Requested = failed
 		}

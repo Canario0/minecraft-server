@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -111,12 +112,18 @@ func (a *app) updatesApply() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "apply", Short: a.text.T("cli.updates_apply"), Long: a.text.T("cli.updates_apply_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, r := cmd.Context(), api.ApplyRequest{ID: api.NewID(), Now: now}
-			ask := func(c *api.Client) error { return a.planUpdate(ctx, c, yes) }
-			_, err := a.perform(ctx, r.ID, "", freeUpdate, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
-				return c.ApplyUpdates(ctx, r, on)
+			ctx, r := cmd.Context(), api.ApplyRequest{Now: now}
+			ask := func(c *api.Client) (err error) {
+				r.Plan, err = a.planUpdate(ctx, c, yes)
+				return err
+			}
+			return a.untilAgreed(!yes, func() error {
+				r.ID = api.NewID()
+				_, err := a.perform(ctx, r.ID, "", freeUpdate, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+					return c.ApplyUpdates(ctx, r, on)
+				})
+				return err
 			})
-			return err
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
@@ -124,21 +131,34 @@ func (a *app) updatesApply() *cobra.Command {
 	return cmd
 }
 
-// planUpdate shows what applying the updates would do and gets the agreement of the person.
-func (a *app) planUpdate(ctx context.Context, c *api.Client, yes bool) error {
+// untilAgreed is do, which shows a plan and asks, again while what it would do is not what
+// it showed any more. Without somebody to ask, that is an error.
+func (a *app) untilAgreed(asks bool, do func() error) error {
+	for {
+		err := do()
+		if !asks || !errors.Is(err, api.ErrPlanChanged) {
+			return err
+		}
+		a.line("! " + a.text.M(api.First(err)))
+	}
+}
+
+// planUpdate shows what applying the updates would do, gets the agreement of the person
+// and returns the ID of the plan.
+func (a *app) planUpdate(ctx context.Context, c *api.Client, yes bool) (string, error) {
 	plan, err := c.UpdatePlan(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(plan.Problems) > 0 {
-		return a.refuse(plan.Problems, plan.Free, freeUpdate)
+		return "", a.refuse(plan.Problems, plan.Free, freeUpdate)
 	}
 	a.showPlan(plan)
 	a.sayUnsaved(plan.Unsaved)
 	if plan.Players != nil && !yes && a.terminal() {
 		a.line(present.Connected(a.text, plan.Players))
 	}
-	return a.agreed(yes, "cli.nothing_updated", "cli.update_ask")
+	return plan.ID, a.agreed(yes, "cli.nothing_updated", "cli.update_ask")
 }
 
 func (a *app) upgrade() *cobra.Command {
@@ -157,7 +177,7 @@ func (a *app) upgrade() *cobra.Command {
 			if list {
 				return a.upgradeList(ctx, unstable)
 			}
-			r := api.UpgradeRequest{ID: api.NewID(), Version: args[0], Unstable: unstable, Now: now}
+			r := api.UpgradeRequest{Version: args[0], Unstable: unstable, Now: now}
 			if check {
 				c, err := a.connect(ctx)
 				if err != nil {
@@ -171,13 +191,17 @@ func (a *app) upgrade() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				r.Plan = plan.ID
 				r.Confirm, err = a.upgradeAgreed(plan, confirm)
 				return err
 			}
-			_, err := a.perform(ctx, r.ID, "", "--upgrade "+r.Version, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
-				return c.Upgrade(ctx, r, on)
+			return a.untilAgreed(confirm == "", func() error {
+				r.ID = api.NewID()
+				_, err := a.perform(ctx, r.ID, "", "--upgrade "+r.Version, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+					return c.Upgrade(ctx, r, on)
+				})
+				return err
 			})
-			return err
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, a.text.T("cli.flag.upgrade_check"))

@@ -366,8 +366,9 @@ type Updates struct {
 // ChangePlan is what an update or a change of the game version would do, checked
 // before anything is stopped. Nothing is downloaded to learn it.
 type ChangePlan struct {
-	Kind       string            `json:"kind"` // "update" or "upgrade"
-	From       string            `json:"from"` // game versions; equal when it stays
+	ID         string            `json:"id,omitempty"` // of what the plan says, for the request
+	Kind       string            `json:"kind"`         // "update" or "upgrade"
+	From       string            `json:"from"`         // game versions; equal when it stays
 	To         string            `json:"to"`
 	Loader     string            `json:"loader"`
 	LoaderFrom string            `json:"loader_from,omitempty"`
@@ -379,7 +380,7 @@ type ChangePlan struct {
 	Cut        bool              `json:"cut,omitempty"`       // a folder had more jars than were looked at
 	Down       bool              `json:"down,omitempty"`      // to an older game version, or from one not listed
 	Unstable   bool              `json:"unstable,omitempty"`
-	// FailedBefore is when the same game, loader and mods did not start before.
+	// FailedBefore is when the same game, loader and mods failed before.
 	FailedBefore bool           `json:"failed_before,omitempty"`
 	JavaMajor    int            `json:"java_major"`
 	JavaFound    bool           `json:"java_found"`
@@ -471,6 +472,9 @@ type ApplyRequest struct {
 	Game           string `json:"game,omitempty"`
 	DisableMissing bool   `json:"disable_missing,omitempty"`
 	Now            bool   `json:"now,omitempty"` // as StopOptions.Now
+	// Plan is ChangePlan.ID of the one agreed to: if it would be another by now, nothing is
+	// done and the answer is ErrPlanChanged. Empty agrees to any, as older clients do.
+	Plan string `json:"plan,omitempty"`
 }
 
 // UpgradeRequest changes the game to Version, which Confirm must repeat as typed.
@@ -480,6 +484,7 @@ type UpgradeRequest struct {
 	Confirm  string `json:"confirm"`            // Version, typed again
 	Unstable bool   `json:"unstable,omitempty"` // test versions may be installed
 	Now      bool   `json:"now,omitempty"`      // as StopOptions.Now
+	Plan     string `json:"plan,omitempty"`     // as ApplyRequest.Plan
 }
 
 // DeletePlan is what deleting the server would do. It has no word to type: requests carry
@@ -513,6 +518,9 @@ type FreeOffer struct {
 }
 
 var ErrFreeChanged error = Fail(http.StatusConflict, "backup.free_changed")
+
+// ErrPlanChanged is when a change would not do what the plan that was agreed to said.
+var ErrPlanChanged error = Fail(http.StatusConflict, "update.plan_changed")
 
 // Error is a failure described by one or more translatable messages.
 type Error struct {

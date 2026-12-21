@@ -366,6 +366,7 @@ func (d *daemon) planBackup(ctx context.Context, protect ...string) (backupPlan,
 	p := backupPlan{store: store, src: backup.Source{Dir: d.p.ServerDir, World: world}, info: backup.Info{
 		Loader: m.Loader, GameVersion: m.GameVersion, LoaderVersion: m.LoaderVersion, World: world,
 		NoWorld: errors.Is(err, fs.ErrNotExist), Mods: jars(d.p.ServerDir), Version: d.version,
+		ByChange: turnedOff(d.state.Get().Updates.ByChange, d.active()),
 	}}
 	if p.content, err = backup.Measure(ctx, p.src); err != nil {
 		return backupPlan{}, err
@@ -668,8 +669,13 @@ func (d *daemon) changeBackup() []string {
 	return nil
 }
 
-// prune is not anybody's action, so it goes only to the log.
+// prune is not anybody's action, so it goes only to the log. It removes nothing for a
+// backups.keep that is not the owner's.
 func (d *daemon) prune(protect ...string) {
+	if d.settings.get().Defaulted() {
+		d.log.Print("no old backup is removed until the settings can be read")
+		return
+	}
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		return

@@ -52,7 +52,13 @@ type Config struct {
 		Language string `mapstructure:"language"`
 		Mouse    bool   `mapstructure:"mouse"`
 	} `mapstructure:"ui"`
+
+	short time.Duration // see Short
 }
+
+// Short is the updates.check_every of the file if it is under the minimum, which is used
+// instead, or 0.
+func (c Config) Short() time.Duration { return c.short }
 
 // Revision identifies the exact content of a config file (sha256, hex).
 type Revision string
@@ -66,8 +72,11 @@ const KeepMax = 100
 // MaxStopTimeout is the longest server.stop_timeout.
 const MaxStopTimeout = time.Hour
 
-// MinCheckEvery is the shortest updates.check_every, other than 0.
+// MinCheckEvery is the shortest updates.check_every, other than 0. A file from before can
+// have less, from a minute on: see Config.Short.
 const MinCheckEvery = time.Hour
+
+var errShort = problem("config.too_short", "updates.check_every", FormatDuration(MinCheckEvery))
 
 // MinStartTimeout and MaxStartTimeout are the limits of updates.start_timeout.
 const (
@@ -159,6 +168,9 @@ func parse(data []byte) (Config, []string, error) {
 	if err != nil {
 		return Config{}, nil, problem("config.invalid", err.Error())
 	}
+	if e := c.Updates.CheckEvery; e >= time.Minute && e < MinCheckEvery {
+		c.short, c.Updates.CheckEvery = e, MinCheckEvery
+	}
 	if err := validate(c); err != nil {
 		return Config{}, nil, err
 	}
@@ -218,7 +230,7 @@ func validate(c Config) error {
 	}
 	// "0s" turns the search off; anything else would load Modrinth and the loaders.
 	if e := c.Updates.CheckEvery; e != 0 && e < MinCheckEvery {
-		return problem("config.too_short", "updates.check_every", FormatDuration(MinCheckEvery))
+		return errShort
 	}
 	switch t := c.Updates.StartTimeout; {
 	case t < MinStartTimeout:
@@ -323,8 +335,10 @@ func Create(path string, c Config) error {
 		return err
 	}
 	data := []byte(render(c))
-	if _, _, err := parse(data); err != nil {
+	if c, _, err := parse(data); err != nil {
 		return err
+	} else if c.short != 0 {
+		return errShort
 	}
 	// 0664: the file is edited by members of the minecraft group.
 	return fsutil.WriteAtomic(path, data, 0o664)

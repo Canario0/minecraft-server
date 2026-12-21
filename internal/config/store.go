@@ -26,6 +26,7 @@ type Store struct {
 
 	mu         sync.Mutex // guards the fields below; never held across disk I/O
 	cur        Config
+	owner      bool     // cur is from a file, not the defaults
 	ignored    []string // keys of the last valid file that are not settings
 	problem    error    // why the file on disk is being ignored
 	readFailed bool     // problem is a read error, which a Chmod may fix
@@ -67,7 +68,7 @@ func Open(path, lastValidPath string) *Store {
 		c, _, err := Load(lastValidPath)
 		switch {
 		case err == nil:
-			s.cur = c
+			s.cur, s.owner = c, true
 		case !errors.Is(err, os.ErrNotExist):
 			s.lastErr = lastValidUnusable(lastValidPath, err)
 		}
@@ -88,6 +89,13 @@ func (s *Store) Ignored() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.ignored)
+}
+
+// Defaulted reports whether the defaults are in use because no settings could be read.
+func (s *Store) Defaulted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.owner && (s.problem != nil || s.lastErr != nil)
 }
 
 // Problem reports what is wrong, or nil. It can hold, joined, a *ProblemError
@@ -163,7 +171,7 @@ func (s *Store) reload() (Config, bool) {
 	}
 	s.problem, s.lastErr, s.ignored = nil, nil, ignored
 	changed := c != s.cur
-	s.cur = c
+	s.cur, s.owner = c, true
 	if s.lastValid != "" {
 		s.pending = data
 	}

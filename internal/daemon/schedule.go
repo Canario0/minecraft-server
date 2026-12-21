@@ -250,11 +250,14 @@ func (d *daemon) autoApply(ctx context.Context) error {
 // heldBy is why a plan of the updates waits for a person, from the plan and its
 // problems; nil errors are none.
 func heldBy(plan api.ChangePlan, problems []error) []i18n.Message {
-	var deps, off []string
+	var deps, off, older []string
 	var out []i18n.Message
 	for _, m := range plan.Mods {
 		if m.Dependency {
 			deps = append(deps, m.Name)
+		}
+		if m.Older && !m.Disabled {
+			older = append(older, m.Name)
 		}
 	}
 	for _, j := range plan.Unchecked {
@@ -273,6 +276,7 @@ func heldBy(plan api.ChangePlan, problems []error) []i18n.Message {
 	add("update.held.dependency", deps)
 	add("update.held.conflict", plan.Conflicts)
 	add("update.held.missing", off)
+	add("update.held.older", older)
 	if plan.FailedBefore {
 		out = append(out, i18n.Message{Key: "update.held.failed_before"})
 	}

@@ -645,7 +645,8 @@ type opRun struct {
 	kind       string // backup, restore, delete, update or upgrade
 	id         string
 	since      time.Time
-	name, date string // of the backup that is made or restored; when it is made, the service says the date
+	name, date string      // of the backup that is made or restored; when it is made, the service says the date
+	change     *gameChange // what an update or an upgrade was asked for
 	// made is the step that says that it has ended, and warnings are what it warned of.
 	// They are written while the call goes on, and read after the call has ended.
 	made       i18n.Message

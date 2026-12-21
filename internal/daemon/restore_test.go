@@ -567,7 +567,7 @@ func TestRestoreSaysWhatItWaitsFor(t *testing.T) {
 	var d *daemon
 	m.prepare = func(it *daemon) { d = it }
 	var checking, syncing api.Operation
-	m.o.extractSync = func(*os.File) error { syncing = *d.ops.show(); return nil }
+	m.o.syncTree = func(*os.File) error { syncing = *d.ops.show(); return nil }
 	r, id, _, _ := m.restorable()
 	op, err := d.ops.begin(opRestore, asker{})
 	must(t, err)
@@ -617,7 +617,7 @@ func TestRestoreDiskFull(t *testing.T) {
 		t.Parallel()
 		m := newMachine(t)
 		var phase atomic.Value
-		m.o.extractSync = func(*os.File) error {
+		m.o.syncTree = func(*os.File) error {
 			phase.Store(m.state().Get().Restore.Phase)
 			return syscall.EIO
 		}

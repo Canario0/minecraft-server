@@ -107,7 +107,8 @@ comes back, not one for each time missed. A failed automatic backup is tried aga
 later (or after `backups.every`, if that is sooner), never in a loop, and a restore or a
 delete is never tried again by itself. `backups.every = "0s"` turns them off: use
 `mcsctl backup create --temp` from cron instead. Old temporary backups are deleted after
-a backup goes well, never a permanent one, the last valid one or the one being restored.
+a backup goes well, never a permanent one, the last valid one or the one being restored,
+and none while `config.toml` cannot be read and the defaults are used instead.
 `mcsctl backup keep ID` makes a temporary one permanent.
 
 A backup can have a name, of up to 60 characters: `backup create --name`, `backup rename`,
@@ -200,12 +201,17 @@ mcsctl updates apply            # shows what would change, asks, and applies it
 ```
 
 The service looks for updates by itself (`updates.check_every`). If a `config.toml` from
-before has less than `1h` there, change it: until then the whole file is not used, but the
-last valid settings or the defaults, and `mcsctl status` says so. Applying them makes a
+before has less than `1h` there, `1h` is used and `mcsctl status` says so. Applying them makes a
 backup first, stops Minecraft for a moment, replaces the files and starts it; if it does
 not start, the backup is put back. `--now` does not wait for the players. If the backup does
 not fit, `mcsctl backup free --update` makes room. `mcsctl status` says how many updates
 there are.
+
+What is applied is what you were shown. If it would be something else by then, because a
+version was withdrawn or a mod was changed, nothing is touched: the new list is shown and you
+are asked again, or, with `--yes` or `--confirm`, it ends with an error. A new version of a
+mod whose number is lower than the installed one is marked, and the updates wait for you to
+apply them by hand. A mod that you turned off yourself is never turned on.
 
 Only the mods and the loader are updated, by hand or by themselves (`updates.auto_mods`),
 never the version of the game. A hotfix, such as 26.4.1 for 26.4, can break mods as any other

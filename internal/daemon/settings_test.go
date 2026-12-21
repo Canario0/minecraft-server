@@ -1071,3 +1071,55 @@ func TestOutsideChangeLogNamesNoEmptyUser(t *testing.T) {
 		t.Errorf("log:\n%s", logged)
 	}
 }
+
+// A value of before that is too short is raised, with a warning, and the rest stands.
+func TestShortCheckEveryIsRaised(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig("[backups]\nkeep = 10\n[updates]\ncheck_every = \"30m\"\n")
+	r := m.boot()
+	want := i18n.Message{Key: "config.raised", Args: []string{"updates.check_every", m.p.Config, "30m", "1h"}}
+	if st := r.status(); !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return sameMessage(w, want) }) {
+		t.Errorf("warnings %+v", st.Warnings)
+	}
+	if c := r.d.settings.current(); c.Backups.Keep != 10 || c.Updates.CheckEvery != time.Hour {
+		t.Errorf("%+v", c)
+	}
+	if !strings.Contains(m.logged(), "updates.check_every in") {
+		t.Error("not in the log")
+	}
+	// The value shown is that of the file, so that 1h is a change that can be saved.
+	st, err := r.d.Settings()
+	must(t, err)
+	if i := slices.IndexFunc(st.Items, func(s api.Setting) bool { return s.Key == "updates.check_every" }); st.Items[i].Value != "30m" {
+		t.Errorf("shown as %s", st.Items[i].Value)
+	}
+	must(t, r.d.SetSettings("ana", api.SettingsChanges{Values: map[string]string{"updates.check_every": "1h"}, Config: st.Config}))
+	if got := r.status().Warnings; slices.ContainsFunc(got, func(w i18n.Message) bool { return w.Key == "config.raised" }) {
+		t.Errorf("warnings %+v", got)
+	}
+}
+
+// With the defaults in use because the file cannot be read, no backup goes for a
+// backups.keep that nobody chose.
+func TestNothingIsPrunedWithTheDefaults(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c := m.clock()
+	m.writeConfig("[backups]\nkeep = \"ten\"\n")
+	r := m.stoppedServer()
+	for range 5 {
+		c.tick()
+		r.made(api.BackupRequest{Temp: true})
+	}
+	if n := len(r.automatic()); n != 5 {
+		t.Fatalf("%d backups are left", n)
+	}
+	m.writeConfig("[backups]\nkeep = 4\n")
+	eventually(t, "the settings", func() bool { return r.d.settings.current().Backups.Keep == 4 })
+	c.tick()
+	r.made(api.BackupRequest{Temp: true})
+	if n := len(r.automatic()); n != 4 {
+		t.Errorf("%d backups are left with keep = 4", n)
+	}
+}

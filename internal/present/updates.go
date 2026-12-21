@@ -59,6 +59,14 @@ func changeLines(p *i18n.Printer, mods []state.ModUpdate, loaderFrom, loaderTo s
 }
 
 func modLine(p *i18n.Printer, m state.ModUpdate) string {
+	line := modStep(p, m)
+	if m.Older {
+		return p.T("cli.update_older", line)
+	}
+	return line
+}
+
+func modStep(p *i18n.Printer, m state.ModUpdate) string {
 	name := m.Name
 	if name == "" {
 		name = m.File

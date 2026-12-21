@@ -929,6 +929,30 @@ func TestAutoHeldByANewDependency(t *testing.T) {
 	}
 }
 
+// A version with a lower number than the installed one is only applied by hand.
+func TestAutoHeldByAnOlderNumber(t *testing.T) {
+	t.Parallel()
+	back := modVersion("LiTh0009", "gvQqBUqZ", "Lithium", "0.13.9", 5, "26.3")
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, back)
+	r := m.running()
+	r.wantHeld("update.held.older", "Lithium")
+	l.wait()
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Fatalf("mods %q", got)
+	}
+	p, err := r.UpdatePlan(t.Context())
+	must(t, err)
+	if len(p.Mods) != 1 || !p.Mods[0].Older {
+		t.Errorf("plan %+v", p.Mods)
+	}
+	r.free()
+	_, err = r.apply(api.ApplyRequest{Plan: p.ID})
+	must(t, err)
+	if got := m.mods(); !slices.Equal(got, []string{"LiTh0009.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+}
+
 func TestFailedCombinationIsNotRetried(t *testing.T) {
 	t.Parallel()
 	m, _, l, s := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
@@ -948,6 +972,45 @@ func TestFailedCombinationIsNotRetried(t *testing.T) {
 	_, err := r.CheckUpdates(t.Context())
 	must(t, err)
 	eventually(t, "another try", func() bool { return len(r.d.state.Get().Updates.Failed) == 2 })
+}
+
+// Nor is one that fails before Minecraft is started with it: each try stops Minecraft and
+// makes a backup, which would take the place of the owner's.
+func TestFailedBeforeTheStartIsNotRetried(t *testing.T) {
+	t.Parallel()
+	m, c, l, _ := autoMachine(t, "auto_mods = false\n"+wholeDay, nil, lithium1, lithium2)
+	taken := filepath.Join(m.p.ServerDir, "mods", "LiTh0002.jar") // the plan does not see a link
+	must(t, os.Symlink("nowhere", taken))
+	r := m.running()
+	for range 3 {
+		c.tick()
+		r.made(api.BackupRequest{Temp: true})
+	}
+	owner := r.automatic()
+	c.tick()
+	m.writeConfig("[backups]\nkeep = 4\n[updates]\nauto_mods = true\n" + wholeDay)
+	eventually(t, "a change", func() bool { return r.beforeChanges() > 0 })
+	r.wantHeld("update.held.failed_before")
+	for range 4 {
+		l.wait()
+	}
+	if n := r.beforeChanges(); n != 1 {
+		t.Errorf("%d changes tried", n)
+	}
+	if got := r.automatic(); len(owner) != 3 || !slices.Equal(got, owner) {
+		t.Errorf("automatic backups %q, were %q", got, owner)
+	}
+	r.wantMods(m, "LiTh0002.jar", "lithium.jar")
+}
+
+// A mod that is turned off does not run: its number holds nothing.
+func TestOlderNumberOfAModThatIsOff(t *testing.T) {
+	t.Parallel()
+	back := modVersion("EaSy0009", easyauth1.Project, "EasyAuth", "0.0.1", 5, "26.3")
+	m, _, _, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, map[string][]byte{"easyauth.jar.disabled": easyauth1.Jar},
+		lithium1, lithium2, easyauth1, back)
+	r := m.running()
+	r.wantMods(m, "EaSy0009.jar.disabled", "LiTh0002.jar")
 }
 
 func TestAutoOnlyWhileRunning(t *testing.T) {
