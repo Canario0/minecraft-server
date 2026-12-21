@@ -18,7 +18,8 @@ type piece struct {
 	cause    *Want  // the change that takes it down
 	needs    string // the mod whose going takes it down
 	neededBy string
-	settled  bool // what it needs has been looked for
+	settled  bool     // what it needs has been looked for
+	without  []string // what it needs by Modrinth and cannot be had
 }
 
 func (p *piece) fresh() bool { return p.File == "" }

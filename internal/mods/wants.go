@@ -18,7 +18,9 @@ const (
 
 // Want is a change that the owner asks for. It follows Project, if it has one, to the
 // jars that have it now; otherwise it is only for the jar with File and SHA512. A removal
-// is only for that jar whenever File is given, and for every copy of Project if not.
+// is only for that jar whenever File is given, and for every copy of Project if not. The
+// others, if that jar has gone or changed its name, are for the copies that are as File
+// says: active, or disabled if it has .disabled.
 type Want struct {
 	Action                Action
 	Project, File, SHA512 string
@@ -164,6 +166,7 @@ func (w *wanting) apply(wants []*Want) (*Want, problem) {
 func (w *wanting) do(want *Want) problem {
 	jars := w.jarsOf(want)
 	mark := marked(jars, want)
+	wasOff := strings.HasSuffix(want.File, ".disabled")
 	var active, disabled []*piece
 	for _, p := range jars {
 		if p.Disabled {
@@ -195,8 +198,11 @@ func (w *wanting) do(want *Want) problem {
 			p.on, p.kept, p.down, p.removed, p.cause = false, true, p.was(), true, want
 		}
 	case ActionDisable:
-		if mark != nil && mark.Disabled {
-			active, jars = nil, []*piece{mark}
+		if wasOff && len(disabled) > 0 && (mark == nil || mark.Disabled) { // that is how it is to be
+			active = nil
+			if mark != nil {
+				jars = []*piece{mark}
+			}
 		}
 		if len(active) == 0 {
 			w.done(want)
@@ -226,14 +232,12 @@ func (w *wanting) do(want *Want) problem {
 		w.done(want)
 	case ActionUpdate:
 		switch {
-		case mark != nil:
+		case mark != nil && (mark.File == want.File || !mark.Disabled):
 			return w.update(mark, want)
-		case want.File != "": // that jar may have been updated already, on or off
-			return w.update(newest(slices.Concat(active, disabled)), want)
-		case len(active) > 0:
-			return w.update(newest(active), want)
+		case len(active) == 0 || wasOff && len(disabled) > 0:
+			return w.update(newest(disabled), want)
 		}
-		return w.update(newest(disabled), want)
+		return w.update(newest(active), want)
 	default:
 		return problem{why: UnknownAction}
 	}

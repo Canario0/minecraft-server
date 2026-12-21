@@ -112,8 +112,17 @@ func (w world) folder() (*folder, []mods.Want) {
 			if w.chance(2) {
 				want := mods.Want{Action: []mods.Action{mods.ActionEnable, mods.ActionDisable, mods.ActionRemove, mods.ActionUpdate}[w.IntN(4)],
 					Project: f.in.Installed[j.SHA512].Project, File: file, SHA512: j.SHA512}
-				if want.Project != "" && w.chance(3) {
+				switch {
+				case want.Project != "" && w.chance(3):
 					want.File, want.SHA512 = "", ""
+				case w.chance(6): // somebody renamed it since
+					if base, off := strings.CutSuffix(want.File, ".disabled"); off {
+						want.File = base
+					} else {
+						want.File += ".disabled"
+					}
+				case want.Project != "" && w.chance(6): // or replaced it
+					want.File, want.SHA512 = "gone"+want.File, "gone"
 				}
 				wants = slices.DeleteFunc(wants, func(o mods.Want) bool { return want.Project != "" && o.Project == want.Project })
 				wants = append(wants, want)
@@ -246,8 +255,9 @@ func TestWantsOfAnyFolder(t *testing.T) {
 				check(t, again, p)
 				after := w.carried(t, f, p)
 				w.onlyWhatIsAsked(t, f, p, left)
-				left = slices.DeleteFunc(left, func(want mods.Want) bool { // once done, it would go on to the other form
-					return !slices.Contains(p.Done, want) && f.hasBothForms(want)
+				doneIsDone(t, f, p)
+				left = slices.DeleteFunc(left, func(want mods.Want) bool { // once done, it would go on to the other form, or copy
+					return !slices.Contains(p.Done, want) && (f.hasBothForms(want) || want.Action == mods.ActionUpdate && f.copies(want) > 1)
 				})
 				if more := after.plan(left...); len(left) > 0 && (!more.Empty() || len(more.Stale) > 0) {
 					t.Errorf("planned again over its result: %+v", more)
@@ -266,6 +276,15 @@ func TestWantsOfAnyFolder(t *testing.T) {
 	}
 }
 
+func (f *folder) copies(want mods.Want) (n int) {
+	for _, j := range f.in.Jars {
+		if want.Project != "" && f.in.Installed[j.SHA512].Project == want.Project {
+			n++
+		}
+	}
+	return n
+}
+
 func (f *folder) hasBothForms(want mods.Want) bool {
 	n := 0
 	for _, j := range f.in.Jars {
@@ -274,6 +293,52 @@ func (f *folder) hasBothForms(want mods.Want) bool {
 		}
 	}
 	return n > 1
+}
+
+// doneIsDone checks that nothing is said to be done of an active mod while it stays on, or
+// can be updated.
+func doneIsDone(t *testing.T, f *folder, p mods.Plan) {
+	t.Helper()
+	for _, want := range p.Done {
+		if want.Project == "" || strings.HasSuffix(want.File, ".disabled") {
+			continue
+		}
+		var on, current int
+		for _, j := range f.in.Jars {
+			if v := f.in.Installed[j.SHA512]; v.Project == want.Project && !j.Disabled {
+				on++
+				if next, ok := f.in.Latest[j.SHA512]; ok && next.ID == v.ID || ok && !next.Published.After(v.Published) {
+					current++
+				}
+			}
+		}
+		if want.Action == mods.ActionDisable && on > 0 || want.Action == mods.ActionUpdate && on > 0 && current == 0 {
+			t.Errorf("%+v is done, and %d are on", want, on)
+		}
+	}
+	for _, c := range p.Missing {
+		for _, u := range p.Updates {
+			if !u.Dependency && u.Name == c.Name && strings.ToUpper(c.With) == c.With && !c.Certain && !needsOf(f, u, c.With) {
+				t.Errorf("%s lacks %s, which its new version does not need", c.Name, c.With)
+			}
+		}
+	}
+}
+
+// needsOf reports whether the new version of u needs the project called name.
+func needsOf(f *folder, u mods.Update, name string) bool {
+	for _, j := range f.in.Jars {
+		if j.File == u.Jar || f.in.Names[f.in.Installed[j.SHA512].Project] == u.Name && j.File != u.Jar { // or another copy that stays
+			for _, v := range []mods.Version{f.in.Latest[j.SHA512], f.in.Installed[j.SHA512]} {
+				if v.ID == u.Version || j.File != u.Jar {
+					if slices.ContainsFunc(v.Deps, func(d mods.Dep) bool { return d.Required && f.in.Names[d.Project] == name }) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // onlyWhatIsAsked checks that only marked jars are deleted, and that the needs of the

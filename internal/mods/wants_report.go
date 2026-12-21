@@ -170,6 +170,11 @@ func (w *wanting) outcome() (end outcome) {
 
 // lacks notes what p needs and nobody has, if the changes touch p or took it away.
 func (w *wanting) lacks(p *piece, end outcome) {
+	if p.loads() && p.to == nil { // another version may not need it
+		for _, with := range p.without {
+			w.plan.Missing = append(w.plan.Missing, Conflict{Name: w.label(p), With: with})
+		}
+	}
 	if !p.loads() || !p.read || w.awaits(p) {
 		return
 	}

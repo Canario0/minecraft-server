@@ -695,3 +695,43 @@ func TestWantsInAnyOrder(t *testing.T) {
 		}
 	}
 }
+
+// A change marked on a jar that somebody renamed or replaced is for the copies that are as
+// it was, active or disabled: it is not done while one of them stays as it is.
+func TestWantsOfARenamedJar(t *testing.T) {
+	v1, v2 := onModrinth("a"), ver("pa", "a2", day2, game)
+	marked := func(action mods.Action, file, sha string) mods.Want {
+		return mods.Want{Action: action, Project: "pa", File: file, SHA512: sha}
+	}
+	renamed := newFolder().known("f.jar.disabled", meta("a"), v1).offers("f.jar.disabled", v2).known("f-new.jar", meta("a"), v2).offers("f-new.jar", v2)
+	disable, updated := marked(mods.ActionDisable, "f.jar", "sha-f.jar.disabled"), marked(mods.ActionUpdate, "f.jar", "sha-f.jar.disabled")
+	check(t, renamed.plan(disable), mods.Plan{Off: []mods.Off{off("f-new.jar", "A", "", mods.Asked)}})
+	check(t, renamed.plan(updated), mods.Plan{Done: []mods.Want{updated}}) // the one that is on is the newest
+
+	old := newFolder().known("d.jar", meta("a"), v1).offers("d.jar", v2).known("d2.jar.disabled", meta("a"), v2).offers("d2.jar.disabled", v2)
+	check(t, old.plan(marked(mods.ActionUpdate, "gone.jar", "gone")), mods.Plan{Updates: []mods.Update{update("d.jar", v1, v2, "A")}})
+
+	// Turned on by hand, and another copy is off: it is still the one that was marked.
+	on := newFolder().known("e.jar", meta("a"), v1).offers("e.jar", v2).known("e2.jar.disabled", meta("a"), v2).offers("e2.jar.disabled", v2)
+	check(t, on.plan(marked(mods.ActionUpdate, "e.jar.disabled", "sha-e.jar")), mods.Plan{Updates: []mods.Update{update("e.jar", v1, v2, "A")}})
+	check(t, on.plan(marked(mods.ActionDisable, "e.jar.disabled", "sha-e.jar")), mods.Plan{Off: []mods.Off{off("e.jar", "A", "", mods.Asked)}})
+	gone := marked(mods.ActionDisable, "gone.jar.disabled", "gone")
+	check(t, on.plan(gone), mods.Plan{Done: []mods.Want{gone}})
+}
+
+// b is enabled as it is, and then raised for c to a version that no longer needs what
+// cannot be had.
+func TestMissingIsOfTheVersionThatStays(t *testing.T) {
+	b1, b2 := needs(ver("pb", "b1", day1, game), required("pg")), ver("pb", "b2", day2, game)
+	b2.Number = "2.0.0"
+	c := needs(ver("pc", "c1", day1, game), mods.Dep{Project: "pb", Version: "b2", Required: true})
+	f := newFolder().known("b.jar.disabled", meta("b"), b1).offers("b.jar.disabled", b2).known("c.jar.disabled", meta("c"), c)
+	p := f.plan(wantProject(mods.ActionEnable, "pb"), wantProject(mods.ActionEnable, "pc"))
+	if len(p.Enabled) != 2 || len(p.Updates) != 1 || p.Missing != nil {
+		t.Errorf("%+v", p)
+	}
+	p = f.plan(wantProject(mods.ActionEnable, "pb"))
+	if len(p.Missing) != 1 || p.Missing[0].Certain {
+		t.Errorf("as it is: %+v", p.Missing)
+	}
+}

@@ -182,7 +182,7 @@ func (w *wanting) bring(p *piece, d Dep, wake bool) problem {
 	}
 	w.pieces, w.taken, w.plan = w.pieces[:len(saved)], taken, plan
 	// The jar may name it by its id too, and nothing tells that both are the same.
-	w.plan.Missing = append(w.plan.Missing, Conflict{Name: w.label(p), With: cmp.Or(w.in.Names[d.Project], d.Project, d.Version)})
+	p.without = append(p.without, cmp.Or(w.in.Names[d.Project], d.Project, d.Version))
 	return problem{}
 }
 
