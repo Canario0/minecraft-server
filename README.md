@@ -200,6 +200,12 @@ not start, the backup is put back. `--now` does not wait for the players. If the
 not fit, `mcsctl backup free --update` makes room. `mcsctl status` says how many updates
 there are.
 
+What is applied is what you were shown. If it would be something else by then, because a
+version was withdrawn or a mod was changed, nothing is touched: the new list is shown and you
+are asked again, or, with `--yes` or `--confirm`, it ends with an error. A new version of a
+mod whose number is lower than the installed one is marked, and the updates wait for you to
+apply them by hand. A mod that you turned off yourself is never turned on.
+
 Only the mods and the loader are updated, by hand or by themselves (`updates.auto_mods`),
 never the version of the game. A hotfix, such as 26.4.1 for 26.4, can break mods as any other
 version can. So when there is one, `mcsctl updates`, `mcsctl status` and the Updates tab only

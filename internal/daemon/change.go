@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -264,14 +265,37 @@ func (d *daemon) changePlan(ctx context.Context, kind, to string, unstable bool)
 	if err := d.notChanging(); err != nil {
 		return api.ChangePlan{}, err
 	}
-	_, plan, problems, err := d.planChange(ctx, kind, to, unstable)
+	job, plan, problems, err := d.planChange(ctx, kind, to, unstable)
 	if err != nil {
 		return api.ChangePlan{}, err
 	}
 	plan.Players = d.playersNow(runOf(d.sup.Snapshot()))
 	plan.Problems, plan.Free = blocking(problems)
 	plan.Unsaved = d.unsaved()
+	plan.ID = planID(plan, job.combination)
 	return plan, nil
+}
+
+// planID tells what plan says from anything else that a person could have agreed to: the
+// SHA-256 of all of it but who plays and what blocks it, which change by themselves.
+func planID(plan api.ChangePlan, combination string) string {
+	plan.ID, plan.Players, plan.Problems, plan.Free = "", nil, nil, nil
+	data, _ := json.Marshal(plan) // it has nothing that can fail
+	sum := sha256.Sum256(append(data, combination...))
+	return hex.EncodeToString(sum[:])
+}
+
+// agreedPlan is planChange for op, which it ends if the change cannot begin or, unless shown
+// is empty, is not the one of the plan with that ID.
+func (d *daemon) agreedPlan(op *operation, kind, to string, unstable bool, shown string) (changeJob, api.ChangePlan, error) {
+	job, plan, problems, err := d.planChange(op.ctx, kind, to, unstable)
+	if err == nil && len(problems) == 0 && shown != "" {
+		plan.Unsaved = d.unsaved()
+		if planID(plan, job.combination) != shown {
+			err = api.ErrPlanChanged
+		}
+	}
+	return job, plan, d.checked(op, problems, err)
 }
 
 // The phases of state.Change, each noted before it begins.
@@ -297,8 +321,8 @@ func (d *daemon) ApplyUpdates(ctx context.Context, user string, r api.ApplyReque
 	}
 	d.settleChange() // one whose save failed
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	job, _, problems, err := d.planChange(op.ctx, opUpdate, "", false)
-	if err = d.checked(op, problems, err); err != nil {
+	job, _, err := d.agreedPlan(op, opUpdate, "", false, r.Plan)
+	if err != nil {
 		return err
 	}
 	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
@@ -318,8 +342,8 @@ func (d *daemon) Upgrade(ctx context.Context, user string, r api.UpgradeRequest,
 	}
 	d.settleChange()
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	job, plan, problems, err := d.planChange(op.ctx, opUpgrade, r.Version, r.Unstable)
-	if err = d.checked(op, problems, err); err != nil {
+	job, plan, err := d.agreedPlan(op, opUpgrade, r.Version, r.Unstable, r.Plan)
+	if err != nil {
 		return err
 	}
 	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {

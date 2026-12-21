@@ -56,6 +56,7 @@ func TestUpdatePlan(t *testing.T) {
 	_, r, _ := withAllUpdates(t)
 	p, err := r.UpdatePlan(t.Context())
 	must(t, err)
+	p.ID = "" // see TestAnotherPlanIsNotApplied
 	want := api.ChangePlan{
 		Kind: "update", From: "26.3", To: "26.3", Loader: "fabric", LoaderFrom: "0.20.1", LoaderTo: "0.20.2",
 		Mods: []state.ModUpdate{
@@ -105,9 +106,10 @@ func TestUpgradePlan(t *testing.T) {
 
 	p, err := r.UpgradePlan(t.Context(), "26.2", false)
 	must(t, err)
+	p.ID = ""
 	want := api.ChangePlan{
 		Kind: "upgrade", From: "26.3", To: "26.2", Loader: "fabric", LoaderFrom: "0.20.1", LoaderTo: "0.20.1",
-		Mods: []state.ModUpdate{{File: "lithium.jar", Project: "gvQqBUqZ", Name: "Lithium", From: "0.14.0", To: "0.13.0"}},
+		Mods: []state.ModUpdate{{File: "lithium.jar", Project: "gvQqBUqZ", Name: "Lithium", From: "0.14.0", To: "0.13.0", Older: true}},
 		Off: []state.Jar{
 			{File: "addon.jar", Name: "Addon", Why: string(mods.MissingDependency), Needs: "EasyAuth"},
 			{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.NoVersion)},
@@ -1542,5 +1544,84 @@ func TestDownloadsAreSyncedFirst(t *testing.T) {
 	must(t, err)
 	if len(synced) != 2 || len(synced[1]) != 3 {
 		t.Errorf("synced %q", synced)
+	}
+}
+
+// What is applied is what was shown: if Modrinth has something else by then, nothing is
+// touched, and the plan made next can be agreed to. A client that says nothing goes on.
+func TestAnotherPlanIsNotApplied(t *testing.T) {
+	t.Parallel()
+	lithium0 := modVersion("LiTh0000", "gvQqBUqZ", "Lithium", "0.13.0", -1, "26.2")
+	for name, tt := range map[string]struct {
+		plan func(*running) (api.ChangePlan, error)
+		do   func(r *running, plan string) error
+		mods []string
+	}{
+		"upgrade": {
+			func(r *running) (api.ChangePlan, error) { return r.UpgradePlan(t.Context(), "26.2", false) },
+			func(r *running, plan string) error {
+				_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2", Plan: plan})
+				return err
+			},
+			[]string{"easyauth.jar.disabled", "lithium.jar.disabled", "own.jar"},
+		},
+		"update": {
+			func(r *running) (api.ChangePlan, error) { return r.UpdatePlan(t.Context()) },
+			func(r *running, plan string) error { _, err := r.apply(api.ApplyRequest{Plan: plan}); return err },
+			[]string{"EaSy0002.jar", "LuCk0001.jar", "lithium.jar", "own.jar"},
+		},
+	} {
+		for _, says := range []bool{true, false} {
+			t.Run(fmt.Sprint(name, " ", says), func(t *testing.T) {
+				t.Parallel()
+				m, r, s := withUpdates(t, lithium0, lithium1, lithium2, easyauth1, easyauth2, luckperms)
+				m.world("a")
+				if name == "upgrade" {
+					m.fakeGame("26.2")
+				}
+				shown, err := tt.plan(r)
+				must(t, err)
+				if again, err := tt.plan(r); err != nil || again.ID != shown.ID || shown.ID == "" {
+					t.Fatalf("the same plan is %q and %q, %v", shown.ID, again.ID, err)
+				}
+				s.Set(lithium1, easyauth1, easyauth2, luckperms) // those of Lithium are withdrawn
+				server := tree(t, m.p.ServerDir)
+				id := ""
+				if says {
+					wantKey(t, tt.do(r, shown.ID), "update.plan_changed")
+					if !reflect.DeepEqual(tree(t, m.p.ServerDir), server) || len(r.backups().Page.Items) != 0 {
+						t.Error("something was touched")
+					}
+					now, err := tt.plan(r)
+					must(t, err)
+					id = now.ID
+				}
+				must(t, tt.do(r, id))
+				if got := m.mods(); !slices.Equal(got, tt.mods) {
+					t.Errorf("mods %q, want %q", got, tt.mods)
+				}
+				m.changed()
+			})
+		}
+	}
+}
+
+// Whatever a person reads in the plan is in its ID, and what changes by itself is not.
+func TestPlanID(t *testing.T) {
+	t.Parallel()
+	plan := api.ChangePlan{Kind: "upgrade", From: "26.3", To: "26.2"}
+	id := planID(plan, "a")
+	for name, other := range map[string]string{
+		"combination": planID(plan, "b"),
+		"off":         planID(api.ChangePlan{Kind: "upgrade", From: "26.3", To: "26.2", Off: []state.Jar{own}}, "a"),
+		"unsaved":     planID(api.ChangePlan{Kind: "upgrade", From: "26.3", To: "26.2", Unsaved: []api.SetAside{{Dir: "x"}}}, "a"),
+	} {
+		if other == id {
+			t.Errorf("another %s has the same ID", name)
+		}
+	}
+	plan.Players, plan.Problems, plan.Free, plan.ID = &api.Players{Online: 1}, []i18n.Message{{Key: "x"}}, &api.FreeOffer{Bytes: 1}, "x"
+	if planID(plan, "a") != id {
+		t.Error("the players or the room change it")
 	}
 }

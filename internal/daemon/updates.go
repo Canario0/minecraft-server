@@ -217,7 +217,7 @@ func modUpdates(p mods.Plan) []state.ModUpdate {
 	var out []state.ModUpdate
 	for _, u := range p.Updates {
 		out = append(out, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: u.FromNumber, To: u.ToNumber,
-			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled})
+			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled, Older: u.Older})
 	}
 	return out
 }

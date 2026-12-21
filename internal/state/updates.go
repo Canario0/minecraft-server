@@ -59,6 +59,7 @@ type ModUpdate struct {
 	Dependency bool   `json:"dependency,omitempty"`
 	Reenable   bool   `json:"reenable,omitempty"`
 	Disabled   bool   `json:"disabled,omitempty"`
+	Older      bool   `json:"older,omitempty"` // To is a lower number than From
 }
 
 // Hotfix is a newer game version of the same line, and the mods it still lacks.

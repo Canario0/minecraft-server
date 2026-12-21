@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -183,7 +184,11 @@ func (s *updatesScreen) finish(m *model, err error) tea.Cmd {
 	} else if err == nil {
 		s.free = nil
 	}
+	seen := m.popupIs(run)
 	say := m.ended(run, err)
+	if seen && errors.Is(err, api.ErrPlanChanged) { // the new plan is shown, and asked for
+		say = m.plan(&planning{change: run.change, changed: true})
+	}
 	if m.screen != updatesTab {
 		return say
 	}
@@ -335,7 +340,7 @@ func (p *planning) gotChange(m *model, msg plannedMsg) {
 	if len(problems) > 0 {
 		p.then = &blocked{title: c.title(m), problems: problems, free: free, again: p}
 	} else {
-		p.then = &changeDialog{c: *c, plan: plan}
+		p.then = &changeDialog{c: *c, plan: plan, changed: p.changed}
 	}
 }
 
@@ -356,8 +361,9 @@ func (m *model) planText(plan api.ChangePlan) []para {
 // changeDialog asks before the server is updated, or its version changed. The version
 // has to be typed to change it: the game never changes version without somebody asking.
 type changeDialog struct {
-	c    gameChange
-	plan api.ChangePlan
+	c       gameChange
+	plan    api.ChangePlan
+	changed bool // it is not the plan that was agreed to before
 }
 
 func (d *changeDialog) next(*model) dialog { return d }
@@ -367,6 +373,9 @@ func (d *changeDialog) sheet(m *model) sheet {
 	s := sheet{title: d.c.title(m), danger: true, players: true, text: m.planText(plan)}
 	warn := func(text string) {
 		s.text = append(s.text, para{mark: m.look.yellow.Render("!"), text: sentence(plain(text))})
+	}
+	if d.changed {
+		s.text = append([]para{{mark: m.look.yellow.Render("!"), text: sentence(m.p.T("update.plan_changed"))}}, s.text...)
 	}
 	if upgrade && plan.Unstable {
 		warn(m.p.T("cli.upgrade_unstable"))
@@ -402,25 +411,25 @@ func (d *changeDialog) sheet(m *model) sheet {
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 		{label: yes, danger: true, press: func(m *model) tea.Cmd {
 			if upgrade {
-				return m.upgrade(d.c, s.field.typed)
+				return m.upgrade(d.c, s.field.typed, plan.ID)
 			}
-			return m.apply()
+			return m.apply(plan.ID)
 		}},
 	}
 	return s
 }
 
-// apply applies the updates, and follows it.
-func (m *model) apply() tea.Cmd {
-	run, b := &opRun{kind: "update", id: api.NewID()}, m.b
-	req := api.ApplyRequest{ID: run.id}
+// apply applies the updates as plan said, and follows it.
+func (m *model) apply(plan string) tea.Cmd {
+	run, b := &opRun{kind: "update", id: api.NewID(), change: &gameChange{}}, m.b
+	req := api.ApplyRequest{ID: run.id, Plan: plan}
 	return m.runOp(run, func(ctx context.Context) error { return b.ApplyUpdates(ctx, req, run.on) })
 }
 
 // upgrade changes the version of the game to the one typed, and follows it.
-func (m *model) upgrade(c gameChange, typed string) tea.Cmd {
-	run, b := &opRun{kind: "upgrade", id: api.NewID()}, m.b
-	req := api.UpgradeRequest{ID: run.id, Version: c.version, Confirm: typed, Unstable: c.unstable}
+func (m *model) upgrade(c gameChange, typed, plan string) tea.Cmd {
+	run, b := &opRun{kind: "upgrade", id: api.NewID(), change: &c}, m.b
+	req := api.UpgradeRequest{ID: run.id, Version: c.version, Confirm: typed, Unstable: c.unstable, Plan: plan}
 	return m.runOp(run, func(ctx context.Context) error { return b.Upgrade(ctx, req, run.on) })
 }
 

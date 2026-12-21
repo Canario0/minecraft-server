@@ -274,7 +274,7 @@ func (c *Client) UpdatePlan(ctx context.Context) (ChangePlan, error) {
 
 // ApplyUpdates goes on in the service if ctx ends. Without room, the *Error may have Free.
 func (c *Client) ApplyUpdates(ctx context.Context, r ApplyRequest, on func(Progress)) error {
-	return c.progress(ctx, "/v1/updates/apply", r, on)
+	return knownError(c.progress(ctx, "/v1/updates/apply", r, on))
 }
 
 // UpgradePlan is what changing the game to version would do.
@@ -290,7 +290,7 @@ func (c *Client) UpgradePlan(ctx context.Context, version string, unstable bool)
 
 // Upgrade goes on in the service if ctx ends. Without room, the *Error may have Free.
 func (c *Client) Upgrade(ctx context.Context, r UpgradeRequest, on func(Progress)) error {
-	return c.progress(ctx, "/v1/upgrade", r, on)
+	return knownError(c.progress(ctx, "/v1/upgrade", r, on))
 }
 
 func (c *Client) RestorePlan(ctx context.Context, id string) (RestorePlan, error) {
@@ -437,7 +437,7 @@ func knownError(err error) error {
 	if len(msgs) != 1 {
 		return err
 	}
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged, ErrPlanChanged} {
 		if First(known).Key == msgs[0].Key {
 			return known
 		}

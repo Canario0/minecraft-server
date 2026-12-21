@@ -929,6 +929,30 @@ func TestAutoHeldByANewDependency(t *testing.T) {
 	}
 }
 
+// A version with a lower number than the installed one is only applied by hand.
+func TestAutoHeldByAnOlderNumber(t *testing.T) {
+	t.Parallel()
+	back := modVersion("LiTh0009", "gvQqBUqZ", "Lithium", "0.13.9", 5, "26.3")
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, back)
+	r := m.running()
+	r.wantHeld("update.held.older", "Lithium")
+	l.wait()
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Fatalf("mods %q", got)
+	}
+	p, err := r.UpdatePlan(t.Context())
+	must(t, err)
+	if len(p.Mods) != 1 || !p.Mods[0].Older {
+		t.Errorf("plan %+v", p.Mods)
+	}
+	r.free()
+	_, err = r.apply(api.ApplyRequest{Plan: p.ID})
+	must(t, err)
+	if got := m.mods(); !slices.Equal(got, []string{"LiTh0009.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+}
+
 func TestFailedCombinationIsNotRetried(t *testing.T) {
 	t.Parallel()
 	m, _, l, s := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)

@@ -572,7 +572,8 @@ type opRun struct {
 	kind   string // backup, restore, delete, update or upgrade
 	id     string
 	since  time.Time
-	result string // what a restore says when it has gone well: which backup
+	result string      // what a restore says when it has gone well: which backup
+	change *gameChange // what an update or an upgrade was asked for
 	// made is the step that says that it has ended, and warnings are what it warned of.
 	// They are written while the call goes on, and read after the call has ended.
 	made       i18n.Message

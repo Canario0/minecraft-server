@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -504,5 +505,66 @@ func TestApplyBlocked(t *testing.T) {
 	r.keys("enter")
 	if got := s.seenUpdates().applied; len(got) != 0 {
 		t.Fatalf("applied %+v", got)
+	}
+}
+
+// When the service would do something else by now, the window of the new plan says so and
+// asks again. If nobody looks, there is a note.
+func TestChangedPlanIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	for _, upgrade := range []bool{false, true} {
+		s := newService()
+		s.updates().u = oneMod()
+		s.updates().plan = func() api.ChangePlan {
+			id := fmt.Sprint("plan", len(s.updates().plans))
+			return api.ChangePlan{ID: id, Kind: "update", From: "26.3", To: "26.3", JavaMajor: 25, JavaFound: true,
+				Mods: []state.ModUpdate{{Name: "Lithium", From: "0.14.0", To: id, Older: true}}}
+		}
+		s.updates().upgrade = func(version string, _ bool) api.ChangePlan {
+			p := s.updates().plan()
+			p.Kind, p.To, p.Confirm = "upgrade", version, version
+			return p
+		}
+		s.fails["update"], s.fails["upgrade"] = api.ErrPlanChanged, api.ErrPlanChanged
+		r := inUpdates(t, s, "en", 80, 24)
+		agree := func() {
+			if upgrade {
+				r.types("26.2")
+				r.keys("tab", "right")
+				r.pass(time.Second)
+				r.keys("enter")
+				return
+			}
+			r.press("Apply")
+		}
+		if upgrade {
+			r.keys("right", "right", "enter")
+			r.opened("Change version", "The server has 26.3")
+			r.press("26.2")
+		} else {
+			r.keys("right", "enter")
+		}
+		r.opened("Lithium 0.14.0 → plan1 (lower number)")
+		if r.says("no longer what was shown") {
+			t.Errorf("the first plan is said to be another\n%s", r.text())
+		}
+		agree()
+		r.until("the second plan", func() bool { return len(s.seenUpdates().plans) == 2 })
+		r.opened("What it would do is no longer what was shown", "Lithium 0.14.0 → plan2")
+		r.fits(80, 24)
+		s.change(func() { delete(s.fails, "update"); delete(s.fails, "upgrade") })
+		agree()
+		r.shows("Done.")
+		f := s.seenUpdates()
+		var plans []string
+		for _, a := range f.applied {
+			plans = append(plans, a.Plan)
+		}
+		for _, a := range f.upgrades {
+			plans = append(plans, a.Plan)
+		}
+		if !slices.Equal(plans, []string{"plan1", "plan2"}) {
+			t.Errorf("agreed to %q", plans)
+		}
 	}
 }

@@ -348,3 +348,73 @@ func TestUpgradeNoSpace(t *testing.T) {
 		t.Errorf("%d %q", code, errOut)
 	}
 }
+
+// If what it would do is not what was shown any more, the new plan is shown and asked for;
+// with nobody to ask, it is an error.
+func TestChangedPlanIsShownAgain(t *testing.T) {
+	b, _ := upgrading()
+	shown := 0
+	id := func() string { shown++; return []string{"first", "second", "third"}[shown-1] }
+	b.updatePlan = func() api.ChangePlan {
+		p := planning().updatePlan()
+		p.ID = id()
+		p.Mods[0].To = p.ID
+		return p
+	}
+	upgradePlan := b.upgradePlan
+	b.upgradePlan = func(version string, unstable bool) api.ChangePlan {
+		p := upgradePlan(version, unstable)
+		p.ID = id()
+		p.Off[0].Name = p.ID
+		return p
+	}
+	b.apply = func(r api.ApplyRequest, _ func(api.Progress)) error {
+		if r.Plan == "first" {
+			return api.ErrPlanChanged
+		}
+		return nil
+	}
+	b.upgrade = func(r api.UpgradeRequest) error { return b.apply(api.ApplyRequest{Plan: r.Plan}, nil) }
+	serve(t, place(t), b)
+	for _, tt := range []struct {
+		typed string
+		args  []string
+	}{{"y\n", []string{"updates", "apply"}}, {"26.4\n", []string{"upgrade", "26.4"}}} {
+		shown, b.applying, b.upgrading = 0, nil, nil
+		code, out, errOut := typing(tt.typed+tt.typed, tt.args...)
+		first, rest, changed := strings.Cut(out, "is no longer what was shown")
+		if code != 0 || shown != 2 || !changed || !strings.Contains(first, "first") || !strings.Contains(rest, "second") {
+			t.Errorf("%q: %d %q %q", tt.args, code, out, errOut)
+		}
+		var ids, plans []string
+		for _, r := range b.applying {
+			ids, plans = append(ids, r.ID), append(plans, r.Plan)
+		}
+		for _, r := range b.upgrading {
+			ids, plans = append(ids, r.ID), append(plans, r.Plan)
+		}
+		if strings.Join(plans, " ") != "first second" || ids[0] == ids[1] {
+			t.Errorf("%q: plans %q of %q", tt.args, plans, ids)
+		}
+	}
+	for _, args := range [][]string{{"updates", "apply", "--yes"}, {"upgrade", "26.4", "--confirm", "26.4"}} {
+		shown = 0
+		if code, _, errOut := typing("", args...); code != 1 || shown != 1 || !strings.Contains(errOut, "nothing was touched") {
+			t.Errorf("%q: %d %q, shown %d", args, code, errOut, shown)
+		}
+	}
+}
+
+func TestOlderNumberIsSaid(t *testing.T) {
+	b := planning()
+	plan := b.updatePlan
+	b.updatePlan = func() api.ChangePlan { p := plan(); p.Mods[0].To, p.Mods[0].Older = "0.13.9", true; return p }
+	serve(t, place(t), b)
+	if _, out, _ := typing("n\n", "updates", "apply"); !strings.Contains(out, "Lithium 0.14.0 → 0.13.9 (lower number)") {
+		t.Errorf("%q", out)
+	}
+	t.Setenv("LC_ALL", "es")
+	if _, out, _ := typing("n\n", "updates", "apply"); !strings.Contains(out, "Lithium 0.14.0 → 0.13.9 (número más bajo)") {
+		t.Errorf("%q", out)
+	}
+}
