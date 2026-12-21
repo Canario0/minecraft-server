@@ -325,7 +325,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	})
 
 	step("systemctl stop saves the world", func(t *testing.T) {
-		m.mcsctl(t, `cmd "time set 15000"`)
+		m.command(t, "time set 15000")
 		before := m.must(t, "stat -c %Y.%y "+server+"/world/level.dat")
 		m.must(t, "systemctl stop mcsctl")
 		if got := m.unit(t, "Result"); got != "success" {
@@ -337,7 +337,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		// Not stopped on purpose: it starts with the service.
 		m.must(t, "systemctl start mcsctl")
 		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
-		out, _ := m.mcsctl(t, `cmd "time query day"`)
+		out := m.command(t, "time query day")
 		day := regexp.MustCompile(`is at (\d+) tick`).FindStringSubmatch(out)
 		if day == nil {
 			t.Fatalf("the time of day is not known:\n%s", out)
@@ -1197,6 +1197,18 @@ func (m *machine) must(t *testing.T, script string) string {
 func (m *machine) mcsctl(t *testing.T, args string) (string, int) {
 	t.Helper()
 	return m.run(t, "runuser -u ana -- mcsctl "+args)
+}
+
+// command sends a command to Minecraft and returns the answer. One is refused while an
+// automatic backup has the console, so it is sent again until it is taken.
+func (m *machine) command(t *testing.T, line string) (out string) {
+	t.Helper()
+	eventually(t, line+" is taken", 2*time.Minute, func() bool {
+		var code int
+		out, code = m.mcsctl(t, "cmd '"+line+"'")
+		return code == 0
+	})
+	return out
 }
 
 type status struct {

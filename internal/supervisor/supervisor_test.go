@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1011,11 +1012,16 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 	h.mode.Store("flood-until-told")
 	_, cancel := h.Subscribe() // never read
 	defer cancel()
+	// The least of three looks: the flood goes on, so one can count what is garbage already.
 	inUse := func() int64 {
-		var m runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&m)
-		return int64(m.HeapInuse + m.StackInuse)
+		least := int64(math.MaxInt64)
+		for range 3 {
+			var m runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&m)
+			least = min(least, int64(m.HeapInuse+m.StackInuse))
+		}
+		return least
 	}
 	before := inUse()
 	lines, stopReading := h.Subscribe()

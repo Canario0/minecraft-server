@@ -40,7 +40,7 @@ slowest:
 # for more.
 DOCKER_CPUS = $(shell n=$$(docker info --format '{{.NCPU}}' 2>/dev/null || echo 4); [ $$n -lt 4 ] && echo $$n || echo 4)
 test-linux:
-	docker run --rm --init --cpus $(DOCKER_CPUS) --memory 2g --memory-swap 2g --pids-limit 1024 --cap-add SYS_NICE \
+	docker run --rm --init --cpus $(DOCKER_CPUS) --memory 2g --memory-swap 2g --pids-limit 1024 --cap-add SYS_NICE -e CI \
 		-v "$(CURDIR)":/src:ro -w /src $(GO_IMAGE) sh scripts/test-linux.sh
 
 # A real server of each loader under a real systemd, each in a container that is removed
