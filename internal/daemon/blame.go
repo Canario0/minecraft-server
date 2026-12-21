@@ -113,13 +113,13 @@ func (d *daemon) keepBlamed(at time.Time, list []state.Blamed, key string) i18n.
 	}
 }
 
-// noteStart keeps what the log blames when Minecraft fails to start, unless a change is in
-// place, which notes its own, and forgets it once a later start works.
+// noteStart keeps what the log blames when Minecraft fails to start, unless a change blames its
+// own start, and forgets it once a later start works.
 func (d *daemon) noteStart(s supervisor.Snapshot) {
 	switch b := d.lastBlamed.Load(); {
 	case s.Phase == supervisor.Failed:
 		lines := d.sup.FailedStart()
-		if len(lines) == 0 || d.state.Get().Change != nil {
+		if len(lines) == 0 || ownStart(d.state.Get().Change) {
 			return
 		}
 		if list := d.blamed(lines); len(list) > 0 {
@@ -185,4 +185,10 @@ func blamedText(list []state.Blamed) string {
 		}
 	}
 	return i18n.Embed(msgs...)
+}
+
+// ownStart reports whether c blames the start that fails: from when it replaces the files until it
+// is confirmed, or while it is undone.
+func ownStart(c *state.Change) bool {
+	return c != nil && c.Phase != changePreparing && c.Phase != changeConfirmed
 }

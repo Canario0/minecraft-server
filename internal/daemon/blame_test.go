@@ -179,6 +179,32 @@ func TestFailedStartNamesTheMod(t *testing.T) {
 	eventually(t, "the status forgets it", func() bool { return r.status().Blamed == nil })
 }
 
+// An ordinary start that fails while a change downloads, or waits to be settled, is named; one
+// of a change that blames its own start is left to it.
+func TestFailedStartDuringAChange(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.restartDelay = time.Millisecond
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"foo.jar": fooJar})
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte("FAKE_MODE=mod-crash\n"), 0o644))
+	if err := r.Start(t.Context()); err == nil {
+		t.Fatal("it started")
+	}
+	must(t, r.d.sup.WaitForHook(t.Context()))
+	for phase, named := range map[string]bool{
+		changePreparing: true, changeConfirmed: true, changeReplacing: false, changeStarting: false, changeRestoring: false, changeStuck: false,
+	} {
+		r.d.lastBlamed.Store(nil)
+		must(t, r.d.state.Update(func(s *state.State) { s.Change = &state.Change{ID: "x", Kind: opMods, Phase: phase} }))
+		r.d.noteStart(supervisor.Snapshot{Phase: supervisor.Failed, Since: time.Now()})
+		if got := r.status().Blamed != nil; got != named {
+			t.Errorf("%s: named %v", phase, got)
+		}
+	}
+	must(t, r.d.state.Update(func(s *state.State) { s.Change = nil }))
+}
+
 // A change of version that does not start names the mod as well.
 func TestFailedUpgradeNamesTheMod(t *testing.T) {
 	t.Parallel()
