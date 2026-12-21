@@ -243,15 +243,6 @@ func (d *daemon) roomDownTo(floor func(total uint64) uint64, key, dir string, si
 	if sameDisk(dir, d.p.ServerDir) {
 		kept = d.keptSize()
 	}
-	if free < fits+floor(total) && kept > 0 && d.newsMu.TryLock() { // no apply uses them: they go first
-		d.log.Printf("the mods downloaded for the pending changes are removed to make room")
-		d.dropNews()
-		d.newsMu.Unlock()
-		if free, total, err = d.freeSpace(dir); err != nil {
-			return nil, cannotUse(dir, err)
-		}
-		kept = 0
-	}
 	if need := fits + reserve; free < fits+floor(total) {
 		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
@@ -424,10 +415,29 @@ func jars(dir string) []string {
 	return all
 }
 
+// backupNow is planBackup for an operation that makes the backup.
+func (d *daemon) backupNow(ctx context.Context) (p backupPlan, err error) {
+	d.roomFirst(func() error { p, err = d.planBackup(ctx); return err })
+	return p, err
+}
+
+// roomFirst calls check, for an operation that is about to write, and again if it failed
+// for want of the room that the downloads for the pending changes take: they go first,
+// unless an apply uses them. The caller keeps what the last call found.
+func (d *daemon) roomFirst(check func() error) {
+	if !keptInTheWay(check()) || !d.newsMu.TryLock() {
+		return
+	}
+	d.log.Print("the mods downloaded for the pending changes are removed to make room")
+	d.dropNews()
+	d.newsMu.Unlock()
+	check()
+}
+
 // makeBackup is shared by restore, delete and the schedule. It neither warns the players
 // nor prunes: its caller does.
 func (d *daemon) makeBackup(op *operation, kind backup.Kind, user string, emit func(api.Progress)) (backup.Info, error) {
-	p, err := d.planBackup(op.ctx)
+	p, err := d.backupNow(op.ctx)
 	if err != nil {
 		return backup.Info{}, err
 	}
@@ -639,7 +649,7 @@ func (d *daemon) stream(ctx context.Context, op *operation, f func(emit func(api
 
 func (d *daemon) backUp(op *operation, kind backup.Kind, name, user string, now bool, emit func(api.Progress)) (backup.Info, error) {
 	// Checked before anybody is warned, and again if the warning took time.
-	p, err := d.planBackup(op.ctx)
+	p, err := d.backupNow(op.ctx)
 	if err != nil {
 		return backup.Info{}, err
 	}
@@ -651,7 +661,7 @@ func (d *daemon) backUp(op *operation, kind backup.Kind, name, user string, now 
 		return backup.Info{}, err
 	}
 	if op.told && !now {
-		p, err = d.planBackup(op.ctx)
+		p, err = d.backupNow(op.ctx)
 	}
 	var info backup.Info
 	if err == nil {

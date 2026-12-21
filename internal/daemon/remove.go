@@ -90,7 +90,14 @@ func (d *daemon) DeleteServer(ctx context.Context, user string, r api.DeleteRequ
 		return err
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	job, problems, err := d.planDelete(op.ctx)
+	var job backupPlan
+	var problems []error
+	d.roomFirst(func() error {
+		if job, problems, err = d.planDelete(op.ctx); err != nil {
+			return err
+		}
+		return errors.Join(problems...)
+	})
 	if err == nil && len(problems) == 0 { // before anything stops: the plan never makes the folder
 		_, err = d.backupFolder(true)
 	}

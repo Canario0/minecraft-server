@@ -1010,7 +1010,8 @@ func TestDownloadsStayWhileTheyAreUsed(t *testing.T) {
 			go func() { r.d.dropUnusedNews(); close(done) }()
 			select {
 			case <-done:
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(2 * time.Second):
+				t.Error("it waits for the apply")
 			}
 		}
 		return false
@@ -1052,25 +1053,47 @@ func TestFullDiskWhileDownloading(t *testing.T) {
 	}
 }
 
-// The downloads that are kept give way to what needs room, but to an apply that uses them,
-// which says that they are there.
+// The downloads that are kept give way to an operation that needs room, never to a plan.
 func TestKeptDownloadsGiveWay(t *testing.T) {
 	t.Parallel()
 	m, r := failingMods(t, "crash-early", false, false)
 	m.world("a")
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	wantKey(t, err, "update.failed", "mods.put_back")
-	if len(m.kept()) == 0 {
+	names := m.kept()
+	if len(names) == 0 {
 		t.Fatal("nothing kept")
+	}
+	dir := filepath.Join(m.p.ServerDir, ".mcsctl", "mods-new")
+	saved := t.TempDir()
+	for _, name := range names {
+		must(t, os.Link(filepath.Join(dir, name), filepath.Join(saved, name)))
+	}
+	again := func() {
+		must(t, os.MkdirAll(dir, 0o700))
+		for _, name := range names {
+			os.Link(filepath.Join(saved, name), filepath.Join(dir, name))
+		}
 	}
 	plan, yes := r.modsPlan(), true
 	r.d.o.freeSpace = func(string) (uint64, uint64, error) { return 0, 100 << 30, nil }
-	_, err = r.applyMods(api.ApplyModsRequest{Plan: plan.ID, Backup: &yes})
-	if keys := problemKeys(api.Messages(err)); !slices.Contains(keys, "mods.kept_space") {
-		t.Errorf("%v", keys)
+	for _, look := range []func() error{
+		func() error { _, err := r.ModsPlan(t.Context()); return err },
+		func() error { _, err := r.BackupPlan(t.Context()); return err },
+		func() error { _, err := r.UpdatePlan(t.Context()); return err },
+		func() error { _, err := r.DeletePlan(t.Context()); return err },
+	} {
+		must(t, look())
+		if len(m.kept()) != len(names) {
+			t.Fatal("a plan removed them")
+		}
 	}
-	if len(m.kept()) == 0 {
-		t.Fatal("the apply removed them")
+	if p := r.modsPlan(); !slices.Contains(problemKeys(p.Problems), "mods.kept_space") {
+		t.Errorf("problems %v", problemKeys(p.Problems))
+	}
+	_, err = r.applyMods(api.ApplyModsRequest{Plan: plan.ID, Backup: &yes})
+	if keys := problemKeys(api.Messages(err)); len(keys) == 0 || slices.Contains(keys, "mods.kept_space") || len(m.kept()) != 0 {
+		t.Errorf("%v, kept %q", keys, m.kept())
 	}
 	r.d.o.freeSpace = func(string) (uint64, uint64, error) { // room only without them
 		if len(m.kept()) > 0 {
@@ -1078,9 +1101,79 @@ func TestKeptDownloadsGiveWay(t *testing.T) {
 		}
 		return 100 << 30, 100 << 30, nil
 	}
+	again()
 	r.made(api.BackupRequest{})
 	if len(m.kept()) != 0 {
 		t.Errorf("kept %q", m.kept())
+	}
+	again()
+	err = r.Restore(t.Context(), api.RestoreRequest{Backup: r.backups().Page.Items[0].ID}, func(api.Progress) {})
+	must(t, err)
+	if len(m.kept()) != 0 {
+		t.Errorf("kept after a restore %q", m.kept())
+	}
+}
+
+// On a disk with room for the downloads but not for a backup, a plan that changes once its
+// jars are read is applied at the second try.
+func TestTightDiskWithoutBackup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	next, easyauth := lithium2, modVersion("EaSy0002", "aZj58GfX", "EasyAuth", "2.0.0", 1, "26.3")
+	next.Jar = modrinthtest.Zip(map[string][]byte{ // it needs a newer EasyAuth, which only its file says
+		"fabric.mod.json": []byte(`{"schemaVersion":1,"id":"lithium","version":"0.15.0","depends":{"easyauth":">=2.0.0"}}`),
+	})
+	m.modrinth(lithium1, next, easyauth1, easyauth)
+	r := m.stoppedServer()
+	m.world("a")
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+	must(t, r.mark(mods.ActionUpdate, "lithium.jar"))
+	const total = 100 << 30
+	free := backup.Reserve(total) + backup.Margin + backup.Margin/2
+	r.d.o.freeSpace = func(string) (uint64, uint64, error) { return free, total, nil }
+	no := false
+	var ids []string
+	var err error
+	for range 3 {
+		plan := r.modsPlan()
+		ids = append(ids, plan.ID)
+		if _, err = r.applyMods(api.ApplyModsRequest{Plan: plan.ID, Backup: &no}); api.First(err).Key != "update.plan_changed" {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("%v\n%s", err, m.logged())
+	}
+	if len(ids) != 2 || m.modsView()["LiTh0002.jar"] == "" {
+		t.Errorf("plans %q, mods %q", ids, m.mods())
+	}
+}
+
+// A restore that ends a stuck change to mods fails if it cannot keep its old jars.
+func TestRestoreThatCannotKeepTheOldJars(t *testing.T) {
+	t.Parallel()
+	testutil.NotAsRoot(t)
+	m, r := failingMods(t, "crash-early", false, false)
+	m.world("a")
+	id := r.made(api.BackupRequest{})
+	taken := filepath.Join(m.p.ServerDir, "mods", "gone.jar")
+	cut := r.d.o.cut
+	r.d.o.cut = func(step string) bool {
+		if step == "change:replaced" {
+			must(t, os.WriteFile(taken, []byte("mine"), 0o644))
+		}
+		return cut(step)
+	}
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.stuck")
+	work := m.works()[0]
+	must(t, os.Chmod(work, 0o555)) // a folder that cannot be moved to another
+	t.Cleanup(func() { os.Chmod(work, 0o755) })
+	if _, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true}); err == nil {
+		t.Error("it went well")
+	}
+	if _, err := os.Stat(filepath.Join(m.works()[0], "old", "mods", "gone.jar")); err != nil || m.state().Get().Change == nil {
+		t.Errorf("the old jars or the change are gone: %v", err)
 	}
 }
 

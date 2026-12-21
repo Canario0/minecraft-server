@@ -281,7 +281,7 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, d.checking(op))
 	if err == nil && len(problems) == 0 {
-		err = d.restoreRoom(op.ctx, &job, !r.NoBackup)
+		d.roomFirst(func() error { err = d.restoreRoom(op.ctx, &job, !r.NoBackup); return err })
 	}
 	if err == nil && len(problems) == 0 && plan.Confirm != "" && r.Confirm != plan.Confirm { // the game version never changes by itself
 		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
@@ -654,6 +654,13 @@ func (d *daemon) placed(r state.Restore) error {
 	// What was launched and asked for is of the server that went: the backup's
 	// server.properties stands as it is. So is a change that failed, or that
 	// could not be noted when it started.
+	if c := d.state.Get().Change; c != nil && c.Kind == opMods && c.Phase != changePreparing && c.Phase != changeConfirmed {
+		// Its jars of before go with the rest of the old server, once Minecraft runs.
+		work := d.changeWork(c.ID)
+		if err := moveNew(work, filepath.Join(d.setAsideDir(r.Backup), ".mcsctl", filepath.Base(work))); err != nil && !missing(work) {
+			return err
+		}
+	}
 	var undone *state.Change
 	active := d.active()
 	var now, old []mods.Jar
@@ -676,12 +683,7 @@ func (d *daemon) placed(r state.Restore) error {
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
-	if undone != nil && undone.Kind == opMods { // its jars of before go with the rest of the old server, once Minecraft runs
-		work := d.changeWork(undone.ID)
-		if err := moveNew(work, filepath.Join(d.setAsideDir(r.Backup), ".mcsctl", filepath.Base(work))); err != nil {
-			d.log.Printf("cannot keep the mods from before the stuck change with the old server: %s", english(err))
-		}
-	} else if undone != nil {
+	if undone != nil && undone.Kind != opMods {
 		if err := os.RemoveAll(d.changeWork(undone.ID)); err != nil {
 			d.log.Printf("cannot remove what the %s set aside: %s", undone.Kind, english(cannotUse(d.changeWork(undone.ID), err)))
 		}
