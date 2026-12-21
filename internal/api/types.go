@@ -392,6 +392,108 @@ type ChangePlan struct {
 	Unsaved      []SetAside     `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
 }
 
+// Mods are the mods or plugins of the server and the changes to them that wait to be
+// applied. The folder is read each time; the rest is from the last look for updates.
+type Mods struct {
+	Loader    string                `json:"loader"`
+	Game      string                `json:"game"`
+	Installed []Mod                 `json:"installed"`
+	Cut       bool                  `json:"cut,omitempty"` // the folder has more jars than are looked at
+	Pending   []state.PendingChange `json:"pending"`
+	Undo      bool                  `json:"undo"`             // the last changes applied can be undone
+	Checked   time.Time             `json:"checked,omitzero"` // the last look for updates of these files
+}
+
+// Mod is a jar of the folder. Two of the same mod have the same name: File tells them apart.
+type Mod struct {
+	File    string `json:"file"`
+	SHA512  string `json:"sha512,omitempty"`
+	Name    string `json:"name"`
+	ID      string `json:"id,omitempty"` // the one that it gives itself
+	Version string `json:"version,omitempty"`
+	Project string `json:"project,omitempty"` // on Modrinth
+	// Own is a jar that Modrinth does not know. Without Project nor Own, it has not been asked.
+	Own        bool             `json:"own,omitempty"`
+	Disabled   bool             `json:"disabled,omitempty"`
+	ByChange   bool             `json:"by_change,omitempty"`  // it was disabled by a change of the game, not by its owner
+	Unreadable bool             `json:"unreadable,omitempty"` // what it says of itself cannot be read
+	Copy       bool             `json:"copy,omitempty"`       // there is another jar of the same mod
+	Update     *state.ModUpdate `json:"update,omitempty"`
+	Needs      []ModRef         `json:"needs,omitempty"`
+	NeededBy   []ModRef         `json:"needed_by,omitempty"`
+}
+
+// ModRef names a mod of the folder. Without File no jar that can be read has it, and Name
+// is the id that is asked for.
+type ModRef struct {
+	Name string `json:"name"`
+	File string `json:"file,omitempty"`
+}
+
+// MarkRequest marks a change to the jar that Mods shows with File and SHA512.
+type MarkRequest struct {
+	Action string `json:"action"` // a mods.Action
+	File   string `json:"file"`
+	SHA512 string `json:"sha512"`
+}
+
+// DiscardRequest takes off the list the pending change with File and SHA512, or All.
+type DiscardRequest struct {
+	File   string `json:"file,omitempty"`
+	SHA512 string `json:"sha512,omitempty"`
+	All    bool   `json:"all,omitempty"`
+}
+
+// ModsPlan is what applying the pending changes would do, checked before anything is
+// stopped. Nothing is downloaded to learn it.
+type ModsPlan struct {
+	ID        string                `json:"id,omitempty"` // of what the plan says, for the request
+	Loader    string                `json:"loader"`
+	Game      string                `json:"game"`
+	Pending   []state.PendingChange `json:"pending,omitempty"`
+	Updates   []state.ModUpdate     `json:"updates,omitempty"` // new versions and new dependencies
+	Off       []state.Jar           `json:"off,omitempty"`     // Needs is the mod whose going turns it off; empty if it was asked for
+	Enabled   []ModOn               `json:"enabled,omitempty"` // one that is in Updates too comes with its new version
+	Removed   []state.Jar           `json:"removed,omitempty"`
+	Waiting   []state.Jar           `json:"waiting,omitempty"`   // they stay disabled, and Needs, which they need, is enabled again
+	Unchecked []state.Jar           `json:"unchecked,omitempty"` // it is not sure that they run
+	Lost      []string              `json:"lost,omitempty"`      // mods whose blocks or items go from the world
+	Copies    []string              `json:"copies,omitempty"`    // mods with more than one jar active
+	Broken    []ModConflict         `json:"broken,omitempty"`    // mods that do not go together
+	Missing   []ModConflict         `json:"missing,omitempty"`   // mods that lack another
+	MayHave   []string              `json:"may_have,omitempty"`  // jars that cannot be read whole and may have what is lacked
+	Stale     []StaleChange         `json:"stale,omitempty"`     // they cannot be done, and nothing is applied until they go
+	Done      []state.PendingChange `json:"done,omitempty"`      // they are so already
+	Cut       bool                  `json:"cut,omitempty"`       // as Mods.Cut
+	Backup    bool                  `json:"backup"`              // a backup first is advised
+	Players   *Players              `json:"players,omitempty"`
+	Problems  []i18n.Message        `json:"problems,omitempty"` // why it cannot begin with a backup first
+	Free      *FreeOffer            `json:"free,omitempty"`     // old backups whose removal makes room
+	NoBackup  BackupPlan            `json:"no_backup"`          // the problems and the offer without that backup
+	Unsaved   []SetAside            `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
+}
+
+// ModOn is a jar that a plan enables; NeededBy is empty if it was asked for.
+type ModOn struct {
+	File     string `json:"file"`
+	Name     string `json:"name"`
+	NeededBy string `json:"needed_by,omitempty"`
+}
+
+// ModConflict is a mod that cannot be with another, or without it; Certain only if it can be told.
+type ModConflict struct {
+	Name    string `json:"name"`
+	With    string `json:"with"`
+	Certain bool   `json:"certain,omitempty"`
+}
+
+// StaleChange is a pending change that cannot be done, for Why, a mods.Reason.
+type StaleChange struct {
+	state.PendingChange
+	Why   string `json:"why"`
+	Needs string `json:"needs,omitempty"`
+}
+
 // UpdatesBrief is what the status says of the updates found.
 type UpdatesBrief struct {
 	Mods    int       `json:"mods,omitempty"`

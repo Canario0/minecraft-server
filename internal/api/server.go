@@ -105,6 +105,13 @@ type Backend interface {
 	// DeleteServer calls on from its own goroutine only and goes on if ctx ends. Its last
 	// step is delete.done with the ID of its backup and where the logs went.
 	DeleteServer(ctx context.Context, user string, r DeleteRequest, on func(Progress)) error
+	// Mods reads the folder of mods or plugins and asks nobody. MarkMod and DiscardMods
+	// change only the list of pending changes, and return what Mods does then.
+	Mods() (Mods, error)
+	MarkMod(user string, r MarkRequest) (Mods, error)
+	DiscardMods(user string, r DiscardRequest) (Mods, error)
+	// ModsPlan says what applying the pending changes would do, and changes nothing.
+	ModsPlan(ctx context.Context) (ModsPlan, error)
 	// Updates is what the last look found, without looking again.
 	Updates() (Updates, error)
 	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
@@ -229,6 +236,11 @@ var routes = map[string]route{
 	"/v1/backups/plan":    {"GET": (*handler).backupPlan},
 	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
 	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
+
+	"/v1/mods":         {"GET": (*handler).mods},
+	"/v1/mods/mark":    {"POST": (*handler).markMod},
+	"/v1/mods/discard": {"POST": (*handler).discardMods},
+	"/v1/mods/plan":    {"GET": (*handler).modsPlan},
 
 	"/v1/updates":       {"GET": (*handler).updates},
 	"/v1/updates/check": {"POST": (*handler).checkUpdates},
@@ -638,6 +650,34 @@ func (h *handler) freeBackups(w *response, r *request) error {
 		}
 	}
 	return jsonOf(w, nil, h.b.FreeBackups(r.Context(), r.user, req.IDs, req.Protect...))
+}
+
+func (h *handler) mods(w *response, r *request) error {
+	m, err := h.b.Mods()
+	return jsonOf(w, m, err)
+}
+
+func (h *handler) markMod(w *response, r *request) error {
+	req, err := decoded[MarkRequest](r)
+	if err != nil {
+		return err
+	}
+	m, err := h.b.MarkMod(r.user, req)
+	return jsonOf(w, m, err)
+}
+
+func (h *handler) discardMods(w *response, r *request) error {
+	req, err := decoded[DiscardRequest](r)
+	if err != nil {
+		return err
+	}
+	m, err := h.b.DiscardMods(r.user, req)
+	return jsonOf(w, m, err)
+}
+
+func (h *handler) modsPlan(w *response, r *request) error {
+	p, err := h.b.ModsPlan(r.Context())
+	return jsonOf(w, p, err)
 }
 
 func (h *handler) updates(w *response, r *request) error {

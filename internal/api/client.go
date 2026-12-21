@@ -275,6 +275,39 @@ func (c *Client) BackupPlan(ctx context.Context) (BackupPlan, error) {
 	return p, err
 }
 
+// Mods are the installed mods or plugins and the changes to them that wait to be applied.
+func (c *Client) Mods(ctx context.Context) (m Mods, err error) {
+	err = c.mods(ctx, http.MethodGet, "", nil, &m)
+	return m, err
+}
+
+// MarkMod adds a change to the list of pending ones, or takes its opposite off it.
+func (c *Client) MarkMod(ctx context.Context, r MarkRequest) (m Mods, err error) {
+	err = c.mods(ctx, http.MethodPost, "/mark", r, &m)
+	return m, err
+}
+
+// DiscardMods takes one or all of the pending changes off the list.
+func (c *Client) DiscardMods(ctx context.Context, r DiscardRequest) (m Mods, err error) {
+	err = c.mods(ctx, http.MethodPost, "/discard", r, &m)
+	return m, err
+}
+
+// ModsPlan is what applying the pending changes would do.
+func (c *Client) ModsPlan(ctx context.Context) (p ModsPlan, err error) {
+	err = c.mods(ctx, http.MethodGet, "/plan", nil, &p)
+	return p, err
+}
+
+// mods is call for the routes of mods, which an older service does not have.
+func (c *Client) mods(ctx context.Context, method, path string, in, out any) error {
+	err := c.call(ctx, method, "/v1/mods"+path, in, out)
+	if First(err).Key == "api.not_found" {
+		err = Fail(http.StatusNotFound, "api.old_service")
+	}
+	return err
+}
+
 // Updates is what the service found the last time that it looked, without looking again.
 func (c *Client) Updates(ctx context.Context) (Updates, error) {
 	var u Updates

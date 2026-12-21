@@ -50,6 +50,8 @@ type State struct {
 	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
 	Updates         Updates   `json:"updates,omitzero"`
 	Change          *Change   `json:"change,omitempty"` // of the game, loader or mods, in progress
+	// Pending are the changes to mods that wait to be applied, at most MaxPending and one for each mod.
+	Pending []PendingChange `json:"pending,omitempty"`
 	// Took is how long the last operation of each kind that went well took, by its name.
 	Took map[string]time.Duration `json:"took,omitempty"`
 }
@@ -211,6 +213,7 @@ func (s State) clone() State {
 	}
 	s.Updates = s.Updates.clone()
 	s.Change = s.Change.clone()
+	s.Pending = slices.Clone(s.Pending)
 	return s
 }
 

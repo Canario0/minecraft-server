@@ -233,6 +233,8 @@ type daemon struct {
 	// newer one, the whole size counts.
 	lowEstimate atomic.Pointer[string]
 
+	addonsRead mods.Folder // the jars of mods or plugins, as the list of them shows them
+
 	checkMu   sync.Mutex    // one look for updates at a time
 	forgotten atomic.Uint64 // how many times what was found has been forgotten
 }

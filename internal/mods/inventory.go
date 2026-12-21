@@ -152,6 +152,10 @@ func (j Jar) Label() string {
 // cannot be read is kept with what could be read of it. cut is whether dir has more
 // than MaxJars jars, of which only the first are read.
 func Scan(dir string) (jars []Jar, cut bool, err error) {
+	return scan(dir, func(e fs.DirEntry, disabled bool) Jar { return read(dir, e, disabled) })
+}
+
+func scan(dir string, read func(e fs.DirEntry, disabled bool) Jar) (jars []Jar, cut bool, err error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
@@ -167,7 +171,7 @@ func Scan(dir string) (jars []Jar, cut bool, err error) {
 		if len(jars) == MaxJars {
 			return jars, true, nil
 		}
-		jars = append(jars, read(dir, e, disabled))
+		jars = append(jars, read(e, disabled))
 	}
 	return jars, false, nil
 }

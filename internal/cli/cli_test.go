@@ -266,6 +266,16 @@ func (b *fakeBackend) Restore(_ context.Context, _ string, r api.RestoreRequest,
 func (b *fakeBackend) DeletePlan(context.Context) (api.DeletePlan, error) {
 	return b.deletePlan, b.do("delete plan")
 }
+func (b *fakeBackend) Mods() (api.Mods, error) { return api.Mods{}, b.do("mods") }
+func (b *fakeBackend) MarkMod(_ string, r api.MarkRequest) (api.Mods, error) {
+	return api.Mods{}, b.do("mark " + r.Action + " " + r.File)
+}
+func (b *fakeBackend) DiscardMods(string, api.DiscardRequest) (api.Mods, error) {
+	return api.Mods{}, b.do("discard mods")
+}
+func (b *fakeBackend) ModsPlan(context.Context) (api.ModsPlan, error) {
+	return api.ModsPlan{}, b.do("mods plan")
+}
 func (b *fakeBackend) Updates() (api.Updates, error) { return b.updates, b.do("updates") }
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {
 	b.updates = b.found

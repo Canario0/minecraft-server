@@ -62,6 +62,8 @@ type fakeBackend struct {
 	deletePlan  DeletePlan
 	updates     Updates
 	changePlan  ChangePlan
+	mods        Mods
+	modsPlan    ModsPlan
 	// options and plan answer for SetupOptions and SetupPlan.
 	options  func(loader string, unstable bool) (SetupOptions, error)
 	versions func(loader string, unstable bool) (SetupVersions, error)
@@ -921,6 +923,89 @@ func TestEveryLanguageDeleteWordIsAccepted(t *testing.T) {
 	}
 	if DeleteWord("Confirm") {
 		t.Error("Confirm is accepted")
+	}
+}
+
+func (b *fakeBackend) Mods() (Mods, error) {
+	b.called("mods")
+	return b.mods, nil
+}
+
+func (b *fakeBackend) MarkMod(user string, r MarkRequest) (Mods, error) {
+	b.called("%s %s %s by %s", r.Action, r.File, r.SHA512, user)
+	return b.mods, b.do("mark", user)
+}
+
+func (b *fakeBackend) DiscardMods(user string, r DiscardRequest) (Mods, error) {
+	b.called("discard %q %q %v by %s", r.File, r.SHA512, r.All, user)
+	return b.mods, nil
+}
+
+func (b *fakeBackend) ModsPlan(context.Context) (ModsPlan, error) {
+	b.called("mods plan")
+	return b.modsPlan, nil
+}
+
+func TestModsRoutes(t *testing.T) {
+	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	change := state.PendingChange{Action: "update", Project: "p", File: "a.jar", SHA512: "f0", Name: "A", User: "ana", At: at}
+	step := state.ModUpdate{File: "a.jar", Project: "p", Name: "A", From: "1", To: "2"}
+	b := &fakeBackend{
+		mods: Mods{
+			Loader: "fabric", Game: "26.3", Cut: true, Undo: true, Checked: at, Pending: []state.PendingChange{change},
+			Installed: []Mod{
+				{File: "a.jar", SHA512: "f0", Name: "A", ID: "a", Version: "1", Project: "p", Copy: true, Update: &step, NeededBy: []ModRef{{Name: "B", File: "b.jar.disabled"}}},
+				{File: "b.jar.disabled", Name: "B", Own: true, Disabled: true, ByChange: true, Unreadable: true, Needs: []ModRef{{Name: "A", File: "a.jar"}, {Name: "x"}}},
+			},
+		},
+		modsPlan: ModsPlan{
+			ID: "id", Loader: "fabric", Game: "26.3", Pending: []state.PendingChange{change}, Updates: []state.ModUpdate{step},
+			Off: []state.Jar{{File: "c.jar", Name: "C", Why: "asked"}}, Enabled: []ModOn{{File: "d.jar.disabled", Name: "D", NeededBy: "A"}},
+			Removed: []state.Jar{{File: "e.jar"}}, Waiting: []state.Jar{{File: "f.jar"}}, Unchecked: []state.Jar{{File: "g.jar"}},
+			Lost: []string{"C"}, Copies: []string{"A"}, Broken: []ModConflict{{Name: "A", With: "B", Certain: true}}, Missing: []ModConflict{{Name: "A", With: "x"}},
+			MayHave: []string{"h.jar"}, Stale: []StaleChange{{PendingChange: change, Why: "gone", Needs: "Z"}}, Done: []state.PendingChange{change},
+			Cut: true, Backup: true, Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
+			Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}, Free: &FreeOffer{IDs: []string{"x"}, Bytes: 7},
+			NoBackup: BackupPlan{Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}}, Unsaved: []SetAside{{Dir: "/srv/a-old"}},
+		},
+	}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	for _, call := range []func() (Mods, error){
+		func() (Mods, error) { return c.Mods(t.Context()) },
+		func() (Mods, error) {
+			return c.MarkMod(t.Context(), MarkRequest{Action: "disable", File: "a.jar", SHA512: "f0"})
+		},
+		func() (Mods, error) { return c.DiscardMods(t.Context(), DiscardRequest{File: "a.jar", SHA512: "f0"}) },
+		func() (Mods, error) { return c.DiscardMods(t.Context(), DiscardRequest{All: true}) },
+	} {
+		if got, err := call(); err != nil || !reflect.DeepEqual(got, b.mods) {
+			t.Fatalf("got %+v, %v\nwant %+v", got, err, b.mods)
+		}
+	}
+	if got, err := c.ModsPlan(t.Context()); err != nil || !reflect.DeepEqual(got, b.modsPlan) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, b.modsPlan)
+	}
+	want := []string{"mods", "disable a.jar f0 by " + me(t), "mark by " + me(t), `discard "a.jar" "f0" false by ` + me(t), `discard "" "" true by ` + me(t), "mods plan"}
+	if got := b.seen(); !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	b.act = func(string) error { return Fail(http.StatusConflict, "mods.gone", "a.jar") }
+	if _, err := c.MarkMod(t.Context(), MarkRequest{}); First(err).Key != "mods.gone" {
+		t.Errorf("a refused mark: %v", err)
+	}
+	for method, path := range map[string]string{"POST": "/v1/mods", "GET": "/v1/mods/mark", "PUT": "/v1/mods/plan", "DELETE": "/v1/mods/discard"} {
+		if resp, body := s.raw(t, method, path, "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s: %d %s", method, path, resp.StatusCode, body)
+		}
+	}
+	if resp, body := s.raw(t, "POST", "/v1/mods/mark", "x", nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("a mark that is not JSON: %d %s", resp.StatusCode, body)
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	if _, err := c.Mods(t.Context()); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
 	}
 }
 

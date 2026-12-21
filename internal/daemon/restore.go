@@ -654,7 +654,7 @@ func (d *daemon) placed(r state.Restore) error {
 	// server.properties stands as it is. So is a change that failed, or that
 	// could not be noted when it started.
 	var undone *state.Change
-	active := d.active()
+	active, moved := d.active(), d.movedByRestore(d.setAsideDir(r.Backup))
 	err := d.forgetUpdates(func(s *state.State) {
 		s.Restore, s.Launched, s.Requested = &r, nil, nil
 		s.Updates.ByChange = turnedOff(r.ByChange, active)
@@ -662,6 +662,7 @@ func (d *daemon) placed(r state.Restore) error {
 		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting) {
 			undone, s.Change = c, nil
 		}
+		movePending(s, moved)
 	})
 	if err != nil {
 		return cannotUse(statePath(d.p), err)

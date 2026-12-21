@@ -44,7 +44,8 @@ type changeJob struct {
 	guard          *roomGuard // the server disk: downloads + extraction for a rollback
 	combination    string
 	build          string     // of the loader after the change
-	staying        []mods.Jar // the active jars that it leaves as they are
+	jars           []mods.Jar // those there were
+	staying        []mods.Jar // the active ones that it leaves as they are
 }
 
 // planChange checks a change before anything stops, downloading nothing. kind is
@@ -57,12 +58,7 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable bool)
 	}
 	plan = api.ChangePlan{Kind: kind, From: m.GameVersion, To: m.GameVersion, Loader: m.Loader, LoaderFrom: m.LoaderVersion, LoaderTo: m.LoaderVersion}
 	job.kind, job.from, job.installed = kind, m.GameVersion, m
-	if c := d.state.Get().Change; c != nil && c.Phase != changeConfirmed && c.Phase != changePreparing { // these are settled first
-		problems = append(problems, api.Fail(http.StatusConflict, "update.unfinished"))
-	}
-	if err := d.unfinishedRestore(); err != nil {
-		problems = append(problems, err)
-	}
+	problems = d.unfinished()
 	if kind == opUpgrade {
 		if !instance.ValidVersion(to) {
 			return job, plan, nil, api.Fail(http.StatusBadRequest, "loader.bad_version", to)
@@ -97,7 +93,7 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable bool)
 	if err != nil {
 		return job, plan, nil, err
 	}
-	plan.Cut, job.addons = cut, l.AddonsDir()
+	plan.Cut, job.addons, job.jars = cut, l.AddonsDir(), jars
 	if len(jars) > 0 {
 		modsUnstable := m.Unstable
 		if kind == opUpgrade {
@@ -145,6 +141,17 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable bool)
 		problems = append(problems, err)
 	}
 	return job, plan, problems, nil
+}
+
+// unfinished are the changes and restores that were cut short, which go before any other.
+func (d *daemon) unfinished() (problems []error) {
+	if c := d.state.Get().Change; c != nil && c.Phase != changeConfirmed && c.Phase != changePreparing { // these are settled first
+		problems = append(problems, api.Fail(http.StatusConflict, "update.unfinished"))
+	}
+	if err := d.unfinishedRestore(); err != nil {
+		problems = append(problems, err)
+	}
+	return problems
 }
 
 // staying are the active jars that p neither replaces nor turns off.
@@ -420,7 +427,8 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	job.mods = d.present(job.addons, job.mods)
 	c.Phase, c.Backup = changeReplacing, before.ID
 	c.Combination = combination(job.to, job.build, job.mods.Updates, job.staying) // what is really tried
-	c.ByChange = byChange(d.state.Get().Updates.ByChange, job.mods)
+	st := d.state.Get()
+	c.ByChange, c.Moved = byChange(st.Updates.ByChange, job.mods), movedBy(job.mods, job.jars, st.Pending)
 	if err := d.saveChange(&c); err != nil {
 		return again(err)
 	}
@@ -483,6 +491,7 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		}
 		s.Change = c
 		s.Updates.ByChange = c.ByChange
+		movePending(s, c.Moved)
 		s.Record(e)
 		if op != nil {
 			timed(s, op, took)
@@ -755,15 +764,11 @@ func byChange(list []string, p mods.Plan) []string {
 // active are the names in the folder of mods or plugins, those of the jars in use among
 // them; none if it cannot be read.
 func (d *daemon) active() (names []string) {
-	m, err := instance.ReadManifest(d.p.ServerDir)
-	if err != nil {
+	dir := d.addonsDir()
+	if dir == "" {
 		return nil
 	}
-	l, err := d.o.loaders.Get(m.Loader)
-	if err != nil || l.AddonsDir() == "" {
-		return nil
-	}
-	entries, _ := os.ReadDir(filepath.Join(d.p.ServerDir, l.AddonsDir()))
+	entries, _ := os.ReadDir(filepath.Join(d.p.ServerDir, dir))
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}

@@ -72,7 +72,7 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 	if err := d.notChanging(); err != nil {
 		return err
 	}
-	found, err := d.findUpdates(ctx)
+	found, known, err := d.findUpdates(ctx)
 	if err == nil {
 		if err := d.notChanging(); err != nil { // what was found may be from before the change
 			return err
@@ -91,6 +91,7 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 			return
 		}
 		s.Updates.Checked, s.Updates.Found, s.Updates.CheckFailed, s.Updates.Held = now, &found, nil, nil
+		s.Updates.Known = known
 	})
 	if stale {
 		return api.Fail(http.StatusConflict, "update.changed")
@@ -107,11 +108,16 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 // notChanging fails if an operation that replaces or removes the files of the server
 // is in progress.
 func (d *daemon) notChanging() error {
-	switch op := d.ops.current(); op {
-	case opSetup, opRestore, opDelete, opUpdate, opUpgrade:
+	if op := d.ops.current(); changesFiles(op) {
 		return d.busy(op)
 	}
 	return nil
+}
+
+// changesFiles reports whether the operation called name replaces or removes the files of
+// the server.
+func changesFiles(name string) bool {
+	return slices.Contains([]string{opSetup, opRestore, opDelete, opUpdate, opUpgrade}, name)
 }
 
 // forgetUpdates drops, with update, what was found for files of the server that go. A
@@ -126,48 +132,73 @@ func (d *daemon) forgetUpdates(update func(*state.State)) error {
 
 // findUpdates finds the newer versions of the mods and of the loader for the game
 // installed, and the hotfix of the game with the mods it would turn off, only to say it.
-func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
+// known is what Modrinth says of the jars that there are.
+func (d *daemon) findUpdates(ctx context.Context) (found state.Found, known map[string]state.KnownMod, err error) {
 	m, l, err := d.installed()
 	if err != nil {
-		return state.Found{}, err
+		return found, nil, err
 	}
-	found := state.Found{Game: m.GameVersion}
+	found.Game = m.GameVersion
 	jars, cut, err := d.addons(l)
 	if found.Cut = cut; err != nil {
-		return found, err
+		return found, nil, err
 	}
 	r, newer, err := d.o.loaders.LoaderUpdate(ctx, l, m)
 	if err != nil {
-		return found, err
+		return found, nil, err
 	}
 	if newer {
 		found.Loader = &state.Step{From: m.LoaderVersion, To: r.Build}
 	}
 	hotfix, err := hotfixOf(ctx, l, m)
 	if err != nil {
-		return found, err
+		return found, nil, err
 	}
 	if hotfix != "" {
 		found.Hotfix = &state.Hotfix{Version: hotfix}
 	}
 	if len(jars) == 0 {
-		return found, nil
+		return found, known, nil
 	}
 	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable)
 	if err != nil {
-		return found, err
+		return found, nil, err
 	}
+	known = knownMods(ins[0])
 	now := mods.Build(ins[0])
 	found.Mods, found.Unchecked = modUpdates(now), unchecked(ins[0], now.Unchecked)
 	if hotfix != "" {
 		// Without test versions, as the upgrade that is offered.
 		if ins, err = d.modInputs(ctx, m, jars, []string{hotfix}, false); err != nil {
-			return found, err
+			return found, nil, err
 		}
 		then := mods.Build(ins[0])
 		found.Hotfix.Missing, found.Hotfix.Unchecked = offJars(then.Off), unchecked(ins[0], then.Unchecked)
 	}
-	return found, nil
+	return found, known, nil
+}
+
+// knownMods is what in says of each of its jars, also of those that Modrinth does not know.
+func knownMods(in mods.Input) map[string]state.KnownMod {
+	installed := map[string]bool{}
+	for _, v := range in.Installed {
+		installed[v.Project] = true
+	}
+	known := map[string]state.KnownMod{}
+	for _, j := range in.Jars {
+		if j.SHA512 == "" {
+			continue
+		}
+		v := in.Installed[j.SHA512]
+		k := state.KnownMod{Project: v.Project, Name: in.Names[v.Project], Number: v.Number}
+		for _, dep := range v.Deps {
+			if dep.Required && installed[dep.Project] {
+				k.Needs = append(k.Needs, dep.Project)
+			}
+		}
+		known[j.SHA512] = k
+	}
+	return known
 }
 
 // installed is the manifest of the server and its loader.

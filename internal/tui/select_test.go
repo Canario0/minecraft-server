@@ -1018,3 +1018,16 @@ func TestRandomSelection(t *testing.T) {
 		t.Errorf("only %d copies, want %d", copies.Load(), want)
 	}
 }
+
+// What people do with the list of changes to mods is said in both languages.
+func TestHistoryOfMods(t *testing.T) {
+	for _, lang := range []string{"en", "es"} {
+		m := &model{p: i18n.New(lang)}
+		for _, action := range []string{"enable", "disable", "remove", "update", "keep_off", "discard", "discard_all"} {
+			got := m.happened(state.Event{User: "ana", Action: "mod_" + action, Detail: "Lithium"})
+			if !strings.HasPrefix(got, "ana ") || !strings.Contains(got, "Lithium") || strings.Contains(got, "mod_") {
+				t.Errorf("%s: %q", action, got)
+			}
+		}
+	}
+}
