@@ -306,6 +306,81 @@ func TestBuild(t *testing.T) {
 	}
 }
 
+func plugin(t *testing.T, file, sha, text string) mods.Jar {
+	t.Helper()
+	j := jar(file, sha)
+	j.Meta = scanned(t, map[string][]byte{"plugin.yml": []byte(text)})
+	return j
+}
+
+// What a plugin provides, and names as Bukkit reads them, count for those that need it.
+func TestBuildPluginsByWhatTheyProvide(t *testing.T) {
+	shop := plugin(t, "shop.jar", "s1", "name: Shop\ndepend: [Vault]")
+	economy := plugin(t, "economy.jar", "e1", "name: Economy\nprovides: [Vault]")
+	coins := plugin(t, "coins.jar", "c1", "name: Coins\nprovides: [Vault]")
+	lib := plugin(t, "lib.jar", "e1", "name: My Lib")
+	menu := plugin(t, "menu.jar", "s1", "name: Menu\ndepend: [My_Lib]")
+	installed := map[string]mods.Version{"s1": ver("shop", "s1", day1, "26.4"), "e1": ver("eco", "e1", day1, "26.3"), "c1": ver("coins", "c1", day1, "26.4")}
+	for name, tt := range map[string]struct {
+		jars []mods.Jar
+		want []mods.Off
+	}{
+		"goes":          {[]mods.Jar{shop, economy}, []mods.Off{off("economy.jar", "Economy", "", mods.NoVersion), off("shop.jar", "Shop", "Economy", mods.MissingDependency)}},
+		"another stays": {[]mods.Jar{shop, economy, coins}, []mods.Off{off("economy.jar", "Economy", "", mods.NoVersion)}},
+		"spaces":        {[]mods.Jar{lib, menu}, []mods.Off{off("lib.jar", "My Lib", "", mods.NoVersion), off("menu.jar", "Menu", "My Lib", mods.MissingDependency)}},
+	} {
+		if got := mods.Build(mods.Input{Game: "26.4", Jars: tt.jars, Installed: installed}); !reflect.DeepEqual(got, mods.Plan{Off: tt.want}) {
+			t.Errorf("%s: %+v, want %+v off", name, got, tt.want)
+		}
+	}
+}
+
+// A server does not load the mods that are only for the client: they turn nothing off,
+// nothing turns them off, and they bring and stand in for nothing.
+func TestBuildClientOnlyMods(t *testing.T) {
+	mod := func(file, sha, id string, requires ...string) mods.Jar {
+		j := withID(jar(file, sha), id)
+		j.Meta.Requires = map[string]string{}
+		for _, r := range requires {
+			j.Meta.Requires[r] = "*"
+		}
+		return j
+	}
+	client := func(j mods.Jar) mods.Jar {
+		j.Meta.ClientOnly = true
+		return j
+	}
+	onHud := mods.Dep{Project: "hud", Required: true}
+	hud, core := mod("hud.jar", "h1", "hud"), mod("core.jar", "c1", "core", "hud")
+	oldHud, newHud := ver("hud", "h1", day1, "26.3"), ver("hud", "h2", day2, "26.4")
+	oldCore, newCore := needs(ver("core", "c1", day1, "26.3", "26.4"), onHud), needs(ver("core", "c2", day2, "26.4"), onHud)
+	other := client(mod("other.jar", "", "other"))
+	other.Meta.Provides = []string{"hud"}
+	hudOff := off("hud.jar", "hud.jar", "", mods.NoVersion)
+	for name, tt := range map[string]struct {
+		jars   []mods.Jar
+		latest map[string]mods.Version
+		want   mods.Plan
+	}{
+		"goes":                {[]mods.Jar{client(hud), core}, nil, mods.Plan{Off: []mods.Off{hudOff}}},
+		"needs one that goes": {[]mods.Jar{hud, client(core)}, nil, mods.Plan{Off: []mods.Off{hudOff}}},
+		"the owner turned it off": {[]mods.Jar{client(mod("hud.jar.disabled", "h1", "hud")), core}, map[string]mods.Version{"c1": newCore},
+			mods.Plan{Updates: []mods.Update{update("core.jar", oldCore, newCore, "core.jar")}}},
+		"its new version needs another": {[]mods.Jar{client(core)}, map[string]mods.Version{"c1": newCore},
+			mods.Plan{Updates: []mods.Update{update("core.jar", oldCore, newCore, "core.jar")}}},
+		"is not brought twice": {[]mods.Jar{client(hud), core}, map[string]mods.Version{"h1": newHud, "c1": newCore},
+			mods.Plan{Updates: []mods.Update{update("core.jar", oldCore, newCore, "core.jar"), update("hud.jar", oldHud, newHud, "hud.jar")}}},
+		"does not stand in": {[]mods.Jar{hud, other, mod("own.jar", "", "own", "hud")}, nil,
+			mods.Plan{Off: []mods.Off{hudOff, off("own.jar", "own.jar", "hud.jar", mods.MissingDependency)},
+				Unchecked: []mods.Unchecked{unchecked(other, mods.NotOnModrinth, "")}}},
+	} {
+		in := mods.Input{Game: "26.4", Jars: tt.jars, Latest: tt.latest, Installed: map[string]mods.Version{"h1": oldHud, "c1": oldCore}}
+		if got := mods.Build(in); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: Build =\n%+v\nwant\n%+v", name, got, tt.want)
+		}
+	}
+}
+
 func TestPlanEmpty(t *testing.T) {
 	if !(mods.Plan{Unchecked: []mods.Unchecked{unchecked(jar("own.jar", ""), mods.NotOnModrinth, "")}}).Empty() {
 		t.Error("a plan with only unchecked jars changes something")

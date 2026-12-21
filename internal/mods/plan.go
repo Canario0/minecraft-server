@@ -93,6 +93,9 @@ func (it *item) turn() int {
 // runs reports whether the jar is active after the change.
 func (it *item) runs() bool { return !it.off && (!it.Disabled || it.byChange && it.to != nil) }
 
+// loads reports whether the server uses the jar after the change.
+func (it *item) loads() bool { return it.runs() && !it.Meta.ClientOnly }
+
 // down reports whether the jar will not run because of a change of the game.
 func (it *item) down() bool { return it.off || it.byChange && it.to == nil }
 
@@ -109,7 +112,7 @@ type builder struct {
 	plan     Plan
 	taken    map[string]bool   // files in the folder and the ones the plan writes
 	depFiles map[string]string // files of the new dependencies, to their projects
-	have     map[string]bool   // keys of the installed jars the owner did not disable
+	have     map[string]bool   // keys of the installed jars that no change has to bring
 	ownerOff map[string]string // keys of the jars the owner disabled, to their names
 }
 
@@ -129,7 +132,7 @@ func Build(in Input) Plan {
 			it.from = v
 		}
 		for _, k := range b.keys(it) {
-			if !it.owner() {
+			if !it.owner() || it.Meta.ClientOnly {
 				b.have[k] = true
 			} else if _, seen := b.ownerOff[k]; !seen {
 				b.ownerOff[k] = b.label(it)
@@ -243,7 +246,7 @@ func (b *builder) leave(it *item, why Reason, needs string) {
 
 // block drops a change whose required dependencies cannot be had.
 func (b *builder) block(it *item) {
-	if it.to == nil || !it.runs() {
+	if it.to == nil || !it.loads() {
 		return
 	}
 	needs, why := b.lacks(*it.to, map[string]bool{}, nil)
@@ -298,6 +301,9 @@ func (b *builder) cascade() {
 		changed = false
 		down, up := map[string]string{}, map[string]bool{}
 		for _, it := range b.items {
+			if it.Meta.ClientOnly {
+				continue
+			}
 			for _, k := range b.keys(it) {
 				if it.runs() {
 					up[k] = true
@@ -307,7 +313,7 @@ func (b *builder) cascade() {
 			}
 		}
 		for _, it := range b.items {
-			if !it.runs() {
+			if !it.loads() {
 				continue
 			}
 			for _, k := range wanted(it) {
@@ -378,7 +384,7 @@ func (b *builder) label(it *item) string { return b.name(it.from.Project, it.Lab
 func (b *builder) finish() Plan {
 	running := map[string]string{}
 	for _, it := range b.items {
-		if it.runs() {
+		if it.loads() {
 			for _, k := range b.keys(it) {
 				running[k] = b.label(it)
 			}
@@ -400,7 +406,7 @@ func (b *builder) finish() Plan {
 		u := Update{Jar: it.File, To: f, Project: it.to.Project, Name: b.label(it),
 			FromNumber: it.from.Number, ToNumber: it.to.Number, Version: it.to.ID,
 			Reenable: it.byChange, Disabled: it.owner(), Older: older(*it.to, it.from)}
-		if it.runs() {
+		if it.loads() {
 			installs = append(installs, *it.to)
 			b.lacks(*it.to, seen, func(v Version) { deps[v.Project] = v })
 			b.lacks(*it.to, map[string]bool{}, func(v Version) { u.Needs = append(u.Needs, v.Project) })

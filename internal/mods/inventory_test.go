@@ -3,10 +3,12 @@ package mods_test
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"crypto/sha512"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"hash/crc32"
 	"maps"
 	"os"
 	"path/filepath"
@@ -315,8 +317,9 @@ func TestScanKnowsWhatAddsContent(t *testing.T) {
 	}{
 		"blocks":                        {map[string][]byte{"assets/x/blockstates/a.json": nil, "in.jar": inner()}, new(true)},
 		"items":                         {map[string][]byte{"assets/x/items/a.json": nil, "in.jar": inner()}, new(true)},
+		"items of before":               {map[string][]byte{"assets/x/models/item/a.json": nil, "in.jar": inner()}, new(true)},
 		"in a bundled jar":              {map[string][]byte{"in.jar": inner("assets/in/items/a.json")}, new(true)},
-		"other files":                   {map[string][]byte{"assets/x/lang/items/a.json": nil, "data/x/items/a.json": nil, "assets/x/items/": nil, "in.jar": inner()}, new(false)},
+		"other files":                   {map[string][]byte{"assets/x/lang/items/a.json": nil, "data/x/items/a.json": nil, "assets/x/models/block/a.json": nil, "assets/x/items/": nil, "in.jar": inner()}, new(false)},
 		"bundled unreadable":            {map[string][]byte{"in.jar": []byte("no")}, nil},
 		"blocks and bundled unreadable": {map[string][]byte{"assets/x/blockstates/a.json": nil, "in.jar": []byte("no")}, new(true)},
 	} {
@@ -390,7 +393,7 @@ func TestScanBoundsBundledJars(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	padded := []byte(`{"id":"in","pad":"` + strings.Repeat("a", 1<<20-30) + `"}`)
+	long := []byte(`{"id":"in","pad":"` + strings.Repeat("a", 1<<20-30) + `"}`)
 	for name, tt := range map[string]struct {
 		data []byte
 		want int // 0: dropped
@@ -402,12 +405,10 @@ func TestScanBoundsBundledJars(t *testing.T) {
 		"too many names":       {nesting("x", "", nesting("in", `,"provides":[`+strings.TrimSuffix(strings.Repeat(`"a",`, 300), ",")+`]`)), 0},
 		"big":                  {nesting("x", "", big.Bytes()), 1},
 		"bomb":                 {nesting("x", "", big.Bytes(), big.Bytes()), 0},
-		"bomb of descriptions": {nesting("x", "", slices.Repeat([][]byte{modrinthtest.Zip(map[string][]byte{"fabric.mod.json": padded})}, 70)...), 0},
+		"bomb of descriptions": {nesting("x", "", slices.Repeat([][]byte{modrinthtest.Zip(map[string][]byte{"fabric.mod.json": long})}, 70)...), 0},
 		"huge directory":       {nesting("x", "", lyingJar(t)), 0},
 		"not a zip":            {nesting("x", "", modrinthtest.FabricJar("in", "1"), []byte("no")), 0},
-		"without description":  {nesting("x", "", modrinthtest.Zip(map[string][]byte{"a": nil})), 0},
-		"missing": {modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(
-			`{"id":"x","jars":[{"file":"no.jar"}]}`)}), 0},
+		"padded":               {padded(t, 65<<20), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := scanJar(t, tt.data)
@@ -415,6 +416,86 @@ func TestScanBoundsBundledJars(t *testing.T) {
 				t.Errorf("id %q, %d bundled, partial %v", got.ID, len(got.Bundled), got.Partial)
 			}
 		})
+	}
+}
+
+// padded is a mod with a jar that takes size bytes in it and few out of it.
+func padded(t *testing.T, size int) []byte {
+	t.Helper()
+	inner := modrinthtest.FabricJar("in", "1")
+	var packed, whole bytes.Buffer
+	packed.Write(bytes.Repeat([]byte{0, 0, 0, 0xff, 0xff}, size/5)) // blocks of deflate that give nothing
+	d, err := flate.NewWriter(&packed, flate.DefaultCompression)
+	if err == nil {
+		_, err = d.Write(inner)
+	}
+	if err == nil {
+		err = d.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := zip.NewWriter(&whole)
+	f, err := w.CreateRaw(&zip.FileHeader{Name: "in.jar", Method: zip.Deflate, CRC32: crc32.ChecksumIEEE(inner),
+		CompressedSize64: uint64(packed.Len()), UncompressedSize64: uint64(len(inner))})
+	if err == nil {
+		_, err = f.Write(packed.Bytes())
+	}
+	if err == nil {
+		f, err = w.Create("fabric.mod.json")
+	}
+	if err == nil {
+		_, err = f.Write([]byte(`{"id":"x","jars":[{"file":"in.jar"}]}`))
+	}
+	if err == nil {
+		err = w.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return whole.Bytes()
+}
+
+// What Fabric leaves out of a server is not bundled, and hides nothing.
+func TestScanSkipsWhatFabricLeavesOut(t *testing.T) {
+	in := modrinthtest.FabricJar("in", "1")
+	got := scanned(t, map[string][]byte{
+		"fabric.mod.json": []byte(`{"id":"x","jars":[{"file":"in.jar"},{"file":"in.jar"},{"file":"absent.jar"},
+			{"file":"library.jar"},{"file":"client.jar"},{"file":"mod.zip"}]}`),
+		"in.jar":      in,
+		"library.jar": modrinthtest.Zip(map[string][]byte{"a.class": nil}),
+		"client.jar":  nesting("client", `,"environment":"client"`, modrinthtest.FabricJar("deep", "1")),
+		"mod.zip":     modrinthtest.FabricJar("zip", "1"),
+	})
+	if want := []mods.Meta{{ID: "in", Version: "1"}}; got.Partial || !reflect.DeepEqual(got.Bundled, want) {
+		t.Errorf("Bundled = %+v, partial %v, want %+v", got.Bundled, got.Partial, want)
+	}
+}
+
+func TestScanReadsTheEnvironment(t *testing.T) {
+	for environment, want := range map[string]bool{`"client"`: true, `"CLIENT"`: true, `"server"`: false, `"*"`: false, `3`: false} {
+		got := scanned(t, map[string][]byte{"fabric.mod.json": []byte(`{"id":"x","environment":` + environment + `,"jars":[{"file":"in.jar"}]}`),
+			"in.jar": modrinthtest.FabricJar("in", "1")})
+		if got.ID != "x" || got.ClientOnly != want || want == (len(got.Bundled) > 0) {
+			t.Errorf("%s: %+v", environment, got)
+		}
+	}
+}
+
+func TestScanReadsWhatAPluginProvides(t *testing.T) {
+	for name, tt := range map[string]struct {
+		file, text string
+		want       mods.Meta
+	}{
+		"plugin": {"plugin.yml", "name: My Lib\nprovides: [Vault, Old Lib]\ndepend: [Other Lib]",
+			mods.Meta{ID: "My_Lib", Name: "My Lib", Provides: []string{"Vault", "Old_Lib"}, Requires: map[string]string{"Other_Lib": "*"}, AddsContent: plain}},
+		"paper": {"paper-plugin.yml", "name: Lib\nprovides: [Vault]",
+			mods.Meta{ID: "Lib", Name: "Lib", Provides: []string{"Vault"}, AddsContent: plain}},
+		"odd": {"plugin.yml", "name: Lib\nprovides: {a: b}", mods.Meta{ID: "Lib", Name: "Lib", Partial: true, AddsContent: plain}},
+	} {
+		if got := scanned(t, map[string][]byte{tt.file: []byte(tt.text)}); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, tt.want)
+		}
 	}
 }
 
@@ -429,6 +510,8 @@ func TestMissing(t *testing.T) {
 	api := mods.Meta{ID: "fabric-api", Provides: []string{"fabric"}, Bundled: []mods.Meta{{ID: "fabric-api-base", Provides: []string{"old-base"}}}}
 	own := needs("lib")
 	own.Bundled = []mods.Meta{{ID: "lib"}}
+	client := needs("lib")
+	client.ClientOnly = true
 	partial := needs("lib")
 	partial.Partial = true
 	for name, tt := range map[string]struct {
@@ -443,6 +526,8 @@ func TestMissing(t *testing.T) {
 		"its own part":         {own, nil, nil, true},
 		"its parts unknown":    {partial, nil, []string{"lib"}, false},
 		"parts unknown":        {needs("lib"), []mods.Meta{{ID: "a", Partial: true}}, []string{"lib"}, false},
+		"of a client's mod":    {client, nil, nil, true},
+		"a client's parts":     {needs("lib"), []mods.Meta{{ID: "lib", ClientOnly: true, Partial: true}}, []string{"lib"}, true},
 		"a jar without a name": {needs("lib"), []mods.Meta{{}}, []string{"lib"}, false},
 	} {
 		if ids, known := mods.Missing(tt.m, tt.running); !slices.Equal(ids, tt.ids) || known != tt.known {
