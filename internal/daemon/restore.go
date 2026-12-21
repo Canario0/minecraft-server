@@ -319,7 +319,8 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	d.ops.progress(op, api.StepExtracting, 0, job.content)
 	step("daemon.restore.extracting")
 	err := backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
-		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) }, d.extractWrap(job.guard))
+		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) },
+		backup.Disk{Wrap: d.extractWrap(job.guard), Sync: d.o.extractSync})
 	if errors.Is(err, errCut) {
 		return api.Progress{}, err
 	}

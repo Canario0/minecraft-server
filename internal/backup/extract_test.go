@@ -203,7 +203,7 @@ func TestEmptyEntriesCount(t *testing.T) {
 	}
 	var n int64
 	dir = t.TempDir()
-	err = ExtractWith(t.Context(), path, dir, -1, nil, func(io.Writer) io.Writer { return quota{&n, 10 * block} })
+	err = ExtractWith(t.Context(), path, dir, -1, nil, Disk{Wrap: func(io.Writer) io.Writer { return quota{&n, 10 * block} }})
 	if !errors.Is(err, syscall.ENOSPC) {
 		t.Errorf("%v", err)
 	}
@@ -408,14 +408,47 @@ func TestExtractWritesThroughWrap(t *testing.T) {
 	var n int64
 	wrap := func(w io.Writer) io.Writer { return writes{w, &n, math.MaxInt64} }
 	// a, b/c and the folder b: a block each
-	if err := ExtractWith(t.Context(), path, t.TempDir(), 2*block, nil, wrap); err != nil || n != 3*block {
+	if err := ExtractWith(t.Context(), path, t.TempDir(), 2*block, nil, Disk{Wrap: wrap}); err != nil || n != 3*block {
 		t.Fatalf("%d bytes through it: %v", n, err)
 	}
 	n = 0
 	wrap = func(w io.Writer) io.Writer { return writes{w, &n, 6} }
-	err := ExtractWith(t.Context(), path, t.TempDir(), 2*block, nil, wrap)
+	err := ExtractWith(t.Context(), path, t.TempDir(), 2*block, nil, Disk{Wrap: wrap})
 	if !errors.Is(err, syscall.ENOSPC) {
 		t.Fatalf("%v", err)
 	}
 	wantKey(t, err, "backup.cannot_extract")
+}
+
+func TestExtractSyncsOnceAfterTheLastWrite(t *testing.T) {
+	path := gzipped(t, handmade(t, folder("d", 0o755), file("d/a", "12345", 0o644), file("b/c", "678", 0o755), special("l", tar.TypeSymlink, "b/c")))
+	broken := errors.New("write-back failed")
+	for _, want := range []error{nil, broken} {
+		dir := t.TempDir()
+		var syncs int
+		var written, atSync int64
+		err := ExtractWith(t.Context(), path, dir, -1, nil, Disk{
+			Wrap: func(w io.Writer) io.Writer { return writes{w, &written, math.MaxInt64} },
+			Sync: func(d *os.File) error {
+				syncs++
+				atSync = written
+				if d.Name() != dir {
+					t.Errorf("synced %s, not %s", d.Name(), dir)
+				}
+				if read(t, filepath.Join(dir, "d/a")) != "12345" || read(t, filepath.Join(dir, "l")) != "678" {
+					t.Error("not everything is there")
+				}
+				return want
+			},
+		})
+		if !errors.Is(err, want) {
+			t.Errorf("got %v, want %v", err, want)
+		}
+		if want != nil {
+			wantKey(t, err, "backup.cannot_extract")
+		}
+		if syncs != 1 || atSync != written {
+			t.Errorf("%d syncs, at %d of %d bytes", syncs, atSync, written)
+		}
+	}
 }

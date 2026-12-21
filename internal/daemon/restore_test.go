@@ -536,6 +536,20 @@ func TestRestoreDiskFull(t *testing.T) {
 		r, id, _, now := m.restorable()
 		check(t, m, r, id, now, "backup.cannot_extract")
 	})
+	t.Run("the sync fails", func(t *testing.T) {
+		t.Parallel()
+		m := newMachine(t)
+		var phase atomic.Value
+		m.o.extractSync = func(*os.File) error {
+			phase.Store(m.state().Get().Restore.Phase)
+			return syscall.EIO
+		}
+		r, id, _, now := m.restorable()
+		check(t, m, r, id, now, "backup.cannot_extract")
+		if got := phase.Load(); got != phaseExtracting {
+			t.Errorf("synced in the phase %v", got)
+		}
+	})
 	t.Run("the disk fills", func(t *testing.T) {
 		t.Parallel()
 		m := newMachine(t)
