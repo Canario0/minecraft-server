@@ -135,19 +135,25 @@ the game, so it asks for the version typed: `--confirm VERSION`, or in a termina
 is not enough. After a power cut, the service finishes or cleans up the restore when it
 starts.
 
-A backup never fills the disk: it needs the size of its file, 64 MiB and a reserve of 5% of
-the disk (at least 1 GiB) free in the backups folder. The size of the file is estimated from
-how much the last backup compressed, plus 10%; the first one counts the whole size of the
-server. If a backup grows past that and reaches the reserve, it stops, its file is removed,
-and the next one counts the whole size. A restore needs the size of what it extracts, and
-the same margin and reserve, on the disk of the server; with `--backup-first`, also the room
-of that backup. If there is not enough, nothing starts and
-the message says how much is missing. If deleting old temporary backups would be enough,
-the message gives the command that frees them for that action
-(`mcsctl backup free --restore ID`, with `--backup-first` if the restore has it,
-`--delete-server` or `--backup`; plain `mcsctl backup free` after an automatic backup had
-no room). It shows which and how much they free, and deletes them after you agree (`--yes`
-without a terminal).
+A backup never fills the disk: it needs the size of its file, 64 MiB and a reserve of 5%
+of the disk (at least 1 GiB) free in the backups folder. The size of the file is
+estimated from how much the last backup compressed, plus 10%; the first one counts the
+whole size of the server. If a backup grows past that and reaches the reserve, it stops,
+its file is removed, and the next one counts the whole size.
+
+A restore needs the size of what it extracts, and the same margin and reserve, on the
+disk of the server; with `--backup-first`, also the room of that backup. An update needs
+the same, for putting its backup back if Minecraft does not start. Only that may use the
+reserve, down to 64 MiB free.
+
+If there is not enough, nothing starts and the message says how much is missing. If the
+backup before an update or a restore comes out larger than estimated and leaves no room
+to go on, nothing changes, Minecraft runs again and that backup stays. If deleting old
+temporary backups would be enough, the message gives the command that frees them for
+that action (`mcsctl backup free --restore ID`, with `--backup-first` if the restore has
+it, `--delete-server` or `--backup`; plain `mcsctl backup free` after an automatic
+backup had no room). It shows which and how much they free, and deletes them after you
+agree (`--yes` without a terminal).
 
 The Backups tab (`3`) lists them, makes one, and restores, makes permanent or deletes the
 one chosen.

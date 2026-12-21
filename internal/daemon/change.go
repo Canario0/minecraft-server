@@ -211,6 +211,11 @@ func (d *daemon) changeRoom(ctx context.Context, job *changeJob) error {
 	if job.before, err = d.planBackup(ctx); err != nil {
 		return err
 	}
+	return d.changeFits(job)
+}
+
+// changeFits is changeRoom once the backup before is planned.
+func (d *daemon) changeFits(job *changeJob) (err error) {
 	dir, need := d.p.ServerDir, job.before.content+job.downloads
 	var offer *backup.Store
 	if store := job.before.store; sameDisk(store.Dir, d.p.ServerDir) {
@@ -418,9 +423,9 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if err != nil {
 		return again(err)
 	}
-	// Larger than its estimate, it may have taken the room of the rollback.
-	if _, err := d.room("update.no_space", d.p.ServerDir, before.Content, nil); err != nil {
-		return again(err)
+	if err := d.fitsAfter(&job.before, before, "update.no_space", before.Content); err != nil {
+		forget() // first: another try has the room of the downloads
+		return d.relaunch(op, running, stays(before, cmp.Or(d.changeFits(&job), err)))
 	}
 	if d.cut("change:backed-up") {
 		return api.Progress{}, errCut

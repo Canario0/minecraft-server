@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -195,13 +196,168 @@ func TestUpdateKeepsTheRoomOfTheRollback(t *testing.T) {
 	files := view(t, m.p.ServerDir)
 	before := r.status().Started
 	_, err := r.apply(api.ApplyRequest{Now: true})
-	wantKey(t, err, "update.no_space")
-	msg := api.Messages(err)[0]
-	if need, have := sizeArg(t, msg, 1), sizeArg(t, msg, 2); need != m.whole()+backup.Margin+backup.Reserve(tightDisk) || have >= need {
-		t.Errorf("it needs %d and there is %d", need, have)
+	wantKey(t, err, "update.no_space", "backup.stays")
+	if kept := api.Messages(err)[1].Args[0]; kept != r.beforeChange() {
+		t.Errorf("it says that %s stays", kept)
 	}
 	m.unchanged(r, files, before)
 	if got := ids(r.backups()); len(got) != 2 || got[1] != id {
+		t.Errorf("backups %q", got)
+	}
+}
+
+// What a stopped update says that it needs is what the next one needs, and is offered.
+func TestAStoppedUpdateSaysWhatAnotherNeeds(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, d := m.clock(), m.onDisk(tightDisk)
+	m.modrinth(lithium1, lithium2)
+	m.o.findJava = onlyJava25
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	noise := make([]byte, 200<<20)
+	rand.Read(noise)
+	big := filepath.Join(m.p.ServerDir, "big.dat")
+	must(t, os.WriteFile(big, noise, 0o644))
+	old := r.made(api.BackupRequest{Temp: true}) // the one to delete
+	must(t, os.Remove(big))
+	c.tick()
+	m.compresses()
+	r.made(api.BackupRequest{Temp: true})
+	c.tick()
+	m.grows()
+	d.fill(r.planned(d) + m.whole() + uint64(len(lithium2.Jar)) + backup.Margin)
+	_, err := r.apply(api.ApplyRequest{})
+	wantKey(t, err, "update.no_space", "backup.stays")
+	msg := api.Messages(err)[0]
+	need, have := sizeArg(t, msg, 1), sizeArg(t, msg, 2)
+	if left, _, _ := d.space(""); have != left || need <= have {
+		t.Errorf("it needs %d and there is %d, really %d", need, have, left)
+	}
+	if e, ok := errors.AsType[*api.Error](err); !ok || e.Free == nil || !slices.Contains(e.Free.IDs, old) || e.Free.Bytes < need-have {
+		t.Errorf("no offer: %#v", err)
+	}
+	for free, want := range map[uint64][]string{need - 1: {"update.no_space"}, need: nil} {
+		d.fill(free)
+		p, err := r.UpdatePlan(t.Context(), false, false)
+		must(t, err)
+		if got := problemKeys(p.Problems); !slices.Equal(got, want) {
+			t.Errorf("with %d of %d free: %q", free, need, got)
+		}
+	}
+	d.fill(need)
+	_, err = r.apply(api.ApplyRequest{})
+	must(t, err)
+}
+
+// The rollback of an update may use the reserve, down to the margin.
+func TestRollbackUsesTheReserve(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		left func(content uint64) uint64 // once the new version has written
+		fits bool
+	}{
+		"1 MB written": {func(content uint64) uint64 { return content + backup.Margin + backup.Reserve(tightDisk) - 1<<20 }, true},
+		"just enough":  {func(content uint64) uint64 { return content + 2*backup.Margin }, true},
+		"too little":   {func(content uint64) uint64 { return content + 2*backup.Margin - 1 }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			var free atomic.Uint64
+			var extracted atomic.Int64
+			free.Store(tightDisk)
+			m.o.freeSpace = func(dir string) (uint64, uint64, error) {
+				if dir != m.p.ServerDir { // the plans, in the backups folder
+					return tightDisk, tightDisk, nil
+				}
+				return free.Load() - uint64(extracted.Load()), tightDisk, nil
+			}
+			m.o.extractWrap = func(w io.Writer) io.Writer { return counting{w, &extracted} }
+			m.modrinth(lithium1, lithium2)
+			m.o.findJava = onlyJava25
+			m.failAfterReplacing("incompatible-mod")
+			r := m.stoppedServer()
+			m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+			m.grows()
+			free.Store(m.whole() + backup.Margin + backup.Reserve(tightDisk)) // the check after the backup passes with nothing to spare
+			var content uint64
+			replaced := r.d.o.cut
+			r.d.o.cut = func(step string) bool {
+				if step == "change:starting" {
+					id := r.beforeChange()
+					v, err := backup.Check(t.Context(), backup.Store{Dir: m.backupsDir()}.Path(id), valid(t, m.backupsDir(), id))
+					must(t, err)
+					content = uint64(v.Content)
+					free.Store(tt.left(content))
+				}
+				return replaced(step)
+			}
+			ps, err := r.apply(api.ApplyRequest{})
+			if tt.fits {
+				restoredAfter(t, m, r, ps, err, "supervisor.mods", "fabric-api")
+				return
+			}
+			wantKey(t, err, "update.failed", "update.stuck")
+			c := m.state().Get().Change
+			if c == nil || c.Phase != changeStuck || len(c.Reason) != 1 || c.Reason[0].Key != "backup.no_space_restore" {
+				t.Fatalf("%+v", c)
+			}
+			normal := content + backup.Margin + backup.Reserve(tightDisk)
+			// What mcsctl backup restore, which the message names, needs.
+			if need, have := sizeArg(t, c.Reason[0], 1), sizeArg(t, c.Reason[0], 2); need != normal || have != tt.left(content) {
+				t.Errorf("it needs %d and there is %d, want %d and %d", need, have, normal, tt.left(content))
+			}
+			if extracted.Load() != 0 {
+				t.Errorf("%d bytes extracted", extracted.Load())
+			}
+			free.Store(normal)
+			_, err = r.restore(api.RestoreRequest{Backup: c.Backup})
+			must(t, err)
+		})
+	}
+}
+
+// Without a backups folder yet, the plan counts its archive on the disk where it will be.
+func TestUpdatePlanBeforeTheFirstBackup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	d := m.onDisk(tightDisk)
+	m.modrinth(lithium1, lithium2)
+	m.o.findJava = onlyJava25
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	must(t, os.RemoveAll(m.backupsDir()))
+	d.fill(2*m.whole() + uint64(len(lithium2.Jar)) + 2*backup.Margin + backup.Reserve(tightDisk) - 1)
+	p, err := r.UpdatePlan(t.Context(), false, false)
+	must(t, err)
+	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.no_space"}) {
+		t.Errorf("problems %q", got)
+	}
+}
+
+// A backup before a restore that took the room of the extraction stops it before it begins.
+func TestRestoreChecksTheRoomAfterItsBackup(t *testing.T) {
+	t.Parallel()
+	m, r, d, id := lowEstimate(t)
+	var extracted atomic.Int64
+	r.d.o.extractWrap = func(w io.Writer) io.Writer { return counting{w, &extracted} }
+	m.wantSaves("save-off", "save-all flush", "save-on")
+	content := uint64(valid(t, m.backupsDir(), id).Content)
+	d.fill(r.planned(d) + content + backup.Margin + 1<<20)
+	files := view(t, m.p.ServerDir)
+	before := r.status().Started
+	_, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true, Now: true})
+	wantKey(t, err, "backup.no_space_restore", "backup.stays")
+	msg := api.Messages(err)[0]
+	if need := sizeArg(t, msg, 1); need < content+m.whole()+2*backup.Margin+backup.Reserve(tightDisk)-1<<20 {
+		t.Errorf("it needs %d: not enough for another backup", need)
+	}
+	if extracted.Load() != 0 {
+		t.Errorf("%d bytes extracted", extracted.Load())
+	}
+	m.unchanged(r, files, before)
+	if got := ids(r.backups()); len(got) != 2 || got[0] != api.Messages(err)[1].Args[0] {
 		t.Errorf("backups %q", got)
 	}
 }

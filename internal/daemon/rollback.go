@@ -121,7 +121,9 @@ func (d *daemon) backupToPutBack(ctx context.Context, id string) (restoreJob, er
 		return job, unrestorable(err)
 	}
 	job.content = v.Content
-	job.guard, err = d.room("backup.no_space_restore", d.p.ServerDir, job.content, nil)
+	// The reserve may be used: without the backup there is no server.
+	floor := func(uint64) uint64 { return backup.Margin }
+	job.guard, err = d.roomDownTo(floor, "backup.no_space_restore", d.p.ServerDir, job.content, nil)
 	return job, err
 }
 

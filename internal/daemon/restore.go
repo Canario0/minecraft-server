@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -181,13 +182,18 @@ func onDiskOf(dir string, paths ...string) error {
 // on the server disk for what is extracted, and for that backup too if both are on one
 // disk. Old backups that would make room are offered, never the one restored.
 func (d *daemon) restoreRoom(ctx context.Context, job *restoreJob, first bool) (err error) {
-	need, id := job.content, job.info.ID
 	job.first = first && job.server
 	if job.first {
-		if job.before, err = d.planBackup(ctx, id); err != nil {
+		if job.before, err = d.planBackup(ctx, job.info.ID); err != nil {
 			return err
 		}
 	}
+	return d.restoreFits(job)
+}
+
+// restoreFits is restoreRoom once the backup before is planned.
+func (d *daemon) restoreFits(job *restoreJob) (err error) {
+	need := job.content
 	var offer *backup.Store
 	if sameDisk(job.store.Dir, d.p.ServerDir) {
 		offer = &job.store
@@ -195,12 +201,37 @@ func (d *daemon) restoreRoom(ctx context.Context, job *restoreJob, first bool) (
 			need += job.before.archive + backup.Margin
 		}
 	}
-	job.guard, err = d.room("backup.no_space_restore", d.p.ServerDir, need, offer, id)
+	job.guard, err = d.room("backup.no_space_restore", d.p.ServerDir, need, offer, job.info.ID)
 	return err
 }
 
+// fitsAfter checks that size bytes still fit on the server disk after the backup that p
+// planned, which may be larger than its estimate. p then says what another try needs.
+func (d *daemon) fitsAfter(p *backupPlan, made backup.Info, key string, size int64) error {
+	if !sameDisk(p.store.Dir, d.p.ServerDir) {
+		return nil
+	}
+	p.content = made.Content
+	p.archive, p.from = p.store.ArchiveSize(made.Content)
+	_, err := d.room(key, d.p.ServerDir, size, nil)
+	return err
+}
+
+// stays is err, which also says that the backup made is not deleted.
+func stays(made backup.Info, err error) error {
+	e := &api.Error{Code: http.StatusConflict, Msgs: append(slices.Clone(api.Messages(err)), i18n.Message{Key: "backup.stays", Args: []string{made.ID}})}
+	if low, ok := errors.AsType[*api.Error](err); ok {
+		e.Free = low.Free
+	}
+	return e
+}
+
+// sameDisk reports whether a and b are on one disk; a may not be there yet.
 func sameDisk(a, b string) bool {
 	x, err := identify(a)
+	if errors.Is(err, fs.ErrNotExist) {
+		x, err = identify(filepath.Dir(a))
+	}
 	if err != nil {
 		return false
 	}
@@ -302,6 +333,9 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	if job.first {
 		if before, err = d.copyBackup(op, job.before, backup.BeforeRestore, user, emit); err != nil {
 			return d.relaunch(op, running, err)
+		}
+		if err := d.fitsAfter(&job.before, before, "backup.no_space_restore", job.content); err != nil {
+			return d.relaunch(op, running, stays(before, cmp.Or(d.restoreFits(&job), err)))
 		}
 	}
 	if d.cut("backed-up") {

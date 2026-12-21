@@ -198,11 +198,17 @@ func backupFailed(dir string, err error) error {
 	return &detailed{err: api.Fail(http.StatusInternalServerError, "backup.cannot_write", i18n.Known(err)), detail: dir + ": " + err.Error()}
 }
 
+// freeSpace is that of the disk of dir, which the first backup may still have to make.
 func (d *daemon) freeSpace(dir string) (free, total uint64, err error) {
+	look := backup.FreeSpace
 	if d.o.freeSpace != nil {
-		return d.o.freeSpace(dir)
+		look = d.o.freeSpace
 	}
-	return backup.FreeSpace(dir)
+	free, total, err = look(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return look(filepath.Dir(dir))
+	}
+	return free, total, err
 }
 
 type lowSpace struct {
@@ -221,16 +227,19 @@ func (e *lowSpace) Message() i18n.Message {
 // reserve free. If store is on that disk, it offers its old backups, never protect, that
 // would make room. The guard looks at the reserve again while writing.
 func (d *daemon) room(key, dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
+	return d.roomDownTo(backup.Reserve, key, dir, size, store, protect...)
+}
+
+// roomDownTo is room that leaves only floor free. Its messages still count the reserve,
+// which whoever tries by hand needs.
+func (d *daemon) roomDownTo(floor func(total uint64) uint64, key, dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
 	free, total, err := d.freeSpace(dir)
-	if errors.Is(err, fs.ErrNotExist) { // the default folder, which the first backup makes
-		free, total, err = d.freeSpace(filepath.Dir(dir))
-	}
 	if err != nil {
 		return nil, cannotUse(dir, err)
 	}
 	reserve := backup.Reserve(total)
-	need := uint64(max(size, 0)) + backup.Margin + reserve
-	if free < need {
+	fits := uint64(max(size, 0)) + backup.Margin
+	if need := fits + reserve; free < fits+floor(total) {
 		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
 		if store != nil { // only read: FreeBackups checks the offer again under storeMu
@@ -241,7 +250,7 @@ func (d *daemon) room(key, dir string, size int64, store *backup.Store, protect 
 		}
 		return nil, e
 	}
-	return &roomGuard{space: d.freeSpace, key: key, dir: dir, reserve: reserve, size: size, most: size}, nil
+	return &roomGuard{space: d.freeSpace, key: key, dir: dir, reserve: reserve, floor: floor(total), size: size, most: size}, nil
 }
 
 // plainLow is err, or the lowSpace in it: that is no failure to write.
@@ -252,11 +261,12 @@ func plainLow(err error) error {
 	return err
 }
 
-// roomGuard stops what is written through its writers before it uses the disk's reserve.
+// roomGuard stops what is written through its writers before less than floor is free.
 type roomGuard struct {
 	space     func(dir string) (free, total uint64, err error)
 	key, dir  string
-	reserve   uint64
+	reserve   uint64 // for the message
+	floor     uint64
 	size      int64 // counted on, maybe an estimate
 	most      int64 // what it may need at most, said if size was too low
 	written   int64
@@ -269,14 +279,14 @@ const guardEvery = 4 << 20
 // outgrown reports whether more was written than counted on.
 func (g *roomGuard) outgrown() bool { return g.written > g.size }
 
-// check fails unless guardEvery more bytes leave the reserve free. What was written counts
+// check fails unless guardEvery more bytes leave floor free. What was written counts
 // as free in the message: it is removed.
 func (g *roomGuard) check() error {
 	free, _, err := g.space(g.dir)
 	if err != nil {
 		return cannotUse(g.dir, err)
 	}
-	if free >= g.reserve+guardEvery {
+	if free >= g.floor+guardEvery {
 		return nil
 	}
 	size := g.size

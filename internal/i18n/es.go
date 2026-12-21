@@ -311,6 +311,7 @@ var es = map[string]string{
 	"backup.unsteady":               "%s ficheros cambiaban mientras se copiaban; puede que el backup no sea coherente en ellos",
 	"backup.of_change":              "el backup %s es de antes de un cambio del servidor que no ha terminado, y puede hacer falta para deshacerlo, así que no se borra; mira mcsctl status",
 	"backup.free_changed":           "los backups antiguos ya no son los que se ofrecieron; vuelve a mirarlos",
+	"backup.stays":                  "el backup %s que se acaba de hacer se queda guardado",
 	"backup.no_space_restore":       "no hay sitio suficiente en %s para restaurar el backup: hacen falta %s libres y hay %s, porque mcsctl siempre deja %s libres en ese disco",
 	"backup.dir_not_writable":       "mcsctl no puede escribir en la carpeta de backups %s, porque la carpeta no es suya: sudo chown -R minecraft:minecraft %s",
 	"backup.confirm_version":        "el backup es de otra versión o loader del juego; para restaurarlo, escribe su versión: %s",
