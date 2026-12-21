@@ -735,3 +735,26 @@ func TestMissingIsOfTheVersionThatStays(t *testing.T) {
 		t.Errorf("as it is: %+v", p.Missing)
 	}
 }
+
+// b 1 needs the new f, which needs the new b, which no longer needs f. f is turned off with
+// d, that only its new version needs: it should stay as it is.
+func TestRaisedForAVersionThatIsNotUsed(t *testing.T) {
+	t.Skip("known: only not raising f would leave b 1 on with an f that it cannot use; it is b that has to be raised, and first")
+	requires := func(id, version string, ranges map[string]string) mods.Meta {
+		return with(meta(id), func(m *mods.Meta) { m.Version, m.Requires = version, ranges })
+	}
+	second := func(id string) mods.Version {
+		v := ver("p"+id, id+"2", day2, game)
+		v.Number = "2.0.0"
+		return downloadable(v)
+	}
+	b2, f2 := second("b"), second("f")
+	f := newFolder().known("b.jar.disabled", requires("b", "1.0.0", map[string]string{"f": ">=2"}), onModrinth("b")).offers("b.jar.disabled", b2).
+		own("d.jar", meta("d", "g")).known("f.jar", meta("f"), onModrinth("f")).offers("f.jar", f2).own("g.jar", meta("g"))
+	f.in.Downloaded[b2.Files[0].SHA512] = requires("b", "2.0.0", nil)
+	f.in.Downloaded[f2.Files[0].SHA512] = requires("f", "2.0.0", map[string]string{"b": ">=2", "d": "*"})
+	p := f.plan(want(mods.ActionEnable, "b.jar.disabled"), want(mods.ActionRemove, "g.jar"))
+	if !reflect.DeepEqual(p.Off, []mods.Off{off("d.jar", "D", "G", mods.MissingDependency)}) || len(p.Enabled) != 1 || p.Broken != nil || p.Stale != nil {
+		t.Errorf("%+v", p)
+	}
+}
