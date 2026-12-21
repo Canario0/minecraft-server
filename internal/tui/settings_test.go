@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -1797,6 +1798,53 @@ func TestTextSettingTakesTyping(t *testing.T) {
 	r.keys("x", "down")
 	if got := r.m.settings.draft["motd"]; got != "El server de Pepex" || r.m.settings.focus == "motd" {
 		t.Errorf("↓: draft %q, focus %s", got, r.m.settings.focus)
+	}
+}
+
+// Every time of the catalog has steps for the arrows, all of them valid.
+func TestEveryDurationSteps(t *testing.T) {
+	t.Parallel()
+	for _, it := range settings.Catalog {
+		if it.Kind != settings.Duration {
+			continue
+		}
+		steps := durationSteps[it.Key]
+		if len(steps) < 3 {
+			t.Errorf("%s: steps %v", it.Key, steps)
+			continue
+		}
+		for i, step := range steps {
+			now := config.FormatDuration(step)
+			if err := it.Check(now, 0); err != nil {
+				t.Errorf("%s: %s: %v", it.Key, now, err)
+			}
+			if i == 0 {
+				continue
+			}
+			before := config.FormatDuration(steps[i-1])
+			if up, down := nextDuration(it.Key, before, 1), nextDuration(it.Key, now, -1); up != now || down != before {
+				t.Errorf("%s: from %s up to %q, from %s down to %q", it.Key, before, up, now, down)
+			}
+		}
+	}
+}
+
+func TestArrowsChangeTheTimesOfTheUpdates(t *testing.T) {
+	t.Parallel()
+	r := inSettings(t, newService(), "en", 100, 60)
+	r.m.settings.focus = "updates.start_timeout"
+	r.keys("right", "left")
+	r.shows("Undo an update if not started in", "the backup is put back")
+	for key, want := range map[string][2]string{"updates.check_every": {"24h", "12h"}, "updates.start_timeout": {"1h", "30m"}} {
+		r.m.settings.focus = key
+		r.keys("right")
+		if got := r.m.settings.draft[key]; got != want[0] {
+			t.Errorf("%s →: %q, want %q", key, got, want[0])
+		}
+		r.keys("left")
+		if got, ok := r.m.settings.draft[key]; ok && got != want[1] {
+			t.Errorf("%s ←: %q, want %q", key, got, want[1])
+		}
 	}
 }
 

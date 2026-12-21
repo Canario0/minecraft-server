@@ -56,6 +56,7 @@ type Item struct {
 	Max     int      // for Int
 	Restart bool     // Minecraft only takes it when it starts
 	Label   string   // i18n key of its name
+	Help    string   // i18n key of what it does, if its name is not enough
 	// Default is what Minecraft uses when server.properties does not have it, as
 	// before its first start.
 	Default string
@@ -78,7 +79,7 @@ var Catalog = []Item{
 	{Key: "updates.auto_hotfix", File: Config, Group: Updates, Kind: Bool},
 	{Key: "updates.check_every", File: Config, Group: Updates, Kind: Duration},
 	{Key: "updates.window", File: Config, Group: Updates, Kind: Text},
-	{Key: "updates.start_timeout", File: Config, Group: Updates, Kind: Duration},
+	{Key: "updates.start_timeout", File: Config, Group: Updates, Kind: Duration, Help: "settings.help.updates.start_timeout"},
 
 	{Key: "max-players", File: Properties, Group: Minecraft, Kind: Int, Min: 1, Max: 1000, Restart: true, Default: "20"},
 	// Turning it on also turns on enforce-whitelist, unless the person has asked for it otherwise: see instance.Companions.

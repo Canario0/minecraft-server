@@ -184,9 +184,8 @@ hotfix only if every mod has a version for it or with `--disable-missing`, which
 the ones that lack it. `--now` does not wait for the players. If the backup does not fit,
 `mcsctl backup free --update` makes room. `mcsctl status` says how many updates there are.
 
-The service does one thing at a time: what is asked for meanwhile is refused. During a
-backup, an update or an upgrade it also says around when that should end; during a restore,
-a setup or a deletion it cannot tell.
+The service does one thing at a time: what is asked for meanwhile is refused, and
+it also says around when that should end, when it can tell.
 
 ### Change the game version
 
@@ -379,7 +378,7 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `updates.auto_hotfix` | Apply game hotfixes by themselves | `false` | `true` or `false`; a hotfix is applied only if every mod has a version for it | |
 | `updates.check_every` | Look for updates every | `12h` | `0s` does not look by itself; otherwise at least `1h` | |
 | `updates.window` | Hours for updates by themselves | `04:00-06:00` | `HH:MM-HH:MM`, local time; it may cross midnight | |
-| `updates.start_timeout` | Time to start after an update | `30m` | `1m` to `24h` | |
+| `updates.start_timeout` | Undo an update if not started in | `30m` | `1m` to `24h`: how long Minecraft may take to start after an update or a change of version; if it takes longer, that counts as failed and the backup is put back | |
 | `ui.language` | Language | `auto` | `auto`, `en`, `es` | |
 | `ui.mouse` | Mouse | `true` | `true` or `false` | |
 
