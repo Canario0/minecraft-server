@@ -233,17 +233,12 @@ func (m *model) happened(e state.Event) string {
 		if name := api.SettingsFileName(e.Detail); name != "" {
 			return m.p.T(key, user, name)
 		}
-	case "backup":
+	case "backup", "update", "restore":
 		if e.User == "" { // the scheduled one
 			return m.p.T(key+"_auto", detail)
 		}
 		return m.p.T(key, user, detail)
-	case "update":
-		if e.User == "" { // the scheduled one
-			return m.p.T(key+"_auto", detail)
-		}
-		return m.p.T(key, user, detail)
-	case "backup_kept", "backup_deleted", "restore", "delete", "delete_undone", "upgrade":
+	case "backup_kept", "backup_deleted", "delete", "delete_undone", "upgrade":
 		return m.p.T(key, user, detail)
 	case "backup_failed":
 		return m.p.T(key)

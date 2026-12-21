@@ -19,19 +19,19 @@ import (
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
-// The phases of a change that failed (D3).
+// The phases of a change that failed.
 const (
 	changeRestoring = "restoring"
 	changeStuck     = "stuck"
 )
 
 const (
-	tailLines = 10  // of the log, to explain a failed start (D6)
+	tailLines = 10  // of the log, to explain a failed start
 	tailWidth = 300 // bytes of each
 )
 
 // rollback puts back the backup of c, a change that failed with why once its files were
-// replaced, without a backup before nor a typed version (D5). If it cannot, c is stuck
+// replaced, without a backup before nor a typed version. If it cannot, c is stuck
 // and the status says what to do by hand.
 func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(api.Progress)) (api.Progress, error) {
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
@@ -146,7 +146,7 @@ func (d *daemon) logTail(ctx context.Context, c state.Change, n int) []string {
 }
 
 // stuck says how to put back by hand the backup of c, a change that could not be undone:
-// with a restore, or else extracted into a new folder, never over the server (P23).
+// with a restore, or else extracted into a new folder, never over the server.
 func (d *daemon) stuck(c state.Change) i18n.Message {
 	dir, _ := d.backupFolder(false)
 	server := filepath.Clean(d.p.ServerDir)
@@ -156,10 +156,16 @@ func (d *daemon) stuck(c state.Change) i18n.Message {
 	}}
 }
 
-// changeWarnings say what to do with a change that is stuck.
-func (d *daemon) changeWarnings(saved state.State) []i18n.Message {
-	if c := saved.Change; c != nil && c.Phase == changeStuck {
+// changeWarnings say what to do with a change that is stuck, or that started, as Minecraft
+// runs and no operation goes on (idle), but could not be noted.
+func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool) []i18n.Message {
+	c := saved.Change
+	switch {
+	case c == nil:
+	case c.Phase == changeStuck:
 		return []i18n.Message{d.stuck(*c)}
+	case c.Phase == changeStarting && idle && phase == supervisor.Running:
+		return []i18n.Message{{Key: "update.not_noted", Args: []string{statePath(d.p)}}}
 	}
 	return nil
 }

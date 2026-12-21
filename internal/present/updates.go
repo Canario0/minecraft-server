@@ -121,6 +121,19 @@ func why(p *i18n.Printer, j state.Jar) string {
 	return j.Why // of a newer service
 }
 
+// Automatic says what the service applies by itself, or is empty if nothing.
+func Automatic(p *i18n.Printer, u api.Updates) string {
+	switch {
+	case u.AutoMods && u.AutoHotfix:
+		return p.T("cli.updates_auto_both")
+	case u.AutoMods:
+		return p.T("cli.updates_auto_mods")
+	case u.AutoHotfix:
+		return p.T("cli.updates_auto_hotfix")
+	}
+	return ""
+}
+
 // UpdatesFound says what the last look found, in short, or nothing if it found nothing.
 func UpdatesFound(p *i18n.Printer, u api.UpdatesBrief) []string {
 	var found []string

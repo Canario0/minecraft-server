@@ -23,6 +23,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/mods"
@@ -180,7 +181,7 @@ func (m *machine) setGame(game string, unstable bool) {
 }
 
 // Down is told by the list that has the installed version: a test version finds
-// itself among the test versions, and one that is not listed is warned as down (D12).
+// itself among the test versions, and one that is not listed is warned as down.
 func TestUpgradeDirection(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withUpdates(t)
@@ -245,7 +246,7 @@ func TestModsChannel(t *testing.T) {
 }
 
 // The rollback of a change needs the backup, its extraction and the downloads on one
-// disk (Review Focus 3).
+// disk.
 func TestChangeNeedsRoomForTheRollback(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -470,7 +471,7 @@ func TestApplyUpdatesLoader(t *testing.T) {
 	m.changed()
 }
 
-// Each point where a change can be cut is reached, in order (P1).
+// Each point where a change can be cut is reached, in order.
 func TestChangeCutPointsAreCalled(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -504,7 +505,7 @@ func TestChangeCutPointsAreCalled(t *testing.T) {
 	}
 }
 
-// A jar that its owner turned off is updated, and stays off (Review Focus 5).
+// A jar that its owner turned off is updated, and stays off.
 func TestDisabledStaysDisabled(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
@@ -517,7 +518,7 @@ func TestDisabledStaysDisabled(t *testing.T) {
 	m.changed()
 }
 
-// A backup that cannot be made leaves the server as it was, and running (spec §13).
+// A backup that cannot be made leaves the server as it was, and running.
 func TestBackupFailsChangesNothing(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1, easyauth2, luckperms)
@@ -592,7 +593,7 @@ func TestRestoreWaitsForAnUpdate(t *testing.T) {
 	<-done
 }
 
-// The game changes only to the hotfix that there is now (spec §13).
+// The game changes only to the hotfix that there is now.
 func TestUpdateHasNoGameOption(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withAllUpdates(t)
@@ -646,7 +647,7 @@ func TestStopDuringAChangeIsRefused(t *testing.T) {
 	m.changed()
 }
 
-// A hotfix that some mods lack turns them off, and remembers them (D7). Minecraft
+// A hotfix that some mods lack turns them off, and remembers them. Minecraft
 // starts on the world of before, and the save after confirming makes it the new one.
 func TestHotfixApplied(t *testing.T) {
 	t.Parallel()
@@ -674,6 +675,58 @@ func TestHotfixApplied(t *testing.T) {
 		t.Errorf("phase %s", st.Phase)
 	}
 	m.changed()
+}
+
+// A jar to turn off whose .disabled is there already is refused before anything stops.
+func TestNameToTurnOffIsTaken(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withAllUpdates(t)
+	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mods", "easyauth.jar.disabled"), []byte("mine"), 0o644))
+	before := m.mods()
+	_, err := r.apply(api.ApplyRequest{Game: "26.3.1", DisableMissing: true})
+	wantKey(t, err, "update.name_taken")
+	if got := m.mods(); !slices.Equal(got, before) || r.d.state.Get().Change != nil {
+		t.Errorf("mods %q", got)
+	}
+	if b := ids(r.backups()); len(b) != 0 {
+		t.Errorf("backups %q", b)
+	}
+}
+
+// Without its state file, a change that started is not noted: the status says it, and the
+// next start of the service keeps the change.
+func TestStartedChangeThatCannotBeNoted(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2)
+	m.o.findJava = onlyJava25
+	var full atomic.Bool
+	full.Store(true)
+	m.o.writeState = func(path string, data []byte, mode os.FileMode) error {
+		if full.Load() && bytes.Contains(data, []byte(`"confirmed"`)) {
+			return syscall.ENOSPC
+		}
+		return fsutil.WriteAtomic(path, data, mode)
+	}
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	if _, err := r.apply(api.ApplyRequest{}); err == nil {
+		t.Fatal("noted")
+	}
+	if st := r.status(); st.Phase != "running" || !slices.Contains(problemKeys(st.Warnings), "update.not_noted") {
+		t.Errorf("phase %s, warnings %+v", st.Phase, st.Warnings)
+	}
+	r.shutdown()
+	full.Store(false)
+	r = m.boot()
+	r.until("running")
+	eventually(t, "the change ends", func() bool { return r.d.state.Get().Change == nil })
+	if got := m.mods(); !slices.Equal(got, []string{"LiTh0002.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+	if st := r.status(); slices.Contains(problemKeys(st.Warnings), "update.not_noted") {
+		t.Errorf("warnings %+v", st.Warnings)
+	}
 }
 
 // A jar that a change turned off comes back as it is once it works again.
@@ -922,7 +975,7 @@ func (m *machine) manifest() instance.Manifest {
 	return man
 }
 
-// The game changes only to the version typed again, as it is (spec §13).
+// The game changes only to the version typed again, as it is.
 func TestUpgradeNeedsTheTypedVersion(t *testing.T) {
 	t.Parallel()
 	m, r := upgradable(t, "26.2")
@@ -959,7 +1012,7 @@ func inode(t *testing.T, path string) uint64 {
 	return fi.Sys().(*syscall.Stat_t).Ino
 }
 
-// Going down keeps the world and the loader that serves the version (D13).
+// Going down keeps the world and the loader that serves the version.
 func TestDowngradeKeepsTheWorld(t *testing.T) {
 	t.Parallel()
 	m, r := upgradable(t, "26.2")
@@ -1036,7 +1089,7 @@ func TestOldGameFilesGoAway(t *testing.T) {
 	m.changed()
 }
 
-// While a change starts, a start may take the owner's updates.start_timeout (P8).
+// While a change starts, a start may take the owner's updates.start_timeout.
 func TestStartTimeoutOfAChange(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -1056,7 +1109,7 @@ func TestStartTimeoutOfAChange(t *testing.T) {
 	}
 }
 
-// Two settles at once save the world once (P19).
+// Two settles at once save the world once.
 func TestSettleChangeOnce(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

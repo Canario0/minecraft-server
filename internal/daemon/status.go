@@ -38,7 +38,7 @@ func (d *daemon) Status(players bool) api.Status {
 	problem, last := d.backupsNow()
 	st.Warnings, st.LastBackup = append(st.Warnings, problem...), last
 	st.Warnings = append(st.Warnings, d.restoreWarnings(snap)...)
-	st.Warnings = append(st.Warnings, d.changeWarnings(saved)...)
+	st.Warnings = append(st.Warnings, d.changeWarnings(saved, snap.Phase, op == nil)...)
 	if f := saved.AutomaticFailed; f != nil {
 		st.Warnings = append(st.Warnings, i18n.Message{Key: "backup.automatic_failed", Args: []string{i18n.Embed(f.Reason...)}})
 	}

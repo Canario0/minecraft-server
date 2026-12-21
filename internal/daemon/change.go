@@ -80,7 +80,7 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 			return job, plan, nil, err
 		}
 		down := loader.Older(m.GameVersion, to, offered)
-		plan.Down = down || !slices.Contains(offered, m.GameVersion) // D12: from an unlisted one, warned all the same
+		plan.Down = down || !slices.Contains(offered, m.GameVersion) // from an unlisted one, warned all the same
 		r, err := d.o.loaders.ResolveChange(ctx, l, m, to, channel(unstable), down)
 		if err != nil {
 			return job, plan, nil, err
@@ -184,6 +184,9 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 	if err := d.unchangeable(job); err != nil {
 		problems = append(problems, err)
 	}
+	if err := d.offNamesFree(job); err != nil {
+		problems = append(problems, err)
+	}
 	return job, plan, problems, nil
 }
 
@@ -253,6 +256,21 @@ func (d *daemon) unchangeable(job changeJob) error {
 	return nil
 }
 
+// offNamesFree fails if a jar cannot be turned off because its .disabled will be there:
+// the move would fail after the stop.
+func (d *daemon) offNamesFree(job changeJob) error {
+	for _, o := range job.mods.Off {
+		name := o.File + ".disabled"
+		written := slices.ContainsFunc(job.mods.Updates, func(u mods.Update) bool { return u.Disabled && u.To.Name+".disabled" == name })
+		aside := slices.ContainsFunc(job.mods.Updates, func(u mods.Update) bool { return u.Jar == name && u.To.Name != "" })
+		_, err := os.Lstat(filepath.Join(d.p.ServerDir, job.addons, name))
+		if written || err == nil && !aside {
+			return api.Fail(http.StatusConflict, "update.name_taken", o.File, name)
+		}
+	}
+	return nil
+}
+
 // combination tells one set of game, loader build and active mods from another: the
 // SHA-256 of them, the mods as sorted pairs of project and version, or the SHA-512 of a
 // jar that stays as it is.
@@ -294,7 +312,7 @@ func (d *daemon) changePlan(ctx context.Context, kind, to string, anyHotfix, uns
 	return plan, nil
 }
 
-// The phases of state.Change, each noted before it begins (D3).
+// The phases of state.Change, each noted before it begins.
 const (
 	changePreparing = "preparing"
 	changeReplacing = "replacing"
@@ -302,7 +320,7 @@ const (
 	changeConfirmed = "confirmed"
 )
 
-// changeWork is where a change downloads, installs and sets aside, on the server disk (D2).
+// changeWork is where a change downloads, installs and sets aside, on the server disk.
 func (d *daemon) changeWork(id string) string { return filepath.Join(d.restoreWork(), "change-"+id) }
 
 // ApplyUpdates goes on if the client leaves. It changes nothing unless every check passes.
@@ -366,8 +384,8 @@ func (d *daemon) worldFrom() string {
 	return ""
 }
 
-// change follows §5.3 and D3: each phase is noted before it begins, so that a cut is
-// finished or undone. Until the files are replaced nothing has changed, and what ran runs
+// change notes each phase before it begins, so that a cut is finished or undone.
+// Until the files are replaced nothing has changed, and what ran runs
 // again; a failure from then on leaves the Change to be rolled back.
 func (d *daemon) change(op *operation, job changeJob, user string, now bool, emit func(api.Progress)) (api.Progress, error) {
 	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
@@ -455,7 +473,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 }
 
 // confirmChange notes that c started, in the history too: it is never undone from then
-// on (D4). op is the change, or nil when the service finishes one that it found.
+// on. op is the change, or nil when the service finishes one that it found.
 func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 	c.Phase = changeConfirmed
 	e := d.event(d.o.now(), c.User, c.Kind, c.Backup)
@@ -681,7 +699,7 @@ func byChange(list []string, p mods.Plan) []string {
 	return list
 }
 
-// logMark tells latest.log as it is now from one that takes its place (P6); zero if
+// logMark tells latest.log as it is now from one that takes its place; zero if
 // there is none.
 func logMark(server string) state.LogMark {
 	fi, err := os.Lstat(filepath.Join(server, "logs", "latest.log"))
@@ -696,7 +714,7 @@ func logMark(server string) state.LogMark {
 }
 
 // settleChange saves the world of a confirmed change, then forgets the change and its
-// work (D4), once however many ask. It needs Minecraft
+// work, once however many ask. It needs Minecraft
 // running: if it does not save, the change stays confirmed, to be settled at its next
 // start or before the next change.
 func (d *daemon) settleChange() {

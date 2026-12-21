@@ -72,7 +72,7 @@ func (a *app) showUpdates(u api.Updates) {
 	} else if !u.Checked.IsZero() && len(u.Problem) == 0 {
 		a.say("cli.updates_none")
 	}
-	if auto := a.automatic(u); auto != "" {
+	if auto := present.Automatic(a.text, u); auto != "" {
 		a.line(a.text.T("cli.updates_auto", u.Window, auto))
 	} else {
 		a.say("cli.updates_manual")
@@ -83,19 +83,6 @@ func (a *app) showUpdates(u api.Updates) {
 	if !u.Next.IsZero() {
 		a.line(a.text.T("cli.updates_next", when(u.Next)))
 	}
-}
-
-// automatic says what the service applies by itself, or is empty if nothing.
-func (a *app) automatic(u api.Updates) string {
-	switch {
-	case u.AutoMods && u.AutoHotfix:
-		return a.text.T("cli.updates_auto_both")
-	case u.AutoMods:
-		return a.text.T("cli.updates_auto_mods")
-	case u.AutoHotfix:
-		return a.text.T("cli.updates_auto_hotfix")
-	}
-	return ""
 }
 
 // foundLines says each update found, and whether there was any.

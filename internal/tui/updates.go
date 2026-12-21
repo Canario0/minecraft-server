@@ -297,7 +297,7 @@ func (s *updatesScreen) lines(m *model, w int) (b block) {
 		m.marked(&b, m.look.green.Render("✓"), m.p.T("cli.updates_none"), w)
 	}
 	gap()
-	if auto := m.automatic(u); auto != "" {
+	if auto := present.Automatic(m.p, u); auto != "" {
 		m.marked(&b, " ", m.p.T("cli.updates_auto", plain(u.Window), auto), w)
 	}
 	for _, h := range u.Held {
@@ -307,19 +307,6 @@ func (s *updatesScreen) lines(m *model, w int) (b block) {
 		m.marked(&b, " ", m.p.T("cli.updates_next", m.whenAt(u.Next)), w)
 	}
 	return b
-}
-
-// automatic says what the service applies by itself, or is empty if nothing.
-func (m *model) automatic(u api.Updates) string {
-	switch {
-	case u.AutoMods && u.AutoHotfix:
-		return m.p.T("cli.updates_auto_both")
-	case u.AutoMods:
-		return m.p.T("cli.updates_auto_mods")
-	case u.AutoHotfix:
-		return m.p.T("cli.updates_auto_hotfix")
-	}
-	return ""
 }
 
 // gameChange is an update, or a change of the game to version, as it is asked for.
