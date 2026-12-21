@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1012,42 +1011,45 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 	h.mode.Store("flood-until-told")
 	_, cancel := h.Subscribe() // never read
 	defer cancel()
-	// The least of three looks: the flood goes on, so one can count what is garbage already.
 	inUse := func() int64 {
-		least := int64(math.MaxInt64)
-		for range 3 {
-			var m runtime.MemStats
-			runtime.GC()
-			runtime.ReadMemStats(&m)
-			least = min(least, int64(m.HeapInuse+m.StackInuse))
-		}
-		return least
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapInuse + m.StackInuse)
 	}
 	before := inUse()
+	// kept fails if what is in use stays above before. A collection does not free what is
+	// allocated while it lasts, so Minecraft must be paused or over: then only what is kept stays.
+	kept := func(line int) {
+		grown := inUse() - before
+		for end := time.Now().Add(patience); grown > 5<<20; grown = inUse() - before {
+			if time.Now().After(end) {
+				t.Fatalf("grew %d bytes by line %d", grown, line)
+			}
+		}
+	}
 	lines, stopReading := h.Subscribe()
 	defer stopReading()
 	h.running()
 	// A sample each 10,000 lines of the flood, by their number: this reader misses most
 	// of them, and that must not matter.
-	var most int64
-	timeout := time.After(patience)
 	for next := 1; next <= 100_000; {
 		select {
 		case l := <-lines:
 			var n int
 			if _, err := fmt.Sscanf(l, "[00:00:00] [Server thread/INFO]: flood %d", &n); err == nil && n >= next {
-				most = max(most, inUse()-before)
+				must(t, syscall.Kill(h.pid(), syscall.SIGSTOP))
+				kept(n)
+				must(t, syscall.Kill(h.pid(), syscall.SIGCONT))
 				next = n + 10_000
 			}
-		case <-timeout:
+		case <-time.After(patience):
 			t.Fatal("the flood does not get to this reader")
 		}
 	}
 	must(t, os.WriteFile(filepath.Join(h.dir, "flood.stop"), nil, 0o644))
 	must(t, h.Stop(t.Context())) // it reads the console once the flood is over
-	if most = max(most, inUse()-before); most > 5<<20 {
-		t.Errorf("grew %d bytes", most)
-	}
+	kept(100_000)
 }
 
 func TestSubscribersMissNothingIfTheyRead(t *testing.T) {
