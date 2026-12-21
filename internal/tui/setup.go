@@ -1186,7 +1186,7 @@ func (t *testWarning) sheet(m *model) sheet {
 		text: []para{{text: m.p.T("tui.setup.test_warning")}, {}},
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-			{label: m.p.T("tui.setup.test_yes"), press: func(m *model) tea.Cmd {
+			{label: m.p.T("tui.setup.test_yes"), loses: true, press: func(m *model) tea.Cmd {
 				m.close()
 				o := m.ob
 				k := t.key

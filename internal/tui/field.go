@@ -45,11 +45,16 @@ func (f *textField) take(msg tea.Msg) (cmd tea.Cmd) {
 	return cmd
 }
 
-// fitTo makes the field w wide, and returns what is seen of it.
+// fitTo makes the field w wide, and returns what is seen of it: without the padding of the
+// widget, but with the spaces at the end of the text up to the cursor.
 func (f *textField) fitTo(w int) string {
 	f.SetWidth(w)
 	f.Model, _ = f.Update(nil) // so that it looks at the width
-	return strings.TrimRight(f.View(), " ")
+	text := strings.TrimRight(f.View(), " ")
+	if c := f.Cursor(); c != nil {
+		text += strings.Repeat(" ", max(0, c.X-width(text)))
+	}
+	return text
 }
 
 // marked shows the selection in row, where value begins at x. In a row that is reversed

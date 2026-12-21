@@ -628,7 +628,7 @@ func (r *opRun) sheet(m *model) sheet {
 	s.text = append(s.text, m.paras(m.describe(op))...)
 	s.text = append(s.text, para{})
 	if op.Cancellable && !r.cancelling {
-		s.buttons = append(s.buttons, button{label: m.p.T("tui.button.cancel"), press: r.cancel})
+		s.buttons = append(s.buttons, button{label: m.p.T("tui.button.cancel"), loses: true, press: r.cancel})
 	} else {
 		s.foot = m.p.T("tui.follow.hidden")
 	}
@@ -753,7 +753,7 @@ func (d deleteAsk) sheet(m *model) sheet {
 		text: []para{{text: m.p.T("tui.backups.delete_info", m.whenAt(info.Created), m.p.Bytes(info.Size))}, {}},
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-			{label: m.p.T("tui.backups.delete_yes"), press: func(m *model) tea.Cmd {
+			{label: m.p.T("tui.backups.delete_yes"), loses: true, press: func(m *model) tea.Cmd {
 				m.close()
 				return m.backups.remove(m, d.id)
 			}},
@@ -793,7 +793,7 @@ func (d freeAsk) sheet(m *model) sheet {
 	s.text = append(s.text, para{})
 	s.buttons = []button{
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-		{label: m.p.T("tui.backups.delete_yes"), press: func(m *model) tea.Cmd {
+		{label: m.p.T("tui.backups.delete_yes"), loses: true, press: func(m *model) tea.Cmd {
 			m.close()
 			return m.backups.makeRoom(m, d.offer, d.then)
 		}},

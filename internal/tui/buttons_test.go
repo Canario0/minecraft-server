@@ -2,13 +2,20 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
 const ms = time.Millisecond
@@ -129,9 +136,8 @@ func TestClicksTooSoonDoNotWaitAgain(t *testing.T) {
 	t.Parallel()
 	for _, gap := range []time.Duration{100 * ms, 200 * ms, 400 * ms, 650 * ms} {
 		r, pressed := twoAsks(t, true)
+		r.click("Neither")
 		x, y := r.find("This one")
-		r.down(x, y)
-		r.up(x, y)
 		since := time.Duration(0)
 		for len(*pressed) == 0 && since < 3*time.Second {
 			r.pass(gap)
@@ -181,8 +187,8 @@ func TestSaveTheChangesWithTheMouse(t *testing.T) {
 						r.click(label)
 						clicks++
 					}
-					if clicks > 2 {
-						t.Errorf("%d clicks", clicks)
+					if most := int((r.m.t.answer + gap - 1) / gap); clicks > most {
+						t.Errorf("%d clicks, want at most %d", clicks, most)
 					}
 					r.until("gone", func() bool { return r.m.screen == summary && len(r.m.settings.draft) == 0 })
 					if saved := s.batches() == 1; saved != (label == words.save) {
@@ -236,7 +242,7 @@ func TestSpacePressesInAPopup(t *testing.T) {
 			for range i {
 				r.keys("right")
 			}
-			r.pass(150 * ms)
+			r.pass(r.m.t.answer)
 			r.keys("space")
 			if r.m.popup != nil {
 				t.Fatalf("%s, %s: not pressed\n%s", lang, label, r.text())
@@ -391,8 +397,8 @@ func TestSelectAll(t *testing.T) {
 				if name != "a setting, not being written" {
 					before := r.m.View()
 					r.keys("ctrl+a")
-					if after := r.m.View(); after.Content == before.Content || ansi.Strip(after.Content) != ansi.Strip(before.Content) {
-						t.Errorf("%s: it is not shown as selected\n%s", where, ansi.Strip(after.Content))
+					if after := r.m.View(); ansi.Strip(after.Content) != ansi.Strip(before.Content) || r.inField() != had {
+						t.Errorf("%s: %q is shown as selected, want %q\n%s", where, r.inField(), had, ansi.Strip(after.Content))
 					}
 				}
 			}
@@ -499,5 +505,326 @@ func TestBarSaysSelectAll(t *testing.T) {
 		if got := r.m.settings.edit.input.Value(); got != "x" {
 			t.Errorf("%s: a click on it leaves %q", lang, got)
 		}
+	}
+}
+
+// inField is what the screen marks as selected in the row of the cursor: what is reversed there, or, in a
+// field that is reversed because it has the focus, what is not.
+func (r *rig) inField() string {
+	page := r.m.page()
+	if page.cursor == nil {
+		return ""
+	}
+	canvas := lipgloss.NewCanvas(r.m.width, 1)
+	canvas.Compose(lipgloss.NewLayer(page.rows[page.cursor.Y]))
+	marked := func(x int) bool { return canvas.CellAt(x, 0).Style.Attrs&uv.AttrReverse != 0 }
+	item := page.cursor.X < r.m.width && marked(page.cursor.X) // the end of the field
+	text := ""
+	for x := page.cursor.X - 1; x >= 0; x-- {
+		c := canvas.CellAt(x, 0)
+		if c.Width == 0 { // the rest of a wide one
+			continue
+		}
+		if marked(x) == item {
+			break
+		}
+		text = c.Content + text
+	}
+	return text
+}
+
+// What is selected is all that is seen of the text: also its spaces at the ends, wide
+// characters, and the end of one that does not fit.
+func TestWhatIsSelected(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{" ", "   ", " two ends  ", "日本語 servidor", "ñandú é", strings.Repeat("0123456789 ", 12) + "end"} {
+		for _, size := range [][2]int{{80, 24}, {40, 10}} {
+			for name, r := range map[string]*rig{
+				"setting": inSettings(t, newService(), "en", size[0], size[1]),
+				"filter":  newRigOn(t, newService(), "en", size[0], size[1], console),
+			} {
+				if name == "filter" {
+					r.keys("ctrl+f")
+				} else {
+					r.toSetting("motd")
+					r.keys("ctrl+a", "backspace")
+				}
+				r.send(tea.PasteMsg{Content: text})
+				r.keys("ctrl+a")
+				if got := r.inField(); got != text && (len(text) < 100 && size[0] > 40 || len(got) < 5 || !strings.HasSuffix(text, got)) {
+					t.Errorf("%s %v: %q is shown as selected of %q\n%s", name, size, got, text, r.text())
+				}
+				if r.keys("left"); r.inField() == text {
+					t.Errorf("%s %v: %q is still shown as selected", name, size, text)
+				}
+			}
+		}
+	}
+}
+
+// The filter does not keep its text selected when it is left for another tab.
+func TestFilterIsLeftWithItsSelection(t *testing.T) {
+	t.Parallel()
+	for name, leave := range map[string]func(r *rig){
+		"mouse":     func(r *rig) { r.click(" Settings "); r.click(" 2 Console ") },
+		"keys":      func(r *rig) { r.keys("shift+tab", "tab") },
+		"scrolling": func(r *rig) { r.keys("pgup") },
+	} {
+		r := newRigOn(t, newService(), "en", 100, 24, console)
+		r.keys("ctrl+f")
+		r.types("line")
+		r.keys("ctrl+a")
+		leave(r)
+		r.keys("s")
+		if got := r.m.console.filter.Value(); got != "lines" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// A Space that is written is not lost because Enter has just closed a pop-up over the line.
+func TestSpaceIsTextInTheConsole(t *testing.T) {
+	t.Parallel()
+	r := newRigOn(t, newService(), "en", 80, 24, console)
+	r.until("a status", r.m.online)
+	r.keys("ctrl+s")
+	r.pass(time.Second)
+	r.keys("enter")
+	if r.m.popup != nil {
+		t.Fatal("it is open")
+	}
+	r.types(" say hi")
+	if got := r.m.console.input.Value(); got != " say hi" {
+		t.Errorf("%q", got)
+	}
+}
+
+// insists clicks on a cell that does not move until done, at most 20 times.
+func (r *rig) insists(x, y int, gap time.Duration, done func() bool) (clicks int) {
+	for clicks < 20 && !done() {
+		r.pass(gap)
+		r.down(x, y)
+		r.up(x, y)
+		clicks++
+	}
+	return clicks
+}
+
+var insisting = []time.Duration{100 * ms, 200 * ms, 250 * ms, 300 * ms, 450 * ms, 650 * ms}
+
+// The clicks that go on where the one that opened a pop-up was do not press what loses
+// something in it, until there is a pause: the old backups stay.
+func TestInsistingDoesNotDeleteBackups(t *testing.T) {
+	t.Parallel()
+	// insist opens the question from a place of the button that offers it, and goes on
+	// clicking there. It is not ok if the button that deletes is not under the pointer.
+	insist := func(lang string, size [2]int, n int, dir string, right bool, gap time.Duration) (ok bool) {
+		s := newService()
+		s.backs().items = someBackups(n, backup.Automatic)
+		offer := &api.FreeOffer{Bytes: 1 << 30}
+		for _, i := range s.backs().items {
+			offer.IDs = append(offer.IDs, i.ID)
+		}
+		r := newRig(t, s, lang, size[0], size[1])
+		r.until("a status", r.m.online)
+		why := msg("backup.no_space", dir, i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))
+		r.act(func(m *model) tea.Cmd {
+			return m.open(&blocked{title: "Restore backup", problems: []i18n.Message{why}, free: offer})
+		})
+		r.pass(time.Second)
+		page := r.m.page()
+		i := slices.IndexFunc(page.zones, func(z zone) bool { return z.do == pressButton && z.button == 1 })
+		if i < 0 {
+			return false // it does not fit
+		}
+		x, y := page.zones[i].x0+2, page.zones[i].y
+		if right {
+			x = page.zones[i].x1() - 2
+		}
+		r.down(x, y)
+		r.up(x, y)
+		page = r.m.page()
+		if z := page.at(x, y); z.do != pressButton || z.button != 1 {
+			return false
+		}
+		clicks := r.insists(x, y, gap, func() bool { return r.m.popup == nil })
+		where := fmt.Sprintf("%s %v, %d backups, each %v", lang, size, n, gap)
+		switch gone := r.m.popup == nil; {
+		case gone && gap < r.m.t.answer:
+			t.Errorf("%s: deleted at click %d", where, clicks+1)
+		case !gone && gap >= r.m.t.answer:
+			t.Errorf("%s: never answered", where)
+		case gone:
+			r.until("deleted", func() bool { return len(s.freedBackups()) > 0 })
+		}
+		return true
+	}
+	places := map[[2]int]int{}
+	for _, lang := range []string{"en", "es"} {
+		for _, size := range [][2]int{{80, 24}, {100, 30}, {60, 18}, {40, 16}, {30, 20}} {
+			for _, dir := range []string{"/b", "/var/lib/mcsctl/backups"} { // the rows of the first one
+				for n := range 6 {
+					for _, right := range []bool{false, true} {
+						if !insist(lang, size, n+1, dir, right, 800*ms) {
+							continue
+						}
+						places[size]++
+						for _, gap := range insisting {
+							insist(lang, size, n+1, dir, right, gap)
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(places) < 4 {
+		t.Errorf("only under the pointer at %v", places)
+	}
+}
+
+// Whoever insists on Save does not open the server to anybody without a pause, and is
+// answered after it.
+func TestInsistingDoesNotOpenTheServer(t *testing.T) {
+	t.Parallel()
+	for lang, words := range draftWords {
+		under := 0 // of the places of Save, those where what opens the server comes
+		for _, size := range [][2]int{{80, 24}, {60, 18}, {40, 24}, {40, 16}} {
+			for _, dx := range []int{0, 3, 6} {
+				for _, gap := range append([]time.Duration{750 * ms}, insisting...) {
+					where := fmt.Sprintf("%s %v +%d, each %v", lang, size, dx, gap)
+					s := newService()
+					r := inSettings(t, s, lang, size[0], size[1])
+					r.toSetting("online-mode")
+					r.keys("space")
+					r.keys("shift+tab")
+					r.act(func(m *model) tea.Cmd { return m.leaveFor(summary) })
+					r.shows(words.title)
+					r.pass(time.Second)
+					x, y := r.find(words.save)
+					x += dx
+					r.down(x, y)
+					r.up(x, y)
+					if _, ok := r.m.popup.dialog.(opening); !ok {
+						t.Fatalf("%s: %T", where, r.m.popup.dialog)
+					}
+					page := r.m.page()
+					if z := page.at(x, y); z.do != pressButton || z.button != 1 {
+						continue
+					}
+					under++
+					clicks := r.insists(x, y, gap, func() bool { return r.m.popup == nil })
+					if gap < r.m.t.answer {
+						if r.m.popup == nil {
+							t.Fatalf("%s: opened at click %d", where, clicks+1)
+						}
+						if !strings.Contains(r.text(), map[string]string{"en": "Too soon", "es": "Demasiado pronto"}[lang]) {
+							t.Errorf("%s: it does not say why\n%s", where, r.text())
+						}
+						r.pass(r.m.t.answer)
+						r.down(x, y)
+						r.up(x, y)
+					} else if clicks > 1 {
+						t.Errorf("%s: %d clicks", where, clicks)
+					}
+					r.until("saved", func() bool { return r.m.popup == nil && s.batches() == 1 })
+				}
+			}
+		}
+		if under < len(insisting)+1 {
+			t.Errorf("%s: only %d under the pointer", lang, under)
+		}
+	}
+}
+
+// What loses or opens something has the whole wait, also when the person opens it.
+func TestWhatLosesSomethingWaits(t *testing.T) {
+	t.Parallel()
+	for name, d := range map[string]func(r *rig) dialog{
+		"old backups": func(r *rig) dialog { return freeAsk{offer: &api.FreeOffer{IDs: []string{"a"}, Bytes: 1 << 20}} },
+		"a backup":    func(r *rig) dialog { return deleteAsk{r.m.backups.rows[0].ID} },
+		"opening": func(r *rig) dialog {
+			r.m.settings.draft["online-mode"] = "false"
+			return opening{keys: []string{"online-mode"}}
+		},
+		"a draft": func(r *rig) dialog {
+			r.m.settings.draft["difficulty"] = "hard"
+			return unsavedChanges{func(*model) tea.Cmd { return nil }}
+		},
+	} {
+		s := newService()
+		typical(s)
+		r := inBackups(t, s, "en", 80, 24)
+		var d2 dialog = d(r)
+		r.act(func(m *model) tea.Cmd {
+			return m.open(&ask{id: "first", chosen: func(m *model, _ string) tea.Cmd { return m.open(d2) }})
+		})
+		r.pass(time.Second)
+		r.keys("enter")
+		p := r.m.popup
+		r.pass(150 * ms)
+		r.keys("right", "right")
+		r.pass(500 * ms)
+		r.keys("enter")
+		if r.m.popup != p {
+			t.Errorf("%s: answered after 650 ms", name)
+		}
+	}
+}
+
+// Nothing moves when it says that something was pressed too soon, nor when it stops.
+func TestTooSoonMovesNothing(t *testing.T) {
+	t.Parallel()
+	open := map[string]func(r *rig) dialog{
+		"unsaved": func(r *rig) dialog {
+			r.m.settings.draft["difficulty"] = "hard"
+			return unsavedChanges{func(*model) tea.Cmd { return nil }}
+		},
+		"menu":        func(*rig) dialog { return menu{} },
+		"stop":        func(r *rig) dialog { return newConfirm(r.m, "stop") },
+		"backup":      func(r *rig) dialog { return backupMenu{r.m.backups.rows[0].ID} },
+		"delete":      func(r *rig) dialog { return deleteAsk{r.m.backups.rows[0].ID} },
+		"old backups": func(r *rig) dialog { return freeAsk{offer: &api.FreeOffer{IDs: []string{"a", "b"}, Bytes: 1 << 20}} },
+		"versions":    func(*rig) dialog { return &versionPick{versions: []string{"26.2", "26.1"}} },
+		"following":   func(*rig) dialog { return &opRun{kind: "backup", id: "x"} },
+		"a word":      func(*rig) dialog { return &deleteDialog{plan: api.DeletePlan{Dir: "/m", Backups: "/b"}} },
+	}
+	seen := 0
+	for name, d := range open {
+		for lang, early := range map[string]string{"en": "Too soon", "es": "Demasiado pron"} {
+			for _, size := range [][2]int{{100, 30}, {80, 24}, {60, 18}, {40, 24}, {40, 16}, {40, 12}, {40, 11}, {40, 10}, {30, 20}, {30, 12}, {20, 24}} {
+				s := newService()
+				typical(s)
+				r := newRig(t, s, lang, size[0], size[1])
+				r.until("a status", r.m.online)
+				r.keys("3")
+				r.until("the backups", func() bool { return r.m.backups.loaded })
+				r.until("the players", func() bool { return r.m.players.answered && !r.m.players.asking })
+				r.act(func(m *model) tea.Cmd { return m.open(d(r)) })
+				before := r.m.page().zones
+				i := slices.IndexFunc(before, func(z zone) bool { return z.do == pressButton })
+				if i < 0 {
+					continue // it does not fit
+				}
+				seen++
+				text := r.text()
+				r.pass(100 * ms)
+				r.down(before[i].x0+1, before[i].y)
+				where := fmt.Sprintf("%s %s %v", name, lang, size)
+				if !strings.Contains(r.text(), early[:8]) {
+					t.Errorf("%s: it does not say it\n%s", where, r.text())
+				}
+				if after := r.m.page().zones; !slices.Equal(after, before) {
+					t.Errorf("%s: it moves\n%s\n%s", where, text, r.text())
+				}
+				r.fits(size[0], size[1])
+				r.pass(time.Second)
+				if after := r.m.page().zones; !slices.Equal(after, before) || strings.Contains(r.text(), early[:8]) {
+					t.Errorf("%s: it moves back, or still says it", where)
+				}
+			}
+		}
+	}
+	if seen < 120 {
+		t.Errorf("only %d seen", seen)
 	}
 }

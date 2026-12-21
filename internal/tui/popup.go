@@ -83,9 +83,13 @@ func (s *sheet) stops() (all []int) {
 
 type button struct {
 	label  string
-	danger bool
+	danger bool // it acts on the server: in red
+	loses  bool // it is not red, but it loses something, or lets in what could do harm
 	press  func(*model) tea.Cmd
 }
+
+// grave is whether it has to be read before it is pressed.
+func (b button) grave() bool { return b.danger || b.loses }
 
 // popup is a box over everything else, which meanwhile gets no keys and no clicks.
 type popup struct {
@@ -102,8 +106,8 @@ type popup struct {
 	// opened it does not count. Any other key ends that.
 	opener  string
 	opened  time.Time
-	early   bool // somebody has pressed too soon, and is told so until then
-	players bool // its sheet says who is playing
+	early   time.Time // until when somebody who has pressed too soon is told so
+	players bool      // its sheet says who is playing
 	// text is until when Tab can be a part of something that is being written or pasted.
 	text time.Time
 	// What is written in the field of its sheet, if it has one, and whether the red button
@@ -166,7 +170,7 @@ func (m *model) keepPopup() tea.Cmd {
 	if id == p.shown {
 		return nil
 	}
-	p.shown, p.early = id, false
+	p.shown, p.early = id, time.Time{}
 	p.typed(m.now(), m.pause(s))
 	p.opener, p.opened = m.hand.key, m.now().Add(m.t.answer)
 	p.turn++
@@ -178,11 +182,11 @@ func (m *model) keepPopup() tea.Cmd {
 }
 
 // pause is how long a sheet that has just come waits. One that comes by itself, or that has
-// a red button, waits until the person can have read it. In any other that the person has
+// a grave button, waits until the person can have read it. In any other that the person has
 // opened, only what opened it can still be going on: the double click, if it was one.
 func (m *model) pause(s sheet) time.Duration {
 	switch {
-	case m.hand == hand{}, slices.ContainsFunc(s.buttons, func(b button) bool { return b.danger }):
+	case m.hand == hand{}, slices.ContainsFunc(s.buttons, button.grave):
 		return m.t.answer
 	case m.hand.mouse:
 		return m.t.click
@@ -202,6 +206,36 @@ func (m *model) expired(msg popupMsg) {
 func (m *model) tooSoon() bool {
 	p, now := m.popup, m.now()
 	return now.Before(p.from) || p.opener != "" && p.opener == m.hand.key && now.Before(p.opened)
+}
+
+// clicks are those made on one place, one after another without a pause as long as
+// t.answer: who makes them has not read what came under the pointer meanwhile.
+type clicks struct {
+	x, y int
+	last time.Time
+	// The pop-up that there was at the first one, and which of its sheets.
+	popup *popup
+	turn  int
+}
+
+// clicked takes note of a click. A hand that clicks again moves a little.
+func (m *model) clicked(x, y int) {
+	c, now := &m.clicks, m.now()
+	near := max(x-c.x, c.x-x) <= 2 && max(y-c.y, c.y-y) <= 1
+	if !near || now.Sub(c.last) >= m.t.answer {
+		*c = clicks{popup: m.popup}
+		if m.popup != nil {
+			c.turn = m.popup.turn
+		}
+	}
+	c.x, c.y, c.last = x, y, now
+}
+
+// insisting reports whether a click on z only goes on with those that began before what
+// the pop-up shows, on a button that has to be read first.
+func (m *model) insisting(z zone) bool {
+	p, c := m.popup, m.clicks
+	return z.do == pressButton && p.dialog.sheet(m).buttons[z.button].grave() && (c.popup != p || c.turn != p.turn)
 }
 
 // wait makes the next key or click wait again.
@@ -257,14 +291,19 @@ func (p *popup) write(k tea.KeyPressMsg) bool {
 	return true
 }
 
-// refuse is for what was pressed too soon.
+// refuse is for what was pressed too soon: a key makes it wait again.
 func (m *model) refuse() tea.Cmd {
 	p := m.popup
 	if m.hand.key != "" {
 		p.wait(m.now(), m.t.answer)
 	}
-	p.early = true
-	return tea.Tick(p.from.Sub(m.now()), func(time.Time) tea.Msg { return popupMsg{} }) // only to draw it again
+	return m.tooEarly(p.from)
+}
+
+// tooEarly says that something was pressed too soon, until then.
+func (m *model) tooEarly(until time.Time) tea.Cmd {
+	m.popup.early = until
+	return tea.Tick(until.Sub(m.now()), func(time.Time) tea.Msg { return popupMsg{} }) // only to draw it again
 }
 
 func (m *model) popupPressed(k tea.KeyPressMsg) tea.Cmd {
@@ -314,7 +353,7 @@ func (m *model) popupDo(a action) tea.Cmd {
 		s.box().toggle()
 		cmd := m.keepPopup() // now, as other buttons take the focus from the box
 		p.focus = onBox
-		p.early = false
+		p.early = time.Time{}
 		p.wait(m.now(), m.t.settle)
 		return cmd
 	case pressFocused:
@@ -335,7 +374,7 @@ func (m *model) popupDo(a action) tea.Cmd {
 		m.close()
 		return nil
 	}
-	p.early = false
+	p.early = time.Time{}
 	p.wait(m.now(), m.t.settle)
 	return nil
 }
@@ -452,9 +491,9 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 			return b, false
 		}
 		in.place(buttons, 0)
-		if foot := m.foot(s, inside); foot != "" && less < keys {
+		if s.foot != "" && less < keys {
 			gap()
-			in.add(m.look.dim.Render(foot))
+			in.add(m.look.dim.Render(fit(s.foot, inside)))
 		}
 		if less < spaces {
 			in.rows = append([]string{""}, in.rows...)
@@ -592,14 +631,6 @@ func underline(x, y int) *tea.Cursor {
 	return c
 }
 
-// foot is what the pop-up says under its buttons, if anything: its keys are in the bar.
-func (m *model) foot(s sheet, w int) string {
-	if m.popup.early && m.tooSoon() {
-		return fit(m.p.T("tui.popup.early"), w)
-	}
-	return fit(s.foot, w)
-}
-
 // popupHints are the keys of the bar while there is a pop-up: its own, and none of what
 // is under it. The arrows go as its buttons do: across, or up and down.
 func (m *model) popupHints() []hint {
@@ -635,7 +666,8 @@ func (m *model) popupHints() []hint {
 	return append(hints, popupKeys.hint(closePopup, closes), popupKeys.hint(toggleMouse, m.mouseLabel()))
 }
 
-// popupFrame draws the box around b.
+// popupFrame draws the box around b. What was pressed too soon is said in its lower edge,
+// which is always there: a row for it would move the buttons.
 func (m *model) popupFrame(s sheet, b block, w, side int) (out block) {
 	line := m.look.green
 	if s.danger {
@@ -650,6 +682,11 @@ func (m *model) popupFrame(s sheet, b block, w, side int) (out block) {
 	out.place(inner, side)
 	for i := 1; i < len(out.rows); i++ {
 		out.rows[i] = line.Render("│") + blank + out.rows[i] + blank + line.Render("│")
+	}
+	if m.now().Before(m.popup.early) {
+		text := fit(m.p.T("tui.popup.early"), w-6)
+		out.add(line.Render("╰─ ") + m.look.yellow.Render(text) + line.Render(" "+strings.Repeat("─", w-5-width(text))+"╯"))
+		return out
 	}
 	out.add(line.Render("╰" + strings.Repeat("─", w-2) + "╯"))
 	return out

@@ -196,6 +196,7 @@ type model struct {
 
 	popup     *popup
 	hand      hand      // what the person does, while it is being done
+	clicks    clicks    // the last ones, on one place
 	following *progress // the last stop or restart that somebody has looked at here
 	// tabbing is whether the focus is on the tabs, and not on what the tab shows. The
 	// summary has nothing else to have it.
@@ -521,7 +522,7 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.popup == nil && m.now().Before(m.spaced) {
-		if name == "space" {
+		if name == "space" && !m.writing() {
 			m.releaseSpace()
 			return nil
 		}
@@ -602,6 +603,19 @@ func (m *model) release() {
 	m.releaseSpace()
 }
 
+// writing is whether what is typed goes to a line that is being written.
+func (m *model) writing() bool {
+	switch m.screen {
+	case console:
+		return !m.tabbing
+	case settingsTab:
+		return m.settings.edit != nil
+	case onboarding:
+		return m.onboardingView() == viewForm && m.ob.focused(m).texts
+	}
+	return false
+}
+
 func (m *model) releaseSpace() { m.spaced = m.now().Add(m.t.answer) }
 
 // escape is what Esc does now, apart from closing a pop-up, and how it is called. It only
@@ -648,6 +662,7 @@ func (m *model) do(a action) tea.Cmd {
 	if m.screen == onboarding && a >= setupUp && a <= setupPageDn {
 		return m.onboardingAct(a)
 	}
+	m.console.filter.all = false // whatever is done here is not writing in it
 	switch a {
 	case openSummary:
 		return m.leaveFor(summary)

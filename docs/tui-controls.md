@@ -17,7 +17,9 @@ The tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings.
 - **A pop-up that asks to type a word begins on its field.** Enter there goes to Cancel and never confirms, and the dangerous button does nothing until the word is typed.
 - **A box in a pop-up is above the place where the focus begins:** Shift+Tab, ← or ↑ goes to it, and Space, Enter or a click marks it. Space on a button presses the button, and on a field does nothing.
 - **Pop-ups are modal.** Only their own keys work, and the bar names only those: even Ctrl+C waits until the pop-up is answered.
-- **A pop-up waits a moment before it takes an answer,** as a key or a click may have been for something else: 0.7 s if it came by itself or has a red button. One that the person opened, without a red button, waits only for the double click (0.4 s) or for the key that opened it to be released. A click too soon does not make the wait longer; what is typed or held down does.
+- **A pop-up waits a moment before it takes an answer,** as a key or a click may have been for something else: 0.7 s if it came by itself, or has a button that is red, loses something (old backups, a draft) or lets in more people. Any other that the person opened waits only for the double click (0.4 s) or for the key that opened it to be released. A click too soon does not make the wait longer; what is typed or held down does.
+- **Clicking on and on does not answer what comes under the pointer:** such a button takes no click on the place where the clicks began before the pop-up came, until 0.7 s go by without one.
+- **"Too soon" is said in the lower edge of the pop-up,** so nothing moves.
 - **Buttons look the same everywhere:** `[ Label ]` with focus. Red means it acts on the server (stop, restart, force, restore, delete the server); dropping unsaved edits is not red. Learned once, read everywhere.
 - **The mouse is optional,** and Ctrl+T turns it on and off. Every click has a keyboard path, and a click does what focus plus Enter would.
 - **Mac labels name the keys a Mac has:** PgUp is Fn+↑, Home is Fn+←, End is Fn+→ and Alt is Option. Ctrl stays Ctrl.

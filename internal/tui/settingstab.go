@@ -781,7 +781,7 @@ func (o opening) sheet(m *model) sheet {
 		text: append(text, para{}),
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-			{label: yes, press: func(m *model) tea.Cmd {
+			{label: yes, loses: true, press: func(m *model) tea.Cmd {
 				m.close()
 				return m.settings.send(m, o.after)
 			}},
@@ -817,7 +817,7 @@ func (u unsavedChanges) sheet(m *model) sheet {
 				m.close()
 				return m.settings.save(m, u.then)
 			}},
-			{label: m.p.T("tui.button.discard"), press: func(m *model) tea.Cmd {
+			{label: m.p.T("tui.button.discard"), loses: true, press: func(m *model) tea.Cmd {
 				m.close()
 				return tea.Batch(m.settings.discard(m), u.then(m))
 			}},
