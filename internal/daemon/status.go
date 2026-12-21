@@ -29,8 +29,9 @@ func (d *daemon) Status(players bool) api.Status {
 		Phase: string(snap.Phase), Since: snap.Since, Started: snap.Started, Reason: snap.Reason, RSSBytes: snap.RSSBytes,
 		MaxHeapBytes: memoryBytes(d.memory()), Version: d.version,
 		Warnings: d.warnings(saved), History: saved.History, PlayersAsked: players,
-		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(saved), Blamed: d.blamedNow(saved),
+		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(saved),
 	}
+	st.Blamed, st.BlamedNote = d.blamedNow(saved)
 	folders := d.foldersNow()
 	if folders.server != nil {
 		st.Warnings = append(st.Warnings, *folders.server)

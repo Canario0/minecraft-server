@@ -17,8 +17,10 @@ const (
 )
 
 const (
-	// MaxLines is how many lines from the end of the log Blame reads.
+	// MaxLines is how many lines from the end of the log are read, and MaxKept how many lines
+	// that Blames knows may come before them, from earlier in the start.
 	MaxLines    = 200
+	MaxKept     = 20
 	maxCulprits = 20
 )
 
@@ -40,12 +42,12 @@ var (
 	// FabricLoaderImpl.invokeEntrypoints, in the exception that a crash prints.
 	fabricCrash = regexp.MustCompile(`^(?:Caused by: )?\S+: Could not execute entrypoint stage '[^']*' due to errors, provided by '([a-z][a-z0-9_-]{1,63})' at '`)
 
-	// Paper at 28342c2: LegacyPluginLoadingStrategy, ModernPluginLoadingStrategy and
-	// PaperPluginInstanceManager.enablePlugin, after the name of the logger that log4j2.xml
-	// writes for those not of the game.
-	paperLogger    = regexp.MustCompile(`^\[[\w.$]+\] `)
-	paperNotLoaded = regexp.MustCompile(`^Could not load (?:plugin )?'([^']+)' in (?:folder )?'[^']*'$`)
-	paperEnabling  = regexp.MustCompile(`^Error occurred while enabling (.+) v\S* \(Is it up to date\?\)$`)
+	// Paper at 28342c2: LegacyPluginLoadingStrategy and ModernPluginLoadingStrategy, after the
+	// name of their logger, which log4j2.xml writes for those not of the game; and
+	// PaperPluginInstanceManager.enablePlugin, through the server's logger, which it does not.
+	paperNotLoaded = regexp.MustCompile(`^\[(?:LegacyPluginLoadingStrategy|io\.papermc\.paper\.plugin\.entrypoint\.strategy\.modern\.ModernPluginLoadingStrategy)\] ` +
+		`Could not load (?:plugin )?'([^']+)' in (?:folder )?'[^']*'$`)
+	paperEnabling = regexp.MustCompile(`^Error occurred while enabling (.+) v\S* \(Is it up to date\?\)$`)
 	// UnknownDependencyException, in the exception after "Could not load".
 	paperMissing = regexp.MustCompile(`^(?:Caused by: )?\S+: Unknown/missing dependency plugins: \[(.+)\]\. Please download and install these plugins to run '(.+)'\.$`)
 )
@@ -55,7 +57,7 @@ var (
 // knows says nothing.
 func Blame(lines []string) []Culprit {
 	var found []Culprit
-	for _, line := range lines[max(0, len(lines)-MaxLines):] {
+	for _, line := range lines[max(0, len(lines)-MaxLines-MaxKept):] {
 		if c, ok := culprit(line); ok && !slices.Contains(found, c) {
 			found = append(found, c)
 		}
@@ -63,6 +65,12 @@ func Blame(lines []string) []Culprit {
 	found = found[max(0, len(found)-maxCulprits):]
 	slices.SortStableFunc(found, func(a, b Culprit) int { return boolInt(a.Reason == NotLoaded) - boolInt(b.Reason == NotLoaded) })
 	return found
+}
+
+// Blames reports whether a rule knows line.
+func Blames(line string) bool {
+	_, ok := culprit(line)
+	return ok
 }
 
 func boolInt(b bool) int {
@@ -79,11 +87,10 @@ func culprit(line string) (Culprit, bool) {
 		if l.Level != "ERROR" {
 			return Culprit{}, false
 		}
-		text := paperLogger.ReplaceAllString(l.Text, "")
-		if m := paperNotLoaded.FindStringSubmatch(text); m != nil {
+		if m := paperNotLoaded.FindStringSubmatch(l.Text); m != nil {
 			return Culprit{File: path.Base(m[1]), Reason: NotLoaded}, true
 		}
-		if m := paperEnabling.FindStringSubmatch(text); m != nil {
+		if m := paperEnabling.FindStringSubmatch(l.Text); m != nil {
 			return Culprit{Name: m[1], Reason: Crashed}, true
 		}
 		return Culprit{}, false

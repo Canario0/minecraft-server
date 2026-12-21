@@ -14,9 +14,11 @@ const (
 	tailBytes = 64 << 10
 )
 
-// tail is the last lines that a Java wrote while it started.
+// tail is the last lines that a Java wrote while it started, after the last of the earlier
+// ones that mcout knows.
 type tail struct {
 	mu    sync.Mutex
+	kept  []string
 	lines []string
 	size  int
 }
@@ -27,6 +29,9 @@ func (t *tail) add(line string) {
 	defer t.mu.Unlock()
 	t.lines, t.size = append(t.lines, line), t.size+len(line)
 	for len(t.lines) > tailLines || t.size > tailBytes {
+		if mcout.Blames(t.lines[0]) {
+			t.kept = append(t.kept[max(0, len(t.kept)-mcout.MaxKept+1):], t.lines[0])
+		}
 		t.lines, t.size = t.lines[1:], t.size-len(t.lines[0])
 	}
 }
@@ -34,7 +39,7 @@ func (t *tail) add(line string) {
 func (t *tail) get() []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return slices.Clone(t.lines)
+	return slices.Concat(t.kept, t.lines)
 }
 
 // FailedStart returns the last lines that the last Java of this session, or of the last one,

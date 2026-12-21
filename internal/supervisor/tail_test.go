@@ -1,9 +1,12 @@
 package supervisor
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Canario0/minecraft-server/internal/mcout"
 )
 
 // What a Java that does not start wrote is kept until the next session; what a halted one
@@ -54,5 +57,23 @@ func TestTailBounds(t *testing.T) {
 	}
 	if size > tailBytes || len(got) < tailBytes/tailLine-1 {
 		t.Errorf("%d lines, %d bytes", len(got), size)
+	}
+}
+
+// A line that a rule knows stays from early in a long start, before the last lines.
+func TestTailKeepsKnownLines(t *testing.T) {
+	var tl tail
+	known := func(i int) string {
+		return fmt.Sprintf("[12:00:02 ERROR]: [LegacyPluginLoadingStrategy] Could not load 'plugins/P%d.jar' in folder 'plugins'", i)
+	}
+	for i := range mcout.MaxKept + 5 {
+		tl.add(known(i))
+	}
+	for range 2 * tailLines {
+		tl.add("[12:00:03 INFO]: noise")
+	}
+	got := tl.get()
+	if len(got) != mcout.MaxKept+tailLines || got[0] != known(5) || got[mcout.MaxKept-1] != known(mcout.MaxKept+4) || got[mcout.MaxKept] != "[12:00:03 INFO]: noise" {
+		t.Errorf("%d lines, %q", len(got), got[:mcout.MaxKept+1])
 	}
 }

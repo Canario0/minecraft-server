@@ -1215,4 +1215,12 @@ var es = map[string]string{
 	"mods.blamed.java":            "%s necesita otra Java: %s",
 	"mods.blamed.crashed":         "%s falló al arrancar",
 	"mods.blamed.not_loaded":      "%s no se cargó",
+
+	"mods.blamed_start":              "Minecraft no arrancó, y el final de su log dice: %s",
+	"mods.blamed_undone":             "Los cambios de mods fallaron y vuelven a funcionar los mods de antes. El final del log de los nuevos decía: %s",
+	"mods.blamed_back":               "Los cambios de mods fallaron y vuelven a estar los mods de antes. El final del log de los nuevos decía: %s",
+	"update.blamed_undone":           "El cambio falló y el servidor vuelve a estar como antes. El final del log del nuevo decía: %s",
+	"mods.blamed.missing.alone":      "%s necesita otro mod",
+	"mods.blamed.incompatible.alone": "%s no funciona con otro mod",
+	"mods.blamed.java.alone":         "%s necesita otra Java",
 }

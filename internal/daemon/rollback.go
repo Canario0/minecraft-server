@@ -48,8 +48,12 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	}
 	if c.Kind == opMods {
 		p, err := d.undoMods(op, c, failed, err)
-		if e, ok := errors.AsType[*api.Error](err); ok && op.ctx.Err() == nil {
-			e.Msgs = d.failedChange(blamed, e.Msgs, true)
+		if e, ok := errors.AsType[*api.Error](err); ok && op.ctx.Err() == nil && d.state.Get().Change == nil { // not stuck
+			note := "mods.blamed_back"
+			if d.sup.Snapshot().Phase == supervisor.Running {
+				note = "mods.blamed_undone"
+			}
+			e.Msgs = d.failedChange(blamed, e.Msgs, note)
 		}
 		return p, err
 	}
@@ -86,7 +90,7 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	} else { // placed, and maybe it did not start
 		msgs = append(msgs, i18n.Message{Key: "update.put_back", Args: []string{c.Backup}})
 		msgs = append(msgs, api.Messages(err)...)
-		msgs = d.failedChange(blamed, msgs, false)
+		msgs = d.failedChange(blamed, msgs, "update.blamed_undone")
 	}
 	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
 }

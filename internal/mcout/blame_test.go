@@ -39,7 +39,7 @@ var (
 		"[12:00:01 INFO]: [bootstrap] Loading Paper 26.4.1",
 		"[12:00:02 ERROR]: [LegacyPluginLoadingStrategy] Could not load 'plugins/Shop.jar' in folder 'plugins'",
 		"org.bukkit.plugin.UnknownDependencyException: Unknown/missing dependency plugins: [Vault]. Please download and install these plugins to run 'Shop'.",
-		"[12:00:02 ERROR]: Could not load 'plugins/.paper-remapped/Maps.jar' in folder 'plugins/.paper-remapped'",
+		"[12:00:02 ERROR]: [LegacyPluginLoadingStrategy] Could not load 'plugins/.paper-remapped/Maps.jar' in folder 'plugins/.paper-remapped'",
 		"[12:00:03 ERROR]: Error occurred while enabling Chat Plus v2.0.1 (Is it up to date?)",
 		"java.lang.NullPointerException: null",
 		`[12:00:04 INFO]: Done (3.2s)! For help, type "help"`,
@@ -99,6 +99,9 @@ func TestBlameNothing(t *testing.T) {
 		"[12:00:02 ERROR]: <Bob> Could not load 'plugins/Shop.jar' in folder 'plugins'",
 		"Could not load 'plugins/Shop.jar' in folder 'plugins'",
 		"[12:00:02 ERROR]: Could not load 'plugins/Shop.jar': Restricted Name",
+		"[12:00:02 ERROR]: Could not load 'plugins/Shop.jar' in folder 'plugins'",
+		"[12:00:02 ERROR]: [Shop] Could not load 'plugins/Maps.jar' in folder 'plugins'",
+		"[12:00:02 ERROR]: [Shop] Error occurred while enabling Maps v1 (Is it up to date?)",
 		"[12:00:03 ERROR]: Error occurred (in the plugin loader) while enabling Chat v2 (Is it up to date?)",
 		"[12:00:01] [Server thread/INFO]: <Bob> Could not execute entrypoint stage 'main' due to errors, provided by 'foo' at 'x'!",
 	} {
@@ -108,9 +111,9 @@ func TestBlameNothing(t *testing.T) {
 	}
 }
 
-// Only the last MaxLines lines are read, and at most maxCulprits come out.
+// Only the last MaxLines and MaxKept lines are read, and at most maxCulprits come out.
 func TestBlameBounded(t *testing.T) {
-	lines := append([]string{fabricCrashLog[1]}, make([]string, MaxLines)...)
+	lines := append([]string{fabricCrashLog[1]}, make([]string, MaxLines+MaxKept)...)
 	if got := Blame(lines); got != nil {
 		t.Errorf("an old line: %+v", got)
 	}
@@ -120,5 +123,18 @@ func TestBlameBounded(t *testing.T) {
 	}
 	if got := Blame(lines); len(got) != maxCulprits || got[0].ID != "mod5" {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// Blames tells the lines that a rule knows, to keep them from a long start.
+func TestBlames(t *testing.T) {
+	var known []string
+	for _, l := range slices.Concat(fabricIncompatibleLog, fabricBreaksLog, fabricCrashLog, paperLegacyLog, paperModernLog) {
+		if Blames(l) {
+			known = append(known, l)
+		}
+	}
+	if len(known) != 12 || !slices.Contains(known, paperModernLog[1]) || slices.Contains(known, fabricCrashLog[0]) {
+		t.Errorf("known %q", known)
 	}
 }
