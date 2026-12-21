@@ -760,15 +760,19 @@ func (d *daemon) KeepBackup(user, id string) (backup.Info, error) {
 }
 
 func (d *daemon) RenameBackup(user, id, name string) (backup.Info, error) {
-	var info backup.Info
+	var was, info backup.Info
 	err := d.changeStore(func(s backup.Store) (err error) {
-		info, err = s.Rename(id, name)
+		if was, err = s.Get(id); err == nil {
+			info, err = s.Rename(id, name)
+		}
 		return backupError(err)
 	})
 	if err != nil {
 		return backup.Info{}, err
 	}
-	d.record(user, "backup_renamed", id)
+	if info.Name != was.Name {
+		d.record(user, "backup_renamed", id)
+	}
 	return info, nil
 }
 

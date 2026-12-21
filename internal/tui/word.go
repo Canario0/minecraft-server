@@ -282,7 +282,7 @@ func (d *restoreDialog) sheet(m *model) sheet {
 }
 
 func (m *model) restore(plan api.RestorePlan, first bool) tea.Cmd {
-	run, b := &opRun{kind: "restore", id: api.NewID(), result: m.named(plan.Backup)}, m.b
+	run, b := &opRun{kind: "restore", id: api.NewID(), name: plan.Backup.Name, date: m.whenAt(plan.Backup.Created)}, m.b
 	req := api.RestoreRequest{ID: run.id, Backup: plan.Backup.ID, Confirm: plan.Confirm, NoBackup: !first}
 	return m.runOp(run, func(ctx context.Context) error { return b.Restore(ctx, req, run.on) })
 }

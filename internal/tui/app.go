@@ -322,7 +322,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case tea.PasteMsg:
 		switch {
 		case m.popup != nil && m.popup.field:
-			m.popup.paste(msg.Content)
+			m.pasteInPopup(msg.Content)
 		case m.popup != nil:
 			m.popup.typed(m.now(), m.t.answer)
 		case m.screen == console && !m.leaving && !m.tabbing:

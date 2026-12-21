@@ -47,6 +47,8 @@ type para struct {
 	spare      bool                   // it can be left out if there is no room
 	last       bool                   // likewise, but only once leaving out the spare ones is not enough
 	short      bool                   // where there is no room, it is cut to one row
+	tail       string                 // the end of its only row: if there is no room, the text is cut, and not this
+	instead    bool                   // only where the spare ones are left out
 	box        *boxField              // instead of the text
 }
 
@@ -111,10 +113,11 @@ type popup struct {
 	// text is until when Tab can be a part of something that is being written or pasted.
 	text time.Time
 	// Whether its sheet has a field, and one for any text; what is written in it; and
-	// whether the red button was pressed before it was right.
+	// whether the red button was pressed before it was right, or why the text is refused.
 	field, free bool
 	input       textField
 	wrong       bool
+	refused     string
 }
 
 // The focus when it is on the field or on the box of the sheet, and not on a button.
@@ -148,9 +151,9 @@ func (m *model) open(d dialog) tea.Cmd {
 }
 
 // openText is open for a dialog whose field takes any text, with the one that there is.
-func (m *model) openText(d dialog, text string, limit int) tea.Cmd {
+func (m *model) openText(d dialog, text string) tea.Cmd {
 	cmd := m.open(d)
-	m.popup.input = newField(text, limit)
+	m.popup.input = newField(text, textMost)
 	return cmd
 }
 
@@ -282,19 +285,24 @@ func (p *popup) write(k tea.KeyPressMsg) bool {
 		return false
 	}
 	p.input.take(k)
-	p.focus, p.wrong = onField, false
+	p.focus, p.wrong, p.refused = onField, false, ""
 	return true
 }
 
-// paste writes a text in the field.
-func (p *popup) paste(text string) {
-	if p.free {
-		p.input.take(tea.PasteMsg{Content: oneLine(text)})
-		p.focus = onField
+// pasteInPopup writes a text in the field, and says if it leaves anything out.
+func (m *model) pasteInPopup(text string) {
+	p := m.popup
+	if !p.free {
+		for _, r := range text {
+			p.write(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
 		return
 	}
-	for _, r := range text {
-		p.write(tea.KeyPressMsg{Code: r, Text: string(r)})
+	line := oneLine(text)
+	p.input.take(tea.PasteMsg{Content: line})
+	p.focus, p.refused = onField, ""
+	if !slices.Equal(strings.Fields(line), strings.Fields(text)) {
+		p.refused = m.p.T("tui.backups.name_cleaned") + "."
 	}
 }
 
@@ -492,7 +500,7 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 				in.place(m.boxRows(p.box, inside), 0)
 			case p.text == "":
 				gap()
-			case p.spare && less >= spare, p.last && less >= last:
+			case p.spare && less >= spare, p.last && less >= last, p.instead && less < spare:
 			case p.short && less >= short:
 				p.text = fit(p.text, inside)
 				in.add(p.draw(inside)...)
@@ -561,7 +569,11 @@ func (p para) draw(w int) (rows []string) {
 	if p.mark != "" {
 		x = width(p.mark) + 1
 	}
-	for i, row := range wrap(p.text, w-x) {
+	lines := wrap(p.text, w-x)
+	if p.tail != "" {
+		lines = []string{fit(p.text, w-x-width(p.tail)) + p.tail}
+	}
+	for i, row := range lines {
 		if p.style != nil {
 			row = p.style(row)
 		}

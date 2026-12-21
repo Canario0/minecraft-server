@@ -230,7 +230,7 @@ func TestKeepAndDelete(t *testing.T) {
 	id := backupID(7)
 	b := &fakeBackend{kept: backup.Info{ID: id, Created: madeAt, Permanent: true}}
 	serve(t, place(t), b)
-	if code, out, _ := call("backup", "keep", id); code != 0 || out != "The backup of "+when(madeAt)+" is permanent now\n" || !slices.Equal(b.calls, []string{"keep " + id}) {
+	if code, out, _ := call("backup", "keep", id); code != 0 || out != "Backup now permanent: "+when(madeAt)+"\n" || !slices.Equal(b.calls, []string{"keep " + id}) {
 		t.Errorf("keep: %d %q %v", code, out, b.calls)
 	}
 	for name, tt := range map[string]struct {
@@ -343,7 +343,7 @@ func TestRestoreSameVersion(t *testing.T) {
 		}
 	}
 	t.Setenv("LC_ALL", "es")
-	if _, out, _ := typing("s\n", "backup", "restore", id); !strings.Contains(out, "¿Restaurar el backup de "+when(madeAt)) {
+	if _, out, _ := typing("s\n", "backup", "restore", id); !strings.Contains(out, "¿Restaurar el backup "+when(madeAt)) {
 		t.Errorf("%q", out)
 	}
 }

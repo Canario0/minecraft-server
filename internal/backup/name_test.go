@@ -2,11 +2,14 @@ package backup
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -126,6 +129,44 @@ func TestChangingTheRecordKeepsItsSize(t *testing.T) {
 	}
 	if err := s.Sized(a.ID); key(err) != "backup.corrupt" {
 		t.Errorf("the archive passes for whole: %v", err)
+	}
+}
+
+// A later mcsctl may write more in the record than this one knows.
+func TestChangingTheRecordKeepsWhatItDoesNotKnow(t *testing.T) {
+	s := newStore(t)
+	a := put(t, s, at(0, Automatic, "AAAAA"), 5)
+	was := strings.Replace(readBack(t, s, a.ID), "{", `{"future": {"n": 12345678901234567890, "t": "<é>"},`, 1)
+	if err := os.WriteFile(s.ficha(a.ID), []byte(was), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Rename(a.ID, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Keep(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	var want, got map[string]json.RawMessage
+	if err := errors.Join(json.Unmarshal([]byte(was), &want), json.Unmarshal([]byte(readBack(t, s, a.ID)), &got)); err != nil {
+		t.Fatal(err)
+	}
+	want["name"], want["permanent"] = json.RawMessage(`"x"`), json.RawMessage("true")
+	read := func(raw json.RawMessage) (v any) {
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		d.Decode(&v)
+		return v
+	}
+	if len(got) != len(want) {
+		t.Errorf("%d fields, not %d", len(got), len(want))
+	}
+	for field, raw := range want {
+		if !reflect.DeepEqual(read(got[field]), read(raw)) {
+			t.Errorf("%s: %s, not %s", field, got[field], raw)
+		}
+	}
+	if info, err := s.Get(a.ID); err != nil || info.Name != "x" || !info.Permanent {
+		t.Errorf("%+v %v", info, err)
 	}
 }
 

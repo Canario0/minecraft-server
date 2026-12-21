@@ -21,6 +21,9 @@ type textField struct {
 	all bool // it is selected
 }
 
+// textMost is the most characters of any text in a field.
+const textMost = 1 << 10
+
 // newField is a field with value in it, of at most limit characters.
 func newField(value string, limit int) textField {
 	in := textinput.New()

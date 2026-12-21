@@ -263,7 +263,7 @@ type tabButton struct {
 func (s *backupsScreen) buttons(m *model) []tabButton {
 	var all []tabButton
 	if m.online() && m.st.Operation == nil {
-		all = append(all, tabButton{m.p.T("tui.backups.now"), func(m *model) tea.Cmd { return m.openText(backupAsk{}, "", backup.NameMost) }})
+		all = append(all, tabButton{m.p.T("tui.backups.now"), func(m *model) tea.Cmd { return m.openText(backupAsk{}, "") }})
 	}
 	if s.free != nil {
 		all = append(all, tabButton{m.p.T("tui.backups.free"), func(m *model) tea.Cmd { return m.open(freeAsk{offer: s.free}) }})
@@ -363,11 +363,10 @@ func (s *backupsScreen) clicked(m *model, i int) tea.Cmd {
 func (s *backupsScreen) backUp(m *model, name string) tea.Cmd {
 	name, err := backup.CleanName(name)
 	if err != nil {
-		m.close()
-		m.fail(err)
+		m.popup.refused = sentence(m.explain(err)) + "."
 		return nil
 	}
-	run, b := &opRun{kind: "backup", id: api.NewID(), result: name}, m.b
+	run, b := &opRun{kind: "backup", id: api.NewID(), name: name}, m.b
 	return m.runOp(run, func(ctx context.Context) error {
 		return b.CreateBackup(ctx, api.BackupRequest{ID: run.id, Name: name}, run.on)
 	})
@@ -419,7 +418,10 @@ func (m *model) ended(run *opRun, err error) tea.Cmd {
 		m.note = note{id: m.note.id + 1, text: end.text, bad: true}
 		return nil
 	}
-	return m.good(end.text)
+	return m.goodNamed(run.name, func(name string) string {
+		run.name = name
+		return run.ending(m).text
+	})
 }
 
 // popupIs reports whether the pop-up is d.
@@ -465,28 +467,44 @@ func (s *backupsScreen) gone(m *model, id string, err error) tea.Cmd {
 }
 
 func (s *backupsScreen) kept(m *model, msg keptMsg) tea.Cmd {
+	var asking bool
+	if m.popup != nil {
+		d, ok := m.popup.dialog.(*renameAsk)
+		asking = ok && msg.renamed && d.id == msg.id
+		if asking {
+			d.saving = false
+		}
+	}
 	switch {
 	case notFound(msg.err):
 		return s.gone(m, msg.id, msg.err)
+	case msg.err != nil && asking:
+		m.popup.refused = sentence(m.explain(msg.err)) + "."
+		return nil
 	case msg.err != nil:
 		m.fail(msg.err)
 		return nil
+	}
+	if asking {
+		m.close()
 	}
 	if i := slices.IndexFunc(s.rows, func(b backup.Info) bool { return b.ID == msg.info.ID }); i >= 0 {
 		s.count(s.rows[i], -1)
 		s.rows[i] = msg.info
 		s.count(msg.info, 1)
 	}
-	at, name := m.whenAt(msg.info.Created), plain(msg.info.Name)
-	switch {
-	case !msg.renamed:
-		return m.good(m.p.T("tui.backups.kept", m.named(msg.info)))
-	case name == "":
-		return m.good(m.p.T("tui.backups.unnamed", at))
-	case !present.Permanent(msg.info):
-		return m.good(m.p.T("tui.backups.renamed", at, name) + ". " + m.p.T("backup.name_temporary"))
-	}
-	return m.good(m.p.T("tui.backups.renamed", at, name))
+	at := m.whenAt(msg.info.Created)
+	return m.goodNamed(msg.info.Name, func(name string) string {
+		switch {
+		case !msg.renamed:
+			return m.p.T("tui.backups.kept", dated(at, name))
+		case name == "":
+			return m.p.T("tui.backups.unnamed", at)
+		case !present.Permanent(msg.info):
+			return m.p.T("tui.backups.renamed", at, name) + ". " + m.p.T("backup.name_temporary")
+		}
+		return m.p.T("tui.backups.renamed", at, name)
+	})
 }
 
 func (s *backupsScreen) remove(m *model, id string) tea.Cmd {
@@ -507,7 +525,9 @@ func (s *backupsScreen) deleted(m *model, msg deletedMsg) tea.Cmd {
 		return nil
 	}
 	s.drop(msg.id)
-	say := m.good(m.p.T("tui.backups.deleted", m.named(info)))
+	say := m.goodNamed(info.Name, func(name string) string {
+		return m.p.T("tui.backups.deleted", dated(m.whenAt(info.Created), name))
+	})
 	if len(s.rows) == 0 && s.more && !s.asking {
 		return tea.Batch(say, s.reload(m))
 	}
@@ -584,6 +604,14 @@ func (m *model) whenAt(at time.Time) string {
 // named is how a backup is called: its name, if it has one, and when it was made.
 func (m *model) named(i backup.Info) string { return present.Named(plain(i.Name), m.whenAt(i.Created)) }
 
+// dated is a backup in what says how something ended: its name goes last, as it can be long.
+func dated(date, name string) string {
+	if name == "" {
+		return date
+	}
+	return date + " · " + name
+}
+
 // namedIn is named in w cells: what is cut is the name.
 func (m *model) namedIn(i backup.Info, w int) string {
 	date := m.whenAt(i.Created)
@@ -610,10 +638,10 @@ func idTime(id string) (time.Time, bool) {
 // opRun is a backup, a restore or a deletion that was asked for from here, and what is
 // said of it.
 type opRun struct {
-	kind   string // backup, restore, delete, update or upgrade
-	id     string
-	since  time.Time
-	result string // which backup a restore is of, or the name of the one that is made
+	kind       string // backup, restore, delete, update or upgrade
+	id         string
+	since      time.Time
+	name, date string // of the backup that is made or restored; when it is made, the service says the date
 	// made is the step that says that it has ended, and warnings are what it warned of.
 	// They are written while the call goes on, and read after the call has ended.
 	made       i18n.Message
@@ -643,7 +671,7 @@ func (r *opRun) on(p api.Progress) {
 		r.warnings = append(r.warnings, p.Warning)
 	}
 	if p.Warning.Key == "backup.name_lost" {
-		r.result = ""
+		r.name = ""
 	}
 }
 
@@ -691,7 +719,7 @@ func (r *opRun) ending(m *model) ending {
 	e := ending{title: m.p.T("tui.backups"), text: r.madeText(m)}
 	switch r.kind {
 	case "restore":
-		e.title, e.text = m.p.T("cli.running"), m.p.T("tui.restore.done", r.result)
+		e.title, e.text = m.p.T("cli.running"), m.p.T("tui.restore.done", dated(r.date, plain(r.name)))
 	case "delete":
 		e.title = m.p.T("tui.delete.done")
 	case "update", "upgrade":
@@ -711,7 +739,7 @@ func (r *opRun) madeText(m *model) string {
 		at, err := time.Parse(time.RFC3339, r.made.Args[1])
 		size, ok := i18n.SizeOf(r.made.Args[2])
 		if err == nil && ok {
-			return m.p.T("tui.backups.made", present.Named(plain(r.result), m.whenAt(at)), m.p.Bytes(size))
+			return m.p.T("tui.backups.made", m.whenAt(at), dated(m.p.Bytes(size), plain(r.name)))
 		}
 	}
 	if r.kind != "backup" && r.made.Key != "" {
@@ -756,7 +784,7 @@ func (d backupMenu) sheet(m *model) sheet {
 		}})
 	}
 	s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.rename"), press: func(m *model) tea.Cmd {
-		return m.openText(renameAsk{d.id}, info.Name, backup.NameMost)
+		return m.openText(&renameAsk{id: d.id}, info.Name)
 	}})
 	s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.delete"), press: func(m *model) tea.Cmd {
 		return m.open(deleteAsk{d.id})
@@ -783,6 +811,14 @@ func (m *model) versionOf(i backup.Info) string {
 	return v
 }
 
+// refusal is why the text in the field of the pop-up is refused, if it is.
+func (m *model) refusal() []para {
+	if m.popup == nil || m.popup.refused == "" {
+		return nil
+	}
+	return []para{{text: m.popup.refused, style: m.look.red.Render}}
+}
+
 // backupAsk asks for the name of a new backup, which it can do without.
 type backupAsk struct{}
 
@@ -790,6 +826,7 @@ func (d backupAsk) next(*model) dialog { return d }
 
 func (d backupAsk) sheet(m *model) sheet {
 	s := sheet{id: "new backup", title: m.p.T("tui.backups.new_title"), text: []para{{text: m.p.T("tui.backups.new_name")}}, field: m.textFieldOf(1)}
+	s.text = append(s.text, m.refusal()...)
 	s.buttons = []button{
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 		{label: m.p.T("tui.backups.now"), press: func(m *model) tea.Cmd { return m.backups.backUp(m, s.field.typed) }},
@@ -797,31 +834,46 @@ func (d backupAsk) sheet(m *model) sheet {
 	return s
 }
 
-// renameAsk asks for the name of a backup. An empty one takes away the one that it has.
-type renameAsk struct{ id string }
+// renameAsk asks for the name of a backup. An empty one takes away the one that it has. It
+// stays until the name is saved.
+type renameAsk struct {
+	id     string
+	saving bool
+}
 
-func (d renameAsk) next(m *model) dialog {
+func (d *renameAsk) next(m *model) dialog {
 	if _, ok := m.backups.find(d.id); !ok {
 		return nil
 	}
 	return d
 }
 
-func (d renameAsk) sheet(m *model) sheet {
+func (d *renameAsk) sheet(m *model) sheet {
 	info, _ := m.backups.find(d.id)
 	s := sheet{id: "rename " + d.id, title: m.p.T("tui.backups.rename_title"), field: m.textFieldOf(1),
-		text: []para{{text: m.p.T("tui.backups.rename_info", m.whenAt(info.Created))}}}
+		text: []para{{text: m.p.T("tui.backups.rename_info", m.whenAt(info.Created)), last: true}}}
 	if !present.Permanent(info) {
-		s.text = append(s.text, para{text: m.p.T("backup.name_temporary") + "."})
+		s.text = append(s.text, para{text: m.p.T("backup.name_temporary") + ".", spare: true})
 	}
+	s.text = append(s.text, m.refusal()...)
 	s.buttons = []button{
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-		{label: m.p.T("tui.button.save"), press: func(m *model) tea.Cmd {
-			m.close()
-			return m.backups.rename(m, d.id, s.field.typed)
-		}},
+		{label: m.p.T("tui.button.save"), press: func(m *model) tea.Cmd { return d.save(m, s.field.typed) }},
 	}
 	return s
+}
+
+func (d *renameAsk) save(m *model, name string) tea.Cmd {
+	if d.saving {
+		return nil
+	}
+	name, err := backup.CleanName(name)
+	if err != nil {
+		m.popup.refused = sentence(m.explain(err)) + "."
+		return nil
+	}
+	d.saving, m.popup.refused = true, ""
+	return m.backups.rename(m, d.id, name)
 }
 
 // deleteAsk asks before a backup is deleted. It is not red: it does not act on the server.
@@ -858,8 +910,9 @@ type freeAsk struct {
 
 func (d freeAsk) next(*model) dialog { return d }
 
-// freeListed is how many of the backups that go are named.
-const freeListed = 6
+// freeListed is how many of the backups that go are named, and freeFew, where there is
+// little room.
+const freeListed, freeFew = 6, 3
 
 func (d freeAsk) sheet(m *model) sheet {
 	offer := d.offer
@@ -869,14 +922,24 @@ func (d freeAsk) sheet(m *model) sheet {
 		{text: m.p.T("tui.backups.free_info", m.p.Bytes(int64(offer.Bytes)))},
 		{},
 	}
-	for i, id := range offer.IDs {
-		if i == freeListed {
-			s.text = append(s.text, para{text: m.p.T("tui.backups.free_more", strconv.Itoa(len(offer.IDs)-i)), style: m.look.dim.Render, spare: true})
-			break
-		}
+	for i, id := range offer.IDs[:min(len(offer.IDs), freeListed)] {
 		if at, ok := idTime(id); ok {
-			s.text = append(s.text, para{mark: "·", text: present.Named(plain(offer.Names[id]), m.whenAt(at.Local())), spare: i >= 3})
+			date, name := m.whenAt(at.Local()), plain(offer.Names[id])
+			row := para{mark: "·", text: date, spare: i >= freeFew}
+			if name != "" {
+				row.text, row.tail = name, " · "+date
+			}
+			s.text = append(s.text, row)
 		}
+	}
+	more := func(listed int) para {
+		return para{text: m.p.T("tui.backups.free_more", strconv.Itoa(len(offer.IDs)-listed)), style: m.look.dim.Render, spare: listed == freeListed, instead: listed == freeFew}
+	}
+	if len(offer.IDs) > freeListed {
+		s.text = append(s.text, more(freeListed))
+	}
+	if len(offer.IDs) > freeFew {
+		s.text = append(s.text, more(freeFew))
 	}
 	s.text = append(s.text, para{})
 	s.buttons = []button{

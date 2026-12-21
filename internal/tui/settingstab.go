@@ -466,7 +466,7 @@ func nextDuration(key, now string, dir int) string {
 
 // begin writes a setting, from the value that it has.
 func (s *settingsScreen) begin(m *model, r shownSetting) {
-	s.edit = &settingEdit{key: r.it.Key, input: newField(s.value(r), 1<<10)}
+	s.edit = &settingEdit{key: r.it.Key, input: newField(s.value(r), textMost)}
 	m.note.text = ""
 }
 

@@ -19,8 +19,8 @@ func TestBackupRename(t *testing.T) {
 	serve(t, place(t), b)
 	at := when(madeAt)
 	for lang, w := range map[string][3]string{
-		"en": {"The backup of " + at + " is now called Antes de la boda\n", "It is temporary: it can still be deleted by itself\n", "The backup of " + at + " has no name now\n"},
-		"es": {"El backup de " + at + " se llama ahora Antes de la boda\n", "Es temporal: aún se puede borrar solo\n", "El backup de " + at + " ya no tiene nombre\n"},
+		"en": {"Backup " + at + ": it is now called Antes de la boda\n", "It is temporary: it can still be deleted by itself\n", "Backup " + at + ": it has no name now\n"},
+		"es": {"Backup " + at + ": ahora se llama Antes de la boda\n", "Es temporal: aún se puede borrar solo\n", "Backup " + at + ": ya no tiene nombre\n"},
 	} {
 		t.Setenv("LC_ALL", lang)
 		b.kept.Permanent, b.calls = false, nil

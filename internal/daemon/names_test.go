@@ -39,6 +39,10 @@ func TestBackupNames(t *testing.T) {
 	if h := r.status().History[0]; h.Action != "backup_renamed" || h.Detail != first || h.User != me(t) {
 		t.Errorf("history %+v", h)
 	}
+	said := len(r.status().History)
+	if info, err := r.RenameBackup(t.Context(), first, " Después "); err != nil || info.Name != "Después" || len(r.status().History) != said {
+		t.Errorf("the same name: %+v %v, and %d in the history, there were %d", info, err, len(r.status().History), said)
+	}
 	if info, err = r.RenameBackup(t.Context(), first, ""); err != nil || info.Name != "" {
 		t.Errorf("%+v %v", info, err)
 	}
