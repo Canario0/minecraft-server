@@ -12,11 +12,13 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// ModsPlan asks Modrinth for what the pending changes need; without any it asks nothing.
+// ModsPlan asks Modrinth for what the pending changes need; without any it asks nothing. If
+// Modrinth does not answer, mods can still be turned off or deleted.
 func (d *daemon) ModsPlan(ctx context.Context) (api.ModsPlan, error) {
 	m, l, err := d.moddable()
 	if err != nil {
@@ -37,11 +39,19 @@ func (d *daemon) ModsPlan(ctx context.Context) (api.ModsPlan, error) {
 	if err != nil {
 		return api.ModsPlan{}, err
 	}
+	var in mods.Input
 	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable)
-	if err != nil {
+	switch {
+	case err == nil:
+		in = ins[0]
+	case ctx.Err() != nil: // nobody waits for it any more
 		return api.ModsPlan{}, err
+	default:
+		if err := withoutModrinth(pending, err); err != nil {
+			return api.ModsPlan{}, err
+		}
+		in, plan.Offline = knownInput(m, jars, d.state.Get().Updates.Known), true
 	}
-	in := ins[0]
 	in.Wants = wantsOf(pending)
 	built := mods.Build(in)
 	plan.Cut = cut
@@ -67,6 +77,22 @@ func (d *daemon) ModsPlan(ctx context.Context) (api.ModsPlan, error) {
 	plan.Players, plan.Unsaved = d.playersNow(runOf(d.sup.Snapshot())), d.unsaved()
 	plan.ID = modsPlanID(plan, jars, built.Updates)
 	return plan, nil
+}
+
+// withoutModrinth is why pending cannot be planned after the failure err of Modrinth, or nil
+// if none of it needs new files.
+func withoutModrinth(pending []state.PendingChange, err error) error {
+	var need []string
+	for _, p := range pending {
+		if a := mods.Action(p.Action); a != mods.ActionDisable && a != mods.ActionRemove {
+			need = append(need, p.Name)
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	return &api.Error{Code: http.StatusBadGateway, Msgs: append(slices.Clone(api.Messages(err)),
+		i18n.Message{Key: "mods.need_modrinth", Args: []string{strings.Join(need, ", ")}})}
 }
 
 func wantsOf(pending []state.PendingChange) []mods.Want {

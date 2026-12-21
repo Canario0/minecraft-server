@@ -6,9 +6,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -44,6 +45,7 @@ func (d *daemon) Mods() (api.Mods, error) {
 		return api.Mods{}, err
 	}
 	st := d.state.Get()
+	st.Updates.ByChange = offByChange(st)
 	return api.Mods{
 		Loader: m.Loader, Game: m.GameVersion, Installed: installedMods(jars, st.Updates), Cut: cut,
 		Pending: append([]state.PendingChange{}, st.Pending...), Checked: st.Updates.Checked,
@@ -109,6 +111,48 @@ func inUse(jars []mods.Jar, at []int) []int {
 	return active
 }
 
+// offByChange are the jars that a change of the game turned off, also one that has started
+// and could not be noted yet.
+func offByChange(s state.State) []string {
+	if c := s.Change; c != nil && c.Phase == changeStarting {
+		return c.ByChange
+	}
+	return s.Updates.ByChange
+}
+
+// mayComeBack is list, jars that a change of the game turned off, without the mods that a
+// pending change wants off, whatever the copy: a plan turns on none but these.
+func mayComeBack(list []string, pending []state.PendingChange, jars []mods.Jar, known map[string]state.KnownMod) []string {
+	for _, c := range pending {
+		if c.Action == string(mods.ActionDisable) {
+			j, ok := mods.Find(jars, c.File, c.SHA512)
+			if !ok {
+				j = mods.Jar{File: c.File, SHA512: c.SHA512, Disabled: strings.HasSuffix(c.File, ".disabled")}
+			}
+			list = turnedOff(list, basesOf(jars, j, c.Project, known))
+		}
+	}
+	return list
+}
+
+// basesOf are the names without .disabled of j and of the other jars of its mod.
+func basesOf(jars []mods.Jar, j mods.Jar, project string, known map[string]state.KnownMod) []string {
+	bases := []string{j.Base()}
+	for _, o := range jars {
+		if sameMod(o, j, project, known) {
+			bases = append(bases, o.Base())
+		}
+	}
+	return bases
+}
+
+// sameMod reports whether o is of the mod of j, by the id that they give themselves or by
+// the project; project is that of j if known does not have it.
+func sameMod(o, j mods.Jar, project string, known map[string]state.KnownMod) bool {
+	project = cmp.Or(known[j.SHA512].Project, project)
+	return j.Meta.ID != "" && o.Meta.ID == j.Meta.ID || project != "" && known[o.SHA512].Project == project
+}
+
 // turnedOffByChange reports whether j is off because of a change of the game, one of list.
 func turnedOffByChange(list []string, jars []mods.Jar, j mods.Jar) bool {
 	return j.Disabled && slices.Contains(list, j.Base()) &&
@@ -129,12 +173,29 @@ func updateOf(found *state.Found, j mods.Jar, k state.KnownMod) *state.ModUpdate
 	return nil
 }
 
-// Marked in the history, after "mod_": the actions of package mods and these.
+// What the log says, after "mod_": the actions of package mods and these.
 const (
 	modKeepOff    = "keep_off" // it was off because of a change, and stays so
 	modDiscard    = "discard"
 	modDiscardAll = "discard_all"
 )
+
+// jarToMark is the jar of r, if it is as it was shown.
+func jarToMark(jars []mods.Jar, r api.MarkRequest) (mods.Jar, error) {
+	i := slices.IndexFunc(jars, func(j mods.Jar) bool { return j.File == r.File })
+	if i < 0 { // JSON changes each byte that is not UTF-8, as string does
+		i = slices.IndexFunc(jars, func(j mods.Jar) bool { return string([]rune(j.File)) == r.File })
+	}
+	switch {
+	case i < 0:
+		return mods.Jar{}, api.Fail(http.StatusConflict, "mods.gone", logs.Sanitize(r.File))
+	case !utf8.ValidString(jars[i].File):
+		return mods.Jar{}, api.Fail(http.StatusConflict, "mods.bad_name", logs.Sanitize(string([]rune(jars[i].File))))
+	case jars[i].SHA512 != r.SHA512:
+		return mods.Jar{}, api.Fail(http.StatusConflict, "mods.changed", jars[i].File)
+	}
+	return jars[i], nil
+}
 
 // MarkMod changes only the list of pending changes, checking it against the folder. Whether
 // the change can be done is for the plan.
@@ -155,20 +216,17 @@ func (d *daemon) MarkMod(user string, r api.MarkRequest) (api.Mods, error) {
 	if err != nil {
 		return api.Mods{}, err
 	}
-	i := slices.IndexFunc(jars, func(j mods.Jar) bool { return j.File == r.File })
-	switch {
-	case i < 0:
-		return api.Mods{}, api.Fail(http.StatusConflict, "mods.gone", logs.Sanitize(r.File))
-	case jars[i].SHA512 != r.SHA512:
-		return api.Mods{}, api.Fail(http.StatusConflict, "mods.changed", jars[i].File)
+	j, err := jarToMark(jars, r)
+	if err != nil {
+		return api.Mods{}, err
 	}
-	change := state.PendingChange{Action: r.Action, File: jars[i].File, SHA512: jars[i].SHA512, User: user, At: d.o.now().UTC()}
+	change := state.PendingChange{Action: r.Action, File: j.File, SHA512: j.SHA512, User: user, At: d.o.now().UTC()}
 	return d.editPending(user, func(s *state.State) (did, detail string, err error) {
 		// What was read is of files that a change has replaced, or is about to.
 		if d.forgotten.Load() != forgotten || changesFiles(d.ops.current()) {
-			return "", "", api.Fail(http.StatusConflict, "mods.changed", jars[i].File)
+			return "", "", api.Fail(http.StatusConflict, "mods.changed", j.File)
 		}
-		return markPending(s, jars, jars[i], change)
+		return markPending(s, jars, j, change)
 	})
 }
 
@@ -176,18 +234,25 @@ func (d *daemon) MarkMod(user string, r api.MarkRequest) (api.Mods, error) {
 // empty if nothing changes.
 func markPending(s *state.State, jars []mods.Jar, j mods.Jar, change state.PendingChange) (did, detail string, err error) {
 	known := s.Updates.Known
-	change.Name, change.Project = modName(known, j), known[j.SHA512].Project
 	at, same := pendingOf(s.Pending, known, j)
+	var before state.PendingChange
+	if same { // the last look may not have seen this jar, which took the place of another
+		before = s.Pending[at]
+	}
+	change.Name, change.Project = cmp.Or(known[j.SHA512].Name, before.Name, j.Label()), cmp.Or(known[j.SHA512].Project, before.Project)
 	if at >= 0 && !same {
 		if other, there := mods.Find(jars, s.Pending[at].File, s.Pending[at].SHA512); there {
 			return "", "", api.Fail(http.StatusConflict, "mods.other_copy", change.Name, other.File)
 		}
 	}
-	keepsOff := change.Action == string(mods.ActionDisable) && turnedOffByChange(s.Updates.ByChange, jars, j)
+	keepsOff := change.Action == string(mods.ActionDisable) && turnedOffByChange(offByChange(*s), jars, j)
 	so := change.Action == string(mods.ActionEnable) && !j.Disabled || change.Action == string(mods.ActionDisable) && j.Disabled
 	switch {
-	case same && s.Pending[at].Action == change.Action:
-	case same && so && s.Pending[at].Action != string(mods.ActionUpdate):
+	case same && before.Action == change.Action:
+		if keepsOff {
+			did = modKeepOff
+		}
+	case same && so && before.Action != string(mods.ActionUpdate):
 		s.Pending = slices.Delete(s.Pending, at, at+1)
 		did = modDiscard
 	case keepsOff:
@@ -205,10 +270,8 @@ func markPending(s *state.State, jars []mods.Jar, j mods.Jar, change state.Pendi
 	default:
 		s.Pending, did = append(s.Pending, change), change.Action
 	}
-	for _, o := range jars { // the mod is its owner's from now on, every copy of it
-		if o.File == j.File || change.Project != "" && known[o.SHA512].Project == change.Project {
-			dropByChange(s, o.Base())
-		}
+	if keepsOff {
+		dropByChange(s, basesOf(jars, j, change.Project, known))
 	}
 	return did, change.Name, nil
 }
@@ -238,11 +301,11 @@ func activeCopy(jars []mods.Jar, known map[string]state.KnownMod, project string
 	return ""
 }
 
-// dropByChange forgets that a change of the game turned base off.
-func dropByChange(s *state.State, base string) {
-	s.Updates.ByChange = turnedOff(s.Updates.ByChange, []string{base})
+// dropByChange forgets that a change of the game turned bases off: their owner did.
+func dropByChange(s *state.State, bases []string) {
+	s.Updates.ByChange = turnedOff(s.Updates.ByChange, bases)
 	if s.Change != nil { // it takes the place of the former once it is confirmed
-		s.Change.ByChange = turnedOff(s.Change.ByChange, []string{base})
+		s.Change.ByChange = turnedOff(s.Change.ByChange, bases)
 	}
 }
 
@@ -271,15 +334,13 @@ func (d *daemon) DiscardMods(user string, r api.DiscardRequest) (api.Mods, error
 	})
 }
 
-// editPending saves what edit does to the list, and in the history what it did if it did
+// editPending saves what edit does to the list, and says in the log what it did if it did
 // something, and returns the mods as they are then.
 func (d *daemon) editPending(user string, edit func(*state.State) (did, detail string, err error)) (api.Mods, error) {
 	var did, detail string
 	var refused error
 	saved := d.state.Update(func(s *state.State) {
-		if did, detail, refused = edit(s); refused == nil && did != "" {
-			s.Record(state.Event{At: d.o.now(), User: user, Action: "mod_" + did, Detail: i18n.Clip(detail, maxDetail)})
-		}
+		did, detail, refused = edit(s)
 	})
 	if refused != nil {
 		return api.Mods{}, refused

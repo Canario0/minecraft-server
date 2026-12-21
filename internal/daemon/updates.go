@@ -201,6 +201,26 @@ func knownMods(in mods.Input) map[string]state.KnownMod {
 	return known
 }
 
+// knownInput is what a plan of jars is made of without asking Modrinth, with known, what the
+// last look learnt. It has no new versions.
+func knownInput(m instance.Manifest, jars []mods.Jar, known map[string]state.KnownMod) mods.Input {
+	in := mods.Input{Game: m.GameVersion, Same: true, Jars: jars, Installed: map[string]mods.Version{}, Names: map[string]string{}, Plugins: m.Loader == "paper"}
+	for sha, k := range known {
+		if k.Project == "" {
+			continue
+		}
+		v := mods.Version{Project: k.Project, Number: k.Number}
+		for _, project := range k.Needs {
+			v.Deps = append(v.Deps, mods.Dep{Project: project, Required: true})
+		}
+		in.Installed[sha] = v
+		if k.Name != "" {
+			in.Names[k.Project] = k.Name
+		}
+	}
+	return in
+}
+
 // installed is the manifest of the server and its loader.
 func (d *daemon) installed() (instance.Manifest, loader.Loader, error) {
 	m, err := d.manifest()
@@ -275,12 +295,13 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 	if err != nil {
 		return nil, err
 	}
-	have := map[string]bool{}
-	for _, v := range installed {
-		have[v.Project] = true
+	have, projects := map[string]bool{}, map[string]state.KnownMod{}
+	for sha, v := range installed {
+		have[v.Project], projects[sha] = true, state.KnownMod{Project: v.Project}
 	}
 	known := maps.Clone(have) // the projects whose names are asked for
-	byChange := d.state.Get().Updates.ByChange
+	st := d.state.Get()
+	byChange := mayComeBack(st.Updates.ByChange, st.Pending, jars, projects)
 	var ins []mods.Input
 	for _, game := range games {
 		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}, Plugins: m.Loader == "paper"}
@@ -310,12 +331,12 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 		}
 		ins = append(ins, in)
 	}
-	projects, err := c.Projects(ctx, slices.Sorted(maps.Keys(known)))
+	found, err := c.Projects(ctx, slices.Sorted(maps.Keys(known)))
 	if err != nil {
 		return nil, err
 	}
 	names := map[string]string{}
-	for id, p := range projects {
+	for id, p := range found {
 		if p.Title != "" {
 			names[id] = p.Title
 		}

@@ -465,6 +465,7 @@ type ModsPlan struct {
 	Stale     []StaleChange         `json:"stale,omitempty"`     // they cannot be done, and nothing is applied until they go
 	Done      []state.PendingChange `json:"done,omitempty"`      // they are so already
 	Cut       bool                  `json:"cut,omitempty"`       // as Mods.Cut
+	Offline   bool                  `json:"offline,omitempty"`   // Modrinth did not answer: it is made with the jars and what the last look found
 	Backup    bool                  `json:"backup"`              // a backup first is advised
 	Players   *Players              `json:"players,omitempty"`
 	Problems  []i18n.Message        `json:"problems,omitempty"` // why it cannot begin with a backup first

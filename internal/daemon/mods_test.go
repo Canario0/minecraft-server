@@ -184,17 +184,10 @@ func TestMark(t *testing.T) {
 	if got := m.mods(); !slices.Equal(got, files) {
 		t.Errorf("the folder has %q, want %q", got, files)
 	}
-	var did []string
-	for _, e := range r.status().History {
+	for _, e := range r.status().History { // the list and the log say it
 		if strings.HasPrefix(e.Action, "mod_") {
-			did = append(did, e.Action+" "+e.Detail)
+			t.Errorf("in the history: %+v", e)
 		}
-		if e.User != me(t) {
-			t.Errorf("%+v", e)
-		}
-	}
-	if want := []string{"mod_discard off", "mod_update Lithium", "mod_enable off", "mod_discard Lithium", "mod_remove Lithium", "mod_disable Lithium"}; !slices.Equal(did, want) {
-		t.Errorf("history %q, want %q", did, want)
 	}
 }
 
@@ -248,9 +241,6 @@ func TestDiscard(t *testing.T) {
 	_, err = r.DiscardMods(t.Context(), api.DiscardRequest{All: true})
 	must(t, err)
 	r.wantPending()
-	if e := r.status().History[0]; e.Action != "mod_discard_all" || e.User != me(t) || e.Detail != "2" {
-		t.Errorf("%+v", e)
-	}
 }
 
 func TestPendingLimit(t *testing.T) {
@@ -267,8 +257,8 @@ func TestPendingLimit(t *testing.T) {
 	}
 }
 
-// What a change of the game turned off is its owner's from the first thing that they do with it.
-func TestMarkingDropsFromByChange(t *testing.T) {
+// What a change of the game turned off may come back until its owner says that it stays off.
+func TestMarkingAndByChange(t *testing.T) {
 	t.Parallel()
 	for _, action := range []mods.Action{mods.ActionDisable, mods.ActionEnable, mods.ActionRemove, mods.ActionUpdate} {
 		t.Run(string(action), func(t *testing.T) {
@@ -280,22 +270,199 @@ func TestMarkingDropsFromByChange(t *testing.T) {
 				s.Change = &state.Change{ID: "x", Phase: changeStarting, ByChange: []string{"off.jar", "other.jar"}}
 			}))
 			must(t, r.mark(action, "off.jar.disabled"))
-			st := r.d.state.Get()
-			for _, got := range [][]string{st.Updates.ByChange, st.Change.ByChange} {
-				if !slices.Equal(got, []string{"other.jar"}) {
-					t.Errorf("by change %q", got)
-				}
-			}
+			want := []string{"off.jar", "other.jar"}
 			if action == mods.ActionDisable {
+				want = want[1:]
 				r.wantPending()
 				wantKey(t, r.mark(action, "off.jar.disabled"), "mods.already_off")
-				if e := r.status().History[0]; e.Action != "mod_keep_off" || e.Detail != "off" {
-					t.Errorf("%+v", e)
-				}
 			} else {
 				r.wantPending(string(action) + " off.jar.disabled")
 			}
+			st := r.d.state.Get()
+			for _, got := range [][]string{st.Updates.ByChange, st.Change.ByChange} {
+				if !slices.Equal(got, want) {
+					t.Errorf("by change %q", got)
+				}
+			}
 			must(t, r.d.state.Update(func(s *state.State) { s.Change = nil }))
+		})
+	}
+}
+
+// A mod marked to be off, which a change turns off meanwhile, comes back only if that mark
+// is discarded, and never once its owner says it of the one that is off.
+func TestPendingDisableHidesFromByChange(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2)
+	must(t, r.mark(mods.ActionDisable, "lithium.jar"))
+	m.renameMod("lithium.jar", "lithium.jar.disabled")
+	r.byChange("lithium.jar")
+	back := func(want bool) {
+		t.Helper()
+		p, err := r.UpdatePlan(t.Context())
+		must(t, err)
+		if got := slices.ContainsFunc(p.Mods, func(u state.ModUpdate) bool { return u.Reenable }); got != want {
+			t.Errorf("comes back %v: %+v", got, p.Mods)
+		}
+	}
+	back(false)
+	pending := r.listed().Pending
+	_, err := r.DiscardMods(t.Context(), api.DiscardRequest{All: true})
+	must(t, err)
+	back(true)
+	must(t, r.d.state.Update(func(s *state.State) { s.Pending = pending }))
+	must(t, r.mark(mods.ActionDisable, "lithium.jar.disabled"))
+	_, err = r.DiscardMods(t.Context(), api.DiscardRequest{All: true})
+	must(t, err)
+	back(false)
+}
+
+func TestMayComeBack(t *testing.T) {
+	t.Parallel()
+	jars := []mods.Jar{{File: "a.jar", SHA512: "a1"}, {File: "a-old.jar.disabled", Disabled: true, SHA512: "a0"}, {File: "b.jar.disabled", Disabled: true, SHA512: "b"}}
+	known := map[string]state.KnownMod{"a1": {Project: "A"}, "a0": {Project: "A"}}
+	list := []string{"a-old.jar", "b.jar"}
+	for want, pending := range map[string]state.PendingChange{
+		"b.jar":           {Action: "disable", File: "a.jar", SHA512: "a1"}, // every copy
+		"a-old.jar":       {Action: "disable", File: "b.jar.disabled", SHA512: "b"},
+		"a-old.jar b.jar": {Action: "remove", File: "b.jar.disabled", SHA512: "b"},
+	} {
+		if got := strings.Join(mayComeBack(list, []state.PendingChange{pending}, jars, known), " "); got != want {
+			t.Errorf("%+v: %q, want %q", pending, got, want)
+		}
+	}
+}
+
+// Marking again on a jar that the last look did not see loses nothing of the mod.
+func TestMarkingAgainKeepsTheProject(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	r.looked()
+	must(t, r.mark(mods.ActionDisable, "lithium.jar"))
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	must(t, r.d.state.Update(func(s *state.State) { s.Updates.Known = nil })) // as before the next look
+	must(t, r.mark(mods.ActionRemove, "LiTh0002.jar"))
+	if p := r.listed().Pending; len(p) != 1 || p[0].Action != "remove" || p[0].Project != "gvQqBUqZ" || p[0].Name != "Lithium" {
+		t.Errorf("%+v", p)
+	}
+}
+
+// The name of a jar that is not UTF-8 changes on its way through JSON.
+func TestMarkOfANameThatIsNotText(t *testing.T) {
+	t.Parallel()
+	jars := []mods.Jar{{File: "caf\xe9\xff.jar", SHA512: "x"}, {File: "good\ufffd.jar", SHA512: "y"}}
+	data, err := json.Marshal(installedMods(jars, state.Updates{}))
+	must(t, err)
+	var listed []api.Mod
+	must(t, json.Unmarshal(data, &listed))
+	_, err = jarToMark(jars, api.MarkRequest{File: listed[0].File, SHA512: "x"})
+	wantKey(t, err, "mods.bad_name")
+	_, err = jarToMark(jars, api.MarkRequest{File: jars[0].File, SHA512: "x"})
+	wantKey(t, err, "mods.bad_name")
+	if j, err := jarToMark(jars, api.MarkRequest{File: listed[1].File, SHA512: "y"}); err != nil || j.SHA512 != "y" {
+		t.Errorf("%+v, %v", j, err)
+	}
+}
+
+// Without Modrinth a mod can still be turned off or deleted, with what the last look found.
+func TestModsPlanWithoutModrinth(t *testing.T) {
+	t.Parallel()
+	needy := modVersion("NeEd0001", "nEeDyPrj", "Needy", "1.0.0", 0, "26.3")
+	needy.Deps = []mods.Dep{{Project: "gvQqBUqZ", Required: true}}
+	m, r, s := withUpdates(t, lithium1, lithium2, easyauth1, needy)
+	m.addMods(map[string][]byte{"needy.jar": needy.Jar, "needs-own.jar": modrinthtest.FabricJar("needs-own", "1", "own")})
+	r.looked()
+	must(t, r.mark(mods.ActionDisable, "lithium.jar"))
+	must(t, r.mark(mods.ActionRemove, "own.jar"))
+	with := r.modsPlan()
+	s.Fail(500)
+	p := r.modsPlan()
+	if with.Offline || !p.Offline || p.ID == with.ID || len(p.ID) != 64 || p.ID != r.modsPlan().ID {
+		t.Errorf("offline %v and %v, IDs %q and %q", with.Offline, p.Offline, with.ID, p.ID)
+	}
+	if len(p.Off) != 3 || p.Off[0].Name != "Lithium" || len(p.Problems) != 0 {
+		t.Errorf("%s", jsonText(p))
+	}
+	p.Offline, p.ID, with.ID = false, "", ""
+	if !reflect.DeepEqual(p, with) {
+		t.Errorf("without Modrinth %s\nwith it %s", jsonText(p), jsonText(with))
+	}
+	must(t, r.mark(mods.ActionUpdate, "easyauth.jar"))
+	_, err := r.ModsPlan(t.Context())
+	msgs := api.Messages(err)
+	if last := msgs[len(msgs)-1]; len(msgs) < 2 || last.Key != "mods.need_modrinth" || !slices.Equal(last.Args, []string{"EasyAuth"}) {
+		t.Errorf("%+v", msgs)
+	}
+}
+
+// What is marked while a change waits to be noted is of the files that it put in place.
+func TestMarksWhileAChangeIsNotNoted(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t)
+	m.addMods(map[string][]byte{"new.jar": modrinthtest.FabricJar("lithium", "2"), "off.jar.disabled": modrinthtest.FabricJar("off", "1")})
+	sha := r.mod("new.jar").SHA512
+	must(t, r.d.state.Update(func(s *state.State) {
+		s.Pending = []state.PendingChange{{Action: "remove", File: "old.jar", SHA512: "old", Name: "Lithium", Project: "gvQqBUqZ", At: published}}
+		s.Change = &state.Change{ID: "x", Phase: changeStarting, ByChange: []string{"off.jar", "other.jar"},
+			Moved: []state.Moved{{File: "old.jar", SHA512: "old", ToFile: "new.jar", ToSHA512: sha}}}
+	}))
+	read := r.d.state.Get().Change
+	must(t, r.mark(mods.ActionDisable, "new.jar"))
+	must(t, r.mark(mods.ActionDisable, "off.jar.disabled")) // the change turned it off
+	must(t, r.d.confirmChange(read, nil))
+	r.wantPending("disable new.jar")
+	if got := r.d.state.Get().Updates.ByChange; !slices.Equal(got, []string{"other.jar"}) {
+		t.Errorf("by change %q", got)
+	}
+	must(t, r.d.state.Update(func(s *state.State) { s.Change = nil }))
+}
+
+// A backup brings back what its change had turned off, but not over what the owner says later.
+func TestRestoreAndWhatTheOwnerTurnedOff(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		later func(t *testing.T, m *machine, r *running)
+		want  []string
+	}{
+		"nothing": {func(*testing.T, *machine, *running) {}, []string{"lithium.jar"}},
+		"it stays off": {func(t *testing.T, _ *machine, r *running) {
+			must(t, r.mark(mods.ActionDisable, "lithium.jar.disabled"))
+		}, nil},
+		"on, and off by hand with another name": {func(t *testing.T, m *machine, r *running) {
+			_, err := r.apply(api.ApplyRequest{})
+			must(t, err)
+			_, err = r.UpdatePlan(t.Context())
+			must(t, err)
+			m.renameMod("LiTh0002.jar", "LiTh0002.jar.disabled")
+		}, nil},
+		"on": {func(t *testing.T, m *machine, r *running) {
+			m.renameMod("lithium.jar.disabled", "lithium.jar")
+			_, err := r.UpdatePlan(t.Context())
+			must(t, err)
+		}, []string{"lithium.jar"}},
+		"deleted": {func(t *testing.T, m *machine, _ *running) {
+			must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "lithium.jar.disabled")))
+		}, []string{"lithium.jar"}},
+		"off by a change that is not noted": {func(t *testing.T, _ *machine, r *running) {
+			must(t, r.d.state.Update(func(s *state.State) {
+				s.Updates.ByChange, s.Change = nil, &state.Change{ID: "x", Phase: changeStuck, ByChange: []string{"lithium.jar"}}
+			}))
+		}, []string{"lithium.jar"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, r, _ := withUpdates(t, lithium1, lithium2)
+			m.world("a")
+			m.renameMod("lithium.jar", "lithium.jar.disabled")
+			r.byChange("lithium.jar")
+			id := r.made(api.BackupRequest{})
+			tt.later(t, m, r)
+			_, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
+			must(t, err)
+			if got := r.d.state.Get().Updates.ByChange; !slices.Equal(got, tt.want) {
+				t.Errorf("by change %q, want %q", got, tt.want)
+			}
 		})
 	}
 }
@@ -499,8 +666,7 @@ func TestModsPlanRoom(t *testing.T) {
 // The service itself moves a pending change to the jar that takes the place of its own.
 func TestPendingFollowsAnUpdate(t *testing.T) {
 	t.Parallel()
-	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
-	m.addMods(map[string][]byte{"lithium-copy.jar": lithium2.Jar})
+	_, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
 	r.looked()
 	must(t, r.mark(mods.ActionRemove, "lithium.jar"))
 	must(t, r.mark(mods.ActionDisable, "own.jar"))
@@ -512,6 +678,29 @@ func TestPendingFollowsAnUpdate(t *testing.T) {
 	}
 	if p := r.modsPlan(); len(p.Removed) != 1 || p.Removed[0].File != "LiTh0002.jar" {
 		t.Errorf("%s", jsonText(p))
+	}
+}
+
+// With two copies of a mod, a removal is only of the file that was marked: when an update
+// replaces that one, there is nothing left to delete.
+func TestRemovalOfACopyDoesNotFollowAnUpdate(t *testing.T) {
+	t.Parallel()
+	for name, look := range map[string]bool{"after a look": true, "before any look": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+			m.addMods(map[string][]byte{"lithium-copy.jar": lithium2.Jar})
+			if look {
+				r.looked()
+			}
+			must(t, r.mark(mods.ActionRemove, "lithium.jar"))
+			_, err := r.apply(api.ApplyRequest{})
+			must(t, err)
+			r.wantPending("remove lithium.jar")
+			if p := r.modsPlan(); len(p.Removed) != 0 || len(p.Done) != 1 && len(p.Stale) != 1 {
+				t.Errorf("%s", jsonText(p))
+			}
+		})
 	}
 }
 
@@ -545,8 +734,7 @@ func TestPendingAfterAnUpgradeAndItsRestore(t *testing.T) {
 	_, err := r.upgrade(api.UpgradeRequest{Version: "26.3.1", Confirm: "26.3.1"})
 	must(t, err)
 	r.wantPending("disable easyauth.jar.disabled", "remove LiTh0003.jar", "remove own.jar")
-	// Its owner wants it off, so no version to come turns it on.
-	if got := m.state().Get().Updates.ByChange; len(got) != 0 {
+	if got := m.state().Get().Updates.ByChange; !slices.Equal(got, []string{"easyauth.jar"}) { // if the mark is discarded, it may come back
 		t.Errorf("by change %q", got)
 	}
 	_, err = r.restore(api.RestoreRequest{Backup: r.beforeChange(), Confirm: "26.3", NoBackup: true})
@@ -593,6 +781,34 @@ func TestRestoreDoesNotGuessACopy(t *testing.T) {
 	}
 	if p := r.modsPlan(); len(p.Removed) != 0 || len(p.Off) != 1 {
 		t.Errorf("%s", jsonText(p))
+	}
+}
+
+// Nor does it move a removal between a mod with one copy and the same with two.
+func TestRestoreDoesNotMoveARemovalAmongCopies(t *testing.T) {
+	t.Parallel()
+	one := map[string][]byte{"own.jar": modrinthtest.FabricJar("own", "2")}
+	two := map[string][]byte{"own.jar": modrinthtest.FabricJar("own", "3"), "own-old.jar": modrinthtest.FabricJar("own", "0")}
+	for name, tt := range map[string]struct{ backup, later map[string][]byte }{"two, then one": {one, two}, "one, then two": {two, one}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, r, _ := withUpdates(t)
+			m.world("a")
+			m.addMods(tt.backup)
+			id := r.made(api.BackupRequest{})
+			must(t, os.RemoveAll(filepath.Join(m.p.ServerDir, "mods")))
+			m.addMods(tt.later)
+			must(t, r.mark(mods.ActionRemove, "own.jar"))
+			before := r.listed().Pending
+			_, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
+			must(t, err)
+			if got := r.listed().Pending; !reflect.DeepEqual(got, before) {
+				t.Errorf("%+v, want %+v", got, before)
+			}
+			if p := r.modsPlan(); len(p.Removed) != 0 || len(p.Stale) != 1 {
+				t.Errorf("%s", jsonText(p))
+			}
+		})
 	}
 }
 
@@ -665,8 +881,16 @@ func TestMovedBy(t *testing.T) {
 		{File: "d.jar", SHA512: "d1", ToFile: "d.jar.disabled", ToSHA512: "d1"},
 		{File: "f.jar", SHA512: "f1", ToFile: "f.jar.disabled", ToSHA512: "f1"}, // renamed by hand before
 	}
-	if got := movedBy(plan, jars, pending); !reflect.DeepEqual(got, want) {
+	if got := movedBy(plan, jars, nil, pending); !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v\nwant %+v", got, want)
+	}
+	// With another copy, by its project, a removal follows a new name and not a new version.
+	known := map[string]state.KnownMod{"a1": {Project: "A"}, "e1": {Project: "A"}, "d1": {Project: "D"}, "f1": {Project: "D"}}
+	for action, want := range map[mods.Action][]state.Moved{mods.ActionRemove: want[3:4], mods.ActionDisable: {want[0], want[3]}} {
+		pending := []state.PendingChange{{Action: string(action), File: "a.jar", SHA512: "a1"}, {Action: string(action), File: "d.jar", SHA512: "d1"}}
+		if got := movedBy(plan, jars, known, pending); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v\nwant %+v", action, got, want)
+		}
 	}
 }
 
@@ -719,12 +943,5 @@ func TestInstalledModsWithCopies(t *testing.T) {
 	}
 	if got[0].Update == nil || got[2].Update != nil { // that was found for the version of before
 		t.Errorf("updates %s", jsonText(got))
-	}
-
-	s := state.State{Updates: u}
-	s.Updates.ByChange = []string{"lib-old.jar", "other.jar"}
-	_, _, err := markPending(&s, jars, jars[2], state.PendingChange{Action: "disable", File: "lib.jar", SHA512: "l1"})
-	if err != nil || !slices.Equal(s.Updates.ByChange, []string{"other.jar"}) {
-		t.Errorf("another copy was turned off by a change: %q, %v", s.Updates.ByChange, err)
 	}
 }

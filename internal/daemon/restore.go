@@ -22,6 +22,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -654,15 +655,23 @@ func (d *daemon) placed(r state.Restore) error {
 	// server.properties stands as it is. So is a change that failed, or that
 	// could not be noted when it started.
 	var undone *state.Change
-	active, moved := d.active(), d.movedByRestore(d.setAsideDir(r.Backup))
+	active := d.active()
+	var now, old []mods.Jar
+	if len(r.ByChange)+len(d.state.Get().Pending) > 0 {
+		now, old = d.aroundRestore(d.setAsideDir(r.Backup))
+	}
 	err := d.forgetUpdates(func(s *state.State) {
 		s.Restore, s.Launched, s.Requested = &r, nil, nil
-		s.Updates.ByChange = turnedOff(r.ByChange, active)
+		then := s.Updates.ByChange
+		if s.Change != nil {
+			then = slices.Concat(then, s.Change.ByChange)
+		}
+		s.Updates.ByChange = restoredByChange(turnedOff(r.ByChange, active), then, now, old, s.Updates.Known)
 		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
 		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting) {
 			undone, s.Change = c, nil
 		}
-		movePending(s, moved)
+		movePending(s, movedByRestore(*s, now, old))
 	})
 	if err != nil {
 		return cannotUse(statePath(d.p), err)

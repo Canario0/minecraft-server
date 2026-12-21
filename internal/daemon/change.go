@@ -43,9 +43,10 @@ type changeJob struct {
 	before         backupPlan
 	guard          *roomGuard // the server disk: downloads + extraction for a rollback
 	combination    string
-	build          string     // of the loader after the change
-	jars           []mods.Jar // those there were
-	staying        []mods.Jar // the active ones that it leaves as they are
+	build          string                    // of the loader after the change
+	jars           []mods.Jar                // those there were
+	known          map[string]state.KnownMod // what Modrinth says of them
+	staying        []mods.Jar                // the active ones that it leaves as they are
 }
 
 // planChange checks a change before anything stops, downloading nothing. kind is
@@ -103,7 +104,7 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable bool)
 		if err != nil {
 			return job, plan, nil, err
 		}
-		job.mods = mods.Build(ins[0])
+		job.mods, job.known = mods.Build(ins[0]), knownMods(ins[0])
 		plan.Mods, plan.Off = modUpdates(job.mods), offJars(job.mods.Off)
 		plan.Unchecked, plan.Conflicts = unchecked(ins[0], job.mods.Unchecked), job.mods.Conflicts
 	}
@@ -428,7 +429,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	c.Phase, c.Backup = changeReplacing, before.ID
 	c.Combination = combination(job.to, job.build, job.mods.Updates, job.staying) // what is really tried
 	st := d.state.Get()
-	c.ByChange, c.Moved = byChange(st.Updates.ByChange, job.mods), movedBy(job.mods, job.jars, st.Pending)
+	c.ByChange, c.Moved = byChange(st.Updates.ByChange, job.mods), movedBy(job.mods, job.jars, job.known, st.Pending)
 	if err := d.saveChange(&c); err != nil {
 		return again(err)
 	}
@@ -489,9 +490,9 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		if s.Change == nil || s.Change.ID != c.ID { // ended meanwhile
 			return
 		}
-		s.Change = c
-		s.Updates.ByChange = c.ByChange
-		movePending(s, c.Moved)
+		s.Change.Phase = c.Phase // the rest as it is now: c may be from before somebody marked a mod
+		s.Updates.ByChange = slices.Clone(s.Change.ByChange)
+		movePending(s, s.Change.Moved)
 		s.Record(e)
 		if op != nil {
 			timed(s, op, took)
