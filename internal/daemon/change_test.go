@@ -1123,6 +1123,43 @@ func TestUpgradeTakesTheNewestLoader(t *testing.T) {
 	m.changed()
 }
 
+// A change of version without mods says how far the download of the game is, in bytes.
+func TestUpgradeSaysHowFarTheDownloadIs(t *testing.T) {
+	t.Parallel()
+	m, r := upgradable(t, "26.4")
+	m.down.offer("26.4")
+	game := zipOf(t, "version.json", `{"id": "26.4", "java_version": 25}`)
+	half := make(chan struct{})
+	m.down.jar = func(w http.ResponseWriter, req *http.Request) {
+		w.Write(game[:len(game)/2])
+		w.(http.Flusher).Flush()
+		select {
+		case <-half:
+			w.Write(game[len(game)/2:])
+		case <-req.Context().Done():
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.upgrade(api.UpgradeRequest{Version: "26.4", Confirm: "26.4"})
+		done <- err
+	}()
+	want, last := [2]int64{int64(len(game) / 2), int64(len(game))}, api.Operation{}
+	for deadline := time.Now().Add(20 * time.Second); [2]int64{last.Done, last.Total} != want; time.Sleep(time.Millisecond) {
+		if op := r.d.ops.show(); op != nil {
+			last = *op
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("with half of the game: %+v, want %v", last, want)
+		}
+	}
+	if last.Step != api.StepDownloading {
+		t.Errorf("step %q", last.Step)
+	}
+	close(half)
+	must(t, <-done)
+}
+
 func TestUnstableNeedsTheSwitch(t *testing.T) {
 	t.Parallel()
 	m, r := upgradable(t, "26.4-rc-1")

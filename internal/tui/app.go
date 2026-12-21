@@ -184,6 +184,7 @@ type model struct {
 	again    bool // ask for another status as soon as this one comes
 	polls    int  // only the timer of the last one counts
 	looked   int  // the last one that had an answer
+	settled  int  // the first one that knows that what was asked for here has ended
 	players  players
 
 	ops     []operation

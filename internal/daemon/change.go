@@ -20,6 +20,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
@@ -551,6 +552,22 @@ func (d *daemon) dropChange(work string) error {
 	return nil
 }
 
+// sized is how many bytes job downloads, without the files whose size is not known before,
+// as Fabric's launcher, which is small.
+func (job *changeJob) sized() (n int64) {
+	for _, u := range job.mods.Updates {
+		if u.To.Name != "" {
+			n += u.To.Size
+		}
+	}
+	if job.release != nil {
+		for _, f := range job.release.Files {
+			n += f.Size
+		}
+	}
+	return n
+}
+
 // fetchChange downloads the new mods into new/ and installs the new loader, if any, in
 // install/, returning its manifest. Nothing of the server changes.
 func (d *daemon) fetchChange(op *operation, job changeJob, work string, step func(string)) (installed instance.Manifest, err error) {
@@ -563,8 +580,12 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 			return installed, cannotUse(dir, err)
 		}
 	}
-	var done int64
-	d.ops.progress(op, api.StepDownloading, done, job.downloads)
+	done, total := int64(0), job.sized()
+	d.ops.progress(op, api.StepDownloading, 0, total)
+	ctx := fetch.Counting(op.ctx, func(n int64) {
+		done += n
+		d.ops.progress(op, api.StepDownloading, done, total)
+	})
 	if job.downloads > 0 {
 		step("update.downloading")
 	}
@@ -576,11 +597,9 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 		if err := job.guard.check(); err != nil {
 			return installed, err
 		}
-		if err := d.o.modrinth.Download(op.ctx, u.To, filepath.Join(news, u.To.Name)); err != nil {
+		if err := d.o.modrinth.Download(ctx, u.To, filepath.Join(news, u.To.Name)); err != nil {
 			return installed, err
 		}
-		done += u.To.Size
-		d.ops.progress(op, api.StepDownloading, done, job.downloads)
 	}
 	if r := job.release; r != nil {
 		l, err := d.o.loaders.Get(r.Loader)
@@ -588,7 +607,7 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 			err = job.guard.check()
 		}
 		if err == nil {
-			installed, err = d.o.loaders.Install(op.ctx, filepath.Join(work, "install"), l, *r, nil)
+			installed, err = d.o.loaders.Install(ctx, filepath.Join(work, "install"), l, *r, nil)
 		}
 		if err != nil {
 			return installed, err

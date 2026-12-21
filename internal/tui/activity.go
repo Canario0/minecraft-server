@@ -25,10 +25,10 @@ type activity struct {
 }
 
 // activity is what is in progress, whoever asked for it. It is not ok if there is
-// nothing, or if it cannot be known.
+// nothing, or if it cannot be known: a status from before an answer still has what ended.
 func (m *model) activity() (a activity, ok bool) {
 	op := m.st.Operation
-	if !m.online() {
+	if !m.online() || m.looked < m.settled {
 		return a, false
 	}
 	if op == nil {
@@ -66,10 +66,8 @@ func (m *model) describe(op *api.Operation) activity {
 		return a
 	}
 	switch op.Step {
-	case api.StepCopying, api.StepChecking, api.StepExtracting:
+	case api.StepCopying, api.StepChecking, api.StepExtracting, api.StepDownloading:
 		a.amount = m.p.T("tui.of", m.p.Bytes(op.Done), m.p.Bytes(op.Total))
-	case api.StepDownloading:
-		a.amount = m.p.T("tui.of", strconv.FormatInt(op.Done, 10), strconv.FormatInt(op.Total, 10))
 	default:
 		return a
 	}
@@ -109,26 +107,32 @@ func (m *model) stepWords(op *api.Operation) string {
 }
 
 // line is all of it in one row of at most w cells: where there is no room, first goes what
-// is known elsewhere.
+// is known elsewhere, and then the end of the words.
 func (a activity) line(w int) string {
 	join := func(parts ...string) string {
 		return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), " · ")
 	}
 	step := strings.TrimSpace(a.step + " " + a.percent)
-	short := join(present.Capital(step), a.took)
-	if step == "" {
-		short = join(a.name, a.took)
-	}
 	for _, text := range []string{join(a.name, step, a.took, a.more), join(a.name, step, a.took)} {
 		if width(text) <= w {
 			return text
 		}
 	}
-	return fit(short, w)
+	words, rest := a.step, ""
+	if words == "" {
+		words = a.name
+	}
+	if a.percent != "" {
+		rest = " " + a.percent
+	}
+	if a.took != "" {
+		rest += " · " + a.took
+	}
+	return fit(fit(present.Capital(words), max(1, w-width(rest)))+rest, w)
 }
 
-// paras are it in a pop-up whose title is its name. They are always three rows, so that
-// nothing moves when the step changes.
+// paras are it in a pop-up whose title is its name. They are always four rows, so that
+// nothing moves when the step changes, or when it is known when it should end.
 func (m *model) paras(a activity) []para {
 	const mark = " " // under the words of the first row
 	step, bar, last := a.step, para{mark: mark, text: " ", spare: true}, a.took
@@ -145,7 +149,8 @@ func (m *model) paras(a activity) []para {
 	if a.amount != "" {
 		last += " · " + a.amount
 	}
-	return []para{{mark: m.spinner(), text: present.Capital(step)}, bar, {mark: mark, text: last + " ", spare: true}}
+	return []para{{mark: m.spinner(), text: present.Capital(step)}, bar, {mark: mark, text: last + " ", spare: true},
+		{mark: mark, text: present.Capital(a.more) + " ", spare: true}}
 }
 
 // elapsed is a time to look at while it goes on.

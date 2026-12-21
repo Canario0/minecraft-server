@@ -53,6 +53,10 @@ func (m *model) done(msg doneMsg) tea.Cmd {
 	}
 	op := m.ops[i]
 	m.ops = slices.Delete(m.ops, i, i+1)
+	// A kill, or a stop that takes too long, does not end what goes on.
+	if op.name != "kill" && (msg.err == nil || op.name != "stop" && op.name != "restart") {
+		m.settled = m.polls + 1
+	}
 	var say tea.Cmd
 	switch f := m.following; {
 	case op.name == "start" && msg.err == nil:
@@ -162,8 +166,8 @@ func (m *model) going(w int) []string {
 	switch {
 	case !ok:
 		return nil
-	case m.st.StopOverdue: // it may not move any more
-		return []string{m.look.red.Render("!") + " " + fit(m.p.T("tui.state.overdue")+" · "+a.took, w-2)}
+	case m.st.StopOverdue: // it may not move any more; the time is that of the pop-up that forces it
+		return []string{m.look.red.Render("!") + " " + fit(m.p.T("tui.state.overdue")+" · "+elapsed(m.now().Sub(m.st.Since)), w-2)}
 	}
 	return []string{m.spinner() + " " + a.line(w-2)}
 }

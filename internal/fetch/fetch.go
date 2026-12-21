@@ -257,6 +257,22 @@ func Decode(raw string, data []byte, v any) error {
 	return nil
 }
 
+type countKey struct{}
+
+// Counting is ctx for downloads that tell count the bytes of each piece that comes, if
+// their size is known beforehand.
+func Counting(ctx context.Context, count func(n int64)) context.Context {
+	return context.WithValue(ctx, countKey{}, count)
+}
+
+// counter tells a function how much is written to it.
+type counter func(n int64)
+
+func (c counter) Write(p []byte) (int, error) {
+	c(int64(len(p)))
+	return len(p), nil
+}
+
 // Download saves the response of raw to path, reading at most max bytes. If
 // sum is not empty it must be the hex digest of the content, made with h.
 // It returns the digest. A response of another size than size (when not 0) is
@@ -275,7 +291,11 @@ func (c *Client) Download(ctx context.Context, raw, path string, max, size int64
 		return "", ioErr(path, err)
 	}
 	defer f.Close()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(b, max+1))
+	to := []io.Writer{f, h}
+	if count, ok := ctx.Value(countKey{}).(func(int64)); ok && size > 0 {
+		to = append(to, counter(count))
+	}
+	n, err := io.Copy(io.MultiWriter(to...), io.LimitReader(b, max+1))
 	if err != nil {
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) {

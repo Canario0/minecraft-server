@@ -49,8 +49,10 @@ func TestWhatGoesOnIsSaidOnEveryTab(t *testing.T) {
 			"◐ Restoring · 1m 12s", "◐ Restaurando · 1m 12s"},
 		{api.Operation{Name: "backup", Step: api.StepCopying, Done: half, Total: all}, "running",
 			"◐ Backing up · copying 43 % · 1m 12s", "◐ Haciendo un backup · copiando 43 % · 1m 12s"},
-		{api.Operation{Name: "update", Step: api.StepDownloading, Done: 3, Total: 12}, "running",
+		{api.Operation{Name: "update", Step: api.StepDownloading, Done: 25 << 20, Total: all}, "running",
 			"◐ Updating · downloading 25 % · 1m 12s", "◐ Actualizando · descargando 25 % · 1m 12s"},
+		{api.Operation{Name: "upgrade", Step: api.StepReplacing}, "stopped",
+			"◐ Changing version · putting the new files in place · 1m 12s", "◐ Cambiando versión · colocando los ficheros nuevos · 1m 12s"},
 		{api.Operation{Name: "upgrade", Step: api.StepStarting}, "starting",
 			"◐ Changing version · starting Minecraft · 1m 12s", "◐ Cambiando versión · arrancando Minecraft · 1m 12s"},
 		{api.Operation{Name: "delete", Step: api.StepRemoving}, "stopped",
@@ -83,6 +85,16 @@ func TestWhatGoesOnIsSaidOnEveryTab(t *testing.T) {
 				}
 				r.fits(80, 24)
 			}
+			for _, size := range [][2]int{{60, 20}, {40, 15}} { // it may say less, but always for how long
+				r.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+				for tab := summary; tab < screens; tab++ {
+					r.act(func(m *model) tea.Cmd { return m.enter(tab) })
+					if row := r.lastRow(); !strings.HasPrefix(row, "◐ ") || !strings.Contains(row, " · 1m 12s") {
+						t.Errorf("%s, tab %d at %v: %q", want, tab, size, row)
+					}
+					r.fits(size[0], size[1])
+				}
+			}
 		}
 	}
 }
@@ -100,7 +112,13 @@ func TestWhatGoesOnWithoutAnOperation(t *testing.T) {
 	r.until("the stop", func() bool { return r.lastRow() == "◐ Stopping · 5s" })
 	s.change(func() { s.st.StopOverdue = true })
 	r.until("the stop that does not end", func() bool { return r.lastRow() == "! Not closing · 5s" })
-	s.change(func() { s.st.Phase, s.st.StopOverdue = "running", false })
+	// The operation began long before Minecraft did begin to stop.
+	s.doing(r, api.Operation{Name: "update", Step: api.StepStopping})
+	r.until("the operation", func() bool { return r.m.busy() })
+	if row := r.lastRow(); row != "! Not closing · 5s" {
+		t.Errorf("during an update: %q", row)
+	}
+	s.change(func() { s.st.Phase, s.st.StopOverdue, s.st.Operation = "running", false, nil })
 	r.until("nothing", func() bool { return r.lastRow() == "" })
 }
 
@@ -121,7 +139,7 @@ func TestWhatGoesOnInSmallWindows(t *testing.T) {
 	for w, want := range map[int]string{
 		50: "◐ Restoring · extracting 43 % · 1m 12s",
 		32: "◐ Extracting 43 % · 1m 12s",
-		22: "◐ Extracting 43 % · 1…",
+		22: "◐ Extra… 43 % · 1m 12s",
 	} {
 		s := newService()
 		r := newRig(t, s, "en", w, 16)
@@ -225,5 +243,62 @@ func TestRunShowsHowFarItIs(t *testing.T) {
 		}
 		s.doing(r, api.Operation{ID: "r-1", Name: "restore", Step: api.StepChecking, Done: 100, Total: 100})
 		r.shows(words.checking, "100 %")
+	}
+}
+
+func TestRunShowsADownload(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	r := newRig(t, s, "en", 80, 24)
+	r.until("a status", r.m.online)
+	run := &opRun{kind: "update", id: "u-1"}
+	r.act(func(m *model) tea.Cmd { m.run = run; return m.open(run) })
+	top := func() int { _, y := r.find("╭"); return y }
+	op := api.Operation{ID: "u-1", Name: "update", Step: api.StepDownloading, Done: 45 << 20, Total: 120 << 20}
+	s.doing(r, op)
+	r.shows("◐ Downloading", "37 %", "1m 12s · 45 MB of 120 MB")
+	before := top()
+	op.Ends = r.m.now().Add(4 * time.Minute)
+	s.doing(r, op)
+	r.shows("Ends about " + op.Ends.Local().Format("15:04"))
+	if top() != before {
+		t.Errorf("the pop-up moves from row %d to %d", before, top())
+	}
+}
+
+// The answer comes before the status that no longer has the operation: its note takes the
+// place of the row at once.
+func TestTheBoxStaysWhenWhatGoesOnEnds(t *testing.T) {
+	t.Parallel()
+	for name, note := range map[string]string{"backup": "✓ Done.", "start": "✓ Minecraft is running"} {
+		s := newService()
+		typical(s)
+		if name == "start" {
+			s.st.Phase = "stopped"
+		}
+		s.waits[name] = make(chan struct{})
+		r := newRig(t, s, "en", 80, 24)
+		r.until("a status", r.m.online)
+		before := r.frameEnd()
+		if name == "start" {
+			r.ask("start")
+			s.change(func() { s.st.Phase = "starting" })
+			s.doing(r, api.Operation{Name: "start", Step: api.StepStarting})
+		} else {
+			r.act(func(m *model) tea.Cmd { return m.backups.backUp(m) })
+			s.doing(r, api.Operation{ID: r.m.run.id, Name: "backup", Step: api.StepChecking})
+			r.act(func(m *model) tea.Cmd { m.close(); return nil })
+		}
+		r.until("it goes on", func() bool { return strings.Contains(r.lastRow(), "1m 12s") })
+		close(s.waits[name]) // the status still has it
+		r.until("the note", func() bool {
+			if end := r.frameEnd(); end != before {
+				t.Fatalf("%s: the box ends at %d, not %d\n%s", name, end, before, r.text())
+			}
+			return r.says(note)
+		})
+		if row := r.lastRow(); row != note {
+			t.Errorf("%s: the row says %q", name, row)
+		}
 	}
 }
