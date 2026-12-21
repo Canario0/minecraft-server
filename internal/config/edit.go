@@ -77,12 +77,13 @@ func Check(key, value string) error {
 
 // Replace puts content in place of the file at path, if it is still the one of
 // base, and otherwise fails with ErrChanged. Content that is not a valid config is
-// refused. The file keeps its mode.
+// refused, and so is a new updates.check_every that is too short. The file keeps its mode.
 func Replace(path string, base Revision, content []byte) error {
 	if len(content) > MaxFile { // it could not be read again
 		return tooBig(path)
 	}
-	if _, _, err := parse(content); err != nil {
+	c, _, err := parse(content)
+	if err != nil {
 		return err
 	}
 	data, err := readFile(path)
@@ -91,6 +92,9 @@ func Replace(path string, base Revision, content []byte) error {
 	}
 	if revision(data) != base {
 		return ErrChanged
+	}
+	if old, _, _ := parse(data); c.short != 0 && c.short != old.short {
+		return errShort
 	}
 	st, err := os.Stat(path)
 	if err != nil {
@@ -227,8 +231,12 @@ func sameContent(a, b []byte) bool {
 // verify checks that the edited file is valid and holds the requested value, so
 // that Prepare cannot report success for an edit that has no effect.
 func verify(data []byte, key parser.Key, literal string) error {
-	if _, _, err := parse(data); err != nil {
+	c, _, err := parse(data)
+	if err != nil {
 		return err
+	}
+	if c.short != 0 && key.String() == "updates.check_every" {
+		return errShort
 	}
 	var raw, want map[string]any
 	if err := toml.Unmarshal(data, &raw); err != nil {

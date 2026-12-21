@@ -99,7 +99,7 @@ func (d *daemon) warnings(saved state.State) []i18n.Message {
 	if errors.As(problem, &invalid) {
 		warnings = append(warnings, configFix(d.p.Config, invalid)...)
 	}
-	warnings = append(warnings, d.ignoredSettings(store.Ignored())...)
+	warnings = append(warnings, d.settingNotes(store)...)
 	if d.reloadWaits.Load() {
 		warnings = append(warnings, i18n.Message{Key: "daemon.reload_waiting"})
 	} else if msgs := d.notReplaced.Load(); msgs != nil {

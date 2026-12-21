@@ -107,7 +107,8 @@ comes back, not one for each time missed. A failed automatic backup is tried aga
 later (or after `backups.every`, if that is sooner), never in a loop, and a restore or a
 delete is never tried again by itself. `backups.every = "0s"` turns them off: use
 `mcsctl backup create --temp` from cron instead. Old temporary backups are deleted after
-a backup goes well, never a permanent one, the last valid one or the one being restored.
+a backup goes well, never a permanent one, the last valid one or the one being restored,
+and none while `config.toml` cannot be read and the defaults are used instead.
 `mcsctl backup keep ID` makes a temporary one permanent.
 
 ```bash
@@ -193,8 +194,7 @@ mcsctl updates apply            # shows what would change, asks, and applies it
 ```
 
 The service looks for updates by itself (`updates.check_every`). If a `config.toml` from
-before has less than `1h` there, change it: until then the whole file is not used, but the
-last valid settings or the defaults, and `mcsctl status` says so. Applying them makes a
+before has less than `1h` there, `1h` is used and `mcsctl status` says so. Applying them makes a
 backup first, stops Minecraft for a moment, replaces the files and starts it; if it does
 not start, the backup is put back. `--now` does not wait for the players. If the backup does
 not fit, `mcsctl backup free --update` makes room. `mcsctl status` says how many updates

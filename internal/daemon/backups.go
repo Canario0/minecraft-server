@@ -653,8 +653,13 @@ func (d *daemon) changeBackup() []string {
 	return nil
 }
 
-// prune is not anybody's action, so it goes only to the log.
+// prune is not anybody's action, so it goes only to the log. It removes nothing for a
+// backups.keep that is not the owner's.
 func (d *daemon) prune(protect ...string) {
+	if d.settings.get().Defaulted() {
+		d.log.Print("no old backup is removed until the settings can be read")
+		return
+	}
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		return

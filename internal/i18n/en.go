@@ -7,6 +7,7 @@ var en = map[string]string{
 	"config.ignored_setting":     "%s in %s is not a setting of mcsctl and is ignored",
 	"config.retired_setting":     "%s in %s is no longer used and is ignored; use %s instead",
 	"config.retired":             "%s is no longer used; use %s instead",
+	"config.raised":              "%s in %s is %s, less than the minimum: %s is used",
 	"config.bad_memory":          "%s must be a size like 512M or 6G",
 	"config.bad_choice":          "%s must be one of: %s",
 	"config.bad_window":          "%s must be a time range like 04:00-06:00",
