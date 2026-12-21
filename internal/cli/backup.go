@@ -362,8 +362,8 @@ func (a *app) backupRestore() *cobra.Command {
 }
 
 // restoreAgreed returns what the request carries as Confirm. A backup of another version
-// or loader needs its version typed; a yes never counts for it. Without a backup first, it
-// always says what is lost.
+// or loader needs its version typed; a yes never counts for it. It always
+// says what is lost.
 func (a *app) restoreAgreed(plan api.RestorePlan, first bool, given string, yes bool) (string, error) {
 	date := when(plan.Backup.Created)
 	ask := "cli.restore_ask_short"
@@ -374,6 +374,7 @@ func (a *app) restoreAgreed(plan api.RestorePlan, first bool, given string, yes 
 	default:
 		a.say("cli.restore_loses")
 	}
+	a.sayUnsaved(plan.Unsaved)
 	if plan.Confirm == "" {
 		if plan.Players != nil && !yes && a.terminal() {
 			a.line(present.Connected(a.text, plan.Players))
@@ -387,6 +388,21 @@ func (a *app) restoreAgreed(plan api.RestorePlan, first bool, given string, yes 
 		return "", fail("cli.restore_needs_confirm", plan.Confirm, plan.Backup.ID)
 	}
 	return given, nil
+}
+
+// sayUnsaved says which servers set aside go too, that no backup has.
+func (a *app) sayUnsaved(all []api.SetAside) {
+	if len(all) == 0 {
+		return
+	}
+	a.say("backup.unsaved_lost")
+	for _, s := range all {
+		row := "  " + s.Dir
+		if !s.At.IsZero() {
+			row += " (" + when(s.At) + ")"
+		}
+		a.line(row)
+	}
 }
 
 func (a *app) backupFree() *cobra.Command {

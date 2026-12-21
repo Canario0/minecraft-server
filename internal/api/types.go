@@ -435,6 +435,14 @@ type RestorePlan struct {
 	// BackupFirst has the problems and the offer of the same restore with
 	// RestoreRequest.BackupFirst; nil if there is no server to back up.
 	BackupFirst *BackupPlan `json:"backup_first,omitempty"`
+	Unsaved     []SetAside  `json:"unsaved,omitempty"` // deleted too once the restored server runs
+}
+
+// SetAside is a server that a restore replaced without a backup, kept until Minecraft runs.
+// No backup has it, nor does one made now.
+type SetAside struct {
+	Dir string    `json:"dir"`
+	At  time.Time `json:"at,omitzero"` // of that restore
 }
 
 // Of returns the problems and the offer of the restore, with or without the backup first.
@@ -479,6 +487,7 @@ type DeletePlan struct {
 	Players  *Players       `json:"players,omitempty"`
 	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin: the backup cannot be made
 	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room for it
+	Unsaved  []SetAside     `json:"unsaved,omitempty"`  // deleted too
 }
 
 var deleteWords = []string{"confirm", "confirmar"}

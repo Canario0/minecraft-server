@@ -30,6 +30,7 @@ const (
 	phaseExtracting = "extracting"
 	phaseSwapping   = "swapping"
 	phaseStarting   = "starting"
+	phaseRan        = "ran" // Minecraft has run: what was set aside is being removed
 )
 
 // errCut ends a restore where options.cut says, as if the service had died there.
@@ -55,7 +56,8 @@ type restoreJob struct {
 }
 
 // planRestore checks everything but the room, which restoreRoom does, before anything
-// stops. err means there is no plan; problems block the restore. Only whole reads the archive whole; else the ficha stands for it.
+// stops. err means there is no plan; problems block the restore. Only whole reads the
+// archive whole; else the ficha stands for it.
 func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job restoreJob, plan api.RestorePlan, problems []error, err error) {
 	dir, folder := d.backupFolder(false)
 	d.noteFolder(dir, folder)
@@ -212,6 +214,7 @@ func (d *daemon) RestorePlan(ctx context.Context, id string) (api.RestorePlan, e
 		return api.RestorePlan{}, err
 	}
 	plan.Players = d.playersNow(runOf(d.sup.Snapshot()))
+	plan.Unsaved = d.unsaved()
 	check := func(first bool) (msgs []i18n.Message, free *api.FreeOffer) {
 		if err := d.restoreRoom(ctx, &job, first); err != nil {
 			return blocking(append(slices.Clip(problems), err))
@@ -316,7 +319,7 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	id := job.info.ID
 	again := func(err error) (api.Progress, error) { return d.relaunch(op, job.ran, err) }
 	r.Phase = phaseExtracting
-	if prev := d.state.Get().Restore; prev != nil && prev.Phase == phaseStarting {
+	if prev := d.state.Get().Restore; prev != nil && (prev.Phase == phaseStarting || prev.Phase == phaseRan) {
 		r.Kept = prev
 	}
 	undo := func(err error) (api.Progress, error) {
@@ -634,13 +637,21 @@ func (d *daemon) placed(r state.Restore) error {
 }
 
 // restored removes what restores set aside, once the restored Minecraft runs, and then
-// old backups, never the one restored; none if no backup took their place.
+// old backups, never the one restored; none if no backup took their place. That it ran is
+// noted first: what is half removed is never taken for a server that is kept.
 func (d *daemon) restored() {
 	d.restoreMu.Lock()
 	defer d.restoreMu.Unlock()
 	r := d.state.Get().Restore
-	if r == nil || r.Phase != phaseStarting {
+	if r == nil || r.Phase != phaseStarting && r.Phase != phaseRan {
 		return
+	}
+	if r.Phase == phaseStarting {
+		r.Phase = phaseRan
+		if err := d.saveRestore(r); err != nil {
+			d.log.Printf("cannot remove what the restore of %s set aside: %s", r.Backup, english(err))
+			return
+		}
 	}
 	left, err := filepath.Glob(filepath.Join(d.restoreWork(), "restore-*"))
 	for _, dir := range left {
@@ -696,6 +707,9 @@ func (d *daemon) finishRestore() {
 	if err != nil {
 		d.log.Printf("cannot finish the restore of %s: %s", r.Backup, english(err))
 	}
+	if r := d.state.Get().Restore; r != nil && r.Phase == phaseRan {
+		d.background(opRestore, d.restored)
+	}
 }
 
 // restoreWarnings say what a restore left, unless one is in progress.
@@ -719,13 +733,36 @@ func (d *daemon) restoreWarnings(snap supervisor.Snapshot) []i18n.Message {
 // keptOld says where the server that r replaced is, and those that earlier restores did
 // while none has run.
 func (d *daemon) keptOld(r *state.Restore) (msgs []i18n.Message) {
-	for ; r != nil; r = r.Kept {
-		dir := d.setAsideDir(r.Backup)
-		if r.Before != "" {
-			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_old", Args: []string{dir, r.Before}})
-		} else if _, err := os.Lstat(dir); r.Unsaved && err == nil {
-			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unsaved", Args: []string{dir}})
+	for _, k := range d.keptBy(r) {
+		if k.Unsaved {
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unsaved", Args: []string{d.setAsideDir(k.Backup)}})
+		} else {
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_old", Args: []string{d.setAsideDir(k.Backup), k.Before}})
 		}
 	}
 	return msgs
+}
+
+// unsaved are the servers set aside that no backup has.
+func (d *daemon) unsaved() (all []api.SetAside) {
+	for _, k := range d.keptBy(d.state.Get().Restore) {
+		if k.Unsaved {
+			all = append(all, api.SetAside{Dir: d.setAsideDir(k.Backup), At: k.At})
+		}
+	}
+	return all
+}
+
+// keptBy are r and the restores before it that keep the server they replaced, until one
+// that ran. Each folder is of the newest that used it: it was moved away before.
+func (d *daemon) keptBy(r *state.Restore) (all []*state.Restore) {
+	seen := map[string]bool{}
+	for ; r != nil && r.Phase != phaseRan; r = r.Kept {
+		_, err := os.Lstat(d.setAsideDir(r.Backup))
+		if !seen[r.Backup] && (r.Before != "" || r.Unsaved && err == nil) {
+			all = append(all, r)
+		}
+		seen[r.Backup] = true
+	}
+	return all
 }

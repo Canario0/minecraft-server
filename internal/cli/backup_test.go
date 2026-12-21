@@ -494,6 +494,33 @@ func TestRestoreBackupFirst(t *testing.T) {
 	}
 }
 
+// What no backup has is said with its folder whatever is asked, and by both commands.
+func TestWhatNoBackupHasIsSaid(t *testing.T) {
+	id := backupID(3)
+	b := restorable("26.2")
+	b.deletePlan = deletable().deletePlan
+	unsaved := []api.SetAside{{Dir: "/srv/.mcsctl/restore-A-old", At: madeAt}, {Dir: "/srv/.mcsctl/restore-B-old"}}
+	b.restorePlan.Unsaved, b.deletePlan.Unsaved = unsaved, unsaved
+	serve(t, place(t), b)
+	for lang, header := range map[string]string{
+		"en": "This also deletes for good what earlier restores set aside. No backup has it, not even one made now:\n",
+		"es": "Esto también borra para siempre lo que apartaron restauraciones anteriores. Ningún backup lo tiene, ni siquiera uno hecho ahora:\n",
+	} {
+		t.Setenv("LC_ALL", lang)
+		want := header + "  /srv/.mcsctl/restore-A-old (" + when(madeAt) + ")\n  /srv/.mcsctl/restore-B-old\n"
+		restore := []string{"backup", "restore", id, "--yes", "--confirm", "26.2"}
+		for _, args := range [][]string{restore, append(slices.Clone(restore), "--backup-first"), {"delete-server", "--confirm", "confirm"}} {
+			if code, out, errOut := call(args...); code != 0 || strings.Count(out, want) != 1 {
+				t.Errorf("%v: %d %q %q", args, code, out, errOut)
+			}
+		}
+	}
+	t.Setenv("LC_ALL", "en")
+	if _, out, _ := typing("confirm\n", "delete-server"); !strings.Contains(out, "restore-A-old") || strings.Index(out, "restore-A-old") > strings.Index(out, "To delete it") {
+		t.Errorf("%q", out)
+	}
+}
+
 func TestRestoreInterrupted(t *testing.T) {
 	id := backupID(3)
 	press, ended := make(chan os.Signal, 1), make(chan struct{})

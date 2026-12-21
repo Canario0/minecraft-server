@@ -202,6 +202,7 @@ func TestRestoreRoundTrip(t *testing.T) {
 		Problems:    []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", i18n.Size(1), i18n.Size(2), i18n.Size(3)}}},
 		Free:        &FreeOffer{IDs: []string{otherID}, Bytes: 7},
 		BackupFirst: &BackupPlan{Problems: []i18n.Message{{Key: "backup.not_steady"}}, Free: &FreeOffer{IDs: []string{anID, otherID}, Bytes: 9}},
+		Unsaved:     []SetAside{{Dir: "/srv/a-old", At: at}, {Dir: "/srv/b-old"}},
 	}
 	b := &fakeBackend{restorePlan: want}
 	s := serve(t, b)
@@ -264,7 +265,8 @@ func (b *fakeBackend) DeleteServer(_ context.Context, user string, r DeleteReque
 
 func TestDeleteRoundTrip(t *testing.T) {
 	want := DeletePlan{
-		Dir: "/srv/minecraft", Backups: "/b", Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
+		Unsaved: []SetAside{{Dir: "/srv/a-old"}},
+		Dir:     "/srv/minecraft", Backups: "/b", Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
 		Problems: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", i18n.Size(1), i18n.Size(2), i18n.Size(3)}}},
 		Free:     &FreeOffer{IDs: []string{otherID}, Bytes: 7},
 	}

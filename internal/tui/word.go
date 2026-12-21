@@ -201,6 +201,22 @@ func (s *sheet) refused(m *model, problems []i18n.Message) {
 	}
 }
 
+// unsaved says which servers set aside go too, that no backup has. It is never left out.
+func (m *model) unsaved(all []api.SetAside) (rows []para) {
+	if len(all) == 0 {
+		return nil
+	}
+	rows = append(rows, para{text: m.p.T("backup.unsaved_lost"), style: m.look.red.Render})
+	for _, s := range all {
+		text := plain(s.Dir)
+		if !s.At.IsZero() {
+			text += " (" + m.whenAt(s.At) + ")"
+		}
+		rows = append(rows, para{mark: "·", text: text})
+	}
+	return rows
+}
+
 // restoreDialog asks before a backup is restored. Another version of the game has to be
 // typed: the game never changes version without somebody asking for it. The backup of what
 // there is now is a choice, which first says.
@@ -225,7 +241,7 @@ func (d *restoreDialog) sheet(m *model) sheet {
 		return s
 	}
 	s.danger, s.players = true, true
-	s.text = []para{{text: m.p.T("tui.restore.loses", m.elapsed(m.now().Sub(info.Created))), spare: true}}
+	s.text = append(m.unsaved(d.plan.Unsaved), para{text: m.p.T("tui.restore.loses", m.elapsed(m.now().Sub(info.Created))), spare: true})
 	known := ""
 	if d.plan.Current != nil {
 		var who []para
@@ -267,7 +283,9 @@ func (d *deleteDialog) next(*model) dialog { return d }
 func (d *deleteDialog) sheet(m *model) sheet {
 	who, known := m.whoLeaves()
 	s := sheet{id: "delete server\x00" + known, title: m.p.T("tui.delete.title"), danger: true, players: true, field: m.fieldOf(m.p.T("delete.word"))}
-	s.text = append([]para{{text: m.p.T("tui.delete.info", plain(d.plan.Backups), plain(d.plan.Dir))}, {text: m.p.T("tui.delete.after"), spare: true}}, spared(who)...)
+	s.text = append([]para{{text: m.p.T("tui.delete.info", plain(d.plan.Backups), plain(d.plan.Dir))}}, m.unsaved(d.plan.Unsaved)...)
+	s.text = append(s.text, para{text: m.p.T("tui.delete.after"), spare: true})
+	s.text = append(s.text, spared(who)...)
 	s.text = append(s.text, para{}, m.prompt(s.field))
 	s.buttons = []button{
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},

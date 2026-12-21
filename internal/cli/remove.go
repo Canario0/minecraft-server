@@ -28,6 +28,7 @@ func (a *app) deleteServer() *cobra.Command {
 				if len(plan.Problems) > 0 {
 					return a.refuse(plan.Problems, plan.Free, "--delete-server")
 				}
+				a.sayUnsaved(plan.Unsaved)
 				r.Confirm = confirm
 				if r.Confirm != "" {
 					return nil

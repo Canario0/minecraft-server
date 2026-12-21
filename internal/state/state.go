@@ -127,7 +127,7 @@ type Requested struct {
 type Restore struct {
 	Backup string    `json:"backup"`
 	Before string    `json:"before,omitempty"` // the before-restore backup, if one was made
-	Phase  string    `json:"phase"`            // "extracting", "swapping", "starting"
+	Phase  string    `json:"phase"`            // "extracting", "swapping", "starting", "ran"
 	Names  []string  `json:"names,omitempty"`  // what is swapped, in order
 	Aside  []string  `json:"aside,omitempty"`  // what the backup does not have, set aside first
 	User   string    `json:"user"`

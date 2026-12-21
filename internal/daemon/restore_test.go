@@ -827,6 +827,21 @@ func TestRestoredWithoutABackupDoesNotStart(t *testing.T) {
 			t.Errorf("said %q, want %q", got, want)
 		}
 		sameView(t, view(t, aside(first)), now)
+		var restore, remove []string
+		for _, a := range r.plan(good).Unsaved {
+			restore = append(restore, a.Dir)
+			if time.Since(a.At).Abs() > time.Hour {
+				t.Errorf("set aside at %v", a.At)
+			}
+		}
+		del, err := r.DeletePlan(t.Context())
+		must(t, err)
+		for _, a := range del.Unsaved {
+			remove = append(remove, a.Dir)
+		}
+		if !slices.Equal(restore, want) || !slices.Equal(remove, want) {
+			t.Errorf("the plans say %q and %q, want %q", restore, remove, want)
+		}
 	}
 	ps, err := r.restore(api.RestoreRequest{Backup: first})
 	if err == nil {
@@ -856,6 +871,90 @@ func TestRestoredWithoutABackupDoesNotStart(t *testing.T) {
 	if got := ids(r.backups()); !slices.Equal(got, append(temporary, second, first, good)) {
 		t.Errorf("backups %q", got)
 	}
+}
+
+// A backup restored again after its folder was moved away is said once, for the newest.
+func TestKeptOldNamesEachFolderOnce(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.world("good", "Ana")
+	r := m.boot()
+	r.until("running")
+	r.free()
+	id := m.crashing(r, "crashing")
+	m.world("now")
+	old := filepath.Join(m.p.ServerDir, ".mcsctl", "restore-"+id+"-old")
+	if _, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true}); err == nil {
+		t.Fatal("it started")
+	}
+	must(t, os.Rename(old, filepath.Join(t.TempDir(), "old")))
+	if _, err := r.restore(api.RestoreRequest{Backup: id}); err == nil {
+		t.Fatal("it started")
+	}
+	var said []string
+	for _, w := range r.status().Warnings {
+		if len(w.Args) > 0 && w.Args[0] == old {
+			said = append(said, w.Key)
+		}
+	}
+	if !slices.Equal(said, []string{"backup.restore_kept_unsaved"}) || len(r.plan(id).Unsaved) != 1 {
+		t.Errorf("said %q, plan %+v", said, r.plan(id).Unsaved)
+	}
+}
+
+// Once Minecraft has run, a removal of the old server that is cut or fails is never taken
+// for a server that is kept, and the next start ends it.
+func TestRestoreRemovalCut(t *testing.T) {
+	t.Parallel()
+	const id = "20261216-120000-ABCDE"
+	for name, left := range map[string][]string{"nothing removed": {"world", "mods"}, "half removed": {"mods"}, "all removed": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.install()
+			for _, dir := range left {
+				must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, ".mcsctl", "restore-"+id+"-old", dir), 0o755))
+			}
+			m.saveState(stoppedNow(t))
+			m.saveState(func(s *state.State) { s.Restore = &state.Restore{Backup: id, Unsaved: true, Phase: phaseRan} })
+			r := m.boot()
+			if st := r.status(); hasWarning(st, "backup.restore_kept_unsaved") {
+				t.Errorf("%+v", st.Warnings)
+			}
+			eventually(t, "the removal ends", func() bool { return len(m.restoring()) == 0 && m.state().Get().Restore == nil })
+		})
+	}
+	t.Run("it fails", func(t *testing.T) {
+		t.Parallel()
+		testutil.NotAsRoot(t)
+		m := newMachine(t)
+		m.o.rename = func(from, to string) error {
+			err := os.Rename(from, to)
+			if strings.HasSuffix(to, "-old/world") {
+				must(t, os.Chmod(to, 0o500))
+			}
+			return err
+		}
+		r, good, _, _ := m.restorable()
+		stuck := filepath.Join(m.p.ServerDir, ".mcsctl", "restore-"+good+"-old", "world")
+		t.Cleanup(func() { os.Chmod(stuck, 0o700) })
+		_, err := r.restore(api.RestoreRequest{Backup: good})
+		must(t, err)
+		if got := m.state().Get().Restore; got == nil || got.Phase != phaseRan || len(m.restoring()) == 0 {
+			t.Fatalf("%+v, left %q", got, m.restoring())
+		}
+		must(t, r.Stop(t.Context(), api.StopOptions{}))
+		del, err := r.DeletePlan(t.Context())
+		must(t, err)
+		if st := r.status(); hasWarning(st, "backup.restore_kept_unsaved") || len(del.Unsaved) != 0 || len(r.plan(good).Unsaved) != 0 {
+			t.Errorf("a server half removed is said to be kept: %+v, %+v", st.Warnings, del)
+		}
+		r.shutdown()
+		must(t, os.Chmod(stuck, 0o700))
+		m.boot()
+		eventually(t, "the removal ends", func() bool { return len(m.restoring()) == 0 && m.state().Get().Restore == nil })
+	})
 }
 
 func TestRestoreIsOneOperation(t *testing.T) {

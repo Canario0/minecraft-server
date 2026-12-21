@@ -366,6 +366,58 @@ func TestRestoreBackupFirstRefused(t *testing.T) {
 	}
 }
 
+// What no backup has is said with its folder, whatever the box says, before what can be
+// left out where there is no room.
+func TestPopupsSayWhatNoBackupHas(t *testing.T) {
+	t.Parallel()
+	unsaved := []api.SetAside{{Dir: "/var/lib/mcsctl/minecraft/.mcsctl/restore-20261216-101500-ABCDE-old", At: time.Now()},
+		{Dir: "/var/lib/mcsctl/minecraft/.mcsctl/restore-20261215-101500-ABCDE-old"}}
+	for _, lang := range []string{"en", "es"} {
+		for _, size := range [][2]int{{80, 24}, {40, 24}, {40, 10}} {
+			said := func(r *rig) {
+				t.Helper()
+				r.fits(size[0], size[1])
+				all, x := "", (size[0]-min(size[0], popupWidth))/2
+				for _, row := range strings.Split(r.text(), "\n") { // only what is in the pop-up
+					cells := []rune(pad(row, size[0]))
+					all += strings.NewReplacer("│", "", " ", "").Replace(string(cells[x : len(cells)-x]))
+				}
+				if strings.Contains(all, map[string]string{"en": "toosmall", "es": "demasiadopequeña"}[lang]) {
+					if size[1] >= 24 {
+						t.Errorf("%s %v: it does not fit\n%s", lang, size, r.text())
+					}
+					return // nothing can be pressed
+				}
+				for _, a := range unsaved {
+					if !strings.Contains(all, a.Dir) {
+						t.Errorf("%s %v: no %s in\n%s", lang, size, a.Dir, r.text())
+					}
+				}
+				if !strings.Contains(all, map[string]string{"en": "Nobackuphasit", "es": "Ningúnbackuplotiene"}[lang]) {
+					t.Errorf("%s %v: it does not say that it is lost\n%s", lang, size, r.text())
+				}
+			}
+			s := otherVersion()
+			s.wordy().restore.Unsaved = unsaved
+			r := toRestore(t, s, lang, size[0], size[1], "end")
+			r.until("the plan", func() bool { _, asking := r.m.popup.dialog.(*planning); return !asking })
+			r.pass(time.Second)
+			said(r)
+			r.keys("shift+tab", "space")
+			said(r)
+
+			d := newService()
+			d.wordy().remove = api.DeletePlan{Dir: "/var/lib/mcsctl/minecraft", Backups: "/var/lib/mcsctl/backups", Unsaved: unsaved}
+			r = newRig(t, d, lang, size[0], size[1])
+			r.until("a status", r.m.online)
+			r.text()
+			r.toDelete()
+			r.until("the plan", func() bool { _, asking := r.m.popup.dialog.(*planning); return !asking })
+			said(r)
+		}
+	}
+}
+
 // Without a server there is nothing to back up, nor to lose.
 func TestRestoreWithoutAServerHasNoBox(t *testing.T) {
 	t.Parallel()
