@@ -53,7 +53,7 @@ func TestUpdatesList(t *testing.T) {
 		t.Errorf("after the look: %q", out)
 	}
 	t.Setenv("LC_ALL", "es")
-	if _, out, _ = call("updates"); !strings.Contains(out, "ha salido Minecraft 26.3.1 (1 mod aún no tiene versión compatible)\n    cámbialo con: mcsctl upgrade 26.3.1\n") || !strings.Contains(out, "no está en Modrinth: own.jar") {
+	if _, out, _ = call("updates"); !strings.Contains(out, "ha salido Minecraft 26.3.1 (1 mod aún no tiene versión compatible)\n    cambia a ella con: mcsctl upgrade 26.3.1\n") || !strings.Contains(out, "no está en Modrinth: own.jar") {
 		t.Errorf("es: %q", out)
 	}
 }
@@ -67,7 +67,7 @@ func TestUpdatesListHotfixAlone(t *testing.T) {
 	} {
 		u := api.Updates{Checked: madeAt, Found: &state.Found{Game: "26.3", Hotfix: &state.Hotfix{Version: "26.3.1", Missing: missing}}}
 		serve(t, place(t), &fakeBackend{updates: u})
-		if _, out, _ := call("updates"); !strings.Contains(out, want) || strings.Contains(out, "up to date") {
+		if _, out, _ := call("updates"); !strings.Contains(out, want) || strings.Contains(out, "up to date") || strings.Contains(out, "updates apply") {
 			t.Errorf("no %q in %q", want, out)
 		}
 	}

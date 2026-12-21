@@ -1080,3 +1080,25 @@ func TestHotfixMissingCountsFabricAPI(t *testing.T) {
 		t.Errorf("hotfix %s", jsonText(u.Found))
 	}
 }
+
+// The announcement of a hotfix counts the mods as the change to it does, which takes no
+// test versions unless asked, also on a server that has them.
+func TestHotfixMissingIsWhatTheUpgradeTurnsOff(t *testing.T) {
+	t.Parallel()
+	beta := modVersion("LiTh003B", "gvQqBUqZ", "Lithium", "0.15.1-beta", 3, "26.3.1")
+	beta.Type = "beta"
+	m := newMachine(t)
+	m.modrinth(lithium1, beta)
+	m.o.findJava = onlyJava25
+	r := m.stoppedServer()
+	m.down.offer("26.3.1")
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	m.setGame("26.3", true)
+	u, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	p, err := r.UpgradePlan(t.Context(), "26.3.1", false)
+	must(t, err)
+	if len(p.Off) != 1 || u.Found == nil || u.Found.Hotfix == nil || !reflect.DeepEqual(u.Found.Hotfix.Missing, p.Off) {
+		t.Errorf("announced %s, the upgrade turns off %s", jsonText(u.Found), jsonText(p.Off))
+	}
+}

@@ -1058,7 +1058,7 @@ var es = map[string]string{
 	"cli.update_hotfix":               "ha salido Minecraft %s",
 	"cli.update_hotfix_missing_one":   "ha salido Minecraft %s (1 mod aún no tiene versión compatible)",
 	"cli.update_hotfix_missing":       "ha salido Minecraft %s (%s mods aún no tienen versión compatible)",
-	"cli.update_hotfix_how":           "cámbialo con: mcsctl upgrade %s",
+	"cli.update_hotfix_how":           "cambia a ella con: mcsctl upgrade %s",
 	"cli.update_off":                  "se desactiva: %s (%s)",
 	"cli.update_dependency":           "dependencia nueva: %s",
 	"cli.update_reenable":             "%s %s → %s, se activa otra vez",

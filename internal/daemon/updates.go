@@ -153,19 +153,19 @@ func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
 	if len(jars) == 0 {
 		return found, nil
 	}
-	games := []string{m.GameVersion}
-	if hotfix != "" {
-		games = append(games, hotfix)
-	}
-	ins, err := d.modInputs(ctx, m, jars, games, m.Unstable)
+	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable)
 	if err != nil {
 		return found, err
 	}
 	now := mods.Build(ins[0])
 	found.Mods, found.Unchecked = modUpdates(now), unchecked(ins[0], now.Unchecked)
 	if hotfix != "" {
-		then := mods.Build(ins[1])
-		found.Hotfix.Missing, found.Hotfix.Unchecked = offJars(then.Off), unchecked(ins[1], then.Unchecked)
+		// Without test versions, as the upgrade that is offered.
+		if ins, err = d.modInputs(ctx, m, jars, []string{hotfix}, false); err != nil {
+			return found, err
+		}
+		then := mods.Build(ins[0])
+		found.Hotfix.Missing, found.Hotfix.Unchecked = offJars(then.Off), unchecked(ins[0], then.Unchecked)
 	}
 	return found, nil
 }

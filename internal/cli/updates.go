@@ -72,7 +72,7 @@ func (a *app) showUpdates(u api.Updates) {
 	}
 	if auto := present.Automatic(a.text, u); auto != "" {
 		a.line(a.text.T("cli.updates_auto", u.Window, auto))
-	} else {
+	} else if f := u.Found; f == nil || f.Hotfix == nil || f.Any() { // updates apply leaves the game as it is
 		a.say("cli.updates_manual")
 	}
 	for _, m := range u.Held {
