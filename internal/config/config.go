@@ -355,7 +355,7 @@ stop_server = %t
 [updates]
 # Update the mods and the loader by themselves, inside the window.
 auto_mods = %t
-# Also apply a hotfix of the game (1.21.4 to 1.21.5) when every mod has a version for it.
+# Also apply a hotfix of the game (26.3 to 26.3.1) when every mod has a version for it.
 auto_hotfix = %t
 # How often to look for updates: "0s" does not look by itself.
 check_every = %s

@@ -172,7 +172,9 @@ mcsctl updates check            # look now
 mcsctl updates apply            # shows what would change, asks, and applies it
 ```
 
-The service looks for updates by itself (`updates.check_every`). Applying them makes a
+The service looks for updates by itself (`updates.check_every`). If a `config.toml` from
+before has less than `1h` there, change it: until then the whole file is not used, but the
+last valid settings or the defaults, and `mcsctl status` says so. Applying them makes a
 backup first, stops Minecraft for a moment, replaces the files and starts it; if it does
 not start, the backup is put back. `updates apply` changes the mods and the loader. A game
 hotfix changes the version of the game, so it is applied only when you agree: in a terminal
@@ -181,6 +183,10 @@ and turning them off. Without a terminal, `--yes` applies the mods and the loade
 hotfix only if every mod has a version for it or with `--disable-missing`, which turns off
 the ones that lack it. `--now` does not wait for the players. If the backup does not fit,
 `mcsctl backup free --update` makes room. `mcsctl status` says how many updates there are.
+
+The service does one thing at a time: what is asked for meanwhile is refused. During a
+backup, an update or an upgrade it also says around when that should end; during a restore,
+a setup or a deletion it cannot tell.
 
 ### Change the game version
 
