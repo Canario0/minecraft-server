@@ -6,20 +6,34 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
+	"syscall"
 )
 
-// Folder scans a folder again and again, reading only the jars whose name, size or time of
-// modification changed. What it returns is shared, so it must not be modified.
+// Folder scans a folder again and again, reading only the jars that changed since the last
+// time. What it returns is shared, so it must not be modified.
 type Folder struct {
 	mu   sync.Mutex
 	seen map[string]seen // of the last scan, by path
 }
 
 type seen struct {
-	size  int64
-	mtime time.Time
-	jar   Jar
+	stamp
+	jar Jar
+}
+
+// stamp tells a file from another with its name, or from itself before it was written.
+type stamp struct {
+	size, mtime, sec, nsec int64 // sec and nsec, and inode, are 0 where the system does not say them
+	inode                  uint64
+}
+
+func stampOf(info fs.FileInfo) stamp {
+	s := stamp{size: info.Size(), mtime: info.ModTime().UnixNano()}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		s.inode = uint64(st.Ino)
+		s.sec, s.nsec = changedAt(st)
+	}
+	return s
 }
 
 // Scan is as the function Scan.
@@ -35,8 +49,8 @@ func (f *Folder) Scan(dir string) (jars []Jar, cut bool, err error) {
 			return read(dir, e, disabled)
 		}
 		s, ok := last[path]
-		if !ok || s.size != info.Size() || !s.mtime.Equal(info.ModTime()) {
-			s = seen{info.Size(), info.ModTime(), read(dir, e, disabled)}
+		if now := stampOf(info); !ok || s.stamp != now {
+			s = seen{now, read(dir, e, disabled)}
 		}
 		if s.jar.SHA512 != "" && s.jar.Size == s.size { // one that could not be read may be next time
 			f.seen[path] = s

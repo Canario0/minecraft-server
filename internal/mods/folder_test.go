@@ -45,10 +45,17 @@ func TestFolderReadsOnlyWhatChanged(t *testing.T) {
 	}
 	write("a.jar", modrinthtest.FabricJar("a", "1"), at)
 	want(map[string]string{"a.jar": "1"})
-	write("a.jar", modrinthtest.FabricJar("a", "2"), at) // the same size and time: it is not read
-	want(map[string]string{"a.jar": "1"})
-	write("a.jar", modrinthtest.FabricJar("a", "2"), at.Add(1))
+	first, _, _ := f.Scan(dir)
+	if again, _, _ := f.Scan(dir); first[0].Meta.AddsContent == nil || again[0].Meta.AddsContent != first[0].Meta.AddsContent {
+		t.Error("it is read again, and nothing changed")
+	}
+	write("a.jar", modrinthtest.FabricJar("a", "2"), at) // the same size and time
 	want(map[string]string{"a.jar": "2"})
+	write("new", modrinthtest.FabricJar("a", "3"), at)
+	if err := os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, "a.jar")); err != nil {
+		t.Fatal(err)
+	}
+	want(map[string]string{"a.jar": "3"})
 	write("a.jar", modrinthtest.FabricJar("a", "10"), at.Add(1))
 	want(map[string]string{"a.jar": "10"})
 	write("b.jar.disabled", modrinthtest.FabricJar("b", "1"), at)
