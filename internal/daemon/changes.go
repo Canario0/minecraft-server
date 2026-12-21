@@ -12,6 +12,7 @@ func (d *daemon) logChange(s supervisor.Snapshot) {
 	defer d.logPanic("change of phase")
 	d.log.Printf("minecraft: %s", describe(s))
 	d.runChanged(s)
+	d.noteStart(s)
 	if s.Phase == supervisor.Running {
 		// It has said "Done (", so its jar is in place, and it has started first.
 		d.learnCommands()

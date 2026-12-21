@@ -42,8 +42,16 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	if tail := d.logTail(op.ctx, c, tailLines); len(tail) > 0 { // once Java has said all
 		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
 	}
+	var blamed []state.Blamed
+	if c.Phase == changeStarting { // of the Java that started with the new files
+		blamed = d.blamed(d.sup.FailedStart())
+	}
 	if c.Kind == opMods {
-		return d.undoMods(op, c, failed, err)
+		p, err := d.undoMods(op, c, failed, err)
+		if e, ok := errors.AsType[*api.Error](err); ok && op.ctx.Err() == nil {
+			e.Msgs = d.failedChange(blamed, e.Msgs, true)
+		}
+		return p, err
 	}
 	if err == nil {
 		c.Phase = changeRestoring
@@ -78,6 +86,7 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	} else { // placed, and maybe it did not start
 		msgs = append(msgs, i18n.Message{Key: "update.put_back", Args: []string{c.Backup}})
 		msgs = append(msgs, api.Messages(err)...)
+		msgs = d.failedChange(blamed, msgs, false)
 	}
 	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
 }

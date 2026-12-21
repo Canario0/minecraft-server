@@ -448,6 +448,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	}
 	// What was found and marked for any server before is not of this one.
 	var gone string // the way back of the server of before
+	d.lastBlamed.Store(nil)
 	if err := d.syncedLater(d.forgetUpdates(func(s *state.State) {
 		if s.ModsBefore != nil {
 			gone = s.ModsBefore.ID

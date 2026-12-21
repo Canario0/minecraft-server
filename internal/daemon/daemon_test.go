@@ -1498,7 +1498,7 @@ func TestLogHasTheEndOfAShutdown(t *testing.T) {
 func TestChangeIsOneLine(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	d := &daemon{log: newLog(&out)}
+	d := &daemon{log: newLog(&out), sup: supervisor.New(supervisor.Options{})}
 	d.logChange(supervisor.Snapshot{Phase: supervisor.Failed, Reason: message("supervisor.mods", "a\nb\x1b[2J")})
 	if got, want := out.String(), "minecraft: failed: some mods cannot be loaded: a b [2J\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)

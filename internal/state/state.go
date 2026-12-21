@@ -74,6 +74,18 @@ type Deletion struct {
 type Failure struct {
 	At     time.Time      `json:"at"`
 	Reason []i18n.Message `json:"reason"`
+	Blamed []Blamed       `json:"blamed,omitempty"` // by the log of a start that failed
+}
+
+// Blamed is a mod or plugin of the server that the end of the log blamed when Minecraft did
+// not start. Reason is an mcout reason, and Other the mod or version that the log names with it.
+type Blamed struct {
+	File   string `json:"file"`
+	SHA512 string `json:"sha512,omitempty"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+	Other  string `json:"other,omitempty"`
+	Offer  bool   `json:"offer,omitempty"` // it can be marked to be turned off: it is on, with no pending change
 }
 
 func (f *Failure) clone() *Failure {
@@ -81,7 +93,7 @@ func (f *Failure) clone() *Failure {
 		return nil
 	}
 	c := *f
-	c.Reason = cloneMessages(c.Reason)
+	c.Reason, c.Blamed = cloneMessages(c.Reason), slices.Clone(c.Blamed)
 	return &c
 }
 

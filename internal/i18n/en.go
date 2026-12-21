@@ -1208,4 +1208,11 @@ var en = map[string]string{
 	"mods.no_undo_failed_update":  "the last changes to mods cannot be undone after an update that failed",
 	"mods.no_undo_failed_upgrade": "the last changes to mods cannot be undone after a change of version that failed",
 	"mods.stuck_revert":           "undoing the last changes to mods failed and the mods it found are not back: %[1]s. Minecraft does not start until they are. Fix that and use mcsctl start, which tries again. By hand: move what is in the folder old of %[2]s to its place in %[3]s; move the mods that came back to their place in the folder old of %[4]s, as they are the only copy of them if no backup was made; remove %[2]s and use mcsctl start",
+	"mods.blamed":                 "the end of the log of Minecraft says: %s",
+	"mods.started_blamed":         "Minecraft started, but its log says: %s",
+	"mods.blamed.missing":         "%s needs %s",
+	"mods.blamed.incompatible":    "%s does not work with %s",
+	"mods.blamed.java":            "%s needs another Java: %s",
+	"mods.blamed.crashed":         "%s failed as it started",
+	"mods.blamed.not_loaded":      "%s did not load",
 }

@@ -56,6 +56,10 @@ type Status struct {
 	LastBackup *BackupBrief  `json:"last_backup,omitempty"`
 	NextBackup time.Time     `json:"next_backup,omitzero"`
 	Updates    *UpdatesBrief `json:"updates,omitempty"` // nil before the first look, or without a server
+	// Blamed are the mods or plugins that the end of the log blamed in the last start that failed,
+	// also in a change that was undone, or in a change that started without them; until another
+	// start works.
+	Blamed []state.Blamed `json:"blamed,omitempty"`
 }
 
 // Operation is a change that is being made. There is never more than one.

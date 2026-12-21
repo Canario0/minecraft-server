@@ -528,6 +528,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if err := d.ready(op, false, failed); err != nil {
 		return undo(err)
 	}
+	d.startedBlamed(emit)
 	if d.cut("change:started") {
 		return api.Progress{}, errCut
 	}

@@ -1208,4 +1208,11 @@ var es = map[string]string{
 	"mods.no_undo_failed_update":  "los últimos cambios de mods no se pueden deshacer tras una actualización que falló",
 	"mods.no_undo_failed_upgrade": "los últimos cambios de mods no se pueden deshacer tras un cambio de versión que falló",
 	"mods.stuck_revert":           "deshacer los últimos cambios de mods falló y los mods que había no han vuelto: %[1]s. Minecraft no arranca hasta que vuelvan. Arréglalo y usa mcsctl start, que lo intenta otra vez. A mano: mueve lo que hay en la carpeta old de %[2]s a su sitio en %[3]s; mueve los mods que volvieron a su sitio en la carpeta old de %[4]s, porque son la única copia si no se hizo backup; borra %[2]s y usa mcsctl start",
+	"mods.blamed":                 "el final del log de Minecraft dice: %s",
+	"mods.started_blamed":         "Minecraft arrancó, pero su log dice: %s",
+	"mods.blamed.missing":         "%s necesita %s",
+	"mods.blamed.incompatible":    "%s no funciona con %s",
+	"mods.blamed.java":            "%s necesita otra Java: %s",
+	"mods.blamed.crashed":         "%s falló al arrancar",
+	"mods.blamed.not_loaded":      "%s no se cargó",
 }
