@@ -118,29 +118,33 @@ func (w *wanting) last() []*Want {
 
 func baseOf(file string) string { return strings.TrimSuffix(file, ".disabled") }
 
-// jarsOf are the copies of the project of want, or the one jar that it is for.
+// jarsOf are the copies of the project of want, or the one jar that it was marked on.
 func (w *wanting) jarsOf(want *Want) []*piece {
-	var copies, same []*piece
+	var copies []*piece
 	for _, p := range w.pieces {
 		if want.Project != "" && p.from.Project == want.Project {
 			copies = append(copies, p)
 		}
-		if p.isOf(want) {
-			same = append(same, p)
-		}
 	}
-	if len(copies) > 0 || len(same) == 0 {
-		return copies
+	if p := marked(w.pieces, want); p != nil && len(copies) == 0 {
+		return []*piece{p}
 	}
-	return []*piece{pointed(same, want)}
+	return copies
 }
 
-// pointed is the jar that want was asked for, or else the newest.
-func pointed(jars []*piece, want *Want) *piece {
-	if i := slices.IndexFunc(jars, func(p *piece) bool { return p.File == want.File && p.SHA512 == want.SHA512 }); i >= 0 {
-		return jars[i]
+// marked is the jar that want was marked on, or nil: the one with its name, or else the
+// same one with .disabled if it had not, or without it if it had.
+func marked(jars []*piece, want *Want) (other *piece) {
+	for _, p := range jars {
+		switch {
+		case p.SHA512 != want.SHA512:
+		case p.File == want.File:
+			return p
+		case p.Base() == baseOf(want.File):
+			other = p
+		}
 	}
-	return newest(jars)
+	return other
 }
 
 func newest(jars []*piece) *piece {
@@ -159,6 +163,7 @@ func (w *wanting) apply(wants []*Want) (*Want, problem) {
 
 func (w *wanting) do(want *Want) problem {
 	jars := w.jarsOf(want)
+	mark := marked(jars, want)
 	var active, disabled []*piece
 	for _, p := range jars {
 		if p.Disabled {
@@ -180,17 +185,19 @@ func (w *wanting) do(want *Want) problem {
 	switch want.Action {
 	case ActionRemove:
 		if want.File != "" { // only that copy, and never another in its place
-			i := slices.IndexFunc(jars, func(p *piece) bool { return p.isOf(want) })
-			if i < 0 {
+			if mark == nil {
 				w.done(want)
 				return problem{}
 			}
-			jars = jars[i : i+1]
+			jars = []*piece{mark}
 		}
 		for _, p := range jars {
 			p.on, p.kept, p.down, p.removed, p.cause = false, true, p.was(), true, want
 		}
 	case ActionDisable:
+		if mark != nil && mark.Disabled {
+			active, jars = nil, []*piece{mark}
+		}
 		if len(active) == 0 {
 			w.done(want)
 		}
@@ -205,9 +212,11 @@ func (w *wanting) do(want *Want) problem {
 		}
 	case ActionEnable:
 		if len(active) == 0 {
-			p := pointed(disabled, want)
+			p := mark
 			if i := slices.IndexFunc(disabled, func(o *piece) bool { return o.on }); i >= 0 {
 				p = disabled[i] // another change has turned it on
+			} else if p == nil {
+				p = newest(disabled)
 			}
 			return w.enable(p, "", want)
 		}
@@ -216,13 +225,15 @@ func (w *wanting) do(want *Want) problem {
 		}
 		w.done(want)
 	case ActionUpdate:
-		if i := slices.IndexFunc(disabled, func(o *piece) bool { return o.on }); i >= 0 {
-			active = append(active, disabled[i])
+		switch {
+		case mark != nil:
+			return w.update(mark, want)
+		case want.File != "": // that jar may have been updated already, on or off
+			return w.update(newest(slices.Concat(active, disabled)), want)
+		case len(active) > 0:
+			return w.update(newest(active), want)
 		}
-		if len(active) == 0 {
-			active = disabled
-		}
-		return w.update(pointed(active, want), want)
+		return w.update(newest(disabled), want)
 	default:
 		return problem{why: UnknownAction}
 	}

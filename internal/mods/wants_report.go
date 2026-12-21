@@ -224,6 +224,11 @@ func (w *wanting) conflicts(p *piece, end outcome) {
 	}
 	for _, d := range p.running().Deps {
 		for _, o := range w.pieces {
+			if d.Required && d.Version != "" && o.down && o.running().ID == d.Version { // another copy may stay, of another version
+				if i := slices.IndexFunc(w.pieces, func(c *piece) bool { return c.on && c.is(d) && c.running().ID != d.Version }); i >= 0 {
+					add(w.label(w.pieces[i]), false)
+				}
+			}
 			if d.Incompatible && o != p && o.loads() && o.is(d) && (d.Version == "" || o.running().ID == d.Version) &&
 				(p.touched() || o.touched()) && !w.goesWith(p, o) {
 				add(w.label(o), false)

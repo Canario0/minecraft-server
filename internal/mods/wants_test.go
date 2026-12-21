@@ -216,6 +216,45 @@ func TestCopies(t *testing.T) {
 	check(t, two.plan(want(mods.ActionDisable, "x2.jar")), mods.Plan{Off: []mods.Off{off("x2.jar", "X", "", mods.Asked)}, Copies: []string{"X"}})
 }
 
+// The jar that a change was marked on is the one with its name; the same one with or
+// without .disabled counts only if that is not there.
+func TestWantsOfTheTwoFormsOfAJar(t *testing.T) {
+	v1, v2 := onModrinth("a"), ver("pa", "a2", day2, game)
+	marked := func(action mods.Action, file string) mods.Want {
+		return mods.Want{Action: action, Project: "pa", File: file, SHA512: "sha-a.jar"}
+	}
+	both := newFolder().known("a.jar", meta("a"), v1).offers("a.jar", v2).own("a.jar.disabled", meta("a")).own("b.jar", meta("b", "a"))
+	both.in.Jars[1].SHA512 = "sha-a.jar"
+	single := func(file string) *folder {
+		f := newFolder().known("a.jar", meta("a"), v1).offers("a.jar", v2)
+		f.in.Jars[0].File, f.in.Jars[0].Disabled = file, strings.HasSuffix(file, ".disabled")
+		return f
+	}
+	removed := func(file string) []mods.Off { return []mods.Off{off(file, "A", "", mods.Asked)} }
+	turned := update("a.jar.disabled", v1, v2, "A")
+	turned.Disabled = true
+	remove, disable, enable, updated := marked(mods.ActionRemove, "a.jar.disabled"), marked(mods.ActionDisable, "a.jar.disabled"),
+		marked(mods.ActionEnable, "a.jar.disabled"), marked(mods.ActionUpdate, "a.jar.disabled")
+
+	check(t, both.plan(remove), mods.Plan{Removed: removed("a.jar.disabled")})
+	check(t, both.plan(marked(mods.ActionRemove, "a.jar")), mods.Plan{Removed: removed("a.jar"), Off: []mods.Off{off("b.jar", "B", "A", mods.MissingDependency)}})
+	check(t, both.plan(disable), mods.Plan{Done: []mods.Want{disable}})
+	check(t, both.plan(enable), mods.Plan{Done: []mods.Want{enable}})
+	check(t, both.plan(updated), mods.Plan{Updates: []mods.Update{turned}})
+	check(t, both.plan(marked(mods.ActionUpdate, "a.jar")), mods.Plan{Updates: []mods.Update{update("a.jar", v1, v2, "A")}})
+
+	check(t, single("a.jar").plan(remove), mods.Plan{Removed: removed("a.jar")})
+	check(t, single("a.jar").plan(disable), mods.Plan{Off: removed("a.jar")})
+	check(t, single("a.jar").plan(updated), mods.Plan{Updates: []mods.Update{update("a.jar", v1, v2, "A")}})
+	check(t, single("a.jar.disabled").plan(marked(mods.ActionEnable, "a.jar")), mods.Plan{Enabled: []mods.On{{File: "a.jar.disabled", Name: "A"}}})
+	other := single("a.jar.disabled").known("a-new.jar.disabled", meta("a"), v2)
+	check(t, other.plan(marked(mods.ActionEnable, "a.jar")), mods.Plan{Enabled: []mods.On{{File: "a.jar.disabled", Name: "A"}}})
+	// Once a disabled copy is updated, the change does not go on to the active one.
+	done := newFolder().known("a.jar", meta("a"), v1).offers("a.jar", v2).known("a2.jar.disabled", meta("a"), v2).offers("a2.jar.disabled", v2)
+	gone := mods.Want{Action: mods.ActionUpdate, Project: "pa", File: "a-old.jar.disabled", SHA512: "old"}
+	check(t, done.plan(gone), mods.Plan{Done: []mods.Want{gone}})
+}
+
 func TestEnabling(t *testing.T) {
 	a1, a2 := ver("pa", "a1", day1, "26.2"), ver("pa", "a2", day2, game)
 	w := wantProject(mods.ActionEnable, "pa")
@@ -299,16 +338,44 @@ func TestEnablingBringsWhatItNeeds(t *testing.T) {
 	})
 	t.Run("not installed nor to be had", func(t *testing.T) {
 		f := newFolder().known("a.jar.disabled", meta("a", "b"), onModrinth("a", required("pb")))
-		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b", Certain: true}}})
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b", Certain: true}, {Name: "A", With: "pb"}}})
 		f.own("odd.jar", mods.Meta{})
-		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b"}}, MayHave: []string{"odd.jar"}})
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b"}, {Name: "A", With: "pb"}}, MayHave: []string{"odd.jar"}})
 	})
 	t.Run("not installed, and it lacks another", func(t *testing.T) {
 		f := newFolder().known("a.jar.disabled", meta("a", "b"), onModrinth("a", required("pb"))).known("c.jar.disabled", meta("c"), onModrinth("c"))
 		f.in.Deps["pb"] = onModrinth("b", required("pc"), required("pd"))
-		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b", Certain: true}}})
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b", Certain: true}, {Name: "A", With: "pb"}}})
 		f.in.Jars[0].Meta = meta("a")
 		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "pb"}}})
+	})
+	t.Run("one can be had and another cannot", func(t *testing.T) {
+		for _, deps := range [][]mods.Dep{{required("pb"), required("pc")}, {required("pc"), required("pb")}} {
+			for _, says := range []mods.Meta{meta("a", "b", "c"), meta("a", "b"), meta("a"), {Name: "A"}} {
+				f := newFolder().known("a.jar.disabled", says, onModrinth("a", deps...))
+				f.in.Deps["pb"] = downloadable(onModrinth("b"))
+				for _, read := range []bool{false, true} {
+					if read {
+						f.in.Downloaded["sha-pb-b1.jar"] = meta("b")
+					}
+					got := f.plan(w)
+					noted := []mods.Conflict{{Name: "A", With: "pc"}}
+					if read && says.Requires["c"] != "" {
+						noted = []mods.Conflict{{Name: "A", With: "c", Certain: true}, {Name: "A", With: "pc"}}
+					}
+					if len(got.Updates) != 1 || !slices.Equal(got.Missing, noted) {
+						t.Errorf("%v of %v, read %v: Missing = %+v, want %+v, in %+v", deps, says.Requires, read, got.Missing, noted, got)
+					}
+				}
+			}
+		}
+	})
+	t.Run("the copy with the version that it needs goes", func(t *testing.T) {
+		b1, b2 := onModrinth("b"), needs(ver("pb", "b2", day2, game), required("pc"))
+		f := newFolder().known("a.jar.disabled", meta("a"), onModrinth("a", mods.Dep{Project: "pb", Version: "b2", Required: true})).
+			known("b.jar", meta("b"), b1).known("b2.jar", meta("b"), b2).known("c.jar", meta("c"), onModrinth("c"))
+		check(t, f.plan(w, wantProject(mods.ActionDisable, "pc")), mods.Plan{Enabled: []mods.On{aOn()}, Copies: []string{"B"},
+			Off: []mods.Off{off("b2.jar", "B", "C", mods.MissingDependency), off("c.jar", "C", "", mods.Asked)}, Broken: []mods.Conflict{{Name: "A", With: "B"}}})
 	})
 	t.Run("only Modrinth says it", func(t *testing.T) {
 		f := newFolder().known("a.jar.disabled", meta("a"), onModrinth("a", required("pb"))).known("b.jar.disabled", meta("b"), onModrinth("b"))

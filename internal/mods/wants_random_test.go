@@ -101,6 +101,14 @@ func (w world) folder() (*folder, []mods.Want) {
 				}
 			}
 			f.in.Jars = append(f.in.Jars, j)
+			if w.chance(8) { // the other form too, and the change may be for it
+				j.File, j.Disabled = strings.TrimSuffix(file, ".disabled"), !j.Disabled
+				if j.Disabled {
+					j.File += ".disabled"
+				}
+				f.in.Jars = append(f.in.Jars, j)
+				file = j.File
+			}
 			if w.chance(2) {
 				want := mods.Want{Action: []mods.Action{mods.ActionEnable, mods.ActionDisable, mods.ActionRemove, mods.ActionUpdate}[w.IntN(4)],
 					Project: f.in.Installed[j.SHA512].Project, File: file, SHA512: j.SHA512}
@@ -237,7 +245,11 @@ func TestWantsOfAnyFolder(t *testing.T) {
 				again.MayHave, p.MayHave, p.Stale = nil, nil, nil
 				check(t, again, p)
 				after := w.carried(t, f, p)
-				if more := after.plan(left...); !more.Empty() || len(more.Stale) > 0 {
+				w.onlyWhatIsAsked(t, f, p, left)
+				left = slices.DeleteFunc(left, func(want mods.Want) bool { // once done, it would go on to the other form
+					return !slices.Contains(p.Done, want) && f.hasBothForms(want)
+				})
+				if more := after.plan(left...); len(left) > 0 && (!more.Empty() || len(more.Stale) > 0) {
 					t.Errorf("planned again over its result: %+v", more)
 				}
 				if read {
@@ -251,6 +263,47 @@ func TestWantsOfAnyFolder(t *testing.T) {
 	}
 	if done < given/2 || done > given*9/10 {
 		t.Errorf("%d of %d changes can be done: the folders are not varied", done, given)
+	}
+}
+
+func (f *folder) hasBothForms(want mods.Want) bool {
+	n := 0
+	for _, j := range f.in.Jars {
+		if j.SHA512 == want.SHA512 && j.Base() == strings.TrimSuffix(want.File, ".disabled") {
+			n++
+		}
+	}
+	return n > 1
+}
+
+// onlyWhatIsAsked checks that only marked jars are deleted, and that the needs of the
+// enabled ones are met or said.
+func (w world) onlyWhatIsAsked(t *testing.T, f *folder, p mods.Plan, wants []mods.Want) {
+	t.Helper()
+	there := func(file string) bool {
+		return slices.ContainsFunc(f.in.Jars, func(j mods.Jar) bool { return j.File == file })
+	}
+	for _, o := range p.Removed {
+		if !slices.ContainsFunc(wants, func(want mods.Want) bool {
+			return want.Action == mods.ActionRemove && (want.File == o.File || want.File == "" && want.Project != "" ||
+				!there(want.File) && strings.TrimSuffix(want.File, ".disabled") == strings.TrimSuffix(o.File, ".disabled"))
+		}) {
+			t.Errorf("%s is deleted, and nobody marked it", o.File)
+		}
+	}
+	for _, on := range p.Enabled {
+		j := f.in.Jars[slices.IndexFunc(f.in.Jars, func(j mods.Jar) bool { return j.File == on.File })]
+		if j.Meta.ClientOnly || j.Meta.Plain || slices.ContainsFunc(p.Updates, func(u mods.Update) bool { return u.Jar == on.File }) {
+			continue
+		}
+		for _, d := range f.in.Installed[j.SHA512].Deps {
+			_, offered := f.in.Deps[d.Project]
+			installed := slices.ContainsFunc(f.in.Jars, func(o mods.Jar) bool { return f.in.Installed[o.SHA512].Project == d.Project })
+			noted := slices.ContainsFunc(p.Missing, func(c mods.Conflict) bool { return c.Name == on.Name && c.With == f.in.Names[d.Project] })
+			if d.Required && !offered && !installed && !noted {
+				t.Errorf("%s needs %s, which cannot be had, and it is not said", on.Name, d.Project)
+			}
+		}
 	}
 }
 

@@ -37,11 +37,6 @@ func (p *piece) running() Version {
 	return p.from
 }
 
-// isOf reports whether p is the jar that want was asked for, on or off.
-func (p *piece) isOf(want *Want) bool {
-	return p.SHA512 == want.SHA512 && p.Base() == baseOf(want.File)
-}
-
 // is reports whether p is of the project of d, or its version if d names no project.
 func (p *piece) is(d Dep) bool {
 	if d.Project != "" {
