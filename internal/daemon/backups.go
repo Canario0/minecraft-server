@@ -291,8 +291,11 @@ const guardEvery = 4 << 20
 func (g *roomGuard) outgrown() bool { return g.written > g.size }
 
 // check fails unless guardEvery more bytes leave floor free. What was written counts
-// as free in the message: it is removed.
+// as free in the message: it is removed. A nil guard has nothing to look after.
 func (g *roomGuard) check() error {
+	if g == nil {
+		return nil
+	}
 	free, _, err := g.space(g.dir)
 	if err != nil {
 		return cannotUse(g.dir, err)

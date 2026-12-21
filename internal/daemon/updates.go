@@ -117,7 +117,7 @@ func (d *daemon) notChanging() error {
 // changesFiles reports whether the operation called name replaces or removes the files of
 // the server.
 func changesFiles(name string) bool {
-	return slices.Contains([]string{opSetup, opRestore, opDelete, opUpdate, opUpgrade}, name)
+	return slices.Contains([]string{opSetup, opRestore, opDelete, opUpdate, opUpgrade, opMods}, name)
 }
 
 // forgetUpdates drops, with update, what was found for files of the server that go. A

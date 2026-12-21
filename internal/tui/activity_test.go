@@ -55,6 +55,8 @@ func TestWhatGoesOnIsSaidOnEveryTab(t *testing.T) {
 			"◐ Changing version · putting the new files in place · 1m 12s", "◐ Cambiando versión · colocando los ficheros nuevos · 1m 12s"},
 		{api.Operation{Name: "upgrade", Step: api.StepStarting}, "starting",
 			"◐ Changing version · starting Minecraft · 1m 12s", "◐ Cambiando versión · arrancando Minecraft · 1m 12s"},
+		{api.Operation{Name: "mods", Step: api.StepReplacing}, "stopped",
+			"◐ Changing mods · putting the new files in place · 1m 12s", "◐ Cambiando mods · colocando los ficheros nuevos · 1m 12s"},
 		{api.Operation{Name: "delete", Step: api.StepRemoving}, "stopped",
 			"◐ Deleting the server · removing the files · 1m 12s", "◐ Borrando el servidor · quitando los ficheros · 1m 12s"},
 		{api.Operation{Name: "start", Step: api.StepStarting}, "starting",

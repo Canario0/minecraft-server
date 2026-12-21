@@ -668,7 +668,7 @@ func (d *daemon) placed(r state.Restore) error {
 		}
 		s.Updates.ByChange = restoredByChange(turnedOff(r.ByChange, active), then, now, old, s.Updates.Known)
 		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
-		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting) {
+		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting || c.Phase == changeReplacing) {
 			undone, s.Change = c, nil
 		}
 		movePending(s, movedByRestore(*s, now, old))

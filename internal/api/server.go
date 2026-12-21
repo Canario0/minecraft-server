@@ -112,6 +112,9 @@ type Backend interface {
 	DiscardMods(user string, r DiscardRequest) (Mods, error)
 	// ModsPlan says what applying the pending changes would do, and changes nothing.
 	ModsPlan(ctx context.Context) (ModsPlan, error)
+	// ApplyMods calls on from its own goroutine only and goes on if ctx ends. It fails with
+	// ErrPlanChanged, and nothing touched, if it would not do what r.Plan said.
+	ApplyMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error
 	// Updates is what the last look found, without looking again.
 	Updates() (Updates, error)
 	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
@@ -241,6 +244,7 @@ var routes = map[string]route{
 	"/v1/mods/mark":    {"POST": (*handler).markMod},
 	"/v1/mods/discard": {"POST": (*handler).discardMods},
 	"/v1/mods/plan":    {"GET": (*handler).modsPlan},
+	"/v1/mods/apply":   {"POST": (*handler).applyMods},
 
 	"/v1/updates":       {"GET": (*handler).updates},
 	"/v1/updates/check": {"POST": (*handler).checkUpdates},
@@ -678,6 +682,20 @@ func (h *handler) discardMods(w *response, r *request) error {
 func (h *handler) modsPlan(w *response, r *request) error {
 	p, err := h.b.ModsPlan(r.Context())
 	return jsonOf(w, p, err)
+}
+
+func (h *handler) applyMods(w *response, r *request) error {
+	req, err := decoded[ApplyModsRequest](r)
+	if err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	if req.Plan == "" {
+		return Fail(http.StatusBadRequest, "api.bad_request", "plan")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.ApplyMods(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) updates(w *response, r *request) error {

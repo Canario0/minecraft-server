@@ -57,8 +57,30 @@ type Moved struct {
 
 // Move is a file that a change moves, by its paths in the server folder.
 type Move struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From   string  `json:"from"`
+	To     string  `json:"to"`
+	SHA512 string  `json:"sha512,omitempty"` // of a jar
+	Mark   LogMark `json:"mark,omitzero"`    // of a jar that cannot be read, instead
+}
+
+// ModsBefore is the way back from the last changes to mods that were applied. The jars that
+// they set aside are in the work folder of the change ID.
+type ModsBefore struct {
+	ID    string    `json:"id"`
+	User  string    `json:"user"`
+	At    time.Time `json:"at"`
+	Moves []Move    `json:"moves"`
+	// Folder tells the jars that the changes left from any others, to know whether somebody
+	// has touched them since.
+	Folder string `json:"folder"`
+}
+
+// ModsFailure is why the last try to apply the pending changes failed.
+type ModsFailure struct {
+	Failure
+	// Down is when Minecraft was left stopped, as it does not start with the jars of before
+	// either, or some of those are lost.
+	Down bool `json:"down,omitempty"`
 }
 
 // Found are the updates for the game version Game.
@@ -110,7 +132,7 @@ type Hotfix struct {
 	Unchecked []Jar  `json:"unchecked,omitempty"`
 }
 
-// LogMark tells one latest.log from another that took its place.
+// LogMark tells a file, such as latest.log, from another that took its place.
 type LogMark struct {
 	Inode uint64 `json:"inode"`
 	MTime int64  `json:"mtime"` // UnixNano
@@ -133,6 +155,13 @@ type Change struct {
 	Moved       []Moved        `json:"moved,omitempty"`     // where the pending changes go once it is confirmed
 	Auto        bool           `json:"auto,omitempty"`
 	Reason      []i18n.Message `json:"reason,omitempty"` // when stuck
+
+	// The rest is only of a change to mods, whose way back is its moves and not a backup.
+
+	Moves   []Move          `json:"moves,omitempty"`   // all, noted before the first
+	Applied []PendingChange `json:"applied,omitempty"` // those that it carries out
+	Folder  string          `json:"folder,omitempty"`  // as ModsBefore.Folder
+	Ran     bool            `json:"ran,omitempty"`     // Minecraft ran before
 }
 
 // NoteFailed remembers that the combination c failed, as the newest.
@@ -175,6 +204,6 @@ func (c *Change) clone() *Change {
 	}
 	d := *c
 	d.Reason, d.ByChange = cloneMessages(d.Reason), slices.Clone(d.ByChange)
-	d.Moved = slices.Clone(d.Moved)
+	d.Moved, d.Moves, d.Applied = slices.Clone(d.Moved), slices.Clone(d.Moves), slices.Clone(d.Applied)
 	return &d
 }

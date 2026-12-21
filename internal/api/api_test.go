@@ -946,6 +946,48 @@ func (b *fakeBackend) ModsPlan(context.Context) (ModsPlan, error) {
 	return b.modsPlan, nil
 }
 
+func (b *fakeBackend) ApplyMods(_ context.Context, user string, r ApplyModsRequest, on func(Progress)) error {
+	backup := "nil"
+	if r.Backup != nil {
+		backup = strconv.FormatBool(*r.Backup)
+	}
+	b.called("apply %s %s %v %s by %s", r.ID, r.Plan, r.Now, backup, user)
+	on(Progress{Step: i18n.Message{Key: "mods.done"}})
+	return b.do("apply", user)
+}
+
+func TestApplyModsRoute(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	var steps []string
+	on := func(p Progress) { steps = append(steps, p.Step.Key) }
+	no := false
+	for _, r := range []ApplyModsRequest{{ID: "m-1", Plan: "p", Now: true}, {Plan: "p", Backup: &no}} {
+		if err := c.ApplyMods(t.Context(), r, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"apply m-1 p true nil by " + me(t), "apply by " + me(t), "apply  p false false by " + me(t), "apply by " + me(t)}
+	if got := b.seen(); !slices.Equal(got, want) || len(steps) != 2 {
+		t.Errorf("calls %q, want %q, steps %q", got, want, steps)
+	}
+	b.act = func(string) error { return ErrPlanChanged }
+	if err := c.ApplyMods(t.Context(), ApplyModsRequest{Plan: "p"}, on); !errors.Is(err, ErrPlanChanged) {
+		t.Errorf("another plan: %v", err)
+	}
+	for _, r := range []ApplyModsRequest{{}, {Plan: "p", ID: "no spaces"}} {
+		if err := c.ApplyMods(t.Context(), r, on); First(err).Key != "api.bad_request" {
+			t.Errorf("%+v: %v", r, err)
+		}
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	if err := c.ApplyMods(t.Context(), ApplyModsRequest{Plan: "p"}, on); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
+	}
+}
+
 func TestModsRoutes(t *testing.T) {
 	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	change := state.PendingChange{Action: "update", Project: "p", File: "a.jar", SHA512: "f0", Name: "A", User: "ana", At: at}
@@ -953,6 +995,7 @@ func TestModsRoutes(t *testing.T) {
 	b := &fakeBackend{
 		mods: Mods{
 			Loader: "fabric", Game: "26.3", Cut: true, Undo: true, Checked: at, Pending: []state.PendingChange{change},
+			LastFailure: &state.Failure{At: at, Reason: []i18n.Message{{Key: "mods.lost", Args: []string{"a.jar"}}}},
 			Installed: []Mod{
 				{File: "a.jar", SHA512: "f0", Name: "A", ID: "a", Version: "1", Project: "p", Copy: true, Update: &step, NeededBy: []ModRef{{Name: "B", File: "b.jar.disabled"}}},
 				{File: "b.jar.disabled", Name: "B", Own: true, Disabled: true, ByChange: true, Unreadable: true, Needs: []ModRef{{Name: "A", File: "a.jar"}, {Name: "x"}}},

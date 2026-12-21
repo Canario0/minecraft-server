@@ -299,11 +299,20 @@ func (c *Client) ModsPlan(ctx context.Context) (p ModsPlan, err error) {
 	return p, err
 }
 
-// mods is call for the routes of mods, which an older service does not have.
+// ApplyMods goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) ApplyMods(ctx context.Context, r ApplyModsRequest, on func(Progress)) error {
+	return knownError(oldService(c.progress(ctx, "/v1/mods/apply", r, on)))
+}
+
+// mods is call for the routes of mods.
 func (c *Client) mods(ctx context.Context, method, path string, in, out any) error {
-	err := c.call(ctx, method, "/v1/mods"+path, in, out)
+	return oldService(c.call(ctx, method, "/v1/mods"+path, in, out))
+}
+
+// oldService is err, said as what it is when an older service does not have the route.
+func oldService(err error) error {
 	if First(err).Key == "api.not_found" {
-		err = Fail(http.StatusNotFound, "api.old_service")
+		return Fail(http.StatusNotFound, "api.old_service")
 	}
 	return err
 }

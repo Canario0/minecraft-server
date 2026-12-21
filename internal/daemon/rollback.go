@@ -31,8 +31,8 @@ const (
 )
 
 // rollback puts back the backup of c, a change that failed with why once its files were
-// replaced, without a backup before nor a typed version. If it cannot, c is stuck
-// and the status says what to do by hand.
+// replaced, without a backup before nor a typed version, or the jars of before if c is of
+// mods. If it cannot, c is stuck and the status says what to do by hand.
 func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(api.Progress)) (api.Progress, error) {
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
 	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
@@ -41,6 +41,9 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	}
 	if tail := d.logTail(op.ctx, c, tailLines); len(tail) > 0 { // once Java has said all
 		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
+	}
+	if c.Kind == opMods {
+		return d.undoMods(op, c, failed, err)
 	}
 	if err == nil {
 		c.Phase = changeRestoring
@@ -160,8 +163,14 @@ func (d *daemon) stuck(c state.Change) i18n.Message {
 
 // changeWarnings say what to do with a change that is stuck, or unnoted.
 func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool) []i18n.Message {
-	if c := saved.Change; c != nil && c.Phase == changeStuck {
+	if c := d.changeNow(saved); c != nil && c.Phase == changeStuck {
+		if c.Kind == opMods {
+			return []i18n.Message{d.stuckMods(*c)}
+		}
 		return []i18n.Message{d.stuck(*c)}
+	}
+	if f := saved.ModsFailed; f != nil && f.Down && (phase == supervisor.Stopped || phase == supervisor.Failed) {
+		return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(f.Reason...)}}}
 	}
 	if unnoted(saved, phase, idle) != nil {
 		return []i18n.Message{{Key: "update.not_noted", Args: []string{statePath(d.p)}}}
@@ -171,7 +180,7 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 
 // unfinishedChange refuses to launch Java on a server that a failed change left.
 func (d *daemon) unfinishedChange() error {
-	if c := d.state.Get().Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring) {
+	if c := d.changeNow(d.state.Get()); c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring) {
 		return api.Fail(http.StatusConflict, "update.unfinished")
 	}
 	return nil
@@ -185,7 +194,7 @@ func (d *daemon) forgetUndoneByHand() {
 	if c == nil || c.Phase != changeStuck {
 		return
 	}
-	if _, err := os.Lstat(d.changeWork(c.ID)); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(d.changeWork(c.ID)); !errors.Is(err, fs.ErrNotExist) || c.Kind == opMods { // for retryMods
 		return
 	}
 	m, err := instance.ReadManifest(d.p.ServerDir)

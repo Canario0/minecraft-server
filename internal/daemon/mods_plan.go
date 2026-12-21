@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -17,56 +19,37 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
+// modsJob is what the pending changes do, to show it or to carry it out.
+type modsJob struct {
+	changeJob
+	plan     api.ModsPlan
+	base     api.ModsPlan // plan before it says what they do
+	in       mods.Input   // without Downloaded
+	problems []error      // whatever the room
+}
+
 // ModsPlan asks Modrinth for what the pending changes need; without any it asks nothing. If
 // Modrinth does not answer, mods can still be turned off or deleted.
 func (d *daemon) ModsPlan(ctx context.Context) (api.ModsPlan, error) {
-	m, l, err := d.moddable()
-	if err != nil {
+	if _, _, err := d.moddable(); err != nil {
 		return api.ModsPlan{}, err
 	}
 	if err := d.notChanging(); err != nil {
 		return api.ModsPlan{}, err
 	}
-	pending := d.state.Get().Pending
-	plan := api.ModsPlan{Loader: m.Loader, Game: m.GameVersion, Pending: pending}
-	if len(pending) == 0 {
-		plan.Problems, _ = blocking([]error{api.Fail(http.StatusConflict, "mods.none")})
-		plan.NoBackup.Problems = plan.Problems
-		return plan, nil
-	}
-	problems := d.unfinished()
-	jars, cut, err := d.addons(l)
+	job, err := d.planMods(ctx)
 	if err != nil {
 		return api.ModsPlan{}, err
 	}
-	var in mods.Input
-	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable)
-	switch {
-	case err == nil:
-		in = ins[0]
-	case ctx.Err() != nil: // nobody waits for it any more
-		return api.ModsPlan{}, err
-	default:
-		if err := withoutModrinth(pending, err); err != nil {
-			return api.ModsPlan{}, err
-		}
-		in, plan.Offline = knownInput(m, jars, d.state.Get().Updates.Known), true
-	}
-	in.Wants = wantsOf(pending)
-	built := mods.Build(in)
-	plan.Cut = cut
-	tell(&plan, in, built)
-	problems = append(problems, modProblems(plan, in, built)...)
-	if err := d.unchangeable(changeJob{addons: l.AddonsDir()}); err != nil {
-		problems = append(problems, err)
-	}
-	var downloads int64
-	for _, u := range built.Updates {
-		downloads += u.To.Size
+	plan := job.plan
+	if len(plan.Pending) == 0 {
+		plan.Problems, _ = blocking(job.problems)
+		plan.NoBackup.Problems = plan.Problems
+		return plan, nil
 	}
 	check := func(first bool) (b api.BackupPlan) {
-		all := slices.Clip(problems)
-		if err := d.modsRoom(ctx, downloads, first); err != nil {
+		all := slices.Clip(job.problems)
+		if _, _, err := d.modsRoom(ctx, job.downloads, first); err != nil {
 			all = append(all, err)
 		}
 		b.Problems, b.Free = blocking(all)
@@ -74,9 +57,71 @@ func (d *daemon) ModsPlan(ctx context.Context) (api.ModsPlan, error) {
 	}
 	with := check(true)
 	plan.Problems, plan.Free, plan.NoBackup = with.Problems, with.Free, check(false)
-	plan.Players, plan.Unsaved = d.playersNow(runOf(d.sup.Snapshot())), d.unsaved()
-	plan.ID = modsPlanID(plan, jars, built.Updates)
+	plan.Players = d.playersNow(runOf(d.sup.Snapshot()))
 	return plan, nil
+}
+
+// planMods works out what the pending changes do, whoever else changes the server.
+func (d *daemon) planMods(ctx context.Context) (job modsJob, err error) {
+	m, l, err := d.moddable()
+	if err != nil {
+		return job, err
+	}
+	pending := d.state.Get().Pending
+	job.changeJob = changeJob{kind: opMods, from: m.GameVersion, to: m.GameVersion, installed: m, addons: l.AddonsDir(), applied: pending}
+	job.base = api.ModsPlan{Loader: m.Loader, Game: m.GameVersion, Pending: pending, Unsaved: d.unsaved()}
+	job.plan = job.base
+	if len(pending) == 0 {
+		job.problems = []error{api.Fail(http.StatusConflict, "mods.none")}
+		return job, nil
+	}
+	if job.jars, job.base.Cut, err = d.addons(l); err != nil {
+		return job, err
+	}
+	ins, err := d.modInputs(ctx, m, job.jars, []string{m.GameVersion}, m.Unstable)
+	switch {
+	case err == nil:
+		job.in = ins[0]
+	case ctx.Err() != nil: // nobody waits for it any more
+		return job, err
+	default:
+		if err := withoutModrinth(pending, err); err != nil {
+			return job, err
+		}
+		job.in, job.base.Offline = knownInput(m, job.jars, d.state.Get().Updates.Known), true
+	}
+	job.in.Wants, job.known = wantsOf(pending), knownMods(job.in)
+	d.buildMods(&job)
+	job.problems = append(d.unfinished(), modProblems(job.plan, job.in, job.mods)...)
+	if err := d.unchangeable(job.changeJob); err != nil {
+		job.problems = append(job.problems, err)
+	}
+	if err := d.placesFree(job.changeJob); err != nil {
+		job.problems = append(job.problems, err)
+	}
+	return job, nil
+}
+
+// buildMods plans job with its jars and with what the downloads that are here say.
+func (d *daemon) buildMods(job *modsJob) {
+	in := job.in
+	in.Jars, in.Downloaded = job.jars, d.keptMods()
+	job.kept, job.mods, job.plan = in.Downloaded, mods.Build(in), job.base
+	tell(&job.plan, in, job.mods)
+	job.plan.ID = modsPlanID(job.plan, job.jars, job.mods.Updates)
+	job.downloads = job.sized()
+}
+
+// placesFree fails if a file will be where a jar goes: the move would fail after the stop.
+func (d *daemon) placesFree(job changeJob) error {
+	left := map[string]bool{}
+	for _, m := range d.moves(job, d.changeWork("plan")) {
+		if _, err := os.Lstat(filepath.Join(d.p.ServerDir, m.To)); err == nil && !left[m.To] {
+			return api.Fail(http.StatusConflict, "mods.name_taken", filepath.Base(m.To))
+		}
+		left[m.From] = true
+	}
+	return nil
 }
 
 // withoutModrinth is why pending cannot be planned after the failure err of Modrinth, or nil
@@ -175,20 +220,25 @@ func modProblems(plan api.ModsPlan, in mods.Input, built mods.Plan) (problems []
 			add("mods.conflict", c.Name, c.With)
 		}
 	}
+	for _, c := range plan.Missing {
+		if c.Certain {
+			add("mods.missing", c.Name, c.With)
+		}
+	}
 	if built.Empty() && len(problems) == 0 {
 		add("mods.nothing")
 	}
 	return problems
 }
 
-// modsRoom checks the room for the downloads and, if first, for a backup before them.
-func (d *daemon) modsRoom(ctx context.Context, downloads int64, first bool) error {
+// modsRoom checks the room for the downloads and, if first, for a backup before them, which
+// it plans. Without downloads there is no guard.
+func (d *daemon) modsRoom(ctx context.Context, downloads int64, first bool) (before backupPlan, guard *roomGuard, err error) {
 	need := downloads
 	var offer *backup.Store
 	if first {
-		before, err := d.planBackup(ctx)
-		if err != nil {
-			return err
+		if before, err = d.planBackup(ctx); err != nil {
+			return before, nil, err
 		}
 		if sameDisk(before.store.Dir, d.p.ServerDir) {
 			need += before.archive + backup.Margin
@@ -198,10 +248,10 @@ func (d *daemon) modsRoom(ctx context.Context, downloads int64, first bool) erro
 		offer = &store
 	}
 	if downloads == 0 {
-		return nil
+		return before, nil, nil
 	}
-	_, err := d.room("mods.no_space", d.p.ServerDir, need, offer)
-	return err
+	guard, err = d.room("mods.no_space", d.p.ServerDir, need, offer)
+	return before, guard, err
 }
 
 // modsPlanID is as planID: what plan says, without who marked the changes and when, and

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,6 +27,7 @@ const (
 	opRestore = "restore"
 	opUpdate  = "update"  // of the mods and the loader
 	opUpgrade = "upgrade" // to another version of the game
+	opMods    = "mods"    // the pending changes to mods
 )
 
 const (
@@ -130,7 +132,7 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
-		Cancellable: (name == opStop || name == opRestart || name == opBackup || name == opRestore || name == opDelete || name == opUpdate || name == opUpgrade) && !by.sure,
+		Cancellable: slices.Contains([]string{opStop, opRestart, opBackup, opRestore, opDelete, opUpdate, opUpgrade, opMods}, name) && !by.sure,
 	}
 	if op.info.Cancellable {
 		op.info.Step = api.StepAsking
@@ -322,7 +324,7 @@ func (o *operations) close() <-chan struct{} {
 func (d *daemon) eta() (op string, until time.Time, ok bool) {
 	op, since := d.ops.running()
 	took, ok := d.state.Get().Took[op]
-	if !ok && (op == opUpdate || op == opUpgrade) {
+	if !ok && (op == opUpdate || op == opUpgrade || op == opMods) {
 		took, ok = d.settings.current().Updates.StartTimeout, true
 	}
 	until = since.Add(took)

@@ -276,6 +276,9 @@ func (b *fakeBackend) DiscardMods(string, api.DiscardRequest) (api.Mods, error) 
 func (b *fakeBackend) ModsPlan(context.Context) (api.ModsPlan, error) {
 	return api.ModsPlan{}, b.do("mods plan")
 }
+func (b *fakeBackend) ApplyMods(context.Context, string, api.ApplyModsRequest, func(api.Progress)) error {
+	return b.do("apply mods")
+}
 func (b *fakeBackend) Updates() (api.Updates, error) { return b.updates, b.do("updates") }
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {
 	b.updates = b.found

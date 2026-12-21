@@ -51,7 +51,9 @@ type State struct {
 	Updates         Updates   `json:"updates,omitzero"`
 	Change          *Change   `json:"change,omitempty"` // of the game, loader or mods, in progress
 	// Pending are the changes to mods that wait to be applied, at most MaxPending and one for each mod.
-	Pending []PendingChange `json:"pending,omitempty"`
+	Pending    []PendingChange `json:"pending,omitempty"`
+	ModsFailed *ModsFailure    `json:"mods_failed,omitempty"` // since the last changes to mods that went well
+	ModsBefore *ModsBefore     `json:"mods_before,omitempty"`
 	// Took is how long the last operation of each kind that went well took, by its name.
 	Took map[string]time.Duration `json:"took,omitempty"`
 }
@@ -214,6 +216,14 @@ func (s State) clone() State {
 	s.Updates = s.Updates.clone()
 	s.Change = s.Change.clone()
 	s.Pending = slices.Clone(s.Pending)
+	if s.ModsFailed != nil {
+		s.ModsFailed = &ModsFailure{*s.ModsFailed.Failure.clone(), s.ModsFailed.Down}
+	}
+	if s.ModsBefore != nil {
+		b := *s.ModsBefore
+		b.Moves = slices.Clone(b.Moves)
+		s.ModsBefore = &b
+	}
 	return s
 }
 

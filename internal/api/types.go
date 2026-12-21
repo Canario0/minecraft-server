@@ -400,8 +400,11 @@ type Mods struct {
 	Installed []Mod                 `json:"installed"`
 	Cut       bool                  `json:"cut,omitempty"` // the folder has more jars than are looked at
 	Pending   []state.PendingChange `json:"pending"`
-	Undo      bool                  `json:"undo"`             // the last changes applied can be undone
-	Checked   time.Time             `json:"checked,omitzero"` // the last look for updates of these files
+	Undo      bool                  `json:"undo"` // the last changes applied can be undone
+	// LastFailure is why the last changes that were put in place had to be undone; nil once
+	// some stay.
+	LastFailure *state.Failure `json:"last_failure,omitempty"`
+	Checked     time.Time      `json:"checked,omitzero"` // the last look for updates of these files
 }
 
 // Mod is a jar of the folder. Two of the same mod have the same name: File tells them apart.
@@ -578,6 +581,15 @@ type ApplyRequest struct {
 	// Plan is ChangePlan.ID of the one agreed to: if it would be another by now, nothing is
 	// done and the answer is ErrPlanChanged. Empty agrees to any, as older clients do.
 	Plan string `json:"plan,omitempty"`
+}
+
+// ApplyModsRequest applies the pending changes to mods.
+type ApplyModsRequest struct {
+	ID   string `json:"id,omitempty"`  // of the operation, as StopOptions.ID
+	Plan string `json:"plan"`          // ModsPlan.ID of the one agreed to, as ApplyRequest.Plan but never empty
+	Now  bool   `json:"now,omitempty"` // as StopOptions.Now
+	// Backup is whether a backup is made first; nil is as ModsPlan.Backup advises.
+	Backup *bool `json:"backup,omitempty"`
 }
 
 // UpgradeRequest changes the game to Version, which Confirm must repeat as typed.

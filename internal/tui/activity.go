@@ -45,7 +45,7 @@ func (m *model) activity() (a activity, ok bool) {
 			op = &api.Operation{Name: m.ops[i].name, Since: m.ops[i].since} // the service has not said it yet
 		}
 	}
-	if !slices.Contains([]string{"start", "stop", "restart", "backup", "restore", "delete", "update", "upgrade"}, op.Name) {
+	if !slices.Contains([]string{"start", "stop", "restart", "backup", "restore", "delete", "update", "upgrade", "mods"}, op.Name) {
 		return a, false
 	}
 	return m.describe(op), true

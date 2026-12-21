@@ -46,8 +46,12 @@ func (d *daemon) Mods() (api.Mods, error) {
 	}
 	st := d.state.Get()
 	st.Updates.ByChange = offByChange(st)
+	var failure *state.Failure
+	if f := st.ModsFailed; f != nil {
+		failure = &f.Failure
+	}
 	return api.Mods{
-		Loader: m.Loader, Game: m.GameVersion, Installed: installedMods(jars, st.Updates), Cut: cut,
+		LastFailure: failure, Loader: m.Loader, Game: m.GameVersion, Installed: installedMods(jars, st.Updates), Cut: cut,
 		Pending: append([]state.PendingChange{}, st.Pending...), Checked: st.Updates.Checked,
 	}, nil
 }
@@ -312,7 +316,14 @@ func (d *daemon) DiscardMods(user string, r api.DiscardRequest) (api.Mods, error
 	if err := d.notChanging(); err != nil {
 		return api.Mods{}, err
 	}
+	return d.discard(user, r)
+}
+
+func (d *daemon) discard(user string, r api.DiscardRequest) (api.Mods, error) {
 	return d.editPending(user, func(s *state.State) (did, detail string, err error) {
+		if op := d.ops.current(); changesFiles(op) { // it began meanwhile, with the list as it was
+			return "", "", api.Fail(http.StatusConflict, "daemon.busy_"+op)
+		}
 		if r.All {
 			if n := len(s.Pending); n > 0 {
 				did, detail = modDiscardAll, strconv.Itoa(n)
@@ -335,8 +346,12 @@ func (d *daemon) DiscardMods(user string, r api.DiscardRequest) (api.Mods, error
 func (d *daemon) editPending(user string, edit func(*state.State) (did, detail string, err error)) (api.Mods, error) {
 	var did, detail string
 	var refused error
+	empty := false
 	saved := d.state.Update(func(s *state.State) {
 		did, detail, refused = edit(s)
+		if empty = did != "" && len(s.Pending) == 0; empty && s.ModsFailed != nil && !s.ModsFailed.Down {
+			s.ModsFailed = nil
+		}
 	})
 	if refused != nil {
 		return api.Mods{}, refused
@@ -346,6 +361,9 @@ func (d *daemon) editPending(user string, edit func(*state.State) (did, detail s
 	}
 	if did != "" {
 		d.logEvent(user, "mod_"+did, detail)
+	}
+	if empty {
+		d.dropNews()
 	}
 	return d.Mods()
 }
