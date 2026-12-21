@@ -872,7 +872,7 @@ func TestSettleHoldsTheConsole(t *testing.T) {
 	m.o.saveWait = 50 * time.Millisecond
 	var r *running
 	m.o.cut = func(step string) bool {
-		if step == "change:confirmed" {
+		if step == "change:started" {
 			r.d.console.RLock() // a command of somebody that does not end
 		}
 		return false
