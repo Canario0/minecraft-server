@@ -29,7 +29,8 @@
 //	grandchild        leaves a child that keeps stdout open
 //	no-save           save-all says nothing
 //	silent-admin      whitelist and op say nothing
-//	slow-stop         stop and SIGTERM take FAKE_DELAY
+//	slow-stop         stop and SIGTERM take FAKE_DELAY, and longer in the step of the players or
+//	                  of the world while there is a file hold.players or hold.world, for 30s at most
 //	crash-on-stop     stop and SIGTERM also print a crash
 //	ignore-stop       stop does nothing
 //	ignore-all        stop and SIGTERM do nothing
@@ -292,6 +293,7 @@ func stopping(mode string, delay time.Duration) {
 		return
 	}
 	time.Sleep(delay / 4)
+	waitGone("hold.players", lateLimit)
 	for _, name := range readPlayers() {
 		say("Server thread/INFO", name+" lost connection: Server closed")
 		say("Server thread/INFO", "System chat: "+name+" left the game")
@@ -299,6 +301,7 @@ func stopping(mode string, delay time.Duration) {
 	say("Server thread/INFO", "Saving worlds")
 	say("Server thread/INFO", "Saving chunks for level 'ServerLevel[world]'/minecraft:overworld")
 	time.Sleep(delay - delay/4)
+	waitGone("hold.world", lateLimit)
 }
 
 // tell is the command tellraw, for everybody.
@@ -510,12 +513,15 @@ func waitForLate(limit time.Duration) error {
 			say("Server thread/INFO", strings.TrimSuffix(text, "\n"))
 		}
 	}
-	deadline := time.Now().Add(limit)
-	for ; err == nil; _, err = os.Stat("late.txt") {
+	return waitGone("late.txt", limit)
+}
+
+// waitGone waits until there is no file name, or the limit passes.
+func waitGone(name string, limit time.Duration) error {
+	for deadline := time.Now().Add(limit); exists(name); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			return errors.New("late.txt still there")
+			return errors.New(name + " still there")
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	return nil
 }

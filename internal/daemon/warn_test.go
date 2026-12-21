@@ -380,14 +380,19 @@ func TestTooLateToCancel(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Ana", "Luis")
-	m.writeConfig("[server]\nwarn_players = \"1s\"\n")
-	m.fake("slow-stop", "1s")
+	m.writeConfig("[server]\nwarn_players = \"1s\"\n[ui]\nlanguage = \"en\"\n")
+	m.fake("slow-stop", "0s")
+	hold := func(step string) string { return filepath.Join(m.p.ServerDir, "hold."+step) }
+	for _, step := range []string{"players", "world"} { // each lasts until this has seen it
+		must(t, os.WriteFile(hold(step), nil, 0o644))
+	}
 	r := m.boot()
 	before := r.until("running").Started
 	id := api.NewID()
 	done := r.asks(opRestart, api.StopOptions{ID: id})
-	warning(t, r)
 	r.until("stopping")
+	// What was told stays written, and the warning may be over between two looks.
+	m.wantTold("[Server] The server will restart in 1 second", "stop")
 	op := r.status().Operation
 	if op == nil || op.ID != id || op.Step != api.StepStopping || op.Cancellable || !op.Until.IsZero() {
 		t.Errorf("%+v", op)
@@ -397,6 +402,7 @@ func TestTooLateToCancel(t *testing.T) {
 	}
 	for _, step := range []string{"players", "world"} {
 		eventually(t, step, func() bool { return r.status().StopStep == step })
+		must(t, os.Remove(hold(step)))
 	}
 	// It starts again. Its step of starting can be over between two looks, so this looks
 	// at the end.
