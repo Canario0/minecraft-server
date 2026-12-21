@@ -199,8 +199,8 @@ func places(t *testing.T) []place {
 		}},
 		{name: "restore, blocked", first: "Enter", serve: func(s *service) {
 			restorable("26.2")(s)
-			s.wordy().restore.Problems = []i18n.Message{msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))}
-			s.wordy().restore.Free = &api.FreeOffer{IDs: []string{s.backs().items[1].ID}, Bytes: 409 << 20}
+			s.wordy().restore.NoBackup.Problems = []i18n.Message{msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))}
+			s.wordy().restore.NoBackup.Free = &api.FreeOffer{IDs: []string{s.backs().items[1].ID}, Bytes: 409 << 20}
 		}, reach: restoreAt("end")},
 		{name: "delete server", text: true, first: "Enter", harmful: true, serve: func(s *service) {
 			s.wordy().remove = api.DeletePlan{Dir: "/var/lib/mcsctl/minecraft", Backups: "/var/lib/mcsctl/backups"}
@@ -310,7 +310,7 @@ func places(t *testing.T) []place {
 func restorable(confirm string) func(s *service) {
 	return func(s *service) {
 		typical(s)
-		s.wordy().restore = api.RestorePlan{Confirm: confirm, Current: &api.Found{}, BackupFirst: &api.BackupPlan{}}
+		s.wordy().restore = api.RestorePlan{Confirm: confirm, Current: &api.Found{}, NoBackup: &api.BackupPlan{}}
 	}
 }
 

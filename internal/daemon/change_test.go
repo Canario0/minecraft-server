@@ -551,7 +551,7 @@ func TestApplyCancelledDuringTheWarning(t *testing.T) {
 func TestRestoreWaitsForAnUpdate(t *testing.T) {
 	t.Parallel()
 	_, r, done := updating(t)
-	err := r.d.Restore(t.Context(), "ana", api.RestoreRequest{Backup: "x"}, func(api.Progress) {})
+	err := r.d.Restore(t.Context(), "ana", api.RestoreRequest{Backup: "x", NoBackup: true}, func(api.Progress) {})
 	wantKey(t, err, busyKeys(opUpdate)...)
 	must(t, r.Cancel(t.Context(), "u-1"))
 	<-done
@@ -769,7 +769,7 @@ func TestRestoreEndsAChangeNotNoted(t *testing.T) {
 	must(t, r.d.state.Update(func(s *state.State) {
 		s.Change = &state.Change{ID: "x", Kind: opUpdate, Phase: changeStarting, From: "26.3", To: "26.3", Backup: id}
 	}))
-	_, err := r.restore(api.RestoreRequest{Backup: id})
+	_, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
 	must(t, err)
 	if c := r.d.state.Get().Change; c != nil {
 		t.Errorf("change %+v", c)

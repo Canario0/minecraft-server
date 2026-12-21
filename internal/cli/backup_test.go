@@ -302,7 +302,7 @@ func restorable(confirm string) *fakeBackend {
 	id := backupID(3)
 	return &fakeBackend{restorePlan: api.RestorePlan{
 		Backup:  backup.Info{ID: id, Created: madeAt, Kind: backup.Manual, GameVersion: "26.2", Size: 412 << 20},
-		Confirm: confirm, Players: &api.Players{Online: 2, Max: 20}, Current: &api.Found{GameVersion: "26.2"}, BackupFirst: &api.BackupPlan{},
+		Confirm: confirm, Players: &api.Players{Online: 2, Max: 20}, Current: &api.Found{GameVersion: "26.2"}, NoBackup: &api.BackupPlan{},
 	}}
 }
 
@@ -314,7 +314,7 @@ func TestRestoreSameVersion(t *testing.T) {
 	if code != 0 || errOut != "" || len(b.restores) != 1 || b.restores[0].Backup != id || b.restores[0].Confirm != "" || b.restores[0].ID == "" {
 		t.Fatalf("%d %q %q %+v", code, out, errOut, b.restores)
 	}
-	if b.restores[0].BackupFirst {
+	if !b.restores[0].NoBackup {
 		t.Errorf("a backup that nobody asked for: %+v", b.restores)
 	}
 	for _, w := range []string{"Restore the backup of " + when(madeAt), "What there is now is lost once the restored server starts", "--backup-first", "2 players"} {
@@ -383,7 +383,7 @@ func TestRestoreOtherVersion(t *testing.T) {
 
 func TestRestoreWithoutAServerAsksShortly(t *testing.T) {
 	b := restorable("")
-	b.restorePlan.Current, b.restorePlan.BackupFirst = nil, nil
+	b.restorePlan.Current, b.restorePlan.NoBackup = nil, nil
 	serve(t, place(t), b)
 	_, out, _ := typing("y\n", "backup", "restore", backupID(3))
 	if len(b.restores) != 1 || !strings.Contains(out, "Restore the backup of "+when(madeAt)+"? [y/N]") || strings.Contains(out, "is lost") {
@@ -423,7 +423,7 @@ func TestRestoreBlockedSaysHowToFree(t *testing.T) {
 	} {
 		b := restorable("")
 		if tt.plan {
-			b.restorePlan.Problems, b.restorePlan.Free = []i18n.Message{full}, tt.free
+			b.restorePlan.NoBackup = &api.BackupPlan{Problems: []i18n.Message{full}, Free: tt.free}
 		} else {
 			b.restore = func(api.RestoreRequest, func(api.Progress)) error {
 				return &api.Error{Code: 409, Msgs: []i18n.Message{full}, Free: tt.free}
@@ -440,7 +440,7 @@ func TestRestoreBlockedSaysHowToFree(t *testing.T) {
 		}
 	}
 	b := restorable("")
-	b.restorePlan.Problems, b.restorePlan.Free = []i18n.Message{full}, free
+	b.restorePlan.NoBackup = &api.BackupPlan{Problems: []i18n.Message{full}, Free: free}
 	serve(t, place(t), b)
 	t.Setenv("LC_ALL", "es")
 	if _, _, errOut := call("backup", "restore", id, "--yes"); !strings.Contains(errOut, "Puedes liberar 3 GB con: mcsctl backup free --restore "+id) {
@@ -455,11 +455,11 @@ func TestRestoreBackupFirst(t *testing.T) {
 		b := restorable(confirm)
 		serve(t, place(t), b)
 		code, out, errOut := call("backup", "restore", id, "--yes", "--confirm", "26.2", "--backup-first")
-		if code != 0 || len(b.restores) != 1 || !b.restores[0].BackupFirst || strings.Contains(out, "is lost") {
+		if code != 0 || len(b.restores) != 1 || b.restores[0].NoBackup || strings.Contains(out, "is lost") {
 			t.Errorf("%d %q %q %+v", code, out, errOut, b.restores)
 		}
 		code, out, _ = call("backup", "restore", id, "--yes", "--confirm", "26.2")
-		if code != 0 || len(b.restores) != 2 || b.restores[1].BackupFirst || !strings.Contains(out, "What there is now is lost") {
+		if code != 0 || len(b.restores) != 2 || !b.restores[1].NoBackup || !strings.Contains(out, "What there is now is lost") {
 			t.Errorf("without it: %d %q %+v", code, out, b.restores)
 		}
 	}
@@ -473,7 +473,7 @@ func TestRestoreBackupFirst(t *testing.T) {
 	offer := &api.FreeOffer{IDs: []string{backupID(4)}, Bytes: 3 << 30}
 	b = listing(5)
 	b.restorePlan = restorable("").restorePlan
-	b.restorePlan.BackupFirst = &api.BackupPlan{Problems: []i18n.Message{full}, Free: offer}
+	b.restorePlan.Problems, b.restorePlan.Free = []i18n.Message{full}, offer
 	serve(t, place(t), b)
 	code, _, errOut := call("backup", "restore", id, "--yes", "--backup-first")
 	if hint := "mcsctl backup free --restore " + id + " --backup-first\n"; code != 1 || len(b.restores) != 0 || !strings.Contains(errOut, "not enough room in /b") || !strings.HasSuffix(errOut, hint) {
@@ -515,8 +515,8 @@ func TestWhatNoBackupHasIsSaid(t *testing.T) {
 	}
 	serve(t, place(t), b)
 	for lang, header := range map[string]string{
-		"en": "This also deletes for good what earlier restores set aside. No backup has it, not even one made now:\n",
-		"es": "Esto también borra para siempre lo que apartaron restauraciones anteriores. Ningún backup lo tiene, ni siquiera uno hecho ahora:\n",
+		"en": "This also deletes for good what earlier restores set aside. No backup that can be read has it, not even one made now:\n",
+		"es": "Esto también borra para siempre lo que apartaron restauraciones anteriores. Ningún backup que se pueda leer lo tiene, ni siquiera uno hecho ahora:\n",
 	} {
 		t.Setenv("LC_ALL", lang)
 		want := header + "  /srv/.mcsctl/restore-A-old (" + when(madeAt) + ")\n  /srv/.mcsctl/restore-B-old\n"

@@ -665,6 +665,7 @@ func (d *daemon) prune(protect ...string) {
 	d.storeMu.Unlock()
 	if len(removed) > 0 {
 		d.log.Printf("old backups removed: %s", strings.Join(removed, ", "))
+		d.lookForKept()
 	}
 	if err != nil {
 		d.log.Printf("cannot remove old backups: %s", english(err))
@@ -753,6 +754,7 @@ func (d *daemon) DeleteBackup(user, id string) error {
 		return err
 	}
 	d.record(user, "backup_deleted", id)
+	d.lookForKept()
 	if seen := d.seen.Load(); seen != nil && seen.last != nil && seen.last.ID == id {
 		d.lookAtBackups()
 	}
@@ -791,6 +793,7 @@ func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string, pro
 	})
 	if len(removed) > 0 {
 		d.recordAll(user, "backup_deleted", removed)
+		d.lookForKept()
 		d.forgetAutomaticFailure()
 		d.lookAtBackups()
 	}
@@ -853,6 +856,7 @@ func (d *daemon) lookAtBackups() {
 }
 
 func (d *daemon) readBackups(changed bool) {
+	d.lookForKept()
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		d.noteFolder(dir, err)

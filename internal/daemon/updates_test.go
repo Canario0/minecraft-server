@@ -290,7 +290,7 @@ func TestRestoreDoesNotWaitForTheCheck(t *testing.T) {
 	m.o.modrinth = hooked{m.o.modrinth.(*mods.Client), func() {
 		done := make(chan error, 1)
 		go func() {
-			_, err := rp.Load().restore(api.RestoreRequest{Backup: id.Load().(string), Now: true})
+			_, err := rp.Load().restore(api.RestoreRequest{Backup: id.Load().(string), Now: true, NoBackup: true})
 			done <- err
 		}()
 		select {
@@ -325,7 +325,7 @@ func TestRestoreForgetsTheUpdates(t *testing.T) {
 	m := newMachine(t)
 	r, id, _, _ := m.restorable()
 	must(t, r.d.state.Update(func(s *state.State) { s.Updates.Found, s.Updates.Checked = &foundBefore, time.Now() }))
-	_, err := r.restore(api.RestoreRequest{Backup: id})
+	_, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
 	must(t, err)
 	forgotten(t, m)
 }

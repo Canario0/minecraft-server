@@ -155,7 +155,7 @@ const restoreTitle = "Restore backup"
 func otherVersion() *service {
 	s := newService()
 	typical(s)
-	s.wordy().restore = api.RestorePlan{Confirm: "26.2", Current: &api.Found{}, BackupFirst: &api.BackupPlan{}}
+	s.wordy().restore = api.RestorePlan{Confirm: "26.2", Current: &api.Found{}, NoBackup: &api.BackupPlan{}}
 	return s
 }
 
@@ -238,7 +238,7 @@ func TestRestoreSameVersionNoField(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	typical(s)
-	s.wordy().restore = api.RestorePlan{Current: &api.Found{}, BackupFirst: &api.BackupPlan{}}
+	s.wordy().restore = api.RestorePlan{Current: &api.Found{}, NoBackup: &api.BackupPlan{}}
 	r := toRestore(t, s, "en", 80, 24)
 	r.shows(restoreTitle, "☐ Back up what there is now first", "What there is now is lost once the restored server starts.", "What was played since then is lost")
 	if r.says("Type") || !strings.Contains(r.plain(), "[ Cancel ]") {
@@ -248,7 +248,7 @@ func TestRestoreSameVersionNoField(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter")
 	r.until("the request", func() bool { return len(s.restoreRequests()) == 1 })
-	if got := s.restoreRequests()[0]; got.Confirm != "" || got.Backup != s.backs().items[0].ID || got.BackupFirst {
+	if got := s.restoreRequests()[0]; got.Confirm != "" || got.Backup != s.backs().items[0].ID || !got.NoBackup {
 		t.Errorf("asked for %+v", got)
 	}
 }
@@ -302,7 +302,7 @@ func TestRestoreBackupFirstBox(t *testing.T) {
 			r.pass(time.Second)
 			r.keys("enter")
 			r.until("the request", func() bool { return len(s.restoreRequests()) == 1 })
-			if got := s.restoreRequests()[0]; !got.BackupFirst || got.Confirm != confirm {
+			if got := s.restoreRequests()[0]; got.NoBackup || got.Confirm != confirm {
 				t.Errorf("asked for %+v", got)
 			}
 		}
@@ -329,7 +329,7 @@ func TestRestoreBackupFirstRefused(t *testing.T) {
 			s := otherVersion()
 			old := []string{s.backs().items[1].ID}
 			short := msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))
-			s.wordy().restore.BackupFirst = &api.BackupPlan{Problems: []i18n.Message{short}, Free: &api.FreeOffer{IDs: old, Bytes: 409 << 20}}
+			s.wordy().restore.Problems, s.wordy().restore.Free = []i18n.Message{short}, &api.FreeOffer{IDs: old, Bytes: 409 << 20}
 			r := toRestore(t, s, lang, size[0], size[1], "end")
 			free := map[string]string{"en": "Delete old backups…", "es": "Borrar backups antiguos…"}[lang]
 			reason := map[string]string{"en": "There is not enough room in", "es": "No hay sitio suficiente en"}[lang]
@@ -354,7 +354,7 @@ func TestRestoreBackupFirstRefused(t *testing.T) {
 			r.pass(time.Second)
 			r.keys("enter")
 			r.shows("409 MB")
-			s.change(func() { s.wordy().restore.BackupFirst = &api.BackupPlan{} })
+			s.change(func() { s.wordy().restore.Problems, s.wordy().restore.Free = nil, nil })
 			r.keys("right")
 			r.pass(time.Second)
 			r.keys("enter")
@@ -397,7 +397,7 @@ func TestPopupsSayWhatNoBackupHas(t *testing.T) {
 						t.Errorf("%s %v: no %s in\n%s", lang, size, a.Dir, r.text())
 					}
 				}
-				if !strings.Contains(all, map[string]string{"en": "Nobackuphasit", "es": "Ningúnbackuplotiene"}[lang]) {
+				if !strings.Contains(all, map[string]string{"en": "Nobackupthatcanbereadhasit", "es": "Ningúnbackupquesepuedaleerlotiene"}[lang]) {
 					t.Errorf("%s %v: it does not say that it is lost\n%s", lang, size, r.text())
 				}
 			}
@@ -445,7 +445,7 @@ func TestRestoreFollowsToRunning(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	typical(s)
-	s.wordy().restore = api.RestorePlan{Current: &api.Found{}, BackupFirst: &api.BackupPlan{}}
+	s.wordy().restore = api.RestorePlan{Current: &api.Found{}, NoBackup: &api.BackupPlan{}}
 	s.waits["restore"] = make(chan struct{})
 	r := toRestore(t, s, "en", 80, 24)
 	r.shows(restoreTitle)
@@ -532,8 +532,8 @@ func TestBlockedActionsSayWhy(t *testing.T) {
 	s := otherVersion()
 	old, backed := []string{s.backs().items[1].ID}, s.backs().items[2].ID
 	short := msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))
-	s.wordy().restore.Problems = []i18n.Message{short}
-	s.wordy().restore.Free = &api.FreeOffer{IDs: old, Bytes: 409 << 20}
+	s.wordy().restore.NoBackup.Problems = []i18n.Message{short}
+	s.wordy().restore.NoBackup.Free = &api.FreeOffer{IDs: old, Bytes: 409 << 20}
 	r := toRestore(t, s, "en", 100, 30, "end")
 	r.shows(restoreTitle, "There is not enough room in", "Delete old backups…")
 	if r.says("Type") {
@@ -547,7 +547,7 @@ func TestBlockedActionsSayWhy(t *testing.T) {
 	if !strings.Contains(r.plain(), "[ Cancel ]") {
 		t.Fatalf("the offer does not begin on Cancel\n%s", r.plain())
 	}
-	s.change(func() { s.wordy().restore.Problems, s.wordy().restore.Free = nil, nil })
+	s.change(func() { s.wordy().restore.NoBackup.Problems, s.wordy().restore.NoBackup.Free = nil, nil })
 	plans := s.planCount()
 	r.keys("right")
 	r.pass(time.Second)
@@ -623,7 +623,7 @@ func TestNewErrorsAreWorded(t *testing.T) {
 	} {
 		s := newService()
 		typical(s)
-		s.wordy().restore = api.RestorePlan{Current: &api.Found{}, BackupFirst: &api.BackupPlan{}}
+		s.wordy().restore = api.RestorePlan{Current: &api.Found{}, NoBackup: &api.BackupPlan{}}
 		s.fails["restore"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg(key, "/srv/b", "/srv/b")}}
 		r := toRestore(t, s, "en", 100, 30)
 		r.shows(restoreTitle)
@@ -660,8 +660,8 @@ func TestCancelledOfferLeavesTheTab(t *testing.T) {
 	t.Parallel()
 	s := otherVersion()
 	short := msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))
-	s.wordy().restore.Problems = []i18n.Message{short}
-	s.wordy().restore.Free = &api.FreeOffer{IDs: []string{s.backs().items[1].ID}, Bytes: 409 << 20}
+	s.wordy().restore.NoBackup.Problems = []i18n.Message{short}
+	s.wordy().restore.NoBackup.Free = &api.FreeOffer{IDs: []string{s.backs().items[1].ID}, Bytes: 409 << 20}
 	r := toRestore(t, s, "en", 100, 30, "end")
 	r.opened("Delete old backups…")
 	r.keys("down")

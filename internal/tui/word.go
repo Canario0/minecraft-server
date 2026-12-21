@@ -65,8 +65,8 @@ func spared(rows []para) []para {
 	return rows
 }
 
-// elapsed is a time in words, as in "5 h 12 min".
-func (m *model) elapsed(d time.Duration) string {
+// inWords is a time in words, as in "5 h 12 min".
+func (m *model) inWords(d time.Duration) string {
 	text := present.Duration(d, " ")
 	if short, ok := strings.CutSuffix(text, " m"); ok {
 		return short + " " + m.p.T("tui.minutes")
@@ -133,7 +133,7 @@ func (p *planning) got(m *model, msg plannedMsg) {
 	var free *api.FreeOffer
 	title, plan := m.p.T("tui.delete.title"), dialog(&deleteDialog{plan: msg.remove})
 	if p.id != "" {
-		title, plan = m.p.T("tui.restore.title", m.whenAt(msg.restore.Backup.Created)), &restoreDialog{plan: msg.restore, first: p.first && msg.restore.BackupFirst != nil}
+		title, plan = m.p.T("tui.restore.title", m.whenAt(msg.restore.Backup.Created)), &restoreDialog{plan: msg.restore, first: p.first && msg.restore.NoBackup != nil}
 	}
 	switch {
 	case msg.err != nil:
@@ -142,7 +142,8 @@ func (p *planning) got(m *model, msg plannedMsg) {
 			free = e.Free
 		}
 	case p.id != "":
-		problems, free = msg.restore.Problems, msg.restore.Free
+		without := msg.restore.Of(false)
+		problems, free = without.Problems, without.Free
 	default:
 		problems, free = msg.remove.Problems, msg.remove.Free
 	}
@@ -245,14 +246,14 @@ func (d *restoreDialog) sheet(m *model) sheet {
 		return s
 	}
 	s.danger, s.players = true, true
-	s.text = append(m.unsaved(d.plan.Unsaved), para{text: m.p.T("tui.restore.loses", m.elapsed(m.now().Sub(info.Created))), spare: true})
+	s.text = append(m.unsaved(d.plan.Unsaved), para{text: m.p.T("tui.restore.loses", m.inWords(m.now().Sub(info.Created))), spare: true})
 	known := ""
 	if d.plan.Current != nil {
 		var who []para
 		who, known = m.whoLeaves()
 		s.text = append(s.text, spared(who)...)
 	}
-	if d.plan.BackupFirst != nil {
+	if d.plan.NoBackup != nil {
 		if d.first {
 			s.text = append(s.text, para{text: m.p.T("tui.restore.before"), spare: true})
 		} else {
@@ -274,7 +275,7 @@ func (d *restoreDialog) sheet(m *model) sheet {
 
 func (m *model) restore(plan api.RestorePlan, first bool) tea.Cmd {
 	run, b := &opRun{kind: "restore", id: api.NewID(), result: m.whenAt(plan.Backup.Created)}, m.b
-	req := api.RestoreRequest{ID: run.id, Backup: plan.Backup.ID, Confirm: plan.Confirm, BackupFirst: first}
+	req := api.RestoreRequest{ID: run.id, Backup: plan.Backup.ID, Confirm: plan.Confirm, NoBackup: !first}
 	return m.runOp(run, func(ctx context.Context) error { return b.Restore(ctx, req, run.on) })
 }
 

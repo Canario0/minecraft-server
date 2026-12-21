@@ -188,7 +188,7 @@ func (b *fakeBackend) RestorePlan(_ context.Context, id string) (RestorePlan, er
 }
 
 func (b *fakeBackend) Restore(_ context.Context, user string, r RestoreRequest, on func(Progress)) error {
-	b.called("restore %s %s %s %v %v by %s", r.ID, r.Backup, r.Confirm, r.Now, r.BackupFirst, user)
+	b.called("restore %s %s %s %v %v by %s", r.ID, r.Backup, r.Confirm, r.Now, r.NoBackup, user)
 	on(Progress{Step: i18n.Message{Key: "daemon.restore.extracting"}})
 	return nil
 }
@@ -198,11 +198,11 @@ func TestRestoreRoundTrip(t *testing.T) {
 	want := RestorePlan{
 		Backup:  backup.Info{ID: anID, Created: at, Kind: backup.Manual, GameVersion: "26.2", Loader: "fabric"},
 		Current: &Found{Loader: "fabric", GameVersion: "26.3", World: "world"}, Confirm: "26.2",
-		Players:     &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
-		Problems:    []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", i18n.Size(1), i18n.Size(2), i18n.Size(3)}}},
-		Free:        &FreeOffer{IDs: []string{otherID}, Bytes: 7},
-		BackupFirst: &BackupPlan{Problems: []i18n.Message{{Key: "backup.not_steady"}}, Free: &FreeOffer{IDs: []string{anID, otherID}, Bytes: 9}},
-		Unsaved:     []SetAside{{Dir: "/srv/a-old", At: at}, {Dir: "/srv/b-old"}},
+		Players:  &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
+		Problems: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", i18n.Size(1), i18n.Size(2), i18n.Size(3)}}},
+		Free:     &FreeOffer{IDs: []string{otherID}, Bytes: 7},
+		NoBackup: &BackupPlan{Problems: []i18n.Message{{Key: "backup.not_steady"}}, Free: &FreeOffer{IDs: []string{anID, otherID}, Bytes: 9}},
+		Unsaved:  []SetAside{{Dir: "/srv/a-old", At: at}, {Dir: "/srv/b-old"}},
 	}
 	b := &fakeBackend{restorePlan: want}
 	s := serve(t, b)
@@ -212,7 +212,7 @@ func TestRestoreRoundTrip(t *testing.T) {
 		t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
 	}
 	var steps []Progress
-	must(t, c.Restore(t.Context(), RestoreRequest{ID: "op-1", Backup: anID, Confirm: "26.2", Now: true, BackupFirst: true}, func(p Progress) { steps = append(steps, p) }))
+	must(t, c.Restore(t.Context(), RestoreRequest{ID: "op-1", Backup: anID, Confirm: "26.2", Now: true, NoBackup: true}, func(p Progress) { steps = append(steps, p) }))
 	if len(steps) != 1 || steps[0].Step.Key != "daemon.restore.extracting" {
 		t.Errorf("%+v", steps)
 	}

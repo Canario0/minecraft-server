@@ -430,16 +430,16 @@ type RestorePlan struct {
 	// loader is not the one there is now. Empty when a yes is enough.
 	Confirm  string         `json:"confirm,omitempty"`
 	Players  *Players       `json:"players,omitempty"`
-	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin: space, a broken archive
+	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin with a backup first: space, a broken archive
 	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room; protect Backup.ID
-	// BackupFirst has the problems and the offer of the same restore with
-	// RestoreRequest.BackupFirst; nil if there is no server to back up.
-	BackupFirst *BackupPlan `json:"backup_first,omitempty"`
-	Unsaved     []SetAside  `json:"unsaved,omitempty"` // deleted too once the restored server runs
+	// NoBackup has the problems and the offer of the same restore with
+	// RestoreRequest.NoBackup; nil if there is no server to back up.
+	NoBackup *BackupPlan `json:"no_backup,omitempty"`
+	Unsaved  []SetAside  `json:"unsaved,omitempty"` // deleted too once the restored server runs
 }
 
-// SetAside is a server that a restore replaced without a backup, kept until Minecraft runs.
-// No backup has it, nor does one made now.
+// SetAside is a server that a restore replaced, kept until Minecraft runs. No backup that
+// can be read has it, nor does one made now.
 type SetAside struct {
 	Dir string    `json:"dir"`
 	At  time.Time `json:"at,omitzero"` // of that restore
@@ -447,8 +447,8 @@ type SetAside struct {
 
 // Of returns the problems and the offer of the restore, with or without the backup first.
 func (p RestorePlan) Of(backupFirst bool) BackupPlan {
-	if backupFirst && p.BackupFirst != nil {
-		return *p.BackupFirst
+	if !backupFirst && p.NoBackup != nil {
+		return *p.NoBackup
 	}
 	return BackupPlan{Problems: p.Problems, Free: p.Free}
 }
@@ -458,8 +458,9 @@ type RestoreRequest struct {
 	Backup  string `json:"backup"`
 	Confirm string `json:"confirm,omitempty"` // RestorePlan.Confirm, when it has one
 	Now     bool   `json:"now,omitempty"`     // as StopOptions.Now
-	// BackupFirst makes a backup of the server there is now before anything replaces it.
-	BackupFirst bool `json:"backup_first,omitempty"`
+	// NoBackup makes no backup of the server there is now. A client that says nothing, as
+	// those of before, gets one.
+	NoBackup bool `json:"no_backup,omitempty"`
 }
 
 // ApplyRequest applies the updates found of the mods and the loader. Game and DisableMissing

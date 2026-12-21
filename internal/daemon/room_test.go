@@ -149,7 +149,7 @@ func TestALowEstimateChangesNothingElse(t *testing.T) {
 	for name, act := range map[string]func(r *running, id string) error{
 		"update": func(r *running, _ string) error { _, err := r.apply(api.ApplyRequest{Now: true}); return err },
 		"restore": func(r *running, id string) error {
-			_, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true, Now: true})
+			_, err := r.restore(api.RestoreRequest{Backup: id, Now: true})
 			return err
 		},
 		"delete": func(r *running, _ string) error {
@@ -312,8 +312,64 @@ func TestRollbackUsesTheReserve(t *testing.T) {
 				t.Errorf("%d bytes extracted", extracted.Load())
 			}
 			free.Store(normal)
-			_, err = r.restore(api.RestoreRequest{Backup: c.Backup})
+			_, err = r.restore(api.RestoreRequest{Backup: c.Backup, NoBackup: true})
 			must(t, err)
+		})
+	}
+}
+
+// A rollback that goes on after the service starts again may use the reserve too.
+func TestRollbackAfterARestartUsesTheReserve(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		less uint64 // than what the rollback needs
+		fits bool
+	}{"just enough": {0, true}, "too little": {1, false}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			var free atomic.Uint64
+			var extracted atomic.Int64
+			var cut atomic.Bool
+			free.Store(tightDisk)
+			m.o.freeSpace = func(dir string) (uint64, uint64, error) {
+				if dir != m.p.ServerDir {
+					return tightDisk, tightDisk, nil
+				}
+				return free.Load() - uint64(extracted.Load()), tightDisk, nil
+			}
+			m.o.extractWrap = func(w io.Writer) io.Writer { return counting{w, &extracted} }
+			m.o.cut = func(step string) bool { return step == "change:replaced" && !cut.Swap(true) }
+			m.modrinth(lithium1, lithium2)
+			m.o.findJava = onlyJava25
+			r := m.stoppedServer()
+			m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+			m.world("now")
+			world := view(t, filepath.Join(m.p.ServerDir, "world"))
+			if _, err := r.apply(api.ApplyRequest{}); err == nil || !cut.Load() {
+				t.Fatalf("not cut: %v", err)
+			}
+			id := r.beforeChange()
+			v, err := backup.Check(t.Context(), backup.Store{Dir: m.backupsDir()}.Path(id), valid(t, m.backupsDir(), id), nil)
+			must(t, err)
+			r.shutdown()
+			free.Store(uint64(v.Content) + 2*backup.Margin - tt.less)
+			r = m.boot()
+			if !tt.fits {
+				eventually(t, "it is stuck", func() bool {
+					c := m.state().Get().Change
+					return c != nil && c.Phase == changeStuck && len(c.Reason) == 1 && c.Reason[0].Key == "backup.no_space_restore"
+				})
+				if extracted.Load() != 0 {
+					t.Errorf("%d bytes extracted", extracted.Load())
+				}
+				return
+			}
+			eventually(t, "the update is undone", func() bool { return m.state().Get().Change == nil && r.status().Operation == nil })
+			if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || extracted.Load() == 0 {
+				t.Errorf("mods %q, %d bytes extracted", got, extracted.Load())
+			}
+			sameView(t, view(t, filepath.Join(m.p.ServerDir, "world")), world)
 		})
 	}
 }
@@ -347,7 +403,7 @@ func TestRestoreChecksTheRoomAfterItsBackup(t *testing.T) {
 	d.fill(r.planned(d) + content + backup.Margin + 1<<20)
 	files := view(t, m.p.ServerDir)
 	before := r.status().Started
-	_, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true, Now: true})
+	_, err := r.restore(api.RestoreRequest{Backup: id, Now: true})
 	wantKey(t, err, "backup.no_space_restore", "backup.stays")
 	msg := api.Messages(err)[0]
 	if need := sizeArg(t, msg, 1); need < content+m.whole()+2*backup.Margin+backup.Reserve(tightDisk)-1<<20 {

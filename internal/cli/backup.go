@@ -329,7 +329,7 @@ func (a *app) backupRestore() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "restore ID", Short: a.text.T("cli.backup_restore"), Long: a.text.T("cli.backup_restore_long"), Args: oneBackup,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r := api.RestoreRequest{ID: api.NewID(), Backup: args[0], Now: now, BackupFirst: first}
+			r := api.RestoreRequest{ID: api.NewID(), Backup: args[0], Now: now, NoBackup: !first}
 			if !backup.ValidID(r.Backup) {
 				return fail("backup.bad_id", r.Backup)
 			}
@@ -368,7 +368,7 @@ func (a *app) restoreAgreed(plan api.RestorePlan, first bool, given string, yes 
 	date := when(plan.Backup.Created)
 	ask := "cli.restore_ask_short"
 	switch {
-	case plan.BackupFirst == nil: // no server: nothing is lost
+	case plan.NoBackup == nil: // no server: nothing is lost
 	case first:
 		ask = "cli.restore_ask"
 	default:

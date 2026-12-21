@@ -76,7 +76,7 @@ func TestRestoreRefusesWhenItsRecordCannotBeSynced(t *testing.T) {
 	on := unsynced(m)
 	r, id, _, now := m.restorable()
 	on.Store(true)
-	_, err := r.restore(api.RestoreRequest{Backup: id})
+	_, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
 	wantKey(t, err, "daemon.cannot_use")
 	sameView(t, view(t, m.p.ServerDir), now)
 }

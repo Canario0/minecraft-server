@@ -238,7 +238,7 @@ func TestRollbackFailsLeavesClearSteps(t *testing.T) {
 	wantKey(t, err, "update.unfinished")
 
 	broken.Store(false)
-	_, err = r.restore(api.RestoreRequest{Backup: id})
+	_, err = r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
 	must(t, err)
 	if c := m.state().Get().Change; c != nil {
 		t.Errorf("change %+v", c)

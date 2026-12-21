@@ -222,7 +222,10 @@ type daemon struct {
 	seenMu    sync.Mutex
 	seen      atomic.Pointer[backupsSeen]
 	lookAgain chan struct{}
-	cleaned   chan struct{} // closed once no leftover of a backup can be taken for one being written
+	// keptBackups is what lookForKept found last; keptMu is for one look at a time.
+	keptMu      sync.Mutex
+	keptBackups atomic.Pointer[map[string]bool]
+	cleaned     chan struct{} // closed once no leftover of a backup can be taken for one being written
 	// backupWait is when an automatic backup may be tried again, when the state could not be saved.
 	backupWait atomic.Pointer[time.Time]
 	// lowEstimate is the backup whose ratio was too low for the next one: until there is a

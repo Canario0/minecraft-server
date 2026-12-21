@@ -252,10 +252,10 @@ func (d *daemon) RestorePlan(ctx context.Context, id string) (api.RestorePlan, e
 		}
 		return blocking(problems)
 	}
-	plan.Problems, plan.Free = check(false)
+	plan.Problems, plan.Free = check(true)
 	if job.server {
-		plan.BackupFirst = &api.BackupPlan{}
-		plan.BackupFirst.Problems, plan.BackupFirst.Free = check(true)
+		plan.NoBackup = &api.BackupPlan{}
+		plan.NoBackup.Problems, plan.NoBackup.Free = check(false)
 	}
 	return plan, nil
 }
@@ -280,7 +280,7 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, d.checking(op))
 	if err == nil && len(problems) == 0 {
-		err = d.restoreRoom(op.ctx, &job, r.BackupFirst)
+		err = d.restoreRoom(op.ctx, &job, !r.NoBackup)
 	}
 	if err == nil && len(problems) == 0 && plan.Confirm != "" && r.Confirm != plan.Confirm { // the game version never changes by itself
 		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
@@ -408,6 +408,7 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	if err := d.placed(r); err != nil {
 		return api.Progress{}, err
 	}
+	d.lookForKept()
 	if d.cut("starting") {
 		return api.Progress{}, errCut
 	}
@@ -775,35 +776,77 @@ func (d *daemon) restoreWarnings(snap supervisor.Snapshot) []i18n.Message {
 // while none has run.
 func (d *daemon) keptOld(r *state.Restore) (msgs []i18n.Message) {
 	for _, k := range d.keptBy(r) {
-		if k.Unsaved {
-			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unsaved", Args: []string{d.setAsideDir(k.Backup)}})
-		} else {
-			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_old", Args: []string{d.setAsideDir(k.Backup), k.Before}})
+		switch {
+		case k.backup == "":
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unsaved", Args: []string{k.dir}})
+		case !k.there:
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unchecked", Args: []string{k.dir, k.backup}})
+		default:
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_old", Args: []string{k.dir, k.backup}})
 		}
 	}
 	return msgs
 }
 
-// unsaved are the servers set aside that no backup has.
+// unsaved are the servers set aside that no backup that can be read has.
 func (d *daemon) unsaved() (all []api.SetAside) {
+	d.lookForKept()
 	for _, k := range d.keptBy(d.state.Get().Restore) {
-		if k.Unsaved {
-			all = append(all, api.SetAside{Dir: d.setAsideDir(k.Backup), At: k.At})
+		if !k.there {
+			all = append(all, api.SetAside{Dir: k.dir, At: k.at})
 		}
 	}
 	return all
 }
 
-// keptBy are r and the restores before it that keep the server they replaced, until one
+// keptServer is a server set aside, with what is known now of its backup.
+type keptServer struct {
+	dir    string
+	at     time.Time
+	backup string // empty if none was made or it is gone
+	there  bool   // the backup was seen at the last look
+}
+
+// keptBy are the servers that r and the restores before it replaced and keep, until one
 // that ran. Each folder is of the newest that used it: it was moved away before.
-func (d *daemon) keptBy(r *state.Restore) (all []*state.Restore) {
+func (d *daemon) keptBy(r *state.Restore) (all []keptServer) {
+	var backups map[string]bool
+	if last := d.keptBackups.Load(); last != nil {
+		backups = *last
+	}
 	seen := map[string]bool{}
 	for ; r != nil && r.Phase != phaseRan; r = r.Kept {
-		_, err := os.Lstat(d.setAsideDir(r.Backup))
-		if !seen[r.Backup] && (r.Before != "" || r.Unsaved && err == nil) {
-			all = append(all, r)
+		k := keptServer{dir: d.setAsideDir(r.Backup), at: r.At, backup: r.Before}
+		there, known := backups[r.Before]
+		if k.there = there; known && !there {
+			k.backup = ""
+		}
+		_, err := os.Lstat(k.dir)
+		if !seen[r.Backup] && (there || (r.Unsaved || r.Before != "") && err == nil) {
+			all = append(all, k)
 		}
 		seen[r.Backup] = true
 	}
 	return all
+}
+
+// lookForKept looks for the backups of the servers set aside: true if there, false if gone,
+// and nothing if that cannot be told. Status only reads it, as backupsSeen.
+func (d *daemon) lookForKept() {
+	d.keptMu.Lock()
+	defer d.keptMu.Unlock()
+	found := map[string]bool{}
+	dir, folder := d.backupFolder(false)
+	for r := d.state.Get().Restore; r != nil; r = r.Kept {
+		if r.Before == "" {
+			continue
+		}
+		_, err := d.store(dir).Get(r.Before)
+		if err == nil {
+			found[r.Before] = true
+		} else if e, ok := errors.AsType[*backup.Error](err); ok && e.Msg.Key == "backup.not_found" && folder == nil {
+			found[r.Before] = false
+		}
+	}
+	d.keptBackups.Store(&found)
 }
