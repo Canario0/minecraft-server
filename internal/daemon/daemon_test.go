@@ -1268,7 +1268,8 @@ func TestShutdownDoesNotWaitForever(t *testing.T) {
 // In series: NOTIFY_SOCKET is in the environment of the process.
 func TestNotify(t *testing.T) {
 	names := []string{""}
-	if runtime.GOOS == "linux" {
+	// The kernel of GitHub's runners often stalls in a write to an abstract socket.
+	if runtime.GOOS == "linux" && os.Getenv("CI") == "" {
 		names = append(names, "@mcsctl-test-"+strconv.Itoa(os.Getpid()))
 	}
 	for _, name := range names {
