@@ -76,8 +76,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      # deb-check first: it writes dist/check as the runner, and make deb, in a container
-      # as root, would leave dist/ to root.
+          # Its own cache, with GoReleaser too: the other jobs share one without it.
+          cache-dependency-path: |
+            go.mod
+            Makefile
       - run: make deb-check
       - run: make deb
 
@@ -104,4 +106,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # Its own cache, with GoReleaser too: the other jobs share one without it.
+          cache-dependency-path: |
+            go.mod
+            Makefile
       - run: make e2e-package

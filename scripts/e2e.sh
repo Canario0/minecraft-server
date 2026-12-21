@@ -17,12 +17,8 @@ clean() {
 	ids=$(docker images --quiet --filter "label=mcsctl-e2e=$MCSCTL_E2E_RUN")
 	[ -z "$ids" ] || docker image rm --force $ids >/dev/null
 	[ -z "$debs" ] || rm -rf "$debs"
-	# make deb writes dist/ from a container, as root where Docker runs as root.
-	for made in ${made_dist:+dist} ${made_completions:+completions}; do
-		if ! rm -rf "$made" 2>/dev/null; then
-			docker run --rm --label "mcsctl-e2e=$MCSCTL_E2E_RUN" -v "$PWD":/src --entrypoint rm "$GORELEASER_IMAGE" -rf "/src/$made"
-		fi
-	done
+	[ -z "$made_dist" ] || rm -rf dist
+	[ -z "$made_completions" ] || rm -rf completions
 }
 trap clean EXIT
 trap 'exit 130' INT TERM
@@ -41,10 +37,6 @@ lifecycle)
 	;;
 package)
 	# Four versions of the package, one after the other, for the machine of Docker.
-	if [ -z "${GORELEASER_IMAGE:-}" ]; then
-		echo "run it with make e2e-package" >&2
-		exit 2
-	fi
 	arch=$(docker version --format '{{.Server.Arch}}') || exit 1
 	debs=$(mktemp -d) || exit 1
 	[ -e dist ] || made_dist=1

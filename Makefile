@@ -1,9 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO_IMAGE := golang:1.27
-GORELEASER_IMAGE := goreleaser/goreleaser:v2.20.6@sha256:c936fa7223dad39e2f0dfee643bfc14d14a55acc96ae8a7bc68f02633e24a223
+GORELEASER := github.com/goreleaser/goreleaser/v2@v2.20.6
 DEBIAN_IMAGE := debian:13
-# In a git worktree the repository is elsewhere, and GoReleaser needs it.
-GIT_COMMON = $(abspath $(shell git rev-parse --git-common-dir 2>/dev/null || echo .git))
 
 .PHONY: build vet test test-linux e2e e2e-package slowest deb deb-check
 
@@ -52,15 +50,14 @@ e2e:
 # The package, installed, upgraded and purged in Debian and Ubuntu, with four versions of
 # it built here. Like make e2e, it needs Docker and the network, and accepts the EULA.
 e2e-package:
-	GORELEASER_IMAGE=$(GORELEASER_IMAGE) sh scripts/e2e.sh package
+	sh scripts/e2e.sh package
 
 # The packages for amd64 and arm64, in dist/. Their version comes from the last tag, or
-# from GORELEASER_CURRENT_TAG if it is set, as in v1.2.3. In make e2e-package the
-# container has the label of the run, which removes it if it is interrupted.
+# from GORELEASER_CURRENT_TAG if it is set, as in v1.2.3. GoReleaser can need a newer Go
+# than go.mod, and GOTOOLCHAIN=auto gets it where only the installed one is allowed, as
+# in CI.
 deb:
-	docker run --rm --name mcsctl-deb-$$$$ $(if $(MCSCTL_E2E_RUN),--label mcsctl-e2e=$(MCSCTL_E2E_RUN)) -v "$(CURDIR)":/src -v "$(GIT_COMMON)":"$(GIT_COMMON)":ro -w /src \
-		-e GORELEASER_CURRENT_TAG -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-		$(GORELEASER_IMAGE) release --snapshot --clean --skip=publish
+	GOTOOLCHAIN=auto go run $(GORELEASER) release --snapshot --clean --skip=publish
 
 # What the install and remove scripts do, in a Debian without systemd. They print their
 # texts with mcsctl, built here for the machine that runs the containers.

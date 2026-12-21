@@ -64,7 +64,8 @@ world, the backups or the user `minecraft`: to delete the server, see
 
 ### Build
 
-Needs Go (the version in `go.mod`), and Docker for all but the first two:
+Needs Go (the version in `go.mod`) and git, and Docker for `test-linux`, `deb-check`,
+`e2e` and `e2e-package`:
 
 ```bash
 make build        # ./mcsctl
@@ -75,6 +76,9 @@ make deb-check    # the scripts of the package, in a Debian container
 make e2e          # a real server of each type under a real systemd, in a container
 make e2e-package  # the package installed, upgraded and purged in Debian and Ubuntu
 ```
+
+`make deb` runs [GoReleaser](https://goreleaser.com) with `go run`. The first time it
+downloads and compiles it, which takes about a minute; then Go has it in its cache.
 
 `make e2e` and `make e2e-package` need the network, and accept the Minecraft EULA for the
 test servers they create. Their containers and images are removed at the end; Docker's
