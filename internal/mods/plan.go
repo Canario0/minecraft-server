@@ -348,7 +348,7 @@ func wanted(it *item) []string {
 			keys = append(keys, depKey(d))
 		}
 	}
-	for _, id := range it.Meta.Depends {
+	for _, id := range sortedKeys(it.Meta.Requires) {
 		keys = append(keys, "m:"+id)
 	}
 	return keys

@@ -86,7 +86,7 @@ func TestBuild(t *testing.T) {
 	aAsIs := mods.Update{Jar: "a.jar.disabled", Project: "pa", Name: "A", FromNumber: "a1.0", ToNumber: "a1.0", Version: "a1", Reenable: true}
 
 	cChain := jar("c.jar", "")
-	cChain.Meta = mods.Meta{ID: "cmod", Name: "C", Depends: []string{"bmod", "minecraft", "fabricloader"}}
+	cChain.Meta = mods.Meta{ID: "cmod", Name: "C", Requires: map[string]string{"bmod": "*", "minecraft": "*", "fabricloader": "*"}}
 	bChain := jar("b.jar", "b1")
 	bChain.Meta = mods.Meta{ID: "bmod", Name: "b"}
 
@@ -325,7 +325,7 @@ func TestBuildCycles(t *testing.T) {
 			in := mods.Input{Game: "26.4", Installed: map[string]mods.Version{}}
 			for _, id := range ids {
 				j := jar(id+".jar", id+"1")
-				j.Meta = mods.Meta{ID: id, Name: strings.ToUpper(id), Depends: []string{on[id]}}
+				j.Meta = mods.Meta{ID: id, Name: strings.ToUpper(id), Requires: map[string]string{on[id]: "*"}}
 				in.Jars = append(in.Jars, j)
 				games := []string{"26.3", "26.4"}
 				if id == start {

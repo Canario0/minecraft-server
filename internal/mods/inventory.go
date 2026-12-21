@@ -3,6 +3,7 @@ package mods
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
@@ -34,9 +35,15 @@ const (
 	maxDirectory = 8 << 20
 	// maxText is how many bytes are kept of each name, id and version in a jar.
 	maxText = 200
-	// maxIDs is how many others a jar may name in each list; one with more says nothing
-	// readable, as a part of the list would hide the rest.
+	// maxIDs is how many names a jar may have in each list; a longer one is dropped whole,
+	// as a part of it would hide the rest.
 	maxIDs = 300
+	// maxNesting is how deep the jars inside a jar are read.
+	maxNesting = 3
+	// maxBundled is how many names the jars inside a jar may have together.
+	maxBundled = 300
+	// maxBundledSize is how much is unpacked to read the jars inside a jar, all together.
+	maxBundledSize = 64 << 20
 )
 
 // Jar is a mod or plugin file and what it says of itself.
@@ -51,7 +58,40 @@ type Jar struct {
 // Meta is what a jar says of itself; ID is the name others depend on.
 type Meta struct {
 	ID, Name, Version string
-	Depends, Provides []string
+	Provides          []string
+	Requires, Breaks  map[string]string // ids to ranges, as Satisfies reads them
+	Bundled           []Meta            // the jars inside it, at any depth: only ID, Version and Provides
+	Games             string            // a mod's range of the game, or the api-version of a plugin; empty if unknown
+	AddsContent       *bool             // whether it has blocks or items; nil if unknown
+	Partial           bool              // Requires, Breaks or Bundled could not be read, and is empty
+}
+
+// loaderIDs are what the game and Fabric's loader provide by themselves.
+var loaderIDs = []string{"minecraft", "java", "fabricloader", "mixinextras"}
+
+// Missing is what m requires and neither the loader, m itself nor running provide, by
+// id; known is false if one of them may provide more than what could be read of it.
+func Missing(m Meta, running []Meta) (ids []string, known bool) {
+	known = true
+	have := map[string]bool{}
+	for _, id := range loaderIDs {
+		have[id] = true
+	}
+	for _, r := range append([]Meta{m}, running...) {
+		known = known && r.ID != "" && !r.Partial
+		for _, part := range append([]Meta{r}, r.Bundled...) {
+			have[part.ID] = true
+			for _, id := range part.Provides {
+				have[id] = true
+			}
+		}
+	}
+	for _, id := range sortedKeys(m.Requires) {
+		if !have[id] {
+			ids = append(ids, id)
+		}
+	}
+	return ids, known
 }
 
 // Base is the name of the jar without .disabled.
@@ -111,12 +151,17 @@ func read(dir string, e fs.DirEntry, disabled bool) Jar {
 		return j
 	}
 	j.SHA512 = hex.EncodeToString(h.Sum(nil))
-	r := &budget{r: whole, left: maxDirectory}
-	if z, err := zip.NewReader(r, j.Size); err == nil {
-		r.left = math.MaxInt64 // entries are bounded by maxEntry
+	if z, err := openZip(whole, j.Size); err == nil {
 		j.Meta = clipped(meta(z))
 	}
 	return j
+}
+
+func openZip(r io.ReaderAt, size int64) (*zip.Reader, error) {
+	b := &budget{r: r, left: maxDirectory}
+	z, err := zip.NewReader(b, size)
+	b.left = math.MaxInt64 // each entry has its own limit
+	return z, err
 }
 
 // budget fails the reads that go past left bytes.
@@ -135,7 +180,7 @@ func (b *budget) ReadAt(p []byte, off int64) (int, error) {
 // formats are the files where a jar describes itself, in the order they are looked for.
 var formats = []struct {
 	name  string
-	parse func([]byte) (Meta, error)
+	parse func(*zip.Reader, []byte) (Meta, error)
 }{
 	{"fabric.mod.json", fabric},
 	{"paper-plugin.yml", paperPlugin},
@@ -145,81 +190,228 @@ var formats = []struct {
 // meta reads the first of formats that z has; any error leaves it zero.
 func meta(z *zip.Reader) Meta {
 	for _, format := range formats {
-		for _, f := range z.File {
-			if f.Name == format.name {
-				m, err := format.parse(entry(f))
-				if err != nil {
-					return Meta{}
-				}
-				return m
+		if f := find(z, format.name); f != nil {
+			m, err := format.parse(z, entry(f, maxEntry))
+			if err != nil {
+				return Meta{}
 			}
+			return m
 		}
 	}
 	return Meta{}
 }
 
+func find(z *zip.Reader, name string) *zip.File {
+	i := slices.IndexFunc(z.File, func(f *zip.File) bool { return f.Name == name })
+	if i < 0 {
+		return nil
+	}
+	return z.File[i]
+}
+
 // clipped is m with each text cut to maxText, ids alike, so that they still match; zero
-// if it names more than maxIDs others.
+// if it has more than maxIDs names, and without the lists of others that have more.
 func clipped(m Meta) Meta {
-	if len(m.Depends) > maxIDs || len(m.Provides) > maxIDs {
+	if len(m.Provides) > maxIDs {
 		return Meta{}
 	}
-	for _, s := range []*string{&m.ID, &m.Name, &m.Version} {
-		*s = i18n.Clip(*s, maxText)
+	clipIDs(&m)
+	m.Name = i18n.Clip(m.Name, maxText)
+	for i := range m.Bundled {
+		clipIDs(&m.Bundled[i])
 	}
-	for _, list := range [][]string{m.Depends, m.Provides} {
-		for i, s := range list {
-			list[i] = i18n.Clip(s, maxText)
+	for _, ranges := range []*map[string]string{&m.Requires, &m.Breaks} {
+		if len(*ranges) > maxIDs {
+			*ranges, m.Partial = nil, true
 		}
+		*ranges = clipKeys(*ranges)
+	}
+	if m.Games == unreadable || len(m.Games) > maxText {
+		m.Games = ""
 	}
 	return m
 }
 
-// entry is the content of f, or nil if it is larger than maxEntry or unreadable.
-func entry(f *zip.File) []byte {
+func clipIDs(m *Meta) {
+	m.ID, m.Version = i18n.Clip(m.ID, maxText), i18n.Clip(m.Version, maxText)
+	for i, id := range m.Provides {
+		m.Provides[i] = i18n.Clip(id, maxText)
+	}
+}
+
+func clipKeys(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	short := make(map[string]string, len(m))
+	for k, v := range m {
+		short[i18n.Clip(k, maxText)] = v
+	}
+	return short
+}
+
+// entry is the content of f, or nil if it is larger than limit or unreadable.
+func entry(f *zip.File, limit int64) []byte {
 	r, err := f.Open()
 	if err != nil {
 		return nil
 	}
 	defer r.Close()
-	data, err := io.ReadAll(io.LimitReader(r, maxEntry+1))
-	if err != nil || len(data) > maxEntry {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil || int64(len(data)) > limit {
 		return nil
 	}
 	return data
 }
 
-func fabric(data []byte) (Meta, error) {
-	var mod struct {
-		ID, Name, Version string
-		Depends           map[string]json.RawMessage
-		Provides          []string
-	}
+// addsContent reports whether z has files that describe blocks or items.
+func addsContent(z *zip.Reader) bool {
+	return slices.ContainsFunc(z.File, func(f *zip.File) bool {
+		parts := strings.SplitN(f.Name, "/", 4)
+		return len(parts) == 4 && parts[0] == "assets" && (parts[2] == "blockstates" || parts[2] == "items") && parts[3] != ""
+	})
+}
+
+// fabricMod is a fabric.mod.json; what is raw may be wrong without losing the rest.
+type fabricMod struct {
+	ID, Name, Version string
+	Depends           map[string]json.RawMessage
+	Provides          []string
+	Breaks, Jars      json.RawMessage
+}
+
+func fabric(z *zip.Reader, data []byte) (Meta, error) {
+	var mod fabricMod
 	if err := json.Unmarshal(data, &mod); err != nil {
 		return Meta{}, err
 	}
-	return Meta{
-		ID: mod.ID, Name: mod.Name, Version: mod.Version,
-		Depends: sortedKeys(mod.Depends), Provides: mod.Provides,
-	}, nil
+	m := Meta{ID: mod.ID, Name: mod.Name, Version: mod.Version, Provides: mod.Provides, Requires: rangesOf(mod.Depends)}
+	m.Games = m.Requires["minecraft"]
+	if mod.Breaks != nil {
+		var breaks map[string]json.RawMessage
+		m.Partial = json.Unmarshal(mod.Breaks, &breaks) != nil
+		m.Breaks = rangesOf(breaks)
+	}
+	in := bundle{left: maxBundledSize, content: addsContent(z)}
+	err := in.add(z, mod.Jars, 1)
+	if err != nil {
+		m.Partial = true
+	} else {
+		m.Bundled = in.mods
+	}
+	if err == nil || in.content {
+		m.AddsContent = &in.content
+	}
+	return m, nil
 }
 
-func plugin(data []byte) (Meta, error) {
+// bundle is what is read of the jars inside a jar, within limits for all together.
+type bundle struct {
+	mods    []Meta
+	names   int
+	left    int64 // bytes that may still be unpacked
+	content bool  // whether one adds blocks or items
+}
+
+var errBundled = errors.New("the jars inside the jar cannot be read")
+
+// add reads the jars of z, listed in list, and those inside them. It stops at the first
+// that it cannot read, as a part of them would hide the rest.
+func (b *bundle) add(z *zip.Reader, list json.RawMessage, depth int) error {
+	if list == nil {
+		return nil
+	}
+	var jars []struct{ File string }
+	if err := json.Unmarshal(list, &jars); err != nil {
+		return err
+	}
+	if len(jars) > 0 && depth > maxNesting {
+		return errBundled
+	}
+	for _, jar := range jars {
+		data := b.unpack(z, jar.File, maxBundledSize)
+		inner, err := openZip(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			return err
+		}
+		var mod fabricMod
+		if err := json.Unmarshal(b.unpack(inner, "fabric.mod.json", maxEntry), &mod); err != nil {
+			return err
+		}
+		b.names += 1 + len(mod.Provides)
+		if mod.ID == "" || b.names > maxBundled {
+			return errBundled
+		}
+		b.mods = append(b.mods, Meta{ID: mod.ID, Version: mod.Version, Provides: mod.Provides})
+		b.content = b.content || addsContent(inner)
+		if err := b.add(inner, mod.Jars, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unpack is the content of a file of z, or nil if it cannot be read within limit and
+// what is left.
+func (b *bundle) unpack(z *zip.Reader, name string, limit int64) []byte {
+	f := find(z, name)
+	if f == nil {
+		return nil
+	}
+	data := entry(f, min(limit, b.left))
+	b.left -= int64(len(data))
+	return data
+}
+
+// rangesOf reads the range of each id: a text, or a list of alternatives.
+func rangesOf(raw map[string]json.RawMessage) map[string]string {
+	ranges := make(map[string]string, len(raw))
+	for id, data := range raw {
+		ranges[id] = rangeOf(data)
+	}
+	return ranges
+}
+
+func rangeOf(data json.RawMessage) string {
+	var list []*string
+	if json.Unmarshal(data, &list) != nil {
+		list = make([]*string, 1)
+		if json.Unmarshal(data, &list[0]) != nil {
+			return unreadable
+		}
+	}
+	var texts []string
+	for _, s := range list {
+		if s == nil || strings.Contains(*s, "|") { // Fabric gives "|" no meaning
+			return unreadable
+		}
+		texts = append(texts, *s)
+	}
+	joined := strings.Join(texts, alternatives)
+	if len(texts) == 0 || len(joined) > maxText { // a cut range is another range
+		return unreadable
+	}
+	return joined
+}
+
+func plugin(z *zip.Reader, data []byte) (Meta, error) {
 	var p struct {
 		Name, Version string
+		API           yaml.Node `yaml:"api-version"`
 		Depend        []string
 	}
 	if err := yaml.Unmarshal(data, &p); err != nil {
 		return Meta{}, err
 	}
-	return Meta{ID: p.Name, Name: p.Name, Version: p.Version, Depends: p.Depend}, nil
+	return pluginMeta(z, p.Name, p.Version, p.API, p.Depend), nil
 }
 
 // paperPlugin takes the server dependencies that are required, as they are unless
 // they say otherwise.
-func paperPlugin(data []byte) (Meta, error) {
+func paperPlugin(z *zip.Reader, data []byte) (Meta, error) {
 	var p struct {
 		Name, Version string
+		API           yaml.Node `yaml:"api-version"`
 		Dependencies  struct {
 			Server map[string]struct{ Required *bool }
 		}
@@ -230,7 +422,19 @@ func paperPlugin(data []byte) (Meta, error) {
 	maps.DeleteFunc(p.Dependencies.Server, func(_ string, d struct{ Required *bool }) bool {
 		return d.Required != nil && !*d.Required
 	})
-	return Meta{ID: p.Name, Name: p.Name, Version: p.Version, Depends: sortedKeys(p.Dependencies.Server)}, nil
+	return pluginMeta(z, p.Name, p.Version, p.API, sortedKeys(p.Dependencies.Server)), nil
+}
+
+// pluginMeta is a plugin that needs any version of each of depends; api is not always a text.
+func pluginMeta(z *zip.Reader, name, version string, api yaml.Node, depends []string) Meta {
+	m := Meta{ID: name, Name: name, Version: version, Requires: map[string]string{}, AddsContent: new(addsContent(z))}
+	for _, id := range depends {
+		m.Requires[id] = "*"
+	}
+	if api.Kind == yaml.ScalarNode {
+		m.Games = api.Value
+	}
+	return m
 }
 
 func sortedKeys[V any](m map[string]V) []string {

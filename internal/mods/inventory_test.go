@@ -7,15 +7,20 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 )
+
+// plain is what a jar without blocks nor items says of them.
+var plain = new(false)
 
 func sum(data []byte) string {
 	s := sha512.Sum512(data)
@@ -33,14 +38,16 @@ func TestScan(t *testing.T) {
 	}
 
 	lithium := write("lithium.jar", modrinthtest.FabricJar("lithium", "0.14.0", "fabricloader", "minecraft"))
-	lithium.Meta = mods.Meta{ID: "lithium", Name: "lithium", Version: "0.14.0", Depends: []string{"fabricloader", "minecraft"}}
+	lithium.Meta = mods.Meta{ID: "lithium", Name: "lithium", Version: "0.14.0", Games: "*", AddsContent: plain,
+		Requires: map[string]string{"fabricloader": "*", "minecraft": "*"}}
 
 	provides := write("api.jar", modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(
 		`{"id":"fabric-api","name":"Fabric API","version":"0.92.0","provides":["fabric"],"depends":{"fabricloader":">=0.15"},"entrypoints":{"main":["a.B"]}}`)}))
-	provides.Meta = mods.Meta{ID: "fabric-api", Name: "Fabric API", Version: "0.92.0", Depends: []string{"fabricloader"}, Provides: []string{"fabric"}}
+	provides.Meta = mods.Meta{ID: "fabric-api", Name: "Fabric API", Version: "0.92.0", Provides: []string{"fabric"},
+		Requires: map[string]string{"fabricloader": ">=0.15"}, AddsContent: plain}
 
 	plugin := write("EasyAuth.jar", modrinthtest.PluginJar("EasyAuth", "3.0", "LuckPerms"))
-	plugin.Meta = mods.Meta{ID: "EasyAuth", Name: "EasyAuth", Version: "3.0", Depends: []string{"LuckPerms"}}
+	plugin.Meta = mods.Meta{ID: "EasyAuth", Name: "EasyAuth", Version: "3.0", Requires: map[string]string{"LuckPerms": "*"}, AddsContent: plain}
 
 	paper := write("Shop.jar", modrinthtest.Zip(map[string][]byte{"paper-plugin.yml": []byte(`name: Shop
 version: 1.0
@@ -55,11 +62,11 @@ dependencies:
     LuckPerms:
       load: BEFORE
 `)}))
-	paper.Meta = mods.Meta{ID: "Shop", Name: "Shop", Version: "1.0", Depends: []string{"LuckPerms"}}
+	paper.Meta = mods.Meta{ID: "Shop", Name: "Shop", Version: "1.0", Requires: map[string]string{"LuckPerms": "*"}, AddsContent: plain}
 
 	disabled := write("x.jar.disabled", modrinthtest.FabricJar("x", "1"))
 	disabled.Disabled = true
-	disabled.Meta = mods.Meta{ID: "x", Name: "x", Version: "1"}
+	disabled.Meta = mods.Meta{ID: "x", Name: "x", Version: "1", AddsContent: plain}
 
 	notZip := write("broken.jar", []byte("not a zip"))
 
@@ -115,17 +122,18 @@ func TestScanClipsWhatAJarSays(t *testing.T) {
 		t.Fatalf("%d jars, %v", len(jars), err)
 	}
 	a, b := jars[0].Meta, jars[1].Meta
-	for _, s := range append([]string{a.ID, a.Name, a.Version}, b.Depends...) {
+	for _, s := range append([]string{a.ID, a.Name, a.Version}, slices.Collect(maps.Keys(b.Requires))...) {
 		if len(s) == 0 || len(s) > 200 {
 			t.Errorf("%d bytes", len(s))
 		}
 	}
-	if len(b.Depends) != 1 || b.Depends[0] != a.ID {
+	if _, ok := b.Requires[a.ID]; len(b.Requires) != 1 || !ok {
 		t.Errorf("b does not depend on a")
 	}
 }
 
-// A jar that names too many others says nothing readable: a part would hide the rest.
+// A list with too many others is dropped whole, as a part would hide the rest: without its
+// own names nothing of the jar can be trusted, without the others only that field is lost.
 func TestScanRefusesTooManyIDs(t *testing.T) {
 	list := func(n int) string { return strings.TrimSuffix(strings.Repeat(`"a",`, n), ",") }
 	depends := func(n int) string {
@@ -136,12 +144,14 @@ func TestScanRefusesTooManyIDs(t *testing.T) {
 		return strings.Join(ids, ",")
 	}
 	for name, tt := range map[string]struct {
-		json string
-		read bool
+		json                       string
+		provides, requires, breaks int
+		partial                    bool
 	}{
-		"some":          {`{"id":"x","provides":[` + list(300) + `],"depends":{` + depends(300) + `}}`, true},
-		"many provides": {`{"id":"x","provides":[` + list(301) + `]}`, false},
-		"many depends":  {`{"id":"x","depends":{` + depends(301) + `}}`, false},
+		"some":          {`{"id":"x","provides":[` + list(300) + `],"depends":{` + depends(300) + `},"breaks":{` + depends(300) + `}}`, 300, 300, 300, false},
+		"many provides": {`{"id":"x","provides":[` + list(301) + `]}`, 0, 0, 0, false},
+		"many depends":  {`{"id":"x","provides":["a"],"depends":{` + depends(301) + `},"breaks":{"b":"*"}}`, 1, 0, 1, true},
+		"many breaks":   {`{"id":"x","provides":["a"],"depends":{"b":"*"},"breaks":{` + depends(301) + `}}`, 1, 1, 0, true},
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "x.jar"), modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(tt.json)}), 0o644); err != nil {
@@ -151,8 +161,15 @@ func TestScanRefusesTooManyIDs(t *testing.T) {
 		if err != nil || len(jars) != 1 || jars[0].SHA512 == "" {
 			t.Fatalf("%s: %d jars, %v", name, len(jars), err)
 		}
-		if m := jars[0].Meta; tt.read != (m.ID == "x" && len(m.Provides) == 300 && len(m.Depends) == 300) || !tt.read && !reflect.DeepEqual(m, mods.Meta{}) {
-			t.Errorf("%s: id %q, %d provides, %d depends", name, m.ID, len(m.Provides), len(m.Depends))
+		m := jars[0].Meta
+		if tt.provides == 0 {
+			if !reflect.DeepEqual(m, mods.Meta{}) {
+				t.Errorf("%s: %+v, want nothing", name, m)
+			}
+			continue
+		}
+		if m.ID != "x" || len(m.Provides) != tt.provides || len(m.Requires) != tt.requires || len(m.Breaks) != tt.breaks || m.Partial != tt.partial {
+			t.Errorf("%s: id %q, %d provides, %d requires, %d breaks, partial %v", name, m.ID, len(m.Provides), len(m.Requires), len(m.Breaks), m.Partial)
 		}
 	}
 }
@@ -223,5 +240,213 @@ func TestScanBoundsTheZipDirectory(t *testing.T) {
 	want := []mods.Jar{{File: "many.jar", SHA512: sum(data), Size: int64(len(data))}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("Scan = %+v, %v; want the hash and no meta", got, err)
+	}
+}
+
+// scanned is what a jar with files says of itself.
+func scanned(t *testing.T, files map[string][]byte) mods.Meta {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x.jar"), modrinthtest.Zip(files), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jars, _, err := mods.Scan(dir)
+	if err != nil || len(jars) != 1 || jars[0].SHA512 == "" {
+		t.Fatalf("Scan = %+v, %v", jars, err)
+	}
+	return jars[0].Meta
+}
+
+func TestScanReadsRanges(t *testing.T) {
+	long := strings.Repeat("1", 201)
+	got := scanned(t, map[string][]byte{"fabric.mod.json": []byte(`{"id":"x","depends":{
+		"minecraft":[">=26.3 <26.4","26.1.x"],"one":"~1.2-","long":"` + long + `","longlist":["1","` + long + `"],
+		"object":{"a":1},"none":[],"null":null,"number":3,"bar":"1 || 2"},"breaks":{"old":"<2"}}`)})
+	want := mods.Meta{ID: "x", Games: ">=26.3 <26.4 || 26.1.x", AddsContent: plain, Breaks: map[string]string{"old": "<2"},
+		Requires: map[string]string{"minecraft": ">=26.3 <26.4 || 26.1.x", "one": "~1.2-", "long": "?", "longlist": "?",
+			"object": "?", "none": "?", "null": "?", "number": "?", "bar": "?"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Meta =\n%+v\nwant\n%+v", got, want)
+	}
+	if _, known := mods.Satisfies("1", "?"); known {
+		t.Error("a range that could not be read is known")
+	}
+}
+
+// A field that is not as expected is lost alone.
+func TestScanKeepsTheRestOfAnOddJar(t *testing.T) {
+	for name, tt := range map[string]struct {
+		file, text string
+		want       mods.Meta
+	}{
+		"breaks": {"fabric.mod.json", `{"id":"x","breaks":["a"]}`, mods.Meta{ID: "x", Partial: true, AddsContent: plain}},
+		"jars":   {"fabric.mod.json", `{"id":"x","jars":"a"}`, mods.Meta{ID: "x", Partial: true}},
+		"games":  {"fabric.mod.json", `{"id":"x","depends":{"minecraft":3}}`, mods.Meta{ID: "x", Requires: map[string]string{"minecraft": "?"}, AddsContent: plain}},
+		"api":    {"plugin.yml", "name: x\napi-version: [1, 2]", mods.Meta{ID: "x", Name: "x", AddsContent: plain}},
+	} {
+		if got := scanned(t, map[string][]byte{tt.file: []byte(tt.text)}); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, tt.want)
+		}
+	}
+}
+
+func TestScanReadsTheGameOfAPlugin(t *testing.T) {
+	for _, file := range []string{"plugin.yml", "paper-plugin.yml"} {
+		for text, want := range map[string]string{"1.20": "1.20", "'26.3'": "26.3", "": "", strings.Repeat("a", 201): ""} {
+			if got := scanned(t, map[string][]byte{file: []byte("name: x\napi-version: " + text)}); got.ID != "x" || got.Games != want {
+				t.Errorf("%s with %q: id %q, games %q, want %q", file, text, got.ID, got.Games, want)
+			}
+		}
+	}
+}
+
+func TestScanKnowsWhatAddsContent(t *testing.T) {
+	mod := []byte(`{"id":"x","jars":[{"file":"in.jar"}]}`)
+	inner := func(files ...string) []byte {
+		all := map[string][]byte{"fabric.mod.json": []byte(`{"id":"in"}`)}
+		for _, f := range files {
+			all[f] = nil
+		}
+		return modrinthtest.Zip(all)
+	}
+	for name, tt := range map[string]struct {
+		files map[string][]byte
+		want  *bool
+	}{
+		"blocks":                        {map[string][]byte{"assets/x/blockstates/a.json": nil, "in.jar": inner()}, new(true)},
+		"items":                         {map[string][]byte{"assets/x/items/a.json": nil, "in.jar": inner()}, new(true)},
+		"in a bundled jar":              {map[string][]byte{"in.jar": inner("assets/in/items/a.json")}, new(true)},
+		"other files":                   {map[string][]byte{"assets/x/lang/items/a.json": nil, "data/x/items/a.json": nil, "assets/x/items/": nil, "in.jar": inner()}, new(false)},
+		"bundled unreadable":            {map[string][]byte{"in.jar": []byte("no")}, nil},
+		"blocks and bundled unreadable": {map[string][]byte{"assets/x/blockstates/a.json": nil, "in.jar": []byte("no")}, new(true)},
+	} {
+		tt.files["fabric.mod.json"] = mod
+		if got := scanned(t, tt.files).AddsContent; !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: wrong answer (known %v)", name, got != nil)
+		}
+	}
+	if got := scanned(t, map[string][]byte{"assets/x/items/a.json": nil}); !reflect.DeepEqual(got, mods.Meta{}) {
+		t.Errorf("a jar that says nothing: %+v", got)
+	}
+}
+
+// nesting is a mod with the jars in it.
+func nesting(id, more string, jars ...[]byte) []byte {
+	files := map[string][]byte{}
+	var list []string
+	for i, data := range jars {
+		name := fmt.Sprintf("META-INF/jars/%d.jar", i)
+		files[name] = data
+		list = append(list, `{"file":"`+name+`"}`)
+	}
+	files["fabric.mod.json"] = []byte(`{"id":"` + id + `","version":"1"` + more + `,"jars":[` + strings.Join(list, ",") + `]}`)
+	return modrinthtest.Zip(files)
+}
+
+func scanJar(t *testing.T, data []byte) mods.Meta {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x.jar"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jars, _, err := mods.Scan(dir)
+	if err != nil || len(jars) != 1 {
+		t.Fatalf("Scan = %+v, %v", jars, err)
+	}
+	return jars[0].Meta
+}
+
+func TestScanFlattensBundledJars(t *testing.T) {
+	got := scanJar(t, nesting("x", "", nesting("a", `,"provides":["alias"]`, nesting("b", "")), nesting("c", "")))
+	want := []mods.Meta{{ID: "a", Version: "1", Provides: []string{"alias"}}, {ID: "b", Version: "1"}, {ID: "c", Version: "1"}}
+	if got.Partial || !reflect.DeepEqual(got.Bundled, want) {
+		t.Errorf("Bundled = %+v, partial %v, want %+v", got.Bundled, got.Partial, want)
+	}
+}
+
+// What goes over a limit loses the bundled jars, and only them.
+func TestScanBoundsBundledJars(t *testing.T) {
+	deep := func(n int) []byte {
+		data := nesting("last", "")
+		for range n - 1 {
+			data = nesting("in", "", data)
+		}
+		return nesting("x", "", data)
+	}
+	many := func(n int) []byte {
+		return nesting("x", "", slices.Repeat([][]byte{modrinthtest.FabricJar("in", "1")}, n)...)
+	}
+	var big bytes.Buffer // a jar of 40 MiB, which takes little inside another
+	w := zip.NewWriter(&big)
+	for name, data := range map[string][]byte{"fabric.mod.json": []byte(`{"id":"in"}`), "zeros": make([]byte, 40<<20)} {
+		f, err := w.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	padded := []byte(`{"id":"in","pad":"` + strings.Repeat("a", 1<<20-30) + `"}`)
+	for name, tt := range map[string]struct {
+		data []byte
+		want int // 0: dropped
+	}{
+		"as deep as allowed":   {deep(3), 3},
+		"too deep":             {deep(4), 0},
+		"as many as allowed":   {many(300), 300},
+		"too many":             {many(301), 0},
+		"too many names":       {nesting("x", "", nesting("in", `,"provides":[`+strings.TrimSuffix(strings.Repeat(`"a",`, 300), ",")+`]`)), 0},
+		"big":                  {nesting("x", "", big.Bytes()), 1},
+		"bomb":                 {nesting("x", "", big.Bytes(), big.Bytes()), 0},
+		"bomb of descriptions": {nesting("x", "", slices.Repeat([][]byte{modrinthtest.Zip(map[string][]byte{"fabric.mod.json": padded})}, 70)...), 0},
+		"huge directory":       {nesting("x", "", lyingJar(t)), 0},
+		"not a zip":            {nesting("x", "", modrinthtest.FabricJar("in", "1"), []byte("no")), 0},
+		"without description":  {nesting("x", "", modrinthtest.Zip(map[string][]byte{"a": nil})), 0},
+		"missing": {modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(
+			`{"id":"x","jars":[{"file":"no.jar"}]}`)}), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := scanJar(t, tt.data)
+			if got.ID != "x" || len(got.Bundled) != tt.want || got.Partial != (tt.want == 0) {
+				t.Errorf("id %q, %d bundled, partial %v", got.ID, len(got.Bundled), got.Partial)
+			}
+		})
+	}
+}
+
+func TestMissing(t *testing.T) {
+	needs := func(ids ...string) mods.Meta {
+		m := mods.Meta{ID: "x", Requires: map[string]string{}}
+		for _, id := range ids {
+			m.Requires[id] = "*"
+		}
+		return m
+	}
+	api := mods.Meta{ID: "fabric-api", Provides: []string{"fabric"}, Bundled: []mods.Meta{{ID: "fabric-api-base", Provides: []string{"old-base"}}}}
+	own := needs("lib")
+	own.Bundled = []mods.Meta{{ID: "lib"}}
+	partial := needs("lib")
+	partial.Partial = true
+	for name, tt := range map[string]struct {
+		m       mods.Meta
+		running []mods.Meta
+		ids     []string
+		known   bool
+	}{
+		"the loader's":         {needs("minecraft", "java", "fabricloader", "mixinextras"), nil, nil, true},
+		"parts of another":     {needs("fabric", "fabric-api", "fabric-api-base", "old-base"), []mods.Meta{api}, nil, true},
+		"parts of nobody":      {needs("fabric-api-base", "fabric"), nil, []string{"fabric", "fabric-api-base"}, true},
+		"its own part":         {own, nil, nil, true},
+		"its parts unknown":    {partial, nil, []string{"lib"}, false},
+		"parts unknown":        {needs("lib"), []mods.Meta{{ID: "a", Partial: true}}, []string{"lib"}, false},
+		"a jar without a name": {needs("lib"), []mods.Meta{{}}, []string{"lib"}, false},
+	} {
+		if ids, known := mods.Missing(tt.m, tt.running); !slices.Equal(ids, tt.ids) || known != tt.known {
+			t.Errorf("%s: Missing = %v, %v; want %v, %v", name, ids, known, tt.ids, tt.known)
+		}
 	}
 }
