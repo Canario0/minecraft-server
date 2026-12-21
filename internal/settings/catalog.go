@@ -76,7 +76,6 @@ var Catalog = []Item{
 	{Key: "backups.stop_server", File: Config, Group: Backups, Kind: Bool},
 
 	{Key: "updates.auto_mods", File: Config, Group: Updates, Kind: Bool},
-	{Key: "updates.auto_hotfix", File: Config, Group: Updates, Kind: Bool},
 	{Key: "updates.check_every", File: Config, Group: Updates, Kind: Duration},
 	{Key: "updates.window", File: Config, Group: Updates, Kind: Text},
 	{Key: "updates.start_timeout", File: Config, Group: Updates, Kind: Duration, Help: "settings.help.updates.start_timeout"},
@@ -147,8 +146,11 @@ func (i Item) ChoiceLabel(choice string) string { return i.Label + "." + choice 
 func fail(key string, args ...string) error { return i18n.NewError(nil, key, args...) }
 
 // Unknown is the error for a setting called key that is not in the Catalog. It
-// says which ones there are.
+// says which ones there are, or what replaced it.
 func Unknown(key string) error {
+	if now, ok := config.Retired[key]; ok {
+		return fail("config.retired", key, now)
+	}
 	keys := make([]string, len(Catalog))
 	for i, it := range Catalog {
 		keys[i] = it.Key

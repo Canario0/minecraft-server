@@ -403,7 +403,7 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys(tree)
-	for _, k := range []string{"updates", "checked", "found", "check_failed", "held", "failed", "by_change", "game", "mods", "loader", "hotfix", "unchecked",
+	for _, k := range []string{"updates", "checked", "found", "check_failed", "waits", "failed", "by_change", "game", "mods", "loader", "hotfix", "unchecked",
 		"file", "project", "name", "from", "to", "dependency", "reenable", "disabled", "version", "missing", "why", "needs", "cut",
 		"change", "id", "kind", "user", "at", "backup", "phase", "combination", "log", "inode", "mtime", "auto", "reason"} {
 		if !seen[k] {

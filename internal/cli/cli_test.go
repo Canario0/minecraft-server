@@ -163,7 +163,7 @@ type fakeBackend struct {
 	// Updates: what they say, and what a look finds; the plan by the options it is asked with.
 	updates    api.Updates
 	found      api.Updates
-	updatePlan func(hotfix, disableMissing bool) api.ChangePlan
+	updatePlan func() api.ChangePlan
 	applying   []api.ApplyRequest
 	apply      func(api.ApplyRequest, func(api.Progress)) error
 	// Upgrades: the plan by the version asked, and what a change does instead of noting the call.
@@ -266,9 +266,9 @@ func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error)
 	b.updates = b.found
 	return b.found, b.do("check updates")
 }
-func (b *fakeBackend) UpdatePlan(_ context.Context, hotfix, disableMissing bool) (api.ChangePlan, error) {
+func (b *fakeBackend) UpdatePlan(context.Context) (api.ChangePlan, error) {
 	if b.updatePlan != nil {
-		return b.updatePlan(hotfix, disableMissing), b.do("update plan")
+		return b.updatePlan(), b.do("update plan")
 	}
 	return api.ChangePlan{}, b.do("update plan")
 }

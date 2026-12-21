@@ -934,8 +934,8 @@ func (b *fakeBackend) CheckUpdates(_ context.Context, user string) (Updates, err
 	return b.updates, b.do("check", user)
 }
 
-func (b *fakeBackend) UpdatePlan(_ context.Context, hotfix, disableMissing bool) (ChangePlan, error) {
-	b.called("update plan %v %v", hotfix, disableMissing)
+func (b *fakeBackend) UpdatePlan(context.Context) (ChangePlan, error) {
+	b.called("update plan")
 	return b.changePlan, nil
 }
 
@@ -1005,7 +1005,7 @@ func TestChangePlanRoutes(t *testing.T) {
 		Mods:      []state.ModUpdate{{File: "a.jar", Project: "p", Name: "A", From: "2", To: "1"}},
 		Off:       []state.Jar{{File: "b.jar", Name: "B", Why: "no_version"}, {File: "c.jar", Name: "C", Why: "missing_dependency", Needs: "B"}},
 		Unchecked: []state.Jar{{File: "own.jar", Name: "own", Why: "not_on_modrinth"}},
-		Conflicts: []string{"D"}, Cut: true, Hotfix: &state.Hotfix{Version: "26.3.1"}, Down: true, Unstable: true, FailedBefore: true,
+		Conflicts: []string{"D"}, Cut: true, Down: true, Unstable: true, FailedBefore: true,
 		JavaMajor: 29, JavaHint: "sudo apt install openjdk-29-jre-headless", Confirm: "26.2",
 		Players:  &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
 		Problems: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", "1 GB", "1 MB", "5 GB"}}},
@@ -1016,8 +1016,7 @@ func TestChangePlanRoutes(t *testing.T) {
 	s := serve(t, b)
 	c := Dial(s.socket)
 	for _, call := range []func() (ChangePlan, error){
-		func() (ChangePlan, error) { return c.UpdatePlan(t.Context(), false, false) },
-		func() (ChangePlan, error) { return c.UpdatePlan(t.Context(), true, true) },
+		func() (ChangePlan, error) { return c.UpdatePlan(t.Context()) },
 		func() (ChangePlan, error) { return c.UpgradePlan(t.Context(), "26.2", false) },
 		func() (ChangePlan, error) { return c.UpgradePlan(t.Context(), "26.4-rc-1", true) },
 	} {
@@ -1025,7 +1024,7 @@ func TestChangePlanRoutes(t *testing.T) {
 			t.Fatalf("got %+v, %v\nwant %+v", got, err, want)
 		}
 	}
-	if got, want := b.seen(), []string{"update plan false false", "update plan true true", `upgrade plan "26.2" false`, `upgrade plan "26.4-rc-1" true`}; !slices.Equal(got, want) {
+	if got, want := b.seen(), []string{"update plan", `upgrade plan "26.2" false`, `upgrade plan "26.4-rc-1" true`}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 	b.act = func(string) error { return Fail(http.StatusBadRequest, "loader.bad_version", "x") }

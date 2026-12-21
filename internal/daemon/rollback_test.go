@@ -246,7 +246,7 @@ func TestRollbackFailsLeavesClearSteps(t *testing.T) {
 	if w := stuck(); w != nil {
 		t.Errorf("warning %+v", w)
 	}
-	p, err := r.UpdatePlan(t.Context(), false, false)
+	p, err := r.UpdatePlan(t.Context())
 	must(t, err)
 	if slices.Contains(problemKeys(p.Problems), "update.unfinished") {
 		t.Errorf("problems %+v", p.Problems)

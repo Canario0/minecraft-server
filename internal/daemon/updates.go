@@ -36,11 +36,11 @@ func (d *daemon) Updates() (api.Updates, error) {
 	}
 	st, settings := d.state.Get(), d.settings.current()
 	saved, c := st.Updates, settings.Updates
-	u := api.Updates{Found: saved.Found, Checked: saved.Checked, AutoMods: c.AutoMods, AutoHotfix: c.AutoHotfix, Window: c.Window}
+	u := api.Updates{Found: saved.Found, Checked: saved.Checked, AutoMods: c.AutoMods, Window: c.Window}
 	if saved.CheckFailed != nil {
 		u.Problem = saved.CheckFailed.Reason
 	}
-	if saved.Held != nil {
+	if saved.Held != nil && c.AutoMods {
 		u.Held = saved.Held.Reason
 	}
 	if next, on := checkDue(d.o.now(), st, settings); on {
@@ -125,7 +125,7 @@ func (d *daemon) forgetUpdates(update func(*state.State)) error {
 }
 
 // findUpdates finds the newer versions of the mods and of the loader for the game
-// installed, and the hotfix of the game with the mods it would turn off.
+// installed, and the hotfix of the game with the mods it would turn off, only to say it.
 func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
 	m, l, err := d.installed()
 	if err != nil {

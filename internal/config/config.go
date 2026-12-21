@@ -41,7 +41,6 @@ type Config struct {
 	} `mapstructure:"backups"`
 	Updates struct {
 		AutoMods     bool          `mapstructure:"auto_mods"`
-		AutoHotfix   bool          `mapstructure:"auto_hotfix"`
 		CheckEvery   time.Duration `mapstructure:"check_every"`
 		Window       string        `mapstructure:"window"`
 		StartTimeout time.Duration `mapstructure:"start_timeout"`
@@ -251,12 +250,14 @@ func validate(c Config) error {
 	return oneOf("ui.language", c.UI.Language, "auto", "en", "es")
 }
 
-// Retired maps the keys that older versions wrote to the setting that replaced them.
+// Retired maps the keys that older versions wrote to the setting, or the command, that
+// replaced them.
 var Retired = map[string]string{
 	"backups.keep_automatic":     "backups.keep",
 	"backups.keep_before_change": "backups.keep",
 	"updates.mode":               "updates.auto_mods",
 	"updates.loader":             "updates.auto_mods",
+	"updates.auto_hotfix":        "mcsctl upgrade VERSION",
 }
 
 // checkKeys removes from raw, and returns, the keys that are not exactly the
@@ -355,8 +356,6 @@ stop_server = %t
 [updates]
 # Update the mods and the loader by themselves, inside the window.
 auto_mods = %t
-# Also apply a hotfix of the game (26.3 to 26.3.1) when every mod has a version for it.
-auto_hotfix = %t
 # How often to look for updates: "0s" does not look by itself.
 check_every = %s
 # Hours, local time, in which they are applied by themselves.
@@ -372,7 +371,7 @@ mouse = %t
 		tomlString(FormatDuration(c.Backups.Every)), c.Backups.Keep,
 		tomlString(FormatDuration(c.Backups.WarnPlayers)), c.Backups.StopServer,
 		backupsDir(c.Backups.Dir),
-		c.Updates.AutoMods, c.Updates.AutoHotfix, tomlString(FormatDuration(c.Updates.CheckEvery)),
+		c.Updates.AutoMods, tomlString(FormatDuration(c.Updates.CheckEvery)),
 		tomlString(c.Updates.Window), tomlString(FormatDuration(c.Updates.StartTimeout)),
 		tomlString(c.UI.Language), c.UI.Mouse)
 }

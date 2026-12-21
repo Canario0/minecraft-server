@@ -186,7 +186,7 @@ func TestUpdateKeepsTheRoomOfTheRollback(t *testing.T) {
 	enough := r.planned(d) + m.whole() + uint64(len(lithium2.Jar)) + backup.Margin
 	for free, want := range map[uint64][]string{enough - 1: {"update.no_space"}, enough: nil} {
 		d.fill(free)
-		p, err := r.UpdatePlan(t.Context(), false, false)
+		p, err := r.UpdatePlan(t.Context())
 		must(t, err)
 		if got := problemKeys(p.Problems); !slices.Equal(got, want) {
 			t.Errorf("with %d of %d free: %q", free, enough, got)
@@ -239,7 +239,7 @@ func TestAStoppedUpdateSaysWhatAnotherNeeds(t *testing.T) {
 	}
 	for free, want := range map[uint64][]string{need - 1: {"update.no_space"}, need: nil} {
 		d.fill(free)
-		p, err := r.UpdatePlan(t.Context(), false, false)
+		p, err := r.UpdatePlan(t.Context())
 		must(t, err)
 		if got := problemKeys(p.Problems); !slices.Equal(got, want) {
 			t.Errorf("with %d of %d free: %q", free, need, got)
@@ -329,7 +329,7 @@ func TestUpdatePlanBeforeTheFirstBackup(t *testing.T) {
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
 	must(t, os.RemoveAll(m.backupsDir()))
 	d.fill(2*m.whole() + uint64(len(lithium2.Jar)) + 2*backup.Margin + backup.Reserve(tightDisk) - 1)
-	p, err := r.UpdatePlan(t.Context(), false, false)
+	p, err := r.UpdatePlan(t.Context())
 	must(t, err)
 	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.no_space"}) {
 		t.Errorf("problems %q", got)

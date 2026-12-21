@@ -124,9 +124,10 @@ func (p *planning) ask(m *model) tea.Cmd {
 	})
 }
 
-func (p *planning) got(m *model, msg plannedMsg) tea.Cmd {
+func (p *planning) got(m *model, msg plannedMsg) {
 	if p.change != nil {
-		return p.gotChange(m, msg)
+		p.gotChange(m, msg)
+		return
 	}
 	var problems []i18n.Message
 	var free *api.FreeOffer
@@ -149,7 +150,6 @@ func (p *planning) got(m *model, msg plannedMsg) tea.Cmd {
 	if len(problems) > 0 {
 		p.then = &blocked{title: title, problems: problems, free: free, again: p}
 	}
-	return nil
 }
 
 func (p *planning) next(*model) dialog {

@@ -15,7 +15,7 @@ type Updates struct {
 	Checked     time.Time `json:"checked,omitzero"`
 	Found       *Found    `json:"found,omitempty"`
 	CheckFailed *Failure  `json:"check_failed,omitempty"`
-	Held        *Failure  `json:"held,omitempty"`      // why the automatic apply waits
+	Held        *Failure  `json:"waits,omitempty"`     // why the automatic apply waits; "held" of before could be for a hotfix
 	Failed      []string  `json:"failed,omitempty"`    // combinations that did not start, newest first
 	ByChange    []string  `json:"by_change,omitempty"` // jars that a change of the game disabled, without .disabled
 }
@@ -29,6 +29,10 @@ type Found struct {
 	Unchecked []Jar       `json:"unchecked,omitempty"` // jars that stay as they are
 	Cut       bool        `json:"cut,omitempty"`       // a folder had more jars than were looked at
 }
+
+// Any reports whether there is something to apply: the hotfix is another game version, which
+// only a person changes to.
+func (f *Found) Any() bool { return len(f.Mods) > 0 || f.Loader != nil }
 
 // Jar is a jar that the updates leave as it is or turn off. Why is a mods.Reason,
 // and Needs the dependency that it lacks, if it is known.

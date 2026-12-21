@@ -53,13 +53,8 @@ func withAllUpdates(t *testing.T) (*machine, *running, *modrinthtest.Server) {
 
 func TestUpdatePlan(t *testing.T) {
 	t.Parallel()
-	m, r, _ := withAllUpdates(t)
-	hotfix := &state.Hotfix{
-		Version:   "26.3.1",
-		Missing:   []state.Jar{{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.NoVersion)}},
-		Unchecked: []state.Jar{own},
-	}
-	p, err := r.UpdatePlan(t.Context(), false, false)
+	_, r, _ := withAllUpdates(t)
+	p, err := r.UpdatePlan(t.Context())
 	must(t, err)
 	want := api.ChangePlan{
 		Kind: "update", From: "26.3", To: "26.3", Loader: "fabric", LoaderFrom: "0.20.1", LoaderTo: "0.20.2",
@@ -68,34 +63,10 @@ func TestUpdatePlan(t *testing.T) {
 			{File: "lithium.jar", Project: "gvQqBUqZ", Name: "Lithium", From: "0.14.0", To: "0.15.0"},
 			{Project: "Vebnzrzj", Name: "LuckPerms", To: "5.4.0", Dependency: true},
 		},
-		Unchecked: []state.Jar{own}, Hotfix: hotfix, JavaMajor: 25, JavaFound: true,
+		Unchecked: []state.Jar{own}, JavaMajor: 25, JavaFound: true,
 	}
 	if !reflect.DeepEqual(p, want) {
 		t.Fatalf("plan %s\nwant %s", jsonText(p), jsonText(want))
-	}
-
-	p, err = r.UpdatePlan(t.Context(), true, false)
-	must(t, err)
-	if p.From != "26.3" || p.To != "26.3.1" || p.LoaderTo != "0.20.2" || p.Off != nil || !reflect.DeepEqual(p.Hotfix, hotfix) {
-		t.Errorf("hotfix plan %s", jsonText(p))
-	}
-	if len(p.Problems) != 1 || p.Problems[0].Key != "update.hotfix_missing" || !slices.Equal(p.Problems[0].Args, []string{"EasyAuth"}) {
-		t.Errorf("problems %+v", p.Problems)
-	}
-	lithium := []state.ModUpdate{{File: "lithium.jar", Project: "gvQqBUqZ", Name: "Lithium", From: "0.14.0", To: "0.15.1"}}
-	if !reflect.DeepEqual(p.Mods, lithium) {
-		t.Errorf("mods %s", jsonText(p.Mods))
-	}
-
-	lists := m.down.listed()
-	p, err = r.UpdatePlan(t.Context(), true, true)
-	must(t, err)
-	if n := m.down.listed() - lists; n != 2 { // once for the hotfix, once in Resolve
-		t.Errorf("the game versions were listed %d times", n)
-	}
-	off := []state.Jar{{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.NoVersion)}}
-	if p.To != "26.3.1" || !reflect.DeepEqual(p.Off, off) || !reflect.DeepEqual(p.Mods, lithium) || p.Problems != nil || p.Confirm != "" || p.Down {
-		t.Errorf("hotfix plan that turns off %s", jsonText(p))
 	}
 
 	// A change cut short, or a restore, that has not finished.
@@ -103,7 +74,7 @@ func TestUpdatePlan(t *testing.T) {
 		s.Change = &state.Change{ID: "x", Kind: "update", From: "26.3", To: "26.3", Phase: "stuck"}
 		s.Restore = &state.Restore{Backup: "y", Phase: phaseSwapping}
 	}))
-	p, err = r.UpdatePlan(t.Context(), false, false)
+	p, err = r.UpdatePlan(t.Context())
 	must(t, err)
 	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.unfinished", "backup.restore_unfinished"}) {
 		t.Errorf("problems %q", got)
@@ -113,14 +84,10 @@ func TestUpdatePlan(t *testing.T) {
 func TestNothingToUpdate(t *testing.T) {
 	t.Parallel()
 	_, r, _ := withUpdates(t, lithium1, easyauth1)
-	p, err := r.UpdatePlan(t.Context(), false, false)
+	p, err := r.UpdatePlan(t.Context())
 	must(t, err)
-	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.nothing"}) || p.Hotfix != nil || p.LoaderTo != "0.20.1" {
+	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.nothing"}) || p.LoaderTo != "0.20.1" {
 		t.Errorf("plan %s", jsonText(p))
-	}
-	// Asked for a hotfix that there is not, it is the same plan.
-	if q, err := r.UpdatePlan(t.Context(), true, false); err != nil || !reflect.DeepEqual(q, p) {
-		t.Errorf("%s, %v", jsonText(q), err)
 	}
 }
 
@@ -237,7 +204,7 @@ func TestModsChannel(t *testing.T) {
 		want     string
 	}{{false, "0.15.0"}, {true, "0.15.1-beta"}} {
 		m.setGame("26.3", row.unstable)
-		p, err := r.UpdatePlan(t.Context(), false, false)
+		p, err := r.UpdatePlan(t.Context())
 		must(t, err)
 		if to(p) != row.want {
 			t.Errorf("update of a server with unstable %v: lithium to %q, want %q", row.unstable, to(p), row.want)
@@ -273,7 +240,7 @@ func TestChangeNeedsRoomForTheRollback(t *testing.T) {
 	}
 
 	free.Store(enough - 1)
-	p, err := r.UpdatePlan(t.Context(), false, false)
+	p, err := r.UpdatePlan(t.Context())
 	must(t, err)
 	if len(p.Problems) != 1 || p.Problems[0].Key != "update.no_space" || p.Problems[0].Args[0] != m.backupsDir() {
 		t.Fatalf("problems %+v", p.Problems)
@@ -283,7 +250,7 @@ func TestChangeNeedsRoomForTheRollback(t *testing.T) {
 	}
 
 	free.Store(enough)
-	if p, err := r.UpdatePlan(t.Context(), false, false); err != nil || p.Problems != nil || p.Free != nil {
+	if p, err := r.UpdatePlan(t.Context()); err != nil || p.Problems != nil || p.Free != nil {
 		t.Errorf("%+v, %v", p, err)
 	}
 }
@@ -296,7 +263,7 @@ func TestPlanChangesNothing(t *testing.T) {
 	server, backups := tree(t, m.p.ServerDir), tree(t, m.backupsDir())
 	hits := m.down.requests()
 
-	_, err := r.UpdatePlan(t.Context(), true, true)
+	_, err := r.UpdatePlan(t.Context())
 	must(t, err)
 	_, err = r.UpgradePlan(t.Context(), "26.2", false)
 	must(t, err)
@@ -323,7 +290,7 @@ func TestNoPlanDuringAChange(t *testing.T) {
 	for _, name := range []string{opSetup, opRestore, opDelete, opUpdate, opUpgrade} {
 		op, err := r.d.ops.begin(name, asker{})
 		must(t, err)
-		_, err = r.UpdatePlan(t.Context(), false, false)
+		_, err = r.UpdatePlan(t.Context())
 		wantKey(t, err, busyKeys(name)...)
 		_, err = r.UpgradePlan(t.Context(), "26.2", false)
 		wantKey(t, err, busyKeys(name)...)
@@ -334,17 +301,14 @@ func TestNoPlanDuringAChange(t *testing.T) {
 func TestFailedBefore(t *testing.T) {
 	t.Parallel()
 	_, r, _ := withAllUpdates(t)
-	job, p, _, err := r.d.planChange(t.Context(), "update", "", false, false)
+	job, p, _, err := r.d.planChange(t.Context(), "update", "", false)
 	must(t, err)
 	if p.FailedBefore || len(job.combination) != 64 {
 		t.Fatalf("combination %q, failed before %v", job.combination, p.FailedBefore)
 	}
 	must(t, r.d.state.Update(func(s *state.State) { s.Updates.NoteFailed(job.combination) }))
-	if p, err := r.UpdatePlan(t.Context(), false, false); err != nil || !p.FailedBefore {
+	if p, err := r.UpdatePlan(t.Context()); err != nil || !p.FailedBefore {
 		t.Errorf("%+v, %v", p, err)
-	}
-	if p, err := r.UpdatePlan(t.Context(), true, true); err != nil || p.FailedBefore {
-		t.Errorf("the hotfix failed before: %+v, %v", p, err)
 	}
 }
 
@@ -593,14 +557,28 @@ func TestRestoreWaitsForAnUpdate(t *testing.T) {
 	<-done
 }
 
-// The game changes only to the hotfix that there is now.
-func TestUpdateHasNoGameOption(t *testing.T) {
+// An older client may still ask the updates for another game: nothing is done, and it is
+// told how.
+func TestUpdateNeverTakesAGame(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withAllUpdates(t)
 	server := tree(t, m.p.ServerDir)
-	for _, game := range []string{"26.4", "26.3", "26.2"} {
-		_, err := r.apply(api.ApplyRequest{Game: game, DisableMissing: true})
-		wantKey(t, err, "update.not_the_hotfix")
+	for _, tt := range []struct {
+		req     api.ApplyRequest
+		version string
+	}{
+		{api.ApplyRequest{Game: "26.3.1"}, "26.3.1"},
+		{api.ApplyRequest{Game: "26.3.1", DisableMissing: true}, "26.3.1"},
+		{api.ApplyRequest{Game: "26.3"}, "26.3"},
+		{api.ApplyRequest{DisableMissing: true}, "VERSION"},
+	} {
+		_, err := r.apply(tt.req)
+		wantKey(t, err, "update.not_the_game")
+		for _, lang := range []string{"en", "es"} {
+			if got := i18n.New(lang).M(api.Messages(err)[0]); !strings.Contains(got, "mcsctl upgrade "+tt.version) {
+				t.Errorf("%+v: %s", tt.req, got)
+			}
+		}
 	}
 	if !reflect.DeepEqual(tree(t, m.p.ServerDir), server) {
 		t.Error("the server changed")
@@ -647,14 +625,14 @@ func TestStopDuringAChangeIsRefused(t *testing.T) {
 	m.changed()
 }
 
-// A hotfix that some mods lack turns them off, and remembers them. Minecraft
+// An upgrade to a hotfix that some mods lack turns them off, and remembers them. Minecraft
 // starts on the world of before, and the save after confirming makes it the new one.
-func TestHotfixApplied(t *testing.T) {
+func TestUpgradeToAHotfix(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withAllUpdates(t)
 	m.world("a")
 	m.fakeGame("26.3.1")
-	_, err := r.apply(api.ApplyRequest{Game: "26.3.1", DisableMissing: true})
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.3.1", Confirm: "26.3.1"})
 	must(t, err)
 	if got, want := m.mods(), []string{"LiTh0003.jar", "easyauth.jar.disabled", "own.jar"}; !slices.Equal(got, want) {
 		t.Errorf("mods %q, want %q", got, want)
@@ -683,7 +661,7 @@ func TestNameToTurnOffIsTaken(t *testing.T) {
 	m, r, _ := withAllUpdates(t)
 	must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mods", "easyauth.jar.disabled"), []byte("mine"), 0o644))
 	before := m.mods()
-	_, err := r.apply(api.ApplyRequest{Game: "26.3.1", DisableMissing: true})
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.3.1", Confirm: "26.3.1"})
 	wantKey(t, err, "update.name_taken")
 	if got := m.mods(); !slices.Equal(got, before) || r.d.state.Get().Change != nil {
 		t.Errorf("mods %q", got)
@@ -850,7 +828,7 @@ func TestUnwritableModsRefused(t *testing.T) {
 	dir := filepath.Join(m.p.ServerDir, "mods")
 	must(t, os.Chmod(dir, 0o555))
 	t.Cleanup(func() { os.Chmod(dir, 0o755) })
-	p, err := r.UpdatePlan(t.Context(), false, false)
+	p, err := r.UpdatePlan(t.Context())
 	must(t, err)
 	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"daemon.cannot_use"}) || p.Problems[0].Args[0] != dir {
 		t.Errorf("problems %+v", p.Problems)
@@ -1258,7 +1236,7 @@ func confirmedServer(t *testing.T) (*machine, *running) {
 func TestUnsavedChangeIsSettledLater(t *testing.T) {
 	t.Parallel()
 	m, r := confirmedServer(t)
-	p, err := r.UpdatePlan(t.Context(), false, false)
+	p, err := r.UpdatePlan(t.Context())
 	must(t, err)
 	if got := problemKeys(p.Problems); !slices.Equal(got, []string{"update.nothing"}) {
 		t.Errorf("problems %q", got)

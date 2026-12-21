@@ -129,8 +129,6 @@ func configValue(c config.Config, key string) string {
 		return strconv.FormatBool(c.Backups.StopServer)
 	case "updates.auto_mods":
 		return strconv.FormatBool(c.Updates.AutoMods)
-	case "updates.auto_hotfix":
-		return strconv.FormatBool(c.Updates.AutoHotfix)
 	case "updates.check_every":
 		return config.FormatDuration(c.Updates.CheckEvery)
 	case "updates.window":

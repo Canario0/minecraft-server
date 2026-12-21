@@ -27,7 +27,6 @@ warn_players = "10s"
 
 [updates]
 auto_mods = false      # by themselves
-auto_hotfix = false
 check_every = "12h"
 window = "04:00-06:00" # local time
 start_timeout = "30m"
@@ -628,7 +627,7 @@ func setKnown(path string, base Revision, key, value string) error {
 
 func TestUpdatesDefaults(t *testing.T) {
 	u := Default().Updates
-	if u.AutoMods || u.AutoHotfix || u.CheckEvery != 12*time.Hour || u.Window != "04:00-06:00" || u.StartTimeout != 30*time.Minute {
+	if u.AutoMods || u.CheckEvery != 12*time.Hour || u.Window != "04:00-06:00" || u.StartTimeout != 30*time.Minute {
 		t.Errorf("%+v", u)
 	}
 	text := render(Default())
@@ -656,7 +655,7 @@ func TestUpdatesDefaults(t *testing.T) {
 			t.Errorf("no comment above %q", line)
 		}
 	}
-	if keys != 5 {
+	if keys != 4 {
 		t.Errorf("%d keys in:\n%s", keys, text)
 	}
 }
@@ -689,6 +688,22 @@ func TestUpdatesLimits(t *testing.T) {
 	_, _, err = parse([]byte("[updates]\nstart_timeout = \"30s\"\n"))
 	if !errors.As(err, &pe) || pe.Msg.Args[1] != "1m" {
 		t.Errorf("%v", err)
+	}
+}
+
+// The owner's file may have it: whatever its value, it is no setting any more.
+func TestAutoHotfixIsRetired(t *testing.T) {
+	for _, v := range []string{"true", "false"} {
+		c, ignored, err := parse([]byte("[updates]\nauto_hotfix = " + v + "\nauto_mods = true\n"))
+		if err != nil || !c.Updates.AutoMods || !slices.Equal(ignored, []string{"updates.auto_hotfix"}) {
+			t.Errorf("%s: %+v, ignored %q, %v", v, c.Updates, ignored, err)
+		}
+	}
+	if got := Retired["updates.auto_hotfix"]; got != "mcsctl upgrade VERSION" {
+		t.Errorf("now %q", got)
+	}
+	if text := render(Default()); strings.Contains(text, "hotfix") {
+		t.Errorf("a new file has it:\n%s", text)
 	}
 }
 

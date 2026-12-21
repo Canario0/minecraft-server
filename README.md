@@ -187,7 +187,7 @@ is made: the disk may not be mounted, and the backups would fill the main one.
 ### Updates
 
 ```bash
-mcsctl updates                  # what the last look found: mods, loader, game hotfix
+mcsctl updates                  # what the last look found: mods, loader, and if Minecraft has a hotfix
 mcsctl updates check            # look now
 mcsctl updates apply            # shows what would change, asks, and applies it
 ```
@@ -196,13 +196,16 @@ The service looks for updates by itself (`updates.check_every`). If a `config.to
 before has less than `1h` there, change it: until then the whole file is not used, but the
 last valid settings or the defaults, and `mcsctl status` says so. Applying them makes a
 backup first, stops Minecraft for a moment, replaces the files and starts it; if it does
-not start, the backup is put back. `updates apply` changes the mods and the loader. A game
-hotfix changes the version of the game, so it is applied only when you agree: in a terminal
-it asks, and if some mods have no version for it yet, you choose between waiting for them
-and turning them off. Without a terminal, `--yes` applies the mods and the loader, and the
-hotfix only if every mod has a version for it or with `--disable-missing`, which turns off
-the ones that lack it. `--now` does not wait for the players. If the backup does not fit,
-`mcsctl backup free --update` makes room. `mcsctl status` says how many updates there are.
+not start, the backup is put back. `--now` does not wait for the players. If the backup does
+not fit, `mcsctl backup free --update` makes room. `mcsctl status` says how many updates
+there are.
+
+Only the mods and the loader are updated, by hand or by themselves (`updates.auto_mods`),
+never the version of the game. A hotfix, such as 26.4.1 for 26.4, can break mods as any other
+version can. So when there is one, `mcsctl updates`, `mcsctl status` and the Updates tab only
+say that it is out, and the first and the last also how many of your mods have no version for
+it yet. You change to it with `mcsctl upgrade 26.4.1`, or with its button in the tab. The old
+`updates.auto_hotfix` is ignored with a warning: delete its line from `config.toml`.
 
 The service does one thing at a time: what is asked for meanwhile is refused, and
 it also says around when that should end, when it can tell.
@@ -216,12 +219,13 @@ mcsctl upgrade 26.2                       # shows it, and asks you to type 26.2 
 mcsctl upgrade 26.2 --confirm 26.2        # the same without a terminal
 ```
 
-The version of the game never changes without being asked, so there is no `--yes`: you type
-the version again (exactly), or give it with `--confirm`. It makes a backup, stops Minecraft
-for a moment, changes the game, the loader and the mods that have a version for it, and starts
-it; if it does not start, the backup is put back. The mods that have none are turned off, and
-going to an older version may break the world: both are shown first. `--now` does not wait for
-the players. If the backup does not fit, `mcsctl backup free --upgrade 26.2` makes room.
+The version of the game never changes without being asked, not even to a hotfix, so there is
+no `--yes`: you type the version again (exactly), or give it with `--confirm`. It makes a
+backup, stops Minecraft for a moment, changes the game, the loader and the mods that have a
+version for it, and starts it; if it does not start, the backup is put back. The mods that
+have none are turned off, and going to an older version may break the world: both are shown
+first. `--now` does not wait for the players. If the backup does not fit,
+`mcsctl backup free --upgrade 26.2` makes room.
 
 ### Delete the server
 
@@ -401,7 +405,6 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `backups.warn_players` | Warn players before a backup | `30s` | `0s` does not warn | |
 | `backups.stop_server` | Stop the server for automatic backups | `false` | `true` or `false` | |
 | `updates.auto_mods` | Update mods and loader by themselves | `false` | `true` or `false` | |
-| `updates.auto_hotfix` | Apply game hotfixes by themselves | `false` | `true` or `false`; a hotfix is applied only if every mod has a version for it | |
 | `updates.check_every` | Look for updates every | `12h` | `0s` does not look by itself; otherwise at least `1h` | |
 | `updates.window` | Hours for updates by themselves | `04:00-06:00` | `HH:MM-HH:MM`, local time; it may cross midnight | |
 | `updates.start_timeout` | Undo an update if not started in | `30m` | `1m` to `24h`: how long Minecraft may take to start after an update or a change of version; if it takes longer, that counts as failed and the backup is put back | |

@@ -47,14 +47,9 @@ type changeJob struct {
 }
 
 // planChange checks a change before anything stops, downloading nothing. kind is
-// opUpdate, with to the hotfix accepted or "", or opUpgrade, with to the game version.
-// err means there is no plan; problems block the change.
-func (d *daemon) planChange(ctx context.Context, kind, to string, unstable, disableMissing bool) (changeJob, api.ChangePlan, []error, error) {
-	return d.planning(ctx, kind, to, false, unstable, disableMissing)
-}
-
-// planning is planChange; with anyHotfix, an update takes the hotfix found now, if any.
-func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unstable, disableMissing bool) (job changeJob, plan api.ChangePlan, problems []error, err error) {
+// opUpdate, which keeps the game, or opUpgrade, with to the game version. err means there
+// is no plan; problems block the change.
+func (d *daemon) planChange(ctx context.Context, kind, to string, unstable bool) (job changeJob, plan api.ChangePlan, problems []error, err error) {
 	m, l, err := d.installed()
 	if err != nil {
 		return job, plan, nil, err
@@ -67,7 +62,6 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 	if err := d.unfinishedRestore(); err != nil {
 		problems = append(problems, err)
 	}
-	hotfix := ""
 	if kind == opUpgrade {
 		if !instance.ValidVersion(to) {
 			return job, plan, nil, api.Fail(http.StatusBadRequest, "loader.bad_version", to)
@@ -88,29 +82,12 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 		}
 		job.release = &r
 	} else {
-		if hotfix, err = hotfixOf(ctx, l, m); err != nil {
+		r, newer, err := d.o.loaders.LoaderUpdate(ctx, l, m)
+		if err != nil {
 			return job, plan, nil, err
 		}
-		if anyHotfix {
-			to = hotfix
-		}
-		switch {
-		case to == "":
-			r, newer, err := d.o.loaders.LoaderUpdate(ctx, l, m)
-			if err != nil {
-				return job, plan, nil, err
-			}
-			if newer {
-				job.release = &r
-			}
-		case to != hotfix: // the game never changes but to the hotfix found now
-			return job, plan, nil, api.Fail(http.StatusConflict, "update.not_the_hotfix", to)
-		default:
-			r, err := d.o.loaders.ResolveChange(ctx, l, m, to, channel(m.Unstable), false)
-			if err != nil {
-				return job, plan, nil, err
-			}
-			job.release, plan.To = &r, to
+		if newer {
+			job.release = &r
 		}
 	}
 	job.to = plan.To
@@ -120,40 +97,18 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 		return job, plan, nil, err
 	}
 	plan.Cut, job.addons = cut, l.AddonsDir()
-	if hotfix != "" {
-		plan.Hotfix = &state.Hotfix{Version: hotfix}
-	}
 	if len(jars) > 0 {
-		games := []string{job.to}
-		if hotfix != "" && hotfix != job.to {
-			games = append(games, hotfix)
-		}
 		modsUnstable := m.Unstable
 		if kind == opUpgrade {
 			modsUnstable = unstable
 		}
-		ins, err := d.modInputs(ctx, m, jars, games, modsUnstable)
+		ins, err := d.modInputs(ctx, m, jars, []string{job.to}, modsUnstable)
 		if err != nil {
 			return job, plan, nil, err
 		}
 		job.mods = mods.Build(ins[0])
 		plan.Mods, plan.Off = modUpdates(job.mods), offJars(job.mods.Off)
 		plan.Unchecked, plan.Conflicts = unchecked(ins[0], job.mods.Unchecked), job.mods.Conflicts
-		if hotfix != "" {
-			in, p := ins[0], job.mods
-			if len(ins) > 1 {
-				in, p = ins[1], mods.Build(ins[1])
-			}
-			plan.Hotfix.Missing, plan.Hotfix.Unchecked = offJars(p.Off), unchecked(in, p.Unchecked)
-		}
-	}
-	if kind == opUpdate && job.to != job.from && len(plan.Off) > 0 && !disableMissing {
-		var names []string
-		for _, o := range plan.Off {
-			names = append(names, o.Name)
-		}
-		problems = append(problems, api.Fail(http.StatusConflict, "update.hotfix_missing", strings.Join(names, ", ")))
-		plan.Off = nil
 	}
 
 	plan.JavaMajor = m.JavaMajor
@@ -169,7 +124,7 @@ func (d *daemon) planning(ctx context.Context, kind, to string, anyHotfix, unsta
 		plan.JavaHint = "sudo apt install openjdk-" + strconv.Itoa(plan.JavaMajor) + "-jre-headless"
 		problems = append(problems, api.Fail(http.StatusConflict, "update.java", strconv.Itoa(plan.JavaMajor), plan.JavaHint))
 	}
-	if kind == opUpdate && job.to == job.from && job.release == nil && job.mods.Empty() {
+	if kind == opUpdate && job.release == nil && job.mods.Empty() {
 		problems = append(problems, api.Fail(http.StatusConflict, "update.nothing"))
 	}
 
@@ -295,21 +250,21 @@ func combination(game, build string, updates []mods.Update, jars []mods.Jar) str
 	return hex.EncodeToString(sum[:])
 }
 
-// UpdatePlan is what applying the updates would do, with the hotfix found now if asked.
-func (d *daemon) UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (api.ChangePlan, error) {
-	return d.changePlan(ctx, opUpdate, "", hotfix, false, disableMissing)
+// UpdatePlan is what applying the updates would do.
+func (d *daemon) UpdatePlan(ctx context.Context) (api.ChangePlan, error) {
+	return d.changePlan(ctx, opUpdate, "", false)
 }
 
 // UpgradePlan is what changing the game to version would do.
 func (d *daemon) UpgradePlan(ctx context.Context, version string, unstable bool) (api.ChangePlan, error) {
-	return d.changePlan(ctx, opUpgrade, version, false, unstable, false)
+	return d.changePlan(ctx, opUpgrade, version, unstable)
 }
 
-func (d *daemon) changePlan(ctx context.Context, kind, to string, anyHotfix, unstable, disableMissing bool) (api.ChangePlan, error) {
+func (d *daemon) changePlan(ctx context.Context, kind, to string, unstable bool) (api.ChangePlan, error) {
 	if err := d.notChanging(); err != nil {
 		return api.ChangePlan{}, err
 	}
-	_, plan, problems, err := d.planning(ctx, kind, to, anyHotfix, unstable, disableMissing)
+	_, plan, problems, err := d.planChange(ctx, kind, to, unstable)
 	if err != nil {
 		return api.ChangePlan{}, err
 	}
@@ -330,15 +285,19 @@ const (
 // changeWork is where a change downloads, installs and sets aside, on the server disk.
 func (d *daemon) changeWork(id string) string { return filepath.Join(d.restoreWork(), "change-"+id) }
 
-// ApplyUpdates goes on if the client leaves. It changes nothing unless every check passes.
+// ApplyUpdates goes on if the client leaves. It changes nothing unless every check passes,
+// and never the game: that is for Upgrade.
 func (d *daemon) ApplyUpdates(ctx context.Context, user string, r api.ApplyRequest, on func(api.Progress)) error {
+	if r.Game != "" || r.DisableMissing {
+		return api.Fail(http.StatusBadRequest, "update.not_the_game", cmp.Or(r.Game, "VERSION"))
+	}
 	op, err := d.ops.begin(opUpdate, asker{user: user, id: r.ID})
 	if err != nil {
 		return err
 	}
 	d.settleChange() // one whose save failed
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	job, _, problems, err := d.planChange(op.ctx, opUpdate, r.Game, false, r.DisableMissing)
+	job, _, problems, err := d.planChange(op.ctx, opUpdate, "", false)
 	if err = d.checked(op, problems, err); err != nil {
 		return err
 	}
@@ -359,7 +318,7 @@ func (d *daemon) Upgrade(ctx context.Context, user string, r api.UpgradeRequest,
 	}
 	d.settleChange()
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	job, plan, problems, err := d.planChange(op.ctx, opUpgrade, r.Version, r.Unstable, false)
+	job, plan, problems, err := d.planChange(op.ctx, opUpgrade, r.Version, r.Unstable)
 	if err = d.checked(op, problems, err); err != nil {
 		return err
 	}

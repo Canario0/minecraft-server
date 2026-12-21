@@ -507,7 +507,7 @@ func planFree(ctx context.Context, c *api.Client, restore string, first bool, up
 		p, err := c.BackupPlan(ctx)
 		return p.Free, nil, err
 	case update:
-		p, err := c.UpdatePlan(ctx, false, false)
+		p, err := c.UpdatePlan(ctx)
 		return p.Free, nil, err
 	case upgrade != "":
 		p, err := c.UpgradePlan(ctx, upgrade, true) // only the room is asked; any version has one

@@ -61,7 +61,7 @@ type Backend interface {
 	DeleteServer(context.Context, api.DeleteRequest, func(api.Progress)) error // likewise
 	Updates(context.Context) (api.Updates, error)
 	CheckUpdates(context.Context) (api.Updates, error)
-	UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (api.ChangePlan, error)
+	UpdatePlan(ctx context.Context) (api.ChangePlan, error)
 	ApplyUpdates(context.Context, api.ApplyRequest, func(api.Progress)) error // likewise
 	UpgradePlan(ctx context.Context, version string, unstable bool) (api.ChangePlan, error)
 	Upgrade(context.Context, api.UpgradeRequest, func(api.Progress)) error // likewise
@@ -382,7 +382,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case updatesMsg, pickedMsg:
 		return m.updates.update(m, msg)
 	case plannedMsg:
-		return msg.p.got(m, msg)
+		msg.p.got(m, msg)
+		return nil
 	case configMsg:
 		if m.ob != nil {
 			m.ob.gotConfig(msg)

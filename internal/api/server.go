@@ -107,9 +107,9 @@ type Backend interface {
 	Updates() (Updates, error)
 	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
 	CheckUpdates(ctx context.Context, user string) (Updates, error)
-	// UpdatePlan and UpgradePlan change nothing: they say what applying the updates,
-	// with the hotfix if asked, or changing the game to version would do.
-	UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (ChangePlan, error)
+	// UpdatePlan and UpgradePlan change nothing: they say what applying the updates or
+	// changing the game to version would do.
+	UpdatePlan(ctx context.Context) (ChangePlan, error)
 	UpgradePlan(ctx context.Context, version string, unstable bool) (ChangePlan, error)
 	// ApplyUpdates calls on from its own goroutine only and goes on if ctx ends.
 	ApplyUpdates(ctx context.Context, user string, r ApplyRequest, on func(Progress)) error
@@ -631,11 +631,7 @@ func (h *handler) checkUpdates(w *response, r *request) error {
 }
 
 func (h *handler) updatePlan(w *response, r *request) error {
-	v, err := r.query()
-	if err != nil {
-		return err
-	}
-	p, err := h.b.UpdatePlan(r.Context(), v.Get("hotfix") == "1", v.Get("disable_missing") == "1")
+	p, err := h.b.UpdatePlan(r.Context())
 	return jsonOf(w, p, err)
 }
 

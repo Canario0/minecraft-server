@@ -420,10 +420,8 @@ func TestPopupsSayWhatNoBackupHas(t *testing.T) {
 			said(r)
 
 			update := api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Mods: oneMod().Found.Mods, JavaFound: true, Unsaved: unsaved}
-			hotfix := update
-			hotfix.Hotfix = &state.Hotfix{Version: "26.3.1", Missing: []state.Jar{{File: "iris.jar", Name: "Iris", Why: "no_version"}}}
 			upgrade := api.ChangePlan{Kind: "upgrade", From: "26.3", To: "26.4", Confirm: "26.4", JavaMajor: 25, JavaFound: true, Unsaved: unsaved}
-			for _, d := range []dialog{&changeDialog{plan: update}, &hotfixAsk{plan: hotfix}, &changeDialog{c: gameChange{version: "26.4"}, plan: upgrade}} {
+			for _, d := range []dialog{&changeDialog{plan: update}, &changeDialog{c: gameChange{version: "26.4"}, plan: upgrade}} {
 				r.act(func(m *model) tea.Cmd { return m.open(d) })
 				said(r)
 			}

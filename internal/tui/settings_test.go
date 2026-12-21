@@ -44,7 +44,7 @@ func exampleSettings() *settingsFake {
 	values := map[string]string{
 		"server.memory": "6G", "server.stop_timeout": "1m", "server.warn_players": "10s",
 		"backups.every": "24h", "backups.keep": "3", "backups.warn_players": "30s", "backups.stop_server": "false",
-		"updates.auto_mods": "false", "updates.auto_hotfix": "false", "updates.check_every": "12h", "updates.window": "04:00-06:00", "updates.start_timeout": "30m",
+		"updates.auto_mods": "false", "updates.check_every": "12h", "updates.window": "04:00-06:00", "updates.start_timeout": "30m",
 		"max-players": "20", "white-list": "true", "motd": "El server de Pepe", "difficulty": "easy", "gamemode": "survival",
 		"server-port": "25565", "online-mode": "true", "view-distance": "10", "simulation-distance": "10",
 		"ui.language": "auto", "ui.mouse": "true",

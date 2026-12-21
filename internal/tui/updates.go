@@ -109,23 +109,20 @@ func (s *updatesScreen) update(m *model, msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// found reports whether the last look found something to apply.
-func (s *updatesScreen) found(m *model) bool {
-	if s.u.Found == nil {
-		return false
-	}
-	_, any := present.FoundLines(m.p, s.u.Found)
-	return any
-}
-
 // buttons are the actions of the tab, in the order of Tab.
 func (s *updatesScreen) buttons(m *model) []tabButton {
 	if !m.online() || !m.st.Configured || !s.loaded && s.err == nil {
 		return nil
 	}
 	all := []tabButton{{m.p.T("tui.updates.check"), s.check}}
-	if m.st.Operation == nil && s.found(m) {
+	if m.st.Operation == nil && s.u.Found != nil && s.u.Found.Any() {
 		all = append(all, tabButton{m.p.T("tui.updates.apply"), func(m *model) tea.Cmd { return m.plan(&planning{change: &gameChange{}}) }})
+	}
+	if m.st.Operation == nil && s.u.Found != nil && s.u.Found.Hotfix != nil {
+		version := s.u.Found.Hotfix.Version
+		all = append(all, tabButton{m.p.T("tui.updates.change_to", plain(version)), func(m *model) tea.Cmd {
+			return m.plan(&planning{change: &gameChange{version: version}})
+		}})
 	}
 	if m.st.Operation == nil {
 		all = append(all, tabButton{m.p.T("tui.updates.change"), func(m *model) tea.Cmd {
@@ -308,15 +305,13 @@ func (s *updatesScreen) lines(m *model, w int) (b block) {
 type gameChange struct {
 	version  string // the game version to change to; empty for an update
 	unstable bool
-	game     string // of an update: the hotfix accepted, if any
-	disable  bool   // of an update: the mods that the hotfix lacks are turned off
 }
 
 func (c *gameChange) ask(ctx context.Context, b Backend) (api.ChangePlan, error) {
 	if c.version != "" {
 		return b.UpgradePlan(ctx, c.version, c.unstable)
 	}
-	return b.UpdatePlan(ctx, c.game != "", c.disable)
+	return b.UpdatePlan(ctx)
 }
 
 func (c *gameChange) title(m *model) string {
@@ -327,9 +322,8 @@ func (c *gameChange) title(m *model) string {
 }
 
 // gotChange becomes the window that asks for the change, or the one that says why it
-// cannot be done. A hotfix that every mod has is asked for with the rest; for one that
-// some lack, the person chooses first.
-func (p *planning) gotChange(m *model, msg plannedMsg) tea.Cmd {
+// cannot be done.
+func (p *planning) gotChange(m *model, msg plannedMsg) {
 	c, plan := p.change, msg.change
 	problems, free := plan.Problems, plan.Free
 	if msg.err != nil {
@@ -338,22 +332,11 @@ func (p *planning) gotChange(m *model, msg plannedMsg) tea.Cmd {
 			free = offer
 		}
 	}
-	// As in the command line, the hotfix is chosen before the problems: without it, an
-	// update that is only the hotfix has nothing to do.
-	switch h := plan.Hotfix; {
-	case c.version == "" && c.game == "" && h != nil && len(h.Missing) == 0:
-		if !m.popupIs(p) { // closed meanwhile: nobody asks for it any more
-			return nil
-		}
-		return m.plan(&planning{change: &gameChange{game: h.Version}})
-	case c.version == "" && c.game == "" && h != nil:
-		p.then = &hotfixAsk{plan: plan}
-	case len(problems) > 0:
+	if len(problems) > 0 {
 		p.then = &blocked{title: c.title(m), problems: problems, free: free, again: p}
-	default:
+	} else {
 		p.then = &changeDialog{c: *c, plan: plan}
 	}
-	return nil
 }
 
 // planText is what a change would do, and what it warns of. Where there is no room, what
@@ -368,30 +351,6 @@ func (m *model) planText(plan api.ChangePlan) []para {
 		text = append(text, para{mark: m.look.yellow.Render("!"), text: sentence(plain(w))})
 	}
 	return text
-}
-
-// hotfixAsk asks whether to apply the updates and wait for the mods that the hotfix lacks,
-// or to turn those off to apply it too.
-type hotfixAsk struct{ plan api.ChangePlan }
-
-func (d *hotfixAsk) next(*model) dialog { return d }
-
-func (d *hotfixAsk) sheet(m *model) sheet {
-	s := sheet{title: m.p.T("tui.update.title"), danger: true, players: true}
-	s.text = append(m.planText(d.plan), m.unsaved(d.plan.Unsaved)...)
-	s.text = append(s.text, para{}, para{text: m.p.T("tui.update.hotfix_ask", plain(d.plan.Hotfix.Version))})
-	who, known := m.whoLeaves()
-	s.text = append(s.text, spared(who)...)
-	s.id = "hotfix\x00" + known
-	version := d.plan.Hotfix.Version
-	s.buttons = []button{{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }}}
-	if len(d.plan.Problems) == 0 { // the rest can be applied without the hotfix
-		s.buttons = append(s.buttons, button{label: m.p.T("tui.update.wait"), danger: true, press: func(m *model) tea.Cmd { return m.apply(gameChange{}) }})
-	}
-	s.buttons = append(s.buttons, button{label: m.p.T("tui.update.disable"), press: func(m *model) tea.Cmd {
-		return m.plan(&planning{change: &gameChange{game: version, disable: true}})
-	}})
-	return s
 }
 
 // changeDialog asks before the server is updated, or its version changed. The version
@@ -428,7 +387,7 @@ func (d *changeDialog) sheet(m *model) sheet {
 	}
 	who, known := m.whoLeaves()
 	s.text = append(s.text, spared(who)...)
-	s.id = strings.Join([]string{"change", d.c.version, d.c.game, strconv.FormatBool(d.c.disable), known}, "\x00")
+	s.id = strings.Join([]string{"change", d.c.version, known}, "\x00")
 	yes := m.p.T("tui.update.yes")
 	if upgrade {
 		want := plan.Confirm
@@ -445,16 +404,16 @@ func (d *changeDialog) sheet(m *model) sheet {
 			if upgrade {
 				return m.upgrade(d.c, s.field.typed)
 			}
-			return m.apply(d.c)
+			return m.apply()
 		}},
 	}
 	return s
 }
 
 // apply applies the updates, and follows it.
-func (m *model) apply(c gameChange) tea.Cmd {
+func (m *model) apply() tea.Cmd {
 	run, b := &opRun{kind: "update", id: api.NewID()}, m.b
-	req := api.ApplyRequest{ID: run.id, Game: c.game, DisableMissing: c.disable}
+	req := api.ApplyRequest{ID: run.id}
 	return m.runOp(run, func(ctx context.Context) error { return b.ApplyUpdates(ctx, req, run.on) })
 }
 

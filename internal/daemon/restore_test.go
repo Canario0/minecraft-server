@@ -870,7 +870,7 @@ func TestRestoredWithoutABackupDoesNotStart(t *testing.T) {
 		if !slices.Equal(restore, want) || !slices.Equal(remove, want) {
 			t.Errorf("the plans say %q and %q, want %q", restore, remove, want)
 		}
-		update, err := r.UpdatePlan(t.Context(), false, false)
+		update, err := r.UpdatePlan(t.Context())
 		must(t, err)
 		upgrade, err := r.UpgradePlan(t.Context(), "26.2", false)
 		must(t, err)

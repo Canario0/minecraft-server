@@ -24,7 +24,7 @@ const (
 	opReload  = "reload" // a handoff; not in the history
 	opBackup  = "backup"
 	opRestore = "restore"
-	opUpdate  = "update"  // of the mods, the loader or to a hotfix
+	opUpdate  = "update"  // of the mods and the loader
 	opUpgrade = "upgrade" // to another version of the game
 )
 

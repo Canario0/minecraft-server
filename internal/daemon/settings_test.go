@@ -212,7 +212,7 @@ func TestSettingsWithoutServer(t *testing.T) {
 	m.writeConfig(commented)
 	r := m.boot()
 	s := r.settings()
-	if s.Properties != "" || len(s.Items) != 15 || values(s)["ui.language"] != "en" {
+	if s.Properties != "" || len(s.Items) != 14 || values(s)["ui.language"] != "en" {
 		t.Errorf("%+v", s)
 	}
 	wantKey(t, r.set("max-players", "10"), "daemon.not_configured")
@@ -995,19 +995,43 @@ func TestBackupsDirIsSetAndRead(t *testing.T) {
 
 func TestRetiredSettingIsSaid(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
-	m.install()
-	m.writeConfig("[backups]\nkeep_automatic = 5\n")
-	r := m.boot()
-	want := i18n.Message{Key: "config.retired_setting", Args: []string{"backups.keep_automatic", m.p.Config, "backups.keep"}}
-	if w := r.status().Warnings; !slices.ContainsFunc(w, func(got i18n.Message) bool {
-		return got.Key == want.Key && slices.Equal(got.Args, want.Args)
-	}) {
-		t.Errorf("warnings %v", w)
-	}
-	for lang, text := range map[string]string{"en": "is now backups.keep", "es": "ahora es backups.keep"} {
-		if got := i18n.New(lang).M(want); !strings.HasSuffix(got, text) {
-			t.Errorf("%s: %s", lang, got)
+	for _, tt := range []struct{ file, key, now string }{
+		{"[backups]\nkeep_automatic = 5\n", "backups.keep_automatic", "backups.keep"},
+		{"[updates]\nauto_hotfix = true\n", "updates.auto_hotfix", "mcsctl upgrade VERSION"},
+		{"[updates]\nauto_hotfix = false\n", "updates.auto_hotfix", "mcsctl upgrade VERSION"},
+	} {
+		m := newMachine(t)
+		m.install()
+		m.writeConfig(tt.file)
+		r := m.boot()
+		want := i18n.Message{Key: "config.retired_setting", Args: []string{tt.key, m.p.Config, tt.now}}
+		said := 0
+		for _, got := range r.status().Warnings {
+			if sameMessage(got, want) {
+				said++
+			}
+		}
+		if said != 1 {
+			t.Errorf("%s: warnings %v", tt.key, r.status().Warnings)
+		}
+		r.d.settings.get().Reload()
+		if n := strings.Count(m.logged(), tt.key); n != 1 {
+			t.Errorf("%s is %d times in the log:\n%s", tt.key, n, m.logged())
+		}
+		for lang, text := range map[string]string{"en": "; use " + tt.now + " instead", "es": "; usa " + tt.now} {
+			if got := i18n.New(lang).M(want); !strings.HasSuffix(got, text) {
+				t.Errorf("%s: %s", lang, got)
+			}
+		}
+		all, err := r.Settings(t.Context())
+		must(t, err)
+		if slices.ContainsFunc(all.Items, func(s api.Setting) bool { return s.Key == tt.key }) {
+			t.Errorf("%s is shown", tt.key)
+		}
+		err = r.set(tt.key, "true")
+		wantCode(t, err, 400, "config.retired")
+		if got := api.Messages(err)[0].Args; !slices.Equal(got, []string{tt.key, tt.now}) {
+			t.Errorf("setting it says %q", got)
 		}
 	}
 }

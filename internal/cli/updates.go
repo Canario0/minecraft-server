@@ -2,9 +2,7 @@ package cli
 
 import (
 	"context"
-	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -91,6 +89,9 @@ func (a *app) foundLines(f *state.Found) bool {
 	for _, l := range lines {
 		a.line("  " + l)
 	}
+	if f.Hotfix != nil {
+		a.line("    " + a.text.T("cli.update_hotfix_how", f.Hotfix.Version))
+	}
 	return any
 }
 
@@ -106,15 +107,12 @@ func (a *app) showPlan(p api.ChangePlan) {
 }
 
 func (a *app) updatesApply() *cobra.Command {
-	var yes, disableMissing, now bool
+	var yes, now bool
 	cmd := &cobra.Command{
 		Use: "apply", Short: a.text.T("cli.updates_apply"), Long: a.text.T("cli.updates_apply_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, r := cmd.Context(), api.ApplyRequest{ID: api.NewID(), Now: now}
-			ask := func(c *api.Client) (err error) {
-				r.Game, r.DisableMissing, err = a.planUpdate(ctx, c, yes, disableMissing)
-				return err
-			}
+			ask := func(c *api.Client) error { return a.planUpdate(ctx, c, yes) }
 			_, err := a.perform(ctx, r.ID, "", freeUpdate, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 				return c.ApplyUpdates(ctx, r, on)
 			})
@@ -122,75 +120,25 @@ func (a *app) updatesApply() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
-	cmd.Flags().BoolVar(&disableMissing, "disable-missing", false, a.text.T("cli.flag.disable_missing"))
 	cmd.Flags().BoolVar(&now, "now", false, a.text.T("cli.flag.now"))
 	return cmd
 }
 
-// planUpdate shows what applying the updates would do and gets the agreement of the
-// person. It returns the hotfix to apply, if any, and whether the mods that lack it are
-// turned off. The game version only changes with a hotfix that nothing lacks, or that
-// the person turns the mods off for.
-func (a *app) planUpdate(ctx context.Context, c *api.Client, yes, disableMissing bool) (game string, disable bool, err error) {
-	plan, err := c.UpdatePlan(ctx, false, false)
+// planUpdate shows what applying the updates would do and gets the agreement of the person.
+func (a *app) planUpdate(ctx context.Context, c *api.Client, yes bool) error {
+	plan, err := c.UpdatePlan(ctx)
 	if err != nil {
-		return "", false, err
-	}
-	shown, agreed := false, false
-	if h := plan.Hotfix; h != nil {
-		switch {
-		case len(h.Missing) == 0 || disableMissing:
-			game, disable = h.Version, disableMissing
-		case !yes && a.terminal():
-			a.showPlan(plan)
-			a.sayUnsaved(plan.Unsaved)
-			shown = true
-			switch a.hotfixChoice() {
-			case "disable":
-				game, disable, agreed = h.Version, true, true
-			case "wait":
-				agreed = true
-			default:
-				return "", false, fail("cli.nothing_updated")
-			}
-		}
-		if game != "" {
-			if plan, err = c.UpdatePlan(ctx, true, disable); err != nil {
-				return "", false, err
-			}
-		}
+		return err
 	}
 	if len(plan.Problems) > 0 {
-		return "", false, a.refuse(plan.Problems, plan.Free, freeUpdate)
+		return a.refuse(plan.Problems, plan.Free, freeUpdate)
 	}
-	if !shown || game != "" {
-		a.showPlan(plan)
-		a.sayUnsaved(plan.Unsaved)
-	}
-	if agreed {
-		return game, disable, nil
-	}
+	a.showPlan(plan)
+	a.sayUnsaved(plan.Unsaved)
 	if plan.Players != nil && !yes && a.terminal() {
 		a.line(present.Connected(a.text, plan.Players))
 	}
-	ask := "cli.update_ask"
-	if game != "" {
-		ask = "cli.update_ask_game"
-	}
-	return game, disable, a.agreed(yes, "cli.nothing_updated", ask)
-}
-
-// hotfixChoice asks whether to wait for the mods that lack the hotfix, or to turn them
-// off to apply it. Anything else is no.
-func (a *app) hotfixChoice() string {
-	answer := strings.ToLower(a.ask("cli.update_hotfix_ask"))
-	switch {
-	case answer != "" && slices.Contains(strings.Fields(a.text.T("cli.update_wait_words")), answer):
-		return "wait"
-	case answer != "" && slices.Contains(strings.Fields(a.text.T("cli.update_disable_words")), answer):
-		return "disable"
-	}
-	return ""
+	return a.agreed(yes, "cli.nothing_updated", "cli.update_ask")
 }
 
 func (a *app) upgrade() *cobra.Command {

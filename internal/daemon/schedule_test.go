@@ -18,6 +18,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -790,34 +791,67 @@ func (r *running) beforeChanges() int {
 	return n
 }
 
-// The game never changes by itself to another X.Y, and to the hotfix only when asked.
-func TestAutoNeverChangesTheGameUnlessHotfix(t *testing.T) {
+// Neither the updates by themselves nor those asked for change the game, with any loader,
+// although a hotfix and a newer version are out: only its build changes. The setting that
+// once applied a hotfix does nothing.
+func TestUpdatesNeverChangeTheGame(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		settings, game, lithium string
-	}{
-		{"auto_mods = true\n", "26.3", "LiTh0002.jar"},
-		{"auto_hotfix = true\n", "26.3.1", "LiTh0003.jar"},
+	for _, tt := range []struct{ loader, from, to string }{
+		{"fabric", "0.20.1", "0.20.2"},
+		{"paper", "277", "278"},
+		{"vanilla", "", ""},
 	} {
-		t.Run(tt.game, func(t *testing.T) {
+		t.Run(tt.loader, func(t *testing.T) {
 			t.Parallel()
-			m, _, l, _ := autoMachine(t, tt.settings+wholeDay, nil, lithium1, lithium2, lithium3)
+			m := newMachine(t)
+			m.modrinth()
+			m.o.findJava = onlyJava25
+			_, l := m.scheduled()
+			m.writeConfig("[ui]\nlanguage = \"en\"\n[updates]\nauto_mods = true\nauto_hotfix = true\n" + wholeDay)
+			m.installWith(tt.loader)
+			m.lastAutomatic(m.o.now())
+			before := m.manifest()
+			if before.LoaderVersion != tt.from {
+				t.Fatalf("installed %+v", before)
+			}
+			m.down.newLoader.Store(true)
 			m.down.offer("26.4", "26.3.1")
-			m.world("a")
-			if tt.game != "26.3" {
-				m.fakeGame(tt.game)
-			}
 			r := m.running()
-			r.wantMods(m, tt.lithium)
+			eventually(t, "the updates", func() bool {
+				u := r.d.state.Get().Updates
+				return m.manifest().LoaderVersion == tt.to && u.Found != nil && u.Found.Loader == nil && r.status().Operation == nil
+			})
 			l.wait()
-			l.wait()
-			if man := m.manifest(); man.GameVersion != tt.game {
-				t.Errorf("game %s, want %s", man.GameVersion, tt.game)
+			_, err := r.apply(api.ApplyRequest{})
+			wantKey(t, err, "update.nothing")
+			if man := m.manifest(); man.GameVersion != "26.3" || man.GameJarSHA1 != before.GameJarSHA1 {
+				t.Errorf("manifest %+v, was %+v", man, before)
 			}
-			if r.beforeChanges() != 1 {
-				t.Errorf("%d changes", r.beforeChanges())
+			if h := r.d.state.Get().Updates.Found.Hotfix; h == nil || h.Version != "26.3.1" {
+				t.Errorf("the hotfix found is %+v", h)
 			}
+			must(t, instance.Check(m.p.ServerDir))
 		})
+	}
+}
+
+// What a version that applied hotfixes held one for says nothing of the mods: they are
+// applied, and the hotfix that it had found is still said.
+func TestHeldHotfixOfBefore(t *testing.T) {
+	t.Parallel()
+	m, _, _, _ := autoMachine(t, "auto_mods = true\nauto_hotfix = true\n"+wholeDay, nil, lithium1, lithium2)
+	now := m.o.now().UTC().Format(time.RFC3339)
+	must(t, os.WriteFile(statePath(m.p), []byte(`{"schema": 1, "last_automatic": "`+now+`", "updates": {"checked": "`+now+`",
+		"found": {"game": "26.3", "hotfix": {"version": "26.3.1", "missing": [{"file": "a.jar", "name": "A", "why": "no_version"}]},
+			"mods": [{"file": "lithium.jar", "project": "gvQqBUqZ", "name": "Lithium", "from": "0.14.0", "to": "0.15.0"}]},
+		"held": {"at": "`+now+`", "reason": [{"key": "update.held.missing", "args": ["A"]}]}, "failed": ["x"]}}`), 0o640))
+	r := m.boot()
+	if b := r.status().Updates; b == nil || b.Hotfix != "26.3.1" {
+		t.Errorf("status says %+v", b)
+	}
+	r.wantMods(m, "LiTh0002.jar")
+	if got := m.manifest().GameVersion; got != "26.3" {
+		t.Errorf("game %s", got)
 	}
 }
 
@@ -892,46 +926,6 @@ func TestAutoHeldByANewDependency(t *testing.T) {
 	l.wait()
 	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar", "lithium.jar"}) || r.beforeChanges() != 0 {
 		t.Errorf("mods %q", got)
-	}
-}
-
-func TestAutoHeldByMissingMods(t *testing.T) {
-	t.Parallel()
-	m, _, l, s := autoMachine(t, "auto_hotfix = true\n"+wholeDay, map[string][]byte{"easyauth.jar": easyauth1.Jar},
-		lithium1, lithium3, easyauth1)
-	m.down.offer("26.3.1")
-	m.world("a")
-	m.fakeGame("26.3.1")
-	r := m.running()
-	r.wantHeld("update.held.missing", "EasyAuth")
-	l.wait()
-	if got := m.manifest().GameVersion; got != "26.3" || r.beforeChanges() != 0 {
-		t.Fatalf("game %s", got)
-	}
-	easyauth3 := modVersion("EaSy0003", "aZj58GfX", "EasyAuth", "3.0.0", 3, "26.3.1")
-	s.Set(lithium1, lithium3, easyauth1, easyauth3)
-	_, err := r.CheckUpdates(t.Context())
-	must(t, err)
-	r.wantMods(m, "EaSy0003.jar", "LiTh0003.jar")
-	if got := m.manifest().GameVersion; got != "26.3.1" {
-		t.Errorf("game %s", got)
-	}
-}
-
-func TestUncheckedDoNotHoldTheHotfix(t *testing.T) {
-	t.Parallel()
-	m, _, _, _ := autoMachine(t, "auto_hotfix = true\n"+wholeDay, map[string][]byte{"own.jar": modrinthtest.FabricJar("own", "1")},
-		lithium1, lithium3)
-	m.down.offer("26.3.1")
-	m.world("a")
-	m.fakeGame("26.3.1")
-	r := m.running()
-	r.wantMods(m, "LiTh0003.jar", "own.jar")
-	if got := m.manifest().GameVersion; got != "26.3.1" {
-		t.Errorf("game %s", got)
-	}
-	if logged := m.logged(); !strings.Contains(logged, "own") || !strings.Contains(logged, "cannot be checked") {
-		t.Errorf("log:\n%s", logged)
 	}
 }
 

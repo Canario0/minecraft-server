@@ -503,8 +503,8 @@ func TestWhatNoBackupHasIsSaid(t *testing.T) {
 	b.restorePlan.Unsaved, b.deletePlan.Unsaved = unsaved, unsaved
 	up, _ := upgrading()
 	b.status = up.status
-	b.updatePlan = func(hotfix, disable bool) api.ChangePlan {
-		p := planning(easyAuth).updatePlan(hotfix, disable)
+	b.updatePlan = func() api.ChangePlan {
+		p := planning().updatePlan()
 		p.Unsaved = unsaved
 		return p
 	}
@@ -522,7 +522,7 @@ func TestWhatNoBackupHasIsSaid(t *testing.T) {
 		want := header + "  /srv/.mcsctl/restore-A-old (" + when(madeAt) + ")\n  /srv/.mcsctl/restore-B-old\n"
 		restore := []string{"backup", "restore", id, "--yes", "--confirm", "26.2"}
 		for _, args := range [][]string{restore, append(slices.Clone(restore), "--backup-first"), {"delete-server", "--confirm", "confirm"},
-			{"updates", "apply", "--yes"}, {"updates", "apply", "--yes", "--disable-missing"}, {"upgrade", "26.3", "--confirm", "26.3"}} {
+			{"updates", "apply", "--yes"}, {"upgrade", "26.3", "--confirm", "26.3"}} {
 			if code, out, errOut := call(args...); code != 0 || strings.Count(out, want) != 1 {
 				t.Errorf("%v: %d %q %q", args, code, out, errOut)
 			}
@@ -535,7 +535,7 @@ func TestWhatNoBackupHasIsSaid(t *testing.T) {
 		before, after string // of what is said
 	}{
 		{"confirm\n", []string{"delete-server"}, "This deletes the server in", "To delete it"},
-		{"w\n", []string{"updates", "apply"}, "Lithium", "wait for them (w)"},
+		{"y\n", []string{"updates", "apply"}, "Lithium", "Apply the updates?"},
 		{"26.3\n", []string{"upgrade", "26.3"}, "game 26.2 → 26.3", "type its version"},
 	} {
 		code, out, _ := typing(tt.typed, tt.args...)
@@ -693,7 +693,7 @@ func TestDeleteBackupShowsWhatGoes(t *testing.T) {
 func TestBackupFreeForAChange(t *testing.T) {
 	offer := &api.FreeOffer{IDs: []string{backupID(4), backupID(2)}, Bytes: 20 << 20}
 	b := listing(5)
-	b.updatePlan = func(bool, bool) api.ChangePlan { return api.ChangePlan{Free: offer} }
+	b.updatePlan = func() api.ChangePlan { return api.ChangePlan{Free: offer} }
 	b.upgradePlan = func(string, bool) api.ChangePlan { return api.ChangePlan{Free: offer} }
 	serve(t, place(t), b)
 	want := []string{backupID(4), backupID(2)}

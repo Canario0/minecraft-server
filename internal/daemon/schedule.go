@@ -179,26 +179,18 @@ const (
 	heldNoCount   = "update.held.no_count"
 )
 
-// applyDue is now inside the window, when the owner's switches have something found
-// for them and nothing but the players holds it.
+// applyDue is now inside the window, when the owner wants the updates found applied and
+// nothing but the players holds them.
 func applyDue(now time.Time, st state.State, c config.Config) (time.Time, bool) {
 	u, f, h := c.Updates, st.Updates.Found, st.Updates.Held
 	if f == nil || h != nil && !forPlayers(h.Reason) || !config.InWindow(u.Window, now) {
 		return time.Time{}, false
 	}
-	if f.Hotfix != nil && u.AutoHotfix || modsFound(c, f) {
-		return now, true
-	}
-	return time.Time{}, false
+	return now, u.AutoMods && f.Any()
 }
 
 func forPlayers(why []i18n.Message) bool {
 	return len(why) > 0 && (why[0].Key == heldByPlayers || why[0].Key == heldNoCount)
-}
-
-// modsFound reports whether f has updates for the mods or the loader that c applies.
-func modsFound(c config.Config, f *state.Found) bool {
-	return c.Updates.AutoMods && (len(f.Mods) > 0 || f.Loader != nil)
 }
 
 func (d *daemon) applyTask() task {
@@ -224,36 +216,21 @@ func (d *daemon) autoApply(ctx context.Context) error {
 	op.auto = true
 	d.settleChange()
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	c, f := d.settings.current(), d.state.Get().Updates.Found
-	if f == nil {
+	if f := d.state.Get().Updates.Found; f == nil || !f.Any() || !d.settings.current().Updates.AutoMods {
 		d.ops.end(op)
 		return nil
 	}
-	var why []i18n.Message
-	game := ""
-	if h := f.Hotfix; h != nil && c.Updates.AutoHotfix {
-		if len(h.Missing) > 0 {
-			why = append(why, i18n.Message{Key: "update.held.missing", Args: []string{jarNames(h.Missing)}})
-		} else {
-			game = h.Version
-		}
-	}
-	if game == "" && !modsFound(c, f) {
-		d.ops.end(op)
-		d.hold(forgotten, why...)
-		return nil
-	}
-	job, plan, problems, err := d.planChange(op.ctx, opUpdate, game, false, false)
+	job, plan, problems, err := d.planChange(op.ctx, opUpdate, "", false)
 	if err != nil && ctx.Err() != nil {
 		d.ops.end(op)
 		return err // the service ends: it is still due when it starts again
 	}
 	if reasons := heldBy(plan, append(problems, cause(op, err))); len(reasons) > 0 {
 		d.ops.end(op)
-		d.hold(forgotten, append(why, reasons...)...)
+		d.hold(forgotten, reasons...)
 		return nil
 	}
-	d.log.Printf("applying the updates by itself, to the game %s", logs.Sanitize(job.to))
+	d.log.Print("applying the updates by itself")
 	err = d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
 		if names := jarNames(plan.Unchecked); names != "" {
 			warn(emit, i18n.Message{Key: "update.unchecked", Args: []string{names}})
@@ -308,8 +285,6 @@ func heldBy(plan api.ChangePlan, problems []error) []i18n.Message {
 			msgs = []i18n.Message{{Key: "api.internal"}}
 		}
 		switch msgs[0].Key {
-		case "update.hotfix_missing":
-			add("update.held.missing", msgs[0].Args)
 		case "update.no_space":
 			out = append(out, i18n.Message{Key: "update.held.room"})
 		default:

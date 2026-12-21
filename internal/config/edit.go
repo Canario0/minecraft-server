@@ -44,7 +44,6 @@ var settings = map[string]setting{
 	"backups.stop_server":   {kind: kBool},
 	"backups.dir":           {kind: kString},
 	"updates.auto_mods":     {kind: kBool},
-	"updates.auto_hotfix":   {kind: kBool},
 	"updates.check_every":   {kind: kDuration}, // 0 turns the search off
 	"updates.window":        {kind: kString},
 	"updates.start_timeout": {kind: kDuration},

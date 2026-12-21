@@ -353,14 +353,13 @@ type BackupRequest struct {
 
 // Updates is what the last look for updates found, and how they are applied.
 type Updates struct {
-	Found      *state.Found   `json:"found,omitempty"`
-	Checked    time.Time      `json:"checked,omitzero"`
-	Next       time.Time      `json:"next,omitzero"`
-	AutoMods   bool           `json:"auto_mods"`
-	AutoHotfix bool           `json:"auto_hotfix"`
-	Window     string         `json:"window"`
-	Problem    []i18n.Message `json:"problem,omitempty"` // the last look failed
-	Held       []i18n.Message `json:"held,omitempty"`    // why the automatic apply waits
+	Found    *state.Found   `json:"found,omitempty"`
+	Checked  time.Time      `json:"checked,omitzero"`
+	Next     time.Time      `json:"next,omitzero"`
+	AutoMods bool           `json:"auto_mods"`
+	Window   string         `json:"window"`
+	Problem  []i18n.Message `json:"problem,omitempty"` // the last look failed
+	Held     []i18n.Message `json:"held,omitempty"`    // why the automatic apply waits
 }
 
 // ChangePlan is what an update or a change of the game version would do, checked
@@ -377,7 +376,6 @@ type ChangePlan struct {
 	Unchecked  []state.Jar       `json:"unchecked,omitempty"` // jars that stay as they are
 	Conflicts  []string          `json:"conflicts,omitempty"` // installed mods that a new version says it breaks
 	Cut        bool              `json:"cut,omitempty"`       // a folder had more jars than were looked at
-	Hotfix     *state.Hotfix     `json:"hotfix,omitempty"`    // update only: what ApplyRequest.Game may name
 	Down       bool              `json:"down,omitempty"`      // to an older game version, or from one not listed
 	Unstable   bool              `json:"unstable,omitempty"`
 	// FailedBefore is when the same game, loader and mods did not start before.
@@ -464,12 +462,13 @@ type RestoreRequest struct {
 	BackupFirst bool `json:"backup_first,omitempty"`
 }
 
-// ApplyRequest applies the updates found: mods, loader and, if Game names it, the hotfix.
+// ApplyRequest applies the updates found of the mods and the loader. Game and DisableMissing
+// are what older clients send to change the game too, which is refused.
 type ApplyRequest struct {
-	ID             string `json:"id,omitempty"`              // of the operation, as StopOptions.ID
-	Game           string `json:"game,omitempty"`            // the hotfix accepted; empty: none
-	DisableMissing bool   `json:"disable_missing,omitempty"` // turn off the mods that the hotfix lacks
-	Now            bool   `json:"now,omitempty"`             // as StopOptions.Now
+	ID             string `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Game           string `json:"game,omitempty"`
+	DisableMissing bool   `json:"disable_missing,omitempty"`
+	Now            bool   `json:"now,omitempty"` // as StopOptions.Now
 }
 
 // UpgradeRequest changes the game to Version, which Confirm must repeat as typed.
