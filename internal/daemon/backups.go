@@ -241,16 +241,7 @@ func (d *daemon) room(key, dir string, size int64, store *backup.Store, protect 
 		}
 		return nil, e
 	}
-	return &roomGuard{check: func() error {
-		free, _, err := d.freeSpace(dir)
-		if err != nil {
-			return cannotUse(dir, err)
-		}
-		if free < reserve {
-			return &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
-		}
-		return nil
-	}}, nil
+	return &roomGuard{space: d.freeSpace, key: key, dir: dir, reserve: reserve, size: size, most: size}, nil
 }
 
 // plainLow is err, or the lowSpace in it: that is no failure to write.
@@ -261,10 +252,38 @@ func plainLow(err error) error {
 	return err
 }
 
-// roomGuard runs check every backup.Margin bytes written through any of its writers.
+// roomGuard stops what is written through its writers before it uses the disk's reserve.
 type roomGuard struct {
-	check func() error
-	n     int64
+	space     func(dir string) (free, total uint64, err error)
+	key, dir  string
+	reserve   uint64
+	size      int64 // counted on, maybe an estimate
+	most      int64 // what it may need at most, said if size was too low
+	written   int64
+	unchecked int64 // written since the last check
+}
+
+// guardEvery is how much is written between two looks at the free space.
+const guardEvery = 4 << 20
+
+// outgrown reports whether more was written than counted on.
+func (g *roomGuard) outgrown() bool { return g.written > g.size }
+
+// check fails unless guardEvery more bytes leave the reserve free. What was written counts
+// as free in the message: it is removed.
+func (g *roomGuard) check() error {
+	free, _, err := g.space(g.dir)
+	if err != nil {
+		return cannotUse(g.dir, err)
+	}
+	if free >= g.reserve+guardEvery {
+		return nil
+	}
+	size := g.size
+	if g.outgrown() {
+		size = max(g.most, g.written)
+	}
+	return &lowSpace{key: g.key, dir: g.dir, need: uint64(size) + backup.Margin + g.reserve, have: free + uint64(g.written), reserved: g.reserve}
 }
 
 func (g *roomGuard) wrap(w io.Writer) io.Writer { return guarded{w, g} }
@@ -275,12 +294,14 @@ type guarded struct {
 }
 
 func (w guarded) Write(p []byte) (int, error) {
-	n, err := w.w.Write(p)
-	before := w.g.n
-	w.g.n += int64(n)
-	if err == nil && w.g.n/backup.Margin != before/backup.Margin {
-		err = w.g.check()
+	if w.g.unchecked += int64(len(p)); w.g.unchecked > guardEvery {
+		if err := w.g.check(); err != nil {
+			return 0, err
+		}
+		w.g.unchecked = int64(len(p))
 	}
+	n, err := w.w.Write(p)
+	w.g.written += int64(n)
 	return n, err
 }
 
@@ -299,8 +320,11 @@ type backupPlan struct {
 	store backup.Store
 	src   backup.Source
 	info  backup.Info
-	size  int64
 	guard *roomGuard
+
+	content int64  // what it copies, and what extracting it writes
+	archive int64  // the estimate of its file
+	from    string // the backup that the estimate comes from
 }
 
 // planBackup checks that a backup can be made now; the room it offers to free never has protect.
@@ -322,10 +346,16 @@ func (d *daemon) planBackup(ctx context.Context, protect ...string) (backupPlan,
 		Loader: m.Loader, GameVersion: m.GameVersion, LoaderVersion: m.LoaderVersion, World: world,
 		NoWorld: errors.Is(err, fs.ErrNotExist), Mods: jars(d.p.ServerDir), Version: d.version,
 	}}
-	if p.size, err = backup.Measure(ctx, p.src); err != nil {
+	if p.content, err = backup.Measure(ctx, p.src); err != nil {
 		return backupPlan{}, err
 	}
-	p.guard, err = d.room("backup.no_space", store.Dir, p.size, &store, protect...)
+	p.archive, p.from = store.ArchiveSize(p.content)
+	if low := d.lowEstimate.Load(); low != nil && *low == p.from {
+		p.archive = p.content
+	}
+	if p.guard, err = d.room("backup.no_space", store.Dir, p.archive, &store, protect...); err == nil {
+		p.guard.most = p.content
+	}
 	return p, err
 }
 
@@ -392,7 +422,7 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 			return backup.Info{}, err
 		}
 	}
-	d.ops.progress(op, api.StepCopying, 0, p.size)
+	d.ops.progress(op, api.StepCopying, 0, p.content)
 	step("daemon.backup.copying")
 	now := d.o.now()
 	info := p.info
@@ -413,7 +443,11 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 		},
 	})
 	if err != nil {
-		return backup.Info{}, plainLow(err)
+		err = plainLow(err)
+		if _, low := errors.AsType[*lowSpace](err); low && p.guard.outgrown() {
+			d.lowEstimate.Store(&p.from)
+		}
+		return backup.Info{}, err
 	}
 	d.storeMu.Lock() // so that a look that began before does not overwrite it
 	d.noteLast(p.store.Dir, brief(made))

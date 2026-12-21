@@ -452,7 +452,7 @@ func TestNoSpaceDoesNotStart(t *testing.T) {
 	if have, ok := i18n.SizeOf(msg.Args[2]); !ok || have != 10 || msg.Args[0] != m.backupsDir() {
 		t.Errorf("%q", msg.Args)
 	}
-	if need, ok := i18n.SizeOf(msg.Args[1]); !ok || need < backup.Margin+10<<30 {
+	if need, ok := i18n.SizeOf(msg.Args[1]); !ok || need < backup.Margin+5<<30 {
 		t.Errorf("it needs %d", need)
 	}
 	if got := m.saves(); len(got) != 0 {
@@ -523,7 +523,7 @@ func TestKeepsTheReserve(t *testing.T) {
 	for _, tt := range []struct {
 		disk, reserve uint64
 	}{
-		{100 << 30, 10 << 30}, {10 << 30, 2 << 30},
+		{100 << 30, 5 << 30}, {10 << 30, 1 << 30},
 	} {
 		total.Store(tt.disk)
 		free.Store(copied + tt.reserve - 1<<30)

@@ -225,6 +225,9 @@ type daemon struct {
 	cleaned   chan struct{} // closed once no leftover of a backup can be taken for one being written
 	// backupWait is when an automatic backup may be tried again, when the state could not be saved.
 	backupWait atomic.Pointer[time.Time]
+	// lowEstimate is the backup whose ratio was too low for the next one: until there is a
+	// newer one, the whole size counts.
+	lowEstimate atomic.Pointer[string]
 
 	checkMu   sync.Mutex    // one look for updates at a time
 	forgotten atomic.Uint64 // how many times what was found has been forgotten

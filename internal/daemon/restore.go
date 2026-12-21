@@ -190,7 +190,7 @@ func (d *daemon) restoreRoom(ctx context.Context, job *restoreJob, first bool) (
 	if sameDisk(job.store.Dir, d.p.ServerDir) {
 		offer = &job.store
 		if job.first {
-			need += job.before.size + backup.Margin
+			need += job.before.archive + backup.Margin
 		}
 	}
 	job.guard, err = d.room("backup.no_space_restore", d.p.ServerDir, need, offer, id)

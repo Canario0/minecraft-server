@@ -133,10 +133,13 @@ deleted. A backup of another game version or loader changes the game, so it asks
 version typed: `--confirm VERSION`, or in a terminal; `--yes` is not enough. After a power
 cut, the service finishes or cleans up the restore when it starts.
 
-A backup never fills the disk: it needs the size of the server, 64 MiB and a reserve of
-10% of the disk (at least 2 GiB) free in the backups folder. A restore needs the
-size of what it extracts, and the same margin and reserve, on the disk of the server; with
-`--backup-first`, also the room of that backup. If there is not enough, nothing starts and
+A backup never fills the disk: it needs the size of its file, 64 MiB and a reserve of 5% of
+the disk (at least 1 GiB) free in the backups folder. The size of the file is estimated from
+how much the last backup compressed, plus 10%; the first one counts the whole size of the
+server. If a backup grows past that and reaches the reserve, it stops, its file is removed,
+and the next one counts the whole size. A restore needs the size of what it extracts, and
+the same margin and reserve, on the disk of the server; with `--backup-first`, also the room
+of that backup. If there is not enough, nothing starts and
 the message says how much is missing. If deleting old temporary backups would be enough,
 the message gives the command that frees them for that action
 (`mcsctl backup free --restore ID`, with `--backup-first` if the restore has it,

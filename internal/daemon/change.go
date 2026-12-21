@@ -203,18 +203,18 @@ func staying(jars []mods.Jar, p mods.Plan) []mods.Jar {
 	return out
 }
 
-// changeRoom plans the backup before, and checks the room for a rollback: its extraction
-// and the downloads on the server disk, and the backup too if both are on one disk. Old
+// changeRoom plans the backup before, and checks the room for a rollback: its whole content
+// and the downloads on the server disk, and its archive too if both are on one disk. Old
 // backups that would make room are offered.
 func (d *daemon) changeRoom(ctx context.Context, job *changeJob) error {
 	var err error
 	if job.before, err = d.planBackup(ctx); err != nil {
 		return err
 	}
-	dir, need := d.p.ServerDir, job.before.size+job.downloads
+	dir, need := d.p.ServerDir, job.before.content+job.downloads
 	var offer *backup.Store
 	if store := job.before.store; sameDisk(store.Dir, d.p.ServerDir) {
-		dir, need, offer = store.Dir, need+job.before.size+backup.Margin, &store
+		dir, need, offer = store.Dir, need+job.before.archive+backup.Margin, &store
 	}
 	job.guard, err = d.room("update.no_space", dir, need, offer)
 	return err
@@ -416,6 +416,10 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	again := func(err error) (api.Progress, error) { forget(); return d.relaunch(op, running, err) }
 	before, err := d.copyBackup(op, job.before, backup.BeforeChange, user, emit)
 	if err != nil {
+		return again(err)
+	}
+	// Larger than its estimate, it may have taken the room of the rollback.
+	if _, err := d.room("update.no_space", d.p.ServerDir, before.Content, nil); err != nil {
 		return again(err)
 	}
 	if d.cut("change:backed-up") {
