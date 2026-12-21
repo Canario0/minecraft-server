@@ -1358,7 +1358,13 @@ func (m *machine) watchUnit(t *testing.T) func() []string {
 			done | sort -u >/tmp/e2e-seen' >/dev/null 2>&1 &
 		echo $! >/tmp/e2e-watch`)
 	return func() []string {
-		out := m.must(t, `touch /tmp/e2e-end; while kill -0 $(cat /tmp/e2e-watch) 2>/dev/null; do sleep 0.1; done; cat /tmp/e2e-seen`)
+		out := m.must(t, `touch /tmp/e2e-end
+			for i in $(seq 300); do
+				kill -0 $(cat /tmp/e2e-watch) 2>/dev/null || break
+				sleep 0.1
+			done
+			! kill -0 $(cat /tmp/e2e-watch) 2>/dev/null || { echo "the watch of the unit did not end in 30 s"; exit 1; }
+			cat /tmp/e2e-seen`)
 		return strings.Split(strings.TrimSpace(out), "\n")
 	}
 }

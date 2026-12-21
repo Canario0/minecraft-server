@@ -311,6 +311,9 @@ func TestUpgradeNeedsConfirm(t *testing.T) {
 		"space":         func() (int, string, string) { return call("upgrade", "26.3", "--confirm", "26.3 ") },
 		"typed space":   func() (int, string, string) { return typing("26.3 \n", "upgrade", "26.3") },
 		"typed nothing": func() (int, string, string) { return typing("\n", "upgrade", "26.3") },
+		"typed another": func() (int, string, string) { return typing("26.1\n", "upgrade", "26.3") },
+		"typed y":       func() (int, string, string) { return typing("y\n", "upgrade", "26.3") },
+		"given another": func() (int, string, string) { return typing("26.3\n", "upgrade", "26.3", "--confirm", "26.1") },
 		"yes":           func() (int, string, string) { return call("upgrade", "26.3", "--yes") },
 	}
 	for name, run := range cases {

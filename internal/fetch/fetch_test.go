@@ -55,7 +55,7 @@ func TestAClosedPortIsSaidInTheWordsOfThePerson(t *testing.T) {
 	_, err = (&Client{Version: "test"}).Bytes(context.Background(), raw, 1024)
 	m := saysNoSystemText(t, err, raw)
 	if m.Key != "fetch.fetch_failed" || len(m.Args) != 2 || m.Args[1] != "os.refused" {
-		t.Errorf("got %+v, want loader.fetch_failed with os.refused", m)
+		t.Errorf("got %+v, want fetch.fetch_failed with os.refused", m)
 	}
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Errorf("the error does not keep its cause for the log: %v", err)
