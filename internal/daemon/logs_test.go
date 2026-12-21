@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -279,12 +280,12 @@ func TestShutdownWaitsForFollowers(t *testing.T) {
 	m.o.drain = time.Hour
 	r := m.boot()
 	r.until("running")
-	var n int
+	var n atomic.Int64
 	var last string
 	first, ended := make(chan struct{}), make(chan error, 1)
 	go func() {
 		ended <- r.Follow(context.Background(), logs.Cursor{}, func(l logs.Line) error {
-			if n++; n == 1 {
+			if n.Add(1) == 1 {
 				close(first)
 				for end := time.Now().Add(patience); !strings.Contains(m.logged(), "shutting down") && time.Now().Before(end); {
 					time.Sleep(time.Millisecond)
@@ -295,8 +296,10 @@ func TestShutdownWaitsForFollowers(t *testing.T) {
 		})
 	}()
 	<-first
+	r.stop()
+	err := whileItGoesOn(t, "the follower", &n, ended)
 	r.shutdown()
-	if err := <-ended; err != api.ErrInterrupted || n < 20000 || !strings.HasSuffix(last, "]: Saving worlds") {
+	if n := n.Load(); err != api.ErrInterrupted || n < 20000 || !strings.HasSuffix(last, "]: Saving worlds") {
 		t.Errorf("%d lines until %q, %v", n, last, err)
 	}
 }

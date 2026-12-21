@@ -292,6 +292,7 @@ func TestUpdatesMakeRoom(t *testing.T) {
 	r.press("Delete old backups…")
 	r.opened("Delete old backups")
 	r.press("Delete")
+	r.until("the second plan", func() bool { return len(s.seenUpdates().plans) == 2 }) // the tab behind says the same
 	r.opened("Apply the updates", "Lithium 0.14.0 → 0.15.0")
 	if got := s.freedBackups(); len(got) != 1 || !slices.Equal(got[0], []string{old[0].ID}) {
 		t.Errorf("freed %v", got)

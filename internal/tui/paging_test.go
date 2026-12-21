@@ -224,12 +224,16 @@ func readRandomly(t *testing.T, rnd *rand.Rand) {
 	r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	r.keys("ctrl+end")
 	r.shows(fmt.Sprintf("line %06d.", total-1))
-	for low, end := total, time.Now().Add(patience); low > 0; {
+	for low, still := total, time.Now().Add(patience); low > 0; {
 		ns := r.numbers()
-		if len(ns) == 0 || ns[len(ns)-1] < low-1 || time.Now().After(end) {
+		if len(ns) == 0 || ns[len(ns)-1] < low-1 {
 			t.Fatalf("after %d comes %v", low, ns)
 		}
-		low = min(low, ns[0])
+		if ns[0] < low {
+			low, still = ns[0], time.Now().Add(patience)
+		} else if time.Now().After(still) {
+			t.Fatalf("it does not go above %d", low)
+		}
 		r.keys("pgup")
 		r.step() // fast on purpose: whole holds whatever has come
 		r.whole("going up")
