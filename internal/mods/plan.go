@@ -16,6 +16,10 @@ type Input struct {
 	Deps      map[string]Version // by project, for Game: required ones not installed
 	Names     map[string]string  // project → title
 	ByChange  []string           // Base() of jars that a change of the game disabled
+
+	Wants      []Want          // the changes of the owner, the later ones last; with any, the plan is only of them
+	Plugins    bool            // the jars are plugins, whose Games is the api-version
+	Downloaded map[string]Meta // by SHA512: what the new files say, once they are here
 }
 
 // Update is a jar replaced by a new version, or a new dependency.
@@ -38,9 +42,15 @@ const (
 	UnknownDependency Reason = "unknown_dependency"
 	NameTaken         Reason = "name_taken"
 	BadFile           Reason = "bad_file" // there is a version, but its file cannot be used
+	Asked             Reason = "asked"
+	OtherGame         Reason = "other_game"     // it says that it is not for the game
+	OlderVersion      Reason = "older_version"  // the version offered is lower than the installed one
+	Gone              Reason = "gone"           // the jar is not there any more
+	Changed           Reason = "changed"        // there is another jar with its name, or it has another name
+	UnknownAction     Reason = "unknown_action" // of another version of the program
 )
 
-// Off is a jar a change disables.
+// Off is a jar a change disables or deletes.
 type Off struct {
 	File, Name, Needs string
 	Why               Reason
@@ -58,11 +68,24 @@ type Plan struct {
 	Updates   []Update
 	Off       []Off
 	Unchecked []Unchecked
-	Conflicts []string // names of installed projects that a new version says it breaks
+	Conflicts []string // names of installed projects that a new version says it breaks; Broken with Wants
+
+	// What follows is only of a plan of Wants.
+	Enabled []On
+	Removed []Off
+	Waiting []Off      // jars that stay disabled and need one that the plan enables
+	Lost    []string   // names of the mods whose going takes blocks or items
+	Copies  []string   // names of the mods it touches that have more than one copy active
+	Broken  []Conflict // mods that do not go together
+	Missing []Conflict // mods that lack another; if not Certain, a jar that cannot be read may have it
+	Stale   []Want     // cannot be done, for their Reason
+	Done    []Want     // are so already
 }
 
 // Empty reports whether the plan changes no jar.
-func (p Plan) Empty() bool { return len(p.Updates) == 0 && len(p.Off) == 0 }
+func (p Plan) Empty() bool {
+	return len(p.Updates) == 0 && len(p.Off) == 0 && len(p.Enabled) == 0 && len(p.Removed) == 0
+}
 
 // item is a jar and what the plan does with it.
 type item struct {
@@ -116,8 +139,12 @@ type builder struct {
 	ownerOff map[string]string // keys of the jars the owner disabled, to their names
 }
 
-// Build plans what a change to in.Game does to each jar, without touching any.
+// Build plans what a change to in.Game does to each jar, or what in.Wants do if there
+// are any, without touching any.
 func Build(in Input) Plan {
+	if len(in.Wants) > 0 {
+		return buildWants(in)
+	}
 	b := builder{in: in, taken: map[string]bool{}, depFiles: map[string]string{}, have: map[string]bool{}, ownerOff: map[string]string{}}
 	jars := slices.SortedFunc(slices.Values(in.Jars), func(x, y Jar) int { return strings.Compare(x.File, y.File) })
 	project := func(j Jar) string { return in.Installed[j.SHA512].Project }
@@ -194,14 +221,19 @@ func (b *builder) reenable(it *item) bool {
 // newer reports whether next may replace the installed version: of the same project,
 // for the game and, unless the jar must move to another game, published later.
 func (b *builder) newer(it *item, next Version) bool {
-	_, primary := next.Primary()
-	if !primary || next.Project != it.from.Project || next.ID == it.from.ID || !slices.Contains(next.Games, b.in.Game) {
+	if !replaces(next, it.from, b.in.Game) {
 		return false
 	}
 	if b.works(it) || b.in.Same && !it.byChange {
 		return !it.from.Published.IsZero() && next.Published.After(it.from.Published)
 	}
 	return true
+}
+
+// replaces reports whether next is another version of the project of from, for game.
+func replaces(next, from Version, game string) bool {
+	_, primary := next.Primary()
+	return primary && next.Project == from.Project && next.ID != from.ID && slices.Contains(next.Games, game)
 }
 
 // claim takes the file name for it; false if another jar has it. A jar that the owner

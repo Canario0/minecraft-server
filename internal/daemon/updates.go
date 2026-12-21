@@ -252,7 +252,7 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 	byChange := d.state.Get().Updates.ByChange
 	var ins []mods.Input
 	for _, game := range games {
-		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}}
+		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}, Plugins: m.Loader == "paper"}
 		if in.Latest, err = c.Latest(ctx, hashes, m.Loader, game, unstable); err != nil {
 			return nil, err
 		}

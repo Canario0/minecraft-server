@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"iter"
 	"maps"
 	"math"
 	"os"
@@ -76,29 +77,51 @@ func Missing(m Meta, running []Meta) (ids []string, known bool) {
 	if m.ClientOnly {
 		return nil, true
 	}
+	have, known := provided(append([]Meta{m}, running...))
+	return lacking(m, have), known
+}
+
+// provided are the ids that the loader and running provide; known is false if one of
+// them may provide more than what could be read of it.
+func provided(running []Meta) (have map[string]bool, known bool) {
 	known = true
-	have := map[string]bool{}
+	have = map[string]bool{}
 	for _, id := range loaderIDs {
 		have[id] = true
 	}
-	for _, r := range append([]Meta{m}, running...) {
+	for _, r := range running {
 		if r.ClientOnly {
 			continue
 		}
 		known = known && r.ID != "" && !r.Partial
-		for _, part := range append([]Meta{r}, r.Bundled...) {
-			have[part.ID] = true
-			for _, id := range part.Provides {
-				have[id] = true
+		for id := range r.provides() {
+			have[id] = true
+		}
+	}
+	return have, known
+}
+
+// provides are the ids that others may need m for, with the version of each: its own
+// first, and those of the jars inside it.
+func (m Meta) provides() iter.Seq2[string, string] {
+	return func(yield func(id, version string) bool) {
+		for _, part := range append([]Meta{m}, m.Bundled...) {
+			for _, id := range append([]string{part.ID}, part.Provides...) {
+				if id != "" && !yield(id, part.Version) {
+					return
+				}
 			}
 		}
 	}
+}
+
+func lacking(m Meta, have map[string]bool) (ids []string) {
 	for _, id := range sortedKeys(m.Requires) {
 		if !have[id] {
 			ids = append(ids, id)
 		}
 	}
-	return ids, known
+	return ids
 }
 
 // Base is the name of the jar without .disabled.
@@ -392,14 +415,13 @@ func (b *bundle) add(z *zip.Reader, list json.RawMessage, depth int) error {
 }
 
 // unpack is the content of f, or nil if it cannot be read within limit and what is left,
-// from which it takes what f takes packed and unpacked.
+// from which it takes the larger of what f takes packed and unpacked.
 func (b *bundle) unpack(f *zip.File, limit int64) []byte {
 	if f.CompressedSize64 > uint64(b.left) {
 		return nil
 	}
-	b.left -= int64(f.CompressedSize64)
 	data := entry(f, min(limit, b.left))
-	b.left -= int64(len(data))
+	b.left -= max(int64(f.CompressedSize64), int64(len(data)))
 	return data
 }
 

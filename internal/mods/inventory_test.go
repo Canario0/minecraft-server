@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -393,6 +394,8 @@ func TestScanBoundsBundledJars(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
+	library := make([]byte, 40<<20) // it hardly compresses, as real ones
+	rand.NewChaCha8([32]byte{}).Read(library)
 	long := []byte(`{"id":"in","pad":"` + strings.Repeat("a", 1<<20-30) + `"}`)
 	for name, tt := range map[string]struct {
 		data []byte
@@ -404,6 +407,7 @@ func TestScanBoundsBundledJars(t *testing.T) {
 		"too many":             {many(301), 0},
 		"too many names":       {nesting("x", "", nesting("in", `,"provides":[`+strings.TrimSuffix(strings.Repeat(`"a",`, 300), ",")+`]`)), 0},
 		"big":                  {nesting("x", "", big.Bytes()), 1},
+		"big library":          {nesting("x", "", modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(`{"id":"in"}`), "library": library})), 1},
 		"bomb":                 {nesting("x", "", big.Bytes(), big.Bytes()), 0},
 		"bomb of descriptions": {nesting("x", "", slices.Repeat([][]byte{modrinthtest.Zip(map[string][]byte{"fabric.mod.json": long})}, 70)...), 0},
 		"huge directory":       {nesting("x", "", lyingJar(t)), 0},
