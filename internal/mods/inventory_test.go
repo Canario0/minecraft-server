@@ -125,6 +125,38 @@ func TestScanClipsWhatAJarSays(t *testing.T) {
 	}
 }
 
+// A jar that names too many others says nothing readable: a part would hide the rest.
+func TestScanRefusesTooManyIDs(t *testing.T) {
+	list := func(n int) string { return strings.TrimSuffix(strings.Repeat(`"a",`, n), ",") }
+	depends := func(n int) string {
+		var ids []string
+		for i := range n {
+			ids = append(ids, fmt.Sprintf(`"m%d":"*"`, i))
+		}
+		return strings.Join(ids, ",")
+	}
+	for name, tt := range map[string]struct {
+		json string
+		read bool
+	}{
+		"some":          {`{"id":"x","provides":[` + list(300) + `],"depends":{` + depends(300) + `}}`, true},
+		"many provides": {`{"id":"x","provides":[` + list(301) + `]}`, false},
+		"many depends":  {`{"id":"x","depends":{` + depends(301) + `}}`, false},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "x.jar"), modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(tt.json)}), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		jars, _, err := mods.Scan(dir)
+		if err != nil || len(jars) != 1 || jars[0].SHA512 == "" {
+			t.Fatalf("%s: %d jars, %v", name, len(jars), err)
+		}
+		if m := jars[0].Meta; tt.read != (m.ID == "x" && len(m.Provides) == 300 && len(m.Depends) == 300) || !tt.read && !reflect.DeepEqual(m, mods.Meta{}) {
+			t.Errorf("%s: id %q, %d provides, %d depends", name, m.ID, len(m.Provides), len(m.Depends))
+		}
+	}
+}
+
 func TestScanKeepsTheFirstJars(t *testing.T) {
 	dir := t.TempDir()
 	for i := range mods.MaxJars {

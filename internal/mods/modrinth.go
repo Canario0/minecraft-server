@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/checksum"
 	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
 )
 
 // API is the address of Modrinth's API.
@@ -81,7 +81,7 @@ func Loaders(loader string) []string {
 // safeName reports whether name is that of a .jar in a folder, without separators, ".."
 // or characters that are not seen, and neither hidden nor like an option.
 func safeName(name string) bool {
-	return len(name) <= 200 && strings.HasSuffix(name, ".jar") && utf8.ValidString(name) &&
+	return len(name) <= 200 && strings.HasSuffix(name, ".jar") && logs.Sanitize(name) == name &&
 		!strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "-") && !strings.Contains(name, "..") &&
 		!strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || !unicode.IsPrint(r) })
 }

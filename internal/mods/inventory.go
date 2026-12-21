@@ -34,6 +34,9 @@ const (
 	maxDirectory = 8 << 20
 	// maxText is how many bytes are kept of each name, id and version in a jar.
 	maxText = 200
+	// maxIDs is how many others a jar may name in each list; one with more says nothing
+	// readable, as a part of the list would hide the rest.
+	maxIDs = 300
 )
 
 // Jar is a mod or plugin file and what it says of itself.
@@ -155,8 +158,12 @@ func meta(z *zip.Reader) Meta {
 	return Meta{}
 }
 
-// clipped is m with each text cut to maxText, ids alike, so that they still match.
+// clipped is m with each text cut to maxText, ids alike, so that they still match; zero
+// if it names more than maxIDs others.
 func clipped(m Meta) Meta {
+	if len(m.Depends) > maxIDs || len(m.Provides) > maxIDs {
+		return Meta{}
+	}
 	for _, s := range []*string{&m.ID, &m.Name, &m.Version} {
 		*s = i18n.Clip(*s, maxText)
 	}

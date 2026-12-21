@@ -95,13 +95,14 @@ type builder struct {
 	items    []*item
 	plan     Plan
 	taken    map[string]bool   // files in the folder and the ones the plan writes
+	depFiles map[string]string // files of the new dependencies, to their projects
 	have     map[string]bool   // keys of the installed jars the owner did not disable
 	ownerOff map[string]string // keys of the jars the owner disabled, to their names
 }
 
 // Build plans what a change to in.Game does to each jar, without touching any.
 func Build(in Input) Plan {
-	b := builder{in: in, taken: map[string]bool{}, have: map[string]bool{}, ownerOff: map[string]string{}}
+	b := builder{in: in, taken: map[string]bool{}, depFiles: map[string]string{}, have: map[string]bool{}, ownerOff: map[string]string{}}
 	jars := slices.SortedFunc(slices.Values(in.Jars), func(x, y Jar) int { return strings.Compare(x.File, y.File) })
 	for _, j := range jars {
 		it := &item{Jar: j, byChange: j.Disabled && slices.Contains(in.ByChange, j.Base())}
@@ -118,8 +119,12 @@ func Build(in Input) Plan {
 		b.taken[j.File] = true
 		b.items = append(b.items, it)
 	}
-	for _, it := range b.items {
-		b.choose(it)
+	for _, owner := range []bool{false, true} { // a mod in use takes its file before a copy turned off
+		for _, it := range b.items {
+			if it.owner() == owner {
+				b.choose(it)
+			}
+		}
 	}
 	for _, it := range b.items {
 		b.block(it)
@@ -181,15 +186,27 @@ func (b *builder) newer(it *item, next Version) bool {
 	return true
 }
 
-// claim takes the file name for it; false if another jar has it.
+// claim takes the file name for it; false if another jar has it. A jar that the owner
+// turned off takes the name without .disabled too, as it is downloaded with it.
 func (b *builder) claim(it *item, name string) bool {
+	place := name
 	if it.owner() {
-		name += ".disabled"
+		place += ".disabled"
 	}
-	if name != it.File && b.taken[name] {
+	if name != it.File && b.taken[name] || place != it.File && b.taken[place] || b.depFiles[name] != "" {
 		return false
 	}
-	b.taken[name] = true
+	b.taken[name], b.taken[place] = true, true
+	return true
+}
+
+// claimDep takes the file name for a new dependency on project; false if a jar or
+// another dependency has it.
+func (b *builder) claimDep(project, name string) bool {
+	if by := b.depFiles[name]; b.taken[name] || by != "" && by != project {
+		return false
+	}
+	b.depFiles[name] = project
 	return true
 }
 
@@ -240,7 +257,7 @@ func (b *builder) lacks(v Version, seen map[string]bool, add func(Version)) (str
 		}
 		dep, ok := b.in.Deps[d.Project]
 		f, primary := dep.Primary()
-		if !ok || dep.Project != d.Project || !slices.Contains(dep.Games, b.in.Game) || !primary || b.taken[f.Name] {
+		if !ok || dep.Project != d.Project || !slices.Contains(dep.Games, b.in.Game) || !primary || !dep.BadFile && !b.claimDep(d.Project, f.Name) {
 			if name := b.in.Names[d.Project]; name != "" {
 				return name, MissingDependency
 			}

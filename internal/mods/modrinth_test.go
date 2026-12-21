@@ -349,7 +349,7 @@ func TestFileNames(t *testing.T) {
 	names := map[string]bool{
 		"x.jar": true, "TAB v5.0.0.jar": true, "[Fabric] Foo (1.2).jar": true, "a!,'~@#+_-.jar": true, "Café.jar": true,
 		"../x.jar": false, "a/b.jar": false, `a\b.jar`: false, "a..b.jar": false, ".x.jar": false, "-x.jar": false,
-		".jar": false, "x.zip": false, "x.jar\n": false, "a\x00b.jar": false, "a\u202eb.jar": false, strings.Repeat("a", 197) + ".jar": false,
+		".jar": false, "x.zip": false, "x.jar\n": false, "a\x00b.jar": false, "a\u202eb.jar": false, "\u3164.jar": false, "a\u2800.jar": false, strings.Repeat("a", 197) + ".jar": false,
 	}
 	answer, hashes := map[string]any{}, []string{}
 	for name := range names {

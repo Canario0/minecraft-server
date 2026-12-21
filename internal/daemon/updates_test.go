@@ -428,6 +428,22 @@ func TestReenableWhenAVersionComes(t *testing.T) {
 	m.changed()
 }
 
+// An old copy that the owner turned off stays as it is: the mod in use takes the new file.
+func TestOldCopyDoesNotStopTheUpdate(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	m.addMods(map[string][]byte{"lithium-old.jar.disabled": lithium1.Jar})
+	want := []string{"LiTh0002.jar", "easyauth.jar", "lithium-old.jar.disabled", "own.jar"}
+	_, err := r.apply(api.ApplyRequest{})
+	must(t, err)
+	if got := m.mods(); !slices.Equal(got, want) {
+		t.Errorf("mods %q, want %q", got, want)
+	}
+	_, err = r.apply(api.ApplyRequest{}) // nor is it an update from then on
+	wantKey(t, err, "update.nothing")
+	m.changed()
+}
+
 // A jar that its owner turned off is not offered as turned off by a change.
 func TestOwnerDisabledIsNotReenabled(t *testing.T) {
 	t.Parallel()
