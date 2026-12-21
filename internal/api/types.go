@@ -489,6 +489,10 @@ type ModCheck struct {
 	With   []state.ModUpdate `json:"with,omitempty"`  // what the update needs too: newer versions of other installed mods, and new ones
 	Why    string            `json:"why,omitempty"`   // a mods.Reason; empty if it has the newest version
 	Needs  string            `json:"needs,omitempty"` // the mod that Why is about
+	// What the plan of the update says, as when it is marked.
+	Broken  []ModConflict `json:"broken,omitempty"`
+	Missing []ModConflict `json:"missing,omitempty"`
+	Off     []state.Jar   `json:"off,omitempty"`
 }
 
 // ModVersions are the games for which a jar has a version with the loader of the server.
@@ -501,6 +505,8 @@ type ModVersions struct {
 	Own      bool   `json:"own,omitempty"`
 	Declared string `json:"declared,omitempty"`
 	OrLater  bool   `json:"or_later,omitempty"`
+	More     bool   `json:"more,omitempty"`      // Modrinth has older games than are given
+	OwnOrder bool   `json:"own_order,omitempty"` // the loader's list could not be had: they go by their numbers
 }
 
 // GameSupport is the newest version of a mod for Game; Beta if there are only test ones.

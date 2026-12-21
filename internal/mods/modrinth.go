@@ -306,10 +306,14 @@ type Support struct {
 	Beta         bool
 }
 
+// MaxGames is how many games Supports gives.
+const MaxGames = 500
+
 // Supports is, for each game that versions are for, the newest of them, a release before a
 // test one. The games go in the order of games, newest first, and then the rest, newest
-// first if their numbers can be read. A game, number or kind that cannot be read is left out.
-func Supports(versions []Version, games []string) []Support {
+// first if their numbers can be read; only the first MaxGames, and more says if there were
+// others. A game, number or kind that cannot be read is left out.
+func Supports(versions []Version, games []string) (out []Support, more bool) {
 	best := map[string]Version{}
 	var seen []string
 	for _, v := range versions {
@@ -332,32 +336,50 @@ func Supports(versions []Version, games []string) []Support {
 			}
 		}
 	}
+	listed := map[string]int{}
+	for i, g := range slices.Backward(games) {
+		listed[g] = i
+	}
+	type place struct {
+		listed   int // in games, or -1
+		n        semver
+		readable bool
+	}
+	at := map[string]place{}
+	for _, g := range seen {
+		p := place{listed: -1}
+		if i, ok := listed[g]; ok {
+			p.listed = i
+		} else {
+			p.n, p.readable = semverOf(g)
+		}
+		at[g] = p
+	}
 	// seen is in Modrinth's order, which a stable sort keeps for the games it cannot order.
 	slices.SortStableFunc(seen, func(x, y string) int {
-		ix, iy := slices.Index(games, x), slices.Index(games, y)
-		nx, rx := semverOf(x)
-		ny, ry := semverOf(y)
+		px, py := at[x], at[y]
 		switch {
-		case ix >= 0 && iy >= 0:
-			return ix - iy
-		case ix >= 0:
+		case px.listed >= 0 && py.listed >= 0:
+			return px.listed - py.listed
+		case px.listed >= 0:
 			return -1
-		case iy >= 0:
+		case py.listed >= 0:
 			return 1
-		case rx && ry:
-			return ny.compare(nx)
-		case rx:
+		case px.readable && py.readable:
+			return py.n.compare(px.n)
+		case px.readable:
 			return -1
-		case ry:
+		case py.readable:
 			return 1
 		}
 		return 0
 	})
-	out := make([]Support, 0, len(seen))
-	for _, g := range seen {
+	more = len(seen) > MaxGames
+	out = make([]Support, 0, min(len(seen), MaxGames))
+	for _, g := range seen[:min(len(seen), MaxGames)] {
 		out = append(out, Support{Game: g, Number: best[g].Number, Beta: best[g].Type != "release"})
 	}
-	return out
+	return out, more
 }
 
 // shown reports whether s, from Modrinth, can be shown as it is.

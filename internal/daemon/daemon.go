@@ -241,6 +241,7 @@ type daemon struct {
 	owed atomic.Pointer[state.Change]
 
 	checkMu   sync.Mutex    // one look for updates at a time
+	lookAfter atomic.Bool   // a look after a change was asked for while a check of a mod ran
 	forgotten atomic.Uint64 // how many times what was found has been forgotten
 }
 

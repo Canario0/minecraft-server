@@ -69,6 +69,7 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 		return api.Fail(http.StatusConflict, "update.checking")
 	}
 	defer d.checkMu.Unlock()
+	d.lookAfter.Store(false)        // this one reads the files as they are now
 	forgotten := d.forgotten.Load() // first: a change may end before the next line
 	if err := d.notChanging(); err != nil {
 		return err

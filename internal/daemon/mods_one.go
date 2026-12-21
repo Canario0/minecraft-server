@@ -24,7 +24,12 @@ func (d *daemon) CheckMod(ctx context.Context, user, file string) (api.ModCheck,
 	if !d.checkMu.TryLock() {
 		return api.ModCheck{}, api.Fail(http.StatusConflict, "update.checking")
 	}
-	defer d.checkMu.Unlock()
+	defer func() {
+		d.checkMu.Unlock()
+		if d.lookAfter.Load() {
+			d.background("updates", func() { d.checkUpdates(d.ops.base) })
+		}
+	}()
 	forgotten := d.forgotten.Load() // first: a change may end before the next line
 	if err := d.notChanging(); err != nil {
 		return api.ModCheck{}, err
@@ -46,11 +51,13 @@ func (d *daemon) CheckMod(ctx context.Context, user, file string) (api.ModCheck,
 	if err := d.notChanging(); err != nil { // what was found may be from before the change
 		return api.ModCheck{}, err
 	}
-	in := ins[0]
+	look, in := ins[0], ins[0]
 	in.Wants = []mods.Want{{Action: mods.ActionUpdate, Project: in.Installed[j.SHA512].Project, File: j.File, SHA512: j.SHA512}}
 	in.Downloaded = d.keptMods()
-	known := knownMods(in)[j.SHA512]
+	known := knownMods(look)[j.SHA512]
 	check := checkOf(j, known, mods.Build(in))
+	plan := mods.Build(look) // what the look would save, of which only what the check names
+	looked := state.Found{Mods: modUpdates(plan), Unchecked: unchecked(look, plan.Unchecked)}
 	stale := false
 	saved := d.state.Update(func(s *state.State) {
 		if stale = d.forgotten.Load() != forgotten; stale {
@@ -63,7 +70,7 @@ func (d *daemon) CheckMod(ctx context.Context, user, file string) (api.ModCheck,
 			}
 			s.Updates.Known[j.SHA512] = known
 		}
-		s.Updates.Found = foundWith(s.Updates.Found, m.GameVersion, check)
+		s.Updates.Found = foundWith(s.Updates.Found, m.GameVersion, check, looked)
 	})
 	if stale {
 		return api.ModCheck{}, api.Fail(http.StatusConflict, "update.changed")
@@ -77,6 +84,7 @@ func checkOf(j mods.Jar, known state.KnownMod, built mods.Plan) api.ModCheck {
 	for _, w := range built.Stale {
 		c.Why, c.Needs = string(w.Reason), w.Needs
 	}
+	c.Broken, c.Missing, c.Off = conflicts(built.Broken), conflicts(built.Missing), offJars(built.Off)
 	for _, u := range modUpdates(built) {
 		if u.File == j.File {
 			c.Update = &u
@@ -87,21 +95,25 @@ func checkOf(j mods.Jar, known state.KnownMod, built mods.Plan) api.ModCheck {
 	return c
 }
 
-// foundWith is found with what c says of its jar in place of what the last look said.
-func foundWith(found *state.Found, game string, c api.ModCheck) *state.Found {
+// foundWith is found with what looked, the look's findings, says of the jar of c and of the
+// mods its update needs, in place of what the last look said of them.
+func foundWith(found *state.Found, game string, c api.ModCheck, looked state.Found) *state.Found {
 	out := state.Found{Game: game}
 	if found != nil {
 		out = *found
 	}
-	other := func(file string) bool { return file != c.File }
-	out.Mods = slices.DeleteFunc(slices.Clone(out.Mods), func(u state.ModUpdate) bool { return !other(u.File) })
-	out.Unchecked = slices.DeleteFunc(slices.Clone(out.Unchecked), func(j state.Jar) bool { return !other(j.File) })
-	switch {
-	case c.Update != nil:
-		out.Mods = append(out.Mods, *c.Update)
-	case c.Why != "" && c.Why != string(mods.NoVersion): // as the look says of a jar that stays as it is
-		out.Unchecked = append(out.Unchecked, state.Jar{File: c.File, Name: c.Name, Why: c.Why, Needs: c.Needs})
+	files, deps := map[string]bool{c.File: true}, map[string]bool{}
+	for _, u := range c.With {
+		if u.File == "" {
+			deps[u.Project] = true
+		} else {
+			files[u.File] = true
+		}
 	}
+	named := func(u state.ModUpdate) bool { return files[u.File] || u.File == "" && deps[u.Project] }
+	stays := func(j state.Jar) bool { return files[j.File] }
+	out.Mods = append(slices.DeleteFunc(slices.Clone(out.Mods), named), slices.DeleteFunc(looked.Mods, func(u state.ModUpdate) bool { return !named(u) })...)
+	out.Unchecked = append(slices.DeleteFunc(slices.Clone(out.Unchecked), stays), slices.DeleteFunc(looked.Unchecked, func(j state.Jar) bool { return !stays(j) })...)
 	return &out
 }
 
@@ -139,9 +151,15 @@ func (d *daemon) ModVersions(ctx context.Context, file string) (api.ModVersions,
 	}
 	games, err := l.Versions(ctx, channel(m.Unstable))
 	if err != nil {
-		return api.ModVersions{}, err
+		if ctx.Err() != nil {
+			return api.ModVersions{}, err
+		}
+		d.log.Printf("the games of %s go by their numbers, as the list of %s cannot be had: %s", logs.Sanitize(j.File), m.Loader, logs.Sanitize(english(err)))
+		out.OwnOrder = true
 	}
-	for _, s := range mods.Supports(versions, games) {
+	supports, more := mods.Supports(versions, games)
+	out.More = more
+	for _, s := range supports {
 		out.Games = append(out.Games, api.GameSupport{Game: s.Game, Version: s.Number, Beta: s.Beta, Installed: s.Game == m.GameVersion})
 	}
 	return out, nil

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -53,14 +54,15 @@ func TestCheckModSavesOnlyItsOwn(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", jsonText(got), jsonText(want))
 	}
 	after := m.state().Get().Updates
-	if !after.Checked.Equal(before.Checked) || !reflect.DeepEqual(after.Found.Mods, []state.ModUpdate{update}) ||
+	// What it names is saved as the look would save it, in its order.
+	if !after.Checked.Equal(before.Checked) || !reflect.DeepEqual(after.Found.Mods, []state.ModUpdate{want.With[0], update, want.With[1]}) ||
 		!reflect.DeepEqual(after.Found.Unchecked, before.Found.Unchecked) {
 		t.Errorf("before %s\nafter  %s", jsonText(before), jsonText(after))
 	}
 	if k := after.Known; !reflect.DeepEqual(k[shaOf(easyauth1.Jar)], sentinel) || !reflect.DeepEqual(k[shaOf(lithium1.Jar)], state.KnownMod{Project: "gvQqBUqZ", Name: "Lithium", Number: "0.14.0"}) {
 		t.Errorf("known %s", jsonText(k))
 	}
-	if got := r.mod("lithium.jar").Update; !reflect.DeepEqual(got, &update) {
+	if got := r.mod("lithium.jar").Update; !reflect.DeepEqual(got, &update) || r.mod("easyauth.jar").Update == nil {
 		t.Errorf("the list says %s", jsonText(got))
 	}
 
@@ -68,7 +70,7 @@ func TestCheckModSavesOnlyItsOwn(t *testing.T) {
 	if got := r.checkMod("lithium.jar"); got.Update != nil || got.With != nil || got.Why != "" {
 		t.Errorf("withdrawn: %s", jsonText(got))
 	}
-	if after := m.state().Get().Updates; after.Found.Mods != nil || r.mod("lithium.jar").Update != nil {
+	if after := m.state().Get().Updates; !reflect.DeepEqual(after.Found.Mods, want.With) || r.mod("lithium.jar").Update != nil {
 		t.Errorf("what was found stays: %s", jsonText(after.Found))
 	}
 }
@@ -81,6 +83,7 @@ func TestCheckModRules(t *testing.T) {
 	beta.Type = "beta"
 	m, r, _ := withUpdates(t, lithium1, beta, modVersion("LiTh0010", "gvQqBUqZ", "Lithium", "0.17.0", 6, "26.4"),
 		easyauth1, modVersion("EaSy0000", "aZj58GfX", "EasyAuth", "0.9.0", 3, "26.3"))
+	m.addMods(map[string][]byte{"off.jar.disabled": modrinthtest.FabricJar("off", "1")})
 	for _, tt := range []api.ModCheck{
 		{File: "lithium.jar", Name: "Lithium"},
 		{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.OlderVersion)},
@@ -91,16 +94,65 @@ func TestCheckModRules(t *testing.T) {
 		}
 	}
 	u := m.state().Get().Updates
-	want := state.Found{Game: "26.3", Unchecked: []state.Jar{
-		{File: "easyauth.jar", Name: "EasyAuth", Why: string(mods.OlderVersion)},
-		{File: "own.jar", Name: "own", Why: string(mods.NotOnModrinth)},
-	}}
+	if got := r.checkMod("off.jar.disabled"); got.Why != string(mods.NotOnModrinth) {
+		t.Errorf("off: %s", jsonText(got))
+	}
+	// Saved as the look would: it offers the lower number, and says nothing of a disabled jar.
+	want := state.Found{Game: "26.3", Mods: []state.ModUpdate{
+		{File: "easyauth.jar", Project: "aZj58GfX", Name: "EasyAuth", From: "1.0.0", To: "0.9.0", Older: true},
+	}, Unchecked: []state.Jar{{File: "own.jar", Name: "own", Why: string(mods.NotOnModrinth)}}}
 	if !u.Checked.IsZero() || u.Found == nil || !reflect.DeepEqual(*u.Found, want) || u.Known[shaOf(lithium1.Jar)].Project != "gvQqBUqZ" {
 		t.Errorf("saved %s", jsonText(u))
 	}
 	if _, err := r.Updates(t.Context()); err != nil {
 		t.Error(err)
 	}
+}
+
+// The check says what the plan of that update finds wrong.
+func TestCheckModConflict(t *testing.T) {
+	t.Parallel()
+	breaking := lithium2
+	breaking.Deps = []mods.Dep{{Project: "aZj58GfX", Incompatible: true}}
+	_, r, _ := withUpdates(t, lithium1, breaking, easyauth1)
+	got := r.checkMod("lithium.jar")
+	if got.Update == nil || len(got.Broken) != 1 || got.Broken[0].Name != "Lithium" || got.Broken[0].With != "EasyAuth" {
+		t.Errorf("got %s", jsonText(got))
+	}
+}
+
+// A look asked for after a change while a check runs is done once the check ends.
+func TestLookAfterAChangeWaitsForTheCheck(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2)
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	m.o.modrinth = hooked{m.o.modrinth.(*mods.Client), func() {
+		once.Do(func() {
+			close(started)
+			<-release
+		})
+	}}
+	var free sync.Once
+	let := func() { free.Do(func() { close(release) }) }
+	t.Cleanup(let)
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	checked := make(chan error, 1)
+	go func() {
+		_, err := r.CheckMod(t.Context(), "lithium.jar")
+		checked <- err
+	}()
+	<-started
+	op, err := r.d.ops.begin(opMods, asker{})
+	must(t, err)
+	r.d.recheck(op)
+	r.d.ops.end(op)
+	eventually(t, "the look is asked for", r.d.lookAfter.Load)
+	let()
+	must(t, <-checked)
+	eventually(t, "the look is done", func() bool { return !m.state().Get().Updates.Checked.IsZero() })
 }
 
 func TestCheckModRefused(t *testing.T) {
@@ -222,6 +274,20 @@ func TestModVersions(t *testing.T) {
 	}
 	if u := m.state().Get().Updates; !reflect.DeepEqual(u.Known[shaOf(ranged)], state.KnownMod{}) {
 		t.Errorf("known %s", jsonText(u.Known))
+	}
+}
+
+// Without the loader's list, the games go by their own numbers, and it is said.
+func TestModVersionsWithoutTheLoadersList(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, modVersion("LiTh0020", "gvQqBUqZ", "Lithium", "0.13.0", -1, "1.20.1", "26.2"))
+	m.down.broken.Store(true)
+	got, err := r.ModVersions(t.Context(), "lithium.jar")
+	want := api.ModVersions{File: "lithium.jar", Name: "lithium", OwnOrder: true, Games: []api.GameSupport{
+		{Game: "26.3", Version: "0.14.0", Installed: true}, {Game: "26.2", Version: "0.13.0"}, {Game: "1.20.1", Version: "0.13.0"},
+	}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %s, %v\nwant %s", jsonText(got), err, jsonText(want))
 	}
 }
 

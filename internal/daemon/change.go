@@ -986,6 +986,7 @@ func (d *daemon) remove(path string) {
 func (d *daemon) recheck(op *operation) {
 	d.background("updates", func() {
 		<-op.done
+		d.lookAfter.Store(true) // a check of a mod that holds the lock looks once it ends
 		d.checkUpdates(d.ops.base)
 	})
 }

@@ -981,9 +981,10 @@ func (b *fakeBackend) ModVersions(_ context.Context, file string) (ModVersions, 
 func TestOneModRoutes(t *testing.T) {
 	step := state.ModUpdate{File: "a b.jar", Project: "p", Name: "A", From: "1", To: "2"}
 	b := &fakeBackend{
-		modCheck: ModCheck{File: "a b.jar", Name: "A", Update: &step, With: []state.ModUpdate{{File: "c.jar", Name: "C", From: "1", To: "3"}}, Why: "older_version", Needs: "C"},
+		modCheck: ModCheck{File: "a b.jar", Name: "A", Update: &step, With: []state.ModUpdate{{File: "c.jar", Name: "C", From: "1", To: "3"}}, Why: "older_version", Needs: "C",
+			Broken: []ModConflict{{Name: "A", With: "B", Certain: true}}, Missing: []ModConflict{{Name: "A", With: "x"}}, Off: []state.Jar{{File: "d.jar", Name: "D", Why: "asked"}}},
 		modVersions: ModVersions{File: "a b.jar", Name: "A", Games: []GameSupport{{Game: "26.4", Version: "2", Beta: true}, {Game: "26.3", Version: "1", Installed: true}},
-			Own: true, Declared: "26.3", OrLater: true},
+			Own: true, Declared: "26.3", OrLater: true, More: true, OwnOrder: true},
 	}
 	s := serve(t, b)
 	c := Dial(s.socket)

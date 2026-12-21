@@ -631,7 +631,7 @@ func TestSupports(t *testing.T) {
 		v("1.0", "release", 0, "bad\ngame", ""),
 		v("4.0", "release", 9),
 	}
-	got := mods.Supports(versions, []string{"26.4", "26.3.1", "26.3", "26.2", "26.1"})
+	got, more := mods.Supports(versions, []string{"26.4", "26.3.1", "26.3", "26.2", "26.1"})
 	want := []mods.Support{
 		{Game: "26.4", Number: "3.0"},
 		{Game: "26.3.1", Number: "2.9"},
@@ -642,10 +642,20 @@ func TestSupports(t *testing.T) {
 		{Game: "1.20.1", Number: "1.0"},
 		{Game: "weird", Number: "1.0"},
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got  %+v\nwant %+v", got, want)
+	if !reflect.DeepEqual(got, want) || more {
+		t.Errorf("got  %+v, %v\nwant %+v", got, more, want)
 	}
-	if got := mods.Supports(nil, nil); len(got) != 0 {
-		t.Errorf("none: %+v", got)
+	if got, more := mods.Supports(nil, nil); len(got) != 0 || more {
+		t.Errorf("none: %+v, %v", got, more)
+	}
+
+	// Only the newest games are given.
+	many := v("1.0", "release", 0)
+	for i := range mods.MaxGames + 100 {
+		many.Games = append(many.Games, fmt.Sprintf("1.0.%d", i))
+	}
+	got, more = mods.Supports([]mods.Version{many}, []string{"1.0.3"})
+	if len(got) != mods.MaxGames || !more || got[0].Game != "1.0.3" || got[1].Game != "1.0.599" || got[len(got)-1].Game != "1.0.101" {
+		t.Errorf("%d games, more %v, first %+v, last %+v", len(got), more, got[:2], got[len(got)-1])
 	}
 }
