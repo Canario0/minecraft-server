@@ -64,7 +64,7 @@ func TestUpdatesListSaysWhyAndSanitizes(t *testing.T) {
 		Held: []i18n.Message{msg("update.held.missing", "Easy\x1b[2JAuth"), msg("daemon.cancelled", "ana")},
 		Found: &state.Found{Unchecked: []state.Jar{
 			{File: "a\x1b[2J.jar", Why: "missing_dependency", Needs: "LuckPerms"}, {File: "b.jar", Why: "unknown_dependency"},
-			{File: "c.jar", Why: "no_version"}, {File: "d.jar", Why: "name_taken"}, {File: "e.jar", Why: "future_reason"},
+			{File: "c.jar", Why: "no_version"}, {File: "d.jar", Why: "name_taken"}, {File: "e.jar", Why: "future_reason"}, {File: "f.jar", Why: "bad_file"},
 		}},
 	}
 	serve(t, place(t), &fakeBackend{updates: u})
@@ -76,7 +76,7 @@ func TestUpdatesListSaysWhyAndSanitizes(t *testing.T) {
 		"The last look failed: cannot download https://api.modrinth.com/v2: the server answered 503",
 		"Waiting to apply them by itself: these mods would be turned off: EasyAuth", "cancelled by ana",
 		"needs LuckPerms, which would not run: a.jar", "a dependency cannot be checked: b.jar",
-		"no version for the game: c.jar", "file name already in use: d.jar", "future_reason: e.jar", "Applied by hand",
+		"no version for the game: c.jar", "file name already in use: d.jar", "future_reason: e.jar", "the file on Modrinth cannot be used: f.jar", "Applied by hand",
 	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in %q", w, out)

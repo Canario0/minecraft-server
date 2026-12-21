@@ -36,6 +36,7 @@ const (
 	MissingDependency Reason = "missing_dependency" // Needs names it
 	UnknownDependency Reason = "unknown_dependency"
 	NameTaken         Reason = "name_taken"
+	BadFile           Reason = "bad_file" // there is a version, but its file cannot be used
 )
 
 // Off is a jar a change disables.
@@ -137,11 +138,15 @@ func (b *builder) choose(it *item) {
 	why := NoVersion
 	if next, ok := b.in.Latest[it.SHA512]; ok && b.newer(it, next) {
 		f, _ := next.Primary()
-		if b.claim(it, f.Name) {
+		switch {
+		case next.BadFile:
+			why = BadFile
+		case b.claim(it, f.Name):
 			it.to = &next
 			return
+		default:
+			why = NameTaken
 		}
-		why = NameTaken
 	}
 	if it.byChange && b.works(it) {
 		if b.reenable(it) {
@@ -189,14 +194,15 @@ func (b *builder) claim(it *item, name string) bool {
 }
 
 // leave keeps the jar without a new version: off if it does not run on the game it
-// must move to, unchecked if it runs and why is worth telling.
+// must move to, unchecked if it runs and why is worth telling. A bad file never turns
+// it off: there is a version, which cannot be had.
 func (b *builder) leave(it *item, why Reason, needs string) {
 	switch {
 	case it.Disabled:
 		if why != NoVersion {
 			it.why, it.needs = why, needs
 		}
-	case !b.in.Same && !b.works(it):
+	case !b.in.Same && !b.works(it) && why != BadFile:
 		b.turnOff(it, needs, why)
 	case why != NoVersion:
 		it.why, it.needs = why, needs
@@ -239,6 +245,9 @@ func (b *builder) lacks(v Version, seen map[string]bool, add func(Version)) (str
 				return name, MissingDependency
 			}
 			return "", UnknownDependency
+		}
+		if dep.BadFile {
+			return b.in.Names[d.Project], BadFile
 		}
 		seen[d.Project] = true
 		if add != nil {

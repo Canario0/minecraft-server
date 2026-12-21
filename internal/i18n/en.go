@@ -1047,6 +1047,7 @@ var en = map[string]string{
 	"cli.why.missing_dependency":      "needs %s, which would not run",
 	"cli.why.unknown_dependency":      "a dependency cannot be checked",
 	"cli.why.name_taken":              "file name already in use",
+	"cli.why.bad_file":                "the file on Modrinth cannot be used",
 	"cli.nothing_updated":             "Nothing was updated",
 	"cli.update_ask":                  "Apply the updates? A backup is made first. [y/N]",
 	"cli.update_ask_game":             "Apply the updates and change the version of the game? A backup is made first. [y/N]",

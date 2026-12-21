@@ -340,6 +340,48 @@ func wire(id string, change func(v, file map[string]any)) map[string]any {
 	return v
 }
 
+// A file name is used if it is a plain name in a folder; a version whose file cannot
+// be used is kept, marked, and never downloaded.
+func TestFileNames(t *testing.T) {
+	s := modrinthtest.New(t)
+	c := client(s)
+	ctx := context.Background()
+	names := map[string]bool{
+		"x.jar": true, "TAB v5.0.0.jar": true, "[Fabric] Foo (1.2).jar": true, "a!,'~@#+_-.jar": true, "Café.jar": true,
+		"../x.jar": false, "a/b.jar": false, `a\b.jar`: false, "a..b.jar": false, ".x.jar": false, "-x.jar": false,
+		".jar": false, "x.zip": false, "x.jar\n": false, "a\x00b.jar": false, "a\u202eb.jar": false, strings.Repeat("a", 197) + ".jar": false,
+	}
+	answer, hashes := map[string]any{}, []string{}
+	for name := range names {
+		h := sum([]byte(name))
+		answer[h] = wire("Name0001", func(_, f map[string]any) {
+			f["filename"], f["hashes"] = name, map[string]any{"sha512": h}
+		})
+		hashes = append(hashes, h)
+	}
+	data, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Raw(data)
+	got, err := c.Identify(ctx, hashes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, ok := range names {
+		v, found := got[sum([]byte(name))]
+		if !found || v.BadFile == ok {
+			t.Errorf("%q: found %v, bad file %v", name, found, v.BadFile)
+			continue
+		}
+		f, _ := v.Primary()
+		err := c.Download(ctx, f, filepath.Join(t.TempDir(), "x.jar"))
+		if refused := err != nil && errKey(t, err) == "mods.bad_answer"; refused == ok {
+			t.Errorf("%q: download %v", name, err)
+		}
+	}
+}
+
 func TestOddAnswersDegrade(t *testing.T) {
 	s := modrinthtest.New(t)
 	c := client(s)
@@ -389,7 +431,11 @@ func TestOddAnswersDegrade(t *testing.T) {
 	kept := func(got map[string]mods.Version) []string {
 		var ids []string
 		for _, v := range got {
-			ids = append(ids, v.ID)
+			id := v.ID
+			if v.BadFile {
+				id += "!"
+			}
+			ids = append(ids, id)
 		}
 		slices.Sort(ids)
 		return ids
@@ -399,7 +445,7 @@ func TestOddAnswersDegrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ids := kept(got); !slices.Equal(ids, []string{"Good0001", "newFile"}) {
+	if ids := kept(got); !slices.Equal(ids, []string{"Good0001", "escape!", "folder!", "newFile", "noSize!", "notPrime!", "plainHttp!", "shortSum!"}) {
 		t.Errorf("Latest kept %v", ids)
 	}
 	wantDeps := []mods.Dep{{Project: "P7dR8mSH", Required: true}, {Version: "VeRs0001", Required: true}}
@@ -410,7 +456,7 @@ func TestOddAnswersDegrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ids := kept(got); !slices.Equal(ids, []string{"Good0001", "alpha", "betaOnStable", "otherGame", "otherLoader"}) {
+	if ids := kept(got); !slices.Equal(ids, []string{"Good0001", "alpha", "betaOnStable", "escape!", "folder!", "noSize!", "notPrime!", "otherGame", "otherLoader", "plainHttp!"}) {
 		t.Errorf("Identify kept %v", ids)
 	}
 	if got, err := c.Identify(ctx, []string{sum([]byte("absent"))}); err != nil || len(got) != 0 {
@@ -428,6 +474,28 @@ func TestOddAnswersDegrade(t *testing.T) {
 	s.Raw(versions)
 	if v, ok, err := c.ProjectLatest(ctx, "P7dR8mSH", "fabric", "26.3", false); err != nil || !ok || v.ID != "ProjGood" {
 		t.Errorf("project versions: %+v, %v, %v", v, ok, err)
+	}
+
+	// An older version whose file can be used goes before a newer one whose cannot.
+	project := func(v map[string]any) { v["project_id"] = "P7dR8mSH" }
+	older := wire("ProjGood", func(v, _ map[string]any) { project(v) })
+	newer := wire("ProjOdd", func(v, f map[string]any) {
+		project(v)
+		v["date_published"], f["filename"] = "2026-12-02T10:00:00Z", "../x.jar"
+	})
+	for _, tt := range []struct {
+		answer []any
+		want   string
+		bad    bool
+	}{{[]any{newer, older}, "ProjGood", false}, {[]any{older, newer}, "ProjGood", false}, {[]any{newer}, "ProjOdd", true}} {
+		data, err := json.Marshal(tt.answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Raw(data)
+		if v, ok, err := c.ProjectLatest(ctx, "P7dR8mSH", "fabric", "26.3", false); err != nil || !ok || v.ID != tt.want || v.BadFile != tt.bad {
+			t.Errorf("project versions: %+v, %v, %v; want %s", v, ok, err, tt.want)
+		}
 	}
 
 	s.Raw(bytes.Repeat([]byte(" "), 9<<20))
@@ -465,8 +533,8 @@ func TestDownloadURLsFollowTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got[sum([]byte("Safe0001"))]; len(got) != 1 || !ok {
-		t.Errorf("with an https API, a plain http file was kept: %v", got)
+	if safe, ok := got[sum([]byte("Safe0001"))]; !ok || safe.BadFile || !got[sum([]byte("Local0001"))].BadFile {
+		t.Errorf("with an https API, a plain http file can be used: %v", got)
 	}
 	f := mods.File{URL: "http://127.0.0.1:1/x.jar", Name: "x.jar", SHA512: sum([]byte("x")), Size: 1}
 	if err := mods.NewClient("test").Download(context.Background(), f, filepath.Join(t.TempDir(), "x.jar")); err == nil || errKey(t, err) != "mods.bad_answer" {

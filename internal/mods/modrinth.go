@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/checksum"
 	"github.com/Canario0/minecraft-server/internal/fetch"
@@ -23,10 +25,7 @@ const API = "https://api.modrinth.com/v2"
 // batch is how many hashes or ids go in one request.
 const batch = 100
 
-var (
-	validID   = regexp.MustCompile(`^[0-9A-Za-z]{1,32}$`)
-	validName = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._+-]*\.jar$`)
-)
+var validID = regexp.MustCompile(`^[0-9A-Za-z]{1,32}$`)
 
 // Version is a version of a project on Modrinth.
 type Version struct {
@@ -35,6 +34,7 @@ type Version struct {
 	Games, Loaders            []string
 	Files                     []File
 	Deps                      []Dep
+	BadFile                   bool // its primary file cannot be downloaded and placed safely
 }
 
 // File is a file of a version.
@@ -78,11 +78,18 @@ func Loaders(loader string) []string {
 	return nil
 }
 
+// safeName reports whether name is that of a .jar in a folder, without separators, ".."
+// or characters that are not seen, and neither hidden nor like an option.
+func safeName(name string) bool {
+	return len(name) <= 200 && strings.HasSuffix(name, ".jar") && utf8.ValidString(name) &&
+		!strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "-") && !strings.Contains(name, "..") &&
+		!strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || !unicode.IsPrint(r) })
+}
+
 // usable reports whether f can be downloaded and placed in a folder safely; a
 // plain http URL only when the API is one too, the local fake.
 func (c *Client) usable(f File) bool {
-	return len(f.Name) <= 200 && validName.MatchString(f.Name) && !strings.Contains(f.Name, "..") &&
-		checksum.Valid("sha512", f.SHA512) && fetch.CheckURL(f.URL) == nil &&
+	return safeName(f.Name) && checksum.Valid("sha512", f.SHA512) && fetch.CheckURL(f.URL) == nil &&
 		(strings.HasPrefix(f.URL, "https://") || c.local()) &&
 		f.Size > 0 && f.Size <= MaxJarSize
 }
@@ -117,7 +124,7 @@ type wireVersion struct {
 }
 
 // version reads one version that Modrinth sent; it is false unless the version
-// is whole and its file can be used safely.
+// is whole. One whose file cannot be used is marked, so that it does not pass for missing.
 func (c *Client) version(raw json.RawMessage) (Version, bool) {
 	var w wireVersion
 	if json.Unmarshal(raw, &w) != nil {
@@ -138,7 +145,8 @@ func (c *Client) version(raw json.RawMessage) (Version, bool) {
 		}
 	}
 	f, ok := v.Primary()
-	return v, ok && c.usable(f)
+	v.BadFile = !c.usable(f)
+	return v, ok
 }
 
 // id is s if it is a Modrinth id, else empty.
@@ -194,7 +202,7 @@ func (c *Client) Latest(ctx context.Context, hashes []string, loader, game strin
 }
 
 // byHash posts the valid hashes to path in batches, with filters, and keeps the
-// usable versions of the hashes asked for that keep accepts.
+// whole versions of the hashes asked for that keep accepts.
 func (c *Client) byHash(ctx context.Context, path string, hashes []string, filters map[string]any, keep func(string, Version) bool) (map[string]Version, error) {
 	hashes = slices.DeleteFunc(slices.Clone(hashes), func(h string) bool { return !checksum.Valid("sha512", h) })
 	out := map[string]Version{}
@@ -235,8 +243,8 @@ func (c *Client) Projects(ctx context.Context, ids []string) (map[string]Project
 	return out, nil
 }
 
-// ProjectLatest finds the newest version of project for loader and game;
-// unstable takes betas too.
+// ProjectLatest finds the newest version of project for loader and game, one whose
+// file can be used if there is any; unstable takes betas too.
 func (c *Client) ProjectLatest(ctx context.Context, project, loader, game string, unstable bool) (Version, bool, error) {
 	loaders := Loaders(loader)
 	if loaders == nil || !validID.MatchString(project) {
@@ -251,7 +259,10 @@ func (c *Client) ProjectLatest(ctx context.Context, project, loader, game string
 	found := false
 	for _, raw := range answer {
 		v, ok := c.version(raw)
-		if ok && v.Project == project && fits(v, loaders, game, unstable) && (!found || v.Published.After(best.Published)) {
+		if !ok || v.Project != project || !fits(v, loaders, game, unstable) {
+			continue
+		}
+		if !found || best.BadFile && !v.BadFile || best.BadFile == v.BadFile && v.Published.After(best.Published) {
 			best, found = v, true
 		}
 	}

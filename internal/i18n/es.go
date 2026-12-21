@@ -1047,6 +1047,7 @@ var es = map[string]string{
 	"cli.why.missing_dependency":      "necesita %s, que no funcionaría",
 	"cli.why.unknown_dependency":      "no se puede comprobar una dependencia",
 	"cli.why.name_taken":              "el nombre del archivo ya está en uso",
+	"cli.why.bad_file":                "el fichero de Modrinth no se puede usar",
 	"cli.nothing_updated":             "No se ha actualizado nada",
 	"cli.update_ask":                  "¿Aplicar las actualizaciones? Antes se hace un backup. [s/N]",
 	"cli.update_ask_game":             "¿Aplicar las actualizaciones y cambiar la versión del juego? Antes se hace un backup. [s/N]",

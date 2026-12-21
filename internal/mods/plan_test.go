@@ -26,6 +26,12 @@ func needs(v mods.Version, deps ...mods.Dep) mods.Version {
 	return v
 }
 
+// bad is v with a file that cannot be downloaded safely.
+func bad(v mods.Version) mods.Version {
+	v.BadFile = true
+	return v
+}
+
 func named(v mods.Version, file string) mods.Version {
 	v.Files = []mods.File{{Name: file, Primary: true}}
 	return v
@@ -217,6 +223,17 @@ func TestBuild(t *testing.T) {
 			Latest:    map[string]mods.Version{"x1": named(ver("x", "x2", day2, "26.3"), "x.jar"), "x0": named(ver("x", "x2", day2, "26.3"), "x.jar")}},
 			mods.Plan{Updates: []mods.Update{update("x.jar", ver("x", "x1", day1), named(ver("x", "x2", day2), "x.jar"), "X")},
 				Unchecked: []mods.Unchecked{unchecked(jar("x.jar.disabled", "x0"), mods.NameTaken, "")}}},
+		{"same game, bad file", mods.Input{Jars: []mods.Jar{lith},
+			Installed: map[string]mods.Version{"l1": bad(v1)}, Latest: map[string]mods.Version{"l1": bad(v2)}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(lith, mods.BadFile, "")}}},
+		{"version change, bad file", mods.Input{Game: "26.4", Jars: []mods.Jar{lith},
+			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": bad(ver("lith", "v2", day2, "26.4"))}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(lith, mods.BadFile, "")}}},
+		{"version change, dependency with a bad file", mods.Input{Game: "26.4", Jars: []mods.Jar{lith},
+			Installed: map[string]mods.Version{"l1": v1},
+			Latest:    map[string]mods.Version{"l1": needs(ver("lith", "v2", day2, "26.4"), mods.Dep{Project: "perms", Required: true})},
+			Deps:      map[string]mods.Version{"perms": bad(ver("perms", "p2", day2, "26.4"))}},
+			mods.Plan{Unchecked: []mods.Unchecked{unchecked(lith, mods.BadFile, "LuckPerms")}}},
 		{"incompatible", mods.Input{Jars: []mods.Jar{lith, jar("sodium.jar", "s1")},
 			Installed: map[string]mods.Version{"l1": v1, "s1": ver("sod", "s1", day1, "26.3")},
 			Latest:    map[string]mods.Version{"l1": needs(v2, mods.Dep{Project: "sod", Incompatible: true})}},

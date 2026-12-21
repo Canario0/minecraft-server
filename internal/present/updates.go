@@ -115,7 +115,7 @@ func why(p *i18n.Printer, j state.Jar) string {
 	switch j.Why {
 	case "missing_dependency":
 		return p.T("cli.why.missing_dependency", j.Needs)
-	case "no_version", "not_on_modrinth", "unknown_dependency", "name_taken":
+	case "no_version", "not_on_modrinth", "unknown_dependency", "name_taken", "bad_file":
 		return p.T("cli.why." + j.Why)
 	}
 	return j.Why // of a newer service
