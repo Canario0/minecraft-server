@@ -308,3 +308,17 @@ func TestPluginVersions(t *testing.T) {
 		t.Errorf("got %s, %v; want %s", jsonText(got), err, jsonText(want))
 	}
 }
+
+// A look refused by an operation in progress still owes the look after a change.
+func TestRefusedLookKeepsTheLookAfter(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withUpdates(t, lithium1)
+	r.d.lookAfter.Store(true)
+	op, err := r.d.ops.begin(opMods, asker{})
+	must(t, err)
+	wantKey(t, r.d.checkUpdates(t.Context()), "daemon.busy_mods", "daemon.busy_until")
+	r.d.ops.end(op)
+	if !r.d.lookAfter.Load() {
+		t.Error("the look after the change is forgotten")
+	}
+}
