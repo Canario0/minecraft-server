@@ -305,10 +305,11 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 |---|---|
 | ↑ / ↓ | move inside the content and never reach a button; past the first or the last, they scroll the rest |
 | ← / → | change the value with the focus; in the tabs, a row of buttons or a pop-up, choose |
-| Space | mark a box, or choose an option |
+| Space | mark a box, choose an option, or press the button with the focus |
 | Enter | act: press, edit, mark a box, choose and go on |
 | Tab / Shift+Tab | to the next zone / the one before; from anywhere Shift+Tab reaches the tabs |
 | 1, 2, 3, 4 | open a tab, unless something is being written |
+| Ctrl+A | in a field, select all of it: what is typed or pasted then takes its place. In the Console, the start of the line, as in a shell |
 | Esc | one step back; the bar says which. It never changes the tab, quits or discards |
 | PgUp / PgDn | move the focus a page; past the first or the last, or where nothing has the focus, they scroll |
 | Ctrl+S, or the state at the right of the tabs | the server menu |

@@ -612,6 +612,7 @@ var es = map[string]string{
 	"tui.write":                    "escribir",
 	"tui.done":                     "listo",
 	"tui.discard":                  "descartar",
+	"tui.select_all":               "elegir todo",
 	"tui.save":                     "guardar",
 	"tui.edit_file":                "editar fichero",
 	"tui.settings.to_save":         "a Guardar",

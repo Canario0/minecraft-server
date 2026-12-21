@@ -303,6 +303,10 @@ func (s *backupsScreen) do(m *model, a action) tea.Cmd {
 		if _, i := s.index(); i >= 0 {
 			return m.open(backupMenu{s.focus})
 		}
+	case backupPress:
+		if s.button > 0 {
+			return buttons[s.button-1].press(m)
+		}
 	default:
 		return s.move(m, a)
 	}

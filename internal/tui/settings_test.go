@@ -1473,7 +1473,7 @@ func TestLeavingAsks(t *testing.T) {
 
 // Only Tab and Shift+Tab go to the buttons of the draft and through them: Tab goes to
 // Save, from any setting; then Discard, and nothing after it. Shift+Tab goes back the
-// same way. On the buttons ←→ choose, ↑↓ do nothing, Enter presses one and Esc goes back
+// same way. On the buttons ←→ choose, ↑↓ do nothing, Enter and Space press one and Esc goes back
 // to the setting. Without a draft there are no buttons.
 func TestDraftButtons(t *testing.T) {
 	t.Parallel()
@@ -1509,13 +1509,13 @@ func TestDraftButtons(t *testing.T) {
 		if rows := strings.Split(r.text(), "\n"); !strings.Contains(rows[len(rows)-1], tt.bar) {
 			t.Errorf("%s: the bar on a button\n%s", lang, r.text())
 		}
-		for _, key := range []string{"up", "down", "space", "e", "left"} {
+		for _, key := range []string{"up", "down", "e", "left"} {
 			r.keys(key)
 			at(saveButton, last)
 		}
 		r.keys("right")
 		at(discardButton, last)
-		for _, key := range []string{"up", "down", "space", "right", "tab", "tab"} { // nothing after it
+		for _, key := range []string{"up", "down", "right", "tab", "tab"} { // nothing after it
 			r.keys(key)
 			at(discardButton, last)
 		}

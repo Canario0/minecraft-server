@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -402,12 +401,11 @@ func (m *model) checkbox(b *block, t int, marked, focused bool, label, note stri
 }
 
 // input adds a field to write in, after a label.
-func (m *model) input(b *block, t int, in *textinput.Model, before string, focused bool, w int) {
+func (m *model) input(b *block, t int, in *textField, before string, focused bool, w int) {
 	lead := before + "› "
-	in.SetWidth(max(1, w-width(lead)-3))
-	*in, _ = in.Update(nil) // so that it looks at the width
-	value := strings.TrimRight(in.View(), " ")
+	value := in.fitTo(max(1, w-width(lead)-3))
 	shown, drawn := m.item(lead+value, focused, m.look.cyan)
+	shown = in.marked(shown, value, 1+width(lead), focused)
 	if focused {
 		if c := in.Cursor(); c != nil {
 			c.X, c.Y = min(c.X+1+width(lead), w-1), len(b.rows)

@@ -194,6 +194,7 @@ type model struct {
 	turn    int  // how many times it has turned
 
 	popup     *popup
+	hand      hand      // what the person does, while it is being done
 	following *progress // the last stop or restart that somebody has looked at here
 	// tabbing is whether the focus is on the tabs, and not on what the tab shows. The
 	// summary has nothing else to have it.
@@ -204,10 +205,10 @@ type model struct {
 	// in the summaryRows that it had the last time.
 	summaryTop, summaryRows int
 	summaryMore             bool // it did not all fit
-	// Enter does not count until this: it is still held down, or it was for a pop-up that
-	// has just closed by itself.
-	released time.Time
-	typingTo time.Time // until when what is written is of what was being written before the Console
+	// Enter does not count until released, nor Space until spaced: it is still held down, or
+	// it was for a pop-up that has just closed by itself.
+	released, spaced time.Time
+	typingTo         time.Time // until when what is written is of what was being written before the Console
 
 	console consoleScreen
 	// ob is the onboarding, while it is shown. wantSetup is for opening it even if there
@@ -269,8 +270,27 @@ type (
 )
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.hand = handOf(msg)
+	defer func() { m.hand = hand{} }()
 	cmd := m.update(msg)
 	return m, tea.Batch(cmd, m.followed(), m.keepPopup(), m.keepSelection(), m.beat())
+}
+
+// hand is what the person does: a key, or something with the mouse. It is empty for what
+// happens by itself.
+type hand struct {
+	key   string
+	mouse bool
+}
+
+func handOf(msg tea.Msg) hand {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		return hand{key: keyOf(msg).String()}
+	case tea.MouseMsg:
+		return hand{mouse: true}
+	}
+	return hand{}
 }
 
 func (m *model) update(msg tea.Msg) tea.Cmd {
@@ -498,6 +518,13 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 		m.release()
 		return nil
 	}
+	if m.popup == nil && m.now().Before(m.spaced) {
+		if name == "space" {
+			m.releaseSpace()
+			return nil
+		}
+		m.spaced = time.Time{} // another key: it is not held down any more
+	}
 	if m.leaving {
 		return nil
 	}
@@ -566,9 +593,14 @@ func (m *model) byKey(a action) tea.Cmd {
 	return m.do(a)
 }
 
-// release is for when Enter has just done something that the next one would not: nobody
-// has asked for a second one until there is a pause.
-func (m *model) release() { m.released = m.now().Add(m.t.answer) }
+// release is for when Enter or Space has just done something that the next one would not:
+// nobody has asked for a second one until there is a pause.
+func (m *model) release() {
+	m.released = m.now().Add(m.t.answer)
+	m.releaseSpace()
+}
+
+func (m *model) releaseSpace() { m.spaced = m.now().Add(m.t.answer) }
 
 // escape is what Esc does now, apart from closing a pop-up, and how it is called. It only
 // undoes one step, and never changes the tab or what is being written.
@@ -625,12 +657,12 @@ func (m *model) do(a action) tea.Cmd {
 		return m.leaveFor(updatesTab)
 	case openSettings:
 		return m.enter(settingsTab)
-	case backupUp, backupDown, backupPageUp, backupPageDn, backupHome, backupEnd, backupEnter, backupLeft, backupRight,
+	case backupUp, backupDown, backupPageUp, backupPageDn, backupHome, backupEnd, backupEnter, backupPress, backupLeft, backupRight,
 		backupsZone, backupsBack, leaveBackupButtons:
 		return m.backups.do(m, a)
 	case updatesUp, updatesDown, updatesPageUp, updatesPageDn, updatesLeft, updatesRight, updatesEnter, updatesZone, updatesBack:
 		return m.updates.do(m, a)
-	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting,
+	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting, selectText,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
 		return m.settings.do(m, a)
 	case summaryUp, summaryDown, summaryPageUp, summaryPageDn:

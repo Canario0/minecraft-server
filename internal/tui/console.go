@@ -41,9 +41,9 @@ type consoleScreen struct {
 	resting   bool // waiting to start again: no more questions until then
 	ending    bool // going to the end, which takes the place of all this: likewise
 
-	input textinput.Model
+	input textField // Ctrl+A goes to its beginning, as in a shell
 	// The line for the filter takes the place of input while it is being written.
-	filter    textinput.Model
+	filter    textField
 	filtering bool
 
 	past  []string // commands, the oldest first
@@ -77,9 +77,9 @@ type (
 )
 
 func newConsole(p *i18n.Printer) consoleScreen {
-	c := consoleScreen{input: textinput.New(), filter: textinput.New()}
+	c := consoleScreen{input: textField{Model: textinput.New()}, filter: textField{Model: textinput.New()}}
 	c.log.live, c.log.say = true, p.T
-	for _, in := range []*textinput.Model{&c.input, &c.filter} {
+	for _, in := range []*textinput.Model{&c.input.Model, &c.filter.Model} {
 		in.Prompt = ""
 		in.SetVirtualCursor(false)
 		in.KeyMap.Paste = key.NewBinding() // the terminal pastes
@@ -90,7 +90,7 @@ func newConsole(p *i18n.Printer) consoleScreen {
 
 // paint leaves the text as it is, without the colours of the widget.
 func (c *consoleScreen) paint() {
-	for _, in := range []*textinput.Model{&c.input, &c.filter} {
+	for _, in := range []*textinput.Model{&c.input.Model, &c.filter.Model} {
 		in.SetStyles(textinput.Styles{Cursor: textinput.CursorStyle{Shape: tea.CursorBlock, Blink: true}})
 	}
 }
@@ -269,10 +269,9 @@ func (c *consoleScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 // edit lets the line that is being written have a key or a paste.
 func (c *consoleScreen) edit(msg tea.Msg) (cmd tea.Cmd) {
 	if c.filtering {
-		c.filter, cmd = c.filter.Update(msg)
-	} else {
-		c.input, cmd = c.input.Update(msg)
+		return c.filter.take(msg)
 	}
+	c.input.Model, cmd = c.input.Update(msg)
 	return cmd
 }
 
@@ -335,6 +334,7 @@ func (c *consoleScreen) do(m *model, a action) tea.Cmd {
 		c.filtering = !c.filtering
 		c.filter.SetValue(c.query.Text)
 		c.filter.CursorEnd()
+		c.filter.all = false
 	case clearFilter:
 		return c.choose(m, logs.Query{})
 	case nextLevel:
@@ -585,9 +585,9 @@ func (c *consoleScreen) prompt(m *model, w int) block {
 	if c.filtering {
 		in, label = &c.filter, m.p.T("tui.filter_prompt")+" › "
 	}
-	in.SetWidth(max(1, w-width(label)-1))
-	*in, _ = in.Update(nil) // so that it looks at the width
-	b := block{rows: []string{m.look.cyan.Render(label) + fit(strings.TrimRight(in.View(), " "), w-width(label))}}
+	value := fit(in.fitTo(max(1, w-width(label)-1)), w-width(label))
+	row := m.look.cyan.Render(label) + value
+	b := block{rows: []string{in.marked(row, value, width(label), false)}}
 	if cursor := in.Cursor(); cursor != nil {
 		cursor.X = min(cursor.X+width(label), w-1)
 		b.cursor = cursor

@@ -83,7 +83,7 @@ func TestPopupKeys(t *testing.T) {
 		r.keys("enter")
 		p.wants(t, tt.keys, tt.want)
 	}
-	for _, key := range []string{"d", "D", "k", "y", "Y", "s", "space", "1", "2", "q", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+c", "ctrl+s", "shift+up"} { // it is modal: Ctrl+C too
+	for _, key := range []string{"d", "D", "k", "y", "Y", "s", "1", "2", "q", "pgup", "end", "ctrl+f", "ctrl+l", "ctrl+c", "ctrl+s", "shift+up"} { // it is modal: Ctrl+C too
 		r.pass(time.Second)
 		r.keys(key)
 		if len(p.pressed) != 0 || r.m.popup == nil || r.m.console.filtering || r.m.console.filtered() || !r.m.mouse || !r.m.console.log.live || r.m.console.input.Value() != "" || r.quit || r.m.left {

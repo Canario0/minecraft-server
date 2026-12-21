@@ -9,14 +9,15 @@ The tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings.
 - **↑↓ move inside the content.** They never land on a button, so overshooting is harmless. Past the first or the last item that takes the focus they scroll the rest of the content, and the next other key only brings the focus back into view.
 - **Tab and Shift+Tab move between zones,** and along a row of buttons. One key covers the long distances, and the arrows stay short and predictable.
 - **Number keys 1…N open tabs,** unless a text field has the focus. Shift+Tab reaches the tab bar from anywhere. It is direct, and it needs no chord.
-- **←→ change the value under focus, Space toggles, Enter acts.** Changing a value is always a deliberate key, never a side effect of moving.
+- **←→ change the value under focus, Space toggles, Enter acts.** On a button Space presses it, like Enter. Changing a value is always a deliberate key, never a side effect of moving.
 - **Esc undoes one step.** It never changes tab, quits or discards, so pressing it is always safe.
 - **Letters are never commands.** Whoever types a letter may be writing, and a stray key must not act.
-- **A focused text field takes what you type** at once, digits too. ↑↓ and Tab still move, Shift+Tab is never written, and Esc first undoes what was written there.
+- **A focused text field takes what you type** at once, digits too. ↑↓ and Tab still move, Shift+Tab is never written, and Esc first undoes what was written there. Ctrl+A selects all of it: what is typed or pasted then takes its place, Backspace and Delete empty it, and any other key only drops the selection.
 - **Dangerous actions happen only in pop-ups,** with the focus on Cancel, or on the field of a pop-up that asks to type a word. Pop-ups do not wrap, so one key too many never reaches the dangerous button.
 - **A pop-up that asks to type a word begins on its field.** Enter there goes to Cancel and never confirms, and the dangerous button does nothing until the word is typed.
-- **A box in a pop-up is above the place where the focus begins:** Shift+Tab, ← or ↑ goes to it, and Space, Enter or a click marks it. Space anywhere else in the pop-up never does.
+- **A box in a pop-up is above the place where the focus begins:** Shift+Tab, ← or ↑ goes to it, and Space, Enter or a click marks it. Space on a button presses the button, and on a field does nothing.
 - **Pop-ups are modal.** Only their own keys work, and the bar names only those: even Ctrl+C waits until the pop-up is answered.
+- **A pop-up waits a moment before it takes an answer,** as a key or a click may have been for something else: 0.7 s if it came by itself or has a red button. One that the person opened, without a red button, waits only for the double click (0.4 s) or for the key that opened it to be released. A click too soon does not make the wait longer; what is typed or held down does.
 - **Buttons look the same everywhere:** `[ Label ]` with focus. Red means it acts on the server (stop, restart, force, restore, delete the server); dropping unsaved edits is not red. Learned once, read everywhere.
 - **The mouse is optional,** and Ctrl+T turns it on and off. Every click has a keyboard path, and a click does what focus plus Enter would.
 - **Mac labels name the keys a Mac has:** PgUp is Fn+↑, Home is Fn+←, End is Fn+→ and Alt is Option. Ctrl stays Ctrl.
@@ -25,7 +26,7 @@ The tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings.
 
 ## The Console, the one exception
 
-The Console is a shell, so it follows bash: Tab completes, ↑↓ recall earlier commands and digits are text.
+The Console is a shell, so it follows bash: Tab completes, ↑↓ recall earlier commands, Ctrl+A goes to the start of the line and digits are text.
 Its log scrolls only with keys that do not type: PgUp/PgDn, Shift+↑↓ and Ctrl+End.
 Tab completes the word under the cursor, command or argument, as the installed game allows: its values and registry ids, and the players it knows with the selectors @p @a @r @s, and @e @n where any entity goes.
 Where nothing can complete what goes there, such as a number or coordinates, Tab writes nothing and the row above the line says what goes there, such as `<x> <y> <z>` or `<count>`, until the next key.
@@ -43,12 +44,13 @@ Apply… and Change version… only ask, in a pop-up. Changing the version is ch
 |---|---|---|
 | ↑ ↓ | Move inside the content | Past the first or last focus, or nothing to focus: scroll. Console: earlier commands. Pop-up: its box, its field and its buttons |
 | ← → | Change the value under focus | Tab bar, button row, pop-up: choose. Text: cursor |
-| Space | Toggle a box, or choose an option | Text: a space |
+| Space | Toggle a box, choose an option, or press a button | Text: a space |
 | Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written |
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | |
 | 1…5 | Open a tab | Text and Console: text |
 | Esc | Undo one step | Pop-up: Cancel. Typed-word field: clears the text first, then closes the pop-up. Onboarding: the step before, from its buttons too |
+| Ctrl+A | Select all that is in a field | Console: the start of the line; in its filter, select all |
 | Ctrl+S | Server menu | Not in the onboarding |
 | Ctrl+O | | Settings: save |
 | Ctrl+E | | Settings: edit server.properties |

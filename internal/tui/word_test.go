@@ -272,7 +272,9 @@ func TestRestoreBackupFirstBox(t *testing.T) {
 				r.shows("[ 26.2")
 			}
 			r.fits(80, 24)
-			r.done(func() { r.types(" ") }) // not on it
+			if confirm != "" { // elsewhere it does not mark it: on a button, it presses that
+				r.done(func() { r.types(" ") })
+			}
 			r.shows(words.off)
 			r.keys("shift+tab")
 			if bar := r.bar(); !strings.HasPrefix(bar, map[string]string{"en": "Space mark", "es": "Space marcar"}[lang]) {

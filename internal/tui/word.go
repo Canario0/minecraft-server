@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -45,6 +46,9 @@ func (m *model) fieldRow(f *wordField, w int) (b block) {
 	row := "[ " + pad(string(text), size) + " ]"
 	if focused := m.popup.focus == onField; focused {
 		row = m.look.bold.Render(row)
+		if m.popup.all {
+			row = lipgloss.StyleRanges(row, lipgloss.NewRange(2, 2+width(string(text)), m.look.bold.Reverse(true)))
+		}
 		b.cursor = tea.NewCursor(2+width(string(text)), 0)
 		b.cursor.Shape = tea.CursorBar
 	}
