@@ -448,6 +448,10 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 			t.Errorf("the log of Minecraft does not turn saving off and on again:\n%s", strings.Join(log, "\n"))
 		}
 		made = m.manual(t)
+		m.must(t, "runuser -u ana -- mcsctl backup rename "+made.ID+" 'Before the wedding'")
+		if name := m.manual(t).Name; name != "Before the wedding" {
+			t.Errorf("the name is %q", name)
+		}
 		got := m.must(t, "cd "+data+"/backups && stat -c %s "+made.ID+".tar.gz && sha256sum "+made.ID+".tar.gz")
 		if want := fmt.Sprintf("%d\n%s  %s.tar.gz\n", made.Size, made.SHA256, made.ID); got != want {
 			t.Errorf("the archive is:\n%s\nand its ficha says:\n%s", got, want)

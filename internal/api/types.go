@@ -349,6 +349,7 @@ type BackupRequest struct {
 	ID   string `json:"id,omitempty"`   // for Cancel, as StopOptions.ID
 	Temp bool   `json:"temp,omitempty"` // automatic, so retention may remove it
 	Now  bool   `json:"now,omitempty"`  // as StopOptions.Now
+	Name string `json:"name,omitempty"` // as backup.CleanName takes it
 }
 
 // Updates is what the last look for updates found, and how they are applied.
@@ -507,6 +508,8 @@ type DeleteRequest struct {
 type FreeOffer struct {
 	IDs   []string `json:"ids"`
 	Bytes uint64   `json:"bytes"`
+	// Names are those of the ones that have a name, by ID.
+	Names map[string]string `json:"names,omitempty"`
 }
 
 var ErrFreeChanged error = Fail(http.StatusConflict, "backup.free_changed")

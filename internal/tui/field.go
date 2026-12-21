@@ -3,9 +3,12 @@ package tui
 import (
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/Canario0/minecraft-server/internal/logs"
 )
 
 // selectAllKey selects all that is written in a field.
@@ -16,6 +19,25 @@ const selectAllKey = "ctrl+a"
 type textField struct {
 	textinput.Model
 	all bool // it is selected
+}
+
+// newField is a field with value in it, of at most limit characters.
+func newField(value string, limit int) textField {
+	in := textinput.New()
+	in.Prompt = ""
+	in.SetVirtualCursor(false)
+	in.KeyMap.Paste = key.NewBinding() // the terminal pastes
+	in.SetStyles(textinput.Styles{Cursor: textinput.CursorStyle{Shape: tea.CursorBlock, Blink: true}})
+	in.CharLimit = limit
+	in.SetValue(value)
+	in.CursorEnd()
+	in.Focus()
+	return textField{Model: in}
+}
+
+// oneLine is what is pasted, without its line breaks nor what cannot be shown.
+func oneLine(text string) string {
+	return logs.Sanitize(strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), " "))
 }
 
 func (f *textField) selectAll() {

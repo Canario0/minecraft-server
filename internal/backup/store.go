@@ -50,7 +50,8 @@ type Store struct {
 	Dir  string
 	Held func(n int) // tests only: how many fichas Page, Newest or Prune hold at once, after each read
 
-	ReadFicha func(path string, max int64) ([]byte, error) // tests only: replaces the read of <ID>.json
+	ReadFicha  func(path string, max int64) ([]byte, error) // tests only: replaces the read of <ID>.json
+	WriteFicha func(path string, data []byte) error         // tests only: replaces the write of a change of it
 }
 
 // CreateOptions are all optional.
@@ -170,6 +171,8 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	if err != nil {
 		return info, err
 	}
+	name := info.Name
+	info.Name = "" // not in the archive, which never changes
 	info, err = Write(ctx, zw, src, info, o.Progress, o.Copied)
 	if err != nil {
 		return info, err
@@ -203,6 +206,7 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	if err := fsutil.SyncDir(s.Dir); err != nil {
 		return info, err
 	}
+	info.Name = name
 	data, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
 		return info, err
@@ -279,11 +283,15 @@ func (s Store) readFicha(id string) (Info, bool, error) {
 	default:
 		return Info{}, false, cannotRead(id+".json", err)
 	}
-	var info Info
-	if json.Unmarshal(data, &info) != nil || info.ID != id || info.Created.UTC().Format("20060102-150405") != id[:15] {
+	var record struct {
+		Info
+		Name json.RawMessage `json:"name"` // whatever it is, the rest is good
+	}
+	if json.Unmarshal(data, &record) != nil || record.ID != id || record.Created.UTC().Format("20060102-150405") != id[:15] {
 		return Info{}, false, nil
 	}
-	return info, true, nil
+	record.Info.Name = recordedName(record.Name)
+	return record.Info, true, nil
 }
 
 // names calls fn with each name in the folder, a batch at a time, so that the whole
@@ -366,22 +374,40 @@ func (s Store) Get(id string) (Info, error) {
 
 // Keep makes a backup permanent. The ID does not change.
 func (s Store) Keep(id string) (Info, error) {
-	info, err := s.Get(id)
+	return s.change(id, func(i *Info) { i.Permanent = true })
+}
+
+// change writes the ficha of a backup again, if do changes it. The size that was written
+// stays, as it tells an archive that was cut: see Sized.
+func (s Store) change(id string, do func(*Info)) (Info, error) {
+	found, err := s.Get(id)
 	if err != nil {
-		return info, err
+		return found, err
 	}
-	if info.Permanent {
-		return info, nil
-	}
-	info.Permanent = true
-	data, err := json.MarshalIndent(info, "", "  ")
+	record, ok, err := s.readFicha(id)
 	if err != nil {
-		return info, err
+		return found, err
 	}
-	if err := fsutil.WriteAtomic(s.ficha(id), data, 0o640); err != nil {
-		return info, s.failed(err)
+	if !ok {
+		return found, notFound(id)
 	}
-	return info, nil
+	was := record
+	if do(&record); record.Permanent == was.Permanent && record.Name == was.Name {
+		return found, nil
+	}
+	data, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return found, err
+	}
+	write := s.WriteFicha
+	if write == nil {
+		write = func(path string, data []byte) error { return fsutil.WriteAtomic(path, data, 0o640) }
+	}
+	if err := write(s.ficha(id), data); err != nil {
+		return found, s.failed(err)
+	}
+	record.Size = found.Size
+	return record, nil
 }
 
 // Delete removes the ficha, so that it stops being a backup, and then the archive.

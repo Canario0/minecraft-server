@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
@@ -22,7 +20,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/editor"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
-	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/settings"
 )
 
@@ -308,8 +305,7 @@ func (s *settingsScreen) paste(text string) {
 	if s.edit == nil {
 		return
 	}
-	text = logs.Sanitize(strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), " "))
-	s.edit.input.take(tea.PasteMsg{Content: text})
+	s.edit.input.take(tea.PasteMsg{Content: oneLine(text)})
 }
 
 // pick is a click on a setting: the same as the focus on it and Enter. What is being
@@ -470,16 +466,7 @@ func nextDuration(key, now string, dir int) string {
 
 // begin writes a setting, from the value that it has.
 func (s *settingsScreen) begin(m *model, r shownSetting) {
-	in := textinput.New()
-	in.Prompt = ""
-	in.SetVirtualCursor(false)
-	in.KeyMap.Paste = key.NewBinding() // the terminal pastes
-	in.SetStyles(textinput.Styles{Cursor: textinput.CursorStyle{Shape: tea.CursorBlock, Blink: true}})
-	in.CharLimit = 1 << 10
-	in.SetValue(s.value(r))
-	in.CursorEnd()
-	in.Focus()
-	s.edit = &settingEdit{key: r.it.Key, input: textField{Model: in}}
+	s.edit = &settingEdit{key: r.it.Key, input: newField(s.value(r), 1<<10)}
 	m.note.text = ""
 }
 

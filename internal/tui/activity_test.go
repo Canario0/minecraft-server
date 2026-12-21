@@ -285,7 +285,7 @@ func TestTheBoxStaysWhenWhatGoesOnEnds(t *testing.T) {
 			s.change(func() { s.st.Phase = "starting" })
 			s.doing(r, api.Operation{Name: "start", Step: api.StepStarting})
 		} else {
-			r.act(func(m *model) tea.Cmd { return m.backups.backUp(m) })
+			r.act(func(m *model) tea.Cmd { return m.backups.backUp(m, "") })
 			s.doing(r, api.Operation{ID: r.m.run.id, Name: "backup", Step: api.StepChecking})
 			r.act(func(m *model) tea.Cmd { m.close(); return nil })
 		}

@@ -219,8 +219,22 @@ func (c *Client) Backups(ctx context.Context, q backup.Query) (BackupList, error
 }
 
 // CreateBackup goes on in the service if ctx ends. Without room, the *Error may have Free.
+// It warns if the service is too old to keep the name.
 func (c *Client) CreateBackup(ctx context.Context, r BackupRequest, on func(Progress)) error {
-	return c.progress(ctx, "/v1/backups", r, on)
+	id := ""
+	err := c.progress(ctx, "/v1/backups", r, func(p Progress) {
+		if p.Step.Key == "daemon.backup.done" && len(p.Step.Args) > 0 {
+			id = p.Step.Args[0]
+		}
+		on(p)
+	})
+	if err != nil || r.Name == "" || id == "" {
+		return err
+	}
+	if info, err := c.BackupInfo(ctx, id); err == nil && info.Name == "" {
+		on(Progress{Warning: i18n.Message{Key: "backup.name_lost"}})
+	}
+	return nil
 }
 
 // BackupInfo is the ficha of one backup.
@@ -233,6 +247,16 @@ func (c *Client) BackupInfo(ctx context.Context, id string) (backup.Info, error)
 func (c *Client) KeepBackup(ctx context.Context, id string) (backup.Info, error) {
 	var info backup.Info
 	err := c.call(ctx, http.MethodPost, "/v1/backups/keep", backupRequest{id}, &info)
+	return info, err
+}
+
+// RenameBackup gives a backup a name, or takes it away if name is empty.
+func (c *Client) RenameBackup(ctx context.Context, id, name string) (backup.Info, error) {
+	var info backup.Info
+	err := c.call(ctx, http.MethodPost, "/v1/backups/rename", renameRequest{id, name}, &info)
+	if First(err).Key == "api.not_found" {
+		err = Fail(http.StatusNotFound, "api.old_service")
+	}
 	return info, err
 }
 

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -23,18 +25,27 @@ func (a *app) backup() *cobra.Command {
 		Use: "backup", Short: a.text.T("cli.backup"), Long: a.text.T("cli.backup_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(a.backupCreate(), a.backupList(), a.backupKeep(), a.backupDelete(), a.backupRestore(), a.backupFree())
+	cmd.AddCommand(a.backupCreate(), a.backupList(), a.backupKeep(), a.backupRename(), a.backupDelete(), a.backupRestore(), a.backupFree())
 	return cmd
 }
 
 func (a *app) backupCreate() *cobra.Command {
 	var temp, now bool
+	var name string
 	cmd := &cobra.Command{
 		Use: "create", Short: a.text.T("cli.backup_create"), Long: a.text.T("cli.backup_create_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.createBackup(cmd.Context(), api.BackupRequest{ID: api.NewID(), Temp: temp, Now: now})
+			clean, err := backup.CleanName(name)
+			if err != nil {
+				return err
+			}
+			if clean == "" && cmd.Flags().Changed("name") {
+				return fail("backup.bad_name", strconv.Itoa(backup.NameMost))
+			}
+			return a.createBackup(cmd.Context(), api.BackupRequest{ID: api.NewID(), Temp: temp, Now: now, Name: clean})
 		},
 	}
+	cmd.Flags().StringVar(&name, "name", "", a.text.T("cli.flag.backup_name", strconv.Itoa(backup.NameMost)))
 	cmd.Flags().BoolVar(&temp, "temp", false, a.text.T("cli.flag.temp"))
 	cmd.Flags().BoolVar(&now, "now", false, a.text.T("cli.flag.now"))
 	return cmd
@@ -43,13 +54,23 @@ func (a *app) backupCreate() *cobra.Command {
 // createBackup makes a backup and says how it goes. Ctrl+C cancels it while the players
 // are warned.
 func (a *app) createBackup(ctx context.Context, r api.BackupRequest) error {
+	name := r.Name
 	made, err := a.perform(ctx, r.ID, "daemon.backup.done", "--backup", nil, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
-		return c.CreateBackup(ctx, r, on)
+		return c.CreateBackup(ctx, r, func(p api.Progress) {
+			if p.Warning.Key == "backup.name_lost" {
+				name = ""
+			}
+			on(p)
+		})
 	})
-	if err == nil {
-		a.saidBackup(made)
+	if err != nil {
+		return err
 	}
-	return err
+	a.saidBackup(made, name)
+	if r.Temp && name != "" {
+		a.say("backup.name_temporary")
+	}
+	return nil
 }
 
 // perform connects, lets ask say whether to go on, and then runs do while it says how it
@@ -135,7 +156,7 @@ func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer, freeFor string
 }
 
 // saidBackup says when a backup was made and how big it is, from its last step.
-func (a *app) saidBackup(done i18n.Message) {
+func (a *app) saidBackup(done i18n.Message, name string) {
 	if len(done.Args) != 3 {
 		if done.Key != "" {
 			a.line(a.text.M(done))
@@ -148,10 +169,13 @@ func (a *app) saidBackup(done i18n.Message) {
 		a.line(a.text.M(done))
 		return
 	}
-	a.line(a.text.T("tui.backups.made", when(at), a.text.Bytes(size)))
+	a.line(a.text.T("tui.backups.made", present.Named(name, when(at)), a.text.Bytes(size)))
 }
 
 func when(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
+
+// named is how a backup is called: its name, if it has one, and its date.
+func named(i backup.Info) string { return present.Named(logs.Sanitize(i.Name), when(i.Created)) }
 
 func (a *app) backupList() *cobra.Command {
 	var asJSON bool
@@ -226,22 +250,22 @@ func (a *app) printBackups(l api.BackupList, first, asJSON bool) error {
 	return nil
 }
 
-// rows writes a line for each backup, in columns: ID, date, kind, size, game version,
+// rows writes a line for each backup, in columns: ID, name and date, kind, size, game version,
 // and whether it was copied as it was.
 func (a *app) rows(items []backup.Info) {
 	cells := make([][5]string, len(items))
 	var width [5]int
 	for n, i := range items {
-		cells[n] = [5]string{i.ID, when(i.Created), present.KindName(a.text, i.Kind), a.text.Bytes(i.Size), i.GameVersion}
+		cells[n] = [5]string{i.ID, named(i), present.KindName(a.text, i.Kind), a.text.Bytes(i.Size), i.GameVersion}
 		for c, text := range cells[n] {
 			cells[n][c] = logs.Sanitize(text)
-			width[c] = max(width[c], utf8.RuneCountInString(cells[n][c]))
+			width[c] = max(width[c], ansi.StringWidth(cells[n][c]))
 		}
 	}
 	for n, i := range items {
 		line := "  "
 		for c, text := range cells[n] {
-			line += fmt.Sprintf("%-*s  ", width[c], text)
+			line += text + strings.Repeat(" ", width[c]-ansi.StringWidth(text)+2)
 		}
 		line += "✓"
 		if len(i.Unsteady) > 0 {
@@ -260,7 +284,7 @@ func oneBackup(_ *cobra.Command, args []string) error {
 
 func (a *app) backupKeep() *cobra.Command {
 	return &cobra.Command{
-		Use: "keep ID", Short: a.text.T("cli.backup_keep"), Args: oneBackup,
+		Use: "keep ID", Short: a.text.T("cli.backup_keep"), Args: oneBackup, ValidArgsFunction: a.backupIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.connect(cmd.Context())
 			if err != nil {
@@ -270,10 +294,71 @@ func (a *app) backupKeep() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a.line(a.text.T("tui.backups.kept", when(info.Created)))
+			a.line(a.text.T("tui.backups.kept", named(info)))
 			return nil
 		},
 	}
+}
+
+func (a *app) backupRename() *cobra.Command {
+	var remove bool
+	cmd := &cobra.Command{
+		Use: "rename ID NAME", Short: a.text.T("cli.backup_rename"), Long: a.text.T("cli.backup_rename_long", strconv.Itoa(backup.NameMost)),
+		ValidArgsFunction: a.backupIDs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return fail("cli.rename_args")
+			}
+			name, err := backup.CleanName(strings.Join(args[1:], " ")) // without quotes, it comes in several
+			if err != nil {
+				return err
+			}
+			if remove != (name == "") || remove && len(args) > 1 {
+				return fail("cli.rename_args")
+			}
+			c, err := a.connect(cmd.Context())
+			if err != nil {
+				return err
+			}
+			info, err := c.RenameBackup(cmd.Context(), args[0], name)
+			if err != nil {
+				return err
+			}
+			if info.Name == "" {
+				a.line(a.text.T("tui.backups.unnamed", when(info.Created)))
+				return nil
+			}
+			a.line(a.text.T("tui.backups.renamed", when(info.Created), info.Name))
+			if !present.Permanent(info) {
+				a.say("backup.name_temporary")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&remove, "clear", false, a.text.T("cli.flag.clear_name"))
+	return cmd
+}
+
+// completionWait is the most that a shell waits for the IDs of the backups.
+const completionWait = 2 * time.Second
+
+// backupIDs completes the ID of a backup with the newest ones, and says what each one is.
+func (a *app) backupIDs(_ *cobra.Command, args []string, start string) (all []cobra.Completion, _ cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), completionWait)
+	defer cancel()
+	l, err := api.Dial(a.p.Socket).Backups(ctx, backup.Query{Limit: backup.MaxPage})
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	for _, i := range l.Page.Items {
+		if strings.HasPrefix(i.ID, start) {
+			all = append(all, cobra.CompletionWithDesc(i.ID, named(i)))
+		}
+	}
+	return all, cobra.ShellCompDirectiveNoFileComp
 }
 
 // agreed reports whether the person agrees, or says why not.
@@ -291,7 +376,7 @@ func (a *app) agreed(yes bool, nothing, ask string, args ...any) error {
 func (a *app) backupDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use: "delete ID", Short: a.text.T("cli.backup_delete"), Args: oneBackup,
+		Use: "delete ID", Short: a.text.T("cli.backup_delete"), Args: oneBackup, ValidArgsFunction: a.backupIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			if !backup.ValidID(id) {
@@ -307,7 +392,7 @@ func (a *app) backupDelete() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				ask = []any{when(i.Created), present.KindName(a.text, i.Kind), a.text.Bytes(i.Size)}
+				ask = []any{named(i), present.KindName(a.text, i.Kind), a.text.Bytes(i.Size)}
 			}
 			if err := a.agreed(yes, "cli.nothing_deleted", "cli.backup_delete_ask", ask...); err != nil {
 				return err
@@ -327,7 +412,7 @@ func (a *app) backupRestore() *cobra.Command {
 	var confirm string
 	var yes, now, first bool
 	cmd := &cobra.Command{
-		Use: "restore ID", Short: a.text.T("cli.backup_restore"), Long: a.text.T("cli.backup_restore_long"), Args: oneBackup,
+		Use: "restore ID", Short: a.text.T("cli.backup_restore"), Long: a.text.T("cli.backup_restore_long"), Args: oneBackup, ValidArgsFunction: a.backupIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r := api.RestoreRequest{ID: api.NewID(), Backup: args[0], Now: now, NoBackup: !first}
 			if !backup.ValidID(r.Backup) {
@@ -365,7 +450,7 @@ func (a *app) backupRestore() *cobra.Command {
 // or loader needs its version typed; a yes never counts for it. It always
 // says what is lost.
 func (a *app) restoreAgreed(plan api.RestorePlan, first bool, given string, yes bool) (string, error) {
-	date := when(plan.Backup.Created)
+	name := named(plan.Backup)
 	ask := "cli.restore_ask_short"
 	switch {
 	case plan.NoBackup == nil: // no server: nothing is lost
@@ -379,10 +464,10 @@ func (a *app) restoreAgreed(plan api.RestorePlan, first bool, given string, yes 
 		if plan.Players != nil && !yes && a.terminal() {
 			a.line(present.Connected(a.text, plan.Players))
 		}
-		return "", a.agreed(yes, "cli.nothing_restored", ask, date)
+		return "", a.agreed(yes, "cli.nothing_restored", ask, name)
 	}
 	if given == "" && a.terminal() {
-		given = a.ask("cli.restore_type", date, plan.Confirm)
+		given = a.ask("cli.restore_type", name, plan.Confirm)
 	}
 	if given != plan.Confirm {
 		return "", fail("cli.restore_needs_confirm", plan.Confirm, plan.Backup.ID)

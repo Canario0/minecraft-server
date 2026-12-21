@@ -240,6 +240,11 @@ func (b *fakeBackend) BackupInfo(id string) (backup.Info, error) {
 func (b *fakeBackend) KeepBackup(_, id string) (backup.Info, error) {
 	return b.kept, b.do("keep " + id)
 }
+func (b *fakeBackend) RenameBackup(_, id, name string) (backup.Info, error) {
+	info := b.kept
+	info.Name = name
+	return info, b.do("rename " + id + " " + name)
+}
 func (b *fakeBackend) DeleteBackup(_, id string) error { return b.do("delete " + id) }
 func (b *fakeBackend) FreeBackups(_ context.Context, _ string, ids []string, protect ...string) error {
 	b.freed, b.protected = append(b.freed, ids), append(b.protected, protect)

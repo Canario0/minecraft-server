@@ -166,7 +166,7 @@ func places(t *testing.T) []place {
 			backupsAt("enter")(r)
 			r.until("the menu", func() bool { return r.m.popup != nil })
 			r.pass(time.Second)
-			r.keys("down", "down", "down")
+			r.keys("down", "down", "down", "down")
 			r.pass(time.Second)
 			r.keys("enter")
 			r.until("the question", func() bool {
@@ -190,6 +190,14 @@ func places(t *testing.T) []place {
 			backupsAt("tab", "enter")(r)
 			r.until("the pop-up", func() bool { return r.m.popup != nil })
 			r.pass(time.Second)
+			r.keys("enter")
+			r.until("the backup", func() bool { _, on := r.m.popup.dialog.(*opRun); return on })
+			r.pass(time.Second)
+		}},
+		{name: "backups, new", text: true, first: "Enter", serve: typical, reach: popup(backupsAt("tab", "enter"))},
+		{name: "backups, rename", text: true, first: "Enter", serve: named, reach: func(r *rig) {
+			backupsAt()(r)
+			r.toRename()
 		}},
 		{name: "restore, a version", text: true, first: "Enter", harmful: true, serve: restorable("26.2"), reach: restoreAt("end")},
 		{name: "restore, the same version", first: "Enter", harmful: true, serve: restorable(""), reach: restoreAt()},
@@ -341,7 +349,7 @@ func values(r *rig) string {
 	s := &m.settings
 	all := fmt.Sprintf("draft %v", s.draft)
 	if p := m.popup; p != nil {
-		all += fmt.Sprintf(" word %q", p.word)
+		all += fmt.Sprintf(" word %q", p.input.Value())
 		if s := p.dialog.sheet(m); s.box() != nil {
 			all += fmt.Sprintf(" box %v", s.box().marked)
 		}
@@ -674,11 +682,15 @@ func TestControlsAreConsistent(t *testing.T) {
 						r = open()
 						sheet := r.m.popup.dialog.sheet(r.m)
 						last, first := len(sheet.buttons)-1, sheet.stops()[0]
+						across := last
+						if r.m.popup.free {
+							across = first // → moves along the text
+						}
 						for _, tt := range []struct {
 							keys []string
 							want int
 						}{
-							{[]string{"right", "right", "right", "right"}, last},
+							{[]string{"right", "right", "right", "right"}, across},
 							{[]string{"left", "left", "left", "left"}, first},
 							{[]string{"tab", "tab", "tab", "tab"}, last},
 							{[]string{"shift+tab", "shift+tab", "shift+tab", "shift+tab"}, first},

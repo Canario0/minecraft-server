@@ -7,31 +7,35 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
 
-// wordField is a line in a pop-up where the person types want before its dangerous
-// button acts (D12). What is typed is kept by the pop-up.
-type wordField struct {
+// popupField is a line in a pop-up to write in: a word, want, which its dangerous button
+// waits for (D12), or any text. What is typed is kept by the pop-up.
+type popupField struct {
 	want  string
 	typed string
+	enter int // the button that Enter presses there, for any text; 0 for a word: it only goes to the first
 }
 
 // fieldOf is the field of the open pop-up for want, with what has been typed in it.
-func (m *model) fieldOf(want string) *wordField {
-	f := &wordField{want: want}
+func (m *model) fieldOf(want string) *popupField { return m.typedIn(popupField{want: want}) }
+
+// textFieldOf is the field of the open pop-up for any text, whose Enter presses a button.
+func (m *model) textFieldOf(enter int) *popupField { return m.typedIn(popupField{enter: enter}) }
+
+func (m *model) typedIn(f popupField) *popupField {
 	if m.popup != nil {
-		f.typed = m.popup.word
+		f.typed = m.popup.input.Value()
 	}
-	return f
+	return &f
 }
 
 // prompt asks for the word, or says that it is wrong if the red button was pressed first.
-func (m *model) prompt(f *wordField) para {
+func (m *model) prompt(f *popupField) para {
 	if m.popup != nil && m.popup.wrong {
 		return para{text: m.p.T("tui.word.first", plain(f.want)), style: m.look.red.Render}
 	}
@@ -39,18 +43,20 @@ func (m *model) prompt(f *wordField) para {
 }
 
 // fieldRow draws the field: between brackets, so that it is seen without colour.
-func (m *model) fieldRow(f *wordField, w int) (b block) {
-	size := min(max(width(f.want), 8), w-4)
-	text := []rune(f.typed)
-	text = text[max(0, len(text)-size):]
-	row := "[ " + pad(string(text), size) + " ]"
-	if focused := m.popup.focus == onField; focused {
-		row = m.look.bold.Render(row)
-		if m.popup.all {
-			row = lipgloss.StyleRanges(row, lipgloss.NewRange(2, 2+width(string(text)), m.look.bold.Reverse(true)))
+func (m *model) fieldRow(f *popupField, w int) (b block) {
+	size := w - 4
+	if f.want != "" {
+		size = min(max(width(f.want), 8), size)
+	}
+	in := &m.popup.input
+	text := in.fitTo(size)
+	row := "[ " + pad(text, size) + " ]"
+	if m.popup.focus == onField {
+		row = in.marked(m.look.bold.Render(row), text, 2, false)
+		if b.cursor = in.Cursor(); b.cursor != nil {
+			b.cursor.X, b.cursor.Y = min(b.cursor.X, size)+2, 0
+			b.cursor.Shape, b.cursor.Blink = tea.CursorBar, true
 		}
-		b.cursor = tea.NewCursor(2+width(string(text)), 0)
-		b.cursor.Shape = tea.CursorBar
 	}
 	b.add(row)
 	return b
@@ -149,7 +155,7 @@ func (p *planning) got(m *model, msg plannedMsg) {
 	}
 	p.then = plan
 	if len(problems) > 0 {
-		p.then = &blocked{title: title, problems: problems, free: free, again: p}
+		p.then = &blocked{title: title, name: msg.restore.Backup.Name, problems: problems, free: free, again: p}
 	}
 }
 
@@ -175,6 +181,7 @@ func (p *planning) sheet(m *model) sheet {
 // now, and offers to make room if that would do.
 type blocked struct {
 	title    string
+	name     string // of the backup to restore, if it has one
 	problems []i18n.Message
 	free     *api.FreeOffer
 	again    *planning
@@ -183,7 +190,7 @@ type blocked struct {
 func (d *blocked) next(*model) dialog { return d }
 
 func (d *blocked) sheet(m *model) sheet {
-	s := sheet{id: "blocked " + d.title, title: d.title, buttons: []button{closing(m)}}
+	s := sheet{id: "blocked " + d.title, title: d.title, text: m.nameParas(d.name), buttons: []button{closing(m)}}
 	s.refused(m, d.problems)
 	s.text = append(s.text, para{})
 	s.offer(m, d.free, d.again)
@@ -239,14 +246,15 @@ func (d *restoreDialog) sheet(m *model) sheet {
 	box := para{box: &boxField{label: m.p.T("tui.restore.first"), marked: d.first, toggle: func() { d.first = !d.first }}}
 	if p := d.plan.Of(d.first); len(p.Problems) > 0 { // only with the backup first: without it, there is no dialog
 		s.id, s.buttons = "restore refused\x00"+info.ID, []button{cancel}
-		s.text = append(s.text, box)
+		s.text = append(m.nameParas(info.Name), box)
 		s.refused(m, p.Problems)
 		s.text = append(s.text, para{})
 		s.offer(m, p.Free, &planning{id: info.ID, first: true})
 		return s
 	}
 	s.danger, s.players = true, true
-	s.text = append(m.unsaved(d.plan.Unsaved), para{text: m.p.T("tui.restore.loses", m.inWords(m.now().Sub(info.Created))), spare: true})
+	s.text = append(m.nameParas(info.Name), m.unsaved(d.plan.Unsaved)...)
+	s.text = append(s.text, para{text: m.p.T("tui.restore.loses", m.inWords(m.now().Sub(info.Created))), spare: true})
 	known := ""
 	if d.plan.Current != nil {
 		var who []para
@@ -274,7 +282,7 @@ func (d *restoreDialog) sheet(m *model) sheet {
 }
 
 func (m *model) restore(plan api.RestorePlan, first bool) tea.Cmd {
-	run, b := &opRun{kind: "restore", id: api.NewID(), result: m.whenAt(plan.Backup.Created)}, m.b
+	run, b := &opRun{kind: "restore", id: api.NewID(), result: m.named(plan.Backup)}, m.b
 	req := api.RestoreRequest{ID: run.id, Backup: plan.Backup.ID, Confirm: plan.Confirm, NoBackup: !first}
 	return m.runOp(run, func(ctx context.Context) error { return b.Restore(ctx, req, run.on) })
 }

@@ -146,6 +146,14 @@ func Connected(p *i18n.Printer, players *api.Players) string {
 // Permanent reports whether only the person deletes the backup.
 func Permanent(i backup.Info) bool { return i.Permanent || !i.Kind.Temporary() }
 
+// Named is how a backup is called: its name, if it has one, and its date.
+func Named(name, date string) string {
+	if name == "" {
+		return date
+	}
+	return name + " · " + date
+}
+
 // KindName is why a backup was made, or the kind as it is if it is not one we know.
 func KindName(p *i18n.Printer, k backup.Kind) string {
 	if key := "tui.backups.kind." + string(k); p.T(key) != key {

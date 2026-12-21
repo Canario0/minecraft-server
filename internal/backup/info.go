@@ -24,6 +24,7 @@ type Info struct {
 	Created       time.Time `json:"created"`
 	Kind          Kind      `json:"kind"`
 	Permanent     bool      `json:"permanent"`
+	Name          string    `json:"name,omitempty"` // only in the ficha: see CleanName
 	User          string    `json:"user,omitempty"`
 	Loader        string    `json:"loader"`
 	GameVersion   string    `json:"game_version"`

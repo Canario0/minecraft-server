@@ -306,6 +306,9 @@ func TestSpacePressesTheFoot(t *testing.T) {
 			t.Fatalf("%s: Space on a backup opens %T", lang, r.m.popup.dialog)
 		}
 		r.keys("tab", "space")
+		r.until("its name", func() bool { return r.m.popup != nil })
+		r.pass(time.Second)
+		r.keys("enter")
 		r.until("the backup", func() bool { return b.called("backup") == 1 && r.m.popup != nil })
 
 		u := newService()
@@ -376,7 +379,7 @@ func TestSelectAll(t *testing.T) {
 					r.types("26.3")
 					return r
 				},
-				func(r *rig) string { return r.m.popup.word }},
+				func(r *rig) string { return r.m.popup.input.Value() }},
 			"the filter": {
 				func() *rig {
 					r := newRigOn(t, newService(), lang, 80, 24, console)

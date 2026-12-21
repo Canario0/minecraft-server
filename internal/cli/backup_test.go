@@ -274,12 +274,13 @@ func TestBackupHelp(t *testing.T) {
 	for _, lang := range []string{"en", "es"} {
 		t.Setenv("LC_ALL", lang)
 		for args, words := range map[string][]string{
-			"backup":         {"create", "list", "keep", "delete", "restore", "free"},
+			"backup":         {"create", "list", "keep", "rename", "delete", "restore", "free"},
 			"backup restore": {"--confirm", "--yes", "--now", "--backup-first"},
 			"backup free":    {"--yes", "--restore", "--delete-server", "--backup", "--update", "--upgrade", "--backup-first"},
 			"upgrade":        {"--check", "--list", "--confirm", "--unstable", "--now"},
 			"delete-server":  {"--confirm", "--now"},
-			"backup create":  {"--temp", "--now"},
+			"backup create":  {"--temp", "--now", "--name"},
+			"backup rename":  {"ID NAME", "--clear"},
 			"backup list":    {"--json"},
 			"backup delete":  {"--yes"},
 			"backup keep":    {"ID"},
@@ -342,7 +343,7 @@ func TestRestoreSameVersion(t *testing.T) {
 		}
 	}
 	t.Setenv("LC_ALL", "es")
-	if _, out, _ := typing("s\n", "backup", "restore", id); !strings.Contains(out, "¿Restaurar el backup del "+when(madeAt)) {
+	if _, out, _ := typing("s\n", "backup", "restore", id); !strings.Contains(out, "¿Restaurar el backup de "+when(madeAt)) {
 		t.Errorf("%q", out)
 	}
 }
