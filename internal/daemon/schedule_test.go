@@ -790,7 +790,7 @@ func (r *running) beforeChanges() int {
 	return n
 }
 
-// The game never changes by itself to another X.Y, and to the hotfix only when asked (§13).
+// The game never changes by itself to another X.Y, and to the hotfix only when asked.
 func TestAutoNeverChangesTheGameUnlessHotfix(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -835,7 +835,7 @@ func TestAutoWaitsForPlayers(t *testing.T) {
 	r.wantMods(m, "LiTh0002.jar")
 }
 
-// A player who comes once the change has begun ends it before the stop (P9).
+// A player who comes once the change has begun ends it before the stop.
 func TestAutoPlayerJoinsDuringTheWarning(t *testing.T) {
 	t.Parallel()
 	m, _, _, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)

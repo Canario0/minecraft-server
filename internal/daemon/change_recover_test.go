@@ -31,7 +31,7 @@ func cutUpgrade(t *testing.T, game string, cut func(string) bool) (*machine, *ru
 	return m, r
 }
 
-// §9.4, Review Focus 2: wherever the service dies in a change, the next start finishes it
+// Wherever the service dies in a change, the next start finishes it
 // or puts the server back as it was, never a mixture.
 func TestChangeCutAtEachPhase(t *testing.T) {
 	t.Parallel()
@@ -113,7 +113,7 @@ func TestChangeCutAtEachPhase(t *testing.T) {
 }
 
 // A confirmed change whose world was not saved yet starts with the world of before, and
-// once saved the check is strict again (D4).
+// once saved the check is strict again.
 func TestConfirmedButUnsavedStartsAgain(t *testing.T) {
 	t.Parallel()
 	var m *machine
@@ -170,7 +170,7 @@ func TestLeftoverWorkIsRemoved(t *testing.T) {
 	}
 }
 
-// Only another latest.log that says "Done (" tells that a change started (P6).
+// Only another latest.log that says "Done (" tells that a change started.
 func TestDoneSinceNeedsANewLog(t *testing.T) {
 	t.Parallel()
 	server := t.TempDir()
@@ -208,7 +208,7 @@ func TestDoneSinceNeedsANewLog(t *testing.T) {
 	}
 }
 
-// A rollback that the service did not end is finished, or begun again (D3, restoring).
+// A rollback that the service did not end is finished, or begun again.
 func TestRollbackCutIsFinished(t *testing.T) {
 	t.Parallel()
 	for _, step := range []string{"extracting", "swapping:2"} {
@@ -270,7 +270,7 @@ func TestRecoveredChangeKeepsWhatItTurnedOff(t *testing.T) {
 	}
 }
 
-// A change cut before it replaced anything leaves running the server that ran (D3).
+// A change cut before it replaced anything leaves running the server that ran.
 func TestCutInPreparingStartsAgain(t *testing.T) {
 	t.Parallel()
 	var cut atomic.Bool

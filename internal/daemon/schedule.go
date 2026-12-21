@@ -372,7 +372,7 @@ func (d *daemon) backupTask() task {
 	return task{name: "automatic backup", due: d.dueBackup, can: can, run: d.automaticBackup}
 }
 
-// automaticBackup is made only while Minecraft runs (D8): otherwise it stays due.
+// automaticBackup is made only while Minecraft runs: otherwise it stays due.
 func (d *daemon) automaticBackup(ctx context.Context) error {
 	op, err := d.ops.begin(opBackup, asker{})
 	if err != nil {

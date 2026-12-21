@@ -166,7 +166,7 @@ func (p *planning) sheet(m *model) sheet {
 }
 
 // blocked says why a restore, a deletion, an update or a change of version cannot be done
-// now (D13), and offers to make room if that would do.
+// now, and offers to make room if that would do.
 type blocked struct {
 	title    string
 	problems []i18n.Message

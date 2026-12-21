@@ -598,7 +598,7 @@ func (d *daemon) madeBackup(op *operation, user, id string) {
 }
 
 // prune is not anybody's action, so it goes only to the log. The backup of an
-// unfinished change stays: it may be the only good one (P5).
+// unfinished change stays: it may be the only good one.
 func (d *daemon) prune(protect ...string) {
 	dir, err := d.backupFolder(false)
 	if err != nil {

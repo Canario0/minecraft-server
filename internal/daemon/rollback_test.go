@@ -88,7 +88,7 @@ func restoredAfter(t *testing.T, m *machine, r *running, ps []api.Progress, err 
 	m.changed()
 }
 
-// A new version that does not start puts back the backup, and says why (spec §13).
+// A new version that does not start puts back the backup, and says why.
 func TestFailedUpgradeRestores(t *testing.T) {
 	t.Parallel()
 	m, r := failingUpgrade(t, "incompatible-mod")
@@ -135,7 +135,7 @@ func TestFailedUpdateRestoresMods(t *testing.T) {
 	sameView(t, view(t, filepath.Join(m.p.ServerDir, "mods")), mods)
 }
 
-// A change whose start passes its limit is put back (P8).
+// A change whose start passes its limit is put back.
 func TestSlowStartRestores(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -152,7 +152,7 @@ func TestSlowStartRestores(t *testing.T) {
 }
 
 // A backup that cannot be put back leaves the change stuck, with the steps to take by
-// hand, and nothing launches Java; a restore by hand ends it (Review Focus 3, P4).
+// hand, and nothing launches Java; a restore by hand ends it.
 // stuckUpdate is a stopped server whose update failed and whose backup could not be put
 // back, while broken is set.
 func stuckUpdate(t *testing.T) (*machine, *running, *atomic.Bool) {
@@ -244,7 +244,7 @@ func TestRollbackFailsLeavesClearSteps(t *testing.T) {
 	m.changed()
 }
 
-// While a change is stuck, retention keeps its backup (P5).
+// While a change is stuck, retention keeps its backup.
 func TestStuckBackupIsKept(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -265,7 +265,7 @@ func TestStuckBackupIsKept(t *testing.T) {
 	}
 }
 
-// A start that never ends is ended by the rollback, which puts the backup back (I1).
+// A start that never ends is ended by the rollback, which puts the backup back.
 func TestHungStartIsEnded(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -279,7 +279,7 @@ func TestHungStartIsEnded(t *testing.T) {
 	}
 }
 
-// The tail of the log is only of a latest.log that the change's start wrote (I2).
+// The tail of the log is only of a latest.log that the change's start wrote.
 func TestLogTailIsOfTheNewLog(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -309,7 +309,7 @@ func TestLogTailIsOfTheNewLog(t *testing.T) {
 	}
 }
 
-// A backup folder that others could change is not restored from: the change is stuck (M1).
+// A backup folder that others could change is not restored from: the change is stuck.
 func TestRollbackTrustsTheFolderLikeARestore(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

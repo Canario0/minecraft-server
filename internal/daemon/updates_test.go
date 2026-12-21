@@ -116,7 +116,7 @@ func jsonText(v any) string {
 }
 
 // A mod whose newest version is only for a newer game, which the loaders offer, has
-// no update: the game never changes by itself (spec §13).
+// no update: the game never changes by itself.
 func TestNewerGameIsNotAnUpdate(t *testing.T) {
 	t.Parallel()
 	lithium4 := modVersion("LiTh0004", "gvQqBUqZ", "Lithium", "0.16.0", 3, "26.4")
