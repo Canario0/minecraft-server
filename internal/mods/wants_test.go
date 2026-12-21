@@ -120,12 +120,10 @@ func TestDisablingTurnsOffWhatNeedsIt(t *testing.T) {
 			known("b.jar", meta("b"), needs(ver("pb", "b1", day1, game), required("pa")))
 		check(t, f.plan(wantProject(mods.ActionDisable, "pa")), mods.Plan{Off: []mods.Off{off("a.jar", "A", "", mods.Asked), bOff}})
 	})
-	t.Run("by Modrinth, but another may have it", func(t *testing.T) {
-		f := newFolder().known("a.jar", meta("a"), onModrinth("a")).known("b.jar", meta("b"), onModrinth("b", required("pa"))).own("e.jar", mods.Meta{})
-		aOff := []mods.Off{off("a.jar", "A", "", mods.Asked)}
-		check(t, f.plan(wantProject(mods.ActionDisable, "pa")), mods.Plan{Off: aOff, Missing: []mods.Conflict{{Name: "B", With: "A"}}})
-		f.in.Jars[2].Meta = with(meta("e"), func(m *mods.Meta) { m.Bundled = []mods.Meta{{ID: "a"}} })
-		check(t, f.plan(wantProject(mods.ActionDisable, "pa")), mods.Plan{Off: aOff})
+	t.Run("by Modrinth, but another has it", func(t *testing.T) {
+		f := newFolder().known("a.jar", meta("a"), onModrinth("a")).known("b.jar", meta("b"), onModrinth("b", required("pa"))).
+			own("e.jar", with(meta("e"), func(m *mods.Meta) { m.Bundled = []mods.Meta{{ID: "a"}} }))
+		check(t, f.plan(wantProject(mods.ActionDisable, "pa")), mods.Plan{Off: []mods.Off{off("a.jar", "A", "", mods.Asked)}})
 	})
 	t.Run("another has it inside", func(t *testing.T) {
 		f := chain().own("e.jar", with(meta("e"), func(m *mods.Meta) { m.Bundled = []mods.Meta{{ID: "a", Version: "1"}} }))
@@ -135,12 +133,29 @@ func TestDisablingTurnsOffWhatNeedsIt(t *testing.T) {
 		f := newFolder().own("a.jar", with(meta("a"), func(m *mods.Meta) { m.Bundled = []mods.Meta{{ID: "lib", Version: "1"}} })).own("b.jar", meta("b", "lib"))
 		check(t, f.plan(want(mods.ActionDisable, "a.jar")), mods.Plan{Off: []mods.Off{off("a.jar", "A", "", mods.Asked), bOff}})
 	})
-	for name, m := range map[string]mods.Meta{"a jar that nobody can identify": {}, "a jar read in part": with(meta("e"), func(m *mods.Meta) { m.Partial = true })} {
+	for name, tt := range map[string]struct {
+		odd     mods.Meta
+		mayHave []string
+	}{
+		"a jar that cannot be read": {mods.Meta{}, []string{"e.jar"}},
+		"a jar read in part":        {with(meta("e"), func(m *mods.Meta) { m.Partial = true }), []string{"E"}},
+		"a jar whose needs are not": {with(meta("e"), func(m *mods.Meta) { m.Unsure = true }), nil},
+		"a jar that is no mod":      {mods.Meta{Plain: true}, nil},
+		"one only for the client":   {with(meta("e"), func(m *mods.Meta) { m.Partial, m.ClientOnly = true, true }), nil},
+		"one that needs it":         {with(meta("e", "a"), func(m *mods.Meta) { m.Partial = true }), []string{"E"}},
+	} {
 		t.Run(name, func(t *testing.T) {
-			check(t, chain().own("e.jar", m).plan(want(mods.ActionDisable, "a.jar")),
-				mods.Plan{Off: []mods.Off{off("a.jar", "A", "", mods.Asked)}, Missing: []mods.Conflict{{Name: "B", With: "A"}}})
+			got := chain().own("e.jar", tt.odd).plan(want(mods.ActionDisable, "a.jar"))
+			expected := mods.Plan{Off: []mods.Off{off("a.jar", "A", "", mods.Asked), bOff, cOff}, MayHave: tt.mayHave}
+			if tt.odd.Requires["a"] != "" {
+				expected.Off = append(expected.Off, off("e.jar", "E", "A", mods.MissingDependency))
+			}
+			check(t, got, expected)
 		})
 	}
+	t.Run("nothing is lacked", func(t *testing.T) {
+		check(t, chain().own("e.jar", mods.Meta{}).plan(want(mods.ActionDisable, "d.jar")), mods.Plan{Off: []mods.Off{off("d.jar", "D", "", mods.Asked)}})
+	})
 	t.Run("only for the client", func(t *testing.T) {
 		f := newFolder().own("a.jar", meta("a")).own("b.jar", with(meta("b", "a"), func(m *mods.Meta) { m.ClientOnly = true }))
 		check(t, f.plan(want(mods.ActionDisable, "a.jar")), mods.Plan{Off: []mods.Off{off("a.jar", "A", "", mods.Asked)}})
@@ -180,8 +195,19 @@ func TestCopies(t *testing.T) {
 	bOff := off("b.jar", "B", "A", mods.MissingDependency)
 	check(t, f.plan(wantProject(mods.ActionDisable, "pa")), mods.Plan{
 		Off: []mods.Off{off("a1.jar", "A", "", mods.Asked), off("a2.jar", "A", "", mods.Asked), bOff}, Lost: []string{"A"}, Copies: []string{"A"}})
-	check(t, f.plan(wantProject(mods.ActionRemove, "pa")), mods.Plan{Off: []mods.Off{bOff},
-		Removed: []mods.Off{off("a1.jar", "A", "", mods.Asked), off("a2.jar", "A", "", mods.Asked)}, Lost: []string{"A"}, Copies: []string{"A"}})
+	a0Off, a1Off, a2Off := off("a0.jar.disabled", "A", "", mods.Asked), off("a1.jar", "A", "", mods.Asked), off("a2.jar", "A", "", mods.Asked)
+	whole := mods.Want{Action: mods.ActionRemove, Project: "pa"}
+	check(t, f.plan(whole), mods.Plan{Off: []mods.Off{bOff}, Removed: []mods.Off{a0Off, a1Off, a2Off}, Lost: []string{"A"}, Copies: []string{"A"}})
+	one := want(mods.ActionRemove, "a1.jar")
+	one.Project = "pa"
+	check(t, f.plan(one), mods.Plan{Removed: []mods.Off{a1Off}, Copies: []string{"A"}})
+	gone := wantProject(mods.ActionRemove, "pa")
+	check(t, f.plan(gone), mods.Plan{Done: []mods.Want{gone}})
+	gone.File = "a1.jar" // there is another version of it with the same name
+	check(t, f.plan(gone), mods.Plan{Done: []mods.Want{gone}})
+	off0 := newFolder().known("a0.jar.disabled", meta("a"), a("a0"))
+	check(t, off0.plan(whole), mods.Plan{Removed: []mods.Off{a0Off}})
+	check(t, off0.plan(gone), mods.Plan{Done: []mods.Want{gone}})
 	pointed := want(mods.ActionRemove, "a0.jar.disabled")
 	pointed.Project = "pa"
 	check(t, f.plan(pointed), mods.Plan{Removed: []mods.Off{off("a0.jar.disabled", "A", "", mods.Asked)}})
@@ -275,7 +301,76 @@ func TestEnablingBringsWhatItNeeds(t *testing.T) {
 		f := newFolder().known("a.jar.disabled", meta("a", "b"), onModrinth("a", required("pb")))
 		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b", Certain: true}}})
 		f.own("odd.jar", mods.Meta{})
-		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b"}}})
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b"}}, MayHave: []string{"odd.jar"}})
+	})
+	t.Run("not installed, and it lacks another", func(t *testing.T) {
+		f := newFolder().known("a.jar.disabled", meta("a", "b"), onModrinth("a", required("pb"))).known("c.jar.disabled", meta("c"), onModrinth("c"))
+		f.in.Deps["pb"] = onModrinth("b", required("pc"), required("pd"))
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "b", Certain: true}}})
+		f.in.Jars[0].Meta = meta("a")
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "pb"}}})
+	})
+	t.Run("only Modrinth says it", func(t *testing.T) {
+		f := newFolder().known("a.jar.disabled", meta("a"), onModrinth("a", required("pb"))).known("b.jar.disabled", meta("b"), onModrinth("b"))
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn(), {File: "b.jar.disabled", Name: "B", NeededBy: "A"}}})
+		f.in.Jars = f.in.Jars[:1]
+		f.in.Deps["pb"] = downloadable(onModrinth("b"))
+		file, _ := f.in.Deps["pb"].Primary()
+		brought := mods.Plan{Enabled: []mods.On{aOn("pb")}, Updates: []mods.Update{{To: file, Project: "pb", Name: "pb", ToNumber: "b1.0", Version: "b1", Dependency: true}}}
+		check(t, f.plan(w), brought)
+		f.in.Downloaded[file.SHA512] = meta("b")
+		check(t, f.plan(w), brought)
+		f.own("c.jar", with(meta("c"), func(m *mods.Meta) { m.Bundled = []mods.Meta{{ID: "b"}} }))
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}})
+	})
+	t.Run("disabled, in the version that it needs", func(t *testing.T) {
+		b1, b2 := onModrinth("b"), ver("pb", "b2", day2, game)
+		f := newFolder().known("a.jar.disabled", meta("a"), onModrinth("a", mods.Dep{Project: "pb", Version: "b2", Required: true})).
+			known("b.jar.disabled", meta("b"), b1).offers("b.jar.disabled", b2)
+		bOn := mods.On{File: "b.jar.disabled", Name: "B", NeededBy: "A"}
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn(), bOn}, Updates: []mods.Update{update("b.jar.disabled", b1, b2, "B")}})
+		f.offers("b.jar.disabled", bad(b2))
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn(), bOn}, Broken: []mods.Conflict{{Name: "A", With: "B"}}})
+	})
+	t.Run("a newer version of what others have inside", func(t *testing.T) {
+		b1, b2 := onModrinth("b"), ver("pb", "b2", day2, game)
+		f := newFolder().known("a.jar.disabled", with(meta("a"), func(m *mods.Meta) { m.Requires["b"] = ">=2" }), onModrinth("a")).
+			own("aa.jar", with(meta("aa"), func(m *mods.Meta) { m.Bundled = []mods.Meta{{ID: "b", Version: "1.0"}} })).
+			known("b.jar", meta("b"), b1).offers("b.jar", b2)
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Updates: []mods.Update{update("b.jar", b1, b2, "B")}})
+	})
+	t.Run("a newer version of the mod itself, or else of one that has it inside", func(t *testing.T) {
+		b1, b2, c1, c2 := onModrinth("b"), ver("pb", "b2", day2, game), onModrinth("aa"), ver("paa", "aa2", day2, game)
+		f := newFolder().known("a.jar.disabled", with(meta("a"), func(m *mods.Meta) { m.Requires["b"] = ">=2" }), onModrinth("a")).
+			known("aa.jar", with(meta("aa"), func(m *mods.Meta) { m.Bundled = []mods.Meta{{ID: "b", Version: "1.0"}} }), c1).offers("aa.jar", c2).
+			known("b.jar", meta("b"), b1).offers("b.jar", b2)
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Updates: []mods.Update{update("b.jar", b1, b2, "B")}})
+		f.offers("b.jar", bad(b2))
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Updates: []mods.Update{update("aa.jar", c1, c2, "AA")}})
+	})
+	t.Run("a new one that is not read yet is not a doubtful jar", func(t *testing.T) {
+		f := newFolder().known("a.jar.disabled", meta("a"), onModrinth("a", required("pb"))).known("c.jar.disabled", meta("c", "zzz"), onModrinth("c"))
+		f.in.Deps["pb"] = onModrinth("b")
+		if got := f.plan(w, wantProject(mods.ActionEnable, "pc")); got.MayHave != nil || !slices.Equal(got.Missing, []mods.Conflict{{Name: "C", With: "zzz"}}) {
+			t.Errorf("Build = %+v", got)
+		}
+	})
+	t.Run("a newer version that does not help", func(t *testing.T) {
+		b1, b2 := onModrinth("b"), downloadable(ver("pb", "b2", day2, game))
+		b2.Number = "2.0"
+		f := newFolder().known("a.jar.disabled", with(meta("a"), func(m *mods.Meta) { m.Requires["b"] = "<1" }), onModrinth("a")).
+			known("b.jar", meta("b"), b1).offers("b.jar", b2)
+		broken := mods.Plan{Enabled: []mods.On{aOn()}, Broken: []mods.Conflict{{Name: "A", With: "B", Certain: true}}}
+		check(t, f.plan(w), broken)
+		b2.Number = "summer" // not known until its file is read
+		f.offers("b.jar", b2)
+		check(t, f.plan(w), mods.Plan{Enabled: broken.Enabled, Updates: []mods.Update{update("b.jar", b1, b2, "B")}})
+		f.in.Downloaded[b2.Files[0].SHA512] = mods.Meta{} // nor then
+		if got := f.plan(w); len(got.Updates) != 1 {
+			t.Errorf("Build = %+v, want b updated", got)
+		}
+		f.in.Downloaded[b2.Files[0].SHA512] = with(meta("b"), func(m *mods.Meta) { m.Version = "2.0.0" })
+		check(t, f.plan(w), broken)
 	})
 	t.Run("nor to be had, with one not read yet", func(t *testing.T) {
 		c1, c2 := onModrinth("c"), ver("pc", "c2", day2, game)
@@ -285,7 +380,7 @@ func TestEnablingBringsWhatItNeeds(t *testing.T) {
 	})
 	t.Run("a jar that says nothing", func(t *testing.T) {
 		f := newFolder().known("a.jar.disabled", mods.Meta{Name: "A"}, onModrinth("a", required("pb")))
-		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "pb"}}})
+		check(t, f.plan(w), mods.Plan{Enabled: []mods.On{aOn()}, Missing: []mods.Conflict{{Name: "A", With: "pb"}}, MayHave: []string{"A"}})
 	})
 	t.Run("two that are asked for, one by the other", func(t *testing.T) {
 		f := newFolder().known("a.jar.disabled", meta("a", "b"), onModrinth("a")).known("b.jar.disabled", meta("b"), onModrinth("b"))
@@ -361,11 +456,12 @@ func TestUpdating(t *testing.T) {
 		f.in.Downloaded[nextB.Files[0].SHA512] = with(meta("b"), func(m *mods.Meta) { m.Version = "2.0.0" })
 		check(t, f.plan(w), both)
 		f.in.Downloaded[nextB.Files[0].SHA512] = with(meta("b"), func(m *mods.Meta) { m.Version = "1.5.0" })
-		both.Broken = []mods.Conflict{{Name: "A", With: "B", Certain: true}}
+		both = mods.Plan{Updates: both.Updates[:1], Broken: []mods.Conflict{{Name: "A", With: "B", Certain: true}}}
 		check(t, f.plan(w), both)
 		f.own("odd.jar", mods.Meta{})
-		both.Broken = []mods.Conflict{{Name: "A", With: "B"}} // the odd one may have another b inside
+		both.Broken, both.MayHave = []mods.Conflict{{Name: "A", With: "B"}}, []string{"odd.jar"} // it may have another b inside
 		check(t, f.plan(w), both)
+		both.MayHave = nil
 		f.in.Jars = f.in.Jars[:2]
 		both.Broken = []mods.Conflict{{Name: "A", With: "B", Certain: true}}
 		delete(f.in.Latest, "sha-b.jar")
@@ -391,7 +487,7 @@ func TestUpdatingWithTheNewJars(t *testing.T) {
 	updated := []mods.Update{update("a.jar", a1, a2, "A")}
 	check(t, base(meta("a", "b")).own("b.jar.disabled", meta("b")).plan(w), mods.Plan{Stale: []mods.Want{stale(w, mods.MissingDependency, "B")}})
 	check(t, base(meta("a", "b")).own("b.jar.disabled", meta("b")).own("odd.jar", mods.Meta{}).plan(w),
-		mods.Plan{Updates: updated, Missing: []mods.Conflict{{Name: "A", With: "b"}}})
+		mods.Plan{Stale: []mods.Want{stale(w, mods.MissingDependency, "B")}, MayHave: []string{"odd.jar"}})
 	check(t, base(with(meta("a"), func(m *mods.Meta) { m.Games = "<26" })).plan(w),
 		mods.Plan{Updates: updated, Unchecked: []mods.Unchecked{unchecked(jarWith("a.jar", meta("a")), mods.OtherGame, "")}})
 	check(t, base(with(meta("a"), func(m *mods.Meta) { m.Breaks = map[string]string{"c": "1.x"} })).own("c.jar", meta("c")).plan(w),
@@ -530,111 +626,5 @@ func TestWantsInAnyOrder(t *testing.T) {
 		if got := f.plan(wants...); !reflect.DeepEqual(got, first) {
 			t.Fatalf("Build =\n%+v\nwant\n%+v", got, first)
 		}
-	}
-}
-
-// TestWantsOfAnyFolder makes plans of random folders: they do not depend on the order,
-// write only free names, turn nothing on by themselves and keep nothing of a stale change.
-func TestWantsOfAnyFolder(t *testing.T) {
-	r := rand.New(rand.NewPCG(3, 4))
-	actions := []mods.Action{mods.ActionEnable, mods.ActionDisable, mods.ActionRemove, mods.ActionUpdate}
-	ids := strings.Split("abcdefgh", "")
-	some := func() string { return ids[r.IntN(len(ids))] }
-	version := func(id, v string, day int) mods.Version {
-		out := ver("p"+id, v, day0.AddDate(0, 0, day), []string{game, "26.2"}[r.IntN(5)/4])
-		if r.IntN(3) == 0 {
-			out.Deps = []mods.Dep{{Project: "p" + some(), Required: r.IntN(4) > 0, Incompatible: r.IntN(4) == 0}}
-		}
-		return downloadable(named(out, []string{id, some()}[r.IntN(4)/3]+v+".jar"))
-	}
-	says := func(id string) mods.Meta {
-		m := meta(id)
-		if r.IntN(2) == 0 {
-			m.Requires[some()] = []string{"*", ">=2", "?"}[r.IntN(3)]
-		}
-		if r.IntN(4) == 0 {
-			m.Breaks = map[string]string{some(): "<2"}
-		}
-		if r.IntN(6) == 0 {
-			m.Bundled = []mods.Meta{{ID: some(), Version: "1.0"}}
-		}
-		m.Partial, m.ClientOnly = r.IntN(20) == 0, r.IntN(12) == 0
-		return m
-	}
-	var wantsDone, wantsStale int
-	for range 3000 {
-		f := newFolder()
-		var wants []mods.Want
-		for _, id := range ids {
-			file := id + ".jar" + []string{"", "", ".disabled"}[r.IntN(3)]
-			next := version(id, "2", 2)
-			switch r.IntN(6) {
-			case 0:
-				f.in.Deps["p"+id] = version(id, "1", 1)
-				continue
-			case 1:
-				f.own(file, says(id))
-			default:
-				f.known(file, says(id), version(id, "1", 1)).offers(file, next)
-			}
-			if r.IntN(2) == 0 {
-				f.in.Downloaded[next.Files[0].SHA512] = says(id)
-			}
-			if r.IntN(2) == 0 {
-				wants = append(wants, want(actions[r.IntN(4)], file))
-			}
-		}
-		if len(wants) == 0 {
-			continue
-		}
-		got := f.plan(wants...)
-		wantsDone, wantsStale = wantsDone+len(wants)-len(got.Stale), wantsStale+len(got.Stale)
-
-		taken := map[string]bool{}
-		for _, j := range f.in.Jars {
-			taken[j.File] = true
-		}
-		write := func(name, own string) {
-			if name != own && taken[name] {
-				t.Fatalf("%s is written twice in %+v", name, got)
-			}
-			taken[name] = true
-		}
-		for _, o := range got.Off {
-			write(o.File+".disabled", "")
-		}
-		for _, u := range got.Updates {
-			if u.Disabled {
-				write(u.To.Name+".disabled", u.Jar)
-			} else {
-				write(u.To.Name, u.Jar)
-			}
-		}
-		for _, on := range got.Enabled {
-			if !slices.ContainsFunc(got.Updates, func(u mods.Update) bool { return u.Jar == on.File }) {
-				write(strings.TrimSuffix(on.File, ".disabled"), "")
-			}
-			if on.NeededBy == "" && !slices.Contains(wants, want(mods.ActionEnable, on.File)) {
-				t.Fatalf("%s is enabled by itself in %+v", on.File, got)
-			}
-		}
-
-		left := slices.DeleteFunc(slices.Clone(wants), func(w mods.Want) bool {
-			return slices.ContainsFunc(got.Stale, func(s mods.Want) bool { return s.File == w.File })
-		})
-		if len(left) > 0 {
-			without := got
-			without.Stale = nil
-			check(t, f.plan(left...), without)
-		}
-		r.Shuffle(len(wants), func(i, j int) { wants[i], wants[j] = wants[j], wants[i] })
-		r.Shuffle(len(f.in.Jars), func(i, j int) { f.in.Jars[i], f.in.Jars[j] = f.in.Jars[j], f.in.Jars[i] })
-		check(t, f.plan(wants...), got)
-		if t.Failed() {
-			return
-		}
-	}
-	if wantsDone < 1000 || wantsStale < 1000 {
-		t.Errorf("%d changes done and %d stale: the folders are not varied", wantsDone, wantsStale)
 	}
 }

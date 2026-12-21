@@ -77,7 +77,8 @@ type Plan struct {
 	Lost    []string   // names of the mods whose going takes blocks or items
 	Copies  []string   // names of the mods it touches that have more than one copy active
 	Broken  []Conflict // mods that do not go together
-	Missing []Conflict // mods that lack another; if not Certain, a jar that cannot be read may have it
+	Missing []Conflict // mods that lack another
+	MayHave []string   // names of the jars that could not be read whole: they may have what others lack or go off for
 	Stale   []Want     // cannot be done, for their Reason
 	Done    []Want     // are so already
 }

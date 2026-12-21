@@ -149,7 +149,7 @@ func TestScanRefusesTooManyIDs(t *testing.T) {
 	for name, tt := range map[string]struct {
 		json                       string
 		provides, requires, breaks int
-		partial                    bool
+		unsure                     bool
 	}{
 		"some":          {`{"id":"x","provides":[` + list(300) + `],"depends":{` + depends(300) + `},"breaks":{` + depends(300) + `}}`, 300, 300, 300, false},
 		"many provides": {`{"id":"x","provides":[` + list(301) + `]}`, 0, 0, 0, false},
@@ -171,8 +171,8 @@ func TestScanRefusesTooManyIDs(t *testing.T) {
 			}
 			continue
 		}
-		if m.ID != "x" || len(m.Provides) != tt.provides || len(m.Requires) != tt.requires || len(m.Breaks) != tt.breaks || m.Partial != tt.partial {
-			t.Errorf("%s: id %q, %d provides, %d requires, %d breaks, partial %v", name, m.ID, len(m.Provides), len(m.Requires), len(m.Breaks), m.Partial)
+		if m.ID != "x" || len(m.Provides) != tt.provides || len(m.Requires) != tt.requires || len(m.Breaks) != tt.breaks || m.Partial || m.Unsure != tt.unsure {
+			t.Errorf("%s: id %q, %d provides, %d requires, %d breaks, partial %v, unsure %v", name, m.ID, len(m.Provides), len(m.Requires), len(m.Breaks), m.Partial, m.Unsure)
 		}
 	}
 }
@@ -282,9 +282,12 @@ func TestScanKeepsTheRestOfAnOddJar(t *testing.T) {
 		file, text string
 		want       mods.Meta
 	}{
-		"breaks": {"fabric.mod.json", `{"id":"x","breaks":["a"]}`, mods.Meta{ID: "x", Partial: true, AddsContent: plain}},
+		"breaks": {"fabric.mod.json", `{"id":"x","breaks":["a"]}`, mods.Meta{ID: "x", Unsure: true, AddsContent: plain}},
 		"jars":   {"fabric.mod.json", `{"id":"x","jars":"a"}`, mods.Meta{ID: "x", Partial: true}},
 		"games":  {"fabric.mod.json", `{"id":"x","depends":{"minecraft":3}}`, mods.Meta{ID: "x", Requires: map[string]string{"minecraft": "?"}, AddsContent: plain}},
+		"none":   {"readme.txt", "hi", mods.Meta{Plain: true}},
+		"odd":    {"fabric.mod.json", "{", mods.Meta{}},
+		"empty":  {"plugin.yml", "", mods.Meta{AddsContent: plain}},
 		"api":    {"plugin.yml", "name: x\napi-version: [1, 2]", mods.Meta{ID: "x", Name: "x", AddsContent: plain}},
 	} {
 		if got := scanned(t, map[string][]byte{tt.file: []byte(tt.text)}); !reflect.DeepEqual(got, tt.want) {
@@ -329,7 +332,7 @@ func TestScanKnowsWhatAddsContent(t *testing.T) {
 			t.Errorf("%s: wrong answer (known %v)", name, got != nil)
 		}
 	}
-	if got := scanned(t, map[string][]byte{"assets/x/items/a.json": nil}); !reflect.DeepEqual(got, mods.Meta{}) {
+	if got := scanned(t, map[string][]byte{"assets/x/items/a.json": nil}); !reflect.DeepEqual(got, mods.Meta{Plain: true}) {
 		t.Errorf("a jar that says nothing: %+v", got)
 	}
 }
@@ -518,6 +521,8 @@ func TestMissing(t *testing.T) {
 	client.ClientOnly = true
 	partial := needs("lib")
 	partial.Partial = true
+	unsure := needs("lib")
+	unsure.Unsure = true
 	for name, tt := range map[string]struct {
 		m       mods.Meta
 		running []mods.Meta
@@ -529,6 +534,9 @@ func TestMissing(t *testing.T) {
 		"parts of nobody":      {needs("fabric-api-base", "fabric"), nil, []string{"fabric", "fabric-api-base"}, true},
 		"its own part":         {own, nil, nil, true},
 		"its parts unknown":    {partial, nil, []string{"lib"}, false},
+		"its needs unknown":    {unsure, []mods.Meta{{ID: "lib"}}, nil, false},
+		"needs unknown":        {needs("lib"), []mods.Meta{{ID: "a", Unsure: true}}, []string{"lib"}, true},
+		"no mod":               {needs("lib"), []mods.Meta{{Plain: true}}, []string{"lib"}, true},
 		"parts unknown":        {needs("lib"), []mods.Meta{{ID: "a", Partial: true}}, []string{"lib"}, false},
 		"of a client's mod":    {client, nil, nil, true},
 		"a client's parts":     {needs("lib"), []mods.Meta{{ID: "lib", ClientOnly: true, Partial: true}}, []string{"lib"}, true},

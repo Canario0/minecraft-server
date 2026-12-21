@@ -54,6 +54,7 @@ func (w *wanting) finish() Plan {
 		w.conflicts(p, end)
 	}
 	w.waiting()
+	w.mayHave()
 	slices.Sort(plan.Lost)
 	plan.Lost = slices.Compact(plan.Lost)
 	slices.Sort(plan.Copies)
@@ -142,7 +143,7 @@ func (w *wanting) lost(p *piece) {
 			}
 		}
 	}
-	if p.was() && !p.on && !stays && !p.Meta.ClientOnly && p.Meta.AddsContent != nil && *p.Meta.AddsContent {
+	if p.was() && !p.on && !stays && p.Meta.loads() && p.Meta.AddsContent != nil && *p.Meta.AddsContent {
 		w.plan.Lost = append(w.plan.Lost, w.label(p))
 	}
 }
@@ -173,8 +174,7 @@ func (w *wanting) lacks(p *piece, end outcome) {
 		return
 	}
 	for _, id := range lacking(p.now, end.have) {
-		goes := slices.ContainsFunc(w.pieces, func(d *piece) bool { return d.down && !d.Meta.ClientOnly && d.has(id) }) // chain has said it
-		if !goes && (p.touched() || end.before[id]) {
+		if p.touched() || end.before[id] {
 			w.plan.Missing = append(w.plan.Missing, Conflict{Name: w.label(p), With: id, Certain: end.known && !end.unread})
 		}
 	}
@@ -205,6 +205,7 @@ func (w *wanting) conflicts(p *piece, end outcome) {
 		if in, sure := w.meets(id, rng); !in && sure && !slices.Contains(loaderIDs, id) && changed(id) {
 			if h := w.holders(id)[0].piece; h != p {
 				add(w.label(h), end.known)
+				w.doubted = w.doubted || !end.known
 			}
 		}
 	}
@@ -276,7 +277,7 @@ func (w *wanting) waiting() {
 	seen := map[*piece]bool{}
 	for i := 0; i < len(back); i++ {
 		for _, o := range w.pieces {
-			if seen[o] || !o.Disabled || o.on || o.removed || o.kept || o.now.ClientOnly || !o.needsOf(back[i]) ||
+			if seen[o] || !o.Disabled || o.on || o.removed || o.kept || !o.now.loads() || !o.needsOf(back[i]) ||
 				slices.ContainsFunc(w.pieces, func(c *piece) bool { return c.on && c.copyOf(o) }) {
 				continue
 			}
@@ -286,4 +287,19 @@ func (w *wanting) waiting() {
 		}
 	}
 	slices.SortFunc(w.plan.Waiting, func(x, y Off) int { return strings.Compare(x.File, y.File) })
+}
+
+// mayHave names the jars that could not be read whole, if they may have what is lacked or
+// what others are turned off for; one of those may have it inside itself.
+func (w *wanting) mayHave() {
+	off := func(o Off) bool { return o.Why == MissingDependency }
+	if !w.doubted && len(w.plan.Missing) == 0 && !slices.ContainsFunc(w.plan.Off, off) &&
+		!slices.ContainsFunc(w.plan.Stale, func(s Want) bool { return s.Reason == MissingDependency }) {
+		return
+	}
+	for _, p := range w.pieces {
+		if p.read && p.now.vague() && (p.on || p.was() && p.needs != "") {
+			w.plan.MayHave = append(w.plan.MayHave, w.label(p))
+		}
+	}
 }

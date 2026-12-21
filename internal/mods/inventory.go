@@ -65,7 +65,9 @@ type Meta struct {
 	Games             string            // a mod's range of the game, or the api-version of a plugin; empty if unknown
 	AddsContent       *bool             // whether it has blocks or items; nil if unknown
 	ClientOnly        bool              // a server leaves it out: it needs and provides nothing there
-	Partial           bool              // a list of it could not be read, and is empty
+	Partial           bool              // it may provide more: Provides or Bundled could not be read, and is empty
+	Unsure            bool              // Requires or Breaks could not be read, and is empty
+	Plain             bool              // it was read and does not describe itself: a server leaves it out
 }
 
 // loaderIDs are what the game and Fabric's loader provide by themselves.
@@ -78,7 +80,7 @@ func Missing(m Meta, running []Meta) (ids []string, known bool) {
 		return nil, true
 	}
 	have, known := provided(append([]Meta{m}, running...))
-	return lacking(m, have), known
+	return lacking(m, have), known && !m.Unsure
 }
 
 // provided are the ids that the loader and running provide; known is false if one of
@@ -90,16 +92,22 @@ func provided(running []Meta) (have map[string]bool, known bool) {
 		have[id] = true
 	}
 	for _, r := range running {
-		if r.ClientOnly {
+		if !r.loads() {
 			continue
 		}
-		known = known && r.ID != "" && !r.Partial
+		known = known && !r.vague()
 		for id := range r.provides() {
 			have[id] = true
 		}
 	}
 	return have, known
 }
+
+// loads reports whether a server uses the jar.
+func (m Meta) loads() bool { return !m.ClientOnly && !m.Plain }
+
+// vague reports whether a jar that a server uses may provide more than what could be read.
+func (m Meta) vague() bool { return m.loads() && (m.ID == "" || m.Partial) }
 
 // provides are the ids that others may need m for, with the version of each: its own
 // first, and those of the jars inside it.
@@ -217,7 +225,9 @@ var formats = []struct {
 	{"plugin.yml", plugin},
 }
 
-// meta reads the first of formats that z has; any error leaves it zero.
+// meta reads the first of formats that z has; any error leaves it zero. Without any, Fabric
+// (ModDiscoverer.java, computeJarFile) and Paper (FileProviderSource.java, registerProviders)
+// leave the jar out.
 func meta(z *zip.Reader) Meta {
 	for _, format := range formats {
 		if f := find(z, format.name); f != nil {
@@ -228,7 +238,7 @@ func meta(z *zip.Reader) Meta {
 			return m
 		}
 	}
-	return Meta{}
+	return Meta{Plain: true}
 }
 
 func find(z *zip.Reader, name string) *zip.File {
@@ -252,7 +262,7 @@ func clipped(m Meta) Meta {
 	}
 	for _, ranges := range []*map[string]string{&m.Requires, &m.Breaks} {
 		if len(*ranges) > maxIDs {
-			*ranges, m.Partial = nil, true
+			*ranges, m.Unsure = nil, true
 		}
 		*ranges = clipKeys(*ranges)
 	}
@@ -330,7 +340,7 @@ func fabric(z *zip.Reader, data []byte) (Meta, error) {
 	m.Games = m.Requires["minecraft"]
 	if mod.Breaks != nil {
 		var breaks map[string]json.RawMessage
-		m.Partial = json.Unmarshal(mod.Breaks, &breaks) != nil
+		m.Unsure = json.Unmarshal(mod.Breaks, &breaks) != nil
 		m.Breaks = rangesOf(breaks)
 	}
 	in := bundle{left: maxBundledSize, content: addsContent(z)}
