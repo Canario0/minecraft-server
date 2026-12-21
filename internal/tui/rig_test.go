@@ -804,7 +804,10 @@ func (r *rig) types(text string) {
 	}
 }
 
-func (r *rig) raw() string { return r.m.View().Content }
+// steady is whatever turn the spinner is in as the first one.
+var steady = strings.NewReplacer("◓", "◐", "◑", "◐", "◒", "◐")
+
+func (r *rig) raw() string { return steady.Replace(r.m.View().Content) }
 func (r *rig) text() string {
 	text := ansi.Strip(r.raw())
 	for _, word := range strings.Fields(text) {

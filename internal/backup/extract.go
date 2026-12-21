@@ -125,10 +125,12 @@ type fileFailure struct{ err error }
 func (f *fileFailure) Error() string { return f.err.Error() }
 func (f *fileFailure) Unwrap() error { return f.err }
 
-// source reads an archive file until ctx ends.
+// source reads an archive file until ctx ends. progress, if any, is told the bytes read.
 type source struct {
-	ctx context.Context
-	r   io.Reader
+	ctx         context.Context
+	r           io.Reader
+	progress    Progress
+	read, total int64
 }
 
 func (s *source) Read(p []byte) (int, error) {
@@ -136,6 +138,9 @@ func (s *source) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	n, err := s.r.Read(p)
+	if s.read += int64(n); s.progress != nil && n > 0 {
+		s.progress(s.read, s.total)
+	}
 	if err != nil && err != io.EOF {
 		err = &fileFailure{err}
 	}
@@ -171,7 +176,7 @@ type Verified struct {
 
 // Verify reads the whole gzip file archive and returns its SHA-256, as Check does.
 func Verify(ctx context.Context, archive string, want Info) (sum string, err error) {
-	v, err := Check(ctx, archive, want)
+	v, err := Check(ctx, archive, want, nil)
 	return v.SHA256, err
 }
 
@@ -181,7 +186,8 @@ func Verify(ctx context.Context, archive string, want Info) (sum string, err err
 // <World>/level.dat must be there unless want.NoWorld; World is that of want, or, where
 // want has none, that of the manifest. The manifest never says there is no world: it is
 // in the archive, which anyone in the group can make, so callers pass the ficha as want.
-func Check(ctx context.Context, archive string, want Info) (Verified, error) {
+// progress, if not nil, is told how much of the file has been read.
+func Check(ctx context.Context, archive string, want Info, progress Progress) (Verified, error) {
 	if err := ctx.Err(); err != nil {
 		return Verified{}, err
 	}
@@ -190,8 +196,12 @@ func Check(ctx context.Context, archive string, want Info) (Verified, error) {
 		return Verified{}, cannotRead(archive, err)
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return Verified{}, cannotRead(archive, err)
+	}
 	h := sha256.New()
-	src := &source{ctx: ctx, r: io.TeeReader(f, h)}
+	src := &source{ctx: ctx, r: io.TeeReader(f, h), progress: progress, total: fi.Size()}
 	zr, err := gzip.NewReader(src)
 	if err != nil {
 		return Verified{}, broken(ctx, archive, err)
@@ -301,6 +311,8 @@ func Extract(ctx context.Context, archive, dir string, limit int64, progress Pro
 type Disk struct {
 	Wrap func(io.Writer) io.Writer // each file is written through it
 	Sync func(dir *os.File) error  // replaces fsutil.SyncTree
+	// Syncing is called once all is written, before the wait for it to be durable.
+	Syncing func()
 }
 
 // ExtractWith is Extract through disk.
@@ -368,6 +380,9 @@ func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if disk.Syncing != nil {
+		disk.Syncing()
 	}
 	sync := disk.Sync
 	if sync == nil {

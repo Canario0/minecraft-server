@@ -369,7 +369,7 @@ func (f *progress) steps(m *model, op *api.Operation) (all []para) {
 	done := func(key string) {
 		all = append(all, para{mark: m.look.green.Render("✓"), text: m.p.T(key), spare: true})
 	}
-	doing := func(text string) { all = append(all, para{mark: m.look.yellow.Render("◐"), text: text}) }
+	doing := func(text string) { all = append(all, para{mark: m.spinner(), text: text}) }
 	later := func(key string) {
 		all = append(all, para{mark: m.look.dim.Render("○"), text: m.p.T(key), style: m.look.dim.Render, spare: true})
 	}
@@ -377,13 +377,16 @@ func (f *progress) steps(m *model, op *api.Operation) (all []para) {
 	left, warning := present.Countdown(m.st, m.now())
 	switch {
 	case warning && op != nil:
-		doing(m.p.T("tui.warning", left))
+		doing(present.Capital(m.p.T("tui.doing.warning", left)))
 	case f.warned:
 		done("tui.step.warned")
 	case phase != supervisor.Stopping && phase != supervisor.Starting:
 		doing(m.p.T("tui.step.asking"))
 	}
 	took := ""
+	if a, ok := m.activity(); ok && a.took != "" && (phase == supervisor.Stopping || phase == supervisor.Starting) {
+		took = m.p.T("tui.took", a.took)
+	}
 	switch {
 	case f.forcing || f.forced != "" && phase == supervisor.Stopping:
 		doing(m.p.T("tui.step.forcing"))
@@ -394,9 +397,6 @@ func (f *progress) steps(m *model, op *api.Operation) (all []para) {
 			done("cli.stopped")
 		}
 		doing(m.p.T("tui.step.starting"))
-		if phase == supervisor.Starting {
-			took = m.p.T("tui.took.starting", m.length(m.now().Sub(m.st.Since)))
-		}
 		return append(all, para{}, para{text: took}, para{})
 	default:
 		if step := supervisor.StopStep(m.st.StopStep); phase != supervisor.Stopping || step == "" {
@@ -412,9 +412,6 @@ func (f *progress) steps(m *model, op *api.Operation) (all []para) {
 	}
 	if f.name == "restart" {
 		later("tui.step.starting.later")
-	}
-	if phase == supervisor.Stopping {
-		took = m.p.T("tui.took", m.length(m.now().Sub(m.st.Since)))
 	}
 	return append(all, para{}, para{text: took}, para{})
 }

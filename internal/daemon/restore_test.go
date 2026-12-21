@@ -206,7 +206,7 @@ func TestRestoreSameVersion(t *testing.T) {
 			}
 			ps, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: first})
 			must(t, err)
-			if got, want := steps(ps), "daemon.restore.stopping "+copied+"daemon.restore.extracting daemon.restore.swapping daemon.restore.starting daemon.restore.done"; got != want {
+			if got, want := steps(ps), "daemon.restore.stopping "+copied+"daemon.restore.extracting daemon.restore.syncing daemon.restore.swapping daemon.restore.starting daemon.restore.done"; got != want {
 				t.Errorf("steps %s\nwant %s", got, want)
 			}
 			if done := ps[len(ps)-1].Step; !slices.Equal(done.Args, []string{id}) {
@@ -563,6 +563,31 @@ func TestPreRestoreBackupFails(t *testing.T) {
 	}
 }
 
+// Each long wait of a restore says what it is, and how far it is where that is known.
+func TestRestoreSaysWhatItWaitsFor(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	var d *daemon
+	m.prepare = func(it *daemon) { d = it }
+	var checking, syncing api.Operation
+	m.o.extractSync = func(*os.File) error { syncing = *d.ops.show(); return nil }
+	r, id, _, _ := m.restorable()
+	op, err := d.ops.begin(opRestore, asker{})
+	must(t, err)
+	_, _, _, err = d.planRestore(op.ctx, id, d.checking(op))
+	must(t, err)
+	checking = *d.ops.show()
+	d.ops.end(op)
+	if checking.Step != api.StepChecking || checking.Done == 0 || checking.Done != checking.Total {
+		t.Errorf("after the check: %+v", checking)
+	}
+	_, err = r.restore(api.RestoreRequest{Backup: id})
+	must(t, err)
+	if syncing.Step != api.StepSyncing || syncing.Total != 0 {
+		t.Errorf("while the disk writes: %+v", syncing)
+	}
+}
+
 func TestRestoreDiskFull(t *testing.T) {
 	t.Parallel()
 	check := func(t *testing.T, m *machine, r *running, id string, now map[string]string, key string) {
@@ -729,7 +754,7 @@ func TestRestoreWithoutServer(t *testing.T) {
 	}
 	ps, err := r.restore(api.RestoreRequest{Backup: id, BackupFirst: true}) // there is nothing to back up
 	must(t, err)
-	if got, want := steps(ps), "daemon.restore.extracting daemon.restore.swapping daemon.restore.starting daemon.restore.done"; got != want {
+	if got, want := steps(ps), "daemon.restore.extracting daemon.restore.syncing daemon.restore.swapping daemon.restore.starting daemon.restore.done"; got != want {
 		t.Errorf("steps %s", got)
 	}
 	r.d.checkFolders()

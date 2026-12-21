@@ -286,7 +286,7 @@ func TestRollbackUsesTheReserve(t *testing.T) {
 			r.d.o.cut = func(step string) bool {
 				if step == "change:starting" {
 					id := r.beforeChange()
-					v, err := backup.Check(t.Context(), backup.Store{Dir: m.backupsDir()}.Path(id), valid(t, m.backupsDir(), id))
+					v, err := backup.Check(t.Context(), backup.Store{Dir: m.backupsDir()}.Path(id), valid(t, m.backupsDir(), id), nil)
 					must(t, err)
 					content = uint64(v.Content)
 					free.Store(tt.left(content))

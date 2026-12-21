@@ -61,15 +61,11 @@ func (m *model) offer() offer {
 // sentence puts a capital letter at the beginning, if that is not the name of a command.
 // busyWith says that op is in progress, and when it should end if the service can say.
 func (m *model) busyWith(op *api.Operation) string {
-	return sentence(m.until(m.p.T("daemon.busy_"+op.Name), op))
-}
-
-// until adds to text when op should end, if the service can say.
-func (m *model) until(text string, op *api.Operation) string {
+	text := m.p.T("daemon.busy_" + op.Name)
 	if now := m.now(); op.Ends.After(now) {
 		text += "; " + m.p.M(api.EndsAround(op.Ends, now))
 	}
-	return text
+	return sentence(text)
 }
 
 func sentence(s string) string {

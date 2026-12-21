@@ -446,6 +446,8 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 			}
 			return p.guard.wrap(w)
 		},
+		Syncing: func() { d.ops.progress(op, api.StepSyncing, 0, 0) },
+		Checked: d.checking(op),
 		Checking: func() {
 			saveOn() // as soon as the server folder is no longer read
 			d.ops.progress(op, api.StepChecking, 0, 0)

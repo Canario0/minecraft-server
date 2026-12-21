@@ -90,6 +90,7 @@ const (
 	StepCopying    = "copying"
 	StepChecking   = "checking"
 	StepExtracting = "extracting"
+	StepSyncing    = "syncing" // what was written goes to the disk, which can take long
 	StepSwapping   = "swapping"
 	StepRemoving   = "removing"
 )

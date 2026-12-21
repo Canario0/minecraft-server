@@ -321,6 +321,11 @@ pop-up takes only its own keys, Ctrl+C too, until it is answered; a click does w
 focus and Enter would. Red is for what acts on the server: stop, restart and force.
 On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, Home is Fn+←, End is Fn+→.
 
+While something is being done, whoever asked for it (a start, a stop, a restart, a backup, a
+restore, an update or a deletion), the row above the bar says so on every tab: what it is
+doing, how far it is where that is known, and for how long, as in
+`◓ Restoring · extracting 43 % · 1m 12s`. Its mark turns only while the service answers.
+
 In the onboarding the versions are one list, the newest first under the name of each
 series, with the newest stable one chosen. ↓ and PgDn go on into the older ones, which
 are asked for as they come near; Home and End go to the newest and the oldest. Nothing is

@@ -145,7 +145,7 @@ func TestExtractLeavesOutTheManifest(t *testing.T) {
 func TestExtractRepeatedEntry(t *testing.T) {
 	path := gzipped(t, handmade(t, file("a", "first", 0o644), file("a", "second", 0o600), file(ArchiveManifest, "{}", 0o644)))
 	dir := t.TempDir()
-	v, err := Check(t.Context(), path, Info{NoWorld: true})
+	v, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestEmptyEntriesCount(t *testing.T) {
 		all = append(all, file(fmt.Sprint("f", i), "", 0o644), folder(fmt.Sprint("d", i), 0o755), special(fmt.Sprint("l", i), tar.TypeSymlink, "f0"))
 	}
 	path := gzipped(t, handmade(t, all...))
-	v, err := Check(t.Context(), path, Info{NoWorld: true})
+	v, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
 	if err != nil || v.Content != 150*block {
 		t.Fatalf("Content %d, %v", v.Content, err)
 	}
@@ -243,7 +243,7 @@ func TestExtractStopsAtATruncatedEntry(t *testing.T) {
 	if fi, err := os.Lstat(filepath.Join(dir, "big")); err == nil && fi.Size() > int64(len("only this")) {
 		t.Fatalf("big has %d bytes", fi.Size())
 	}
-	_, err := Check(t.Context(), path, Info{NoWorld: true})
+	_, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
 	wantKey(t, err, "backup.corrupt")
 }
 
@@ -284,7 +284,7 @@ func TestTooManyEntries(t *testing.T) {
 			t.Cleanup(func() { *c.limit = was })
 			path := gzipped(t, handmade(t, c.all...))
 			wantKey(t, Extract(t.Context(), path, t.TempDir(), -1, nil), "backup.corrupt")
-			_, err := Check(t.Context(), path, Info{NoWorld: true})
+			_, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
 			wantKey(t, err, "backup.corrupt")
 		})
 	}
@@ -350,7 +350,7 @@ func TestSparseEntriesAreRefused(t *testing.T) {
 	for name, raw := range map[string][]byte{"pax": append(pax, end...), "old gnu": old} {
 		t.Run(name, func(t *testing.T) {
 			path := gzipped(t, raw)
-			_, err := Check(t.Context(), path, Info{NoWorld: true})
+			_, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
 			wantKey(t, err, "backup.unsafe_entry", "big")
 			dir := t.TempDir()
 			wantKey(t, Extract(t.Context(), path, dir, 200<<20, nil), "backup.unsafe_entry")
@@ -372,7 +372,7 @@ func TestLongNamesAreRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := gzipped(t, handmade(t, e))
 			wantKey(t, Extract(t.Context(), path, t.TempDir(), -1, nil), "backup.unsafe_entry")
-			_, err := Check(t.Context(), path, Info{NoWorld: true})
+			_, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
 			wantKey(t, err, "backup.unsafe_entry")
 		})
 	}
@@ -426,9 +426,11 @@ func TestExtractSyncsOnceAfterTheLastWrite(t *testing.T) {
 	for _, want := range []error{nil, broken} {
 		dir := t.TempDir()
 		var syncs int
+		var said bool
 		var written, atSync int64
 		err := ExtractWith(t.Context(), path, dir, -1, nil, Disk{
-			Wrap: func(w io.Writer) io.Writer { return writes{w, &written, math.MaxInt64} },
+			Wrap:    func(w io.Writer) io.Writer { return writes{w, &written, math.MaxInt64} },
+			Syncing: func() { said = syncs == 0 && read(t, filepath.Join(dir, "l")) == "678" },
 			Sync: func(d *os.File) error {
 				syncs++
 				atSync = written
@@ -447,8 +449,31 @@ func TestExtractSyncsOnceAfterTheLastWrite(t *testing.T) {
 		if want != nil {
 			wantKey(t, err, "backup.cannot_extract")
 		}
+		if !said {
+			t.Error("the wait for the disk was not said just before it")
+		}
 		if syncs != 1 || atSync != written {
 			t.Errorf("%d syncs, at %d of %d bytes", syncs, atSync, written)
 		}
+	}
+}
+
+func TestCheckSaysHowFarItIs(t *testing.T) {
+	path := gzipped(t, handmade(t, file("a", strings.Repeat("x", 1<<20), 0o644), file(ArchiveManifest, "{}", 0o644)))
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last int64
+	if _, err := Check(t.Context(), path, Info{NoWorld: true}, func(done, total int64) {
+		if done < last || total != fi.Size() {
+			t.Errorf("%d of %d after %d", done, total, last)
+		}
+		last = done
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if last != fi.Size() {
+		t.Errorf("it ended at %d of %d", last, fi.Size())
 	}
 }

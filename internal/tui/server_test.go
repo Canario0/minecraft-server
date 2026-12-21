@@ -288,8 +288,8 @@ func TestOldPlayersAreUnknown(t *testing.T) {
 func TestStopFromBeginningToEnd(t *testing.T) {
 	t.Parallel()
 	for lang, tt := range map[string][]string{
-		"en": {"Stop Minecraft?", "Warning the players: 7 s", "Stopping in 7 s", "Cancel the stop", "Hide", "✓ Players warned", "◐ Disconnecting the players…", "○ Save the world", "✓ Players disconnected", "◐ Saving the world…", "12 seconds so far", "Minecraft has stopped", "○ Stopped ▾"},
-		"es": {"¿Parar Minecraft?", "Avisando a los jugadores: 7 s", "Se para en 7 s", "Cancelar la parada", "Ocultar", "✓ Jugadores avisados", "◐ Desconectando a los jugadores…", "○ Guardar el mundo", "✓ Jugadores desconectados", "◐ Guardando el mundo…", "Lleva 12 segundos", "Minecraft se ha parado", "○ Parado ▾"},
+		"en": {"Stop Minecraft?", "Warning the players: 7 s", "Stopping in 7 s", "Cancel the stop", "Hide", "✓ Players warned", "◐ Disconnecting the players…", "○ Save the world", "✓ Players disconnected", "◐ Saving the world…", "12s so far", "Minecraft has stopped", "○ Stopped ▾"},
+		"es": {"¿Parar Minecraft?", "Avisando a los jugadores: 7 s", "Se para en 7 s", "Cancelar la parada", "Ocultar", "✓ Jugadores avisados", "◐ Desconectando a los jugadores…", "○ Guardar el mundo", "✓ Jugadores desconectados", "◐ Guardando el mundo…", "Lleva 12s", "Minecraft se ha parado", "○ Parado ▾"},
 	} {
 		s := newService()
 		s.waits["stop"] = make(chan struct{})
@@ -312,7 +312,7 @@ func TestStopFromBeginningToEnd(t *testing.T) {
 			t.Errorf("%q", got)
 		}
 		at := r.m.now().Add(-12 * time.Second)
-		s.change(func() { s.st.StopStep, s.st.Since = "world", at })
+		s.change(func() { s.st.StopStep, s.st.Operation.Since = "world", at })
 		r.shows(tt[8], tt[9], tt[10])
 		s.ends("stopped")
 		close(s.waits["stop"])
@@ -339,8 +339,8 @@ func TestRestartFromBeginningToEnd(t *testing.T) {
 	r.shows("◐ Reiniciando ▾", "○ Guardar el mundo", "○ Volver a arrancar")
 	s.does(id, "restart", "repa", api.StepStarting)
 	at := r.m.now().Add(-30 * time.Second)
-	s.change(func() { s.st.Phase, s.st.Started, s.st.Since = "starting", at, at })
-	r.shows("✓ Minecraft se ha parado", "◐ Arrancando otra vez…", "Lleva 30 segundos arrancando")
+	s.change(func() { s.st.Phase, s.st.Started, s.st.Operation.Since = "starting", at, at })
+	r.shows("✓ Minecraft se ha parado", "◐ Arrancando otra vez…", "Lleva 30s")
 	s.ends("running")
 	r.shows("Arrancando otra vez") // the answer has not come
 	close(s.waits["restart"])

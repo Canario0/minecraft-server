@@ -57,9 +57,9 @@ type restoreJob struct {
 }
 
 // planRestore checks everything but the room, which restoreRoom does, before anything
-// stops. err means there is no plan; problems block the restore. Only whole reads the
-// archive whole; else the ficha stands for it.
-func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job restoreJob, plan api.RestorePlan, problems []error, err error) {
+// stops. err means there is no plan; problems block the restore. With read the
+// archive is read whole, and read is told how far; else the ficha stands for it.
+func (d *daemon) planRestore(ctx context.Context, id string, read backup.Progress) (job restoreJob, plan api.RestorePlan, problems []error, err error) {
 	dir, folder := d.backupFolder(false)
 	d.noteFolder(dir, folder)
 	if err := d.trustedFolder(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -90,8 +90,8 @@ func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job re
 			plan.Confirm = job.info.GameVersion
 		}
 	}
-	if whole {
-		v, err := backup.Check(ctx, job.store.Path(id), job.info)
+	if read != nil {
+		v, err := backup.Check(ctx, job.store.Path(id), job.info, read)
 		if ctx.Err() != nil {
 			return job, plan, nil, ctx.Err()
 		}
@@ -240,7 +240,7 @@ func sameDisk(a, b string) bool {
 }
 
 func (d *daemon) RestorePlan(ctx context.Context, id string) (api.RestorePlan, error) {
-	job, plan, problems, err := d.planRestore(ctx, id, false)
+	job, plan, problems, err := d.planRestore(ctx, id, nil)
 	if err != nil {
 		return api.RestorePlan{}, err
 	}
@@ -278,7 +278,7 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 		return err
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, true)
+	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, d.checking(op))
 	if err == nil && len(problems) == 0 {
 		err = d.restoreRoom(op.ctx, &job, r.BackupFirst)
 	}
@@ -369,7 +369,10 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	step("daemon.restore.extracting")
 	err := backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
 		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) },
-		backup.Disk{Wrap: d.extractWrap(job.guard), Sync: d.o.extractSync})
+		backup.Disk{Wrap: d.extractWrap(job.guard), Sync: d.o.extractSync, Syncing: func() {
+			d.ops.progress(op, api.StepSyncing, 0, 0)
+			step("daemon.restore.syncing")
+		}})
 	if errors.Is(err, errCut) {
 		return api.Progress{}, err
 	}

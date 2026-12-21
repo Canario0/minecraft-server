@@ -124,6 +124,7 @@ func (f indexed) WriteString(s string) (int, error) { return f.Write([]byte(s)) 
 type timing struct {
 	poll    time.Duration // between one status and the next
 	busy    time.Duration // the same while something is being done
+	beat    time.Duration // between one turn of the spinner and the next
 	retry   time.Duration // the same while there is no service
 	players time.Duration // between one question about the players and the next: Minecraft logs each one
 	again   time.Duration // the same on coming back to the summary
@@ -189,7 +190,8 @@ type model struct {
 	opCount int
 	asked   map[string]bool // the IDs of the stops and restarts of this interface
 	note    note
-	beating bool // there is a timer for what changes every second
+	beating bool // there is the timer of the spinner
+	turn    int  // how many times it has turned
 
 	popup     *popup
 	following *progress // the last stop or restart that somebody has looked at here
@@ -228,7 +230,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 		asked: map[string]bool{},
 		ctx:   ctx, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
 		t: timing{
-			poll: 2 * time.Second, busy: 500 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
+			poll: 2 * time.Second, busy: 500 * time.Millisecond, beat: 250 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
 			answer: 700 * time.Millisecond, typing: 300 * time.Millisecond, call: 3 * time.Second, setting: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
 			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond, relearn: 30 * time.Second,
@@ -263,7 +265,6 @@ type (
 		st  api.Status
 		err error
 	}
-	beatMsg  struct{}
 	leaveMsg struct{} // there is no more time to send what is waiting
 )
 
@@ -350,6 +351,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.quit()
 	case beatMsg:
 		m.beating = false
+		m.turn++
 	case feedMsg, olderMsg, restartMsg, sentMsg, completionMsg, knownMsg:
 		return m.console.update(m, msg)
 	case settingsMsg, savedMsg, fileMsg, editedMsg, fileSavedMsg:
@@ -461,16 +463,6 @@ func (m *model) phase() supervisor.Phase {
 
 // busy reports whether something is being done, by this person or by another.
 func (m *model) busy() bool { return len(m.ops) > 0 || m.online() && m.st.Operation != nil }
-
-// beat keeps the seconds moving while somebody waits for something.
-func (m *model) beat() tea.Cmd {
-	waiting := m.busy() || m.online() && (m.phase() == supervisor.Starting || m.phase() == supervisor.Stopping)
-	if m.beating || !waiting {
-		return nil
-	}
-	m.beating = true
-	return tea.Tick(time.Second, func(time.Time) tea.Msg { return beatMsg{} })
-}
 
 // suspend gives the terminal back to the shell. Without one, as in ssh -t HOST mcsctl,
 // the system does not stop the program, which would wait for ever for the signal to

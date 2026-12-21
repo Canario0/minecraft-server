@@ -56,7 +56,9 @@ type Store struct {
 // CreateOptions are all optional.
 type CreateOptions struct {
 	Progress  Progress
+	Syncing   func()           // all is copied, and waits for the disk
 	Checking  func()           // the server folder is no longer read
+	Checked   Progress         // how much of the archive has been checked
 	Copied    func(rel string) // tests only
 	Wrap      func(io.Writer) io.Writer
 	WriteInfo func(path string, data []byte) error // tests only: replaces the write of <ID>.json
@@ -175,6 +177,9 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	if err := zw.Close(); err != nil {
 		return info, err
 	}
+	if o.Syncing != nil {
+		o.Syncing()
+	}
 	if err := f.Sync(); err != nil {
 		return info, err
 	}
@@ -189,7 +194,7 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	}
 	// Checked before the rename, so that an archive without a ficha is never left by a
 	// cut during the check: Clean does not remove one.
-	if _, err := Check(ctx, s.part(info.ID), info); err != nil {
+	if _, err := Check(ctx, s.part(info.ID), info, o.Checked); err != nil {
 		return info, err
 	}
 	if err := os.Rename(s.part(info.ID), s.Path(info.ID)); err != nil {

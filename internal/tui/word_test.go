@@ -455,7 +455,7 @@ func TestRestoreFollowsToRunning(t *testing.T) {
 	r.until("the request", func() bool { return len(s.restoreRequests()) == 1 })
 	id := s.restoreRequests()[0].ID
 	for step, words := range map[string]string{
-		api.StepExtracting: "Extracting the backup", api.StepSwapping: "Putting the backup in place", api.StepStarting: "Starting Minecraft",
+		api.StepExtracting: "◐ Extracting", api.StepSwapping: "◐ Putting it in place", api.StepSyncing: "◐ Writing to the disk", api.StepStarting: "◐ Starting Minecraft",
 	} {
 		s.change(func() { s.st.Operation = &api.Operation{ID: id, Name: "restore", Step: step, Since: time.Now()} })
 		r.shows(words)
@@ -677,14 +677,14 @@ func TestCancelledOfferLeavesTheTab(t *testing.T) {
 
 func TestBusyRestoreAndDeleteAreSaid(t *testing.T) {
 	t.Parallel()
-	for name, want := range map[string]string{"restore": "is being restored", "delete": "is being deleted"} {
+	for name, want := range map[string][2]string{"restore": {"◐ Restoring", "is being restored"}, "delete": {"◐ Deleting the server", "is being deleted"}} {
 		s := newService()
 		typical(s)
 		s.st.Operation = &api.Operation{ID: "x", Name: name, Since: time.Now()}
 		r := inBackups(t, s, "en", 100, 24)
-		r.shows(want)
+		r.shows(want[0])
 		r.keys("ctrl+s")
-		r.shows(want)
+		r.shows(want[1])
 		if r.says("Nothing can be done") {
 			t.Errorf("%s: the menu says nothing", name)
 		}
@@ -709,7 +709,7 @@ func TestBusySaysWhenItShouldEnd(t *testing.T) {
 	typical(s)
 	s.st.Operation = &api.Operation{ID: "x", Name: "restore", Since: time.Now(), Ends: ends}
 	r := inBackups(t, s, "es", 100, 24)
-	r.shows("debería acabar hacia las " + clock)
+	r.shows("acaba hacia las " + ends.Local().Format("15:04"))
 }
 
 // The restore pop-up fits 40x10 whatever the day of the backup says: the hour, "yesterday" or a date.

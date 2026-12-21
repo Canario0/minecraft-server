@@ -250,21 +250,16 @@ func (s *updatesScreen) view(m *model, w, h int) (title string, b block) {
 	return title, b
 }
 
-// above is what is being done, and why it could not be done.
+// above is whether it looks for updates, and why something could not be done.
 func (s *updatesScreen) above(m *model, w int) (b block) {
 	if s.checking {
-		b.add(m.look.yellow.Render("◐ ") + fit(m.p.T("tui.updates.checking"), w-2))
+		b.add(m.spinner() + " " + fit(m.p.T("tui.updates.checking"), w-2))
 	}
 	if s.free != nil {
 		m.marked(&b, m.look.red.Render("✗"), s.why, w)
 	}
 	if s.err != nil {
 		m.marked(&b, m.look.red.Render("✗"), sentence(m.explain(s.err)), w)
-	}
-	if op := m.st.Operation; op != nil && (op.Name == "update" || op.Name == "upgrade") {
-		m.marked(&b, m.look.yellow.Render("◐"), m.until(m.runStep(op), op), w)
-	} else if op != nil {
-		m.marked(&b, m.look.yellow.Render("◐"), m.busyWith(op), w)
 	}
 	return b
 }

@@ -186,7 +186,7 @@ func TestUpdatesWhileBusy(t *testing.T) {
 	s.change(func() {
 		s.st.Operation = &api.Operation{ID: "b", Name: "backup", Ends: r.m.now().Add(10 * time.Minute)}
 	})
-	r.shows("A backup is being made; try again when it ends; it should end around")
+	r.shows("◐ Backing up", "ends about")
 	r.hides("Apply…")
 	if r.says("Change version…") {
 		t.Errorf("it offers to change the version\n%s", r.text())
@@ -194,7 +194,7 @@ func TestUpdatesWhileBusy(t *testing.T) {
 	s.change(func() {
 		s.st.Operation = &api.Operation{ID: "u", Name: "update", Step: api.StepDownloading, Done: 1, Total: 3}
 	})
-	r.shows("Downloading the updates (1 of 3)")
+	r.shows("◐ Updating · downloading 33 %")
 }
 
 func TestUpdatesApply(t *testing.T) {

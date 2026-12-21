@@ -9,7 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -146,15 +145,27 @@ func (m *model) notices(w, most int) []string {
 			add(m.look.yellow.Render("↻"), text)
 		}
 	}
-	// What stops Minecraft is said at the top.
-	if i := slices.IndexFunc(m.ops, func(op operation) bool { return op.name == "start" }); i >= 0 {
-		add(m.look.yellow.Render("…"), m.p.T("cli.starting")+" · "+present.Duration(m.now().Sub(m.ops[i].since), " "))
+	going := m.going(w)
+	if len(rows) > 0 && most == 1 { // the top says it too
+		going = nil
 	}
-	if len(rows) > most {
+	if most -= len(going); len(rows) > most {
 		rows = rows[:most]
 		rows[most-1] = fit(rows[most-1], w-2) + " …"
 	}
-	return rows
+	return append(rows, going...) // the last, so that it is always in the same place
+}
+
+// going is the row of what is in progress, if something is.
+func (m *model) going(w int) []string {
+	a, ok := m.activity()
+	switch {
+	case !ok:
+		return nil
+	case m.st.StopOverdue: // it may not move any more
+		return []string{m.look.red.Render("!") + " " + fit(m.p.T("tui.state.overdue")+" · "+a.took, w-2)}
+	}
+	return []string{m.spinner() + " " + a.line(w-2)}
 }
 
 // lateRestart returns the ID of the restart that waits for Minecraft to stop, if there is

@@ -364,7 +364,7 @@ func (s *backupsScreen) backUp(m *model) tea.Cmd {
 
 // runOp asks for a backup, a restore or a deletion, and follows it.
 func (m *model) runOp(run *opRun, do func(context.Context) error) tea.Cmd {
-	m.run = run
+	m.run, run.since = run, m.now()
 	ask := m.operate(run.kind, run.id, func(ctx context.Context) (api.Killed, error) { return api.Killed{}, do(ctx) })
 	return tea.Batch(ask, m.open(run))
 }
@@ -562,54 +562,12 @@ func idTime(id string) (time.Time, bool) {
 	return at, err == nil
 }
 
-// runStep says what a backup, a restore, a deletion, an update or a change of version is
-// doing.
-func (m *model) runStep(op *api.Operation) string {
-	switch op.Step {
-	case api.StepWarning:
-		if left, ok := present.Countdown(m.st, m.now()); ok {
-			return m.p.T("tui.warning", left)
-		}
-	case api.StepSaving:
-		return m.p.T("daemon.backup.saving")
-	case api.StepCopying:
-		if op.Total > 0 {
-			return m.p.T("tui.backups.copying", m.p.Bytes(op.Done), m.p.Bytes(op.Total))
-		}
-		return m.p.T("daemon.backup.copying")
-	case api.StepChecking:
-		return m.p.T("daemon.backup.checking")
-	case api.StepStopping:
-		if op.Name == "delete" {
-			return m.p.T("delete.stopping")
-		}
-		return m.p.T("daemon.restore.stopping")
-	case api.StepExtracting:
-		return m.p.T("daemon.restore.extracting")
-	case api.StepSwapping:
-		return m.p.T("daemon.restore.swapping")
-	case api.StepStarting:
-		return m.p.T("daemon.restore.starting")
-	case api.StepRemoving:
-		return m.p.T("delete.removing")
-	case api.StepDownloading:
-		if op.Total > 0 {
-			return m.p.T("tui.update.downloading", strconv.FormatInt(op.Done, 10), strconv.FormatInt(op.Total, 10))
-		}
-		return m.p.T("update.downloading")
-	case api.StepReplacing:
-		return m.p.T("update.replacing")
-	case api.StepConfirming:
-		return m.p.T("daemon.backup.saving")
-	}
-	return m.p.T("tui.state." + op.Name)
-}
-
 // opRun is a backup, a restore or a deletion that was asked for from here, and what is
 // said of it.
 type opRun struct {
 	kind   string // backup, restore, delete, update or upgrade
 	id     string
+	since  time.Time
 	result string // what a restore says when it has gone well: which backup
 	// made is the step that says that it has ended, and warnings are what it warned of.
 	// They are written while the call goes on, and read after the call has ended.
@@ -659,15 +617,13 @@ func (r *opRun) sheet(m *model) sheet {
 		s.text = append(s.text, para{text: sentence(m.explain(m.err))}, para{})
 		return s
 	}
-	line := m.p.T("tui.state." + r.kind)
 	op := m.st.Operation
-	if op != nil && op.ID == r.id {
-		line = m.runStep(op)
-	} else {
-		op = nil
+	if op == nil || op.ID != r.id { // the service has not said it yet, or has ended
+		op = &api.Operation{Name: r.kind, Since: r.since}
 	}
-	s.text = append(s.text, para{mark: m.look.yellow.Render("◐"), text: line}, para{})
-	if op != nil && op.Cancellable && !r.cancelling {
+	s.text = append(s.text, m.paras(m.describe(op))...)
+	s.text = append(s.text, para{})
+	if op.Cancellable && !r.cancelling {
 		s.buttons = append(s.buttons, button{label: m.p.T("tui.button.cancel"), press: r.cancel})
 	} else {
 		s.foot = m.p.T("tui.follow.hidden")
@@ -928,7 +884,7 @@ func btoi(ok bool) int {
 	return 0
 }
 
-// above is what is over the backups: why one cannot be made, and what is being made.
+// above is what is over the backups: why one cannot be made.
 func (s *backupsScreen) above(m *model, w int) (b block) {
 	said := ""
 	if s.free != nil {
@@ -942,11 +898,6 @@ func (s *backupsScreen) above(m *model, w int) (b block) {
 		if text := sentence(plain(m.p.M(p))); text != said {
 			m.marked(&b, m.look.yellow.Render("!"), text, w)
 		}
-	}
-	if op := m.st.Operation; op != nil && op.Name == "backup" {
-		b.add(m.look.yellow.Render("◐ ") + fit(m.runStep(op), w-2))
-	} else if op != nil && (op.Name == "restore" || op.Name == "delete") {
-		m.marked(&b, m.look.yellow.Render("◐"), m.busyWith(op), w)
 	}
 	return b
 }

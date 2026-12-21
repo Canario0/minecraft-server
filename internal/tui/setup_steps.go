@@ -253,9 +253,15 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 			text = m.p.T("tui.setup.busy", plain(op.User))
 		}
 		if !op.Since.IsZero() {
-			text += " · " + present.Duration(m.now().Sub(op.Since), " ")
+			text += " · " + elapsed(m.now().Sub(op.Since))
 		}
-		para("◐ "+text, m.look.yellow)
+		for i, row := range wrap(text, w-2) {
+			mark := m.spinner()
+			if i > 0 {
+				mark = " "
+			}
+			b.add(mark + " " + m.look.yellow.Render(row))
+		}
 		b.add("")
 		para(m.p.T("tui.setup.goes_on"), m.look.dim)
 		return m.p.T("tui.setup.installing"), b
@@ -835,7 +841,7 @@ func (m *model) progressBody(w, h int) (string, block) {
 		case l.warning:
 			mark = m.look.yellow.Render("!")
 		case i == last && !r.ended:
-			mark = m.look.cyan.Render("●")
+			mark = m.spinner()
 		case i == last && r.err != nil:
 			mark = m.look.red.Render("✗")
 		}
