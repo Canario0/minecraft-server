@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"maps"
@@ -13,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -130,6 +129,7 @@ func keptInTheWay(err error) bool {
 		switch {
 		case m.Key == "mods.kept_space":
 			kept = true
+		case m.Key == "mods.undo_space": // they are no downloads
 		case !strings.Contains(m.Key, ".no_space"):
 			return false
 		}
@@ -170,32 +170,6 @@ func (d *daemon) marked(moves []state.Move) []state.Move {
 	return moves
 }
 
-// folderAfter is state.ModsBefore.Folder for the jars of the folder addons once moves are done.
-func folderAfter(addons string, jars []mods.Jar, moves []state.Move) string {
-	files := map[string]string{}
-	for _, j := range jars {
-		files[j.File] = j.SHA512
-	}
-	for _, m := range moves {
-		if filepath.Dir(m.From) == addons {
-			delete(files, filepath.Base(m.From))
-		}
-		if filepath.Dir(m.To) == addons {
-			files[filepath.Base(m.To)] = m.SHA512
-		}
-	}
-	return folderOf(files)
-}
-
-// folderOf tells a set of jars, their SHA-512 by file name, from any other.
-func folderOf(files map[string]string) string {
-	h := sha256.New()
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		h.Write([]byte(name + "\x00" + files[name] + "\x00"))
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
 // ownersOff is list, the jars that a change of the game turned off, once job is done: what
 // job turns off, on or away is so because its owner wants it.
 func ownersOff(list []string, job changeJob) []string {
@@ -226,7 +200,8 @@ func namesOf(changes []state.PendingChange) string {
 }
 
 // modsApplied notes in s that its change to mods is in place: what it carried out leaves the
-// list, and it is the one that can be undone. former is the ID of the one that could be.
+// list, and it is the one that can be undone, unless it undid others. former is the ID of the
+// one that could be.
 func modsApplied(s *state.State) (former string) {
 	c := s.Change
 	s.Pending = slices.DeleteFunc(s.Pending, func(p state.PendingChange) bool {
@@ -238,7 +213,12 @@ func modsApplied(s *state.State) (former string) {
 		former = s.ModsBefore.ID
 	}
 	s.ModsFailed = nil
-	s.ModsBefore = &state.ModsBefore{ID: c.ID, User: c.User, At: c.At, Moves: slices.Clone(c.Moves), Folder: c.Folder}
+	if c.Reverts != "" {
+		s.ModsBefore, s.NoUndo = nil, opRevert
+		return former
+	}
+	s.NoUndo = ""
+	s.ModsBefore = &state.ModsBefore{ID: c.ID, User: c.User, At: c.At, Names: i18n.Clip(namesOf(c.Applied), maxDetail), Moves: slices.Clone(c.Moves)}
 	return former
 }
 

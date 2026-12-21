@@ -381,10 +381,11 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 			Auto: true, Reason: []i18n.Message{{Key: "k"}}, ByChange: []string{"f.jar"},
 			Moved:   []Moved{{File: "a.jar", SHA512: "f0", ToFile: "b.jar", ToSHA512: "f1"}},
 			Moves:   []Move{{From: "mods/a.jar", To: "old/a.jar", SHA512: "f0", Mark: LogMark{Inode: 7, MTime: 9}}},
-			Applied: []PendingChange{{Action: "remove", File: "a.jar"}}, Folder: "f", Ran: true,
+			Applied: []PendingChange{{Action: "remove", File: "a.jar"}}, Reverts: "0", Ran: true,
 		},
 		ModsFailed: &ModsFailure{Failure: Failure{At: at, Reason: []i18n.Message{{Key: "k"}}}, Down: true},
-		ModsBefore: &ModsBefore{ID: "1", User: "ana", At: at, Moves: []Move{{From: "a"}}, Folder: "f"},
+		ModsBefore: &ModsBefore{ID: "1", User: "ana", At: at, Names: "A", Moves: []Move{{From: "a"}}},
+		NoUndo:     "restore",
 	}
 	data, err := json.Marshal(st)
 	if err != nil {
@@ -414,7 +415,7 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 		"file", "project", "name", "from", "to", "dependency", "reenable", "disabled", "version", "missing", "why", "needs", "cut",
 		"change", "id", "kind", "user", "at", "backup", "phase", "combination", "log", "inode", "mtime", "auto", "reason",
 		"known", "number", "pending", "action", "sha512", "moved", "to_file", "to_sha512",
-		"moves", "mark", "applied", "folder", "ran", "mods_failed", "down", "mods_before"} {
+		"moves", "mark", "applied", "reverts", "ran", "mods_failed", "down", "mods_before", "names", "no_undo"} {
 		if !seen[k] {
 			t.Errorf("no key %q in %s", k, data)
 		}

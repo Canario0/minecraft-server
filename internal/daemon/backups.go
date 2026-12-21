@@ -249,6 +249,9 @@ func (d *daemon) roomDownTo(floor func(total uint64) uint64, key, dir string, si
 		if kept > 0 {
 			e.Msgs = append(e.Msgs, i18n.Message{Key: "mods.kept_space", Args: []string{i18n.Size(kept)}})
 		}
+		if undo := d.undoSize(); undo > 0 && sameDisk(dir, d.p.ServerDir) {
+			e.Msgs = append(e.Msgs, i18n.Message{Key: "mods.undo_space", Args: []string{i18n.Size(undo)}})
+		}
 		if store != nil { // only read: FreeBackups checks the offer again under storeMu
 			ids, freed := store.Freeable(need-free, append(protect, d.changeBackup()...)...)
 			if len(ids) > 0 && freed >= need-free {

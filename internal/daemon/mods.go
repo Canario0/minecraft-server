@@ -50,9 +50,10 @@ func (d *daemon) Mods() (api.Mods, error) {
 	if f := st.ModsFailed; f != nil {
 		failure = &f.Failure
 	}
+	noUndo := d.whyNoRevert(st, l.AddonsDir(), jars)
 	return api.Mods{
 		LastFailure: failure, Loader: m.Loader, Game: m.GameVersion, Installed: installedMods(jars, st.Updates), Cut: cut,
-		Pending: append([]state.PendingChange{}, st.Pending...), Checked: st.Updates.Checked,
+		Pending: append([]state.PendingChange{}, st.Pending...), Checked: st.Updates.Checked, Undo: noUndo == nil, NoUndo: api.Messages(noUndo),
 	}, nil
 }
 

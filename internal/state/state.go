@@ -54,6 +54,8 @@ type State struct {
 	Pending    []PendingChange `json:"pending,omitempty"`
 	ModsFailed *ModsFailure    `json:"mods_failed,omitempty"` // since the last changes to mods that went well
 	ModsBefore *ModsBefore     `json:"mods_before,omitempty"`
+	// NoUndo is the operation that ended ModsBefore, to say why there is nothing to undo.
+	NoUndo string `json:"no_undo,omitempty"`
 	// Took is how long the last operation of each kind that went well took, by its name.
 	Took map[string]time.Duration `json:"took,omitempty"`
 }

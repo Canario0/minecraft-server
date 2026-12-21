@@ -69,10 +69,8 @@ type ModsBefore struct {
 	ID    string    `json:"id"`
 	User  string    `json:"user"`
 	At    time.Time `json:"at"`
+	Names string    `json:"names,omitempty"` // of the mods that they changed
 	Moves []Move    `json:"moves"`
-	// Folder tells the jars that the changes left from any others, to know whether somebody
-	// has touched them since.
-	Folder string `json:"folder"`
 }
 
 // ModsFailure is why the last try to apply the pending changes failed.
@@ -160,7 +158,7 @@ type Change struct {
 
 	Moves   []Move          `json:"moves,omitempty"`   // all, noted before the first
 	Applied []PendingChange `json:"applied,omitempty"` // those that it carries out
-	Folder  string          `json:"folder,omitempty"`  // as ModsBefore.Folder
+	Reverts string          `json:"reverts,omitempty"` // the ID of the changes that it takes back, as ModsBefore
 	Ran     bool            `json:"ran,omitempty"`     // Minecraft ran before
 }
 

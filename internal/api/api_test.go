@@ -956,35 +956,56 @@ func (b *fakeBackend) ApplyMods(_ context.Context, user string, r ApplyModsReque
 	return b.do("apply", user)
 }
 
+func (b *fakeBackend) RevertPlan(context.Context) (ModsPlan, error) {
+	b.called("revert plan")
+	return b.modsPlan, nil
+}
+
+func (b *fakeBackend) RevertMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error {
+	b.called("revert")
+	return b.ApplyMods(ctx, user, r, on)
+}
+
 func TestApplyModsRoute(t *testing.T) {
-	b := &fakeBackend{}
-	s := serve(t, b)
-	c := Dial(s.socket)
-	var steps []string
-	on := func(p Progress) { steps = append(steps, p.Step.Key) }
-	no := false
-	for _, r := range []ApplyModsRequest{{ID: "m-1", Plan: "p", Now: true}, {Plan: "p", Backup: &no}} {
-		if err := c.ApplyMods(t.Context(), r, on); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := []string{"apply m-1 p true nil by " + me(t), "apply by " + me(t), "apply  p false false by " + me(t), "apply by " + me(t)}
-	if got := b.seen(); !slices.Equal(got, want) || len(steps) != 2 {
-		t.Errorf("calls %q, want %q, steps %q", got, want, steps)
-	}
-	b.act = func(string) error { return ErrPlanChanged }
-	if err := c.ApplyMods(t.Context(), ApplyModsRequest{Plan: "p"}, on); !errors.Is(err, ErrPlanChanged) {
-		t.Errorf("another plan: %v", err)
-	}
-	for _, r := range []ApplyModsRequest{{}, {Plan: "p", ID: "no spaces"}} {
-		if err := c.ApplyMods(t.Context(), r, on); First(err).Key != "api.bad_request" {
-			t.Errorf("%+v: %v", r, err)
-		}
-	}
-	defer func(m map[string]route) { routes = m }(routes)
-	routes = map[string]route{}
-	if err := c.ApplyMods(t.Context(), ApplyModsRequest{Plan: "p"}, on); First(err).Key != "api.old_service" {
-		t.Errorf("an older service: %v", err)
+	for name, tt := range map[string]struct {
+		apply func(*Client) func(context.Context, ApplyModsRequest, func(Progress)) error
+		calls []string // before each call of ApplyMods
+	}{
+		"apply": {func(c *Client) func(context.Context, ApplyModsRequest, func(Progress)) error { return c.ApplyMods }, nil},
+		"undo":  {func(c *Client) func(context.Context, ApplyModsRequest, func(Progress)) error { return c.RevertMods }, []string{"revert"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &fakeBackend{}
+			s := serve(t, b)
+			c := Dial(s.socket)
+			apply := tt.apply(c)
+			var steps []string
+			on := func(p Progress) { steps = append(steps, p.Step.Key) }
+			no := false
+			for _, r := range []ApplyModsRequest{{ID: "m-1", Plan: "p", Now: true}, {Plan: "p", Backup: &no}} {
+				if err := apply(t.Context(), r, on); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := slices.Concat(tt.calls, []string{"apply m-1 p true nil by " + me(t), "apply by " + me(t)}, tt.calls, []string{"apply  p false false by " + me(t), "apply by " + me(t)})
+			if got := b.seen(); !slices.Equal(got, want) || len(steps) != 2 {
+				t.Errorf("calls %q, want %q, steps %q", got, want, steps)
+			}
+			b.act = func(string) error { return ErrPlanChanged }
+			if err := apply(t.Context(), ApplyModsRequest{Plan: "p"}, on); !errors.Is(err, ErrPlanChanged) {
+				t.Errorf("another plan: %v", err)
+			}
+			for _, r := range []ApplyModsRequest{{}, {Plan: "p", ID: "no spaces"}} {
+				if err := apply(t.Context(), r, on); First(err).Key != "api.bad_request" {
+					t.Errorf("%+v: %v", r, err)
+				}
+			}
+			defer func(m map[string]route) { routes = m }(routes)
+			routes = map[string]route{}
+			if err := apply(t.Context(), ApplyModsRequest{Plan: "p"}, on); First(err).Key != "api.old_service" {
+				t.Errorf("an older service: %v", err)
+			}
+		})
 	}
 }
 
@@ -994,7 +1015,7 @@ func TestModsRoutes(t *testing.T) {
 	step := state.ModUpdate{File: "a.jar", Project: "p", Name: "A", From: "1", To: "2"}
 	b := &fakeBackend{
 		mods: Mods{
-			Loader: "fabric", Game: "26.3", Cut: true, Undo: true, Checked: at, Pending: []state.PendingChange{change},
+			Loader: "fabric", Game: "26.3", Cut: true, Undo: true, NoUndo: []i18n.Message{{Key: "mods.no_undo"}}, Checked: at, Pending: []state.PendingChange{change},
 			LastFailure: &state.Failure{At: at, Reason: []i18n.Message{{Key: "mods.lost", Args: []string{"a.jar"}}}},
 			Installed: []Mod{
 				{File: "a.jar", SHA512: "f0", Name: "A", ID: "a", Version: "1", Project: "p", Copy: true, Update: &step, NeededBy: []ModRef{{Name: "B", File: "b.jar.disabled"}}},
@@ -1010,6 +1031,7 @@ func TestModsRoutes(t *testing.T) {
 			Cut: true, Backup: true, Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
 			Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}, Free: &FreeOffer{IDs: []string{"x"}, Bytes: 7},
 			NoBackup: BackupPlan{Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}}, Unsaved: []SetAside{{Dir: "/srv/a-old"}},
+			Undoes: &ModsApplied{User: "ana", At: at, Names: "A"}, Notes: []i18n.Message{{Key: "mods.revert_keeps"}},
 		},
 	}
 	s := serve(t, b)
@@ -1026,10 +1048,12 @@ func TestModsRoutes(t *testing.T) {
 			t.Fatalf("got %+v, %v\nwant %+v", got, err, b.mods)
 		}
 	}
-	if got, err := c.ModsPlan(t.Context()); err != nil || !reflect.DeepEqual(got, b.modsPlan) {
-		t.Fatalf("got %+v, %v\nwant %+v", got, err, b.modsPlan)
+	for _, plan := range []func(context.Context) (ModsPlan, error){c.ModsPlan, c.RevertPlan} {
+		if got, err := plan(t.Context()); err != nil || !reflect.DeepEqual(got, b.modsPlan) {
+			t.Fatalf("got %+v, %v\nwant %+v", got, err, b.modsPlan)
+		}
 	}
-	want := []string{"mods", "disable a.jar f0 by " + me(t), "mark by " + me(t), `discard "a.jar" "f0" false by ` + me(t), `discard "" "" true by ` + me(t), "mods plan"}
+	want := []string{"mods", "disable a.jar f0 by " + me(t), "mark by " + me(t), `discard "a.jar" "f0" false by ` + me(t), `discard "" "" true by ` + me(t), "mods plan", "revert plan"}
 	if got := b.seen(); !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
@@ -1037,7 +1061,7 @@ func TestModsRoutes(t *testing.T) {
 	if _, err := c.MarkMod(t.Context(), MarkRequest{}); First(err).Key != "mods.gone" {
 		t.Errorf("a refused mark: %v", err)
 	}
-	for method, path := range map[string]string{"POST": "/v1/mods", "GET": "/v1/mods/mark", "PUT": "/v1/mods/plan", "DELETE": "/v1/mods/discard"} {
+	for method, path := range map[string]string{"POST": "/v1/mods", "GET": "/v1/mods/mark", "PUT": "/v1/mods/plan", "DELETE": "/v1/mods/discard", "PATCH": "/v1/mods/undo"} {
 		if resp, body := s.raw(t, method, path, "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s: %d %s", method, path, resp.StatusCode, body)
 		}

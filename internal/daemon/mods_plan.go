@@ -41,11 +41,17 @@ func (d *daemon) ModsPlan(ctx context.Context) (api.ModsPlan, error) {
 	if err != nil {
 		return api.ModsPlan{}, err
 	}
+	return d.shown(ctx, job, len(job.plan.Pending) == 0), nil
+}
+
+// shown is the plan of job as a person agrees to it: with what blocks it with a backup first
+// and without, unless it has nothing to do.
+func (d *daemon) shown(ctx context.Context, job modsJob, nothing bool) api.ModsPlan {
 	plan := job.plan
-	if len(plan.Pending) == 0 {
+	if nothing {
 		plan.Problems, _ = blocking(job.problems)
 		plan.NoBackup.Problems = plan.Problems
-		return plan, nil
+		return plan
 	}
 	check := func(first bool) (b api.BackupPlan) {
 		all := slices.Clip(job.problems)
@@ -58,7 +64,7 @@ func (d *daemon) ModsPlan(ctx context.Context) (api.ModsPlan, error) {
 	with := check(true)
 	plan.Problems, plan.Free, plan.NoBackup = with.Problems, with.Free, check(false)
 	plan.Players = d.playersNow(runOf(d.sup.Snapshot()))
-	return plan, nil
+	return plan
 }
 
 // planMods works out what the pending changes do, whoever else changes the server.

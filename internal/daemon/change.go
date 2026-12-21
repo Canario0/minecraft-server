@@ -54,6 +54,7 @@ type changeJob struct {
 	applied  []state.PendingChange
 	kept     map[string]mods.Meta // by SHA-512: the new jars that are here already
 	same     func() error         // api.ErrPlanChanged if the plan would now be another
+	undoes   *state.ModsBefore    // the changes that it takes back, in place of applied
 }
 
 // news is the folder of the new jars, given the work folder of the change. Those of opMods
@@ -485,7 +486,10 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if job.kind == opMods {
 		moves = d.marked(d.moves(job, work))
 		c.Moves, c.Applied, c.Ran = moves, job.applied, running
-		c.Folder, c.ByChange = folderAfter(job.addons, job.jars, moves), ownersOff(st.Updates.ByChange, job)
+		c.ByChange = ownersOff(st.Updates.ByChange, job)
+		if b := job.undoes; b != nil { // what it turns on or off is its owner's doing
+			c.Reverts, c.ByChange = b.ID, turnedOff(st.Updates.ByChange, basesIn(job.addons, moves))
+		}
 	} else {
 		job.mods = d.present(job.addons, job.mods)
 		c.Combination = combination(job.to, job.build, job.mods.Updates, job.staying) // what is really tried
@@ -536,17 +540,21 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	d.ops.progress(op, api.StepConfirming, 0, 0)
 	d.settleChange()
 	d.recheck(op)
-	return api.Progress{Step: changeDone(job.kind, before.ID)}, nil
+	return api.Progress{Step: changeDone(job, before.ID)}, nil
 }
 
-func changeDone(kind, backup string) i18n.Message {
+func changeDone(job changeJob, backup string) i18n.Message {
+	done := "done"
+	if job.undoes != nil {
+		done = "reverted"
+	}
 	switch {
-	case kind != opMods:
+	case job.kind != opMods:
 		return i18n.Message{Key: "update.done", Args: []string{backup}}
 	case backup == "":
-		return i18n.Message{Key: "mods.done"}
+		return i18n.Message{Key: "mods." + done}
 	}
-	return i18n.Message{Key: "mods.backed_up.done", Args: []string{backup}}
+	return i18n.Message{Key: "mods.backed_up." + done, Args: []string{backup}}
 }
 
 // confirmChange notes that c started, in the history too: it is never undone from then
@@ -557,7 +565,10 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 	if c.Kind == opMods {
 		e.Detail = i18n.Clip(namesOf(c.Applied), maxDetail)
 	}
-	var former string // the work of the changes to mods before these
+	if b := d.state.Get().ModsBefore; c.Reverts != "" && b != nil {
+		e.Action, e.Detail = opRevert, b.Names
+	}
+	var former string // the work of the way back that this one ends
 	var took time.Duration
 	if op != nil {
 		took = d.ops.took(op)
@@ -571,6 +582,8 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		movePending(s, s.Change.Moved)
 		if c.Kind == opMods {
 			former = modsApplied(s)
+		} else if s.ModsBefore != nil { // the jars of before are of another version
+			former, s.ModsBefore, s.NoUndo = s.ModsBefore.ID, nil, c.Kind
 		}
 		s.Record(e)
 		if op != nil {
@@ -580,12 +593,15 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
-	d.logEvent(c.User, c.Kind, e.Detail) // once it is saved, as it may be tried again
-	if c.Kind == opMods {
+	d.logEvent(c.User, e.Action, e.Detail) // once it is saved, as it may be tried again
+	if former != "" {
+		d.remove(d.changeWork(former))
+	}
+	switch {
+	case c.Reverts != "": // it is not undone, and the pending changes keep their downloads
+		d.remove(d.changeWork(c.ID))
+	case c.Kind == opMods:
 		d.dropNews()
-		if former != "" {
-			d.remove(d.changeWork(former))
-		}
 	}
 	return nil
 }
@@ -755,6 +771,9 @@ func withoutOrphans(updates []mods.Update) []mods.Update {
 // as .disabled; with a new release, the same for the launcher and, if the game changes, its jar.
 func (d *daemon) moves(job changeJob, work string) (moves []state.Move) {
 	work = strings.TrimPrefix(work, filepath.Clean(d.p.ServerDir)+string(filepath.Separator))
+	if job.undoes != nil {
+		return revertMoves(job.undoes.Moves, job.addons, work)
+	}
 	hashes := map[string]string{}
 	for _, j := range job.jars {
 		hashes[filepath.Join(job.addons, j.File)] = j.SHA512

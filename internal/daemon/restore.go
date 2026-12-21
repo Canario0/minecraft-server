@@ -662,6 +662,7 @@ func (d *daemon) placed(r state.Restore) error {
 		}
 	}
 	var undone *state.Change
+	var gone string // the way back of the last changes to mods
 	active := d.active()
 	var now, old []mods.Jar
 	if len(r.ByChange)+len(d.state.Get().Pending) > 0 {
@@ -679,9 +680,15 @@ func (d *daemon) placed(r state.Restore) error {
 			undone, s.Change = c, nil
 		}
 		movePending(s, movedByRestore(*s, now, old))
+		if s.ModsBefore != nil {
+			gone, s.ModsBefore, s.NoUndo = s.ModsBefore.ID, nil, opRestore
+		}
 	})
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
+	}
+	if gone != "" {
+		d.remove(d.changeWork(gone))
 	}
 	if undone != nil && undone.Kind != opMods {
 		if err := os.RemoveAll(d.changeWork(undone.ID)); err != nil {

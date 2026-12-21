@@ -400,7 +400,8 @@ type Mods struct {
 	Installed []Mod                 `json:"installed"`
 	Cut       bool                  `json:"cut,omitempty"` // the folder has more jars than are looked at
 	Pending   []state.PendingChange `json:"pending"`
-	Undo      bool                  `json:"undo"` // the last changes applied can be undone
+	Undo      bool                  `json:"undo"`              // the last changes applied can be undone
+	NoUndo    []i18n.Message        `json:"no_undo,omitempty"` // why they cannot, if not
 	// LastFailure is why the last changes that were put in place had to be undone; nil once
 	// some stay.
 	LastFailure *state.Failure `json:"last_failure,omitempty"`
@@ -475,6 +476,15 @@ type ModsPlan struct {
 	Free      *FreeOffer            `json:"free,omitempty"`     // old backups whose removal makes room
 	NoBackup  BackupPlan            `json:"no_backup"`          // the problems and the offer without that backup
 	Unsaved   []SetAside            `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
+	Undoes    *ModsApplied          `json:"undoes,omitempty"`   // in a plan to undo: the changes that it takes back
+	Notes     []i18n.Message        `json:"notes,omitempty"`    // what to know before agreeing
+}
+
+// ModsApplied are changes to mods that were applied, by User at At, to the mods Names.
+type ModsApplied struct {
+	User  string    `json:"user"`
+	At    time.Time `json:"at"`
+	Names string    `json:"names,omitempty"`
 }
 
 // ModOn is a jar that a plan enables; NeededBy is empty if it was asked for.
@@ -584,6 +594,7 @@ type ApplyRequest struct {
 }
 
 // ApplyModsRequest applies the pending changes to mods.
+// ApplyModsRequest applies the pending changes, or undoes the last ones applied.
 type ApplyModsRequest struct {
 	ID   string `json:"id,omitempty"`  // of the operation, as StopOptions.ID
 	Plan string `json:"plan"`          // ModsPlan.ID of the one agreed to, as ApplyRequest.Plan but never empty
