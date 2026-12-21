@@ -501,6 +501,18 @@ func TestWhatNoBackupHasIsSaid(t *testing.T) {
 	b.deletePlan = deletable().deletePlan
 	unsaved := []api.SetAside{{Dir: "/srv/.mcsctl/restore-A-old", At: madeAt}, {Dir: "/srv/.mcsctl/restore-B-old"}}
 	b.restorePlan.Unsaved, b.deletePlan.Unsaved = unsaved, unsaved
+	up, _ := upgrading()
+	b.status = up.status
+	b.updatePlan = func(hotfix, disable bool) api.ChangePlan {
+		p := planning(easyAuth).updatePlan(hotfix, disable)
+		p.Unsaved = unsaved
+		return p
+	}
+	b.upgradePlan = func(version string, unstable bool) api.ChangePlan {
+		p := up.upgradePlan(version, unstable)
+		p.Unsaved = unsaved
+		return p
+	}
 	serve(t, place(t), b)
 	for lang, header := range map[string]string{
 		"en": "This also deletes for good what earlier restores set aside. No backup has it, not even one made now:\n",
@@ -509,15 +521,28 @@ func TestWhatNoBackupHasIsSaid(t *testing.T) {
 		t.Setenv("LC_ALL", lang)
 		want := header + "  /srv/.mcsctl/restore-A-old (" + when(madeAt) + ")\n  /srv/.mcsctl/restore-B-old\n"
 		restore := []string{"backup", "restore", id, "--yes", "--confirm", "26.2"}
-		for _, args := range [][]string{restore, append(slices.Clone(restore), "--backup-first"), {"delete-server", "--confirm", "confirm"}} {
+		for _, args := range [][]string{restore, append(slices.Clone(restore), "--backup-first"), {"delete-server", "--confirm", "confirm"},
+			{"updates", "apply", "--yes"}, {"updates", "apply", "--yes", "--disable-missing"}, {"upgrade", "26.3", "--confirm", "26.3"}} {
 			if code, out, errOut := call(args...); code != 0 || strings.Count(out, want) != 1 {
 				t.Errorf("%v: %d %q %q", args, code, out, errOut)
 			}
 		}
 	}
 	t.Setenv("LC_ALL", "en")
-	if _, out, _ := typing("confirm\n", "delete-server"); !strings.Contains(out, "restore-A-old") || strings.Index(out, "restore-A-old") > strings.Index(out, "To delete it") {
-		t.Errorf("%q", out)
+	for _, tt := range []struct {
+		typed         string
+		args          []string
+		before, after string // of what is said
+	}{
+		{"confirm\n", []string{"delete-server"}, "This deletes the server in", "To delete it"},
+		{"w\n", []string{"updates", "apply"}, "Lithium", "wait for them (w)"},
+		{"26.3\n", []string{"upgrade", "26.3"}, "game 26.2 → 26.3", "type its version"},
+	} {
+		code, out, _ := typing(tt.typed, tt.args...)
+		at := strings.Index(out, "This also deletes for good")
+		if before, after := strings.Index(out, tt.before), strings.Index(out, tt.after); code != 0 || before < 0 || at < before || after < at {
+			t.Errorf("%v: %d %q", tt.args, code, out)
+		}
 	}
 }
 

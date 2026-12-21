@@ -1010,6 +1010,7 @@ func TestChangePlanRoutes(t *testing.T) {
 		Players:  &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
 		Problems: []i18n.Message{{Key: "backup.no_space", Args: []string{"/b", "1 GB", "1 MB", "5 GB"}}},
 		Free:     &FreeOffer{IDs: []string{"x"}, Bytes: 7},
+		Unsaved:  []SetAside{{Dir: "/srv/a-old"}},
 	}
 	b := &fakeBackend{changePlan: want}
 	s := serve(t, b)

@@ -314,6 +314,7 @@ func (d *daemon) changePlan(ctx context.Context, kind, to string, anyHotfix, uns
 	}
 	plan.Players = d.playersNow(runOf(d.sup.Snapshot()))
 	plan.Problems, plan.Free = blocking(problems)
+	plan.Unsaved = d.unsaved()
 	return plan, nil
 }
 

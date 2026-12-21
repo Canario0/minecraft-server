@@ -328,6 +328,7 @@ func (d *daemon) openInherited(in *inherited) (*daemon, error) {
 			}
 			d.log.Printf("mcsctl %s goes on from %s; minecraft: %s", d.version, in.Version, describe(d.sup.Snapshot()))
 			d.sup.Resume()
+			d.finishRemoval() // whatever Minecraft does
 			if d.sup.Snapshot().Phase == supervisor.Running {
 				d.learnCommands()                   // the one before stopped its generator, if it had one
 				d.background(opRestore, d.restored) // the one before may have been replaced while it removed them

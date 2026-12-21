@@ -28,9 +28,9 @@ func (a *app) deleteServer() *cobra.Command {
 				if len(plan.Problems) > 0 {
 					return a.refuse(plan.Problems, plan.Free, "--delete-server")
 				}
-				a.sayUnsaved(plan.Unsaved)
 				r.Confirm = confirm
 				if r.Confirm != "" {
+					a.sayUnsaved(plan.Unsaved)
 					return nil
 				}
 				word := a.text.T("delete.word")
@@ -38,6 +38,7 @@ func (a *app) deleteServer() *cobra.Command {
 					return fail("cli.delete_needs_confirm", word)
 				}
 				a.line(a.text.T("cli.delete_info", plan.Dir, plan.Backups))
+				a.sayUnsaved(plan.Unsaved)
 				if plan.Players != nil {
 					a.line(present.Connected(a.text, plan.Players))
 				}

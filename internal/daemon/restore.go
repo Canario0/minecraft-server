@@ -680,12 +680,10 @@ func (d *daemon) restored() {
 	if r == nil || r.Phase != phaseStarting && r.Phase != phaseRan {
 		return
 	}
-	if r.Phase == phaseStarting {
-		r.Phase = phaseRan
-		if err := d.saveRestore(r); err != nil {
-			d.log.Printf("cannot remove what the restore of %s set aside: %s", r.Backup, english(err))
-			return
-		}
+	r.Phase = phaseRan
+	if err := d.saveRestore(r); err != nil { // also if it says so already: it may not be synced
+		d.log.Printf("cannot remove what the restore of %s set aside: %s", r.Backup, english(err))
+		return
 	}
 	left, err := filepath.Glob(filepath.Join(d.restoreWork(), "restore-*"))
 	for _, dir := range left {
@@ -741,6 +739,12 @@ func (d *daemon) finishRestore() {
 	if err != nil {
 		d.log.Printf("cannot finish the restore of %s: %s", r.Backup, english(err))
 	}
+	d.finishRemoval()
+}
+
+// finishRemoval goes on with a removal of what a restore set aside that the service did
+// not end.
+func (d *daemon) finishRemoval() {
 	if r := d.state.Get().Restore; r != nil && r.Phase == phaseRan {
 		d.background(opRestore, d.restored)
 	}

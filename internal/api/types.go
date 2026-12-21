@@ -388,6 +388,7 @@ type ChangePlan struct {
 	Players      *Players       `json:"players,omitempty"`
 	Problems     []i18n.Message `json:"problems,omitempty"` // why it cannot begin
 	Free         *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room
+	Unsaved      []SetAside     `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
 }
 
 // UpdatesBrief is what the status says of the updates found.

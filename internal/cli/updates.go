@@ -143,6 +143,7 @@ func (a *app) planUpdate(ctx context.Context, c *api.Client, yes, disableMissing
 			game, disable = h.Version, disableMissing
 		case !yes && a.terminal():
 			a.showPlan(plan)
+			a.sayUnsaved(plan.Unsaved)
 			shown = true
 			switch a.hotfixChoice() {
 			case "disable":
@@ -164,6 +165,7 @@ func (a *app) planUpdate(ctx context.Context, c *api.Client, yes, disableMissing
 	}
 	if !shown || game != "" {
 		a.showPlan(plan)
+		a.sayUnsaved(plan.Unsaved)
 	}
 	if agreed {
 		return game, disable, nil
@@ -289,6 +291,7 @@ func (a *app) planUpgrade(ctx context.Context, c *api.Client, r api.UpgradeReque
 		}
 		a.line("! " + missing)
 	}
+	a.sayUnsaved(plan.Unsaved)
 	return plan, nil
 }
 

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/settings"
@@ -414,6 +416,15 @@ func TestPopupsSayWhatNoBackupHas(t *testing.T) {
 			r.toDelete()
 			r.until("the plan", func() bool { _, asking := r.m.popup.dialog.(*planning); return !asking })
 			said(r)
+
+			update := api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Mods: oneMod().Found.Mods, JavaFound: true, Unsaved: unsaved}
+			hotfix := update
+			hotfix.Hotfix = &state.Hotfix{Version: "26.3.1", Missing: []state.Jar{{File: "iris.jar", Name: "Iris", Why: "no_version"}}}
+			upgrade := api.ChangePlan{Kind: "upgrade", From: "26.3", To: "26.4", Confirm: "26.4", JavaMajor: 25, JavaFound: true, Unsaved: unsaved}
+			for _, d := range []dialog{&changeDialog{plan: update}, &hotfixAsk{plan: hotfix}, &changeDialog{c: gameChange{version: "26.4"}, plan: upgrade}} {
+				r.act(func(m *model) tea.Cmd { return m.open(d) })
+				said(r)
+			}
 		}
 	}
 }

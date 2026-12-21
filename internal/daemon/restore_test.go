@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -24,9 +25,11 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
@@ -842,6 +845,13 @@ func TestRestoredWithoutABackupDoesNotStart(t *testing.T) {
 		if !slices.Equal(restore, want) || !slices.Equal(remove, want) {
 			t.Errorf("the plans say %q and %q, want %q", restore, remove, want)
 		}
+		update, err := r.UpdatePlan(t.Context(), false, false)
+		must(t, err)
+		upgrade, err := r.UpgradePlan(t.Context(), "26.2", false)
+		must(t, err)
+		if !reflect.DeepEqual(update.Unsaved, del.Unsaved) || !reflect.DeepEqual(upgrade.Unsaved, del.Unsaved) {
+			t.Errorf("the plans of a change say %+v and %+v, want %+v", update.Unsaved, upgrade.Unsaved, del.Unsaved)
+		}
 	}
 	ps, err := r.restore(api.RestoreRequest{Backup: first})
 	if err == nil {
@@ -925,6 +935,37 @@ func TestRestoreRemovalCut(t *testing.T) {
 			eventually(t, "the removal ends", func() bool { return len(m.restoring()) == 0 && m.state().Get().Restore == nil })
 		})
 	}
+	t.Run("a new service, with Minecraft stopped", func(t *testing.T) {
+		t.Parallel()
+		m := newMachine(t)
+		m.install()
+		must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, ".mcsctl", "restore-"+id+"-old", "world"), 0o755))
+		m.saveState(func(s *state.State) { s.Restore = &state.Restore{Backup: id, Unsaved: true, Phase: phaseRan} })
+		m.inherit(supervisor.Stopped, &handoff.Payload{}, map[string]*os.File{})
+		eventually(t, "the removal ends", func() bool { return len(m.restoring()) == 0 && m.state().Get().Restore == nil })
+	})
+	t.Run("the note is not synced", func(t *testing.T) {
+		t.Parallel()
+		m := newMachine(t)
+		on := unsynced(m)
+		m.install()
+		m.saveState(stoppedNow(t))
+		r := m.boot()
+		must(t, os.MkdirAll(filepath.Join(m.p.ServerDir, ".mcsctl", "restore-"+id+"-old", "world"), 0o755))
+		must(t, r.d.state.Update(func(s *state.State) { s.Restore = &state.Restore{Backup: id, Unsaved: true, Phase: phaseStarting} }))
+		on.Store(true)
+		for range 2 { // the run and the restore each ask for it
+			r.d.restored()
+			if len(m.restoring()) != 1 {
+				t.Fatal("removed without the note")
+			}
+		}
+		on.Store(false)
+		r.d.restored()
+		if left := m.restoring(); len(left) != 0 || r.d.state.Get().Restore != nil {
+			t.Errorf("left %q", left)
+		}
+	})
 	t.Run("it fails", func(t *testing.T) {
 		t.Parallel()
 		testutil.NotAsRoot(t)

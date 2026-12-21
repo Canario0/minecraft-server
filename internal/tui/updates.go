@@ -383,7 +383,8 @@ func (d *hotfixAsk) next(*model) dialog { return d }
 
 func (d *hotfixAsk) sheet(m *model) sheet {
 	s := sheet{title: m.p.T("tui.update.title"), danger: true, players: true}
-	s.text = append(m.planText(d.plan), para{}, para{text: m.p.T("tui.update.hotfix_ask", plain(d.plan.Hotfix.Version))})
+	s.text = append(m.planText(d.plan), m.unsaved(d.plan.Unsaved)...)
+	s.text = append(s.text, para{}, para{text: m.p.T("tui.update.hotfix_ask", plain(d.plan.Hotfix.Version))})
 	who, known := m.whoLeaves()
 	s.text = append(s.text, spared(who)...)
 	s.id = "hotfix\x00" + known
@@ -419,6 +420,7 @@ func (d *changeDialog) sheet(m *model) sheet {
 	if upgrade && plan.Down {
 		s.text = append(s.text, para{mark: m.look.red.Render("!"), text: plain(m.p.T("update.down", plan.From, plan.To)), style: m.look.red.Render})
 	}
+	s.text = append(s.text, m.unsaved(plan.Unsaved)...)
 	switch java := strconv.Itoa(plan.JavaMajor); {
 	case !upgrade:
 		s.text = append(s.text, para{text: m.p.T("tui.update.info"), spare: true})

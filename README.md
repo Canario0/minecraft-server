@@ -129,11 +129,11 @@ before is lost once the restored server starts**, unless a `before-restore` back
 made first: `--backup-first`, or the box in the interface, which is not marked by default.
 If Minecraft does not start after a restore, nothing is undone by itself: what there was
 stays set aside, and `mcsctl status` says where, until Minecraft runs or the server is
-deleted. Without `--backup-first` no backup has it, so a later restore and `delete-server`
-name its folder before they delete it. A backup of another game version or loader changes
-the game, so it asks for the version typed: `--confirm VERSION`, or in a terminal; `--yes`
-is not enough. After a power cut, the service finishes or cleans up the restore when it
-starts.
+deleted. Without `--backup-first` no backup has it, so a later restore, an update,
+`upgrade` and `delete-server` name its folder before they delete it. A backup of another
+game version or loader changes the game, so it asks for the version typed:
+`--confirm VERSION`, or in a terminal; `--yes` is not enough. After a power cut, the
+service finishes or cleans up the restore when it starts.
 
 A backup never fills the disk: it needs the size of its file, 64 MiB and a reserve of 5%
 of the disk (at least 1 GiB) free in the backups folder. The size of the file is
