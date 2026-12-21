@@ -77,7 +77,8 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	}
 
 	step("setup", func(t *testing.T) {
-		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+serverMemory)
+		out := m.must(t, "runuser -u ana -- mcsctl setup --accept-eula --loader "+loader+" --version "+game+" --memory "+serverMemory+
+			" --backups-every 0s") // an automatic backup has the console for itself, and would refuse the commands
 		t.Log(out)
 		// Which build of the loader came: the newest, which the service always takes.
 		t.Logf("the manifest:\n%s", m.must(t, "cat "+server+"/mcsctl.json"))
@@ -325,7 +326,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	})
 
 	step("systemctl stop saves the world", func(t *testing.T) {
-		m.command(t, "time set 15000")
+		m.must(t, `runuser -u ana -- mcsctl cmd "time set 15000"`)
 		before := m.must(t, "stat -c %Y.%y "+server+"/world/level.dat")
 		m.must(t, "systemctl stop mcsctl")
 		if got := m.unit(t, "Result"); got != "success" {
@@ -337,7 +338,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		// Not stopped on purpose: it starts with the service.
 		m.must(t, "systemctl start mcsctl")
 		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
-		out := m.command(t, "time query day")
+		out := m.must(t, `runuser -u ana -- mcsctl cmd "time query day"`)
 		day := regexp.MustCompile(`is at (\d+) tick`).FindStringSubmatch(out)
 		if day == nil {
 			t.Fatalf("the time of day is not known:\n%s", out)
@@ -479,6 +480,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		if !slices.ContainsFunc(m.backups(t), func(i backup.Info) bool { return i.Kind == backup.BeforeRestore }) {
 			t.Errorf("no before-restore backup: %+v", m.backups(t))
 		}
+		m.must(t, "runuser -u ana -- mcsctl config set backups.every 24h")
 		if left := time.Until(m.status(t).NextBackup); left < 23*time.Hour || left > 25*time.Hour {
 			t.Errorf("the next automatic backup is in %s, not a day after the restore", left)
 		}
@@ -883,8 +885,7 @@ func (m *machine) backups(t *testing.T) []backup.Info {
 	return list
 }
 
-// manual returns the only manual backup. The others are automatic: the first comes when
-// the server first runs.
+// manual returns the only manual backup.
 func (m *machine) manual(t *testing.T) backup.Info {
 	t.Helper()
 	var found []backup.Info
@@ -1174,18 +1175,6 @@ func (m *machine) must(t *testing.T, script string) string {
 func (m *machine) mcsctl(t *testing.T, args string) (string, int) {
 	t.Helper()
 	return m.run(t, "runuser -u ana -- mcsctl "+args)
-}
-
-// command sends a command to Minecraft and returns the answer. One is refused while an
-// automatic backup has the console, so it is sent again until it is taken.
-func (m *machine) command(t *testing.T, line string) (out string) {
-	t.Helper()
-	eventually(t, line+" is taken", 2*time.Minute, func() bool {
-		var code int
-		out, code = m.mcsctl(t, "cmd '"+line+"'")
-		return code == 0
-	})
-	return out
 }
 
 type status struct {
