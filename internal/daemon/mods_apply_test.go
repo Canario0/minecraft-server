@@ -1053,9 +1053,11 @@ func TestFullDiskWhileDownloading(t *testing.T) {
 	}
 }
 
-// The downloads that are kept give way to an operation that needs room, never to a plan.
+// The downloads that are kept give way to an operation that needs room, never to a plan, nor
+// to an operation that is not agreed or that something else blocks.
 func TestKeptDownloadsGiveWay(t *testing.T) {
 	t.Parallel()
+	testutil.NotAsRoot(t)
 	m, r := failingMods(t, "crash-early", false, false)
 	m.world("a")
 	_, err := r.applyMods(api.ApplyModsRequest{})
@@ -1091,9 +1093,23 @@ func TestKeptDownloadsGiveWay(t *testing.T) {
 	if p := r.modsPlan(); !slices.Contains(problemKeys(p.Problems), "mods.kept_space") {
 		t.Errorf("problems %v", problemKeys(p.Problems))
 	}
-	_, err = r.applyMods(api.ApplyModsRequest{Plan: plan.ID, Backup: &yes})
-	if keys := problemKeys(api.Messages(err)); len(keys) == 0 || slices.Contains(keys, "mods.kept_space") || len(m.kept()) != 0 {
+	_, err = r.applyMods(api.ApplyModsRequest{Plan: plan.ID, Backup: &yes}) // they are there already
+	if keys := problemKeys(api.Messages(err)); !slices.Contains(keys, "mods.kept_space") || len(m.kept()) != len(names) {
 		t.Errorf("%v, kept %q", keys, m.kept())
+	}
+	_, err = r.apply(api.ApplyRequest{Plan: "another"})
+	if len(m.kept()) != len(names) {
+		t.Errorf("an update not agreed: %v, kept %q", err, m.kept())
+	}
+	again()
+	parent := filepath.Dir(m.p.ServerDir)
+	fi, err := os.Stat(parent)
+	must(t, err)
+	must(t, os.Chmod(parent, 0o555)) // the server folder cannot be renamed
+	_, err = r.deleteServer(api.DeleteRequest{Confirm: i18n.New("en").T("delete.word")})
+	must(t, os.Chmod(parent, fi.Mode().Perm()))
+	if len(m.kept()) != len(names) {
+		t.Errorf("a delete blocked by another problem: %v, kept %q", err, m.kept())
 	}
 	r.d.o.freeSpace = func(string) (uint64, uint64, error) { // room only without them
 		if len(m.kept()) > 0 {
@@ -1111,6 +1127,34 @@ func TestKeptDownloadsGiveWay(t *testing.T) {
 	must(t, err)
 	if len(m.kept()) != 0 {
 		t.Errorf("kept after a restore %q", m.kept())
+	}
+}
+
+// The downloads that are kept stay through a backup that is cancelled while the players are warned.
+func TestKeptThroughACancelledBackup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	newGame(t, m, "Ana")
+	m.writeConfig(fmt.Sprintf("[backups]\nwarn_players = %q\n[ui]\nlanguage = \"en\"\n", forEver))
+	m.o.freeSpace = func(string) (uint64, uint64, error) { // room only without them
+		if len(m.kept()) > 0 {
+			return 0, 100 << 30, nil
+		}
+		return 100 << 30, 100 << 30, nil
+	}
+	r := m.boot()
+	r.until("running")
+	r.free()
+	dir := filepath.Join(m.p.ServerDir, ".mcsctl", "mods-new")
+	must(t, os.MkdirAll(dir, 0o700))
+	must(t, os.WriteFile(filepath.Join(dir, "a.jar"), []byte("jar"), 0o600))
+	done := make(chan error, 1)
+	go func() { _, err := r.backup(api.BackupRequest{ID: "b-1"}); done <- err }()
+	warning(t, r)
+	must(t, r.Cancel(t.Context(), "b-1"))
+	wantKey(t, <-done, "daemon.cancelled")
+	if len(m.kept()) == 0 {
+		t.Error("removed for a backup that was cancelled")
 	}
 }
 

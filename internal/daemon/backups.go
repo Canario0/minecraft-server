@@ -421,9 +421,9 @@ func (d *daemon) backupNow(ctx context.Context) (p backupPlan, err error) {
 	return p, err
 }
 
-// roomFirst calls check, for an operation that is about to write, and again if it failed
-// for want of the room that the downloads for the pending changes take: they go first,
-// unless an apply uses them. The caller keeps what the last call found.
+// roomFirst calls check, for an operation that is agreed and about to write, and again if it
+// failed only for want of the room that the downloads for the pending changes take: they go
+// first, unless an apply uses them. The caller keeps what the last call found.
 func (d *daemon) roomFirst(check func() error) {
 	if !keptInTheWay(check()) || !d.newsMu.TryLock() {
 		return
@@ -648,9 +648,10 @@ func (d *daemon) stream(ctx context.Context, op *operation, f func(emit func(api
 }
 
 func (d *daemon) backUp(op *operation, kind backup.Kind, name, user string, now bool, emit func(api.Progress)) (backup.Info, error) {
-	// Checked before anybody is warned, and again if the warning took time.
-	p, err := d.backupNow(op.ctx)
-	if err != nil {
+	// Checked before anybody is warned, and again if the warning took time or the downloads
+	// for the pending changes are in the way: they go only once nobody can cancel it.
+	p, err := d.planBackup(op.ctx)
+	if err != nil && !keptInTheWay(err) {
 		return backup.Info{}, err
 	}
 	if d.sup.Snapshot().Phase == supervisor.Running {
@@ -660,7 +661,7 @@ func (d *daemon) backUp(op *operation, kind backup.Kind, name, user string, now 
 	} else if err := d.ops.commit(op); err != nil {
 		return backup.Info{}, err
 	}
-	if op.told && !now {
+	if err != nil || op.told && !now {
 		p, err = d.backupNow(op.ctx)
 	}
 	var info backup.Info

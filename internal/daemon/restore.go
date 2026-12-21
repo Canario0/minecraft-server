@@ -280,11 +280,11 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, d.checking(op))
-	if err == nil && len(problems) == 0 {
-		d.roomFirst(func() error { err = d.restoreRoom(op.ctx, &job, !r.NoBackup); return err })
-	}
 	if err == nil && len(problems) == 0 && plan.Confirm != "" && r.Confirm != plan.Confirm { // the game version never changes by itself
 		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
+	}
+	if err == nil && len(problems) == 0 {
+		d.roomFirst(func() error { err = d.restoreRoom(op.ctx, &job, !r.NoBackup); return err })
 	}
 	if err = d.checked(op, problems, err); err != nil {
 		return err

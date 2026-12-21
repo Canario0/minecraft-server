@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -56,13 +55,6 @@ func (d *daemon) agreedMods(op *operation, r api.ApplyModsRequest) (changeJob, e
 				job.noBackup = !*r.Backup
 			}
 			job.before, job.guard, err = d.modsRoom(op.ctx, job.downloads, !job.noBackup)
-			if keptInTheWay(err) { // they go, and are downloaded again: the plan stays the same
-				d.log.Print("the mods downloaded for the pending changes are removed to make room")
-				d.dropNews()
-				job.kept = nil
-				job.downloads = job.sized()
-				job.before, job.guard, err = d.modsRoom(op.ctx, job.downloads, !job.noBackup)
-			}
 		}
 	}
 	if err = d.checked(op, job.problems, err); err != nil {
@@ -131,9 +123,18 @@ func (d *daemon) sweepNews(in mods.Input) {
 
 func (d *daemon) dropNews() { d.remove(d.newsDir()) }
 
-// keptInTheWay reports whether err is a lack of room that the kept downloads take part of.
+// keptInTheWay reports whether err is only a lack of room that the kept downloads take part of.
 func keptInTheWay(err error) bool {
-	return slices.ContainsFunc(api.Messages(err), func(m i18n.Message) bool { return m.Key == "mods.kept_space" })
+	kept := false
+	for _, m := range api.Messages(err) {
+		switch {
+		case m.Key == "mods.kept_space":
+			kept = true
+		case !strings.Contains(m.Key, ".no_space"):
+			return false
+		}
+	}
+	return kept
 }
 
 // dropUnusedNews removes the downloads if there are no pending changes for them, once no

@@ -316,13 +316,14 @@ func planID(plan api.ChangePlan, combination string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// changeFor is planChange for op, which is about to make the change: see roomFirst.
-func (d *daemon) changeFor(op *operation, kind, to string, unstable bool) (job changeJob, plan api.ChangePlan, problems []error, err error) {
+// changeFor is planChange for op, which is about to make the change if agreed passes: see
+// roomFirst.
+func (d *daemon) changeFor(op *operation, kind, to string, unstable bool, agreed func(changeJob, api.ChangePlan) error) (job changeJob, plan api.ChangePlan, problems []error, err error) {
 	d.roomFirst(func() error {
 		if job, plan, problems, err = d.planChange(op.ctx, kind, to, unstable); err != nil {
 			return err
 		}
-		return errors.Join(problems...)
+		return errors.Join(append(problems, agreed(job, plan))...)
 	})
 	return job, plan, problems, err
 }
@@ -330,12 +331,19 @@ func (d *daemon) changeFor(op *operation, kind, to string, unstable bool) (job c
 // agreedPlan is planChange for op, which it ends if the change cannot begin or, unless shown
 // is empty, is not the one of the plan with that ID.
 func (d *daemon) agreedPlan(op *operation, kind, to string, unstable bool, shown string) (changeJob, api.ChangePlan, error) {
-	job, plan, problems, err := d.changeFor(op, kind, to, unstable)
-	if err == nil && len(problems) == 0 && shown != "" {
-		plan.Unsaved = d.unsaved()
-		if planID(plan, job.combination) != shown {
-			err = api.ErrPlanChanged
+	same := func(job changeJob, plan api.ChangePlan) error {
+		if shown == "" {
+			return nil
 		}
+		plan.Unsaved = d.unsaved() // as the plan shown has it
+		if planID(plan, job.combination) != shown {
+			return api.ErrPlanChanged
+		}
+		return nil
+	}
+	job, plan, problems, err := d.changeFor(op, kind, to, unstable, same)
+	if err == nil && len(problems) == 0 {
+		err = same(job, plan)
 	}
 	return job, plan, d.checked(op, problems, err)
 }
