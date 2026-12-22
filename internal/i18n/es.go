@@ -1319,7 +1319,7 @@ var es = map[string]string{
 	"cli.mods_show":             "enseña un mod de Modrinth, o uno instalado, y sus versiones",
 	"cli.mods_show_long":        "Enseña el mod y sus versiones para el juego y el cargador de este servidor,\nla más nueva primero. Las beta solo con --unstable. No cambia nada.",
 	"cli.mods_add":              "añade mods de Modrinth, o jars tuyos",
-	"cli.mods_add_long":         "NOMBRE es el nombre corto o el nombre de un mod de Modrinth (búscalo con mcsctl mods\nsearch); FICHERO.jar es un jar tuyo, que se manda al servicio. Enseña lo que\ncambiaría, con los mods que necesitan, pregunta y lo aplica todo con un solo\nreinicio. Antes se hace un backup; --no-backup no lo hace.",
+	"cli.mods_add_long":         "NOMBRE es el nombre de un mod de Modrinth (búscalo con mcsctl mods search).\nFICHERO.jar es un jar tuyo, que se envía al servicio. Enseña lo que cambiaría,\ncon los mods que necesitan, pregunta y lo aplica todo con un solo reinicio.\nAntes se hace un backup; --no-backup no lo hace.",
 	"cli.mods_update_long":      "NOMBRE es el nombre de un mod, su identificador o su fichero. Sin --version\nactualiza a la versión más nueva para este juego. Con --version, para un solo\nmod, va a esa versión, que puede ser más antigua: su número o su identificador.",
 	"cli.flag.page":             "la página de los resultados, desde 1",
 	"cli.flag.mod_version":      "la versión del mod que usar: su número o su identificador",
