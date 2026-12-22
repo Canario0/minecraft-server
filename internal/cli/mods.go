@@ -109,7 +109,7 @@ func (a *app) modRows(m api.Mods) {
 				arrow = "↓ " // a lower number; mcsctl updates says it
 			}
 			from, to := logs.Sanitize(mod.Version), logs.Sanitize(u.To)
-			version, update = differing(from, to, versionWidth), arrow+differing(to, from, versionWidth)
+			version, update = present.Differing(from, to, versionWidth), arrow+present.Differing(to, from, versionWidth)
 		}
 		cells[n] = [5]string{i18n.Clip(logs.Sanitize(name), nameWidth), version, on, a.source(mod), update}
 		for c := range width {
@@ -134,25 +134,6 @@ func (a *app) modRows(m api.Mods) {
 	default:
 		a.say("cli.updates_never")
 	}
-}
-
-// differing is version in width screen columns, from the part where it begins to differ from other.
-func differing(version, other string, width int) string {
-	r, o := []rune(version), []rune(other)
-	if ansi.StringWidth(version) <= width {
-		return version
-	}
-	same := 0
-	for same < min(len(r), len(o)) && r[same] == o[same] {
-		same++
-	}
-	for i := same - 1; i > 0; i-- {
-		if strings.ContainsRune("-+._", r[i]) {
-			r = append([]rune("…"), r[i+1:]...)
-			break
-		}
-	}
-	return ansi.TruncateWc(ansi.Truncate(string(r), width, "…"), width, "…")
 }
 
 // source says where a jar is from.

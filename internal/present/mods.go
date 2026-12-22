@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -101,4 +103,27 @@ func Conflicts(p *i18n.Printer, broken, missing []api.ModConflict) []string {
 		}
 	}
 	return out
+}
+
+// Differing is version in width screen columns, from the part where it begins to differ
+// from other.
+func Differing(version, other string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if ansi.StringWidth(version) <= width {
+		return version
+	}
+	r, o := []rune(version), []rune(other)
+	same := 0
+	for same < min(len(r), len(o)) && r[same] == o[same] {
+		same++
+	}
+	for i := same - 1; i > 0; i-- {
+		if strings.ContainsRune("-+._", r[i]) {
+			r = append([]rune("…"), r[i+1:]...)
+			break
+		}
+	}
+	return ansi.TruncateWc(ansi.Truncate(string(r), width, "…"), width, "…")
 }

@@ -587,7 +587,7 @@ func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, names, versions, 
 	version, note := pad(plain(j.Version), versions), s.note(m, j)
 	if u, ok := s.newer(j); ok {
 		from, to := plain(j.Version), plain(u.To)
-		version, note = pad(clipFrom(from, to, versions), versions), m.look.cyan.Render("→ "+clipFrom(to, from, modVersion))
+		version, note = pad(present.Differing(from, to, versions), versions), m.look.cyan.Render("→ "+present.Differing(to, from, modVersion))
 	}
 	tail := ""
 	if c, ok := s.pending(j.File); ok {
@@ -636,25 +636,6 @@ func (s *modsScreen) note(m *model, j api.Mod) string {
 		notes = append(notes, m.p.T("cli.mods_src_unknown"))
 	}
 	return m.look.dim.Render(strings.Join(notes, ", "))
-}
-
-// clipFrom is version in width columns, from where it begins to differ from other.
-func clipFrom(version, other string, width int) string {
-	if ansi.StringWidth(version) <= width {
-		return version
-	}
-	r, o := []rune(version), []rune(other)
-	same := 0
-	for same < min(len(r), len(o)) && r[same] == o[same] {
-		same++
-	}
-	for i := same - 1; i > 0; i-- {
-		if strings.ContainsRune("-+._", r[i]) {
-			r = append([]rune("…"), r[i+1:]...)
-			break
-		}
-	}
-	return fit(string(r), width)
 }
 
 // facts is what else is known of the mod with the focus: its file, what it needs and what
@@ -779,7 +760,7 @@ func (d modMenu) sheet(m *model) sheet {
 		mark(m.p.T("tui.mods.turn_off"), false, as("disable"))
 	}
 	if u, ok := s.newer(j); ok && !(marked && c.Action == "update") {
-		mark(m.p.T("tui.mods.update_to", clipFrom(plain(u.To), plain(j.Version), modVersion)), false, as("update"))
+		mark(m.p.T("tui.mods.update_to", present.Differing(plain(u.To), plain(j.Version), modVersion)), false, as("update"))
 	} else if marked && c.Action == "update" {
 		mark(m.p.T("tui.mods.no_update"), false, unmark)
 	}

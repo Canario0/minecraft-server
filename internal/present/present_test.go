@@ -84,3 +84,22 @@ func TestBytesInAMessage(t *testing.T) {
 		t.Error("a plain number is not a size")
 	}
 }
+
+func TestDiffering(t *testing.T) {
+	for _, c := range []struct {
+		version, other string
+		width          int
+		want           string
+	}{
+		{"0.6.13+1.21.4", "0.6.14+1.21.4", 20, "0.6.13+1.21.4"},
+		{"mc1.21.4-0.6.13-fabric", "mc1.21.4-0.6.14-fabric", 14, "…13-fabric"},
+		{"mc1.21.4-0.6.13-fabric", "mc1.21.4-0.6.14-fabric", 8, "…13-fab…"},
+		{"mc1.21.4-0.6.13", "mc1.21.4-0.6.13", 6, "…13"},
+		{"abcdefgh", "zzz", 5, "abcd…"},
+		{"abcdefgh", "zzz", 0, ""},
+	} {
+		if got := Differing(c.version, c.other, c.width); got != c.want {
+			t.Errorf("Differing(%q, %q, %d) = %q, want %q", c.version, c.other, c.width, got, c.want)
+		}
+	}
+}
