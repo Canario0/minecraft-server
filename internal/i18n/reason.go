@@ -116,11 +116,20 @@ func Embed(msgs ...Message) string {
 	return EmbedMark + string(data)
 }
 
-// embedded is the translation of a, if it is what Embed makes.
-func (p *Printer) embedded(a string) (string, bool) {
+// Embedded is the messages in a, if it is what Embed makes.
+func Embedded(a string) ([]Message, bool) {
 	data, ok := strings.CutPrefix(a, EmbedMark)
 	var msgs []Message
 	if !ok || json.Unmarshal([]byte(data), &msgs) != nil {
+		return nil, false
+	}
+	return msgs, true
+}
+
+// embedded is the translation of a, if it is what Embed makes.
+func (p *Printer) embedded(a string) (string, bool) {
+	msgs, ok := Embedded(a)
+	if !ok {
 		return "", false
 	}
 	said := make([]string, len(msgs))

@@ -680,10 +680,20 @@ func (s *modsScreen) above(m *model, w int) (b block) {
 	return b
 }
 
-// panel is msg as the panel says it: the backup by its id, not with the command of the CLI.
+// panel is msg as the panel says it, also in the messages it embeds: the backup by its id, not
+// with the command of the CLI.
 func panel(msg i18n.Message) i18n.Message {
 	if msg.Key == "mods.backup_made" {
 		msg.Key = "tui.mods.backup_made"
+	}
+	msg.Args = slices.Clone(msg.Args)
+	for i, a := range msg.Args {
+		if inner, ok := i18n.Embedded(a); ok {
+			for j := range inner {
+				inner[j] = panel(inner[j])
+			}
+			msg.Args[i] = i18n.Embed(inner...)
+		}
 	}
 	return msg
 }

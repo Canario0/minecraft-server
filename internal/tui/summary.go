@@ -44,7 +44,7 @@ func (m *model) summary(w, h int) (title string, b block) {
 			if warning.Key == "" {
 				continue
 			}
-			m.marked(&b, m.look.yellow.Render("!"), plain(m.p.M(warning)), w)
+			m.marked(&b, m.look.yellow.Render("!"), plain(m.p.M(panel(warning))), w)
 		}
 	}
 	if room := min(h-len(b.rows)-2, len(m.st.History)); room > 0 {

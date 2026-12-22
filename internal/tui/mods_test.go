@@ -417,6 +417,20 @@ func TestModsStartFailedSaysTheCulpritOnce(t *testing.T) {
 	}
 }
 
+// The summary warns of the failed start with the backup by its id, as the tab does.
+func TestSummarySaysTheBackupOfAFailedStartByItsID(t *testing.T) {
+	t.Parallel()
+	id := "20261222-154846-KBSIU"
+	roto := state.Blamed{File: "roto-1.0.0.jar", Name: "Roto", Reason: "missing", Other: "Fabric Loader", Offer: true}
+	s := newService()
+	s.st.Warnings = []i18n.Message{msg("mods.blamed_failed", i18n.Embed(roto.Message(), msg("mods.backup_made", id)))}
+	r := newRig(t, s, "es", 100, 30)
+	r.shows("Roto necesita Fabric Loader", "el backup de antes del cambio es "+id)
+	if r.says("mcsctl") {
+		t.Errorf("a command of the CLI\n%s", r.text())
+	}
+}
+
 // A plan that cannot be applied says why in the window.
 func TestModsPlanRefused(t *testing.T) {
 	t.Parallel()
