@@ -110,7 +110,9 @@ func lithiumServer(t *testing.T, versions ...modrinthtest.Version) (*machine, *c
 	m.shortWaits()
 	m.install()
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
-	m.saveState(func(s *state.State) { s.LastAutomatic, s.Updates.Checked = m.o.now(), m.o.now() }) // nothing is due
+	m.saveState(func(s *state.State) {
+		s.LastAutomatic, s.Updates.Checked, s.LogsCleaned = m.o.now(), m.o.now(), m.o.now()
+	}) // nothing is due
 	return m, c
 }
 
