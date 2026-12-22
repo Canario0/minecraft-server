@@ -465,10 +465,13 @@ func TestConsoleScrollsThroughEverything(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.keys("2")
 	r.shows("line 006999.")
-	end := time.Now().Add(2 * patience)
+	// A busy machine takes long for all the lines, but it goes on.
+	seen, moved := 0, time.Now()
 	check := func(ns []int) {
 		t.Helper()
-		if time.Now().After(end) {
+		if ns[0] != seen {
+			seen, moved = ns[0], time.Now()
+		} else if time.Since(moved) > patience {
 			t.Fatalf("stuck at %v", ns)
 		}
 		for i := 1; i < len(ns); i++ {
