@@ -484,6 +484,13 @@ func TestModsFailureGivesTheCommands(t *testing.T) {
 		strings.Contains(errOut, "disable lithium.jar") {
 		t.Errorf("%d %q", code, errOut)
 	}
+	// Java could not be stopped after the failed start: the culprits are the same.
+	b.applyMods = func(api.ApplyModsRequest, func(api.Progress)) error {
+		return &api.Error{Code: 409, Msgs: []i18n.Message{msg("update.failed", "x"), msg("mods.start_not_stopped", "y")}}
+	}
+	if code, _, errOut = call("mods", "update", "lithium", "--yes"); code != 1 || !strings.Contains(errOut, "mcsctl mods disable own.jar") {
+		t.Errorf("not stopped: %d %q", code, errOut)
+	}
 	// A service that did not hear the failed start has no note, but the culprits and the warning.
 	b.status = func() api.Status {
 		down := msg("mods.down", i18n.Embed(msg("update.failed", "x"), msg("mods.backup_made", id), blamed[0].Message()))

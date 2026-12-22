@@ -407,26 +407,38 @@ func TestFailedModsWithoutCulpritKeepTheLogTail(t *testing.T) {
 	}
 }
 
-// A failed start whose Java could not be ended says so, and never that Minecraft stays stopped.
+// A failed start whose Java could not be ended, or then stopped, says so, and never that
+// Minecraft stays stopped. Once Java is gone, the status says why it is down.
 func TestFailedModsThatDoNotStopSaySo(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
-	r := m.stoppedServer()
-	c := state.Change{ID: "x", Kind: opMods, Phase: changeStarting}
-	must(t, r.d.saveChange(&c))
-	op, err := r.d.ops.begin(opMods, asker{user: "x"})
-	must(t, err)
-	must(t, r.d.ops.commit(op))
-	defer r.d.ops.end(op)
-	failed := i18n.Message{Key: "update.failed"}
-	_, err = r.d.failMods(op, c, failed, nil, nil, notStopped(opMods, errors.New("still there")))
-	wantKey(t, err, "update.failed", "mods.not_stopped")
-	f := m.state().Get().ModsFailed
-	if f == nil || f.Down || !slices.ContainsFunc(f.Reason, func(m i18n.Message) bool { return m.Key == "mods.not_stopped" }) {
-		t.Errorf("failure %+v", f)
-	}
-	if hasWarning(r.status(), "mods.down") {
-		t.Errorf("status %+v", r.status().Warnings)
+	for _, ended := range []bool{false, true} {
+		t.Run(fmt.Sprint(ended), func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			r := m.stoppedServer()
+			c := state.Change{ID: "x", Kind: opMods, Phase: changeStarting}
+			must(t, r.d.saveChange(&c))
+			op, err := r.d.ops.begin(opMods, asker{user: "x"})
+			must(t, err)
+			must(t, r.d.ops.commit(op))
+			defer r.d.ops.end(op)
+			stopped := errors.New("still there")
+			if ended { // Java ended, and the stop after it is refused
+				stopped = nil
+				_, err := r.d.sup.Detach(t.Context())
+				must(t, err)
+			}
+			_, err = r.d.failMods(op, c, i18n.Message{Key: "update.failed"}, nil, nil, stopped)
+			r.d.sup.Resume()
+			wantKey(t, err, "update.failed", "mods.start_not_stopped")
+			f := m.state().Get().ModsFailed
+			if f == nil || !f.Down || !slices.ContainsFunc(f.Reason, func(m i18n.Message) bool { return m.Key == "mods.start_not_stopped" }) {
+				t.Errorf("failure %+v", f)
+			}
+			if !hasWarning(r.status(), "mods.down") {
+				t.Errorf("status %+v", r.status().Warnings)
+			}
+		})
 	}
 }
 

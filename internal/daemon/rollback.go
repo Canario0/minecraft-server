@@ -38,9 +38,6 @@ const (
 func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(api.Progress)) (api.Progress, error) {
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
 	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
-	if err != nil && op.ctx.Err() == nil {
-		err = notStopped(c.Kind, err)
-	}
 	tail := d.logTail(op.ctx, c, tailLines)
 	if len(tail) > 0 { // once Java has said all
 		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
@@ -51,6 +48,9 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	}
 	if c.Kind == opMods && c.Phase == changeStarting {
 		return d.failMods(op, c, failed, blamed, tail, err)
+	}
+	if err != nil && op.ctx.Err() == nil {
+		err = notStopped(c.Kind, err)
 	}
 	if c.Kind == opMods {
 		return d.undoMods(op, c, failed, err)

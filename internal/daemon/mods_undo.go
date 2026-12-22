@@ -21,15 +21,17 @@ import (
 
 // failMods is the rest of rollback for c, a change to mods whose start failed for failed: its
 // jars stay, and Minecraft stays stopped until the owner fixes them. blamed are what the end of
-// the log blames, tail that end; stopped is why Java could not be ended, if it could not.
+// the log blames, tail that end; stopped is why Java could not be ended, if it could not. It is
+// noted as down all the same: the status says so once Java is gone.
 func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, blamed []state.Blamed, tail []string, stopped error) (api.Progress, error) {
 	if err := op.ctx.Err(); err != nil { // the service ends: the next one keeps the change as it is
 		return api.Progress{}, err
 	}
 	if stopped == nil {
-		if err := d.sup.Stop(op.ctx); err != nil { // not even the next service starts it
-			stopped = notStopped(c.Kind, err)
-		}
+		stopped = d.sup.Stop(op.ctx) // not even the next service starts it
+	}
+	if stopped != nil {
+		stopped = api.Fail(http.StatusConflict, "mods.start_not_stopped", i18n.Embed(api.Messages(stopped)...))
 	}
 	msgs, reason := []i18n.Message{failed}, []i18n.Message{failed}
 	if stopped != nil {
@@ -49,7 +51,7 @@ func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, bl
 		s.Change = nil
 		s.Updates.ByChange = slices.Clone(c.ByChange)
 		s.ModsFailed = &state.ModsFailure{
-			Failure: state.Failure{At: d.o.now().UTC(), Reason: reason, Blamed: blamed}, Down: stopped == nil, Backup: c.Backup,
+			Failure: state.Failure{At: d.o.now().UTC(), Reason: reason, Blamed: blamed}, Down: true, Backup: c.Backup,
 		}
 	})
 	if err != nil {
