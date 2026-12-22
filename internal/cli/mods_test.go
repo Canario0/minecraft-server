@@ -551,6 +551,23 @@ func TestModsFailureSaysTheCulpritOnce(t *testing.T) {
 	}
 }
 
+// A culprit that cannot be disabled leaves the generic way out: the logs, a fix and a start.
+func TestModsFailureWithoutOfferSaysWhatToDo(t *testing.T) {
+	b := modding()
+	b.modsPlan = withoutLoss
+	b.status = func() api.Status {
+		return api.Status{Phase: "stopped", Blamed: []state.Blamed{{File: "own.jar", Name: "Own", Reason: "crashed"}}}
+	}
+	b.applyMods = func(api.ApplyModsRequest, func(api.Progress)) error {
+		return &api.Error{Code: 409, Msgs: []i18n.Message{msg("mods.blamed_failed", "Own failed as it started"), msg("mods.backup_made", backupID(1))}}
+	}
+	serve(t, place(t), b)
+	code, _, errOut := call("mods", "update", "lithium", "--yes")
+	if code != 1 || !strings.Contains(errOut, "mcsctl logs") || !strings.Contains(errOut, "mcsctl start") || strings.Contains(errOut, "Disable it with") {
+		t.Errorf("%d %q", code, errOut)
+	}
+}
+
 // The end of the log is said one line of it per line, made safe.
 func TestModsLogTailIsSaidLineByLine(t *testing.T) {
 	b := modding()

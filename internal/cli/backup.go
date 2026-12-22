@@ -158,7 +158,7 @@ func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer) error {
 }
 
 // blamedHints says err and, if a start with mods failed, how to turn off those that the log
-// blames and can be, and then the backup of before.
+// blames and can be, or else what to do, and then the backup of before.
 func (a *app) blamedHints(ctx context.Context, c *api.Client, err error) error {
 	startFailed := func(m i18n.Message) bool {
 		return slices.Contains([]string{"mods.blamed", "mods.blamed_failed", "mods.stays_stopped", "mods.start_not_stopped"}, m.Key)
@@ -173,10 +173,16 @@ func (a *app) blamedHints(ctx context.Context, c *api.Client, err error) error {
 	}
 	backup := func(m i18n.Message) bool { return m.Key == "mods.backup_made" }
 	a.sayErrors(slices.DeleteFunc(slices.Clone(msgs), backup))
+	offered := false
 	for _, b := range st.Blamed {
 		if b.Offer {
 			fmt.Fprintln(a.err, logs.Sanitize(a.disableHint(b)))
+			offered = true
 		}
+	}
+	named := slices.ContainsFunc(msgs, func(m i18n.Message) bool { return m.Key == "mods.blamed_failed" })
+	if named && !offered { // none to disable: the way out that is left
+		a.sayErrors([]i18n.Message{{Key: "mods.stays_stopped"}})
 	}
 	for _, m := range msgs {
 		if backup(m) {
