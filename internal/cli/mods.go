@@ -390,7 +390,7 @@ func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChan
 		if err != nil {
 			return err
 		}
-		backup := f.first || p.Backup && !f.none
+		backup := f.first || !f.none
 		r.Plan, r.Backup = p.ID, &backup
 		a.showModsPlan(p)
 		room, key := p.NoBackup, "cli.mods_ask_no_backup"

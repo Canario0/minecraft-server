@@ -956,7 +956,7 @@ func (p *planning) gotMods(m *model, msg plannedMsg) {
 		p.then = &blocked{title: p.mods.title(m), problems: problems, again: p}
 		return
 	}
-	first := msg.mods.Backup
+	first := true
 	if p.mods.first != nil {
 		first = *p.mods.first
 	}

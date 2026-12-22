@@ -206,6 +206,30 @@ func TestKeepOffWithoutARestart(t *testing.T) {
 		t.Errorf("again: %q", got)
 	}
 }
+
+// A plan that moves files says it restarts, and one that only keeps a mod off says it does
+// not and makes no backup.
+func TestModsPlanSaysItRestarts(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1)
+	m.addMods(map[string][]byte{"off.jar.disabled": modrinthtest.FabricJar("off", "1")})
+	r.mark(mods.ActionDisable, "lithium.jar")
+	if p := r.modsPlan(); !p.Restart {
+		t.Errorf("a disable: %s", jsonText(p))
+	}
+	r.asked = nil
+	r.byChange("off.jar")
+	r.mark(mods.ActionDisable, "off.jar.disabled")
+	if p := r.modsPlan(); p.Restart || len(p.Problems) != 0 {
+		t.Fatalf("keeping off: %s", jsonText(p))
+	}
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	if got := r.backups().Page.Items; len(got) != 0 {
+		t.Errorf("backups %+v", got)
+	}
+}
+
 func TestMayComeBack(t *testing.T) {
 	t.Parallel()
 	jars := []mods.Jar{{File: "a.jar", SHA512: "a1"}, {File: "a-old.jar.disabled", Disabled: true, SHA512: "a0"}, {File: "b.jar.disabled", Disabled: true, SHA512: "b"}}
@@ -394,7 +418,7 @@ func TestModsPlan(t *testing.T) {
 
 	r.mark(mods.ActionUpdate, "easyauth.jar")
 	p = r.modsPlan()
-	if p.Backup || len(p.Problems) != 0 {
+	if !p.Restart || len(p.Problems) != 0 {
 		t.Errorf("an update: %s", jsonText(p))
 	}
 	r.mark(mods.ActionDisable, "lithium.jar")
@@ -418,7 +442,7 @@ func TestModsPlan(t *testing.T) {
 		Enabled:   []api.ModOn{{File: "off.jar.disabled", Name: "off"}},
 		Removed:   []state.Jar{{File: "blocks.jar", Name: "blocks", Why: "asked"}},
 		Unchecked: []state.Jar{{File: "off.jar.disabled", Name: "off", Why: "not_on_modrinth"}},
-		Lost:      []string{"blocks"}, Backup: true,
+		Lost:      []string{"blocks"}, Restart: true,
 	}
 	slices.SortFunc(p.Updates, func(x, y state.ModUpdate) int { return cmp.Compare(x.File, y.File) })
 	if !reflect.DeepEqual(p, want) {

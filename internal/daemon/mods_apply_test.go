@@ -101,14 +101,14 @@ func TestApplyMods(t *testing.T) {
 	r.byChange("own.jar", "extra.jar", "other.jar")
 	ps, err := r.applyMods(api.ApplyModsRequest{})
 	must(t, err)
-	if last := ps[len(ps)-1].Step; last.Key != "mods.done" {
+	if last := ps[len(ps)-1].Step; last.Key != "mods.backed_up.done" {
 		t.Errorf("progress %s", steps(ps))
 	}
 	if got := m.mods(); !slices.Equal(got, afterAll) {
 		t.Errorf("mods %q", got)
 	}
 	st := m.state().Get()
-	if len(r.backups().Page.Items) != 0 || st.Change != nil || r.status().Phase != "running" || len(m.downloads()) != 0 {
+	if len(r.backups().Page.Items) != 1 || st.Change != nil || r.status().Phase != "running" || len(m.downloads()) != 0 {
 		t.Errorf("state %s, left %q", jsonText(st), m.downloads())
 	}
 	if e := st.History[0]; e.Action != opMods || e.User != me(t) || !strings.Contains(e.Detail, "Lithium") {
@@ -124,14 +124,14 @@ func TestApplyMods(t *testing.T) {
 
 func TestApplyModsBackup(t *testing.T) {
 	t.Parallel()
-	yes, no := true, false
+	no := false
 	for name, tt := range map[string]struct {
 		content bool
 		ask     *bool
 		want    int
 	}{
-		"by default none":          {false, nil, 0},
-		"asked for":                {false, &yes, 1},
+		"by default":               {false, nil, 1},
+		"not asked for":            {false, &no, 0},
 		"by default if blocks go":  {true, nil, 1},
 		"not asked for all blocks": {true, &no, 0},
 	} {
@@ -152,7 +152,7 @@ func TestApplyModsBackup(t *testing.T) {
 			if got := r.backups().Page.Items; len(got) != tt.want || tt.want == 1 && got[0].Kind != backup.BeforeChange {
 				t.Errorf("backups %+v", got)
 			}
-			if last := ps[len(ps)-1].Step; (last.Key == "mods.backed_up.done") != (tt.want == 1) {
+			if last := ps[len(ps)-1].Step.Key; last != map[int]string{0: "mods.done", 1: "mods.backed_up.done"}[tt.want] {
 				t.Errorf("last %+v", last)
 			}
 		})
@@ -333,7 +333,7 @@ func TestFailedModsStayStopped(t *testing.T) {
 				}
 				ps, err := r.applyMods(api.ApplyModsRequest{Plan: plan.ID})
 				after := m.mods()
-				wantKey(t, err, "update.failed", "mods.stays_stopped")
+				wantKey(t, err, "update.failed", "mods.backup_made", "mods.stays_stopped")
 				if !strings.Contains(steps(ps), "update.log_tail") {
 					t.Errorf("progress %s", steps(ps))
 				}
@@ -367,7 +367,7 @@ func TestFailedModsNameTheCulprit(t *testing.T) {
 	m, r := failingMods(t, "incompatible-mod", true)
 	m.addMods(map[string][]byte{"foo.jar": fooJar})
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.stays_stopped")
+	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.backup_made", "mods.stays_stopped")
 	want := []state.Blamed{{File: "foo.jar", SHA512: r.mod("foo.jar").SHA512, Name: "foo", Reason: mcout.Needs, Other: "fabric-api (version 0.100 or later)", Offer: true}}
 	en := i18n.New("en")
 	for range 2 {
@@ -395,7 +395,7 @@ func TestFailedModsWithoutCulpritKeepTheLogTail(t *testing.T) {
 	t.Parallel()
 	_, r := failingMods(t, "crash-early", false)
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.stays_stopped")
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stays_stopped")
 	if f := r.listed().LastFailure; f == nil || !slices.ContainsFunc(f.Reason, func(m i18n.Message) bool { return m.Key == "update.log_tail" }) {
 		t.Errorf("failure %+v", f)
 	}
@@ -461,7 +461,7 @@ func TestStartAfterAFailedModsChangeUsesTheFolder(t *testing.T) {
 	t.Parallel()
 	m, r := failingMods(t, "crash-early", false, func(m *machine) { m.o.restartDelay = time.Millisecond })
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.stays_stopped")
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stays_stopped")
 	if err := r.Start(t.Context()); err == nil {
 		t.Fatal("it started")
 	}
@@ -489,7 +489,7 @@ func TestRemedyAfterAFailedModsChange(t *testing.T) {
 	m, r := failingMods(t, "incompatible-mod", false)
 	m.addMods(map[string][]byte{"foo.jar": fooJar})
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.stays_stopped")
+	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.backup_made", "mods.stays_stopped")
 	r.d.o.cut = func(string) bool { return false }
 	must(t, os.Remove(filepath.Join(m.p.ServerDir, "fake.env"))) // as the fix would
 	r.asked = nil
@@ -514,7 +514,7 @@ func TestNewBootStartsWithTheFolderAsItIs(t *testing.T) {
 	t.Parallel()
 	m, r := failingMods(t, "crash-early", true, func(m *machine) { m.o.restartDelay = time.Millisecond })
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.stays_stopped")
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stays_stopped")
 	r.shutdown()
 	m.saveState(func(s *state.State) { s.BootID = "another" })
 	r = m.boot()
@@ -536,7 +536,7 @@ func TestGoingBackOverwritesNothing(t *testing.T) {
 	must(t, r.Start(t.Context()))
 	before := m.modsView()
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.stuck")
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stuck")
 	if st := r.status(); !hasWarning(st, "mods.stuck") || st.Phase != "stopped" {
 		t.Errorf("status %+v", st)
 	}
@@ -697,7 +697,8 @@ func TestApplyModsToAnUnreadableJar(t *testing.T) {
 			}
 			r.mark(mods.ActionRemove, "root.jar")
 			r.mark(mods.ActionDisable, "off.jar")
-			_, err := r.applyMods(api.ApplyModsRequest{})
+			no := false // the backup cannot read them either
+			_, err := r.applyMods(api.ApplyModsRequest{Backup: &no})
 			want := []string{"off.jar.disabled"}
 			if fails {
 				wantKey(t, err, "update.failed", "mods.put_back")
@@ -722,7 +723,8 @@ func TestApplyModsWithoutRoom(t *testing.T) {
 	must(t, r.Start(t.Context()))
 	before, plan := m.modsView(), r.modsPlan()
 	disk.fill(1)
-	_, err := r.applyMods(api.ApplyModsRequest{Plan: plan.ID})
+	no := false
+	_, err := r.applyMods(api.ApplyModsRequest{Plan: plan.ID, Backup: &no})
 	wantKey(t, err, "mods.no_space")
 	disk.fill(0)
 	var looks atomic.Int64
@@ -988,7 +990,7 @@ func TestGoingBackIsNotedFirst(t *testing.T) {
 	before := m.modsView()
 	flaky.Store(true)
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.stuck")
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stuck")
 	if got := m.mods(); slices.Contains(got, "gone.jar") {
 		t.Errorf("mods %q", got)
 	}
@@ -1022,7 +1024,7 @@ func TestRestoreKeepsTheOldJars(t *testing.T) {
 	m.world("a")
 	id := r.made(api.BackupRequest{})
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.stuck")
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stuck")
 	c := m.state().Get().Change
 	old := filepath.Join(m.p.ServerDir, ".mcsctl", "restore-"+id+"-old", ".mcsctl", "change-"+c.ID, "old", "mods", "gone.jar")
 	seen := false
@@ -1127,7 +1129,7 @@ func TestRestoreThatCannotKeepTheOldJars(t *testing.T) {
 	m.world("a")
 	id := r.made(api.BackupRequest{})
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.stuck")
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stuck")
 	work := m.works()[0]
 	must(t, os.Chmod(work, 0o555)) // a folder that cannot be moved to another
 	t.Cleanup(func() { os.Chmod(work, 0o755) })
@@ -1196,7 +1198,7 @@ func TestEnabledModKeepsItsDependency(t *testing.T) {
 		t.Fatalf("plan %s", jsonText(p))
 	}
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.lost", "mods.stays_stopped")
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.lost", "mods.stays_stopped")
 	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar.disabled"}) {
 		t.Errorf("mods %q", got)
 	}

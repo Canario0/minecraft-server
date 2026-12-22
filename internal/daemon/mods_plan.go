@@ -44,14 +44,14 @@ func (d *daemon) ModsPlan(ctx context.Context, changes []state.ModChange) (api.M
 	if err != nil {
 		return api.ModsPlan{}, err
 	}
-	return d.shown(ctx, job, len(job.plan.Changes) == 0 || job.mods.Empty()), nil
+	return d.shown(ctx, job), nil
 }
 
 // shown is the plan of job as a person agrees to it: with what blocks it with a backup first
 // and without, unless it moves nothing.
-func (d *daemon) shown(ctx context.Context, job modsJob, nothing bool) api.ModsPlan {
+func (d *daemon) shown(ctx context.Context, job modsJob) api.ModsPlan {
 	plan := job.plan
-	if nothing {
+	if !plan.Restart {
 		plan.Problems, _ = blocking(job.problems)
 		plan.NoBackup.Problems = plan.Problems
 		return plan
@@ -217,7 +217,7 @@ func tell(plan *api.ModsPlan, in mods.Input, built mods.Plan) {
 	plan.Updates, plan.Off, plan.Removed, plan.Waiting = modUpdates(built), offJars(built.Off), offJars(built.Removed), offJars(built.Waiting)
 	plan.Unchecked, plan.Lost, plan.Copies, plan.MayHave = unchecked(in, built.Unchecked), built.Lost, built.Copies, built.MayHave
 	plan.Broken, plan.Missing = conflicts(built.Broken), conflicts(built.Missing)
-	plan.Backup = len(built.Lost) > 0
+	plan.Restart = !built.Empty()
 	for _, on := range built.Enabled {
 		plan.Enabled = append(plan.Enabled, api.ModOn{File: on.File, Name: on.Name, NeededBy: on.NeededBy})
 	}

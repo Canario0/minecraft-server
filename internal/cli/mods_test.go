@@ -224,7 +224,7 @@ func planned() api.ModsPlan {
 		Missing:   []api.ModConflict{{Name: "C", With: "D"}},
 		MayHave:   []string{"big.jar"},
 		Done:      []state.ModChange{{Action: "enable", File: "old.jar", Name: "Old"}},
-		Offline:   true, Backup: true,
+		Offline:   true, Restart: true,
 		Players: &api.Players{Online: 2, Max: 20},
 	}
 }
@@ -272,7 +272,7 @@ func TestModsApplyAsks(t *testing.T) {
 
 func TestModsApplyWithoutTerminal(t *testing.T) {
 	b := modding()
-	b.modsPlan = func() api.ModsPlan { p := planned(); p.Backup = false; return p }
+	b.modsPlan = planned
 	serve(t, place(t), b)
 	code, out, errOut := call("mods", "disable", "lithium")
 	if code != 1 || len(b.modsApplying) != 0 || !strings.Contains(errOut, "--yes") || !strings.Contains(out, "disabled: Lithium") {

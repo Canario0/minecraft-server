@@ -299,7 +299,7 @@ func TestModsApply(t *testing.T) {
 	s := modsService()
 	s.modsOf().plan = func(changes []state.ModChange) api.ModsPlan {
 		p := asAsked(changes)
-		p.Lost, p.Backup = []string{"Lithium"}, true
+		p.Lost, p.Restart = []string{"Lithium"}, true
 		return p
 	}
 	s.modsOf().progress = []api.Progress{{Step: msg("mods.done")}}
@@ -622,7 +622,7 @@ func TestModsNoRoom(t *testing.T) {
 	s := modsService()
 	s.modsOf().plan = func(changes []state.ModChange) api.ModsPlan {
 		p := asAsked(changes)
-		p.Backup = true
+		p.Restart = true
 		p.Problems = []i18n.Message{msg("backup.no_space", "/var/lib/mcsctl/backups", "2 GB", "1 GB", "2 GB")}
 		p.Free = &api.FreeOffer{IDs: []string{"old"}, Bytes: 1 << 30}
 		return p

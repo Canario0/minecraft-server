@@ -45,10 +45,7 @@ func (d *daemon) agreedMods(op *operation, r api.ApplyModsRequest) (changeJob, e
 		if job.plan.ID != r.Plan {
 			err = api.ErrPlanChanged
 		} else if !job.mods.Empty() { // else it only keeps mods off: no backup, no room
-			job.noBackup = !job.plan.Backup
-			if r.Backup != nil {
-				job.noBackup = !*r.Backup
-			}
+			job.noBackup = r.Backup != nil && !*r.Backup
 			job.before, job.guard, err = d.modsRoom(op.ctx, job.downloads, !job.noBackup)
 		}
 	}

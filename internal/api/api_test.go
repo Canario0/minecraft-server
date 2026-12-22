@@ -1065,7 +1065,7 @@ func TestModsRoutes(t *testing.T) {
 			Removed: []state.Jar{{File: "e.jar"}}, Waiting: []state.Jar{{File: "f.jar"}}, Unchecked: []state.Jar{{File: "g.jar"}},
 			Lost: []string{"C"}, Copies: []string{"A"}, Broken: []ModConflict{{Name: "A", With: "B", Certain: true}}, Missing: []ModConflict{{Name: "A", With: "x"}},
 			MayHave: []string{"h.jar"}, Stale: []StaleChange{{ModChange: change, Why: "gone", Needs: "Z"}}, Done: []state.ModChange{change},
-			Cut: true, Backup: true, Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
+			Cut: true, Restart: true, Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
 			Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}, Free: &FreeOffer{IDs: []string{"x"}, Bytes: 7},
 			NoBackup: BackupPlan{Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}}, Unsaved: []SetAside{{Dir: "/srv/a-old"}},
 			Notes: []i18n.Message{{Key: "mods.kept_off", Args: []string{"A"}}},

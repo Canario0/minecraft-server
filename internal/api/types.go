@@ -459,7 +459,7 @@ type ModsPlan struct {
 	Done      []state.ModChange `json:"done,omitempty"`      // they are so already
 	Cut       bool              `json:"cut,omitempty"`       // as Mods.Cut
 	Offline   bool              `json:"offline,omitempty"`   // Modrinth did not answer: it is made with the jars and what the last look found
-	Backup    bool              `json:"backup"`              // a backup first is advised
+	Restart   bool              `json:"restart,omitempty"`   // it moves files, with a restart and a backup
 	Players   *Players          `json:"players,omitempty"`
 	Problems  []i18n.Message    `json:"problems,omitempty"` // why it cannot begin with a backup first
 	Free      *FreeOffer        `json:"free,omitempty"`     // old backups whose removal makes room
@@ -623,7 +623,7 @@ type ApplyModsRequest struct {
 	Plan    string            `json:"plan"`         // ModsPlan.ID of the one agreed to, as ApplyRequest.Plan but never empty
 	Changes []state.ModChange `json:"changes,omitempty"`
 	Now     bool              `json:"now,omitempty"` // as StopOptions.Now
-	// Backup is whether a backup is made first; nil is as ModsPlan.Backup advises.
+	// Backup is whether a backup is made first; nil is a backup.
 	Backup *bool `json:"backup,omitempty"`
 }
 
