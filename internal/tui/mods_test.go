@@ -624,7 +624,7 @@ func TestModsUnreadableOnce(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.until("a status", r.m.online)
 	r.keys("3")
-	r.until("the error", func() bool { return r.m.mods.err != nil && !r.m.mods.asking })
+	r.until("the error", func() bool { return r.m.mods.err != nil && !r.m.mods.asking && s.called("mods") >= 2 }) // the first status's read too
 	n := s.called("mods")
 	r.polled()
 	r.polled()
