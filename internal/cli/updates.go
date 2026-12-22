@@ -93,7 +93,7 @@ func (a *app) foundLines(f *state.Found) bool {
 		a.line("  " + l)
 	}
 	if f.Hotfix != nil {
-		a.line("    " + a.text.T("cli.update_hotfix_how", f.Hotfix.Version))
+		a.line("    " + a.text.T("cli.update_hotfix_how", shellWord(f.Hotfix.Version)))
 	}
 	return any
 }
@@ -279,7 +279,7 @@ func (a *app) upgradeAgreed(plan api.ChangePlan, given string) (string, error) {
 		given = a.askExact("cli.upgrade_type", plan.Confirm)
 	}
 	if given != plan.Confirm {
-		return "", fail("cli.upgrade_needs_confirm", plan.Confirm)
+		return "", fail("cli.upgrade_needs_confirm", shellWord(plan.Confirm))
 	}
 	return given, nil
 }

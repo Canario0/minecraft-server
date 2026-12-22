@@ -185,8 +185,9 @@ ReadWritePaths=-/mnt/backups
 
 Then `sudo systemctl restart mcsctl`. The folder must belong to `minecraft` and nobody
 else may write in it: `sudo install -d -o minecraft -g minecraft -m 0750 /mnt/backups`.
-Its parent must belong to root or `minecraft`, and nobody else may write in it unless it is
-sticky. What is restored from the folder runs as `minecraft`, so mcsctl uses no other.
+Each folder above it must belong to root or `minecraft`, and nobody else may write in it
+unless it is sticky. What is restored from the folder runs as `minecraft`, so mcsctl uses no
+other. Everyone in the `minecraft` group can read the backups, with all that the server has.
 
 The first backup there leaves a `.mcsctl-backups` file. If it is missing later, no backup
 is made: the disk may not be mounted, and the backups would fill the main one.

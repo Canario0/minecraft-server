@@ -373,7 +373,7 @@ func TestRollbackTrustsTheFolderLikeARestore(t *testing.T) {
 	r := m.stoppedServer()
 	m.world("a")
 	_, err := r.upgrade(api.UpgradeRequest{Version: "26.2", Confirm: "26.2"})
-	wantKey(t, err, "update.failed", "update.stuck")
+	wantKey(t, err, "update.failed", "update.stuck_folder")
 	if c := m.state().Get().Change; c == nil || c.Phase != "stuck" || !slices.ContainsFunc(c.Reason, func(m i18n.Message) bool { return m.Key == "backup.dir_unsafe" }) {
 		t.Errorf("change %+v", c)
 	}

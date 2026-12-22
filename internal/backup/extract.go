@@ -285,8 +285,9 @@ func addSaturating(a, b int64) int64 {
 
 // Disk is how ExtractWith uses the disk. The zero value writes to it directly.
 type Disk struct {
-	Wrap func(io.Writer) io.Writer // each file is written through it
-	Sync func(dir *os.File) error  // replaces fsutil.SyncTree
+	SHA256 string                    // of the archive that Check read, which may be another by now; empty is any
+	Wrap   func(io.Writer) io.Writer // each file is written through it
+	Sync   func(dir *os.File) error  // replaces fsutil.SyncTree
 	// Syncing is called once all is written, before the wait for it to be durable.
 	Syncing func()
 }
@@ -342,7 +343,9 @@ func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress
 		wrap:     disk.Wrap,
 		dirs:     map[string]bool{},
 	}
-	zr, err := gzip.NewReader(&source{ctx: ctx, r: f})
+	h := sha256.New()
+	src := &source{ctx: ctx, r: io.TeeReader(f, h)}
+	zr, err := gzip.NewReader(src)
 	if err != nil {
 		return broken(ctx, archive, err)
 	}
@@ -368,6 +371,12 @@ func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress
 	}
 	if _, err := io.Copy(io.Discard, zr); err != nil { // to its checksum
 		return broken(ctx, archive, err)
+	}
+	if _, err := io.Copy(io.Discard, src); err != nil {
+		return broken(ctx, archive, err)
+	}
+	if disk.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), disk.SHA256) {
+		return corrupt(archive, nil)
 	}
 	if err := ctx.Err(); err != nil {
 		return err

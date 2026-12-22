@@ -19,7 +19,7 @@ func (a *app) deleteServer() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := api.DeleteRequest{ID: api.NewID(), Now: now}
 			if word := a.text.T("delete.word"); confirm != "" && !api.DeleteWord(confirm) {
-				return fail("cli.delete_needs_confirm", word)
+				return fail("cli.delete_needs_confirm", word, shellWord(word))
 			}
 			ctx := cmd.Context()
 			ask := func(c *api.Client) error {
@@ -37,7 +37,7 @@ func (a *app) deleteServer() *cobra.Command {
 				}
 				word := a.text.T("delete.word")
 				if !a.terminal() {
-					return fail("cli.delete_needs_confirm", word)
+					return fail("cli.delete_needs_confirm", word, shellWord(word))
 				}
 				a.line(a.text.T("cli.delete_info", plan.Dir, plan.Backups))
 				a.sayUnsaved(plan.Unsaved)

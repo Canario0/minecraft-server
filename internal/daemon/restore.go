@@ -372,7 +372,7 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	step("daemon.restore.extracting")
 	err := backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
 		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) },
-		backup.Disk{Wrap: d.extractWrap(job.guard), Sync: d.o.syncTree, Syncing: func() {
+		backup.Disk{SHA256: job.info.SHA256, Wrap: d.extractWrap(job.guard), Sync: d.o.syncTree, Syncing: func() {
 			d.ops.progress(op, api.StepSyncing, 0, 0)
 			step("daemon.restore.syncing")
 		}})
@@ -800,9 +800,9 @@ func (d *daemon) keptOld(r *state.Restore) (msgs []i18n.Message) {
 		case k.backup == "":
 			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unsaved", Args: []string{k.dir}})
 		case !k.there:
-			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unchecked", Args: []string{k.dir, k.backup}})
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unchecked", Args: []string{k.dir, shellQuote(k.backup)}})
 		default:
-			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_old", Args: []string{k.dir, k.backup}})
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_old", Args: []string{k.dir, shellQuote(k.backup)}})
 		}
 	}
 	return msgs

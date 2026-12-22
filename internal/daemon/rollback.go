@@ -178,9 +178,12 @@ func (d *daemon) logTail(ctx context.Context, c state.Change, n int) []string {
 // with a restore, or else extracted into a new folder, never over the server.
 func (d *daemon) stuck(c state.Change) i18n.Message {
 	dir, _ := d.backupFolder(false)
+	if err := d.trustedFolder(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return i18n.Message{Key: "update.stuck_folder", Args: []string{i18n.Embed(c.Reason...), c.Backup, i18n.Embed(api.Messages(err)...)}}
+	}
 	server := filepath.Clean(d.p.ServerDir)
 	return i18n.Message{Key: "update.stuck", Args: []string{
-		c.Backup, i18n.Embed(c.Reason...), shellQuote(d.store(dir).Path(c.Backup)), shellQuote(server + "-" + c.Backup),
+		shellQuote(c.Backup), i18n.Embed(c.Reason...), shellQuote(d.store(dir).Path(c.Backup)), shellQuote(server + "-" + c.Backup),
 		shellQuote(server), shellQuote(server + "-failed-" + c.Backup), serviceUser, backup.ArchiveManifest,
 	}}
 }

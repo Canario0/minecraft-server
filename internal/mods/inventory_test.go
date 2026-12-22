@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -304,6 +305,22 @@ func TestScanReadsTheGameOfAPlugin(t *testing.T) {
 			if got := scanned(t, map[string][]byte{file: []byte("name: x\napi-version: " + text)}); got.ID != "x" || got.Games != want {
 				t.Errorf("%s with %q: id %q, games %q, want %q", file, text, got.ID, got.Games, want)
 			}
+		}
+	}
+}
+
+// In series: it measures the memory of the process.
+func TestScanOfAHostilePluginTakesLittleMemory(t *testing.T) {
+	for name, yml := range map[string]string{
+		"aliases":       "name: x\ndepend: [&a \"" + strings.Repeat("a ", 2500) + "\"" + strings.Repeat(",*a", 100_000) + "]\n",
+		"repeated keys": "name: x\n" + strings.Repeat("a: 1\n", 3000),
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		scanned(t, map[string][]byte{"plugin.yml": []byte(yml)})
+		runtime.ReadMemStats(&after)
+		if n := (after.TotalAlloc - before.TotalAlloc) >> 20; n > 200 {
+			t.Errorf("%s: %d MB for a file of %d KB", name, n, len(yml)>>10)
 		}
 	}
 }
