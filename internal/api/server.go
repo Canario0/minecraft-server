@@ -84,6 +84,8 @@ type Backend interface {
 	SetupPlan(ctx context.Context, loader, version string, unstable bool) (SetupPlan, error)
 	// SetupVersions has all the versions of which SetupOptions has the newest.
 	SetupVersions(ctx context.Context, loader string, unstable bool) (SetupVersions, error)
+	// SetupMods asks Modrinth for the mods that a setup suggests; Paper has none.
+	SetupMods(ctx context.Context, loader, game string, unstable bool) (SetupMods, error)
 	// These are the functions of package logs: Matching, or Before if q is zero,
 	// FollowUntil and Search. ctx ends if the client leaves or the server shuts
 	// down. Follow only returns nil when there will be no more lines.
@@ -242,6 +244,7 @@ var routes = map[string]route{
 	"/v1/setup/options":  {"GET": (*handler).setupOptions},
 	"/v1/setup/plan":     {"GET": (*handler).setupPlan},
 	"/v1/setup/versions": {"GET": (*handler).setupVersions},
+	"/v1/setup/mods":     {"GET": (*handler).setupMods},
 	"/v1/settings":       {"GET": (*handler).settings, "POST": (*handler).setSetting},
 	"/v1/settings/batch": {"POST": (*handler).setSettings},
 	"/v1/settings/file":  {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
@@ -538,6 +541,11 @@ func (h *handler) setup(w *response, r *request) error {
 	req, err := decoded[SetupRequest](r)
 	if err != nil {
 		return err
+	}
+	if len(req.Mods) > MaxSetupMods || slices.ContainsFunc(req.Mods, func(p ModPick) bool {
+		return !mods.ValidName(p.Project) || len(p.Version) > mods.MaxNumber
+	}) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "mods")
 	}
 	return progress(w, func(send func(Progress)) error { return h.b.Setup(r.Context(), r.user, req, send) })
 }
@@ -891,6 +899,15 @@ func (h *handler) setupVersions(w *response, r *request) error {
 		return err
 	}
 	o, err := h.b.SetupVersions(r.Context(), v.Get("loader"), v.Get("unstable") == "1")
+	return jsonOf(w, o, err)
+}
+
+func (h *handler) setupMods(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	o, err := h.b.SetupMods(r.Context(), v.Get("loader"), v.Get("version"), v.Get("unstable") == "1")
 	return jsonOf(w, o, err)
 }
 

@@ -368,6 +368,8 @@ var es = map[string]string{
 	"setup.step.admin":     "Añadiendo a %s a la whitelist como administrador",
 	"setup.step.reply":     "Minecraft: %s",
 	"setup.step.recovered": "Ajustes escritos en %s; el servidor es el que ya había",
+	"setup.step.mod":       "Instalando %s %s",
+	"setup.mods_missing":   "No se instalaron, y el servidor arranca sin ellos: %s",
 
 	"cli.error":        "Error: %s",
 	"cli.warning":      "Aviso: %s",
@@ -419,6 +421,7 @@ var es = map[string]string{
 	"cli.flag.unstable":     "ofrece también versiones de prueba del juego: snapshots, pre-releases y release candidates, y las builds beta de Paper",
 	"cli.flag.hardcore":     "modo extremo (hardcore): quien muere solo puede mirar; Minecraft lo lee al crear el mundo",
 	"cli.flag.recover":      "se queda con el servidor que hay, al que le faltan sus ajustes, y solo los escribe; admite --memory",
+	"cli.flag.mods":         "mods o plugins de Modrinth que instalar antes del primer arranque, por sus `NOMBRES` cortos separados por comas, como lithium,ferrite-core; por defecto ninguno",
 
 	"cli.bad_lines":     "el número de líneas debe estar entre 1 y %s",
 	"cli.sent_by":       "Enviado por %s: %s",

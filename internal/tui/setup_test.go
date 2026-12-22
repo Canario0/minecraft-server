@@ -5,6 +5,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -98,7 +99,7 @@ func TestOnboardingSteps(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
-	if got := s.requests(); len(got) != 1 || got[0] != usualRequest {
+	if got := s.requests(); len(got) != 1 || !reflect.DeepEqual(got[0], usualRequest) {
 		t.Errorf("%+v", got)
 	}
 }
@@ -227,7 +228,7 @@ func TestAdminValidation(t *testing.T) {
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Admin, want.Hardcore = "Pepe_1", true
-	if got := s.requests(); got[0] != want {
+	if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 		t.Errorf("%+v", got[0])
 	}
 }
@@ -264,7 +265,7 @@ func TestOnboardingMouse(t *testing.T) {
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Loader = "paper"
-	if got := s.requests(); got[0] != want {
+	if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 		t.Errorf("%+v", got[0])
 	}
 }
@@ -349,7 +350,7 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Version, want.Unstable = "26.4-rc-1", true
-	if got := s.requests(); got[0] != want {
+	if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 		t.Errorf("%+v", got[0])
 	}
 }
@@ -609,7 +610,7 @@ func TestForeignAndRecover(t *testing.T) {
 	}
 	r.keys("enter") // nothing to mark: the focus is on Recover
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
-	if got := s.requests(); got[0] != (api.SetupRequest{Recover: true, Memory: "13G"}) {
+	if got := s.requests(); !reflect.DeepEqual(got[0], api.SetupRequest{Recover: true, Memory: "13G"}) {
 		t.Errorf("%+v", got[0])
 	}
 }
@@ -739,7 +740,7 @@ func TestOnboardingAt40x10(t *testing.T) {
 		r.pass(time.Second)
 		r.keys("enter")
 		r.until("the setup", func() bool { return s.setupCalls() == 1 })
-		if got := s.requests(); got[0] != usualRequest {
+		if got := s.requests(); !reflect.DeepEqual(got[0], usualRequest) {
 			t.Errorf("%s: %+v", lang, got[0])
 		}
 	}
@@ -1225,7 +1226,7 @@ func TestOnboardingBackupsStep(t *testing.T) {
 		r.until("the setup", func() bool { return s.setupCalls() == 1 })
 		want := usualRequest
 		want.BackupsEvery = "0s"
-		if got := s.requests(); got[0] != want {
+		if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 			t.Errorf("%dx%d: %+v", w, h, got[0])
 		}
 	}
@@ -1281,7 +1282,7 @@ func TestOnboardingStartsFromTheConfig(t *testing.T) {
 		if change {
 			want.BackupsEvery = "24h"
 		}
-		if got := s.requests(); got[0] != want {
+		if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 			t.Errorf("changed %v: %+v", change, got[0])
 		}
 	}

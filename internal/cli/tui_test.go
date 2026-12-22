@@ -529,7 +529,7 @@ func TestBareMcsctlOpensOnboarding(t *testing.T) {
 		io.WriteString(s.keys, "\x03")
 		s.ends(0)
 	}
-	if b.setup != (api.SetupRequest{}) {
+	if !reflect.DeepEqual(b.setup, api.SetupRequest{}) {
 		t.Errorf("a setup: %+v", b.setup)
 	}
 	pty, tty, err := openPTY()

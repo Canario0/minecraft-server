@@ -284,6 +284,31 @@ type SetupRequest struct {
 	// has it, or as the defaults if there is none.
 	BackupsEvery string `json:"backups_every"`
 	BackupsKeep  *int   `json:"backups_keep,omitempty"`
+	// Mods are installed, with their dependencies, before the first start; at most MaxSetupMods.
+	Mods []ModPick `json:"mods,omitempty"`
+}
+
+// MaxSetupMods is how many mods or plugins a setup can install.
+const MaxSetupMods = 50
+
+// ModPick is a project of Modrinth that a setup installs; Version "" is the newest of its channel.
+type ModPick struct {
+	Project string `json:"project"`
+	Version string `json:"version,omitempty"`
+}
+
+// SetupMods are the mods that a setup suggests for a loader and game, and the suggested ones
+// that have no version for them, by title.
+type SetupMods struct {
+	Offered []SetupMod `json:"offered,omitempty"`
+	Missing []string   `json:"missing,omitempty"`
+}
+
+// SetupMod is a suggested mod with the version a setup would install; Ticked if it is stable.
+type SetupMod struct {
+	ModHit
+	Version ModVersion `json:"version"`
+	Ticked  bool       `json:"ticked,omitempty"`
 }
 
 // SetupOptions is what a setup can choose from. It only reads what the services

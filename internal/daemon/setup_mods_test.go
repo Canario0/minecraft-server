@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package daemon
+
+import (
+	"crypto/sha512"
+	"encoding/hex"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/mods"
+	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
+)
+
+// setupMod is a version of a project for Fabric and 26.3, known by its slug.
+func setupMod(id, project, slug, title string, deps ...string) modrinthtest.Version {
+	v := modVersion(id, project, title, "1.0", 0, "26.3")
+	v.Slug = slug
+	for _, d := range deps {
+		v.Deps = append(v.Deps, mods.Dep{Project: d, Required: true})
+	}
+	return v
+}
+
+var (
+	setupFabricAPI = setupMod("FaPi0001", "P7dR8mSH", "fabric-api", "Fabric API")
+	setupLithium   = setupMod("LiTh0001", "gvQqBUqZ", "lithium", "Lithium", "P7dR8mSH")
+	setupFerrite   = func() modrinthtest.Version {
+		v := setupMod("FeRr0001", "uXXizFIs", "ferrite-core", "FerriteCore")
+		v.Type = "beta"
+		return v
+	}()
+)
+
+func TestSetupModsOffer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(setupLithium, setupFerrite, setupFabricAPI)
+	r := m.boot()
+	got, err := r.SetupMods(t.Context(), "fabric", "26.3", false)
+	must(t, err)
+	if len(got.Offered) != 1 || got.Offered[0].Title != "Lithium" || !got.Offered[0].Ticked || got.Offered[0].Version.ID != "LiTh0001" ||
+		!slices.Equal(got.Missing, []string{"FerriteCore"}) {
+		t.Errorf("got %s", jsonText(got))
+	}
+	asked := len(s.Hits())
+	got, err = r.SetupMods(t.Context(), "paper", "26.3", false)
+	if err != nil || len(got.Offered) != 0 || len(got.Missing) != 0 || len(s.Hits()) != asked {
+		t.Errorf("paper: %s, %v, %q", jsonText(got), err, s.Hits()[asked:])
+	}
+}
+
+// setupWith is a setup of Fabric that installs picks.
+func setupWith(picks ...string) api.SetupRequest {
+	r := request()
+	for _, p := range picks {
+		r.Mods = append(r.Mods, api.ModPick{Project: p})
+	}
+	return r
+}
+
+func TestSetupInstallsModsBeforeStart(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(setupLithium, setupFabricAPI, setupFerrite)
+	r := m.boot()
+	got, err := r.setup(setupWith("lithium"))
+	must(t, err)
+	if !strings.Contains(steps(got), "loader.step.install mod mod memory start") {
+		t.Errorf("steps %s", steps(got))
+	}
+	want := []string{"FaPi0001.jar", "LiTh0001.jar"}
+	if got := m.mods(); !slices.Equal(got, want) {
+		t.Errorf("mods %q", got)
+	}
+	at, err := os.ReadFile(filepath.Join(m.p.ServerDir, "mods-at-start.txt"))
+	must(t, err)
+	if got := strings.Fields(string(at)); !slices.Equal(got, want) {
+		t.Errorf("at the start %q", got)
+	}
+	if st := r.status(); st.Phase != "running" {
+		t.Errorf("phase %s", st.Phase)
+	}
+}
+
+func TestSetupModsOffline(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(setupLithium, setupFabricAPI)
+	s.Fail(http.StatusServiceUnavailable)
+	r := m.boot()
+	got, err := r.setup(setupWith("lithium"))
+	must(t, err)
+	i := slices.IndexFunc(got, func(p api.Progress) bool { return p.Warning.Key == "setup.mods_missing" })
+	if i < 0 || !strings.Contains(strings.Join(got[i].Warning.Args, " "), "lithium") {
+		t.Errorf("progress %+v", got)
+	}
+	jars, _ := os.ReadDir(filepath.Join(m.p.ServerDir, "mods"))
+	if len(jars) != 0 {
+		t.Errorf("mods %v", jars)
+	}
+	if st := r.status(); st.Phase != "running" || !st.Configured {
+		t.Errorf("status %+v", st)
+	}
+}
+
+// A setup whose first start fails with its mods leaves Minecraft stopped and names the
+// culprit, as a change to mods does; nothing starts it by itself.
+func TestSetupModsFailedStart(t *testing.T) {
+	m := newMachine(t)
+	t.Setenv("FAKE_MODE", "incompatible-mod")
+	m.modrinth(setupMod("FoOo0001", "fOoPrj01", "foo", "Foo"))
+	r := m.boot()
+	_, err := r.setup(setupWith("foo"))
+	wantKey(t, err, "mods.blamed_failed")
+	f := m.state().Get().ModsFailed
+	if f == nil || !f.Down || len(f.Blamed) != 1 || f.Blamed[0].Name != "foo" {
+		t.Fatalf("failure %s", jsonText(f))
+	}
+	for range 2 {
+		st := r.status()
+		if st.Phase == "running" || !hasWarning(st, "mods.blamed_failed") || len(st.Blamed) != 1 || st.Blamed[0].Name != "foo" {
+			t.Errorf("status %s %+v %+v", st.Phase, st.Warnings, st.Blamed)
+		}
+		r.shutdown()
+		r = m.boot()
+		r.until("stopped")
+	}
+}
+
+// A jar that a setup begun again finds in place is kept; another one in its place is not replaced.
+func TestSetupModsAgain(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(setupLithium)
+	r := m.boot()
+	sum := sha512.Sum512(setupLithium.Jar)
+	f := mods.File{
+		URL: s.URL + "/files/LiTh0001/LiTh0001.jar", Name: "LiTh0001.jar", Primary: true,
+		SHA512: hex.EncodeToString(sum[:]), Size: int64(len(setupLithium.Jar)),
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, f.Name)
+	must(t, os.WriteFile(path, setupLithium.Jar, 0o644))
+	asked := len(s.Hits())
+	if err := r.d.placeMod(t.Context(), f, path); err != nil || len(s.Hits()) != asked {
+		t.Errorf("the same jar: %v, %q", err, s.Hits()[asked:])
+	}
+	must(t, os.WriteFile(path, []byte("another"), 0o644))
+	if err := r.d.placeMod(t.Context(), f, path); err == nil {
+		t.Error("another jar is replaced")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "another" {
+		t.Errorf("it has %q", data)
+	}
+}
+
+func TestSetupModsVanilla(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(setupLithium)
+	r := m.boot()
+	vanilla := setupWith("lithium")
+	vanilla.Loader = "vanilla"
+	_, err := r.setup(vanilla)
+	wantCode(t, err, http.StatusBadRequest, "mods.vanilla")
+	many := setupWith()
+	for range api.MaxSetupMods + 1 {
+		many.Mods = append(many.Mods, api.ModPick{Project: "lithium"})
+	}
+	for _, bad := range []api.SetupRequest{many, setupWith("../x"), setupWith("")} {
+		_, err = r.setup(bad)
+		wantCode(t, err, http.StatusBadRequest, "api.bad_request")
+	}
+	if len(s.Hits()) != 0 {
+		t.Errorf("asked %q", s.Hits())
+	}
+	if st := r.status(); st.Setup != api.SetupNew {
+		t.Errorf("setup %q", st.Setup)
+	}
+}

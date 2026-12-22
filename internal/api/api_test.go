@@ -176,6 +176,10 @@ func (b *fakeBackend) SetupVersions(_ context.Context, loader string, unstable b
 	return b.versions(loader, unstable)
 }
 
+func (b *fakeBackend) SetupMods(context.Context, string, string, bool) (SetupMods, error) {
+	return SetupMods{}, nil
+}
+
 func (b *fakeBackend) SetupPlan(_ context.Context, loader, version string, unstable bool) (SetupPlan, error) {
 	return b.plan(loader, version, unstable)
 }

@@ -160,6 +160,13 @@ func (c *Client) SetupPlan(ctx context.Context, loader, version string, unstable
 	return p, err
 }
 
+// SetupMods are the mods that a setup suggests for loader and game.
+func (c *Client) SetupMods(ctx context.Context, loader, game string, unstable bool) (SetupMods, error) {
+	var o SetupMods
+	err := c.call(ctx, http.MethodGet, "/v1/setup/mods?"+setupParams(loader, game, unstable), nil, &o)
+	return o, err
+}
+
 func setupParams(loader, version string, unstable bool) string {
 	v := url.Values{"loader": {loader}}
 	if version != "" {
