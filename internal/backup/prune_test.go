@@ -3,6 +3,8 @@
 package backup
 
 import (
+	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"testing"
@@ -142,5 +144,42 @@ func TestBeforeChangeIsTemporary(t *testing.T) {
 	sort.Strings(left)
 	if !slices.Equal(left, want) {
 		t.Fatalf("left %v want %v", left, want)
+	}
+}
+
+// One that the owner keeps has the kind that it had, but is never removed to make room.
+func TestAKeptBackupIsNeverRemoved(t *testing.T) {
+	s := newStore(t)
+	kept := put(t, s, at(1, Automatic, "AAAAA"), 10)
+	old := put(t, s, at(2, Automatic, "AAAAA"), 10)
+	put(t, s, at(3, Automatic, "AAAAA"), 10)
+	if _, err := s.Keep(kept.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Freeable(1 << 40); !slices.Equal(got, []string{old.ID}) {
+		t.Errorf("offered %v, want %s", got, old.ID)
+	}
+	if removed, err := s.Prune(0); err != nil || !slices.Equal(removed, []string{old.ID}) {
+		t.Errorf("removed %v %v, want %s", removed, err, old.ID)
+	}
+	if p, err := s.Page(Query{}); err != nil || p.Totals.Permanent.Count != 1 || p.Totals.Temporary.Count != 1 {
+		t.Errorf("%+v %v", p.Totals, err)
+	}
+}
+
+// Nor is one of the owner's whose record does not say that it is permanent.
+func TestAManualBackupIsPermanentByItsKind(t *testing.T) {
+	s := newStore(t)
+	manual := at(1, Manual, "AAAAA")
+	data, err := json.Marshal(manual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(writeFile(s.ficha(manual.ID), string(data)), writeFile(s.Path(manual.ID), "x")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, at(2, Automatic, "AAAAA"), 1)
+	if removed, err := s.Prune(0); err != nil || len(removed) != 0 {
+		t.Errorf("removed %v %v", removed, err)
 	}
 }

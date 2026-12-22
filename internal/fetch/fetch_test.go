@@ -175,3 +175,63 @@ func TestStatus(t *testing.T) {
 		}
 	}
 }
+
+// Only https is safe, and plain http only within the machine.
+func TestCheckURL(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"https://example.com/a":  true,
+		"https://8.8.8.8/a":      true,
+		"http://localhost:80/a":  true,
+		"http://127.0.0.1:80/a":  true,
+		"http://[::1]:80/a":      true,
+		"http://8.8.8.8/a":       false,
+		"http://10.0.0.1/a":      false,
+		"http://example.com/a":   false,
+		"http://localhost.com/a": false,
+		"ftp://127.0.0.1/a":      false,
+		"file:///etc/passwd":     false,
+		"https://":               false,
+		"https://:443/a":         false,
+		"https://a b/":           false,
+		"//example.com/a":        false,
+		"":                       false,
+	} {
+		if err := CheckURL(raw); (err == nil) != ok {
+			t.Errorf("%q: %v", raw, err)
+		}
+	}
+}
+
+func TestBytesAcceptsTheMostAndNotOneMore(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "12345") }))
+	defer srv.Close()
+	c := &Client{Version: "test"}
+	if data, err := c.Bytes(t.Context(), srv.URL, 5); err != nil || string(data) != "12345" {
+		t.Errorf("5 of 5: %q %v", data, err)
+	}
+	_, err := c.Bytes(t.Context(), srv.URL, 4)
+	if m := saysNoSystemText(t, err, srv.URL); m.Key != "fetch.too_big" {
+		t.Errorf("5 of 4: %+v", m)
+	}
+}
+
+// A server that begins an answer and stops is told apart from one that cuts it.
+func TestAnAnswerThatStops(t *testing.T) {
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		io.WriteString(w, "123")
+		w.(http.Flusher).Flush()
+		if r.URL.Path == "/silent" {
+			<-stop
+		}
+	}))
+	defer srv.Close()
+	defer close(stop)
+	for path, idle := range map[string]time.Duration{"/silent": 50 * time.Millisecond, "/cut": 30 * time.Second} {
+		_, err := (&Client{Version: "test", IdleTimeout: idle}).Bytes(t.Context(), srv.URL+path, 100)
+		if m := saysNoSystemText(t, err, srv.URL+path); (m.Key == "fetch.timeout") != (path == "/silent") {
+			t.Errorf("%s: %+v", path, m)
+		}
+	}
+}

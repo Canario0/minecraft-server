@@ -622,3 +622,35 @@ func TestCreateSaysEachWait(t *testing.T) {
 		t.Errorf("checked %d of %d, and it is %d", checked, size, got.Size)
 	}
 }
+
+func TestPageHasAMost(t *testing.T) {
+	s := newStore(t)
+	for i := range MaxPage + 1 {
+		put(t, s, at(i, Automatic, "AAAAA"), 1)
+	}
+	for _, limit := range []int{-1, 0, MaxPage + 1} {
+		if p, err := s.Page(Query{Limit: limit}); err != nil || len(p.Items) != MaxPage || !p.More {
+			t.Errorf("limit %d: %d items, more %v, %v", limit, len(p.Items), p.More, err)
+		}
+	}
+}
+
+// A record copied by hand to the name of another backup is of none, also within its second.
+func TestARecordWithTheIDOfAnother(t *testing.T) {
+	s := newStore(t)
+	good := put(t, s, at(0, Manual, "AAAAA"), 5)
+	data, err := os.ReadFile(s.ficha(good.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := at(0, Manual, "BBBBB").ID
+	if err := errors.Join(writeFile(s.ficha(other), string(data)), writeFile(s.Path(other), "x")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(other); key(err) != "backup.not_found" {
+		t.Errorf("Get: %v", err)
+	}
+	if p, _ := s.Page(Query{}); !slices.Equal(ids(p.Items), []string{good.ID}) {
+		t.Errorf("listed %v", ids(p.Items))
+	}
+}

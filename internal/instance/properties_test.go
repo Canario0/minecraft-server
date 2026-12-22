@@ -241,3 +241,44 @@ func TestPrepareProperties(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// The rules of java.util.Properties, with which Minecraft reads the file.
+func TestParseProperties(t *testing.T) {
+	for text, want := range map[string]map[string]string{
+		"":                             {},
+		"a=1\rb=2\r\nc=3\n\n \t\nd=4":  {"a": "1", "b": "2", "c": "3", "d": "4"},
+		"# a=1\n  #b=1\n! c=1\n!\n#\n": {},
+		"a=1\\\n  # x\nb=2":            {"a": "1# x", "b": "2"},
+		"a=1\\\n\nb=2":                 {"a": "1", "b": "2"},
+		"a\\\n  b=1":                   {"ab": "1"},
+		"a=1\\\r\n\t2\\\r3":            {"a": "123"},
+		`a=x\\` + "\nb=1":              {"a": `x\`, "b": "1"},
+		`a=x\\\` + "\ny":               {"a": `x\y`},
+		"a\nb \nc :\nd= \t1 ":          {"a": "", "b": "", "c": "", "d": "1 "},
+		"a b\nc\td\ne : f\ng==h":       {"a": "b", "c": "d", "e": "f", "g": "=h"},
+		`a\=b\:c\ d=1`:                 {"a=b:c d": "1"},
+		`a\\=b=c`:                      {`a\`: "b=c"},
+		`a=\t\n\r\f\q\u00e1`:           {"a": "\t\n\r\fqá"},
+		"a=1\na=2":                     {"a": "2"},
+	} {
+		if got, err := ParseProperties([]byte(text)); err != nil || !maps.Equal(got, want) {
+			t.Errorf("%q: %q %v, want %q", text, got, err, want)
+		}
+	}
+	for _, text := range []string{`a=\u12`, `a=\u00zz`, `a=\u+123`, `a=\ud83d`, `a=\ud83dx`, `a=\ud83d\u0041`, `a=\ude00`, `\u12=a`} {
+		if got, err := ParseProperties([]byte(text)); err == nil {
+			t.Errorf("%q: %q and no error", text, got)
+		}
+	}
+}
+
+func TestOnlyAWhitelistTurnedOnHasCompanions(t *testing.T) {
+	for _, tt := range []struct{ key, value string }{{"white-list", "false"}, {"online-mode", "true"}} {
+		if got := Companions(tt.key, tt.value); got != nil {
+			t.Errorf("%v: %v", tt, got)
+		}
+	}
+	if got := Companions("white-list", "true"); got["enforce-whitelist"] != "true" {
+		t.Errorf("%v", got)
+	}
+}
