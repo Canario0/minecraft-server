@@ -116,7 +116,7 @@ func (p *planning) again(m *model) tea.Cmd {
 }
 
 func (p *planning) ask(m *model) tea.Cmd {
-	mods, backups, updates, limit := m.b, m.backups.service, m.updates.service, backupCall
+	mods, backups, updates, limit := m.mods.service, m.backups.service, m.updates.service, backupCall
 	if p.change != nil || p.mods != nil {
 		limit = changeCall
 	}

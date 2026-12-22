@@ -117,7 +117,6 @@ const (
 type model struct {
 	ctx    context.Context
 	server Server
-	b      Mods // the mods tab reaches it from here, until it holds it as the other tabs do
 	p      *i18n.Printer
 	now    func() time.Time
 	t      timing
@@ -190,7 +189,7 @@ type model struct {
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
 	m := &model{
 		asked: map[string]bool{},
-		ctx:   ctx, server: b, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
+		ctx:   ctx, server: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
 		t: timing{
 			poll: 2 * time.Second, busy: 500 * time.Millisecond, beat: 250 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
@@ -200,7 +199,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 	}
 	m.console = newConsole(p, b)
 	m.settings = newSettings(b)
-	m.backups.service, m.updates.service = b, b
+	m.mods.service, m.backups.service, m.updates.service = b, b, b
 	m.setup = b
 	m.begin(summary)
 	m.paint()
