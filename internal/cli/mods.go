@@ -136,10 +136,10 @@ func (a *app) modRows(m api.Mods) {
 	}
 }
 
-// differing is version in width columns, from the part where it begins to differ from other.
+// differing is version in width screen columns, from the part where it begins to differ from other.
 func differing(version, other string, width int) string {
 	r, o := []rune(version), []rune(other)
-	if len(r) <= width {
+	if ansi.StringWidth(version) <= width {
 		return version
 	}
 	same := 0
@@ -152,10 +152,7 @@ func differing(version, other string, width int) string {
 			break
 		}
 	}
-	if len(r) > width {
-		r = append(r[:width-1], '…')
-	}
-	return string(r)
+	return ansi.TruncateWc(ansi.Truncate(string(r), width, "…"), width, "…")
 }
 
 // source says where a jar is from.

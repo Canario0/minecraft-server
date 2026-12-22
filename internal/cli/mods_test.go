@@ -102,6 +102,9 @@ func TestModsListFits(t *testing.T) {
 	b.modList.Installed = append(b.modList.Installed, api.Mod{
 		File: "a-very-long-file-name-of-a-mod.jar", SHA512: "x1", Name: "A Very Long Name Of A Mod Indeed", Version: "mc1.21.5-0.16.3-fabric",
 		Disabled: true, ByChange: true, Update: &state.ModUpdate{To: "mc1.21.5-0.17.0-fabric+build.42", Older: true},
+	}, api.Mod{ // wide characters take two columns each
+		File: "wide.jar", SHA512: "w1", Name: "Wide", Version: "版本一二三四五六七八九十", Disabled: true, ByChange: true,
+		Update: &state.ModUpdate{To: "版本一二三四五六七八九百"},
 	})
 	serve(t, place(t), b)
 	for _, lang := range []string{"en", "es"} {
