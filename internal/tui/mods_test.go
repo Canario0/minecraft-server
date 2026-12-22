@@ -581,13 +581,38 @@ func TestModsFolderChanged(t *testing.T) {
 		f.list.Installed[0].File, f.list.Installed[0].SHA512, f.list.Installed[0].Version = "lithium-0.21.3.jar", "ab12", "0.21.3"
 	})
 	s.change(func() { s.st.History = append([]state.Event{event(0, "", "update_mods", "")}, s.st.History...) })
-	r.shows("Taken out, as its file changed or is gone: Lithium")
+	r.shows("1 change not applied: turn off EasyAuth · ! Taken out, as its file change")
 	if c := r.m.mods.changes; len(c) != 1 || c[0].File != "easyauth-3.4.1.jar" {
 		t.Fatalf("changes %+v", c)
 	}
 	r.keys("up", "space")
 	r.shows("2 changes not applied: turn off EasyAuth · turn off Lithium")
 	r.fits(80, 24)
+
+	// Discard, and an apply that goes well, leave nothing said of what was taken out.
+	gone := func() {
+		r.keys("space", "down", "space")
+		r.shows("2 changes not applied")
+		s.withMods(func(f *modsFake) { f.list.Installed[0].SHA512 += "x" })
+		s.change(func() { s.st.History = append([]state.Event{event(0, "", "update_mods", "")}, s.st.History...) })
+		r.shows("Taken out")
+		r.keys("up")
+	}
+	r.keys("space", "down", "space", "up")
+	r.shows("Nothing marked")
+	gone()
+	r.keys("tab", "right")
+	r.focused("Discard…")
+	r.keys("enter")
+	r.press("Discard")
+	r.shows("Nothing marked")
+	r.keys("esc")
+	gone()
+	r.pass(time.Second) // an Enter after a pop-up is not one held down
+	r.keys("tab", "enter")
+	r.press("Apply")
+	r.until("applied", func() bool { return len(s.seenMods().applied) == 1 && len(r.m.mods.changes) == 0 })
+	r.shows("Nothing marked")
 }
 
 // A list that cannot be read is read again when the tab opens or the server changes, not at

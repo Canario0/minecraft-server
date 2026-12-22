@@ -391,6 +391,7 @@ func (s *modsScreen) finish(m *model, err error) tea.Cmd {
 	}
 	if err == nil {
 		s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return slices.Contains(run.mods.changes, c) })
+		s.dropped = nil
 	}
 	seen := m.popupIs(run)
 	say := m.ended(run, err)
@@ -680,15 +681,22 @@ func (s *modsScreen) facts(m *model) string {
 
 // marked is the row of the changes marked, of those taken out, or of how to mark them.
 func (s *modsScreen) marked(m *model, w int) string {
-	switch {
-	case len(s.dropped) > 0:
-		return fit(m.look.yellow.Render("!")+" "+m.p.T("tui.mods.dropped", strings.Join(s.dropped, ", ")), w)
-	case len(s.changes) == 0:
+	dropped := ""
+	if len(s.dropped) > 0 {
+		dropped = m.look.yellow.Render("!") + " " + m.p.T("tui.mods.dropped", strings.Join(s.dropped, ", "))
+	}
+	if len(s.changes) == 0 {
+		if dropped != "" {
+			return fit(dropped, w)
+		}
 		return m.look.dim.Render(fit(m.p.T("tui.mods.nothing_marked"), w))
 	}
 	all := make([]string, len(s.changes))
 	for i, c := range s.changes {
 		all[i] = present.Action(m.p, c.Action) + " " + plain(c.Name)
+	}
+	if dropped != "" { // after the count, so that it is always seen
+		all = append(all, dropped)
 	}
 	return fit(m.look.yellow.Render(m.plural("tui.mods.marked", len(s.changes)))+" "+strings.Join(all, " · "), w)
 }
@@ -922,7 +930,7 @@ func (discardAsk) sheet(m *model) sheet {
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 		{label: m.p.T("tui.button.discard"), loses: true, press: func(m *model) tea.Cmd {
 			m.close()
-			m.mods.changes = nil
+			m.mods.changes, m.mods.dropped = nil, nil
 			return nil
 		}},
 	}}
