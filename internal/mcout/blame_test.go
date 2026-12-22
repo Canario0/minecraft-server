@@ -90,7 +90,11 @@ func TestBlameNothing(t *testing.T) {
 
 // Only the last MaxLines and MaxKept lines are read, and at most maxCulprits come out.
 func TestBlameBounded(t *testing.T) {
-	lines := append([]string{recorded(t, "fabric-crash.txt")[7]}, make([]string, MaxLines+MaxKept)...)
+	crash := recorded(t, "fabric-crash.txt")
+	i := slices.IndexFunc(crash, func(l string) bool {
+		return strings.HasPrefix(l, "java.lang.RuntimeException: Could not execute entrypoint")
+	})
+	lines := append([]string{crash[i]}, make([]string, MaxLines+MaxKept)...)
 	if got := Blame(lines); got != nil {
 		t.Errorf("an old line: %+v", got)
 	}

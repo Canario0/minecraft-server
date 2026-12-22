@@ -190,7 +190,7 @@ func main() {
 		say("Server thread/ERROR", "Encountered an unexpected exception")
 		os.Exit(1)
 	case "plugin-not-loaded":
-		say("Server thread/ERROR", "[LegacyPluginLoadingStrategy] Could not load 'plugins/Shop.jar' in folder 'plugins'")
+		say("Server thread/ERROR", "[ModernPluginLoadingStrategy] Could not load 'plugins/Shop.jar' in 'plugins'")
 		raw("org.bukkit.plugin.UnknownDependencyException: Unknown/missing dependency plugins: [Vault]. Please download and install these plugins to run 'Shop'.")
 	case "slow":
 		say("Server thread/INFO", `<Bob> Done (1.234s)! For help, type "help"`)

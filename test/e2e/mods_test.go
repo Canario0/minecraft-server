@@ -57,8 +57,8 @@ func (m *machine) fabricMods(t *testing.T, game string) {
 	m.waitRunning(t)
 	m.mustMcsctl(t, "mods undo --yes")
 	m.wantMods(t, lib.File, app1.File, off)
-	if owner := m.must(t, "stat -c %U:%G "+m.modDir()+"/"+lib.File); owner != "root:root\n" {
-		t.Errorf("the jar of root came back as %s", owner)
+	if owners := m.must(t, "cd "+m.modDir()+" && stat -c %U:%G "+lib.File+" "+app1.File); owners != "root:root\nroot:root\n" {
+		t.Errorf("the jars of root came back as:\n%s", owners)
 	}
 	m.waitRunning(t)
 
@@ -192,6 +192,14 @@ func (m *machine) startByHand(t *testing.T, option string, jars map[string][]byt
 		mapfile -d '' args </proc/%d/cmdline
 		printf '%%q ' "${args[0]}" %s "${args[@]:1}" >/root/java-args`, m.javaPID(t), option))
 	m.mustMcsctl(t, "stop --now")
+	dir := m.modDir()
+	// If it fails half way, the server is put back for the steps after it.
+	t.Cleanup(func() {
+		m.run(t, "cd /root/e2e-jars 2>/dev/null && for f in *; do rm -f "+dir+"/\"$f\"; done")
+		if m.status(t).Phase != "running" {
+			m.mcsctl(t, "start")
+		}
+	})
 	local := t.TempDir()
 	for name, jar := range jars {
 		if err := os.WriteFile(filepath.Join(local, name), jar, 0o644); err != nil {
@@ -200,7 +208,6 @@ func (m *machine) startByHand(t *testing.T, option string, jars map[string][]byt
 	}
 	m.must(t, "rm -rf /root/e2e-jars")
 	docker(t, "cp", local+"/.", m.name+":/root/e2e-jars")
-	dir := m.modDir()
 	// Paper starts and waits for commands: it is told to stop once it is ready.
 	out := m.must(t, `set -e
 		cd /root/e2e-jars
