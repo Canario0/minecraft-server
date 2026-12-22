@@ -209,7 +209,7 @@ What is applied is what you were shown. If it would be something else by then, b
 version was withdrawn or a mod was changed, nothing is touched: the new list is shown and you
 are asked again, or, with `--yes` or `--confirm`, it ends with an error. A new version of a
 mod whose number is lower than the installed one is marked, and the updates wait for you to
-apply them by hand. A mod that you turned off yourself is never turned on.
+apply them by hand. A mod that you disabled yourself is never enabled.
 
 Only the mods and the loader are updated, by hand or by themselves (`updates.auto_mods`),
 never the version of the game. A hotfix, such as 26.4.1 for 26.4, can break mods as any other
@@ -225,10 +225,10 @@ it also says around when that should end, when it can tell.
 
 | Command | What it does |
 |---|---|
-| `mcsctl mods` | the mods, on or off, and the updates found |
-| `mcsctl mods enable NAME...` | turns them on, and the mods that they need |
-| `mcsctl mods disable NAME...` | turns them off, and the mods that need them |
-| `mcsctl mods remove NAME...` | deletes them, and turns off the mods that need them |
+| `mcsctl mods` | the mods, enabled or disabled, and the updates found |
+| `mcsctl mods enable NAME...` | enables them, and the mods that they need |
+| `mcsctl mods disable NAME...` | disables them, and the mods that need them |
+| `mcsctl mods remove NAME...` | deletes them, and disables the mods that need them |
 | `mcsctl mods update NAME...` | updates them to the newest version for this game |
 | `mcsctl mods check NAME...` | asks Modrinth now for a new version, and what it would bring |
 | `mcsctl mods versions NAME` | the game versions that it has a version for |
@@ -244,15 +244,15 @@ sure), and of blocks and items that go from the world. If a mod that goes adds b
 items, a backup is made first; otherwise not, unless `--backup-first`. `--no-backup` makes
 none. If the plan is not what was shown by the time it is applied, it is shown again and you
 are asked again; with `--yes`, it ends with an error. Without a terminal and without `--yes`,
-it only shows the plan. Turning off a mod that a change of version turned off only keeps it
-off, with no restart.
+it only shows the plan. Disabling a mod that a change of version disabled only keeps it
+disabled, with no restart.
 
 If Minecraft does not start with the new mods, the ones of before are put back by themselves
 and it starts with them, and `mcsctl mods` says why. The world stays as it is: if a backup
 was made first, the message says how to put it back with `mcsctl backup restore ID`, while
 that backup is there. When the end of the log names the mods to blame, the answer, `mcsctl
-mods` and `mcsctl status` say them; for those that are on, with the `mcsctl mods disable`
-that turns each one off. Paper starts even if a plugin does not load: the change stays, and
+mods` and `mcsctl status` say them; for those that are enabled, with the `mcsctl mods disable`
+that disables each one. Paper starts even if a plugin does not load: the change stays, and
 the answer and `mcsctl status` name the plugin.
 Undo, in the Mods tab of the panel, takes back only the mod files of the last changes: not
 the world nor the settings of the mods. It is no longer possible after `mcsctl updates
@@ -271,7 +271,7 @@ The version of the game never changes without being asked, not even to a hotfix,
 no `--yes`: you type the version again (exactly), or give it with `--confirm`. It makes a
 backup, stops Minecraft for a moment, changes the game, the loader and the mods that have a
 version for it, and starts it; if it does not start, the backup is put back. The mods that
-have none are turned off, and going to an older version may break the world: both are shown
+have none are disabled, and going to an older version may break the world: both are shown
 first. `--now` does not wait for the players.
 
 ### Delete the server
@@ -383,7 +383,7 @@ restore, an update or a deletion), the row above the bar says so on every tab: w
 doing, how far it is where that is known, and for how long, as in
 `◓ Restoring · extracting 43 % · 1m 12s`. Its mark turns only while the service answers.
 
-In Mods, Space marks a mod to be turned on or off and Enter opens what can be done with it:
+In Mods, Space marks a mod to be enabled or disabled and Enter opens what can be done with it:
 check for an update, see the compatible versions, update or delete it. Nothing changes until
 Apply and restart…, which shows the whole plan first, as a restore does. The marked changes live only
 in the panel: leaving with some not applied asks first.

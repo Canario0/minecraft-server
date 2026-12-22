@@ -89,7 +89,7 @@ func TestUpdatesListSaysWhyAndSanitizes(t *testing.T) {
 	}
 	for _, w := range []string{
 		"The last look failed: cannot download https://api.modrinth.com/v2: the server answered 503",
-		"Waiting to apply them by itself: these mods would be turned off: EasyAuth", "cancelled by ana",
+		"Waiting to apply them by itself: these mods would be disabled: EasyAuth", "cancelled by ana",
 		"needs LuckPerms, which would not run: a.jar", "a dependency cannot be checked: b.jar",
 		"no version for the game: c.jar", "file name already in use: d.jar", "future_reason: e.jar", "the file on Modrinth cannot be used: f.jar", "Applied by hand",
 	} {
@@ -250,7 +250,7 @@ func TestUpgradeCheck(t *testing.T) {
 	if code != 0 || errOut != "" || b.upgrading != nil {
 		t.Fatalf("%d %q %q %v", code, out, errOut, b.upgrading)
 	}
-	for _, w := range []string{"game 26.2 → 26.3", "turned off: EasyAuth (no version for the game)", "not on Modrinth: own.jar", "Java 25"} {
+	for _, w := range []string{"game 26.2 → 26.3", "disabled: EasyAuth (no version for the game)", "not on Modrinth: own.jar", "Java 25"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in %q", w, out)
 		}

@@ -54,10 +54,10 @@ func TestModsList(t *testing.T) {
 		t.Fatalf("%d %q %q", code, out, errOut)
 	}
 	for name, cells := range map[string][]string{
-		"Lithium":  {"0.14.0", "on", "Modrinth", "→ 0.15.0"},
-		"EasyAuth": {"1.0.0", "off", "Modrinth"},
-		"Own":      {"1", "on", "own"},
-		"Fresh":    {"3", "off*", "not looked up"},
+		"Lithium":  {"0.14.0", "enabled", "Modrinth", "→ 0.15.0"},
+		"EasyAuth": {"1.0.0", "disabled", "Modrinth"},
+		"Own":      {"1", "enabled", "own"},
+		"Fresh":    {"3", "disabled*", "not looked up"},
 	} {
 		r := row(out, name)
 		for _, c := range cells {
@@ -71,9 +71,9 @@ func TestModsList(t *testing.T) {
 	}
 	for _, w := range []string{
 		"Last look: " + when(madeAt),
-		"* turned off by a change of version",
+		"* disabled by a change of version",
 		"The last changes to mods failed, " + when(madeAt) + ":\n  the mods are back as they were before the change\n",
-		"  Own needs fabric-api\n    Turn it off with: mcsctl mods disable own.jar\n  Lithium failed as it started\n",
+		"  Own needs fabric-api\n    Disable it with: mcsctl mods disable own.jar\n  Lithium failed as it started\n",
 	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in\n%s", w, out)
@@ -242,13 +242,13 @@ func TestModsApplyAsks(t *testing.T) {
 		t.Fatalf("%d %q %q %+v", code, out, errOut, b.modsApplying)
 	}
 	for _, w := range []string{
-		"What it does:\n", "  new dependency: LuckPerms", "  EasyAuth 1.0.0 → 2.0.0", "  turned off: Lithium\n", "  turned off: Needy, which needs Lithium",
-		"  turned on: Off\n", "  turned on: Dep, which Off needs", "  deleted: Blocks", "  not on Modrinth: off.jar.disabled",
-		"  stays off: Waiter, which went off with Off; turn it on too with: mcsctl mods enable waiter.jar.disabled",
-		"  as asked already: turn on Old",
-		"! the blocks and items of Blocks go from the world", "! more than one copy is on of: Sodium", "! A may not work with B",
+		"What it does:\n", "  new dependency: LuckPerms", "  EasyAuth 1.0.0 → 2.0.0", "  disabled: Lithium\n", "  disabled: Needy, which needs Lithium",
+		"  enabled: Off\n", "  enabled: Dep, which Off needs", "  deleted: Blocks", "  not on Modrinth: off.jar.disabled",
+		"  stays disabled: Waiter, disabled with Off; enable it too with: mcsctl mods enable waiter.jar.disabled",
+		"  as asked already: enable Old",
+		"! the blocks and items of Blocks go from the world", "! more than one copy is enabled of: Sodium", "! A may not work with B",
 		"! C may need D, which is not there", "! these cannot be read whole, and may have what is missing: big.jar",
-		"! Modrinth did not answer: this is made with the files and the last look, so a mod that needs one of those turned off may stay on",
+		"! Modrinth did not answer: this is made with the files and the last look, so a mod that needs one of those disabled may stay enabled",
 		"2 players", "Apply these changes to mods? A backup is made first. [y/N]",
 	} {
 		if !strings.Contains(out, w) {
@@ -279,7 +279,7 @@ func TestModsApplyWithoutTerminal(t *testing.T) {
 	b.modsPlan = func() api.ModsPlan { p := planned(); p.Backup = false; return p }
 	serve(t, place(t), b)
 	code, out, errOut := call("mods", "disable", "lithium")
-	if code != 1 || len(b.modsApplying) != 0 || !strings.Contains(errOut, "--yes") || !strings.Contains(out, "turned off: Lithium") {
+	if code != 1 || len(b.modsApplying) != 0 || !strings.Contains(errOut, "--yes") || !strings.Contains(out, "disabled: Lithium") {
 		t.Fatalf("%d %q %q", code, out, errOut)
 	}
 	if code, _, errOut = call("mods", "disable", "lithium", "--yes", "--backup-first"); code != 0 || len(b.modsApplying) != 1 || !*b.modsApplying[0].Backup {
@@ -330,7 +330,7 @@ func TestModsPlanChangedIsShownAgain(t *testing.T) {
 	serve(t, place(t), b)
 	code, out, errOut := typing("y\ny\n", "mods", "disable", "lithium")
 	first, rest, changed := strings.Cut(out, "is no longer what was shown")
-	if code != 0 || shown != 2 || !changed || !strings.Contains(first, "turned off: first") || !strings.Contains(rest, "turned off: second") || len(b.modsApplying) != 2 || b.modsApplying[1].Plan != "second" {
+	if code != 0 || shown != 2 || !changed || !strings.Contains(first, "disabled: first") || !strings.Contains(rest, "disabled: second") || len(b.modsApplying) != 2 || b.modsApplying[1].Plan != "second" {
 		t.Errorf("%d %q %q %+v", code, out, errOut, b.modsApplying)
 	}
 	shown, b.modsApplying = 0, nil
@@ -339,7 +339,7 @@ func TestModsPlanChangedIsShownAgain(t *testing.T) {
 	}
 }
 
-// A failed start that blames mods says how to turn off those that can be.
+// A failed start that blames mods says how to disable those that can be.
 func TestModsFailedStartOffersToTurnOff(t *testing.T) {
 	b := modding()
 	b.modsPlan = planned
@@ -356,13 +356,13 @@ func TestModsFailedStartOffersToTurnOff(t *testing.T) {
 	}
 	serve(t, place(t), b)
 	code, _, errOut := call("mods", "update", "lithium", "--yes")
-	want := "Error: the end of the log of Minecraft says: Own failed as it started\nTurn it off with: mcsctl mods disable own.jar\n" +
-		"Turn it off with: mcsctl mods disable 'my mod.jar'\nTurn it off with: mcsctl mods disable -- -x.jar\n"
+	want := "Error: the end of the log of Minecraft says: Own failed as it started\nDisable it with: mcsctl mods disable own.jar\n" +
+		"Disable it with: mcsctl mods disable 'my mod.jar'\nDisable it with: mcsctl mods disable -- -x.jar\n"
 	if code != 1 || !strings.HasSuffix(errOut, want) || strings.Contains(errOut, "lithium.jar") {
 		t.Errorf("%d %q", code, errOut)
 	}
 	_, out, _ := call("status")
-	if !strings.Contains(out, "! The changes to mods failed and the mods of before run again") || !strings.Contains(out, "Turn it off with: mcsctl mods disable own.jar") {
+	if !strings.Contains(out, "! The changes to mods failed and the mods of before run again") || !strings.Contains(out, "Disable it with: mcsctl mods disable own.jar") {
 		t.Errorf("status: %q", out)
 	}
 }
@@ -386,7 +386,7 @@ func TestModsCheck(t *testing.T) {
 	}
 	for _, w := range []string{
 		"Lithium 0.14.0 → 0.15.0\n  with: new dependency: LuckPerms\n",
-		"! Lithium does not work with Own", "! turned off: Needy, which needs Lithium",
+		"! Lithium does not work with Own", "! disabled: Needy, which needs Lithium",
 		"  update it with: mcsctl mods update lithium.jar",
 		"Own: not on Modrinth\n", "Sodium: it has the newest version\n",
 	} {

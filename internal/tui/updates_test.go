@@ -82,7 +82,7 @@ func TestUpdatesTab(t *testing.T) {
 	if r.m.screen != updatesTab {
 		t.Fatalf("5 opens %v", r.m.screen)
 	}
-	r.shows("Lithium 0.14.0 → 0.15.0", "new dependency: Cloth Config", "Sodium 0.5 → 0.6, turned on again", "loader 0.16.0 → 0.17.0",
+	r.shows("Lithium 0.14.0 → 0.15.0", "new dependency: Cloth Config", "Sodium 0.5 → 0.6, enabled again", "loader 0.16.0 → 0.17.0",
 		"Minecraft 26.3.1 is out (1 mod has no version for it yet)", "not on Modrinth: mine.jar", "Last look: 2 h ago",
 		"Waiting to apply them by itself: somebody is playing", "Check now", "Apply…", "Change to 26.3.1…", "Change version…")
 	if r.says("gvQqBUqZ") {
@@ -242,7 +242,7 @@ func TestUpdatesHotfix(t *testing.T) {
 	r.keys("right")
 	r.focused("Change to 26.3.1…")
 	r.keys("enter")
-	r.opened("Change version", "game 26.3 → 26.3.1", "turned off: Iris (no version for the game)", "Type 26.3.1 to continue:")
+	r.opened("Change version", "game 26.3 → 26.3.1", "disabled: Iris (no version for the game)", "Type 26.3.1 to continue:")
 	r.types("26.3.1")
 	r.keys("tab", "right")
 	r.pass(time.Second)

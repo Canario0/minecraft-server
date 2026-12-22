@@ -43,8 +43,8 @@ Apply… and Change version… only ask, in a pop-up. Changing the version is ch
 
 ## Mods
 
-The list of mods takes the focus, and its buttons under it: Apply and restart… (Apply and start… while Minecraft is stopped), Discard…, Turn off those named (Turn off and the name, for one mod that a failed start blames) and Undo…. They are always in the same rows, with the one row of the changes marked over them, so the list never moves when something is marked. When the list is read again, a mark whose file changed or is gone is taken out, and that row says which.
-Space marks the mod with the focus to be turned on or off, and Enter opens its actions: check for an update now, its compatible versions, turn it on or off, update it when a new version is known, and delete it. Marking the opposite of a change takes it out. A click on the mark of a mod, or just before it, is Space; on the rest of its row, Enter.
+The list of mods takes the focus, and its buttons under it: Apply and restart… (Apply and start… while Minecraft is stopped), Discard…, Disable those named (Disable and the name, for one mod that a failed start blames) and Undo…. They are always in the same rows, with the one row of the changes marked over them, so the list never moves when something is marked. When the list is read again, a mark whose file changed or is gone is taken out, and that row says which.
+Space marks the mod with the focus to be enabled or disabled, and Enter opens its actions: check for an update now, its compatible versions, enable or disable it, update it when a new version is known, and delete it. Marking the opposite of a change takes it out. A click on the mark of a mod, or just before it, is Space; on the rest of its row, Enter.
 Nothing changes, and no plan is asked for, until Apply and restart… (or start…), which shows the whole plan in a pop-up with who is playing and the backup as a box, as a restore does. Delete and Discard lose something, and leaving the panel with changes not applied asks first: only the panel has them. Where a backup lacks room, it says to delete old backups in the Backups tab.
 
 
@@ -52,7 +52,7 @@ Nothing changes, and no plan is asked for, until Apply and restart… (or start�
 |---|---|---|
 | ↑ ↓ | Move inside the content | Past the first or last focus, or nothing to focus: scroll. Console: earlier commands. Pop-up: its box, its field and its buttons |
 | ← → | Change the value under focus | Tab bar, button row, pop-up: choose. Text, also the name in a pop-up: cursor |
-| Space | Toggle a box, choose an option, or press a button | Text: a space. Mods: mark the mod to turn on or off |
+| Space | Toggle a box, choose an option, or press a button | Text: a space. Mods: mark the mod to enable or disable |
 | Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written. Name in a pop-up: save it, or make the backup. Mods: the actions of the mod |
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | |

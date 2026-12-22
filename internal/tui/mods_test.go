@@ -221,7 +221,7 @@ func TestModsMark(t *testing.T) {
 	r := inMods(t, s, "en", 80, 24)
 	before := r.rowOf("Lithium")
 	r.keys("space")
-	r.shows("1 change not applied: turn off Lithium", "[turn off]")
+	r.shows("1 change not applied: disable Lithium", "[disable]")
 	if got := r.rowOf("Lithium"); got != before {
 		t.Errorf("the table moved from row %d to %d", before, got)
 	}
@@ -229,9 +229,9 @@ func TestModsMark(t *testing.T) {
 		t.Fatalf("changes %+v", r.m.mods.changes)
 	}
 	r.keys("down", "down", "space") // the one that is off is turned on
-	r.shows("2 changes not applied: turn off Lithium · turn on Essential Commands")
+	r.shows("2 changes not applied: disable Lithium · enable Essential Commands")
 	r.keys("up", "up", "space") // the opposite of a change takes it out
-	r.shows("1 change not applied: turn on Essential Commands")
+	r.shows("1 change not applied: enable Essential Commands")
 	r.keys("down", "down", "space")
 	r.shows("Nothing marked")
 	r.fits(80, 24)
@@ -247,7 +247,7 @@ func TestModsActions(t *testing.T) {
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("down", "enter")
 	r.opened("EasyAuth", "easyauth-3.4.1.jar")
-	if got := r.buttons(); !slices.Equal(got, []string{"Close", "Turn off", "Update to 3.4.2", "Check for an update", "Compatible versions", "Delete"}) {
+	if got := r.buttons(); !slices.Equal(got, []string{"Close", "Disable", "Update to 3.4.2", "Check for an update", "Compatible versions", "Delete"}) {
 		t.Fatalf("buttons %q", got)
 	}
 	r.press("Update to 3.4.2")
@@ -324,7 +324,7 @@ func TestModsApply(t *testing.T) {
 	r.keys("tab")
 	r.focused("Apply and restart…")
 	r.keys("enter")
-	r.opened("Apply the changes to mods", "turned off: Lithium", "The blocks and items of Lithium go from the world", "Make a backup first", "3 players will be disconnected")
+	r.opened("Apply the changes to mods", "disabled: Lithium", "The blocks and items of Lithium go from the world", "Make a backup first", "3 players will be disconnected")
 	if !strings.Contains(r.plain(), "[ Cancel ]") {
 		t.Fatalf("the focus is not on Cancel\n%s", r.plain())
 	}
@@ -361,7 +361,7 @@ func TestModsApplyPlanChanged(t *testing.T) {
 	r.keys("space", "tab", "enter")
 	r.opened("Apply the changes to mods")
 	r.press("Apply")
-	r.opened("What it would do is no longer what was", "turned off: Lithium")
+	r.opened("What it would do is no longer what was", "disabled: Lithium")
 }
 
 // A plan that cannot be applied says why in the window.
@@ -378,7 +378,7 @@ func TestModsPlanRefused(t *testing.T) {
 	}
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("space", "tab", "enter")
-	r.opened("Apply the changes to mods", "Cannot be done: turn off Lithium", "a mod that needs one of those turned off may stay on")
+	r.opened("Apply the changes to mods", "Cannot be done: disable Lithium", "a mod that needs one of those disabled may stay enabled")
 	if got := r.buttons(); !slices.Equal(got, []string{"Cancel"}) {
 		t.Errorf("buttons %q", got)
 	}
@@ -396,7 +396,7 @@ func TestModsUndo(t *testing.T) {
 	r.keys("tab")
 	r.focused("Undo…")
 	r.keys("enter")
-	r.opened("Undo the last changes to mods", "Undoes the changes to mods of ana", "turned on: Lithium", "Only the mod files go back", "Cannot be done: turn on Iris")
+	r.opened("Undo the last changes to mods", "Undoes the changes to mods of ana", "enabled: Lithium", "Only the mod files go back", "Cannot be done: enable Iris")
 	r.press("Undo")
 	r.until("the request", func() bool { return len(s.seenMods().reverted) == 1 })
 	if got := s.seenMods().reverted[0]; got.Plan != "undo" || got.Changes != nil {
@@ -421,9 +421,9 @@ func TestModsBlamed(t *testing.T) {
 	r := inMods(t, s, "en", 80, 24)
 	r.shows("The last changes to mods failed", "The mods are back as they were before the change", "Sodium Extra needs Sodium")
 	r.keys("tab")
-	r.focused("Turn off Sodium Extra")
+	r.focused("Disable Sodium Extra")
 	r.keys("enter")
-	r.shows("1 change not applied: turn off Sodium Extra")
+	r.shows("1 change not applied: disable Sodium Extra")
 	if c := r.m.mods.changes; !slices.Equal(c, []state.ModChange{{Action: "disable", File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra"}}) {
 		t.Errorf("changes %+v", c)
 	}
@@ -436,7 +436,7 @@ func TestModsLeaving(t *testing.T) {
 	t.Parallel()
 	r := inMods(t, modsService(), "en", 80, 24)
 	r.keys("space", "ctrl+c")
-	r.opened("1 change to mods is not applied", "turn off Lithium")
+	r.opened("1 change to mods is not applied", "disable Lithium")
 	if !strings.Contains(r.plain(), "[ Cancel ]") || !r.m.popup.dialog.sheet(r.m).buttons[1].loses {
 		t.Fatalf("the focus is not on Cancel, or leaving loses nothing\n%s", r.plain())
 	}
@@ -474,9 +474,9 @@ func TestModsInTheSummary(t *testing.T) {
 	s := modsService()
 	s.st.Warnings = []i18n.Message{msg("backup.automatic_no_space", "2.1 GB", "/var/backups/mcsctl")}
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("Mods", "4 on, 1 off", "The last automatic backup had no room: 2.1 GB are missing")
+	r.shows("Mods", "4 enabled, 1 disabled", "The last automatic backup had no room: 2.1 GB are missing")
 	r.keys("3", "space", "shift+tab", "1")
-	r.shows("4 on, 1 off · 1 change not applied")
+	r.shows("4 enabled, 1 disabled · 1 change not applied")
 	r.fits(80, 24)
 }
 
@@ -536,11 +536,11 @@ func TestModsMouse(t *testing.T) {
 	t.Parallel()
 	r := inMods(t, modsService(), "en", 80, 24)
 	r.click("● EasyAuth")
-	r.shows("1 change not applied: turn off EasyAuth")
+	r.shows("1 change not applied: disable EasyAuth")
 	x, y := r.find("● Sodium Extra")
 	r.down(x-2, y) // where the focus mark goes is the mark's too
 	r.up(x-2, y)
-	r.shows("2 changes not applied: turn off EasyAuth · turn off Sodium Extra")
+	r.shows("2 changes not applied: disable EasyAuth · disable Sodium Extra")
 	r.click("Essential Commands")
 	r.opened("essential-commands.jar.disabled")
 	r.keys("esc")
@@ -581,12 +581,12 @@ func TestModsFolderChanged(t *testing.T) {
 		f.list.Installed[0].File, f.list.Installed[0].SHA512, f.list.Installed[0].Version = "lithium-0.21.3.jar", "ab12", "0.21.3"
 	})
 	s.change(func() { s.st.History = append([]state.Event{event(0, "", "update_mods", "")}, s.st.History...) })
-	r.shows("1 change not applied: turn off EasyAuth · ! Taken out, as its file change")
+	r.shows("1 change not applied: disable EasyAuth · ! Taken out, as its file change")
 	if c := r.m.mods.changes; len(c) != 1 || c[0].File != "easyauth-3.4.1.jar" {
 		t.Fatalf("changes %+v", c)
 	}
 	r.keys("up", "space")
-	r.shows("2 changes not applied: turn off EasyAuth · turn off Lithium")
+	r.shows("2 changes not applied: disable EasyAuth · disable Lithium")
 	r.fits(80, 24)
 
 	// Discard, and an apply that goes well, leave nothing said of what was taken out.
