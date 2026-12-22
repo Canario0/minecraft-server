@@ -38,6 +38,7 @@ const (
 	pressFocused // the button with the focus
 	toggleBox    // of the pop-up; on its buttons, press the one with the focus
 	closePopup
+	pickItem // with a click on a row of the list of a pop-up: which one is the button of its zone
 	clearNote
 	toggleMouse
 	quit

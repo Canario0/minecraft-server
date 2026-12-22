@@ -375,7 +375,7 @@ func TestModsStartFailedSaysTheCulpritOnce(t *testing.T) {
 	r := inMods(t, s, "es", 100, 30)
 	r.keys("space", "tab", "enter")
 	r.press("Aplicar")
-	r.opened("Minecraft no arrancó con los mods nuevos", "Se queda parado: Roto necesita", "el backup de antes", id)
+	r.opened("Minecraft no arrancó con los mods nuevos", "Se queda parado: Roto necesita", "backup de antes del cambio es", id)
 	if r.says("mcsctl") || strings.Count(r.text(), "no arrancó") != 1 {
 		t.Errorf("a command in the window\n%s", r.text())
 	}

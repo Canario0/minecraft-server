@@ -49,7 +49,8 @@ type modsScreen struct {
 	changes []state.ModChange // marked and not applied: at most the box and an update, or a removal, for each jar
 	dropped []string          // the names of those taken out as their file changed, until the next mark
 
-	found map[string]state.ModUpdate // what a check found now, by file
+	found  map[string]state.ModUpdate // what a check found now, by file
+	chosen map[string]api.ModVersion  // the versions marked from a card, by id
 
 	why string // why the last changes asked for from here lacked room
 }
@@ -182,7 +183,7 @@ func (s *modsScreen) index() int {
 func (s *modsScreen) keepInStep() {
 	s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool {
 		j, ok := s.find(c.File)
-		if ok && j.SHA512 == c.SHA512 {
+		if c.Action == "add" || ok && j.SHA512 == c.SHA512 {
 			return false
 		}
 		if name := plain(c.Name); !slices.Contains(s.dropped, name) {
@@ -244,6 +245,51 @@ func (s *modsScreen) mark(j api.Mod, action string) {
 	if !again || onOff(action) {
 		s.changes = append(s.changes, state.ModChange{Action: action, File: j.File, SHA512: j.SHA512, Name: nameOf(j)})
 	}
+}
+
+// addMod is how the tab marks version v of the mod of card: to be added, or for its jar to
+// change to it. An add of a mod marked already takes the place of the first.
+func addMod(m *model, card api.ModCard, v api.ModVersion) tea.Cmd {
+	s := &m.mods
+	defer func() {
+		if s.button > 0 { // on «Add…», which is the last whatever comes before it
+			s.button = len(s.buttons(m))
+		}
+	}()
+	if s.chosen == nil {
+		s.chosen = map[string]api.ModVersion{}
+	}
+	s.chosen[v.ID] = v
+	s.dropped = nil
+	if card.File == "" {
+		s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return c.Action == "add" && c.Project == card.Project })
+		s.changes = append(s.changes, state.ModChange{Action: "add", Project: card.Project, Version: v.ID, Name: card.Title})
+		return nil
+	}
+	j, ok := s.find(card.File)
+	if !ok {
+		return nil
+	}
+	s.unmark(j.File, func(a string) bool { return a == "update" || a == "remove" })
+	if !v.Installed {
+		s.changes = append(s.changes, state.ModChange{Action: "update", Project: card.Project, File: j.File, SHA512: j.SHA512, Name: nameOf(j), Version: v.ID})
+	}
+	return nil
+}
+
+// said is a change as the tab says it: an add with what it brings, a version by its number.
+func (s *modsScreen) said(m *model, c state.ModChange) string {
+	name := plain(c.Name)
+	v, chosen := s.chosen[c.Version]
+	switch {
+	case c.Action == "add" && chosen && len(v.Needs) > 0:
+		return "+ " + name + " (" + m.p.T("tui.mods.with", strings.Join(v.Needs, ", ")) + ")"
+	case c.Action == "add":
+		return "+ " + name
+	case c.Action == "update" && chosen:
+		return name + " → " + v.Number
+	}
+	return present.Action(m.p, c.Action) + " " + name
 }
 
 // unmark takes out the marks of a jar whose action is one of those.
@@ -311,7 +357,9 @@ func (s *modsScreen) buttons(m *model) []tabButton {
 	if offered := s.blamed(m, false); len(offered) > 0 {
 		all = append(all, tabButton{m.blamedLabel(offered), func(m *model) tea.Cmd { s.turnOff(offered); return nil }})
 	}
-	return all
+	return append(all, tabButton{m.p.T("tui.mods.add"), func(m *model) tea.Cmd {
+		return m.openSearch(newModSearch(api.ModQuery{}, addMod), "")
+	}})
 }
 
 // turnOff marks the mods that a failure blames to be turned off.
@@ -504,7 +552,7 @@ func (s *modsScreen) finish(m *model, err error) tea.Cmd {
 	}
 	if err == nil || startFailed(err) {
 		s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return slices.Contains(run.mods.changes, c) })
-		s.dropped = nil
+		s.dropped, s.button = nil, 0
 	}
 	seen := m.popupIs(run)
 	say := m.ended(run, err)
@@ -644,7 +692,7 @@ func (s *modsScreen) anyButtons(m *model) []tabButton {
 	if offered := s.blamed(m, true); len(offered) > 0 {
 		all = append(all, tabButton{label: m.blamedLabel(offered)})
 	}
-	return all
+	return append(all, tabButton{label: m.p.T("tui.mods.add")})
 }
 
 // above is why something could not be done, the last failure, whose first reason names the mods
@@ -911,7 +959,7 @@ func (s *modsScreen) marked(m *model, w int) string {
 	}
 	all := make([]string, len(s.changes))
 	for i, c := range s.changes {
-		all[i] = present.Action(m.p, c.Action) + " " + plain(c.Name)
+		all[i] = s.said(m, c)
 	}
 	if dropped != "" { // after the count, so that it is always seen
 		all = append(all, dropped)
@@ -1103,7 +1151,7 @@ func (discardAsk) sheet(m *model) sheet {
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 		{label: m.p.T("tui.button.discard"), loses: true, press: func(m *model) tea.Cmd {
 			m.close()
-			m.mods.changes, m.mods.dropped = nil, nil
+			m.mods.changes, m.mods.dropped, m.mods.button = nil, nil, 0
 			return nil
 		}},
 	}}
@@ -1113,7 +1161,7 @@ func (discardAsk) sheet(m *model) sheet {
 func (m *model) changeParas() []para {
 	text := []para{{text: m.plural("tui.mods.unapplied", len(m.mods.changes))}}
 	for _, c := range m.mods.changes {
-		text = append(text, para{mark: "·", text: present.Action(m.p, c.Action) + " " + plain(c.Name), spare: len(text) > 4})
+		text = append(text, para{mark: "·", text: m.mods.said(m, c), spare: len(text) > 4})
 	}
 	return append(text, para{})
 }

@@ -40,6 +40,26 @@ type sheet struct {
 	players bool
 	// field is a line to write in. The sheet begins on it.
 	field *popupField
+	wide  bool      // it is wider than the others, where there is room
+	list  *pickList // under the field, and before under
+	under []para
+	keys  []hint // of the dialog's own: see keyed
+}
+
+// pickList is a list to choose from, a row each, of which those around the focus are seen.
+type pickList struct {
+	rows   []pickRow
+	accept string                        // what Enter does on one
+	clicks bool                          // a click on one is Enter; else it only takes the focus
+	enter  func(m *model, i int) tea.Cmd // Enter on one
+}
+
+// pickRow is a row of a list: if there is no room, its text is cut, and not its tail.
+type pickRow struct{ text, tail string }
+
+// keyed is a dialog with keys of its own, which it is given before the pop-up's.
+type keyed interface {
+	key(m *model, key string) (tea.Cmd, bool)
 }
 
 // para is a paragraph. An empty one is a space, which goes away if there is no room.
@@ -49,16 +69,18 @@ type para struct {
 	spare      bool                   // it can be left out if there is no room
 	last       bool                   // likewise, but only once leaving out the spare ones is not enough
 	short      bool                   // where there is no room, it is cut to one row
+	cut        bool                   // always cut to one row
 	tail       string                 // the end of its only row: if there is no room, the text is cut, and not this
 	instead    bool                   // only where the spare ones are left out
 	box        *boxField              // instead of the text
 }
 
 // boxField is a box to mark. A sheet has at most one, above what the focus begins on.
+// With off, it is a choice of two: off, or label when marked.
 type boxField struct {
-	label  string
-	marked bool
-	toggle func()
+	label, off string
+	marked     bool
+	toggle     func()
 }
 
 // box is the one of s, if it has any.
@@ -78,6 +100,9 @@ func (s *sheet) stops() (all []int) {
 	}
 	if s.field != nil {
 		all = append(all, onField)
+	}
+	if s.list != nil {
+		all = append(all, onList)
 	}
 	for i := range s.buttons {
 		all = append(all, i)
@@ -120,12 +145,16 @@ type popup struct {
 	input       textField
 	wrong       bool
 	refused     string
+	// Whether its sheet has a list, which of it has the focus, the first seen, and how many are.
+	list            bool
+	item, top, seen int
 }
 
-// The focus when it is on the field or on the box of the sheet, and not on a button.
+// The focus when it is on the field, the box or the list of the sheet, and not on a button.
 const (
 	onField = -1
 	onBox   = -2
+	onList  = -3
 )
 
 type popupMsg struct {
@@ -176,7 +205,13 @@ func (m *model) keepPopup() tea.Cmd {
 		return nil
 	}
 	s := p.dialog.sheet(m)
-	p.players, p.field, p.free = s.players, s.field != nil, s.field != nil && s.field.enter > 0
+	p.players, p.field, p.free, p.list = s.players, s.field != nil, s.field != nil && s.field.enter > 0, s.list != nil
+	if s.list != nil {
+		p.item = min(max(p.item, 0), max(len(s.list.rows)-1, 0))
+	}
+	if !slices.Contains(s.stops(), p.focus) { // what had it is gone
+		p.focus = p.home()
+	}
 	id := s.identity()
 	if id == p.shown {
 		return nil
@@ -262,11 +297,14 @@ func (p *popup) typed(now time.Time, d time.Duration) {
 	p.text, p.focus, p.input.all = p.from, p.home(), false
 }
 
-// home is where the focus begins: on the field, if the sheet has one, else on the first
-// button.
+// home is where the focus begins: on the field, if the sheet has one, else on its list,
+// else on the first button.
 func (p *popup) home() int {
-	if p.field {
+	switch {
+	case p.field:
 		return onField
+	case p.list:
+		return onList
 	}
 	return 0
 }
@@ -328,6 +366,14 @@ func (m *model) popupPressed(k tea.KeyPressMsg) tea.Cmd {
 	if key != p.opener {
 		p.opener = ""
 	}
+	if d, ok := p.dialog.(keyed); ok {
+		if cmd, done := d.key(m, key); done {
+			return cmd
+		}
+	}
+	if p.focus == onList && m.moveItem(key) {
+		return nil
+	}
 	a := popupKeys.action(key)
 	switch {
 	case a != toggleBox:
@@ -377,6 +423,13 @@ func (m *model) popupDo(a action) tea.Cmd {
 		p.wait(m.now(), m.t.settle)
 		return cmd
 	case pressFocused:
+		if p.focus == onList && s.list != nil {
+			if m.tooSoon() {
+				return m.refuse()
+			}
+			m.release()
+			return s.list.enter(m, p.item)
+		}
 		button := p.focus
 		if p.focus == onField {
 			if button = s.field.enter; button == 0 { // it never acts: it only goes to the harmless button
@@ -403,6 +456,36 @@ func (m *model) popupDo(a action) tea.Cmd {
 	return nil
 }
 
+// moveItem moves the focus along the list for ↑↓, PgUp and PgDn, and reports whether it
+// did: at its ends, the arrows go on to what is before or after it.
+func (m *model) moveItem(key string) bool {
+	p, l := m.popup, m.popup.dialog.sheet(m).list
+	if l == nil {
+		return false
+	}
+	n := len(l.rows)
+	page := max(1, p.seen-1)
+	to, ok := map[string]int{"up": p.item - 1, "down": p.item + 1, "pgup": p.item - page, "pgdown": p.item + page}[key]
+	if !ok || (key == "up" || key == "down") && (to < 0 || to >= n) {
+		return false
+	}
+	p.item = min(max(to, 0), max(n-1, 0))
+	return true
+}
+
+// pickItem is a click on a row of the list: the focus, and Enter if the list says so.
+func (m *model) pickItem(i int) tea.Cmd {
+	p := m.popup
+	if p == nil || !p.list {
+		return nil
+	}
+	p.focus, p.item = onList, i
+	if l := p.dialog.sheet(m).list; l != nil && l.clicks {
+		return l.enter(m, i)
+	}
+	return nil
+}
+
 // seen is whether the person can see a zone that is what is asked.
 func (m *model) seen(is func(zone) bool) bool {
 	page := m.page()
@@ -422,7 +505,18 @@ func (m *model) press(i int) tea.Cmd {
 	return s.buttons[i].press(m)
 }
 
-const popupWidth = 48
+const (
+	popupWidth = 48
+	wideWidth  = 72 // of a wide one
+)
+
+// across is how wide a sheet is in a screen w wide.
+func (s sheet) across(w int) int {
+	if s.wide {
+		return min(w, wideWidth)
+	}
+	return min(w, popupWidth)
+}
 
 // popupSide is the border and what is empty after it, on each side, in a pop-up w wide.
 func popupSide(w int) int {
@@ -437,19 +531,20 @@ func popupSide(w int) int {
 func (m *model) cover(b block) (all block, ok bool) {
 	s := m.popup.dialog.sheet(m)
 	w, h := m.width, min(m.height, m.barTop)
-	box, ok := m.box(s, min(w, popupWidth), h)
+	across := s.across(w)
+	box, ok := m.box(s, across, h)
 	if !ok {
 		h = m.height
-		if box, ok = m.box(s, min(w, popupWidth), h); !ok {
+		if box, ok = m.box(s, across, h); !ok {
 			return all, false
 		}
 	}
-	x, y := (w-min(w, popupWidth))/2, (h-len(box.rows))/2
+	x, y := (w-across)/2, (h-len(box.rows))/2
 	canvas := lipgloss.NewCanvas(w, m.height)
 	canvas.Compose(lipgloss.NewLayer(strings.Join(b.rows, "\n")))
 	m.each(canvas, 0, 0, w, h, m.look.fade)
 	canvas.Compose(lipgloss.NewCompositor(lipgloss.NewLayer(strings.Join(box.rows, "\n")).X(x).Y(y)))
-	m.each(canvas, x, y, x+min(w, popupWidth), y+len(box.rows), m.look.paper)
+	m.each(canvas, x, y, x+across, y+len(box.rows), m.look.paper)
 	all.rows = strings.Split(canvas.Render(), "\n")
 	for _, z := range b.zones {
 		if z.y >= h {
@@ -479,58 +574,28 @@ func (m *model) each(c *lipgloss.Canvas, x0, y0, x1, y1 int, change func(*uv.Cel
 	}
 }
 
-// box draws a sheet in w columns and at most h rows. First the spaces go away, then the
-// keys, then the names are cut, then what is spare goes, and then what goes last; the rest
-// has to be there.
+// What goes first where a sheet has no room: the spaces, then the keys, then the names are
+// cut, then what is spare goes, and then what goes last.
+const (
+	lessSpaces = 1 + iota
+	lessKeys
+	lessShort
+	lessSpare
+	lessLast
+)
+
+// box draws a sheet in w columns and at most h rows, with less of it until it fits; the
+// rest has to be there.
 func (m *model) box(s sheet, w, h int) (b block, ok bool) {
-	const spaces, keys, short, spare, last = 1, 2, 3, 4, 5
 	side := popupSide(w)
 	inside := w - 2*side
 	if inside < 10 || width(s.title) > w-6 {
 		return b, false
 	}
-	for less := 0; less <= last; less++ {
-		var in block
-		gap := func() {
-			if less < spaces && len(in.rows) > 0 && in.rows[len(in.rows)-1] != "" {
-				in.add("")
-			}
-		}
-		for _, p := range s.text {
-			switch {
-			case p.box != nil:
-				in.place(m.boxRows(p.box, inside), 0)
-			case p.text == "":
-				gap()
-			case p.spare && less >= spare, p.last && less >= last, p.instead && less < spare:
-			case p.short && less >= short:
-				p.text = fit(p.text, inside)
-				in.add(p.draw(inside)...)
-			default:
-				in.add(p.draw(inside)...)
-			}
-		}
-		if s.field != nil {
-			in.place(m.fieldRow(s.field, inside), 0)
-		}
-		gap()
-		buttons, fits := m.buttons(s, inside)
+	for less := 0; less <= lessLast; less++ {
+		in, fits := m.inside(s, less, inside, h)
 		if !fits {
 			return b, false
-		}
-		in.place(buttons, 0)
-		if s.foot != "" && less < keys {
-			gap()
-			in.add(m.look.dim.Render(fit(s.foot, inside)))
-		}
-		if less < spaces {
-			in.rows = append([]string{""}, in.rows...)
-			for i := range in.zones {
-				in.zones[i].y++
-			}
-			if in.cursor != nil {
-				in.cursor.Y++
-			}
 		}
 		if len(in.rows)+2 <= h {
 			return m.popupFrame(s, in, w, side), true
@@ -539,14 +604,119 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 	return b, false
 }
 
+// inside is what goes in the frame of a sheet, w wide. Its list has the rows that are left
+// of h, if it can have a few.
+func (m *model) inside(s sheet, less, w, h int) (block, bool) {
+	const fewest = 3
+	if s.list == nil {
+		return m.drawn(s, less, w, 0)
+	}
+	n := len(s.list.rows)
+	in, ok := m.drawn(s, less, w, n)
+	if over := len(in.rows) + 2 - h; ok && over > 0 && n-over >= min(n, fewest) {
+		return m.drawn(s, less, w, n-over)
+	}
+	return in, ok
+}
+
+// drawn is what goes in the frame of a sheet, w wide, with rows of its list.
+func (m *model) drawn(s sheet, less, w, rows int) (in block, ok bool) {
+	gap := func() {
+		if less < lessSpaces && len(in.rows) > 0 && in.rows[len(in.rows)-1] != "" {
+			in.add("")
+		}
+	}
+	paras := func(all []para) {
+		for _, p := range all {
+			switch {
+			case p.box != nil:
+				in.place(m.boxRows(p.box, w), 0)
+			case p.text == "":
+				gap()
+			case p.spare && less >= lessSpare, p.last && less >= lessLast, p.instead && less < lessSpare:
+			case p.short && less >= lessShort, p.cut:
+				p.text = fit(p.text, w)
+				in.add(p.draw(w)...)
+			default:
+				in.add(p.draw(w)...)
+			}
+		}
+	}
+	paras(s.text)
+	if s.field != nil {
+		in.place(m.fieldRow(s.field, w), 0)
+	}
+	if s.list != nil {
+		in.place(m.listRows(s.list, w, rows), 0)
+	}
+	paras(s.under)
+	gap()
+	buttons, fits := m.buttons(s, w)
+	if !fits {
+		return in, false
+	}
+	in.place(buttons, 0)
+	if s.foot != "" && less < lessKeys {
+		gap()
+		in.add(m.look.dim.Render(fit(s.foot, w)))
+	}
+	if less < lessSpaces {
+		in.rows = append([]string{""}, in.rows...)
+		for i := range in.zones {
+			in.zones[i].y++
+		}
+		if in.cursor != nil {
+			in.cursor.Y++
+		}
+	}
+	return in, true
+}
+
+// listRows draws rows of a list, those around the one with the focus.
+func (m *model) listRows(l *pickList, w, rows int) (b block) {
+	p := m.popup
+	rows = min(rows, len(l.rows))
+	p.seen = rows
+	p.top = min(max(p.top, p.item-rows+1), p.item, max(len(l.rows)-rows, 0))
+	p.top = max(p.top, 0)
+	for i := p.top; i < p.top+rows; i++ {
+		focused := p.focus == onList && i == p.item
+		mark := "  "
+		if i == p.item {
+			mark = m.look.dim.Render("›") + " "
+		}
+		r := l.rows[i]
+		shown, drawn := m.item(fit(pad(r.text, w-4-width(r.tail))+r.tail, w-4), focused, lipgloss.NewStyle())
+		if focused {
+			b.cursor = underline(3, len(b.rows))
+		}
+		b.zones = append(b.zones, zone{x0: 2, y: len(b.rows), text: drawn, do: pickItem, button: i})
+		b.add(mark + shown)
+	}
+	return b
+}
+
 // boxRows draws the box as those of the settings and the onboarding, in as many rows as
 // its label needs.
 func (m *model) boxRows(f *boxField, w int) (b block) {
+	focused := m.popup.focus == onBox
+	if f.off != "" {
+		one, other := "● "+f.off, "○ "+f.label
+		if f.marked {
+			one, other = "○ "+f.off, "● "+f.label
+		}
+		shown, drawn := m.item(fit(one+"   "+other, w-2), focused, lipgloss.NewStyle())
+		if focused {
+			b.cursor = underline(1, 0)
+		}
+		b.zones = append(b.zones, zone{x0: 0, y: 0, text: drawn, do: toggleBox})
+		b.add(shown)
+		return b
+	}
 	mark, style := "☐ ", lipgloss.NewStyle()
 	if f.marked {
 		mark, style = "☑ ", m.look.green
 	}
-	focused := m.popup.focus == onBox
 	if focused {
 		b.cursor = underline(1, 0)
 	}
@@ -667,9 +837,9 @@ func underline(x, y int) *tea.Cursor {
 // is under it. The arrows go as its buttons do: across, or up and down.
 func (m *model) popupHints() []hint {
 	s := m.popup.dialog.sheet(m)
-	side := popupSide(min(m.width, popupWidth))
+	across := s.across(m.width)
 	choose, accept := popupKeys.pair(previousButton, nextButton), m.p.T("tui.popup.accept")
-	if _, _, column := spacing(s, min(m.width, popupWidth)-2*side); column {
+	if _, _, column := spacing(s, across-2*popupSide(across)); column {
 		choose = popupKeys.of("up") + popupKeys.of("down")
 	}
 	closes := s.closes
@@ -687,6 +857,9 @@ func (m *model) popupHints() []hint {
 			}
 		}
 	}
+	if m.popup.focus == onList && s.list != nil {
+		accept = s.list.accept
+	}
 	if s.menu { // on its Close, Enter closes it
 		accept = m.p.T("tui.popup.open")
 		if f := m.popup.focus; f >= 0 && f < len(s.buttons) && s.buttons[f].label == closing(m).label {
@@ -700,6 +873,7 @@ func (m *model) popupHints() []hint {
 	if len(s.buttons) > 1 {
 		hints = append(hints, hint{key: choose, label: m.p.T("tui.popup.choose"), do: nextButton, keep: true})
 	}
+	hints = append(hints, s.keys...)
 	return append(hints, popupKeys.hint(closePopup, closes), popupKeys.hint(toggleMouse, m.mouseLabel()))
 }
 

@@ -88,8 +88,15 @@ type Updates interface {
 
 // Mods are the mods of the server.
 type Mods interface {
+	Catalog
 	Mods(context.Context) (api.Mods, error)
 	ModsPlan(context.Context, []state.ModChange) (api.ModsPlan, error)
 	ApplyMods(context.Context, api.ApplyModsRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 	CheckMod(ctx context.Context, file string) (api.ModCheck, error)
+}
+
+// Catalog is Modrinth: its search and the card of a project.
+type Catalog interface {
+	SearchMods(context.Context, api.ModQuery) (api.ModResults, error)
+	ModCard(context.Context, api.ModQuery) (api.ModCard, error)
 }

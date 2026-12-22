@@ -346,6 +346,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.updates.update(m, msg)
 	case modsMsg, modCheckMsg:
 		return m.mods.update(m, msg)
+	case foundMsg:
+		msg.d.got(m, msg)
+	case cardMsg:
+		msg.d.got(m, msg)
 	case plannedMsg:
 		msg.p.got(m, msg)
 		return nil

@@ -62,6 +62,7 @@ type service struct {
 	words   *wordsFake     // see word_test.go
 	ups     *updatesFake   // see below
 	mods    *modsFake      // see mods_test.go
+	catalog *catalogFake   // see below
 	// What the onboarding is told: see newSetupService. Each can be nil.
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
 	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options
@@ -499,6 +500,50 @@ func (s *service) UpgradePlan(ctx context.Context, version string, unstable bool
 func (s *service) Upgrade(ctx context.Context, r api.UpgradeRequest, _ func(api.Progress)) error {
 	s.change(func() { f := s.updates(); f.upgrades = append(f.upgrades, r) })
 	return s.do(ctx, "upgrade")
+}
+
+// catalogFake is what Modrinth has: a search, and the cards by project. It is used with
+// service.mu held.
+type catalogFake struct {
+	search  func(api.ModQuery) api.ModResults
+	cards   map[string]api.ModCard
+	queries []api.ModQuery // of the searches
+}
+
+func (s *service) catalogOf() *catalogFake {
+	if s.catalog == nil {
+		s.catalog = &catalogFake{cards: map[string]api.ModCard{}}
+	}
+	return s.catalog
+}
+
+// searches is a copy of the searches asked for.
+func (s *service) searches() []api.ModQuery {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.catalogOf().queries)
+}
+
+func (s *service) SearchMods(ctx context.Context, q api.ModQuery) (api.ModResults, error) {
+	s.change(func() { f := s.catalogOf(); f.queries = append(f.queries, q) })
+	if err := s.do(ctx, "mods search"); err != nil {
+		return api.ModResults{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f := s.catalogOf(); f.search != nil {
+		return f.search(q), nil
+	}
+	return api.ModResults{Offset: q.Offset}, nil
+}
+
+func (s *service) ModCard(ctx context.Context, q api.ModQuery) (api.ModCard, error) {
+	if err := s.do(ctx, "mods card"); err != nil {
+		return api.ModCard{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.catalogOf().cards[q.Name], nil
 }
 
 // rig runs a model as Bubble Tea does, but its clock only moves when it is told to.
