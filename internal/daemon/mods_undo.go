@@ -25,14 +25,18 @@ func (d *daemon) undoMods(op *operation, c state.Change, why i18n.Message, err e
 	if err == nil && !c.Ran {
 		err = d.sup.Stop(op.ctx) // not even the next service starts it
 	}
+	whys := []i18n.Message{why}
+	if c.Backup != "" { // the world is not put back by itself
+		whys = append(whys, i18n.Message{Key: "mods.backup_made", Args: []string{c.Backup}})
+	}
 	var lost []string
 	if err == nil {
-		lost, err = d.putJarsBack(c, &why)
+		lost, err = d.putJarsBack(c, whys)
 	}
 	if errors.Is(err, errCut) || op.ctx.Err() != nil { // the service ends: it goes on at its next start
 		return api.Progress{}, cmp.Or(err, op.ctx.Err())
 	}
-	msgs := []i18n.Message{why}
+	msgs := whys
 	switch {
 	case err != nil:
 		msgs = append(msgs, d.stick(c, err))
@@ -92,14 +96,14 @@ func (d *daemon) noLongerDown() {
 // putJarsBack undoes the moves of c, which failed for why, and forgets it. That it goes back
 // is noted first: the next service would take a change that starts for one to keep. lost are
 // the jars of before that are nowhere.
-func (d *daemon) putJarsBack(c state.Change, why *i18n.Message) (lost []string, err error) {
+func (d *daemon) putJarsBack(c state.Change, why []i18n.Message) (lost []string, err error) {
 	work, before := d.changeWork(c.ID), c.Phase
 	if before != changeRestoring {
 		c.Phase, c.Reason = changeRestoring, nil
 		err := d.state.Update(func(s *state.State) {
 			s.Change = &c
 			if before != changeStuck && why != nil { // else it is noted already
-				s.ModsFailed = &state.ModsFailure{Failure: state.Failure{At: d.o.now().UTC(), Reason: []i18n.Message{*why}}}
+				s.ModsFailed = &state.ModsFailure{Failure: state.Failure{At: d.o.now().UTC(), Reason: slices.Clone(why)}}
 			}
 		})
 		if err != nil {

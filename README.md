@@ -249,10 +249,12 @@ it only shows the plan. Turning off a mod that a change of version turned off on
 off, with no restart.
 
 If Minecraft does not start with the new mods, the ones of before are put back by themselves
-and it starts with them, and `mcsctl mods` says why. When the end of the log names the mods
-to blame, the answer, `mcsctl mods` and `mcsctl status` say them; for those that are on, with
-the `mcsctl mods disable` that turns each one off. Paper starts even if a plugin does not
-load: the change stays, and the answer and `mcsctl status` name the plugin.
+and it starts with them, and `mcsctl mods` says why. The world stays as it is: if a backup
+was made first, the message says how to put it back with `mcsctl backup restore ID`. When
+the end of the log names the mods to blame, the answer, `mcsctl mods` and `mcsctl status` say
+them; for those that are on, with the `mcsctl mods disable` that turns each one off. Paper
+starts even if a plugin does not load: the change stays, and the answer and `mcsctl status`
+name the plugin.
 `mcsctl mods undo` takes back only the mod files of the last changes: not the world nor the
 settings of the mods. It is no longer possible after `mcsctl updates apply`, a change of
 version or a restore.

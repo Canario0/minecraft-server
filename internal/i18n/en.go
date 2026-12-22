@@ -1217,6 +1217,7 @@ var en = map[string]string{
 	"mods.downloading":            "Downloading the new mods",
 	"mods.done":                   "The changes to mods are in place",
 	"mods.backed_up.done":         "The changes to mods are in place. The backup from before is %s",
+	"mods.backup_made":            "the world stays as it is; to go back to the one of before the change: mcsctl backup restore %s",
 	"mods.put_back":               "the mods are back as they were before the change",
 	"mods.lost":                   "the mods are back, but these files are nowhere: %s",
 	"mods.stays_stopped":          "Minecraft stays stopped; look at mcsctl logs, fix it and start it with: mcsctl start",

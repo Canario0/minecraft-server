@@ -1015,3 +1015,28 @@ func TestNotStoppedForMods(t *testing.T) {
 		wantKey(t, notStopped(kind, errors.New("x")), want)
 	}
 }
+
+// A failed start that had a backup first names it, and how to put it back, wherever the failure is told.
+func TestFailedModsNameTheirBackup(t *testing.T) {
+	t.Parallel()
+	_, r := failingMods(t, "crash-early", true, true)
+	yes := true
+	_, err := r.applyMods(api.ApplyModsRequest{Backup: &yes})
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.put_back", "supervisor.crashed_starting", "mods.stays_stopped")
+	var id string
+	if items := r.backups().Page.Items; len(items) == 1 {
+		id = items[0].ID
+	}
+	named := func(msgs []i18n.Message) bool {
+		return slices.ContainsFunc(msgs, func(m i18n.Message) bool { return m.Key == "mods.backup_made" && slices.Equal(m.Args, []string{id}) })
+	}
+	if id == "" || !named(api.Messages(err)) || !named(r.listed().LastFailure.Reason) {
+		t.Errorf("backup %q, answer %v, failure %+v", id, err, r.listed().LastFailure)
+	}
+	st := r.status()
+	if !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
+		return w.Key == "mods.down" && strings.Contains(w.Args[0], "mods.backup_made") && strings.Contains(w.Args[0], id)
+	}) {
+		t.Errorf("status %+v", st.Warnings)
+	}
+}
