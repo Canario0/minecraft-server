@@ -302,8 +302,8 @@ func TestRevertRefused(t *testing.T) {
 	}
 }
 
-// Another apply, a restore, an update, a change of version or a new setup end the way back,
-// and its jars go.
+// Another apply, a restore, an update, a change of version or a new setup end the way back
+// and the last failure of mods, and its jars go.
 func TestNoRevertAfter(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
@@ -340,9 +340,15 @@ func TestNoRevertAfter(t *testing.T) {
 			_, err := r.applyMods(api.ApplyModsRequest{})
 			must(t, err)
 			first := m.state().Get().ModsBefore.ID
+			must(t, r.d.state.Update(func(s *state.State) { // of a later change, that went back
+				s.ModsFailed = &state.ModsFailure{Failure: state.Failure{At: published, Reason: []i18n.Message{{Key: "update.failed"}}}}
+			}))
 			must(t, tt.then(m, r))
 			eventually(t, "it is settled", func() bool { return m.state().Get().Change == nil && r.status().Operation == nil })
 			st := m.state().Get()
+			if st.ModsFailed != nil || r.listed().LastFailure != nil {
+				t.Errorf("the failure stays: %+v", st.ModsFailed)
+			}
 			for _, w := range m.works() {
 				if filepath.Base(w) == "change-"+first {
 					t.Errorf("left %s", w)

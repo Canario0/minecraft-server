@@ -32,12 +32,12 @@ type KnownMod struct {
 	Needs   []string `json:"needs,omitempty"`  // the installed projects that it requires
 }
 
-// MaxPending is how many changes to mods may be applied together.
-const MaxPending = 100
+// MaxChanges is how many changes to mods may be applied together.
+const MaxChanges = 100
 
-// PendingChange is a change to a mod that is asked for: File and SHA512 are the jar as the
+// ModChange is a change to a mod that is asked for: File and SHA512 are the jar as the
 // list of mods showed it, and Action a mods.Action.
-type PendingChange struct {
+type ModChange struct {
 	Action  string `json:"action"`
 	Project string `json:"project,omitempty"` // empty if Modrinth is not known to have it
 	File    string `json:"file"`
@@ -145,10 +145,10 @@ type Change struct {
 
 	// The rest is only of a change to mods, whose way back is its moves and not a backup.
 
-	Moves   []Move          `json:"moves,omitempty"`   // all, noted before the first
-	Applied []PendingChange `json:"applied,omitempty"` // those that it carries out
-	Reverts string          `json:"reverts,omitempty"` // the ID of the changes that it takes back, as ModsBefore
-	Ran     bool            `json:"ran,omitempty"`     // Minecraft ran before
+	Moves   []Move      `json:"moves,omitempty"`   // all, noted before the first
+	Applied []ModChange `json:"applied,omitempty"` // those that it carries out
+	Reverts string      `json:"reverts,omitempty"` // the ID of the changes that it takes back, as ModsBefore
+	Ran     bool        `json:"ran,omitempty"`     // Minecraft ran before
 }
 
 // NoteFailed remembers that the combination c failed, as the newest.

@@ -173,7 +173,7 @@ type fakeBackend struct {
 	// Mods: the list, the changes that plans were asked for, the plans, and what applying and
 	// undoing do instead of noting the request; a check and the versions by file.
 	modList      api.Mods
-	planned      [][]state.PendingChange
+	planned      [][]state.ModChange
 	modsPlan     func() api.ModsPlan
 	revertPlan   func() api.ModsPlan
 	modsApplying []api.ApplyModsRequest
@@ -278,7 +278,7 @@ func (b *fakeBackend) DeletePlan(context.Context) (api.DeletePlan, error) {
 	return b.deletePlan, b.do("delete plan")
 }
 func (b *fakeBackend) Mods() (api.Mods, error) { return b.modList, b.do("mods") }
-func (b *fakeBackend) ModsPlan(_ context.Context, changes []state.PendingChange) (api.ModsPlan, error) {
+func (b *fakeBackend) ModsPlan(_ context.Context, changes []state.ModChange) (api.ModsPlan, error) {
 	b.planned = append(b.planned, changes)
 	if b.modsPlan != nil {
 		return b.modsPlan(), b.do("mods plan")

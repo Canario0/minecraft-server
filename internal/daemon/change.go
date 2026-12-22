@@ -51,7 +51,7 @@ type changeJob struct {
 	// The rest is only of opMods, which has no backup to go back to.
 
 	noBackup bool
-	applied  []state.PendingChange
+	applied  []state.ModChange
 	kept     map[string]mods.Meta    // by SHA-512: the new jars that are here already
 	same     func(news string) error // api.ErrPlanChanged if the plan would now be another, with the new jars in news
 	undoes   *state.ModsBefore       // the changes that it takes back, in place of applied
@@ -561,8 +561,12 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		s.Updates.ByChange = slices.Clone(s.Change.ByChange)
 		if c.Kind == opMods {
 			former = modsApplied(s)
-		} else if s.ModsBefore != nil { // the jars of before are of another version
-			former, s.ModsBefore, s.NoUndo = s.ModsBefore.ID, nil, c.Kind
+		} else {
+			// The last failure of mods was of jars that are not there any more.
+			s.ModsFailed = nil
+			if s.ModsBefore != nil { // the jars of before are of another version
+				former, s.ModsBefore, s.NoUndo = s.ModsBefore.ID, nil, c.Kind
+			}
 		}
 		s.Record(e)
 		if op != nil {

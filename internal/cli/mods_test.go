@@ -107,7 +107,7 @@ func TestModsListFits(t *testing.T) {
 	for _, lang := range []string{"en", "es"} {
 		t.Setenv("LC_ALL", lang)
 		_, out, _ := call("mods")
-		if row(out, "A Very Long") == "" || !strings.Contains(out, "↓ mc1.21.5") {
+		if r := row(out, "A Very Long"); !strings.Contains(r, "16.3") || !strings.Contains(r, "↓ …17.0") {
 			t.Errorf("%s: %q", lang, out)
 		}
 		for l := range strings.Lines(out) {
@@ -132,12 +132,16 @@ func TestModsListAsJSON(t *testing.T) {
 // Without a look for updates, or with only a check of one mod, it says so.
 func TestModsListLook(t *testing.T) {
 	b := modding()
-	b.modList.Checked = time.Time{}
+	b.modList.Checked, b.modList.SomeChecked = time.Time{}, true
 	serve(t, place(t), b)
 	if _, out, _ := call("mods"); !strings.Contains(out, "Only some mods were checked for updates. Check all: mcsctl updates check") {
 		t.Errorf("one checked: %q", out)
 	}
-	b.modList.Installed[0].Update = nil
+	b.modList.Installed[0].Update, b.modList.SomeChecked = nil, true
+	if _, out, _ := call("mods"); !strings.Contains(out, "Only some mods were checked for updates") {
+		t.Errorf("one checked, with nothing newer: %q", out)
+	}
+	b.modList.SomeChecked = false
 	if _, out, _ := call("mods"); !strings.Contains(out, "Never looked for updates. Look now: mcsctl updates check") {
 		t.Errorf("none checked: %q", out)
 	}
@@ -163,7 +167,7 @@ func TestModsChange(t *testing.T) {
 	b.modsPlan = planned
 	serve(t, place(t), b)
 	code, out, errOut := call("mods", "disable", "LITHIUM", "own.JAR", "--yes")
-	want := []state.PendingChange{{Action: "disable", File: "lithium.jar", SHA512: "l1"}, {Action: "disable", File: "own.jar", SHA512: "o1"}}
+	want := []state.ModChange{{Action: "disable", File: "lithium.jar", SHA512: "l1"}, {Action: "disable", File: "own.jar", SHA512: "o1"}}
 	if code != 0 || len(b.planned) != 1 || !slices.Equal(b.planned[0], want) || len(b.modsApplying) != 1 || !slices.Equal(b.modsApplying[0].Changes, want) {
 		t.Fatalf("%d %q %q %+v %+v", code, out, errOut, b.planned, b.modsApplying)
 	}
@@ -171,7 +175,7 @@ func TestModsChange(t *testing.T) {
 		t.Errorf("%q", out)
 	}
 	b.planned = nil
-	if call("mods", "update", "easyauth", "--yes"); len(b.planned) != 1 || b.planned[0][0] != (state.PendingChange{Action: "update", File: "easyauth.jar.disabled", SHA512: "e1"}) {
+	if call("mods", "update", "easyauth", "--yes"); len(b.planned) != 1 || b.planned[0][0] != (state.ModChange{Action: "update", File: "easyauth.jar.disabled", SHA512: "e1"}) {
 		t.Errorf("by id: %+v", b.planned)
 	}
 	b.planned = nil
@@ -204,7 +208,7 @@ func TestModsChange(t *testing.T) {
 func planned() api.ModsPlan {
 	return api.ModsPlan{
 		ID: "first", Loader: "fabric", Game: "26.3",
-		Pending: []state.PendingChange{
+		Changes: []state.ModChange{
 			{Action: "disable", File: "lithium.jar", SHA512: "l1", Name: "Lithium"},
 			{Action: "remove", File: "blocks.jar", SHA512: "b1", Name: "Blocks"},
 		},
@@ -222,7 +226,7 @@ func planned() api.ModsPlan {
 		Broken:    []api.ModConflict{{Name: "A", With: "B"}},
 		Missing:   []api.ModConflict{{Name: "C", With: "D"}},
 		MayHave:   []string{"big.jar"},
-		Done:      []state.PendingChange{{Action: "enable", File: "old.jar", Name: "Old"}},
+		Done:      []state.ModChange{{Action: "enable", File: "old.jar", Name: "Old"}},
 		Offline:   true, Backup: true,
 		Players: &api.Players{Online: 2, Max: 20},
 	}
@@ -288,7 +292,7 @@ func TestModsApplyRefused(t *testing.T) {
 	b := modding()
 	b.modsPlan = func() api.ModsPlan {
 		p := planned()
-		p.Stale = []api.StaleChange{{PendingChange: state.PendingChange{Action: "update", File: "gone.jar", Name: "Gone"}, Why: "gone"}}
+		p.Stale = []api.StaleChange{{ModChange: state.ModChange{Action: "update", File: "gone.jar", Name: "Gone"}, Why: "gone"}}
 		p.Problems = []i18n.Message{msg("mods.stale", "Gone"), full}
 		p.Free = free
 		p.NoBackup = api.BackupPlan{Problems: []i18n.Message{msg("mods.stale", "Gone")}}
@@ -421,6 +425,10 @@ func TestModsCheck(t *testing.T) {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in\n%s", w, out)
 		}
+	}
+	t.Setenv("LC_ALL", "es")
+	if _, out, _ := call("mods", "check", "lithium"); !strings.Contains(out, "  actualízalo con: mcsctl mods update lithium.jar") {
+		t.Errorf("%s", out)
 	}
 }
 

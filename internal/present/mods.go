@@ -21,7 +21,7 @@ func Action(p *i18n.Printer, action string) string {
 }
 
 // Change says a change asked for.
-func Change(p *i18n.Printer, c state.PendingChange) string { return Action(p, c.Action) + " " + c.Name }
+func Change(p *i18n.Printer, c state.ModChange) string { return Action(p, c.Action) + " " + c.Name }
 
 // ModsPlanLines say what applying or undoing changes to mods would do, but for the jars that
 // stay off and wait for another mod, and what it warns of.
@@ -49,7 +49,7 @@ func ModsPlanLines(p *i18n.Printer, plan api.ModsPlan) (lines, warnings []string
 		lines = append(lines, p.T("cli.mods_as_asked", Change(p, c)))
 	}
 	for _, s := range plan.Stale {
-		warnings = append(warnings, p.T("cli.mods_stale", Change(p, s.PendingChange), Why(p, s.Why, s.Needs)))
+		warnings = append(warnings, p.T("cli.mods_stale", Change(p, s.ModChange), Why(p, s.Why, s.Needs)))
 	}
 	if len(plan.Lost) > 0 {
 		warnings = append(warnings, p.T("cli.mods_lost", strings.Join(plan.Lost, ", ")))

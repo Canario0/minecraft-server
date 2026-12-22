@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -40,7 +39,7 @@ func (r *running) mod(file string) api.Mod {
 // mark adds a change to those the test sends.
 func (r *running) mark(action mods.Action, file string) {
 	r.t.Helper()
-	r.asked = append(r.asked, state.PendingChange{Action: string(action), File: file, SHA512: r.mod(file).SHA512})
+	r.asked = append(r.asked, state.ModChange{Action: string(action), File: file, SHA512: r.mod(file).SHA512})
 }
 
 func (r *running) modsPlan() api.ModsPlan {
@@ -132,23 +131,30 @@ func TestModsPlanTakesTheList(t *testing.T) {
 	r.mark(mods.ActionDisable, "lithium.jar")
 	r.mark(mods.ActionEnable, "own.jar") // as it is
 	p := r.modsPlan()
-	want := []state.PendingChange{
+	want := []state.ModChange{
 		{Action: "disable", Project: "gvQqBUqZ", File: "lithium.jar", SHA512: r.mod("lithium.jar").SHA512, Name: "Lithium"},
 		{Action: "enable", File: "own.jar", SHA512: r.mod("own.jar").SHA512, Name: "own"},
 	}
-	if !reflect.DeepEqual(p.Pending, want) || !reflect.DeepEqual(p.Done, want[1:]) || len(p.Off) != 1 || p.Off[0].File != "lithium.jar" || len(p.Problems) != 0 {
+	if !reflect.DeepEqual(p.Changes, want) || !reflect.DeepEqual(p.Done, want[1:]) || len(p.Off) != 1 || p.Off[0].File != "lithium.jar" || len(p.Problems) != 0 {
 		t.Errorf("%s", jsonText(p))
 	}
-	plan := func(changes ...state.PendingChange) error { _, err := r.ModsPlan(t.Context(), changes); return err }
-	wantKey(t, plan(state.PendingChange{Action: "install", File: "own.jar"}), "mods.unknown_action")
-	many := make([]state.PendingChange, state.MaxPending+1)
+	plan := func(changes ...state.ModChange) error { _, err := r.ModsPlan(t.Context(), changes); return err }
+	wantKey(t, plan(state.ModChange{Action: "install", File: "own.jar"}), "mods.unknown_action")
+	many := make([]state.ModChange, state.MaxChanges+1)
 	for i := range many {
-		many[i] = state.PendingChange{Action: "disable", File: strconv.Itoa(i) + ".jar"}
+		many[i] = state.ModChange{Action: "disable", File: "own.jar", SHA512: r.mod("own.jar").SHA512}
 	}
 	wantKey(t, plan(many...), "mods.too_many")
-	must(t, plan(many[:state.MaxPending]...))
-	if gone, err := r.ModsPlan(t.Context(), many[:1]); err != nil || len(gone.Stale) != 1 || gone.Stale[0].Why != "gone" {
-		t.Errorf("gone: %s %v", jsonText(gone), err)
+	if p, err := r.ModsPlan(t.Context(), many[:state.MaxChanges]); err != nil || len(p.Problems) != 1 || !slices.Equal(p.Problems[0].Args, []string{"own", "own.jar"}) {
+		t.Errorf("the same change again: %s %v", jsonText(p), err) // the file once
+	}
+	for _, file := range []string{"0.jar", "/etc/passwd", "../../server.properties", ""} {
+		wantKey(t, plan(state.ModChange{Action: "remove", File: file, SHA512: "x"}), "mods.gone")
+	}
+	// The project of a change is what the service knows of its jar, never what is sent.
+	own := state.ModChange{Action: "remove", Project: "gvQqBUqZ", File: "own.jar", SHA512: r.mod("own.jar").SHA512}
+	if p, err := r.ModsPlan(t.Context(), []state.ModChange{own}); err != nil || p.Changes[0].Project != "" || len(p.Removed) != 1 || p.Removed[0].File != "own.jar" {
+		t.Errorf("another project: %s %v", jsonText(p), err)
 	}
 	if got := m.mods(); !slices.Equal(got, files) {
 		t.Errorf("the folder has %q, want %q", got, files)
@@ -185,13 +191,14 @@ func TestKeepOffWithoutARestart(t *testing.T) {
 	if len(p.Problems) != 0 || len(p.Done) != 1 || len(p.Notes) != 1 || p.Notes[0].Key != "mods.kept_off" || !slices.Equal(p.Notes[0].Args, []string{"off.jar"}) {
 		t.Fatalf("%s", jsonText(p))
 	}
-	files := m.mods()
-	ps, err := r.applyMods(api.ApplyModsRequest{})
+	files, yes := m.mods(), true
+	r.d.o.freeSpace = func(string) (uint64, uint64, error) { return 0, 100 << 30, nil } // nor a backup, nor its room
+	ps, err := r.applyMods(api.ApplyModsRequest{Backup: &yes})
 	must(t, err)
 	if got := r.d.state.Get().Updates.ByChange; !slices.Equal(got, []string{"other.jar"}) {
 		t.Errorf("by change %q", got)
 	}
-	if len(ps) != 1 || ps[0].Step.Key != "mods.kept_off" || r.status().Phase != "stopped" || r.listed().Undo || !slices.Equal(m.mods(), files) {
+	if len(ps) != 1 || ps[0].Step.Key != "mods.kept_off" || r.status().Phase != "stopped" || r.listed().Undo || !slices.Equal(m.mods(), files) || len(r.backups().Page.Items) != 0 {
 		t.Errorf("progress %s, files %q", steps(ps), m.mods())
 	}
 	r.mark(mods.ActionDisable, "off.jar.disabled")
@@ -204,18 +211,18 @@ func TestMayComeBack(t *testing.T) {
 	jars := []mods.Jar{{File: "a.jar", SHA512: "a1"}, {File: "a-old.jar.disabled", Disabled: true, SHA512: "a0"}, {File: "b.jar.disabled", Disabled: true, SHA512: "b"}}
 	known := map[string]state.KnownMod{"a1": {Project: "A"}, "a0": {Project: "A"}}
 	list := []string{"a-old.jar", "b.jar"}
-	for want, pending := range map[string]state.PendingChange{
+	for want, pending := range map[string]state.ModChange{
 		"b.jar":           {Action: "disable", File: "a.jar", SHA512: "a1"}, // every copy
 		"a-old.jar":       {Action: "disable", File: "b.jar.disabled", SHA512: "b"},
 		"a-old.jar b.jar": {Action: "disable", File: "c.jar", SHA512: "c"},
 	} {
-		if got := strings.Join(mayComeBack(list, []state.PendingChange{pending}, jars, known), " "); got != want {
+		if got := strings.Join(mayComeBack(list, []state.ModChange{pending}, jars, known), " "); got != want {
 			t.Errorf("%+v: %q, want %q", pending, got, want)
 		}
 	}
 }
 
-// A change sent for a jar that the last look did not see loses nothing of the mod.
+// A change for a jar that the last look did not see takes its mod from Modrinth.
 func TestPlanKeepsTheProject(t *testing.T) {
 	t.Parallel()
 	_, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
@@ -225,8 +232,8 @@ func TestPlanKeepsTheProject(t *testing.T) {
 	must(t, err)
 	r.asked = nil
 	must(t, r.d.state.Update(func(s *state.State) { s.Updates.Known = nil })) // as before the next look
-	r.asked = []state.PendingChange{{Action: "remove", Project: "gvQqBUqZ", File: "LiTh0002.jar", SHA512: r.mod("LiTh0002.jar").SHA512}}
-	if p := r.modsPlan().Pending; len(p) != 1 || p[0].Project != "gvQqBUqZ" {
+	r.mark(mods.ActionRemove, "LiTh0002.jar")
+	if p := r.modsPlan().Changes; len(p) != 1 || p[0].Project != "gvQqBUqZ" || p[0].Name != "Lithium" {
 		t.Errorf("%+v", p)
 	}
 }
@@ -239,9 +246,9 @@ func TestChangeOfANameThatIsNotText(t *testing.T) {
 	must(t, err)
 	var listed []api.Mod
 	must(t, json.Unmarshal(data, &listed))
-	_, err = asked([]state.PendingChange{{Action: "disable", File: listed[0].File, SHA512: "x"}}, jars, nil)
+	_, err = asked([]state.ModChange{{Action: "disable", File: listed[0].File, SHA512: "x"}}, jars, nil)
 	wantKey(t, err, "mods.bad_name")
-	if got, err := asked([]state.PendingChange{{Action: "disable", File: listed[1].File, SHA512: "y"}}, jars, nil); err != nil || len(got) != 1 {
+	if got, err := asked([]state.ModChange{{Action: "disable", File: listed[1].File, SHA512: "y"}}, jars, nil); err != nil || len(got) != 1 {
 		t.Errorf("%+v, %v", got, err)
 	}
 }
@@ -353,7 +360,7 @@ func TestVanillaHasNoMods(t *testing.T) {
 	r := m.boot()
 	ctx := t.Context()
 	_, list := r.Mods(ctx)
-	_, plan := r.ModsPlan(ctx, []state.PendingChange{{Action: "disable", File: "a.jar"}})
+	_, plan := r.ModsPlan(ctx, []state.ModChange{{Action: "disable", File: "a.jar"}})
 	_, check := r.CheckMod(ctx, "a.jar")
 	_, versions := r.ModVersions(ctx, "a.jar")
 	for _, err := range []error{list, plan, check, versions} {
@@ -394,10 +401,10 @@ func TestModsPlan(t *testing.T) {
 	r.mark(mods.ActionRemove, "blocks.jar")
 	r.mark(mods.ActionEnable, "off.jar.disabled")
 	p = r.modsPlan()
-	if len(p.ID) != 64 || len(p.Pending) != 4 {
-		t.Errorf("ID %q, pending %+v", p.ID, p.Pending)
+	if len(p.ID) != 64 || len(p.Changes) != 4 {
+		t.Errorf("ID %q, pending %+v", p.ID, p.Changes)
 	}
-	p.ID, p.Pending = "", nil
+	p.ID, p.Changes = "", nil
 	want := api.ModsPlan{
 		Loader: "fabric", Game: "26.3",
 		Updates: []state.ModUpdate{
@@ -427,15 +434,17 @@ func TestModsPlanStaleAndDone(t *testing.T) {
 	r.mark(mods.ActionDisable, "lithium.jar")
 	m.renameMod("lithium.jar", "lithium.jar.disabled")
 	p := r.modsPlan()
-	if len(p.Done) != 1 || p.Done[0].Name != "lithium" || len(p.Problems) != 0 {
+	if len(p.Done) != 1 || p.Done[0].Name != "Lithium" || len(p.Problems) != 0 {
 		t.Errorf("one is done: %s", jsonText(p))
 	}
-	must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "own.jar")))
+	m.addMods(map[string][]byte{"own.jar": modrinthtest.FabricJar("own", "2")})
 	p = r.modsPlan()
-	if len(p.Stale) != 1 || p.Stale[0].File != "own.jar" || p.Stale[0].Why != "gone" ||
-		!slices.Equal(problemKeys(p.Problems), []string{"mods.stale"}) {
-		t.Errorf("one is gone: %s", jsonText(p))
+	if len(p.Stale) != 1 || p.Stale[0].File != "own.jar" || !slices.Equal(problemKeys(p.Problems), []string{"mods.stale"}) {
+		t.Errorf("one changed: %s", jsonText(p))
 	}
+	must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "own.jar")))
+	_, err := r.ModsPlan(t.Context(), r.asked)
+	wantKey(t, err, "mods.gone")
 	r.asked = r.asked[1:]
 	if p = r.modsPlan(); !slices.Equal(problemKeys(p.Problems), []string{"mods.nothing"}) {
 		t.Errorf("all is done: %s", jsonText(p))

@@ -933,7 +933,7 @@ func (b *fakeBackend) Mods() (Mods, error) {
 	return b.mods, nil
 }
 
-func (b *fakeBackend) ModsPlan(_ context.Context, changes []state.PendingChange) (ModsPlan, error) {
+func (b *fakeBackend) ModsPlan(_ context.Context, changes []state.ModChange) (ModsPlan, error) {
 	b.called("mods plan %+v", changes)
 	if b.act != nil {
 		return ModsPlan{}, b.act("mods plan")
@@ -1027,7 +1027,7 @@ func TestApplyModsRoute(t *testing.T) {
 			var steps []string
 			on := func(p Progress) { steps = append(steps, p.Step.Key) }
 			no := false
-			changes := []state.PendingChange{{Action: "disable", File: "a.jar", SHA512: "f0"}}
+			changes := []state.ModChange{{Action: "disable", File: "a.jar", SHA512: "f0"}}
 			for _, r := range []ApplyModsRequest{{ID: "m-1", Plan: "p", Now: true, Changes: changes}, {Plan: "p", Backup: &no}} {
 				if err := apply(t.Context(), r, on); err != nil {
 					t.Fatal(err)
@@ -1058,7 +1058,7 @@ func TestApplyModsRoute(t *testing.T) {
 
 func TestModsRoutes(t *testing.T) {
 	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
-	change := state.PendingChange{Action: "update", Project: "p", File: "a.jar", SHA512: "f0", Name: "A"}
+	change := state.ModChange{Action: "update", Project: "p", File: "a.jar", SHA512: "f0", Name: "A"}
 	step := state.ModUpdate{File: "a.jar", Project: "p", Name: "A", From: "1", To: "2"}
 	b := &fakeBackend{
 		mods: Mods{
@@ -1070,11 +1070,11 @@ func TestModsRoutes(t *testing.T) {
 			},
 		},
 		modsPlan: ModsPlan{
-			ID: "id", Loader: "fabric", Game: "26.3", Pending: []state.PendingChange{change}, Updates: []state.ModUpdate{step},
+			ID: "id", Loader: "fabric", Game: "26.3", Changes: []state.ModChange{change}, Updates: []state.ModUpdate{step},
 			Off: []state.Jar{{File: "c.jar", Name: "C", Why: "asked"}}, Enabled: []ModOn{{File: "d.jar.disabled", Name: "D", NeededBy: "A"}},
 			Removed: []state.Jar{{File: "e.jar"}}, Waiting: []state.Jar{{File: "f.jar"}}, Unchecked: []state.Jar{{File: "g.jar"}},
 			Lost: []string{"C"}, Copies: []string{"A"}, Broken: []ModConflict{{Name: "A", With: "B", Certain: true}}, Missing: []ModConflict{{Name: "A", With: "x"}},
-			MayHave: []string{"h.jar"}, Stale: []StaleChange{{PendingChange: change, Why: "gone", Needs: "Z"}}, Done: []state.PendingChange{change},
+			MayHave: []string{"h.jar"}, Stale: []StaleChange{{ModChange: change, Why: "gone", Needs: "Z"}}, Done: []state.ModChange{change},
 			Cut: true, Backup: true, Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
 			Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}, Free: &FreeOffer{IDs: []string{"x"}, Bytes: 7},
 			NoBackup: BackupPlan{Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}}, Unsaved: []SetAside{{Dir: "/srv/a-old"}},
@@ -1087,13 +1087,13 @@ func TestModsRoutes(t *testing.T) {
 		t.Fatalf("got %+v, %v\nwant %+v", got, err, b.mods)
 	}
 	for _, plan := range []func(context.Context) (ModsPlan, error){
-		func(ctx context.Context) (ModsPlan, error) { return c.ModsPlan(ctx, []state.PendingChange{change}) }, c.RevertPlan,
+		func(ctx context.Context) (ModsPlan, error) { return c.ModsPlan(ctx, []state.ModChange{change}) }, c.RevertPlan,
 	} {
 		if got, err := plan(t.Context()); err != nil || !reflect.DeepEqual(got, b.modsPlan) {
 			t.Fatalf("got %+v, %v\nwant %+v", got, err, b.modsPlan)
 		}
 	}
-	want := []string{"mods", fmt.Sprintf("mods plan %+v", []state.PendingChange{change}), "revert plan"}
+	want := []string{"mods", fmt.Sprintf("mods plan %+v", []state.ModChange{change}), "revert plan"}
 	if got := b.seen(); !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}

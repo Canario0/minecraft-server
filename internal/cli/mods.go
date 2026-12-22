@@ -19,7 +19,7 @@ import (
 // Widths of the name and the versions in the list of mods, for 80 columns.
 const (
 	nameWidth    = 22
-	versionWidth = 12
+	versionWidth = 11
 )
 
 func (a *app) mods() *cobra.Command {
@@ -89,7 +89,7 @@ func (a *app) showMods(m api.Mods) {
 func (a *app) modRows(m api.Mods) {
 	cells := make([][5]string, len(m.Installed))
 	var width [4]int
-	byChange, checked := false, false
+	byChange := false
 	for n, mod := range m.Installed {
 		name := mod.Name
 		if mod.Copy {
@@ -102,17 +102,16 @@ func (a *app) modRows(m api.Mods) {
 		if mod.ByChange {
 			on, byChange = on+"*", true
 		}
-		update := ""
+		version, update := i18n.Clip(logs.Sanitize(mod.Version), versionWidth), ""
 		if u := mod.Update; u != nil {
 			arrow := "→ "
 			if u.Older {
 				arrow = "↓ " // a lower number; mcsctl updates says it
 			}
-			update, checked = arrow+i18n.Clip(logs.Sanitize(u.To), versionWidth), true
+			from, to := logs.Sanitize(mod.Version), logs.Sanitize(u.To)
+			version, update = differing(from, to, versionWidth), arrow+differing(to, from, versionWidth)
 		}
-		cells[n] = [5]string{
-			i18n.Clip(logs.Sanitize(name), nameWidth), i18n.Clip(logs.Sanitize(mod.Version), versionWidth), on, a.source(mod), update,
-		}
+		cells[n] = [5]string{i18n.Clip(logs.Sanitize(name), nameWidth), version, on, a.source(mod), update}
 		for c := range width {
 			width[c] = max(width[c], ansi.StringWidth(cells[n][c]))
 		}
@@ -130,11 +129,33 @@ func (a *app) modRows(m api.Mods) {
 	switch {
 	case !m.Checked.IsZero():
 		a.line(a.text.T("cli.updates_checked", when(m.Checked)))
-	case checked: // a check of one mod before any look
+	case m.SomeChecked:
 		a.say("cli.mods_some_checked")
 	default:
 		a.say("cli.updates_never")
 	}
+}
+
+// differing is version in width columns, from the part where it begins to differ from other.
+func differing(version, other string, width int) string {
+	r, o := []rune(version), []rune(other)
+	if len(r) <= width {
+		return version
+	}
+	same := 0
+	for same < min(len(r), len(o)) && r[same] == o[same] {
+		same++
+	}
+	for i := same - 1; i > 0; i-- {
+		if strings.ContainsRune("-+._", r[i]) {
+			r = append([]rune("…"), r[i+1:]...)
+			break
+		}
+	}
+	if len(r) > width {
+		r = append(r[:width-1], '…')
+	}
+	return string(r)
 }
 
 // source says where a jar is from.
@@ -250,11 +271,11 @@ func (a *app) modsChange(action string, offer func(api.Mod) bool) *cobra.Command
 			if err != nil {
 				return err
 			}
-			changes := make([]state.PendingChange, len(picked))
+			changes := make([]state.ModChange, len(picked))
 			for i, j := range picked {
-				changes[i] = state.PendingChange{Action: action, File: j.File, SHA512: j.SHA512}
+				changes[i] = state.ModChange{Action: action, File: j.File, SHA512: j.SHA512}
 			}
-			return a.applyMods(ctx, f, changes)
+			return a.applyMods(ctx, f, changes, false)
 		},
 	}
 	f.flags(a, cmd)
@@ -312,7 +333,7 @@ func (a *app) showCheck(c api.ModCheck) {
 		for _, j := range c.Off {
 			a.line("! " + present.OffLine(a.text, j))
 		}
-		a.line("  " + a.text.T("cli.mods_mark_update", shellWord(c.File)))
+		a.line("  " + a.text.T("cli.mods_update_hint", shellWord(c.File)))
 	case c.Why != "":
 		a.line(c.Name + ": " + present.Why(a.text, c.Why, c.Needs))
 	default:
@@ -389,22 +410,21 @@ func (a *app) modsUndo() *cobra.Command {
 	var f applying
 	cmd := &cobra.Command{
 		Use: "undo", Short: a.text.T("cli.mods_undo"), Long: a.text.T("cli.mods_undo_long"), Args: noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.applyMods(cmd.Context(), f, nil) },
+		RunE: func(cmd *cobra.Command, _ []string) error { return a.applyMods(cmd.Context(), f, nil, true) },
 	}
 	f.flags(a, cmd)
 	return cmd
 }
 
-// applyMods shows what applying changes, or undoing the last ones if there are none, would
-// do, gets the agreement of the person and does it, again while it is not what was shown any
-// more.
-func (a *app) applyMods(ctx context.Context, f applying, changes []state.PendingChange) error {
+// applyMods shows what applying changes, or undoing the last ones if undo, would do, gets the
+// agreement of the person and does it, again while it is not what was shown any more.
+func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChange, undo bool) error {
 	if f.first && f.none {
 		return fail("cli.mods_backup_both")
 	}
 	plan := func(c *api.Client) (api.ModsPlan, error) { return c.ModsPlan(ctx, changes) }
 	apply, ask := (*api.Client).ApplyMods, "cli.mods_ask"
-	if changes == nil {
+	if undo {
 		plan = func(c *api.Client) (api.ModsPlan, error) { return c.RevertPlan(ctx) }
 		apply, ask = (*api.Client).RevertMods, "cli.mods_undo_ask"
 	}

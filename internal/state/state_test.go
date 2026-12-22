@@ -379,7 +379,7 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 			Backup: "b", Phase: "starting", Combination: "c", Log: LogMark{Inode: 7, MTime: 9},
 			Auto: true, Reason: []i18n.Message{{Key: "k"}}, ByChange: []string{"f.jar"},
 			Moves:   []Move{{From: "mods/a.jar", To: "old/a.jar", SHA512: "f0", Mark: LogMark{Inode: 7, MTime: 9}}},
-			Applied: []PendingChange{{Action: "remove", Project: "p", File: "a.jar", SHA512: "f0", Name: "A"}}, Reverts: "0", Ran: true,
+			Applied: []ModChange{{Action: "remove", Project: "p", File: "a.jar", SHA512: "f0", Name: "A"}}, Reverts: "0", Ran: true,
 		},
 		ModsFailed: &ModsFailure{Failure: Failure{At: at, Reason: []i18n.Message{{Key: "k"}}}, Down: true},
 		ModsBefore: &ModsBefore{ID: "1", User: "ana", At: at, Names: "A", Moves: []Move{{From: "a"}}},
@@ -437,7 +437,7 @@ func TestCloneCopiesUpdates(t *testing.T) {
 			Known:    map[string]KnownMod{"f0": {Name: "A", Needs: []string{"q"}}},
 		}
 		st.Change = &Change{ID: "1", Phase: "starting", Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}},
-			Moves: []Move{{From: "a.jar"}}, Applied: []PendingChange{{File: "a.jar"}}}
+			Moves: []Move{{From: "a.jar"}}, Applied: []ModChange{{File: "a.jar"}}}
 		st.ModsFailed = &ModsFailure{Failure: Failure{Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}}}, Down: true}
 		st.ModsBefore = &ModsBefore{ID: "1", Moves: []Move{{From: "a.jar"}}}
 	}

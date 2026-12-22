@@ -1236,7 +1236,7 @@ var es = map[string]string{
 	"cli.mods_no_match":           "ningún mod ni plugin se llama %s; míralos con: mcsctl mods",
 	"cli.mods_many":               "%s puede ser más de uno: %s; usa el nombre del fichero",
 	"cli.mods_with":               "con: %s",
-	"cli.mods_mark_update":        "actualízala con: mcsctl mods update %s",
+	"cli.mods_update_hint":        "actualízalo con: mcsctl mods update %s",
 	"cli.mods_newest":             "%s: tiene la versión más nueva",
 	"cli.mods_beta":               "(versión de prueba)",
 	"cli.mods_more":               "Modrinth tiene versiones también para juegos más antiguos",
@@ -1277,6 +1277,6 @@ var es = map[string]string{
 	"cli.why.unknown_action":      "un cambio de otra versión de mcsctl",
 	"cli.mods_change_long":        "NOMBRE es el nombre de un mod, su identificador o su fichero, en mayúsculas o\nminúsculas. Enseña lo que cambiaría, pregunta y lo aplica con un solo reinicio.\nSi Minecraft no arranca, vuelven solos los mods de antes. Antes se hace un\nbackup si un mod que se va añade bloques u objetos; --backup-first y\n--no-backup eligen.",
 	"cli.room_hint":               "Faltan %s. Borra backups con mcsctl backup delete, o desde el panel",
-	"backup.automatic_no_space":   "El último backup automático no tuvo sitio: faltan %s en %s. Borra backups con mcsctl backup delete, o desde el panel.",
+	"backup.automatic_no_space":   "El último backup automático no tuvo sitio: faltan %s en %s. Borra backups con mcsctl backup delete, o desde el panel; mcsctl lo vuelve a intentar antes de una hora.",
 	"mods.kept_off":               "Se quedan desactivados, y ningún cambio de versión del juego los vuelve a activar: %s",
 }

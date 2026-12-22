@@ -53,7 +53,7 @@ func (d *daemon) Mods() (api.Mods, error) {
 	noUndo := d.whyNoRevert(st, l.AddonsDir(), jars)
 	return api.Mods{
 		LastFailure: failure, Loader: m.Loader, Game: m.GameVersion, Installed: installedMods(jars, st.Updates), Cut: cut,
-		Checked: st.Updates.Checked, Undo: noUndo == nil, NoUndo: api.Messages(noUndo),
+		Checked: st.Updates.Checked, SomeChecked: st.Updates.Checked.IsZero() && st.Updates.Found != nil, Undo: noUndo == nil, NoUndo: api.Messages(noUndo),
 	}, nil
 }
 
@@ -128,8 +128,8 @@ func offByChange(s state.State) []string {
 // mayComeBack is list, jars that a change of the game turned off, without the mods that
 // the changes asked for are of, whatever it is and on whatever copy, as their owner decides
 // now: a plan turns on none but these.
-func mayComeBack(list []string, pending []state.PendingChange, jars []mods.Jar, known map[string]state.KnownMod) []string {
-	for _, c := range pending {
+func mayComeBack(list []string, changes []state.ModChange, jars []mods.Jar, known map[string]state.KnownMod) []string {
+	for _, c := range changes {
 		j, ok := mods.Find(jars, c.File, c.SHA512)
 		if !ok {
 			j = mods.Jar{File: c.File, SHA512: c.SHA512, Disabled: strings.HasSuffix(c.File, ".disabled")}

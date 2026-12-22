@@ -33,7 +33,7 @@ type modsJob struct {
 
 // ModsPlan asks Modrinth for what changes need; without any it asks nothing. If Modrinth does
 // not answer, mods can still be turned off or deleted.
-func (d *daemon) ModsPlan(ctx context.Context, changes []state.PendingChange) (api.ModsPlan, error) {
+func (d *daemon) ModsPlan(ctx context.Context, changes []state.ModChange) (api.ModsPlan, error) {
 	if _, _, err := d.moddable(); err != nil {
 		return api.ModsPlan{}, err
 	}
@@ -44,11 +44,11 @@ func (d *daemon) ModsPlan(ctx context.Context, changes []state.PendingChange) (a
 	if err != nil {
 		return api.ModsPlan{}, err
 	}
-	return d.shown(ctx, job, len(job.plan.Pending) == 0), nil
+	return d.shown(ctx, job, len(job.plan.Changes) == 0 || job.mods.Empty()), nil
 }
 
 // shown is the plan of job as a person agrees to it: with what blocks it with a backup first
-// and without, unless it has nothing to do.
+// and without, unless it moves nothing.
 func (d *daemon) shown(ctx context.Context, job modsJob, nothing bool) api.ModsPlan {
 	plan := job.plan
 	if nothing {
@@ -71,7 +71,7 @@ func (d *daemon) shown(ctx context.Context, job modsJob, nothing bool) api.ModsP
 }
 
 // planMods works out what changes do, whoever else changes the server.
-func (d *daemon) planMods(ctx context.Context, changes []state.PendingChange) (job modsJob, err error) {
+func (d *daemon) planMods(ctx context.Context, changes []state.ModChange) (job modsJob, err error) {
 	m, l, err := d.moddable()
 	if err != nil {
 		return job, err
@@ -90,7 +90,7 @@ func (d *daemon) planMods(ctx context.Context, changes []state.PendingChange) (j
 	if err != nil {
 		return job, err
 	}
-	job.applied, job.base.Pending = pending, pending
+	job.applied, job.base.Changes = pending, pending
 	ins, err := d.modInputs(ctx, m, job.jars, []string{m.GameVersion}, m.Unstable)
 	switch {
 	case err == nil:
@@ -103,7 +103,13 @@ func (d *daemon) planMods(ctx context.Context, changes []state.PendingChange) (j
 		}
 		job.in, job.base.Offline = knownInput(m, job.jars, d.state.Get().Updates.Known), true
 	}
-	job.in.Wants, job.known = wantsOf(pending), knownMods(job.in)
+	job.known = knownMods(job.in)
+	for i, c := range pending {
+		if j, ok := mods.Find(job.jars, c.File, c.SHA512); ok && job.known[j.SHA512].Project != "" {
+			pending[i].Name, pending[i].Project = job.known[j.SHA512].Name, job.known[j.SHA512].Project
+		}
+	}
+	job.in.Wants = wantsOf(pending)
 	job.in.ByChange = mayComeBack(job.in.ByChange, pending, job.jars, job.known)
 	d.buildMods(&job, d.saidBefore())
 	job.problems = append(d.unfinished(), modProblems(job.plan, job.in, job.mods, len(job.keepOff) > 0)...)
@@ -144,24 +150,25 @@ func (d *daemon) keptOff(job modsJob) (bases []string) {
 
 // asked is changes as a plan takes them, with the name and the project of their jars, or why
 // they cannot be asked for.
-func asked(changes []state.PendingChange, jars []mods.Jar, known map[string]state.KnownMod) ([]state.PendingChange, error) {
-	if len(changes) > state.MaxPending {
-		return nil, api.Fail(http.StatusBadRequest, "mods.too_many", strconv.Itoa(state.MaxPending))
+func asked(changes []state.ModChange, jars []mods.Jar, known map[string]state.KnownMod) ([]state.ModChange, error) {
+	if len(changes) > state.MaxChanges {
+		return nil, api.Fail(http.StatusBadRequest, "mods.too_many", strconv.Itoa(state.MaxChanges))
 	}
 	all := []mods.Action{mods.ActionEnable, mods.ActionDisable, mods.ActionRemove, mods.ActionUpdate}
-	out := make([]state.PendingChange, 0, len(changes))
+	out := make([]state.ModChange, 0, len(changes))
 	for _, c := range changes {
 		if !slices.Contains(all, mods.Action(c.Action)) {
 			return nil, api.Fail(http.StatusBadRequest, "mods.unknown_action", logs.Sanitize(c.Action))
 		}
 		j, ok := mods.Find(jars, c.File, c.SHA512)
 		if !ok {
-			if _, err := jarNamed(jars, c.File); api.First(err).Key == "mods.bad_name" {
+			named, err := jarNamed(jars, c.File)
+			if err != nil {
 				return nil, err
 			}
-			j = mods.Jar{File: c.File}
+			j = mods.Jar{File: named.File} // another content now: the plan says so
 		}
-		c.Name, c.Project = cmp.Or(known[c.SHA512].Name, j.Label()), cmp.Or(known[c.SHA512].Project, c.Project)
+		c.Name, c.Project = cmp.Or(known[j.SHA512].Name, j.Label()), known[j.SHA512].Project
 		out = append(out, c)
 	}
 	return out, nil
@@ -181,11 +188,11 @@ func (d *daemon) placesFree(job changeJob) error {
 	return nil
 }
 
-// withoutModrinth is why pending cannot be planned after the failure err of Modrinth, or nil
+// withoutModrinth is why changes cannot be planned after the failure err of Modrinth, or nil
 // if none of it needs new files.
-func withoutModrinth(pending []state.PendingChange, err error) error {
+func withoutModrinth(changes []state.ModChange, err error) error {
 	var need []string
-	for _, p := range pending {
+	for _, p := range changes {
 		if a := mods.Action(p.Action); a != mods.ActionDisable && a != mods.ActionRemove {
 			need = append(need, p.Name)
 		}
@@ -197,9 +204,9 @@ func withoutModrinth(pending []state.PendingChange, err error) error {
 		i18n.Message{Key: "mods.need_modrinth", Args: []string{strings.Join(need, ", ")}})}
 }
 
-func wantsOf(pending []state.PendingChange) []mods.Want {
+func wantsOf(changes []state.ModChange) []mods.Want {
 	var wants []mods.Want
-	for _, p := range pending {
+	for _, p := range changes {
 		wants = append(wants, mods.Want{Action: mods.Action(p.Action), Project: p.Project, File: p.File, SHA512: p.SHA512})
 	}
 	return wants
@@ -214,14 +221,14 @@ func tell(plan *api.ModsPlan, in mods.Input, built mods.Plan) {
 	for _, on := range built.Enabled {
 		plan.Enabled = append(plan.Enabled, api.ModOn{File: on.File, Name: on.Name, NeededBy: on.NeededBy})
 	}
-	change := func(w mods.Want) state.PendingChange {
-		i := slices.IndexFunc(plan.Pending, func(p state.PendingChange) bool {
+	change := func(w mods.Want) state.ModChange {
+		i := slices.IndexFunc(plan.Changes, func(p state.ModChange) bool {
 			return p.Action == string(w.Action) && p.File == w.File && p.SHA512 == w.SHA512
 		})
-		return plan.Pending[i] // every one of the plan is one of these
+		return plan.Changes[i] // every one of the plan is one of these
 	}
 	for _, w := range built.Stale {
-		plan.Stale = append(plan.Stale, api.StaleChange{PendingChange: change(w), Why: string(w.Reason), Needs: w.Needs})
+		plan.Stale = append(plan.Stale, api.StaleChange{ModChange: change(w), Why: string(w.Reason), Needs: w.Needs})
 	}
 	for _, w := range built.Done {
 		plan.Done = append(plan.Done, change(w))
@@ -243,20 +250,24 @@ func modProblems(plan api.ModsPlan, in mods.Input, built mods.Plan, keepsOff boo
 		problems = append(problems, api.Fail(http.StatusConflict, key, args...))
 	}
 	// Two changes of one jar, or of one project: only the last is planned.
-	files, names := map[string][]string{}, map[string]string{}
+	files, names, count := map[string][]string{}, map[string]string{}, map[string]int{}
 	var projects []string
-	for _, p := range plan.Pending {
+	for _, p := range plan.Changes {
 		project := cmp.Or(in.Installed[p.SHA512].Project, p.Project, "file "+strings.TrimSuffix(p.File, ".disabled"))
 		if files[project] == nil {
 			projects = append(projects, project)
 		}
-		files[project], names[project] = append(files[project], p.File), p.Name
+		if !slices.Contains(files[project], p.File) {
+			files[project] = append(files[project], p.File)
+		}
+		names[project] = p.Name
+		count[project]++
 		if name := in.Names[project]; name != "" {
 			names[project] = name
 		}
 	}
 	for _, project := range projects {
-		if len(files[project]) > 1 {
+		if count[project] > 1 {
 			add("mods.two_changes", names[project], strings.Join(files[project], ", "))
 		}
 	}
@@ -307,7 +318,7 @@ func (d *daemon) modsRoom(ctx context.Context, downloads int64, first bool) (bef
 }
 
 // unnamed is changes without the names and projects that a look may find later.
-func unnamed(changes []state.PendingChange) []state.PendingChange {
+func unnamed(changes []state.ModChange) []state.ModChange {
 	changes = slices.Clone(changes)
 	for i := range changes {
 		changes[i].Name, changes[i].Project = "", ""
@@ -319,7 +330,7 @@ func unnamed(changes []state.PendingChange) []state.PendingChange {
 // it was made with.
 func modsPlanID(plan api.ModsPlan, jars []mods.Jar, updates []mods.Update) string {
 	plan.ID, plan.Players, plan.Problems, plan.Free, plan.NoBackup = "", nil, nil, nil, api.BackupPlan{}
-	plan.Pending, plan.Done, plan.Stale = unnamed(plan.Pending), unnamed(plan.Done), slices.Clone(plan.Stale)
+	plan.Changes, plan.Done, plan.Stale = unnamed(plan.Changes), unnamed(plan.Done), slices.Clone(plan.Stale)
 	for i := range plan.Stale {
 		plan.Stale[i].Name, plan.Stale[i].Project = "", ""
 	}

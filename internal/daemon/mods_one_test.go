@@ -23,6 +23,19 @@ func shaOf(jar []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
+// A check of one mod before any look is said as such, whatever it found.
+func TestOneCheckedIsListed(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withUpdates(t, lithium1, easyauth1)
+	if r.listed().SomeChecked {
+		t.Error("before any check")
+	}
+	r.checkMod("lithium.jar")
+	if l := r.listed(); !l.SomeChecked || !l.Checked.IsZero() {
+		t.Errorf("%+v", l)
+	}
+}
+
 func (r *running) checkMod(file string) api.ModCheck {
 	r.t.Helper()
 	c, err := r.CheckMod(r.t.Context(), file)

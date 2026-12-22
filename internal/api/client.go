@@ -283,7 +283,7 @@ func (c *Client) Mods(ctx context.Context) (m Mods, err error) {
 }
 
 // ModsPlan is what applying changes would do.
-func (c *Client) ModsPlan(ctx context.Context, changes []state.PendingChange) (p ModsPlan, err error) {
+func (c *Client) ModsPlan(ctx context.Context, changes []state.ModChange) (p ModsPlan, err error) {
 	err = c.mods(ctx, http.MethodPost, "/plan", ModsPlanRequest{Changes: changes}, &p)
 	return p, err
 }

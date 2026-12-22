@@ -110,7 +110,7 @@ func TestApplyMods(t *testing.T) {
 	if len(r.backups().Page.Items) != 0 || st.Change != nil || r.status().Phase != "running" || len(m.downloads()) != 0 {
 		t.Errorf("state %s, left %q", jsonText(st), m.downloads())
 	}
-	if e := st.History[0]; e.Action != opMods || e.User != me(t) || !strings.Contains(e.Detail, "lithium") {
+	if e := st.History[0]; e.Action != opMods || e.User != me(t) || !strings.Contains(e.Detail, "Lithium") {
 		t.Errorf("history %+v", e)
 	}
 	if got := st.Updates.ByChange; !slices.Equal(got, []string{"other.jar"}) {
@@ -718,7 +718,7 @@ func TestApplyModsAlone(t *testing.T) {
 		if step == "change:replacing:1" {
 			defer close(tried)
 			wantKey(t, r.ApplyMods(t.Context(), api.ApplyModsRequest{Plan: "x"}, nil), "daemon.busy_mods", "daemon.busy_until")
-			_, err := r.ModsPlan(t.Context(), []state.PendingChange{{Action: "disable", File: "stays.jar"}})
+			_, err := r.ModsPlan(t.Context(), []state.ModChange{{Action: "disable", File: "stays.jar"}})
 			wantKey(t, err, "daemon.busy_mods", "daemon.busy_until")
 			wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "daemon.busy_mods", "daemon.busy_until")
 			if op := r.status().Operation; op == nil || op.Name != opMods || op.Cancellable {

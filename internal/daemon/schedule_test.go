@@ -1170,9 +1170,9 @@ func TestHotfixMissingIsWhatTheUpgradeTurnsOff(t *testing.T) {
 func TestAutomaticFailedSaysWhatIsMissing(t *testing.T) {
 	t.Parallel()
 	full := i18n.Message{Key: "backup.no_space", Args: []string{"/b", i18n.Size(9 << 30), i18n.Size(1 << 30), i18n.Size(2 << 30)}}
-	for _, lang := range []string{"en", "es"} {
+	for lang, again := range map[string]string{"en": "tries again within the hour", "es": "lo vuelve a intentar antes de una hora"} {
 		text := i18n.New(lang).M(automaticFailed([]i18n.Message{full}))
-		if !strings.Contains(text, "8 GB") || !strings.Contains(text, "/b") || !strings.Contains(text, "mcsctl backup delete") || strings.Contains(text, "\n") {
+		if !strings.Contains(text, "8 GB") || !strings.Contains(text, "/b") || !strings.Contains(text, "mcsctl backup delete") || !strings.Contains(text, again) || strings.Contains(text, "\n") {
 			t.Errorf("%s: %q", lang, text)
 		}
 	}

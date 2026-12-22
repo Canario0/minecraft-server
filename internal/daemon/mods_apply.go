@@ -44,7 +44,7 @@ func (d *daemon) agreedMods(op *operation, r api.ApplyModsRequest) (changeJob, e
 	if err == nil && len(job.problems) == 0 {
 		if job.plan.ID != r.Plan {
 			err = api.ErrPlanChanged
-		} else {
+		} else if !job.mods.Empty() { // else it only keeps mods off: no backup, no room
 			job.noBackup = !job.plan.Backup
 			if r.Backup != nil {
 				job.noBackup = !*r.Backup
@@ -167,7 +167,7 @@ func ownersOff(list []string, job changeJob) []string {
 	return byChange(list, p)
 }
 
-func namesOf(changes []state.PendingChange) string {
+func namesOf(changes []state.ModChange) string {
 	var names []string
 	for _, c := range changes {
 		names = append(names, c.Name)

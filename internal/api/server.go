@@ -109,7 +109,7 @@ type Backend interface {
 	// Mods reads the folder of mods or plugins and asks nobody.
 	Mods() (Mods, error)
 	// ModsPlan says what applying changes would do, and changes nothing.
-	ModsPlan(ctx context.Context, changes []state.PendingChange) (ModsPlan, error)
+	ModsPlan(ctx context.Context, changes []state.ModChange) (ModsPlan, error)
 	// ApplyMods calls on from its own goroutine only and goes on if ctx ends. It fails with
 	// ErrPlanChanged, and nothing touched, if r.Changes would not do what r.Plan said.
 	ApplyMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error
