@@ -106,13 +106,13 @@ func TestStatusNamesTheCulpritOfAFailedChange(t *testing.T) {
 	st := r.until("stopped")
 	en := i18n.New("en")
 	down := slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
-		return w.Key == "mods.down" && strings.Contains(en.M(w), en.M(blamed[0].Message()))
+		return w.Key == "mods.blamed_failed" && strings.Contains(en.M(w), en.M(blamed[0].Message()))
 	})
 	if !slices.Equal(st.Blamed, blamed) || !down {
 		t.Errorf("status %+v %+v", st.Blamed, st.Warnings)
 	}
 	must(t, r.d.state.Update(func(s *state.State) { s.ModsFailed = nil }))
-	if st := r.status(); st.Blamed != nil || hasWarning(st, "mods.down") {
+	if st := r.status(); st.Blamed != nil || hasWarning(st, "mods.blamed_failed") {
 		t.Errorf("once it runs: %+v %+v", st.Blamed, st.Warnings)
 	}
 }

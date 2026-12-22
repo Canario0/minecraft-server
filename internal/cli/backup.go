@@ -122,7 +122,7 @@ func (a *app) perform(ctx context.Context, id, hold string, ask func(*api.Client
 			p.newLine()
 			switch {
 			case s.Warning.Key != "":
-				a.line("! " + a.text.M(s.Warning))
+				a.block("! ", a.text.M(s.Warning))
 			case hold != "" && s.Step.Key == hold:
 				held = s.Step
 			default:
@@ -158,22 +158,35 @@ func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer) error {
 }
 
 // blamedHints says err and, if a start with mods failed, how to turn off those that the log
-// blames and can be.
+// blames and can be, or else what to do, and then the backup of before.
 func (a *app) blamedHints(ctx context.Context, c *api.Client, err error) error {
 	startFailed := func(m i18n.Message) bool {
-		return slices.Contains([]string{"mods.blamed", "mods.stays_stopped", "mods.start_not_stopped"}, m.Key)
+		return slices.Contains([]string{"mods.blamed", "mods.blamed_failed", "mods.stays_stopped", "mods.start_not_stopped"}, m.Key)
 	}
-	if !slices.ContainsFunc(api.Messages(err), startFailed) {
+	msgs := api.Messages(err)
+	if !slices.ContainsFunc(msgs, startFailed) {
 		return err
 	}
 	st, serr := c.Status(ctx)
 	if serr != nil {
 		return err
 	}
-	a.sayErrors(api.Messages(err))
+	backup := func(m i18n.Message) bool { return m.Key == "mods.backup_made" }
+	a.sayErrors(slices.DeleteFunc(slices.Clone(msgs), backup))
+	offered := false
 	for _, b := range st.Blamed {
 		if b.Offer {
 			fmt.Fprintln(a.err, logs.Sanitize(a.disableHint(b)))
+			offered = true
+		}
+	}
+	named := slices.ContainsFunc(msgs, func(m i18n.Message) bool { return m.Key == "mods.blamed_failed" })
+	if named && !offered { // none to disable: the way out that is left
+		a.sayErrors([]i18n.Message{{Key: "mods.stays_stopped"}})
+	}
+	for _, m := range msgs {
+		if backup(m) {
+			fmt.Fprintln(a.err, logs.Sanitize(present.Capital(a.text.M(m))))
 		}
 	}
 	return &exitError{1, nil}
@@ -385,14 +398,15 @@ func (a *app) backupIDs(_ *cobra.Command, args []string, start string) (all []co
 	return all, cobra.ShellCompDirectiveNoFileComp
 }
 
-// agreed reports whether the person agrees, or says why not.
+// agreed reports whether the person agrees, or says why not; a no is said as no error.
 func (a *app) agreed(yes bool, nothing, ask string, args ...any) error {
 	switch {
 	case yes:
 	case !a.terminal():
 		return fail("cli.needs_yes_backup")
 	case !a.confirm(ask, args...):
-		return fail(nothing)
+		fmt.Fprintln(a.err, a.text.T(nothing))
+		return &exitError{1, nil}
 	}
 	return nil
 }

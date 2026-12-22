@@ -43,9 +43,12 @@ func row(out, name string) string {
 
 func TestModsList(t *testing.T) {
 	b := modding()
-	b.modList.LastFailure = &state.Failure{At: madeAt, Reason: []i18n.Message{msg("mods.put_back")}, Blamed: []state.Blamed{
+	blamed := []state.Blamed{
 		{File: "own.jar", Name: "Own", Reason: "missing", Other: "fabric-api", Offer: true},
 		{File: "lithium.jar", Name: "Lithium", Reason: "crashed"},
+	}
+	b.modList.LastFailure = &state.Failure{At: madeAt, Blamed: blamed, Reason: []i18n.Message{
+		msg("mods.blamed_failed", i18n.Embed(blamed[0].Message(), blamed[1].Message())), msg("mods.backup_made", backupID(1)),
 	}}
 	serve(t, place(t), b)
 	code, out, errOut := call("mods")
@@ -71,14 +74,20 @@ func TestModsList(t *testing.T) {
 	for _, w := range []string{
 		"Last look: " + when(madeAt),
 		"* disabled by a change of version",
-		"The last changes to mods failed, " + when(madeAt) + ":\n  the mods are back as they were before the change\n",
-		"  Own needs fabric-api\n    Disable it with: mcsctl mods disable own.jar\n  Lithium failed as it started\n",
+		"The last changes to mods failed, " + when(madeAt) + ":\n" +
+			"  Minecraft did not start with the new mods and stays stopped: Own needs fabric-api; Lithium failed as it started\n" +
+			"    Disable it with: mcsctl mods disable own.jar\n" +
+			"  the world stays as it is; to go back to the one of before the change: mcsctl backup restore " + backupID(1) + "\n",
 	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in\n%s", w, out)
 		}
 	}
-	for _, line := range strings.Split(out, "\n") {
+	if strings.Count(out, "Lithium failed") != 1 {
+		t.Errorf("the culprits more than once:\n%s", out)
+	}
+	table, _, _ := strings.Cut(out, "The last changes")
+	for _, line := range strings.Split(table, "\n") {
 		if len([]rune(line)) > 80 {
 			t.Errorf("longer than 80: %q", line)
 		}
@@ -234,7 +243,7 @@ func TestModsApplyAsks(t *testing.T) {
 	b.modsPlan = planned
 	serve(t, place(t), b)
 	code, out, errOut := typing("n\n", "mods", "disable", "lithium")
-	if code != 1 || len(b.modsApplying) != 0 || !strings.Contains(errOut, "The mods were left as they were") {
+	if code != 1 || len(b.modsApplying) != 0 || errOut != "The mods were left as they were\n" {
 		t.Fatalf("%d %q %q %+v", code, out, errOut, b.modsApplying)
 	}
 	for _, w := range []string{
@@ -342,7 +351,7 @@ func TestModsFailedStartOffersToTurnOff(t *testing.T) {
 			{File: "lithium.jar", Name: "Lithium", Reason: "crashed"},
 			{File: "my mod.jar", Name: "Mine", Reason: "crashed", Offer: true},
 			{File: "-x.jar", Name: "x", Reason: "crashed", Offer: true},
-		}, BlamedNote: msg("mods.blamed_failed", "x")}
+		}, BlamedNote: msg("mods.blamed_start", "x")}
 	}
 	b.applyMods = func(api.ApplyModsRequest, func(api.Progress)) error {
 		return &api.Error{Code: 500, Msgs: []i18n.Message{msg("update.failed"), msg("mods.blamed", "Own failed as it started")}}
@@ -355,7 +364,7 @@ func TestModsFailedStartOffersToTurnOff(t *testing.T) {
 		t.Errorf("%d %q", code, errOut)
 	}
 	_, out, _ := call("status")
-	if !strings.Contains(out, "! Minecraft did not start with the new mods") || !strings.Contains(out, "Disable it with: mcsctl mods disable own.jar") {
+	if !strings.Contains(out, "! Minecraft did not start") || !strings.Contains(out, "Disable it with: mcsctl mods disable own.jar") {
 		t.Errorf("status: %q", out)
 	}
 }
@@ -474,12 +483,10 @@ func TestModsFailureGivesTheCommands(t *testing.T) {
 	b := modding()
 	b.modsPlan = withoutLoss
 	b.status = func() api.Status {
-		return api.Status{Phase: "stopped", Blamed: blamed, BlamedNote: msg("mods.blamed_failed", "Own failed as it started")}
+		return api.Status{Phase: "stopped", Blamed: blamed}
 	}
 	b.applyMods = func(api.ApplyModsRequest, func(api.Progress)) error {
-		return &api.Error{Code: 409, Msgs: []i18n.Message{
-			msg("update.failed", "x"), msg("mods.blamed_failed", "Own failed as it started"), msg("mods.backup_made", id), msg("mods.stays_stopped"),
-		}}
+		return &api.Error{Code: 409, Msgs: []i18n.Message{msg("mods.blamed_failed", "Own failed as it started"), msg("mods.backup_made", id)}}
 	}
 	serve(t, place(t), b)
 	code, _, errOut := call("mods", "update", "lithium", "--yes")
@@ -494,15 +501,85 @@ func TestModsFailureGivesTheCommands(t *testing.T) {
 	if code, _, errOut = call("mods", "update", "lithium", "--yes"); code != 1 || !strings.Contains(errOut, "mcsctl mods disable own.jar") {
 		t.Errorf("not stopped: %d %q", code, errOut)
 	}
-	// A service that did not hear the failed start has no note, but the culprits and the warning.
+	// The status warns once, with the culprits and the backup.
 	b.status = func() api.Status {
-		down := msg("mods.down", i18n.Embed(msg("update.failed", "x"), msg("mods.backup_made", id), blamed[0].Message()))
+		down := msg("mods.blamed_failed", i18n.Embed(blamed[0].Message(), msg("mods.backup_made", id)))
 		return api.Status{Phase: "stopped", Blamed: blamed, Warnings: []i18n.Message{down}}
 	}
 	_, out, _ := call("status")
 	if !strings.Contains(out, "Disable it with: mcsctl mods disable own.jar") || !strings.Contains(out, "mcsctl backup restore "+id) ||
 		strings.Contains(out, "disable lithium.jar") {
 		t.Errorf("status: %q", out)
+	}
+}
+
+// A failed start that blames a mod says it once, with how to disable it and the backup; the
+// answer, the list and the status of the demo, in Spanish.
+func TestModsFailureSaysTheCulpritOnce(t *testing.T) {
+	id := "20261222-154846-KBSIU"
+	roto := state.Blamed{File: "roto-1.0.0.jar", Name: "Roto", Reason: "missing", Other: "Fabric Loader", Versions: "version 99 or later", Offer: true}
+	failed := msg("mods.blamed_failed", i18n.Embed(roto.Message()))
+	b := modding()
+	b.modsPlan = withoutLoss
+	b.status = func() api.Status {
+		return api.Status{Phase: "stopped", Blamed: []state.Blamed{roto}, Warnings: []i18n.Message{
+			msg("mods.blamed_failed", i18n.Embed(roto.Message(), msg("mods.backup_made", id))),
+		}}
+	}
+	b.applyMods = func(api.ApplyModsRequest, func(api.Progress)) error {
+		return &api.Error{Code: 409, Msgs: []i18n.Message{failed, msg("mods.backup_made", id)}}
+	}
+	b.modList.LastFailure = &state.Failure{At: madeAt, Reason: []i18n.Message{failed, msg("mods.backup_made", id)}, Blamed: []state.Blamed{roto}}
+	serve(t, place(t), b)
+	t.Setenv("LC_ALL", "es")
+	culprit := `Minecraft no arrancó con los mods nuevos y se queda parado: Roto necesita Fabric Loader; el log pide: "version 99 or later"`
+	disable, restore := "Desactívalo con: mcsctl mods disable roto-1.0.0.jar", "mcsctl backup restore "+id
+	code, _, errOut := call("mods", "update", "lithium", "--yes")
+	want := "Error: " + culprit + "\n" + disable + "\nEl mundo se queda como está; para volver al de antes del cambio: " + restore + "\n"
+	if code != 1 || !strings.HasSuffix(errOut, want) || strings.Count(errOut, "Error:") != 1 {
+		t.Errorf("apply %d:\n%s", code, errOut)
+	}
+	_, out, _ := call("mods")
+	want = "  " + culprit + "\n    " + disable + "\n  el mundo se queda como está; para volver al de antes del cambio: " + restore + "\n"
+	if !strings.Contains(out, want) || strings.Count(out, "Roto necesita") != 1 {
+		t.Errorf("mods:\n%s", out)
+	}
+	_, out, _ = call("status")
+	want = "! " + culprit + "; el mundo se queda como está; para volver al de antes del cambio: " + restore + "\n  " + disable + "\n"
+	if !strings.Contains(out, want) || strings.Count(out, "Roto necesita") != 1 {
+		t.Errorf("status:\n%s", out)
+	}
+}
+
+// A culprit that cannot be disabled leaves the generic way out: the logs, a fix and a start.
+func TestModsFailureWithoutOfferSaysWhatToDo(t *testing.T) {
+	b := modding()
+	b.modsPlan = withoutLoss
+	b.status = func() api.Status {
+		return api.Status{Phase: "stopped", Blamed: []state.Blamed{{File: "own.jar", Name: "Own", Reason: "crashed"}}}
+	}
+	b.applyMods = func(api.ApplyModsRequest, func(api.Progress)) error {
+		return &api.Error{Code: 409, Msgs: []i18n.Message{msg("mods.blamed_failed", "Own failed as it started"), msg("mods.backup_made", backupID(1))}}
+	}
+	serve(t, place(t), b)
+	code, _, errOut := call("mods", "update", "lithium", "--yes")
+	if code != 1 || !strings.Contains(errOut, "mcsctl logs") || !strings.Contains(errOut, "mcsctl start") || strings.Contains(errOut, "Disable it with") {
+		t.Errorf("%d %q", code, errOut)
+	}
+}
+
+// The end of the log is said one line of it per line, made safe.
+func TestModsLogTailIsSaidLineByLine(t *testing.T) {
+	b := modding()
+	b.modsPlan = withoutLoss
+	b.applyMods = func(_ api.ApplyModsRequest, on func(api.Progress)) error {
+		on(api.Progress{Warning: msg("update.log_tail", "first\x1b[31m line\nsecond line")})
+		return nil
+	}
+	serve(t, place(t), b)
+	_, out, _ := call("mods", "update", "lithium", "--yes")
+	if !strings.Contains(out, "! The last lines of the log of Minecraft:\n  first line\n  second line\n") {
+		t.Errorf("%q", out)
 	}
 }
 

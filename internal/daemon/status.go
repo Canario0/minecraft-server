@@ -31,9 +31,10 @@ func (d *daemon) Status(players bool) api.Status {
 		Warnings: d.warnings(saved), History: saved.History, PlayersAsked: players,
 		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(saved),
 	}
-	st.Blamed, st.BlamedNote = d.blamedNow()
-	if f := saved.ModsFailed; st.Blamed == nil && f != nil && f.Down { // a start that this service did not hear
-		st.Blamed = f.Blamed
+	blamed, note, at := d.blamedNow()
+	st.Blamed, st.BlamedNote = blamed, note
+	if f := saved.ModsFailed; f != nil && f.Down && (st.Blamed == nil || at.Before(f.At)) { // not heard, or before it
+		st.Blamed, st.BlamedNote = f.Blamed, i18n.Message{}
 	}
 	folders := d.foldersNow()
 	if folders.server != nil {
@@ -42,7 +43,11 @@ func (d *daemon) Status(players bool) api.Status {
 	problem, last := d.backupsNow()
 	st.Warnings, st.LastBackup = append(st.Warnings, problem...), last
 	st.Warnings = append(st.Warnings, d.restoreWarnings(snap)...)
-	st.Warnings = append(st.Warnings, d.changeWarnings(saved, snap.Phase, op == nil, st.BlamedNote.Key != "")...)
+	changed := d.changeWarnings(saved, snap.Phase, op == nil, st.Blamed)
+	if slices.ContainsFunc(changed, func(w i18n.Message) bool { return w.Key == "mods.blamed_failed" }) {
+		st.BlamedNote = i18n.Message{} // the warning names them
+	}
+	st.Warnings = append(st.Warnings, changed...)
 	if f := saved.AutomaticFailed; f != nil {
 		st.Warnings = append(st.Warnings, automaticFailed(f.Reason))
 	}

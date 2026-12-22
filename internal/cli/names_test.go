@@ -86,7 +86,9 @@ func TestNamesAreSaid(t *testing.T) {
 	for _, lang := range []string{"en", "es"} {
 		t.Setenv("LC_ALL", lang)
 		for _, args := range [][]string{{"delete"}, {"restore"}, {"restore", "--backup-first"}, {"keep"}} {
-			if _, out, errOut := typing("n\n", slices.Concat([]string{"backup", args[0], id}, args[1:])...); !strings.Contains(out, named) {
+			code, out, errOut := typing("n\n", slices.Concat([]string{"backup", args[0], id}, args[1:])...)
+			refused := args[0] == "keep" || code == 1 && errOut != "" && !strings.Contains(errOut, "Error") // a no is no error
+			if !strings.Contains(out, named) || !refused {
 				t.Errorf("%s %q: %q %q", lang, args, out, errOut)
 			}
 		}

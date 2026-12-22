@@ -39,12 +39,12 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
 	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
 	tail := d.logTail(op.ctx, c, tailLines)
-	if len(tail) > 0 { // once Java has said all
-		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
-	}
 	var blamed []state.Blamed
 	if c.Phase == changeStarting { // of the Java that started with the new files
 		blamed = d.blamed(d.sup.FailedStart())
+	}
+	if len(tail) > 0 && len(blamed) == 0 { // once Java has said all; a culprit says enough
+		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
 	}
 	if c.Kind == opMods && c.Phase == changeStarting {
 		return d.failMods(op, c, failed, blamed, tail, err)
@@ -89,7 +89,7 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 		msgs = append(msgs, i18n.Message{Key: "update.put_back", Args: []string{c.Backup}})
 		msgs = append(msgs, api.Messages(err)...)
 		if len(blamed) > 0 {
-			msgs = append(msgs, i18n.Message{Key: "mods.blamed", Args: []string{blamedText(d.failedChange(blamed, "update.blamed_undone"))}})
+			msgs = append(msgs, i18n.Message{Key: "mods.blamed", Args: []string{blamedText(d.failedChange(blamed, "update.blamed_undone", d.o.now()))}})
 		}
 	}
 	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
@@ -183,9 +183,9 @@ func (d *daemon) stuck(c state.Change) i18n.Message {
 	}}
 }
 
-// changeWarnings say what to do with a change that is stuck, or unnoted; named is whether the
-// status names the culprits of the last start already.
-func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle, named bool) []i18n.Message {
+// changeWarnings say what to do with a change that is stuck, or unnoted, or that left Minecraft
+// stopped: with blamed, the culprits of the last start, or else with the reason of the loader.
+func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool, blamed []state.Blamed) []i18n.Message {
 	if c := d.changeNow(saved); c != nil && c.Phase == changeStuck {
 		if c.Kind == opMods {
 			return []i18n.Message{d.stuckMods(*c)}
@@ -194,12 +194,17 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle,
 	}
 	if f := saved.ModsFailed; f != nil && f.Down && (phase == supervisor.Stopped || phase == supervisor.Failed) {
 		why := slices.DeleteFunc(slices.Clone(d.failureReason(*f)), func(m i18n.Message) bool { return m.Key == "update.log_tail" }) // too long here
-		if !named {
-			for _, b := range f.Blamed {
-				why = append(why, b.Message())
-			}
+		if len(blamed) == 0 {
+			return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(why...)}}}
 		}
-		return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(why...)}}}
+		if len(f.Blamed) > 0 && len(why) > 0 { // its first reason names its own culprits
+			why = why[1:]
+		}
+		named := make([]i18n.Message, len(blamed))
+		for i, b := range blamed {
+			named[i] = b.Message()
+		}
+		return []i18n.Message{{Key: "mods.blamed_failed", Args: []string{i18n.Embed(append(named, why...)...)}}}
 	}
 	if unnoted(saved, phase, idle) != nil {
 		return []i18n.Message{{Key: "update.not_noted", Args: []string{statePath(d.p)}}}

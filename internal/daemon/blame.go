@@ -61,7 +61,7 @@ func blame(found []mcout.Culprit, jars []mods.Jar, known map[string]state.KnownM
 			if !slices.ContainsFunc(list, func(b state.Blamed) bool { return b.File == j.File }) {
 				list = append(list, state.Blamed{
 					File: j.File, SHA512: j.SHA512, Name: modName(known, j), Reason: c.Reason,
-					Other: i18n.Clip(logs.Sanitize(c.Other), maxDetail),
+					Other: i18n.Clip(logs.Sanitize(c.Other), maxDetail), Versions: i18n.Clip(logs.Sanitize(c.Versions), maxDetail),
 				})
 			}
 		}
@@ -78,12 +78,12 @@ func offered(list []state.Blamed, jars []mods.Jar) []state.Blamed {
 	return list
 }
 
-// blamedNow is what the end of the log blamed in the last start that failed, and its note.
-func (d *daemon) blamedNow() ([]state.Blamed, i18n.Message) {
+// blamedNow is what the end of the log blamed in the last start that failed, its note, and when.
+func (d *daemon) blamedNow() ([]state.Blamed, i18n.Message, time.Time) {
 	if b := d.lastBlamed.Load(); b != nil {
-		return b.mods, b.note
+		return b.mods, b.note, b.at
 	}
-	return nil, i18n.Message{}
+	return nil, i18n.Message{}, time.Time{}
 }
 
 // keepBlamed notes list, what the log blamed in a start before at, with the text key; never over
@@ -127,15 +127,15 @@ func (d *daemon) startedBlamed(emit func(api.Progress)) {
 	emit(api.Progress{Warning: warning})
 }
 
-// failedChange keeps list, what the log blamed for the start of a change that failed, with note,
-// and returns it with the offers of the jars that are there now.
-func (d *daemon) failedChange(list []state.Blamed, note string) []state.Blamed {
+// failedChange keeps list, what the log blamed for the start of a change that failed at at, with
+// note, and returns it with the offers of the jars that are there now.
+func (d *daemon) failedChange(list []state.Blamed, note string, at time.Time) []state.Blamed {
 	if _, l, err := d.moddable(); err == nil {
 		if jars, _, err := d.modJars(l); err == nil {
 			list = offered(list, jars)
 		}
 	}
-	d.keepBlamed(d.o.now(), list, note)
+	d.keepBlamed(at, list, note)
 	return list
 }
 

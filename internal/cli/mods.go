@@ -69,16 +69,19 @@ func (a *app) showMods(m api.Mods) {
 	}
 }
 
-// showFailure says why the last changes to mods failed, and how to disable those blamed.
+// showFailure says why the last changes to mods failed, and under the first reason, which names
+// those blamed, how to disable them.
 func (a *app) showFailure(f *state.Failure) {
 	a.line(a.text.T("cli.mods_failed", when(f.At)))
-	for _, r := range f.Reason {
-		a.line("  " + a.text.M(r))
-	}
-	for _, b := range f.Blamed {
-		a.line("  " + a.text.M(b.Message()))
-		if b.Offer {
-			a.line("    " + a.disableHint(b))
+	for i, r := range f.Reason {
+		a.block("  ", a.text.M(r))
+		if i > 0 {
+			continue
+		}
+		for _, b := range f.Blamed {
+			if b.Offer {
+				a.line("    " + a.disableHint(b))
+			}
 		}
 	}
 }

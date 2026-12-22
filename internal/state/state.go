@@ -75,28 +75,39 @@ type Failure struct {
 }
 
 // Blamed is a mod or plugin of the server that the end of the log blamed when Minecraft did
-// not start. Reason is an mcout reason, and Other the mod or version that the log names with it.
+// not start. Reason is an mcout reason, Other the mod or version that the log names with it, and
+// Versions those of Other that the log asks for.
 type Blamed struct {
-	File   string `json:"file"`
-	SHA512 string `json:"sha512,omitempty"`
-	Name   string `json:"name"`
-	Reason string `json:"reason"`
-	Other  string `json:"other,omitempty"`
-	Offer  bool   `json:"offer,omitempty"` // it can be turned off: it is on
+	File     string `json:"file"`
+	SHA512   string `json:"sha512,omitempty"`
+	Name     string `json:"name"`
+	Reason   string `json:"reason"`
+	Other    string `json:"other,omitempty"`
+	Versions string `json:"versions,omitempty"`
+	Offer    bool   `json:"offer,omitempty"` // it can be turned off: it is on
 }
 
 // withOther are the reasons whose text names the other mod or version.
-var withOther = []string{mcout.Needs, mcout.Breaks, mcout.Java}
+var withOther = []string{mcout.Needs, mcout.Version, mcout.Breaks, mcout.Java}
 
-// Message says why b is blamed.
+// Message says why b is blamed. Another version said without one is just needed.
 func (b Blamed) Message() i18n.Message {
-	m := i18n.Message{Key: "mods.blamed." + b.Reason, Args: []string{b.Name}}
+	reason := b.Reason
+	if reason == mcout.Version && (b.Other == "" || b.Versions == "") {
+		reason = mcout.Needs
+	}
+	m := i18n.Message{Key: "mods.blamed." + reason, Args: []string{b.Name}}
 	switch {
-	case !slices.Contains(withOther, b.Reason):
+	case !slices.Contains(withOther, reason):
 	case b.Other == "":
 		m.Key += ".alone"
-	default:
+	case b.Versions == "":
 		m.Args = append(m.Args, b.Other)
+	default:
+		if reason == mcout.Needs {
+			m.Key += ".versions"
+		}
+		m.Args = append(m.Args, b.Other, b.Versions)
 	}
 	return m
 }

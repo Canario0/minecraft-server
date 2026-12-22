@@ -114,7 +114,7 @@ func TestUpdatesApplyAsks(t *testing.T) {
 	b := planning()
 	serve(t, place(t), b)
 	code, out, errOut := typing("n\n", "updates", "apply")
-	if code != 1 || len(b.applying) != 0 || !strings.Contains(errOut, "Nothing was updated") {
+	if code != 1 || len(b.applying) != 0 || errOut != "Nothing was updated\n" {
 		t.Fatalf("%d %q %q %v", code, out, errOut, b.applying)
 	}
 	for _, w := range []string{"Lithium 0.14.0 → 0.15.0", "loader 0.20.1 → 0.20.2", "2 players", "Apply the updates?"} {
