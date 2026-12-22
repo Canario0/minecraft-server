@@ -1040,3 +1040,30 @@ func TestFailedModsNameTheirBackup(t *testing.T) {
 		t.Errorf("status %+v", st.Warnings)
 	}
 }
+
+// An old jar that is nowhere when a start puts back a stuck change is said as when the
+// change failed: Minecraft is not started without it, and the status says why.
+func TestRetryWithoutAJar(t *testing.T) {
+	t.Parallel()
+	m, r := failingMods(t, "crash-early", true, false)
+	taken := filepath.Join(m.p.ServerDir, "mods", "gone.jar")
+	cut := r.d.o.cut
+	r.d.o.cut = func(step string) bool {
+		if step == "change:replaced" {
+			must(t, os.WriteFile(taken, []byte("mine"), 0o644))
+		}
+		return cut(step)
+	}
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.stuck")
+	must(t, os.Remove(taken))
+	must(t, os.Remove(filepath.Join(m.works()[0], "old", "mods", "gone.jar")))
+	wantKey(t, r.Start(t.Context()), "mods.lost", "mods.stays_stopped")
+	if st := r.status(); st.Phase != "stopped" || !hasWarning(st, "mods.down") || hasWarning(st, "mods.stuck") {
+		t.Errorf("status %+v", st)
+	}
+	if f := r.listed().LastFailure; f == nil || !slices.ContainsFunc(f.Reason, func(m i18n.Message) bool { return m.Key == "mods.lost" }) {
+		t.Errorf("failure %+v", f)
+	}
+	must(t, r.Start(t.Context()))
+}

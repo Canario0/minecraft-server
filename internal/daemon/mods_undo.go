@@ -41,7 +41,7 @@ func (d *daemon) undoMods(op *operation, c state.Change, why i18n.Message, err e
 	case err != nil:
 		msgs = append(msgs, d.stick(c, err))
 	case len(lost) > 0:
-		msgs = append(msgs, d.leaveDown(op, i18n.Message{Key: "mods.lost", Args: []string{strings.Join(lost, ", ")}})...)
+		msgs = append(msgs, d.leaveDown(op, lostJars(lost))...)
 	default:
 		msgs = append(msgs, i18n.Message{Key: "mods.put_back"})
 		if !c.Ran {
@@ -71,9 +71,10 @@ func (d *daemon) leaveDown(op *operation, why ...i18n.Message) []i18n.Message {
 		d.log.Printf("cannot leave Minecraft stopped: %s", english(err))
 	}
 	err = d.state.Update(func(s *state.State) {
-		if s.ModsFailed != nil {
-			s.ModsFailed.Down, s.ModsFailed.Reason = true, append(s.ModsFailed.Reason, why...)
+		if s.ModsFailed == nil { // a stuck change that a start puts back
+			s.ModsFailed = &state.ModsFailure{Failure: state.Failure{At: d.o.now().UTC()}}
 		}
+		s.ModsFailed.Down, s.ModsFailed.Reason = true, append(s.ModsFailed.Reason, why...)
 	})
 	if err != nil {
 		d.log.Printf("cannot note why Minecraft stays stopped: %v", err)
@@ -227,8 +228,9 @@ func (d *daemon) changeNow(saved state.State) *state.Change {
 
 // retryMods puts back the jars of a change to mods that failed, before the operation in
 // progress, a start, launches Minecraft. One that could not be noted as stuck, by a service
-// that this one replaced, has the phase in which it failed.
-func (d *daemon) retryMods() error {
+// that this one replaced, has the phase in which it failed. Without a jar of before, Minecraft
+// stays stopped, as when the change failed.
+func (d *daemon) retryMods(op *operation) error {
 	c := d.changeNow(d.state.Get())
 	if c == nil || c.Kind != opMods || d.sup.Snapshot().PID != 0 || c.Phase == changePreparing || c.Phase == changeConfirmed ||
 		c.Phase == changeStarting && doneSince(d.p.ServerDir, c.Log) {
@@ -239,7 +241,11 @@ func (d *daemon) retryMods() error {
 		return &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{d.stick(*c, err)}}
 	}
 	if len(lost) > 0 {
-		d.log.Printf("the mods of before are back, but these are nowhere: %q", lost)
+		return &api.Error{Code: http.StatusConflict, Msgs: d.leaveDown(op, lostJars(lost))}
 	}
 	return nil
+}
+
+func lostJars(lost []string) i18n.Message {
+	return i18n.Message{Key: "mods.lost", Args: []string{strings.Join(lost, ", ")}}
 }
