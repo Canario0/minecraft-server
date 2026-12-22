@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -66,6 +68,13 @@ type Backend interface {
 	ApplyUpdates(context.Context, api.ApplyRequest, func(api.Progress)) error // likewise
 	UpgradePlan(ctx context.Context, version string, unstable bool) (api.ChangePlan, error)
 	Upgrade(context.Context, api.UpgradeRequest, func(api.Progress)) error // likewise
+	Mods(context.Context) (api.Mods, error)
+	ModsPlan(context.Context, []state.ModChange) (api.ModsPlan, error)
+	ApplyMods(context.Context, api.ApplyModsRequest, func(api.Progress)) error // likewise
+	RevertPlan(context.Context) (api.ModsPlan, error)
+	RevertMods(context.Context, api.ApplyModsRequest, func(api.Progress)) error // likewise
+	CheckMod(ctx context.Context, file string) (api.ModCheck, error)
+	ModVersions(ctx context.Context, file string) (api.ModVersions, error)
 }
 
 var _ Backend = (*api.Client)(nil)
@@ -151,6 +160,7 @@ type screen int
 const (
 	summary screen = iota
 	console
+	modsTab // only with a loader that has mods or plugins
 	backupsTab
 	updatesTab
 	settingsTab
@@ -225,6 +235,7 @@ type model struct {
 	settings settingsScreen
 	backups  backupsScreen
 	updates  updatesScreen
+	mods     modsScreen
 	run      *opRun // the last backup, restore, deletion, update or change of version asked for from here
 	deleted  bool   // the server was deleted from here: when the status says so, the onboarding opens
 }
@@ -381,6 +392,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.backups.update(m, msg)
 	case updatesMsg, pickedMsg:
 		return m.updates.update(m, msg)
+	case modsMsg, modsPlanMsg, modCheckMsg, modVersionsMsg:
+		return m.mods.update(m, msg)
 	case plannedMsg:
 		msg.p.got(m, msg)
 		return nil
@@ -436,7 +449,7 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 		m.failures++
 		wait = m.t.retry
 	} else {
-		cmds = append(cmds, m.setStatus(msg.st), m.settings.refresh(m), m.backups.refresh(m), m.updates.refresh(m))
+		cmds = append(cmds, m.setStatus(msg.st), m.settings.refresh(m), m.backups.refresh(m), m.updates.refresh(m), m.mods.refresh(m))
 		if m.busy() {
 			wait = min(wait, m.t.busy)
 		}
@@ -574,6 +587,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.screen == updatesTab {
 		return m.byKey(updatesKeys.action(name))
 	}
+	if m.screen == modsTab {
+		return m.byKey(modsKeys.action(name))
+	}
 	return nil
 }
 
@@ -589,7 +605,7 @@ func keyOf(k tea.KeyPressMsg) tea.KeyPressMsg {
 
 // byKey is do for a key outside the Console. A key that opens it may be part of a word.
 func (m *model) byKey(a action) tea.Cmd {
-	if a == openConsole && m.screen != console {
+	if s, ok := m.numbered(a); ok && s == console && m.screen != console {
 		m.typingTo = m.now().Add(m.t.typing)
 	}
 	return m.do(a)
@@ -630,6 +646,8 @@ func (m *model) escape() (a action, label string) {
 		return leaveButtons, m.p.T("tui.back")
 	case m.screen == backupsTab && m.backups.button != 0:
 		return leaveBackupButtons, m.p.T("tui.back")
+	case m.screen == modsTab && m.mods.button != 0:
+		return leaveModButtons, m.p.T("tui.back")
 	case m.screen == console && c.comp.undoable():
 		return undoCompletion, m.p.T("tui.undo")
 	case m.screen == console && c.filtering:
@@ -667,6 +685,14 @@ func (m *model) do(a action) tea.Cmd {
 		return m.leaveFor(summary)
 	case openConsole:
 		return m.leaveFor(console)
+	case openMods:
+		if m.hasMods() {
+			return m.leaveFor(modsTab)
+		}
+	case numberKey1, numberKey2, numberKey3, numberKey4, numberKey5, numberKey6:
+		if s, ok := m.numbered(a); ok {
+			return m.leaveFor(s)
+		}
 	case openBackups:
 		return m.leaveFor(backupsTab)
 	case openUpdates:
@@ -678,6 +704,8 @@ func (m *model) do(a action) tea.Cmd {
 		return m.backups.do(m, a)
 	case updatesUp, updatesDown, updatesPageUp, updatesPageDn, updatesLeft, updatesRight, updatesEnter, updatesZone, updatesBack:
 		return m.updates.do(m, a)
+	case modUp, modDown, modPageUp, modPageDn, modHome, modEnd, modLeft, modRight, modEnter, modToggle, modsZone, modsBack, leaveModButtons:
+		return m.mods.do(m, a)
 	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting, selectText,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
 		return m.settings.do(m, a)
@@ -690,9 +718,9 @@ func (m *model) do(a action) tea.Cmd {
 	case goToTabs:
 		m.tabbing, m.chosen = true, m.screen
 	case previousTab:
-		m.chosen = max(0, m.chosen-1)
+		m.chosen = m.besideTab(-1)
 	case nextTab:
-		m.chosen = min(m.lastTab(), m.chosen+1)
+		m.chosen = m.besideTab(1)
 	case enterTab:
 		m.release() // in the console it would send what is written there
 		if m.chosen == screens {
@@ -721,7 +749,7 @@ func (m *model) do(a action) tea.Cmd {
 		if m.leaving {
 			return m.leave()
 		}
-		return m.beforeLeaving((*model).leave)
+		return m.beforeLeaving(func(m *model) tea.Cmd { return m.mods.beforeLeaving(m, (*model).leave) })
 	default:
 		return m.console.do(m, a)
 	}
@@ -756,6 +784,10 @@ func (m *model) enter(s screen) tea.Cmd {
 	if s == updatesTab {
 		m.screen = s
 		return m.updates.open(m)
+	}
+	if s == modsTab {
+		m.screen = s
+		return m.mods.open(m)
 	}
 	if m.screen == s {
 		return nil
@@ -816,6 +848,8 @@ func (m *model) base() block {
 			return m.backups.view(m, p.w, p.h)
 		case updatesTab:
 			return m.updates.view(m, p.w, p.h)
+		case modsTab:
+			return m.mods.view(m, p.w, p.h)
 		}
 		return m.summary(p.w, p.h)
 	}
@@ -939,6 +973,8 @@ func (m *model) parts() parts {
 		p.keys = m.look.row(m.backups.hints(m), full)
 	case m.screen == updatesTab:
 		p.keys = m.look.row(m.updates.hints(m), full)
+	case m.screen == modsTab:
+		p.keys = m.look.row(m.mods.hints(m), full)
 	default:
 		p.keys = m.look.row(m.settings.hints(m), full)
 	}
@@ -959,17 +995,25 @@ func (m *model) parts() parts {
 // which is the last of them for the keys.
 func (m *model) top(w int) block {
 	mark, words, style := m.state()
-	// Where it does not all fit, the names of the tabs are cut first, so that the state,
-	// a way to the server, is always there.
-	for _, try := range []struct {
-		cut  int
-		text string
-	}{{0, mark + " " + words + " ▾"}, {3, mark + " " + words + " ▾"}, {1, mark + " " + words + " ▾"}, {-1, mark + " " + words + " ▾"}, {-1, mark + " ▾"}} {
-		b := m.tabs(try.cut)
+	// Where it does not all fit, the tabs come closer and their longest names are cut first,
+	// a letter at a time, so that the state, a way to the server, is always there.
+	full := mark + " " + words + " ▾"
+	type try struct {
+		cut   int // letters taken from the names; -1 leaves only the numbers
+		text  string
+		tight bool
+	}
+	tries := []try{{0, full, false}}
+	for cut := range 50 {
+		tries = append(tries, try{cut, full, true})
+	}
+	for _, try := range append(tries, try{-1, full, false}, try{-1, mark + " ▾", false}) {
+		b := m.tabs(try.cut, try.tight)
 		row := b.rows[0]
 		text := " " + try.text + " "
-		x := w - width(text) - 1
-		if x < width(row)+1 {
+		gap := btoi(!try.tight) // close together, the room of the names parts them
+		x := w - width(text) - gap
+		if x < width(row)+gap {
 			continue
 		}
 		if m.tabbing && m.chosen == screens && m.popup == nil {
@@ -981,7 +1025,7 @@ func (m *model) top(w int) block {
 		b.rows[0] = pad(row, x) + style.Render(text)
 		return b
 	}
-	return m.tabs(1)
+	return m.tabs(50, false)
 }
 
 // lastTab is the last that the arrows reach on the tabs: the state of the server, if it
@@ -995,16 +1039,107 @@ func (m *model) lastTab() screen {
 	return screens - 1
 }
 
+// hasMods is whether the server has mods or plugins: those of Fabric or Paper.
+func (m *model) hasMods() bool {
+	return m.known && m.st.Configured && (m.st.Loader == "fabric" || m.st.Loader == "paper")
+}
+
+// tabList are the tabs, in their order: Mods only where the server has them.
+func (m *model) tabList() []screen {
+	all := []screen{summary, console, modsTab, backupsTab, updatesTab, settingsTab}
+	if !m.hasMods() {
+		all = slices.Delete(all, 2, 3)
+	}
+	return all
+}
+
+// numbered is the tab that a number key opens, if there is one in that place.
+func (m *model) numbered(a action) (screen, bool) {
+	list, i := m.tabList(), int(a-numberKey1)
+	if a < numberKey1 || a > numberKey6 || i >= len(list) {
+		return 0, false
+	}
+	return list[i], true
+}
+
+// tabSpan is the number keys of the tabs that there are, as 1-6.
+func (m *model) tabSpan(k keymap) string {
+	return k.span(numberKey1, numberKey1+action(len(m.tabList())-1))
+}
+
+// besideTab is the tab, or the state of the server after the last, that is by the chosen
+// one: before it if by is -1, after it if 1.
+func (m *model) besideTab(by int) screen {
+	list := m.tabList()
+	if m.lastTab() == screens {
+		list = append(list, screens)
+	}
+	i := max(0, slices.Index(list, m.chosen))
+	return list[min(max(i+by, 0), len(list)-1)]
+}
+
+// tabName is the name of a tab.
+func (m *model) tabName(s screen) string {
+	switch s {
+	case console:
+		return m.p.T("tui.console")
+	case modsTab:
+		return m.modsName()
+	case backupsTab:
+		return m.p.T("tui.backups")
+	case updatesTab:
+		return m.p.T("tui.updates")
+	case settingsTab:
+		return m.p.T("tui.settings")
+	}
+	return m.p.T("tui.summary")
+}
+
 // tabs are the titles of the tabs; with cut above 0, each name cut to that many letters
 // and a dot; below 0, only their numbers, or their first letters where those are text.
-func (m *model) tabs(cut int) block {
+// tight leaves one space less between them.
+// tabNames are the names of the tabs with cut letters taken, one at a time from the
+// longest, which then ends in a dot; none is left with less than one letter.
+func (m *model) tabNames(cut int) []string {
+	var names [][]rune
+	for _, tab := range m.tabList() {
+		names = append(names, []rune(m.tabName(tab)))
+	}
+	for range cut {
+		long := 0
+		for i, n := range names {
+			if len(n) > len(names[long]) {
+				long = i
+			}
+		}
+		n := names[long]
+		if len(n) <= 2 {
+			break
+		}
+		names[long] = append(n[:len(n)-2:len(n)-2], '.') // a letter, and the dot or room for it
+	}
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = string(n)
+	}
+	return out
+}
+
+func (m *model) tabs(cut int, tight bool) block {
+	gap := " "
+	if tight {
+		gap = ""
+	}
 	var b block
 	row, x := "", 0
 	// In the console a number is text, and so it is in a setting that is being written.
-	numbered := m.popup == nil && (m.tabbing || m.screen == summary || m.screen == backupsTab || m.screen == updatesTab || m.screen == settingsTab && m.settings.edit == nil)
-	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console"), m.p.T("tui.backups"), m.p.T("tui.updates"), m.p.T("tui.settings")} {
-		if r := []rune(name); cut > 0 && len(r) > cut+1 || cut < 0 && !numbered {
-			name = string(r[:max(cut, 1)]) + "."
+	numbered := m.popup == nil && (m.tabbing || m.screen == summary || m.screen == modsTab || m.screen == backupsTab || m.screen == updatesTab ||
+		m.screen == settingsTab && m.settings.edit == nil)
+	names := m.tabNames(max(cut, 0))
+	for i, tab := range m.tabList() {
+		name := names[i]
+		if cut < 0 && !numbered {
+			name = string([]rune(name)[:1]) + "."
 		}
 		text, style := " "+name+" ", m.look.dim
 		switch {
@@ -1013,7 +1148,7 @@ func (m *model) tabs(cut int) block {
 		case numbered:
 			text = " " + string(rune('1'+i)) + text
 		}
-		current, chosen := screen(i) == m.screen, m.tabbing && m.popup == nil && screen(i) == m.chosen
+		current, chosen := tab == m.screen, m.tabbing && m.popup == nil && tab == m.chosen
 		switch {
 		case chosen: // the brackets are for when there are no colours
 			text = "[" + text[1:len(text)-1] + "]"
@@ -1024,11 +1159,11 @@ func (m *model) tabs(cut int) block {
 		case current:
 			style = m.look.tab
 		}
-		b.zones = append(b.zones, zone{x0: x, text: text, do: openSummary + action(i)})
-		row += style.Render(text) + " "
-		x += width(text) + 1
+		b.zones = append(b.zones, zone{x0: x, text: text, do: openSummary + action(tab)})
+		row += style.Render(text) + gap
+		x += width(text) + len(gap)
 	}
-	b.add(strings.TrimSuffix(row, " "))
+	b.add(strings.TrimSuffix(row, gap))
 	return b
 }
 
@@ -1054,7 +1189,7 @@ func (m *model) tabHints() []hint {
 		hints = append(hints, hint{key: key, label: m.p.T("tui.scroll"), do: summaryPageDn})
 	}
 	return append(hints,
-		hint{key: tabKeys.span(openSummary, openSettings), label: m.p.T("tui.straight"), do: none},
+		hint{key: m.tabSpan(tabKeys), label: m.p.T("tui.straight"), do: none},
 		everywhereKeys.hint(toggleMouse, m.mouseLabel()),
 		alwaysKeys.hint(quit, m.p.T("tui.quit")),
 	)

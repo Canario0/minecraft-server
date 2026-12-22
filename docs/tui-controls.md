@@ -2,7 +2,7 @@
 
 Every screen has three zones: tabs at the top, content in the middle and, when it needs them, a row of buttons at the bottom. Moving around never changes anything. No key ever does something dangerous by surprise. Keys are written out, and they are the same in every language. Everything works without colour (NO_COLOR) and in a 40x10 window. On a larger terminal a box is at most 90 columns wide, as tall as its content and centred, with the keys at the foot; only the Console takes the whole screen.
 
-The tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings.
+The tabs are 1 Summary, 2 Console, 3 Mods, 4 Backups, 5 Updates and 6 Settings. Mods is Plugins with Paper, and with Vanilla it is not there: then the tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings. A number key opens the tab in that place.
 
 ## Rules
 
@@ -41,17 +41,22 @@ The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C
 Only its buttons take the focus: Check now, Apply…, Change version… and, after an update that lacked room, Delete old backups…. ←→ and Tab go along them, Shift+Tab from the first goes to the tabs, and ↑↓ PgUp PgDn scroll what was found.
 Apply… and Change version… only ask, in a pop-up. Changing the version is chosen from a list, a page at a time, and asks to type the version: no key alone changes it.
 
-## Keys
+## Mods
+
+The list of mods takes the focus, and its buttons under it: Apply and restart… (Apply and start… while Minecraft is stopped), Discard…, Turn off what a failed start named, Undo… and, after a change that lacked room, Delete old backups…. They are always in the same rows, with the changes marked and what they would do over them, so the list never moves when something is marked.
+Space marks the mod with the focus to be turned on or off, and Enter opens its actions: check for an update now, its compatible versions, turn it on or off, update it when a new version is known, and delete it. Marking the opposite of a change takes it out. A click on the mark of a mod is Space; on the rest of its row, Enter.
+Nothing changes until Apply…, which shows the whole plan in a pop-up with who is playing and the backup as a box, as a restore does. Delete and Discard lose something, and leaving the panel with changes not applied asks first: only the panel has them.
+
 
 | Key | Everywhere | Where it differs |
 |---|---|---|
 | ↑ ↓ | Move inside the content | Past the first or last focus, or nothing to focus: scroll. Console: earlier commands. Pop-up: its box, its field and its buttons |
 | ← → | Change the value under focus | Tab bar, button row, pop-up: choose. Text, also the name in a pop-up: cursor |
-| Space | Toggle a box, choose an option, or press a button | Text: a space |
-| Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written. Name in a pop-up: save it, or make the backup |
+| Space | Toggle a box, choose an option, or press a button | Text: a space. Mods: mark the mod to turn on or off |
+| Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written. Name in a pop-up: save it, or make the backup. Mods: the actions of the mod |
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | |
-| 1…5 | Open a tab | Text and Console: text |
+| 1…6 | Open a tab | Text and Console: text |
 | Esc | Undo one step | Pop-up: Cancel. Typed-word field: clears the text first, then closes the pop-up. Onboarding: the step before, from its buttons too |
 | Ctrl+A | Select all that is in a field | Console: the start of the line; in its filter, select all |
 | Ctrl+S | Server menu | Not in the onboarding |
@@ -59,10 +64,10 @@ Apply… and Change version… only ask, in a pop-up. Changing the version is ch
 | Ctrl+E | | Settings: edit server.properties |
 | Ctrl+F / Ctrl+L | | Console: filter / level |
 | PgUp PgDn | Move the focus a page | Past the first or last focus, or nothing to focus: scroll. Console: scroll the log |
-| Home End | | Onboarding: the first and the last, as of the versions. Backups: the newest, and the last that is loaded |
+| Home End | | Onboarding: the first and the last, as of the versions. Backups: the newest, and the last that is loaded. Mods: the first and the last |
 | Ctrl+T | Mouse on/off | |
 | Ctrl+Z | Suspend | |
-| Ctrl+C | Quit (asks first if a draft is unsaved) | Pop-up: nothing |
+| Ctrl+C | Quit (asks first if a draft is unsaved, or changes to mods are not applied) | Pop-up: nothing |
 
 ---
 

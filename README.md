@@ -357,14 +357,14 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 | Space | mark a box, choose an option, or press the button with the focus |
 | Enter | act: press, edit, mark a box, choose and go on |
 | Tab / Shift+Tab | to the next zone / the one before; from anywhere Shift+Tab reaches the tabs |
-| 1, 2, 3, 4 | open a tab, unless something is being written |
+| 1 … 6 | open a tab, unless something is being written: Summary, Console, Mods (Plugins with Paper, none with Vanilla), Backups, Updates, Settings |
 | Ctrl+A | in a field, select all of it: what is typed or pasted then takes its place. In the Console, the start of the line, as in a shell |
 | Esc | one step back; the bar says which. It never changes the tab, quits or discards |
 | PgUp / PgDn | move the focus a page; past the first or the last, or where nothing has the focus, they scroll |
 | Ctrl+S, or the state at the right of the tabs | the server menu |
 | Ctrl+T | free the mouse, to select text as in any terminal, and take it again |
 | Ctrl+Z | suspend, as in any terminal program |
-| Ctrl+C | quit (it asks first if the settings have changes not saved) |
+| Ctrl+C | quit (it asks first if the settings have changes not saved, or the mods changes not applied) |
 
 The bar at the bottom names first the key for what has the focus, and last how to quit. A
 pop-up takes only its own keys, Ctrl+C too, until it is answered; a click does what the
@@ -375,6 +375,11 @@ While something is being done, whoever asked for it (a start, a stop, a restart,
 restore, an update or a deletion), the row above the bar says so on every tab: what it is
 doing, how far it is where that is known, and for how long, as in
 `◓ Restoring · extracting 43 % · 1m 12s`. Its mark turns only while the service answers.
+
+In Mods, Space marks a mod to be turned on or off and Enter opens what can be done with it:
+check for an update, see the compatible versions, update or delete it. Nothing changes until
+Apply…, which shows the whole plan first, as a restore does. The marked changes live only
+in the panel: leaving with some not applied asks first.
 
 In the onboarding the versions are one list, the newest first under the name of each
 series, with the newest stable one chosen. ↓ and PgDn go on into the older ones, which

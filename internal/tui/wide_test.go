@@ -41,10 +41,15 @@ func TestLargeTerminal(t *testing.T) {
 		if len(rows) != size[1] || !strings.Contains(rows[len(rows)-1], "Ctrl+C") {
 			t.Errorf("%v: the keys are not at the foot: %q", size, rows[len(rows)-1])
 		}
-		r.keys("5")
+		r.keys("6")
 		r.until("the settings", func() bool { return r.m.settings.loaded })
 		if x, _, w, _ := box(t, r); w > boxWidth || x != (size[0]-boxWidth)/2 {
 			t.Errorf("%v settings: at %d, %d wide", size, x, w)
+		}
+		r.keys("3")
+		r.until("the mods", func() bool { return r.m.mods.loaded })
+		if x, _, w, _ := box(t, r); w > boxWidth || x != (size[0]-boxWidth)/2 {
+			t.Errorf("%v mods: at %d, %d wide", size, x, w)
 		}
 		r.keys("2")
 		if x, _, w, h := box(t, r); x > 1 || w < size[0]-2 || h < size[1]-6 {

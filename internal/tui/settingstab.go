@@ -969,7 +969,7 @@ func (s *settingsScreen) hints(m *model) []hint {
 	server, quitting := everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	mouse := everywhereKeys.hint(toggleMouse, m.mouseLabel())
 	save := settingsKeys.hint(saveDraft, m.p.T("tui.save"))
-	tabs := hint{key: settingsKeys.span(openSummary, openSettings), label: m.p.T("tui.tabs"), do: goToTabs}
+	tabs := hint{key: m.tabSpan(settingsKeys), label: m.p.T("tui.tabs"), do: goToTabs}
 	if !m.online() { // what is shown is why there are no settings
 		return []hint{tabs, mouse, server, quitting}
 	}

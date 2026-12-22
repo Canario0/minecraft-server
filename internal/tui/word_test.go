@@ -587,7 +587,7 @@ func TestTheTabOffersToFreeSpaceAfterAutomaticFailures(t *testing.T) {
 	r.shows("There is not enough room in", "Delete old backups…")
 	s.withBackups(func(f *backupsFake) { f.free, f.problem = nil, nil })
 	r.leaves()
-	r.keys("3")
+	r.keys("4")
 	r.hides("Delete old backups…")
 }
 

@@ -102,6 +102,9 @@ func (m *model) head(b *block, w int) {
 	if u := st.Updates; u != nil {
 		b.add(pad(m.p.T("tui.updates"), 12) + fit(m.updatesText(*u), w-12))
 	}
+	if m.hasMods() { // from the first status, so that nothing moves when they are read
+		b.add(pad(m.modsName(), 12) + fit(m.modsBrief(), w-12))
+	}
 }
 
 // updatesText is what the last look for updates found, in short.

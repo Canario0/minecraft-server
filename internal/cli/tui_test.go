@@ -207,7 +207,7 @@ func TestConsole(t *testing.T) {
 	s.shows("Fabric 26.3")
 	io.WriteString(s.keys, "\x03")
 	s.ends(0)
-	if want := []string{"command say hi"}; !slices.Equal(b.calls, want) {
+	if want := []string{"mods", "command say hi"}; !slices.Equal(b.calls, want) { // the mods are read for the summary
 		t.Errorf("got %q", b.calls)
 	}
 	for _, args := range [][]string{{"console", "now"}, {"console", "--fast"}} {

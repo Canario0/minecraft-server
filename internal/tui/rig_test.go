@@ -59,6 +59,7 @@ type service struct {
 	backups *backupsFake   // see backups_test.go
 	words   *wordsFake     // see word_test.go
 	ups     *updatesFake   // see below
+	mods    *modsFake      // see mods_test.go
 	// What the onboarding is told: see newSetupService. Each can be nil.
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
 	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options

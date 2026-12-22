@@ -9,12 +9,20 @@ import (
 type action int
 
 const (
-	none action = iota
-	openSummary
+	none        action = iota
+	openSummary        // these open each tab, in the order of the screens
 	openConsole
+	openMods
 	openBackups
 	openUpdates
 	openSettings
+	// The number keys open the tab in that place, which depends on whether there is Mods.
+	numberKey1
+	numberKey2
+	numberKey3
+	numberKey4
+	numberKey5
+	numberKey6
 	askStart
 	openMenu // of the server
 	goToTabs
@@ -92,6 +100,23 @@ const (
 	updatesZone   // Tab: along the buttons
 	updatesBack   // Shift+Tab: along the buttons back, and from the first to the tabs
 	updateButton  // with a click: which one is the button of its zone
+	// In the mods.
+	modUp           // the mod before
+	modDown         // the mod after
+	modPageUp       // a page of mods before
+	modPageDn       // a page of mods after
+	modHome         // the first
+	modEnd          // the last
+	modLeft         // on the buttons, the one at the left
+	modRight        // on the buttons, the one at the right
+	modEnter        // open the actions of a mod, or press a button
+	modToggle       // mark the mod to turn on or off, or press a button
+	modsZone        // Tab: from the list to the buttons, and along them
+	modsBack        // Shift+Tab: along the buttons back to the list, and from it to the tabs
+	leaveModButtons // back to the mod that the focus came from
+	pickMod         // with a click: which one is the button of its zone
+	markMod         // with a click on its mark: which one is the button of its zone
+	modButton       // with a click: which one is the button of its zone
 	// The text of the summary, which has nothing that takes the focus.
 	summaryUp
 	summaryDown
@@ -164,11 +189,12 @@ var (
 		{"down", "↓", summaryDown},
 		{"pgup", "PgUp", summaryPageUp},
 		{"pgdown", "PgDn", summaryPageDn},
-		{"1", "1", openSummary},
-		{"2", "2", openConsole},
-		{"3", "3", openBackups},
-		{"4", "4", openUpdates},
-		{"5", "5", openSettings},
+		{"1", "1", numberKey1},
+		{"2", "2", numberKey2},
+		{"3", "3", numberKey3},
+		{"4", "4", numberKey4},
+		{"5", "5", numberKey5},
+		{"6", "6", numberKey6},
 	}
 	// The rest of the keys of the console are text: it is a shell, the one exception.
 	// Tab completes and the arrows go through the commands sent, as in bash. The log only
@@ -191,11 +217,12 @@ var (
 	// and no letter does anything. The arrows stay among the settings, and only Tab goes
 	// to the buttons of the draft.
 	settingsKeys = keymap{
-		{"1", "1", openSummary},
-		{"2", "2", openConsole},
-		{"3", "3", openBackups},
-		{"4", "4", openUpdates},
-		{"5", "5", openSettings},
+		{"1", "1", numberKey1},
+		{"2", "2", numberKey2},
+		{"3", "3", numberKey3},
+		{"4", "4", numberKey4},
+		{"5", "5", numberKey5},
+		{"6", "6", numberKey6},
 		{"up", "↑", settingUp},
 		{"down", "↓", settingDown},
 		{"pgup", "PgUp", settingPageUp},
@@ -220,11 +247,12 @@ var (
 	// The keys of the backups, while no pop-up is open. None changes anything: what does
 	// is asked in a pop-up, with the focus on what undoes it.
 	backupsKeys = keymap{
-		{"1", "1", openSummary},
-		{"2", "2", openConsole},
-		{"3", "3", openBackups},
-		{"4", "4", openUpdates},
-		{"5", "5", openSettings},
+		{"1", "1", numberKey1},
+		{"2", "2", numberKey2},
+		{"3", "3", numberKey3},
+		{"4", "4", numberKey4},
+		{"5", "5", numberKey5},
+		{"6", "6", numberKey6},
 		{"up", "↑", backupUp},
 		{"down", "↓", backupDown},
 		{"pgup", "PgUp", backupPageUp},
@@ -243,11 +271,12 @@ var (
 	// is asked in a pop-up. Only the buttons take the focus; the arrows up and down move
 	// the text.
 	updatesKeys = keymap{
-		{"1", "1", openSummary},
-		{"2", "2", openConsole},
-		{"3", "3", openBackups},
-		{"4", "4", openUpdates},
-		{"5", "5", openSettings},
+		{"1", "1", numberKey1},
+		{"2", "2", numberKey2},
+		{"3", "3", numberKey3},
+		{"4", "4", numberKey4},
+		{"5", "5", numberKey5},
+		{"6", "6", numberKey6},
 		{"up", "↑", updatesUp},
 		{"down", "↓", updatesDown},
 		{"pgup", "PgUp", updatesPageUp},
@@ -258,6 +287,29 @@ var (
 		{"space", "Space", updatesEnter},
 		{"tab", "Tab", updatesZone},
 		{"shift+tab", "Shift+Tab", updatesBack},
+	}
+
+	// The keys of the mods, while no pop-up is open. Space and Enter only mark changes, which
+	// are applied in a pop-up.
+	modsKeys = keymap{
+		{"1", "1", numberKey1},
+		{"2", "2", numberKey2},
+		{"3", "3", numberKey3},
+		{"4", "4", numberKey4},
+		{"5", "5", numberKey5},
+		{"6", "6", numberKey6},
+		{"up", "↑", modUp},
+		{"down", "↓", modDown},
+		{"pgup", "PgUp", modPageUp},
+		{"pgdown", "PgDn", modPageDn},
+		{"home", "Home", modHome},
+		{"end", "End", modEnd},
+		{"left", "←", modLeft},
+		{"right", "→", modRight},
+		{"enter", "Enter", modEnter},
+		{"space", "Space", modToggle},
+		{"tab", "Tab", modsZone},
+		{"shift+tab", "Shift+Tab", modsBack},
 	}
 
 	// The keys of the onboarding. What is not here is text, if a field takes it. No
