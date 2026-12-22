@@ -116,7 +116,7 @@ func (p *planning) again(m *model) tea.Cmd {
 }
 
 func (p *planning) ask(m *model) tea.Cmd {
-	b, limit := m.b, backupCall
+	b, backups, limit := m.b, m.backups.service, backupCall
 	if p.change != nil || p.mods != nil {
 		limit = changeCall
 	}
@@ -130,10 +130,10 @@ func (p *planning) ask(m *model) tea.Cmd {
 			return plannedMsg{p: p, change: plan, err: err}
 		}
 		if p.id == "" {
-			plan, err := b.DeletePlan(ctx)
+			plan, err := backups.DeletePlan(ctx)
 			return plannedMsg{p: p, remove: plan, err: err}
 		}
-		plan, err := b.RestorePlan(ctx, p.id)
+		plan, err := backups.RestorePlan(ctx, p.id)
 		return plannedMsg{p: p, restore: plan, err: err}
 	})
 }
@@ -296,7 +296,7 @@ func (d *restoreDialog) sheet(m *model) sheet {
 }
 
 func (m *model) restore(plan api.RestorePlan, first bool) tea.Cmd {
-	run, b := &opRun{kind: "restore", id: api.NewID(), name: plan.Backup.Name, date: m.whenAt(plan.Backup.Created)}, m.b
+	run, b := &opRun{kind: "restore", id: api.NewID(), name: plan.Backup.Name, date: m.whenAt(plan.Backup.Created)}, m.backups.service
 	req := api.RestoreRequest{ID: run.id, Backup: plan.Backup.ID, Confirm: plan.Confirm, NoBackup: !first}
 	return m.runOp(run, func(ctx context.Context) error { return b.Restore(ctx, req, run.on) })
 }
@@ -322,7 +322,7 @@ func (d *deleteDialog) sheet(m *model) sheet {
 }
 
 func (m *model) deleteServer(word string) tea.Cmd {
-	run, b := &opRun{kind: "delete", id: api.NewID()}, m.b
+	run, b := &opRun{kind: "delete", id: api.NewID()}, m.backups.service
 	req := api.DeleteRequest{ID: run.id, Confirm: word}
 	return m.runOp(run, func(ctx context.Context) error { return b.DeleteServer(ctx, req, run.on) })
 }
