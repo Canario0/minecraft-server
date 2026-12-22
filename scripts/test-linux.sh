@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+#
 # All the tests in a container, for make test-linux. They run as a normal user, because the
 # service refuses root, and those that end in _AsRoot as root. A test that is skipped,
 # in either part, makes this fail, so that it cannot pass for one that went well.

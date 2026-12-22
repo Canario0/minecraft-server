@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package backup writes, verifies and extracts the archives of the server folder.
 package backup
 

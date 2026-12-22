@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package instance knows the files of a Minecraft server: its manifest, its
 // settings and its world, and checks that their game versions agree.
 package instance

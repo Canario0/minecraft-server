@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Command late is a mcsctl that takes its time to start after a handoff: it creates the
 // file LATE_BEGUN and, once there is a LATE_GO, it becomes the program LATE_REAL. In a
 // check it becomes it at once. So the tests can do things while nobody is in charge.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package daemon is the service behind "mcsctl serve": it owns the Minecraft
 // server and does what the clients of package api ask for.
 package daemon

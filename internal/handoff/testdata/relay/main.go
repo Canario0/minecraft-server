@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Command relay is a tiny supervisor that hands its child over to another copy
 // of itself. The test drives it with one command per line on stdin and reads
 // one JSON report per step on stdout.

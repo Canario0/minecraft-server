@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package cli is the command line of mcsctl. Its commands ask the service for
 // what they need, except serve, which is the service.
 package cli

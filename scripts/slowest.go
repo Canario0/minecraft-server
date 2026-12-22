@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //go:build ignore
 
 // Slowest reads the output of go test -json and prints the slowest top-level tests and the

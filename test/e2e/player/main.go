@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Command player joins a Minecraft server that does not check accounts, as a game would,
 // and stays there doing nothing but answering the keep-alives. It prints "joined" once it is
 // in, "heard: TEXT" for each packet with TEXT in it, and "left: WHY" at the end, with what

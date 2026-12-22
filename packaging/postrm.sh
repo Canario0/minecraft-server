@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+#
 # After the package is removed. Not even purge deletes the server, the world, the backups
 # or the user minecraft: only the settings of mcsctl and what it keeps for itself.
 

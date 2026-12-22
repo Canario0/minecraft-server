@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package api is the local protocol between mcsctl and its service: HTTP with
 // JSON over a Unix socket. Texts for people travel as i18n.Message, and the
 // client translates them.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package loader finds the server versions of each loader and installs a server
 // of an exact game version.
 package loader

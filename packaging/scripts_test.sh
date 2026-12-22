@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+#
 # The maintainer scripts of the package, for make deb-check. It runs as root in a throwaway
 # Debian container without systemd: systemctl, java and sleep are fakes that write down
 # what they are asked and answer as the test says. mcsctl is a fake too, except for the

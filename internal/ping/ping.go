@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package ping asks a Minecraft server how many players it has, as the list of
 // servers of the game does. It leaves nothing in the server's log.
 package ping

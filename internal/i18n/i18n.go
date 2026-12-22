@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package i18n translates user-facing text. Keys that travel between processes
 // (as Message) take only %s arguments.
 package i18n

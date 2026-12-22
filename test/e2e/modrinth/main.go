@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Command modrinth is a fake Modrinth for the end to end tests, which runs inside their
 // machines: it serves the versions of an index, each with the jar at its path.
 package main
