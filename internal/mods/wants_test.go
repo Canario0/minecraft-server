@@ -1004,3 +1004,34 @@ func TestAddOtherCases(t *testing.T) {
 		check(t, f.plan(addUpload(plugin)), mods.Plan{Updates: []mods.Update{{Jar: "Lib-1.jar", To: to, Name: "My Lib", Added: true}}})
 	})
 }
+
+// An add or update is not said to be done, or dropped, when another change of the plan undoes it.
+func TestAddAgainstOtherChanges(t *testing.T) {
+	up := func(id string) mods.Jar { return mods.Jar{File: id + "-2.jar", SHA512: "sha-up", Meta: meta(id)} }
+	t.Run("an upload over a jar another change is for", func(t *testing.T) {
+		f := newFolder().known("e.jar", meta("e"), onModrinth("e")).uploads(up("e"))
+		on := wantProject(mods.ActionEnable, "pe")
+		check(t, f.plan(on, addUpload(up("e"))), mods.Plan{Done: []mods.Want{on}, Stale: []mods.Want{stale(addUpload(up("e")), mods.Changed, "")}})
+	})
+	t.Run("an update of a jar an upload replaces", func(t *testing.T) {
+		d1 := onModrinth("d")
+		f := newFolder().known("d.jar", meta("d"), d1).uploads(up("d")).picks(d1)
+		w := mods.Want{Action: mods.ActionUpdate, Project: "pd", File: "d.jar", SHA512: "sha-d.jar", Version: "d1"}
+		replaced := mods.Update{Jar: "d.jar", To: mods.File{Name: "d-2.jar", SHA512: "sha-up", Primary: true}, Name: "D", FromNumber: d1.Number, Added: true}
+		check(t, f.plan(w, addUpload(up("d"))), mods.Plan{Updates: []mods.Update{replaced}, Stale: []mods.Want{stale(w, mods.Changed, "")}})
+	})
+	t.Run("an add of the version that another change moves from", func(t *testing.T) {
+		f1, f2 := onModrinth("f"), ver("pf", "f2", day2, game)
+		a := needs(onModrinth("a"), mods.Dep{Project: "pf", Version: "f2", Required: true})
+		f := newFolder().known("a.jar.disabled", meta("a"), a).known("f.jar", meta("f"), f1).offers("f.jar", f2).picks(f1)
+		check(t, f.plan(wantProject(mods.ActionEnable, "pa"), addOf(f1)), mods.Plan{Enabled: []mods.On{{File: "a.jar.disabled", Name: "A"}},
+			Updates: []mods.Update{update("f.jar", f1, f2, "F")}, Stale: []mods.Want{stale(addOf(f1), mods.Changed, "")}})
+	})
+	t.Run("an add that is there, whose dependency goes", func(t *testing.T) {
+		a := needs(onModrinth("a"), required("pb"))
+		f := newFolder().known("a.jar", meta("a"), a).known("b.jar", meta("b"), onModrinth("b")).picks(a)
+		gone := mods.Want{Action: mods.ActionRemove, Project: "pb"}
+		check(t, f.plan(gone, addOf(a)), mods.Plan{Off: []mods.Off{off("a.jar", "A", "B", mods.MissingDependency)},
+			Removed: []mods.Off{off("b.jar", "B", "", mods.Asked)}, Stale: []mods.Want{stale(addOf(a), mods.MissingDependency, "B")}})
+	})
+}

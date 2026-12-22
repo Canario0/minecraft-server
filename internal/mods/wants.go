@@ -317,6 +317,9 @@ func (w *wanting) adding(want *Want) problem {
 		p.added, p.asked = true, want
 		return problem{}
 	case slices.ContainsFunc(active, has):
+		for _, p := range active { // as with an enable, what turns it off cannot be done with it
+			p.asked = want
+		}
 		w.done(want)
 		return problem{}
 	case want.Project != "":

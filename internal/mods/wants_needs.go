@@ -63,7 +63,9 @@ func (w *wanting) update(p *piece, want *Want) problem {
 	switch {
 	case p.from.ID == "":
 		return problem{why: NotOnModrinth}
-	case chosen && ok && next.Project != p.from.Project:
+	case p.to != nil && p.to.Project != p.from.Project: // a jar sent by the owner takes its place
+		return problem{why: Changed}
+	case chosen && ok && (next.Project != p.from.Project || p.to != nil && next.ID != p.to.ID): // or another change brings another
 		return problem{why: Changed}
 	case ok && next.ID == p.from.ID:
 		w.done(want)
@@ -128,6 +130,9 @@ func (w *wanting) pick(want *Want) (Version, problem) {
 
 // replace puts the jar sent up in the place of p, another version of it.
 func (w *wanting) replace(p *piece, want *Want, up Jar) problem {
+	if p.asked != nil {
+		return problem{why: Changed} // another change of the owner is for this jar
+	}
 	p.asked, p.added = want, true
 	if !w.claim(p, up.File) {
 		return problem{why: NameTaken}
