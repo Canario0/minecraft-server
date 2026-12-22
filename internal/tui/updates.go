@@ -17,10 +17,18 @@ import (
 // the loaders.
 const changeCall = 5 * time.Minute
 
+// updater is what the updates tab uses: the versions to change to are the ones of the setup.
+type updater interface {
+	Updates
+	SetupVersions(ctx context.Context, loader string, unstable bool) (api.SetupVersions, error)
+}
+
 // updatesScreen is the tab of the updates: what the last look found, and the buttons to
 // look again, to apply them and to change the version of the game. Only the buttons take
 // the focus.
 type updatesScreen struct {
+	service updater
+
 	u        api.Updates
 	loaded   bool
 	err      error // why they could not be read, or looked for, the last time
@@ -68,7 +76,7 @@ func (s *updatesScreen) refresh(m *model) tea.Cmd {
 func (s *updatesScreen) reload(m *model) tea.Cmd {
 	s.gen++
 	s.asking = true
-	gen, b := s.gen, m.b
+	gen, b := s.gen, s.service
 	return m.inService(func(ctx context.Context) tea.Msg {
 		u, err := b.Updates(ctx)
 		return updatesMsg{gen: gen, u: u, err: err}
@@ -82,7 +90,7 @@ func (s *updatesScreen) check(m *model) tea.Cmd {
 	}
 	s.gen++
 	s.checking, s.asking = true, true
-	gen, b := s.gen, m.b
+	gen, b := s.gen, s.service
 	return m.inServiceFor(changeCall, func(ctx context.Context) tea.Msg {
 		u, err := b.CheckUpdates(ctx)
 		return updatesMsg{gen: gen, u: u, err: err, checked: true}
@@ -421,14 +429,14 @@ func (d *changeDialog) sheet(m *model) sheet {
 
 // apply applies the updates as plan said, and follows it.
 func (m *model) apply(plan string) tea.Cmd {
-	run, b := &opRun{kind: "update", id: api.NewID(), change: &gameChange{}}, m.b
+	run, b := &opRun{kind: "update", id: api.NewID(), change: &gameChange{}}, m.updates.service
 	req := api.ApplyRequest{ID: run.id, Plan: plan}
 	return m.runOp(run, func(ctx context.Context) error { return b.ApplyUpdates(ctx, req, run.on) })
 }
 
 // upgrade changes the version of the game to the one typed, and follows it.
 func (m *model) upgrade(c gameChange, typed, plan string) tea.Cmd {
-	run, b := &opRun{kind: "upgrade", id: api.NewID(), change: &c}, m.b
+	run, b := &opRun{kind: "upgrade", id: api.NewID(), change: &c}, m.updates.service
 	req := api.UpgradeRequest{ID: run.id, Version: c.version, Confirm: typed, Unstable: c.unstable, Plan: plan}
 	return m.runOp(run, func(ctx context.Context) error { return b.Upgrade(ctx, req, run.on) })
 }
@@ -454,7 +462,7 @@ type pickedMsg struct {
 func (d *versionPick) ask(m *model) tea.Cmd {
 	d.seq++
 	d.asking = true
-	b, loader, unstable, seq := m.b, m.st.Loader, d.unstable, d.seq
+	b, loader, unstable, seq := m.updates.service, m.st.Loader, d.unstable, d.seq
 	return m.inServiceFor(loaderCalls*m.t.call, func(ctx context.Context) tea.Msg {
 		v, err := b.SetupVersions(ctx, loader, unstable)
 		return pickedMsg{d: d, seq: seq, v: v, err: err}

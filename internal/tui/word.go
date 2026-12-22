@@ -116,7 +116,7 @@ func (p *planning) again(m *model) tea.Cmd {
 }
 
 func (p *planning) ask(m *model) tea.Cmd {
-	b, backups, limit := m.b, m.backups.service, backupCall
+	b, backups, updates, limit := m.b, m.backups.service, m.updates.service, backupCall
 	if p.change != nil || p.mods != nil {
 		limit = changeCall
 	}
@@ -126,7 +126,7 @@ func (p *planning) ask(m *model) tea.Cmd {
 			return plannedMsg{p: p, mods: plan, err: err}
 		}
 		if c := p.change; c != nil {
-			plan, err := c.ask(ctx, b)
+			plan, err := c.ask(ctx, updates)
 			return plannedMsg{p: p, change: plan, err: err}
 		}
 		if p.id == "" {

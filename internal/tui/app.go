@@ -198,7 +198,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 	}
 	m.console = newConsole(p)
 	m.settings = newSettings(b)
-	m.backups.service = b
+	m.backups.service, m.updates.service = b, b
 	m.begin(summary)
 	m.paint()
 	return m
