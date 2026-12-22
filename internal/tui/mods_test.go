@@ -389,6 +389,34 @@ func TestModsApplyStartFailed(t *testing.T) {
 	}
 }
 
+// A start that fails blaming a mod says it once, with the backup by its id and the button to
+// disable it, and no command of the CLI: in the window of the change and in the tab.
+func TestModsStartFailedSaysTheCulpritOnce(t *testing.T) {
+	t.Parallel()
+	id := "20261222-154846-KBSIU"
+	roto := state.Blamed{File: "roto-1.0.0.jar", Name: "Roto", Reason: "missing", Other: "Fabric Loader", Versions: "version 99 or later", Offer: true}
+	why := []i18n.Message{msg("mods.blamed_failed", i18n.Embed(roto.Message())), msg("mods.backup_made", id)}
+	culprit := `Roto necesita Fabric Loader; el log pide: "version 99 or later"`
+	s := modsService()
+	s.fails["mods apply"] = &api.Error{Code: 409, Msgs: why}
+	r := inMods(t, s, "es", 100, 30)
+	r.keys("space", "tab", "enter")
+	r.press("Aplicar")
+	r.opened("Minecraft no arrancó con los mods nuevos", "y se queda parado", "Roto necesita Fabric", "el backup de antes", id)
+	if r.says("mcsctl") {
+		t.Errorf("a command in the window\n%s", r.text())
+	}
+	r.keys("enter")
+	s.withMods(func(f *modsFake) {
+		f.list.LastFailure = &state.Failure{At: time.Now().Add(-time.Minute), Reason: why, Blamed: []state.Blamed{roto}}
+	})
+	s.change(func() { s.st.History = append([]state.Event{event(0, "", "mods_failed", "")}, s.st.History...) })
+	r.shows("Los últimos cambios de mods fallaron", "y se queda parado: "+culprit, "El mundo se queda como está; el backup de antes del cambio es "+id, "Desactivar Roto")
+	if r.says("mcsctl") || strings.Count(r.text(), "Roto necesita") != 1 {
+		t.Errorf("the tab\n%s", r.text())
+	}
+}
+
 // A plan that cannot be applied says why in the window.
 func TestModsPlanRefused(t *testing.T) {
 	t.Parallel()
@@ -440,10 +468,11 @@ func TestModsHasNoUndo(t *testing.T) {
 func TestModsBlamed(t *testing.T) {
 	t.Parallel()
 	s := modsService()
-	s.modsOf().list.LastFailure = &state.Failure{At: time.Now().Add(-time.Minute), Reason: []i18n.Message{msg("update.failed", "Minecraft did not start")},
-		Blamed: []state.Blamed{{File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra", Reason: "missing", Other: "Sodium", Offer: true}}}
+	blamed := state.Blamed{File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra", Reason: "missing", Other: "Sodium", Offer: true}
+	s.modsOf().list.LastFailure = &state.Failure{At: time.Now().Add(-time.Minute), Reason: []i18n.Message{msg("mods.blamed_failed", i18n.Embed(blamed.Message()))},
+		Blamed: []state.Blamed{blamed}}
 	r := inMods(t, s, "en", 80, 24)
-	r.shows("The last changes to mods failed", "The change failed: Minecraft did not start", "Sodium Extra needs Sodium")
+	r.shows("The last changes to mods failed", "Minecraft did not start with the new mods and stays stopped: Sodium Extra needs Sodium")
 	r.keys("tab")
 	r.focused("Disable Sodium Extra")
 	r.keys("enter")

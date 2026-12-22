@@ -42,7 +42,11 @@ func (d *daemon) Status(players bool) api.Status {
 	problem, last := d.backupsNow()
 	st.Warnings, st.LastBackup = append(st.Warnings, problem...), last
 	st.Warnings = append(st.Warnings, d.restoreWarnings(snap)...)
-	st.Warnings = append(st.Warnings, d.changeWarnings(saved, snap.Phase, op == nil, st.BlamedNote.Key != "")...)
+	changed := d.changeWarnings(saved, snap.Phase, op == nil)
+	if st.BlamedNote.Key == "mods.blamed_failed" && slices.ContainsFunc(changed, func(w i18n.Message) bool { return w.Key == st.BlamedNote.Key }) {
+		st.BlamedNote = i18n.Message{} // the warning names them
+	}
+	st.Warnings = append(st.Warnings, changed...)
 	if f := saved.AutomaticFailed; f != nil {
 		st.Warnings = append(st.Warnings, automaticFailed(f.Reason))
 	}

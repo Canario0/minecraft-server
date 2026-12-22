@@ -480,7 +480,7 @@ func startFailed(err error) bool {
 	has := func(keys ...string) bool {
 		return slices.ContainsFunc(api.Messages(err), func(m i18n.Message) bool { return slices.Contains(keys, m.Key) })
 	}
-	return has("mods.stays_stopped", "mods.start_not_stopped") && !has("mods.put_back", "mods.lost")
+	return has("mods.blamed_failed", "mods.stays_stopped", "mods.start_not_stopped") && !has("mods.put_back", "mods.lost")
 }
 
 // finish is for the end of the changes, or of the undo, asked for from here. Those applied
@@ -641,8 +641,8 @@ func (s *modsScreen) anyButtons(m *model) []tabButton {
 	return all
 }
 
-// above is why something could not be done, the last failure with the mods it blames, and when
-// the updates were looked for.
+// above is why something could not be done, the last failure, whose first reason names the mods
+// it blames, and when the updates were looked for.
 func (s *modsScreen) above(m *model, w int) (b block) {
 	red, yellow := m.look.red.Render("✗"), m.look.yellow.Render("!")
 	if s.why != "" {
@@ -655,25 +655,27 @@ func (s *modsScreen) above(m *model, w int) (b block) {
 	if s.list.Cut {
 		m.marked(&b, yellow, sentence(m.p.T("cli.update_cut")), w)
 	}
-	blamed := m.st.Blamed
 	switch f := s.list.LastFailure; {
 	case f != nil:
 		m.marked(&b, yellow, m.p.T("cli.mods_failed", m.whenAt(f.At)), w)
 		for _, r := range f.Reason {
-			m.marked(&b, " ", sentence(bounded(m.p.M(r))), w)
+			m.marked(&b, " ", sentence(bounded(m.p.M(panel(r)))), w)
 		}
-		blamed = f.Blamed
 	case m.st.BlamedNote.Key != "":
 		m.marked(&b, yellow, sentence(bounded(m.p.M(m.st.BlamedNote))), w)
-		blamed = nil // the note names them
-	}
-	for _, j := range blamed {
-		m.marked(&b, "·", sentence(bounded(m.p.M(j.Message()))), w)
 	}
 	for _, p := range s.idle(m) {
 		b.add(p.style(fit(p.text, w)))
 	}
 	return b
+}
+
+// panel is msg as the panel says it: the backup by its id, not with the command of the CLI.
+func panel(msg i18n.Message) i18n.Message {
+	if msg.Key == "mods.backup_made" {
+		msg.Key = "tui.mods.backup_made"
+	}
+	return msg
 }
 
 // bounded is what a jar or Modrinth says, as it can be shown: no controls, and not too long.

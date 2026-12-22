@@ -67,16 +67,18 @@ func TestFailedModsNameTheMod(t *testing.T) {
 	m, r := failingMods(t, "incompatible-mod", true)
 	m.addMods(map[string][]byte{"foo.jar": fooJar})
 	ps, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.backup_made", "mods.stays_stopped")
+	wantKey(t, err, "mods.blamed_failed", "mods.backup_made")
 	if strings.Contains(steps(ps), "update.log_tail") { // the culprit says enough; mcsctl logs has the rest
 		t.Errorf("the end of the log: %s", steps(ps))
 	}
 	want := []state.Blamed{{File: "foo.jar", SHA512: r.mod("foo.jar").SHA512, Name: "foo", Reason: mcout.Needs, Other: "fabric-api", Versions: "version 0.100 or later", Offer: true}}
-	if got := r.status(); !reflect.DeepEqual(got.Blamed, want) || got.BlamedNote.Key != "mods.blamed_failed" {
+	if got := r.status(); !reflect.DeepEqual(got.Blamed, want) || got.BlamedNote.Key != "" {
 		t.Errorf("status %+v %+v", got.Blamed, got.BlamedNote)
 	}
-	if got := r.listed().LastFailure.Blamed; !reflect.DeepEqual(got, want) {
-		t.Errorf("list %+v", got)
+	f := r.listed().LastFailure
+	if !reflect.DeepEqual(f.Blamed, want) || len(f.Reason) == 0 || f.Reason[0].Key != "mods.blamed_failed" ||
+		slices.ContainsFunc(f.Reason, func(m i18n.Message) bool { return m.Key == "update.failed" }) { // the culprit, not what the loader said
+		t.Errorf("list %+v", f)
 	}
 	must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "foo.jar")))
 	if got := r.listed().LastFailure.Blamed; len(got) != 1 || got[0].Offer {
@@ -87,20 +89,20 @@ func TestFailedModsNameTheMod(t *testing.T) {
 	eventually(t, "both forget it", func() bool { return r.status().Blamed == nil && r.listed().LastFailure == nil })
 }
 
-// The status of a service that heard a change fail names its culprit once: in the note, not in
-// the warning that Minecraft stays stopped too.
+// The status of a service that heard a change fail names its culprit once, in one warning.
 func TestStatusNamesTheCulpritOnce(t *testing.T) {
 	t.Parallel()
 	m, r := failingMods(t, "incompatible-mod", true)
 	m.addMods(map[string][]byte{"foo.jar": fooJar})
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.backup_made", "mods.stays_stopped")
+	wantKey(t, err, "mods.blamed_failed", "mods.backup_made")
 	st, en := r.status(), i18n.New("en")
 	said := en.M(st.BlamedNote)
 	for _, w := range st.Warnings {
 		said += "\n" + en.M(w)
 	}
-	if len(st.Blamed) != 1 || !hasWarning(st, "mods.down") || strings.Count(said, en.M(st.Blamed[0].Message())) != 1 {
+	if len(st.Blamed) != 1 || !hasWarning(st, "mods.blamed_failed") || hasWarning(st, "mods.down") || st.BlamedNote.Key != "" ||
+		strings.Count(said, en.M(st.Blamed[0].Message())) != 1 {
 		t.Errorf("status %+v:\n%s", st.Blamed, said)
 	}
 }

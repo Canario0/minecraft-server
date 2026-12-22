@@ -389,7 +389,7 @@ func TestFailedModsNameTheCulprit(t *testing.T) {
 	m, r := failingMods(t, "incompatible-mod", true)
 	m.addMods(map[string][]byte{"foo.jar": fooJar})
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.backup_made", "mods.stays_stopped")
+	wantKey(t, err, "mods.blamed_failed", "mods.backup_made")
 	want := []state.Blamed{{File: "foo.jar", SHA512: r.mod("foo.jar").SHA512, Name: "foo", Reason: mcout.Needs, Other: "fabric-api", Versions: "version 0.100 or later", Offer: true}}
 	en := i18n.New("en")
 	for range 2 {
@@ -398,7 +398,7 @@ func TestFailedModsNameTheCulprit(t *testing.T) {
 		for _, w := range st.Warnings {
 			said += "\n" + en.M(w)
 		}
-		if !hasWarning(st, "mods.down") || strings.Count(said, en.M(want[0].Message())) != 1 || !reflect.DeepEqual(st.Blamed, want) {
+		if !hasWarning(st, "mods.blamed_failed") || hasWarning(st, "mods.down") || strings.Count(said, en.M(want[0].Message())) != 1 || !reflect.DeepEqual(st.Blamed, want) {
 			t.Errorf("status %+v %+v", st.Warnings, st.Blamed)
 		}
 		if got := r.listed().LastFailure; got == nil || !reflect.DeepEqual(got.Blamed, want) {
@@ -531,7 +531,7 @@ func TestRemedyAfterAFailedModsChange(t *testing.T) {
 	m, r := failingMods(t, "incompatible-mod", false)
 	m.addMods(map[string][]byte{"foo.jar": fooJar})
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.backup_made", "mods.stays_stopped")
+	wantKey(t, err, "mods.blamed_failed", "mods.backup_made")
 	r.d.o.cut = func(string) bool { return false }
 	must(t, os.Remove(filepath.Join(m.p.ServerDir, "fake.env"))) // as the fix would
 	r.asked = nil

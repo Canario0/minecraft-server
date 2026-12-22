@@ -76,8 +76,11 @@ func (m *machine) fabricMods(t *testing.T, game string) {
 	out, code := m.mcsctl(t, "mods enable e2ebad --yes")
 	t.Log(out)
 	disable := "mcsctl mods disable " + bad.File
-	if code == 0 || !strings.Contains(out, blamed) || !strings.Contains(out, disable) || !strings.Contains(out, "mcsctl backup restore ") {
-		t.Errorf("enable of a mod that Fabric refuses exits with %d, without %q, %q or the backup to restore", code, blamed, disable)
+	if code == 0 || strings.Count(out, blamed) != 1 || !strings.Contains(out, disable) || !strings.Contains(out, "mcsctl backup restore ") {
+		t.Errorf("enable of a mod that Fabric refuses exits with %d, without %q once, %q or the backup to restore", code, blamed, disable)
+	}
+	if strings.Contains(out, "requires version") || strings.Contains(out, en.T("update.log_tail", "")) { // the culprit says enough
+		t.Errorf("enable says what Fabric said, or the end of its log")
 	}
 	m.wantMods(t, lib.File, app2.File, bad.File)
 	eventually(t, "it stays stopped", time.Minute, func() bool {
@@ -85,8 +88,8 @@ func (m *machine) fabricMods(t *testing.T, game string) {
 		return st.Phase == "stopped" && st.Operation == nil
 	})
 	for _, args := range []string{"mods", "status"} {
-		if out, _ := m.mcsctl(t, args); !strings.Contains(out, blamed) {
-			t.Errorf("mcsctl %s does not say %q:\n%s", args, blamed, out)
+		if out, _ := m.mcsctl(t, args); strings.Count(out, blamed) != 1 || strings.Contains(out, "requires version") {
+			t.Errorf("mcsctl %s does not say %q once, alone:\n%s", args, blamed, out)
 		}
 	}
 	m.mustMcsctl(t, "mods disable e2ebad --yes")

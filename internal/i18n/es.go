@@ -1227,6 +1227,7 @@ var es = map[string]string{
 	"mods.done":                 "Los cambios de mods están en su sitio",
 	"mods.backed_up.done":       "Los cambios de mods están en su sitio. El backup de antes es %s",
 	"mods.backup_made":          "el mundo se queda como está; para volver al de antes del cambio: mcsctl backup restore %s",
+	"tui.mods.backup_made":      "el mundo se queda como está; el backup de antes del cambio es %s",
 	"mods.put_back":             "los mods vuelven a estar como antes del cambio",
 	"mods.lost":                 "los mods vuelven a estar, pero estos ficheros no están en ninguna parte: %s",
 	"mods.stays_stopped":        "Minecraft se queda parado; mira mcsctl logs, arréglalo (por ejemplo, desactiva el mod que falla con mcsctl mods disable NOMBRE) y arráncalo con: mcsctl start",
@@ -1245,7 +1246,7 @@ var es = map[string]string{
 	"mods.blamed.not_loaded":    "%s no se cargó",
 
 	"mods.blamed_start":              "Minecraft no arrancó, y el final de su log dice: %s",
-	"mods.blamed_failed":             "Minecraft no arrancó con los mods nuevos, y el final de su log dice: %s",
+	"mods.blamed_failed":             "Minecraft no arrancó con los mods nuevos y se queda parado: %s",
 	"update.blamed_undone":           "El cambio falló y el servidor vuelve a estar como antes. El final del log del nuevo decía: %s",
 	"mods.blamed.missing.alone":      "%s necesita otro mod",
 	"mods.blamed.missing.versions":   "%s necesita %s; el log pide: \"%s\"",

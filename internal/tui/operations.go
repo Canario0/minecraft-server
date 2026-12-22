@@ -118,7 +118,7 @@ func (m *model) explain(err error) string {
 	var parts []string
 	for _, msg := range api.Messages(err) {
 		if msg.Key != "" {
-			parts = append(parts, plain(m.p.M(msg)))
+			parts = append(parts, plain(m.p.M(panel(msg))))
 		}
 	}
 	return strings.Join(parts, "; ")
