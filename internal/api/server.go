@@ -91,6 +91,8 @@ type Backend interface {
 	Backups(q backup.Query) (BackupList, error)
 	BackupInfo(id string) (backup.Info, error)
 	KeepBackup(user, id string) (backup.Info, error)
+	// RenameBackup gives a backup a name, or takes it away if name is empty.
+	RenameBackup(user, id, name string) (backup.Info, error)
 	DeleteBackup(user, id string) error
 	// FreeBackups removes nothing, with ErrFreeChanged, unless ids are what an offer
 	// made with protect would name now.
@@ -123,6 +125,11 @@ type cancelRequest struct {
 
 type backupRequest struct {
 	ID string `json:"id"`
+}
+
+type renameRequest struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 const maxFree = 10_000
@@ -216,6 +223,7 @@ var routes = map[string]route{
 	"/v1/backups":         {"GET": (*handler).backups, "POST": (*handler).backup},
 	"/v1/backups/info":    {"GET": (*handler).backupInfo},
 	"/v1/backups/keep":    {"POST": (*handler).keepBackup},
+	"/v1/backups/rename":  {"POST": (*handler).renameBackup},
 	"/v1/backups/delete":  {"POST": (*handler).deleteBackup},
 	"/v1/backups/free":    {"POST": (*handler).freeBackups},
 	"/v1/backups/plan":    {"GET": (*handler).backupPlan},
@@ -578,6 +586,18 @@ func (h *handler) keepBackup(w *response, r *request) error {
 		return err
 	}
 	info, err := h.b.KeepBackup(r.user, req.ID)
+	return jsonOf(w, info, err)
+}
+
+func (h *handler) renameBackup(w *response, r *request) error {
+	req, err := decoded[renameRequest](r)
+	if err != nil {
+		return err
+	}
+	if err := backupID(req.ID); err != nil {
+		return err
+	}
+	info, err := h.b.RenameBackup(r.user, req.ID, req.Name)
 	return jsonOf(w, info, err)
 }
 

@@ -411,7 +411,7 @@ func (d *daemon) runs() bool {
 func (d *daemon) automatic(op *operation) (backup.Info, error) {
 	quiet := func(api.Progress) {}
 	if !d.settings.current().Backups.StopServer {
-		return d.backUp(op, backup.Automatic, "", false, quiet)
+		return d.backUp(op, backup.Automatic, "", "", false, quiet)
 	}
 	if _, err := d.planBackup(op.ctx); err != nil { // before anybody is warned
 		return backup.Info{}, err

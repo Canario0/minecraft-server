@@ -111,9 +111,16 @@ a backup goes well, never a permanent one, the last valid one or the one being r
 and none while `config.toml` cannot be read and the defaults are used instead.
 `mcsctl backup keep ID` makes a temporary one permanent.
 
+A backup can have a name, of up to 60 characters: `backup create --name`, `backup rename`,
+or Rename… in the Backups tab. It is shown with the date and can be changed or taken away at
+any time. It is only in `ID.json`: the ID and the files stay the same, the commands take the
+ID, and a temporary backup with a name is still deleted by itself.
+
 ```bash
 mcsctl backup create                  # permanent; --temp for one that mcsctl deletes by itself
 mcsctl backup list                    # newest first, a page at a time; --json for scripts
+mcsctl backup create --name "Before the wedding"
+mcsctl backup rename 20261216-093000-K3QZP "Before the wedding"   # --clear takes the name away
 mcsctl backup keep 20261216-093000-K3QZP
 mcsctl backup restore 20261216-093000-K3QZP --backup-first
 mcsctl backup delete 20261216-093000-K3QZP --yes
@@ -290,7 +297,7 @@ mcsctl cmd "whitelist add Ana"  # send a command and print what Minecraft says r
 mcsctl config get               # the settings, with their keys; see Settings
 mcsctl config set max-players 10
 mcsctl config edit              # config.toml in your editor; --properties for server.properties
-mcsctl backup create            # see Backups; also list, restore, keep, delete and free
+mcsctl backup create            # see Backups; also list, restore, keep, rename, delete and free
 mcsctl updates                  # see Updates; also check and apply
 mcsctl delete-server            # after a permanent backup; see Delete the server
 mcsctl start

@@ -53,6 +53,7 @@ type Backend interface {
 	Backups(context.Context, backup.Query) (api.BackupList, error)
 	CreateBackup(context.Context, api.BackupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 	KeepBackup(ctx context.Context, id string) (backup.Info, error)
+	RenameBackup(ctx context.Context, id, name string) (backup.Info, error)
 	DeleteBackup(ctx context.Context, id string) error
 	FreeBackups(ctx context.Context, ids []string, protect ...string) error
 	RestorePlan(ctx context.Context, id string) (api.RestorePlan, error)
@@ -321,9 +322,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case tea.PasteMsg:
 		switch {
 		case m.popup != nil && m.popup.field:
-			for _, r := range msg.Content {
-				m.popup.write(tea.KeyPressMsg{Code: r, Text: string(r)})
-			}
+			m.pasteInPopup(msg.Content)
 		case m.popup != nil:
 			m.popup.typed(m.now(), m.t.answer)
 		case m.screen == console && !m.leaving && !m.tabbing:

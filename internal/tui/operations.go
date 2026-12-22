@@ -89,6 +89,17 @@ type noteMsg int
 
 func (m *model) good(text string) tea.Cmd { return m.tell(note{text: text}, m.t.note) }
 
+// goodNamed is good for what say says with a name, which is cut so that the rest is seen.
+func (m *model) goodNamed(name string, say func(name string) string) tea.Cmd {
+	const wrapped = 8 // what a row can lose at its end
+	name = plain(name)
+	room := max(1, m.height/6) * (m.full() - 2 - wrapped)
+	if over := width(say(name)) - room; over > 0 {
+		name = fit(name, max(nameShown, width(name)-over))
+	}
+	return m.good(say(name))
+}
+
 // tell shows a note for some time.
 func (m *model) tell(n note, d time.Duration) tea.Cmd {
 	n.id = m.note.id + 1

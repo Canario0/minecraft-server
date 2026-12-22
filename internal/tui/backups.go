@@ -43,6 +43,8 @@ type backupsScreen struct {
 	scroll int    // the first row seen, when not all of them fit
 	page   int    // how many rows PgUp and PgDn go over
 
+	name string // of the new backup that failed the last time: it is there when it is asked for again
+
 	free *api.FreeOffer // what makes room, after a backup that lacked it; why is what it said
 	why  string
 	// listed is whether the offer came with the list: the next list that has none takes it
@@ -60,6 +62,7 @@ type (
 	keptMsg struct {
 		id   string
 		info backup.Info
+		ask  *renameAsk // the pop-up that asked, if it is renamed
 		err  error
 	}
 	deletedMsg struct {
@@ -262,7 +265,7 @@ type tabButton struct {
 func (s *backupsScreen) buttons(m *model) []tabButton {
 	var all []tabButton
 	if m.online() && m.st.Operation == nil {
-		all = append(all, tabButton{m.p.T("tui.backups.now"), s.backUp})
+		all = append(all, tabButton{m.p.T("tui.backups.now"), func(m *model) tea.Cmd { return m.openText(backupAsk{}, s.name) }})
 	}
 	if s.free != nil {
 		all = append(all, tabButton{m.p.T("tui.backups.free"), func(m *model) tea.Cmd { return m.open(freeAsk{offer: s.free}) }})
@@ -359,10 +362,15 @@ func (s *backupsScreen) clicked(m *model, i int) tea.Cmd {
 }
 
 // backUp makes a backup, and follows it.
-func (s *backupsScreen) backUp(m *model) tea.Cmd {
-	run, b := &opRun{kind: "backup", id: api.NewID()}, m.b
+func (s *backupsScreen) backUp(m *model, name string) tea.Cmd {
+	name, err := backup.CleanName(name)
+	if err != nil {
+		m.popup.refused = sentence(m.explain(err)) + "."
+		return nil
+	}
+	run, b := &opRun{kind: "backup", id: api.NewID(), name: name}, m.b
 	return m.runOp(run, func(ctx context.Context) error {
-		return b.CreateBackup(ctx, api.BackupRequest{ID: run.id}, run.on)
+		return b.CreateBackup(ctx, api.BackupRequest{ID: run.id, Name: name}, run.on)
 	})
 }
 
@@ -383,6 +391,12 @@ func (s *backupsScreen) finish(m *model, err error) tea.Cmd {
 		s.free, s.listed, s.why = offer, false, why
 	} else if err == nil {
 		s.free, s.listed = nil, false
+	}
+	if run.kind == "backup" {
+		s.name = ""
+		if err != nil {
+			s.name = run.name
+		}
 	}
 	say := m.ended(run, err)
 	if m.screen != backupsTab {
@@ -412,7 +426,10 @@ func (m *model) ended(run *opRun, err error) tea.Cmd {
 		m.note = note{id: m.note.id + 1, text: end.text, bad: true}
 		return nil
 	}
-	return m.good(end.text)
+	return m.goodNamed(run.name, func(name string) string {
+		run.name = name
+		return run.ending(m).text
+	})
 }
 
 // popupIs reports whether the pop-up is d.
@@ -437,7 +454,15 @@ func (s *backupsScreen) keep(m *model, id string) tea.Cmd {
 	b := m.b
 	return m.inService(func(ctx context.Context) tea.Msg {
 		info, err := b.KeepBackup(ctx, id)
-		return keptMsg{id, info, err}
+		return keptMsg{id: id, info: info, err: err}
+	})
+}
+
+func (s *backupsScreen) rename(m *model, ask *renameAsk, name string) tea.Cmd {
+	b, id := m.b, ask.id
+	return m.inService(func(ctx context.Context) tea.Msg {
+		info, err := b.RenameBackup(ctx, id, name)
+		return keptMsg{id: id, info: info, ask: ask, err: err}
 	})
 }
 
@@ -450,19 +475,40 @@ func (s *backupsScreen) gone(m *model, id string, err error) tea.Cmd {
 }
 
 func (s *backupsScreen) kept(m *model, msg keptMsg) tea.Cmd {
+	asking := msg.ask != nil && m.popupIs(msg.ask)
+	if asking {
+		msg.ask.saving = false
+	}
 	switch {
 	case notFound(msg.err):
 		return s.gone(m, msg.id, msg.err)
+	case msg.err != nil && asking:
+		m.popup.refused = sentence(m.explain(msg.err)) + "."
+		return nil
 	case msg.err != nil:
 		m.fail(msg.err)
 		return nil
+	}
+	if asking {
+		m.close()
 	}
 	if i := slices.IndexFunc(s.rows, func(b backup.Info) bool { return b.ID == msg.info.ID }); i >= 0 {
 		s.count(s.rows[i], -1)
 		s.rows[i] = msg.info
 		s.count(msg.info, 1)
 	}
-	return m.good(m.p.T("tui.backups.kept", m.whenAt(msg.info.Created)))
+	at := m.whenAt(msg.info.Created)
+	return m.goodNamed(msg.info.Name, func(name string) string {
+		switch {
+		case msg.ask == nil:
+			return m.p.T("tui.backups.kept", dated(at, name))
+		case name == "":
+			return m.p.T("tui.backups.unnamed", at)
+		case !present.Permanent(msg.info):
+			return m.p.T("tui.backups.renamed", at, name) + ". " + m.p.T("backup.name_temporary")
+		}
+		return m.p.T("tui.backups.renamed", at, name)
+	})
 }
 
 func (s *backupsScreen) remove(m *model, id string) tea.Cmd {
@@ -483,7 +529,9 @@ func (s *backupsScreen) deleted(m *model, msg deletedMsg) tea.Cmd {
 		return nil
 	}
 	s.drop(msg.id)
-	say := m.good(m.p.T("tui.backups.deleted", m.whenAt(info.Created)))
+	say := m.goodNamed(info.Name, func(name string) string {
+		return m.p.T("tui.backups.deleted", dated(m.whenAt(info.Created), name))
+	})
 	if len(s.rows) == 0 && s.more && !s.asking {
 		return tea.Batch(say, s.reload(m))
 	}
@@ -557,6 +605,31 @@ func (m *model) whenAt(at time.Time) string {
 	return m.when(at) + " " + clock
 }
 
+// named is how a backup is called: its name, if it has one, and when it was made.
+func (m *model) named(i backup.Info) string { return present.Named(plain(i.Name), m.whenAt(i.Created)) }
+
+// dated is a backup in what says how something ended: its name goes last, as it can be long.
+func dated(date, name string) string {
+	if name == "" {
+		return date
+	}
+	return date + " · " + name
+}
+
+// namedIn is named in w cells: what is cut is the name.
+func (m *model) namedIn(i backup.Info, w int) string {
+	date := m.whenAt(i.Created)
+	return present.Named(fit(plain(i.Name), w-width(" · "+date)), date)
+}
+
+// nameParas is the name of a backup in a pop-up that says its date.
+func (m *model) nameParas(name string) []para {
+	if name = plain(name); name == "" {
+		return nil
+	}
+	return []para{{text: name, style: m.look.bold.Render, short: true, last: true}}
+}
+
 // idTime is when the backup with an ID was made, if the ID says it.
 func idTime(id string) (time.Time, bool) {
 	if !backup.ValidID(id) {
@@ -569,11 +642,11 @@ func idTime(id string) (time.Time, bool) {
 // opRun is a backup, a restore or a deletion that was asked for from here, and what is
 // said of it.
 type opRun struct {
-	kind   string // backup, restore, delete, update or upgrade
-	id     string
-	since  time.Time
-	result string      // what a restore says when it has gone well: which backup
-	change *gameChange // what an update or an upgrade was asked for
+	kind       string // backup, restore, delete, update or upgrade
+	id         string
+	since      time.Time
+	name, date string      // of the backup that is made or restored; when it is made, the service says the date
+	change     *gameChange // what an update or an upgrade was asked for
 	// made is the step that says that it has ended, and warnings are what it warned of.
 	// They are written while the call goes on, and read after the call has ended.
 	made       i18n.Message
@@ -601,6 +674,9 @@ func (r *opRun) on(p api.Progress) {
 	}
 	if p.Warning.Key != "" {
 		r.warnings = append(r.warnings, p.Warning)
+	}
+	if p.Warning.Key == "backup.name_lost" {
+		r.name = ""
 	}
 }
 
@@ -648,7 +724,7 @@ func (r *opRun) ending(m *model) ending {
 	e := ending{title: m.p.T("tui.backups"), text: r.madeText(m)}
 	switch r.kind {
 	case "restore":
-		e.title, e.text = m.p.T("cli.running"), m.p.T("tui.restore.done", r.result)
+		e.title, e.text = m.p.T("cli.running"), m.p.T("tui.restore.done", dated(r.date, plain(r.name)))
 	case "delete":
 		e.title = m.p.T("tui.delete.done")
 	case "update", "upgrade":
@@ -668,7 +744,7 @@ func (r *opRun) madeText(m *model) string {
 		at, err := time.Parse(time.RFC3339, r.made.Args[1])
 		size, ok := i18n.SizeOf(r.made.Args[2])
 		if err == nil && ok {
-			return m.p.T("tui.backups.made", m.whenAt(at), m.p.Bytes(size))
+			return m.p.T("tui.backups.made", m.whenAt(at), dated(m.p.Bytes(size), plain(r.name)))
 		}
 	}
 	if r.kind != "backup" && r.made.Key != "" {
@@ -704,7 +780,7 @@ func (d backupMenu) next(m *model) dialog {
 func (d backupMenu) sheet(m *model) sheet {
 	info, _ := m.backups.find(d.id)
 	s := sheet{id: "backup " + d.id, title: m.p.T("tui.backups.title", m.whenAt(info.Created)), menu: true,
-		text: []para{{text: m.backupFacts(info)}, {}}, buttons: []button{closing(m)}}
+		text: append(m.nameParas(info.Name), para{text: m.backupFacts(info)}, para{}), buttons: []button{closing(m)}}
 	s.buttons = append(s.buttons, button{label: m.p.T("tui.restore.menu"), press: func(m *model) tea.Cmd { return m.planRestore(d.id) }})
 	if !present.Permanent(info) {
 		s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.keep"), press: func(m *model) tea.Cmd {
@@ -712,6 +788,9 @@ func (d backupMenu) sheet(m *model) sheet {
 			return m.backups.keep(m, d.id)
 		}})
 	}
+	s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.rename"), press: func(m *model) tea.Cmd {
+		return m.openText(&renameAsk{id: d.id}, info.Name)
+	}})
 	s.buttons = append(s.buttons, button{label: m.p.T("tui.backups.delete"), press: func(m *model) tea.Cmd {
 		return m.open(deleteAsk{d.id})
 	}})
@@ -737,6 +816,71 @@ func (m *model) versionOf(i backup.Info) string {
 	return v
 }
 
+// refusal is why the text in the field of the pop-up is refused, if it is.
+func (m *model) refusal() []para {
+	if m.popup == nil || m.popup.refused == "" {
+		return nil
+	}
+	return []para{{text: m.popup.refused, style: m.look.red.Render}}
+}
+
+// backupAsk asks for the name of a new backup, which it can do without.
+type backupAsk struct{}
+
+func (d backupAsk) next(*model) dialog { return d }
+
+func (d backupAsk) sheet(m *model) sheet {
+	s := sheet{id: "new backup", title: m.p.T("tui.backups.new_title"), text: []para{{text: m.p.T("tui.backups.new_name")}}, field: m.textFieldOf(1)}
+	s.text = append(s.text, m.refusal()...)
+	s.buttons = []button{
+		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
+		{label: m.p.T("tui.backups.now"), press: func(m *model) tea.Cmd { return m.backups.backUp(m, s.field.typed) }},
+	}
+	return s
+}
+
+// renameAsk asks for the name of a backup. An empty one takes away the one that it has. It
+// stays until the name is saved.
+type renameAsk struct {
+	id     string
+	saving bool
+}
+
+func (d *renameAsk) next(m *model) dialog {
+	if _, ok := m.backups.find(d.id); !ok {
+		return nil
+	}
+	return d
+}
+
+func (d *renameAsk) sheet(m *model) sheet {
+	info, _ := m.backups.find(d.id)
+	s := sheet{id: "rename " + d.id, title: m.p.T("tui.backups.rename_title"), field: m.textFieldOf(1),
+		text: []para{{text: m.p.T("tui.backups.rename_info", m.whenAt(info.Created)), last: true}}}
+	if !present.Permanent(info) {
+		s.text = append(s.text, para{text: m.p.T("backup.name_temporary") + ".", spare: true})
+	}
+	s.text = append(s.text, m.refusal()...)
+	s.buttons = []button{
+		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
+		{label: m.p.T("tui.button.save"), press: func(m *model) tea.Cmd { return d.save(m, s.field.typed) }},
+	}
+	return s
+}
+
+func (d *renameAsk) save(m *model, name string) tea.Cmd {
+	if d.saving {
+		return nil
+	}
+	name, err := backup.CleanName(name)
+	if err != nil {
+		m.popup.refused = sentence(m.explain(err)) + "."
+		return nil
+	}
+	d.saving, m.popup.refused = true, ""
+	return m.backups.rename(m, d, name)
+}
+
 // deleteAsk asks before a backup is deleted. It is not red: it does not act on the server.
 type deleteAsk struct{ id string }
 
@@ -751,7 +895,7 @@ func (d deleteAsk) sheet(m *model) sheet {
 	info, _ := m.backups.find(d.id)
 	return sheet{
 		id: "delete " + d.id, title: m.p.T("tui.backups.delete_title"),
-		text: []para{{text: m.p.T("tui.backups.delete_info", m.whenAt(info.Created), m.p.Bytes(info.Size))}, {}},
+		text: append(m.nameParas(info.Name), para{text: m.p.T("tui.backups.delete_info", m.whenAt(info.Created), m.p.Bytes(info.Size))}, para{}),
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 			{label: m.p.T("tui.backups.delete_yes"), loses: true, press: func(m *model) tea.Cmd {
@@ -771,8 +915,9 @@ type freeAsk struct {
 
 func (d freeAsk) next(*model) dialog { return d }
 
-// freeListed is how many of the backups that go are named.
-const freeListed = 6
+// freeListed is how many of the backups that go are named, and freeFew, where there is
+// little room.
+const freeListed, freeFew = 6, 3
 
 func (d freeAsk) sheet(m *model) sheet {
 	offer := d.offer
@@ -782,14 +927,24 @@ func (d freeAsk) sheet(m *model) sheet {
 		{text: m.p.T("tui.backups.free_info", m.p.Bytes(int64(offer.Bytes)))},
 		{},
 	}
-	for i, id := range offer.IDs {
-		if i == freeListed {
-			s.text = append(s.text, para{text: m.p.T("tui.backups.free_more", strconv.Itoa(len(offer.IDs)-i)), style: m.look.dim.Render, spare: true})
-			break
-		}
+	for i, id := range offer.IDs[:min(len(offer.IDs), freeListed)] {
 		if at, ok := idTime(id); ok {
-			s.text = append(s.text, para{mark: "·", text: m.whenAt(at.Local()), spare: i >= 3})
+			date, name := m.whenAt(at.Local()), plain(offer.Names[id])
+			row := para{mark: "·", text: date, spare: i >= freeFew}
+			if name != "" {
+				row.text, row.tail = name, " · "+date
+			}
+			s.text = append(s.text, row)
 		}
+	}
+	more := func(listed int) para {
+		return para{text: m.p.T("tui.backups.free_more", strconv.Itoa(len(offer.IDs)-listed)), style: m.look.dim.Render, spare: listed == freeListed, instead: listed == freeFew}
+	}
+	if len(offer.IDs) > freeListed {
+		s.text = append(s.text, more(freeListed))
+	}
+	if len(offer.IDs) > freeFew {
+		s.text = append(s.text, more(freeFew))
 	}
 	s.text = append(s.text, para{})
 	s.buttons = []button{
@@ -953,7 +1108,7 @@ func (m *model) tabButtonRow(buttons []tabButton, focus int, do action, w int) (
 }
 
 // column widths of the rows.
-type backupColumns struct{ when, kind, size, version, state int }
+type backupColumns struct{ when, date, kind, size, version, state int }
 
 // lines are the groups with their rows.
 func (s *backupsScreen) lines(m *model, w int) (b block) {
@@ -964,7 +1119,8 @@ func (s *backupsScreen) lines(m *model, w int) (b block) {
 	}
 	var c backupColumns
 	for _, i := range order {
-		c.when = max(c.when, width(m.whenAt(i.Created)))
+		c.when = max(c.when, width(m.named(i)))
+		c.date = max(c.date, width(m.whenAt(i.Created)))
 		c.kind = max(c.kind, width(m.kindName(i.Kind)))
 		c.size = max(c.size, width(m.p.Bytes(i.Size)))
 		c.version = max(c.version, width(m.versionOf(i)))
@@ -1008,8 +1164,12 @@ func (m *model) stateOf(i backup.Info, short bool) string {
 	return text
 }
 
+// nameShown is how much of the names is seen, if they have it, before the version and the
+// size go, which the menu of the backup says too.
+const nameShown = 12
+
 // row adds a backup. Where there is no room, the type goes first, and then the words
-// of whether it is verified: their marks stay.
+// of whether it is verified: their marks stay. Then the names are cut, never the dates.
 func (s *backupsScreen) row(m *model, b *block, n int, i backup.Info, c backupColumns, w int) {
 	focused := i.ID == s.focus && s.button == 0 && !m.tabbing && m.popup == nil
 	state, other := m.look.green, m.versionOf(i) != plain(i.GameVersion)
@@ -1020,28 +1180,36 @@ func (s *backupsScreen) row(m *model, b *block, n int, i backup.Info, c backupCo
 	if other {
 		version = m.look.yellow.Render(version)
 	}
-	when, mark, after := pad(m.whenAt(i.Created), c.when), "  ", "  "
+	mark, after := "  ", "  "
 	if focused { // without colours the brackets say where the focus is
 		mark = m.look.cyan.Render("▸") + " "
 		if m.look.plainButtons {
 			mark, after = "▸[", "] "
 		}
-		when = m.look.bold.Render(when)
 	}
 	size := strings.Repeat(" ", c.size-width(m.p.Bytes(i.Size))) + m.p.Bytes(i.Size)
-	full := func(kind, short bool) string {
-		row := mark + when + after
-		if kind {
-			row += pad(m.kindName(i.Kind), c.kind) + "  "
+	full := func(room int, parts ...string) string {
+		when := pad(m.namedIn(i, room), room)
+		if focused {
+			when = m.look.bold.Render(when)
 		}
-		return row + size + "  " + version + "  " + state.Render(m.stateOf(i, short))
+		return mark + when + after + strings.Join(parts, "  ")
 	}
-	line := full(true, false)
-	for _, try := range [][2]bool{{false, false}, {false, true}} {
-		if width(line) <= w {
-			break
+	kind, word, sign := pad(m.kindName(i.Kind), c.kind), state.Render(m.stateOf(i, false)), state.Render(m.stateOf(i, true))
+	line := full(c.when, kind, size, version, word)
+	for _, less := range [][]string{{size, version, word}, {size, version, sign}} {
+		if width(line) > w {
+			line = full(c.when, less...)
 		}
-		line = full(try[0], try[1])
+	}
+	if width(line) > w && c.when > c.date { // the names are cut
+		names := min(c.when, c.date+width(" · ")+nameShown)
+		for _, less := range [][]string{{size, version, sign}, {size, sign}, {sign}} {
+			room := w - width(full(0, less...))
+			if line = full(min(c.when, room), less...); room >= names {
+				break
+			}
+		}
 	}
 	line = fit(line, w)
 	y := len(b.rows)

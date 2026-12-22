@@ -15,7 +15,7 @@ import (
 )
 
 func (b *fakeBackend) Backup(ctx context.Context, user string, r BackupRequest, on func(Progress)) error {
-	b.called("backup %s %v %v by %s", r.ID, r.Temp, r.Now, user)
+	b.called("backup %s %v %v%s by %s", r.ID, r.Temp, r.Now, r.Name, user)
 	return b.backup(ctx, r, on)
 }
 
@@ -36,6 +36,13 @@ func (b *fakeBackend) KeepBackup(user, id string) (backup.Info, error) {
 	return backup.Info{ID: id, Permanent: true}, nil
 }
 
+func (b *fakeBackend) RenameBackup(user, id, name string) (backup.Info, error) {
+	if err := b.do("rename "+id+" "+name, user); err != nil {
+		return backup.Info{}, err
+	}
+	return backup.Info{ID: id, Name: name}, nil
+}
+
 func (b *fakeBackend) DeleteBackup(user, id string) error { return b.do("delete "+id, user) }
 
 func (b *fakeBackend) FreeBackups(_ context.Context, user string, ids []string, protect ...string) error {
@@ -51,10 +58,10 @@ func TestBackupsRoundTrip(t *testing.T) {
 	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	want := BackupList{
 		Dir: "/srv/backups", Every: 24 * time.Hour, Keep: 3, Next: at.Add(time.Hour),
-		Page: backup.Page{Items: []backup.Info{{ID: anID, Created: at, Kind: backup.Manual, Permanent: true, Size: 7}}, More: true,
+		Page: backup.Page{Items: []backup.Info{{ID: anID, Created: at, Kind: backup.Manual, Permanent: true, Name: "世界", Size: 7}}, More: true,
 			Totals: backup.Totals{Permanent: backup.Group{Count: 1, Bytes: 7}}},
 		Problem: []i18n.Message{{Key: "backup.dir_missing", Args: []string{"/srv/backups"}}},
-		Free:    &FreeOffer{IDs: []string{otherID}, Bytes: 7},
+		Free:    &FreeOffer{IDs: []string{otherID}, Bytes: 7, Names: map[string]string{otherID: "old"}},
 	}
 	b := &fakeBackend{list: want}
 	s := serve(t, b)
@@ -73,10 +80,13 @@ func TestBackupsRoundTrip(t *testing.T) {
 	if err != nil || info.ID != anID || !info.Permanent {
 		t.Errorf("%+v %v", info, err)
 	}
+	if info, err := c.RenameBackup(t.Context(), anID, "Antes de la boda"); err != nil || info.ID != anID || info.Name != "Antes de la boda" {
+		t.Errorf("%+v %v", info, err)
+	}
 	must(t, c.DeleteBackup(t.Context(), otherID))
 	must(t, c.FreeBackups(t.Context(), []string{otherID}, anID))
 	by := " by " + me(t)
-	if got, want := b.seen(), []string{"backups " + anID + "  20", "backups  " + otherID + " 0", "info " + anID, "keep " + anID + by, "delete " + otherID + by, "free " + otherID + " " + anID + by}; !slices.Equal(got, want) {
+	if got, want := b.seen(), []string{"backups " + anID + "  20", "backups  " + otherID + " 0", "info " + anID, "keep " + anID + by, "rename " + anID + " Antes de la boda" + by, "delete " + otherID + by, "free " + otherID + " " + anID + by}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 }
@@ -103,6 +113,7 @@ func TestBadBackupIDs(t *testing.T) {
 	for name, call := range map[string]func() error{
 		"info":    func() error { _, err := c.BackupInfo(t.Context(), "../x"); return err },
 		"keep":    func() error { _, err := c.KeepBackup(t.Context(), "../x"); return err },
+		"rename":  func() error { _, err := c.RenameBackup(t.Context(), "../x", "x"); return err },
 		"delete":  func() error { return c.DeleteBackup(t.Context(), "20261216-120000-abcde") },
 		"free":    func() error { return c.FreeBackups(t.Context(), []string{anID, "x/y"}) },
 		"protect": func() error { return c.FreeBackups(t.Context(), []string{anID}, "..") },
@@ -287,5 +298,31 @@ func TestDeleteRoundTrip(t *testing.T) {
 	}
 	if got, want := b.seen(), []string{"delete plan", "delete op-1 confirmar true by " + me(t)}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+// A service from before the names has no route for them, and leaves out the name of a new backup.
+func TestNamesWithAnOlderService(t *testing.T) {
+	rename := routes["/v1/backups/rename"]
+	delete(routes, "/v1/backups/rename")
+	defer func() { routes["/v1/backups/rename"] = rename }()
+	b := &fakeBackend{backup: func(_ context.Context, _ BackupRequest, on func(Progress)) error {
+		on(Progress{Step: i18n.Message{Key: "daemon.backup.done", Args: []string{anID, "2026-12-16T12:00:00Z", "7"}}})
+		return nil
+	}}
+	c := Dial(serve(t, b).socket)
+	if _, err := c.RenameBackup(t.Context(), anID, "x"); First(err).Key != "api.old_service" {
+		t.Errorf("rename: %v", err)
+	}
+	for name, want := range map[string]int{"x": 1, "": 0} {
+		var warned []string
+		must(t, c.CreateBackup(t.Context(), BackupRequest{ID: "a", Name: name}, func(p Progress) {
+			if p.Warning.Key != "" {
+				warned = append(warned, p.Warning.Key)
+			}
+		}))
+		if len(warned) != want || want > 0 && warned[0] != "backup.name_lost" {
+			t.Errorf("%q: %q", name, warned)
+		}
 	}
 }

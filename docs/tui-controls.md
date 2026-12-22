@@ -15,7 +15,8 @@ The tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings.
 - **A focused text field takes what you type** at once, digits too. ↑↓ and Tab still move, Shift+Tab is never written, and Esc first undoes what was written there. Ctrl+A selects all of it: what is typed or pasted then takes its place, Backspace and Delete empty it, and any other key only drops the selection.
 - **Dangerous actions happen only in pop-ups,** with the focus on Cancel, or on the field of a pop-up that asks to type a word. Pop-ups do not wrap, so one key too many never reaches the dangerous button.
 - **A pop-up that asks to type a word begins on its field.** Enter there goes to Cancel and never confirms, and the dangerous button does nothing until the word is typed.
-- **A box in a pop-up is above the place where the focus begins:** Shift+Tab, ← or ↑ goes to it, and Space, Enter or a click marks it. Space on a button presses the button, and on a field does nothing.
+- **A pop-up that asks for a name begins on its field too,** which takes any text. Enter there presses the button that the bar names, Save or Back up now, and Esc closes the pop-up without saving. If the name is refused or cannot be saved, the pop-up stays with what was written and says why. ←→ move the cursor, and Tab goes to the buttons.
+- **A box in a pop-up is above the place where the focus begins:** Shift+Tab, ← or ↑ goes to it, and Space, Enter or a click marks it. Space on a button presses the button, and on a field for a word does nothing.
 - **Pop-ups are modal.** Only their own keys work, and the bar names only those: even Ctrl+C waits until the pop-up is answered.
 - **A pop-up waits a moment before it takes an answer,** as a key or a click may have been for something else: 0.7 s if it came by itself, or has a button that is red, loses something (old backups, a draft) or lets in more people. Any other that the person opened waits only for the double click (0.4 s) or for the key that opened it to be released. A click too soon does not make the wait longer; what is typed or held down does.
 - **Clicking on and on does not answer what comes under the pointer:** such a button takes no click on the place where the clicks began before the pop-up came, until 0.7 s go by without one.
@@ -45,9 +46,9 @@ Apply… and Change version… only ask, in a pop-up. Changing the version is ch
 | Key | Everywhere | Where it differs |
 |---|---|---|
 | ↑ ↓ | Move inside the content | Past the first or last focus, or nothing to focus: scroll. Console: earlier commands. Pop-up: its box, its field and its buttons |
-| ← → | Change the value under focus | Tab bar, button row, pop-up: choose. Text: cursor |
+| ← → | Change the value under focus | Tab bar, button row, pop-up: choose. Text, also the name in a pop-up: cursor |
 | Space | Toggle a box, choose an option, or press a button | Text: a space |
-| Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written |
+| Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written. Name in a pop-up: save it, or make the backup |
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | |
 | 1…5 | Open a tab | Text and Console: text |

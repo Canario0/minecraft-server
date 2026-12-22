@@ -147,6 +147,25 @@ func (s *service) KeepBackup(ctx context.Context, id string) (backup.Info, error
 	return f.items[i], nil
 }
 
+func (s *service) RenameBackup(ctx context.Context, id, name string) (backup.Info, error) {
+	name, err := backup.CleanName(name)
+	if err != nil {
+		return backup.Info{}, err
+	}
+	if err := s.do(ctx, "rename "+id+" "+name); err != nil {
+		return backup.Info{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.backs()
+	i := f.index(id)
+	if i < 0 {
+		return backup.Info{}, api.Fail(404, "backup.not_found", id)
+	}
+	f.items[i].Name = name
+	return f.items[i], nil
+}
+
 func (s *service) DeleteBackup(ctx context.Context, id string) error {
 	if err := s.do(ctx, "delete "+id); err != nil {
 		return err
@@ -362,7 +381,7 @@ func TestDeleteABackupAsks(t *testing.T) {
 		r.keys("enter")
 		r.until("the menu", func() bool { return r.m.popup != nil })
 		r.pass(time.Second)
-		r.keys("down", "down", "down")
+		r.keys("down", "down", "down", "down")
 		r.pass(time.Second)
 		r.keys("enter") // Delete…
 		r.until("the question", func() bool { return strings.Contains(r.text(), "Delete the backup?") })
@@ -405,9 +424,15 @@ func TestBackupNow(t *testing.T) {
 		t.Errorf("Tab: button %d, bar %q", r.m.backups.button, bar)
 	}
 	r.keys("enter")
+	r.shows("Make a backup", "Name, if you want one:")
+	if n := len(s.madeBackups()); n != 0 {
+		t.Fatalf("%d made before it is asked", n)
+	}
+	r.pass(time.Second)
+	r.keys("enter") // without a name, Enter is enough
 	r.until("asked", func() bool { return len(s.madeBackups()) == 1 && r.m.popup != nil })
 	id := s.madeBackups()[0].ID
-	if id == "" || s.madeBackups()[0].Now {
+	if id == "" || s.madeBackups()[0].Now || s.madeBackups()[0].Name != "" {
 		t.Fatalf("asked %+v", s.madeBackups())
 	}
 	s.change(func() {
@@ -427,7 +452,7 @@ func TestBackupNow(t *testing.T) {
 // backupChanges are the calls that change something in the backups.
 func (s *service) backupChanges() (calls []string) {
 	for _, c := range s.all() {
-		if c == "backup" || c == "free" || c == "cancel" || strings.HasPrefix(c, "keep ") || strings.HasPrefix(c, "delete ") {
+		if c == "backup" || c == "free" || c == "cancel" || strings.HasPrefix(c, "keep ") || strings.HasPrefix(c, "rename ") || strings.HasPrefix(c, "delete ") {
 			calls = append(calls, c)
 		}
 	}
@@ -519,6 +544,8 @@ func TestOfferToFreeSpace(t *testing.T) {
 	}
 	r := inBackups(t, s, "en", 100, 24)
 	r.keys("tab", "enter")
+	r.pass(time.Second)
+	r.keys("enter")
 	r.until("the failure", func() bool { return strings.Contains(r.text(), "The backup was not made") })
 	r.pass(time.Second)
 	r.keys("enter") // Close
@@ -597,7 +624,7 @@ func TestABackupThatIsGone(t *testing.T) {
 			r.pass(time.Second)
 			r.keys("enter")
 		} else {
-			r.keys("down", "down", "down")
+			r.keys("down", "down", "down", "down")
 			r.pass(time.Second)
 			r.keys("enter")
 			r.pass(time.Second)

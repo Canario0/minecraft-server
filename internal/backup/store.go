@@ -10,8 +10,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -50,7 +52,8 @@ type Store struct {
 	Dir  string
 	Held func(n int) // tests only: how many fichas Page, Newest or Prune hold at once, after each read
 
-	ReadFicha func(path string, max int64) ([]byte, error) // tests only: replaces the read of <ID>.json
+	ReadFicha  func(path string, max int64) ([]byte, error) // tests only: replaces the read of <ID>.json
+	WriteFicha func(path string, data []byte) error         // tests only: replaces the write of a change of it
 }
 
 // CreateOptions are all optional.
@@ -170,6 +173,8 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	if err != nil {
 		return info, err
 	}
+	name := info.Name
+	info.Name = "" // not in the archive, which never changes
 	info, err = Write(ctx, zw, src, info, o.Progress, o.Copied)
 	if err != nil {
 		return info, err
@@ -203,6 +208,7 @@ func (s Store) create(ctx context.Context, src Source, info Info, o CreateOption
 	if err := fsutil.SyncDir(s.Dir); err != nil {
 		return info, err
 	}
+	info.Name = name
 	data, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
 		return info, err
@@ -266,6 +272,16 @@ func (s Store) Sized(id string) error {
 
 // readFicha is the ficha of id as it was written, if it is one of that ID.
 func (s Store) readFicha(id string) (Info, bool, error) {
+	data, err := s.loadFicha(id)
+	if err != nil {
+		return Info{}, false, err
+	}
+	info, ok := parseFicha(id, data)
+	return info, ok, nil
+}
+
+// loadFicha is what the ficha of id has, or nothing if there is none.
+func (s Store) loadFicha(id string) ([]byte, error) {
 	load := s.ReadFicha
 	if load == nil {
 		load = fsutil.ReadRegular
@@ -273,17 +289,24 @@ func (s Store) readFicha(id string) (Info, bool, error) {
 	data, err := load(s.ficha(id), maxFicha)
 	switch {
 	case err == nil:
+		return data, nil
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, fsutil.ErrSymlink), errors.Is(err, fsutil.ErrNotRegular),
 		errors.Is(err, fsutil.ErrTooBig), errors.Is(err, syscall.EISDIR):
-		return Info{}, false, nil
-	default:
-		return Info{}, false, cannotRead(id+".json", err)
+		return nil, nil
 	}
-	var info Info
-	if json.Unmarshal(data, &info) != nil || info.ID != id || info.Created.UTC().Format("20060102-150405") != id[:15] {
-		return Info{}, false, nil
+	return nil, cannotRead(id+".json", err)
+}
+
+func parseFicha(id string, data []byte) (Info, bool) {
+	var record struct {
+		Info
+		Name json.RawMessage `json:"name"` // whatever it is, the rest is good
 	}
-	return info, true, nil
+	if json.Unmarshal(data, &record) != nil || record.ID != id || record.Created.UTC().Format("20060102-150405") != id[:15] {
+		return Info{}, false
+	}
+	record.Info.Name = recordedName(record.Name)
+	return record.Info, true
 }
 
 // names calls fn with each name in the folder, a batch at a time, so that the whole
@@ -366,22 +389,53 @@ func (s Store) Get(id string) (Info, error) {
 
 // Keep makes a backup permanent. The ID does not change.
 func (s Store) Keep(id string) (Info, error) {
-	info, err := s.Get(id)
+	return s.change(id, "permanent", func(i *Info) any { i.Permanent = true; return true })
+}
+
+// change writes a field of the ficha of a backup, whose new value is what set leaves in the
+// Info and returns, if that changes anything. The rest stays as it was written: what a
+// later mcsctl may have added, and the size, which tells an archive that was cut (see
+// Sized). It fails if what is written would be read in any other way.
+func (s Store) change(id, field string, set func(*Info) any) (Info, error) {
+	found, err := s.Get(id)
 	if err != nil {
-		return info, err
+		return found, err
 	}
-	if info.Permanent {
-		return info, nil
-	}
-	info.Permanent = true
-	data, err := json.MarshalIndent(info, "", "  ")
+	data, err := s.loadFicha(id)
 	if err != nil {
-		return info, err
+		return found, err
 	}
-	if err := fsutil.WriteAtomic(s.ficha(id), data, 0o640); err != nil {
-		return info, s.failed(err)
+	was, ok := parseFicha(id, data)
+	var record map[string]json.RawMessage
+	if !ok || json.Unmarshal(data, &record) != nil { // it has gone since
+		return found, notFound(id)
 	}
-	return info, nil
+	want := was
+	value := set(&want)
+	if reflect.DeepEqual(want, was) {
+		return found, nil
+	}
+	maps.DeleteFunc(record, func(key string, _ json.RawMessage) bool { return strings.EqualFold(key, field) }) // as it is read
+	if value != "" {
+		if record[field], err = json.Marshal(value); err != nil {
+			return found, err
+		}
+	}
+	if data, err = json.MarshalIndent(record, "", "  "); err != nil {
+		return found, err
+	}
+	if after, ok := parseFicha(id, data); !ok || len(data) > maxFicha || !reflect.DeepEqual(after, want) {
+		return found, corrupt(s.ficha(id), nil)
+	}
+	write := s.WriteFicha
+	if write == nil {
+		write = func(path string, data []byte) error { return fsutil.WriteAtomic(path, data, 0o640) }
+	}
+	if err := write(s.ficha(id), data); err != nil {
+		return found, s.failed(err)
+	}
+	want.Size = found.Size
+	return want, nil
 }
 
 // Delete removes the ficha, so that it stops being a backup, and then the archive.

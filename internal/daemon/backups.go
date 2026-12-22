@@ -245,12 +245,23 @@ func (d *daemon) roomDownTo(floor func(total uint64) uint64, key, dir string, si
 		if store != nil { // only read: FreeBackups checks the offer again under storeMu
 			ids, freed := store.Freeable(need-free, append(protect, d.changeBackup()...)...)
 			if len(ids) > 0 && freed >= need-free {
-				e.Free = &api.FreeOffer{IDs: ids, Bytes: freed}
+				e.Free = &api.FreeOffer{IDs: ids, Bytes: freed, Names: names(*store, ids)}
 			}
 		}
 		return nil, e
 	}
 	return &roomGuard{space: d.freeSpace, key: key, dir: dir, reserve: reserve, floor: floor(total), size: size, most: size}, nil
+}
+
+// names are those that ids have, by ID.
+func names(store backup.Store, ids []string) map[string]string {
+	all := map[string]string{}
+	for _, id := range ids {
+		if info, err := store.Get(id); err == nil && info.Name != "" {
+			all[id] = info.Name
+		}
+	}
+	return all
 }
 
 // plainLow is err, or the lowSpace in it: that is no failure to write.
@@ -532,6 +543,10 @@ func (d *daemon) Backup(ctx context.Context, user string, r api.BackupRequest, o
 	if r.Temp {
 		kind = backup.Automatic
 	}
+	name, err := backup.CleanName(r.Name)
+	if err != nil {
+		return backupError(err)
+	}
 	if _, err := d.manifest(); err != nil {
 		return err
 	}
@@ -544,7 +559,7 @@ func (d *daemon) Backup(ctx context.Context, user string, r api.BackupRequest, o
 		return err
 	}
 	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
-		info, err := d.backUp(op, kind, user, r.Now, emit)
+		info, err := d.backUp(op, kind, name, user, r.Now, emit)
 		return api.Progress{Step: i18n.Message{Key: "daemon.backup.done", Args: []string{
 			info.ID, info.Created.UTC().Format(time.RFC3339), i18n.Size(info.Size)}}}, err
 	}, on)
@@ -603,7 +618,7 @@ func (d *daemon) stream(ctx context.Context, op *operation, f func(emit func(api
 	}
 }
 
-func (d *daemon) backUp(op *operation, kind backup.Kind, user string, now bool, emit func(api.Progress)) (backup.Info, error) {
+func (d *daemon) backUp(op *operation, kind backup.Kind, name, user string, now bool, emit func(api.Progress)) (backup.Info, error) {
 	// Checked before anybody is warned, and again if the warning took time.
 	p, err := d.planBackup(op.ctx)
 	if err != nil {
@@ -621,6 +636,7 @@ func (d *daemon) backUp(op *operation, kind backup.Kind, user string, now bool, 
 	}
 	var info backup.Info
 	if err == nil {
+		p.info.Name = name
 		info, err = d.copyBackup(op, p, kind, user, emit)
 	}
 	switch {
@@ -686,7 +702,7 @@ func backupError(err error) error {
 	switch e.Msg.Key {
 	case "backup.not_found":
 		return &api.Error{Code: http.StatusNotFound, Msgs: []i18n.Message{e.Msg}}
-	case "backup.bad_id", "backup.two_cursors":
+	case "backup.bad_id", "backup.bad_name", "backup.two_cursors":
 		return &api.Error{Code: http.StatusBadRequest, Msgs: []i18n.Message{e.Msg}}
 	case "backup.cannot_read", "backup.cannot_extract":
 		return &api.Error{Code: http.StatusInternalServerError, Msgs: []i18n.Message{e.Msg}}
@@ -746,6 +762,23 @@ func (d *daemon) KeepBackup(user, id string) (backup.Info, error) {
 		return backup.Info{}, err
 	}
 	d.record(user, "backup_kept", id)
+	return info, nil
+}
+
+func (d *daemon) RenameBackup(user, id, name string) (backup.Info, error) {
+	var was, info backup.Info
+	err := d.changeStore(func(s backup.Store) (err error) {
+		if was, err = s.Get(id); err == nil {
+			info, err = s.Rename(id, name)
+		}
+		return backupError(err)
+	})
+	if err != nil {
+		return backup.Info{}, err
+	}
+	if info.Name != was.Name {
+		d.record(user, "backup_renamed", id)
+	}
 	return info, nil
 }
 
