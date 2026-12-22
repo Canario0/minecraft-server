@@ -52,7 +52,7 @@ type changeJob struct {
 
 	noBackup bool
 	applied  []state.ModChange
-	kept     map[string]mods.Meta    // by SHA-512: the new jars that are here already
+	kept     map[string]mods.Meta    // by SHA-512: the new jars downloaded already, as sameMods sees them
 	same     func(news string) error // api.ErrPlanChanged if the plan would now be another, with the new jars in news
 	undoes   *state.ModsBefore       // the changes that it takes back, in place of applied
 }
@@ -654,13 +654,13 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 		return installed, cannotUse(d.restoreWork(), err)
 	}
 	for _, dir := range []string{work, news} {
-		if err := os.Mkdir(dir, 0o700); err != nil && !(dir != work && errors.Is(err, fs.ErrExist)) {
+		if err := os.Mkdir(dir, 0o700); err != nil {
 			return installed, cannotUse(dir, err)
 		}
 	}
-	written, err := os.Open(filepath.Dir(news)) // before the first write: see fsutil.SyncTree
+	written, err := os.Open(work) // before the first write: see fsutil.SyncTree
 	if err != nil {
-		return installed, cannotUse(filepath.Dir(news), err)
+		return installed, cannotUse(work, err)
 	}
 	defer written.Close()
 	done, total := int64(0), job.sized()
@@ -677,7 +677,7 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 	}
 	// The disk's reserve is looked at before each download and after the last.
 	for _, u := range job.mods.Updates {
-		if _, here := job.kept[u.To.SHA512]; u.To.Name == "" || here { // the former is enabled again as it is
+		if u.To.Name == "" { // the former is enabled again as it is
 			continue
 		}
 		if err := job.guard.check(); err != nil {
