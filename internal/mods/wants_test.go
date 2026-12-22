@@ -804,3 +804,132 @@ func TestRemoveDropsTheUpdate(t *testing.T) {
 	check(t, f.plan(want(mods.ActionRemove, "x.jar"), want(mods.ActionUpdate, "x.jar")), removed)
 	check(t, f.plan(want(mods.ActionUpdate, "x.jar"), want(mods.ActionRemove, "x.jar")), removed)
 }
+
+// picks makes vs the versions that wants may name.
+func (f *folder) picks(vs ...mods.Version) *folder {
+	if f.in.Picked == nil {
+		f.in.Picked = map[string]mods.Version{}
+	}
+	for _, v := range vs {
+		f.in.Picked[v.ID] = v
+	}
+	return f
+}
+
+// uploads makes js the jars that the owner sent.
+func (f *folder) uploads(js ...mods.Jar) *folder {
+	if f.in.Uploads == nil {
+		f.in.Uploads = map[string]mods.Jar{}
+	}
+	for _, j := range js {
+		f.in.Uploads[j.SHA512] = j
+	}
+	return f
+}
+
+func addOf(v mods.Version) mods.Want {
+	return mods.Want{Action: mods.ActionAdd, Project: v.Project, Version: v.ID}
+}
+
+func addUpload(j mods.Jar) mods.Want {
+	return mods.Want{Action: mods.ActionAdd, File: j.File, SHA512: j.SHA512}
+}
+
+// fresh is the new jar of v, which the owner adds or a mod needs.
+func fresh(v mods.Version, name string, added bool) mods.Update {
+	f, _ := v.Primary()
+	return mods.Update{To: f, Project: v.Project, Name: name, ToNumber: v.Number, Version: v.ID, Added: added, Dependency: !added}
+}
+
+func TestAddBringsRequiredDependencies(t *testing.T) {
+	a, b := needs(onModrinth("a"), required("pb"), mods.Dep{Project: "pd"}), onModrinth("b")
+	f := newFolder().picks(a)
+	f.in.Deps["pb"], f.in.Deps["pd"] = b, onModrinth("d")
+	f.in.Names = map[string]string{"pa": "A", "pb": "B", "pd": "D"}
+	check(t, f.plan(addOf(a)), mods.Plan{Updates: []mods.Update{needing(fresh(a, "A", true), "pb"), fresh(b, "B", false)}})
+}
+
+func TestAddEnablesDisabledDependency(t *testing.T) {
+	a := needs(onModrinth("a"), required("pb"))
+	f := newFolder().known("b.jar.disabled", meta("b"), onModrinth("b")).picks(a)
+	f.in.Names = map[string]string{"pa": "A"}
+	check(t, f.plan(addOf(a)), mods.Plan{Updates: []mods.Update{fresh(a, "A", true)},
+		Enabled: []mods.On{{File: "b.jar.disabled", Name: "B", NeededBy: "A"}}})
+}
+
+func TestAddInstalled(t *testing.T) {
+	a1, a2 := onModrinth("a"), ver("pa", "a2", day2, game)
+	f := newFolder().known("a.jar", meta("a"), a1).picks(a1, a2)
+	same := addOf(a1)
+	got := f.plan(same)
+	check(t, got, mods.Plan{Done: []mods.Want{same}})
+	if !got.Empty() {
+		t.Error("adding what is there changes something")
+	}
+	check(t, f.plan(addOf(a2)), mods.Plan{Updates: []mods.Update{update("a.jar", a1, a2, "A")}})
+	off := newFolder().known("a.jar.disabled", meta("a"), a1).picks(a1, a2)
+	for _, w := range []mods.Want{addOf(a1), addOf(a2)} {
+		check(t, off.plan(w), mods.Plan{Stale: []mods.Want{stale(w, mods.AlreadyOff, "")}})
+	}
+}
+
+func TestAddNotForGame(t *testing.T) {
+	for _, tt := range []struct {
+		v   mods.Version
+		why mods.Reason
+	}{
+		{ver("pa", "a1", day1, "26.2"), mods.NoVersion},
+		{bad(onModrinth("a")), mods.BadFile},
+	} {
+		w := addOf(tt.v)
+		check(t, newFolder().picks(tt.v).plan(w), mods.Plan{Stale: []mods.Want{stale(w, tt.why, "")}})
+	}
+	missing := mods.Want{Action: mods.ActionAdd, Project: "pa", Version: "none"}
+	check(t, newFolder().plan(missing), mods.Plan{Stale: []mods.Want{stale(missing, mods.NoVersion, "")}})
+}
+
+func TestUpdateToChosenOlder(t *testing.T) {
+	from, to := ver("pa", "a3", day2, game), ver("pa", "a2", day1, game)
+	from.Number, to.Number = "3.0", "2.0"
+	f := newFolder().known("a.jar", meta("a"), from).offers("a.jar", from).picks(to)
+	w := mods.Want{Action: mods.ActionUpdate, Project: "pa", File: "a.jar", SHA512: "sha-a.jar", Version: "a2"}
+	down := update("a.jar", from, to, "A")
+	down.Older = true
+	check(t, f.plan(w), mods.Plan{Updates: []mods.Update{down}})
+
+	own := want(mods.ActionUpdate, "own.jar")
+	own.Version = "a2"
+	check(t, newFolder().own("own.jar", meta("own")).picks(to).plan(own), mods.Plan{Stale: []mods.Want{stale(own, mods.NotOnModrinth, "")}})
+
+	other := w
+	other.Version = "z1"
+	check(t, f.picks(ver("pz", "z1", day2, game)).plan(other), mods.Plan{Stale: []mods.Want{stale(other, mods.Changed, "")}})
+}
+
+func TestAddUploadReplacesSameID(t *testing.T) {
+	up := mods.Jar{File: "foo-2.jar", SHA512: "sha-up", Size: 10, Meta: with(meta("foo"), func(m *mods.Meta) { m.Name = "Foo Mod" })}
+	to := mods.File{Name: "foo-2.jar", SHA512: "sha-up", Size: 10, Primary: true}
+	f := newFolder().own("foo-1.jar", meta("foo")).uploads(up)
+	check(t, f.plan(addUpload(up)), mods.Plan{Updates: []mods.Update{{Jar: "foo-1.jar", To: to, Name: "Foo Mod", Added: true}}})
+
+	check(t, newFolder().uploads(up).plan(addUpload(up)), mods.Plan{Updates: []mods.Update{{To: to, Name: "Foo Mod", Added: true}}})
+	there := newFolder().own("foo-2.jar", up.Meta)
+	there.in.Jars[0].SHA512 = up.SHA512
+	check(t, there.uploads(up).plan(addUpload(up)), mods.Plan{Done: []mods.Want{addUpload(up)}})
+}
+
+func TestAddUploadNameTaken(t *testing.T) {
+	up := mods.Jar{File: "bar.jar", SHA512: "sha-up", Meta: meta("foo")}
+	w := addUpload(up)
+	check(t, newFolder().own("bar.jar", meta("bar")).uploads(up).plan(w), mods.Plan{Stale: []mods.Want{stale(w, mods.NameTaken, "")}})
+	check(t, newFolder().own("foo.jar", meta("foo")).own("bar.jar", meta("bar")).uploads(up).plan(w),
+		mods.Plan{Stale: []mods.Want{stale(w, mods.NameTaken, "")}})
+}
+
+func TestAddWhatAnotherAddNeeds(t *testing.T) {
+	a, b := needs(onModrinth("a"), required("pb")), onModrinth("b")
+	f := newFolder().picks(a, b)
+	f.in.Deps["pb"] = b
+	f.in.Names = map[string]string{"pa": "A", "pb": "B"}
+	check(t, f.plan(addOf(a), addOf(b)), mods.Plan{Updates: []mods.Update{needing(fresh(a, "A", true), "pb"), fresh(b, "B", true)}})
+}

@@ -14,6 +14,7 @@ const (
 	ActionDisable Action = "disable"
 	ActionRemove  Action = "remove"
 	ActionUpdate  Action = "update"
+	ActionAdd     Action = "add"
 )
 
 // Want is a change that the owner asks for. It follows Project, if it has one, to the
@@ -24,6 +25,7 @@ const (
 type Want struct {
 	Action                Action
 	Project, File, SHA512 string
+	Version               string // the version of Project chosen to add or update to; for an update, empty is the newest
 
 	Reason Reason // in Plan.Stale, why it cannot be done
 	Needs  string // the mod that Reason is about, if it is another
@@ -86,15 +88,18 @@ func newWanting(in Input) *wanting {
 
 func (w *wanting) label(p *piece) string {
 	project := p.running().Project
+	if p.to != nil && project == "" { // a jar the owner sent
+		return cmp.Or(p.now.Name, fileTo(p))
+	}
 	if p.fresh() {
 		return cmp.Or(w.in.Names[project], project)
 	}
 	return cmp.Or(w.in.Names[project], p.Label())
 }
 
-// marks are, for each mod, the last enable, disable or remove asked and the last update,
-// unless it is removed; always in the same order: those that take jars away go first, as
-// the rest must do without them.
+// marks are, for each mod, the last enable, disable, remove or add asked and the last
+// update, unless it is removed; always in the same order: those that take jars away go
+// first, as the rest must do without them.
 func (w *wanting) marks() []*Want {
 	states, updates := map[string]*Want{}, map[string]*Want{}
 	for _, want := range w.in.Wants {
@@ -104,7 +109,12 @@ func (w *wanting) marks() []*Want {
 			project = jars[0].from.Project
 		}
 		mod := "p:" + project
-		if project == "" {
+		switch {
+		case want.Action == ActionAdd && want.Project == "":
+			mod = "f:" + want.SHA512
+		case want.Action == ActionAdd:
+			mod = "p:" + want.Project
+		case project == "":
 			mod = "f:" + file
 		}
 		if want.Action == ActionUpdate {
@@ -122,7 +132,7 @@ func (w *wanting) marks() []*Want {
 			out = append(out, updates[mod])
 		}
 	}
-	order := []Action{ActionRemove, ActionDisable, ActionEnable, ActionUpdate}
+	order := []Action{ActionRemove, ActionDisable, ActionEnable, ActionAdd, ActionUpdate}
 	slices.SortStableFunc(out, func(x, y *Want) int { return slices.Index(order, x.Action) - slices.Index(order, y.Action) })
 	return out
 }
@@ -173,6 +183,9 @@ func (w *wanting) apply(wants []*Want) (*Want, problem) {
 }
 
 func (w *wanting) do(want *Want) problem {
+	if want.Action == ActionAdd {
+		return w.adding(want)
+	}
 	jars := w.jarsOf(want)
 	mark := marked(jars, want)
 	wasOff := strings.HasSuffix(want.File, ".disabled")
@@ -251,6 +264,49 @@ func (w *wanting) do(want *Want) problem {
 		return problem{why: UnknownAction}
 	}
 	return problem{}
+}
+
+// adding is done or off if the mod is here, a new version of the copy that runs, or a new jar.
+func (w *wanting) adding(want *Want) problem {
+	up, upload := w.in.Uploads[want.SHA512]
+	if want.Project == "" && (!upload || want.SHA512 == "") {
+		return problem{why: Gone}
+	}
+	var copies, active []*piece
+	for _, p := range w.pieces {
+		if !p.removed && (want.Project != "" && p.running().Project == want.Project || want.Project == "" && w.sameJar(p, up)) {
+			copies = append(copies, p)
+			if p.on {
+				active = append(active, p)
+			}
+		}
+	}
+	has := func(p *piece) bool {
+		return want.Project != "" && p.running().ID == want.Version || want.Project == "" && p.SHA512 == want.SHA512
+	}
+	switch {
+	case len(copies) == 0:
+		return w.addNew(want, up)
+	case len(active) == 0:
+		return problem{why: AlreadyOff}
+	case slices.ContainsFunc(active, func(p *piece) bool { return p.fresh() && !has(p) }):
+		return problem{why: Changed} // another add brought another version of it
+	case slices.ContainsFunc(active, func(p *piece) bool { return p.fresh() }):
+		active[slices.IndexFunc(active, (*piece).fresh)].added = true
+		return problem{}
+	case slices.ContainsFunc(active, has):
+		w.done(want)
+		return problem{}
+	case want.Project != "":
+		return w.update(newest(active), want)
+	}
+	return w.replace(newest(active), want, up)
+}
+
+// sameJar reports whether p is up or another version of it, by its id or plugin name.
+func (w *wanting) sameJar(p *piece, up Jar) bool {
+	return p.SHA512 == up.SHA512 || up.Meta.ID != "" && p.Meta.ID == up.Meta.ID ||
+		w.in.Plugins && up.Meta.Name != "" && p.Meta.Name == up.Meta.Name
 }
 
 func (w *wanting) done(want *Want) { w.plan.Done = append(w.plan.Done, *want) }

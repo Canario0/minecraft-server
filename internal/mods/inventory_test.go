@@ -41,16 +41,16 @@ func TestScan(t *testing.T) {
 	}
 
 	lithium := write("lithium.jar", modrinthtest.FabricJar("lithium", "0.14.0", "fabricloader", "minecraft"))
-	lithium.Meta = mods.Meta{ID: "lithium", Name: "lithium", Version: "0.14.0", Games: "*", AddsContent: plain,
+	lithium.Meta = mods.Meta{Loader: "fabric", ID: "lithium", Name: "lithium", Version: "0.14.0", Games: "*", AddsContent: plain,
 		Requires: map[string]string{"fabricloader": "*", "minecraft": "*"}}
 
 	provides := write("api.jar", modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(
 		`{"id":"fabric-api","name":"Fabric API","version":"0.92.0","provides":["fabric"],"depends":{"fabricloader":">=0.15"},"entrypoints":{"main":["a.B"]}}`)}))
-	provides.Meta = mods.Meta{ID: "fabric-api", Name: "Fabric API", Version: "0.92.0", Provides: []string{"fabric"},
+	provides.Meta = mods.Meta{Loader: "fabric", ID: "fabric-api", Name: "Fabric API", Version: "0.92.0", Provides: []string{"fabric"},
 		Requires: map[string]string{"fabricloader": ">=0.15"}, AddsContent: plain}
 
 	plugin := write("EasyAuth.jar", modrinthtest.PluginJar("EasyAuth", "3.0", "LuckPerms"))
-	plugin.Meta = mods.Meta{ID: "EasyAuth", Name: "EasyAuth", Version: "3.0", Requires: map[string]string{"LuckPerms": "*"}, AddsContent: plain}
+	plugin.Meta = mods.Meta{Loader: "paper", ID: "EasyAuth", Name: "EasyAuth", Version: "3.0", Requires: map[string]string{"LuckPerms": "*"}, AddsContent: plain}
 
 	paper := write("Shop.jar", modrinthtest.Zip(map[string][]byte{"paper-plugin.yml": []byte(`name: Shop
 version: 1.0
@@ -65,11 +65,11 @@ dependencies:
     LuckPerms:
       load: BEFORE
 `)}))
-	paper.Meta = mods.Meta{ID: "Shop", Name: "Shop", Version: "1.0", Requires: map[string]string{"LuckPerms": "*"}, AddsContent: plain}
+	paper.Meta = mods.Meta{Loader: "paper", ID: "Shop", Name: "Shop", Version: "1.0", Requires: map[string]string{"LuckPerms": "*"}, AddsContent: plain}
 
 	disabled := write("x.jar.disabled", modrinthtest.FabricJar("x", "1"))
 	disabled.Disabled = true
-	disabled.Meta = mods.Meta{ID: "x", Name: "x", Version: "1", AddsContent: plain}
+	disabled.Meta = mods.Meta{Loader: "fabric", ID: "x", Name: "x", Version: "1", AddsContent: plain}
 
 	notZip := write("broken.jar", []byte("not a zip"))
 
@@ -265,7 +265,7 @@ func TestScanReadsRanges(t *testing.T) {
 	got := scanned(t, map[string][]byte{"fabric.mod.json": []byte(`{"id":"x","depends":{
 		"minecraft":[">=26.3 <26.4","26.1.x"],"one":"~1.2-","long":"` + long + `","longlist":["1","` + long + `"],
 		"object":{"a":1},"none":[],"null":null,"number":3,"bar":"1 || 2"},"breaks":{"old":"<2"}}`)})
-	want := mods.Meta{ID: "x", Games: ">=26.3 <26.4 || 26.1.x", AddsContent: plain, Breaks: map[string]string{"old": "<2"},
+	want := mods.Meta{Loader: "fabric", ID: "x", Games: ">=26.3 <26.4 || 26.1.x", AddsContent: plain, Breaks: map[string]string{"old": "<2"},
 		Requires: map[string]string{"minecraft": ">=26.3 <26.4 || 26.1.x", "one": "~1.2-", "long": "?", "longlist": "?",
 			"object": "?", "none": "?", "null": "?", "number": "?", "bar": "?"}}
 	if !reflect.DeepEqual(got, want) {
@@ -282,13 +282,13 @@ func TestScanKeepsTheRestOfAnOddJar(t *testing.T) {
 		file, text string
 		want       mods.Meta
 	}{
-		"breaks": {"fabric.mod.json", `{"id":"x","breaks":["a"]}`, mods.Meta{ID: "x", Unsure: true, AddsContent: plain}},
-		"jars":   {"fabric.mod.json", `{"id":"x","jars":"a"}`, mods.Meta{ID: "x", Partial: true}},
-		"games":  {"fabric.mod.json", `{"id":"x","depends":{"minecraft":3}}`, mods.Meta{ID: "x", Requires: map[string]string{"minecraft": "?"}, AddsContent: plain}},
+		"breaks": {"fabric.mod.json", `{"id":"x","breaks":["a"]}`, mods.Meta{Loader: "fabric", ID: "x", Unsure: true, AddsContent: plain}},
+		"jars":   {"fabric.mod.json", `{"id":"x","jars":"a"}`, mods.Meta{Loader: "fabric", ID: "x", Partial: true}},
+		"games":  {"fabric.mod.json", `{"id":"x","depends":{"minecraft":3}}`, mods.Meta{Loader: "fabric", ID: "x", Requires: map[string]string{"minecraft": "?"}, AddsContent: plain}},
 		"none":   {"readme.txt", "hi", mods.Meta{Plain: true}},
 		"odd":    {"fabric.mod.json", "{", mods.Meta{}},
-		"empty":  {"plugin.yml", "", mods.Meta{AddsContent: plain}},
-		"api":    {"plugin.yml", "name: x\napi-version: [1, 2]", mods.Meta{ID: "x", Name: "x", AddsContent: plain}},
+		"empty":  {"plugin.yml", "", mods.Meta{Loader: "paper", AddsContent: plain}},
+		"api":    {"plugin.yml", "name: x\napi-version: [1, 2]", mods.Meta{Loader: "paper", ID: "x", Name: "x", AddsContent: plain}},
 	} {
 		if got := scanned(t, map[string][]byte{tt.file: []byte(tt.text)}); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tt.want)
@@ -495,10 +495,10 @@ func TestScanReadsWhatAPluginProvides(t *testing.T) {
 		want       mods.Meta
 	}{
 		"plugin": {"plugin.yml", "name: My Lib\nprovides: [Vault, Old Lib]\ndepend: [Other Lib]",
-			mods.Meta{ID: "My_Lib", Name: "My Lib", Provides: []string{"Vault", "Old_Lib"}, Requires: map[string]string{"Other_Lib": "*"}, AddsContent: plain}},
+			mods.Meta{Loader: "paper", ID: "My_Lib", Name: "My Lib", Provides: []string{"Vault", "Old_Lib"}, Requires: map[string]string{"Other_Lib": "*"}, AddsContent: plain}},
 		"paper": {"paper-plugin.yml", "name: Lib\nprovides: [Vault]",
-			mods.Meta{ID: "Lib", Name: "Lib", Provides: []string{"Vault"}, AddsContent: plain}},
-		"odd": {"plugin.yml", "name: Lib\nprovides: {a: b}", mods.Meta{ID: "Lib", Name: "Lib", Partial: true, AddsContent: plain}},
+			mods.Meta{Loader: "paper", ID: "Lib", Name: "Lib", Provides: []string{"Vault"}, AddsContent: plain}},
+		"odd": {"plugin.yml", "name: Lib\nprovides: {a: b}", mods.Meta{Loader: "paper", ID: "Lib", Name: "Lib", Partial: true, AddsContent: plain}},
 	} {
 		if got := scanned(t, map[string][]byte{tt.file: []byte(tt.text)}); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tt.want)

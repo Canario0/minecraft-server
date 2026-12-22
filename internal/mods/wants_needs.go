@@ -47,10 +47,14 @@ func lower(next, from Version) bool {
 	return next.Published.Before(from.Published)
 }
 
-// update gives p its newest version, and what that needs if p is on.
+// update gives p its newest version or the chosen one, maybe older, and what it needs if on.
 func (w *wanting) update(p *piece, want *Want) problem {
 	p.asked = want
 	next, ok := w.in.Latest[p.SHA512]
+	chosen := want.Version != ""
+	if chosen {
+		next, ok = w.in.Picked[want.Version]
+	}
 	f, _ := next.Primary()
 	names := []string{f.Name}
 	if !p.on { // it is downloaded with the first name
@@ -59,16 +63,18 @@ func (w *wanting) update(p *piece, want *Want) problem {
 	switch {
 	case p.from.ID == "":
 		return problem{why: NotOnModrinth}
+	case chosen && ok && next.Project != p.from.Project:
+		return problem{why: Changed}
 	case ok && next.ID == p.from.ID:
 		w.done(want)
 		return problem{}
 	case !ok || !replaces(next, p.from, w.in.Game):
 		return problem{why: NoVersion}
-	case older(next, p.from):
+	case !chosen && older(next, p.from):
 		return problem{why: OlderVersion}
 	case p.to != nil: // another change has brought it
 		return problem{}
-	case !next.Published.After(p.from.Published):
+	case !chosen && !next.Published.After(p.from.Published):
 		w.done(want)
 		return problem{}
 	case next.BadFile:
@@ -79,6 +85,50 @@ func (w *wanting) update(p *piece, want *Want) problem {
 	w.become(p, next)
 	p.settled = false
 	return w.settle(p, false)
+}
+
+// addNew brings the chosen version or the jar sent, and enables even disabled dependencies.
+func (w *wanting) addNew(want *Want, up Jar) problem {
+	p := &piece{on: true, added: true, asked: want}
+	if want.Project == "" {
+		w.upload(p, up)
+	} else {
+		v, ok := w.in.Picked[want.Version]
+		_, primary := v.Primary()
+		switch {
+		case ok && v.Project != want.Project:
+			return problem{why: Changed}
+		case !ok || !primary || !slices.Contains(v.Games, w.in.Game):
+			return problem{why: NoVersion}
+		case v.BadFile:
+			return problem{why: BadFile}
+		}
+		w.become(p, v)
+	}
+	name := fileTo(p)
+	if w.taken[name] {
+		return problem{why: NameTaken}
+	}
+	w.taken[name] = true
+	w.pieces = append(w.pieces, p)
+	return w.settle(p, true)
+}
+
+// replace puts the jar sent up in the place of p, another version of it.
+func (w *wanting) replace(p *piece, want *Want, up Jar) problem {
+	p.asked, p.added = want, true
+	if !w.claim(p, up.File) {
+		return problem{why: NameTaken}
+	}
+	w.upload(p, up)
+	p.settled = false
+	return w.settle(p, false)
+}
+
+// upload gives p the jar sent up, which says what it is.
+func (w *wanting) upload(p *piece, up Jar) {
+	p.to = &Version{Files: []File{{Name: up.File, SHA512: up.SHA512, Size: up.Size, Primary: true}}}
+	p.now, p.read = up.Meta, true
 }
 
 // raise updates y because another needs a newer one; false if there is none to be had.

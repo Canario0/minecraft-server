@@ -17,9 +17,11 @@ type Input struct {
 	Names     map[string]string  // project → title
 	ByChange  []string           // Base() of jars that a change of the game disabled
 
-	Wants      []Want          // the changes of the owner, the later ones last; with any, the plan is only of them
-	Plugins    bool            // the jars are plugins, whose Games is the api-version
-	Downloaded map[string]Meta // by SHA512: what the new files say, once they are here
+	Wants      []Want             // the changes of the owner, the later ones last; with any, the plan is only of them
+	Plugins    bool               // the jars are plugins, whose Games is the api-version
+	Downloaded map[string]Meta    // by SHA512: what the new files say, once they are here
+	Picked     map[string]Version // by ID: the versions that Wants name
+	Uploads    map[string]Jar     // by SHA512: the jars that the owner sent, read
 }
 
 // Update is a jar replaced by a new version, or a new dependency.
@@ -28,6 +30,7 @@ type Update struct {
 	To                                           File
 	Project, Name, FromNumber, ToNumber, Version string
 	Dependency, Reenable, Disabled               bool
+	Added                                        bool     // a new mod that the owner asks for
 	Older                                        bool     // ToNumber is lower than FromNumber
 	Needs                                        []string // projects of the new dependencies it needs, all the way down
 }
@@ -48,6 +51,7 @@ const (
 	Gone              Reason = "gone"           // the jar is not there any more
 	Changed           Reason = "changed"        // there is another jar with its name, or it has another name
 	UnknownAction     Reason = "unknown_action" // of another version of the program
+	AlreadyOff        Reason = "already_off"    // the mod to add is there, disabled
 )
 
 // Off is a jar a change disables or deletes.

@@ -68,6 +68,7 @@ type Meta struct {
 	Partial           bool              // it may provide more: Provides or Bundled could not be read, and is empty
 	Unsure            bool              // Requires or Breaks could not be read, and is empty
 	Plain             bool              // it was read and does not describe itself: a server leaves it out
+	Loader            string            // "fabric" or "paper", by the file it was read from; empty if none
 }
 
 // loaderIDs are what the game and Fabric's loader provide by themselves.
@@ -340,7 +341,7 @@ func fabric(z *zip.Reader, data []byte) (Meta, error) {
 		return Meta{}, err
 	}
 	m := Meta{ID: mod.ID, Name: mod.Name, Version: mod.Version, Provides: mod.Provides,
-		Requires: rangesOf(mod.Depends), ClientOnly: mod.clientOnly()}
+		Requires: rangesOf(mod.Depends), ClientOnly: mod.clientOnly(), Loader: "fabric"}
 	m.Games = m.Requires["minecraft"]
 	if mod.Breaks != nil {
 		var breaks map[string]json.RawMessage
@@ -517,7 +518,7 @@ func paperPlugin(z *zip.Reader, data []byte) (Meta, error) {
 
 // pluginMeta is a plugin that needs any version of each of depends; api and provides may be anything.
 func pluginMeta(z *zip.Reader, name, version string, api, provides yaml.Node, depends []string) Meta {
-	m := Meta{ID: name, Name: name, Version: version, Requires: map[string]string{}, AddsContent: new(addsContent(z))}
+	m := Meta{ID: name, Name: name, Version: version, Requires: map[string]string{}, AddsContent: new(addsContent(z)), Loader: "paper"}
 	for _, id := range depends {
 		m.Requires[id] = "*"
 	}
