@@ -81,13 +81,13 @@ func (d *daemon) watchOwners() {
 
 // countForeign returns how many files and folders in dir, and dir itself, do not
 // belong to uid, and the last of them. It follows no links except dir. The
-// lost+found of a disk mounted on dir is root's, and it is left out, as are the jars
+// lost+found of a disk mounted on dir is root's, and it is left out, as are the jars of root
 // that the service can read in addons, the folder of mods or plugins, or that a change put aside.
 func countForeign(ctx context.Context, dir, addons string, uid int) (n int64, last string) {
 	return countForeignOf(ctx, dir, addons, uid, 0)
 }
 
-// countForeignOf is countForeign with root, who owns a lost+found that is left out.
+// countForeignOf is countForeign with root, who owns a lost+found and jars that are left out.
 func countForeignOf(ctx context.Context, dir, addons string, uid, root int) (n int64, last string) {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -104,7 +104,7 @@ func countForeignOf(ctx context.Context, dir, addons string, uid, root int) (n i
 		if e == nil || err != nil {
 			return nil // a folder that cannot be read was already counted
 		}
-		if isForeign(path, uid) && !mayStay(dir, path, addons) {
+		if isForeign(path, uid) && !mayStay(dir, path, addons, root) {
 			n, last = n+1, path
 		}
 		return nil
@@ -112,11 +112,12 @@ func countForeignOf(ctx context.Context, dir, addons string, uid, root int) (n i
 	return n, last
 }
 
-// mayStay reports whether path, in the server folder dir, may belong to another account: a jar
-// of addons, or anything in the old files of a change, that the service can read.
-func mayStay(dir, path, addons string) bool {
+// mayStay reports whether path, in the server folder dir, may belong to root: a jar of addons, or
+// anything in the old files of a change, that the service can read. Nobody else may own them:
+// they could rewrite what Minecraft runs.
+func mayStay(dir, path, addons string, root int) bool {
 	info, err := os.Lstat(path)
-	if err != nil || unix.Access(path, unix.R_OK) != nil {
+	if err != nil || owner(path) != root || unix.Access(path, unix.R_OK) != nil {
 		return false
 	}
 	rel, _ := filepath.Rel(dir, path)
