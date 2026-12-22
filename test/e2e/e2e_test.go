@@ -640,7 +640,8 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 
 	step("the folder of the service removed while Minecraft runs", func(t *testing.T) {
 		restarts := m.unit(t, "NRestarts")
-		m.must(t, "rm -rf "+data)
+		// Minecraft can write in it meanwhile, and rm then finds a folder that is not empty.
+		m.must(t, "for i in $(seq 20); do rm -rf "+data+" && exit; done; exit 1")
 		eventually(t, "the status says it", time.Minute, func() bool { return m.status(t).Reason.Key == "daemon.folder_gone" })
 		out, _ := m.mcsctl(t, "status")
 		if !strings.Contains(out, "sudo systemctl restart mcsctl") {

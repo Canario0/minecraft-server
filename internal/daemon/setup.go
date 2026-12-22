@@ -333,7 +333,7 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			}
 		} else {
 			// A setup that never placed this server has nothing to write to it.
-			if err := d.forgetPendingSetup(); err != nil {
+			if err := d.forgetOtherSetup(); err != nil {
 				return err
 			}
 			if err := d.createConfig(&state.Setup{Memory: r.Memory}); err != nil {
@@ -522,6 +522,18 @@ func (d *daemon) forgetPendingSetup() error {
 	return nil
 }
 
+// forgetOtherSetup drops the pending setup, and the administrator it chose, if it is of
+// another server than the one that is there.
+func (d *daemon) forgetOtherSetup() error {
+	if d.state.Get().PendingSetup == nil || d.pendingFor() != nil {
+		return nil
+	}
+	if err := d.savePendingAdmin("", ""); err != nil {
+		return err
+	}
+	return d.forgetPendingSetup()
+}
+
 // finishSetup writes what a setup chose, if the service ended after the files of the
 // server were in place and before it wrote them. Without the files the choices wait for
 // the next setup, which replaces them.
@@ -532,7 +544,7 @@ func (d *daemon) finishSetup() {
 	}
 	if d.pendingFor() == nil {
 		d.log.Printf("the settings of a setup that did not finish are not for the server that is there now; forgetting them")
-		if err := d.forgetPendingSetup(); err != nil {
+		if err := d.forgetOtherSetup(); err != nil {
 			d.log.Printf("cannot forget them: %s", english(err))
 		}
 		return

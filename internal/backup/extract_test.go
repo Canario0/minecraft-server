@@ -434,6 +434,19 @@ func TestExtractWritesThroughWrap(t *testing.T) {
 	wantKey(t, err, "backup.cannot_extract")
 }
 
+func TestExtractRefusesAnotherArchiveThanTheChecked(t *testing.T) {
+	path := gzipped(t, handmade(t, file("a", "12345", 0o644), file(ArchiveManifest, "{}", 0o644)))
+	v, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ExtractWith(t.Context(), path, t.TempDir(), -1, nil, Disk{SHA256: v.SHA256}); err != nil {
+		t.Errorf("the same: %v", err)
+	}
+	other := gzipped(t, handmade(t, file("a", "54321", 0o644), file(ArchiveManifest, "{}", 0o644)))
+	wantKey(t, ExtractWith(t.Context(), other, t.TempDir(), -1, nil, Disk{SHA256: v.SHA256}), "backup.corrupt")
+}
+
 func TestExtractSyncsOnceAfterTheLastWrite(t *testing.T) {
 	path := gzipped(t, handmade(t, folder("d", 0o755), file("d/a", "12345", 0o644), file("b/c", "678", 0o755), special("l", tar.TypeSymlink, "b/c")))
 	broken := errors.New("write-back failed")

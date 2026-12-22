@@ -670,7 +670,8 @@ func TestModsVersions(t *testing.T) {
 
 func TestModsCompletion(t *testing.T) {
 	b := modding()
-	b.modList.Installed = append(b.modList.Installed, api.Mod{File: "-dash.jar", Name: "-dash"}, api.Mod{File: "odd\n.jar", Name: "Odd\x1b"})
+	b.modList.Installed = append(b.modList.Installed, api.Mod{File: "-dash.jar", Name: "-dash"}, api.Mod{File: "odd\n.jar", Name: "Odd\x1b"},
+		api.Mod{File: "a$(id)1.jar", Name: "A b"}, api.Mod{File: "a$(id)2.jar", Name: "A b"})
 	p := place(t)
 	if _, out, _ := call("__complete", "mods", "disable", ""); !strings.HasPrefix(out, ":4\n") {
 		t.Errorf("without a service: %q", out)
