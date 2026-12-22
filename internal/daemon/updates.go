@@ -18,15 +18,13 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// maxDeps is how many projects that no jar has are asked for, for each game.
-const maxDeps = 100
-
 // modrinth is what the service asks Modrinth: the methods of mods.Client.
 type modrinth interface {
 	Identify(ctx context.Context, hashes []string) (map[string]mods.Version, error)
 	Latest(ctx context.Context, hashes []string, loader, game string, unstable bool) (map[string]mods.Version, error)
 	Projects(ctx context.Context, ids []string) (map[string]mods.Project, error)
 	ProjectLatest(ctx context.Context, project, loader, game string, unstable bool) (mods.Version, bool, error)
+	Needs(ctx context.Context, roots []mods.Version, have func(project string) bool, loader, game string, unstable bool) (map[string]mods.Version, error)
 	ProjectVersions(ctx context.Context, project, loader string) ([]mods.Version, error)
 	Download(ctx context.Context, f mods.File, path string) error
 }
@@ -306,28 +304,19 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 	byChange := d.state.Get().Updates.ByChange
 	var ins []mods.Input
 	for _, game := range games {
-		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}, Plugins: m.Loader == "paper"}
+		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Plugins: m.Loader == "paper"}
 		if in.Latest, err = c.Latest(ctx, hashes, m.Loader, game, unstable); err != nil {
 			return nil, err
 		}
-		// The required projects that no jar has, and those that they require.
-		asked := maps.Clone(have)
-		queue := slices.Concat(slices.Collect(maps.Values(in.Latest)), slices.Collect(maps.Values(installed)))
-		for len(queue) > 0 {
-			v := queue[0]
-			queue = queue[1:]
+		roots := slices.Concat(slices.Collect(maps.Values(in.Latest)), slices.Collect(maps.Values(installed)))
+		if in.Deps, err = c.Needs(ctx, roots, func(p string) bool { return have[p] }, m.Loader, game, unstable); err != nil {
+			return nil, err
+		}
+		// Names are asked for every required project, also for one that no version was found for.
+		for _, v := range slices.Concat(roots, slices.Collect(maps.Values(in.Deps))) {
 			for _, dep := range v.Deps {
-				if !dep.Required || dep.Project == "" || asked[dep.Project] || len(asked) >= len(have)+maxDeps {
-					continue
-				}
-				asked[dep.Project], known[dep.Project] = true, true
-				next, ok, err := c.ProjectLatest(ctx, dep.Project, m.Loader, game, unstable)
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					in.Deps[dep.Project] = next
-					queue = append(queue, next)
+				if dep.Required && dep.Project != "" {
+					known[dep.Project] = true
 				}
 			}
 		}
