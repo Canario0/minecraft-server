@@ -701,7 +701,7 @@ func (m *model) do(a action) tea.Cmd {
 		return m.backups.do(m, a)
 	case updatesUp, updatesDown, updatesPageUp, updatesPageDn, updatesLeft, updatesRight, updatesEnter, updatesZone, updatesBack:
 		return m.updates.do(m, a)
-	case modUp, modDown, modPageUp, modPageDn, modHome, modEnd, modLeft, modRight, modEnter, modToggle, modsZone, modsBack, leaveModButtons:
+	case modUp, modDown, modPageUp, modPageDn, modHome, modEnd, modLeft, modRight, modEnter, modToggle, modUpdate, modDelete, modsZone, modsBack, leaveModButtons:
 		return m.mods.do(m, a)
 	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting, selectText,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:

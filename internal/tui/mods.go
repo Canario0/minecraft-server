@@ -40,7 +40,7 @@ type modsScreen struct {
 	scroll int
 	page   int
 
-	changes []state.ModChange // marked and not applied, one for each jar at most
+	changes []state.ModChange // marked and not applied: at most the box and an update, or a removal, for each jar
 	dropped []string          // the names of those taken out as their file changed, until the next mark
 
 	found map[string]state.ModUpdate // what a check found now, by file
@@ -175,13 +175,37 @@ func (s *modsScreen) keepInStep() {
 	})
 }
 
-// pending is the change marked for a jar, if there is one.
-func (s *modsScreen) pending(file string) (state.ModChange, bool) {
-	i := slices.IndexFunc(s.changes, func(c state.ModChange) bool { return c.File == file })
-	if i < 0 {
-		return state.ModChange{}, false
+// marks are the changes marked for a jar.
+func (s *modsScreen) marks(file string) []state.ModChange {
+	var all []state.ModChange
+	for _, c := range s.changes {
+		if c.File == file {
+			all = append(all, c)
+		}
 	}
-	return s.changes[i], true
+	return all
+}
+
+// isMarked is whether a jar is marked for action.
+func (s *modsScreen) isMarked(file, action string) bool {
+	return slices.ContainsFunc(s.changes, func(c state.ModChange) bool { return c.File == file && c.Action == action })
+}
+
+// onOff is whether action is the one of the box.
+func onOff(action string) bool { return action == "enable" || action == "disable" }
+
+// staysOn is whether a jar stays enabled once the marks of the owner are applied.
+func (s *modsScreen) staysOn(j api.Mod) bool {
+	on := !j.Disabled
+	for _, c := range s.marks(j.File) {
+		if c.Action == "remove" {
+			return false
+		}
+		if onOff(c.Action) {
+			on = c.Action == "enable"
+		}
+	}
+	return on
 }
 
 // nameOf is how a jar is called: by its file, if there is another of the same mod.
@@ -192,37 +216,40 @@ func nameOf(j api.Mod) string {
 	return plain(j.Name)
 }
 
-// set marks action for a jar, instead of the change that it had.
-func (s *modsScreen) set(j api.Mod, action string) {
-	s.dropped = nil
-	c := state.ModChange{Action: action, File: j.File, SHA512: j.SHA512, Name: nameOf(j)}
-	if i := slices.IndexFunc(s.changes, func(c state.ModChange) bool { return c.File == j.File }); i >= 0 {
-		s.changes[i] = c
-	} else {
-		s.changes = append(s.changes, c)
+// mark marks action for a jar. Enable and disable take each other's place and that of a
+// removal; an update or a removal marked again is taken out, and a removal takes the place
+// of every other mark.
+func (s *modsScreen) mark(j api.Mod, action string) {
+	again := s.isMarked(j.File, action)
+	s.unmark(j.File, func(a string) bool {
+		return action == "remove" || a == "remove" || a == action || onOff(a) && onOff(action)
+	})
+	if !again || onOff(action) {
+		s.changes = append(s.changes, state.ModChange{Action: action, File: j.File, SHA512: j.SHA512, Name: nameOf(j)})
 	}
 }
 
-// unmark takes out the change of a jar.
-func (s *modsScreen) unmark(file string) {
+// unmark takes out the marks of a jar whose action is one of those.
+func (s *modsScreen) unmark(file string, those func(action string) bool) {
 	s.dropped = nil
-	s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return c.File == file })
+	s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return c.File == file && those(c.Action) })
 }
 
-// toggle marks a jar to be turned on or off; marking the opposite takes that out.
+// toggle flips the box of a jar: where that is what it is now, it is not marked.
 func (s *modsScreen) toggle(j api.Mod) {
-	switch c, ok := s.pending(j.File); {
-	case ok && (c.Action == "enable" || c.Action == "disable"):
-		s.unmark(j.File)
-	case j.Disabled:
-		s.set(j, "enable")
+	on := !s.staysOn(j)
+	s.unmark(j.File, func(a string) bool { return a == "remove" || onOff(a) })
+	switch {
+	case on == !j.Disabled:
+	case on:
+		s.mark(j, "enable")
 	default:
-		s.set(j, "disable")
+		s.mark(j, "disable")
 	}
 }
 
 // blamed are the mods that the last failure blames and that can be turned off; with all,
-// also those marked so already.
+// also those marked already to be disabled or deleted.
 func (s *modsScreen) blamed(m *model, all bool) []state.Blamed {
 	named := m.st.Blamed
 	if f := s.list.LastFailure; f != nil {
@@ -230,7 +257,7 @@ func (s *modsScreen) blamed(m *model, all bool) []state.Blamed {
 	}
 	var offered []state.Blamed
 	for _, b := range named {
-		if c, ok := s.pending(b.File); b.Offer && (all || !ok || c.Action != "disable") {
+		if b.Offer && (all || !s.isMarked(b.File, "disable") && !s.isMarked(b.File, "remove")) {
 			offered = append(offered, b)
 		}
 	}
@@ -278,7 +305,7 @@ func (s *modsScreen) turnOff(blamed []state.Blamed) {
 			j = api.Mod{File: b.File, Name: b.Name}
 		}
 		j.SHA512 = b.SHA512
-		s.set(j, "disable")
+		s.mark(j, "disable")
 	}
 	s.button = 0
 }
@@ -316,10 +343,28 @@ func (s *modsScreen) do(m *model, a action) tea.Cmd {
 		} else if i >= 0 {
 			s.toggle(s.list.Installed[i])
 		}
+	case modUpdate, modDelete:
+		if j, ok := s.markable(a); ok && s.button == 0 {
+			s.mark(j, map[action]string{modUpdate: "update", modDelete: "remove"}[a])
+		}
 	default:
 		s.move(a)
 	}
 	return nil
+}
+
+// markable is the mod with the focus, if the key marks something on it: an update only
+// where one is known or marked.
+func (s *modsScreen) markable(a action) (api.Mod, bool) {
+	i := s.index()
+	if i < 0 {
+		return api.Mod{}, false
+	}
+	j := s.list.Installed[i]
+	if _, known := s.newer(j); a == modUpdate && !known && !s.isMarked(j.File, "update") {
+		return api.Mod{}, false
+	}
+	return j, true
 }
 
 // move takes the focus along the mods.
@@ -419,6 +464,10 @@ func (s *modsScreen) hints(m *model) []hint {
 		hints = append(hints, modsKeys.hint(modEnter, buttons[s.button-1].label).kept())
 	case len(s.list.Installed) > 0:
 		hints = append(hints, modsKeys.hint(modToggle, m.p.T("tui.mods.toggle")).kept(), modsKeys.hint(modEnter, m.p.T("tui.mods.actions")).kept())
+		if _, ok := s.markable(modUpdate); ok {
+			hints = append(hints, modsKeys.hint(modUpdate, m.p.T("tui.mods.update")).kept())
+		}
+		hints = append(hints, modsKeys.hint(modDelete, m.p.T("tui.mods.delete_key")).kept())
 	}
 	hints = append(hints, m.escapeHint()...)
 	if len(buttons) > 0 && s.button == 0 {
@@ -552,8 +601,8 @@ func (s *modsScreen) table(m *model, w int) (b block) {
 	return b
 }
 
-// row adds a mod: whether it is on, its name and version, what is known of it and the change
-// marked. Where there is no room, what is known goes first.
+// row adds a mod: its box, its name and version, what is known of it and the update or the
+// removal marked. Where there is no room, what is known goes first.
 func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, names, versions, w int) {
 	focused := j.File == s.focus && s.button == 0 && !m.tabbing && m.popup == nil
 	lead, after := "  ", " "
@@ -563,9 +612,12 @@ func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, names, versions, 
 			lead, after = "▸[", "]"
 		}
 	}
-	mark := m.look.green.Render("●")
-	if j.Disabled {
-		mark = m.look.dim.Render("○")
+	box := "[ ]"
+	if s.staysOn(j) {
+		box = "[x]"
+	}
+	if slices.ContainsFunc(s.marks(j.File), func(c state.ModChange) bool { return c.Action != "update" }) {
+		box = m.look.yellow.Render(box)
 	}
 	name := pad(nameOf(j), names)
 	if focused {
@@ -577,19 +629,21 @@ func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, names, versions, 
 		version, note = pad(present.Differing(from, to, versions), versions), m.look.cyan.Render("→ "+present.Differing(to, from, modVersion))
 	}
 	tail := ""
-	if c, ok := s.pending(j.File); ok {
-		tail = "  " + m.look.yellow.Render("["+present.Action(m.p, c.Action)+"]")
+	for _, c := range s.marks(j.File) {
+		if !onOff(c.Action) {
+			tail += "  " + m.look.yellow.Render("["+present.Action(m.p, c.Action)+"]")
+		}
 	}
-	line := lead + mark + " " + name + after + " " + version + "  " + note
+	line := lead + box + " " + name + after + " " + version + "  " + note
 	if room := w - width(tail); width(line) > room {
 		line = fit(line, room)
 	}
 	line = fit(line+tail, w)
 	y := len(b.rows)
 	b.add(line)
-	markX := width(lead)
-	b.zones = append(b.zones, zone{x0: 0, y: y, text: ansi.Strip(lead + mark), do: markMod, button: i}, // the lead too, to be easy to hit
-		zone{x0: markX + 2, y: y, text: strings.TrimRight(ansi.Cut(ansi.Strip(line), markX+2, width(line)), " "), do: pickMod, button: i})
+	markX, nameX := width(lead), width(lead+box)+1
+	b.zones = append(b.zones, zone{x0: 0, y: y, text: ansi.Strip(lead + box), do: markMod, button: i}, // the lead too, to be easy to hit
+		zone{x0: nameX, y: y, text: strings.TrimRight(ansi.Cut(ansi.Strip(line), nameX, width(line)), " "), do: pickMod, button: i})
 	if focused {
 		b.cursor = underline(markX, y)
 	}
@@ -711,14 +765,24 @@ func (d modMenu) next(m *model) dialog {
 func (d modMenu) sheet(m *model) sheet {
 	s := &m.mods
 	j, _ := s.find(d.file)
-	c, marked := s.pending(j.File)
+	now := m.p.T("tui.mods.enabled")
+	if j.Disabled {
+		now = m.p.T("tui.mods.disabled")
+	}
+	if j.ByChange {
+		now += " · " + m.p.T("tui.mods.by_change")
+	}
 	facts := []string{plain(j.File)}
 	if j.Version != "" {
 		facts = append(facts, plain(j.Version))
 	}
-	text := []para{{text: bounded(strings.Join(facts, " · "))}}
-	if marked {
-		text = append(text, para{text: m.p.T("tui.mods.marked_as", present.Action(m.p, c.Action)), style: m.look.yellow.Render})
+	text := []para{{text: now}, {text: bounded(strings.Join(facts, " · "))}}
+	if marks := s.marks(j.File); len(marks) > 0 {
+		actions := make([]string, len(marks))
+		for i, c := range marks {
+			actions[i] = present.Action(m.p, c.Action)
+		}
+		text = append(text, para{text: m.p.T("tui.mods.marked_as", strings.Join(actions, ", ")), style: m.look.yellow.Render})
 	}
 	sh := sheet{id: "mod " + d.file, title: fit(nameOf(j), shownMost), menu: true, text: append(text, para{}), buttons: []button{closing(m)}}
 	mark := func(label string, loses bool, press func(m *model) tea.Cmd) {
@@ -728,12 +792,11 @@ func (d modMenu) sheet(m *model) sheet {
 		}})
 	}
 	as := func(action string) func(m *model) tea.Cmd {
-		return func(m *model) tea.Cmd { s.set(j, action); return nil }
+		return func(m *model) tea.Cmd { s.mark(j, action); return nil }
 	}
-	unmark := func(m *model) tea.Cmd { s.unmark(j.File); return nil }
 	switch {
-	case marked && (c.Action == "enable" || c.Action == "disable"):
-		mark(m.p.T("tui.mods.unmark"), false, unmark)
+	case slices.ContainsFunc(s.marks(j.File), func(c state.ModChange) bool { return onOff(c.Action) }):
+		mark(m.p.T("tui.mods.unmark"), false, func(m *model) tea.Cmd { s.unmark(j.File, onOff); return nil })
 	case j.Disabled:
 		mark(m.p.T("tui.mods.turn_on"), false, as("enable"))
 		if j.ByChange {
@@ -742,16 +805,16 @@ func (d modMenu) sheet(m *model) sheet {
 	default:
 		mark(m.p.T("tui.mods.turn_off"), false, as("disable"))
 	}
-	if u, ok := s.newer(j); ok && !(marked && c.Action == "update") {
+	if u, ok := s.newer(j); ok && !s.isMarked(j.File, "update") {
 		mark(m.p.T("tui.mods.update_to", present.Differing(plain(u.To), plain(j.Version), modVersion)), false, as("update"))
-	} else if marked && c.Action == "update" {
-		mark(m.p.T("tui.mods.no_update"), false, unmark)
+	} else if s.isMarked(j.File, "update") {
+		mark(m.p.T("tui.mods.no_update"), false, as("update"))
 	}
 	sh.buttons = append(sh.buttons,
 		button{label: m.p.T("tui.mods.check"), press: func(m *model) tea.Cmd { d := &modCheck{j: j, asking: true}; return tea.Batch(m.open(d), d.ask(m)) }},
 		button{label: m.p.T("tui.mods.versions"), press: func(m *model) tea.Cmd { d := &modVersions{j: j, asking: true}; return tea.Batch(m.open(d), d.ask(m)) }})
-	if marked && c.Action == "remove" {
-		mark(m.p.T("tui.mods.no_delete"), false, unmark)
+	if s.isMarked(j.File, "remove") {
+		mark(m.p.T("tui.mods.no_delete"), false, as("remove"))
 	} else {
 		mark(m.p.T("tui.mods.delete"), true, as("remove"))
 	}
@@ -805,10 +868,10 @@ func (d *modCheck) sheet(m *model) sheet {
 		for _, j := range c.Off {
 			s.text = append(s.text, para{mark: yellow, text: sentence(bounded(present.OffLine(m.p, j)))})
 		}
-		if p, ok := m.mods.pending(d.j.File); !ok || p.Action != "update" {
+		if !m.mods.isMarked(d.j.File, "update") {
 			s.buttons = append(s.buttons, button{label: m.p.T("tui.mods.mark_update"), press: func(m *model) tea.Cmd {
 				m.close()
-				m.mods.set(d.j, "update")
+				m.mods.mark(d.j, "update")
 				return nil
 			}})
 		}
@@ -931,12 +994,9 @@ func (u unapplied) sheet(m *model) sheet {
 }
 
 // modsAsk is the changes to apply, as they are asked for.
-type modsAsk struct {
-	changes []state.ModChange
-	first   *bool // the backup chosen, once it has been
-}
+type modsAsk struct{ changes []state.ModChange }
 
-// again is the same, with the backup to be chosen again.
+// again is the same, with the backup to be chosen again: ticked.
 func (a *modsAsk) again() *modsAsk { return &modsAsk{changes: a.changes} }
 
 func (a *modsAsk) title(m *model) string { return m.p.T("tui.mods.apply_title") }
@@ -956,15 +1016,11 @@ func (p *planning) gotMods(m *model, msg plannedMsg) {
 		p.then = &blocked{title: p.mods.title(m), problems: problems, again: p}
 		return
 	}
-	first := true
-	if p.mods.first != nil {
-		first = *p.mods.first
-	}
-	p.then = &modsDialog{ask: p.mods, plan: msg.mods, first: first, changed: p.changed}
+	p.then = &modsDialog{ask: p.mods, plan: msg.mods, first: msg.mods.Restart, changed: p.changed}
 }
 
 // modsDialog asks before the changes are applied, as a restore is: with what they do, who is
-// playing, and the backup first as a choice, marked where a mod that goes adds blocks.
+// playing and, where files move, the backup first as a box, always ticked to begin with.
 type modsDialog struct {
 	ask     *modsAsk
 	plan    api.ModsPlan
@@ -978,7 +1034,14 @@ func (d *modsDialog) sheet(m *model) sheet {
 	plan := d.plan
 	s := sheet{title: d.ask.title(m)}
 	cancel := button{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }}
-	box := para{box: &boxField{label: m.p.T("tui.mods.backup_first"), marked: d.first, toggle: func() { d.first = !d.first }}}
+	var backup []para
+	if plan.Restart {
+		backup = append(backup, para{box: &boxField{label: m.p.T("tui.mods.backup_first"), marked: d.first, toggle: func() { d.first = !d.first }}})
+	}
+	if plan.Restart && !d.first {
+		yellow := m.look.yellow.Render
+		backup = append(backup, para{mark: yellow("!"), text: m.p.T("mods.no_backup"), style: yellow})
+	}
 	if d.changed {
 		s.text = append(s.text, para{mark: m.look.yellow.Render("!"), text: sentence(m.p.T("update.plan_changed"))})
 	}
@@ -990,10 +1053,13 @@ func (d *modsDialog) sheet(m *model) sheet {
 	}
 	if len(room.Problems) > 0 {
 		s.id, s.buttons = "mods refused\x00"+plan.ID, []button{cancel}
-		s.text = append(s.text, box)
+		s.text = append(s.text, backup...)
 		s.refused(m, room.Problems)
 		if room.Free != nil {
 			s.text = append(s.text, para{text: m.p.T("tui.mods.free_in_backups")})
+		}
+		if d.first && len(plan.NoBackup.Problems) == 0 {
+			s.text = append(s.text, para{text: m.p.T("cli.mods_fits_without_backup")})
 		}
 		s.text = append(s.text, para{})
 		return s
@@ -1002,7 +1068,7 @@ func (d *modsDialog) sheet(m *model) sheet {
 	s.text = append(s.text, m.unsaved(plan.Unsaved)...)
 	who, known := m.whoLeaves()
 	s.text = append(s.text, spared(who)...)
-	s.text = append(s.text, box, para{})
+	s.text = append(append(s.text, backup...), para{})
 	s.id = strings.Join([]string{"mods", plan.ID, known}, "\x00")
 	s.buttons = []button{cancel, {label: m.p.T("tui.update.yes"), danger: true, press: func(m *model) tea.Cmd { return m.applyMods(d.ask, plan.ID, d.first) }}}
 	return s

@@ -163,9 +163,9 @@ func TestModsTab(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
 		"en": {"1 Summary", "2 Console", "3 Mods", "4 Backups", "5 Updates", "6 Settings", "Mods · Fabric 26.3",
-			"● Lithium", "● EasyAuth", "3.4.1", "→ 3.4.2", "○ Essential Commands", "own", "Nothing marked"},
+			"[x] Lithium", "[x] EasyAuth", "3.4.1", "→ 3.4.2", "[ ] Essential Commands", "own", "Nothing marked"},
 		"es": {"1 Resumen", "2 Consola", "3 Mods", "4 Backups", "5 Updates", "6 Ajustes", "● En marcha ▾", "Mods · Fabric 26.3",
-			"● Lithium", "○ Essential Commands", "propio", "Nada marcado"},
+			"[x] Lithium", "[ ] Essential Commands", "propio", "Nada marcado"},
 	} {
 		r := inMods(t, modsService(), lang, 80, 24)
 		r.shows(want...)
@@ -207,7 +207,7 @@ func TestModsMark(t *testing.T) {
 	r := inMods(t, s, "en", 80, 24)
 	before := r.rowOf("Lithium")
 	r.keys("space")
-	r.shows("1 change not applied: disable Lithium", "[disable]")
+	r.shows("1 change not applied: disable Lithium", "[ ] Lithium")
 	if got := r.rowOf("Lithium"); got != before {
 		t.Errorf("the table moved from row %d to %d", before, got)
 	}
@@ -519,9 +519,9 @@ func TestModsAreBounded(t *testing.T) {
 func TestModsMouse(t *testing.T) {
 	t.Parallel()
 	r := inMods(t, modsService(), "en", 80, 24)
-	r.click("● EasyAuth")
+	r.click("[x] EasyAuth")
 	r.shows("1 change not applied: disable EasyAuth")
-	x, y := r.find("● Sodium Extra")
+	x, y := r.find("[x] Sodium Extra")
 	r.down(x-2, y) // where the focus mark goes is the mark's too
 	r.up(x-2, y)
 	r.shows("2 changes not applied: disable EasyAuth · disable Sodium Extra")
@@ -645,5 +645,250 @@ func TestModsBlamedLongName(t *testing.T) {
 	r.shows("Desactivar BadName")
 	if r.says("……") {
 		t.Errorf("cut twice\n%s", r.text())
+	}
+}
+
+// The box says whether the mod stays enabled once applied; Space flips it, and a box that
+// says something else than now is yellow.
+func TestModsBoxSaysWhatStaysOn(t *testing.T) {
+	t.Parallel()
+	r := inMods(t, modsService(), "en", 80, 24)
+	r.shows("[x] Lithium", "[x] EasyAuth", "[ ] Essential Commands", "[x] mimod.jar")
+	yellow := r.m.look.yellow.Render
+	if strings.Contains(r.raw(), yellow("[x]")) || strings.Contains(r.raw(), yellow("[ ]")) {
+		t.Errorf("a box is yellow with nothing marked")
+	}
+	r.keys("space")
+	r.shows("[ ] Lithium")
+	if !strings.Contains(r.raw(), yellow("[ ]")) {
+		t.Errorf("the box marked is not yellow\n%q", r.raw())
+	}
+	r.keys("down", "down", "space")
+	r.shows("[x] Essential Commands", "2 changes not applied: disable Lithium · enable Essential Commands")
+	r.keys("space")
+	r.shows("[ ] Essential Commands", "1 change not applied: disable Lithium")
+	if r.m.mods.staysOn(r.m.mods.list.Installed[0]) || r.m.mods.staysOn(r.m.mods.list.Installed[2]) || !r.m.mods.staysOn(r.m.mods.list.Installed[1]) {
+		t.Errorf("staysOn is not what the boxes say")
+	}
+}
+
+// u marks the update with the box: two marks of one mod, both in the request.
+func TestModsUpdateCombinesWithToggle(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	r := inMods(t, s, "en", 80, 24)
+	if strings.Contains(r.bar(), "u update") {
+		t.Errorf("u is named where it does nothing: %q", r.bar())
+	}
+	r.keys("u")
+	r.shows("Nothing marked")
+	r.keys("down")
+	r.until("u in the bar", func() bool { return strings.Contains(r.bar(), "u update") })
+	r.keys("space", "u")
+	r.shows("[ ] EasyAuth", "[update]", "2 changes not applied: disable EasyAuth · update EasyAuth")
+	r.keys("u")
+	r.shows("1 change not applied: disable EasyAuth")
+	r.hides("[update]")
+	r.keys("u")
+	r.shows("2 changes not applied")
+	r.fits(80, 24)
+	r.keys("tab", "enter")
+	r.opened("Apply the changes to mods")
+	r.press("Apply")
+	r.until("the request", func() bool { return len(s.seenMods().applied) == 1 })
+	want := []state.ModChange{{Action: "disable", File: "easyauth-3.4.1.jar", SHA512: "bb22", Name: "EasyAuth"},
+		{Action: "update", File: "easyauth-3.4.1.jar", SHA512: "bb22", Name: "EasyAuth"}}
+	if got := s.seenMods().applied[0].Changes; !slices.Equal(got, want) {
+		t.Errorf("changes %+v", got)
+	}
+}
+
+// Delete or Backspace marks the mod to be deleted, instead of its other marks; again, it
+// takes that out.
+func TestModsDeleteDropsOtherMarks(t *testing.T) {
+	t.Parallel()
+	r := inMods(t, modsService(), "en", 80, 24)
+	if !strings.Contains(r.bar(), "Delete delete") {
+		t.Errorf("the bar does not name Delete: %q", r.bar())
+	}
+	r.keys("down", "u", "space", "backspace")
+	r.shows("1 change not applied: delete EasyAuth", "[delete]", "[ ] EasyAuth")
+	if c := r.m.mods.changes; len(c) != 1 || c[0].Action != "remove" || c[0].File != "easyauth-3.4.1.jar" {
+		t.Errorf("changes %+v", c)
+	}
+	r.keys("delete")
+	r.shows("Nothing marked", "[x] EasyAuth")
+	r.keys("delete", "u")
+	r.shows("1 change not applied: update EasyAuth")
+	if !strings.Contains(r.bar(), "u update Delete delete") {
+		t.Errorf("the bar does not name u and Delete: %q", r.bar())
+	}
+	actions := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, c := range r.m.mods.changes {
+			got = append(got, c.Action+" "+c.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("changes %q, not %q", got, want)
+		}
+	}
+	r.keys("down", "delete", "up", "space")
+	r.shows("[ ] Essential Commands", "3 changes not applied")
+	actions("update EasyAuth", "remove Essential Commands", "disable EasyAuth")
+	r.keys("down", "space") // the box takes the place of a removal
+	r.shows("[x] Essential Commands")
+	actions("update EasyAuth", "disable EasyAuth", "enable Essential Commands")
+}
+
+// The menu says in words whether the mod is enabled, and why, if a change of version
+// disabled it.
+func TestModsMenuSaysEnabledInWords(t *testing.T) {
+	t.Parallel()
+	for lang, words := range map[string][3]string{
+		"en": {"Enabled", "Disabled", "disabled by the change of version"},
+		"es": {"Activado", "Desactivado", "desactivado por el cambio de versión"},
+	} {
+		s := modsService()
+		s.modsOf().list.Installed[2].ByChange = true
+		r := inMods(t, s, lang, 80, 24)
+		says := func(want ...string) {
+			t.Helper()
+			r.until("the menu", func() bool { return r.m.popup != nil })
+			var text []string
+			for _, p := range r.m.popup.dialog.sheet(r.m).text {
+				text = append(text, p.text)
+			}
+			for _, w := range want {
+				if !slices.ContainsFunc(text, func(p string) bool { return strings.Contains(p, w) }) {
+					t.Errorf("%s: no %q in %q", lang, w, text)
+				}
+			}
+		}
+		r.keys("enter")
+		says(words[0])
+		r.fits(80, 24)
+		r.keys("esc")
+		r.pass(time.Second)
+		r.keys("down", "down", "enter")
+		says(words[1], words[2])
+		r.fits(80, 24)
+	}
+}
+
+// backupPlan is a plan that moves files.
+func backupPlan(s *service, change func(p *api.ModsPlan)) {
+	s.modsOf().plan = func(changes []state.ModChange) api.ModsPlan {
+		p := asAsked(changes)
+		p.Restart = true
+		if change != nil {
+			change(&p)
+		}
+		return p
+	}
+}
+
+// The backup box is always ticked; unticked, a yellow line says what is lost, and the
+// request says no backup.
+func TestModsBackupAlwaysTicked(t *testing.T) {
+	t.Parallel()
+	for lang, warning := range map[string]string{
+		"en": "No backup: if something goes wrong, you will not be able to get the world back",
+		"es": "Sin backup: si algo sale mal, no podrás recuperar el mundo",
+	} {
+		s := modsService()
+		backupPlan(s, nil)
+		r := inMods(t, s, lang, 80, 24)
+		r.keys("space", "tab", "enter")
+		box := r.m.p.T("tui.mods.backup_first")
+		r.opened("☑ " + box)
+		if r.says(warning[:12]) {
+			t.Errorf("%s: it warns with the box ticked\n%s", lang, r.text())
+		}
+		r.keys("shift+tab", "space")
+		r.shows("☐ "+box, warning)
+		r.fits(80, 24)
+		yellow := r.m.look.yellow.Render(warning[:12])
+		if !strings.Contains(r.raw(), strings.TrimSuffix(yellow, "\x1b[m")) {
+			t.Errorf("%s: the warning is not yellow\n%q", lang, r.raw())
+		}
+		r.press(r.m.p.T("tui.update.yes"))
+		r.until("the request", func() bool { return len(s.seenMods().applied) == 1 })
+		if b := s.seenMods().applied[0].Backup; b == nil || *b {
+			t.Errorf("%s: backup %v", lang, b)
+		}
+	}
+}
+
+// A plan that moves no files has no backup, nor its box.
+func TestModsNoBoxWithoutRestart(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	r := inMods(t, s, "en", 80, 24)
+	r.keys("space", "tab", "enter")
+	r.opened("Apply the changes to mods")
+	if sh := r.m.popup.dialog.sheet(r.m); r.says("Make a backup first") || sh.box() != nil {
+		t.Errorf("there is a box\n%s", r.text())
+	}
+	r.press("Apply")
+	r.until("the request", func() bool { return len(s.seenMods().applied) == 1 })
+	if b := s.seenMods().applied[0].Backup; b == nil || *b {
+		t.Errorf("backup %v", b)
+	}
+}
+
+// Where only the backup lacks room, it says that without it there is.
+func TestModsFitsWithoutBackup(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	backupPlan(s, func(p *api.ModsPlan) {
+		p.Problems = []i18n.Message{msg("backup.no_space", "/var/lib/mcsctl/backups", "2 GB", "1 GB", "2 GB")}
+	})
+	r := inMods(t, s, "en", 80, 24)
+	r.keys("space", "tab", "enter")
+	r.opened("Apply the changes to mods", r.m.p.T("cli.mods_fits_without_backup"))
+	r.keys("shift+tab", "space")
+	r.hides(r.m.p.T("cli.mods_fits_without_backup"))
+	r.shows("No backup: if something goes wrong")
+}
+
+// A disabled mod on Modrinth can be checked and its update marked: it stays disabled.
+func TestModsDisabledCheckAndUpdate(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	s.modsOf().checks = map[string]api.ModCheck{"essential-commands.jar.disabled": {File: "essential-commands.jar.disabled", Name: "Essential Commands",
+		Update: &state.ModUpdate{File: "essential-commands.jar.disabled", Name: "Essential Commands", From: "0.38", To: "0.39"}}}
+	r := inMods(t, s, "en", 80, 24)
+	r.keys("down", "down", "enter")
+	r.opened("Disabled")
+	r.press("Check for an update")
+	r.opened("Essential Commands 0.38 → 0.39")
+	r.press("Mark the update")
+	r.shows("1 change not applied: update Essential Commands", "[ ] Essential Commands", "[update]")
+	if r.m.mods.staysOn(r.m.mods.list.Installed[2]) {
+		t.Errorf("the update enables it")
+	}
+}
+
+// The table, with marks, tags and arrows, fits in both languages at 80x24 and 60x16.
+func TestModsAt80x24(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		for _, size := range [][2]int{{80, 24}, {60, 16}} {
+			s := modsService()
+			s.modsOf().list.Installed[0].Name = "A mod with a very long name indeed"
+			s.modsOf().list.Installed[0].Update = &state.ModUpdate{To: "0.21.3+build.12346-fabric-26.3"}
+			r := inMods(t, s, lang, size[0], size[1])
+			r.keys("space", "u", "down", "u", "down", "space", "down", "delete")
+			r.shows("[" + r.m.p.T("cli.mods_action.remove") + "]")
+			r.fits(size[0], size[1])
+			r.keys("up", "up", "up")
+			r.fits(size[0], size[1])
+			r.keys("tab")
+			r.fits(size[0], size[1])
+			r.keys("enter")
+			r.opened(r.m.p.T("tui.mods.apply_title"))
+			r.fits(size[0], size[1])
+		}
 	}
 }
