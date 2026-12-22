@@ -526,6 +526,9 @@ func (o *onboardingScreen) arrive(m *model) {
 	if all := o.fields(m); len(all) > 0 && !slices.Contains([]stepKind{stepType, stepVersion, stepAccess}, o.current(m)) {
 		o.at = all[0]
 	}
+	if o.current(m) == stepMods { // on Next: Enter keeps what is suggested and goes on
+		o.before, o.at = field{kind: fieldMod}, field{kind: fieldInstall}
+	}
 	o.focused(m)
 }
 
@@ -956,9 +959,8 @@ func (o *onboardingScreen) askMods(m *model) tea.Cmd {
 	})
 }
 
-// gotMods puts the suggested mods first, and then those added from the search. Where only
-// the search had the focus, it goes to the first of them.
-func (o *onboardingScreen) gotMods(m *model, msg setupModsMsg) {
+// gotMods puts the suggested mods first, and then those added from the search.
+func (o *onboardingScreen) gotMods(msg setupModsMsg) {
 	if msg.key != o.modsFor || !o.modsAsking {
 		return
 	}
@@ -972,9 +974,6 @@ func (o *onboardingScreen) gotMods(m *model, msg setupModsMsg) {
 		return slices.ContainsFunc(offered, func(f api.SetupMod) bool { return f.Project == s.Project })
 	})
 	o.mods = slices.Concat(offered, added)
-	if o.current(m) == stepMods && o.at.kind == fieldSearch && len(o.mods) > 0 && m.popup == nil {
-		o.at = field{kind: fieldMod}
-	}
 }
 
 // search opens the search of Modrinth for the loader and game chosen.
@@ -1013,15 +1012,23 @@ func (o *onboardingScreen) modAt(project string) int {
 	return slices.IndexFunc(o.mods, func(s api.SetupMod) bool { return s.Project == project })
 }
 
-// picks are the ticked mods, if they are of the loader and game chosen.
-func (o *onboardingScreen) picks() (all []api.ModPick) {
+// ticked are the mods that are installed: those ticked, if they are of the loader and game chosen.
+func (o *onboardingScreen) ticked() (all []api.SetupMod) {
 	if !o.hasMods() || o.modsFor != (modsKey{o.loader, o.version()}) {
 		return nil
 	}
 	for _, s := range o.mods {
 		if s.Ticked {
-			all = append(all, api.ModPick{Project: s.Project, Version: s.Version.ID})
+			all = append(all, s)
 		}
+	}
+	return all
+}
+
+// picks are what the setup is asked to install.
+func (o *onboardingScreen) picks() (all []api.ModPick) {
+	for _, s := range o.ticked() {
+		all = append(all, api.ModPick{Project: s.Project, Version: s.Version.ID})
 	}
 	return all
 }
@@ -1048,7 +1055,12 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 		return o.ask(m, listKey{o.loader, o.tests})
 	case stepVersion:
 		return o.chooseVersion(m)
-	case stepMods, stepMemory, stepBackups:
+	case stepMods:
+		if !o.modsAsking { // what is suggested is known before going on
+			o.step++
+			o.arrive(m)
+		}
+	case stepMemory, stepBackups:
 		o.step++
 		o.arrive(m)
 	case stepAccess:

@@ -368,7 +368,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		}
 	case setupModsMsg:
 		if m.ob != nil {
-			m.ob.gotMods(m, msg)
+			m.ob.gotMods(msg)
 		}
 	case versionsMsg:
 		if m.ob != nil {

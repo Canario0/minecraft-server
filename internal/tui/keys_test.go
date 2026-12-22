@@ -116,10 +116,7 @@ func TestBarsKeepWhatMatters(t *testing.T) {
 		for step := 1; step <= 7; step++ {
 			o.shows(stepText(lang, step))
 			first := w["next"]
-			switch step {
-			case 3: // the search for more mods
-				first = w["open"]
-			case 7: // the box of the EULA
+			if step == 7 { // the box of the EULA
 				first = map[string]string{"en": "Space mark", "es": "Space marcar"}[lang]
 			}
 			bar(o, stepText(lang, step), first, w["leave"])

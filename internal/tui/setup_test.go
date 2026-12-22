@@ -343,7 +343,8 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.keys("enter")
 	r.stepOf(3, 7)
 	r.pass(time.Second) // the Enter of the pop-up does not go on to the next step
-	r.keys("tab", "enter", "enter", "enter", "enter")
+	r.modsKnown()
+	r.keys("enter", "enter", "enter", "enter")
 	r.stepOf(7, 7)
 	r.shows("Fabric 26.4-rc-1, 14 GB of memory · test version")
 	r.keys("space", "tab", "enter")
@@ -557,7 +558,7 @@ func TestOnboardingSpanish(t *testing.T) {
 	r.keys("enter")
 	r.shows("Paso 3 de 7", "Mods", "¿Qué mods quieres? Se instalan antes del primer arranque.", "Ninguno por ahora.", "Buscar más…",
 		"Después se pueden añadir, quitar, activar o desactivar en la pestaña Mods.")
-	r.keys("tab", "enter")
+	r.keys("enter")
 	r.shows("Paso 4 de 7", "¿Cuánta memoria puede usar el servidor?", "Tu máquina tiene 16 GB. Dejamos 2 GB para el sistema.")
 	r.keys("enter")
 	r.shows("Paso 5 de 7", "¿Quién puede entrar?", "Solo quien yo invite", "(whitelist)", "Cualquiera que tenga la dirección",
@@ -1335,19 +1336,26 @@ func suggested(loader, game string) (api.SetupMods, error) {
 	}}, nil
 }
 
-// pastMods goes on from the Mods step, with nothing suggested, to the memory.
+// pastMods goes on from the Mods step to the memory, once what it suggests is known.
 func (r *rig) pastMods() {
 	r.t.Helper()
 	r.stepOf(3, 7)
-	r.keys("tab", "enter")
+	r.modsKnown()
+	r.keys("enter")
 	r.stepOf(4, 7)
 }
 
-// onward goes on from step, as Enter does but on the Mods step, whose focus is on a box or
-// on the search: there Tab goes to Next first.
+// modsKnown waits for what the Mods step suggests, or for why it cannot be known.
+func (r *rig) modsKnown() {
+	r.t.Helper()
+	r.until("the suggested mods", func() bool { return r.m.ob != nil && !r.m.ob.modsAsking })
+}
+
+// onward goes on from step with Enter: from the Mods step once its mods are known.
 func (r *rig) onward(step int) {
+	r.t.Helper()
 	if step == 3 {
-		r.keys("tab")
+		r.modsKnown()
 	}
 	r.keys("enter")
 }
@@ -1378,7 +1386,10 @@ func TestOnboardingModsFabric(t *testing.T) {
 	if n := s.called("setup mods fabric 26.3 false"); n != 1 {
 		t.Fatalf("asked %d times: %v", n, s.all())
 	}
-	r.until("the focus on Lithium", func() bool { f := r.m.ob.focused(r.m); return f.kind == fieldMod && f.option == 0 })
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldMod || f.option != 0 {
+		t.Fatalf("Shift+Tab goes to %+v", f)
+	}
 	r.keys("down", "space")
 	r.shows("☐ FerriteCore")
 	r.keys("tab", "enter")
@@ -1416,8 +1427,12 @@ func TestOnboardingModsPaper(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.toMods(1)
 	r.shows("Plugins", "None for now.", "Search for more…")
-	if f := r.m.ob.focused(r.m); f.kind != fieldSearch {
+	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
 		t.Errorf("the focus is on %v", f.kind)
+	}
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldSearch {
+		t.Errorf("Shift+Tab goes to %v", f.kind)
 	}
 	if got := r.m.ob.request(r.m).Mods; len(got) != 0 {
 		t.Errorf("%+v", got)
@@ -1493,7 +1508,7 @@ func TestOnboardingModsOffline(t *testing.T) {
 	r.shows("Paso 2 de 7", "Recomendada. La última estable.")
 	r.keys("enter")
 	r.shows("Paso 3 de 7", "No se puede mirar Modrinth ahora; puedes seguir sin mods y añadirlos luego", "Buscar más…")
-	r.keys("tab", "enter")
+	r.keys("enter")
 	r.shows("Paso 4 de 7")
 	if got := r.m.ob.request(r.m).Mods; len(got) != 0 {
 		t.Errorf("%+v", got)
@@ -1514,6 +1529,7 @@ func TestOnboardingModsAt80x24(t *testing.T) {
 					o.Offered[i].Title = strings.Repeat("ñ", 64)
 					o.Offered[i].Version.Number = strings.Repeat("9", 64)
 				}
+				o.Offered[1].Title = strings.Repeat("模組", 32) // two columns each
 				o.Missing = []string{strings.Repeat("m", 64), "Other"}
 				return o, nil
 			}
@@ -1523,14 +1539,113 @@ func TestOnboardingModsAt80x24(t *testing.T) {
 			r.until("the versions", func() bool { return r.m.ob.list() != nil })
 			r.keys("enter")
 			r.until("the mods", func() bool { return len(r.m.ob.mods) == 2 })
+			if !r.says("Other") {
+				t.Errorf("%s: the missing ones are not named\n%s", lang, r.text())
+			}
 			r.send(tea.WindowSizeMsg{Width: w, Height: h})
+			r.focusSeen(w, h, "")
+			r.keys("shift+tab")
 			r.focusSeen(w, h, "ññ")
 			r.keys("down")
-			r.focusSeen(w, h, "ññ")
+			r.focusSeen(w, h, "模組")
 			r.keys("down")
 			r.focusSeen(w, h, "…")
-			r.keys("tab")
-			r.focusSeen(w, h, "")
 		}
+	}
+}
+
+// Enter through the step keeps what is suggested and goes on, as on the other steps.
+func TestOnboardingModsEnterKeeps(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.suggest = suggested
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(0)
+	r.shows("☑ FerriteCore")
+	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
+		t.Fatalf("it arrives on %+v", f)
+	}
+	r.keys("enter")
+	r.stepOf(4, 7)
+	r.keys("enter", "enter", "enter")
+	r.stepOf(7, 7)
+	r.shows("Lithium 0.21.2, FerriteCore 8.0.0")
+	want := []api.ModPick{{Project: "gvQqBUqZ", Version: "l-26.3"}, {Project: "uXXizFIs", Version: "f-26.3"}}
+	if got := r.m.ob.request(r.m).Mods; !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+}
+
+// Next waits for what the step suggests: what the summary says is what is installed.
+func TestOnboardingModsWaitForTheAnswer(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	answer := make(chan struct{})
+	s.suggest = func(loader, game string) (api.SetupMods, error) {
+		<-answer
+		return suggested(loader, game)
+	}
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(0)
+	r.shows("Asking Modrinth…")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.stepOf(3, 7)
+	close(answer)
+	r.shows("☑ FerriteCore")
+	r.keys("enter")
+	r.stepOf(4, 7)
+}
+
+// What is unticked stays so when the step is seen again for the same game.
+func TestOnboardingModsUntickKept(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.suggest = suggested
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(0)
+	r.shows("☑ FerriteCore")
+	r.keys("shift+tab", "down", "space")
+	r.shows("☐ FerriteCore")
+	r.keys("tab", "enter")
+	r.stepOf(4, 7)
+	r.keys("esc")
+	r.stepOf(3, 7)
+	r.shows("☐ FerriteCore", "☑ Lithium")
+	if n := s.called("setup mods fabric 26.3 false"); n != 1 {
+		t.Errorf("asked %d times", n)
+	}
+	if got := r.m.ob.request(r.m).Mods; len(got) != 1 || got[0].Project != "gvQqBUqZ" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// With «Also beta» on in the card, a beta is added ticked, with its id.
+func TestOnboardingSearchAddsBeta(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	f := s.catalogOf()
+	f.search = func(q api.ModQuery) api.ModResults {
+		return api.ModResults{Total: 1, Hits: []api.ModHit{sodium().ModHit}}
+	}
+	f.cards[sodium().Project] = sodium()
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(1)
+	r.shows("None for now.")
+	r.keys("shift+tab", "enter")
+	r.until("the search", func() bool { _, ok := r.m.popup.dialog.(*modSearch); return r.m.popup != nil && ok })
+	r.searchFor("sodium")
+	r.openCard()
+	r.keys("b")
+	r.shows("0.7.0-beta.1")
+	r.keys("up") // the focus stays on the version it had: the beta is above it
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("back in the search", func() bool { _, ok := r.m.popup.dialog.(*modSearch); return r.m.popup != nil && ok })
+	r.keys("esc")
+	r.until("closed", func() bool { return r.m.popup == nil })
+	r.shows("☑ Sodium", "0.7.0-beta.1 (beta)")
+	if got := r.m.ob.request(r.m).Mods; !reflect.DeepEqual(got, []api.ModPick{{Project: "AANobbMI", Version: "s4"}}) {
+		t.Errorf("%+v", got)
 	}
 }

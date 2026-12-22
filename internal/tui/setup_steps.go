@@ -341,7 +341,8 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 	b.place(step, 0)
 	if o.current(m) != stepSummary { // the last step draws its own, after what it says
 		b.add("")
-		b.place(m.stepButtons(m.p.T("tui.setup.next_button"), true, w), 0)
+		waits := o.current(m) == stepMods && o.modsAsking
+		b.place(m.stepButtons(m.p.T("tui.setup.next_button"), !waits, w), 0)
 	}
 	return title, b
 }
@@ -684,17 +685,11 @@ func (m *model) modsStep(w int) (b block) {
 	return b
 }
 
-// modsLine is what the summary says of the ticked mods.
+// modsLine is what the summary says of the mods that are installed.
 func (m *model) modsLine() string {
-	o := m.ob
-	if o.modsAsking {
-		return "…"
-	}
 	var all []string
-	for _, s := range o.mods {
-		if s.Ticked {
-			all = append(all, clean(s.Title, mods.MaxTitle)+" "+clean(s.Version.Number, mods.MaxNumber))
-		}
+	for _, s := range m.ob.ticked() {
+		all = append(all, clean(s.Title, mods.MaxTitle)+" "+clean(s.Version.Number, mods.MaxNumber))
 	}
 	if len(all) == 0 {
 		return m.p.T("tui.mods.none")
