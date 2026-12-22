@@ -47,8 +47,10 @@ func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, bl
 	if c.Backup != "" {
 		msgs = append(msgs, backupMade(c.Backup))
 	}
+	e := state.Event{At: d.o.now(), User: c.User, Action: "mods_failed", Detail: i18n.Clip(namesOf(c.Applied), maxDetail)}
 	err := d.forgetUpdates(func(s *state.State) { // found for the jars of before
 		s.Change = nil
+		s.Record(e)
 		s.Updates.ByChange = slices.Clone(c.ByChange)
 		s.ModsFailed = &state.ModsFailure{
 			Failure: state.Failure{At: d.o.now().UTC(), Reason: reason, Blamed: blamed}, Down: true, Backup: c.Backup,
@@ -57,6 +59,8 @@ func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, bl
 	if err != nil {
 		d.log.Printf("cannot note that the changes to mods did not start: %v", err)
 		msgs = append(msgs, api.First(cannotUse(statePath(d.p), err)))
+	} else {
+		d.logEvent(c.User, e.Action, e.Detail)
 	}
 	d.remove(d.changeWork(c.ID))
 	if stopped != nil {

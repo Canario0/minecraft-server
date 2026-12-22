@@ -350,6 +350,9 @@ func TestFailedModsStayStopped(t *testing.T) {
 				if listed.LastFailure == nil || listed.LastFailure.Reason[0].Key != "update.failed" {
 					t.Errorf("failure %+v", listed.LastFailure)
 				}
+				if len(st.History) == 0 || st.History[0].Action != "mods_failed" || st.History[0].User != me(t) || st.History[0].Detail == "" {
+					t.Errorf("history %+v", st.History)
+				}
 				r.shutdown()
 				r = m.boot()
 				r.until("stopped")

@@ -241,7 +241,7 @@ func (m *model) happened(e state.Event) string {
 			return m.p.T(key+"_auto", detail)
 		}
 		return m.p.T(key, user, detail)
-	case "backup_kept", "backup_renamed", "backup_deleted", "delete", "delete_undone", "upgrade", "mods", "mods_revert":
+	case "backup_kept", "backup_renamed", "backup_deleted", "delete", "delete_undone", "upgrade", "mods", "mods_revert", "mods_failed":
 		return m.p.T(key, user, detail)
 	case "backup_failed":
 		return m.p.T(key)

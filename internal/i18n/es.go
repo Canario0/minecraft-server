@@ -1235,6 +1235,7 @@ var es = map[string]string{
 	"mods.no_journal":           "no se sabe qué se movió",
 	"mods.stuck":                "un cambio de mods falló y los de antes no han vuelto: %s. Minecraft no arranca hasta que vuelvan. Arréglalo y reinicia el servicio, que lo intenta otra vez: sudo systemctl restart mcsctl. A mano: mueve lo que hay en la carpeta old de %s a su sitio en %s, quita los mods nuevos y esa carpeta de trabajo, y reinicia el servicio. No hay backup que volver a poner para él; restaurar cualquier backup también lo acaba, y guarda esos jars con el servidor viejo hasta que Minecraft funcione",
 	"tui.did.mods_revert":       "%s ha deshecho los cambios de mods: %s",
+	"tui.did.mods_failed":       "%s ha cambiado mods, pero Minecraft no arrancó con ellos y se quedó parado: %s",
 	"mods.blamed":               "el final del log de Minecraft dice: %s",
 	"mods.started_blamed":       "Minecraft arrancó, pero su log dice: %s",
 	"mods.blamed.missing":       "%s necesita %s",

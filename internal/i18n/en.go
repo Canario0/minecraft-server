@@ -1235,6 +1235,7 @@ var en = map[string]string{
 	"mods.no_journal":           "what was moved is not known",
 	"mods.stuck":                "a change to mods failed and the ones of before are not back: %s. Minecraft does not start until they are. Fix that and restart the service, which tries again: sudo systemctl restart mcsctl. By hand: move what is in the folder old of %s to its place in %s, remove the new mods and that work folder, and restart the service. There is no backup to put back for it; a restore of any backup also ends it, and keeps those jars with the old server until Minecraft runs",
 	"tui.did.mods_revert":       "%s undid the changes to mods: %s",
+	"tui.did.mods_failed":       "%s changed mods, but Minecraft did not start with them and stayed stopped: %s",
 	"mods.blamed":               "the end of the log of Minecraft says: %s",
 	"mods.started_blamed":       "Minecraft started, but its log says: %s",
 	"mods.blamed.missing":       "%s needs %s",
