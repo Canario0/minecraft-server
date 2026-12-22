@@ -1320,6 +1320,7 @@ var en = map[string]string{
 	"cli.why.gone":              "the file is not there any more",
 	"cli.why.changed":           "the file is not the one that was marked",
 	"cli.why.unknown_action":    "a change of another version of mcsctl",
+	"cli.why.already_off":       "it is there already, disabled",
 	"cli.mods_change_long":      "NAME is the name of a mod, its id or its file, in upper or lower case. It shows\nwhat would change, asks, and applies it with one restart. If Minecraft does not\nstart, it stays stopped with the new mods: nothing is put back by itself. A\nbackup is made first; --no-backup makes none.",
 	"cli.room_hint":             "%s are missing. Delete backups with mcsctl backup delete, or from the panel",
 	"backup.automatic_no_space": "The last automatic backup had no room: %s are missing in %s. Delete backups with mcsctl backup delete, or from the panel; mcsctl tries again within the hour.",

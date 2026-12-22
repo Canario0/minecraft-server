@@ -1320,6 +1320,7 @@ var es = map[string]string{
 	"cli.why.gone":              "el fichero ya no está",
 	"cli.why.changed":           "el fichero no es el que se marcó",
 	"cli.why.unknown_action":    "un cambio de otra versión de mcsctl",
+	"cli.why.already_off":       "ya está, desactivado",
 	"cli.mods_change_long":      "NOMBRE es el nombre de un mod, su identificador o su fichero, en mayúsculas o\nminúsculas. Enseña lo que cambiaría, pregunta y lo aplica con un solo reinicio.\nSi Minecraft no arranca, se queda parado con los mods nuevos: no vuelve nada\nsolo. Antes se hace un backup; --no-backup no lo hace.",
 	"cli.room_hint":             "Faltan %s. Borra backups con mcsctl backup delete, o desde el panel",
 	"backup.automatic_no_space": "El último backup automático no tuvo sitio: faltan %s en %s. Borra backups con mcsctl backup delete, o desde el panel; mcsctl lo vuelve a intentar antes de una hora.",

@@ -28,6 +28,7 @@ const (
 // Sizes of the texts of Modrinth that are shown, in bytes.
 const (
 	MaxTitle       = 64
+	MaxNumber      = 64 // of a version
 	maxDescription = 200
 )
 

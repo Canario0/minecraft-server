@@ -146,3 +146,12 @@ func TestModsPlanLinesDowngrade(t *testing.T) {
 		t.Errorf("es %q", got)
 	}
 }
+
+// An add of a mod that is there, disabled, says so.
+func TestWhyAlreadyOff(t *testing.T) {
+	for lang, want := range map[string]string{"en": "it is there already, disabled", "es": "ya está, desactivado"} {
+		if got := Why(i18n.New(lang), "already_off", ""); got != want {
+			t.Errorf("%s %q", lang, got)
+		}
+	}
+}

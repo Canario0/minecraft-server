@@ -1412,6 +1412,12 @@ func TestApplyUpdateToOlder(t *testing.T) {
 	if got := m.mods(); !slices.Equal(got, []string{"LiTh0001.jar"}) {
 		t.Errorf("mods %q", got)
 	}
+	if got, want := sha512.Sum512([]byte(m.modsView()["LiTh0001.jar"])), sha512.Sum512(lithium1.Jar); got != want {
+		t.Error("the jar is not that of the version chosen")
+	}
+	if got := r.backups().Page.Items; len(got) != 1 || got[0].Kind != backup.BeforeChange {
+		t.Errorf("backups %+v", got)
+	}
 }
 
 // partialJar is a mod with more jars inside than are read.
@@ -1450,4 +1456,39 @@ func TestAddRefusesPartialJar(t *testing.T) {
 		t.Errorf("progress %s, phase %s", steps(ps), r.status().Phase)
 	}
 	sameView(t, m.modsView(), before)
+}
+
+func TestAddRefusesPartialDependency(t *testing.T) {
+	t.Parallel()
+	huge := betty1
+	huge.Jar = partialJar()
+	m := newMachine(t)
+	m.modrinth(lithium1, alpha3, huge)
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	before := m.modsView()
+	r.asked = []state.ModChange{addOf(alpha3)}
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "mods.unreadable_new")
+	if msgs := api.Messages(err); len(msgs) == 0 || !slices.Contains(msgs[0].Args, "Betty") {
+		t.Errorf("%+v", msgs)
+	}
+	sameView(t, m.modsView(), before)
+}
+
+// An installed mod is only warned of when its new version cannot be read whole.
+func TestUpdateToPartialJarGoesOn(t *testing.T) {
+	t.Parallel()
+	next := lithium2
+	next.Jar = partialJar()
+	m := newMachine(t)
+	m.modrinth(lithium1, next)
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	r.mark(mods.ActionUpdate, "lithium.jar")
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	if got, want := sha512.Sum512([]byte(m.modsView()["LiTh0002.jar"])), sha512.Sum512(next.Jar); got != want {
+		t.Errorf("mods %q", m.mods())
+	}
 }

@@ -270,7 +270,7 @@ func hotfixOf(ctx context.Context, l loader.Loader, m instance.Manifest) (string
 func modUpdates(p mods.Plan) []state.ModUpdate {
 	var out []state.ModUpdate
 	for _, u := range p.Updates {
-		out = append(out, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: u.FromNumber, To: u.ToNumber,
+		out = append(out, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: mods.Clean(u.FromNumber, mods.MaxNumber), To: mods.Clean(u.ToNumber, mods.MaxNumber),
 			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled, Older: u.Older, Added: u.Added})
 	}
 	return out

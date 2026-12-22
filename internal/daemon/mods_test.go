@@ -715,3 +715,16 @@ func TestPlanAddNeedsAProjectAndAVersion(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// Version numbers from Modrinth are shown clean and short.
+func TestAddedNumberIsClean(t *testing.T) {
+	t.Parallel()
+	odd := alpha1
+	odd.Number = "1.0\x1b[31m" + strings.Repeat("9", 200)
+	_, r, _ := withUpdates(t, lithium1, easyauth1, odd)
+	r.asked = []state.ModChange{addOf(odd)}
+	p := r.modsPlan()
+	if len(p.Updates) != 1 || p.Updates[0].To != mods.Clean(odd.Number, mods.MaxNumber) || len(p.Updates[0].To) > mods.MaxNumber {
+		t.Errorf("plan %s", jsonText(p))
+	}
+}

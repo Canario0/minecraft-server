@@ -112,7 +112,7 @@ func JarName(j state.Jar) string {
 func why(p *i18n.Printer, j state.Jar) string { return Why(p, j.Why, j.Needs) }
 
 // reasons are those of internal/mods that are said alike whatever they are about.
-var reasons = []string{"no_version", "not_on_modrinth", "unknown_dependency", "name_taken", "bad_file", "other_game", "older_version", "gone", "changed", "unknown_action"}
+var reasons = []string{"no_version", "not_on_modrinth", "unknown_dependency", "name_taken", "bad_file", "other_game", "older_version", "gone", "changed", "unknown_action", "already_off"}
 
 // Why says reason, of internal/mods, in words; needs is the mod that it is about, if any.
 func Why(p *i18n.Printer, reason, needs string) string {
