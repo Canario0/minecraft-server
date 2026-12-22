@@ -30,9 +30,6 @@ const (
 type setting struct {
 	kind kind
 	min  int // for integers
-	// future is for a setting of something that mcsctl does not do yet. A file
-	// may have it, but it cannot be changed.
-	future bool
 }
 
 // settings lists every known key; others in the file are ignored with a warning.
@@ -49,19 +46,16 @@ var settings = map[string]setting{
 	"updates.check_every":   {kind: kDuration}, // 0 turns the search off
 	"updates.window":        {kind: kString},
 	"updates.start_timeout": {kind: kDuration},
-	"logs.keep_days":        {kind: kInt, future: true}, // 0 disables log cleanup
+	"logs.keep_days":        {kind: kInt}, // 0 disables log cleanup
 	"ui.language":           {kind: kString},
 	"ui.mouse":              {kind: kBool},
 }
 
-// known returns the setting called key, if it can be changed.
+// known returns the setting called key.
 func known(key string) (setting, error) {
 	def, ok := settings[key]
-	switch {
-	case !ok:
+	if !ok {
 		return def, problem("config.unknown_setting", key)
-	case def.future:
-		return def, problem("config.not_yet", key)
 	}
 	return def, nil
 }

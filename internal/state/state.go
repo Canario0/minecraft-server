@@ -50,6 +50,7 @@ type State struct {
 	LastAutomatic   time.Time `json:"last_automatic,omitzero"`
 	AutomaticFailed *Failure  `json:"automatic_failed,omitempty"` // since the last one that went well
 	AutomaticWait   time.Time `json:"automatic_wait,omitzero"`    // no automatic backup before, after a cancel
+	LogsCleaned     time.Time `json:"logs_cleaned,omitzero"`      // when the old logs were last removed
 	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
 	Updates         Updates   `json:"updates,omitzero"`
 	Change          *Change   `json:"change,omitempty"` // of the game, loader or mods, in progress

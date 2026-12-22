@@ -231,6 +231,8 @@ type daemon struct {
 	cleaned     chan struct{} // closed once no leftover of a backup can be taken for one being written
 	// backupWait is when an automatic backup may be tried again, when the state could not be saved.
 	backupWait atomic.Pointer[time.Time]
+	// logsCleaned is when the old logs were last removed, when the state could not be saved.
+	logsCleaned atomic.Pointer[time.Time]
 	// lowEstimate is the backup whose ratio was too low for the next one: until there is a
 	// newer one, the whole size counts.
 	lowEstimate atomic.Pointer[string]
@@ -411,7 +413,7 @@ func (d *daemon) assemble(s start) (err error) {
 	d.watchOwners()
 	s.backups()
 	if o.tick > 0 {
-		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask(), d.checkTask(), d.applyTask()}) })
+		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask(), d.checkTask(), d.applyTask(), d.logsTask()}) })
 	}
 	return nil
 }
