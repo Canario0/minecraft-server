@@ -308,7 +308,7 @@ func onModrinth(id string, deps ...mods.Dep) mods.Version {
 
 func TestEnablingBringsWhatItNeeds(t *testing.T) {
 	w := wantProject(mods.ActionEnable, "pa")
-	aOn := func(needs ...string) mods.On { return mods.On{File: "a.jar.disabled", Name: "A", Needs: needs} }
+	aOn := func() mods.On { return mods.On{File: "a.jar.disabled", Name: "A"} }
 	t.Run("disabled, in chain", func(t *testing.T) {
 		f := newFolder().known("a.jar.disabled", meta("a", "b"), onModrinth("a")).
 			known("b.jar.disabled", meta("b"), onModrinth("b", required("pc"))).known("c.jar.disabled", meta("c"), onModrinth("c"))
@@ -327,7 +327,7 @@ func TestEnablingBringsWhatItNeeds(t *testing.T) {
 		f := newFolder().known("a.jar.disabled", meta("a", "b"), onModrinth("a", required("pb")))
 		f.in.Deps["pb"] = downloadable(onModrinth("b"))
 		file, _ := f.in.Deps["pb"].Primary()
-		expected := mods.Plan{Enabled: []mods.On{aOn("pb")},
+		expected := mods.Plan{Enabled: []mods.On{aOn()},
 			Updates: []mods.Update{{To: file, Project: "pb", Name: "pb", ToNumber: "b1.0", Version: "b1", Dependency: true}}}
 		check(t, f.plan(w), expected)
 		f.in.Downloaded[file.SHA512] = meta("b")
@@ -383,7 +383,7 @@ func TestEnablingBringsWhatItNeeds(t *testing.T) {
 		f.in.Jars = f.in.Jars[:1]
 		f.in.Deps["pb"] = downloadable(onModrinth("b"))
 		file, _ := f.in.Deps["pb"].Primary()
-		brought := mods.Plan{Enabled: []mods.On{aOn("pb")}, Updates: []mods.Update{{To: file, Project: "pb", Name: "pb", ToNumber: "b1.0", Version: "b1", Dependency: true}}}
+		brought := mods.Plan{Enabled: []mods.On{aOn()}, Updates: []mods.Update{{To: file, Project: "pb", Name: "pb", ToNumber: "b1.0", Version: "b1", Dependency: true}}}
 		check(t, f.plan(w), brought)
 		f.in.Downloaded[file.SHA512] = meta("b")
 		check(t, f.plan(w), brought)

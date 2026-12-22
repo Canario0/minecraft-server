@@ -1074,3 +1074,28 @@ func TestRetryWithoutAJar(t *testing.T) {
 	}
 	must(t, r.Start(t.Context()))
 }
+
+// A mod that is enabled never runs without the new dependency it needs, even when another
+// jar of the change is gone before the jars are moved: the change goes back as a whole.
+func TestEnabledModKeepsItsDependency(t *testing.T) {
+	t.Parallel()
+	m := markable(t, nil)
+	m.o.cut = func(step string) bool {
+		if step == "change:backed-up" {
+			must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "lithium.jar")))
+		}
+		return false
+	}
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar.disabled": easyauth2.Jar})
+	r.mark(mods.ActionEnable, "easyauth.jar.disabled")
+	r.mark(mods.ActionUpdate, "lithium.jar")
+	if p := r.modsPlan(); len(p.Enabled) != 1 || !slices.ContainsFunc(p.Updates, func(u state.ModUpdate) bool { return u.Dependency && u.Project == luckperms.Project }) {
+		t.Fatalf("plan %s", jsonText(p))
+	}
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.lost", "mods.stays_stopped")
+	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar.disabled"}) {
+		t.Errorf("mods %q", got)
+	}
+}

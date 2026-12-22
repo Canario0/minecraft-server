@@ -32,8 +32,7 @@ type Want struct {
 // On is a jar that the plan enables; if an Update has it too, with a new version.
 type On struct {
 	File, Name string
-	NeededBy   string   // the mod that needs it; empty if the owner asked for it
-	Needs      []string // projects of the new dependencies it needs, all the way down
+	NeededBy   string // the mod that needs it; empty if the owner asked for it
 }
 
 // wanting plans the changes that the owner asks for.

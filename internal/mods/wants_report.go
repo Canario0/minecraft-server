@@ -31,7 +31,7 @@ func (w *wanting) finish() Plan {
 		case p.was() && !p.on:
 			plan.Off = append(plan.Off, Off{File: p.File, Name: label, Needs: p.needs, Why: MissingDependency})
 		case p.on && p.Disabled:
-			plan.Enabled = append(plan.Enabled, On{File: p.File, Name: label, NeededBy: p.neededBy, Needs: w.news(p, nil)})
+			plan.Enabled = append(plan.Enabled, On{File: p.File, Name: label, NeededBy: p.neededBy})
 		}
 		if p.to != nil && !p.down {
 			f, _ := p.to.Primary()
