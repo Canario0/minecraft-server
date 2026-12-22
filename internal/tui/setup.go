@@ -25,6 +25,7 @@ const loaderCalls = 10
 // installer is what the onboarding uses: it begins with the settings that config.toml has.
 type installer interface {
 	Setup
+	Catalog
 	Settings(context.Context) (api.Settings, error)
 }
 
@@ -61,6 +62,14 @@ type onboardingScreen struct {
 	problem  string // what is wrong with what the focus is on
 	hint     string // what to do to go on
 
+	// The Mods step: the suggested mods and those added from the search, each with its box,
+	// for the loader and game of modsFor; the suggested ones without a version are missing.
+	mods       []api.SetupMod
+	missing    []string
+	modsFor    modsKey
+	modsAsking bool
+	modsErr    error
+
 	plan     *api.SetupPlan // of the version that was chosen
 	planFor  planKey
 	planning *planKey  // being asked
@@ -82,6 +91,8 @@ type listKey struct {
 	loader   string
 	unstable bool
 }
+
+type modsKey struct{ loader, game string }
 
 type planKey struct {
 	loader, version string
@@ -153,6 +164,11 @@ type (
 		v   api.SetupVersions
 		err error
 	}
+	setupModsMsg struct {
+		key modsKey
+		s   api.SetupMods
+		err error
+	}
 )
 
 // The steps of a new server, and of one that is kept.
@@ -165,6 +181,7 @@ const (
 	stepAccess
 	stepBackups
 	stepSummary
+	stepMods
 )
 
 // What the focus can be on. The buttons are a zone of their own, under the rest.
@@ -182,6 +199,8 @@ const (
 	fieldEULA
 	fieldBack
 	fieldInstall
+	fieldMod
+	fieldSearch
 )
 
 // What a click on the buttons of a step is on: on the rest, it is the place of what is
@@ -399,8 +418,15 @@ func (o *onboardingScreen) steps(m *model) []stepKind {
 	if m.recovering() {
 		return []stepKind{stepMemory, stepSummary}
 	}
-	return []stepKind{stepType, stepVersion, stepMemory, stepAccess, stepBackups, stepSummary}
+	all := []stepKind{stepType, stepVersion}
+	if o.hasMods() {
+		all = append(all, stepMods)
+	}
+	return append(all, stepMemory, stepAccess, stepBackups, stepSummary)
 }
+
+// hasMods reports whether the loader takes mods or plugins.
+func (o *onboardingScreen) hasMods() bool { return o.loader == "fabric" || o.loader == "paper" }
 
 func (o *onboardingScreen) current(m *model) stepKind {
 	all := o.steps(m)
@@ -437,6 +463,11 @@ func (o *onboardingScreen) fields(m *model) []field {
 			all = append(all, field{kind: fieldList, option: o.cursor})
 		}
 		all = append(all, field{kind: fieldTests})
+	case stepMods:
+		for i := range o.mods {
+			all = append(all, field{kind: fieldMod, option: i})
+		}
+		all = append(all, field{kind: fieldSearch})
 	case stepMemory:
 		all = append(all, field{kind: fieldSlider})
 	case stepAccess:
@@ -775,7 +806,7 @@ func (m *model) onboardingDo(a action) tea.Cmd {
 			o.moved = true
 		case fieldEvery, fieldKeep:
 			o.backups.move(f.kind, map[action]int{setupLess: -1, setupMore: 1}[a])
-		case fieldTests, fieldHardcore, fieldEULA:
+		case fieldTests, fieldHardcore, fieldEULA, fieldMod:
 			return o.toggle(m, f)
 		case fieldBack, fieldInstall: // the one that goes on is the first
 			if o.hasBack() {
@@ -879,6 +910,12 @@ func (o *onboardingScreen) toggle(m *model, f field) tea.Cmd {
 		o.hardcore = !o.hardcore
 	case fieldEULA:
 		o.eula, o.hint = !o.eula, ""
+	case fieldMod:
+		if f.option < len(o.mods) {
+			o.mods[f.option].Ticked = !o.mods[f.option].Ticked
+		}
+	case fieldSearch:
+		return o.search(m)
 	}
 	return nil
 }
@@ -891,7 +928,102 @@ func (o *onboardingScreen) back(m *model) tea.Cmd {
 	}
 	o.step--
 	o.arrive(m)
+	return o.askMods(m)
+}
+
+// onward goes to the step after the version, and asks for its mods if it is theirs.
+func (o *onboardingScreen) onward(m *model) tea.Cmd {
+	o.step++
+	o.arrive(m)
+	return o.askMods(m)
+}
+
+// askMods asks for the mods that the step suggests, unless it has them, or is asking, for
+// the loader and game chosen. Those added from the search stay, if the game is the same.
+func (o *onboardingScreen) askMods(m *model) tea.Cmd {
+	k := modsKey{o.loader, o.version()}
+	if o.current(m) != stepMods || o.modsFor == k && (o.modsAsking || o.modsErr == nil) {
+		return nil
+	}
+	if o.modsFor != k {
+		o.mods, o.missing = nil, nil
+	}
+	o.modsFor, o.modsAsking, o.modsErr = k, true, nil
+	b := o.service
+	return m.inServiceFor(modsCall, func(ctx context.Context) tea.Msg {
+		s, err := b.SetupMods(ctx, k.loader, k.game, false)
+		return setupModsMsg{k, s, err}
+	})
+}
+
+// gotMods puts the suggested mods first, and then those added from the search. Where only
+// the search had the focus, it goes to the first of them.
+func (o *onboardingScreen) gotMods(m *model, msg setupModsMsg) {
+	if msg.key != o.modsFor || !o.modsAsking {
+		return
+	}
+	o.modsAsking, o.modsErr = false, msg.err
+	if msg.err != nil {
+		return
+	}
+	offered := msg.s.Offered[:min(len(msg.s.Offered), api.MaxSetupMods)]
+	o.missing = msg.s.Missing[:min(len(msg.s.Missing), api.MaxSetupMods)]
+	added := slices.DeleteFunc(o.mods, func(s api.SetupMod) bool {
+		return slices.ContainsFunc(offered, func(f api.SetupMod) bool { return f.Project == s.Project })
+	})
+	o.mods = slices.Concat(offered, added)
+	if o.current(m) == stepMods && o.at.kind == fieldSearch && len(o.mods) > 0 && m.popup == nil {
+		o.at = field{kind: fieldMod}
+	}
+}
+
+// search opens the search of Modrinth for the loader and game chosen.
+func (o *onboardingScreen) search(m *model) tea.Cmd {
+	d := newModSearch(o.service, api.ModQuery{Loader: o.loader, Game: o.version()}, addSetupMod)
+	d.marked = func(m *model, project string) bool {
+		i := m.ob.modAt(project)
+		return i >= 0 && m.ob.mods[i].Ticked
+	}
+	return m.openSearch(d, "")
+}
+
+// addSetupMod puts a version that a card chose in the list of the step, ticked, with the focus.
+func addSetupMod(m *model, c api.ModCard, v api.ModVersion) tea.Cmd {
+	o := m.ob
+	if o == nil {
+		return nil
+	}
+	i := o.modAt(c.Project)
+	switch {
+	case i >= 0:
+		o.mods[i].Version, o.mods[i].Ticked = v, true
+	case len(o.mods) >= api.MaxSetupMods:
+		o.problem = m.p.T("tui.setup.mods_full", strconv.Itoa(api.MaxSetupMods))
+		return nil
+	default:
+		o.mods = append(o.mods, api.SetupMod{ModHit: c.ModHit, Version: v, Ticked: true})
+		i = len(o.mods) - 1
+	}
+	o.at, o.problem = field{kind: fieldMod, option: i}, ""
 	return nil
+}
+
+// modAt is where the mod of project is in the list of the step, or -1.
+func (o *onboardingScreen) modAt(project string) int {
+	return slices.IndexFunc(o.mods, func(s api.SetupMod) bool { return s.Project == project })
+}
+
+// picks are the ticked mods, if they are of the loader and game chosen.
+func (o *onboardingScreen) picks() (all []api.ModPick) {
+	if !o.hasMods() || o.modsFor != (modsKey{o.loader, o.version()}) {
+		return nil
+	}
+	for _, s := range o.mods {
+		if s.Ticked {
+			all = append(all, api.ModPick{Project: s.Project, Version: s.Version.ID})
+		}
+	}
+	return all
 }
 
 // next is Enter: it chooses the option with the focus and goes on to the next step, if
@@ -904,7 +1036,7 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 		if chose, cmd := o.pick(m, f.option); !chose {
 			return cmd // it asks again for the older versions
 		}
-	case fieldTests, fieldHardcore, fieldEULA: // Enter acts on a box as everywhere: it marks it
+	case fieldTests, fieldHardcore, fieldEULA, fieldMod, fieldSearch: // Enter marks a box, as everywhere, and opens the search
 		return o.toggle(m, f)
 	case fieldBack:
 		return o.back(m)
@@ -916,7 +1048,7 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 		return o.ask(m, listKey{o.loader, o.tests})
 	case stepVersion:
 		return o.chooseVersion(m)
-	case stepMemory, stepBackups:
+	case stepMods, stepMemory, stepBackups:
 		o.step++
 		o.arrive(m)
 	case stepAccess:
@@ -978,9 +1110,7 @@ func (o *onboardingScreen) gotPlan(m *model, msg planMsg) tea.Cmd {
 	if msg.p.Unstable && (o.testOK == nil || *o.testOK != msg.key) {
 		return m.open(&testWarning{key: msg.key})
 	}
-	o.step++
-	o.arrive(m)
-	return nil
+	return o.onward(m)
 }
 
 // planned is the plan of what is chosen now, or nil if there is none.
@@ -1010,7 +1140,7 @@ func (o *onboardingScreen) request(m *model) api.SetupRequest {
 	return api.SetupRequest{
 		Loader: o.loader, Version: p.Version, Memory: o.memorySetting(), AcceptEULA: o.eula,
 		Admin: strings.TrimSpace(o.admin.Value()), Open: o.open, Unstable: p.Unstable, Hardcore: o.hardcore,
-		BackupsEvery: o.backups.everySetting(), BackupsKeep: o.backups.keepSetting(),
+		BackupsEvery: o.backups.everySetting(), BackupsKeep: o.backups.keepSetting(), Mods: o.picks(),
 	}
 }
 
@@ -1173,7 +1303,7 @@ func (m *model) onboardingClick(t int) tea.Cmd {
 	f := fields[t]
 	o.at = f
 	switch f.kind {
-	case fieldList, fieldTests, fieldHardcore, fieldEULA:
+	case fieldList, fieldTests, fieldHardcore, fieldEULA, fieldMod, fieldSearch:
 		return o.next(m)
 	}
 	return nil
@@ -1201,9 +1331,7 @@ func (t *testWarning) sheet(m *model) sheet {
 				o := m.ob
 				k := t.key
 				o.testOK = &k
-				o.step++
-				o.arrive(m)
-				return nil
+				return o.onward(m)
 			}},
 		},
 	}

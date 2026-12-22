@@ -59,6 +59,7 @@ type Setup interface {
 	SetupOptions(ctx context.Context, loader string, unstable bool) (api.SetupOptions, error)
 	SetupPlan(ctx context.Context, loader, version string, unstable bool) (api.SetupPlan, error)
 	SetupVersions(ctx context.Context, loader string, unstable bool) (api.SetupVersions, error)
+	SetupMods(ctx context.Context, loader, game string, unstable bool) (api.SetupMods, error)
 	Setup(context.Context, api.SetupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 }
 

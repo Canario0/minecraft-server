@@ -360,7 +360,7 @@ func (s *modsScreen) buttons(m *model) []tabButton {
 		all = append(all, tabButton{m.blamedLabel(offered), func(m *model) tea.Cmd { s.turnOff(offered); return nil }})
 	}
 	return append(all, tabButton{m.p.T("tui.mods.add"), func(m *model) tea.Cmd {
-		d := newModSearch(api.ModQuery{}, addMod)
+		d := newModSearch(m.mods.service, api.ModQuery{}, addMod)
 		d.marked = func(m *model, project string) bool {
 			return slices.ContainsFunc(m.mods.changes, func(c state.ModChange) bool { return c.Project == project && c.Version != "" })
 		}
@@ -1088,7 +1088,7 @@ func (d modMenu) sheet(m *model) sheet {
 
 // openVersions opens the card of an installed mod, to choose its version.
 func openVersions(m *model, j api.Mod) tea.Cmd {
-	c := &modCard{hit: api.ModHit{Project: j.File, Title: nameOf(j)}, add: addMod, asking: true}
+	c := &modCard{catalog: m.mods.service, hit: api.ModHit{Project: j.File, Title: nameOf(j)}, add: addMod, asking: true}
 	return tea.Batch(m.open(c), c.ask(m))
 }
 

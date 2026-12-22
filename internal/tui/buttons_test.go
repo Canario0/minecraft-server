@@ -363,8 +363,8 @@ func TestSelectAll(t *testing.T) {
 				func() *rig {
 					r := newRig(t, newSetupService(), lang, 80, 24)
 					r.shows(stepText(lang, 1))
-					for step := 2; step <= 4; step++ {
-						r.keys("enter")
+					for step := 2; step <= 5; step++ {
+						r.onward(step - 1)
 						r.shows(stepText(lang, step))
 					}
 					r.keys("down", "down")
@@ -454,8 +454,8 @@ func TestSelectionIsLeftWithTheField(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, newSetupService(), "en", 80, 24)
 	r.shows(stepText("en", 1))
-	for step := 2; step <= 4; step++ {
-		r.keys("enter")
+	for step := 2; step <= 5; step++ {
+		r.onward(step - 1)
 		r.shows(stepText("en", step))
 	}
 	r.keys("down", "down")

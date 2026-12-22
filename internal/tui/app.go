@@ -366,6 +366,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		if m.ob != nil {
 			return m.ob.gotPlan(m, msg)
 		}
+	case setupModsMsg:
+		if m.ob != nil {
+			m.ob.gotMods(m, msg)
+		}
 	case versionsMsg:
 		if m.ob != nil {
 			return m.ob.gotVersions(m, msg)

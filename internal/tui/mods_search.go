@@ -23,15 +23,16 @@ func clean(s string, most int) string { return plain(mods.Clean(s, most)) }
 // modSearch looks for mods on Modrinth, a page at a time and only when Enter is pressed.
 // Enter on a hit opens its card, where add marks one of its versions.
 type modSearch struct {
-	q      api.ModQuery // the last one asked for
-	add    func(*model, api.ModCard, api.ModVersion) tea.Cmd
-	beta   bool                                // the cards offer betas
-	marked func(m *model, project string) bool // whether a hit is marked already; nil: none is
-	asking bool
-	asked  bool
-	found  api.ModResults
-	err    error
-	gen    int // only the answer to the last question counts
+	catalog Catalog
+	q       api.ModQuery // the last one asked for
+	add     func(*model, api.ModCard, api.ModVersion) tea.Cmd
+	beta    bool                                // the cards offer betas
+	marked  func(m *model, project string) bool // whether a hit is marked already; nil: none is
+	asking  bool
+	asked   bool
+	found   api.ModResults
+	err     error
+	gen     int // only the answer to the last question counts
 	// What the field had, and the hit with the focus, when a card was opened.
 	typed string
 	item  int
@@ -44,13 +45,10 @@ type foundMsg struct {
 	err error
 }
 
-// newModSearch is a search with the loader and game of q, empty for the server's.
-func newModSearch(q api.ModQuery, add func(*model, api.ModCard, api.ModVersion) tea.Cmd) *modSearch {
-	return &modSearch{q: api.ModQuery{Loader: q.Loader, Game: q.Game}, add: add}
+// newModSearch is a search in c with the loader and game of q, empty for the server's.
+func newModSearch(c Catalog, q api.ModQuery, add func(*model, api.ModCard, api.ModVersion) tea.Cmd) *modSearch {
+	return &modSearch{catalog: c, q: api.ModQuery{Loader: q.Loader, Game: q.Game}, add: add}
 }
-
-// catalog is the part of the service that the search and the cards ask.
-func (m *model) catalog() Catalog { return m.mods.service }
 
 // openSearch opens d with text in its field, and the focus where it was.
 func (m *model) openSearch(d *modSearch, text string) tea.Cmd {
@@ -66,7 +64,7 @@ func (d *modSearch) ask(m *model, text string, offset int) tea.Cmd {
 	d.gen++
 	d.asking, d.asked, d.err = true, true, nil
 	d.q.Text, d.q.Offset = text, offset
-	gen, q, b := d.gen, d.q, m.catalog()
+	gen, q, b := d.gen, d.q, d.catalog
 	return m.inServiceFor(modsCall, func(ctx context.Context) tea.Msg {
 		r, err := b.SearchMods(ctx, q)
 		return foundMsg{d: d, gen: gen, r: r, err: err}
@@ -116,7 +114,7 @@ func (d *modSearch) openCard(m *model, i int) tea.Cmd {
 		return nil
 	}
 	d.typed, d.item = m.popup.input.Value(), i
-	c := &modCard{hit: d.found.Hits[i], q: d.q, add: d.add, back: d, beta: d.beta, asking: true}
+	c := &modCard{catalog: d.catalog, hit: d.found.Hits[i], q: d.q, add: d.add, back: d, beta: d.beta, asking: true}
 	return tea.Batch(m.open(c), c.ask(m))
 }
 

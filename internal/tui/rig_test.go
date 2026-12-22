@@ -67,7 +67,8 @@ type service struct {
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
 	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options
 	plan     func(loader, version string, unstable bool) (api.SetupPlan, error)
-	progress []api.Progress // what a setup says, before it waits for waits["setup"]
+	suggest  func(loader, game string) (api.SetupMods, error) // nil: none is suggested
+	progress []api.Progress                                   // what a setup says, before it waits for waits["setup"]
 	setups   []api.SetupRequest
 }
 
@@ -321,6 +322,20 @@ func (s *service) SetupPlan(_ context.Context, loader, version string, unstable 
 		return api.SetupPlan{}, api.Fail(409, "loader.unstable", version)
 	}
 	return api.SetupPlan{Loader: loader, Version: version, Build: "0.20.1", Unstable: test, JavaMajor: 25, JavaFound: true}, nil
+}
+
+func (s *service) SetupMods(_ context.Context, loader, game string, unstable bool) (api.SetupMods, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, fmt.Sprintf("setup mods %s %s %v", loader, game, unstable))
+	suggest, err := s.suggest, s.err
+	s.mu.Unlock()
+	switch {
+	case err != nil:
+		return api.SetupMods{}, err
+	case suggest != nil:
+		return suggest(loader, game)
+	}
+	return api.SetupMods{}, nil
 }
 
 func (s *service) Setup(ctx context.Context, r api.SetupRequest, on func(api.Progress)) error {

@@ -20,14 +20,15 @@ const cardTitle = 30 // the most columns of the name of a mod in the frame of it
 // modCard is a mod of Modrinth with its versions for the server, the newest first, of
 // which one is marked to be added, or to be the one installed.
 type modCard struct {
-	hit    api.ModHit // what the search found of it
-	q      api.ModQuery
-	add    func(*model, api.ModCard, api.ModVersion) tea.Cmd
-	back   *modSearch // where it goes back to; nil: it closes
-	beta   bool
-	asking bool
-	card   api.ModCard
-	err    error
+	catalog Catalog
+	hit     api.ModHit // what the search found of it
+	q       api.ModQuery
+	add     func(*model, api.ModCard, api.ModVersion) tea.Cmd
+	back    *modSearch // where it goes back to; nil: it closes
+	beta    bool
+	asking  bool
+	card    api.ModCard
+	err     error
 }
 
 type cardMsg struct {
@@ -37,7 +38,7 @@ type cardMsg struct {
 }
 
 func (d *modCard) ask(m *model) tea.Cmd {
-	b, q := m.catalog(), api.ModQuery{Name: d.hit.Project, Loader: d.q.Loader, Game: d.q.Game}
+	b, q := d.catalog, api.ModQuery{Name: d.hit.Project, Loader: d.q.Loader, Game: d.q.Game}
 	return m.inServiceFor(modsCall, func(ctx context.Context) tea.Msg {
 		c, err := b.ModCard(ctx, q)
 		return cardMsg{d: d, card: c, err: err}

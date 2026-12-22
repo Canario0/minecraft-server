@@ -91,11 +91,24 @@ func places(t *testing.T) []place {
 	step := func(n int, then ...string) func(r *rig) {
 		return func(r *rig) {
 			r.until("the first step", func() bool { return r.m.ob != nil && r.m.ob.base != nil && r.m.onboardingView() == viewForm })
-			for range n {
+			for i := range n {
 				r.pass(time.Second)
 				r.keys("enter")
 				r.until("the step", func() bool { return r.m.ob.planning == nil })
+				if i == 1 { // past the Mods step, whose Enter marks or searches
+					r.pass(time.Second)
+					r.keys("tab", "enter")
+				}
 			}
+			r.keys(then...)
+		}
+	}
+	mods := func(then ...string) func(r *rig) {
+		return func(r *rig) {
+			step(1)(r)
+			r.pass(time.Second)
+			r.keys("enter")
+			r.until("the Mods step", func() bool { return r.m.ob.current(r.m) == stepMods && !r.m.ob.modsAsking })
 			r.keys(then...)
 		}
 	}
@@ -271,6 +284,8 @@ func places(t *testing.T) []place {
 			r.pass(time.Second)
 			r.keys("enter")
 		})},
+		{name: "the Mods step", setup: true, first: "Enter", reach: mods()},
+		{name: "the Mods step, Next", setup: true, first: "Enter", reach: mods("tab")},
 		{name: "step 3", setup: true, first: "←→", reach: step(2)},
 		{name: "step 4", setup: true, first: "Enter", reach: step(3)},
 		{name: "step 4, the other", setup: true, first: "Enter", reach: step(3, "down")},
