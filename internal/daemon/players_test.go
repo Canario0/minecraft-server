@@ -688,6 +688,7 @@ func TestShellQuote(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
 		"/var/lib/mcsctl/minecraft": "/var/lib/mcsctl/minecraft", "/a b": "'/a b'", "/it's": `'/it'\''s'`, "": "''", "/ñ;x": "'/ñ;x'",
+		"/a[b": "'/a[b'", "/a{b}": "'/a{b}'", "/`id`": "'/`id`'", "/$(id)": "'/$(id)'", "azAZ09._-:@+,": "azAZ09._-:@+,",
 	} {
 		if got := shellQuote(in); got != want {
 			t.Errorf("%q: %s", in, got)
