@@ -159,6 +159,54 @@ func (d *daemon) checkTask() task {
 	return task{name: "look for updates", due: checkDue, can: d.hasServer, run: d.scheduledCheck}
 }
 
+// logsDue is a day after the last removal of old logs, so that days missed make one.
+func logsDue(now time.Time, st state.State, c config.Config) (time.Time, bool) {
+	switch {
+	case c.Logs.KeepDays <= 0:
+		return time.Time{}, false
+	case st.LogsCleaned.IsZero(), st.LogsCleaned.After(now):
+		return now, true
+	}
+	return st.LogsCleaned.Add(24 * time.Hour), true
+}
+
+// dueLogs is logsDue, from the last removal in memory if the state could not keep it.
+func (d *daemon) dueLogs(now time.Time, st state.State, c config.Config) (time.Time, bool) {
+	if last := d.logsCleaned.Load(); last != nil && last.After(st.LogsCleaned) && !last.After(now) {
+		st.LogsCleaned = *last
+	}
+	return logsDue(now, st, c)
+}
+
+func (d *daemon) logsTask() task {
+	can := func() bool { return !d.settings.get().Defaulted() && d.hasServer() }
+	return task{name: "removal of old logs", due: d.dueLogs, can: can, run: d.removeOldLogs}
+}
+
+// removeOldLogs is nobody's action, so it goes only to the log. Holding the slot keeps
+// restores and deletions of the server away meanwhile.
+func (d *daemon) removeOldLogs(context.Context) error {
+	op, err := d.ops.begin(opLogs, asker{})
+	if err != nil {
+		return busyOnly(err)
+	}
+	defer d.ops.end(op)
+	now := d.o.now().UTC()
+	keep := time.Duration(d.settings.current().Logs.KeepDays) * 24 * time.Hour
+	files, bytes, err := logs.RemoveRotated(d.p.ServerDir, now.Add(-keep))
+	if files > 0 {
+		d.log.Printf("old logs removed: %d files, %d bytes", files, bytes)
+	}
+	if err != nil {
+		d.log.Printf("cannot remove old logs: %v", err)
+	}
+	d.logsCleaned.Store(&now)
+	if err := d.state.Update(func(s *state.State) { s.LogsCleaned = now }); err != nil {
+		d.log.Printf("cannot save when the old logs were removed: %v", err)
+	}
+	return nil
+}
+
 func (d *daemon) hasServer() bool {
 	_, err := d.manifest()
 	return err == nil

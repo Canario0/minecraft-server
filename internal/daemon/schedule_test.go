@@ -1181,3 +1181,127 @@ func TestAutomaticFailedSaysWhatIsMissing(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+const day = 24 * time.Hour
+
+// logFile writes name in the logs of the server, last changed age ago.
+func (m *machine) logFile(name string, age time.Duration) string {
+	m.t.Helper()
+	p := filepath.Join(m.p.ServerDir, "logs", name)
+	must(m.t, os.MkdirAll(filepath.Dir(p), 0o755))
+	must(m.t, os.WriteFile(p, []byte("12345"), 0o644))
+	at := m.o.now().Add(-age)
+	must(m.t, os.Chtimes(p, at, at))
+	return p
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+func TestOldLogsRemovedOnceADay(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, l := m.scheduled()
+	m.install()
+	m.saveState(stoppedNow(t)) // the game would rotate latest.log
+	old, recent, latest := m.logFile("2026-01-01-1.log.gz", 15*day), m.logFile("2026-12-10-1.log.gz", 13*day), m.logFile("latest.log", 30*day)
+	r := m.boot()
+	eventually(t, "the old log removed", func() bool { return !exists(old) })
+	if !exists(recent) || !exists(latest) {
+		t.Error("removed a log that is not old, or latest.log")
+	}
+	eventually(t, "the line in the log", func() bool { return strings.Contains(m.logged(), "old logs removed: 1 files, 5 bytes") })
+	for _, e := range r.status().History {
+		if strings.Contains(e.Action, "log") {
+			t.Errorf("in the history: %+v", e)
+		}
+	}
+	second := m.logFile("2026-01-02-1.log.gz", 15*day)
+	c.add(23 * time.Hour)
+	l.wait()
+	if !exists(second) {
+		t.Fatal("removed again before a day")
+	}
+	c.add(time.Hour)
+	eventually(t, "the next day", func() bool { return !exists(second) })
+}
+
+func TestMissedLogCleanupsRunOnce(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	_, l := m.scheduled()
+	m.install()
+	m.saveState(func(s *state.State) {
+		stoppedNow(t)(s)
+		s.LogsCleaned = m.o.now().Add(-72 * time.Hour)
+	})
+	old := m.logFile("2026-01-01-1.log.gz", 15*day)
+	r := m.boot()
+	eventually(t, "the old log removed", func() bool { return !exists(old) })
+	l.wait()
+	at := r.d.state.Get().LogsCleaned
+	more := m.logFile("2026-01-02-1.log.gz", 15*day)
+	l.wait()
+	l.wait()
+	if !exists(more) || !r.d.state.Get().LogsCleaned.Equal(at) {
+		t.Errorf("ran again: %v, then %v", at, r.d.state.Get().LogsCleaned)
+	}
+}
+
+func TestKeepDaysZeroKeepsTheLogs(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	_, l := m.scheduled()
+	m.writeConfig("[logs]\nkeep_days = 0\n")
+	m.install()
+	m.saveState(stoppedNow(t))
+	old := m.logFile("2026-01-01-1.log.gz", 400*day)
+	r := m.boot()
+	l.wait()
+	l.wait()
+	if !exists(old) || !r.d.state.Get().LogsCleaned.IsZero() {
+		t.Fatal("removed with keep_days 0")
+	}
+	m.writeConfig("[logs]\nkeep_days = 1\n")
+	eventually(t, "the new setting", func() bool { return !exists(old) })
+}
+
+func TestNoLogCleanupWithoutServer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	_, l := m.scheduled()
+	old := m.logFile("2026-01-01-1.log.gz", 15*day)
+	r := m.boot()
+	l.wait()
+	l.wait()
+	if !exists(old) || !r.d.state.Get().LogsCleaned.IsZero() {
+		t.Error("removed without a server")
+	}
+}
+
+func TestLogCleanupWaitsForOthers(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, _ := m.scheduled()
+	m.shortWaits()
+	m.install()
+	m.saveState(func(s *state.State) {
+		stoppedNow(t)(s)
+		s.LogsCleaned = m.o.now().Add(-23 * time.Hour)
+		s.Updates.Checked, s.LastAutomatic = m.o.now().Add(-time.Hour), m.o.now() // so that only the logs wait
+	})
+	old := m.logFile("2026-01-01-1.log.gz", 15*day)
+	r := m.boot()
+	r.until("stopped")
+	op, err := r.d.ops.begin(opRestore, asker{})
+	must(t, err)
+	c.add(2 * time.Hour)
+	r.waitsFor("removal of old logs", opRestore)
+	if !exists(old) {
+		t.Fatal("removed during a restore")
+	}
+	r.d.ops.end(op)
+	eventually(t, "the removal after the restore", func() bool { return !exists(old) })
+}

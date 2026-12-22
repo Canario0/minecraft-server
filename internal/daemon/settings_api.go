@@ -119,6 +119,8 @@ func configValue(c config.Config, key string) string {
 		return config.FormatDuration(c.Server.StopTimeout)
 	case "server.warn_players":
 		return config.FormatDuration(c.Server.WarnPlayers)
+	case "logs.keep_days":
+		return strconv.Itoa(c.Logs.KeepDays)
 	case "backups.every":
 		return config.FormatDuration(c.Backups.Every)
 	case "backups.keep":
@@ -211,10 +213,6 @@ func checkSetting(key, value string, memory uint64) (catalog.Item, error) {
 	if !ok {
 		if slices.Contains(extraKeys, key) {
 			return catalog.Item{Key: key, File: catalog.Config}, config.Check(key, value)
-		}
-		var pe *config.ProblemError
-		if err := config.Check(key, value); errors.As(err, &pe) && pe.Msg.Key == "config.not_yet" {
-			return it, err
 		}
 		return it, catalog.Unknown(key)
 	}

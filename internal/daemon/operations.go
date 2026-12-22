@@ -28,6 +28,7 @@ const (
 	opUpdate  = "update"  // of the mods and the loader
 	opUpgrade = "upgrade" // to another version of the game
 	opMods    = "mods"    // changes to mods
+	opLogs    = "logs"    // removal of old logs; not in the history
 )
 
 const (
@@ -95,10 +96,10 @@ func newOperations() *operations {
 
 // begin takes the slot, or fails naming who has it. The caller must call end. A start
 // whose server is no longer starting does not refuse anybody: the status already says
-// how it went, so whoever saw that waits for it to end.
+// how it went, so whoever saw that waits for it to end. Nor does a removal of old logs.
 func (o *operations) begin(name string, by asker) (*operation, error) {
-	op, ending, err := o.take(name, by)
-	if ending == nil || o.settled == nil || !o.settled() {
+	op, ending, brief, err := o.take(name, by)
+	if ending == nil || !brief && (o.settled == nil || !o.settled()) {
 		return op, err
 	}
 	select {
@@ -106,26 +107,27 @@ func (o *operations) begin(name string, by asker) (*operation, error) {
 	case <-time.After(finishing):
 		return nil, err
 	}
-	op, _, err = o.take(name, by)
+	op, _, _, err = o.take(name, by)
 	return op, err
 }
 
-// take is begin without waiting for a start that ends. If a start that may be ending has
-// the slot, ending is when it has ended.
-func (o *operations) take(name string, by asker) (op *operation, ending <-chan struct{}, err error) {
+// take is begin without waiting. If a start that may be ending or a removal of old logs,
+// which is brief, has the slot, ending is when it has ended.
+func (o *operations) take(name string, by asker) (op *operation, ending <-chan struct{}, brief bool, err error) {
 	o.mu.Lock()
 	if o.closed {
 		o.mu.Unlock()
-		return nil, nil, supervisor.ErrShuttingDown
+		return nil, nil, false, supervisor.ErrShuttingDown
 	}
 	prev := o.cur
 	if prev != nil {
 		if name != opStop || !prev.yields {
-			if prev.info.Step == api.StepStarting {
+			brief = prev.name == opLogs
+			if brief || prev.info.Step == api.StepStarting {
 				ending = prev.done
 			}
 			o.mu.Unlock()
-			return nil, ending, o.refuse(prev.name)
+			return nil, ending, brief, o.refuse(prev.name)
 		}
 		prev.cancel(replacedBy(by.user))
 	}
@@ -147,7 +149,7 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 		// cannot come too early.
 		<-prev.done
 	}
-	return op, nil, nil
+	return op, nil, false, nil
 }
 
 func (o *operations) refuse(name string) error {

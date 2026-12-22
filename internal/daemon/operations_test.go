@@ -75,3 +75,15 @@ func TestAStartThatEndsRefusesNobody(t *testing.T) {
 		})
 	}
 }
+
+// Whoever asks during a removal of old logs waits for it, which is brief.
+func TestRemovalOfLogsDoesNotRefuse(t *testing.T) {
+	t.Parallel()
+	o := newOperations()
+	logs, err := o.begin(opLogs, asker{})
+	must(t, err)
+	time.AfterFunc(50*time.Millisecond, func() { o.end(logs) })
+	op, err := o.begin(opRestore, asker{user: "ana"})
+	must(t, err)
+	o.end(op)
+}
