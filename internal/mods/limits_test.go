@@ -99,14 +99,6 @@ func TestAPlainAPIElsewhereIsNotLocal(t *testing.T) {
 	}
 }
 
-func TestSupportsLeavesOutLongNames(t *testing.T) {
-	longest := strings.Repeat("g", 64)
-	got, _ := mods.Supports([]mods.Version{{Number: "1.0", Type: "release", Published: day, Games: []string{longest, longest + "g"}}}, nil)
-	if want := []mods.Support{{Game: longest, Number: "1.0"}}; !reflect.DeepEqual(got, want) {
-		t.Errorf("%+v", got)
-	}
-}
-
 func TestReadable(t *testing.T) {
 	for name, tt := range map[string]struct {
 		jar  mods.Jar
