@@ -156,9 +156,9 @@ func (d *daemon) reload(ctx context.Context) {
 		d.log.Print("the change was cancelled: mcsctl has been told to exit")
 		return
 	}
-	d.log.Printf("mcsctl %s goes on: %s", d.version, english(err))
 	msgs := append([]i18n.Message{{Key: "daemon.not_replaced", Args: []string{d.version}}}, api.Messages(err)...)
-	d.notReplaced.Store(&msgs)
+	d.notReplaced.Store(&msgs) // before the log, so that whoever reads it there finds it in the status
+	d.log.Printf("mcsctl %s goes on: %s", d.version, english(err))
 }
 
 var errBinaryChanged error = api.Fail(http.StatusConflict, "daemon.binary_changes")

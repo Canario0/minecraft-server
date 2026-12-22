@@ -51,7 +51,7 @@ func (l *looks) wait() {
 }
 
 func (m *machine) lastAutomatic(at time.Time) {
-	m.saveState(func(s *state.State) { s.LastAutomatic = at })
+	m.saveState(func(s *state.State) { s.LastAutomatic, s.LogsCleaned = at, m.o.now() }) // no removal of old logs takes the slot
 }
 
 func (r *running) automatic() []string {
@@ -595,6 +595,7 @@ func withScheduledChecks(t *testing.T, set func(s *state.State, now time.Time)) 
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
 	m.saveState(func(st *state.State) {
 		stoppedNow(t)(st)
+		st.LogsCleaned = m.o.now() // or their removal could wait for the operation of the test, and the look for it
 		set(st, m.o.now())
 	})
 	r := m.boot()
