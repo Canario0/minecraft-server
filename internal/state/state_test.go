@@ -524,8 +524,12 @@ func TestBlamedQuotesTheVersionsThatTheLogAsksFor(t *testing.T) {
 		b      Blamed
 		es, en string
 	}{
-		{Blamed{Name: "Roto", Reason: "missing", Other: "Fabric Loader", Versions: "version 99 or later"},
-			`Roto necesita Fabric Loader; el log pide: "version 99 or later"`, `Roto needs Fabric Loader; the log asks for: "version 99 or later"`},
+		{Blamed{Name: "Roto", Reason: "missing", Other: "Fabric API", Versions: "version 0.5 or later"},
+			`Roto necesita Fabric API; el log pide: "version 0.5 or later"`, `Roto needs Fabric API; the log asks for: "version 0.5 or later"`},
+		{Blamed{Name: "Roto", Reason: "version", Other: "Fabric Loader", Versions: "version 99 or later"},
+			`Roto necesita otra versión de Fabric Loader; el log pide: "version 99 or later"`,
+			`Roto needs another version of Fabric Loader; the log asks for: "version 99 or later"`},
+		{Blamed{Name: "Roto", Reason: "version", Other: "Fabric Loader"}, "Roto necesita Fabric Loader", "Roto needs Fabric Loader"},
 		{Blamed{Name: "Roto", Reason: "missing", Other: "Fabric Loader"}, "Roto necesita Fabric Loader", "Roto needs Fabric Loader"},
 		{Blamed{Name: "Roto", Reason: "java", Other: "version 99 or later"},
 			`Roto necesita otra Java; el log pide: "version 99 or later"`, `Roto needs another Java; the log asks for: "version 99 or later"`},

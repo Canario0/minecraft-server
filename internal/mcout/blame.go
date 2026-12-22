@@ -10,6 +10,7 @@ import (
 // Why the log blames a mod or plugin.
 const (
 	Needs     = "missing"      // a dependency, or a version of it, is missing
+	Version   = "version"      // a dependency is there, in another version than it needs
 	Breaks    = "incompatible" // it does not work with another one
 	Java      = "java"         // it needs another Java
 	Crashed   = "crashed"      // it failed as it started
@@ -103,7 +104,10 @@ func culprit(line string) (Culprit, bool) {
 		if id == "java" {
 			return Culprit{ID: m[1], Reason: Java, Other: m[2]}, true
 		}
-		return Culprit{ID: m[1], Reason: Needs, Other: name, Versions: versions(m[2])}, true
+		if v := versions(m[2]); v != "" {
+			return Culprit{ID: m[1], Reason: Version, Other: name, Versions: v}, true
+		}
+		return Culprit{ID: m[1], Reason: Needs, Other: name}, true
 	}
 	if m := fabricBreaks.FindStringSubmatch(line); m != nil {
 		name, _ := fabricOther(m[2])

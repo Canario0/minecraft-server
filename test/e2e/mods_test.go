@@ -72,7 +72,7 @@ func (m *machine) fabricMods(t *testing.T, game string) {
 	m.wantMods(t, lib.File, app2.File, off)
 	m.waitRunning(t)
 
-	blamed := en.M(state.Blamed{Name: "E2E Bad", Reason: mcout.Needs, Other: "Fabric Loader", Versions: "version 99 or later"}.Message())
+	blamed := en.M(state.Blamed{Name: "E2E Bad", Reason: mcout.Version, Other: "Fabric Loader", Versions: "version 99 or later"}.Message())
 	out, code := m.mcsctl(t, "mods enable e2ebad --yes")
 	t.Log(out)
 	disable := "mcsctl mods disable " + bad.File
@@ -153,10 +153,10 @@ func (m *machine) failedStarts(t *testing.T) {
 			"e2e-loader.jar":  fabricJar("e2eloader", "E2E Loader", "1.0.0", map[string]any{"depends": map[string]string{"fabricloader": ">=99"}}),
 		}, []mcout.Culprit{
 			{ID: "e2emissing", Reason: mcout.Needs, Other: "e2eabsent", Versions: "version 1.0.0 or later"},
-			{ID: "e2ewrong", Reason: mcout.Needs, Other: "E2E Lib", Versions: "version 2.0.0 or later"},
+			{ID: "e2ewrong", Reason: mcout.Version, Other: "E2E Lib", Versions: "version 2.0.0 or later"},
 			{ID: "e2ebreaks", Reason: mcout.Breaks, Other: "E2E Lib"},
 			{ID: "e2ejava", Reason: mcout.Java, Other: "version 99 or later"},
-			{ID: "e2eloader", Reason: mcout.Needs, Other: "Fabric Loader", Versions: "version 99 or later"},
+			{ID: "e2eloader", Reason: mcout.Version, Other: "Fabric Loader", Versions: "version 99 or later"},
 		}}, {"crash", "", map[string][]byte{
 			"e2e-crash.jar": fabricJar("e2ecrash", "E2E Crash", "1.0.0", map[string]any{"entrypoints": map[string][]string{"main": {"e2e.NoSuchClass"}}}),
 		}, []mcout.Culprit{{ID: "e2ecrash", Reason: mcout.Crashed}}}}

@@ -88,20 +88,26 @@ type Blamed struct {
 }
 
 // withOther are the reasons whose text names the other mod or version.
-var withOther = []string{mcout.Needs, mcout.Breaks, mcout.Java}
+var withOther = []string{mcout.Needs, mcout.Version, mcout.Breaks, mcout.Java}
 
-// Message says why b is blamed.
+// Message says why b is blamed. Another version said without one is just needed.
 func (b Blamed) Message() i18n.Message {
-	m := i18n.Message{Key: "mods.blamed." + b.Reason, Args: []string{b.Name}}
+	reason := b.Reason
+	if reason == mcout.Version && (b.Other == "" || b.Versions == "") {
+		reason = mcout.Needs
+	}
+	m := i18n.Message{Key: "mods.blamed." + reason, Args: []string{b.Name}}
 	switch {
-	case !slices.Contains(withOther, b.Reason):
+	case !slices.Contains(withOther, reason):
 	case b.Other == "":
 		m.Key += ".alone"
-	case b.Versions != "":
-		m.Key += ".versions"
-		m.Args = append(m.Args, b.Other, b.Versions)
-	default:
+	case b.Versions == "":
 		m.Args = append(m.Args, b.Other)
+	default:
+		if reason == mcout.Needs {
+			m.Key += ".versions"
+		}
+		m.Args = append(m.Args, b.Other, b.Versions)
 	}
 	return m
 }

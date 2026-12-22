@@ -1251,6 +1251,7 @@ var en = map[string]string{
 	"update.blamed_undone":           "The change failed and the server is back as it was before. The end of the log of the new one said: %s",
 	"mods.blamed.missing.alone":      "%s needs another mod",
 	"mods.blamed.missing.versions":   "%s needs %s; the log asks for: \"%s\"",
+	"mods.blamed.version":            "%s needs another version of %s; the log asks for: \"%s\"",
 	"mods.blamed.incompatible.alone": "%s does not work with another mod",
 	"mods.blamed.java.alone":         "%s needs another Java",
 
