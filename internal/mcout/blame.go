@@ -25,8 +25,9 @@ const (
 )
 
 // Culprit is a mod or plugin that the log blames, by ID, Name or File; Other is the mod or
-// version that the line names with it, if any.
-type Culprit struct{ ID, Name, File, Reason, Other string }
+// version that the line names with it, if any, and Versions those of Other that it asks for,
+// in the words of the log.
+type Culprit struct{ ID, Name, File, Reason, Other, Versions string }
 
 // The texts of Fabric Loader 0.20.1, in English only, as ResultAnalyzer.addErrorToList writes
 // resolution.depends.missing, resolution.depends.mismatch and resolution.breaks.invalid of
@@ -95,14 +96,14 @@ func culprit(line string) (Culprit, bool) {
 		return Culprit{}, false
 	}
 	if m := fabricMissing.FindStringSubmatch(line); m != nil {
-		return Culprit{ID: m[1], Reason: Needs, Other: needed(m[3], m[2])}, true
+		return Culprit{ID: m[1], Reason: Needs, Other: m[3], Versions: versions(m[2])}, true
 	}
 	if m := fabricWrong.FindStringSubmatch(line); m != nil {
 		name, id := fabricOther(m[3])
 		if id == "java" {
 			return Culprit{ID: m[1], Reason: Java, Other: m[2]}, true
 		}
-		return Culprit{ID: m[1], Reason: Needs, Other: needed(name, m[2])}, true
+		return Culprit{ID: m[1], Reason: Needs, Other: name, Versions: versions(m[2])}, true
 	}
 	if m := fabricBreaks.FindStringSubmatch(line); m != nil {
 		name, _ := fabricOther(m[2])
@@ -125,10 +126,10 @@ func fabricOther(s string) (name, id string) {
 	return s, ""
 }
 
-// needed is mod with the versions that would do, unless any would.
-func needed(mod, versions string) string {
-	if versions == "any version" {
-		return mod
+// versions is what Fabric asks for, none if any version would do.
+func versions(s string) string {
+	if s = strings.TrimSpace(s); s == "any version" {
+		return ""
 	}
-	return mod + " (" + strings.TrimSpace(versions) + ")"
+	return s
 }

@@ -515,3 +515,26 @@ func TestOldStateLoads(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// What the log asks for is quoted as it is, never put next to a name as if it were ours.
+func TestBlamedQuotesTheVersionsThatTheLogAsksFor(t *testing.T) {
+	t.Parallel()
+	es, en := i18n.New("es"), i18n.New("en")
+	for _, tt := range []struct {
+		b      Blamed
+		es, en string
+	}{
+		{Blamed{Name: "Roto", Reason: "missing", Other: "Fabric Loader", Versions: "version 99 or later"},
+			`Roto necesita Fabric Loader; el log pide: "version 99 or later"`, `Roto needs Fabric Loader; the log asks for: "version 99 or later"`},
+		{Blamed{Name: "Roto", Reason: "missing", Other: "Fabric Loader"}, "Roto necesita Fabric Loader", "Roto needs Fabric Loader"},
+		{Blamed{Name: "Roto", Reason: "java", Other: "version 99 or later"},
+			`Roto necesita otra Java; el log pide: "version 99 or later"`, `Roto needs another Java; the log asks for: "version 99 or later"`},
+	} {
+		if got := es.M(tt.b.Message()); got != tt.es {
+			t.Errorf("es %q", got)
+		}
+		if got := en.M(tt.b.Message()); got != tt.en {
+			t.Errorf("en %q", got)
+		}
+	}
+}

@@ -68,7 +68,7 @@ func TestFailedModsNameTheMod(t *testing.T) {
 	m.addMods(map[string][]byte{"foo.jar": fooJar})
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.backup_made", "mods.stays_stopped")
-	want := []state.Blamed{{File: "foo.jar", SHA512: r.mod("foo.jar").SHA512, Name: "foo", Reason: mcout.Needs, Other: "fabric-api (version 0.100 or later)", Offer: true}}
+	want := []state.Blamed{{File: "foo.jar", SHA512: r.mod("foo.jar").SHA512, Name: "foo", Reason: mcout.Needs, Other: "fabric-api", Versions: "version 0.100 or later", Offer: true}}
 	if got := r.status(); !reflect.DeepEqual(got.Blamed, want) || got.BlamedNote.Key != "mods.blamed_failed" {
 		t.Errorf("status %+v %+v", got.Blamed, got.BlamedNote)
 	}

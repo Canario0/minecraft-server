@@ -38,9 +38,9 @@ func TestBlame(t *testing.T) {
 	}{
 		{"Fabric resolution", recorded(t, "fabric-resolution.txt"), []Culprit{
 			{ID: "e2ebreaks", Reason: Breaks, Other: "E2E Lib"},
-			{ID: "e2eloader", Reason: Needs, Other: "Fabric Loader (version 99 or later)"},
-			{ID: "e2emissing", Reason: Needs, Other: "e2eabsent (version 1.0.0 or later)"},
-			{ID: "e2ewrong", Reason: Needs, Other: "E2E Lib (version 2.0.0 or later)"},
+			{ID: "e2eloader", Reason: Needs, Other: "Fabric Loader", Versions: "version 99 or later"},
+			{ID: "e2emissing", Reason: Needs, Other: "e2eabsent", Versions: "version 1.0.0 or later"},
+			{ID: "e2ewrong", Reason: Needs, Other: "E2E Lib", Versions: "version 2.0.0 or later"},
 			{ID: "e2ejava", Reason: Java, Other: "version 99 or later"},
 		}},
 		{"Fabric crash", crash, []Culprit{{ID: "e2ecrash", Reason: Crashed}}},

@@ -1240,7 +1240,7 @@ var en = map[string]string{
 	"mods.started_blamed":       "Minecraft started, but its log says: %s",
 	"mods.blamed.missing":       "%s needs %s",
 	"mods.blamed.incompatible":  "%s does not work with %s",
-	"mods.blamed.java":          "%s needs another Java: %s",
+	"mods.blamed.java":          "%s needs another Java; the log asks for: \"%s\"",
 	"mods.blamed.crashed":       "%s failed as it started",
 	"mods.blamed.not_loaded":    "%s did not load",
 
@@ -1248,6 +1248,7 @@ var en = map[string]string{
 	"mods.blamed_failed":             "Minecraft did not start with the new mods, and the end of its log says: %s",
 	"update.blamed_undone":           "The change failed and the server is back as it was before. The end of the log of the new one said: %s",
 	"mods.blamed.missing.alone":      "%s needs another mod",
+	"mods.blamed.missing.versions":   "%s needs %s; the log asks for: \"%s\"",
 	"mods.blamed.incompatible.alone": "%s does not work with another mod",
 	"mods.blamed.java.alone":         "%s needs another Java",
 

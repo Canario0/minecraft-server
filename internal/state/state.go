@@ -75,14 +75,16 @@ type Failure struct {
 }
 
 // Blamed is a mod or plugin of the server that the end of the log blamed when Minecraft did
-// not start. Reason is an mcout reason, and Other the mod or version that the log names with it.
+// not start. Reason is an mcout reason, Other the mod or version that the log names with it, and
+// Versions those of Other that the log asks for.
 type Blamed struct {
-	File   string `json:"file"`
-	SHA512 string `json:"sha512,omitempty"`
-	Name   string `json:"name"`
-	Reason string `json:"reason"`
-	Other  string `json:"other,omitempty"`
-	Offer  bool   `json:"offer,omitempty"` // it can be turned off: it is on
+	File     string `json:"file"`
+	SHA512   string `json:"sha512,omitempty"`
+	Name     string `json:"name"`
+	Reason   string `json:"reason"`
+	Other    string `json:"other,omitempty"`
+	Versions string `json:"versions,omitempty"`
+	Offer    bool   `json:"offer,omitempty"` // it can be turned off: it is on
 }
 
 // withOther are the reasons whose text names the other mod or version.
@@ -95,6 +97,9 @@ func (b Blamed) Message() i18n.Message {
 	case !slices.Contains(withOther, b.Reason):
 	case b.Other == "":
 		m.Key += ".alone"
+	case b.Versions != "":
+		m.Key += ".versions"
+		m.Args = append(m.Args, b.Other, b.Versions)
 	default:
 		m.Args = append(m.Args, b.Other)
 	}
