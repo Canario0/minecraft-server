@@ -166,8 +166,8 @@ temporary backups would be enough, the message says so: delete them with
 `mcsctl backup delete ID`, or from the panel, which offers them after an automatic backup
 had no room. `mcsctl status` says when the last automatic backup failed, and why.
 
-The Backups tab (`3`) lists them, makes one, and restores, makes permanent or deletes the
-one chosen.
+The Backups tab (`4`, `3` with Vanilla) lists them, makes one, and restores, makes permanent
+or deletes the one chosen.
 
 #### Another folder for the backups
 
@@ -433,7 +433,7 @@ and `config edit` save at once.
 
 ### Settings
 
-The Settings tab (`4`) and `mcsctl config` show and change the same settings: those of mcsctl, in
+The Settings tab (`6`, `5` with Vanilla) and `mcsctl config` show and change the same settings: those of mcsctl, in
 `/etc/mcsctl/config.toml`, and the usual ones of Minecraft, in `server.properties`. In the
 tab a change is a draft until it is saved (see above); `config set` and `config edit`
 save at once. Those marked *restart* apply when Minecraft starts again (`mcsctl restart`),
