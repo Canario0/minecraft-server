@@ -5,6 +5,7 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"syscall"
@@ -516,6 +517,8 @@ func TestAdoptRefusesNonsense(t *testing.T) {
 	h := newHarness(t, "normal")
 	for _, parts := range []Parts{
 		{}, {Snapshot: Snapshot{Phase: Running}}, {PID: 1, Snapshot: Snapshot{Phase: Stopped}}, {PID: 1, Snapshot: Snapshot{Phase: Running}},
+		{PID: 1, Snapshot: Snapshot{Phase: Running}, Stdin: os.Stdin}, {PID: 1, Snapshot: Snapshot{Phase: Running}, Stdout: os.Stdout},
+		{PID: 1, Snapshot: Snapshot{Phase: Stopped}, Stdin: os.Stdin, Stdout: os.Stdout},
 	} {
 		if _, err := Adopt(h.o, parts); err == nil {
 			t.Errorf("%+v is accepted", parts)

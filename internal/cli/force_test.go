@@ -355,6 +355,15 @@ func TestStopHelpWarns(t *testing.T) {
 }
 
 // There is nothing to ask about.
+func TestStopForceThatFails(t *testing.T) {
+	b := &fakeBackend{status: func() api.Status { return up("running", 0) }, err: api.Fail(500, "daemon.internal")}
+	serve(t, place(t), b)
+	code, out, errOut := call("stop", "--force", "--yes")
+	if code != 1 || !slices.Equal(b.calls, []string{"kill"}) || errOut == "" || strings.Contains(out, "has been ended") {
+		t.Errorf("%d %q %q %v", code, out, errOut, b.calls)
+	}
+}
+
 func TestStopForceWithoutMinecraft(t *testing.T) {
 	b := &fakeBackend{status: func() api.Status { return up("stopped", 0) }}
 	serve(t, place(t), b)

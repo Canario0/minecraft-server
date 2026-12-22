@@ -660,6 +660,22 @@ func TestCrashesFarApart(t *testing.T) {
 	}
 }
 
+// The third crash gives up in the same write, so that a power cut does not lose it. One
+// of the future, from before the clock was set back, does not count.
+func TestCrashesAreCounted(t *testing.T) {
+	h := newHarness(t, "normal")
+	for _, tt := range []struct {
+		minutes int64
+		want    int
+	}{{0, 1}, {5, 2}, {5, 3}, {1, 3}, {-60, 1}, {1, 2}} {
+		h.clock.Add(tt.minutes * 60)
+		n, err := h.saveCrash(false)
+		if st := h.store.Get(); err != nil || n != tt.want || len(st.Crashes) != n || st.GaveUp != (n >= 3) {
+			t.Errorf("%d minutes later: %d crashes, want %d, %+v, %v", tt.minutes, n, tt.want, st, err)
+		}
+	}
+}
+
 func TestCrashCountSurvivesRestart(t *testing.T) {
 	h := newHarness(t, "normal")
 	h.running()
@@ -734,7 +750,11 @@ func TestExitBeforeDoneIsACrash(t *testing.T) {
 	for _, mode := range []string{"mod-crash", "crash-early"} {
 		h := newHarness(t, mode)
 		h.start()
-		wantPhases(t, h.until(Failed), Starting, Starting, Starting, Failed)
+		seen := h.until(Failed)
+		wantPhases(t, seen, Starting, Starting, Starting, Failed)
+		if key := seen[1].reason.Key; mode == "crash-early" && key != "supervisor.crashed_starting" {
+			t.Errorf("reason %s", key)
+		}
 		if h.launches.Load() != 3 || h.store.Get().StoppedOnPurpose {
 			t.Errorf("%s: %d launches, %+v", mode, h.launches.Load(), h.store.Get())
 		}
