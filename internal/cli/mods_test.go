@@ -234,7 +234,7 @@ func TestModsApplyAsks(t *testing.T) {
 	b.modsPlan = planned
 	serve(t, place(t), b)
 	code, out, errOut := typing("n\n", "mods", "disable", "lithium")
-	if code != 1 || len(b.modsApplying) != 0 || !strings.Contains(errOut, "The mods were left as they were") {
+	if code != 1 || len(b.modsApplying) != 0 || errOut != "The mods were left as they were\n" {
 		t.Fatalf("%d %q %q %+v", code, out, errOut, b.modsApplying)
 	}
 	for _, w := range []string{

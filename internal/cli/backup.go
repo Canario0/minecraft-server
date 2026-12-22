@@ -385,14 +385,15 @@ func (a *app) backupIDs(_ *cobra.Command, args []string, start string) (all []co
 	return all, cobra.ShellCompDirectiveNoFileComp
 }
 
-// agreed reports whether the person agrees, or says why not.
+// agreed reports whether the person agrees, or says why not; a no is said as no error.
 func (a *app) agreed(yes bool, nothing, ask string, args ...any) error {
 	switch {
 	case yes:
 	case !a.terminal():
 		return fail("cli.needs_yes_backup")
 	case !a.confirm(ask, args...):
-		return fail(nothing)
+		fmt.Fprintln(a.err, a.text.T(nothing))
+		return &exitError{1, nil}
 	}
 	return nil
 }
