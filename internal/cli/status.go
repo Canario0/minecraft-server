@@ -140,7 +140,7 @@ func (a *app) printStatus(st api.Status) {
 		a.line("! " + a.text.T("cli.setup_recover"))
 	}
 	if left, ok := present.Countdown(st, time.Now()); ok {
-		a.line(a.text.T("cli."+st.Operation.Name+"s_in", left))
+		a.line(a.text.T("cli."+st.Operation.Name+"_in", left))
 	}
 	for _, w := range st.Warnings {
 		if w.Key == "" {
