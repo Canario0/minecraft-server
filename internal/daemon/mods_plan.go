@@ -249,8 +249,8 @@ func modProblems(plan api.ModsPlan, in mods.Input, built mods.Plan, keepsOff boo
 	add := func(key string, args ...string) {
 		problems = append(problems, api.Fail(http.StatusConflict, key, args...))
 	}
-	// Two changes of one jar, or of one project: only the last is planned.
-	files, names, count := map[string][]string{}, map[string]string{}, map[string]int{}
+	// Of one jar, or of one project, only an enable or a disable with an update is planned.
+	files, names, actions := map[string][]string{}, map[string]string{}, map[string][]mods.Action{}
 	var projects []string
 	for _, p := range plan.Changes {
 		project := cmp.Or(in.Installed[p.SHA512].Project, p.Project, "file "+strings.TrimSuffix(p.File, ".disabled"))
@@ -261,19 +261,23 @@ func modProblems(plan api.ModsPlan, in mods.Input, built mods.Plan, keepsOff boo
 			files[project] = append(files[project], p.File)
 		}
 		names[project] = p.Name
-		count[project]++
+		actions[project] = append(actions[project], mods.Action(p.Action))
 		if name := in.Names[project]; name != "" {
 			names[project] = name
 		}
 	}
 	for _, project := range projects {
-		if count[project] > 1 {
+		a := actions[project]
+		updates := slices.DeleteFunc(slices.Clone(a), func(x mods.Action) bool { return x != mods.ActionUpdate })
+		if len(a) > 2 || len(a) == 2 && (len(updates) != 1 || slices.Contains(a, mods.ActionRemove)) {
 			add("mods.two_changes", names[project], strings.Join(files[project], ", "))
 		}
 	}
 	var stale []string
 	for _, s := range plan.Stale {
-		stale = append(stale, s.Name)
+		if !slices.Contains(stale, s.Name) {
+			stale = append(stale, s.Name)
+		}
 	}
 	if len(stale) > 0 {
 		add("mods.stale", strings.Join(stale, ", "))

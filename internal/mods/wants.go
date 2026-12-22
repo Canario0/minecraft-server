@@ -54,7 +54,7 @@ type problem struct {
 // buildWants plans in.Wants. When one cannot be done it starts again without it, so that
 // nothing is left of what it brought.
 func buildWants(in Input) Plan {
-	wants := newWanting(in).last()
+	wants := newWanting(in).marks()
 	var stale []Want
 	for {
 		w := newWanting(in)
@@ -92,10 +92,11 @@ func (w *wanting) label(p *piece) string {
 	return cmp.Or(w.in.Names[project], p.Label())
 }
 
-// last is the last change asked for each mod, always in the same order: those that take
-// jars away go first, as the rest must do without them.
-func (w *wanting) last() []*Want {
-	byMod := map[string]*Want{}
+// marks are, for each mod, the last enable, disable or remove asked and the last update,
+// unless it is removed; always in the same order: those that take jars away go first, as
+// the rest must do without them.
+func (w *wanting) marks() []*Want {
+	states, updates := map[string]*Want{}, map[string]*Want{}
 	for _, want := range w.in.Wants {
 		want.Reason, want.Needs = "", ""
 		project, file := want.Project, baseOf(want.File)+"/"+want.SHA512
@@ -106,11 +107,20 @@ func (w *wanting) last() []*Want {
 		if project == "" {
 			mod = "f:" + file
 		}
-		byMod[mod] = &want
+		if want.Action == ActionUpdate {
+			updates[mod] = &want
+		} else {
+			states[mod] = &want
+		}
 	}
 	var out []*Want
-	for _, mod := range sortedKeys(byMod) {
-		out = append(out, byMod[mod])
+	for _, mod := range sortedKeys(states) {
+		out = append(out, states[mod])
+	}
+	for _, mod := range sortedKeys(updates) {
+		if states[mod] == nil || states[mod].Action != ActionRemove {
+			out = append(out, updates[mod])
+		}
 	}
 	order := []Action{ActionRemove, ActionDisable, ActionEnable, ActionUpdate}
 	slices.SortStableFunc(out, func(x, y *Want) int { return slices.Index(order, x.Action) - slices.Index(order, y.Action) })

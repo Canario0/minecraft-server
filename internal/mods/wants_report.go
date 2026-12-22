@@ -23,9 +23,11 @@ func (w *wanting) finish() Plan {
 	plan, end := &w.plan, w.outcome()
 	for _, p := range w.pieces {
 		label := w.label(p)
+		updated := p.to != nil && (!p.down || p.kept && !p.removed) // kept: the owner turns it off and updates it
 		switch {
 		case p.removed:
 			plan.Removed = append(plan.Removed, Off{File: p.File, Name: label, Why: Asked})
+		case p.was() && !p.on && updated: // its update is written disabled
 		case p.was() && !p.on && p.needs == "":
 			plan.Off = append(plan.Off, Off{File: p.File, Name: label, Why: Asked})
 		case p.was() && !p.on:
@@ -33,7 +35,7 @@ func (w *wanting) finish() Plan {
 		case p.on && p.Disabled:
 			plan.Enabled = append(plan.Enabled, On{File: p.File, Name: label, NeededBy: p.neededBy})
 		}
-		if p.to != nil && !p.down {
+		if updated {
 			f, _ := p.to.Primary()
 			u := Update{Jar: p.File, To: f, Project: p.to.Project, Name: label, FromNumber: p.from.Number, ToNumber: p.to.Number,
 				Version: p.to.ID, Dependency: p.fresh(), Disabled: !p.on, Older: older(*p.to, p.from)}

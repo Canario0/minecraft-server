@@ -1156,7 +1156,7 @@ var es = map[string]string{
 	"mods.nothing":              "no hay nada que aplicar: ya está todo como se pidió",
 	"mods.stale":                "estos cambios no se pueden hacer, y no se aplica nada hasta que se quiten: %s",
 	"mods.conflict":             "%s no funciona con %s; quita uno de los cambios o desactiva uno de los dos",
-	"mods.two_changes":          "%s tiene más de un cambio: %s; deja solo uno",
+	"mods.two_changes":          "%s tiene cambios que no pueden ir juntos: %s",
 	"mods.no_space":             "no hay sitio suficiente en %s para los ficheros nuevos: hacen falta %s libres y hay %s, porque mcsctl siempre deja %s libres en ese disco",
 	"mods.not_stopped":          "no se pudo parar Minecraft para volver a poner los mods de antes: %s",
 	"daemon.busy_mods":          "se están aplicando cambios de mods; inténtalo cuando acabe",

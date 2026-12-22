@@ -542,3 +542,29 @@ func TestInstalledModsWithCopies(t *testing.T) {
 		t.Errorf("updates %s", jsonText(got))
 	}
 }
+
+// An enable or a disable goes with an update of the same mod; any other pair does not.
+func TestModsPlanOfTwoMarksOnOneMod(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	for _, tt := range []struct {
+		marks   []mods.Action
+		problem bool
+	}{
+		{[]mods.Action{mods.ActionEnable, mods.ActionUpdate}, false},
+		{[]mods.Action{mods.ActionUpdate, mods.ActionDisable}, false},
+		{[]mods.Action{mods.ActionEnable, mods.ActionDisable}, true},
+		{[]mods.Action{mods.ActionUpdate, mods.ActionUpdate}, true},
+		{[]mods.Action{mods.ActionRemove, mods.ActionDisable}, true},
+		{[]mods.Action{mods.ActionUpdate, mods.ActionRemove}, true},
+	} {
+		r.asked = nil
+		for _, a := range tt.marks {
+			r.mark(a, "lithium.jar")
+		}
+		p := r.modsPlan()
+		if got := slices.Contains(problemKeys(p.Problems), "mods.two_changes"); got != tt.problem {
+			t.Errorf("%v: problems %s", tt.marks, jsonText(p.Problems))
+		}
+	}
+}

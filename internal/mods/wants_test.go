@@ -773,3 +773,34 @@ func TestDisablingFabricAPI(t *testing.T) {
 	d := scanJar(t, nesting("d", `,"name":"D"`, nesting("fabric-api-base", "")))
 	check(t, folder().own("d.jar", d).plan(want(mods.ActionDisable, "fabric-api.jar")), mods.Plan{Off: []mods.Off{aOff, apiOff}})
 }
+
+func TestEnableAndUpdateOneMod(t *testing.T) {
+	x1, x2 := onModrinth("x"), ver("px", "x2", day2, game)
+	f := newFolder().known("x.jar.disabled", meta("x"), x1).offers("x.jar.disabled", x2)
+	on, up := want(mods.ActionEnable, "x.jar.disabled"), want(mods.ActionUpdate, "x.jar.disabled")
+	expected := mods.Plan{Enabled: []mods.On{{File: "x.jar.disabled", Name: "X"}}, Updates: []mods.Update{update("x.jar.disabled", x1, x2, "X")}}
+	check(t, f.plan(up, on), expected)
+	check(t, f.plan(on, up), expected)
+}
+
+func TestDisableAndUpdateOneMod(t *testing.T) {
+	x1, x2 := onModrinth("x"), ver("px", "x2", day2, game)
+	f := newFolder().known("x.jar", meta("x"), x1).offers("x.jar", x2)
+	u := update("x.jar", x1, x2, "X")
+	u.Disabled = true
+	check(t, f.plan(want(mods.ActionDisable, "x.jar"), want(mods.ActionUpdate, "x.jar")), mods.Plan{Updates: []mods.Update{u}})
+}
+
+func TestTwoMarksOneStale(t *testing.T) {
+	f := newFolder().known("x.jar", meta("x"), onModrinth("x"))
+	up := want(mods.ActionUpdate, "x.jar")
+	check(t, f.plan(up, want(mods.ActionDisable, "x.jar")),
+		mods.Plan{Off: []mods.Off{off("x.jar", "X", "", mods.Asked)}, Stale: []mods.Want{stale(up, mods.NoVersion, "")}})
+}
+
+func TestRemoveDropsTheUpdate(t *testing.T) {
+	f := newFolder().known("x.jar", meta("x"), onModrinth("x")).offers("x.jar", ver("px", "x2", day2, game))
+	removed := mods.Plan{Removed: []mods.Off{off("x.jar", "X", "", mods.Asked)}}
+	check(t, f.plan(want(mods.ActionRemove, "x.jar"), want(mods.ActionUpdate, "x.jar")), removed)
+	check(t, f.plan(want(mods.ActionUpdate, "x.jar"), want(mods.ActionRemove, "x.jar")), removed)
+}

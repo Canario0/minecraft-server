@@ -1201,3 +1201,64 @@ func TestEnabledModKeepsItsDependency(t *testing.T) {
 		t.Errorf("mods %q", got)
 	}
 }
+
+func TestApplyDisableAndUpdate(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	r.mark(mods.ActionDisable, "lithium.jar")
+	r.mark(mods.ActionUpdate, "lithium.jar")
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	if got := m.mods(); !slices.Equal(got, []string{"LiTh0002.jar.disabled", "easyauth.jar", "own.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+	if w := m.works(); len(w) != 0 {
+		t.Errorf("left %q", w)
+	}
+}
+
+func TestApplyEnableAndUpdate(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	m.renameMod("lithium.jar", "lithium.jar.disabled")
+	r.mark(mods.ActionUpdate, "lithium.jar.disabled")
+	r.mark(mods.ActionEnable, "lithium.jar.disabled")
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	if got := m.mods(); !slices.Equal(got, []string{"LiTh0002.jar", "easyauth.jar", "own.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+}
+
+// Two marks on a jar that somebody replaced since: they are named, and nothing is applied, not
+// even the mark of another mod, until they are left out.
+func TestTwoMarksOnAJarThatChanged(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	r.mark(mods.ActionDisable, "lithium.jar")
+	r.mark(mods.ActionUpdate, "lithium.jar")
+	r.mark(mods.ActionDisable, "easyauth.jar")
+	m.addMods(map[string][]byte{"lithium.jar": lithium2.Jar})
+	before := m.modsView()
+	p := r.modsPlan()
+	var stale []string
+	for _, s := range p.Stale {
+		stale = append(stale, s.Action+" "+s.Name+" "+s.Why)
+	}
+	if !slices.Equal(stale, []string{"disable lithium.jar changed", "update lithium.jar changed"}) ||
+		!slices.Equal(problemKeys(p.Problems), []string{"mods.stale"}) || !slices.Equal(p.Problems[0].Args, []string{"lithium.jar"}) {
+		t.Fatalf("plan %s", jsonText(p))
+	}
+	_, err := r.applyMods(api.ApplyModsRequest{Plan: p.ID})
+	wantKey(t, err, "mods.stale")
+	sameView(t, m.modsView(), before)
+	if st := m.state().Get(); st.Change != nil || len(st.History) != 0 || len(m.works()) != 0 {
+		t.Errorf("state %s, left %q", jsonText(st), m.works())
+	}
+	r.asked = r.asked[2:]
+	_, err = r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar.disabled", "lithium.jar", "own.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+}
