@@ -27,6 +27,8 @@ const (
 // consoleScreen is the log with a line to write commands. Once it has been opened it
 // goes on following the log, whatever tab is shown.
 type consoleScreen struct {
+	service followed
+
 	log     scrollback
 	feed    *feed // nil if nothing is being followed
 	loaded  bool  // there has been a first page, maybe empty
@@ -76,8 +78,8 @@ type (
 	}
 )
 
-func newConsole(p *i18n.Printer) consoleScreen {
-	c := consoleScreen{input: textField{Model: textinput.New()}, filter: textField{Model: textinput.New()}}
+func newConsole(p *i18n.Printer, service followed) consoleScreen {
+	c := consoleScreen{service: service, input: textField{Model: textinput.New()}, filter: textField{Model: textinput.New()}}
 	c.log.live, c.log.say = true, p.T
 	for _, in := range []*textinput.Model{&c.input.Model, &c.filter.Model} {
 		in.Prompt = ""
@@ -111,7 +113,7 @@ func (c *consoleScreen) follow(m *model, from *logs.Cursor) tea.Cmd {
 	if c.ending {
 		c.asking = 0
 	}
-	c.feed = follow(m.ctx, m.b, from, c.query)
+	c.feed = follow(m.ctx, c.service, from, c.query)
 	c.log.cut = false
 	return c.feed.read(m.t.batch)
 }
@@ -140,7 +142,7 @@ func (c *consoleScreen) load(m *model) tea.Cmd {
 	if c.log.wantsOlder() && c.asking == 0 && !c.blocked && !c.lost && !c.resting {
 		c.asked++
 		c.asking = c.asked
-		id, ctx, b, before, q := c.asking, m.ctx, m.b, *c.log.top, c.query
+		id, ctx, b, before, q := c.asking, m.ctx, c.service, *c.log.top, c.query
 		cmds = append(cmds, func() tea.Msg {
 			page, err := lastPage(ctx, b, &before, q)
 			return olderMsg{id, before, page, err}
@@ -425,7 +427,7 @@ func (c *consoleScreen) next(m *model) tea.Cmd {
 	}
 	text := c.queue[0]
 	c.queue, c.busy, c.current = c.queue[1:], true, text
-	ctx, b := m.ctx, m.b
+	ctx, b := m.ctx, c.service
 	return func() tea.Msg {
 		_, err := b.Command(ctx, text) // the log shows the answer
 		return sentMsg{text, err}

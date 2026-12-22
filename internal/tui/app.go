@@ -197,7 +197,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond, relearn: 30 * time.Second,
 		},
 	}
-	m.console = newConsole(p)
+	m.console = newConsole(p, b)
 	m.settings = newSettings(b)
 	m.backups.service, m.updates.service = b, b
 	m.setup = b

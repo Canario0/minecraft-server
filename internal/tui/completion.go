@@ -83,7 +83,7 @@ func (c *consoleScreen) askCompletion(m *model) tea.Cmd {
 		return nil
 	}
 	comp.asking, comp.asked, comp.askedAt = true, true, m.now()
-	ctx, b, limit := m.ctx, m.b, m.t.call
+	ctx, b, limit := m.ctx, c.service, m.t.call
 	return tea.Batch(func() tea.Msg {
 		call, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
@@ -101,7 +101,7 @@ func (c *consoleScreen) askKnown(m *model) tea.Cmd {
 		return nil
 	}
 	comp.askingKnown, comp.knownAt = true, m.now()
-	ctx, b, limit := m.ctx, m.b, m.t.call
+	ctx, b, limit := m.ctx, c.service, m.t.call
 	return func() tea.Msg {
 		call, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
