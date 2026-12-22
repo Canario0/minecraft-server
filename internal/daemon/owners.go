@@ -50,7 +50,11 @@ func lookupUID(name string) (int, bool) {
 func (d *daemon) watchOwners() {
 	d.background("owners", func() {
 		for {
-			n, example := countForeign(d.ops.base, d.p.ServerDir, d.o.account.uid)
+			addons := ""
+			if _, l, err := d.installed(); err == nil {
+				addons = l.AddonsDir()
+			}
+			n, example := countForeign(d.ops.base, d.p.ServerDir, addons, d.o.account.uid)
 			if d.ops.base.Err() != nil {
 				return
 			}
@@ -75,13 +79,14 @@ func (d *daemon) watchOwners() {
 
 // countForeign returns how many files and folders in dir, and dir itself, do not
 // belong to uid, and the last of them. It follows no links except dir. The
-// lost+found of a disk mounted on dir is root's, and it is left out.
-func countForeign(ctx context.Context, dir string, uid int) (n int64, last string) {
-	return countForeignOf(ctx, dir, uid, 0)
+// lost+found of a disk mounted on dir is root's, and it is left out, as are the jars
+// that the service can read in addons, the folder of mods or plugins, or that a change put aside.
+func countForeign(ctx context.Context, dir, addons string, uid int) (n int64, last string) {
+	return countForeignOf(ctx, dir, addons, uid, 0)
 }
 
 // countForeignOf is countForeign with root, who owns a lost+found that is left out.
-func countForeignOf(ctx context.Context, dir string, uid, root int) (n int64, last string) {
+func countForeignOf(ctx context.Context, dir, addons string, uid, root int) (n int64, last string) {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return 0, "" // there is no server yet
@@ -97,12 +102,29 @@ func countForeignOf(ctx context.Context, dir string, uid, root int) (n int64, la
 		if e == nil || err != nil {
 			return nil // a folder that cannot be read was already counted
 		}
-		if isForeign(path, uid) {
+		if isForeign(path, uid) && !mayStay(dir, path, addons) {
 			n, last = n+1, path
 		}
 		return nil
 	})
 	return n, last
+}
+
+// mayStay reports whether path, in the server folder dir, may belong to another account: a jar
+// of addons, or anything in the old files of a change, that all can read.
+func mayStay(dir, path, addons string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Perm()&0o004 == 0 {
+		return false
+	}
+	rel, _ := filepath.Rel(dir, path)
+	parts := strings.Split(rel, string(filepath.Separator))
+	jar := strings.HasSuffix(rel, ".jar") || strings.HasSuffix(rel, ".jar.disabled")
+	if len(parts) == 2 && parts[0] == addons && jar && info.Mode().IsRegular() {
+		return true
+	}
+	old, _ := filepath.Match(".mcsctl/change-*/old", filepath.Join(parts[:min(3, len(parts))]...))
+	return old && (info.Mode().IsRegular() || info.IsDir())
 }
 
 // isForeign is false if there is nothing at path.

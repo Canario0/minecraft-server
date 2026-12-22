@@ -600,16 +600,16 @@ func TestForeignFilesWarning(t *testing.T) {
 	if !strings.HasPrefix(text, "3 ") || !strings.Contains(text, "sudo chown -R ") || !strings.HasSuffix(text, dir) {
 		t.Errorf("%q", text)
 	}
-	if n, _ := countForeign(t.Context(), m.p.ServerDir, os.Getuid()); n != 0 {
+	if n, _ := countForeign(t.Context(), m.p.ServerDir, "", os.Getuid()); n != 0 {
 		t.Errorf("%d foreign files", n)
 	}
 	// The server folder can be a link itself.
 	link := filepath.Join(outside, "server")
 	must(t, os.Symlink(m.p.ServerDir, link))
-	if n, _ := countForeign(t.Context(), link, os.Getuid()+1); n != 3 {
+	if n, _ := countForeign(t.Context(), link, "", os.Getuid()+1); n != 3 {
 		t.Errorf("%d through a link", n)
 	}
-	if n, _ := countForeign(t.Context(), filepath.Join(outside, "none"), 0); n != 0 {
+	if n, _ := countForeign(t.Context(), filepath.Join(outside, "none"), "", 0); n != 0 {
 		t.Errorf("%d where there is nothing", n)
 	}
 }
@@ -685,12 +685,37 @@ func TestForeignFilesSkipLostAndFound(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(dir, "server.jar"), nil, 0o644))
 	me := os.Getuid()
 	// As if this account were root, and the service another one.
-	if n, last := countForeignOf(t.Context(), dir, me+1, me); n != 4 || strings.Contains(last, "#12") {
+	if n, last := countForeignOf(t.Context(), dir, "", me+1, me); n != 4 || strings.Contains(last, "#12") {
 		t.Errorf("%d foreign files, the last %s", n, last)
 	}
 	// One that the service owns is looked at like any other folder.
-	if n, _ := countForeignOf(t.Context(), dir, me+1, me+2); n != 6 {
+	if n, _ := countForeignOf(t.Context(), dir, "", me+1, me+2); n != 6 {
 		t.Errorf("%d foreign files when root does not own it", n)
+	}
+}
+
+// Jars copied in by root keep their owner: the service only has to read them, in the folder of
+// mods or plugins or put aside by a change.
+func TestForeignFilesLeaveOutJarsTheServiceReads(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for rel, mode := range map[string]os.FileMode{
+		"mods/a.jar": 0o644, "mods/b.jar.disabled": 0o644, "mods/c.jar": 0o600, "mods/notes.txt": 0o644, "mods/x/y.jar": 0o644,
+		"plugins/p.jar": 0o644, ".mcsctl/change-1/old/mods/d.jar": 0o644, ".mcsctl/change-1/old/mods/e.jar": 0o600,
+	} {
+		path := filepath.Join(dir, rel)
+		must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		must(t, os.WriteFile(path, nil, mode))
+		must(t, os.Chmod(path, mode))
+	}
+	me := os.Getuid()
+	// dir, mods, c.jar, notes.txt, x, y.jar, plugins, p.jar, .mcsctl, change-1 and e.jar.
+	if n, _ := countForeignOf(t.Context(), dir, "mods", me+1, me); n != 11 {
+		t.Errorf("%d foreign files with mods", n)
+	}
+	// With plugins, a.jar and b.jar.disabled count, and p.jar does not.
+	if n, _ := countForeignOf(t.Context(), dir, "plugins", me+1, me); n != 12 {
+		t.Errorf("%d foreign files with plugins", n)
 	}
 }
 
