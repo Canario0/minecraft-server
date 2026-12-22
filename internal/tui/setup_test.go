@@ -372,7 +372,7 @@ func TestOnboardingProgress(t *testing.T) {
 			r.toSummary()
 			r.keys("space", "tab", "enter")
 			r.shows("Installing", "✓ Creating a Fabric server for Minecraft 26.3", "✓ Downloading the Fabric launcher",
-				"✓ Downloading the Minecraft server", "! the disk is almost full", "● Putting the files in place",
+				"✓ Downloading the Minecraft server", "! the disk is almost full", "◐ Putting the files in place",
 				"It goes on in the service even if you close this.")
 			view := r.text()
 			if strings.Index(view, "Creating a Fabric") > strings.Index(view, "Downloading the Fabric") ||
@@ -408,7 +408,7 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.toSummary()
 	r.keys("space", "tab", "enter")
-	r.shows("● Creating a Fabric server")
+	r.shows("◐ Creating a Fabric server")
 	r.keys("ctrl+c")
 	r.until("it leaves", func() bool { return r.quit })
 	if bye := r.m.goodbye(); !strings.Contains(bye, "The installation goes on in the service; see how it goes with: mcsctl status") {

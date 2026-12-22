@@ -41,7 +41,6 @@ type Config struct {
 	} `mapstructure:"backups"`
 	Updates struct {
 		AutoMods     bool          `mapstructure:"auto_mods"`
-		AutoHotfix   bool          `mapstructure:"auto_hotfix"`
 		CheckEvery   time.Duration `mapstructure:"check_every"`
 		Window       string        `mapstructure:"window"`
 		StartTimeout time.Duration `mapstructure:"start_timeout"`
@@ -53,7 +52,13 @@ type Config struct {
 		Language string `mapstructure:"language"`
 		Mouse    bool   `mapstructure:"mouse"`
 	} `mapstructure:"ui"`
+
+	short time.Duration // see Short
 }
+
+// Short is the updates.check_every of the file if it is under the minimum, which is used
+// instead, or 0.
+func (c Config) Short() time.Duration { return c.short }
 
 // Revision identifies the exact content of a config file (sha256, hex).
 type Revision string
@@ -67,8 +72,11 @@ const KeepMax = 100
 // MaxStopTimeout is the longest server.stop_timeout.
 const MaxStopTimeout = time.Hour
 
-// MinCheckEvery is the shortest updates.check_every, other than 0.
+// MinCheckEvery is the shortest updates.check_every, other than 0. A file from before can
+// have less, from a minute on: see Config.Short.
 const MinCheckEvery = time.Hour
+
+var errShort = problem("config.too_short", "updates.check_every", FormatDuration(MinCheckEvery))
 
 // MinStartTimeout and MaxStartTimeout are the limits of updates.start_timeout.
 const (
@@ -160,6 +168,9 @@ func parse(data []byte) (Config, []string, error) {
 	if err != nil {
 		return Config{}, nil, problem("config.invalid", err.Error())
 	}
+	if e := c.Updates.CheckEvery; e >= time.Minute && e < MinCheckEvery {
+		c.short, c.Updates.CheckEvery = e, MinCheckEvery
+	}
 	if err := validate(c); err != nil {
 		return Config{}, nil, err
 	}
@@ -219,7 +230,7 @@ func validate(c Config) error {
 	}
 	// "0s" turns the search off; anything else would load Modrinth and the loaders.
 	if e := c.Updates.CheckEvery; e != 0 && e < MinCheckEvery {
-		return problem("config.too_short", "updates.check_every", FormatDuration(MinCheckEvery))
+		return errShort
 	}
 	switch t := c.Updates.StartTimeout; {
 	case t < MinStartTimeout:
@@ -251,12 +262,14 @@ func validate(c Config) error {
 	return oneOf("ui.language", c.UI.Language, "auto", "en", "es")
 }
 
-// Retired maps the keys that older versions wrote to the setting that replaced them.
+// Retired maps the keys that older versions wrote to the setting, or the command, that
+// replaced them.
 var Retired = map[string]string{
 	"backups.keep_automatic":     "backups.keep",
 	"backups.keep_before_change": "backups.keep",
 	"updates.mode":               "updates.auto_mods",
 	"updates.loader":             "updates.auto_mods",
+	"updates.auto_hotfix":        "mcsctl upgrade VERSION",
 }
 
 // checkKeys removes from raw, and returns, the keys that are not exactly the
@@ -322,8 +335,10 @@ func Create(path string, c Config) error {
 		return err
 	}
 	data := []byte(render(c))
-	if _, _, err := parse(data); err != nil {
+	if c, _, err := parse(data); err != nil {
 		return err
+	} else if c.short != 0 {
+		return errShort
 	}
 	// 0664: the file is edited by members of the minecraft group.
 	return fsutil.WriteAtomic(path, data, 0o664)
@@ -355,8 +370,6 @@ stop_server = %t
 [updates]
 # Update the mods and the loader by themselves, inside the window.
 auto_mods = %t
-# Also apply a hotfix of the game (26.3 to 26.3.1) when every mod has a version for it.
-auto_hotfix = %t
 # How often to look for updates: "0s" does not look by itself.
 check_every = %s
 # Hours, local time, in which they are applied by themselves.
@@ -372,7 +385,7 @@ mouse = %t
 		tomlString(FormatDuration(c.Backups.Every)), c.Backups.Keep,
 		tomlString(FormatDuration(c.Backups.WarnPlayers)), c.Backups.StopServer,
 		backupsDir(c.Backups.Dir),
-		c.Updates.AutoMods, c.Updates.AutoHotfix, tomlString(FormatDuration(c.Updates.CheckEvery)),
+		c.Updates.AutoMods, tomlString(FormatDuration(c.Updates.CheckEvery)),
 		tomlString(c.Updates.Window), tomlString(FormatDuration(c.Updates.StartTimeout)),
 		tomlString(c.UI.Language), c.UI.Mouse)
 }

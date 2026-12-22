@@ -45,7 +45,7 @@ type onboardingScreen struct {
 	memNow   string // what config.toml has, once it is known
 	backups  backupChoice
 	open     bool
-	admin    textinput.Model
+	admin    textField
 	hardcore bool
 	eula     bool
 	problem  string // what is wrong with what the focus is on
@@ -182,7 +182,7 @@ const (
 )
 
 func newOnboarding() *onboardingScreen {
-	o := &onboardingScreen{lists: map[listKey]*versionList{}, loader: "fabric", admin: textinput.New(), backups: backupsFrom(config.Default())}
+	o := &onboardingScreen{lists: map[listKey]*versionList{}, loader: "fabric", admin: textField{Model: textinput.New()}, backups: backupsFrom(config.Default())}
 	in := &o.admin
 	in.Prompt = ""
 	in.SetVirtualCursor(false)
@@ -621,6 +621,7 @@ func (m *model) onboardingPressed(k tea.KeyPressMsg) tea.Cmd {
 func (m *model) onboardingAct(a action) tea.Cmd {
 	o := m.ob
 	v := m.onboardingView()
+	o.admin.all = false // it was not written
 	page := max(1, o.rows-2)
 	switch a {
 	case toggleMouse:
@@ -657,6 +658,10 @@ func (m *model) onboardingAct(a action) tea.Cmd {
 		if m.focusHidden() {
 			return nil // what it would act on, or go to, is not on the screen
 		}
+	}
+	if a == setupToggle && (v != viewForm || o.focused(m).onButtons()) {
+		m.releaseSpace()
+		a = setupNext
 	}
 	switch v {
 	case viewForm:
@@ -721,10 +726,9 @@ func (m *model) focusHidden() bool {
 }
 
 // edit gives a key, or a paste, to the field that is being written.
-func (o *onboardingScreen) edit(m *model, msg tea.Msg) (cmd tea.Cmd) {
+func (o *onboardingScreen) edit(m *model, msg tea.Msg) tea.Cmd {
 	if o.focused(m).kind == fieldAdmin {
-		o.admin, cmd = o.admin.Update(msg)
-		return cmd
+		return o.admin.take(msg)
 	}
 	return nil
 }
@@ -1128,6 +1132,7 @@ func (m *model) onboardingClick(t int) tea.Cmd {
 		return nil
 	}
 	o.free = false // what is clicked was seen; the text follows the focus again
+	o.admin.all = false
 	if v := m.onboardingView(); v != viewForm {
 		return m.onboardingButton(v)
 	}
@@ -1181,7 +1186,7 @@ func (t *testWarning) sheet(m *model) sheet {
 		text: []para{{text: m.p.T("tui.setup.test_warning")}, {}},
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-			{label: m.p.T("tui.setup.test_yes"), press: func(m *model) tea.Cmd {
+			{label: m.p.T("tui.setup.test_yes"), loses: true, press: func(m *model) tea.Cmd {
 				m.close()
 				o := m.ob
 				k := t.key

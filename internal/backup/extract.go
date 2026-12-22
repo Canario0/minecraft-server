@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 )
 
 // maxManifest is the most that the manifest of an archive may take.
@@ -123,10 +125,12 @@ type fileFailure struct{ err error }
 func (f *fileFailure) Error() string { return f.err.Error() }
 func (f *fileFailure) Unwrap() error { return f.err }
 
-// source reads an archive file until ctx ends.
+// source reads an archive file until ctx ends. progress, if any, is told the bytes read.
 type source struct {
-	ctx context.Context
-	r   io.Reader
+	ctx         context.Context
+	r           io.Reader
+	progress    Progress
+	read, total int64
 }
 
 func (s *source) Read(p []byte) (int, error) {
@@ -134,6 +138,9 @@ func (s *source) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	n, err := s.r.Read(p)
+	if s.read += int64(n); s.progress != nil && n > 0 {
+		s.progress(s.read, s.total)
+	}
 	if err != nil && err != io.EOF {
 		err = &fileFailure{err}
 	}
@@ -169,7 +176,7 @@ type Verified struct {
 
 // Verify reads the whole gzip file archive and returns its SHA-256, as Check does.
 func Verify(ctx context.Context, archive string, want Info) (sum string, err error) {
-	v, err := Check(ctx, archive, want)
+	v, err := Check(ctx, archive, want, nil)
 	return v.SHA256, err
 }
 
@@ -179,7 +186,8 @@ func Verify(ctx context.Context, archive string, want Info) (sum string, err err
 // <World>/level.dat must be there unless want.NoWorld; World is that of want, or, where
 // want has none, that of the manifest. The manifest never says there is no world: it is
 // in the archive, which anyone in the group can make, so callers pass the ficha as want.
-func Check(ctx context.Context, archive string, want Info) (Verified, error) {
+// progress, if not nil, is told how much of the file has been read.
+func Check(ctx context.Context, archive string, want Info, progress Progress) (Verified, error) {
 	if err := ctx.Err(); err != nil {
 		return Verified{}, err
 	}
@@ -188,8 +196,12 @@ func Check(ctx context.Context, archive string, want Info) (Verified, error) {
 		return Verified{}, cannotRead(archive, err)
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return Verified{}, cannotRead(archive, err)
+	}
 	h := sha256.New()
-	src := &source{ctx: ctx, r: io.TeeReader(f, h)}
+	src := &source{ctx: ctx, r: io.TeeReader(f, h), progress: progress, total: fi.Size()}
 	zr, err := gzip.NewReader(src)
 	if err != nil {
 		return Verified{}, broken(ctx, archive, err)
@@ -289,14 +301,22 @@ func addSaturating(a, b int64) int64 {
 // names that leave dir, links that would, entries below a link, hard links, devices and
 // FIFOs. Files are made with O_CREATE|O_EXCL|O_NOFOLLOW; a repeated entry replaces the one
 // before. Modes are at most 0755 for folders and executables and 0644 for other files,
-// at least 0700 and 0600, without setuid, setgid or sticky; owners are ignored. Every
-// file and folder is synced before it returns.
+// at least 0700 and 0600, without setuid, setgid or sticky; owners are ignored. Once
+// all is written it is made durable, before it returns nil.
 func Extract(ctx context.Context, archive, dir string, limit int64, progress Progress) error {
-	return ExtractWith(ctx, archive, dir, limit, progress, nil)
+	return ExtractWith(ctx, archive, dir, limit, progress, Disk{})
 }
 
-// ExtractWith is Extract writing each file through wrap, if it is not nil.
-func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress Progress, wrap func(io.Writer) io.Writer) error {
+// Disk is how Extract uses the disk. The zero value writes to it directly.
+type Disk struct {
+	Wrap func(io.Writer) io.Writer // each file is written through it
+	Sync func(dir *os.File) error  // replaces fsutil.SyncTree
+	// Syncing is called once all is written, before the wait for it to be durable.
+	Syncing func()
+}
+
+// ExtractWith is Extract through disk.
+func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress Progress, disk Disk) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -312,6 +332,11 @@ func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress
 		return cannotExtract(dir, err)
 	}
 	defer root.Close()
+	d, err := os.Open(dir) // before the first write: see fsutil.SyncTree
+	if err != nil {
+		return cannotExtract(dir, err)
+	}
+	defer d.Close()
 	f, err := os.Open(archive)
 	if err != nil {
 		return cannotRead(archive, err)
@@ -323,8 +348,8 @@ func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress
 		root:     root,
 		limit:    limit,
 		progress: progress,
-		wrap:     wrap,
-		dirs:     map[string]bool{".": true},
+		wrap:     disk.Wrap,
+		dirs:     map[string]bool{},
 	}
 	zr, err := gzip.NewReader(&source{ctx: ctx, r: f})
 	if err != nil {
@@ -353,7 +378,20 @@ func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress
 	if _, err := io.Copy(io.Discard, zr); err != nil { // to its checksum
 		return broken(ctx, archive, err)
 	}
-	return x.sync()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if disk.Syncing != nil {
+		disk.Syncing()
+	}
+	sync := disk.Sync
+	if sync == nil {
+		sync = fsutil.SyncTree
+	}
+	if err := sync(d); err != nil {
+		return cannotExtract(dir, err)
+	}
+	return ctx.Err()
 }
 
 type extractor struct {
@@ -364,7 +402,7 @@ type extractor struct {
 	written  int64
 	progress Progress
 	wrap     func(io.Writer) io.Writer
-	dirs     map[string]bool // to sync at the end
+	dirs     map[string]bool // already charged
 	meta     io.Writer       // what is not content goes through wrap here
 }
 
@@ -517,37 +555,8 @@ func (x *extractor) file(clean string, mode fs.FileMode, size int64, tr io.Reade
 	if err := out.Chmod(mode); err != nil {
 		return cannotExtract(clean, err)
 	}
-	if err := out.Sync(); err != nil {
-		return cannotExtract(clean, err)
-	}
 	if err := out.Close(); err != nil {
 		return cannotExtract(clean, err)
-	}
-	return nil
-}
-
-// sync forces every folder to disk, the deepest first.
-func (x *extractor) sync() error {
-	dirs := make([]string, 0, len(x.dirs))
-	for d := range x.dirs {
-		dirs = append(dirs, d)
-	}
-	slices.SortFunc(dirs, func(a, b string) int {
-		return cmp.Or(cmp.Compare(strings.Count(b, "/"), strings.Count(a, "/")), strings.Compare(a, b))
-	})
-	for _, d := range dirs {
-		if err := x.ctx.Err(); err != nil {
-			return err
-		}
-		f, err := x.root.OpenFile(d, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
-		if err != nil {
-			return cannotExtract(d, err)
-		}
-		err = f.Sync()
-		f.Close()
-		if err != nil {
-			return cannotExtract(d, err)
-		}
 	}
 	return nil
 }

@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -253,9 +252,15 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 			text = m.p.T("tui.setup.busy", plain(op.User))
 		}
 		if !op.Since.IsZero() {
-			text += " · " + present.Duration(m.now().Sub(op.Since), " ")
+			text += " · " + elapsed(m.now().Sub(op.Since))
 		}
-		para("◐ "+text, m.look.yellow)
+		for i, row := range wrap(text, w-2) {
+			mark := m.spinner()
+			if i > 0 {
+				mark = " "
+			}
+			b.add(mark + " " + m.look.yellow.Render(row))
+		}
 		b.add("")
 		para(m.p.T("tui.setup.goes_on"), m.look.dim)
 		return m.p.T("tui.setup.installing"), b
@@ -396,12 +401,11 @@ func (m *model) checkbox(b *block, t int, marked, focused bool, label, note stri
 }
 
 // input adds a field to write in, after a label.
-func (m *model) input(b *block, t int, in *textinput.Model, before string, focused bool, w int) {
+func (m *model) input(b *block, t int, in *textField, before string, focused bool, w int) {
 	lead := before + "› "
-	in.SetWidth(max(1, w-width(lead)-3))
-	*in, _ = in.Update(nil) // so that it looks at the width
-	value := strings.TrimRight(in.View(), " ")
+	value := in.fitTo(max(1, w-width(lead)-3))
 	shown, drawn := m.item(lead+value, focused, m.look.cyan)
+	shown = in.marked(shown, value, 1+width(lead), focused)
 	if focused {
 		if c := in.Cursor(); c != nil {
 			c.X, c.Y = min(c.X+1+width(lead), w-1), len(b.rows)
@@ -835,7 +839,7 @@ func (m *model) progressBody(w, h int) (string, block) {
 		case l.warning:
 			mark = m.look.yellow.Render("!")
 		case i == last && !r.ended:
-			mark = m.look.cyan.Render("●")
+			mark = m.spinner()
 		case i == last && r.err != nil:
 			mark = m.look.red.Render("✗")
 		}

@@ -56,7 +56,7 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	}
 	var job restoreJob
 	if err == nil {
-		job, err = d.backupToPutBack(op.ctx, c.Backup)
+		job, err = d.backupToPutBack(op, c.Backup)
 	}
 	if err == nil {
 		_, err = d.putBack(op, job, state.Restore{Backup: c.Backup, User: c.User, At: d.o.now()}, emit)
@@ -103,7 +103,7 @@ func (d *daemon) endRun(ctx context.Context, started time.Time) error {
 
 // backupToPutBack is the backup id, read whole, ready to be put back on the server disk.
 // Its folder is trusted as for a restore.
-func (d *daemon) backupToPutBack(ctx context.Context, id string) (restoreJob, error) {
+func (d *daemon) backupToPutBack(op *operation, id string) (restoreJob, error) {
 	dir, folder := d.backupFolder(false)
 	if err := d.trustedFolder(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return restoreJob{}, err
@@ -116,12 +116,14 @@ func (d *daemon) backupToPutBack(ctx context.Context, id string) (restoreJob, er
 		}
 		return job, backupError(err)
 	}
-	v, err := backup.Check(ctx, job.store.Path(id), job.info)
+	v, err := backup.Check(op.ctx, job.store.Path(id), job.info, d.checking(op))
 	if err != nil {
 		return job, unrestorable(err)
 	}
 	job.content = v.Content
-	job.guard, err = d.room("backup.no_space_restore", d.p.ServerDir, job.content, nil)
+	// The reserve may be used: without the backup there is no server.
+	floor := func(uint64) uint64 { return backup.Margin }
+	job.guard, err = d.roomDownTo(floor, "backup.no_space_restore", d.p.ServerDir, job.content, nil)
 	return job, err
 }
 

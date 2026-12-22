@@ -413,8 +413,8 @@ func (s *service) Follow(ctx context.Context, from logs.Cursor, emit func(logs.L
 // updatesFake is what the service has of the updates. It is used with service.mu held.
 type updatesFake struct {
 	u, found api.Updates                                        // what there is, and what a look finds
-	plans    []string                                           // the plans asked for, as "update true false" or "upgrade 26.2 false"
-	plan     func(hotfix, disable bool) api.ChangePlan          // called with service.mu held
+	plans    []string                                           // the plans asked for, as "update" or "upgrade 26.2 false"
+	plan     func() api.ChangePlan                              // called with service.mu held
 	upgrade  func(version string, unstable bool) api.ChangePlan // likewise
 	applied  []api.ApplyRequest
 	upgrades []api.UpgradeRequest
@@ -461,18 +461,18 @@ func (s *service) CheckUpdates(ctx context.Context) (api.Updates, error) {
 	return f.u, nil
 }
 
-func (s *service) UpdatePlan(ctx context.Context, hotfix, disable bool) (api.ChangePlan, error) {
+func (s *service) UpdatePlan(ctx context.Context) (api.ChangePlan, error) {
 	if err := s.do(ctx, "plan"); err != nil {
 		return api.ChangePlan{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.updates()
-	f.plans = append(f.plans, fmt.Sprintf("update %v %v", hotfix, disable))
+	f.plans = append(f.plans, "update")
 	if f.plan == nil {
 		return api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Loader: "fabric", JavaMajor: 25, JavaFound: true}, nil
 	}
-	return f.plan(hotfix, disable), nil
+	return f.plan(), nil
 }
 
 func (s *service) ApplyUpdates(ctx context.Context, r api.ApplyRequest, _ func(api.Progress)) error {
@@ -804,7 +804,10 @@ func (r *rig) types(text string) {
 	}
 }
 
-func (r *rig) raw() string { return r.m.View().Content }
+// steady is whatever turn the spinner is in as the first one.
+var steady = strings.NewReplacer("◓", "◐", "◑", "◐", "◒", "◐")
+
+func (r *rig) raw() string { return steady.Replace(r.m.View().Content) }
 func (r *rig) text() string {
 	text := ansi.Strip(r.raw())
 	for _, word := range strings.Fields(text) {

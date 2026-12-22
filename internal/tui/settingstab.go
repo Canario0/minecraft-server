@@ -74,7 +74,7 @@ type change struct {
 // settingEdit is a setting that is being written.
 type settingEdit struct {
 	key   string
-	input textinput.Model
+	input textField
 }
 
 type keptFile struct {
@@ -283,17 +283,13 @@ func (s *settingsScreen) pressed(m *model, k tea.KeyPressMsg) tea.Cmd {
 			s.putEdit(m) // what is written goes to the draft, as from any other field
 			return m.do(a)
 		}
-		var cmd tea.Cmd
-		e.input, cmd = e.input.Update(k)
-		return cmd
+		return e.input.take(k)
 	}
 	// A setting of text takes what is typed at once, digits and spaces too, as a field
 	// to write in does everywhere: no Enter first.
-	if r, _, ok := s.focused(); ok && r.it.Kind == settings.Text && m.online() && typed(k) {
+	if r, _, ok := s.focused(); ok && r.it.Kind == settings.Text && m.online() && (typed(k) || name == selectAllKey) {
 		s.begin(m, r)
-		var cmd tea.Cmd
-		s.edit.input, cmd = s.edit.input.Update(k)
-		return cmd
+		return s.edit.input.take(k)
 	}
 	return m.byKey(settingsKeys.action(name))
 }
@@ -313,7 +309,7 @@ func (s *settingsScreen) paste(text string) {
 		return
 	}
 	text = logs.Sanitize(strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), " "))
-	s.edit.input, _ = s.edit.input.Update(tea.PasteMsg{Content: text})
+	s.edit.input.take(tea.PasteMsg{Content: text})
 }
 
 // pick is a click on a setting: the same as the focus on it and Enter. What is being
@@ -338,6 +334,11 @@ func (s *settingsScreen) do(m *model, a action) tea.Cmd {
 		return nil
 	case cancelSetting:
 		s.edit = nil
+		return nil
+	case selectText:
+		if s.edit != nil {
+			s.edit.input.selectAll()
+		}
 		return nil
 	case leaveButtons:
 		s.button = noButton
@@ -478,7 +479,7 @@ func (s *settingsScreen) begin(m *model, r shownSetting) {
 	in.SetValue(s.value(r))
 	in.CursorEnd()
 	in.Focus()
-	s.edit = &settingEdit{key: r.it.Key, input: in}
+	s.edit = &settingEdit{key: r.it.Key, input: textField{Model: in}}
 	m.note.text = ""
 }
 
@@ -550,11 +551,13 @@ func (s *settingsScreen) onButton(m *model, a action) tea.Cmd {
 		}
 	case settingEnter:
 		return s.press(m, s.button)
+	case settingToggle:
+		m.releaseSpace() // what gets the focus then may be a box
+		return s.press(m, s.button)
 	case settingUp, settingDown, settingPageUp, settingPageDn:
 		// The buttons never scroll away, and the focus never leaves them this way: the
 		// settings scroll under them instead, as all of them can be read before a save.
 		s.top = max(0, s.top+map[action]int{settingUp: -1, settingDown: 1, settingPageUp: -s.page, settingPageDn: s.page}[a])
-	case settingToggle:
 	default:
 		return m.byKey(a)
 	}
@@ -704,6 +707,11 @@ func (s *settingsScreen) discard(m *model) tea.Cmd {
 	if s.sending != nil {
 		return nil // what is being saved is not a draft any more
 	}
+	if e := s.edit; e != nil {
+		if _, in := s.draft[e.key]; !in {
+			s.putEdit(m) // what is being written is a change too
+		}
+	}
 	s.edit, s.button = nil, noButton
 	n := len(s.draft)
 	var names []string
@@ -773,7 +781,7 @@ func (o opening) sheet(m *model) sheet {
 		text: append(text, para{}),
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-			{label: yes, press: func(m *model) tea.Cmd {
+			{label: yes, loses: true, press: func(m *model) tea.Cmd {
 				m.close()
 				return m.settings.send(m, o.after)
 			}},
@@ -809,7 +817,7 @@ func (u unsavedChanges) sheet(m *model) sheet {
 				m.close()
 				return m.settings.save(m, u.then)
 			}},
-			{label: m.p.T("tui.button.discard"), press: func(m *model) tea.Cmd {
+			{label: m.p.T("tui.button.discard"), loses: true, press: func(m *model) tea.Cmd {
 				m.close()
 				return tea.Batch(m.settings.discard(m), u.then(m))
 			}},
@@ -983,7 +991,7 @@ func (s *settingsScreen) hints(m *model) []hint {
 		for _, h := range m.escapeHint() {
 			hints = append(hints, h.kept())
 		}
-		return append(hints, save, server, quitting)
+		return append(hints, save, editKeys.hint(selectText, m.p.T("tui.select_all")), server, quitting)
 	}
 	if s.button != noButton {
 		label := map[int]string{saveButton: "tui.save", discardButton: "tui.discard"}[s.button]
@@ -1213,10 +1221,9 @@ func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, r
 	if e := s.edit; e != nil && e.key == r.it.Key {
 		room += right
 		lead := "› "
-		e.input.SetWidth(max(1, room-width(lead)-3))
-		e.input, _ = e.input.Update(nil) // so that it looks at the width
-		shown, _ := m.item(lead+strings.TrimRight(e.input.View(), " "), true, m.look.cyan)
-		line += shown
+		value := e.input.fitTo(max(1, room-width(lead)-3))
+		shown, _ := m.item(lead+value, true, m.look.cyan)
+		line += e.input.marked(shown, value, 1+width(lead), true)
 		if c := e.input.Cursor(); c != nil && focused {
 			c.X, c.Y = min(x+1+width(lead)+c.X, w-1), y
 			b.cursor = c

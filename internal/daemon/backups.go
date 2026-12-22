@@ -198,11 +198,17 @@ func backupFailed(dir string, err error) error {
 	return &detailed{err: api.Fail(http.StatusInternalServerError, "backup.cannot_write", i18n.Known(err)), detail: dir + ": " + err.Error()}
 }
 
+// freeSpace is that of the disk of dir, which the first backup may still have to make.
 func (d *daemon) freeSpace(dir string) (free, total uint64, err error) {
+	look := backup.FreeSpace
 	if d.o.freeSpace != nil {
-		return d.o.freeSpace(dir)
+		look = d.o.freeSpace
 	}
-	return backup.FreeSpace(dir)
+	free, total, err = look(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return look(filepath.Dir(dir))
+	}
+	return free, total, err
 }
 
 type lowSpace struct {
@@ -221,16 +227,19 @@ func (e *lowSpace) Message() i18n.Message {
 // reserve free. If store is on that disk, it offers its old backups, never protect, that
 // would make room. The guard looks at the reserve again while writing.
 func (d *daemon) room(key, dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
+	return d.roomDownTo(backup.Reserve, key, dir, size, store, protect...)
+}
+
+// roomDownTo is room that leaves only floor free. Its messages still count the reserve,
+// which whoever tries by hand needs.
+func (d *daemon) roomDownTo(floor func(total uint64) uint64, key, dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
 	free, total, err := d.freeSpace(dir)
-	if errors.Is(err, fs.ErrNotExist) { // the default folder, which the first backup makes
-		free, total, err = d.freeSpace(filepath.Dir(dir))
-	}
 	if err != nil {
 		return nil, cannotUse(dir, err)
 	}
 	reserve := backup.Reserve(total)
-	need := uint64(max(size, 0)) + backup.Margin + reserve
-	if free < need {
+	fits := uint64(max(size, 0)) + backup.Margin
+	if need := fits + reserve; free < fits+floor(total) {
 		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
 		if store != nil { // only read: FreeBackups checks the offer again under storeMu
@@ -241,16 +250,7 @@ func (d *daemon) room(key, dir string, size int64, store *backup.Store, protect 
 		}
 		return nil, e
 	}
-	return &roomGuard{check: func() error {
-		free, _, err := d.freeSpace(dir)
-		if err != nil {
-			return cannotUse(dir, err)
-		}
-		if free < reserve {
-			return &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
-		}
-		return nil
-	}}, nil
+	return &roomGuard{space: d.freeSpace, key: key, dir: dir, reserve: reserve, floor: floor(total), size: size, most: size}, nil
 }
 
 // plainLow is err, or the lowSpace in it: that is no failure to write.
@@ -261,10 +261,39 @@ func plainLow(err error) error {
 	return err
 }
 
-// roomGuard runs check every backup.Margin bytes written through any of its writers.
+// roomGuard stops what is written through its writers before less than floor is free.
 type roomGuard struct {
-	check func() error
-	n     int64
+	space     func(dir string) (free, total uint64, err error)
+	key, dir  string
+	reserve   uint64 // for the message
+	floor     uint64
+	size      int64 // counted on, maybe an estimate
+	most      int64 // what it may need at most, said if size was too low
+	written   int64
+	unchecked int64 // written since the last check
+}
+
+// guardEvery is how much is written between two looks at the free space.
+const guardEvery = 4 << 20
+
+// outgrown reports whether more was written than counted on.
+func (g *roomGuard) outgrown() bool { return g.written > g.size }
+
+// check fails unless guardEvery more bytes leave floor free. What was written counts
+// as free in the message: it is removed.
+func (g *roomGuard) check() error {
+	free, _, err := g.space(g.dir)
+	if err != nil {
+		return cannotUse(g.dir, err)
+	}
+	if free >= g.floor+guardEvery {
+		return nil
+	}
+	size := g.size
+	if g.outgrown() {
+		size = max(g.most, g.written)
+	}
+	return &lowSpace{key: g.key, dir: g.dir, need: uint64(size) + backup.Margin + g.reserve, have: free + uint64(g.written), reserved: g.reserve}
 }
 
 func (g *roomGuard) wrap(w io.Writer) io.Writer { return guarded{w, g} }
@@ -275,12 +304,14 @@ type guarded struct {
 }
 
 func (w guarded) Write(p []byte) (int, error) {
-	n, err := w.w.Write(p)
-	before := w.g.n
-	w.g.n += int64(n)
-	if err == nil && w.g.n/backup.Margin != before/backup.Margin {
-		err = w.g.check()
+	if w.g.unchecked += int64(len(p)); w.g.unchecked > guardEvery {
+		if err := w.g.check(); err != nil {
+			return 0, err
+		}
+		w.g.unchecked = int64(len(p))
 	}
+	n, err := w.w.Write(p)
+	w.g.written += int64(n)
 	return n, err
 }
 
@@ -299,8 +330,11 @@ type backupPlan struct {
 	store backup.Store
 	src   backup.Source
 	info  backup.Info
-	size  int64
 	guard *roomGuard
+
+	content int64  // what it copies, and what extracting it writes
+	archive int64  // the estimate of its file
+	from    string // the backup that the estimate comes from
 }
 
 // planBackup checks that a backup can be made now; the room it offers to free never has protect.
@@ -321,11 +355,18 @@ func (d *daemon) planBackup(ctx context.Context, protect ...string) (backupPlan,
 	p := backupPlan{store: store, src: backup.Source{Dir: d.p.ServerDir, World: world}, info: backup.Info{
 		Loader: m.Loader, GameVersion: m.GameVersion, LoaderVersion: m.LoaderVersion, World: world,
 		NoWorld: errors.Is(err, fs.ErrNotExist), Mods: jars(d.p.ServerDir), Version: d.version,
+		ByChange: turnedOff(d.state.Get().Updates.ByChange, d.active()),
 	}}
-	if p.size, err = backup.Measure(ctx, p.src); err != nil {
+	if p.content, err = backup.Measure(ctx, p.src); err != nil {
 		return backupPlan{}, err
 	}
-	p.guard, err = d.room("backup.no_space", store.Dir, p.size, &store, protect...)
+	p.archive, p.from = store.ArchiveSize(p.content)
+	if low := d.lowEstimate.Load(); low != nil && *low == p.from {
+		p.archive = p.content
+	}
+	if p.guard, err = d.room("backup.no_space", store.Dir, p.archive, &store, protect...); err == nil {
+		p.guard.most = p.content
+	}
 	return p, err
 }
 
@@ -392,7 +433,7 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 			return backup.Info{}, err
 		}
 	}
-	d.ops.progress(op, api.StepCopying, 0, p.size)
+	d.ops.progress(op, api.StepCopying, 0, p.content)
 	step("daemon.backup.copying")
 	now := d.o.now()
 	info := p.info
@@ -406,6 +447,8 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 			}
 			return p.guard.wrap(w)
 		},
+		Syncing: func() { d.ops.progress(op, api.StepSyncing, 0, 0) },
+		Checked: d.checking(op),
 		Checking: func() {
 			saveOn() // as soon as the server folder is no longer read
 			d.ops.progress(op, api.StepChecking, 0, 0)
@@ -413,7 +456,11 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 		},
 	})
 	if err != nil {
-		return backup.Info{}, plainLow(err)
+		err = plainLow(err)
+		if _, low := errors.AsType[*lowSpace](err); low && p.guard.outgrown() {
+			d.lowEstimate.Store(&p.from)
+		}
+		return backup.Info{}, err
 	}
 	d.storeMu.Lock() // so that a look that began before does not overwrite it
 	d.noteLast(p.store.Dir, brief(made))
@@ -606,8 +653,13 @@ func (d *daemon) changeBackup() []string {
 	return nil
 }
 
-// prune is not anybody's action, so it goes only to the log.
+// prune is not anybody's action, so it goes only to the log. It removes nothing for a
+// backups.keep that is not the owner's.
 func (d *daemon) prune(protect ...string) {
+	if d.settings.get().Defaulted() {
+		d.log.Print("no old backup is removed until the settings can be read")
+		return
+	}
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		return
@@ -619,6 +671,7 @@ func (d *daemon) prune(protect ...string) {
 	d.storeMu.Unlock()
 	if len(removed) > 0 {
 		d.log.Printf("old backups removed: %s", strings.Join(removed, ", "))
+		d.lookForKept()
 	}
 	if err != nil {
 		d.log.Printf("cannot remove old backups: %s", english(err))
@@ -707,6 +760,7 @@ func (d *daemon) DeleteBackup(user, id string) error {
 		return err
 	}
 	d.record(user, "backup_deleted", id)
+	d.lookForKept()
 	if seen := d.seen.Load(); seen != nil && seen.last != nil && seen.last.ID == id {
 		d.lookAtBackups()
 	}
@@ -745,6 +799,7 @@ func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string, pro
 	})
 	if len(removed) > 0 {
 		d.recordAll(user, "backup_deleted", removed)
+		d.lookForKept()
 		d.forgetAutomaticFailure()
 		d.lookAtBackups()
 	}
@@ -807,6 +862,7 @@ func (d *daemon) lookAtBackups() {
 }
 
 func (d *daemon) readBackups(changed bool) {
+	d.lookForKept()
 	dir, err := d.backupFolder(false)
 	if err != nil {
 		d.noteFolder(dir, err)

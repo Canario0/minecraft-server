@@ -7,7 +7,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
-// MaxFailed is how many combinations that did not start are remembered.
+// MaxFailed is how many combinations that failed are remembered.
 const MaxFailed = 20
 
 // Updates is what the last check for updates found, and why they wait.
@@ -15,8 +15,8 @@ type Updates struct {
 	Checked     time.Time `json:"checked,omitzero"`
 	Found       *Found    `json:"found,omitempty"`
 	CheckFailed *Failure  `json:"check_failed,omitempty"`
-	Held        *Failure  `json:"held,omitempty"`      // why the automatic apply waits
-	Failed      []string  `json:"failed,omitempty"`    // combinations that did not start, newest first
+	Held        *Failure  `json:"waits,omitempty"`     // why the automatic apply waits; "held" of before could be for a hotfix
+	Failed      []string  `json:"failed,omitempty"`    // combinations that failed, newest first
 	ByChange    []string  `json:"by_change,omitempty"` // jars that a change of the game disabled, without .disabled
 }
 
@@ -29,6 +29,10 @@ type Found struct {
 	Unchecked []Jar       `json:"unchecked,omitempty"` // jars that stay as they are
 	Cut       bool        `json:"cut,omitempty"`       // a folder had more jars than were looked at
 }
+
+// Any reports whether there is something to apply: the hotfix is another game version, which
+// only a person changes to.
+func (f *Found) Any() bool { return len(f.Mods) > 0 || f.Loader != nil }
 
 // Jar is a jar that the updates leave as it is or turn off. Why is a mods.Reason,
 // and Needs the dependency that it lacks, if it is known.
@@ -55,6 +59,7 @@ type ModUpdate struct {
 	Dependency bool   `json:"dependency,omitempty"`
 	Reenable   bool   `json:"reenable,omitempty"`
 	Disabled   bool   `json:"disabled,omitempty"`
+	Older      bool   `json:"older,omitempty"` // To is a lower number than From
 }
 
 // Hotfix is a newer game version of the same line, and the mods it still lacks.
@@ -88,7 +93,7 @@ type Change struct {
 	Reason      []i18n.Message `json:"reason,omitempty"` // when stuck
 }
 
-// NoteFailed remembers that the combination c did not start, as the newest.
+// NoteFailed remembers that the combination c failed, as the newest.
 func (u *Updates) NoteFailed(c string) {
 	u.Failed = slices.DeleteFunc(u.Failed, func(f string) bool { return f == c })
 	u.Failed = slices.Insert(u.Failed, 0, c)

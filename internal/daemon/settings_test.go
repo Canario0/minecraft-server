@@ -212,7 +212,7 @@ func TestSettingsWithoutServer(t *testing.T) {
 	m.writeConfig(commented)
 	r := m.boot()
 	s := r.settings()
-	if s.Properties != "" || len(s.Items) != 15 || values(s)["ui.language"] != "en" {
+	if s.Properties != "" || len(s.Items) != 14 || values(s)["ui.language"] != "en" {
 		t.Errorf("%+v", s)
 	}
 	wantKey(t, r.set("max-players", "10"), "daemon.not_configured")
@@ -995,19 +995,43 @@ func TestBackupsDirIsSetAndRead(t *testing.T) {
 
 func TestRetiredSettingIsSaid(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
-	m.install()
-	m.writeConfig("[backups]\nkeep_automatic = 5\n")
-	r := m.boot()
-	want := i18n.Message{Key: "config.retired_setting", Args: []string{"backups.keep_automatic", m.p.Config, "backups.keep"}}
-	if w := r.status().Warnings; !slices.ContainsFunc(w, func(got i18n.Message) bool {
-		return got.Key == want.Key && slices.Equal(got.Args, want.Args)
-	}) {
-		t.Errorf("warnings %v", w)
-	}
-	for lang, text := range map[string]string{"en": "is now backups.keep", "es": "ahora es backups.keep"} {
-		if got := i18n.New(lang).M(want); !strings.HasSuffix(got, text) {
-			t.Errorf("%s: %s", lang, got)
+	for _, tt := range []struct{ file, key, now string }{
+		{"[backups]\nkeep_automatic = 5\n", "backups.keep_automatic", "backups.keep"},
+		{"[updates]\nauto_hotfix = true\n", "updates.auto_hotfix", "mcsctl upgrade VERSION"},
+		{"[updates]\nauto_hotfix = false\n", "updates.auto_hotfix", "mcsctl upgrade VERSION"},
+	} {
+		m := newMachine(t)
+		m.install()
+		m.writeConfig(tt.file)
+		r := m.boot()
+		want := i18n.Message{Key: "config.retired_setting", Args: []string{tt.key, m.p.Config, tt.now}}
+		said := 0
+		for _, got := range r.status().Warnings {
+			if sameMessage(got, want) {
+				said++
+			}
+		}
+		if said != 1 {
+			t.Errorf("%s: warnings %v", tt.key, r.status().Warnings)
+		}
+		r.d.settings.get().Reload()
+		if n := strings.Count(m.logged(), tt.key); n != 1 {
+			t.Errorf("%s is %d times in the log:\n%s", tt.key, n, m.logged())
+		}
+		for lang, text := range map[string]string{"en": "; use " + tt.now + " instead", "es": "; usa " + tt.now} {
+			if got := i18n.New(lang).M(want); !strings.HasSuffix(got, text) {
+				t.Errorf("%s: %s", lang, got)
+			}
+		}
+		all, err := r.Settings(t.Context())
+		must(t, err)
+		if slices.ContainsFunc(all.Items, func(s api.Setting) bool { return s.Key == tt.key }) {
+			t.Errorf("%s is shown", tt.key)
+		}
+		err = r.set(tt.key, "true")
+		wantCode(t, err, 400, "config.retired")
+		if got := api.Messages(err)[0].Args; !slices.Equal(got, []string{tt.key, tt.now}) {
+			t.Errorf("setting it says %q", got)
 		}
 	}
 }
@@ -1045,5 +1069,57 @@ func TestOutsideChangeLogNamesNoEmptyUser(t *testing.T) {
 	must(t, err)
 	if strings.Contains(string(logged), "by :") || strings.Contains(string(logged), "by \"") || !strings.Contains(string(logged), actionChanged+`: "/old"`) {
 		t.Errorf("log:\n%s", logged)
+	}
+}
+
+// A value of before that is too short is raised, with a warning, and the rest stands.
+func TestShortCheckEveryIsRaised(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeConfig("[backups]\nkeep = 10\n[updates]\ncheck_every = \"30m\"\n")
+	r := m.boot()
+	want := i18n.Message{Key: "config.raised", Args: []string{"updates.check_every", m.p.Config, "30m", "1h"}}
+	if st := r.status(); !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return sameMessage(w, want) }) {
+		t.Errorf("warnings %+v", st.Warnings)
+	}
+	if c := r.d.settings.current(); c.Backups.Keep != 10 || c.Updates.CheckEvery != time.Hour {
+		t.Errorf("%+v", c)
+	}
+	if !strings.Contains(m.logged(), "updates.check_every in") {
+		t.Error("not in the log")
+	}
+	// The value shown is that of the file, so that 1h is a change that can be saved.
+	st, err := r.d.Settings()
+	must(t, err)
+	if i := slices.IndexFunc(st.Items, func(s api.Setting) bool { return s.Key == "updates.check_every" }); st.Items[i].Value != "30m" {
+		t.Errorf("shown as %s", st.Items[i].Value)
+	}
+	must(t, r.d.SetSettings("ana", api.SettingsChanges{Values: map[string]string{"updates.check_every": "1h"}, Config: st.Config}))
+	if got := r.status().Warnings; slices.ContainsFunc(got, func(w i18n.Message) bool { return w.Key == "config.raised" }) {
+		t.Errorf("warnings %+v", got)
+	}
+}
+
+// With the defaults in use because the file cannot be read, no backup goes for a
+// backups.keep that nobody chose.
+func TestNothingIsPrunedWithTheDefaults(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c := m.clock()
+	m.writeConfig("[backups]\nkeep = \"ten\"\n")
+	r := m.stoppedServer()
+	for range 5 {
+		c.tick()
+		r.made(api.BackupRequest{Temp: true})
+	}
+	if n := len(r.automatic()); n != 5 {
+		t.Fatalf("%d backups are left", n)
+	}
+	m.writeConfig("[backups]\nkeep = 4\n")
+	eventually(t, "the settings", func() bool { return r.d.settings.current().Backups.Keep == 4 })
+	c.tick()
+	r.made(api.BackupRequest{Temp: true})
+	if n := len(r.automatic()); n != 4 {
+		t.Errorf("%d backups are left with keep = 4", n)
 	}
 }

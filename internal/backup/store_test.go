@@ -593,3 +593,30 @@ func TestCheckingComesBetweenWritingAndTheFicha(t *testing.T) {
 		t.Errorf("seen %q, want %q", seen, want)
 	}
 }
+
+// Once all is copied, the wait for the disk and the check are said, in that order.
+func TestCreateSaysEachWait(t *testing.T) {
+	s := newStore(t)
+	var said []string
+	say := func(what string) {
+		if len(said) == 0 || said[len(said)-1] != what {
+			said = append(said, what)
+		}
+	}
+	var checked, size int64
+	got, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, someInfo, CreateOptions{
+		Progress: func(int64, int64) { say("copying") },
+		Syncing:  func() { say("syncing") },
+		Checking: func() { say("checking") },
+		Checked:  func(done, total int64) { say("checked"); checked, size = done, total },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"copying", "syncing", "checking", "checked"}; !reflect.DeepEqual(said, want) {
+		t.Errorf("said %q, want %q", said, want)
+	}
+	if checked != got.Size || size != got.Size {
+		t.Errorf("checked %d of %d, and it is %d", checked, size, got.Size)
+	}
+}

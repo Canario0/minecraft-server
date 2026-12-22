@@ -461,7 +461,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		}
 		first := m.must(t, "head -n 3 "+latestLog)
 		java := m.javaPID(t)
-		out, code := m.mcsctl(t, "backup restore "+made.ID+" --yes --now")
+		out, code := m.mcsctl(t, "backup restore "+made.ID+" --yes --now --backup-first")
 		t.Log(out)
 		if code != 0 {
 			t.Fatalf("backup restore exits with %d", code)
@@ -483,6 +483,29 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		m.must(t, "runuser -u ana -- mcsctl config set backups.every 24h")
 		if left := time.Until(m.status(t).NextBackup); left < 23*time.Hour || left > 25*time.Hour {
 			t.Errorf("the next automatic backup is in %s, not a day after the restore", left)
+		}
+	})
+
+	step("restore it without a backup first", func(t *testing.T) {
+		m.must(t, `runuser -u ana -- mcsctl cmd "whitelist remove Ana"`)
+		if m.whitelisted(t, "Ana") {
+			t.Fatal("Ana is still on the whitelist")
+		}
+		before := m.backups(t)
+		out, code := m.mcsctl(t, "backup restore "+made.ID+" --yes --now")
+		t.Log(out)
+		if code != 0 || !strings.Contains(out, i18n.New("en").T("cli.restore_loses")) {
+			t.Fatalf("backup restore exits with %d", code)
+		}
+		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
+		if !m.whitelisted(t, "Ana") {
+			t.Error("Ana is not on the whitelist")
+		}
+		if got := m.backups(t); len(got) != len(before) {
+			t.Errorf("the backups were %+v and are %+v", before, got)
+		}
+		if left := m.must(t, "ls "+server+"/.mcsctl"); strings.Contains(left, "restore-") {
+			t.Errorf("left in .mcsctl: %s", left)
 		}
 	})
 
@@ -711,7 +734,8 @@ func (m *machine) mod(name string, n int, games ...string) modrinthtest.Version 
 		Jar: jar("e2e"+name, number), File: "e2e-" + name + "-" + number + ".jar"}
 }
 
-// putJar puts the jar of v among the mods of the server, as its owner would.
+// putJar puts the jar of v among the mods of the server, as its owner would with sudo cp:
+// the jar is of root, and the service has to move it all the same.
 func (m *machine) putJar(t *testing.T, v modrinthtest.Version) {
 	t.Helper()
 	local := filepath.Join(t.TempDir(), v.File)
@@ -720,7 +744,7 @@ func (m *machine) putJar(t *testing.T, v modrinthtest.Version) {
 	}
 	m.copyIn(t, local, "/root/"+v.File) // /tmp is a tmpfs that docker cp does not see
 	dir := m.modDir()
-	m.must(t, "runuser -u minecraft -- mkdir -p "+dir+" && install -o minecraft -g minecraft -m 640 /root/"+v.File+" "+dir+"/"+v.File)
+	m.must(t, "runuser -u minecraft -- mkdir -p "+dir+" && install -o root -g root -m 644 /root/"+v.File+" "+dir+"/"+v.File)
 }
 
 // versionChange changes the game to another version and back. A mod that only has a

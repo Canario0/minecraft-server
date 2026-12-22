@@ -24,6 +24,7 @@ type Update struct {
 	To                                           File
 	Project, Name, FromNumber, ToNumber, Version string
 	Dependency, Reenable, Disabled               bool
+	Older                                        bool     // ToNumber is lower than FromNumber
 	Needs                                        []string // projects of the new dependencies it needs, all the way down
 }
 
@@ -398,7 +399,7 @@ func (b *builder) finish() Plan {
 		}
 		u := Update{Jar: it.File, To: f, Project: it.to.Project, Name: b.label(it),
 			FromNumber: it.from.Number, ToNumber: it.to.Number, Version: it.to.ID,
-			Reenable: it.byChange, Disabled: it.owner()}
+			Reenable: it.byChange, Disabled: it.owner(), Older: older(*it.to, it.from)}
 		if it.runs() {
 			installs = append(installs, *it.to)
 			b.lacks(*it.to, seen, func(v Version) { deps[v.Project] = v })

@@ -26,6 +26,7 @@ const (
 	nextButton
 	pressButton  // with a click: which one is the button of its zone
 	pressFocused // the button with the focus
+	toggleBox    // of the pop-up; on its buttons, press the one with the focus
 	closePopup
 	clearNote
 	toggleMouse
@@ -53,9 +54,10 @@ const (
 	settingLess   // the value before; on the buttons, the one at the left
 	settingMore   // the value after; on the buttons, the one at the right
 	settingEnter  // edit a text or a number, turn a box on or off, or press a button
-	settingToggle // turn a box on or off
+	settingToggle // turn a box on or off, or press a button
 	keepSetting   // what is being written: to the draft
 	cancelSetting // what is being written: as it was
+	selectText    // what is being written: all of it
 	settingsZone  // Tab: from the settings to the buttons of the draft, and along them
 	settingsBack  // Shift+Tab: along the buttons back to the settings, and from them to the tabs
 	saveDraft     // all of the draft, at once
@@ -73,6 +75,7 @@ const (
 	backupLeft         // on the buttons, the one at the left
 	backupRight        // on the buttons, the one at the right
 	backupEnter        // open the menu of a backup, or press a button
+	backupPress        // press a button
 	backupsZone        // Tab: from the list to the buttons, and along them
 	backupsBack        // Shift+Tab: along the buttons back to the list, and from it to the tabs
 	leaveBackupButtons // back to the backup that the focus came from
@@ -99,7 +102,7 @@ const (
 	setupDown   // what is below in the step
 	setupLess   // a smaller value, or a box; on the buttons, the one at the left
 	setupMore   // a bigger value, or a box; on the buttons, the one at the right
-	setupToggle // mark or unmark a box, or choose an option
+	setupToggle // mark or unmark a box, choose an option, or press the button
 	setupNext   // choose and go on to the next step, or press the button
 	setupBack   // the step before
 	setupZone   // Tab: from the step to its buttons, and along them
@@ -144,6 +147,7 @@ var (
 		{"shift+tab", "Shift+Tab", previousButton},
 		{"tab", "Tab", nextButton},
 		{"enter", "Enter", pressFocused},
+		{"space", "Space", toggleBox},
 		{"esc", "Esc", closePopup},
 		{"ctrl+t", "Ctrl+T", toggleMouse},
 	}
@@ -210,6 +214,7 @@ var (
 	editKeys = keymap{
 		{"enter", "Enter", keepSetting},
 		{"ctrl+o", "Ctrl+O", saveDraft},
+		{selectAllKey, "Ctrl+A", selectText},
 	}
 
 	// The keys of the backups, while no pop-up is open. None changes anything: what does
@@ -229,6 +234,7 @@ var (
 		{"left", "←", backupLeft},
 		{"right", "→", backupRight},
 		{"enter", "Enter", backupEnter},
+		{"space", "Space", backupPress},
 		{"tab", "Tab", backupsZone},
 		{"shift+tab", "Shift+Tab", backupsBack},
 	}
@@ -249,6 +255,7 @@ var (
 		{"left", "←", updatesLeft},
 		{"right", "→", updatesRight},
 		{"enter", "Enter", updatesEnter},
+		{"space", "Space", updatesEnter},
 		{"tab", "Tab", updatesZone},
 		{"shift+tab", "Shift+Tab", updatesBack},
 	}

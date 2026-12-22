@@ -30,7 +30,7 @@ const tempPrefix = ".server.properties.mcsctl-"
 // Tests replace these to inject failures and to die at exact points.
 var (
 	link       = os.Link
-	renameNew  = renameNoReplace
+	renameNew  = fsutil.RenameNew
 	syncFile   = (*os.File).Sync
 	syncFolder = fsutil.SyncDir
 	atStep     func(string)

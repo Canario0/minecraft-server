@@ -64,7 +64,8 @@ world, the backups or the user `minecraft`: to delete the server, see
 
 ### Build
 
-Needs Go (the version in `go.mod`), and Docker for all but the first two:
+Needs Go (the version in `go.mod`) and git, and Docker for `test-linux`, `deb-check`,
+`e2e` and `e2e-package`:
 
 ```bash
 make build        # ./mcsctl
@@ -75,6 +76,9 @@ make deb-check    # the scripts of the package, in a Debian container
 make e2e          # a real server of each type under a real systemd, in a container
 make e2e-package  # the package installed, upgraded and purged in Debian and Ubuntu
 ```
+
+`make deb` runs [GoReleaser](https://goreleaser.com) with `go run`. The first time it
+downloads and compiles it, which takes about a minute; then Go has it in its cache.
 
 `make e2e` and `make e2e-package` need the network, and accept the Minecraft EULA for the
 test servers they create. Their containers and images are removed at the end; Docker's
@@ -93,7 +97,7 @@ letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, 
 | Kind | When | Kept |
 |---|---|---|
 | `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore and before-change |
-| `before-restore` | before a restore | the newest `backups.keep` (3), counted together with automatic and before-change |
+| `before-restore` | before a restore, with `--backup-first` | the newest `backups.keep` (3), counted together with automatic and before-change |
 | `before-change` | before an update or upgrade | the newest `backups.keep` (3), counted together with automatic and before-restore |
 | `manual` | `backup create` | until you delete it |
 | `before-delete` | before `delete-server` | until you delete it |
@@ -103,14 +107,15 @@ comes back, not one for each time missed. A failed automatic backup is tried aga
 later (or after `backups.every`, if that is sooner), never in a loop, and a restore or a
 delete is never tried again by itself. `backups.every = "0s"` turns them off: use
 `mcsctl backup create --temp` from cron instead. Old temporary backups are deleted after
-a backup goes well, never a permanent one, the last valid one or the one being restored.
+a backup goes well, never a permanent one, the last valid one or the one being restored,
+and none while `config.toml` cannot be read and the defaults are used instead.
 `mcsctl backup keep ID` makes a temporary one permanent.
 
 ```bash
 mcsctl backup create                  # permanent; --temp for one that mcsctl deletes by itself
 mcsctl backup list                    # newest first, a page at a time; --json for scripts
 mcsctl backup keep 20261216-093000-K3QZP
-mcsctl backup restore 20261216-093000-K3QZP
+mcsctl backup restore 20261216-093000-K3QZP --backup-first
 mcsctl backup delete 20261216-093000-K3QZP --yes
 ```
 
@@ -123,21 +128,37 @@ If somebody is playing, they are told in the game: a backup waits `backups.warn_
 `--now` does not wait. With `stop_server = true`, an automatic backup stops Minecraft
 instead, with warnings at 5 minutes, 1 minute and 10 seconds.
 
-Restoring stops Minecraft, makes a `before-restore` backup, puts the backup in place and
-starts Minecraft again, even if it was stopped. `logs/`, `crash-reports/` and `.mcsctl/`
-stay as they are. If Minecraft does not start after it, nothing is undone by itself:
-`mcsctl status` says so, and the `before-restore` backup is there. A backup of another
-game version or loader changes the game, so it asks for the version typed:
-`--confirm VERSION`, or in a terminal; `--yes` is not enough. After a power cut, the
-service finishes or cleans up the restore when it starts.
+Restoring stops Minecraft, puts the backup in place and starts Minecraft again, even if it
+was stopped. `logs/`, `crash-reports/` and `.mcsctl/` stay as they are. **What there was
+before is lost once the restored server starts**, unless a `before-restore` backup of it is
+made first: `--backup-first`, or the box in the interface, which is not marked by default.
+If Minecraft does not start after a restore, nothing is undone by itself: what there was
+stays set aside, and `mcsctl status` says where, until Minecraft runs or the server is
+deleted. If no backup that can be read has it, because none was made or it was deleted
+since, a later restore, an update, `upgrade` and `delete-server` name its folder before
+they delete it. A backup of another game version or loader changes the game, so it asks
+for the version typed: `--confirm VERSION`, or in a terminal; `--yes` is not enough. After
+a power cut, the service finishes or cleans up the restore when it starts.
 
-A backup never fills the disk: it needs the size of the server, 64 MiB and a reserve of
-10% of the disk (at least 2 GiB) free in the backups folder, and a restore needs the same
-in both disks. Without it, nothing starts and the message says how much is missing. If
-deleting old temporary backups would be enough, the message gives the command that frees
-them for that action (`mcsctl backup free --restore ID`, `--delete-server` or `--backup`;
-plain `mcsctl backup free` after an automatic backup had no room). It shows which and how
-much they free, and deletes them after you agree (`--yes` without a terminal).
+A backup never fills the disk: it needs the size of its file, 64 MiB and a reserve of 5%
+of the disk (at least 1 GiB) free in the backups folder. The size of the file is
+estimated from how much the last backup compressed, plus 10%; the first one counts the
+whole size of the server. If a backup grows past that and reaches the reserve, it stops,
+its file is removed, and the next one counts the whole size.
+
+A restore needs the size of what it extracts, and the same margin and reserve, on the
+disk of the server; with `--backup-first`, also the room of that backup. An update needs
+the same, for putting its backup back if Minecraft does not start. Only that may use the
+reserve, down to 64 MiB free.
+
+If there is not enough, nothing starts and the message says how much is missing. If the
+backup before an update or a restore comes out larger than estimated and leaves no room
+to go on, nothing changes, Minecraft runs again and that backup stays. If deleting old
+temporary backups would be enough, the message gives the command that frees them for
+that action (`mcsctl backup free --restore ID`, with `--backup-first` if the restore has
+it, `--delete-server` or `--backup`; plain `mcsctl backup free` after an automatic
+backup had no room). It shows which and how much they free, and deletes them after you
+agree (`--yes` without a terminal).
 
 The Backups tab (`3`) lists them, makes one, and restores, makes permanent or deletes the
 one chosen.
@@ -167,22 +188,30 @@ is made: the disk may not be mounted, and the backups would fill the main one.
 ### Updates
 
 ```bash
-mcsctl updates                  # what the last look found: mods, loader, game hotfix
+mcsctl updates                  # what the last look found: mods, loader, and if Minecraft has a hotfix
 mcsctl updates check            # look now
 mcsctl updates apply            # shows what would change, asks, and applies it
 ```
 
 The service looks for updates by itself (`updates.check_every`). If a `config.toml` from
-before has less than `1h` there, change it: until then the whole file is not used, but the
-last valid settings or the defaults, and `mcsctl status` says so. Applying them makes a
+before has less than `1h` there, `1h` is used and `mcsctl status` says so. Applying them makes a
 backup first, stops Minecraft for a moment, replaces the files and starts it; if it does
-not start, the backup is put back. `updates apply` changes the mods and the loader. A game
-hotfix changes the version of the game, so it is applied only when you agree: in a terminal
-it asks, and if some mods have no version for it yet, you choose between waiting for them
-and turning them off. Without a terminal, `--yes` applies the mods and the loader, and the
-hotfix only if every mod has a version for it or with `--disable-missing`, which turns off
-the ones that lack it. `--now` does not wait for the players. If the backup does not fit,
-`mcsctl backup free --update` makes room. `mcsctl status` says how many updates there are.
+not start, the backup is put back. `--now` does not wait for the players. If the backup does
+not fit, `mcsctl backup free --update` makes room. `mcsctl status` says how many updates
+there are.
+
+What is applied is what you were shown. If it would be something else by then, because a
+version was withdrawn or a mod was changed, nothing is touched: the new list is shown and you
+are asked again, or, with `--yes` or `--confirm`, it ends with an error. A new version of a
+mod whose number is lower than the installed one is marked, and the updates wait for you to
+apply them by hand. A mod that you turned off yourself is never turned on.
+
+Only the mods and the loader are updated, by hand or by themselves (`updates.auto_mods`),
+never the version of the game. A hotfix, such as 26.4.1 for 26.4, can break mods as any other
+version can. So when there is one, `mcsctl updates`, `mcsctl status` and the Updates tab only
+say that it is out, and the first and the last also how many of your mods have no version for
+it yet. You change to it with `mcsctl upgrade 26.4.1`, or with its button in the tab. The old
+`updates.auto_hotfix` is ignored with a warning: delete its line from `config.toml`.
 
 The service does one thing at a time: what is asked for meanwhile is refused, and
 it also says around when that should end, when it can tell.
@@ -196,12 +225,13 @@ mcsctl upgrade 26.2                       # shows it, and asks you to type 26.2 
 mcsctl upgrade 26.2 --confirm 26.2        # the same without a terminal
 ```
 
-The version of the game never changes without being asked, so there is no `--yes`: you type
-the version again (exactly), or give it with `--confirm`. It makes a backup, stops Minecraft
-for a moment, changes the game, the loader and the mods that have a version for it, and starts
-it; if it does not start, the backup is put back. The mods that have none are turned off, and
-going to an older version may break the world: both are shown first. `--now` does not wait for
-the players. If the backup does not fit, `mcsctl backup free --upgrade 26.2` makes room.
+The version of the game never changes without being asked, not even to a hotfix, so there is
+no `--yes`: you type the version again (exactly), or give it with `--confirm`. It makes a
+backup, stops Minecraft for a moment, changes the game, the loader and the mods that have a
+version for it, and starts it; if it does not start, the backup is put back. The mods that
+have none are turned off, and going to an older version may break the world: both are shown
+first. `--now` does not wait for the players. If the backup does not fit,
+`mcsctl backup free --upgrade 26.2` makes room.
 
 ### Delete the server
 
@@ -289,10 +319,11 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 |---|---|
 | ↑ / ↓ | move inside the content and never reach a button; past the first or the last, they scroll the rest |
 | ← / → | change the value with the focus; in the tabs, a row of buttons or a pop-up, choose |
-| Space | mark a box, or choose an option |
+| Space | mark a box, choose an option, or press the button with the focus |
 | Enter | act: press, edit, mark a box, choose and go on |
 | Tab / Shift+Tab | to the next zone / the one before; from anywhere Shift+Tab reaches the tabs |
 | 1, 2, 3, 4 | open a tab, unless something is being written |
+| Ctrl+A | in a field, select all of it: what is typed or pasted then takes its place. In the Console, the start of the line, as in a shell |
 | Esc | one step back; the bar says which. It never changes the tab, quits or discards |
 | PgUp / PgDn | move the focus a page; past the first or the last, or where nothing has the focus, they scroll |
 | Ctrl+S, or the state at the right of the tabs | the server menu |
@@ -304,6 +335,11 @@ The bar at the bottom names first the key for what has the focus, and last how t
 pop-up takes only its own keys, Ctrl+C too, until it is answered; a click does what the
 focus and Enter would. Red is for what acts on the server: stop, restart and force.
 On a Mac it names the keys as a Mac keyboard has them: PgUp is Fn+↑, Home is Fn+←, End is Fn+→.
+
+While something is being done, whoever asked for it (a start, a stop, a restart, a backup, a
+restore, an update or a deletion), the row above the bar says so on every tab: what it is
+doing, how far it is where that is known, and for how long, as in
+`◓ Restoring · extracting 43 % · 1m 12s`. Its mark turns only while the service answers.
 
 In the onboarding the versions are one list, the newest first under the name of each
 series, with the newest stable one chosen. ↓ and PgDn go on into the older ones, which
@@ -375,7 +411,6 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `backups.warn_players` | Warn players before a backup | `30s` | `0s` does not warn | |
 | `backups.stop_server` | Stop the server for automatic backups | `false` | `true` or `false` | |
 | `updates.auto_mods` | Update mods and loader by themselves | `false` | `true` or `false` | |
-| `updates.auto_hotfix` | Apply game hotfixes by themselves | `false` | `true` or `false`; a hotfix is applied only if every mod has a version for it | |
 | `updates.check_every` | Look for updates every | `12h` | `0s` does not look by itself; otherwise at least `1h` | |
 | `updates.window` | Hours for updates by themselves | `04:00-06:00` | `HH:MM-HH:MM`, local time; it may cross midnight | |
 | `updates.start_timeout` | Undo an update if not started in | `30m` | `1m` to `24h`: how long Minecraft may take to start after an update or a change of version; if it takes longer, that counts as failed and the backup is put back | |

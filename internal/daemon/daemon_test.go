@@ -203,9 +203,20 @@ func (m *machine) install() {
 	m.installAt("26.3")
 }
 
+// installWith is install with another loader.
+func (m *machine) installWith(loader string) {
+	m.t.Helper()
+	m.installOf(loader, "26.3")
+}
+
 func (m *machine) installAt(version string) {
 	m.t.Helper()
-	l, err := m.down.Get("fabric")
+	m.installOf("fabric", version)
+}
+
+func (m *machine) installOf(name, version string) {
+	m.t.Helper()
+	l, err := m.down.Get(name)
 	must(m.t, err)
 	r, err := l.Resolve(m.t.Context(), version, loader.Stable)
 	must(m.t, err)

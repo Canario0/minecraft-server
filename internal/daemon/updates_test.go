@@ -95,7 +95,7 @@ func TestCheckFindsUpdates(t *testing.T) {
 	if u.Found == nil || !reflect.DeepEqual(*u.Found, want) {
 		t.Fatalf("found %s\nwant  %s", jsonText(u.Found), jsonText(want))
 	}
-	if u.Checked.IsZero() || u.Problem != nil || u.Window != "04:00-06:00" || u.AutoMods || u.AutoHotfix {
+	if u.Checked.IsZero() || u.Problem != nil || u.Window != "04:00-06:00" || u.AutoMods {
 		t.Errorf("updates %+v", u)
 	}
 	if saved := m.state().Get().Updates; saved.Found == nil || !reflect.DeepEqual(*saved.Found, want) || !saved.Checked.Equal(u.Checked) {
@@ -290,7 +290,7 @@ func TestRestoreDoesNotWaitForTheCheck(t *testing.T) {
 	m.o.modrinth = hooked{m.o.modrinth.(*mods.Client), func() {
 		done := make(chan error, 1)
 		go func() {
-			_, err := rp.Load().restore(api.RestoreRequest{Backup: id.Load().(string), Now: true})
+			_, err := rp.Load().restore(api.RestoreRequest{Backup: id.Load().(string), Now: true, NoBackup: true})
 			done <- err
 		}()
 		select {
@@ -325,7 +325,7 @@ func TestRestoreForgetsTheUpdates(t *testing.T) {
 	m := newMachine(t)
 	r, id, _, _ := m.restorable()
 	must(t, r.d.state.Update(func(s *state.State) { s.Updates.Found, s.Updates.Checked = &foundBefore, time.Now() }))
-	_, err := r.restore(api.RestoreRequest{Backup: id})
+	_, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
 	must(t, err)
 	forgotten(t, m)
 }
@@ -404,12 +404,12 @@ func TestReenableWhenAVersionComes(t *testing.T) {
 	m, r, s := withAllUpdates(t)
 	m.world("a")
 	m.fakeGame("26.3.1")
-	_, err := r.apply(api.ApplyRequest{Game: "26.3.1", DisableMissing: true})
+	_, err := r.upgrade(api.UpgradeRequest{Version: "26.3.1", Confirm: "26.3.1"})
 	must(t, err)
 	easyauth3 := modVersion("EaSy0003", "aZj58GfX", "EasyAuth", "3.0.0", 3, "26.3.1")
 	s.Set(lithium1, lithium2, lithium3, easyauth1, easyauth2, easyauth3, luckperms)
 
-	eventually(t, "the look of the change ends", func() bool { return r.d.checkMu.TryLock() })
+	eventually(t, "the look of the change ends", func() bool { return !r.d.state.Get().Updates.Checked.IsZero() && r.d.checkMu.TryLock() })
 	r.d.checkMu.Unlock()
 	u, err := r.CheckUpdates(t.Context())
 	must(t, err)

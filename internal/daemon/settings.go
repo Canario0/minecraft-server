@@ -21,7 +21,7 @@ type settings struct {
 	store   *config.Store
 	cancel  context.CancelFunc       // of the watch on store
 	logged  string                   // the last problem that went to the log
-	ignored []string                 // the last ignored keys that went to the log
+	noted   []string                 // the last notes on the file that went to the log
 	edit    sync.Mutex               // held while a person changes a file of settings
 	pending atomic.Pointer[[]string] // the last list of changes that wait for a restart
 }
@@ -68,19 +68,22 @@ func (d *daemon) openSettings(p paths.Paths) {
 	})
 }
 
-// logProblem leaves in the log what is wrong with the settings, and the keys that
-// are ignored, if it is not what it last said.
+// logProblem leaves in the log what is wrong with the settings, and what of them is not
+// used as it is, if it is not what it last said.
 func (d *daemon) logProblem(store *config.Store) {
 	problem := ""
 	if err := store.Problem(); err != nil {
 		problem = english(err)
 	}
-	ignored := store.Ignored()
+	var notes []string
+	for _, m := range d.settingNotes(store) {
+		notes = append(notes, i18n.New("en").M(m))
+	}
 	s := &d.settings
 	s.mu.Lock()
 	changed := problem != s.logged
-	newIgnored := !slices.Equal(ignored, s.ignored)
-	s.logged, s.ignored = problem, ignored
+	newNotes := !slices.Equal(notes, s.noted)
+	s.logged, s.noted = problem, notes
 	s.mu.Unlock()
 	switch {
 	case !changed:
@@ -89,11 +92,21 @@ func (d *daemon) logProblem(store *config.Store) {
 	default:
 		d.log.Printf("problem with the settings: %s", problem)
 	}
-	if newIgnored {
-		for _, m := range d.ignoredSettings(ignored) {
-			d.log.Print(i18n.New("en").M(m))
+	if newNotes {
+		for _, n := range notes {
+			d.log.Print(n)
 		}
 	}
+}
+
+// settingNotes says what of the file of settings is not used as it is.
+func (d *daemon) settingNotes(store *config.Store) []i18n.Message {
+	msgs := d.ignoredSettings(store.Ignored())
+	if e := store.Current().Short(); e != 0 {
+		msgs = append(msgs, i18n.Message{Key: "config.raised", Args: []string{
+			"updates.check_every", d.p.Config, config.FormatDuration(e), config.FormatDuration(config.MinCheckEvery)}})
+	}
+	return msgs
 }
 
 // ignoredSettings says that each of keys in the file of settings is ignored.

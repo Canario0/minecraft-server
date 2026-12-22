@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -23,7 +24,7 @@ const (
 	opReload  = "reload" // a handoff; not in the history
 	opBackup  = "backup"
 	opRestore = "restore"
-	opUpdate  = "update"  // of the mods, the loader or to a hotfix
+	opUpdate  = "update"  // of the mods and the loader
 	opUpgrade = "upgrade" // to another version of the game
 )
 
@@ -201,6 +202,11 @@ func (o *operations) progress(op *operation, step string, done, total int64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	op.info.Step, op.info.Done, op.info.Total = step, done, total
+}
+
+// checking shows how much of an archive op has checked.
+func (d *daemon) checking(op *operation) backup.Progress {
+	return func(done, total int64) { d.ops.progress(op, api.StepChecking, done, total) }
 }
 
 // starting says that op is launching Minecraft.

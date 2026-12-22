@@ -46,37 +46,83 @@ type para struct {
 	mark, text string
 	style      func(...string) string // nil if it has none
 	spare      bool                   // it can be left out if there is no room
+	last       bool                   // likewise, but only once leaving out the spare ones is not enough
+	box        *boxField              // instead of the text
+}
+
+// boxField is a box to mark. A sheet has at most one, above what the focus begins on.
+type boxField struct {
+	label  string
+	marked bool
+	toggle func()
+}
+
+// box is the one of s, if it has any.
+func (s *sheet) box() *boxField {
+	for _, p := range s.text {
+		if p.box != nil {
+			return p.box
+		}
+	}
+	return nil
+}
+
+// stops are the places of the focus, in order.
+func (s *sheet) stops() (all []int) {
+	if s.box() != nil {
+		all = append(all, onBox)
+	}
+	if s.field != nil {
+		all = append(all, onField)
+	}
+	for i := range s.buttons {
+		all = append(all, i)
+	}
+	return all
 }
 
 type button struct {
 	label  string
-	danger bool
+	danger bool // it acts on the server: in red
+	loses  bool // it is not red, but it loses something, or lets in what could do harm
 	press  func(*model) tea.Cmd
 }
+
+// grave is whether it has to be read before it is pressed.
+func (b button) grave() bool { return b.danger || b.loses }
 
 // popup is a box over everything else, which meanwhile gets no keys and no clicks.
 type popup struct {
 	dialog dialog
 	shown  string // the identity of its sheet
 	turn   int    // how many it has had, for its timer
-	focus  int    // of the buttons
-	// from is when Enter and the clicks begin to count. Before that they can be of
+	focus  int    // of the buttons, or onField or onBox
+	// from is when Enter, Space and the clicks begin to count. Before that they can be of
 	// something else: a word that somebody writes, a key that is held down, or the second
-	// click of a double one. Each of those starts the wait again.
-	from    time.Time
-	early   bool // somebody has pressed too soon, and is told so until then
-	players bool // its sheet says who is playing
+	// click of a double one. The keys start the wait again, but not the clicks: whoever
+	// repeats one wants an answer.
+	from time.Time
+	// opener is the key that opened it, if one did, which can still be held down: until
+	// opened it does not count. Any other key ends that.
+	opener  string
+	opened  time.Time
+	early   time.Time // until when somebody who has pressed too soon is told so
+	players bool      // its sheet says who is playing
 	// text is until when Tab can be a part of something that is being written or pasted.
 	text time.Time
 	// What is written in the field of its sheet, if it has one, and whether the red button
 	// was pressed before it was right.
 	field bool
 	word  string
+	all   bool // the word is selected
 	wrong bool
 }
 
-// onField is the focus when it is on the field of the sheet and not on a button.
-const onField = -1
+// The focus when it is on the field or on the box of the sheet, and not on a button.
+const (
+	onField = -1
+	onBox   = -2
+)
 
 type popupMsg struct {
 	p    *popup
@@ -124,14 +170,28 @@ func (m *model) keepPopup() tea.Cmd {
 	if id == p.shown {
 		return nil
 	}
-	p.shown, p.early = id, false
-	p.typed(m.now(), m.t.answer)
+	p.shown, p.early = id, time.Time{}
+	p.typed(m.now(), m.pause(s))
+	p.opener, p.opened = m.hand.key, m.now().Add(m.t.answer)
 	p.turn++
 	if !s.brief {
 		return nil
 	}
 	msg := popupMsg{p, p.turn}
 	return tea.Tick(m.t.brief, func(time.Time) tea.Msg { return msg })
+}
+
+// pause is how long a sheet that has just come waits. One that comes by itself, or that has
+// a grave button, waits until the person can have read it. In any other that the person has
+// opened, only what opened it can still be going on: the double click, if it was one.
+func (m *model) pause(s sheet) time.Duration {
+	switch {
+	case m.hand == hand{}, slices.ContainsFunc(s.buttons, button.grave):
+		return m.t.answer
+	case m.hand.mouse:
+		return m.t.click
+	}
+	return m.t.settle
 }
 
 // expired is for the timer of a brief sheet.
@@ -143,7 +203,40 @@ func (m *model) expired(msg popupMsg) {
 }
 
 // tooSoon reports whether what has just been pressed does not count.
-func (m *model) tooSoon() bool { return m.now().Before(m.popup.from) }
+func (m *model) tooSoon() bool {
+	p, now := m.popup, m.now()
+	return now.Before(p.from) || p.opener != "" && p.opener == m.hand.key && now.Before(p.opened)
+}
+
+// clicks are those made on one place, one after another without a pause as long as
+// t.answer: who makes them has not read what came under the pointer meanwhile.
+type clicks struct {
+	x, y int
+	last time.Time
+	// The pop-up that there was at the first one, and which of its sheets.
+	popup *popup
+	turn  int
+}
+
+// clicked takes note of a click. A hand that clicks again moves a little.
+func (m *model) clicked(x, y int) {
+	c, now := &m.clicks, m.now()
+	near := max(x-c.x, c.x-x) <= 2 && max(y-c.y, c.y-y) <= 1
+	if !near || now.Sub(c.last) >= m.t.answer {
+		*c = clicks{popup: m.popup}
+		if m.popup != nil {
+			c.turn = m.popup.turn
+		}
+	}
+	c.x, c.y, c.last = x, y, now
+}
+
+// insisting reports whether a click on z only goes on with those that began before what
+// the pop-up shows, on a button that has to be read first.
+func (m *model) insisting(z zone) bool {
+	p, c := m.popup, m.clicks
+	return z.do == pressButton && p.dialog.sheet(m).buttons[z.button].grave() && (c.popup != p || c.turn != p.turn)
+}
 
 // wait makes the next key or click wait again.
 func (p *popup) wait(now time.Time, d time.Duration) {
@@ -155,7 +248,7 @@ func (p *popup) wait(now time.Time, d time.Duration) {
 // typed is for what can be a part of some text. Whoever writes it has not chosen a button.
 func (p *popup) typed(now time.Time, d time.Duration) {
 	p.wait(now, d)
-	p.text, p.focus = p.from, p.home()
+	p.text, p.focus, p.all = p.from, p.home(), false
 }
 
 // home is where the focus begins: on the field, if the sheet has one, else on the first
@@ -173,33 +266,59 @@ const wordMost = 24
 // write puts what is typed in the field, and takes the focus there. It reports whether
 // the key was for the field.
 func (p *popup) write(k tea.KeyPressMsg) bool {
+	word := p.word
+	if p.all {
+		word = ""
+	}
+	key := k.String()
 	switch {
-	case k.String() == "backspace":
-		if r := []rune(p.word); len(r) > 0 {
-			p.word = string(r[:len(r)-1])
+	case key == selectAllKey, p.all && (key == "backspace" || key == "delete"):
+	case key == "backspace":
+		if r := []rune(word); len(r) > 0 {
+			word = string(r[:len(r)-1])
 		}
 	case typed(k) && !strings.ContainsFunc(k.Text, unicode.IsSpace):
-		if text := p.word + k.Text; len([]rune(text)) <= wordMost {
-			p.word = text
+		if text := word + k.Text; len([]rune(text)) <= wordMost {
+			word = text
 		}
 	default:
 		return false
+	}
+	if p.all = key == selectAllKey && p.word != ""; !p.all {
+		p.word = word
 	}
 	p.focus, p.wrong = onField, false
 	return true
 }
 
-// refuse is for what was pressed too soon.
+// refuse is for what was pressed too soon: a key makes it wait again.
 func (m *model) refuse() tea.Cmd {
 	p := m.popup
-	p.wait(m.now(), m.t.answer)
-	p.early = true
-	return tea.Tick(m.t.answer, func(time.Time) tea.Msg { return popupMsg{} }) // only to draw it again
+	if m.hand.key != "" {
+		p.wait(m.now(), m.t.answer)
+	}
+	return m.tooEarly(p.from)
+}
+
+// tooEarly says that something was pressed too soon, until then.
+func (m *model) tooEarly(until time.Time) tea.Cmd {
+	m.popup.early = until
+	return tea.Tick(until.Sub(m.now()), func(time.Time) tea.Msg { return popupMsg{} }) // only to draw it again
 }
 
 func (m *model) popupPressed(k tea.KeyPressMsg) tea.Cmd {
 	p, key := m.popup, k.String()
+	if key != p.opener {
+		p.opener = ""
+	}
 	a := popupKeys.action(key)
+	switch {
+	case a != toggleBox:
+	case p.focus == onField:
+		a = none // it may be of something that is being written
+	case p.focus != onBox:
+		a = pressFocused
+	}
 	if p.field && a == none && p.write(k) {
 		return nil
 	}
@@ -215,12 +334,28 @@ func (m *model) popupDo(a action) tea.Cmd {
 	if p == nil {
 		return nil
 	}
-	n := len(p.dialog.sheet(m).buttons)
+	s := p.dialog.sheet(m)
+	stops := s.stops()
+	at := slices.Index(stops, p.focus)
+	p.all = false
+	if a == pressFocused && p.focus == onBox {
+		a = toggleBox
+	}
 	switch a {
 	case previousButton: // never round: one too many is never the other end
-		p.focus = max(p.home(), p.focus-1)
+		p.focus = stops[max(0, at-1)]
 	case nextButton:
-		p.focus = min(n-1, p.focus+1)
+		p.focus = stops[min(len(stops)-1, at+1)]
+	case toggleBox:
+		if !m.seen(func(z zone) bool { return z.do == toggleBox }) {
+			return nil
+		}
+		s.box().toggle()
+		cmd := m.keepPopup() // now, as other buttons take the focus from the box
+		p.focus = onBox
+		p.early = time.Time{}
+		p.wait(m.now(), m.t.settle)
+		return cmd
 	case pressFocused:
 		if p.focus == onField { // Enter there never acts: it only goes to the harmless button
 			p.focus = 0
@@ -239,15 +374,20 @@ func (m *model) popupDo(a action) tea.Cmd {
 		m.close()
 		return nil
 	}
-	p.early = false
+	p.early = time.Time{}
 	p.wait(m.now(), m.t.settle)
 	return nil
 }
 
+// seen is whether the person can see a zone that is what is asked.
+func (m *model) seen(is func(zone) bool) bool {
+	page := m.page()
+	return slices.ContainsFunc(page.zones, is)
+}
+
 // press does what a button says, if the person can see it.
 func (m *model) press(i int) tea.Cmd {
-	page := m.page()
-	if !slices.ContainsFunc(page.zones, func(z zone) bool { return z.do == pressButton && z.button == i }) {
+	if !m.seen(func(z zone) bool { return z.do == pressButton && z.button == i }) {
 		return nil
 	}
 	s := m.popup.dialog.sheet(m)
@@ -316,15 +456,15 @@ func (m *model) each(c *lipgloss.Canvas, x0, y0, x1, y1 int, change func(*uv.Cel
 }
 
 // box draws a sheet in w columns and at most h rows. First the spaces go away, then the
-// keys, and then what is spare; the rest has to be there.
+// keys, then what is spare, and then what goes last; the rest has to be there.
 func (m *model) box(s sheet, w, h int) (b block, ok bool) {
-	const spaces, keys, spare = 1, 2, 3
+	const spaces, keys, spare, last = 1, 2, 3, 4
 	side := popupSide(w)
 	inside := w - 2*side
 	if inside < 10 || width(s.title) > w-6 {
 		return b, false
 	}
-	for less := 0; less <= spare; less++ {
+	for less := 0; less <= last; less++ {
 		var in block
 		gap := func() {
 			if less < spaces && len(in.rows) > 0 && in.rows[len(in.rows)-1] != "" {
@@ -332,9 +472,13 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 			}
 		}
 		for _, p := range s.text {
-			if p.text == "" {
+			switch {
+			case p.box != nil:
+				in.place(m.boxRows(p.box, inside), 0)
+			case p.text == "":
 				gap()
-			} else if !p.spare || less < spare {
+			case p.spare && less >= spare, p.last && less >= last:
+			default:
 				in.add(p.draw(inside)...)
 			}
 		}
@@ -347,9 +491,9 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 			return b, false
 		}
 		in.place(buttons, 0)
-		if foot := m.foot(s, inside); foot != "" && less < keys {
+		if s.foot != "" && less < keys {
 			gap()
-			in.add(m.look.dim.Render(foot))
+			in.add(m.look.dim.Render(fit(s.foot, inside)))
 		}
 		if less < spaces {
 			in.rows = append([]string{""}, in.rows...)
@@ -365,6 +509,33 @@ func (m *model) box(s sheet, w, h int) (b block, ok bool) {
 		}
 	}
 	return b, false
+}
+
+// boxRows draws the box as those of the settings and the onboarding, in as many rows as
+// its label needs.
+func (m *model) boxRows(f *boxField, w int) (b block) {
+	mark, style := "☐ ", lipgloss.NewStyle()
+	if f.marked {
+		mark, style = "☑ ", m.look.green
+	}
+	focused := m.popup.focus == onBox
+	if focused {
+		b.cursor = underline(1, 0)
+	}
+	rows := wrap(f.label, w-2-width(mark))
+	widest := 0
+	for _, row := range rows {
+		widest = max(widest, width(row))
+	}
+	for i, row := range rows {
+		if i > 0 {
+			mark = strings.Repeat(" ", width(mark))
+		}
+		shown, drawn := m.item(mark+pad(row, widest), focused, style)
+		b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: toggleBox})
+		b.add(shown)
+	}
+	return b
 }
 
 func (p para) draw(w int) (rows []string) {
@@ -460,14 +631,6 @@ func underline(x, y int) *tea.Cursor {
 	return c
 }
 
-// foot is what the pop-up says under its buttons, if anything: its keys are in the bar.
-func (m *model) foot(s sheet, w int) string {
-	if m.popup.early && m.tooSoon() {
-		return fit(m.p.T("tui.popup.early"), w)
-	}
-	return fit(s.foot, w)
-}
-
 // popupHints are the keys of the bar while there is a pop-up: its own, and none of what
 // is under it. The arrows go as its buttons do: across, or up and down.
 func (m *model) popupHints() []hint {
@@ -494,13 +657,17 @@ func (m *model) popupHints() []hint {
 		}
 	}
 	hints := []hint{popupKeys.hint(pressFocused, accept).kept()}
+	if m.popup.focus == onBox {
+		hints[0] = popupKeys.hint(toggleBox, m.p.T("tui.setup.mark")).kept()
+	}
 	if len(s.buttons) > 1 {
 		hints = append(hints, hint{key: choose, label: m.p.T("tui.popup.choose"), do: nextButton, keep: true})
 	}
 	return append(hints, popupKeys.hint(closePopup, closes), popupKeys.hint(toggleMouse, m.mouseLabel()))
 }
 
-// popupFrame draws the box around b.
+// popupFrame draws the box around b. What was pressed too soon is said in its lower edge,
+// which is always there: a row for it would move the buttons.
 func (m *model) popupFrame(s sheet, b block, w, side int) (out block) {
 	line := m.look.green
 	if s.danger {
@@ -515,6 +682,11 @@ func (m *model) popupFrame(s sheet, b block, w, side int) (out block) {
 	out.place(inner, side)
 	for i := 1; i < len(out.rows); i++ {
 		out.rows[i] = line.Render("│") + blank + out.rows[i] + blank + line.Render("│")
+	}
+	if m.now().Before(m.popup.early) {
+		text := fit(m.p.T("tui.popup.early"), w-6)
+		out.add(line.Render("╰─ ") + m.look.yellow.Render(text) + line.Render(" "+strings.Repeat("─", w-5-width(text))+"╯"))
+		return out
 	}
 	out.add(line.Render("╰" + strings.Repeat("─", w-2) + "╯"))
 	return out

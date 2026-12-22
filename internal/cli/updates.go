@@ -2,9 +2,8 @@ package cli
 
 import (
 	"context"
-	"slices"
+	"errors"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -74,7 +73,7 @@ func (a *app) showUpdates(u api.Updates) {
 	}
 	if auto := present.Automatic(a.text, u); auto != "" {
 		a.line(a.text.T("cli.updates_auto", u.Window, auto))
-	} else {
+	} else if f := u.Found; f == nil || f.Hotfix == nil || f.Any() { // updates apply leaves the game as it is
 		a.say("cli.updates_manual")
 	}
 	for _, m := range u.Held {
@@ -91,6 +90,9 @@ func (a *app) foundLines(f *state.Found) bool {
 	for _, l := range lines {
 		a.line("  " + l)
 	}
+	if f.Hotfix != nil {
+		a.line("    " + a.text.T("cli.update_hotfix_how", f.Hotfix.Version))
+	}
 	return any
 }
 
@@ -106,89 +108,57 @@ func (a *app) showPlan(p api.ChangePlan) {
 }
 
 func (a *app) updatesApply() *cobra.Command {
-	var yes, disableMissing, now bool
+	var yes, now bool
 	cmd := &cobra.Command{
 		Use: "apply", Short: a.text.T("cli.updates_apply"), Long: a.text.T("cli.updates_apply_long"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, r := cmd.Context(), api.ApplyRequest{ID: api.NewID(), Now: now}
+			ctx, r := cmd.Context(), api.ApplyRequest{Now: now}
 			ask := func(c *api.Client) (err error) {
-				r.Game, r.DisableMissing, err = a.planUpdate(ctx, c, yes, disableMissing)
+				r.Plan, err = a.planUpdate(ctx, c, yes)
 				return err
 			}
-			_, err := a.perform(ctx, r.ID, "", freeUpdate, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
-				return c.ApplyUpdates(ctx, r, on)
+			return a.untilAgreed(!yes, func() error {
+				r.ID = api.NewID()
+				_, err := a.perform(ctx, r.ID, "", freeUpdate, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+					return c.ApplyUpdates(ctx, r, on)
+				})
+				return err
 			})
-			return err
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, a.text.T("cli.flag.yes"))
-	cmd.Flags().BoolVar(&disableMissing, "disable-missing", false, a.text.T("cli.flag.disable_missing"))
 	cmd.Flags().BoolVar(&now, "now", false, a.text.T("cli.flag.now"))
 	return cmd
 }
 
-// planUpdate shows what applying the updates would do and gets the agreement of the
-// person. It returns the hotfix to apply, if any, and whether the mods that lack it are
-// turned off. The game version only changes with a hotfix that nothing lacks, or that
-// the person turns the mods off for.
-func (a *app) planUpdate(ctx context.Context, c *api.Client, yes, disableMissing bool) (game string, disable bool, err error) {
-	plan, err := c.UpdatePlan(ctx, false, false)
-	if err != nil {
-		return "", false, err
+// untilAgreed is do, which shows a plan and asks, again while what it would do is not what
+// it showed any more. Without somebody to ask, that is an error.
+func (a *app) untilAgreed(asks bool, do func() error) error {
+	for {
+		err := do()
+		if !asks || !errors.Is(err, api.ErrPlanChanged) {
+			return err
+		}
+		a.line("! " + a.text.M(api.First(err)))
 	}
-	shown, agreed := false, false
-	if h := plan.Hotfix; h != nil {
-		switch {
-		case len(h.Missing) == 0 || disableMissing:
-			game, disable = h.Version, disableMissing
-		case !yes && a.terminal():
-			a.showPlan(plan)
-			shown = true
-			switch a.hotfixChoice() {
-			case "disable":
-				game, disable, agreed = h.Version, true, true
-			case "wait":
-				agreed = true
-			default:
-				return "", false, fail("cli.nothing_updated")
-			}
-		}
-		if game != "" {
-			if plan, err = c.UpdatePlan(ctx, true, disable); err != nil {
-				return "", false, err
-			}
-		}
+}
+
+// planUpdate shows what applying the updates would do, gets the agreement of the person
+// and returns the ID of the plan.
+func (a *app) planUpdate(ctx context.Context, c *api.Client, yes bool) (string, error) {
+	plan, err := c.UpdatePlan(ctx)
+	if err != nil {
+		return "", err
 	}
 	if len(plan.Problems) > 0 {
-		return "", false, a.refuse(plan.Problems, plan.Free, freeUpdate)
+		return "", a.refuse(plan.Problems, plan.Free, freeUpdate)
 	}
-	if !shown || game != "" {
-		a.showPlan(plan)
-	}
-	if agreed {
-		return game, disable, nil
-	}
+	a.showPlan(plan)
+	a.sayUnsaved(plan.Unsaved)
 	if plan.Players != nil && !yes && a.terminal() {
 		a.line(present.Connected(a.text, plan.Players))
 	}
-	ask := "cli.update_ask"
-	if game != "" {
-		ask = "cli.update_ask_game"
-	}
-	return game, disable, a.agreed(yes, "cli.nothing_updated", ask)
-}
-
-// hotfixChoice asks whether to wait for the mods that lack the hotfix, or to turn them
-// off to apply it. Anything else is no.
-func (a *app) hotfixChoice() string {
-	answer := strings.ToLower(a.ask("cli.update_hotfix_ask"))
-	switch {
-	case answer != "" && slices.Contains(strings.Fields(a.text.T("cli.update_wait_words")), answer):
-		return "wait"
-	case answer != "" && slices.Contains(strings.Fields(a.text.T("cli.update_disable_words")), answer):
-		return "disable"
-	}
-	return ""
+	return plan.ID, a.agreed(yes, "cli.nothing_updated", "cli.update_ask")
 }
 
 func (a *app) upgrade() *cobra.Command {
@@ -207,7 +177,7 @@ func (a *app) upgrade() *cobra.Command {
 			if list {
 				return a.upgradeList(ctx, unstable)
 			}
-			r := api.UpgradeRequest{ID: api.NewID(), Version: args[0], Unstable: unstable, Now: now}
+			r := api.UpgradeRequest{Version: args[0], Unstable: unstable, Now: now}
 			if check {
 				c, err := a.connect(ctx)
 				if err != nil {
@@ -221,13 +191,17 @@ func (a *app) upgrade() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				r.Plan = plan.ID
 				r.Confirm, err = a.upgradeAgreed(plan, confirm)
 				return err
 			}
-			_, err := a.perform(ctx, r.ID, "", "--upgrade "+r.Version, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
-				return c.Upgrade(ctx, r, on)
+			return a.untilAgreed(confirm == "", func() error {
+				r.ID = api.NewID()
+				_, err := a.perform(ctx, r.ID, "", "--upgrade "+r.Version, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+					return c.Upgrade(ctx, r, on)
+				})
+				return err
 			})
-			return err
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, a.text.T("cli.flag.upgrade_check"))
@@ -289,6 +263,7 @@ func (a *app) planUpgrade(ctx context.Context, c *api.Client, r api.UpgradeReque
 		}
 		a.line("! " + missing)
 	}
+	a.sayUnsaved(plan.Unsaved)
 	return plan, nil
 }
 

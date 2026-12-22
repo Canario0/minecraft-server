@@ -90,6 +90,7 @@ const (
 	StepCopying    = "copying"
 	StepChecking   = "checking"
 	StepExtracting = "extracting"
+	StepSyncing    = "syncing" // what was written goes to the disk, which can take long
 	StepSwapping   = "swapping"
 	StepRemoving   = "removing"
 )
@@ -352,21 +353,21 @@ type BackupRequest struct {
 
 // Updates is what the last look for updates found, and how they are applied.
 type Updates struct {
-	Found      *state.Found   `json:"found,omitempty"`
-	Checked    time.Time      `json:"checked,omitzero"`
-	Next       time.Time      `json:"next,omitzero"`
-	AutoMods   bool           `json:"auto_mods"`
-	AutoHotfix bool           `json:"auto_hotfix"`
-	Window     string         `json:"window"`
-	Problem    []i18n.Message `json:"problem,omitempty"` // the last look failed
-	Held       []i18n.Message `json:"held,omitempty"`    // why the automatic apply waits
+	Found    *state.Found   `json:"found,omitempty"`
+	Checked  time.Time      `json:"checked,omitzero"`
+	Next     time.Time      `json:"next,omitzero"`
+	AutoMods bool           `json:"auto_mods"`
+	Window   string         `json:"window"`
+	Problem  []i18n.Message `json:"problem,omitempty"` // the last look failed
+	Held     []i18n.Message `json:"held,omitempty"`    // why the automatic apply waits
 }
 
 // ChangePlan is what an update or a change of the game version would do, checked
 // before anything is stopped. Nothing is downloaded to learn it.
 type ChangePlan struct {
-	Kind       string            `json:"kind"` // "update" or "upgrade"
-	From       string            `json:"from"` // game versions; equal when it stays
+	ID         string            `json:"id,omitempty"` // of what the plan says, for the request
+	Kind       string            `json:"kind"`         // "update" or "upgrade"
+	From       string            `json:"from"`         // game versions; equal when it stays
 	To         string            `json:"to"`
 	Loader     string            `json:"loader"`
 	LoaderFrom string            `json:"loader_from,omitempty"`
@@ -376,10 +377,9 @@ type ChangePlan struct {
 	Unchecked  []state.Jar       `json:"unchecked,omitempty"` // jars that stay as they are
 	Conflicts  []string          `json:"conflicts,omitempty"` // installed mods that a new version says it breaks
 	Cut        bool              `json:"cut,omitempty"`       // a folder had more jars than were looked at
-	Hotfix     *state.Hotfix     `json:"hotfix,omitempty"`    // update only: what ApplyRequest.Game may name
 	Down       bool              `json:"down,omitempty"`      // to an older game version, or from one not listed
 	Unstable   bool              `json:"unstable,omitempty"`
-	// FailedBefore is when the same game, loader and mods did not start before.
+	// FailedBefore is when the same game, loader and mods failed before.
 	FailedBefore bool           `json:"failed_before,omitempty"`
 	JavaMajor    int            `json:"java_major"`
 	JavaFound    bool           `json:"java_found"`
@@ -388,6 +388,7 @@ type ChangePlan struct {
 	Players      *Players       `json:"players,omitempty"`
 	Problems     []i18n.Message `json:"problems,omitempty"` // why it cannot begin
 	Free         *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room
+	Unsaved      []SetAside     `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
 }
 
 // UpdatesBrief is what the status says of the updates found.
@@ -430,8 +431,27 @@ type RestorePlan struct {
 	// loader is not the one there is now. Empty when a yes is enough.
 	Confirm  string         `json:"confirm,omitempty"`
 	Players  *Players       `json:"players,omitempty"`
-	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin: space, a broken archive
+	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin with a backup first: space, a broken archive
 	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room; protect Backup.ID
+	// NoBackup has the problems and the offer of the same restore with
+	// RestoreRequest.NoBackup; nil if there is no server to back up.
+	NoBackup *BackupPlan `json:"no_backup,omitempty"`
+	Unsaved  []SetAside  `json:"unsaved,omitempty"` // deleted too once the restored server runs
+}
+
+// SetAside is a server that a restore replaced, kept until Minecraft runs. No backup that
+// can be read has it, nor does one made now.
+type SetAside struct {
+	Dir string    `json:"dir"`
+	At  time.Time `json:"at,omitzero"` // of that restore
+}
+
+// Of returns the problems and the offer of the restore, with or without the backup first.
+func (p RestorePlan) Of(backupFirst bool) BackupPlan {
+	if !backupFirst && p.NoBackup != nil {
+		return *p.NoBackup
+	}
+	return BackupPlan{Problems: p.Problems, Free: p.Free}
 }
 
 type RestoreRequest struct {
@@ -439,14 +459,21 @@ type RestoreRequest struct {
 	Backup  string `json:"backup"`
 	Confirm string `json:"confirm,omitempty"` // RestorePlan.Confirm, when it has one
 	Now     bool   `json:"now,omitempty"`     // as StopOptions.Now
+	// NoBackup makes no backup of the server there is now. A client that says nothing, as
+	// those of before, gets one.
+	NoBackup bool `json:"no_backup,omitempty"`
 }
 
-// ApplyRequest applies the updates found: mods, loader and, if Game names it, the hotfix.
+// ApplyRequest applies the updates found of the mods and the loader. Game and DisableMissing
+// are what older clients send to change the game too, which is refused.
 type ApplyRequest struct {
-	ID             string `json:"id,omitempty"`              // of the operation, as StopOptions.ID
-	Game           string `json:"game,omitempty"`            // the hotfix accepted; empty: none
-	DisableMissing bool   `json:"disable_missing,omitempty"` // turn off the mods that the hotfix lacks
-	Now            bool   `json:"now,omitempty"`             // as StopOptions.Now
+	ID             string `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Game           string `json:"game,omitempty"`
+	DisableMissing bool   `json:"disable_missing,omitempty"`
+	Now            bool   `json:"now,omitempty"` // as StopOptions.Now
+	// Plan is ChangePlan.ID of the one agreed to: if it would be another by now, nothing is
+	// done and the answer is ErrPlanChanged. Empty agrees to any, as older clients do.
+	Plan string `json:"plan,omitempty"`
 }
 
 // UpgradeRequest changes the game to Version, which Confirm must repeat as typed.
@@ -456,6 +483,7 @@ type UpgradeRequest struct {
 	Confirm  string `json:"confirm"`            // Version, typed again
 	Unstable bool   `json:"unstable,omitempty"` // test versions may be installed
 	Now      bool   `json:"now,omitempty"`      // as StopOptions.Now
+	Plan     string `json:"plan,omitempty"`     // as ApplyRequest.Plan
 }
 
 // DeletePlan is what deleting the server would do. It has no word to type: requests carry
@@ -466,6 +494,7 @@ type DeletePlan struct {
 	Players  *Players       `json:"players,omitempty"`
 	Problems []i18n.Message `json:"problems,omitempty"` // why it cannot begin: the backup cannot be made
 	Free     *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room for it
+	Unsaved  []SetAside     `json:"unsaved,omitempty"`  // deleted too
 }
 
 var deleteWords = []string{"confirm", "confirmar"}
@@ -486,6 +515,9 @@ type FreeOffer struct {
 }
 
 var ErrFreeChanged error = Fail(http.StatusConflict, "backup.free_changed")
+
+// ErrPlanChanged is when a change would not do what the plan that was agreed to said.
+var ErrPlanChanged error = Fail(http.StatusConflict, "update.plan_changed")
 
 // Error is a failure described by one or more translatable messages.
 type Error struct {

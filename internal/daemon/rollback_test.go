@@ -238,7 +238,7 @@ func TestRollbackFailsLeavesClearSteps(t *testing.T) {
 	wantKey(t, err, "update.unfinished")
 
 	broken.Store(false)
-	_, err = r.restore(api.RestoreRequest{Backup: id})
+	_, err = r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
 	must(t, err)
 	if c := m.state().Get().Change; c != nil {
 		t.Errorf("change %+v", c)
@@ -246,7 +246,7 @@ func TestRollbackFailsLeavesClearSteps(t *testing.T) {
 	if w := stuck(); w != nil {
 		t.Errorf("warning %+v", w)
 	}
-	p, err := r.UpdatePlan(t.Context(), false, false)
+	p, err := r.UpdatePlan(t.Context())
 	must(t, err)
 	if slices.Contains(problemKeys(p.Problems), "update.unfinished") {
 		t.Errorf("problems %+v", p.Problems)

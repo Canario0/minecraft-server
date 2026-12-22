@@ -295,6 +295,56 @@ func TestRollbackCutIsFinished(t *testing.T) {
 	}
 }
 
+// A version that applied hotfixes could leave one in progress, as an update that changes
+// the game: it is finished or undone as any other change.
+func TestHotfixOfBeforeIsFinishedOrUndone(t *testing.T) {
+	t.Parallel()
+	for step, kept := range map[string]bool{
+		"change:prepared": false, "change:replacing:2": false, "change:replaced": false, "change:started": true, "change:confirmed": true,
+	} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			var cut atomic.Bool
+			m := newMachine(t)
+			m.modrinth(lithium1, lithium3, easyauth1)
+			m.o.findJava = onlyJava25
+			m.o.cut = func(s string) bool { return s == step && !cut.Swap(true) }
+			r := m.stoppedServer()
+			m.down.offer("26.3.1")
+			m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
+			m.world("a")
+			m.fakeGame("26.3.1")
+			man := m.manifest()
+			if _, err := r.upgrade(api.UpgradeRequest{Version: "26.3.1", Confirm: "26.3.1"}); err == nil {
+				t.Fatal("not cut")
+			}
+			r.shutdown()
+			m.saveState(func(s *state.State) {
+				if s.Change != nil { // a confirmed one may have been settled before the end
+					s.Change.Kind = opUpdate
+				} else if step != "change:confirmed" {
+					t.Error("no change was left")
+				}
+			})
+			r = m.boot()
+			eventually(t, "nothing of the change is left", func() bool {
+				left, err := filepath.Glob(filepath.Join(m.p.ServerDir, ".mcsctl", "change-*"))
+				must(t, err)
+				return len(left) == 0 && m.state().Get().Change == nil && r.status().Operation == nil
+			})
+			got, mods := m.manifest(), m.mods()
+			if !kept && (got != man || !slices.Equal(mods, []string{"easyauth.jar", "lithium.jar"})) {
+				t.Errorf("not undone: %+v, mods %q", got, mods)
+			}
+			off := m.state().Get().Updates.ByChange
+			if kept && (got.GameVersion != "26.3.1" || !slices.Equal(mods, []string{"LiTh0003.jar", "easyauth.jar.disabled"}) || !slices.Equal(off, []string{"easyauth.jar"})) {
+				t.Errorf("not finished: %+v, mods %q, turned off %q", got, mods, off)
+			}
+			must(t, instance.Check(m.p.ServerDir))
+		})
+	}
+}
+
 // A change that is kept after a cut remembers the mods it turned off, as one that ends.
 func TestRecoveredChangeKeepsWhatItTurnedOff(t *testing.T) {
 	t.Parallel()

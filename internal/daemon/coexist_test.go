@@ -332,7 +332,7 @@ func TestNoDeadlock(t *testing.T) {
 		c.add(25 * time.Hour) // a backup and a look are due
 		restored := make(chan error, 1)
 		go func() {
-			_, err := r.restore(api.RestoreRequest{Backup: latest, Now: true})
+			_, err := r.restore(api.RestoreRequest{Backup: latest, Now: true, NoBackup: true})
 			restored <- err
 		}()
 		if err := within(t, "the restore", restored); err != nil && !strings.HasPrefix(api.First(err).Key, "daemon.busy_") {

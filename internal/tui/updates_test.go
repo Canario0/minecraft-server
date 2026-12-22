@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -82,8 +83,8 @@ func TestUpdatesTab(t *testing.T) {
 		t.Fatalf("4 opens %v", r.m.screen)
 	}
 	r.shows("Lithium 0.14.0 → 0.15.0", "new dependency: Cloth Config", "Sodium 0.5 → 0.6, turned on again", "loader 0.16.0 → 0.17.0",
-		"game hotfix 26.3.1 (Iris has no version for it yet)", "not on Modrinth: mine.jar", "Last look: 2 h ago",
-		"Waiting to apply them by itself: somebody is playing", "Check now", "Apply…", "Change version…")
+		"Minecraft 26.3.1 is out (1 mod has no version for it yet)", "not on Modrinth: mine.jar", "Last look: 2 h ago",
+		"Waiting to apply them by itself: somebody is playing", "Check now", "Apply…", "Change to 26.3.1…", "Change version…")
 	if r.says("gvQqBUqZ") {
 		t.Errorf("an ID of Modrinth is shown\n%s", r.text())
 	}
@@ -103,7 +104,7 @@ func TestUpdatesTab(t *testing.T) {
 	es := newService()
 	es.updates().u = someUpdates()
 	r = inUpdates(t, es, "es", 80, 24)
-	r.shows("4 Novedades", "5 Ajustes", "Lithium 0.14.0 → 0.15.0", "dependencia nueva: Cloth Config", "Buscar ahora")
+	r.shows("4 Novedades", "5 Ajustes", "Lithium 0.14.0 → 0.15.0", "dependencia nueva: Cloth Config", "ha salido Minecraft 26.3.1 (1 mod aún no tiene versión compatible)", "Buscar ahora", "Cambiar a 26.3.1…")
 }
 
 // A look that fails while the tab is open is shown at once, as one that works is.
@@ -186,7 +187,7 @@ func TestUpdatesWhileBusy(t *testing.T) {
 	s.change(func() {
 		s.st.Operation = &api.Operation{ID: "b", Name: "backup", Ends: r.m.now().Add(10 * time.Minute)}
 	})
-	r.shows("A backup is being made; try again when it ends; it should end around")
+	r.shows("◐ Backing up", "ends about")
 	r.hides("Apply…")
 	if r.says("Change version…") {
 		t.Errorf("it offers to change the version\n%s", r.text())
@@ -194,14 +195,14 @@ func TestUpdatesWhileBusy(t *testing.T) {
 	s.change(func() {
 		s.st.Operation = &api.Operation{ID: "u", Name: "update", Step: api.StepDownloading, Done: 1, Total: 3}
 	})
-	r.shows("Downloading the updates (1 of 3)")
+	r.shows("◐ Updating · downloading 33 %")
 }
 
 func TestUpdatesApply(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	s.updates().u = oneMod()
-	s.updates().plan = func(bool, bool) api.ChangePlan {
+	s.updates().plan = func() api.ChangePlan {
 		return api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Mods: oneMod().Found.Mods, JavaFound: true}
 	}
 	s.waits["update"] = make(chan struct{})
@@ -217,58 +218,39 @@ func TestUpdatesApply(t *testing.T) {
 	r.shows("Updating the server")
 	r.until("the request", func() bool { return len(s.seenUpdates().applied) == 1 })
 	f := s.seenUpdates()
-	if len(f.applied) != 1 || f.applied[0].Game != "" || f.applied[0].DisableMissing || f.applied[0].ID == "" || !slices.Equal(f.plans, []string{"update false false"}) {
+	if len(f.applied) != 1 || f.applied[0].Game != "" || f.applied[0].DisableMissing || f.applied[0].ID == "" || !slices.Equal(f.plans, []string{"update"}) {
 		t.Fatalf("asked %v, applied %+v", f.plans, f.applied)
 	}
 	s.change(func() { close(s.waits["update"]) })
 	r.shows("Done.")
 }
 
-// A hotfix that every mod has is applied with the rest; for one that some lack, the
-// person chooses to wait for them or to turn them off, as in the command line.
+// A hotfix is a change of version: its button opens the same window as the list, which says
+// what it does and asks to type the version. It is no update to apply.
 func TestUpdatesHotfix(t *testing.T) {
 	t.Parallel()
-	missing := []state.Jar{{File: "iris.jar", Name: "Iris", Why: "no_version"}}
-	for _, tt := range []struct {
-		name, choose string
-		missing      []state.Jar
-		plans        []string
-		game         string
-		disable      bool
-		shows        string
-	}{
-		{"all have it", "Apply", nil, []string{"update false false", "update true false"}, "26.3.1", false, "game 26.3 → 26.3.1"},
-		{"wait", "Wait for them", missing, []string{"update false false"}, "", false, "Iris has no version for it yet"},
-		{"turn off", "Apply", missing, []string{"update false false", "update true true"}, "26.3.1", true, "turned off: Iris (no version for the game)"},
-	} {
-		s := newService()
-		s.updates().u = oneMod()
-		s.updates().plan = func(hotfix, disable bool) api.ChangePlan {
-			p := api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Mods: oneMod().Found.Mods, JavaFound: true,
-				Hotfix: &state.Hotfix{Version: "26.3.1", Missing: tt.missing}}
-			if hotfix {
-				p.To = "26.3.1"
-			}
-			if disable {
-				p.Off = tt.missing
-			}
-			return p
-		}
-		r := inUpdates(t, s, "en", 80, 24)
-		r.keys("right", "enter")
-		if tt.missing != nil {
-			r.opened("Some mods have no version for the hotfix")
-			if tt.name == "turn off" {
-				r.press("Turn them off")
-			}
-		}
-		r.opened(tt.shows)
-		r.press(tt.choose)
-		r.until(tt.name+": the request", func() bool { return len(s.seenUpdates().applied) == 1 })
-		f := s.seenUpdates()
-		if got := f.applied[0]; got.Game != tt.game || got.DisableMissing != tt.disable || !slices.Equal(f.plans, tt.plans) {
-			t.Errorf("%s: asked %v, applied %+v", tt.name, f.plans, got)
-		}
+	s := hotfixOnly()
+	s.updates().upgrade = func(version string, unstable bool) api.ChangePlan {
+		return api.ChangePlan{Kind: "upgrade", From: "26.3", To: version, JavaMajor: 25, JavaFound: true, Confirm: version,
+			Off: []state.Jar{{File: "iris.jar", Name: "Iris", Why: "no_version"}}}
+	}
+	r := inUpdates(t, s, "en", 80, 24)
+	r.shows("Minecraft 26.3.1 is out (1 mod has no version for it yet)", "Change version…")
+	if r.says("Apply…") || r.says("up to date") {
+		t.Errorf("a hotfix is offered as an update\n%s", r.text())
+	}
+	r.keys("right")
+	r.focused("Change to 26.3.1…")
+	r.keys("enter")
+	r.opened("Change version", "game 26.3 → 26.3.1", "turned off: Iris (no version for the game)", "Type 26.3.1 to continue:")
+	r.types("26.3.1")
+	r.keys("tab", "right")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("the request", func() bool { return len(s.seenUpdates().upgrades) == 1 })
+	f := s.seenUpdates()
+	if got := f.upgrades[0]; got.Version != "26.3.1" || got.Confirm != "26.3.1" || got.Unstable || len(f.applied) != 0 || !slices.Equal(f.plans, []string{"upgrade 26.3.1 false"}) {
+		t.Errorf("asked %v, upgraded %+v, applied %+v", f.plans, got, f.applied)
 	}
 }
 
@@ -280,7 +262,7 @@ func TestUpdatesMakeRoom(t *testing.T) {
 	old := someBackups(1, backup.Automatic)
 	s.backs().items = slices.Clone(old)
 	s.updates().u = oneMod()
-	s.updates().plan = func(bool, bool) api.ChangePlan {
+	s.updates().plan = func() api.ChangePlan {
 		if len(s.backs().freed) > 0 {
 			return api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Mods: oneMod().Found.Mods, JavaFound: true}
 		}
@@ -390,53 +372,11 @@ func TestUpdatesTabFits(t *testing.T) {
 	}
 }
 
-// hotfixOnly is a service that found only a hotfix: a plan without it has nothing to do,
-// as the service says. missing are the mods that lack it.
-func hotfixOnly(missing []state.Jar) *service {
+// hotfixOnly is a service that found only a hotfix, which a mod lacks.
+func hotfixOnly() *service {
 	s := newService()
-	s.updates().u = api.Updates{Checked: time.Now(), Found: &state.Found{Game: "26.3", Hotfix: &state.Hotfix{Version: "26.3.1", Missing: missing}}}
-	s.updates().plan = func(hotfix, disable bool) api.ChangePlan {
-		p := api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", JavaFound: true, Hotfix: &state.Hotfix{Version: "26.3.1", Missing: missing}}
-		switch {
-		case !hotfix:
-			p.Problems = []i18n.Message{msg("update.nothing")}
-		case disable:
-			p.To, p.Off = "26.3.1", missing
-		default:
-			p.To = "26.3.1"
-		}
-		return p
-	}
+	s.updates().u = api.Updates{Checked: time.Now(), Found: &state.Found{Game: "26.3", Hotfix: someUpdates().Found.Hotfix}}
 	return s
-}
-
-// A hotfix alone is an update too, as on Vanilla, where it is the only kind there is.
-func TestUpdatesHotfixOnly(t *testing.T) {
-	t.Parallel()
-	s := hotfixOnly(nil)
-	r := inUpdates(t, s, "en", 80, 24)
-	r.keys("right", "enter")
-	r.opened("game 26.3 → 26.3.1")
-	r.press("Apply")
-	r.until("the request", func() bool { return len(s.seenUpdates().applied) == 1 })
-	if got := s.seenUpdates().applied[0]; got.Game != "26.3.1" || got.DisableMissing {
-		t.Errorf("applied %+v", got)
-	}
-
-	s = hotfixOnly([]state.Jar{{File: "iris.jar", Name: "Iris", Why: "no_version"}})
-	r = inUpdates(t, s, "en", 80, 24)
-	r.keys("right", "enter")
-	r.opened("Some mods have no version for the hotfix 26.3.1")
-	if labels := r.labels(); slices.Contains(labels, "Wait for them") { // there is nothing else to apply
-		t.Errorf("it offers %q", labels)
-	}
-	r.press("Turn them off")
-	r.opened("turned off: Iris")
-	r.press("Apply")
-	r.until("the request", func() bool { return len(s.seenUpdates().applied) == 1 })
-	if got := s.seenUpdates().applied[0]; got.Game != "26.3.1" || !got.DisableMissing {
-		t.Errorf("applied %+v", got)
-	}
 }
 
 // labels are those of the buttons of the pop-up.
@@ -450,32 +390,28 @@ func (r *rig) labels() (all []string) {
 // Where there is little room, what goes is never the change of the game version.
 func TestUpdatesSayTheGameChangesAt40x10(t *testing.T) {
 	t.Parallel()
-	for _, missing := range [][]state.Jar{nil, {{File: "iris.jar", Name: "Iris", Why: "no_version"}}} {
-		s := hotfixOnly(missing)
-		s.updates().u.Found.Mods = someUpdates().Found.Mods
-		inner := s.updates().plan
-		s.updates().plan = func(hotfix, disable bool) api.ChangePlan {
-			p := inner(hotfix, disable)
-			p.Problems, p.Mods, p.LoaderFrom, p.LoaderTo = nil, someUpdates().Found.Mods, "0.16.0", "0.17.0"
-			return p
-		}
-		r := inUpdates(t, s, "en", 40, 10)
-		r.keys("right", "enter")
-		r.until("the window", func() bool { _, ok := r.m.popup.dialog.(*planning); return !ok })
-		r.shows(map[bool]string{true: "game 26.3 → 26.3.1", false: "hotfix 26.3.1:"}[missing == nil]) // only the window says it
-		r.fits(40, 10)
+	s := hotfixOnly()
+	s.updates().upgrade = func(version string, _ bool) api.ChangePlan {
+		return api.ChangePlan{Kind: "upgrade", From: "26.3", To: version, JavaMajor: 25, JavaFound: true, Confirm: version,
+			Mods: someUpdates().Found.Mods, LoaderFrom: "0.16.0", LoaderTo: "0.17.0"}
 	}
+	r := inUpdates(t, s, "en", 40, 10)
+	r.keys("right", "enter")
+	r.until("the window", func() bool { _, ok := r.m.popup.dialog.(*planning); return !ok })
+	r.shows("game 26.3 → 26.3.1")
+	r.fits(40, 10)
 }
 
 // A plan that comes after its window was closed opens nothing: not over another window.
 func TestALatePlanOpensNothing(t *testing.T) {
 	t.Parallel()
-	s := hotfixOnly(nil)
+	s := newService()
+	s.updates().u = oneMod()
 	r := inUpdates(t, s, "en", 80, 24)
 	r.keys("ctrl+s")
 	r.until("the menu", func() bool { return r.m.popup != nil })
 	menu := r.m.popup.dialog
-	plan, _ := s.UpdatePlan(t.Context(), false, false)
+	plan, _ := s.UpdatePlan(t.Context())
 	r.done(func() { r.send(plannedMsg{p: &planning{change: &gameChange{}}, change: plan}) })
 	if r.m.popup == nil || r.m.popup.dialog != menu || len(s.seenUpdates().plans) != 1 {
 		t.Errorf("the pop-up is %T, plans %v", r.m.popup, s.seenUpdates().plans)
@@ -517,7 +453,7 @@ func TestSummaryShowsUpdates(t *testing.T) {
 	s := newService()
 	s.st.Updates = &api.UpdatesBrief{Mods: 2, Loader: "0.17.0", Hotfix: "26.3.1", Checked: time.Now()}
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("Updates     2 mods, loader 0.17.0, game hotfix 26.3.1")
+	r.shows("Updates     2 mods, loader 0.17.0, Minecraft 26.3.1 is out")
 	s.change(func() { s.st.Updates = &api.UpdatesBrief{Checked: time.Now()} })
 	r.shows("Everything is up to date.")
 	s.change(func() { s.st.Updates = &api.UpdatesBrief{Checked: time.Now(), Failed: true} })
@@ -533,7 +469,7 @@ func TestApplyDialog(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	s.updates().u = oneMod()
-	s.updates().plan = func(bool, bool) api.ChangePlan {
+	s.updates().plan = func() api.ChangePlan {
 		return api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Mods: oneMod().Found.Mods, JavaFound: true}
 	}
 	r := inUpdates(t, s, "en", 80, 24)
@@ -552,38 +488,12 @@ func TestApplyDialog(t *testing.T) {
 	r.hides("Lithium")
 }
 
-// No letter chooses in the question about the hotfix; only the buttons do.
-func TestApplyHotfixChoice(t *testing.T) {
-	t.Parallel()
-	s := newService()
-	s.updates().u = oneMod()
-	s.updates().plan = func(hotfix, disable bool) api.ChangePlan {
-		return api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Mods: oneMod().Found.Mods, JavaFound: true,
-			Hotfix: &state.Hotfix{Version: "26.3.1", Missing: []state.Jar{{File: "iris.jar", Name: "Iris", Why: "no_version"}}}}
-	}
-	r := inUpdates(t, s, "en", 80, 24)
-	r.keys("right", "enter")
-	r.opened("Some mods have no version for the hotfix")
-	for _, c := range "abcdefghijklmnopqrstuvwxyzAWDYN0123456789 " {
-		r.keys(string(c))
-	}
-	r.pass(time.Second)
-	if len(s.seenUpdates().applied) != 0 || r.m.popup == nil {
-		t.Fatalf("a letter chose: applied %+v\n%s", s.seenUpdates().applied, r.plain())
-	}
-	r.keys("enter")
-	r.hides("Some mods have no version for the hotfix")
-	if got := s.seenUpdates().applied; len(got) != 0 {
-		t.Fatalf("Cancel applied %+v", got)
-	}
-}
-
 // Problems in the plan block it with the reason, and nothing is applied.
 func TestApplyBlocked(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	s.updates().u = oneMod()
-	s.updates().plan = func(bool, bool) api.ChangePlan {
+	s.updates().plan = func() api.ChangePlan {
 		return api.ChangePlan{Problems: []i18n.Message{msg("update.no_space", "/srv", "2 GB", "1 GB", "1 GB")}}
 	}
 	r := inUpdates(t, s, "en", 80, 24)
@@ -595,5 +505,66 @@ func TestApplyBlocked(t *testing.T) {
 	r.keys("enter")
 	if got := s.seenUpdates().applied; len(got) != 0 {
 		t.Fatalf("applied %+v", got)
+	}
+}
+
+// When the service would do something else by now, the window of the new plan says so and
+// asks again. If nobody looks, there is a note.
+func TestChangedPlanIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	for _, upgrade := range []bool{false, true} {
+		s := newService()
+		s.updates().u = oneMod()
+		s.updates().plan = func() api.ChangePlan {
+			id := fmt.Sprint("plan", len(s.updates().plans))
+			return api.ChangePlan{ID: id, Kind: "update", From: "26.3", To: "26.3", JavaMajor: 25, JavaFound: true,
+				Mods: []state.ModUpdate{{Name: "Lithium", From: "0.14.0", To: id, Older: true}}}
+		}
+		s.updates().upgrade = func(version string, _ bool) api.ChangePlan {
+			p := s.updates().plan()
+			p.Kind, p.To, p.Confirm = "upgrade", version, version
+			return p
+		}
+		s.fails["update"], s.fails["upgrade"] = api.ErrPlanChanged, api.ErrPlanChanged
+		r := inUpdates(t, s, "en", 80, 24)
+		agree := func() {
+			if upgrade {
+				r.types("26.2")
+				r.keys("tab", "right")
+				r.pass(time.Second)
+				r.keys("enter")
+				return
+			}
+			r.press("Apply")
+		}
+		if upgrade {
+			r.keys("right", "right", "enter")
+			r.opened("Change version", "The server has 26.3")
+			r.press("26.2")
+		} else {
+			r.keys("right", "enter")
+		}
+		r.opened("Lithium 0.14.0 → plan1 (lower number)")
+		if r.says("no longer what was shown") {
+			t.Errorf("the first plan is said to be another\n%s", r.text())
+		}
+		agree()
+		r.until("the second plan", func() bool { return len(s.seenUpdates().plans) == 2 })
+		r.opened("What it would do is no longer what was shown", "Lithium 0.14.0 → plan2")
+		r.fits(80, 24)
+		s.change(func() { delete(s.fails, "update"); delete(s.fails, "upgrade") })
+		agree()
+		r.shows("Done.")
+		f := s.seenUpdates()
+		var plans []string
+		for _, a := range f.applied {
+			plans = append(plans, a.Plan)
+		}
+		for _, a := range f.upgrades {
+			plans = append(plans, a.Plan)
+		}
+		if !slices.Equal(plans, []string{"plan1", "plan2"}) {
+			t.Errorf("agreed to %q", plans)
+		}
 	}
 }

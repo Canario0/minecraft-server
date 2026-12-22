@@ -144,7 +144,7 @@ func (d *daemon) runChanged(s supervisor.Snapshot) {
 		return
 	}
 	if s.Phase == supervisor.Running {
-		if r := d.state.Get().Restore; r != nil && r.Phase == phaseStarting {
+		if r := d.state.Get().Restore; r != nil && (r.Phase == phaseStarting || r.Phase == phaseRan) {
 			d.background(opRestore, d.restored)
 		}
 		if c := d.state.Get().Change; c != nil && c.Phase == changeConfirmed {

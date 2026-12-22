@@ -27,6 +27,7 @@ type place struct {
 	nofocus bool             // nothing there takes the focus: only the text, and leaving
 	harmful bool             // a pop-up whose buttons act on the server: it is red
 	first   string           // the key that the bar names first: the one for the focus, if there is one
+	inside  bool             // the focus has moved from where the pop-up begins
 	reach   func(r *rig)     // from the start
 }
 
@@ -192,10 +193,14 @@ func places(t *testing.T) []place {
 		}},
 		{name: "restore, a version", text: true, first: "Enter", harmful: true, serve: restorable("26.2"), reach: restoreAt("end")},
 		{name: "restore, the same version", first: "Enter", harmful: true, serve: restorable(""), reach: restoreAt()},
+		{name: "restore, the box", first: "Space", harmful: true, inside: true, serve: restorable(""), reach: func(r *rig) {
+			restoreAt("end")(r)
+			r.keys("shift+tab")
+		}},
 		{name: "restore, blocked", first: "Enter", serve: func(s *service) {
 			restorable("26.2")(s)
-			s.wordy().restore.Problems = []i18n.Message{msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))}
-			s.wordy().restore.Free = &api.FreeOffer{IDs: []string{s.backs().items[1].ID}, Bytes: 409 << 20}
+			s.wordy().restore.NoBackup.Problems = []i18n.Message{msg("backup.no_space", "/var/lib/mcsctl/backups", i18n.Size(2<<30), i18n.Size(1<<30), i18n.Size(2<<30))}
+			s.wordy().restore.NoBackup.Free = &api.FreeOffer{IDs: []string{s.backs().items[1].ID}, Bytes: 409 << 20}
 		}, reach: restoreAt("end")},
 		{name: "delete server", text: true, first: "Enter", harmful: true, serve: func(s *service) {
 			s.wordy().remove = api.DeletePlan{Dir: "/var/lib/mcsctl/minecraft", Backups: "/var/lib/mcsctl/backups"}
@@ -305,7 +310,7 @@ func places(t *testing.T) []place {
 func restorable(confirm string) func(s *service) {
 	return func(s *service) {
 		typical(s)
-		s.wordy().restore = api.RestorePlan{Confirm: confirm, Current: &api.Found{}}
+		s.wordy().restore = api.RestorePlan{Confirm: confirm, Current: &api.Found{}, NoBackup: &api.BackupPlan{}}
 	}
 }
 
@@ -337,6 +342,9 @@ func values(r *rig) string {
 	all := fmt.Sprintf("draft %v", s.draft)
 	if p := m.popup; p != nil {
 		all += fmt.Sprintf(" word %q", p.word)
+		if s := p.dialog.sheet(m); s.box() != nil {
+			all += fmt.Sprintf(" box %v", s.box().marked)
+		}
 	}
 	all += fmt.Sprintf(" console %q %q", m.console.input.Value(), m.console.filter.Value())
 	if e := s.edit; e != nil { // what is being written, where it is not what there was
@@ -380,7 +388,11 @@ func TestControlsAreConsistent(t *testing.T) {
 						return r
 					}
 					r := open()
-					here := where(r)
+					place := where
+					if pl.inside { // what may be written takes the focus back to where it began
+						place = values
+					}
+					here := place(r)
 					screen, popup, tabbing := r.m.screen, r.m.popup, r.m.tabbing
 					rows := strings.Split(r.text(), "\n")
 					bar := strings.Join(strings.Fields(rows[len(rows)-1]), " ")
@@ -466,7 +478,7 @@ func TestControlsAreConsistent(t *testing.T) {
 						if sheet.field != nil {
 							begin = onField
 						}
-						if popup.focus != begin || !slices.Contains(harmless, sheet.buttons[0].label) || sheet.buttons[0].danger {
+						if !pl.inside && popup.focus != begin || !slices.Contains(harmless, sheet.buttons[0].label) || sheet.buttons[0].danger {
 							t.Errorf("it begins on %d: %+v", popup.focus, sheet.buttons)
 						}
 						danger := slices.ContainsFunc(sheet.buttons, func(b button) bool { return b.danger })
@@ -569,7 +581,7 @@ func TestControlsAreConsistent(t *testing.T) {
 						t.Errorf("Ctrl+T: the mouse is still %v", mouse)
 					}
 					r.keys("ctrl+t")
-					if got := where(r); got != here {
+					if got := place(r); got != here {
 						t.Errorf("Ctrl+T twice moves it from\n%s\nto\n%s", here, got)
 					}
 
@@ -577,7 +589,7 @@ func TestControlsAreConsistent(t *testing.T) {
 					if popup != nil {
 						r = open()
 						r.keys("ctrl+c")
-						if got := where(r); got != here || r.quit || r.m.leaving {
+						if got := place(r); got != here || r.quit || r.m.leaving {
 							t.Errorf("Ctrl+C in a pop-up: %s", got)
 						}
 					}
@@ -595,7 +607,7 @@ func TestControlsAreConsistent(t *testing.T) {
 								t.Errorf("%q gives something to do", l)
 							}
 						}
-						if got := where(r); got != here {
+						if got := place(r); got != here {
 							t.Errorf("letters move it from\n%s\nto\n%s", here, got)
 						}
 					}
@@ -660,7 +672,8 @@ func TestControlsAreConsistent(t *testing.T) {
 					// A pop-up does not go round: one key too many stays on the last button.
 					if popup != nil {
 						r = open()
-						last, first := len(r.m.popup.dialog.sheet(r.m).buttons)-1, r.m.popup.home()
+						sheet := r.m.popup.dialog.sheet(r.m)
+						last, first := len(sheet.buttons)-1, sheet.stops()[0]
 						for _, tt := range []struct {
 							keys []string
 							want int

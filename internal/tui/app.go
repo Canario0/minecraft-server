@@ -61,7 +61,7 @@ type Backend interface {
 	DeleteServer(context.Context, api.DeleteRequest, func(api.Progress)) error // likewise
 	Updates(context.Context) (api.Updates, error)
 	CheckUpdates(context.Context) (api.Updates, error)
-	UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (api.ChangePlan, error)
+	UpdatePlan(ctx context.Context) (api.ChangePlan, error)
 	ApplyUpdates(context.Context, api.ApplyRequest, func(api.Progress)) error // likewise
 	UpgradePlan(ctx context.Context, version string, unstable bool) (api.ChangePlan, error)
 	Upgrade(context.Context, api.UpgradeRequest, func(api.Progress)) error // likewise
@@ -124,6 +124,7 @@ func (f indexed) WriteString(s string) (int, error) { return f.Write([]byte(s)) 
 type timing struct {
 	poll    time.Duration // between one status and the next
 	busy    time.Duration // the same while something is being done
+	beat    time.Duration // between one turn of the spinner and the next
 	retry   time.Duration // the same while there is no service
 	players time.Duration // between one question about the players and the next: Minecraft logs each one
 	again   time.Duration // the same on coming back to the summary
@@ -183,15 +184,19 @@ type model struct {
 	again    bool // ask for another status as soon as this one comes
 	polls    int  // only the timer of the last one counts
 	looked   int  // the last one that had an answer
+	settled  int  // the first one that knows that what was asked for here has ended
 	players  players
 
 	ops     []operation
 	opCount int
 	asked   map[string]bool // the IDs of the stops and restarts of this interface
 	note    note
-	beating bool // there is a timer for what changes every second
+	beating bool // there is the timer of the spinner
+	turn    int  // how many times it has turned
 
 	popup     *popup
+	hand      hand      // what the person does, while it is being done
+	clicks    clicks    // the last ones, on one place
 	following *progress // the last stop or restart that somebody has looked at here
 	// tabbing is whether the focus is on the tabs, and not on what the tab shows. The
 	// summary has nothing else to have it.
@@ -202,10 +207,10 @@ type model struct {
 	// in the summaryRows that it had the last time.
 	summaryTop, summaryRows int
 	summaryMore             bool // it did not all fit
-	// Enter does not count until this: it is still held down, or it was for a pop-up that
-	// has just closed by itself.
-	released time.Time
-	typingTo time.Time // until when what is written is of what was being written before the Console
+	// Enter does not count until released, nor Space until spaced: it is still held down, or
+	// it was for a pop-up that has just closed by itself.
+	released, spaced time.Time
+	typingTo         time.Time // until when what is written is of what was being written before the Console
 
 	console consoleScreen
 	// ob is the onboarding, while it is shown. wantSetup is for opening it even if there
@@ -228,7 +233,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 		asked: map[string]bool{},
 		ctx:   ctx, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
 		t: timing{
-			poll: 2 * time.Second, busy: 500 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
+			poll: 2 * time.Second, busy: 500 * time.Millisecond, beat: 250 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
 			answer: 700 * time.Millisecond, typing: 300 * time.Millisecond, call: 3 * time.Second, setting: 3 * time.Second, note: 6 * time.Second, leave: 3 * time.Second, batch: 40 * time.Millisecond,
 			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond, relearn: 30 * time.Second,
@@ -263,13 +268,31 @@ type (
 		st  api.Status
 		err error
 	}
-	beatMsg  struct{}
 	leaveMsg struct{} // there is no more time to send what is waiting
 )
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.hand = handOf(msg)
+	defer func() { m.hand = hand{} }()
 	cmd := m.update(msg)
 	return m, tea.Batch(cmd, m.followed(), m.keepPopup(), m.keepSelection(), m.beat())
+}
+
+// hand is what the person does: a key, or something with the mouse. It is empty for what
+// happens by itself.
+type hand struct {
+	key   string
+	mouse bool
+}
+
+func handOf(msg tea.Msg) hand {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		return hand{key: keyOf(msg).String()}
+	case tea.MouseMsg:
+		return hand{mouse: true}
+	}
+	return hand{}
 }
 
 func (m *model) update(msg tea.Msg) tea.Cmd {
@@ -350,6 +373,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.quit()
 	case beatMsg:
 		m.beating = false
+		m.turn++
 	case feedMsg, olderMsg, restartMsg, sentMsg, completionMsg, knownMsg:
 		return m.console.update(m, msg)
 	case settingsMsg, savedMsg, fileMsg, editedMsg, fileSavedMsg:
@@ -359,7 +383,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case updatesMsg, pickedMsg:
 		return m.updates.update(m, msg)
 	case plannedMsg:
-		return msg.p.got(m, msg)
+		msg.p.got(m, msg)
+		return nil
 	case configMsg:
 		if m.ob != nil {
 			m.ob.gotConfig(msg)
@@ -462,16 +487,6 @@ func (m *model) phase() supervisor.Phase {
 // busy reports whether something is being done, by this person or by another.
 func (m *model) busy() bool { return len(m.ops) > 0 || m.online() && m.st.Operation != nil }
 
-// beat keeps the seconds moving while somebody waits for something.
-func (m *model) beat() tea.Cmd {
-	waiting := m.busy() || m.online() && (m.phase() == supervisor.Starting || m.phase() == supervisor.Stopping)
-	if m.beating || !waiting {
-		return nil
-	}
-	m.beating = true
-	return tea.Tick(time.Second, func(time.Time) tea.Msg { return beatMsg{} })
-}
-
 // suspend gives the terminal back to the shell. Without one, as in ssh -t HOST mcsctl,
 // the system does not stop the program, which would wait for ever for the signal to
 // continue. So it sends that signal to itself. If it does stop, so does this, and the
@@ -505,6 +520,13 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if name == "enter" && m.popup == nil && m.now().Before(m.released) {
 		m.release()
 		return nil
+	}
+	if m.popup == nil && m.now().Before(m.spaced) {
+		if name == "space" && !m.writing() {
+			m.releaseSpace()
+			return nil
+		}
+		m.spaced = time.Time{} // another key: it is not held down any more
 	}
 	if m.leaving {
 		return nil
@@ -574,9 +596,27 @@ func (m *model) byKey(a action) tea.Cmd {
 	return m.do(a)
 }
 
-// release is for when Enter has just done something that the next one would not: nobody
-// has asked for a second one until there is a pause.
-func (m *model) release() { m.released = m.now().Add(m.t.answer) }
+// release is for when Enter or Space has just done something that the next one would not:
+// nobody has asked for a second one until there is a pause.
+func (m *model) release() {
+	m.released = m.now().Add(m.t.answer)
+	m.releaseSpace()
+}
+
+// writing is whether what is typed goes to a line that is being written.
+func (m *model) writing() bool {
+	switch m.screen {
+	case console:
+		return !m.tabbing
+	case settingsTab:
+		return m.settings.edit != nil
+	case onboarding:
+		return m.onboardingView() == viewForm && m.ob.focused(m).texts
+	}
+	return false
+}
+
+func (m *model) releaseSpace() { m.spaced = m.now().Add(m.t.answer) }
 
 // escape is what Esc does now, apart from closing a pop-up, and how it is called. It only
 // undoes one step, and never changes the tab or what is being written.
@@ -622,6 +662,7 @@ func (m *model) do(a action) tea.Cmd {
 	if m.screen == onboarding && a >= setupUp && a <= setupPageDn {
 		return m.onboardingAct(a)
 	}
+	m.console.filter.all = false // whatever is done here is not writing in it
 	switch a {
 	case openSummary:
 		return m.leaveFor(summary)
@@ -633,12 +674,12 @@ func (m *model) do(a action) tea.Cmd {
 		return m.leaveFor(updatesTab)
 	case openSettings:
 		return m.enter(settingsTab)
-	case backupUp, backupDown, backupPageUp, backupPageDn, backupHome, backupEnd, backupEnter, backupLeft, backupRight,
+	case backupUp, backupDown, backupPageUp, backupPageDn, backupHome, backupEnd, backupEnter, backupPress, backupLeft, backupRight,
 		backupsZone, backupsBack, leaveBackupButtons:
 		return m.backups.do(m, a)
 	case updatesUp, updatesDown, updatesPageUp, updatesPageDn, updatesLeft, updatesRight, updatesEnter, updatesZone, updatesBack:
 		return m.updates.do(m, a)
-	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting,
+	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting, selectText,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
 		return m.settings.do(m, a)
 	case summaryUp, summaryDown, summaryPageUp, summaryPageDn:
@@ -663,7 +704,7 @@ func (m *model) do(a action) tea.Cmd {
 		m.chosen, m.tabbing = m.screen, m.screen == summary
 	case openMenu:
 		return m.beforeLeaving(func(m *model) tea.Cmd { return m.open(menu{}) })
-	case previousButton, nextButton, pressFocused, closePopup:
+	case previousButton, nextButton, pressFocused, toggleBox, closePopup:
 		return m.popupDo(a)
 	case askStart:
 		if m.online() && !m.alive() {

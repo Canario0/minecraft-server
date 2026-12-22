@@ -357,7 +357,15 @@ func (m *machine) takeOver() (*exec.Cmd, *daemon) {
 	inR.Close()
 	outW.Close()
 	t.Cleanup(func() { java.Process.Kill() })
+	d := m.inherit(supervisor.Running, &handoff.Payload{ChildPID: java.Process.Pid}, map[string]*os.File{fileStdin: inW, fileStdout: outR})
+	m.learnt()
+	return java, d
+}
 
+// inherit opens a service that goes on from one before, with Minecraft in phase and files.
+func (m *machine) inherit(phase supervisor.Phase, payload *handoff.Payload, files map[string]*os.File) *daemon {
+	t := m.t
+	t.Helper()
 	must(t, os.MkdirAll(filepath.Dir(m.p.Socket), 0o755))
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: m.p.Socket, Net: "unix"})
 	must(t, err)
@@ -368,15 +376,15 @@ func (m *machine) takeOver() (*exec.Cmd, *daemon) {
 	lock, err := os.Create(filepath.Join(m.p.StateDir, "lock"))
 	must(t, err)
 	now := time.Now()
+	files[fileLock], files[fileListener] = lock, listener
 	in := &inherited{
-		handover: handover{Format: 1, Version: "1.0.0", Phase: supervisor.Running, Since: now, Started: now, Login: &time.Time{}},
-		payload:  &handoff.Payload{ChildPID: java.Process.Pid},
-		files:    map[string]*os.File{fileLock: lock, fileListener: listener, fileStdin: inW, fileStdout: outR},
+		handover: handover{Format: 1, Version: "1.0.0", Phase: phase, Since: now, Started: now, Login: &time.Time{}},
+		payload:  payload,
+		files:    files,
 	}
 	d, err := open(m.p, "1.2.3", m.o, in)
 	must(t, err)
 	t.Cleanup(func() { d.sup.KillIf(anyRun, nil); d.ops.close(); d.tasks.Wait(); d.listener.Close(); lock.Close() })
 	d.sup.Resume()
-	m.learnt()
-	return java, d
+	return d
 }

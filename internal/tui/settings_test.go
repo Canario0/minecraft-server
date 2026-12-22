@@ -44,7 +44,7 @@ func exampleSettings() *settingsFake {
 	values := map[string]string{
 		"server.memory": "6G", "server.stop_timeout": "1m", "server.warn_players": "10s",
 		"backups.every": "24h", "backups.keep": "3", "backups.warn_players": "30s", "backups.stop_server": "false",
-		"updates.auto_mods": "false", "updates.auto_hotfix": "false", "updates.check_every": "12h", "updates.window": "04:00-06:00", "updates.start_timeout": "30m",
+		"updates.auto_mods": "false", "updates.check_every": "12h", "updates.window": "04:00-06:00", "updates.start_timeout": "30m",
 		"max-players": "20", "white-list": "true", "motd": "El server de Pepe", "difficulty": "easy", "gamemode": "survival",
 		"server-port": "25565", "online-mode": "true", "view-distance": "10", "simulation-distance": "10",
 		"ui.language": "auto", "ui.mouse": "true",
@@ -1473,7 +1473,7 @@ func TestLeavingAsks(t *testing.T) {
 
 // Only Tab and Shift+Tab go to the buttons of the draft and through them: Tab goes to
 // Save, from any setting; then Discard, and nothing after it. Shift+Tab goes back the
-// same way. On the buttons ←→ choose, ↑↓ do nothing, Enter presses one and Esc goes back
+// same way. On the buttons ←→ choose, ↑↓ do nothing, Enter and Space press one and Esc goes back
 // to the setting. Without a draft there are no buttons.
 func TestDraftButtons(t *testing.T) {
 	t.Parallel()
@@ -1509,13 +1509,13 @@ func TestDraftButtons(t *testing.T) {
 		if rows := strings.Split(r.text(), "\n"); !strings.Contains(rows[len(rows)-1], tt.bar) {
 			t.Errorf("%s: the bar on a button\n%s", lang, r.text())
 		}
-		for _, key := range []string{"up", "down", "space", "e", "left"} {
+		for _, key := range []string{"up", "down", "e", "left"} {
 			r.keys(key)
 			at(saveButton, last)
 		}
 		r.keys("right")
 		at(discardButton, last)
-		for _, key := range []string{"up", "down", "space", "right", "tab", "tab"} { // nothing after it
+		for _, key := range []string{"up", "down", "right", "tab", "tab"} { // nothing after it
 			r.keys(key)
 			at(discardButton, last)
 		}
@@ -1857,7 +1857,7 @@ func TestBackupDurationsStep(t *testing.T) {
 		want     string
 	}{
 		{"backups.every", "24h", 1, "48h"}, {"backups.every", "24h", -1, "12h"}, {"backups.every", "1h", -1, "0s"},
-		{"backups.every", "168h", 1, ""}, {"backups.warn_players", "30s", 1, "1m"},
+		{"backups.every", "168h", 1, ""}, {"backups.warn_players", "30s", 1, "1m"}, {"updates.check_every", "30m", 1, "1h"},
 	} {
 		if got := nextDuration(tt.key, tt.now, tt.dir); got != tt.want {
 			t.Errorf("%s %s %d: %q, want %q", tt.key, tt.now, tt.dir, got, tt.want)

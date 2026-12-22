@@ -442,7 +442,7 @@ func (s *service) cancelsMade() []string {
 
 func TestBackupProgressShown(t *testing.T) {
 	t.Parallel()
-	for lang, want := range map[string]string{"en": "Copying 200 MB of 412 MB", "es": "Copiando 200 MB de 412 MB"} {
+	for lang, want := range map[string]string{"en": "◐ Backing up · copying 48 %", "es": "◐ Haciendo un backup · copiando 48 %"} {
 		s := newService()
 		typical(s)
 		s.st.Operation = &api.Operation{ID: "x", Name: "backup", Step: api.StepCopying, Done: 200 << 20, Total: 412 << 20}

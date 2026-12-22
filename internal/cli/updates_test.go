@@ -42,7 +42,7 @@ func TestUpdatesList(t *testing.T) {
 	}
 	for _, w := range []string{
 		"Lithium 0.14.0 → 0.15.0", "new dependency: LuckPerms", "loader 0.20.1 → 0.20.2",
-		"game hotfix 26.3.1 (EasyAuth has no version for it yet)", "not on Modrinth: own.jar",
+		"Minecraft 26.3.1 is out (1 mod has no version for it yet)\n    change to it with: mcsctl upgrade 26.3.1\n", "not on Modrinth: own.jar",
 		"Last look: " + when(madeAt), "Applied by themselves between 04:00-06:00: mods and loader", "Next look: " + when(madeAt.Add(12*time.Hour)),
 	} {
 		if !strings.Contains(out, w) {
@@ -53,8 +53,23 @@ func TestUpdatesList(t *testing.T) {
 		t.Errorf("after the look: %q", out)
 	}
 	t.Setenv("LC_ALL", "es")
-	if _, out, _ = call("updates"); !strings.Contains(out, "revisión del juego 26.3.1 (EasyAuth aún no tiene versión para ella)") || !strings.Contains(out, "no está en Modrinth: own.jar") {
+	if _, out, _ = call("updates"); !strings.Contains(out, "ha salido Minecraft 26.3.1 (1 mod aún no tiene versión compatible)\n    cambia a ella con: mcsctl upgrade 26.3.1\n") || !strings.Contains(out, "no está en Modrinth: own.jar") {
 		t.Errorf("es: %q", out)
+	}
+}
+
+// A hotfix alone is said, and never as if everything were up to date.
+func TestUpdatesListHotfixAlone(t *testing.T) {
+	jar := state.Jar{File: "a.jar", Why: "no_version"}
+	for want, missing := range map[string][]state.Jar{
+		"  Minecraft 26.3.1 is out\n":                                     nil,
+		"  Minecraft 26.3.1 is out (3 mods have no version for it yet)\n": {jar, jar, jar},
+	} {
+		u := api.Updates{Checked: madeAt, Found: &state.Found{Game: "26.3", Hotfix: &state.Hotfix{Version: "26.3.1", Missing: missing}}}
+		serve(t, place(t), &fakeBackend{updates: u})
+		if _, out, _ := call("updates"); !strings.Contains(out, want) || strings.Contains(out, "up to date") || strings.Contains(out, "updates apply") {
+			t.Errorf("no %q in %q", want, out)
+		}
 	}
 }
 
@@ -84,30 +99,16 @@ func TestUpdatesListSaysWhyAndSanitizes(t *testing.T) {
 	}
 }
 
-// planning is a service whose plan has the hotfix, and what lacks it.
-func planning(missing ...state.Jar) *fakeBackend {
-	return &fakeBackend{updatePlan: func(hotfix, disable bool) api.ChangePlan {
-		p := api.ChangePlan{
+// planning is a service whose updates are a mod and the loader.
+func planning() *fakeBackend {
+	return &fakeBackend{updatePlan: func() api.ChangePlan {
+		return api.ChangePlan{
 			Kind: "update", From: "26.3", To: "26.3", Loader: "fabric", LoaderFrom: "0.20.1", LoaderTo: "0.20.2",
 			Mods:    []state.ModUpdate{{Name: "Lithium", From: "0.14.0", To: "0.15.0"}},
-			Hotfix:  &state.Hotfix{Version: "26.3.1", Missing: missing},
 			Players: &api.Players{Online: 2, Max: 20},
 		}
-		if hotfix {
-			p.To = "26.3.1"
-			if len(missing) > 0 && !disable {
-				p.Problems = []i18n.Message{msg("update.hotfix_missing", "EasyAuth")}
-			} else if disable {
-				for _, j := range missing {
-					p.Off = append(p.Off, j)
-				}
-			}
-		}
-		return p
 	}}
 }
-
-var easyAuth = state.Jar{File: "easyauth.jar", Name: "EasyAuth", Why: "no_version"}
 
 func TestUpdatesApplyAsks(t *testing.T) {
 	b := planning()
@@ -116,65 +117,30 @@ func TestUpdatesApplyAsks(t *testing.T) {
 	if code != 1 || len(b.applying) != 0 || !strings.Contains(errOut, "Nothing was updated") {
 		t.Fatalf("%d %q %q %v", code, out, errOut, b.applying)
 	}
-	for _, w := range []string{"Lithium 0.14.0 → 0.15.0", "loader 0.20.1 → 0.20.2", "game 26.3 → 26.3.1", "2 players", "Apply the updates and change the version of the game?"} {
+	for _, w := range []string{"Lithium 0.14.0 → 0.15.0", "loader 0.20.1 → 0.20.2", "2 players", "Apply the updates?"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in %q", w, out)
 		}
 	}
-	if code, out, errOut = typing("y\n", "updates", "apply"); code != 0 || len(b.applying) != 1 || b.applying[0].Game != "26.3.1" || b.applying[0].ID == "" {
+	if code, out, errOut = typing("y\n", "updates", "apply"); code != 0 || len(b.applying) != 1 || b.applying[0].Game != "" || b.applying[0].ID == "" {
 		t.Errorf("%d %q %q %v", code, out, errOut, b.applying)
 	}
 }
 
-func TestUpdatesApplyAsksWaitOrDisable(t *testing.T) {
-	for name, tt := range map[string]struct {
-		answer string
-		code   int
-		want   api.ApplyRequest
-		none   bool
-	}{
-		"wait":    {"w\n", 0, api.ApplyRequest{}, false},
-		"disable": {"d\n", 0, api.ApplyRequest{Game: "26.3.1", DisableMissing: true}, false},
-		"neither": {"\n", 1, api.ApplyRequest{}, true},
-	} {
-		b := planning(easyAuth)
-		serve(t, place(t), b)
-		code, out, errOut := typing(tt.answer, "updates", "apply")
-		if code != tt.code || (len(b.applying) == 0) != tt.none || !strings.Contains(out, "game hotfix 26.3.1 (EasyAuth has no version for it yet)") || !strings.Contains(out, "wait for them (w)") {
-			t.Fatalf("%s: %d %q %q %v", name, code, out, errOut, b.applying)
-		}
-		if !tt.none {
-			got := b.applying[0]
-			if got.Game != tt.want.Game || got.DisableMissing != tt.want.DisableMissing {
-				t.Errorf("%s: %+v", name, got)
-			}
-		}
-	}
-}
-
 func TestUpdatesApplyWithoutTerminal(t *testing.T) {
-	b := planning(easyAuth)
+	b := planning()
 	serve(t, place(t), b)
 	if code, _, errOut := call("updates", "apply"); code != 1 || len(b.applying) != 0 || !strings.Contains(errOut, "--yes") {
 		t.Fatalf("%d %q %v", code, errOut, b.applying)
 	}
-	if code, _, errOut := call("updates", "apply", "--yes"); code != 0 || len(b.applying) != 1 || b.applying[0].Game != "" || b.applying[0].DisableMissing {
-		t.Fatalf("%d %q %v", code, errOut, b.applying)
-	}
-	b.applying = nil
-	if code, _, errOut := call("updates", "apply", "--yes", "--disable-missing", "--now"); code != 0 || len(b.applying) != 1 || b.applying[0].Game != "26.3.1" || !b.applying[0].DisableMissing || !b.applying[0].Now {
-		t.Fatalf("%d %q %v", code, errOut, b.applying)
-	}
-	b = planning() // nothing lacks the hotfix
-	serve(t, place(t), b)
-	if code, _, errOut := call("updates", "apply", "--yes"); code != 0 || len(b.applying) != 1 || b.applying[0].Game != "26.3.1" {
+	if code, _, errOut := call("updates", "apply", "--yes", "--now"); code != 0 || len(b.applying) != 1 || !b.applying[0].Now || b.applying[0].Game != "" || b.applying[0].DisableMissing {
 		t.Fatalf("%d %q %v", code, errOut, b.applying)
 	}
 }
 
 func TestUpdateHasNoVersionFlag(t *testing.T) {
 	place(t)
-	for _, flag := range []string{"--version", "--game", "--confirm"} {
+	for _, flag := range []string{"--version", "--game", "--confirm", "--disable-missing"} {
 		if code, _, errOut := call("updates", "apply", flag, "26.4"); code != 1 || !strings.Contains(errOut, "is not an option") {
 			t.Errorf("%s: %d %q", flag, code, errOut)
 		}
@@ -187,7 +153,7 @@ func TestStatusShowsUpdates(t *testing.T) {
 	b := &fakeBackend{status: func() api.Status { return st }}
 	serve(t, place(t), b)
 	_, out, _ := call("status")
-	if !strings.Contains(out, "Updates") || !strings.Contains(out, "3 mods, loader 0.20.2, game hotfix 26.3.1 (mcsctl updates)") {
+	if !strings.Contains(out, "Updates") || !strings.Contains(out, "3 mods, loader 0.20.2, Minecraft 26.3.1 is out (mcsctl updates)") {
 		t.Errorf("%q", out)
 	}
 	if _, out, _ = call("status", "--json"); !strings.Contains(out, `"updates": {`) || !strings.Contains(out, `"mods": 3`) {
@@ -224,8 +190,8 @@ func TestUpdatesNoSpace(t *testing.T) {
 			full := msg(key, "/srv", "9 GB", "1 GB", "2 GB")
 			if plan {
 				base := b.updatePlan
-				b.updatePlan = func(h, d bool) api.ChangePlan {
-					p := base(h, d)
+				b.updatePlan = func() api.ChangePlan {
+					p := base()
 					p.Problems, p.Free = []i18n.Message{full}, free
 					return p
 				}
@@ -380,5 +346,75 @@ func TestUpgradeNoSpace(t *testing.T) {
 	code, _, errOut := call("upgrade", "26.3", "--confirm", "26.3")
 	if hint := "You can free 3 GB with: mcsctl backup free --upgrade 26.3\n"; code != 1 || !strings.HasSuffix(errOut, hint) || len(b.upgrading) != 0 {
 		t.Errorf("%d %q", code, errOut)
+	}
+}
+
+// If what it would do is not what was shown any more, the new plan is shown and asked for;
+// with nobody to ask, it is an error.
+func TestChangedPlanIsShownAgain(t *testing.T) {
+	b, _ := upgrading()
+	shown := 0
+	id := func() string { shown++; return []string{"first", "second", "third"}[shown-1] }
+	b.updatePlan = func() api.ChangePlan {
+		p := planning().updatePlan()
+		p.ID = id()
+		p.Mods[0].To = p.ID
+		return p
+	}
+	upgradePlan := b.upgradePlan
+	b.upgradePlan = func(version string, unstable bool) api.ChangePlan {
+		p := upgradePlan(version, unstable)
+		p.ID = id()
+		p.Off[0].Name = p.ID
+		return p
+	}
+	b.apply = func(r api.ApplyRequest, _ func(api.Progress)) error {
+		if r.Plan == "first" {
+			return api.ErrPlanChanged
+		}
+		return nil
+	}
+	b.upgrade = func(r api.UpgradeRequest) error { return b.apply(api.ApplyRequest{Plan: r.Plan}, nil) }
+	serve(t, place(t), b)
+	for _, tt := range []struct {
+		typed string
+		args  []string
+	}{{"y\n", []string{"updates", "apply"}}, {"26.4\n", []string{"upgrade", "26.4"}}} {
+		shown, b.applying, b.upgrading = 0, nil, nil
+		code, out, errOut := typing(tt.typed+tt.typed, tt.args...)
+		first, rest, changed := strings.Cut(out, "is no longer what was shown")
+		if code != 0 || shown != 2 || !changed || !strings.Contains(first, "first") || !strings.Contains(rest, "second") {
+			t.Errorf("%q: %d %q %q", tt.args, code, out, errOut)
+		}
+		var ids, plans []string
+		for _, r := range b.applying {
+			ids, plans = append(ids, r.ID), append(plans, r.Plan)
+		}
+		for _, r := range b.upgrading {
+			ids, plans = append(ids, r.ID), append(plans, r.Plan)
+		}
+		if strings.Join(plans, " ") != "first second" || ids[0] == ids[1] {
+			t.Errorf("%q: plans %q of %q", tt.args, plans, ids)
+		}
+	}
+	for _, args := range [][]string{{"updates", "apply", "--yes"}, {"upgrade", "26.4", "--confirm", "26.4"}} {
+		shown = 0
+		if code, _, errOut := typing("", args...); code != 1 || shown != 1 || !strings.Contains(errOut, "nothing was touched") {
+			t.Errorf("%q: %d %q, shown %d", args, code, errOut, shown)
+		}
+	}
+}
+
+func TestOlderNumberIsSaid(t *testing.T) {
+	b := planning()
+	plan := b.updatePlan
+	b.updatePlan = func() api.ChangePlan { p := plan(); p.Mods[0].To, p.Mods[0].Older = "0.13.9", true; return p }
+	serve(t, place(t), b)
+	if _, out, _ := typing("n\n", "updates", "apply"); !strings.Contains(out, "Lithium 0.14.0 → 0.13.9 (lower number)") {
+		t.Errorf("%q", out)
+	}
+	t.Setenv("LC_ALL", "es")
+	if _, out, _ := typing("n\n", "updates", "apply"); !strings.Contains(out, "Lithium 0.14.0 → 0.13.9 (número más bajo)") {
+		t.Errorf("%q", out)
 	}
 }

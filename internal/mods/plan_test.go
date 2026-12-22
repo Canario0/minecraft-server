@@ -75,7 +75,9 @@ func TestBuild(t *testing.T) {
 	disabled := jar("lithium.jar.disabled", "l1")
 
 	reenable := update("lithium.jar.disabled", ver("lith", "v1", day1, "26.2"), ver("lith", "v0", day0, "26.3"), "Lithium")
-	reenable.Reenable = true
+	reenable.Reenable, reenable.Older = true, true
+	lower := update("lithium.jar", v1, ver("lith", "v0", day0, "26.2"), "Lithium")
+	lower.Older = true
 	owner := update("lithium.jar.disabled", v1, v2, "Lithium")
 	owner.Disabled = true
 	dependency := mods.Update{To: perms.Files[0], Project: "perms", Name: "LuckPerms", ToNumber: "p1.0", Version: "p1", Dependency: true}
@@ -114,7 +116,7 @@ func TestBuild(t *testing.T) {
 			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, ver("lith", "v2", day2, "26.4"), "Lithium")}}},
 		{"version change, older for target", mods.Input{Game: "26.2", Jars: []mods.Jar{lith},
 			Installed: map[string]mods.Version{"l1": v1}, Latest: map[string]mods.Version{"l1": ver("lith", "v0", day0, "26.2")}},
-			mods.Plan{Updates: []mods.Update{update("lithium.jar", v1, ver("lith", "v0", day0, "26.2"), "Lithium")}}},
+			mods.Plan{Updates: []mods.Update{lower}}},
 		{"version change, installed already lists target", mods.Input{Game: "26.2",
 			Jars:      []mods.Jar{jar("a.jar", "a1"), lith},
 			Installed: map[string]mods.Version{"l1": ver("lith", "v1", day1, "26.2", "26.3"), "a1": ver("pa", "a1", day1, "26.2", "26.3")},
@@ -370,5 +372,20 @@ func TestBuildCycles(t *testing.T) {
 				t.Errorf("Build = %+v, want updates of %v", got, want)
 			}
 		})
+	}
+}
+
+// A version published later whose number is lower is marked: it may be of an older line.
+func TestOlderNumberIsMarked(t *testing.T) {
+	inst := ver("lith", "v1", day1, "26.3")
+	inst.Number = "2.0.0-beta.1"
+	for number, want := range map[string]bool{"1.9.6": true, "2.0.0": false, "summer": false} {
+		next := ver("lith", "v2", day2, "26.3")
+		next.Number = number
+		p := mods.Build(mods.Input{Game: "26.3", Same: true, Jars: []mods.Jar{jar("lithium.jar", "l1")},
+			Installed: map[string]mods.Version{"l1": inst}, Latest: map[string]mods.Version{"l1": next}})
+		if len(p.Updates) != 1 || p.Updates[0].Older != want {
+			t.Errorf("%s: %+v", number, p.Updates)
+		}
 	}
 }

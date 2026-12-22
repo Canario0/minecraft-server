@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -53,7 +54,7 @@ type downloads struct {
 	broken atomic.Bool
 	// offered are releases that Fabric and Mojang list before 26.3; see offer.
 	offered []string
-	// newLoader adds the loader 0.20.2 to Fabric's list, as the newest.
+	// newLoader adds the loader 0.20.2 to Fabric's list, as the newest, and the build 278 to Paper's.
 	newLoader atomic.Bool
 }
 
@@ -143,6 +144,30 @@ func newDownloads(t *testing.T) *downloads {
 		}
 		w.Write(games[r.PathValue("game")])
 	})
+	paper := map[string][]byte{}
+	for v := range games {
+		for _, b := range []string{"278", "277"} {
+			paper[v+"/"+b] = zipOf(t, "version.json", `{"id": "`+v+`", "java_version": 25, "build": `+b+`}`)
+		}
+	}
+	answer("/v3/projects/paper", func(*http.Request) []byte { return []byte(`{"versions": {"26": ["26.4", "26.3.1", "26.3", "26.2"]}}`) })
+	answer("/v3/projects/paper/versions/{game}", func(*http.Request) []byte {
+		return []byte(`{"version": {"java": {"version": {"minimum": 25}}}}`)
+	})
+	answer("/v3/projects/paper/versions/{game}/builds", func(r *http.Request) []byte {
+		ids := []string{"277"}
+		if d.newLoader.Load() {
+			ids = []string{"278", "277"}
+		}
+		var list []string
+		for _, id := range ids {
+			jar := r.PathValue("game") + "/" + id
+			list = append(list, fmt.Sprintf(`{"id": %s, "channel": "STABLE", "downloads": {"server:default": {"url": "%s/paper/%s", "size": %d, "checksums": {"sha256": "%x"}}}}`,
+				id, srv.URL, jar, len(paper[jar]), sha256.Sum256(paper[jar])))
+		}
+		return []byte("[" + strings.Join(list, ", ") + "]")
+	})
+	answer("/paper/{game}/{build}", func(r *http.Request) []byte { return paper[r.PathValue("game")+"/"+r.PathValue("build")] })
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		d.hits = append(d.hits, r.URL.Path)
@@ -154,7 +179,7 @@ func newDownloads(t *testing.T) *downloads {
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	d.Client = &loader.Client{FabricMeta: srv.URL + "/v2", Piston: srv.URL, Client: fetch.Client{HTTP: srv.Client(), IdleTimeout: 10 * time.Second}}
+	d.Client = &loader.Client{FabricMeta: srv.URL + "/v2", Piston: srv.URL, Fill: srv.URL, Client: fetch.Client{HTTP: srv.Client(), IdleTimeout: 10 * time.Second}}
 	return d
 }
 

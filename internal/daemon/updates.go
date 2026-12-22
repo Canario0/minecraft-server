@@ -36,11 +36,11 @@ func (d *daemon) Updates() (api.Updates, error) {
 	}
 	st, settings := d.state.Get(), d.settings.current()
 	saved, c := st.Updates, settings.Updates
-	u := api.Updates{Found: saved.Found, Checked: saved.Checked, AutoMods: c.AutoMods, AutoHotfix: c.AutoHotfix, Window: c.Window}
+	u := api.Updates{Found: saved.Found, Checked: saved.Checked, AutoMods: c.AutoMods, Window: c.Window}
 	if saved.CheckFailed != nil {
 		u.Problem = saved.CheckFailed.Reason
 	}
-	if saved.Held != nil {
+	if saved.Held != nil && c.AutoMods {
 		u.Held = saved.Held.Reason
 	}
 	if next, on := checkDue(d.o.now(), st, settings); on {
@@ -125,7 +125,7 @@ func (d *daemon) forgetUpdates(update func(*state.State)) error {
 }
 
 // findUpdates finds the newer versions of the mods and of the loader for the game
-// installed, and the hotfix of the game with the mods it would turn off.
+// installed, and the hotfix of the game with the mods it would turn off, only to say it.
 func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
 	m, l, err := d.installed()
 	if err != nil {
@@ -153,19 +153,19 @@ func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
 	if len(jars) == 0 {
 		return found, nil
 	}
-	games := []string{m.GameVersion}
-	if hotfix != "" {
-		games = append(games, hotfix)
-	}
-	ins, err := d.modInputs(ctx, m, jars, games, m.Unstable)
+	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable)
 	if err != nil {
 		return found, err
 	}
 	now := mods.Build(ins[0])
 	found.Mods, found.Unchecked = modUpdates(now), unchecked(ins[0], now.Unchecked)
 	if hotfix != "" {
-		then := mods.Build(ins[1])
-		found.Hotfix.Missing, found.Hotfix.Unchecked = offJars(then.Off), unchecked(ins[1], then.Unchecked)
+		// Without test versions, as the upgrade that is offered.
+		if ins, err = d.modInputs(ctx, m, jars, []string{hotfix}, false); err != nil {
+			return found, err
+		}
+		then := mods.Build(ins[0])
+		found.Hotfix.Missing, found.Hotfix.Unchecked = offJars(then.Off), unchecked(ins[0], then.Unchecked)
 	}
 	return found, nil
 }
@@ -194,6 +194,12 @@ func (d *daemon) addons(l loader.Loader) (jars []mods.Jar, cut bool, err error) 
 	if cut {
 		d.log.Printf("only the first %d jars of %s are looked at", mods.MaxJars, logs.Sanitize(path))
 	}
+	list, active := d.state.Get().Updates.ByChange, d.active()
+	if len(turnedOff(list, active)) < len(list) {
+		if err := d.state.Update(func(s *state.State) { noteActive(s, active) }); err != nil {
+			d.log.Printf("cannot note which mods are on again: %v", err)
+		}
+	}
 	return jars, cut, nil
 }
 
@@ -211,7 +217,7 @@ func modUpdates(p mods.Plan) []state.ModUpdate {
 	var out []state.ModUpdate
 	for _, u := range p.Updates {
 		out = append(out, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: u.FromNumber, To: u.ToNumber,
-			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled})
+			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled, Older: u.Older})
 	}
 	return out
 }

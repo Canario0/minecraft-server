@@ -9,24 +9,25 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// FoundLines say each update found, and whether there is any.
+// FoundLines say each update found, and last the hotfix of the game, and whether there is any.
 func FoundLines(p *i18n.Printer, f *state.Found) ([]string, bool) {
 	var step state.Step
 	if f.Loader != nil {
 		step = *f.Loader
 	}
-	return changeLines(p, f.Mods, step.From, step.To, f.Hotfix, nil, f.Unchecked)
+	lines := changeLines(p, f.Mods, step.From, step.To, nil, f.Unchecked)
+	if f.Hotfix != nil {
+		lines = append(lines, hotfixLine(p, f.Hotfix))
+	}
+	return lines, f.Any() || f.Hotfix != nil
 }
 
 // PlanLines say what a change would do, and what it warns of.
 func PlanLines(p *i18n.Printer, plan api.ChangePlan) (lines, warnings []string) {
-	hotfix := plan.Hotfix
 	if plan.To != plan.From {
 		lines = append(lines, p.T("cli.update_game", plan.From, plan.To))
-		hotfix = nil // it is the change
 	}
-	more, _ := changeLines(p, plan.Mods, plan.LoaderFrom, plan.LoaderTo, hotfix, plan.Off, plan.Unchecked)
-	lines = append(lines, more...)
+	lines = append(lines, changeLines(p, plan.Mods, plan.LoaderFrom, plan.LoaderTo, plan.Off, plan.Unchecked)...)
 	if len(plan.Conflicts) > 0 {
 		warnings = append(warnings, p.T("cli.update_conflicts", strings.Join(plan.Conflicts, ", ")))
 	}
@@ -39,19 +40,14 @@ func PlanLines(p *i18n.Printer, plan api.ChangePlan) (lines, warnings []string) 
 	return lines, warnings
 }
 
-// changeLines say the mods, the loader, the hotfix and the jars that are turned off or
-// stay, and whether anything changes.
-func changeLines(p *i18n.Printer, mods []state.ModUpdate, loaderFrom, loaderTo string, hotfix *state.Hotfix, off, unchecked []state.Jar) ([]string, bool) {
+// changeLines say the mods, the loader and the jars that are turned off or stay.
+func changeLines(p *i18n.Printer, mods []state.ModUpdate, loaderFrom, loaderTo string, off, unchecked []state.Jar) []string {
 	var lines []string
 	for _, m := range mods {
 		lines = append(lines, modLine(p, m))
 	}
-	loader := loaderTo != "" && loaderTo != loaderFrom
-	if loader {
+	if loaderTo != "" && loaderTo != loaderFrom {
 		lines = append(lines, p.T("cli.update_loader", loaderFrom, loaderTo))
-	}
-	if hotfix != nil {
-		lines = append(lines, HotfixLine(p, hotfix))
 	}
 	for _, j := range off {
 		lines = append(lines, p.T("cli.update_off", JarName(j), why(p, j)))
@@ -59,10 +55,18 @@ func changeLines(p *i18n.Printer, mods []state.ModUpdate, loaderFrom, loaderTo s
 	for _, j := range unchecked {
 		lines = append(lines, why(p, j)+": "+j.File)
 	}
-	return lines, len(mods) > 0 || loader || hotfix != nil || len(off) > 0
+	return lines
 }
 
 func modLine(p *i18n.Printer, m state.ModUpdate) string {
+	line := modStep(p, m)
+	if m.Older {
+		return p.T("cli.update_older", line)
+	}
+	return line
+}
+
+func modStep(p *i18n.Printer, m state.ModUpdate) string {
 	name := m.Name
 	if name == "" {
 		name = m.File
@@ -78,25 +82,16 @@ func modLine(p *i18n.Printer, m state.ModUpdate) string {
 	return p.T("cli.update_mod", name, m.From, m.To)
 }
 
-// HotfixLine says the hotfix, and the mods that have no version for it yet.
-func HotfixLine(p *i18n.Printer, h *state.Hotfix) string {
-	switch names := MissingNames(h); len(names) {
+// hotfixLine says that the hotfix is out, and how many mods have no version for it yet.
+func hotfixLine(p *i18n.Printer, h *state.Hotfix) string {
+	switch n := len(h.Missing); n {
 	case 0:
 		return p.T("cli.update_hotfix", h.Version)
 	case 1:
-		return p.T("cli.update_hotfix_missing_one", h.Version, names[0])
+		return p.T("cli.update_hotfix_missing_one", h.Version)
 	default:
-		return p.T("cli.update_hotfix_missing", h.Version, strings.Join(names, ", "))
+		return p.T("cli.update_hotfix_missing", h.Version, strconv.Itoa(n))
 	}
-}
-
-// MissingNames are the mods that have no version for the hotfix yet.
-func MissingNames(h *state.Hotfix) []string {
-	var names []string
-	for _, j := range h.Missing {
-		names = append(names, JarName(j))
-	}
-	return names
 }
 
 // JarName is the name of a jar's mod, or the file if it has none.
@@ -123,13 +118,8 @@ func why(p *i18n.Printer, j state.Jar) string {
 
 // Automatic says what the service applies by itself, or is empty if nothing.
 func Automatic(p *i18n.Printer, u api.Updates) string {
-	switch {
-	case u.AutoMods && u.AutoHotfix:
-		return p.T("cli.updates_auto_both")
-	case u.AutoMods:
+	if u.AutoMods {
 		return p.T("cli.updates_auto_mods")
-	case u.AutoHotfix:
-		return p.T("cli.updates_auto_hotfix")
 	}
 	return ""
 }

@@ -36,6 +36,8 @@ type Info struct {
 	Content       int64     `json:"content"`            // of the files in it
 	Unsteady      []string  `json:"unsteady,omitempty"` // kept changing while copied; at most 100
 	Version       string    `json:"mcsctl"`             // of mcsctl
+	// ByChange are the jars that a change had turned off, and not their owner, without .disabled.
+	ByChange []string `json:"by_change,omitempty"`
 }
 
 // ArchiveManifest is the name of the last entry of an archive: its Info, for whoever opens

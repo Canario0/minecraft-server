@@ -265,24 +265,16 @@ func (c *Client) CheckUpdates(ctx context.Context) (Updates, error) {
 	return u, err
 }
 
-// UpdatePlan is what applying the updates would do, with the hotfix if asked and its
-// missing mods turned off if disableMissing.
-func (c *Client) UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (ChangePlan, error) {
-	v := url.Values{}
-	if hotfix {
-		v.Set("hotfix", "1")
-	}
-	if disableMissing {
-		v.Set("disable_missing", "1")
-	}
+// UpdatePlan is what applying the updates would do.
+func (c *Client) UpdatePlan(ctx context.Context) (ChangePlan, error) {
 	var p ChangePlan
-	err := c.call(ctx, http.MethodGet, "/v1/updates/plan?"+v.Encode(), nil, &p)
+	err := c.call(ctx, http.MethodGet, "/v1/updates/plan", nil, &p)
 	return p, err
 }
 
 // ApplyUpdates goes on in the service if ctx ends. Without room, the *Error may have Free.
 func (c *Client) ApplyUpdates(ctx context.Context, r ApplyRequest, on func(Progress)) error {
-	return c.progress(ctx, "/v1/updates/apply", r, on)
+	return knownError(c.progress(ctx, "/v1/updates/apply", r, on))
 }
 
 // UpgradePlan is what changing the game to version would do.
@@ -298,7 +290,7 @@ func (c *Client) UpgradePlan(ctx context.Context, version string, unstable bool)
 
 // Upgrade goes on in the service if ctx ends. Without room, the *Error may have Free.
 func (c *Client) Upgrade(ctx context.Context, r UpgradeRequest, on func(Progress)) error {
-	return c.progress(ctx, "/v1/upgrade", r, on)
+	return knownError(c.progress(ctx, "/v1/upgrade", r, on))
 }
 
 func (c *Client) RestorePlan(ctx context.Context, id string) (RestorePlan, error) {
@@ -445,7 +437,7 @@ func knownError(err error) error {
 	if len(msgs) != 1 {
 		return err
 	}
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged, ErrPlanChanged} {
 		if First(known).Key == msgs[0].Key {
 			return known
 		}

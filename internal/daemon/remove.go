@@ -75,7 +75,7 @@ func (d *daemon) DeletePlan(ctx context.Context) (api.DeletePlan, error) {
 		return api.DeletePlan{}, err
 	}
 	dir, _ := d.backupsDir()
-	plan := api.DeletePlan{Dir: d.p.ServerDir, Backups: dir, Players: d.playersNow(runOf(d.sup.Snapshot()))}
+	plan := api.DeletePlan{Dir: d.p.ServerDir, Backups: dir, Players: d.playersNow(runOf(d.sup.Snapshot())), Unsaved: d.unsaved()}
 	plan.Problems, plan.Free = blocking(problems)
 	return plan, nil
 }

@@ -175,11 +175,15 @@ func (m *model) logShown() bool { return m.screen == console && len(m.console.lo
 
 // mouseDown is for the left button, like the next two.
 func (m *model) mouseDown(x, y int) tea.Cmd {
+	m.clicked(x, y)
 	if m.popup != nil { // the rest of the screen is as if it was not there
 		page := m.page()
 		z := page.at(x, y)
 		if z.do != none && m.tooSoon() {
 			return m.refuse()
+		}
+		if m.insisting(z) {
+			return m.tooEarly(m.now().Add(m.t.answer))
 		}
 		m.armed = m.arm(z)
 		return nil

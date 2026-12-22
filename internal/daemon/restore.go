@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -30,6 +31,7 @@ const (
 	phaseExtracting = "extracting"
 	phaseSwapping   = "swapping"
 	phaseStarting   = "starting"
+	phaseRan        = "ran" // Minecraft has run: what was set aside is being removed
 )
 
 // errCut ends a restore where options.cut says, as if the service had died there.
@@ -47,15 +49,17 @@ type restoreJob struct {
 	store   backup.Store
 	info    backup.Info
 	content int64 // the most that Extract writes
-	server  bool  // there is one, to stop and back up first
+	server  bool  // there is one, to stop
 	ran     bool  // Minecraft ran, and runs again if the backup is not placed
+	first   bool  // there is a server and it is backed up first, as before says
 	before  backupPlan
 	guard   *roomGuard // of the server disk, while extracting
 }
 
-// planRestore checks everything before anything stops. err means there is no plan;
-// problems block the restore. Only whole reads the archive whole; else the ficha stands for it.
-func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job restoreJob, plan api.RestorePlan, problems []error, err error) {
+// planRestore checks everything but the room, which restoreRoom does, before anything
+// stops. err means there is no plan; problems block the restore. With read the
+// archive is read whole, and read is told how far; else the ficha stands for it.
+func (d *daemon) planRestore(ctx context.Context, id string, read backup.Progress) (job restoreJob, plan api.RestorePlan, problems []error, err error) {
 	dir, folder := d.backupFolder(false)
 	d.noteFolder(dir, folder)
 	if err := d.trustedFolder(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -86,8 +90,8 @@ func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job re
 			plan.Confirm = job.info.GameVersion
 		}
 	}
-	if whole {
-		v, err := backup.Check(ctx, job.store.Path(id), job.info)
+	if read != nil {
+		v, err := backup.Check(ctx, job.store.Path(id), job.info, read)
 		if ctx.Err() != nil {
 			return job, plan, nil, ctx.Err()
 		}
@@ -112,9 +116,6 @@ func (d *daemon) planRestore(ctx context.Context, id string, whole bool) (job re
 			problems = append(problems, err)
 		}
 	} else if err := d.unfinishedDeletion(); err != nil {
-		problems = append(problems, err)
-	}
-	if err := d.restoreRoom(ctx, &job); err != nil {
 		problems = append(problems, err)
 	}
 	return job, plan, problems, nil
@@ -177,29 +178,60 @@ func onDiskOf(dir string, paths ...string) error {
 	return nil
 }
 
-// restoreRoom plans the backup before, and checks the room on the server disk for what is
-// extracted, and for that backup too if both are on one disk. Old backups that would
-// make room are offered, never the one restored.
-func (d *daemon) restoreRoom(ctx context.Context, job *restoreJob) error {
-	need, id := job.content, job.info.ID
-	var offer *backup.Store
-	if job.server {
-		var err error
-		if job.before, err = d.planBackup(ctx, id); err != nil {
+// restoreRoom plans the backup before, if first and there is a server, and checks the room
+// on the server disk for what is extracted, and for that backup too if both are on one
+// disk. Old backups that would make room are offered, never the one restored.
+func (d *daemon) restoreRoom(ctx context.Context, job *restoreJob, first bool) (err error) {
+	job.first = first && job.server
+	if job.first {
+		if job.before, err = d.planBackup(ctx, job.info.ID); err != nil {
 			return err
 		}
-		if sameDisk(job.store.Dir, d.p.ServerDir) {
-			need += job.before.size + backup.Margin
-			offer = &job.store
+	}
+	return d.restoreFits(job)
+}
+
+// restoreFits is restoreRoom once the backup before is planned.
+func (d *daemon) restoreFits(job *restoreJob) (err error) {
+	need := job.content
+	var offer *backup.Store
+	if sameDisk(job.store.Dir, d.p.ServerDir) {
+		offer = &job.store
+		if job.first {
+			need += job.before.archive + backup.Margin
 		}
 	}
-	var err error
-	job.guard, err = d.room("backup.no_space_restore", d.p.ServerDir, need, offer, id)
+	job.guard, err = d.room("backup.no_space_restore", d.p.ServerDir, need, offer, job.info.ID)
 	return err
 }
 
+// fitsAfter checks that size bytes still fit on the server disk after the backup that p
+// planned, which may be larger than its estimate. p then says what another try needs.
+func (d *daemon) fitsAfter(p *backupPlan, made backup.Info, key string, size int64) error {
+	if !sameDisk(p.store.Dir, d.p.ServerDir) {
+		return nil
+	}
+	p.content = made.Content
+	p.archive, p.from = p.store.ArchiveSize(made.Content)
+	_, err := d.room(key, d.p.ServerDir, size, nil)
+	return err
+}
+
+// stays is err, which also says that the backup made is not deleted.
+func stays(made backup.Info, err error) error {
+	e := &api.Error{Code: http.StatusConflict, Msgs: append(slices.Clone(api.Messages(err)), i18n.Message{Key: "backup.stays", Args: []string{made.ID}})}
+	if low, ok := errors.AsType[*api.Error](err); ok {
+		e.Free = low.Free
+	}
+	return e
+}
+
+// sameDisk reports whether a and b are on one disk; a may not be there yet.
 func sameDisk(a, b string) bool {
 	x, err := identify(a)
+	if errors.Is(err, fs.ErrNotExist) {
+		x, err = identify(filepath.Dir(a))
+	}
 	if err != nil {
 		return false
 	}
@@ -208,12 +240,23 @@ func sameDisk(a, b string) bool {
 }
 
 func (d *daemon) RestorePlan(ctx context.Context, id string) (api.RestorePlan, error) {
-	_, plan, problems, err := d.planRestore(ctx, id, false)
+	job, plan, problems, err := d.planRestore(ctx, id, nil)
 	if err != nil {
 		return api.RestorePlan{}, err
 	}
 	plan.Players = d.playersNow(runOf(d.sup.Snapshot()))
-	plan.Problems, plan.Free = blocking(problems)
+	plan.Unsaved = d.unsaved()
+	check := func(first bool) (msgs []i18n.Message, free *api.FreeOffer) {
+		if err := d.restoreRoom(ctx, &job, first); err != nil {
+			return blocking(append(slices.Clip(problems), err))
+		}
+		return blocking(problems)
+	}
+	plan.Problems, plan.Free = check(true)
+	if job.server {
+		plan.NoBackup = &api.BackupPlan{}
+		plan.NoBackup.Problems, plan.NoBackup.Free = check(false)
+	}
 	return plan, nil
 }
 
@@ -235,7 +278,10 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 		return err
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, true)
+	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, d.checking(op))
+	if err == nil && len(problems) == 0 {
+		err = d.restoreRoom(op.ctx, &job, !r.NoBackup)
+	}
 	if err == nil && len(problems) == 0 && plan.Confirm != "" && r.Confirm != plan.Confirm { // the game version never changes by itself
 		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
 	}
@@ -284,16 +330,19 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 		return api.Progress{}, errCut
 	}
 	var before backup.Info
-	if job.server {
+	if job.first {
 		if before, err = d.copyBackup(op, job.before, backup.BeforeRestore, user, emit); err != nil {
 			return d.relaunch(op, running, err)
+		}
+		if err := d.fitsAfter(&job.before, before, "backup.no_space_restore", job.content); err != nil {
+			return d.relaunch(op, running, stays(before, cmp.Or(d.restoreFits(&job), err)))
 		}
 	}
 	if d.cut("backed-up") {
 		return api.Progress{}, errCut
 	}
 	job.ran = running
-	return d.putBack(op, job, state.Restore{Backup: id, Before: before.ID, User: user, At: d.o.now()}, emit)
+	return d.putBack(op, job, state.Restore{Backup: id, Before: before.ID, Unsaved: job.server && !job.first, User: user, At: d.o.now()}, emit)
 }
 
 // putBack extracts the backup of job and puts it in place of the server, which must be
@@ -303,9 +352,9 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	step := func(key string) { emit(api.Progress{Step: i18n.Message{Key: key}}) }
 	id := job.info.ID
 	again := func(err error) (api.Progress, error) { return d.relaunch(op, job.ran, err) }
-	r.Phase = phaseExtracting
-	if prev := d.state.Get().Restore; prev != nil && prev.Phase == phaseStarting {
-		r.Kept, prev.Kept = prev, nil
+	r.Phase, r.ByChange = phaseExtracting, job.info.ByChange
+	if prev := d.state.Get().Restore; prev != nil && (prev.Phase == phaseStarting || prev.Phase == phaseRan) {
+		r.Kept = prev
 	}
 	undo := func(err error) (api.Progress, error) {
 		if e := d.dropRestore(r); e != nil {
@@ -319,7 +368,11 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	d.ops.progress(op, api.StepExtracting, 0, job.content)
 	step("daemon.restore.extracting")
 	err := backup.ExtractWith(op.ctx, job.store.Path(id), d.extracted(id), job.content,
-		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) }, d.extractWrap(job.guard))
+		func(done, total int64) { d.ops.progress(op, api.StepExtracting, done, total) },
+		backup.Disk{Wrap: d.extractWrap(job.guard), Sync: d.o.syncTree, Syncing: func() {
+			d.ops.progress(op, api.StepSyncing, 0, 0)
+			step("daemon.restore.syncing")
+		}})
 	if errors.Is(err, errCut) {
 		return api.Progress{}, err
 	}
@@ -355,13 +408,14 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	if err := d.placed(r); err != nil {
 		return api.Progress{}, err
 	}
+	d.lookForKept()
 	if d.cut("starting") {
 		return api.Progress{}, errCut
 	}
 	step("daemon.restore.starting")
 	if err := d.launch(op, true, failed); err != nil {
-		if r.Before != "" { // it does not go back by itself
-			emit(api.Progress{Warning: d.keptOld(r)})
+		for _, kept := range d.keptOld(&r) { // it does not go back by itself
+			emit(api.Progress{Warning: kept})
 		}
 		return api.Progress{}, err
 	}
@@ -600,8 +654,10 @@ func (d *daemon) placed(r state.Restore) error {
 	// server.properties stands as it is. So is a change that failed, or that
 	// could not be noted when it started.
 	var undone *state.Change
+	active := d.active()
 	err := d.forgetUpdates(func(s *state.State) {
 		s.Restore, s.Launched, s.Requested = &r, nil, nil
+		s.Updates.ByChange = turnedOff(r.ByChange, active)
 		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
 		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting) {
 			undone, s.Change = c, nil
@@ -621,12 +677,18 @@ func (d *daemon) placed(r state.Restore) error {
 }
 
 // restored removes what restores set aside, once the restored Minecraft runs, and then
-// old backups, never the one restored.
+// old backups, never the one restored; none if no backup took their place. That it ran is
+// noted first: what is half removed is never taken for a server that is kept.
 func (d *daemon) restored() {
 	d.restoreMu.Lock()
 	defer d.restoreMu.Unlock()
 	r := d.state.Get().Restore
-	if r == nil || r.Phase != phaseStarting {
+	if r == nil || r.Phase != phaseStarting && r.Phase != phaseRan {
+		return
+	}
+	r.Phase = phaseRan
+	if err := d.saveRestore(r); err != nil { // also if it says so already: it may not be synced
+		d.log.Printf("cannot remove what the restore of %s set aside: %s", r.Backup, english(err))
 		return
 	}
 	left, err := filepath.Glob(filepath.Join(d.restoreWork(), "restore-*"))
@@ -642,7 +704,9 @@ func (d *daemon) restored() {
 		d.log.Printf("cannot remove what the restore of %s set aside: %v", r.Backup, err)
 		return
 	}
-	d.prune(r.Backup)
+	if !r.Unsaved {
+		d.prune(r.Backup)
+	}
 }
 
 // finishRestore finishes or undoes a restore that the service did not end, before
@@ -681,6 +745,15 @@ func (d *daemon) finishRestore() {
 	if err != nil {
 		d.log.Printf("cannot finish the restore of %s: %s", r.Backup, english(err))
 	}
+	d.finishRemoval()
+}
+
+// finishRemoval goes on with a removal of what a restore set aside that the service did
+// not end.
+func (d *daemon) finishRemoval() {
+	if r := d.state.Get().Restore; r != nil && r.Phase == phaseRan {
+		d.background(opRestore, d.restored)
+	}
 }
 
 // restoreWarnings say what a restore left, unless one is in progress.
@@ -695,12 +768,87 @@ func (d *daemon) restoreWarnings(snap supervisor.Snapshot) []i18n.Message {
 			return []i18n.Message{{Key: "backup.restore_unfinished_why", Args: []string{i18n.Embed(api.Messages(*why)...)}}}
 		}
 		return []i18n.Message{{Key: "backup.restore_unfinished"}}
-	case r.Phase == phaseStarting && r.Before != "" && snap.Phase != supervisor.Running:
-		return []i18n.Message{d.keptOld(*r)}
+	case r.Phase == phaseStarting && snap.Phase != supervisor.Running:
+		return d.keptOld(r)
 	}
 	return nil
 }
 
-func (d *daemon) keptOld(r state.Restore) i18n.Message {
-	return i18n.Message{Key: "backup.restore_kept_old", Args: []string{d.setAsideDir(r.Backup), r.Before}}
+// keptOld says where the server that r replaced is, and those that earlier restores did
+// while none has run.
+func (d *daemon) keptOld(r *state.Restore) (msgs []i18n.Message) {
+	for _, k := range d.keptBy(r) {
+		switch {
+		case k.backup == "":
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unsaved", Args: []string{k.dir}})
+		case !k.there:
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unchecked", Args: []string{k.dir, k.backup}})
+		default:
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_old", Args: []string{k.dir, k.backup}})
+		}
+	}
+	return msgs
+}
+
+// unsaved are the servers set aside that no backup that can be read has.
+func (d *daemon) unsaved() (all []api.SetAside) {
+	d.lookForKept()
+	for _, k := range d.keptBy(d.state.Get().Restore) {
+		if !k.there {
+			all = append(all, api.SetAside{Dir: k.dir, At: k.at})
+		}
+	}
+	return all
+}
+
+// keptServer is a server set aside, with what is known now of its backup.
+type keptServer struct {
+	dir    string
+	at     time.Time
+	backup string // empty if none was made or it is gone
+	there  bool   // the backup was seen at the last look
+}
+
+// keptBy are the servers that r and the restores before it replaced and keep, until one
+// that ran. Each folder is of the newest that used it: it was moved away before.
+func (d *daemon) keptBy(r *state.Restore) (all []keptServer) {
+	var backups map[string]bool
+	if last := d.keptBackups.Load(); last != nil {
+		backups = *last
+	}
+	seen := map[string]bool{}
+	for ; r != nil && r.Phase != phaseRan; r = r.Kept {
+		k := keptServer{dir: d.setAsideDir(r.Backup), at: r.At, backup: r.Before}
+		there, known := backups[r.Before]
+		if k.there = there; known && !there {
+			k.backup = ""
+		}
+		_, err := os.Lstat(k.dir)
+		if !seen[r.Backup] && (there || (r.Unsaved || r.Before != "") && err == nil) {
+			all = append(all, k)
+		}
+		seen[r.Backup] = true
+	}
+	return all
+}
+
+// lookForKept looks for the backups of the servers set aside: true if there, false if gone,
+// and nothing if that cannot be told. Status only reads it, as backupsSeen.
+func (d *daemon) lookForKept() {
+	d.keptMu.Lock()
+	defer d.keptMu.Unlock()
+	found := map[string]bool{}
+	dir, folder := d.backupFolder(false)
+	for r := d.state.Get().Restore; r != nil; r = r.Kept {
+		if r.Before == "" {
+			continue
+		}
+		_, err := d.store(dir).Get(r.Before)
+		if err == nil {
+			found[r.Before] = true
+		} else if e, ok := errors.AsType[*backup.Error](err); ok && e.Msg.Key == "backup.not_found" && folder == nil {
+			found[r.Before] = false
+		}
+	}
+	d.keptBackups.Store(&found)
 }

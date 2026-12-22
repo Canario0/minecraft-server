@@ -27,7 +27,6 @@ warn_players = "10s"
 
 [updates]
 auto_mods = false      # by themselves
-auto_hotfix = false
 check_every = "12h"
 window = "04:00-06:00" # local time
 start_timeout = "30m"
@@ -628,7 +627,7 @@ func setKnown(path string, base Revision, key, value string) error {
 
 func TestUpdatesDefaults(t *testing.T) {
 	u := Default().Updates
-	if u.AutoMods || u.AutoHotfix || u.CheckEvery != 12*time.Hour || u.Window != "04:00-06:00" || u.StartTimeout != 30*time.Minute {
+	if u.AutoMods || u.CheckEvery != 12*time.Hour || u.Window != "04:00-06:00" || u.StartTimeout != 30*time.Minute {
 		t.Errorf("%+v", u)
 	}
 	text := render(Default())
@@ -656,14 +655,16 @@ func TestUpdatesDefaults(t *testing.T) {
 			t.Errorf("no comment above %q", line)
 		}
 	}
-	if keys != 5 {
+	if keys != 4 {
 		t.Errorf("%d keys in:\n%s", keys, text)
 	}
 }
 
 func TestUpdatesLimits(t *testing.T) {
 	for _, tt := range []struct{ key, value, problem string }{
-		{"updates.check_every", "30m", "config.too_short"},
+		{"updates.check_every", "59s", "config.too_short"},
+		{"updates.check_every", "-1h", "config.too_short"},
+		{"updates.check_every", "1m", ""}, // see TestShortCheckEvery
 		{"updates.check_every", "0s", ""},
 		{"updates.check_every", "1h", ""},
 		{"updates.start_timeout", "30s", "config.too_short"},
@@ -681,7 +682,7 @@ func TestUpdatesLimits(t *testing.T) {
 			t.Errorf("%s=%s: %v", tt.key, tt.value, err)
 		}
 	}
-	_, _, err := parse([]byte("[updates]\ncheck_every = \"30m\"\n"))
+	_, _, err := parse([]byte("[updates]\ncheck_every = \"30s\"\n"))
 	var pe *ProblemError
 	if !errors.As(err, &pe) || pe.Msg.Args[1] != "1h" {
 		t.Errorf("%v", err)
@@ -689,6 +690,22 @@ func TestUpdatesLimits(t *testing.T) {
 	_, _, err = parse([]byte("[updates]\nstart_timeout = \"30s\"\n"))
 	if !errors.As(err, &pe) || pe.Msg.Args[1] != "1m" {
 		t.Errorf("%v", err)
+	}
+}
+
+// The owner's file may have it: whatever its value, it is no setting any more.
+func TestAutoHotfixIsRetired(t *testing.T) {
+	for _, v := range []string{"true", "false"} {
+		c, ignored, err := parse([]byte("[updates]\nauto_hotfix = " + v + "\nauto_mods = true\n"))
+		if err != nil || !c.Updates.AutoMods || !slices.Equal(ignored, []string{"updates.auto_hotfix"}) {
+			t.Errorf("%s: %+v, ignored %q, %v", v, c.Updates, ignored, err)
+		}
+	}
+	if got := Retired["updates.auto_hotfix"]; got != "mcsctl upgrade VERSION" {
+		t.Errorf("now %q", got)
+	}
+	if text := render(Default()); strings.Contains(text, "hotfix") {
+		t.Errorf("a new file has it:\n%s", text)
 	}
 }
 
@@ -703,6 +720,87 @@ func TestOldUpdatesKeysStillLoad(t *testing.T) {
 	for _, k := range ignored {
 		if Retired[k] != "updates.auto_mods" {
 			t.Errorf("%s: %q", k, Retired[k])
+		}
+	}
+}
+
+// A file from before may look for updates more often than now: it loads, with the minimum,
+// but nobody can write such a value now.
+func TestShortCheckEvery(t *testing.T) {
+	const old = "[backups]\nkeep = 10\n[updates]\ncheck_every = \"30m\" # mine\n"
+	p := write(t, old)
+	c, rev, err := Load(p)
+	if err != nil || c.Updates.CheckEvery != time.Hour || c.Backups.Keep != 10 || c.Short() != 30*time.Minute {
+		t.Fatalf("%+v, short %s, %v", c, c.Short(), err)
+	}
+	if s := Open(p, ""); s.Problem() != nil || s.Current() != c {
+		t.Errorf("%+v, %v", s.Current(), s.Problem())
+	}
+	for _, every := range []string{"0s", "1h"} {
+		if c, _, err := parse([]byte("[updates]\ncheck_every = \"" + every + "\"\n")); err != nil || c.Short() != 0 {
+			t.Errorf("%s: short %s, %v", every, c.Short(), err)
+		}
+	}
+	tooShort := func(what string, err error) {
+		t.Helper()
+		if pe := (*ProblemError)(nil); !errors.As(err, &pe) || pe.Msg.Key != "config.too_short" {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	tooShort("check", Check("updates.check_every", "30m"))
+	for _, every := range []string{"20m", "30m"} {
+		_, err := Prepare(p, rev, map[string]string{"updates.check_every": every})
+		tooShort("set to "+every, err)
+	}
+	tooShort("edited", Replace(p, rev, []byte(strings.Replace(old, "30m", "20m", 1))))
+	if data, _ := os.ReadFile(p); string(data) != old {
+		t.Fatalf("written:\n%s", data)
+	}
+	// Anything else in the file can still be changed.
+	if w, err := Prepare(p, rev, map[string]string{"backups.keep": "5"}); err != nil || !strings.Contains(string(w.Data), "30m") {
+		t.Errorf("%s, %v", w.Data, err)
+	}
+	if err := Replace(p, rev, []byte(strings.Replace(old, "10", "5", 1))); err != nil {
+		t.Error(err)
+	}
+	rev = revisionOf(t, p)
+	if _, err := Prepare(p, rev, map[string]string{"updates.check_every": "2h"}); err != nil {
+		t.Error(err)
+	}
+}
+
+// The defaults are in use instead of the owner's settings only when these cannot be read.
+func TestDefaulted(t *testing.T) {
+	const good, bad = "[backups]\nkeep = 10\n", "[backups]\nkeep = \"x\"\n"
+	for _, tt := range []struct {
+		name, file, last string // "" is no file
+		want             bool
+	}{
+		{"valid", good, "", false},
+		{"invalid", bad, "", true},
+		{"invalid, both", bad, bad, true},
+		{"invalid, with the last valid one", bad, good, false},
+		{"none", "", "", false},
+		{"none, and an unusable copy", "", bad, true},
+	} {
+		dir := t.TempDir()
+		p, last := filepath.Join(dir, "config.toml"), filepath.Join(dir, "last.toml")
+		for path, text := range map[string]string{p: tt.file, last: tt.last} {
+			if text != "" {
+				if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		s := Open(p, last)
+		if s.Defaulted() != tt.want {
+			t.Errorf("%s: %v", tt.name, s.Defaulted())
+		}
+		if err := os.WriteFile(p, []byte(good), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if s.Reload(); s.Defaulted() {
+			t.Errorf("%s: also with a valid file", tt.name)
 		}
 	}
 }
