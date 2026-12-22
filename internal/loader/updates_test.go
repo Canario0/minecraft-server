@@ -133,6 +133,20 @@ func TestPaperLoaderUpdate(t *testing.T) {
 	}
 }
 
+// A server with a test build gets newer ones, and another one is not offered them.
+func TestLoaderUpdateKeepsTheChannel(t *testing.T) {
+	f := newFake(t)
+	f.serveBuilds(121, "BETA", 118, "BETA")
+	c, l := loaderOf(t, f, "paper")
+	m := instance.Manifest{Loader: "paper", GameVersion: "26.3", LoaderVersion: "118", Unstable: true}
+	if r, ok, err := c.LoaderUpdate(t.Context(), l, m); err != nil || !ok || r.Build != "121" {
+		t.Errorf("%+v %v %v", r, ok, err)
+	}
+	m.Unstable = false
+	_, _, err := c.LoaderUpdate(t.Context(), l, m)
+	wantKey(t, err, "paper.only_beta")
+}
+
 func TestVanillaHasNoLoaderUpdate(t *testing.T) {
 	f := newFake(t)
 	c, l := loaderOf(t, f, "vanilla")
@@ -155,6 +169,7 @@ func TestHotfix(t *testing.T) {
 		{"26.3", []string{"26.3-rc-1", "26.3.1a"}, ""},
 		{"1.21", []string{"1.21.11", "1.21.9"}, "1.21.11"},
 		{"26.3-rc-1", []string{"26.3.1"}, ""},
+		{"26.3", []string{"27.3.4", "26.4.5", "26.3.1.9", "26", "", "26.3.-1"}, ""},
 	} {
 		got, ok := Hotfix(tt.game, tt.offered)
 		if got != tt.want || ok != (tt.want != "") {
@@ -170,6 +185,7 @@ func TestOlder(t *testing.T) {
 		want         bool
 	}{
 		{"26.3", "26.2", true}, {"26.3", "26.4", false}, {"26.3", "26.3", false},
+		{"26.4", "26.2", true},
 		{"26.1", "26.2", false}, // installed not listed
 		{"26.3", "26.0", false}, // target not listed
 	} {
