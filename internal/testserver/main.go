@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Command testserver stands in for java in the tests: it prints what a real
 // Minecraft server prints and fails in the same ways. It ignores its arguments,
 // works in the current directory and is controlled with environment variables:

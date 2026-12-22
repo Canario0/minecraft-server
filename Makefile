@@ -3,7 +3,7 @@ GO_IMAGE := golang:1.27
 GORELEASER := github.com/goreleaser/goreleaser/v2@v2.20.6
 DEBIAN_IMAGE := debian:13
 
-.PHONY: build vet test test-linux e2e e2e-package slowest deb deb-check
+.PHONY: build vet test test-linux e2e e2e-package slowest deb deb-check release
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o mcsctl ./cmd/mcsctl
@@ -58,6 +58,10 @@ e2e-package:
 # in CI.
 deb:
 	GOTOOLCHAIN=auto go run $(GORELEASER) release --snapshot --clean --skip=publish
+
+# The release of the tag of this commit, on GitHub. The workflow Release runs it.
+release:
+	GOTOOLCHAIN=auto go run $(GORELEASER) release --clean
 
 # What the install and remove scripts do, in a Debian without systemd. They print their
 # texts with mcsctl, built here for the machine that runs the containers.

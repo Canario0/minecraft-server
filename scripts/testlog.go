@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //go:build ignore
 
 // Testlog reads go test -json and prints what go test -v would, a package at a time: the

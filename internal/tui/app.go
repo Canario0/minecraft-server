@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package tui is the interface that mcsctl shows in a terminal. It only talks to the
 // service, so closing it changes nothing.
 package tui

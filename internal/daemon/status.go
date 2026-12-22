@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package daemon
 
 import (
@@ -153,12 +155,15 @@ func configFix(path string, problem *config.ProblemError) []i18n.Message {
 	// Either the file cannot be read or one of its folders cannot be entered: the
 	// first one in which nothing can be found.
 	user := userName(os.Getuid())
-	target, permission := path, "a+r"
+	target, permission := path, ""
 	for {
 		if _, err := os.Stat(target); !errors.Is(err, os.ErrPermission) {
 			break
 		}
 		target, permission = filepath.Dir(target), "a+rx" // r to follow its changes
+	}
+	if target == path { // others can replace it, so no command of root may follow it
+		return say("daemon.config_owner", user, path, shellQuote(target))
 	}
 	return say("daemon.config_access", user, path, permission, shellQuote(target))
 }

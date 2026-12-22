@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package mods knows the jars of mods and plugins in the folders of the server.
 package mods
 
@@ -8,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"iter"
@@ -487,7 +490,7 @@ func plugin(z *zip.Reader, data []byte) (Meta, error) {
 		Provides      yaml.Node
 		Depend        []string
 	}
-	if err := yaml.Unmarshal(data, &p); err != nil {
+	if err := decodeYAML(data, &p); err != nil {
 		return Meta{}, err
 	}
 	underscore(p.Depend)
@@ -497,11 +500,54 @@ func plugin(z *zip.Reader, data []byte) (Meta, error) {
 	return m, nil
 }
 
+// maxKeys is the most keys that one level of a descriptor has. The library compares each
+// with all the others, and keeps a text for each pair that is the same.
+const maxKeys = 2000
+
+func decodeYAML(data []byte, to any) error {
+	var n yaml.Node
+	if err := yaml.Unmarshal(data, &n); err != nil {
+		return err
+	}
+	if n.Kind == 0 { // it is empty
+		return nil
+	}
+	if err := checkKeys(&n); err != nil {
+		return err
+	}
+	return n.Decode(to)
+}
+
+// checkKeys refuses the mappings of n with a repeated key or too many.
+func checkKeys(n *yaml.Node) error {
+	if n.Kind == yaml.MappingNode {
+		seen := make(map[string]bool, min(len(n.Content)/2, maxKeys))
+		for i := 0; i < len(n.Content); i += 2 {
+			k := n.Content[i]
+			if k.Kind == yaml.ScalarNode && seen[k.Value] || i/2 >= maxKeys {
+				return fmt.Errorf("line %d: a repeated key, or too many", k.Line)
+			}
+			seen[k.Value] = true
+		}
+	}
+	for _, c := range n.Content {
+		if err := checkKeys(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // underscore changes the spaces of ids as Bukkit does with those of a plugin.yml; a
 // paper-plugin.yml cannot have them.
+// The aliases of YAML make a list of many long ids from a small file, all of them one
+// text until each is changed: a list that clipped drops stays as it is.
 func underscore(ids []string) {
+	if len(ids) > maxIDs {
+		return
+	}
 	for i, id := range ids {
-		ids[i] = strings.ReplaceAll(id, " ", "_")
+		ids[i] = strings.ReplaceAll(i18n.Clip(id, MaxText), " ", "_")
 	}
 }
 
@@ -516,7 +562,7 @@ func paperPlugin(z *zip.Reader, data []byte) (Meta, error) {
 			Server map[string]struct{ Required *bool }
 		}
 	}
-	if err := yaml.Unmarshal(data, &p); err != nil {
+	if err := decodeYAML(data, &p); err != nil {
 		return Meta{}, err
 	}
 	maps.DeleteFunc(p.Dependencies.Server, func(_ string, d struct{ Required *bool }) bool {

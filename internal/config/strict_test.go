@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package config
 
 import (
@@ -72,13 +74,17 @@ func TestCreateValidates(t *testing.T) {
 
 func TestSetQuotesStrings(t *testing.T) {
 	p := write(t, fullExample)
-	dir := "/srv/\"odd\" \\dir/é\x01"
+	dir := "/srv/\"odd\" \\dir/é"
 	if err := set(p, revisionOf(t, p), "backups.dir", dir); err != nil {
 		t.Fatal(err)
 	}
 	c, _, err := Load(p)
 	if err != nil || c.Backups.Dir != dir {
 		t.Fatalf("got %q, %v", c.Backups.Dir, err)
+	}
+	// It would put lines of its own in the texts that name the folder.
+	if err := set(p, revisionOf(t, p), "backups.dir", "/srv/b\nExecStart=/x"); err == nil {
+		t.Error("a line break in backups.dir")
 	}
 }
 

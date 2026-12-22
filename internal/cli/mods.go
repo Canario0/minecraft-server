@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package cli
 
 import (
@@ -396,7 +398,7 @@ func (a *app) modNames(offer func(api.Mod) bool, most int) cobra.CompletionFunc 
 		}
 		for _, j := range m.Installed {
 			word := callable(m.Installed, j)
-			if word != logs.Sanitize(word) || strings.HasPrefix(word, "-") { // it cannot be typed as it is
+			if shellWord(word) != word { // it cannot be typed as it is, and bash would run a $(command) in it
 				continue
 			}
 			given := slices.ContainsFunc(args, func(s string) bool { return strings.EqualFold(s, word) })

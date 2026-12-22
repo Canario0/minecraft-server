@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package daemon
 
 import (
@@ -542,7 +544,9 @@ func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
 				must(t, os.Chmod(m.p.Config, 0))
 				return func() error { return os.Chmod(m.p.Config, 0o644) }
 			},
-			func(m *machine) string { return "sudo chmod a+r " + m.p.Config },
+			func(m *machine) string {
+				return "sudo chown -h " + me(t) + ": " + m.p.Config + " && sudo -u " + me(t) + " chmod u+rw " + m.p.Config
+			},
 		},
 		"folder": {
 			func(m *machine) func() error {
@@ -558,7 +562,7 @@ func TestUnreadableConfigSaysHowToFixIt(t *testing.T) {
 				must(t, os.Mkdir(m.p.Config, 0o755))
 				return func() error { return nil }
 			},
-			func(m *machine) string { return "sudo mv " + m.p.Config + " " + m.p.Config + ".old" },
+			func(m *machine) string { return "sudo mv -T " + m.p.Config + " " + m.p.Config + ".old" },
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -611,6 +615,22 @@ func TestForeignFilesWarning(t *testing.T) {
 	}
 	if n, _ := countForeign(t.Context(), filepath.Join(outside, "none"), "", 0); n != 0 {
 		t.Errorf("%d where there is nothing", n)
+	}
+}
+
+// Minecraft can replace its own folder with a link to one of root, which no command of the
+// warning may give it.
+func TestForeignFilesBehindALinkOfTheServiceHaveNoCommand(t *testing.T) {
+	t.Parallel()
+	testutil.NotAsRoot(t)
+	m := newMachine(t)
+	m.o.account.uid++
+	must(t, os.Symlink(t.TempDir(), m.p.ServerDir))
+	r := m.boot()
+	var st api.Status
+	eventually(t, "a warning", func() bool { st = r.status(); return len(st.Warnings) > 0 })
+	if text := i18n.New("en").M(st.Warnings[0]); st.Warnings[0].Key != "daemon.foreign_link" || strings.Contains(text, "sudo") {
+		t.Errorf("%q", text)
 	}
 }
 

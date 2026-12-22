@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package trylock waits for a lock that is only offered through TryLock.
 package trylock
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package cli
 
 import (
@@ -391,7 +393,7 @@ func (a *app) backupIDs(_ *cobra.Command, args []string, start string) (all []co
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	for _, i := range l.Page.Items {
-		if strings.HasPrefix(i.ID, start) {
+		if backup.ValidID(i.ID) && strings.HasPrefix(i.ID, start) {
 			all = append(all, cobra.CompletionWithDesc(i.ID, named(i)))
 		}
 	}
@@ -505,7 +507,7 @@ func (a *app) restoreAgreed(plan api.RestorePlan, first bool, given string, yes 
 		given = a.ask("cli.restore_type", name, plan.Confirm)
 	}
 	if given != plan.Confirm {
-		return "", fail("cli.restore_needs_confirm", plan.Confirm, plan.Backup.ID)
+		return "", fail("cli.restore_needs_confirm", shellWord(plan.Confirm), plan.Backup.ID)
 	}
 	return given, nil
 }

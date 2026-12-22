@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package editor opens a file in the editor of the person, for the command line and
 // the TUI alike.
 package editor

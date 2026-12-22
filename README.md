@@ -30,13 +30,21 @@ echo "deb [signed-by=/etc/apt/keyrings/adoptium.gpg] https://packages.adoptium.n
 sudo apt update && sudo apt install temurin-25-jdk
 ```
 
-Then install the package, give yourself permission, and log in again. There are no
-releases yet: build the package with `make deb` (see [Build](#build)), which leaves it in
-`dist/`.
+Then install the last release, give yourself permission, and log in again.
+[install.sh](scripts/install.sh) downloads the package, checks its checksum and installs it
+with apt:
 
 ```bash
-sudo apt install ./mcsctl_<version>_linux_<arch>.deb
+curl -fsSL https://raw.githubusercontent.com/Canario0/minecraft-server/main/scripts/install.sh | sh
 sudo usermod -aG minecraft $USER
+```
+
+To do it by hand, download the package for your machine and `checksums.txt` from the
+[releases](https://github.com/Canario0/minecraft-server/releases/latest), and:
+
+```bash
+sha256sum -c --ignore-missing checksums.txt
+sudo apt install ./mcsctl_<version>_linux_<arch>.deb
 ```
 
 The package creates the user `minecraft`, without root access, and starts the service
@@ -53,10 +61,10 @@ completion of `mcsctl` for bash, zsh and fish; bash needs the package `bash-comp
 People in the `minecraft` group can use every command; right after `usermod -aG minecraft`,
 before logging in again, `mcsctl` uses `sg` to get the group by itself.
 
-To update mcsctl, install the newer package the same way. The new version takes over from
-the running one and Minecraft goes on: nobody is disconnected. If it cannot take over yet
-(Minecraft is starting or stopping), it does so as soon as it can, and `mcsctl status`
-says how it goes.
+To update mcsctl, run `install.sh` again, or install the newer package by hand. The new
+version takes over from the running one and Minecraft goes on: nobody is disconnected. If
+it cannot take over yet (Minecraft is starting or stopping), it does so as soon as it can,
+and `mcsctl status` says how it goes.
 
 `sudo apt remove mcsctl` stops the service and Minecraft, and keeps everything else.
 `sudo apt purge mcsctl` also removes the settings of mcsctl, but never the server, the
@@ -185,8 +193,9 @@ ReadWritePaths=-/mnt/backups
 
 Then `sudo systemctl restart mcsctl`. The folder must belong to `minecraft` and nobody
 else may write in it: `sudo install -d -o minecraft -g minecraft -m 0750 /mnt/backups`.
-Its parent must belong to root or `minecraft`, and nobody else may write in it unless it is
-sticky. What is restored from the folder runs as `minecraft`, so mcsctl uses no other.
+Each folder above it must belong to root or `minecraft`, and nobody else may write in it
+unless it is sticky. What is restored from the folder runs as `minecraft`, so mcsctl uses no
+other. Everyone in the `minecraft` group can read the backups, with all that the server has.
 
 The first backup there leaves a `.mcsctl-backups` file. If it is missing later, no backup
 is made: the disk may not be mounted, and the backups would fill the main one.
@@ -469,6 +478,7 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `server.memory` | Memory | the machine or its container, minus 2 GB, at least 1 GB | like `512M` or `6G`, at most what the machine has | restart |
 | `server.stop_timeout` | Time to stop before offering to force | `1m` | how long `stop` waits before it says so and offers to force it; at most `1h` | |
 | `server.warn_players` | Warn players before a stop | `10s` | `0s` does not warn | |
+| `logs.keep_days` | Days to keep old logs | `14` | 0 to 3650; `0` keeps them all | |
 | `max-players` | Max players | `20` | 1 to 1000 | restart |
 | `white-list` | Invite only (whitelist) | `true` after `setup` unless `--no-whitelist`. In a server.properties without the line, the tab shows `false`, but Minecraft takes the default of its version, `true` from 26.4, and writes it at its next start | `true` or `false` | restart |
 | `motd` | Server list message | `A Minecraft Server` | one line, at most 120 characters | restart |
@@ -495,7 +505,9 @@ Nothing is forced by itself. When the service itself stops (`systemctl stop`, sh
 machine down), it gives Minecraft at least 5 minutes to save the world, or `stop_timeout`
 if that is longer, and tells systemd to wait for it.
 
-Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`, with up to 7 old ones per day.
+Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`. Once a day the service deletes the rotated
+ones there (`*.log.gz`) older than `logs.keep_days`, and says in its log how many and how much; it never
+touches `latest.log` or anything else.
 
 ### Updating mcsctl without the package
 
@@ -530,4 +542,7 @@ kill %1                                  # ends the service; Minecraft saves and
 
 ## License
 
-[GNU General Public License, version 3](LICENSE).
+Copyright (C) 2026 Canario0
+
+[GNU General Public License, version 3 only](LICENSE). The package has the licenses of the
+libraries that mcsctl contains, in `/usr/share/doc/mcsctl/copyright`.

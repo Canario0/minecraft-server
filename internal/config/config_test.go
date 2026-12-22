@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package config
 
 import (
@@ -106,6 +108,7 @@ func TestLoadErrors(t *testing.T) {
 		{"bad language", "[ui]\nlanguage = \"fr\"\n", "ui.language"},
 		{"negative keep", "[backups]\nkeep = -1\n", "backups.keep"},
 		{"negative keep days", "[logs]\nkeep_days = -1\n", "logs.keep_days"},
+		{"too many keep days", "[logs]\nkeep_days = 3651\n", "logs.keep_days"},
 		{"stop timeout too long", "[server]\nstop_timeout = \"61m\"\n", "server.stop_timeout can be at most 1h"},
 		{"huge stop timeout", "[server]\nstop_timeout = \"2562047h\"\n", "server.stop_timeout can be at most 1h"},
 	}
@@ -422,30 +425,23 @@ func TestLongestStopTimeout(t *testing.T) {
 	}
 }
 
-func TestFutureKeysAreRefused(t *testing.T) {
-	p := write(t, fullExample) // it has [backups] and the rest, and loads
+func TestKeepDaysCanBeChanged(t *testing.T) {
+	p := write(t, fullExample)
 	_, rev, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"logs.keep_days"} {
-		err := setKnown(p, rev, key, "12h")
-		var pe *ProblemError
-		if !errors.As(err, &pe) || pe.Msg.Key != "config.not_yet" || pe.Msg.Args[0] != key {
-			t.Errorf("%s: %v", key, err)
-		}
-		if err := Check(key, "12h"); !errors.As(err, &pe) || pe.Msg.Key != "config.not_yet" {
-			t.Errorf("check %s: %v", key, err)
-		}
-	}
-	if got, _ := os.ReadFile(p); string(got) != fullExample {
-		t.Errorf("changed:\n%s", got)
-	}
-	if err := setKnown(p, rev, "server.stop_timeout", "90s"); err != nil {
+	if err := Check("logs.keep_days", "7"); err != nil {
 		t.Fatal(err)
 	}
-	if c, _, err := Load(p); err != nil || c.Server.StopTimeout != 90*time.Second || c.Backups.Every != 24*time.Hour {
-		t.Errorf("%+v %v", c, err)
+	if err := setKnown(p, rev, "logs.keep_days", "7"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, err := Load(p); err != nil || c.Logs.KeepDays != 7 {
+		t.Errorf("%+v %v", c.Logs, err)
+	}
+	if err := Check("logs.keep_days", "3651"); err == nil {
+		t.Error("more than ten years")
 	}
 }
 
@@ -554,8 +550,8 @@ func TestPrepare(t *testing.T) {
 	if err != nil || c.Server.Memory != "4G" || c.UI.Mouse {
 		t.Fatalf("%+v %v\n%s", c, err, w.Data)
 	}
-	if _, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "logs.keep_days": "7"}); err == nil {
-		t.Error("a setting that cannot be changed yet")
+	if _, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "nope.nope": "7"}); err == nil {
+		t.Error("an unknown setting")
 	}
 	if _, err := Prepare(p, "old", map[string]string{"server.memory": "4G"}); !errors.Is(err, ErrChanged) {
 		t.Errorf("%v", err)

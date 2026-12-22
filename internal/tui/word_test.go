@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package tui
 
 import (
@@ -622,7 +624,7 @@ func TestNewErrorsAreWorded(t *testing.T) {
 	t.Parallel()
 	for key, want := range map[string]string{
 		"backup.restore_leftover": "is left from an earlier restore",
-		"backup.dir_not_writable": "sudo chown -R minecraft:minecraft /srv/b",
+		"backup.dir_not_writable": "sudo -u minecraft chmod u+rwx /srv/b",
 	} {
 		s := newService()
 		typical(s)

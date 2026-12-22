@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package i18n
 
 var es = map[string]string{
@@ -25,7 +27,6 @@ var es = map[string]string{
 	"config.symlink":             "%s es un enlace simbólico; mcsctl solo lee sus ajustes de un fichero normal",
 	"config.not_regular":         "%s no es un fichero normal; mcsctl solo lee sus ajustes de uno",
 	"config.too_big":             "%s ocupa más de %s, así que no pueden ser los ajustes de mcsctl",
-	"config.not_yet":             "%s es un ajuste de algo que esta versión de mcsctl aún no hace",
 
 	"settings.server.memory":         "Memoria",
 	"settings.max-players":           "Jugadores máximos",
@@ -45,6 +46,7 @@ var es = map[string]string{
 	"settings.server-port":           "Puerto",
 	"settings.server.stop_timeout":   "Espera antes de ofrecer forzar",
 	"settings.server.warn_players":   "Avisar a los jugadores antes de parar",
+	"settings.logs.keep_days":        "Días que se guardan los logs antiguos",
 	"settings.backups.every":         "Hacer un backup cada",
 	"settings.backups.keep":          "Backups temporales que se guardan",
 	"settings.backups.warn_players":  "Avisar a los jugadores antes de un backup",
@@ -78,6 +80,7 @@ var es = map[string]string{
 	"settings.changed":               "el fichero ha cambiado desde que se leyeron sus ajustes; vuelve a leerlos",
 	"settings.bad_file":              "%s no es un fichero de ajustes: usa config o properties",
 
+	"settings.help.logs.keep_days":        "Los logs rotados más antiguos que esto se borran una vez al día. 0 los guarda todos.",
 	"settings.help.updates.start_timeout": "Cuánto puede tardar Minecraft en arrancar tras una actualización o un cambio de versión. Si tarda más, cuenta como fallo y se vuelve a poner el backup.",
 
 	"instance.unreadable":        "no se puede leer %s: %s",
@@ -215,11 +218,13 @@ var es = map[string]string{
 	"daemon.state_recovered":        "el estado guardado estaba dañado: se ha empezado uno nuevo y el anterior está en %s",
 	"daemon.fix_config":             "arregla los ajustes con: sudoedit %s",
 	"daemon.config_access":          "el servicio se ejecuta con el usuario %s, que debe poder leer %s. Permítelo con: sudo chmod %s %s",
-	"daemon.config_folder":          "%s debe ser un fichero. Aparta esa carpeta con: sudo mv %s %s",
+	"daemon.config_owner":           "el servicio se ejecuta con el usuario %[1]s, que debe poder leer %[2]s. Permítelo con: sudo chown -h %[1]s: %[3]s && sudo -u %[1]s chmod u+rw %[3]s",
+	"daemon.config_folder":          "%s debe ser un fichero. Aparta esa carpeta con: sudo mv -T %s %s",
 	"daemon.wrong_user":             "el servicio no se ejecuta con el usuario %s. Pon User=%s en la unidad, con: sudo systemctl edit mcsctl, y reinícialo, lo que también reinicia Minecraft: sudo systemctl restart mcsctl",
 	"daemon.rcon_on":                "RCON está activado en server.properties: abre un puerto con contraseña y mcsctl no lo necesita. Desactívalo con mcsctl config edit --properties (enable-rcon=false)",
 	"daemon.foreign_files":          "%s ficheros no son del usuario %s. Arréglalo con: sudo chown -R %s %s",
 	"daemon.foreign_file":           "1 fichero no es del usuario %s. Arréglalo con: sudo chown -R %s %s",
+	"daemon.foreign_link":           "la carpeta del servidor, %s, lleva a %s por un enlace que no hizo root, y allí hay ficheros que no son del usuario %s. Comprueba que el enlace es tuyo antes de cambiar el dueño de nada",
 	"daemon.not_configured":         "todavía no hay un servidor; crea uno con: mcsctl setup",
 	"daemon.control_chars":          "un comando no puede contener saltos de línea ni otros caracteres de control",
 	"daemon.replaced":               "%s ha parado el servidor, así que esto no siguió",
@@ -237,6 +242,7 @@ var es = map[string]string{
 	"daemon.busy_restart":           "el servidor se está reiniciando; vuelve a intentarlo cuando termine",
 	"daemon.busy_reload":            "mcsctl se está actualizando; inténtalo otra vez en un momento",
 	"daemon.busy_backup":            "se está haciendo un backup; inténtalo otra vez cuando termine",
+	"daemon.busy_logs":              "se están borrando logs antiguos; vuelve a intentarlo en un momento",
 	"daemon.busy_until":             "debería acabar hacia las %s (en unos %s)",
 	"daemon.backup.saving":          "Guardando el mundo",
 	"daemon.backup.copying":         "Copiando el servidor",
@@ -306,6 +312,7 @@ var es = map[string]string{
 	"backup.name_lost":              "el backup se ha quedado sin nombre, porque el servicio es un mcsctl anterior. Para cambiarlo, con Minecraft en marcha: sudo systemctl reload mcsctl",
 	"backup.two_cursors":            "pide los backups anteriores o posteriores a uno, no los dos",
 	"backup.dir_missing":            "la carpeta de backups %s no existe, y mcsctl solo crea la suya: créala (sudo install -d -o minecraft -g minecraft -m 0750 %s) y deja que mcsctl escriba en ella con sudo systemctl edit mcsctl, añadiendo [Service] y la línea ReadWritePaths=-%s, y después sudo systemctl restart mcsctl",
+	"backup.dir_misplaced":          "la carpeta de backups %s no existe, y mcsctl solo crea la suya. Elige una en un sitio donde solo root pueda escribir: en %s pueden otros, que podrían cambiar dónde se crea",
 	"backup.dir_not_folder":         "la carpeta de backups %s no es una carpeta",
 	"backup.dir_unmounted":          "a la carpeta de backups %s le falta la marca %s que mcsctl dejó en ella: puede que su disco no esté montado, así que no se escribe ningún backup ahí hasta que vuelva",
 	"backup.dir_read_only":          "mcsctl no puede escribir en la carpeta de backups %s: permíteselo con sudo systemctl edit mcsctl, añadiendo [Service] y la línea ReadWritePaths=-%s, y después sudo systemctl restart mcsctl",
@@ -318,7 +325,7 @@ var es = map[string]string{
 	"backup.free_changed":           "los backups antiguos ya no son los que se ofrecieron; vuelve a mirarlos",
 	"backup.stays":                  "el backup %s que se acaba de hacer se queda guardado",
 	"backup.no_space_restore":       "no hay sitio suficiente en %s para restaurar el backup: hacen falta %s libres y hay %s, porque mcsctl siempre deja %s libres en ese disco",
-	"backup.dir_not_writable":       "mcsctl no puede escribir en la carpeta de backups %s, porque la carpeta no es suya: sudo chown -R minecraft:minecraft %s",
+	"backup.dir_not_writable":       "mcsctl no puede escribir en la carpeta de backups %s: sudo -u minecraft chmod u+rwx %s",
 	"backup.confirm_version":        "el backup es de otra versión o loader del juego; para restaurarlo, escribe su versión: %s",
 	"backup.restore_leftover":       "%s queda de una restauración anterior de este backup; apártalo antes",
 	"backup.restore_kept_old":       "el servidor restaurado aún no ha funcionado, así que lo que reemplazó se guarda en %s; para volver a ello: mcsctl backup restore %s",
@@ -889,6 +896,7 @@ var es = map[string]string{
 	"update.not_noted":          "un cambio del servidor está en su sitio y Minecraft arrancó con él, pero no se pudo apuntar en %s; mira el sitio libre y los permisos: se vuelve a intentar cada minuto mientras Minecraft funcione. Hasta entonces no reinicies el servicio: podría deshacer el cambio",
 	"update.name_taken":         "%s no se puede desactivar, porque ya existe %s; mueve o borra uno de los dos",
 	"update.stuck":              "un cambio falló y no se ha deshecho: %[2]s. Vuelve a poner su backup %[1]s con: mcsctl backup restore %[1]s. Si eso también falla, nunca lo extraigas encima del servidor: para el servicio (sudo systemctl stop mcsctl); extrae el backup en una carpeta nueva vacía como %[7]s (sudo -u %[7]s mkdir %[4]s && sudo -u %[7]s tar -xzf %[3]s -C %[4]s); aparta el servidor roto y pon la carpeta nueva en su lugar (sudo -u %[7]s mv -T %[5]s %[6]s && sudo -u %[7]s mv -T %[4]s %[5]s); el fichero %[8]s de dentro se puede borrar; luego arranca el servicio (sudo systemctl start mcsctl)",
+	"update.stuck_folder":       "un cambio falló y no se ha deshecho: %s. Su backup %s no se puede volver a poner mientras mcsctl no se fíe de la carpeta de los backups: %s",
 	"update.cut_short":          "el servicio se paró antes de que Minecraft arrancara con él",
 	"update.not_stopped":        "no se pudo parar Minecraft para volver a poner el backup: %s",
 	"update.unfinished":         "un cambio del servidor se cortó y no ha terminado; mira mcsctl status",
@@ -1027,7 +1035,7 @@ var es = map[string]string{
 	"cli.nothing_restored":            "No se ha restaurado nada",
 	"cli.delete_info":                 "Esto borra el servidor de %s. Antes se le hace un backup, en %s.",
 	"cli.delete_type":                 "Para borrarlo, teclea %s:",
-	"cli.delete_needs_confirm":        "borrar el servidor pide teclear %[1]s en una terminal, o añadir --confirm %[1]s",
+	"cli.delete_needs_confirm":        "borrar el servidor pide teclear %[1]s en una terminal, o añadir --confirm %[2]s",
 	"cli.restore_ask_short":           "¿Restaurar el backup %s? [s/N]",
 	"tui.restore.title":               "Restaurar backup %s",
 	"tui.restore.menu":                "Restaurar…",
@@ -1056,7 +1064,7 @@ var es = map[string]string{
 	"tui.did.cancel_delete":           "%s ha cancelado el borrado del servidor",
 	"tui.delete.after":                "Después podrás crear otro.",
 	"tui.minutes":                     "min",
-	"backup.dir_unsafe":               "la carpeta de backups %s tiene que ser de minecraft y nadie más puede escribir en ella, y su carpeta superior %[3]s tiene que ser de root o de minecraft y nadie más puede escribir en ella salvo que sea sticky, porque lo que se restaura de ella se ejecuta como minecraft: sudo chown minecraft:minecraft %[2]s && sudo chmod 0750 %[2]s",
+	"backup.dir_unsafe":               "mcsctl no usa la carpeta de backups %s, porque lo que se restaura de ella se ejecuta como minecraft y otros podrían cambiarlo. La carpeta tiene que ser de minecraft y nadie más puede escribir en ella, y cada carpeta por encima tiene que ser de root o de minecraft y nadie más puede escribir en ella salvo que sea sticky. Esta no lo cumple: %s. Mira qué es antes de cambiarle el dueño o los permisos",
 	"cli.updates":                     "muestra las actualizaciones encontradas, y las aplica",
 	"cli.updates_long":                "Muestra lo que encontró la última búsqueda de actualizaciones: mods y cargador, y si Minecraft\ntiene un parche. El servicio busca solo; updates check busca ahora.",
 	"cli.updates_check":               "busca actualizaciones ahora",

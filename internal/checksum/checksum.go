@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package checksum knows the hashes that downloads are checked against.
 package checksum
 

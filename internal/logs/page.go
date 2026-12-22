@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package logs reads the logs that Minecraft writes, without changing or copying
 // them. It only reads what is asked for and keeps nothing.
 //

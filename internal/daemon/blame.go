@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package daemon
 
 import (
@@ -60,7 +62,7 @@ func blame(found []mcout.Culprit, jars []mods.Jar, known map[string]state.KnownM
 		for _, j := range on {
 			if !slices.ContainsFunc(list, func(b state.Blamed) bool { return b.File == j.File }) {
 				list = append(list, state.Blamed{
-					File: j.File, SHA512: j.SHA512, Name: modName(known, j), Reason: c.Reason,
+					File: j.File, SHA512: j.SHA512, Name: logs.Sanitize(modName(known, j)), Reason: c.Reason,
 					Other: i18n.Clip(logs.Sanitize(c.Other), maxDetail), Versions: i18n.Clip(logs.Sanitize(c.Versions), maxDetail),
 				})
 			}

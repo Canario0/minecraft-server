@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package config reads, validates and edits /etc/mcsctl/config.toml.
 //
 // Reading goes through Viper; writing never does, because Viper drops comments
@@ -18,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -68,6 +71,9 @@ var ErrChanged = errors.New("config changed on disk")
 
 // KeepMax is the most temporary backups that can be kept.
 const KeepMax = 100
+
+// KeepDaysMax is the most days that old logs can be kept.
+const KeepDaysMax = 3650
 
 // MaxStopTimeout is the longest server.stop_timeout.
 const MaxStopTimeout = time.Hour
@@ -241,19 +247,16 @@ func validate(c Config) error {
 	for _, n := range []struct {
 		name     string
 		v        int
-		min, max int // max 0: no limit
+		min, max int
 	}{
 		{"backups.keep", c.Backups.Keep, 1, KeepMax},
-		{"logs.keep_days", c.Logs.KeepDays, 0, 0}, // 0 disables log cleanup
+		{"logs.keep_days", c.Logs.KeepDays, 0, KeepDaysMax}, // 0 disables log cleanup
 	} {
-		switch {
-		case n.max > 0 && (n.v < n.min || n.v > n.max):
+		if n.v < n.min || n.v > n.max {
 			return problem("config.bad_range", n.name, strconv.Itoa(n.min), strconv.Itoa(n.max))
-		case n.v < n.min:
-			return problem("config.bad_number", n.name, strconv.Itoa(n.min))
 		}
 	}
-	if !filepath.IsAbs(c.Backups.Dir) {
+	if !filepath.IsAbs(c.Backups.Dir) || strings.ContainsFunc(c.Backups.Dir, unicode.IsControl) {
 		return problem("config.bad_path", "backups.dir")
 	}
 	if !windowRe.MatchString(c.Updates.Window) {

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package daemon
 
 import (
@@ -583,6 +585,24 @@ func TestPendingAdminAfterRestart(t *testing.T) {
 	m.saveState(func(s *state.State) { s.PendingAdmin = "Ana" })
 	m.boot()
 	m.waitAdmin("Ana")
+}
+
+// The setup was cut before its server was there, and another one was put in its place.
+func TestPendingAdminOfAnotherServerIsForgotten(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(func(s *state.State) {
+		s.PendingAdmin, s.PendingSetup = "Ana", &state.Setup{Install: "another"}
+	})
+	m.boot()
+	eventually(t, "both forgotten", func() bool {
+		s := m.state().Get()
+		return s.PendingAdmin == "" && s.PendingSetup == nil
+	})
+	if strings.Contains(m.logged(), "a server operator") {
+		t.Errorf("it is an operator of this one:\n%s", m.logged())
+	}
 }
 
 func TestSetupWithUnwritableConfig(t *testing.T) {

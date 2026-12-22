@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package tui
 
 import (
@@ -6,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Canario0/minecraft-server/internal/complete"
+	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
 // completion completes the word under the cursor with the commands that the service
@@ -123,7 +125,7 @@ func (c *consoleScreen) gotKnown(msg knownMsg) {
 func (c *consoleScreen) names(m *model) []string {
 	names := slices.Clone(c.comp.known)
 	for _, name := range m.players.names {
-		if !strings.ContainsFunc(name, func(r rune) bool { return r == ' ' || unicode.IsControl(r) }) && !slices.Contains(names, name) {
+		if instance.ValidPlayerName(name) && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}

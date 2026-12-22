@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package daemon
 
 import (
@@ -636,10 +638,57 @@ func TestUntrustedBackupFolderIsRefused(t *testing.T) {
 			if len(del.Problems) == 0 || del.Problems[0].Key != "backup.dir_unsafe" {
 				t.Errorf("%+v", del)
 			}
-			if text := api.Text(i18n.New("en"), backupErr); !strings.Contains(text, "sudo chown minecraft:minecraft "+dir+" && sudo chmod 0750 "+dir) {
-				t.Errorf("no fix: %s", text)
+			culprit := dir
+			if tt.parent&0o020 != 0 {
+				culprit, err = filepath.EvalSymlinks(parent)
+				must(t, err)
+			}
+			if text := api.Text(i18n.New("en"), backupErr); !strings.Contains(text, "This one is not so: "+culprit) || strings.Contains(text, "sudo") {
+				t.Errorf("%s", text)
 			}
 		})
+	}
+}
+
+// A link far above the folder can be changed after it was looked at.
+func TestBackupFolderBelowAFolderOfOthersIsRefused(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	base, err := filepath.EvalSymlinks(filepath.Dir(m.p.StateDir))
+	must(t, err)
+	must(t, os.MkdirAll(filepath.Join(base, "real", "mcsctl", "backups"), 0o750))
+	shared := filepath.Join(base, "shared")
+	must(t, os.Mkdir(shared, 0o750))
+	must(t, os.Symlink(filepath.Join(base, "real"), filepath.Join(shared, "link")))
+	m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n", filepath.Join(shared, "link", "mcsctl", "backups")))
+	r := m.stoppedServer()
+	id := r.made(api.BackupRequest{})
+	must(t, os.Chmod(shared, 0o770))
+	_, err = r.RestorePlan(t.Context(), id)
+	wantKey(t, err, "backup.dir_unsafe")
+	if text := api.Text(i18n.New("en"), err); !strings.Contains(text, "This one is not so: "+shared+".") {
+		t.Errorf("%s", text)
+	}
+}
+
+func TestMissingBackupFolder(t *testing.T) {
+	t.Parallel()
+	place := filepath.Join(t.TempDir(), "it's")
+	must(t, os.Mkdir(place, 0o755))
+	dir := filepath.Join(place, "backups")
+	for mode, want := range map[fs.FileMode]string{
+		0o755: "(sudo install -d -o minecraft -g minecraft -m 0750 " + shellQuote(dir) + ")",
+		0o777: "others can in ",
+	} {
+		must(t, os.Chmod(place, mode))
+		err := missingFolder(dir, os.Getuid())
+		// Where the temporary folder is in /tmp, others can always write above.
+		if msgs := api.Messages(err); mode == 0o755 && msgs[0].Key == "backup.dir_misplaced" && msgs[0].Args[1] == "/tmp" {
+			continue
+		}
+		if text := api.Text(i18n.New("en"), err); !strings.Contains(text, want) || strings.Contains(text, "sudo") != (mode == 0o755) {
+			t.Errorf("%o: %s", mode, text)
+		}
 	}
 }
 
@@ -662,15 +711,12 @@ func TestUnmountedBackupDisk(t *testing.T) {
 		m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n", dir))
 		r := m.runningServer()
 		_, err := r.backup(api.BackupRequest{})
-		wantKey(t, err, "backup.dir_missing")
+		wantKey(t, err, "backup.dir_misplaced")
 		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("it was created: %v", err)
 		}
-		still(t, r, "backup.dir_missing")
+		still(t, r, "backup.dir_misplaced")
 		leftNothing(t, m.backupsDir())
-		if !strings.Contains(api.Text(i18n.New("en"), err), "ReadWritePaths=-"+dir) {
-			t.Errorf("no fix: %v", err)
-		}
 	})
 	t.Run("unmounted", func(t *testing.T) {
 		t.Parallel()
@@ -725,7 +771,7 @@ func TestUnmountedBackupDisk(t *testing.T) {
 		_, err := r.backup(api.BackupRequest{})
 		wantKey(t, err, "backup.dir_not_writable")
 		still(t, r, "backup.dir_not_writable")
-		if text := api.Text(i18n.New("en"), err); !strings.Contains(text, "sudo chown -R minecraft:minecraft "+dir) {
+		if text := api.Text(i18n.New("en"), err); !strings.Contains(text, "sudo -u minecraft chmod u+rwx "+dir) {
 			t.Error(text)
 		}
 	})
@@ -964,7 +1010,7 @@ func TestBackupDirChanged(t *testing.T) {
 	}
 	dir := filepath.Join(filepath.Dir(m.p.StateDir), "elsewhere")
 	m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n[ui]\nlanguage = \"en\"\n", dir))
-	eventually(t, "the new folder is looked at", func() bool { return hasWarning(r.status(), "backup.dir_missing") })
+	eventually(t, "the new folder is looked at", func() bool { return hasWarning(r.status(), "backup.dir_misplaced") })
 	if l := r.backups(); l.Dir != dir || len(l.Page.Items) != 0 {
 		t.Errorf("%+v", l)
 	}

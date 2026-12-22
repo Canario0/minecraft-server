@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package settings lists what a person can change in mcsctl and in Minecraft,
 // with the values that each setting accepts. Changing which ones there are, and
 // their names, only takes this file and the texts.
@@ -68,6 +70,7 @@ var Catalog = []Item{
 	{Key: "server.memory", File: Config, Group: Server, Kind: Size, Restart: true},
 	{Key: "server.stop_timeout", File: Config, Group: Server, Kind: Duration},
 	{Key: "server.warn_players", File: Config, Group: Server, Kind: Duration},
+	{Key: "logs.keep_days", File: Config, Group: Server, Kind: Int, Min: 0, Max: config.KeepDaysMax, Help: "settings.help.logs.keep_days"},
 
 	// backups.dir is not here: moving the folder needs sudo, so it is changed with config set or config edit.
 	{Key: "backups.every", File: Config, Group: Backups, Kind: Duration},

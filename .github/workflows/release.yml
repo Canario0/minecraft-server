@@ -1,0 +1,26 @@
+name: Release
+
+# A tag like v0.1.0 makes the release, with the packages, the binaries and their checksums.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false # nothing that another run left goes in a release
+      - run: make release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

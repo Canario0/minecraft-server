@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package daemon
 
 import (
@@ -34,6 +36,9 @@ func (d *daemon) applyAdmin(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	defer d.adminMu.Unlock()
+	if err := d.forgetOtherSetup(); err != nil { // that server never was
+		return nil, err
+	}
 	pending := d.state.Get()
 	name := pending.PendingAdmin
 	if name == "" {
