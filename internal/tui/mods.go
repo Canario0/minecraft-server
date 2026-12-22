@@ -40,6 +40,9 @@ type modsScreen struct {
 	scroll int
 	page   int
 
+	filter    textField // the mods shown are those whose name or file has what it has
+	filtering bool      // it has the focus
+
 	changes []state.ModChange // marked and not applied: at most the box and an update, or a removal, for each jar
 	dropped []string          // the names of those taken out as their file changed, until the next mark
 
@@ -149,9 +152,24 @@ func (s *modsScreen) find(file string) (api.Mod, bool) {
 	return s.list.Installed[i], true
 }
 
-// index is where the focus is among the mods. If it is nowhere, it goes to the first one.
+// shown are the mods that the filter lets through: by name or file, whatever the case.
+func (s *modsScreen) shown() []api.Mod {
+	q := strings.ToLower(s.filter.Value())
+	if q == "" {
+		return s.list.Installed
+	}
+	var all []api.Mod
+	for _, j := range s.list.Installed {
+		if strings.Contains(strings.ToLower(j.Name), q) || strings.Contains(strings.ToLower(j.File), q) {
+			all = append(all, j)
+		}
+	}
+	return all
+}
+
+// index is where the focus is among the mods shown. If it is nowhere, it goes to the first one.
 func (s *modsScreen) index() int {
-	all := s.list.Installed
+	all := s.shown()
 	if len(all) == 0 {
 		s.focus = ""
 		return -1
@@ -344,12 +362,22 @@ func (s *modsScreen) do(m *model, a action) tea.Cmd {
 		if i := s.index(); i >= 0 && a == modEnter {
 			return m.open(modMenu{s.focus})
 		} else if i >= 0 {
-			s.toggle(s.list.Installed[i])
+			s.toggle(s.shown()[i])
 		}
 	case modUpdate, modDelete:
 		if j, ok := s.markable(a); ok && s.button == 0 {
 			s.mark(j, map[action]string{modUpdate: "update", modDelete: "remove"}[a])
 		}
+	case modFilter:
+		if s.loaded && len(s.list.Installed) > 0 {
+			s.button, s.filtering, s.filter = 0, true, newField(s.filter.Value(), shownMost)
+		}
+	case modFilterBack:
+		if s.filter.Value() == "" {
+			s.filtering = false
+		}
+		s.filter.SetValue("")
+		s.filtered()
 	default:
 		s.move(a)
 	}
@@ -363,7 +391,7 @@ func (s *modsScreen) markable(a action) (api.Mod, bool) {
 	if i < 0 {
 		return api.Mod{}, false
 	}
-	j := s.list.Installed[i]
+	j := s.shown()[i]
 	if _, known := s.newer(j); a == modUpdate && !known && !s.isMarked(j.File, "update") {
 		return api.Mod{}, false
 	}
@@ -373,7 +401,8 @@ func (s *modsScreen) markable(a action) (api.Mod, bool) {
 // move takes the focus along the mods.
 func (s *modsScreen) move(a action) {
 	s.button = 0 // ↑↓ never stay on a button
-	i, n := s.index(), len(s.list.Installed)
+	shown := s.shown()
+	i, n := s.index(), len(shown)
 	if i < 0 {
 		return
 	}
@@ -391,15 +420,48 @@ func (s *modsScreen) move(a action) {
 	case modEnd:
 		i = n - 1
 	}
-	s.focus = s.list.Installed[min(max(i, 0), n-1)].File
+	s.focus = shown[min(max(i, 0), n-1)].File
+}
+
+// typed is a key while the filter has the focus: ↑↓ and Enter go back to the mods, Tab and
+// Shift+Tab move on, and the rest is written.
+func (s *modsScreen) typed(m *model, k tea.KeyPressMsg) tea.Cmd {
+	switch a := modsKeys.action(k.String()); a {
+	case modUp, modDown, modEnter:
+		s.filtering = false
+		return nil
+	case modsZone, modsBack:
+		s.filtering = false
+		return m.do(a)
+	}
+	before := s.filter.Value()
+	cmd := s.filter.take(k)
+	if s.filter.Value() != before {
+		s.filtered()
+	}
+	return cmd
+}
+
+// paste writes in the filter.
+func (s *modsScreen) paste(text string) {
+	s.filter.take(tea.PasteMsg{Content: oneLine(text)})
+	s.filtered()
+}
+
+// filtered shows the mods that the filter has now, from the first: the focus goes to the
+// first of them if the one that had it is not one.
+func (s *modsScreen) filtered() {
+	s.scroll = 0
+	s.index()
 }
 
 // pick is a click on a mod: on its mark it turns it on or off, elsewhere it opens its actions.
 func (s *modsScreen) pick(m *model, i int, mark bool) tea.Cmd {
-	if i < 0 || i >= len(s.list.Installed) {
+	shown := s.shown()
+	if i < 0 || i >= len(shown) {
 		return nil
 	}
-	s.focus, s.button, m.tabbing = s.list.Installed[i].File, 0, false
+	s.focus, s.button, s.filtering, m.tabbing = shown[i].File, 0, false, false
 	if mark {
 		return s.do(m, modToggle)
 	}
@@ -462,24 +524,39 @@ func (s *modsScreen) hints(m *model) []hint {
 	}
 	buttons := s.buttons(m)
 	var hints []hint
+	onList := s.button == 0 && !s.filtering
+	shown := len(s.shown()) > 0
+	// Where there is no room, the last of the keys kept goes first: Enter goes before the
+	// keys that mark and the filter.
 	switch {
 	case s.button > 0 && s.button <= len(buttons):
 		hints = append(hints, modsKeys.hint(modEnter, buttons[s.button-1].label).kept())
-	case len(s.list.Installed) > 0:
-		hints = append(hints, modsKeys.hint(modToggle, m.p.T("tui.mods.toggle")).kept(), modsKeys.hint(modEnter, m.p.T("tui.mods.actions")).kept())
+	case s.filtering:
+		hints = append(hints, modsKeys.hint(modEnter, m.p.T("tui.apply")).kept())
+	case shown:
+		hints = append(hints, modsKeys.hint(modToggle, m.p.T("tui.mods.toggle")).kept())
 		if _, ok := s.markable(modUpdate); ok {
 			hints = append(hints, modsKeys.hint(modUpdate, m.p.T("tui.mods.update")).kept())
 		}
 		hints = append(hints, modsKeys.hint(modDelete, m.p.T("tui.mods.delete_key")).kept())
 	}
-	hints = append(hints, m.escapeHint()...)
+	if onList && len(s.list.Installed) > 0 {
+		hints = append(hints, modsKeys.hint(modFilter, m.p.T("tui.filter")).kept())
+	}
+	if onList && shown {
+		hints = append(hints, modsKeys.hint(modEnter, m.p.T("tui.mods.actions")).kept())
+	}
+	for _, h := range m.escapeHint() {
+		h.keep = h.keep && (h.do != modFilterBack || s.filtering) // the title says the filter
+		hints = append(hints, h)
+	}
 	if len(buttons) > 0 && s.button == 0 {
 		hints = append(hints, modsKeys.hint(modsZone, buttons[0].label))
 	}
 	if len(buttons) > 1 && s.button > 0 {
 		hints = append(hints, hint{key: modsKeys.pair(modLeft, modRight), label: m.p.T("tui.popup.choose"), do: modRight, keep: true})
 	}
-	if len(s.list.Installed) > 0 {
+	if onList && shown {
 		hints = append(hints, hint{key: modsKeys.pair(modUp, modDown), label: m.p.T("tui.move"), do: modDown})
 	}
 	return append(hints, tabs, mouse, server, quitting)
@@ -500,6 +577,9 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 		return title, b
 	}
 	title += " · " + present.Server(m.st)
+	if q := s.filter.Value(); q != "" {
+		title += " · " + m.p.T("tui.mods.filter", plain(q))
+	}
 	buttons := s.buttons(m)
 	s.button = min(s.button, len(buttons))
 	foot := m.tabButtonRow(buttons, s.button, modButton, w)
@@ -510,7 +590,7 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 	if list() < 3 { // the mods matter more than what is over them
 		top.crop(max(0, len(top.rows)-(3-list())))
 	}
-	for _, less := range []func(){func() { info = 0 }, func() { line = false }} {
+	for _, less := range []func(){func() { info = btoi(s.filtering) }, func() { line = false }} {
 		if list() < 3 {
 			less()
 		}
@@ -525,7 +605,7 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 		b.add("")
 	}
 	if info > 0 {
-		b.add(m.look.dim.Render(fit(s.facts(m), w)))
+		b.place(s.info(m, w, rows), 0)
 	}
 	if line {
 		b.add(separator)
@@ -586,28 +666,53 @@ func (s *modsScreen) above(m *model, w int) (b block) {
 // bounded is what a jar or Modrinth says, as it can be shown: no controls, and not too long.
 func bounded(s string) string { return fit(plain(s), shownMost) }
 
-// table is a row for each mod.
+// modColumns are how wide the columns of the table are. The games are a column only where
+// all of the rest fits with them, the widest marks too.
+type modColumns struct {
+	names, versions, notes, marks int
+	games                         bool
+}
+
+// table is a row for each mod shown. The columns are as wide as all of the mods need, so
+// they do not move with the filter.
 func (s *modsScreen) table(m *model, w int) (b block) {
 	all := s.list.Installed
 	if len(all) == 0 {
 		b.add(m.look.dim.Render(fit(m.p.T("cli.mods_none"), w)))
 		return b
 	}
-	names, versions := 0, 0
+	var c modColumns
+	games := 0
 	for _, j := range all {
-		names = max(names, min(modName, width(nameOf(j))))
-		versions = max(versions, min(modVersion, width(plain(j.Version))))
+		c.names = max(c.names, min(modName, width(nameOf(j))))
+		c.versions = max(c.versions, min(modVersion, width(plain(j.Version))))
+		games = max(games, width(s.games(m, j)))
 	}
-	for i, j := range all {
-		s.row(m, &b, i, j, names, versions, w)
+	for _, j := range all {
+		_, note := s.cells(m, j, c.versions)
+		c.notes = max(c.notes, width(note))
+	}
+	for _, a := range []string{"update", "remove"} {
+		c.marks = max(c.marks, width("  ["+present.Action(m.p, a)+"]"))
+	}
+	c.games = games > 0 && c.rest()+c.marks+2+games <= w
+	shown := s.shown()
+	if len(shown) == 0 {
+		b.add(m.look.dim.Render(fit(m.p.T("tui.mods.no_match"), w)))
+	}
+	for i, j := range shown {
+		s.row(m, &b, i, j, c, w)
 	}
 	return b
 }
 
-// row adds a mod: its box, its name and version, what is known of it and the update or the
-// removal marked. Where there is no room, what is known goes first.
-func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, names, versions, w int) {
-	focused := j.File == s.focus && s.button == 0 && !m.tabbing && m.popup == nil
+// rest is how wide a row is up to its marks: the lead, the box, the name, the version and the note.
+func (c modColumns) rest() int { return 2 + 3 + 1 + c.names + 1 + 1 + c.versions + 2 + c.notes }
+
+// row adds a mod: its box, its name and version, what is known of it, the update or the
+// removal marked and, where they fit, its games. Where there is no room, what is known goes first.
+func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, c modColumns, w int) {
+	focused := j.File == s.focus && s.button == 0 && !s.filtering && !m.tabbing && m.popup == nil
 	lead, after := "  ", " "
 	if focused { // without colours the brackets say where the focus is
 		lead = m.look.cyan.Render("▸") + " "
@@ -622,15 +727,11 @@ func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, names, versions, 
 	if slices.ContainsFunc(s.marks(j.File), func(c state.ModChange) bool { return c.Action != "update" }) {
 		box = m.look.yellow.Render(box)
 	}
-	name := pad(nameOf(j), names)
+	name := pad(nameOf(j), c.names)
 	if focused {
 		name = m.look.bold.Render(name)
 	}
-	version, note := pad(plain(j.Version), versions), s.note(m, j)
-	if u, ok := s.newer(j); ok {
-		from, to := plain(j.Version), plain(u.To)
-		version, note = pad(present.Differing(from, to, versions), versions), m.look.cyan.Render("→ "+present.Differing(to, from, modVersion))
-	}
+	version, note := s.cells(m, j, c.versions)
 	tail := ""
 	for _, c := range s.marks(j.File) {
 		if !onOff(c.Action) {
@@ -638,10 +739,15 @@ func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, names, versions, 
 		}
 	}
 	line := lead + box + " " + name + after + " " + version + "  " + note
-	if room := w - width(tail); width(line) > room {
-		line = fit(line, room)
+	switch room := w - width(tail); {
+	case c.games:
+		line = pad(line, c.rest()) + pad(tail, c.marks) + "  " + s.games(m, j)
+	case width(line) > room:
+		line = fit(line, room) + tail
+	default:
+		line += tail
 	}
-	line = fit(line+tail, w)
+	line = fit(line, w)
 	y := len(b.rows)
 	b.add(line)
 	markX, nameX := width(lead), width(lead+box)+1
@@ -650,6 +756,41 @@ func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, names, versions, 
 	if focused {
 		b.cursor = underline(markX, y)
 	}
+}
+
+// cells are the version of a jar, as wide as versions, and its note: the new version
+// known, or else what is known of it.
+func (s *modsScreen) cells(m *model, j api.Mod, versions int) (version, note string) {
+	if u, ok := s.newer(j); ok {
+		from, to := plain(j.Version), plain(u.To)
+		return pad(present.Differing(from, to, versions), versions), m.look.cyan.Render("→ " + present.Differing(to, from, modVersion))
+	}
+	return pad(plain(j.Version), versions), s.note(m, j)
+}
+
+// gameRange is the oldest and the newest game that the version of a jar is for.
+func gameRange(j api.Mod) string {
+	if len(j.Games) == 0 {
+		return ""
+	}
+	newest, oldest := fit(plain(j.Games[0]), modVersion), fit(plain(j.Games[len(j.Games)-1]), modVersion)
+	if newest == oldest {
+		return newest
+	}
+	return oldest + " – " + newest
+}
+
+// otherGame is whether the version of a jar is known not to be for the game of the server.
+func (s *modsScreen) otherGame(j api.Mod) bool {
+	return len(j.Games) > 0 && s.list.Game != "" && !slices.Contains(j.Games, s.list.Game)
+}
+
+// games is the column of the games of a jar, with a yellow "!" if none is the server's.
+func (s *modsScreen) games(m *model, j api.Mod) string {
+	if s.otherGame(j) {
+		return gameRange(j) + " " + m.look.yellow.Render("!")
+	}
+	return gameRange(j)
 }
 
 // newer is the new version known of a jar: found by a check now, or by the last look.
@@ -680,6 +821,32 @@ func (s *modsScreen) note(m *model, j api.Mod) string {
 		notes = append(notes, m.p.T("cli.mods_src_unknown"))
 	}
 	return m.look.dim.Render(strings.Join(notes, ", "))
+}
+
+// info is the row under the mods: the filter while it is written, or else what is known of
+// the mod with the focus; and at its right, which of the mods shown are seen.
+func (s *modsScreen) info(m *model, w, rows int) (b block) {
+	page := ""
+	if n := len(s.shown()); n > 0 && rows > 0 {
+		first, last := 0, n-1
+		if n > rows {
+			first, last = seenRows(n, rows, s.scroll)
+		}
+		page = "  " + m.p.T("tui.mods.page", strconv.Itoa(first+1), strconv.Itoa(last+1), strconv.Itoa(n))
+	}
+	room := max(0, w-width(page))
+	left := m.look.dim.Render(fit(s.facts(m), room))
+	if s.filtering {
+		label := m.p.T("tui.filter_prompt") + " › "
+		value := fit(s.filter.fitTo(max(1, room-width(label)-1)), room-width(label))
+		left = s.filter.marked(m.look.cyan.Render(label)+value, value, width(label), false)
+		if c := s.filter.Cursor(); c != nil {
+			c.X = min(c.X+width(label), room-1)
+			b.cursor = c
+		}
+	}
+	b.add(fit(pad(left, room)+m.look.dim.Render(page), w))
+	return b
 }
 
 // facts is what else is known of the mod with the focus: its file, what it needs and what
@@ -780,6 +947,16 @@ func (d modMenu) sheet(m *model) sheet {
 		facts = append(facts, plain(j.Version))
 	}
 	text := []para{{text: now}, {text: bounded(strings.Join(facts, " · "))}}
+	if games := gameRange(j); games != "" {
+		p := para{text: m.p.T("tui.mods.games", games)}
+		if s.otherGame(j) {
+			p.mark = m.look.yellow.Render("!")
+		}
+		text = append(text, p)
+	}
+	if j.Partial {
+		text = append(text, para{mark: m.look.yellow.Render("!"), text: m.p.T("tui.mods.not_whole")})
+	}
 	if marks := s.marks(j.File); len(marks) > 0 {
 		actions := make([]string, len(marks))
 		for i, c := range marks {

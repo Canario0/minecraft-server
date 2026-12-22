@@ -1320,4 +1320,10 @@ var en = map[string]string{
 
 	"cli.mods_fits_without_backup": "Without a backup it fits: add --no-backup",
 	"tui.mods.fits_without_backup": "Without a backup there is room: untick the box",
+
+	"tui.mods.filter":    "filter: %s",
+	"tui.mods.no_match":  "No mod matches the filter.",
+	"tui.mods.page":      "%s–%s of %s",
+	"tui.mods.games":     "Game versions: %s",
+	"tui.mods.not_whole": "It could not be read whole",
 }

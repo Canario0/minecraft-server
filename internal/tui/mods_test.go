@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -401,10 +403,10 @@ func TestModsHasNoUndo(t *testing.T) {
 func TestModsBlamed(t *testing.T) {
 	t.Parallel()
 	s := modsService()
-	s.modsOf().list.LastFailure = &state.Failure{At: time.Now().Add(-time.Minute), Reason: []i18n.Message{msg("mods.put_back")},
+	s.modsOf().list.LastFailure = &state.Failure{At: time.Now().Add(-time.Minute), Reason: []i18n.Message{msg("update.failed", "Minecraft did not start")},
 		Blamed: []state.Blamed{{File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra", Reason: "missing", Other: "Sodium", Offer: true}}}
 	r := inMods(t, s, "en", 80, 24)
-	r.shows("The last changes to mods failed", "The mods are back as they were before the change", "Sodium Extra needs Sodium")
+	r.shows("The last changes to mods failed", "The change failed: Minecraft did not start", "Sodium Extra needs Sodium")
 	r.keys("tab")
 	r.focused("Disable Sodium Extra")
 	r.keys("enter")
@@ -475,7 +477,7 @@ func TestModsFit(t *testing.T) {
 		list.Installed = append(list.Installed, api.Mod{File: strings.Repeat("x", i) + ".jar", SHA512: "x", Name: "A mod with a very long name indeed " + strings.Repeat("x", i),
 			Version: "1.0.0+build.12345-fabric-26.3", Project: "p", Update: &state.ModUpdate{To: "1.0.1+build.12346-fabric-26.3"}})
 	}
-	list.LastFailure = &state.Failure{At: time.Now(), Reason: []i18n.Message{msg("mods.put_back")},
+	list.LastFailure = &state.Failure{At: time.Now(), Reason: []i18n.Message{msg("update.failed", "Minecraft did not start")},
 		Blamed: []state.Blamed{{File: "sodium-extra.jar", Name: "Sodium Extra", Reason: "missing", Other: "Sodium", Offer: true}}}
 	s.modsOf().list = list
 	s.modsOf().plan = func(changes []state.ModChange) api.ModsPlan {
@@ -537,7 +539,7 @@ func TestModsMouse(t *testing.T) {
 func TestModsMarkKeepsTheTable(t *testing.T) {
 	t.Parallel()
 	s := modsService()
-	s.modsOf().list.LastFailure = &state.Failure{At: time.Now().Add(-time.Minute), Reason: []i18n.Message{msg("mods.put_back")},
+	s.modsOf().list.LastFailure = &state.Failure{At: time.Now().Add(-time.Minute), Reason: []i18n.Message{msg("update.failed", "Minecraft did not start")},
 		Blamed: []state.Blamed{{File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra", Reason: "missing", Other: "Sodium", Offer: true}}}
 	for _, w := range []int{80, 40} {
 		r := inMods(t, s, "es", w, 24)
@@ -639,7 +641,7 @@ func TestModsNoRoom(t *testing.T) {
 func TestModsBlamedLongName(t *testing.T) {
 	t.Parallel()
 	s := modsService()
-	s.modsOf().list.LastFailure = &state.Failure{At: time.Now(), Reason: []i18n.Message{msg("mods.put_back")},
+	s.modsOf().list.LastFailure = &state.Failure{At: time.Now(), Reason: []i18n.Message{msg("update.failed", "Minecraft did not start")},
 		Blamed: []state.Blamed{{File: "sodium-extra.jar", Name: "BadName中文字符中文字符中文字符中文字符", Reason: "missing", Other: "Sodium", Offer: true}}}
 	r := inMods(t, s, "es", 40, 24)
 	r.shows("Desactivar BadName")
@@ -905,5 +907,219 @@ func TestModsFolderChangedNamesOnce(t *testing.T) {
 	r.shows("Taken out, as its file changed or is gone: EasyAuth")
 	if !slices.Equal(r.m.mods.dropped, []string{"EasyAuth"}) || len(r.m.mods.changes) != 0 {
 		t.Errorf("dropped %q, changes %+v", r.m.mods.dropped, r.m.mods.changes)
+	}
+}
+
+// withSodium is someMods with Sodium too, which "sod" finds with Sodium Extra.
+func withSodium() *service {
+	s := modsService()
+	s.modsOf().list.Installed = append(s.modsOf().list.Installed,
+		api.Mod{File: "sodium-0.6.5.jar", SHA512: "ff66", Name: "Sodium", Version: "0.6.5", Project: "AANobbMI"})
+	return s
+}
+
+// / opens the filter, which takes what is typed, digits too. Esc empties it, and again
+// closes it; Enter goes back to the list with the filter on.
+func TestModsFilter(t *testing.T) {
+	t.Parallel()
+	r := inMods(t, withSodium(), "en", 80, 24)
+	r.keys("/")
+	r.types("sod")
+	r.shows("Mods · Fabric 26.3 · filter: sod", "Sodium Extra", "[x] Sodium ")
+	r.hides("Lithium")
+	r.fits(80, 24)
+	r.keys("esc")
+	r.shows("Lithium")
+	if !r.m.mods.filtering || r.m.mods.filter.Value() != "" {
+		t.Errorf("the first Esc does not only empty it: %q, %v", r.m.mods.filter.Value(), r.m.mods.filtering)
+	}
+	r.keys("esc")
+	r.until("closed", func() bool { return !r.m.mods.filtering })
+	r.keys("/")
+	r.types("5")
+	r.shows("filter: 5")
+	if r.m.screen != modsTab {
+		t.Fatalf("a digit opens a tab")
+	}
+	r.keys("backspace")
+	r.types("SOD")
+	r.keys("enter")
+	r.until("the list", func() bool { return !r.m.mods.filtering })
+	r.keys("space") // the focus stayed on Sodium, which "5" found and "SOD" does too
+	r.shows("1 change not applied: disable Sodium", "filter: SOD")
+	r.keys("esc")
+	r.shows("Lithium")
+	r.hides("filter:")
+
+	for _, lang := range []string{"en", "es"} {
+		for _, size := range [][2]int{{80, 24}, {60, 16}} {
+			r := inMods(t, withSodium(), lang, size[0], size[1])
+			r.keys("down", "/")
+			r.types("sod")
+			r.shows(r.m.p.T("tui.mods.filter", "sod"))
+			r.fits(size[0], size[1])
+			r.keys("down")
+			r.fits(size[0], size[1])
+		}
+	}
+}
+
+// A mark on a mod that the filter hides stays, in the row of the marks and in the request.
+func TestModsFilterKeepsMarks(t *testing.T) {
+	t.Parallel()
+	s := withSodium()
+	r := inMods(t, s, "en", 80, 24)
+	r.keys("space", "/")
+	r.types("sod")
+	r.keys("enter")
+	r.hides("[ ] Lithium")
+	r.keys("space")
+	r.shows("2 changes not applied: disable Lithium · disable Sodium Extra")
+	r.keys("tab", "enter")
+	r.opened("Apply the changes to mods")
+	r.press("Apply")
+	r.until("the request", func() bool { return len(s.seenMods().applied) == 1 })
+	want := []state.ModChange{{Action: "disable", File: "lithium-0.21.2.jar", SHA512: "aa11", Name: "Lithium"},
+		{Action: "disable", File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra"}}
+	if got := s.seenMods().applied[0].Changes; !slices.Equal(got, want) {
+		t.Errorf("changes %+v", got)
+	}
+}
+
+// A filter that finds nothing says so, and no key marks anything.
+func TestModsFilterNoMatch(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		r := inMods(t, modsService(), lang, 80, 24)
+		r.keys("/")
+		r.types("zzz")
+		r.shows(r.m.p.T("tui.mods.no_match"))
+		r.fits(80, 24)
+		r.keys("enter", "space", "u", "delete", "enter")
+		r.shows(r.m.p.T("tui.mods.no_match"))
+		if len(r.m.mods.changes) != 0 || r.m.popup != nil {
+			t.Errorf("%s: changes %+v, pop-up %v", lang, r.m.mods.changes, r.m.popup)
+		}
+		r.fits(80, 24)
+	}
+}
+
+// With more mods than rows, the row under the table says which are seen.
+func TestModsPageSaysWhere(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	var many []api.Mod
+	for i := range 120 {
+		many = append(many, api.Mod{File: "m" + strconv.Itoa(i) + ".jar", SHA512: "x", Name: "Mod " + strconv.Itoa(i), Version: "1.0", Project: "p"})
+	}
+	s.modsOf().list.Installed = many
+	r := inMods(t, s, "en", 80, 24)
+	page := regexp.MustCompile(`(\d+)–(\d+) of 120`)
+	where := func() []string {
+		t.Helper()
+		var got []string
+		r.until("the page", func() bool { got = page.FindStringSubmatch(r.text()); return got != nil })
+		return got
+	}
+	if got := where(); got[1] != "1" {
+		t.Fatalf("the first page says %q\n%s", got[0], r.text())
+	}
+	r.keys("pgdown", "pgdown")
+	if got := where(); got[1] == "1" {
+		t.Errorf("PgDn does not move it: %q\n%s", got[0], r.text())
+	}
+	r.keys("end")
+	if got := where(); got[2] != "120" {
+		t.Errorf("the end says %q", got[0])
+	}
+	r.fits(80, 24)
+}
+
+// lithiumGames gives Lithium the games that its version is for.
+func lithiumGames(games ...string) *service {
+	s := modsService()
+	s.modsOf().list.Installed[0].Games = games
+	return s
+}
+
+// The games of each jar are a column where it fits; else they are in the menu of the mod.
+func TestModsGamesColumnWhereItFits(t *testing.T) {
+	t.Parallel()
+	s := lithiumGames("26.3", "26.2", "26.1", "1.21.5", "1.21.4")
+	r := inMods(t, s, "en", 120, 24)
+	r.shows("1.21.4 – 26.3")
+	if line := strings.Split(r.text(), "\n")[r.rowOf("Lithium")]; !strings.Contains(line, "1.21.4 – 26.3") {
+		t.Errorf("not in the row of Lithium: %q", line)
+	}
+	r.fits(120, 24)
+
+	r = inMods(t, s, "en", 80, 24)
+	r.hides("1.21.4 – 26.3")
+	r.keys("enter")
+	r.opened("Game versions: 1.21.4 – 26.3")
+	r.fits(80, 24)
+}
+
+// A jar whose version is not for the game of the server has a yellow "!" by its games.
+func TestModsGamesMarkOtherGame(t *testing.T) {
+	t.Parallel()
+	s := lithiumGames("26.2", "26.1")
+	s.modsOf().list.Installed[1].Games = []string{"26.3"}
+	r := inMods(t, s, "en", 120, 24)
+	r.shows("26.1 – 26.2 !")
+	yellow := r.m.look.yellow.Render("!")
+	rows := strings.Split(r.raw(), "\n")
+	if !strings.Contains(rows[r.rowOf("Lithium")], yellow) {
+		t.Errorf("no yellow ! by the games of Lithium: %q", rows[r.rowOf("Lithium")])
+	}
+	if strings.Contains(rows[r.rowOf("EasyAuth")], "!") {
+		t.Errorf("a ! for a jar of the game: %q", rows[r.rowOf("EasyAuth")])
+	}
+}
+
+// A jar that could not be read whole says so in its menu.
+func TestModsNotWholeIsSaid(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	s.modsOf().list.Installed[0].Partial = true
+	r := inMods(t, s, "es", 80, 24)
+	r.keys("enter")
+	r.opened("Lithium", r.m.p.T("tui.mods.not_whole"))
+	r.fits(80, 24)
+	r.keys("esc", "down")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.opened("EasyAuth")
+	if r.says(r.m.p.T("tui.mods.not_whole")) {
+		t.Errorf("a jar read whole is said not to be")
+	}
+}
+
+// Space, u, Delete and / are always in the bar where they do something, at 80 columns
+// without colours.
+func TestModsBarKeepsMarkKeys(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		r := inMods(t, modsService(), lang, 80, 24)
+		p := r.m.p
+		want := func(keys ...string) {
+			t.Helper()
+			bar := r.bar()
+			for _, k := range keys {
+				if !strings.Contains(bar, k) {
+					t.Errorf("%s: no %q in %q", lang, k, bar)
+				}
+			}
+		}
+		space, u, del, slash := "Space "+p.T("tui.mods.toggle"), "u "+p.T("tui.mods.update"), "Delete "+p.T("tui.mods.delete_key"), "/ "+p.T("tui.filter")
+		want(space, del, slash, "Ctrl+C")
+		r.keys("down")
+		r.until("u in the bar", func() bool { return strings.Contains(r.bar(), u) })
+		want(space, u, del, slash, "Ctrl+C")
+		r.keys("/")
+		r.types("easy")
+		want("Enter", "Esc", "Ctrl+C")
+		r.keys("enter") // Esc empties the filter, which the title says: it is the first to go
+		want(space, u, del, slash, "Ctrl+C")
 	}
 }

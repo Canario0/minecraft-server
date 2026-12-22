@@ -337,6 +337,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 			return m.console.paste(m, msg.Content)
 		case m.screen == settingsTab && !m.leaving && !m.tabbing:
 			m.settings.paste(msg.Content)
+		case m.screen == modsTab && m.mods.filtering && !m.leaving && !m.tabbing:
+			m.mods.paste(msg.Content)
 		case m.screen == onboarding && !m.leaving:
 			return m.onboardingPaste(msg.Content)
 		}
@@ -584,6 +586,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.screen == updatesTab {
 		return m.byKey(updatesKeys.action(name))
 	}
+	if m.screen == modsTab && m.mods.filtering {
+		return m.mods.typed(m, k)
+	}
 	if m.screen == modsTab {
 		return m.byKey(modsKeys.action(name))
 	}
@@ -622,6 +627,8 @@ func (m *model) writing() bool {
 		return !m.tabbing
 	case settingsTab:
 		return m.settings.edit != nil
+	case modsTab:
+		return m.mods.filtering && !m.tabbing
 	case onboarding:
 		return m.onboardingView() == viewForm && m.ob.focused(m).texts
 	}
@@ -645,6 +652,10 @@ func (m *model) escape() (a action, label string) {
 		return leaveBackupButtons, m.p.T("tui.back")
 	case m.screen == modsTab && m.mods.button != 0:
 		return leaveModButtons, m.p.T("tui.back")
+	case m.screen == modsTab && m.mods.filter.Value() != "":
+		return modFilterBack, m.p.T("tui.clear_filter")
+	case m.screen == modsTab && m.mods.filtering:
+		return modFilterBack, m.p.T("tui.back")
 	case m.screen == console && c.comp.undoable():
 		return undoCompletion, m.p.T("tui.undo")
 	case m.screen == console && c.filtering:
@@ -701,7 +712,7 @@ func (m *model) do(a action) tea.Cmd {
 		return m.backups.do(m, a)
 	case updatesUp, updatesDown, updatesPageUp, updatesPageDn, updatesLeft, updatesRight, updatesEnter, updatesZone, updatesBack:
 		return m.updates.do(m, a)
-	case modUp, modDown, modPageUp, modPageDn, modHome, modEnd, modLeft, modRight, modEnter, modToggle, modUpdate, modDelete, modsZone, modsBack, leaveModButtons:
+	case modUp, modDown, modPageUp, modPageDn, modHome, modEnd, modLeft, modRight, modEnter, modToggle, modUpdate, modDelete, modFilter, modFilterBack, modsZone, modsBack, leaveModButtons:
 		return m.mods.do(m, a)
 	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting, selectText,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
@@ -1130,7 +1141,7 @@ func (m *model) tabs(cut int, tight bool) block {
 	var b block
 	row, x := "", 0
 	// In the console a number is text, and so it is in a setting that is being written.
-	numbered := m.popup == nil && (m.tabbing || m.screen == summary || m.screen == modsTab || m.screen == backupsTab || m.screen == updatesTab ||
+	numbered := m.popup == nil && (m.tabbing || m.screen == summary || m.screen == modsTab && !m.mods.filtering || m.screen == backupsTab || m.screen == updatesTab ||
 		m.screen == settingsTab && m.settings.edit == nil)
 	names := m.tabNames(max(cut, 0))
 	for i, tab := range m.tabList() {

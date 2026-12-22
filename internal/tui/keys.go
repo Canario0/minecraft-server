@@ -113,6 +113,8 @@ const (
 	modToggle       // mark the mod to turn on or off, or press a button
 	modUpdate       // mark the update of the mod, or take that mark out
 	modDelete       // mark the mod to be deleted, or take that mark out
+	modFilter       // write in the filter of the mods
+	modFilterBack   // Esc: empty the filter, or leave it if it is empty
 	modsZone        // Tab: from the list to the buttons, and along them
 	modsBack        // Shift+Tab: along the buttons back to the list, and from it to the tabs
 	leaveModButtons // back to the mod that the focus came from
@@ -292,7 +294,8 @@ var (
 	}
 
 	// The keys of the mods, while no pop-up is open. Space, u, Delete and Enter only mark
-	// changes, which are applied in a pop-up.
+	// changes, which are applied in a pop-up. While the filter has the focus, only ↑↓,
+	// Enter, Tab and Shift+Tab are not written in it.
 	modsKeys = keymap{
 		{"1", "1", numberKey1},
 		{"2", "2", numberKey2},
@@ -313,6 +316,7 @@ var (
 		{"u", "u", modUpdate},
 		{"delete", "Delete", modDelete},
 		{"backspace", "Backspace", modDelete},
+		{"/", "/", modFilter},
 		{"tab", "Tab", modsZone},
 		{"shift+tab", "Shift+Tab", modsBack},
 	}

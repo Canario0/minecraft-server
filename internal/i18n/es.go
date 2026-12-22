@@ -1320,4 +1320,10 @@ var es = map[string]string{
 
 	"cli.mods_fits_without_backup": "Sin backup cabe: añade --no-backup",
 	"tui.mods.fits_without_backup": "Sin backup hay sitio: desmarca la casilla",
+
+	"tui.mods.filter":    "filtro: %s",
+	"tui.mods.no_match":  "Ningún mod coincide con el filtro.",
+	"tui.mods.page":      "%s–%s de %s",
+	"tui.mods.games":     "Versiones del juego: %s",
+	"tui.mods.not_whole": "No se ha podido leer entero",
 }

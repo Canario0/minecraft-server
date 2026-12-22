@@ -44,6 +44,7 @@ Apply… and Change version… only ask, in a pop-up. Changing the version is ch
 ## Mods
 
 The list of mods takes the focus, and its buttons under it: Apply and restart… (Apply and start… while Minecraft is stopped), Discard…, Disable those named (Disable and the name, for one mod that a failed start blames) and Undo…. They are always in the same rows, with the one row of the changes marked over them, so the list never moves when something is marked. When the list is read again, a mark whose file changed or is gone is taken out, and that row says which.
+/ opens the filter, a text field in the row under the list, where the file of the mod with the focus is said otherwise: the list shows only the mods whose name or file has what is written, the title says it, and the focus goes to the first of them if its mod is not shown. ↑↓ and Enter go back to the list with the filter on; Esc empties it, and once it is empty, closes it, and on the list Esc empties it too. Marks on mods it hides stay, and are applied with the rest. At the right of that row it says which of the mods shown are seen, as "1–20 of 57". Where the box is wide enough for every other column, a last one gives the oldest and the newest game that the version of each jar is for, with a yellow ! if none is the server's; elsewhere they are in the actions of the mod.
 Space marks the mod with the focus to be enabled or disabled, and Enter opens its actions: check for an update now, its compatible versions, enable or disable it, update it when a new version is known, and delete it. Marking the opposite of a change takes it out. A click on the mark of a mod, or just before it, is Space; on the rest of its row, Enter.
 Nothing changes, and no plan is asked for, until Apply and restart… (or start…), which shows the whole plan in a pop-up with who is playing and the backup as a box, as a restore does. Delete and Discard lose something, and leaving the panel with changes not applied asks first: only the panel has them. Where a backup lacks room, it says to delete old backups in the Backups tab.
 
@@ -57,7 +58,8 @@ Nothing changes, and no plan is asked for, until Apply and restart… (or start�
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | |
 | 1…6 | Open a tab | Text and Console: text |
-| Esc | Undo one step | Pop-up: Cancel. Typed-word field: clears the text first, then closes the pop-up. Onboarding: the step before, from its buttons too |
+| Esc | Undo one step | Pop-up: Cancel. Typed-word field: clears the text first, then closes the pop-up. Mods: empties the filter first, then closes it. Onboarding: the step before, from its buttons too |
+| / | | Mods: filter the list |
 | Ctrl+A | Select all that is in a field | Console: the start of the line; in its filter, select all |
 | Ctrl+S | Server menu | Not in the onboarding |
 | Ctrl+O | | Settings: save |
