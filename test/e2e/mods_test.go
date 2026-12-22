@@ -4,10 +4,12 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -193,12 +195,18 @@ func (m *machine) startByHand(t *testing.T, option string, jars map[string][]byt
 		printf '%%q ' "${args[0]}" %s "${args[@]:1}" >/root/java-args`, m.javaPID(t), option))
 	m.mustMcsctl(t, "stop --now")
 	dir := m.modDir()
-	// If it fails half way, the server is put back for the steps after it.
+	// If it fails half way, the server is put back for the steps after it; t's context has
+	// ended by then.
+	done := false
 	t.Cleanup(func() {
-		m.run(t, "cd /root/e2e-jars 2>/dev/null && for f in *; do rm -f "+dir+"/\"$f\"; done")
-		if m.status(t).Phase != "running" {
-			m.mcsctl(t, "start")
+		if done {
+			return
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "docker", "exec", m.name, "bash", "-c",
+			"cd /root/e2e-jars && for f in *; do rm -f "+dir+"/\"$f\"; done; runuser -u ana -- mcsctl start").CombinedOutput()
+		t.Logf("the server put back: %v\n%s", err, out)
 	})
 	local := t.TempDir()
 	for name, jar := range jars {
@@ -230,6 +238,7 @@ func (m *machine) startByHand(t *testing.T, option string, jars map[string][]byt
 		cat /root/e2e-start`)
 	m.mustMcsctl(t, "start")
 	m.waitRunning(t)
+	done = true
 	return strings.Split(strings.TrimRight(out, "\n"), "\n")
 }
 
