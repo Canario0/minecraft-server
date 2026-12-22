@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package mcout reads the prefix of the lines of Minecraft's log and console.
 package mcout
 

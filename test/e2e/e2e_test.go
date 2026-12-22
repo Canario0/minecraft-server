@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //go:build e2e
 
 // The end to end tests run real servers with mcsctl under a real systemd, in containers,

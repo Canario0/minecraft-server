@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package state keeps what mcsctl must remember across restarts.
 package state
 

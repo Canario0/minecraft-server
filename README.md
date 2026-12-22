@@ -530,4 +530,7 @@ kill %1                                  # ends the service; Minecraft saves and
 
 ## License
 
-[GNU General Public License, version 3](LICENSE).
+Copyright (C) 2026 Canario0
+
+[GNU General Public License, version 3 only](LICENSE). The package has the licenses of the
+libraries that mcsctl contains, in `/usr/share/doc/mcsctl/copyright`.

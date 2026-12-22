@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package settings lists what a person can change in mcsctl and in Minecraft,
 // with the values that each setting accepts. Changing which ones there are, and
 // their names, only takes this file and the texts.

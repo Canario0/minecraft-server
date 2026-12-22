@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+#
 # After the package is unpacked: the user minecraft, its folders and the service. On an
 # upgrade the service hands over to the new mcsctl, and Minecraft goes on.
 set -e

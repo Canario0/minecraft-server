@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package handoff replaces the running process with another binary while its
 // child process and open files stay alive.
 package handoff

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package modrinthtest has a fake Modrinth and the jars that it serves for tests.
 package modrinthtest
 
