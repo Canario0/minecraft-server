@@ -143,6 +143,10 @@ type backupRequest struct {
 	ID string `json:"id"`
 }
 
+type modRequest struct {
+	File string `json:"file"`
+}
+
 type renameRequest struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -250,7 +254,7 @@ var routes = map[string]route{
 	"/v1/mods/plan":     {"POST": (*handler).modsPlan},
 	"/v1/mods/apply":    {"POST": (*handler).applyMods},
 	"/v1/mods/undo":     {"GET": (*handler).revertPlan, "POST": (*handler).revertMods},
-	"/v1/mods/check":    {"GET": (*handler).checkMod},
+	"/v1/mods/check":    {"POST": (*handler).checkMod},
 	"/v1/mods/versions": {"GET": (*handler).modVersions},
 
 	"/v1/updates":       {"GET": (*handler).updates},
@@ -669,11 +673,14 @@ func (h *handler) mods(w *response, r *request) error {
 }
 
 func (h *handler) checkMod(w *response, r *request) error {
-	file, err := r.file()
+	req, err := decoded[modRequest](r)
+	if err == nil && req.File == "" {
+		err = Fail(http.StatusBadRequest, "api.bad_request", "file")
+	}
 	if err != nil {
 		return err
 	}
-	c, err := h.b.CheckMod(r.Context(), r.user, file)
+	c, err := h.b.CheckMod(r.Context(), r.user, req.File)
 	return jsonOf(w, c, err)
 }
 

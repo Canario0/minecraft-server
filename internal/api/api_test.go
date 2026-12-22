@@ -987,8 +987,8 @@ func TestOneModRoutes(t *testing.T) {
 	if got, err := c.ModVersions(t.Context(), "a b.jar"); err != nil || !reflect.DeepEqual(got, b.modVersions) {
 		t.Errorf("versions: %+v, %v", got, err)
 	}
-	for _, path := range []string{"/v1/mods/check", "/v1/mods/versions?file="} {
-		if resp, body := s.raw(t, "GET", path, "", nil); resp.StatusCode != http.StatusBadRequest {
+	for path, method := range map[string]string{"/v1/mods/check": "POST", "/v1/mods/versions?file=": "GET"} {
+		if resp, body := s.raw(t, method, path, "{}", nil); resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s without a file: %d %s", path, resp.StatusCode, body)
 		}
 	}
@@ -996,9 +996,9 @@ func TestOneModRoutes(t *testing.T) {
 	if got := b.seen(); !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
-	for _, path := range []string{"/v1/mods/check", "/v1/mods/versions"} {
-		if resp, body := s.raw(t, "POST", path+"?file=a.jar", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
-			t.Errorf("POST %s: %d %s", path, resp.StatusCode, body)
+	for path, method := range map[string]string{"/v1/mods/check": "GET", "/v1/mods/versions": "POST"} {
+		if resp, body := s.raw(t, method, path+"?file=a.jar", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s: %d %s", method, path, resp.StatusCode, body)
 		}
 	}
 	defer func(m map[string]route) { routes = m }(routes)

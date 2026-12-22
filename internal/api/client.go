@@ -295,7 +295,7 @@ func (c *Client) ApplyMods(ctx context.Context, r ApplyModsRequest, on func(Prog
 
 // CheckMod asks Modrinth now for a newer version of the jar file.
 func (c *Client) CheckMod(ctx context.Context, file string) (m ModCheck, err error) {
-	err = c.mods(ctx, http.MethodGet, "/check?"+url.Values{"file": {file}}.Encode(), nil, &m)
+	err = c.mods(ctx, http.MethodPost, "/check", modRequest{file}, &m)
 	return m, err
 }
 
