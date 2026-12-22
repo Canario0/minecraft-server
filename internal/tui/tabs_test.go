@@ -253,6 +253,30 @@ func TestStartInTheConsole(t *testing.T) {
 	}
 }
 
+// The error of a log that ended can come after the status is good again: it goes away when
+// the log is back, and another notice does not.
+func TestTheReasonOfTheLogGoesWhenItIsBack(t *testing.T) {
+	t.Parallel()
+	for _, other := range []bool{false, true} {
+		s := newService()
+		s.say(info("hello there"))
+		r := newRigOn(t, s, "en", 80, 24, console)
+		r.shows("hello there", "● Running")
+		r.send(feedMsg{feed: r.m.console.feed, over: true, err: api.ErrPermission})
+		if !r.says("sudo usermod") {
+			t.Fatalf("it does not say why\n%s", r.text())
+		}
+		if other {
+			r.m.fail(api.ErrPermission)
+		}
+		s.say(info("one more line"))
+		r.shows("one more line")
+		if r.says("sudo usermod") != other {
+			t.Errorf("another notice %v:\n%s", other, r.text())
+		}
+	}
+}
+
 // Whoever writes 2 and more letters on the Summary, without a pause, is writing: the
 // letters are not for the Console that the 2 opens.
 func TestWhatIsWrittenWithTheTwoIsNotForTheConsole(t *testing.T) {
