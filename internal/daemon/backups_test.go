@@ -94,7 +94,7 @@ func valid(t *testing.T, dir, id string) backup.Info {
 	s := backup.Store{Dir: dir}
 	info, err := s.Get(id)
 	must(t, err)
-	if _, err := backup.Verify(t.Context(), s.Path(id), info); err != nil {
+	if _, err := backup.Check(t.Context(), s.Path(id), info, nil); err != nil {
 		t.Fatalf("backup %s: %v", id, err)
 	}
 	return info
@@ -479,7 +479,7 @@ func TestBackupPlan(t *testing.T) {
 		c.tick()
 		temps = append(temps, r.made(api.BackupRequest{Temp: true}))
 	}
-	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir, World: "world"})
+	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir})
 	must(t, err)
 	free.Store(uint64(copied) + backup.Margin + backup.Reserve(total) - 1)
 	p, err := r.BackupPlan(t.Context())

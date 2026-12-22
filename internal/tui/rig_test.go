@@ -59,6 +59,7 @@ type service struct {
 	backups *backupsFake   // see backups_test.go
 	words   *wordsFake     // see word_test.go
 	ups     *updatesFake   // see below
+	mods    *modsFake      // see mods_test.go
 	// What the onboarding is told: see newSetupService. Each can be nil.
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
 	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options
@@ -427,11 +428,6 @@ func (s *service) updates() *updatesFake {
 	return s.ups
 }
 
-// withUpdates changes what the service has of the updates.
-func (s *service) withUpdates(change func(f *updatesFake)) {
-	s.change(func() { change(s.updates()) })
-}
-
 // seenUpdates is a copy of what the service has had asked of the updates.
 func (s *service) seenUpdates() updatesFake {
 	s.mu.Lock()
@@ -781,6 +777,8 @@ func press(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEnd, Mod: tea.ModCtrl}
 	case "backspace":
 		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	case "delete":
+		return tea.KeyPressMsg{Code: tea.KeyDelete}
 	}
 	if c, ok := strings.CutPrefix(name, "ctrl+"); ok {
 		return tea.KeyPressMsg{Code: rune(c[0]), Mod: tea.ModCtrl}

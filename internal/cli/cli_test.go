@@ -26,6 +26,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -170,6 +171,15 @@ type fakeBackend struct {
 	upgradePlan func(version string, unstable bool) api.ChangePlan
 	upgrading   []api.UpgradeRequest
 	upgrade     func(api.UpgradeRequest) error
+	// Mods: the list, the changes that plans were asked for, the plans, and what applying does
+	// instead of noting the request; a check and the versions by file.
+	modList      api.Mods
+	planned      [][]state.ModChange
+	modsPlan     func() api.ModsPlan
+	modsApplying []api.ApplyModsRequest
+	applyMods    func(api.ApplyModsRequest, func(api.Progress)) error
+	modChecks    map[string]api.ModCheck
+	modVersions  map[string]api.ModVersions
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -265,6 +275,27 @@ func (b *fakeBackend) Restore(_ context.Context, _ string, r api.RestoreRequest,
 }
 func (b *fakeBackend) DeletePlan(context.Context) (api.DeletePlan, error) {
 	return b.deletePlan, b.do("delete plan")
+}
+func (b *fakeBackend) Mods() (api.Mods, error) { return b.modList, b.do("mods") }
+func (b *fakeBackend) ModsPlan(_ context.Context, changes []state.ModChange) (api.ModsPlan, error) {
+	b.planned = append(b.planned, changes)
+	if b.modsPlan != nil {
+		return b.modsPlan(), b.do("mods plan")
+	}
+	return api.ModsPlan{}, b.do("mods plan")
+}
+func (b *fakeBackend) ApplyMods(_ context.Context, _ string, r api.ApplyModsRequest, on func(api.Progress)) error {
+	b.modsApplying = append(b.modsApplying, r)
+	if b.applyMods != nil {
+		return b.applyMods(r, on)
+	}
+	return b.do("apply mods")
+}
+func (b *fakeBackend) CheckMod(_ context.Context, _, file string) (api.ModCheck, error) {
+	return b.modChecks[file], b.do("check mod " + file)
+}
+func (b *fakeBackend) ModVersions(_ context.Context, file string) (api.ModVersions, error) {
+	return b.modVersions[file], b.do("mod versions " + file)
 }
 func (b *fakeBackend) Updates() (api.Updates, error) { return b.updates, b.do("updates") }
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {
@@ -754,7 +785,7 @@ func TestSigterm(t *testing.T) {
 				if err := syscall.Kill(-cmd.Process.Pid, 0); err == nil {
 					t.Error("something is still running")
 				}
-				store, _, err := state.Open(filepath.Join(p.StateDir, "state.json"))
+				store, _, err := state.OpenWith(filepath.Join(p.StateDir, "state.json"), fsutil.WriteAtomic)
 				must(t, err)
 				if s := store.Get(); len(s.Crashes) != 0 || s.StoppedOnPurpose {
 					t.Errorf("state %+v", s)

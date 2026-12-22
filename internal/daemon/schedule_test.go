@@ -275,7 +275,7 @@ func TestFailedAutomaticRetries(t *testing.T) {
 		t.Errorf("not on the wall clock in UTC: %v", failed.At)
 	}
 	st := r.status()
-	if !hasWarning(st, "backup.automatic_failed") || !st.NextBackup.Equal(failed.At.Add(time.Hour)) {
+	if !hasWarning(st, "backup.automatic_no_space") || !st.NextBackup.Equal(failed.At.Add(time.Hour)) {
 		t.Errorf("%v %v", st.Warnings, st.NextBackup)
 	}
 	failures := func() []state.Event {
@@ -296,7 +296,7 @@ func TestFailedAutomaticRetries(t *testing.T) {
 	full.Store(false)
 	c.add(time.Hour)
 	r.wantAutomatic(1)
-	eventually(t, "the warning goes", func() bool { return !hasWarning(r.status(), "backup.automatic_failed") })
+	eventually(t, "the warning goes", func() bool { return !hasWarning(r.status(), "backup.automatic_no_space") })
 	if r.d.state.Get().AutomaticFailed != nil {
 		t.Error("the failure stays")
 	}
@@ -1163,5 +1163,21 @@ func TestHotfixMissingIsWhatTheUpgradeTurnsOff(t *testing.T) {
 	must(t, err)
 	if len(p.Off) != 1 || u.Found == nil || u.Found.Hotfix == nil || !reflect.DeepEqual(u.Found.Hotfix.Missing, p.Off) {
 		t.Errorf("announced %s, the upgrade turns off %s", jsonText(u.Found), jsonText(p.Off))
+	}
+}
+
+// The status says in one line how much room the last automatic backup lacked, or else why it failed.
+func TestAutomaticFailedSaysWhatIsMissing(t *testing.T) {
+	t.Parallel()
+	full := i18n.Message{Key: "backup.no_space", Args: []string{"/b", i18n.Size(9 << 30), i18n.Size(1 << 30), i18n.Size(2 << 30)}}
+	for lang, again := range map[string]string{"en": "tries again within the hour", "es": "lo vuelve a intentar antes de una hora"} {
+		text := i18n.New(lang).M(automaticFailed([]i18n.Message{full}))
+		if !strings.Contains(text, "8 GB") || !strings.Contains(text, "/b") || !strings.Contains(text, "mcsctl backup delete") || !strings.Contains(text, again) || strings.Contains(text, "\n") {
+			t.Errorf("%s: %q", lang, text)
+		}
+	}
+	other := []i18n.Message{{Key: "backup.no_space", Args: []string{"/b"}}}
+	if got := automaticFailed(other); got.Key != "backup.automatic_failed" {
+		t.Errorf("%+v", got)
 	}
 }

@@ -59,9 +59,6 @@ func (c *Candidates) Window(from, n int) []string {
 	return out
 }
 
-// slice returns all of them, in a list that it makes; nil if there are none.
-func (c *Candidates) slice() []string { return c.Window(0, c.Len()) }
-
 // match reports whether an id of a registry completes the word.
 func (c *Candidates) match(id string) bool {
 	if !c.named {

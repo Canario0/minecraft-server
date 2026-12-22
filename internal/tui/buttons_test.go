@@ -298,7 +298,7 @@ func TestSpacePressesTheFoot(t *testing.T) {
 		b.waits["backup"] = make(chan struct{})
 		r = newRig(t, b, lang, 80, 24)
 		r.until("a status", r.m.online)
-		r.keys("3")
+		r.keys("4")
 		r.until("the backups", func() bool { return r.m.backups.loaded })
 		r.text()
 		r.keys("space") // on a backup it is not a button
@@ -314,7 +314,7 @@ func TestSpacePressesTheFoot(t *testing.T) {
 		u := newService()
 		r = newRig(t, u, lang, 80, 24)
 		r.until("a status", r.m.online)
-		r.keys("4")
+		r.keys("5")
 		r.until("the updates", func() bool { return r.m.updates.loaded })
 		r.keys("space")
 		if !r.m.updates.checking {
@@ -799,7 +799,7 @@ func TestTooSoonMovesNothing(t *testing.T) {
 				typical(s)
 				r := newRig(t, s, lang, size[0], size[1])
 				r.until("a status", r.m.online)
-				r.keys("3")
+				r.keys("4")
 				r.until("the backups", func() bool { return r.m.backups.loaded })
 				r.until("the players", func() bool { return r.m.players.answered && !r.m.players.asking })
 				r.act(func(m *model) tea.Cmd { return m.open(d(r)) })

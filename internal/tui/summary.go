@@ -44,7 +44,7 @@ func (m *model) summary(w, h int) (title string, b block) {
 			if warning.Key == "" {
 				continue
 			}
-			m.marked(&b, m.look.yellow.Render("!"), plain(m.p.M(warning)), w)
+			m.marked(&b, m.look.yellow.Render("!"), plain(m.p.M(panel(warning))), w)
 		}
 	}
 	if room := min(h-len(b.rows)-2, len(m.st.History)); room > 0 {
@@ -101,6 +101,9 @@ func (m *model) head(b *block, w int) {
 	b.add(pad(m.p.T("tui.backup"), 12) + m.backupText())
 	if u := st.Updates; u != nil {
 		b.add(pad(m.p.T("tui.updates"), 12) + fit(m.updatesText(*u), w-12))
+	}
+	if m.hasMods() { // from the first status, so that nothing moves when they are read
+		b.add(pad(m.p.T("tui.mods"), 12) + fit(m.modsBrief(), w-12))
 	}
 }
 
@@ -238,12 +241,12 @@ func (m *model) happened(e state.Event) string {
 			return m.p.T(key+"_auto", detail)
 		}
 		return m.p.T(key, user, detail)
-	case "backup_kept", "backup_renamed", "backup_deleted", "delete", "delete_undone", "upgrade":
+	case "backup_kept", "backup_renamed", "backup_deleted", "delete", "delete_undone", "upgrade", "mods", "mods_revert", "mods_failed":
 		return m.p.T(key, user, detail)
 	case "backup_failed":
 		return m.p.T(key)
 	case "cancel":
-		if slices.Contains([]string{"stop", "restart", "backup", "restore", "delete", "update", "upgrade"}, e.Detail) {
+		if slices.Contains([]string{"stop", "restart", "backup", "restore", "delete", "update", "upgrade", "mods"}, e.Detail) {
 			return m.p.T(key+"_"+e.Detail, user)
 		}
 	}

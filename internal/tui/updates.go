@@ -198,7 +198,7 @@ func (s *updatesScreen) finish(m *model, err error) tea.Cmd {
 func (s *updatesScreen) hints(m *model) []hint {
 	server, quitting := everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	mouse := everywhereKeys.hint(toggleMouse, m.mouseLabel())
-	tabs := hint{key: updatesKeys.span(openSummary, openSettings), label: m.p.T("tui.tabs"), do: goToTabs}
+	tabs := hint{key: m.tabSpan(updatesKeys), label: m.p.T("tui.tabs"), do: goToTabs}
 	buttons := s.buttons(m)
 	var hints []hint
 	if s.button < len(buttons) {

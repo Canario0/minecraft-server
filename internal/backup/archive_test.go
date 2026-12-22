@@ -157,7 +157,7 @@ func read(t *testing.T, path string) string {
 
 func TestWriteLeavesOutLogs(t *testing.T) {
 	dir := server(t)
-	path, info, err := archive(t, Source{Dir: dir, World: "world"}, nil)
+	path, info, err := archive(t, Source{Dir: dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestWriteLeavesOutLogs(t *testing.T) {
 	if info.ID != someInfo.ID || info.Loader != "fabric" {
 		t.Fatalf("info %+v lost what it was given", info)
 	}
-	total, err := Measure(t.Context(), Source{Dir: dir, World: "world"})
+	total, err := Measure(t.Context(), Source{Dir: dir})
 	if err != nil || total != info.Content {
 		t.Fatalf("Measure = %d, %v; want %d", total, err, info.Content)
 	}
@@ -197,7 +197,7 @@ func TestWriteLeavesOutLogs(t *testing.T) {
 func TestWriteProgress(t *testing.T) {
 	dir := server(t)
 	var last, total int64
-	_, err := Write(t.Context(), io.Discard, Source{Dir: dir, World: "world"}, someInfo,
+	_, err := Write(t.Context(), io.Discard, Source{Dir: dir}, someInfo,
 		func(d, n int64) { last, total = d, n }, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -214,11 +214,11 @@ func sum(t *testing.T, path string) string {
 
 func TestVerify(t *testing.T) {
 	dir := server(t)
-	path, info, err := archive(t, Source{Dir: dir, World: "world"}, nil)
+	path, info, err := archive(t, Source{Dir: dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := Verify(t.Context(), path, Info{World: "world"})
+	got, err := verify(t.Context(), path, Info{World: "world"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,11 +226,11 @@ func TestVerify(t *testing.T) {
 		t.Fatalf("sum %s, want %s", got, sum(t, path))
 	}
 	info.SHA256 = got
-	if _, err := Verify(t.Context(), path, info); err != nil {
+	if _, err := verify(t.Context(), path, info); err != nil {
 		t.Fatalf("with its own sum: %v", err)
 	}
 	info.SHA256 = strings.Repeat("0", 64)
-	_, err = Verify(t.Context(), path, info)
+	_, err = verify(t.Context(), path, info)
 	wantKey(t, err, "backup.corrupt")
 
 	data := []byte(read(t, path))
@@ -239,26 +239,26 @@ func TestVerify(t *testing.T) {
 	if err := os.WriteFile(broken, data, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	_, err = Verify(t.Context(), broken, Info{World: "world"})
+	_, err = verify(t.Context(), broken, Info{World: "world"})
 	wantKey(t, err, "backup.corrupt")
 
 	if err := os.Remove(filepath.Join(dir, "world", "level.dat")); err != nil {
 		t.Fatal(err)
 	}
-	path, _, err = archive(t, Source{Dir: dir, World: "world"}, nil)
+	path, _, err = archive(t, Source{Dir: dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Verify(t.Context(), path, Info{World: "world"})
+	_, err = verify(t.Context(), path, Info{World: "world"})
 	wantKey(t, err, "backup.no_level_dat")
-	if _, err := Verify(t.Context(), path, Info{World: "world", NoWorld: true}); err != nil {
+	if _, err := verify(t.Context(), path, Info{World: "world", NoWorld: true}); err != nil {
 		t.Fatalf("with NoWorld: %v", err)
 	}
 }
 
 func TestVerifyNeedsTheManifest(t *testing.T) {
 	path := gzipped(t, handmade(t, file("world/level.dat", "level", 0o644)))
-	_, err := Verify(t.Context(), path, Info{World: "world"})
+	_, err := verify(t.Context(), path, Info{World: "world"})
 	wantKey(t, err, "backup.no_manifest")
 }
 
@@ -268,9 +268,9 @@ func TestLinkOutsideFails(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(dir, "world")); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := archive(t, Source{Dir: dir, World: "world"}, nil)
+	_, _, err := archive(t, Source{Dir: dir}, nil)
 	wantKey(t, err, "backup.link_outside", "world")
-	_, err = Measure(t.Context(), Source{Dir: dir, World: "world"})
+	_, err = Measure(t.Context(), Source{Dir: dir})
 	wantKey(t, err, "backup.link_outside", "world")
 
 	dir = tree(t, map[string]string{"sub/b": "b", "world/level.dat": "level"})
@@ -280,15 +280,15 @@ func TestLinkOutsideFails(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "sub"), filepath.Join(dir, "world", "abs")); err != nil {
 		t.Fatal(err)
 	}
-	path, _, err := archive(t, Source{Dir: dir, World: "world"}, nil)
+	path, _, err := archive(t, Source{Dir: dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Verify(t.Context(), path, Info{World: "world"}); err != nil {
+	if _, err := verify(t.Context(), path, Info{World: "world"}); err != nil {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := Extract(t.Context(), path, out, -1, nil); err != nil {
+	if err := extract(t.Context(), path, out, -1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if target, err := os.Readlink(filepath.Join(out, "a")); err != nil || target != "sub/b" {
@@ -320,7 +320,7 @@ func TestFileChangesDuringCopy(t *testing.T) {
 	t.Run("once", func(t *testing.T) {
 		dir := tree(t, files)
 		changed := false
-		path, info, err := archive(t, Source{Dir: dir, World: "world"}, func(rel string) {
+		path, info, err := archive(t, Source{Dir: dir}, func(rel string) {
 			if rel == p && !changed {
 				changed = true
 				appendTo(t, filepath.Join(dir, p), " and more")
@@ -339,7 +339,7 @@ func TestFileChangesDuringCopy(t *testing.T) {
 			t.Fatalf("Content %d, want %d", info.Content, want)
 		}
 		out := t.TempDir()
-		if err := Extract(t.Context(), path, out, -1, nil); err != nil {
+		if err := extract(t.Context(), path, out, -1, nil); err != nil {
 			t.Fatal(err)
 		}
 		if got := read(t, filepath.Join(out, p)); got != "player and more" {
@@ -349,7 +349,7 @@ func TestFileChangesDuringCopy(t *testing.T) {
 
 	t.Run("always", func(t *testing.T) {
 		dir := tree(t, files)
-		path, info, err := archive(t, Source{Dir: dir, World: "world"}, func(rel string) {
+		path, info, err := archive(t, Source{Dir: dir}, func(rel string) {
 			if rel == p {
 				appendTo(t, filepath.Join(dir, p), "+")
 			}
@@ -363,7 +363,7 @@ func TestFileChangesDuringCopy(t *testing.T) {
 		if n := count(fileNames(t, path), p); n != 3 {
 			t.Fatalf("%d entries of %s, want 3", n, p)
 		}
-		if _, err := Verify(t.Context(), path, Info{World: "world"}); err != nil {
+		if _, err := verify(t.Context(), path, Info{World: "world"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -385,7 +385,7 @@ func TestFileShrinksDuringCopy(t *testing.T) {
 	const p = "world/region/r.0.0.mca"
 	dir := tree(t, map[string]string{"world/level.dat": "level", p: "0123456789"})
 	done := false
-	path, info, err := archive(t, Source{Dir: dir, World: "world"}, func(rel string) {
+	path, info, err := archive(t, Source{Dir: dir}, func(rel string) {
 		if rel == p && !done {
 			done = true
 			if err := os.Truncate(filepath.Join(dir, p), 5); err != nil {
@@ -402,11 +402,11 @@ func TestFileShrinksDuringCopy(t *testing.T) {
 	if len(info.Unsteady) != 0 {
 		t.Fatalf("Unsteady %q", info.Unsteady)
 	}
-	if _, err := Verify(t.Context(), path, Info{World: "world"}); err != nil {
+	if _, err := verify(t.Context(), path, Info{World: "world"}); err != nil {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := Extract(t.Context(), path, out, -1, nil); err != nil {
+	if err := extract(t.Context(), path, out, -1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, filepath.Join(out, p)); got != "01234" {
@@ -432,7 +432,7 @@ func TestCopyPadsAFileThatShrank(t *testing.T) {
 
 func TestFileVanishesDuringCopy(t *testing.T) {
 	dir := tree(t, map[string]string{"world/level.dat": "level", "a.txt": "a", "b.txt": "b"})
-	path, info, err := archive(t, Source{Dir: dir, World: "world"}, func(rel string) {
+	path, info, err := archive(t, Source{Dir: dir}, func(rel string) {
 		if rel == "a.txt" {
 			if err := os.Remove(filepath.Join(dir, "b.txt")); err != nil {
 				t.Error(err)
@@ -455,7 +455,7 @@ func TestSpecialFilesAreLeftOut(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(dir, "world", "pipe"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path, _, err := archive(t, Source{Dir: dir, World: "world"}, nil)
+	path, _, err := archive(t, Source{Dir: dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,19 +468,19 @@ func TestCancelled(t *testing.T) {
 	dir := server(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err := Write(ctx, io.Discard, Source{Dir: dir, World: "world"}, someInfo, nil, func(string) { cancel() })
+	_, err := Write(ctx, io.Discard, Source{Dir: dir}, someInfo, nil, func(string) { cancel() })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Write: %v, want context.Canceled", err)
 	}
 
-	path, _, err := archive(t, Source{Dir: dir, World: "world"}, nil)
+	path, _, err := archive(t, Source{Dir: dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Verify(ctx, path, Info{World: "world"}); !errors.Is(err, context.Canceled) {
+	if _, err := verify(ctx, path, Info{World: "world"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Verify: %v, want context.Canceled", err)
 	}
-	if err := Extract(ctx, path, t.TempDir(), -1, nil); !errors.Is(err, context.Canceled) {
+	if err := extract(ctx, path, t.TempDir(), -1, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Extract: %v, want context.Canceled", err)
 	}
 	if _, err := Measure(ctx, Source{Dir: dir}); !errors.Is(err, context.Canceled) {
@@ -509,7 +509,7 @@ func archiveHooked(t *testing.T, src Source, beforeOpen func(string)) (string, I
 
 func TestFileVanishesBeforeItIsOpened(t *testing.T) {
 	dir := tree(t, map[string]string{"world/level.dat": "level", "b.txt": "b"})
-	path, info, err := archiveHooked(t, Source{Dir: dir, World: "world"}, func(rel string) {
+	path, info, err := archiveHooked(t, Source{Dir: dir}, func(rel string) {
 		if rel == "b.txt" {
 			if err := os.Remove(filepath.Join(dir, "b.txt")); err != nil {
 				t.Error(err)
@@ -538,7 +538,7 @@ func TestFileSwappedForALink(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			const p = "world/playerdata/p.dat"
 			dir := tree(t, map[string]string{"world/level.dat": "level", p: "player"})
-			path, info, err := archiveHooked(t, Source{Dir: dir, World: "world"}, func(rel string) {
+			path, info, err := archiveHooked(t, Source{Dir: dir}, func(rel string) {
 				if rel == p {
 					full := filepath.Join(dir, p)
 					if fi, err := os.Lstat(full); err == nil && fi.Mode().IsRegular() {
@@ -568,7 +568,7 @@ func TestFileSwappedForALink(t *testing.T) {
 
 func TestFolderSwappedForALink(t *testing.T) {
 	dir := tree(t, map[string]string{"world/level.dat": "level", "world/sub/x": "x", "mods/a.jar": "a"})
-	path, info, err := archiveHooked(t, Source{Dir: dir, World: "world"}, func(rel string) {
+	path, info, err := archiveHooked(t, Source{Dir: dir}, func(rel string) {
 		if rel == "world/sub" {
 			full := filepath.Join(dir, "world", "sub")
 			if err := os.RemoveAll(full); err != nil {
@@ -611,12 +611,12 @@ func TestLinksAreKeptCleaned(t *testing.T) {
 	if err := os.Symlink(real, via); err != nil {
 		t.Fatal(err)
 	}
-	path, _, err := archive(t, Source{Dir: via, World: "world"}, nil)
+	path, _, err := archive(t, Source{Dir: via}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := Extract(t.Context(), path, out, -1, nil); err != nil {
+	if err := extract(t.Context(), path, out, -1, nil); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"x": "y", "world/z": "../sub/z"} {
@@ -634,7 +634,7 @@ func TestLinksAreKeptCleaned(t *testing.T) {
 func TestParentSwappedForALink(t *testing.T) {
 	dir := tree(t, map[string]string{"world/level.dat": "level", "world/a/f1": "1", "world/a/f2": "mine", "other/f2": "other"})
 	swapped := false
-	path, _, err := archiveHooked(t, Source{Dir: dir, World: "world"}, func(rel string) {
+	path, _, err := archiveHooked(t, Source{Dir: dir}, func(rel string) {
 		if rel == "world/a/f1" && !swapped {
 			swapped = true
 			a := filepath.Join(dir, "world", "a")

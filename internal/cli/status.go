@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -72,8 +73,8 @@ func statusCode(st api.Status) int {
 	return exitFailed
 }
 
-// printJSON writes st as it is.
-func (a *app) printJSON(st api.Status) error {
+// printJSON writes st, what the service said, as it is.
+func (a *app) printJSON(st any) error {
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
@@ -140,7 +141,7 @@ func (a *app) printStatus(st api.Status) {
 		a.line("! " + a.text.T("cli.setup_recover"))
 	}
 	if left, ok := present.Countdown(st, time.Now()); ok {
-		a.line(a.text.T("cli."+st.Operation.Name+"s_in", left))
+		a.line(a.text.T("cli."+st.Operation.Name+"_in", left))
 	}
 	for _, w := range st.Warnings {
 		if w.Key == "" {
@@ -148,12 +149,28 @@ func (a *app) printStatus(st api.Status) {
 		}
 		a.line("! " + a.text.M(w))
 	}
+	if st.BlamedNote.Key != "" {
+		a.line("! " + a.text.M(st.BlamedNote))
+	}
+	for _, b := range st.Blamed {
+		if b.Offer {
+			a.line("  " + a.disableHint(b))
+		}
+	}
 	if present.OlderVersion(st.Version, a.version) {
 		a.line("! " + a.text.T("cli.old_service", st.Version, a.version))
 	}
 }
 
 func (a *app) line(text string) { fmt.Fprintln(a.out, strings.TrimRight(logs.Sanitize(text), " ")) }
+
+// block writes text one line of it per line: the first after lead, the rest under it.
+func (a *app) block(lead, text string) {
+	for l := range strings.SplitSeq(text, "\n") {
+		a.line(lead + l)
+		lead = strings.Repeat(" ", ansi.StringWidth(lead))
+	}
+}
 
 func (a *app) players(p *api.Players) string {
 	if p == nil {

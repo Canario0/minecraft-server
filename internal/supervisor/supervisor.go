@@ -124,6 +124,9 @@ type Supervisor struct {
 	termedAt time.Time     // when the last crash was a SIGTERM: what was recorded
 	detached chan struct{} // closed by Resume; nil if this is in charge
 	gaveUp   bool          // it failed and has not been launched since; also in the state, if it could be saved
+	// failedTail is what the last Java of the session wrote, if it ended by itself before it was
+	// ready and none was ready after it. Guarded by mu.
+	failedTail []string
 
 	subMu sync.Mutex
 	subs  map[chan string]struct{}
@@ -262,7 +265,7 @@ func (s *Supervisor) begin() (*session, error) {
 	}
 	ss := newSession()
 	ss.forgetCrashes = s.gaveUp
-	s.session = ss
+	s.session, s.failedTail = ss, nil
 	go s.run(ss, nil) // what it changes, it changes with mu: after Starting
 	s.set(Starting, i18n.Message{})
 	return ss, nil

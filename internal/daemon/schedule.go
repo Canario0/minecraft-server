@@ -428,7 +428,7 @@ func (d *daemon) automatic(op *operation) (backup.Info, error) {
 	if err := d.halt(op.ctx); err != nil {
 		return backup.Info{}, err
 	}
-	info, err := d.makeBackup(op, backup.Automatic, "", quiet)
+	info, err := d.makeBackup(op, backup.Automatic, quiet)
 	if err == nil {
 		d.madeBackup(op, "", info.ID)
 	}

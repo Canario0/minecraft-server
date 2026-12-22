@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,16 +32,28 @@ const (
 )
 
 // rollback puts back the backup of c, a change that failed with why once its files were
-// replaced, without a backup before nor a typed version. If it cannot, c is stuck
-// and the status says what to do by hand.
+// replaced, without a backup before nor a typed version. A change to mods keeps its jars once
+// their start began, or else puts back those of before. If it cannot, c is stuck and the status
+// says what to do by hand.
 func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(api.Progress)) (api.Progress, error) {
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
 	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
-	if err != nil && op.ctx.Err() == nil {
-		err = api.Fail(http.StatusConflict, "update.not_stopped", i18n.Embed(api.Messages(err)...))
+	tail := d.logTail(op.ctx, c, tailLines)
+	var blamed []state.Blamed
+	if c.Phase == changeStarting { // of the Java that started with the new files
+		blamed = d.blamed(d.sup.FailedStart())
 	}
-	if tail := d.logTail(op.ctx, c, tailLines); len(tail) > 0 { // once Java has said all
+	if len(tail) > 0 && len(blamed) == 0 { // once Java has said all; a culprit says enough
 		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
+	}
+	if c.Kind == opMods && c.Phase == changeStarting {
+		return d.failMods(op, c, failed, blamed, tail, err)
+	}
+	if err != nil && op.ctx.Err() == nil {
+		err = notStopped(c.Kind, err)
+	}
+	if c.Kind == opMods {
+		return d.undoMods(op, c, failed, err)
 	}
 	if err == nil {
 		c.Phase = changeRestoring
@@ -75,8 +88,20 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	} else { // placed, and maybe it did not start
 		msgs = append(msgs, i18n.Message{Key: "update.put_back", Args: []string{c.Backup}})
 		msgs = append(msgs, api.Messages(err)...)
+		if len(blamed) > 0 {
+			msgs = append(msgs, i18n.Message{Key: "mods.blamed", Args: []string{blamedText(d.failedChange(blamed, "update.blamed_undone", d.o.now()))}})
+		}
 	}
 	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
+}
+
+// notStopped is err, said as why the change of kind could not be undone.
+func notStopped(kind string, err error) error {
+	key := "update.not_stopped"
+	if kind == opMods {
+		key = "mods.not_stopped"
+	}
+	return api.Fail(http.StatusConflict, key, i18n.Embed(api.Messages(err)...))
 }
 
 // endRun stops Java of the run launched at started, or kills it if it does not stop in
@@ -158,10 +183,28 @@ func (d *daemon) stuck(c state.Change) i18n.Message {
 	}}
 }
 
-// changeWarnings say what to do with a change that is stuck, or unnoted.
-func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool) []i18n.Message {
-	if c := saved.Change; c != nil && c.Phase == changeStuck {
+// changeWarnings say what to do with a change that is stuck, or unnoted, or that left Minecraft
+// stopped: with blamed, the culprits of the last start, or else with the reason of the loader.
+func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool, blamed []state.Blamed) []i18n.Message {
+	if c := d.changeNow(saved); c != nil && c.Phase == changeStuck {
+		if c.Kind == opMods {
+			return []i18n.Message{d.stuckMods(*c)}
+		}
 		return []i18n.Message{d.stuck(*c)}
+	}
+	if f := saved.ModsFailed; f != nil && f.Down && (phase == supervisor.Stopped || phase == supervisor.Failed) {
+		why := slices.DeleteFunc(slices.Clone(d.failureReason(*f)), func(m i18n.Message) bool { return m.Key == "update.log_tail" }) // too long here
+		if len(blamed) == 0 {
+			return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(why...)}}}
+		}
+		if len(f.Blamed) > 0 && len(why) > 0 { // its first reason names its own culprits
+			why = why[1:]
+		}
+		named := make([]i18n.Message, len(blamed))
+		for i, b := range blamed {
+			named[i] = b.Message()
+		}
+		return []i18n.Message{{Key: "mods.blamed_failed", Args: []string{i18n.Embed(append(named, why...)...)}}}
 	}
 	if unnoted(saved, phase, idle) != nil {
 		return []i18n.Message{{Key: "update.not_noted", Args: []string{statePath(d.p)}}}
@@ -169,9 +212,10 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 	return nil
 }
 
-// unfinishedChange refuses to launch Java on a server that a failed change left.
+// unfinishedChange refuses to launch Java on a server that a failed change left, or that one
+// cut short left with some of its files moved.
 func (d *daemon) unfinishedChange() error {
-	if c := d.state.Get().Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring) {
+	if c := d.changeNow(d.state.Get()); c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeReplacing) {
 		return api.Fail(http.StatusConflict, "update.unfinished")
 	}
 	return nil
@@ -185,7 +229,7 @@ func (d *daemon) forgetUndoneByHand() {
 	if c == nil || c.Phase != changeStuck {
 		return
 	}
-	if _, err := os.Lstat(d.changeWork(c.ID)); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(d.changeWork(c.ID)); !errors.Is(err, fs.ErrNotExist) || c.Kind == opMods { // finishChange tries it again
 		return
 	}
 	m, err := instance.ReadManifest(d.p.ServerDir)

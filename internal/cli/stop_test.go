@@ -267,6 +267,12 @@ func TestStatusShowsTheWarning(t *testing.T) {
 	for name, want := range map[string][2]string{
 		"stop":    {"It stops in 7 s: the players are being warned\n", "Se para en 7 s: se está avisando a los jugadores\n"},
 		"restart": {"It restarts in 7 s: the players are being warned\n", "Se reinicia en 7 s: se está avisando a los jugadores\n"},
+		"backup":  {"A backup begins in 7 s: the players are being warned\n", "Un backup empieza en 7 s: se está avisando a los jugadores\n"},
+		"restore": {"It stops in 7 s to restore a backup: the players are being warned\n", "Se para en 7 s para restaurar un backup: se está avisando a los jugadores\n"},
+		"update":  {"It stops in 7 s to update: the players are being warned\n", "Se para en 7 s para actualizarlo: se está avisando a los jugadores\n"},
+		"upgrade": {"It stops in 7 s to change the version of the game: the players are being warned\n", "Se para en 7 s para cambiar la versión del juego: se está avisando a los jugadores\n"},
+		"delete":  {"It stops in 7 s to be deleted: the players are being warned\n", "Se para en 7 s para borrarlo: se está avisando a los jugadores\n"},
+		"mods":    {"It stops in 7 s to change its mods: the players are being warned\n", "Se para en 7 s para cambiar sus mods: se está avisando a los jugadores\n"},
 	} {
 		b.status = func() api.Status { return stopping("running", name, "x", api.StepWarning, 6900*time.Millisecond) }
 		for i, lang := range []string{"en", "es"} {

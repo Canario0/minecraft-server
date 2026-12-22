@@ -82,6 +82,17 @@ func (f *textField) fitTo(w int) string {
 	return text
 }
 
+// prompt is the field after label, in a row w wide, with the cursor where it is in it.
+func (f *textField) prompt(label string, w int) block {
+	value := fit(f.fitTo(max(1, w-width(label)-1)), w-width(label))
+	b := block{rows: []string{f.marked(label+value, value, width(label), false)}}
+	if cursor := f.Cursor(); cursor != nil {
+		cursor.X = min(cursor.X+width(label), w-1)
+		b.cursor = cursor
+	}
+	return b
+}
+
 // marked shows the selection in row, where value begins at x. In a row that is reversed
 // already, as that of the focus, what is selected is not.
 func (f *textField) marked(row, value string, x int, reversed bool) string {

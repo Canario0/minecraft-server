@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 func TestOlderVersion(t *testing.T) {
@@ -82,5 +83,41 @@ func TestBytesInAMessage(t *testing.T) {
 	}
 	if _, ok := i18n.SizeOf("12"); ok {
 		t.Error("a plain number is not a size")
+	}
+}
+
+func TestDiffering(t *testing.T) {
+	for _, c := range []struct {
+		version, other string
+		width          int
+		want           string
+	}{
+		{"0.6.13+1.21.4", "0.6.14+1.21.4", 20, "0.6.13+1.21.4"},
+		{"mc1.21.4-0.6.13-fabric", "mc1.21.4-0.6.14-fabric", 14, "…13-fabric"},
+		{"mc1.21.4-0.6.13-fabric", "mc1.21.4-0.6.14-fabric", 8, "…13-fab…"},
+		{"mc1.21.4-0.6.13", "mc1.21.4-0.6.13", 6, "…13"},
+		{"abcdefgh", "zzz", 5, "abcd…"},
+		{"abcdefgh", "zzz", 0, ""},
+	} {
+		if got := Differing(c.version, c.other, c.width); got != c.want {
+			t.Errorf("Differing(%q, %q, %d) = %q, want %q", c.version, c.other, c.width, got, c.want)
+		}
+	}
+}
+
+// An update that leaves the jar disabled says whether it was on.
+func TestModLineOfADisabledUpdate(t *testing.T) {
+	for _, tt := range []struct {
+		lang, file, want string
+	}{
+		{"en", "lithium.jar", "Lithium 0.1 → 0.2, disabled"},
+		{"es", "lithium.jar", "Lithium 0.1 → 0.2, desactivado"},
+		{"en", "lithium.jar.disabled", "Lithium 0.1 → 0.2, stays disabled"},
+		{"es", "lithium.jar.disabled", "Lithium 0.1 → 0.2, sigue desactivado"},
+	} {
+		m := state.ModUpdate{File: tt.file, Name: "Lithium", From: "0.1", To: "0.2", Disabled: true}
+		if got := ModLine(i18n.New(tt.lang), m); got != tt.want {
+			t.Errorf("%s %s: %q", tt.lang, tt.file, got)
+		}
 	}
 }

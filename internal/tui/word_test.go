@@ -587,7 +587,7 @@ func TestTheTabOffersToFreeSpaceAfterAutomaticFailures(t *testing.T) {
 	r.shows("There is not enough room in", "Delete old backups…")
 	s.withBackups(func(f *backupsFake) { f.free, f.problem = nil, nil })
 	r.leaves()
-	r.keys("3")
+	r.keys("4")
 	r.hides("Delete old backups…")
 }
 
@@ -598,11 +598,14 @@ func TestNewEntriesOfTheHistory(t *testing.T) {
 		event(time.Minute, "", "backup", "20261216-101500-ABCDE"), event(2*time.Minute, "", "backup_failed", ""),
 		event(3*time.Minute, "ana", "delete", "20261216-100000-ABCDE"), event(4*time.Minute, "ana", "delete_undone", "/srv/logs-1"),
 		event(5*time.Minute, "luis", "restore", "20261216-090000-ABCDE"), event(6*time.Minute, "eva", "cancel", "delete"),
+		event(7*time.Minute, "ana", "mods", "Lithium, Sodium"), event(8*time.Minute, "luis", "cancel", "mods"),
+		event(9*time.Minute, "eva", "mods_revert", "Lithium"), event(10*time.Minute, "ana", "mods_failed", "Sodium"),
 	}
 	r := newRig(t, s, "en", 140, 40)
 	r.shows("the automatic backup 20261216-101500-ABCDE was made", "the automatic backup could not be made",
 		"ana deleted the server, after the backup 20261216-100000-ABCDE", "the deletion of the server by ana was cut short",
-		"luis restored the backup 20261216-090000-ABCDE", "eva cancelled the deletion")
+		"luis restored the backup 20261216-090000-ABCDE", "eva cancelled the deletion", "ana changed mods: Lithium, Sodium", "luis cancelled the changes to mods",
+		"eva undid the changes to mods: Lithium", "ana changed mods, but Minecraft did not start with them and stayed stopped")
 }
 
 func TestAutomaticUpdateInTheHistory(t *testing.T) {

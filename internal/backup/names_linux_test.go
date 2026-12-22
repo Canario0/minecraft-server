@@ -23,12 +23,12 @@ func TestOddNames(t *testing.T) {
 		long:                 "4",
 	}
 	dir := tree(t, files)
-	path, _, err := archive(t, Source{Dir: dir, World: "world"}, nil)
+	path, _, err := archive(t, Source{Dir: dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := Extract(t.Context(), path, out, -1, nil); err != nil {
+	if err := extract(t.Context(), path, out, -1, nil); err != nil {
 		t.Fatal(err)
 	}
 	var got []string

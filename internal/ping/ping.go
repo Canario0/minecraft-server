@@ -20,11 +20,9 @@ const maxResponse = 64 << 10
 // timeout is for everything. The tests change it.
 var timeout = 500 * time.Millisecond
 
-// Result is what the server says. Version is text from the network: whoever shows
-// it must sanitize it.
+// Result is how many players the server says it has, and at most.
 type Result struct {
 	Online, Max int
-	Version     string
 }
 
 // Do asks the server at addr, which is host:port. It gives up after half a second,
@@ -102,7 +100,6 @@ func readStatus(r *bufio.Reader) ([]byte, error) {
 
 func parse(data []byte) (Result, error) {
 	var status struct {
-		Version struct{ Name string }
 		Players struct{ Online, Max *int32 }
 	}
 	if err := json.Unmarshal(data, &status); err != nil {
@@ -113,5 +110,5 @@ func parse(data []byte) (Result, error) {
 	if p.Online == nil || p.Max == nil || *p.Online < 0 || *p.Max < 0 {
 		return Result{}, errMalformed
 	}
-	return Result{Online: int(*p.Online), Max: int(*p.Max), Version: status.Version.Name}, nil
+	return Result{Online: int(*p.Online), Max: int(*p.Max)}, nil
 }

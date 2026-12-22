@@ -1,6 +1,7 @@
 package present
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,7 +45,7 @@ func PlanLines(p *i18n.Printer, plan api.ChangePlan) (lines, warnings []string) 
 func changeLines(p *i18n.Printer, mods []state.ModUpdate, loaderFrom, loaderTo string, off, unchecked []state.Jar) []string {
 	var lines []string
 	for _, m := range mods {
-		lines = append(lines, modLine(p, m))
+		lines = append(lines, ModLine(p, m))
 	}
 	if loaderTo != "" && loaderTo != loaderFrom {
 		lines = append(lines, p.T("cli.update_loader", loaderFrom, loaderTo))
@@ -58,7 +59,8 @@ func changeLines(p *i18n.Printer, mods []state.ModUpdate, loaderFrom, loaderTo s
 	return lines
 }
 
-func modLine(p *i18n.Printer, m state.ModUpdate) string {
+// ModLine says a new version of a mod, or a mod that comes or is turned on again.
+func ModLine(p *i18n.Printer, m state.ModUpdate) string {
 	line := modStep(p, m)
 	if m.Older {
 		return p.T("cli.update_older", line)
@@ -76,6 +78,8 @@ func modStep(p *i18n.Printer, m state.ModUpdate) string {
 		return p.T("cli.update_dependency", name)
 	case m.Reenable:
 		return p.T("cli.update_reenable", name, m.From, m.To)
+	case m.Disabled && !strings.HasSuffix(m.File, ".disabled"): // on now
+		return p.T("cli.update_turns_off", name, m.From, m.To)
 	case m.Disabled:
 		return p.T("cli.update_stays_off", name, m.From, m.To)
 	}
@@ -103,17 +107,22 @@ func JarName(j state.Jar) string {
 }
 
 // why says the reason that a jar is turned off or stays, in words.
-func why(p *i18n.Printer, j state.Jar) string {
-	if j.Why == "missing_dependency" && j.Needs == "" {
+func why(p *i18n.Printer, j state.Jar) string { return Why(p, j.Why, j.Needs) }
+
+// reasons are those of internal/mods that are said alike whatever they are about.
+var reasons = []string{"no_version", "not_on_modrinth", "unknown_dependency", "name_taken", "bad_file", "other_game", "older_version", "gone", "changed", "unknown_action"}
+
+// Why says reason, of internal/mods, in words; needs is the mod that it is about, if any.
+func Why(p *i18n.Printer, reason, needs string) string {
+	switch {
+	case reason == "missing_dependency" && needs == "":
 		return p.T("cli.why.unknown_dependency")
+	case reason == "missing_dependency":
+		return p.T("cli.why.missing_dependency", needs)
+	case slices.Contains(reasons, reason):
+		return p.T("cli.why." + reason)
 	}
-	switch j.Why {
-	case "missing_dependency":
-		return p.T("cli.why.missing_dependency", j.Needs)
-	case "no_version", "not_on_modrinth", "unknown_dependency", "name_taken", "bad_file":
-		return p.T("cli.why." + j.Why)
-	}
-	return j.Why // of a newer service
+	return reason // of a newer service
 }
 
 // Automatic says what the service applies by itself, or is empty if nothing.

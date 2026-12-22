@@ -233,8 +233,17 @@ type daemon struct {
 	// newer one, the whole size counts.
 	lowEstimate atomic.Pointer[string]
 
+	addonsRead mods.Folder // the jars of mods or plugins, as the list of them shows them
+	// said is what the new jars that applies downloaded say, by SHA-512, for the next plans.
+	said atomic.Pointer[map[string]mods.Meta]
+	// owed is a change to mods that is stuck and could not even be noted so.
+	owed atomic.Pointer[state.Change]
+
 	checkMu   sync.Mutex    // one look for updates at a time
+	lookAfter atomic.Bool   // a look after a change was asked for while a check of a mod ran
 	forgotten atomic.Uint64 // how many times what was found has been forgotten
+
+	lastBlamed atomic.Pointer[blamedStart]
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }

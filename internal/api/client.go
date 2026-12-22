@@ -20,6 +20,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 const (
@@ -273,6 +274,48 @@ func (c *Client) BackupPlan(ctx context.Context) (BackupPlan, error) {
 	var p BackupPlan
 	err := c.call(ctx, http.MethodGet, "/v1/backups/plan", nil, &p)
 	return p, err
+}
+
+// Mods are the installed mods or plugins.
+func (c *Client) Mods(ctx context.Context) (m Mods, err error) {
+	err = c.mods(ctx, http.MethodGet, "", nil, &m)
+	return m, err
+}
+
+// ModsPlan is what applying changes would do.
+func (c *Client) ModsPlan(ctx context.Context, changes []state.ModChange) (p ModsPlan, err error) {
+	err = c.mods(ctx, http.MethodPost, "/plan", ModsPlanRequest{Changes: changes}, &p)
+	return p, err
+}
+
+// ApplyMods goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) ApplyMods(ctx context.Context, r ApplyModsRequest, on func(Progress)) error {
+	return knownError(oldService(c.progress(ctx, "/v1/mods/apply", r, on)))
+}
+
+// CheckMod asks Modrinth now for a newer version of the jar file.
+func (c *Client) CheckMod(ctx context.Context, file string) (m ModCheck, err error) {
+	err = c.mods(ctx, http.MethodPost, "/check", modRequest{file}, &m)
+	return m, err
+}
+
+// ModVersions are the games for which the jar file has a version with the loader.
+func (c *Client) ModVersions(ctx context.Context, file string) (v ModVersions, err error) {
+	err = c.mods(ctx, http.MethodGet, "/versions?"+url.Values{"file": {file}}.Encode(), nil, &v)
+	return v, err
+}
+
+// mods is call for the routes of mods.
+func (c *Client) mods(ctx context.Context, method, path string, in, out any) error {
+	return oldService(c.call(ctx, method, "/v1/mods"+path, in, out))
+}
+
+// oldService is err, said as what it is when an older service does not have the route.
+func oldService(err error) error {
+	if First(err).Key == "api.not_found" {
+		return Fail(http.StatusNotFound, "api.old_service")
+	}
+	return err
 }
 
 // Updates is what the service found the last time that it looked, without looking again.

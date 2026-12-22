@@ -13,13 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func open(t *testing.T, path string) *Store {
 	t.Helper()
-	s, recovered, err := Open(path)
+	s, recovered, err := OpenWith(path, fsutil.WriteAtomic)
 	if err != nil || recovered {
 		t.Fatalf("Open: recovered=%v err=%v", recovered, err)
 	}
@@ -63,7 +64,7 @@ func TestStateSurvivesCorruption(t *testing.T) {
 			os.WriteFile(path, []byte(content), 0o644)
 			os.WriteFile(path+".bad", []byte("older evidence"), 0o644)
 
-			s, recovered, err := Open(path)
+			s, recovered, err := OpenWith(path, fsutil.WriteAtomic)
 			if err != nil || !recovered {
 				t.Fatalf("recovered=%v err=%v", recovered, err)
 			}
@@ -91,7 +92,7 @@ func TestUnreadableIsNotCorrupt(t *testing.T) {
 	} else {
 		os.WriteFile(path, []byte(`{}`), 0)
 	}
-	s, recovered, err := Open(path)
+	s, recovered, err := OpenWith(path, fsutil.WriteAtomic)
 	if err == nil || recovered || s != nil {
 		t.Fatalf("s=%v recovered=%v err=%v", s, recovered, err)
 	}
@@ -372,12 +373,16 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 			Held:        &Failure{At: at},
 			Failed:      []string{"x"},
 			ByChange:    []string{"e.jar"},
+			Known:       map[string]KnownMod{"f0": {Project: "p", Name: "A", Number: "1", Needs: []string{"q"}, Games: []string{"26.3"}}},
 		},
 		Change: &Change{
 			ID: "1", Kind: "upgrade", User: "ana", At: at, From: "1.21.10", To: "1.21.11",
 			Backup: "b", Phase: "starting", Combination: "c", Log: LogMark{Inode: 7, MTime: 9},
 			Auto: true, Reason: []i18n.Message{{Key: "k"}}, ByChange: []string{"f.jar"},
+			Moves:   []Move{{From: "mods/a.jar", To: "old/a.jar", SHA512: "f0", Mark: LogMark{Inode: 7, MTime: 9}}},
+			Applied: []ModChange{{Action: "remove", Project: "p", File: "a.jar", SHA512: "f0", Name: "A"}}, Ran: true,
 		},
+		ModsFailed: &ModsFailure{Failure: Failure{At: at, Reason: []i18n.Message{{Key: "k"}}}, Down: true},
 	}
 	data, err := json.Marshal(st)
 	if err != nil {
@@ -405,7 +410,9 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 	keys(tree)
 	for _, k := range []string{"updates", "checked", "found", "check_failed", "waits", "failed", "by_change", "game", "mods", "loader", "hotfix", "unchecked",
 		"file", "project", "name", "from", "to", "dependency", "reenable", "disabled", "version", "missing", "why", "needs", "cut",
-		"change", "id", "kind", "user", "at", "backup", "phase", "combination", "log", "inode", "mtime", "auto", "reason"} {
+		"change", "id", "kind", "user", "at", "backup", "phase", "combination", "log", "inode", "mtime", "auto", "reason",
+		"known", "number", "games", "action", "sha512",
+		"moves", "mark", "applied", "ran", "mods_failed", "down"} {
 		if !seen[k] {
 			t.Errorf("no key %q in %s", k, data)
 		}
@@ -426,8 +433,11 @@ func TestCloneCopiesUpdates(t *testing.T) {
 			Held:     &Failure{Reason: []i18n.Message{{Key: "k", Args: []string{"h"}}}},
 			Failed:   []string{"f"},
 			ByChange: []string{"b"},
+			Known:    map[string]KnownMod{"f0": {Name: "A", Needs: []string{"q"}, Games: []string{"26.3"}}},
 		}
-		st.Change = &Change{ID: "1", Phase: "starting", Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}}}
+		st.Change = &Change{ID: "1", Phase: "starting", Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}},
+			Moves: []Move{{From: "a.jar"}}, Applied: []ModChange{{File: "a.jar"}}}
+		st.ModsFailed = &ModsFailure{Failure: Failure{Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}}}, Down: true}
 	}
 	if err := s.Update(fill); err != nil {
 		t.Fatal(err)
@@ -443,9 +453,18 @@ func TestCloneCopiesUpdates(t *testing.T) {
 	got.Updates.Held.Reason[0].Args[0] = "x"
 	got.Updates.Failed[0] = "x"
 	got.Updates.ByChange[0] = "x"
+	got.Updates.Known["f0"].Needs[0] = "x"
+	got.Updates.Known["f0"].Games[0] = "x"
+	got.Updates.Known["f1"] = KnownMod{}
 	got.Change.Reason[0].Args[0] = "x"
 	got.Change.Phase = "x"
+	got.Change.Moves[0].From = "x"
+	got.Change.Applied[0].File = "x"
+	got.ModsFailed.Reason[0].Args[0] = "x"
 	now := s.Get()
+	if !reflect.DeepEqual(now.ModsFailed, want.ModsFailed) {
+		t.Errorf("%+v", now.ModsFailed)
+	}
 	if !reflect.DeepEqual(now.Updates, want.Updates) || !reflect.DeepEqual(*now.Change, *want.Change) {
 		t.Errorf("%+v, %+v", now.Updates, now.Change)
 	}
@@ -477,7 +496,10 @@ func TestOldStateLoads(t *testing.T) {
   "history": [{"at": "2026-12-16T12:00:00Z", "user": "ana", "action": "start", "detail": ""}],
   "launched": {"memory": "2G", "properties": {"pvp": "true"}},
   "last_automatic": "2026-12-16T11:00:00Z",
-  "deletion": null
+  "deletion": null,
+  "pending": [{"action": "remove", "file": "a.jar", "user": "ana", "at": "2026-12-16T12:00:00Z"}],
+  "updates": {"known": {"f0": {"project": "p", "name": "A", "number": "1"}}},
+  "change": {"id": "1", "kind": "mods", "phase": "confirmed", "moved": [{"file": "a.jar", "to_file": "b.jar"}]}
 }
 `
 	if err := Validate([]byte(old)); err != nil {
@@ -488,7 +510,35 @@ func TestOldStateLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := open(t, path).Get()
-	if !got.StoppedOnPurpose || got.Launched.Memory != "2G" || got.Change != nil || !reflect.DeepEqual(got.Updates, Updates{}) {
+	if !got.StoppedOnPurpose || got.Launched.Memory != "2G" || got.Change == nil || got.Change.ID != "1" ||
+		!reflect.DeepEqual(got.Updates, Updates{Known: map[string]KnownMod{"f0": {Project: "p", Name: "A", Number: "1"}}}) {
 		t.Errorf("%+v", got)
+	}
+}
+
+// What the log asks for is quoted as it is, never put next to a name as if it were ours.
+func TestBlamedQuotesTheVersionsThatTheLogAsksFor(t *testing.T) {
+	t.Parallel()
+	es, en := i18n.New("es"), i18n.New("en")
+	for _, tt := range []struct {
+		b      Blamed
+		es, en string
+	}{
+		{Blamed{Name: "Roto", Reason: "missing", Other: "Fabric API", Versions: "version 0.5 or later"},
+			`Roto necesita Fabric API; el log pide: "version 0.5 or later"`, `Roto needs Fabric API; the log asks for: "version 0.5 or later"`},
+		{Blamed{Name: "Roto", Reason: "version", Other: "Fabric Loader", Versions: "version 99 or later"},
+			`Roto necesita otra versión de Fabric Loader; el log pide: "version 99 or later"`,
+			`Roto needs another version of Fabric Loader; the log asks for: "version 99 or later"`},
+		{Blamed{Name: "Roto", Reason: "version", Other: "Fabric Loader"}, "Roto necesita Fabric Loader", "Roto needs Fabric Loader"},
+		{Blamed{Name: "Roto", Reason: "missing", Other: "Fabric Loader"}, "Roto necesita Fabric Loader", "Roto needs Fabric Loader"},
+		{Blamed{Name: "Roto", Reason: "java", Other: "version 99 or later"},
+			`Roto necesita otra Java; el log pide: "version 99 or later"`, `Roto needs another Java; the log asks for: "version 99 or later"`},
+	} {
+		if got := es.M(tt.b.Message()); got != tt.es {
+			t.Errorf("es %q", got)
+		}
+		if got := en.M(tt.b.Message()); got != tt.en {
+			t.Errorf("en %q", got)
+		}
 	}
 }

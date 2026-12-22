@@ -391,7 +391,7 @@ func TestStuckUndoneByHand(t *testing.T) {
 			server := m.p.ServerDir
 			fresh := server + "-" + id
 			must(t, os.Mkdir(fresh, 0o755))
-			must(t, backup.Extract(t.Context(), backup.Store{Dir: m.backupsDir()}.Path(id), fresh, -1, nil))
+			must(t, backup.ExtractWith(t.Context(), backup.Store{Dir: m.backupsDir()}.Path(id), fresh, -1, nil, backup.Disk{}))
 			if other {
 				man, err := instance.ReadManifest(fresh)
 				must(t, err)

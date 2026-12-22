@@ -96,6 +96,7 @@ type process struct {
 	console *console
 	ready   bool // it was running at some point; written with Supervisor.mu
 	diag    diagnosis
+	tail    tail // what it wrote before it was ready
 	// What the game said about its own crash, before or after being ready.
 	crashed bool
 	report  string // file name, if it was saved
@@ -309,13 +310,14 @@ func (s *Supervisor) line(p *process, line string) {
 	if !p.ready {
 		if IsDone(line) {
 			s.locked(func() {
-				p.ready = true
+				p.ready, s.failedTail = true, nil
 				if s.phase == Starting {
 					s.set(Running, i18n.Message{})
 				}
 			})
 		} else {
 			p.diag.feed(line)
+			p.tail.add(line)
 		}
 	}
 	if !p.crashed {
@@ -442,6 +444,9 @@ func (s *Supervisor) save(in intent) error {
 func (s *Supervisor) settle(ss *session, p *process, e exit) (final bool, phase Phase, reason i18n.Message) {
 	s.mu.Lock()
 	ending := ss.ending
+	if !ending && !p.ready {
+		s.failedTail = p.tail.get()
+	}
 	reason = p.crashReason()
 	if reason.Key == "" && e.signal == syscall.SIGKILL && !p.killed {
 		reason = msg("supervisor.oom")

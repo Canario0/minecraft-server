@@ -31,6 +31,11 @@ func (d *daemon) Status(players bool) api.Status {
 		Warnings: d.warnings(saved), History: saved.History, PlayersAsked: players,
 		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(saved),
 	}
+	blamed, note, at := d.blamedNow()
+	st.Blamed, st.BlamedNote = blamed, note
+	if f := saved.ModsFailed; f != nil && f.Down && (st.Blamed == nil || at.Before(f.At)) { // not heard, or before it
+		st.Blamed, st.BlamedNote = f.Blamed, i18n.Message{}
+	}
 	folders := d.foldersNow()
 	if folders.server != nil {
 		st.Warnings = append(st.Warnings, *folders.server)
@@ -38,9 +43,13 @@ func (d *daemon) Status(players bool) api.Status {
 	problem, last := d.backupsNow()
 	st.Warnings, st.LastBackup = append(st.Warnings, problem...), last
 	st.Warnings = append(st.Warnings, d.restoreWarnings(snap)...)
-	st.Warnings = append(st.Warnings, d.changeWarnings(saved, snap.Phase, op == nil)...)
+	changed := d.changeWarnings(saved, snap.Phase, op == nil, st.Blamed)
+	if slices.ContainsFunc(changed, func(w i18n.Message) bool { return w.Key == "mods.blamed_failed" }) {
+		st.BlamedNote = i18n.Message{} // the warning names them
+	}
+	st.Warnings = append(st.Warnings, changed...)
 	if f := saved.AutomaticFailed; f != nil {
-		st.Warnings = append(st.Warnings, i18n.Message{Key: "backup.automatic_failed", Args: []string{i18n.Embed(f.Reason...)}})
+		st.Warnings = append(st.Warnings, automaticFailed(f.Reason))
 	}
 	if since := d.overdue.Load(); since != nil {
 		st.StopOverdue = snap.Phase == supervisor.Stopping && snap.Since.Equal(*since)
@@ -152,4 +161,15 @@ func configFix(path string, problem *config.ProblemError) []i18n.Message {
 		target, permission = filepath.Dir(target), "a+rx" // r to follow its changes
 	}
 	return say("daemon.config_access", user, path, permission, shellQuote(target))
+}
+
+// automaticFailed is what the status says of the last automatic backup, which failed for
+// reason: how much room it lacked, if that was why.
+func automaticFailed(reason []i18n.Message) i18n.Message {
+	if len(reason) > 0 && reason[0].Key == "backup.no_space" {
+		if n, ok := api.Missing(reason[0]); ok {
+			return i18n.Message{Key: "backup.automatic_no_space", Args: []string{i18n.Size(n), reason[0].Args[0]}}
+		}
+	}
+	return i18n.Message{Key: "backup.automatic_failed", Args: []string{i18n.Embed(reason...)}}
 }

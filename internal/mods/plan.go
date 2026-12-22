@@ -16,6 +16,10 @@ type Input struct {
 	Deps      map[string]Version // by project, for Game: required ones not installed
 	Names     map[string]string  // project → title
 	ByChange  []string           // Base() of jars that a change of the game disabled
+
+	Wants      []Want          // the changes of the owner, the later ones last; with any, the plan is only of them
+	Plugins    bool            // the jars are plugins, whose Games is the api-version
+	Downloaded map[string]Meta // by SHA512: what the new files say, once they are here
 }
 
 // Update is a jar replaced by a new version, or a new dependency.
@@ -38,9 +42,15 @@ const (
 	UnknownDependency Reason = "unknown_dependency"
 	NameTaken         Reason = "name_taken"
 	BadFile           Reason = "bad_file" // there is a version, but its file cannot be used
+	Asked             Reason = "asked"
+	OtherGame         Reason = "other_game"     // it says that it is not for the game
+	OlderVersion      Reason = "older_version"  // the version offered is lower than the installed one
+	Gone              Reason = "gone"           // the jar is not there any more
+	Changed           Reason = "changed"        // there is another jar with its name, or it has another name
+	UnknownAction     Reason = "unknown_action" // of another version of the program
 )
 
-// Off is a jar a change disables.
+// Off is a jar a change disables or deletes.
 type Off struct {
 	File, Name, Needs string
 	Why               Reason
@@ -58,11 +68,25 @@ type Plan struct {
 	Updates   []Update
 	Off       []Off
 	Unchecked []Unchecked
-	Conflicts []string // names of installed projects that a new version says it breaks
+	Conflicts []string // names of installed projects that a new version says it breaks; Broken with Wants
+
+	// What follows is only of a plan of Wants.
+	Enabled []On
+	Removed []Off
+	Waiting []Off      // jars that stay disabled and need one that the plan enables
+	Lost    []string   // names of the mods whose going takes blocks or items
+	Copies  []string   // names of the mods it touches that have more than one copy active
+	Broken  []Conflict // mods that do not go together
+	Missing []Conflict // mods that lack another
+	MayHave []string   // names of the jars that could not be read whole: they may have what others lack or go off for
+	Stale   []Want     // cannot be done, for their Reason
+	Done    []Want     // are so already
 }
 
 // Empty reports whether the plan changes no jar.
-func (p Plan) Empty() bool { return len(p.Updates) == 0 && len(p.Off) == 0 }
+func (p Plan) Empty() bool {
+	return len(p.Updates) == 0 && len(p.Off) == 0 && len(p.Enabled) == 0 && len(p.Removed) == 0
+}
 
 // item is a jar and what the plan does with it.
 type item struct {
@@ -93,6 +117,9 @@ func (it *item) turn() int {
 // runs reports whether the jar is active after the change.
 func (it *item) runs() bool { return !it.off && (!it.Disabled || it.byChange && it.to != nil) }
 
+// loads reports whether the server uses the jar after the change.
+func (it *item) loads() bool { return it.runs() && !it.Meta.ClientOnly }
+
 // down reports whether the jar will not run because of a change of the game.
 func (it *item) down() bool { return it.off || it.byChange && it.to == nil }
 
@@ -109,12 +136,16 @@ type builder struct {
 	plan     Plan
 	taken    map[string]bool   // files in the folder and the ones the plan writes
 	depFiles map[string]string // files of the new dependencies, to their projects
-	have     map[string]bool   // keys of the installed jars the owner did not disable
+	have     map[string]bool   // keys of the installed jars that no change has to bring
 	ownerOff map[string]string // keys of the jars the owner disabled, to their names
 }
 
-// Build plans what a change to in.Game does to each jar, without touching any.
+// Build plans what a change to in.Game does to each jar, or what in.Wants do if there
+// are any, without touching any.
 func Build(in Input) Plan {
+	if len(in.Wants) > 0 {
+		return buildWants(in)
+	}
 	b := builder{in: in, taken: map[string]bool{}, depFiles: map[string]string{}, have: map[string]bool{}, ownerOff: map[string]string{}}
 	jars := slices.SortedFunc(slices.Values(in.Jars), func(x, y Jar) int { return strings.Compare(x.File, y.File) })
 	project := func(j Jar) string { return in.Installed[j.SHA512].Project }
@@ -129,7 +160,7 @@ func Build(in Input) Plan {
 			it.from = v
 		}
 		for _, k := range b.keys(it) {
-			if !it.owner() {
+			if !it.owner() || it.Meta.ClientOnly {
 				b.have[k] = true
 			} else if _, seen := b.ownerOff[k]; !seen {
 				b.ownerOff[k] = b.label(it)
@@ -191,14 +222,19 @@ func (b *builder) reenable(it *item) bool {
 // newer reports whether next may replace the installed version: of the same project,
 // for the game and, unless the jar must move to another game, published later.
 func (b *builder) newer(it *item, next Version) bool {
-	_, primary := next.Primary()
-	if !primary || next.Project != it.from.Project || next.ID == it.from.ID || !slices.Contains(next.Games, b.in.Game) {
+	if !replaces(next, it.from, b.in.Game) {
 		return false
 	}
 	if b.works(it) || b.in.Same && !it.byChange {
 		return !it.from.Published.IsZero() && next.Published.After(it.from.Published)
 	}
 	return true
+}
+
+// replaces reports whether next is another version of the project of from, for game.
+func replaces(next, from Version, game string) bool {
+	_, primary := next.Primary()
+	return primary && next.Project == from.Project && next.ID != from.ID && slices.Contains(next.Games, game)
 }
 
 // claim takes the file name for it; false if another jar has it. A jar that the owner
@@ -243,7 +279,7 @@ func (b *builder) leave(it *item, why Reason, needs string) {
 
 // block drops a change whose required dependencies cannot be had.
 func (b *builder) block(it *item) {
-	if it.to == nil || !it.runs() {
+	if it.to == nil || !it.loads() {
 		return
 	}
 	needs, why := b.lacks(*it.to, map[string]bool{}, nil)
@@ -298,6 +334,9 @@ func (b *builder) cascade() {
 		changed = false
 		down, up := map[string]string{}, map[string]bool{}
 		for _, it := range b.items {
+			if it.Meta.ClientOnly {
+				continue
+			}
 			for _, k := range b.keys(it) {
 				if it.runs() {
 					up[k] = true
@@ -307,7 +346,7 @@ func (b *builder) cascade() {
 			}
 		}
 		for _, it := range b.items {
-			if !it.runs() {
+			if !it.loads() {
 				continue
 			}
 			for _, k := range wanted(it) {
@@ -348,7 +387,7 @@ func wanted(it *item) []string {
 			keys = append(keys, depKey(d))
 		}
 	}
-	for _, id := range it.Meta.Depends {
+	for _, id := range sortedKeys(it.Meta.Requires) {
 		keys = append(keys, "m:"+id)
 	}
 	return keys
@@ -378,7 +417,7 @@ func (b *builder) label(it *item) string { return b.name(it.from.Project, it.Lab
 func (b *builder) finish() Plan {
 	running := map[string]string{}
 	for _, it := range b.items {
-		if it.runs() {
+		if it.loads() {
 			for _, k := range b.keys(it) {
 				running[k] = b.label(it)
 			}
@@ -400,7 +439,7 @@ func (b *builder) finish() Plan {
 		u := Update{Jar: it.File, To: f, Project: it.to.Project, Name: b.label(it),
 			FromNumber: it.from.Number, ToNumber: it.to.Number, Version: it.to.ID,
 			Reenable: it.byChange, Disabled: it.owner(), Older: older(*it.to, it.from)}
-		if it.runs() {
+		if it.loads() {
 			installs = append(installs, *it.to)
 			b.lacks(*it.to, seen, func(v Version) { deps[v.Project] = v })
 			b.lacks(*it.to, map[string]bool{}, func(v Version) { u.Needs = append(u.Needs, v.Project) })

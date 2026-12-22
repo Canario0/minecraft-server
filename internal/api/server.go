@@ -23,6 +23,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 const (
@@ -105,6 +106,17 @@ type Backend interface {
 	// DeleteServer calls on from its own goroutine only and goes on if ctx ends. Its last
 	// step is delete.done with the ID of its backup and where the logs went.
 	DeleteServer(ctx context.Context, user string, r DeleteRequest, on func(Progress)) error
+	// Mods reads the folder of mods or plugins and asks nobody.
+	Mods() (Mods, error)
+	// ModsPlan says what applying changes would do, and changes nothing.
+	ModsPlan(ctx context.Context, changes []state.ModChange) (ModsPlan, error)
+	// ApplyMods calls on from its own goroutine only and goes on if ctx ends. It fails with
+	// ErrPlanChanged, and nothing touched, if r.Changes would not do what r.Plan said.
+	ApplyMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error
+	// CheckMod asks Modrinth now for a newer version of the jar file of the folder, and saves
+	// it with what the last look for updates found. ModVersions saves nothing.
+	CheckMod(ctx context.Context, user, file string) (ModCheck, error)
+	ModVersions(ctx context.Context, file string) (ModVersions, error)
 	// Updates is what the last look found, without looking again.
 	Updates() (Updates, error)
 	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
@@ -125,6 +137,10 @@ type cancelRequest struct {
 
 type backupRequest struct {
 	ID string `json:"id"`
+}
+
+type modRequest struct {
+	File string `json:"file"`
 }
 
 type renameRequest struct {
@@ -229,6 +245,12 @@ var routes = map[string]route{
 	"/v1/backups/plan":    {"GET": (*handler).backupPlan},
 	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
 	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
+
+	"/v1/mods":          {"GET": (*handler).mods},
+	"/v1/mods/plan":     {"POST": (*handler).modsPlan},
+	"/v1/mods/apply":    {"POST": (*handler).applyMods},
+	"/v1/mods/check":    {"POST": (*handler).checkMod},
+	"/v1/mods/versions": {"GET": (*handler).modVersions},
 
 	"/v1/updates":       {"GET": (*handler).updates},
 	"/v1/updates/check": {"POST": (*handler).checkUpdates},
@@ -638,6 +660,64 @@ func (h *handler) freeBackups(w *response, r *request) error {
 		}
 	}
 	return jsonOf(w, nil, h.b.FreeBackups(r.Context(), r.user, req.IDs, req.Protect...))
+}
+
+func (h *handler) mods(w *response, r *request) error {
+	m, err := h.b.Mods()
+	return jsonOf(w, m, err)
+}
+
+func (h *handler) checkMod(w *response, r *request) error {
+	req, err := decoded[modRequest](r)
+	if err == nil && req.File == "" {
+		err = Fail(http.StatusBadRequest, "api.bad_request", "file")
+	}
+	if err != nil {
+		return err
+	}
+	c, err := h.b.CheckMod(r.Context(), r.user, req.File)
+	return jsonOf(w, c, err)
+}
+
+func (h *handler) modVersions(w *response, r *request) error {
+	file, err := r.file()
+	if err != nil {
+		return err
+	}
+	v, err := h.b.ModVersions(r.Context(), file)
+	return jsonOf(w, v, err)
+}
+
+// file is the jar that the request names.
+func (r *request) file() (string, error) {
+	v, err := r.query()
+	if err == nil && v.Get("file") == "" {
+		err = Fail(http.StatusBadRequest, "api.bad_request", "file")
+	}
+	return v.Get("file"), err
+}
+
+func (h *handler) modsPlan(w *response, r *request) error {
+	req, err := decoded[ModsPlanRequest](r)
+	if err != nil {
+		return err
+	}
+	p, err := h.b.ModsPlan(r.Context(), req.Changes)
+	return jsonOf(w, p, err)
+}
+
+func (h *handler) applyMods(w *response, r *request) error {
+	req, err := decoded[ApplyModsRequest](r)
+	if err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	if req.Plan == "" {
+		return Fail(http.StatusBadRequest, "api.bad_request", "plan")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.ApplyMods(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) updates(w *response, r *request) error {

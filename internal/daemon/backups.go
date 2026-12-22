@@ -291,8 +291,11 @@ const guardEvery = 4 << 20
 func (g *roomGuard) outgrown() bool { return g.written > g.size }
 
 // check fails unless guardEvery more bytes leave floor free. What was written counts
-// as free in the message: it is removed.
+// as free in the message: it is removed. A nil guard has nothing to look after.
 func (g *roomGuard) check() error {
+	if g == nil {
+		return nil
+	}
 	free, _, err := g.space(g.dir)
 	if err != nil {
 		return cannotUse(g.dir, err)
@@ -363,7 +366,7 @@ func (d *daemon) planBackup(ctx context.Context, protect ...string) (backupPlan,
 		world = "world"
 	}
 	_, err = os.Lstat(filepath.Join(d.p.ServerDir, world, "level.dat"))
-	p := backupPlan{store: store, src: backup.Source{Dir: d.p.ServerDir, World: world}, info: backup.Info{
+	p := backupPlan{store: store, src: backup.Source{Dir: d.p.ServerDir}, info: backup.Info{
 		Loader: m.Loader, GameVersion: m.GameVersion, LoaderVersion: m.LoaderVersion, World: world,
 		NoWorld: errors.Is(err, fs.ErrNotExist), Mods: jars(d.p.ServerDir), Version: d.version,
 		ByChange: turnedOff(d.state.Get().Updates.ByChange, d.active()),
@@ -405,14 +408,14 @@ func jars(dir string) []string {
 	return all
 }
 
-// makeBackup is shared by restore, delete and the schedule. It neither warns the players
-// nor prunes: its caller does.
-func (d *daemon) makeBackup(op *operation, kind backup.Kind, user string, emit func(api.Progress)) (backup.Info, error) {
+// makeBackup plans and makes a backup for the schedule. It neither warns the players nor
+// prunes: its caller does.
+func (d *daemon) makeBackup(op *operation, kind backup.Kind, emit func(api.Progress)) (backup.Info, error) {
 	p, err := d.planBackup(op.ctx)
 	if err != nil {
 		return backup.Info{}, err
 	}
-	return d.copyBackup(op, p, kind, user, emit)
+	return d.copyBackup(op, p, kind, "", emit)
 }
 
 func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user string, emit func(api.Progress)) (backup.Info, error) {

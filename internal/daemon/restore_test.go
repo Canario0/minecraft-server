@@ -112,7 +112,7 @@ func view(t *testing.T, dir string) map[string]string {
 func inArchive(t *testing.T, dir, id string) map[string]string {
 	t.Helper()
 	out := t.TempDir()
-	must(t, backup.Extract(t.Context(), backup.Store{Dir: dir}.Path(id), out, -1, nil))
+	must(t, backup.ExtractWith(t.Context(), backup.Store{Dir: dir}.Path(id), out, -1, nil, backup.Disk{}))
 	return view(t, out)
 }
 
@@ -423,7 +423,7 @@ func TestRestoreNoSpace(t *testing.T) {
 			free.Store(1 << 50)
 			m.o.freeSpace = func(string) (uint64, uint64, error) { return free.Load(), total, nil }
 			r, id, then, now := m.restorable()
-			copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir, World: "world"})
+			copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir})
 			must(t, err)
 			free.Store(uint64(tt.free(valid(t, m.backupsDir(), id).Content, copied)) + backup.Reserve(total))
 			before := r.status()
@@ -505,7 +505,7 @@ func TestRestoreBlockedWithoutSpaceForItsBackup(t *testing.T) {
 		temps = append(temps, r.made(api.BackupRequest{Temp: true}))
 	}
 	m.world("now")
-	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir, World: "world"})
+	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir})
 	must(t, err)
 	free.Store(uint64(copied) + backup.Margin + backup.Reserve(total) - 1)
 	restored := temps[0]

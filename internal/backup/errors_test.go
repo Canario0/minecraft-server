@@ -15,11 +15,11 @@ import (
 // is. This test is outside the package because api will import backup.
 func TestErrorsSayNoSystemText(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
-	_, writeErr := backup.Write(t.Context(), io.Discard, backup.Source{Dir: missing, World: "world"}, backup.Info{}, nil, nil)
+	_, writeErr := backup.Write(t.Context(), io.Discard, backup.Source{Dir: missing}, backup.Info{}, nil, nil)
 	_, measureErr := backup.Measure(t.Context(), backup.Source{Dir: missing})
-	_, verifyErr := backup.Verify(t.Context(), filepath.Join(missing, "x.tar.gz"), backup.Info{})
-	extractErr := backup.Extract(t.Context(), filepath.Join(missing, "x.tar.gz"), missing, -1, nil)
-	for name, err := range map[string]error{"Write": writeErr, "Measure": measureErr, "Verify": verifyErr, "Extract": extractErr} {
+	_, checkErr := backup.Check(t.Context(), filepath.Join(missing, "x.tar.gz"), backup.Info{}, nil)
+	extractErr := backup.ExtractWith(t.Context(), filepath.Join(missing, "x.tar.gz"), missing, -1, nil, backup.Disk{})
+	for name, err := range map[string]error{"Write": writeErr, "Measure": measureErr, "Check": checkErr, "ExtractWith": extractErr} {
 		if err == nil {
 			t.Fatalf("%s: no error", name)
 		}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -26,6 +27,7 @@ type modrinth interface {
 	Latest(ctx context.Context, hashes []string, loader, game string, unstable bool) (map[string]mods.Version, error)
 	Projects(ctx context.Context, ids []string) (map[string]mods.Project, error)
 	ProjectLatest(ctx context.Context, project, loader, game string, unstable bool) (mods.Version, bool, error)
+	ProjectVersions(ctx context.Context, project, loader string) ([]mods.Version, error)
 	Download(ctx context.Context, f mods.File, path string) error
 }
 
@@ -72,7 +74,8 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 	if err := d.notChanging(); err != nil {
 		return err
 	}
-	found, err := d.findUpdates(ctx)
+	d.lookAfter.Store(false) // this one reads the files as they are now
+	found, known, err := d.findUpdates(ctx)
 	if err == nil {
 		if err := d.notChanging(); err != nil { // what was found may be from before the change
 			return err
@@ -91,6 +94,7 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 			return
 		}
 		s.Updates.Checked, s.Updates.Found, s.Updates.CheckFailed, s.Updates.Held = now, &found, nil, nil
+		s.Updates.Known = known
 	})
 	if stale {
 		return api.Fail(http.StatusConflict, "update.changed")
@@ -107,11 +111,16 @@ func (d *daemon) checkUpdates(ctx context.Context) error {
 // notChanging fails if an operation that replaces or removes the files of the server
 // is in progress.
 func (d *daemon) notChanging() error {
-	switch op := d.ops.current(); op {
-	case opSetup, opRestore, opDelete, opUpdate, opUpgrade:
+	if op := d.ops.current(); changesFiles(op) {
 		return d.busy(op)
 	}
 	return nil
+}
+
+// changesFiles reports whether the operation called name replaces or removes the files of
+// the server.
+func changesFiles(name string) bool {
+	return slices.Contains([]string{opSetup, opRestore, opDelete, opUpdate, opUpgrade, opMods}, name)
 }
 
 // forgetUpdates drops, with update, what was found for files of the server that go. A
@@ -126,48 +135,93 @@ func (d *daemon) forgetUpdates(update func(*state.State)) error {
 
 // findUpdates finds the newer versions of the mods and of the loader for the game
 // installed, and the hotfix of the game with the mods it would turn off, only to say it.
-func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
+// known is what Modrinth says of the jars that there are.
+func (d *daemon) findUpdates(ctx context.Context) (found state.Found, known map[string]state.KnownMod, err error) {
 	m, l, err := d.installed()
 	if err != nil {
-		return state.Found{}, err
+		return found, nil, err
 	}
-	found := state.Found{Game: m.GameVersion}
+	found.Game = m.GameVersion
 	jars, cut, err := d.addons(l)
 	if found.Cut = cut; err != nil {
-		return found, err
+		return found, nil, err
 	}
 	r, newer, err := d.o.loaders.LoaderUpdate(ctx, l, m)
 	if err != nil {
-		return found, err
+		return found, nil, err
 	}
 	if newer {
 		found.Loader = &state.Step{From: m.LoaderVersion, To: r.Build}
 	}
 	hotfix, err := hotfixOf(ctx, l, m)
 	if err != nil {
-		return found, err
+		return found, nil, err
 	}
 	if hotfix != "" {
 		found.Hotfix = &state.Hotfix{Version: hotfix}
 	}
 	if len(jars) == 0 {
-		return found, nil
+		return found, known, nil
 	}
 	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable)
 	if err != nil {
-		return found, err
+		return found, nil, err
 	}
+	known = knownMods(ins[0])
 	now := mods.Build(ins[0])
 	found.Mods, found.Unchecked = modUpdates(now), unchecked(ins[0], now.Unchecked)
 	if hotfix != "" {
 		// Without test versions, as the upgrade that is offered.
 		if ins, err = d.modInputs(ctx, m, jars, []string{hotfix}, false); err != nil {
-			return found, err
+			return found, nil, err
 		}
 		then := mods.Build(ins[0])
 		found.Hotfix.Missing, found.Hotfix.Unchecked = offJars(then.Off), unchecked(ins[0], then.Unchecked)
 	}
-	return found, nil
+	return found, known, nil
+}
+
+// knownMods is what in says of each of its jars, also of those that Modrinth does not know.
+func knownMods(in mods.Input) map[string]state.KnownMod {
+	installed := map[string]bool{}
+	for _, v := range in.Installed {
+		installed[v.Project] = true
+	}
+	known := map[string]state.KnownMod{}
+	for _, j := range in.Jars {
+		if j.SHA512 == "" {
+			continue
+		}
+		v := in.Installed[j.SHA512]
+		k := state.KnownMod{Project: v.Project, Name: i18n.Clip(in.Names[v.Project], mods.MaxText), Number: i18n.Clip(v.Number, mods.MaxText), Games: mods.GamesOf(v)}
+		for _, dep := range v.Deps {
+			if dep.Required && installed[dep.Project] {
+				k.Needs = append(k.Needs, dep.Project)
+			}
+		}
+		known[j.SHA512] = k
+	}
+	return known
+}
+
+// knownInput is what a plan of jars is made of without asking Modrinth, with known, what the
+// last look learnt. It has no new versions.
+func knownInput(m instance.Manifest, jars []mods.Jar, known map[string]state.KnownMod) mods.Input {
+	in := mods.Input{Game: m.GameVersion, Same: true, Jars: jars, Installed: map[string]mods.Version{}, Names: map[string]string{}, Plugins: m.Loader == "paper"}
+	for sha, k := range known {
+		if k.Project == "" {
+			continue
+		}
+		v := mods.Version{Project: k.Project, Number: k.Number}
+		for _, project := range k.Needs {
+			v.Deps = append(v.Deps, mods.Dep{Project: project, Required: true})
+		}
+		in.Installed[sha] = v
+		if k.Name != "" {
+			in.Names[k.Project] = k.Name
+		}
+	}
+	return in
 }
 
 // installed is the manifest of the server and its loader.
@@ -252,7 +306,7 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 	byChange := d.state.Get().Updates.ByChange
 	var ins []mods.Input
 	for _, game := range games {
-		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}}
+		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}, Plugins: m.Loader == "paper"}
 		if in.Latest, err = c.Latest(ctx, hashes, m.Loader, game, unstable); err != nil {
 			return nil, err
 		}
@@ -279,12 +333,12 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 		}
 		ins = append(ins, in)
 	}
-	projects, err := c.Projects(ctx, slices.Sorted(maps.Keys(known)))
+	found, err := c.Projects(ctx, slices.Sorted(maps.Keys(known)))
 	if err != nil {
 		return nil, err
 	}
 	names := map[string]string{}
-	for id, p := range projects {
+	for id, p := range found {
 		if p.Title != "" {
 			names[id] = p.Title
 		}

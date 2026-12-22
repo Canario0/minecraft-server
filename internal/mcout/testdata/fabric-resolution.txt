@@ -1,0 +1,24 @@
+Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture
+[02:44:01] [main/WARN]: Mod resolution failed
+[02:44:01] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+	 - Install e2eabsent, version 1.0.0 or later.
+	 - Replace mod 'E2E Breaks' (e2ebreaks) 1.0.0 with any version that is compatible with:
+		 - e2elib, version 2.0.0 or later
+	 - Replace mod 'Fabric Loader' (fabricloader) 0.20.1 with version 99 or later.
+	 - Replace 'OpenJDK 64-Bit Server VM' (java) 25 with version 99 or later.
+	 - Replace mod 'E2E Lib' (e2elib) 1.0.0 with version 2.0.0 or later.
+More details:
+	 - Mod 'E2E Breaks' (e2ebreaks) 1.0.0 is incompatible with any version of mod 'E2E Lib' (e2elib), yet a conflicting version is present: 1.0.0!
+	 - Mod 'E2E Loader' (e2eloader) 1.0.0 requires version 99 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.20.1!
+	 - Mod 'E2E Missing' (e2emissing) 1.0.0 requires version 1.0.0 or later of e2eabsent, which is missing!
+	 - Mod 'E2E Wrong' (e2ewrong) 1.0.0 requires version 2.0.0 or later of mod 'E2E Lib' (e2elib), but only the wrong version is present: 1.0.0!
+	 - Mod 'E2E Java' (e2ejava) 1.0.0 requires version 99 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 25!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207)
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66)
+	at net.fabricmc.loader.impl.launch.knot.KnotServer.main(KnotServer.java:23)
+	at net.fabricmc.loader.impl.launch.server.FabricServerLauncher.main(FabricServerLauncher.java:69)
+	at net.fabricmc.installer.ServerLauncher.main(ServerLauncher.java:69)

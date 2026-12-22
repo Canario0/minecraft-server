@@ -23,6 +23,7 @@
 // The modes of a server that is up:
 //
 //	crash-later       exit 1 after FAKE_DELAY
+//	plugin-not-loaded Paper did not load the plugin Shop as it started
 //	oom               killed with SIGKILL, with nothing said
 //	flood             prints 100000 lines and goes on
 //	flood-until-told  prints until there is a file flood.stop
@@ -188,6 +189,9 @@ func main() {
 	case "crash-early":
 		say("Server thread/ERROR", "Encountered an unexpected exception")
 		os.Exit(1)
+	case "plugin-not-loaded":
+		say("Server thread/ERROR", "[ModernPluginLoadingStrategy] Could not load 'plugins/Shop.jar' in 'plugins'")
+		raw("org.bukkit.plugin.UnknownDependencyException: Unknown/missing dependency plugins: [Vault]. Please download and install these plugins to run 'Shop'.")
 	case "slow":
 		say("Server thread/INFO", `<Bob> Done (1.234s)! For help, type "help"`)
 		time.Sleep(delay)

@@ -647,6 +647,7 @@ type opRun struct {
 	since      time.Time
 	name, date string      // of the backup that is made or restored; when it is made, the service says the date
 	change     *gameChange // what an update or an upgrade was asked for
+	mods       *modsAsk    // what changes to mods were asked for
 	// made is the step that says that it has ended, and warnings are what it warned of.
 	// They are written while the call goes on, and read after the call has ended.
 	made       i18n.Message
@@ -666,10 +667,11 @@ var runWords = map[string]struct{ making, failed, cancelled string }{
 	"delete":  {"tui.delete.making", "tui.delete.not_done", "tui.delete.cancelled"},
 	"update":  {"tui.update.making", "tui.update.not_done", "tui.update.cancelled"},
 	"upgrade": {"tui.upgrade.making", "tui.upgrade.not_done", "tui.upgrade.cancelled"},
+	"mods":    {"tui.mods.making", "tui.mods.not_done", "tui.mods.cancelled"},
 }
 
 func (r *opRun) on(p api.Progress) {
-	if strings.HasSuffix(p.Step.Key, ".done") {
+	if strings.HasSuffix(p.Step.Key, ".done") || p.Step.Key == "mods.kept_off" {
 		r.made = p.Step
 	}
 	if p.Warning.Key != "" {
@@ -719,7 +721,11 @@ func (r *opRun) ending(m *model) ending {
 		if api.First(r.err).Key == "daemon.cancelled" {
 			return ending{title: m.p.T("tui.follow.cancelled"), text: m.p.T(words.cancelled)}
 		}
-		return ending{title: m.p.T(words.failed), text: sentence(m.explain(r.err)) + ".", danger: true, stays: true}
+		failed, err := words.failed, r.err
+		if r.kind == "mods" && startFailed(err) {
+			failed, err = "tui.mods.not_started", underTitle(err)
+		}
+		return ending{title: m.p.T(failed), text: sentence(m.explain(err)) + ".", danger: true, stays: true}
 	}
 	e := ending{title: m.p.T("tui.backups"), text: r.madeText(m)}
 	switch r.kind {
@@ -729,6 +735,8 @@ func (r *opRun) ending(m *model) ending {
 		e.title = m.p.T("tui.delete.done")
 	case "update", "upgrade":
 		e.title = m.p.T("tui.updates")
+	case "mods":
+		e.title = m.p.T("tui.mods")
 	}
 	for _, w := range r.warnings { // what it did, and what it could not do
 		e.text += ". " + sentence(plain(m.p.M(w)))
@@ -962,7 +970,7 @@ func (d freeAsk) sheet(m *model) sheet {
 func (s *backupsScreen) hints(m *model) []hint {
 	server, quitting := everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	mouse := everywhereKeys.hint(toggleMouse, m.mouseLabel())
-	tabs := hint{key: backupsKeys.span(openSummary, openSettings), label: m.p.T("tui.tabs"), do: goToTabs}
+	tabs := hint{key: m.tabSpan(backupsKeys), label: m.p.T("tui.tabs"), do: goToTabs}
 	if !m.online() || !s.loaded {
 		return []hint{tabs, mouse, server, quitting}
 	}

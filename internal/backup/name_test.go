@@ -243,7 +243,7 @@ func TestCreateWithAName(t *testing.T) {
 	s := newStore(t)
 	info := someInfo
 	info.ID, info.Name = "", "Antes de la boda"
-	got, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, info, CreateOptions{})
+	got, err := s.Create(t.Context(), Source{Dir: server(t)}, info, CreateOptions{})
 	if err != nil || got.Name != info.Name {
 		t.Fatalf("%+v %v", got, err)
 	}

@@ -8,7 +8,8 @@ or Ubuntu with systemd, from the command line or a terminal interface.
 `mcsctl` is one program that installs a Fabric, Paper or Vanilla server, looks after it as
 a systemd service, makes and restores backups of it, and has a terminal interface for the
 console, the logs, the backups and the settings. It looks for updates of the mods and the
-loader, and applies them; it does not install mods yet.
+loader, and applies them. It turns mods on and off, deletes and updates them, with a way
+back; it does not install new ones yet.
 
 Versions follow [semantic versioning](https://semver.org): `0.x` while it is in
 development, with one minor version for each stage.
@@ -98,7 +99,7 @@ letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, 
 |---|---|---|
 | `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore and before-change |
 | `before-restore` | before a restore, with `--backup-first` | the newest `backups.keep` (3), counted together with automatic and before-change |
-| `before-change` | before an update or upgrade | the newest `backups.keep` (3), counted together with automatic and before-restore |
+| `before-change` | before an update, an upgrade or a change to mods (unless `--no-backup`) | the newest `backups.keep` (3), counted together with automatic and before-restore |
 | `manual` | `backup create` | until you delete it |
 | `before-delete` | before `delete-server` | until you delete it |
 
@@ -161,14 +162,12 @@ reserve, down to 64 MiB free.
 If there is not enough, nothing starts and the message says how much is missing. If the
 backup before an update or a restore comes out larger than estimated and leaves no room
 to go on, nothing changes, Minecraft runs again and that backup stays. If deleting old
-temporary backups would be enough, the message gives the command that frees them for
-that action (`mcsctl backup free --restore ID`, with `--backup-first` if the restore has
-it, `--delete-server` or `--backup`; plain `mcsctl backup free` after an automatic
-backup had no room). It shows which and how much they free, and deletes them after you
-agree (`--yes` without a terminal).
+temporary backups would be enough, the message says so: delete them with
+`mcsctl backup delete ID`, or from the panel, which offers them after an automatic backup
+had no room. `mcsctl status` says when the last automatic backup failed, and why.
 
-The Backups tab (`3`) lists them, makes one, and restores, makes permanent or deletes the
-one chosen.
+The Backups tab (`4`, `3` with Vanilla) lists them, makes one, and restores, makes permanent
+or deletes the one chosen.
 
 #### Another folder for the backups
 
@@ -203,15 +202,14 @@ mcsctl updates apply            # shows what would change, asks, and applies it
 The service looks for updates by itself (`updates.check_every`). If a `config.toml` from
 before has less than `1h` there, `1h` is used and `mcsctl status` says so. Applying them makes a
 backup first, stops Minecraft for a moment, replaces the files and starts it; if it does
-not start, the backup is put back. `--now` does not wait for the players. If the backup does
-not fit, `mcsctl backup free --update` makes room. `mcsctl status` says how many updates
-there are.
+not start, the backup is put back. `--now` does not wait for the players. `mcsctl status`
+says how many updates there are.
 
 What is applied is what you were shown. If it would be something else by then, because a
 version was withdrawn or a mod was changed, nothing is touched: the new list is shown and you
 are asked again, or, with `--yes` or `--confirm`, it ends with an error. A new version of a
 mod whose number is lower than the installed one is marked, and the updates wait for you to
-apply them by hand. A mod that you turned off yourself is never turned on.
+apply them by hand. A mod that you disabled yourself is never enabled.
 
 Only the mods and the loader are updated, by hand or by themselves (`updates.auto_mods`),
 never the version of the game. A hotfix, such as 26.4.1 for 26.4, can break mods as any other
@@ -222,6 +220,62 @@ it yet. You change to it with `mcsctl upgrade 26.4.1`, or with its button in the
 
 The service does one thing at a time: what is asked for meanwhile is refused, and
 it also says around when that should end, when it can tell.
+
+### Mods
+
+| Command | What it does |
+|---|---|
+| `mcsctl mods` | the mods, enabled or disabled, and the updates found |
+| `mcsctl mods enable NAME...` | enables them, and the mods that they need |
+| `mcsctl mods disable NAME...` | disables them, and the mods that need them |
+| `mcsctl mods remove NAME...` | deletes them, and disables the mods that need them |
+| `mcsctl mods update NAME...` | updates them to the newest version for this game |
+| `mcsctl mods check NAME...` | asks Modrinth now for a new version, and what it would bring |
+| `mcsctl mods versions NAME` | the game versions that it has a version for |
+
+`enable`, `disable`, `remove` and `update` show what they would do, ask, and apply it
+all with one restart, or a start if Minecraft is stopped. `--yes` does not ask, and `--now`
+does not wait for the players. `NAME` is the name of the mod, its id or its file, in upper or
+lower case; if it could be more than one, nothing is done and they are listed, so use the
+file. A jar copied in by hand, even with `sudo`, is listed and changed as any other.
+
+The plan warns of mods that do not go together or lack another ("may" when it cannot be
+sure), and of blocks and items that go from the world. A `before-change` backup is made first by
+default: if a mod that adds blocks or items goes, Minecraft takes them out of the world, and
+only a backup brings them back. `--no-backup` makes none, and then the plan warns, in English
+or in Spanish:
+
+> No backup: if something goes wrong, you will not be able to get the world back
+>
+> Sin backup: si algo sale mal, no podrás recuperar el mundo
+
+If there is room for the change but not for its backup, the message says that `--no-backup`
+would fit. If the plan is not what was shown by the time it is applied, it is shown again and
+you are asked again; with `--yes`, it ends with an error. Without a terminal and without
+`--yes`, it only shows the plan. Disabling a mod that a change of version disabled only keeps
+it disabled, with no restart.
+
+If Minecraft does not start with the new mods, it stays stopped with them, and nothing is put
+back by itself: neither the mods of before nor the world. The answer, `mcsctl mods` and
+`mcsctl status` name the mods that the end of the log blames (`mcsctl logs` shows it), and
+give the commands that fix it: `mcsctl mods disable NAME` for each one that is enabled, and
+`mcsctl backup restore ID` for the backup made first, while it is there: the backup is the way
+back. Removing the mod or changing its version fixes it too. A later `mcsctl start`, or a start
+of the machine, runs the mods as they are in the folder; if it fails again, Minecraft stays
+stopped again. Once Minecraft runs, the failure is no longer shown. Updates and changes of
+version are not like this: if Minecraft does not start after one, their backup is put back by
+itself. Paper starts even if a plugin does not load: the change stays, and the answer and
+`mcsctl status` name the plugin.
+
+Minecraft is started with `-Duser.language=en -Duser.country=US`, so that the errors of Fabric
+are recognised on a system in another language. Where `JDK_JAVA_OPTIONS` or
+`JAVA_TOOL_OPTIONS` already set `user.language` or `user.country`, that one is left to them.
+
+A jar is read for its name, version and the mods it needs. If the jars inside it cannot all be
+read, `mcsctl mods` says "not read whole" under its row, the panel says so in its actions, and
+the plan says that it may have what another mod lacks. Only the first 500 jars of the folder of
+mods, by name, are read (`mods.MaxJars`): with more, `mcsctl mods`, the plan and the panel say
+that only some of the mods were looked at.
 
 ### Change the game version
 
@@ -236,9 +290,8 @@ The version of the game never changes without being asked, not even to a hotfix,
 no `--yes`: you type the version again (exactly), or give it with `--confirm`. It makes a
 backup, stops Minecraft for a moment, changes the game, the loader and the mods that have a
 version for it, and starts it; if it does not start, the backup is put back. The mods that
-have none are turned off, and going to an older version may break the world: both are shown
-first. `--now` does not wait for the players. If the backup does not fit,
-`mcsctl backup free --upgrade 26.2` makes room.
+have none are disabled, and going to an older version may break the world: both are shown
+first. `--now` does not wait for the players.
 
 ### Delete the server
 
@@ -297,8 +350,9 @@ mcsctl cmd "whitelist add Ana"  # send a command and print what Minecraft says r
 mcsctl config get               # the settings, with their keys; see Settings
 mcsctl config set max-players 10
 mcsctl config edit              # config.toml in your editor; --properties for server.properties
-mcsctl backup create            # see Backups; also list, restore, keep, rename, delete and free
+mcsctl backup create            # see Backups; also list, restore, keep, rename and delete
 mcsctl updates                  # see Updates; also check and apply
+mcsctl mods                     # see Mods; also enable, disable, remove and update
 mcsctl delete-server            # after a permanent backup; see Delete the server
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
@@ -329,14 +383,14 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 | Space | mark a box, choose an option, or press the button with the focus |
 | Enter | act: press, edit, mark a box, choose and go on |
 | Tab / Shift+Tab | to the next zone / the one before; from anywhere Shift+Tab reaches the tabs |
-| 1, 2, 3, 4 | open a tab, unless something is being written |
+| 1 … 6 | open a tab, unless something is being written: Summary, Console, Mods (none with Vanilla), Backups, Updates, Settings |
 | Ctrl+A | in a field, select all of it: what is typed or pasted then takes its place. In the Console, the start of the line, as in a shell |
 | Esc | one step back; the bar says which. It never changes the tab, quits or discards |
 | PgUp / PgDn | move the focus a page; past the first or the last, or where nothing has the focus, they scroll |
 | Ctrl+S, or the state at the right of the tabs | the server menu |
 | Ctrl+T | free the mouse, to select text as in any terminal, and take it again |
 | Ctrl+Z | suspend, as in any terminal program |
-| Ctrl+C | quit (it asks first if the settings have changes not saved) |
+| Ctrl+C | quit (it asks first if the settings have changes not saved, or the mods changes not applied) |
 
 The bar at the bottom names first the key for what has the focus, and last how to quit. A
 pop-up takes only its own keys, Ctrl+C too, until it is answered; a click does what the
@@ -347,6 +401,17 @@ While something is being done, whoever asked for it (a start, a stop, a restart,
 restore, an update or a deletion), the row above the bar says so on every tab: what it is
 doing, how far it is where that is known, and for how long, as in
 `◓ Restoring · extracting 43 % · 1m 12s`. Its mark turns only while the service answers.
+
+In Mods, each mod is a row with a box that says if it will be enabled; what is marked and not
+applied is yellow. Space ticks or unticks the box, `u` marks the update found, Delete or
+Backspace marks the mod to be deleted, `/` filters the list by name or file, and Enter opens
+what can be done with it: check for an update, see the compatible versions, enable, disable,
+update or delete it. A mod can be marked to be enabled or disabled and updated at once; deleting
+takes the place of both, and Space or `u` after it takes the deletion out: the latest mark wins.
+Nothing changes until Apply and restart…, which shows the whole plan first, with the backup as a
+box that is marked: unticked, it warns as `--no-backup` does. After a failed start, a button
+marks the mods blamed to be disabled. The marked changes live only in the panel: leaving with
+some not applied asks first.
 
 In the onboarding the versions are one list, the newest first under the name of each
 series, with the newest stable one chosen. ↓ and PgDn go on into the older ones, which
@@ -392,7 +457,7 @@ and `config edit` save at once.
 
 ### Settings
 
-The Settings tab (`4`) and `mcsctl config` show and change the same settings: those of mcsctl, in
+The Settings tab (`6`, `5` with Vanilla) and `mcsctl config` show and change the same settings: those of mcsctl, in
 `/etc/mcsctl/config.toml`, and the usual ones of Minecraft, in `server.properties`. In the
 tab a change is a draft until it is saved (see above); `config set` and `config edit`
 save at once. Those marked *restart* apply when Minecraft starts again (`mcsctl restart`),

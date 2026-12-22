@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -125,7 +126,7 @@ func newPaperHarness(t *testing.T, mode string, delay time.Duration, tweaks ...t
 	writePaperServer(t, dir)
 	stateDir := filepath.Join(t.TempDir(), "state")
 	must(t, os.Mkdir(stateDir, 0o755))
-	store, _, err := state.Open(filepath.Join(stateDir, "state.json"))
+	store, _, err := state.OpenWith(filepath.Join(stateDir, "state.json"), fsutil.WriteAtomic)
 	must(t, err)
 	var h *harness
 	command := func(o *Options) {
@@ -179,7 +180,7 @@ func newHarness(t *testing.T, mode string, tweaks ...tweak) *harness {
 	writeServer(t, dir, "26.3", "26.3")
 	stateDir := filepath.Join(t.TempDir(), "state")
 	must(t, os.Mkdir(stateDir, 0o755))
-	store, _, err := state.Open(filepath.Join(stateDir, "state.json"))
+	store, _, err := state.OpenWith(filepath.Join(stateDir, "state.json"), fsutil.WriteAtomic)
 	must(t, err)
 	return newHarnessAt(t, mode, dir, stateDir, store, tweaks...)
 }
@@ -430,7 +431,7 @@ func TestAutoStart(t *testing.T) {
 	must(t, h.Stop(t.Context()))
 
 	path := filepath.Join(h.stateDir, "state.json")
-	reopened, _, err := state.Open(path)
+	reopened, _, err := state.OpenWith(path, fsutil.WriteAtomic)
 	must(t, err)
 	if New(Options{State: reopened}).AutoStart() {
 		t.Error("started in the same boot")
@@ -482,7 +483,7 @@ func TestCrashRestarts(t *testing.T) {
 func TestStartAfterFailedForgetsCrashes(t *testing.T) {
 	reopen := func(h *harness) *harness {
 		must(h.t, h.Shutdown(h.t.Context()))
-		store, _, err := state.Open(filepath.Join(h.stateDir, "state.json"))
+		store, _, err := state.OpenWith(filepath.Join(h.stateDir, "state.json"), fsutil.WriteAtomic)
 		must(h.t, err)
 		return newHarnessAt(h.t, "normal", h.dir, h.stateDir, store)
 	}
@@ -666,7 +667,7 @@ func TestCrashCountSurvivesRestart(t *testing.T) {
 	}
 	must(t, h.Shutdown(t.Context()))
 
-	store, _, err := state.Open(filepath.Join(h.stateDir, "state.json"))
+	store, _, err := state.OpenWith(filepath.Join(h.stateDir, "state.json"), fsutil.WriteAtomic)
 	must(t, err)
 	again := newHarnessAt(t, "normal", h.dir, h.stateDir, store)
 	again.running()

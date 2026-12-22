@@ -26,7 +26,7 @@ func (a *app) deleteServer() *cobra.Command {
 					return err
 				}
 				if len(plan.Problems) > 0 {
-					return a.refuse(plan.Problems, plan.Free, "--delete-server")
+					return a.refuse(plan.Problems, plan.Free)
 				}
 				r.Confirm = confirm
 				if r.Confirm != "" {
@@ -47,7 +47,7 @@ func (a *app) deleteServer() *cobra.Command {
 				}
 				return nil
 			}
-			_, err := a.perform(ctx, r.ID, "", "--delete-server", ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+			_, err := a.perform(ctx, r.ID, "", ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 				return c.DeleteServer(ctx, r, on)
 			})
 			return err

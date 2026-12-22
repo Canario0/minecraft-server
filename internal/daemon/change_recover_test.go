@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,6 +169,32 @@ func TestLeftoverWorkIsRemoved(t *testing.T) {
 	must(t, err)
 	if !slices.Equal(left, []string{filepath.Join(work, "change-kept")}) {
 		t.Errorf("left %q", left)
+	}
+}
+
+// The jars that an older service kept to undo the last changes to mods go.
+func TestOldWayBackIsSwept(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	path := filepath.Join(m.p.StateDir, "state.json")
+	data, err := os.ReadFile(path)
+	must(t, err)
+	var saved map[string]any
+	must(t, json.Unmarshal(data, &saved))
+	saved["mods_before"] = map[string]any{"id": "X", "user": "me", "moves": []any{}}
+	saved["no_undo"] = "update"
+	data, err = json.Marshal(saved)
+	must(t, err)
+	must(t, os.WriteFile(path, data, 0o600))
+	old := filepath.Join(m.p.ServerDir, ".mcsctl", "change-X", "old", "mods")
+	must(t, os.MkdirAll(old, 0o755))
+	must(t, os.WriteFile(filepath.Join(old, "a.jar"), []byte("a"), 0o644))
+	r := m.boot()
+	r.until("stopped")
+	if w := m.works(); len(w) != 0 {
+		t.Errorf("left %q", w)
 	}
 }
 

@@ -26,7 +26,7 @@ import (
 const maxManifest = 1 << 20
 
 // The most entries, and links, that an archive may have; more is backup.corrupt. A server
-// folder has far fewer; the bound keeps what Verify and Extract remember small. Variables
+// folder has far fewer; the bound keeps what Check and ExtractWith remember small. Variables
 // so that a test can lower them.
 var (
 	maxEntries = 10_000_000
@@ -34,13 +34,13 @@ var (
 )
 
 // block is the least that an entry takes on a disk. Each counts at least that much against
-// the limit of Extract and, through its wrap, against the room of the disk, so that
+// the limit of ExtractWith and, through its wrap, against the room of the disk, so that
 // millions of empty entries cannot fill it.
 const block = 4096
 
 var zeros = make([]byte, block)
 
-// cost is what an entry that Extract writes counts for: its content, and at least a block.
+// cost is what an entry that ExtractWith writes counts for: its content, and at least a block.
 func cost(hdr *tar.Header) int64 {
 	if hdr.Typeflag == tar.TypeReg {
 		return max(hdr.Size, block)
@@ -168,20 +168,14 @@ func corrupt(file string, err error) error {
 // Verified is what Check learns of an archive.
 type Verified struct {
 	SHA256 string
-	// Content is the sum of the sizes that the entries Extract writes declare, repeated
+	// Content is the sum of the sizes that the entries ExtractWith writes declare, repeated
 	// entries included, each at least a block: more than the Content of the backup, and the
-	// most that Extract counts. Pass it to Extract as its limit, and check space with it.
+	// most that ExtractWith counts. Pass it to ExtractWith as its limit, and check space with it.
 	Content int64
 }
 
-// Verify reads the whole gzip file archive and returns its SHA-256, as Check does.
-func Verify(ctx context.Context, archive string, want Info) (sum string, err error) {
-	v, err := Check(ctx, archive, want, nil)
-	return v.SHA256, err
-}
-
 // Check reads the whole gzip file archive and returns its SHA-256 and the bytes that
-// Extract would write. Every entry must be safe and ArchiveManifest must be there. If
+// ExtractWith would write. Every entry must be safe and ArchiveManifest must be there. If
 // want.SHA256 is not empty and the sum differs, it fails with backup.corrupt.
 // <World>/level.dat must be there unless want.NoWorld; World is that of want, or, where
 // want has none, that of the manifest. The manifest never says there is no world: it is
@@ -287,7 +281,15 @@ func addSaturating(a, b int64) int64 {
 	return a + b
 }
 
-// Extract writes the gzip file archive into dir, which must exist and be empty. It leaves
+// Disk is how ExtractWith uses the disk. The zero value writes to it directly.
+type Disk struct {
+	Wrap func(io.Writer) io.Writer // each file is written through it
+	Sync func(dir *os.File) error  // replaces fsutil.SyncTree
+	// Syncing is called once all is written, before the wait for it to be durable.
+	Syncing func()
+}
+
+// ExtractWith writes the gzip file archive into dir through disk; dir must exist and be empty. It leaves
 // out ArchiveManifest, and Excluded, which a restore never touches. On error the caller
 // removes dir.
 //
@@ -303,19 +305,6 @@ func addSaturating(a, b int64) int64 {
 // before. Modes are at most 0755 for folders and executables and 0644 for other files,
 // at least 0700 and 0600, without setuid, setgid or sticky; owners are ignored. Once
 // all is written it is made durable, before it returns nil.
-func Extract(ctx context.Context, archive, dir string, limit int64, progress Progress) error {
-	return ExtractWith(ctx, archive, dir, limit, progress, Disk{})
-}
-
-// Disk is how Extract uses the disk. The zero value writes to it directly.
-type Disk struct {
-	Wrap func(io.Writer) io.Writer // each file is written through it
-	Sync func(dir *os.File) error  // replaces fsutil.SyncTree
-	// Syncing is called once all is written, before the wait for it to be durable.
-	Syncing func()
-}
-
-// ExtractWith is Extract through disk.
 func ExtractWith(ctx context.Context, archive, dir string, limit int64, progress Progress, disk Disk) error {
 	if err := ctx.Err(); err != nil {
 		return err

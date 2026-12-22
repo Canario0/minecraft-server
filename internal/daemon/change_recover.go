@@ -6,7 +6,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -23,11 +22,12 @@ const maxDoneLog = 64 << 20
 var errChangeCut = api.Fail(http.StatusConflict, "update.cut_short")
 
 // finishChange finishes or undoes a change that the service did not end, after
-// finishRestore and before anything launches Java. A rollback to begin runs as an
-// operation, so that autoStart finds it busy; it starts Minecraft at its end.
+// finishRestore and before anything launches Java. A change to mods whose start began is
+// kept as it is. A rollback to begin runs as an operation, so that autoStart finds it busy;
+// it starts Minecraft at its end.
 func (d *daemon) finishChange() {
 	c := d.state.Get().Change
-	d.sweepChanges(c)
+	d.sweepChanges()
 	if c == nil {
 		return
 	}
@@ -39,7 +39,8 @@ func (d *daemon) finishChange() {
 		}
 		d.log.Printf("a %s ended before it changed the server, which is as it was", c.Kind)
 	case changeStarting:
-		if !doneSince(d.p.ServerDir, c.Log) {
+		done := doneSince(d.p.ServerDir, c.Log)
+		if !done && c.Kind != opMods {
 			d.undoChange(*c)
 			return
 		}
@@ -47,9 +48,17 @@ func (d *daemon) finishChange() {
 			d.log.Printf("cannot note that the %s started: %s", c.Kind, english(err))
 			return
 		}
+		if !done {
+			d.log.Print("changes to mods ended while Minecraft started with them; they are kept as they are")
+			return
+		}
 		d.log.Printf("a %s ended once Minecraft had started; it is kept, and saved once Minecraft runs", c.Kind)
 	case changeReplacing:
 		d.undoChange(*c)
+	case changeStuck:
+		if c.Kind == opMods { // what was in the way may be gone
+			d.undoChange(*c)
+		}
 	case changeRestoring:
 		if r := d.state.Get().Restore; r == nil || r.Phase != phaseSwapping { // not begun, or undone by finishRestore
 			d.undoChange(*c)
@@ -57,23 +66,22 @@ func (d *daemon) finishChange() {
 	}
 }
 
-// sweepChanges removes the work of changes that ended, all but that of c.
-func (d *daemon) sweepChanges(c *state.Change) {
+// sweepChanges removes the work of changes that ended.
+func (d *daemon) sweepChanges() {
+	st := d.state.Get()
 	left, err := filepath.Glob(filepath.Join(d.restoreWork(), "change-*"))
 	if err != nil {
 		return
 	}
 	for _, dir := range left {
-		if c != nil && dir == d.changeWork(c.ID) {
+		if st.Change != nil && dir == d.changeWork(st.Change.ID) {
 			continue
 		}
-		if err := os.RemoveAll(dir); err != nil {
-			d.log.Printf("cannot remove what a change left: %s", english(cannotUse(dir, err)))
-		}
+		d.remove(dir)
 	}
 }
 
-// undoChange puts back the backup of c in an operation of its own.
+// undoChange undoes c in an operation of its own.
 func (d *daemon) undoChange(c state.Change) {
 	op, err := d.ops.begin(c.Kind, asker{user: c.User})
 	if err == nil {
@@ -86,7 +94,11 @@ func (d *daemon) undoChange(c state.Change) {
 		d.log.Printf("cannot undo the %s that the service did not end: %s", c.Kind, english(err))
 		return
 	}
-	d.log.Printf("a %s ended before Minecraft started with it; its backup %s is put back", c.Kind, c.Backup)
+	if c.Kind == opMods {
+		d.log.Print("changes to mods ended before Minecraft started with them; the jars of before are put back")
+	} else {
+		d.log.Printf("a %s ended before Minecraft started with it; its backup %s is put back", c.Kind, c.Backup)
+	}
 	d.background(c.Kind, func() {
 		defer d.ops.end(op)
 		_, err := d.rollback(op, c, errChangeCut, func(api.Progress) {})

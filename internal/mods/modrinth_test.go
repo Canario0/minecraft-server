@@ -20,6 +20,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 var day = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
@@ -557,5 +558,123 @@ func TestDownloadKeepsAFileThatAppears(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(path); string(data) != "theirs" {
 		t.Errorf("the file that appeared was removed or changed: %q", data)
+	}
+}
+
+func TestProjectVersions(t *testing.T) {
+	v := func(id, kind string, at int, loaders []string, games ...string) modrinthtest.Version {
+		return modrinthtest.Version{ID: id, Project: "P7dR8mSH", Type: kind, Published: day.Add(time.Duration(at) * time.Hour),
+			Games: games, Loaders: loaders, Jar: []byte(id)}
+	}
+	fabric, quilt := []string{"fabric"}, []string{"quilt"}
+	s := modrinthtest.New(t, v("Api00001", "release", 0, fabric, "26.3", "26.2"), v("Api00002", "beta", 1, fabric, "26.4"),
+		v("Api00003", "release", 2, quilt, "26.4"))
+	c := client(s)
+	ctx := context.Background()
+
+	got, err := c.ProjectVersions(ctx, "P7dR8mSH", "fabric")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, v := range got {
+		ids = append(ids, v.ID)
+	}
+	if !slices.Equal(ids, []string{"Api00002", "Api00001"}) {
+		t.Errorf("versions %q", ids)
+	}
+	if h := s.Hits(); len(h) != 1 || h[0] != `GET /v2/project/P7dR8mSH/version?include_changelog=false&loaders=%5B%22fabric%22%5D` {
+		t.Errorf("hits %q", h)
+	}
+	for _, tt := range [][2]string{{"../x", "fabric"}, {"P7dR8mSH", "vanilla"}} {
+		if got, err := c.ProjectVersions(ctx, tt[0], tt[1]); err != nil || got != nil || len(s.Hits()) != 1 {
+			t.Errorf("%q was asked for: %v, %v", tt, got, err)
+		}
+	}
+
+	// What cannot be read, or is of another project or loader, is left out; only so many are read.
+	project := func(v, _ map[string]any) { v["project_id"] = "P7dR8mSH" }
+	answer := []any{wire("Good0001", project), wire("BadDate1", func(v, f map[string]any) { project(v, f); v["date_published"] = "today" }),
+		wire("Other001", nil), wire("Quilt001", func(v, f map[string]any) { project(v, f); v["loaders"] = list("quilt") })}
+	for range 5000 {
+		answer = append(answer, wire("Late0001", project))
+	}
+	data, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Raw(data)
+	got, err = c.ProjectVersions(ctx, "P7dR8mSH", "fabric")
+	if err != nil || len(got) != 4997 || got[0].ID != "Good0001" {
+		t.Errorf("odd answer: %d versions, %v", len(got), err)
+	}
+	s.Raw(nil)
+	s.Fail(503)
+	if _, err := c.ProjectVersions(ctx, "P7dR8mSH", "fabric"); err == nil || errKey(t, err) != "fetch.http_status" {
+		t.Errorf("a failure: %v", err)
+	}
+}
+
+func TestSupports(t *testing.T) {
+	v := func(number, kind string, at int, games ...string) mods.Version {
+		return mods.Version{Number: number, Type: kind, Published: day.Add(time.Duration(at) * time.Hour), Games: games}
+	}
+	versions := []mods.Version{
+		v("3.0", "release", 5, "26.4"),
+		v("3.1-beta", "beta", 6, "26.4"),
+		v("2.9", "release", 1, "26.3", "26.3.1"),
+		v("3.0", "release", 4, "26.3"),
+		v("2.5-alpha", "alpha", 0, "26.2"),
+		v("2.6-beta", "beta", 2, "26.2"),
+		v("1.0", "release", 0, "1.20.1", "weird", "1.21", "26.1-pre1"),
+		v("0.9", "snapshot", 9, "26.1"),
+		v("bad\x1b[2J", "release", 9, "26.0"),
+		v("1.0", "release", 0, "bad\ngame", ""),
+		v("4.0", "release", 9),
+	}
+	got, more := mods.Supports(versions, []string{"26.4", "26.3.1", "26.3", "26.2", "26.1"})
+	want := []mods.Support{
+		{Game: "26.4", Number: "3.0"},
+		{Game: "26.3.1", Number: "2.9"},
+		{Game: "26.3", Number: "3.0"},
+		{Game: "26.2", Number: "2.6-beta", Beta: true},
+		{Game: "26.1-pre1", Number: "1.0"},
+		{Game: "1.21", Number: "1.0"},
+		{Game: "1.20.1", Number: "1.0"},
+		{Game: "weird", Number: "1.0"},
+	}
+	if !reflect.DeepEqual(got, want) || more {
+		t.Errorf("got  %+v, %v\nwant %+v", got, more, want)
+	}
+	if got, more := mods.Supports(nil, nil); len(got) != 0 || more {
+		t.Errorf("none: %+v, %v", got, more)
+	}
+
+	// Only the newest games are given.
+	many := v("1.0", "release", 0)
+	for i := range mods.MaxGames + 100 {
+		many.Games = append(many.Games, fmt.Sprintf("1.0.%d", i))
+	}
+	got, more = mods.Supports([]mods.Version{many}, []string{"1.0.3"})
+	if len(got) != mods.MaxGames || !more || got[0].Game != "1.0.3" || got[1].Game != "1.0.599" || got[len(got)-1].Game != "1.0.101" {
+		t.Errorf("%d games, more %v, first %+v, last %+v", len(got), more, got[:2], got[len(got)-1])
+	}
+}
+
+func TestGamesOf(t *testing.T) {
+	v := mods.Version{Games: []string{"1.21.4", "26.3", "24w14a", "1.21.10", "bad\x1b", "1.21.5-rc1"}}
+	if got, want := mods.GamesOf(v), []string{"26.3", "1.21.10", "1.21.4"}; !slices.Equal(got, want) {
+		t.Errorf("GamesOf = %q, want %q", got, want)
+	}
+	if got := mods.GamesOf(mods.Version{Games: []string{"24w14a"}}); got != nil {
+		t.Errorf("no readable game: %q", got)
+	}
+	var many mods.Version
+	for i := range 100 {
+		many.Games = append(many.Games, fmt.Sprintf("1.0.%d", i))
+	}
+	got := mods.GamesOf(many)
+	if len(got) != state.MaxKnownGames || got[0] != "1.0.99" || got[len(got)-1] != "1.0.36" {
+		t.Errorf("%d games: %q", len(got), got)
 	}
 }

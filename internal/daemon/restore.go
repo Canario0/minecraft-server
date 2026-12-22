@@ -22,6 +22,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -48,7 +49,7 @@ func (d *daemon) setAsideDir(id string) string { return d.extracted(id) + "-old"
 type restoreJob struct {
 	store   backup.Store
 	info    backup.Info
-	content int64 // the most that Extract writes
+	content int64 // the most that ExtractWith writes
 	server  bool  // there is one, to stop
 	ran     bool  // Minecraft ran, and runs again if the backup is not placed
 	first   bool  // there is a server and it is backed up first, as before says
@@ -279,11 +280,11 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
 	job, plan, problems, err := d.planRestore(op.ctx, r.Backup, d.checking(op))
-	if err == nil && len(problems) == 0 {
-		err = d.restoreRoom(op.ctx, &job, !r.NoBackup)
-	}
 	if err == nil && len(problems) == 0 && plan.Confirm != "" && r.Confirm != plan.Confirm { // the game version never changes by itself
 		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
+	}
+	if err == nil && len(problems) == 0 {
+		err = d.restoreRoom(op.ctx, &job, !r.NoBackup)
 	}
 	if err = d.checked(op, problems, err); err != nil {
 		return err
@@ -653,20 +654,35 @@ func (d *daemon) placed(r state.Restore) error {
 	// What was launched and asked for is of the server that went: the backup's
 	// server.properties stands as it is. So is a change that failed, or that
 	// could not be noted when it started.
+	if c := d.state.Get().Change; c != nil && c.Kind == opMods && c.Phase != changePreparing && c.Phase != changeConfirmed {
+		// Its jars of before go with the rest of the old server, once Minecraft runs.
+		work := d.changeWork(c.ID)
+		if err := moveNew(work, filepath.Join(d.setAsideDir(r.Backup), ".mcsctl", filepath.Base(work))); err != nil && !missing(work) {
+			return err
+		}
+	}
 	var undone *state.Change
 	active := d.active()
+	var now, old []mods.Jar
+	if len(r.ByChange) > 0 {
+		now, old = d.aroundRestore(d.setAsideDir(r.Backup))
+	}
 	err := d.forgetUpdates(func(s *state.State) {
 		s.Restore, s.Launched, s.Requested = &r, nil, nil
-		s.Updates.ByChange = turnedOff(r.ByChange, active)
-		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait = d.o.now().UTC(), nil, time.Time{}
-		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting) {
+		then := s.Updates.ByChange
+		if s.Change != nil {
+			then = slices.Concat(then, s.Change.ByChange)
+		}
+		s.Updates.ByChange = restoredByChange(turnedOff(r.ByChange, active), then, now, old, s.Updates.Known)
+		s.LastAutomatic, s.AutomaticFailed, s.AutomaticWait, s.ModsFailed = d.o.now().UTC(), nil, time.Time{}, nil
+		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting || c.Phase == changeReplacing) {
 			undone, s.Change = c, nil
 		}
 	})
 	if err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
-	if undone != nil {
+	if undone != nil && undone.Kind != opMods {
 		if err := os.RemoveAll(d.changeWork(undone.ID)); err != nil {
 			d.log.Printf("cannot remove what the %s set aside: %s", undone.Kind, english(cannotUse(d.changeWork(undone.ID), err)))
 		}

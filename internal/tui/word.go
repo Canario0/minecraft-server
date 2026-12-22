@@ -86,6 +86,7 @@ func (m *model) inWords(d time.Duration) string {
 type planning struct {
 	id     string      // of the backup to restore; empty for the deletion of the server
 	change *gameChange // an update or a change of version instead, if not nil
+	mods   *modsAsk    // changes to mods, or their undo, instead, if not nil
 	first  bool        // the backup before a restore is chosen already
 	then   dialog
 
@@ -97,6 +98,7 @@ type plannedMsg struct {
 	restore api.RestorePlan
 	remove  api.DeletePlan
 	change  api.ChangePlan
+	mods    api.ModsPlan
 	err     error
 }
 
@@ -110,15 +112,19 @@ func (p *planning) again(m *model) tea.Cmd {
 	if p == nil || m.popup != nil {
 		return nil
 	}
-	return m.plan(&planning{id: p.id, change: p.change, first: p.first})
+	return m.plan(&planning{id: p.id, change: p.change, mods: p.mods, first: p.first})
 }
 
 func (p *planning) ask(m *model) tea.Cmd {
 	b, limit := m.b, backupCall
-	if p.change != nil {
+	if p.change != nil || p.mods != nil {
 		limit = changeCall
 	}
 	return m.inServiceFor(limit, func(ctx context.Context) tea.Msg {
+		if a := p.mods; a != nil {
+			plan, err := a.ask(ctx, b)
+			return plannedMsg{p: p, mods: plan, err: err}
+		}
 		if c := p.change; c != nil {
 			plan, err := c.ask(ctx, b)
 			return plannedMsg{p: p, change: plan, err: err}
@@ -135,6 +141,10 @@ func (p *planning) ask(m *model) tea.Cmd {
 func (p *planning) got(m *model, msg plannedMsg) {
 	if p.change != nil {
 		p.gotChange(m, msg)
+		return
+	}
+	if p.mods != nil {
+		p.gotMods(m, msg)
 		return
 	}
 	var problems []i18n.Message
@@ -173,6 +183,8 @@ func (p *planning) sheet(m *model) sheet {
 	switch {
 	case p.change != nil:
 		title = p.change.title(m)
+	case p.mods != nil:
+		title = p.mods.title(m)
 	case p.id != "":
 		title = m.p.T("tui.restore.menu")
 	}

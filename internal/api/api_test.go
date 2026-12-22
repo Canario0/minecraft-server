@@ -62,6 +62,10 @@ type fakeBackend struct {
 	deletePlan  DeletePlan
 	updates     Updates
 	changePlan  ChangePlan
+	mods        Mods
+	modsPlan    ModsPlan
+	modCheck    ModCheck
+	modVersions ModVersions
 	// options and plan answer for SetupOptions and SetupPlan.
 	options  func(loader string, unstable bool) (SetupOptions, error)
 	versions func(loader string, unstable bool) (SetupVersions, error)
@@ -600,6 +604,17 @@ func TestRejectedRequests(t *testing.T) {
 	}
 }
 
+// Changes to mods are not undone: there is no route for it.
+func TestNoModsUndoRoute(t *testing.T) {
+	s := serve(t, &fakeBackend{})
+	for _, method := range []string{"GET", "POST"} {
+		resp, body := s.raw(t, method, "/v1/mods/undo", `{"id":"a","plan":"p"}`, nil)
+		if resp.StatusCode != 404 || !strings.Contains(body, "api.not_found") {
+			t.Errorf("%s: %d %.200s", method, resp.StatusCode, body)
+		}
+	}
+}
+
 func TestSlowRequestsAreCut(t *testing.T) {
 	s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
 	s.srv = NewServer(&fakeBackend{}, log.New(s.log, "", 0))
@@ -921,6 +936,174 @@ func TestEveryLanguageDeleteWordIsAccepted(t *testing.T) {
 	}
 	if DeleteWord("Confirm") {
 		t.Error("Confirm is accepted")
+	}
+}
+
+func (b *fakeBackend) Mods() (Mods, error) {
+	b.called("mods")
+	return b.mods, nil
+}
+
+func (b *fakeBackend) ModsPlan(_ context.Context, changes []state.ModChange) (ModsPlan, error) {
+	b.called("mods plan %+v", changes)
+	if b.act != nil {
+		return ModsPlan{}, b.act("mods plan")
+	}
+	return b.modsPlan, nil
+}
+
+func (b *fakeBackend) ApplyMods(_ context.Context, user string, r ApplyModsRequest, on func(Progress)) error {
+	backup := "nil"
+	if r.Backup != nil {
+		backup = strconv.FormatBool(*r.Backup)
+	}
+	b.called("apply %s %s %v %s %+v by %s", r.ID, r.Plan, r.Now, backup, r.Changes, user)
+	on(Progress{Step: i18n.Message{Key: "mods.done"}})
+	return b.do("apply", user)
+}
+
+func (b *fakeBackend) CheckMod(_ context.Context, user, file string) (ModCheck, error) {
+	b.called("check %q by %s", file, user)
+	return b.modCheck, b.do("check", user)
+}
+
+func (b *fakeBackend) ModVersions(_ context.Context, file string) (ModVersions, error) {
+	b.called("versions %q", file)
+	return b.modVersions, nil
+}
+
+func TestOneModRoutes(t *testing.T) {
+	step := state.ModUpdate{File: "a b.jar", Project: "p", Name: "A", From: "1", To: "2"}
+	b := &fakeBackend{
+		modCheck: ModCheck{File: "a b.jar", Name: "A", Update: &step, With: []state.ModUpdate{{File: "c.jar", Name: "C", From: "1", To: "3"}}, Why: "older_version", Needs: "C",
+			Broken: []ModConflict{{Name: "A", With: "B", Certain: true}}, Missing: []ModConflict{{Name: "A", With: "x"}}, Off: []state.Jar{{File: "d.jar", Name: "D", Why: "asked"}}},
+		modVersions: ModVersions{File: "a b.jar", Name: "A", Games: []GameSupport{{Game: "26.4", Version: "2", Beta: true}, {Game: "26.3", Version: "1", Installed: true}},
+			Own: true, Declared: "26.3", OrLater: true, More: true, OwnOrder: true},
+	}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if got, err := c.CheckMod(t.Context(), "a b.jar"); err != nil || !reflect.DeepEqual(got, b.modCheck) {
+		t.Errorf("check: %+v, %v", got, err)
+	}
+	if got, err := c.ModVersions(t.Context(), "a b.jar"); err != nil || !reflect.DeepEqual(got, b.modVersions) {
+		t.Errorf("versions: %+v, %v", got, err)
+	}
+	for path, method := range map[string]string{"/v1/mods/check": "POST", "/v1/mods/versions?file=": "GET"} {
+		if resp, body := s.raw(t, method, path, "{}", nil); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s without a file: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	want := []string{`check "a b.jar" by ` + me(t), "check by " + me(t), `versions "a b.jar"`}
+	if got := b.seen(); !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	for path, method := range map[string]string{"/v1/mods/check": "GET", "/v1/mods/versions": "POST"} {
+		if resp, body := s.raw(t, method, path+"?file=a.jar", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s: %d %s", method, path, resp.StatusCode, body)
+		}
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	if _, err := c.CheckMod(t.Context(), "a.jar"); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
+	}
+	if _, err := c.ModVersions(t.Context(), "a.jar"); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
+	}
+}
+
+func TestApplyModsRoute(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	var steps []string
+	on := func(p Progress) { steps = append(steps, p.Step.Key) }
+	no := false
+	changes := []state.ModChange{{Action: "disable", File: "a.jar", SHA512: "f0"}}
+	for _, r := range []ApplyModsRequest{{ID: "m-1", Plan: "p", Now: true, Changes: changes}, {Plan: "p", Backup: &no}} {
+		if err := c.ApplyMods(t.Context(), r, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"apply m-1 p true nil [{Action:disable Project: File:a.jar SHA512:f0 Name:}] by " + me(t), "apply by " + me(t),
+		"apply  p false false [] by " + me(t), "apply by " + me(t)}
+	if got := b.seen(); !slices.Equal(got, want) || len(steps) != 2 {
+		t.Errorf("calls %q, want %q, steps %q", got, want, steps)
+	}
+	b.act = func(string) error { return ErrPlanChanged }
+	if err := c.ApplyMods(t.Context(), ApplyModsRequest{Plan: "p"}, on); !errors.Is(err, ErrPlanChanged) {
+		t.Errorf("another plan: %v", err)
+	}
+	for _, r := range []ApplyModsRequest{{}, {Plan: "p", ID: "no spaces"}} {
+		if err := c.ApplyMods(t.Context(), r, on); First(err).Key != "api.bad_request" {
+			t.Errorf("%+v: %v", r, err)
+		}
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	if err := c.ApplyMods(t.Context(), ApplyModsRequest{Plan: "p"}, on); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
+	}
+}
+
+func TestModsRoutes(t *testing.T) {
+	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	change := state.ModChange{Action: "update", Project: "p", File: "a.jar", SHA512: "f0", Name: "A"}
+	step := state.ModUpdate{File: "a.jar", Project: "p", Name: "A", From: "1", To: "2"}
+	b := &fakeBackend{
+		mods: Mods{
+			Loader: "fabric", Game: "26.3", Cut: true, Checked: at,
+			LastFailure: &state.Failure{At: at, Reason: []i18n.Message{{Key: "mods.lost", Args: []string{"a.jar"}}}},
+			Installed: []Mod{
+				{File: "a.jar", SHA512: "f0", Name: "A", ID: "a", Version: "1", Project: "p", Copy: true, Update: &step, NeededBy: []ModRef{{Name: "B", File: "b.jar.disabled"}}},
+				{File: "b.jar.disabled", Name: "B", Own: true, Disabled: true, ByChange: true, Unreadable: true, Needs: []ModRef{{Name: "A", File: "a.jar"}, {Name: "x"}}},
+			},
+		},
+		modsPlan: ModsPlan{
+			ID: "id", Loader: "fabric", Game: "26.3", Changes: []state.ModChange{change}, Updates: []state.ModUpdate{step},
+			Off: []state.Jar{{File: "c.jar", Name: "C", Why: "asked"}}, Enabled: []ModOn{{File: "d.jar.disabled", Name: "D", NeededBy: "A"}},
+			Removed: []state.Jar{{File: "e.jar"}}, Waiting: []state.Jar{{File: "f.jar"}}, Unchecked: []state.Jar{{File: "g.jar"}},
+			Lost: []string{"C"}, Copies: []string{"A"}, Broken: []ModConflict{{Name: "A", With: "B", Certain: true}}, Missing: []ModConflict{{Name: "A", With: "x"}},
+			MayHave: []string{"h.jar"}, Stale: []StaleChange{{ModChange: change, Why: "gone", Needs: "Z"}}, Done: []state.ModChange{change},
+			Cut: true, Restart: true, Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
+			Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}, Free: &FreeOffer{IDs: []string{"x"}, Bytes: 7},
+			NoBackup: BackupPlan{Problems: []i18n.Message{{Key: "mods.stale", Args: []string{"A"}}}}, Unsaved: []SetAside{{Dir: "/srv/a-old"}},
+			Notes: []i18n.Message{{Key: "mods.kept_off", Args: []string{"A"}}},
+		},
+	}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if got, err := c.Mods(t.Context()); err != nil || !reflect.DeepEqual(got, b.mods) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, b.mods)
+	}
+	if got, err := c.ModsPlan(t.Context(), []state.ModChange{change}); err != nil || !reflect.DeepEqual(got, b.modsPlan) {
+		t.Fatalf("got %+v, %v\nwant %+v", got, err, b.modsPlan)
+	}
+	want := []string{"mods", fmt.Sprintf("mods plan %+v", []state.ModChange{change})}
+	if got := b.seen(); !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	b.act = func(string) error { return Fail(http.StatusConflict, "mods.two_changes", "A", "a.jar") }
+	if _, err := c.ModsPlan(t.Context(), nil); First(err).Key != "mods.two_changes" {
+		t.Errorf("a refused plan: %v", err)
+	}
+	for method, path := range map[string]string{"POST": "/v1/mods", "GET": "/v1/mods/plan", "DELETE": "/v1/mods/apply"} {
+		if resp, body := s.raw(t, method, path, "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s: %d %s", method, path, resp.StatusCode, body)
+		}
+	}
+	for _, path := range []string{"/v1/mods/mark", "/v1/mods/discard"} {
+		if resp, _ := s.raw(t, "POST", path, "{}", nil); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s is still there: %d", path, resp.StatusCode)
+		}
+	}
+	if resp, body := s.raw(t, "POST", "/v1/mods/plan", "x", nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("a plan that is not JSON: %d %s", resp.StatusCode, body)
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	if _, err := c.Mods(t.Context()); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
 	}
 }
 

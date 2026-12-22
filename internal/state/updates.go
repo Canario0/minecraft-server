@@ -1,6 +1,7 @@
 package state
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -18,6 +19,52 @@ type Updates struct {
 	Held        *Failure  `json:"waits,omitempty"`     // why the automatic apply waits; "held" of before could be for a hotfix
 	Failed      []string  `json:"failed,omitempty"`    // combinations that failed, newest first
 	ByChange    []string  `json:"by_change,omitempty"` // jars that a change of the game disabled, without .disabled
+	// Known is what the last look learnt of each jar, by its SHA-512. It is of the content of
+	// a jar, so it is not forgotten when the files of the server change.
+	Known map[string]KnownMod `json:"known,omitempty"`
+}
+
+// KnownMod is what Modrinth says of a jar; the zero one is of a jar that it does not know.
+type KnownMod struct {
+	Project string   `json:"project,omitempty"`
+	Name    string   `json:"name,omitempty"`   // of the project
+	Number  string   `json:"number,omitempty"` // of the version
+	Needs   []string `json:"needs,omitempty"`  // the installed projects that it requires
+	Games   []string `json:"games,omitempty"`  // of the version, newest first
+}
+
+// MaxKnownGames is how many games are kept of a jar, the newest.
+const MaxKnownGames = 64
+
+// MaxChanges is how many changes to mods may be applied together.
+const MaxChanges = 100
+
+// ModChange is a change to a mod that is asked for: File and SHA512 are the jar as the
+// list of mods showed it, and Action a mods.Action.
+type ModChange struct {
+	Action  string `json:"action"`
+	Project string `json:"project,omitempty"` // empty if Modrinth is not known to have it
+	File    string `json:"file"`
+	SHA512  string `json:"sha512,omitempty"` // empty if the jar cannot be read
+	Name    string `json:"name,omitempty"`
+}
+
+// Move is a file that a change moves, by its paths in the server folder.
+type Move struct {
+	From   string  `json:"from"`
+	To     string  `json:"to"`
+	SHA512 string  `json:"sha512,omitempty"` // of a jar
+	Mark   LogMark `json:"mark,omitzero"`    // of a jar that cannot be read, instead
+}
+
+// ModsFailure is why the last try to apply changes to mods failed.
+type ModsFailure struct {
+	Failure
+	// Down is when Minecraft was left stopped, as it does not start with the jars of before
+	// either, or some of those are lost.
+	Down bool `json:"down,omitempty"`
+	// Backup is the backup made before the change, which can put the world back.
+	Backup string `json:"backup,omitempty"`
 }
 
 // Found are the updates for the game version Game.
@@ -69,7 +116,7 @@ type Hotfix struct {
 	Unchecked []Jar  `json:"unchecked,omitempty"`
 }
 
-// LogMark tells one latest.log from another that took its place.
+// LogMark tells a file, such as latest.log, from another that took its place.
 type LogMark struct {
 	Inode uint64 `json:"inode"`
 	MTime int64  `json:"mtime"` // UnixNano
@@ -91,6 +138,12 @@ type Change struct {
 	ByChange    []string       `json:"by_change,omitempty"` // Updates.ByChange once it is confirmed
 	Auto        bool           `json:"auto,omitempty"`
 	Reason      []i18n.Message `json:"reason,omitempty"` // when stuck
+
+	// The rest is only of a change to mods, whose way back is its moves and not a backup.
+
+	Moves   []Move      `json:"moves,omitempty"`   // all, noted before the first
+	Applied []ModChange `json:"applied,omitempty"` // those that it carries out
+	Ran     bool        `json:"ran,omitempty"`     // Minecraft ran before
 }
 
 // NoteFailed remembers that the combination c failed, as the newest.
@@ -119,6 +172,11 @@ func (u Updates) clone() Updates {
 	}
 	u.CheckFailed, u.Held = u.CheckFailed.clone(), u.Held.clone()
 	u.Failed, u.ByChange = slices.Clone(u.Failed), slices.Clone(u.ByChange)
+	u.Known = maps.Clone(u.Known)
+	for sha, k := range u.Known {
+		k.Needs, k.Games = slices.Clone(k.Needs), slices.Clone(k.Games)
+		u.Known[sha] = k
+	}
 	return u
 }
 
@@ -128,5 +186,6 @@ func (c *Change) clone() *Change {
 	}
 	d := *c
 	d.Reason, d.ByChange = cloneMessages(d.Reason), slices.Clone(d.ByChange)
+	d.Moves, d.Applied = slices.Clone(d.Moves), slices.Clone(d.Applied)
 	return &d
 }

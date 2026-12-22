@@ -232,6 +232,19 @@ func (l look) frame(title string, b block, w, h int) block {
 	return out
 }
 
+// seenRows are the first and the last of n rows that scroll shows from top in h rows,
+// where n is more than h: the others say whether there is more above or below.
+func seenRows(n, h, top int) (first, last int) {
+	first, last = top, top+h-1
+	if h >= 3 && top > 0 {
+		first++
+	}
+	if h >= 3 && top+h < n {
+		last--
+	}
+	return first, last
+}
+
 // scroll is the part of b that fits in h rows, from *top if that can be, which it changes.
 // The first and the last rows say whether there is more above or below, if there is room
 // for them. It goes to the cursor if follow says so: else it stays at *top, and the
@@ -243,16 +256,7 @@ func (m *model) scroll(b block, h int, top *int, follow bool) block {
 		return b
 	}
 	marks := h >= 3
-	seen := func(t int) (first, last int) {
-		first, last = t, t+h-1
-		if marks && t > 0 {
-			first++
-		}
-		if marks && t+h < n {
-			last--
-		}
-		return first, last
-	}
+	seen := func(t int) (first, last int) { return seenRows(n, h, t) }
 	t := min(max(*top, 0), n-h)
 	if c := b.cursor; c != nil && follow {
 		if first, _ := seen(t); c.Y < first {

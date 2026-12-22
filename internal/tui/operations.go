@@ -68,6 +68,8 @@ func (m *model) done(msg doneMsg) tea.Cmd {
 		say = m.backups.finish(m, msg.err)
 	case op.name == "update", op.name == "upgrade":
 		say = m.updates.finish(m, msg.err)
+	case op.name == "mods":
+		say = m.mods.finish(m, msg.err)
 	case op.name == "kill" && f != nil:
 		f.killed(m, msg.killed, msg.err)
 	case f != nil && f.id == op.service:
@@ -116,7 +118,7 @@ func (m *model) explain(err error) string {
 	var parts []string
 	for _, msg := range api.Messages(err) {
 		if msg.Key != "" {
-			parts = append(parts, plain(m.p.M(msg)))
+			parts = append(parts, plain(m.p.M(panel(msg))))
 		}
 	}
 	return strings.Join(parts, "; ")

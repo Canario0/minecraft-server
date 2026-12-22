@@ -56,6 +56,11 @@ type Status struct {
 	LastBackup *BackupBrief  `json:"last_backup,omitempty"`
 	NextBackup time.Time     `json:"next_backup,omitzero"`
 	Updates    *UpdatesBrief `json:"updates,omitempty"` // nil before the first look, or without a server
+	// Blamed are the mods or plugins that the end of the log blamed in the last start that failed,
+	// also in a change that was undone, or in a change that started without them; until another
+	// start works. BlamedNote says which, with them.
+	Blamed     []state.Blamed `json:"blamed,omitempty"`
+	BlamedNote i18n.Message   `json:"blamed_note,omitzero"`
 }
 
 // Operation is a change that is being made. There is never more than one.
@@ -392,6 +397,137 @@ type ChangePlan struct {
 	Unsaved      []SetAside     `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
 }
 
+// Mods are the mods or plugins of the server. The folder is read each time; the rest is from
+// the last look for updates.
+type Mods struct {
+	Loader    string `json:"loader"`
+	Game      string `json:"game"`
+	Installed []Mod  `json:"installed"`
+	Cut       bool   `json:"cut,omitempty"` // the folder has more jars than are looked at
+	// LastFailure is why the last changes that were put in place had to be undone; nil once
+	// some stay.
+	LastFailure *state.Failure `json:"last_failure,omitempty"`
+	Checked     time.Time      `json:"checked,omitzero"`       // the last look for updates of these files
+	SomeChecked bool           `json:"some_checked,omitempty"` // with no look, some mods were checked one by one
+}
+
+// Mod is a jar of the folder. Two of the same mod have the same name: File tells them apart.
+type Mod struct {
+	File    string `json:"file"`
+	SHA512  string `json:"sha512,omitempty"`
+	Name    string `json:"name"`
+	ID      string `json:"id,omitempty"` // the one that it gives itself
+	Version string `json:"version,omitempty"`
+	Project string `json:"project,omitempty"` // on Modrinth
+	// Own is a jar that Modrinth does not know. Without Project nor Own, it has not been asked.
+	Own        bool             `json:"own,omitempty"`
+	Disabled   bool             `json:"disabled,omitempty"`
+	ByChange   bool             `json:"by_change,omitempty"`  // it was disabled by a change of the game, not by its owner
+	Unreadable bool             `json:"unreadable,omitempty"` // what it says of itself cannot be read
+	Copy       bool             `json:"copy,omitempty"`       // there is another jar of the same mod
+	Partial    bool             `json:"partial,omitempty"`    // it could not be read whole, so it may provide more
+	Games      []string         `json:"games,omitempty"`      // that its version is for, newest first, as the last look learnt
+	Update     *state.ModUpdate `json:"update,omitempty"`
+	Needs      []ModRef         `json:"needs,omitempty"`
+	NeededBy   []ModRef         `json:"needed_by,omitempty"`
+}
+
+// ModRef names a mod of the folder. Without File no jar that can be read has it, and Name
+// is the id that is asked for.
+type ModRef struct {
+	Name string `json:"name"`
+	File string `json:"file,omitempty"`
+}
+
+// ModsPlan is what applying Changes, those asked for, would do, checked before
+// anything is stopped. Nothing is downloaded to learn it.
+type ModsPlan struct {
+	ID        string            `json:"id,omitempty"` // of what the plan says, for the request
+	Loader    string            `json:"loader"`
+	Game      string            `json:"game"`
+	Changes   []state.ModChange `json:"changes,omitempty"`
+	Updates   []state.ModUpdate `json:"updates,omitempty"` // new versions and new dependencies
+	Off       []state.Jar       `json:"off,omitempty"`     // Needs is the mod whose going turns it off; empty if it was asked for
+	Enabled   []ModOn           `json:"enabled,omitempty"` // one that is in Updates too comes with its new version
+	Removed   []state.Jar       `json:"removed,omitempty"`
+	Waiting   []state.Jar       `json:"waiting,omitempty"`   // they stay disabled, and Needs, which they need, is enabled again
+	Unchecked []state.Jar       `json:"unchecked,omitempty"` // it is not sure that they run
+	Lost      []string          `json:"lost,omitempty"`      // mods whose blocks or items go from the world
+	Copies    []string          `json:"copies,omitempty"`    // mods with more than one jar active
+	Broken    []ModConflict     `json:"broken,omitempty"`    // mods that do not go together
+	Missing   []ModConflict     `json:"missing,omitempty"`   // mods that lack another
+	MayHave   []string          `json:"may_have,omitempty"`  // jars that cannot be read whole and may have what is lacked
+	Stale     []StaleChange     `json:"stale,omitempty"`     // they cannot be done: they block the plan until they are left out
+	Done      []state.ModChange `json:"done,omitempty"`      // they are so already
+	Cut       bool              `json:"cut,omitempty"`       // as Mods.Cut
+	Offline   bool              `json:"offline,omitempty"`   // Modrinth did not answer: it is made with the jars and what the last look found
+	Restart   bool              `json:"restart,omitempty"`   // it moves files, with a restart (and a backup unless declined)
+	Players   *Players          `json:"players,omitempty"`
+	Problems  []i18n.Message    `json:"problems,omitempty"` // why it cannot begin with a backup first
+	Free      *FreeOffer        `json:"free,omitempty"`     // old backups whose removal makes room
+	NoBackup  BackupPlan        `json:"no_backup"`          // the problems and the offer without that backup
+	Unsaved   []SetAside        `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
+	Notes     []i18n.Message    `json:"notes,omitempty"`    // what to know before agreeing
+}
+
+// ModCheck is what Modrinth says now of one jar: a newer version, as the look for updates
+// finds them, or Why there is none.
+type ModCheck struct {
+	File   string            `json:"file"`
+	Name   string            `json:"name"`
+	Update *state.ModUpdate  `json:"update,omitempty"`
+	With   []state.ModUpdate `json:"with,omitempty"`  // what the update needs too: newer versions of other installed mods, and new ones
+	Why    string            `json:"why,omitempty"`   // a mods.Reason; empty if it has the newest version
+	Needs  string            `json:"needs,omitempty"` // the mod that Why is about
+	// What the plan of the update says, as when it is asked for.
+	Broken  []ModConflict `json:"broken,omitempty"`
+	Missing []ModConflict `json:"missing,omitempty"`
+	Off     []state.Jar   `json:"off,omitempty"`
+}
+
+// ModVersions are the games for which a jar has a version with the loader of the server.
+type ModVersions struct {
+	File  string        `json:"file"`
+	Name  string        `json:"name"`
+	Games []GameSupport `json:"games,omitempty"` // from Modrinth, newest game first
+	// Own is a jar that Modrinth does not know: Declared is then the range of games that it
+	// gives itself, empty if it is not known; OrLater if it is a plugin's api-version.
+	Own      bool   `json:"own,omitempty"`
+	Declared string `json:"declared,omitempty"`
+	OrLater  bool   `json:"or_later,omitempty"`
+	More     bool   `json:"more,omitempty"`      // Modrinth has older games than are given
+	OwnOrder bool   `json:"own_order,omitempty"` // the loader's list could not be had: they go by their numbers
+}
+
+// GameSupport is the newest version of a mod for Game; Beta if there are only test ones.
+type GameSupport struct {
+	Game      string `json:"game"`
+	Version   string `json:"version"`
+	Beta      bool   `json:"beta,omitempty"`
+	Installed bool   `json:"installed,omitempty"` // it is the game of the server
+}
+
+// ModOn is a jar that a plan enables; NeededBy is empty if it was asked for.
+type ModOn struct {
+	File     string `json:"file"`
+	Name     string `json:"name"`
+	NeededBy string `json:"needed_by,omitempty"`
+}
+
+// ModConflict is a mod that cannot be with another, or without it; Certain only if it can be told.
+type ModConflict struct {
+	Name    string `json:"name"`
+	With    string `json:"with"`
+	Certain bool   `json:"certain,omitempty"`
+}
+
+// StaleChange is a change asked for that cannot be done, for Why, a mods.Reason.
+type StaleChange struct {
+	state.ModChange
+	Why   string `json:"why"`
+	Needs string `json:"needs,omitempty"`
+}
+
 // UpdatesBrief is what the status says of the updates found.
 type UpdatesBrief struct {
 	Mods    int       `json:"mods,omitempty"`
@@ -477,6 +613,22 @@ type ApplyRequest struct {
 	Plan string `json:"plan,omitempty"`
 }
 
+// ModsPlanRequest asks what applying Changes would do. Each is an action on the jar that
+// Mods shows with File and SHA512; the service says Name and Project.
+type ModsPlanRequest struct {
+	Changes []state.ModChange `json:"changes"`
+}
+
+// ApplyModsRequest applies Changes.
+type ApplyModsRequest struct {
+	ID      string            `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Plan    string            `json:"plan"`         // ModsPlan.ID of the one agreed to, as ApplyRequest.Plan but never empty
+	Changes []state.ModChange `json:"changes,omitempty"`
+	Now     bool              `json:"now,omitempty"` // as StopOptions.Now
+	// Backup is whether a backup is made first; nil is a backup.
+	Backup *bool `json:"backup,omitempty"`
+}
+
 // UpgradeRequest changes the game to Version, which Confirm must repeat as typed.
 type UpgradeRequest struct {
 	ID       string `json:"id,omitempty"`       // of the operation, as StopOptions.ID
@@ -518,6 +670,17 @@ type FreeOffer struct {
 }
 
 var ErrFreeChanged error = Fail(http.StatusConflict, "backup.free_changed")
+
+// Missing is how much more room m says is needed, if it says a lack of room as the service
+// does: where, how much it needs free, how much there is, and the reserve.
+func Missing(m i18n.Message) (int64, bool) {
+	if !strings.Contains(m.Key, ".no_space") || len(m.Args) != 4 {
+		return 0, false
+	}
+	need, ok := i18n.SizeOf(m.Args[1])
+	have, ok2 := i18n.SizeOf(m.Args[2])
+	return need - have, ok && ok2 && need > have
+}
 
 // ErrPlanChanged is when a change would not do what the plan that was agreed to said.
 var ErrPlanChanged error = Fail(http.StatusConflict, "update.plan_changed")

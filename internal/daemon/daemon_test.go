@@ -27,6 +27,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
@@ -253,7 +254,7 @@ func (m *machine) saveState(f func(*state.State)) {
 
 func (m *machine) state() *state.Store {
 	m.t.Helper()
-	s, recovered, err := state.Open(filepath.Join(m.p.StateDir, "state.json"))
+	s, recovered, err := state.OpenWith(filepath.Join(m.p.StateDir, "state.json"), fsutil.WriteAtomic)
 	if err != nil || recovered {
 		m.t.Fatal("state:", recovered, err)
 	}
@@ -267,6 +268,7 @@ type running struct {
 	d     *daemon
 	stop  context.CancelFunc
 	ended chan error
+	asked []state.ModChange // the changes to mods the test sends
 }
 
 // Kill is for when it does not matter what it has done.
@@ -1498,7 +1500,7 @@ func TestLogHasTheEndOfAShutdown(t *testing.T) {
 func TestChangeIsOneLine(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	d := &daemon{log: newLog(&out)}
+	d := &daemon{log: newLog(&out), sup: supervisor.New(supervisor.Options{})}
 	d.logChange(supervisor.Snapshot{Phase: supervisor.Failed, Reason: message("supervisor.mods", "a\nb\x1b[2J")})
 	if got, want := out.String(), "minecraft: failed: some mods cannot be loaded: a b [2J\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)

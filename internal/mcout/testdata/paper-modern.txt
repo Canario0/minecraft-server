@@ -1,0 +1,12 @@
+Starting org.bukkit.craftbukkit.Main
+ - E2EModern (1.0.0)
+ - E2EFails (1.0.0), E2EGood (1.0.0), E2ENeeds (1.0.0), E2ENoClass (1.0.0)
+[02:46:56 ERROR]: [ModernPluginLoadingStrategy] Could not load 'plugins/E2ENeeds.jar' in 'plugins'
+org.bukkit.plugin.UnknownDependencyException: Unknown/missing dependency plugins: [E2EAbsent]. Please download and install these plugins to run 'E2ENeeds'.
+[02:46:56 ERROR]: [ModernPluginLoadingStrategy] Could not load plugin 'E2ENoClass.jar' in folder 'plugins'
+org.bukkit.plugin.InvalidPluginException: Cannot find main class `e2e.E2ENoClass'
+Caused by: java.lang.ClassNotFoundException: e2e.E2ENoClass
+[02:46:56 ERROR]: [ModernPluginLoadingStrategy] Could not load plugin 'E2EModern.jar' in folder 'plugins'
+java.lang.ClassNotFoundException: e2e.E2EModern
+[02:46:56 ERROR]: Error occurred while enabling E2EFails v1.0.0 (Is it up to date?)
+java.lang.NullPointerException: Cannot throw exception because "null" is null

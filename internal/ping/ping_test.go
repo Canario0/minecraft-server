@@ -72,7 +72,7 @@ func TestPing(t *testing.T) {
 				}
 			})
 			got, err := Do(t.Context(), addr)
-			if want := (Result{Online: 3, Max: 20, Version: "26.3"}); err != nil || got != want {
+			if want := (Result{Online: 3, Max: 20}); err != nil || got != want {
 				t.Fatalf("%+v %v", got, err)
 			}
 			<-done

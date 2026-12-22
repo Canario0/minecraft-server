@@ -13,6 +13,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 )
 
 const maxHistory = 50
@@ -50,6 +51,8 @@ type State struct {
 	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
 	Updates         Updates   `json:"updates,omitzero"`
 	Change          *Change   `json:"change,omitempty"` // of the game, loader or mods, in progress
+
+	ModsFailed *ModsFailure `json:"mods_failed,omitempty"` // since the last changes to mods that went well
 	// Took is how long the last operation of each kind that went well took, by its name.
 	Took map[string]time.Duration `json:"took,omitempty"`
 }
@@ -68,6 +71,45 @@ type Deletion struct {
 type Failure struct {
 	At     time.Time      `json:"at"`
 	Reason []i18n.Message `json:"reason"`
+	Blamed []Blamed       `json:"blamed,omitempty"` // by the log of a start that failed
+}
+
+// Blamed is a mod or plugin of the server that the end of the log blamed when Minecraft did
+// not start. Reason is an mcout reason, Other the mod or version that the log names with it, and
+// Versions those of Other that the log asks for.
+type Blamed struct {
+	File     string `json:"file"`
+	SHA512   string `json:"sha512,omitempty"`
+	Name     string `json:"name"`
+	Reason   string `json:"reason"`
+	Other    string `json:"other,omitempty"`
+	Versions string `json:"versions,omitempty"`
+	Offer    bool   `json:"offer,omitempty"` // it can be turned off: it is on
+}
+
+// withOther are the reasons whose text names the other mod or version.
+var withOther = []string{mcout.Needs, mcout.Version, mcout.Breaks, mcout.Java}
+
+// Message says why b is blamed. Another version said without one is just needed.
+func (b Blamed) Message() i18n.Message {
+	reason := b.Reason
+	if reason == mcout.Version && (b.Other == "" || b.Versions == "") {
+		reason = mcout.Needs
+	}
+	m := i18n.Message{Key: "mods.blamed." + reason, Args: []string{b.Name}}
+	switch {
+	case !slices.Contains(withOther, reason):
+	case b.Other == "":
+		m.Key += ".alone"
+	case b.Versions == "":
+		m.Args = append(m.Args, b.Other)
+	default:
+		if reason == mcout.Needs {
+			m.Key += ".versions"
+		}
+		m.Args = append(m.Args, b.Other, b.Versions)
+	}
+	return m
 }
 
 func (f *Failure) clone() *Failure {
@@ -75,7 +117,7 @@ func (f *Failure) clone() *Failure {
 		return nil
 	}
 	c := *f
-	c.Reason = cloneMessages(c.Reason)
+	c.Reason, c.Blamed = cloneMessages(c.Reason), slices.Clone(c.Blamed)
 	return &c
 }
 
@@ -211,6 +253,11 @@ func (s State) clone() State {
 	}
 	s.Updates = s.Updates.clone()
 	s.Change = s.Change.clone()
+	if s.ModsFailed != nil {
+		f := *s.ModsFailed
+		f.Failure = *f.Failure.clone()
+		s.ModsFailed = &f
+	}
 	return s
 }
 
@@ -222,15 +269,10 @@ type Store struct {
 	cur   State
 }
 
-// Open loads the state saved at path, or an empty one if there is none. If the
-// content is corrupt it starts empty, keeps the old file with a .bad suffix and
-// reports recovered. A file that cannot be read is an error and stays in place.
-func Open(path string) (s *Store, recovered bool, err error) {
-	return OpenWith(path, fsutil.WriteAtomic)
-}
-
-// OpenWith is Open with another way to write the file, for the tests of what happens
-// when it cannot be synced.
+// OpenWith loads the state saved at path, or an empty one if there is none, and saves
+// it with write. If the content is corrupt it starts empty, keeps the old file with a
+// .bad suffix and reports recovered. A file that cannot be read is an error and stays
+// in place.
 func OpenWith(path string, write func(path string, data []byte, mode os.FileMode) error) (s *Store, recovered bool, err error) {
 	s = &Store{path: path, write: write}
 	data, err := os.ReadFile(path)

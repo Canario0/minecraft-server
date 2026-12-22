@@ -585,12 +585,5 @@ func (c *consoleScreen) prompt(m *model, w int) block {
 	if c.filtering {
 		in, label = &c.filter, m.p.T("tui.filter_prompt")+" › "
 	}
-	value := fit(in.fitTo(max(1, w-width(label)-1)), w-width(label))
-	row := m.look.cyan.Render(label) + value
-	b := block{rows: []string{in.marked(row, value, width(label), false)}}
-	if cursor := in.Cursor(); cursor != nil {
-		cursor.X = min(cursor.X+width(label), w-1)
-		b.cursor = cursor
-	}
-	return b
+	return in.prompt(m.look.cyan.Render(label), w)
 }

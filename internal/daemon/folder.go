@@ -150,6 +150,9 @@ func (d *daemon) runChanged(s supervisor.Snapshot) {
 		if c := d.state.Get().Change; c != nil && c.Phase == changeConfirmed {
 			d.background("change", d.settleChange)
 		}
+		if f := d.state.Get().ModsFailed; f != nil && f.Down {
+			d.background("change", d.noLongerDown)
+		}
 	}
 	if s.PID != 0 {
 		d.server.ran.Store(true)

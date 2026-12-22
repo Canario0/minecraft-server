@@ -42,7 +42,7 @@ type Info struct {
 }
 
 // ArchiveManifest is the name of the last entry of an archive: its Info, for whoever opens
-// it without mcsctl. Extract leaves it out.
+// it without mcsctl. ExtractWith leaves it out.
 const ArchiveManifest = "mcsctl-backup.json"
 
 // Excluded are the names at the top of the server folder that a backup leaves out and a
@@ -54,8 +54,7 @@ const maxUnsteady = 100
 
 // Source is what a backup copies.
 type Source struct {
-	Dir   string // the server folder
-	World string // level-name; "" if there is no world yet
+	Dir string // the server folder
 }
 
 // Progress is told the bytes copied so far and the total.
