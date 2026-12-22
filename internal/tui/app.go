@@ -173,7 +173,7 @@ type model struct {
 	// is a server.
 	ob        *onboardingScreen
 	wantSetup bool
-	setup     installer // what the onboarding is given when it opens
+	installer installer // what the onboarding is given when it opens
 	sel       selection
 	armed     armed
 	creeps    int // only the timer of the last one counts
@@ -200,7 +200,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 	m.console = newConsole(p, b)
 	m.settings = newSettings(b)
 	m.mods.service, m.backups.service, m.updates.service = b, b, b
-	m.setup = b
+	m.installer = b
 	m.begin(summary)
 	m.paint()
 	return m

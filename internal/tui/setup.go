@@ -23,7 +23,7 @@ const loaderCalls = 10
 // installer is what the onboarding uses: it begins with the settings that config.toml has.
 type installer interface {
 	Setup
-	Settings
+	Settings(context.Context) (api.Settings, error)
 }
 
 // onboardingScreen creates a server, one step at a time. Until the last one is confirmed the
@@ -205,7 +205,7 @@ func newOnboarding(service installer) *onboardingScreen {
 func (m *model) openOnboarding() tea.Cmd {
 	m.screen, m.tabbing = onboarding, false
 	if m.ob == nil {
-		m.ob = newOnboarding(m.setup)
+		m.ob = newOnboarding(m.installer)
 	}
 	return tea.Batch(m.ob.ask(m, listKey{}), m.ob.readConfig(m))
 }

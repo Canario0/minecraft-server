@@ -40,8 +40,8 @@ type feedMsg struct {
 
 // followed is what a feed needs: the log, and the status to know when the service is back.
 type followed interface {
-	Server
 	Console
+	Status(context.Context) (api.Status, error)
 }
 
 // follow starts a feed that goes on from a place, or from the last lines if it is nil.

@@ -1832,7 +1832,8 @@ func TestEditedRemovesItsFolderOnReadError(t *testing.T) {
 	r := newRig(t, newService(), "en", 100, 30)
 	dir := t.TempDir()
 	k := keptFile{dir: dir, path: filepath.Join(dir, "server.properties")}
-	(&settingsScreen{}).edited(r.m, editedMsg{k: k})
+	s := newSettings(r.s)
+	s.edited(r.m, editedMsg{k: k})
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("the folder is still there: %v", err)
 	}
