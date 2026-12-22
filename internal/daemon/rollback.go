@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,31 +32,28 @@ const (
 )
 
 // rollback puts back the backup of c, a change that failed with why once its files were
-// replaced, without a backup before nor a typed version, or the jars of before if c is of
-// mods. If it cannot, c is stuck and the status says what to do by hand.
+// replaced, without a backup before nor a typed version. A change to mods keeps its jars once
+// their start began, or else puts back those of before. If it cannot, c is stuck and the status
+// says what to do by hand.
 func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(api.Progress)) (api.Progress, error) {
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
 	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
 	if err != nil && op.ctx.Err() == nil {
 		err = notStopped(c.Kind, err)
 	}
-	if tail := d.logTail(op.ctx, c, tailLines); len(tail) > 0 { // once Java has said all
+	tail := d.logTail(op.ctx, c, tailLines)
+	if len(tail) > 0 { // once Java has said all
 		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
 	}
 	var blamed []state.Blamed
 	if c.Phase == changeStarting { // of the Java that started with the new files
 		blamed = d.blamed(d.sup.FailedStart())
 	}
+	if c.Kind == opMods && c.Phase == changeStarting {
+		return d.failMods(op, c, failed, blamed, tail)
+	}
 	if c.Kind == opMods {
-		p, err := d.undoMods(op, c, failed, err)
-		if e, ok := errors.AsType[*api.Error](err); ok && op.ctx.Err() == nil && d.state.Get().Change == nil { // not stuck
-			note := "mods.blamed_back"
-			if d.sup.Snapshot().Phase == supervisor.Running {
-				note = "mods.blamed_undone"
-			}
-			e.Msgs = d.failedChange(blamed, e.Msgs, note)
-		}
-		return p, err
+		return d.undoMods(op, c, failed, err)
 	}
 	if err == nil {
 		c.Phase = changeRestoring
@@ -90,7 +88,9 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	} else { // placed, and maybe it did not start
 		msgs = append(msgs, i18n.Message{Key: "update.put_back", Args: []string{c.Backup}})
 		msgs = append(msgs, api.Messages(err)...)
-		msgs = d.failedChange(blamed, msgs, "update.blamed_undone")
+		if len(blamed) > 0 {
+			msgs = append(msgs, i18n.Message{Key: "mods.blamed", Args: []string{blamedText(d.failedChange(blamed, "update.blamed_undone"))}})
+		}
 	}
 	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
 }
@@ -192,7 +192,11 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 		return []i18n.Message{d.stuck(*c)}
 	}
 	if f := saved.ModsFailed; f != nil && f.Down && (phase == supervisor.Stopped || phase == supervisor.Failed) {
-		return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(d.failureReason(*f)...)}}}
+		why := slices.Clone(d.failureReason(*f))
+		for _, b := range f.Blamed {
+			why = append(why, b.Message())
+		}
+		return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(why...)}}}
 	}
 	if unnoted(saved, phase, idle) != nil {
 		return []i18n.Message{{Key: "update.not_noted", Args: []string{statePath(d.p)}}}
@@ -200,9 +204,10 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 	return nil
 }
 
-// unfinishedChange refuses to launch Java on a server that a failed change left.
+// unfinishedChange refuses to launch Java on a server that a failed change left, or that one
+// cut short left with some of its files moved.
 func (d *daemon) unfinishedChange() error {
-	if c := d.changeNow(d.state.Get()); c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring) {
+	if c := d.changeNow(d.state.Get()); c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeReplacing) {
 		return api.Fail(http.StatusConflict, "update.unfinished")
 	}
 	return nil
@@ -216,7 +221,7 @@ func (d *daemon) forgetUndoneByHand() {
 	if c == nil || c.Phase != changeStuck {
 		return
 	}
-	if _, err := os.Lstat(d.changeWork(c.ID)); !errors.Is(err, fs.ErrNotExist) || c.Kind == opMods { // for retryMods
+	if _, err := os.Lstat(d.changeWork(c.ID)); !errors.Is(err, fs.ErrNotExist) || c.Kind == opMods { // finishChange tries it again
 		return
 	}
 	m, err := instance.ReadManifest(d.p.ServerDir)

@@ -22,8 +22,9 @@ const maxDoneLog = 64 << 20
 var errChangeCut = api.Fail(http.StatusConflict, "update.cut_short")
 
 // finishChange finishes or undoes a change that the service did not end, after
-// finishRestore and before anything launches Java. A rollback to begin runs as an
-// operation, so that autoStart finds it busy; it starts Minecraft at its end.
+// finishRestore and before anything launches Java. A change to mods whose start began is
+// kept as it is. A rollback to begin runs as an operation, so that autoStart finds it busy;
+// it starts Minecraft at its end.
 func (d *daemon) finishChange() {
 	c := d.state.Get().Change
 	d.sweepChanges()
@@ -38,12 +39,17 @@ func (d *daemon) finishChange() {
 		}
 		d.log.Printf("a %s ended before it changed the server, which is as it was", c.Kind)
 	case changeStarting:
-		if !doneSince(d.p.ServerDir, c.Log) {
+		done := doneSince(d.p.ServerDir, c.Log)
+		if !done && c.Kind != opMods {
 			d.undoChange(*c)
 			return
 		}
 		if err := d.confirmChange(c, nil); err != nil {
 			d.log.Printf("cannot note that the %s started: %s", c.Kind, english(err))
+			return
+		}
+		if !done {
+			d.log.Print("changes to mods ended while Minecraft started with them; they are kept as they are")
 			return
 		}
 		d.log.Printf("a %s ended once Minecraft had started; it is kept, and saved once Minecraft runs", c.Kind)

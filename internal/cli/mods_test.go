@@ -345,7 +345,7 @@ func TestModsFailedStartOffersToTurnOff(t *testing.T) {
 			{File: "lithium.jar", Name: "Lithium", Reason: "crashed"},
 			{File: "my mod.jar", Name: "Mine", Reason: "crashed", Offer: true},
 			{File: "-x.jar", Name: "x", Reason: "crashed", Offer: true},
-		}, BlamedNote: msg("mods.blamed_undone", "x")}
+		}, BlamedNote: msg("mods.blamed_failed", "x")}
 	}
 	b.applyMods = func(api.ApplyModsRequest, func(api.Progress)) error {
 		return &api.Error{Code: 500, Msgs: []i18n.Message{msg("update.failed"), msg("mods.blamed", "Own failed as it started")}}
@@ -358,7 +358,7 @@ func TestModsFailedStartOffersToTurnOff(t *testing.T) {
 		t.Errorf("%d %q", code, errOut)
 	}
 	_, out, _ := call("status")
-	if !strings.Contains(out, "! The changes to mods failed and the mods of before run again") || !strings.Contains(out, "Disable it with: mcsctl mods disable own.jar") {
+	if !strings.Contains(out, "! Minecraft did not start with the new mods") || !strings.Contains(out, "Disable it with: mcsctl mods disable own.jar") {
 		t.Errorf("status: %q", out)
 	}
 }

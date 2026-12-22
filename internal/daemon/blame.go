@@ -127,30 +127,16 @@ func (d *daemon) startedBlamed(emit func(api.Progress)) {
 	emit(api.Progress{Warning: warning})
 }
 
-// failedChange keeps list, what the log blamed for the start of a change that failed, once what
-// was before is back, with note, and adds it to msgs; to the failure of the mods too if they
-// changed.
-func (d *daemon) failedChange(list []state.Blamed, msgs []i18n.Message, note string) []i18n.Message {
-	if len(list) == 0 {
-		return msgs
-	}
-	if _, l, err := d.moddable(); err == nil { // the offers are of the jars that are back
+// failedChange keeps list, what the log blamed for the start of a change that failed, with note,
+// and returns it with the offers of the jars that are there now.
+func (d *daemon) failedChange(list []state.Blamed, note string) []state.Blamed {
+	if _, l, err := d.moddable(); err == nil {
 		if jars, _, err := d.modJars(l); err == nil {
 			list = offered(list, jars)
 		}
 	}
 	d.keepBlamed(d.o.now(), list, note)
-	if note != "update.blamed_undone" {
-		err := d.state.Update(func(s *state.State) {
-			if s.ModsFailed != nil {
-				s.ModsFailed.Blamed = list
-			}
-		})
-		if err != nil {
-			d.log.Printf("cannot note the mods that the log names: %v", err)
-		}
-	}
-	return append(msgs, i18n.Message{Key: "mods.blamed", Args: []string{blamedText(list)}})
+	return list
 }
 
 // blamedText says list, with why each is blamed.

@@ -32,6 +32,9 @@ func (d *daemon) Status(players bool) api.Status {
 		Operation: op, StopStep: string(snap.StopStep), Pending: d.pendingNow(saved),
 	}
 	st.Blamed, st.BlamedNote = d.blamedNow()
+	if f := saved.ModsFailed; st.Blamed == nil && f != nil && f.Down { // a start that this service did not hear
+		st.Blamed = f.Blamed
+	}
 	folders := d.foldersNow()
 	if folders.server != nil {
 		st.Warnings = append(st.Warnings, *folders.server)

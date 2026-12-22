@@ -19,8 +19,45 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// undoMods is the rest of rollback for c, a change to mods, once Java has ended; err is why
-// it has not. Minecraft starts again only if it ran before, and once.
+// failMods is the rest of rollback for c, a change to mods whose start failed for failed: its
+// jars stay, and Minecraft stays stopped until the owner fixes them. blamed are what the end of
+// the log blames, tail that end.
+func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, blamed []state.Blamed, tail []string) (api.Progress, error) {
+	if err := op.ctx.Err(); err != nil { // the service ends: the next one keeps the change as it is
+		return api.Progress{}, err
+	}
+	if err := d.sup.Stop(op.ctx); err != nil { // not even the next service starts it
+		d.log.Printf("cannot leave Minecraft stopped: %s", english(err))
+	}
+	msgs, reason := []i18n.Message{failed}, []i18n.Message{failed}
+	if len(blamed) > 0 {
+		blamed = d.failedChange(blamed, "mods.blamed_failed")
+		msgs = append(msgs, i18n.Message{Key: "mods.blamed_failed", Args: []string{blamedText(blamed)}})
+	} else if len(tail) > 0 {
+		reason = append(reason, i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}})
+	}
+	if c.Backup != "" {
+		msgs = append(msgs, backupMade(c.Backup))
+	}
+	err := d.forgetUpdates(func(s *state.State) { // found for the jars of before
+		s.Change = nil
+		s.Updates.ByChange = slices.Clone(c.ByChange)
+		s.ModsFailed = &state.ModsFailure{
+			Failure: state.Failure{At: d.o.now().UTC(), Reason: reason, Blamed: blamed}, Down: true, Backup: c.Backup,
+		}
+	})
+	if err != nil {
+		d.log.Printf("cannot note that the changes to mods did not start: %v", err)
+		msgs = append(msgs, api.First(cannotUse(statePath(d.p), err)))
+	}
+	d.remove(d.changeWork(c.ID))
+	msgs = append(msgs, i18n.Message{Key: "mods.stays_stopped"})
+	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
+}
+
+// undoMods is the rest of rollback for c, a change to mods that failed as it moved the jars,
+// once Java has ended; err is why it has not. Minecraft starts again only if it ran before, and
+// once.
 func (d *daemon) undoMods(op *operation, c state.Change, why i18n.Message, err error) (api.Progress, error) {
 	if err == nil && !c.Ran {
 		err = d.sup.Stop(op.ctx) // not even the next service starts it
@@ -70,7 +107,7 @@ func (d *daemon) leaveDown(op *operation, why ...i18n.Message) []i18n.Message {
 		d.log.Printf("cannot leave Minecraft stopped: %s", english(err))
 	}
 	err = d.state.Update(func(s *state.State) {
-		if s.ModsFailed == nil { // a stuck change that a start puts back
+		if s.ModsFailed == nil { // a stuck change that the next service puts back
 			s.ModsFailed = &state.ModsFailure{Failure: state.Failure{At: d.o.now().UTC()}}
 		}
 		s.ModsFailed.Down, s.ModsFailed.Reason = true, append(s.ModsFailed.Reason, why...)
@@ -219,26 +256,6 @@ func (d *daemon) changeNow(saved state.State) *state.Change {
 		return c
 	}
 	return saved.Change
-}
-
-// retryMods puts back the jars of a change to mods that failed, before the operation in
-// progress, a start, launches Minecraft. One that could not be noted as stuck, by a service
-// that this one replaced, has the phase in which it failed. Without a jar of before, Minecraft
-// stays stopped, as when the change failed.
-func (d *daemon) retryMods(op *operation) error {
-	c := d.changeNow(d.state.Get())
-	if c == nil || c.Kind != opMods || d.sup.Snapshot().PID != 0 || c.Phase == changePreparing || c.Phase == changeConfirmed ||
-		c.Phase == changeStarting && doneSince(d.p.ServerDir, c.Log) {
-		return nil
-	}
-	lost, err := d.putJarsBack(*c, nil)
-	if err != nil {
-		return &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{d.stick(*c, err)}}
-	}
-	if len(lost) > 0 {
-		return &api.Error{Code: http.StatusConflict, Msgs: d.leaveDown(op, lostJars(lost))}
-	}
-	return nil
 }
 
 // backupMade says how to put back the world of before a change to mods, with the backup id.

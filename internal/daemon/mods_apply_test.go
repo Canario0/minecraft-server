@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -157,7 +159,8 @@ func TestApplyModsBackup(t *testing.T) {
 	}
 }
 
-// Wherever the service dies, the next one leaves the mods all as before or all as asked.
+// Wherever the service dies, the next one leaves the mods all as before or, once their start
+// began, all as asked.
 func TestApplyModsCutAtEachPhase(t *testing.T) {
 	t.Parallel()
 	const moves = 3 + 1 + 1 + 3 // aside, off, on and new
@@ -211,7 +214,7 @@ func TestApplyModsCutAtEachPhase(t *testing.T) {
 						t.Log(m.logged())
 					}
 				})
-				kept := step == "change:started" || step == "change:confirmed"
+				kept := step == "change:starting" || step == "change:started" || step == "change:confirmed" // never moved back once it starts
 				eventually(t, "it is settled", func() bool {
 					return m.state().Get().Change == nil && r.status().Operation == nil
 				})
@@ -226,8 +229,8 @@ func TestApplyModsCutAtEachPhase(t *testing.T) {
 				must(t, os.Remove(mine))
 				st := m.state().Get()
 				if kept {
-					if got := m.mods(); !slices.Equal(got, afterAll) {
-						t.Errorf("mods %q", got)
+					if got := m.mods(); !slices.Equal(got, afterAll) || len(m.works()) != 0 {
+						t.Errorf("mods %q, %q", got, m.works())
 					}
 					return
 				}
@@ -243,7 +246,7 @@ func TestApplyModsCutAtEachPhase(t *testing.T) {
 	}
 }
 
-// Going back is cut too, at each move, and goes on in the next service.
+// Going back from moves that failed is cut too, at each move, and goes on in the next service.
 func TestGoingBackCutAtEachMove(t *testing.T) {
 	t.Parallel()
 	for i := range 16 {
@@ -251,13 +254,8 @@ func TestGoingBackCutAtEachMove(t *testing.T) {
 		t.Run(fmt.Sprintf("%s ran %v", step, ran), func(t *testing.T) {
 			t.Parallel()
 			var cut atomic.Bool
-			var m *machine
-			m = markable(t, func(s string) bool {
-				if s == "change:replaced" {
-					must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte("FAKE_MODE=incompatible-mod\n"), 0o644))
-				}
-				return s == step && !cut.Swap(true)
-			})
+			m := markable(t, nil)
+			m.failingMoves(func(s string) bool { return s == step && !cut.Swap(true) })
 			r := m.stoppedServer()
 			allMarked(t, m, r)
 			if ran {
@@ -268,7 +266,6 @@ func TestGoingBackCutAtEachMove(t *testing.T) {
 				t.Fatalf("not cut: %v", err)
 			}
 			r.shutdown()
-			must(t, os.Remove(filepath.Join(m.p.ServerDir, "fake.env")))
 			r = m.boot()
 			eventually(t, "it is undone", func() bool { return m.state().Get().Change == nil && r.status().Operation == nil })
 			sameView(t, m.modsView(), before)
@@ -282,16 +279,12 @@ func TestGoingBackCutAtEachMove(t *testing.T) {
 }
 
 // failingMods is a server with everything of allMarked, whose Minecraft fails in mode with
-// the new files, and with the old ones too if both.
-func failingMods(t *testing.T, mode string, ran, both bool, before ...func(*machine)) (*machine, *running) {
+// the new files.
+func failingMods(t *testing.T, mode string, ran bool, before ...func(*machine)) (*machine, *running) {
 	var m *machine
 	m = markable(t, func(step string) bool {
-		env := filepath.Join(m.p.ServerDir, "fake.env")
-		switch {
-		case step == "change:replaced":
-			must(t, os.WriteFile(env, []byte("FAKE_MODE="+mode+"\nFAKE_DELAY=1h\n"), 0o644))
-		case step == "change:restoring:1" && !both:
-			os.Remove(env)
+		if step == "change:replaced" {
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte("FAKE_MODE="+mode+"\nFAKE_DELAY=1h\n"), 0o644))
 		}
 		return false
 	})
@@ -306,129 +299,239 @@ func failingMods(t *testing.T, mode string, ran, both bool, before ...func(*mach
 	return m, r
 }
 
-func TestFailedModsGoBack(t *testing.T) {
+// failingMoves makes the last move of a change to mods fail, once the jars that go are aside;
+// also is called at each step first, and cuts there if it says so.
+func (m *machine) failingMoves(also func(step string) bool) {
+	m.o.cut = func(step string) bool {
+		cut := also != nil && also(step)
+		if step == "change:replacing:3" {
+			c := m.state().Get().Change
+			must(m.t, os.Remove(filepath.Join(m.p.ServerDir, c.Moves[len(c.Moves)-1].From)))
+		}
+		return cut
+	}
+}
+
+// A change to mods whose start fails leaves Minecraft stopped with the new jars, for the owner
+// to fix: neither the failure nor the next service puts the old ones back.
+func TestFailedModsStayStopped(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"incompatible-mod", "crash-early", "mod-crash", "slow"} {
 		for _, ran := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s ran %v", mode, ran), func(t *testing.T) {
 				t.Parallel()
-				m, r := failingMods(t, mode, ran, false)
-				before, plan := m.modsView(), r.modsPlan()
+				m, r := failingMods(t, mode, ran)
+				plan := r.modsPlan()
 				if mode == "slow" {
-					first := true
-					r.d.o.startTimeout = time.Minute
 					cut := r.d.o.cut
 					r.d.o.cut = func(step string) bool {
-						if step == "change:replaced" && first {
-							first, r.d.o.startTimeout = false, 300*time.Millisecond
-						}
-						if step == "change:restoring:1" {
-							r.d.o.startTimeout = time.Minute
+						if step == "change:replaced" {
+							r.d.o.startTimeout = 300 * time.Millisecond
 						}
 						return cut(step)
 					}
 				}
 				ps, err := r.applyMods(api.ApplyModsRequest{Plan: plan.ID})
-				wantKey(t, err, "update.failed", "mods.put_back")
+				after := m.mods()
+				wantKey(t, err, "update.failed", "mods.stays_stopped")
 				if !strings.Contains(steps(ps), "update.log_tail") {
 					t.Errorf("progress %s", steps(ps))
 				}
-				sameView(t, m.modsView(), before)
-				if want := map[bool]string{true: "running", false: "stopped"}[ran]; r.status().Phase != want {
-					t.Errorf("phase %s, want %s", r.status().Phase, want)
+				if !slices.Equal(after, afterAll) {
+					t.Errorf("mods %q", after)
+				}
+				if st := r.status(); st.Phase != "stopped" || !hasWarning(st, "mods.down") {
+					t.Errorf("status %s %+v", st.Phase, st.Warnings)
 				}
 				st, listed := m.state().Get(), r.listed()
-				if st.Change != nil || len(r.asked) != 5 || len(st.Updates.Failed) != 0 || len(m.works()) != 0 {
+				if st.Change != nil || len(st.Updates.Failed) != 0 || len(m.works()) != 0 {
 					t.Errorf("state %s, %q", jsonText(st), m.works())
 				}
-				if listed.LastFailure == nil || listed.LastFailure.Reason[0].Key != "update.failed" || hasWarning(r.status(), "mods.down") {
+				if listed.LastFailure == nil || listed.LastFailure.Reason[0].Key != "update.failed" {
 					t.Errorf("failure %+v", listed.LastFailure)
 				}
 				r.shutdown()
-				r = m.boot() // it stays as it was
-				r.until(map[bool]string{true: "running", false: "stopped"}[ran])
+				r = m.boot()
+				r.until("stopped")
+				if got := m.mods(); !slices.Equal(got, after) {
+					t.Errorf("after a new service: mods %q", got)
+				}
 			})
 		}
 	}
 }
 
-// If it does not start with the old jars either, it stays stopped and the status says so.
-func TestBothStartsFail(t *testing.T) {
+// The status and the list name the mod that the log blames, also once the service starts again.
+func TestFailedModsNameTheCulprit(t *testing.T) {
 	t.Parallel()
-	m, r := failingMods(t, "crash-early", true, true)
-	before := m.modsView()
+	m, r := failingMods(t, "incompatible-mod", true)
+	m.addMods(map[string][]byte{"foo.jar": fooJar})
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.put_back", "supervisor.crashed_starting", "mods.stays_stopped")
-	sameView(t, m.modsView(), before)
+	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.stays_stopped")
+	want := []state.Blamed{{File: "foo.jar", SHA512: r.mod("foo.jar").SHA512, Name: "foo", Reason: mcout.Needs, Other: "fabric-api (version 0.100 or later)", Offer: true}}
+	en := i18n.New("en")
 	for range 2 {
-		if st := r.status(); st.Phase != "stopped" || !hasWarning(st, "mods.down") {
-			t.Errorf("status %+v", st)
+		st := r.status()
+		down := slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
+			return w.Key == "mods.down" && strings.Contains(en.M(w), en.M(want[0].Message()))
+		})
+		if !down || !reflect.DeepEqual(st.Blamed, want) {
+			t.Errorf("status %+v %+v", st.Warnings, st.Blamed)
+		}
+		if got := r.listed().LastFailure; got == nil || !reflect.DeepEqual(got.Blamed, want) {
+			t.Errorf("list %+v", got)
 		}
 		r.shutdown()
 		r = m.boot()
+		r.until("stopped")
+		if r.d.lastBlamed.Load() != nil {
+			t.Error("a new service remembers what it never heard")
+		}
+	}
+}
+
+// Without a mod to blame, the failure keeps the end of the log.
+func TestFailedModsWithoutCulpritKeepTheLogTail(t *testing.T) {
+	t.Parallel()
+	_, r := failingMods(t, "crash-early", false)
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.stays_stopped")
+	if f := r.listed().LastFailure; f == nil || !slices.ContainsFunc(f.Reason, func(m i18n.Message) bool { return m.Key == "update.log_tail" }) {
+		t.Errorf("failure %+v", f)
+	}
+}
+
+// No text names a backup that is not there: none was made, or it was removed by hand.
+func TestFailedModsWithoutBackupNameNone(t *testing.T) {
+	t.Parallel()
+	for _, made := range []bool{false, true} {
+		t.Run(fmt.Sprint(made), func(t *testing.T) {
+			t.Parallel()
+			m, r := failingMods(t, "crash-early", true)
+			_, err := r.applyMods(api.ApplyModsRequest{Backup: &made})
+			if made {
+				wantKey(t, err, "update.failed", "mods.backup_made", "mods.stays_stopped")
+				id := r.backups().Page.Items[0].ID
+				must(t, os.RemoveAll(backup.Store{Dir: m.backupsDir()}.Path(id)))
+			} else {
+				wantKey(t, err, "update.failed", "mods.stays_stopped")
+			}
+			named := func(msgs []i18n.Message) bool {
+				return slices.ContainsFunc(msgs, func(m i18n.Message) bool {
+					return m.Key == "mods.backup_made" || strings.Contains(strings.Join(m.Args, " "), "mods.backup_made")
+				})
+			}
+			st := r.status()
+			if f := r.listed().LastFailure; f == nil || named(f.Reason) || named(st.Warnings) || !hasWarning(st, "mods.down") {
+				t.Errorf("failure %+v, status %+v", f, st.Warnings)
+			}
+		})
+	}
+}
+
+// A start after the failure starts the jars that are there, moving none.
+func TestStartAfterAFailedModsChangeUsesTheFolder(t *testing.T) {
+	t.Parallel()
+	m, r := failingMods(t, "crash-early", false, func(m *machine) { m.o.restartDelay = time.Millisecond })
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.stays_stopped")
+	if err := r.Start(t.Context()); err == nil {
+		t.Fatal("it started")
+	}
+	if got := m.mods(); !slices.Equal(got, afterAll) {
+		t.Errorf("mods %q", got)
+	}
+	if st := r.status(); st.Phase == "running" || !hasWarning(st, "mods.down") {
+		t.Errorf("status %s %+v", st.Phase, st.Warnings)
 	}
 	must(t, os.Remove(filepath.Join(m.p.ServerDir, "fake.env")))
 	must(t, r.Start(t.Context()))
+	if got := m.mods(); !slices.Equal(got, afterAll) {
+		t.Errorf("mods %q", got)
+	}
 	eventually(t, "it is no longer down", func() bool { f := m.state().Get().ModsFailed; return f != nil && !f.Down })
+	if st := r.status(); hasWarning(st, "mods.down") || st.Blamed != nil {
+		t.Errorf("status %+v", st)
+	}
+}
+
+// Disabling the mod that the log blames is not held back by the change that failed, and once
+// Minecraft runs with it the failure is forgotten.
+func TestRemedyAfterAFailedModsChange(t *testing.T) {
+	t.Parallel()
+	m, r := failingMods(t, "incompatible-mod", false)
+	m.addMods(map[string][]byte{"foo.jar": fooJar})
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.stays_stopped")
+	r.d.o.cut = func(string) bool { return false }
+	must(t, os.Remove(filepath.Join(m.p.ServerDir, "fake.env"))) // as the fix would
+	r.asked = nil
+	r.mark(mods.ActionDisable, "foo.jar")
+	plan := r.modsPlan()
+	if slices.Contains(problemKeys(plan.Problems), "update.unfinished") {
+		t.Fatalf("problems %v", problemKeys(plan.Problems))
+	}
+	_, err = r.applyMods(api.ApplyModsRequest{Plan: plan.ID})
+	must(t, err)
+	if st := r.status(); st.Phase != "running" || hasWarning(st, "mods.down") || st.Blamed != nil || m.state().Get().ModsFailed != nil {
+		t.Errorf("status %+v", st)
+	}
+	if !slices.Contains(m.mods(), "foo.jar.disabled") {
+		t.Errorf("mods %q", m.mods())
+	}
+}
+
+// A new boot of the machine starts Minecraft with the jars that are there; if it fails again,
+// it stays stopped and the status still says why.
+func TestNewBootStartsWithTheFolderAsItIs(t *testing.T) {
+	t.Parallel()
+	m, r := failingMods(t, "crash-early", true, func(m *machine) { m.o.restartDelay = time.Millisecond })
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.stays_stopped")
+	r.shutdown()
+	m.saveState(func(s *state.State) { s.BootID = "another" })
+	r = m.boot()
+	r.until("failed")
+	if got := m.mods(); !slices.Equal(got, afterAll) {
+		t.Errorf("mods %q", got)
+	}
+	if st := r.status(); st.Phase != "failed" || !hasWarning(st, "mods.down") || len(m.works()) != 0 {
+		t.Errorf("status %s %+v, %q", st.Phase, st.Warnings, m.works())
+	}
 }
 
 // A jar that somebody put where an old one goes is never overwritten: Minecraft waits until
-// it is moved away.
+// it is moved away and the service tries again.
 func TestGoingBackOverwritesNothing(t *testing.T) {
 	t.Parallel()
-	m, r := failingMods(t, "crash-early", true, false)
-	before := m.modsView()
+	m, r := stuckMods(t)
 	taken := filepath.Join(m.p.ServerDir, "mods", "gone.jar")
-	cut := r.d.o.cut
-	r.d.o.cut = func(step string) bool {
-		if step == "change:replaced" {
-			must(t, os.WriteFile(taken, []byte("mine"), 0o644))
-		}
-		return cut(step)
-	}
+	must(t, r.Start(t.Context()))
+	before := m.modsView()
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	wantKey(t, err, "update.failed", "mods.stuck")
 	if st := r.status(); !hasWarning(st, "mods.stuck") || st.Phase != "stopped" {
 		t.Errorf("status %+v", st)
 	}
-	wantKey(t, r.Start(t.Context()), "mods.stuck")
+	wantKey(t, r.Start(t.Context()), "update.unfinished")
 	if plan := r.modsPlan(); !slices.Contains(problemKeys(plan.Problems), "update.unfinished") {
 		t.Errorf("problems %v", problemKeys(plan.Problems))
 	}
 	r.shutdown()
 	r = m.boot()
 	eventually(t, "the next service tries", func() bool {
-		return r.status().Operation == nil && strings.Count(m.logged(), "cannot put back the mods") == 3
+		return r.status().Operation == nil && strings.Count(m.logged(), "cannot put back the mods") == 2
 	})
 	if data, err := os.ReadFile(taken); err != nil || string(data) != "mine" {
 		t.Errorf("%q, %v", data, err)
 	}
 	must(t, os.Remove(taken))
-	must(t, r.Start(t.Context()))
+	r.shutdown()
+	r = m.boot()
+	r.until("running")
 	sameView(t, m.modsView(), before)
 	if st := r.status(); hasWarning(st, "mods.stuck") || len(m.works()) != 0 {
 		t.Errorf("status %+v, %q", st, m.works())
-	}
-}
-
-// An old jar that is nowhere is said, and Minecraft is not started without it.
-func TestGoingBackWithoutAJar(t *testing.T) {
-	t.Parallel()
-	m, r := failingMods(t, "crash-early", true, false)
-	cut := r.d.o.cut
-	r.d.o.cut = func(step string) bool {
-		if step == "change:replaced" {
-			must(t, os.Remove(filepath.Join(m.works()[0], "old", "mods", "gone.jar")))
-		}
-		return cut(step)
-	}
-	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.lost", "mods.stays_stopped")
-	if st := r.status(); st.Phase != "stopped" || !hasWarning(st, "mods.down") {
-		t.Errorf("status %+v", st)
-	}
-	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar", "extra.jar.disabled", "lithium.jar", "own.jar", "stays.jar"}) {
-		t.Errorf("mods %q", got)
 	}
 }
 
@@ -552,8 +655,13 @@ func TestApplyModsToAnUnreadableJar(t *testing.T) {
 			testutil.NotAsRoot(t)
 			m := newMachine(t)
 			m.modrinth()
-			if fails {
-				m.failAfterReplacing("crash-early")
+			if fails { // the second move: a file is in its way
+				m.o.cut = func(step string) bool {
+					if step == "change:replacing:1" {
+						must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mods", "off.jar.disabled"), []byte("mine"), 0o644))
+					}
+					return false
+				}
 			}
 			r := m.stoppedServer()
 			m.addMods(map[string][]byte{"root.jar": modrinthtest.FabricJar("root", "1"), "off.jar": modrinthtest.FabricJar("off", "1")})
@@ -566,7 +674,7 @@ func TestApplyModsToAnUnreadableJar(t *testing.T) {
 			want := []string{"off.jar.disabled"}
 			if fails {
 				wantKey(t, err, "update.failed", "mods.put_back")
-				want = []string{"off.jar", "root.jar"}
+				want = []string{"off.jar", "off.jar.disabled", "root.jar"}
 			} else {
 				must(t, err)
 			}
@@ -608,7 +716,8 @@ func TestApplyModsWithoutRoom(t *testing.T) {
 	m.changed()
 }
 
-// A state.json that cannot be written at each of its saves never leaves a mixture that runs.
+// A state.json that cannot be written at each of its saves never leaves a mixture that runs,
+// and once the start of the new jars began they stay.
 func TestApplyModsWithoutState(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
@@ -621,7 +730,6 @@ func TestApplyModsWithoutState(t *testing.T) {
 		"before the start":             {"change:replaced", "", "stopped", false},
 		"before the start, taken over": {"change:replaced", "", "stopped", true},
 		"when it has failed":           {"change:starting", "crash-early", "stopped", false},
-		"when it failed, taken over":   {"change:starting", "crash-early", "stopped", true},
 		"when it has started":          {"change:started", "", "running", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -654,15 +762,21 @@ func TestApplyModsWithoutState(t *testing.T) {
 			if st.Phase != tt.phase {
 				t.Errorf("phase %s, want %s", st.Phase, tt.phase)
 			}
-			if tt.phase == "stopped" {
-				if !hasWarning(st, "mods.stuck") {
+			if tt.taken {
+				r.d.owed.Store(nil)
+			}
+			if tt.from == "change:replaced" {
+				if !tt.taken && !hasWarning(st, "mods.stuck") {
 					t.Errorf("warnings %+v", st.Warnings)
 				}
-				wantKey(t, r.Start(t.Context()), "mods.stuck") // it does not launch a mixture
+				wantKey(t, r.Start(t.Context()), "update.unfinished") // it does not launch a mixture
 			}
 			full.Store(false)
 			os.Remove(filepath.Join(m.p.ServerDir, "fake.env"))
-			if name == "when it has started" {
+			if tt.mode != "" { // the new jars stay, and start as they are
+				must(t, r.Start(t.Context()))
+			}
+			if tt.mode != "" || tt.from == "change:started" {
 				r.d.noteStarted()
 				eventually(t, "it is noted", func() bool { return m.state().Get().Change == nil })
 				if got := m.mods(); !slices.Equal(got, afterAll) {
@@ -670,11 +784,11 @@ func TestApplyModsWithoutState(t *testing.T) {
 				}
 				return
 			}
-			if tt.taken {
-				r.d.owed.Store(nil)
-			}
-			if tt.phase == "stopped" {
-				must(t, r.Start(t.Context()))
+			if tt.phase == "stopped" { // the next service puts them back
+				r.shutdown()
+				r = m.boot()
+				r.until("running")
+				eventually(t, "it is undone", func() bool { return r.status().Operation == nil })
 			}
 			sameView(t, m.modsView(), before)
 			if st := r.status(); st.Phase != "running" || hasWarning(st, "mods.stuck") {
@@ -728,7 +842,6 @@ func TestStopsWhileModsAreApplied(t *testing.T) {
 	r = m.stoppedServer()
 	allMarked(t, m, r)
 	must(t, r.Start(t.Context()))
-	before := m.modsView()
 	ended := make(chan struct{})
 	r.d.o.cut = func(step string) bool {
 		if step == "change:starting" { // Java starts
@@ -751,7 +864,9 @@ func TestStopsWhileModsAreApplied(t *testing.T) {
 	r = m.boot()
 	r.until("running")
 	eventually(t, "it is settled", func() bool { return m.state().Get().Change == nil })
-	sameView(t, m.modsView(), before)
+	if got := m.mods(); !slices.Equal(got, afterAll) || len(m.works()) != 0 {
+		t.Errorf("mods %q, %q", got, m.works())
+	}
 }
 
 func TestCancelMods(t *testing.T) {
@@ -801,8 +916,14 @@ func TestStuckWithoutAJournal(t *testing.T) {
 	must(t, os.MkdirAll(filepath.Join(work, "old", "mods"), 0o755))
 	r = m.boot()
 	eventually(t, "the service tries", func() bool { return r.status().Operation == nil })
-	wantKey(t, r.Start(t.Context()), "mods.stuck")
+	wantKey(t, r.Start(t.Context()), "update.unfinished")
+	if !hasWarning(r.status(), "mods.stuck") {
+		t.Errorf("status %+v", r.status().Warnings)
+	}
 	must(t, os.RemoveAll(work)) // as the message says, once the jars are back
+	r.shutdown()
+	r = m.boot()
+	eventually(t, "the service forgets it", func() bool { return m.state().Get().Change == nil && r.status().Operation == nil })
 	must(t, r.Start(t.Context()))
 }
 
@@ -826,42 +947,53 @@ func TestDeleteForgetsTheFailure(t *testing.T) {
 func TestGoingBackIsNotedFirst(t *testing.T) {
 	t.Parallel()
 	var flaky atomic.Bool
-	m, r := failingMods(t, "crash-early", true, false, func(m *machine) {
-		m.o.writeState = func(path string, data []byte, mode os.FileMode) error {
-			if err := fsutil.WriteAtomic(path, data, mode); err != nil || !flaky.Load() || !strings.Contains(string(data), `"phase": "restoring"`) {
-				return err
-			}
-			return fsutil.ErrNotDurable
+	m := markable(t, nil)
+	m.failingMoves(nil)
+	m.o.writeState = func(path string, data []byte, mode os.FileMode) error {
+		if err := fsutil.WriteAtomic(path, data, mode); err != nil || !flaky.Load() || !strings.Contains(string(data), `"phase": "restoring"`) {
+			return err
 		}
-	})
+		return fsutil.ErrNotDurable
+	}
+	r := m.stoppedServer()
+	allMarked(t, m, r)
+	must(t, r.Start(t.Context()))
 	before := m.modsView()
 	flaky.Store(true)
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	wantKey(t, err, "update.failed", "mods.stuck")
-	if got := m.mods(); !slices.Equal(got, afterAll) {
+	if got := m.mods(); slices.Contains(got, "gone.jar") {
 		t.Errorf("mods %q", got)
 	}
 	flaky.Store(false)
-	os.Remove(filepath.Join(m.p.ServerDir, "fake.env"))
-	must(t, r.Start(t.Context()))
+	r.shutdown()
+	r = m.boot()
+	r.until("running")
 	sameView(t, m.modsView(), before)
+}
+
+// stuckMods is a stopped server with everything of allMarked, whose change fails in its moves
+// and is stuck: a jar is put where gone.jar goes back.
+func stuckMods(t *testing.T) (*machine, *running) {
+	m := markable(t, nil)
+	m.failingMoves(func(step string) bool {
+		if step == "change:replacing:3" {
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mods", "gone.jar"), []byte("mine"), 0o644))
+		}
+		return false
+	})
+	r := m.stoppedServer()
+	allMarked(t, m, r)
+	return m, r
 }
 
 // A restore of a backup ends a stuck change, and keeps its old jars with the rest of the old
 // server until Minecraft runs.
 func TestRestoreKeepsTheOldJars(t *testing.T) {
 	t.Parallel()
-	m, r := failingMods(t, "crash-early", false, false)
+	m, r := stuckMods(t)
 	m.world("a")
 	id := r.made(api.BackupRequest{})
-	taken := filepath.Join(m.p.ServerDir, "mods", "gone.jar")
-	cut := r.d.o.cut
-	r.d.o.cut = func(step string) bool {
-		if step == "change:replaced" {
-			must(t, os.WriteFile(taken, []byte("mine"), 0o644))
-		}
-		return cut(step)
-	}
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	wantKey(t, err, "update.failed", "mods.stuck")
 	c := m.state().Get().Change
@@ -964,17 +1096,9 @@ func TestTightDiskWithoutBackup(t *testing.T) {
 func TestRestoreThatCannotKeepTheOldJars(t *testing.T) {
 	t.Parallel()
 	testutil.NotAsRoot(t)
-	m, r := failingMods(t, "crash-early", false, false)
+	m, r := stuckMods(t)
 	m.world("a")
 	id := r.made(api.BackupRequest{})
-	taken := filepath.Join(m.p.ServerDir, "mods", "gone.jar")
-	cut := r.d.o.cut
-	r.d.o.cut = func(step string) bool {
-		if step == "change:replaced" {
-			must(t, os.WriteFile(taken, []byte("mine"), 0o644))
-		}
-		return cut(step)
-	}
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	wantKey(t, err, "update.failed", "mods.stuck")
 	work := m.works()[0]
@@ -998,10 +1122,10 @@ func TestNotStoppedForMods(t *testing.T) {
 // failure is told, while that backup is there.
 func TestFailedModsNameTheirBackup(t *testing.T) {
 	t.Parallel()
-	_, r := failingMods(t, "crash-early", true, true)
+	_, r := failingMods(t, "crash-early", true)
 	yes := true
 	_, err := r.applyMods(api.ApplyModsRequest{Backup: &yes})
-	wantKey(t, err, "update.failed", "mods.backup_made", "mods.put_back", "supervisor.crashed_starting", "mods.stays_stopped")
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stays_stopped")
 	var id string
 	if items := r.backups().Page.Items; len(items) == 1 {
 		id = items[0].ID
@@ -1024,33 +1148,6 @@ func TestFailedModsNameTheirBackup(t *testing.T) {
 	if f := r.listed().LastFailure; f == nil || named(f.Reason) || inStatus() || !hasWarning(r.status(), "mods.down") {
 		t.Errorf("once deleted: failure %+v, status %+v", f, r.status().Warnings)
 	}
-}
-
-// An old jar that is nowhere when a start puts back a stuck change is said as when the
-// change failed: Minecraft is not started without it, and the status says why.
-func TestRetryWithoutAJar(t *testing.T) {
-	t.Parallel()
-	m, r := failingMods(t, "crash-early", true, false)
-	taken := filepath.Join(m.p.ServerDir, "mods", "gone.jar")
-	cut := r.d.o.cut
-	r.d.o.cut = func(step string) bool {
-		if step == "change:replaced" {
-			must(t, os.WriteFile(taken, []byte("mine"), 0o644))
-		}
-		return cut(step)
-	}
-	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.stuck")
-	must(t, os.Remove(taken))
-	must(t, os.Remove(filepath.Join(m.works()[0], "old", "mods", "gone.jar")))
-	wantKey(t, r.Start(t.Context()), "mods.lost", "mods.stays_stopped")
-	if st := r.status(); st.Phase != "stopped" || !hasWarning(st, "mods.down") || hasWarning(st, "mods.stuck") {
-		t.Errorf("status %+v", st)
-	}
-	if f := r.listed().LastFailure; f == nil || !slices.ContainsFunc(f.Reason, func(m i18n.Message) bool { return m.Key == "mods.lost" }) {
-		t.Errorf("failure %+v", f)
-	}
-	must(t, r.Start(t.Context()))
 }
 
 // A mod that is enabled never runs without the new dependency it needs, even when another

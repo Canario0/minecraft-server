@@ -64,19 +64,19 @@ var fooJar = modrinthtest.FabricJar("foo", "1")
 // works.
 func TestFailedModsNameTheMod(t *testing.T) {
 	t.Parallel()
-	m, r := failingMods(t, "incompatible-mod", true, false)
+	m, r := failingMods(t, "incompatible-mod", true)
 	m.addMods(map[string][]byte{"foo.jar": fooJar})
 	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.put_back", "mods.blamed")
+	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.stays_stopped")
 	want := []state.Blamed{{File: "foo.jar", SHA512: r.mod("foo.jar").SHA512, Name: "foo", Reason: mcout.Needs, Other: "fabric-api (version 0.100 or later)", Offer: true}}
-	if got := r.status(); !reflect.DeepEqual(got.Blamed, want) || got.BlamedNote.Key != "mods.blamed_undone" {
+	if got := r.status(); !reflect.DeepEqual(got.Blamed, want) || got.BlamedNote.Key != "mods.blamed_failed" {
 		t.Errorf("status %+v %+v", got.Blamed, got.BlamedNote)
 	}
 	if got := r.listed().LastFailure.Blamed; !reflect.DeepEqual(got, want) {
 		t.Errorf("list %+v", got)
 	}
-	must(t, r.Restart(t.Context(), api.StopOptions{Now: true}))
-	r.until("running")
+	must(t, os.Remove(filepath.Join(m.p.ServerDir, "fake.env")))
+	must(t, r.Start(t.Context()))
 	eventually(t, "the status forgets it", func() bool { return r.status().Blamed == nil })
 	if got := r.listed().LastFailure.Blamed; !reflect.DeepEqual(got, want) {
 		t.Errorf("the list forgot it, or does not offer it: %+v", got)
@@ -84,53 +84,6 @@ func TestFailedModsNameTheMod(t *testing.T) {
 	must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "foo.jar")))
 	if got := r.listed().LastFailure.Blamed; len(got) != 1 || got[0].Offer {
 		t.Errorf("offered once gone: %+v", got)
-	}
-}
-
-// When the jars of before do not start either, the status names those that were tried,
-// whenever the failure of the others is heard; an undo that is stuck names none.
-func TestBothSetsFail(t *testing.T) {
-	t.Parallel()
-	var m *machine
-	m = markable(t, func(step string) bool {
-		env := filepath.Join(m.p.ServerDir, "fake.env")
-		switch step {
-		case "change:replaced":
-			must(t, os.WriteFile(env, []byte("FAKE_MODE=mod-crash\n"), 0o644))
-		case "change:restoring:1":
-			must(t, os.WriteFile(env, []byte("FAKE_MODE=incompatible-mod\n"), 0o644))
-		}
-		return false
-	})
-	r := m.stoppedServer()
-	allMarked(t, m, r)
-	m.addMods(map[string][]byte{"foo.jar": fooJar})
-	must(t, r.Start(t.Context()))
-	before := time.Now()
-	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.put_back", "supervisor.mods", "mods.stays_stopped", "mods.blamed")
-	must(t, r.d.sup.WaitForHook(t.Context()))
-	r.d.noteStart(supervisor.Snapshot{Phase: supervisor.Failed, Since: before}) // heard late
-	if got := r.status(); len(got.Blamed) != 1 || got.Blamed[0].Reason != mcout.Crashed || got.BlamedNote.Key != "mods.blamed_back" {
-		t.Errorf("status %+v %+v", got.Blamed, got.BlamedNote)
-	}
-}
-
-func TestStuckUndoNamesNone(t *testing.T) {
-	t.Parallel()
-	m, r := failingMods(t, "incompatible-mod", true, false)
-	m.addMods(map[string][]byte{"foo.jar": fooJar})
-	cut := r.d.o.cut
-	r.d.o.cut = func(step string) bool {
-		if step == "change:replaced" {
-			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "mods", "gone.jar"), []byte("mine"), 0o644))
-		}
-		return cut(step)
-	}
-	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.stuck")
-	if got := r.status().Blamed; got != nil {
-		t.Errorf("status %+v", got)
 	}
 }
 

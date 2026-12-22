@@ -125,9 +125,6 @@ func (d *daemon) Start(user string) error {
 		if _, err := d.manifest(); err != nil {
 			return err
 		}
-		if err := d.retryMods(op); err != nil {
-			return err
-		}
 		if err := d.unfinishedChange(); err != nil {
 			return err
 		}

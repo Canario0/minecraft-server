@@ -491,6 +491,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	}
 	c.Phase, c.Log = changeStarting, logMark(d.p.ServerDir)
 	if err := d.saveChange(&c); err != nil {
+		c.Phase = changeReplacing // its start has not begun
 		return undo(err)
 	}
 	step("update.starting")
