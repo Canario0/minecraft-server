@@ -204,7 +204,7 @@ func Handler(versions func() []Version, base string) http.Handler {
 	mux.HandleFunc("GET /v2/project/{id}", func(w http.ResponseWriter, r *http.Request) {
 		for _, v := range projects(versions()) {
 			if name := r.PathValue("id"); v.Project == name || v.Slug == name {
-				answer(w, v.hit())
+				answer(w, v.project())
 				return
 			}
 		}
@@ -252,6 +252,18 @@ func (v Version) hit() map[string]any {
 		h["server_side"] = v.ServerSide
 	}
 	return h
+}
+
+// project is the project as GET /project sends it: the hit's fields, but no author, and
+// "id" and "game_versions" in place of "project_id" and "versions".
+func (v Version) project() map[string]any {
+	p := v.hit()
+	delete(p, "author")
+	delete(p, "project_id")
+	delete(p, "versions")
+	delete(p, "categories")
+	p["loaders"], p["game_versions"] = v.Loaders, v.Games
+	return p
 }
 
 // matches reports whether v is in every group of facets, any of each.
