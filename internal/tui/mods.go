@@ -474,6 +474,15 @@ func (s *modsScreen) clicked(m *model, i int) tea.Cmd {
 	return s.do(m, modEnter)
 }
 
+// startFailed reports whether err is of changes to mods whose jars moved, and Minecraft did not
+// start with them.
+func startFailed(err error) bool {
+	has := func(keys ...string) bool {
+		return slices.ContainsFunc(api.Messages(err), func(m i18n.Message) bool { return slices.Contains(keys, m.Key) })
+	}
+	return has("mods.stays_stopped", "mods.start_not_stopped") && !has("mods.put_back", "mods.lost")
+}
+
 // finish is for the end of the changes, or of the undo, asked for from here. Those applied
 // leave the list; if they failed, the list stays to be put right.
 func (s *modsScreen) finish(m *model, err error) tea.Cmd {
@@ -486,7 +495,7 @@ func (s *modsScreen) finish(m *model, err error) tea.Cmd {
 	} else if err == nil {
 		s.why = ""
 	}
-	if err == nil {
+	if err == nil || startFailed(err) { // the jars moved
 		s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return slices.Contains(run.mods.changes, c) })
 		s.dropped = nil
 	}

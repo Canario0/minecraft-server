@@ -721,7 +721,11 @@ func (r *opRun) ending(m *model) ending {
 		if api.First(r.err).Key == "daemon.cancelled" {
 			return ending{title: m.p.T("tui.follow.cancelled"), text: m.p.T(words.cancelled)}
 		}
-		return ending{title: m.p.T(words.failed), text: sentence(m.explain(r.err)) + ".", danger: true, stays: true}
+		failed := words.failed
+		if r.kind == "mods" && startFailed(r.err) {
+			failed = "tui.mods.not_started"
+		}
+		return ending{title: m.p.T(failed), text: sentence(m.explain(r.err)) + ".", danger: true, stays: true}
 	}
 	e := ending{title: m.p.T("tui.backups"), text: r.madeText(m)}
 	switch r.kind {

@@ -352,6 +352,43 @@ func TestModsApplyPlanChanged(t *testing.T) {
 	r.opened("What it would do is no longer what was", "disabled: Lithium")
 }
 
+// A start that fails with the new jars says so, and the marks applied leave: the jars moved.
+// Any other failure says that the mods did not change, and keeps the marks.
+func TestModsApplyStartFailed(t *testing.T) {
+	t.Parallel()
+	for _, keys := range [][]string{{"mods.stays_stopped"}, {"mods.start_not_stopped"}, {"mods.lost", "mods.stays_stopped"}, {"mods.put_back"}} {
+		t.Run(strings.Join(keys, " "), func(t *testing.T) {
+			t.Parallel()
+			s := modsService()
+			e := &api.Error{Code: 409, Msgs: []i18n.Message{msg("update.failed", "x")}}
+			for _, k := range keys {
+				e.Msgs = append(e.Msgs, msg(k, "y"))
+			}
+			s.fails["mods apply"] = e
+			r := inMods(t, s, "en", 80, 24)
+			r.keys("space")
+			r.shows("1 change not applied")
+			r.keys("tab", "enter")
+			r.opened("Apply the changes to mods")
+			r.press("Apply")
+			if keys[0] == "mods.lost" || keys[0] == "mods.put_back" {
+				r.opened("The mods did not change")
+				r.keys("enter")
+				r.shows("1 change not applied")
+				return
+			}
+			r.opened("Minecraft did not start with the new mods")
+			s.withMods(func(f *modsFake) { f.list.Installed[0].File += ".disabled"; f.list.Installed[0].Disabled = true })
+			s.change(func() { s.st.History = append([]state.Event{event(0, "", "mods_failed", "")}, s.st.History...) })
+			r.keys("enter")
+			r.shows("Nothing marked")
+			if r.says("Taken out") || len(r.m.mods.changes) != 0 || r.m.mods.dropped != nil {
+				t.Errorf("changes %+v, dropped %q\n%s", r.m.mods.changes, r.m.mods.dropped, r.text())
+			}
+		})
+	}
+}
+
 // A plan that cannot be applied says why in the window.
 func TestModsPlanRefused(t *testing.T) {
 	t.Parallel()
