@@ -1077,6 +1077,24 @@ func TestModsGamesMarkOtherGame(t *testing.T) {
 	}
 }
 
+// The menu says in words that the version of a jar is not said to be for the server's game.
+func TestModsMenuSaysOtherGame(t *testing.T) {
+	t.Parallel()
+	for lang, words := range map[string]string{"en": "Does not say it works with 26.3", "es": "No dice que funcione con 26.3"} {
+		r := inMods(t, lithiumGames("26.2", "26.1"), lang, 80, 24)
+		r.keys("enter")
+		r.opened("Lithium", words)
+		r.fits(80, 24)
+		r.keys("esc", "down")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.opened("EasyAuth")
+		if r.says(words) {
+			t.Errorf("%s: said of a jar with no games", lang)
+		}
+	}
+}
+
 // A jar that could not be read whole says so in its menu.
 func TestModsNotWholeIsSaid(t *testing.T) {
 	t.Parallel()
@@ -1112,13 +1130,16 @@ func TestModsBarKeepsMarkKeys(t *testing.T) {
 			}
 		}
 		space, u, del, slash := "Space "+p.T("tui.mods.toggle"), "u "+p.T("tui.mods.update"), "Delete "+p.T("tui.mods.delete_key"), "/ "+p.T("tui.filter")
-		want(space, del, slash, "Ctrl+C")
+		want(space, del, slash, "Enter "+p.T("tui.mods.more"), "Ctrl+C")
 		r.keys("down")
 		r.until("u in the bar", func() bool { return strings.Contains(r.bar(), u) })
 		want(space, u, del, slash, "Ctrl+C")
 		r.keys("/")
 		r.types("easy")
-		want("Enter", "Esc", "Ctrl+C")
+		want("Enter "+p.T("tui.back"), "Esc", "Ctrl+C")
+		if strings.Contains(r.bar(), "1-6") {
+			t.Errorf("%s: the digits are named for the tabs while they are written: %q", lang, r.bar())
+		}
 		r.keys("enter") // Esc empties the filter, which the title says: it is the first to go
 		want(space, u, del, slash, "Ctrl+C")
 	}

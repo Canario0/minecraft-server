@@ -519,6 +519,9 @@ func (s *modsScreen) hints(m *model) []hint {
 	server, quitting := everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit"))
 	mouse := everywhereKeys.hint(toggleMouse, m.mouseLabel())
 	tabs := hint{key: m.tabSpan(modsKeys), label: m.p.T("tui.tabs"), do: goToTabs}
+	if s.filtering { // the digits are written in it
+		tabs.key = modsKeys.shown(modsBack)
+	}
 	if !m.online() || !s.loaded {
 		return []hint{tabs, mouse, server, quitting}
 	}
@@ -532,7 +535,7 @@ func (s *modsScreen) hints(m *model) []hint {
 	case s.button > 0 && s.button <= len(buttons):
 		hints = append(hints, modsKeys.hint(modEnter, buttons[s.button-1].label).kept())
 	case s.filtering:
-		hints = append(hints, modsKeys.hint(modEnter, m.p.T("tui.apply")).kept())
+		hints = append(hints, modsKeys.hint(modEnter, m.p.T("tui.back")).kept())
 	case shown:
 		hints = append(hints, modsKeys.hint(modToggle, m.p.T("tui.mods.toggle")).kept())
 		if _, ok := s.markable(modUpdate); ok {
@@ -544,7 +547,7 @@ func (s *modsScreen) hints(m *model) []hint {
 		hints = append(hints, modsKeys.hint(modFilter, m.p.T("tui.filter")).kept())
 	}
 	if onList && shown {
-		hints = append(hints, modsKeys.hint(modEnter, m.p.T("tui.mods.actions")).kept())
+		hints = append(hints, modsKeys.hint(modEnter, m.p.T("tui.mods.more")).kept())
 	}
 	for _, h := range m.escapeHint() {
 		h.keep = h.keep && (h.do != modFilterBack || s.filtering) // the title says the filter
@@ -837,13 +840,8 @@ func (s *modsScreen) info(m *model, w, rows int) (b block) {
 	room := max(0, w-width(page))
 	left := m.look.dim.Render(fit(s.facts(m), room))
 	if s.filtering {
-		label := m.p.T("tui.filter_prompt") + " › "
-		value := fit(s.filter.fitTo(max(1, room-width(label)-1)), room-width(label))
-		left = s.filter.marked(m.look.cyan.Render(label)+value, value, width(label), false)
-		if c := s.filter.Cursor(); c != nil {
-			c.X = min(c.X+width(label), room-1)
-			b.cursor = c
-		}
+		field := s.filter.prompt(m.look.cyan.Render(m.p.T("tui.filter_prompt")+" › "), room)
+		left, b.cursor = field.rows[0], field.cursor
 	}
 	b.add(fit(pad(left, room)+m.look.dim.Render(page), w))
 	return b
@@ -948,11 +946,10 @@ func (d modMenu) sheet(m *model) sheet {
 	}
 	text := []para{{text: now}, {text: bounded(strings.Join(facts, " · "))}}
 	if games := gameRange(j); games != "" {
-		p := para{text: m.p.T("tui.mods.games", games)}
-		if s.otherGame(j) {
-			p.mark = m.look.yellow.Render("!")
-		}
-		text = append(text, p)
+		text = append(text, para{text: m.p.T("tui.mods.games", games)})
+	}
+	if s.otherGame(j) {
+		text = append(text, para{mark: m.look.yellow.Render("!"), text: m.p.T("tui.mods.other_game", plain(s.list.Game))})
 	}
 	if j.Partial {
 		text = append(text, para{mark: m.look.yellow.Render("!"), text: m.p.T("tui.mods.not_whole")})
