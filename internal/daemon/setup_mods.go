@@ -83,12 +83,13 @@ func (d *daemon) installMods(ctx context.Context, l loader.Loader, game string, 
 		jars, missing = nil, pickNames(picks)
 	}
 	dir := filepath.Join(d.p.ServerDir, l.AddonsDir())
+	var guard *roomGuard
 	if len(jars) > 0 {
 		var size int64
 		for _, j := range jars {
 			size += j.file.Size
 		}
-		_, err := d.room("mods.no_space", d.p.ServerDir, size, nil)
+		guard, err = d.room("mods.no_space", d.p.ServerDir, size, nil)
 		if err == nil {
 			if err = os.MkdirAll(dir, 0o755); err != nil {
 				err = cannotUse(dir, err)
@@ -99,7 +100,14 @@ func (d *daemon) installMods(ctx context.Context, l loader.Loader, game string, 
 			jars, missing = nil, pickNames(picks)
 		}
 	}
-	for _, j := range jars {
+	for i, j := range jars {
+		if err := guard.check(); err != nil { // the disk's reserve, before each download
+			warn(emit, api.Messages(err)...)
+			for _, rest := range jars[i:] {
+				missing = append(missing, rest.name)
+			}
+			break
+		}
 		emit(api.Progress{Step: i18n.Message{Key: "setup.step.mod", Args: []string{j.name, j.number}}})
 		if err := d.placeMod(ctx, j.file, filepath.Join(dir, j.file.Name)); err != nil {
 			if ctx.Err() != nil {
@@ -157,18 +165,30 @@ func (d *daemon) pickedJars(ctx context.Context, loader, game string, picks []ap
 	if err != nil {
 		return nil, nil, err
 	}
+	var lost []string // required, without a version for game
+	for _, v := range slices.Concat(roots, slices.Collect(maps.Values(deps))) {
+		for _, p := range lacking(v, have) {
+			if _, ok := deps[p]; !ok && !slices.Contains(lost, p) {
+				lost = append(lost, p)
+			}
+		}
+	}
+	slices.Sort(lost)
 	ids := slices.Sorted(maps.Keys(deps))
 	titles := map[string]mods.Project{}
-	if len(ids) > 0 {
-		if titles, err = d.o.modrinth.Projects(ctx, ids); err != nil {
+	if len(ids)+len(lost) > 0 {
+		if titles, err = d.o.modrinth.Projects(ctx, append(slices.Clone(ids), lost...)); err != nil {
 			return nil, nil, err
 		}
 	}
+	title := func(id string) string { return cmp.Or(mods.Clean(titles[id].Title, mods.MaxTitle), id) }
 	for _, id := range ids {
-		name := cmp.Or(mods.Clean(titles[id].Title, mods.MaxTitle), id)
-		if !add(name, deps[id]) {
-			missing = append(missing, name)
+		if !add(title(id), deps[id]) {
+			missing = append(missing, title(id))
 		}
+	}
+	for _, id := range lost {
+		missing = append(missing, title(id))
 	}
 	return jars, missing, nil
 }
@@ -200,16 +220,21 @@ func (d *daemon) failFirstStart(op *operation, err error) error {
 		return err
 	}
 	blamed := d.blamed(d.sup.FailedStart())
-	if stopped := d.sup.Stop(op.ctx); stopped != nil { // not even the next service starts it
+	stopped := d.sup.Stop(op.ctx) // not even the next service starts it
+	if stopped != nil {
 		d.log.Printf("cannot leave Minecraft stopped: %s", english(stopped))
+		stopped = api.Fail(http.StatusConflict, "mods.start_not_stopped", i18n.Embed(api.Messages(stopped)...))
 	}
 	at := d.o.now()
-	reason := api.Messages(err)
-	msgs := append(slices.Clone(reason), i18n.Message{Key: "mods.stays_stopped"})
+	why := i18n.Embed(api.Messages(err)...)
 	if len(blamed) > 0 {
 		blamed = d.failedChange(blamed, "mods.blamed_failed", at)
-		reason = []i18n.Message{{Key: "mods.blamed_failed", Args: []string{blamedText(blamed)}}}
-		msgs = reason
+		why = blamedText(blamed)
+	}
+	reason := append([]i18n.Message{{Key: "setup.mods_first_start", Args: []string{why}}}, api.Messages(stopped)...)
+	msgs := slices.Clone(reason)
+	if stopped == nil {
+		msgs = append(msgs, i18n.Message{Key: "mods.stays_stopped"})
 	}
 	saved := d.state.Update(func(s *state.State) {
 		s.ModsFailed = &state.ModsFailure{Failure: state.Failure{At: at.UTC(), Reason: reason, Blamed: blamed}, Down: true}

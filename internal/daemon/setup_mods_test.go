@@ -117,7 +117,10 @@ func TestSetupModsFailedStart(t *testing.T) {
 	m.modrinth(setupMod("FoOo0001", "fOoPrj01", "foo", "Foo"))
 	r := m.boot()
 	_, err := r.setup(setupWith("foo"))
-	wantKey(t, err, "mods.blamed_failed")
+	wantKey(t, err, "setup.mods_first_start", "mods.stays_stopped")
+	if args := api.First(err).Args; len(args) != 1 || !strings.Contains(args[0], "foo") {
+		t.Errorf("culprit %q", args)
+	}
 	f := m.state().Get().ModsFailed
 	if f == nil || !f.Down || len(f.Blamed) != 1 || f.Blamed[0].Name != "foo" {
 		t.Fatalf("failure %s", jsonText(f))
@@ -130,6 +133,86 @@ func TestSetupModsFailedStart(t *testing.T) {
 		r.shutdown()
 		r = m.boot()
 		r.until("stopped")
+	}
+}
+
+// A first start that fails with mods for something that the log does not blame on them also
+// leaves Minecraft stopped, and says it was the first start, not a change.
+func TestSetupModsFailedStartNoCulprit(t *testing.T) {
+	m := newMachine(t)
+	t.Setenv("FAKE_MODE", "port-in-use")
+	m.modrinth(setupLithium, setupFabricAPI)
+	r := m.boot()
+	_, err := r.setup(setupWith("lithium"))
+	wantKey(t, err, "setup.mods_first_start", "mods.stays_stopped")
+	if f := m.state().Get().ModsFailed; f == nil || !f.Down || len(f.Blamed) != 0 {
+		t.Fatalf("failure %s", jsonText(f))
+	}
+	for range 2 {
+		st := r.status()
+		if st.Phase == "running" || !hasWarning(st, "setup.mods_first_start") || hasWarning(st, "mods.down") {
+			t.Errorf("status %s %+v", st.Phase, st.Warnings)
+		}
+		r.shutdown()
+		r = m.boot()
+		r.until("stopped")
+	}
+}
+
+// A pick and a dependency without a version for the game are named, and the rest is installed.
+func TestSetupModsNoVersion(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	oldAPI := setupFabricAPI
+	oldAPI.Games = []string{"26.2"}
+	m.modrinth(setupLithium, oldAPI, setupFerrite)
+	r := m.boot()
+	got, err := r.setup(setupWith("lithium", "ferrite-core"))
+	must(t, err)
+	i := slices.IndexFunc(got, func(p api.Progress) bool { return p.Warning.Key == "setup.mods_missing" })
+	if i < 0 || got[i].Warning.Args[0] != "FerriteCore, Fabric API" {
+		t.Errorf("progress %s", jsonText(got))
+	}
+	if got := m.mods(); !slices.Equal(got, []string{"LiTh0001.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+}
+
+func TestSetupModsNoRoom(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.freeSpace = func(string) (uint64, uint64, error) { return 1 << 20, tightDisk, nil }
+	m.modrinth(setupLithium, setupFabricAPI)
+	r := m.boot()
+	got, err := r.setup(setupWith("lithium"))
+	must(t, err)
+	if !strings.Contains(steps(got), "loader.step.install mods.no_space setup.mods_missing memory start") {
+		t.Errorf("steps %s", steps(got))
+	}
+	if jars, _ := os.ReadDir(filepath.Join(m.p.ServerDir, "mods")); len(jars) != 0 {
+		t.Errorf("mods %v", jars)
+	}
+}
+
+// The route of the suggestions checks the loader and the game, and passes on the betas.
+func TestSetupModsRoute(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(setupLithium, setupFerrite, setupFabricAPI)
+	r := m.boot()
+	_, err := r.SetupMods(t.Context(), "quilt", "26.3", false)
+	wantCode(t, err, http.StatusBadRequest, "setup.loader")
+	for _, game := range []string{"", "../x", "26.3/x"} {
+		_, err = r.SetupMods(t.Context(), "fabric", game, false)
+		wantCode(t, err, http.StatusBadRequest, "api.bad_request")
+	}
+	if len(s.Hits()) != 0 {
+		t.Errorf("asked %q", s.Hits())
+	}
+	got, err := r.SetupMods(t.Context(), "fabric", "26.3", true)
+	must(t, err)
+	if len(got.Offered) != 2 || got.Offered[1].Title != "FerriteCore" || got.Offered[1].Ticked || !got.Offered[1].Version.Beta || len(got.Missing) != 0 {
+		t.Errorf("with betas %s", jsonText(got))
 	}
 }
 
