@@ -111,7 +111,7 @@ func TestStatusNamesTheCulpritOfAFailedChange(t *testing.T) {
 	if !slices.Equal(st.Blamed, blamed) || !down {
 		t.Errorf("status %+v %+v", st.Blamed, st.Warnings)
 	}
-	must(t, r.d.state.Update(func(s *state.State) { s.ModsFailed.Down = false }))
+	must(t, r.d.state.Update(func(s *state.State) { s.ModsFailed = nil }))
 	if st := r.status(); st.Blamed != nil || hasWarning(st, "mods.down") {
 		t.Errorf("once it runs: %+v %+v", st.Blamed, st.Warnings)
 	}

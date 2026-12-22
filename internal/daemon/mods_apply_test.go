@@ -312,6 +312,24 @@ func (m *machine) failingMoves(also func(step string) bool) {
 	}
 }
 
+// A change whose moves fail puts the old jars back and Minecraft runs with them: its failure
+// stays until the next change.
+func TestPutBackFailureStaysWhileItRuns(t *testing.T) {
+	t.Parallel()
+	m := markable(t, nil)
+	m.failingMoves(nil)
+	r := m.stoppedServer()
+	allMarked(t, m, r)
+	must(t, r.Start(t.Context()))
+	if _, err := r.applyMods(api.ApplyModsRequest{}); err == nil {
+		t.Fatal("it went well")
+	}
+	r.until("running")
+	if f := r.listed().LastFailure; f == nil {
+		t.Error("the failure is gone")
+	}
+}
+
 // A change to mods whose start fails leaves Minecraft stopped with the new jars, for the owner
 // to fix: neither the failure nor the next service puts the old ones back.
 func TestFailedModsStayStopped(t *testing.T) {
@@ -473,7 +491,8 @@ func TestFailedModsWithoutBackupNameNone(t *testing.T) {
 	}
 }
 
-// A start after the failure starts the jars that are there, moving none.
+// A start after the failure starts the jars that are there, moving none, and once Minecraft
+// runs the failure is forgotten but for its event.
 func TestStartAfterAFailedModsChangeUsesTheFolder(t *testing.T) {
 	t.Parallel()
 	m, r := failingMods(t, "crash-early", false, func(m *machine) { m.o.restartDelay = time.Millisecond })
@@ -493,9 +512,15 @@ func TestStartAfterAFailedModsChangeUsesTheFolder(t *testing.T) {
 	if got := m.mods(); !slices.Equal(got, afterAll) {
 		t.Errorf("mods %q", got)
 	}
-	eventually(t, "it is no longer down", func() bool { f := m.state().Get().ModsFailed; return f != nil && !f.Down })
+	eventually(t, "the failure is forgotten", func() bool { return m.state().Get().ModsFailed == nil })
 	if st := r.status(); hasWarning(st, "mods.down") || st.Blamed != nil {
 		t.Errorf("status %+v", st)
+	}
+	if f := r.listed().LastFailure; f != nil {
+		t.Errorf("failure %+v", f)
+	}
+	if h := m.state().Get().History; !slices.ContainsFunc(h, func(e state.Event) bool { return e.Action == "mods_failed" }) {
+		t.Errorf("history %+v", h)
 	}
 }
 

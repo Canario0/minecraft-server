@@ -61,8 +61,7 @@ func TestBlameJars(t *testing.T) {
 var fooJar = modrinthtest.FabricJar("foo", "1")
 
 // A change to mods that does not start names the mod that the log blames, and offers to turn it
-// off while it is on; the status forgets it once Minecraft starts again, the list once a change
-// works.
+// off while it is there; both forget it once Minecraft starts again.
 func TestFailedModsNameTheMod(t *testing.T) {
 	t.Parallel()
 	m, r := failingMods(t, "incompatible-mod", true)
@@ -76,16 +75,13 @@ func TestFailedModsNameTheMod(t *testing.T) {
 	if got := r.listed().LastFailure.Blamed; !reflect.DeepEqual(got, want) {
 		t.Errorf("list %+v", got)
 	}
-	must(t, os.Remove(filepath.Join(m.p.ServerDir, "fake.env")))
-	must(t, r.Start(t.Context()))
-	eventually(t, "the status forgets it", func() bool { return r.status().Blamed == nil })
-	if got := r.listed().LastFailure.Blamed; !reflect.DeepEqual(got, want) {
-		t.Errorf("the list forgot it, or does not offer it: %+v", got)
-	}
 	must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "foo.jar")))
 	if got := r.listed().LastFailure.Blamed; len(got) != 1 || got[0].Offer {
 		t.Errorf("offered once gone: %+v", got)
 	}
+	must(t, os.Remove(filepath.Join(m.p.ServerDir, "fake.env")))
+	must(t, r.Start(t.Context()))
+	eventually(t, "both forget it", func() bool { return r.status().Blamed == nil && r.listed().LastFailure == nil })
 }
 
 // The status of a service that heard a change fail names its culprit once: in the note, not in

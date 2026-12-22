@@ -134,11 +134,11 @@ func (d *daemon) leaveDown(op *operation, why ...i18n.Message) []i18n.Message {
 	return append(why, i18n.Message{Key: "mods.stays_stopped"})
 }
 
-// noLongerDown notes that Minecraft runs after leaveDown.
+// noLongerDown forgets the failure of leaveDown once Minecraft runs; its event stays.
 func (d *daemon) noLongerDown() {
 	err := d.state.Update(func(s *state.State) {
-		if s.ModsFailed != nil {
-			s.ModsFailed.Down = false
+		if s.ModsFailed != nil && s.ModsFailed.Down {
+			s.ModsFailed = nil
 		}
 	})
 	if err != nil {

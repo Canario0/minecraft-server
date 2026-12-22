@@ -548,7 +548,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	if loader != "vanilla" { // Vanilla has no mods
 		step("a mod update", func(t *testing.T) { m.modUpdate(t, game) })
 		if loader == "fabric" {
-			step("mods: a chain, undo, update and a set that does not start", func(t *testing.T) { m.fabricMods(t, game) })
+			step("mods: a chain, an update and a set that does not start", func(t *testing.T) { m.fabricMods(t, game) })
 		} else {
 			step("plugins: one that does not load", func(t *testing.T) { m.paperPlugins(t, game) })
 		}

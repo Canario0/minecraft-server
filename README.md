@@ -262,9 +262,10 @@ give the commands that fix it: `mcsctl mods disable NAME` for each one that is e
 `mcsctl backup restore ID` for the backup made first, while it is there: the backup is the way
 back. Removing the mod or changing its version fixes it too. A later `mcsctl start`, or a start
 of the machine, runs the mods as they are in the folder; if it fails again, Minecraft stays
-stopped again. Updates and changes of version are not like this: if Minecraft does not start
-after one, their backup is put back by itself. Paper starts even if a plugin does not load: the
-change stays, and the answer and `mcsctl status` name the plugin.
+stopped again. Once Minecraft runs, the failure is no longer shown. Updates and changes of
+version are not like this: if Minecraft does not start after one, their backup is put back by
+itself. Paper starts even if a plugin does not load: the change stays, and the answer and
+`mcsctl status` name the plugin.
 
 Minecraft is started with `-Duser.language=en -Duser.country=US`, so that the errors of Fabric
 are recognised on a system in another language. Where `JDK_JAVA_OPTIONS` or
