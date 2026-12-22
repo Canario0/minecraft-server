@@ -133,6 +133,35 @@ func TestStatusNamesTheLatestCulpritOnce(t *testing.T) {
 	}
 }
 
+// A later change that fails blaming nobody is not said with the culprit of an earlier start: the
+// status keeps the reason of the loader, the only clue, and offers nothing to disable.
+func TestStatusForgetsAnOlderCulprit(t *testing.T) {
+	t.Parallel()
+	m, r := failingMods(t, "incompatible-mod", false)
+	m.addMods(map[string][]byte{"foo.jar": fooJar})
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "mods.blamed_failed", "mods.backup_made")
+	r.d.o.cut = func(step string) bool {
+		if step == "change:replaced" {
+			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "fake.env"), []byte("FAKE_MODE=crash-early\nFAKE_DELAY=1h\n"), 0o644))
+		}
+		return false
+	}
+	r.asked = nil
+	r.mark(mods.ActionDisable, "foo.jar")
+	_, err = r.applyMods(api.ApplyModsRequest{Plan: r.modsPlan().ID})
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stays_stopped")
+	st, en := r.status(), i18n.New("en")
+	said := en.M(st.BlamedNote)
+	for _, w := range st.Warnings {
+		said += "\n" + en.M(w)
+	}
+	if !hasWarning(st, "mods.down") || hasWarning(st, "mods.blamed_failed") || st.BlamedNote.Key != "" || st.Blamed != nil ||
+		strings.Contains(said, "foo") || !strings.Contains(said, "the change failed") {
+		t.Errorf("status %+v:\n%s", st.Blamed, said)
+	}
+}
+
 // A text that is not there is left out, and the format still has its arguments.
 func TestBlamedText(t *testing.T) {
 	got := i18n.New("en").M(i18n.Message{Key: "mods.blamed", Args: []string{blamedText([]state.Blamed{

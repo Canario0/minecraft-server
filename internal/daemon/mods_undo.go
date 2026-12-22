@@ -33,8 +33,9 @@ func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, bl
 	if stopped != nil {
 		stopped = api.Fail(http.StatusConflict, "mods.start_not_stopped", i18n.Embed(api.Messages(stopped)...))
 	}
+	at := d.o.now()
 	if len(blamed) > 0 {
-		blamed = d.failedChange(blamed, "mods.blamed_failed")
+		blamed = d.failedChange(blamed, "mods.blamed_failed", at)
 		failed = i18n.Message{Key: "mods.blamed_failed", Args: []string{blamedText(blamed)}}
 		if stopped != nil {
 			failed.Key = "mods.blamed"
@@ -57,7 +58,7 @@ func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, bl
 		s.Record(e)
 		s.Updates.ByChange = slices.Clone(c.ByChange)
 		s.ModsFailed = &state.ModsFailure{
-			Failure: state.Failure{At: d.o.now().UTC(), Reason: reason, Blamed: blamed}, Down: true, Backup: c.Backup,
+			Failure: state.Failure{At: at.UTC(), Reason: reason, Blamed: blamed}, Down: true, Backup: c.Backup,
 		}
 	})
 	if err != nil {

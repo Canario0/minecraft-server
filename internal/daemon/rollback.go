@@ -89,7 +89,7 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 		msgs = append(msgs, i18n.Message{Key: "update.put_back", Args: []string{c.Backup}})
 		msgs = append(msgs, api.Messages(err)...)
 		if len(blamed) > 0 {
-			msgs = append(msgs, i18n.Message{Key: "mods.blamed", Args: []string{blamedText(d.failedChange(blamed, "update.blamed_undone"))}})
+			msgs = append(msgs, i18n.Message{Key: "mods.blamed", Args: []string{blamedText(d.failedChange(blamed, "update.blamed_undone", d.o.now()))}})
 		}
 	}
 	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
@@ -197,11 +197,14 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 		if len(blamed) == 0 {
 			return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(why...)}}}
 		}
+		if len(f.Blamed) > 0 && len(why) > 0 { // its first reason names its own culprits
+			why = why[1:]
+		}
 		named := make([]i18n.Message, len(blamed))
 		for i, b := range blamed {
 			named[i] = b.Message()
 		}
-		return []i18n.Message{{Key: "mods.blamed_failed", Args: []string{i18n.Embed(append(named, why[min(1, len(why)):]...)...)}}}
+		return []i18n.Message{{Key: "mods.blamed_failed", Args: []string{i18n.Embed(append(named, why...)...)}}}
 	}
 	if unnoted(saved, phase, idle) != nil {
 		return []i18n.Message{{Key: "update.not_noted", Args: []string{statePath(d.p)}}}
