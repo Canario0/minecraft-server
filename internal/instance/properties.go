@@ -357,13 +357,16 @@ func setLine(data []byte, key, value string) []byte {
 	if len(out) > 0 && out[len(out)-1] != '\n' && out[len(out)-1] != '\r' {
 		out = append(out, newline...)
 	}
-	added := slices.Concat(out, []byte(line+newline))
-	text, offsets = decode(added)
-	if lines = logicalLines(text); offsets[lines[len(lines)-1].start] != len(out) {
-		// A backslash at the end of the file joins the next line: an empty one takes it.
-		return slices.Concat(out, []byte(newline+line+newline))
+	// A backslash at the end of the file joins the next line: an empty one takes it, or two
+	// if the file ends in \r, which makes one end of line with the first \n.
+	for range 2 {
+		text, offsets = decode(slices.Concat(out, []byte(line)))
+		if lines = logicalLines(text); offsets[lines[len(lines)-1].start] == len(out) {
+			break
+		}
+		out = append(out, newline...)
 	}
-	return added
+	return append(out, line+newline...)
 }
 
 // escape writes s as java.util.Properties does, all in ASCII.

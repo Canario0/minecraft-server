@@ -22,6 +22,9 @@ func FuzzSetLine(f *testing.F) {
 			return
 		}
 		out := setLine(data, key, value)
+		if utf8.Valid(out) != utf8.Valid(data) {
+			return // the line had the only bytes of Latin-1: the rest is UTF-8 without it
+		}
 		after, err := parseProperties(out)
 		if err != nil {
 			t.Fatalf("%q is not read: %v", out, err)
