@@ -150,6 +150,9 @@ func (c *Client) version(raw json.RawMessage) (Version, bool) {
 	return v, ok
 }
 
+// ValidID reports whether s can be the id of a project or a version on Modrinth.
+func ValidID(s string) bool { return validID.MatchString(s) }
+
 // id is s if it is a Modrinth id, else empty.
 func id(s string) string {
 	if validID.MatchString(s) {

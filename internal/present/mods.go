@@ -12,7 +12,7 @@ import (
 )
 
 // actions are those of internal/mods that can be asked for.
-var actions = []string{"enable", "disable", "remove", "update"}
+var actions = []string{"enable", "disable", "remove", "update", "add"}
 
 // Action says what a change asked for does, without the mod.
 func Action(p *i18n.Printer, action string) string {
@@ -30,6 +30,9 @@ func Change(p *i18n.Printer, c state.ModChange) string { return Action(p, c.Acti
 func ModsPlanLines(p *i18n.Printer, plan api.ModsPlan) (lines, warnings []string) {
 	for _, m := range plan.Updates {
 		lines = append(lines, ModLine(p, m))
+	}
+	if plan.Downgrade {
+		warnings = append(warnings, p.T("mods.downgrade"))
 	}
 	for _, on := range plan.Enabled {
 		if on.NeededBy == "" {

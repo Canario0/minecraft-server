@@ -463,11 +463,12 @@ type ModsPlan struct {
 	Offline   bool              `json:"offline,omitempty"`   // Modrinth did not answer: it is made with the jars and what the last look found
 	Restart   bool              `json:"restart,omitempty"`   // it moves files, with a restart (and a backup unless declined)
 	Players   *Players          `json:"players,omitempty"`
-	Problems  []i18n.Message    `json:"problems,omitempty"` // why it cannot begin with a backup first
-	Free      *FreeOffer        `json:"free,omitempty"`     // old backups whose removal makes room
-	NoBackup  BackupPlan        `json:"no_backup"`          // the problems and the offer without that backup
-	Unsaved   []SetAside        `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
-	Notes     []i18n.Message    `json:"notes,omitempty"`    // what to know before agreeing
+	Problems  []i18n.Message    `json:"problems,omitempty"`  // why it cannot begin with a backup first
+	Free      *FreeOffer        `json:"free,omitempty"`      // old backups whose removal makes room
+	NoBackup  BackupPlan        `json:"no_backup"`           // the problems and the offer without that backup
+	Unsaved   []SetAside        `json:"unsaved,omitempty"`   // deleted too once Minecraft runs
+	Notes     []i18n.Message    `json:"notes,omitempty"`     // what to know before agreeing
+	Downgrade bool              `json:"downgrade,omitempty"` // an update goes to a lower version
 }
 
 // ModCheck is what Modrinth says now of one jar: a newer version, as the look for updates

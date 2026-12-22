@@ -163,7 +163,7 @@ func (d *daemon) findUpdates(ctx context.Context) (found state.Found, known map[
 	if len(jars) == 0 {
 		return found, known, nil
 	}
-	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable)
+	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable, nil)
 	if err != nil {
 		return found, nil, err
 	}
@@ -172,7 +172,7 @@ func (d *daemon) findUpdates(ctx context.Context) (found state.Found, known map[
 	found.Mods, found.Unchecked = modUpdates(now), unchecked(ins[0], now.Unchecked)
 	if hotfix != "" {
 		// Without test versions, as the upgrade that is offered.
-		if ins, err = d.modInputs(ctx, m, jars, []string{hotfix}, false); err != nil {
+		if ins, err = d.modInputs(ctx, m, jars, []string{hotfix}, false, nil); err != nil {
 			return found, nil, err
 		}
 		then := mods.Build(ins[0])
@@ -271,7 +271,7 @@ func modUpdates(p mods.Plan) []state.ModUpdate {
 	var out []state.ModUpdate
 	for _, u := range p.Updates {
 		out = append(out, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: u.FromNumber, To: u.ToNumber,
-			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled, Older: u.Older})
+			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled, Older: u.Older, Added: u.Added})
 	}
 	return out
 }
@@ -285,8 +285,8 @@ func offJars(off []mods.Off) []state.Jar {
 }
 
 // modInputs asks Modrinth what plans of jars for each of games are made of, with test
-// versions of mods if unstable.
-func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods.Jar, games []string, unstable bool) ([]mods.Input, error) {
+// versions of mods if unstable, and with what picked, the versions chosen, need.
+func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods.Jar, games []string, unstable bool, picked []mods.Version) ([]mods.Input, error) {
 	c := d.o.modrinth
 	var hashes []string
 	for _, j := range jars {
@@ -303,6 +303,9 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 		have[v.Project] = true
 	}
 	known := maps.Clone(have) // the projects whose names are asked for
+	for _, v := range picked {
+		known[v.Project] = true
+	}
 	byChange := d.state.Get().Updates.ByChange
 	var ins []mods.Input
 	for _, game := range games {
@@ -310,7 +313,7 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 		if in.Latest, err = c.Latest(ctx, hashes, m.Loader, game, unstable); err != nil {
 			return nil, err
 		}
-		roots := slices.Concat(slices.Collect(maps.Values(in.Latest)), slices.Collect(maps.Values(installed)))
+		roots := slices.Concat(slices.Collect(maps.Values(in.Latest)), slices.Collect(maps.Values(installed)), picked)
 		if in.Deps, err = c.Needs(ctx, roots, func(p string) bool { return have[p] }, m.Loader, game, unstable); err != nil {
 			return nil, err
 		}
@@ -330,8 +333,8 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 	}
 	names := map[string]string{}
 	for id, p := range found {
-		if p.Title != "" {
-			names[id] = p.Title
+		if title := mods.Clean(p.Title, mods.MaxTitle); title != "" {
+			names[id] = title
 		}
 	}
 	for i := range ins {

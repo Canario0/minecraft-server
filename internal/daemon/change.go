@@ -117,7 +117,7 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable bool)
 		if kind == opUpgrade {
 			modsUnstable = unstable
 		}
-		ins, err := d.modInputs(ctx, m, jars, []string{job.to}, modsUnstable)
+		ins, err := d.modInputs(ctx, m, jars, []string{job.to}, modsUnstable, nil)
 		if err != nil {
 			return job, plan, nil, err
 		}
@@ -667,6 +667,9 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 			return installed, err
 		}
 	}
+	if err := d.unreadableNew(job, news); err != nil {
+		return installed, err
+	}
 	if r := job.release; r != nil {
 		l, err := d.o.loaders.Get(r.Loader)
 		if err == nil {
@@ -693,6 +696,21 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 		return installed, cannotUse(work, err)
 	}
 	return installed, nil
+}
+
+// unreadableNew fails if a jar of a mods change that is new to the server cannot be read
+// whole: what it hides may stop the server.
+func (d *daemon) unreadableNew(job changeJob, news string) error {
+	if job.kind != opMods {
+		return nil
+	}
+	said := d.downloaded(news)
+	for _, u := range job.mods.Updates {
+		if (u.Added || u.Jar == "") && said[u.To.SHA512].Partial {
+			return api.Fail(http.StatusConflict, "mods.unreadable_new", u.Name)
+		}
+	}
+	return nil
 }
 
 // present is p without what it does to jars that are gone since it was made, which

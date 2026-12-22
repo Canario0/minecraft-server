@@ -1066,7 +1066,7 @@ func TestApplyModsRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := []string{"apply m-1 p true nil [{Action:disable Project: File:a.jar SHA512:f0 Name:}] by " + me(t), "apply by " + me(t),
+	want := []string{"apply m-1 p true nil [{Action:disable Project: File:a.jar SHA512:f0 Name: Version:}] by " + me(t), "apply by " + me(t),
 		"apply  p false false [] by " + me(t), "apply by " + me(t)}
 	if got := b.seen(); !slices.Equal(got, want) || len(steps) != 2 {
 		t.Errorf("calls %q, want %q, steps %q", got, want, steps)

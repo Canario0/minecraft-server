@@ -27,7 +27,7 @@ const (
 
 // Sizes of the texts of Modrinth that are shown, in bytes.
 const (
-	maxTitle       = 64
+	MaxTitle       = 64
 	maxDescription = 200
 )
 
@@ -75,8 +75,8 @@ type wireHit struct {
 
 // hit is w as a Hit; false if it is not whole or is for the client only.
 func (w wireHit) hit() (Hit, bool) {
-	h := Hit{ID: id(w.ID), Title: Clean(w.Title, maxTitle), Description: Clean(w.Description, maxDescription),
-		Author: Clean(w.Author, maxTitle), Downloads: max(w.Downloads, 0)}
+	h := Hit{ID: id(w.ID), Title: Clean(w.Title, MaxTitle), Description: Clean(w.Description, maxDescription),
+		Author: Clean(w.Author, MaxTitle), Downloads: max(w.Downloads, 0)}
 	if ValidName(w.Slug) {
 		h.Slug = w.Slug
 	}

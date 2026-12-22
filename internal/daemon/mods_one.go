@@ -43,7 +43,7 @@ func (d *daemon) CheckMod(ctx context.Context, user, file string) (api.ModCheck,
 		return api.ModCheck{}, err
 	}
 	d.log.Printf("%s looks for an update of %s", user, logs.Sanitize(j.File))
-	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable)
+	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable, nil)
 	if err != nil {
 		d.log.Printf("cannot look for an update of %s: %s", logs.Sanitize(j.File), logs.Sanitize(english(err)))
 		return api.ModCheck{}, err

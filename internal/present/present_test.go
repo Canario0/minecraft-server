@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -119,5 +120,29 @@ func TestModLineOfADisabledUpdate(t *testing.T) {
 		if got := ModLine(i18n.New(tt.lang), m); got != tt.want {
 			t.Errorf("%s %s: %q", tt.lang, tt.file, got)
 		}
+	}
+}
+
+// A plan that goes back to an older version warns of it, and a mod added says so.
+func TestModsPlanLinesDowngrade(t *testing.T) {
+	for _, lang := range []string{"en", "es"} {
+		p := i18n.New(lang)
+		plan := api.ModsPlan{Downgrade: true, Updates: []state.ModUpdate{
+			{Project: "AaAa", Name: "Alpha", To: "3.0", Added: true},
+			{Project: "BbBb", Name: "Beta", To: "1.0", Dependency: true},
+		}}
+		lines, warnings := ModsPlanLines(p, plan)
+		if want := []string{p.T("cli.mods_added", "Alpha", "3.0"), p.T("cli.update_dependency", "Beta")}; strings.Join(lines, "|") != strings.Join(want, "|") {
+			t.Errorf("%s lines %q", lang, lines)
+		}
+		if len(warnings) != 1 || warnings[0] != p.T("mods.downgrade") {
+			t.Errorf("%s warnings %q", lang, warnings)
+		}
+	}
+	if got := i18n.New("es").T("mods.downgrade"); got != "Bajar de versión puede romper lo que el mod guardó en el mundo" {
+		t.Errorf("es %q", got)
+	}
+	if got := i18n.New("es").T("cli.mods_added", "A", "1"); got != "añadir A 1" {
+		t.Errorf("es %q", got)
 	}
 }

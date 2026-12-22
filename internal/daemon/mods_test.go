@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -334,9 +335,9 @@ func TestChangeOfANameThatIsNotText(t *testing.T) {
 	must(t, err)
 	var listed []api.Mod
 	must(t, json.Unmarshal(data, &listed))
-	_, err = asked([]state.ModChange{{Action: "disable", File: listed[0].File, SHA512: "x"}}, jars, nil)
+	_, err = asked([]state.ModChange{{Action: "disable", File: listed[0].File, SHA512: "x"}}, jars, nil, nil)
 	wantKey(t, err, "mods.bad_name")
-	if got, err := asked([]state.ModChange{{Action: "disable", File: listed[1].File, SHA512: "y"}}, jars, nil); err != nil || len(got) != 1 {
+	if got, err := asked([]state.ModChange{{Action: "disable", File: listed[1].File, SHA512: "y"}}, jars, nil, nil); err != nil || len(got) != 1 {
 		t.Errorf("%+v, %v", got, err)
 	}
 }
@@ -653,5 +654,64 @@ func TestModsPlanOfTwoMarksOnOneMod(t *testing.T) {
 		if got := slices.Contains(problemKeys(p.Problems), "mods.two_changes"); got != tt.problem {
 			t.Errorf("%v: problems %s", tt.marks, jsonText(p.Problems))
 		}
+	}
+}
+
+var (
+	alpha1 = modVersion("AlPh0001", "AlPhAprj", "Alpha", "1.0.0", 0, "26.3")
+	alpha3 = func() modrinthtest.Version {
+		v := modVersion("AlPh0003", "AlPhAprj", "Alpha", "3.0.0", 2, "26.3")
+		v.Deps = []mods.Dep{{Project: "BeTtYprj", Required: true}}
+		return v
+	}()
+	betty1 = modVersion("BeTt0001", "BeTtYprj", "Betty", "1.0.0", 0, "26.3")
+)
+
+// addOf is the change that adds v from Modrinth.
+func addOf(v modrinthtest.Version) state.ModChange {
+	return state.ModChange{Action: string(mods.ActionAdd), Project: v.Project, Version: v.ID}
+}
+
+func TestPlanAddUnknownVersion(t *testing.T) {
+	t.Parallel()
+	_, r, s := withUpdates(t, lithium1, easyauth1, alpha1, alpha3, betty1, lithium2)
+	r.asked = []state.ModChange{{Action: string(mods.ActionAdd), Project: alpha1.Project, Version: lithium2.ID}}
+	p := r.modsPlan()
+	if len(p.Stale) != 1 || p.Stale[0].Why != string(mods.NoVersion) || len(p.Problems) == 0 || len(p.Updates) != 0 {
+		t.Errorf("plan %s", jsonText(p))
+	}
+	if slices.ContainsFunc(s.Hits(), func(h string) bool { return strings.HasSuffix(h, ".jar") }) {
+		t.Errorf("downloaded %q", s.Hits())
+	}
+}
+
+func TestPlanAddOffline(t *testing.T) {
+	t.Parallel()
+	_, r, s := withUpdates(t, lithium1, easyauth1, alpha3, betty1)
+	r.mark(mods.ActionDisable, "lithium.jar")
+	r.asked = append(r.asked, addOf(alpha3))
+	s.Fail(503)
+	_, err := r.ModsPlan(t.Context(), r.asked)
+	var e *api.Error
+	msgs := api.Messages(err)
+	if !errors.As(err, &e) || e.Code != 502 || len(msgs) == 0 || msgs[len(msgs)-1].Key != "mods.need_modrinth" {
+		t.Errorf("%v %+v", err, msgs)
+	}
+}
+
+func TestPlanAddNeedsAProjectAndAVersion(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withUpdates(t, lithium1, easyauth1)
+	for _, c := range []state.ModChange{
+		{Action: "add", Project: "../x", Version: "AlPh0003"},
+		{Action: "add", Project: "AlPhAprj"},
+	} {
+		_, err := r.ModsPlan(t.Context(), []state.ModChange{c})
+		wantKey(t, err, "mods.bad_add")
+	}
+	_, err := r.ModsPlan(t.Context(), []state.ModChange{{Action: "add", File: "x.jar", SHA512: strings.Repeat("a", 128)}})
+	var e *api.Error
+	if wantKey(t, err, "mods.upload_gone"); !errors.As(err, &e) || e.Code != 404 {
+		t.Errorf("%v", err)
 	}
 }

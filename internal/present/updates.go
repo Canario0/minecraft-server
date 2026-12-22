@@ -74,6 +74,8 @@ func modStep(p *i18n.Printer, m state.ModUpdate) string {
 		name = m.File
 	}
 	switch {
+	case m.Added:
+		return p.T("cli.mods_added", name, m.To)
 	case m.Dependency:
 		return p.T("cli.update_dependency", name)
 	case m.Reenable:

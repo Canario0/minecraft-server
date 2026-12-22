@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha512"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1353,4 +1356,98 @@ func TestUpdateDisabledModFromTheList(t *testing.T) {
 			t.Errorf("by change %v: by change %q", byChange, got)
 		}
 	}
+}
+
+// count is how many of ps are the step key.
+func count(ps []api.Progress, key string) (n int) {
+	for _, p := range ps {
+		if p.Step.Key == key {
+			n++
+		}
+	}
+	return n
+}
+
+func TestApplyAddWithDependency(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, alpha1, alpha3, betty1)
+	m.o.findJava = onlyJava25
+	r := m.runningServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	r.asked = []state.ModChange{addOf(alpha3)}
+	plan := r.modsPlan()
+	if len(plan.Updates) != 2 || !plan.Updates[0].Added || plan.Updates[0].Name != "Alpha" || !plan.Updates[1].Dependency || plan.Downgrade {
+		t.Fatalf("plan %s", jsonText(plan))
+	}
+	ps, err := r.applyMods(api.ApplyModsRequest{Now: true})
+	must(t, err)
+	view := m.modsView()
+	for _, v := range []modrinthtest.Version{alpha3, betty1} {
+		if got, want := sha512.Sum512([]byte(view[v.ID+".jar"])), sha512.Sum512(v.Jar); got != want {
+			t.Errorf("%s is not there: %q", v.ID, slices.Sorted(maps.Keys(view)))
+		}
+	}
+	if count(ps, "update.stopping") != 1 || count(ps, "update.starting") != 1 || r.status().Phase != "running" {
+		t.Errorf("progress %s", steps(ps))
+	}
+	if got := r.backups().Page.Items; len(got) != 1 || got[0].Kind != backup.BeforeChange {
+		t.Errorf("backups %+v", got)
+	}
+}
+
+func TestApplyUpdateToOlder(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium2)
+	r := m.stoppedServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium2.Jar})
+	r.mark(mods.ActionUpdate, "lithium.jar")
+	r.asked[0].Project, r.asked[0].Version = lithium1.Project, lithium1.ID
+	if plan := r.modsPlan(); !plan.Downgrade || len(plan.Updates) != 1 || !plan.Updates[0].Older || len(plan.Problems) != 0 {
+		t.Fatalf("plan %s", jsonText(plan))
+	}
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	if got := m.mods(); !slices.Equal(got, []string{"LiTh0001.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+}
+
+// partialJar is a mod with more jars inside than are read.
+func partialJar() []byte {
+	files, list := map[string][]byte{}, []map[string]string{}
+	for i := range 400 {
+		name := fmt.Sprintf("META-INF/jars/in%d.jar", i)
+		files[name] = modrinthtest.FabricJar(fmt.Sprintf("in%d", i), "1")
+		list = append(list, map[string]string{"file": name})
+	}
+	data, err := json.Marshal(map[string]any{"schemaVersion": 1, "id": "huge", "version": "1", "jars": list})
+	if err != nil {
+		panic(err)
+	}
+	files["fabric.mod.json"] = data
+	return modrinthtest.Zip(files)
+}
+
+func TestAddRefusesPartialJar(t *testing.T) {
+	t.Parallel()
+	huge := modVersion("HuGe0001", "HuGeProj", "Huge", "1.0.0", 0, "26.3")
+	huge.Jar = partialJar()
+	m := newMachine(t)
+	m.modrinth(lithium1, huge)
+	m.o.findJava = onlyJava25
+	r := m.runningServer()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	before := m.modsView()
+	r.asked = []state.ModChange{addOf(huge)}
+	ps, err := r.applyMods(api.ApplyModsRequest{Now: true})
+	wantKey(t, err, "mods.unreadable_new")
+	if msgs := api.Messages(err); len(msgs) == 0 || !slices.Contains(msgs[0].Args, "Huge") {
+		t.Errorf("%+v", msgs)
+	}
+	if count(ps, "update.stopping") != 0 || r.status().Phase != "running" {
+		t.Errorf("progress %s, phase %s", steps(ps), r.status().Phase)
+	}
+	sameView(t, m.modsView(), before)
 }
