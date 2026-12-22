@@ -18,11 +18,14 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/handoff"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/paths"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
@@ -42,17 +45,20 @@ const (
 	leastToSave = 5 * time.Minute
 )
 
-// loaders is what setup needs from a loader.Client.
+// loaders is what setup and the updates need from a loader.Client.
 type loaders interface {
 	Names() []string
 	Get(name string) (loader.Loader, error)
 	Install(ctx context.Context, dir string, l loader.Loader, r loader.Release, progress func(string)) (instance.Manifest, error)
+	LoaderUpdate(ctx context.Context, l loader.Loader, m instance.Manifest) (loader.Release, bool, error)
+	ResolveChange(ctx context.Context, l loader.Loader, m instance.Manifest, game string, ch loader.Channel, down bool) (loader.Release, error)
 }
 
 // options are what Run chooses and the tests change.
 type options struct {
 	uid          int
 	loaders      loaders
+	modrinth     modrinth
 	stderr       *os.File // for the log and for what the JVM says
 	now          func() time.Time
 	poll         time.Duration // between looks at the server while waiting for it
@@ -102,6 +108,7 @@ type testHooks struct {
 	cut          func(step string) bool                                                    // true at a step of a restore or a deletion ends it there, as if the service had died
 	startTimeout time.Duration                                                             // replaces the supervisor's
 	looked       func()                                                                    // after each look of the schedule
+	idleWait     time.Duration                                                             // replaces idleWait
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -110,10 +117,11 @@ type testHooks struct {
 func Run(p paths.Paths, version string) error {
 	signals := handoff.Watch() // before anything else
 	in, files, err := handoff.Inherited()
+	logger := newLog(os.Stderr)
 	loaders := loader.NewClient(version)
-	loaders.Logf = newLog(os.Stderr).Printf
+	loaders.Logf = logger.Printf
 	o := options{
-		uid: os.Getuid(), loaders: loaders, stderr: os.Stderr, now: time.Now,
+		uid: os.Getuid(), loaders: loaders, modrinth: modrinthClient(version, logger), stderr: os.Stderr, now: time.Now,
 		poll: 100 * time.Millisecond, quiet: 300 * time.Millisecond, maxReply: 3 * time.Second,
 		account:   serviceAccount(os.Getuid(), os.Getpid(), os.Getenv("SYSTEMD_EXEC_PID"), lookupUID),
 		scanEvery: time.Hour, recheck: 10 * time.Second,
@@ -123,10 +131,28 @@ func Run(p paths.Paths, version string) error {
 		saveWait: saveWait, backupsEvery: 30 * time.Second,
 		tick: time.Minute, backupWarnings: []time.Duration{5 * time.Minute, time.Minute, 10 * time.Second},
 	}
+	if n, err := strconv.ParseUint(fixedFreeMemory, 10, 64); err == nil {
+		o.freeMemory = func() (uint64, bool) { return n, true }
+	}
 	if in != nil {
 		return takeOver(signals.Context(), p, version, o, in, files, err)
 	}
 	return run(signals.Context(), p, version, o)
+}
+
+// modrinthClient asks the Modrinth of MCSCTL_MODRINTH, if it is set and can be used,
+// or else the real one.
+func modrinthClient(version string, logger *log.Logger) *mods.Client {
+	c := mods.NewClient(version)
+	if other := os.Getenv("MCSCTL_MODRINTH"); other != "" {
+		if err := fetch.CheckURL(other); err != nil {
+			logger.Printf("MCSCTL_MODRINTH is not used: %s", logs.Sanitize(english(err)))
+		} else {
+			c.API = other
+			logger.Printf("Modrinth is asked at %s", logs.Sanitize(other))
+		}
+	}
+	return c
 }
 
 func run(ctx context.Context, p paths.Paths, version string, o options) error {
@@ -191,12 +217,16 @@ type daemon struct {
 
 	storeMu   sync.Mutex // changes to the backups; not held while one is made
 	restoreMu sync.Mutex // what a restore leaves, and its removal once Minecraft runs
+	changeMu  sync.Mutex // the end of a confirmed change
 	seenMu    sync.Mutex
 	seen      atomic.Pointer[backupsSeen]
 	lookAgain chan struct{}
 	cleaned   chan struct{} // closed once no leftover of a backup can be taken for one being written
 	// backupWait is when an automatic backup may be tried again, when the state could not be saved.
 	backupWait atomic.Pointer[time.Time]
+
+	checkMu   sync.Mutex    // one look for updates at a time
+	forgotten atomic.Uint64 // how many times what was found has been forgotten
 }
 
 func statePath(p paths.Paths) string { return filepath.Join(p.StateDir, "state.json") }
@@ -225,6 +255,7 @@ func open(p paths.Paths, version string, o options, in *inherited) (*daemon, err
 	}
 	d := &daemon{o: o, p: p, version: version, log: newLog(o.stderr), ops: newOperations(), stopped: make(chan struct{}), restart: make(chan struct{}, 1),
 		lookAgain: make(chan struct{}, 1), cleaned: make(chan struct{})}
+	d.ops.busy = d.busy
 	if in != nil {
 		return d.openInherited(in)
 	}
@@ -256,8 +287,10 @@ func (d *daemon) openFresh() (*daemon, error) {
 		listener:   func() (*net.UnixListener, error) { return listen(d.p.Socket) },
 		begin: func() {
 			d.finishRestore() // before anything launches Java
+			d.forgetUndoneByHand()
 			d.finishDelete()
 			d.finishSetup() // before anything looks at the server
+			d.finishChange()
 			d.autoStart()
 		},
 		backups: func() { d.watchBackups(true) },
@@ -294,6 +327,7 @@ func (d *daemon) openInherited(in *inherited) (*daemon, error) {
 			if d.sup.Snapshot().Phase == supervisor.Running {
 				d.learnCommands()                   // the one before stopped its generator, if it had one
 				d.background(opRestore, d.restored) // the one before may have been replaced while it removed them
+				d.background("change", d.settleChange)
 			}
 		},
 	}); err != nil {
@@ -330,9 +364,7 @@ func (d *daemon) assemble(s start) (err error) {
 		Dir: p.ServerDir, Command: d.javaCommand, State: d.state, Now: o.now,
 		StopTimeout:  func() time.Duration { return d.settings.current().Server.StopTimeout },
 		RestartDelay: o.restartDelay, JVMErrors: o.stderr, OnChange: d.logChange, Log: d.log, Exited: o.exited,
-	}
-	if o.startTimeout > 0 {
-		options.StartTimeout = func(bool) time.Duration { return o.startTimeout }
+		StartTimeout: d.startTimeout, WorldFrom: d.worldFrom,
 	}
 	// The folders are watched before there is a supervisor, whose changes go to
 	// runChanged: Java can end as soon as it is taken over. A look at the folders that
@@ -359,7 +391,7 @@ func (d *daemon) assemble(s start) (err error) {
 	d.watchOwners()
 	s.backups()
 	if o.tick > 0 {
-		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask()}) })
+		d.background("schedule", func() { d.schedule(d.ops.base, []task{d.backupTask(), d.checkTask(), d.applyTask()}) })
 	}
 	return nil
 }
@@ -371,6 +403,9 @@ func (d *daemon) javaCommand() (string, []string, error) {
 		return "", nil, err
 	}
 	if err := d.unfinishedRestore(); err != nil { // half one world, half another
+		return "", nil, err
+	}
+	if err := d.unfinishedChange(); err != nil {
 		return "", nil, err
 	}
 	m, err := instance.ReadManifest(d.p.ServerDir)

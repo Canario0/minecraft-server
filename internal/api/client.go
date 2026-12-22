@@ -251,6 +251,56 @@ func (c *Client) BackupPlan(ctx context.Context) (BackupPlan, error) {
 	return p, err
 }
 
+// Updates is what the service found the last time that it looked, without looking again.
+func (c *Client) Updates(ctx context.Context) (Updates, error) {
+	var u Updates
+	err := c.call(ctx, http.MethodGet, "/v1/updates", nil, &u)
+	return u, err
+}
+
+// CheckUpdates makes the service look for updates now, and returns what it found.
+func (c *Client) CheckUpdates(ctx context.Context) (Updates, error) {
+	var u Updates
+	err := c.call(ctx, http.MethodPost, "/v1/updates/check", nil, &u)
+	return u, err
+}
+
+// UpdatePlan is what applying the updates would do, with the hotfix if asked and its
+// missing mods turned off if disableMissing.
+func (c *Client) UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (ChangePlan, error) {
+	v := url.Values{}
+	if hotfix {
+		v.Set("hotfix", "1")
+	}
+	if disableMissing {
+		v.Set("disable_missing", "1")
+	}
+	var p ChangePlan
+	err := c.call(ctx, http.MethodGet, "/v1/updates/plan?"+v.Encode(), nil, &p)
+	return p, err
+}
+
+// ApplyUpdates goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) ApplyUpdates(ctx context.Context, r ApplyRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/updates/apply", r, on)
+}
+
+// UpgradePlan is what changing the game to version would do.
+func (c *Client) UpgradePlan(ctx context.Context, version string, unstable bool) (ChangePlan, error) {
+	v := url.Values{"version": {version}}
+	if unstable {
+		v.Set("unstable", "1")
+	}
+	var p ChangePlan
+	err := c.call(ctx, http.MethodGet, "/v1/upgrade/plan?"+v.Encode(), nil, &p)
+	return p, err
+}
+
+// Upgrade goes on in the service if ctx ends. Without room, the *Error may have Free.
+func (c *Client) Upgrade(ctx context.Context, r UpgradeRequest, on func(Progress)) error {
+	return c.progress(ctx, "/v1/upgrade", r, on)
+}
+
 func (c *Client) RestorePlan(ctx context.Context, id string) (RestorePlan, error) {
 	var p RestorePlan
 	err := c.call(ctx, http.MethodGet, "/v1/backups/restore?"+url.Values{"id": {id}}.Encode(), nil, &p)

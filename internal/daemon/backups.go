@@ -217,10 +217,10 @@ func (e *lowSpace) Message() i18n.Message {
 	return i18n.Message{Key: e.key, Args: []string{e.dir, size(e.need), size(e.have), size(e.reserved)}}
 }
 
-// room fails if size bytes and the margin do not fit in dir and leave its disk's reserve
-// free. If store is on that disk, it offers its old backups, never protect, that would make
-// room. The guard looks at the reserve again while writing.
-func (d *daemon) room(dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
+// room fails with key if size bytes and the margin do not fit in dir and leave its disk's
+// reserve free. If store is on that disk, it offers its old backups, never protect, that
+// would make room. The guard looks at the reserve again while writing.
+func (d *daemon) room(key, dir string, size int64, store *backup.Store, protect ...string) (*roomGuard, error) {
 	free, total, err := d.freeSpace(dir)
 	if errors.Is(err, fs.ErrNotExist) { // the default folder, which the first backup makes
 		free, total, err = d.freeSpace(filepath.Dir(dir))
@@ -230,15 +230,11 @@ func (d *daemon) room(dir string, size int64, store *backup.Store, protect ...st
 	}
 	reserve := backup.Reserve(total)
 	need := uint64(max(size, 0)) + backup.Margin + reserve
-	key := "backup.no_space"
-	if dir == d.p.ServerDir {
-		key = "backup.no_space_restore"
-	}
 	if free < need {
 		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
 		if store != nil { // only read: FreeBackups checks the offer again under storeMu
-			ids, freed := store.Freeable(need-free, protect...)
+			ids, freed := store.Freeable(need-free, append(protect, d.changeBackup()...)...)
 			if len(ids) > 0 && freed >= need-free {
 				e.Free = &api.FreeOffer{IDs: ids, Bytes: freed}
 			}
@@ -329,7 +325,7 @@ func (d *daemon) planBackup(ctx context.Context, protect ...string) (backupPlan,
 	if p.size, err = backup.Measure(ctx, p.src); err != nil {
 		return backupPlan{}, err
 	}
-	p.guard, err = d.room(store.Dir, p.size, &store, protect...)
+	p.guard, err = d.room("backup.no_space", store.Dir, p.size, &store, protect...)
 	return p, err
 }
 
@@ -442,12 +438,19 @@ func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
 			d.log.Printf("cannot tell Minecraft to save again: %s", english(err))
 		}
 	})
+	if err := d.sup.Send("save-off"); err != nil {
+		return saveOn, err
+	}
+	return saveOn, d.flush(op.ctx)
+}
+
+// flush has Minecraft write the world to disk, and waits until it says so.
+func (d *daemon) flush(ctx context.Context) error {
+	wait := cmp.Or(d.o.saveWait, saveWait)
 	lines, leave := d.sup.Subscribe()
 	defer leave()
-	for _, line := range []string{"save-off", "save-all flush"} {
-		if err := d.sup.Send(line); err != nil {
-			return saveOn, err
-		}
+	if err := d.sup.Send("save-all flush"); err != nil {
+		return err
 	}
 	timeout := time.NewTimer(wait)
 	defer timeout.Stop()
@@ -455,16 +458,16 @@ func (d *daemon) saveOff(op *operation) (saveOn func(), err error) {
 		select {
 		case line, ok := <-lines:
 			if ok && saved(line) {
-				return saveOn, nil
+				return nil
 			}
 			if !ok {
 				lines = nil
 			}
 		case <-timeout.C:
 			seconds := int((wait + time.Second - 1) / time.Second)
-			return saveOn, api.Fail(http.StatusConflict, "backup.save_timeout", strconv.Itoa(seconds))
-		case <-op.ctx.Done():
-			return saveOn, op.ctx.Err()
+			return api.Fail(http.StatusConflict, "backup.save_timeout", strconv.Itoa(seconds))
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 }
@@ -582,13 +585,25 @@ func (d *daemon) backUp(op *operation, kind backup.Kind, user string, now bool, 
 	if err != nil {
 		return info, err
 	}
-	d.madeBackup(user, info.ID)
+	d.madeBackup(op, user, info.ID)
 	return info, nil
 }
 
-func (d *daemon) madeBackup(user, id string) {
-	d.record(user, opBackup, id)
+func (d *daemon) madeBackup(op *operation, user, id string) {
+	e, took := d.event(d.o.now(), user, opBackup, id), d.ops.took(op)
+	if err := d.state.Update(func(s *state.State) { s.Record(e); timed(s, op, took) }); err != nil {
+		d.log.Printf("cannot save the history: %v", err)
+	}
 	d.prune(id)
+}
+
+// changeBackup is the backup of an unfinished change, if any, which is never removed: it
+// may be the only good one.
+func (d *daemon) changeBackup() []string {
+	if c := d.state.Get().Change; c != nil && c.Backup != "" {
+		return []string{c.Backup}
+	}
+	return nil
 }
 
 // prune is not anybody's action, so it goes only to the log.
@@ -597,6 +612,7 @@ func (d *daemon) prune(protect ...string) {
 	if err != nil {
 		return
 	}
+	protect = append(protect, d.changeBackup()...)
 	c := d.settings.current().Backups
 	d.storeMu.Lock()
 	removed, err := d.store(dir).Prune(c.Keep, protect...)
@@ -681,7 +697,12 @@ func (d *daemon) KeepBackup(user, id string) (backup.Info, error) {
 }
 
 func (d *daemon) DeleteBackup(user, id string) error {
-	err := d.changeStore(func(s backup.Store) error { return backupError(s.Delete(id)) })
+	err := d.changeStore(func(s backup.Store) error {
+		if slices.Contains(d.changeBackup(), id) {
+			return api.Fail(http.StatusConflict, "backup.of_change", id)
+		}
+		return backupError(s.Delete(id))
+	})
 	if err != nil {
 		return err
 	}
@@ -707,7 +728,7 @@ func (d *daemon) FreeBackups(ctx context.Context, user string, ids []string, pro
 			}
 			bytes += uint64(max(info.Size, 0))
 		}
-		offered, _ := s.Freeable(bytes, protect...)
+		offered, _ := s.Freeable(bytes, append(protect, d.changeBackup()...)...)
 		if !slices.Equal(slices.Sorted(slices.Values(offered)), slices.Sorted(slices.Values(ids))) {
 			return api.ErrFreeChanged
 		}

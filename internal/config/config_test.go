@@ -26,10 +26,11 @@ stop_timeout = "60s"
 warn_players = "10s"
 
 [updates]
-mode = "notify"        # notify, auto, off
+auto_mods = false      # by themselves
+auto_hotfix = false
 check_every = "12h"
 window = "04:00-06:00" # local time
-loader = false
+start_timeout = "30m"
 
 [logs]
 keep_days = 14
@@ -62,7 +63,7 @@ func TestLoadFullExample(t *testing.T) {
 	if c.Backups.Keep != 3 || c.Backups.Every != 24*time.Hour || c.Backups.Dir != "/var/lib/mcsctl/backups" {
 		t.Errorf("backups: %+v", c.Backups)
 	}
-	if c.Updates.Mode != "notify" || c.Updates.CheckEvery != 12*time.Hour {
+	if c.Updates != Default().Updates {
 		t.Errorf("updates: %+v", c.Updates)
 	}
 	if c.Logs.KeepDays != 14 || !c.UI.Mouse {
@@ -96,7 +97,6 @@ func TestLoadErrors(t *testing.T) {
 		{"wrong type", "[logs]\nkeep_days = \"x\"\n", "logs.keep_days"},
 		{"syntax", "[backups]\nevery = 24h\n", "line 2"},
 		{"bad memory", "[server]\nmemory = \"lots\"\n", "server.memory"},
-		{"bad mode", "[updates]\nmode = \"sometimes\"\n", "updates.mode"},
 		{"bare number as duration", "[backups]\nevery = 24\n", "backups.every"},
 		{"bad duration", "[server]\nstop_timeout = \"soon\"\n", "server.stop_timeout"},
 		{"bad warning", "[server]\nwarn_players = \"soon\"\n", "server.warn_players"},
@@ -178,7 +178,7 @@ func TestSetKeepsCommentsAndCase(t *testing.T) {
 	}
 	got, _ := os.ReadFile(p)
 	// The formatter may normalise spacing before trailing comments, nothing else.
-	for _, keep := range []string{"# notify, auto, off", "# local time", "# auto, en, es", "# edited by hand", "# end of file", "keep_days = 7", `stop_timeout = "60s"`, `warn_players = "10s"`} {
+	for _, keep := range []string{"# by themselves", "# local time", "# auto, en, es", "# edited by hand", "# end of file", "keep_days = 7", `stop_timeout = "60s"`, `warn_players = "10s"`} {
 		if !strings.Contains(string(got), keep) {
 			t.Fatalf("lost %q:\n%s", keep, got)
 		}
@@ -192,11 +192,11 @@ func TestSetKeepsCommentsAndCase(t *testing.T) {
 func TestSetKeepsTrailingComment(t *testing.T) {
 	p := write(t, fullExample)
 	_, rev, _ := Load(p)
-	if err := set(p, rev, "updates.mode", "auto"); err != nil {
+	if err := set(p, rev, "updates.auto_mods", "true"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(p)
-	if !strings.Contains(string(got), `mode = "auto"`) || !strings.Contains(string(got), "# notify, auto, off") {
+	if !strings.Contains(string(got), `auto_mods = true`) || !strings.Contains(string(got), "# by themselves") {
 		t.Fatalf("unexpected file:\n%s", got)
 	}
 }
@@ -257,7 +257,7 @@ func TestSetRejectsInvalid(t *testing.T) {
 		{"logs.keep_days", "abc"},
 		{"logs.keep_days", "-1"},
 		{"server.memory", "lots"},
-		{"updates.mode", "sometimes"},
+		{"updates.window", "night"},
 		{"ui.mouse", "maybe"},
 		{"backups.every", "soon"},
 		{"logs.nope", "1"},
@@ -293,7 +293,7 @@ func TestCreate(t *testing.T) {
 		t.Error("created file has no comments")
 	}
 	// Only the settings that do something so far; the rest come from Default.
-	for _, table := range []string{"[updates]", "[logs]"} {
+	for _, table := range []string{"[logs]"} {
 		if strings.Contains(string(body), table) {
 			t.Errorf("created file has %s:\n%s", table, body)
 		}
@@ -429,7 +429,7 @@ func TestFutureKeysAreRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"updates.mode", "logs.keep_days"} {
+	for _, key := range []string{"logs.keep_days"} {
 		err := setKnown(p, rev, key, "12h")
 		var pe *ProblemError
 		if !errors.As(err, &pe) || pe.Msg.Key != "config.not_yet" || pe.Msg.Args[0] != key {
@@ -555,7 +555,7 @@ func TestPrepare(t *testing.T) {
 	if err != nil || c.Server.Memory != "4G" || c.UI.Mouse {
 		t.Fatalf("%+v %v\n%s", c, err, w.Data)
 	}
-	if _, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "updates.mode": "auto"}); err == nil {
+	if _, err := Prepare(p, rev, map[string]string{"server.memory": "4G", "logs.keep_days": "7"}); err == nil {
 		t.Error("a setting that cannot be changed yet")
 	}
 	if _, err := Prepare(p, "old", map[string]string{"server.memory": "4G"}); !errors.Is(err, ErrChanged) {
@@ -624,4 +624,85 @@ func setKnown(path string, base Revision, key, value string) error {
 		return err
 	}
 	return fsutil.WriteAtomic(path, w.Data, w.Mode)
+}
+
+func TestUpdatesDefaults(t *testing.T) {
+	u := Default().Updates
+	if u.AutoMods || u.AutoHotfix || u.CheckEvery != 12*time.Hour || u.Window != "04:00-06:00" || u.StartTimeout != 30*time.Minute {
+		t.Errorf("%+v", u)
+	}
+	text := render(Default())
+	c, _, err := parse([]byte(text))
+	if err != nil || c != Default() {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if !strings.Contains(text, "[updates]") {
+		t.Fatalf("no [updates]:\n%s", text)
+	}
+	lines := strings.Split(text[strings.Index(text, "[updates]"):], "\n")
+	keys := 0
+	for i, line := range lines[1:] {
+		if line == "" {
+			break
+		}
+		if strings.HasPrefix(line, "#") {
+			if strings.HasPrefix(lines[i+2], "#") {
+				t.Errorf("a comment of more than one line: %q", line)
+			}
+			continue
+		}
+		keys++
+		if !strings.HasPrefix(lines[i], "#") {
+			t.Errorf("no comment above %q", line)
+		}
+	}
+	if keys != 5 {
+		t.Errorf("%d keys in:\n%s", keys, text)
+	}
+}
+
+func TestUpdatesLimits(t *testing.T) {
+	for _, tt := range []struct{ key, value, problem string }{
+		{"updates.check_every", "30m", "config.too_short"},
+		{"updates.check_every", "0s", ""},
+		{"updates.check_every", "1h", ""},
+		{"updates.start_timeout", "30s", "config.too_short"},
+		{"updates.start_timeout", "0s", "config.too_short"},
+		{"updates.start_timeout", "25h", "config.too_long"},
+		{"updates.start_timeout", "1m", ""},
+		{"updates.start_timeout", "24h", ""},
+	} {
+		_, _, err := parse([]byte("[updates]\n" + tt.key[len("updates."):] + " = \"" + tt.value + "\"\n"))
+		var pe *ProblemError
+		switch {
+		case tt.problem == "" && err != nil:
+			t.Errorf("%s=%s: %v", tt.key, tt.value, err)
+		case tt.problem != "" && (!errors.As(err, &pe) || pe.Msg.Key != tt.problem || pe.Msg.Args[0] != tt.key):
+			t.Errorf("%s=%s: %v", tt.key, tt.value, err)
+		}
+	}
+	_, _, err := parse([]byte("[updates]\ncheck_every = \"30m\"\n"))
+	var pe *ProblemError
+	if !errors.As(err, &pe) || pe.Msg.Args[1] != "1h" {
+		t.Errorf("%v", err)
+	}
+	_, _, err = parse([]byte("[updates]\nstart_timeout = \"30s\"\n"))
+	if !errors.As(err, &pe) || pe.Msg.Args[1] != "1m" {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestOldUpdatesKeysStillLoad(t *testing.T) {
+	c, ignored, err := parse([]byte("[updates]\nmode = \"auto\"\nloader = true\n"))
+	if err != nil || c.Updates != Default().Updates {
+		t.Fatalf("%+v %v", c.Updates, err)
+	}
+	if !slices.Equal(ignored, []string{"updates.loader", "updates.mode"}) {
+		t.Errorf("ignored %v", ignored)
+	}
+	for _, k := range ignored {
+		if Retired[k] != "updates.auto_mods" {
+			t.Errorf("%s: %q", k, Retired[k])
+		}
+	}
 }

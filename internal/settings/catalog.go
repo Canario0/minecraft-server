@@ -40,6 +40,7 @@ const maxText = 120
 const (
 	Server      = "server"      // what mcsctl does with Minecraft
 	Backups     = "backups"     // copies of the world and the settings
+	Updates     = "updates"     // of the game, the loader and the mods
 	Minecraft   = "minecraft"   // what the game does with its players
 	Performance = "performance" // what costs the machine work
 	Interface   = "interface"   // how mcsctl looks
@@ -55,6 +56,7 @@ type Item struct {
 	Max     int      // for Int
 	Restart bool     // Minecraft only takes it when it starts
 	Label   string   // i18n key of its name
+	Help    string   // i18n key of what it does, if its name is not enough
 	// Default is what Minecraft uses when server.properties does not have it, as
 	// before its first start.
 	Default string
@@ -72,6 +74,12 @@ var Catalog = []Item{
 	{Key: "backups.keep", File: Config, Group: Backups, Kind: Int, Min: 1, Max: config.KeepMax},
 	{Key: "backups.warn_players", File: Config, Group: Backups, Kind: Duration},
 	{Key: "backups.stop_server", File: Config, Group: Backups, Kind: Bool},
+
+	{Key: "updates.auto_mods", File: Config, Group: Updates, Kind: Bool},
+	{Key: "updates.auto_hotfix", File: Config, Group: Updates, Kind: Bool},
+	{Key: "updates.check_every", File: Config, Group: Updates, Kind: Duration},
+	{Key: "updates.window", File: Config, Group: Updates, Kind: Text},
+	{Key: "updates.start_timeout", File: Config, Group: Updates, Kind: Duration, Help: "settings.help.updates.start_timeout"},
 
 	{Key: "max-players", File: Properties, Group: Minecraft, Kind: Int, Min: 1, Max: 1000, Restart: true, Default: "20"},
 	// Turning it on also turns on enforce-whitelist, unless the person has asked for it otherwise: see instance.Companions.

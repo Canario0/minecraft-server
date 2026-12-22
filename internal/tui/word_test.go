@@ -415,6 +415,16 @@ func TestNewEntriesOfTheHistory(t *testing.T) {
 		"luis restored the backup 20261216-090000-ABCDE", "eva cancelled the deletion")
 }
 
+func TestAutomaticUpdateInTheHistory(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	s.st.History = []state.Event{event(time.Minute, "", "update", "20261216-101500-ABCDE"), event(2*time.Minute, "ana", "update", "20261216-091500-ABCDE"),
+		event(3*time.Minute, "", "restore", "20261216-081500-ABCDE")}
+	r := newRig(t, s, "en", 140, 40)
+	r.shows("the server was updated by itself, after the backup 20261216-101500-ABCDE", "ana updated the server, after the backup 20261216-091500-ABCDE",
+		"an automatic update failed; restored the backup 20261216-081500-ABCDE")
+}
+
 func TestNewErrorsAreWorded(t *testing.T) {
 	t.Parallel()
 	for key, want := range map[string]string{
@@ -489,6 +499,27 @@ func TestBusyRestoreAndDeleteAreSaid(t *testing.T) {
 			t.Errorf("%s: the menu says nothing", name)
 		}
 	}
+}
+
+// Whoever finds the server busy sees when the operation should end, in the TUI's own time zone.
+func TestBusySaysWhenItShouldEnd(t *testing.T) {
+	t.Parallel()
+	ends := time.Now().Add(4*time.Minute + 30*time.Second)
+	clock := ends.Local().Format("15:04 MST")
+	for _, name := range []string{"restore", "update", "backup"} {
+		s := newService()
+		typical(s)
+		s.st.Operation = &api.Operation{ID: "x", Name: name, Since: time.Now(), Ends: ends}
+		r := newRig(t, s, "en", 100, 24)
+		r.until("a status", r.m.online)
+		r.keys("ctrl+s")
+		r.shows("should end around " + clock + " (in about 5 minutes)")
+	}
+	s := newService()
+	typical(s)
+	s.st.Operation = &api.Operation{ID: "x", Name: "restore", Since: time.Now(), Ends: ends}
+	r := inBackups(t, s, "es", 100, 24)
+	r.shows("debería acabar hacia las " + clock)
 }
 
 // The restore pop-up fits 40x10 whatever the day of the backup says: the hour, "yesterday" or a date.

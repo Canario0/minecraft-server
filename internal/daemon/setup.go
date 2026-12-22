@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,8 +25,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
-
-var playerName = regexp.MustCompile(`^[A-Za-z0-9_]{3,16}$`)
 
 // versionsKept is how long a list of versions is kept: a setup asks for it on
 // every screen, and Paper's takes a request for each game version.
@@ -267,7 +264,7 @@ func validate(r api.SetupRequest, loaders []string) error {
 	}
 	check(r.BackupsEvery == "" || validSetting("backups.every", r.BackupsEvery, memory), "setup.backups_every", r.BackupsEvery)
 	check(r.BackupsKeep == nil || validSetting("backups.keep", strconv.Itoa(*r.BackupsKeep), memory), "setup.backups_keep", strconv.Itoa(config.KeepMax))
-	check(r.Recover || r.Admin == "" || playerName.MatchString(r.Admin), "setup.admin", r.Admin)
+	check(r.Recover || r.Admin == "" || instance.ValidPlayerName(r.Admin), "setup.admin", r.Admin)
 	if msgs != nil {
 		return &api.Error{Code: http.StatusBadRequest, Msgs: msgs}
 	}
@@ -449,8 +446,9 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory,
 		BackupsEvery: r.BackupsEvery, BackupsKeep: r.BackupsKeep,
 	}
-	if err := d.savePendingSetup(choices); err != nil {
-		return err
+	// What was found for any server before is not of this one.
+	if err := d.syncedLater(d.forgetUpdates(func(s *state.State) { s.PendingSetup = choices }), "the pending setup"); err != nil {
+		return cannotUse(statePath(d.p), err)
 	}
 	_, err = d.o.loaders.Install(op.ctx, d.p.ServerDir, l, release, func(key string) { step(key) })
 	if err != nil {

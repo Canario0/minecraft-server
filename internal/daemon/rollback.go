@@ -1,0 +1,203 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+// The phases of a change that failed.
+const (
+	changeRestoring = "restoring"
+	changeStuck     = "stuck"
+)
+
+const (
+	tailLines = 10  // of the log, to explain a failed start
+	tailWidth = 300 // bytes of each
+)
+
+// rollback puts back the backup of c, a change that failed with why once its files were
+// replaced, without a backup before nor a typed version. If it cannot, c is stuck
+// and the status says what to do by hand.
+func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(api.Progress)) (api.Progress, error) {
+	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
+	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
+	if err != nil && op.ctx.Err() == nil {
+		err = api.Fail(http.StatusConflict, "update.not_stopped", i18n.Embed(api.Messages(err)...))
+	}
+	if tail := d.logTail(op.ctx, c, tailLines); len(tail) > 0 { // once Java has said all
+		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
+	}
+	if err == nil {
+		c.Phase = changeRestoring
+		err = d.forgetUpdates(func(s *state.State) { // found for the files that failed
+			s.Change = &c
+			if !errors.Is(why, errChangeCut) { // a cut is no failure
+				s.Updates.NoteFailed(c.Combination)
+			}
+		})
+		if err != nil {
+			err = cannotUse(statePath(d.p), err)
+		}
+	}
+	var job restoreJob
+	if err == nil {
+		job, err = d.backupToPutBack(op.ctx, c.Backup)
+	}
+	if err == nil {
+		_, err = d.putBack(op, job, state.Restore{Backup: c.Backup, User: c.User, At: d.o.now()}, emit)
+	}
+	if errors.Is(err, errCut) || op.ctx.Err() != nil { // the service ends: it goes on at its next start
+		return api.Progress{}, err
+	}
+	msgs := []i18n.Message{failed}
+	if err != nil && d.state.Get().Change != nil { // not placed
+		c.Phase, c.Reason = changeStuck, api.Messages(err)
+		if e := d.saveChange(&c); e != nil {
+			d.log.Printf("cannot note that the %s is stuck: %s", c.Kind, english(e))
+		}
+		d.log.Printf("cannot put back the backup %s after the %s failed: %s", c.Backup, c.Kind, english(err))
+		msgs = append(msgs, d.stuck(c))
+	} else { // placed, and maybe it did not start
+		msgs = append(msgs, i18n.Message{Key: "update.put_back", Args: []string{c.Backup}})
+		msgs = append(msgs, api.Messages(err)...)
+	}
+	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
+}
+
+// endRun stops Java of the run launched at started, or kills it if it does not stop in
+// time: its files are about to be replaced, so nothing of it is worth saving.
+func (d *daemon) endRun(ctx context.Context, started time.Time) error {
+	err := d.sup.Halt(ctx)
+	if !errors.Is(err, supervisor.ErrStopTimeout) {
+		return err
+	}
+	_, err = d.sup.KillIf(func(snap supervisor.Snapshot) (bool, error) {
+		if !snap.Started.Equal(started) {
+			return false, api.Fail(http.StatusConflict, "daemon.other_run")
+		}
+		return true, nil // part of this halt
+	}, nil)
+	if errors.Is(err, supervisor.ErrNotRunning) { // it ended meanwhile
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return d.sup.Halt(ctx) // waits for its end, once
+}
+
+// backupToPutBack is the backup id, read whole, ready to be put back on the server disk.
+// Its folder is trusted as for a restore.
+func (d *daemon) backupToPutBack(ctx context.Context, id string) (restoreJob, error) {
+	dir, folder := d.backupFolder(false)
+	if err := d.trustedFolder(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return restoreJob{}, err
+	}
+	job := restoreJob{store: d.store(dir), server: true}
+	var err error
+	if job.info, err = job.store.Get(id); err != nil {
+		if folder != nil {
+			return job, folder
+		}
+		return job, backupError(err)
+	}
+	v, err := backup.Check(ctx, job.store.Path(id), job.info)
+	if err != nil {
+		return job, unrestorable(err)
+	}
+	job.content = v.Content
+	job.guard, err = d.room("backup.no_space_restore", d.p.ServerDir, job.content, nil)
+	return job, err
+}
+
+// logTail is the last n lines of the latest.log that the start of c wrote, made safe to
+// show; none if Java did not write one, or it cannot be read.
+func (d *daemon) logTail(ctx context.Context, c state.Change, n int) []string {
+	if c.Phase != changeStarting || logMark(d.p.ServerDir) == c.Log { // zero: there was none, and is none
+		return nil
+	}
+	p, err := logs.Before(ctx, d.p.ServerDir, nil, n)
+	if err != nil {
+		return nil
+	}
+	var lines []string
+	for _, l := range p.Lines {
+		if l.At.File != "latest.log" { // of an older run
+			continue
+		}
+		lines = append(lines, i18n.Clip(logs.Sanitize(l.Text), tailWidth))
+	}
+	return lines
+}
+
+// stuck says how to put back by hand the backup of c, a change that could not be undone:
+// with a restore, or else extracted into a new folder, never over the server.
+func (d *daemon) stuck(c state.Change) i18n.Message {
+	dir, _ := d.backupFolder(false)
+	server := filepath.Clean(d.p.ServerDir)
+	return i18n.Message{Key: "update.stuck", Args: []string{
+		c.Backup, i18n.Embed(c.Reason...), shellQuote(d.store(dir).Path(c.Backup)), shellQuote(server + "-" + c.Backup),
+		shellQuote(server), shellQuote(server + "-failed-" + c.Backup), serviceUser, backup.ArchiveManifest,
+	}}
+}
+
+// changeWarnings say what to do with a change that is stuck, or unnoted.
+func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool) []i18n.Message {
+	if c := saved.Change; c != nil && c.Phase == changeStuck {
+		return []i18n.Message{d.stuck(*c)}
+	}
+	if unnoted(saved, phase, idle) != nil {
+		return []i18n.Message{{Key: "update.not_noted", Args: []string{statePath(d.p)}}}
+	}
+	return nil
+}
+
+// unfinishedChange refuses to launch Java on a server that a failed change left.
+func (d *daemon) unfinishedChange() error {
+	if c := d.state.Get().Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring) {
+		return api.Fail(http.StatusConflict, "update.unfinished")
+	}
+	return nil
+}
+
+// forgetUndoneByHand forgets, touching no file, a stuck change that the manual steps
+// undid: its work is gone from the server folder, and the server is the game of its
+// backup. Anything else stays stuck.
+func (d *daemon) forgetUndoneByHand() {
+	c := d.state.Get().Change
+	if c == nil || c.Phase != changeStuck {
+		return
+	}
+	if _, err := os.Lstat(d.changeWork(c.ID)); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	m, err := instance.ReadManifest(d.p.ServerDir)
+	if err != nil {
+		return
+	}
+	dir, _ := d.backupFolder(false)
+	info, err := d.store(dir).Get(c.Backup)
+	if err != nil || m.Loader != info.Loader || m.GameVersion != info.GameVersion || m.LoaderVersion != info.LoaderVersion {
+		return
+	}
+	if err := d.state.Update(func(s *state.State) { s.Change = nil }); err != nil {
+		d.log.Printf("cannot forget the stuck change %s: %v", c.ID, err)
+		return
+	}
+	d.log.Printf("the stuck change %s was undone by hand; starting", c.ID)
+}

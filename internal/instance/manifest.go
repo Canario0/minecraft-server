@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Canario0/minecraft-server/internal/checksum"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
@@ -32,8 +33,6 @@ type Manifest struct {
 
 var (
 	versionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]*$`)
-	sha256Re  = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	sha1Re    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	// A Paper build is a number that Paper's API counts up.
 	buildRe = regexp.MustCompile(`^[1-9][0-9]{0,8}$`)
 )
@@ -95,8 +94,8 @@ func (m Manifest) validate(path string) error {
 		{"loader_version", fabric && m.LoaderVersion != "" || paper && buildRe.MatchString(m.LoaderVersion) ||
 			vanilla && m.LoaderVersion == ""},
 		{"java_major", m.JavaMajor > 0},
-		{"launcher_sha256", (fabric || paper) && sha256Re.MatchString(m.LauncherSHA256) || vanilla && m.LauncherSHA256 == ""},
-		{"game_jar_sha1", sha1Re.MatchString(m.GameJarSHA1)},
+		{"launcher_sha256", (fabric || paper) && checksum.Valid("sha256", m.LauncherSHA256) || vanilla && m.LauncherSHA256 == ""},
+		{"game_jar_sha1", checksum.Valid("sha1", m.GameJarSHA1)},
 	} {
 		if !f.ok {
 			return problem("instance.bad_manifest", path, f.name)

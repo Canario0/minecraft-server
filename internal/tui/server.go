@@ -38,10 +38,8 @@ func (m *model) offer() offer {
 			return offer{follow: true, stop: true}
 		case "start":
 			return offer{stop: true}
-		case "setup", "reload", "restore", "delete":
-			return offer{why: sentence(m.p.T("daemon.busy_" + op.Name))}
 		}
-		return offer{why: nothing}
+		return offer{why: m.busyWith(op)}
 	}
 	switch m.phase() {
 	case supervisor.Stopping:
@@ -61,6 +59,19 @@ func (m *model) offer() offer {
 }
 
 // sentence puts a capital letter at the beginning, if that is not the name of a command.
+// busyWith says that op is in progress, and when it should end if the service can say.
+func (m *model) busyWith(op *api.Operation) string {
+	return sentence(m.until(m.p.T("daemon.busy_"+op.Name), op))
+}
+
+// until adds to text when op should end, if the service can say.
+func (m *model) until(text string, op *api.Operation) string {
+	if now := m.now(); op.Ends.After(now) {
+		text += "; " + m.p.M(api.EndsAround(op.Ends, now))
+	}
+	return text
+}
+
 func sentence(s string) string {
 	if strings.HasPrefix(s, "mcsctl") {
 		return s
@@ -101,7 +112,7 @@ func (m *model) state() (mark, words string, style lipgloss.Style) {
 		return "!", m.p.T("tui.state.overdue"), m.look.red
 	}
 	op := m.stopping()
-	if b := m.st.Operation; op == nil && b != nil && slices.Contains([]string{"backup", "restore", "delete"}, b.Name) {
+	if b := m.st.Operation; op == nil && b != nil && slices.Contains([]string{"backup", "restore", "delete", "update", "upgrade"}, b.Name) {
 		op = b
 	}
 	if op == nil || op.Step == api.StepStarting {

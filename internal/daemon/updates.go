@@ -1,0 +1,327 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"maps"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/loader"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mods"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+// maxDeps is how many projects that no jar has are asked for, for each game.
+const maxDeps = 100
+
+// modrinth is what the service asks Modrinth: the methods of mods.Client.
+type modrinth interface {
+	Identify(ctx context.Context, hashes []string) (map[string]mods.Version, error)
+	Latest(ctx context.Context, hashes []string, loader, game string, unstable bool) (map[string]mods.Version, error)
+	Projects(ctx context.Context, ids []string) (map[string]mods.Project, error)
+	ProjectLatest(ctx context.Context, project, loader, game string, unstable bool) (mods.Version, bool, error)
+	Download(ctx context.Context, f mods.File, path string) error
+}
+
+// Updates is what the last look found, without looking again.
+func (d *daemon) Updates() (api.Updates, error) {
+	if _, err := d.manifest(); err != nil {
+		return api.Updates{}, err
+	}
+	st, settings := d.state.Get(), d.settings.current()
+	saved, c := st.Updates, settings.Updates
+	u := api.Updates{Found: saved.Found, Checked: saved.Checked, AutoMods: c.AutoMods, AutoHotfix: c.AutoHotfix, Window: c.Window}
+	if saved.CheckFailed != nil {
+		u.Problem = saved.CheckFailed.Reason
+	}
+	if saved.Held != nil {
+		u.Held = saved.Held.Reason
+	}
+	if next, on := checkDue(d.o.now(), st, settings); on {
+		u.Next = next
+	}
+	return u, nil
+}
+
+// CheckUpdates looks for updates now.
+func (d *daemon) CheckUpdates(ctx context.Context, user string) (api.Updates, error) {
+	if _, err := d.manifest(); err != nil {
+		return api.Updates{}, err
+	}
+	d.log.Printf("%s looks for updates", user)
+	if err := d.checkUpdates(ctx); err != nil {
+		return api.Updates{}, err
+	}
+	return d.Updates()
+}
+
+// checkUpdates looks for updates, one look at a time, and saves what it finds or why
+// it failed.
+func (d *daemon) checkUpdates(ctx context.Context) error {
+	if !d.checkMu.TryLock() {
+		return api.Fail(http.StatusConflict, "update.checking")
+	}
+	defer d.checkMu.Unlock()
+	forgotten := d.forgotten.Load() // first: a change may end before the next line
+	if err := d.notChanging(); err != nil {
+		return err
+	}
+	found, err := d.findUpdates(ctx)
+	if err == nil {
+		if err := d.notChanging(); err != nil { // what was found may be from before the change
+			return err
+		}
+	} else if ctx.Err() != nil { // nobody waits for it any more
+		return err
+	}
+	now := d.o.now().UTC() // the wall clock, never the monotonic one
+	stale := false
+	saved := d.state.Update(func(s *state.State) {
+		if stale = d.forgotten.Load() != forgotten; stale {
+			return
+		}
+		if err != nil {
+			s.Updates.CheckFailed = &state.Failure{At: now, Reason: api.Messages(err)}
+			return
+		}
+		s.Updates.Checked, s.Updates.Found, s.Updates.CheckFailed, s.Updates.Held = now, &found, nil, nil
+	})
+	if stale {
+		return api.Fail(http.StatusConflict, "update.changed")
+	}
+	if err != nil {
+		d.log.Printf("cannot look for updates: %s", logs.Sanitize(english(err)))
+		return err
+	}
+	d.log.Printf("looked for updates: %d of mods, loader %s, game %s", len(found.Mods),
+		logs.Sanitize(cmp.Or(stepTo(found.Loader), "none")), logs.Sanitize(cmp.Or(hotfixVersion(found.Hotfix), "none")))
+	return d.syncedLater(saved, "what the look for updates found")
+}
+
+// notChanging fails if an operation that replaces or removes the files of the server
+// is in progress.
+func (d *daemon) notChanging() error {
+	switch op := d.ops.current(); op {
+	case opSetup, opRestore, opDelete, opUpdate, opUpgrade:
+		return d.busy(op)
+	}
+	return nil
+}
+
+// forgetUpdates drops, with update, what was found for files of the server that go. A
+// look in progress then saves nothing.
+func (d *daemon) forgetUpdates(update func(*state.State)) error {
+	return d.state.Update(func(s *state.State) {
+		s.Updates.Found, s.Updates.Checked, s.Updates.CheckFailed, s.Updates.Held = nil, time.Time{}, nil, nil
+		d.forgotten.Add(1)
+		update(s)
+	})
+}
+
+// findUpdates finds the newer versions of the mods and of the loader for the game
+// installed, and the hotfix of the game with the mods it would turn off.
+func (d *daemon) findUpdates(ctx context.Context) (state.Found, error) {
+	m, l, err := d.installed()
+	if err != nil {
+		return state.Found{}, err
+	}
+	found := state.Found{Game: m.GameVersion}
+	jars, cut, err := d.addons(l)
+	if found.Cut = cut; err != nil {
+		return found, err
+	}
+	r, newer, err := d.o.loaders.LoaderUpdate(ctx, l, m)
+	if err != nil {
+		return found, err
+	}
+	if newer {
+		found.Loader = &state.Step{From: m.LoaderVersion, To: r.Build}
+	}
+	hotfix, err := hotfixOf(ctx, l, m)
+	if err != nil {
+		return found, err
+	}
+	if hotfix != "" {
+		found.Hotfix = &state.Hotfix{Version: hotfix}
+	}
+	if len(jars) == 0 {
+		return found, nil
+	}
+	games := []string{m.GameVersion}
+	if hotfix != "" {
+		games = append(games, hotfix)
+	}
+	ins, err := d.modInputs(ctx, m, jars, games, m.Unstable)
+	if err != nil {
+		return found, err
+	}
+	now := mods.Build(ins[0])
+	found.Mods, found.Unchecked = modUpdates(now), unchecked(ins[0], now.Unchecked)
+	if hotfix != "" {
+		then := mods.Build(ins[1])
+		found.Hotfix.Missing, found.Hotfix.Unchecked = offJars(then.Off), unchecked(ins[1], then.Unchecked)
+	}
+	return found, nil
+}
+
+// installed is the manifest of the server and its loader.
+func (d *daemon) installed() (instance.Manifest, loader.Loader, error) {
+	m, err := d.manifest()
+	if err != nil {
+		return m, nil, err
+	}
+	l, err := d.o.loaders.Get(m.Loader)
+	return m, l, err
+}
+
+// addons reads the jars of the folder of mods or plugins of l, and says in the log when
+// it has more than are read.
+func (d *daemon) addons(l loader.Loader) (jars []mods.Jar, cut bool, err error) {
+	dir := l.AddonsDir()
+	if dir == "" {
+		return nil, false, nil
+	}
+	path := filepath.Join(d.p.ServerDir, dir)
+	if jars, cut, err = mods.Scan(path); err != nil {
+		return nil, false, cannotUse(path, err)
+	}
+	if cut {
+		d.log.Printf("only the first %d jars of %s are looked at", mods.MaxJars, logs.Sanitize(path))
+	}
+	return jars, cut, nil
+}
+
+// hotfixOf is the hotfix of the game of m that l offers now, or "".
+func hotfixOf(ctx context.Context, l loader.Loader, m instance.Manifest) (string, error) {
+	offered, err := l.Versions(ctx, loader.Stable)
+	if err != nil {
+		return "", err
+	}
+	hotfix, _ := loader.Hotfix(m.GameVersion, offered)
+	return hotfix, nil
+}
+
+func modUpdates(p mods.Plan) []state.ModUpdate {
+	var out []state.ModUpdate
+	for _, u := range p.Updates {
+		out = append(out, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: u.FromNumber, To: u.ToNumber,
+			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled})
+	}
+	return out
+}
+
+func offJars(off []mods.Off) []state.Jar {
+	var out []state.Jar
+	for _, o := range off {
+		out = append(out, state.Jar{File: o.File, Name: o.Name, Why: string(o.Why), Needs: o.Needs})
+	}
+	return out
+}
+
+// modInputs asks Modrinth what plans of jars for each of games are made of, with test
+// versions of mods if unstable.
+func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods.Jar, games []string, unstable bool) ([]mods.Input, error) {
+	c := d.o.modrinth
+	var hashes []string
+	for _, j := range jars {
+		if j.SHA512 != "" {
+			hashes = append(hashes, j.SHA512)
+		}
+	}
+	installed, err := c.Identify(ctx, hashes)
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for _, v := range installed {
+		have[v.Project] = true
+	}
+	known := maps.Clone(have) // the projects whose names are asked for
+	byChange := d.state.Get().Updates.ByChange
+	var ins []mods.Input
+	for _, game := range games {
+		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}}
+		if in.Latest, err = c.Latest(ctx, hashes, m.Loader, game, unstable); err != nil {
+			return nil, err
+		}
+		// The required projects that no jar has, and those that they require.
+		asked := maps.Clone(have)
+		queue := slices.Concat(slices.Collect(maps.Values(in.Latest)), slices.Collect(maps.Values(installed)))
+		for len(queue) > 0 {
+			v := queue[0]
+			queue = queue[1:]
+			for _, dep := range v.Deps {
+				if !dep.Required || dep.Project == "" || asked[dep.Project] || len(asked) >= len(have)+maxDeps {
+					continue
+				}
+				asked[dep.Project], known[dep.Project] = true, true
+				next, ok, err := c.ProjectLatest(ctx, dep.Project, m.Loader, game, unstable)
+				if err != nil {
+					return nil, err
+				}
+				if ok {
+					in.Deps[dep.Project] = next
+					queue = append(queue, next)
+				}
+			}
+		}
+		ins = append(ins, in)
+	}
+	projects, err := c.Projects(ctx, slices.Sorted(maps.Keys(known)))
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for id, p := range projects {
+		if p.Title != "" {
+			names[id] = p.Title
+		}
+	}
+	for i := range ins {
+		ins[i].Names = names
+	}
+	return ins, nil
+}
+
+// unchecked are the jars that a plan of in leaves as they are, by the name of their
+// project if they have one.
+func unchecked(in mods.Input, us []mods.Unchecked) []state.Jar {
+	var out []state.Jar
+	for _, u := range us {
+		name := in.Names[in.Installed[u.SHA512].Project]
+		out = append(out, state.Jar{File: u.File, Name: cmp.Or(name, u.Label()), Why: string(u.Why), Needs: u.Needs})
+	}
+	return out
+}
+
+// updatesBrief is what the status says of u, or nil before the first look.
+func updatesBrief(u state.Updates) *api.UpdatesBrief {
+	if u.Found == nil && u.Checked.IsZero() && u.CheckFailed == nil {
+		return nil
+	}
+	b := &api.UpdatesBrief{Checked: u.Checked, Failed: u.CheckFailed != nil}
+	if f := u.Found; f != nil {
+		b.Mods, b.Loader, b.Hotfix = len(f.Mods), stepTo(f.Loader), hotfixVersion(f.Hotfix)
+	}
+	return b
+}
+
+func stepTo(s *state.Step) string {
+	if s == nil {
+		return ""
+	}
+	return s.To
+}
+
+func hotfixVersion(h *state.Hotfix) string {
+	if h == nil {
+		return ""
+	}
+	return h.Version
+}

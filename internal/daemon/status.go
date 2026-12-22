@@ -20,6 +20,9 @@ import (
 // Status never waits for an operation, and less than a second for Minecraft.
 func (d *daemon) Status(players bool) api.Status {
 	op := d.ops.show() // first, so that one that has ended is not seen without its result
+	if name, until, ok := d.eta(); op != nil && ok && name == op.Name {
+		op.Ends = until
+	}
 	snap := d.sup.Snapshot()
 	saved := d.state.Get()
 	st := api.Status{
@@ -35,6 +38,7 @@ func (d *daemon) Status(players bool) api.Status {
 	problem, last := d.backupsNow()
 	st.Warnings, st.LastBackup = append(st.Warnings, problem...), last
 	st.Warnings = append(st.Warnings, d.restoreWarnings(snap)...)
+	st.Warnings = append(st.Warnings, d.changeWarnings(saved, snap.Phase, op == nil)...)
 	if f := saved.AutomaticFailed; f != nil {
 		st.Warnings = append(st.Warnings, i18n.Message{Key: "backup.automatic_failed", Args: []string{i18n.Embed(f.Reason...)}})
 	}
@@ -70,6 +74,9 @@ func (d *daemon) Status(players bool) api.Status {
 	}
 	if next, on := d.dueBackup(d.o.now(), saved, d.settings.current()); on && st.Configured {
 		st.NextBackup = next
+	}
+	if st.Configured {
+		st.Updates = updatesBrief(saved.Updates)
 	}
 	switch {
 	case creating:

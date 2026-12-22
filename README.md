@@ -7,8 +7,8 @@ or Ubuntu with systemd, from the command line or a terminal interface.
 
 `mcsctl` is one program that installs a Fabric, Paper or Vanilla server, looks after it as
 a systemd service, makes and restores backups of it, and has a terminal interface for the
-console, the logs, the backups and the settings. It does not handle mods or updates of the
-game yet.
+console, the logs, the backups and the settings. It looks for updates of the mods and the
+loader, and applies them; it does not install mods yet.
 
 Versions follow [semantic versioning](https://semver.org): `0.x` while it is in
 development, with one minor version for each stage.
@@ -92,8 +92,9 @@ letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, 
 
 | Kind | When | Kept |
 |---|---|---|
-| `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore |
-| `before-restore` | before a restore | the newest `backups.keep` (3), counted together with automatic |
+| `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore and before-change |
+| `before-restore` | before a restore | the newest `backups.keep` (3), counted together with automatic and before-change |
+| `before-change` | before an update or upgrade | the newest `backups.keep` (3), counted together with automatic and before-restore |
 | `manual` | `backup create` | until you delete it |
 | `before-delete` | before `delete-server` | until you delete it |
 
@@ -163,6 +164,45 @@ sticky. What is restored from the folder runs as `minecraft`, so mcsctl uses no 
 The first backup there leaves a `.mcsctl-backups` file. If it is missing later, no backup
 is made: the disk may not be mounted, and the backups would fill the main one.
 
+### Updates
+
+```bash
+mcsctl updates                  # what the last look found: mods, loader, game hotfix
+mcsctl updates check            # look now
+mcsctl updates apply            # shows what would change, asks, and applies it
+```
+
+The service looks for updates by itself (`updates.check_every`). If a `config.toml` from
+before has less than `1h` there, change it: until then the whole file is not used, but the
+last valid settings or the defaults, and `mcsctl status` says so. Applying them makes a
+backup first, stops Minecraft for a moment, replaces the files and starts it; if it does
+not start, the backup is put back. `updates apply` changes the mods and the loader. A game
+hotfix changes the version of the game, so it is applied only when you agree: in a terminal
+it asks, and if some mods have no version for it yet, you choose between waiting for them
+and turning them off. Without a terminal, `--yes` applies the mods and the loader, and the
+hotfix only if every mod has a version for it or with `--disable-missing`, which turns off
+the ones that lack it. `--now` does not wait for the players. If the backup does not fit,
+`mcsctl backup free --update` makes room. `mcsctl status` says how many updates there are.
+
+The service does one thing at a time: what is asked for meanwhile is refused, and
+it also says around when that should end, when it can tell.
+
+### Change the game version
+
+```bash
+mcsctl upgrade --list [--unstable]        # the versions there are; the installed one is marked
+mcsctl upgrade 26.2 --check               # what it would change, nothing is changed
+mcsctl upgrade 26.2                       # shows it, and asks you to type 26.2 to agree
+mcsctl upgrade 26.2 --confirm 26.2        # the same without a terminal
+```
+
+The version of the game never changes without being asked, so there is no `--yes`: you type
+the version again (exactly), or give it with `--confirm`. It makes a backup, stops Minecraft
+for a moment, changes the game, the loader and the mods that have a version for it, and starts
+it; if it does not start, the backup is put back. The mods that have none are turned off, and
+going to an older version may break the world: both are shown first. `--now` does not wait for
+the players. If the backup does not fit, `mcsctl backup free --upgrade 26.2` makes room.
+
 ### Delete the server
 
 ```bash
@@ -221,6 +261,7 @@ mcsctl config get               # the settings, with their keys; see Settings
 mcsctl config set max-players 10
 mcsctl config edit              # config.toml in your editor; --properties for server.properties
 mcsctl backup create            # see Backups; also list, restore, keep, delete and free
+mcsctl updates                  # see Updates; also check and apply
 mcsctl delete-server            # after a permanent backup; see Delete the server
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
@@ -333,6 +374,11 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `backups.keep` | Temporary backups kept | `3` | 1 to 100 | |
 | `backups.warn_players` | Warn players before a backup | `30s` | `0s` does not warn | |
 | `backups.stop_server` | Stop the server for automatic backups | `false` | `true` or `false` | |
+| `updates.auto_mods` | Update mods and loader by themselves | `false` | `true` or `false` | |
+| `updates.auto_hotfix` | Apply game hotfixes by themselves | `false` | `true` or `false`; a hotfix is applied only if every mod has a version for it | |
+| `updates.check_every` | Look for updates every | `12h` | `0s` does not look by itself; otherwise at least `1h` | |
+| `updates.window` | Hours for updates by themselves | `04:00-06:00` | `HH:MM-HH:MM`, local time; it may cross midnight | |
+| `updates.start_timeout` | Undo an update if not started in | `30m` | `1m` to `24h`: how long Minecraft may take to start after an update or a change of version; if it takes longer, that counts as failed and the backup is put back | |
 | `ui.language` | Language | `auto` | `auto`, `en`, `es` | |
 | `ui.mouse` | Mouse | `true` | `true` or `false` | |
 
@@ -343,11 +389,6 @@ machine down), it gives Minecraft at least 5 minutes to save the world, or `stop
 if that is longer, and tells systemd to wait for it.
 
 Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`, with up to 7 old ones per day.
-
-### The old scripts
-
-`bin/mc-update` stays in this repository for servers installed with the old bash script,
-until `mcsctl` has updates of its own. It does not work on a server of `mcsctl`.
 
 ### Updating mcsctl without the package
 

@@ -4,10 +4,10 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
-	"regexp"
-)
 
-var sha1Re = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	"github.com/Canario0/minecraft-server/internal/checksum"
+	"github.com/Canario0/minecraft-server/internal/fetch"
+)
 
 // mojangServer is what Mojang says about the server of one game version.
 type mojangServer struct {
@@ -27,7 +27,7 @@ func (c *Client) mojangVersions(ctx context.Context) ([]mojangVersion, error) {
 	var manifest struct {
 		Versions []mojangVersion `json:"versions"`
 	}
-	err := c.getJSON(ctx, c.Piston+"/mc/game/version_manifest_v2.json", &manifest)
+	err := c.JSON(ctx, c.Piston+"/mc/game/version_manifest_v2.json", &manifest)
 	return manifest.Versions, err
 }
 
@@ -50,15 +50,15 @@ func (c *Client) mojang(ctx context.Context, game string) (s mojangServer, found
 // versionServer reads the version document of v, checked against the SHA-1 that
 // the manifest gives for it.
 func (c *Client) versionServer(ctx context.Context, v mojangVersion) (mojangServer, error) {
-	if !sha1Re.MatchString(v.SHA1) {
+	if !checksum.Valid("sha1", v.SHA1) {
 		return mojangServer{}, fail("loader.bad_manifest_sha1", v.ID)
 	}
-	data, err := c.readAll(ctx, v.URL, maxJSON)
+	data, err := c.Bytes(ctx, v.URL, fetch.MaxJSON)
 	if err != nil {
 		return mojangServer{}, err
 	}
 	if sha1Hex(data) != v.SHA1 {
-		return mojangServer{}, fail("loader.checksum", v.URL)
+		return mojangServer{}, fail("fetch.checksum", v.URL)
 	}
 	return serverOf(v.ID, v.URL, data)
 }
@@ -77,7 +77,7 @@ func serverOf(game, docURL string, data []byte) (mojangServer, error) {
 			} `json:"server"`
 		} `json:"downloads"`
 	}
-	if err := decode(docURL, data, &doc); err != nil {
+	if err := fetch.Decode(docURL, data, &doc); err != nil {
 		return mojangServer{}, err
 	}
 	d := doc.Downloads.Server
@@ -85,10 +85,10 @@ func serverOf(game, docURL string, data []byte) (mojangServer, error) {
 	if s.URL == "" { // some old versions were only for players
 		return mojangServer{}, fail("loader.no_server", game)
 	}
-	if err := checkURL(s.URL); err != nil {
+	if err := fetch.CheckURL(s.URL); err != nil {
 		return mojangServer{}, err
 	}
-	if !sha1Re.MatchString(s.SHA1) || s.Size <= 0 || s.Size > maxGameJar || s.JavaMajor <= 0 {
+	if !checksum.Valid("sha1", s.SHA1) || s.Size <= 0 || s.Size > maxGameJar || s.JavaMajor <= 0 {
 		return mojangServer{}, fail("loader.bad_version_doc", docURL)
 	}
 	return s, nil

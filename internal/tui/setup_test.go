@@ -169,7 +169,7 @@ func TestVersionWithoutLoader(t *testing.T) {
 	s := newSetupService()
 	s.plan = func(loader, version string, unstable bool) (api.SetupPlan, error) {
 		if version == "26.1" {
-			return api.SetupPlan{}, api.Fail(409, "loader.http_status", "https://meta.fabricmc.net/v2/versions/loader/26.1", "404")
+			return api.SetupPlan{}, api.Fail(409, "fetch.http_status", "https://meta.fabricmc.net/v2/versions/loader/26.1", "404")
 		}
 		return api.SetupPlan{Loader: loader, Version: version, JavaMajor: 25, JavaFound: true}, nil
 	}
@@ -278,7 +278,7 @@ func TestOnboardingOffline(t *testing.T) {
 		o := usualOptions(loader, unstable)
 		if down.Load() {
 			o.Versions, o.VersionsError = []string{}, []i18n.Message{
-				msg("setup.versions_failed", "Fabric"), msg("loader.http_status", "https://meta.fabricmc.net/v2/versions/game", "503"),
+				msg("setup.versions_failed", "Fabric"), msg("fetch.http_status", "https://meta.fabricmc.net/v2/versions/game", "503"),
 			}
 		}
 		return o, nil

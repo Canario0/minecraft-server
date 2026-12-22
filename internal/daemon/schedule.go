@@ -1,30 +1,40 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// retryFailed is how soon a failed automatic backup is tried again, unless every is sooner.
+// retryFailed is how soon a failed automatic backup or look for updates is tried again,
+// unless every is sooner.
 const retryFailed = time.Hour
+
+// idleWait is how long a task waits for another operation before the log says so and it
+// waits again.
+const idleWait = 15 * time.Minute
 
 // task is something that the service does at its time. Tasks run one after another.
 type task struct {
 	name string
 	due  func(now time.Time, st state.State, c config.Config) (at time.Time, on bool)
+	can  func() bool // whether it could do anything now, before and after it waits
 	run  func(ctx context.Context) error
 }
 
 // schedule looks every o.tick for tasks that are due, until ctx ends. A task that finds
-// another operation waits for the next look.
+// another operation waits for it to end. Each look first notes a change that could not be.
 func (d *daemon) schedule(ctx context.Context, tasks []task) {
 	t := time.NewTicker(d.o.tick)
 	defer t.Stop()
@@ -34,6 +44,7 @@ func (d *daemon) schedule(ctx context.Context, tasks []task) {
 			return
 		case <-t.C:
 		}
+		d.noteStarted()
 		now, st, c := d.o.now(), d.state.Get(), d.settings.current()
 		for _, k := range tasks {
 			if at, on := k.due(now, st, c); on && !now.Before(at) {
@@ -46,11 +57,73 @@ func (d *daemon) schedule(ctx context.Context, tasks []task) {
 	}
 }
 
+// runTask runs k once no other operation is in progress and k is still due and can do
+// something. If another one begins first, k waits again. When k can do nothing, it waits
+// only for an operation in progress, which may be why.
 func (d *daemon) runTask(ctx context.Context, k task) {
 	defer d.logPanic(k.name)
-	if err := k.run(ctx); err != nil {
-		d.log.Printf("%s failed: %s", k.name, english(err))
+	since := time.Now()
+	for k.can() || d.ops.current() != "" {
+		if d.waitForOthers(ctx, k.name, since) != nil {
+			return
+		}
+		now := d.o.now()
+		if at, on := k.due(now, d.state.Get(), d.settings.current()); !on || now.Before(at) || !k.can() {
+			return
+		}
+		err := k.run(ctx)
+		if isBusy(err) {
+			continue
+		}
+		if err != nil {
+			d.log.Printf("%s failed: %s", k.name, english(err))
+		}
+		return
 	}
+}
+
+// waitForOthers waits until no operation is in progress, in stretches of idleWait that
+// the log says when they pass. It fails only when ctx ends.
+func (d *daemon) waitForOthers(ctx context.Context, task string, since time.Time) error {
+	for {
+		err := d.waitIdle(ctx, cmp.Or(d.o.idleWait, idleWait))
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		if op := d.ops.current(); op != "" {
+			d.log.Printf("%s waits for %s since %s", task, logs.Sanitize(op), since.Format(time.DateTime+" MST"))
+		}
+	}
+}
+
+// waitIdle waits until no operation is in progress, at most max, without polling.
+func (d *daemon) waitIdle(ctx context.Context, max time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, max)
+	defer cancel()
+	for {
+		ending := d.ops.ending()
+		if ending == nil {
+			return nil
+		}
+		select {
+		case <-ending:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// busyOnly is err if another operation took the slot first, for the task to wait for it.
+func busyOnly(err error) error {
+	if isBusy(err) {
+		return err
+	}
+	return nil
+}
+
+// isBusy reports whether err is the refusal of another operation in progress.
+func isBusy(err error) bool {
+	return strings.HasPrefix(api.First(err).Key, "daemon.busy_")
 }
 
 // backupDue follows D8: absolute time from the last automatic backup that went well, so a
@@ -67,6 +140,214 @@ func backupDue(now time.Time, st state.State, c config.Config) (time.Time, bool)
 	}
 	return st.LastAutomatic.Add(every), true
 }
+
+// checkDue is backupDue for the looks for updates.
+func checkDue(now time.Time, st state.State, c config.Config) (time.Time, bool) {
+	every, u := c.Updates.CheckEvery, st.Updates
+	switch {
+	case every <= 0:
+		return time.Time{}, false
+	case u.CheckFailed != nil && !u.CheckFailed.At.After(now): // later: the clock went back
+		return u.CheckFailed.At.Add(min(retryFailed, every)), true
+	case u.Checked.IsZero(), u.Checked.After(now):
+		return now, true
+	}
+	return u.Checked.Add(every), true
+}
+
+func (d *daemon) checkTask() task {
+	return task{name: "look for updates", due: checkDue, can: d.hasServer, run: d.scheduledCheck}
+}
+
+func (d *daemon) hasServer() bool {
+	_, err := d.manifest()
+	return err == nil
+}
+
+// scheduledCheck looks for updates. checkUpdates saves and logs how it went; only an
+// operation that begins meanwhile makes it wait and try again.
+func (d *daemon) scheduledCheck(ctx context.Context) error {
+	if err := d.checkUpdates(ctx); isBusy(err) {
+		return err
+	}
+	return nil // a failure is saved; another refusal leaves it due
+}
+
+// What holds an automatic apply only until the next round of the schedule.
+const (
+	heldByPlayers = "update.held.players"
+	heldNoCount   = "update.held.no_count"
+)
+
+// applyDue is now inside the window, when the owner's switches have something found
+// for them and nothing but the players holds it.
+func applyDue(now time.Time, st state.State, c config.Config) (time.Time, bool) {
+	u, f, h := c.Updates, st.Updates.Found, st.Updates.Held
+	if f == nil || h != nil && !forPlayers(h.Reason) || !config.InWindow(u.Window, now) {
+		return time.Time{}, false
+	}
+	if f.Hotfix != nil && u.AutoHotfix || modsFound(c, f) {
+		return now, true
+	}
+	return time.Time{}, false
+}
+
+func forPlayers(why []i18n.Message) bool {
+	return len(why) > 0 && (why[0].Key == heldByPlayers || why[0].Key == heldNoCount)
+}
+
+// modsFound reports whether f has updates for the mods or the loader that c applies.
+func modsFound(c config.Config, f *state.Found) bool {
+	return c.Updates.AutoMods && (len(f.Mods) > 0 || f.Loader != nil)
+}
+
+func (d *daemon) applyTask() task {
+	return task{name: "automatic update", due: applyDue, can: d.servesNow, run: d.autoApply}
+}
+
+// servesNow is whether there is a server and Minecraft runs steady.
+func (d *daemon) servesNow() bool { return d.hasServer() && d.runs() }
+
+// autoApply applies what was found, only while Minecraft runs with nobody playing.
+// Anything else that stops it, a failure or a cancel too, holds it with the reason in
+// Held until the next look; the players only until the next round.
+func (d *daemon) autoApply(ctx context.Context) error {
+	forgotten := d.forgotten.Load() // what is held is for what was found until now
+	if err := d.nobodyPlays(ctx); err != nil {
+		d.hold(forgotten, api.Messages(err)...)
+		return nil
+	}
+	op, err := d.ops.begin(opUpdate, asker{})
+	if err != nil {
+		return busyOnly(err)
+	}
+	op.auto = true
+	d.settleChange()
+	d.ops.progress(op, api.StepChecking, 0, 0)
+	c, f := d.settings.current(), d.state.Get().Updates.Found
+	if f == nil {
+		d.ops.end(op)
+		return nil
+	}
+	var why []i18n.Message
+	game := ""
+	if h := f.Hotfix; h != nil && c.Updates.AutoHotfix {
+		if len(h.Missing) > 0 {
+			why = append(why, i18n.Message{Key: "update.held.missing", Args: []string{jarNames(h.Missing)}})
+		} else {
+			game = h.Version
+		}
+	}
+	if game == "" && !modsFound(c, f) {
+		d.ops.end(op)
+		d.hold(forgotten, why...)
+		return nil
+	}
+	job, plan, problems, err := d.planChange(op.ctx, opUpdate, game, false, false)
+	if err != nil && ctx.Err() != nil {
+		d.ops.end(op)
+		return err // the service ends: it is still due when it starts again
+	}
+	if reasons := heldBy(plan, append(problems, cause(op, err))); len(reasons) > 0 {
+		d.ops.end(op)
+		d.hold(forgotten, append(why, reasons...)...)
+		return nil
+	}
+	d.log.Printf("applying the updates by itself, to the game %s", logs.Sanitize(job.to))
+	err = d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
+		if names := jarNames(plan.Unchecked); names != "" {
+			warn(emit, i18n.Message{Key: "update.unchecked", Args: []string{names}})
+		}
+		return d.change(op, job, "", false, emit)
+	}, func(p api.Progress) {
+		if p.Warning.Key != "" {
+			d.log.Printf("automatic update: %s", english(&api.Error{Msgs: []i18n.Message{p.Warning}}))
+		}
+	})
+	if err != nil && ctx.Err() == nil { // never again every minute
+		d.hold(forgotten, heldBy(api.ChangePlan{}, []error{err})...)
+	}
+	return nil
+}
+
+// heldBy is why a plan of the updates waits for a person, from the plan and its
+// problems; nil errors are none.
+func heldBy(plan api.ChangePlan, problems []error) []i18n.Message {
+	var deps, off []string
+	var out []i18n.Message
+	for _, m := range plan.Mods {
+		if m.Dependency {
+			deps = append(deps, m.Name)
+		}
+	}
+	for _, j := range plan.Unchecked {
+		if j.Why == string(mods.UnknownDependency) {
+			deps = append(deps, j.Name)
+		}
+	}
+	for _, j := range plan.Off {
+		off = append(off, j.Name)
+	}
+	add := func(key string, names []string) {
+		if len(names) > 0 {
+			out = append(out, i18n.Message{Key: key, Args: []string{strings.Join(names, ", ")}})
+		}
+	}
+	add("update.held.dependency", deps)
+	add("update.held.conflict", plan.Conflicts)
+	add("update.held.missing", off)
+	if plan.FailedBefore {
+		out = append(out, i18n.Message{Key: "update.held.failed_before"})
+	}
+	for _, p := range problems {
+		if p == nil {
+			continue
+		}
+		msgs := api.Messages(p)
+		if len(msgs) == 0 {
+			msgs = []i18n.Message{{Key: "api.internal"}}
+		}
+		switch msgs[0].Key {
+		case "update.hotfix_missing":
+			add("update.held.missing", msgs[0].Args)
+		case "update.no_space":
+			out = append(out, i18n.Message{Key: "update.held.room"})
+		default:
+			out = append(out, msgs...)
+		}
+	}
+	return out
+}
+
+func jarNames(jars []state.Jar) string {
+	var names []string
+	for _, j := range jars {
+		names = append(names, j.Name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// hold saves why the automatic apply waits, and says it in the log when it is new,
+// unless what was found has been forgotten since forgotten.
+func (d *daemon) hold(forgotten uint64, why ...i18n.Message) {
+	same := func(h *state.Failure) bool { return h != nil && slices.EqualFunc(h.Reason, why, sameMessage) }
+	if len(why) == 0 || same(d.state.Get().Updates.Held) {
+		return
+	}
+	now, held := d.o.now().UTC(), false
+	saved := d.state.Update(func(s *state.State) {
+		if held = d.forgotten.Load() == forgotten && !same(s.Updates.Held); held {
+			s.Updates.Held = &state.Failure{At: now, Reason: why}
+		}
+	})
+	if err := d.syncedLater(saved, "why the updates wait"); err != nil {
+		d.log.Printf("cannot save why the updates wait: %v", err)
+	} else if held {
+		d.log.Printf("the updates wait: %s", english(&api.Error{Msgs: why}))
+	}
+}
+
+func sameMessage(a, b i18n.Message) bool { return a.Key == b.Key && slices.Equal(a.Args, b.Args) }
 
 // dueBackup is backupDue, but not before the later wait, saved or in memory. A wait
 // beyond one whole period is from a clock that went back.
@@ -88,18 +369,15 @@ func (d *daemon) nextBackup(now time.Time) (time.Time, bool) {
 }
 
 func (d *daemon) backupTask() task {
-	return task{name: "automatic backup", due: d.dueBackup, run: d.automaticBackup}
+	can := func() bool { return !d.creating.Load() && d.servesNow() }
+	return task{name: "automatic backup", due: d.dueBackup, can: can, run: d.automaticBackup}
 }
 
-// automaticBackup is made only while Minecraft runs (D8): otherwise, or while there is
-// another operation, it stays due.
+// automaticBackup is made only while Minecraft runs: otherwise it stays due.
 func (d *daemon) automaticBackup(ctx context.Context) error {
-	if _, err := d.manifest(); err != nil || d.creating.Load() || !d.runs() {
-		return nil
-	}
 	op, err := d.ops.begin(opBackup, asker{})
 	if err != nil {
-		return nil
+		return busyOnly(err)
 	}
 	defer d.ops.end(op)
 	if !d.runs() {
@@ -173,7 +451,7 @@ func (d *daemon) automatic(op *operation) (backup.Info, error) {
 	}
 	info, err := d.makeBackup(op, backup.Automatic, "", quiet)
 	if err == nil {
-		d.madeBackup("", info.ID)
+		d.madeBackup(op, "", info.ID)
 	}
 	if err := d.launch(op, true, failed); err != nil {
 		d.log.Printf("cannot start Minecraft again after an automatic backup: %s", english(err))
@@ -192,7 +470,7 @@ func (d *daemon) noSpaceOffer(store backup.Store, msg i18n.Message) *api.FreeOff
 	if !ok || !ok2 {
 		return nil
 	}
-	_, err := d.room(store.Dir, need-backup.Margin-reserve, &store)
+	_, err := d.room("backup.no_space", store.Dir, need-backup.Margin-reserve, &store)
 	if e, ok := errors.AsType[*api.Error](err); ok {
 		return e.Free
 	}

@@ -167,6 +167,28 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+func TestCheckChange(t *testing.T) {
+	for _, loader := range loaders {
+		t.Run(loader, func(t *testing.T) {
+			wantMismatch := func(err error) {
+				t.Helper()
+				if mm := (*MismatchError)(nil); !errors.As(err, &mm) {
+					t.Errorf("got %v, want a MismatchError", err)
+				}
+			}
+			dir, _ := newServerOf(t, loader, "26.4", "26.4", "26.3")
+			wantMismatch(Check(dir))
+			if err := CheckChange(dir, "26.3"); err != nil {
+				t.Errorf("the world of the change: %v", err)
+			}
+			wantMismatch(CheckChange(dir, "26.2"))
+
+			dir, _ = newServerOf(t, loader, "26.4", "26.5", "26.3")
+			wantMismatch(CheckChange(dir, "26.3"))
+		})
+	}
+}
+
 func TestCheckReplacedJar(t *testing.T) {
 	for _, loader := range loaders {
 		t.Run(loader, func(t *testing.T) {

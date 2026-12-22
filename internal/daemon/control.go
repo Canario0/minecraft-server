@@ -45,12 +45,7 @@ func (d *daemon) recordAll(user, action string, details []string) {
 	now := d.o.now()
 	var events []state.Event
 	for _, detail := range details {
-		if detail == "" {
-			d.log.Print(who(user, action))
-		} else {
-			d.log.Printf("%s: %q", who(user, action), detail)
-		}
-		events = append(events, state.Event{At: now, User: user, Action: action, Detail: i18n.Clip(detail, maxDetail)})
+		events = append(events, d.event(now, user, action, detail))
 	}
 	err := d.state.Update(func(s *state.State) {
 		for _, e := range events {
@@ -59,6 +54,20 @@ func (d *daemon) recordAll(user, action string, details []string) {
 	})
 	if err != nil {
 		d.log.Printf("cannot save the history: %v", err)
+	}
+}
+
+// event is what record saves, and leaves in the log.
+func (d *daemon) event(at time.Time, user, action, detail string) state.Event {
+	d.logEvent(user, action, detail)
+	return state.Event{At: at, User: user, Action: action, Detail: i18n.Clip(detail, maxDetail)}
+}
+
+func (d *daemon) logEvent(user, action, detail string) {
+	if detail == "" {
+		d.log.Print(who(user, action))
+	} else {
+		d.log.Printf("%s: %q", who(user, action), detail)
 	}
 }
 
@@ -114,6 +123,9 @@ func cause(op *operation, err error) error {
 func (d *daemon) Start(user string) error {
 	return d.operate(opStart, asker{user: user}, func(op *operation) error {
 		if _, err := d.manifest(); err != nil {
+			return err
+		}
+		if err := d.unfinishedChange(); err != nil {
 			return err
 		}
 		d.record(user, opStart, "")
@@ -291,10 +303,20 @@ func (d *daemon) endRestart(user string) error {
 // wrong before that, and ends the wait if it returns true.
 func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message) (end bool)) error {
 	d.ops.yield(op)
-	d.ops.starting(op)
-	if err := d.sup.Start(op.ctx); err != nil {
+	if err := d.ignite(op); err != nil {
 		return err
 	}
+	return d.ready(op, patient, onReason)
+}
+
+// ignite launches Java for op. A change calls it alone: no stop takes over from a change.
+func (d *daemon) ignite(op *operation) error {
+	d.ops.starting(op)
+	return d.sup.Start(op.ctx)
+}
+
+// ready is the wait of launch, once Java is launched.
+func (d *daemon) ready(op *operation, patient bool, onReason func(i18n.Message) (end bool)) error {
 	last := ""
 	for {
 		snap := d.sup.Snapshot()
@@ -347,7 +369,7 @@ func (d *daemon) useConsole(ctx context.Context, person bool) error {
 		case d.handing.Load():
 			return supervisor.ErrHandingOver
 		case person && d.backingUp.Load():
-			return api.Fail(http.StatusConflict, "daemon.busy_backup")
+			return d.busy(opBackup)
 		}
 		return nil
 	})
@@ -356,7 +378,7 @@ func (d *daemon) useConsole(ctx context.Context, person bool) error {
 // holdConsole locks the console for a backup alone, waiting at most wait. Until
 // letConsole, a person's command is refused.
 func (d *daemon) holdConsole(ctx context.Context, wait time.Duration) error {
-	d.backingUp.Store(true)
+	mine := d.backingUp.CompareAndSwap(false, true) // another holder's refusal stays
 	end := time.Now().Add(wait)
 	err := trylock.Wait(ctx, d.console.TryLock, func() error {
 		switch {
@@ -367,7 +389,7 @@ func (d *daemon) holdConsole(ctx context.Context, wait time.Duration) error {
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && mine {
 		d.backingUp.Store(false)
 	}
 	return err

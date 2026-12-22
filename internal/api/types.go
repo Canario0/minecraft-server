@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,9 +52,10 @@ type Status struct {
 	Version      string         `json:"version"` // of the running service
 	// Pending are the settings that have been changed since Minecraft started, and
 	// that it only takes when it starts again. In the order of settings.Catalog.
-	Pending    []string     `json:"pending,omitempty"`
-	LastBackup *BackupBrief `json:"last_backup,omitempty"`
-	NextBackup time.Time    `json:"next_backup,omitzero"`
+	Pending    []string      `json:"pending,omitempty"`
+	LastBackup *BackupBrief  `json:"last_backup,omitempty"`
+	NextBackup time.Time     `json:"next_backup,omitzero"`
+	Updates    *UpdatesBrief `json:"updates,omitempty"` // nil before the first look, or without a server
 }
 
 // Operation is a change that is being made. There is never more than one.
@@ -65,6 +67,8 @@ type Operation struct {
 	Step  string    `json:"step,omitempty"` // one of the next ones, or empty if it has none
 	// Until is when the warning ends and Minecraft begins to stop. Only in StepWarning.
 	Until time.Time `json:"until,omitzero"`
+	// Ends is when it should end, if that can be said.
+	Ends time.Time `json:"ends,omitzero"`
 	// Cancellable is whether Cancel can still end it.
 	Cancellable bool  `json:"cancellable"`
 	Done        int64 `json:"done,omitempty"` // bytes
@@ -88,6 +92,14 @@ const (
 	StepExtracting = "extracting"
 	StepSwapping   = "swapping"
 	StepRemoving   = "removing"
+)
+
+// The steps of an update and of a change of the game version, besides those of a stop,
+// a backup and a start.
+const (
+	StepDownloading = "downloading"
+	StepReplacing   = "replacing"
+	StepConfirming  = "confirming" // save-all flush once Minecraft runs
 )
 
 // StopOptions are for a stop and for a restart. The zero value is what a person gets
@@ -338,6 +350,55 @@ type BackupRequest struct {
 	Now  bool   `json:"now,omitempty"`  // as StopOptions.Now
 }
 
+// Updates is what the last look for updates found, and how they are applied.
+type Updates struct {
+	Found      *state.Found   `json:"found,omitempty"`
+	Checked    time.Time      `json:"checked,omitzero"`
+	Next       time.Time      `json:"next,omitzero"`
+	AutoMods   bool           `json:"auto_mods"`
+	AutoHotfix bool           `json:"auto_hotfix"`
+	Window     string         `json:"window"`
+	Problem    []i18n.Message `json:"problem,omitempty"` // the last look failed
+	Held       []i18n.Message `json:"held,omitempty"`    // why the automatic apply waits
+}
+
+// ChangePlan is what an update or a change of the game version would do, checked
+// before anything is stopped. Nothing is downloaded to learn it.
+type ChangePlan struct {
+	Kind       string            `json:"kind"` // "update" or "upgrade"
+	From       string            `json:"from"` // game versions; equal when it stays
+	To         string            `json:"to"`
+	Loader     string            `json:"loader"`
+	LoaderFrom string            `json:"loader_from,omitempty"`
+	LoaderTo   string            `json:"loader_to,omitempty"`
+	Mods       []state.ModUpdate `json:"mods,omitempty"`
+	Off        []state.Jar       `json:"off,omitempty"`       // active jars that it turns off
+	Unchecked  []state.Jar       `json:"unchecked,omitempty"` // jars that stay as they are
+	Conflicts  []string          `json:"conflicts,omitempty"` // installed mods that a new version says it breaks
+	Cut        bool              `json:"cut,omitempty"`       // a folder had more jars than were looked at
+	Hotfix     *state.Hotfix     `json:"hotfix,omitempty"`    // update only: what ApplyRequest.Game may name
+	Down       bool              `json:"down,omitempty"`      // to an older game version, or from one not listed
+	Unstable   bool              `json:"unstable,omitempty"`
+	// FailedBefore is when the same game, loader and mods did not start before.
+	FailedBefore bool           `json:"failed_before,omitempty"`
+	JavaMajor    int            `json:"java_major"`
+	JavaFound    bool           `json:"java_found"`
+	JavaHint     string         `json:"java_hint,omitempty"` // the command that installs that Java, when it is missing
+	Confirm      string         `json:"confirm,omitempty"`   // upgrade: the version to type
+	Players      *Players       `json:"players,omitempty"`
+	Problems     []i18n.Message `json:"problems,omitempty"` // why it cannot begin
+	Free         *FreeOffer     `json:"free,omitempty"`     // old backups whose removal makes room
+}
+
+// UpdatesBrief is what the status says of the updates found.
+type UpdatesBrief struct {
+	Mods    int       `json:"mods,omitempty"`
+	Loader  string    `json:"loader,omitempty"`
+	Hotfix  string    `json:"hotfix,omitempty"`
+	Checked time.Time `json:"checked,omitzero"`
+	Failed  bool      `json:"failed,omitempty"` // the last look failed
+}
+
 type BackupBrief struct {
 	ID   string      `json:"id"`
 	At   time.Time   `json:"at"`
@@ -378,6 +439,23 @@ type RestoreRequest struct {
 	Backup  string `json:"backup"`
 	Confirm string `json:"confirm,omitempty"` // RestorePlan.Confirm, when it has one
 	Now     bool   `json:"now,omitempty"`     // as StopOptions.Now
+}
+
+// ApplyRequest applies the updates found: mods, loader and, if Game names it, the hotfix.
+type ApplyRequest struct {
+	ID             string `json:"id,omitempty"`              // of the operation, as StopOptions.ID
+	Game           string `json:"game,omitempty"`            // the hotfix accepted; empty: none
+	DisableMissing bool   `json:"disable_missing,omitempty"` // turn off the mods that the hotfix lacks
+	Now            bool   `json:"now,omitempty"`             // as StopOptions.Now
+}
+
+// UpgradeRequest changes the game to Version, which Confirm must repeat as typed.
+type UpgradeRequest struct {
+	ID       string `json:"id,omitempty"`       // of the operation, as StopOptions.ID
+	Version  string `json:"version"`            // the game version to change to
+	Confirm  string `json:"confirm"`            // Version, typed again
+	Unstable bool   `json:"unstable,omitempty"` // test versions may be installed
+	Now      bool   `json:"now,omitempty"`      // as StopOptions.Now
 }
 
 // DeletePlan is what deleting the server would do. It has no word to type: requests carry
@@ -443,6 +521,16 @@ var (
 // ErrAlreadyStopped is the answer to a stop when Minecraft was not running. It is not a
 // failure: it stays stopped.
 var ErrAlreadyStopped error = Fail(http.StatusConflict, "daemon.already_stopped")
+
+// EndsAround says that an operation should end at until, in this machine's clock, and
+// in how many minutes from now.
+func EndsAround(until, now time.Time) i18n.Message {
+	in := i18n.Message{Key: "game.minute"}
+	if n := (until.Sub(now) + time.Minute - 1) / time.Minute; n > 1 {
+		in = i18n.Message{Key: "game.minutes", Args: []string{strconv.FormatInt(int64(n), 10)}}
+	}
+	return i18n.Message{Key: "daemon.busy_until", Args: []string{until.Local().Format("15:04 MST"), i18n.Embed(in)}}
+}
 
 // First returns the first message of err, or none if it has no messages.
 func First(err error) i18n.Message {

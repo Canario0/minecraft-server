@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -335,17 +334,18 @@ func (s *service) followAll(text string) (got []string, interruptions int) {
 }
 
 // followEach is followAll that calls first after the first line, and interrupted after
-// each interruption.
+// each interruption. It gives up when no line has come for a while, however many come.
 func (s *service) followEach(text string, first, interrupted func()) (got []string, interruptions int) {
 	s.m.t.Helper()
 	var at logs.Cursor
-	for end := time.Now().Add(2 * patience); time.Now().Before(end); time.Sleep(time.Millisecond) {
+	for still := time.Now().Add(2 * patience); time.Now().Before(still); time.Sleep(time.Millisecond) {
 		err := s.Follow(s.m.t.Context(), at, func(l logs.Line) error {
 			if got == nil {
 				first()
 			}
 			at = l.At
 			got = append(got, l.Text)
+			still = time.Now().Add(2 * patience)
 			if strings.Contains(l.Text, text) {
 				return io.EOF
 			}
@@ -376,19 +376,20 @@ func TestReloadUnderLoad(t *testing.T) {
 	followed := make(chan struct{})
 	var got []string
 	var interruptions int
-	var seen atomic.Bool // a handoff, by the follower
+	// Told at once: the more it floods, the longer the follower takes to get to the end.
+	tell := func() {
+		if err := os.WriteFile(filepath.Join(m.p.ServerDir, "flood.stop"), nil, 0o644); err != nil {
+			t.Error(err)
+		}
+	}
 	go func() {
 		defer close(followed)
-		got, interruptions = s.followEach("the flood ends", func() { close(following) }, func() { seen.Store(true) })
+		got, interruptions = s.followEach("the flood ends", func() { close(following) }, tell)
 	}()
 	s.install(program(newVersion))
 	<-following
-	for done, told := false, false; !done; {
+	for done := false; !done; {
 		s.reload()
-		if !told && seen.Load() {
-			must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "flood.stop"), nil, 0o644))
-			told = true
-		}
 		select {
 		case <-followed:
 			done = true
@@ -1540,7 +1541,7 @@ func TestAChangeThatCannotBePreparedSaysNoSystemText(t *testing.T) {
 // A download that fails says to the person why in their words, and to the log what the
 // system said.
 func TestTheLogHasWhatTheSystemSaidOfADownload(t *testing.T) {
-	err := fmt.Errorf("setup: %w", i18n.NewError(errors.New("http2: odd"), "loader.no_connection", "https://x"))
+	err := fmt.Errorf("setup: %w", i18n.NewError(errors.New("http2: odd"), "fetch.no_connection", "https://x"))
 	if text := english(err); !strings.Contains(text, "http2: odd") {
 		t.Errorf("the log would say %q", text)
 	}

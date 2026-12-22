@@ -117,6 +117,9 @@ func (a *app) printStatus(st api.Status) {
 	if st.Configured {
 		rows = append(rows, [2]string{a.text.T("tui.backup"), a.lastBackup(st)})
 	}
+	if st.Updates != nil {
+		rows = append(rows, [2]string{a.text.T("cli.updates_label"), a.updatesBrief(*st.Updates)})
+	}
 	width := 13
 	if !unconfigured {
 		for _, r := range rows {
@@ -187,4 +190,18 @@ func (a *app) lastBackup(st api.Status) string {
 		text += " · " + a.text.T("tui.backups.next", present.Duration(left, " "))
 	}
 	return text
+}
+
+// updatesBrief says what the last look found, and where to see more.
+func (a *app) updatesBrief(u api.UpdatesBrief) string {
+	found := strings.Join(present.UpdatesFound(a.text, u), ", ")
+	switch {
+	case u.Failed && found != "":
+		found += "; " + a.text.T("cli.updates_look_failed")
+	case u.Failed:
+		found = a.text.T("cli.updates_look_failed")
+	case found == "":
+		return a.text.T("cli.updates_none_brief")
+	}
+	return a.text.T("cli.updates_brief", found)
 }

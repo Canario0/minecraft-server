@@ -156,14 +156,19 @@ func (a *app) lines() *bufio.Reader {
 	return a.reader
 }
 
-// ask asks for a line, without what was typed before.
+// ask asks for a line, without what was typed before and without its spaces around.
 func (a *app) ask(key string, args ...any) string {
+	return strings.TrimSpace(a.askExact(key, args...))
+}
+
+// askExact is ask, but what is typed is not changed: only the end of the line goes.
+func (a *app) askExact(key string, args ...any) string {
 	if f, ok := a.in.(*os.File); ok {
 		dropTyped(int(f.Fd())) // it fails only if it is not a terminal
 	}
 	fmt.Fprint(a.out, logs.Sanitize(a.text.T(key, args...))+" ")
 	answer, _ := a.lines().ReadString('\n')
-	return strings.TrimSpace(answer)
+	return strings.TrimSuffix(strings.TrimSuffix(answer, "\n"), "\r")
 }
 
 // confirm asks a question. Only an explicit yes counts, and nothing that was typed before.

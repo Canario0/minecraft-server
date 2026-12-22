@@ -1,9 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +18,8 @@ import (
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mods"
+	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -144,7 +149,8 @@ func TestEveryZeroIsOff(t *testing.T) {
 func TestBusyWaits(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	c, l := m.scheduled()
+	c, _ := m.scheduled()
+	m.shortWaits()
 	newGame(t, m, "Ana")
 	m.writeConfig("[server]\nwarn_players = \"" + forEver + "\"\n[backups]\nwarn_players = \"0s\"\n")
 	m.lastAutomatic(m.o.now())
@@ -154,7 +160,7 @@ func TestBusyWaits(t *testing.T) {
 	done := r.asks(opRestart, api.StopOptions{ID: "r-1"})
 	warning(t, r)
 	c.add(25 * time.Hour)
-	l.wait()
+	r.waitsFor("automatic backup", opRestart)
 	r.wantAutomatic(0)
 	if op := r.status().Operation; op == nil || op.Name != opRestart {
 		t.Fatalf("%+v", op)
@@ -573,5 +579,510 @@ func TestAutomaticBackupLogNamesNoEmptyUser(t *testing.T) {
 	must(t, err)
 	if strings.Contains(string(logged), "by :") || !strings.Contains(string(logged), "automatic backup: "+strconv.Quote(id)) {
 		t.Errorf("log:\n%s", logged)
+	}
+}
+
+// withScheduledChecks is withUpdates with the schedule on and set by its clock.
+func withScheduledChecks(t *testing.T, set func(s *state.State, now time.Time)) (*clock, *looks, *running, *modrinthtest.Server) {
+	m := newMachine(t)
+	s := m.modrinth(lithium1, lithium2)
+	c, l := m.scheduled()
+	m.shortWaits()
+	m.install()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	m.saveState(func(st *state.State) {
+		stoppedNow(t)(st)
+		set(st, m.o.now())
+	})
+	r := m.boot()
+	r.until("stopped")
+	return c, l, r, s
+}
+
+// checks is how many looks for updates asked Modrinth.
+func checks(s *modrinthtest.Server) int {
+	return len(slices.DeleteFunc(s.Hits(), func(h string) bool { return !strings.HasPrefix(h, "POST /v2/version_files {") }))
+}
+
+func wantChecks(t *testing.T, s *modrinthtest.Server, n int) {
+	t.Helper()
+	eventually(t, "the looks for updates", func() bool { return checks(s) >= n })
+	if got := checks(s); got != n {
+		t.Fatalf("%d looks for updates, want %d", got, n)
+	}
+}
+
+func TestCheckIsScheduled(t *testing.T) {
+	t.Parallel()
+	c, l, r, s := withScheduledChecks(t, func(st *state.State, now time.Time) { st.Updates.Checked = now.Add(-11 * time.Hour) })
+	l.wait()
+	wantChecks(t, s, 0)
+	c.add(time.Hour)
+	wantChecks(t, s, 1)
+	l.wait()
+	l.wait()
+	wantChecks(t, s, 1)
+	u, err := r.Updates(t.Context())
+	must(t, err)
+	if u.Found == nil || len(u.Found.Mods) != 1 || u.Problem != nil {
+		t.Errorf("found %s, problem %v", jsonText(u.Found), u.Problem)
+	}
+	if strings.Contains(u.Checked.String(), "m=") || !u.Next.Equal(u.Checked.Add(12*time.Hour)) {
+		t.Errorf("checked %v, next %v", u.Checked, u.Next)
+	}
+}
+
+func TestCheckOff(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(lithium1)
+	_, l := m.scheduled()
+	m.writeConfig("[updates]\ncheck_every = \"0s\"\n")
+	r := m.stoppedServer()
+	l.wait()
+	wantChecks(t, s, 0)
+	if u, err := r.Updates(t.Context()); err != nil || !u.Next.IsZero() {
+		t.Errorf("next %v, %v", u.Next, err)
+	}
+}
+
+// Without a server there is nothing to look for, and that is no failure.
+func TestNoScheduledCheckWithoutServer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(lithium1)
+	_, l := m.scheduled()
+	r := m.boot()
+	l.wait()
+	if u := r.d.state.Get().Updates; u.CheckFailed != nil || len(s.Hits()) != 0 {
+		t.Errorf("failure %+v, Modrinth asked %q", u.CheckFailed, s.Hits())
+	}
+}
+
+func TestCheckRetriesAfterAnHour(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(lithium1, lithium2)
+	s.Fail(http.StatusServiceUnavailable)
+	c, l := m.scheduled()
+	m.install()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	r.until("stopped")
+	wantChecks(t, s, 1)
+	var failed *state.Failure
+	eventually(t, "the failure", func() bool { failed = r.d.state.Get().Updates.CheckFailed; return failed != nil })
+	if u, err := r.Updates(t.Context()); err != nil || !u.Next.Equal(failed.At.Add(time.Hour)) {
+		t.Errorf("next %v, failed at %v, %v", u.Next, failed.At, err)
+	}
+	l.wait()
+	wantChecks(t, s, 1)
+	c.add(time.Hour)
+	wantChecks(t, s, 2)
+	eventually(t, "the second failure", func() bool { return r.d.state.Get().Updates.CheckFailed.At.After(failed.At) })
+	s.Fail(0)
+	c.add(time.Hour)
+	wantChecks(t, s, 3)
+	eventually(t, "the failure goes", func() bool { return r.d.state.Get().Updates.CheckFailed == nil })
+}
+
+// While a change of the server is in progress the look waits: nothing is asked or saved
+// until it ends.
+func TestBusyCheckStaysDue(t *testing.T) {
+	t.Parallel()
+	c, _, r, s := withScheduledChecks(t, func(st *state.State, now time.Time) {
+		st.Updates.Checked, st.LastAutomatic = now.Add(-11*time.Hour), now // no backup waits first
+	})
+	op, err := r.d.ops.begin(opUpdate, asker{})
+	must(t, err)
+	c.add(time.Hour)
+	r.waitsFor("look for updates", opUpdate)
+	wantChecks(t, s, 0)
+	if u := r.d.state.Get().Updates; u.CheckFailed != nil {
+		t.Errorf("failure saved: %+v", u.CheckFailed)
+	}
+	if next, on := checkDue(r.d.o.now(), r.d.state.Get(), r.d.settings.current()); !on || next.After(r.d.o.now()) {
+		t.Errorf("not due: %v %v", next, on)
+	}
+	r.d.ops.end(op)
+	wantChecks(t, s, 1)
+}
+
+func TestMachineOffChecksOnce(t *testing.T) {
+	t.Parallel()
+	_, l, _, s := withScheduledChecks(t, func(st *state.State, now time.Time) { st.Updates.Checked = now.Add(-72 * time.Hour) })
+	wantChecks(t, s, 1)
+	l.wait()
+	wantChecks(t, s, 1)
+}
+
+// A look saved in the future is from a clock that went back: one is due now.
+func TestCheckDueAfterTheClockWentBack(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	c := config.Default()
+	for _, u := range []state.Updates{
+		{Checked: now.Add(48 * time.Hour)},
+		{Checked: now.Add(-72 * time.Hour), CheckFailed: &state.Failure{At: now.Add(48 * time.Hour)}},
+	} {
+		if at, on := checkDue(now, state.State{Updates: u}, c); !on || at.After(now) {
+			t.Errorf("%+v: due %v %v", u, at, on)
+		}
+	}
+}
+
+// wholeDay is a window that every time is inside.
+const wholeDay = "window = \"00:00-00:00\"\n"
+
+// autoMachine is a Fabric 26.3 server with lithium.jar and jars, whose updates the
+// service may apply by itself with the [updates] settings, on a machine with Java 25.
+func autoMachine(t *testing.T, settings string, jars map[string][]byte, versions ...modrinthtest.Version) (*machine, *clock, *looks, *modrinthtest.Server) {
+	m := newMachine(t)
+	s := m.modrinth(versions...)
+	m.o.findJava = onlyJava25
+	c, l := m.scheduled()
+	m.writeConfig("[ui]\nlanguage = \"en\"\n[updates]\n" + settings)
+	m.install()
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
+	m.addMods(jars)
+	m.lastAutomatic(m.o.now()) // no automatic backup takes the place of the change
+	return m, c, l, s
+}
+
+func (m *machine) running() *running {
+	m.t.Helper()
+	r := m.boot()
+	r.until("running")
+	return r
+}
+
+// wantMods waits until the mods folder has these files and nothing runs.
+func (r *running) wantMods(m *machine, files ...string) {
+	r.t.Helper()
+	eventually(r.t, "the mods "+strings.Join(files, " "), func() bool {
+		st := r.status()
+		return slices.Equal(m.mods(), files) && st.Operation == nil && st.Phase == "running"
+	})
+}
+
+func held(r *running) []i18n.Message {
+	if h := r.d.state.Get().Updates.Held; h != nil {
+		return h.Reason
+	}
+	return nil
+}
+
+func (r *running) wantHeld(key string, args ...string) {
+	r.t.Helper()
+	eventually(r.t, "held by "+key, func() bool {
+		h := held(r)
+		return len(h) > 0 && h[0].Key == key && slices.Equal(h[0].Args, args)
+	})
+}
+
+func (r *running) beforeChanges() int {
+	n := 0
+	for _, b := range r.backups().Page.Items {
+		if b.Kind == backup.BeforeChange {
+			n++
+		}
+	}
+	return n
+}
+
+// The game never changes by itself to another X.Y, and to the hotfix only when asked.
+func TestAutoNeverChangesTheGameUnlessHotfix(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		settings, game, lithium string
+	}{
+		{"auto_mods = true\n", "26.3", "LiTh0002.jar"},
+		{"auto_hotfix = true\n", "26.3.1", "LiTh0003.jar"},
+	} {
+		t.Run(tt.game, func(t *testing.T) {
+			t.Parallel()
+			m, _, l, _ := autoMachine(t, tt.settings+wholeDay, nil, lithium1, lithium2, lithium3)
+			m.down.offer("26.4", "26.3.1")
+			m.world("a")
+			if tt.game != "26.3" {
+				m.fakeGame(tt.game)
+			}
+			r := m.running()
+			r.wantMods(m, tt.lithium)
+			l.wait()
+			l.wait()
+			if man := m.manifest(); man.GameVersion != tt.game {
+				t.Errorf("game %s, want %s", man.GameVersion, tt.game)
+			}
+			if r.beforeChanges() != 1 {
+				t.Errorf("%d changes", r.beforeChanges())
+			}
+		})
+	}
+}
+
+func TestAutoWaitsForPlayers(t *testing.T) {
+	t.Parallel()
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	m.game.have("Ana")
+	r := m.running()
+	r.wantHeld("update.held.players")
+	l.wait()
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Fatalf("mods %q", got)
+	}
+	m.game.have()
+	r.wantMods(m, "LiTh0002.jar")
+}
+
+// A player who comes once the change has begun ends it before the stop.
+func TestAutoPlayerJoinsDuringTheWarning(t *testing.T) {
+	t.Parallel()
+	m, _, _, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	var joined atomic.Bool
+	m.o.cut = func(step string) bool {
+		if step == "change:prepared" && !joined.Swap(true) {
+			m.game.have("Ana")
+		}
+		return false
+	}
+	r := m.running()
+	before := r.status().Started
+	r.wantHeld("update.held.players")
+	files := view(t, m.p.ServerDir)
+	eventually(t, "the end of the change", func() bool { return r.status().Operation == nil })
+	st := r.status()
+	if st.Phase != "running" || !st.Started.Equal(before) {
+		t.Errorf("Minecraft stopped: %+v", st)
+	}
+	sameView(t, view(t, m.p.ServerDir), files)
+	if strings.Contains(m.logged(), "warning the players") {
+		t.Error("the players were warned: it counted down")
+	}
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Errorf("mods %q, %d backups", got, r.beforeChanges())
+	}
+	m.changed()
+	m.game.have()
+	r.wantMods(m, "LiTh0002.jar")
+}
+
+func TestAutoWindowAcrossMidnight(t *testing.T) {
+	t.Parallel()
+	m, c, l, s := autoMachine(t, "auto_mods = true\nwindow = \"23:00-01:00\"\n", nil, lithium1, lithium2)
+	y, mo, d := time.Now().Date()
+	c.set(time.Date(y, mo, d, 22, 59, 0, 0, time.Local))
+	r := m.running()
+	wantChecks(t, s, 1)
+	l.wait()
+	l.wait()
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) {
+		t.Fatalf("applied outside the window: %q", got)
+	}
+	c.set(time.Date(y, mo, d, 23, 0, 0, 0, time.Local))
+	r.wantMods(m, "LiTh0002.jar")
+}
+
+func TestAutoHeldByANewDependency(t *testing.T) {
+	t.Parallel()
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, map[string][]byte{"easyauth.jar": easyauth1.Jar},
+		lithium1, easyauth1, easyauth2, luckperms)
+	r := m.running()
+	r.wantHeld("update.held.dependency", "LuckPerms")
+	l.wait()
+	if got := m.mods(); !slices.Equal(got, []string{"easyauth.jar", "lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Errorf("mods %q", got)
+	}
+}
+
+func TestAutoHeldByMissingMods(t *testing.T) {
+	t.Parallel()
+	m, _, l, s := autoMachine(t, "auto_hotfix = true\n"+wholeDay, map[string][]byte{"easyauth.jar": easyauth1.Jar},
+		lithium1, lithium3, easyauth1)
+	m.down.offer("26.3.1")
+	m.world("a")
+	m.fakeGame("26.3.1")
+	r := m.running()
+	r.wantHeld("update.held.missing", "EasyAuth")
+	l.wait()
+	if got := m.manifest().GameVersion; got != "26.3" || r.beforeChanges() != 0 {
+		t.Fatalf("game %s", got)
+	}
+	easyauth3 := modVersion("EaSy0003", "aZj58GfX", "EasyAuth", "3.0.0", 3, "26.3.1")
+	s.Set(lithium1, lithium3, easyauth1, easyauth3)
+	_, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	r.wantMods(m, "EaSy0003.jar", "LiTh0003.jar")
+	if got := m.manifest().GameVersion; got != "26.3.1" {
+		t.Errorf("game %s", got)
+	}
+}
+
+func TestUncheckedDoNotHoldTheHotfix(t *testing.T) {
+	t.Parallel()
+	m, _, _, _ := autoMachine(t, "auto_hotfix = true\n"+wholeDay, map[string][]byte{"own.jar": modrinthtest.FabricJar("own", "1")},
+		lithium1, lithium3)
+	m.down.offer("26.3.1")
+	m.world("a")
+	m.fakeGame("26.3.1")
+	r := m.running()
+	r.wantMods(m, "LiTh0003.jar", "own.jar")
+	if got := m.manifest().GameVersion; got != "26.3.1" {
+		t.Errorf("game %s", got)
+	}
+	if logged := m.logged(); !strings.Contains(logged, "own") || !strings.Contains(logged, "cannot be checked") {
+		t.Errorf("log:\n%s", logged)
+	}
+}
+
+func TestFailedCombinationIsNotRetried(t *testing.T) {
+	t.Parallel()
+	m, _, l, s := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	m.failAfterReplacing("crash-early")
+	r := m.running()
+	eventually(t, "the failure", func() bool { return len(r.d.state.Get().Updates.Failed) == 1 })
+	r.wantHeld("update.held.failed_before")
+	for range 4 { // ten looks and more
+		l.wait()
+	}
+	if n := r.beforeChanges(); n != 1 {
+		t.Fatalf("%d changes tried", n)
+	}
+	r.wantMods(m, "lithium.jar")
+	lithium2b := modVersion("LiTh0012", "gvQqBUqZ", "Lithium", "0.15.2", 2, "26.3")
+	s.Set(lithium1, lithium2, lithium2b)
+	_, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	eventually(t, "another try", func() bool { return len(r.d.state.Get().Updates.Failed) == 2 })
+}
+
+func TestAutoOnlyWhileRunning(t *testing.T) {
+	t.Parallel()
+	m, _, l, s := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	m.saveState(stoppedNow(t))
+	r := m.boot()
+	r.until("stopped")
+	wantChecks(t, s, 1)
+	l.wait()
+	l.wait()
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Errorf("mods %q", got)
+	}
+}
+
+// refusing is a Modrinth whose downloads fail, or with wait, last until they are cancelled.
+type refusing struct {
+	modrinth
+	n    *atomic.Int64
+	wait bool
+}
+
+func (f refusing) Download(ctx context.Context, _ mods.File, _ string) error {
+	f.n.Add(1)
+	if f.wait {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return api.Fail(http.StatusBadGateway, "fetch.http_status", "502")
+}
+
+// A failed automatic change waits for the next look, never tried again every round.
+func TestAutoFailureIsHeld(t *testing.T) {
+	t.Parallel()
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	var n atomic.Int64
+	m.o.modrinth = refusing{modrinth: m.o.modrinth, n: &n}
+	r := m.running()
+	started := r.status().Started
+	r.wantHeld("fetch.http_status", "502")
+	for range 4 {
+		l.wait()
+	}
+	if got := n.Load(); got != 1 {
+		t.Errorf("%d downloads", got)
+	}
+	if st := r.status(); !st.Started.Equal(started) || st.Phase != "running" {
+		t.Errorf("Minecraft stopped: %+v", st)
+	}
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Errorf("mods %q", got)
+	}
+	m.changed()
+}
+
+// An owner who cancels an automatic change means "not now": it waits for the next look.
+func TestAutoCancelIsHeld(t *testing.T) {
+	t.Parallel()
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	var n atomic.Int64
+	m.o.modrinth = refusing{modrinth: m.o.modrinth, n: &n, wait: true}
+	r := m.running()
+	eventually(t, "the download", func() bool { return n.Load() == 1 })
+	op := r.status().Operation
+	if op == nil || op.Name != opUpdate {
+		t.Fatalf("operation %+v", op)
+	}
+	must(t, r.Cancel(t.Context(), op.ID))
+	eventually(t, "held by the cancel", func() bool { h := held(r); return len(h) > 0 && h[0].Key == keyCancelled })
+	for range 4 {
+		l.wait()
+	}
+	if got := n.Load(); got != 1 {
+		t.Errorf("%d downloads", got)
+	}
+	m.changed()
+}
+
+// Without an answer to the status, nobody is said to play, and nothing is applied.
+func TestAutoUnknownPlayers(t *testing.T) {
+	t.Parallel()
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	m.game.online.Store(-1)
+	r := m.running()
+	r.wantHeld("update.held.no_count")
+	l.wait()
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Fatalf("mods %q", got)
+	}
+	m.game.online.Store(0)
+	r.wantMods(m, "LiTh0002.jar")
+}
+
+// A reason found for what has been forgotten since is not kept.
+func TestHoldForgottenMeanwhile(t *testing.T) {
+	t.Parallel()
+	r := newMachine(t).stoppedServer()
+	before := r.d.forgotten.Load()
+	must(t, r.d.forgetUpdates(func(*state.State) {}))
+	r.d.hold(before, i18n.Message{Key: "update.held.room"})
+	if h := held(r); h != nil {
+		t.Errorf("held %+v", h)
+	}
+	r.d.hold(r.d.forgotten.Load(), i18n.Message{Key: "update.held.room"})
+	if h := held(r); len(h) != 1 || h[0].Key != "update.held.room" {
+		t.Errorf("held %+v", h)
+	}
+}
+
+// Fabric API is a mod like any other for the hotfix: without a version it is missing,
+// while a jar that cannot be checked is not.
+func TestHotfixMissingCountsFabricAPI(t *testing.T) {
+	t.Parallel()
+	fabricAPI := modVersion("FaPi0001", "P7dR8mSH", "Fabric API", "0.92.0", 0, "26.3")
+	m := newMachine(t)
+	m.modrinth(lithium1, lithium3, fabricAPI)
+	m.o.findJava = onlyJava25
+	r := m.stoppedServer()
+	m.down.offer("26.3.1")
+	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "fabric-api.jar": fabricAPI.Jar, "own.jar": modrinthtest.FabricJar("own", "1")})
+	u, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	want := &state.Hotfix{
+		Version:   "26.3.1",
+		Missing:   []state.Jar{{File: "fabric-api.jar", Name: "Fabric API", Why: string(mods.NoVersion)}},
+		Unchecked: []state.Jar{own},
+	}
+	if u.Found == nil || !reflect.DeepEqual(u.Found.Hotfix, want) {
+		t.Errorf("hotfix %s", jsonText(u.Found))
 	}
 }

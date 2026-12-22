@@ -17,6 +17,7 @@ func TestCatalog(t *testing.T) {
 	want := []string{
 		"server.memory", "server.stop_timeout", "server.warn_players",
 		"backups.every", "backups.keep", "backups.warn_players", "backups.stop_server",
+		"updates.auto_mods", "updates.auto_hotfix", "updates.check_every", "updates.window", "updates.start_timeout",
 		"max-players", "white-list", "motd", "difficulty", "gamemode", "server-port", "online-mode",
 		"view-distance", "simulation-distance",
 		"ui.language", "ui.mouse",
@@ -30,7 +31,7 @@ func TestCatalog(t *testing.T) {
 			groups = append(groups, it.Group)
 		}
 	}
-	if want := []string{Server, Backups, Minecraft, Performance, Interface}; !slices.Equal(groups, want) {
+	if want := []string{Server, Backups, Updates, Minecraft, Performance, Interface}; !slices.Equal(groups, want) {
 		t.Errorf("groups %v, want %v, each one together", groups, want)
 	}
 	for key, value := range map[string]string{"simulation-distance": "10", "online-mode": "true"} {
@@ -108,7 +109,7 @@ func TestBackupsGroup(t *testing.T) {
 			groups = append(groups, it.Group)
 		}
 	}
-	if want := []string{"server", "backups", "minecraft", "performance", "interface"}; !slices.Equal(groups, want) {
+	if want := []string{"server", "backups", "updates", "minecraft", "performance", "interface"}; !slices.Equal(groups, want) {
 		t.Errorf("groups %v, want %v", groups, want)
 	}
 	if _, ok := Find("backups.dir"); ok {
@@ -223,5 +224,32 @@ func TestTooMuchMemoryNeverShowsTheRefusedValue(t *testing.T) {
 		if text := i18n.New(lang).M(m.Message()); strings.Contains(text, "tiene 8 GB") || strings.Contains(text, "has 8 GB") {
 			t.Errorf("%s: %q", lang, text)
 		}
+	}
+}
+
+func TestUpdatesInTheCatalog(t *testing.T) {
+	var keys []string
+	for _, it := range Catalog {
+		if it.Group == Updates {
+			keys = append(keys, it.Key)
+		}
+	}
+	want := []string{"updates.auto_mods", "updates.auto_hotfix", "updates.check_every", "updates.window", "updates.start_timeout"}
+	if !slices.Equal(keys, want) {
+		t.Errorf("keys %v", keys)
+	}
+	kinds := []Kind{Bool, Bool, Duration, Text, Duration}
+	for i, k := range want {
+		if it, _ := Find(k); it.Kind != kinds[i] || it.File != Config {
+			t.Errorf("%s: %+v", k, it)
+		}
+	}
+	it, _ := Find("updates.window")
+	var pe interface{ Message() i18n.Message }
+	if err := it.Check("4-6", 0); !errors.As(err, &pe) || pe.Message().Key != "config.bad_window" {
+		t.Errorf("%v", err)
+	}
+	if err := it.Check("04:00-06:00", 0); err != nil {
+		t.Error(err)
 	}
 }

@@ -40,10 +40,11 @@ type Config struct {
 		Dir         string        `mapstructure:"dir"`
 	} `mapstructure:"backups"`
 	Updates struct {
-		Mode       string        `mapstructure:"mode"`
-		CheckEvery time.Duration `mapstructure:"check_every"`
-		Window     string        `mapstructure:"window"`
-		Loader     bool          `mapstructure:"loader"`
+		AutoMods     bool          `mapstructure:"auto_mods"`
+		AutoHotfix   bool          `mapstructure:"auto_hotfix"`
+		CheckEvery   time.Duration `mapstructure:"check_every"`
+		Window       string        `mapstructure:"window"`
+		StartTimeout time.Duration `mapstructure:"start_timeout"`
 	} `mapstructure:"updates"`
 	Logs struct {
 		KeepDays int `mapstructure:"keep_days"`
@@ -66,6 +67,15 @@ const KeepMax = 100
 // MaxStopTimeout is the longest server.stop_timeout.
 const MaxStopTimeout = time.Hour
 
+// MinCheckEvery is the shortest updates.check_every, other than 0.
+const MinCheckEvery = time.Hour
+
+// MinStartTimeout and MaxStartTimeout are the limits of updates.start_timeout.
+const (
+	MinStartTimeout = time.Minute
+	MaxStartTimeout = 24 * time.Hour
+)
+
 // ProblemError is a config problem with a translatable description. Err is the
 // cause, if it was not the content of the file.
 type ProblemError struct{ translatable }
@@ -87,9 +97,9 @@ func Default() Config {
 	c.Backups.Keep = 3
 	c.Backups.WarnPlayers = 30 * time.Second
 	c.Backups.Dir = "/var/lib/mcsctl/backups"
-	c.Updates.Mode = "notify"
 	c.Updates.CheckEvery = 12 * time.Hour
 	c.Updates.Window = "04:00-06:00"
+	c.Updates.StartTimeout = 30 * time.Minute
 	c.Logs.KeepDays = 14
 	c.UI.Language = "auto"
 	c.UI.Mouse = true
@@ -198,7 +208,6 @@ func validate(c Config) error {
 		{"server.warn_players", c.Server.WarnPlayers, 0}, // 0 disables the warning
 		{"backups.every", c.Backups.Every, 0},            // 0 turns automatic backups off
 		{"backups.warn_players", c.Backups.WarnPlayers, 0},
-		{"updates.check_every", c.Updates.CheckEvery, time.Second},
 	} {
 		if d.v < d.min || (d.v > 0 && d.v < time.Second) {
 			return problem("config.bad_duration", d.name)
@@ -207,6 +216,16 @@ func validate(c Config) error {
 	// More would be of no use, and it is added to other times.
 	if c.Server.StopTimeout > MaxStopTimeout {
 		return problem("config.too_long", "server.stop_timeout", FormatDuration(MaxStopTimeout))
+	}
+	// "0s" turns the search off; anything else would load Modrinth and the loaders.
+	if e := c.Updates.CheckEvery; e != 0 && e < MinCheckEvery {
+		return problem("config.too_short", "updates.check_every", FormatDuration(MinCheckEvery))
+	}
+	switch t := c.Updates.StartTimeout; {
+	case t < MinStartTimeout:
+		return problem("config.too_short", "updates.start_timeout", FormatDuration(MinStartTimeout))
+	case t > MaxStartTimeout:
+		return problem("config.too_long", "updates.start_timeout", FormatDuration(MaxStartTimeout))
 	}
 	for _, n := range []struct {
 		name     string
@@ -229,9 +248,6 @@ func validate(c Config) error {
 	if !windowRe.MatchString(c.Updates.Window) {
 		return problem("config.bad_window", "updates.window")
 	}
-	if err := oneOf("updates.mode", c.Updates.Mode, "notify", "auto", "off"); err != nil {
-		return err
-	}
 	return oneOf("ui.language", c.UI.Language, "auto", "en", "es")
 }
 
@@ -239,6 +255,8 @@ func validate(c Config) error {
 var Retired = map[string]string{
 	"backups.keep_automatic":     "backups.keep",
 	"backups.keep_before_change": "backups.keep",
+	"updates.mode":               "updates.auto_mods",
+	"updates.loader":             "updates.auto_mods",
 }
 
 // checkKeys removes from raw, and returns, the keys that are not exactly the
@@ -334,6 +352,18 @@ stop_server = %t
 # sudo, and the new folder must be writable by that user.
 %s
 
+[updates]
+# Update the mods and the loader by themselves, inside the window.
+auto_mods = %t
+# Also apply a hotfix of the game (26.3 to 26.3.1) when every mod has a version for it.
+auto_hotfix = %t
+# How often to look for updates: "0s" does not look by itself.
+check_every = %s
+# Hours, local time, in which they are applied by themselves.
+window = %s
+# A start that does not reach "Done" in this time failed, and the backup is restored.
+start_timeout = %s
+
 [ui]
 language = %s # auto, en, es
 mouse = %t
@@ -342,6 +372,8 @@ mouse = %t
 		tomlString(FormatDuration(c.Backups.Every)), c.Backups.Keep,
 		tomlString(FormatDuration(c.Backups.WarnPlayers)), c.Backups.StopServer,
 		backupsDir(c.Backups.Dir),
+		c.Updates.AutoMods, c.Updates.AutoHotfix, tomlString(FormatDuration(c.Updates.CheckEvery)),
+		tomlString(c.Updates.Window), tomlString(FormatDuration(c.Updates.StartTimeout)),
 		tomlString(c.UI.Language), c.UI.Mouse)
 }
 

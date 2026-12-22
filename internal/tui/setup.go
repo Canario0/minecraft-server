@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
 // loaderCalls is how many call timeouts a loader request gets.
@@ -144,8 +144,6 @@ type (
 		err error
 	}
 )
-
-var playerName = regexp.MustCompile(`^[A-Za-z0-9_]{3,16}$`)
 
 // The steps of a new server, and of one that is kept.
 type stepKind int
@@ -909,7 +907,7 @@ func (o *onboardingScreen) next(m *model) tea.Cmd {
 		o.arrive(m)
 	case stepAccess:
 		name := strings.TrimSpace(o.admin.Value())
-		if name != "" && !playerName.MatchString(name) {
+		if name != "" && !instance.ValidPlayerName(name) {
 			o.at, o.problem = field{kind: fieldAdmin, texts: true}, m.p.T("tui.setup.admin_bad")
 			return nil
 		}

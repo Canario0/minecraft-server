@@ -3,6 +3,7 @@ package supervisor
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -777,6 +778,9 @@ func TestStartTimeout(t *testing.T) {
 
 func TestDefaultTimeouts(t *testing.T) {
 	s := New(Options{})
+	if a, b := DefaultStartTimeout(false), DefaultStartTimeout(true); a != 300*time.Second || b != 600*time.Second {
+		t.Errorf("default start: %v %v", a, b)
+	}
 	if a, b := s.o.StartTimeout(false), s.o.StartTimeout(true); a != 300*time.Second || b != 600*time.Second {
 		t.Errorf("start: %v %v", a, b)
 	}
@@ -836,6 +840,31 @@ func TestVersionMismatchOnAutomaticRestart(t *testing.T) {
 	if n := h.launches.Load(); n != 1 {
 		t.Errorf("Command called %d times", n)
 	}
+}
+
+func TestWorldFromLetsTheChangeStart(t *testing.T) {
+	for from, want := range map[string]Phase{"26.3": Running, "": Failed} {
+		t.Run(from, func(t *testing.T) {
+			h := newHarness(t, "normal", func(o *Options) { o.WorldFrom = func() string { return from } })
+			writeServer(t, h.dir, "26.4", "26.4")
+			must(t, os.MkdirAll(filepath.Join(h.dir, "world"), 0o755))
+			must(t, os.WriteFile(filepath.Join(h.dir, "world", "level.dat"), gzipped(t, testutil.LevelNBT("26.3")), 0o644))
+			h.Start(t.Context())
+			h.until(want)
+			if r := h.Snapshot().Reason; want == Failed && r.Key != "instance.mismatch" {
+				t.Errorf("reason %+v", r)
+			}
+		})
+	}
+}
+
+func gzipped(t *testing.T, data []byte) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	w.Write(data)
+	must(t, w.Close())
+	return b.Bytes()
 }
 
 func TestLaunchErrors(t *testing.T) {
@@ -989,30 +1018,38 @@ func TestFloodDoesNotBlockOrGrow(t *testing.T) {
 		return int64(m.HeapInuse + m.StackInuse)
 	}
 	before := inUse()
+	// kept fails if what is in use stays above before. A collection does not free what is
+	// allocated while it lasts, so Minecraft must be paused or over: then only what is kept stays.
+	kept := func(line int) {
+		grown := inUse() - before
+		for end := time.Now().Add(patience); grown > 5<<20; grown = inUse() - before {
+			if time.Now().After(end) {
+				t.Fatalf("grew %d bytes by line %d", grown, line)
+			}
+		}
+	}
 	lines, stopReading := h.Subscribe()
 	defer stopReading()
 	h.running()
 	// A sample each 10,000 lines of the flood, by their number: this reader misses most
 	// of them, and that must not matter.
-	var most int64
-	timeout := time.After(patience)
 	for next := 1; next <= 100_000; {
 		select {
 		case l := <-lines:
 			var n int
 			if _, err := fmt.Sscanf(l, "[00:00:00] [Server thread/INFO]: flood %d", &n); err == nil && n >= next {
-				most = max(most, inUse()-before)
+				must(t, syscall.Kill(h.pid(), syscall.SIGSTOP))
+				kept(n)
+				must(t, syscall.Kill(h.pid(), syscall.SIGCONT))
 				next = n + 10_000
 			}
-		case <-timeout:
+		case <-time.After(patience):
 			t.Fatal("the flood does not get to this reader")
 		}
 	}
 	must(t, os.WriteFile(filepath.Join(h.dir, "flood.stop"), nil, 0o644))
 	must(t, h.Stop(t.Context())) // it reads the console once the flood is over
-	if most = max(most, inUse()-before); most > 5<<20 {
-		t.Errorf("grew %d bytes", most)
-	}
+	kept(100_000)
 }
 
 func TestSubscribersMissNothingIfTheyRead(t *testing.T) {

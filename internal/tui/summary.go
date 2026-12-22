@@ -99,6 +99,23 @@ func (m *model) head(b *block, w int) {
 		b.add("")
 	}
 	b.add(pad(m.p.T("tui.backup"), 12) + m.backupText())
+	if u := st.Updates; u != nil {
+		b.add(pad(m.p.T("tui.updates"), 12) + fit(m.updatesText(*u), w-12))
+	}
+}
+
+// updatesText is what the last look for updates found, in short.
+func (m *model) updatesText(u api.UpdatesBrief) string {
+	found := present.UpdatesFound(m.p, u)
+	switch {
+	case u.Failed && len(found) == 0:
+		return m.p.T("tui.updates.failed")
+	case u.Failed:
+		return plain(strings.Join(found, ", ")) + "; " + m.p.T("tui.updates.failed_too")
+	case len(found) == 0:
+		return m.p.T("cli.updates_none")
+	}
+	return plain(strings.Join(found, ", "))
 }
 
 // backupText is when the last backup was made, and when is the next one.
@@ -216,17 +233,17 @@ func (m *model) happened(e state.Event) string {
 		if name := api.SettingsFileName(e.Detail); name != "" {
 			return m.p.T(key, user, name)
 		}
-	case "backup":
+	case "backup", "update", "restore":
 		if e.User == "" { // the scheduled one
 			return m.p.T(key+"_auto", detail)
 		}
 		return m.p.T(key, user, detail)
-	case "backup_kept", "backup_deleted", "restore", "delete", "delete_undone":
+	case "backup_kept", "backup_deleted", "delete", "delete_undone", "upgrade":
 		return m.p.T(key, user, detail)
 	case "backup_failed":
 		return m.p.T(key)
 	case "cancel":
-		if slices.Contains([]string{"stop", "restart", "backup", "restore", "delete"}, e.Detail) {
+		if slices.Contains([]string{"stop", "restart", "backup", "restore", "delete", "update", "upgrade"}, e.Detail) {
 			return m.p.T(key+"_"+e.Detail, user)
 		}
 	}

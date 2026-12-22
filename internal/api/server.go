@@ -103,6 +103,18 @@ type Backend interface {
 	// DeleteServer calls on from its own goroutine only and goes on if ctx ends. Its last
 	// step is delete.done with the ID of its backup and where the logs went.
 	DeleteServer(ctx context.Context, user string, r DeleteRequest, on func(Progress)) error
+	// Updates is what the last look found, without looking again.
+	Updates() (Updates, error)
+	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
+	CheckUpdates(ctx context.Context, user string) (Updates, error)
+	// UpdatePlan and UpgradePlan change nothing: they say what applying the updates,
+	// with the hotfix if asked, or changing the game to version would do.
+	UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (ChangePlan, error)
+	UpgradePlan(ctx context.Context, version string, unstable bool) (ChangePlan, error)
+	// ApplyUpdates calls on from its own goroutine only and goes on if ctx ends.
+	ApplyUpdates(ctx context.Context, user string, r ApplyRequest, on func(Progress)) error
+	// Upgrade calls on from its own goroutine only and goes on if ctx ends.
+	Upgrade(ctx context.Context, user string, r UpgradeRequest, on func(Progress)) error
 }
 
 type cancelRequest struct {
@@ -209,6 +221,13 @@ var routes = map[string]route{
 	"/v1/backups/plan":    {"GET": (*handler).backupPlan},
 	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
 	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
+
+	"/v1/updates":       {"GET": (*handler).updates},
+	"/v1/updates/check": {"POST": (*handler).checkUpdates},
+	"/v1/updates/plan":  {"GET": (*handler).updatePlan},
+	"/v1/updates/apply": {"POST": (*handler).applyUpdates},
+	"/v1/upgrade":       {"POST": (*handler).upgrade},
+	"/v1/upgrade/plan":  {"GET": (*handler).upgradePlan},
 
 	"/v1/logs":        {"GET": (*handler).logs},
 	"/v1/logs/follow": {"GET": (*handler).follow},
@@ -599,6 +618,56 @@ func (h *handler) freeBackups(w *response, r *request) error {
 		}
 	}
 	return jsonOf(w, nil, h.b.FreeBackups(r.Context(), r.user, req.IDs, req.Protect...))
+}
+
+func (h *handler) updates(w *response, r *request) error {
+	u, err := h.b.Updates()
+	return jsonOf(w, u, err)
+}
+
+func (h *handler) checkUpdates(w *response, r *request) error {
+	u, err := h.b.CheckUpdates(r.Context(), r.user)
+	return jsonOf(w, u, err)
+}
+
+func (h *handler) updatePlan(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	p, err := h.b.UpdatePlan(r.Context(), v.Get("hotfix") == "1", v.Get("disable_missing") == "1")
+	return jsonOf(w, p, err)
+}
+
+func (h *handler) applyUpdates(w *response, r *request) error {
+	req, err := decoded[ApplyRequest](r)
+	if err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.ApplyUpdates(r.Context(), r.user, req, send) })
+}
+
+func (h *handler) upgradePlan(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	p, err := h.b.UpgradePlan(r.Context(), v.Get("version"), v.Get("unstable") == "1")
+	return jsonOf(w, p, err)
+}
+
+func (h *handler) upgrade(w *response, r *request) error {
+	req, err := decoded[UpgradeRequest](r)
+	if err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.Upgrade(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) backupPlan(w *response, r *request) error {

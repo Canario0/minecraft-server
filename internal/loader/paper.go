@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/Canario0/minecraft-server/internal/checksum"
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -47,7 +49,7 @@ func (l paper) listed(ctx context.Context) (map[string]bool, error) {
 	var project struct {
 		Versions map[string][]string `json:"versions"` // by version group
 	}
-	if err := l.c.getJSON(ctx, l.c.Fill+"/v3/projects/paper", &project); err != nil {
+	if err := l.c.JSON(ctx, l.c.Fill+"/v3/projects/paper", &project); err != nil {
 		return nil, err
 	}
 	out := map[string]bool{}
@@ -62,7 +64,7 @@ func (l paper) listed(ctx context.Context) (map[string]bool, error) {
 // builds returns the builds of game, newest first as Fill sorts them.
 func (l paper) builds(ctx context.Context, game string) ([]fillBuild, error) {
 	var builds []fillBuild
-	err := l.c.getJSON(ctx, l.versionURL(game)+"/builds", &builds)
+	err := l.c.JSON(ctx, l.versionURL(game)+"/builds", &builds)
 	return builds, err
 }
 
@@ -161,6 +163,11 @@ func (l paper) Versions(ctx context.Context, ch Channel) ([]string, error) {
 // SHA-256 and size that Fill gives for it, and Mojang's jar of game, with its
 // SHA-1, so that Paper does not have to download it.
 func (l paper) Resolve(ctx context.Context, game string, ch Channel) (Release, error) {
+	return l.resolve(ctx, game, ch, ch)
+}
+
+// resolve is Resolve with game of ch and a build of builds.
+func (l paper) resolve(ctx context.Context, game string, ch, builds Channel) (Release, error) {
 	if !instance.ValidVersion(game) {
 		return Release{}, fail("loader.bad_version", game)
 	}
@@ -175,12 +182,12 @@ func (l paper) Resolve(ctx context.Context, game string, ch Channel) (Release, e
 	if !offered(releases[i], ch) {
 		return Release{}, fail("loader.unstable", game)
 	}
-	builds, err := l.builds(ctx, game)
+	list, err := l.builds(ctx, game)
 	if err != nil {
 		return Release{}, err
 	}
-	b, found := newest(builds, ch)
-	if _, beta := newest(builds, Unstable); !found && beta {
+	b, found := newest(list, builds)
+	if _, beta := newest(list, Unstable); !found && beta {
 		return Release{}, fail("paper.only_beta", game)
 	}
 	if !found {
@@ -190,10 +197,10 @@ func (l paper) Resolve(ctx context.Context, game string, ch Channel) (Release, e
 	if !ok || b.ID <= 0 {
 		return Release{}, fail("loader.bad_release", game)
 	}
-	if err := checkURL(d.URL); err != nil {
+	if err := fetch.CheckURL(d.URL); err != nil {
 		return Release{}, err
 	}
-	if !sha256Re.MatchString(d.Checksums.SHA256) || d.Size <= 0 || d.Size > maxGameJar {
+	if !checksum.Valid("sha256", d.Checksums.SHA256) || d.Size <= 0 || d.Size > maxGameJar {
 		return Release{}, fail("loader.bad_release", game)
 	}
 	var doc struct {
@@ -205,7 +212,7 @@ func (l paper) Resolve(ctx context.Context, game string, ch Channel) (Release, e
 			} `json:"java"`
 		} `json:"version"`
 	}
-	if err := l.c.getJSON(ctx, l.versionURL(game), &doc); err != nil {
+	if err := l.c.JSON(ctx, l.versionURL(game), &doc); err != nil {
 		return Release{}, err
 	}
 	s, err := l.c.versionServer(ctx, releases[i])
@@ -222,6 +229,21 @@ func (l paper) Resolve(ctx context.Context, game string, ch Channel) (Release, e
 			{URL: s.URL, Path: filepath.ToSlash(instance.GameJar("", m)), Size: s.Size, Hash: "sha1", Sum: s.SHA1, Game: true},
 		},
 	}, nil
+}
+
+// update resolves the game of m if the build to install has a greater number
+// than the installed one.
+func (l paper) update(ctx context.Context, m instance.Manifest, ch Channel) (Release, bool, error) {
+	r, err := l.Resolve(ctx, m.GameVersion, ch)
+	if err != nil {
+		return Release{}, false, err
+	}
+	i, err1 := strconv.Atoi(m.LoaderVersion)
+	b, err2 := strconv.Atoi(r.Build)
+	if err1 != nil || err2 != nil || b <= i {
+		return Release{}, false, nil
+	}
+	return r, true, nil
 }
 
 func (paper) Manifest(r Release, sums map[string]string) instance.Manifest {

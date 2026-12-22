@@ -59,6 +59,12 @@ type Backend interface {
 	Restore(context.Context, api.RestoreRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 	DeletePlan(context.Context) (api.DeletePlan, error)
 	DeleteServer(context.Context, api.DeleteRequest, func(api.Progress)) error // likewise
+	Updates(context.Context) (api.Updates, error)
+	CheckUpdates(context.Context) (api.Updates, error)
+	UpdatePlan(ctx context.Context, hotfix, disableMissing bool) (api.ChangePlan, error)
+	ApplyUpdates(context.Context, api.ApplyRequest, func(api.Progress)) error // likewise
+	UpgradePlan(ctx context.Context, version string, unstable bool) (api.ChangePlan, error)
+	Upgrade(context.Context, api.UpgradeRequest, func(api.Progress)) error // likewise
 }
 
 var _ Backend = (*api.Client)(nil)
@@ -144,6 +150,7 @@ const (
 	summary screen = iota
 	console
 	backupsTab
+	updatesTab
 	settingsTab
 	screens // how many tabs there are
 	// onboarding is not a tab: it takes the place of all of them until there is a server.
@@ -211,7 +218,8 @@ type model struct {
 
 	settings settingsScreen
 	backups  backupsScreen
-	run      *opRun // the last backup, restore or deletion that was asked for from here
+	updates  updatesScreen
+	run      *opRun // the last backup, restore, deletion, update or change of version asked for from here
 	deleted  bool   // the server was deleted from here: when the status says so, the onboarding opens
 }
 
@@ -348,8 +356,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.settings.update(m, msg)
 	case backupsMsg, keptMsg, deletedMsg, freedMsg, backupCancelMsg:
 		return m.backups.update(m, msg)
+	case updatesMsg, pickedMsg:
+		return m.updates.update(m, msg)
 	case plannedMsg:
-		msg.p.got(m, msg)
+		return msg.p.got(m, msg)
 	case configMsg:
 		if m.ob != nil {
 			m.ob.gotConfig(msg)
@@ -402,7 +412,7 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 		m.failures++
 		wait = m.t.retry
 	} else {
-		cmds = append(cmds, m.setStatus(msg.st), m.settings.refresh(m), m.backups.refresh(m))
+		cmds = append(cmds, m.setStatus(msg.st), m.settings.refresh(m), m.backups.refresh(m), m.updates.refresh(m))
 		if m.busy() {
 			wait = min(wait, m.t.busy)
 		}
@@ -540,6 +550,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.screen == backupsTab {
 		return m.byKey(backupsKeys.action(name))
 	}
+	if m.screen == updatesTab {
+		return m.byKey(updatesKeys.action(name))
+	}
 	return nil
 }
 
@@ -616,11 +629,15 @@ func (m *model) do(a action) tea.Cmd {
 		return m.leaveFor(console)
 	case openBackups:
 		return m.leaveFor(backupsTab)
+	case openUpdates:
+		return m.leaveFor(updatesTab)
 	case openSettings:
 		return m.enter(settingsTab)
 	case backupUp, backupDown, backupPageUp, backupPageDn, backupHome, backupEnd, backupEnter, backupLeft, backupRight,
 		backupsZone, backupsBack, leaveBackupButtons:
 		return m.backups.do(m, a)
+	case updatesUp, updatesDown, updatesPageUp, updatesPageDn, updatesLeft, updatesRight, updatesEnter, updatesZone, updatesBack:
+		return m.updates.do(m, a)
 	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
 		return m.settings.do(m, a)
@@ -696,6 +713,10 @@ func (m *model) enter(s screen) tea.Cmd {
 		m.screen = s
 		return m.backups.open(m)
 	}
+	if s == updatesTab {
+		m.screen = s
+		return m.updates.open(m)
+	}
 	if m.screen == s {
 		return nil
 	}
@@ -753,6 +774,8 @@ func (m *model) base() block {
 			return m.settings.view(m, p.w, p.h)
 		case backupsTab:
 			return m.backups.view(m, p.w, p.h)
+		case updatesTab:
+			return m.updates.view(m, p.w, p.h)
 		}
 		return m.summary(p.w, p.h)
 	}
@@ -874,6 +897,8 @@ func (m *model) parts() parts {
 		p.keys = m.look.row(m.console.hints(m), full)
 	case m.screen == backupsTab:
 		p.keys = m.look.row(m.backups.hints(m), full)
+	case m.screen == updatesTab:
+		p.keys = m.look.row(m.updates.hints(m), full)
 	default:
 		p.keys = m.look.row(m.settings.hints(m), full)
 	}
@@ -899,7 +924,7 @@ func (m *model) top(w int) block {
 	for _, try := range []struct {
 		cut  int
 		text string
-	}{{0, mark + " " + words + " ▾"}, {3, mark + " " + words + " ▾"}, {3, mark + " ▾"}, {1, mark + " ▾"}} {
+	}{{0, mark + " " + words + " ▾"}, {3, mark + " " + words + " ▾"}, {1, mark + " " + words + " ▾"}, {-1, mark + " " + words + " ▾"}, {-1, mark + " ▾"}} {
 		b := m.tabs(try.cut)
 		row := b.rows[0]
 		text := " " + try.text + " "
@@ -931,17 +956,21 @@ func (m *model) lastTab() screen {
 }
 
 // tabs are the titles of the tabs; with cut above 0, each name cut to that many letters
-// and a dot.
+// and a dot; below 0, only their numbers, or their first letters where those are text.
 func (m *model) tabs(cut int) block {
 	var b block
 	row, x := "", 0
-	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console"), m.p.T("tui.backups"), m.p.T("tui.settings")} {
-		if r := []rune(name); cut > 0 && len(r) > cut+1 {
-			name = string(r[:cut]) + "."
+	// In the console a number is text, and so it is in a setting that is being written.
+	numbered := m.popup == nil && (m.tabbing || m.screen == summary || m.screen == backupsTab || m.screen == updatesTab || m.screen == settingsTab && m.settings.edit == nil)
+	for i, name := range []string{m.p.T("tui.summary"), m.p.T("tui.console"), m.p.T("tui.backups"), m.p.T("tui.updates"), m.p.T("tui.settings")} {
+		if r := []rune(name); cut > 0 && len(r) > cut+1 || cut < 0 && !numbered {
+			name = string(r[:max(cut, 1)]) + "."
 		}
 		text, style := " "+name+" ", m.look.dim
-		// In the console a number is text, and so it is in a setting that is being written.
-		if m.popup == nil && (m.tabbing || m.screen == summary || m.screen == backupsTab || m.screen == settingsTab && m.settings.edit == nil) {
+		switch {
+		case numbered && cut < 0:
+			text = " " + string(rune('1'+i)) + " "
+		case numbered:
 			text = " " + string(rune('1'+i)) + text
 		}
 		current, chosen := screen(i) == m.screen, m.tabbing && m.popup == nil && screen(i) == m.chosen

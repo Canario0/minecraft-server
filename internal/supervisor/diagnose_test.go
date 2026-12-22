@@ -23,7 +23,7 @@ func TestIsDone(t *testing.T) {
 		`[21:49:28] [Server thread/INFO]: Done (1.419s)! For help, type "help" [extra]`:             true,
 		`[21:49:28] [Server thread/INFO]: [21:49:28] [Server thread/INFO]: Done (1.419s)! For help`: false,
 	} {
-		if got := isDone(line); got != want {
+		if got := IsDone(line); got != want {
 			t.Errorf("%q: got %v", line, got)
 		}
 	}
@@ -189,7 +189,7 @@ func TestDiagnosePaperConsole(t *testing.T) {
 	var d diagnosis
 	ready := false
 	for _, line := range console["start"] {
-		if isDone(line) {
+		if IsDone(line) {
 			ready = true
 		} else if !ready {
 			d.feed(line)
@@ -243,7 +243,7 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		`x [12:00:00 INFO]: Done (1.0s)! For help, type "help"`,
 		`Done (1.0s)! For help, type "help"`,
 	} {
-		if isDone(line) {
+		if IsDone(line) {
 			t.Errorf("%q is done", line)
 		}
 	}
@@ -257,7 +257,7 @@ func TestDiagnosePaperConsole(t *testing.T) {
 		"[12:00:00 ERROR]: [Not Secure] <Ana> This crash report has been saved to: /s/crash-1.txt",
 		"[12:00:00 INFO]: [Not Secure] <Ana> **** FAILED TO BIND TO PORT!",
 	} {
-		if c, _ := crashLine(line); c || isDone(line) || stopStep(line) != "" {
+		if c, _ := crashLine(line); c || IsDone(line) || stopStep(line) != "" {
 			t.Errorf("%q counts", line)
 		}
 		var d diagnosis
@@ -332,7 +332,7 @@ func TestDoneTolerant(t *testing.T) {
 		"Done (3.2s)!": false,
 		"hello":        false,
 	} {
-		if got := isDone(line); got != want {
+		if got := IsDone(line); got != want {
 			t.Errorf("%q: got %v", line, got)
 		}
 	}

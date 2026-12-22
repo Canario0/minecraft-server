@@ -191,7 +191,7 @@ func (s *Supervisor) launch(ss *session, first bool) (p *process, transient bool
 		return nil, false, ErrStartCancelled
 	default:
 	}
-	if err := instance.Check(s.o.Dir); err != nil {
+	if err := instance.CheckChange(s.o.Dir, s.o.WorldFrom()); err != nil {
 		return nil, false, err
 	}
 	name, args, err := s.command()
@@ -307,7 +307,7 @@ func (s *Supervisor) startReading(p *process, c *console) {
 func (s *Supervisor) line(p *process, line string) {
 	s.broadcast(line) // first, so that who subscribes once it runs does not get it
 	if !p.ready {
-		if isDone(line) {
+		if IsDone(line) {
 			s.locked(func() {
 				p.ready = true
 				if s.phase == Starting {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -22,6 +23,8 @@ const (
 	opReload  = "reload" // a handoff; not in the history
 	opBackup  = "backup"
 	opRestore = "restore"
+	opUpdate  = "update"  // of the mods, the loader or to a hotfix
+	opUpgrade = "upgrade" // to another version of the game
 )
 
 const (
@@ -50,6 +53,7 @@ type operation struct {
 	done   chan struct{}
 	took   bool // it has taken the place of another one
 	told   bool // set by warnFor
+	auto   bool // a change that the service makes by itself, set before it begins
 	// The rest is guarded by operations.mu.
 	yields bool          // a stop can take over, always from a start or a restart
 	info   api.Operation // what the clients see
@@ -72,6 +76,9 @@ type operations struct {
 	// stopped. Then a start that is still in progress has nothing left to do but to end.
 	// nil is never.
 	settled func() bool
+	// busy is the refusal while the operation called name is in progress; nil is
+	// daemon.busy_ alone.
+	busy func(name string) error
 }
 
 // finishing is how long a start that has nothing left to do may take to end. It looks at
@@ -115,14 +122,14 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 				ending = prev.done
 			}
 			o.mu.Unlock()
-			return nil, ending, api.Fail(http.StatusConflict, "daemon.busy_"+prev.name)
+			return nil, ending, o.refuse(prev.name)
 		}
 		prev.cancel(replacedBy(by.user))
 	}
 	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
-		Cancellable: (name == opStop || name == opRestart || name == opBackup || name == opRestore || name == opDelete) && !by.sure,
+		Cancellable: (name == opStop || name == opRestart || name == opBackup || name == opRestore || name == opDelete || name == opUpdate || name == opUpgrade) && !by.sure,
 	}
 	if op.info.Cancellable {
 		op.info.Step = api.StepAsking
@@ -138,6 +145,13 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 		<-prev.done
 	}
 	return op, nil, nil
+}
+
+func (o *operations) refuse(name string) error {
+	if o.busy != nil {
+		return o.busy(name)
+	}
+	return api.Fail(http.StatusConflict, "daemon.busy_"+name)
 }
 
 func (o *operations) end(op *operation) {
@@ -245,6 +259,33 @@ func (o *operations) show() *api.Operation {
 	return &info
 }
 
+// running is the operation in progress and when it began, or "".
+func (o *operations) running() (name string, since time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.cur == nil {
+		return "", time.Time{}
+	}
+	return o.cur.name, o.cur.info.Since
+}
+
+// ending is closed when the operation in progress ends; nil if there is none.
+func (o *operations) ending() <-chan struct{} {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.cur == nil {
+		return nil
+	}
+	return o.cur.done
+}
+
+// took is how long op has taken until now.
+func (o *operations) took(op *operation) time.Duration {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return time.Since(op.info.Since)
+}
+
 func (o *operations) current() string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -267,4 +308,35 @@ func (o *operations) close() <-chan struct{} {
 	none := make(chan struct{})
 	close(none)
 	return none
+}
+
+// eta is the operation in progress and when it should end: when it began and how long the
+// last one of its kind took, or else its own limit. ok is false if it cannot say, or that
+// time has passed.
+func (d *daemon) eta() (op string, until time.Time, ok bool) {
+	op, since := d.ops.running()
+	took, ok := d.state.Get().Took[op]
+	if !ok && (op == opUpdate || op == opUpgrade) {
+		took, ok = d.settings.current().Updates.StartTimeout, true
+	}
+	until = since.Add(took)
+	return op, until, ok && until.After(time.Now())
+}
+
+// busy refuses because of the operation called name, and says when it should end if it
+// is the one in progress and that can be said.
+func (d *daemon) busy(name string) error {
+	err := api.Fail(http.StatusConflict, "daemon.busy_"+name)
+	if op, until, ok := d.eta(); ok && op == name {
+		err.Msgs = append(err.Msgs, api.EndsAround(until, time.Now()))
+	}
+	return err
+}
+
+// timed notes in s how long op took, for when the next one of its kind should end.
+func timed(s *state.State, op *operation, took time.Duration) {
+	if s.Took == nil {
+		s.Took = map[string]time.Duration{}
+	}
+	s.Took[op.name] = took
 }

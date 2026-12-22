@@ -58,6 +58,7 @@ type service struct {
 	set     *settingsFake  // see settings_test.go
 	backups *backupsFake   // see backups_test.go
 	words   *wordsFake     // see word_test.go
+	ups     *updatesFake   // see below
 	// What the onboarding is told: see newSetupService. Each can be nil.
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
 	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options
@@ -407,6 +408,99 @@ func (s *service) Follow(ctx context.Context, from logs.Cursor, emit func(logs.L
 			return ctx.Err()
 		}
 	}
+}
+
+// updatesFake is what the service has of the updates. It is used with service.mu held.
+type updatesFake struct {
+	u, found api.Updates                                        // what there is, and what a look finds
+	plans    []string                                           // the plans asked for, as "update true false" or "upgrade 26.2 false"
+	plan     func(hotfix, disable bool) api.ChangePlan          // called with service.mu held
+	upgrade  func(version string, unstable bool) api.ChangePlan // likewise
+	applied  []api.ApplyRequest
+	upgrades []api.UpgradeRequest
+}
+
+func (s *service) updates() *updatesFake {
+	if s.ups == nil {
+		s.ups = &updatesFake{}
+	}
+	return s.ups
+}
+
+// withUpdates changes what the service has of the updates.
+func (s *service) withUpdates(change func(f *updatesFake)) {
+	s.change(func() { change(s.updates()) })
+}
+
+// seenUpdates is a copy of what the service has had asked of the updates.
+func (s *service) seenUpdates() updatesFake {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := *s.updates()
+	f.plans, f.applied, f.upgrades = slices.Clone(f.plans), slices.Clone(f.applied), slices.Clone(f.upgrades)
+	return f
+}
+
+func (s *service) Updates(ctx context.Context) (api.Updates, error) {
+	if err := s.do(ctx, "updates"); err != nil {
+		return api.Updates{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updates().u, nil
+}
+
+func (s *service) CheckUpdates(ctx context.Context) (api.Updates, error) {
+	if err := s.do(ctx, "check"); err != nil {
+		return api.Updates{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.updates()
+	f.u = f.found
+	return f.u, nil
+}
+
+func (s *service) UpdatePlan(ctx context.Context, hotfix, disable bool) (api.ChangePlan, error) {
+	if err := s.do(ctx, "plan"); err != nil {
+		return api.ChangePlan{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.updates()
+	f.plans = append(f.plans, fmt.Sprintf("update %v %v", hotfix, disable))
+	if f.plan == nil {
+		return api.ChangePlan{Kind: "update", From: "26.3", To: "26.3", Loader: "fabric", JavaMajor: 25, JavaFound: true}, nil
+	}
+	return f.plan(hotfix, disable), nil
+}
+
+func (s *service) ApplyUpdates(ctx context.Context, r api.ApplyRequest, _ func(api.Progress)) error {
+	s.change(func() { f := s.updates(); f.applied = append(f.applied, r) })
+	if err := s.do(ctx, "update"); err != nil {
+		return err
+	}
+	s.change(func() { s.updates().u.Found = nil })
+	return nil
+}
+
+func (s *service) UpgradePlan(ctx context.Context, version string, unstable bool) (api.ChangePlan, error) {
+	if err := s.do(ctx, "plan"); err != nil {
+		return api.ChangePlan{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.updates()
+	f.plans = append(f.plans, fmt.Sprintf("upgrade %s %v", version, unstable))
+	if f.upgrade == nil {
+		return api.ChangePlan{Kind: "upgrade", From: "26.3", To: version, Loader: "fabric", Unstable: unstable, JavaMajor: 25, JavaFound: true, Confirm: version}, nil
+	}
+	return f.upgrade(version, unstable), nil
+}
+
+func (s *service) Upgrade(ctx context.Context, r api.UpgradeRequest, _ func(api.Progress)) error {
+	s.change(func() { f := s.updates(); f.upgrades = append(f.upgrades, r) })
+	return s.do(ctx, "upgrade")
 }
 
 // rig runs a model as Bubble Tea does, but its clock only moves when it is told to.

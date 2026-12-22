@@ -6,6 +6,7 @@
 //	FAKE_DELAY        how long slow takes to start, slow-stop to save and crash-later to crash
 //	FAKE_ORPHAN_LIFE  how long it lives without its console, 15s by default
 //	FAKE_FORMAT       paper to print what Paper prints: no thread in stdout, but still in the log
+//	FAKE_GAME         the game version whose world save-all writes, none by default
 //
 // Each can also be in a file fake.env in that directory, a KEY=value a line, so that tests
 // running at the same time can each have their own. A variable that is set wins.
@@ -28,7 +29,8 @@
 //	grandchild        leaves a child that keeps stdout open
 //	no-save           save-all says nothing
 //	silent-admin      whitelist and op say nothing
-//	slow-stop         stop and SIGTERM take FAKE_DELAY
+//	slow-stop         stop and SIGTERM take FAKE_DELAY, and longer in the step of the players or
+//	                  of the world while there is a file hold.players or hold.world, for 30s at most
 //	crash-on-stop     stop and SIGTERM also print a crash
 //	ignore-stop       stop does nothing
 //	ignore-all        stop and SIGTERM do nothing
@@ -83,6 +85,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 const (
@@ -289,6 +293,7 @@ func stopping(mode string, delay time.Duration) {
 		return
 	}
 	time.Sleep(delay / 4)
+	waitGone("hold.players", lateLimit)
 	for _, name := range readPlayers() {
 		say("Server thread/INFO", name+" lost connection: Server closed")
 		say("Server thread/INFO", "System chat: "+name+" left the game")
@@ -296,6 +301,7 @@ func stopping(mode string, delay time.Duration) {
 	say("Server thread/INFO", "Saving worlds")
 	say("Server thread/INFO", "Saving chunks for level 'ServerLevel[world]'/minecraft:overworld")
 	time.Sleep(delay - delay/4)
+	waitGone("hold.world", lateLimit)
 }
 
 // tell is the command tellraw, for everybody.
@@ -460,8 +466,7 @@ func console(mode string, delay time.Duration) {
 			if mode == "no-save" {
 				continue
 			}
-			say("Server thread/INFO", "Saving the game (this may take a moment!)")
-			say("Server thread/INFO", "System chat: Saved the game") // as Minecraft 26 says it
+			saveAll()
 		case "save-on":
 			told("save-on")
 			say("Server thread/INFO", "Automatic saving is now enabled")
@@ -508,12 +513,15 @@ func waitForLate(limit time.Duration) error {
 			say("Server thread/INFO", strings.TrimSuffix(text, "\n"))
 		}
 	}
-	deadline := time.Now().Add(limit)
-	for ; err == nil; _, err = os.Stat("late.txt") {
+	return waitGone("late.txt", limit)
+}
+
+// waitGone waits until there is no file name, or the limit passes.
+func waitGone(name string, limit time.Duration) error {
+	for deadline := time.Now().Add(limit); exists(name); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			return errors.New("late.txt still there")
+			return errors.New(name + " still there")
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	return nil
 }
@@ -524,6 +532,36 @@ func readPlayers() []string {
 		return nil
 	}
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// saveAll saves the game, which writes the world as the version FAKE_GAME if it is set.
+func saveAll() {
+	say("Server thread/INFO", "Saving the game (this may take a moment!)")
+	if game := setting("FAKE_GAME"); game != "" {
+		if err := writeLevel(game); err != nil {
+			say("Server thread/ERROR", "Failed to save: "+err.Error())
+			return
+		}
+	}
+	say("Server thread/INFO", "System chat: Saved the game") // as Minecraft 26 says it
+}
+
+// writeLevel replaces level.dat whole, so that an exit halfway never leaves half of one.
+func writeLevel(game string) error {
+	if err := os.MkdirAll("world", 0o755); err != nil {
+		return err
+	}
+	next := filepath.Join("world", "level.dat_new")
+	f, err := os.Create(next)
+	if err != nil {
+		return err
+	}
+	w := gzip.NewWriter(f)
+	w.Write(testutil.LevelNBT(game))
+	if err := errors.Join(w.Close(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(next, filepath.Join("world", "level.dat"))
 }
 
 func raw(line string) { fmt.Fprintln(output, line) }

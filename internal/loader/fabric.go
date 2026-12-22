@@ -2,10 +2,12 @@ package loader
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"slices"
 
+	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/instance"
 )
 
@@ -33,7 +35,7 @@ func newestStable(list []fabricVersion) (string, bool) {
 
 func (l fabric) versions(ctx context.Context, kind string) ([]fabricVersion, error) {
 	var list []fabricVersion
-	err := l.c.getJSON(ctx, l.c.FabricMeta+"/versions/"+kind, &list)
+	err := l.c.JSON(ctx, l.c.FabricMeta+"/versions/"+kind, &list)
 	return list, err
 }
 
@@ -60,8 +62,17 @@ func (l fabric) Versions(ctx context.Context, ch Channel) ([]string, error) {
 // Resolve takes the newest stable loader and installer, also for a test
 // version of the game.
 func (l fabric) Resolve(ctx context.Context, game string, ch Channel) (Release, error) {
+	return l.resolve(ctx, game, ch, "")
+}
+
+// resolve is Resolve with loader, if not empty, in place of the newest stable
+// loader.
+func (l fabric) resolve(ctx context.Context, game string, ch Channel, loader string) (Release, error) {
 	if !instance.ValidVersion(game) {
 		return Release{}, fail("loader.bad_version", game)
+	}
+	if loader != "" && !instance.ValidVersion(loader) {
+		return Release{}, fail("loader.bad_version", loader)
 	}
 	games, err := l.versions(ctx, "game")
 	if err != nil {
@@ -75,8 +86,11 @@ func (l fabric) Resolve(ctx context.Context, game string, ch Channel) (Release, 
 	if unstable && ch != Unstable {
 		return Release{}, fail("loader.unstable", game)
 	}
-	var newest [2]string
+	newest := [2]string{loader, ""}
 	for i, kind := range []string{"loader", "installer"} {
+		if newest[i] != "" {
+			continue
+		}
 		list, err := l.versions(ctx, kind)
 		if err != nil {
 			return Release{}, err
@@ -110,6 +124,44 @@ func (l fabric) Resolve(ctx context.Context, game string, ch Channel) (Release, 
 			{URL: s.URL, Path: filepath.ToSlash(instance.GameJar("", m)), Size: s.Size, Hash: "sha1", Sum: s.SHA1, Game: true},
 		},
 	}, nil
+}
+
+// serves says whether Fabric Meta offers loader for game. It answers 400 for a
+// loader or a game it does not know; 404 is taken the same way.
+func (l fabric) serves(ctx context.Context, game, loader string) (bool, error) {
+	if !instance.ValidVersion(game) || !instance.ValidVersion(loader) {
+		return false, nil
+	}
+	var info struct {
+		Loader fabricVersion `json:"loader"`
+	}
+	err := l.c.JSON(ctx, l.c.FabricMeta+"/versions/loader/"+url.PathEscape(game)+"/"+url.PathEscape(loader), &info)
+	if s := fetch.Status(err); s == http.StatusBadRequest || s == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil && info.Loader.Version == loader, err
+}
+
+// update resolves the game of m with the newest stable loader if that comes
+// before the installed one in Fabric's list, which has the newest first. There
+// is none if the installed one is not in the list.
+func (l fabric) update(ctx context.Context, m instance.Manifest, ch Channel) (Release, bool, error) {
+	list, err := l.versions(ctx, "loader")
+	if err != nil {
+		return Release{}, false, err
+	}
+	newest, ok := newestStable(list)
+	if !ok {
+		return Release{}, false, fail("fabric.no_stable", "loader")
+	}
+	at := func(v string) int {
+		return slices.IndexFunc(list, func(f fabricVersion) bool { return f.Version == v })
+	}
+	if i := at(m.LoaderVersion); i < 0 || at(newest) >= i {
+		return Release{}, false, nil
+	}
+	r, err := l.resolve(ctx, m.GameVersion, ch, newest)
+	return r, err == nil, err
 }
 
 func (fabric) Manifest(r Release, sums map[string]string) instance.Manifest {

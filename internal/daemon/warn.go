@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"strconv"
 	"time"
@@ -38,7 +39,12 @@ func (d *daemon) warnPlayers(op *operation, now bool) error {
 // warnFor tells key, key+"_now" or key+"_cancelled", and sets op.told.
 func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Duration, now bool, key string) error {
 	run := runOf(d.sup.Snapshot())
-	somebody := wait > 0 && run != (javaRun{}) && d.maybePlaying(op.ctx) && d.open(run)
+	if op.auto { // it never stops with players: it waits for them to go
+		if err := d.nobodyPlays(op.ctx); err != nil {
+			return err
+		}
+	}
+	somebody := !op.auto && wait > 0 && run != (javaRun{}) && d.maybePlaying(op.ctx) && d.open(run)
 	m := d.newMegaphone()
 	until, told := time.Now().Add(wait), false
 	if somebody && !now && op.ctx.Err() == nil { // it can have ended during the count
@@ -64,13 +70,19 @@ func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Dur
 		op.told = told
 		return nil
 	}
-	if by, ok := errors.AsType[cancellation](context.Cause(op.ctx)); ok && by.key == keyCancelled {
-		d.record(by.user, "cancel", op.name)
-		if told {
-			m.tell(key + "_cancelled")
-		}
+	if d.noteCancel(op) && told {
+		m.tell(key + "_cancelled")
 	}
 	return err
+}
+
+// noteCancel records in the history who cancelled op, if a person did.
+func (d *daemon) noteCancel(op *operation) bool {
+	by, ok := errors.AsType[cancellation](context.Cause(op.ctx))
+	if ok && by.key == keyCancelled {
+		d.record(by.user, "cancel", op.name)
+	}
+	return ok && by.key == keyCancelled
 }
 
 // open reports whether that Minecraft still runs and has not begun to stop. The phase
@@ -132,14 +144,32 @@ const countAge = 10 * time.Second
 // log. Without an answer it is possible, and also when a player has logged in after
 // the count in the answer may have been made.
 func (d *daemon) maybePlaying(ctx context.Context) bool {
+	playing, err := d.playing(ctx)
+	return err != nil || playing
+}
+
+// playing is maybePlaying with an error when Minecraft does not answer.
+func (d *daemon) playing(ctx context.Context) (bool, error) {
 	if login := d.sup.LastLogin(); !login.IsZero() && d.o.now().Sub(login) < countAge {
-		return true
+		return true, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, playersLimit)
 	defer cancel()
 	addr, _ := d.gameAddr.Load().(string)
 	res, err := ping.Do(ctx, addr)
-	return err != nil || res.Online > 0
+	return err == nil && res.Online > 0, err
+}
+
+// nobodyPlays fails with why an automatic change waits for the players: somebody
+// plays, or it cannot be told.
+func (d *daemon) nobodyPlays(ctx context.Context) error {
+	switch playing, err := d.playing(ctx); {
+	case err != nil:
+		return api.Fail(http.StatusConflict, heldNoCount)
+	case playing:
+		return api.Fail(http.StatusConflict, heldByPlayers)
+	}
+	return nil
 }
 
 // megaphone speaks to everybody who is playing, in the language of the service.

@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -43,6 +44,7 @@ func exampleSettings() *settingsFake {
 	values := map[string]string{
 		"server.memory": "6G", "server.stop_timeout": "1m", "server.warn_players": "10s",
 		"backups.every": "24h", "backups.keep": "3", "backups.warn_players": "30s", "backups.stop_server": "false",
+		"updates.auto_mods": "false", "updates.auto_hotfix": "false", "updates.check_every": "12h", "updates.window": "04:00-06:00", "updates.start_timeout": "30m",
 		"max-players": "20", "white-list": "true", "motd": "El server de Pepe", "difficulty": "easy", "gamemode": "survival",
 		"server-port": "25565", "online-mode": "true", "view-distance": "10", "simulation-distance": "10",
 		"ui.language": "auto", "ui.mouse": "true",
@@ -250,7 +252,7 @@ func inSettings(t *testing.T, s *service, lang string, w, h int) *rig {
 	t.Helper()
 	r := newRig(t, s, lang, w, h)
 	r.shows(map[string]string{"en": "● Running", "es": "● En marcha"}[lang])
-	r.keys("4")
+	r.keys("5")
 	r.until("the settings", func() bool { return r.m.settings.loaded })
 	return r
 }
@@ -281,11 +283,11 @@ func (r *rig) toSetting(key string) {
 func TestSettingsTab80x24(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
-		"en": {"1 Summary   2 Console   3 Backups   4 Settings", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
+		"en": {"1 Summary   2 Console   3 Backups   4 Updates   5 Settings", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
 			"Backups", "Backup every", "‹ 24h ›", "Stop the server for automatic backups",
 			"Minecraft", "Max players", "‹ 20 ›",
 			"↑↓ move", "←→ change", "Ctrl+C quit"},
-		"es": {"1 Resumen   2 Consola   3 Backups   4 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
+		"es": {"1 Resumen   2 Consola   3 Backups   4 Novedades   5 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
 			"Backups", "Hacer un backup cada", "‹ 24h ›", "Parar el servidor en los automáticos",
 			"Minecraft", "Jugadores máximos",
 			"↑↓ mover", "←→ cambiar", "Ctrl+C salir"},
@@ -618,6 +620,7 @@ func TestInvalidValue(t *testing.T) {
 
 	// What could not be applied before the last start, and what the service notes.
 	s.settings(func(f *settingsFake) { f.item("motd").Error = msg("settings.not_applied", "motd", "New", "disk full") })
+	r.toSetting("motd")
 	r.shows("✗ motd=New could not be applied before Minecraft started (disk full)", "enforced: whoever is not on the list is kicked out")
 
 	// Whatever answers on the socket cannot send the terminal a sequence that it obeys:
@@ -764,7 +767,7 @@ func TestLanguageAppliesNow(t *testing.T) {
 	r.saves()
 	r.shows("Ajustes", "‹ Español ›", "Idioma", "↑↓ mover", "Rendimiento")
 	r.keys("shift+tab")
-	r.shows("3 Backups  [4 Ajustes]")
+	r.shows("4 Novedades  [5 Ajustes]")
 	r.keys("esc")
 	r.toSetting("ui.mouse")
 	if r.m.View().MouseMode != tea.MouseModeCellMotion {
@@ -806,8 +809,8 @@ func TestKeysInSettings(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("● Running", "1-4 go straight in")
-	r.keys("4")
+	r.shows("● Running", "1-5 go straight in")
+	r.keys("5")
 	r.shows("Memory", "‹ 6 GB ›")
 	if r.m.screen != settingsTab {
 		t.Fatal("3 does not open the settings")
@@ -833,31 +836,31 @@ func TestKeysInSettings(t *testing.T) {
 		t.Errorf("Tab moves: on %s", r.m.settings.focus)
 	}
 	r.keys("shift+tab")
-	r.shows("[4 Settings]")
+	r.shows("[5 Settings]")
 	r.keys("esc")
 	if r.m.tabbing || r.m.screen != settingsTab || r.m.settings.focus != "server.stop_timeout" {
 		t.Error("Esc does not come back to the same field")
 	}
-	r.keys("shift+tab", "left", "left", "enter")
+	r.keys("shift+tab", "left", "left", "left", "enter")
 	r.shows("Console · live")
-	r.keys("shift+tab", "4")
-	r.shows("Memory")
+	r.keys("shift+tab", "5")
+	r.shows("Warn players before a stop")
 	r.keys("shift+tab", "left", "tab") // into what is open, whatever is chosen
 	if r.m.screen != settingsTab || r.m.tabbing {
 		t.Error("Tab on the tabs changes the tab, or does not go into it")
 	}
-	r.keys("shift+tab", "left", "left")
+	r.keys("shift+tab", "left", "left", "left")
 	r.pass(time.Second) // a second Enter is not one held down
 	r.keys("enter")
 	r.shows("Console · live")
-	r.keys("shift+tab", "right", "right")
+	r.keys("shift+tab", "right", "right", "right")
 	r.pass(time.Second)
 	r.keys("enter")
-	r.shows("Memory") // from the console the next one is the settings
+	r.shows("Warn players before a stop") // from the console the third one is the settings
 	r.leaves()
 	r.shows("● Running")
-	r.keys("4")
-	r.shows("Memory")
+	r.keys("5")
+	r.shows("Warn players before a stop")
 
 	// The letters do nothing here, nor do the keys of other tabs: nothing is asked of
 	// the service, which would be a command.
@@ -891,7 +894,10 @@ func TestSettingsNoColor(t *testing.T) {
 	}
 	r.saves()
 	r.toSetting("server.memory")
-	r.shows("[‹ 7 GB ›]", "needs restart", "☑")
+	r.shows("[‹ 7 GB ›]", "needs restart", "☐")
+	r.toSetting("white-list")
+	r.shows("☑")
+	r.toSetting("server.memory")
 	if c := colour.FindString(r.raw()); c != "" {
 		t.Errorf("%q in %q", c, r.raw())
 	}
@@ -912,8 +918,8 @@ func TestChangeFromOutside(t *testing.T) {
 	s := newService()
 	r := inSettings(t, s, "es", 80, 24)
 	s.settings(func(f *settingsFake) { f.put("difficulty", "hard", false) })
-	r.shows("‹ Difícil ›", "! cambiado fuera de mcsctl")
 	r.toSetting("difficulty")
+	r.shows("‹ Difícil ›", "! cambiado fuera de mcsctl")
 	r.keys("left")
 	r.saves()
 	r.hides("cambiado fuera de mcsctl")
@@ -1060,7 +1066,9 @@ func TestSettingsWithoutServer(t *testing.T) {
 		f.items = slices.DeleteFunc(f.items, func(it api.Setting) bool { s, _ := settings.Find(it.Key); return s.File == settings.Properties })
 	})
 	r := inSettings(t, s, "en", 80, 24)
-	r.shows("Memory", "Language", "The settings of server.properties appear when there is a server: mcsctl setup")
+	r.shows("Memory")
+	r.toSetting("ui.language")
+	r.shows("Language", "The settings of server.properties appear when there is a server: mcsctl setup")
 	r.fits(80, 24)
 	// It answers the key at once, with why, and asks the service for nothing.
 	r.keys("ctrl+e")
@@ -1201,11 +1209,14 @@ func TestArrowsMakeADraft(t *testing.T) {
 	if c := s.changes(); !slices.Equal(c, want) || s.batches() != 1 {
 		t.Errorf("%+v in %d", c, s.batches())
 	}
-	r.toSetting("server.memory")
-	r.shows("‹ Hard ›", "‹ 7 GB ›", "2 changes saved.", "2 changes wait for a restart. Ctrl+S to restart.")
+	r.toSetting("difficulty")
+	r.shows("‹ Hard ›", "needs restart", "2 changes saved.", "2 changes wait for a restart. Ctrl+S to restart.")
 	r.hides("not saved")
+	r.toSetting("server.memory")
+	r.shows("‹ 7 GB ›")
 	r.hides("●  Memory")
-	if n := strings.Count(r.text(), "needs restart"); n != 2 {
+	// The screen is too short for both.
+	if n := strings.Count(r.text(), "needs restart"); n != 1 {
 		t.Errorf("%d marks\n%s", n, r.text())
 	}
 	r.toSetting("server.warn_players")
@@ -1362,7 +1373,7 @@ func TestLeavingAsks(t *testing.T) {
 	}
 
 	// Save, and go once it is saved.
-	r.keys("shift+tab", "4")
+	r.keys("shift+tab", "5")
 	r.toSetting("difficulty")
 	r.keys("right")
 	r.keys("1")
@@ -1376,7 +1387,7 @@ func TestLeavingAsks(t *testing.T) {
 	}
 
 	// What is not saved keeps it here.
-	r.keys("4")
+	r.keys("5")
 	r.toSetting("max-players")
 	r.pass(time.Second)
 	r.keys("enter", "backspace", "backspace", "0", "tab")
@@ -1418,7 +1429,7 @@ func TestLeavingAsks(t *testing.T) {
 	if r.m.screen != summary {
 		t.Fatalf("on %v", r.m.screen)
 	}
-	r.keys("4")
+	r.keys("5")
 
 	// The menu of the server, to restart.
 	r.toSetting("difficulty")
@@ -1787,6 +1798,53 @@ func TestTextSettingTakesTyping(t *testing.T) {
 	r.keys("x", "down")
 	if got := r.m.settings.draft["motd"]; got != "El server de Pepex" || r.m.settings.focus == "motd" {
 		t.Errorf("↓: draft %q, focus %s", got, r.m.settings.focus)
+	}
+}
+
+// Every time of the catalog has steps for the arrows, all of them valid.
+func TestEveryDurationSteps(t *testing.T) {
+	t.Parallel()
+	for _, it := range settings.Catalog {
+		if it.Kind != settings.Duration {
+			continue
+		}
+		steps := durationSteps[it.Key]
+		if len(steps) < 3 {
+			t.Errorf("%s: steps %v", it.Key, steps)
+			continue
+		}
+		for i, step := range steps {
+			now := config.FormatDuration(step)
+			if err := it.Check(now, 0); err != nil {
+				t.Errorf("%s: %s: %v", it.Key, now, err)
+			}
+			if i == 0 {
+				continue
+			}
+			before := config.FormatDuration(steps[i-1])
+			if up, down := nextDuration(it.Key, before, 1), nextDuration(it.Key, now, -1); up != now || down != before {
+				t.Errorf("%s: from %s up to %q, from %s down to %q", it.Key, before, up, now, down)
+			}
+		}
+	}
+}
+
+func TestArrowsChangeTheTimesOfTheUpdates(t *testing.T) {
+	t.Parallel()
+	r := inSettings(t, newService(), "en", 100, 60)
+	r.m.settings.focus = "updates.start_timeout"
+	r.keys("right", "left")
+	r.shows("Undo an update if not started in", "the backup is put back")
+	for key, want := range map[string][2]string{"updates.check_every": {"24h", "12h"}, "updates.start_timeout": {"1h", "30m"}} {
+		r.m.settings.focus = key
+		r.keys("right")
+		if got := r.m.settings.draft[key]; got != want[0] {
+			t.Errorf("%s →: %q, want %q", key, got, want[0])
+		}
+		r.keys("left")
+		if got, ok := r.m.settings.draft[key]; ok && got != want[1] {
+			t.Errorf("%s ←: %q, want %q", key, got, want[1])
+		}
 	}
 }
 

@@ -375,24 +375,40 @@ func (s *backupsScreen) finish(m *model, err error) tea.Cmd {
 	if run == nil {
 		return nil
 	}
-	run.over, run.err = true, err
-	if e, ok := errors.AsType[*api.Error](err); ok && e.Free != nil && len(e.Free.IDs) > 0 && len(e.Msgs) > 0 && e.Msgs[0].Key == "backup.no_space" {
-		s.free, s.listed, s.why = e.Free, false, sentence(plain(m.p.M(e.Msgs[0])))
+	if offer, why := m.roomFor(err, "backup.no_space"); offer != nil {
+		s.free, s.listed, s.why = offer, false, why
 	} else if err == nil {
 		s.free, s.listed = nil, false
 	}
-	var say tea.Cmd
-	if !m.popupIs(run) { // nobody sees how it ended
-		if end := run.ending(m); end.danger {
-			m.note = note{id: m.note.id + 1, text: end.text, bad: true}
-		} else {
-			say = m.good(end.text)
-		}
-	}
+	say := m.ended(run, err)
 	if m.screen != backupsTab {
 		return say
 	}
 	return tea.Batch(say, s.reload(m))
+}
+
+// roomFor is the offer to make room that err makes, if it failed for lack of it, and why.
+func (m *model) roomFor(err error, keys ...string) (*api.FreeOffer, string) {
+	e, ok := errors.AsType[*api.Error](err)
+	if !ok || e.Free == nil || len(e.Free.IDs) == 0 || len(e.Msgs) == 0 || !slices.Contains(keys, e.Msgs[0].Key) {
+		return nil, ""
+	}
+	return e.Free, sentence(plain(m.p.M(e.Msgs[0])))
+}
+
+// ended is for the end of what was asked for from here, and says how it went if nobody
+// sees it.
+func (m *model) ended(run *opRun, err error) tea.Cmd {
+	run.over, run.err = true, err
+	if m.popupIs(run) {
+		return nil
+	}
+	end := run.ending(m)
+	if end.danger {
+		m.note = note{id: m.note.id + 1, text: end.text, bad: true}
+		return nil
+	}
+	return m.good(end.text)
 }
 
 // popupIs reports whether the pop-up is d.
@@ -400,9 +416,14 @@ func (m *model) popupIs(d dialog) bool { return m.popup != nil && m.popup.dialog
 
 // inService runs a request for the service in the background.
 func (m *model) inService(do func(context.Context) tea.Msg) tea.Cmd {
+	return m.inServiceFor(backupCall, do)
+}
+
+// inServiceFor is inService for a request that may take up to limit.
+func (m *model) inServiceFor(limit time.Duration, do func(context.Context) tea.Msg) tea.Cmd {
 	ctx := m.ctx
 	return func() tea.Msg {
-		call, cancel := context.WithTimeout(ctx, backupCall)
+		call, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		return do(call)
 	}
@@ -509,10 +530,10 @@ func (s *backupsScreen) freed(m *model, msg freedMsg) tea.Cmd {
 	switch {
 	case msg.err == nil:
 		say = m.good(m.p.T("tui.backups.freed", m.p.Bytes(int64(msg.bytes))))
-		s.free, s.listed = nil, false
+		s.free, s.listed, m.updates.free = nil, false, nil
 	case errors.Is(msg.err, api.ErrFreeChanged): // what was offered is not what there is
 		m.fail(msg.err)
-		s.free, s.listed = nil, false
+		s.free, s.listed, m.updates.free = nil, false, nil
 	default:
 		m.fail(msg.err)
 		return nil
@@ -541,7 +562,8 @@ func idTime(id string) (time.Time, bool) {
 	return at, err == nil
 }
 
-// runStep says what a backup, a restore or a deletion is doing.
+// runStep says what a backup, a restore, a deletion, an update or a change of version is
+// doing.
 func (m *model) runStep(op *api.Operation) string {
 	switch op.Step {
 	case api.StepWarning:
@@ -570,6 +592,15 @@ func (m *model) runStep(op *api.Operation) string {
 		return m.p.T("daemon.restore.starting")
 	case api.StepRemoving:
 		return m.p.T("delete.removing")
+	case api.StepDownloading:
+		if op.Total > 0 {
+			return m.p.T("tui.update.downloading", strconv.FormatInt(op.Done, 10), strconv.FormatInt(op.Total, 10))
+		}
+		return m.p.T("update.downloading")
+	case api.StepReplacing:
+		return m.p.T("update.replacing")
+	case api.StepConfirming:
+		return m.p.T("daemon.backup.saving")
 	}
 	return m.p.T("tui.state." + op.Name)
 }
@@ -577,7 +608,7 @@ func (m *model) runStep(op *api.Operation) string {
 // opRun is a backup, a restore or a deletion that was asked for from here, and what is
 // said of it.
 type opRun struct {
-	kind   string // backup, restore or delete
+	kind   string // backup, restore, delete, update or upgrade
 	id     string
 	result string // what a restore says when it has gone well: which backup
 	// made is the step that says that it has ended, and warnings are what it warned of.
@@ -597,6 +628,8 @@ var runWords = map[string]struct{ making, failed, cancelled string }{
 	"backup":  {"tui.backups.making", "tui.backups.not_made", "tui.backups.cancelled"},
 	"restore": {"tui.restore.making", "tui.restore.not_done", "tui.restore.cancelled"},
 	"delete":  {"tui.delete.making", "tui.delete.not_done", "tui.delete.cancelled"},
+	"update":  {"tui.update.making", "tui.update.not_done", "tui.update.cancelled"},
+	"upgrade": {"tui.upgrade.making", "tui.upgrade.not_done", "tui.upgrade.cancelled"},
 }
 
 func (r *opRun) on(p api.Progress) {
@@ -657,6 +690,8 @@ func (r *opRun) ending(m *model) ending {
 		e.title, e.text = m.p.T("cli.running"), m.p.T("tui.restore.done", r.result)
 	case "delete":
 		e.title = m.p.T("tui.delete.done")
+	case "update", "upgrade":
+		e.title = m.p.T("tui.updates")
 	}
 	for _, w := range r.warnings { // what it did, and what it could not do
 		e.text += ". " + sentence(plain(m.p.M(w)))
@@ -911,7 +946,7 @@ func (s *backupsScreen) above(m *model, w int) (b block) {
 	if op := m.st.Operation; op != nil && op.Name == "backup" {
 		b.add(m.look.yellow.Render("◐ ") + fit(m.runStep(op), w-2))
 	} else if op != nil && (op.Name == "restore" || op.Name == "delete") {
-		b.add(m.look.yellow.Render("◐ ") + fit(sentence(m.p.T("daemon.busy_"+op.Name)), w-2))
+		m.marked(&b, m.look.yellow.Render("◐"), m.busyWith(op), w)
 	}
 	return b
 }
@@ -922,9 +957,15 @@ func (s *backupsScreen) schedule(m *model, w int) string {
 }
 
 // foot is the row of buttons, one under another where they do not fit.
-func (s *backupsScreen) foot(m *model, w int) (b block) {
+func (s *backupsScreen) foot(m *model, w int) block {
 	buttons := s.buttons(m)
 	s.button = min(s.button, len(buttons))
+	return m.tabButtonRow(buttons, s.button, backupButton, w)
+}
+
+// tabButtonRow draws the buttons of a tab, one under another where they do not fit. focus is
+// the one with the focus, from 1, and a click on one does do with its number.
+func (m *model) tabButtonRow(buttons []tabButton, focus int, do action, w int) (b block) {
 	row, x := "", 0
 	flush := func() {
 		if row != "" {
@@ -933,7 +974,7 @@ func (s *backupsScreen) foot(m *model, w int) (b block) {
 		row, x = "", 0
 	}
 	for i, it := range buttons {
-		focused := s.button == i+1 && !m.tabbing && m.popup == nil
+		focused := focus == i+1 && !m.tabbing && m.popup == nil
 		text := "  " + it.label + "  "
 		if focused && m.look.plainButtons {
 			text = "[ " + it.label + " ]"
@@ -944,7 +985,7 @@ func (s *backupsScreen) foot(m *model, w int) (b block) {
 		if x > 0 {
 			row, x = row+"  ", x+2
 		}
-		b.zones = append(b.zones, zone{x0: x, y: len(b.rows), text: text, do: backupButton, button: i + 1})
+		b.zones = append(b.zones, zone{x0: x, y: len(b.rows), text: text, do: do, button: i + 1})
 		if focused {
 			b.cursor = underline(x+2, len(b.rows))
 		}

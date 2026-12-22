@@ -51,7 +51,8 @@ func stopStep(line string) StopStep {
 	return ""
 }
 
-func isDone(line string) bool {
+// IsDone reports whether a line of Minecraft's log or console says that the server has started.
+func IsDone(line string) bool {
 	text, ok := serverInfo(line)
 	return ok && doneText.MatchString(text)
 }
