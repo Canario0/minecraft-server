@@ -163,14 +163,17 @@ func (s *modsScreen) index() int {
 	return i
 }
 
-// keepInStep takes out the changes whose file is gone or is no longer the one marked.
+// keepInStep takes out the changes whose file is gone or is no longer the one marked, and
+// names each jar once.
 func (s *modsScreen) keepInStep() {
 	s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool {
 		j, ok := s.find(c.File)
 		if ok && j.SHA512 == c.SHA512 {
 			return false
 		}
-		s.dropped = append(s.dropped, plain(c.Name))
+		if name := plain(c.Name); !slices.Contains(s.dropped, name) {
+			s.dropped = append(s.dropped, name)
+		}
 		return true
 	})
 }
@@ -1059,7 +1062,7 @@ func (d *modsDialog) sheet(m *model) sheet {
 			s.text = append(s.text, para{text: m.p.T("tui.mods.free_in_backups")})
 		}
 		if d.first && len(plan.NoBackup.Problems) == 0 {
-			s.text = append(s.text, para{text: m.p.T("cli.mods_fits_without_backup")})
+			s.text = append(s.text, para{text: m.p.T("tui.mods.fits_without_backup")})
 		}
 		s.text = append(s.text, para{})
 		return s

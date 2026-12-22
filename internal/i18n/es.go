@@ -1319,4 +1319,5 @@ var es = map[string]string{
 	"mods.kept_off":             "Se quedan desactivados, y ningún cambio de versión del juego los vuelve a activar: %s",
 
 	"cli.mods_fits_without_backup": "Sin backup cabe: añade --no-backup",
+	"tui.mods.fits_without_backup": "Sin backup hay sitio: desmarca la casilla",
 }

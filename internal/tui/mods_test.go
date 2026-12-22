@@ -846,9 +846,9 @@ func TestModsFitsWithoutBackup(t *testing.T) {
 	})
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("space", "tab", "enter")
-	r.opened("Apply the changes to mods", r.m.p.T("cli.mods_fits_without_backup"))
+	r.opened("Apply the changes to mods", r.m.p.T("tui.mods.fits_without_backup"))
 	r.keys("shift+tab", "space")
-	r.hides(r.m.p.T("cli.mods_fits_without_backup"))
+	r.hides(r.m.p.T("tui.mods.fits_without_backup"))
 	r.shows("No backup: if something goes wrong")
 }
 
@@ -890,5 +890,20 @@ func TestModsAt80x24(t *testing.T) {
 			r.opened(r.m.p.T("tui.mods.apply_title"))
 			r.fits(size[0], size[1])
 		}
+	}
+}
+
+// Two marks of a jar whose file changes are taken out with its name said once.
+func TestModsFolderChangedNamesOnce(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	r := inMods(t, s, "en", 80, 24)
+	r.keys("down", "space", "u")
+	r.shows("2 changes not applied")
+	s.withMods(func(f *modsFake) { f.list.Installed[1].SHA512 += "x" })
+	s.change(func() { s.st.History = append([]state.Event{event(0, "", "update_mods", "")}, s.st.History...) })
+	r.shows("Taken out, as its file changed or is gone: EasyAuth")
+	if !slices.Equal(r.m.mods.dropped, []string{"EasyAuth"}) || len(r.m.mods.changes) != 0 {
+		t.Errorf("dropped %q, changes %+v", r.m.mods.dropped, r.m.mods.changes)
 	}
 }

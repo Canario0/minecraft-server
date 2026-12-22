@@ -1319,4 +1319,5 @@ var en = map[string]string{
 	"mods.kept_off":             "These stay disabled, and no change of the game version enables them again: %s",
 
 	"cli.mods_fits_without_backup": "Without a backup it fits: add --no-backup",
+	"tui.mods.fits_without_backup": "Without a backup there is room: untick the box",
 }
