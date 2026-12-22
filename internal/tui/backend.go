@@ -90,5 +90,4 @@ type Mods interface {
 	ModsPlan(context.Context, []state.ModChange) (api.ModsPlan, error)
 	ApplyMods(context.Context, api.ApplyModsRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 	CheckMod(ctx context.Context, file string) (api.ModCheck, error)
-	ModVersions(ctx context.Context, file string) (api.ModVersions, error)
 }

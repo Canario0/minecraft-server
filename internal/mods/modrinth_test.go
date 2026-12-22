@@ -615,52 +615,6 @@ func TestProjectVersions(t *testing.T) {
 	}
 }
 
-func TestSupports(t *testing.T) {
-	v := func(number, kind string, at int, games ...string) mods.Version {
-		return mods.Version{Number: number, Type: kind, Published: day.Add(time.Duration(at) * time.Hour), Games: games}
-	}
-	versions := []mods.Version{
-		v("3.0", "release", 5, "26.4"),
-		v("3.1-beta", "beta", 6, "26.4"),
-		v("2.9", "release", 1, "26.3", "26.3.1"),
-		v("3.0", "release", 4, "26.3"),
-		v("2.5-alpha", "alpha", 0, "26.2"),
-		v("2.6-beta", "beta", 2, "26.2"),
-		v("1.0", "release", 0, "1.20.1", "weird", "1.21", "26.1-pre1"),
-		v("0.9", "snapshot", 9, "26.1"),
-		v("bad\x1b[2J", "release", 9, "26.0"),
-		v("1.0", "release", 0, "bad\ngame", ""),
-		v("4.0", "release", 9),
-	}
-	got, more := mods.Supports(versions, []string{"26.4", "26.3.1", "26.3", "26.2", "26.1"})
-	want := []mods.Support{
-		{Game: "26.4", Number: "3.0"},
-		{Game: "26.3.1", Number: "2.9"},
-		{Game: "26.3", Number: "3.0"},
-		{Game: "26.2", Number: "2.6-beta", Beta: true},
-		{Game: "26.1-pre1", Number: "1.0"},
-		{Game: "1.21", Number: "1.0"},
-		{Game: "1.20.1", Number: "1.0"},
-		{Game: "weird", Number: "1.0"},
-	}
-	if !reflect.DeepEqual(got, want) || more {
-		t.Errorf("got  %+v, %v\nwant %+v", got, more, want)
-	}
-	if got, more := mods.Supports(nil, nil); len(got) != 0 || more {
-		t.Errorf("none: %+v, %v", got, more)
-	}
-
-	// Only the newest games are given.
-	many := v("1.0", "release", 0)
-	for i := range mods.MaxGames + 100 {
-		many.Games = append(many.Games, fmt.Sprintf("1.0.%d", i))
-	}
-	got, more = mods.Supports([]mods.Version{many}, []string{"1.0.3"})
-	if len(got) != mods.MaxGames || !more || got[0].Game != "1.0.3" || got[1].Game != "1.0.599" || got[len(got)-1].Game != "1.0.101" {
-		t.Errorf("%d games, more %v, first %+v, last %+v", len(got), more, got[:2], got[len(got)-1])
-	}
-}
-
 func TestGamesOf(t *testing.T) {
 	v := mods.Version{Games: []string{"1.21.4", "26.3", "24w14a", "1.21.10", "bad\x1b", "1.21.5-rc1"}}
 	if got, want := mods.GamesOf(v), []string{"26.3", "1.21.10", "1.21.4"}; !slices.Equal(got, want) {

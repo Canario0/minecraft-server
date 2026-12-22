@@ -485,26 +485,51 @@ type ModCheck struct {
 	Off     []state.Jar   `json:"off,omitempty"`
 }
 
-// ModVersions are the games for which a jar has a version with the loader of the server.
-type ModVersions struct {
-	File  string        `json:"file"`
-	Name  string        `json:"name"`
-	Games []GameSupport `json:"games,omitempty"` // from Modrinth, newest game first
-	// Own is a jar that Modrinth does not know: Declared is then the range of games that it
-	// gives itself, empty if it is not known; OrLater if it is a plugin's api-version.
-	Own      bool   `json:"own,omitempty"`
-	Declared string `json:"declared,omitempty"`
-	OrLater  bool   `json:"or_later,omitempty"`
-	More     bool   `json:"more,omitempty"`      // Modrinth has older games than are given
-	OwnOrder bool   `json:"own_order,omitempty"` // the loader's list could not be had: they go by their numbers
+// ModQuery is a search of mods (Text) or the card of one (Name); Loader and Game empty are
+// those of the server installed.
+type ModQuery struct {
+	Text, Name, Loader, Game string
+	Offset                   int
 }
 
-// GameSupport is the newest version of a mod for Game; Beta if there are only test ones.
-type GameSupport struct {
-	Game      string `json:"game"`
-	Version   string `json:"version"`
-	Beta      bool   `json:"beta,omitempty"`
-	Installed bool   `json:"installed,omitempty"` // it is the game of the server
+// ModHit is a project of Modrinth that a search found, its texts clean and short.
+type ModHit struct {
+	Project     string `json:"project"`
+	Slug        string `json:"slug,omitempty"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Author      string `json:"author,omitempty"`
+	Downloads   int64  `json:"downloads,omitempty"`
+}
+
+// ModResults are a page of hits, the total of the search and the offset the page is from.
+type ModResults struct {
+	Hits   []ModHit `json:"hits,omitempty"`
+	Total  int      `json:"total"`
+	Offset int      `json:"offset"`
+}
+
+// ModVersion is a release or beta version of a mod; Needs are the titles of the projects it
+// requires that are not installed.
+type ModVersion struct {
+	ID        string    `json:"id"`
+	Number    string    `json:"number"`
+	Beta      bool      `json:"beta,omitempty"`
+	Published time.Time `json:"published"`
+	Needs     []string  `json:"needs,omitempty"`
+	Installed bool      `json:"installed,omitempty"`
+}
+
+// ModCard is a mod with its versions, newest first. File is its installed jar. Own is a jar
+// that Modrinth does not know, and Declared the games it says it is for. A name that is no
+// project has an empty Project and Similar projects.
+type ModCard struct {
+	ModHit
+	Versions []ModVersion `json:"versions,omitempty"`
+	File     string       `json:"file,omitempty"`
+	Own      bool         `json:"own,omitempty"`
+	Declared string       `json:"declared,omitempty"`
+	Similar  []ModHit     `json:"similar,omitempty"`
 }
 
 // ModOn is a jar that a plan enables; NeededBy is empty if it was asked for.

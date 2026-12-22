@@ -114,9 +114,11 @@ type Backend interface {
 	// ErrPlanChanged, and nothing touched, if r.Changes would not do what r.Plan said.
 	ApplyMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error
 	// CheckMod asks Modrinth now for a newer version of the jar file of the folder, and saves
-	// it with what the last look for updates found. ModVersions saves nothing.
+	// it with what the last look for updates found.
 	CheckMod(ctx context.Context, user, file string) (ModCheck, error)
-	ModVersions(ctx context.Context, file string) (ModVersions, error)
+	// SearchMods and ModCard ask Modrinth and save nothing.
+	SearchMods(ctx context.Context, q ModQuery) (ModResults, error)
+	ModCard(ctx context.Context, q ModQuery) (ModCard, error)
 	// Updates is what the last look found, without looking again.
 	Updates() (Updates, error)
 	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
@@ -246,11 +248,12 @@ var routes = map[string]route{
 	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
 	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
 
-	"/v1/mods":          {"GET": (*handler).mods},
-	"/v1/mods/plan":     {"POST": (*handler).modsPlan},
-	"/v1/mods/apply":    {"POST": (*handler).applyMods},
-	"/v1/mods/check":    {"POST": (*handler).checkMod},
-	"/v1/mods/versions": {"GET": (*handler).modVersions},
+	"/v1/mods":        {"GET": (*handler).mods},
+	"/v1/mods/plan":   {"POST": (*handler).modsPlan},
+	"/v1/mods/apply":  {"POST": (*handler).applyMods},
+	"/v1/mods/check":  {"POST": (*handler).checkMod},
+	"/v1/mods/search": {"GET": (*handler).searchMods},
+	"/v1/mods/card":   {"GET": (*handler).modCard},
 
 	"/v1/updates":       {"GET": (*handler).updates},
 	"/v1/updates/check": {"POST": (*handler).checkUpdates},
@@ -679,22 +682,31 @@ func (h *handler) checkMod(w *response, r *request) error {
 	return jsonOf(w, c, err)
 }
 
-func (h *handler) modVersions(w *response, r *request) error {
-	file, err := r.file()
+func (h *handler) searchMods(w *response, r *request) error {
+	v, err := r.query()
 	if err != nil {
 		return err
 	}
-	v, err := h.b.ModVersions(r.Context(), file)
-	return jsonOf(w, v, err)
+	q := ModQuery{Text: v.Get("q"), Loader: v.Get("loader"), Game: v.Get("game")}
+	if o := v.Get("offset"); o != "" {
+		if q.Offset, err = strconv.Atoi(o); err != nil || q.Offset < 0 {
+			return Fail(http.StatusBadRequest, "api.bad_request", "offset")
+		}
+	}
+	found, err := h.b.SearchMods(r.Context(), q)
+	return jsonOf(w, found, err)
 }
 
-// file is the jar that the request names.
-func (r *request) file() (string, error) {
+func (h *handler) modCard(w *response, r *request) error {
 	v, err := r.query()
-	if err == nil && v.Get("file") == "" {
-		err = Fail(http.StatusBadRequest, "api.bad_request", "file")
+	if err != nil {
+		return err
 	}
-	return v.Get("file"), err
+	if v.Get("name") == "" {
+		return Fail(http.StatusBadRequest, "api.bad_request", "name")
+	}
+	card, err := h.b.ModCard(r.Context(), ModQuery{Name: v.Get("name"), Loader: v.Get("loader"), Game: v.Get("game")})
+	return jsonOf(w, card, err)
 }
 
 func (h *handler) modsPlan(w *response, r *request) error {

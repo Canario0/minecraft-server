@@ -25,7 +25,9 @@ type modrinth interface {
 	Projects(ctx context.Context, ids []string) (map[string]mods.Project, error)
 	ProjectLatest(ctx context.Context, project, loader, game string, unstable bool) (mods.Version, bool, error)
 	Needs(ctx context.Context, roots []mods.Version, have func(project string) bool, loader, game string, unstable bool) (map[string]mods.Version, error)
-	ProjectVersions(ctx context.Context, project, loader string) ([]mods.Version, error)
+	Search(ctx context.Context, q mods.Query) (mods.Results, error)
+	Project(ctx context.Context, name string) (mods.Hit, bool, error)
+	Versions(ctx context.Context, project, loader, game string) ([]mods.Version, error)
 	Download(ctx context.Context, f mods.File, path string) error
 }
 

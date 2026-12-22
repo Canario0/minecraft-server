@@ -299,10 +299,18 @@ func (c *Client) CheckMod(ctx context.Context, file string) (m ModCheck, err err
 	return m, err
 }
 
-// ModVersions are the games for which the jar file has a version with the loader.
-func (c *Client) ModVersions(ctx context.Context, file string) (v ModVersions, err error) {
-	err = c.mods(ctx, http.MethodGet, "/versions?"+url.Values{"file": {file}}.Encode(), nil, &v)
-	return v, err
+// SearchMods finds mods or plugins on Modrinth.
+func (c *Client) SearchMods(ctx context.Context, q ModQuery) (r ModResults, err error) {
+	v := url.Values{"q": {q.Text}, "loader": {q.Loader}, "game": {q.Game}, "offset": {strconv.Itoa(q.Offset)}}
+	err = c.mods(ctx, http.MethodGet, "/search?"+v.Encode(), nil, &r)
+	return r, err
+}
+
+// ModCard is the project named q.Name on Modrinth with its versions.
+func (c *Client) ModCard(ctx context.Context, q ModQuery) (m ModCard, err error) {
+	v := url.Values{"name": {q.Name}, "loader": {q.Loader}, "game": {q.Game}}
+	err = c.mods(ctx, http.MethodGet, "/card?"+v.Encode(), nil, &m)
+	return m, err
 }
 
 // mods is call for the routes of mods.

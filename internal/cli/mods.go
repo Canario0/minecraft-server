@@ -47,7 +47,7 @@ func (a *app) mods() *cobra.Command {
 		a.modsChange("enable", func(m api.Mod) bool { return m.Disabled }),
 		a.modsChange("disable", func(m api.Mod) bool { return !m.Disabled }),
 		a.modsChange("remove", anyMod), a.modsChange("update", anyMod),
-		a.modsCheck(), a.modsVersions(),
+		a.modsCheck(),
 	)
 	return cmd
 }
@@ -322,71 +322,6 @@ func (a *app) showCheck(c api.ModCheck) {
 		a.line(c.Name + ": " + present.Why(a.text, c.Why, c.Needs))
 	default:
 		a.line(a.text.T("cli.mods_newest", c.Name))
-	}
-}
-
-func (a *app) modsVersions() *cobra.Command {
-	return &cobra.Command{
-		Use: "versions NAME", Short: a.text.T("cli.mods_versions"),
-		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) != 1 {
-				return fail("cli.mods_one_name")
-			}
-			return nil
-		},
-		ValidArgsFunction: a.modNames(anyMod, 1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			c, err := a.connect(ctx)
-			if err != nil {
-				return err
-			}
-			m, err := c.Mods(ctx)
-			if err != nil {
-				return err
-			}
-			picked, err := pick(m.Installed, args)
-			if err != nil {
-				return err
-			}
-			v, err := c.ModVersions(ctx, picked[0].File)
-			if err != nil {
-				return err
-			}
-			a.showVersions(v)
-			return nil
-		},
-	}
-}
-
-// showVersions says a line for each game that a mod has a version for, or the games that a
-// jar that is not on Modrinth says that it is for.
-func (a *app) showVersions(v api.ModVersions) {
-	switch {
-	case v.Own && v.Declared == "":
-		a.line(a.text.T("cli.mods_declares_none", v.Name))
-	case v.Own && v.OrLater:
-		a.line(a.text.T("cli.mods_declares_later", v.Name, v.Declared))
-	case v.Own:
-		a.line(a.text.T("cli.mods_declares", v.Name, v.Declared))
-	case len(v.Games) == 0:
-		a.line(a.text.T("cli.mods_no_games", v.Name))
-	}
-	for _, g := range v.Games {
-		line := g.Game + "  " + g.Version
-		if g.Installed {
-			line += "  " + a.text.T("cli.upgrade_installed")
-		}
-		if g.Beta {
-			line += "  " + a.text.T("cli.mods_beta")
-		}
-		a.line(line)
-	}
-	if v.More {
-		a.say("cli.mods_more")
-	}
-	if v.OwnOrder {
-		a.line("! " + a.text.T("cli.mods_own_order"))
 	}
 }
 

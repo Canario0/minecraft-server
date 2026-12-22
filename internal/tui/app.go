@@ -342,7 +342,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.backups.update(m, msg)
 	case updatesMsg, pickedMsg:
 		return m.updates.update(m, msg)
-	case modsMsg, modCheckMsg, modVersionsMsg:
+	case modsMsg, modCheckMsg:
 		return m.mods.update(m, msg)
 	case plannedMsg:
 		msg.p.got(m, msg)

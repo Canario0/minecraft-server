@@ -450,8 +450,7 @@ func TestVanillaHasNoMods(t *testing.T) {
 	_, list := r.Mods(ctx)
 	_, plan := r.ModsPlan(ctx, []state.ModChange{{Action: "disable", File: "a.jar"}})
 	_, check := r.CheckMod(ctx, "a.jar")
-	_, versions := r.ModVersions(ctx, "a.jar")
-	for _, err := range []error{list, plan, check, versions} {
+	for _, err := range []error{list, plan, check} {
 		wantKey(t, err, "mods.vanilla")
 	}
 }

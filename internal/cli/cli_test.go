@@ -179,7 +179,6 @@ type fakeBackend struct {
 	modsApplying []api.ApplyModsRequest
 	applyMods    func(api.ApplyModsRequest, func(api.Progress)) error
 	modChecks    map[string]api.ModCheck
-	modVersions  map[string]api.ModVersions
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -294,8 +293,11 @@ func (b *fakeBackend) ApplyMods(_ context.Context, _ string, r api.ApplyModsRequ
 func (b *fakeBackend) CheckMod(_ context.Context, _, file string) (api.ModCheck, error) {
 	return b.modChecks[file], b.do("check mod " + file)
 }
-func (b *fakeBackend) ModVersions(_ context.Context, file string) (api.ModVersions, error) {
-	return b.modVersions[file], b.do("mod versions " + file)
+func (b *fakeBackend) SearchMods(context.Context, api.ModQuery) (api.ModResults, error) {
+	return api.ModResults{}, b.do("search mods")
+}
+func (b *fakeBackend) ModCard(context.Context, api.ModQuery) (api.ModCard, error) {
+	return api.ModCard{}, b.do("mod card")
 }
 func (b *fakeBackend) Updates() (api.Updates, error) { return b.updates, b.do("updates") }
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {

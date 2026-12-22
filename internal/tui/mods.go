@@ -18,11 +18,10 @@ import (
 )
 
 const (
-	modsCall     = time.Minute // the most that reading the mods takes: the service reads each jar
-	modName      = 22          // the most columns of a name in the table
-	modVersion   = 11          // and of a version
-	shownMost    = 300         // the most columns of anything that a jar or Modrinth says
-	versionsMost = 8           // the games shown of a mod
+	modsCall   = time.Minute // the most that reading the mods takes: the service reads each jar
+	modName    = 22          // the most columns of a name in the table
+	modVersion = 11          // and of a version
+	shownMost  = 300         // the most columns of anything that a jar or Modrinth says
 )
 
 // modsScreen is the tab of the mods. The changes marked here are only in it:
@@ -62,11 +61,6 @@ type (
 	modCheckMsg struct {
 		d   *modCheck
 		c   api.ModCheck
-		err error
-	}
-	modVersionsMsg struct {
-		d   *modVersions
-		v   api.ModVersions
 		err error
 	}
 )
@@ -140,8 +134,6 @@ func (s *modsScreen) update(m *model, msg tea.Msg) tea.Cmd {
 		s.index()
 	case modCheckMsg:
 		msg.d.got(m, msg)
-	case modVersionsMsg:
-		msg.d.got(msg)
 	}
 	return nil
 }
@@ -1022,8 +1014,7 @@ func (d modMenu) sheet(m *model) sheet {
 		mark(m.p.T("tui.mods.no_update"), false, as("update"))
 	}
 	sh.buttons = append(sh.buttons,
-		button{label: m.p.T("tui.mods.check"), press: func(m *model) tea.Cmd { d := &modCheck{j: j, asking: true}; return tea.Batch(m.open(d), d.ask(m)) }},
-		button{label: m.p.T("tui.mods.versions"), press: func(m *model) tea.Cmd { d := &modVersions{j: j, asking: true}; return tea.Batch(m.open(d), d.ask(m)) }})
+		button{label: m.p.T("tui.mods.check"), press: func(m *model) tea.Cmd { d := &modCheck{j: j, asking: true}; return tea.Batch(m.open(d), d.ask(m)) }})
 	if s.isMarked(j.File, "remove") {
 		mark(m.p.T("tui.mods.no_delete"), false, as("remove"))
 	} else {
@@ -1090,64 +1081,6 @@ func (d *modCheck) sheet(m *model) sheet {
 		s.text = []para{{text: sentence(bounded(present.Why(m.p, c.Why, c.Needs)))}}
 	default:
 		s.text = []para{{text: bounded(m.p.T("cli.mods_newest", nameOf(d.j)))}}
-	}
-	s.text = append(s.text, para{})
-	return s
-}
-
-// modVersions says the games for which a mod has a version with the loader of the server.
-type modVersions struct {
-	j      api.Mod
-	asking bool
-	v      api.ModVersions
-	err    error
-}
-
-func (d *modVersions) ask(m *model) tea.Cmd {
-	b, file := m.mods.service, d.j.File
-	return m.inServiceFor(changeCall, func(ctx context.Context) tea.Msg {
-		v, err := b.ModVersions(ctx, file)
-		return modVersionsMsg{d: d, v: v, err: err}
-	})
-}
-
-func (d *modVersions) got(msg modVersionsMsg) { d.asking, d.v, d.err = false, msg.v, msg.err }
-
-func (d *modVersions) next(*model) dialog { return d }
-
-func (d *modVersions) sheet(m *model) sheet {
-	s := sheet{id: "versions " + d.j.File, title: m.p.T("tui.mods.versions_title", fit(nameOf(d.j), modName)), buttons: []button{closing(m)}}
-	v, name := d.v, bounded(nameOf(d.j))
-	say := func(text string) { s.text = append(s.text, para{text: text}) }
-	switch {
-	case d.asking:
-		s.text = []para{{text: m.p.T("tui.word.checking"), style: m.look.dim.Render}}
-	case d.err != nil:
-		s.text = []para{{mark: m.look.red.Render("✗"), text: sentence(m.explain(d.err))}}
-	case v.Own && v.Declared == "":
-		say(m.p.T("cli.mods_declares_none", name))
-	case v.Own && v.OrLater:
-		say(m.p.T("cli.mods_declares_later", name, bounded(v.Declared)))
-	case v.Own:
-		say(m.p.T("cli.mods_declares", name, bounded(v.Declared)))
-	case len(v.Games) == 0:
-		say(m.p.T("cli.mods_no_games", name))
-	}
-	for i, g := range v.Games[:min(len(v.Games), versionsMost)] {
-		line := bounded(g.Game) + "  " + bounded(g.Version)
-		if g.Installed {
-			line += "  " + m.p.T("cli.upgrade_installed")
-		}
-		if g.Beta {
-			line += "  " + m.p.T("cli.mods_beta")
-		}
-		s.text = append(s.text, para{mark: "·", text: line, spare: i >= versionsMost/2 && !g.Installed})
-	}
-	if v.More || len(v.Games) > versionsMost {
-		s.text = append(s.text, para{text: m.p.T("cli.mods_more"), style: m.look.dim.Render, spare: true})
-	}
-	if v.OwnOrder {
-		s.text = append(s.text, para{mark: m.look.yellow.Render("!"), text: sentence(m.p.T("cli.mods_own_order")), spare: true})
 	}
 	s.text = append(s.text, para{})
 	return s

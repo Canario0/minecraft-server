@@ -23,7 +23,6 @@ type modsFake struct {
 	list     api.Mods
 	plan     func(changes []state.ModChange) api.ModsPlan // nil plans each change as asked
 	checks   map[string]api.ModCheck
-	versions map[string]api.ModVersions
 	progress []api.Progress // what an apply says before it waits for waits["mods apply"]
 
 	plans   [][]state.ModChange
@@ -113,15 +112,6 @@ func (s *service) CheckMod(ctx context.Context, file string) (api.ModCheck, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.modsOf().checks[file], nil
-}
-
-func (s *service) ModVersions(ctx context.Context, file string) (api.ModVersions, error) {
-	if err := s.do(ctx, "mods versions"); err != nil {
-		return api.ModVersions{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.modsOf().versions[file], nil
 }
 
 // someMods are five jars: two on, one with an update found, one off, and one of the owner.
@@ -235,7 +225,7 @@ func TestModsActions(t *testing.T) {
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("down", "enter")
 	r.opened("EasyAuth", "easyauth-3.4.1.jar")
-	if got := r.buttons(); !slices.Equal(got, []string{"Close", "Disable", "Update to 3.4.2", "Check for an update", "Compatible versions", "Delete"}) {
+	if got := r.buttons(); !slices.Equal(got, []string{"Close", "Disable", "Update to 3.4.2", "Check for an update", "Delete"}) {
 		t.Fatalf("buttons %q", got)
 	}
 	r.press("Update to 3.4.2")
@@ -248,7 +238,7 @@ func TestModsActions(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter")
 	r.opened("EasyAuth")
-	if !r.m.popup.dialog.sheet(r.m).buttons[5].loses {
+	if !r.m.popup.dialog.sheet(r.m).buttons[4].loses {
 		t.Errorf("Delete loses nothing")
 	}
 	r.press("Delete")
@@ -258,16 +248,14 @@ func TestModsActions(t *testing.T) {
 	}
 }
 
-// A check asks Modrinth now; what it finds can be marked. The versions say which games have one.
-func TestModsCheckAndVersions(t *testing.T) {
+// A check asks Modrinth now; what it finds can be marked.
+func TestModsCheck(t *testing.T) {
 	t.Parallel()
 	s := modsService()
 	s.modsOf().checks = map[string]api.ModCheck{"lithium-0.21.2.jar": {File: "lithium-0.21.2.jar", Name: "Lithium",
 		Update:  &state.ModUpdate{File: "lithium-0.21.2.jar", Name: "Lithium", From: "0.21.2", To: "0.21.3"},
 		With:    []state.ModUpdate{{Name: "Fabric API", To: "0.140", Dependency: true}},
 		Missing: []api.ModConflict{{Name: "Lithium", With: "Fabric API"}}}}
-	s.modsOf().versions = map[string]api.ModVersions{"lithium-0.21.2.jar": {File: "lithium-0.21.2.jar", Name: "Lithium", More: true,
-		Games: []api.GameSupport{{Game: "26.4", Version: "0.22.0", Beta: true}, {Game: "26.3", Version: "0.21.3", Installed: true}}}}
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("enter")
 	r.opened("Lithium")
@@ -275,23 +263,6 @@ func TestModsCheckAndVersions(t *testing.T) {
 	r.opened("Lithium 0.21.2 → 0.21.3", "with: new dependency: Fabric API", "Lithium may need Fabric API, which is not there")
 	r.press("Mark the update")
 	r.shows("1 change not applied: update Lithium", "→ 0.21.3")
-	r.pass(time.Second)
-	r.keys("enter")
-	r.opened("Lithium")
-	r.press("Compatible versions")
-	r.opened("26.4  0.22.0  (test version)", "26.3  0.21.3  (installed)", "Modrinth has versions for older games too")
-	r.fits(80, 24)
-
-	// Of one that Modrinth does not know, what the jar says.
-	s.withMods(func(f *modsFake) {
-		f.versions["mimod.jar"] = api.ModVersions{File: "mimod.jar", Name: "mimod.jar", Own: true, Declared: ">=26.1"}
-	})
-	r.keys("esc", "down", "down", "down")
-	r.pass(time.Second)
-	r.keys("enter")
-	r.opened("mimod.jar")
-	r.press("Compatible versions")
-	r.opened("mimod.jar is not on Modrinth; it says that it is for: >=26.1")
 }
 
 // Apply shows the plan with the players and the backup, as a restore does, and sends what
