@@ -17,7 +17,7 @@ func TestCatalog(t *testing.T) {
 		keys = append(keys, it.Key)
 	}
 	want := []string{
-		"server.memory", "server.stop_timeout", "server.warn_players",
+		"server.memory", "server.stop_timeout", "server.warn_players", "logs.keep_days",
 		"backups.every", "backups.keep", "backups.warn_players", "backups.stop_server",
 		"updates.auto_mods", "updates.check_every", "updates.window", "updates.start_timeout",
 		"max-players", "white-list", "motd", "difficulty", "gamemode", "server-port", "online-mode",
