@@ -392,7 +392,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.backups.update(m, msg)
 	case updatesMsg, pickedMsg:
 		return m.updates.update(m, msg)
-	case modsMsg, modsPlanMsg, modCheckMsg, modVersionsMsg:
+	case modsMsg, modCheckMsg, modVersionsMsg:
 		return m.mods.update(m, msg)
 	case plannedMsg:
 		msg.p.got(m, msg)
@@ -1095,9 +1095,6 @@ func (m *model) tabName(s screen) string {
 	return m.p.T("tui.summary")
 }
 
-// tabs are the titles of the tabs; with cut above 0, each name cut to that many letters
-// and a dot; below 0, only their numbers, or their first letters where those are text.
-// tight leaves one space less between them.
 // tabNames are the names of the tabs with cut letters taken, one at a time from the
 // longest, which then ends in a dot; none is left with less than one letter.
 func (m *model) tabNames(cut int) []string {
@@ -1125,6 +1122,9 @@ func (m *model) tabNames(cut int) []string {
 	return out
 }
 
+// tabs are the titles of the tabs; with cut above 0, cut letters taken from their names
+// (see tabNames); below 0, only their numbers, or their first letters where those are text.
+// tight leaves one space less between them.
 func (m *model) tabs(cut int, tight bool) block {
 	gap := " "
 	if tight {

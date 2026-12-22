@@ -378,7 +378,7 @@ doing, how far it is where that is known, and for how long, as in
 
 In Mods, Space marks a mod to be turned on or off and Enter opens what can be done with it:
 check for an update, see the compatible versions, update or delete it. Nothing changes until
-Apply…, which shows the whole plan first, as a restore does. The marked changes live only
+Apply and restart…, which shows the whole plan first, as a restore does. The marked changes live only
 in the panel: leaving with some not applied asks first.
 
 In the onboarding the versions are one list, the newest first under the name of each

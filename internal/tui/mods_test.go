@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -212,28 +213,20 @@ func TestModsTab(t *testing.T) {
 	}
 }
 
-// Space marks the mod with the focus; marking the opposite takes the change out. The plan is
-// asked for each time, with the file and the SHA-512 of each change, and its warnings are
-// seen before anything is applied. The table does not move.
+// Space marks the mod with the focus; marking the opposite takes the change out. Marks ask
+// nothing of the service: the plan is read when Apply… opens. The table does not move.
 func TestModsMark(t *testing.T) {
 	t.Parallel()
 	s := modsService()
-	s.modsOf().plan = func(changes []state.ModChange) api.ModsPlan {
-		p := asAsked(changes)
-		p.Off = append(p.Off, state.Jar{File: "sodium-extra.jar", Name: "Sodium Extra", Why: "missing_dependency", Needs: "Lithium"})
-		p.Missing = []api.ModConflict{{Name: "Iris", With: "Sodium"}}
-		return p
-	}
 	r := inMods(t, s, "en", 80, 24)
 	before := r.rowOf("Lithium")
 	r.keys("space")
-	r.shows("1 change not applied: turn off Lithium", "turned off: Sodium Extra, which needs Lithium", "Iris may need Sodium, which is not there", "[turn off]")
+	r.shows("1 change not applied: turn off Lithium", "[turn off]")
 	if got := r.rowOf("Lithium"); got != before {
 		t.Errorf("the table moved from row %d to %d", before, got)
 	}
-	f := s.seenMods()
-	if len(f.plans) != 1 || !slices.Equal(f.plans[0], []state.ModChange{{Action: "disable", File: "lithium-0.21.2.jar", SHA512: "aa11", Name: "Lithium"}}) {
-		t.Fatalf("plans %+v", f.plans)
+	if !slices.Equal(r.m.mods.changes, []state.ModChange{{Action: "disable", File: "lithium-0.21.2.jar", SHA512: "aa11", Name: "Lithium"}}) {
+		t.Fatalf("changes %+v", r.m.mods.changes)
 	}
 	r.keys("down", "down", "space") // the one that is off is turned on
 	r.shows("2 changes not applied: turn off Lithium · turn on Essential Commands")
@@ -242,8 +235,8 @@ func TestModsMark(t *testing.T) {
 	r.keys("down", "down", "space")
 	r.shows("Nothing marked")
 	r.fits(80, 24)
-	if f := s.seenMods(); len(f.plans) != 3 {
-		t.Errorf("an empty list is planned: %+v", f.plans)
+	if n := s.called("mods plan"); n != 0 {
+		t.Errorf("marks asked for %d plans", n)
 	}
 }
 
@@ -272,8 +265,8 @@ func TestModsActions(t *testing.T) {
 	}
 	r.press("Delete")
 	r.shows("1 change not applied: delete EasyAuth", "[delete]")
-	if f := s.seenMods(); f.plans[len(f.plans)-1][0].Action != "remove" {
-		t.Errorf("plans %+v", f.plans)
+	if c := r.m.mods.changes; len(c) != 1 || c[0].Action != "remove" {
+		t.Errorf("changes %+v", c)
 	}
 }
 
@@ -342,7 +335,7 @@ func TestModsApply(t *testing.T) {
 	r.shows("Changing mods")
 	r.until("the request", func() bool { return len(s.seenMods().applied) == 1 })
 	got := s.seenMods().applied[0]
-	if got.ID == "" || got.Plan != "plan ··" || got.Backup == nil || !*got.Backup ||
+	if got.ID == "" || got.Plan != "plan ·" || got.Backup == nil || !*got.Backup ||
 		!slices.Equal(got.Changes, []state.ModChange{{Action: "disable", File: "lithium-0.21.2.jar", SHA512: "aa11", Name: "Lithium"}}) {
 		t.Fatalf("applied %+v", got)
 	}
@@ -368,10 +361,10 @@ func TestModsApplyPlanChanged(t *testing.T) {
 	r.keys("space", "tab", "enter")
 	r.opened("Apply the changes to mods")
 	r.press("Apply")
-	r.opened("What it would do is no longer what was shown", "turned off: Lithium")
+	r.opened("What it would do is no longer what was", "turned off: Lithium")
 }
 
-// A plan that cannot be applied says why, before and in the window.
+// A plan that cannot be applied says why in the window.
 func TestModsPlanRefused(t *testing.T) {
 	t.Parallel()
 	s := modsService()
@@ -384,9 +377,7 @@ func TestModsPlanRefused(t *testing.T) {
 		return p
 	}
 	r := inMods(t, s, "en", 80, 24)
-	r.keys("space")
-	r.shows("✗ These changes cannot be done", "and 2 more: Apply shows them all")
-	r.keys("tab", "enter")
+	r.keys("space", "tab", "enter")
 	r.opened("Apply the changes to mods", "Cannot be done: turn off Lithium", "a mod that needs one of those turned off may stay on")
 	if got := r.buttons(); !slices.Equal(got, []string{"Cancel"}) {
 		t.Errorf("buttons %q", got)
@@ -433,8 +424,8 @@ func TestModsBlamed(t *testing.T) {
 	r.focused("Turn off Sodium Extra")
 	r.keys("enter")
 	r.shows("1 change not applied: turn off Sodium Extra")
-	if f := s.seenMods(); !slices.Equal(f.plans[0], []state.ModChange{{Action: "disable", File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra"}}) {
-		t.Errorf("plans %+v", f.plans)
+	if c := r.m.mods.changes; !slices.Equal(c, []state.ModChange{{Action: "disable", File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra"}}) {
+		t.Errorf("changes %+v", c)
 	}
 	r.fits(80, 24)
 }
@@ -512,7 +503,6 @@ func TestModsFit(t *testing.T) {
 	for _, lang := range []string{"en", "es"} {
 		r := inMods(t, s, lang, 80, 24)
 		r.keys("space", "down", "space", "down", "space")
-		r.until("the plan", func() bool { return r.m.mods.plan != nil })
 		r.fits(80, 24)
 		r.keys("tab")
 		r.fits(80, 24)
@@ -547,9 +537,105 @@ func TestModsMouse(t *testing.T) {
 	r := inMods(t, modsService(), "en", 80, 24)
 	r.click("● EasyAuth")
 	r.shows("1 change not applied: turn off EasyAuth")
+	x, y := r.find("● Sodium Extra")
+	r.down(x-2, y) // where the focus mark goes is the mark's too
+	r.up(x-2, y)
+	r.shows("2 changes not applied: turn off EasyAuth · turn off Sodium Extra")
 	r.click("Essential Commands")
 	r.opened("essential-commands.jar.disabled")
 	r.keys("esc")
 	r.click("Apply and restart…")
 	r.opened("Apply the changes to mods")
+}
+
+// The rows of the buttons are those of all that can be there, so a mark never moves the
+// table, whatever the failure blames.
+func TestModsMarkKeepsTheTable(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	s.modsOf().list.Undo = true
+	s.modsOf().list.LastFailure = &state.Failure{At: time.Now().Add(-time.Minute), Reason: []i18n.Message{msg("mods.put_back")},
+		Blamed: []state.Blamed{{File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra", Reason: "missing", Other: "Sodium", Offer: true}}}
+	for _, w := range []int{80, 40} {
+		r := inMods(t, s, "es", w, 24)
+		r.shows("Desactivar Sodium Extra")
+		lithium, marked := r.rowOf("Lithium"), r.rowOf("Nada marcado")
+		r.keys("space")
+		r.shows("1 cambio sin aplicar", "Aplicar y reiniciar…")
+		if r.rowOf("Lithium") != lithium || r.rowOf("1 cambio sin aplicar") != marked {
+			t.Errorf("%d: the table moved\n%s", w, r.text())
+		}
+		r.fits(w, 24)
+	}
+}
+
+// When the list is read again, a mark whose file is gone or changed is taken out, and one
+// line says which: as when an automatic update replaces the jar.
+func TestModsFolderChanged(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	r := inMods(t, s, "en", 80, 24)
+	r.keys("space", "down", "space")
+	r.shows("2 changes not applied")
+	s.withMods(func(f *modsFake) {
+		f.list.Installed[0].File, f.list.Installed[0].SHA512, f.list.Installed[0].Version = "lithium-0.21.3.jar", "ab12", "0.21.3"
+	})
+	s.change(func() { s.st.History = append([]state.Event{event(0, "", "update_mods", "")}, s.st.History...) })
+	r.shows("Taken out, as its file changed or is gone: Lithium")
+	if c := r.m.mods.changes; len(c) != 1 || c[0].File != "easyauth-3.4.1.jar" {
+		t.Fatalf("changes %+v", c)
+	}
+	r.keys("up", "space")
+	r.shows("2 changes not applied: turn off EasyAuth · turn off Lithium")
+	r.fits(80, 24)
+}
+
+// A list that cannot be read is read again when the tab opens or the server changes, not at
+// every look at the status.
+func TestModsUnreadableOnce(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	s.fails["mods"] = errors.New("unreadable")
+	r := newRig(t, s, "en", 80, 24)
+	r.until("a status", r.m.online)
+	r.keys("3")
+	r.until("the error", func() bool { return r.m.mods.err != nil && !r.m.mods.asking })
+	n := s.called("mods")
+	r.polled()
+	r.polled()
+	if got := s.called("mods"); got != n {
+		t.Errorf("read %d more times", got-n)
+	}
+}
+
+// Room for a backup is made in the Backups tab: here it is only said.
+func TestModsNoRoom(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	s.modsOf().plan = func(changes []state.ModChange) api.ModsPlan {
+		p := asAsked(changes)
+		p.Backup = true
+		p.Problems = []i18n.Message{msg("backup.no_space", "/var/lib/mcsctl/backups", "2 GB", "1 GB", "2 GB")}
+		p.Free = &api.FreeOffer{IDs: []string{"old"}, Bytes: 1 << 30}
+		return p
+	}
+	r := inMods(t, s, "en", 80, 24)
+	r.keys("space", "tab", "enter")
+	r.opened("Apply the changes to mods", "Delete old backups in the Backups tab to make room")
+	if got := r.buttons(); !slices.Equal(got, []string{"Cancel"}) {
+		t.Errorf("buttons %q", got)
+	}
+}
+
+// A long name blamed is cut once, by the row of buttons.
+func TestModsBlamedLongName(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	s.modsOf().list.LastFailure = &state.Failure{At: time.Now(), Reason: []i18n.Message{msg("mods.put_back")},
+		Blamed: []state.Blamed{{File: "sodium-extra.jar", Name: "BadName中文字符中文字符中文字符中文字符", Reason: "missing", Other: "Sodium", Offer: true}}}
+	r := inMods(t, s, "es", 40, 24)
+	r.shows("Desactivar BadName")
+	if r.says("……") {
+		t.Errorf("cut twice\n%s", r.text())
+	}
 }

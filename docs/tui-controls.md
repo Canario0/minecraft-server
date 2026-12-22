@@ -43,9 +43,9 @@ Apply… and Change version… only ask, in a pop-up. Changing the version is ch
 
 ## Mods
 
-The list of mods takes the focus, and its buttons under it: Apply and restart… (Apply and start… while Minecraft is stopped), Discard…, Turn off what a failed start named, Undo… and, after a change that lacked room, Delete old backups…. They are always in the same rows, with the changes marked and what they would do over them, so the list never moves when something is marked.
-Space marks the mod with the focus to be turned on or off, and Enter opens its actions: check for an update now, its compatible versions, turn it on or off, update it when a new version is known, and delete it. Marking the opposite of a change takes it out. A click on the mark of a mod is Space; on the rest of its row, Enter.
-Nothing changes until Apply…, which shows the whole plan in a pop-up with who is playing and the backup as a box, as a restore does. Delete and Discard lose something, and leaving the panel with changes not applied asks first: only the panel has them.
+The list of mods takes the focus, and its buttons under it: Apply and restart… (Apply and start… while Minecraft is stopped), Discard…, Turn off those named (Turn off and the name, for one mod that a failed start blames) and Undo…. They are always in the same rows, with the one row of the changes marked over them, so the list never moves when something is marked. When the list is read again, a mark whose file changed or is gone is taken out, and that row says which.
+Space marks the mod with the focus to be turned on or off, and Enter opens its actions: check for an update now, its compatible versions, turn it on or off, update it when a new version is known, and delete it. Marking the opposite of a change takes it out. A click on the mark of a mod, or just before it, is Space; on the rest of its row, Enter.
+Nothing changes, and no plan is asked for, until Apply and restart… (or start…), which shows the whole plan in a pop-up with who is playing and the backup as a box, as a restore does. Delete and Discard lose something, and leaving the panel with changes not applied asks first: only the panel has them. Where a backup lacks room, it says to delete old backups in the Backups tab.
 
 
 | Key | Everywhere | Where it differs |

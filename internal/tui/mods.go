@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -20,7 +21,6 @@ const (
 	modsCall     = time.Minute // the most that reading the mods takes: the service reads each jar
 	modName      = 22          // the most columns of a name in the table
 	modVersion   = 11          // and of a version
-	planRows     = 3           // the rows under the list for what the changes marked would do
 	shownMost    = 300         // the most columns of anything that a jar or Modrinth says
 	versionsMost = 8           // the games shown of a mod
 )
@@ -40,27 +40,18 @@ type modsScreen struct {
 	scroll int
 	page   int
 
-	changes  []state.ModChange // marked and not applied, one for each jar at most
-	plan     *api.ModsPlan     // what they would do, once the service says it
-	planErr  error
-	planning bool
-	planGen  int
+	changes []state.ModChange // marked and not applied, one for each jar at most
+	dropped []string          // the names of those taken out as their file changed, until the next mark
 
 	found map[string]state.ModUpdate // what a check found now, by file
 
-	free *api.FreeOffer // what makes room, after a change that lacked it; why is what it said
-	why  string
+	why string // why the last changes asked for from here lacked room
 }
 
 type (
 	modsMsg struct {
 		gen  int
 		list api.Mods
-		err  error
-	}
-	modsPlanMsg struct {
-		gen  int
-		plan api.ModsPlan
 		err  error
 	}
 	modCheckMsg struct {
@@ -100,7 +91,8 @@ func markOf(st api.Status) string {
 }
 
 // refresh reads them first for the summary, and again when the status says that they may
-// have changed and they are seen. Without a server there are none, nor changes marked.
+// have changed and they are seen; a list that could not be read, only then or on opening.
+// Without a server there are none, nor changes marked.
 func (s *modsScreen) refresh(m *model) tea.Cmd {
 	if m.st.Setup != "" {
 		*s = modsScreen{}
@@ -114,7 +106,7 @@ func (s *modsScreen) refresh(m *model) tea.Cmd {
 	seen := m.screen == modsTab || m.screen == summary
 	switch {
 	case s.asking:
-	case !s.loaded && s.err == nil, changed && seen, s.err != nil && m.screen == modsTab:
+	case !s.loaded && s.err == nil, changed && seen:
 		return s.reload(m)
 	}
 	return nil
@@ -147,15 +139,8 @@ func (s *modsScreen) update(m *model, msg tea.Msg) tea.Cmd {
 				delete(s.found, file)
 			}
 		}
+		s.keepInStep()
 		s.index()
-		return s.replan(m) // the folder may not be what the plan was made with
-	case modsPlanMsg:
-		if msg.gen == s.planGen {
-			s.planning, s.planErr = false, msg.err
-			if msg.err == nil {
-				s.plan = &msg.plan
-			}
-		}
 	case modCheckMsg:
 		msg.d.got(m, msg)
 	case modVersionsMsg:
@@ -186,6 +171,18 @@ func (s *modsScreen) index() int {
 	return i
 }
 
+// keepInStep takes out the changes whose file is gone or is no longer the one marked.
+func (s *modsScreen) keepInStep() {
+	s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool {
+		j, ok := s.find(c.File)
+		if ok && j.SHA512 == c.SHA512 {
+			return false
+		}
+		s.dropped = append(s.dropped, plain(c.Name))
+		return true
+	})
+}
+
 // pending is the change marked for a jar, if there is one.
 func (s *modsScreen) pending(file string) (state.ModChange, bool) {
 	i := slices.IndexFunc(s.changes, func(c state.ModChange) bool { return c.File == file })
@@ -203,13 +200,9 @@ func nameOf(j api.Mod) string {
 	return plain(j.Name)
 }
 
-// markAs marks action for a jar, instead of the change that it had.
-func (s *modsScreen) markAs(m *model, j api.Mod, action string) tea.Cmd {
-	s.set(j, action)
-	return s.replan(m)
-}
-
+// set marks action for a jar, instead of the change that it had.
 func (s *modsScreen) set(j api.Mod, action string) {
+	s.dropped = nil
 	c := state.ModChange{Action: action, File: j.File, SHA512: j.SHA512, Name: nameOf(j)}
 	if i := slices.IndexFunc(s.changes, func(c state.ModChange) bool { return c.File == j.File }); i >= 0 {
 		s.changes[i] = c
@@ -219,50 +212,45 @@ func (s *modsScreen) set(j api.Mod, action string) {
 }
 
 // unmark takes out the change of a jar.
-func (s *modsScreen) unmark(m *model, file string) tea.Cmd {
+func (s *modsScreen) unmark(file string) {
+	s.dropped = nil
 	s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return c.File == file })
-	return s.replan(m)
 }
 
 // toggle marks a jar to be turned on or off; marking the opposite takes that out.
-func (s *modsScreen) toggle(m *model, j api.Mod) tea.Cmd {
-	if c, ok := s.pending(j.File); ok && (c.Action == "enable" || c.Action == "disable") {
-		return s.unmark(m, j.File)
+func (s *modsScreen) toggle(j api.Mod) {
+	switch c, ok := s.pending(j.File); {
+	case ok && (c.Action == "enable" || c.Action == "disable"):
+		s.unmark(j.File)
+	case j.Disabled:
+		s.set(j, "enable")
+	default:
+		s.set(j, "disable")
 	}
-	if j.Disabled {
-		return s.markAs(m, j, "enable")
-	}
-	return s.markAs(m, j, "disable")
 }
 
-// replan asks what the changes marked would do, so that it is seen before they are applied.
-func (s *modsScreen) replan(m *model) tea.Cmd {
-	s.planGen++
-	s.plan, s.planErr, s.planning = nil, nil, len(s.changes) > 0
-	if !s.planning {
-		return nil
-	}
-	gen, b, changes := s.planGen, m.b, slices.Clone(s.changes)
-	return m.inServiceFor(changeCall, func(ctx context.Context) tea.Msg {
-		plan, err := b.ModsPlan(ctx, changes)
-		return modsPlanMsg{gen: gen, plan: plan, err: err}
-	})
-}
-
-// blamed are the mods that the last failure blames and that can be turned off, and are not
-// marked so already.
-func (s *modsScreen) blamed(m *model) []state.Blamed {
-	all := m.st.Blamed
+// blamed are the mods that the last failure blames and that can be turned off; with all,
+// also those marked so already.
+func (s *modsScreen) blamed(m *model, all bool) []state.Blamed {
+	named := m.st.Blamed
 	if f := s.list.LastFailure; f != nil {
-		all = f.Blamed
+		named = f.Blamed
 	}
 	var offered []state.Blamed
-	for _, b := range all {
-		if c, ok := s.pending(b.File); b.Offer && (!ok || c.Action != "disable") {
+	for _, b := range named {
+		if c, ok := s.pending(b.File); b.Offer && (all || !ok || c.Action != "disable") {
 			offered = append(offered, b)
 		}
 	}
 	return offered
+}
+
+// blamedLabel is the button that turns them off.
+func (m *model) blamedLabel(offered []state.Blamed) string {
+	if len(offered) == 1 {
+		return m.p.T("tui.mods.blamed_off_one", bounded(offered[0].Name))
+	}
+	return m.p.T("tui.mods.blamed_off")
 }
 
 // buttons are the actions of the tab, in the order of Tab.
@@ -284,26 +272,19 @@ func (s *modsScreen) buttons(m *model) []tabButton {
 	if len(s.changes) > 0 {
 		all = append(all, tabButton{m.p.T("tui.mods.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{}) }})
 	}
-	if offered := s.blamed(m); len(offered) > 0 {
-		label := m.p.T("tui.mods.blamed_off")
-		if len(offered) == 1 {
-			label = m.p.T("tui.mods.blamed_off_one", fit(plain(offered[0].Name), modName))
-		}
-		all = append(all, tabButton{label, func(m *model) tea.Cmd { return s.turnOff(m, offered) }})
+	if offered := s.blamed(m, false); len(offered) > 0 {
+		all = append(all, tabButton{m.blamedLabel(offered), func(m *model) tea.Cmd { s.turnOff(offered); return nil }})
 	}
 	if s.list.Undo && free {
 		all = append(all, tabButton{m.p.T("tui.mods.undo"), func(m *model) tea.Cmd {
 			return m.plan(&planning{mods: &modsAsk{undo: true}})
 		}})
 	}
-	if s.free != nil {
-		all = append(all, tabButton{m.p.T("tui.backups.free"), func(m *model) tea.Cmd { return m.open(freeAsk{offer: s.free}) }})
-	}
 	return all
 }
 
 // turnOff marks the mods that a failure blames to be turned off.
-func (s *modsScreen) turnOff(m *model, blamed []state.Blamed) tea.Cmd {
+func (s *modsScreen) turnOff(blamed []state.Blamed) {
 	for _, b := range blamed {
 		j, ok := s.find(b.File)
 		if !ok {
@@ -313,7 +294,6 @@ func (s *modsScreen) turnOff(m *model, blamed []state.Blamed) tea.Cmd {
 		s.set(j, "disable")
 	}
 	s.button = 0
-	return s.replan(m)
 }
 
 func (s *modsScreen) do(m *model, a action) tea.Cmd {
@@ -347,7 +327,7 @@ func (s *modsScreen) do(m *model, a action) tea.Cmd {
 		if i := s.index(); i >= 0 && a == modEnter {
 			return m.open(modMenu{s.focus})
 		} else if i >= 0 {
-			return s.toggle(m, s.list.Installed[i])
+			s.toggle(s.list.Installed[i])
 		}
 	default:
 		s.move(a)
@@ -405,9 +385,9 @@ func (s *modsScreen) finish(m *model, err error) tea.Cmd {
 		return nil
 	}
 	if offer, why := m.roomFor(err, "mods.no_space", "backup.no_space"); offer != nil {
-		s.free, s.why = offer, why
+		s.why = why
 	} else if err == nil {
-		s.free = nil
+		s.why = ""
 	}
 	if err == nil {
 		s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return slices.Contains(run.mods.changes, c) })
@@ -465,8 +445,8 @@ func (s *modsScreen) hints(m *model) []hint {
 	return append(hints, tabs, mouse, server, quitting)
 }
 
-// view shows the mods over the changes marked and what they would do, and the buttons: those
-// are always in the same rows, so the list does not move when something is marked.
+// view shows the mods over the row of the changes marked, and the buttons: those are always
+// in the same rows, so the list does not move when something is marked.
 func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 	title = m.modsName()
 	switch {
@@ -484,13 +464,13 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 	s.button = min(s.button, len(buttons))
 	foot := m.tabButtonRow(buttons, s.button, modButton, w)
 	reserved := len(m.tabButtonRow(s.anyButtons(m), 0, none, w).rows)
-	line, info, plan := m.height >= roomy, 1, planRows
+	line, info := m.height >= roomy, 1
 	top := s.above(m, w)
-	list := func() int { return h - max(len(foot.rows), reserved) - btoi(line) - 1 - plan - info - len(top.rows) }
+	list := func() int { return h - max(len(foot.rows), reserved) - btoi(line) - 1 - info - len(top.rows) }
 	if list() < 3 { // the mods matter more than what is over them
 		top.crop(max(0, len(top.rows)-(3-list())))
 	}
-	for _, less := range []func(){func() { plan = 1 }, func() { info = 0 }, func() { plan = 0 }, func() { line = false }} {
+	for _, less := range []func(){func() { info = 0 }, func() { line = false }} {
 		if list() < 3 {
 			less()
 		}
@@ -511,25 +491,30 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 		b.add(separator)
 	}
 	b.add(s.marked(m, w))
-	under := s.under(m, w, plan)
-	for len(under.rows) < plan && !m.snug() {
-		under.add("")
-	}
-	b.place(under, 0)
 	b.place(foot, 0)
 	return title, b
 }
 
-// anyButtons are the most buttons that the tab can have, for the rows that they take.
+// anyButtons are the most buttons that the tab can have now, for the rows that they take.
 func (s *modsScreen) anyButtons(m *model) []tabButton {
-	return []tabButton{{label: m.p.T("tui.mods.apply")}, {label: m.p.T("tui.mods.discard")}, {label: m.p.T("tui.mods.undo")}}
+	apply := m.p.T("tui.mods.apply")
+	if start := m.p.T("tui.mods.apply_start"); width(start) > width(apply) {
+		apply = start
+	}
+	all := []tabButton{{label: apply}, {label: m.p.T("tui.mods.discard")}}
+	if offered := s.blamed(m, true); len(offered) > 0 {
+		all = append(all, tabButton{label: m.blamedLabel(offered)})
+	}
+	return append(all, tabButton{label: m.p.T("tui.mods.undo")})
 }
 
-// above is why something could not be done, and the last failure with the mods it blames.
+// above is why something could not be done, the last failure with the mods it blames, when
+// the updates were looked for and why the last changes cannot be undone.
 func (s *modsScreen) above(m *model, w int) (b block) {
 	red, yellow := m.look.red.Render("✗"), m.look.yellow.Render("!")
-	if s.free != nil {
+	if s.why != "" {
 		m.marked(&b, red, s.why, w)
+		m.marked(&b, " ", m.p.T("tui.mods.free_in_backups"), w)
 	}
 	if s.err != nil { // the last time it was read
 		m.marked(&b, red, sentence(m.explain(s.err)), w)
@@ -551,6 +536,9 @@ func (s *modsScreen) above(m *model, w int) (b block) {
 	}
 	for _, j := range blamed {
 		m.marked(&b, "·", sentence(bounded(m.p.M(j.Message()))), w)
+	}
+	for _, p := range s.idle(m) {
+		b.add(p.style(fit(p.text, w)))
 	}
 	return b
 }
@@ -612,7 +600,7 @@ func (s *modsScreen) row(m *model, b *block, i int, j api.Mod, names, versions, 
 	y := len(b.rows)
 	b.add(line)
 	markX := width(lead)
-	b.zones = append(b.zones, zone{x0: markX, y: y, text: ansi.Strip(mark), do: markMod, button: i},
+	b.zones = append(b.zones, zone{x0: 0, y: y, text: ansi.Strip(lead + mark), do: markMod, button: i}, // the lead too, to be easy to hit
 		zone{x0: markX + 2, y: y, text: strings.TrimRight(ansi.Cut(ansi.Strip(line), markX+2, width(line)), " "), do: pickMod, button: i})
 	if focused {
 		b.cursor = underline(markX, y)
@@ -690,9 +678,12 @@ func (s *modsScreen) facts(m *model) string {
 	return bounded(strings.Join(parts, " · "))
 }
 
-// marked is the row of the changes marked, or of how to mark them.
+// marked is the row of the changes marked, of those taken out, or of how to mark them.
 func (s *modsScreen) marked(m *model, w int) string {
-	if len(s.changes) == 0 {
+	switch {
+	case len(s.dropped) > 0:
+		return fit(m.look.yellow.Render("!")+" "+m.p.T("tui.mods.dropped", strings.Join(s.dropped, ", ")), w)
+	case len(s.changes) == 0:
 		return m.look.dim.Render(fit(m.p.T("tui.mods.nothing_marked"), w))
 	}
 	all := make([]string, len(s.changes))
@@ -702,47 +693,7 @@ func (s *modsScreen) marked(m *model, w int) string {
 	return fit(m.look.yellow.Render(m.plural("tui.mods.marked", len(s.changes)))+" "+strings.Join(all, " · "), w)
 }
 
-// under is what the changes marked would do and warn of, in rows at most; with nothing marked,
-// the last look and why there is no undo.
-func (s *modsScreen) under(m *model, w, rows int) (b block) {
-	var text []para
-	switch {
-	case len(s.changes) == 0:
-		text = s.idle(m)
-	case s.planning:
-		text = []para{{mark: m.spinner(), text: m.p.T("tui.word.checking")}}
-	case s.planErr != nil:
-		text = []para{{mark: m.look.red.Render("✗"), text: sentence(m.explain(s.planErr))}}
-	case s.plan != nil:
-		for _, p := range s.plan.NoBackup.Problems {
-			text = append(text, para{mark: m.look.red.Render("✗"), text: sentence(bounded(m.p.M(p)))})
-		}
-		lines, warnings := m.modsPlanText(*s.plan)
-		text = append(append(text, warnings...), lines...)
-	}
-	for i, p := range text {
-		if i == rows-1 && len(text) > rows {
-			b.add(m.look.dim.Render(fit("  "+m.p.T("tui.mods.more", strconv.Itoa(len(text)-i)), w)))
-			break
-		}
-		if i == rows {
-			break
-		}
-		mark := p.mark
-		if mark == "" {
-			mark = " "
-		}
-		text := fit(p.text, w-2)
-		if p.style != nil {
-			text = p.style(text)
-		}
-		b.add(mark + " " + text)
-	}
-	return b
-}
-
-// idle is what is said under the list with nothing marked: when the updates were looked for,
-// and why the last changes cannot be undone.
+// idle is when the updates were looked for, and why the last changes cannot be undone.
 func (s *modsScreen) idle(m *model) []para {
 	l, dim := s.list, m.look.dim.Render
 	look := m.p.T("tui.updates.never")
@@ -805,9 +756,9 @@ func (d modMenu) sheet(m *model) sheet {
 		}})
 	}
 	as := func(action string) func(m *model) tea.Cmd {
-		return func(m *model) tea.Cmd { return s.markAs(m, j, action) }
+		return func(m *model) tea.Cmd { s.set(j, action); return nil }
 	}
-	unmark := func(m *model) tea.Cmd { return s.unmark(m, j.File) }
+	unmark := func(m *model) tea.Cmd { s.unmark(j.File); return nil }
 	switch {
 	case marked && (c.Action == "enable" || c.Action == "disable"):
 		mark(m.p.T("tui.mods.unmark"), false, unmark)
@@ -885,7 +836,8 @@ func (d *modCheck) sheet(m *model) sheet {
 		if p, ok := m.mods.pending(d.j.File); !ok || p.Action != "update" {
 			s.buttons = append(s.buttons, button{label: m.p.T("tui.mods.mark_update"), press: func(m *model) tea.Cmd {
 				m.close()
-				return m.mods.markAs(m, d.j, "update")
+				m.mods.set(d.j, "update")
+				return nil
 			}})
 		}
 	case c.Why != "":
@@ -971,7 +923,7 @@ func (discardAsk) sheet(m *model) sheet {
 		{label: m.p.T("tui.button.discard"), loses: true, press: func(m *model) tea.Cmd {
 			m.close()
 			m.mods.changes = nil
-			return m.mods.replan(m)
+			return nil
 		}},
 	}}
 }
@@ -1034,8 +986,11 @@ func (a *modsAsk) ask(ctx context.Context, b Backend) (api.ModsPlan, error) {
 // be asked for.
 func (p *planning) gotMods(m *model, msg plannedMsg) {
 	if msg.err != nil {
-		free, _ := m.roomFor(msg.err, "mods.no_space", "backup.no_space")
-		p.then = &blocked{title: p.mods.title(m), problems: api.Messages(msg.err), free: free, again: p}
+		problems := api.Messages(msg.err)
+		if free, _ := m.roomFor(msg.err, "mods.no_space", "backup.no_space"); free != nil {
+			problems = append(problems, i18n.Message{Key: "tui.mods.free_in_backups"})
+		}
+		p.then = &blocked{title: p.mods.title(m), problems: problems, again: p}
 		return
 	}
 	first := msg.mods.Backup
@@ -1081,9 +1036,10 @@ func (d *modsDialog) sheet(m *model) sheet {
 		s.id, s.buttons = "mods refused\x00"+plan.ID, []button{cancel}
 		s.text = append(s.text, box)
 		s.refused(m, room.Problems)
+		if room.Free != nil {
+			s.text = append(s.text, para{text: m.p.T("tui.mods.free_in_backups")})
+		}
 		s.text = append(s.text, para{})
-		first := d.first
-		s.offer(m, room.Free, &planning{mods: &modsAsk{changes: d.ask.changes, undo: d.ask.undo, first: &first}})
 		return s
 	}
 	s.danger, s.players = true, true
