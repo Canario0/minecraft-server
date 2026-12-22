@@ -636,10 +636,36 @@ func TestUntrustedBackupFolderIsRefused(t *testing.T) {
 			if len(del.Problems) == 0 || del.Problems[0].Key != "backup.dir_unsafe" {
 				t.Errorf("%+v", del)
 			}
-			if text := api.Text(i18n.New("en"), backupErr); !strings.Contains(text, "sudo chown minecraft:minecraft "+dir+" && sudo chmod 0750 "+dir) {
-				t.Errorf("no fix: %s", text)
+			culprit := dir
+			if tt.parent&0o020 != 0 {
+				culprit, err = filepath.EvalSymlinks(parent)
+				must(t, err)
+			}
+			if text := api.Text(i18n.New("en"), backupErr); !strings.Contains(text, "This one is not so: "+culprit) || strings.Contains(text, "sudo") {
+				t.Errorf("%s", text)
 			}
 		})
+	}
+}
+
+// A link far above the folder can be changed after it was looked at.
+func TestBackupFolderBelowAFolderOfOthersIsRefused(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	base, err := filepath.EvalSymlinks(filepath.Dir(m.p.StateDir))
+	must(t, err)
+	must(t, os.MkdirAll(filepath.Join(base, "real", "mcsctl", "backups"), 0o750))
+	shared := filepath.Join(base, "shared")
+	must(t, os.Mkdir(shared, 0o750))
+	must(t, os.Symlink(filepath.Join(base, "real"), filepath.Join(shared, "link")))
+	m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n", filepath.Join(shared, "link", "mcsctl", "backups")))
+	r := m.stoppedServer()
+	id := r.made(api.BackupRequest{})
+	must(t, os.Chmod(shared, 0o770))
+	_, err = r.RestorePlan(t.Context(), id)
+	wantKey(t, err, "backup.dir_unsafe")
+	if text := api.Text(i18n.New("en"), err); !strings.Contains(text, "This one is not so: "+shared+".") {
+		t.Errorf("%s", text)
 	}
 }
 
@@ -725,7 +751,7 @@ func TestUnmountedBackupDisk(t *testing.T) {
 		_, err := r.backup(api.BackupRequest{})
 		wantKey(t, err, "backup.dir_not_writable")
 		still(t, r, "backup.dir_not_writable")
-		if text := api.Text(i18n.New("en"), err); !strings.Contains(text, "sudo chown -R minecraft:minecraft "+dir) {
+		if text := api.Text(i18n.New("en"), err); !strings.Contains(text, "sudo -u minecraft chmod u+rwx "+dir) {
 			t.Error(text)
 		}
 	})

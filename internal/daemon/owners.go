@@ -165,6 +165,9 @@ func (d *daemon) foreignMessage(n int64) i18n.Message {
 	}
 	dir := d.p.ServerDir
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		if !linkedByRoot(dir) { // Minecraft could have made it lead to files of the system
+			return i18n.Message{Key: "daemon.foreign_link", Args: []string{dir, real, name}}
+		}
 		dir = real // chown -R does not follow a link
 	}
 	args := []string{name, shellQuote(owner), shellQuote(dir)}
@@ -172,6 +175,16 @@ func (d *daemon) foreignMessage(n int64) i18n.Message {
 		return i18n.Message{Key: "daemon.foreign_file", Args: args}
 	}
 	return i18n.Message{Key: "daemon.foreign_files", Args: append([]string{strconv.FormatInt(n, 10)}, args...)}
+}
+
+// linkedByRoot reports whether each link on the way to path, if there are any, is root's.
+func linkedByRoot(path string) bool {
+	return route(path, func(step string, fi fs.FileInfo) error {
+		if fi.Mode()&fs.ModeSymlink != 0 && owner(step) != 0 {
+			return fs.ErrPermission
+		}
+		return nil
+	}) == nil
 }
 
 // shellQuote writes s as a shell needs it, for the commands that people copy.

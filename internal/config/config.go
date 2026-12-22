@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -253,7 +254,7 @@ func validate(c Config) error {
 			return problem("config.bad_number", n.name, strconv.Itoa(n.min))
 		}
 	}
-	if !filepath.IsAbs(c.Backups.Dir) {
+	if !filepath.IsAbs(c.Backups.Dir) || strings.ContainsFunc(c.Backups.Dir, unicode.IsControl) {
 		return problem("config.bad_path", "backups.dir")
 	}
 	if !windowRe.MatchString(c.Updates.Window) {

@@ -44,11 +44,12 @@ en | es) ;;
 	;;
 esac
 
-# printable prints its argument without control characters, those of C1 in UTF-8 too:
+# printable prints its argument without control characters, those of C1 in UTF-8 too, one
+# by one, because what is around one can join into another:
 # the names of the files and the settings come from the user minecraft, and what goes to
 # the terminal of root must not control it.
 printable() {
-	printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C sed 's/\xc2[\x80-\x9f]//g'
+	printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C sed ':a;s/\xc2[\x80-\x9f]//;ta'
 }
 
 # say ENGLISH SPANISH

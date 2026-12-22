@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -74,7 +73,7 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 			return dir, cannotUse(dir, err)
 		}
 	case errors.Is(err, fs.ErrNotExist):
-		return dir, api.Fail(http.StatusConflict, "backup.dir_missing", dir, dir, dir)
+		return dir, api.Fail(http.StatusConflict, "backup.dir_missing", dir, shellQuote(dir), dir)
 	case err != nil:
 		return dir, cannotUse(dir, err)
 	}
@@ -102,43 +101,39 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 	case errors.Is(err, unix.EROFS):
 		return dir, api.Fail(http.StatusConflict, "backup.dir_read_only", dir, dir)
 	case err != nil:
-		return dir, api.Fail(http.StatusConflict, "backup.dir_not_writable", dir, dir)
+		return dir, api.Fail(http.StatusConflict, "backup.dir_not_writable", dir, shellQuote(dir))
 	}
 	return dir, nil
 }
 
 // trustedFolder refuses a folder of backups that is not the service's alone, or that
 // others could replace: what is restored from it runs as the service. The folder is the
-// service's; its parent is the service's or root's, and writable by others only if sticky.
+// service's; each step of the way to it is the service's or root's, and writable by others
+// only if sticky.
 func (d *daemon) trustedFolder(dir string) error {
 	uid := d.o.account.uid
-	trusted := func(path string, parent bool) (bool, error) {
-		fi, err := os.Lstat(path)
-		if err != nil {
-			return false, cannotUse(path, err)
-		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		owned := ok && (int(st.Uid) == uid || parent && st.Uid == 0)
-		return owned && (fi.Mode().Perm()&0o022 == 0 || parent && fi.Mode()&fs.ModeSticky != 0), nil
-	}
+	unsafe := func(step string) error { return api.Fail(http.StatusConflict, "backup.dir_unsafe", dir, step) }
 	fi, err := os.Lstat(dir)
 	switch {
 	case err != nil:
 		return cannotUse(dir, err)
 	case !fi.IsDir():
 		return api.Fail(http.StatusConflict, "backup.dir_not_folder", dir)
+	case owner(dir) != uid || fi.Mode().Perm()&0o022 != 0:
+		return unsafe(dir)
 	}
-	ok, err := trusted(dir, false)
-	if err == nil && ok {
-		ok, err = trusted(filepath.Dir(dir), true)
+	err = route(dir, func(step string, fi fs.FileInfo) error {
+		o := owner(step)
+		shared := fi.Mode()&(fs.ModeSymlink|fs.ModeSticky) == 0 && fi.Mode().Perm()&0o022 != 0
+		if o != 0 && o != uid || shared {
+			return unsafe(step)
+		}
+		return nil
+	})
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		return cannotUse(dir, err)
 	}
-	switch {
-	case err != nil:
-		return err
-	case !ok:
-		return api.Fail(http.StatusConflict, "backup.dir_unsafe", dir, dir, filepath.Dir(dir))
-	}
-	return nil
+	return err
 }
 
 // backups returns the store, or why backups cannot be made now (D6).

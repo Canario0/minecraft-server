@@ -90,7 +90,7 @@ func TestServiceErrorsAreWorded(t *testing.T) {
 	}{
 		{[]string{"backup", "restore", backupID(1), "--yes"}, msg("backup.restore_leftover", "/srv/restore-X"), "/srv/restore-X is left from an earlier restore"},
 		{[]string{"delete-server", "--confirm", "confirm"}, msg("delete.unfinished"), "a deletion of the server has not finished"},
-		{[]string{"backup", "create"}, msg("backup.dir_not_writable", "/mnt/b", "/mnt/b"), "sudo chown -R minecraft:minecraft /mnt/b"},
+		{[]string{"backup", "create"}, msg("backup.dir_not_writable", "/mnt/b", "/mnt/b"), "sudo -u minecraft chmod u+rwx /mnt/b"},
 		{[]string{"backup", "create"}, msg("setup.config_unreadable", "/etc/mcsctl/config.toml"), "cannot be read"},
 	} {
 		b := deletable()
