@@ -93,15 +93,9 @@ func (w *wanting) addNew(want *Want, up Jar) problem {
 	if want.Project == "" {
 		w.upload(p, up)
 	} else {
-		v, ok := w.in.Picked[want.Version]
-		_, primary := v.Primary()
-		switch {
-		case ok && v.Project != want.Project:
-			return problem{why: Changed}
-		case !ok || !primary || !slices.Contains(v.Games, w.in.Game):
-			return problem{why: NoVersion}
-		case v.BadFile:
-			return problem{why: BadFile}
+		v, bad := w.pick(want)
+		if bad != (problem{}) {
+			return bad
 		}
 		w.become(p, v)
 	}
@@ -109,9 +103,27 @@ func (w *wanting) addNew(want *Want, up Jar) problem {
 	if w.taken[name] {
 		return problem{why: NameTaken}
 	}
+	if i := slices.IndexFunc(w.pieces, func(q *piece) bool { return q.on && p.now.ID != "" && q.now.ID == p.now.ID }); i >= 0 {
+		return problem{Changed, w.label(w.pieces[i])} // two jars of one id do not start
+	}
 	w.taken[name] = true
 	w.pieces = append(w.pieces, p)
 	return w.settle(p, true)
+}
+
+// pick is the version that want adds, or why it cannot be added.
+func (w *wanting) pick(want *Want) (Version, problem) {
+	v, ok := w.in.Picked[want.Version]
+	_, primary := v.Primary()
+	switch {
+	case ok && v.Project != want.Project:
+		return v, problem{why: Changed}
+	case !ok || !primary || !slices.Contains(v.Games, w.in.Game):
+		return v, problem{why: NoVersion}
+	case v.BadFile:
+		return v, problem{why: BadFile}
+	}
+	return v, problem{}
 }
 
 // replace puts the jar sent up in the place of p, another version of it.
@@ -239,6 +251,9 @@ func (w *wanting) bring(p *piece, d Dep, wake bool) problem {
 // add brings the new dependency d, with what it needs, if no other jar has it.
 func (w *wanting) add(d Dep, wake bool) problem {
 	next, ok := w.in.Deps[d.Project]
+	if v, mine := w.chosen[d.Project]; mine {
+		next, ok = v, true
+	}
 	f, primary := next.Primary()
 	name := w.in.Names[d.Project]
 	switch {
