@@ -103,7 +103,7 @@ func (m *model) head(b *block, w int) {
 		b.add(pad(m.p.T("tui.updates"), 12) + fit(m.updatesText(*u), w-12))
 	}
 	if m.hasMods() { // from the first status, so that nothing moves when they are read
-		b.add(pad(m.modsName(), 12) + fit(m.modsBrief(), w-12))
+		b.add(pad(m.p.T("tui.mods"), 12) + fit(m.modsBrief(), w-12))
 	}
 }
 

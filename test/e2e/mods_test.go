@@ -57,7 +57,7 @@ func (m *machine) fabricMods(t *testing.T, game string) {
 	m.mustMcsctl(t, "mods disable e2elib --yes")
 	m.wantMods(t, lib.File+".disabled", app1.File+".disabled", off)
 	m.waitRunning(t)
-	m.mustMcsctl(t, "mods undo --yes")
+	m.mustMcsctl(t, "mods enable e2elib e2eapp --yes")
 	m.wantMods(t, lib.File, app1.File, off)
 	if owners := m.must(t, "cd "+m.modDir()+" && stat -c %U:%G "+lib.File+" "+app1.File); owners != "root:root\nroot:root\n" {
 		t.Errorf("the jars of root came back as:\n%s", owners)

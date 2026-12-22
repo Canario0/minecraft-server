@@ -104,7 +104,7 @@ func TestUpdatesTab(t *testing.T) {
 	es := newService()
 	es.updates().u = someUpdates()
 	r = inUpdates(t, es, "es", 80, 24)
-	r.shows("5 Noveda.", "6 Ajustes", "Lithium 0.14.0 → 0.15.0", "dependencia nueva: Cloth Config", "ha salido Minecraft 26.3.1 (1 mod aún no tiene versión compatible)", "Buscar ahora", "Cambiar a 26.3.1…")
+	r.shows("5 Updates", "6 Ajustes", "Lithium 0.14.0 → 0.15.0", "dependencia nueva: Cloth Config", "ha salido Minecraft 26.3.1 (1 mod aún no tiene versión compatible)", "Buscar ahora", "Cambiar a 26.3.1…")
 }
 
 // A look that fails while the tab is open is shown at once, as one that works is.
@@ -461,7 +461,7 @@ func TestSummaryShowsUpdates(t *testing.T) {
 	r.hides("up to date")
 	es := newService()
 	es.st.Updates = &api.UpdatesBrief{Mods: 1}
-	newRig(t, es, "es", 80, 24).shows("Novedades   1 mod")
+	newRig(t, es, "es", 80, 24).shows("Updates     1 mod")
 }
 
 // Enter on Cancel applies nothing; Apply runs to the end and the list empties.

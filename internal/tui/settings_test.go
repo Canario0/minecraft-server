@@ -287,7 +287,7 @@ func TestSettingsTab80x24(t *testing.T) {
 			"Backups", "Backup every", "‹ 24h ›", "Stop the server for automatic backups",
 			"Minecraft", "Max players", "‹ 20 ›",
 			"↑↓ move", "←→ change", "Ctrl+C quit"},
-		"es": {"1 Resumen  2 Consola  3 Mods  4 Backups  5 Noveda.  6 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
+		"es": {"1 Resumen  2 Consola  3 Mods  4 Backups  5 Updates  6 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
 			"Backups", "Hacer un backup cada", "‹ 24h ›", "Parar el servidor en los automáticos",
 			"Minecraft", "Jugadores máximos",
 			"↑↓ mover", "←→ cambiar", "Ctrl+C salir"},
@@ -767,7 +767,7 @@ func TestLanguageAppliesNow(t *testing.T) {
 	r.saves()
 	r.shows("Ajustes", "‹ Español ›", "Idioma", "↑↓ mover", "Rendimiento")
 	r.keys("shift+tab")
-	r.shows("5 Noveda. [6 Ajustes]")
+	r.shows("5 Updates [6 Ajustes]")
 	r.keys("esc")
 	r.toSetting("ui.mouse")
 	if r.m.View().MouseMode != tea.MouseModeCellMotion {

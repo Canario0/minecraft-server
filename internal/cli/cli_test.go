@@ -170,15 +170,13 @@ type fakeBackend struct {
 	upgradePlan func(version string, unstable bool) api.ChangePlan
 	upgrading   []api.UpgradeRequest
 	upgrade     func(api.UpgradeRequest) error
-	// Mods: the list, the changes that plans were asked for, the plans, and what applying and
-	// undoing do instead of noting the request; a check and the versions by file.
+	// Mods: the list, the changes that plans were asked for, the plans, and what applying does
+	// instead of noting the request; a check and the versions by file.
 	modList      api.Mods
 	planned      [][]state.ModChange
 	modsPlan     func() api.ModsPlan
-	revertPlan   func() api.ModsPlan
 	modsApplying []api.ApplyModsRequest
 	applyMods    func(api.ApplyModsRequest, func(api.Progress)) error
-	reverting    []api.ApplyModsRequest
 	modChecks    map[string]api.ModCheck
 	modVersions  map[string]api.ModVersions
 }
@@ -293,16 +291,9 @@ func (b *fakeBackend) ApplyMods(_ context.Context, _ string, r api.ApplyModsRequ
 	return b.do("apply mods")
 }
 func (b *fakeBackend) RevertPlan(context.Context) (api.ModsPlan, error) {
-	if b.revertPlan != nil {
-		return b.revertPlan(), b.do("undo plan")
-	}
 	return api.ModsPlan{}, b.do("undo plan")
 }
-func (b *fakeBackend) RevertMods(_ context.Context, _ string, r api.ApplyModsRequest, on func(api.Progress)) error {
-	b.reverting = append(b.reverting, r)
-	if b.applyMods != nil {
-		return b.applyMods(r, on)
-	}
+func (b *fakeBackend) RevertMods(context.Context, string, api.ApplyModsRequest, func(api.Progress)) error {
 	return b.do("undo mods")
 }
 func (b *fakeBackend) CheckMod(_ context.Context, _, file string) (api.ModCheck, error) {

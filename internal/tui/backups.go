@@ -732,7 +732,7 @@ func (r *opRun) ending(m *model) ending {
 	case "update", "upgrade":
 		e.title = m.p.T("tui.updates")
 	case "mods":
-		e.title = m.modsName()
+		e.title = m.p.T("tui.mods")
 	}
 	for _, w := range r.warnings { // what it did, and what it could not do
 		e.text += ". " + sentence(plain(m.p.M(w)))

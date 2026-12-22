@@ -25,7 +25,7 @@ const (
 	versionsMost = 8           // the games shown of a mod
 )
 
-// modsScreen is the tab of the mods, or the plugins. The changes marked here are only in it:
+// modsScreen is the tab of the mods. The changes marked here are only in it:
 // the service keeps none, and they go when the panel does.
 type modsScreen struct {
 	list   api.Mods
@@ -65,14 +65,6 @@ type (
 		err error
 	}
 )
-
-// modsName is what the tab is called: Plugins with Paper.
-func (m *model) modsName() string {
-	if m.st.Loader == "paper" {
-		return m.p.T("tui.plugins")
-	}
-	return m.p.T("tui.mods")
-}
 
 // open reads them again, as they may have changed while the tab was not seen.
 func (s *modsScreen) open(m *model) tea.Cmd { return s.reload(m) }
@@ -449,7 +441,7 @@ func (s *modsScreen) hints(m *model) []hint {
 // view shows the mods over the row of the changes marked, and the buttons: those are always
 // in the same rows, so the list does not move when something is marked.
 func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
-	title = m.modsName()
+	title = m.p.T("tui.mods")
 	switch {
 	case !m.online():
 		return title, m.problem(w)

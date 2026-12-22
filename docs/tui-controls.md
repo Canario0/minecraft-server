@@ -2,7 +2,7 @@
 
 Every screen has three zones: tabs at the top, content in the middle and, when it needs them, a row of buttons at the bottom. Moving around never changes anything. No key ever does something dangerous by surprise. Keys are written out, and they are the same in every language. Everything works without colour (NO_COLOR) and in a 40x10 window. On a larger terminal a box is at most 90 columns wide, as tall as its content and centred, with the keys at the foot; only the Console takes the whole screen.
 
-The tabs are 1 Summary, 2 Console, 3 Mods, 4 Backups, 5 Updates and 6 Settings. Mods is Plugins with Paper, and with Vanilla it is not there: then the tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings. A number key opens the tab in that place.
+The tabs are 1 Summary, 2 Console, 3 Mods, 4 Backups, 5 Updates and 6 Settings. With Vanilla, Mods is not there: then the tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings. A number key opens the tab in that place.
 
 ## Rules
 

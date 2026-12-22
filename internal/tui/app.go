@@ -1084,7 +1084,7 @@ func (m *model) tabName(s screen) string {
 	case console:
 		return m.p.T("tui.console")
 	case modsTab:
-		return m.modsName()
+		return m.p.T("tui.mods")
 	case backupsTab:
 		return m.p.T("tui.backups")
 	case updatesTab:

@@ -225,16 +225,15 @@ it also says around when that should end, when it can tell.
 
 | Command | What it does |
 |---|---|
-| `mcsctl mods` | the mods or plugins, on or off, and the updates found |
+| `mcsctl mods` | the mods, on or off, and the updates found |
 | `mcsctl mods enable NAME...` | turns them on, and the mods that they need |
 | `mcsctl mods disable NAME...` | turns them off, and the mods that need them |
 | `mcsctl mods remove NAME...` | deletes them, and turns off the mods that need them |
 | `mcsctl mods update NAME...` | updates them to the newest version for this game |
-| `mcsctl mods undo` | puts back the mod files of before the last changes applied |
 | `mcsctl mods check NAME...` | asks Modrinth now for a new version, and what it would bring |
 | `mcsctl mods versions NAME` | the game versions that it has a version for |
 
-`enable`, `disable`, `remove`, `update` and `undo` show what they would do, ask, and apply it
+`enable`, `disable`, `remove` and `update` show what they would do, ask, and apply it
 all with one restart. `--yes` does not ask, and `--now` does not wait for the players.
 `NAME` is the name of the mod, its id or its file, in upper or lower case; if it could be
 more than one, nothing is done and they are listed, so use the file. A jar copied in by hand,
@@ -255,9 +254,9 @@ that backup is there. When the end of the log names the mods to blame, the answe
 mods` and `mcsctl status` say them; for those that are on, with the `mcsctl mods disable`
 that turns each one off. Paper starts even if a plugin does not load: the change stays, and
 the answer and `mcsctl status` name the plugin.
-`mcsctl mods undo` takes back only the mod files of the last changes: not the world nor the
-settings of the mods. It is no longer possible after `mcsctl updates apply`, a change of
-version or a restore.
+Undo, in the Mods tab of the panel, takes back only the mod files of the last changes: not
+the world nor the settings of the mods. It is no longer possible after `mcsctl updates
+apply`, a change of version or a restore.
 
 ### Change the game version
 
@@ -334,7 +333,7 @@ mcsctl config set max-players 10
 mcsctl config edit              # config.toml in your editor; --properties for server.properties
 mcsctl backup create            # see Backups; also list, restore, keep, rename and delete
 mcsctl updates                  # see Updates; also check and apply
-mcsctl mods                     # see Mods; also enable, disable, remove, update and undo
+mcsctl mods                     # see Mods; also enable, disable, remove and update
 mcsctl delete-server            # after a permanent backup; see Delete the server
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
@@ -365,7 +364,7 @@ a row of buttons at the bottom. The keys are the same everywhere; the full list 
 | Space | mark a box, choose an option, or press the button with the focus |
 | Enter | act: press, edit, mark a box, choose and go on |
 | Tab / Shift+Tab | to the next zone / the one before; from anywhere Shift+Tab reaches the tabs |
-| 1 … 6 | open a tab, unless something is being written: Summary, Console, Mods (Plugins with Paper, none with Vanilla), Backups, Updates, Settings |
+| 1 … 6 | open a tab, unless something is being written: Summary, Console, Mods (none with Vanilla), Backups, Updates, Settings |
 | Ctrl+A | in a field, select all of it: what is typed or pasted then takes its place. In the Console, the start of the line, as in a shell |
 | Esc | one step back; the bar says which. It never changes the tab, quits or discards |
 | PgUp / PgDn | move the focus a page; past the first or the last, or where nothing has the focus, they scroll |

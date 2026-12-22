@@ -74,11 +74,13 @@ func TestModsList(t *testing.T) {
 		"* turned off by a change of version",
 		"The last changes to mods failed, " + when(madeAt) + ":\n  the mods are back as they were before the change\n",
 		"  Own needs fabric-api\n    Turn it off with: mcsctl mods disable own.jar\n  Lithium failed as it started\n",
-		"The last changes to mods cannot be undone after the update of the server",
 	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in\n%s", w, out)
 		}
+	}
+	if strings.Contains(out, "undo") {
+		t.Errorf("the undo is only in the panel: %q", out)
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if len([]rune(line)) > 80 {
@@ -86,12 +88,8 @@ func TestModsList(t *testing.T) {
 		}
 	}
 
-	b.modList.LastFailure, b.modList.Undo, b.modList.NoUndo = nil, true, nil
-	if _, out, _ = call("mods"); !strings.Contains(out, "The last changes can be undone: mcsctl mods undo") {
-		t.Errorf("undo: %q", out)
-	}
 	t.Setenv("LC_ALL", "es")
-	if _, out, _ = call("mods"); !strings.Contains(row(out, "EasyAuth"), "desactivado") || !strings.Contains(out, "mcsctl mods undo") {
+	if _, out, _ = call("mods"); !strings.Contains(row(out, "EasyAuth"), "desactivado") {
 		t.Errorf("es: %q", out)
 	}
 }
@@ -149,7 +147,7 @@ func TestModsListLook(t *testing.T) {
 		t.Errorf("none checked: %q", out)
 	}
 	b.modList.Installed = nil
-	if _, out, _ := call("mods"); !strings.Contains(out, "There are no mods or plugins") {
+	if _, out, _ := call("mods"); !strings.Contains(out, "There are no mods.\n") {
 		t.Errorf("none: %q", out)
 	}
 }
@@ -190,7 +188,7 @@ func TestModsChange(t *testing.T) {
 		if slices.Contains(args, "sodium") && !strings.Contains(errOut, "Error: sodium can be more than one: sodium-a.jar, sodium-b.jar.disabled; use the name of the file") {
 			t.Errorf("%q: %q", args, errOut)
 		}
-		if slices.Contains(args, "nothing") && !strings.Contains(errOut, "Error: no mod or plugin is called nothing; see them with: mcsctl mods") {
+		if slices.Contains(args, "nothing") && !strings.Contains(errOut, "Error: no mod is called nothing; see them with: mcsctl mods") {
 			t.Errorf("%q: %q", args, errOut)
 		}
 	}
@@ -341,39 +339,6 @@ func TestModsPlanChangedIsShownAgain(t *testing.T) {
 	}
 }
 
-func TestModsUndo(t *testing.T) {
-	b := modding()
-	b.revertPlan = func() api.ModsPlan {
-		return api.ModsPlan{
-			ID: "undo", Updates: []state.ModUpdate{{File: "lithium.jar", Name: "Lithium", From: "0.15.0", To: "0.14.0"}},
-			Removed: []state.Jar{{File: "blocks.jar", Name: "Blocks"}}, Lost: []string{"Blocks"}, Backup: true,
-			Undoes: &api.ModsApplied{User: "ana", At: madeAt, Names: "Lithium, Blocks"},
-			Notes:  []i18n.Message{msg("mods.revert_keeps")},
-		}
-	}
-	serve(t, place(t), b)
-	code, out, errOut := typing("y\n", "mods", "undo", "--no-backup")
-	if code != 0 || len(b.reverting) != 1 || b.reverting[0].Plan != "undo" || *b.reverting[0].Backup {
-		t.Fatalf("%d %q %q %+v", code, out, errOut, b.reverting)
-	}
-	for _, w := range []string{
-		"Undoes the changes to mods of ana, " + when(madeAt) + ": Lithium, Blocks",
-		"Lithium 0.15.0 → 0.14.0", "deleted: Blocks",
-		"Only the mod files go back: the world and the settings of the mods stay as they are now",
-		"Undo the last changes to mods? No backup is made. [y/N]",
-	} {
-		if !strings.Contains(out, w) {
-			t.Errorf("no %q in\n%s", w, out)
-		}
-	}
-	b.revertPlan = func() api.ModsPlan {
-		return api.ModsPlan{Problems: []i18n.Message{msg("mods.no_undo_update")}, NoBackup: api.BackupPlan{Problems: []i18n.Message{msg("mods.no_undo_update")}}}
-	}
-	if code, _, errOut = call("mods", "undo", "--yes"); code != 1 || len(b.reverting) != 1 || !strings.Contains(errOut, "after the update of the server") {
-		t.Errorf("no undo: %d %q", code, errOut)
-	}
-}
-
 // A failed start that blames mods says how to turn off those that can be.
 func TestModsFailedStartOffersToTurnOff(t *testing.T) {
 	b := modding()
@@ -503,8 +468,7 @@ func TestModsHelp(t *testing.T) {
 	for _, lang := range []string{"en", "es"} {
 		t.Setenv("LC_ALL", lang)
 		for args, words := range map[string][]string{
-			"mods":         {"enable", "disable", "remove", "update", "check", "versions", "undo", "--json"},
-			"mods undo":    {"--yes", "--now", "--backup-first", "--no-backup"},
+			"mods":         {"enable", "disable", "remove", "update", "check", "versions", "--json"},
 			"mods disable": {"NAME", "--yes", "--now", "--backup-first", "--no-backup"},
 		} {
 			code, out, errOut := call(append(strings.Fields(args), "--help")...)

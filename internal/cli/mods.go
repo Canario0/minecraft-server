@@ -47,14 +47,14 @@ func (a *app) mods() *cobra.Command {
 		a.modsChange("enable", func(m api.Mod) bool { return m.Disabled }),
 		a.modsChange("disable", func(m api.Mod) bool { return !m.Disabled }),
 		a.modsChange("remove", anyMod), a.modsChange("update", anyMod),
-		a.modsCheck(), a.modsVersions(), a.modsUndo(),
+		a.modsCheck(), a.modsVersions(),
 	)
 	return cmd
 }
 
 func anyMod(api.Mod) bool { return true }
 
-// showMods says each jar, then the last failure and the undo.
+// showMods says each jar, then the last failure.
 func (a *app) showMods(m api.Mods) {
 	if len(m.Installed) == 0 {
 		a.say("cli.mods_none")
@@ -75,12 +75,6 @@ func (a *app) showMods(m api.Mods) {
 				a.line("    " + a.disableHint(b))
 			}
 		}
-	}
-	if m.Undo {
-		a.say("cli.mods_undo_how")
-	}
-	for _, why := range m.NoUndo {
-		a.line(present.Capital(a.text.M(why)))
 	}
 }
 
@@ -219,7 +213,7 @@ func someNames(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// applying are the options of a command that applies changes to mods, or undoes them.
+// applying are the options of a command that applies changes to mods.
 type applying struct{ yes, now, first, none bool }
 
 func (f *applying) flags(a *app, cmd *cobra.Command) {
@@ -253,7 +247,7 @@ func (a *app) modsChange(action string, offer func(api.Mod) bool) *cobra.Command
 			for i, j := range picked {
 				changes[i] = state.ModChange{Action: action, File: j.File, SHA512: j.SHA512}
 			}
-			return a.applyMods(ctx, f, changes, false)
+			return a.applyMods(ctx, f, changes)
 		},
 	}
 	f.flags(a, cmd)
@@ -384,40 +378,24 @@ func (a *app) showVersions(v api.ModVersions) {
 	}
 }
 
-func (a *app) modsUndo() *cobra.Command {
-	var f applying
-	cmd := &cobra.Command{
-		Use: "undo", Short: a.text.T("cli.mods_undo"), Long: a.text.T("cli.mods_undo_long"), Args: noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.applyMods(cmd.Context(), f, nil, true) },
-	}
-	f.flags(a, cmd)
-	return cmd
-}
-
-// applyMods shows what applying changes, or undoing the last ones if undo, would do, gets the
-// agreement of the person and does it, again while it is not what was shown any more.
-func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChange, undo bool) error {
+// applyMods shows what applying changes would do, gets the agreement of the person and does it,
+// again while it is not what was shown any more.
+func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChange) error {
 	if f.first && f.none {
 		return fail("cli.mods_backup_both")
 	}
-	plan := func(c *api.Client) (api.ModsPlan, error) { return c.ModsPlan(ctx, changes) }
-	apply, ask := (*api.Client).ApplyMods, "cli.mods_ask"
-	if undo {
-		plan = func(c *api.Client) (api.ModsPlan, error) { return c.RevertPlan(ctx) }
-		apply, ask = (*api.Client).RevertMods, "cli.mods_undo_ask"
-	}
 	r := api.ApplyModsRequest{Now: f.now, Changes: changes}
 	agree := func(c *api.Client) error {
-		p, err := plan(c)
+		p, err := c.ModsPlan(ctx, changes)
 		if err != nil {
 			return err
 		}
 		backup := f.first || p.Backup && !f.none
 		r.Plan, r.Backup = p.ID, &backup
 		a.showModsPlan(p)
-		room, key := p.NoBackup, ask+"_no_backup"
+		room, key := p.NoBackup, "cli.mods_ask_no_backup"
 		if backup {
-			room, key = api.BackupPlan{Problems: p.Problems, Free: p.Free}, ask
+			room, key = api.BackupPlan{Problems: p.Problems, Free: p.Free}, "cli.mods_ask"
 		}
 		if len(room.Problems) > 0 {
 			return a.refuse(room.Problems, room.Free)
@@ -431,7 +409,7 @@ func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChan
 	return a.untilAgreed(!f.yes, func() error {
 		r.ID = api.NewID()
 		_, err := a.perform(ctx, r.ID, "", agree, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
-			return apply(c, ctx, r, on)
+			return c.ApplyMods(ctx, r, on)
 		})
 		return err
 	})
@@ -439,15 +417,7 @@ func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChan
 
 // showModsPlan says the changes that a plan is of, and what it would do and warns of.
 func (a *app) showModsPlan(p api.ModsPlan) {
-	if u := p.Undoes; u != nil {
-		if u.Names == "" {
-			a.line(a.text.T("cli.mods_undoes_some", u.User, when(u.At)))
-		} else {
-			a.line(a.text.T("cli.mods_undoes", u.User, when(u.At), u.Names))
-		}
-	} else {
-		a.say("cli.mods_plan")
-	}
+	a.say("cli.mods_plan")
 	lines, warnings := present.ModsPlanLines(a.text, p)
 	for _, l := range lines {
 		a.line("  " + l)

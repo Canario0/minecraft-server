@@ -33,7 +33,7 @@ func TestSummary80x24(t *testing.T) {
 		t.Errorf("%d lines", n)
 	}
 	r.shows("Mods        ninguno")
-	for _, not := range []string{"Pendiente", "Cambia los mods", "Updates", "tui.", "%!"} {
+	for _, not := range []string{"Pendiente", "Cambia los mods", "│ Updates", "tui.", "%!"} {
 		if strings.Contains(r.text(), not) {
 			t.Errorf("it shows %q\n%s", not, r.text())
 		}

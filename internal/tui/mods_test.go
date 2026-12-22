@@ -178,7 +178,7 @@ func TestModsTab(t *testing.T) {
 	for lang, want := range map[string][]string{
 		"en": {"1 Summary", "2 Console", "3 Mods", "4 Backups", "5 Updates", "6 Settings", "Mods · Fabric 26.3",
 			"● Lithium", "● EasyAuth", "3.4.1", "→ 3.4.2", "○ Essential Commands", "own", "Nothing marked"},
-		"es": {"1 Resumen", "2 Consola", "3 Mods", "4 Backups", "5 Noveda.", "6 Ajustes", "● En marcha ▾", "Mods · Fabric 26.3",
+		"es": {"1 Resumen", "2 Consola", "3 Mods", "4 Backups", "5 Updates", "6 Ajustes", "● En marcha ▾", "Mods · Fabric 26.3",
 			"● Lithium", "○ Essential Commands", "propio", "Nada marcado"},
 	} {
 		r := inMods(t, modsService(), lang, 80, 24)
@@ -193,11 +193,11 @@ func TestModsTab(t *testing.T) {
 		r.until("the backups", func() bool { return r.m.screen == backupsTab })
 	}
 
-	// With Paper they are plugins; with Vanilla there is no tab, and the numbers are as before.
+	// With Paper the tab is the same; with Vanilla there is no tab, and the numbers are as before.
 	paper := modsService()
 	paper.st.Loader = "paper"
 	r := inMods(t, paper, "en", 80, 24)
-	r.shows("2 Console  3 Plugins  4 Backups  5 Updates  6 Settin.", "Plugins · Paper 26.3")
+	r.shows("1 Summary  2 Console  3 Mods  4 Backups  5 Updates  6 Settings", "Mods · Paper 26.3")
 	r.fits(80, 24)
 	vanilla := newService()
 	vanilla.st.Loader = "vanilla"
