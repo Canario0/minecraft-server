@@ -192,7 +192,7 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 		return []i18n.Message{d.stuck(*c)}
 	}
 	if f := saved.ModsFailed; f != nil && f.Down && (phase == supervisor.Stopped || phase == supervisor.Failed) {
-		return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(f.Reason...)}}}
+		return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(d.failureReason(*f)...)}}}
 	}
 	if unnoted(saved, phase, idle) != nil {
 		return []i18n.Message{{Key: "update.not_noted", Args: []string{statePath(d.p)}}}

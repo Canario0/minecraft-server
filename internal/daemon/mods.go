@@ -48,7 +48,7 @@ func (d *daemon) Mods() (api.Mods, error) {
 	var failure *state.Failure
 	if f := st.ModsFailed; f != nil {
 		failure = &f.Failure
-		failure.Blamed = offered(slices.Clone(failure.Blamed), jars)
+		failure.Reason, failure.Blamed = d.failureReason(*f), offered(slices.Clone(failure.Blamed), jars)
 	}
 	noUndo := d.whyNoRevert(st, l.AddonsDir(), jars)
 	return api.Mods{

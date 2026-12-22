@@ -1016,7 +1016,8 @@ func TestNotStoppedForMods(t *testing.T) {
 	}
 }
 
-// A failed start that had a backup first names it, and how to put it back, wherever the failure is told.
+// A failed start that had a backup first names it, and how to put it back, wherever the
+// failure is told, while that backup is there.
 func TestFailedModsNameTheirBackup(t *testing.T) {
 	t.Parallel()
 	_, r := failingMods(t, "crash-early", true, true)
@@ -1033,11 +1034,17 @@ func TestFailedModsNameTheirBackup(t *testing.T) {
 	if id == "" || !named(api.Messages(err)) || !named(r.listed().LastFailure.Reason) {
 		t.Errorf("backup %q, answer %v, failure %+v", id, err, r.listed().LastFailure)
 	}
-	st := r.status()
-	if !slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
-		return w.Key == "mods.down" && strings.Contains(w.Args[0], "mods.backup_made") && strings.Contains(w.Args[0], id)
-	}) {
-		t.Errorf("status %+v", st.Warnings)
+	inStatus := func() bool {
+		return slices.ContainsFunc(r.status().Warnings, func(w i18n.Message) bool {
+			return w.Key == "mods.down" && strings.Contains(w.Args[0], "mods.backup_made") && strings.Contains(w.Args[0], id)
+		})
+	}
+	if !inStatus() {
+		t.Errorf("status %+v", r.status().Warnings)
+	}
+	must(t, r.DeleteBackup(t.Context(), id))
+	if f := r.listed().LastFailure; f == nil || named(f.Reason) || inStatus() || !hasWarning(r.status(), "mods.down") {
+		t.Errorf("once deleted: failure %+v, status %+v", f, r.status().Warnings)
 	}
 }
 

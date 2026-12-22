@@ -246,7 +246,9 @@ func (s State) clone() State {
 	s.Updates = s.Updates.clone()
 	s.Change = s.Change.clone()
 	if s.ModsFailed != nil {
-		s.ModsFailed = &ModsFailure{*s.ModsFailed.Failure.clone(), s.ModsFailed.Down}
+		f := *s.ModsFailed
+		f.Failure = *f.Failure.clone()
+		s.ModsFailed = &f
 	}
 	if s.ModsBefore != nil {
 		b := *s.ModsBefore

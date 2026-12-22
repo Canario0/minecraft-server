@@ -69,6 +69,8 @@ type ModsFailure struct {
 	// Down is when Minecraft was left stopped, as it does not start with the jars of before
 	// either, or some of those are lost.
 	Down bool `json:"down,omitempty"`
+	// Backup is the backup made before the change, which can put the world back.
+	Backup string `json:"backup,omitempty"`
 }
 
 // Found are the updates for the game version Game.
