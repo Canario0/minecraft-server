@@ -5,7 +5,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
@@ -28,10 +30,23 @@ func JavaCommand(dir string, major int, memory, jar string) (name string, args [
 	if err != nil {
 		return "", nil, err
 	}
-	return name, []string{
-		"-Xms" + memory, "-Xmx" + memory, "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=200",
-		"-jar", jar, "nogui",
-	}, nil
+	args = []string{"-Xms" + memory, "-Xmx" + memory, "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=200"}
+	args = append(args, localeFlags(os.Getenv)...)
+	return name, append(args, "-jar", jar, "nogui"), nil
+}
+
+// localeFlags makes Java write its log in English, so it reads the same
+// everywhere, except for what the owner's own Java options already set.
+func localeFlags(getenv func(string) string) []string {
+	owner := strings.Fields(getenv("JDK_JAVA_OPTIONS") + " " + getenv("JAVA_TOOL_OPTIONS"))
+	var flags []string
+	for _, f := range []string{"-Duser.language=en", "-Duser.country=US"} {
+		property, _, _ := strings.Cut(f, "=")
+		if !slices.ContainsFunc(owner, func(o string) bool { return strings.HasPrefix(o, property+"=") }) {
+			flags = append(flags, f)
+		}
+	}
+	return flags
 }
 
 // FindJava returns the java executable to use for a game that needs version

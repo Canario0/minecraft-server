@@ -120,14 +120,40 @@ func TestJavaCommand(t *testing.T) {
 	home := t.TempDir()
 	bin := fakeJava(t, home, "99")
 	t.Setenv("JAVA_HOME", home)
+	t.Setenv("JDK_JAVA_OPTIONS", "")
+	t.Setenv("JAVA_TOOL_OPTIONS", "")
 	name, args, err := JavaCommand("/srv/minecraft", 99, "6G", "fabric-server-launch.jar")
-	want := strings.Fields("-Xms6G -Xmx6G -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -jar fabric-server-launch.jar nogui")
+	want := strings.Fields("-Xms6G -Xmx6G -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Duser.language=en -Duser.country=US -jar fabric-server-launch.jar nogui")
 	if err != nil || name != bin || !slices.Equal(args, want) {
 		t.Fatalf("got %q %q %v", name, args, err)
 	}
 	var missing *MissingJavaError
 	if _, _, err := JavaCommand("/srv/minecraft", 1000, "6G", "fabric-server-launch.jar"); !errors.As(err, &missing) || missing.Major != 1000 {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestJavaCommandLeavesTheOwnersLocale(t *testing.T) {
+	for _, tt := range []struct {
+		name, variable, value string
+		want                  []string
+	}{
+		{"language", "JDK_JAVA_OPTIONS", "-Duser.language=es", []string{"-Duser.country=US"}},
+		{"country", "JAVA_TOOL_OPTIONS", "-Xss1m -Duser.country=ES", []string{"-Duser.language=en"}},
+		{"both", "JDK_JAVA_OPTIONS", "-Duser.country=ES -Duser.language=es", nil},
+		{"a longer property", "JAVA_TOOL_OPTIONS", "-Duser.language.format=es -Duser.countryX=ES", []string{"-Duser.language=en", "-Duser.country=US"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			getenv := func(k string) string {
+				if k == tt.variable {
+					return tt.value
+				}
+				return ""
+			}
+			if got := localeFlags(getenv); !slices.Equal(got, tt.want) {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
