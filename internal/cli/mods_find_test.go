@@ -349,7 +349,67 @@ func TestModsVersionsGone(t *testing.T) {
 	b := finding("")
 	serve(t, place(t), b)
 	code, _, errOut := call("mods", "versions", "lithium")
-	if code != 1 || !strings.Contains(errOut, "versions") || len(b.calls) > 1 {
+	if code != 1 || !strings.Contains(errOut, "versions is not a command") || len(b.calls) > 1 {
 		t.Errorf("%d %q %v", code, errOut, b.calls)
+	}
+}
+
+func TestModsAddInstalledWithoutVersionChangesNothing(t *testing.T) {
+	b := finding("lithium.jar")
+	b.cards = func(api.ModQuery) api.ModCard {
+		c := lithiumCard("lithium.jar")
+		c.Versions[2].Installed, c.Versions[0].Installed = false, true // the beta is installed
+		return c
+	}
+	serve(t, place(t), b)
+	code, out, _ := call("mods", "add", "lithium", "--yes")
+	if code != 0 || len(b.planned) != 0 || len(b.modsApplying) != 0 || !strings.Contains(out, "Lithium is already there") {
+		t.Errorf("%d %q %+v", code, out, b.planned)
+	}
+}
+
+func TestModsAddChecksEverythingBeforeUploading(t *testing.T) {
+	b := finding("")
+	dir := t.TempDir()
+	var jars []string
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		jar := filepath.Join(dir, n+".jar")
+		must(t, os.WriteFile(jar, []byte("jar"), 0o600))
+		jars = append(jars, jar)
+	}
+	serve(t, place(t), b)
+	if code, _, errOut := call(append([]string{"mods", "add", "--yes"}, jars...)...); code != 1 || len(b.uploaded) != 0 || !strings.Contains(errOut, "at most 4 jars") {
+		t.Errorf("five: %d %q %v", code, errOut, b.uploaded)
+	}
+	if code, _, _ := call("mods", "add", jars[0], "litium", "--yes"); code != 1 || len(b.uploaded) != 0 || len(b.planned) != 0 {
+		t.Errorf("typo: %d %v", code, b.uploaded)
+	}
+}
+
+func TestModsShowJSONNotFound(t *testing.T) {
+	serve(t, place(t), finding(""))
+	if code, _, errOut := call("mods", "show", "litium", "--json"); code != 1 || errOut == "" {
+		t.Errorf("%d %q", code, errOut)
+	}
+}
+
+func TestModsShowWithoutAuthor(t *testing.T) {
+	b := finding("")
+	b.cards = func(api.ModQuery) api.ModCard {
+		c := lithiumCard("")
+		c.Author = ""
+		return c
+	}
+	serve(t, place(t), b)
+	if _, out, _ := call("mods", "show", "lithium"); strings.Contains(out, "by ,") || !strings.Contains(out, "  1.2M downloads") {
+		t.Errorf("%q", out)
+	}
+}
+
+func TestModsJarSuffixIsExact(t *testing.T) {
+	jar := filepath.Join(t.TempDir(), "Mod.JAR")
+	must(t, os.WriteFile(jar, []byte("jar"), 0o600))
+	if isJar(jar) {
+		t.Error("the client only sends .jar")
 	}
 }

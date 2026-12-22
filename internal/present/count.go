@@ -17,9 +17,9 @@ func Downloads(p *i18n.Printer, n int64) string {
 		if n < u.size {
 			continue
 		}
-		tenths := (n*10 + u.size/2) / u.size
+		tenths := n * 10 / u.size
 		if tenths >= 100 {
-			return strconv.FormatInt((tenths+5)/10, 10) + u.suffix
+			return strconv.FormatInt(tenths/10, 10) + u.suffix
 		}
 		return strconv.FormatInt(tenths/10, 10) + p.T("cli.decimal") + strconv.FormatInt(tenths%10, 10) + u.suffix
 	}

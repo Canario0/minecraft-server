@@ -27,7 +27,13 @@ const (
 func (a *app) mods() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use: "mods", Short: a.text.T("cli.mods"), Long: a.text.T("cli.mods_long"), Args: noArgs,
+		Use: "mods", Short: a.text.T("cli.mods"), Long: a.text.T("cli.mods_long"),
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fail("cli.unknown", args[0])
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.connect(cmd.Context())
 			if err != nil {

@@ -101,7 +101,7 @@ func (a *app) modsShow() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if asJSON {
+			if asJSON && (card.Project != "" || card.Own) {
 				return a.printJSON(card)
 			}
 			m, err := c.Mods(ctx)
@@ -130,7 +130,11 @@ func (a *app) showCard(card api.ModCard, name string, m api.Mods, unstable bool)
 		a.line("  " + a.declares(card, m.Loader))
 	} else {
 		a.line(card.Title + " (" + cmp.Or(card.Slug, card.Project) + ")")
-		a.line("  " + strings.TrimSpace(a.text.T("cli.mods_by", card.Author)+", "+a.text.T("cli.mods_downloads", present.Downloads(a.text, card.Downloads))))
+		facts := []string{a.text.T("cli.mods_downloads", present.Downloads(a.text, card.Downloads))}
+		if card.Author != "" {
+			facts = slices.Insert(facts, 0, a.text.T("cli.mods_by", card.Author))
+		}
+		a.line("  " + strings.Join(facts, ", "))
 		if card.Description != "" {
 			a.line("  " + card.Description)
 		}
@@ -144,7 +148,7 @@ func (a *app) showCard(card api.ModCard, name string, m api.Mods, unstable bool)
 	a.line("  " + a.text.T("cli.mods_versions_for", m.Game, m.Loader))
 	shown := 0
 	for _, v := range card.Versions {
-		if v.Beta && !unstable {
+		if v.Beta && !unstable && !v.Installed {
 			continue
 		}
 		line := "    " + v.Number
@@ -163,8 +167,7 @@ func (a *app) showCard(card api.ModCard, name string, m api.Mods, unstable bool)
 	return nil
 }
 
-// declares says the games that a jar that Modrinth does not know says it is for; a plugin's
-// api-version is that game or a later one.
+// declares says the games that a jar not on Modrinth is for; a plugin's are that one or later.
 func (a *app) declares(card api.ModCard, loader string) string {
 	switch {
 	case card.Declared == "":
@@ -205,39 +208,50 @@ func (a *app) modsAdd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var changes []state.ModChange
+			jars := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return !isJar(arg) })
+			if len(jars) > mods.MaxUploads {
+				return fail("cli.mods_many_jars", strconv.Itoa(mods.MaxUploads))
+			}
+			if version != "" && len(jars) > 0 {
+				return fail("cli.mods_version_jar")
+			}
+			// The names are all checked before any jar is sent.
+			changes := make([]*state.ModChange, len(args))
 			var wrong []i18n.Message
 			f.enable = map[string]string{}
-			for _, arg := range args {
-				var change *state.ModChange
+			for i, arg := range args {
 				if isJar(arg) {
-					if version != "" {
-						return fail("cli.mods_version_jar")
-					}
-					if change, err = a.upload(ctx, c, arg); err != nil {
-						return err
-					}
-				} else {
-					card, err := c.ModCard(ctx, api.ModQuery{Name: arg})
-					if err != nil {
-						return err
-					}
-					var why *i18n.Message
-					if change, why = a.addFrom(card, arg, version, unstable, m, f.enable); why != nil {
-						wrong = append(wrong, *why)
-					}
+					continue
 				}
-				if change != nil {
-					changes = append(changes, *change)
+				card, err := c.ModCard(ctx, api.ModQuery{Name: arg})
+				if err != nil {
+					return err
+				}
+				var why *i18n.Message
+				if changes[i], why = a.addFrom(card, arg, version, unstable, m, f.enable); why != nil {
+					wrong = append(wrong, *why)
 				}
 			}
 			if len(wrong) > 0 {
 				return &api.Error{Msgs: wrong}
 			}
-			if len(changes) == 0 {
+			for i, arg := range args {
+				if isJar(arg) {
+					if changes[i], err = a.upload(ctx, c, arg); err != nil {
+						return err
+					}
+				}
+			}
+			var all []state.ModChange
+			for _, change := range changes {
+				if change != nil {
+					all = append(all, *change)
+				}
+			}
+			if len(all) == 0 {
 				return nil
 			}
-			return a.applyMods(ctx, f, changes)
+			return a.applyMods(ctx, f, all)
 		},
 	}
 	f.flags(a, cmd)
@@ -249,7 +263,7 @@ func (a *app) modsAdd() *cobra.Command {
 // isJar is an argument that ends in .jar and is a file that is there.
 func isJar(arg string) bool {
 	info, err := os.Stat(arg)
-	return err == nil && info.Mode().IsRegular() && strings.HasSuffix(strings.ToLower(arg), ".jar")
+	return err == nil && info.Mode().IsRegular() && strings.HasSuffix(arg, ".jar")
 }
 
 // upload sends the jar at path and says what the service found of it, and the change that adds it.
@@ -274,19 +288,21 @@ func (a *app) upload(ctx context.Context, c *api.Client, path string) (*state.Mo
 	return &state.ModChange{Action: "add", File: up.File, SHA512: up.SHA512}, nil
 }
 
-// addFrom is the change that adds the mod of card, or why not. A mod that is there already is
-// said, and is no change. enable gets the file of a mod that is there, for the plan to say how
-// to enable it if it is disabled.
+// addFrom is the change that adds the mod of card, or why not; a mod that is there is no change.
 func (a *app) addFrom(card api.ModCard, name, want string, unstable bool, m api.Mods, enable map[string]string) (*state.ModChange, *i18n.Message) {
-	if why := a.unusable(card, name); why != nil {
-		return nil, why
-	}
-	v, why := chooseVersion(card, want, unstable)
-	if why != nil {
+	if why := a.notAMod(card, name); why != nil {
 		return nil, why
 	}
 	if card.File != "" {
 		enable[card.Project] = card.File
+	}
+	if want == "" && card.File != "" { // another version is only a change if it is asked for
+		a.sayThere(card, m)
+		return nil, nil
+	}
+	v, why := chooseVersion(card, want, unstable)
+	if why != nil {
+		return nil, why
 	}
 	if v.Installed {
 		a.sayThere(card, m)
@@ -295,8 +311,8 @@ func (a *app) addFrom(card api.ModCard, name, want string, unstable bool, m api.
 	return &state.ModChange{Action: "add", Project: card.Project, Version: v.ID}, nil
 }
 
-// unusable is why a card cannot be added or updated to a version: it is no mod of Modrinth.
-func (a *app) unusable(card api.ModCard, name string) *i18n.Message {
+// notAMod says, and gives, why a card cannot be added or updated to a version: it is no mod of Modrinth.
+func (a *app) notAMod(card api.ModCard, name string) *i18n.Message {
 	switch {
 	case card.Own:
 		return &i18n.Message{Key: "cli.mods_own_jar", Args: []string{name}}
@@ -380,10 +396,9 @@ func (a *app) modsUpdate() *cobra.Command {
 	return cmd
 }
 
-// updateTo is the change that takes the jar to version want of the mod of card, or why not; none
-// if it is that version already.
+// updateTo is the change that takes jar to version want of card, or why not; none if it is there.
 func (a *app) updateTo(card api.ModCard, jar api.Mod, want string, unstable bool, m api.Mods) (*state.ModChange, *i18n.Message) {
-	if why := a.unusable(card, jar.File); why != nil {
+	if why := a.notAMod(card, jar.File); why != nil {
 		return nil, why
 	}
 	v, why := chooseVersion(card, want, unstable)

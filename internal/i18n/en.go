@@ -1339,6 +1339,7 @@ var en = map[string]string{
 	"cli.mods_similar":          "Similar:",
 	"cli.mods_own_jar":          "%s is a jar of your own, it is not on Modrinth",
 	"cli.mods_version_jar":      "--version is for mods of Modrinth, not for a jar",
+	"cli.mods_many_jars":        "at most %s jars at a time",
 	"cli.mods_one_version":      "--version is for one mod at a time",
 	"cli.mods_already":          "%s is already there",
 	"cli.mods_already_off":      "%s is already there, disabled: enable it with mcsctl mods enable %s",
