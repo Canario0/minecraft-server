@@ -184,8 +184,8 @@ func (d *daemon) stuck(c state.Change) i18n.Message {
 }
 
 // changeWarnings say what to do with a change that is stuck, or unnoted, or that left Minecraft
-// stopped: with its culprits, or else with the reason of the loader.
-func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool) []i18n.Message {
+// stopped: with blamed, the culprits of the last start, or else with the reason of the loader.
+func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool, blamed []state.Blamed) []i18n.Message {
 	if c := d.changeNow(saved); c != nil && c.Phase == changeStuck {
 		if c.Kind == opMods {
 			return []i18n.Message{d.stuckMods(*c)}
@@ -194,11 +194,11 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 	}
 	if f := saved.ModsFailed; f != nil && f.Down && (phase == supervisor.Stopped || phase == supervisor.Failed) {
 		why := slices.DeleteFunc(slices.Clone(d.failureReason(*f)), func(m i18n.Message) bool { return m.Key == "update.log_tail" }) // too long here
-		if len(f.Blamed) == 0 {
+		if len(blamed) == 0 {
 			return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(why...)}}}
 		}
-		named := make([]i18n.Message, len(f.Blamed))
-		for i, b := range f.Blamed {
+		named := make([]i18n.Message, len(blamed))
+		for i, b := range blamed {
 			named[i] = b.Message()
 		}
 		return []i18n.Message{{Key: "mods.blamed_failed", Args: []string{i18n.Embed(append(named, why[min(1, len(why)):]...)...)}}}

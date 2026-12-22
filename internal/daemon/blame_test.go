@@ -107,6 +107,32 @@ func TestStatusNamesTheCulpritOnce(t *testing.T) {
 	}
 }
 
+// A start by hand that fails again after a failed change is named in the same one warning,
+// with what its own log blames.
+func TestStatusNamesTheLatestCulpritOnce(t *testing.T) {
+	t.Parallel()
+	m, r := failingMods(t, "incompatible-mod", true)
+	m.addMods(map[string][]byte{"foo.jar": fooJar})
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "mods.blamed_failed", "mods.backup_made")
+	must(t, r.d.state.Update(func(s *state.State) { s.ModsFailed.Blamed[0].Name = "older" }))
+	if err := r.Start(t.Context()); err == nil {
+		t.Fatal("it started")
+	}
+	eventually(t, "the note of the start", func() bool {
+		b := r.d.lastBlamed.Load()
+		return b != nil && b.note.Key == "mods.blamed_start"
+	})
+	st, en := r.status(), i18n.New("en")
+	said := en.M(st.BlamedNote)
+	for _, w := range st.Warnings {
+		said += "\n" + en.M(w)
+	}
+	if !hasWarning(st, "mods.blamed_failed") || st.BlamedNote.Key != "" || strings.Count(said, "foo needs fabric-api") != 1 || strings.Contains(said, "older") {
+		t.Errorf("status:\n%s", said)
+	}
+}
+
 // A text that is not there is left out, and the format still has its arguments.
 func TestBlamedText(t *testing.T) {
 	got := i18n.New("en").M(i18n.Message{Key: "mods.blamed", Args: []string{blamedText([]state.Blamed{
