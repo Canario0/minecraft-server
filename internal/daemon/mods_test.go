@@ -88,7 +88,7 @@ func TestModsAreListed(t *testing.T) {
 	s.Fail(500) // from here on nothing is asked
 	hits := len(s.Hits())
 	l := r.listed()
-	if l.Loader != "fabric" || l.Game != "26.3" || l.Checked.IsZero() || l.Undo {
+	if l.Loader != "fabric" || l.Game != "26.3" || l.Checked.IsZero() {
 		t.Errorf("%s", jsonText(l))
 	}
 	for i := range l.Installed {
@@ -198,7 +198,7 @@ func TestKeepOffWithoutARestart(t *testing.T) {
 	if got := r.d.state.Get().Updates.ByChange; !slices.Equal(got, []string{"other.jar"}) {
 		t.Errorf("by change %q", got)
 	}
-	if len(ps) != 1 || ps[0].Step.Key != "mods.kept_off" || r.status().Phase != "stopped" || r.listed().Undo || !slices.Equal(m.mods(), files) || len(r.backups().Page.Items) != 0 {
+	if len(ps) != 1 || ps[0].Step.Key != "mods.kept_off" || r.status().Phase != "stopped" || !slices.Equal(m.mods(), files) || len(r.backups().Page.Items) != 0 {
 		t.Errorf("progress %s, files %q", steps(ps), m.mods())
 	}
 	r.mark(mods.ActionDisable, "off.jar.disabled")

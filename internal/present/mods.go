@@ -25,7 +25,7 @@ func Action(p *i18n.Printer, action string) string {
 // Change says a change asked for.
 func Change(p *i18n.Printer, c state.ModChange) string { return Action(p, c.Action) + " " + c.Name }
 
-// ModsPlanLines say what applying or undoing changes to mods would do, but for the jars that
+// ModsPlanLines say what applying changes to mods would do, but for the jars that
 // stay off and wait for another mod, and what it warns of.
 func ModsPlanLines(p *i18n.Printer, plan api.ModsPlan) (lines, warnings []string) {
 	for _, m := range plan.Updates {

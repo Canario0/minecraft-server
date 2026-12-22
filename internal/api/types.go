@@ -400,12 +400,10 @@ type ChangePlan struct {
 // Mods are the mods or plugins of the server. The folder is read each time; the rest is from
 // the last look for updates.
 type Mods struct {
-	Loader    string         `json:"loader"`
-	Game      string         `json:"game"`
-	Installed []Mod          `json:"installed"`
-	Cut       bool           `json:"cut,omitempty"`     // the folder has more jars than are looked at
-	Undo      bool           `json:"undo"`              // the last changes applied can be undone
-	NoUndo    []i18n.Message `json:"no_undo,omitempty"` // why they cannot, if not
+	Loader    string `json:"loader"`
+	Game      string `json:"game"`
+	Installed []Mod  `json:"installed"`
+	Cut       bool   `json:"cut,omitempty"` // the folder has more jars than are looked at
 	// LastFailure is why the last changes that were put in place had to be undone; nil once
 	// some stay.
 	LastFailure *state.Failure `json:"last_failure,omitempty"`
@@ -467,7 +465,6 @@ type ModsPlan struct {
 	Free      *FreeOffer        `json:"free,omitempty"`     // old backups whose removal makes room
 	NoBackup  BackupPlan        `json:"no_backup"`          // the problems and the offer without that backup
 	Unsaved   []SetAside        `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
-	Undoes    *ModsApplied      `json:"undoes,omitempty"`   // in a plan to undo: the changes that it takes back
 	Notes     []i18n.Message    `json:"notes,omitempty"`    // what to know before agreeing
 }
 
@@ -506,13 +503,6 @@ type GameSupport struct {
 	Version   string `json:"version"`
 	Beta      bool   `json:"beta,omitempty"`
 	Installed bool   `json:"installed,omitempty"` // it is the game of the server
-}
-
-// ModsApplied are changes to mods that were applied, by User at At, to the mods Names.
-type ModsApplied struct {
-	User  string    `json:"user"`
-	At    time.Time `json:"at"`
-	Names string    `json:"names,omitempty"`
 }
 
 // ModOn is a jar that a plan enables; NeededBy is empty if it was asked for.
@@ -627,7 +617,7 @@ type ModsPlanRequest struct {
 	Changes []state.ModChange `json:"changes"`
 }
 
-// ApplyModsRequest applies Changes, or undoes the last ones applied with none.
+// ApplyModsRequest applies Changes.
 type ApplyModsRequest struct {
 	ID      string            `json:"id,omitempty"` // of the operation, as StopOptions.ID
 	Plan    string            `json:"plan"`         // ModsPlan.ID of the one agreed to, as ApplyRequest.Plan but never empty

@@ -305,17 +305,6 @@ func (c *Client) ModVersions(ctx context.Context, file string) (v ModVersions, e
 	return v, err
 }
 
-// RevertPlan is what undoing the last changes to mods that were applied would do.
-func (c *Client) RevertPlan(ctx context.Context) (p ModsPlan, err error) {
-	err = c.mods(ctx, http.MethodGet, "/undo", nil, &p)
-	return p, err
-}
-
-// RevertMods is as ApplyMods, with a plan of RevertPlan.
-func (c *Client) RevertMods(ctx context.Context, r ApplyModsRequest, on func(Progress)) error {
-	return knownError(oldService(c.progress(ctx, "/v1/mods/undo", r, on)))
-}
-
 // mods is call for the routes of mods.
 func (c *Client) mods(ctx context.Context, method, path string, in, out any) error {
 	return oldService(c.call(ctx, method, "/v1/mods"+path, in, out))

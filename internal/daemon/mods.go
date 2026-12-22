@@ -50,10 +50,9 @@ func (d *daemon) Mods() (api.Mods, error) {
 		failure = &f.Failure
 		failure.Reason, failure.Blamed = d.failureReason(*f), offered(slices.Clone(failure.Blamed), jars)
 	}
-	noUndo := d.whyNoRevert(st, l.AddonsDir(), jars)
 	return api.Mods{
 		LastFailure: failure, Loader: m.Loader, Game: m.GameVersion, Installed: installedMods(jars, st.Updates), Cut: cut,
-		Checked: st.Updates.Checked, SomeChecked: st.Updates.Checked.IsZero() && st.Updates.Found != nil, Undo: noUndo == nil, NoUndo: api.Messages(noUndo),
+		Checked: st.Updates.Checked, SomeChecked: st.Updates.Checked.IsZero() && st.Updates.Found != nil,
 	}, nil
 }
 

@@ -267,11 +267,6 @@ func (s *modsScreen) buttons(m *model) []tabButton {
 	if offered := s.blamed(m, false); len(offered) > 0 {
 		all = append(all, tabButton{m.blamedLabel(offered), func(m *model) tea.Cmd { s.turnOff(offered); return nil }})
 	}
-	if s.list.Undo && free {
-		all = append(all, tabButton{m.p.T("tui.mods.undo"), func(m *model) tea.Cmd {
-			return m.plan(&planning{mods: &modsAsk{undo: true}})
-		}})
-	}
 	return all
 }
 
@@ -498,11 +493,11 @@ func (s *modsScreen) anyButtons(m *model) []tabButton {
 	if offered := s.blamed(m, true); len(offered) > 0 {
 		all = append(all, tabButton{label: m.blamedLabel(offered)})
 	}
-	return append(all, tabButton{label: m.p.T("tui.mods.undo")})
+	return all
 }
 
-// above is why something could not be done, the last failure with the mods it blames, when
-// the updates were looked for and why the last changes cannot be undone.
+// above is why something could not be done, the last failure with the mods it blames, and when
+// the updates were looked for.
 func (s *modsScreen) above(m *model, w int) (b block) {
 	red, yellow := m.look.red.Render("✗"), m.look.yellow.Render("!")
 	if s.why != "" {
@@ -674,7 +669,7 @@ func (s *modsScreen) marked(m *model, w int) string {
 	return fit(m.look.yellow.Render(m.plural("tui.mods.marked", len(s.changes)))+" "+strings.Join(all, " · "), w)
 }
 
-// idle is when the updates were looked for, and why the last changes cannot be undone.
+// idle is when the updates were looked for.
 func (s *modsScreen) idle(m *model) []para {
 	l, dim := s.list, m.look.dim.Render
 	look := m.p.T("tui.updates.never")
@@ -684,11 +679,7 @@ func (s *modsScreen) idle(m *model) []para {
 	case l.SomeChecked:
 		look = m.p.T("tui.mods.some_checked")
 	}
-	text := []para{{text: look, style: dim}}
-	for _, why := range l.NoUndo {
-		text = append(text, para{text: sentence(plain(m.p.M(why))), style: dim})
-	}
-	return text
+	return []para{{text: look, style: dim}}
 }
 
 // modsPlanText is what a plan of changes to mods would do, and what it warns of: "may" where
@@ -939,27 +930,18 @@ func (u unapplied) sheet(m *model) sheet {
 	}}
 }
 
-// modsAsk is the changes to apply, or the undo of the last ones, as they are asked for.
+// modsAsk is the changes to apply, as they are asked for.
 type modsAsk struct {
 	changes []state.ModChange
-	undo    bool
 	first   *bool // the backup chosen, once it has been
 }
 
 // again is the same, with the backup to be chosen again.
-func (a *modsAsk) again() *modsAsk { return &modsAsk{changes: a.changes, undo: a.undo} }
+func (a *modsAsk) again() *modsAsk { return &modsAsk{changes: a.changes} }
 
-func (a *modsAsk) title(m *model) string {
-	if a.undo {
-		return m.p.T("tui.mods.undo_title")
-	}
-	return m.p.T("tui.mods.apply_title")
-}
+func (a *modsAsk) title(m *model) string { return m.p.T("tui.mods.apply_title") }
 
 func (a *modsAsk) ask(ctx context.Context, b Backend) (api.ModsPlan, error) {
-	if a.undo {
-		return b.RevertPlan(ctx)
-	}
 	return b.ModsPlan(ctx, a.changes)
 }
 
@@ -1000,13 +982,6 @@ func (d *modsDialog) sheet(m *model) sheet {
 	if d.changed {
 		s.text = append(s.text, para{mark: m.look.yellow.Render("!"), text: sentence(m.p.T("update.plan_changed"))})
 	}
-	if u := plan.Undoes; u != nil {
-		text := m.p.T("cli.mods_undoes_some", plain(u.User), m.whenAt(u.At))
-		if u.Names != "" {
-			text = m.p.T("cli.mods_undoes", plain(u.User), m.whenAt(u.At), bounded(u.Names))
-		}
-		s.text = append(s.text, para{text: text})
-	}
 	lines, warnings := m.modsPlanText(plan)
 	s.text = append(append(s.text, lines...), warnings...)
 	room := plan.NoBackup
@@ -1029,23 +1004,15 @@ func (d *modsDialog) sheet(m *model) sheet {
 	s.text = append(s.text, spared(who)...)
 	s.text = append(s.text, box, para{})
 	s.id = strings.Join([]string{"mods", plan.ID, known}, "\x00")
-	yes := m.p.T("tui.update.yes")
-	if d.ask.undo {
-		yes = m.p.T("tui.mods.undo_yes")
-	}
-	s.buttons = []button{cancel, {label: yes, danger: true, press: func(m *model) tea.Cmd { return m.applyMods(d.ask, plan.ID, d.first) }}}
+	s.buttons = []button{cancel, {label: m.p.T("tui.update.yes"), danger: true, press: func(m *model) tea.Cmd { return m.applyMods(d.ask, plan.ID, d.first) }}}
 	return s
 }
 
-// applyMods applies the changes, or undoes the last ones, as plan said, and follows it.
+// applyMods applies the changes as plan said, and follows it.
 func (m *model) applyMods(ask *modsAsk, plan string, first bool) tea.Cmd {
 	run, b := &opRun{kind: "mods", id: api.NewID(), mods: ask}, m.b
 	req := api.ApplyModsRequest{ID: run.id, Plan: plan, Changes: ask.changes, Backup: &first}
-	apply := b.ApplyMods
-	if ask.undo {
-		apply = b.RevertMods
-	}
-	return m.runOp(run, func(ctx context.Context) error { return apply(ctx, req, run.on) })
+	return m.runOp(run, func(ctx context.Context) error { return b.ApplyMods(ctx, req, run.on) })
 }
 
 // modsBrief is how many mods are on and off, and the changes not applied, for the summary.

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -19,13 +20,12 @@ import (
 type modsFake struct {
 	list     api.Mods
 	plan     func(changes []state.ModChange) api.ModsPlan // nil plans each change as asked
-	undo     api.ModsPlan
 	checks   map[string]api.ModCheck
 	versions map[string]api.ModVersions
 	progress []api.Progress // what an apply says before it waits for waits["mods apply"]
 
-	plans             [][]state.ModChange
-	applied, reverted []api.ApplyModsRequest
+	plans   [][]state.ModChange
+	applied []api.ApplyModsRequest
 }
 
 func (s *service) modsOf() *modsFake {
@@ -43,7 +43,7 @@ func (s *service) seenMods() modsFake {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := *s.modsOf()
-	f.plans, f.applied, f.reverted = slices.Clone(f.plans), slices.Clone(f.applied), slices.Clone(f.reverted)
+	f.plans, f.applied = slices.Clone(f.plans), slices.Clone(f.applied)
 	return f
 }
 
@@ -102,20 +102,6 @@ func (s *service) ApplyMods(ctx context.Context, r api.ApplyModsRequest, on func
 		on(p)
 	}
 	return s.do(ctx, "mods apply")
-}
-
-func (s *service) RevertPlan(ctx context.Context) (api.ModsPlan, error) {
-	if err := s.do(ctx, "mods undo plan"); err != nil {
-		return api.ModsPlan{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.modsOf().undo, nil
-}
-
-func (s *service) RevertMods(ctx context.Context, r api.ApplyModsRequest, _ func(api.Progress)) error {
-	s.change(func() { f := s.modsOf(); f.reverted = append(f.reverted, r) })
-	return s.do(ctx, "mods undo")
 }
 
 func (s *service) CheckMod(ctx context.Context, file string) (api.ModCheck, error) {
@@ -384,31 +370,30 @@ func TestModsPlanRefused(t *testing.T) {
 	}
 }
 
-// Undo has its own plan, which says what it undoes; where it cannot be done, the tab says why.
-func TestModsUndo(t *testing.T) {
+// There is no Undo, even where a service of before says that there is one.
+func TestModsHasNoUndo(t *testing.T) {
 	t.Parallel()
-	s := modsService()
-	s.modsOf().list.Undo = true
-	s.modsOf().undo = api.ModsPlan{ID: "undo", Undoes: &api.ModsApplied{User: "ana", At: time.Now().Add(-time.Hour), Names: "Lithium"},
-		Enabled: []api.ModOn{{File: "lithium-0.21.2.jar", Name: "Lithium"}}, Notes: []i18n.Message{msg("mods.revert_keeps")},
-		Stale: []api.StaleChange{{ModChange: state.ModChange{Action: "enable", Name: "Iris"}, Why: "gone"}}}
-	r := inMods(t, s, "en", 80, 24)
-	r.keys("tab")
-	r.focused("Undo…")
-	r.keys("enter")
-	r.opened("Undo the last changes to mods", "Undoes the changes to mods of ana", "enabled: Lithium", "Only the mod files go back", "Cannot be done: enable Iris")
-	r.press("Undo")
-	r.until("the request", func() bool { return len(s.seenMods().reverted) == 1 })
-	if got := s.seenMods().reverted[0]; got.Plan != "undo" || got.Changes != nil {
-		t.Errorf("undone %+v", got)
-	}
-
-	no := modsService()
-	no.modsOf().list.NoUndo = []i18n.Message{msg("mods.no_undo_restore")}
-	r = inMods(t, no, "en", 80, 24)
-	r.shows("The last changes to mods cannot be undone after the restore of a backup")
-	if r.says("Undo…") {
-		t.Errorf("it offers to undo\n%s", r.text())
+	for lang, undo := range map[string]string{"en": "Undo…", "es": "Deshacer…"} {
+		s := modsService()
+		must(t, json.Unmarshal([]byte(`{"undo":true}`), &s.modsOf().list))
+		s.modsOf().progress = []api.Progress{{Step: msg("mods.done")}}
+		r := inMods(t, s, lang, 80, 24)
+		r.keys("space", "tab", "enter")
+		sheet := func() []button {
+			if r.m.popup == nil {
+				return nil
+			}
+			return r.m.popup.dialog.sheet(r.m).buttons
+		}
+		r.until("the plan", func() bool { return len(sheet()) > 1 })
+		r.press(sheet()[len(sheet())-1].label)
+		r.until("the request", func() bool { return len(s.seenMods().applied) == 1 })
+		r.opened(r.m.p.T("mods.done"))
+		r.keys("enter")
+		r.shows(r.m.p.T("tui.mods.nothing_marked"))
+		if r.says(undo) {
+			t.Errorf("%s: it offers to undo\n%s", lang, r.text())
+		}
 	}
 }
 
@@ -492,7 +477,6 @@ func TestModsFit(t *testing.T) {
 	}
 	list.LastFailure = &state.Failure{At: time.Now(), Reason: []i18n.Message{msg("mods.put_back")},
 		Blamed: []state.Blamed{{File: "sodium-extra.jar", Name: "Sodium Extra", Reason: "missing", Other: "Sodium", Offer: true}}}
-	list.Undo = true
 	s.modsOf().list = list
 	s.modsOf().plan = func(changes []state.ModChange) api.ModsPlan {
 		p := asAsked(changes)
@@ -553,7 +537,6 @@ func TestModsMouse(t *testing.T) {
 func TestModsMarkKeepsTheTable(t *testing.T) {
 	t.Parallel()
 	s := modsService()
-	s.modsOf().list.Undo = true
 	s.modsOf().list.LastFailure = &state.Failure{At: time.Now().Add(-time.Minute), Reason: []i18n.Message{msg("mods.put_back")},
 		Blamed: []state.Blamed{{File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra", Reason: "missing", Other: "Sodium", Offer: true}}}
 	for _, w := range []int{80, 40} {

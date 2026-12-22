@@ -60,8 +60,7 @@ func (d *daemon) finishChange() {
 	}
 }
 
-// sweepChanges removes the work of changes that ended, but the way back of the last one to
-// mods.
+// sweepChanges removes the work of changes that ended.
 func (d *daemon) sweepChanges() {
 	st := d.state.Get()
 	left, err := filepath.Glob(filepath.Join(d.restoreWork(), "change-*"))
@@ -69,7 +68,7 @@ func (d *daemon) sweepChanges() {
 		return
 	}
 	for _, dir := range left {
-		if st.Change != nil && dir == d.changeWork(st.Change.ID) || st.ModsBefore != nil && dir == d.changeWork(st.ModsBefore.ID) {
+		if st.Change != nil && dir == d.changeWork(st.Change.ID) {
 			continue
 		}
 		d.remove(dir)

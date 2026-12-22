@@ -175,23 +175,6 @@ func namesOf(changes []state.ModChange) string {
 	return strings.Join(names, ", ")
 }
 
-// modsApplied notes in s that its change to mods is in place: it is the one that can be
-// undone, unless it undid others. former is the ID of the one that could be.
-func modsApplied(s *state.State) (former string) {
-	c := s.Change
-	if s.ModsBefore != nil && s.ModsBefore.ID != c.ID {
-		former = s.ModsBefore.ID
-	}
-	s.ModsFailed = nil
-	if c.Reverts != "" {
-		s.ModsBefore, s.NoUndo = nil, opRevert
-		return former
-	}
-	s.NoUndo = ""
-	s.ModsBefore = &state.ModsBefore{ID: c.ID, User: c.User, At: c.At, Names: i18n.Clip(namesOf(c.Applied), maxDetail), Moves: slices.Clone(c.Moves)}
-	return former
-}
-
 // missing reports whether path is not there.
 func missing(path string) bool {
 	_, err := os.Lstat(path)

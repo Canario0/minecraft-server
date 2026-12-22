@@ -97,7 +97,6 @@ func TestApplyMods(t *testing.T) {
 	r := m.stoppedServer()
 	allMarked(t, m, r)
 	r.byChange("own.jar", "extra.jar", "other.jar")
-	before := m.modsView()
 	ps, err := r.applyMods(api.ApplyModsRequest{})
 	must(t, err)
 	if last := ps[len(ps)-1].Step; last.Key != "mods.done" {
@@ -116,29 +115,8 @@ func TestApplyMods(t *testing.T) {
 	if got := st.Updates.ByChange; !slices.Equal(got, []string{"other.jar"}) {
 		t.Errorf("by change %q", got)
 	}
-	if st.ModsBefore == nil || len(m.works()) != 1 || filepath.Base(m.works()[0]) != "change-"+st.ModsBefore.ID {
-		t.Fatalf("way back %+v, %q", st.ModsBefore, m.works())
-	}
-	old := view(t, filepath.Join(m.works()[0], "old", "mods"))
-	for _, name := range []string{"gone.jar", "lithium.jar", "easyauth.jar"} {
-		if old[name] != before[name] {
-			t.Errorf("%s is not the one of before", name)
-		}
-	}
-
-	// The next ones take the place of the way back.
-	first := st.ModsBefore.ID
-	r.mark(mods.ActionEnable, "own.jar.disabled")
-	_, err = r.applyMods(api.ApplyModsRequest{})
-	must(t, err)
-	if b := m.state().Get().ModsBefore; b == nil || b.ID == first || len(m.works()) != 1 {
-		t.Errorf("way back %+v, %q", b, m.works())
-	}
-	r.shutdown()
-	r = m.boot()
-	r.until("running")
-	if len(m.works()) != 1 {
-		t.Errorf("the next service left %q", m.works())
+	if w := m.works(); len(w) != 0 {
+		t.Errorf("work left after the change: %q", w)
 	}
 }
 
@@ -254,7 +232,7 @@ func TestApplyModsCutAtEachPhase(t *testing.T) {
 					return
 				}
 				sameView(t, m.modsView(), before)
-				if st.ModsBefore != nil || len(st.Updates.Failed) != 0 || len(m.works()) != 0 {
+				if len(st.Updates.Failed) != 0 || len(m.works()) != 0 {
 					t.Errorf("state %s, %q", jsonText(st), m.works())
 				}
 				if touched := i >= 2; touched != (st.ModsFailed != nil) {
@@ -828,8 +806,8 @@ func TestStuckWithoutAJournal(t *testing.T) {
 	must(t, r.Start(t.Context()))
 }
 
-// The way back and the list go with the server.
-func TestDeleteForgetsTheWayBack(t *testing.T) {
+// The last failure goes with the server, and no work is left.
+func TestDeleteForgetsTheFailure(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withUpdates(t, lithium1)
 	r.mark(mods.ActionDisable, "own.jar")
@@ -839,8 +817,8 @@ func TestDeleteForgetsTheWayBack(t *testing.T) {
 	must(t, r.Stop(t.Context(), api.StopOptions{}))
 	_, err = r.d.deleted(state.Deletion{Aside: filepath.Join(t.TempDir(), "none")})
 	must(t, err)
-	if st := m.state().Get(); st.ModsBefore != nil || st.ModsFailed != nil {
-		t.Errorf("state %s", jsonText(st))
+	if st := m.state().Get(); st.ModsFailed != nil || len(m.works()) != 0 {
+		t.Errorf("state %s, %q", jsonText(st), m.works())
 	}
 }
 

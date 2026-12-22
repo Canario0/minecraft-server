@@ -28,7 +28,6 @@ func modding() *fakeBackend {
 			{File: "sodium-b.jar.disabled", SHA512: "s2", Name: "Sodium", ID: "sodium", Version: "2", Project: "AANobbMI", Copy: true, Disabled: true},
 			{File: "new.jar", SHA512: "n1", Name: "Fresh", ID: "fresh", Version: "3", ByChange: true, Disabled: true},
 		},
-		NoUndo: []i18n.Message{msg("mods.no_undo_update")},
 	}}
 }
 
@@ -78,9 +77,6 @@ func TestModsList(t *testing.T) {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in\n%s", w, out)
 		}
-	}
-	if strings.Contains(out, "undo") {
-		t.Errorf("the undo is only in the panel: %q", out)
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if len([]rune(line)) > 80 {

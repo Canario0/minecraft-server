@@ -53,9 +53,6 @@ type State struct {
 	Change          *Change   `json:"change,omitempty"` // of the game, loader or mods, in progress
 
 	ModsFailed *ModsFailure `json:"mods_failed,omitempty"` // since the last changes to mods that went well
-	ModsBefore *ModsBefore  `json:"mods_before,omitempty"`
-	// NoUndo is the operation that ended ModsBefore, to say why there is nothing to undo.
-	NoUndo string `json:"no_undo,omitempty"`
 	// Took is how long the last operation of each kind that went well took, by its name.
 	Took map[string]time.Duration `json:"took,omitempty"`
 }
@@ -249,11 +246,6 @@ func (s State) clone() State {
 		f := *s.ModsFailed
 		f.Failure = *f.Failure.clone()
 		s.ModsFailed = &f
-	}
-	if s.ModsBefore != nil {
-		b := *s.ModsBefore
-		b.Moves = slices.Clone(b.Moves)
-		s.ModsBefore = &b
 	}
 	return s
 }

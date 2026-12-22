@@ -291,12 +291,6 @@ func (b *fakeBackend) ApplyMods(_ context.Context, _ string, r api.ApplyModsRequ
 	}
 	return b.do("apply mods")
 }
-func (b *fakeBackend) RevertPlan(context.Context) (api.ModsPlan, error) {
-	return api.ModsPlan{}, b.do("undo plan")
-}
-func (b *fakeBackend) RevertMods(context.Context, string, api.ApplyModsRequest, func(api.Progress)) error {
-	return b.do("undo mods")
-}
 func (b *fakeBackend) CheckMod(_ context.Context, _, file string) (api.ModCheck, error) {
 	return b.modChecks[file], b.do("check mod " + file)
 }

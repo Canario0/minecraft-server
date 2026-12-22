@@ -234,7 +234,6 @@ type daemon struct {
 	lowEstimate atomic.Pointer[string]
 
 	addonsRead mods.Folder // the jars of mods or plugins, as the list of them shows them
-	keptRead   mods.Folder // the jars kept to undo the last changes to mods
 	// said is what the new jars that applies downloaded say, by SHA-512, for the next plans.
 	said atomic.Pointer[map[string]mods.Meta]
 	// owed is a change to mods that is stuck and could not even be noted so.

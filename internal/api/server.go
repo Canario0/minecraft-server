@@ -117,10 +117,6 @@ type Backend interface {
 	// it with what the last look for updates found. ModVersions saves nothing.
 	CheckMod(ctx context.Context, user, file string) (ModCheck, error)
 	ModVersions(ctx context.Context, file string) (ModVersions, error)
-	// RevertPlan and RevertMods are as ModsPlan and ApplyMods, to undo the last changes to
-	// mods that were applied.
-	RevertPlan(ctx context.Context) (ModsPlan, error)
-	RevertMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error
 	// Updates is what the last look found, without looking again.
 	Updates() (Updates, error)
 	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
@@ -253,7 +249,6 @@ var routes = map[string]route{
 	"/v1/mods":          {"GET": (*handler).mods},
 	"/v1/mods/plan":     {"POST": (*handler).modsPlan},
 	"/v1/mods/apply":    {"POST": (*handler).applyMods},
-	"/v1/mods/undo":     {"GET": (*handler).revertPlan, "POST": (*handler).revertMods},
 	"/v1/mods/check":    {"POST": (*handler).checkMod},
 	"/v1/mods/versions": {"GET": (*handler).modVersions},
 
@@ -712,20 +707,6 @@ func (h *handler) modsPlan(w *response, r *request) error {
 }
 
 func (h *handler) applyMods(w *response, r *request) error {
-	return h.modsChange(w, r, h.b.ApplyMods)
-}
-
-func (h *handler) revertPlan(w *response, r *request) error {
-	p, err := h.b.RevertPlan(r.Context())
-	return jsonOf(w, p, err)
-}
-
-func (h *handler) revertMods(w *response, r *request) error {
-	return h.modsChange(w, r, h.b.RevertMods)
-}
-
-// modsChange checks the request of do, which applies or undoes changes to mods.
-func (h *handler) modsChange(w *response, r *request, do func(context.Context, string, ApplyModsRequest, func(Progress)) error) error {
 	req, err := decoded[ApplyModsRequest](r)
 	if err != nil {
 		return err
@@ -736,7 +717,7 @@ func (h *handler) modsChange(w *response, r *request, do func(context.Context, s
 	if req.Plan == "" {
 		return Fail(http.StatusBadRequest, "api.bad_request", "plan")
 	}
-	return progress(w, func(send func(Progress)) error { return do(r.Context(), r.user, req, send) })
+	return progress(w, func(send func(Progress)) error { return h.b.ApplyMods(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) updates(w *response, r *request) error {

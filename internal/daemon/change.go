@@ -54,7 +54,6 @@ type changeJob struct {
 	applied  []state.ModChange
 	kept     map[string]mods.Meta    // by SHA-512: the new jars downloaded already, as sameMods sees them
 	same     func(news string) error // api.ErrPlanChanged if the plan would now be another, with the new jars in news
-	undoes   *state.ModsBefore       // the changes that it takes back, in place of applied
 }
 
 // news is the folder of the new jars, given the work folder of the change.
@@ -466,9 +465,6 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		moves = d.marked(d.moves(job, work))
 		c.Moves, c.Applied, c.Ran = moves, job.applied, running
 		c.ByChange = ownersOff(st.Updates.ByChange, job)
-		if b := job.undoes; b != nil { // what it turns on or off is its owner's doing
-			c.Reverts, c.ByChange = b.ID, turnedOff(st.Updates.ByChange, basesIn(job.addons, moves))
-		}
 	} else {
 		job.mods = d.present(job.addons, job.mods)
 		c.Combination = combination(job.to, job.build, job.mods.Updates, job.staying) // what is really tried
@@ -524,17 +520,13 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 }
 
 func changeDone(job changeJob, backup string) i18n.Message {
-	done := "done"
-	if job.undoes != nil {
-		done = "reverted"
-	}
 	switch {
 	case job.kind != opMods:
 		return i18n.Message{Key: "update.done", Args: []string{backup}}
 	case backup == "":
-		return i18n.Message{Key: "mods." + done}
+		return i18n.Message{Key: "mods.done"}
 	}
-	return i18n.Message{Key: "mods.backed_up." + done, Args: []string{backup}}
+	return i18n.Message{Key: "mods.backed_up.done", Args: []string{backup}}
 }
 
 // confirmChange notes that c started, in the history too: it is never undone from then
@@ -545,10 +537,6 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 	if c.Kind == opMods {
 		e.Detail = i18n.Clip(namesOf(c.Applied), maxDetail)
 	}
-	if b := d.state.Get().ModsBefore; c.Reverts != "" && b != nil {
-		e.Action, e.Detail = opRevert, b.Names
-	}
-	var former string // the work of the way back that this one ends
 	var took time.Duration
 	if op != nil {
 		took = d.ops.took(op)
@@ -559,15 +547,7 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		}
 		s.Change.Phase = c.Phase // the rest as it is now: c may be from before something else was noted
 		s.Updates.ByChange = slices.Clone(s.Change.ByChange)
-		if c.Kind == opMods {
-			former = modsApplied(s)
-		} else {
-			// The last failure of mods was of jars that are not there any more.
-			s.ModsFailed = nil
-			if s.ModsBefore != nil { // the jars of before are of another version
-				former, s.ModsBefore, s.NoUndo = s.ModsBefore.ID, nil, c.Kind
-			}
-		}
+		s.ModsFailed = nil
 		s.Record(e)
 		if op != nil {
 			timed(s, op, took)
@@ -577,10 +557,9 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		return cannotUse(statePath(d.p), err)
 	}
 	d.logEvent(c.User, e.Action, e.Detail) // once it is saved, as it may be tried again
-	if former != "" {
-		d.remove(d.changeWork(former))
-	}
-	if c.Reverts != "" { // it is not undone
+
+	// A change to mods is never undone from here on, so the jars of before go.
+	if c.Kind == opMods {
 		d.remove(d.changeWork(c.ID))
 	}
 	return nil
@@ -751,9 +730,6 @@ func withoutOrphans(updates []mods.Update) []mods.Update {
 // as .disabled; with a new release, the same for the launcher and, if the game changes, its jar.
 func (d *daemon) moves(job changeJob, work string) (moves []state.Move) {
 	work = strings.TrimPrefix(work, filepath.Clean(d.p.ServerDir)+string(filepath.Separator))
-	if job.undoes != nil {
-		return revertMoves(job.undoes.Moves, job.addons, work)
-	}
 	hashes := map[string]string{}
 	for _, j := range job.jars {
 		hashes[filepath.Join(job.addons, j.File)] = j.SHA512
@@ -943,9 +919,7 @@ func (d *daemon) settleChange() {
 		d.log.Printf("the change is in place, but Minecraft did not save after it: %s", english(err))
 		return
 	}
-	if c.Kind != opMods { // what that set aside is the way back
-		d.remove(d.changeWork(c.ID))
-	}
+	d.remove(d.changeWork(c.ID))
 	if err := d.state.Update(func(s *state.State) { s.Change = nil }); err != nil {
 		d.log.Printf("cannot note the end of the change: %v", err)
 		return

@@ -70,8 +70,6 @@ type Backend interface {
 	Mods(context.Context) (api.Mods, error)
 	ModsPlan(context.Context, []state.ModChange) (api.ModsPlan, error)
 	ApplyMods(context.Context, api.ApplyModsRequest, func(api.Progress)) error // likewise
-	RevertPlan(context.Context) (api.ModsPlan, error)
-	RevertMods(context.Context, api.ApplyModsRequest, func(api.Progress)) error // likewise
 	CheckMod(ctx context.Context, file string) (api.ModCheck, error)
 	ModVersions(ctx context.Context, file string) (api.ModVersions, error)
 }

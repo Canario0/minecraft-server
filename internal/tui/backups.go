@@ -671,7 +671,7 @@ var runWords = map[string]struct{ making, failed, cancelled string }{
 }
 
 func (r *opRun) on(p api.Progress) {
-	if strings.HasSuffix(p.Step.Key, ".done") || strings.HasSuffix(p.Step.Key, ".reverted") || p.Step.Key == "mods.kept_off" {
+	if strings.HasSuffix(p.Step.Key, ".done") || p.Step.Key == "mods.kept_off" {
 		r.made = p.Step
 	}
 	if p.Warning.Key != "" {
