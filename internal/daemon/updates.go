@@ -193,7 +193,7 @@ func knownMods(in mods.Input) map[string]state.KnownMod {
 			continue
 		}
 		v := in.Installed[j.SHA512]
-		k := state.KnownMod{Project: v.Project, Name: i18n.Clip(in.Names[v.Project], mods.MaxText), Number: i18n.Clip(v.Number, mods.MaxText)}
+		k := state.KnownMod{Project: v.Project, Name: i18n.Clip(in.Names[v.Project], mods.MaxText), Number: i18n.Clip(v.Number, mods.MaxText), Games: mods.GamesOf(v)}
 		for _, dep := range v.Deps {
 			if dep.Required && installed[dep.Project] {
 				k.Needs = append(k.Needs, dep.Project)

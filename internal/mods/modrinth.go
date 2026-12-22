@@ -17,6 +17,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/fetch"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 // API is the address of Modrinth's API.
@@ -380,6 +381,27 @@ func Supports(versions []Version, games []string) (out []Support, more bool) {
 		out = append(out, Support{Game: g, Number: best[g].Number, Beta: best[g].Type != "release"})
 	}
 	return out, more
+}
+
+// GamesOf are the release games of v whose numbers can be read, newest first; only the
+// newest state.MaxKnownGames.
+func GamesOf(v Version) []string {
+	type game struct {
+		name string
+		n    semver
+	}
+	var games []game
+	for _, g := range v.Games {
+		if n, ok := semverOf(g); ok && !n.test && shown(g) {
+			games = append(games, game{g, n})
+		}
+	}
+	slices.SortStableFunc(games, func(x, y game) int { return y.n.compare(x.n) })
+	var out []string
+	for _, g := range games[:min(len(games), state.MaxKnownGames)] {
+		out = append(out, g.name)
+	}
+	return out
 }
 
 // shown reports whether s, from Modrinth, can be shown as it is.

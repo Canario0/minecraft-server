@@ -373,7 +373,7 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 			Held:        &Failure{At: at},
 			Failed:      []string{"x"},
 			ByChange:    []string{"e.jar"},
-			Known:       map[string]KnownMod{"f0": {Project: "p", Name: "A", Number: "1", Needs: []string{"q"}}},
+			Known:       map[string]KnownMod{"f0": {Project: "p", Name: "A", Number: "1", Needs: []string{"q"}, Games: []string{"26.3"}}},
 		},
 		Change: &Change{
 			ID: "1", Kind: "upgrade", User: "ana", At: at, From: "1.21.10", To: "1.21.11",
@@ -411,7 +411,7 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 	for _, k := range []string{"updates", "checked", "found", "check_failed", "waits", "failed", "by_change", "game", "mods", "loader", "hotfix", "unchecked",
 		"file", "project", "name", "from", "to", "dependency", "reenable", "disabled", "version", "missing", "why", "needs", "cut",
 		"change", "id", "kind", "user", "at", "backup", "phase", "combination", "log", "inode", "mtime", "auto", "reason",
-		"known", "number", "action", "sha512",
+		"known", "number", "games", "action", "sha512",
 		"moves", "mark", "applied", "ran", "mods_failed", "down"} {
 		if !seen[k] {
 			t.Errorf("no key %q in %s", k, data)
@@ -433,7 +433,7 @@ func TestCloneCopiesUpdates(t *testing.T) {
 			Held:     &Failure{Reason: []i18n.Message{{Key: "k", Args: []string{"h"}}}},
 			Failed:   []string{"f"},
 			ByChange: []string{"b"},
-			Known:    map[string]KnownMod{"f0": {Name: "A", Needs: []string{"q"}}},
+			Known:    map[string]KnownMod{"f0": {Name: "A", Needs: []string{"q"}, Games: []string{"26.3"}}},
 		}
 		st.Change = &Change{ID: "1", Phase: "starting", Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}},
 			Moves: []Move{{From: "a.jar"}}, Applied: []ModChange{{File: "a.jar"}}}
@@ -454,6 +454,7 @@ func TestCloneCopiesUpdates(t *testing.T) {
 	got.Updates.Failed[0] = "x"
 	got.Updates.ByChange[0] = "x"
 	got.Updates.Known["f0"].Needs[0] = "x"
+	got.Updates.Known["f0"].Games[0] = "x"
 	got.Updates.Known["f1"] = KnownMod{}
 	got.Change.Reason[0].Args[0] = "x"
 	got.Change.Phase = "x"
@@ -497,6 +498,7 @@ func TestOldStateLoads(t *testing.T) {
   "last_automatic": "2026-12-16T11:00:00Z",
   "deletion": null,
   "pending": [{"action": "remove", "file": "a.jar", "user": "ana", "at": "2026-12-16T12:00:00Z"}],
+  "updates": {"known": {"f0": {"project": "p", "name": "A", "number": "1"}}},
   "change": {"id": "1", "kind": "mods", "phase": "confirmed", "moved": [{"file": "a.jar", "to_file": "b.jar"}]}
 }
 `
@@ -508,7 +510,8 @@ func TestOldStateLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := open(t, path).Get()
-	if !got.StoppedOnPurpose || got.Launched.Memory != "2G" || got.Change == nil || got.Change.ID != "1" || !reflect.DeepEqual(got.Updates, Updates{}) {
+	if !got.StoppedOnPurpose || got.Launched.Memory != "2G" || got.Change == nil || got.Change.ID != "1" ||
+		!reflect.DeepEqual(got.Updates, Updates{Known: map[string]KnownMod{"f0": {Project: "p", Name: "A", Number: "1"}}}) {
 		t.Errorf("%+v", got)
 	}
 }

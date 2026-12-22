@@ -30,7 +30,11 @@ type KnownMod struct {
 	Name    string   `json:"name,omitempty"`   // of the project
 	Number  string   `json:"number,omitempty"` // of the version
 	Needs   []string `json:"needs,omitempty"`  // the installed projects that it requires
+	Games   []string `json:"games,omitempty"`  // of the version, newest first
 }
+
+// MaxKnownGames is how many games are kept of a jar, the newest.
+const MaxKnownGames = 64
 
 // MaxChanges is how many changes to mods may be applied together.
 const MaxChanges = 100
@@ -170,7 +174,7 @@ func (u Updates) clone() Updates {
 	u.Failed, u.ByChange = slices.Clone(u.Failed), slices.Clone(u.ByChange)
 	u.Known = maps.Clone(u.Known)
 	for sha, k := range u.Known {
-		k.Needs = slices.Clone(k.Needs)
+		k.Needs, k.Games = slices.Clone(k.Needs), slices.Clone(k.Games)
 		u.Known[sha] = k
 	}
 	return u

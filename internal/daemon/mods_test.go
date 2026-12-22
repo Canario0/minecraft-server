@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"archive/zip"
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -99,11 +101,11 @@ func TestModsAreListed(t *testing.T) {
 	}
 	update := state.ModUpdate{File: "lithium.jar", Project: "gvQqBUqZ", Name: "Lithium", From: "0.14.0", To: "0.15.0"}
 	want := []api.Mod{
-		{File: "addon.jar", Name: "Addon", ID: "addon", Version: "1.0.0", Project: "aDd0nPrj", Needs: []api.ModRef{{Name: "EasyAuth", File: "easyauth.jar"}}},
+		{File: "addon.jar", Name: "Addon", ID: "addon", Version: "1.0.0", Project: "aDd0nPrj", Games: []string{"26.3"}, Needs: []api.ModRef{{Name: "EasyAuth", File: "easyauth.jar"}}},
 		{File: "broken.jar", Name: "broken.jar", Own: true, Unreadable: true},
-		{File: "easyauth.jar", Name: "EasyAuth", ID: "easyauth", Version: "1.0.0", Project: "aZj58GfX", NeededBy: []api.ModRef{{Name: "Addon", File: "addon.jar"}}},
+		{File: "easyauth.jar", Name: "EasyAuth", ID: "easyauth", Version: "1.0.0", Project: "aZj58GfX", Games: []string{"26.3"}, NeededBy: []api.ModRef{{Name: "Addon", File: "addon.jar"}}},
 		{File: "lithium-old.jar.disabled", Name: "lithium", ID: "lithium", Version: "0.1", Own: true, Disabled: true, ByChange: true, Copy: true},
-		{File: "lithium.jar", Name: "Lithium", ID: "lithium", Version: "0.14.0", Project: "gvQqBUqZ", Copy: true, Update: &update,
+		{File: "lithium.jar", Name: "Lithium", ID: "lithium", Version: "0.14.0", Project: "gvQqBUqZ", Copy: true, Games: []string{"26.3"}, Update: &update,
 			NeededBy: []api.ModRef{{Name: "needy", File: "needy.jar"}}},
 		{File: "needy.jar", Name: "needy", ID: "needy", Version: "3", Own: true, Needs: []api.ModRef{{Name: "Lithium", File: "lithium.jar"}, {Name: "nothere"}}},
 		{File: "own.jar", Name: "own", ID: "own", Version: "1", Own: true},
@@ -118,6 +120,68 @@ func TestModsAreListed(t *testing.T) {
 	m.addMods(map[string][]byte{"lithium.jar": modrinthtest.FabricJar("lithium", "9")})
 	if got := r.mod("lithium.jar"); got.Update != nil || got.Project != "" || got.Own || got.Version != "9" {
 		t.Errorf("another jar: %s", jsonText(got))
+	}
+}
+
+func TestModsListTheirGames(t *testing.T) {
+	t.Parallel()
+	lithium := lithium1
+	lithium.Games = []string{"1.21.4", "26.3", "24w14a", "1.21.10", "bad\x1b"}
+	_, r, s := withUpdates(t, lithium)
+	if got := r.mod("lithium.jar").Games; got != nil {
+		t.Errorf("before a look: %q", got)
+	}
+	r.looked()
+	s.Fail(500)
+	hits := len(s.Hits())
+	if got, want := r.mod("lithium.jar").Games, []string{"26.3", "1.21.10", "1.21.4"}; !slices.Equal(got, want) {
+		t.Errorf("Games = %q, want %q", got, want)
+	}
+	if got := r.mod("own.jar").Games; got != nil {
+		t.Errorf("own jar: %q", got)
+	}
+	sha := r.mod("lithium.jar").SHA512
+	must(t, r.d.state.Update(func(st *state.State) { // as an older service saved it
+		st.Updates.Known[sha] = state.KnownMod{Project: lithium.Project, Name: "Lithium", Number: lithium.Number}
+	}))
+	if got := r.mod("lithium.jar"); got.Games != nil || got.Project != lithium.Project {
+		t.Errorf("saved without games: %s", jsonText(got))
+	}
+	if got := len(s.Hits()); got != hits {
+		t.Errorf("Modrinth was asked %d times", got-hits)
+	}
+}
+
+func TestModsSayAJarNotReadWhole(t *testing.T) {
+	t.Parallel()
+	nesting := func(id string, jars ...[]byte) []byte {
+		files := map[string][]byte{}
+		var list []string
+		for i, data := range jars {
+			name := fmt.Sprintf("META-INF/jars/%d.jar", i)
+			files[name], list = data, append(list, `{"file":"`+name+`"}`)
+		}
+		files["fabric.mod.json"] = []byte(`{"schemaVersion":1,"id":"` + id + `","version":"1","jars":[` + strings.Join(list, ",") + `]}`)
+		return modrinthtest.Zip(files)
+	}
+	var big bytes.Buffer // 40 MiB that takes little inside another jar
+	w := zip.NewWriter(&big)
+	f, err := w.CreateHeader(&zip.FileHeader{Name: "zeros", Method: zip.Store})
+	must(t, err)
+	_, err = f.Write(make([]byte, 40<<20))
+	must(t, err)
+	must(t, w.Close())
+
+	m, r, _ := withUpdates(t)
+	m.addMods(map[string][]byte{
+		"heavy.jar":      nesting("heavy", big.Bytes(), big.Bytes()),
+		"fabric-api.jar": nesting("fabric-api", modrinthtest.FabricJar("fabric-api-base", "1"), modrinthtest.FabricJar("fabric-networking-api-v1", "1")),
+	})
+	if !r.mod("heavy.jar").Partial {
+		t.Errorf("heavy.jar is not partial")
+	}
+	if r.mod("fabric-api.jar").Partial || r.mod("own.jar").Partial {
+		t.Errorf("a jar read whole is partial")
 	}
 }
 

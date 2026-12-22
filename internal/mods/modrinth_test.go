@@ -20,6 +20,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 var day = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
@@ -657,5 +658,23 @@ func TestSupports(t *testing.T) {
 	got, more = mods.Supports([]mods.Version{many}, []string{"1.0.3"})
 	if len(got) != mods.MaxGames || !more || got[0].Game != "1.0.3" || got[1].Game != "1.0.599" || got[len(got)-1].Game != "1.0.101" {
 		t.Errorf("%d games, more %v, first %+v, last %+v", len(got), more, got[:2], got[len(got)-1])
+	}
+}
+
+func TestGamesOf(t *testing.T) {
+	v := mods.Version{Games: []string{"1.21.4", "26.3", "24w14a", "1.21.10", "bad\x1b", "1.21.5-rc1"}}
+	if got, want := mods.GamesOf(v), []string{"26.3", "1.21.10", "1.21.4"}; !slices.Equal(got, want) {
+		t.Errorf("GamesOf = %q, want %q", got, want)
+	}
+	if got := mods.GamesOf(mods.Version{Games: []string{"24w14a"}}); got != nil {
+		t.Errorf("no readable game: %q", got)
+	}
+	var many mods.Version
+	for i := range 100 {
+		many.Games = append(many.Games, fmt.Sprintf("1.0.%d", i))
+	}
+	got := mods.GamesOf(many)
+	if len(got) != state.MaxKnownGames || got[0] != "1.0.99" || got[len(got)-1] != "1.0.36" {
+		t.Errorf("%d games: %q", len(got), got)
 	}
 }

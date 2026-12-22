@@ -72,7 +72,7 @@ func installedMods(jars []mods.Jar, u state.Updates) []api.Mod {
 		out = append(out, api.Mod{
 			File: j.File, SHA512: j.SHA512, Name: refs[i].Name, ID: j.Meta.ID, Version: cmp.Or(j.Meta.Version, k.Number),
 			Project: k.Project, Own: looked && k.Project == "", Disabled: j.Disabled, Unreadable: !j.Readable(),
-			ByChange: turnedOffByChange(u.ByChange, jars, j), Update: updateOf(u.Found, j, k),
+			ByChange: turnedOffByChange(u.ByChange, jars, j), Update: updateOf(u.Found, j, k), Partial: j.Meta.Partial, Games: k.Games,
 		})
 		if k.Project != "" {
 			projects[k.Project] = append(projects[k.Project], i)

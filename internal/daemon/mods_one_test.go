@@ -72,7 +72,7 @@ func TestCheckModSavesOnlyItsOwn(t *testing.T) {
 		!reflect.DeepEqual(after.Found.Unchecked, before.Found.Unchecked) {
 		t.Errorf("before %s\nafter  %s", jsonText(before), jsonText(after))
 	}
-	if k := after.Known; !reflect.DeepEqual(k[shaOf(easyauth1.Jar)], sentinel) || !reflect.DeepEqual(k[shaOf(lithium1.Jar)], state.KnownMod{Project: "gvQqBUqZ", Name: "Lithium", Number: "0.14.0"}) {
+	if k := after.Known; !reflect.DeepEqual(k[shaOf(easyauth1.Jar)], sentinel) || !reflect.DeepEqual(k[shaOf(lithium1.Jar)], state.KnownMod{Project: "gvQqBUqZ", Name: "Lithium", Number: "0.14.0", Games: []string{"26.3"}}) {
 		t.Errorf("known %s", jsonText(k))
 	}
 	if got := r.mod("lithium.jar").Update; !reflect.DeepEqual(got, &update) || r.mod("easyauth.jar").Update == nil {
