@@ -267,3 +267,38 @@ func TestSetupModsVanilla(t *testing.T) {
 		t.Errorf("setup %q", st.Setup)
 	}
 }
+
+// A version picked by its id is installed even if it is a beta and the game is stable;
+// a pick without a version still keeps to the stable ones.
+func TestSetupModsExactBeta(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(setupFerrite, setupLithium, setupFabricAPI)
+	r := m.boot()
+	req := setupWith("lithium")
+	req.Mods = append(req.Mods, api.ModPick{Project: "ferrite-core", Version: "FeRr0001"})
+	got, err := r.setup(req)
+	must(t, err)
+	if i := slices.IndexFunc(got, func(p api.Progress) bool { return p.Warning.Key == "setup.mods_missing" }); i >= 0 {
+		t.Errorf("missing %q", got[i].Warning.Args)
+	}
+	if got := m.mods(); !slices.Equal(got, []string{"FaPi0001.jar", "FeRr0001.jar", "LiTh0001.jar"}) {
+		t.Errorf("mods %q", got)
+	}
+}
+
+// A pick without a version of a project that only has a beta is not installed.
+func TestSetupModsNoBetaWithoutVersion(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.modrinth(setupFerrite)
+	r := m.boot()
+	got, err := r.setup(setupWith("ferrite-core"))
+	must(t, err)
+	if i := slices.IndexFunc(got, func(p api.Progress) bool { return p.Warning.Key == "setup.mods_missing" }); i < 0 {
+		t.Errorf("progress %+v", got)
+	}
+	if jars, _ := os.ReadDir(filepath.Join(m.p.ServerDir, "mods")); len(jars) != 0 {
+		t.Errorf("mods %v", jars)
+	}
+}

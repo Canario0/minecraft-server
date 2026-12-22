@@ -155,7 +155,7 @@ func (d *daemon) pickedJars(ctx context.Context, loader, game string, picks []ap
 		if err != nil {
 			return nil, nil, err
 		}
-		if v, ok := mods.Choose(vs, p.Version, unstable); ok && add(hit.Title, v) {
+		if v, ok := mods.Choose(vs, p.Version, unstable || p.Version != ""); ok && add(hit.Title, v) {
 			roots = append(roots, v)
 		} else {
 			missing = append(missing, hit.Title)
