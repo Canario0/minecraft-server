@@ -25,7 +25,6 @@ var es = map[string]string{
 	"config.symlink":             "%s es un enlace simbólico; mcsctl solo lee sus ajustes de un fichero normal",
 	"config.not_regular":         "%s no es un fichero normal; mcsctl solo lee sus ajustes de uno",
 	"config.too_big":             "%s ocupa más de %s, así que no pueden ser los ajustes de mcsctl",
-	"config.not_yet":             "%s es un ajuste de algo que esta versión de mcsctl aún no hace",
 
 	"settings.server.memory":         "Memoria",
 	"settings.max-players":           "Jugadores máximos",
@@ -45,6 +44,7 @@ var es = map[string]string{
 	"settings.server-port":           "Puerto",
 	"settings.server.stop_timeout":   "Espera antes de ofrecer forzar",
 	"settings.server.warn_players":   "Avisar a los jugadores antes de parar",
+	"settings.logs.keep_days":        "Días que se guardan los logs antiguos",
 	"settings.backups.every":         "Hacer un backup cada",
 	"settings.backups.keep":          "Backups temporales que se guardan",
 	"settings.backups.warn_players":  "Avisar a los jugadores antes de un backup",
@@ -78,6 +78,7 @@ var es = map[string]string{
 	"settings.changed":               "el fichero ha cambiado desde que se leyeron sus ajustes; vuelve a leerlos",
 	"settings.bad_file":              "%s no es un fichero de ajustes: usa config o properties",
 
+	"settings.help.logs.keep_days":        "Los logs rotados más antiguos que esto se borran una vez al día. 0 los guarda todos.",
 	"settings.help.updates.start_timeout": "Cuánto puede tardar Minecraft en arrancar tras una actualización o un cambio de versión. Si tarda más, cuenta como fallo y se vuelve a poner el backup.",
 
 	"instance.unreadable":        "no se puede leer %s: %s",
@@ -239,6 +240,7 @@ var es = map[string]string{
 	"daemon.busy_restart":           "el servidor se está reiniciando; vuelve a intentarlo cuando termine",
 	"daemon.busy_reload":            "mcsctl se está actualizando; inténtalo otra vez en un momento",
 	"daemon.busy_backup":            "se está haciendo un backup; inténtalo otra vez cuando termine",
+	"daemon.busy_logs":              "se están borrando logs antiguos; vuelve a intentarlo en un momento",
 	"daemon.busy_until":             "debería acabar hacia las %s (en unos %s)",
 	"daemon.backup.saving":          "Guardando el mundo",
 	"daemon.backup.copying":         "Copiando el servidor",

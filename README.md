@@ -470,6 +470,7 @@ as with `/whitelist on` or by hand in a file, is kept too, and the tab says who 
 | `server.memory` | Memory | the machine or its container, minus 2 GB, at least 1 GB | like `512M` or `6G`, at most what the machine has | restart |
 | `server.stop_timeout` | Time to stop before offering to force | `1m` | how long `stop` waits before it says so and offers to force it; at most `1h` | |
 | `server.warn_players` | Warn players before a stop | `10s` | `0s` does not warn | |
+| `logs.keep_days` | Days to keep old logs | `14` | 0 to 3650; `0` keeps them all | |
 | `max-players` | Max players | `20` | 1 to 1000 | restart |
 | `white-list` | Invite only (whitelist) | `true` after `setup` unless `--no-whitelist`. In a server.properties without the line, the tab shows `false`, but Minecraft takes the default of its version, `true` from 26.4, and writes it at its next start | `true` or `false` | restart |
 | `motd` | Server list message | `A Minecraft Server` | one line, at most 120 characters | restart |
@@ -496,7 +497,9 @@ Nothing is forced by itself. When the service itself stops (`systemctl stop`, sh
 machine down), it gives Minecraft at least 5 minutes to save the world, or `stop_timeout`
 if that is longer, and tells systemd to wait for it.
 
-Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`, with up to 7 old ones per day.
+Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`. Once a day the service deletes the rotated
+ones there (`*.log.gz`) older than `logs.keep_days`, and says in its log how many and how much; it never
+touches `latest.log` or anything else.
 
 ### Updating mcsctl without the package
 
