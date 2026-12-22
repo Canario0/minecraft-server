@@ -695,26 +695,30 @@ func TestForeignFilesSkipLostAndFound(t *testing.T) {
 }
 
 // Jars copied in by root keep their owner: the service only has to read them, in the folder of
-// mods or plugins or put aside by a change.
+// mods or plugins or put aside by a change. The service is this process.
 func TestForeignFilesLeaveOutJarsTheServiceReads(t *testing.T) {
 	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads all")
+	}
 	dir := t.TempDir()
 	for rel, mode := range map[string]os.FileMode{
-		"mods/a.jar": 0o644, "mods/b.jar.disabled": 0o644, "mods/c.jar": 0o600, "mods/notes.txt": 0o644, "mods/x/y.jar": 0o644,
-		"plugins/p.jar": 0o644, ".mcsctl/change-1/old/mods/d.jar": 0o644, ".mcsctl/change-1/old/mods/e.jar": 0o600,
+		"mods/a.jar": 0o644, "mods/b.jar.disabled": 0o644, "mods/c.jar": 0o600, "mods/f.jar": 0, "mods/notes.txt": 0o644,
+		"mods/x/y.jar": 0o644, "plugins/p.jar": 0o644, ".mcsctl/change-1/old/mods/d.jar": 0o644, ".mcsctl/change-1/old/mods/e.jar": 0,
 	} {
 		path := filepath.Join(dir, rel)
 		must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		must(t, os.WriteFile(path, nil, mode))
 		must(t, os.Chmod(path, mode))
 	}
+	must(t, os.Symlink("a.jar", filepath.Join(dir, "mods", "link.jar")))
 	me := os.Getuid()
-	// dir, mods, c.jar, notes.txt, x, y.jar, plugins, p.jar, .mcsctl, change-1 and e.jar.
-	if n, _ := countForeignOf(t.Context(), dir, "mods", me+1, me); n != 11 {
+	// dir, mods, f.jar, notes.txt, x, y.jar, link.jar, plugins, p.jar, .mcsctl, change-1 and e.jar.
+	if n, _ := countForeignOf(t.Context(), dir, "mods", me+1, me); n != 12 {
 		t.Errorf("%d foreign files with mods", n)
 	}
-	// With plugins, a.jar and b.jar.disabled count, and p.jar does not.
-	if n, _ := countForeignOf(t.Context(), dir, "plugins", me+1, me); n != 12 {
+	// With plugins, a.jar, b.jar.disabled and c.jar count, and p.jar does not.
+	if n, _ := countForeignOf(t.Context(), dir, "plugins", me+1, me); n != 14 {
 		t.Errorf("%d foreign files with plugins", n)
 	}
 }

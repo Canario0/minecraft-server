@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
@@ -111,10 +113,10 @@ func countForeignOf(ctx context.Context, dir, addons string, uid, root int) (n i
 }
 
 // mayStay reports whether path, in the server folder dir, may belong to another account: a jar
-// of addons, or anything in the old files of a change, that all can read.
+// of addons, or anything in the old files of a change, that the service can read.
 func mayStay(dir, path, addons string) bool {
 	info, err := os.Lstat(path)
-	if err != nil || info.Mode().Perm()&0o004 == 0 {
+	if err != nil || unix.Access(path, unix.R_OK) != nil {
 		return false
 	}
 	rel, _ := filepath.Rel(dir, path)
