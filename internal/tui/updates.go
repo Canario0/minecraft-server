@@ -312,7 +312,7 @@ type gameChange struct {
 	unstable bool
 }
 
-func (c *gameChange) ask(ctx context.Context, b Backend) (api.ChangePlan, error) {
+func (c *gameChange) ask(ctx context.Context, b Updates) (api.ChangePlan, error) {
 	if c.version != "" {
 		return b.UpgradePlan(ctx, c.version, c.unstable)
 	}

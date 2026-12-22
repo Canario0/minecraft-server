@@ -1188,7 +1188,7 @@ func (a *modsAsk) again() *modsAsk { return &modsAsk{changes: a.changes} }
 
 func (a *modsAsk) title(m *model) string { return m.p.T("tui.mods.apply_title") }
 
-func (a *modsAsk) ask(ctx context.Context, b Backend) (api.ModsPlan, error) {
+func (a *modsAsk) ask(ctx context.Context, b Mods) (api.ModsPlan, error) {
 	return b.ModsPlan(ctx, a.changes)
 }
 
