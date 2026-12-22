@@ -116,13 +116,13 @@ func (p *planning) again(m *model) tea.Cmd {
 }
 
 func (p *planning) ask(m *model) tea.Cmd {
-	b, backups, updates, limit := m.b, m.backups.service, m.updates.service, backupCall
+	mods, backups, updates, limit := m.b, m.backups.service, m.updates.service, backupCall
 	if p.change != nil || p.mods != nil {
 		limit = changeCall
 	}
 	return m.inServiceFor(limit, func(ctx context.Context) tea.Msg {
 		if a := p.mods; a != nil {
-			plan, err := a.ask(ctx, b)
+			plan, err := a.ask(ctx, mods)
 			return plannedMsg{p: p, mods: plan, err: err}
 		}
 		if c := p.change; c != nil {
