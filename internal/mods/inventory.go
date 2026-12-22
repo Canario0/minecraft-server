@@ -34,8 +34,8 @@ const (
 	// maxDirectory is how much zip.NewReader may read: it keeps every entry it finds,
 	// reading until a bad one whatever count the jar declares.
 	maxDirectory = 8 << 20
-	// maxText is how many bytes are kept of each name, id and version in a jar.
-	maxText = 200
+	// MaxText is how many bytes are kept of each name, id and version, from a jar or Modrinth.
+	MaxText = 200
 	// maxIDs is how many names a jar may have in each list; a longer one is dropped whole,
 	// as a part of it would hide the rest.
 	maxIDs = 300
@@ -253,14 +253,14 @@ func find(z *zip.Reader, name string) *zip.File {
 	return z.File[i]
 }
 
-// clipped is m with each text cut to maxText, ids alike, so that they still match; zero
+// clipped is m with each text cut to MaxText, ids alike, so that they still match; zero
 // if it has more than maxIDs names, and without the lists of others that have more.
 func clipped(m Meta) Meta {
 	if len(m.Provides) > maxIDs {
 		return Meta{}
 	}
 	clipIDs(&m)
-	m.Name = i18n.Clip(m.Name, maxText)
+	m.Name = i18n.Clip(m.Name, MaxText)
 	for i := range m.Bundled {
 		clipIDs(&m.Bundled[i])
 	}
@@ -270,16 +270,16 @@ func clipped(m Meta) Meta {
 		}
 		*ranges = clipKeys(*ranges)
 	}
-	if m.Games == unreadable || len(m.Games) > maxText {
+	if m.Games == unreadable || len(m.Games) > MaxText {
 		m.Games = ""
 	}
 	return m
 }
 
 func clipIDs(m *Meta) {
-	m.ID, m.Version = i18n.Clip(m.ID, maxText), i18n.Clip(m.Version, maxText)
+	m.ID, m.Version = i18n.Clip(m.ID, MaxText), i18n.Clip(m.Version, MaxText)
 	for i, id := range m.Provides {
-		m.Provides[i] = i18n.Clip(id, maxText)
+		m.Provides[i] = i18n.Clip(id, MaxText)
 	}
 }
 
@@ -289,7 +289,7 @@ func clipKeys(m map[string]string) map[string]string {
 	}
 	short := make(map[string]string, len(m))
 	for k, v := range m {
-		short[i18n.Clip(k, maxText)] = v
+		short[i18n.Clip(k, MaxText)] = v
 	}
 	return short
 }
@@ -464,7 +464,7 @@ func rangeOf(data json.RawMessage) string {
 		texts = append(texts, *s)
 	}
 	joined := strings.Join(texts, alternatives)
-	if len(texts) == 0 || len(joined) > maxText { // a cut range is another range
+	if len(texts) == 0 || len(joined) > MaxText { // a cut range is another range
 		return unreadable
 	}
 	return joined

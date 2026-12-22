@@ -478,3 +478,16 @@ func TestBriefSaysTheLookFailed(t *testing.T) {
 		t.Errorf("a look that worked says %+v", b)
 	}
 }
+
+func TestKnownModsClipsWhatModrinthSays(t *testing.T) {
+	long := strings.Repeat("x", 10<<10)
+	in := mods.Input{
+		Jars:      []mods.Jar{{SHA512: "a"}},
+		Installed: map[string]mods.Version{"a": {Project: "p", Number: long}},
+		Names:     map[string]string{"p": long},
+	}
+	k := knownMods(in)["a"]
+	if len(k.Name) > mods.MaxText || len(k.Number) > mods.MaxText {
+		t.Errorf("saved %d and %d bytes", len(k.Name), len(k.Number))
+	}
+}

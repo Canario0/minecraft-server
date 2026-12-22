@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/loader"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -192,7 +193,7 @@ func knownMods(in mods.Input) map[string]state.KnownMod {
 			continue
 		}
 		v := in.Installed[j.SHA512]
-		k := state.KnownMod{Project: v.Project, Name: in.Names[v.Project], Number: v.Number}
+		k := state.KnownMod{Project: v.Project, Name: i18n.Clip(in.Names[v.Project], mods.MaxText), Number: i18n.Clip(v.Number, mods.MaxText)}
 		for _, dep := range v.Deps {
 			if dep.Required && installed[dep.Project] {
 				k.Needs = append(k.Needs, dep.Project)
