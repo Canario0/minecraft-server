@@ -73,7 +73,7 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 			return dir, cannotUse(dir, err)
 		}
 	case errors.Is(err, fs.ErrNotExist):
-		return dir, api.Fail(http.StatusConflict, "backup.dir_missing", dir, shellQuote(dir), dir)
+		return dir, missingFolder(dir, 0)
 	case err != nil:
 		return dir, cannotUse(dir, err)
 	}
@@ -104,6 +104,26 @@ func (d *daemon) backupFolder(create bool) (string, error) {
 		return dir, api.Fail(http.StatusConflict, "backup.dir_not_writable", dir, shellQuote(dir))
 	}
 	return dir, nil
+}
+
+// missingFolder says how to make dir, but where root alone, which is an account, can write:
+// elsewhere what root makes could end up in another folder.
+func missingFolder(dir string, root int) error {
+	place := ""
+	err := route(filepath.Dir(dir), func(step string, fi fs.FileInfo) error {
+		if owner(step) != root && owner(step) != 0 || fi.Mode()&fs.ModeSymlink == 0 && fi.Mode().Perm()&0o022 != 0 {
+			place = step
+			return fs.ErrPermission
+		}
+		return nil
+	})
+	switch {
+	case place != "":
+		return api.Fail(http.StatusConflict, "backup.dir_misplaced", dir, place)
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return cannotUse(dir, err)
+	}
+	return api.Fail(http.StatusConflict, "backup.dir_missing", dir, shellQuote(dir), dir)
 }
 
 // trustedFolder refuses a folder of backups that is not the service's alone, or that

@@ -505,7 +505,7 @@ func (a *app) restoreAgreed(plan api.RestorePlan, first bool, given string, yes 
 		given = a.ask("cli.restore_type", name, plan.Confirm)
 	}
 	if given != plan.Confirm {
-		return "", fail("cli.restore_needs_confirm", plan.Confirm, plan.Backup.ID)
+		return "", fail("cli.restore_needs_confirm", shellWord(plan.Confirm), plan.Backup.ID)
 	}
 	return given, nil
 }

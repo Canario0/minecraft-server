@@ -798,9 +798,9 @@ func (d *daemon) keptOld(r *state.Restore) (msgs []i18n.Message) {
 		case k.backup == "":
 			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unsaved", Args: []string{k.dir}})
 		case !k.there:
-			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unchecked", Args: []string{k.dir, k.backup}})
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_unchecked", Args: []string{k.dir, shellQuote(k.backup)}})
 		default:
-			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_old", Args: []string{k.dir, k.backup}})
+			msgs = append(msgs, i18n.Message{Key: "backup.restore_kept_old", Args: []string{k.dir, shellQuote(k.backup)}})
 		}
 	}
 	return msgs

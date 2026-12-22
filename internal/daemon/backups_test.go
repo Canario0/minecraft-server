@@ -669,6 +669,27 @@ func TestBackupFolderBelowAFolderOfOthersIsRefused(t *testing.T) {
 	}
 }
 
+func TestMissingBackupFolder(t *testing.T) {
+	t.Parallel()
+	place := filepath.Join(t.TempDir(), "it's")
+	must(t, os.Mkdir(place, 0o755))
+	dir := filepath.Join(place, "backups")
+	for mode, want := range map[fs.FileMode]string{
+		0o755: "(sudo install -d -o minecraft -g minecraft -m 0750 " + shellQuote(dir) + ")",
+		0o777: "others can in ",
+	} {
+		must(t, os.Chmod(place, mode))
+		err := missingFolder(dir, os.Getuid())
+		// Where the temporary folder is in /tmp, others can always write above.
+		if msgs := api.Messages(err); mode == 0o755 && msgs[0].Key == "backup.dir_misplaced" && msgs[0].Args[1] == "/tmp" {
+			continue
+		}
+		if text := api.Text(i18n.New("en"), err); !strings.Contains(text, want) || strings.Contains(text, "sudo") != (mode == 0o755) {
+			t.Errorf("%o: %s", mode, text)
+		}
+	}
+}
+
 func TestUnmountedBackupDisk(t *testing.T) {
 	t.Parallel()
 	still := func(t *testing.T, r *running, key string) {
@@ -688,15 +709,12 @@ func TestUnmountedBackupDisk(t *testing.T) {
 		m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n", dir))
 		r := m.runningServer()
 		_, err := r.backup(api.BackupRequest{})
-		wantKey(t, err, "backup.dir_missing")
+		wantKey(t, err, "backup.dir_misplaced")
 		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("it was created: %v", err)
 		}
-		still(t, r, "backup.dir_missing")
+		still(t, r, "backup.dir_misplaced")
 		leftNothing(t, m.backupsDir())
-		if !strings.Contains(api.Text(i18n.New("en"), err), "ReadWritePaths=-"+dir) {
-			t.Errorf("no fix: %v", err)
-		}
 	})
 	t.Run("unmounted", func(t *testing.T) {
 		t.Parallel()
@@ -990,7 +1008,7 @@ func TestBackupDirChanged(t *testing.T) {
 	}
 	dir := filepath.Join(filepath.Dir(m.p.StateDir), "elsewhere")
 	m.writeConfig(fmt.Sprintf("[backups]\ndir = %q\n[ui]\nlanguage = \"en\"\n", dir))
-	eventually(t, "the new folder is looked at", func() bool { return hasWarning(r.status(), "backup.dir_missing") })
+	eventually(t, "the new folder is looked at", func() bool { return hasWarning(r.status(), "backup.dir_misplaced") })
 	if l := r.backups(); l.Dir != dir || len(l.Page.Items) != 0 {
 		t.Errorf("%+v", l)
 	}
