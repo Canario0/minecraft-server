@@ -483,6 +483,16 @@ func startFailed(err error) bool {
 	return has("mods.blamed_failed", "mods.stays_stopped", "mods.start_not_stopped") && !has("mods.put_back", "mods.lost")
 }
 
+// underTitle is err, a start that failed, as said under the title that says so: its culprits
+// without saying it again.
+func underTitle(err error) error {
+	msgs := slices.Clone(api.Messages(err))
+	if len(msgs) > 0 && msgs[0].Key == "mods.blamed_failed" {
+		msgs[0].Key = "tui.mods.stays_stopped_by"
+	}
+	return &api.Error{Msgs: msgs}
+}
+
 // finish is for the end of the changes, or of the undo, asked for from here. Those applied
 // leave the list, also when Minecraft did not start with them; any other failure keeps them
 // to be put right.

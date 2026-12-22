@@ -1227,6 +1227,7 @@ var es = map[string]string{
 	"mods.done":                 "Los cambios de mods están en su sitio",
 	"mods.backed_up.done":       "Los cambios de mods están en su sitio. El backup de antes es %s",
 	"mods.backup_made":          "el mundo se queda como está; para volver al de antes del cambio: mcsctl backup restore %s",
+	"tui.mods.stays_stopped_by": "se queda parado: %s",
 	"tui.mods.backup_made":      "el mundo se queda como está; el backup de antes del cambio es %s",
 	"mods.put_back":             "los mods vuelven a estar como antes del cambio",
 	"mods.lost":                 "los mods vuelven a estar, pero estos ficheros no están en ninguna parte: %s",
