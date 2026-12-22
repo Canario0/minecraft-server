@@ -1163,6 +1163,7 @@ var en = map[string]string{
 	"mods.upload_other_loader":  "It is a %s for %s and the server runs %s",
 	"mods.upload_other_game":    "That jar declares version %s of the game; it may not work",
 	"mods.upload_offline":       "Modrinth could not be asked, so the jar is added as your own; Modrinth may have it",
+	"mods.upload_busy":          "other jars are being sent; try again when they end",
 	"mods.upload_cut":           "the jar did not arrive whole; send it again",
 	"mods.upload_not_file":      "%s is not a file",
 	"mods.upload_too_big":       "%s is bigger than %s, the most that a jar can have",

@@ -88,7 +88,13 @@ func (d *daemon) planMods(ctx context.Context, changes []state.ModChange) (job m
 	if job.jars, job.base.Cut, err = d.addons(l); err != nil {
 		return job, err
 	}
-	uploads := d.uploadsOf(m, changes)
+	if len(changes) > state.MaxChanges { // before any jar sent is read
+		return job, api.Fail(http.StatusBadRequest, "mods.too_many", strconv.Itoa(state.MaxChanges))
+	}
+	uploads, err := d.uploadsOf(ctx, m, changes)
+	if err != nil {
+		return job, err
+	}
 	pending, err := asked(changes, job.jars, d.state.Get().Updates.Known, uploads)
 	if err != nil {
 		return job, err
@@ -161,12 +167,9 @@ func (d *daemon) keptOff(job modsJob) (bases []string) {
 	return bases
 }
 
-// asked is changes as a plan takes them, with the name and the project of their jars, or why
-// they cannot be asked for.
+// asked is changes, at most state.MaxChanges, as a plan takes them, with the name and the
+// project of their jars, or why they cannot be asked for.
 func asked(changes []state.ModChange, jars []mods.Jar, known map[string]state.KnownMod, uploads map[string]mods.Jar) ([]state.ModChange, error) {
-	if len(changes) > state.MaxChanges {
-		return nil, api.Fail(http.StatusBadRequest, "mods.too_many", strconv.Itoa(state.MaxChanges))
-	}
 	all := []mods.Action{mods.ActionEnable, mods.ActionDisable, mods.ActionRemove, mods.ActionUpdate, mods.ActionAdd}
 	out := make([]state.ModChange, 0, len(changes))
 	for _, c := range changes {

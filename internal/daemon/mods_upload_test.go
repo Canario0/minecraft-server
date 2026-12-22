@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -86,6 +88,9 @@ func TestUploadOwnJar(t *testing.T) {
 	must(t, err)
 	if got := m.modsView()["mine-1.jar"]; got != string(jar) {
 		t.Errorf("mods %q", m.mods())
+	}
+	if info, err := os.Stat(filepath.Join(m.p.ServerDir, "mods", "mine-1.jar")); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("as downloaded jars: %v, %v", info.Mode(), err)
 	}
 	if got := m.uploaded(); len(got) != 0 {
 		t.Errorf("zone %q", got)
@@ -311,12 +316,14 @@ func TestUploadNoRoom(t *testing.T) {
 func TestUploadsSwept(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withUpdates(t, lithium1, easyauth1)
+	zone := filepath.Join(m.p.ServerDir, ".mcsctl", "uploads")
 	var shas []string
 	for i := range mods.MaxUploads + 1 {
 		jar := modrinthtest.FabricJar(fmt.Sprintf("mine%d", i), "1")
 		shas = append(shas, shaOf(jar)+".jar")
 		r.upload(fmt.Sprintf("mine%d.jar", i), jar)
-		time.Sleep(10 * time.Millisecond) // a later one is newer
+		at := time.Now().Add(time.Duration(i-30) * time.Minute) // a later one is newer
+		must(t, os.Chtimes(filepath.Join(zone, shas[i]), at, at))
 	}
 	if got := m.uploaded(); !sameSet(got, shas[1:]) {
 		t.Fatalf("zone %q, want %q", got, shas[1:])
@@ -325,12 +332,151 @@ func TestUploadsSwept(t *testing.T) {
 	wantKey(t, err, "mods.upload_gone")
 
 	old := time.Now().Add(-2 * time.Hour)
-	must(t, os.Chtimes(filepath.Join(m.p.ServerDir, ".mcsctl", "uploads", shas[1]), old, old))
+	must(t, os.Chtimes(filepath.Join(zone, shas[1]), old, old))
+	must(t, os.WriteFile(filepath.Join(zone, ".upload-left"), []byte("cut by a crash"), 0o600)) // young
 	r.shutdown()
 	r = m.boot()
 	r.until("stopped")
 	if got := m.uploaded(); !sameSet(got, shas[2:]) {
 		t.Errorf("zone %q, want %q", got, shas[2:])
+	}
+}
+
+// While a change of the server's files runs, nothing of the zone goes, and an upload that
+// ends then is refused and leaves nothing.
+func TestUploadsKeptWhileChanging(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, easyauth1)
+	jar := modrinthtest.FabricJar("mine", "1")
+	r.upload("mine.jar", jar)
+	zone := filepath.Join(m.p.ServerDir, ".mcsctl", "uploads")
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	other := modrinthtest.FabricJar("other", "1")
+	go func() {
+		_, err := r.d.UploadMod(t.Context(), me(t), "other.jar", pr, int64(len(other)))
+		done <- err
+	}()
+	_, err := pw.Write(other[:10]) // it is reading
+	must(t, err)
+	old := time.Now().Add(-2 * time.Hour) // after the sweep of its start
+	must(t, os.Chtimes(filepath.Join(zone, shaOf(jar)+".jar"), old, old))
+	op, err := r.d.ops.begin(opDelete, asker{})
+	must(t, err)
+	r.d.sweepUploads("")
+	if got := m.uploaded(); !slices.Contains(got, shaOf(jar)+".jar") {
+		t.Errorf("swept while a change runs: %q", got)
+	}
+	_, err = pw.Write(other[10:])
+	must(t, err)
+	pw.Close()
+	wantKey(t, <-done, "daemon.busy_delete")
+	if got := m.uploaded(); !slices.Equal(got, []string{shaOf(jar) + ".jar"}) {
+		t.Errorf("zone %q", got)
+	}
+	r.d.ops.end(op)
+	r.d.sweepUploads("")
+	if got := m.uploaded(); len(got) != 0 {
+		t.Errorf("not swept after: %q", got)
+	}
+}
+
+// At most maxSending uploads run at once; another is refused before its body is read.
+func TestUploadsAtOnce(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, easyauth1)
+	var writers []*io.PipeWriter
+	done := make(chan error, maxSending)
+	for i := range maxSending {
+		pr, pw := io.Pipe()
+		writers = append(writers, pw)
+		go func() {
+			_, err := r.d.UploadMod(t.Context(), me(t), fmt.Sprintf("x%d.jar", i), pr, 100)
+			done <- err
+		}()
+		_, err := pw.Write([]byte("PK")) // it is reading
+		must(t, err)
+	}
+	_, err := r.d.UploadMod(t.Context(), me(t), "y.jar", failing{t}, 100)
+	wantKey(t, err, "mods.upload_busy")
+	if e, ok := errors.AsType[*api.Error](err); !ok || e.Code != http.StatusConflict {
+		t.Errorf("%v", err)
+	}
+	for _, pw := range writers {
+		pw.CloseWithError(io.ErrUnexpectedEOF)
+		wantKey(t, <-done, "mods.upload_cut")
+	}
+	if got := m.uploaded(); len(got) != 0 {
+		t.Errorf("zone %q", got)
+	}
+	r.upload("mine.jar", modrinthtest.FabricJar("mine", "1")) // the places are free again
+}
+
+// The jar sent is not added from Modrinth unless Modrinth has that very jar for the server.
+func TestUploadNotFromModrinth(t *testing.T) {
+	t.Parallel()
+	alpha := modVersion("AlPa0001", "AlPaProj", "Alpa", "1.0.0", 0, "26.3")
+	alpha.Type = "alpha"
+	later := modVersion("LaTe0001", "LaTeProj", "Late", "1.0.0", 0, "26.4")
+	paper := modVersion("PaPe0001", "PaPeProj", "Pape", "1.0.0", 0, "26.3")
+	paper.Loaders = []string{"paper"}
+	_, r, s := withUpdates(t, lithium1, easyauth1, alpha, later, paper)
+	for _, v := range []modrinthtest.Version{alpha, later, paper} {
+		if up := r.upload(v.ID+".jar", v.Jar); !up.Own || up.Project != "" || up.Version != "" || up.Offline {
+			t.Errorf("%s: %+v", v.ID, up)
+		}
+	}
+	s.Fail(503)
+	if up := r.upload("down.jar", modrinthtest.FabricJar("down", "1")); !up.Own || !up.Offline || up.Project != "" {
+		t.Errorf("Modrinth down: %+v", up)
+	}
+}
+
+func TestFromModrinth(t *testing.T) {
+	m := instance.Manifest{Loader: "fabric", GameVersion: "26.3"}
+	sha, other := strings.Repeat("a", 128), strings.Repeat("b", 128)
+	good := mods.Version{ID: "GoOd0001", Project: "GoOdProj", Type: "release", Games: []string{"26.3"}, Loaders: []string{"fabric"},
+		Files: []mods.File{{Name: "good.jar", SHA512: sha, Primary: true}}}
+	if !fromModrinth(good, m, sha) {
+		t.Error("the very jar is not taken")
+	}
+	for name, change := range map[string]func(*mods.Version){
+		"secondary": func(v *mods.Version) {
+			v.Files = []mods.File{{Name: "main.jar", SHA512: other, Primary: true}, {Name: "good.jar", SHA512: sha}}
+		},
+		"bad file":   func(v *mods.Version) { v.BadFile = true },
+		"alpha":      func(v *mods.Version) { v.Type = "alpha" },
+		"other game": func(v *mods.Version) { v.Games = []string{"26.4"} },
+		"paper":      func(v *mods.Version) { v.Loaders = []string{"paper"} },
+		"bad id":     func(v *mods.Version) { v.ID = "../x" },
+		"no files":   func(v *mods.Version) { v.Files = nil },
+	} {
+		v := good
+		change(&v)
+		if fromModrinth(v, m, sha) {
+			t.Errorf("%s is taken", name)
+		}
+	}
+}
+
+// A plan reads each jar sent once, and not with too many changes or once its asker has left.
+func TestUploadsOfBounded(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, easyauth1)
+	up := r.upload("mine.jar", modrinthtest.FabricJar("mine", "1"))
+	many := slices.Repeat([]state.ModChange{ownAdd(up)}, state.MaxChanges+1)
+	_, err := r.ModsPlan(t.Context(), many)
+	wantKey(t, err, "mods.too_many")
+	manifest, err := instance.ReadManifest(m.p.ServerDir)
+	must(t, err)
+	got, err := r.d.uploadsOf(t.Context(), manifest, many[:3])
+	if must(t, err); len(got) != 1 || got[up.SHA512].File != "mine.jar" {
+		t.Errorf("%+v", got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.d.uploadsOf(ctx, manifest, many[:1]); !errors.Is(err, context.Canceled) {
+		t.Errorf("%v", err)
 	}
 }
 

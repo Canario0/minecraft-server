@@ -28,8 +28,10 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// uploadLife is how long a jar sent is kept.
-const uploadLife = time.Hour
+const (
+	uploadLife = time.Hour // how long a jar sent is kept
+	maxSending = 2         // how many jars may be being sent at once
+)
 
 // uploads is the zone of the jars sent, each called by its SHA-512.
 func (d *daemon) uploads() string { return filepath.Join(d.restoreWork(), "uploads") }
@@ -52,6 +54,11 @@ func (d *daemon) UploadMod(ctx context.Context, user, name string, body io.Reade
 	if size > mods.MaxJarSize {
 		return api.ModUpload{}, api.Fail(http.StatusRequestEntityTooLarge, "api.too_large")
 	}
+	if d.sending.Add(1) > maxSending {
+		d.sending.Add(-1)
+		return api.ModUpload{}, api.Fail(http.StatusConflict, "mods.upload_busy")
+	}
+	defer d.sending.Add(-1)
 	d.sweepUploads("")
 	j, err := d.receive(body, size)
 	if err != nil {
@@ -174,22 +181,34 @@ func (d *daemon) receive(body io.Reader, size int64) (mods.Jar, error) {
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	path := d.uploadPath(sum)
-	d.uploadMu.Lock()
-	err = os.Rename(f.Name(), path)
-	renamed = err == nil
-	if renamed {
-		err = fsutil.SyncDir(zone)
+	if err := d.place(f.Name(), path); err != nil {
+		return mods.Jar{}, err
 	}
-	d.uploadMu.Unlock()
-	if err != nil {
-		return mods.Jar{}, cannotUse(path, err)
-	}
+	renamed = true
 	j := mods.ReadJar(path)
 	if j.SHA512 != sum { // it is not the file written
 		d.dropUpload(sum)
 		return mods.Jar{}, api.Fail(http.StatusUnprocessableEntity, "mods.upload_not_jar")
 	}
 	return j, nil
+}
+
+// place renames the jar written at temp to path, unless a change of the server's files runs:
+// it may be a deletion, or a change that sweeps the zone.
+func (d *daemon) place(temp, path string) error {
+	d.uploadMu.Lock()
+	defer d.uploadMu.Unlock()
+	if err := d.notChanging(); err != nil {
+		return err
+	}
+	if err := os.Rename(temp, path); err != nil {
+		return cannotUse(path, err)
+	}
+	if err := fsutil.SyncDir(filepath.Dir(path)); err != nil {
+		os.Remove(path)
+		return cannotUse(filepath.Dir(path), err)
+	}
+	return nil
 }
 
 // reading keeps the error of r, which is the sender's, not the disk's.
@@ -209,6 +228,11 @@ func (r *reading) Read(p []byte) (int, error) {
 // uploadZone makes the zone of the jars sent, which only the service reads, and fails if it is
 // not a folder.
 func (d *daemon) uploadZone() (string, error) {
+	d.uploadMu.Lock()
+	defer d.uploadMu.Unlock()
+	if err := d.notChanging(); err != nil { // a deletion would get the folder back
+		return "", err
+	}
 	zone := d.uploads()
 	if err := os.MkdirAll(d.restoreWork(), 0o750); err != nil {
 		return "", cannotUse(d.restoreWork(), err)
@@ -222,21 +246,26 @@ func (d *daemon) uploadZone() (string, error) {
 	return zone, nil
 }
 
-// sweepUploads removes from the zone what is older than uploadLife and the oldest jars beyond
-// mods.MaxUploads, never the one with the hash keep.
+// sweepUploads removes from the zone what is older than uploadLife, what no upload in progress
+// writes, and the oldest jars beyond mods.MaxUploads, never the one with the hash keep. Nothing
+// goes while a change of the server's files runs, which may be about to link one.
 func (d *daemon) sweepUploads(keep string) {
 	d.uploadMu.Lock()
 	defer d.uploadMu.Unlock()
+	if changesFiles(d.ops.current()) {
+		return
+	}
 	entries, err := os.ReadDir(d.uploads())
 	if err != nil {
 		return
 	}
+	idle := d.sending.Load() == 0 // after the look: a temporary file seen then is nobody's
 	var jars []fs.FileInfo
 	for _, e := range entries {
 		info, err := e.Info()
 		switch {
 		case err != nil:
-		case d.o.now().Sub(info.ModTime()) > uploadLife:
+		case d.o.now().Sub(info.ModTime()) > uploadLife, idle && strings.HasPrefix(e.Name(), ".upload-"):
 			d.removeUpload(e.Name())
 		case e.Type().IsRegular() && e.Name() != keep+".jar" && isUpload(e.Name()):
 			jars = append(jars, info)
@@ -300,7 +329,7 @@ func (d *daemon) linkUpload(sha, dest string) bool {
 	if err != nil {
 		return false
 	}
-	if mods.ReadJar(dest).SHA512 != sha {
+	if mods.ReadJar(dest).SHA512 != sha || os.Chmod(dest, 0o644) != nil { // as a jar downloaded
 		os.Remove(dest)
 		return false
 	}
@@ -308,18 +337,25 @@ func (d *daemon) linkUpload(sha, dest string) bool {
 }
 
 // uploadsOf are the jars sent, still kept and of the server of m, that the adds of changes
-// name, as they would be named, by SHA-512.
-func (d *daemon) uploadsOf(m instance.Manifest, changes []state.ModChange) map[string]mods.Jar {
-	out := map[string]mods.Jar{}
+// name, as they would be named, by SHA-512. Each is read once, and none once ctx ends. A sweep
+// waits: a change that begins later finds them still there.
+func (d *daemon) uploadsOf(ctx context.Context, m instance.Manifest, changes []state.ModChange) (map[string]mods.Jar, error) {
+	d.uploadMu.Lock()
+	defer d.uploadMu.Unlock()
+	out, read := map[string]mods.Jar{}, map[string]bool{}
 	for _, c := range changes {
-		if mods.Action(c.Action) != mods.ActionAdd || c.Project != "" || !mods.SafeName(c.File) || !checksum.Valid("sha512", c.SHA512) {
+		if mods.Action(c.Action) != mods.ActionAdd || c.Project != "" || !mods.SafeName(c.File) || !checksum.Valid("sha512", c.SHA512) || read[c.SHA512] {
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		read[c.SHA512] = true
 		j := mods.ReadJar(d.uploadPath(c.SHA512))
 		if j.SHA512 == c.SHA512 && uploadable(m, j) == nil {
 			j.File = c.File
 			out[c.SHA512] = j
 		}
 	}
-	return out
+	return out, nil
 }
