@@ -21,15 +21,21 @@ import (
 
 // failMods is the rest of rollback for c, a change to mods whose start failed for failed: its
 // jars stay, and Minecraft stays stopped until the owner fixes them. blamed are what the end of
-// the log blames, tail that end.
-func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, blamed []state.Blamed, tail []string) (api.Progress, error) {
+// the log blames, tail that end; stopped is why Java could not be ended, if it could not.
+func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, blamed []state.Blamed, tail []string, stopped error) (api.Progress, error) {
 	if err := op.ctx.Err(); err != nil { // the service ends: the next one keeps the change as it is
 		return api.Progress{}, err
 	}
-	if err := d.sup.Stop(op.ctx); err != nil { // not even the next service starts it
-		d.log.Printf("cannot leave Minecraft stopped: %s", english(err))
+	if stopped == nil {
+		if err := d.sup.Stop(op.ctx); err != nil { // not even the next service starts it
+			stopped = notStopped(c.Kind, err)
+		}
 	}
 	msgs, reason := []i18n.Message{failed}, []i18n.Message{failed}
+	if stopped != nil {
+		d.log.Printf("cannot leave Minecraft stopped: %s", english(stopped))
+		reason = append(reason, api.Messages(stopped)...)
+	}
 	if len(blamed) > 0 {
 		blamed = d.failedChange(blamed, "mods.blamed_failed")
 		msgs = append(msgs, i18n.Message{Key: "mods.blamed_failed", Args: []string{blamedText(blamed)}})
@@ -43,7 +49,7 @@ func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, bl
 		s.Change = nil
 		s.Updates.ByChange = slices.Clone(c.ByChange)
 		s.ModsFailed = &state.ModsFailure{
-			Failure: state.Failure{At: d.o.now().UTC(), Reason: reason, Blamed: blamed}, Down: true, Backup: c.Backup,
+			Failure: state.Failure{At: d.o.now().UTC(), Reason: reason, Blamed: blamed}, Down: stopped == nil, Backup: c.Backup,
 		}
 	})
 	if err != nil {
@@ -51,7 +57,11 @@ func (d *daemon) failMods(op *operation, c state.Change, failed i18n.Message, bl
 		msgs = append(msgs, api.First(cannotUse(statePath(d.p), err)))
 	}
 	d.remove(d.changeWork(c.ID))
-	msgs = append(msgs, i18n.Message{Key: "mods.stays_stopped"})
+	if stopped != nil {
+		msgs = append(msgs, api.Messages(stopped)...)
+	} else {
+		msgs = append(msgs, i18n.Message{Key: "mods.stays_stopped"})
+	}
 	return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: msgs}
 }
 

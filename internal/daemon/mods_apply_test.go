@@ -399,6 +399,33 @@ func TestFailedModsWithoutCulpritKeepTheLogTail(t *testing.T) {
 	if f := r.listed().LastFailure; f == nil || !slices.ContainsFunc(f.Reason, func(m i18n.Message) bool { return m.Key == "update.log_tail" }) {
 		t.Errorf("failure %+v", f)
 	}
+	st := r.status()
+	if !hasWarning(st, "mods.down") || slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool { return strings.Contains(strings.Join(w.Args, " "), "update.log_tail") }) {
+		t.Errorf("status %+v", st.Warnings) // the tail is too long for a warning
+	}
+}
+
+// A failed start whose Java could not be ended says so, and never that Minecraft stays stopped.
+func TestFailedModsThatDoNotStopSaySo(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r := m.stoppedServer()
+	c := state.Change{ID: "x", Kind: opMods, Phase: changeStarting}
+	must(t, r.d.saveChange(&c))
+	op, err := r.d.ops.begin(opMods, asker{user: "x"})
+	must(t, err)
+	must(t, r.d.ops.commit(op))
+	defer r.d.ops.end(op)
+	failed := i18n.Message{Key: "update.failed"}
+	_, err = r.d.failMods(op, c, failed, nil, nil, notStopped(opMods, errors.New("still there")))
+	wantKey(t, err, "update.failed", "mods.not_stopped")
+	f := m.state().Get().ModsFailed
+	if f == nil || f.Down || !slices.ContainsFunc(f.Reason, func(m i18n.Message) bool { return m.Key == "mods.not_stopped" }) {
+		t.Errorf("failure %+v", f)
+	}
+	if hasWarning(r.status(), "mods.down") {
+		t.Errorf("status %+v", r.status().Warnings)
+	}
 }
 
 // No text names a backup that is not there: none was made, or it was removed by hand.

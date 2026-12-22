@@ -50,7 +50,7 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 		blamed = d.blamed(d.sup.FailedStart())
 	}
 	if c.Kind == opMods && c.Phase == changeStarting {
-		return d.failMods(op, c, failed, blamed, tail)
+		return d.failMods(op, c, failed, blamed, tail, err)
 	}
 	if c.Kind == opMods {
 		return d.undoMods(op, c, failed, err)
@@ -192,7 +192,7 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 		return []i18n.Message{d.stuck(*c)}
 	}
 	if f := saved.ModsFailed; f != nil && f.Down && (phase == supervisor.Stopped || phase == supervisor.Failed) {
-		why := slices.Clone(d.failureReason(*f))
+		why := slices.DeleteFunc(slices.Clone(d.failureReason(*f)), func(m i18n.Message) bool { return m.Key == "update.log_tail" }) // too long here
 		for _, b := range f.Blamed {
 			why = append(why, b.Message())
 		}
