@@ -24,9 +24,9 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// fabricMods turns off a mod that another needs, undoes it, updates one, and enables one that
-// Fabric does not start with, which goes back by itself; the first jar is of root, as sudo cp
-// leaves it. Then it removes them.
+// fabricMods turns off a mod that another needs, turns it on again, updates one, and enables one
+// that Fabric does not start with: Minecraft stays stopped with it until it is disabled. The first
+// jar is of root, as sudo cp leaves it. Then it removes them.
 func (m *machine) fabricMods(t *testing.T, game string) {
 	lib := m.version("lib", "E2E Lib", 1, game, fabricJar("e2elib", "E2E Lib", "1.0.0", nil))
 	needsLib := map[string]any{"depends": map[string]string{"e2elib": "*"}}
@@ -75,16 +75,23 @@ func (m *machine) fabricMods(t *testing.T, game string) {
 	blamed := en.M(state.Blamed{Name: "E2E Bad", Reason: mcout.Needs, Other: "Fabric Loader (version 99 or later)"}.Message())
 	out, code := m.mcsctl(t, "mods enable e2ebad --yes")
 	t.Log(out)
-	if code == 0 || !strings.Contains(out, blamed) {
-		t.Errorf("enable of a mod that Fabric refuses exits with %d, without %q", code, blamed)
+	disable := "mcsctl mods disable " + bad.File
+	if code == 0 || !strings.Contains(out, blamed) || !strings.Contains(out, disable) || !strings.Contains(out, "mcsctl backup restore ") {
+		t.Errorf("enable of a mod that Fabric refuses exits with %d, without %q, %q or the backup to restore", code, blamed, disable)
 	}
-	m.wantMods(t, lib.File, app2.File, off)
-	m.waitRunning(t)
+	m.wantMods(t, lib.File, app2.File, bad.File)
+	eventually(t, "it stays stopped", time.Minute, func() bool {
+		st := m.status(t)
+		return st.Phase == "stopped" && st.Operation == nil
+	})
 	for _, args := range []string{"mods", "status"} {
 		if out, _ := m.mcsctl(t, args); !strings.Contains(out, blamed) {
 			t.Errorf("mcsctl %s does not say %q:\n%s", args, blamed, out)
 		}
 	}
+	m.mustMcsctl(t, "mods disable e2ebad --yes")
+	m.wantMods(t, lib.File, app2.File, off)
+	m.waitRunning(t)
 
 	m.mustMcsctl(t, "mods remove e2eapp e2elib e2ebad --yes")
 	m.wantMods(t)

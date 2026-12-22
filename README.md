@@ -99,7 +99,7 @@ letters, like `20261216-093000-K3QZP`. A backup is checked after it is written, 
 |---|---|---|
 | `automatic` | every `backups.every` (24h), or `backup create --temp` | the newest `backups.keep` (3), counted together with before-restore and before-change |
 | `before-restore` | before a restore, with `--backup-first` | the newest `backups.keep` (3), counted together with automatic and before-change |
-| `before-change` | before an update or upgrade | the newest `backups.keep` (3), counted together with automatic and before-restore |
+| `before-change` | before an update, an upgrade or a change to mods (unless `--no-backup`) | the newest `backups.keep` (3), counted together with automatic and before-restore |
 | `manual` | `backup create` | until you delete it |
 | `before-delete` | before `delete-server` | until you delete it |
 
@@ -234,29 +234,47 @@ it also says around when that should end, when it can tell.
 | `mcsctl mods versions NAME` | the game versions that it has a version for |
 
 `enable`, `disable`, `remove` and `update` show what they would do, ask, and apply it
-all with one restart. `--yes` does not ask, and `--now` does not wait for the players.
-`NAME` is the name of the mod, its id or its file, in upper or lower case; if it could be
-more than one, nothing is done and they are listed, so use the file. A jar copied in by hand,
-even with `sudo`, is listed and changed as any other.
+all with one restart, or a start if Minecraft is stopped. `--yes` does not ask, and `--now`
+does not wait for the players. `NAME` is the name of the mod, its id or its file, in upper or
+lower case; if it could be more than one, nothing is done and they are listed, so use the
+file. A jar copied in by hand, even with `sudo`, is listed and changed as any other.
 
 The plan warns of mods that do not go together or lack another ("may" when it cannot be
-sure), and of blocks and items that go from the world. If a mod that goes adds blocks or
-items, a backup is made first; otherwise not, unless `--backup-first`. `--no-backup` makes
-none. If the plan is not what was shown by the time it is applied, it is shown again and you
-are asked again; with `--yes`, it ends with an error. Without a terminal and without `--yes`,
-it only shows the plan. Disabling a mod that a change of version disabled only keeps it
-disabled, with no restart.
+sure), and of blocks and items that go from the world. A `before-change` backup is made first by
+default: if a mod that adds blocks or items goes, Minecraft takes them out of the world, and
+only a backup brings them back. `--no-backup` makes none, and then the plan warns, in English
+or in Spanish:
 
-If Minecraft does not start with the new mods, the ones of before are put back by themselves
-and it starts with them, and `mcsctl mods` says why. The world stays as it is: if a backup
-was made first, the message says how to put it back with `mcsctl backup restore ID`, while
-that backup is there. When the end of the log names the mods to blame, the answer, `mcsctl
-mods` and `mcsctl status` say them; for those that are enabled, with the `mcsctl mods disable`
-that disables each one. Paper starts even if a plugin does not load: the change stays, and
-the answer and `mcsctl status` name the plugin.
-Undo, in the Mods tab of the panel, takes back only the mod files of the last changes: not
-the world nor the settings of the mods. It is no longer possible after `mcsctl updates
-apply`, a change of version or a restore.
+> No backup: if something goes wrong, you will not be able to get the world back
+>
+> Sin backup: si algo sale mal, no podrás recuperar el mundo
+
+If there is room for the change but not for its backup, the message says that `--no-backup`
+would fit. If the plan is not what was shown by the time it is applied, it is shown again and
+you are asked again; with `--yes`, it ends with an error. Without a terminal and without
+`--yes`, it only shows the plan. Disabling a mod that a change of version disabled only keeps
+it disabled, with no restart.
+
+If Minecraft does not start with the new mods, it stays stopped with them, and nothing is put
+back by itself: neither the mods of before nor the world. The answer, `mcsctl mods` and
+`mcsctl status` name the mods that the end of the log blames (`mcsctl logs` shows it), and
+give the commands that fix it: `mcsctl mods disable NAME` for each one that is enabled, and
+`mcsctl backup restore ID` for the backup made first, while it is there: the backup is the way
+back. Removing the mod or changing its version fixes it too. A later `mcsctl start`, or a start
+of the machine, runs the mods as they are in the folder; if it fails again, Minecraft stays
+stopped again. Updates and changes of version are not like this: if Minecraft does not start
+after one, their backup is put back by itself. Paper starts even if a plugin does not load: the
+change stays, and the answer and `mcsctl status` name the plugin.
+
+Minecraft is started with `-Duser.language=en -Duser.country=US`, so that the errors of Fabric
+are recognised on a system in another language. Where `JDK_JAVA_OPTIONS` or
+`JAVA_TOOL_OPTIONS` already set `user.language` or `user.country`, that one is left to them.
+
+A jar is read for its name, version and the mods it needs. If the jars inside it cannot all be
+read, `mcsctl mods` says "not read whole" under its row, the panel says so in its actions, and
+the plan says that it may have what another mod lacks. Only the first 500 jars of the folder of
+mods, by name, are read (`mods.MaxJars`): with more, `mcsctl mods`, the plan and the panel say
+that only some of the mods were looked at.
 
 ### Change the game version
 
@@ -383,10 +401,16 @@ restore, an update or a deletion), the row above the bar says so on every tab: w
 doing, how far it is where that is known, and for how long, as in
 `◓ Restoring · extracting 43 % · 1m 12s`. Its mark turns only while the service answers.
 
-In Mods, Space marks a mod to be enabled or disabled and Enter opens what can be done with it:
-check for an update, see the compatible versions, update or delete it. Nothing changes until
-Apply and restart…, which shows the whole plan first, as a restore does. The marked changes live only
-in the panel: leaving with some not applied asks first.
+In Mods, each mod is a row with a box that says if it will be enabled; what is marked and not
+applied is yellow. Space ticks or unticks the box, `u` marks the update found, Delete or
+Backspace marks the mod to be deleted, `/` filters the list by name or file, and Enter opens
+what can be done with it: check for an update, see the compatible versions, enable, disable,
+update or delete it. A mod can be marked to be enabled or disabled and updated at once; deleting
+takes the place of both, and Space or `u` after it takes the deletion out: the latest mark wins.
+Nothing changes until Apply and restart…, which shows the whole plan first, with the backup as a
+box that is marked: unticked, it warns as `--no-backup` does. After a failed start, a button
+marks the mods blamed to be disabled. The marked changes live only in the panel: leaving with
+some not applied asks first.
 
 In the onboarding the versions are one list, the newest first under the name of each
 series, with the newest stable one chosen. ↓ and PgDn go on into the older ones, which
