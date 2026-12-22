@@ -25,7 +25,6 @@ var en = map[string]string{
 	"config.symlink":             "%s is a symbolic link; mcsctl only reads its settings from a regular file",
 	"config.not_regular":         "%s is not a regular file; mcsctl only reads its settings from one",
 	"config.too_big":             "%s is bigger than %s, so it cannot be the settings of mcsctl",
-	"config.not_yet":             "%s is a setting of something that this version of mcsctl does not do yet",
 
 	"settings.server.memory":         "Memory",
 	"settings.max-players":           "Max players",
@@ -45,6 +44,7 @@ var en = map[string]string{
 	"settings.server-port":           "Port",
 	"settings.server.stop_timeout":   "Time to stop before offering to force",
 	"settings.server.warn_players":   "Warn players before a stop",
+	"settings.logs.keep_days":        "Days to keep old logs",
 	"settings.backups.every":         "Backup every",
 	"settings.backups.keep":          "Temporary backups kept",
 	"settings.backups.warn_players":  "Warn players before a backup",
@@ -78,6 +78,7 @@ var en = map[string]string{
 	"settings.changed":               "the file has changed since its settings were read; read them again",
 	"settings.bad_file":              "%s is not a file of settings: use config or properties",
 
+	"settings.help.logs.keep_days":        "Rotated logs older than this are deleted once a day. 0 keeps them all.",
 	"settings.help.updates.start_timeout": "How long Minecraft may take to start after an update or a change of version. If it takes longer, that counts as failed and the backup is put back.",
 
 	"instance.unreadable":        "cannot read %s: %s",
@@ -237,6 +238,7 @@ var en = map[string]string{
 	"daemon.busy_restart":           "the server is being restarted; try again when that ends",
 	"daemon.busy_reload":            "mcsctl is being updated; try again in a moment",
 	"daemon.busy_backup":            "a backup is being made; try again when it ends",
+	"daemon.busy_logs":              "old logs are being removed; try again in a moment",
 	"daemon.busy_until":             "it should end around %s (in about %s)",
 	"daemon.backup.saving":          "Saving the world",
 	"daemon.backup.copying":         "Copying the server",
