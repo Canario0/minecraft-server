@@ -357,6 +357,15 @@ func setLine(data []byte, key, value string) []byte {
 	if len(out) > 0 && out[len(out)-1] != '\n' && out[len(out)-1] != '\r' {
 		out = append(out, newline...)
 	}
+	// A backslash at the end of the file joins the next line: an empty one takes it, or two
+	// if the file ends in \r, which makes one end of line with the first \n.
+	for range 2 {
+		text, offsets = decode(slices.Concat(out, []byte(line)))
+		if lines = logicalLines(text); offsets[lines[len(lines)-1].start] == len(out) {
+			break
+		}
+		out = append(out, newline...)
+	}
 	return append(out, line+newline...)
 }
 

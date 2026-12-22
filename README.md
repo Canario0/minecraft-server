@@ -69,6 +69,7 @@ Needs Go (the version in `go.mod`) and git, and Docker for `test-linux`, `deb-ch
 ```bash
 make build        # ./mcsctl
 make test         # the tests, with the race detector
+make fuzz         # new inputs for what reads the files and answers of others
 make test-linux   # the tests in a Linux container, as a normal user and as root
 make deb          # the packages for amd64 and arm64, in dist/
 make deb-check    # the scripts of the package, in a Debian container

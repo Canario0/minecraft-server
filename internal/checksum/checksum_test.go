@@ -16,6 +16,12 @@ func TestValid(t *testing.T) {
 		{"sha1", a(40), true},
 		{"sha256", a(64), true},
 		{"sha512", a(128), true},
+		{"sha1", "0123456789abcdef0123456789abcdef01234567", true},
+		// Next to the digits and the letters that are valid.
+		{"sha1", a(39) + "/", false},
+		{"sha1", a(39) + ":", false},
+		{"sha1", a(39) + "`", false},
+		{"", "", false},
 		{"sha1", a(39), false},
 		{"sha1", a(41), false},
 		{"sha256", a(63), false},
