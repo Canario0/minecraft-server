@@ -263,3 +263,16 @@ func TestResolveChange(t *testing.T) {
 		})
 	}
 }
+
+// Without a number that says which build is installed, none is newer.
+func TestPaperLoaderUpdateOfAnUnknownBuild(t *testing.T) {
+	for _, installed := range []string{"", "x", "118-x"} {
+		f := newFake(t)
+		f.serveBuilds(120, "STABLE")
+		c, l := loaderOf(t, f, "paper")
+		m := instance.Manifest{Loader: "paper", GameVersion: "26.3", LoaderVersion: installed}
+		if r, ok, err := c.LoaderUpdate(t.Context(), l, m); ok || err != nil {
+			t.Errorf("%q: %+v %v", installed, r, err)
+		}
+	}
+}

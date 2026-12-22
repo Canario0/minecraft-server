@@ -184,3 +184,20 @@ func TestTailKeepsTheEnd(t *testing.T) {
 		t.Errorf("%q, %q", w.b, w.lastLine())
 	}
 }
+
+// A greedy string takes the rest of the line, and the others one word.
+func TestStrings(t *testing.T) {
+	commands := `{"type": "root", "children": {
+		"all": {"type": "literal", "children": {"text": {"type": "argument", "parser": "brigadier:string", "properties": {"type": "greedy"}, "executable": true,
+			"children": {"after": {"type": "literal", "executable": true}}}}},
+		"one": {"type": "literal", "children": {"text": {"type": "argument", "parser": "brigadier:string", "properties": {"type": "word"},
+			"children": {"after": {"type": "literal", "executable": true}}}}}}}`
+	d, err := Parse("26.3", []byte(commands), []byte("{}"), nil)
+	must(t, err)
+	if got := d.Complete("one x ", nil).Candidates.slice(); !slices.Equal(got, []string{"after"}) {
+		t.Errorf("after one word: %q", got)
+	}
+	if got := d.Complete("all x ", nil).Candidates.slice(); got != nil {
+		t.Errorf("after a greedy string: %q", got)
+	}
+}
