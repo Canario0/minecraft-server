@@ -49,7 +49,7 @@ func (d *daemon) setAsideDir(id string) string { return d.extracted(id) + "-old"
 type restoreJob struct {
 	store   backup.Store
 	info    backup.Info
-	content int64 // the most that Extract writes
+	content int64 // the most that ExtractWith writes
 	server  bool  // there is one, to stop
 	ran     bool  // Minecraft ran, and runs again if the backup is not placed
 	first   bool  // there is a server and it is backed up first, as before says

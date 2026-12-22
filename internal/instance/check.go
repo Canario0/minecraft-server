@@ -6,15 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"hash"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
-
-	"github.com/Canario0/minecraft-server/internal/checksum"
 )
 
 // Check reports whether the manifest, the installed jars and the world agree on the
@@ -93,25 +89,11 @@ func worldFits(world, game, from string) bool {
 	return world == "" || world == game || world == from
 }
 
-// exists reports whether there is anything at path, without following a link.
-func exists(path string) (bool, error) {
-	_, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, unreadable(path, err)
-	}
-	return true, nil
-}
-
 // jarInfo is what a jar says about itself.
 type jarInfo struct {
-	sum     string
-	game    string
-	loader  string // launcher only, or the build that Paper's patched jar says
-	java    int    // game jar and paper.jar
-	patched string // paper.jar only: the SHA-256 of the jar it makes, if it lists it
+	sum    string
+	game   string
+	loader string // launcher only, or the build that Paper's patched jar says
 }
 
 // willRun returns the game version that would run: want only if both the
@@ -145,25 +127,9 @@ func readGameJar(path, wantSum string) (jarInfo, error) {
 }
 
 // readPaperJar reads paper.jar, which carries the version.json of the game it
-// patches, and the list of the jars it makes.
+// patches.
 func readPaperJar(dir, wantSum string) (jarInfo, error) {
-	return readJar(filepath.Join(dir, paperJar), wantSum, sha256.New(), func(read func(string) ([]byte, error), j *jarInfo) error {
-		if err := readVersionJSON(read, j); err != nil {
-			return err
-		}
-		// Lines of "<sha256>\t<game version>\t<path>".
-		data, err := read("META-INF/versions.list")
-		if err != nil {
-			return nil // only the build depends on it
-		}
-		for line := range strings.Lines(string(data)) {
-			f := strings.Split(strings.TrimRight(line, "\r\n"), "\t")
-			if len(f) == 3 && f[1] == j.game && f[2] == j.game+"/paper-"+j.game+".jar" && checksum.Valid("sha256", f[0]) {
-				j.patched = f[0]
-			}
-		}
-		return nil
-	})
+	return readJar(filepath.Join(dir, paperJar), wantSum, sha256.New(), readVersionJSON)
 }
 
 func readVersionJSON(read func(string) ([]byte, error), j *jarInfo) error {
@@ -172,13 +138,12 @@ func readVersionJSON(read func(string) ([]byte, error), j *jarInfo) error {
 		return err
 	}
 	var v struct {
-		ID   string `json:"id"`
-		Java int    `json:"java_version"`
+		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(data, &v); err != nil {
 		return err
 	}
-	j.game, j.java = v.ID, v.Java
+	j.game = v.ID
 	return checkGame("version.json", j.game)
 }
 

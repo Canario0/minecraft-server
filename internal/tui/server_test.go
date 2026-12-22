@@ -42,8 +42,8 @@ func (s *service) ends(phase string) {
 	})
 }
 
-// requested opens the pop-up of a key and accepts it. It returns the ID of what it asks.
-func (r *rig) requested(key, name string) string {
+// requested opens the pop-up of name and accepts it. It returns the ID of what it asks.
+func (r *rig) requested(name string) string {
 	r.t.Helper()
 	n := r.s.called(name)
 	r.ask(name)
@@ -296,7 +296,7 @@ func TestStopFromBeginningToEnd(t *testing.T) {
 		r := newRig(t, s, lang, 80, 24)
 		r.m.t.brief = 50 * time.Millisecond
 		r.shows("Ana, Luis, Pepe")
-		id := r.requested("s", "stop")
+		id := r.requested("stop")
 		if o := s.asked[0]; id == "" || !o.Started.Equal(s.st.Started) || o.Now {
 			t.Errorf("%+v", o)
 		}
@@ -332,7 +332,7 @@ func TestRestartFromBeginningToEnd(t *testing.T) {
 	r := newRig(t, s, "es", 80, 24)
 	r.m.t.brief = 50 * time.Millisecond
 	r.shows("Ana, Luis, Pepe")
-	id := r.requested("r", "restart")
+	id := r.requested("restart")
 	r.warns(id, "restart", "repa", 6500*time.Millisecond)
 	r.shows("Se reinicia en 7 s", "Avisando a los jugadores: 7 s", "Cancelar el reinicio", "○ Volver a arrancar")
 	s.does(id, "restart", "repa", api.StepStopping)
@@ -361,7 +361,7 @@ func TestCancelTheCountdown(t *testing.T) {
 			r := newRig(t, s, "en", 80, 24)
 			r.m.t.brief = 50 * time.Millisecond
 			r.until("there is a status", func() bool { return r.m.online() })
-			id := r.requested(key, name)
+			id := r.requested(name)
 			r.warns(id, name, "repa", 10*time.Second)
 			r.shows("Warning the players: 10 s")
 			r.pass(time.Duration(10-left) * time.Second)
@@ -403,7 +403,7 @@ func TestCancelTooLate(t *testing.T) {
 		s.fails["cancel"] = tt.err
 		r := newRig(t, s, "en", 80, 24)
 		r.until("there is a status", func() bool { return r.m.online() })
-		id := r.requested("s", "stop")
+		id := r.requested("stop")
 		r.warns(id, "stop", "repa", 9*time.Second)
 		r.shows("Cancel the stop")
 		r.pass(time.Second)
@@ -424,7 +424,7 @@ func TestHide(t *testing.T) {
 	s.waits["stop"] = make(chan struct{})
 	r := newRig(t, s, "en", 80, 24)
 	r.until("there is a status", func() bool { return r.m.online() })
-	id := r.requested("s", "stop")
+	id := r.requested("stop")
 	r.warns(id, "stop", "repa", 9500*time.Millisecond)
 	r.shows("Cancel the stop")
 	r.pass(time.Second)
@@ -452,7 +452,7 @@ func TestErrorStays(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.m.t.brief = time.Millisecond
 	r.until("there is a status", func() bool { return r.m.online() })
-	r.requested("r", "restart")
+	r.requested("restart")
 	r.shows("It could not be restarted", "Port 25565")
 	r.polled() // that the error is not taken away: a poll that comes after
 	r.shows("Port 25565")
@@ -465,7 +465,7 @@ func TestErrorStays(t *testing.T) {
 	// If it was hidden, the note stays.
 	answer := make(chan struct{})
 	s.change(func() { s.waits["restart"] = answer })
-	r.requested("r", "restart")
+	r.requested("restart")
 	r.keys("esc")
 	close(answer)
 	r.shows("✗ It could not be restarted", "Esc dismiss")
@@ -574,7 +574,7 @@ func TestFollowedOperationIsReplaced(t *testing.T) {
 	s.fails["restart"] = &api.Error{Code: 409, Msgs: []i18n.Message{msg("daemon.replaced", "luis")}}
 	r := newRig(t, s, "en", 80, 24)
 	r.until("there is a status", func() bool { return r.m.online() })
-	id := r.requested("r", "restart")
+	id := r.requested("restart")
 	r.warns(id, "restart", "repa", time.Hour)
 	r.shows("Cancel the restart")
 	s.does("s-1", "stop", "luis", api.StepStopping)
@@ -594,7 +594,7 @@ func TestFollowedOperationIsReplaced(t *testing.T) {
 	s.waits["restart"] = make(chan struct{})
 	r = newRig(t, s, "en", 80, 24)
 	r.until("there is a status", func() bool { return r.m.online() })
-	r.requested("r", "restart")
+	r.requested("restart")
 	s.ends("stopped")
 	close(s.waits["restart"])
 	r.shows("Minecraft has not started again", "luis")
@@ -805,7 +805,7 @@ func TestStopBecomesOverdue(t *testing.T) {
 		s.fails[name] = &api.Error{Code: 409, Msgs: []i18n.Message{msg(why)}}
 		r := newRig(t, s, "en", 80, 24)
 		r.until("there is a status", func() bool { return r.m.online() })
-		id := r.requested(key, name)
+		id := r.requested(name)
 		s.does(id, name, "repa", api.StepStopping)
 		r.shows("Disconnect the players")
 		s.change(func() {
@@ -842,7 +842,7 @@ func TestTwoInterfaces(t *testing.T) {
 	two.pass(time.Second)
 	two.keys("enter")
 	two.shows("¿Reiniciar Minecraft?")
-	id := one.requested("s", "stop")
+	id := one.requested("stop")
 	one.warns(id, "stop", "repa", time.Hour)
 	one.shows("Cancel the stop")
 	if one.says("Asked by") {
@@ -931,7 +931,7 @@ func TestStopWhenStopped(t *testing.T) {
 		s.fails["stop"] = api.Fail(409, "daemon.already_stopped")
 		r := newRig(t, s, lang, 80, 24)
 		r.shows("Ana, Luis, Pepe")
-		r.requested("s", "stop")
+		r.requested("stop")
 		s.ends("stopped")
 		r.shows(want)
 		if r.says("It could not be stopped") || r.says("No se ha podido parar") {

@@ -3,6 +3,7 @@ package backup
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,17 @@ import (
 	"syscall"
 	"testing"
 )
+
+// extract is ExtractWith straight to the disk.
+func extract(ctx context.Context, archive, dir string, limit int64, progress Progress) error {
+	return ExtractWith(ctx, archive, dir, limit, progress, Disk{})
+}
+
+// verify is the SHA-256 that Check gives.
+func verify(ctx context.Context, archive string, want Info) (string, error) {
+	v, err := Check(ctx, archive, want, nil)
+	return v.SHA256, err
+}
 
 // handmade is a tar of the entries, as anyone could make it.
 func handmade(t *testing.T, all ...entry) []byte {
@@ -75,9 +87,9 @@ func TestExtractRefusesEscapes(t *testing.T) {
 				}
 			}
 			path := gzipped(t, handmade(t, all...))
-			err := Extract(t.Context(), path, dir, -1, nil)
+			err := extract(t.Context(), path, dir, -1, nil)
 			wantKey(t, err, "backup.unsafe_entry")
-			_, err = Verify(t.Context(), path, Info{NoWorld: true})
+			_, err = verify(t.Context(), path, Info{NoWorld: true})
 			wantKey(t, err, "backup.unsafe_entry")
 			for _, d := range []string{base, sibling} {
 				names, err := os.ReadDir(d)
@@ -94,7 +106,7 @@ func TestExtractRefusesEscapes(t *testing.T) {
 
 func TestExtractSaysTheNameSafely(t *testing.T) {
 	path := gzipped(t, handmade(t, file("../\x1b[31mred", "x", 0o644)))
-	err := Extract(t.Context(), path, t.TempDir(), -1, nil)
+	err := extract(t.Context(), path, t.TempDir(), -1, nil)
 	wantKey(t, err, "backup.unsafe_entry", "../red")
 }
 
@@ -111,7 +123,7 @@ func TestExtractModes(t *testing.T) {
 		folder("open/dir/", 0o1777),
 	))
 	dir := t.TempDir()
-	if err := Extract(t.Context(), path, dir, -1, nil); err != nil {
+	if err := extract(t.Context(), path, dir, -1, nil); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]fs.FileMode{
@@ -131,7 +143,7 @@ func TestExtractModes(t *testing.T) {
 func TestExtractLeavesOutTheManifest(t *testing.T) {
 	path := gzipped(t, handmade(t, file("a", "a", 0o644), file(ArchiveManifest, "{}", 0o644)))
 	dir := t.TempDir()
-	if err := Extract(t.Context(), path, dir, -1, nil); err != nil {
+	if err := extract(t.Context(), path, dir, -1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, ArchiveManifest)); !os.IsNotExist(err) {
@@ -153,7 +165,7 @@ func TestExtractRepeatedEntry(t *testing.T) {
 		t.Fatalf("Content %d: the manifest does not count, both entries of a do, a block each", v.Content)
 	}
 	var done, total int64
-	if err := Extract(t.Context(), path, dir, v.Content, func(d, n int64) { done, total = d, n }); err != nil {
+	if err := extract(t.Context(), path, dir, v.Content, func(d, n int64) { done, total = d, n }); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, filepath.Join(dir, "a")); got != "second" {
@@ -197,7 +209,7 @@ func TestEmptyEntriesCount(t *testing.T) {
 		return len(es)
 	}
 	dir := t.TempDir()
-	wantKey(t, Extract(t.Context(), path, dir, 10*block, nil), "backup.corrupt")
+	wantKey(t, extract(t.Context(), path, dir, 10*block, nil), "backup.corrupt")
 	if n := made(dir); n > 10 {
 		t.Errorf("%d entries made past the limit", n)
 	}
@@ -215,18 +227,18 @@ func TestEmptyEntriesCount(t *testing.T) {
 func TestExtractNeedsAnEmptyDir(t *testing.T) {
 	path := gzipped(t, handmade(t, file("a", "a", 0o644)))
 	dir := tree(t, map[string]string{"there": "x"})
-	wantKey(t, Extract(t.Context(), path, dir, -1, nil), "backup.dir_not_empty")
+	wantKey(t, extract(t.Context(), path, dir, -1, nil), "backup.dir_not_empty")
 	if read(t, filepath.Join(dir, "there")) != "x" {
 		t.Fatal("the folder changed")
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "a")); !os.IsNotExist(err) {
 		t.Fatal("a was extracted")
 	}
-	err := Extract(t.Context(), path, filepath.Join(t.TempDir(), "missing"), -1, nil)
+	err := extract(t.Context(), path, filepath.Join(t.TempDir(), "missing"), -1, nil)
 	wantKey(t, err, "backup.cannot_extract")
 }
 
-// An entry that declares more than the archive holds is damaged, and Extract writes only
+// An entry that declares more than the archive holds is damaged, and ExtractWith writes only
 // what is there, never zeros up to the size the header claims.
 func TestExtractStopsAtATruncatedEntry(t *testing.T) {
 	var buf bytes.Buffer
@@ -239,7 +251,7 @@ func TestExtractStopsAtATruncatedEntry(t *testing.T) {
 	}
 	path := gzipped(t, buf.Bytes()) // no more, and no end
 	dir := t.TempDir()
-	wantKey(t, Extract(t.Context(), path, dir, -1, nil), "backup.corrupt")
+	wantKey(t, extract(t.Context(), path, dir, -1, nil), "backup.corrupt")
 	if fi, err := os.Lstat(filepath.Join(dir, "big")); err == nil && fi.Size() > int64(len("only this")) {
 		t.Fatalf("big has %d bytes", fi.Size())
 	}
@@ -250,11 +262,11 @@ func TestExtractStopsAtATruncatedEntry(t *testing.T) {
 func TestExtractLimit(t *testing.T) {
 	path := gzipped(t, handmade(t, file("a", "0123456789", 0o644), file("b", "0123456789", 0o644)))
 	dir := t.TempDir()
-	wantKey(t, Extract(t.Context(), path, dir, 2*block-1, nil), "backup.corrupt")
+	wantKey(t, extract(t.Context(), path, dir, 2*block-1, nil), "backup.corrupt")
 	if fi, err := os.Lstat(filepath.Join(dir, "b")); err == nil {
 		t.Fatalf("b was written, %d bytes, past the limit", fi.Size())
 	}
-	if err := Extract(t.Context(), path, t.TempDir(), 2*block, nil); err != nil {
+	if err := extract(t.Context(), path, t.TempDir(), 2*block, nil); err != nil {
 		t.Fatalf("with the limit of its content: %v", err)
 	}
 }
@@ -264,9 +276,9 @@ func TestExtractLimit(t *testing.T) {
 func TestManifestCannotSkipTheWorld(t *testing.T) {
 	manifest, _ := json.Marshal(Info{World: "world", NoWorld: true})
 	path := gzipped(t, handmade(t, file("server.properties", "x", 0o644), file(ArchiveManifest, string(manifest), 0o644)))
-	_, err := Verify(t.Context(), path, Info{})
+	_, err := verify(t.Context(), path, Info{})
 	wantKey(t, err, "backup.no_level_dat", "world/level.dat")
-	if _, err := Verify(t.Context(), path, Info{NoWorld: true}); err != nil {
+	if _, err := verify(t.Context(), path, Info{NoWorld: true}); err != nil {
 		t.Fatalf("with NoWorld in the ficha: %v", err)
 	}
 }
@@ -283,7 +295,7 @@ func TestTooManyEntries(t *testing.T) {
 			*c.limit = 2
 			t.Cleanup(func() { *c.limit = was })
 			path := gzipped(t, handmade(t, c.all...))
-			wantKey(t, Extract(t.Context(), path, t.TempDir(), -1, nil), "backup.corrupt")
+			wantKey(t, extract(t.Context(), path, t.TempDir(), -1, nil), "backup.corrupt")
 			_, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
 			wantKey(t, err, "backup.corrupt")
 		})
@@ -353,7 +365,7 @@ func TestSparseEntriesAreRefused(t *testing.T) {
 			_, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
 			wantKey(t, err, "backup.unsafe_entry", "big")
 			dir := t.TempDir()
-			wantKey(t, Extract(t.Context(), path, dir, 200<<20, nil), "backup.unsafe_entry")
+			wantKey(t, extract(t.Context(), path, dir, 200<<20, nil), "backup.unsafe_entry")
 			if names, _ := os.ReadDir(dir); len(names) != 0 {
 				t.Fatalf("%s has %v", dir, names)
 			}
@@ -371,7 +383,7 @@ func TestLongNamesAreRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := gzipped(t, handmade(t, e))
-			wantKey(t, Extract(t.Context(), path, t.TempDir(), -1, nil), "backup.unsafe_entry")
+			wantKey(t, extract(t.Context(), path, t.TempDir(), -1, nil), "backup.unsafe_entry")
 			_, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
 			wantKey(t, err, "backup.unsafe_entry")
 		})

@@ -444,7 +444,7 @@ func (w *walker) descend(p place, seen fs.FileInfo, visit func(p place, fi fs.Fi
 // backup.link_outside. Where it goes is worked out from the folder of the link, by the
 // path alone, and must be inside the server folder, whether by its absolute path or by
 // the real one. What is kept is that place, relative to the folder of the link and
-// cleaned, so ".." comes only at its start, as Extract wants.
+// cleaned, so ".." comes only at its start, as ExtractWith wants.
 func (w *walker) link(p place) (string, error) {
 	rel := p.rel
 	target, err := p.dir.Readlink(p.name)

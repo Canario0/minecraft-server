@@ -124,43 +124,6 @@ func (s *service) Settings(context.Context) (api.Settings, error) {
 	return api.Settings{Items: slices.Clone(f.items), Config: f.revision(settings.Config), Properties: f.revision(settings.Properties)}, nil
 }
 
-func (s *service) SetSetting(ctx context.Context, ch api.SettingChange) error {
-	s.mu.Lock()
-	s.calls = append(s.calls, "set "+ch.Key+"="+ch.Value)
-	f := s.fake()
-	f.calls = append(f.calls, ch)
-	hold := f.hold
-	s.mu.Unlock()
-	if hold != nil {
-		select {
-		case <-hold:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.err != nil {
-		return s.err
-	}
-	if err := f.refuse[ch.Key]; err != nil {
-		delete(f.refuse, ch.Key)
-		return err
-	}
-	it, ok := settings.Find(ch.Key)
-	if !ok {
-		return &api.Error{Code: 400, Msgs: api.Messages(settings.Unknown(ch.Key))}
-	}
-	if err := it.Check(ch.Value, 0); err != nil {
-		return &api.Error{Code: 400, Msgs: api.Messages(err)}
-	}
-	if ch.Revision != f.revision(it.File) {
-		return api.ErrSettingsChanged
-	}
-	f.put(ch.Key, ch.Value, true)
-	return nil
-}
-
 // SetSettings keeps in calls each of the values, in the order of the catalog, with the
 // revision of its file that it was sent with.
 func (s *service) SetSettings(ctx context.Context, ch api.SettingsChanges) error {

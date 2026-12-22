@@ -230,7 +230,7 @@ func places(t *testing.T) []place {
 		{name: "restart", first: "Enter", harmful: true, reach: popup(func(r *rig) { up()(r); r.ask("restart") })},
 		{name: "follow", first: "Enter", serve: func(s *service) { s.waits["stop"] = make(chan struct{}) }, reach: func(r *rig) {
 			up()(r)
-			r.warns(r.requested("s", "stop"), "stop", "repa", time.Hour)
+			r.warns(r.requested("stop"), "stop", "repa", time.Hour)
 			r.until("the countdown", func() bool { return len(r.buttons()) == 2 })
 			r.pass(time.Second)
 		}},
@@ -247,7 +247,7 @@ func places(t *testing.T) []place {
 		}, reach: func(r *rig) {
 			up()(r)
 			r.m.t.brief = time.Millisecond
-			r.requested("r", "restart")
+			r.requested("restart")
 			r.until("the error", func() bool { return strings.Contains(r.text(), "25565") })
 			r.pass(time.Second)
 		}},

@@ -183,13 +183,6 @@ func newDownloads(t *testing.T) *downloads {
 	return d
 }
 
-// listed is how many times Fabric's game versions were asked for.
-func (d *downloads) listed() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(slices.DeleteFunc(slices.Clone(d.hits), func(p string) bool { return p != "/v2/versions/game" }))
-}
-
 func (d *downloads) requests() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()

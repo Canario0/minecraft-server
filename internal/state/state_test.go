@@ -13,13 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func open(t *testing.T, path string) *Store {
 	t.Helper()
-	s, recovered, err := Open(path)
+	s, recovered, err := OpenWith(path, fsutil.WriteAtomic)
 	if err != nil || recovered {
 		t.Fatalf("Open: recovered=%v err=%v", recovered, err)
 	}
@@ -63,7 +64,7 @@ func TestStateSurvivesCorruption(t *testing.T) {
 			os.WriteFile(path, []byte(content), 0o644)
 			os.WriteFile(path+".bad", []byte("older evidence"), 0o644)
 
-			s, recovered, err := Open(path)
+			s, recovered, err := OpenWith(path, fsutil.WriteAtomic)
 			if err != nil || !recovered {
 				t.Fatalf("recovered=%v err=%v", recovered, err)
 			}
@@ -91,7 +92,7 @@ func TestUnreadableIsNotCorrupt(t *testing.T) {
 	} else {
 		os.WriteFile(path, []byte(`{}`), 0)
 	}
-	s, recovered, err := Open(path)
+	s, recovered, err := OpenWith(path, fsutil.WriteAtomic)
 	if err == nil || recovered || s != nil {
 		t.Fatalf("s=%v recovered=%v err=%v", s, recovered, err)
 	}

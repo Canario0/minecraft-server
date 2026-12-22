@@ -16,6 +16,9 @@ import (
 	"time"
 )
 
+// slice returns all of them, in a list that it makes; nil if there are none.
+func (c *Candidates) slice() []string { return c.Window(0, c.Len()) }
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

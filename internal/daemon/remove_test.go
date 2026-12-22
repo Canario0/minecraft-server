@@ -290,7 +290,7 @@ func TestDeleteBlockedWithoutSpace(t *testing.T) {
 		c.tick()
 		temps = append(temps, r.made(api.BackupRequest{Temp: true, Now: true}))
 	}
-	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir, World: "world"})
+	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir})
 	must(t, err)
 	free.Store(uint64(copied) + backup.Margin + backup.Reserve(total) - 1)
 	p, err := r.DeletePlan(t.Context())

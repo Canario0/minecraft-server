@@ -77,7 +77,7 @@ func sizeArg(t *testing.T, msg i18n.Message, i int) uint64 {
 
 func (m *machine) whole() uint64 {
 	m.t.Helper()
-	n, err := backup.Measure(m.t.Context(), backup.Source{Dir: m.p.ServerDir, World: "world"})
+	n, err := backup.Measure(m.t.Context(), backup.Source{Dir: m.p.ServerDir})
 	must(m.t, err)
 	return uint64(n)
 }

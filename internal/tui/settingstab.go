@@ -87,7 +87,6 @@ type (
 		since time.Time // see settingsScreen.since
 	}
 	savedMsg struct {
-		id     int
 		values map[string]string
 		err    error
 		s      api.Settings // as they are after it
@@ -617,13 +616,13 @@ func (s *settingsScreen) send(m *model, after func(*model) tea.Cmd) tea.Cmd {
 	}
 	m.note.text = ""
 	s.asks++
-	id, ctx, b, limit, since := s.asks, m.ctx, m.b, m.t.setting, newest(m)
+	ctx, b, limit, since := m.ctx, m.b, m.t.setting, newest(m)
 	ch := api.SettingsChanges{Values: values, Config: s.data.Config, Properties: s.data.Properties}
 	return func() tea.Msg {
 		err := within(ctx, limit, func(ctx context.Context) error { return b.SetSettings(ctx, ch) })
 		var got api.Settings
 		serr := within(ctx, limit, func(ctx context.Context) (err error) { got, err = b.Settings(ctx); return err })
-		return savedMsg{id, values, err, got, serr, since}
+		return savedMsg{values, err, got, serr, since}
 	}
 }
 

@@ -331,7 +331,7 @@ func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Prog
 			}
 		} else {
 			// A setup that never placed this server has nothing to write to it.
-			if err := d.savePendingSetup(nil); err != nil {
+			if err := d.forgetPendingSetup(); err != nil {
 				return err
 			}
 			if err := d.createConfig(&state.Setup{Memory: r.Memory}); err != nil {
@@ -463,7 +463,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	_, err = d.o.loaders.Install(op.ctx, d.p.ServerDir, l, release, func(key string) { step(key) })
 	if err != nil {
 		if instance.Check(d.p.ServerDir) != nil {
-			return errors.Join(err, d.savePendingAdmin("", ""), d.savePendingSetup(nil))
+			return errors.Join(err, d.savePendingAdmin("", ""), d.forgetPendingSetup())
 		}
 		d.log.Printf("the server is installed, with problems: %s", english(err))
 		warn(emit, api.Messages(err)...)
@@ -499,7 +499,7 @@ func (d *daemon) writeChoices(c *state.Setup) error {
 	if err := ensureProperties(d.p.ServerDir, c.Open, c.Hardcore); err != nil {
 		return err
 	}
-	return d.savePendingSetup(nil)
+	return d.forgetPendingSetup()
 }
 
 // pendingFor is what a setup still has to write, if it is for the server that is in the
@@ -516,11 +516,12 @@ func (d *daemon) pendingFor() *state.Setup {
 	return c
 }
 
-func (d *daemon) savePendingSetup(c *state.Setup) error {
-	if d.state.Get().PendingSetup == nil && c == nil {
+// forgetPendingSetup drops the pending setup, if there is one.
+func (d *daemon) forgetPendingSetup() error {
+	if d.state.Get().PendingSetup == nil {
 		return nil
 	}
-	if err := d.syncedLater(d.state.Update(func(s *state.State) { s.PendingSetup = c }), "the pending setup"); err != nil {
+	if err := d.syncedLater(d.state.Update(func(s *state.State) { s.PendingSetup = nil }), "the pending setup"); err != nil {
 		return cannotUse(statePath(d.p), err)
 	}
 	return nil
@@ -536,7 +537,7 @@ func (d *daemon) finishSetup() {
 	}
 	if d.pendingFor() == nil {
 		d.log.Printf("the settings of a setup that did not finish are not for the server that is there now; forgetting them")
-		if err := d.savePendingSetup(nil); err != nil {
+		if err := d.forgetPendingSetup(); err != nil {
 			d.log.Printf("cannot forget them: %s", english(err))
 		}
 		return

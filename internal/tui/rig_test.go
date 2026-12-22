@@ -428,11 +428,6 @@ func (s *service) updates() *updatesFake {
 	return s.ups
 }
 
-// withUpdates changes what the service has of the updates.
-func (s *service) withUpdates(change func(f *updatesFake)) {
-	s.change(func() { change(s.updates()) })
-}
-
 // seenUpdates is a copy of what the service has had asked of the updates.
 func (s *service) seenUpdates() updatesFake {
 	s.mu.Lock()

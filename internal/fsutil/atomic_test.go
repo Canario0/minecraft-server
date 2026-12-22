@@ -79,7 +79,7 @@ func TestWriteAtomicThatIsNotDurable(t *testing.T) {
 	}
 }
 
-func TestMove(t *testing.T) {
+func TestMoveWith(t *testing.T) {
 	dir := t.TempDir()
 	from, to := filepath.Join(dir, "a"), filepath.Join(dir, "sub", "a")
 	if err := os.Mkdir(filepath.Dir(to), 0o755); err != nil {
@@ -88,13 +88,13 @@ func TestMove(t *testing.T) {
 	if err := os.WriteFile(from, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Move(from, to); err != nil {
+	if err := MoveWith(from, to, os.Rename); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(to); err != nil || string(data) != "x" {
 		t.Errorf("%q %v", data, err)
 	}
-	if err := Move(from, to); !errors.Is(err, os.ErrNotExist) {
+	if err := MoveWith(from, to, os.Rename); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%v", err)
 	}
 }

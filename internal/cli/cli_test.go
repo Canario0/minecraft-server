@@ -26,6 +26,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -790,7 +791,7 @@ func TestSigterm(t *testing.T) {
 				if err := syscall.Kill(-cmd.Process.Pid, 0); err == nil {
 					t.Error("something is still running")
 				}
-				store, _, err := state.Open(filepath.Join(p.StateDir, "state.json"))
+				store, _, err := state.OpenWith(filepath.Join(p.StateDir, "state.json"), fsutil.WriteAtomic)
 				must(t, err)
 				if s := store.Get(); len(s.Crashes) != 0 || s.StoppedOnPurpose {
 					t.Errorf("state %+v", s)

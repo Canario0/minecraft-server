@@ -102,7 +102,7 @@ func TestCreateIsWholeOrNothing(t *testing.T) {
 	info := someInfo
 	info.ID = ""
 	info.Created = time.Time{}
-	got, err := s.Create(t.Context(), Source{Dir: srv, World: "world"}, info, CreateOptions{})
+	got, err := s.Create(t.Context(), Source{Dir: srv}, info, CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestCreateIsWholeOrNothing(t *testing.T) {
 			t.Errorf("%s: %v %v", n, fi, err)
 		}
 	}
-	if _, err := Verify(t.Context(), s.Path(got.ID), again); err != nil {
+	if _, err := verify(t.Context(), s.Path(got.ID), again); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -164,7 +164,7 @@ func TestDiskFullAtEachStep(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "world", "region.mca"), noise, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	src := Source{Dir: dir, World: "world"}
+	src := Source{Dir: dir}
 	ref := newStore(t)
 	whole, err := ref.Create(t.Context(), src, someInfo, CreateOptions{})
 	if err != nil {
@@ -192,7 +192,7 @@ func TestDiskFullAtEachStep(t *testing.T) {
 func TestCreateCancelledLeavesNothing(t *testing.T) {
 	s := newStore(t)
 	ctx, cancel := contextWithCancel(t)
-	_, err := s.Create(ctx, Source{Dir: server(t), World: "world"}, someInfo, CreateOptions{Copied: func(string) { cancel() }})
+	_, err := s.Create(ctx, Source{Dir: server(t)}, someInfo, CreateOptions{Copied: func(string) { cancel() }})
 	if !errors.Is(err, ctx.Err()) {
 		t.Fatalf("error %v", err)
 	}
@@ -422,7 +422,7 @@ func TestCreateFailsIfItIsNotABackupAfterAll(t *testing.T) {
 		os.Remove(s.Path(someInfo.ID)) // something took the archive
 		return os.WriteFile(path, data, 0o640)
 	}}
-	if _, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, someInfo, o); err == nil {
+	if _, err := s.Create(t.Context(), Source{Dir: server(t)}, someInfo, o); err == nil {
 		t.Fatal("Create said it made a backup that is not there")
 	}
 	if got := names(t, s.Dir); len(got) != 0 {
@@ -553,7 +553,7 @@ func TestCreateRefusesAnIDOfAnotherSecond(t *testing.T) {
 	s := newStore(t)
 	info := someInfo
 	info.Created = info.Created.Add(time.Second)
-	_, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, info, CreateOptions{})
+	_, err := s.Create(t.Context(), Source{Dir: server(t)}, info, CreateOptions{})
 	if key(err) != "backup.bad_id" {
 		t.Fatalf("error %v", err)
 	}
@@ -566,7 +566,7 @@ func TestCreateRefusesAnIDOfAnotherSecond(t *testing.T) {
 // The archive is checked before it takes its name: a cut while checking leaves only a .part.
 func TestCheckedBeforeItIsNamed(t *testing.T) {
 	s := newStore(t)
-	_, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, someInfo, CreateOptions{Checking: func() {
+	_, err := s.Create(t.Context(), Source{Dir: server(t)}, someInfo, CreateOptions{Checking: func() {
 		f, err := os.OpenFile(s.part(someInfo.ID), os.O_WRONLY|os.O_APPEND, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -583,7 +583,7 @@ func TestCheckingComesBetweenWritingAndTheFicha(t *testing.T) {
 	info.ID = ""
 	info.Created = time.Time{}
 	var seen [][]string
-	got, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, info, CreateOptions{Checking: func() {
+	got, err := s.Create(t.Context(), Source{Dir: server(t)}, info, CreateOptions{Checking: func() {
 		seen = append(seen, names(t, s.Dir))
 	}})
 	if err != nil {
@@ -604,7 +604,7 @@ func TestCreateSaysEachWait(t *testing.T) {
 		}
 	}
 	var checked, size int64
-	got, err := s.Create(t.Context(), Source{Dir: server(t), World: "world"}, someInfo, CreateOptions{
+	got, err := s.Create(t.Context(), Source{Dir: server(t)}, someInfo, CreateOptions{
 		Progress: func(int64, int64) { say("copying") },
 		Syncing:  func() { say("syncing") },
 		Checking: func() { say("checking") },

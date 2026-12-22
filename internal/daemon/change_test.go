@@ -233,7 +233,7 @@ func TestChangeNeedsRoomForTheRollback(t *testing.T) {
 		c.tick()
 		temps = append(temps, r.made(api.BackupRequest{Temp: true}))
 	}
-	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir, World: "world"})
+	copied, err := backup.Measure(t.Context(), backup.Source{Dir: m.p.ServerDir})
 	must(t, err)
 	downloads := len(lithium2.Jar) + len(easyauth2.Jar) + len(luckperms.Jar)
 	enough := uint64(2*copied+int64(downloads)) + 2*backup.Margin + backup.Reserve(total)

@@ -44,7 +44,6 @@ type Backend interface {
 	Completion(context.Context) (*complete.Data, error) // nil if the service has none yet
 	KnownPlayers(context.Context) ([]string, error)
 	Settings(context.Context) (api.Settings, error)
-	SetSetting(context.Context, api.SettingChange) error
 	SetSettings(context.Context, api.SettingsChanges) error
 	SettingsFile(ctx context.Context, name string) (api.SettingsFile, error)
 	SaveSettingsFile(context.Context, api.SettingsFile) error
