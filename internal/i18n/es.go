@@ -1392,6 +1392,7 @@ var es = map[string]string{
 	"tui.mods.other_game": "No dice que funcione con %s",
 
 	"tui.mods.back":         "Volver",
+	"tui.mods.hit_marked":   "✓ marcado",
 	"tui.mods.add":          "Añadir…",
 	"tui.mods.search_title": "Buscar en Modrinth",
 	"tui.mods.search":       "Buscar",

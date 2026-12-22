@@ -473,6 +473,14 @@ func (m *model) moveItem(key string) bool {
 	return true
 }
 
+// popupItem is the row of the list of the pop-up with the focus.
+func (m *model) popupItem() int {
+	if m.popup == nil {
+		return 0
+	}
+	return m.popup.item
+}
+
 // pickItem is a click on a row of the list: the focus, and Enter if the list says so.
 func (m *model) pickItem(i int) tea.Cmd {
 	p := m.popup
@@ -532,14 +540,23 @@ func (m *model) cover(b block) (all block, ok bool) {
 	s := m.popup.dialog.sheet(m)
 	w, h := m.width, min(m.height, m.barTop)
 	across := s.across(w)
-	box, ok := m.box(s, across, h)
+	top, rows := 0, h // where it goes
+	box, ok := block{}, false
+	if r := m.room; s.wide && r[1] > r[0] { // inside the tab, if it fits there
+		if box, ok = m.box(s, across, r[1]-r[0]); ok {
+			top, rows = r[0], r[1]-r[0]
+		}
+	}
 	if !ok {
-		h = m.height
+		box, ok = m.box(s, across, h)
+	}
+	if !ok {
+		h, rows = m.height, m.height
 		if box, ok = m.box(s, across, h); !ok {
 			return all, false
 		}
 	}
-	x, y := (w-across)/2, (h-len(box.rows))/2
+	x, y := (w-across)/2, top+(rows-len(box.rows))/2
 	canvas := lipgloss.NewCanvas(w, m.height)
 	canvas.Compose(lipgloss.NewLayer(strings.Join(b.rows, "\n")))
 	m.each(canvas, 0, 0, w, h, m.look.fade)

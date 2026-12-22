@@ -5,6 +5,7 @@ package tui
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -48,12 +49,12 @@ func (d *modCard) got(_ *model, msg cardMsg) {
 	if msg.err != nil {
 		return
 	}
-	c := msg.card
+	c := msg.card // its slices are the service's: they are copied before they are cleaned
 	c.Title, c.Description = clean(c.Title, mods.MaxTitle), clean(c.Description, aboutMost)
-	c.Versions = c.Versions[:min(len(c.Versions), mods.MaxShown)]
+	c.Versions = slices.Clone(c.Versions[:min(len(c.Versions), mods.MaxShown)])
 	for i, v := range c.Versions {
 		v.Number = clean(v.Number, mods.MaxNumber)
-		v.Needs = v.Needs[:min(len(v.Needs), mods.MaxDeps)]
+		v.Needs = slices.Clone(v.Needs[:min(len(v.Needs), mods.MaxDeps)])
 		for j, n := range v.Needs {
 			v.Needs[j] = clean(n, mods.MaxTitle)
 		}

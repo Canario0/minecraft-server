@@ -53,6 +53,8 @@ type modsScreen struct {
 	chosen map[string]api.ModVersion  // the versions marked from a card, by id
 
 	why string // why the last changes asked for from here lacked room
+
+	changesRow int // where the row of the changes was drawn, in the tab; 0 if it was not
 }
 
 type (
@@ -358,7 +360,11 @@ func (s *modsScreen) buttons(m *model) []tabButton {
 		all = append(all, tabButton{m.blamedLabel(offered), func(m *model) tea.Cmd { s.turnOff(offered); return nil }})
 	}
 	return append(all, tabButton{m.p.T("tui.mods.add"), func(m *model) tea.Cmd {
-		return m.openSearch(newModSearch(api.ModQuery{}, addMod), "")
+		d := newModSearch(api.ModQuery{}, addMod)
+		d.marked = func(m *model, project string) bool {
+			return slices.ContainsFunc(m.mods.changes, func(c state.ModChange) bool { return c.Project == project && c.Version != "" })
+		}
+		return m.openSearch(d, "")
 	}})
 }
 
@@ -677,6 +683,7 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 	if line {
 		b.add(separator)
 	}
+	s.changesRow = len(b.rows)
 	b.add(s.marked(m, w))
 	b.place(foot, 0)
 	return title, b

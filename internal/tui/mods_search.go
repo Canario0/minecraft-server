@@ -25,7 +25,8 @@ func clean(s string, most int) string { return plain(mods.Clean(s, most)) }
 type modSearch struct {
 	q      api.ModQuery // the last one asked for
 	add    func(*model, api.ModCard, api.ModVersion) tea.Cmd
-	beta   bool // the cards offer betas
+	beta   bool                                // the cards offer betas
+	marked func(m *model, project string) bool // whether a hit is marked already; nil: none is
 	asking bool
 	asked  bool
 	found  api.ModResults
@@ -102,7 +103,7 @@ func (d *modSearch) key(m *model, key string) (tea.Cmd, bool) {
 		return d.page(m, 1), true
 	case key == "pgup":
 		return d.page(m, -1), true
-	case key == "b" && m.popup.focus != onField:
+	case key == "b" && m.popup.focus == onBox: // elsewhere it is written
 		d.beta = !d.beta
 		return nil, true
 	}
@@ -141,8 +142,11 @@ func (d *modSearch) sheet(m *model) sheet {
 	if hits := d.found.Hits; len(hits) > 0 {
 		s.list = &pickList{accept: m.p.T("tui.popup.open"), clicks: true, enter: d.openCard}
 		for _, h := range hits {
-			s.list.rows = append(s.list.rows, pickRow{text: clean(h.Title, mods.MaxTitle),
-				tail: "  " + pad(clean(h.Author, mods.MaxTitle), 16) + "  " + pad(present.Downloads(m.p, h.Downloads), 6)})
+			tail := "  " + pad(clean(h.Author, mods.MaxTitle), 16) + "  " + pad(present.Downloads(m.p, h.Downloads), 6)
+			if d.marked != nil && d.marked(m, h.Project) {
+				tail = "  " + m.p.T("tui.mods.hit_marked") + tail
+			}
+			s.list.rows = append(s.list.rows, pickRow{text: clean(h.Title, mods.MaxTitle), tail: tail})
 		}
 		first, last := d.found.Offset+1, d.found.Offset+len(hits)
 		s.under = append(s.under, para{text: m.p.T("tui.mods.page", strconv.Itoa(first), strconv.Itoa(last), strconv.Itoa(max(d.found.Total, last))), style: dim})
@@ -154,18 +158,10 @@ func (d *modSearch) sheet(m *model) sheet {
 		}
 	}
 	s.under = append(s.under, para{}, para{text: m.p.T("tui.mods.own_jar"), style: dim, spare: true})
-	if m.popup == nil || m.popup.focus != onField {
+	if m.popup != nil && m.popup.focus == onBox {
 		s.keys = append(s.keys, hint{key: "b", label: m.p.T("tui.mods.betas"), do: toggleBox})
 	}
 	return s
-}
-
-// popupItem is the row of the list of the pop-up with the focus.
-func (m *model) popupItem() int {
-	if m.popup == nil {
-		return 0
-	}
-	return m.popup.item
 }
 
 // betaBox is the selector of the versions offered: the stable ones, or also the betas.

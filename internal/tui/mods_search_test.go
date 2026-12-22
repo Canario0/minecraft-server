@@ -134,9 +134,12 @@ func TestSearchPages(t *testing.T) {
 	}
 	r.shows("Mod 44", "41–45 de 45")
 	r.done(func() { r.keys("pgdown") })
-	got := s.searches()
-	if offsets := []int{got[0].Offset, got[1].Offset, got[2].Offset}; len(got) != 3 || !slices.Equal(offsets, []int{0, 20, 40}) {
-		t.Errorf("searches %+v", got)
+	var offsets []int
+	for _, q := range s.searches() {
+		offsets = append(offsets, q.Offset)
+	}
+	if !slices.Equal(offsets, []int{0, 20, 40}) {
+		t.Errorf("searches at %v", offsets)
 	}
 	r.keys("pgup")
 	r.until("the page before", func() bool { return r.search().found.Offset == 20 && !r.search().asking })
@@ -316,5 +319,89 @@ func (r *rig) focusSeen(w, h int, text string) {
 	}
 	if text != "" {
 		r.shows(text)
+	}
+}
+
+// b is written like any other letter: only on the selector does it turn the betas on.
+func TestSearchBetaKeyOnlyOnTheSelector(t *testing.T) {
+	t.Parallel()
+	r := inMods(t, searchService(3, titled), "es", 80, 24)
+	r.openSearch()
+	r.searchFor("sodium")
+	r.keys("down")
+	r.types("bat")
+	if d := r.search(); d.beta || r.m.popup.input.Value() != "sodiumbat" {
+		t.Fatalf("beta %v, field %q", d.beta, r.m.popup.input.Value())
+	}
+	for r.m.popup.focus != onBox {
+		r.keys("shift+tab")
+	}
+	r.keys("b")
+	if !r.search().beta || r.m.popup.input.Value() != "sodiumbat" {
+		t.Errorf("on the selector: beta %v, field %q", r.search().beta, r.m.popup.input.Value())
+	}
+}
+
+// At 80×24 the search stays inside the tab, under its tabs and over the row of changes, and
+// a hit that is marked says so.
+func TestSearchStaysInTheTab(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"es", "en"} {
+		r := inMods(t, searchService(45, titled), lang, 80, 24)
+		r.openSearch()
+		r.searchFor("sodium")
+		r.openCard()
+		r.press(r.m.p.T("tui.mods.card_add"))
+		r.search()
+		r.shows(r.m.p.T("tui.mods.hit_marked"), "+ Sodium")
+		rows := strings.Split(r.text(), "\n")
+		if !strings.Contains(rows[0], r.m.p.T("tui.summary")) {
+			t.Errorf("%s: the tabs are covered\n%s", lang, r.text())
+		}
+		if n := strings.Count(r.text(), r.m.p.T("tui.mods.hit_marked")); n != 1 {
+			t.Errorf("%s: %d hits marked\n%s", lang, n, r.text())
+		}
+		r.fits(80, 24)
+	}
+}
+
+// When the card cannot be read, it says why, and goes back to the search.
+func TestCardError(t *testing.T) {
+	t.Parallel()
+	s := searchService(3, titled)
+	s.fails["mods card"] = &api.Error{Msgs: []i18n.Message{msg("mods.modrinth_down")}}
+	r := inMods(t, s, "es", 80, 24)
+	r.openSearch()
+	r.searchFor("sodium")
+	r.openCard()
+	r.shows("No se puede hablar con Modrinth ahora")
+	if got := r.buttons(); !slices.Equal(got, []string{"Volver"}) {
+		t.Errorf("buttons %q", got)
+	}
+	r.keys("esc")
+	r.search()
+	r.shows("Sodium")
+}
+
+// With only betas, the card says there is no stable version, and has nothing to add until
+// the betas are shown.
+func TestCardNoStable(t *testing.T) {
+	t.Parallel()
+	s := searchService(3, titled)
+	card := sodium()
+	card.Versions = card.Versions[:1]
+	s.catalogOf().cards[card.Project] = card
+	r := inMods(t, s, "es", 80, 24)
+	r.openSearch()
+	r.searchFor("sodium")
+	r.openCard()
+	r.shows("No hay versión estable para Fabric 26.3")
+	if got := r.buttons(); !slices.Equal(got, []string{"Volver"}) {
+		t.Errorf("buttons %q", got)
+	}
+	r.keys("b")
+	r.shows("0.7.0-beta.1")
+	if got := r.buttons(); !slices.Equal(got, []string{"Volver", "Añadir"}) {
+		t.Errorf("with betas, buttons %q", got)
 	}
 }
