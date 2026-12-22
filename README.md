@@ -223,33 +223,39 @@ it also says around when that should end, when it can tell.
 
 ### Mods
 
-```bash
-mcsctl mods                    # the mods or plugins and their updates
-mcsctl mods disable lithium    # shows what it would do, asks, and applies it with one restart
-mcsctl mods update a b         # also enable and remove, of one or more
-mcsctl mods undo               # puts back the mods of before the last changes applied
-mcsctl mods check lithium      # asks Modrinth now for a new version of it
-mcsctl mods versions lithium   # the game versions that it has a version for
-```
+| Command | What it does |
+|---|---|
+| `mcsctl mods` | the mods or plugins, on or off, and the updates found |
+| `mcsctl mods enable NAME...` | turns them on, and the mods that they need |
+| `mcsctl mods disable NAME...` | turns them off, and the mods that need them |
+| `mcsctl mods remove NAME...` | deletes them, and turns off the mods that need them |
+| `mcsctl mods update NAME...` | updates them to the newest version for this game |
+| `mcsctl mods undo` | puts back the mod files of before the last changes applied |
+| `mcsctl mods check NAME...` | asks Modrinth now for a new version, and what it would bring |
+| `mcsctl mods versions NAME` | the game versions that it has a version for |
 
+`enable`, `disable`, `remove`, `update` and `undo` show what they would do, ask, and apply it
+all with one restart. `--yes` does not ask, and `--now` does not wait for the players.
 `NAME` is the name of the mod, its id or its file, in upper or lower case; if it could be
-more than one, nothing is done and they are listed, so use the file. The plan says what
-follows from the changes: the mods
-that need one that goes are turned off too, those that one needs are turned on, and it warns
-of mods that do not go together or lack another ("may" when it cannot be sure), and of
-blocks and items that go from the world. If a mod that goes adds blocks or items, a backup
-is made first; otherwise not, unless `--backup-first`. `--no-backup` makes none. If the plan
-is not what was shown by the time it is applied, it is shown again and you are asked again;
-with `--yes`, it ends with an error. Without a terminal and without `--yes`, it only shows
-the plan. Turning off a mod that a change of version turned off only keeps it off, with no
-restart.
+more than one, nothing is done and they are listed, so use the file. A jar copied in by hand,
+even with `sudo`, is listed and changed as any other.
+
+The plan warns of mods that do not go together or lack another ("may" when it cannot be
+sure), and of blocks and items that go from the world. If a mod that goes adds blocks or
+items, a backup is made first; otherwise not, unless `--backup-first`. `--no-backup` makes
+none. If the plan is not what was shown by the time it is applied, it is shown again and you
+are asked again; with `--yes`, it ends with an error. Without a terminal and without `--yes`,
+it only shows the plan. Turning off a mod that a change of version turned off only keeps it
+off, with no restart.
 
 If Minecraft does not start with the new mods, the ones of before are put back by themselves
-and it starts with them, and `mcsctl mods` says why it failed. When the end of the log names the
-mods to blame, `mcsctl mods`, `mcsctl status` and the answer of the apply say them, with the
-`mcsctl mods disable` that turns each one off. `mcsctl mods undo` takes back only the mod files
-of the last changes: not the world nor the settings of the mods. It is no longer possible after
-`mcsctl updates apply`, a change of version or a restore.
+and it starts with them, and `mcsctl mods` says why. When the end of the log names the mods
+to blame, the answer, `mcsctl mods` and `mcsctl status` say them; for those that are on, with
+the `mcsctl mods disable` that turns each one off. Paper starts even if a plugin does not
+load: the change stays, and the answer and `mcsctl status` name the plugin.
+`mcsctl mods undo` takes back only the mod files of the last changes: not the world nor the
+settings of the mods. It is no longer possible after `mcsctl updates apply`, a change of
+version or a restore.
 
 ### Change the game version
 

@@ -547,6 +547,12 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 
 	if loader != "vanilla" { // Vanilla has no mods
 		step("a mod update", func(t *testing.T) { m.modUpdate(t, game) })
+		if loader == "fabric" {
+			step("mods: a chain, undo, update and a set that does not start", func(t *testing.T) { m.fabricMods(t, game) })
+		} else {
+			step("plugins: one that does not load", func(t *testing.T) { m.paperPlugins(t, game) })
+		}
+		step("the lines of starts that fail", m.failedStarts)
 	}
 
 	step("a version change and back", func(t *testing.T) { m.versionChange(t, game) })
@@ -685,7 +691,7 @@ echo "$id"
 func (m *machine) modUpdate(t *testing.T, game string) {
 	dir := m.modDir()
 	v1, v2 := m.mod("mod", 1, game), m.mod("mod", 2, game)
-	m.putJar(t, v1)
+	m.putJar(t, v1, v1.File)
 	m.fakeModrinth(t, v1, v2)
 	eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
 
@@ -738,17 +744,17 @@ func (m *machine) mod(name string, n int, games ...string) modrinthtest.Version 
 		Jar: jar("e2e"+name, number), File: "e2e-" + name + "-" + number + ".jar"}
 }
 
-// putJar puts the jar of v among the mods of the server, as its owner would with sudo cp:
-// the jar is of root, and the service has to move it all the same.
-func (m *machine) putJar(t *testing.T, v modrinthtest.Version) {
+// putJar puts the jar of v among the mods of the server as file, as its owner would with sudo
+// cp: the jar is of root, and the service has to move it all the same.
+func (m *machine) putJar(t *testing.T, v modrinthtest.Version, file string) {
 	t.Helper()
-	local := filepath.Join(t.TempDir(), v.File)
+	local := filepath.Join(t.TempDir(), file)
 	if err := os.WriteFile(local, v.Jar, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.copyIn(t, local, "/root/"+v.File) // /tmp is a tmpfs that docker cp does not see
+	m.copyIn(t, local, "/root/"+file) // /tmp is a tmpfs that docker cp does not see
 	dir := m.modDir()
-	m.must(t, "runuser -u minecraft -- mkdir -p "+dir+" && install -o root -g root -m 644 /root/"+v.File+" "+dir+"/"+v.File)
+	m.must(t, "runuser -u minecraft -- mkdir -p "+dir+" && install -o root -g root -m 644 /root/"+file+" "+dir+"/"+file)
 }
 
 // versionChange changes the game to another version and back. A mod that only has a
@@ -762,7 +768,7 @@ func (m *machine) versionChange(t *testing.T, game string) {
 	var old modrinthtest.Version
 	if mods {
 		old = m.mod("old", 1, game)
-		m.putJar(t, old)
+		m.putJar(t, old, old.File)
 		m.fakeModrinth(t, m.mod("mod", 2, game, to), old)
 		eventually(t, "it runs", 3*time.Minute, func() bool { return m.status(t).Phase == "running" })
 	}

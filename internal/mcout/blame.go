@@ -42,10 +42,9 @@ var (
 	// FabricLoaderImpl.invokeEntrypoints, in the exception that a crash prints.
 	fabricCrash = regexp.MustCompile(`^(?:Caused by: )?\S+: Could not execute entrypoint stage '[^']*' due to errors, provided by '([a-z][a-z0-9_-]{1,63})' at '`)
 
-	// Paper at 28342c2: LegacyPluginLoadingStrategy and ModernPluginLoadingStrategy, after the
-	// name of their logger, which log4j2.xml writes for those not of the game; and
-	// PaperPluginInstanceManager.enablePlugin, through the server's logger, which it does not.
-	paperNotLoaded = regexp.MustCompile(`^\[(?:LegacyPluginLoadingStrategy|io\.papermc\.paper\.plugin\.entrypoint\.strategy\.modern\.ModernPluginLoadingStrategy)\] ` +
+	// Paper 26.3: ModernPluginLoadingStrategy, or LegacyPluginLoadingStrategy if asked for, after
+	// the short name of their logger; and PaperPluginInstanceManager.enablePlugin, without one.
+	paperNotLoaded = regexp.MustCompile(`^\[(?:Legacy|Modern)PluginLoadingStrategy\] ` +
 		`Could not load (?:plugin )?'([^']+)' in (?:folder )?'[^']*'$`)
 	paperEnabling = regexp.MustCompile(`^Error occurred while enabling (.+) v\S* \(Is it up to date\?\)$`)
 	// UnknownDependencyException, in the exception after "Could not load".
