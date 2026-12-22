@@ -695,7 +695,7 @@ func TestForeignFilesSkipLostAndFound(t *testing.T) {
 }
 
 // Jars copied in by root keep their owner: the service only has to read them, in the folder of
-// mods or plugins or put aside by a change. The service is this process.
+// mods or plugins or put aside by a change. The service is this process, and root this account.
 func TestForeignFilesLeaveOutJarsTheServiceReads(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
@@ -720,6 +720,10 @@ func TestForeignFilesLeaveOutJarsTheServiceReads(t *testing.T) {
 	// With plugins, a.jar, b.jar.disabled and c.jar count, and p.jar does not.
 	if n, _ := countForeignOf(t.Context(), dir, "plugins", me+1, me); n != 14 {
 		t.Errorf("%d foreign files with plugins", n)
+	}
+	// Those of an account that is not root all count, readable or not: it could rewrite them.
+	if n, _ := countForeignOf(t.Context(), dir, "mods", me+1, me+2); n != 18 {
+		t.Errorf("%d foreign files of another account", n)
 	}
 }
 
