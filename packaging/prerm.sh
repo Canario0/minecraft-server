@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+#
 # Before the package is removed or replaced by another version.
 set -e
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package present puts what the service says into words, the same ones for the command
 // line and for the terminal interface.
 package present

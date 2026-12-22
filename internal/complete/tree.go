@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package complete knows the commands of the Minecraft console, as the game itself
 // reports them, and completes a line with them.
 package complete

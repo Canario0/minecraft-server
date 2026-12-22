@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package supervisor runs the Minecraft server: it launches Java, watches it,
 // stops it and starts it again when it crashes.
 package supervisor

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package paths resolves where mcsctl keeps its files.
 package paths
 

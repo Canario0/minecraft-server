@@ -6,6 +6,7 @@ project_name: mcsctl
 before:
   hooks:
     - sh scripts/completions.sh
+    - sh scripts/licenses.sh
 
 builds:
   - id: mcsctl
@@ -37,7 +38,7 @@ nfpms:
     package_name: mcsctl
     formats:
       - deb
-    license: GPL-3.0
+    license: GPL-3.0-only
     maintainer: mcsctl <https://github.com/Canario0/minecraft-server>
     homepage: https://github.com/Canario0/minecraft-server
     description: |-
@@ -67,6 +68,10 @@ nfpms:
           mode: 0644
       - src: completions/mcsctl.fish
         dst: /usr/share/fish/vendor_completions.d/mcsctl.fish
+        file_info:
+          mode: 0644
+      - src: licenses/copyright
+        dst: /usr/share/doc/mcsctl/copyright
         file_info:
           mode: 0644
       - src: packaging/needrestart.conf

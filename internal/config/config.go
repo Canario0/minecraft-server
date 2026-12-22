@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package config reads, validates and edits /etc/mcsctl/config.toml.
 //
 // Reading goes through Viper; writing never does, because Viper drops comments

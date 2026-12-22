@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package mods knows the jars of mods and plugins in the folders of the server.
 package mods
 

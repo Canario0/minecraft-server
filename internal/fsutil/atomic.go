@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package fsutil holds small filesystem helpers.
 package fsutil
 
