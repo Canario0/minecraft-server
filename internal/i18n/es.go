@@ -1080,6 +1080,7 @@ var es = map[string]string{
 	"cli.update_dependency":           "dependencia nueva: %s",
 	"cli.update_reenable":             "%s %s → %s, se activa otra vez",
 	"cli.update_stays_off":            "%s %s → %s, sigue desactivado",
+	"cli.update_turns_off":            "%s %s → %s, desactivado",
 	"cli.update_mod":                  "%s %s → %s",
 	"cli.update_older":                "%s (número más bajo)",
 	"cli.update_game":                 "juego %s → %s",

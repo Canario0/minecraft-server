@@ -1262,3 +1262,27 @@ func TestTwoMarksOnAJarThatChanged(t *testing.T) {
 		t.Errorf("mods %q", got)
 	}
 }
+
+// Two marks on a jar that the automatic update replaced, under another name: the request
+// names the marked jar as gone, and nothing moves.
+func TestTwoMarksOnAJarThatWasUpdated(t *testing.T) {
+	t.Parallel()
+	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+	r.mark(mods.ActionDisable, "lithium.jar")
+	r.mark(mods.ActionUpdate, "lithium.jar")
+	p := r.modsPlan()
+	must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "lithium.jar")))
+	m.addMods(map[string][]byte{"LiTh0002.jar": lithium2.Jar})
+	before, st := m.modsView(), m.state().Get()
+	_, err := r.ModsPlan(t.Context(), r.asked)
+	wantKey(t, err, "mods.gone")
+	if msgs := api.Messages(err); len(msgs) != 1 || !slices.Equal(msgs[0].Args, []string{"lithium.jar"}) {
+		t.Errorf("error %v", msgs)
+	}
+	err = r.ApplyMods(t.Context(), api.ApplyModsRequest{Plan: p.ID, Changes: r.asked}, nil)
+	wantKey(t, err, "mods.gone")
+	sameView(t, m.modsView(), before)
+	if after := m.state().Get(); !reflect.DeepEqual(after, st) || len(m.works()) != 0 {
+		t.Errorf("state %s, left %q", jsonText(after), m.works())
+	}
+}

@@ -78,6 +78,8 @@ func modStep(p *i18n.Printer, m state.ModUpdate) string {
 		return p.T("cli.update_dependency", name)
 	case m.Reenable:
 		return p.T("cli.update_reenable", name, m.From, m.To)
+	case m.Disabled && !strings.HasSuffix(m.File, ".disabled"): // on now
+		return p.T("cli.update_turns_off", name, m.From, m.To)
 	case m.Disabled:
 		return p.T("cli.update_stays_off", name, m.From, m.To)
 	}
