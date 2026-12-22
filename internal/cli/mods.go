@@ -73,7 +73,7 @@ func (a *app) showMods(m api.Mods) {
 func (a *app) showFailure(f *state.Failure) {
 	a.line(a.text.T("cli.mods_failed", when(f.At)))
 	for _, r := range f.Reason {
-		a.line("  " + a.text.M(r))
+		a.block("  ", a.text.M(r))
 	}
 	for _, b := range f.Blamed {
 		a.line("  " + a.text.M(b.Message()))

@@ -122,7 +122,7 @@ func (a *app) perform(ctx context.Context, id, hold string, ask func(*api.Client
 			p.newLine()
 			switch {
 			case s.Warning.Key != "":
-				a.line("! " + a.text.M(s.Warning))
+				a.block("! ", a.text.M(s.Warning))
 			case hold != "" && s.Step.Key == hold:
 				held = s.Step
 			default:

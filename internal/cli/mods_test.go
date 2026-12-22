@@ -506,6 +506,21 @@ func TestModsFailureGivesTheCommands(t *testing.T) {
 	}
 }
 
+// The end of the log is said one line of it per line, made safe.
+func TestModsLogTailIsSaidLineByLine(t *testing.T) {
+	b := modding()
+	b.modsPlan = withoutLoss
+	b.applyMods = func(_ api.ApplyModsRequest, on func(api.Progress)) error {
+		on(api.Progress{Warning: msg("update.log_tail", "first\x1b[31m line\nsecond line")})
+		return nil
+	}
+	serve(t, place(t), b)
+	_, out, _ := call("mods", "update", "lithium", "--yes")
+	if !strings.Contains(out, "! The last lines of the log of Minecraft:\n  first line\n  second line\n") {
+		t.Errorf("%q", out)
+	}
+}
+
 // A jar that could not be read whole says so under its row, in the column of the source.
 func TestModsListSaysNotReadWhole(t *testing.T) {
 	b := modding()

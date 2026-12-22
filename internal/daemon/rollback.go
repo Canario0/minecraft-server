@@ -39,12 +39,12 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
 	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
 	tail := d.logTail(op.ctx, c, tailLines)
-	if len(tail) > 0 { // once Java has said all
-		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
-	}
 	var blamed []state.Blamed
 	if c.Phase == changeStarting { // of the Java that started with the new files
 		blamed = d.blamed(d.sup.FailedStart())
+	}
+	if len(tail) > 0 && len(blamed) == 0 { // once Java has said all; a culprit says enough
+		emit(api.Progress{Warning: i18n.Message{Key: "update.log_tail", Args: []string{strings.Join(tail, "\n")}}})
 	}
 	if c.Kind == opMods && c.Phase == changeStarting {
 		return d.failMods(op, c, failed, blamed, tail, err)

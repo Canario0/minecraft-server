@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -162,6 +163,14 @@ func (a *app) printStatus(st api.Status) {
 }
 
 func (a *app) line(text string) { fmt.Fprintln(a.out, strings.TrimRight(logs.Sanitize(text), " ")) }
+
+// block writes text one line of it per line: the first after lead, the rest under it.
+func (a *app) block(lead, text string) {
+	for l := range strings.SplitSeq(text, "\n") {
+		a.line(lead + l)
+		lead = strings.Repeat(" ", ansi.StringWidth(lead))
+	}
+}
 
 func (a *app) players(p *api.Players) string {
 	if p == nil {
