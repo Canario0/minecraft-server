@@ -299,6 +299,9 @@ func (b *fakeBackend) SearchMods(context.Context, api.ModQuery) (api.ModResults,
 func (b *fakeBackend) ModCard(context.Context, api.ModQuery) (api.ModCard, error) {
 	return api.ModCard{}, b.do("mod card")
 }
+func (b *fakeBackend) UploadMod(context.Context, string, string, io.Reader, int64) (api.ModUpload, error) {
+	return api.ModUpload{}, b.do("upload mod")
+}
 func (b *fakeBackend) Updates() (api.Updates, error) { return b.updates, b.do("updates") }
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {
 	b.updates = b.found

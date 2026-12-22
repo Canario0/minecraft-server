@@ -533,6 +533,22 @@ type ModCard struct {
 	Similar  []ModHit     `json:"similar,omitempty"`
 }
 
+// ModUpload is a jar sent to the service, kept a while to be added. Project and Version are
+// its version on Modrinth, to add it from there; else it is Own, and Offline if Modrinth could
+// not be asked. OtherGame is the range of games it declares when the server's is not in it,
+// and Replaces the installed jar with its id.
+type ModUpload struct {
+	File      string `json:"file"`
+	SHA512    string `json:"sha512"`
+	Name      string `json:"name"`
+	Project   string `json:"project,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Own       bool   `json:"own,omitempty"`
+	Offline   bool   `json:"offline,omitempty"`
+	OtherGame string `json:"other_game,omitempty"`
+	Replaces  string `json:"replaces,omitempty"`
+}
+
 // ModOn is a jar that a plan enables; NeededBy is empty if it was asked for.
 type ModOn struct {
 	File     string `json:"file"`

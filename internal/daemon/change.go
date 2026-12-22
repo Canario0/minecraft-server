@@ -486,6 +486,9 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if err := d.replace(job, installed, moves); err != nil {
 		return undo(err)
 	}
+	if job.kind == opMods {
+		d.dropUploads(job.mods.Updates) // they are in place
+	}
 	if d.cut("change:replaced") {
 		return api.Progress{}, errCut
 	}
@@ -626,8 +629,9 @@ func (job *changeJob) sized() (n int64) {
 	return n
 }
 
-// fetchChange downloads the new mods into new/ and installs the new loader, if any, in
-// install/, returning its manifest, and makes it all durable. Nothing of the server changes.
+// fetchChange downloads the new mods into new/, or links there the jars sent, and installs the
+// new loader, if any, in install/, returning its manifest, and makes it all durable. Nothing of
+// the server changes.
 func (d *daemon) fetchChange(op *operation, job changeJob, work string, step func(string)) (installed instance.Manifest, err error) {
 	news := job.news(work)
 	if err := os.MkdirAll(d.restoreWork(), 0o750); err != nil {
@@ -662,6 +666,12 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 		}
 		if err := job.guard.check(); err != nil {
 			return installed, err
+		}
+		if job.kind == opMods && d.linkUpload(u.To.SHA512, job.newJar(work, u.To)) {
+			continue
+		}
+		if job.kind == opMods && u.Project == "" { // a jar sent, which is not kept any more
+			return installed, api.Fail(http.StatusNotFound, "mods.upload_gone", logs.Sanitize(u.To.Name))
 		}
 		if err := d.o.modrinth.Download(ctx, u.To, job.newJar(work, u.To)); err != nil {
 			return installed, err

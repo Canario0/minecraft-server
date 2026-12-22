@@ -30,6 +30,9 @@ func (c *Client) Versions(ctx context.Context, project, loader, game string) ([]
 	return out[:min(len(out), MaxShown)], nil
 }
 
+// Offered reports whether Versions offers v, a version of a mod or plugin for loader, for game.
+func Offered(v Version, loader, game string) bool { return fits(v, Loaders(loader), game, true) }
+
 // Choose picks from vs, newest first: with want empty the newest, a usable file before a bad
 // one; else the version whose ID is want, else the newest whose Number is want. A beta only
 // if unstable.

@@ -79,9 +79,9 @@ func Loaders(loader string) []string {
 	return nil
 }
 
-// safeName reports whether name is that of a .jar in a folder, without separators, ".."
+// SafeName reports whether name is that of a .jar in a folder, without separators, ".."
 // or characters that are not seen, and neither hidden nor like an option.
-func safeName(name string) bool {
+func SafeName(name string) bool {
 	return len(name) <= 200 && strings.HasSuffix(name, ".jar") && logs.Sanitize(name) == name &&
 		!strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "-") && !strings.Contains(name, "..") &&
 		!strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || !unicode.IsPrint(r) })
@@ -90,7 +90,7 @@ func safeName(name string) bool {
 // usable reports whether f can be downloaded and placed in a folder safely; a
 // plain http URL only when the API is one too, the local fake.
 func (c *Client) usable(f File) bool {
-	return safeName(f.Name) && checksum.Valid("sha512", f.SHA512) && fetch.CheckURL(f.URL) == nil &&
+	return SafeName(f.Name) && checksum.Valid("sha512", f.SHA512) && fetch.CheckURL(f.URL) == nil &&
 		(strings.HasPrefix(f.URL, "https://") || c.local()) &&
 		f.Size > 0 && f.Size <= MaxJarSize
 }

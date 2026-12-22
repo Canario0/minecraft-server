@@ -29,6 +29,8 @@ const (
 	MaxJars = 500
 	// MaxJarSize is the size of the largest jar that is read.
 	MaxJarSize = 256 << 20
+	// MaxUploads is how many jars sent by their owners are kept, the newest.
+	MaxUploads = 4
 	// maxEntry is the size of the largest file read inside a jar.
 	maxEntry = 1 << 20
 	// maxDirectory is how much zip.NewReader may read: it keeps every entry it finds,
@@ -178,11 +180,18 @@ func scan(dir string, read func(e fs.DirEntry, disabled bool) Jar) (jars []Jar, 
 }
 
 func read(dir string, e fs.DirEntry, disabled bool) Jar {
-	j := Jar{File: e.Name(), Disabled: disabled}
-	if info, err := e.Info(); err == nil {
+	j := ReadJar(filepath.Join(dir, e.Name()))
+	j.Disabled = disabled
+	return j
+}
+
+// ReadJar reads the jar at path, never through a link, with what could be read of it.
+func ReadJar(path string) Jar {
+	j := Jar{File: filepath.Base(path)}
+	if info, err := os.Lstat(path); err == nil {
 		j.Size = info.Size()
 	}
-	f, info, err := fsutil.OpenRegular(filepath.Join(dir, j.File), MaxJarSize)
+	f, info, err := fsutil.OpenRegular(path, MaxJarSize)
 	if err != nil {
 		return j
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/checksum"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
@@ -87,7 +88,7 @@ func (d *daemon) planMods(ctx context.Context, changes []state.ModChange) (job m
 	if job.jars, job.base.Cut, err = d.addons(l); err != nil {
 		return job, err
 	}
-	var uploads map[string]mods.Jar
+	uploads := d.uploadsOf(m, changes)
 	pending, err := asked(changes, job.jars, d.state.Get().Updates.Known, uploads)
 	if err != nil {
 		return job, err
@@ -205,7 +206,7 @@ func addable(c state.ModChange, uploads map[string]mods.Jar) (state.ModChange, e
 	case c.Project != "" && mods.ValidID(c.Project) && mods.ValidID(c.Version):
 		c.Name = c.Project
 		return c, nil
-	case c.Project != "" || c.File == "" || c.SHA512 == "":
+	case c.Project != "" || !mods.SafeName(c.File) || !checksum.Valid("sha512", c.SHA512):
 		return c, api.Fail(http.StatusBadRequest, "mods.bad_add")
 	}
 	up, ok := uploads[c.SHA512]

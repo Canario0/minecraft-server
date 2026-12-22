@@ -23,6 +23,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -33,6 +34,7 @@ const (
 	maxHeaders    = 16 << 10
 	headerTimeout = 10 * time.Second
 	bodyTimeout   = 10 * time.Second
+	uploadTimeout = 10 * time.Minute // a jar sent, of at most mods.MaxJarSize
 )
 
 // Backend does what the requests ask for. user is the account of whoever asks,
@@ -116,6 +118,9 @@ type Backend interface {
 	// CheckMod asks Modrinth now for a newer version of the jar file of the folder, and saves
 	// it with what the last look for updates found.
 	CheckMod(ctx context.Context, user, file string) (ModCheck, error)
+	// UploadMod keeps the jar in body, of size bytes or -1 if not known, to be added as name.
+	// It reads at most mods.MaxJarSize of body, and ctx ends if the client leaves.
+	UploadMod(ctx context.Context, user, name string, body io.Reader, size int64) (ModUpload, error)
 	// SearchMods and ModCard ask Modrinth and save nothing.
 	SearchMods(ctx context.Context, q ModQuery) (ModResults, error)
 	ModCard(ctx context.Context, q ModQuery) (ModCard, error)
@@ -183,7 +188,7 @@ type errorResponse struct {
 // the time of a whole exchange, because some answers take minutes.
 func NewServer(b Backend, logger *log.Logger) *http.Server {
 	closing, shut := context.WithCancel(context.Background())
-	h := &handler{b: b, log: logger, bodyTimeout: bodyTimeout, closing: closing, conns: make(map[net.Conn]http.ConnState)}
+	h := &handler{b: b, log: logger, bodyTimeout: bodyTimeout, uploadTimeout: uploadTimeout, closing: closing, conns: make(map[net.Conn]http.ConnState)}
 	srv := &http.Server{
 		Handler:                      h,
 		ConnState:                    h.connState,
@@ -199,10 +204,11 @@ func NewServer(b Backend, logger *log.Logger) *http.Server {
 }
 
 type handler struct {
-	b           Backend
-	log         *log.Logger
-	bodyTimeout time.Duration
-	closing     context.Context // ends when the server starts to shut down
+	b             Backend
+	log           *log.Logger
+	bodyTimeout   time.Duration
+	uploadTimeout time.Duration
+	closing       context.Context // ends when the server starts to shut down
 
 	mu      sync.Mutex
 	conns   map[net.Conn]http.ConnState // new and active ones
@@ -254,6 +260,7 @@ var routes = map[string]route{
 	"/v1/mods/check":  {"POST": (*handler).checkMod},
 	"/v1/mods/search": {"GET": (*handler).searchMods},
 	"/v1/mods/card":   {"GET": (*handler).modCard},
+	uploadPath:        {"POST": (*handler).uploadMod},
 
 	"/v1/updates":       {"GET": (*handler).updates},
 	"/v1/updates/check": {"POST": (*handler).checkUpdates},
@@ -343,9 +350,12 @@ func (h *handler) route(w *response, r *http.Request) error {
 		h.log.Printf("unknown peer: %v", who.err)
 		return Fail(http.StatusForbidden, "api.unknown_peer")
 	}
-	body, err := h.readBody(w, r)
-	if err != nil {
-		return err
+	var body []byte
+	if r.URL.Path != uploadPath { // that one reads its own
+		var err error
+		if body, err = h.readBody(w, r); err != nil {
+			return err
+		}
 	}
 	return serve(h, w, &request{Request: r, user: accountName(who.uid), body: body})
 }
@@ -707,6 +717,45 @@ func (h *handler) modCard(w *response, r *request) error {
 	}
 	card, err := h.b.ModCard(r.Context(), ModQuery{Name: v.Get("name"), Loader: v.Get("loader"), Game: v.Get("game")})
 	return jsonOf(w, card, err)
+}
+
+// uploadPath is the route whose body is a jar, streamed to the backend.
+const uploadPath = "/v1/mods/upload"
+
+func (h *handler) uploadMod(w *response, r *request) error {
+	if r.ContentLength > mods.MaxJarSize {
+		return Fail(http.StatusRequestEntityTooLarge, "api.too_large")
+	}
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	rc := http.NewResponseController(w)
+	rc.SetReadDeadline(time.Now().Add(h.uploadTimeout))
+	body := &jarBody{r: http.MaxBytesReader(w, r.Body, mods.MaxJarSize), read: func() { rc.SetReadDeadline(time.Time{}) }}
+	up, err := h.b.UploadMod(r.Context(), r.user, v.Get("name"), body, r.ContentLength)
+	if body.over {
+		err = Fail(http.StatusRequestEntityTooLarge, "api.too_large")
+	}
+	return jsonOf(w, up, err)
+}
+
+// jarBody is the body of an upload. It notes whether it went over its limit, and calls read
+// once it is read whole: a deadline left would cancel the request.
+type jarBody struct {
+	r    io.Reader
+	read func()
+	over bool
+}
+
+func (b *jarBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		b.over = true
+	} else if err == io.EOF {
+		b.read()
+	}
+	return n, err
 }
 
 func (h *handler) modsPlan(w *response, r *request) error {
