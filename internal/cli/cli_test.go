@@ -181,6 +181,13 @@ type fakeBackend struct {
 	modsApplying []api.ApplyModsRequest
 	applyMods    func(api.ApplyModsRequest, func(api.Progress)) error
 	modChecks    map[string]api.ModCheck
+	// Finding mods: the search and the card by what they are asked, those asked, and what
+	// sending a jar answers, by the name it is sent with.
+	finds    func(api.ModQuery) api.ModResults
+	cards    func(api.ModQuery) api.ModCard
+	asked    []api.ModQuery
+	uploaded []string
+	uploads  map[string]api.ModUpload
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -295,14 +302,23 @@ func (b *fakeBackend) ApplyMods(_ context.Context, _ string, r api.ApplyModsRequ
 func (b *fakeBackend) CheckMod(_ context.Context, _, file string) (api.ModCheck, error) {
 	return b.modChecks[file], b.do("check mod " + file)
 }
-func (b *fakeBackend) SearchMods(context.Context, api.ModQuery) (api.ModResults, error) {
+func (b *fakeBackend) SearchMods(_ context.Context, q api.ModQuery) (api.ModResults, error) {
+	b.asked = append(b.asked, q)
+	if b.finds != nil {
+		return b.finds(q), b.do("search mods")
+	}
 	return api.ModResults{}, b.do("search mods")
 }
-func (b *fakeBackend) ModCard(context.Context, api.ModQuery) (api.ModCard, error) {
+func (b *fakeBackend) ModCard(_ context.Context, q api.ModQuery) (api.ModCard, error) {
+	b.asked = append(b.asked, q)
+	if b.cards != nil {
+		return b.cards(q), b.do("mod card")
+	}
 	return api.ModCard{}, b.do("mod card")
 }
-func (b *fakeBackend) UploadMod(context.Context, string, string, io.Reader, int64) (api.ModUpload, error) {
-	return api.ModUpload{}, b.do("upload mod")
+func (b *fakeBackend) UploadMod(_ context.Context, _, name string, _ io.Reader, _ int64) (api.ModUpload, error) {
+	b.uploaded = append(b.uploaded, name)
+	return b.uploads[name], b.do("upload mod")
 }
 func (b *fakeBackend) Updates() (api.Updates, error) { return b.updates, b.do("updates") }
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {

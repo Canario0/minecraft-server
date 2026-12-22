@@ -239,10 +239,13 @@ it also says around when that should end, when it can tell.
 | `mcsctl mods disable NAME...` | disables them, and the mods that need them |
 | `mcsctl mods remove NAME...` | deletes them, and disables the mods that need them |
 | `mcsctl mods update NAME...` | updates them to the newest version for this game |
+| `mcsctl mods update NAME --version X` | takes one mod to that version (its number or id), even an older one |
+| `mcsctl mods search TEXT... [--page N]` | looks for mods on Modrinth for this game and loader, 20 to a page |
+| `mcsctl mods show NAME [--unstable]` | the card of a mod and its versions for this game; betas with `--unstable` |
+| `mcsctl mods add NAME\|FILE.jar...` | adds mods from Modrinth with the mods they need, or jars of your own, all with one restart |
 | `mcsctl mods check NAME...` | asks Modrinth now for a new version, and what it would bring |
-| `mcsctl mods versions NAME` | the game versions that it has a version for |
 
-`enable`, `disable`, `remove` and `update` show what they would do, ask, and apply it
+`enable`, `disable`, `remove`, `add` and `update` show what they would do, ask, and apply it
 all with one restart, or a start if Minecraft is stopped. `--yes` does not ask, and `--now`
 does not wait for the players. `NAME` is the name of the mod, its id or its file, in upper or
 lower case; if it could be more than one, nothing is done and they are listed, so use the

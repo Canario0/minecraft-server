@@ -157,3 +157,20 @@ func TestWhyAlreadyOff(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloads(t *testing.T) {
+	for _, tt := range []struct {
+		n      int64
+		en, es string
+	}{
+		{-5, "0", "0"}, {0, "0", "0"}, {999, "999", "999"}, {1000, "1.0K", "1,0K"}, {1234, "1.2K", "1,2K"}, {45600, "46K", "46K"},
+		{999_400, "999K", "999K"}, {1_234_567, "1.2M", "1,2M"}, {250_000_000, "250M", "250M"}, {3_400_000_000, "3.4G", "3,4G"},
+	} {
+		if got := Downloads(i18n.New("en"), tt.n); got != tt.en {
+			t.Errorf("%d en: %q", tt.n, got)
+		}
+		if got := Downloads(i18n.New("es"), tt.n); got != tt.es {
+			t.Errorf("%d es: %q", tt.n, got)
+		}
+	}
+}
