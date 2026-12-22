@@ -30,13 +30,21 @@ echo "deb [signed-by=/etc/apt/keyrings/adoptium.gpg] https://packages.adoptium.n
 sudo apt update && sudo apt install temurin-25-jdk
 ```
 
-Then install the package, give yourself permission, and log in again. There are no
-releases yet: build the package with `make deb` (see [Build](#build)), which leaves it in
-`dist/`.
+Then install the last release, give yourself permission, and log in again.
+[install.sh](scripts/install.sh) downloads the package, checks its checksum and installs it
+with apt:
 
 ```bash
-sudo apt install ./mcsctl_<version>_linux_<arch>.deb
+curl -fsSL https://raw.githubusercontent.com/Canario0/minecraft-server/main/scripts/install.sh | sh
 sudo usermod -aG minecraft $USER
+```
+
+To do it by hand, download the package for your machine and `checksums.txt` from the
+[releases](https://github.com/Canario0/minecraft-server/releases/latest), and:
+
+```bash
+sha256sum -c --ignore-missing checksums.txt
+sudo apt install ./mcsctl_<version>_linux_<arch>.deb
 ```
 
 The package creates the user `minecraft`, without root access, and starts the service
@@ -53,10 +61,10 @@ completion of `mcsctl` for bash, zsh and fish; bash needs the package `bash-comp
 People in the `minecraft` group can use every command; right after `usermod -aG minecraft`,
 before logging in again, `mcsctl` uses `sg` to get the group by itself.
 
-To update mcsctl, install the newer package the same way. The new version takes over from
-the running one and Minecraft goes on: nobody is disconnected. If it cannot take over yet
-(Minecraft is starting or stopping), it does so as soon as it can, and `mcsctl status`
-says how it goes.
+To update mcsctl, run `install.sh` again, or install the newer package by hand. The new
+version takes over from the running one and Minecraft goes on: nobody is disconnected. If
+it cannot take over yet (Minecraft is starting or stopping), it does so as soon as it can,
+and `mcsctl status` says how it goes.
 
 `sudo apt remove mcsctl` stops the service and Minecraft, and keeps everything else.
 `sudo apt purge mcsctl` also removes the settings of mcsctl, but never the server, the

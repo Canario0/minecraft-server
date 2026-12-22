@@ -1,4 +1,4 @@
-# make deb builds the packages with this, in dist/.
+# make deb builds the packages with this, in dist/, and make release publishes them.
 version: 2
 
 project_name: mcsctl
@@ -25,13 +25,22 @@ builds:
       - -X main.version={{.Version}}
 
 archives:
-  - formats: [binary]
+  - formats: [tar.gz]
+    files:
+      - LICENSE
+      - README.md
+      - src: licenses/copyright
+        dst: THIRD_PARTY_LICENSES
 
+# scripts/install.sh reads it.
 checksum:
-  disable: true
+  name_template: checksums.txt
 
 changelog:
-  disable: true
+  use: github-native
+
+release:
+  prerelease: auto
 
 nfpms:
   - id: mcsctl
