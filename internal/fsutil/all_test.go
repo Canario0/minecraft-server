@@ -115,6 +115,8 @@ func TestRecover(t *testing.T) {
 	put(beside(a, oldMark, "00000000000000ee"), "a0")
 	// Not ours, and what is kept.
 	put(filepath.Join(dir, ".a.saving-new-mine"), "z")
+	put(filepath.Join(dir, ".a.saving-new-abcd"), "z")
+	put(filepath.Join(dir, ".a.saving-new-notahexadecimal!"), "z")
 	put(filepath.Join(dir, ".a.tmp-123"), "z")
 	put(beside(a, keptMark, "1111111111111111"), "k")
 
@@ -124,7 +126,7 @@ func TestRecover(t *testing.T) {
 	}
 	same(t, a, "a1", 0o640)
 	same(t, b, "b1", 0o640)
-	if names := files(dir); names != ".a.kept-1111111111111111 .a.saving-new-mine .a.tmp-123 a b" {
+	if names := files(dir); names != ".a.kept-1111111111111111 .a.saving-new-abcd .a.saving-new-mine .a.saving-new-notahexadecimal! .a.tmp-123 a b" {
 		t.Errorf("left %v", names)
 	}
 	if got := Recover([]string{a, b}); got != nil {
@@ -271,12 +273,12 @@ func TestWriteAllRecordsWhatItWrote(t *testing.T) {
 // What WriteAtomic left is removed, and nothing else.
 func TestRemoveTemps(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{".a.tmp-123", ".a.tmp-", ".a.tmp-12x", ".b.tmp-9", ".c.tmp-1", "a"} {
+	for _, name := range []string{".a.tmp-123", ".a.tmp-", ".a.tmp-12x", ".b.tmp-9", ".c.tmp-1", "123", "a"} {
 		must(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
 	}
 	must(t, os.Mkdir(filepath.Join(dir, ".a.tmp-77"), 0o755))
 	RemoveTemps(dir, []string{"a", "b"})
-	if names := files(dir); names != ".a.tmp- .a.tmp-12x .a.tmp-77 .c.tmp-1 a" {
+	if names := files(dir); names != ".a.tmp- .a.tmp-12x .a.tmp-77 .c.tmp-1 123 a" {
 		t.Errorf("left %v", names)
 	}
 }

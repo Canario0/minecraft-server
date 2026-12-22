@@ -3,7 +3,7 @@ GO_IMAGE := golang:1.27
 GORELEASER := github.com/goreleaser/goreleaser/v2@v2.20.6
 DEBIAN_IMAGE := debian:13
 
-.PHONY: build vet test test-linux e2e e2e-package slowest deb deb-check release
+.PHONY: build vet test fuzz test-linux e2e e2e-package slowest deb deb-check release
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o mcsctl ./cmd/mcsctl
@@ -18,6 +18,11 @@ vet:
 CPUS := $(shell n=$$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4); [ $$n -lt 4 ] && echo $$n || echo 4)
 test:
 	go test -race -p $(CPUS) ./...
+
+# New inputs for what reads the files and answers of others: make fuzz FUZZTIME=5m
+FUZZTIME ?= 20s
+fuzz:
+	FUZZTIME=$(FUZZTIME) sh scripts/fuzz.sh
 
 # The slowest tests and the time of each package: make slowest PKG=./internal/daemon/
 PKG ?= ./...

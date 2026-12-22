@@ -594,6 +594,53 @@ func TestFolderSwappedForALink(t *testing.T) {
 	}
 }
 
+// The same with a link to a folder next to it, which os.Root follows.
+func TestFolderSwappedForALinkToItsNeighbour(t *testing.T) {
+	dir := tree(t, map[string]string{"world/level.dat": "level", "world/sub/x": "x", "world/other/secret": "a"})
+	path, info, err := archiveHooked(t, Source{Dir: dir}, func(rel string) {
+		if full := filepath.Join(dir, "world", "sub"); rel == "world/sub" {
+			if err := errors.Join(os.RemoveAll(full), os.Symlink("other", full)); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fileNames(t, path); slices.Contains(got, "world/sub/secret") {
+		t.Errorf("the walk went into the link: %q", got)
+	}
+	if !slices.Equal(info.Unsteady, []string{"world/sub"}) {
+		t.Errorf("Unsteady %q, want world/sub", info.Unsteady)
+	}
+}
+
+// A file that is written again with the same size is copied again.
+func TestFileRewrittenWithTheSameSize(t *testing.T) {
+	dir := tree(t, map[string]string{"world/level.dat": "old"})
+	full, times := filepath.Join(dir, "world", "level.dat"), 0
+	path, _, err := archive(t, Source{Dir: dir}, func(rel string) {
+		if times++; rel == "world/level.dat" && times == 1 {
+			later := time.Now().Add(time.Hour)
+			if err := errors.Join(os.WriteFile(full, []byte("new"), 0o644), os.Chtimes(full, later, later)); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := ""
+	for _, e := range entries(t, path) {
+		if e.hdr.Name == "world/level.dat" {
+			last = string(e.data)
+		}
+	}
+	if last != "new" {
+		t.Errorf("the backup has %q", last)
+	}
+}
+
 // A link is inside if where it goes, worked out from its folder, is inside the folder of
 // the server; it is kept cleaned. Absolute targets count by the real path too.
 func TestLinksAreKeptCleaned(t *testing.T) {

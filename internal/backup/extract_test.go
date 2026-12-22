@@ -504,3 +504,31 @@ func TestCheckSaysHowFarItIs(t *testing.T) {
 		t.Errorf("it ended at %d of %d", last, fi.Size())
 	}
 }
+
+// A manifest that is a link, or too big, is none, and one without a world has no level.dat.
+func TestVerifyReadsOnlyAGoodManifest(t *testing.T) {
+	level := file("level.dat", "level", 0o644)
+	for name, tt := range map[string]struct {
+		manifest entry
+		want     string
+	}{
+		"a folder": {folder(ArchiveManifest, 0o755), "backup.no_manifest"},
+		"too big":  {file(ArchiveManifest, `{"world":"."}`+strings.Repeat(" ", maxManifest), 0o644), "backup.no_manifest"},
+		"no JSON":  {file(ArchiveManifest, "{", 0o644), "backup.corrupt"},
+		"no world": {file(ArchiveManifest, "{}", 0o644), "backup.no_level_dat"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := verify(t.Context(), gzipped(t, handmade(t, level, tt.manifest)), Info{})
+			wantKey(t, err, tt.want)
+		})
+	}
+}
+
+// The folder that a backup leaves out does not count as content, as it is not written.
+func TestWhatIsLeftOutIsNoContent(t *testing.T) {
+	path := gzipped(t, handmade(t, folder("./", 0o755), file("a", "x", 0o644), file(Excluded[0]+"/b", "x", 0o644), file(ArchiveManifest, "{}", 0o644)))
+	v, err := Check(t.Context(), path, Info{NoWorld: true}, nil)
+	if err != nil || v.Content != block {
+		t.Errorf("content %d %v, want %d", v.Content, err, block)
+	}
+}

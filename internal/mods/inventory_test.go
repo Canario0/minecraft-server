@@ -342,7 +342,7 @@ func TestScanKnowsWhatAddsContent(t *testing.T) {
 		"items":                         {map[string][]byte{"assets/x/items/a.json": nil, "in.jar": inner()}, new(true)},
 		"items of before":               {map[string][]byte{"assets/x/models/item/a.json": nil, "in.jar": inner()}, new(true)},
 		"in a bundled jar":              {map[string][]byte{"in.jar": inner("assets/in/items/a.json")}, new(true)},
-		"other files":                   {map[string][]byte{"assets/x/lang/items/a.json": nil, "data/x/items/a.json": nil, "assets/x/models/block/a.json": nil, "assets/x/items/": nil, "in.jar": inner()}, new(false)},
+		"other files":                   {map[string][]byte{"assets/x/lang/items/a.json": nil, "data/x/items/a.json": nil, "assets/x/models/block/a.json": nil, "assets/x/items/": nil, "assets/x/items": nil, "assets/x/lang/item/a.json": nil, "in.jar": inner()}, new(false)},
 		"bundled unreadable":            {map[string][]byte{"in.jar": []byte("no")}, nil},
 		"blocks and bundled unreadable": {map[string][]byte{"assets/x/blockstates/a.json": nil, "in.jar": []byte("no")}, new(true)},
 	} {

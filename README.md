@@ -16,21 +16,11 @@ development, with one minor version for each stage.
 
 ### Install
 
-mcsctl comes as a Debian package, for Debian 12 or newer and Ubuntu 24.04 or newer, on
-amd64 and arm64. It needs Java 25 or newer. Ubuntu and Debian 13 have it as
-`openjdk-25-jre-headless`, which apt installs with the package. Debian 12 does not: add
-the repository of [Eclipse Temurin](https://adoptium.net/installation/linux/) first, and
-install its Java:
+mcsctl comes as a Debian package, for Debian 13 or newer and Ubuntu 24.04 or newer, on
+amd64 and arm64. It needs Java 25 or newer; if there is none, apt installs
+`openjdk-25-jre-headless` with the package.
 
-```bash
-sudo apt install -y wget apt-transport-https gpg
-sudo install -d -m 755 /etc/apt/keyrings
-wget -qO - https://packages.adoptium.net/artifactory/api/gpg/key/public | gpg --dearmor | sudo tee /etc/apt/keyrings/adoptium.gpg > /dev/null
-echo "deb [signed-by=/etc/apt/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb $(awk -F= '/^VERSION_CODENAME/{print$2}' /etc/os-release) main" | sudo tee /etc/apt/sources.list.d/adoptium.list
-sudo apt update && sudo apt install temurin-25-jdk
-```
-
-Then install the last release, give yourself permission, and log in again.
+Install the last release, give yourself permission, and log in again.
 [install.sh](scripts/install.sh) downloads the package, checks its checksum and installs it
 with apt:
 
@@ -79,6 +69,7 @@ Needs Go (the version in `go.mod`) and git, and Docker for `test-linux`, `deb-ch
 ```bash
 make build        # ./mcsctl
 make test         # the tests, with the race detector
+make fuzz         # new inputs for what reads the files and answers of others
 make test-linux   # the tests in a Linux container, as a normal user and as root
 make deb          # the packages for amd64 and arm64, in dist/
 make deb-check    # the scripts of the package, in a Debian container

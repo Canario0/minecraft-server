@@ -327,6 +327,10 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		m.must(t, "runuser -u ana -- mcsctl start")
 	})
 
+	if loader == "vanilla" { // the game is the same in all of them
+		step("the values of the commands are the game's", func(t *testing.T) { m.gameValues(t, game) })
+	}
+
 	step("systemctl stop saves the world", func(t *testing.T) {
 		m.must(t, `runuser -u ana -- mcsctl cmd "time set 15000"`)
 		before := m.must(t, "stat -c %Y.%y "+server+"/world/level.dat")
@@ -1373,6 +1377,20 @@ func (m *machine) letPlayersIn(t *testing.T, game string) {
 		-e 's/^(network-compression-threshold)=.*/\1=-1/' server.properties`)
 	jar := instance.GameJar(server, instance.Manifest{Loader: m.loader, GameVersion: game})
 	m.must(t, "mkdir -p /tmp/e2e-reports && cd /tmp/e2e-reports && java -DbundlerMainClass=net.minecraft.data.Main -jar "+jar+" --reports >/dev/null")
+}
+
+// gameValues runs the test that compares the values written in mcsctl with those of the
+// jar of game, which the generator of letPlayersIn left.
+func (m *machine) gameValues(t *testing.T, game string) {
+	t.Helper()
+	dir, jar := t.TempDir(), "versions/"+game+"/server-"+game+".jar"
+	m.copyOut(t, "/tmp/e2e-reports", dir, jar)
+	const test = "TestValuesAreTheGames"
+	cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-v", "-run", "^"+test+"$", "../../internal/complete")
+	cmd.Env = append(os.Environ(), "MCSCTL_REAL_GAME_JAR="+filepath.Join(dir, jar))
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: "+test) {
+		t.Errorf("%v:\n%s", err, out)
+	}
 }
 
 func (m *machine) journal(t *testing.T) string {
