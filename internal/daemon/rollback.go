@@ -183,8 +183,9 @@ func (d *daemon) stuck(c state.Change) i18n.Message {
 	}}
 }
 
-// changeWarnings say what to do with a change that is stuck, or unnoted.
-func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle bool) []i18n.Message {
+// changeWarnings say what to do with a change that is stuck, or unnoted; named is whether the
+// status names the culprits of the last start already.
+func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle, named bool) []i18n.Message {
 	if c := d.changeNow(saved); c != nil && c.Phase == changeStuck {
 		if c.Kind == opMods {
 			return []i18n.Message{d.stuckMods(*c)}
@@ -193,8 +194,10 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 	}
 	if f := saved.ModsFailed; f != nil && f.Down && (phase == supervisor.Stopped || phase == supervisor.Failed) {
 		why := slices.DeleteFunc(slices.Clone(d.failureReason(*f)), func(m i18n.Message) bool { return m.Key == "update.log_tail" }) // too long here
-		for _, b := range f.Blamed {
-			why = append(why, b.Message())
+		if !named {
+			for _, b := range f.Blamed {
+				why = append(why, b.Message())
+			}
 		}
 		return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(why...)}}}
 	}

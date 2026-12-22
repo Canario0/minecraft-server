@@ -42,7 +42,7 @@ func (d *daemon) Status(players bool) api.Status {
 	problem, last := d.backupsNow()
 	st.Warnings, st.LastBackup = append(st.Warnings, problem...), last
 	st.Warnings = append(st.Warnings, d.restoreWarnings(snap)...)
-	st.Warnings = append(st.Warnings, d.changeWarnings(saved, snap.Phase, op == nil)...)
+	st.Warnings = append(st.Warnings, d.changeWarnings(saved, snap.Phase, op == nil, st.BlamedNote.Key != "")...)
 	if f := saved.AutomaticFailed; f != nil {
 		st.Warnings = append(st.Warnings, automaticFailed(f.Reason))
 	}

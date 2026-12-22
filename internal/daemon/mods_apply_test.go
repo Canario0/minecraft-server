@@ -361,7 +361,8 @@ func TestFailedModsStayStopped(t *testing.T) {
 	}
 }
 
-// The status and the list name the mod that the log blames, also once the service starts again.
+// The status, once, and the list name the mod that the log blames, also once the service starts
+// again.
 func TestFailedModsNameTheCulprit(t *testing.T) {
 	t.Parallel()
 	m, r := failingMods(t, "incompatible-mod", true)
@@ -372,10 +373,11 @@ func TestFailedModsNameTheCulprit(t *testing.T) {
 	en := i18n.New("en")
 	for range 2 {
 		st := r.status()
-		down := slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
-			return w.Key == "mods.down" && strings.Contains(en.M(w), en.M(want[0].Message()))
-		})
-		if !down || !reflect.DeepEqual(st.Blamed, want) {
+		said := en.M(st.BlamedNote)
+		for _, w := range st.Warnings {
+			said += "\n" + en.M(w)
+		}
+		if !hasWarning(st, "mods.down") || strings.Count(said, en.M(want[0].Message())) != 1 || !reflect.DeepEqual(st.Blamed, want) {
 			t.Errorf("status %+v %+v", st.Warnings, st.Blamed)
 		}
 		if got := r.listed().LastFailure; got == nil || !reflect.DeepEqual(got.Blamed, want) {

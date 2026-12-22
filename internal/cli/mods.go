@@ -64,22 +64,28 @@ func (a *app) showMods(m api.Mods) {
 	if m.Cut {
 		a.line("! " + a.text.T("cli.update_cut"))
 	}
-	if f := m.LastFailure; f != nil {
-		a.line(a.text.T("cli.mods_failed", when(f.At)))
-		for _, r := range f.Reason {
-			a.line("  " + a.text.M(r))
-		}
-		for _, b := range f.Blamed {
-			a.line("  " + a.text.M(b.Message()))
-			if b.Offer {
-				a.line("    " + a.disableHint(b))
-			}
+	if m.LastFailure != nil {
+		a.showFailure(m.LastFailure)
+	}
+}
+
+// showFailure says why the last changes to mods failed, and how to disable those blamed.
+func (a *app) showFailure(f *state.Failure) {
+	a.line(a.text.T("cli.mods_failed", when(f.At)))
+	for _, r := range f.Reason {
+		a.line("  " + a.text.M(r))
+	}
+	for _, b := range f.Blamed {
+		a.line("  " + a.text.M(b.Message()))
+		if b.Offer {
+			a.line("    " + a.disableHint(b))
 		}
 	}
 }
 
 // modRows writes a line for each jar, in columns: name, version, on or off, where it is from,
-// and the update found; then when the updates were looked for.
+// and the update found, with a line under it if it was not read whole; then when the updates
+// were looked for.
 func (a *app) modRows(m api.Mods) {
 	cells := make([][5]string, len(m.Installed))
 	var width [4]int
@@ -110,12 +116,16 @@ func (a *app) modRows(m api.Mods) {
 			width[c] = max(width[c], ansi.StringWidth(cells[n][c]))
 		}
 	}
-	for _, row := range cells {
+	under := strings.Repeat(" ", width[0]+width[1]+width[2]+8) // the column of the source
+	for n, row := range cells {
 		line := "  "
 		for c, text := range row[:4] {
 			line += text + strings.Repeat(" ", width[c]-ansi.StringWidth(text)+2)
 		}
 		a.line(line + row[4])
+		if mod := m.Installed[n]; mod.Partial && !mod.Unreadable {
+			a.line(under + a.text.T("cli.mods_not_whole"))
+		}
 	}
 	if byChange {
 		a.say("cli.mods_by_change")
@@ -214,12 +224,11 @@ func someNames(cmd *cobra.Command, args []string) error {
 }
 
 // applying are the options of a command that applies changes to mods.
-type applying struct{ yes, now, first, none bool }
+type applying struct{ yes, now, none bool }
 
 func (f *applying) flags(a *app, cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.yes, "yes", false, a.text.T("cli.flag.yes"))
 	cmd.Flags().BoolVar(&f.now, "now", false, a.text.T("cli.flag.now"))
-	cmd.Flags().BoolVar(&f.first, "backup-first", false, a.text.T("cli.flag.backup_first"))
 	cmd.Flags().BoolVar(&f.none, "no-backup", false, a.text.T("cli.flag.no_backup"))
 }
 
@@ -381,16 +390,13 @@ func (a *app) showVersions(v api.ModVersions) {
 // applyMods shows what applying changes would do, gets the agreement of the person and does it,
 // again while it is not what was shown any more.
 func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChange) error {
-	if f.first && f.none {
-		return fail("cli.mods_backup_both")
-	}
 	r := api.ApplyModsRequest{Now: f.now, Changes: changes}
 	agree := func(c *api.Client) error {
 		p, err := c.ModsPlan(ctx, changes)
 		if err != nil {
 			return err
 		}
-		backup := f.first || !f.none
+		backup := p.Restart && !f.none
 		r.Plan, r.Backup = p.ID, &backup
 		a.showModsPlan(p)
 		room, key := p.NoBackup, "cli.mods_ask_no_backup"
@@ -398,7 +404,14 @@ func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChan
 			room, key = api.BackupPlan{Problems: p.Problems, Free: p.Free}, "cli.mods_ask"
 		}
 		if len(room.Problems) > 0 {
-			return a.refuse(room.Problems, room.Free)
+			err := a.refuse(room.Problems, room.Free)
+			if backup && len(p.NoBackup.Problems) == 0 {
+				fmt.Fprintln(a.err, a.text.T("cli.mods_fits_without_backup"))
+			}
+			return err
+		}
+		if p.Restart && f.none {
+			a.warn("mods.no_backup")
 		}
 		a.sayUnsaved(p.Unsaved)
 		if p.Players != nil && !f.yes && a.terminal() {

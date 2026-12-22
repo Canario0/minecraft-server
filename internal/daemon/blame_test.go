@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,6 +85,24 @@ func TestFailedModsNameTheMod(t *testing.T) {
 	must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "foo.jar")))
 	if got := r.listed().LastFailure.Blamed; len(got) != 1 || got[0].Offer {
 		t.Errorf("offered once gone: %+v", got)
+	}
+}
+
+// The status of a service that heard a change fail names its culprit once: in the note, not in
+// the warning that Minecraft stays stopped too.
+func TestStatusNamesTheCulpritOnce(t *testing.T) {
+	t.Parallel()
+	m, r := failingMods(t, "incompatible-mod", true)
+	m.addMods(map[string][]byte{"foo.jar": fooJar})
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.blamed_failed", "mods.backup_made", "mods.stays_stopped")
+	st, en := r.status(), i18n.New("en")
+	said := en.M(st.BlamedNote)
+	for _, w := range st.Warnings {
+		said += "\n" + en.M(w)
+	}
+	if len(st.Blamed) != 1 || !hasWarning(st, "mods.down") || strings.Count(said, en.M(st.Blamed[0].Message())) != 1 {
+		t.Errorf("status %+v:\n%s", st.Blamed, said)
 	}
 }
 

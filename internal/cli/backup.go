@@ -157,10 +157,10 @@ func (a *app) refuse(reasons []i18n.Message, free *api.FreeOffer) error {
 	return &exitError{1, nil}
 }
 
-// blamedHints says err and, if a start failed with mods that the log blames, how to turn off
-// those that can be.
+// blamedHints says err and, if a start failed with mods that the log blames or left Minecraft
+// stopped, how to turn off those that can be.
 func (a *app) blamedHints(ctx context.Context, c *api.Client, err error) error {
-	if !slices.ContainsFunc(api.Messages(err), func(m i18n.Message) bool { return m.Key == "mods.blamed" }) {
+	if !slices.ContainsFunc(api.Messages(err), func(m i18n.Message) bool { return m.Key == "mods.blamed" || m.Key == "mods.stays_stopped" }) {
 		return err
 	}
 	st, serr := c.Status(ctx)

@@ -150,10 +150,10 @@ func (a *app) printStatus(st api.Status) {
 	}
 	if st.BlamedNote.Key != "" {
 		a.line("! " + a.text.M(st.BlamedNote))
-		for _, b := range st.Blamed {
-			if b.Offer {
-				a.line("  " + a.disableHint(b))
-			}
+	}
+	for _, b := range st.Blamed {
+		if b.Offer {
+			a.line("  " + a.disableHint(b))
 		}
 	}
 	if present.OlderVersion(st.Version, a.version) {

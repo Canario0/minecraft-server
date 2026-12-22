@@ -95,7 +95,7 @@ func TestModsListFits(t *testing.T) {
 	b := modding()
 	b.modList.Installed = append(b.modList.Installed, api.Mod{
 		File: "a-very-long-file-name-of-a-mod.jar", SHA512: "x1", Name: "A Very Long Name Of A Mod Indeed", Version: "mc1.21.5-0.16.3-fabric",
-		Disabled: true, ByChange: true, Update: &state.ModUpdate{To: "mc1.21.5-0.17.0-fabric+build.42", Older: true},
+		Disabled: true, ByChange: true, Partial: true, Update: &state.ModUpdate{To: "mc1.21.5-0.17.0-fabric+build.42", Older: true},
 	}, api.Mod{ // wide characters take two columns each
 		File: "wide.jar", SHA512: "w1", Name: "Wide", Version: "版本一二三四五六七八九十", Disabled: true, ByChange: true,
 		Update: &state.ModUpdate{To: "版本一二三四五六七八九百"},
@@ -260,9 +260,6 @@ func TestModsApplyAsks(t *testing.T) {
 	if r := b.modsApplying; code != 0 || len(r) != 1 || r[0].Backup == nil || *r[0].Backup || !strings.Contains(out, "No backup is made") {
 		t.Errorf("no backup: %d %q %+v", code, out, r)
 	}
-	if code, _, errOut = call("mods", "disable", "lithium", "--no-backup", "--backup-first"); code != 1 || !strings.Contains(errOut, "--backup-first or --no-backup") {
-		t.Errorf("both: %d %q", code, errOut)
-	}
 	t.Setenv("LC_ALL", "es")
 	if _, out, _ = typing("n\n", "mods", "disable", "lithium"); !strings.Contains(out, "puede que C necesite D, que no está") ||
 		!strings.Contains(out, "se activa: Dep, porque lo necesita Off") || !strings.Contains(out, "[s/N]") {
@@ -278,7 +275,7 @@ func TestModsApplyWithoutTerminal(t *testing.T) {
 	if code != 1 || len(b.modsApplying) != 0 || !strings.Contains(errOut, "--yes") || !strings.Contains(out, "disabled: Lithium") {
 		t.Fatalf("%d %q %q", code, out, errOut)
 	}
-	if code, _, errOut = call("mods", "disable", "lithium", "--yes", "--backup-first"); code != 0 || len(b.modsApplying) != 1 || !*b.modsApplying[0].Backup {
+	if code, _, errOut = call("mods", "disable", "lithium", "--yes"); code != 0 || len(b.modsApplying) != 1 || !*b.modsApplying[0].Backup {
 		t.Errorf("%d %q %+v", code, errOut, b.modsApplying)
 	}
 }
@@ -360,6 +357,159 @@ func TestModsFailedStartOffersToTurnOff(t *testing.T) {
 	_, out, _ := call("status")
 	if !strings.Contains(out, "! Minecraft did not start with the new mods") || !strings.Contains(out, "Disable it with: mcsctl mods disable own.jar") {
 		t.Errorf("status: %q", out)
+	}
+}
+
+// withoutLoss is planned with no mod whose blocks go from the world.
+func withoutLoss() api.ModsPlan {
+	p := planned()
+	p.Lost = nil
+	return p
+}
+
+// The backup is made unless --no-backup, even when no mod that goes adds blocks.
+func TestModsBackupByDefault(t *testing.T) {
+	b := modding()
+	b.modsPlan = withoutLoss
+	serve(t, place(t), b)
+	code, out, errOut := typing("y\n", "mods", "disable", "lithium")
+	if r := b.modsApplying; code != 0 || len(r) != 1 || r[0].Backup == nil || !*r[0].Backup ||
+		!strings.Contains(out, "Apply these changes to mods? A backup is made first. [y/N]") || strings.Contains(errOut, "Warning") {
+		t.Errorf("%d %q %q %+v", code, out, errOut, r)
+	}
+	b.modsApplying = nil
+	if code, _, _ := call("mods", "disable", "lithium", "--yes"); code != 0 || len(b.modsApplying) != 1 || !*b.modsApplying[0].Backup {
+		t.Errorf("--yes: %d %+v", code, b.modsApplying)
+	}
+}
+
+// --no-backup warns that the world cannot be got back, before it asks and with --yes.
+func TestModsNoBackupWarns(t *testing.T) {
+	b := modding()
+	b.modsPlan = withoutLoss
+	serve(t, place(t), b)
+	for _, lang := range []string{"en", "es"} {
+		t.Setenv("LC_ALL", lang)
+		text := i18n.New(lang)
+		warning := text.T("cli.warning", text.T("mods.no_backup"))
+		b.modsApplying = nil
+		code, out, errOut := call("mods", "disable", "lithium", "--no-backup", "--yes")
+		if r := b.modsApplying; code != 0 || len(r) != 1 || r[0].Backup == nil || *r[0].Backup || !strings.Contains(errOut, warning) {
+			t.Errorf("%s: %d %q %q %+v", lang, code, out, errOut, r)
+		}
+		if _, _, errOut = typing("n\n", "mods", "disable", "lithium", "--no-backup"); !strings.Contains(errOut, warning) {
+			t.Errorf("%s: asked without the warning: %q", lang, errOut)
+		}
+	}
+	if got := i18n.New("en").T("mods.no_backup"); got != "No backup: if something goes wrong, you will not be able to get the world back" {
+		t.Errorf("en: %q", got)
+	}
+	if got := i18n.New("es").T("mods.no_backup"); got != "Sin backup: si algo sale mal, no podrás recuperar el mundo" {
+		t.Errorf("es: %q", got)
+	}
+}
+
+// The backup is the default of the mods commands, which have no --backup-first.
+func TestModsBackupFirstIsGone(t *testing.T) {
+	b := modding()
+	b.modsPlan = withoutLoss
+	serve(t, place(t), b)
+	for _, action := range []string{"enable", "disable", "remove", "update"} {
+		code, _, errOut := call("mods", action, "lithium", "--yes", "--backup-first")
+		if code != 1 || !strings.Contains(errOut, "--backup-first is not an option of this command") {
+			t.Errorf("%s: %d %q", action, code, errOut)
+		}
+	}
+	if len(b.modsApplying) != 0 {
+		t.Errorf("applied: %+v", b.modsApplying)
+	}
+}
+
+// A plan that moves no files needs no backup, and none is asked for.
+func TestModsWithoutRestartAsksNoBackup(t *testing.T) {
+	b := modding()
+	b.modsPlan = func() api.ModsPlan {
+		p := withoutLoss()
+		p.Restart = false
+		return p
+	}
+	serve(t, place(t), b)
+	for _, args := range [][]string{{"mods", "disable", "lithium"}, {"mods", "disable", "lithium", "--no-backup"}} {
+		b.modsApplying = nil
+		code, out, errOut := typing("y\n", args...)
+		if r := b.modsApplying; code != 0 || len(r) != 1 || r[0].Backup == nil || *r[0].Backup ||
+			!strings.Contains(out, "No backup is made. [y/N]") || strings.Contains(errOut, "Warning") {
+			t.Errorf("%q: %d %q %q %+v", args, code, out, errOut, r)
+		}
+	}
+}
+
+// With no room for the backup but room without it, the refusal says to add --no-backup.
+func TestModsSaysItFitsWithoutBackup(t *testing.T) {
+	b := modding()
+	b.modsPlan = func() api.ModsPlan {
+		p := withoutLoss()
+		p.Problems = []i18n.Message{msg("backup.no_space", "/srv", i18n.Size(9<<30), i18n.Size(6<<30), i18n.Size(2<<30))}
+		p.Free = &api.FreeOffer{IDs: []string{backupID(8)}, Bytes: 3 << 30}
+		return p
+	}
+	serve(t, place(t), b)
+	code, _, errOut := call("mods", "disable", "lithium", "--yes")
+	if code != 1 || len(b.modsApplying) != 0 || !strings.HasSuffix(errOut, "Without a backup it fits: add --no-backup\n") {
+		t.Errorf("%d %q", code, errOut)
+	}
+	if code, _, errOut = call("mods", "disable", "lithium", "--yes", "--no-backup"); code != 0 || len(b.modsApplying) != 1 {
+		t.Errorf("--no-backup: %d %q", code, errOut)
+	}
+}
+
+// When Minecraft stays stopped after a change, the answer and the status give the commands that
+// fix it: disable the culprit, or restore the backup of before.
+func TestModsFailureGivesTheCommands(t *testing.T) {
+	id := backupID(8)
+	blamed := []state.Blamed{{File: "own.jar", Name: "Own", Reason: "crashed", Offer: true}, {File: "lithium.jar", Name: "Lithium", Reason: "crashed"}}
+	b := modding()
+	b.modsPlan = withoutLoss
+	b.status = func() api.Status {
+		return api.Status{Phase: "stopped", Blamed: blamed, BlamedNote: msg("mods.blamed_failed", "Own failed as it started")}
+	}
+	b.applyMods = func(api.ApplyModsRequest, func(api.Progress)) error {
+		return &api.Error{Code: 409, Msgs: []i18n.Message{
+			msg("update.failed", "x"), msg("mods.blamed_failed", "Own failed as it started"), msg("mods.backup_made", id), msg("mods.stays_stopped"),
+		}}
+	}
+	serve(t, place(t), b)
+	code, _, errOut := call("mods", "update", "lithium", "--yes")
+	if code != 1 || !strings.Contains(errOut, "mcsctl mods disable own.jar") || !strings.Contains(errOut, "mcsctl backup restore "+id) ||
+		strings.Contains(errOut, "disable lithium.jar") {
+		t.Errorf("%d %q", code, errOut)
+	}
+	// A service that did not hear the failed start has no note, but the culprits and the warning.
+	b.status = func() api.Status {
+		down := msg("mods.down", i18n.Embed(msg("update.failed", "x"), msg("mods.backup_made", id), blamed[0].Message()))
+		return api.Status{Phase: "stopped", Blamed: blamed, Warnings: []i18n.Message{down}}
+	}
+	_, out, _ := call("status")
+	if !strings.Contains(out, "Disable it with: mcsctl mods disable own.jar") || !strings.Contains(out, "mcsctl backup restore "+id) ||
+		strings.Contains(out, "disable lithium.jar") {
+		t.Errorf("status: %q", out)
+	}
+}
+
+// A jar that could not be read whole says so under its row, in the column of the source.
+func TestModsListSaysNotReadWhole(t *testing.T) {
+	b := modding()
+	b.modList.Installed[2].Partial = true
+	serve(t, place(t), b)
+	for _, lang := range []string{"en", "es"} {
+		t.Setenv("LC_ALL", lang)
+		text := i18n.New(lang)
+		_, out, _ := call("mods")
+		own := row(out, "Own")
+		under := strings.Repeat(" ", strings.Index(own, text.T("cli.mods_src_own"))) + text.T("cli.mods_not_whole") + "\n"
+		if !strings.Contains(out, own+under) || strings.Count(out, text.T("cli.mods_not_whole")) != 1 {
+			t.Errorf("%s: %q", lang, out)
+		}
 	}
 }
 
@@ -465,7 +615,7 @@ func TestModsHelp(t *testing.T) {
 		t.Setenv("LC_ALL", lang)
 		for args, words := range map[string][]string{
 			"mods":         {"enable", "disable", "remove", "update", "check", "versions", "--json"},
-			"mods disable": {"NAME", "--yes", "--now", "--backup-first", "--no-backup"},
+			"mods disable": {"NAME", "--yes", "--now", "--no-backup"},
 		} {
 			code, out, errOut := call(append(strings.Fields(args), "--help")...)
 			if code != 0 || errOut != "" || strings.Contains(out, "cli.") {
@@ -475,6 +625,9 @@ func TestModsHelp(t *testing.T) {
 				if !strings.Contains(out, w) {
 					t.Errorf("%s %s: no %q in\n%s", lang, args, w, out)
 				}
+			}
+			if strings.Contains(out, "--backup-first") || strings.Contains(out, "if a mod that goes") || strings.Contains(out, "si un mod que se va") {
+				t.Errorf("%s %s: the backup is not by default:\n%s", lang, args, out)
 			}
 			for _, gone := range []string{"apply", "discard", "--apply"} {
 				if strings.Contains(out, "  "+gone+" ") {
