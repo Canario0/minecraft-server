@@ -50,7 +50,7 @@ func (d *modCard) got(_ *model, msg cardMsg) {
 		return
 	}
 	c := msg.card // its slices are the service's: they are copied before they are cleaned
-	c.Title, c.Description = clean(c.Title, mods.MaxTitle), clean(c.Description, aboutMost)
+	c.Title, c.Description, c.Declared = clean(c.Title, mods.MaxTitle), clean(c.Description, aboutMost), clean(c.Declared, aboutMost)
 	c.Versions = slices.Clone(c.Versions[:min(len(c.Versions), mods.MaxShown)])
 	for i, v := range c.Versions {
 		v.Number = clean(v.Number, mods.MaxNumber)
@@ -150,6 +150,9 @@ func (d *modCard) sheet(m *model) sheet {
 		return s
 	case d.err != nil:
 		s.text = append(s.text, para{mark: m.look.red.Render("✗"), text: sentence(m.explain(d.err))}, para{})
+		return s
+	case c.Own:
+		s.text = append(s.text, para{text: present.Declares(m.p, c.Title, c.Declared, m.st.Loader)}, para{})
 		return s
 	case c.Project == "":
 		s.text = append(s.text, para{text: m.p.T("cli.mods_not_found", title)}, para{})

@@ -638,6 +638,7 @@ func (s *modsScreen) hints(m *model) []hint {
 // view shows the mods over the row of the changes marked, and the buttons: those are always
 // in the same rows, so the list does not move when something is marked.
 func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
+	s.changesRow = 0
 	title = m.p.T("tui.mods")
 	switch {
 	case !m.online():
@@ -659,11 +660,12 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 	reserved := len(m.tabButtonRow(s.anyButtons(m), 0, none, w).rows)
 	line, info := m.height >= roomy, 1
 	top := s.above(m, w)
-	list := func() int { return h - max(len(foot.rows), reserved) - btoi(line) - 1 - info - len(top.rows) }
+	note := btoi(slices.ContainsFunc(s.list.Installed, func(j api.Mod) bool { return j.Root }))
+	list := func() int { return h - max(len(foot.rows), reserved) - btoi(line) - 1 - info - note - len(top.rows) }
 	if list() < 3 { // the mods matter more than what is over them
 		top.crop(max(0, len(top.rows)-(3-list())))
 	}
-	for _, less := range []func(){func() { info = btoi(s.filtering) }, func() { line = false }} {
+	for _, less := range []func(){func() { info = btoi(s.filtering) }, func() { note = 0 }, func() { line = false }} {
 		if list() < 3 {
 			less()
 		}
@@ -679,6 +681,9 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 	}
 	if info > 0 {
 		b.place(s.info(m, w, rows), 0)
+	}
+	if note > 0 {
+		b.add(m.look.yellow.Render("!") + " " + fit(m.p.T("tui.mods.root_note"), w-2))
 	}
 	if line {
 		b.add(separator)
@@ -998,7 +1003,7 @@ func (m *model) modsPlanText(plan api.ModsPlan) (lines, warnings []para) {
 		lines = append(lines, para{mark: "·", text: bounded(m.p.T("tui.mods.waiting", present.JarName(j), j.Needs))})
 	}
 	for _, w := range warned {
-		warnings = append(warnings, para{mark: m.look.yellow.Render("!"), text: sentence(bounded(w))})
+		warnings = append(warnings, para{mark: m.look.yellow.Render("!"), text: sentence(bounded(w)), style: m.look.yellow.Render})
 	}
 	return lines, warnings
 }
@@ -1071,6 +1076,7 @@ func (d modMenu) sheet(m *model) sheet {
 		mark(m.p.T("tui.mods.no_update"), false, as("update"))
 	}
 	sh.buttons = append(sh.buttons,
+		button{label: m.p.T("tui.mods.change_version"), press: func(m *model) tea.Cmd { return openVersions(m, j) }},
 		button{label: m.p.T("tui.mods.check"), press: func(m *model) tea.Cmd { d := &modCheck{j: j, asking: true}; return tea.Batch(m.open(d), d.ask(m)) }})
 	if s.isMarked(j.File, "remove") {
 		mark(m.p.T("tui.mods.no_delete"), false, as("remove"))
@@ -1078,6 +1084,12 @@ func (d modMenu) sheet(m *model) sheet {
 		mark(m.p.T("tui.mods.delete"), true, as("remove"))
 	}
 	return sh
+}
+
+// openVersions opens the card of an installed mod, to choose its version.
+func openVersions(m *model, j api.Mod) tea.Cmd {
+	c := &modCard{hit: api.ModHit{Project: j.File, Title: nameOf(j)}, add: addMod, asking: true}
+	return tea.Batch(m.open(c), c.ask(m))
 }
 
 // modCheck asks Modrinth now for a newer version of a mod, which can then be marked.

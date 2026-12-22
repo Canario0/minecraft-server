@@ -227,7 +227,7 @@ func TestModsActions(t *testing.T) {
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("down", "enter")
 	r.opened("EasyAuth", "easyauth-3.4.1.jar")
-	if got := r.buttons(); !slices.Equal(got, []string{"Close", "Disable", "Update to 3.4.2", "Check for an update", "Delete"}) {
+	if got := r.buttons(); !slices.Equal(got, []string{"Close", "Disable", "Update to 3.4.2", "Change version…", "Check for an update", "Delete"}) {
 		t.Fatalf("buttons %q", got)
 	}
 	r.press("Update to 3.4.2")
@@ -240,7 +240,8 @@ func TestModsActions(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter")
 	r.opened("EasyAuth")
-	if !r.m.popup.dialog.sheet(r.m).buttons[4].loses {
+	buttons := r.m.popup.dialog.sheet(r.m).buttons
+	if !buttons[slices.IndexFunc(buttons, func(b button) bool { return b.label == "Delete" })].loses {
 		t.Errorf("Delete loses nothing")
 	}
 	r.press("Delete")
@@ -1195,5 +1196,95 @@ func TestModsBarKeepsMarkKeys(t *testing.T) {
 		}
 		r.keys("enter") // Esc empties the filter, which the title says: it is the first to go
 		want(space, u, del, slash, "Ctrl+C")
+	}
+}
+
+// «Change version…» opens the card of the mod, and a version marks an update to it.
+func TestMenuChangeVersion(t *testing.T) {
+	t.Parallel()
+	for lang, label := range map[string]string{"en": "Change version…", "es": "Cambiar versión…"} {
+		s := modsService()
+		s.catalogOf().cards["lithium-0.21.2.jar"] = lithium()
+		r := inMods(t, s, lang, 80, 24)
+		r.keys("enter")
+		r.press(label)
+		r.until("the card", func() bool { d, ok := r.m.popup.dialog.(*modCard); return ok && !d.asking })
+		r.shows("0.21.3", "0.21.2")
+		r.fits(80, 24)
+		r.press(r.m.p.T("tui.mods.card_change"))
+		want := []state.ModChange{{Action: "update", Project: "gvQqBUqZ", File: "lithium-0.21.2.jar", SHA512: "aa11", Name: "Lithium", Version: "l3"}}
+		if !slices.Equal(r.m.mods.changes, want) {
+			t.Fatalf("%s: changes %+v", lang, r.m.mods.changes)
+		}
+		r.until("closed", func() bool { return r.m.popup == nil })
+	}
+}
+
+// The card of a jar of the owner says what it declares, and has nothing to press.
+func TestMenuChangeVersionOwn(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	s.catalogOf().cards["mimod.jar"] = api.ModCard{ModHit: api.ModHit{Title: "mimod.jar"}, File: "mimod.jar", Own: true, Declared: "26.3"}
+	r := inMods(t, s, "es", 80, 24)
+	r.keys("down", "down", "down", "enter")
+	r.press("Cambiar versión…")
+	r.until("the card", func() bool { d, ok := r.m.popup.dialog.(*modCard); return ok && !d.asking })
+	r.shows("no está en Modrinth", "26.3")
+	if got := r.buttons(); !slices.Equal(got, []string{"Cerrar"}) {
+		t.Errorf("buttons %q", got)
+	}
+}
+
+// A downgrade is warned of in yellow, and the backup box stays ticked.
+func TestApplyDowngradeWarnsYellow(t *testing.T) {
+	t.Parallel()
+	for lang, warning := range map[string]string{
+		"en": "Going back to an older version can break what the mod saved in the world",
+		"es": "Bajar de versión puede romper lo que el mod guardó en el mundo",
+	} {
+		s := modsService()
+		backupPlan(s, func(p *api.ModsPlan) { p.Downgrade = true })
+		r := inMods(t, s, lang, 80, 24)
+		r.keys("space", "tab", "enter")
+		r.opened("☑ " + r.m.p.T("tui.mods.backup_first"))
+		r.shows(warning)
+		r.fits(80, 24)
+		if !strings.Contains(r.raw(), strings.TrimSuffix(r.m.look.yellow.Render(warning[:12]), "\x1b[m")) {
+			t.Errorf("%s: the warning is not yellow\n%q", lang, r.raw())
+		}
+	}
+}
+
+// Jars copied as root are said under the table, and only then.
+func TestRootNote(t *testing.T) {
+	t.Parallel()
+	for lang, note := range map[string]string{"en": "There are jars copied as root; add them with mcsctl mods add", "es": "Hay jars copiados como root; añádelos con mcsctl mods add"} {
+		s := modsService()
+		r := inMods(t, s, lang, 80, 24)
+		if r.says(note[:15]) {
+			t.Errorf("%s: a note with no jar of root\n%s", lang, r.text())
+		}
+		s2 := modsService()
+		s2.modsOf().list.Installed[3].Root = true
+		r = inMods(t, s2, lang, 80, 24)
+		r.shows(note)
+		r.fits(80, 24)
+	}
+}
+
+// The room of the changes is forgotten when the tab does not draw it, so a smaller window
+// does not put the search below the screen.
+func TestChangesRowForgotten(t *testing.T) {
+	t.Parallel()
+	r := inMods(t, modsService(), "en", 80, 24)
+	r.text()
+	if r.m.mods.changesRow == 0 {
+		t.Fatal("no row of changes")
+	}
+	r.m.mods.loaded = false
+	r.m.mods.err = errors.New("down")
+	r.text()
+	if r.m.mods.changesRow != 0 {
+		t.Errorf("changesRow %d", r.m.mods.changesRow)
 	}
 }

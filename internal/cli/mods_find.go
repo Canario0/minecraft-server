@@ -127,7 +127,7 @@ func (a *app) showCard(card api.ModCard, name string, m api.Mods, unstable bool)
 	}
 	if card.Own {
 		a.line(card.Title + "  " + a.text.T("cli.mods_own_card"))
-		a.line("  " + a.declares(card, m.Loader))
+		a.line("  " + present.Declares(a.text, card.Title, card.Declared, m.Loader))
 	} else {
 		a.line(card.Title + " (" + cmp.Or(card.Slug, card.Project) + ")")
 		facts := []string{a.text.T("cli.mods_downloads", present.Downloads(a.text, card.Downloads))}
@@ -165,17 +165,6 @@ func (a *app) showCard(card api.ModCard, name string, m api.Mods, unstable bool)
 		a.line("    " + a.text.T("cli.mods_no_versions"))
 	}
 	return nil
-}
-
-// declares says the games that a jar not on Modrinth is for; a plugin's are that one or later.
-func (a *app) declares(card api.ModCard, loader string) string {
-	switch {
-	case card.Declared == "":
-		return a.text.T("cli.mods_declares_none", card.Title)
-	case loader == "paper":
-		return a.text.T("cli.mods_declares_later", card.Title, card.Declared)
-	}
-	return a.text.T("cli.mods_declares", card.Title, card.Declared)
 }
 
 func (a *app) showSimilar(card api.ModCard) {

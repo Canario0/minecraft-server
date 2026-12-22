@@ -132,3 +132,14 @@ func Differing(version, other string, width int) string {
 	}
 	return ansi.TruncateWc(ansi.Truncate(string(r), width, "…"), width, "…")
 }
+
+// Declares says the games that a jar not on Modrinth is for; a plugin's are that one or later.
+func Declares(p *i18n.Printer, title, declared, loader string) string {
+	switch {
+	case declared == "":
+		return p.T("cli.mods_declares_none", title)
+	case loader == "paper":
+		return p.T("cli.mods_declares_later", title, declared)
+	}
+	return p.T("cli.mods_declares", title, declared)
+}
