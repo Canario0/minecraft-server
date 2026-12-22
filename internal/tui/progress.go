@@ -84,9 +84,9 @@ func (m *model) request(name string, run time.Time) tea.Cmd {
 	m.following = f
 	m.asked[f.id] = true
 	o := api.StopOptions{ID: f.id, Started: run}
-	do := m.b.Stop
+	do := m.server.Stop
 	if name == "restart" {
-		do = m.b.Restart
+		do = m.server.Restart
 	}
 	ask := m.operate(name, f.id, func(ctx context.Context) (api.Killed, error) { return api.Killed{}, do(ctx, o) })
 	return tea.Batch(ask, m.open(f))
@@ -256,7 +256,7 @@ func (f *progress) cancel(m *model) tea.Cmd {
 
 // askCancel asks the service to cancel an operation, and turns the answer into a message.
 func (m *model) askCancel(id string, answer func(error) tea.Msg) tea.Cmd {
-	ctx, b := m.ctx, m.b
+	ctx, b := m.ctx, m.server
 	return func() tea.Msg {
 		call, stop := context.WithTimeout(ctx, cancelLimit)
 		defer stop()
@@ -294,7 +294,7 @@ func (m *model) gotCancel(msg cancelMsg) tea.Cmd {
 func (f *progress) force(m *model, restart string) tea.Cmd {
 	f.forcing, f.note, f.noted = true, "", false
 	o := api.KillOptions{Started: m.st.Started, Restart: restart}
-	return m.operate("kill", "", func(ctx context.Context) (api.Killed, error) { return m.b.Kill(ctx, o) })
+	return m.operate("kill", "", func(ctx context.Context) (api.Killed, error) { return m.server.Kill(ctx, o) })
 }
 
 // killed is for the answer to a force.

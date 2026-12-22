@@ -41,7 +41,7 @@ func (m *model) askPlayers(now bool) tea.Cmd {
 		return nil
 	}
 	m.players.asking, m.players.asked = true, m.now()
-	ctx, b, limit, since := m.ctx, m.b, m.t.call, m.st.Since
+	ctx, b, limit, since := m.ctx, m.server, m.t.call, m.st.Since
 	return func() tea.Msg {
 		call, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()

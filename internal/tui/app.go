@@ -115,12 +115,13 @@ const (
 )
 
 type model struct {
-	ctx  context.Context
-	b    Backend
-	p    *i18n.Printer
-	now  func() time.Time
-	t    timing
-	look look
+	ctx    context.Context
+	server Server
+	b      Mods // the mods tab reaches it from here, until it holds it as the other tabs do
+	p      *i18n.Printer
+	now    func() time.Time
+	t      timing
+	look   look
 	// What decides look.
 	dark     bool
 	complete lipgloss.CompleteFunc
@@ -189,7 +190,7 @@ type model struct {
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
 	m := &model{
 		asked: map[string]bool{},
-		ctx:   ctx, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
+		ctx:   ctx, server: b, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
 		t: timing{
 			poll: 2 * time.Second, busy: 500 * time.Millisecond, beat: 250 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
@@ -377,7 +378,7 @@ func (m *model) poll() tea.Cmd {
 	}
 	m.polling, m.again = true, false
 	m.polls++
-	ctx, b, limit := m.ctx, m.b, m.t.call
+	ctx, b, limit := m.ctx, m.server, m.t.call
 	return func() tea.Msg {
 		call, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
@@ -694,7 +695,7 @@ func (m *model) do(a action) tea.Cmd {
 		return m.popupDo(a)
 	case askStart:
 		if m.online() && !m.alive() {
-			b := m.b
+			b := m.server
 			return m.operate("start", "", func(ctx context.Context) (api.Killed, error) { return api.Killed{}, b.Start(ctx) })
 		}
 	case clearNote:
