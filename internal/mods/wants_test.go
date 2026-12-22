@@ -758,3 +758,18 @@ func TestRaisedForAVersionThatIsNotUsed(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 }
+
+// Fabric API is one jar with its modules inside: turning it off turns off what needs it or
+// only one of its modules, unless another jar has that module too.
+func TestDisablingFabricAPI(t *testing.T) {
+	fabric := scanJar(t, nesting("fabric-api", `,"name":"Fabric API"`, nesting("fabric-api-base", ""), nesting("fabric-networking-api-v1", "")))
+	folder := func() *folder {
+		return newFolder().own("fabric-api.jar", fabric).own("a.jar", meta("a", "fabric-api")).own("b.jar", meta("b", "fabric-api-base")).own("c.jar", meta("c"))
+	}
+	apiOff, aOff := off("fabric-api.jar", "Fabric API", "", mods.Asked), off("a.jar", "A", "Fabric API", mods.MissingDependency)
+	check(t, folder().plan(want(mods.ActionDisable, "fabric-api.jar")),
+		mods.Plan{Off: []mods.Off{aOff, off("b.jar", "B", "Fabric API", mods.MissingDependency), apiOff}})
+
+	d := scanJar(t, nesting("d", `,"name":"D"`, nesting("fabric-api-base", "")))
+	check(t, folder().own("d.jar", d).plan(want(mods.ActionDisable, "fabric-api.jar")), mods.Plan{Off: []mods.Off{aOff, apiOff}})
+}
