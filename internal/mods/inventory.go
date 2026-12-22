@@ -58,6 +58,7 @@ type Jar struct {
 	Disabled bool
 	SHA512   string // empty if it could not be read
 	Size     int64
+	Root     bool // the file belongs to root: someone copied it with sudo
 	Meta     Meta // zero if the jar says nothing readable
 }
 

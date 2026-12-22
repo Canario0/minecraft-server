@@ -38,6 +38,9 @@ func stampOf(info fs.FileInfo) stamp {
 	return s
 }
 
+// isRoot is replaced by tests, which cannot chown.
+var isRoot = ownedByRoot
+
 // Scan is as the function Scan.
 func (f *Folder) Scan(dir string) (jars []Jar, cut bool, err error) {
 	f.mu.Lock()
@@ -57,6 +60,7 @@ func (f *Folder) Scan(dir string) (jars []Jar, cut bool, err error) {
 		if s.jar.SHA512 != "" && s.jar.Size == s.size { // one that could not be read may be next time
 			f.seen[path] = s
 		}
+		s.jar.Root = isRoot(info)
 		return s.jar
 	})
 }

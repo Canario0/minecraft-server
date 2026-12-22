@@ -459,6 +459,8 @@ var en = map[string]string{
 	"cli.editor_killed":        "the editor %s was stopped before it ended",
 
 	"cli.status":             "show how the server is",
+	"cli.status_root_jars":   "Jars copied as root: %s. Add them with \"mcsctl mods add FILE.jar\" so the service manages them",
+	"cli.status_and_more":    "and %s more",
 	"cli.status_codes":       "Exit status:\n  0  Minecraft is running\n  3  it is not running: stopped, starting, stopping or without a server yet\n  4  it failed, its files are not valid or mcsctl does not answer",
 	"cli.flag.json":          "print everything that the service says, as JSON",
 	"cli.no_answer":          "mcsctl does not answer; see its log with: journalctl -u mcsctl",

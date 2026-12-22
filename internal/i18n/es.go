@@ -459,6 +459,8 @@ var es = map[string]string{
 	"cli.editor_killed":        "el editor %s se ha detenido antes de terminar",
 
 	"cli.status":             "muestra cómo está el servidor",
+	"cli.status_root_jars":   "Hay jars copiados como root: %s. Añádelos con «mcsctl mods add FICHERO.jar» para que el servicio los gestione",
+	"cli.status_and_more":    "y %s más",
 	"cli.status_codes":       "Código de salida:\n  0  Minecraft está en marcha\n  3  no está en marcha: parado, arrancando, parándose o todavía sin servidor\n  4  falló, sus ficheros no son válidos o mcsctl no responde",
 	"cli.flag.json":          "muestra todo lo que dice el servicio, en JSON",
 	"cli.no_answer":          "mcsctl no responde; mira su log con: journalctl -u mcsctl",

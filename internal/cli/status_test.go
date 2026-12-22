@@ -5,11 +5,13 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -268,5 +270,31 @@ func TestStatusSkipsAnEmptyWarning(t *testing.T) {
 	_, out, _ := call("status")
 	if strings.Contains(out, "! \n") || strings.Count(out, "!") != 1 {
 		t.Errorf("%q", out)
+	}
+}
+
+func TestStatusRootJars(t *testing.T) {
+	b := &fakeBackend{}
+	serve(t, place(t), b)
+	for i := range 7 {
+		b.modList.Installed = append(b.modList.Installed, api.Mod{File: fmt.Sprintf("m%d.jar", i), Root: i != 3})
+	}
+	b.modList.Installed = append(b.modList.Installed, api.Mod{File: "ok.jar"})
+	st := up("running", 0)
+	b.status = func() api.Status { return st }
+	t.Setenv("LC_ALL", "es")
+	_, out, _ := call("status")
+	const want = "Hay jars copiados como root: m0.jar, m1.jar, m2.jar, m4.jar, m5.jar y 1 más. Añádelos con «mcsctl mods add FICHERO.jar» para que el servicio los gestione\n"
+	if !strings.HasSuffix(out, want) {
+		t.Errorf("%s", out)
+	}
+	t.Setenv("LC_ALL", "en")
+	if _, out, _ = call("status"); !strings.Contains(out, "m5.jar and 1 more. Add them with") {
+		t.Errorf("%s", out)
+	}
+	st.Loader = "vanilla"
+	b.calls = nil
+	if _, out, _ = call("status"); strings.Contains(out, "root") || slices.Contains(b.calls, "mods") {
+		t.Errorf("%s %v", out, b.calls)
 	}
 }

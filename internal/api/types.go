@@ -427,6 +427,7 @@ type Mod struct {
 	ByChange   bool             `json:"by_change,omitempty"`  // it was disabled by a change of the game, not by its owner
 	Unreadable bool             `json:"unreadable,omitempty"` // what it says of itself cannot be read
 	Copy       bool             `json:"copy,omitempty"`       // there is another jar of the same mod
+	Root       bool             `json:"root,omitempty"`       // the file belongs to root: it was copied with sudo
 	Partial    bool             `json:"partial,omitempty"`    // it could not be read whole, so it may provide more
 	Games      []string         `json:"games,omitempty"`      // that its version is for, newest first, as the last look learnt
 	Update     *state.ModUpdate `json:"update,omitempty"`
