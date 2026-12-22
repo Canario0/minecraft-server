@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +28,10 @@ type Version struct {
 	Jar                              []byte
 	File                             string // "" is ID.jar
 	Deps                             []mods.Dep
+
+	// What the project is, taken from its first version; ServerSide "" is "required", "-" leaves it out.
+	Slug, Description, Author, ServerSide string
+	Downloads                             int64
 }
 
 func (v Version) file() string { return cmp.Or(v.File, v.ID+".jar") }
@@ -169,6 +175,41 @@ func Handler(versions func() []Version, base string) http.Handler {
 		}
 		answer(w, out)
 	})
+	mux.HandleFunc("GET /v2/search", func(w http.ResponseWriter, r *http.Request) {
+		var facets [][]string
+		if q := r.URL.Query().Get("facets"); q != "" {
+			if err := json.Unmarshal([]byte(q), &facets); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		query := strings.ToLower(r.URL.Query().Get("query"))
+		var found []map[string]any
+		for _, v := range projects(versions()) {
+			text := strings.ToLower(v.Title + "\n" + v.Slug + "\n" + v.Description)
+			if strings.Contains(text, query) && v.matches(facets) {
+				found = append(found, v.hit())
+			}
+		}
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 10
+		}
+		offset = min(max(offset, 0), len(found))
+		answer(w, map[string]any{
+			"hits": found[offset:min(len(found), offset+limit)], "offset": offset, "limit": limit, "total_hits": len(found),
+		})
+	})
+	mux.HandleFunc("GET /v2/project/{id}", func(w http.ResponseWriter, r *http.Request) {
+		for _, v := range projects(versions()) {
+			if name := r.PathValue("id"); v.Project == name || v.Slug == name {
+				answer(w, v.hit())
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
 	mux.HandleFunc("GET /files/{id}/{file}", func(w http.ResponseWriter, r *http.Request) {
 		for _, v := range versions() {
 			if v.ID == r.PathValue("id") && v.file() == r.PathValue("file") {
@@ -179,6 +220,63 @@ func Handler(versions func() []Version, base string) http.Handler {
 		http.NotFound(w, r)
 	})
 	return mux
+}
+
+// projects are the first version of each project, in order.
+func projects(vs []Version) []Version {
+	var out []Version
+	for _, v := range vs {
+		if !slices.ContainsFunc(out, func(o Version) bool { return o.Project == v.Project }) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// plugin reports whether the project runs on a plugin loader.
+func (v Version) plugin() bool { return overlaps(v.Loaders, mods.Loaders("paper")) }
+
+// hit is the project as a search hit; Modrinth calls plugins "mod" too.
+func (v Version) hit() map[string]any {
+	h := map[string]any{
+		"project_id": v.Project, "slug": cmp.Or(v.Slug, v.Project), "title": cmp.Or(v.Title, v.Project),
+		"description": v.Description, "author": v.Author, "downloads": v.Downloads,
+		"project_type": "mod", "categories": v.Loaders, "versions": v.Games,
+		"id": v.Project,
+	}
+	switch v.ServerSide {
+	case "-":
+	case "":
+		h["server_side"] = "required"
+	default:
+		h["server_side"] = v.ServerSide
+	}
+	return h
+}
+
+// matches reports whether v is in every group of facets, any of each.
+func (v Version) matches(facets [][]string) bool {
+	for _, group := range facets {
+		if !slices.ContainsFunc(group, func(f string) bool {
+			key, value, _ := strings.Cut(f, ":")
+			switch key {
+			case "categories":
+				return slices.Contains(v.Loaders, value)
+			case "versions":
+				return slices.Contains(v.Games, value)
+			case "project_type":
+				return value == "mod" && !v.plugin()
+			case "all_project_types":
+				return value == "plugin" && v.plugin()
+			case "project_id":
+				return v.Project == value
+			}
+			return false
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // decode reads the JSON body of r into v.
