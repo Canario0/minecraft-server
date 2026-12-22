@@ -13,7 +13,11 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/config"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/mods"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -164,5 +168,74 @@ func TestHasManifest(t *testing.T) {
 	must(t, os.Symlink("loop", loop))
 	if !hasManifest(loop) {
 		t.Error("a folder that cannot be looked at is taken for one without a server")
+	}
+}
+
+// Only the game that the person agreed to is put in place, whatever the archive has inside.
+func TestSameGame(t *testing.T) {
+	m := newMachine(t)
+	m.install()
+	is, err := instance.ReadManifest(m.p.ServerDir)
+	must(t, err)
+	for _, tt := range []struct {
+		dir, loader, version string
+		same                 bool
+	}{
+		{m.p.ServerDir, is.Loader, is.GameVersion, true},
+		{m.p.ServerDir, "other", is.GameVersion, false},
+		{m.p.ServerDir, is.Loader, "1.0", false},
+		{t.TempDir(), "", "", false}, // no manifest is no game, not one without a name
+	} {
+		err := sameGame(tt.dir, backup.Info{ID: "x", Loader: tt.loader, GameVersion: tt.version})
+		if tt.same {
+			must(t, err)
+		} else {
+			wantKey(t, err, "backup.corrupt")
+		}
+	}
+}
+
+// What was due may no longer be once the operation that it waited for has ended.
+func TestTaskIsLookedAtAgainAfterItWaits(t *testing.T) {
+	m := newMachine(t)
+	d := m.boot().d
+	for _, tt := range []struct {
+		name         string
+		on, can      bool
+		at           time.Duration
+		refused, ran int
+	}{
+		{"due", true, true, 0, 0, 1},
+		{"turned off", false, true, 0, 0, 0},
+		{"later", true, true, time.Hour, 0, 0},
+		{"nothing to do", true, false, 0, 0, 0},
+		{"another one was first", true, true, 0, 1, 2},
+	} {
+		op, err := d.ops.begin(opBackup, asker{})
+		must(t, err)
+		ran, waited := 0, false
+		d.runTask(t.Context(), task{
+			name: tt.name,
+			due: func(now time.Time, _ state.State, _ config.Config) (time.Time, bool) {
+				return now.Add(tt.at), tt.on
+			},
+			can: func() bool {
+				if !waited { // the first look, before it waits
+					waited = true
+					d.ops.end(op)
+					return true
+				}
+				return tt.can
+			},
+			run: func(context.Context) error {
+				if ran++; ran <= tt.refused {
+					return api.Fail(409, "daemon.busy_backup")
+				}
+				return nil
+			},
+		})
+		if ran != tt.ran {
+			t.Errorf("%s: it ran %d times, want %d", tt.name, ran, tt.ran)
+		}
 	}
 }
