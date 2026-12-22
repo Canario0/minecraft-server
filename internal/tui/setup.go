@@ -20,9 +20,17 @@ import (
 // loaderCalls is how many call timeouts a loader request gets.
 const loaderCalls = 10
 
+// installer is what the onboarding uses: it begins with the settings that config.toml has.
+type installer interface {
+	Setup
+	Settings(context.Context) (api.Settings, error)
+}
+
 // onboardingScreen creates a server, one step at a time. Until the last one is confirmed the
 // service is only asked questions: nothing is downloaded or created before that.
 type onboardingScreen struct {
+	service installer
+
 	lists map[listKey]*versionList // what the service has said, for each loader
 	base  *api.SetupOptions        // the first answer, for what does not depend on the loader
 
@@ -181,8 +189,8 @@ const (
 	clickInstall
 )
 
-func newOnboarding() *onboardingScreen {
-	o := &onboardingScreen{lists: map[listKey]*versionList{}, loader: "fabric", admin: textField{Model: textinput.New()}, backups: backupsFrom(config.Default())}
+func newOnboarding(service installer) *onboardingScreen {
+	o := &onboardingScreen{service: service, lists: map[listKey]*versionList{}, loader: "fabric", admin: textField{Model: textinput.New()}, backups: backupsFrom(config.Default())}
 	in := &o.admin
 	in.Prompt = ""
 	in.SetVirtualCursor(false)
@@ -197,7 +205,7 @@ func newOnboarding() *onboardingScreen {
 func (m *model) openOnboarding() tea.Cmd {
 	m.screen, m.tabbing = onboarding, false
 	if m.ob == nil {
-		m.ob = newOnboarding()
+		m.ob = newOnboarding(m.installer)
 	}
 	return tea.Batch(m.ob.ask(m, listKey{}), m.ob.readConfig(m))
 }
@@ -205,7 +213,7 @@ func (m *model) openOnboarding() tea.Cmd {
 // readConfig asks for the settings, which begin the steps of memory and backups with
 // what config.toml has: without it, with the defaults.
 func (o *onboardingScreen) readConfig(m *model) tea.Cmd {
-	ctx, b, limit := m.ctx, m.b, m.t.setting
+	ctx, b, limit := m.ctx, o.service, m.t.setting
 	return func() tea.Msg {
 		var got api.Settings
 		err := within(ctx, limit, func(ctx context.Context) (err error) { got, err = b.Settings(ctx); return err })
@@ -245,7 +253,7 @@ func (o *onboardingScreen) ask(m *model, k listKey) tea.Cmd {
 		return nil
 	}
 	o.lists[k] = &versionList{asking: true}
-	ctx, b, limit := m.ctx, m.b, m.t.call
+	ctx, b, limit := m.ctx, o.service, m.t.call
 	return func() tea.Msg {
 		call, cancel := context.WithTimeout(ctx, loaderCalls*limit) // the loader is asked, through the network
 		defer cancel()
@@ -280,7 +288,7 @@ func (o *onboardingScreen) fetch(m *model, k listKey) tea.Cmd {
 		return nil
 	}
 	l.fetching = true
-	ctx, b, limit := m.ctx, m.b, m.t.call
+	ctx, b, limit := m.ctx, o.service, m.t.call
 	cmd := func() tea.Msg {
 		call, cancel := context.WithTimeout(ctx, loaderCalls*limit)
 		defer cancel()
@@ -940,7 +948,7 @@ func (o *onboardingScreen) chooseVersion(m *model) tea.Cmd {
 		return nil
 	}
 	o.planning, o.problem = &k, ""
-	ctx, b, limit := m.ctx, m.b, m.t.call
+	ctx, b, limit := m.ctx, o.service, m.t.call
 	return func() tea.Msg {
 		call, cancel := context.WithTimeout(ctx, loaderCalls*limit)
 		defer cancel()
@@ -1019,7 +1027,7 @@ func (m *model) install() tea.Cmd {
 	m.release()
 	run := &setupRun{recover: m.recovering(), req: o.request(m), news: make(chan setupMsg, 64)}
 	o.run = run
-	ctx, b := m.ctx, m.b
+	ctx, b := m.ctx, o.service
 	go func() {
 		tell := func(msg setupMsg) {
 			select {

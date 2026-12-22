@@ -26,6 +26,8 @@ const (
 // backupsScreen is the tab of the backups. It holds at most backupWindow of them, newest
 // first: pages are asked for as the focus nears either end, and the farthest is let go.
 type backupsScreen struct {
+	service Backups
+
 	rows   []backup.Info
 	list   api.BackupList // as the last answer, without its rows
 	loaded bool
@@ -109,7 +111,7 @@ func (s *backupsScreen) reload(m *model) tea.Cmd {
 
 func (s *backupsScreen) fetch(m *model, q backup.Query) tea.Cmd {
 	s.asking = true
-	gen, b := s.gen, m.b
+	gen, b := s.gen, s.service
 	return m.inService(func(ctx context.Context) tea.Msg {
 		list, err := b.Backups(ctx, q)
 		return backupsMsg{gen, q, list, err}
@@ -368,7 +370,7 @@ func (s *backupsScreen) backUp(m *model, name string) tea.Cmd {
 		m.popup.refused = sentence(m.explain(err)) + "."
 		return nil
 	}
-	run, b := &opRun{kind: "backup", id: api.NewID(), name: name}, m.b
+	run, b := &opRun{kind: "backup", id: api.NewID(), name: name}, s.service
 	return m.runOp(run, func(ctx context.Context) error {
 		return b.CreateBackup(ctx, api.BackupRequest{ID: run.id, Name: name}, run.on)
 	})
@@ -451,7 +453,7 @@ func (m *model) inServiceFor(limit time.Duration, do func(context.Context) tea.M
 }
 
 func (s *backupsScreen) keep(m *model, id string) tea.Cmd {
-	b := m.b
+	b := s.service
 	return m.inService(func(ctx context.Context) tea.Msg {
 		info, err := b.KeepBackup(ctx, id)
 		return keptMsg{id: id, info: info, err: err}
@@ -459,7 +461,7 @@ func (s *backupsScreen) keep(m *model, id string) tea.Cmd {
 }
 
 func (s *backupsScreen) rename(m *model, ask *renameAsk, name string) tea.Cmd {
-	b, id := m.b, ask.id
+	b, id := s.service, ask.id
 	return m.inService(func(ctx context.Context) tea.Msg {
 		info, err := b.RenameBackup(ctx, id, name)
 		return keptMsg{id: id, info: info, ask: ask, err: err}
@@ -512,7 +514,7 @@ func (s *backupsScreen) kept(m *model, msg keptMsg) tea.Cmd {
 }
 
 func (s *backupsScreen) remove(m *model, id string) tea.Cmd {
-	b := m.b
+	b := s.service
 	return m.inService(func(ctx context.Context) tea.Msg { return deletedMsg{id, b.DeleteBackup(ctx, id)} })
 }
 
@@ -567,7 +569,7 @@ func (s *backupsScreen) count(b backup.Info, n int) {
 // makeRoom deletes what the offer says. then is the restore that waits for the room: what
 // it is about is kept.
 func (s *backupsScreen) makeRoom(m *model, offer *api.FreeOffer, then *planning) tea.Cmd {
-	b := m.b
+	b := s.service
 	var keep []string
 	if then != nil && then.id != "" {
 		keep = []string{then.id}

@@ -744,7 +744,7 @@ func TestGigabytesAreTranslated(t *testing.T) {
 		t.Fatal("the catalog has no unit for sizes")
 	}
 	item, _ := settings.Find("server.memory")
-	s := &settingsScreen{}
+	s := newSettings(newService())
 	for value, want := range map[string]string{"4G": "‹ 4 " + gb + " ›", "512M": "‹ 512 " + mb + " ›"} {
 		if got := s.text(m, shownSetting{it: item, set: api.Setting{Value: value}}); got != want {
 			t.Errorf("%s: %q, want %q", value, got, want)

@@ -38,8 +38,14 @@ type feedMsg struct {
 	err         error // why it is over
 }
 
+// followed is what a feed needs: the log, and the status to know when the service is back.
+type followed interface {
+	Console
+	Status(context.Context) (api.Status, error)
+}
+
 // follow starts a feed that goes on from a place, or from the last lines if it is nil.
-func follow(ctx context.Context, b Backend, from *logs.Cursor, q logs.Query) *feed {
+func follow(ctx context.Context, b followed, from *logs.Cursor, q logs.Query) *feed {
 	f := &feed{news: make(chan news, 64)}
 	f.ctx, f.cancel = context.WithCancel(ctx)
 	tell := func(n news) error {
@@ -74,7 +80,7 @@ func follow(ctx context.Context, b Backend, from *logs.Cursor, q logs.Query) *fe
 }
 
 // lastPage returns the lines before a place, or the last ones.
-func lastPage(ctx context.Context, b Backend, before *logs.Cursor, q logs.Query) (logs.Page, error) {
+func lastPage(ctx context.Context, b Console, before *logs.Cursor, q logs.Query) (logs.Page, error) {
 	if q == (logs.Query{}) {
 		return b.Logs(ctx, before, pageLines)
 	}

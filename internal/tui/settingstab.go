@@ -26,6 +26,8 @@ import (
 // settingsScreen is the tab of the settings. What is changed is a draft until it is
 // saved, all of it at once, or discarded.
 type settingsScreen struct {
+	service Settings
+
 	data   api.Settings
 	loaded bool  // there have been settings
 	err    error // why they could not be read the last time
@@ -108,9 +110,9 @@ type (
 	}
 )
 
-func newSettings() settingsScreen {
+func newSettings(service Settings) settingsScreen {
 	return settingsScreen{
-		seen: map[string]string{}, ours: map[string]string{}, changed: map[string]change{}, errs: map[string]string{},
+		service: service, seen: map[string]string{}, ours: map[string]string{}, changed: map[string]change{}, errs: map[string]string{},
 		draft:     map[string]string{},
 		runEditor: tea.ExecProcess,
 	}
@@ -135,7 +137,7 @@ func (s *settingsScreen) load(m *model) tea.Cmd {
 	}
 	s.asking, s.again = true, false
 	s.asks++
-	id, ctx, b, limit, since := s.asks, m.ctx, m.b, m.t.setting, newest(m)
+	id, ctx, b, limit, since := s.asks, m.ctx, s.service, m.t.setting, newest(m)
 	return func() tea.Msg {
 		var got api.Settings
 		err := within(ctx, limit, func(ctx context.Context) (err error) { got, err = b.Settings(ctx); return err })
@@ -616,7 +618,7 @@ func (s *settingsScreen) send(m *model, after func(*model) tea.Cmd) tea.Cmd {
 	}
 	m.note.text = ""
 	s.asks++
-	ctx, b, limit, since := m.ctx, m.b, m.t.setting, newest(m)
+	ctx, b, limit, since := m.ctx, s.service, m.t.setting, newest(m)
 	ch := api.SettingsChanges{Values: values, Config: s.data.Config, Properties: s.data.Properties}
 	return func() tea.Msg {
 		err := within(ctx, limit, func(ctx context.Context) error { return b.SetSettings(ctx, ch) })
@@ -835,7 +837,7 @@ func (s *settingsScreen) editFile(m *model) tea.Cmd {
 	if s.kept != nil {
 		return s.openEditor(*s.kept)
 	}
-	ctx, b, limit := m.ctx, m.b, m.t.setting
+	ctx, b, limit := m.ctx, s.service, m.t.setting
 	return func() tea.Msg {
 		var f api.SettingsFile
 		err := within(ctx, limit, func(ctx context.Context) (err error) {
@@ -891,7 +893,7 @@ func (s *settingsScreen) edited(m *model, msg editedMsg) tea.Cmd {
 		s.keep(m, k, &api.Error{Msgs: []i18n.Message{editor.Failed(msg.err)}})
 		return nil
 	}
-	ctx, b, limit := m.ctx, m.b, m.t.setting
+	ctx, b, limit := m.ctx, s.service, m.t.setting
 	f := k.f
 	f.Content = string(data)
 	opened := openedBy(k.f.Content, f.Content)

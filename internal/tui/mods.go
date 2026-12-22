@@ -28,6 +28,8 @@ const (
 // modsScreen is the tab of the mods. The changes marked here are only in it:
 // the service keeps none, and they go when the panel does.
 type modsScreen struct {
+	service Mods
+
 	list   api.Mods
 	loaded bool
 	err    error // why they could not be read the last time
@@ -90,7 +92,7 @@ func markOf(st api.Status) string {
 // Without a server there are none, nor changes marked.
 func (s *modsScreen) refresh(m *model) tea.Cmd {
 	if m.st.Setup != "" {
-		*s = modsScreen{}
+		*s = modsScreen{service: s.service}
 	}
 	if !m.hasMods() {
 		return nil
@@ -110,7 +112,7 @@ func (s *modsScreen) refresh(m *model) tea.Cmd {
 func (s *modsScreen) reload(m *model) tea.Cmd {
 	s.gen++
 	s.asking = true
-	gen, b := s.gen, m.b
+	gen, b := s.gen, s.service
 	return m.inServiceFor(modsCall, func(ctx context.Context) tea.Msg {
 		list, err := b.Mods(ctx)
 		return modsMsg{gen: gen, list: list, err: err}
@@ -1039,7 +1041,7 @@ type modCheck struct {
 }
 
 func (d *modCheck) ask(m *model) tea.Cmd {
-	b, file := m.b, d.j.File
+	b, file := m.mods.service, d.j.File
 	return m.inServiceFor(changeCall, func(ctx context.Context) tea.Msg {
 		c, err := b.CheckMod(ctx, file)
 		return modCheckMsg{d: d, c: c, err: err}
@@ -1102,7 +1104,7 @@ type modVersions struct {
 }
 
 func (d *modVersions) ask(m *model) tea.Cmd {
-	b, file := m.b, d.j.File
+	b, file := m.mods.service, d.j.File
 	return m.inServiceFor(changeCall, func(ctx context.Context) tea.Msg {
 		v, err := b.ModVersions(ctx, file)
 		return modVersionsMsg{d: d, v: v, err: err}
@@ -1210,7 +1212,7 @@ func (a *modsAsk) again() *modsAsk { return &modsAsk{changes: a.changes} }
 
 func (a *modsAsk) title(m *model) string { return m.p.T("tui.mods.apply_title") }
 
-func (a *modsAsk) ask(ctx context.Context, b Backend) (api.ModsPlan, error) {
+func (a *modsAsk) ask(ctx context.Context, b Mods) (api.ModsPlan, error) {
 	return b.ModsPlan(ctx, a.changes)
 }
 
@@ -1285,7 +1287,7 @@ func (d *modsDialog) sheet(m *model) sheet {
 
 // applyMods applies the changes as plan said, and follows it.
 func (m *model) applyMods(ask *modsAsk, plan string, first bool) tea.Cmd {
-	run, b := &opRun{kind: "mods", id: api.NewID(), mods: ask}, m.b
+	run, b := &opRun{kind: "mods", id: api.NewID(), mods: ask}, m.mods.service
 	req := api.ApplyModsRequest{ID: run.id, Plan: plan, Changes: ask.changes, Backup: &first}
 	return m.runOp(run, func(ctx context.Context) error { return b.ApplyMods(ctx, req, run.on) })
 }

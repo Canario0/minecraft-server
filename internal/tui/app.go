@@ -20,61 +20,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/backup"
-	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
-	"github.com/Canario0/minecraft-server/internal/logs"
-	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
-
-// Backend is the service.
-type Backend interface {
-	Status(context.Context) (api.Status, error)
-	StatusWithPlayers(context.Context) (api.Status, error)
-	Start(context.Context) error
-	Stop(context.Context, api.StopOptions) error
-	Restart(context.Context, api.StopOptions) error
-	Cancel(context.Context, string) error
-	Kill(context.Context, api.KillOptions) (api.Killed, error)
-	Command(context.Context, string) ([]string, error)
-	Logs(context.Context, *logs.Cursor, int) (logs.Page, error)
-	LogsMatching(context.Context, *logs.Cursor, logs.Query, int) (logs.Page, error)
-	Follow(context.Context, logs.Cursor, func(logs.Line) error) error
-	Completion(context.Context) (*complete.Data, error) // nil if the service has none yet
-	KnownPlayers(context.Context) ([]string, error)
-	Settings(context.Context) (api.Settings, error)
-	SetSettings(context.Context, api.SettingsChanges) error
-	SettingsFile(ctx context.Context, name string) (api.SettingsFile, error)
-	SaveSettingsFile(context.Context, api.SettingsFile) error
-	SetupOptions(ctx context.Context, loader string, unstable bool) (api.SetupOptions, error)
-	SetupPlan(ctx context.Context, loader, version string, unstable bool) (api.SetupPlan, error)
-	SetupVersions(ctx context.Context, loader string, unstable bool) (api.SetupVersions, error)
-	Setup(context.Context, api.SetupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
-	Backups(context.Context, backup.Query) (api.BackupList, error)
-	CreateBackup(context.Context, api.BackupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
-	KeepBackup(ctx context.Context, id string) (backup.Info, error)
-	RenameBackup(ctx context.Context, id, name string) (backup.Info, error)
-	DeleteBackup(ctx context.Context, id string) error
-	FreeBackups(ctx context.Context, ids []string, protect ...string) error
-	RestorePlan(ctx context.Context, id string) (api.RestorePlan, error)
-	Restore(context.Context, api.RestoreRequest, func(api.Progress)) error // it goes on in the service if ctx ends
-	DeletePlan(context.Context) (api.DeletePlan, error)
-	DeleteServer(context.Context, api.DeleteRequest, func(api.Progress)) error // likewise
-	Updates(context.Context) (api.Updates, error)
-	CheckUpdates(context.Context) (api.Updates, error)
-	UpdatePlan(ctx context.Context) (api.ChangePlan, error)
-	ApplyUpdates(context.Context, api.ApplyRequest, func(api.Progress)) error // likewise
-	UpgradePlan(ctx context.Context, version string, unstable bool) (api.ChangePlan, error)
-	Upgrade(context.Context, api.UpgradeRequest, func(api.Progress)) error // likewise
-	Mods(context.Context) (api.Mods, error)
-	ModsPlan(context.Context, []state.ModChange) (api.ModsPlan, error)
-	ApplyMods(context.Context, api.ApplyModsRequest, func(api.Progress)) error // likewise
-	CheckMod(ctx context.Context, file string) (api.ModCheck, error)
-	ModVersions(ctx context.Context, file string) (api.ModVersions, error)
-}
-
-var _ Backend = (*api.Client)(nil)
 
 // Options are how the interface begins.
 type Options struct {
@@ -167,12 +115,12 @@ const (
 )
 
 type model struct {
-	ctx  context.Context
-	b    Backend
-	p    *i18n.Printer
-	now  func() time.Time
-	t    timing
-	look look
+	ctx    context.Context
+	server Server
+	p      *i18n.Printer
+	now    func() time.Time
+	t      timing
+	look   look
 	// What decides look.
 	dark     bool
 	complete lipgloss.CompleteFunc
@@ -225,6 +173,7 @@ type model struct {
 	// is a server.
 	ob        *onboardingScreen
 	wantSetup bool
+	installer installer // what the onboarding is given when it opens
 	sel       selection
 	armed     armed
 	creeps    int // only the timer of the last one counts
@@ -240,7 +189,7 @@ type model struct {
 func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *model {
 	m := &model{
 		asked: map[string]bool{},
-		ctx:   ctx, b: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
+		ctx:   ctx, server: b, p: p, now: time.Now, mouse: mouse, dark: true, complete: lipgloss.Complete(0),
 		t: timing{
 			poll: 2 * time.Second, busy: 500 * time.Millisecond, beat: 250 * time.Millisecond, retry: time.Second, players: 10 * time.Second, again: 2 * time.Second,
 			settle: 100 * time.Millisecond, brief: 2500 * time.Millisecond,
@@ -248,8 +197,10 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 			copied: 15 * time.Second, click: 400 * time.Millisecond, creep: 50 * time.Millisecond, relearn: 30 * time.Second,
 		},
 	}
-	m.console = newConsole(p)
-	m.settings = newSettings()
+	m.console = newConsole(p, b)
+	m.settings = newSettings(b)
+	m.mods.service, m.backups.service, m.updates.service = b, b, b
+	m.installer = b
 	m.begin(summary)
 	m.paint()
 	return m
@@ -426,7 +377,7 @@ func (m *model) poll() tea.Cmd {
 	}
 	m.polling, m.again = true, false
 	m.polls++
-	ctx, b, limit := m.ctx, m.b, m.t.call
+	ctx, b, limit := m.ctx, m.server, m.t.call
 	return func() tea.Msg {
 		call, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
@@ -743,7 +694,7 @@ func (m *model) do(a action) tea.Cmd {
 		return m.popupDo(a)
 	case askStart:
 		if m.online() && !m.alive() {
-			b := m.b
+			b := m.server
 			return m.operate("start", "", func(ctx context.Context) (api.Killed, error) { return api.Killed{}, b.Start(ctx) })
 		}
 	case clearNote:
