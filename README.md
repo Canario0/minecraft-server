@@ -496,8 +496,8 @@ Nothing is forced by itself. When the service itself stops (`systemctl stop`, sh
 machine down), it gives Minecraft at least 5 minutes to save the world, or `stop_timeout`
 if that is longer, and tells systemd to wait for it.
 
-Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`. Once a day the service deletes there the
-rotated ones (`*.log.gz`) older than `logs.keep_days`, and says in its log how many and how much; it never
+Minecraft keeps its logs in `/var/lib/mcsctl/minecraft/logs`. Once a day the service deletes the rotated
+ones there (`*.log.gz`) older than `logs.keep_days`, and says in its log how many and how much; it never
 touches `latest.log` or anything else.
 
 ### Updating mcsctl without the package

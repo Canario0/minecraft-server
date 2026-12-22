@@ -191,8 +191,13 @@ func (d *daemon) removeOldLogs(context.Context) error {
 		return busyOnly(err)
 	}
 	defer d.ops.end(op)
+	store := d.settings.get()
+	days := store.Current().Logs.KeepDays
+	if days <= 0 || store.Defaulted() { // changed since it was due
+		return nil
+	}
 	now := d.o.now().UTC()
-	keep := time.Duration(d.settings.current().Logs.KeepDays) * 24 * time.Hour
+	keep := time.Duration(days) * 24 * time.Hour
 	files, bytes, err := logs.RemoveRotated(d.p.ServerDir, now.Add(-keep))
 	if files > 0 {
 		d.log.Printf("old logs removed: %d files, %d bytes", files, bytes)

@@ -1305,3 +1305,27 @@ func TestLogCleanupWaitsForOthers(t *testing.T) {
 	r.d.ops.end(op)
 	eventually(t, "the removal after the restore", func() bool { return !exists(old) })
 }
+
+// A run checks the settings again once it has the slot: they may have changed since it was due.
+func TestLogRemovalChecksTheSettingsAgain(t *testing.T) {
+	t.Parallel()
+	for name, config := range map[string]string{"off": "[logs]\nkeep_days = 0\n", "defaults": "[logs]\nkeep_days = -1\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.writeConfig(config)
+			m.install()
+			m.saveState(stoppedNow(t))
+			old := m.logFile("2026-01-01-1.log.gz", 400*day)
+			r := m.boot()
+			r.until("stopped")
+			if name == "defaults" && !r.d.settings.get().Defaulted() {
+				t.Fatal("not the defaults")
+			}
+			must(t, r.d.removeOldLogs(t.Context()))
+			if !exists(old) || !r.d.state.Get().LogsCleaned.IsZero() {
+				t.Error("removed, or noted as done")
+			}
+		})
+	}
+}
