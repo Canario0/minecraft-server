@@ -484,7 +484,8 @@ func startFailed(err error) bool {
 }
 
 // finish is for the end of the changes, or of the undo, asked for from here. Those applied
-// leave the list; if they failed, the list stays to be put right.
+// leave the list, also when Minecraft did not start with them; any other failure keeps them
+// to be put right.
 func (s *modsScreen) finish(m *model, err error) tea.Cmd {
 	run := m.run
 	if run == nil || run.mods == nil {
@@ -495,7 +496,7 @@ func (s *modsScreen) finish(m *model, err error) tea.Cmd {
 	} else if err == nil {
 		s.why = ""
 	}
-	if err == nil || startFailed(err) { // the jars moved
+	if err == nil || startFailed(err) {
 		s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return slices.Contains(run.mods.changes, c) })
 		s.dropped = nil
 	}
