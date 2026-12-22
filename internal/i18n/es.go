@@ -1268,7 +1268,7 @@ var es = map[string]string{
 	"cli.mods_src_own":          "propio",
 	"cli.mods_src_unknown":      "sin consultar",
 	"cli.mods_src_unreadable":   "ilegible",
-	"cli.mods_not_whole":        "no leído entero",
+	"cli.mods_not_whole":        "no se leyó entero",
 	"cli.mods_some_checked":     "Solo se buscaron actualizaciones de algunos mods. Busca todas: mcsctl updates check",
 	"cli.mods_action.enable":    "activar",
 	"cli.mods_action.disable":   "desactivar",
@@ -1321,7 +1321,7 @@ var es = map[string]string{
 	"backup.automatic_no_space": "El último backup automático no tuvo sitio: faltan %s en %s. Borra backups con mcsctl backup delete, o desde el panel; mcsctl lo vuelve a intentar antes de una hora.",
 	"mods.kept_off":             "Se quedan desactivados, y ningún cambio de versión del juego los vuelve a activar: %s",
 
-	"cli.mods_fits_without_backup": "Sin backup cabe: añade --no-backup",
+	"cli.mods_fits_without_backup": "Sin backup hay sitio: añade --no-backup",
 	"tui.mods.fits_without_backup": "Sin backup hay sitio: desmarca la casilla",
 
 	"tui.mods.filter":     "filtro: %s",

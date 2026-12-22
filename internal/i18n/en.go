@@ -1321,7 +1321,7 @@ var en = map[string]string{
 	"backup.automatic_no_space": "The last automatic backup had no room: %s are missing in %s. Delete backups with mcsctl backup delete, or from the panel; mcsctl tries again within the hour.",
 	"mods.kept_off":             "These stay disabled, and no change of the game version enables them again: %s",
 
-	"cli.mods_fits_without_backup": "Without a backup it fits: add --no-backup",
+	"cli.mods_fits_without_backup": "Without a backup there is room: add --no-backup",
 	"tui.mods.fits_without_backup": "Without a backup there is room: untick the box",
 
 	"tui.mods.filter":     "filter: %s",

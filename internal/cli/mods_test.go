@@ -454,11 +454,14 @@ func TestModsSaysItFitsWithoutBackup(t *testing.T) {
 		return p
 	}
 	serve(t, place(t), b)
-	code, _, errOut := call("mods", "disable", "lithium", "--yes")
-	if code != 1 || len(b.modsApplying) != 0 || !strings.HasSuffix(errOut, "Without a backup it fits: add --no-backup\n") {
-		t.Errorf("%d %q", code, errOut)
+	for lang, want := range map[string]string{"en": "Without a backup there is room: add --no-backup\n", "es": "Sin backup hay sitio: añade --no-backup\n"} {
+		t.Setenv("LC_ALL", lang)
+		code, _, errOut := call("mods", "disable", "lithium", "--yes")
+		if code != 1 || len(b.modsApplying) != 0 || !strings.HasSuffix(errOut, want) {
+			t.Errorf("%s: %d %q", lang, code, errOut)
+		}
 	}
-	if code, _, errOut = call("mods", "disable", "lithium", "--yes", "--no-backup"); code != 0 || len(b.modsApplying) != 1 {
+	if code, _, errOut := call("mods", "disable", "lithium", "--yes", "--no-backup"); code != 0 || len(b.modsApplying) != 1 {
 		t.Errorf("--no-backup: %d %q", code, errOut)
 	}
 }
@@ -508,10 +511,13 @@ func TestModsListSaysNotReadWhole(t *testing.T) {
 	b := modding()
 	b.modList.Installed[2].Partial = true
 	serve(t, place(t), b)
-	for _, lang := range []string{"en", "es"} {
+	for lang, said := range map[string]string{"en": "not read whole", "es": "no se leyó entero"} {
 		t.Setenv("LC_ALL", lang)
 		text := i18n.New(lang)
 		_, out, _ := call("mods")
+		if !strings.Contains(out, said) {
+			t.Errorf("%s: %q", lang, out)
+		}
 		own := row(out, "Own")
 		under := strings.Repeat(" ", strings.Index(own, text.T("cli.mods_src_own"))) + text.T("cli.mods_not_whole") + "\n"
 		if !strings.Contains(out, own+under) || strings.Count(out, text.T("cli.mods_not_whole")) != 1 {
