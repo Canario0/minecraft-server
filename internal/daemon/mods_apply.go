@@ -147,7 +147,7 @@ func (d *daemon) marked(moves []state.Move) []state.Move {
 }
 
 // ownersOff is list, the jars that a change of the game turned off, once job is done: what
-// job turns off, on or away is so because its owner wants it.
+// job turns off, on, away or updates is so because its owner wants it.
 func ownersOff(list []string, job changeJob) []string {
 	p := job.mods
 	var theirs []string
@@ -158,7 +158,7 @@ func ownersOff(list []string, job changeJob) []string {
 		theirs = append(theirs, strings.TrimSuffix(on.File, ".disabled"))
 	}
 	for _, c := range job.applied {
-		if j, ok := mods.Find(job.jars, c.File, c.SHA512); ok && c.Action != string(mods.ActionUpdate) {
+		if j, ok := mods.Find(job.jars, c.File, c.SHA512); ok {
 			theirs = append(theirs, basesOf(job.jars, j, c.Project, job.known)...)
 		}
 	}

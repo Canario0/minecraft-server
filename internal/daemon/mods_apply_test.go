@@ -1286,3 +1286,27 @@ func TestTwoMarksOnAJarThatWasUpdated(t *testing.T) {
 		t.Errorf("state %s, left %q", jsonText(after), m.works())
 	}
 }
+
+// A disabled mod updated from the list stays disabled, as its owner's.
+func TestUpdateDisabledModFromTheList(t *testing.T) {
+	t.Parallel()
+	for _, byChange := range []bool{false, true} {
+		m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+		m.renameMod("lithium.jar", "lithium.jar.disabled")
+		if byChange {
+			r.byChange("lithium.jar")
+		}
+		r.mark(mods.ActionUpdate, "lithium.jar.disabled")
+		if p := r.modsPlan(); len(p.Updates) != 1 || !p.Updates[0].Disabled || p.Updates[0].Reenable || p.Enabled != nil {
+			t.Errorf("by change %v: plan %s", byChange, jsonText(p))
+		}
+		_, err := r.applyMods(api.ApplyModsRequest{})
+		must(t, err)
+		if got := m.mods(); !slices.Equal(got, []string{"LiTh0002.jar.disabled", "easyauth.jar", "own.jar"}) {
+			t.Errorf("by change %v: mods %q", byChange, got)
+		}
+		if got := m.state().Get().Updates.ByChange; len(got) != 0 {
+			t.Errorf("by change %v: by change %q", byChange, got)
+		}
+	}
+}

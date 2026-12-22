@@ -335,3 +335,30 @@ func TestRefusedLookKeepsTheLookAfter(t *testing.T) {
 		t.Error("the look after the change is forgotten")
 	}
 }
+
+// A disabled mod is checked as any other; one that a change turned off is enabled by Updates.
+func TestCheckDisabledModOnModrinth(t *testing.T) {
+	t.Parallel()
+	for _, byChange := range []bool{false, true} {
+		m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
+		m.renameMod("lithium.jar", "lithium.jar.disabled")
+		if byChange {
+			r.byChange("lithium.jar")
+		}
+		if got := r.checkMod("lithium.jar.disabled"); got.Update == nil || !got.Update.Disabled || got.Update.To != "0.15.0" {
+			t.Errorf("by change %v: check %s", byChange, jsonText(got))
+		}
+		saved := r.mod("lithium.jar.disabled").Update
+		if saved == nil || saved.Reenable != byChange {
+			t.Errorf("by change %v: saved %s", byChange, jsonText(saved))
+		}
+		if !byChange {
+			continue
+		}
+		p, err := r.UpdatePlan(t.Context())
+		must(t, err)
+		if !slices.ContainsFunc(p.Mods, func(u state.ModUpdate) bool { return u.File == "lithium.jar.disabled" && u.Reenable }) {
+			t.Errorf("update plan %s", jsonText(p.Mods))
+		}
+	}
+}
