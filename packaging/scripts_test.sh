@@ -411,7 +411,7 @@ check_purge_hostile() {
 	has $t/escapes.out 'two\[2Jname'
 	has $t/escapes.out "caf$(printf '\303\251')name"
 	has $t/escapes.out 'the backups in /srv/\[2Jbackups\.'
-	[ "$(find /var/lib/mcsctl -maxdepth 1 -name '*name' | wc -l)" = 4 ] || fail "purge removed the files with those names"
+	[ "$(find /var/lib/mcsctl -maxdepth 1 -name '*name' | wc -l)" = 5 ] || fail "purge removed the files with those names"
 
 	echo "== purge with dotted keys"
 	rm -rf /var/lib/mcsctl
