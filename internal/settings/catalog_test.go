@@ -145,6 +145,7 @@ func TestBackupsGroup(t *testing.T) {
 func TestCheck(t *testing.T) {
 	for _, tt := range []struct{ key, value string }{
 		{"max-players", "0"}, {"max-players", "1001"}, {"max-players", "ten"}, {"max-players", " 5"},
+		{"max-players", "+5"}, {"max-players", "05"}, {"motd", "caf\xe9"}, {"motd", strings.Repeat("x", 121)},
 		{"server-port", "80"}, {"server-port", "65536"}, {"view-distance", "2"},
 		{"motd", "a\nb"}, {"motd", "a\x1bb"}, {"motd", strings.Repeat("é", 121)},
 		{"difficulty", "extreme"}, {"gamemode", "Creative"},
@@ -161,7 +162,7 @@ func TestCheck(t *testing.T) {
 	}
 	for _, tt := range []struct{ key, value string }{
 		{"max-players", "1"}, {"max-players", "1000"}, {"server-port", "25565"}, {"view-distance", "32"},
-		{"motd", "Café ☕ " + strings.Repeat("x", 112)}, {"motd", ""},
+		{"motd", "Café ☕ " + strings.Repeat("x", 113)}, {"motd", ""},
 		{"difficulty", "hard"}, {"gamemode", "spectator"}, {"white-list", "false"}, {"ui.mouse", "true"},
 		{"server.memory", "6G"}, {"server.memory", "8G"}, {"server.stop_timeout", "90s"}, {"server.warn_players", "0s"},
 		{"ui.language", "es"},
