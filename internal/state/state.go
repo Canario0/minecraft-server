@@ -51,10 +51,9 @@ type State struct {
 	Deletion        *Deletion `json:"deletion,omitempty"`         // of the server, in progress
 	Updates         Updates   `json:"updates,omitzero"`
 	Change          *Change   `json:"change,omitempty"` // of the game, loader or mods, in progress
-	// Pending are the changes to mods that wait to be applied, at most MaxPending and one for each mod.
-	Pending    []PendingChange `json:"pending,omitempty"`
-	ModsFailed *ModsFailure    `json:"mods_failed,omitempty"` // since the last changes to mods that went well
-	ModsBefore *ModsBefore     `json:"mods_before,omitempty"`
+
+	ModsFailed *ModsFailure `json:"mods_failed,omitempty"` // since the last changes to mods that went well
+	ModsBefore *ModsBefore  `json:"mods_before,omitempty"`
 	// NoUndo is the operation that ended ModsBefore, to say why there is nothing to undo.
 	NoUndo string `json:"no_undo,omitempty"`
 	// Took is how long the last operation of each kind that went well took, by its name.
@@ -86,7 +85,7 @@ type Blamed struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
 	Other  string `json:"other,omitempty"`
-	Offer  bool   `json:"offer,omitempty"` // it can be marked to be turned off: it is on, with no pending change
+	Offer  bool   `json:"offer,omitempty"` // it can be turned off: it is on
 }
 
 // withOther are the reasons whose text names the other mod or version.
@@ -246,7 +245,6 @@ func (s State) clone() State {
 	}
 	s.Updates = s.Updates.clone()
 	s.Change = s.Change.clone()
-	s.Pending = slices.Clone(s.Pending)
 	if s.ModsFailed != nil {
 		s.ModsFailed = &ModsFailure{*s.ModsFailed.Failure.clone(), s.ModsFailed.Down}
 	}

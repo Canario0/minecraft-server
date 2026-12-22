@@ -397,16 +397,15 @@ type ChangePlan struct {
 	Unsaved      []SetAside     `json:"unsaved,omitempty"`  // deleted too once Minecraft runs
 }
 
-// Mods are the mods or plugins of the server and the changes to them that wait to be
-// applied. The folder is read each time; the rest is from the last look for updates.
+// Mods are the mods or plugins of the server. The folder is read each time; the rest is from
+// the last look for updates.
 type Mods struct {
-	Loader    string                `json:"loader"`
-	Game      string                `json:"game"`
-	Installed []Mod                 `json:"installed"`
-	Cut       bool                  `json:"cut,omitempty"` // the folder has more jars than are looked at
-	Pending   []state.PendingChange `json:"pending"`
-	Undo      bool                  `json:"undo"`              // the last changes applied can be undone
-	NoUndo    []i18n.Message        `json:"no_undo,omitempty"` // why they cannot, if not
+	Loader    string         `json:"loader"`
+	Game      string         `json:"game"`
+	Installed []Mod          `json:"installed"`
+	Cut       bool           `json:"cut,omitempty"`     // the folder has more jars than are looked at
+	Undo      bool           `json:"undo"`              // the last changes applied can be undone
+	NoUndo    []i18n.Message `json:"no_undo,omitempty"` // why they cannot, if not
 	// LastFailure is why the last changes that were put in place had to be undone; nil once
 	// some stay.
 	LastFailure *state.Failure `json:"last_failure,omitempty"`
@@ -439,22 +438,8 @@ type ModRef struct {
 	File string `json:"file,omitempty"`
 }
 
-// MarkRequest marks a change to the jar that Mods shows with File and SHA512.
-type MarkRequest struct {
-	Action string `json:"action"` // a mods.Action
-	File   string `json:"file"`
-	SHA512 string `json:"sha512"`
-}
-
-// DiscardRequest takes off the list the pending change with File and SHA512, or All.
-type DiscardRequest struct {
-	File   string `json:"file,omitempty"`
-	SHA512 string `json:"sha512,omitempty"`
-	All    bool   `json:"all,omitempty"`
-}
-
-// ModsPlan is what applying the pending changes would do, checked before anything is
-// stopped. Nothing is downloaded to learn it.
+// ModsPlan is what applying Pending, the changes asked for, would do, checked before
+// anything is stopped. Nothing is downloaded to learn it.
 type ModsPlan struct {
 	ID        string                `json:"id,omitempty"` // of what the plan says, for the request
 	Loader    string                `json:"loader"`
@@ -471,7 +456,7 @@ type ModsPlan struct {
 	Broken    []ModConflict         `json:"broken,omitempty"`    // mods that do not go together
 	Missing   []ModConflict         `json:"missing,omitempty"`   // mods that lack another
 	MayHave   []string              `json:"may_have,omitempty"`  // jars that cannot be read whole and may have what is lacked
-	Stale     []StaleChange         `json:"stale,omitempty"`     // they cannot be done: they block the plan of the list until they go, not that of an undo, which only names them
+	Stale     []StaleChange         `json:"stale,omitempty"`     // they cannot be done: they block the plan until they are left out
 	Done      []state.PendingChange `json:"done,omitempty"`      // they are so already
 	Cut       bool                  `json:"cut,omitempty"`       // as Mods.Cut
 	Offline   bool                  `json:"offline,omitempty"`   // Modrinth did not answer: it is made with the jars and what the last look found
@@ -494,7 +479,7 @@ type ModCheck struct {
 	With   []state.ModUpdate `json:"with,omitempty"`  // what the update needs too: newer versions of other installed mods, and new ones
 	Why    string            `json:"why,omitempty"`   // a mods.Reason; empty if it has the newest version
 	Needs  string            `json:"needs,omitempty"` // the mod that Why is about
-	// What the plan of the update says, as when it is marked.
+	// What the plan of the update says, as when it is asked for.
 	Broken  []ModConflict `json:"broken,omitempty"`
 	Missing []ModConflict `json:"missing,omitempty"`
 	Off     []state.Jar   `json:"off,omitempty"`
@@ -543,7 +528,7 @@ type ModConflict struct {
 	Certain bool   `json:"certain,omitempty"`
 }
 
-// StaleChange is a pending change that cannot be done, for Why, a mods.Reason.
+// StaleChange is a change asked for that cannot be done, for Why, a mods.Reason.
 type StaleChange struct {
 	state.PendingChange
 	Why   string `json:"why"`
@@ -635,11 +620,18 @@ type ApplyRequest struct {
 	Plan string `json:"plan,omitempty"`
 }
 
-// ApplyModsRequest applies the pending changes, or undoes the last ones applied.
+// ModsPlanRequest asks what applying Changes would do. Each is an action on the jar that
+// Mods shows with File and SHA512; the service says Name and Project.
+type ModsPlanRequest struct {
+	Changes []state.PendingChange `json:"changes"`
+}
+
+// ApplyModsRequest applies Changes, or undoes the last ones applied with none.
 type ApplyModsRequest struct {
-	ID   string `json:"id,omitempty"`  // of the operation, as StopOptions.ID
-	Plan string `json:"plan"`          // ModsPlan.ID of the one agreed to, as ApplyRequest.Plan but never empty
-	Now  bool   `json:"now,omitempty"` // as StopOptions.Now
+	ID      string                `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Plan    string                `json:"plan"`         // ModsPlan.ID of the one agreed to, as ApplyRequest.Plan but never empty
+	Changes []state.PendingChange `json:"changes,omitempty"`
+	Now     bool                  `json:"now,omitempty"` // as StopOptions.Now
 	// Backup is whether a backup is made first; nil is as ModsPlan.Backup advises.
 	Backup *bool `json:"backup,omitempty"`
 }
@@ -685,6 +677,17 @@ type FreeOffer struct {
 }
 
 var ErrFreeChanged error = Fail(http.StatusConflict, "backup.free_changed")
+
+// Missing is how much more room m says is needed, if it says a lack of room as the service
+// does: where, how much it needs free, how much there is, and the reserve.
+func Missing(m i18n.Message) (int64, bool) {
+	if !strings.Contains(m.Key, ".no_space") || len(m.Args) != 4 {
+		return 0, false
+	}
+	need, ok := i18n.SizeOf(m.Args[1])
+	have, ok2 := i18n.SizeOf(m.Args[2])
+	return need - have, ok && ok2 && need > have
+}
 
 // ErrPlanChanged is when a change would not do what the plan that was agreed to said.
 var ErrPlanChanged error = Fail(http.StatusConflict, "update.plan_changed")

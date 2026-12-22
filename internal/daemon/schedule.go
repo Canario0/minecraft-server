@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -221,12 +220,7 @@ func (d *daemon) autoApply(ctx context.Context) error {
 		d.ops.end(op)
 		return nil
 	}
-	job, plan, problems, err := d.changeFor(op, opUpdate, "", false, func(_ changeJob, plan api.ChangePlan) error {
-		if held := heldBy(plan, nil); len(held) > 0 {
-			return &api.Error{Code: http.StatusConflict, Msgs: held}
-		}
-		return nil
-	})
+	job, plan, problems, err := d.planChange(op.ctx, opUpdate, "", false)
 	if err != nil && ctx.Err() != nil {
 		d.ops.end(op)
 		return err // the service ends: it is still due when it starts again
@@ -419,7 +413,7 @@ func (d *daemon) automatic(op *operation) (backup.Info, error) {
 	if !d.settings.current().Backups.StopServer {
 		return d.backUp(op, backup.Automatic, "", "", false, quiet)
 	}
-	if _, err := d.planBackup(op.ctx); err != nil && !keptInTheWay(err) { // before anybody is warned
+	if _, err := d.planBackup(op.ctx); err != nil { // before anybody is warned
 		return backup.Info{}, err
 	}
 	var wait time.Duration

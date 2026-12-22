@@ -374,14 +374,12 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 			ByChange:    []string{"e.jar"},
 			Known:       map[string]KnownMod{"f0": {Project: "p", Name: "A", Number: "1", Needs: []string{"q"}}},
 		},
-		Pending: []PendingChange{{Action: "remove", Project: "p", File: "a.jar", SHA512: "f0", Name: "A", User: "ana", At: at}},
 		Change: &Change{
 			ID: "1", Kind: "upgrade", User: "ana", At: at, From: "1.21.10", To: "1.21.11",
 			Backup: "b", Phase: "starting", Combination: "c", Log: LogMark{Inode: 7, MTime: 9},
 			Auto: true, Reason: []i18n.Message{{Key: "k"}}, ByChange: []string{"f.jar"},
-			Moved:   []Moved{{File: "a.jar", SHA512: "f0", ToFile: "b.jar", ToSHA512: "f1"}},
 			Moves:   []Move{{From: "mods/a.jar", To: "old/a.jar", SHA512: "f0", Mark: LogMark{Inode: 7, MTime: 9}}},
-			Applied: []PendingChange{{Action: "remove", File: "a.jar"}}, Reverts: "0", Ran: true,
+			Applied: []PendingChange{{Action: "remove", Project: "p", File: "a.jar", SHA512: "f0", Name: "A"}}, Reverts: "0", Ran: true,
 		},
 		ModsFailed: &ModsFailure{Failure: Failure{At: at, Reason: []i18n.Message{{Key: "k"}}}, Down: true},
 		ModsBefore: &ModsBefore{ID: "1", User: "ana", At: at, Names: "A", Moves: []Move{{From: "a"}}},
@@ -414,7 +412,7 @@ func TestChangeJSONIsSnakeCase(t *testing.T) {
 	for _, k := range []string{"updates", "checked", "found", "check_failed", "waits", "failed", "by_change", "game", "mods", "loader", "hotfix", "unchecked",
 		"file", "project", "name", "from", "to", "dependency", "reenable", "disabled", "version", "missing", "why", "needs", "cut",
 		"change", "id", "kind", "user", "at", "backup", "phase", "combination", "log", "inode", "mtime", "auto", "reason",
-		"known", "number", "pending", "action", "sha512", "moved", "to_file", "to_sha512",
+		"known", "number", "action", "sha512",
 		"moves", "mark", "applied", "reverts", "ran", "mods_failed", "down", "mods_before", "names", "no_undo"} {
 		if !seen[k] {
 			t.Errorf("no key %q in %s", k, data)
@@ -438,8 +436,7 @@ func TestCloneCopiesUpdates(t *testing.T) {
 			ByChange: []string{"b"},
 			Known:    map[string]KnownMod{"f0": {Name: "A", Needs: []string{"q"}}},
 		}
-		st.Pending = []PendingChange{{File: "a.jar"}}
-		st.Change = &Change{ID: "1", Phase: "starting", Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}}, Moved: []Moved{{File: "a.jar"}},
+		st.Change = &Change{ID: "1", Phase: "starting", Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}},
 			Moves: []Move{{From: "a.jar"}}, Applied: []PendingChange{{File: "a.jar"}}}
 		st.ModsFailed = &ModsFailure{Failure: Failure{Reason: []i18n.Message{{Key: "k", Args: []string{"a"}}}}, Down: true}
 		st.ModsBefore = &ModsBefore{ID: "1", Moves: []Move{{From: "a.jar"}}}
@@ -460,8 +457,6 @@ func TestCloneCopiesUpdates(t *testing.T) {
 	got.Updates.ByChange[0] = "x"
 	got.Updates.Known["f0"].Needs[0] = "x"
 	got.Updates.Known["f1"] = KnownMod{}
-	got.Pending[0].File = "x"
-	got.Change.Moved[0].File = "x"
 	got.Change.Reason[0].Args[0] = "x"
 	got.Change.Phase = "x"
 	got.Change.Moves[0].From = "x"
@@ -472,7 +467,7 @@ func TestCloneCopiesUpdates(t *testing.T) {
 	if !reflect.DeepEqual(now.ModsFailed, want.ModsFailed) || !reflect.DeepEqual(now.ModsBefore, want.ModsBefore) {
 		t.Errorf("%+v, %+v", now.ModsFailed, now.ModsBefore)
 	}
-	if !reflect.DeepEqual(now.Updates, want.Updates) || !reflect.DeepEqual(*now.Change, *want.Change) || !reflect.DeepEqual(now.Pending, want.Pending) {
+	if !reflect.DeepEqual(now.Updates, want.Updates) || !reflect.DeepEqual(*now.Change, *want.Change) {
 		t.Errorf("%+v, %+v", now.Updates, now.Change)
 	}
 	if again := open(t, path).Get(); !reflect.DeepEqual(again.Updates, want.Updates) || !reflect.DeepEqual(*again.Change, *want.Change) {
@@ -503,7 +498,9 @@ func TestOldStateLoads(t *testing.T) {
   "history": [{"at": "2026-12-16T12:00:00Z", "user": "ana", "action": "start", "detail": ""}],
   "launched": {"memory": "2G", "properties": {"pvp": "true"}},
   "last_automatic": "2026-12-16T11:00:00Z",
-  "deletion": null
+  "deletion": null,
+  "pending": [{"action": "remove", "file": "a.jar", "user": "ana", "at": "2026-12-16T12:00:00Z"}],
+  "change": {"id": "1", "kind": "mods", "phase": "confirmed", "moved": [{"file": "a.jar", "to_file": "b.jar"}]}
 }
 `
 	if err := Validate([]byte(old)); err != nil {
@@ -514,7 +511,7 @@ func TestOldStateLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := open(t, path).Get()
-	if !got.StoppedOnPurpose || got.Launched.Memory != "2G" || got.Change != nil || got.Pending != nil || !reflect.DeepEqual(got.Updates, Updates{}) {
+	if !got.StoppedOnPurpose || got.Launched.Memory != "2G" || got.Change == nil || got.Change.ID != "1" || !reflect.DeepEqual(got.Updates, Updates{}) {
 		t.Errorf("%+v", got)
 	}
 }

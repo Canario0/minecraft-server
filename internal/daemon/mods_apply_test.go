@@ -25,14 +25,22 @@ import (
 	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
-// applyMods applies the plan that there is now, unless req has one.
+// applyMods applies the changes marked with the plan that there is now, unless req has them.
 func (r *running) applyMods(req api.ApplyModsRequest) ([]api.Progress, error) {
 	r.t.Helper()
+	if req.Changes == nil {
+		req.Changes = r.asked
+	}
 	if req.Plan == "" {
-		req.Plan = r.modsPlan().ID
+		p, err := r.ModsPlan(r.t.Context(), req.Changes)
+		must(r.t, err)
+		req.Plan = p.ID
 	}
 	var got []api.Progress
 	err := r.ApplyMods(r.t.Context(), req, func(p api.Progress) { got = append(got, p) })
+	if err == nil {
+		r.asked = nil
+	}
 	return got, err
 }
 
@@ -41,18 +49,12 @@ func (m *machine) modsView() map[string]string {
 	return view(m.t, filepath.Join(m.p.ServerDir, "mods"))
 }
 
-// kept are the downloads that wait for the next try.
-func (m *machine) kept() []string {
+// downloads are the new jars in the folders of the changes.
+func (m *machine) downloads() []string {
 	m.t.Helper()
-	entries, err := os.ReadDir(filepath.Join(m.p.ServerDir, ".mcsctl", "mods-new"))
-	if err != nil {
-		return nil
-	}
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	return names
+	got, err := filepath.Glob(filepath.Join(m.p.ServerDir, ".mcsctl", "change-*", "new", "*.jar"))
+	must(m.t, err)
+	return got
 }
 
 // works are the folders of the changes that are left.
@@ -71,11 +73,11 @@ func allMarked(t *testing.T, m *machine, r *running) {
 		"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar, "own.jar": modrinthtest.FabricJar("own", "1"),
 		"gone.jar": modrinthtest.FabricJar("gone", "1"), "extra.jar.disabled": modrinthtest.FabricJar("extra", "1"), "stays.jar": modrinthtest.FabricJar("stays", "1"),
 	})
-	must(t, r.mark(mods.ActionRemove, "gone.jar"))
-	must(t, r.mark(mods.ActionDisable, "own.jar"))
-	must(t, r.mark(mods.ActionEnable, "extra.jar.disabled"))
-	must(t, r.mark(mods.ActionUpdate, "lithium.jar"))
-	must(t, r.mark(mods.ActionUpdate, "easyauth.jar"))
+	r.mark(mods.ActionRemove, "gone.jar")
+	r.mark(mods.ActionDisable, "own.jar")
+	r.mark(mods.ActionEnable, "extra.jar.disabled")
+	r.mark(mods.ActionUpdate, "lithium.jar")
+	r.mark(mods.ActionUpdate, "easyauth.jar")
 }
 
 var afterAll = []string{"EaSy0002.jar", "LiTh0002.jar", "LuCk0001.jar", "extra.jar", "own.jar.disabled", "stays.jar"}
@@ -104,10 +106,9 @@ func TestApplyMods(t *testing.T) {
 	if got := m.mods(); !slices.Equal(got, afterAll) {
 		t.Errorf("mods %q", got)
 	}
-	r.wantPending()
 	st := m.state().Get()
-	if len(r.backups().Page.Items) != 0 || st.Change != nil || r.status().Phase != "running" || len(m.kept()) != 0 {
-		t.Errorf("state %s, kept %q", jsonText(st), m.kept())
+	if len(r.backups().Page.Items) != 0 || st.Change != nil || r.status().Phase != "running" || len(m.downloads()) != 0 {
+		t.Errorf("state %s, left %q", jsonText(st), m.downloads())
 	}
 	if e := st.History[0]; e.Action != opMods || e.User != me(t) || !strings.Contains(e.Detail, "lithium") {
 		t.Errorf("history %+v", e)
@@ -127,7 +128,7 @@ func TestApplyMods(t *testing.T) {
 
 	// The next ones take the place of the way back.
 	first := st.ModsBefore.ID
-	must(t, r.mark(mods.ActionEnable, "own.jar.disabled"))
+	r.mark(mods.ActionEnable, "own.jar.disabled")
 	_, err = r.applyMods(api.ApplyModsRequest{})
 	must(t, err)
 	if b := m.state().Get().ModsBefore; b == nil || b.ID == first || len(m.works()) != 1 {
@@ -165,7 +166,7 @@ func TestApplyModsBackup(t *testing.T) {
 				jar = contentJar("own", "1")
 			}
 			m.addMods(map[string][]byte{"own.jar": jar})
-			must(t, r.mark(mods.ActionRemove, "own.jar"))
+			r.mark(mods.ActionRemove, "own.jar")
 			ps, err := r.applyMods(api.ApplyModsRequest{Backup: tt.ask})
 			must(t, err)
 			if got := r.backups().Page.Items; len(got) != tt.want || tt.want == 1 && got[0].Kind != backup.BeforeChange {
@@ -250,11 +251,10 @@ func TestApplyModsCutAtEachPhase(t *testing.T) {
 					if got := m.mods(); !slices.Equal(got, afterAll) {
 						t.Errorf("mods %q", got)
 					}
-					r.wantPending()
 					return
 				}
 				sameView(t, m.modsView(), before)
-				if len(st.Pending) != 5 || st.ModsBefore != nil || len(st.Updates.Failed) != 0 || len(m.works()) != 0 {
+				if st.ModsBefore != nil || len(st.Updates.Failed) != 0 || len(m.works()) != 0 {
 					t.Errorf("state %s, %q", jsonText(st), m.works())
 				}
 				if touched := i >= 2; touched != (st.ModsFailed != nil) {
@@ -360,14 +360,11 @@ func TestFailedModsGoBack(t *testing.T) {
 					t.Errorf("phase %s, want %s", r.status().Phase, want)
 				}
 				st, listed := m.state().Get(), r.listed()
-				if st.Change != nil || len(st.Pending) != 5 || len(st.Updates.Failed) != 0 || len(m.works()) != 0 {
+				if st.Change != nil || len(r.asked) != 5 || len(st.Updates.Failed) != 0 || len(m.works()) != 0 {
 					t.Errorf("state %s, %q", jsonText(st), m.works())
 				}
 				if listed.LastFailure == nil || listed.LastFailure.Reason[0].Key != "update.failed" || hasWarning(r.status(), "mods.down") {
 					t.Errorf("failure %+v", listed.LastFailure)
-				}
-				if len(m.kept()) != 3 {
-					t.Errorf("downloads %q", m.kept())
 				}
 				r.shutdown()
 				r = m.boot() // it stays as it was
@@ -457,7 +454,7 @@ func TestGoingBackWithoutAJar(t *testing.T) {
 	}
 }
 
-// Another plan is not applied, and what was downloaded serves for the one that is.
+// Another plan is not applied, and what was downloaded serves for the next plans.
 func TestPlanThatChangesOnceItIsRead(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -466,7 +463,7 @@ func TestPlanThatChangesOnceItIsRead(t *testing.T) {
 	s := m.modrinth(lithium1, next)
 	r := m.stoppedServer()
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar})
-	must(t, r.mark(mods.ActionUpdate, "lithium.jar"))
+	r.mark(mods.ActionUpdate, "lithium.jar")
 	before, first := m.modsView(), r.modsPlan()
 	if len(first.Problems) != 0 {
 		t.Fatalf("problems %v", problemKeys(first.Problems))
@@ -474,8 +471,8 @@ func TestPlanThatChangesOnceItIsRead(t *testing.T) {
 	_, err := r.applyMods(api.ApplyModsRequest{Plan: first.ID})
 	wantKey(t, err, "update.plan_changed")
 	sameView(t, m.modsView(), before)
-	if len(m.kept()) != 1 || r.status().Phase != "stopped" || len(m.works()) != 0 {
-		t.Fatalf("kept %q", m.kept())
+	if r.status().Phase != "stopped" || len(m.works()) != 0 {
+		t.Fatalf("left %q", m.works())
 	}
 	second := r.modsPlan()
 	if second.ID == first.ID || !slices.Contains(problemKeys(second.Problems), "mods.missing") {
@@ -497,36 +494,6 @@ func TestPlanThatChangesOnceItIsRead(t *testing.T) {
 	if n := downloads(); n != 1 {
 		t.Errorf("%d downloads: %q", n, s.Hits())
 	}
-	_, err = r.DiscardMods(t.Context(), api.DiscardRequest{All: true})
-	must(t, err)
-	if len(m.kept()) != 0 {
-		t.Errorf("kept %q", m.kept())
-	}
-}
-
-// A new jar that says something that does not matter does not stop its own plan, and one
-// that is damaged on disk is downloaded again.
-func TestKeptDownloadsAreChecked(t *testing.T) {
-	t.Parallel()
-	m, r := failingMods(t, "crash-early", false, false)
-	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.put_back")
-	names := m.kept()
-	if len(names) != 3 {
-		t.Fatalf("kept %q", names)
-	}
-	dir := filepath.Join(m.p.ServerDir, ".mcsctl", "mods-new")
-	must(t, os.WriteFile(filepath.Join(dir, names[0]), []byte("damaged"), 0o644))
-	must(t, os.WriteFile(filepath.Join(dir, "left.jar"), []byte("left"), 0o644))
-	r.d.o.cut = nil
-	_, err = r.applyMods(api.ApplyModsRequest{})
-	must(t, err)
-	if got := m.mods(); !slices.Equal(got, afterAll) || m.modsView()["LiTh0002.jar"] == "" {
-		t.Errorf("mods %q", got)
-	}
-	if st := m.state().Get(); st.ModsFailed != nil || len(m.kept()) != 0 {
-		t.Errorf("failure %+v, kept %q", st.ModsFailed, m.kept())
-	}
 }
 
 func TestApplyModsRefusals(t *testing.T) {
@@ -537,11 +504,12 @@ func TestApplyModsRefusals(t *testing.T) {
 	m.addMods(map[string][]byte{"a.jar": modrinthtest.FabricJar("a", "1"), "b.jar.disabled": modrinthtest.FabricJar("b", "1", "nothing")})
 	wantKey(t, r.ApplyMods(t.Context(), api.ApplyModsRequest{Plan: "x"}, nil), "mods.none")
 	wantKey(t, r.ApplyMods(t.Context(), api.ApplyModsRequest{}, nil), "api.bad_request")
-	must(t, r.mark(mods.ActionEnable, "b.jar.disabled"))
+	r.mark(mods.ActionEnable, "b.jar.disabled")
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	wantKey(t, err, "mods.missing")
-	must(t, r.mark(mods.ActionDisable, "b.jar.disabled"))
-	must(t, r.mark(mods.ActionDisable, "a.jar"))
+	r.asked = nil
+	r.mark(mods.ActionDisable, "b.jar.disabled")
+	r.mark(mods.ActionDisable, "a.jar")
 	_, err = r.applyMods(api.ApplyModsRequest{Plan: "another"})
 	wantKey(t, err, "update.plan_changed")
 	must(t, os.Mkdir(filepath.Join(m.p.ServerDir, "mods", "a.jar.disabled"), 0o755)) // no jar, so no plan of jars sees it
@@ -584,8 +552,8 @@ func TestFolderThatChangesWhileItStops(t *testing.T) {
 func TestApplyModsWithoutModrinth(t *testing.T) {
 	t.Parallel()
 	m, r, s := withUpdates(t, lithium1, easyauth1)
-	must(t, r.mark(mods.ActionDisable, "lithium.jar"))
-	must(t, r.mark(mods.ActionRemove, "own.jar"))
+	r.mark(mods.ActionDisable, "lithium.jar")
+	r.mark(mods.ActionRemove, "own.jar")
 	s.Fail(500)
 	if plan := r.modsPlan(); !plan.Offline {
 		t.Errorf("plan %+v", plan)
@@ -614,8 +582,8 @@ func TestApplyModsToAnUnreadableJar(t *testing.T) {
 			for _, name := range []string{"root.jar", "off.jar"} {
 				must(t, os.Chmod(filepath.Join(m.p.ServerDir, "mods", name), 0))
 			}
-			must(t, r.mark(mods.ActionRemove, "root.jar"))
-			must(t, r.mark(mods.ActionDisable, "off.jar"))
+			r.mark(mods.ActionRemove, "root.jar")
+			r.mark(mods.ActionDisable, "off.jar")
 			_, err := r.applyMods(api.ApplyModsRequest{})
 			want := []string{"off.jar.disabled"}
 			if fails {
@@ -647,7 +615,7 @@ func TestApplyModsWithoutRoom(t *testing.T) {
 	var looks atomic.Int64
 	space := r.d.o.freeSpace
 	r.d.o.freeSpace = func(dir string) (uint64, uint64, error) { // it fills once the first is downloaded
-		if len(m.kept()) > 0 {
+		if len(m.downloads()) > 0 {
 			looks.Add(1)
 			return 0, 100 << 30, nil
 		}
@@ -655,8 +623,8 @@ func TestApplyModsWithoutRoom(t *testing.T) {
 	}
 	_, err = r.applyMods(api.ApplyModsRequest{Plan: plan.ID})
 	wantKey(t, err, "mods.no_space")
-	if looks.Load() == 0 || len(m.kept()) != 0 || r.status().Phase != "running" {
-		t.Errorf("looks %d, kept %q", looks.Load(), m.kept())
+	if looks.Load() == 0 || len(m.works()) != 0 || r.status().Phase != "running" {
+		t.Errorf("looks %d, left %q", looks.Load(), m.works())
 	}
 	sameView(t, m.modsView(), before)
 	m.changed()
@@ -722,7 +690,6 @@ func TestApplyModsWithoutState(t *testing.T) {
 				if got := m.mods(); !slices.Equal(got, afterAll) {
 					t.Errorf("mods %q", got)
 				}
-				r.wantPending()
 				return
 			}
 			if tt.taken {
@@ -741,7 +708,7 @@ func TestApplyModsWithoutState(t *testing.T) {
 	}
 }
 
-// Of two at once only one is done, and nobody marks or discards a mod meanwhile.
+// Of two at once only one is done, and nobody plans a change of mods meanwhile.
 func TestApplyModsAlone(t *testing.T) {
 	t.Parallel()
 	var r *running
@@ -751,11 +718,7 @@ func TestApplyModsAlone(t *testing.T) {
 		if step == "change:replacing:1" {
 			defer close(tried)
 			wantKey(t, r.ApplyMods(t.Context(), api.ApplyModsRequest{Plan: "x"}, nil), "daemon.busy_mods", "daemon.busy_until")
-			_, err := r.MarkMod(t.Context(), api.MarkRequest{Action: "disable", File: "stays.jar"})
-			wantKey(t, err, "daemon.busy_mods", "daemon.busy_until")
-			_, err = r.DiscardMods(t.Context(), api.DiscardRequest{All: true})
-			wantKey(t, err, "daemon.busy_mods", "daemon.busy_until")
-			_, err = r.ModsPlan(t.Context())
+			_, err := r.ModsPlan(t.Context(), []state.PendingChange{{Action: "disable", File: "stays.jar"}})
 			wantKey(t, err, "daemon.busy_mods", "daemon.busy_until")
 			wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "daemon.busy_mods", "daemon.busy_until")
 			if op := r.status().Operation; op == nil || op.Name != opMods || op.Cancellable {
@@ -776,49 +739,6 @@ func TestApplyModsAlone(t *testing.T) {
 	if _, ok := m.state().Get().Took[opMods]; !ok {
 		t.Error("how long it took is not noted")
 	}
-}
-
-// A discard that began before the changes are applied does not empty their list.
-func TestDiscardWhileItApplies(t *testing.T) {
-	t.Parallel()
-	m, r, _ := withUpdates(t, lithium1)
-	must(t, r.mark(mods.ActionDisable, "own.jar"))
-	op, err := r.d.ops.begin(opMods, asker{})
-	must(t, err)
-	_, err = r.d.discard("ana", api.DiscardRequest{All: true})
-	wantKey(t, err, "daemon.busy_mods")
-	r.d.ops.end(op)
-	if len(m.state().Get().Pending) != 1 {
-		t.Error("it was emptied")
-	}
-}
-
-// Changes marked once Minecraft started and before that could be noted stay.
-func TestMarkBeforeItIsNoted(t *testing.T) {
-	t.Parallel()
-	var full atomic.Bool
-	m := markable(t, func(step string) bool {
-		if step == "change:started" {
-			full.Store(true)
-		}
-		return false
-	})
-	m.o.writeState = func(path string, data []byte, mode os.FileMode) error {
-		if full.Load() {
-			return syscall.ENOSPC
-		}
-		return fsutil.WriteAtomic(path, data, mode)
-	}
-	r := m.stoppedServer()
-	allMarked(t, m, r)
-	if _, err := r.applyMods(api.ApplyModsRequest{}); err == nil {
-		t.Fatal("it was noted")
-	}
-	full.Store(false)
-	must(t, r.mark(mods.ActionDisable, "stays.jar"))
-	r.d.noteStarted()
-	eventually(t, "it is noted", func() bool { return m.state().Get().Change == nil })
-	r.wantPending("disable stays.jar")
 }
 
 // The service that ends in the middle leaves it for the next one, and a stop that a person
@@ -866,11 +786,11 @@ func TestCancelMods(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	r.free()
-	must(t, r.mark(mods.ActionUpdate, "lithium.jar"))
+	r.mark(mods.ActionUpdate, "lithium.jar")
 	before, plan := m.modsView(), r.modsPlan()
 	done := make(chan error, 1)
 	go func() {
-		done <- r.ApplyMods(t.Context(), api.ApplyModsRequest{ID: "m-1", Plan: plan.ID}, func(api.Progress) {})
+		done <- r.ApplyMods(t.Context(), api.ApplyModsRequest{ID: "m-1", Plan: plan.ID, Changes: r.asked}, func(api.Progress) {})
 	}()
 	if op := warning(t, r); op.Name != opMods || !op.Cancellable || op.ID != "m-1" {
 		t.Errorf("%+v", op)
@@ -883,8 +803,8 @@ func TestCancelMods(t *testing.T) {
 		t.Fatal("it did not end")
 	}
 	sameView(t, m.modsView(), before)
-	if st := r.status(); st.Phase != "running" || len(m.kept()) != 1 || st.History[0].Detail != opMods {
-		t.Errorf("status %+v, kept %q", st, m.kept())
+	if st := r.status(); st.Phase != "running" || len(m.works()) != 0 || st.History[0].Detail != opMods {
+		t.Errorf("status %+v, left %q", st, m.works())
 	}
 	m.changed()
 }
@@ -912,7 +832,7 @@ func TestStuckWithoutAJournal(t *testing.T) {
 func TestDeleteForgetsTheWayBack(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withUpdates(t, lithium1)
-	must(t, r.mark(mods.ActionDisable, "own.jar"))
+	r.mark(mods.ActionDisable, "own.jar")
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	must(t, err)
 	must(t, r.d.state.Update(func(s *state.State) { s.ModsFailed = &state.ModsFailure{Down: true} }))
@@ -999,32 +919,6 @@ func TestOnePlaceForTwoMoves(t *testing.T) {
 	wantKey(t, r.d.placesFree(job), "mods.name_taken")
 }
 
-// The downloads that are kept are never removed under an apply that uses them.
-func TestDownloadsStayWhileTheyAreUsed(t *testing.T) {
-	t.Parallel()
-	var m *machine
-	var r *running
-	m = markable(t, func(step string) bool {
-		if step == "change:prepared" {
-			done := make(chan struct{})
-			go func() { r.d.dropUnusedNews(); close(done) }()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-				t.Error("it waits for the apply")
-			}
-		}
-		return false
-	})
-	r = m.stoppedServer()
-	allMarked(t, m, r)
-	_, err := r.applyMods(api.ApplyModsRequest{})
-	must(t, err)
-	if got := m.mods(); !slices.Equal(got, afterAll) {
-		t.Errorf("mods %q", got)
-	}
-}
-
 // failingDownloads is a Modrinth whose downloads fail with err after the first.
 type failingDownloads struct {
 	modrinth
@@ -1048,113 +942,8 @@ func TestFullDiskWhileDownloading(t *testing.T) {
 	r.d.o.modrinth = &failingDownloads{modrinth: r.d.o.modrinth, err: i18n.NewError(&fs.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}, "fetch.io", "x", "full")}
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	wantKey(t, err, "fetch.io")
-	if len(m.kept()) != 0 {
-		t.Errorf("kept %q", m.kept())
-	}
-}
-
-// The downloads that are kept give way to an operation that needs room, never to a plan, nor
-// to an operation that is not agreed or that something else blocks.
-func TestKeptDownloadsGiveWay(t *testing.T) {
-	t.Parallel()
-	testutil.NotAsRoot(t)
-	m, r := failingMods(t, "crash-early", false, false)
-	m.world("a")
-	_, err := r.applyMods(api.ApplyModsRequest{})
-	wantKey(t, err, "update.failed", "mods.put_back")
-	names := m.kept()
-	if len(names) == 0 {
-		t.Fatal("nothing kept")
-	}
-	dir := filepath.Join(m.p.ServerDir, ".mcsctl", "mods-new")
-	saved := t.TempDir()
-	for _, name := range names {
-		must(t, os.Link(filepath.Join(dir, name), filepath.Join(saved, name)))
-	}
-	again := func() {
-		must(t, os.MkdirAll(dir, 0o700))
-		for _, name := range names {
-			os.Link(filepath.Join(saved, name), filepath.Join(dir, name))
-		}
-	}
-	plan, yes := r.modsPlan(), true
-	r.d.o.freeSpace = func(string) (uint64, uint64, error) { return 0, 100 << 30, nil }
-	for _, look := range []func() error{
-		func() error { _, err := r.ModsPlan(t.Context()); return err },
-		func() error { _, err := r.BackupPlan(t.Context()); return err },
-		func() error { _, err := r.UpdatePlan(t.Context()); return err },
-		func() error { _, err := r.DeletePlan(t.Context()); return err },
-	} {
-		must(t, look())
-		if len(m.kept()) != len(names) {
-			t.Fatal("a plan removed them")
-		}
-	}
-	if p := r.modsPlan(); !slices.Contains(problemKeys(p.Problems), "mods.kept_space") {
-		t.Errorf("problems %v", problemKeys(p.Problems))
-	}
-	_, err = r.applyMods(api.ApplyModsRequest{Plan: plan.ID, Backup: &yes}) // they are there already
-	if keys := problemKeys(api.Messages(err)); !slices.Contains(keys, "mods.kept_space") || len(m.kept()) != len(names) {
-		t.Errorf("%v, kept %q", keys, m.kept())
-	}
-	_, err = r.apply(api.ApplyRequest{Plan: "another"})
-	if len(m.kept()) != len(names) {
-		t.Errorf("an update not agreed: %v, kept %q", err, m.kept())
-	}
-	again()
-	parent := filepath.Dir(m.p.ServerDir)
-	fi, err := os.Stat(parent)
-	must(t, err)
-	must(t, os.Chmod(parent, 0o555)) // the server folder cannot be renamed
-	_, err = r.deleteServer(api.DeleteRequest{Confirm: i18n.New("en").T("delete.word")})
-	must(t, os.Chmod(parent, fi.Mode().Perm()))
-	if len(m.kept()) != len(names) {
-		t.Errorf("a delete blocked by another problem: %v, kept %q", err, m.kept())
-	}
-	r.d.o.freeSpace = func(string) (uint64, uint64, error) { // room only without them
-		if len(m.kept()) > 0 {
-			return 0, 100 << 30, nil
-		}
-		return 100 << 30, 100 << 30, nil
-	}
-	again()
-	r.made(api.BackupRequest{})
-	if len(m.kept()) != 0 {
-		t.Errorf("kept %q", m.kept())
-	}
-	again()
-	err = r.Restore(t.Context(), api.RestoreRequest{Backup: r.backups().Page.Items[0].ID}, func(api.Progress) {})
-	must(t, err)
-	if len(m.kept()) != 0 {
-		t.Errorf("kept after a restore %q", m.kept())
-	}
-}
-
-// The downloads that are kept stay through a backup that is cancelled while the players are warned.
-func TestKeptThroughACancelledBackup(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	newGame(t, m, "Ana")
-	m.writeConfig(fmt.Sprintf("[backups]\nwarn_players = %q\n[ui]\nlanguage = \"en\"\n", forEver))
-	m.o.freeSpace = func(string) (uint64, uint64, error) { // room only without them
-		if len(m.kept()) > 0 {
-			return 0, 100 << 30, nil
-		}
-		return 100 << 30, 100 << 30, nil
-	}
-	r := m.boot()
-	r.until("running")
-	r.free()
-	dir := filepath.Join(m.p.ServerDir, ".mcsctl", "mods-new")
-	must(t, os.MkdirAll(dir, 0o700))
-	must(t, os.WriteFile(filepath.Join(dir, "a.jar"), []byte("jar"), 0o600))
-	done := make(chan error, 1)
-	go func() { _, err := r.backup(api.BackupRequest{ID: "b-1"}); done <- err }()
-	warning(t, r)
-	must(t, r.Cancel(t.Context(), "b-1"))
-	wantKey(t, <-done, "daemon.cancelled")
-	if len(m.kept()) == 0 {
-		t.Error("removed for a backup that was cancelled")
+	if len(m.works()) != 0 {
+		t.Errorf("left %q", m.works())
 	}
 }
 
@@ -1171,7 +960,7 @@ func TestTightDiskWithoutBackup(t *testing.T) {
 	r := m.stoppedServer()
 	m.world("a")
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "easyauth.jar": easyauth1.Jar})
-	must(t, r.mark(mods.ActionUpdate, "lithium.jar"))
+	r.mark(mods.ActionUpdate, "lithium.jar")
 	const total = 100 << 30
 	free := backup.Reserve(total) + backup.Margin + backup.Margin/2
 	r.d.o.freeSpace = func(string) (uint64, uint64, error) { return free, total, nil }

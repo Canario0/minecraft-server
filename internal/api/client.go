@@ -20,6 +20,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 const (
@@ -275,27 +276,15 @@ func (c *Client) BackupPlan(ctx context.Context) (BackupPlan, error) {
 	return p, err
 }
 
-// Mods are the installed mods or plugins and the changes to them that wait to be applied.
+// Mods are the installed mods or plugins.
 func (c *Client) Mods(ctx context.Context) (m Mods, err error) {
 	err = c.mods(ctx, http.MethodGet, "", nil, &m)
 	return m, err
 }
 
-// MarkMod adds a change to the list of pending ones, or takes its opposite off it.
-func (c *Client) MarkMod(ctx context.Context, r MarkRequest) (m Mods, err error) {
-	err = c.mods(ctx, http.MethodPost, "/mark", r, &m)
-	return m, err
-}
-
-// DiscardMods takes one or all of the pending changes off the list.
-func (c *Client) DiscardMods(ctx context.Context, r DiscardRequest) (m Mods, err error) {
-	err = c.mods(ctx, http.MethodPost, "/discard", r, &m)
-	return m, err
-}
-
-// ModsPlan is what applying the pending changes would do.
-func (c *Client) ModsPlan(ctx context.Context) (p ModsPlan, err error) {
-	err = c.mods(ctx, http.MethodGet, "/plan", nil, &p)
+// ModsPlan is what applying changes would do.
+func (c *Client) ModsPlan(ctx context.Context, changes []state.PendingChange) (p ModsPlan, err error) {
+	err = c.mods(ctx, http.MethodPost, "/plan", ModsPlanRequest{Changes: changes}, &p)
 	return p, err
 }
 

@@ -21,7 +21,7 @@ type blamedStart struct {
 }
 
 // blamed are the jars of the server that lines, the end of the log of a start, blame, with
-// the offer to turn off those that are on and have no pending change; none without mods.
+// the offer to turn off those that are on; none without mods.
 func (d *daemon) blamed(lines []string) []state.Blamed {
 	found := mcout.Blame(lines)
 	if len(found) == 0 {
@@ -37,7 +37,7 @@ func (d *daemon) blamed(lines []string) []state.Blamed {
 		return nil
 	}
 	st := d.state.Get()
-	return offered(blame(found, jars, st.Updates.Known), jars, st)
+	return offered(blame(found, jars, st.Updates.Known), jars)
 }
 
 // blame are the jars that found name: the active ones or, if none is, the disabled ones.
@@ -69,34 +69,19 @@ func blame(found []mcout.Culprit, jars []mods.Jar, known map[string]state.KnownM
 	return list
 }
 
-// offered is list, each offered to be turned off if it is in jars, on, with no pending change.
-func offered(list []state.Blamed, jars []mods.Jar, st state.State) []state.Blamed {
+// offered is list, each offered to be turned off if it is in jars, on.
+func offered(list []state.Blamed, jars []mods.Jar) []state.Blamed {
 	for i, b := range list {
 		j, ok := mods.Find(jars, b.File, b.SHA512)
-		list[i].Offer = false
-		if ok && !j.Disabled {
-			at, _ := pendingOf(st.Pending, st.Updates.Known, j)
-			list[i].Offer = at < 0
-		}
-	}
-	return list
-}
-
-// stillOffered is list without the offer for those that were marked since.
-func stillOffered(list []state.Blamed, pending []state.PendingChange) []state.Blamed {
-	list = slices.Clone(list)
-	for i, b := range list {
-		list[i].Offer = b.Offer && !slices.ContainsFunc(pending, func(p state.PendingChange) bool {
-			return p.File == b.File && p.SHA512 == b.SHA512
-		})
+		list[i].Offer = ok && !j.Disabled
 	}
 	return list
 }
 
 // blamedNow is what the end of the log blamed in the last start that failed, and its note.
-func (d *daemon) blamedNow(saved state.State) ([]state.Blamed, i18n.Message) {
+func (d *daemon) blamedNow() ([]state.Blamed, i18n.Message) {
 	if b := d.lastBlamed.Load(); b != nil {
-		return stillOffered(b.mods, saved.Pending), b.note
+		return b.mods, b.note
 	}
 	return nil, i18n.Message{}
 }
@@ -151,7 +136,7 @@ func (d *daemon) failedChange(list []state.Blamed, msgs []i18n.Message, note str
 	}
 	if _, l, err := d.moddable(); err == nil { // the offers are of the jars that are back
 		if jars, _, err := d.modJars(l); err == nil {
-			list = offered(list, jars, d.state.Get())
+			list = offered(list, jars)
 		}
 	}
 	d.keepBlamed(d.o.now(), list, note)

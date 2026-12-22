@@ -42,19 +42,16 @@ func TestBlameJars(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
 	}
-	st := state.State{Pending: []state.PendingChange{{Action: "update", File: "Shop.jar", SHA512: "4"}}}
 	offers := func(list []state.Blamed) (on []bool) {
 		for _, b := range list {
 			on = append(on, b.Offer)
 		}
 		return on
 	}
-	if got := offers(offered(got, jars, st)); !slices.Equal(got, []bool{true, false, false}) {
+	if got := offers(offered(got, jars)); !slices.Equal(got, []bool{true, false, true}) {
 		t.Errorf("offers %v", got)
 	}
-	st.Pending[0].File = "a.jar"
-	st.Pending[0].SHA512 = "1"
-	if got := offers(stillOffered(offered(got, jars[1:], state.State{}), st.Pending)); !slices.Equal(got, []bool{false, false, true}) {
+	if got := offers(offered(got, jars[1:])); !slices.Equal(got, []bool{false, false, true}) {
 		t.Errorf("offers %v", got)
 	}
 }
@@ -63,8 +60,8 @@ func TestBlameJars(t *testing.T) {
 var fooJar = modrinthtest.FabricJar("foo", "1")
 
 // A change to mods that does not start names the mod that the log blames, and offers to turn it
-// off until it is marked; the status forgets it once Minecraft starts again, the list once a
-// change works.
+// off while it is on; the status forgets it once Minecraft starts again, the list once a change
+// works.
 func TestFailedModsNameTheMod(t *testing.T) {
 	t.Parallel()
 	m, r := failingMods(t, "incompatible-mod", true, false)
@@ -78,18 +75,11 @@ func TestFailedModsNameTheMod(t *testing.T) {
 	if got := r.listed().LastFailure.Blamed; !reflect.DeepEqual(got, want) {
 		t.Errorf("list %+v", got)
 	}
-	must(t, r.mark(mods.ActionDisable, "foo.jar"))
-	want[0].Offer = false
-	if got, listed := r.status().Blamed, r.listed().LastFailure.Blamed; !reflect.DeepEqual(got, want) || !reflect.DeepEqual(listed, want) {
-		t.Errorf("after the mark %+v, %+v", got, listed)
-	}
 	must(t, r.Restart(t.Context(), api.StopOptions{Now: true}))
 	r.until("running")
 	eventually(t, "the status forgets it", func() bool { return r.status().Blamed == nil })
-	_, err = r.DiscardMods(t.Context(), api.DiscardRequest{File: "foo.jar", SHA512: want[0].SHA512})
-	must(t, err)
-	if got := r.listed().LastFailure.Blamed; len(got) != 1 || !got[0].Offer {
-		t.Errorf("the list forgot it, or does not offer it again: %+v", got)
+	if got := r.listed().LastFailure.Blamed; !reflect.DeepEqual(got, want) {
+		t.Errorf("the list forgot it, or does not offer it: %+v", got)
 	}
 	must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "foo.jar")))
 	if got := r.listed().LastFailure.Blamed; len(got) != 1 || got[0].Offer {
@@ -242,8 +232,8 @@ func TestPluginNotLoaded(t *testing.T) {
 	}
 	r := m.boot()
 	r.until("stopped")
-	must(t, r.mark(mods.ActionDisable, "tab.jar"))
-	must(t, r.mark(mods.ActionEnable, "shop.jar.disabled"))
+	r.mark(mods.ActionDisable, "tab.jar")
+	r.mark(mods.ActionEnable, "shop.jar.disabled")
 	ps, err := r.applyMods(api.ApplyModsRequest{})
 	must(t, err)
 	if !slices.ContainsFunc(ps, func(p api.Progress) bool { return p.Warning.Key == "mods.started_blamed" }) {

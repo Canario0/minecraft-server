@@ -54,10 +54,6 @@ func TestRevertMods(t *testing.T) {
 	if l := r.listed(); !l.Undo || len(l.NoUndo) != 0 {
 		t.Errorf("undo %v %+v", l.Undo, l.NoUndo)
 	}
-	// Pending changes stay as they are; the plan says which make no sense afterwards.
-	must(t, r.mark(mods.ActionDisable, "stays.jar"))
-	must(t, r.mark(mods.ActionDisable, "LuCk0001.jar"))
-	must(t, r.mark(mods.ActionEnable, "own.jar.disabled"))
 	r.byChange("extra.jar", "own.jar", "other.jar")
 
 	p := r.revertPlan()
@@ -89,12 +85,6 @@ func TestRevertMods(t *testing.T) {
 	if len(p.Enabled) != 1 || p.Enabled[0].File != "own.jar.disabled" {
 		t.Errorf("enabled %+v", p.Enabled)
 	}
-	if len(p.Stale) != 1 || p.Stale[0].File != "LuCk0001.jar" || p.Stale[0].Why != string(mods.Gone) {
-		t.Errorf("stale %+v", p.Stale)
-	}
-	if len(p.Done) != 1 || p.Done[0].File != "own.jar.disabled" {
-		t.Errorf("done %+v", p.Done)
-	}
 
 	ps, err := r.revert(api.ApplyModsRequest{Plan: p.ID})
 	must(t, err)
@@ -102,7 +92,6 @@ func TestRevertMods(t *testing.T) {
 		t.Errorf("progress %s", steps(ps))
 	}
 	sameView(t, m.modsView(), before)
-	r.wantPending("disable stays.jar", "disable LuCk0001.jar", "enable own.jar.disabled")
 	st := m.state().Get()
 	if st.ModsBefore != nil || st.NoUndo != opRevert || len(m.works()) != 0 || st.Change != nil && st.Change.Phase != changeConfirmed {
 		t.Errorf("state %s, %q", jsonText(st), m.works())
@@ -135,7 +124,7 @@ func TestRevertBackup(t *testing.T) {
 	r := m.stoppedServer()
 	m.world("a")
 	m.addMods(map[string][]byte{"blocks.jar.disabled": contentJar("blocks", "1")})
-	must(t, r.mark(mods.ActionEnable, "blocks.jar.disabled"))
+	r.mark(mods.ActionEnable, "blocks.jar.disabled")
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	must(t, err)
 	p := r.revertPlan()
@@ -337,9 +326,7 @@ func TestNoRevertAfter(t *testing.T) {
 			return err
 		}, opRestore},
 		"other changes": {[]modrinthtest.Version{lithium1, easyauth1}, func(_ *machine, r *running) error {
-			if err := r.mark(mods.ActionDisable, "easyauth.jar"); err != nil {
-				return err
-			}
+			r.mark(mods.ActionDisable, "easyauth.jar")
 			_, err := r.applyMods(api.ApplyModsRequest{})
 			return err
 		}, ""},
@@ -349,7 +336,7 @@ func TestNoRevertAfter(t *testing.T) {
 			m, r, _ := withUpdates(t, tt.versions...)
 			m.world("a")
 			r.made(api.BackupRequest{})
-			must(t, r.mark(mods.ActionDisable, "own.jar"))
+			r.mark(mods.ActionDisable, "own.jar")
 			_, err := r.applyMods(api.ApplyModsRequest{})
 			must(t, err)
 			first := m.state().Get().ModsBefore.ID
@@ -502,7 +489,7 @@ func TestNoRevertWhileItApplies(t *testing.T) {
 	})
 	r = m.stoppedServer()
 	applied(t, m, r)
-	must(t, r.mark(mods.ActionDisable, "stays.jar"))
+	r.mark(mods.ActionDisable, "stays.jar")
 	armed.Store(true)
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	must(t, err)
@@ -516,7 +503,7 @@ func TestNoRevertAfterAFailedUpdate(t *testing.T) {
 	t.Parallel()
 	m, r, _ := withUpdates(t, lithium1, lithium2, easyauth1)
 	m.world("a")
-	must(t, r.mark(mods.ActionDisable, "own.jar"))
+	r.mark(mods.ActionDisable, "own.jar")
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	must(t, err)
 	env := filepath.Join(m.p.ServerDir, "fake.env")

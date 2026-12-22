@@ -132,9 +132,6 @@ func TestNamesInTheList(t *testing.T) {
 	if _, out, _ := call("backup", "list", "--json"); !strings.Contains(out, `"name":"Antes de la boda"`) || strings.Count(out, `"name"`) != 3 || strings.Contains(out, "\x1b") {
 		t.Errorf("json: %s", out)
 	}
-	if _, out, _ := typing("n\n", "backup", "free"); !strings.Contains(out, "red · "+at) {
-		t.Errorf("free: %s", out)
-	}
 }
 
 func TestCompletionOfBackups(t *testing.T) {

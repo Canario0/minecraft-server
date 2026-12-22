@@ -267,6 +267,7 @@ type running struct {
 	d     *daemon
 	stop  context.CancelFunc
 	ended chan error
+	asked []state.PendingChange // the changes to mods the test sends
 }
 
 // Kill is for when it does not matter what it has done.

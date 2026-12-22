@@ -170,12 +170,10 @@ type fakeBackend struct {
 	upgradePlan func(version string, unstable bool) api.ChangePlan
 	upgrading   []api.UpgradeRequest
 	upgrade     func(api.UpgradeRequest) error
-	// Mods: the list, which marks and discards change, the plans, and what applying and undoing
-	// do instead of noting the request; a check and the versions by file.
+	// Mods: the list, the changes that plans were asked for, the plans, and what applying and
+	// undoing do instead of noting the request; a check and the versions by file.
 	modList      api.Mods
-	marks        []api.MarkRequest
-	mark         func(api.MarkRequest) error
-	discards     []api.DiscardRequest
+	planned      [][]state.PendingChange
 	modsPlan     func() api.ModsPlan
 	revertPlan   func() api.ModsPlan
 	modsApplying []api.ApplyModsRequest
@@ -280,39 +278,8 @@ func (b *fakeBackend) DeletePlan(context.Context) (api.DeletePlan, error) {
 	return b.deletePlan, b.do("delete plan")
 }
 func (b *fakeBackend) Mods() (api.Mods, error) { return b.modList, b.do("mods") }
-func (b *fakeBackend) MarkMod(user string, r api.MarkRequest) (api.Mods, error) {
-	b.marks = append(b.marks, r)
-	if b.mark != nil {
-		if err := b.mark(r); err != nil {
-			return api.Mods{}, err
-		}
-	}
-	m := &b.modList
-	at := slices.IndexFunc(m.Pending, func(p state.PendingChange) bool { return p.File == r.File && p.SHA512 == r.SHA512 })
-	if at >= 0 { // the opposite, or the same again
-		if m.Pending[at].Action != r.Action {
-			m.Pending = slices.Delete(m.Pending, at, at+1)
-		}
-		return *m, b.do("mark " + r.Action + " " + r.File)
-	}
-	name := r.File
-	if i := slices.IndexFunc(m.Installed, func(j api.Mod) bool { return j.File == r.File }); i >= 0 {
-		if j := &m.Installed[i]; j.ByChange && r.Action == "disable" { // its owner keeps it off
-			j.ByChange = false
-			return *m, b.do("mark " + r.Action + " " + r.File)
-		}
-		name = m.Installed[i].Name
-	}
-	m.Pending = append(m.Pending, state.PendingChange{Action: r.Action, File: r.File, SHA512: r.SHA512, Name: name, User: user, At: madeAt})
-	return *m, b.do("mark " + r.Action + " " + r.File)
-}
-func (b *fakeBackend) DiscardMods(_ string, r api.DiscardRequest) (api.Mods, error) {
-	b.discards = append(b.discards, r)
-	m := &b.modList
-	m.Pending = slices.DeleteFunc(m.Pending, func(p state.PendingChange) bool { return r.All || p.File == r.File && p.SHA512 == r.SHA512 })
-	return *m, b.do("discard mods")
-}
-func (b *fakeBackend) ModsPlan(context.Context) (api.ModsPlan, error) {
+func (b *fakeBackend) ModsPlan(_ context.Context, changes []state.PendingChange) (api.ModsPlan, error) {
+	b.planned = append(b.planned, changes)
 	if b.modsPlan != nil {
 		return b.modsPlan(), b.do("mods plan")
 	}

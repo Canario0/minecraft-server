@@ -90,14 +90,7 @@ func (d *daemon) DeleteServer(ctx context.Context, user string, r api.DeleteRequ
 		return err
 	}
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	var job backupPlan
-	var problems []error
-	d.roomFirst(func() error {
-		if job, problems, err = d.planDelete(op.ctx); err != nil {
-			return err
-		}
-		return errors.Join(problems...)
-	})
+	job, problems, err := d.planDelete(op.ctx)
 	if err == nil && len(problems) == 0 { // before anything stops: the plan never makes the folder
 		_, err = d.backupFolder(true)
 	}
@@ -208,7 +201,7 @@ func (d *daemon) deleted(del state.Deletion) (left *i18n.Message, err error) {
 	err = d.syncedLater(d.forgetUpdates(func(s *state.State) {
 		s.Launched, s.Requested, s.PendingSetup, s.Restore, s.Deletion = nil, nil, nil, nil, nil
 		s.PendingAdmin, s.PendingAdminBy, s.Crashes, s.GaveUp, s.StoppedOnPurpose = "", "", nil, false, false
-		s.Pending, s.ModsFailed, s.ModsBefore, s.NoUndo, s.Updates.Known = nil, nil, nil, "", nil
+		s.ModsFailed, s.ModsBefore, s.NoUndo, s.Updates.Known = nil, nil, "", nil
 		s.Change, s.Updates.ByChange, s.Updates.Failed = nil, nil, nil // its backup stays, as any other
 	}), "the end of the deletion")
 	if err != nil {

@@ -52,19 +52,13 @@ type changeJob struct {
 
 	noBackup bool
 	applied  []state.PendingChange
-	kept     map[string]mods.Meta // by SHA-512: the new jars that are here already
-	same     func() error         // api.ErrPlanChanged if the plan would now be another
-	undoes   *state.ModsBefore    // the changes that it takes back, in place of applied
+	kept     map[string]mods.Meta    // by SHA-512: the new jars that are here already
+	same     func(news string) error // api.ErrPlanChanged if the plan would now be another, with the new jars in news
+	undoes   *state.ModsBefore       // the changes that it takes back, in place of applied
 }
 
-// news is the folder of the new jars, given the work folder of the change. Those of opMods
-// outlive it, for the next try.
-func (job *changeJob) news(work string) string {
-	if job.kind == opMods {
-		return filepath.Join(filepath.Dir(work), modsNew)
-	}
-	return filepath.Join(work, "new")
-}
+// news is the folder of the new jars, given the work folder of the change.
+func (job *changeJob) news(work string) string { return filepath.Join(work, "new") }
 
 func (job *changeJob) newJar(work string, f mods.File) string {
 	if job.kind == opMods {
@@ -317,18 +311,6 @@ func planID(plan api.ChangePlan, combination string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// changeFor is planChange for op, which is about to make the change if agreed passes: see
-// roomFirst.
-func (d *daemon) changeFor(op *operation, kind, to string, unstable bool, agreed func(changeJob, api.ChangePlan) error) (job changeJob, plan api.ChangePlan, problems []error, err error) {
-	d.roomFirst(func() error {
-		if job, plan, problems, err = d.planChange(op.ctx, kind, to, unstable); err != nil {
-			return err
-		}
-		return errors.Join(append(problems, agreed(job, plan))...)
-	})
-	return job, plan, problems, err
-}
-
 // agreedPlan is planChange for op, which it ends if the change cannot begin or, unless shown
 // is empty, is not the one of the plan with that ID.
 func (d *daemon) agreedPlan(op *operation, kind, to string, unstable bool, shown string) (changeJob, api.ChangePlan, error) {
@@ -342,7 +324,7 @@ func (d *daemon) agreedPlan(op *operation, kind, to string, unstable bool, shown
 		}
 		return nil
 	}
-	job, plan, problems, err := d.changeFor(op, kind, to, unstable, same)
+	job, plan, problems, err := d.planChange(op.ctx, kind, to, unstable)
 	if err == nil && len(problems) == 0 {
 		err = same(job, plan)
 	}
@@ -440,12 +422,9 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	drop := func(err error) (api.Progress, error) { forget(); return api.Progress{}, err }
 	installed, err := d.fetchChange(op, job, work, step)
 	if err == nil && job.kind == opMods {
-		err = job.same() // now that the new jars can be read
+		err = job.same(job.news(work)) // now that the new jars can be read
 	}
 	if err != nil {
-		if _, low := errors.AsType[*lowSpace](err); (low || errors.Is(err, syscall.ENOSPC)) && job.kind == opMods {
-			d.dropNews()
-		}
 		d.noteCancel(op)
 		return drop(err)
 	}
@@ -470,7 +449,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		}
 	}
 	if job.kind == opMods {
-		if err := job.same(); err != nil {
+		if err := job.same(job.news(work)); err != nil {
 			return again(err)
 		}
 	} else if err := d.fitsAfter(&job.before, before, "update.no_space", before.Content); err != nil {
@@ -493,7 +472,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	} else {
 		job.mods = d.present(job.addons, job.mods)
 		c.Combination = combination(job.to, job.build, job.mods.Updates, job.staying) // what is really tried
-		c.ByChange, c.Moved = byChange(st.Updates.ByChange, job.mods), movedBy(job.mods, job.jars, job.known, st.Pending)
+		c.ByChange = byChange(st.Updates.ByChange, job.mods)
 		moves = d.moves(job, work)
 	}
 	if err := d.saveChange(&c); err != nil {
@@ -578,9 +557,8 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		if s.Change == nil || s.Change.ID != c.ID { // ended meanwhile
 			return
 		}
-		s.Change.Phase = c.Phase // the rest as it is now: c may be from before somebody marked a mod
+		s.Change.Phase = c.Phase // the rest as it is now: c may be from before something else was noted
 		s.Updates.ByChange = slices.Clone(s.Change.ByChange)
-		movePending(s, s.Change.Moved)
 		if c.Kind == opMods {
 			former = modsApplied(s)
 		} else if s.ModsBefore != nil { // the jars of before are of another version
@@ -598,11 +576,8 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 	if former != "" {
 		d.remove(d.changeWork(former))
 	}
-	switch {
-	case c.Reverts != "": // it is not undone, and the pending changes keep their downloads
+	if c.Reverts != "" { // it is not undone
 		d.remove(d.changeWork(c.ID))
-	case c.Kind == opMods:
-		d.dropNews()
 	}
 	return nil
 }

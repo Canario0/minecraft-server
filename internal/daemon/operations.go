@@ -27,7 +27,7 @@ const (
 	opRestore = "restore"
 	opUpdate  = "update"  // of the mods and the loader
 	opUpgrade = "upgrade" // to another version of the game
-	opMods    = "mods"    // the pending changes to mods
+	opMods    = "mods"    // changes to mods
 )
 
 const (

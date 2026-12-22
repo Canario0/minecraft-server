@@ -453,7 +453,7 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 		if s.ModsBefore != nil {
 			gone = s.ModsBefore.ID
 		}
-		s.PendingSetup, s.Pending, s.ModsFailed, s.ModsBefore, s.NoUndo = choices, nil, nil, nil, ""
+		s.PendingSetup, s.ModsFailed, s.ModsBefore, s.NoUndo = choices, nil, nil, ""
 	}), "the pending setup"); err != nil {
 		return cannotUse(statePath(d.p), err)
 	}

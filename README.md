@@ -162,11 +162,9 @@ reserve, down to 64 MiB free.
 If there is not enough, nothing starts and the message says how much is missing. If the
 backup before an update or a restore comes out larger than estimated and leaves no room
 to go on, nothing changes, Minecraft runs again and that backup stays. If deleting old
-temporary backups would be enough, the message gives the command that frees them for
-that action (`mcsctl backup free --restore ID`, with `--backup-first` if the restore has
-it, `--delete-server` or `--backup`; plain `mcsctl backup free` after an automatic
-backup had no room). It shows which and how much they free, and deletes them after you
-agree (`--yes` without a terminal).
+temporary backups would be enough, the message says so: delete them with
+`mcsctl backup delete ID`, or from the panel, which offers them after an automatic backup
+had no room. `mcsctl status` says when the last automatic backup failed, and why.
 
 The Backups tab (`3`) lists them, makes one, and restores, makes permanent or deletes the
 one chosen.
@@ -204,9 +202,8 @@ mcsctl updates apply            # shows what would change, asks, and applies it
 The service looks for updates by itself (`updates.check_every`). If a `config.toml` from
 before has less than `1h` there, `1h` is used and `mcsctl status` says so. Applying them makes a
 backup first, stops Minecraft for a moment, replaces the files and starts it; if it does
-not start, the backup is put back. `--now` does not wait for the players. If the backup does
-not fit, `mcsctl backup free --update` makes room. `mcsctl status` says how many updates
-there are.
+not start, the backup is put back. `--now` does not wait for the players. `mcsctl status`
+says how many updates there are.
 
 What is applied is what you were shown. If it would be something else by then, because a
 version was withdrawn or a mod was changed, nothing is touched: the new list is shown and you
@@ -227,36 +224,32 @@ it also says around when that should end, when it can tell.
 ### Mods
 
 ```bash
-mcsctl mods                          # the mods or plugins, their updates, and the changes not applied yet
-mcsctl mods disable lithium          # marks a change; also enable, remove and update, of one or more
-mcsctl mods apply                    # shows what it would do, asks, and applies all with one restart
-mcsctl mods disable lithium --apply  # both in one step
-mcsctl mods discard [NAME...]        # takes changes off the list; all of them without NAME
-mcsctl mods undo                     # puts back the mods of before the last changes applied
-mcsctl mods check lithium            # asks Modrinth now for a new version of it
-mcsctl mods versions lithium         # the game versions that it has a version for
+mcsctl mods                    # the mods or plugins and their updates
+mcsctl mods disable lithium    # shows what it would do, asks, and applies it with one restart
+mcsctl mods update a b         # also enable and remove, of one or more
+mcsctl mods undo               # puts back the mods of before the last changes applied
+mcsctl mods check lithium      # asks Modrinth now for a new version of it
+mcsctl mods versions lithium   # the game versions that it has a version for
 ```
 
 `NAME` is the name of the mod, its id or its file, in upper or lower case; if it could be
-more than one, nothing is done and they are listed, so use the file. Changes wait in one
-list that the service keeps, whoever marks them, from here or from the interface, and
-nothing is touched until they are applied. The plan says what follows from them: the mods
+more than one, nothing is done and they are listed, so use the file. The plan says what
+follows from the changes: the mods
 that need one that goes are turned off too, those that one needs are turned on, and it warns
 of mods that do not go together or lack another ("may" when it cannot be sure), and of
 blocks and items that go from the world. If a mod that goes adds blocks or items, a backup
 is made first; otherwise not, unless `--backup-first`. `--no-backup` makes none. If the plan
 is not what was shown by the time it is applied, it is shown again and you are asked again;
 with `--yes`, it ends with an error. Without a terminal and without `--yes`, it only shows
-the plan. `--apply --yes` is refused if other changes were waiting: look at them with
-`mcsctl mods apply`.
+the plan. Turning off a mod that a change of version turned off only keeps it off, with no
+restart.
 
 If Minecraft does not start with the new mods, the ones of before are put back by themselves
-and it starts with them; the list stays, with why it failed. When the end of the log names the
+and it starts with them, and `mcsctl mods` says why it failed. When the end of the log names the
 mods to blame, `mcsctl mods`, `mcsctl status` and the answer of the apply say them, with the
 `mcsctl mods disable` that turns each one off. `mcsctl mods undo` takes back only the mod files
 of the last changes: not the world nor the settings of the mods. It is no longer possible after
-`mcsctl updates apply`, a change of version or a restore. If there is no room,
-`mcsctl backup free --mods` (or `--mods-undo`, with `--backup-first` for its backup) makes it.
+`mcsctl updates apply`, a change of version or a restore.
 
 ### Change the game version
 
@@ -272,8 +265,7 @@ no `--yes`: you type the version again (exactly), or give it with `--confirm`. I
 backup, stops Minecraft for a moment, changes the game, the loader and the mods that have a
 version for it, and starts it; if it does not start, the backup is put back. The mods that
 have none are turned off, and going to an older version may break the world: both are shown
-first. `--now` does not wait for the players. If the backup does not fit,
-`mcsctl backup free --upgrade 26.2` makes room.
+first. `--now` does not wait for the players.
 
 ### Delete the server
 
@@ -332,9 +324,9 @@ mcsctl cmd "whitelist add Ana"  # send a command and print what Minecraft says r
 mcsctl config get               # the settings, with their keys; see Settings
 mcsctl config set max-players 10
 mcsctl config edit              # config.toml in your editor; --properties for server.properties
-mcsctl backup create            # see Backups; also list, restore, keep, rename, delete and free
+mcsctl backup create            # see Backups; also list, restore, keep, rename and delete
 mcsctl updates                  # see Updates; also check and apply
-mcsctl mods                     # see Mods; also enable, disable, remove, update, apply and undo
+mcsctl mods                     # see Mods; also enable, disable, remove, update and undo
 mcsctl delete-server            # after a permanent backup; see Delete the server
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops

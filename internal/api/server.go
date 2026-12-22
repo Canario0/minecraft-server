@@ -23,6 +23,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 const (
@@ -105,15 +106,12 @@ type Backend interface {
 	// DeleteServer calls on from its own goroutine only and goes on if ctx ends. Its last
 	// step is delete.done with the ID of its backup and where the logs went.
 	DeleteServer(ctx context.Context, user string, r DeleteRequest, on func(Progress)) error
-	// Mods reads the folder of mods or plugins and asks nobody. MarkMod and DiscardMods
-	// change only the list of pending changes, and return what Mods does then.
+	// Mods reads the folder of mods or plugins and asks nobody.
 	Mods() (Mods, error)
-	MarkMod(user string, r MarkRequest) (Mods, error)
-	DiscardMods(user string, r DiscardRequest) (Mods, error)
-	// ModsPlan says what applying the pending changes would do, and changes nothing.
-	ModsPlan(ctx context.Context) (ModsPlan, error)
+	// ModsPlan says what applying changes would do, and changes nothing.
+	ModsPlan(ctx context.Context, changes []state.PendingChange) (ModsPlan, error)
 	// ApplyMods calls on from its own goroutine only and goes on if ctx ends. It fails with
-	// ErrPlanChanged, and nothing touched, if it would not do what r.Plan said.
+	// ErrPlanChanged, and nothing touched, if r.Changes would not do what r.Plan said.
 	ApplyMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error
 	// CheckMod asks Modrinth now for a newer version of the jar file of the folder, and saves
 	// it with what the last look for updates found. ModVersions saves nothing.
@@ -249,9 +247,7 @@ var routes = map[string]route{
 	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
 
 	"/v1/mods":          {"GET": (*handler).mods},
-	"/v1/mods/mark":     {"POST": (*handler).markMod},
-	"/v1/mods/discard":  {"POST": (*handler).discardMods},
-	"/v1/mods/plan":     {"GET": (*handler).modsPlan},
+	"/v1/mods/plan":     {"POST": (*handler).modsPlan},
 	"/v1/mods/apply":    {"POST": (*handler).applyMods},
 	"/v1/mods/undo":     {"GET": (*handler).revertPlan, "POST": (*handler).revertMods},
 	"/v1/mods/check":    {"GET": (*handler).checkMod},
@@ -672,24 +668,6 @@ func (h *handler) mods(w *response, r *request) error {
 	return jsonOf(w, m, err)
 }
 
-func (h *handler) markMod(w *response, r *request) error {
-	req, err := decoded[MarkRequest](r)
-	if err != nil {
-		return err
-	}
-	m, err := h.b.MarkMod(r.user, req)
-	return jsonOf(w, m, err)
-}
-
-func (h *handler) discardMods(w *response, r *request) error {
-	req, err := decoded[DiscardRequest](r)
-	if err != nil {
-		return err
-	}
-	m, err := h.b.DiscardMods(r.user, req)
-	return jsonOf(w, m, err)
-}
-
 func (h *handler) checkMod(w *response, r *request) error {
 	file, err := r.file()
 	if err != nil {
@@ -718,7 +696,11 @@ func (r *request) file() (string, error) {
 }
 
 func (h *handler) modsPlan(w *response, r *request) error {
-	p, err := h.b.ModsPlan(r.Context())
+	req, err := decoded[ModsPlanRequest](r)
+	if err != nil {
+		return err
+	}
+	p, err := h.b.ModsPlan(r.Context(), req.Changes)
 	return jsonOf(w, p, err)
 }
 

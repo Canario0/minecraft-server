@@ -284,7 +284,7 @@ func (d *daemon) Restore(ctx context.Context, user string, r api.RestoreRequest,
 		err = api.Fail(http.StatusConflict, "backup.confirm_version", plan.Confirm)
 	}
 	if err == nil && len(problems) == 0 {
-		d.roomFirst(func() error { err = d.restoreRoom(op.ctx, &job, !r.NoBackup); return err })
+		err = d.restoreRoom(op.ctx, &job, !r.NoBackup)
 	}
 	if err = d.checked(op, problems, err); err != nil {
 		return err
@@ -665,7 +665,7 @@ func (d *daemon) placed(r state.Restore) error {
 	var gone string // the way back of the last changes to mods
 	active := d.active()
 	var now, old []mods.Jar
-	if len(r.ByChange)+len(d.state.Get().Pending) > 0 {
+	if len(r.ByChange) > 0 {
 		now, old = d.aroundRestore(d.setAsideDir(r.Backup))
 	}
 	err := d.forgetUpdates(func(s *state.State) {
@@ -679,7 +679,6 @@ func (d *daemon) placed(r state.Restore) error {
 		if c := s.Change; c != nil && (c.Phase == changeStuck || c.Phase == changeRestoring || c.Phase == changeStarting || c.Phase == changeReplacing) {
 			undone, s.Change = c, nil
 		}
-		movePending(s, movedByRestore(*s, now, old))
 		if s.ModsBefore != nil {
 			gone, s.ModsBefore, s.NoUndo = s.ModsBefore.ID, nil, opRestore
 			if undone != nil && undone.Phase == changeRestoring && undone.Kind != opMods { // its own backup, put back

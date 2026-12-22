@@ -64,12 +64,12 @@ func TestDeleteServer(t *testing.T) {
 }
 
 func TestDeleteServerBlocked(t *testing.T) {
-	full := msg("backup.no_space", "/srv", "9 GB", "1 GB", "2 GB")
+	full := msg("backup.no_space", "/srv", i18n.Size(9<<30), i18n.Size(1<<30), i18n.Size(2<<30))
 	b := deletable()
 	b.deletePlan.Problems, b.deletePlan.Free = []i18n.Message{full}, &api.FreeOffer{IDs: []string{backupID(8)}, Bytes: 3 << 30}
 	serve(t, place(t), b)
 	code, out, errOut := call("delete-server", "--confirm", "confirm")
-	if code != 1 || out != "" || b.deletions != nil || !strings.HasPrefix(errOut, "Error: there is not enough room in /srv") || !strings.HasSuffix(errOut, "You can free 3 GB with: mcsctl backup free --delete-server\n") {
+	if code != 1 || out != "" || b.deletions != nil || !strings.HasPrefix(errOut, "Error: there is not enough room in /srv") || !strings.HasSuffix(errOut, "8 GB are missing. Delete backups with mcsctl backup delete, or from the panel\n") {
 		t.Errorf("plan: %d %q %q %v", code, out, errOut, b.deletions)
 	}
 	b = deletable()
@@ -77,7 +77,7 @@ func TestDeleteServerBlocked(t *testing.T) {
 		return &api.Error{Code: 409, Msgs: []i18n.Message{full}, Free: &api.FreeOffer{IDs: []string{"x"}, Bytes: 1 << 30}}
 	}
 	serve(t, place(t), b)
-	if code, _, errOut := call("delete-server", "--confirm", "confirm"); code != 1 || !strings.HasSuffix(errOut, "You can free 1 GB with: mcsctl backup free --delete-server\n") {
+	if code, _, errOut := call("delete-server", "--confirm", "confirm"); code != 1 || !strings.HasSuffix(errOut, "8 GB are missing. Delete backups with mcsctl backup delete, or from the panel\n") {
 		t.Errorf("request: %d %q", code, errOut)
 	}
 }

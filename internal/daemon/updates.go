@@ -297,13 +297,12 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 	if err != nil {
 		return nil, err
 	}
-	have, projects := map[string]bool{}, map[string]state.KnownMod{}
-	for sha, v := range installed {
-		have[v.Project], projects[sha] = true, state.KnownMod{Project: v.Project}
+	have := map[string]bool{}
+	for _, v := range installed {
+		have[v.Project] = true
 	}
 	known := maps.Clone(have) // the projects whose names are asked for
-	st := d.state.Get()
-	byChange := mayComeBack(st.Updates.ByChange, st.Pending, jars, projects)
+	byChange := d.state.Get().Updates.ByChange
 	var ins []mods.Input
 	for _, game := range games {
 		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}, Plugins: m.Loader == "paper"}

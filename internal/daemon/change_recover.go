@@ -61,12 +61,9 @@ func (d *daemon) finishChange() {
 }
 
 // sweepChanges removes the work of changes that ended, but the way back of the last one to
-// mods, and the downloads of the pending ones if there are none.
+// mods.
 func (d *daemon) sweepChanges() {
 	st := d.state.Get()
-	if st.Change == nil && len(st.Pending) == 0 {
-		d.dropNews()
-	}
 	left, err := filepath.Glob(filepath.Join(d.restoreWork(), "change-*"))
 	if err != nil {
 		return

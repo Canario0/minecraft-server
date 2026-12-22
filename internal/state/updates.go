@@ -32,27 +32,17 @@ type KnownMod struct {
 	Needs   []string `json:"needs,omitempty"`  // the installed projects that it requires
 }
 
-// MaxPending is how many changes to mods may wait to be applied.
+// MaxPending is how many changes to mods may be applied together.
 const MaxPending = 100
 
-// PendingChange is a change to a mod that somebody has marked: File and SHA512 are the jar
-// it was marked on, and Action a mods.Action.
+// PendingChange is a change to a mod that is asked for: File and SHA512 are the jar as the
+// list of mods showed it, and Action a mods.Action.
 type PendingChange struct {
-	Action  string    `json:"action"`
-	Project string    `json:"project,omitempty"` // empty if Modrinth is not known to have it
-	File    string    `json:"file"`
-	SHA512  string    `json:"sha512,omitempty"` // empty if the jar cannot be read
-	Name    string    `json:"name"`
-	User    string    `json:"user"`
-	At      time.Time `json:"at"`
-}
-
-// Moved is a jar with a pending change that a change of the server replaces or renames.
-type Moved struct {
-	File     string `json:"file"`
-	SHA512   string `json:"sha512,omitempty"`
-	ToFile   string `json:"to_file"`
-	ToSHA512 string `json:"to_sha512,omitempty"`
+	Action  string `json:"action"`
+	Project string `json:"project,omitempty"` // empty if Modrinth is not known to have it
+	File    string `json:"file"`
+	SHA512  string `json:"sha512,omitempty"` // empty if the jar cannot be read
+	Name    string `json:"name,omitempty"`
 }
 
 // Move is a file that a change moves, by its paths in the server folder.
@@ -73,7 +63,7 @@ type ModsBefore struct {
 	Moves []Move    `json:"moves"`
 }
 
-// ModsFailure is why the last try to apply the pending changes failed.
+// ModsFailure is why the last try to apply changes to mods failed.
 type ModsFailure struct {
 	Failure
 	// Down is when Minecraft was left stopped, as it does not start with the jars of before
@@ -150,7 +140,6 @@ type Change struct {
 	Combination string         `json:"combination,omitempty"`
 	Log         LogMark        `json:"log,omitzero"`        // latest.log when starting began
 	ByChange    []string       `json:"by_change,omitempty"` // Updates.ByChange once it is confirmed
-	Moved       []Moved        `json:"moved,omitempty"`     // where the pending changes go once it is confirmed
 	Auto        bool           `json:"auto,omitempty"`
 	Reason      []i18n.Message `json:"reason,omitempty"` // when stuck
 
@@ -202,6 +191,6 @@ func (c *Change) clone() *Change {
 	}
 	d := *c
 	d.Reason, d.ByChange = cloneMessages(d.Reason), slices.Clone(d.ByChange)
-	d.Moved, d.Moves, d.Applied = slices.Clone(d.Moved), slices.Clone(d.Moves), slices.Clone(d.Applied)
+	d.Moves, d.Applied = slices.Clone(d.Moves), slices.Clone(d.Applied)
 	return &d
 }

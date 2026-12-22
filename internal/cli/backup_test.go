@@ -274,9 +274,8 @@ func TestBackupHelp(t *testing.T) {
 	for _, lang := range []string{"en", "es"} {
 		t.Setenv("LC_ALL", lang)
 		for args, words := range map[string][]string{
-			"backup":         {"create", "list", "keep", "rename", "delete", "restore", "free"},
+			"backup":         {"create", "list", "keep", "rename", "delete", "restore"},
 			"backup restore": {"--confirm", "--yes", "--now", "--backup-first"},
-			"backup free":    {"--yes", "--restore", "--delete-server", "--backup", "--update", "--upgrade", "--backup-first"},
 			"upgrade":        {"--check", "--list", "--confirm", "--unstable", "--now"},
 			"delete-server":  {"--confirm", "--now"},
 			"backup create":  {"--temp", "--now", "--name"},
@@ -408,10 +407,10 @@ func TestRestoreProgress(t *testing.T) {
 	}
 }
 
-func TestRestoreBlockedSaysHowToFree(t *testing.T) {
+func TestRestoreBlockedSaysWhatIsMissing(t *testing.T) {
 	id := backupID(3)
-	free := &api.FreeOffer{IDs: []string{backupID(8)}, Bytes: 3 << 30}
-	full := msg("backup.no_space_restore", "/srv", "9 GB", "1 GB", "2 GB")
+	free := &api.FreeOffer{IDs: []string{backupID(8)}, Bytes: 9 << 30}
+	full := msg("backup.no_space_restore", "/srv", i18n.Size(9<<30), i18n.Size(1<<30), i18n.Size(2<<30))
 	for name, tt := range map[string]struct {
 		plan  bool
 		free  *api.FreeOffer
@@ -432,7 +431,7 @@ func TestRestoreBlockedSaysHowToFree(t *testing.T) {
 		}
 		serve(t, place(t), b)
 		code, out, errOut := call("backup", "restore", id, "--yes")
-		hint := "You can free 3 GB with: mcsctl backup free --restore " + id
+		hint := "8 GB are missing. Delete backups with mcsctl backup delete, or from the panel"
 		if code != 1 || tt.plan && out != "" || len(b.restores) != tt.calls || !strings.HasPrefix(errOut, "Error: there is not enough room in /srv") || strings.Contains(errOut, hint) != tt.hint {
 			t.Errorf("%s: %d %q %q %v", name, code, out, errOut, b.restores)
 		}
@@ -444,7 +443,7 @@ func TestRestoreBlockedSaysHowToFree(t *testing.T) {
 	b.restorePlan.NoBackup = &api.BackupPlan{Problems: []i18n.Message{full}, Free: free}
 	serve(t, place(t), b)
 	t.Setenv("LC_ALL", "es")
-	if _, _, errOut := call("backup", "restore", id, "--yes"); !strings.Contains(errOut, "Puedes liberar 3 GB con: mcsctl backup free --restore "+id) {
+	if _, _, errOut := call("backup", "restore", id, "--yes"); !strings.Contains(errOut, "Faltan 8 GB. Borra backups con mcsctl backup delete, o desde el panel") {
 		t.Errorf("%q", errOut)
 	}
 }
@@ -470,28 +469,18 @@ func TestRestoreBackupFirst(t *testing.T) {
 		t.Errorf("%q", out)
 	}
 
-	full := msg("backup.no_space", "/b", "9 GB", "1 GB", "2 GB")
-	offer := &api.FreeOffer{IDs: []string{backupID(4)}, Bytes: 3 << 30}
+	full := msg("backup.no_space", "/b", i18n.Size(9<<30), i18n.Size(1<<30), i18n.Size(2<<30))
+	offer := &api.FreeOffer{IDs: []string{backupID(4)}, Bytes: 9 << 30}
 	b = listing(5)
 	b.restorePlan = restorable("").restorePlan
 	b.restorePlan.Problems, b.restorePlan.Free = []i18n.Message{full}, offer
 	serve(t, place(t), b)
 	code, _, errOut := call("backup", "restore", id, "--yes", "--backup-first")
-	if hint := "mcsctl backup free --restore " + id + " --backup-first\n"; code != 1 || len(b.restores) != 0 || !strings.Contains(errOut, "not enough room in /b") || !strings.HasSuffix(errOut, hint) {
+	if hint := "8 GB are missing. Delete backups with mcsctl backup delete, or from the panel\n"; code != 1 || len(b.restores) != 0 || !strings.Contains(errOut, "not enough room in /b") || !strings.HasSuffix(errOut, hint) {
 		t.Errorf("%d %q %+v", code, errOut, b.restores)
 	}
 	if code, _, errOut := call("backup", "restore", id, "--yes"); code != 0 || len(b.restores) != 1 {
 		t.Errorf("without it: %d %q", code, errOut)
-	}
-	if code, out, _ := call("backup", "free", "--yes", "--restore", id); code != 0 || out != "There are no old temporary backups to delete\n" || b.freed != nil {
-		t.Errorf("without it: %d %q %v", code, out, b.freed)
-	}
-	if code, _, errOut := call("backup", "free", "--yes", "--restore", id, "--backup-first"); code != 0 || len(b.freed) != 1 || !slices.Equal(b.freed[0], offer.IDs) || !slices.Equal(b.protected[0], []string{id}) {
-		t.Errorf("%d %q %v %v", code, errOut, b.freed, b.protected)
-	}
-	b.freed = nil
-	if code, _, errOut := call("backup", "free", "--yes", "--backup-first"); code != 1 || !strings.Contains(errOut, "--backup-first goes only with --restore") || b.freed != nil {
-		t.Errorf("alone: %d %q %v", code, errOut, b.freed)
 	}
 }
 
@@ -576,105 +565,23 @@ func TestRestoreInterrupted(t *testing.T) {
 	}
 }
 
-// offering is a service with 5 backups whose oldest two are offered to be deleted.
-func offering() *fakeBackend {
-	b := listing(5)
-	list := b.backups
-	b.backups = func(q backup.Query) (api.BackupList, error) {
-		l, err := list(q)
-		if q.Before == "" {
-			l.Free = &api.FreeOffer{IDs: []string{backupID(4), backupID(2)}, Bytes: 20 << 20}
-		}
-		return l, err
-	}
-	return b
-}
-
-func TestBackupFree(t *testing.T) {
-	b := offering()
-	serve(t, place(t), b)
-	if code, out, errOut := call("backup", "free"); code != 1 || out != "" || !strings.Contains(errOut, "--yes") || b.queries != nil || b.freed != nil {
-		t.Errorf("no terminal: %d %q %q %v", code, out, errOut, b.freed)
-	}
-	code, out, errOut := call("backup", "free", "--yes")
-	want := []string{backupID(4), backupID(2)}
-	if code != 0 || errOut != "" || !slices.Equal(b.freed[0], want) || !strings.Contains(out, "These go, and 20 MB are freed:") || !strings.Contains(out, "Old backups deleted: 20 MB freed") {
-		t.Fatalf("%d %q %q %v", code, out, errOut, b.freed)
-	}
-	if a, z := strings.Index(out, want[0]), strings.Index(out, want[1]); a < 0 || z < a || strings.Contains(out, backupID(3)) || !strings.Contains(out, "automatic") {
-		t.Errorf("rows: %q", out)
-	}
-	for _, q := range b.queries {
-		if q.Limit != backup.MaxPage {
-			t.Errorf("%+v", q)
-		}
-	}
-	b.freed = nil
-	if code, out, _ := typing("y\n", "backup", "free"); code != 0 || len(b.freed) != 1 || !strings.Contains(out, "Delete them?") {
-		t.Errorf("asked: %d %q %v", code, out, b.freed)
-	}
-	b.freed = nil
-	if code, _, errOut := typing("\n", "backup", "free"); code != 1 || b.freed != nil || !strings.Contains(errOut, "Nothing was deleted") {
-		t.Errorf("refused: %d %q %v", code, errOut, b.freed)
-	}
-}
-
-// The hint of a blocked action names the option of backup free that asks its own plan.
-func TestBackupFreeForTheBlockedAction(t *testing.T) {
-	full := msg("backup.no_space", "/b", "9 GB", "1 GB", "2 GB")
+// A backup blocked for room says how much is missing and how to delete backups.
+func TestBackupBlockedSaysWhatIsMissing(t *testing.T) {
+	full := msg("backup.no_space", "/b", i18n.Size(9<<30), i18n.Size(1<<30), i18n.Size(2<<30))
 	offer := &api.FreeOffer{IDs: []string{backupID(4), backupID(2)}, Bytes: 20 << 20}
 	b := listing(5)
 	b.backup = func(api.BackupRequest, func(api.Progress)) error {
 		return &api.Error{Code: 409, Msgs: []i18n.Message{full}, Free: offer}
 	}
 	serve(t, place(t), b)
-	if code, _, errOut := call("backup", "create", "--now"); code != 1 || !strings.HasSuffix(errOut, "You can free 20 MB with: mcsctl backup free --backup\n") {
+	if code, _, errOut := call("backup", "create", "--now"); code != 1 || !strings.HasSuffix(errOut, "8 GB are missing. Delete backups with mcsctl backup delete, or from the panel\n") {
 		t.Errorf("%d %q", code, errOut)
 	}
-	id := backupID(1)
-	for _, tt := range []struct {
-		args          []string
-		plan, protect string
-	}{
-		{[]string{"--restore", id}, "restore plan " + id, id},
-		{[]string{"--delete-server"}, "delete plan", ""},
-		{[]string{"--backup"}, "backup plan", ""},
-	} {
-		b.backupPlan.Free, b.restorePlan.Free, b.deletePlan.Free = nil, nil, nil
-		b.calls, b.freed, b.protected = nil, nil, nil
-		code, out, _ := call(append([]string{"backup", "free", "--yes"}, tt.args...)...)
-		if code != 0 || out != "There are no old temporary backups to delete\n" || b.freed != nil || !slices.Contains(b.calls, tt.plan) {
-			t.Errorf("%v without an offer: %d %q %q", tt.args, code, out, b.calls)
-		}
-		b.backupPlan.Free, b.restorePlan.Free, b.deletePlan.Free = offer, offer, offer
-		code, out, errOut := call(append([]string{"backup", "free", "--yes"}, tt.args...)...)
-		if code != 0 || len(b.freed) != 1 || !slices.Equal(b.freed[0], offer.IDs) || strings.Join(b.protected[0], "") != tt.protect ||
-			!strings.Contains(out, backupID(4)) || !strings.Contains(out, "Old backups deleted: 20 MB freed") {
-			t.Errorf("%v: %d %q %q %v %v", tt.args, code, out, errOut, b.freed, b.protected)
-		}
+	b.backup = func(api.BackupRequest, func(api.Progress)) error {
+		return &api.Error{Code: 409, Msgs: []i18n.Message{full}}
 	}
-	if code, _, errOut := call("backup", "free", "--yes", "--backup", "--delete-server"); code != 1 || !strings.Contains(errOut, "only one of") {
-		t.Errorf("%d %q", code, errOut)
-	}
-	if code, _, errOut := call("backup", "free", "--yes", "--restore", "x/y"); code != 1 || !strings.Contains(errOut, "x/y") {
-		t.Errorf("%d %q", code, errOut)
-	}
-}
-
-func TestBackupFreeHasNothingToFree(t *testing.T) {
-	b := listing(5)
-	serve(t, place(t), b)
-	if code, out, _ := call("backup", "free", "--yes"); code != 0 || out != "There are no old temporary backups to delete\n" || b.freed != nil || b.requests != nil {
-		t.Errorf("%d %q %v", code, out, b.freed)
-	}
-}
-
-func TestBackupFreeChanged(t *testing.T) {
-	b := offering()
-	b.err = api.ErrFreeChanged
-	serve(t, place(t), b)
-	if code, _, errOut := call("backup", "free", "--yes"); code != 1 || !strings.Contains(errOut, "not the ones that were offered") {
-		t.Errorf("%d %q", code, errOut)
+	if code, _, errOut := call("backup", "create", "--now"); code != 1 || strings.Contains(errOut, "missing") {
+		t.Errorf("without an offer: %d %q", code, errOut)
 	}
 }
 
@@ -688,24 +595,5 @@ func TestDeleteBackupShowsWhatGoes(t *testing.T) {
 	}
 	if b.calls[0] != "info "+id || !slices.Contains(b.calls, "delete "+id) {
 		t.Errorf("%v", b.calls)
-	}
-}
-
-func TestBackupFreeForAChange(t *testing.T) {
-	offer := &api.FreeOffer{IDs: []string{backupID(4), backupID(2)}, Bytes: 20 << 20}
-	b := listing(5)
-	b.updatePlan = func() api.ChangePlan { return api.ChangePlan{Free: offer} }
-	b.upgradePlan = func(string, bool) api.ChangePlan { return api.ChangePlan{Free: offer} }
-	serve(t, place(t), b)
-	want := []string{backupID(4), backupID(2)}
-	for _, args := range [][]string{{"backup", "free", "--update", "--yes"}, {"backup", "free", "--upgrade", "26.2", "--yes"}} {
-		b.freed = nil
-		code, out, errOut := call(args...)
-		if code != 0 || len(b.freed) != 1 || !slices.Equal(b.freed[0], want) || !strings.Contains(out, "20 MB freed") {
-			t.Errorf("%v: %d %q %q %v", args, code, out, errOut, b.freed)
-		}
-	}
-	if code, _, errOut := call("backup", "free", "--update", "--backup", "--yes"); code != 1 || !strings.Contains(errOut, "only one") {
-		t.Errorf("two: %d %q", code, errOut)
 	}
 }

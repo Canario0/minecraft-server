@@ -16,12 +16,8 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// modsNew is the folder, in the work area, of the new jars of the pending changes, each
-// called as its SHA-512. They stay there if the changes are not applied, for the next try.
-const modsNew = "mods-new"
-
-// ApplyMods goes on if the client leaves. It moves nothing unless the plan is still the one
-// that r names once the new jars have been read.
+// ApplyMods goes on if the client leaves. It moves nothing unless the plan of r.Changes is
+// still the one that r names once the new jars have been read.
 func (d *daemon) ApplyMods(ctx context.Context, user string, r api.ApplyModsRequest, on func(api.Progress)) error {
 	op, err := d.ops.begin(opMods, asker{user: user, id: r.ID})
 	if err != nil {
@@ -29,14 +25,14 @@ func (d *daemon) ApplyMods(ctx context.Context, user string, r api.ApplyModsRequ
 	}
 	d.settleChange() // one whose save failed
 	d.ops.progress(op, api.StepChecking, 0, 0)
-	d.newsMu.Lock() // until it ends: nobody removes what it downloads
 	job, err := d.agreedMods(op, r)
 	if err != nil {
-		d.newsMu.Unlock()
 		return err
 	}
 	return d.stream(ctx, op, func(emit func(api.Progress)) (api.Progress, error) {
-		defer d.newsMu.Unlock()
+		if job.mods.Empty() { // it only keeps off what a change of the game turned off
+			return d.keepOff(user, job)
+		}
 		return d.change(op, job, user, r.Now, emit)
 	}, on)
 }
@@ -44,7 +40,7 @@ func (d *daemon) ApplyMods(ctx context.Context, user string, r api.ApplyModsRequ
 // agreedMods is planMods for op, which it ends if the changes cannot be applied or are not
 // those of r.
 func (d *daemon) agreedMods(op *operation, r api.ApplyModsRequest) (changeJob, error) {
-	job, err := d.planMods(op.ctx)
+	job, err := d.planMods(op.ctx, r.Changes)
 	if err == nil && len(job.problems) == 0 {
 		if job.plan.ID != r.Plan {
 			err = api.ErrPlanChanged
@@ -59,105 +55,85 @@ func (d *daemon) agreedMods(op *operation, r api.ApplyModsRequest) (changeJob, e
 	if err = d.checked(op, job.problems, err); err != nil {
 		return changeJob{}, err
 	}
-	if !job.base.Offline { // else what is of use is not known
-		d.sweepNews(job.in)
-	}
-	job.changeJob.same = func() error { return d.sameMods(job) }
+	job.changeJob.same = func(news string) error { return d.sameMods(job, news) }
 	return job.changeJob, nil
 }
 
-// sameMods fails if job, planned with the jars that there are now and what the new ones say,
-// is another plan.
-func (d *daemon) sameMods(job modsJob) error {
+// sameMods fails if job, planned with the jars that there are now and what the new ones in
+// news say, is another plan.
+func (d *daemon) sameMods(job modsJob, news string) error {
 	agreed := job.plan.ID
 	path := filepath.Join(d.p.ServerDir, job.addons)
 	jars, _, err := d.addonsRead.Scan(path)
 	if err != nil {
 		return cannotUse(path, err)
 	}
-	job.jars = jars
-	d.buildMods(&job)
+	job.jars, job.kept = jars, d.downloaded(news)
+	d.buildMods(&job, d.remember(job.kept))
 	if job.plan.ID != agreed || job.downloads > 0 {
 		return api.ErrPlanChanged
 	}
 	return nil
 }
 
-func (d *daemon) newsDir() string { return filepath.Join(d.restoreWork(), modsNew) }
-
-// keptMods is what the downloads that are here say, by SHA-512. Only what is in a file tells
-// what it is, never its name.
-func (d *daemon) keptMods() map[string]mods.Meta {
-	jars, _, err := d.newsRead.Scan(d.newsDir())
-	if err != nil {
-		d.log.Printf("cannot look at the mods downloaded before: %s", english(cannotUse(d.newsDir(), err)))
+// downloaded is what the new jars in news say, by SHA-512. Only what is in a file tells what
+// it is, never its name.
+func (d *daemon) downloaded(news string) map[string]mods.Meta {
+	jars, _, err := mods.Scan(news)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		d.log.Printf("cannot look at the new mods: %s", english(cannotUse(news, err)))
 	}
-	kept := map[string]mods.Meta{}
+	read := map[string]mods.Meta{}
 	for _, j := range jars {
 		if j.SHA512 != "" && j.File == j.SHA512+".jar" {
-			kept[j.SHA512] = j.Meta
+			read[j.SHA512] = j.Meta
 		}
 	}
-	return kept
+	return read
 }
 
-// sweepNews removes the downloads that no plan of in could use. One that this plan does not
-// need stays: without what it says, the plan could be again the one that needs it.
-func (d *daemon) sweepNews(in mods.Input) {
-	kept, use := d.keptMods(), map[string]bool{}
-	for _, versions := range []map[string]mods.Version{in.Latest, in.Deps} {
-		for v := range maps.Values(versions) {
-			if f, ok := v.Primary(); ok {
-				use[f.SHA512+".jar"] = true
+// maxSaid is how many new jars remember keeps what they say of, at most.
+const maxSaid = 1000
+
+// saidBefore is what the new jars of earlier applies said.
+func (d *daemon) saidBefore() map[string]mods.Meta {
+	if said := d.said.Load(); said != nil {
+		return *said
+	}
+	return nil
+}
+
+// remember keeps what read says with what was said before, for the next plans: a plan made
+// without it would not be the one that the apply makes once it has the new jars.
+func (d *daemon) remember(read map[string]mods.Meta) map[string]mods.Meta {
+	said := maps.Clone(d.saidBefore())
+	if said == nil {
+		said = map[string]mods.Meta{}
+	}
+	maps.Copy(said, read)
+	if len(said) > maxSaid {
+		said = read
+	}
+	d.said.Store(&said)
+	return said
+}
+
+// keepOff notes that the owner keeps off the jars of job that a change of the game turned
+// off. No file moves.
+func (d *daemon) keepOff(user string, job changeJob) (api.Progress, error) {
+	names := namesOf(job.applied)
+	saved := d.state.Update(func(s *state.State) {
+		for _, c := range job.applied {
+			if j, ok := mods.Find(job.jars, c.File, c.SHA512); ok {
+				dropByChange(s, basesOf(job.jars, j, c.Project, job.known))
 			}
 		}
+	})
+	if err := d.syncedLater(saved, "the mods that are kept off"); err != nil {
+		return api.Progress{}, cannotUse(statePath(d.p), err)
 	}
-	entries, _ := os.ReadDir(d.newsDir()) // what cannot be read fails when it is written
-	for _, e := range entries {
-		if _, whole := kept[strings.TrimSuffix(e.Name(), ".jar")]; !whole || !use[e.Name()] {
-			d.remove(filepath.Join(d.newsDir(), e.Name()))
-		}
-	}
-}
-
-func (d *daemon) dropNews() { d.remove(d.newsDir()) }
-
-// keptInTheWay reports whether err is only a lack of room that the kept downloads take part of.
-func keptInTheWay(err error) bool {
-	kept := false
-	for _, m := range api.Messages(err) {
-		switch {
-		case m.Key == "mods.kept_space":
-			kept = true
-		case m.Key == "mods.undo_space": // they are no downloads
-		case !strings.Contains(m.Key, ".no_space"):
-			return false
-		}
-	}
-	return kept
-}
-
-// dropUnusedNews removes the downloads if there are no pending changes for them, once no
-// apply uses them.
-func (d *daemon) dropUnusedNews() {
-	if !d.newsMu.TryLock() { // the apply that uses them removes what is of no use
-		return
-	}
-	defer d.newsMu.Unlock()
-	if len(d.state.Get().Pending) == 0 {
-		d.dropNews()
-	}
-}
-
-// keptSize is how many bytes the downloads that are kept take.
-func (d *daemon) keptSize() (n int64) {
-	entries, _ := os.ReadDir(d.newsDir())
-	for _, e := range entries {
-		if info, err := e.Info(); err == nil {
-			n += info.Size()
-		}
-	}
-	return n
+	d.logEvent(user, "mod_"+modKeepOff, names)
+	return api.Progress{Step: i18n.Message{Key: "mods.kept_off", Args: []string{names}}}, nil
 }
 
 // marked is moves with what tells the jars that cannot be read.
@@ -199,16 +175,10 @@ func namesOf(changes []state.PendingChange) string {
 	return strings.Join(names, ", ")
 }
 
-// modsApplied notes in s that its change to mods is in place: what it carried out leaves the
-// list, and it is the one that can be undone, unless it undid others. former is the ID of the
-// one that could be.
+// modsApplied notes in s that its change to mods is in place: it is the one that can be
+// undone, unless it undid others. former is the ID of the one that could be.
 func modsApplied(s *state.State) (former string) {
 	c := s.Change
-	s.Pending = slices.DeleteFunc(s.Pending, func(p state.PendingChange) bool {
-		return slices.ContainsFunc(c.Applied, func(a state.PendingChange) bool {
-			return a.File == p.File && a.SHA512 == p.SHA512 && a.Action == p.Action && a.At.Equal(p.At)
-		})
-	})
 	if s.ModsBefore != nil && s.ModsBefore.ID != c.ID {
 		former = s.ModsBefore.ID
 	}

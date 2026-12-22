@@ -12,7 +12,6 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
-	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -56,31 +55,23 @@ func (d *daemon) RevertMods(ctx context.Context, user string, r api.ApplyModsReq
 
 // agreedRevert is planRevert for op, which it ends if the undo cannot begin or is not that of r.
 func (d *daemon) agreedRevert(op *operation, r api.ApplyModsRequest) (changeJob, error) {
-	var job modsJob
-	var err error
-	d.roomFirst(func() error {
-		if job, err = d.planRevert(); err != nil {
-			return err
-		}
-		if len(job.problems) > 0 {
-			return job.problems[0]
-		}
+	job, err := d.planRevert()
+	if err == nil && len(job.problems) == 0 {
 		if job.plan.ID != r.Plan {
 			err = api.ErrPlanChanged
-			return err
+		} else {
+			job.noBackup = !job.plan.Backup
+			if r.Backup != nil {
+				job.noBackup = !*r.Backup
+			}
+			job.before, _, err = d.modsRoom(op.ctx, 0, !job.noBackup)
 		}
-		job.noBackup = !job.plan.Backup
-		if r.Backup != nil {
-			job.noBackup = !*r.Backup
-		}
-		job.before, _, err = d.modsRoom(op.ctx, 0, !job.noBackup)
-		return err
-	})
+	}
 	if err = d.checked(op, job.problems, err); err != nil {
 		return changeJob{}, err
 	}
 	agreed := job.plan.ID
-	job.same = func() error {
+	job.same = func(string) error {
 		again, err := d.planRevert()
 		switch {
 		case err != nil:
@@ -104,7 +95,7 @@ func (d *daemon) planRevert() (job modsJob, err error) {
 	st := d.state.Get()
 	b := st.ModsBefore
 	job.changeJob = changeJob{kind: opMods, from: m.GameVersion, to: m.GameVersion, installed: m, addons: l.AddonsDir(), undoes: b}
-	job.base = api.ModsPlan{Loader: m.Loader, Game: m.GameVersion, Pending: st.Pending, Unsaved: d.unsaved(), Notes: []i18n.Message{{Key: "mods.revert_keeps"}}}
+	job.base = api.ModsPlan{Loader: m.Loader, Game: m.GameVersion, Unsaved: d.unsaved(), Notes: []i18n.Message{{Key: "mods.revert_keeps"}}}
 	job.plan = job.base
 	if b == nil {
 		job.problems = []error{noUndo(st.NoUndo)}
@@ -116,7 +107,7 @@ func (d *daemon) planRevert() (job modsJob, err error) {
 	job.base.Undoes = &api.ModsApplied{User: b.User, At: b.At, Names: b.Names}
 	job.plan = job.base
 	kept, moves := d.keptJars(b, job.addons), d.moves(job.changeJob, d.changeWork("plan"))
-	tellRevert(&job.plan, m, job.addons, job.jars, kept, moves, st)
+	tellRevert(&job.plan, job.addons, job.jars, kept, moves, st)
 	job.plan.ID = revertPlanID(job.plan, moves)
 	job.problems = d.unfinished()
 	if err := d.revertable(job.addons, job.jars, kept, moves); err != nil {
@@ -128,16 +119,15 @@ func (d *daemon) planRevert() (job modsJob, err error) {
 	return job, nil
 }
 
-// revertPlanID is as modsPlanID for a plan to undo that does moves: what they move and what
-// it says of the pending changes, not the names that the next look for updates may change.
+// revertPlanID is as modsPlanID for a plan to undo that does moves: what they move, not the
+// names that the next look for updates may change.
 func revertPlanID(plan api.ModsPlan, moves []state.Move) string {
 	var jars []mods.Jar
 	for _, m := range moves {
 		jars = append(jars, mods.Jar{File: m.From + " " + m.To, SHA512: m.SHA512})
 	}
 	return modsPlanID(api.ModsPlan{
-		Loader: plan.Loader, Game: plan.Game, Pending: plan.Pending, Stale: plan.Stale, Done: plan.Done,
-		Backup: plan.Backup, Undoes: plan.Undoes, Notes: plan.Notes,
+		Loader: plan.Loader, Game: plan.Game, Backup: plan.Backup, Undoes: plan.Undoes, Notes: plan.Notes,
 	}, jars, nil)
 }
 
@@ -222,9 +212,9 @@ func (d *daemon) isThere(m state.Move, jars []mods.Jar) bool {
 }
 
 // tellRevert puts in plan what moves do to jars, the folder addons now, with kept, the jars
-// set aside; and which pending changes would make no sense after. A jar that goes and one
-// that comes back with the id of the same mod are a change of its version.
-func tellRevert(plan *api.ModsPlan, m instance.Manifest, addons string, jars, kept []mods.Jar, moves []state.Move, st state.State) {
+// set aside. A jar that goes and one that comes back with the id of the same mod are a change
+// of its version.
+func tellRevert(plan *api.ModsPlan, addons string, jars, kept []mods.Jar, moves []state.Move, st state.State) {
 	known := st.Updates.Known
 	jar := func(list []mods.Jar, file string) mods.Jar {
 		if i := slices.IndexFunc(list, func(j mods.Jar) bool { return j.File == file }); i >= 0 {
@@ -234,7 +224,6 @@ func tellRevert(plan *api.ModsPlan, m instance.Manifest, addons string, jars, ke
 	}
 	version := func(j mods.Jar) string { return cmp.Or(j.Meta.Version, known[j.SHA512].Number) }
 	adds := func(j mods.Jar) bool { return j.Meta.AddsContent != nil && *j.Meta.AddsContent }
-	after := slices.Clone(jars)
 	var away, back []mods.Jar
 	var off []state.Jar
 	var on []api.ModOn
@@ -244,7 +233,6 @@ func tellRevert(plan *api.ModsPlan, m instance.Manifest, addons string, jars, ke
 		j := jar(kept, from)
 		if inFolder {
 			j = jar(jars, from)
-			after = slices.DeleteFunc(after, func(o mods.Jar) bool { return o.File == from })
 		}
 		switch {
 		case !intoFolder:
@@ -256,19 +244,7 @@ func tellRevert(plan *api.ModsPlan, m instance.Manifest, addons string, jars, ke
 		default:
 			on = append(on, api.ModOn{File: from, Name: modName(known, j)})
 		}
-		if intoFolder {
-			j.File, j.Disabled = to, strings.HasSuffix(to, ".disabled")
-			after = append(after, j)
-		}
 	}
-
-	in := knownInput(m, after, known)
-	in.Wants = wantsOf(st.Pending)
-	built := mods.Build(in)
-	built = mods.Plan{Done: built.Done, Stale: slices.DeleteFunc(built.Stale, func(w mods.Want) bool {
-		return w.Reason != mods.Gone && w.Reason != mods.Changed // the rest is for the plan of the list
-	})}
-	tell(plan, in, built)
 
 	for _, a := range away {
 		i := slices.IndexFunc(back, func(b mods.Jar) bool { return a.Meta.ID != "" && b.Meta.ID == a.Meta.ID })

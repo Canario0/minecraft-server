@@ -187,7 +187,7 @@ func TestUpdatesNoSpace(t *testing.T) {
 	for _, key := range []string{"update.no_space", "backup.no_space"} {
 		for name, plan := range map[string]bool{"plan": true, "request": false} {
 			b := planning()
-			full := msg(key, "/srv", "9 GB", "1 GB", "2 GB")
+			full := msg(key, "/srv", i18n.Size(9<<30), i18n.Size(1<<30), i18n.Size(2<<30))
 			if plan {
 				base := b.updatePlan
 				b.updatePlan = func() api.ChangePlan {
@@ -202,7 +202,7 @@ func TestUpdatesNoSpace(t *testing.T) {
 			}
 			serve(t, place(t), b)
 			code, _, errOut := call("updates", "apply", "--yes")
-			hint := "You can free 3 GB with: mcsctl backup free --update"
+			hint := "8 GB are missing. Delete backups with mcsctl backup delete, or from the panel"
 			if code != 1 || !strings.HasPrefix(errOut, "Error: there is not enough room") || !strings.HasSuffix(errOut, hint+"\n") {
 				t.Errorf("%s %s: %d %q", key, name, code, errOut)
 			}
@@ -339,12 +339,12 @@ func TestUpgradeNoSpace(t *testing.T) {
 	base := b.upgradePlan
 	b.upgradePlan = func(v string, u bool) api.ChangePlan {
 		p := base(v, u)
-		p.Problems, p.Free = []i18n.Message{msg("update.no_space", "/srv", "9 GB", "1 GB", "2 GB")}, free
+		p.Problems, p.Free = []i18n.Message{msg("update.no_space", "/srv", i18n.Size(9<<30), i18n.Size(1<<30), i18n.Size(2<<30))}, free
 		return p
 	}
 	serve(t, place(t), b)
 	code, _, errOut := call("upgrade", "26.3", "--confirm", "26.3")
-	if hint := "You can free 3 GB with: mcsctl backup free --upgrade 26.3\n"; code != 1 || !strings.HasSuffix(errOut, hint) || len(b.upgrading) != 0 {
+	if hint := "8 GB are missing. Delete backups with mcsctl backup delete, or from the panel\n"; code != 1 || !strings.HasSuffix(errOut, hint) || len(b.upgrading) != 0 {
 		t.Errorf("%d %q", code, errOut)
 	}
 }

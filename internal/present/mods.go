@@ -9,10 +9,10 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// actions are those of internal/mods that a list can have.
+// actions are those of internal/mods that can be asked for.
 var actions = []string{"enable", "disable", "remove", "update"}
 
-// Action says what a pending change does, without the mod.
+// Action says what a change asked for does, without the mod.
 func Action(p *i18n.Printer, action string) string {
 	if !slices.Contains(actions, action) {
 		return action // of a newer service
@@ -20,7 +20,7 @@ func Action(p *i18n.Printer, action string) string {
 	return p.T("cli.mods_action." + action)
 }
 
-// Change says a pending change.
+// Change says a change asked for.
 func Change(p *i18n.Printer, c state.PendingChange) string { return Action(p, c.Action) + " " + c.Name }
 
 // ModsPlanLines say what applying or undoing changes to mods would do, but for the jars that
@@ -48,12 +48,8 @@ func ModsPlanLines(p *i18n.Printer, plan api.ModsPlan) (lines, warnings []string
 	for _, c := range plan.Done {
 		lines = append(lines, p.T("cli.mods_as_asked", Change(p, c)))
 	}
-	stale := "cli.mods_stale"
-	if plan.Undoes != nil {
-		stale = "cli.mods_stale_undo"
-	}
 	for _, s := range plan.Stale {
-		warnings = append(warnings, p.T(stale, Change(p, s.PendingChange), Why(p, s.Why, s.Needs)))
+		warnings = append(warnings, p.T("cli.mods_stale", Change(p, s.PendingChange), Why(p, s.Why, s.Needs)))
 	}
 	if len(plan.Lost) > 0 {
 		warnings = append(warnings, p.T("cli.mods_lost", strings.Join(plan.Lost, ", ")))

@@ -12,9 +12,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// freeUpdate is the option of backup free that makes room for an update.
-const freeUpdate = "--update"
-
 func (a *app) updates() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "updates", Short: a.text.T("cli.updates"), Long: a.text.T("cli.updates_long"), Args: noArgs,
@@ -122,7 +119,7 @@ func (a *app) updatesApply() *cobra.Command {
 			}
 			return a.untilAgreed(!yes, func() error {
 				r.ID = api.NewID()
-				_, err := a.perform(ctx, r.ID, "", freeUpdate, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+				_, err := a.perform(ctx, r.ID, "", ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 					return c.ApplyUpdates(ctx, r, on)
 				})
 				return err
@@ -154,7 +151,7 @@ func (a *app) planUpdate(ctx context.Context, c *api.Client, yes bool) (string, 
 		return "", err
 	}
 	if len(plan.Problems) > 0 {
-		return "", a.refuse(plan.Problems, plan.Free, freeUpdate)
+		return "", a.refuse(plan.Problems, plan.Free)
 	}
 	a.showPlan(plan)
 	a.sayUnsaved(plan.Unsaved)
@@ -200,7 +197,7 @@ func (a *app) upgrade() *cobra.Command {
 			}
 			return a.untilAgreed(confirm == "", func() error {
 				r.ID = api.NewID()
-				_, err := a.perform(ctx, r.ID, "", "--upgrade "+r.Version, ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
+				_, err := a.perform(ctx, r.ID, "", ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 					return c.Upgrade(ctx, r, on)
 				})
 				return err
@@ -248,7 +245,7 @@ func (a *app) planUpgrade(ctx context.Context, c *api.Client, r api.UpgradeReque
 		return plan, err
 	}
 	if len(plan.Problems) > 0 {
-		return plan, a.refuse(plan.Problems, plan.Free, "--upgrade "+r.Version)
+		return plan, a.refuse(plan.Problems, plan.Free)
 	}
 	a.showPlan(plan)
 	if plan.Unstable {

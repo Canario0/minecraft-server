@@ -239,16 +239,9 @@ func (d *daemon) roomDownTo(floor func(total uint64) uint64, key, dir string, si
 	}
 	reserve := backup.Reserve(total)
 	fits := uint64(max(size, 0)) + backup.Margin
-	kept := int64(0)
-	if sameDisk(dir, d.p.ServerDir) {
-		kept = d.keptSize()
-	}
 	if need := fits + reserve; free < fits+floor(total) {
 		low := &lowSpace{key: key, dir: dir, need: need, have: free, reserved: reserve}
 		e := &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{low.Message()}}
-		if kept > 0 {
-			e.Msgs = append(e.Msgs, i18n.Message{Key: "mods.kept_space", Args: []string{i18n.Size(kept)}})
-		}
 		if undo := d.undoSize(); undo > 0 && sameDisk(dir, d.p.ServerDir) {
 			e.Msgs = append(e.Msgs, i18n.Message{Key: "mods.undo_space", Args: []string{i18n.Size(undo)}})
 		}
@@ -418,29 +411,10 @@ func jars(dir string) []string {
 	return all
 }
 
-// backupNow is planBackup for an operation that makes the backup.
-func (d *daemon) backupNow(ctx context.Context) (p backupPlan, err error) {
-	d.roomFirst(func() error { p, err = d.planBackup(ctx); return err })
-	return p, err
-}
-
-// roomFirst calls check, for an operation that is agreed and about to write, and again if it
-// failed only for want of the room that the downloads for the pending changes take: they go
-// first, unless an apply uses them. The caller keeps what the last call found.
-func (d *daemon) roomFirst(check func() error) {
-	if !keptInTheWay(check()) || !d.newsMu.TryLock() {
-		return
-	}
-	d.log.Print("the mods downloaded for the pending changes are removed to make room")
-	d.dropNews()
-	d.newsMu.Unlock()
-	check()
-}
-
 // makeBackup is shared by restore, delete and the schedule. It neither warns the players
 // nor prunes: its caller does.
 func (d *daemon) makeBackup(op *operation, kind backup.Kind, user string, emit func(api.Progress)) (backup.Info, error) {
-	p, err := d.backupNow(op.ctx)
+	p, err := d.planBackup(op.ctx)
 	if err != nil {
 		return backup.Info{}, err
 	}
@@ -651,10 +625,9 @@ func (d *daemon) stream(ctx context.Context, op *operation, f func(emit func(api
 }
 
 func (d *daemon) backUp(op *operation, kind backup.Kind, name, user string, now bool, emit func(api.Progress)) (backup.Info, error) {
-	// Checked before anybody is warned, and again if the warning took time or the downloads
-	// for the pending changes are in the way: they go only once nobody can cancel it.
+	// Checked before anybody is warned, and again if the warning took time.
 	p, err := d.planBackup(op.ctx)
-	if err != nil && !keptInTheWay(err) {
+	if err != nil {
 		return backup.Info{}, err
 	}
 	if d.sup.Snapshot().Phase == supervisor.Running {
@@ -664,8 +637,8 @@ func (d *daemon) backUp(op *operation, kind backup.Kind, name, user string, now 
 	} else if err := d.ops.commit(op); err != nil {
 		return backup.Info{}, err
 	}
-	if err != nil || op.told && !now {
-		p, err = d.backupNow(op.ctx)
+	if op.told && !now {
+		p, err = d.planBackup(op.ctx)
 	}
 	var info backup.Info
 	if err == nil {

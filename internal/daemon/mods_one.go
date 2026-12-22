@@ -53,7 +53,7 @@ func (d *daemon) CheckMod(ctx context.Context, user, file string) (api.ModCheck,
 	}
 	look, in := ins[0], ins[0]
 	in.Wants = []mods.Want{{Action: mods.ActionUpdate, Project: in.Installed[j.SHA512].Project, File: j.File, SHA512: j.SHA512}}
-	in.Downloaded = d.keptMods()
+	in.Downloaded = d.saidBefore()
 	known := knownMods(look)[j.SHA512]
 	check := checkOf(j, known, mods.Build(in))
 	plan := mods.Build(look) // what the look would save, of which only what the check names
