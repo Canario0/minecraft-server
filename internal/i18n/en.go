@@ -1280,7 +1280,6 @@ var en = map[string]string{
 	"cli.mods_failed":           "The last changes to mods failed, %s:",
 	"cli.mods_disable_hint":     "Disable it with: mcsctl mods disable %s",
 	"cli.mods_names":            "say which mods: mcsctl mods %s NAME...",
-	"cli.mods_one_name":         "say one mod: mcsctl mods versions NAME",
 	"cli.mods_no_match":         "no mod is called %s; see them with: mcsctl mods",
 	"cli.mods_many":             "%s can be more than one: %s; use the name of the file",
 	"cli.mods_with":             "with: %s",

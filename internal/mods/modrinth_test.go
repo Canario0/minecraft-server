@@ -561,60 +561,6 @@ func TestDownloadKeepsAFileThatAppears(t *testing.T) {
 	}
 }
 
-func TestProjectVersions(t *testing.T) {
-	v := func(id, kind string, at int, loaders []string, games ...string) modrinthtest.Version {
-		return modrinthtest.Version{ID: id, Project: "P7dR8mSH", Type: kind, Published: day.Add(time.Duration(at) * time.Hour),
-			Games: games, Loaders: loaders, Jar: []byte(id)}
-	}
-	fabric, quilt := []string{"fabric"}, []string{"quilt"}
-	s := modrinthtest.New(t, v("Api00001", "release", 0, fabric, "26.3", "26.2"), v("Api00002", "beta", 1, fabric, "26.4"),
-		v("Api00003", "release", 2, quilt, "26.4"))
-	c := client(s)
-	ctx := context.Background()
-
-	got, err := c.ProjectVersions(ctx, "P7dR8mSH", "fabric")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []string
-	for _, v := range got {
-		ids = append(ids, v.ID)
-	}
-	if !slices.Equal(ids, []string{"Api00002", "Api00001"}) {
-		t.Errorf("versions %q", ids)
-	}
-	if h := s.Hits(); len(h) != 1 || h[0] != `GET /v2/project/P7dR8mSH/version?include_changelog=false&loaders=%5B%22fabric%22%5D` {
-		t.Errorf("hits %q", h)
-	}
-	for _, tt := range [][2]string{{"../x", "fabric"}, {"P7dR8mSH", "vanilla"}} {
-		if got, err := c.ProjectVersions(ctx, tt[0], tt[1]); err != nil || got != nil || len(s.Hits()) != 1 {
-			t.Errorf("%q was asked for: %v, %v", tt, got, err)
-		}
-	}
-
-	// What cannot be read, or is of another project or loader, is left out; only so many are read.
-	project := func(v, _ map[string]any) { v["project_id"] = "P7dR8mSH" }
-	answer := []any{wire("Good0001", project), wire("BadDate1", func(v, f map[string]any) { project(v, f); v["date_published"] = "today" }),
-		wire("Other001", nil), wire("Quilt001", func(v, f map[string]any) { project(v, f); v["loaders"] = list("quilt") })}
-	for range 5000 {
-		answer = append(answer, wire("Late0001", project))
-	}
-	data, err := json.Marshal(answer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Raw(data)
-	got, err = c.ProjectVersions(ctx, "P7dR8mSH", "fabric")
-	if err != nil || len(got) != 4997 || got[0].ID != "Good0001" {
-		t.Errorf("odd answer: %d versions, %v", len(got), err)
-	}
-	s.Raw(nil)
-	s.Fail(503)
-	if _, err := c.ProjectVersions(ctx, "P7dR8mSH", "fabric"); err == nil || errKey(t, err) != "fetch.http_status" {
-		t.Errorf("a failure: %v", err)
-	}
-}
-
 func TestGamesOf(t *testing.T) {
 	v := mods.Version{Games: []string{"1.21.4", "26.3", "24w14a", "1.21.10", "bad\x1b", "1.21.5-rc1"}}
 	if got, want := mods.GamesOf(v), []string{"26.3", "1.21.10", "1.21.4"}; !slices.Equal(got, want) {

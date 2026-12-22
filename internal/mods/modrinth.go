@@ -271,18 +271,6 @@ func (c *Client) ProjectLatest(ctx context.Context, project, loader, game string
 // maxVersions is how many versions of a project are read.
 const maxVersions = 5000
 
-// ProjectVersions are the versions of project for loader, for any game.
-func (c *Client) ProjectVersions(ctx context.Context, project, loader string) ([]Version, error) {
-	loaders := Loaders(loader)
-	if loaders == nil || !validID.MatchString(project) {
-		return nil, nil
-	}
-	versions, err := c.projectVersions(ctx, project, url.Values{"loaders": {jsonList(loaders)}})
-	return slices.DeleteFunc(versions, func(v Version) bool {
-		return !slices.ContainsFunc(v.Loaders, func(l string) bool { return slices.Contains(loaders, l) })
-	}), err
-}
-
 // projectVersions are the whole versions of project that Modrinth gives with query, the
 // first maxVersions of its answer.
 func (c *Client) projectVersions(ctx context.Context, project string, query url.Values) ([]Version, error) {

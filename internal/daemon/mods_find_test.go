@@ -141,7 +141,7 @@ func TestModCardOwn(t *testing.T) {
 func TestModCardNotFound(t *testing.T) {
 	t.Parallel()
 	sodium := modVersion("SoDi0001", "AANobbMI", "Sodium", "1.0", 0, "26.3")
-	sodium.Slug = "sodium"
+	sodium.Slug, sodium.Author = "sodium", "jellysquid"
 	_, r, _ := withUpdates(t, lithium1, sodium)
 	for _, name := range []string{"sodiu", "a/b", "..", "gone.jar"} {
 		card, err := r.ModCard(t.Context(), api.ModQuery{Name: name})
@@ -152,6 +152,9 @@ func TestModCardNotFound(t *testing.T) {
 	}
 	card, err := r.ModCard(t.Context(), api.ModQuery{Name: "sodium"})
 	must(t, err)
+	if card.Author != "jellysquid" {
+		t.Errorf("author %q", card.Author)
+	}
 	if card.Project != "AANobbMI" || card.File != "" || len(card.Versions) != 1 {
 		t.Errorf("by slug: %s", jsonText(card))
 	}

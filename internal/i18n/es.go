@@ -1280,7 +1280,6 @@ var es = map[string]string{
 	"cli.mods_failed":           "Los últimos cambios de mods fallaron, %s:",
 	"cli.mods_disable_hint":     "Desactívalo con: mcsctl mods disable %s",
 	"cli.mods_names":            "di qué mods: mcsctl mods %s NOMBRE...",
-	"cli.mods_one_name":         "di un mod: mcsctl mods versions NOMBRE",
 	"cli.mods_no_match":         "ningún mod se llama %s; míralos con: mcsctl mods",
 	"cli.mods_many":             "%s puede ser más de uno: %s; usa el nombre del fichero",
 	"cli.mods_with":             "con: %s",
