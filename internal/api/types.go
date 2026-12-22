@@ -461,7 +461,7 @@ type ModsPlan struct {
 	Done      []state.ModChange `json:"done,omitempty"`      // they are so already
 	Cut       bool              `json:"cut,omitempty"`       // as Mods.Cut
 	Offline   bool              `json:"offline,omitempty"`   // Modrinth did not answer: it is made with the jars and what the last look found
-	Restart   bool              `json:"restart,omitempty"`   // it moves files, with a restart and a backup
+	Restart   bool              `json:"restart,omitempty"`   // it moves files, with a restart (and a backup unless declined)
 	Players   *Players          `json:"players,omitempty"`
 	Problems  []i18n.Message    `json:"problems,omitempty"` // why it cannot begin with a backup first
 	Free      *FreeOffer        `json:"free,omitempty"`     // old backups whose removal makes room
