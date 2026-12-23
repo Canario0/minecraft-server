@@ -369,6 +369,7 @@ var en = map[string]string{
 	"setup.step.reply":       "Minecraft: %s",
 	"setup.step.recovered":   "Settings written in %s; the server is the one that was there",
 	"setup.step.mod":         "Installing %s %s",
+	"setup.mod_half":         "%s cannot be read whole, and cannot be removed",
 	"setup.mod_unreadable":   "%s cannot be read whole, so it is not installed",
 	"setup.mods_missing":     "Not installed, so the server starts without them: %s",
 	"setup.mods_first_start": "The first start with the chosen mods failed: %s",

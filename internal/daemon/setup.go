@@ -469,11 +469,14 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	defer d.watchAdmin() // whatever happens now, there is a server
 
 	placed, err := d.installMods(op.ctx, l, release.Game, r.Mods, r.Unstable, emit)
-	if err != nil {
+	if err != nil && op.ctx.Err() != nil {
 		return err
 	}
 	if err := d.writeChoices(choices); err != nil {
 		return err
+	}
+	if err != nil { // a half jar stays: never started with
+		return d.failFirstStart(op, err)
 	}
 	step("setup.step.memory", d.memory())
 	step("setup.step.start")

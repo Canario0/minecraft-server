@@ -69,7 +69,7 @@ type setupJar struct {
 
 // installMods places in the folder of l the jars of picks for game, with their required
 // dependencies, and says how many it placed. What it cannot have is named in a warning, and
-// the setup goes on without it.
+// the setup goes on without it; err if ctx ends, or a half jar cannot be removed.
 func (d *daemon) installMods(ctx context.Context, l loader.Loader, game string, picks []api.ModPick, unstable bool, emit func(api.Progress)) (placed int, err error) {
 	if len(picks) == 0 {
 		return 0, nil
@@ -121,6 +121,7 @@ func (d *daemon) installMods(ctx context.Context, l loader.Loader, game string, 
 		if mods.ReadJar(path).Meta.Partial { // what it hides may stop the server, as in a change
 			if err := os.Remove(path); err != nil {
 				d.log.Printf("cannot remove %s: %s", j.name, english(cannotUse(path, err)))
+				return placed, api.Fail(http.StatusConflict, "setup.mod_half", j.name)
 			}
 			warn(emit, i18n.Message{Key: "setup.mod_unreadable", Args: []string{j.name}})
 			continue

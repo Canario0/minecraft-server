@@ -369,6 +369,7 @@ var es = map[string]string{
 	"setup.step.reply":       "Minecraft: %s",
 	"setup.step.recovered":   "Ajustes escritos en %s; el servidor es el que ya había",
 	"setup.step.mod":         "Instalando %s %s",
+	"setup.mod_half":         "%s no se puede leer entero, y no se puede quitar",
 	"setup.mod_unreadable":   "%s no se puede leer entero, así que no se instala",
 	"setup.mods_missing":     "No se instalaron, y el servidor arranca sin ellos: %s",
 	"setup.mods_first_start": "El primer arranque con los mods elegidos falló: %s",

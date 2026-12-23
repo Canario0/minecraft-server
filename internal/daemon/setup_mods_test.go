@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 )
@@ -196,6 +198,45 @@ func TestSetupModsPartial(t *testing.T) {
 		t.Errorf("mods %q", got)
 	}
 	if st := r.status(); st.Phase != "running" {
+		t.Errorf("phase %s", st.Phase)
+	}
+}
+
+// A half jar that cannot be removed is never started with: Minecraft stays stopped, and the
+// reason names it.
+func TestSetupModsPartialStays(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes from a folder it cannot write")
+	}
+	t.Parallel()
+	m := newMachine(t)
+	half := setupMod("HaLf0001", "HaLfProj", "half", "Half")
+	half.Jar = partialJar()
+	m.modrinth(half)
+	dir := filepath.Join(m.p.ServerDir, "mods")
+	var once sync.Once
+	m.o.freeSpace = func(at string) (uint64, uint64, error) { // the room for the mods is asked once the server is there
+		once.Do(func() {
+			must(t, os.MkdirAll(dir, 0o755))
+			must(t, os.WriteFile(filepath.Join(dir, "HaLf0001.jar"), half.Jar, 0o644)) // found in place
+			must(t, os.Chmod(dir, 0o555))
+		})
+		return backup.FreeSpace(at)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	r := m.boot()
+	_, err := r.setup(setupWith("half"))
+	wantKey(t, err, "setup.mods_first_start", "mods.stays_stopped")
+	if args := api.First(err).Args; len(args) != 1 || !strings.Contains(args[0], "Half") {
+		t.Errorf("reason %q", args)
+	}
+	if f := m.state().Get().ModsFailed; f == nil || !f.Down {
+		t.Errorf("failure %s", jsonText(f))
+	}
+	if _, err := os.Stat(filepath.Join(m.p.ServerDir, "mods-at-start.txt")); err == nil {
+		t.Error("it started")
+	}
+	if st := r.status(); st.Phase == "running" {
 		t.Errorf("phase %s", st.Phase)
 	}
 }
