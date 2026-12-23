@@ -182,9 +182,8 @@ func (m *machine) addMods(t *testing.T, game string) {
 	m.ownJar(t, own2, m.jarOf("e2eown", "E2E Own", "2.0.0"))
 	m.mustMcsctlIn(t, "/home/ana", "mods add ./"+own1+" --yes")
 	m.wantMods(t, lib.File, app1.File, own1)
-	if j := m.modList(t)[own1]; !j.Own {
-		t.Errorf("the jar of the owner is listed as %+v", j)
-	}
+	// Own comes from the look for updates that runs after the change has ended.
+	eventually(t, "the jar of the owner is listed as own", time.Minute, func() bool { return m.modList(t)[own1].Own })
 	m.waitRunning(t)
 	out = m.mustMcsctlIn(t, "/home/ana", "mods add ./"+own2+" --yes")
 	t.Log(out)
