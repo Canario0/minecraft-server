@@ -1174,7 +1174,6 @@ var es = map[string]string{
 
 	"mods.vanilla":              "un servidor Vanilla no tiene mods; hace falta uno con Fabric o Paper",
 	"mods.gone":                 "%s ya no está; mira la lista otra vez",
-	"mods.not_found":            "No hay ningún mod o plugin llamado %s en Modrinth",
 	"mods.modrinth_down":        "No se puede hablar con Modrinth ahora; prueba otra vez en un momento",
 	"mods.bad_name":             "%s tiene un nombre que no es texto válido (UTF-8); renombra el fichero y mira la lista otra vez",
 	"mods.need_modrinth":        "sin Modrinth solo se pueden desactivar o borrar mods; estos cambios lo necesitan: %s",
@@ -1186,7 +1185,6 @@ var es = map[string]string{
 	"mods.upload_bad_name":      "%s no puede ser el nombre de un jar: tiene que acabar en .jar, no llevar carpetas y no empezar por . ni por -",
 	"mods.upload_not_jar":       "No es un jar que se pueda leer",
 	"mods.upload_other_loader":  "Es un %s de %s y el servidor es de %s",
-	"mods.upload_other_game":    "Ese jar declara la versión %s del juego; puede que no funcione",
 	"mods.upload_offline":       "No se pudo preguntar a Modrinth, así que el jar se añade como propio; puede que Modrinth lo tenga",
 	"mods.upload_busy":          "ya se están enviando otros jars; inténtalo cuando acaben",
 	"mods.upload_cut":           "el jar no llegó entero; envíalo otra vez",
