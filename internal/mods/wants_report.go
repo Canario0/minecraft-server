@@ -39,7 +39,11 @@ func (w *wanting) finish() Plan {
 		}
 		if updated {
 			f, _ := p.to.Primary()
-			u := Update{Jar: p.File, To: f, Project: p.to.Project, Name: label, FromNumber: p.from.Number, ToNumber: p.to.Number,
+			number := p.to.Number
+			if p.to.ID == "" { // a jar sent up says its own
+				number = p.now.Version
+			}
+			u := Update{Jar: p.File, To: f, Project: p.to.Project, Name: label, FromNumber: p.from.Number, ToNumber: number,
 				Version: p.to.ID, Dependency: p.fresh() && !p.added, Added: p.added, Disabled: !p.on, Older: older(*p.to, p.from)}
 			if !u.Dependency {
 				u.Needs = w.news(p, nil)

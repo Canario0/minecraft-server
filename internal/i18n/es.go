@@ -1316,6 +1316,7 @@ var es = map[string]string{
 	"cli.mods_action.update":    "actualizar",
 	"cli.mods_action.add":       "añadir",
 	"cli.mods_added":            "añadir %s %s",
+	"cli.mods_added_over":       "%s, en lugar de %s",
 	"cli.mods_failed":           "Los últimos cambios de mods fallaron, %s:",
 	"cli.mods_disable_hint":     "Desactívalo con: mcsctl mods disable %s",
 	"cli.mods_names":            "di qué mods: mcsctl mods %s NOMBRE...",

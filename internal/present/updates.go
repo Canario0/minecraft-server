@@ -76,8 +76,10 @@ func modStep(p *i18n.Printer, m state.ModUpdate) string {
 		name = m.File
 	}
 	switch {
+	case m.Added && m.File != "": // a jar sent up in the place of another
+		return p.T("cli.mods_added_over", strings.TrimSpace(p.T("cli.mods_added", name, m.To)), m.File)
 	case m.Added:
-		return p.T("cli.mods_added", name, m.To)
+		return strings.TrimSpace(p.T("cli.mods_added", name, m.To))
 	case m.Dependency:
 		return p.T("cli.update_dependency", name)
 	case m.Reenable:

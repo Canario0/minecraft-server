@@ -149,6 +149,24 @@ func TestModsPlanLinesDowngrade(t *testing.T) {
 	}
 }
 
+// A jar sent up says its version, and the jar it replaces.
+func TestModLineOfAnUpload(t *testing.T) {
+	for _, tt := range []struct {
+		lang, file, to, want string
+	}{
+		{"es", "foo-1.0.0.jar", "2.0.0", "añadir Foo 2.0.0, en lugar de foo-1.0.0.jar"},
+		{"en", "foo-1.0.0.jar", "2.0.0", "add Foo 2.0.0, instead of foo-1.0.0.jar"},
+		{"es", "", "2.0.0", "añadir Foo 2.0.0"},
+		{"en", "", "", "add Foo"},
+		{"es", "foo-1.0.0.jar", "", "añadir Foo, en lugar de foo-1.0.0.jar"},
+	} {
+		m := state.ModUpdate{File: tt.file, Name: "Foo", To: tt.to, Added: true}
+		if got := ModLine(i18n.New(tt.lang), m); got != tt.want {
+			t.Errorf("%s %q %q: %q", tt.lang, tt.file, tt.to, got)
+		}
+	}
+}
+
 // An add of a mod that is there, disabled, says so.
 func TestWhyAlreadyOff(t *testing.T) {
 	for lang, want := range map[string]string{"en": "it is there already, disabled", "es": "ya está, desactivado"} {

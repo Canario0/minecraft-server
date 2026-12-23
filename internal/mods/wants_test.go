@@ -909,12 +909,12 @@ func TestUpdateToChosenOlder(t *testing.T) {
 }
 
 func TestAddUploadReplacesSameID(t *testing.T) {
-	up := mods.Jar{File: "foo-2.jar", SHA512: "sha-up", Size: 10, Meta: with(meta("foo"), func(m *mods.Meta) { m.Name = "Foo Mod" })}
+	up := mods.Jar{File: "foo-2.jar", SHA512: "sha-up", Size: 10, Meta: with(meta("foo"), func(m *mods.Meta) { m.Name, m.Version = "Foo Mod", "2.0.0" })}
 	to := mods.File{Name: "foo-2.jar", SHA512: "sha-up", Size: 10, Primary: true}
 	f := newFolder().own("foo-1.jar", meta("foo")).uploads(up)
-	check(t, f.plan(addUpload(up)), mods.Plan{Updates: []mods.Update{{Jar: "foo-1.jar", To: to, Name: "Foo Mod", Added: true}}})
+	check(t, f.plan(addUpload(up)), mods.Plan{Updates: []mods.Update{{Jar: "foo-1.jar", To: to, Name: "Foo Mod", ToNumber: "2.0.0", Added: true}}})
 
-	check(t, newFolder().uploads(up).plan(addUpload(up)), mods.Plan{Updates: []mods.Update{{To: to, Name: "Foo Mod", Added: true}}})
+	check(t, newFolder().uploads(up).plan(addUpload(up)), mods.Plan{Updates: []mods.Update{{To: to, Name: "Foo Mod", ToNumber: "2.0.0", Added: true}}})
 	there := newFolder().own("foo-2.jar", up.Meta)
 	there.in.Jars[0].SHA512 = up.SHA512
 	check(t, there.uploads(up).plan(addUpload(up)), mods.Plan{Done: []mods.Want{addUpload(up)}})
@@ -966,7 +966,7 @@ func TestAddUploadAndModrinthOfOneID(t *testing.T) {
 	foo := downloadable(ver("pfoo", "foo1", day1, game))
 	f := newFolder().uploads(up).picks(foo)
 	f.in.Downloaded[foo.Files[0].SHA512] = meta("foo")
-	added := mods.Update{To: mods.File{Name: up.File, SHA512: up.SHA512, Primary: true}, Name: "Foo Mod", Added: true}
+	added := mods.Update{To: mods.File{Name: up.File, SHA512: up.SHA512, Primary: true}, Name: "Foo Mod", ToNumber: "1.0.0", Added: true}
 	check(t, f.plan(addOf(foo), addUpload(up)), mods.Plan{Updates: []mods.Update{added}, Stale: []mods.Want{stale(addOf(foo), mods.Changed, "Foo Mod")}})
 }
 
@@ -1019,7 +1019,7 @@ func TestAddAgainstOtherChanges(t *testing.T) {
 		d1 := onModrinth("d")
 		f := newFolder().known("d.jar", meta("d"), d1).uploads(up("d")).picks(d1)
 		w := mods.Want{Action: mods.ActionUpdate, Project: "pd", File: "d.jar", SHA512: "sha-d.jar", Version: "d1"}
-		replaced := mods.Update{Jar: "d.jar", To: mods.File{Name: "d-2.jar", SHA512: "sha-up", Primary: true}, Name: "D", FromNumber: d1.Number, Added: true}
+		replaced := mods.Update{Jar: "d.jar", To: mods.File{Name: "d-2.jar", SHA512: "sha-up", Primary: true}, Name: "D", FromNumber: d1.Number, ToNumber: "1.0.0", Added: true}
 		check(t, f.plan(w, addUpload(up("d"))), mods.Plan{Updates: []mods.Update{replaced}, Stale: []mods.Want{stale(w, mods.Changed, "")}})
 	})
 	t.Run("an add of the version that another change moves from", func(t *testing.T) {
