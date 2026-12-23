@@ -166,16 +166,31 @@ func ownersOff(list []string, job changeJob) []string {
 	return byChange(list, p)
 }
 
-// ownSent is known with the jars that applied sends up, which are the owner's until a look
-// for updates says otherwise.
-func ownSent(known map[string]state.KnownMod, applied []state.ModChange) map[string]state.KnownMod {
-	for _, c := range applied {
-		if _, ok := known[c.SHA512]; !ok && c.Action == string(mods.ActionAdd) && c.Project == "" && c.SHA512 != "" {
-			known = maps.Clone(known)
-			if known == nil {
-				known = map[string]state.KnownMod{}
-			}
-			known[c.SHA512] = state.KnownMod{}
+// ownAdded are the SHA-512s of the jars sent that updates put in place and that Modrinth
+// said it does not know.
+func (d *daemon) ownAdded(updates []mods.Update) (own []string) {
+	d.uploadMu.Lock()
+	defer d.uploadMu.Unlock()
+	for _, u := range updates {
+		if u.Added && u.Project == "" && d.unknownUploads[u.To.SHA512] {
+			own = append(own, u.To.SHA512)
+		}
+	}
+	return own
+}
+
+// withOwn is known with the jars own as the owner's, until a look for updates says otherwise.
+func withOwn(known map[string]state.KnownMod, own []string) map[string]state.KnownMod {
+	if len(own) == 0 {
+		return known
+	}
+	known = maps.Clone(known)
+	if known == nil {
+		known = map[string]state.KnownMod{}
+	}
+	for _, sha := range own {
+		if _, ok := known[sha]; !ok {
+			known[sha] = state.KnownMod{}
 		}
 	}
 	return known

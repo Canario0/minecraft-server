@@ -148,6 +148,7 @@ type Change struct {
 	Moves   []Move      `json:"moves,omitempty"`   // all, noted before the first
 	Applied []ModChange `json:"applied,omitempty"` // those that it carries out
 	Ran     bool        `json:"ran,omitempty"`     // Minecraft ran before
+	Own     []string    `json:"own,omitempty"`     // SHA-512s of the jars sent that Modrinth does not know
 }
 
 // NoteFailed remembers that the combination c failed, as the newest.

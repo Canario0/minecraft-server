@@ -80,8 +80,12 @@ func (d *daemon) UploadMod(ctx context.Context, user, name string, body io.Reade
 	}
 	up.Replaces = replaced(jars, j)
 	known, err := d.o.modrinth.Identify(ctx, []string{j.SHA512})
-	if v, ok := known[j.SHA512]; ok && fromModrinth(v, m, j.SHA512) {
+	v, ok := known[j.SHA512]
+	switch {
+	case ok && fromModrinth(v, m, j.SHA512):
 		up.Project, up.Version, up.Own = v.Project, v.ID, false
+	case !ok && err == nil:
+		d.unknownUpload(j.SHA512)
 	}
 	up.Offline = err != nil
 	d.log.Printf("%s sent %s as %s", user, up.Name, up.File)
@@ -288,10 +292,21 @@ func isUpload(name string) bool {
 
 // removeUpload removes name from the zone, with uploadMu held.
 func (d *daemon) removeUpload(name string) {
+	delete(d.unknownUploads, strings.TrimSuffix(name, ".jar"))
 	path := filepath.Join(d.uploads(), name)
 	if err := os.RemoveAll(path); err != nil {
 		d.log.Printf("cannot remove a jar that was sent: %s", english(cannotUse(path, err)))
 	}
+}
+
+// unknownUpload notes that Modrinth does not know the jar sent with the hash sha.
+func (d *daemon) unknownUpload(sha string) {
+	d.uploadMu.Lock()
+	defer d.uploadMu.Unlock()
+	if d.unknownUploads == nil {
+		d.unknownUploads = map[string]bool{}
+	}
+	d.unknownUploads[sha] = true
 }
 
 // dropUpload removes the jar sent with the hash sha.

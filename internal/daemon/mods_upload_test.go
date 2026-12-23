@@ -100,19 +100,27 @@ func TestUploadOwnJar(t *testing.T) {
 	}
 }
 
-// A jar sent up is listed as the owner's once it is in place, before any look for updates.
+// A jar sent up that Modrinth said it does not know is listed as the owner's once it is in
+// place, before any look for updates; one sent while Modrinth could not be asked is not.
 func TestUploadOwnAtOnce(t *testing.T) {
 	t.Parallel()
-	_, r, _ := withUpdates(t, lithium1, easyauth1)
+	_, r, s := withUpdates(t, lithium1, easyauth1)
 	up := r.upload("mine-1.jar", modrinthtest.FabricJar("mine", "1"))
+	s.Fail(http.StatusServiceUnavailable)
+	down := r.upload("down-1.jar", modrinthtest.FabricJar("down", "1"))
+	s.Fail(0)
 	r.d.checkMu.Lock() // the look after the change does not run
 	defer r.d.checkMu.Unlock()
-	r.asked = []state.ModChange{ownAdd(up)}
+	r.asked = []state.ModChange{ownAdd(up), ownAdd(down)}
 	_, err := r.applyMods(api.ApplyModsRequest{})
 	must(t, err)
 	got, err := r.Mods(t.Context())
 	must(t, err)
-	if i := slices.IndexFunc(got.Installed, func(j api.Mod) bool { return j.File == "mine-1.jar" }); i < 0 || !got.Installed[i].Own {
+	own := func(file string) bool {
+		i := slices.IndexFunc(got.Installed, func(j api.Mod) bool { return j.File == file })
+		return i >= 0 && got.Installed[i].Own
+	}
+	if !own("mine-1.jar") || own("down-1.jar") {
 		t.Errorf("%s", jsonText(got.Installed))
 	}
 	if i := slices.IndexFunc(got.Installed, func(j api.Mod) bool { return j.File == "lithium.jar" }); i < 0 || got.Installed[i].Own {

@@ -466,6 +466,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if job.kind == opMods {
 		moves = d.marked(d.moves(job, work))
 		c.Moves, c.Applied, c.Ran = moves, job.applied, running
+		c.Own = d.ownAdded(job.mods.Updates)
 		c.ByChange = ownersOff(st.Updates.ByChange, job)
 	} else {
 		job.mods = d.present(job.addons, job.mods)
@@ -553,7 +554,7 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		}
 		s.Change.Phase = c.Phase // the rest as it is now: c may be from before something else was noted
 		s.Updates.ByChange = slices.Clone(s.Change.ByChange)
-		s.Updates.Known = ownSent(s.Updates.Known, s.Change.Applied)
+		s.Updates.Known = withOwn(s.Updates.Known, s.Change.Own)
 		s.ModsFailed = nil
 		s.Record(e)
 		if op != nil {
