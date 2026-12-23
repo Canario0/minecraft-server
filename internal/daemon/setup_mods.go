@@ -118,7 +118,7 @@ func (d *daemon) installMods(ctx context.Context, l loader.Loader, game string, 
 			missing = append(missing, j.name)
 			continue
 		}
-		if mods.ReadJar(path).Meta.Partial { // what it hides may stop the server, as in a change
+		if read := mods.ReadJar(path); !read.Readable() || read.Meta.Partial { // what it hides may stop the server, as in a change
 			if err := os.Remove(path); err != nil {
 				d.log.Printf("cannot remove %s: %s", j.name, english(cannotUse(path, err)))
 				return placed, api.Fail(http.StatusConflict, "setup.mod_half", j.name)

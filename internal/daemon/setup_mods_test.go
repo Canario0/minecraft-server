@@ -180,25 +180,31 @@ func TestSetupModsNoVersion(t *testing.T) {
 	}
 }
 
-// A jar that cannot be read whole is not installed, as in a change to mods, and the rest is.
+// A jar that cannot be read whole, or at all, is not installed, as in a change to mods, and
+// the rest is.
 func TestSetupModsPartial(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
-	huge := setupLithium
-	huge.Jar = partialJar()
-	m.modrinth(huge, setupFabricAPI)
-	r := m.boot()
-	got, err := r.setup(setupWith("lithium"))
-	must(t, err)
-	i := slices.IndexFunc(got, func(p api.Progress) bool { return p.Warning.Key == "setup.mod_unreadable" })
-	if i < 0 || !slices.Equal(got[i].Warning.Args, []string{"Lithium"}) {
-		t.Errorf("progress %s", jsonText(got))
-	}
-	if got := m.mods(); !slices.Equal(got, []string{"FaPi0001.jar"}) {
-		t.Errorf("mods %q", got)
-	}
-	if st := r.status(); st.Phase != "running" {
-		t.Errorf("phase %s", st.Phase)
+	for name, jar := range map[string][]byte{"half": partialJar(), "unreadable": []byte("not a jar")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			bad := setupLithium
+			bad.Jar = jar
+			m.modrinth(bad, setupFabricAPI)
+			r := m.boot()
+			got, err := r.setup(setupWith("lithium"))
+			must(t, err)
+			i := slices.IndexFunc(got, func(p api.Progress) bool { return p.Warning.Key == "setup.mod_unreadable" })
+			if i < 0 || !slices.Equal(got[i].Warning.Args, []string{"Lithium"}) {
+				t.Errorf("progress %s", jsonText(got))
+			}
+			if got := m.mods(); !slices.Equal(got, []string{"FaPi0001.jar"}) {
+				t.Errorf("mods %q", got)
+			}
+			if st := r.status(); st.Phase != "running" {
+				t.Errorf("phase %s", st.Phase)
+			}
+		})
 	}
 }
 
