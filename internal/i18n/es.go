@@ -1424,7 +1424,7 @@ var es = map[string]string{
 	"tui.mods.card_add":       "Añadir",
 	"tui.mods.card_change":    "Cambiar a esta versión",
 	"tui.mods.no_stable":      "No hay versión estable para %s",
-	"tui.mods.only_betas":     "Solo hay betas para %s; para verlas, marca «%s».",
+	"tui.mods.only_betas":     "Solo hay betas para %s; para verlas, marca «%s»",
 	"tui.mods.no_version":     "No hay ninguna versión para %s",
 	"tui.mods.with":           "con %s",
 	"tui.mods.there":          "Ya está en el servidor",

@@ -395,7 +395,8 @@ func TestCardNoStable(t *testing.T) {
 	r.openSearch()
 	r.searchFor("sodium")
 	r.openCard()
-	r.shows("Solo hay betas para Fabric 26.3; para verlas, marca «También beta».")
+	r.shows("Solo hay betas para Fabric 26.3; para verlas, marca «También beta»")
+	r.hides("«También beta».") // as no_stable and no_version, with no period
 	if got := r.buttons(); !slices.Equal(got, []string{"Volver"}) {
 		t.Errorf("buttons %q", got)
 	}
