@@ -178,11 +178,14 @@ func (d *modCard) sheet(m *model) sheet {
 	shown := d.shown()
 	if len(shown) == 0 {
 		server := present.Server(api.Status{Loader: cmp.Or(d.q.Loader, m.st.Loader), GameVersion: cmp.Or(d.q.Game, m.st.GameVersion)})
-		key := "tui.mods.no_stable"
-		if d.beta {
-			key = "tui.mods.no_version"
+		text := m.p.T("tui.mods.no_stable", server)
+		switch {
+		case d.beta:
+			text = m.p.T("tui.mods.no_version", server)
+		case len(d.card.Versions) > 0:
+			text = m.p.T("tui.mods.only_betas", server, m.p.T("tui.mods.also_beta"))
 		}
-		s.under = append(s.under, para{text: m.p.T(key, server)}, para{})
+		s.under = append(s.under, para{text: text}, para{})
 		return s
 	}
 	label := m.p.T("tui.mods.card_add")

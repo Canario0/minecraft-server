@@ -383,7 +383,7 @@ func TestCardError(t *testing.T) {
 	r.shows("Sodium")
 }
 
-// With only betas, the card says there is no stable version, and has nothing to add until
+// With only betas, the card says to mark the beta selector, and has nothing to add until
 // the betas are shown.
 func TestCardNoStable(t *testing.T) {
 	t.Parallel()
@@ -395,7 +395,7 @@ func TestCardNoStable(t *testing.T) {
 	r.openSearch()
 	r.searchFor("sodium")
 	r.openCard()
-	r.shows("No hay versión estable para Fabric 26.3")
+	r.shows("Solo hay betas para Fabric 26.3; para verlas, marca «También beta».")
 	if got := r.buttons(); !slices.Equal(got, []string{"Volver"}) {
 		t.Errorf("buttons %q", got)
 	}

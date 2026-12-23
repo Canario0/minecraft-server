@@ -212,6 +212,19 @@ func TestModsAddBetaNeedsUnstable(t *testing.T) {
 	}
 }
 
+func TestModsAddOnlyBetas(t *testing.T) {
+	b := finding("")
+	b.cards = func(api.ModQuery) api.ModCard {
+		card := lithiumCard("")
+		card.Versions = card.Versions[:1]
+		return card
+	}
+	serve(t, place(t), b)
+	if code, _, errOut := call("mods", "add", "lithium", "--yes"); code != 1 || len(b.planned) != 0 || !strings.Contains(errOut, "Lithium has only betas for this game: add --unstable") {
+		t.Errorf("%d %q", code, errOut)
+	}
+}
+
 func TestModsAddInstalled(t *testing.T) {
 	b := finding("lithium.jar")
 	serve(t, place(t), b)

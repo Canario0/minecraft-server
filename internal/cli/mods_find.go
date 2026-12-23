@@ -337,6 +337,8 @@ func chooseVersion(card api.ModCard, want string, unstable bool) (api.ModVersion
 		return card.Versions[slices.IndexFunc(card.Versions, func(v api.ModVersion) bool { return v.ID == chosen.ID })], nil
 	}
 	switch _, beta := mods.Choose(all, want, true); {
+	case want == "" && beta:
+		return api.ModVersion{}, &i18n.Message{Key: "cli.mods_only_betas", Args: []string{card.Title}}
 	case want == "":
 		return api.ModVersion{}, &i18n.Message{Key: "cli.mods_no_version_any", Args: []string{card.Title}}
 	case beta:
