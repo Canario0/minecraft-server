@@ -175,6 +175,7 @@ func (m *machine) addMods(t *testing.T, game string) {
 	}
 	m.wantMods(t, lib.File, app1.File)
 	m.waitRunning(t)
+	m.wantLoaded(t, "e2eapp", "E2EApp", app1.Number)
 
 	own1, own2 := "e2e-own-1.0.0.jar", "e2e-own-2.0.0.jar"
 	m.ownJar(t, own1, m.jarOf("e2eown", "E2E Own", "1.0.0"))
@@ -240,11 +241,9 @@ func setupMods(t *testing.T, image, loader, game string, bin binaries) {
 	}
 	m.wantMods(t, lib.File, app.File)
 	m.waitRunning(t)
-	// Java has run once, since the setup: the jars are older than it.
-	if out := m.must(t, fmt.Sprintf(`started=$(date -d "$(ps -o lstart= -p %d)" +%%s)
-		cd %s && for f in %s %s; do [ "$(stat -c %%Y "$f")" -le "$started" ] || echo "$f"; done`,
-		m.javaPID(t), m.modDir(), lib.File, app.File)); out != "" {
-		t.Errorf("placed after the first start:\n%s", out)
+	// Minecraft rolls latest.log when it starts again: with no rolled log, it is that of the first start.
+	if rolled := m.must(t, "ls "+server+"/logs | grep '\\.gz$' || true"); rolled != "" {
+		t.Errorf("Minecraft started more than once:\n%s", rolled)
 	}
 	m.wantLoaded(t, "e2eapp", "E2EApp", app.Number)
 
