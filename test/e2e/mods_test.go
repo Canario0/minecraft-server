@@ -188,7 +188,7 @@ func (m *machine) addMods(t *testing.T, game string) {
 	m.waitRunning(t)
 	out = m.mustMcsctlIn(t, "/home/ana", "mods add ./"+own2+" --yes")
 	t.Log(out)
-	if replaces := en.T("cli.mods_up_replaces", m.nameOf("E2E Own"), own1); !strings.Contains(out, replaces) {
+	if replaces := en.T("cli.mods_added_over", en.T("cli.mods_added", m.nameOf("E2E Own"), "2.0.0"), own1); !strings.Contains(out, replaces) {
 		t.Errorf("mods add does not say %q", replaces)
 	}
 	m.wantMods(t, lib.File, app1.File, own2)

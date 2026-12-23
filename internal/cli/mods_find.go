@@ -265,9 +265,6 @@ func (a *app) upload(ctx context.Context, c *api.Client, path string) (*state.Mo
 	if up.OtherGame != "" {
 		a.line("! " + a.text.T("cli.mods_up_other_game", name, up.OtherGame))
 	}
-	if up.Replaces != "" {
-		a.line(a.text.T("cli.mods_up_replaces", name, up.Replaces))
-	}
 	if up.Offline {
 		a.line("! " + a.text.T("mods.upload_offline"))
 	}

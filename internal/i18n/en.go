@@ -1364,7 +1364,6 @@ var en = map[string]string{
 	"cli.mods_no_version_any":   "%s has no version for this game",
 	"cli.mods_only_betas":       "%s has only betas for this game: add --unstable",
 	"cli.mods_up_other_game":    "%s says it is for %s, not for this game",
-	"cli.mods_up_replaces":      "%s replaces %s",
 	"cli.mods_plan":             "What it does:",
 	"cli.mods_turned_on":        "enabled: %s",
 	"cli.mods_turned_on_for":    "enabled: %s, which %s needs",

@@ -287,10 +287,13 @@ func TestModsAddFileAndNames(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	plan := strings.Index(out, "What it does")
-	for _, say := range []string{"says it is for >=1.20 <1.21", "replaces x-0.jar", "Modrinth could not be asked"} {
+	for _, say := range []string{"says it is for >=1.20 <1.21", "Modrinth could not be asked"} {
 		if i := strings.Index(out, say); i < 0 || i > plan {
 			t.Errorf("%q not said before the plan: %q", say, out)
 		}
+	}
+	if strings.Contains(out, "replaces x-0.jar") { // the plan says it
+		t.Errorf("said twice: %q", out)
 	}
 	if len(b.modsApplying) != 1 {
 		t.Errorf("one restart: %+v", b.modsApplying)
