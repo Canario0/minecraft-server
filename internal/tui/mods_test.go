@@ -17,6 +17,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -1204,12 +1205,14 @@ func TestMenuChangeVersion(t *testing.T) {
 	t.Parallel()
 	for lang, label := range map[string]string{"en": "Change version…", "es": "Cambiar versión…"} {
 		s := modsService()
-		s.catalogOf().cards["lithium-0.21.2.jar"] = lithium()
+		card := lithium()
+		card.Downloads = 5_000_000
+		s.catalogOf().cards["lithium-0.21.2.jar"] = card
 		r := inMods(t, s, lang, 80, 24)
 		r.keys("enter")
 		r.press(label)
 		r.until("the card", func() bool { d, ok := r.m.popup.dialog.(*modCard); return ok && !d.asking })
-		r.shows("0.21.3", "0.21.2")
+		r.shows("0.21.3", "0.21.2", "CaffeineMC", r.m.p.T("cli.mods_downloads", present.Downloads(r.m.p, card.Downloads)))
 		r.fits(80, 24)
 		r.press(r.m.p.T("tui.mods.card_change"))
 		want := []state.ModChange{{Action: "update", Project: "gvQqBUqZ", File: "lithium-0.21.2.jar", SHA512: "aa11", Name: "Lithium", Version: "l3"}}
@@ -1230,6 +1233,9 @@ func TestMenuChangeVersionOwn(t *testing.T) {
 	r.press("Cambiar versión…")
 	r.until("the card", func() bool { d, ok := r.m.popup.dialog.(*modCard); return ok && !d.asking })
 	r.shows("no está en Modrinth", "26.3")
+	if r.says(r.m.p.T("cli.mods_downloads", "0")) {
+		t.Errorf("downloads of an own jar\n%s", r.text())
+	}
 	if got := r.buttons(); !slices.Equal(got, []string{"Cerrar"}) {
 		t.Errorf("buttons %q", got)
 	}

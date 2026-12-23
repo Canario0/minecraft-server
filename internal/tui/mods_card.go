@@ -136,11 +136,16 @@ func (d *modCard) sheet(m *model) sheet {
 	if width(title) > cardTitle {
 		s.text = append(s.text, para{text: title})
 	}
-	facts := []string{m.p.T("cli.mods_downloads", present.Downloads(m.p, hit.Downloads))}
-	if author := clean(hit.Author, mods.MaxTitle); author != "" {
-		facts = append([]string{m.p.T("cli.mods_by", author)}, facts...)
+	var facts []string // what is not known is not shown: a card opened from its jar has no hit
+	if author := clean(cmp.Or(c.Author, hit.Author), mods.MaxTitle); author != "" {
+		facts = append(facts, m.p.T("cli.mods_by", author))
 	}
-	s.text = append(s.text, para{text: strings.Join(facts, " · "), style: dim, short: true})
+	if n := max(c.Downloads, hit.Downloads); n > 0 {
+		facts = append(facts, m.p.T("cli.mods_downloads", present.Downloads(m.p, n)))
+	}
+	if len(facts) > 0 {
+		s.text = append(s.text, para{text: strings.Join(facts, " · "), style: dim, short: true})
+	}
 	if about := cmp.Or(c.Description, clean(hit.Description, aboutMost)); about != "" {
 		s.text = append(s.text, para{text: about, short: true})
 	}
