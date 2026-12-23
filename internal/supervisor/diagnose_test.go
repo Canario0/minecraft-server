@@ -81,6 +81,21 @@ Dependencias no satisfechas:
 			"Caused by: java.lang.UnsupportedClassVersionError: foo/Foo has been compiled by a more recent version of the Java Runtime (class file version 73.0)",
 			"supervisor.java_class", []string{"foo/Foo"}},
 
+		{"a fatal error", "[22:27:29] [main/FATAL]: x\njava.lang.UnsupportedClassVersionError: foo/Foo", "supervisor.java_class", []string{"foo/Foo"}},
+		{"three mods", "[22:27:27] [main/ERROR]: Incompatible mods found!\nMore details:\n\t - a\n\t - b\n\t - c", "supervisor.mods", []string{"a; b; c"}},
+		{"the first cause stays", starting + bind + "[22:27:35] [main/ERROR]: Incompatible mods found!\n" +
+			"[22:27:35] [main/ERROR]: x\njava.lang.UnsupportedClassVersionError: foo/Foo", "supervisor.port_in_use", []string{"25566"}},
+		{"the first exception stays", starting + bind + "[22:27:34] [Server thread/WARN]: The exception was: first\n" +
+			"[22:27:34] [Server thread/WARN]: The exception was: second", "supervisor.cannot_listen", []string{"first"}},
+		{"another line after the port", starting + bind + "[22:27:34] [Server thread/INFO]: hello", "supervisor.port_in_use", []string{"25566"}},
+		{"another thread with an address", starting + "[22:27:34] [main/INFO]: Starting Minecraft server on *:1\n" + bind,
+			"supervisor.port_in_use", []string{"25566"}},
+
+		{"port text of another thread", starting + "[22:27:34] [main/WARN]: **** FAILED TO BIND TO PORT!", "", nil},
+		{"port text as information", starting + "[22:27:34] [Server thread/INFO]: **** FAILED TO BIND TO PORT!", "", nil},
+		{"eula text of the server", "[22:27:26] [Server thread/INFO]: You need to agree to the EULA in order to run the server.", "", nil},
+		{"mods text of the server", "[22:27:27] [Server thread/ERROR]: Incompatible mods found!", "", nil},
+		{"mods text as a warning", "[22:27:27] [main/WARN]: Incompatible mods found!", "", nil},
 		{"mod crash", "[22:27:29] [main/ERROR]: Failed to start the minecraft server\njava.lang.RuntimeException: x", "", nil},
 		{"chat about the port", starting + "[22:27:34] [Server thread/INFO]: <Bob> **** FAILED TO BIND TO PORT!", "", nil},
 		{"port text without a prefix", "**** FAILED TO BIND TO PORT!", "", nil},
@@ -102,7 +117,7 @@ Dependencias no satisfechas:
 				if len(text) > 2000 {
 					t.Errorf("%s: %d bytes of reason", lang, len(text))
 				}
-				if strings.Contains(text, "%!") || strings.ContainsRune(text, '�') || strings.Contains(text, "supervisor.") {
+				if strings.Contains(text, "%!") || strings.Contains(text, "(+0)") || strings.ContainsRune(text, '�') || strings.Contains(text, "supervisor.") {
 					t.Errorf("%s: %q", lang, text)
 				}
 				for _, m := range tt.mentions {
@@ -130,6 +145,7 @@ func TestCrashLine(t *testing.T) {
 		{saved + "/s/" + long, true, "CLIPPED"},
 		{saved + "/s/", true, ""},
 		{saved + "/s/..", true, ""},
+		{saved + "/s/.", true, ""},
 		{saved, true, ""},
 		{"[22:33:22] [Server Watchdog/ERROR]: This crash report has been saved to: /s/crash-1.txt", true, "crash-1.txt"},
 		{"[22:33:22] [Server thread/ERROR]: We were unable to save this crash report to disk.", true, ""},

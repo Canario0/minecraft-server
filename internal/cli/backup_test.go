@@ -228,6 +228,20 @@ func TestBackupListWithoutBackups(t *testing.T) {
 	}
 }
 
+// What is not an ID is refused here: the service is not asked anything about it.
+func TestABadIDNeverLeaves(t *testing.T) {
+	b := restorable("")
+	serve(t, place(t), b)
+	for _, command := range []string{"restore", "delete"} {
+		for _, id := range []string{"", ".", "../x", backupID(1) + "/..", " " + backupID(1)} {
+			code, _, errOut := typing("y\n", "backup", command, id)
+			if code != 1 || b.calls != nil || b.restores != nil || !strings.Contains(errOut, "is not the ID of a backup") {
+				t.Errorf("%s %q: %d %q %v", command, id, code, errOut, b.calls)
+			}
+		}
+	}
+}
+
 func TestKeepAndDelete(t *testing.T) {
 	id := backupID(7)
 	b := &fakeBackend{kept: backup.Info{ID: id, Created: madeAt, Permanent: true}}

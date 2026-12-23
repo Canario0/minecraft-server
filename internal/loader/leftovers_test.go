@@ -125,6 +125,7 @@ func TestInterruptedInstallWithSomethingElse(t *testing.T) {
 	f := newFake(t)
 	for name, change := range map[string]func(dir string){
 		"a world":           func(dir string) { put(t, filepath.Join(dir, "world", "level.dat"), "WORLD") },
+		"an empty folder":   func(dir string) { os.Mkdir(filepath.Join(dir, "mine"), 0o755) },
 		"a file beside":     func(dir string) { put(t, filepath.Join(dir, ".fabric", "server", "mine"), "MINE") },
 		"another eula":      func(dir string) { put(t, filepath.Join(dir, "eula.txt"), "eula=false\n") },
 		"another launcher":  func(dir string) { replace(t, filepath.Join(dir, "fabric-server-launch.jar"), "OTHER") },
@@ -136,6 +137,18 @@ func TestInterruptedInstallWithSomethingElse(t *testing.T) {
 			stage := filepath.Join(dir, ".mcsctl")
 			os.Rename(stage, stage+".real")
 			os.Symlink(".mcsctl.real", stage)
+		},
+		"a link in the stage": func(dir string) {
+			staged := filepath.Join(dir, ".mcsctl", "stage", "fabric-server-launch.jar")
+			os.Remove(staged)
+			os.Symlink("../../fabric-server-launch.jar", staged)
+		},
+		"a link to what is staged": func(dir string) {
+			placed := filepath.Join(dir, "fabric-server-launch.jar")
+			data, _ := os.ReadFile(placed)
+			os.WriteFile(filepath.Join(dir, ".mcsctl", "stage", "fabric-server-launch.jar"), data, 0o644)
+			os.Remove(placed)
+			os.Symlink(".mcsctl/stage/fabric-server-launch.jar", placed)
 		},
 		"a manifest that is not the staged one": func(dir string) {
 			put(t, filepath.Join(dir, "mcsctl.json"), "{}")

@@ -28,6 +28,14 @@ func TestConsoleLines(t *testing.T) {
 	}
 }
 
+func TestConsoleEndsInALongLine(t *testing.T) {
+	var got []string
+	newConsole(strings.NewReader(strings.Repeat("x", 2*maxLine+1))).read(func(l string) { got = append(got, l) })
+	if len(got) != 1 || len(got[0]) != maxLine {
+		t.Errorf("%d lines", len(got))
+	}
+}
+
 // A handoff interrupts the reader with a deadline and needs the half line.
 func TestConsoleInterrupted(t *testing.T) {
 	r, w, err := os.Pipe()
