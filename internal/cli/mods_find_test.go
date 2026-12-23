@@ -276,7 +276,7 @@ func TestModsAddFileAndNames(t *testing.T) {
 	dir := t.TempDir()
 	jar := filepath.Join(dir, "x.jar")
 	must(t, os.WriteFile(jar, []byte("jar"), 0o600))
-	b.uploads = map[string]api.ModUpload{"x.jar": {File: "x-1.jar", SHA512: "abc", Name: "X", OtherGame: ">=1.20 <1.21", Replaces: "x-0.jar", Offline: true}}
+	b.uploads = map[string]api.ModUpload{"x.jar": {File: "x-1.jar", SHA512: "abc", Name: "X", OtherGame: ">=1.20 <1.21", Offline: true}}
 	serve(t, place(t), b)
 	code, out, errOut := call("mods", "add", jar, "lithium", "--yes")
 	if code != 0 || !slices.Equal(b.uploaded, []string{"x.jar"}) {

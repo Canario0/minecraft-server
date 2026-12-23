@@ -157,7 +157,7 @@ func TestUploadReplacesSameID(t *testing.T) {
 	m.addMods(map[string][]byte{"foo-1.jar": modrinthtest.FabricJar("foo", "1")})
 	jar := modrinthtest.FabricJar("foo", "2")
 	up := r.upload("foo-2.jar", jar)
-	if up.Replaces != "foo-1.jar" || !up.Own {
+	if !up.Own {
 		t.Fatalf("%+v", up)
 	}
 	r.asked = []state.ModChange{ownAdd(up)}

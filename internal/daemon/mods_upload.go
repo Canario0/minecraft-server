@@ -41,7 +41,7 @@ func (d *daemon) uploadPath(sha string) string { return filepath.Join(d.uploads(
 // UploadMod keeps the jar of body to be added as name, if it is whole and of the server's
 // loader. The oldest beyond mods.MaxUploads go.
 func (d *daemon) UploadMod(ctx context.Context, user, name string, body io.Reader, size int64) (api.ModUpload, error) {
-	m, l, err := d.moddable()
+	m, _, err := d.moddable()
 	if err != nil {
 		return api.ModUpload{}, err
 	}
@@ -74,11 +74,6 @@ func (d *daemon) UploadMod(ctx context.Context, user, name string, body io.Reade
 	if !mods.ForGame(j.Meta.Games, m.GameVersion, m.Loader == "paper") {
 		up.OtherGame = mods.Clean(j.Meta.Games, mods.MaxNumber)
 	}
-	jars, _, err := d.modJars(l)
-	if err != nil {
-		return api.ModUpload{}, err
-	}
-	up.Replaces = replaced(jars, j)
 	known, err := d.o.modrinth.Identify(ctx, []string{j.SHA512})
 	v, ok := known[j.SHA512]
 	switch {
@@ -121,17 +116,6 @@ func loaderTitle(loader string) string {
 func fromModrinth(v mods.Version, m instance.Manifest, sha string) bool {
 	f, ok := v.Primary()
 	return ok && f.SHA512 == sha && !v.BadFile && mods.ValidID(v.Project) && mods.ValidID(v.ID) && mods.Offered(v, m.Loader, m.GameVersion)
-}
-
-// replaced is the jar of jars that up would replace, the one with its id, an active one first.
-func replaced(jars []mods.Jar, up mods.Jar) string {
-	var file string
-	for _, j := range jars {
-		if up.Meta.ID != "" && j.Meta.ID == up.Meta.ID && (file == "" || !j.Disabled) {
-			file = j.File
-		}
-	}
-	return file
 }
 
 // receive writes body in the zone as its SHA-512, and reads it there: at most size bytes,
