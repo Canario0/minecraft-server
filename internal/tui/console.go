@@ -35,6 +35,7 @@ type consoleScreen struct {
 	feed    *feed // nil if nothing is being followed
 	loaded  bool  // there has been a first page, maybe empty
 	lost    bool  // the feed is waiting for the service
+	why     int   // the note that says why the feed ended, 0 if none
 	asking  int   // the older page that is being asked for, 0 if none
 	asked   int
 	blocked bool // an older page failed: do not ask again until the view moves
@@ -212,6 +213,12 @@ func (c *consoleScreen) fed(m *model, msg feedMsg) tea.Cmd {
 	if msg.lost || msg.back {
 		c.lost, c.blocked = msg.lost, false
 	}
+	if c.why != 0 && (msg.back || msg.page != nil || len(msg.lines) > 0) { // it works again
+		if m.note.id == c.why {
+			m.note.text = ""
+		}
+		c.why = 0
+	}
 	if msg.stale {
 		m.fail(api.Fail(0, "cli.lines_missing"))
 	}
@@ -226,6 +233,7 @@ func (c *consoleScreen) fed(m *model, msg feedMsg) tea.Cmd {
 		// The status says the same when it is about the service, if not yet, soon.
 		if m.known && m.failures == 0 {
 			m.fail(msg.err)
+			c.why = m.note.id
 		}
 		again := restartMsg{feed: c.feed}
 		if c.loaded {
