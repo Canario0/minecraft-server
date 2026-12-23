@@ -559,6 +559,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 			step("plugins: one that does not load", func(t *testing.T) { m.paperPlugins(t, game) })
 		}
 		step("the lines of starts that fail", m.failedStarts)
+		step("mods: search, add, change version, own jars and one of root", func(t *testing.T) { m.addMods(t, game) })
 	}
 
 	step("a version change and back", func(t *testing.T) { m.versionChange(t, game) })
@@ -607,6 +608,10 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	})
 
 	if loader != "vanilla" { // the quickest to set up again
+		step("a setup with mods on a new machine", func(t *testing.T) {
+			m.must(t, "systemctl stop mcsctl") // one server at a time
+			setupMods(t, image, loader, game, bin)
+		})
 		return
 	}
 

@@ -20,8 +20,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mcout"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -133,6 +135,205 @@ func (m *machine) paperPlugins(t *testing.T, game string) {
 	m.mustMcsctl(t, "mods remove E2EGood E2EBroken --yes")
 	m.wantMods(t)
 	m.waitRunning(t)
+}
+
+// addMods searches the fake Modrinth, adds a mod with its dependency, takes it back a version,
+// adds jars of the owner's, one of which replaces another, and one copied as root. Then it
+// removes them.
+func (m *machine) addMods(t *testing.T, game string) {
+	lib, app1, app2 := m.appAndLib(game)
+	client := m.version("client", "E2E Client", 1, game, m.jarOf("e2eclient", "E2E Client", "1.0.0"))
+	client.ServerSide = "unsupported"
+	m.fakeModrinth(t, m.mod("mod", 2, game), lib, app1, app2, client)
+	m.waitRunning(t)
+	en := i18n.New("en")
+
+	out := m.mustMcsctl(t, "mods search e2e")
+	t.Log(out)
+	if !strings.Contains(out, "E2E App") || !strings.Contains(out, "E2E Lib") || strings.Contains(out, "E2E Client") {
+		t.Errorf("mods search does not list E2E App and E2E Lib, or lists the client-only E2E Client")
+	}
+
+	t.Log(m.mustMcsctl(t, "mods add e2eapp --yes"))
+	m.wantMods(t, lib.File, app2.File)
+	m.waitRunning(t)
+	m.wantLoaded(t, "e2eapp", "E2EApp", app2.Number)
+	if mark := "    " + app2.Number + "  " + en.T("cli.upgrade_installed"); !strings.Contains(m.mustMcsctl(t, "mods show e2eapp"), mark) {
+		t.Errorf("mods show does not mark %s installed", app2.Number)
+	}
+
+	before := m.backups(t)
+	out = m.mustMcsctl(t, "mods update e2eapp --version "+app1.Number+" --yes")
+	t.Log(out)
+	if warning := en.T("mods.downgrade"); !strings.Contains(out, warning) {
+		t.Errorf("the plan does not say %q", warning)
+	}
+	if !slices.ContainsFunc(m.backups(t), func(b backup.Info) bool {
+		return b.Kind == backup.BeforeChange && !slices.ContainsFunc(before, func(o backup.Info) bool { return o.ID == b.ID })
+	}) {
+		t.Errorf("no new before-change backup: %+v", m.backups(t))
+	}
+	m.wantMods(t, lib.File, app1.File)
+	m.waitRunning(t)
+
+	own1, own2 := "e2e-own-1.0.0.jar", "e2e-own-2.0.0.jar"
+	m.ownJar(t, own1, m.jarOf("e2eown", "E2E Own", "1.0.0"))
+	m.ownJar(t, own2, m.jarOf("e2eown", "E2E Own", "2.0.0"))
+	m.mustMcsctlIn(t, "/home/ana", "mods add ./"+own1+" --yes")
+	m.wantMods(t, lib.File, app1.File, own1)
+	if j := m.modList(t)[own1]; !j.Own {
+		t.Errorf("the jar of the owner is listed as %+v", j)
+	}
+	m.waitRunning(t)
+	out = m.mustMcsctlIn(t, "/home/ana", "mods add ./"+own2+" --yes")
+	t.Log(out)
+	if replaces := en.T("cli.mods_up_replaces", m.nameOf("E2E Own"), own1); !strings.Contains(out, replaces) {
+		t.Errorf("mods add does not say %q", replaces)
+	}
+	m.wantMods(t, lib.File, app1.File, own2)
+	m.waitRunning(t)
+	m.wantLoaded(t, "e2eown", "E2EOwn", "2.0.0")
+
+	root := m.version("root", "E2E Root", 1, game, m.jarOf("e2eroot", "E2E Root", "1.0.0"))
+	m.putJar(t, root, root.File)
+	m.mustMcsctl(t, "restart")
+	m.waitRunning(t)
+	if out, _ := m.mcsctl(t, "status"); !strings.Contains(out, en.T("cli.status_root_jars", root.File)) {
+		t.Errorf("status does not say how to add %s:\n%s", root.File, out)
+	}
+	m.wantLoaded(t, "e2eroot", "E2ERoot", "1.0.0")
+
+	m.mustMcsctl(t, "mods remove e2eapp e2elib e2eown e2eroot --yes")
+	m.wantMods(t)
+	m.waitRunning(t)
+}
+
+// setupMods sets up a server with a mod on a machine of its own, with the fake Modrinth: the
+// mod and its dependency are there before the first start. With Fabric, the server is deleted
+// and set up again with a mod that it refuses: it stays stopped and status names the mod.
+func setupMods(t *testing.T, image, loader, game string, bin binaries) {
+	m := start(t, image, loader+"-mods", loader)
+	defer func() {
+		if t.Failed() {
+			m.dump(t)
+		}
+	}()
+	m.install(t, bin)
+	lib, _, app := m.appAndLib(game)
+	// The versions of the loader are not known to the plan: only Fabric refuses it.
+	bad := m.version("bad", "E2E Bad", 1, game, fabricJar("e2ebad", "E2E Bad", "1.0.0",
+		map[string]any{"depends": map[string]string{"fabricloader": ">=99"}}))
+	versions := []modrinthtest.Version{lib, app}
+	if loader == "fabric" {
+		versions = append(versions, bad)
+	}
+	m.fakeModrinth(t, versions...)
+	en := i18n.New("en")
+	setup := "setup --accept-eula --loader " + loader + " --version " + game + " --memory " + serverMemory + " --backups-every 0s --mods "
+
+	out := m.mustMcsctl(t, setup+"e2eapp")
+	t.Log(out)
+	for _, v := range []modrinthtest.Version{app, lib} {
+		if step := en.T("setup.step.mod", v.Title, v.Number); !strings.Contains(out, step) {
+			t.Errorf("setup does not say %q", step)
+		}
+	}
+	m.wantMods(t, lib.File, app.File)
+	m.waitRunning(t)
+	// Java has run once, since the setup: the jars are older than it.
+	if out := m.must(t, fmt.Sprintf(`started=$(date -d "$(ps -o lstart= -p %d)" +%%s)
+		cd %s && for f in %s %s; do [ "$(stat -c %%Y "$f")" -le "$started" ] || echo "$f"; done`,
+		m.javaPID(t), m.modDir(), lib.File, app.File)); out != "" {
+		t.Errorf("placed after the first start:\n%s", out)
+	}
+	m.wantLoaded(t, "e2eapp", "E2EApp", app.Number)
+
+	if loader != "fabric" { // Paper starts whatever its plugins do
+		return
+	}
+	eventually(t, "no operation", 3*time.Minute, func() bool { return m.status(t).Operation == nil })
+	m.mustMcsctl(t, "delete-server --confirm confirm --now")
+	out, code := m.mcsctl(t, setup+"e2ebad")
+	t.Log(out)
+	blamed := en.M(state.Blamed{Name: "E2E Bad", Reason: mcout.Version, Other: "Fabric Loader", Versions: "version 99 or later"}.Message())
+	if code == 0 || !strings.Contains(out, blamed) {
+		t.Errorf("a setup with a mod that Fabric refuses exits with %d, without %q", code, blamed)
+	}
+	m.wantMods(t, bad.File)
+	eventually(t, "it stays stopped", time.Minute, func() bool {
+		st := m.status(t)
+		return st.Phase == "stopped" && st.Operation == nil
+	})
+	if out, _ := m.mcsctl(t, "status"); !strings.Contains(out, blamed) {
+		t.Errorf("status does not say %q:\n%s", blamed, out)
+	}
+}
+
+// appAndLib are E2E Lib 1, and versions 1 and 2 of E2E App, which needs it on Modrinth and
+// in its jar.
+func (m *machine) appAndLib(game string) (lib, app1, app2 modrinthtest.Version) {
+	app := func(n int) modrinthtest.Version {
+		number := fmt.Sprintf("%d.0.0", n)
+		jar := fabricJar("e2eapp", "E2E App", number, map[string]any{"depends": map[string]string{"e2elib": "*"}})
+		if m.loader == "paper" {
+			jar = pluginJar("plugin.yml", "E2EApp", loads, map[string]any{"version": number, "depend": []string{"E2ELib"}})
+		}
+		v := m.version("app", "E2E App", n, game, jar)
+		v.Deps = []mods.Dep{{Project: "e2elib", Required: true}}
+		return v
+	}
+	return m.version("lib", "E2E Lib", 1, game, m.jarOf("e2elib", "E2E Lib", "1.0.0")), app(1), app(2)
+}
+
+// jarOf is a jar of the loader of m that loads and needs nothing: a Fabric mod id called
+// title, or a plugin called as nameOf says.
+func (m *machine) jarOf(id, title, version string) []byte {
+	if m.loader == "paper" {
+		return pluginJar("plugin.yml", m.nameOf(title), loads, map[string]any{"version": version})
+	}
+	return fabricJar(id, title, version, nil)
+}
+
+// nameOf is the name that a jar of jarOf called title gives itself: plugins have no spaces.
+func (m *machine) nameOf(title string) string {
+	if m.loader == "paper" {
+		return strings.ReplaceAll(title, " ", "")
+	}
+	return title
+}
+
+// ownJar leaves jar in the home of ana as file, for her to add.
+func (m *machine) ownJar(t *testing.T, file string, jar []byte) {
+	t.Helper()
+	local := filepath.Join(t.TempDir(), file)
+	if err := os.WriteFile(local, jar, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.copyIn(t, local, "/home/ana/"+file)
+	m.must(t, "chown ana:ana /home/ana/"+file)
+}
+
+// mustMcsctlIn runs mcsctl with args in dir, which has to work, and returns what it wrote.
+func (m *machine) mustMcsctlIn(t *testing.T, dir, args string) string {
+	t.Helper()
+	out, code := m.run(t, "cd "+dir+" && runuser -u ana -- mcsctl "+args)
+	if code != 0 {
+		t.Fatalf("mcsctl %s exits with %d:\n%s", args, code, out)
+	}
+	return out
+}
+
+// wantLoaded checks that the last start loaded the mod id, or the plugin name with Paper, at
+// version, as the loader's log says it.
+func (m *machine) wantLoaded(t *testing.T, id, name, version string) {
+	t.Helper()
+	line := "- " + id + " " + version // in Fabric's list of mods
+	if m.loader == "paper" {
+		line = "Enabling " + name + " v" + version
+	}
+	if out, code := m.run(t, "grep -F -- '"+line+"' "+latestLog); code != 0 {
+		t.Errorf("the log of the start does not say %q: %s", line, out)
+	}
 }
 
 // failedStarts starts the server by hand, as the service starts it, with mods or plugins that
@@ -263,8 +464,8 @@ func (m *machine) version(name, title string, n int, game string, jar []byte) mo
 
 // listed is a jar as mcsctl mods --json says it.
 type listed struct {
-	File, Name string
-	Disabled   bool
+	File, Name          string
+	Disabled, Own, Root bool
 }
 
 // modList is what mcsctl mods --json lists, by file.
