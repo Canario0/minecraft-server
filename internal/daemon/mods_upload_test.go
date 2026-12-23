@@ -100,6 +100,26 @@ func TestUploadOwnJar(t *testing.T) {
 	}
 }
 
+// A jar sent up is listed as the owner's once it is in place, before any look for updates.
+func TestUploadOwnAtOnce(t *testing.T) {
+	t.Parallel()
+	_, r, _ := withUpdates(t, lithium1, easyauth1)
+	up := r.upload("mine-1.jar", modrinthtest.FabricJar("mine", "1"))
+	r.d.checkMu.Lock() // the look after the change does not run
+	defer r.d.checkMu.Unlock()
+	r.asked = []state.ModChange{ownAdd(up)}
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	must(t, err)
+	got, err := r.Mods(t.Context())
+	must(t, err)
+	if i := slices.IndexFunc(got.Installed, func(j api.Mod) bool { return j.File == "mine-1.jar" }); i < 0 || !got.Installed[i].Own {
+		t.Errorf("%s", jsonText(got.Installed))
+	}
+	if i := slices.IndexFunc(got.Installed, func(j api.Mod) bool { return j.File == "lithium.jar" }); i < 0 || got.Installed[i].Own {
+		t.Errorf("lithium: %s", jsonText(got.Installed))
+	}
+}
+
 func TestUploadKnownToModrinth(t *testing.T) {
 	t.Parallel()
 	mine := modVersion("MiNe0001", "MiNeProj", "Mine", "1.0.0", 0, "26.3")

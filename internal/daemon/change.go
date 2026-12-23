@@ -553,6 +553,7 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		}
 		s.Change.Phase = c.Phase // the rest as it is now: c may be from before something else was noted
 		s.Updates.ByChange = slices.Clone(s.Change.ByChange)
+		s.Updates.Known = ownSent(s.Updates.Known, s.Change.Applied)
 		s.ModsFailed = nil
 		s.Record(e)
 		if op != nil {

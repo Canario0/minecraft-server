@@ -166,6 +166,21 @@ func ownersOff(list []string, job changeJob) []string {
 	return byChange(list, p)
 }
 
+// ownSent is known with the jars that applied sends up, which are the owner's until a look
+// for updates says otherwise.
+func ownSent(known map[string]state.KnownMod, applied []state.ModChange) map[string]state.KnownMod {
+	for _, c := range applied {
+		if _, ok := known[c.SHA512]; !ok && c.Action == string(mods.ActionAdd) && c.Project == "" && c.SHA512 != "" {
+			known = maps.Clone(known)
+			if known == nil {
+				known = map[string]state.KnownMod{}
+			}
+			known[c.SHA512] = state.KnownMod{}
+		}
+	}
+	return known
+}
+
 func namesOf(changes []state.ModChange) string {
 	var names []string
 	for _, c := range changes {
