@@ -109,12 +109,20 @@ func (d *daemon) installMods(ctx context.Context, l loader.Loader, game string, 
 			break
 		}
 		emit(api.Progress{Step: i18n.Message{Key: "setup.step.mod", Args: []string{j.name, j.number}}})
-		if err := d.placeMod(ctx, j.file, filepath.Join(dir, j.file.Name)); err != nil {
+		path := filepath.Join(dir, j.file.Name)
+		if err := d.placeMod(ctx, j.file, path); err != nil {
 			if ctx.Err() != nil {
 				return placed, ctx.Err()
 			}
 			d.log.Printf("cannot install %s: %s", j.name, logs.Sanitize(english(err)))
 			missing = append(missing, j.name)
+			continue
+		}
+		if mods.ReadJar(path).Meta.Partial { // what it hides may stop the server, as in a change
+			if err := os.Remove(path); err != nil {
+				d.log.Printf("cannot remove %s: %s", j.name, english(cannotUse(path, err)))
+			}
+			warn(emit, i18n.Message{Key: "setup.mod_unreadable", Args: []string{j.name}})
 			continue
 		}
 		placed++
