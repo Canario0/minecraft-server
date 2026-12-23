@@ -86,7 +86,7 @@ func (d *daemon) SearchMods(ctx context.Context, q api.ModQuery) (api.ModResults
 
 // ModCard is the project named q.Name, or that of the installed jar of that name, with its
 // versions. A jar that Modrinth does not know is an own one; a name that is no project has
-// the projects that look like it.
+// the projects that look like it, and File if it is an installed jar.
 func (d *daemon) ModCard(ctx context.Context, q api.ModQuery) (api.ModCard, error) {
 	t, err := d.targetOf(q)
 	if err != nil {
@@ -99,8 +99,9 @@ func (d *daemon) ModCard(ctx context.Context, q api.ModQuery) (api.ModCard, erro
 		}
 	}
 	known := d.state.Get().Updates.Known
-	name, projects := q.Name, map[string]string(nil)
+	name, file, projects := q.Name, "", map[string]string(nil)
 	if j, err := jarNamed(jars, q.Name); err == nil {
+		file = j.File
 		if projects, err = d.jarProjects(ctx, jars, known); err != nil {
 			return api.ModCard{}, d.modrinthDown(ctx, err)
 		}
@@ -117,7 +118,7 @@ func (d *daemon) ModCard(ctx context.Context, q api.ModQuery) (api.ModCard, erro
 		if err != nil {
 			return api.ModCard{}, d.modrinthDown(ctx, err)
 		}
-		return api.ModCard{Similar: modHits(found.Hits[:min(len(found.Hits), maxSimilar)])}, nil
+		return api.ModCard{File: file, Similar: modHits(found.Hits[:min(len(found.Hits), maxSimilar)])}, nil
 	}
 	if projects == nil {
 		if projects, err = d.jarProjects(ctx, jars, known); err != nil {

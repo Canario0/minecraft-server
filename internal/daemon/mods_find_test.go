@@ -160,6 +160,19 @@ func TestModCardNotFound(t *testing.T) {
 	}
 }
 
+// An installed jar whose project Modrinth no longer offers says which jar it is.
+func TestModCardNotFoundInstalled(t *testing.T) {
+	t.Parallel()
+	client := lithium1
+	client.ServerSide = "unsupported"
+	_, r, _ := withUpdates(t, client)
+	card, err := r.ModCard(t.Context(), api.ModQuery{Name: "lithium.jar"})
+	must(t, err)
+	if card.Project != "" || card.Own || card.File != "lithium.jar" {
+		t.Errorf("%s", jsonText(card))
+	}
+}
+
 func TestSearchOffline(t *testing.T) {
 	t.Parallel()
 	_, r, s := withUpdates(t, lithium1)
