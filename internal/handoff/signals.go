@@ -24,13 +24,16 @@ var ErrToldToExit = errors.New("the process was told to exit")
 //   - SIGTERM and SIGINT end the process, and the guard that Exec starts passes it on
 //     to the child. Nothing better is possible: Go unblocks them and stops ignoring
 //     SIGTERM as soon as it starts. And an ignored one would be lost, so a child that
-//     got it too would seem to have crashed and be started again.
+//     got it too would seem to have crashed and be started again. It is the system that
+//     ends the process: a handler could take the signal in a thread that exec ends
+//     before it does anything, and nobody would know of it.
 type Signals struct {
 	exit     chan os.Signal
 	requests chan os.Signal
 	seen     chan struct{} // gets one for each mark that came through exit
 	ctx      context.Context
 	cancel   context.CancelCauseFunc
+	undo     func() // of defaultActions, after suspend
 }
 
 // mark is not a signal: after it there is nothing left to receive in exit.
@@ -64,6 +67,7 @@ func (s *Signals) Requests() <-chan os.Signal { return s.requests }
 // After it, also if it fails, call resume or exec.
 func (s *Signals) suspend() error {
 	signal.Ignore(syscall.SIGHUP)
+	s.undo = defaultActions(syscall.SIGTERM, syscall.SIGINT)
 	signal.Stop(s.exit) // those that came before are in the channel when it returns
 	s.exit <- mark
 	<-s.seen
@@ -71,6 +75,10 @@ func (s *Signals) suspend() error {
 }
 
 func (s *Signals) resume() {
+	if s.undo != nil {
+		s.undo()
+		s.undo = nil
+	}
 	signal.Notify(s.requests, syscall.SIGHUP)
 	signal.Notify(s.exit, syscall.SIGTERM, syscall.SIGINT)
 }

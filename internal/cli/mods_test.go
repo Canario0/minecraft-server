@@ -703,3 +703,15 @@ func TestModsHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestShellWord(t *testing.T) {
+	for s, want := range map[string]string{
+		"sodium-0.6+mc26.3.jar": "sodium-0.6+mc26.3.jar", "azAZ09._+-@:,=/": "azAZ09._+-@:,=/",
+		"": "''", "a b": "'a b'", "$(id)": "'$(id)'", "a;b": "'a;b'", "a`b": "'a`b'", "a[b": "'a[b'", "a{b": "'a{b'",
+		"ñ": "'ñ'", "-x": "-- -x", "- x": "-- '- x'",
+	} {
+		if got := shellWord(s); got != want {
+			t.Errorf("%q: %s, want %s", s, got, want)
+		}
+	}
+}

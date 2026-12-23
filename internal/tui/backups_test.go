@@ -4,6 +4,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -653,4 +654,40 @@ func TestABackupThatIsGone(t *testing.T) {
 		_, there := r.m.backups.find(ghost)
 		return !there && len(r.m.backups.rows) >= 50 && !r.m.backups.asking && r.m.backups.err == nil
 	})
+}
+
+// An answer to an earlier question changes nothing: the row that has the focus is the one
+// that is restored or deleted.
+func TestALateListOfBackupsIsIgnored(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	typical(s)
+	r := inBackups(t, s, "en", 80, 24)
+	b := &r.m.backups
+	focus, rows := b.focus, len(b.rows)
+	late := backupsMsg{gen: b.gen - 1}
+	late.list.Page.Items = someBackups(1, backup.Manual)
+	b.got(r.m, late)
+	if b.focus != focus || len(b.rows) != rows {
+		t.Errorf("the focus is on %q of %d rows, want %q of %d", b.focus, len(b.rows), focus, rows)
+	}
+	late.gen, late.err = b.gen-1, errors.New("late")
+	b.got(r.m, late)
+	if b.err != nil {
+		t.Errorf("the error of a late answer is shown: %v", b.err)
+	}
+}
+
+func TestBackupsDoNothingWithoutTheService(t *testing.T) {
+	t.Parallel()
+	s := newService()
+	typical(s)
+	r := inBackups(t, s, "en", 80, 24)
+	s.change(func() { s.err = errors.New("down") })
+	r.until("offline", func() bool { return !r.m.online() })
+	r.pass(time.Second)
+	r.keys("enter")
+	if r.m.popup != nil {
+		t.Errorf("Enter opens a menu:\n%s", r.text())
+	}
 }

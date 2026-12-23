@@ -168,3 +168,21 @@ func TestJavaCommandRunsTheLoadersJar(t *testing.T) {
 		t.Fatalf("got %q %v", args, err)
 	}
 }
+
+func TestReleaseWithoutAVersion(t *testing.T) {
+	home := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(home, "release"), []byte("IMPLEMENTOR=\"x\"\n"), 0o644))
+	if v := releaseMajor(home); v != 0 {
+		t.Errorf("version %d", v)
+	}
+}
+
+// Only a Java that is known to be older than what the game needs is refused.
+func TestCheckJava(t *testing.T) {
+	h := newHarness(t, "normal") // needs 25
+	for version, ok := range map[string]bool{"21.0.5": false, "24": false, "25": true, "26.0.1": true, "x": true} {
+		if err := h.checkJava(fakeJava(t, t.TempDir(), version)); (err == nil) != ok {
+			t.Errorf("%s: %v", version, err)
+		}
+	}
+}

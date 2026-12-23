@@ -246,3 +246,17 @@ func TestStepsOfEveryLoaderAreTranslated(t *testing.T) {
 		}
 	}
 }
+
+func TestSizesOfAFile(t *testing.T) {
+	for _, tt := range []struct {
+		size, max int64
+		want      bool
+	}{
+		{1, 0, true}, {maxGameJar, 0, true}, {maxGameJar + 1, 0, false}, {-1, 0, false}, {-1, 1, false},
+		{0, 0, false}, {0, 1, true}, {0, maxGameJar, true}, {0, maxGameJar + 1, false}, {0, -1, false}, {maxGameJar + 1, 1, false},
+	} {
+		if got := (File{Path: "a.jar", Hash: "sha256", Size: tt.size, Max: tt.max}).valid(); got != tt.want {
+			t.Errorf("size %d, at most %d: %v", tt.size, tt.max, got)
+		}
+	}
+}

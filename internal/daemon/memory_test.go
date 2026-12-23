@@ -78,6 +78,12 @@ func TestFreeMemory(t *testing.T) {
 		{"MemAvailable", meminfo, "", nil, 4 << 30, true},
 		{"without MemAvailable", "MemTotal: 1 kB\n", "", nil, 0, false},
 		{"broken", "MemAvailable: lots kB\n", "", nil, 0, false},
+		{"another unit", "MemAvailable: 4194304 MB\n", "", nil, 0, false},
+		{"without a unit", "MemAvailable: 4194304\n", "", nil, 0, false},
+		{"more than fits", "MemAvailable: 18014398509481984 kB\n", "", nil, 0, false},
+		{"not of version 2", meminfo, "1::/u\n0:memory:/u\n0\n", map[string]string{"u/memory.max": "100\n", "u/memory.current": "1\n"}, 4 << 30, true},
+		{"a use that is not known", meminfo, "0::/u\n", map[string]string{"u/memory.max": "100\n"}, 4 << 30, true},
+		{"a limit of zero", meminfo, "0::/u\n", map[string]string{"u/memory.max": "0\n", "u/memory.current": "0\n"}, 4 << 30, true},
 		{"room left in the unit", meminfo, "0::/system.slice/mcsctl.service\n", map[string]string{
 			"system.slice/mcsctl.service/memory.max": "3221225472\n", "system.slice/mcsctl.service/memory.current": "2684354560\n",
 		}, 512 << 20, true},
