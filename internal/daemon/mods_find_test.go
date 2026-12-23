@@ -53,7 +53,13 @@ func TestSearchModsNeedsLoaderWithoutServer(t *testing.T) {
 	m := newMachine(t)
 	s := m.modrinth(lithium1)
 	r := m.boot()
-	for _, q := range []api.ModQuery{{}, {Loader: "fabric"}, {Game: "26.3"}, {Loader: "quilt", Game: "26.3"}, {Loader: "fabric", Game: "../x"}} {
+	for _, q := range []api.ModQuery{{}, {Game: "26.3"}} {
+		_, err := r.SearchMods(t.Context(), q)
+		wantCode(t, err, http.StatusConflict, "daemon.not_configured")
+		_, err = r.ModCard(t.Context(), api.ModQuery{Name: "x", Game: q.Game})
+		wantCode(t, err, http.StatusConflict, "daemon.not_configured")
+	}
+	for _, q := range []api.ModQuery{{Loader: "fabric"}, {Loader: "quilt", Game: "26.3"}, {Loader: "fabric", Game: "../x"}} {
 		_, err := r.SearchMods(t.Context(), q)
 		wantCode(t, err, http.StatusBadRequest, "api.bad_request")
 		_, err = r.ModCard(t.Context(), api.ModQuery{Name: "x", Loader: q.Loader, Game: q.Game})

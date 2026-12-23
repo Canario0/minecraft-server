@@ -25,7 +25,8 @@ type target struct {
 	jars         loader.Loader
 }
 
-// targetOf is the loader and game of q, or those of the server installed where q has none.
+// targetOf is the loader and game of q, or those of the server installed where q has none;
+// with no server, q must name the loader.
 func (d *daemon) targetOf(q api.ModQuery) (target, error) {
 	t := target{loader: q.Loader, game: q.Game}
 	m, l, err := d.installed()
@@ -38,7 +39,7 @@ func (d *daemon) targetOf(q api.ModQuery) (target, error) {
 		if t.loader == m.Loader && l.AddonsDir() != "" {
 			t.jars = l
 		}
-	case api.First(err).Key != "daemon.not_configured":
+	case api.First(err).Key != "daemon.not_configured" || q.Loader == "":
 		return t, err
 	}
 	switch {
