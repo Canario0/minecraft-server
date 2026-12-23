@@ -295,6 +295,18 @@ func TestModsAddJarModrinthKnows(t *testing.T) {
 	}
 }
 
+// The command that status gives for a jar of root, run where the jar was moved to, sends it.
+func TestModsAddJarInThisFolder(t *testing.T) {
+	b := finding("")
+	t.Chdir(t.TempDir())
+	must(t, os.WriteFile("FILE.jar", []byte("jar"), 0o600))
+	b.uploads = map[string]api.ModUpload{"FILE.jar": {File: "FILE.jar", SHA512: "abc"}}
+	serve(t, place(t), b)
+	if code, _, errOut := call("mods", "add", "./FILE.jar", "--yes"); code != 0 || !slices.Equal(changed(t, b), []state.ModChange{{Action: "add", File: "FILE.jar", SHA512: "abc"}}) {
+		t.Errorf("%d %q %+v", code, errOut, b.planned)
+	}
+}
+
 func TestModsAddJarThatIsNotThere(t *testing.T) {
 	b := finding("")
 	serve(t, place(t), b)

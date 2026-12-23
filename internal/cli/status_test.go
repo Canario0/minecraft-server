@@ -284,12 +284,12 @@ func TestStatusRootJars(t *testing.T) {
 	b.status = func() api.Status { return st }
 	t.Setenv("LC_ALL", "es")
 	_, out, _ := call("status")
-	const want = "Hay jars copiados como root: m0.jar, m1.jar, m2.jar, m4.jar, m5.jar y 1 más. Añádelos con «mcsctl mods add FICHERO.jar» para que el servicio los gestione\n"
+	const want = "Hay jars copiados como root: m0.jar, m1.jar, m2.jar, m4.jar, m5.jar y 1 más. Para que el servicio los gestione, sácalos de la carpeta mods con sudo mv y añádelos con «mcsctl mods add ./FICHERO.jar»\n"
 	if !strings.HasSuffix(out, want) {
 		t.Errorf("%s", out)
 	}
 	t.Setenv("LC_ALL", "en")
-	if _, out, _ = call("status"); !strings.Contains(out, "m5.jar and 1 more. Add them with") {
+	if _, out, _ = call("status"); !strings.Contains(out, "m5.jar and 1 more. For the service to manage them, move them out of the mods folder with sudo mv and add them with \"mcsctl mods add ./FILE.jar\"\n") {
 		t.Errorf("%s", out)
 	}
 	st.Loader = "vanilla"
