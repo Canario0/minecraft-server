@@ -302,3 +302,20 @@ func TestSetupModsNoBetaWithoutVersion(t *testing.T) {
 		t.Errorf("mods %v", jars)
 	}
 }
+
+// A pick that needs thousands of projects has at most mods.MaxDeps of them named, and says there are more.
+func TestSetupModsBoundedLost(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	s := m.modrinth(setupMod("LiTh0001", "gvQqBUqZ", "lithium", "Lithium", manyDeps(3*mods.MaxDeps)...))
+	r := m.boot()
+	got, err := r.setup(setupWith("lithium"))
+	must(t, err)
+	if asked := projectsAsked(t, s); len(asked) > mods.MaxDeps {
+		t.Errorf("%d names asked for", len(asked))
+	}
+	i := slices.IndexFunc(got, func(p api.Progress) bool { return p.Warning.Key == "setup.mods_missing" })
+	if i < 0 || strings.Count(got[i].Warning.Args[0], ", ") != mods.MaxDeps || !strings.HasSuffix(got[i].Warning.Args[0], "…") {
+		t.Errorf("progress %s", jsonText(got))
+	}
+}

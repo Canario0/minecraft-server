@@ -3,6 +3,8 @@
 package daemon
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -190,4 +192,31 @@ func TestSearchOffline(t *testing.T) {
 	if len(got.Installed) != 3 {
 		t.Errorf("the list: %s", jsonText(got))
 	}
+}
+
+// manyDeps are n required projects that Modrinth has no version of.
+func manyDeps(n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("Dp%06d", i)
+	}
+	return ids
+}
+
+// projectsAsked are the ids of every request for project names that s received.
+func projectsAsked(t *testing.T, s *modrinthtest.Server) []string {
+	t.Helper()
+	var all []string
+	for _, h := range s.Hits() {
+		path, ok := strings.CutPrefix(h, "GET /v2/projects?")
+		if !ok {
+			continue
+		}
+		q, err := url.ParseQuery(path)
+		must(t, err)
+		var ids []string
+		must(t, json.Unmarshal([]byte(q.Get("ids")), &ids))
+		all = append(all, ids...)
+	}
+	return all
 }

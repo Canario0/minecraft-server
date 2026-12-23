@@ -308,6 +308,7 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 	for _, v := range picked {
 		known[v.Project] = true
 	}
+	most := len(known) + mods.MaxDeps // past it, a project is named by its id
 	byChange := d.state.Get().Updates.ByChange
 	var ins []mods.Input
 	for _, game := range games {
@@ -322,7 +323,7 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 		// Names are asked for every required project, also for one that no version was found for.
 		for _, v := range slices.Concat(roots, slices.Collect(maps.Values(in.Deps))) {
 			for _, dep := range v.Deps {
-				if dep.Required && dep.Project != "" {
+				if dep.Required && dep.Project != "" && (known[dep.Project] || len(known) < most) {
 					known[dep.Project] = true
 				}
 			}

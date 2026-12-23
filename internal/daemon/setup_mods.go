@@ -165,12 +165,18 @@ func (d *daemon) pickedJars(ctx context.Context, loader, game string, picks []ap
 	if err != nil {
 		return nil, nil, err
 	}
-	var lost []string // required, without a version for game
+	var lost []string // required, without a version for game; at most mods.MaxDeps
+	more := false
 	for _, v := range slices.Concat(roots, slices.Collect(maps.Values(deps))) {
 		for _, p := range lacking(v, have) {
-			if _, ok := deps[p]; !ok && !slices.Contains(lost, p) {
-				lost = append(lost, p)
+			if _, ok := deps[p]; ok || slices.Contains(lost, p) {
+				continue
 			}
+			if len(lost) == mods.MaxDeps {
+				more = true
+				continue
+			}
+			lost = append(lost, p)
 		}
 	}
 	slices.Sort(lost)
@@ -189,6 +195,9 @@ func (d *daemon) pickedJars(ctx context.Context, loader, game string, picks []ap
 	}
 	for _, id := range lost {
 		missing = append(missing, title(id))
+	}
+	if more {
+		missing = append(missing, "…")
 	}
 	return jars, missing, nil
 }
