@@ -574,16 +574,21 @@ func TestReloadWhileStarting(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.install()
-	m.fake("slow", "1s")
+	m.fake("slow", "0s")
+	hold := filepath.Join(m.p.ServerDir, "hold.start")
+	must(t, os.WriteFile(hold, nil, 0o644))
 	s := m.serve()
+	s.until("starting") // the service answers a moment before
 	s.install(program(newVersion))
 	s.signal(syscall.SIGHUP)
+	eventually(t, "it waits", func() bool { return strings.Contains(m.logged(), "waiting for what is in progress") })
 	for range 5 {
 		if st := s.status(); st.Phase != "starting" || st.Version != oldVersion {
 			t.Errorf("%s in %s", st.Version, st.Phase)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	must(t, os.Remove(hold))
 	eventually(t, "the new version", func() bool { return s.status().Version == newVersion })
 	if st := s.status(); st.Phase != "running" || m.stops() != 0 {
 		t.Errorf("%+v", st)

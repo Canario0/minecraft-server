@@ -21,7 +21,8 @@
 //	mod-crash         a mod fails to start; exit 0
 //	port-in-use       the port is taken; exit 0
 //	crash-early       an error before it is ready; exit 1
-//	slow              says it is ready, and takes FAKE_DELAY to be
+//	slow              says it is ready, and takes FAKE_DELAY to be, and longer while there is
+//	                  a file hold.start, for 30s at most
 //
 // The modes of a server that is up:
 //
@@ -215,6 +216,7 @@ func main() {
 	case "slow":
 		say("Server thread/INFO", `<Bob> Done (1.234s)! For help, type "help"`)
 		time.Sleep(delay)
+		waitGone("hold.start", lateLimit)
 	}
 	held := loadLists()
 	say("Server thread/INFO", `Preparing level "world"`)

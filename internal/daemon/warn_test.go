@@ -866,9 +866,11 @@ func TestShutdownDuringTheWarning(t *testing.T) {
 		m, r := warned(t, forEver, "Ana")
 		done := r.asks(name, api.StopOptions{})
 		warning(t, r)
+		told := "[Server] The server will " + name + " in 1000 seconds"
+		m.wantTold(told) // a SIGTERM does not wait for Minecraft to read its console
 		r.shutdown()
 		wantKey(t, <-done, "supervisor.shutting_down")
-		m.wantTold("[Server] The server will " + name + " in 1000 seconds")
+		m.wantTold(told)
 		if _, err := os.Stat(filepath.Join(m.p.ServerDir, "saved.txt")); err != nil {
 			t.Errorf("Minecraft did not save: %v", err)
 		}
