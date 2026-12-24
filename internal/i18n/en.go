@@ -642,6 +642,7 @@ var en = map[string]string{
 	"tui.settings.changed":          "Nothing was saved: the settings changed meanwhile, from the game or by hand. They are reloaded, with your changes on top: save again.",
 	"tui.settings.no_answer":        "mcsctl does not answer; what was saved may still be applied. Look again in a moment.",
 	"tui.settings.meanwhile":        "Nothing was saved: you were changing the settings meanwhile. Save again.",
+	"tui.settings.something_open":   "Nothing was saved: something else was open. Save again.",
 	"tui.settings.draft.one":        "1 change not saved",
 	"tui.settings.draft.title":      "%s not saved",
 	"tui.settings.draft.many":       "%s changes not saved",

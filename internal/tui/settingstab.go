@@ -182,9 +182,13 @@ func (s *settingsScreen) update(m *model, msg tea.Msg) tea.Cmd {
 		values, after := s.sending, s.after
 		s.sending, s.after = nil, nil
 		values, same := s.stillDraft(values)
+		asks := len(opens(values)) > 0 || msg.who != nil // and would take the keys of something else
 		switch {
-		case !same || msg.who != nil && (m.writing() || m.popup != nil): // a question would take the keys of something else
+		case !same || asks && m.writing():
 			m.note = note{id: m.note.id + 1, text: m.p.T("tui.settings.meanwhile"), warn: true}
+			return nil
+		case asks && m.popup != nil:
+			m.note = note{id: m.note.id + 1, text: m.p.T("tui.settings.something_open"), warn: true}
 			return nil
 		case len(values) > 0:
 			return s.ask(m, values, after, msg.who)

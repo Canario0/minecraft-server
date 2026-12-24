@@ -111,7 +111,7 @@ func (d *playersDialog) sheet(m *model) sheet {
 // the whitelist enforced, it looks at who plays after these ones.
 func (d *playersDialog) throwsOthers(m *model) bool {
 	l := &m.roster.list
-	return l.Whitelist && l.Enforced && m.phase() == supervisor.Running && !d.plan.Restart &&
+	return l.Whitelist && l.Enforced && m.phase() == supervisor.Running &&
 		slices.ContainsFunc(d.plan.Changes, func(c api.PlayerChange) bool { return c.Action == api.WhitelistRemove || c.Action == api.Deop })
 }
 

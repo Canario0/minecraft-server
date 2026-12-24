@@ -1952,7 +1952,7 @@ func TestWhitelistOnSaysWhoIsLeftOut(t *testing.T) {
 // What is saved is what there was at the key, also if who plays has to be read first.
 func TestSaveIsWhatThereWasAtTheKey(t *testing.T) {
 	t.Parallel()
-	begin := func(leaves bool) (*service, *rig, func()) {
+	begin := func(leaves bool, also ...string) (*service, *rig, func()) {
 		s := newService()
 		s.settings(func(f *settingsFake) { f.item("white-list").Value = "false" })
 		s.roster = api.PlayerList{OnlineKnown: true}
@@ -1962,8 +1962,10 @@ func TestSaveIsWhatThereWasAtTheKey(t *testing.T) {
 		hold := make(chan struct{})
 		s.waits["roster"] = hold
 		r := inSettings(t, s, "en", 80, 24)
-		r.toSetting("white-list")
-		r.keys("space")
+		for _, key := range append(also, "white-list") {
+			r.toSetting(key)
+			r.keys("space")
+		}
 		r.pressSave()
 		if r.m.settings.sending == nil {
 			t.Fatal("not saving")
@@ -2008,27 +2010,33 @@ func TestSaveIsWhatThereWasAtTheKey(t *testing.T) {
 		}
 	}
 
-	// A question does not take the keys of who writes.
-	s, r, answer := begin(true)
-	r.toSetting("motd")
-	r.keys("x")
-	answer()
-	r.shows("Nothing was saved")
-	r.keys("y")
-	if r.m.popup != nil || s.batches() != 0 || r.m.settings.edit == nil || !strings.HasSuffix(r.m.settings.edit.input.Value(), "xy") || r.m.settings.draft["white-list"] != "true" {
-		t.Errorf("saved %+v, the draft is %v\n%s", s.changes(), r.m.settings.draft, r.text())
-	}
-	// Nor the place of a pop-up that came by itself.
-	s, r, answer = begin(true)
-	r.act(func(m *model) tea.Cmd { return m.open(menu{}) })
-	other := r.m.popup
-	answer()
-	r.until("the answer", func() bool { return r.m.settings.sending == nil })
-	if other == nil || r.m.popup != other || s.batches() != 0 || r.m.settings.draft["white-list"] != "true" {
-		t.Errorf("saved %+v\n%s", s.changes(), r.text())
+	// A question, of either kind, does not take the keys of who writes.
+	for _, ask := range []func() (*service, *rig, func()){
+		func() (*service, *rig, func()) { return begin(true) },
+		func() (*service, *rig, func()) { return begin(false, "online-mode") },
+	} {
+		s, r, answer := ask()
+		r.toSetting("motd")
+		r.keys("x")
+		answer()
+		r.shows("Nothing was saved: you were changing the settings meanwhile")
+		r.keys("y")
+		if r.m.popup != nil || s.batches() != 0 || r.m.settings.edit == nil || !strings.HasSuffix(r.m.settings.edit.input.Value(), "xy") || r.m.settings.draft["white-list"] != "true" {
+			t.Errorf("saved %+v, the draft is %v\n%s", s.changes(), r.m.settings.draft, r.text())
+		}
+		// Nor the place of a pop-up that came by itself.
+		s, r, answer = ask()
+		r.act(func(m *model) tea.Cmd { return m.open(menu{}) })
+		other := r.m.popup
+		answer()
+		r.until("the answer", func() bool { return r.m.settings.sending == nil })
+		if other == nil || r.m.popup != other || s.batches() != 0 || r.m.settings.draft["white-list"] != "true" ||
+			r.m.note.text != "Nothing was saved: something else was open. Save again." {
+			t.Errorf("saved %+v, %q\n%s", s.changes(), r.m.note.text, r.text())
+		}
 	}
 	// Without a question it is saved, and what is being written goes on.
-	s, r, answer = begin(false)
+	s, r, answer := begin(false)
 	r.toSetting("motd")
 	r.keys("x")
 	answer()

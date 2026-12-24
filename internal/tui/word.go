@@ -240,7 +240,7 @@ func (s *sheet) offer(m *model, free *api.FreeOffer, then *planning) {
 // refused adds why something cannot be done.
 func (s *sheet) refused(m *model, problems []i18n.Message) {
 	for _, p := range problems {
-		s.text = append(s.text, para{mark: m.look.red.Render("✗"), text: sentence(plain(m.p.M(p)))})
+		s.text = append(s.text, para{mark: m.look.red.Render("✗"), text: sentence(plain(m.p.M(panel(p))))})
 	}
 }
 

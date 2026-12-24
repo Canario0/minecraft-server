@@ -542,6 +542,11 @@ func TestThePanelNamesNoCommands(t *testing.T) {
 	// the summary, of a plain restart, and of the changes of version.
 	elsewhere := []string{"daemon.root", "daemon.locked", "daemon.server_folder_gone", "daemon.rcon_on", "daemon.reload_waiting", "daemon.java_updated",
 		"daemon.restart_late", "update.not_the_game", "update.stuck"}
+	refusal := sheet{}
+	refusal.refused(&model{p: i18n.New("en")}, []i18n.Message{msg("players.admin_still_joins", "Luis", "Luis")})
+	if text := refusal.text[0].text; strings.Contains(text, "mcsctl") {
+		t.Errorf("a refusal names a command: %q", text)
+	}
 	command := regexp.MustCompile(`mcsctl [a-z]+`) // it is one if it is not translated
 	said := 0
 	for _, found := range regexp.MustCompile(`"((?:players|daemon|update)\.[a-z_]+)":`).FindAllStringSubmatch(string(source), -1) {
@@ -802,7 +807,7 @@ func TestAnEnforcedWhitelistThrowsOthersOut(t *testing.T) {
 		"not enforced": {remove, func(s *service) { s.roster.Enforced = false }, false, false},
 		"off":          {deop, func(s *service) { s.roster.Whitelist = false }, false, false},
 		"stopped":      {remove, func(s *service) { s.st.Phase = "stopped" }, false, false},
-		"restart":      {remove, func(*service) {}, true, false},
+		"restart":      {remove, func(*service) {}, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
