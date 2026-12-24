@@ -66,6 +66,7 @@ type fakeBackend struct {
 	updates     Updates
 	changePlan  ChangePlan
 	players     PlayerList
+	playersPlan PlayersPlan
 	mods        Mods
 	modsPlan    ModsPlan
 	modCheck    ModCheck
@@ -134,6 +135,23 @@ func (b *fakeBackend) Players() (PlayerList, error) {
 		return PlayerList{}, b.act("players")
 	}
 	return b.players, nil
+}
+
+func (b *fakeBackend) PlayersPlan(_ context.Context, changes []PlayerChange) (PlayersPlan, error) {
+	b.called("players plan %+v", changes)
+	if b.act != nil {
+		return PlayersPlan{}, b.act("players plan")
+	}
+	return b.playersPlan, nil
+}
+
+func (b *fakeBackend) ApplyPlayers(_ context.Context, user string, r ApplyPlayersRequest, on func(Progress)) error {
+	b.called("apply players %+v by %s", r, user)
+	if b.act != nil {
+		return b.act("apply players")
+	}
+	on(Progress{Step: i18n.Message{Key: "players.did_op", Args: []string{"Ana", "2"}}})
+	return nil
 }
 
 func (b *fakeBackend) KnownPlayers() []string {
@@ -441,6 +459,43 @@ func TestPlayersRoundTrip(t *testing.T) {
 	routes = map[string]route{}
 	if _, err := c.Players(t.Context()); First(err).Key != "api.old_service" {
 		t.Errorf("an older service: %v", err)
+	}
+}
+
+func TestPlayerChangesRoundTrip(t *testing.T) {
+	changes := []PlayerChange{{Name: "Ana", Action: Op, Level: 2}, {Name: "Pepe", Action: Ban, Reason: "grief"}}
+	b := &fakeBackend{playersPlan: PlayersPlan{
+		Restart: true, Same: []string{"Luis"}, Warnings: []i18n.Message{{Key: "players.whitelist_off"}}, Changes: changes,
+	}}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if got, err := c.PlayersPlan(t.Context(), changes); err != nil || !reflect.DeepEqual(got, b.playersPlan) {
+		t.Errorf("got %+v, %v\nwant %+v", got, err, b.playersPlan)
+	}
+	var steps []string
+	on := func(p Progress) { steps = append(steps, p.Step.Key) }
+	r := ApplyPlayersRequest{ID: "p-1", Changes: changes, Now: true, Restart: true}
+	if err := c.ApplyPlayers(t.Context(), r, on); err != nil || !slices.Equal(steps, []string{"players.did_op"}) {
+		t.Errorf("steps %q, %v", steps, err)
+	}
+	want := []string{fmt.Sprintf("players plan %+v", changes), fmt.Sprintf("apply players %+v by %s", r, me(t))}
+	if got := b.seen(); !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	if err := c.ApplyPlayers(t.Context(), ApplyPlayersRequest{ID: "no spaces"}, on); First(err).Key != "api.bad_request" {
+		t.Errorf("a bad id: %v", err)
+	}
+	b.act = func(string) error { return ErrNeedsRestart }
+	if err := c.ApplyPlayers(t.Context(), r, on); !errors.Is(err, ErrNeedsRestart) {
+		t.Errorf("without agreeing: %v", err)
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	_, plan := c.PlayersPlan(t.Context(), changes)
+	for _, err := range []error{plan, c.ApplyPlayers(t.Context(), r, on)} {
+		if First(err).Key != "api.old_service" {
+			t.Errorf("an older service: %v", err)
+		}
 	}
 }
 

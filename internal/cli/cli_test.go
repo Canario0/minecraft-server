@@ -233,6 +233,12 @@ func (b *fakeBackend) KnownPlayers() []string     { return nil }
 func (b *fakeBackend) Players() (api.PlayerList, error) {
 	return api.PlayerList{}, b.do("players")
 }
+func (b *fakeBackend) PlayersPlan(context.Context, []api.PlayerChange) (api.PlayersPlan, error) {
+	return api.PlayersPlan{}, b.do("players plan")
+}
+func (b *fakeBackend) ApplyPlayers(context.Context, string, api.ApplyPlayersRequest, func(api.Progress)) error {
+	return b.do("apply players")
+}
 func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on func(api.Progress)) error {
 	b.setup = r
 	for _, p := range b.steps {

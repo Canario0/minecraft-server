@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package daemon
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/roster"
+	"github.com/Canario0/minecraft-server/internal/state"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+// replaceProperty changes a line of server.properties behind the back of the service.
+func (m *machine) replaceProperty(old, new string) {
+	m.t.Helper()
+	path := filepath.Join(m.p.ServerDir, "server.properties")
+	data, err := os.ReadFile(path)
+	must(m.t, err)
+	if !strings.Contains(string(data), old) {
+		m.t.Fatalf("no %s in:\n%s", old, data)
+	}
+	must(m.t, os.WriteFile(path, []byte(strings.Replace(string(data), old, new, 1)), 0o644))
+}
+
+// fakeAlso adds a line to what the fake server reads as it starts.
+func (m *machine) fakeAlso(line string) {
+	m.t.Helper()
+	m.fakeEnv += line + "\n"
+	m.writeFake()
+}
+
+func (r *running) changePlayers(changes ...api.PlayerChange) ([]api.Progress, error) {
+	var got []api.Progress
+	err := r.ApplyPlayers(r.t.Context(), api.ApplyPlayersRequest{Changes: changes}, func(p api.Progress) { got = append(got, p) })
+	return got, err
+}
+
+func (r *running) playersPlan(changes ...api.PlayerChange) api.PlayersPlan {
+	r.t.Helper()
+	plan, err := r.PlayersPlan(r.t.Context(), changes)
+	must(r.t, err)
+	return plan
+}
+
+func (r *running) player(name string) api.Player {
+	r.t.Helper()
+	for _, p := range r.roster().Players {
+		if roster.Same(p.Name, name) {
+			return p
+		}
+	}
+	return api.Player{}
+}
+
+// commanded are the console commands in the history, the oldest first.
+func (r *running) commanded() (lines []string) {
+	r.t.Helper()
+	for _, e := range r.d.state.Get().History {
+		if e.Action == "command" {
+			if e.User != me(r.t) {
+				r.t.Errorf("%q is of %q", e.Detail, e.User)
+			}
+			lines = append(lines, e.Detail)
+		}
+	}
+	slices.Reverse(lines)
+	return lines
+}
+
+func did(ps []api.Progress) (said []string) {
+	for _, p := range ps {
+		said = append(said, strings.Join(append([]string{p.Step.Key}, p.Step.Args...), " "))
+	}
+	return said
+}
+
+// wantFailed checks that err is of names, and returns why each one failed.
+func wantFailed(t *testing.T, err error, names ...string) (why []i18n.Message) {
+	t.Helper()
+	var got []string
+	for _, m := range api.Messages(err) {
+		if m.Key != "players.failed" {
+			t.Fatalf("got %v", err)
+		}
+		got = append(got, m.Args[0])
+		inner, _ := i18n.Embedded(m.Args[1])
+		why = append(why, inner...)
+	}
+	if !slices.Equal(got, names) || len(why) != len(names) {
+		t.Fatalf("got %v, want the names %q", err, names)
+	}
+	return why
+}
+
+func TestPlayersPlan(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeList(roster.WhitelistFile, `[{"uuid":"1","name":"Ana"},{"uuid":"2","name":"Luis"}]`)
+	m.writeList(roster.OpsFile, `[{"uuid":"2","name":"Luis","level":4}]`)
+	m.writeList(roster.BansFile, `[{"uuid":"3","name":"Pepe"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"9","name":"Jorge"}]`)
+	r := m.boot()
+	r.until("running")
+	one := func(name, action string, level int) api.PlayerChange {
+		return api.PlayerChange{Name: name, Action: action, Level: level}
+	}
+	for _, tt := range []struct {
+		name string
+		ask  []api.PlayerChange
+		want api.PlayersPlan
+	}{
+		{"what /op gives", []api.PlayerChange{one("ana", api.Op, 0), one("New", api.Op, 2)},
+			api.PlayersPlan{Changes: []api.PlayerChange{one("Ana", api.Op, 0), one("New", api.Op, 2)}}},
+		{"another level", []api.PlayerChange{one("jorge", api.Op, 1)},
+			api.PlayersPlan{Restart: true, Changes: []api.PlayerChange{one("Jorge", api.Op, 1)}}},
+		{"an administrator to what /op gives", []api.PlayerChange{one("luis", api.Op, 2)},
+			api.PlayersPlan{Restart: true, Changes: []api.PlayerChange{one("Luis", api.Op, 2)}}},
+		{"already so", []api.PlayerChange{
+			one("ANA", api.WhitelistAdd, 0), one("luis", api.Op, 0), one("luis", api.Op, 4), one("ana", api.Deop, 0),
+			one("pepe", api.Ban, 0), one("jorge", api.Pardon, 0), one("jorge", api.WhitelistRemove, 0),
+		}, api.PlayersPlan{Same: []string{"Ana", "Luis", "Pepe", "Jorge"}, Changes: []api.PlayerChange{}}},
+		{"twice, and in their order", []api.PlayerChange{
+			one("Luis", api.Deop, 0), one("LUIS", api.Deop, 0), one("luis", api.Op, 2), one("ana", api.Kick, 0), one("Ana", api.Kick, 0),
+		}, api.PlayersPlan{Changes: []api.PlayerChange{one("Luis", api.Deop, 0), one("Luis", api.Op, 2), one("Ana", api.Kick, 0)}}},
+	} {
+		if got := r.playersPlan(tt.ask...); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s:\ngot  %+v\nwant %+v", tt.name, got, tt.want)
+		}
+	}
+	if sent := r.commanded(); sent != nil {
+		t.Errorf("a plan sent %q", sent)
+	}
+
+	_, err := r.Command(t.Context(), "whitelist off")
+	must(t, err)
+	eventually(t, "the whitelist off", func() bool { return !r.roster().Whitelist })
+	got := r.playersPlan(one("jorge", api.WhitelistAdd, 0), one("ana", api.WhitelistRemove, 0), one("ana", api.Ban, 0))
+	if keys := problemKeys(got.Warnings); !slices.Equal(keys, []string{"players.whitelist_off"}) || len(got.Changes) != 3 {
+		t.Errorf("with the whitelist off: %+v", got)
+	}
+}
+
+func TestRemoveOfAnAdminWarns(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeList(roster.WhitelistFile, `[{"name":"Ana"},{"name":"Luis"}]`)
+	m.writeList(roster.OpsFile, `[{"name":"Ana","level":4}]`)
+	r := m.boot()
+	r.until("running")
+	remove := []api.PlayerChange{{Name: "ana", Action: api.WhitelistRemove}, {Name: "luis", Action: api.WhitelistRemove}}
+	got := r.playersPlan(remove...)
+	if len(got.Warnings) != 1 || got.Warnings[0].Key != "players.admin_still_joins" {
+		t.Fatalf("warnings %+v", got.Warnings)
+	}
+	for _, lang := range []string{"en", "es"} {
+		if text := i18n.New(lang).M(got.Warnings[0]); !strings.HasPrefix(text, "Ana ") || !strings.Contains(text, "mcsctl players deop Ana") {
+			t.Errorf("%s: %q", lang, text)
+		}
+	}
+	if got := r.playersPlan(append(remove, api.PlayerChange{Name: "Ana", Action: api.Deop})...); got.Warnings != nil {
+		t.Errorf("no longer an administrator: %+v", got.Warnings)
+	}
+}
+
+func TestApplyPlayersLive(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	newGame(t, m, "Eva", "Zoe", "Max")
+	m.writeList(roster.WhitelistFile, `[{"name":"Eva"},{"name":"Zoe"},{"name":"Max"}]`)
+	r := m.boot()
+	r.until("running")
+	playing := func(name string) bool { return r.player(name).Online }
+	for _, tt := range []struct {
+		change api.PlayerChange
+		said   string
+		seen   func() bool
+	}{
+		{api.PlayerChange{Name: "Ana", Action: api.WhitelistAdd}, "players.did_whitelist_add Ana", func() bool { return r.player("Ana").Listed }},
+		{api.PlayerChange{Name: "ana", Action: api.Op}, "players.did_op Ana 2", func() bool { return r.player("Ana").Level == 2 }},
+		{api.PlayerChange{Name: "ANA", Action: api.Deop}, "players.did_deop Ana", func() bool { return r.player("Ana").Level == 0 }},
+		{api.PlayerChange{Name: "ana", Action: api.WhitelistRemove}, "players.did_whitelist_remove Ana", func() bool { return !r.player("Ana").Listed }},
+		{api.PlayerChange{Name: "eva", Action: api.Kick, Reason: "so long"}, "players.did_kick Eva", func() bool { return !playing("Eva") }},
+		{api.PlayerChange{Name: "zoe", Action: api.Ban, Reason: "grief, twice"}, "players.did_ban Zoe",
+			func() bool { p := r.player("Zoe"); return p.Banned && p.BanReason == "grief, twice" && !p.Online }},
+		{api.PlayerChange{Name: "zoe", Action: api.Pardon}, "players.did_pardon Zoe", func() bool { return !r.player("Zoe").Banned }},
+	} {
+		ps, err := r.changePlayers(tt.change)
+		if err != nil || !slices.Equal(did(ps), []string{tt.said}) || !tt.seen() {
+			t.Errorf("%+v: %q, %v, %+v", tt.change, did(ps), err, r.roster().Players)
+		}
+	}
+	want := []string{"whitelist add Ana", "op Ana", "deop Ana", "whitelist remove Ana", "kick Eva so long", "ban Zoe grief, twice", "pardon Zoe"}
+	if got := r.commanded(); !slices.Equal(got, want) {
+		t.Errorf("sent %q, want %q", got, want)
+	}
+
+	ps, err := r.changePlayers(api.PlayerChange{Name: "max", Action: api.WhitelistAdd})
+	if err != nil || !slices.Equal(did(ps), []string{"players.same Max"}) || len(r.commanded()) != len(want) {
+		t.Errorf("already so: %q, %v", did(ps), err)
+	}
+	_, err = r.changePlayers(api.PlayerChange{Name: "Eva", Action: api.Kick})
+	if why := wantFailed(t, err, "Eva"); why[0].Key != "players.not_seen" || !strings.Contains(why[0].Args[0], "No player was found") {
+		t.Errorf("who does not play: %+v", why)
+	}
+}
+
+func TestOneUnknownNameAmongSeveral(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.rosterWait = 200 * time.Millisecond
+	m.install()
+	m.fakeAlso("FAKE_UNKNOWN=Nobody")
+	r := m.boot()
+	r.until("running")
+	add := func(name string) api.PlayerChange { return api.PlayerChange{Name: name, Action: api.WhitelistAdd} }
+	ps, err := r.changePlayers(add("Ana"), add("Nobody"), add("Luis"), api.PlayerChange{Name: "Nobody", Action: api.Op})
+	for _, why := range wantFailed(t, err, "Nobody", "Nobody") {
+		if why.Key != "players.not_seen" || why.Args[0] != "That player does not exist" {
+			t.Errorf("why %+v", why)
+		}
+	}
+	if want := []string{"players.did_whitelist_add Ana", "players.did_whitelist_add Luis"}; !slices.Equal(did(ps), want) {
+		t.Errorf("did %q", did(ps))
+	}
+	if got := playerNames(r.roster()); !slices.Equal(got, []string{"Ana", "Luis"}) {
+		t.Errorf("players %q", got)
+	}
+	if slices.Contains(r.commanded(), "op Nobody") {
+		t.Error("it went on with who could not be listed")
+	}
+}
+
+func TestPlayersWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.rosterWait, m.o.maxReply = 50*time.Millisecond, 50*time.Millisecond
+	m.install()
+	m.fake("silent-admin", "0s")
+	r := m.boot()
+	r.until("running")
+	_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Ban})
+	if why := wantFailed(t, err, "Ana"); why[0].Key != "players.no_answer" {
+		t.Errorf("why %+v", why)
+	}
+}
+
+func TestOpNeverGivesMore(t *testing.T) {
+	t.Parallel()
+	for _, level := range []int{0, 1} {
+		m := newMachine(t)
+		m.install()
+		r := m.boot()
+		r.until("running")
+		// Minecraft holds 2, and the service believes that it is 1.
+		must(t, r.d.state.Update(func(s *state.State) {
+			delete(s.Launched.Game, "op-permission-level")
+			s.Launched.Properties["op-permission-level"] = "1"
+		}))
+		_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op, Level: level})
+		if why := wantFailed(t, err, "Ana"); why[0].Key != "players.other_level" || !slices.Equal(why[0].Args, []string{"2", "1"}) {
+			t.Errorf("level %d: %+v", level, why)
+		}
+		if got := r.player("Ana").Level; got != 0 {
+			t.Errorf("level %d: she stays with %d", level, got)
+		}
+		if got := r.commanded(); !slices.Equal(got, []string{"whitelist add Ana", "op Ana", "deop Ana"}) {
+			t.Errorf("sent %q", got)
+		}
+	}
+}
+
+func TestOpAlsoLists(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{true, false} {
+		m := newMachine(t)
+		m.install()
+		want, steps := []string{"whitelist add Ana", "op Ana"}, []string{"players.did_whitelist_add Ana", "players.did_op Ana 2"}
+		if !on {
+			m.replaceProperty("white-list=true", "white-list=false")
+			want, steps = want[1:], steps[1:]
+		}
+		r := m.boot()
+		r.until("running")
+		ps, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op})
+		if err != nil || !slices.Equal(did(ps), steps) || !slices.Equal(r.commanded(), want) {
+			t.Errorf("whitelist %v: %q, %v, sent %q", on, did(ps), err, r.commanded())
+		}
+		if p := r.player("Ana"); p.Listed != on || p.Level != 2 {
+			t.Errorf("whitelist %v: %+v", on, p)
+		}
+	}
+}
+
+func TestApplyPlayersRefuses(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.quiet = 10 * time.Millisecond // a hundred commands
+	m.install()
+	m.writeList(roster.OpsFile, `[{"name":"Luis","level":4}]`)
+	r := m.boot()
+	r.until("running")
+	many := make([]api.PlayerChange, 101)
+	for i := range many {
+		many[i] = api.PlayerChange{Name: fmt.Sprintf("P_%03d", i), Action: api.Ban}
+	}
+	good := api.PlayerChange{Name: "Ana", Action: api.WhitelistAdd}
+	for _, tt := range []struct {
+		key     string
+		changes []api.PlayerChange
+	}{
+		{"api.bad_request", nil},
+		{"players.too_many", many},
+		{"setup.admin", []api.PlayerChange{good, {Name: "Ana\nstop", Action: api.Op}}},
+		{"setup.admin", []api.PlayerChange{good, {Name: "@a", Action: api.Kick}}},
+		{"setup.admin", []api.PlayerChange{good, {Action: api.Kick}}},
+		{"players.bad_action", []api.PlayerChange{good, {Name: "Ana", Action: "stop"}}},
+		{"players.bad_level", []api.PlayerChange{good, {Name: "Ana", Action: api.Op, Level: 5}}},
+		{"players.bad_level", []api.PlayerChange{good, {Name: "Ana", Action: api.Op, Level: -1}}},
+		{"api.bad_request", []api.PlayerChange{good, {Name: "Ana", Action: api.Ban, Level: 2}}},
+		{"api.bad_request", []api.PlayerChange{good, {Name: "Ana", Action: api.Pardon, Reason: "x"}}},
+		{"players.bad_reason", []api.PlayerChange{good, {Name: "Ana", Action: api.Ban, Reason: "a\nstop"}}},
+		{"players.bad_reason", []api.PlayerChange{good, {Name: "Ana", Action: api.Kick, Reason: "a\u202eb"}}},
+		{"players.bad_reason", []api.PlayerChange{good, {Name: "Ana", Action: api.Ban, Reason: strings.Repeat("ñ", 101)}}},
+	} {
+		_, err := r.changePlayers(tt.changes...)
+		wantKey(t, err, tt.key)
+		_, err = r.PlayersPlan(t.Context(), tt.changes)
+		wantKey(t, err, tt.key)
+	}
+	for _, c := range []api.PlayerChange{{Name: "Ana", Action: api.Op, Level: 1}, {Name: "Luis", Action: api.Op, Level: 2}} {
+		_, err := r.changePlayers(good, c)
+		wantKey(t, err, "players.needs_restart")
+	}
+	if sent := r.commanded(); sent != nil {
+		t.Errorf("sent %q", sent)
+	}
+	if ps, err := r.changePlayers(many[:100]...); err != nil || len(ps) != 100 {
+		t.Errorf("100 changes: %d, %v", len(ps), err)
+	}
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	for _, c := range []api.PlayerChange{good, {Name: "Ana", Action: api.Op, Level: 1}} {
+		_, err := r.changePlayers(c)
+		wantKey(t, err, api.First(supervisor.ErrNotRunning).Key)
+	}
+}
+
+func TestPlayersWaitForABackup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.fake("no-save", "")
+	m.o.saveWait = 3 * time.Second
+	r := m.runningServer()
+	backedUp := make(chan error, 1)
+	go func() {
+		_, err := r.backup(api.BackupRequest{})
+		backedUp <- err
+	}()
+	m.wantSaves("save-off", "save-all flush")
+	_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op})
+	wantKey(t, err, "daemon.busy_backup")
+	if sent := r.commanded(); sent != nil {
+		t.Errorf("sent %q", sent)
+	}
+	wantKey(t, <-backedUp, "backup.save_timeout")
+}
+
+func TestCancelledPlayers(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.rosterWait = time.Second
+	m.install()
+	m.fakeAlso("FAKE_UNKNOWN=Nobody")
+	r := m.boot()
+	r.until("running")
+	done := make(chan error, 1)
+	go func() {
+		done <- r.ApplyPlayers(t.Context(), api.ApplyPlayersRequest{ID: "p-1", Changes: []api.PlayerChange{
+			{Name: "Nobody", Action: api.WhitelistAdd}, {Name: "Ana", Action: api.WhitelistAdd},
+		}}, func(api.Progress) {})
+	}()
+	eventually(t, "the first command", func() bool { return len(r.commanded()) == 1 })
+	must(t, r.Cancel(t.Context(), "p-1"))
+	wantKey(t, <-done, keyCancelled)
+	if sent := r.commanded(); len(sent) != 1 {
+		t.Errorf("sent %q", sent)
+	}
+}

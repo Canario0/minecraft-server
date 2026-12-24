@@ -198,3 +198,21 @@ func TestOpLevel(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayersEnforcedAndNobodyPlaying(t *testing.T) {
+	t.Parallel()
+	for _, off := range []string{"white-list", "enforce-whitelist"} {
+		m := newMachine(t)
+		m.install()
+		m.replaceProperty(off+"=true", off+"=false")
+		r := m.boot()
+		r.until("running")
+		got := r.roster()
+		if got.Whitelist != (off != "white-list") || got.Enforced != (off != "enforce-whitelist") {
+			t.Errorf("without %s: %+v", off, got)
+		}
+		if !got.OnlineKnown {
+			t.Errorf("nobody plays, and it is known: %+v", got)
+		}
+	}
+}

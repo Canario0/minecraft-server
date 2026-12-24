@@ -100,6 +100,7 @@ type testHooks struct {
 	proc         string                                                                    // replaces /proc
 	findJava     func(major int) (string, error)                                           // supervisor.FindJava
 	freeMemory   func() (uint64, bool)                                                     // memory that can still be used; that of the machine
+	rosterWait   time.Duration                                                             // replaces that of roster_apply.go
 	playersLimit time.Duration                                                             // replaces that of find
 	waiting      func()                                                                    // somebody begins to wait for the players
 	drain        time.Duration                                                             // replaces drain

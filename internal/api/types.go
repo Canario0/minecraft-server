@@ -199,6 +199,49 @@ type PlayerList struct {
 	Problems    []i18n.Message `json:"problems,omitempty"` // files that cannot be read
 }
 
+// The actions of a PlayerChange.
+const (
+	WhitelistAdd    = "whitelist_add"
+	WhitelistRemove = "whitelist_remove"
+	Op              = "op"
+	Deop            = "deop"
+	Kick            = "kick"
+	Ban             = "ban"
+	Pardon          = "pardon"
+)
+
+// PlayerChange is something to do with a player.
+type PlayerChange struct {
+	Name   string `json:"name"`
+	Action string `json:"action"`
+	Level  int    `json:"level,omitempty"`  // of Op; 0 is what /op gives
+	Reason string `json:"reason,omitempty"` // of Kick and Ban
+}
+
+// PlayersPlanRequest asks what applying Changes would do.
+type PlayersPlanRequest struct {
+	Changes []PlayerChange `json:"changes"`
+}
+
+// PlayersPlan is what applying some changes of players would do.
+type PlayersPlan struct {
+	Restart  bool           `json:"restart"`        // a level needs it
+	Same     []string       `json:"same,omitempty"` // who already is so
+	Warnings []i18n.Message `json:"warnings,omitempty"`
+	Changes  []PlayerChange `json:"changes"` // those left to do, with the names as Minecraft writes them
+}
+
+// ApplyPlayersRequest does Changes, in their order.
+type ApplyPlayersRequest struct {
+	ID      string         `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Changes []PlayerChange `json:"changes"`
+	Now     bool           `json:"now,omitempty"`     // as StopOptions.Now
+	Restart bool           `json:"restart,omitempty"` // agreed to, if it needs one
+}
+
+// ErrNeedsRestart is when a level can only be given with a restart, and nobody agreed to it.
+var ErrNeedsRestart error = Fail(http.StatusConflict, "players.needs_restart")
+
 // What a setup finds in the folder of the server: nothing, so it can create a
 // server there; a server of mcsctl without its settings, which it can keep
 // (see SetupRequest.Recover); what a setup that was interrupted left, which a new

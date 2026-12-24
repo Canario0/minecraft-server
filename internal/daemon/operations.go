@@ -30,6 +30,7 @@ const (
 	opUpdate  = "update"  // of the mods and the loader
 	opUpgrade = "upgrade" // to another version of the game
 	opMods    = "mods"    // changes to mods
+	opPlayers = "players" // changes to players; the history has the commands
 	opLogs    = "logs"    // removal of old logs; not in the history
 )
 
@@ -136,7 +137,7 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
-		Cancellable: slices.Contains([]string{opStop, opRestart, opBackup, opRestore, opDelete, opUpdate, opUpgrade, opMods}, name) && !by.sure,
+		Cancellable: slices.Contains([]string{opStop, opRestart, opBackup, opRestore, opDelete, opUpdate, opUpgrade, opMods, opPlayers}, name) && !by.sure,
 	}
 	if op.info.Cancellable {
 		op.info.Step = api.StepAsking
