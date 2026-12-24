@@ -73,6 +73,15 @@ func places(t *testing.T) []place {
 			r.keys(then...)
 		}
 	}
+	toApply := func(plan func(s *service)) func(r *rig) {
+		return popup(func(r *rig) {
+			r.s.change(func() { plan(r.s) })
+			playersAt()(r)
+			r.m.roster.mark("Sara", api.PlayerChange{Action: api.Op, Level: 3})
+			r.keys("tab", "enter")
+			r.until("the question", func() bool { return len(r.buttons()) == 2 })
+		})
+	}
 	backupsAt := func(then ...string) func(r *rig) {
 		return func(r *rig) {
 			up("5")(r)
@@ -174,6 +183,14 @@ func places(t *testing.T) []place {
 			r.press(r.m.p.T("tui.players.ban"))
 		})},
 		{name: "players, adding", text: true, first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: popup(playersAt("tab", "enter"))},
+		{name: "players, apply", first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: toApply(func(*service) {})},
+		{name: "players, apply and restart", first: "Enter", harmful: true, serve: func(s *service) { s.roster = someone() }, reach: toApply(func(s *service) {
+			s.applied.plan = func(c []api.PlayerChange) api.PlayersPlan { return api.PlayersPlan{Changes: c, Restart: true} }
+		})},
+		{name: "players, kick", text: true, first: "Enter", harmful: true, serve: func(s *service) { s.roster = someone() }, reach: popup(func(r *rig) {
+			playersAt("enter")(r)
+			r.press(r.m.p.T("tui.players.kick"))
+		})},
 		{name: "players, none", nofocus: true, first: "Tab", reach: playersAt()},
 		{name: "players, offline", nofocus: true, first: "1-7", serve: func(s *service) { s.roster = someone() }, reach: func(r *rig) {
 			playersAt()(r)
@@ -718,19 +735,21 @@ func TestControlsAreConsistent(t *testing.T) {
 							across = first // → moves along the text
 						}
 						for _, tt := range []struct {
-							keys []string
+							key  string
 							want int
 						}{
-							{[]string{"right", "right", "right", "right"}, across},
-							{[]string{"left", "left", "left", "left"}, first},
-							{[]string{"tab", "tab", "tab", "tab"}, last},
-							{[]string{"shift+tab", "shift+tab", "shift+tab", "shift+tab"}, first},
-							{[]string{"down", "down", "down", "down"}, last},
-							{[]string{"up", "up", "up", "up"}, first},
+							{"right", across},
+							{"left", first},
+							{"tab", last},
+							{"shift+tab", first},
+							{"down", last},
+							{"up", first},
 						} {
-							r.keys(tt.keys...)
+							for range len(sheet.stops()) + 1 {
+								r.keys(tt.key)
+							}
 							if r.m.popup == nil || r.m.popup.focus != tt.want {
-								t.Errorf("%v: on %s", tt.keys, where(r))
+								t.Errorf("%s: on %s", tt.key, where(r))
 							}
 						}
 					}

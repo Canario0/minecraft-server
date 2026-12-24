@@ -40,14 +40,6 @@ func (s *service) Players(ctx context.Context) (api.PlayerList, error) {
 	return l, err
 }
 
-func (s *service) PlayersPlan(ctx context.Context, changes []api.PlayerChange) (api.PlayersPlan, error) {
-	return api.PlayersPlan{Changes: changes}, s.do(ctx, "roster plan")
-}
-
-func (s *service) ApplyPlayers(ctx context.Context, _ api.ApplyPlayersRequest, _ func(api.Progress)) error {
-	return s.do(ctx, "roster apply")
-}
-
 // someone is a list in the order of the service, with somebody of each kind. Marta, who is
 // an administrator, is not in the whitelist.
 func someone() api.PlayerList {

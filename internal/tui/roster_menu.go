@@ -54,9 +54,15 @@ func (d playerMenu) sheet(m *model) sheet {
 			return nil
 		})
 	}
+	kick := func() {
+		if s.canKick(m, p) {
+			opens("tui.players.kick", func(m *model) tea.Cmd { return m.openText(reasonDialog{d.name, api.Kick}, "") })
+		}
+	}
 	ban := s.markOfKind(d.name, kindBan)
 	if ban.Action == api.Ban { // it took the place of the others
 		undo(ban)
+		kick()
 		return sh
 	}
 	after := s.after(p) // nothing is given to who is banned
@@ -102,6 +108,7 @@ func (d playerMenu) sheet(m *model) sheet {
 	default:
 		opens("tui.players.ban", func(m *model) tea.Cmd { return m.openText(reasonDialog{d.name, api.Ban}, "") })
 	}
+	kick()
 	return sh
 }
 
@@ -169,7 +176,7 @@ func (d levelPick) sheet(m *model) sheet {
 		s.mark(d.name, api.PlayerChange{Action: api.Op, Level: i + 1})
 		return nil
 	}
-	sh := sheet{id: "level " + d.name, title: m.p.T("tui.players.level_title", plain(p.Name)),
+	sh := sheet{id: "level " + d.name, title: fit(m.p.T("tui.players.level_title", plain(p.Name)), m.width-6),
 		list: &pickList{accept: label, clicks: true, enter: choose},
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
@@ -196,23 +203,32 @@ func (d levelPick) sheet(m *model) sheet {
 	return sh
 }
 
-// reasonDialog asks for the reason of action, which it can do without.
+// reasonDialog asks for the reason of action, which it can do without. A ban is marked, and a
+// kick is for now.
 type reasonDialog struct{ name, action string }
 
 func (d reasonDialog) next(m *model) dialog { return whileKnown(m, d) }
 
 func (d reasonDialog) sheet(m *model) sheet {
-	s := sheet{id: d.action + " " + d.name, title: m.p.T("tui.players.title_"+d.action, d.name), field: m.textFieldOf(1),
+	s := sheet{id: d.action + " " + d.name, title: fit(m.p.T("tui.players.title_"+d.action, d.name), m.width-6), field: m.textFieldOf(1),
 		text: []para{{text: m.p.T("tui.players.what_" + d.action), spare: true}, {text: m.p.T("tui.players.reason")}}}
 	s.field.cleaned = "tui.players.reason_cleaned"
 	s.text = append(s.text, m.refusal()...)
+	s.danger = d.action == api.Kick
+	label := "tui.players.mark"
+	if s.danger {
+		label = "tui.players.kick_yes"
+	}
 	s.buttons = []button{
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-		{label: m.p.T("tui.players.mark"), press: func(m *model) tea.Cmd {
+		{label: m.p.T(label), danger: s.danger, press: func(m *model) tea.Cmd {
 			reason := strings.TrimSpace(s.field.typed)
 			if utf8.RuneCountInString(reason) > api.MaxReason || logs.Sanitize(reason) != reason {
 				m.popup.refused = sentence(m.p.T("players.bad_reason", strconv.Itoa(api.MaxReason))) + "."
 				return nil
+			}
+			if d.action == api.Kick {
+				return m.roster.kick(m, m.roster.person(d.name).Name, reason)
 			}
 			m.close()
 			m.roster.mark(d.name, api.PlayerChange{Action: d.action, Reason: reason})

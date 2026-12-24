@@ -64,6 +64,7 @@ type service struct {
 	mods    *modsFake      // see mods_test.go
 	catalog *catalogFake   // see below
 	roster  api.PlayerList // see roster_test.go
+	applied applyFake      // see roster_apply_test.go
 	// What the onboarding is told: see newSetupService. Each can be nil.
 	options  func(loader string, unstable bool) (api.SetupOptions, error)
 	versions func(loader string, unstable bool) (api.SetupVersions, error) // all of them; else those of options

@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/roster"
 )
@@ -40,9 +41,11 @@ type playersScreen struct {
 	scroll int
 	page   int
 
-	loader  string             // of the server that they are of
-	changes []api.PlayerChange // marked and not applied: at most one of each kind for each person
-	dropped []string           // the names of those taken out as somebody else did them, until the next mark
+	loader   string             // of the server that they are of
+	changes  []api.PlayerChange // marked and not applied: at most one of each kind for each person
+	dropped  []string           // the names of those taken out as somebody else did them, until the next mark
+	failed   []i18n.Message     // why the last changes applied were not done, until the next ones
+	applying *opRun             // until the list is read after it: what it does is not said to be so already
 }
 
 type rosterMsg struct {
@@ -76,16 +79,25 @@ func (s *playersScreen) reload(m *model) tea.Cmd {
 	})
 }
 
-func (s *playersScreen) update(m *model, msg rosterMsg) {
+func (s *playersScreen) update(m *model, msg rosterMsg) tea.Cmd {
 	if msg.gen != s.gen {
-		return
+		return nil
 	}
 	s.asking, s.err = false, msg.err
-	if msg.err == nil {
-		s.list, s.loaded, s.loader = msg.list, true, m.st.Loader
-		s.keepInStep()
-		s.index(s.rows(m))
+	if msg.err != nil {
+		return nil
 	}
+	was := s.list
+	s.list, s.loaded, s.loader = msg.list, true, m.st.Loader
+	s.keepInStep()
+	if s.applying != nil {
+		s.dropped = nil
+		if s.applying.over {
+			s.applying = nil
+		}
+	}
+	s.index(s.rows(m))
+	return s.askAgain(m, was)
 }
 
 // rows are the people as they are shown. Who is not in the list has a row, the last ones,
@@ -119,6 +131,9 @@ func (s *playersScreen) index(rows []present.PlayerRow) int {
 func (s *playersScreen) buttons(m *model) (all []tabButton) {
 	if !m.online() || !s.loaded {
 		return nil
+	}
+	if len(s.changes) > 0 && s.free(m) {
+		all = append(all, tabButton{m.p.T("tui.updates.apply"), func(m *model) tea.Cmd { return s.planMarks(m, false) }})
 	}
 	if len(s.changes) > 0 {
 		all = append(all, tabButton{m.p.T("tui.mods.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{s}) }})
@@ -259,7 +274,7 @@ func (s *playersScreen) view(m *model, w, h int) (title string, b block) {
 		notice = nil
 	}
 	if h-len(top.rows) < least {
-		signs := 1 + btoi(s.err != nil) + btoi(len(s.list.Problems) > 0) + btoi(!s.list.OnlineKnown)
+		signs := 1 + btoi(s.err != nil) + btoi(len(s.failed) > 0) + btoi(len(s.list.Problems) > 0) + btoi(!s.list.OnlineKnown)
 		top = s.brief(m, w, max(h-least, min(signs, h-btoi(least > 0))))
 	}
 	room := max(0, h-len(top.rows)-len(notice))
@@ -324,14 +339,17 @@ func (s *playersScreen) above(m *model, w int) (b block) {
 }
 
 // brief is above in h rows: first a row for each warning, or more if there is room, with the
-// files that cannot be read in one, and then what fits of how the whitelist is.
+// changes that failed in one, and the files that cannot be read in another, and then what fits of how the whitelist is.
 func (s *playersScreen) brief(m *model, w, h int) (b block) {
-	warnings := s.warnings(m)
-	if n := len(s.list.Problems); n > 1 {
-		files := para{mark: m.look.yellow.Render("!"), text: m.p.T("tui.players.unread", strconv.Itoa(n))}
-		first := btoi(s.err != nil)
-		warnings = slices.Replace(warnings, first, first+n, files)
+	warnings, first := s.warnings(m), btoi(s.err != nil)
+	inOne := func(n int, mark, key string) {
+		if n > 1 {
+			warnings = slices.Replace(warnings, first, first+n, para{mark: mark, text: m.p.T(key, strconv.Itoa(n))})
+		}
+		first += min(n, 1)
 	}
+	inOne(len(s.failed), m.look.red.Render("✗"), "tui.players.failed")
+	inOne(len(s.list.Problems), m.look.yellow.Render("!"), "tui.players.unread")
 	rows := wrap(oneLine(m.p.T(present.WhitelistKey(s.list))), w)
 	spare := max(0, h-len(warnings)-len(rows))
 	for _, n := range warnings {
@@ -352,11 +370,14 @@ func (s *playersScreen) brief(m *model, w, h int) (b block) {
 	return b
 }
 
-// warnings are why they could not be read the last time, the files that cannot be, and
+// warnings are why they could not be read the last time, the changes that failed, the files that cannot be, and
 // that it is not known who plays.
 func (s *playersScreen) warnings(m *model) (all []para) {
 	if s.err != nil {
 		all = append(all, para{mark: m.look.red.Render("✗"), text: sentence(m.explain(s.err))})
+	}
+	for _, f := range s.failed {
+		all = append(all, para{mark: m.look.red.Render("✗"), text: bounded(m.aboutPlayer(f))})
 	}
 	yellow := m.look.yellow.Render("!")
 	for _, p := range s.list.Problems {
@@ -530,6 +551,9 @@ func (s *playersScreen) unmark(name string, those func(action string) bool) {
 	s.takeOut(name, those)
 	s.keepInStep()
 	s.dropped = nil
+	if len(s.changes) == 0 {
+		s.failed = nil
+	}
 }
 
 // takeOut takes out the marks of name whose action is one of those, and the ones that made no
@@ -596,7 +620,7 @@ func (s *playersScreen) unapplied(m *model) (string, []string) {
 	return "tui.players.unapplied", said
 }
 
-func (s *playersScreen) discard() { s.changes, s.dropped, s.button = nil, nil, 0 }
+func (s *playersScreen) discard() { s.changes, s.dropped, s.failed, s.button = nil, nil, nil, 0 }
 
 // markWord is a change in the row of its person.
 func markWord(m *model, c api.PlayerChange) string {

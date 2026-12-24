@@ -217,6 +217,9 @@ func TestMenuOnlyOffersWhatMakesSense(t *testing.T) {
 				r := inPlayers(t, s, "en", 80, 24)
 				r.menuOf("Eva")
 				want := append([]string{"Close"}, map[bool][]string{true: tt.on, false: tt.off}[on]...)
+				if online {
+					want = append(want, "Kick…")
+				}
 				if got := r.buttons(); !slices.Equal(got, want) {
 					t.Errorf("whitelist %v, %+v: %q, want %q", on, p, got, want)
 				}
@@ -285,7 +288,7 @@ func TestAddPlayer(t *testing.T) {
 	// The name is written as it is known. Of who is in it already, the actions open.
 	add := func() {
 		t.Helper()
-		r.keys("tab", "tab")
+		r.keys("tab", "tab", "tab")
 		r.focused("Añadir…")
 		r.pass(time.Second)
 		r.keys("enter")
@@ -459,7 +462,7 @@ func TestLeavingWithMarksOfBoth(t *testing.T) {
 	r.press("Cancel")
 	r.keys("shift+tab", "shift+tab", "3")
 	r.until("the players", func() bool { return r.m.screen == playersTab && r.m.roster.loaded })
-	r.keys("tab")
+	r.keys("tab", "tab")
 	r.focused("Discard…")
 	r.pass(time.Second)
 	r.keys("enter")
@@ -789,6 +792,23 @@ func TestMarksSayTheEnd(t *testing.T) {
 			if t.Failed() {
 				return // the first is enough
 			}
+		}
+	}
+}
+
+// With the longest name every pop-up of a person fits in the smallest window.
+func TestTheLongestNameFits(t *testing.T) {
+	t.Parallel()
+	const name = "Longest_Name_016"
+	for _, lang := range []string{"en", "es"} {
+		s := rosterService(api.PlayerList{Whitelist: true, OnlineKnown: true, OpLevel: 4, Notice: true, Players: []api.Player{{Name: name, Online: true}}})
+		r := inPlayers(t, s, lang, 30, 20)
+		for _, label := range []string{"tui.players.op", "tui.players.ban", "tui.players.kick"} {
+			r.menuOf(name)
+			r.press(r.m.p.T(label))
+			r.until("the question", func() bool { return len(r.buttons()) == 2 })
+			r.fits(30, 20)
+			r.keys("esc")
 		}
 	}
 }

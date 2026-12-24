@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -732,12 +733,19 @@ func (s *modsScreen) above(m *model, w int) (b block) {
 	return b
 }
 
-// panel is msg as the panel says it, also in the messages it embeds: the backup by its id, not
-// with the command of the CLI.
+// inPanel are the messages that name a command of the CLI, as the panel says them.
+var inPanel = map[string]string{
+	"mods.backup_made":          "tui.mods.backup_made",
+	"players.admin_still_joins": "tui.players.admin_still_joins",
+	"players.may_be_op":         "tui.players.may_be_op",
+	"players.may_be_listed":     "tui.players.may_be_listed",
+	"players.may_be_pardoned":   "tui.players.may_be_pardoned",
+	"players.start_first":       "tui.players.start_first",
+}
+
+// panel is msg as the panel says it, also in the messages it embeds.
 func panel(msg i18n.Message) i18n.Message {
-	if msg.Key == "mods.backup_made" {
-		msg.Key = "tui.mods.backup_made"
-	}
+	msg.Key = cmp.Or(inPanel[msg.Key], msg.Key)
 	msg.Args = slices.Clone(msg.Args)
 	for i, a := range msg.Args {
 		if inner, ok := i18n.Embedded(a); ok {

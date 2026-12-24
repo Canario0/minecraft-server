@@ -646,15 +646,17 @@ func idTime(id string) (time.Time, bool) {
 // opRun is a backup, a restore or a deletion that was asked for from here, and what is
 // said of it.
 type opRun struct {
-	kind       string // backup, restore, delete, update or upgrade
+	kind       string // backup, restore, delete, update, upgrade, mods or players
 	id         string
 	since      time.Time
 	name, date string      // of the backup that is made or restored; when it is made, the service says the date
 	change     *gameChange // what an update or an upgrade was asked for
 	mods       *modsAsk    // what changes to mods were asked for
+	kick       bool        // of the players, somebody is disconnected and nothing else
 	// made is the step that says that it has ended, and warnings are what it warned of.
 	// They are written while the call goes on, and read after the call has ended.
 	made       i18n.Message
+	did        []i18n.Message // each change to the players
 	warnings   []i18n.Message
 	over       bool
 	err        error
@@ -672,11 +674,15 @@ var runWords = map[string]struct{ making, failed, cancelled string }{
 	"update":  {"tui.update.making", "tui.update.not_done", "tui.update.cancelled"},
 	"upgrade": {"tui.upgrade.making", "tui.upgrade.not_done", "tui.upgrade.cancelled"},
 	"mods":    {"tui.mods.making", "tui.mods.not_done", "tui.mods.cancelled"},
+	"players": {"tui.state.players", "tui.players.not_done", "tui.players.cancelled"},
 }
 
 func (r *opRun) on(p api.Progress) {
 	if strings.HasSuffix(p.Step.Key, ".done") || p.Step.Key == "mods.kept_off" {
 		r.made = p.Step
+	}
+	if r.kind == "players" && strings.HasPrefix(p.Step.Key, "players.") {
+		r.did = append(r.did, p.Step)
 	}
 	if p.Warning.Key != "" {
 		r.warnings = append(r.warnings, p.Warning)
@@ -690,6 +696,9 @@ func (r *opRun) next(*model) dialog { return r }
 
 func (r *opRun) sheet(m *model) sheet {
 	if r.over {
+		if failed := r.notDone(); len(failed) > 1 {
+			return r.failedSheet(m, failed)
+		}
 		e := r.ending(m)
 		return endedSheet(m, &e)
 	}
@@ -723,13 +732,25 @@ func (r *opRun) ending(m *model) ending {
 	words := runWords[r.kind]
 	if r.err != nil {
 		if api.First(r.err).Key == "daemon.cancelled" {
-			return ending{title: m.p.T("tui.follow.cancelled"), text: m.p.T(words.cancelled)}
+			if r.kick {
+				words.cancelled = "tui.players.kick_cancelled"
+			}
+			return r.warned(m, ending{title: m.p.T("tui.follow.cancelled"), text: m.p.T(words.cancelled)})
 		}
 		failed, err := words.failed, r.err
 		if r.kind == "mods" && startFailed(err) {
 			failed, err = "tui.mods.not_started", underTitle(err)
 		}
-		return ending{title: m.p.T(failed), text: sentence(m.explain(err)) + ".", danger: true, stays: true}
+		e := ending{title: m.p.T(failed), text: sentence(m.explain(err)) + ".", danger: true, stays: true}
+		if r.kind == "players" {
+			var why []string
+			for _, msg := range api.Messages(err) {
+				why = append(why, m.aboutPlayer(msg))
+			}
+			e.text = strings.Join(why, "; ")
+			e = r.warned(m, e)
+		}
+		return e
 	}
 	e := ending{title: m.p.T("tui.backups"), text: r.madeText(m)}
 	switch r.kind {
@@ -741,9 +762,19 @@ func (r *opRun) ending(m *model) ending {
 		e.title = m.p.T("tui.updates")
 	case "mods":
 		e.title = m.p.T("tui.mods")
+	case "players":
+		e.title = m.p.T("cli.players")
+		if len(r.did) > 0 {
+			e.text = r.didText(m)
+		}
 	}
-	for _, w := range r.warnings { // what it did, and what it could not do
-		e.text += ". " + sentence(plain(m.p.M(w)))
+	return r.warned(m, e)
+}
+
+// warned adds to e what it was warned of: what it did, and what it could not do.
+func (r *opRun) warned(m *model, e ending) ending {
+	for _, w := range r.warnings {
+		e.text = strings.TrimSuffix(e.text, ".") + ". " + m.aboutPlayer(w)
 		e.stays = true
 	}
 	return e

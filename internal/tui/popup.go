@@ -507,7 +507,7 @@ func (m *model) press(i int) tea.Cmd {
 		return nil
 	}
 	s := m.popup.dialog.sheet(m)
-	if f := s.field; f != nil && s.buttons[i].danger && f.typed != f.want {
+	if f := s.field; f != nil && f.want != "" && s.buttons[i].danger && f.typed != f.want {
 		m.popup.wrong = true // the red button does nothing until the word is right
 		return nil
 	}
@@ -653,6 +653,9 @@ func (m *model) drawn(s sheet, less, w, rows int) (in block, ok bool) {
 				gap()
 			case p.spare && less >= lessSpare, p.last && less >= lessLast, p.instead && less < lessSpare:
 			case p.short && less >= lessShort, p.cut:
+				if p.mark != "" {
+					p.text = fit(p.text, w-width(p.mark)-1)
+				}
 				p.text = fit(p.text, w)
 				in.add(p.draw(w)...)
 			default:

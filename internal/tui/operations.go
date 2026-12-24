@@ -72,6 +72,8 @@ func (m *model) done(msg doneMsg) tea.Cmd {
 		say = m.updates.finish(m, msg.err)
 	case op.name == "mods":
 		say = m.mods.finish(m, msg.err)
+	case op.name == "players":
+		say = m.roster.finish(m, msg.err)
 	case op.name == "kill" && f != nil:
 		f.killed(m, msg.killed, msg.err)
 	case f != nil && f.id == op.service:
