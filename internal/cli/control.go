@@ -142,10 +142,11 @@ func (a *app) agreeToForce(ctx context.Context, c *api.Client, yes, again bool) 
 	return st, nil
 }
 
-// over reports whether there is no Minecraft, and no restart that is going to launch it.
+// over reports whether there is no Minecraft, and no operation: the service knows whether
+// that one is going to launch it.
 func over(st api.Status) bool {
 	phase := supervisor.Phase(st.Phase)
-	return (phase == supervisor.Stopped || phase == supervisor.Failed) && !restarting(st)
+	return (phase == supervisor.Stopped || phase == supervisor.Failed) && st.Operation == nil
 }
 
 func restarting(st api.Status) bool { return st.Operation != nil && st.Operation.Name == "restart" }

@@ -63,7 +63,9 @@ type operation struct {
 	auto   bool // a change that the service makes by itself, set before it begins
 	// The rest is guarded by operations.mu.
 	yields bool          // a stop can take over, always from a start or a restart
-	again  bool          // it starts Minecraft again after a stop, so a force replaces it
+	again  bool          // it starts Minecraft after a stop, so a force has to do with it
+	fixed  bool          // it is changing files, so a force lets it finish
+	forced bool          // somebody forced a stop since then: Minecraft is not started
 	info   api.Operation // what the clients see
 }
 
@@ -80,6 +82,7 @@ type operations struct {
 	cancel context.CancelCauseFunc
 	closed bool
 	cur    *operation
+	last   time.Time // when the last Minecraft of an operation with again was launched
 	// settled reports whether the server is no longer starting: running, failed or
 	// stopped. Then a start that is still in progress has nothing left to do but to end.
 	// nil is never.
@@ -125,7 +128,7 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 	}
 	prev := o.cur
 	if prev != nil {
-		if name != opStop || !prev.yields && !(by.sure && prev.again) {
+		if name != opStop || !prev.yields && !(by.sure && prev.again && !prev.fixed) {
 			brief = prev.name == opLogs
 			if brief || prev.info.Step == api.StepStarting {
 				ending = prev.done
@@ -135,7 +138,8 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 		}
 		prev.cancel(replacedBy(by.user))
 	}
-	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart, again: name == opRestart}
+	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart,
+		again: slices.Contains([]string{opRestart, opUpdate, opUpgrade, opMods, opRestore, opDelete}, name)}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
 		Cancellable: slices.Contains([]string{opStop, opRestart, opBackup, opRestore, opDelete, opUpdate, opUpgrade, opMods, opPlayers}, name) && !by.sure,
@@ -180,18 +184,55 @@ func (o *operations) yield(op *operation) {
 	op.yields = true
 }
 
-// restarting says whether op is going to restart Minecraft.
+// restarting says whether op is going to start Minecraft after a stop.
 func (o *operations) restarting(op *operation, is bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	op.again = is
 }
 
-// restarts reports whether the operation in progress restarts Minecraft.
-func (o *operations) restarts() bool {
+// fix says that op begins to change files, or fails if it has been cancelled.
+func (o *operations) fix(op *operation) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.cur != nil && o.cur.again
+	if err := op.ctx.Err(); err != nil {
+		return err
+	}
+	op.fixed = true
+	return nil
+}
+
+// stayStopped makes op, which is changing files, leave Minecraft stopped.
+func (o *operations) stayStopped(op *operation) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op.forced = true
+}
+
+// staysForced is errStaysForced if op must leave Minecraft stopped.
+func (o *operations) staysForced(op *operation) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if op.forced {
+		return errStaysForced
+	}
+	return nil
+}
+
+// launched notes that op launched a Minecraft then.
+func (o *operations) launched(op *operation, at time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if op.again {
+		o.last = at
+	}
+}
+
+// ofRestart reports whether an operation launched the Minecraft of then after a stop.
+func (o *operations) ofRestart(at time.Time) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return at.Equal(o.last) || o.cur != nil && o.cur.again && o.cur.info.Step == api.StepStarting
 }
 
 // warn says that op waits until then. If it has been cancelled, it returns an error.
@@ -258,14 +299,22 @@ func (o *operations) cancelOne(id string, late bool, why error) (ended <-chan st
 	return op.done, nil
 }
 
-// replaceRestart cancels the operation in progress, if it restarts Minecraft, as a stop of
-// user would do to a restart. It does not wait for it.
-func (o *operations) replaceRestart(user string) {
+// force keeps the operation in progress from starting Minecraft, for a force of user. It does
+// not wait for it. found is whether there is one that would. If it is changing files it goes
+// on, without that start, or else it is cancelled, as a stop does to a restart.
+func (o *operations) force(user string) (found, goesOn bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.cur != nil && o.cur.again {
-		o.cur.cancel(replacedBy(user))
+	op := o.cur
+	switch {
+	case op == nil || !op.again:
+		return false, false
+	case op.fixed:
+		op.forced = true
+	default:
+		op.cancel(replacedBy(user))
 	}
+	return true, op.fixed
 }
 
 // restartWaits reports whether the operation in progress is the restart called id, and it

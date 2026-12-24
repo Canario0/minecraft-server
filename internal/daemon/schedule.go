@@ -414,6 +414,7 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 		return busyOnly(err)
 	}
 	defer d.ops.end(op)
+	d.ops.restarting(op, d.settings.current().Backups.StopServer) // before looking at Minecraft, so that no force is missed
 	if !d.runs() {
 		return nil
 	}
@@ -427,7 +428,9 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 	if msgs := api.Messages(err); len(msgs) > 0 && msgs[0].Key == "backup.not_steady" {
 		return nil // nothing was made: it stays due
 	}
-	if c, ok := errors.AsType[cancellation](err); ok && c.key == keyCancelled { // somebody did not want it now
+	if c, ok := errors.AsType[cancellation](err); ok && c.key == keyReplaced {
+		return nil // as when Minecraft is stopped: it stays due
+	} else if ok && c.key == keyCancelled { // somebody did not want it now
 		if saved := d.state.Update(func(s *state.State) { s.AutomaticWait = retry }); saved != nil {
 			d.log.Printf("cannot save the wait for the automatic backup: %v", saved)
 			d.backupWait.Store(&retry)
@@ -483,11 +486,14 @@ func (d *daemon) automatic(op *operation) (backup.Info, error) {
 	if err := d.halt(op.ctx); err != nil {
 		return backup.Info{}, err
 	}
+	if err := d.ops.fix(op); err != nil {
+		return backup.Info{}, err
+	}
 	info, err := d.makeBackup(op, backup.Automatic, quiet)
 	if err == nil {
 		d.madeBackup(op, "", info.ID)
 	}
-	if err := d.launch(op, true, failed); err != nil {
+	if err := d.launch(op, true, failed); err != nil && !errors.Is(err, errStaysForced) {
 		d.log.Printf("cannot start Minecraft again after an automatic backup: %s", english(err))
 	}
 	return info, err

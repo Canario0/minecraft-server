@@ -474,6 +474,9 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		c.ByChange = byChange(st.Updates.ByChange, job.mods)
 		moves = d.moves(job, work)
 	}
+	if err := d.ops.fix(op); err != nil {
+		return again(err)
+	}
 	if err := d.saveChange(&c); err != nil {
 		return again(err)
 	}
@@ -482,7 +485,15 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		if errors.Is(err, errCut) {
 			return api.Progress{}, err
 		}
+		if errors.Is(err, errStaysForced) && c.Kind == opMods {
+			return d.keepUnchecked(job, c, emit)
+		}
 		return d.rollback(op, c, err, emit)
+	}
+	if job.kind != opMods && !running { // or the next service would take that stop for one of now
+		if err := d.endRun(op, time.Time{}); err != nil {
+			return undo(err)
+		}
 	}
 	d.ops.progress(op, api.StepReplacing, 0, 0)
 	step("update.replacing")
@@ -524,6 +535,17 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	d.settleChange()
 	d.recheck(op)
 	return api.Progress{Step: changeDone(job, before.ID)}, nil
+}
+
+// keepUnchecked ends c, a change to mods whose start did not end because somebody forced a
+// stop: its jars stay, and nothing is said against them.
+func (d *daemon) keepUnchecked(job changeJob, c state.Change, emit func(api.Progress)) (api.Progress, error) {
+	if err := d.confirmChange(&c, nil); err != nil { // nil: it says nothing of how long one takes
+		return api.Progress{}, err
+	}
+	warn(emit, i18n.Message{Key: "mods.unchecked"})
+	warn(emit, api.First(errStaysForced))
+	return api.Progress{Step: changeDone(job, c.Backup)}, nil
 }
 
 func changeDone(job changeJob, backup string) i18n.Message {

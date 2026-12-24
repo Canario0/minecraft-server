@@ -39,10 +39,16 @@ const (
 // says what to do by hand.
 func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(api.Progress)) (api.Progress, error) {
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
-	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
-	tail := d.logTail(op.ctx, c, tailLines)
+	forced := errors.Is(why, errStaysForced) // which is no failure
+	err := d.endRun(op, d.sup.Snapshot().Started)
+	var tail []string
 	var blamed []state.Blamed
-	if c.Phase == changeStarting { // of the Java that started with the new files
+	if forced {
+		failed = i18n.Message{Key: "update.forced"}
+	} else {
+		tail = d.logTail(op.ctx, c, tailLines)
+	}
+	if c.Phase == changeStarting && !forced { // of the Java that started with the new files
 		blamed = d.blamed(d.sup.FailedStart())
 	}
 	if len(tail) > 0 && len(blamed) == 0 { // once Java has said all; a culprit says enough
@@ -61,7 +67,7 @@ func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(ap
 		c.Phase = changeRestoring
 		err = d.forgetUpdates(func(s *state.State) { // found for the files that failed
 			s.Change = &c
-			if !errors.Is(why, errChangeCut) { // a cut is no failure
+			if !forced && !errors.Is(why, errChangeCut) { // nor is a cut
 				s.Updates.NoteFailed(c.Combination)
 			}
 		})
@@ -107,25 +113,38 @@ func notStopped(kind string, err error) error {
 }
 
 // endRun stops Java of the run launched at started, or kills it if it does not stop in
-// time: its files are about to be replaced, so nothing of it is worth saving.
-func (d *daemon) endRun(ctx context.Context, started time.Time) error {
-	err := d.sup.Halt(ctx)
-	if !errors.Is(err, supervisor.ErrStopTimeout) {
-		return err
+// time: its files are about to be replaced, so nothing of it is worth saving. It withdraws
+// any stop that was remembered, unless somebody forced it during op.
+func (d *daemon) endRun(op *operation, started time.Time) error {
+	end := d.sup.Halt
+	if d.ops.staysForced(op) != nil {
+		end = d.sup.Stop
 	}
-	_, err = d.sup.KillIf(func(snap supervisor.Snapshot) (bool, error) {
+	err := end(op.ctx)
+	if errors.Is(err, supervisor.ErrStopTimeout) {
+		err = d.killRunOf(started)
+		if err == nil {
+			err = end(op.ctx) // waits for its end, once
+		}
+	}
+	if err == nil && d.ops.staysForced(op) != nil { // maybe since it halted
+		err = d.sup.Stop(op.ctx)
+	}
+	return err
+}
+
+// killRunOf kills the Java launched at started, if it has not ended, as part of a halt.
+func (d *daemon) killRunOf(started time.Time) error {
+	_, err := d.sup.KillIf(func(snap supervisor.Snapshot) (bool, error) {
 		if !snap.Started.Equal(started) {
 			return false, api.Fail(http.StatusConflict, "daemon.other_run")
 		}
-		return true, nil // part of this halt
+		return true, nil
 	}, nil)
 	if errors.Is(err, supervisor.ErrNotRunning) { // it ended meanwhile
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	return d.sup.Halt(ctx) // waits for its end, once
+	return err
 }
 
 // backupToPutBack is the backup id, read whole, ready to be put back on the server disk.
