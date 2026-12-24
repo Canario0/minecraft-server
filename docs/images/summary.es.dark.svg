@@ -1,15 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 842 272" width="842" height="272" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="15">
 <rect x=".5" y=".5" width="841" height="271" rx="10" fill="#171a14" stroke="#3a4033"/>
-<rect x="25" y="16" width="99" height="20" fill="#8fd46a"/>
-<text x="25" y="31" textLength="99" fill="#171a14" font-weight="bold">[1 Resumen]</text>
-<text x="142" y="31" textLength="81" fill="#8c907f">2 Consola</text>
-<text x="250" y="31" textLength="54" fill="#8c907f">3 Mods</text>
-<text x="331" y="31" textLength="81" fill="#8c907f">4 Backups</text>
-<text x="439" y="31" textLength="81" fill="#8c907f">5 Updates</text>
-<text x="547" y="31" textLength="81" fill="#8c907f">6 Ajustes</text>
-<text x="686.5" y="31" text-anchor="middle" fill="#8fd46a">●</text>
-<text x="700" y="31" textLength="81" fill="#8fd46a">En marcha</text>
-<text x="794.5" y="31" text-anchor="middle" fill="#8fd46a">▾</text>
+<rect x="25" y="16" width="90" height="20" fill="#8fd46a"/>
+<text x="25" y="31" textLength="90" fill="#171a14" font-weight="bold">[1 Resum.]</text>
+<text x="124" y="31" textLength="81" fill="#8c907f">2 Consola</text>
+<text x="223" y="31" textLength="81" fill="#8c907f">3 Jugado.</text>
+<text x="322" y="31" textLength="54" fill="#8c907f">4 Mods</text>
+<text x="394" y="31" textLength="81" fill="#8c907f">5 Backups</text>
+<text x="493" y="31" textLength="81" fill="#8c907f">6 Updates</text>
+<text x="592" y="31" textLength="81" fill="#8c907f">7 Ajustes</text>
+<text x="695.5" y="31" text-anchor="middle" fill="#8fd46a">●</text>
+<text x="709" y="31" textLength="81" fill="#8fd46a">En marcha</text>
+<text x="803.5" y="31" text-anchor="middle" fill="#8fd46a">▾</text>
 <path d="M29.5 46H34M29.5 46V56" stroke="#dfe3d6"/>
 <path d="M34 46H38.5M38.5 46H43" stroke="#dfe3d6"/>
 <text x="52" y="51" textLength="99" fill="#dfe3d6" font-weight="bold">Fabric 26.3</text>
@@ -236,7 +237,7 @@
 <text x="277" y="251" textLength="45" fill="#171a14">Enter</text>
 <text x="331" y="251" textLength="54" fill="#dfe3d6">entrar</text>
 <rect x="403" y="236" width="27" height="20" fill="#b9bdaa"/>
-<text x="403" y="251" textLength="27" fill="#171a14">1-6</text>
+<text x="403" y="251" textLength="27" fill="#171a14">1-7</text>
 <text x="439" y="251" textLength="90" fill="#dfe3d6">ir directo</text>
 <rect x="547" y="236" width="54" height="20" fill="#b9bdaa"/>
 <text x="547" y="251" textLength="54" fill="#171a14">Ctrl+T</text>

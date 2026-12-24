@@ -1,15 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 842 372" width="842" height="372" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="15">
 <rect x=".5" y=".5" width="841" height="371" rx="10" fill="#fbfcf7" stroke="#d9ddcd"/>
 <text x="52" y="31" textLength="63" fill="#6b6358">Summary</text>
-<rect x="133" y="16" width="99" height="20" fill="#2f7a1c"/>
-<text x="160" y="31" textLength="63" fill="#fbfcf7">Console</text>
-<text x="268" y="31" textLength="36" fill="#6b6358">Mods</text>
-<text x="349" y="31" textLength="63" fill="#6b6358">Backups</text>
-<text x="457" y="31" textLength="63" fill="#6b6358">Updates</text>
-<text x="565" y="31" textLength="72" fill="#6b6358">Settings</text>
-<text x="704.5" y="31" text-anchor="middle" fill="#2f7a1c">●</text>
-<text x="718" y="31" textLength="63" fill="#2f7a1c">Running</text>
-<text x="794.5" y="31" text-anchor="middle" fill="#2f7a1c">▾</text>
+<rect x="124" y="16" width="99" height="20" fill="#2f7a1c"/>
+<text x="151" y="31" textLength="63" fill="#fbfcf7">Console</text>
+<text x="250" y="31" textLength="63" fill="#6b6358">Players</text>
+<text x="349" y="31" textLength="36" fill="#6b6358">Mods</text>
+<text x="421" y="31" textLength="63" fill="#6b6358">Backups</text>
+<text x="520" y="31" textLength="63" fill="#6b6358">Updates</text>
+<text x="619" y="31" textLength="72" fill="#6b6358">Settings</text>
+<text x="713.5" y="31" text-anchor="middle" fill="#2f7a1c">●</text>
+<text x="727" y="31" textLength="63" fill="#2f7a1c">Running</text>
+<text x="803.5" y="31" text-anchor="middle" fill="#2f7a1c">▾</text>
 <path d="M29.5 66H34M29.5 66V76" stroke="#23261f"/>
 <path d="M34 66H38.5M38.5 66H43" stroke="#23261f"/>
 <text x="52" y="71" textLength="126" fill="#23261f" font-weight="bold">Console · live</text>

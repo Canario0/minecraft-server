@@ -2,14 +2,15 @@
 <rect x=".5" y=".5" width="841" height="271" rx="10" fill="#fbfcf7" stroke="#d9ddcd"/>
 <rect x="25" y="16" width="99" height="20" fill="#2f7a1c"/>
 <text x="25" y="31" textLength="99" fill="#fbfcf7" font-weight="bold">[1 Summary]</text>
-<text x="142" y="31" textLength="81" fill="#6b6358">2 Console</text>
-<text x="250" y="31" textLength="54" fill="#6b6358">3 Mods</text>
-<text x="331" y="31" textLength="81" fill="#6b6358">4 Backups</text>
-<text x="439" y="31" textLength="81" fill="#6b6358">5 Updates</text>
-<text x="547" y="31" textLength="90" fill="#6b6358">6 Settings</text>
-<text x="704.5" y="31" text-anchor="middle" fill="#2f7a1c">●</text>
-<text x="718" y="31" textLength="63" fill="#2f7a1c">Running</text>
-<text x="794.5" y="31" text-anchor="middle" fill="#2f7a1c">▾</text>
+<text x="133" y="31" textLength="81" fill="#6b6358">2 Console</text>
+<text x="232" y="31" textLength="81" fill="#6b6358">3 Players</text>
+<text x="331" y="31" textLength="54" fill="#6b6358">4 Mods</text>
+<text x="403" y="31" textLength="81" fill="#6b6358">5 Backups</text>
+<text x="502" y="31" textLength="81" fill="#6b6358">6 Updates</text>
+<text x="601" y="31" textLength="90" fill="#6b6358">7 Settings</text>
+<text x="713.5" y="31" text-anchor="middle" fill="#2f7a1c">●</text>
+<text x="727" y="31" textLength="63" fill="#2f7a1c">Running</text>
+<text x="803.5" y="31" text-anchor="middle" fill="#2f7a1c">▾</text>
 <path d="M29.5 46H34M29.5 46V56" stroke="#23261f"/>
 <path d="M34 46H38.5M38.5 46H43" stroke="#23261f"/>
 <text x="52" y="51" textLength="99" fill="#23261f" font-weight="bold">Fabric 26.3</text>
@@ -236,7 +237,7 @@
 <text x="259" y="251" textLength="45" fill="#fbfcf7">Enter</text>
 <text x="313" y="251" textLength="45" fill="#23261f">go in</text>
 <rect x="376" y="236" width="27" height="20" fill="#5f564b"/>
-<text x="376" y="251" textLength="27" fill="#fbfcf7">1-6</text>
+<text x="376" y="251" textLength="27" fill="#fbfcf7">1-7</text>
 <text x="412" y="251" textLength="126" fill="#23261f">go straight in</text>
 <rect x="556" y="236" width="54" height="20" fill="#5f564b"/>
 <text x="556" y="251" textLength="54" fill="#fbfcf7">Ctrl+T</text>
