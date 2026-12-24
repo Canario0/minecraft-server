@@ -55,12 +55,12 @@ func TestPlayersOutput(t *testing.T) {
 		want       string
 	}{
 		{"on", "en", on, "Whitelist on: only who is in it, and the administrators, can join\n" +
-			"  Ana    playing  whitelist         administrator · owner (4)\n" +
-			"  Marta  playing  not in whitelist  administrator · game master (2)\n" +
-			"  Luis            whitelist         administrator · moderator (1)\n" +
-			"  Sara            whitelist         administrator · admin (3)\n" +
-			"  Pepe                              banned · \"griefing\"\n" +
-			"  Jorge                             known\n" +
+			"  Ana    playing  whitelist   administrator · owner (4)\n" +
+			"  Marta  playing  not listed  administrator · game master (2)\n" +
+			"  Luis            whitelist   administrator · moderator (1)\n" +
+			"  Sara            whitelist   administrator · admin (3)\n" +
+			"  Pepe                        banned · \"griefing\"\n" +
+			"  Jorge                       known\n" +
 			"These levels are Minecraft's. A permissions mod or plugin may change what they\nallow\n"},
 		{"on", "es", on, "Whitelist puesta: solo entra quien está en ella o es administrador\n" +
 			"  Ana    jugando  whitelist      admin · todo (4)\n" +

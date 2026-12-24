@@ -92,11 +92,11 @@ func TestPlayersTab(t *testing.T) {
 	for lang, want := range map[string][]string{
 		"en": {
 			"Whitelist on: only who is in it, and the administrators, can join",
-			"▸ Ana    playing  whitelist         administrator · owner (4)",
-			"  Marta  playing  not in whitelist  administrator · game master (2)",
-			"  Luis            whitelist         administrator · moderator (1)",
+			"▸ Ana    playing  whitelist   administrator · owner (4)",
+			"  Marta  playing  not listed  administrator · game master (2)",
+			"  Luis            whitelist   administrator · moderator (1)",
 			"  Sara            whitelist",
-			"  Pepe                              banned · \"griefing\"",
+			"  Pepe                        banned · \"griefing\"",
 			"These levels are Minecraft's. A permissions mod or plugin may change what",
 			"they allow",
 			"Nothing marked: Enter opens the actions of a person",
@@ -138,6 +138,32 @@ func TestPlayersTab(t *testing.T) {
 	r := inPlayers(t, rosterService(someone()), "en", 80, 24)
 	r.send(tea.ColorProfileMsg{Profile: colorprofile.ASCII})
 	r.shows("▸[Ana]   playing  whitelist")
+}
+
+func TestTheLongestRowFits(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string][]string{
+		"en": {
+			"Whitelist on: only who is in it, and the administrators, can join",
+			"▸ Longest_Name_016  playing  not listed  administrator · game master (2)",
+			"  Luis                       whitelist   administrator · moderator (1)",
+			"Nothing marked: Enter opens the actions of a person",
+			"  Add…",
+		},
+		"es": {
+			"Whitelist puesta: solo entra quien está en ella o es administrador",
+			"▸ Longest_Name_016  jugando  sin whitelist  admin · comandos de juego (2)",
+			"  Luis                       whitelist      admin · moderador (1)",
+			"Nada marcado: Enter abre las acciones de una persona",
+			"  Añadir…",
+		},
+	} {
+		r := inPlayers(t, rosterService(api.PlayerList{Whitelist: true, OnlineKnown: true, OpLevel: 4, Players: []api.Player{
+			{Name: "Longest_Name_016", Online: true, Level: 2}, {Name: "Luis", Level: 1, Listed: true},
+		}}), lang, 80, 24)
+		r.hasInside(want...)
+		r.fits(80, 24)
+	}
 }
 
 func TestPlayersWithTheWhitelistOff(t *testing.T) {

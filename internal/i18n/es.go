@@ -910,6 +910,7 @@ var es = map[string]string{
 	"tui.players.nothing_marked":        "Nada marcado: Enter abre las acciones de una persona",
 	"tui.players.dropped":               "Ya está así: %s",
 	"tui.players.mark":                  "Marcar",
+	"tui.players.mark_whitelist_remove": "sin whitelist",
 	"tui.players.mark_deop":             "ya no es admin",
 	"tui.players.mark_ban":              "banear",
 	"tui.players.mark_pardon":           "perdonar",

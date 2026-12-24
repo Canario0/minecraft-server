@@ -654,8 +654,6 @@ func markWord(m *model, c api.PlayerChange) string {
 	switch c.Action {
 	case api.WhitelistAdd:
 		return m.p.T("cli.players_listed")
-	case api.WhitelistRemove:
-		return m.p.T("cli.players_not_listed")
 	case api.Op:
 		return levelName(m, c.Level)
 	}
