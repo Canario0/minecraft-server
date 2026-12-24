@@ -469,7 +469,6 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 	now := d.o.now()
 	info := p.info
 	info.ID, info.Created, info.Kind, info.User = backup.NewID(now), now.UTC(), kind, user
-	info.KeepAdmins = d.state.Get().KeepAdmins != nil
 	made, err := p.store.Create(op.ctx, p.src, info, backup.CreateOptions{
 		Progress: func(done, total int64) { d.ops.progress(op, api.StepCopying, done, total) },
 		Copied:   d.o.backupCopied,

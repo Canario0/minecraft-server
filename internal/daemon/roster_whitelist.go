@@ -11,7 +11,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/roster"
-	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -19,27 +18,33 @@ import (
 const actionLeftOut = "whitelist_failed"
 
 // beforeWhitelist is called before a save of white-list=value over before. If that turns it
-// on, the administrators go in the whitelist first: now, or before the next launch if there
-// may be a Minecraft, or an operation that changes the files. d.settings.edit must be held.
+// on with Minecraft stopped, the administrators go in the whitelist first. If it runs, they
+// go before the next launch, for which the change is noted. d.settings.edit must be held, so
+// that nothing launches Java meanwhile.
 func (d *daemon) beforeWhitelist(user string, before map[string]string, value string) {
 	if value != "true" || nextOf(d.state.Get(), before, "white-list") == "true" {
 		return
 	}
-	d.noteKeepAdmins(&state.KeepAdmins{User: user}) // first, in case the service ends before it is done
-	if phase := d.sup.Snapshot().Phase; (phase == supervisor.Stopped || phase == supervisor.Failed) && d.ops.show() == nil {
+	if phase := d.sup.Snapshot().Phase; phase == supervisor.Stopped || phase == supervisor.Failed {
 		d.keepAdmins(user)
 	}
 }
 
-func (d *daemon) noteKeepAdmins(k *state.KeepAdmins) {
-	if err := d.state.Update(func(s *state.State) { s.KeepAdmins = k }); err != nil {
-		d.log.Printf("cannot note that the administrators go in the whitelist: %v", err)
+// whitelistAtLaunch puts the administrators in a whitelist that was turned on since the last
+// launch, unless that Minecraft had it on already.
+func (d *daemon) whitelistAtLaunch() {
+	st := d.state.Get()
+	asked := st.Requested["white-list"]
+	if asked.Value != "true" || st.Launched == nil {
+		return
+	}
+	if held, _ := st.Launched.Holds("white-list"); held != "true" {
+		d.keepAdmins(asked.User)
 	}
 }
 
 // keepAdmins puts in the whitelist the administrators who are not in it, for user, who turned
-// it on. If some cannot be, it says why, and it is tried again before the next launch. There
-// has to be no Java.
+// it on. It says who cannot be, and why. There has to be no Java.
 func (d *daemon) keepAdmins(user string) {
 	l := d.lists()
 	var failed []i18n.Message
@@ -61,21 +66,8 @@ func (d *daemon) keepAdmins(user string) {
 			in = append(in, op.Entry)
 		}
 	}
-	if len(failed) == 0 {
-		d.noteKeepAdmins(nil)
-		return
+	if len(failed) > 0 {
+		d.log.Printf("administrators may be missing from the whitelist: %s", english(&api.Error{Msgs: failed}))
+		d.record(user, actionLeftOut, i18n.Embed(failed...))
 	}
-	d.log.Printf("the whitelist was turned on: %s", i18n.New("en").M(adminsLeftOut(failed)))
-	d.noteKeepAdmins(&state.KeepAdmins{User: user, Failed: failed})
-	err := d.state.Update(func(s *state.State) {
-		s.Repeat(state.Event{At: d.o.now(), User: user, Action: actionLeftOut, Detail: i18n.Embed(failed...)}, overFailure(""))
-	})
-	if err != nil {
-		d.log.Printf("cannot save the history: %v", err)
-	}
-}
-
-// adminsLeftOut says that some administrators may not be in the whitelist, and why.
-func adminsLeftOut(why []i18n.Message) i18n.Message {
-	return i18n.Message{Key: "settings.admins_left_out", Args: []string{i18n.Embed(why...)}}
 }

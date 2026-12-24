@@ -77,7 +77,6 @@ var es = map[string]string{
 	"settings.enforced":              "obligatoria: quien no está en la lista es expulsado",
 	"settings.not_enforced":          "no obligatoria: quien ya está dentro se queda aunque no esté en la lista (enforce-whitelist=false)",
 	"settings.not_applied":           "%s=%s no se ha podido aplicar antes de arrancar Minecraft (%s); se intentará otra vez en el próximo arranque",
-	"settings.admins_left_out":       "puede que falten administradores en la whitelist (%s); se intentará otra vez en el próximo arranque",
 	"settings.changed":               "el fichero ha cambiado desde que se leyeron sus ajustes; vuelve a leerlos",
 	"settings.bad_file":              "%s no es un fichero de ajustes: usa config o properties",
 

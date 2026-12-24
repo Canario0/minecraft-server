@@ -125,9 +125,6 @@ func (d *daemon) warnings(saved state.State) []i18n.Message {
 			warnings = append(warnings, notApplied(k, requested[k]))
 		}
 	}
-	if k := saved.KeepAdmins; k != nil && len(k.Failed) > 0 {
-		warnings = append(warnings, adminsLeftOut(k.Failed))
-	}
 	if d.o.account.changed {
 		warnings = append(warnings, i18n.Message{Key: "daemon.wrong_user", Args: []string{serviceUser, serviceUser}})
 	}

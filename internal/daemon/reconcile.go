@@ -226,18 +226,10 @@ func (d *daemon) requestChanges(user string, before map[string]string, content [
 func (d *daemon) launchWith(memory string) {
 	d.settings.edit.Lock()
 	defer d.settings.edit.Unlock()
-	before, _, err := d.observe()
-	if err != nil {
+	if _, _, err := d.observe(); err != nil {
 		d.log.Printf("cannot read server.properties before the launch: %v", err)
 	}
-	keep := d.state.Get().KeepAdmins
-	switch {
-	case keep == nil:
-	case nextOf(d.state.Get(), before, "white-list") == "true": // before it is on, so that a cut leaves nobody out
-		d.keepAdmins(keep.User)
-	case err == nil: // it was turned off again
-		d.noteKeepAdmins(nil)
-	}
+	d.whitelistAtLaunch()
 	set := d.o.setProperty
 	if set == nil {
 		set = instance.SetProperties
@@ -269,11 +261,8 @@ func (d *daemon) launchWith(memory string) {
 		}
 	}
 	active := d.active()
-	err = d.state.Update(func(s *state.State) {
+	err := d.state.Update(func(s *state.State) {
 		s.Launched, s.Requested = l, nil
-		if _, off := failed["white-list"]; off && s.KeepAdmins == nil { // there may be others by then
-			s.KeepAdmins = keep
-		}
 		noteActive(s, active)
 		if len(failed) > 0 {
 			s.Requested = failed
@@ -296,7 +285,7 @@ func (d *daemon) launchWith(memory string) {
 func overFailure(key string) func(state.Event) bool {
 	return func(e state.Event) bool {
 		switch e.Action {
-		case opStart, opStop, opRestart, "kill", actionLeftOut:
+		case opStart, opStop, opRestart, "kill":
 			return true
 		case actionFailed:
 			return !strings.HasPrefix(e.Detail, key+"=")

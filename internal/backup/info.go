@@ -41,8 +41,6 @@ type Info struct {
 	Version       string    `json:"mcsctl"`             // of mcsctl
 	// ByChange are the jars that a change had turned off, and not their owner, without .disabled.
 	ByChange []string `json:"by_change,omitempty"`
-	// KeepAdmins is whether the whitelist was going to be on, still without its administrators.
-	KeepAdmins bool `json:"keep_admins,omitempty"`
 }
 
 // ArchiveManifest is the name of the last entry of an archive: its Info, for whoever opens

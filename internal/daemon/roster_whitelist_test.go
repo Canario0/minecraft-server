@@ -5,12 +5,10 @@ package daemon
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/roster"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -58,13 +56,14 @@ func (m *machine) addedBy(user, name string) (n int) {
 	return n
 }
 
-func leftOut(st api.Status) (texts []string) {
-	for _, w := range st.Warnings {
-		if w.Key == "settings.admins_left_out" {
-			texts = append(texts, i18n.New("en").M(w))
+// leftOut are the events that say that administrators could not be put in the whitelist.
+func (m *machine) leftOut() (events []state.Event) {
+	for _, e := range m.state().Get().History {
+		if e.Action == actionLeftOut {
+			events = append(events, e)
 		}
 	}
-	return texts
+	return events
 }
 
 func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
@@ -101,8 +100,8 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 			t.Errorf("history %+v", m.state().Get().History)
 		}
 		kept(t, m)
-		if !strings.Contains(m.properties(), "white-list=true\n") || leftOut(r.status()) != nil {
-			t.Errorf("warnings %v\n%s", r.status().Warnings, m.properties())
+		if !strings.Contains(m.properties(), "white-list=true\n") || m.leftOut() != nil {
+			t.Errorf("failed %v\n%s", m.leftOut(), m.properties())
 		}
 
 		// Once: who is taken out later stays out.
@@ -116,8 +115,13 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		must(t, r.set("white-list", "true"))
 		m.wantListed("Luis", "Old_Ana")
 		kept(t, m)
-		m.writeList(roster.WhitelistFile, anaIn)
 		must(t, r.Start(t.Context()))
+		r.until("running")
+		if m.addedBy(me(t), "Luis") != 1 {
+			t.Errorf("history %+v", m.state().Get().History)
+		}
+		m.writeList(roster.WhitelistFile, anaIn)
+		restart(t, r)
 		m.wantListed("Old_Ana")
 	})
 	t.Run("the file is edited", func(t *testing.T) {
@@ -153,6 +157,15 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		restart(t, r)
 		m.wantListed("Old_Ana")
 
+		// Turned on in the game too, whose Minecraft has it on since.
+		m, r = openServer(t, false)
+		held := m.properties()
+		must(t, r.set("max-players", "10")) // that it is back tells that Minecraft wrote the file
+		must(t, r.set("white-list", "true"))
+		m.gameWrites(held, map[string]string{"white-list": "true"})
+		restart(t, r)
+		m.wantListed("Old_Ana")
+
 		// Turned on and off again before the restart.
 		m, r = openServer(t, false)
 		must(t, r.set("white-list", "true"))
@@ -165,42 +178,26 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		m.wantListed("Old_Ana")
 	})
 	for _, file := range []string{roster.OpsFile, roster.WhitelistFile} {
-		for _, stopped := range []bool{true, false} {
-			name := file + " broken, running"
-			if stopped {
-				name = file + " broken, stopped"
+		t.Run(file+" broken", func(t *testing.T) {
+			t.Parallel()
+			m, r := openServer(t, false)
+			good := m.list(file)
+			m.writeList(file, `[{"uuid":`)
+			must(t, r.set("white-list", "true"))
+			restart(t, r)
+			if got := m.list(file); got != `[{"uuid":` {
+				t.Errorf("the broken file is now %q", got)
 			}
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				m, r := openServer(t, stopped)
-				good := m.list(file)
-				m.writeList(file, `[{"uuid":`)
-				must(t, r.set("white-list", "true"))
-				if stopped {
-					if got := leftOut(r.status()); len(got) != 1 {
-						t.Errorf("at once it says %q", got)
-					}
-					must(t, r.Start(t.Context()))
-				} else {
-					restart(t, r)
-				}
-				if got := m.list(file); got != `[{"uuid":` {
-					t.Errorf("the broken file is now %q", got)
-				}
-				if got := leftOut(r.status()); len(got) != 1 || !strings.Contains(got[0], file) || !strings.Contains(m.logged(), file) || !strings.Contains(m.properties(), "white-list=true") {
-					t.Errorf("it says %q", got)
-				}
-				if h := m.state().Get().History; !slices.ContainsFunc(h, func(e state.Event) bool { return e.Action == actionLeftOut && e.User == me(t) }) {
-					t.Errorf("history %+v", h)
-				}
-				m.writeList(file, good) // the next start tries again
-				restart(t, r)
-				m.wantListed("Luis", "Old_Ana")
-				if got := leftOut(r.status()); got != nil {
-					t.Errorf("it still says %q", got)
-				}
-			})
-		}
+			if !strings.Contains(m.logged(), file) || !strings.Contains(m.properties(), "white-list=true\n") {
+				t.Errorf("%s\n%s", m.logged(), m.properties())
+			}
+			m.writeList(file, good) // too late: it is not tried again
+			restart(t, r)
+			m.wantListed("Old_Ana")
+			if got := m.leftOut(); len(got) != 1 || got[0].User != me(t) || !strings.Contains(got[0].Detail, file) {
+				t.Errorf("history %+v", got)
+			}
+		})
 	}
 	t.Run("one that has no account", func(t *testing.T) {
 		t.Parallel()
@@ -208,13 +205,13 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		m.writeList(roster.OpsFile, `[{"name":"Eva","level":4},{"uuid":"2","name":"Luis","level":1}]`)
 		must(t, r.set("white-list", "true"))
 		m.wantListed("Luis", "Old_Ana")
-		if got := leftOut(r.status()); len(got) != 1 || !strings.Contains(got[0], "Eva: ") || strings.Contains(got[0], "Luis") {
-			t.Errorf("it says %q", got)
+		if got := m.leftOut(); len(got) != 1 || !strings.Contains(got[0].Detail, "Eva") || strings.Contains(got[0].Detail, "Luis") {
+			t.Errorf("history %+v", got)
 		}
 	})
 }
 
-// While an operation goes on, which may be replacing the lists, it waits for the launch.
+// A server that never started notes nothing for its launch, so an operation is no reason to wait.
 func TestWhitelistOnDuringAnOperation(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -227,11 +224,9 @@ func TestWhitelistOnDuringAnOperation(t *testing.T) {
 	go func() { _, err := r.backup(api.BackupRequest{}); done <- err }()
 	<-copying
 	must(t, r.set("white-list", "true"))
-	m.wantListed("Old_Ana")
+	m.wantListed("Luis", "Old_Ana")
 	close(release)
 	must(t, <-done)
-	must(t, r.Start(t.Context()))
-	m.wantListed("Luis", "Old_Ana")
 }
 
 // The administrators go first, so a cut between the two files leaves nobody out; and the
@@ -249,24 +244,7 @@ func TestWhitelistOnIsCut(t *testing.T) {
 	}
 	r = m.boot()
 	r.until("running")
-	if strings.Contains(m.properties(), "white-list=true\n") || m.state().Get().KeepAdmins == nil {
-		t.Errorf("it is not pending: %s", m.properties())
-	}
-}
-
-// A backup made between the save and the restart has the setting without the administrators.
-func TestWhitelistOnComesBackWithABackup(t *testing.T) {
-	t.Parallel()
-	m, r := openServer(t, false)
-	must(t, r.set("white-list", "true"))
-	id := r.made(api.BackupRequest{})
-	must(t, r.Restart(t.Context(), api.StopOptions{}))
-	m.writeList(roster.WhitelistFile, `[]`)
-	_, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
-	must(t, err)
-	r.until("running")
-	m.wantListed("Luis", "Old_Ana")
-	if m.state().Get().KeepAdmins != nil {
-		t.Error("it is still pending")
+	if strings.Contains(m.properties(), "white-list=true\n") {
+		t.Errorf("it could be written: %s", m.properties())
 	}
 }
