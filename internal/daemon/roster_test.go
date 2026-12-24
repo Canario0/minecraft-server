@@ -49,7 +49,7 @@ func TestPlayersList(t *testing.T) {
 	})
 	must(t, err)
 	m.writeList(roster.BansFile, string(bans))
-	m.writeList(roster.KnownFile, `[{"uuid":"9","name":"Jorge"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"9","name":"Jorge","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	r.until("running")
 
@@ -81,7 +81,7 @@ func TestPlayersList(t *testing.T) {
 		t.Errorf("without names: %+v", got)
 	}
 	must(t, r.Stop(t.Context(), api.StopOptions{}))
-	if got := r.roster(); got.OnlineKnown || !got.Whitelist || len(got.Players) != 7 {
+	if got := r.roster(); !got.OnlineKnown || !got.Whitelist || len(got.Players) != 7 { // nobody plays
 		t.Errorf("stopped: %+v", got)
 	}
 }

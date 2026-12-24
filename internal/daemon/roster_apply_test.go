@@ -109,7 +109,7 @@ func TestPlayersPlan(t *testing.T) {
 	m.writeList(roster.WhitelistFile, `[{"uuid":"1","name":"Ana"},{"uuid":"2","name":"Luis"}]`)
 	m.writeList(roster.OpsFile, `[{"uuid":"2","name":"Luis","level":4}]`)
 	m.writeList(roster.BansFile, `[{"uuid":"3","name":"Pepe"}]`)
-	m.writeList(roster.KnownFile, `[{"uuid":"9","name":"Jorge"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"9","name":"Jorge","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	r.until("running")
 	one := func(name, action string, level int) api.PlayerChange {
@@ -658,6 +658,7 @@ func TestLevelGivenMeanwhile(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.install()
+	m.writeList(roster.KnownFile, cached("1", "Ana", future))
 	r := m.boot()
 	r.until("running")
 	release := r.holdMinecraft(m)

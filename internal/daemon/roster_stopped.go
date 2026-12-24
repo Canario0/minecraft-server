@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"strconv"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -34,7 +33,7 @@ func (d *daemon) changeStopped(user string, job playersJob, c api.PlayerChange, 
 		return err
 	}
 	if !is {
-		if err := d.edit(user, c, d.account(c.Name)); err != nil {
+		if err := d.edit(user, c, d.lists().account(c.Name)); err != nil {
 			return err
 		}
 	}
@@ -43,13 +42,13 @@ func (d *daemon) changeStopped(user string, job playersJob, c api.PlayerChange, 
 }
 
 func (d *daemon) makeOpStopped(user string, job playersJob, c api.PlayerChange, did func(key string, args ...string)) error {
-	if _, _, err := d.opOf(c.Name); err != nil {
+	if _, err := d.personIn(roster.OpsFile, c.Name); err != nil {
 		return err
 	}
 	if _, err := d.propertiesInUse(); err != nil { // they say the level, and if the whitelist is on
 		return err
 	}
-	e := d.account(c.Name)
+	e := d.lists().account(c.Name)
 	if e.UUID == "" {
 		return api.ErrStartFirst
 	}
@@ -87,35 +86,13 @@ func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 		err = roster.SetLevel(dir, e, c.Level)
 		detail += " " + strconv.Itoa(c.Level)
 	default:
-		_, err = roster.Remove(dir, file, c.Name)
+		_, err = roster.Remove(dir, file, e)
 	}
 	if err := d.syncedLater(err, file); err != nil {
 		return cannotUse(filepath.Join(dir, file), err)
 	}
 	d.record(user, opPlayers, detail)
 	return nil
-}
-
-// account looks for the account of name in Minecraft's files, and is zero if it is not known.
-// A file that cannot be read has none.
-func (d *daemon) account(name string) roster.Entry {
-	dir := d.p.ServerDir
-	all, _ := roster.Known(dir) // first, as Minecraft keeps it up to date
-	listed, _ := roster.Whitelist(dir)
-	all = append(all, listed...)
-	ops, _ := roster.Ops(dir)
-	for _, op := range ops {
-		all = append(all, op.Entry)
-	}
-	return accountIn(all, name)
-}
-
-func accountIn(list []roster.Entry, name string) roster.Entry {
-	i := slices.IndexFunc(list, func(e roster.Entry) bool { return e.UUID != "" && roster.Same(e.Name, name) })
-	if i < 0 {
-		return roster.Entry{}
-	}
-	return list[i]
 }
 
 // beforeLevel does what goes before a level that only a restart gives, and returns the
@@ -127,7 +104,7 @@ func (d *daemon) beforeLevel(user string, job playersJob, name string, did func(
 	if err := d.listAdmin(user, job, name, did); err != nil {
 		return roster.Entry{}, err
 	}
-	if e := d.account(name); e.UUID != "" {
+	if e := d.lists().account(name); e.UUID != "" {
 		return e, nil
 	}
 	return d.findAccount(user, name)
@@ -141,9 +118,9 @@ func (d *daemon) findAccount(user, name string) (e roster.Entry, err error) {
 		return e, err
 	}
 	sent, err := d.tell(user, "whitelist add "+name, func() (bool, error) {
-		list, err := roster.Whitelist(d.p.ServerDir)
-		e = accountIn(list, name)
-		return e.UUID != "", d.unreadable(roster.WhitelistFile, err)
+		l := d.lists()
+		e = l.account(name)
+		return e.UUID != "" && l.person(name).Listed, d.unreadable(roster.WhitelistFile, l.failed[roster.WhitelistFile])
 	})
 	if listed {
 		return e, err
@@ -213,8 +190,8 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 // canGiveLevel fails if ops.json cannot be read, or if name was an administrator and somebody
 // has changed that.
 func (d *daemon) canGiveLevel(job playersJob, name string) error {
-	_, is, err := d.opOf(name)
-	if err == nil && !is && job.levels[name].was {
+	p, err := d.personIn(roster.OpsFile, name)
+	if err == nil && !p.op && job.levels[name].was {
 		return api.Fail(http.StatusConflict, "players.no_longer_op")
 	}
 	return err

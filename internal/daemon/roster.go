@@ -7,9 +7,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
-	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -28,64 +26,70 @@ func (d *daemon) Players() (api.PlayerList, error) {
 	return list, err
 }
 
-// readPlayers is Players, with the names of the files that could not be read.
-func (d *daemon) readPlayers() (list api.PlayerList, unread []string, err error) {
-	_, l, err := d.installed()
+// propertiesFile is where Minecraft has its settings.
+const propertiesFile = "server.properties"
+
+// readPlayers is Players, with what it read. The file of the settings may be in its failed.
+func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
+	_, loader, err := d.installed()
 	if err != nil {
-		return api.PlayerList{}, nil, err
+		return api.PlayerList{}, lists{}, err
 	}
 	inUse, err := d.propertiesInUse()
 	out := api.PlayerList{
 		Whitelist: inUse("white-list") == "true",
 		Enforced:  inUse("enforce-whitelist") == "true",
 		OpLevel:   opLevel(inUse("op-permission-level")),
-		Notice:    l.AddonsDir() != "",
+		Notice:    loader.AddonsDir() != "",
 		Problems:  api.Messages(err),
 	}
 
 	dir := d.p.ServerDir
-	found := people{}
-	if now := d.playersNow(runOf(d.sup.Snapshot())); now != nil && now.Names != nil {
+	l := d.lists()
+	found := l.people()
+	now := d.sup.Snapshot()
+	out.OnlineKnown = now.PID == 0
+	if playing := d.playersNow(runOf(now)); playing != nil && playing.Names != nil {
 		out.OnlineKnown = true
-		for _, name := range now.Names {
-			found.named(name).Online = true
+		for _, name := range playing.Names {
+			found.of(roster.Entry{Name: name}).Online = true
 		}
 	}
-	unreadable := func(file string, err error) {
-		if err != nil {
-			unread = append(unread, file)
+	for _, e := range l.whitelist {
+		found.of(e).Listed = true
+	}
+	for _, op := range l.ops {
+		p := found.of(op.Entry)
+		p.Level = max(p.Level, op.Level)
+	}
+	for _, b := range l.bans {
+		p := found.of(b.Entry)
+		p.Banned, p.BanReason = true, banReason(b.Reason)
+	}
+	files := []string{roster.WhitelistFile, roster.OpsFile, roster.BansFile}
+	if !out.Whitelist {
+		files = append(files, roster.KnownFile)
+		known, _ := roster.Known(dir)
+		most := len(found.rows) + maxKnown
+		for _, e := range known {
+			if len(found.rows) == most {
+				break
+			}
+			if !found.has(e) {
+				found.of(e)
+			}
+		}
+	}
+	for _, file := range files {
+		if err := l.failed[file]; err != nil {
 			out.Problems = append(out.Problems, unreadableList(filepath.Join(dir, file), err))
 		}
 	}
-	listed, err := roster.Whitelist(dir)
-	unreadable(roster.WhitelistFile, err)
-	for _, e := range listed {
-		found.named(e.Name).Listed = true
-	}
-	ops, err := roster.Ops(dir)
-	unreadable(roster.OpsFile, err)
-	for _, op := range ops {
-		found.named(op.Name).Level = op.Level
-	}
-	bans, err := roster.Bans(dir)
-	unreadable(roster.BansFile, err)
-	for _, b := range bans {
-		p := found.named(b.Name)
-		p.Banned, p.BanReason = true, banReason(b.Reason)
-	}
-	if !out.Whitelist {
-		known, err := roster.Known(dir)
-		unreadable(roster.KnownFile, err)
-		most := len(found) + maxKnown
-		for _, e := range known {
-			if len(found) == most {
-				break
-			}
-			found.named(e.Name)
-		}
+	if err != nil {
+		l.failed[propertiesFile] = err
 	}
 	out.Players = found.sorted()
-	return out, unread, nil
+	return out, l, nil
 }
 
 // propertiesInUse returns what gives the value of a setting of server.properties: the
@@ -129,38 +133,4 @@ func banReason(s string) string {
 		return string(reason[:maxBanReason-1]) + "…"
 	}
 	return string(reason)
-}
-
-// people are players by their name in lower case.
-type people map[string]*api.Player
-
-// named returns the player called name, adding it if it is new.
-func (p people) named(name string) *api.Player {
-	key := strings.ToLower(name)
-	if p[key] == nil {
-		p[key] = &api.Player{Name: name}
-	}
-	return p[key]
-}
-
-func (p people) sorted() []api.Player {
-	group := func(p api.Player) int {
-		switch {
-		case p.Online:
-			return 0
-		case p.Level > 0 || p.Listed:
-			return 1
-		case p.Banned:
-			return 2
-		}
-		return 3
-	}
-	all := make([]api.Player, 0, len(p))
-	for _, player := range p {
-		all = append(all, *player)
-	}
-	slices.SortFunc(all, func(a, b api.Player) int {
-		return cmp.Or(cmp.Compare(group(a), group(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
-	})
-	return all
 }

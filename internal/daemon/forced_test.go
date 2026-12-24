@@ -120,7 +120,7 @@ var restarters = []restarter{
 	{
 		name: opPlayers,
 		prepare: func(f *forcing) {
-			f.m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana"}]`)
+			f.m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 			f.m.whitelistOff()
 		},
 		begin: func(f *forcing, on func(api.Progress)) error {

@@ -30,13 +30,21 @@ const (
 // maxSize is far more than the lists of a big server take.
 const maxSize = 4 << 20
 
-// Entry is a player in a list.
+// dateFormat is how Minecraft writes when something ends.
+const dateFormat = "2006-01-02 15:04:05 -0700"
+
+// Entry is a player in a list. Who they are is their UUID: the name may be an old one.
 type Entry struct {
 	UUID string `json:"uuid"`
 	Name string `json:"name"`
 }
 
 func (e Entry) entry() Entry { return e }
+
+// SameAccount reports whether e and other are the same account, which has to be known.
+func (e Entry) SameAccount(other Entry) bool {
+	return e.UUID != "" && strings.EqualFold(e.UUID, other.UUID)
+}
 
 // Op is an operator and its permission level.
 type Op struct {
@@ -47,8 +55,18 @@ type Op struct {
 // Ban is a banned player.
 type Ban struct {
 	Entry
-	Reason string `json:"reason"`
+	Reason  string `json:"reason"`
+	Expires string `json:"expires"`
 }
+
+// Ends is when the ban ends, or zero if it is for ever, as with anything but a date.
+func (b Ban) Ends() time.Time {
+	end, _ := time.Parse(dateFormat, b.Expires)
+	return end
+}
+
+// Expired reports whether the ban has ended. Minecraft may leave it in the file.
+func (b Ban) Expired() bool { return !b.Ends().IsZero() && time.Now().After(b.Ends()) }
 
 // Whitelist returns the players of the whitelist.
 func Whitelist(dir string) ([]Entry, error) { return read[Entry](dir, WhitelistFile) }
@@ -62,10 +80,28 @@ func Bans(dir string) ([]Ban, error) { return read[Ban](dir, BansFile) }
 // Known returns the players that the server has seen, the most recent first.
 func Known(dir string) ([]Entry, error) { return read[Entry](dir, KnownFile) }
 
+// Accounts returns those of Known whose account has not expired. Minecraft looks for the
+// others again, as their name may be of somebody else now.
+func Accounts(dir string) ([]Entry, error) {
+	type cached struct {
+		Entry
+		ExpiresOn string `json:"expiresOn"`
+	}
+	list, err := read[cached](dir, KnownFile)
+	var valid []Entry
+	for _, c := range list {
+		if end, err := time.Parse(dateFormat, c.ExpiresOn); err == nil && time.Now().Before(end) && c.UUID != "" {
+			valid = append(valid, c.Entry)
+		}
+	}
+	return valid, err
+}
+
 // Same reports whether two names are of the same player.
 func Same(a, b string) bool { return strings.EqualFold(a, b) }
 
-// SetLevel makes e an operator with level, or changes the level of one.
+// SetLevel makes e an operator with level, or changes the level of one. Another account
+// with that name is taken out.
 func SetLevel(dir string, e Entry, level int) error {
 	added, err := toRecord(struct {
 		Entry
@@ -76,9 +112,10 @@ func SetLevel(dir string, e Entry, level int) error {
 		return err
 	}
 	return edit(dir, OpsFile, e.Name, func(records []record) ([]record, bool) {
+		records = slices.DeleteFunc(records, func(r record) bool { return Same(r.entry().Name, e.Name) && !e.SameAccount(r.entry()) })
 		found := false
 		for _, r := range records {
-			if r.is(e.Name) {
+			if e.SameAccount(r.entry()) {
 				r["level"], found = added["level"], true
 			}
 		}
@@ -89,12 +126,13 @@ func SetLevel(dir string, e Entry, level int) error {
 	})
 }
 
-// Remove takes name out of the list in file, and reports whether it was there.
-func Remove(dir, file, name string) (bool, error) {
+// Remove takes out of the list in file every entry that has the account of e or its name,
+// and reports whether there was one.
+func Remove(dir, file string, e Entry) (bool, error) {
 	found := false
-	err := edit(dir, file, name, func(records []record) ([]record, bool) {
+	err := edit(dir, file, e.Name, func(records []record) ([]record, bool) {
 		n := len(records)
-		records = slices.DeleteFunc(records, func(r record) bool { return r.is(name) })
+		records = slices.DeleteFunc(records, func(r record) bool { return e.SameAccount(r.entry()) || Same(r.entry().Name, e.Name) })
 		found = len(records) < n
 		return records, found
 	})
@@ -102,30 +140,34 @@ func Remove(dir, file, name string) (bool, error) {
 }
 
 // Add puts e in the whitelist.
-func Add(dir string, e Entry) error { return add(dir, WhitelistFile, e.Name, e) }
+func Add(dir string, e Entry) error {
+	return add(dir, WhitelistFile, e, e, func(record) bool { return false })
+}
 
-// AddBan bans e for ever. Someone already banned stays as they are.
+// AddBan bans e for ever, also if they have a ban with an end. Someone already banned for
+// ever stays as they are.
 func AddBan(dir string, e Entry, reason string) error {
-	return add(dir, BansFile, e.Name, struct {
+	return add(dir, BansFile, e, struct {
 		Entry
 		Created string `json:"created"`
 		Source  string `json:"source"`
 		Expires string `json:"expires"`
 		Reason  string `json:"reason"`
-	}{e, time.Now().Format("2006-01-02 15:04:05 -0700"), "mcsctl", "forever", reason})
+	}{e, time.Now().Format(dateFormat), "mcsctl", "forever", reason}, record.ends)
 }
 
-// add appends v to the list in file unless name is in it.
-func add(dir, file, name string, v any) error {
+// add appends v, the entry of e, to the list in file, unless e has one that is not old.
+func add(dir, file string, e Entry, v any, old func(record) bool) error {
 	added, err := toRecord(v)
 	if err != nil {
 		return err
 	}
-	return edit(dir, file, name, func(records []record) ([]record, bool) {
-		if slices.ContainsFunc(records, func(r record) bool { return r.is(name) }) {
+	return edit(dir, file, e.Name, func(records []record) ([]record, bool) {
+		is := func(r record) bool { return e.SameAccount(r.entry()) }
+		if slices.ContainsFunc(records, func(r record) bool { return is(r) && !old(r) }) {
 			return records, false
 		}
-		return append(records, added), true
+		return append(slices.DeleteFunc(records, is), added), true
 	})
 }
 
@@ -141,9 +183,18 @@ func toRecord(v any) (record, error) {
 	return r, json.Unmarshal(data, &r)
 }
 
-func (r record) is(name string) bool {
-	var s string
-	return json.Unmarshal(r["name"], &s) == nil && Same(s, name)
+// entry is who r is of. What cannot be read is empty.
+func (r record) entry() (e Entry) {
+	_ = json.Unmarshal(r["uuid"], &e.UUID)
+	_ = json.Unmarshal(r["name"], &e.Name)
+	return e
+}
+
+// ends reports whether r, a ban, has an end.
+func (r record) ends() bool {
+	var b Ban
+	_ = json.Unmarshal(r["expires"], &b.Expires)
+	return !b.Ends().IsZero()
 }
 
 // read returns the entries of file that have a valid name.

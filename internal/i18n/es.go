@@ -324,6 +324,7 @@ var es = map[string]string{
 	"players.start_first":          "aún no se conoce su cuenta, y solo Minecraft puede buscarla: arranca antes Minecraft",
 	"players.no_longer_op":         "ya no es administrador, porque alguien lo cambió antes del reinicio, así que no se le ha dado ningún nivel",
 	"players.may_be_listed":        "%s. Puede que siga en la whitelist: compruébalo con mcsctl players",
+	"players.may_be_pardoned":      "%s. Puede que ya no tenga el baneo que tenía, que no era para siempre: compruébalo con mcsctl players",
 	"players.restarted":            "Minecraft ha vuelto a arrancar",
 
 	"backup.cannot_read":            "no se puede leer %s: %s",

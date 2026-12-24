@@ -324,6 +324,7 @@ var en = map[string]string{
 	"players.start_first":          "their account is not known yet, and only Minecraft can look for it: start Minecraft first",
 	"players.no_longer_op":         "they are no longer an administrator, as somebody changed it before the restart, so they were not given a level",
 	"players.may_be_listed":        "%s. They may still be in the whitelist: check it with mcsctl players",
+	"players.may_be_pardoned":      "%s. The ban that they had, which was not for ever, may be gone: check it with mcsctl players",
 	"players.restarted":            "Minecraft has started again",
 
 	"backup.cannot_read":            "cannot read %s: %s",

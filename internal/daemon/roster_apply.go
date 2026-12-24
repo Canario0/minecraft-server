@@ -117,40 +117,48 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 	if err := checkPlayerChanges(changes); err != nil {
 		return playersJob{}, err
 	}
-	list, unread, err := d.readPlayers()
+	list, l, err := d.readPlayers()
 	if err != nil {
 		return playersJob{}, err
 	}
-	was, now := people{}, people{}
+	written := map[string]string{} // how each name is, by the name in lower case
+	write := func(name string) { written[strings.ToLower(name)] = cmp.Or(written[strings.ToLower(name)], name) }
 	for _, p := range list.Players {
-		*was.named(p.Name), *now.named(p.Name) = p, p
+		write(p.Name)
 	}
-	known, _ := roster.Known(d.p.ServerDir) // only for how a name is written
+	known, _ := roster.Known(d.p.ServerDir)
 	for _, e := range known {
-		now.named(e.Name)
+		write(e.Name)
 	}
+	now := map[string]*person{}
 
 	job := playersJob{lists: list.Whitelist, opLevel: list.OpLevel, levels: map[string]newLevel{}, replaced: map[int]bool{}}
 	plan := &job.plan
 	plan.Changes, plan.Warnings = []api.PlayerChange{}, list.Problems
 	running := d.sup.Snapshot().PID != 0
-	last := map[*api.Player]api.PlayerChange{}
+	last := map[string]api.PlayerChange{}
 	deposed := map[string]bool{} // by these changes
-	var unlisted []*api.Player
+	var unlisted []*person
 	aboutList := false
 	for _, c := range changes {
-		p := now.named(c.Name)
-		c.Name, c.Reason = p.Name, strings.TrimSpace(c.Reason)
-		if last[p] == c {
+		write(c.Name)
+		c.Name, c.Reason = written[strings.ToLower(c.Name)], strings.TrimSpace(c.Reason)
+		if last[c.Name] == c {
 			continue
 		}
-		last[p] = c
+		last[c.Name] = c
+		was := l.person(c.Name)
+		p := now[c.Name]
+		if p == nil {
+			copied := was
+			p, now[c.Name] = &copied, &copied
+		}
 		aboutList = aboutList || c.Action == api.WhitelistAdd || c.Action == api.WhitelistRemove
 		if c.Action == api.WhitelistRemove && !slices.Contains(unlisted, p) {
 			unlisted = append(unlisted, p)
 		}
-		if !slices.Contains(unread, listOf(c.Action)) && alreadySo(*p, c) { // else applying it says why not
-			if alreadySo(*was.named(c.Name), c) && !slices.Contains(plan.Same, c.Name) {
+		if l.failed[listOf(c.Action)] == nil && alreadySo(*p, c) { // else applying it says why not
+			if alreadySo(was, c) && !slices.Contains(plan.Same, c.Name) {
 				plan.Same = append(plan.Same, c.Name)
 			}
 			continue
@@ -166,19 +174,19 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 				}
 			}
 			deposed[c.Name] = true
-		case running && c.Action == api.Op && (p.Level > 0 || c.Level != 0 && c.Level != job.opLevel):
-			was := was.named(c.Name).Level > 0 || slices.Contains(unread, roster.OpsFile) // or it may be so
-			job.levels[c.Name] = newLevel{cmp.Or(c.Level, job.opLevel), was && !deposed[c.Name]}
+		case running && c.Action == api.Op && (p.op || c.Level != 0 && c.Level != job.opLevel):
+			wasOp := was.op || l.failed[roster.OpsFile] != nil // or it may be so
+			job.levels[c.Name] = newLevel{cmp.Or(c.Level, job.opLevel), wasOp && !deposed[c.Name]}
 		}
 		plan.Changes = append(plan.Changes, c)
 		job.follow(p, c)
 	}
 	plan.Restart = len(job.levels) > 0
-	if aboutList && !job.lists {
+	if aboutList && !job.lists && l.failed[propertiesFile] == nil {
 		plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.whitelist_off"})
 	}
 	for _, p := range unlisted {
-		if p.Level > 0 && !p.Listed {
+		if p.op && !p.Listed {
 			plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.admin_still_joins", Args: []string{p.Name, p.Name}})
 		}
 	}
@@ -199,36 +207,38 @@ func listOf(action string) string {
 }
 
 // alreadySo reports whether c would change nothing of p. A kick is always done.
-func alreadySo(p api.Player, c api.PlayerChange) bool {
+func alreadySo(p person, c api.PlayerChange) bool {
 	switch c.Action {
 	case api.WhitelistAdd:
 		return p.Listed
 	case api.WhitelistRemove:
-		return !p.Listed
+		return !p.inWhitelist
 	case api.Op:
-		return p.Level > 0 && (c.Level == 0 || c.Level == p.Level)
+		return p.op && (c.Level == 0 || c.Level == p.Level)
 	case api.Deop:
-		return p.Level == 0
+		return !p.inOps
 	case api.Ban:
-		return p.Banned
+		return p.Banned && !p.ends
 	case api.Pardon:
-		return !p.Banned
+		return !p.inBans
 	}
 	return false
 }
 
 // follow leaves p as it is after c.
-func (job playersJob) follow(p *api.Player, c api.PlayerChange) {
+func (job playersJob) follow(p *person, c api.PlayerChange) {
 	switch c.Action {
 	case api.WhitelistAdd, api.WhitelistRemove:
 		p.Listed = c.Action == api.WhitelistAdd
+		p.inWhitelist = p.Listed
 	case api.Op:
-		p.Level = cmp.Or(c.Level, job.opLevel)
-		p.Listed = p.Listed || job.lists
+		p.op, p.inOps, p.Level = true, true, cmp.Or(c.Level, job.opLevel)
+		p.Listed, p.inWhitelist = p.Listed || job.lists, p.inWhitelist || job.lists
 	case api.Deop:
-		p.Level = 0
+		p.op, p.inOps, p.Level = false, false, 0
 	case api.Ban, api.Pardon:
 		p.Banned = c.Action == api.Ban
+		p.inBans, p.ends = p.Banned, false
 	}
 }
 
@@ -325,11 +335,33 @@ func (d *daemon) changePlayer(user string, job playersJob, c api.PlayerChange, d
 		return d.makeOp(user, job, c, did)
 	case api.Kick:
 		err = d.kick(user, c.Name, commandOf(c))
+	case api.Ban:
+		err = d.ban(user, c)
 	default:
 		_, err = d.tell(user, commandOf(c), d.isDone(c))
 	}
 	if err == nil {
 		did("players.did_"+c.Action, c.Name)
+	}
+	return err
+}
+
+// ban bans for ever. Minecraft leaves a ban with an end as it is, so that one goes first.
+func (d *daemon) ban(user string, c api.PlayerChange) error {
+	was, err := d.personIn(roster.BansFile, c.Name)
+	if err != nil {
+		return err
+	}
+	pardoned := false
+	if was.ends {
+		_, err = d.say(user, "pardon "+c.Name)
+		pardoned = was.Banned && mayBeRead(err)
+	}
+	if err == nil {
+		_, err = d.tell(user, commandOf(c), d.isDone(c))
+	}
+	if err != nil && pardoned {
+		return api.Fail(http.StatusBadGateway, "players.may_be_pardoned", i18n.Embed(api.Messages(err)...))
 	}
 	return err
 }
@@ -342,13 +374,10 @@ func commandOf(c api.PlayerChange) string {
 
 // isDone looks for c, of a list, in its file.
 func (d *daemon) isDone(c api.PlayerChange) func() (bool, error) {
-	switch c.Action {
-	case api.WhitelistAdd, api.WhitelistRemove:
-		return d.isListed(c.Name, c.Action == api.WhitelistAdd)
-	case api.Ban, api.Pardon:
-		return d.isBanned(c.Name, c.Action == api.Ban)
+	return func() (bool, error) {
+		p, err := d.personIn(listOf(c.Action), c.Name)
+		return err == nil && alreadySo(p, c), err
 	}
-	return d.isNoOp(c.Name)
 }
 
 // makeOp never leaves anybody with a level higher than the one asked for: Minecraft may
@@ -356,9 +385,9 @@ func (d *daemon) isDone(c api.PlayerChange) func() (bool, error) {
 func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did func(key string, args ...string)) error {
 	level := 0
 	isOp := func() (bool, error) {
-		op, found, err := d.opOf(c.Name)
-		level = op.Level
-		return found, err
+		p, err := d.personIn(roster.OpsFile, c.Name)
+		level = p.Level
+		return p.op, err
 	}
 	switch found, err := isOp(); {
 	case err != nil:
@@ -506,9 +535,15 @@ func (d *daemon) tell(user, line string, done func() (bool, error)) (sent bool, 
 	}
 	answer, err := d.say(user, line)
 	if err != nil {
-		return errors.Is(err, supervisor.ErrNotReading) && !errors.Is(err, supervisor.ErrNotSent), err
+		return mayBeRead(err), err
 	}
 	return true, d.await(answer, done)
+}
+
+// mayBeRead reports whether Minecraft may have read a line, or still do so, from the error
+// of sending it.
+func mayBeRead(err error) bool {
+	return err == nil || errors.Is(err, supervisor.ErrNotReading) && !errors.Is(err, supervisor.ErrNotSent)
 }
 
 // say is send to a Minecraft that runs: one that is starting would do it later, once it has
@@ -565,38 +600,20 @@ func notSeen(answer []string) error {
 	return api.Fail(http.StatusBadGateway, "players.not_seen", text)
 }
 
-// The next ones look in the files of Minecraft.
+// The next two are of the account alone, not of others that are in the file with its name.
 
 func (d *daemon) isListed(name string, want bool) func() (bool, error) {
 	return func() (bool, error) {
-		list, err := roster.Whitelist(d.p.ServerDir)
-		is := slices.ContainsFunc(list, func(e roster.Entry) bool { return roster.Same(e.Name, name) })
-		return is == want && err == nil, d.unreadable(roster.WhitelistFile, err)
-	}
-}
-
-func (d *daemon) isBanned(name string, want bool) func() (bool, error) {
-	return func() (bool, error) {
-		list, err := roster.Bans(d.p.ServerDir)
-		is := slices.ContainsFunc(list, func(b roster.Ban) bool { return roster.Same(b.Name, name) })
-		return is == want && err == nil, d.unreadable(roster.BansFile, err)
+		p, err := d.personIn(roster.WhitelistFile, name)
+		return err == nil && p.Listed == want, err
 	}
 }
 
 func (d *daemon) isNoOp(name string) func() (bool, error) {
 	return func() (bool, error) {
-		_, found, err := d.opOf(name)
-		return !found && err == nil, err
+		p, err := d.personIn(roster.OpsFile, name)
+		return err == nil && !p.op, err
 	}
-}
-
-func (d *daemon) opOf(name string) (op roster.Op, found bool, err error) {
-	list, err := roster.Ops(d.p.ServerDir)
-	i := slices.IndexFunc(list, func(o roster.Op) bool { return roster.Same(o.Name, name) })
-	if i < 0 {
-		return roster.Op{}, false, d.unreadable(roster.OpsFile, err)
-	}
-	return list[i], true, nil
 }
 
 // unreadable is err, of reading the list in file, for a person.

@@ -179,6 +179,16 @@ func TestLists(t *testing.T) {
 			players:  "Ana",
 		},
 		{
+			name: "the lists are of accounts, and an expired one is looked up",
+			files: map[string]string{
+				"ops.json": ana, "whitelist.json": pepe,
+				"usercache.json": `[{"uuid":"1","name":"New","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"2","name":"Old","expiresOn":"2020-01-01 00:00:00 +0000"}]`,
+			},
+			commands: []string{"op New", "deop New", "whitelist remove Old"},
+			answers:  []string{"Nothing changed. The player is already an operator", "Made New no longer a server operator", "Player is not whitelisted"},
+			lists:    map[string]string{"ops.json": ""},
+		},
+		{
 			name:     "names that do not exist",
 			unknown:  "Nobody,Ghost",
 			commands: []string{"whitelist add nobody", "whitelist remove Ghost", "op Ghost", "deop Ghost", "ban Ghost", "pardon Ghost"},

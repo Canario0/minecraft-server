@@ -268,7 +268,7 @@ func duringBan(t *testing.T, meanwhile func(*machine, *running), changes ...api.
 	m.install()
 	m.whitelistOff()
 	m.writeList(roster.OpsFile, `[{"uuid":"2","name":"Luis","level":4}]`)
-	m.writeList(roster.KnownFile, `[{"uuid":"a","name":"A_1"},{"uuid":"b","name":"B_2"},{"uuid":"c","name":"C_3"},{"uuid":"d","name":"D_4"},{"uuid":"e","name":"E_5"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"a","name":"A_1","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"b","name":"B_2","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"c","name":"C_3","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"d","name":"D_4","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"e","name":"E_5","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	r.until("running")
 	release := r.holdMinecraft(m)
@@ -334,7 +334,7 @@ func TestForceKeepsMinecraftStopped(t *testing.T) {
 		m.writeConfig("[server]\nwarn_players = \"" + forEver + "\"\n")
 		m.whitelistOff()
 		m.writeList(roster.OpsFile, `[{"uuid":"2","name":"Luis","level":4}]`)
-		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana"}]`)
+		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 		for _, f := range more {
 			f(m)
 		}
@@ -432,7 +432,7 @@ func TestStoppedChanges(t *testing.T) {
 	m := newMachine(t)
 	m.install()
 	m.saveState(stoppedNow(t))
-	m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana"},{"name":"Ghost"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"},{"name":"Ghost","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	for _, tt := range []struct {
 		change api.PlayerChange
@@ -519,7 +519,7 @@ func TestStoppedChangesWaitForWhatIsUnfinished(t *testing.T) {
 		m := newMachine(t)
 		m.install()
 		m.saveState(stoppedNow(t))
-		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana"}]`)
+		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 		r := m.boot()
 		must(t, r.d.state.Update(unfinished))
 		_, err := r.changePlayers(opTo("Ana", 1))
@@ -534,7 +534,7 @@ func TestAccountIsTheMostRecent(t *testing.T) {
 	m.install()
 	m.saveState(stoppedNow(t))
 	m.writeList(roster.WhitelistFile, `[{"uuid":"old","name":"Ana"}]`)
-	m.writeList(roster.KnownFile, `[{"uuid":"new","name":"Ana"},{"uuid":"older","name":"Ana"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"new","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"older","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	_, err := r.changePlayers(opTo("Ana", 1))
 	must(t, err)
@@ -555,7 +555,7 @@ func TestStoppedOpNeedsServerProperties(t *testing.T) {
 		m := newMachine(t)
 		m.install()
 		m.saveState(stoppedNow(t))
-		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana"}]`)
+		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 		r := m.boot()
 		must(t, tt.spoil(filepath.Join(m.p.ServerDir, "server.properties")))
 		if _, err := r.changePlayers(opTo("Ana", 0)); (err == nil) != (tt.want != nil) {
@@ -569,7 +569,7 @@ func TestPlayersBetweenTwoMinecrafts(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t) // it takes an hour to start again after a crash
 	m.install()
-	m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	r.until("running")
 	kill(t, r.d.sup.Snapshot().PID, syscall.SIGKILL)
@@ -586,7 +586,7 @@ func TestChangeWhileStarting(t *testing.T) {
 	m.install()
 	m.whitelistOff()
 	m.saveState(stoppedNow(t))
-	m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	changed := 0
 	for i := range 100 {

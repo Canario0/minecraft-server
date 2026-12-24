@@ -30,7 +30,12 @@ type profile struct {
 	Name string `json:"name"`
 }
 
-func (p profile) who() string { return p.Name }
+func (p profile) who() profile { return p }
+
+// is reports whether p, of a list, is the account q. One without an account is a name.
+func (p profile) is(q profile) bool {
+	return p.UUID == q.UUID || p.UUID == "" && strings.EqualFold(p.Name, q.Name)
+}
 
 type operator struct {
 	profile
@@ -124,7 +129,7 @@ func (l *lists) whitelistCommand(sub, name string) {
 		l.enforce()
 	case "add":
 		l.withProfile(name, func(p profile) {
-			if index(l.whitelist, p.Name) >= 0 {
+			if index(l.whitelist, p) >= 0 {
 				answer("Player is already whitelisted")
 				return
 			}
@@ -134,7 +139,7 @@ func (l *lists) whitelistCommand(sub, name string) {
 		})
 	case "remove":
 		l.withProfile(name, func(p profile) {
-			i := index(l.whitelist, p.Name)
+			i := index(l.whitelist, p)
 			if i < 0 {
 				answer("Player is not whitelisted")
 				return
@@ -150,7 +155,7 @@ func (l *lists) whitelistCommand(sub, name string) {
 }
 
 func (l *lists) op(p profile) {
-	if index(l.ops, p.Name) >= 0 {
+	if index(l.ops, p) >= 0 {
 		answer("Nothing changed. The player is already an operator")
 		return
 	}
@@ -160,7 +165,7 @@ func (l *lists) op(p profile) {
 }
 
 func (l *lists) deop(p profile) {
-	i := index(l.ops, p.Name)
+	i := index(l.ops, p)
 	if i < 0 {
 		answer("Nothing changed. The player is not an operator")
 		return
@@ -172,7 +177,7 @@ func (l *lists) deop(p profile) {
 }
 
 func (l *lists) ban(p profile, reason string) {
-	if index(l.bans, p.Name) >= 0 {
+	if index(l.bans, p) >= 0 {
 		answer("Nothing changed. The player is already banned")
 		return
 	}
@@ -183,7 +188,7 @@ func (l *lists) ban(p profile, reason string) {
 }
 
 func (l *lists) pardon(p profile) {
-	i := index(l.bans, p.Name)
+	i := index(l.bans, p)
 	if i < 0 {
 		answer("Nothing changed. The player isn't banned")
 		return
@@ -196,7 +201,7 @@ func (l *lists) pardon(p profile) {
 // enforce kicks who is not on an enforced whitelist, operators too.
 func (l *lists) enforce() {
 	if l.on && l.enforced {
-		disconnect(notWhitelisted, func(player string) bool { return index(l.whitelist, player) < 0 })
+		disconnect(notWhitelisted, func(player string) bool { return !slices.ContainsFunc(l.whitelist, named(player)) })
 	}
 }
 
@@ -215,14 +220,36 @@ func (l *lists) withProfile(name string, do func(profile)) {
 		answer("That player does not exist")
 		return
 	}
-	p := profile{offlineUUID(name), name}
-	if i := index(l.cache, name); i >= 0 {
-		p = l.cache[i].profile
-		l.cache = slices.Delete(l.cache, i, i+1)
-	}
+	p := l.account(name)
+	l.cache = slices.DeleteFunc(l.cache, func(c cached) bool { return c.is(p) || strings.EqualFold(c.Name, name) })
 	l.cache = slices.Insert(l.cache, 0, cached{p, time.Now().AddDate(0, 1, 0).Format(dateFormat)})
 	save(cacheFile, l.cache)
 	do(p)
+}
+
+// account is that of name in the cache, unless it has expired. Then it is looked up: here
+// who has that name in a list keeps it.
+func (l *lists) account(name string) profile {
+	for _, c := range l.cache {
+		if end, err := time.Parse(dateFormat, c.ExpiresOn); err == nil && time.Now().Before(end) && strings.EqualFold(c.Name, name) {
+			return c.profile
+		}
+	}
+	all := slices.Clone(l.whitelist)
+	for _, o := range l.ops {
+		all = append(all, o.profile)
+	}
+	for _, b := range l.bans {
+		all = append(all, b.profile)
+	}
+	if i := slices.IndexFunc(all, named(name)); i >= 0 && all[i].UUID != "" {
+		return all[i]
+	}
+	return profile{offlineUUID(name), name}
+}
+
+func named(name string) func(profile) bool {
+	return func(p profile) bool { return strings.EqualFold(p.Name, name) }
 }
 
 // offlineUUID is the same for a name however it is written.
@@ -233,8 +260,8 @@ func offlineUUID(name string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:])
 }
 
-func index[T interface{ who() string }](list []T, name string) int {
-	return slices.IndexFunc(list, func(v T) bool { return strings.EqualFold(v.who(), name) })
+func index[T interface{ who() profile }](list []T, p profile) int {
+	return slices.IndexFunc(list, func(v T) bool { return v.who().is(p) })
 }
 
 // matching is the one of names that is name, or "".

@@ -53,7 +53,7 @@ func TestRead(t *testing.T) {
 	if got, err := Ops(dir); err != nil || !slices.Equal(got, []Op{{ana, 3}}) {
 		t.Errorf("Ops = %v, %v", got, err)
 	}
-	if got, err := Bans(dir); err != nil || !slices.Equal(got, []Ban{{ana, "grief"}}) {
+	if got, err := Bans(dir); err != nil || !slices.Equal(got, []Ban{{Entry: ana, Reason: "grief"}}) {
 		t.Errorf("Bans = %v, %v", got, err)
 	}
 	if got, err := Known(dir); err != nil || !slices.Equal(got, []Entry{{UUID: "u2", Name: "Zoe"}, ana}) {
@@ -66,7 +66,7 @@ func TestMissingFileIsEmpty(t *testing.T) {
 	if got, err := Ops(dir); err != nil || len(got) != 0 {
 		t.Errorf("Ops = %v, %v", got, err)
 	}
-	if there, err := Remove(dir, OpsFile, "Steve"); err != nil || there {
+	if there, err := Remove(dir, OpsFile, steve); err != nil || there {
 		t.Errorf("Remove = %v, %v", there, err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, OpsFile)); !os.IsNotExist(err) {
@@ -124,7 +124,7 @@ func TestReadRefuses(t *testing.T) {
 			if err := SetLevel(dir, steve, 4); err == nil {
 				t.Error("SetLevel gave no error")
 			}
-			if _, err := Remove(dir, OpsFile, "Steve"); err == nil {
+			if _, err := Remove(dir, OpsFile, steve); err == nil {
 				t.Error("Remove gave no error")
 			}
 
@@ -142,12 +142,13 @@ func TestReadRefuses(t *testing.T) {
 
 func TestSetLevelKeepsTheRest(t *testing.T) {
 	dir := t.TempDir()
-	put(t, dir, OpsFile, `[{"uuid":"u1","name":"Steve","level":1,"bypassesPlayerLimit":true,"other":1},{"name":"not valid","x":[2]}]`)
+	put(t, dir, OpsFile, `[{"uuid":"069A79F4-44E9-4726-A5BE-FCA90E38AAF5","name":"Before","level":1,"bypassesPlayerLimit":true,"other":1},`+
+		`{"uuid":"u2","name":"steve","level":4},{"name":"not valid","x":[2]}]`)
 	if err := SetLevel(dir, steve, 3); err != nil {
 		t.Fatal(err)
 	}
 	want := []map[string]any{
-		{"uuid": "u1", "name": "Steve", "level": 3.0, "bypassesPlayerLimit": true, "other": 1.0},
+		{"uuid": strings.ToUpper(steve.UUID), "name": "Before", "level": 3.0, "bypassesPlayerLimit": true, "other": 1.0},
 		{"name": "not valid", "x": []any{2.0}},
 	}
 	if got := written(t, dir, OpsFile); !reflect.DeepEqual(got, want) {
@@ -169,14 +170,14 @@ func TestSetLevelAddsWithBypassFalse(t *testing.T) {
 func TestRemoveKeepsTheOthers(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, WhitelistFile, `[{"name":"Ana","other":1},{"name":"Steve"},{"name":"not valid"}]`)
-	if there, err := Remove(dir, WhitelistFile, "Steve"); err != nil || !there {
+	if there, err := Remove(dir, WhitelistFile, steve); err != nil || !there {
 		t.Fatalf("Remove = %v, %v", there, err)
 	}
 	want := []map[string]any{{"name": "Ana", "other": 1.0}, {"name": "not valid"}}
 	if got := written(t, dir, WhitelistFile); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v", got)
 	}
-	if there, err := Remove(dir, WhitelistFile, "Steve"); err != nil || there {
+	if there, err := Remove(dir, WhitelistFile, steve); err != nil || there {
 		t.Errorf("Remove again = %v, %v", there, err)
 	}
 }
@@ -184,7 +185,7 @@ func TestRemoveKeepsTheOthers(t *testing.T) {
 func TestRemovingTheLastLeavesAnEmptyList(t *testing.T) {
 	dir := t.TempDir()
 	path := put(t, dir, WhitelistFile, `[{"name":"Steve"}]`)
-	if _, err := Remove(dir, WhitelistFile, "Steve"); err != nil {
+	if _, err := Remove(dir, WhitelistFile, steve); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "[]" {
@@ -197,22 +198,22 @@ func TestNamesIgnoreCase(t *testing.T) {
 		t.Error("Same")
 	}
 	dir := t.TempDir()
-	put(t, dir, OpsFile, `[{"name":"Steve","level":1}]`)
-	put(t, dir, WhitelistFile, `[{"name":"Steve"}]`)
-	lower := Entry{Name: "steve"}
+	put(t, dir, OpsFile, `[{"uuid":"u1","name":"Steve","level":1}]`)
+	put(t, dir, WhitelistFile, `[{"uuid":"u1","name":"Steve"}]`)
+	lower, is := Entry{UUID: "u1", Name: "steve"}, Entry{UUID: "u1", Name: "Steve"}
 	if err := SetLevel(dir, lower, 4); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Ops(dir); err != nil || !slices.Equal(got, []Op{{Entry{Name: "Steve"}, 4}}) {
+	if got, err := Ops(dir); err != nil || !slices.Equal(got, []Op{{is, 4}}) {
 		t.Errorf("Ops = %v, %v", got, err)
 	}
 	if err := Add(dir, lower); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Whitelist(dir); err != nil || !slices.Equal(got, []Entry{{Name: "Steve"}}) {
+	if got, err := Whitelist(dir); err != nil || !slices.Equal(got, []Entry{is}) {
 		t.Errorf("Whitelist = %v, %v", got, err)
 	}
-	if there, err := Remove(dir, WhitelistFile, "STEVE"); err != nil || !there {
+	if there, err := Remove(dir, WhitelistFile, Entry{Name: "STEVE"}); err != nil || !there {
 		t.Errorf("Remove = %v, %v", there, err)
 	}
 }
@@ -223,7 +224,7 @@ func TestInvalidNamesAreNotWritten(t *testing.T) {
 	if Add(dir, bad) == nil || SetLevel(dir, bad, 1) == nil || AddBan(dir, bad, "") == nil {
 		t.Error("an invalid name was accepted")
 	}
-	if _, err := Remove(dir, WhitelistFile, bad.Name); err == nil {
+	if _, err := Remove(dir, WhitelistFile, bad); err == nil {
 		t.Error("Remove accepted an invalid name")
 	}
 	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
@@ -253,7 +254,7 @@ func TestAddBan(t *testing.T) {
 	}
 
 	before, _ := os.ReadFile(filepath.Join(dir, BansFile))
-	if err := AddBan(dir, Entry{Name: "steve"}, "other"); err != nil {
+	if err := AddBan(dir, Entry{UUID: steve.UUID, Name: "steve"}, "other"); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := os.ReadFile(filepath.Join(dir, BansFile)); !bytes.Equal(before, after) {
@@ -272,5 +273,67 @@ func TestModeIsKept(t *testing.T) {
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
 		t.Errorf("mode: %v, %v", info, err)
+	}
+}
+
+func TestAccountsThatHaveNotExpired(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, KnownFile, `[{"uuid":"1","name":"Now","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"2","name":"Past","expiresOn":"2020-01-01 00:00:00 +0000"},
+		{"uuid":"3","name":"Bad","expiresOn":"2099"},{"uuid":"4","name":"None"},{"name":"Ghost","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
+	if got, err := Accounts(dir); err != nil || !slices.Equal(got, []Entry{{UUID: "1", Name: "Now"}}) {
+		t.Errorf("Accounts = %v, %v", got, err)
+	}
+	if got, err := Known(dir); err != nil || len(got) != 5 {
+		t.Errorf("Known = %v, %v", got, err)
+	}
+}
+
+// Who has another name now is in the lists with the old one.
+func TestRemoveIsOfTheAccountAndTheName(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, OpsFile, `[{"uuid":"u1","name":"Before","level":4},{"uuid":"u2","name":"after","level":4},{"uuid":"u3","name":"Ana","level":1}]`)
+	if there, err := Remove(dir, OpsFile, Entry{UUID: "U1", Name: "After"}); err != nil || !there {
+		t.Fatalf("Remove = %v, %v", there, err)
+	}
+	if got, err := Ops(dir); err != nil || !slices.Equal(got, []Op{{Entry{"u3", "Ana"}, 1}}) {
+		t.Errorf("Ops = %v, %v", got, err)
+	}
+}
+
+func TestAddIsOfTheAccount(t *testing.T) {
+	dir := t.TempDir()
+	before := put(t, dir, WhitelistFile, `[{"uuid":"u1","name":"Before"},{"uuid":"u2","name":"Ana"}]`)
+	if err := Add(dir, Entry{"u1", "After"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(before); strings.Contains(string(data), "After") {
+		t.Errorf("listed twice: %s", data)
+	}
+	if err := Add(dir, Entry{"u3", "Ana"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Whitelist(dir); err != nil || !slices.Equal(got, []Entry{{"u1", "Before"}, {"u2", "Ana"}, {"u3", "Ana"}}) {
+		t.Errorf("Whitelist = %v, %v", got, err)
+	}
+}
+
+func TestBansWithAnEnd(t *testing.T) {
+	for expires, want := range map[string]struct{ expired, replaced bool }{
+		"2020-01-01 00:00:00 +0000": {true, true}, "2099-01-01 00:00:00 +0000": {false, true},
+		"forever": {}, "": {}, "tomorrow": {},
+	} {
+		dir := t.TempDir()
+		put(t, dir, BansFile, `[{"uuid":"u1","name":"Before","reason":"old","expires":"`+expires+`"},{"uuid":"u2","name":"Ana","reason":"x"}]`)
+		bans, err := Bans(dir)
+		if err != nil || len(bans) != 2 || bans[0].Expired() != want.expired {
+			t.Errorf("%q: %+v, %v", expires, bans, err)
+		}
+		if err := AddBan(dir, Entry{"u1", "After"}, "new"); err != nil {
+			t.Fatal(err)
+		}
+		bans, err = Bans(dir)
+		if err != nil || len(bans) != 2 || (bans[1] == Ban{Entry{"u1", "After"}, "new", "forever"}) != want.replaced {
+			t.Errorf("%q: after a ban: %+v, %v", expires, bans, err)
+		}
 	}
 }
