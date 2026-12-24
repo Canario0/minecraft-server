@@ -7,7 +7,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -352,5 +354,37 @@ func TestStatusOfAPlayersRestart(t *testing.T) {
 	serve(t, place(t), b)
 	if _, out, _ := call("status"); !strings.Contains(out, "to change the administrators") {
 		t.Errorf("%s", out)
+	}
+}
+
+// A restart that the service is seen to be in adds no empty line to its steps.
+func TestRestartHasNoEmptyLine(t *testing.T) {
+	b := roster()
+	ids, seen := make(chan string, 1), make(chan struct{})
+	var id string
+	var once sync.Once
+	b.status = func() api.Status {
+		select {
+		case id = <-ids:
+		default:
+		}
+		if id != "" {
+			once.Do(func() { close(seen) })
+		}
+		return stopping("running", "players", id, api.StepStopping, 0)
+	}
+	b.applyPlayers = func(r api.ApplyPlayersRequest, on func(api.Progress)) error {
+		ids <- r.ID
+		select {
+		case <-seen:
+		case <-time.After(5 * time.Second):
+		}
+		time.Sleep(3 * lookEvery) // for the command to show what it saw
+		on(api.Progress{Step: msg("update.stopping")})
+		return nil
+	}
+	serve(t, place(t), b)
+	if _, out, _ := call("players", "deop", "Ana"); out != "Stopping Minecraft\n" {
+		t.Errorf("%q", out)
 	}
 }
