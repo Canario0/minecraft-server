@@ -95,6 +95,21 @@ func Admin(p *i18n.Printer, level int) string {
 // not count.
 func WhitelistShown(l api.PlayerList) bool { return l.Whitelist || whitelistUnknown(l) }
 
+// LeftOut are those who play and could not join again with the whitelist on, as they are
+// neither in it nor administrators: nobody, if that Minecraft has it on. known is whether l
+// has what it takes to say so.
+func LeftOut(l api.PlayerList) (names []string, known bool) {
+	if !l.OnlineKnown || Unread(l, roster.WhitelistFile) || Unread(l, roster.OpsFile) {
+		return nil, false
+	}
+	for _, p := range l.Players {
+		if p.Online && !p.Listed && p.Level == 0 && !l.Whitelist {
+			names = append(names, p.Name)
+		}
+	}
+	return names, true
+}
+
 func whitelistUnknown(l api.PlayerList) bool { return Unread(l, "server.properties") }
 
 // Unread is whether the file called name could not be read.

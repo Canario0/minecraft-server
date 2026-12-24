@@ -23,7 +23,6 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/present"
-	"github.com/Canario0/minecraft-server/internal/roster"
 	"github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -652,16 +651,11 @@ func (s *settingsScreen) look(m *model) tea.Cmd {
 	return func() tea.Msg {
 		var list api.PlayerList
 		err := within(ctx, limit, func(ctx context.Context) (err error) { list, err = b.Players(ctx); return err })
-		if err != nil || !list.OnlineKnown || present.Unread(list, roster.WhitelistFile) || present.Unread(list, roster.OpsFile) {
+		if err != nil {
 			return leftOutMsg{&leftOut{}}
 		}
-		var names []string
-		for _, p := range list.Players {
-			if p.Online && !p.Listed && p.Level == 0 {
-				names = append(names, p.Name)
-			}
-		}
-		if len(names) == 0 || list.Whitelist { // that Minecraft has it on
+		names, known := present.LeftOut(list)
+		if known && len(names) == 0 {
 			return leftOutMsg{}
 		}
 		return leftOutMsg{&leftOut{names}}

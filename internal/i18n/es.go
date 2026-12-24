@@ -489,6 +489,7 @@ var es = map[string]string{
 	"config.label.backups_dir": "Carpeta de backups",
 	"cli.config_no_server":     "Los ajustes de server.properties aparecen cuando hay un servidor: mcsctl setup",
 	"cli.config_unchanged":     "No hay cambios; no se ha guardado nada",
+	"cli.config_left_out":      "juegan sin estar en la whitelist, así que no podrán volver a entrar cuando se aplique: %s",
 	"cli.config_saved":         "Guardado",
 	"cli.config_kept":          "Lo que has escrito se queda en %s",
 	"cli.config_again":         "¿Editarlo otra vez? [s/N]",

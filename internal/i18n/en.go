@@ -489,6 +489,7 @@ var en = map[string]string{
 	"config.label.backups_dir": "Backups folder",
 	"cli.config_no_server":     "The settings of server.properties appear when there is a server: mcsctl setup",
 	"cli.config_unchanged":     "No changes; nothing was saved",
+	"cli.config_left_out":      "playing without being in the whitelist, so they cannot join again once it applies: %s",
 	"cli.config_saved":         "Saved",
 	"cli.config_kept":          "What you wrote is kept in %s",
 	"cli.config_again":         "Edit it again? [y/N]",
