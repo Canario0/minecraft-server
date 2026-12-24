@@ -576,8 +576,25 @@ func TestAccessTakenAwayStaysWithALevel(t *testing.T) {
 	if got := r.m.roster.after(r.m.roster.person("Luis")); got.Listed || got.Level != 3 {
 		t.Errorf("Luis will be %+v", got)
 	}
+	// Another level takes the place of the one marked, and nothing else.
+	r.menuOf("Luis")
+	r.press("Cambiar nivel…")
+	r.opened("Nivel de Luis")
+	r.keys("enter")
+	op.Level = 4
+	r.marked(op, out)
+	if got := r.m.roster.after(r.m.roster.person("Luis")); got.Listed || got.Level != 4 {
+		t.Errorf("Luis will be %+v", got)
+	}
+	// Also while the whitelist is off, as it may be on by the time that they are applied.
+	s.withRoster(func(l *api.PlayerList) { l.Whitelist = false })
+	read(func(*api.Player) {})
+	r.marked(op, out)
+	s.withRoster(func(l *api.PlayerList) { l.Whitelist = true })
+	read(func(*api.Player) {})
+	r.marked(op, out)
 	// Once the level is not marked, there is nothing to take away.
-	read(func(p *api.Player) { p.Level = 3 })
+	read(func(p *api.Player) { p.Level = 4 })
 	r.marked()
 	r.shows("! Ya está así: Luis")
 	read(func(p *api.Player) { p.Listed, p.Level = true, 1 })
@@ -591,9 +608,9 @@ func TestAccessTakenAwayStaysWithALevel(t *testing.T) {
 // What was already so is seen however many marks there are.
 func TestAlreadySoIsSeen(t *testing.T) {
 	t.Parallel()
-	for lang, want := range map[string]struct{ players, mods, out, off string }{
-		"en": {"4 changes not applied: ! Already so: Luis | ", "4 changes not applied: ! Taken out, its file changed or is gone: Lithium", "4 changes not applied: ! …", "disable"},
-		"es": {"4 cambios sin aplicar: ! Ya está así: Luis | ", "4 cambios sin aplicar: ! Quitado, su archivo cambió o ya no está: Lithium", "4 cambios sin aplicar: ! …", "desactivar"},
+	for lang, want := range map[string]struct{ players, mods, out string }{
+		"en": {"4 changes not applied: ! Already so: Luis | ", "4 changes not applied: ! Taken out, its file changed or is gone: Lithium", "4 changes not applied: ! …"},
+		"es": {"4 cambios sin aplicar: ! Ya está así: Luis | ", "4 cambios sin aplicar: ! Quitado, su archivo cambió o ya no está: Lithium", "4 cambios sin aplicar: ! …"},
 	} {
 		s := modsService()
 		s.roster = someone()
@@ -755,7 +772,19 @@ func TestMarksSayTheEnd(t *testing.T) {
 			for _, now := range lists {
 				later := &playersScreen{list: now, changes: slices.Clone(s.changes)}
 				later.keepInStep()
-				ends(later, fmt.Sprintf("%s, and then whitelist %v, %+v", where, now.Whitelist, now.Players[0]), s.changes)
+				where := fmt.Sprintf("%s, and then whitelist %v, %+v", where, now.Whitelist, now.Players[0])
+				ends(later, where, s.changes)
+				// Another level is marked then, and then the whitelist changes.
+				for level := 1; level <= 4; level++ {
+					again, op := &playersScreen{list: now, changes: slices.Clone(later.changes)}, api.PlayerChange{Action: api.Op, Level: level}
+					kept := slices.DeleteFunc(slices.Clone(later.changes), func(c api.PlayerChange) bool { return kindOf(c.Action) == kindAdmin })
+					again.mark("Eva", op)
+					ends(again, fmt.Sprintf("%s, and then level %d", where, level), append(kept, op))
+					kept = slices.Clone(again.changes)
+					again.list.Whitelist = !now.Whitelist
+					again.keepInStep()
+					ends(again, fmt.Sprintf("%s, and then level %d, and the whitelist the other way", where, level), kept)
+				}
 			}
 			if t.Failed() {
 				return // the first is enough

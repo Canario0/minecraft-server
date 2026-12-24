@@ -501,11 +501,19 @@ func (s *playersScreen) mark(name string, c api.PlayerChange) {
 	p := s.person(name)
 	c.Name, s.focus = p.Name, p.Name // who is not in the list gets a row, and the focus
 	already := s.already(c)
-	s.unmark(p.Name, func(a string) bool { return kindOf(a) == kindOf(c.Action) || c.Action == api.Ban && !already })
+	s.takeOut(p.Name, func(a string) bool { return kindOf(a) == kindOf(c.Action) || c.Action == api.Ban && !already })
+	if !already {
+		s.putIn(c)
+	}
+	s.keepInStep() // only now: without the new level, there may be no access to take away
+	s.dropped = nil
 	if already {
 		s.dropped = []string{plain(p.Name)}
-		return
 	}
+}
+
+// putIn adds c, which has the place of no other.
+func (s *playersScreen) putIn(c api.PlayerChange) {
 	at := len(s.changes)
 	if c.Action == api.Op { // it may give access too: if that is to be taken away, it has to be after
 		if i := slices.IndexFunc(s.changes, func(o api.PlayerChange) bool {
@@ -517,16 +525,21 @@ func (s *playersScreen) mark(name string, c api.PlayerChange) {
 	s.changes = slices.Insert(s.changes, at, c)
 }
 
-// unmark takes out the marks of name whose action is one of those, and the ones that made no
-// sense without them.
+// unmark is to undo the marks of name whose action is one of those.
 func (s *playersScreen) unmark(name string, those func(action string) bool) {
+	s.takeOut(name, those)
+	s.keepInStep()
+	s.dropped = nil
+}
+
+// takeOut takes out the marks of name whose action is one of those, and the ones that made no
+// sense without them.
+func (s *playersScreen) takeOut(name string, those func(action string) bool) {
 	unpardoned := s.markOfKind(name, kindBan).Action == api.Pardon && those(api.Pardon) && s.person(name).Banned
 	s.changes = slices.DeleteFunc(s.changes, func(c api.PlayerChange) bool {
 		given := c.Action == api.Op || c.Action == api.WhitelistAdd // nothing is, to who is banned
 		return strings.EqualFold(c.Name, name) && (those(c.Action) || unpardoned && given)
 	})
-	s.keepInStep()
-	s.dropped = nil
 }
 
 // already is whether c would change nothing. Of a file that cannot be read it is not known.
@@ -536,8 +549,8 @@ func (s *playersScreen) already(c api.PlayerChange) bool {
 	switch c.Action {
 	case api.WhitelistAdd, api.WhitelistRemove:
 		file, so = roster.WhitelistFile, p.Listed == (c.Action == api.WhitelistAdd)
-		if c.Action == api.WhitelistRemove && s.list.Whitelist && s.markOfKind(c.Name, kindAdmin).Action == api.Op {
-			so = false // the level is going to give it
+		if c.Action == api.WhitelistRemove && s.markOfKind(c.Name, kindAdmin).Action == api.Op {
+			so = false // the level gives it, if the whitelist is on by then
 		}
 	case api.Op:
 		file, so = roster.OpsFile, p.Level == c.Level
