@@ -242,6 +242,10 @@ type ApplyPlayersRequest struct {
 // ErrNeedsRestart is when a level can only be given with a restart, and nobody agreed to it.
 var ErrNeedsRestart error = Fail(http.StatusConflict, "players.needs_restart")
 
+// ErrStartFirst is when Minecraft is stopped and the account of a player is not known: only
+// Minecraft looks for one.
+var ErrStartFirst error = Fail(http.StatusConflict, "players.start_first")
+
 // What a setup finds in the folder of the server: nothing, so it can create a
 // server there; a server of mcsctl without its settings, which it can keep
 // (see SetupRequest.Recover); what a setup that was interrupted left, which a new

@@ -67,7 +67,8 @@ type Backend interface {
 	PlayersPlan(ctx context.Context, changes []PlayerChange) (PlayersPlan, error)
 	// ApplyPlayers calls on from its own goroutine only and goes on if ctx ends. It fails with
 	// ErrNeedsRestart, and nothing done, if a level needs a restart that r does not agree to.
-	// Otherwise who fails does not prevent the others, and the error says each of them.
+	// Otherwise who fails does not prevent the others, and the error says each of them. With
+	// Minecraft stopped it changes the files, and an unknown account is ErrStartFirst.
 	ApplyPlayers(ctx context.Context, user string, r ApplyPlayersRequest, on func(Progress)) error
 	// KnownPlayers returns the names of the whitelist and of the players that the
 	// server has seen, which a command line can complete.

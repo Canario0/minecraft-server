@@ -31,8 +31,11 @@ const (
 // playersJob is what some changes of players do.
 type playersJob struct {
 	plan    api.PlayersPlan
-	lists   bool // the whitelist is on, so an administrator goes in it too
-	opLevel int  // what /op should give
+	lists   bool           // the whitelist is on, so an administrator goes in it too
+	opLevel int            // what /op should give
+	levels  map[string]int // by name: those that only a restart gives
+	stopped bool           // there is no Minecraft, so the files are changed
+	now     bool           // as ApplyPlayersRequest.Now
 }
 
 func (d *daemon) PlayersPlan(_ context.Context, changes []api.PlayerChange) (api.PlayersPlan, error) {
@@ -47,12 +50,14 @@ func (d *daemon) ApplyPlayers(ctx context.Context, user string, r api.ApplyPlaye
 		return err
 	}
 	d.ops.progress(op, "", 0, 0)
+	phase := d.sup.Snapshot().Phase // while op goes on, nobody starts a Minecraft that is stopped
 	job, err := d.planPlayers(r.Changes)
+	job.now, job.stopped = r.Now, phase == supervisor.Stopped || phase == supervisor.Failed
 	switch {
 	case err != nil:
-	case d.sup.Snapshot().Phase != supervisor.Running:
+	case !job.stopped && phase != supervisor.Running:
 		err = supervisor.ErrNotRunning
-	case job.plan.Restart:
+	case job.plan.Restart && !r.Restart:
 		err = api.ErrNeedsRestart
 	}
 	if err = d.checked(op, nil, err); err != nil {
@@ -113,7 +118,7 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		now.named(e.Name)
 	}
 
-	job := playersJob{lists: list.Whitelist, opLevel: list.OpLevel}
+	job := playersJob{lists: list.Whitelist, opLevel: list.OpLevel, levels: map[string]int{}}
 	plan := &job.plan
 	plan.Changes, plan.Warnings = []api.PlayerChange{}, list.Problems
 	running := d.sup.Snapshot().PID != 0
@@ -137,12 +142,16 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 			}
 			continue
 		}
-		if c.Action == api.Op && (p.Level > 0 || c.Level != 0 && c.Level != job.opLevel) {
-			plan.Restart = plan.Restart || running
+		if c.Action == api.Op || c.Action == api.Deop {
+			delete(job.levels, c.Name) // the last one counts
+		}
+		if running && c.Action == api.Op && (p.Level > 0 || c.Level != 0 && c.Level != job.opLevel) {
+			job.levels[c.Name] = cmp.Or(c.Level, job.opLevel)
 		}
 		plan.Changes = append(plan.Changes, c)
 		job.follow(p, c)
 	}
+	plan.Restart = len(job.levels) > 0
 	if aboutList && !job.lists {
 		plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.whitelist_off"})
 	}
@@ -201,66 +210,96 @@ func (job playersJob) follow(p *api.Player, c api.PlayerChange) {
 	}
 }
 
+// playersReport tells how some changes go.
+type playersReport struct {
+	emit   func(api.Progress)
+	last   api.Progress // not told yet: it ends the operation if nobody fails
+	failed []i18n.Message
+}
+
+func (r *playersReport) did(key string, args ...string) {
+	r.tellLast()
+	r.last.Step = i18n.Message{Key: key, Args: args}
+}
+
+func (r *playersReport) tellLast() {
+	if r.last.Step.Key != "" {
+		r.emit(r.last)
+	}
+	r.last = api.Progress{}
+}
+
+func (r *playersReport) fail(name string, err error) {
+	r.failed = append(r.failed, i18n.Message{Key: "players.failed", Args: []string{name, i18n.Embed(api.Messages(err)...)}})
+}
+
 // changePlayers does the changes of job, and returns the last thing done. Who fails does
-// not prevent the others. It can be cancelled between two changes.
+// not prevent the others. It can be cancelled between two changes, and while the players
+// are warned of a restart.
 func (d *daemon) changePlayers(op *operation, user string, job playersJob, emit func(api.Progress)) (api.Progress, error) {
-	var last api.Progress // not told yet: it ends the operation if nobody fails
-	tellLast := func() {
-		if last.Step.Key != "" {
-			emit(last)
-		}
-	}
-	did := func(key string, args ...string) {
-		tellLast()
-		last.Step = i18n.Message{Key: key, Args: args}
-	}
+	report := &playersReport{emit: emit}
 	if len(job.plan.Same) > 0 {
-		did("players.same", strings.Join(job.plan.Same, ", "))
+		report.did("players.same", strings.Join(job.plan.Same, ", "))
 	}
-	var failed []i18n.Message
+	if err := d.changeEach(op, user, job, report); err != nil {
+		report.tellLast()
+		if len(report.failed) > 0 { // err does not say it
+			lost := i18n.Message{Key: "players.not_done", Args: []string{i18n.Embed(report.failed...)}}
+			d.log.Print(i18n.New("en").M(lost))
+			emit(api.Progress{Warning: lost})
+		}
+		return api.Progress{}, err
+	}
+	if len(report.failed) > 0 {
+		report.tellLast()
+		return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: report.failed}
+	}
+	return report.last, nil
+}
+
+// changeEach fails only if op ends before its time.
+func (d *daemon) changeEach(op *operation, user string, job playersJob, report *playersReport) error {
+	change := d.changePlayer
+	if job.stopped {
+		change = d.changeStopped
+	}
+	accounts := map[string]roster.Entry{} // of those whose level waits for the restart
 	for i, c := range job.plan.Changes {
 		err := op.ctx.Err()
-		if i == len(job.plan.Changes)-1 {
+		if i == len(job.plan.Changes)-1 && !job.plan.Restart {
 			err = d.ops.commit(op)
 		}
 		if err != nil {
-			tellLast()
-			if len(failed) > 0 { // the error only says who cancelled
-				lost := i18n.Message{Key: "players.not_done", Args: []string{i18n.Embed(failed...)}}
-				d.log.Print(i18n.New("en").M(lost))
-				emit(api.Progress{Warning: lost})
+			return err
+		}
+		if _, waits := job.levels[c.Name]; waits && c.Action == api.Op {
+			var e roster.Entry
+			if e, err = d.beforeLevel(user, job, c.Name, report.did); err == nil {
+				accounts[c.Name] = e
 			}
-			return api.Progress{}, err
+		} else {
+			err = change(user, job, c, report.did)
 		}
-		if err := d.changePlayer(user, job, c, did); err != nil {
-			failed = append(failed, i18n.Message{Key: "players.failed", Args: []string{c.Name, i18n.Embed(api.Messages(err)...)}})
+		if err != nil {
+			report.fail(c.Name, err)
 		}
 	}
-	if len(failed) > 0 {
-		tellLast()
-		return api.Progress{}, &api.Error{Code: http.StatusConflict, Msgs: failed}
+	if !job.plan.Restart {
+		return nil
 	}
-	return last, nil
+	return d.giveLevels(op, user, job, accounts, report)
 }
 
 // changePlayer does c, whose name and reason have been checked, and tells did.
 func (d *daemon) changePlayer(user string, job playersJob, c api.PlayerChange, did func(key string, args ...string)) error {
 	var err error
 	switch c.Action {
-	case api.WhitelistAdd:
-		_, err = d.tell(user, "whitelist add "+c.Name, d.isListed(c.Name, true))
-	case api.WhitelistRemove:
-		_, err = d.tell(user, "whitelist remove "+c.Name, d.isListed(c.Name, false))
 	case api.Op:
 		return d.makeOp(user, job, c, did)
-	case api.Deop:
-		_, err = d.tell(user, "deop "+c.Name, d.isNoOp(c.Name))
 	case api.Kick:
-		err = d.kick(user, c.Name, withReason("kick "+c.Name, c.Reason))
-	case api.Ban:
-		_, err = d.tell(user, withReason("ban "+c.Name, c.Reason), d.isBanned(c.Name, true))
-	case api.Pardon:
-		_, err = d.tell(user, "pardon "+c.Name, d.isBanned(c.Name, false))
+		err = d.kick(user, c.Name, commandOf(c))
+	default:
+		_, err = d.tell(user, commandOf(c), d.isDone(c))
 	}
 	if err == nil {
 		did("players.did_"+c.Action, c.Name)
@@ -268,7 +307,22 @@ func (d *daemon) changePlayer(user string, job playersJob, c api.PlayerChange, d
 	return err
 }
 
-func withReason(line, reason string) string { return strings.TrimSpace(line + " " + reason) }
+// commandOf is the console command that does c, without the level.
+func commandOf(c api.PlayerChange) string {
+	verb := strings.ReplaceAll(c.Action, "_", " ")
+	return strings.TrimSpace(verb + " " + c.Name + " " + c.Reason)
+}
+
+// isDone looks for c, of a list, in its file.
+func (d *daemon) isDone(c api.PlayerChange) func() (bool, error) {
+	switch c.Action {
+	case api.WhitelistAdd, api.WhitelistRemove:
+		return d.isListed(c.Name, c.Action == api.WhitelistAdd)
+	case api.Ban, api.Pardon:
+		return d.isBanned(c.Name, c.Action == api.Ban)
+	}
+	return d.isNoOp(c.Name)
+}
 
 // makeOp never leaves anybody with a level higher than the one asked for: Minecraft may
 // hold another op-permission-level than the one that is known here.
@@ -282,21 +336,16 @@ func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did fun
 	switch found, err := isOp(); {
 	case err != nil:
 		return err
-	case found && c.Level != 0 && c.Level != level: // made one meanwhile
+	case found && c.Level != 0 && c.Level != level, // made one meanwhile
+		!found && c.Level != 0 && c.Level != job.opLevel: // and a later change takes it away
 		return api.ErrNeedsRestart
 	}
-	if job.lists { // first, or an enforced whitelist would kick them
-		sent, err := d.tell(user, "whitelist add "+c.Name, d.isListed(c.Name, true))
-		if err != nil {
-			return err
-		}
-		if sent {
-			did("players.did_"+api.WhitelistAdd, c.Name)
-		}
+	if err := d.listAdmin(user, job, c.Name, did); err != nil {
+		return err
 	}
 	sent, err := d.tell(user, "op "+c.Name, isOp)
 	if err != nil && sent {
-		return d.undoLateOp(user, c.Name, err)
+		return d.undoLate(user, "deop "+c.Name, d.isNoOp(c.Name), "players.may_be_op", err)
 	}
 	if err != nil {
 		return err
@@ -309,6 +358,19 @@ func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did fun
 	}
 	did("players.did_"+api.Op, c.Name, strconv.Itoa(level))
 	return nil
+}
+
+// listAdmin puts who is going to be an administrator in the whitelist, if it is on: before,
+// or an enforced one would kick them.
+func (d *daemon) listAdmin(user string, job playersJob, name string, did func(key string, args ...string)) error {
+	if !job.lists {
+		return nil
+	}
+	sent, err := d.tell(user, "whitelist add "+name, d.isListed(name, true))
+	if sent && err == nil {
+		did("players.did_"+api.WhitelistAdd, name)
+	}
+	return err
 }
 
 // takeBack undoes an /op that gave another level than instead, and is the error that says so.
@@ -324,23 +386,24 @@ func (d *daemon) takeBack(user, name string, gave, instead int) error {
 	return api.Fail(http.StatusConflict, "players.other_level", levels...)
 }
 
-// undoLateOp is for an /op that was not seen, because of err: Minecraft may still do it, and
-// it does what it is told in order. If the service stops, it has to be done before Minecraft
-// is told to stop, or it may end between the two.
-func (d *daemon) undoLateOp(user, name string, err error) error {
+// undoLate sends line, which undoes a command that was not seen, because of err: Minecraft
+// may still do it, and it does what it is told in order. If the service stops, it has to be
+// undone before Minecraft is told to stop, or it may end between the two. key is the error
+// when it may not be undone.
+func (d *daemon) undoLate(user, line string, undone func() (bool, error), key string, err error) error {
 	output, leave := d.sup.Subscribe()
 	defer leave()
-	_, unsent := d.send(user, "deop "+name)
+	_, unsent := d.send(user, line)
 	now := d.sup.Snapshot()
-	if unsent != nil || now.Closing || d.ops.base.Err() != nil && !d.sawDeop(output, name) {
-		return api.Fail(http.StatusBadGateway, "players.may_be_op", i18n.Embed(api.Messages(err)...))
+	if unsent != nil || now.Closing || d.ops.base.Err() != nil && !d.sawUndone(output, undone) {
+		return api.Fail(http.StatusBadGateway, key, i18n.Embed(api.Messages(err)...))
 	}
 	return err
 }
 
-// sawDeop waits until Minecraft has answered and name is no administrator, for less than
-// shutdown waits.
-func (d *daemon) sawDeop(output <-chan string, name string) bool {
+// sawUndone waits until Minecraft has answered and undone says so, for less than shutdown
+// waits.
+func (d *daemon) sawUndone(output <-chan string, undone func() (bool, error)) bool {
 	end := time.After(grace - time.Second)
 	answered := false
 	for {
@@ -354,7 +417,7 @@ func (d *daemon) sawDeop(output <-chan string, name string) bool {
 				answered = true
 			}
 		case <-silence:
-			if gone, _ := d.isNoOp(name)(); gone {
+			if is, _ := undone(); is {
 				return true
 			}
 		case <-end:

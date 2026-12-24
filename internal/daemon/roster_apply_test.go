@@ -349,11 +349,6 @@ func TestApplyPlayersRefuses(t *testing.T) {
 	if ps, err := r.changePlayers(many[:100]...); err != nil || len(ps) != 100 {
 		t.Errorf("100 changes: %d, %v", len(ps), err)
 	}
-	must(t, r.Stop(t.Context(), api.StopOptions{}))
-	for _, c := range []api.PlayerChange{good, {Name: "Ana", Action: api.Op, Level: 1}} {
-		_, err := r.changePlayers(c)
-		wantKey(t, err, api.First(supervisor.ErrNotRunning).Key)
-	}
 }
 
 func TestPlayersWaitForABackup(t *testing.T) {

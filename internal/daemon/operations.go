@@ -30,7 +30,7 @@ const (
 	opUpdate  = "update"  // of the mods and the loader
 	opUpgrade = "upgrade" // to another version of the game
 	opMods    = "mods"    // changes to mods
-	opPlayers = "players" // changes to players; the history has the commands
+	opPlayers = "players" // changes to players; the history has the commands, and this for each one in the files
 	opLogs    = "logs"    // removal of old logs; not in the history
 )
 
