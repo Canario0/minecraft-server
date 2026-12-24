@@ -178,8 +178,8 @@ func (s *playersScreen) finish(m *model, err error) tea.Cmd {
 		s.failed = failed
 	}
 	var open tea.Cmd
-	if m.popup == nil && (len(failed) > 0 || err != nil && api.First(err).Key != "daemon.cancelled") {
-		open = m.open(run) // a note may not have room for it
+	if m.popup == nil && !m.writing() && !m.leaving && (len(failed) > 0 || err != nil && api.First(err).Key != "daemon.cancelled") {
+		open = m.open(run) // a note may not have room for it, but it takes no keys
 	}
 	say := tea.Batch(open, m.ended(run, err))
 	if seen && errors.Is(err, api.ErrNeedsRestart) { // the new plan is shown, and asked for

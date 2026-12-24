@@ -940,3 +940,44 @@ func TestAWordThatIsNotKnownBlocks(t *testing.T) {
 		r.keys("esc", "esc")
 	}
 }
+
+// The pop-up of the end takes nobody's keys: whoever writes, or leaves, has the note.
+func TestTheEndTakesNoKeys(t *testing.T) {
+	t.Parallel()
+	all, failed := someFail(8)
+	err := &api.Error{Code: 409, Msgs: failed}
+	noted := func(r *rig) {
+		t.Helper()
+		if r.m.popup != nil || !r.m.note.bad || !strings.Contains(r.m.note.text, "player00: ") {
+			t.Errorf("a pop-up is open, or there is no note: %q\n%s", r.m.note.text, r.text())
+		}
+	}
+
+	s := rosterService(someone())
+	r := inPlayers(t, s, "en", 80, 24)
+	r.ends(all, func() { r.keys("esc", "2"); r.pass(time.Second); r.types("say hello ") }, err)
+	noted(r)
+	r.types("to all 2")
+	if got := r.m.console.input.Value(); got != "say hello to all 2" {
+		t.Errorf("the line is %q", got)
+	}
+	r.keys("shift+tab", "3")
+	r.shows("See why…")
+
+	r = inPlayers(t, rosterService(someone()), "en", 80, 24)
+	r.ends(all, func() {
+		r.keys("esc", "shift+tab", "7")
+		r.until("the settings", func() bool { return r.m.settings.loaded })
+		r.toSetting("motd")
+		r.pass(time.Second)
+		r.keys("enter")
+		if r.m.settings.edit == nil {
+			t.Fatalf("nothing is being written\n%s", r.text())
+		}
+	}, err)
+	noted(r)
+
+	r = inPlayers(t, rosterService(someone()), "en", 80, 24)
+	r.ends(all, func() { r.keys("esc"); r.m.leaving = true }, err)
+	noted(r)
+}
