@@ -22,7 +22,8 @@ type popupField struct {
 	typed string
 	// cleaned is what to say if a paste has what it cannot, if it is not a name.
 	cleaned string
-	enter   int // the button that Enter presses there, for any text; 0 for a word: it only goes to the first
+	enter   int  // the button that Enter presses there, for any text; 0 for a word: it only goes to the first
+	stops   bool // Enter only goes to that button, which has to be pressed then
 }
 
 // fieldOf is the field of the open pop-up for want, with what has been typed in it.

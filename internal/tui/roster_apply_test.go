@@ -5,6 +5,8 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -314,18 +316,24 @@ func TestWhatFailsStaysMarked(t *testing.T) {
 	s.change(func() {
 		close(held)
 		delete(s.waits, "roster apply")
-		s.fails["roster apply"] = &api.Error{Code: 409, Msgs: []i18n.Message{playersFailed("Marta", msg("players.no_answer")), playersFailed("Sara", msg("players.no_answer"))}}
+		s.fails["roster apply"] = &api.Error{Code: 409, Msgs: []i18n.Message{playersFailed("Marta", msg("players.no_answer")), playersFailed("Pepe", msg("players.no_answer"))}}
 	})
-	r.tells("Sara: el cambio")
+	r.tells("Marta: el cambio")
 	r.keys("enter")
 	r.pass(time.Second)
+	s.withRoster(func(l *api.PlayerList) {
+		l.Players = slices.Clone(l.Players)
+		l.Players[2].Listed, l.Players[4].Banned = true, true
+	})
+	r.pass(r.m.t.players)
+	r.until("they are read", func() bool { return r.m.roster.person("Pepe").Banned })
 	r.markSome()
 	r.toApply()
 	r.tells("Aplicar cambios")
 	r.agrees("Aplicar")
 	r.tells("No se ha hecho todo")
 	r.keys("enter")
-	r.shows("✗ Marta: el cambio", "✗ Sara: el cambio")
+	r.shows("✗ Marta: el cambio", "✗ Pepe: el cambio")
 	r.send(window(40, 10)) // where they do not fit, how many
 	r.shows("✗ 2 cambios")
 	r.fits(40, 10)
@@ -439,6 +447,15 @@ func TestKickIsNow(t *testing.T) {
 		t.Error("it is not red")
 	}
 	r.types("a dormir")
+	r.shows("Enter ir a Expulsar")
+	for range 20 { // held down
+		r.keys("enter")
+		r.pass(100 * time.Millisecond)
+	}
+	if n := len(s.appliedRequests()); n != 0 || r.m.popup == nil || r.m.popup.focus != 1 {
+		t.Fatalf("an Enter held down kicks: %d\n%s", n, r.text())
+	}
+	r.pass(time.Second)
 	r.keys("enter")
 	r.shows("Se ha expulsado a Marta")
 	want := api.PlayerChange{Name: "Marta", Action: api.Kick, Reason: "a dormir"}
@@ -459,8 +476,14 @@ func TestKickIsNow(t *testing.T) {
 	r.menuOf("Marta")
 	r.press("Expulsar…")
 	r.tells("Expulsar a Marta")
+	r.keys("enter") // without a reason too, it only goes to the button
+	if n := len(s.appliedRequests()); n != 1 || r.m.popup.focus != 1 {
+		t.Fatalf("Enter in the field kicks: %d", n)
+	}
+	r.pass(time.Second)
 	r.keys("enter")
-	r.shows("✗ Marta: no se puede saber quién está jugando")
+	r.tells("Marta: no se puede saber quién está jugando")
+	r.keys("enter")
 	r.marked(all...)
 	if len(r.m.roster.failed) != 0 {
 		t.Errorf("the marks failed: %+v", r.m.roster.failed)
@@ -511,6 +534,29 @@ func TestApplyWithMinecraftStopped(t *testing.T) {
 // What the service says naming commands is said with what there is in the panel.
 func TestThePanelNamesNoCommands(t *testing.T) {
 	t.Parallel()
+	source, err := os.ReadFile("../i18n/en.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Those that no change to the players ends with: of the start of the service, warnings of
+	// the summary, of a plain restart, and of the changes of version.
+	elsewhere := []string{"daemon.root", "daemon.locked", "daemon.server_folder_gone", "daemon.rcon_on", "daemon.reload_waiting", "daemon.java_updated",
+		"daemon.restart_late", "update.not_the_game", "update.stuck"}
+	command := regexp.MustCompile(`mcsctl [a-z]+`) // it is one if it is not translated
+	said := 0
+	for _, found := range regexp.MustCompile(`"((?:players|daemon|update)\.[a-z_]+)":`).FindAllStringSubmatch(string(source), -1) {
+		key := panel(msg(found[1])).Key
+		en, es := i18n.New("en").T(key), i18n.New("es").T(key)
+		for _, c := range command.FindAllString(en, -1) {
+			if strings.Contains(es, c) && !slices.Contains(elsewhere, key) {
+				t.Errorf("%s names a command: %q", found[1], c)
+			}
+		}
+		said++
+	}
+	if said < 100 {
+		t.Errorf("only %d messages were looked at", said)
+	}
 	for _, lang := range []string{"en", "es"} {
 		p := i18n.New(lang)
 		for _, key := range []string{"players.admin_still_joins", "players.may_be_op", "players.may_be_listed", "players.may_be_pardoned", "players.start_first"} {
@@ -575,7 +621,9 @@ func TestManyChangesFit(t *testing.T) {
 					r.keys("esc")
 				}
 			}
-			r.keys(slices.Repeat([]string{"pgdown"}, 60)...)
+			r.keys(slices.Repeat([]string{"pgdown"}, 60)...) // the warnings are the last
+			r.shows("! 60 ", "! player59 ")
+			r.keys(slices.Repeat([]string{"up"}, 60)...)
 			r.shows("player59: ")
 			r.pass(time.Second)
 			r.keys("enter") // it only goes to Cancel
@@ -592,5 +640,292 @@ func TestManyChangesFit(t *testing.T) {
 				t.Errorf("%d are left marked", got)
 			}
 		}
+	}
+}
+
+// ends applies all with the pop-up hidden or not, and ends it with err.
+func (r *rig) ends(all []api.PlayerChange, hide func(), err error) {
+	r.t.Helper()
+	held := make(chan struct{})
+	r.s.change(func() { r.s.waits["roster apply"] = held })
+	r.m.roster.changes = slices.Clone(all)
+	r.toApply()
+	r.tells(all[0].Name + ": ")
+	r.agrees(r.m.p.T("tui.update.yes"))
+	hide()
+	r.s.change(func() { r.s.fails["roster apply"] = err; close(held); delete(r.s.waits, "roster apply") })
+	r.until("it ends", func() bool { return r.m.run.over && !r.m.roster.asking })
+}
+
+func someFail(n int) (all []api.PlayerChange, failed []i18n.Message) {
+	for i := range n {
+		name := fmt.Sprintf("player%02d", i)
+		all, failed = append(all, api.PlayerChange{Name: name, Action: api.WhitelistAdd}), append(failed, playersFailed(name, msg("players.other_level", "4", "3")))
+	}
+	return all, failed
+}
+
+// However much fails, what stops everything is said first.
+func TestTheMainErrorIsSaidFirst(t *testing.T) {
+	t.Parallel()
+	for _, size := range [][2]int{{80, 24}, {30, 20}} {
+		for name, tt := range map[string]struct {
+			err  error
+			want string
+		}{
+			"forced":     {api.Fail(409, "daemon.stays_forced"), "Minecraft se queda parado, porque se forzó su parada"},
+			"no start":   {api.Fail(409, "supervisor.slow_start"), i18n.New("es").T("supervisor.slow_start")},
+			"lost":       {api.ErrInterrupted, "se perdió la conexión con mcsctl"},
+			"not failed": {nil, ""},
+		} {
+			for _, n := range []int{2, 8} {
+				s := rosterService(someone())
+				all, failed := someFail(n)
+				r := inPlayers(t, s, "es", size[0], size[1])
+				err := tt.err
+				if err == nil {
+					err = &api.Error{Code: 409, Msgs: failed}
+				} else {
+					s.applied.progress = []api.Progress{{Warning: msg("players.whitelist_off")}, {Warning: msg("players.not_done", i18n.Embed(failed...))}}
+				}
+				r.ends(all, func() {}, err)
+				r.tells("No se ha hecho todo", fmt.Sprintf("%d cambios no se han podido hacer", n), "player01: Minecraft dio")
+				r.fits(size[0], size[1])
+				if got := r.buttons(); !slices.Equal(got, []string{"Cerrar"}) {
+					t.Fatalf("%s %v %d: it does not fit\n%s", name, size, n, r.text())
+				}
+				if tt.err == nil {
+					continue
+				}
+				text := r.m.popup.dialog.sheet(r.m).text
+				if !strings.HasPrefix(strings.ToLower(text[0].text), strings.ToLower(tt.want)) || !strings.Contains(text[1].text, "whitelist está quitada") {
+					t.Errorf("%s %v %d: it says first %+v", name, size, n, text)
+				}
+				if name == "forced" {
+					r.shows("✗ Minecraft se queda")
+				}
+			}
+		}
+	}
+}
+
+// If nobody is looking when something fails, it opens; and the reasons can be read later.
+func TestReasonsCanBeReadWhole(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ w, h, n int }{{80, 24, 8}, {30, 20, 1}} {
+		s := rosterService(someone())
+		all, failed := someFail(tt.n)
+		r := inPlayers(t, s, "es", tt.w, tt.h)
+		err := &api.Error{Code: 409, Msgs: failed}
+		last := fmt.Sprintf("player%02d: Minecraft dio el nivel 4", tt.n-1)
+
+		r.ends(all, func() { r.keys("esc") }, err)
+		r.tells("No se ha hecho todo", last)
+		r.fits(tt.w, tt.h)
+		if r.m.note.text != "" {
+			t.Errorf("a note says it too: %q", r.m.note.text)
+		}
+		r.keys("esc")
+		r.shows("Ver por qué…")
+		r.fits(tt.w, tt.h)
+		r.keys("home", "tab", "right", "right", "right")
+		r.focused("Ver por qué…")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.tells("No se ha hecho todo", last)
+		r.fits(tt.w, tt.h)
+		r.keys(slices.Repeat([]string{"pgdown"}, tt.n)...)
+		r.shows(fmt.Sprintf("player%02d", tt.n-1))
+		r.keys("esc")
+
+		// With another pop-up open, that one stays.
+		s.change(func() { delete(s.fails, "roster apply") })
+		r.pass(time.Second)
+		r.ends(all, func() { r.keys("esc"); r.menuOf("Sara") }, err)
+		if r.m.popup == nil || r.m.popup.dialog != (playerMenu{"Sara"}) {
+			t.Errorf("it takes the place of another pop-up\n%s", r.text())
+		}
+		r.keys("esc")
+		r.shows("Ver por qué…")
+
+		r.send(window(200, 60)) // where they fit, there is nothing else to see
+		r.hides("Ver por qué…")
+		r.send(window(tt.w, tt.h))
+		r.shows("Ver por qué…")
+		r.m.roster.discard()
+		r.hides("Ver por qué…")
+	}
+}
+
+// The button that appears moves nobody.
+func TestTheReasonsMoveNothing(t *testing.T) {
+	t.Parallel()
+	all, failed := someFail(8)
+	for _, size := range [][2]int{{80, 24}, {60, 20}, {40, 24}, {30, 30}, {30, 20}} {
+		r := inPlayers(t, rosterService(someone()), "es", size[0], size[1])
+		r.m.roster.changes = all
+		before := r.rowOf("Añadir…")
+		r.m.roster.failed = failed
+		r.shows("Ver por qué…")
+		r.fits(size[0], size[1])
+		if after := r.rowOf("Añadir…"); size[0] == 80 && after != before {
+			t.Errorf("%v: from the row %d to %d\n%s", size, before, after, r.text())
+		}
+	}
+}
+
+func TestAnEnforcedWhitelistThrowsOthersOut(t *testing.T) {
+	t.Parallel()
+	const warns = "Minecraft desconecta también a quien esté jugando sin estar en ella, aunque sea administrador."
+	remove, deop := api.PlayerChange{Name: "Luis", Action: api.WhitelistRemove}, api.PlayerChange{Name: "Luis", Action: api.Deop}
+	add := api.PlayerChange{Name: "Marta", Action: api.WhitelistAdd}
+	for name, tt := range map[string]struct {
+		change  api.PlayerChange
+		set     func(s *service)
+		restart bool
+		want    bool
+	}{
+		"access":       {remove, func(*service) {}, false, true},
+		"level":        {deop, func(*service) {}, false, true},
+		"an addition":  {add, func(*service) {}, false, false},
+		"not enforced": {remove, func(s *service) { s.roster.Enforced = false }, false, false},
+		"off":          {deop, func(s *service) { s.roster.Whitelist = false }, false, false},
+		"stopped":      {remove, func(s *service) { s.st.Phase = "stopped" }, false, false},
+		"restart":      {remove, func(*service) {}, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, size := range [][2]int{{80, 24}, {30, 20}} {
+				s := rosterService(someone())
+				s.roster.Enforced = true
+				tt.set(s)
+				s.applied.plan = func(c []api.PlayerChange) api.PlayersPlan {
+					return api.PlayersPlan{Changes: c, Restart: tt.restart, Warnings: []i18n.Message{msg("players.admin_still_joins", "Luis", "Luis")}}
+				}
+				r := inPlayers(t, s, "es", size[0], size[1])
+				r.m.roster.changes = []api.PlayerChange{tt.change}
+				r.toApply()
+				r.tells(tt.change.Name + ": ")
+				r.fits(size[0], size[1])
+				sh := r.m.popup.dialog.sheet(r.m)
+				said := slices.ContainsFunc(sh.text, func(p para) bool { return strings.Contains(p.text, warns) && !p.spare && !p.short })
+				if said != tt.want || sh.buttons[1].danger != (tt.want || tt.restart) || len(r.buttons()) != 2 {
+					t.Errorf("%v: said %v, red %v\n%s", size, said, sh.buttons[1].danger, r.text())
+				}
+				if tt.want {
+					r.shows("obligatoria")
+				}
+			}
+		})
+	}
+
+	// And if it becomes so with the question open, it is another question.
+	s := rosterService(someone())
+	r := inPlayers(t, s, "es", 80, 24)
+	r.m.roster.mark("Luis", remove)
+	r.toApply()
+	r.tells("Luis: sin whitelist")
+	s.withRoster(func(l *api.PlayerList) { l.Enforced = true })
+	r.pass(r.m.t.players)
+	r.tells("Lo que haría ya no es", warns)
+}
+
+func TestAReasonGoesWithItsMark(t *testing.T) {
+	t.Parallel()
+	s := rosterService(someone())
+	r := inPlayers(t, s, "en", 80, 24)
+	r.markSome()
+	r.m.roster.failed = []i18n.Message{playersFailed("Marta", msg("players.no_answer")), playersFailed("luis", msg("players.no_answer")), playersFailed("Pepe", msg("players.no_answer"))}
+	read := func(change func(l *api.PlayerList)) {
+		t.Helper()
+		s.withRoster(func(l *api.PlayerList) { l.Players = slices.Clone(l.Players); change(l) })
+		r.pass(r.m.t.players)
+	}
+	r.shows("✗ Marta", "✗ luis", "✗ Pepe")
+	read(func(l *api.PlayerList) { l.Players[4].Banned = false })
+	r.hides("✗ Pepe")
+	r.shows("✗ Marta", "✗ luis")
+	r.m.roster.unmark("Luis", func(string) bool { return true })
+	r.hides("✗ luis")
+	r.shows("✗ Marta")
+	read(func(l *api.PlayerList) { l.Players[1].Level, l.Players[1].Listed = 3, true })
+	r.hides("✗ Marta")
+	r.marked()
+}
+
+// It counts what was asked for, and not each thing that it took.
+func TestWhatWasDoneIsCounted(t *testing.T) {
+	t.Parallel()
+	steps := []api.Progress{did("players.did_whitelist_add", "Marta"), did("players.did_whitelist_remove", "Luis"), did("players.did_pardon", "Pepe"),
+		did("players.did_op", "Marta", "3"), did("players.restarted")}
+	for want, progress := range map[string][]api.Progress{
+		"3 cambios hechos":         steps,
+		"Los cambios están hechos": append([]api.Progress{did("players.same", "Luis")}, steps...),
+	} {
+		s := rosterService(someone())
+		s.applied.progress = progress
+		r := inPlayers(t, s, "es", 80, 24)
+		r.markSome()
+		r.toApply()
+		r.tells("Marta: ")
+		r.agrees("Aplicar")
+		r.tells(want)
+	}
+}
+
+// Three warnings or more can be read, however little room there is.
+func TestEveryWarningCanBeRead(t *testing.T) {
+	t.Parallel()
+	for _, size := range [][2]int{{80, 24}, {30, 20}} {
+		s := rosterService(someone())
+		s.applied.plan = func(c []api.PlayerChange) api.PlayersPlan {
+			return api.PlayersPlan{Changes: c, Warnings: []i18n.Message{msg("players.whitelist_off"), msg("players.admin_still_joins", "Luis", "Luis"), msg("players.admin_still_joins", "Sara", "Sara")}}
+		}
+		r := inPlayers(t, s, "es", size[0], size[1])
+		r.markSome()
+		r.toApply()
+		r.tells("Marta: ")
+		r.shows("3 avisos")
+		for _, want := range []string{"Sara es administrador", "Luis es administrador", "! La whitelist está quitada"} {
+			r.keys("pgdown", "pgdown", "pgdown")
+			for r.m.popup.item > 0 && !strings.HasPrefix(r.m.popup.dialog.sheet(r.m).list.rows[r.m.popup.item].text, "! "+strings.TrimPrefix(want, "! ")) {
+				r.keys("up")
+			}
+			last := r.m.popup.dialog.sheet(r.m).under[0]
+			if !strings.Contains(last.text, want) || last.short || last.spare {
+				t.Errorf("%v: %q is not read whole: %+v", size, want, last)
+			}
+			r.fits(size[0], size[1])
+			if len(r.buttons()) != 2 {
+				t.Fatalf("%v: it does not fit\n%s", size, r.text())
+			}
+		}
+	}
+}
+
+// wordAsk asks for a word, which may not be known.
+type wordAsk struct {
+	want string
+	did  *int
+}
+
+func (d wordAsk) next(*model) dialog { return d }
+func (d wordAsk) sheet(m *model) sheet {
+	return sheet{id: "word", title: "word", field: m.fieldOf(d.want), buttons: []button{closing(m),
+		{label: "Red", danger: true, press: func(*model) tea.Cmd { *d.did++; return nil }}}}
+}
+
+func TestAWordThatIsNotKnownBlocks(t *testing.T) {
+	t.Parallel()
+	r := inPlayers(t, rosterService(someone()), "en", 80, 24)
+	did := 0
+	for i, tt := range []struct{ want, typed string }{{"", ""}, {"", "x"}, {"yes", ""}, {"yes", "yes"}} {
+		r.act(func(m *model) tea.Cmd { return m.open(wordAsk{tt.want, &did}) })
+		r.types(tt.typed)
+		r.press("Red")
+		if want := i / 3; did != want {
+			t.Errorf("%+v: pressed %d times, want %d", tt, did, want)
+		}
+		r.keys("esc", "esc")
 	}
 }

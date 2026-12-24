@@ -437,6 +437,11 @@ func (m *model) popupDo(a action) tea.Cmd {
 				p.focus = 0
 				break
 			}
+			if s.field.stops { // and the same Enter, held down, does not press it
+				p.focus = button
+				p.wait(m.now(), m.t.answer)
+				break
+			}
 		}
 		if m.tooSoon() {
 			return m.refuse()
@@ -507,7 +512,7 @@ func (m *model) press(i int) tea.Cmd {
 		return nil
 	}
 	s := m.popup.dialog.sheet(m)
-	if f := s.field; f != nil && f.want != "" && s.buttons[i].danger && f.typed != f.want {
+	if f := s.field; f != nil && f.enter == 0 && s.buttons[i].danger && (f.want == "" || f.typed != f.want) {
 		m.popup.wrong = true // the red button does nothing until the word is right
 		return nil
 	}
@@ -871,6 +876,9 @@ func (m *model) popupHints() []hint {
 		switch {
 		case m.popup.free:
 			choose, accept = popupKeys.of("tab"), s.buttons[s.field.enter].label // the arrows move along the text
+			if s.field.stops {
+				accept = m.p.T("tui.popup.to_button", accept)
+			}
 		default:
 			accept = m.p.T("tui.popup.to_cancel")
 			if m.popup.input.Value() != "" {

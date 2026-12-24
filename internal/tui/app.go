@@ -855,9 +855,9 @@ func (m *model) base() block {
 	// Some keys depend on what is drawn: whether the buttons of a draft are seen, or the
 	// summary scrolls. If it is not as in the last frame, the keys are for this one.
 	parts := m.parts()
-	seen, more := m.settings.seenButtons, m.summaryMore
+	seen, more, unseen := m.settings.seenButtons, m.summaryMore, m.roster.unseen
 	title, body := content(parts)
-	if m.settings.seenButtons != seen || m.summaryMore != more {
+	if m.settings.seenButtons != seen || m.summaryMore != more || m.roster.unseen != unseen {
 		parts = m.parts()
 		title, body = content(parts)
 	}

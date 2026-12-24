@@ -215,6 +215,7 @@ func (d reasonDialog) sheet(m *model) sheet {
 	s.field.cleaned = "tui.players.reason_cleaned"
 	s.text = append(s.text, m.refusal()...)
 	s.danger = d.action == api.Kick
+	s.field.stops = s.danger
 	label := "tui.players.mark"
 	if s.danger {
 		label = "tui.players.kick_yes"

@@ -741,6 +741,10 @@ var inPanel = map[string]string{
 	"players.may_be_listed":     "tui.players.may_be_listed",
 	"players.may_be_pardoned":   "tui.players.may_be_pardoned",
 	"players.start_first":       "tui.players.start_first",
+	"daemon.not_configured":     "tui.not_configured",
+	"daemon.stays_forced":       "tui.stays_forced",
+	"daemon.stays_stopped":      "tui.stays_stopped",
+	"update.unfinished":         "tui.change_unfinished",
 }
 
 // panel is msg as the panel says it, also in the messages it embeds.

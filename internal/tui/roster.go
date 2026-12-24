@@ -44,7 +44,8 @@ type playersScreen struct {
 	loader   string             // of the server that they are of
 	changes  []api.PlayerChange // marked and not applied: at most one of each kind for each person
 	dropped  []string           // the names of those taken out as somebody else did them, until the next mark
-	failed   []i18n.Message     // why the last changes applied were not done, until the next ones
+	failed   []i18n.Message     // why the last changes applied were not done, while they are marked and until the next ones
+	unseen   bool               // they do not fit whole over the list
 	applying *opRun             // until the list is read after it: what it does is not said to be so already
 }
 
@@ -138,7 +139,11 @@ func (s *playersScreen) buttons(m *model) (all []tabButton) {
 	if len(s.changes) > 0 {
 		all = append(all, tabButton{m.p.T("tui.mods.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{s}) }})
 	}
-	return append(all, tabButton{m.p.T("tui.mods.add"), openAddPlayer})
+	all = append(all, tabButton{m.p.T("tui.mods.add"), openAddPlayer})
+	if len(s.failed) > 0 && s.unseen { // the last, so that the focus is not on another when it comes
+		all = append(all, tabButton{m.p.T("tui.players.why"), func(m *model) tea.Cmd { return m.open(whyNot{}) }})
+	}
+	return all
 }
 
 func (s *playersScreen) do(m *model, a action) tea.Cmd {
@@ -261,22 +266,14 @@ func (s *playersScreen) view(m *model, w, h int) (title string, b block) {
 		b.add(m.look.dim.Render(m.p.T("tui.loading")))
 		return title, b
 	}
-	foot := s.foot(m, w, h)
+	people := s.table(m, w)
+	s.unseen = false
+	top, notice, foot := s.around(m, w, h, len(people.rows))
+	if s.unseen = !s.saysWhy(m, top); s.unseen {
+		top, notice, foot = s.around(m, w, h, len(people.rows))
+	}
+	s.button = min(s.button, len(s.buttons(m)))
 	h -= len(foot.rows)
-	top, people := s.above(m, w), s.table(m, w)
-	var notice []string
-	if present.LevelsNotice(s.list) {
-		notice = wrap(oneLine(m.p.T("cli.players_notice")), w)
-	}
-	// Some of the people matter more than what is around them, and only take what they need.
-	least := min(3, len(people.rows))
-	if h-len(top.rows)-len(notice) < least {
-		notice = nil
-	}
-	if h-len(top.rows) < least {
-		signs := 1 + btoi(s.err != nil) + btoi(len(s.failed) > 0) + btoi(len(s.list.Problems) > 0) + btoi(!s.list.OnlineKnown)
-		top = s.brief(m, w, max(h-least, min(signs, h-btoi(least > 0))))
-	}
 	room := max(0, h-len(top.rows)-len(notice))
 	s.page = max(1, room-2)
 	b.place(top, 0)
@@ -293,15 +290,46 @@ func (s *playersScreen) view(m *model, w, h int) (title string, b block) {
 	return title, b
 }
 
+// around is what goes over the people and under them, in h rows with them.
+func (s *playersScreen) around(m *model, w, h, people int) (top block, notice []string, foot block) {
+	foot = s.foot(m, w, h)
+	h -= len(foot.rows)
+	top = s.above(m, w)
+	if present.LevelsNotice(s.list) {
+		notice = wrap(oneLine(m.p.T("cli.players_notice")), w)
+	}
+	// Some of the people matter more than what is around them, and only take what they need.
+	least := min(3, people)
+	if h-len(top.rows)-len(notice) < least {
+		notice = nil
+	}
+	if h-len(top.rows) < least {
+		signs := 1 + btoi(s.err != nil) + btoi(len(s.failed) > 0) + btoi(len(s.list.Problems) > 0) + btoi(!s.list.OnlineKnown)
+		top = s.brief(m, w, max(h-least, min(signs, h-btoi(least > 0))))
+	}
+	return top, notice, foot
+}
+
+// saysWhy is whether each of the reasons is whole in top.
+func (s *playersScreen) saysWhy(m *model, top block) bool {
+	words := func(text string) string { return strings.Join(strings.Fields(text), " ") }
+	said := words(ansi.Strip(strings.Join(top.rows, " ")))
+	return !slices.ContainsFunc(s.failed, func(f i18n.Message) bool { return !strings.Contains(said, words(m.aboutPlayer(f))) })
+}
+
 // foot is the row of the changes marked and the buttons, in the rows that they can ever need
 // of the h that there are, so that the list does not move when something is marked. In little
-// room they only have those that they need now.
+// room they only have those that they need now. The place of the button for the reasons is kept
+// only while there are some: it can be a row more, and they move the list as they come.
 func (s *playersScreen) foot(m *model, w, h int) (b block) {
 	const list = 6 // the rows that the list and what is over it need
 	buttons := s.buttons(m)
-	s.button = min(s.button, len(buttons))
 	row := m.tabButtonRow(buttons, s.button, playerButton, w)
-	all := m.tabButtonRow([]tabButton{{label: m.p.T("tui.updates.apply")}, {label: m.p.T("tui.mods.discard")}, {label: m.p.T("tui.mods.add")}}, 0, none, w)
+	most := []tabButton{{label: m.p.T("tui.updates.apply")}, {label: m.p.T("tui.mods.discard")}, {label: m.p.T("tui.mods.add")}}
+	if len(s.failed) > 0 {
+		most = append(most, tabButton{label: m.p.T("tui.players.why")})
+	}
+	all := m.tabButtonRow(most, 0, none, w)
 	room := h - list - 1 - len(all.rows)
 	if room > 0 {
 		b.add(separator)
@@ -551,9 +579,6 @@ func (s *playersScreen) unmark(name string, those func(action string) bool) {
 	s.takeOut(name, those)
 	s.keepInStep()
 	s.dropped = nil
-	if len(s.changes) == 0 {
-		s.failed = nil
-	}
 }
 
 // takeOut takes out the marks of name whose action is one of those, and the ones that made no
@@ -585,7 +610,8 @@ func (s *playersScreen) already(c api.PlayerChange) bool {
 }
 
 // keepInStep takes out the changes that are already so, and names each person once. One by
-// one, as without a level there may be no access to take away.
+// one, as without a level there may be no access to take away. The reasons of who has none
+// left go too.
 func (s *playersScreen) keepInStep() {
 	for i := slices.IndexFunc(s.changes, s.already); i >= 0; i = slices.IndexFunc(s.changes, s.already) {
 		if name := plain(s.changes[i].Name); !slices.Contains(s.dropped, name) {
@@ -593,6 +619,7 @@ func (s *playersScreen) keepInStep() {
 		}
 		s.changes = slices.Delete(s.changes, i, i+1)
 	}
+	s.failed = slices.DeleteFunc(s.failed, func(f i18n.Message) bool { return len(f.Args) > 0 && len(s.marks(f.Args[0])) == 0 })
 }
 
 // after is p once what is marked for them is applied.

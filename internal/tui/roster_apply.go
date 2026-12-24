@@ -59,8 +59,16 @@ func (d *playersDialog) sheet(m *model) sheet {
 		changes[i] = m.roster.inPlan(m, d.plan, c)
 		ban = ban || c.Action == api.Ban
 	}
-	if len(changes) > fewRows { // Enter on one never acts: it only goes to the harmless button
-		s.listOf(m, changes, m.p.T("tui.popup.to_cancel"), func(m *model, _ int) tea.Cmd { m.popup.focus = 0; return nil })
+	listed := len(d.plan.Warnings) > fewWarnings
+	if listed || len(changes) > fewRows { // Enter on one never acts: it only goes to the harmless button
+		rows := changes
+		if listed {
+			for _, w := range d.plan.Warnings {
+				rows = append(rows, "! "+m.aboutPlayer(w))
+			}
+			s.text = append(s.text, para{mark: yellow("!"), text: m.p.T("tui.players.more_warnings", strconv.Itoa(len(d.plan.Warnings))), style: yellow, short: true})
+		}
+		s.listOf(m, rows, m.p.T("tui.popup.to_cancel"), func(m *model, _ int) tea.Cmd { m.popup.focus = 0; return nil })
 		after = &s.under
 	} else {
 		for _, c := range changes {
@@ -71,11 +79,14 @@ func (d *playersDialog) sheet(m *model) sheet {
 	if len(d.plan.Same) > 0 {
 		add(para{text: m.p.T("tui.players.dropped", plain(strings.Join(d.plan.Same, ", "))), style: m.look.dim.Render, short: true})
 	}
-	for i, w := range d.plan.Warnings {
-		add(para{mark: yellow("!"), text: m.aboutPlayer(w), style: yellow, short: true, spare: i >= fewWarnings})
+	if !listed {
+		for _, w := range d.plan.Warnings {
+			add(para{mark: yellow("!"), text: m.aboutPlayer(w), style: yellow, short: true})
+		}
 	}
-	if more := len(d.plan.Warnings) - fewWarnings; more > 0 {
-		add(para{mark: yellow("!"), text: m.p.T("tui.players.more_warnings", strconv.Itoa(more)), style: yellow, instead: true})
+	others := d.throwsOthers(m)
+	if others {
+		add(para{mark: yellow("!"), text: m.p.T("tui.players.enforced"), style: yellow})
 	}
 	known := ""
 	if d.plan.Restart {
@@ -85,7 +96,7 @@ func (d *playersDialog) sheet(m *model) sheet {
 		add(para{text: m.p.T("tui.players.restarts"), short: true})
 		add(spared(who)...)
 	}
-	s.id, s.danger = "players\x00"+known, d.plan.Restart || ban
+	s.id, s.danger = "players\x00"+strconv.FormatBool(others)+known, d.plan.Restart || ban || others
 	add(para{})
 	s.buttons = []button{{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }}}
 	if len(d.plan.Changes) == 0 {
@@ -96,8 +107,15 @@ func (d *playersDialog) sheet(m *model) sheet {
 	return s
 }
 
-// The most changes, or reasons, that are said one under another, and the most warnings where
-// there is little room.
+// throwsOthers is whether Minecraft may disconnect somebody that the changes do not name: with
+// the whitelist enforced, it looks at who plays after these ones.
+func (d *playersDialog) throwsOthers(m *model) bool {
+	l := &m.roster.list
+	return l.Whitelist && l.Enforced && m.phase() == supervisor.Running && !d.plan.Restart &&
+		slices.ContainsFunc(d.plan.Changes, func(c api.PlayerChange) bool { return c.Action == api.WhitelistRemove || c.Action == api.Deop })
+}
+
+// The most changes, or reasons, and the most warnings that are said one under another.
 const fewRows, fewWarnings = 4, 2
 
 // listOf puts all in a list, and the one with the focus whole under it if a row cuts it.
@@ -126,7 +144,7 @@ func (s *playersScreen) inPlan(m *model, plan api.PlayersPlan, c api.PlayerChang
 
 // apply does what plan says and nothing else, and follows it.
 func (s *playersScreen) apply(m *model, plan api.PlayersPlan) tea.Cmd {
-	run, b := &opRun{kind: "players", id: api.NewID()}, s.service
+	run, b := &opRun{kind: "players", id: api.NewID(), asked: len(plan.Changes)}, s.service
 	s.failed, s.applying, s.button = nil, run, 0
 	req := api.ApplyPlayersRequest{ID: run.id, Changes: plan.Changes, Restart: plan.Restart}
 	return m.runOp(run, func(ctx context.Context) error { return b.ApplyPlayers(ctx, req, run.on) })
@@ -154,10 +172,16 @@ func (s *playersScreen) finish(m *model, err error) tea.Cmd {
 		return nil
 	}
 	seen := m.popupIs(run)
-	say := m.ended(run, err)
+	run.over, run.err = true, err
+	failed := run.notDone()
 	if !run.kick {
-		s.failed = run.notDone()
+		s.failed = failed
 	}
+	var open tea.Cmd
+	if m.popup == nil && (len(failed) > 0 || err != nil && api.First(err).Key != "daemon.cancelled") {
+		open = m.open(run) // a note may not have room for it
+	}
+	say := tea.Batch(open, m.ended(run, err))
 	if seen && errors.Is(err, api.ErrNeedsRestart) { // the new plan is shown, and asked for
 		say = s.planMarks(m, true)
 	}
@@ -191,7 +215,7 @@ func (s *playersScreen) askAgain(m *model, was api.PlayerList) tea.Cmd {
 // differs is whether changes are not the ones marked, or are about people who were not so in was.
 func (s *playersScreen) differs(was api.PlayerList, changes []api.PlayerChange) bool {
 	before := playersScreen{list: was}
-	return was.Whitelist != s.list.Whitelist || !slices.Equal(changes, s.changes) ||
+	return was.Whitelist != s.list.Whitelist || was.Enforced != s.list.Enforced || !slices.Equal(changes, s.changes) ||
 		slices.ContainsFunc(changes, func(c api.PlayerChange) bool {
 			old, now := before.person(c.Name), s.person(c.Name)
 			old.Online = now.Online // who plays does not matter
@@ -231,6 +255,22 @@ func (r *opRun) failedSheet(m *model, failed []i18n.Message) sheet {
 	if !e.danger {
 		s.text = []para{{text: m.p.T("tui.players.cancelled")}}
 	}
+	for _, msg := range api.Messages(r.err) {
+		if msg.Key != "players.failed" && msg.Key != "daemon.cancelled" {
+			s.text = append(s.text, para{mark: m.look.red.Render("✗"), text: m.aboutPlayer(msg), short: true})
+		}
+	}
+	for _, w := range r.warnings {
+		if w.Key != "players.not_done" {
+			s.text = append(s.text, para{mark: m.look.yellow.Render("!"), text: m.aboutPlayer(w), short: true})
+		}
+	}
+	s.reasons(m, failed)
+	return s
+}
+
+// reasons says how many changes failed, and why in a list.
+func (s *sheet) reasons(m *model, failed []i18n.Message) {
 	s.text = append(s.text, para{mark: m.look.red.Render("✗"), text: m.p.T("tui.players.failed", strconv.Itoa(len(failed)))})
 	said := make([]string, len(failed))
 	for i, f := range failed {
@@ -238,13 +278,31 @@ func (r *opRun) failedSheet(m *model, failed []i18n.Message) sheet {
 	}
 	s.listOf(m, said, m.p.T("tui.button.close"), func(m *model, _ int) tea.Cmd { m.close(); return nil })
 	s.under = append(s.under, para{})
+}
+
+// whyNot are the reasons that the tab has no room for.
+type whyNot struct{}
+
+func (d whyNot) next(m *model) dialog {
+	if len(m.roster.failed) == 0 {
+		return nil
+	}
+	return d
+}
+
+func (whyNot) sheet(m *model) sheet {
+	s := sheet{id: "why not", title: m.p.T("tui.players.not_done"), buttons: []button{closing(m)}}
+	s.reasons(m, m.roster.failed)
 	return s
 }
 
-// didText is what was done, or how many things if they are many.
+// didText is what was done, or how many of the changes asked for if it is much.
 func (r *opRun) didText(m *model) string {
 	if len(r.did) > fewRows {
-		return m.p.T("tui.players.did", strconv.Itoa(len(r.did)))
+		if slices.ContainsFunc(r.did, func(step i18n.Message) bool { return step.Key == "players.same" }) { // it does not say which
+			return m.p.T("tui.players.did_all")
+		}
+		return m.p.T("tui.players.did", strconv.Itoa(r.asked))
 	}
 	said := make([]string, len(r.did))
 	for i, step := range r.did {
