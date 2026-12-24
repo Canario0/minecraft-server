@@ -295,6 +295,8 @@ var es = map[string]string{
 	"logs.long_text":  "el texto que se busca es demasiado largo",
 	"logs.unreadable": "no se puede leer el log %s: %s",
 
+	"players.unreadable": "no se puede leer %s, así que la lista de jugadores puede no estar completa: %s",
+
 	"backup.cannot_read":            "no se puede leer %s: %s",
 	"backup.cannot_write":           "no se puede escribir el backup: %s",
 	"backup.cannot_extract":         "no se puede escribir %s al extraer el backup: %s",

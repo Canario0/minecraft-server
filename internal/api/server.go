@@ -59,6 +59,10 @@ type Backend interface {
 	// Completion returns what completes the commands of the installed game, or nil
 	// while there is none.
 	Completion() *complete.Data
+	// Players returns the people in Minecraft's lists and those who play: these first, then
+	// administrators and listed, then banned, and last, with the whitelist off, some that
+	// the server has seen.
+	Players() (PlayerList, error)
 	// KnownPlayers returns the names of the whitelist and of the players that the
 	// server has seen, which a command line can complete.
 	KnownPlayers() []string
@@ -238,6 +242,7 @@ var routes = map[string]route{
 	"/v1/kill":          {"POST": (*handler).kill},
 	"/v1/command":       {"POST": (*handler).command},
 	"/v1/completion":    {"GET": (*handler).completion},
+	"/v1/players":       {"GET": (*handler).players},
 	"/v1/players/known": {"GET": (*handler).knownPlayers},
 	"/v1/setup":         {"POST": (*handler).setup},
 
@@ -492,6 +497,11 @@ func (h *handler) completion(w *response, r *request) error {
 	}
 	writeJSON(w, http.StatusOK, Completion{Data: data})
 	return nil
+}
+
+func (h *handler) players(w *response, r *request) error {
+	list, err := h.b.Players()
+	return jsonOf(w, list, err)
 }
 
 func (h *handler) knownPlayers(w *response, r *request) error {

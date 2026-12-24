@@ -125,6 +125,13 @@ func (c *Client) Completion(ctx context.Context) (*complete.Data, error) {
 	return r.Data, err
 }
 
+// Players returns who can join, who administers, who is banned and who plays.
+func (c *Client) Players(ctx context.Context) (PlayerList, error) {
+	var l PlayerList
+	err := oldService(c.call(ctx, http.MethodGet, "/v1/players", nil, &l))
+	return l, err
+}
+
 // KnownPlayers returns the names of the whitelist and of the players that the server
 // has seen. A service too old to say them has none.
 func (c *Client) KnownPlayers(ctx context.Context) ([]string, error) {

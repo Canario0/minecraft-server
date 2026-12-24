@@ -230,6 +230,9 @@ func (b *fakeBackend) Command(_ context.Context, _, line string) ([]string, erro
 }
 func (b *fakeBackend) Completion() *complete.Data { return nil }
 func (b *fakeBackend) KnownPlayers() []string     { return nil }
+func (b *fakeBackend) Players() (api.PlayerList, error) {
+	return api.PlayerList{}, b.do("players")
+}
 func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on func(api.Progress)) error {
 	b.setup = r
 	for _, p := range b.steps {

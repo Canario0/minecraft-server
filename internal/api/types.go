@@ -178,6 +178,27 @@ type Players struct {
 	Names  []string `json:"names"` // all of them, or nil if only the count is known
 }
 
+// Player is somebody in one of Minecraft's lists, or who plays.
+type Player struct {
+	Name      string `json:"name"`
+	Online    bool   `json:"online,omitempty"`
+	Listed    bool   `json:"listed,omitempty"` // in the whitelist, on or off
+	Level     int    `json:"level,omitempty"`  // 0 is not an administrator
+	Banned    bool   `json:"banned,omitempty"`
+	BanReason string `json:"ban_reason,omitempty"`
+}
+
+// PlayerList is who can join, who administers, who is banned and who plays.
+type PlayerList struct {
+	Whitelist   bool           `json:"whitelist"`
+	Enforced    bool           `json:"enforced"`
+	OpLevel     int            `json:"op_level"`     // what /op gives
+	OnlineKnown bool           `json:"online_known"` // whether who is online could be known
+	Notice      bool           `json:"notice"`       // mods or plugins may change the levels
+	Players     []Player       `json:"players"`
+	Problems    []i18n.Message `json:"problems,omitempty"` // files that cannot be read
+}
+
 // What a setup finds in the folder of the server: nothing, so it can create a
 // server there; a server of mcsctl without its settings, which it can keep
 // (see SetupRequest.Recover); what a setup that was interrupted left, which a new
