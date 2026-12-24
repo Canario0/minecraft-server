@@ -26,8 +26,10 @@ administrators and ban.
 
 Turn it on or off in the Settings tab, with **Invite only (whitelist)**, or with
 `mcsctl config set white-list true` (or `false`); it applies when Minecraft starts again. Turning it on this
-way also puts the administrators in the whitelist: when you save if Minecraft is stopped, and at its next
-start if it is running. If somebody who is playing would be left out, the tab says who before saving.
+way also puts the administrators in the whitelist, just before that start.
+
+If somebody who is playing would be left out, the tab says who and asks before saving, and `config set` says
+who after saving. Editing `server.properties` in an editor neither asks nor says it.
 
 To do it at once, use `mcsctl cmd "whitelist on"` or `"whitelist off"`. That does not put the administrators
 in it: they can join, but Minecraft may disconnect them when the whitelist changes.

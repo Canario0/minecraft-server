@@ -9,7 +9,7 @@ Cámbialos en la pestaña Jugadores, o con [comandos](#comandos).
 Ábrela con `mcsctl` y la tecla 3. Enseña cómo está la whitelist, quién está jugando, quién está en la
 whitelist, los administradores con su [nivel](#niveles) y los baneados.
 
-1. Elige a alguien y pulsa Enter: se abre lo que puedes hacer con él. **Añadir…** es para quien no está en la lista.
+1. Elige a alguien y pulsa Enter: se abre lo que puedes hacer con esa persona. **Añadir…** es para quien no está en la lista.
 2. Lo que eliges solo queda marcado, en amarillo. No se hace nada hasta que pulsas **Aplicar…**.
 3. **Aplicar…** enseña todos los cambios, y dice si hay que reiniciar Minecraft. Se hacen cuando confirmas.
 
@@ -26,9 +26,10 @@ puedes seguir haciendo administradores y baneando.
 
 Ponla o quítala en la pestaña Ajustes, con **Solo con invitación (whitelist)**, o con
 `mcsctl config set white-list true` (o `false`); se aplica cuando Minecraft vuelve a arrancar. Al ponerla
-así, los administradores también se añaden a la whitelist: al guardar si Minecraft está parado, y en su
-siguiente arranque si está en marcha. Si alguien que está jugando se quedaría fuera, la pestaña dice quién
-antes de guardar.
+así, los administradores también se añaden a la whitelist, justo antes de ese arranque.
+
+Si alguien que está jugando se quedaría fuera, la pestaña dice quién y pregunta antes de guardar, y
+`config set` dice quién después de guardar. Editar `server.properties` en un editor no pregunta ni lo dice.
 
 Para hacerlo al momento, usa `mcsctl cmd "whitelist on"` o `"whitelist off"`. Eso no añade a los
 administradores: pueden entrar, pero Minecraft puede desconectarlos cuando la whitelist cambie.
