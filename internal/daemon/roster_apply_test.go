@@ -109,7 +109,8 @@ func TestPlayersPlan(t *testing.T) {
 	m.writeList(roster.WhitelistFile, `[{"uuid":"1","name":"Ana"},{"uuid":"2","name":"Luis"}]`)
 	m.writeList(roster.OpsFile, `[{"uuid":"2","name":"Luis","level":4}]`)
 	m.writeList(roster.BansFile, `[{"uuid":"3","name":"Pepe"}]`)
-	m.writeList(roster.KnownFile, `[{"uuid":"9","name":"Jorge","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"9","name":"Jorge","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"1","name":"Ana","expiresOn":"2099-01-01 00:00:00 +0000"},
+		{"uuid":"2","name":"Luis","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"3","name":"Pepe","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	r.until("running")
 	one := func(name, action string, level int) api.PlayerChange {
@@ -178,7 +179,8 @@ func TestApplyPlayersLive(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Eva", "Zoe", "Max")
-	m.writeList(roster.WhitelistFile, `[{"name":"Eva"},{"name":"Zoe"},{"name":"Max"}]`)
+	m.writeList(roster.WhitelistFile, `[{"uuid":"1","name":"Eva"},{"uuid":"2","name":"Zoe"},{"uuid":"3","name":"Max"}]`)
+	m.writeList(roster.KnownFile, cached("3", "Max", future))
 	r := m.boot()
 	r.until("running")
 	playing := func(name string) bool { return r.player(name).Online }

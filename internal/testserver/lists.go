@@ -20,6 +20,7 @@ const (
 	bansFile      = "banned-players.json"
 	cacheFile     = "usercache.json"
 	propsFile     = "server.properties"
+	profilesFile  = "profiles.json" // of this fake: who has each name now
 
 	dateFormat     = "2006-01-02 15:04:05 -0700"
 	notWhitelisted = "You are not white-listed on this server!"
@@ -227,15 +228,15 @@ func (l *lists) withProfile(name string, do func(profile)) {
 	do(p)
 }
 
-// account is that of name in the cache, unless it has expired. Then it is looked up: here
-// who has that name in a list keeps it.
+// account is that of name in the cache, unless it has expired. Then it is looked up: in
+// profilesFile, or else who has that name in a list keeps it.
 func (l *lists) account(name string) profile {
 	for _, c := range l.cache {
 		if end, err := time.Parse(dateFormat, c.ExpiresOn); err == nil && time.Now().Before(end) && strings.EqualFold(c.Name, name) {
 			return c.profile
 		}
 	}
-	all := slices.Clone(l.whitelist)
+	all := append(load[profile](profilesFile), l.whitelist...)
 	for _, o := range l.ops {
 		all = append(all, o.profile)
 	}

@@ -19,6 +19,9 @@ const (
 	future = "2099-01-01 00:00:00 +0000"
 )
 
+// fakeProfiles is who has each name now, for the fake server.
+const fakeProfiles = "profiles.json"
+
 func cached(uuid, name, expires string) string {
 	return fmt.Sprintf(`[{"uuid":%q,"name":%q,"expiresOn":%q}]`, uuid, name, expires)
 }
@@ -208,6 +211,7 @@ func TestABanWithAnEndMayBeLost(t *testing.T) {
 	m.o.rosterWait, m.o.maxReply = 50*time.Millisecond, 50*time.Millisecond
 	m.install()
 	m.writeList(roster.BansFile, fmt.Sprintf(`[{"uuid":"1","name":"Ana","reason":"old","expires":%q}]`, future))
+	m.writeList(roster.KnownFile, cached("1", "Ana", future))
 	r := m.boot()
 	r.until("running")
 	release := r.holdMinecraft(m)
@@ -241,5 +245,170 @@ func TestWhitelistThatCannotBeKnownIsNotOff(t *testing.T) {
 	plan := r.playersPlan(api.PlayerChange{Name: "Ana", Action: api.WhitelistAdd})
 	if keys := problemKeys(plan.Warnings); !slices.Equal(keys, []string{"instance.unreadable"}) {
 		t.Errorf("warnings %q", keys)
+	}
+}
+
+func change(name, action string) api.PlayerChange {
+	return api.PlayerChange{Name: name, Action: action}
+}
+
+// The lists may have somebody else under that name, so Minecraft is asked, and what it does
+// not change is done if the files show it.
+func TestOnlyMinecraftKnowsWhoItIs(t *testing.T) {
+	t.Parallel()
+	files := func() map[string]string {
+		return map[string]string{
+			roster.OpsFile:       `[{"uuid":"1","name":"Ana","level":4}]`,
+			roster.WhitelistFile: `[{"uuid":"1","name":"Ana"}]`,
+			roster.BansFile:      `[{"uuid":"1","name":"Ana","reason":"old","expires":"forever"}]`,
+			roster.KnownFile:     cached("1", "Ana", past),
+		}
+	}
+	for _, tt := range []struct {
+		change api.PlayerChange
+		said   string
+		sent   string
+	}{
+		{change("Ana", api.WhitelistAdd), "players.did_whitelist_add Ana", "whitelist add Ana"},
+		{change("Ana", api.Ban), "players.did_ban Ana", "ban Ana"},
+		{opTo("Ana", 0), "players.did_op Ana 4", "op Ana"},
+	} {
+		m, r := withLists(t, false, files())
+		if plan := r.playersPlan(tt.change); plan.Same != nil || len(plan.Changes) != 1 || plan.Restart {
+			t.Errorf("%s: plan %+v", tt.sent, plan)
+		}
+		ps, err := r.changePlayers(tt.change)
+		if err != nil || !slices.Equal(did(ps), []string{tt.said}) || !slices.Equal(r.commanded(), []string{tt.sent}) {
+			t.Errorf("%s: said %q, %v, sent %q", tt.sent, did(ps), err, r.commanded())
+		}
+		m.wantLevels("Ana=4")
+		if plan := r.playersPlan(tt.change); !slices.Equal(plan.Same, []string{"Ana"}) {
+			t.Errorf("%s: once it is known: %+v", tt.sent, plan)
+		}
+	}
+}
+
+// Minecraft finds the account of After, which the lists have as Before.
+func TestAnotherNameThatOnlyMinecraftKnows(t *testing.T) {
+	t.Parallel()
+	setUp := func(expires string) (*machine, *running) {
+		return withLists(t, false, map[string]string{
+			roster.OpsFile:       `[{"uuid":"1","name":"Before","level":4}]`,
+			roster.WhitelistFile: `[{"uuid":"1","name":"Before"}]`,
+			roster.BansFile:      fmt.Sprintf(`[{"uuid":"1","name":"Before","reason":"old","expires":%q}]`, expires),
+			fakeProfiles:         `[{"uuid":"1","name":"After"}]`,
+		})
+	}
+	m, r := setUp("forever")
+	removals := []api.PlayerChange{change("After", api.Deop), change("After", api.WhitelistRemove), change("After", api.Pardon)}
+	if plan := r.playersPlan(removals...); plan.Same != nil || len(plan.Changes) != 3 {
+		t.Errorf("plan %+v", plan)
+	}
+	ps, err := r.changePlayers(removals...)
+	if err != nil || !slices.Equal(did(ps), []string{"players.did_deop After", "players.did_whitelist_remove After", "players.did_pardon After"}) {
+		t.Errorf("said %q, %v", did(ps), err)
+	}
+	m.wantLevels()
+	m.wantListed()
+	if r.player("After").Banned {
+		t.Error("still banned")
+	}
+
+	m, r = setUp(future)
+	ps, err = r.changePlayers(change("After", api.Ban), opTo("After", 0))
+	if err != nil || !slices.Equal(did(ps), []string{"players.did_ban After", "players.did_op After 4"}) {
+		t.Errorf("said %q, %v", did(ps), err)
+	}
+	m.wantLevels("Before=4") // /op does nothing to who is one, and that is not taken back
+	if bans, err := roster.Bans(m.p.ServerDir); err != nil || len(bans) != 1 || !bans[0].Ends().IsZero() {
+		t.Errorf("bans %+v, %v", bans, err)
+	}
+
+	// The level is there already: no restart.
+	m, r = setUp("forever")
+	before := r.d.sup.Snapshot().PID
+	got := <-r.withRestart(opTo("After", 4))
+	if got.err != nil || !slices.Equal(did(got.ps), []string{"players.did_op After 4"}) || r.d.sup.Snapshot().PID != before {
+		t.Errorf("said %q, %v", did(got.ps), got.err)
+	}
+	m.wantListed("Before")
+
+	m, r = setUp("forever")
+	_, err = r.changePlayers(opTo("After", 2)) // what /op gives, but they have more
+	if why := wantFailed(t, err, "After"); why[0].Key != "players.needs_restart" {
+		t.Errorf("why %+v", why)
+	}
+	m.wantLevels("Before=4")
+}
+
+// The lists have the former holder of the name.
+func TestLevelOfWhoHasTheNameNow(t *testing.T) {
+	t.Parallel()
+	m, r := withLists(t, false, map[string]string{
+		roster.OpsFile:       `[{"uuid":"former","name":"Ana","level":1}]`,
+		roster.WhitelistFile: `[{"uuid":"former","name":"Ana"}]`,
+		fakeProfiles:         `[{"uuid":"now","name":"Ana"}]`,
+	})
+	got := <-r.withRestart(opTo("Ana", 3))
+	must(t, got.err)
+	if ops := m.ops(); len(ops) != 1 || ops[0].UUID != "now" || ops[0].Level != 3 {
+		t.Errorf("%+v", ops)
+	}
+	list, err := roster.Whitelist(m.p.ServerDir)
+	if err != nil || !slices.Equal(list, []roster.Entry{{UUID: "former", Name: "Ana"}}) {
+		t.Errorf("whitelist %+v, %v", list, err)
+	}
+}
+
+func TestATypoIsAnError(t *testing.T) {
+	bothWays(t, func(t *testing.T, stopped bool) {
+		m := newMachine(t)
+		m.o.rosterWait = 100 * time.Millisecond
+		m.install()
+		m.whitelistOff()
+		m.fakeAlso("FAKE_UNKNOWN=Nobody")
+		want := "players.not_seen"
+		if stopped {
+			m.saveState(stoppedNow(t))
+			want = "players.start_first"
+		}
+		r := m.boot()
+		if !stopped {
+			r.until("running")
+		}
+		for _, action := range []string{api.WhitelistAdd, api.WhitelistRemove, api.Op, api.Deop, api.Ban, api.Pardon} {
+			c := change("Nobody", action)
+			if plan := r.playersPlan(c); plan.Same != nil || !slices.Equal(plan.Changes, []api.PlayerChange{c}) {
+				t.Errorf("%s: plan %+v", action, plan)
+			}
+			ps, err := r.changePlayers(c)
+			if len(ps) != 0 || err == nil {
+				t.Errorf("%s: said %q, %v", action, did(ps), err)
+				continue
+			}
+			why := wantFailed(t, err, "Nobody")
+			if why[0].Key != want || !stopped && why[0].Args[0] != "That player does not exist" {
+				t.Errorf("%s: why %+v", action, why)
+			}
+		}
+	})
+}
+
+// With Minecraft stopped, who a list has is who it says.
+func TestStoppedTheListsSayWhoItIs(t *testing.T) {
+	t.Parallel()
+	m, r := withLists(t, true, map[string]string{
+		roster.WhitelistFile: `[{"uuid":"1","name":"Ana"}]`,
+		roster.BansFile:      `[{"uuid":"2","name":"Luis"}]`,
+	})
+	same := r.playersPlan(change("Ana", api.WhitelistAdd), change("Luis", api.Ban), change("Luis", api.Deop))
+	if !slices.Equal(same.Same, []string{"Ana", "Luis"}) || len(same.Changes) != 0 {
+		t.Errorf("plan %+v", same)
+	}
+	_, err := r.changePlayers(opTo("Ana", 1), change("Luis", api.Pardon))
+	must(t, err)
+	m.wantLevels("Ana=1")
+	if r.player("Luis").Banned {
+		t.Error("still banned")
 	}
 }

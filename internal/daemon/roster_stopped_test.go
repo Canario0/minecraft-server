@@ -268,7 +268,7 @@ func duringBan(t *testing.T, meanwhile func(*machine, *running), changes ...api.
 	m.install()
 	m.whitelistOff()
 	m.writeList(roster.OpsFile, `[{"uuid":"2","name":"Luis","level":4}]`)
-	m.writeList(roster.KnownFile, `[{"uuid":"a","name":"A_1","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"b","name":"B_2","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"c","name":"C_3","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"d","name":"D_4","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"e","name":"E_5","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"2","name":"Luis","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"a","name":"A_1","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"b","name":"B_2","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"c","name":"C_3","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"d","name":"D_4","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"e","name":"E_5","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	r.until("running")
 	release := r.holdMinecraft(m)
@@ -471,11 +471,6 @@ func TestStoppedChanges(t *testing.T) {
 			if why := wantFailed(t, err, name); why[0].Key != "players.start_first" || len(ps) != 2 {
 				t.Errorf("%s: %+v, %q", action, why, did(ps))
 			}
-		}
-	}
-	for _, action := range []string{api.WhitelistRemove, api.Deop, api.Pardon} {
-		if ps, err := r.changePlayers(api.PlayerChange{Name: "Nobody", Action: action}); err != nil || !slices.Equal(did(ps), []string{"players.same Nobody"}) {
-			t.Errorf("%s: %q, %v", action, did(ps), err)
 		}
 	}
 	_, err = r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Kick})

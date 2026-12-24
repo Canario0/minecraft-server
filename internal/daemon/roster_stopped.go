@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -28,11 +29,13 @@ func (d *daemon) changeStopped(user string, job playersJob, c api.PlayerChange, 
 	case api.Op:
 		return d.makeOpStopped(user, job, c, did)
 	}
-	is, err := d.isDone(c)()
-	if err != nil {
+	p, err := d.personIn(listOf(c.Action), c.Name)
+	switch {
+	case err != nil:
 		return err
-	}
-	if !is {
+	case alreadySo(p, c) && !p.found: // the lists may have them with another name
+		return api.ErrStartFirst
+	case !alreadySo(p, c):
 		if err := d.edit(user, c, d.lists().account(c.Name)); err != nil {
 			return err
 		}
@@ -53,8 +56,8 @@ func (d *daemon) makeOpStopped(user string, job playersJob, c api.PlayerChange, 
 		return api.ErrStartFirst
 	}
 	if job.lists {
-		listed, err := d.isListed(c.Name, true)()
-		if err == nil && !listed {
+		p, err := d.personIn(roster.WhitelistFile, c.Name)
+		if err == nil && !p.Listed {
 			err = d.changeStopped(user, job, api.PlayerChange{Name: c.Name, Action: api.WhitelistAdd}, did)
 		}
 		if err != nil {
@@ -98,39 +101,37 @@ func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 // beforeLevel does what goes before a level that only a restart gives, and returns the
 // account of name. It never makes them an administrator.
 func (d *daemon) beforeLevel(user string, job playersJob, name string, did func(key string, args ...string)) (roster.Entry, error) {
-	if err := d.canGiveLevel(job, name); err != nil {
+	l := d.lists()
+	if err := d.canGiveLevel(l, job, name, l.account(name)); err != nil {
 		return roster.Entry{}, err
 	}
 	if err := d.listAdmin(user, job, name, did); err != nil {
 		return roster.Entry{}, err
 	}
-	if e := d.lists().account(name); e.UUID != "" {
-		return e, nil
+	if l = d.lists(); l.person(name).known {
+		return l.account(name), nil
 	}
 	return d.findAccount(user, name)
 }
 
 // findAccount has Minecraft look for the account of name by adding them to the whitelist,
 // and takes them out again if they were not in it.
-func (d *daemon) findAccount(user, name string) (e roster.Entry, err error) {
-	listed, err := d.isListed(name, true)()
-	if err != nil {
-		return e, err
+func (d *daemon) findAccount(user, name string) (roster.Entry, error) {
+	before := d.lists()
+	add, remove := api.PlayerChange{Name: name, Action: api.WhitelistAdd}, api.PlayerChange{Name: name, Action: api.WhitelistRemove}
+	sent, err := d.tell(user, add, listed)
+	if err != nil && sent && before.person(name).Listed { // removing them could take away what they had
+		return roster.Entry{}, api.Fail(http.StatusBadGateway, "players.may_be_listed", i18n.Embed(api.Messages(err)...))
 	}
-	sent, err := d.tell(user, "whitelist add "+name, func() (bool, error) {
-		l := d.lists()
-		e = l.account(name)
-		return e.UUID != "" && l.person(name).Listed, d.unreadable(roster.WhitelistFile, l.failed[roster.WhitelistFile])
-	})
-	if listed {
-		return e, err
-	}
-	remove := "whitelist remove " + name
+	e := d.lists().account(name)
 	if err == nil {
-		_, err = d.tell(user, remove, d.isListed(name, false))
+		if slices.ContainsFunc(before.whitelist, e.SameAccount) {
+			return e, nil
+		}
+		_, err = d.tell(user, remove, unlisted)
 	}
 	if err != nil && sent {
-		err = d.undoLate(user, remove, d.isListed(name, false), "players.may_be_listed", err)
+		err = d.undoLate(user, commandOf(remove), d.isUnlisted(name), "players.may_be_listed", err)
 	}
 	return e, err
 }
@@ -139,12 +140,17 @@ func (d *daemon) findAccount(user, name string) (e roster.Entry, err error) {
 // fails only if op ends before its time or Minecraft does not start.
 func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts map[string]roster.Entry, report *playersReport) error {
 	for _, c := range job.plan.Changes { // the other changes took their time
-		if _, waits := accounts[c.Name]; !waits {
+		e, waits := accounts[c.Name]
+		if !waits {
 			continue
 		}
-		if err := d.canGiveLevel(job, c.Name); err != nil {
+		l, level := d.lists(), job.levels[c.Name].level
+		if err := d.canGiveLevel(l, job, c.Name, e); err != nil {
 			delete(accounts, c.Name)
 			report.fail(c.Name, err)
+		} else if p := l.person(c.Name); p.known && p.op && p.Level == level { // the plan could not know who it was
+			delete(accounts, c.Name)
+			report.did("players.did_"+api.Op, c.Name, strconv.Itoa(level))
 		}
 	}
 	if len(accounts) == 0 {
@@ -165,7 +171,7 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 		}
 		delete(accounts, c.Name) // once each
 		c.Level = job.levels[c.Name].level
-		err := d.canGiveLevel(job, c.Name) // again, as the players had time to change it
+		err := d.canGiveLevel(d.lists(), job, c.Name, e) // again, as the players had time to change it
 		if err == nil {
 			err = d.edit(user, c, e)
 		}
@@ -187,11 +193,12 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 	return nil
 }
 
-// canGiveLevel fails if ops.json cannot be read, or if name was an administrator and somebody
-// has changed that.
-func (d *daemon) canGiveLevel(job playersJob, name string) error {
-	p, err := d.personIn(roster.OpsFile, name)
-	if err == nil && !p.op && job.levels[name].was {
+// canGiveLevel fails if ops.json could not be read in l, or if e, who has name, was an
+// administrator for the plan and somebody has changed that.
+func (d *daemon) canGiveLevel(l lists, job playersJob, name string, e roster.Entry) error {
+	was := job.before.isOp(e) || job.before.failed[roster.OpsFile] != nil // or it may be so
+	err := d.unreadable(roster.OpsFile, l.failed[roster.OpsFile])
+	if err == nil && was && !job.levels[name].deposed && !l.isOp(e) {
 		return api.Fail(http.StatusConflict, "players.no_longer_op")
 	}
 	return err

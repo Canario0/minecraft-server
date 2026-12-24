@@ -21,11 +21,12 @@ type lists struct {
 	failed    map[string]error        // the files that cannot be read
 	names     map[string]string       // by account: the present one, if it is known
 	accounts  map[string]roster.Entry // by name, in lower case
+	cached    map[string]bool         // the names whose account Minecraft knows, not only a list
 }
 
 func (d *daemon) lists() lists {
 	dir := d.p.ServerDir
-	l := lists{failed: map[string]error{}, names: map[string]string{}, accounts: map[string]roster.Entry{}}
+	l := lists{failed: map[string]error{}, names: map[string]string{}, accounts: map[string]roster.Entry{}, cached: map[string]bool{}}
 	note := func(file string, err error) {
 		if err != nil {
 			l.failed[file] = err
@@ -52,10 +53,14 @@ func (d *daemon) lists() lists {
 		if id := strings.ToLower(e.UUID); l.names[id] == "" {
 			l.names[id] = e.Name
 		}
+		l.cached[strings.ToLower(e.Name)] = true
 	}
 	all := append(current, l.whitelist...) // the first ones win
 	for _, op := range l.ops {
 		all = append(all, op.Entry)
+	}
+	for _, b := range l.bans {
+		all = append(all, b.Entry)
 	}
 	for _, e := range all {
 		key := strings.ToLower(e.Name)
@@ -79,11 +84,17 @@ func (l lists) account(name string) roster.Entry {
 	return roster.Entry{Name: name}
 }
 
+func (l lists) isOp(e roster.Entry) bool {
+	return slices.ContainsFunc(l.ops, func(op roster.Op) bool { return e.SameAccount(op.Entry) })
+}
+
 // person is how somebody is in the files.
 type person struct {
 	api.Player
-	op   bool // maybe with level 0
-	ends bool // they have a ban with an end, maybe past, and none for ever
+	found bool // their account is in some file
+	known bool // and Minecraft knows it: a list may have somebody else under that name
+	op    bool // maybe with level 0
+	ends  bool // they have a ban with an end, maybe past, and none for ever
 	// What a removal takes away: also the entries of others with that name.
 	inWhitelist, inOps, inBans bool
 }
@@ -96,7 +107,7 @@ func (l lists) person(name string) person {
 		}
 		return roster.Same(l.present(e), name)
 	}
-	p := person{Player: api.Player{Name: name}}
+	p := person{Player: api.Player{Name: name}, found: who.UUID != "", known: l.cached[strings.ToLower(name)]}
 	for _, e := range l.whitelist {
 		p.Listed = p.Listed || is(e)
 		p.inWhitelist = p.inWhitelist || is(e) || roster.Same(e.Name, name)
