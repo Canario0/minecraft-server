@@ -110,7 +110,7 @@ func (d *daemon) undoMods(op *operation, c state.Change, why i18n.Message, err e
 		switch {
 		case op.ctx.Err() != nil:
 			return api.Progress{}, err
-		case errors.Is(err, errStaysForced):
+		case leftStopped(err):
 			msgs = append(msgs, api.First(err))
 		case api.First(err).Key == "supervisor.slow_start": // it goes on by itself
 			msgs = append(msgs, api.Messages(err)...)

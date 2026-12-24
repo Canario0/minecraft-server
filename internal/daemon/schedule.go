@@ -422,7 +422,9 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 	if err != nil && ctx.Err() != nil {
 		return err // the service ends: it is still due when it starts again
 	}
-	err = cause(op, err)
+	if err != nil { // or the copy was made, whatever happened later
+		err = cause(op, err)
+	}
 	now := d.o.now().UTC() // the wall clock, never the monotonic one
 	retry := now.Add(min(retryFailed, d.settings.current().Backups.Every))
 	if msgs := api.Messages(err); len(msgs) > 0 && msgs[0].Key == "backup.not_steady" {
@@ -493,7 +495,7 @@ func (d *daemon) automatic(op *operation) (backup.Info, error) {
 	if err == nil {
 		d.madeBackup(op, "", info.ID)
 	}
-	if err := d.launch(op, true, failed); err != nil && !errors.Is(err, errStaysForced) {
+	if err := d.launch(op, true, failed); err != nil && !leftStopped(err) {
 		d.log.Printf("cannot start Minecraft again after an automatic backup: %s", english(err))
 	}
 	return info, err

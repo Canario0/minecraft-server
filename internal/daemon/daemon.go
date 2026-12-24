@@ -114,6 +114,7 @@ type testHooks struct {
 	startTimeout time.Duration                                                             // replaces the supervisor's
 	looked       func()                                                                    // after each look of the schedule
 	idleWait     time.Duration                                                             // replaces idleWait
+	launching    func()                                                                    // before each launch of Java
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -428,6 +429,9 @@ func (d *daemon) assemble(s start) (err error) {
 // javaCommand runs before every launch, also after a crash, so it is what
 // guarantees that Minecraft never makes up its own server.properties.
 func (d *daemon) javaCommand() (string, []string, error) {
+	if d.o.launching != nil {
+		d.o.launching()
+	}
 	if err := d.checkFolders().gone; err != nil {
 		return "", nil, err
 	}

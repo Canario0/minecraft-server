@@ -39,7 +39,7 @@ const (
 // says what to do by hand.
 func (d *daemon) rollback(op *operation, c state.Change, why error, emit func(api.Progress)) (api.Progress, error) {
 	failed := i18n.Message{Key: "update.failed", Args: []string{i18n.Embed(api.Messages(why)...)}}
-	forced := errors.Is(why, errStaysForced) // which is no failure
+	forced := leftStopped(why) // which is no failure
 	err := d.endRun(op, d.sup.Snapshot().Started)
 	var tail []string
 	var blamed []state.Blamed
@@ -114,10 +114,10 @@ func notStopped(kind string, err error) error {
 
 // endRun stops Java of the run launched at started, or kills it if it does not stop in
 // time: its files are about to be replaced, so nothing of it is worth saving. It withdraws
-// any stop that was remembered, unless somebody forced it during op.
+// any stop that was remembered, unless op leaves Minecraft stopped.
 func (d *daemon) endRun(op *operation, started time.Time) error {
 	end := d.sup.Halt
-	if d.ops.staysForced(op) != nil {
+	if d.ops.staysStopped(op) != nil {
 		end = d.sup.Stop
 	}
 	err := end(op.ctx)
@@ -127,7 +127,7 @@ func (d *daemon) endRun(op *operation, started time.Time) error {
 			err = end(op.ctx) // waits for its end, once
 		}
 	}
-	if err == nil && d.ops.staysForced(op) != nil { // maybe since it halted
+	if err == nil && d.ops.staysStopped(op) != nil { // maybe since it halted
 		err = d.sup.Stop(op.ctx)
 	}
 	return err

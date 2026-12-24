@@ -404,3 +404,13 @@ func TestStopForceDuringAnOperation(t *testing.T) {
 		t.Errorf("without an operation: %d %q %v", code, errOut, b.calls)
 	}
 }
+
+// A setup during which somebody forced a stop leaves a server that does not run.
+func TestSetupThatStaysStopped(t *testing.T) {
+	b := &fakeBackend{steps: []api.Progress{{Step: msg("loader.step.game")}, {Warning: msg("daemon.stays_forced")}}}
+	serve(t, place(t), b)
+	code, out, errOut := call("setup", "--accept-eula")
+	if code != 0 || strings.Contains(out, "is ready") || !strings.Contains(out, "The server is installed\n") || !strings.Contains(errOut, "stays stopped") {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+}

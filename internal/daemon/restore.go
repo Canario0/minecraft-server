@@ -346,7 +346,7 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 	}
 	job.ran = running
 	done, err := d.putBack(op, job, state.Restore{Backup: id, Before: before.ID, Unsaved: job.server && !job.first, User: user, At: d.o.now()}, emit)
-	if errors.Is(err, errStaysForced) { // it is in place all the same
+	if leftStopped(err) { // it is in place all the same
 		warn(emit, api.First(err))
 		return restoreDone(id), nil
 	}
@@ -455,16 +455,21 @@ func (d *daemon) stopFor(op *operation, now bool, key string, emit func(api.Prog
 	return true, d.halt(op.ctx)
 }
 
-// relaunch starts Minecraft again after op failed with err, if it ran before and nobody has
-// forced a stop.
+// relaunch starts Minecraft again after op failed with err, if it ran before and op does not
+// leave it stopped.
 func (d *daemon) relaunch(op *operation, ran bool, err error) (api.Progress, error) {
 	if ran && op.ctx.Err() == nil {
-		if err := d.launch(op, true, failed); err != nil && !errors.Is(err, errStaysForced) {
+		if err := d.launch(op, true, failed); err != nil && !leftStopped(err) {
 			d.log.Printf("cannot start Minecraft again after a %s failed: %s", op.name, english(err))
 		}
 	}
-	if forced := d.ops.staysForced(op); ran && forced != nil {
-		err = &api.Error{Code: http.StatusConflict, Msgs: append(api.Messages(err), api.First(forced))}
+	if stays := d.ops.staysStopped(op); ran && stays != nil {
+		e := api.Error{Code: http.StatusConflict}
+		if known, ok := errors.AsType[*api.Error](err); ok {
+			e = *known
+		}
+		e.Msgs = append(slices.Clone(api.Messages(err)), api.First(stays))
+		err = &e
 	}
 	return api.Progress{}, err
 }

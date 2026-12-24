@@ -485,7 +485,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 		if errors.Is(err, errCut) {
 			return api.Progress{}, err
 		}
-		if errors.Is(err, errStaysForced) && c.Kind == opMods {
+		if leftStopped(err) && c.Kind == opMods {
 			return d.keepUnchecked(job, c, emit)
 		}
 		return d.rollback(op, c, err, emit)

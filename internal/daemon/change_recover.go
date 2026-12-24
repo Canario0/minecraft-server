@@ -91,8 +91,8 @@ func (d *daemon) undoChange(c state.Change) {
 	if err == nil {
 		if err = cmp.Or(d.ops.commit(op), d.ops.fix(op)); err != nil {
 			d.ops.end(op)
-		} else if !d.sup.AutoStart() { // somebody forced a stop during it
-			d.ops.stayStopped(op)
+		} else if !d.sup.AutoStart() { // a stop is remembered: a force during it, or an ordinary one later
+			d.ops.stayStopped(op, errStaysStopped)
 		}
 	}
 	if err != nil {

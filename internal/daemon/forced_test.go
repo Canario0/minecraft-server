@@ -4,14 +4,19 @@ package daemon
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/mods/modrinthtest"
 	"github.com/Canario0/minecraft-server/internal/roster"
@@ -26,7 +31,8 @@ type restarter struct {
 	begin   func(*forcing, func(api.Progress)) error
 	files   string         // the step in which it is changing files, if it has one
 	start   string         // the step before the start that is part of it, if it has one
-	changed func(*forcing) // checks how it ends if it was forced in one of those
+	changed func(*forcing) // checks how it ends if it was forced in one of those, or at a launch
+	fresh   bool           // there is no server before it
 }
 
 // forcing is a server that runs, about to be forced during an operation.
@@ -35,6 +41,7 @@ type forcing struct {
 	m      *machine
 	r      *running
 	clock  *clock
+	looks  *looks
 	backup string            // to restore
 	then   map[string]string // the files in it
 	before map[string]string // the files when the operation began
@@ -105,6 +112,10 @@ var restarters = []restarter{
 	{
 		name:  opRestart,
 		begin: func(f *forcing, _ func(api.Progress)) error { return f.r.Restart(f.t.Context(), api.StopOptions{}) },
+		changed: func(f *forcing) {
+			wantKey(f.t, f.err, keyReplaced)
+			sameView(f.t, f.files(), f.before)
+		},
 	},
 	{
 		name: opPlayers,
@@ -114,6 +125,10 @@ var restarters = []restarter{
 		},
 		begin: func(f *forcing, on func(api.Progress)) error {
 			return f.r.ApplyPlayers(f.t.Context(), api.ApplyPlayersRequest{Restart: true, Changes: []api.PlayerChange{opTo("Ana", 1)}}, on)
+		},
+		changed: func(f *forcing) {
+			wantKey(f.t, f.err, keyReplaced)
+			f.m.wantLevels("Ana=1") // given while Minecraft was stopped
 		},
 	},
 	{name: opUpdate, begin: updateForced, files: "change:replacing:1", start: "change:replaced", changed: (*forcing).putBack},
@@ -174,9 +189,26 @@ var restarters = []restarter{
 			sameView(f.t, f.files(), f.before)
 		},
 	},
+	{
+		name: opSetup, fresh: true,
+		begin: func(f *forcing, on func(api.Progress)) error {
+			req := request()
+			req.Admin, req.Mods = "Ana", []api.ModPick{{Project: "foo"}}
+			return f.r.Setup(f.t.Context(), req, on)
+		},
+		files: "downloading", start: "launching",
+		changed: func(f *forcing) {
+			must(f.t, f.err)
+			must(f.t, instance.Check(f.m.p.ServerDir))
+			st := f.m.state().Get()
+			if len(f.m.mods()) != 1 || st.ModsFailed != nil || st.PendingAdmin != "Ana" || !f.warned("mods.unchecked") || !f.warned("daemon.stays_forced") {
+				f.t.Errorf("mods %q, failure %+v, admin %q, said %s", f.m.mods(), st.ModsFailed, st.PendingAdmin, steps(f.ps))
+			}
+		},
+	},
 }
 
-// forceable is a server that runs, ready for op, with cut as its cuts.
+// forceable is a server that runs, ready for op, or none if op makes it.
 func forceable(t *testing.T, op restarter, prepare func(*forcing)) *forcing {
 	m := newMachine(t)
 	f := &forcing{t: t, m: m}
@@ -184,8 +216,14 @@ func forceable(t *testing.T, op restarter, prepare func(*forcing)) *forcing {
 	m.o.findJava, m.o.saveWait = onlyJava25, 2*time.Second
 	m.writeConfig("[server]\nwarn_players = \"1000s\"\nstop_timeout = \"30s\"\n[backups]\nstop_server = true\n")
 	m.o.backupWarnings = []time.Duration{0}
-	f.clock, _ = m.scheduled()
+	f.clock, f.looks = m.scheduled()
 	m.lastAutomatic(m.o.now())
+	if op.fresh {
+		m.modrinth(setupMod("FoOo0001", "fOoPrj01", "foo", "Foo"))
+		prepare(f)
+		f.r = m.boot()
+		return f
+	}
 	newGame(t, m)
 	m.addMods(map[string][]byte{"lithium.jar": lithium1.Jar, "own.jar": modrinthtest.FabricJar("own", "1")})
 	m.world("backup")
@@ -203,7 +241,9 @@ func forceable(t *testing.T, op restarter, prepare func(*forcing)) *forcing {
 }
 
 func (f *forcing) start(op restarter) (done chan struct{}) {
-	f.before = f.files()
+	if !op.fresh {
+		f.before = f.files()
+	}
 	done = make(chan struct{})
 	go func() {
 		defer close(done)
@@ -220,6 +260,21 @@ func reach(t *testing.T, what string, there <-chan struct{}) {
 	case <-time.After(patience):
 		testutil.Stuck(t, what)
 	}
+}
+
+// holdsLaunch stops at the next launch of Java once armed, before its process exists, until
+// it is released.
+func (m *machine) holdsLaunch() (arm func(), reached <-chan struct{}, release func()) {
+	var armed atomic.Bool
+	in, out := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	m.o.launching = func() {
+		if armed.CompareAndSwap(true, false) {
+			close(in)
+			<-out
+		}
+	}
+	return func() { armed.Store(true) }, in, func() { once.Do(func() { close(out) }) }
 }
 
 // forcesNow checks that a force is answered at once, whatever the operation is doing.
@@ -245,12 +300,19 @@ func (f *forcing) staysStopped(when string) {
 }
 
 func forceDuring(t *testing.T, op restarter, stage string) {
-	step := map[string]string{"files": op.files, "start": op.start}[stage]
-	reached, release := (<-chan struct{})(nil), func() {}
+	step := map[string]string{"files": op.files, "start": op.start, "launching": "launching"}[stage]
+	arm, reached, release := func() {}, (<-chan struct{})(nil), func() {}
 	f := forceable(t, op, func(f *forcing) {
-		if step == "copying" {
+		switch step {
+		case "":
+		case "copying":
 			reached, release = f.m.holdsBackups()
-		} else if step != "" {
+		case "downloading":
+			begun, resume := f.m.down.block(t)
+			reached, release = begun, sync.OnceFunc(resume)
+		case "launching":
+			arm, reached, release = f.m.holdsLaunch()
+		default:
 			reached, release = f.m.stopsAt(step)
 		}
 		switch stage {
@@ -263,13 +325,14 @@ func forceDuring(t *testing.T, op restarter, stage string) {
 	})
 	t.Cleanup(release)
 	m, r := f.m, f.r
+	arm()
 	done := f.start(op)
 	switch stage {
 	case "countdown":
 		warning(t, r)
 	case "stop":
 		r.until("stopping")
-	case "files":
+	case "files", "launching":
 		reach(t, step, reached)
 	case "start":
 		reach(t, step, reached)
@@ -281,8 +344,9 @@ func forceDuring(t *testing.T, op restarter, stage string) {
 	release()
 	reach(t, op.name, done)
 	r.free()
+	r.until("stopped") // the session of a cancelled launch may end after the operation
 	f.staysStopped("then")
-	if stage == "files" || stage == "start" {
+	if step != "" {
 		op.changed(f)
 	} else {
 		if op.name != opBackup {
@@ -305,8 +369,8 @@ func forceDuring(t *testing.T, op restarter, stage string) {
 func TestForceDuringEveryOperation(t *testing.T) {
 	t.Parallel()
 	for _, op := range restarters {
-		for _, stage := range []string{"countdown", "stop", "files", "start"} {
-			if stage == "files" && op.files == "" || stage == "start" && op.start == "" {
+		for _, stage := range []string{"countdown", "stop", "files", "launching", "start"} {
+			if stage == "files" && op.files == "" || stage == "start" && op.start == "" || op.fresh && (stage == "countdown" || stage == "stop") {
 				continue
 			}
 			t.Run(op.name+"/"+stage, func(t *testing.T) { t.Parallel(); forceDuring(t, op, stage) })
@@ -324,7 +388,7 @@ func TestForceOutlivesTheService(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		op, forced, cut string
-		kept            bool // the change
+		kept            bool // what the operation did
 	}{
 		{opUpdate, "change:replacing:1", "change:replacing:1", false},
 		{opUpdate, "change:replacing:1", "change:replaced", false},
@@ -334,6 +398,9 @@ func TestForceOutlivesTheService(t *testing.T) {
 		{opMods, "change:replacing:1", "change:replacing:1", false},
 		{opMods, "change:replacing:1", "change:replaced", false},
 		{opMods, "change:starting", "change:starting", true},
+		{opRestore, "swapping:1", "swapping:1", true},
+		{opRestore, "swapping:1", "starting", true},
+		{opDelete, "logs-moved", "logs-moved", false},
 	} {
 		t.Run(tt.op+"/"+tt.forced+"/"+tt.cut, func(t *testing.T) {
 			t.Parallel()
@@ -369,19 +436,23 @@ func TestForceOutlivesTheService(t *testing.T) {
 			f.r.until("stopped")
 			f.r.free()
 			f.staysStopped("with the next service")
-			if tt.kept {
+			want := f.before
+			switch {
+			case tt.kept && tt.op == opMods:
 				f.m.keptMods()
 				if got := f.m.mods(); !slices.Equal(got, []string{"lithium.jar.disabled"}) {
 					t.Errorf("mods %q", got)
 				}
 				return
+			case tt.kept:
+				want = f.then
 			}
 			got := f.files()
 			delete(got, "fake.env") // of the test
-			delete(f.before, "fake.env")
-			sameView(t, got, f.before)
-			if st := f.m.state().Get(); st.Change != nil || len(st.Updates.Failed) != 0 {
-				t.Errorf("change %+v, failed %q", st.Change, st.Updates.Failed)
+			delete(want, "fake.env")
+			sameView(t, got, want)
+			if st := f.m.state().Get(); st.Change != nil || st.Deletion != nil || len(st.Updates.Failed) != 0 {
+				t.Errorf("change %+v, deletion %+v, failed %q", st.Change, st.Deletion, st.Updates.Failed)
 			}
 		})
 	}
@@ -451,22 +522,102 @@ func TestForceWhenTheJarsCannotBeMoved(t *testing.T) {
 	}
 }
 
-// Who saw no Java during an operation and forces just after it launched Minecraft, or even
-// ended, means that Minecraft. One that somebody started is another.
-func TestForceJustAfterTheOperationStartedMinecraft(t *testing.T) {
+// A force without a Minecraft that comes during an operation means the one that it launches,
+// also if it has ended meanwhile. One that comes later means none, and one that somebody
+// started is another.
+func TestForceWithoutAMinecraft(t *testing.T) {
 	t.Parallel()
+	var reached <-chan struct{}
+	var release func()
 	op := restarterOf(opUpdate)
-	f := forceable(t, op, func(*forcing) {})
-	reach(t, op.name, f.start(op))
+	f := forceable(t, op, func(f *forcing) { reached, release = f.m.stopsAt(op.start) })
+	t.Cleanup(release)
+	done := f.start(op)
+	reach(t, op.start, reached)
+	during := f.r.d.ops.restarter()
+	release()
+	reach(t, op.name, done)
 	must(t, f.err)
-	k, err := f.r.Client.Kill(t.Context(), api.KillOptions{})
-	if err != nil || k.Outcome != api.Forced {
+	wantKey(t, f.r.Kill(t.Context(), api.KillOptions{}), "daemon.other_run")
+	if k, err := f.r.d.killRun("ana", api.KillOptions{}, during); err != nil || k.Outcome != api.Forced {
 		t.Errorf("%+v %v", k, err)
 	}
 	f.r.until("stopped")
 	f.staysStopped("then")
 	must(t, f.r.Start(t.Context()))
-	wantKey(t, f.r.Kill(t.Context(), api.KillOptions{}), "daemon.other_run")
+	_, err := f.r.d.killRun("ana", api.KillOptions{}, during)
+	wantKey(t, err, "daemon.other_run")
+}
+
+// An ordinary stop while Minecraft starts again after an automatic backup does not make
+// another one: the copy was made.
+func TestStopAfterAnAutomaticBackup(t *testing.T) {
+	t.Parallel()
+	var arm, release func()
+	var reached <-chan struct{}
+	op := restarterOf(opBackup)
+	f := forceable(t, op, func(f *forcing) { arm, reached, release = f.m.holdsLaunch() })
+	t.Cleanup(release)
+	arm()
+	done := f.start(op)
+	reach(t, "the launch", reached)
+	stopped := f.r.asks(opStop, api.StopOptions{Now: true})
+	eventually(t, "the stop", func() bool { return f.r.d.ops.current() == opStop })
+	release()
+	must(t, <-stopped)
+	reach(t, op.name, done)
+	id := f.r.wantAutomatic(1)[0]
+	if st := f.m.state().Get(); !st.LastAutomatic.Equal(f.r.backups().Page.Items[0].Created) || st.AutomaticFailed != nil {
+		t.Errorf("last %v, failed %+v", st.LastAutomatic, st.AutomaticFailed)
+	}
+	must(t, f.r.Start(t.Context()))
+	f.r.until("running")
+	f.looks.wait()
+	f.r.free()
+	f.looks.wait()
+	if got := f.r.wantAutomatic(1); got[0] != id {
+		t.Errorf("automatic backups %q, want %s", got, id)
+	}
+}
+
+// A stuck change that the next service undoes does not start Minecraft after an ordinary
+// stop, which nobody forced.
+func TestStuckChangeUndoneAfterAStop(t *testing.T) {
+	t.Parallel()
+	m, r := stuckMods(t)
+	must(t, r.Start(t.Context()))
+	before := m.modsView()
+	_, err := r.applyMods(api.ApplyModsRequest{})
+	wantKey(t, err, "update.failed", "mods.backup_made", "mods.stuck")
+	wantKey(t, r.Stop(t.Context(), api.StopOptions{}), "daemon.already_stopped")
+	r.shutdown()
+	must(t, os.Remove(filepath.Join(m.p.ServerDir, "mods", "gone.jar")))
+	r = m.boot()
+	eventually(t, "the change is undone", func() bool { return m.state().Get().Change == nil })
+	r.free()
+	sameView(t, m.modsView(), before)
+	if st := r.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose {
+		t.Errorf("status %+v", st)
+	}
+	if log := m.logged(); strings.Contains(log, "forced") || !strings.Contains(log, "stays stopped, as it was") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// What an error offers and its code are still there when a force is added to it.
+func TestForcedErrorKeepsWhatItOffers(t *testing.T) {
+	t.Parallel()
+	d := &daemon{ops: newOperations()}
+	op, err := d.ops.begin(opRestore, asker{})
+	must(t, err)
+	must(t, d.ops.fix(op))
+	d.ops.force("ana")
+	why := &api.Error{Code: http.StatusInsufficientStorage, Msgs: []i18n.Message{{Key: "backup.no_space"}}, Free: &api.FreeOffer{Bytes: 1}}
+	_, err = d.relaunch(op, true, why)
+	wantKey(t, err, "backup.no_space", "daemon.stays_forced")
+	if e, ok := errors.AsType[*api.Error](err); !ok || e.Code != why.Code || e.Free != why.Free || len(why.Msgs) != 1 {
+		t.Errorf("%+v, from %+v", err, why)
+	}
 }
 
 // An operation on a server that was stopped starts it too, unless somebody forces a stop.

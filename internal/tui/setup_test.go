@@ -1649,3 +1649,17 @@ func TestOnboardingSearchAddsBeta(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// An installation during which somebody forced a stop does not say that the server is ready.
+func TestSetupThatStaysStopped(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.progress = []api.Progress{{Step: msg("loader.step.install")}, {Warning: msg("daemon.stays_forced")}}
+	r := newRig(t, s, "en", 80, 24)
+	r.toSummary()
+	r.keys("space", "tab", "enter")
+	r.shows("✓ The server is installed", "! Minecraft stays stopped, because it was forced to stop")
+	if strings.Contains(r.text(), "is ready") {
+		t.Error(r.text())
+	}
+}

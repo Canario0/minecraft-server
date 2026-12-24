@@ -65,7 +65,8 @@ type operation struct {
 	yields bool          // a stop can take over, always from a start or a restart
 	again  bool          // it starts Minecraft after a stop, so a force has to do with it
 	fixed  bool          // it is changing files, so a force lets it finish
-	forced bool          // somebody forced a stop since then: Minecraft is not started
+	stays  error         // why it leaves Minecraft stopped; nil if it does not
+	run    time.Time     // when the last Minecraft that it launched was
 	info   api.Operation // what the clients see
 }
 
@@ -82,7 +83,6 @@ type operations struct {
 	cancel context.CancelCauseFunc
 	closed bool
 	cur    *operation
-	last   time.Time // when the last Minecraft of an operation with again was launched
 	// settled reports whether the server is no longer starting: running, failed or
 	// stopped. Then a start that is still in progress has nothing left to do but to end.
 	// nil is never.
@@ -139,7 +139,7 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 		prev.cancel(replacedBy(by.user))
 	}
 	op = &operation{name: name, user: by.user, done: make(chan struct{}), took: prev != nil, yields: name == opStart || name == opRestart,
-		again: slices.Contains([]string{opRestart, opUpdate, opUpgrade, opMods, opRestore, opDelete}, name)}
+		again: slices.Contains([]string{opSetup, opRestart, opUpdate, opUpgrade, opMods, opRestore, opDelete}, name)}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
 		Cancellable: slices.Contains([]string{opStop, opRestart, opBackup, opRestore, opDelete, opUpdate, opUpgrade, opMods, opPlayers}, name) && !by.sure,
@@ -202,37 +202,42 @@ func (o *operations) fix(op *operation) error {
 	return nil
 }
 
-// stayStopped makes op, which is changing files, leave Minecraft stopped.
-func (o *operations) stayStopped(op *operation) {
+// stayStopped makes op, which is changing files, leave Minecraft stopped because of why.
+func (o *operations) stayStopped(op *operation, why error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	op.forced = true
+	op.stays = why
 }
 
-// staysForced is errStaysForced if op must leave Minecraft stopped.
-func (o *operations) staysForced(op *operation) error {
+// staysStopped is why op must leave Minecraft stopped, or nil.
+func (o *operations) staysStopped(op *operation) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if op.forced {
-		return errStaysForced
-	}
-	return nil
+	return op.stays
 }
 
 // launched notes that op launched a Minecraft then.
 func (o *operations) launched(op *operation, at time.Time) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if op.again {
-		o.last = at
-	}
+	op.run = at
 }
 
-// ofRestart reports whether an operation launched the Minecraft of then after a stop.
-func (o *operations) ofRestart(at time.Time) bool {
+// restarter is the operation in progress, if it is going to start Minecraft, or nil.
+func (o *operations) restarter() *operation {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return at.Equal(o.last) || o.cur != nil && o.cur.again && o.cur.info.Step == api.StepStarting
+	if o.cur == nil || !o.cur.again {
+		return nil
+	}
+	return o.cur
+}
+
+// isRunOf reports whether op, which may have ended or be nil, launched the Minecraft of then.
+func (o *operations) isRunOf(op *operation, at time.Time) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return op != nil && (at.Equal(op.run) || o.cur == op && op.info.Step == api.StepStarting)
 }
 
 // warn says that op waits until then. If it has been cancelled, it returns an error.
@@ -310,7 +315,7 @@ func (o *operations) force(user string) (found, goesOn bool) {
 	case op == nil || !op.again:
 		return false, false
 	case op.fixed:
-		op.forced = true
+		op.stays = errStaysForced
 	default:
 		op.cancel(replacedBy(user))
 	}
