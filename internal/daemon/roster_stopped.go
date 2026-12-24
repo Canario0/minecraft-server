@@ -89,7 +89,8 @@ func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 		err = roster.SetLevel(dir, e, c.Level)
 		detail += " " + strconv.Itoa(c.Level)
 	default:
-		_, err = roster.Remove(dir, file, e)
+		l := d.lists()
+		_, err = roster.Remove(dir, file, c.Name, func(e roster.Entry) bool { return l.theirs(c.Name, e) })
 	}
 	if err := d.syncedLater(err, file); err != nil {
 		return cannotUse(filepath.Join(dir, file), err)
@@ -119,16 +120,19 @@ func (d *daemon) beforeLevel(user string, job playersJob, name string, did func(
 func (d *daemon) findAccount(user, name string) (roster.Entry, error) {
 	before := d.lists()
 	add, remove := api.PlayerChange{Name: name, Action: api.WhitelistAdd}, api.PlayerChange{Name: name, Action: api.WhitelistRemove}
-	sent, err := d.tell(user, add, listed)
-	if err != nil && sent && before.person(name).Listed { // removing them could take away what they had
-		return roster.Entry{}, api.Fail(http.StatusBadGateway, "players.may_be_listed", i18n.Embed(api.Messages(err)...))
+	if err := d.unreadable(roster.WhitelistFile, before.failed[roster.WhitelistFile]); err != nil {
+		return roster.Entry{}, err
+	}
+	sent, late, err := d.tell(user, add, listed)
+	if err != nil && sent && !before.without(before.whitelist, name) { // removing them could take away what they had
+		return roster.Entry{}, maybeLater(late, "players.may_be_listed", err)
 	}
 	e := d.lists().account(name)
 	if err == nil {
 		if slices.ContainsFunc(before.whitelist, e.SameAccount) {
 			return e, nil
 		}
-		_, err = d.tell(user, remove, unlisted)
+		_, _, err = d.tell(user, remove, unlisted)
 	}
 	if err != nil && sent {
 		err = d.undoLate(user, commandOf(remove), d.isUnlisted(name), "players.may_be_listed", err)

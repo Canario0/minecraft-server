@@ -42,5 +42,5 @@ Un mod o plugin de permisos puede cambiar lo que permite cada nivel.
 
 ## Con Minecraft parado
 
-Los cambios también se hacen, menos `kick`. Solo Minecraft puede buscar una cuenta, así que para alguien
-que el servidor aún no conoce, arráncalo antes.
+Los cambios también se hacen, menos `kick`. Solo Minecraft puede buscar una cuenta, así que arráncalo antes
+para alguien que no está en ninguna lista y que el servidor no conoce, o buscó por última vez hace más de un mes.

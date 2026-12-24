@@ -56,12 +56,22 @@ type Op struct {
 type Ban struct {
 	Entry
 	Reason  string `json:"reason"`
-	Expires string `json:"expires"`
+	Expires text   `json:"expires"`
+}
+
+// text is empty if the file has something else there.
+type text string
+
+func (t *text) UnmarshalJSON(data []byte) error {
+	var s string
+	_ = json.Unmarshal(data, &s)
+	*t = text(s)
+	return nil
 }
 
 // Ends is when the ban ends, or zero if it is for ever, as with anything but a date.
 func (b Ban) Ends() time.Time {
-	end, _ := time.Parse(dateFormat, b.Expires)
+	end, _ := time.Parse(dateFormat, string(b.Expires))
 	return end
 }
 
@@ -85,12 +95,12 @@ func Known(dir string) ([]Entry, error) { return read[Entry](dir, KnownFile) }
 func Accounts(dir string) ([]Entry, error) {
 	type cached struct {
 		Entry
-		ExpiresOn string `json:"expiresOn"`
+		ExpiresOn text `json:"expiresOn"`
 	}
 	list, err := read[cached](dir, KnownFile)
 	var valid []Entry
 	for _, c := range list {
-		if end, err := time.Parse(dateFormat, c.ExpiresOn); err == nil && time.Now().Before(end) && c.UUID != "" {
+		if end, err := time.Parse(dateFormat, string(c.ExpiresOn)); err == nil && time.Now().Before(end) && c.UUID != "" {
 			valid = append(valid, c.Entry)
 		}
 	}
@@ -100,8 +110,7 @@ func Accounts(dir string) ([]Entry, error) {
 // Same reports whether two names are of the same player.
 func Same(a, b string) bool { return strings.EqualFold(a, b) }
 
-// SetLevel makes e an operator with level, or changes the level of one. Another account
-// with that name is taken out.
+// SetLevel makes e an operator with level, or changes the level of one.
 func SetLevel(dir string, e Entry, level int) error {
 	added, err := toRecord(struct {
 		Entry
@@ -112,7 +121,6 @@ func SetLevel(dir string, e Entry, level int) error {
 		return err
 	}
 	return edit(dir, OpsFile, e.Name, func(records []record) ([]record, bool) {
-		records = slices.DeleteFunc(records, func(r record) bool { return Same(r.entry().Name, e.Name) && !e.SameAccount(r.entry()) })
 		found := false
 		for _, r := range records {
 			if e.SameAccount(r.entry()) {
@@ -126,13 +134,13 @@ func SetLevel(dir string, e Entry, level int) error {
 	})
 }
 
-// Remove takes out of the list in file every entry that has the account of e or its name,
-// and reports whether there was one.
-func Remove(dir, file string, e Entry) (bool, error) {
+// Remove takes out of the list in file the entries that are of name, as theirs says, and
+// reports whether there was one.
+func Remove(dir, file, name string, theirs func(Entry) bool) (bool, error) {
 	found := false
-	err := edit(dir, file, e.Name, func(records []record) ([]record, bool) {
+	err := edit(dir, file, name, func(records []record) ([]record, bool) {
 		n := len(records)
-		records = slices.DeleteFunc(records, func(r record) bool { return e.SameAccount(r.entry()) || Same(r.entry().Name, e.Name) })
+		records = slices.DeleteFunc(records, func(r record) bool { return theirs(r.entry()) })
 		found = len(records) < n
 		return records, found
 	})

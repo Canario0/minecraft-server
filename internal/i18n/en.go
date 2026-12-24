@@ -321,7 +321,7 @@ var en = map[string]string{
 	"players.online_unknown":       "it cannot be known who is playing now, so nothing was sent to Minecraft",
 	"players.not_done":             "these changes were not done: %s",
 	"players.level_stays":          "Minecraft gave level %s instead of %s, and it could not be taken away: %s",
-	"players.start_first":          "their account is not known yet, and only Minecraft can look for it: start Minecraft first",
+	"players.start_first":          "their account is not known, or was last looked up more than a month ago, and only Minecraft can look for it: start Minecraft first",
 	"players.no_longer_op":         "they are no longer an administrator, as somebody changed it before the restart, so they were not given a level",
 	"players.may_be_listed":        "%s. They may still be in the whitelist: check it with mcsctl players",
 	"players.may_be_pardoned":      "%s. The ban that they had, which was not for ever, may be gone: check it with mcsctl players",

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/roster"
 )
 
@@ -136,7 +137,7 @@ func TestSomebodyElseWithTheSameName(t *testing.T) {
 	m, r := withLists(t, true, files)
 	_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.WhitelistAdd}, opTo("Ana", 1))
 	must(t, err)
-	if ops := m.ops(); len(ops) != 1 || ops[0].UUID != "now" || ops[0].Level != 1 {
+	if ops := m.ops(); len(ops) != 2 || ops[0].UUID != "former" || ops[0].Level != 4 || ops[1].UUID != "now" || ops[1].Level != 1 {
 		t.Errorf("%+v", ops)
 	}
 	m.wantListed("Ana", "Ana")
@@ -351,7 +352,7 @@ func TestLevelOfWhoHasTheNameNow(t *testing.T) {
 	})
 	got := <-r.withRestart(opTo("Ana", 3))
 	must(t, got.err)
-	if ops := m.ops(); len(ops) != 1 || ops[0].UUID != "now" || ops[0].Level != 3 {
+	if ops := m.ops(); len(ops) != 2 || ops[0].UUID != "former" || ops[0].Level != 1 || ops[1].UUID != "now" || ops[1].Level != 3 {
 		t.Errorf("%+v", ops)
 	}
 	list, err := roster.Whitelist(m.p.ServerDir)
@@ -410,5 +411,101 @@ func TestStoppedTheListsSayWhoItIs(t *testing.T) {
 	m.wantLevels("Ana=1")
 	if r.player("Luis").Banned {
 		t.Error("still banned")
+	}
+}
+
+// Eva is in the lists as Ana, which is the name of somebody else now.
+func TestNobodyLosesWhatIsOfTheirOldName(t *testing.T) {
+	bothWays(t, func(t *testing.T, stopped bool) {
+		eva := `[{"uuid":"1","name":"Ana","level":4}]`
+		m, r := withLists(t, stopped, map[string]string{
+			roster.OpsFile: eva, roster.WhitelistFile: eva, roster.BansFile: eva,
+			roster.KnownFile: fmt.Sprintf(`[{"uuid":"1","name":"Eva","expiresOn":%q},{"uuid":"2","name":"Ana","expiresOn":%[1]q}]`, future),
+		})
+		ps, err := r.changePlayers(change("Ana", api.Deop), change("Ana", api.WhitelistRemove), change("Ana", api.Pardon))
+		if err != nil || !slices.Equal(did(ps), []string{"players.same Ana"}) {
+			t.Errorf("said %q, %v", did(ps), err)
+		}
+		got := <-r.withRestart(opTo("Ana", 1))
+		must(t, got.err)
+		if ops := m.ops(); len(ops) != 2 || ops[0].Level != 4 || ops[1].UUID != "2" || ops[1].Level != 1 {
+			t.Errorf("%+v", ops)
+		}
+		if p := r.player("Eva"); p.Level != 4 || !p.Listed || !p.Banned {
+			t.Errorf("%+v", p)
+		}
+		must(t, func() error { _, err := r.changePlayers(change("Eva", api.Deop)); return err }())
+		if ops := m.ops(); len(ops) != 1 || ops[0].UUID != "2" {
+			t.Errorf("without Eva: %+v", ops)
+		}
+	})
+}
+
+// uncertain is a server where only Minecraft knows that Before is After now.
+func uncertain(t *testing.T) *machine {
+	t.Helper()
+	m := newMachine(t)
+	m.o.rosterWait, m.o.maxReply = 100*time.Millisecond, 50*time.Millisecond
+	m.install()
+	m.whitelistOff()
+	m.writeList(roster.OpsFile, `[{"uuid":"1","name":"Before","level":4}]`)
+	m.writeList(roster.WhitelistFile, `[{"uuid":"1","name":"Before"}]`)
+	m.writeList(fakeProfiles, `[{"uuid":"1","name":"After"}]`)
+	return m
+}
+
+func TestWhatIsNotSeenIsNotUndoneIfTheyMayHaveHadIt(t *testing.T) {
+	t.Parallel()
+	for level, want := range map[int]string{0: "players.may_be_op", 3: "players.may_be_listed"} {
+		m := uncertain(t)
+		r := m.boot()
+		r.until("running")
+		release := r.holdMinecraft(m)
+		got := <-r.withRestart(opTo("After", level))
+		release()
+		if why := wantFailed(t, got.err, "After"); why[0].Key != want {
+			t.Errorf("level %d: why %+v", level, why)
+		}
+		_, err := r.Command(t.Context(), "log done") // after anything sent before
+		must(t, err)
+		m.wantLevels("Before=4")
+		m.wantListed("Before")
+	}
+}
+
+func TestAnAnswerIsNotLate(t *testing.T) {
+	t.Parallel()
+	m := uncertain(t)
+	m.o.rosterWait, m.o.maxReply = time.Second, time.Second
+	m.fakeAlso("FAKE_UNKNOWN=Nobody")
+	r := m.boot()
+	r.until("running")
+	for _, level := range []int{0, 3} {
+		got := <-r.withRestart(opTo("Nobody", level))
+		if why := wantFailed(t, got.err, "Nobody"); why[0].Key != "players.not_seen" {
+			t.Errorf("level %d: why %+v", level, why)
+		}
+	}
+	if sent := r.commanded(); !slices.Equal(sent, []string{"op Nobody", "whitelist add Nobody"}) {
+		t.Errorf("sent %q", sent)
+	}
+}
+
+// What another Minecraft says as it starts is no answer.
+func TestTheAnswerOfAnotherMinecraft(t *testing.T) {
+	t.Parallel()
+	m := uncertain(t)
+	m.o.rosterWait, m.o.maxReply, m.o.restartDelay = 2*time.Second, 2*time.Second, time.Millisecond
+	r := m.boot()
+	r.until("running")
+	r.holdMinecraft(m)
+	done := r.withRestart(opTo("After", 0))
+	r.crashInto(m, "op After")
+	why := wantFailed(t, (<-done).err, "After")
+	if why[0].Key != "players.may_be_op" {
+		t.Errorf("why %+v", why)
+	}
+	if inner, _ := i18n.Embedded(why[0].Args[0]); len(inner) != 1 || inner[0].Key != "players.not_seen" {
+		t.Errorf("the start was not taken for an answer: %+v", inner)
 	}
 }

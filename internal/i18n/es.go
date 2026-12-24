@@ -321,7 +321,7 @@ var es = map[string]string{
 	"players.online_unknown":       "no se puede saber quién está jugando ahora, así que no se ha enviado nada a Minecraft",
 	"players.not_done":             "estos cambios no se han hecho: %s",
 	"players.level_stays":          "Minecraft dio el nivel %s en vez del %s, y no se ha podido quitar: %s",
-	"players.start_first":          "aún no se conoce su cuenta, y solo Minecraft puede buscarla: arranca antes Minecraft",
+	"players.start_first":          "no se conoce su cuenta, o se buscó por última vez hace más de un mes, y solo Minecraft puede buscarla: arranca antes Minecraft",
 	"players.no_longer_op":         "ya no es administrador, porque alguien lo cambió antes del reinicio, así que no se le ha dado ningún nivel",
 	"players.may_be_listed":        "%s. Puede que siga en la whitelist: compruébalo con mcsctl players",
 	"players.may_be_pardoned":      "%s. Puede que ya no tenga el baneo que tenía, que no era para siempre: compruébalo con mcsctl players",

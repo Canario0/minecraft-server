@@ -42,5 +42,5 @@ A permissions mod or plugin may change what each level allows.
 
 ## With Minecraft stopped
 
-The changes are made too, except `kick`. Only Minecraft can look for an account, so for somebody that
-the server does not know yet, start it first.
+The changes are made too, except `kick`. Only Minecraft can look for an account, so start it first for
+somebody who is in no list and whom the server does not know, or last looked up more than a month ago.

@@ -339,7 +339,7 @@ func (d *daemon) changePlayer(user string, job playersJob, c api.PlayerChange, d
 	case api.Ban:
 		err = d.ban(user, c)
 	default:
-		_, err = d.tell(user, c, done(c))
+		_, _, err = d.tell(user, c, done(c))
 	}
 	if err == nil {
 		did("players.did_"+c.Action, c.Name)
@@ -351,7 +351,7 @@ func (d *daemon) changePlayer(user string, job playersJob, c api.PlayerChange, d
 func (d *daemon) ban(user string, c api.PlayerChange) error {
 	was, err := d.personIn(roster.BansFile, c.Name)
 	if err == nil && !was.known { // this may be enough, and says who it is
-		if _, err = d.tell(user, c, func(p person) bool { return p.Banned || p.ends }); err == nil {
+		if _, _, err = d.tell(user, c, func(p person) bool { return p.Banned || p.ends }); err == nil {
 			was, err = d.personIn(roster.BansFile, c.Name)
 		}
 		if err == nil && alreadySo(was, c) {
@@ -367,7 +367,7 @@ func (d *daemon) ban(user string, c api.PlayerChange) error {
 		pardoned = was.Banned && mayBeRead(err)
 	}
 	if err == nil {
-		_, err = d.tell(user, c, done(c))
+		_, _, err = d.tell(user, c, done(c))
 	}
 	if err != nil && pardoned {
 		return api.Fail(http.StatusBadGateway, "players.may_be_pardoned", i18n.Embed(api.Messages(err)...))
@@ -405,9 +405,12 @@ func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did fun
 		return err
 	}
 	before := d.lists()
-	sent, err := d.tell(user, c, isOp)
-	if err != nil && sent && before.person(c.Name).op { // a /deop could take away what they had
-		return api.Fail(http.StatusBadGateway, "players.may_be_op", i18n.Embed(api.Messages(err)...))
+	if err := d.unreadable(roster.OpsFile, before.failed[roster.OpsFile]); err != nil {
+		return err
+	}
+	sent, late, err := d.tell(user, c, isOp)
+	if err != nil && sent && !before.without(before.opEntries(), c.Name) { // a /deop could take away what they had
+		return maybeLater(late, "players.may_be_op", err)
 	}
 	if err != nil && sent {
 		return d.undoLate(user, "deop "+c.Name, d.isNoOp(c.Name), "players.may_be_op", err)
@@ -432,7 +435,7 @@ func (d *daemon) listAdmin(user string, job playersJob, name string, did func(ke
 	if !job.lists {
 		return nil
 	}
-	sent, err := d.tell(user, api.PlayerChange{Name: name, Action: api.WhitelistAdd}, listed)
+	sent, _, err := d.tell(user, api.PlayerChange{Name: name, Action: api.WhitelistAdd}, listed)
 	if sent && err == nil {
 		did("players.did_"+api.WhitelistAdd, name)
 	}
@@ -538,26 +541,38 @@ func (d *daemon) onlineNow(name string) (is, known bool) {
 }
 
 // tell sends c unless it is so already, and waits until it is. sent is whether Minecraft may
-// have read it, or may still do so. What was so of who the lists have with that name only
-// counts once Minecraft, which looks for the account, has said that it is them.
-func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (sent bool, err error) {
+// have read it, or may still do so; late is whether it has not answered. What was so of who
+// the lists have with that name only counts once Minecraft, which looks for the account, has
+// said that it is them.
+func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (sent, late bool, err error) {
 	file := listOf(c.Action)
 	was, err := d.personIn(file, c.Name)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	before := so(was)
 	if before && was.known {
-		return false, nil
+		return false, false, nil
 	}
+	run := runOf(d.sup.Snapshot())
 	answer, err := d.say(user, commandOf(c))
 	if err != nil {
-		return mayBeRead(err), err
+		return mayBeRead(err), true, err
 	}
-	return true, d.await(answer, func() (bool, error) {
+	err = d.await(answer, func() (bool, error) {
 		p, err := d.personIn(file, c.Name)
 		return err == nil && so(p) && (p.known || !before), err
 	})
+	// After a crash, what another Minecraft says as it starts is no answer.
+	return true, len(answer) == 0 || runOf(d.sup.Snapshot()) != run, err
+}
+
+// maybeLater is err, of a change that is not undone, with key if Minecraft may still do it.
+func maybeLater(late bool, key string, err error) error {
+	if !late {
+		return err
+	}
+	return api.Fail(http.StatusBadGateway, key, i18n.Embed(api.Messages(err)...))
 }
 
 // mayBeRead reports whether Minecraft may have read a line, or still do so, from the error

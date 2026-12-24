@@ -55,10 +55,7 @@ func (d *daemon) lists() lists {
 		}
 		l.cached[strings.ToLower(e.Name)] = true
 	}
-	all := append(current, l.whitelist...) // the first ones win
-	for _, op := range l.ops {
-		all = append(all, op.Entry)
-	}
+	all := slices.Concat(current, l.whitelist, l.opEntries()) // the first ones win
 	for _, b := range l.bans {
 		all = append(all, b.Entry)
 	}
@@ -84,6 +81,32 @@ func (l lists) account(name string) roster.Entry {
 	return roster.Entry{Name: name}
 }
 
+// theirs reports whether e is of name: of its account, or with that name while the account
+// of e is not known to have another.
+func (l lists) theirs(name string, e roster.Entry) bool {
+	return l.account(name).SameAccount(e) || roster.Same(l.present(e), name)
+}
+
+// without reports whether it is certain that nobody called name is in list. An account that
+// is not known to have a name may have that one.
+func (l lists) without(list []roster.Entry, name string) bool {
+	who, known := l.account(name), l.person(name).known
+	return !slices.ContainsFunc(list, func(e roster.Entry) bool {
+		if known {
+			return who.SameAccount(e)
+		}
+		return l.names[strings.ToLower(e.UUID)] == "" || roster.Same(l.present(e), name)
+	})
+}
+
+func (l lists) opEntries() []roster.Entry {
+	var all []roster.Entry
+	for _, op := range l.ops {
+		all = append(all, op.Entry)
+	}
+	return all
+}
+
 func (l lists) isOp(e roster.Entry) bool {
 	return slices.ContainsFunc(l.ops, func(op roster.Op) bool { return e.SameAccount(op.Entry) })
 }
@@ -95,7 +118,7 @@ type person struct {
 	known bool // and Minecraft knows it: a list may have somebody else under that name
 	op    bool // maybe with level 0
 	ends  bool // they have a ban with an end, maybe past, and none for ever
-	// What a removal takes away: also the entries of others with that name.
+	// What a removal takes away: also the entries with that name whose account has no known one.
 	inWhitelist, inOps, inBans bool
 }
 
@@ -110,13 +133,13 @@ func (l lists) person(name string) person {
 	p := person{Player: api.Player{Name: name}, found: who.UUID != "", known: l.cached[strings.ToLower(name)]}
 	for _, e := range l.whitelist {
 		p.Listed = p.Listed || is(e)
-		p.inWhitelist = p.inWhitelist || is(e) || roster.Same(e.Name, name)
+		p.inWhitelist = p.inWhitelist || l.theirs(name, e)
 	}
 	for _, op := range l.ops {
 		if is(op.Entry) {
 			p.op, p.Level = true, max(p.Level, op.Level)
 		}
-		p.inOps = p.inOps || is(op.Entry) || roster.Same(op.Name, name)
+		p.inOps = p.inOps || l.theirs(name, op.Entry)
 	}
 	forever := false
 	for _, b := range l.bans {
@@ -124,7 +147,7 @@ func (l lists) person(name string) person {
 			p.Banned = true
 			forever = forever || b.Ends().IsZero()
 		}
-		p.inBans = p.inBans || is(b.Entry) || roster.Same(b.Name, name)
+		p.inBans = p.inBans || l.theirs(name, b.Entry)
 	}
 	p.ends = !forever && (p.Banned || slices.ContainsFunc(l.expired, func(b roster.Ban) bool { return is(b.Entry) }))
 	return p
