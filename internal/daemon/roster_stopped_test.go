@@ -283,7 +283,8 @@ var banPepe = api.PlayerChange{Name: "Pepe", Action: api.Ban}
 
 func TestNoLevelForWhoLostItBeforeTheCountdown(t *testing.T) {
 	t.Parallel()
-	deop := func(_ *machine, r *running) { must(t, r.d.sup.Send("deop Luis")) }
+	// Written, and not asked of Minecraft: it would do it after the ban, maybe too late.
+	deop := func(m *machine, _ *running) { m.writeList(roster.OpsFile, `[]`) }
 	for _, changes := range [][]api.PlayerChange{{opTo("Luis", 1), banPepe}, {banPepe, opTo("Luis", 1)}} {
 		m, _, got := duringBan(t, deop, changes...)
 		if got.err == nil {
