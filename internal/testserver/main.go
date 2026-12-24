@@ -9,6 +9,7 @@
 //	FAKE_ORPHAN_LIFE  how long it lives without its console, 15s by default
 //	FAKE_FORMAT       paper to print what Paper prints: no thread in stdout, but still in the log
 //	FAKE_GAME         the game version whose world save-all writes, none by default
+//	FAKE_UNKNOWN      names, separated by commas, that no account has
 //
 // Each can also be in a file fake.env in that directory, a KEY=value a line, so that tests
 // running at the same time can each have their own. A variable that is set wins.
@@ -31,7 +32,7 @@
 //	flood-until-told  prints until there is a file flood.stop
 //	grandchild        leaves a child that keeps stdout open
 //	no-save           save-all says nothing
-//	silent-admin      whitelist and op say nothing
+//	silent-admin      whitelist, op, deop, ban, pardon and kick say and do nothing
 //	slow-stop         stop and SIGTERM take FAKE_DELAY, and longer in the step of the players or
 //	                  of the world while there is a file hold.players or hold.world, for 30s at most
 //	crash-on-stop     stop and SIGTERM also print a crash
@@ -40,7 +41,8 @@
 //
 // Every mode answers to these console commands: list, with the players in players.txt
 // and after what waitForLate does (it logs late.txt and waits until the file is gone,
-// or exits with code 1 after 30s), log, which logs the rest of the line, say, whitelist add, op, and
+// or exits with code 1 after 30s), log, which logs the rest of the line, say, those about
+// the lists of players below, and
 // stop, which prints Saving players and Saving worlds before it exits with code 0.
 // crash exits with code 1, exit0 with code 0 without a word, and crash-report and
 // crash-unsaved fail like the game itself, with code 0. SIGTERM says that it stops,
@@ -50,6 +52,13 @@
 // in the log, like in the game, unless there is nobody to tell: what players read is in
 // told.txt, a line each with the time in milliseconds before it. save-off, save-all
 // and save-on are there too.
+//
+// whitelist on, off, add, remove and reload, op, deop, ban NAME [REASON], pardon and
+// kick NAME [REASON] work as in the game. It reads whitelist.json, ops.json,
+// banned-players.json, usercache.json and white-list, enforce-whitelist and
+// op-permission-level of server.properties as it starts, and writes them as they
+// change: only whitelist reload reads whitelist.json again. Who is kicked leaves
+// players.txt.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
 // variables about handoffs, and in mods-at-start.txt the files in mods as it starts. It
@@ -207,6 +216,7 @@ func main() {
 		say("Server thread/INFO", `<Bob> Done (1.234s)! For help, type "help"`)
 		time.Sleep(delay)
 	}
+	held := loadLists()
 	say("Server thread/INFO", `Preparing level "world"`)
 	say("Server thread/INFO", `Done (1.234s)! For help, type "help"`)
 
@@ -224,7 +234,7 @@ func main() {
 	case "grandchild":
 		grandchild()
 	}
-	console(mode, delay)
+	console(mode, delay, held)
 }
 
 // setting is the environment variable key, or else its value in fake.env.
@@ -237,7 +247,12 @@ func setting(key string) string {
 
 // settingIn is the value of key in the fake.env of dir.
 func settingIn(dir, key string) string {
-	data, _ := os.ReadFile(filepath.Join(dir, "fake.env")) // none, if it is not there
+	return valueIn(filepath.Join(dir, "fake.env"), key)
+}
+
+// valueIn is the value of key in a file of KEY=value lines.
+func valueIn(file, key string) string {
+	data, _ := os.ReadFile(file) // none, if it is not there
 	for line := range strings.Lines(string(data)) {
 		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && k == key {
 			return v
@@ -407,7 +422,7 @@ func openLog() error {
 }
 
 // console answers commands until it is told to stop.
-func console(mode string, delay time.Duration) {
+func console(mode string, delay time.Duration, held *lists) {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(nil, 1<<20)
 	for in.Scan() {
@@ -426,17 +441,10 @@ func console(mode string, delay time.Duration) {
 			say("Server thread/INFO", "[Server] "+rest)
 		case "tellraw":
 			tell(rest)
-		case "whitelist":
-			if mode == "silent-admin" {
-				break
+		case "whitelist", "op", "deop", "ban", "pardon", "kick":
+			if mode != "silent-admin" {
+				held.command(cmd, rest)
 			}
-			_, name, _ := strings.Cut(rest, " ")
-			say("Server thread/INFO", "Added "+name+" to the whitelist")
-		case "op":
-			if mode == "silent-admin" {
-				break
-			}
-			say("Server thread/INFO", "Made "+rest+" a server operator")
 		case "noisy": // the answer, in the middle of what the server says by itself
 			noise()
 			say("Server thread/INFO", rest)
