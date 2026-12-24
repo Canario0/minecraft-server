@@ -35,7 +35,8 @@ import (
 
 const (
 	// grace is how long shutdown gives, once Minecraft has stopped, first to the
-	// log and then to the operation in progress and the clients.
+	// log and then to the operation in progress and the clients; and before it stops,
+	// to some changes of players.
 	grace = 5 * time.Second
 	// drain is how long the followers of the log have, after that, to get the end.
 	drain = 2 * time.Second
@@ -639,11 +640,17 @@ func (d *daemon) notify(state string) {
 func (d *daemon) shutdown() {
 	timeout := max(d.o.leastToSave, d.settings.current().Server.StopTimeout)
 	// The world may need longer to be saved than what the unit allows.
-	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+cmp.Or(d.o.drain, drain)+margin)/time.Microsecond)
+	extend := uint64(timeout/time.Microsecond) + uint64((3*grace+cmp.Or(d.o.drain, drain)+margin)/time.Microsecond)
 	d.notify("STOPPING=1\nEXTEND_TIMEOUT_USEC=" + strconv.FormatUint(extend, 10))
 	d.log.Print("shutting down")
 	opDone := d.ops.close() // before the listener, so that accept knows why it ends
 	d.listener.Close()
+	if d.ops.current() == opPlayers { // it may have to take a level back before Minecraft stops
+		select {
+		case <-opDone:
+		case <-time.After(grace):
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

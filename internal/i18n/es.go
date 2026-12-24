@@ -315,6 +315,7 @@ var es = map[string]string{
 	"players.not_seen":             "el cambio no se ha visto en Minecraft, que respondió: %s",
 	"players.no_answer":            "el cambio no se ha visto en Minecraft, que no respondió",
 	"players.other_level":          "Minecraft dio el nivel %s en vez del %s, así que se ha quitado enseguida; reinicia Minecraft e inténtalo otra vez",
+	"players.may_be_op":            "%s. Minecraft aún puede hacerle administrador más tarde: compruébalo con mcsctl players",
 	"players.level_stays":          "Minecraft dio el nivel %s en vez del %s, y no se ha podido quitar: %s",
 
 	"backup.cannot_read":            "no se puede leer %s: %s",

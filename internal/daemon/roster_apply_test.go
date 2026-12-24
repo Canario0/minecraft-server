@@ -396,3 +396,108 @@ func TestCancelledPlayers(t *testing.T) {
 		t.Errorf("sent %q", sent)
 	}
 }
+
+// holdMinecraft makes Minecraft busy until release: it does what it is told afterwards.
+func (r *running) holdMinecraft(m *machine) (release func()) {
+	r.t.Helper()
+	late := filepath.Join(m.p.ServerDir, "late.txt")
+	must(r.t, os.WriteFile(late, nil, 0o644))
+	must(r.t, r.d.sup.Send("list"))
+	return func() { must(r.t, os.Remove(late)) }
+}
+
+// lateOp is a server without whitelist where a command is waited for only wait.
+func lateOp(t *testing.T, wait time.Duration, mode string) (*machine, *running) {
+	m := newMachine(t)
+	m.fake(mode, "3s")
+	m.o.rosterWait, m.o.maxReply = wait, 50*time.Millisecond
+	m.install()
+	m.replaceProperty("white-list=true", "white-list=false")
+	r := m.boot()
+	r.until("running")
+	return m, r
+}
+
+// wantNoLateOp checks that /op took effect and that it did not last.
+func (m *machine) wantNoLateOp() {
+	m.t.Helper()
+	log := func() string {
+		data, err := os.ReadFile(filepath.Join(m.p.ServerDir, "logs", "latest.log"))
+		must(m.t, err)
+		return string(data)
+	}
+	eventually(m.t, "the late /op", func() bool { return strings.Contains(log(), "Made Ana a server operator") })
+	eventually(m.t, "the /deop", func() bool { return strings.Contains(log(), "Made Ana no longer a server operator") })
+	ops, err := roster.Ops(m.p.ServerDir)
+	if err != nil || len(ops) != 0 {
+		m.t.Errorf("administrators %+v, %v", ops, err)
+	}
+}
+
+func TestLateOpIsTakenBack(t *testing.T) {
+	t.Parallel()
+	m, r := lateOp(t, 50*time.Millisecond, "normal")
+	release := r.holdMinecraft(m)
+	_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op})
+	release()
+	if why := wantFailed(t, err, "Ana"); why[0].Key != "players.no_answer" {
+		t.Errorf("why %+v", why)
+	}
+	m.wantNoLateOp()
+}
+
+func TestLateOpIsTakenBackWhenCancelled(t *testing.T) {
+	t.Parallel()
+	m, r := lateOp(t, time.Second, "normal")
+	release := r.holdMinecraft(m)
+	var warned []api.Progress
+	done := make(chan error, 1)
+	go func() {
+		done <- r.ApplyPlayers(t.Context(), api.ApplyPlayersRequest{ID: "p-1", Changes: []api.PlayerChange{
+			{Name: "Ana", Action: api.Op}, {Name: "Luis", Action: api.Ban},
+		}}, func(p api.Progress) { warned = append(warned, p) })
+	}()
+	eventually(t, "the /op", func() bool { return len(r.commanded()) == 1 })
+	must(t, r.Cancel(t.Context(), "p-1"))
+	wantKey(t, <-done, keyCancelled)
+	release()
+	m.wantNoLateOp()
+	if len(warned) != 1 || warned[0].Warning.Key != "players.failed" {
+		t.Errorf("the failure is not said: %+v", warned)
+	}
+	if got := r.commanded(); !slices.Equal(got, []string{"op Ana", "deop Ana"}) {
+		t.Errorf("sent %q", got)
+	}
+}
+
+func TestLateOpIsTakenBackWhenTheServiceStops(t *testing.T) {
+	t.Parallel()
+	m, r := lateOp(t, time.Hour, "slow-stop") // it ends what it is doing, as the game does
+	release := r.holdMinecraft(m)
+	go r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op})
+	eventually(t, "the /op", func() bool { return len(r.commanded()) == 1 })
+	r.stop()
+	eventually(t, "the /deop", func() bool { return len(r.commanded()) == 2 })
+	release()
+	r.shutdown()
+	m.wantNoLateOp()
+	if log := m.logged(); !strings.Contains(log, "players failed: Ana: ") || strings.Contains(log, "may still make them") {
+		t.Errorf("the /deop did not go before the stop:\n%s", log)
+	}
+}
+
+func TestLateOpThatCannotBeTakenBack(t *testing.T) {
+	t.Parallel()
+	m, r := lateOp(t, time.Second, "normal")
+	r.holdMinecraft(m)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op})
+		done <- err
+	}()
+	eventually(t, "the /op", func() bool { return len(r.commanded()) == 1 })
+	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
+	if why := wantFailed(t, <-done, "Ana"); why[0].Key != "players.may_be_op" {
+		t.Errorf("why %+v", why)
+	}
+}

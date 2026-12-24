@@ -5,6 +5,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -211,6 +212,9 @@ func (d *daemon) changePlayers(op *operation, user string, job playersJob, emit 
 		}
 		if err != nil {
 			tellLast()
+			for _, m := range failed {
+				emit(api.Progress{Warning: m}) // the error only says who cancelled
+			}
 			return api.Progress{}, err
 		}
 		if err := d.changePlayer(user, job, c, did); err != nil {
@@ -276,6 +280,9 @@ func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did fun
 		}
 	}
 	sent, err := d.tell(user, "op "+c.Name, isOp)
+	if err != nil && sent {
+		return d.undoLateOp(user, c.Name, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -288,6 +295,16 @@ func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did fun
 	}
 	did("players.did_"+api.Op, c.Name, strconv.Itoa(level))
 	return nil
+}
+
+// undoLateOp is for an /op that was not seen, because of err: Minecraft may still do it, and
+// it does what it is told in order.
+func (d *daemon) undoLateOp(user, name string, err error) error {
+	_, unsent := d.say(user, "deop "+name)
+	if now := d.sup.Snapshot(); unsent != nil || now.Phase != supervisor.Running || now.Closing {
+		return api.Fail(http.StatusBadGateway, "players.may_be_op", i18n.Embed(api.Messages(err)...))
+	}
+	return err
 }
 
 // kick is seen in who plays, as it leaves nothing in the files. line is the command for name.
@@ -312,14 +329,15 @@ func (d *daemon) kick(user, name, line string) error {
 	})
 }
 
-// tell sends line unless done already, and waits until it is. sent is whether it was sent.
+// tell sends line unless done already, and waits until it is. sent is whether Minecraft may
+// have read it, or may still do so.
 func (d *daemon) tell(user, line string, done func() (bool, error)) (sent bool, err error) {
 	if is, err := done(); is || err != nil {
 		return false, err
 	}
 	answer, err := d.say(user, line)
 	if err != nil {
-		return false, err
+		return errors.Is(err, supervisor.ErrNotReading) && !errors.Is(err, supervisor.ErrNotSent), err
 	}
 	return true, d.await(answer, done)
 }
@@ -337,15 +355,15 @@ func (d *daemon) say(user, line string) ([]string, error) {
 	return d.askLocked(user, line)
 }
 
-// await looks until done, for a limited time. Minecraft may be halfway through writing a
-// file, so an error only counts at the end.
+// await looks until done, for a limited time or until the service stops. Minecraft may be
+// halfway through writing a file, so an error only counts at the end.
 func (d *daemon) await(answer []string, done func() (bool, error)) error {
 	for end := time.Now().Add(d.rosterWait()); ; time.Sleep(d.o.poll) {
 		is, err := done()
 		if is {
 			return nil
 		}
-		if time.Now().After(end) {
+		if time.Now().After(end) || d.ops.base.Err() != nil {
 			return cmp.Or(err, notSeen(answer))
 		}
 	}
