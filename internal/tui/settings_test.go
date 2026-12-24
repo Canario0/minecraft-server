@@ -2018,14 +2018,13 @@ func TestSaveIsWhatThereWasAtTheKey(t *testing.T) {
 	if r.m.popup != nil || s.batches() != 0 || r.m.settings.edit == nil || !strings.HasSuffix(r.m.settings.edit.input.Value(), "xy") || r.m.settings.draft["white-list"] != "true" {
 		t.Errorf("saved %+v, the draft is %v\n%s", s.changes(), r.m.settings.draft, r.text())
 	}
-	// Nor the place of another pop-up.
+	// Nor the place of a pop-up that came by itself.
 	s, r, answer = begin(true)
-	r.keys("ctrl+s")
-	r.until("the menu", func() bool { return r.m.popup != nil })
-	menu := r.m.popup
+	r.act(func(m *model) tea.Cmd { return m.open(menu{}) })
+	other := r.m.popup
 	answer()
 	r.until("the answer", func() bool { return r.m.settings.sending == nil })
-	if r.m.popup != menu || s.batches() != 0 || r.m.settings.draft["white-list"] != "true" {
+	if other == nil || r.m.popup != other || s.batches() != 0 || r.m.settings.draft["white-list"] != "true" {
 		t.Errorf("saved %+v\n%s", s.changes(), r.text())
 	}
 	// Without a question it is saved, and what is being written goes on.
