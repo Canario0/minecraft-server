@@ -484,8 +484,9 @@ func TestModsFailureGivesTheCommands(t *testing.T) {
 	blamed := []state.Blamed{{File: "own.jar", Name: "Own", Reason: "crashed", Offer: true}, {File: "lithium.jar", Name: "Lithium", Reason: "crashed"}}
 	b := modding()
 	b.modsPlan = withoutLoss
-	b.status = func() api.Status {
-		return api.Status{Phase: "stopped", Blamed: blamed}
+	b.status = func() api.Status { // set once: a command that ends can leave a look at the status on its way
+		down := msg("mods.blamed_failed", i18n.Embed(blamed[0].Message(), msg("mods.backup_made", id)))
+		return api.Status{Phase: "stopped", Blamed: blamed, Warnings: []i18n.Message{down}}
 	}
 	b.applyMods = func(api.ApplyModsRequest, func(api.Progress)) error {
 		return &api.Error{Code: 409, Msgs: []i18n.Message{msg("mods.blamed_failed", "Own failed as it started"), msg("mods.backup_made", id)}}
@@ -504,10 +505,6 @@ func TestModsFailureGivesTheCommands(t *testing.T) {
 		t.Errorf("not stopped: %d %q", code, errOut)
 	}
 	// The status warns once, with the culprits and the backup.
-	b.status = func() api.Status {
-		down := msg("mods.blamed_failed", i18n.Embed(blamed[0].Message(), msg("mods.backup_made", id)))
-		return api.Status{Phase: "stopped", Blamed: blamed, Warnings: []i18n.Message{down}}
-	}
 	_, out, _ := call("status")
 	if !strings.Contains(out, "Disable it with: mcsctl mods disable own.jar") || !strings.Contains(out, "mcsctl backup restore "+id) ||
 		strings.Contains(out, "disable lithium.jar") {
