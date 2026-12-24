@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	shotWidth = 90
+	shotWidth = 93 // the least with the names of the tabs whole in every language
 	shotsDir  = "../../docs/images"
 )
 

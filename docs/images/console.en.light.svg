@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 842 372" width="842" height="372" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="15">
-<rect x=".5" y=".5" width="841" height="371" rx="10" fill="#fbfcf7" stroke="#d9ddcd"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 869 372" width="869" height="372" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="15">
+<rect x=".5" y=".5" width="868" height="371" rx="10" fill="#fbfcf7" stroke="#d9ddcd"/>
 <text x="52" y="31" textLength="63" fill="#6b6358">Summary</text>
 <rect x="124" y="16" width="99" height="20" fill="#2f7a1c"/>
 <text x="151" y="31" textLength="63" fill="#fbfcf7">Console</text>
@@ -8,9 +8,9 @@
 <text x="421" y="31" textLength="63" fill="#6b6358">Backups</text>
 <text x="520" y="31" textLength="63" fill="#6b6358">Updates</text>
 <text x="619" y="31" textLength="72" fill="#6b6358">Settings</text>
-<text x="713.5" y="31" text-anchor="middle" fill="#2f7a1c">●</text>
-<text x="727" y="31" textLength="63" fill="#2f7a1c">Running</text>
-<text x="803.5" y="31" text-anchor="middle" fill="#2f7a1c">▾</text>
+<text x="740.5" y="31" text-anchor="middle" fill="#2f7a1c">●</text>
+<text x="754" y="31" textLength="63" fill="#2f7a1c">Running</text>
+<text x="830.5" y="31" text-anchor="middle" fill="#2f7a1c">▾</text>
 <path d="M29.5 66H34M29.5 66V76" stroke="#23261f"/>
 <path d="M34 66H38.5M38.5 66H43" stroke="#23261f"/>
 <text x="52" y="71" textLength="126" fill="#23261f" font-weight="bold">Console · live</text>
@@ -83,47 +83,50 @@
 <path d="M781 66H785.5M785.5 66H790" stroke="#23261f"/>
 <path d="M790 66H794.5M794.5 66H799" stroke="#23261f"/>
 <path d="M799 66H803.5M803.5 66H808" stroke="#23261f"/>
-<path d="M808 66H812.5M812.5 66V76" stroke="#23261f"/>
+<path d="M808 66H812.5M812.5 66H817" stroke="#23261f"/>
+<path d="M817 66H821.5M821.5 66H826" stroke="#23261f"/>
+<path d="M826 66H830.5M830.5 66H835" stroke="#23261f"/>
+<path d="M835 66H839.5M839.5 66V76" stroke="#23261f"/>
 <path d="M29.5 76V86M29.5 86V96" stroke="#23261f"/>
 <text x="43" y="91" textLength="72" fill="#6b6358">21:12:40</text>
 <text x="124" y="91" textLength="171" fill="#2f7a1c">Ana joined the game</text>
-<path d="M812.5 76V86M812.5 86V96" stroke="#23261f"/>
+<path d="M839.5 76V86M839.5 86V96" stroke="#23261f"/>
 <path d="M29.5 96V106M29.5 106V116" stroke="#23261f"/>
 <text x="43" y="111" textLength="72" fill="#6b6358">21:14:02</text>
 <text x="124" y="111" textLength="180" fill="#2f7a1c">Luis joined the game</text>
-<path d="M812.5 96V106M812.5 106V116" stroke="#23261f"/>
+<path d="M839.5 96V106M839.5 106V116" stroke="#23261f"/>
 <path d="M29.5 116V126M29.5 126V136" stroke="#23261f"/>
 <text x="43" y="131" textLength="72" fill="#6b6358">21:14:31</text>
 <text x="124" y="131" textLength="9" fill="#23261f">&lt;</text>
 <text x="133" y="131" textLength="27" fill="#23261f" font-weight="bold">Ana</text>
 <text x="160" y="131" textLength="225" fill="#23261f">&gt; anyone seen my pickaxe?</text>
-<path d="M812.5 116V126M812.5 126V136" stroke="#23261f"/>
+<path d="M839.5 116V126M839.5 126V136" stroke="#23261f"/>
 <path d="M29.5 136V146M29.5 146V156" stroke="#23261f"/>
 <text x="43" y="151" textLength="72" fill="#6b6358">21:15:10</text>
 <text x="124" y="151" textLength="369" fill="#23261f">Luis has made the advancement [Diamonds!]</text>
-<path d="M812.5 136V146M812.5 146V156" stroke="#23261f"/>
+<path d="M839.5 136V146M839.5 146V156" stroke="#23261f"/>
 <path d="M29.5 156V166M29.5 166V176" stroke="#23261f"/>
 <text x="43" y="171" textLength="72" fill="#6b6358">21:15:22</text>
 <text x="124" y="171" textLength="9" fill="#23261f">&lt;</text>
 <text x="133" y="171" textLength="36" fill="#23261f" font-weight="bold">Luis</text>
 <text x="169" y="171" textLength="72" fill="#23261f">&gt; ... no</text>
-<path d="M812.5 156V166M812.5 166V176" stroke="#23261f"/>
+<path d="M839.5 156V166M839.5 166V176" stroke="#23261f"/>
 <path d="M29.5 176V186M29.5 186V196" stroke="#23261f"/>
 <text x="43" y="191" textLength="72" fill="#6b6358">21:20:47</text>
 <text x="124" y="191" textLength="36" fill="#855900">WARN</text>
 <text x="178" y="191" textLength="603" fill="#855900">Can&#39;t keep up! Is the server overloaded? Running 2043ms or 40 ticks</text>
-<path d="M812.5 176V186M812.5 186V196" stroke="#23261f"/>
+<path d="M839.5 176V186M839.5 186V196" stroke="#23261f"/>
 <path d="M29.5 196V206M29.5 206V216" stroke="#23261f"/>
 <text x="124" y="211" textLength="54" fill="#855900">behind</text>
-<path d="M812.5 196V206M812.5 206V216" stroke="#23261f"/>
+<path d="M839.5 196V206M839.5 206V216" stroke="#23261f"/>
 <path d="M29.5 216V226M29.5 226V236" stroke="#23261f"/>
 <text x="43" y="231" textLength="72" fill="#6b6358">21:24:05</text>
 <text x="124" y="231" textLength="180" fill="#2f7a1c">Pepe joined the game</text>
-<path d="M812.5 216V226M812.5 226V236" stroke="#23261f"/>
+<path d="M839.5 216V226M839.5 226V236" stroke="#23261f"/>
 <path d="M29.5 236V246M29.5 246V256" stroke="#23261f"/>
 <text x="43" y="251" textLength="72" fill="#6b6358">21:26:18</text>
 <text x="124" y="251" textLength="252" fill="#23261f">Pepe was blown up by Creeper</text>
-<path d="M812.5 236V246M812.5 246V256" stroke="#23261f"/>
+<path d="M839.5 236V246M839.5 246V256" stroke="#23261f"/>
 <path d="M29.5 256V266M29.5 266V276" stroke="#23261f"/>
 <path d="M43 266H47.5M47.5 266H52" stroke="#6b6358"/>
 <path d="M52 266H56.5M56.5 266H61" stroke="#6b6358"/>
@@ -209,11 +212,14 @@
 <path d="M772 266H776.5M776.5 266H781" stroke="#6b6358"/>
 <path d="M781 266H785.5M785.5 266H790" stroke="#6b6358"/>
 <path d="M790 266H794.5M794.5 266H799" stroke="#6b6358"/>
-<path d="M812.5 256V266M812.5 266V276" stroke="#23261f"/>
+<path d="M799 266H803.5M803.5 266H808" stroke="#6b6358"/>
+<path d="M808 266H812.5M812.5 266H817" stroke="#6b6358"/>
+<path d="M817 266H821.5M821.5 266H826" stroke="#6b6358"/>
+<path d="M839.5 256V266M839.5 266V276" stroke="#23261f"/>
 <path d="M29.5 276V286M29.5 286V296" stroke="#23261f"/>
 <text x="43" y="291" textLength="9" fill="#1d6a80">›</text>
 <text x="61" y="291" textLength="153" fill="#23261f">whitelist add Eva</text>
-<path d="M812.5 276V286M812.5 286V296" stroke="#23261f"/>
+<path d="M839.5 276V286M839.5 286V296" stroke="#23261f"/>
 <path d="M29.5 306H34M29.5 296V306" stroke="#23261f"/>
 <path d="M34 306H38.5M38.5 306H43" stroke="#23261f"/>
 <path d="M43 306H47.5M47.5 306H52" stroke="#23261f"/>
@@ -301,7 +307,10 @@
 <path d="M781 306H785.5M785.5 306H790" stroke="#23261f"/>
 <path d="M790 306H794.5M794.5 306H799" stroke="#23261f"/>
 <path d="M799 306H803.5M803.5 306H808" stroke="#23261f"/>
-<path d="M808 306H812.5M812.5 296V306" stroke="#23261f"/>
+<path d="M808 306H812.5M812.5 306H817" stroke="#23261f"/>
+<path d="M817 306H821.5M821.5 306H826" stroke="#23261f"/>
+<path d="M826 306H830.5M830.5 306H835" stroke="#23261f"/>
+<path d="M835 306H839.5M839.5 296V306" stroke="#23261f"/>
 <rect x="25" y="336" width="45" height="20" fill="#5f564b"/>
 <text x="25" y="351" textLength="45" fill="#fbfcf7">Enter</text>
 <text x="79" y="351" textLength="36" fill="#23261f">send</text>

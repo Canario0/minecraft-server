@@ -1,16 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 842 372" width="842" height="372" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="15">
-<rect x=".5" y=".5" width="841" height="371" rx="10" fill="#fbfcf7" stroke="#d9ddcd"/>
-<text x="34" y="31" textLength="72" fill="#6b6358">1 Resum.</text>
-<text x="124" y="31" textLength="81" fill="#6b6358">2 Consola</text>
-<text x="223" y="31" textLength="81" fill="#6b6358">3 Jugado.</text>
-<rect x="313" y="16" width="72" height="20" fill="#2f7a1c"/>
-<text x="322" y="31" textLength="54" fill="#fbfcf7">4 Mods</text>
-<text x="394" y="31" textLength="81" fill="#6b6358">5 Backups</text>
-<text x="493" y="31" textLength="81" fill="#6b6358">6 Updates</text>
-<text x="592" y="31" textLength="81" fill="#6b6358">7 Ajustes</text>
-<text x="695.5" y="31" text-anchor="middle" fill="#2f7a1c">●</text>
-<text x="709" y="31" textLength="81" fill="#2f7a1c">En marcha</text>
-<text x="803.5" y="31" text-anchor="middle" fill="#2f7a1c">▾</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 869 372" width="869" height="372" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="15">
+<rect x=".5" y=".5" width="868" height="371" rx="10" fill="#fbfcf7" stroke="#d9ddcd"/>
+<text x="34" y="31" textLength="81" fill="#6b6358">1 Resumen</text>
+<text x="133" y="31" textLength="81" fill="#6b6358">2 Consola</text>
+<text x="232" y="31" textLength="99" fill="#6b6358">3 Jugadores</text>
+<rect x="340" y="16" width="72" height="20" fill="#2f7a1c"/>
+<text x="349" y="31" textLength="54" fill="#fbfcf7">4 Mods</text>
+<text x="421" y="31" textLength="81" fill="#6b6358">5 Backups</text>
+<text x="520" y="31" textLength="81" fill="#6b6358">6 Updates</text>
+<text x="619" y="31" textLength="81" fill="#6b6358">7 Ajustes</text>
+<text x="722.5" y="31" text-anchor="middle" fill="#2f7a1c">●</text>
+<text x="736" y="31" textLength="81" fill="#2f7a1c">En marcha</text>
+<text x="830.5" y="31" text-anchor="middle" fill="#2f7a1c">▾</text>
 <path d="M29.5 66H34M29.5 66V76" stroke="#23261f"/>
 <path d="M34 66H38.5M38.5 66H43" stroke="#23261f"/>
 <text x="52" y="71" textLength="162" fill="#23261f" font-weight="bold">Mods · Fabric 26.3</text>
@@ -79,15 +79,18 @@
 <path d="M781 66H785.5M785.5 66H790" stroke="#23261f"/>
 <path d="M790 66H794.5M794.5 66H799" stroke="#23261f"/>
 <path d="M799 66H803.5M803.5 66H808" stroke="#23261f"/>
-<path d="M808 66H812.5M812.5 66V76" stroke="#23261f"/>
+<path d="M808 66H812.5M812.5 66H817" stroke="#23261f"/>
+<path d="M817 66H821.5M821.5 66H826" stroke="#23261f"/>
+<path d="M826 66H830.5M830.5 66H835" stroke="#23261f"/>
+<path d="M835 66H839.5M839.5 66V76" stroke="#23261f"/>
 <path d="M29.5 76V86M29.5 86V96" stroke="#23261f"/>
 <text x="43" y="91" textLength="225" fill="#6b6358">Última búsqueda: hace 1 h</text>
-<path d="M812.5 76V86M812.5 86V96" stroke="#23261f"/>
+<path d="M839.5 76V86M839.5 86V96" stroke="#23261f"/>
 <path d="M29.5 96V106M29.5 106V116" stroke="#23261f"/>
 <text x="61" y="111" textLength="126" fill="#23261f">[x] Fabric API</text>
 <text x="268" y="111" textLength="63" fill="#23261f">0.150.0</text>
 <text x="565" y="111" textLength="36" fill="#23261f">26.3</text>
-<path d="M812.5 96V106M812.5 106V116" stroke="#23261f"/>
+<path d="M839.5 96V106M839.5 106V116" stroke="#23261f"/>
 <path d="M29.5 116V126M29.5 126V136" stroke="#23261f"/>
 <text x="61" y="131" textLength="99" fill="#23261f">[x] Lithium</text>
 <text x="268" y="131" textLength="54" fill="#23261f">0.21.2</text>
@@ -95,33 +98,33 @@
 <text x="367" y="131" textLength="54" fill="#1d6a80">0.21.3</text>
 <text x="439" y="131" textLength="108" fill="#855900">[actualizar]</text>
 <text x="565" y="131" textLength="36" fill="#23261f">26.3</text>
-<path d="M812.5 116V126M812.5 126V136" stroke="#23261f"/>
+<path d="M839.5 116V126M839.5 126V136" stroke="#23261f"/>
 <path d="M29.5 136V146M29.5 146V156" stroke="#23261f"/>
 <text x="47.5" y="151" text-anchor="middle" fill="#1d6a80">▸</text>
 <text x="61" y="151" textLength="27" fill="#855900">[x]</text>
 <text x="97" y="151" textLength="63" fill="#23261f" font-weight="bold">BlueMap</text>
 <text x="268" y="151" textLength="36" fill="#23261f">5.12</text>
 <text x="565" y="151" textLength="36" fill="#23261f">26.3</text>
-<path d="M812.5 136V146M812.5 146V156" stroke="#23261f"/>
+<path d="M839.5 136V146M839.5 146V156" stroke="#23261f"/>
 <path d="M29.5 156V166M29.5 166V176" stroke="#23261f"/>
 <text x="61" y="171" textLength="135" fill="#23261f">[x] FerriteCore</text>
 <text x="268" y="171" textLength="45" fill="#23261f">9.0.0</text>
 <text x="565" y="171" textLength="36" fill="#23261f">26.3</text>
-<path d="M812.5 156V166M812.5 166V176" stroke="#23261f"/>
+<path d="M839.5 156V166M839.5 166V176" stroke="#23261f"/>
 <path d="M29.5 176V186M29.5 186V196" stroke="#23261f"/>
 <text x="61" y="191" textLength="99" fill="#23261f">[x] Krypton</text>
 <text x="268" y="191" textLength="45" fill="#23261f">0.3.1</text>
 <text x="565" y="191" textLength="36" fill="#23261f">26.3</text>
-<path d="M812.5 176V186M812.5 186V196" stroke="#23261f"/>
+<path d="M839.5 176V186M839.5 186V196" stroke="#23261f"/>
 <path d="M29.5 196V206M29.5 206V216" stroke="#23261f"/>
 <text x="61" y="211" textLength="189" fill="#23261f">[x] Simple Voice Chat</text>
 <text x="268" y="211" textLength="45" fill="#23261f">2.6.6</text>
 <text x="565" y="211" textLength="36" fill="#23261f">26.3</text>
-<path d="M812.5 196V206M812.5 206V216" stroke="#23261f"/>
+<path d="M839.5 196V206M839.5 206V216" stroke="#23261f"/>
 <path d="M29.5 216V226M29.5 226V236" stroke="#23261f"/>
 <text x="43" y="231" textLength="225" fill="#6b6358">bluemap-5.12.jar.disabled</text>
-<text x="727" y="231" textLength="72" fill="#6b6358">1–6 de 6</text>
-<path d="M812.5 216V226M812.5 226V236" stroke="#23261f"/>
+<text x="754" y="231" textLength="72" fill="#6b6358">1–6 de 6</text>
+<path d="M839.5 216V226M839.5 226V236" stroke="#23261f"/>
 <path d="M29.5 236V246M29.5 246V256M29.5 246H34" stroke="#23261f"/>
 <path d="M34 246H38.5M38.5 246H43" stroke="#23261f"/>
 <path d="M43 246H47.5M47.5 246H52" stroke="#23261f"/>
@@ -209,11 +212,14 @@
 <path d="M781 246H785.5M785.5 246H790" stroke="#23261f"/>
 <path d="M790 246H794.5M794.5 246H799" stroke="#23261f"/>
 <path d="M799 246H803.5M803.5 246H808" stroke="#23261f"/>
-<path d="M812.5 236V246M812.5 246V256M808 246H812.5" stroke="#23261f"/>
+<path d="M808 246H812.5M812.5 246H817" stroke="#23261f"/>
+<path d="M817 246H821.5M821.5 246H826" stroke="#23261f"/>
+<path d="M826 246H830.5M830.5 246H835" stroke="#23261f"/>
+<path d="M839.5 236V246M839.5 246V256M835 246H839.5" stroke="#23261f"/>
 <path d="M29.5 256V266M29.5 266V276" stroke="#23261f"/>
 <text x="43" y="271" textLength="198" fill="#855900">2 cambios sin aplicar:</text>
 <text x="250" y="271" textLength="324" fill="#23261f">actualizar Lithium · activar BlueMap</text>
-<path d="M812.5 256V266M812.5 266V276" stroke="#23261f"/>
+<path d="M839.5 256V266M839.5 266V276" stroke="#23261f"/>
 <path d="M29.5 276V286M29.5 286V296" stroke="#23261f"/>
 <rect x="43" y="276" width="216" height="20" fill="#d9ddcd"/>
 <text x="61" y="291" textLength="180" fill="#23261f">Aplicar y reiniciar…</text>
@@ -221,7 +227,7 @@
 <text x="295" y="291" textLength="90" fill="#23261f">Descartar…</text>
 <rect x="421" y="276" width="99" height="20" fill="#d9ddcd"/>
 <text x="439" y="291" textLength="63" fill="#23261f">Añadir…</text>
-<path d="M812.5 276V286M812.5 286V296" stroke="#23261f"/>
+<path d="M839.5 276V286M839.5 286V296" stroke="#23261f"/>
 <path d="M29.5 306H34M29.5 296V306" stroke="#23261f"/>
 <path d="M34 306H38.5M38.5 306H43" stroke="#23261f"/>
 <path d="M43 306H47.5M47.5 306H52" stroke="#23261f"/>
@@ -309,7 +315,10 @@
 <path d="M781 306H785.5M785.5 306H790" stroke="#23261f"/>
 <path d="M790 306H794.5M794.5 306H799" stroke="#23261f"/>
 <path d="M799 306H803.5M803.5 306H808" stroke="#23261f"/>
-<path d="M808 306H812.5M812.5 296V306" stroke="#23261f"/>
+<path d="M808 306H812.5M812.5 306H817" stroke="#23261f"/>
+<path d="M817 306H821.5M821.5 306H826" stroke="#23261f"/>
+<path d="M826 306H830.5M830.5 306H835" stroke="#23261f"/>
+<path d="M835 306H839.5M839.5 296V306" stroke="#23261f"/>
 <rect x="25" y="336" width="45" height="20" fill="#5f564b"/>
 <text x="25" y="351" textLength="45" fill="#fbfcf7">Space</text>
 <text x="79" y="351" textLength="162" fill="#23261f">activar/desactivar</text>
