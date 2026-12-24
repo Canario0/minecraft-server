@@ -771,6 +771,17 @@ func TestTheReasonsMoveNothing(t *testing.T) {
 		if after := r.rowOf("Añadir…"); size[0] == 80 && after != before {
 			t.Errorf("%v: from the row %d to %d\n%s", size, before, after, r.text())
 		}
+		if size[1] < 24 {
+			continue
+		}
+		rows := func(unseen bool) int { // while there are reasons its place is kept, seen or not
+			r.m.roster.unseen = unseen
+			p := r.m.parts()
+			return len(r.m.roster.foot(r.m, p.w, p.h).rows)
+		}
+		if with, without := rows(true), rows(false); with != without {
+			t.Errorf("%v: the foot has %d rows with the button and %d without", size, with, without)
+		}
 	}
 }
 
