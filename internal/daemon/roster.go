@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	maxKnown     = 50  // players that are in no list
-	maxBanReason = 100 // characters
+	maxKnown     = 50 // players that are in no list
+	maxBanReason = api.MaxReason
 )
 
 // Players reads Minecraft's own files each time.

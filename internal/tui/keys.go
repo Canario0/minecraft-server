@@ -127,14 +127,21 @@ const (
 	markMod         // with a click on its mark: which one is the button of its zone
 	modButton       // with a click: which one is the button of its zone
 	// In the players.
-	playerUp     // the person before
-	playerDown   // the person after
-	playerPageUp // a page of people before
-	playerPageDn // a page of people after
-	playerHome   // the first
-	playerEnd    // the last
-	playersBack  // Shift+Tab: to the tabs
-	pickPlayer   // with a click: which one is the button of its zone
+	playerUp           // the person before
+	playerDown         // the person after
+	playerPageUp       // a page of people before
+	playerPageDn       // a page of people after
+	playerHome         // the first
+	playerEnd          // the last
+	playerLeft         // on the buttons, the one at the left
+	playerRight        // on the buttons, the one at the right
+	playerEnter        // open the actions of a person, or press a button
+	playerPress        // press a button
+	playersZone        // Tab: from the list to the buttons, and along them
+	playersBack        // Shift+Tab: along the buttons back to the list, and from it to the tabs
+	leavePlayerButtons // back to the person that the focus came from
+	pickPlayer         // with a click: which one is the button of its zone
+	playerButton       // with a click: which one is the button of its zone
 	// The text of the summary, which has nothing that takes the focus.
 	summaryUp
 	summaryDown
@@ -264,7 +271,8 @@ var (
 		{selectAllKey, "Ctrl+A", selectText},
 	}
 
-	// The keys of the players, while no pop-up is open: they only move the focus.
+	// The keys of the players, while no pop-up is open. None changes anything: Enter opens
+	// the actions of a person, which only mark changes.
 	playersKeys = keymap{
 		{"1", "1", numberKey1},
 		{"2", "2", numberKey2},
@@ -279,6 +287,11 @@ var (
 		{"pgdown", "PgDn", playerPageDn},
 		{"home", "Home", playerHome},
 		{"end", "End", playerEnd},
+		{"left", "←", playerLeft},
+		{"right", "→", playerRight},
+		{"enter", "Enter", playerEnter},
+		{"space", "Space", playerPress},
+		{"tab", "Tab", playersZone},
 		{"shift+tab", "Shift+Tab", playersBack},
 	}
 

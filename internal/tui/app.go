@@ -622,6 +622,8 @@ func (m *model) escape() (a action, label string) {
 		return leaveButtons, m.p.T("tui.back")
 	case m.screen == backupsTab && m.backups.button != 0:
 		return leaveBackupButtons, m.p.T("tui.back")
+	case m.screen == playersTab && m.roster.button != 0:
+		return leavePlayerButtons, m.p.T("tui.back")
 	case m.screen == modsTab && m.mods.button != 0:
 		return leaveModButtons, m.p.T("tui.back")
 	case m.screen == modsTab && m.mods.filter.Value() != "":
@@ -691,7 +693,8 @@ func (m *model) do(a action) tea.Cmd {
 	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting, selectText,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
 		return m.settings.do(m, a)
-	case playerUp, playerDown, playerPageUp, playerPageDn, playerHome, playerEnd, playersBack:
+	case playerUp, playerDown, playerPageUp, playerPageDn, playerHome, playerEnd, playerLeft, playerRight, playerEnter, playerPress,
+		playersZone, playersBack, leavePlayerButtons:
 		return m.roster.do(m, a)
 	case summaryUp, summaryDown, summaryPageUp, summaryPageDn:
 		if m.screen == summary {
@@ -733,7 +736,7 @@ func (m *model) do(a action) tea.Cmd {
 		if m.leaving {
 			return m.leave()
 		}
-		return m.beforeLeaving(func(m *model) tea.Cmd { return m.mods.beforeLeaving(m, (*model).leave) })
+		return m.beforeLeaving(func(m *model) tea.Cmd { return m.leavingMarks((*model).leave) })
 	default:
 		return m.console.do(m, a)
 	}

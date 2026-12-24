@@ -26,8 +26,7 @@ type PlayerRow struct {
 // PlayerRows are the people of l in their order, but those only known, who go last. Who is
 // in the whitelist is not said while it is off.
 func PlayerRows(p *i18n.Printer, l api.PlayerList) []PlayerRow {
-	showList := l.Whitelist || whitelistUnknown(l)
-	listUnread := slices.ContainsFunc(l.Problems, about(roster.WhitelistFile))
+	showList, listUnread := WhitelistShown(l), Unread(l, roster.WhitelistFile)
 	var rows, known []PlayerRow
 	for _, who := range l.Players {
 		row := PlayerRow{Player: who, Known: !who.Online && who.Level == 0 && !who.Banned && !(showList && who.Listed)}
@@ -92,11 +91,13 @@ func Admin(p *i18n.Printer, level int) string {
 	return p.T("cli.players_admin_level", p.T("cli.players_level_"+n), n)
 }
 
-func whitelistUnknown(l api.PlayerList) bool {
-	return slices.ContainsFunc(l.Problems, about("server.properties"))
-}
+// WhitelistShown is whether to say who is in the whitelist: not while it is off, as it would
+// not count.
+func WhitelistShown(l api.PlayerList) bool { return l.Whitelist || whitelistUnknown(l) }
 
-// about reports whether a problem is with the file called name.
-func about(name string) func(i18n.Message) bool {
-	return func(m i18n.Message) bool { return len(m.Args) > 0 && filepath.Base(m.Args[0]) == name }
+func whitelistUnknown(l api.PlayerList) bool { return Unread(l, "server.properties") }
+
+// Unread is whether the file called name could not be read.
+func Unread(l api.PlayerList, name string) bool {
+	return slices.ContainsFunc(l.Problems, func(m i18n.Message) bool { return len(m.Args) > 0 && filepath.Base(m.Args[0]) == name })
 }

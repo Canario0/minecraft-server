@@ -107,6 +107,8 @@ func TestPlayersTab(t *testing.T) {
 			"  Pepe                              banned · \"griefing\"",
 			"These levels are Minecraft's. A permissions mod or plugin may change what",
 			"they allow",
+			"Nothing marked: Enter opens the actions of a person",
+			"  Add…",
 		},
 		"es": {
 			"Whitelist puesta: solo entra quien está en ella o es administrador",
@@ -117,6 +119,8 @@ func TestPlayersTab(t *testing.T) {
 			"  Pepe                           baneado · «griefing»",
 			"Estos niveles son los de Minecraft. Un mod o plugin de permisos puede",
 			"cambiar lo que permiten",
+			"Nada marcado: Enter abre las acciones de una persona",
+			"  Añadir…",
 		},
 	} {
 		r := inPlayers(t, rosterService(someone()), lang, 80, 24)
@@ -125,11 +129,11 @@ func TestPlayersTab(t *testing.T) {
 		title := map[string]string{"en": "┌─ Players ─", "es": "┌─ Jugadores ─"}[lang]
 		r.shows(title)
 
-		// Enter does nothing yet, and it is not said to do anything.
+		// Space is for the buttons: on a person it does nothing.
 		before := r.text()
-		r.done(func() { r.keys("enter", "space") })
-		if r.m.popup != nil || r.text() != before || strings.Contains(r.bar(), "Enter") {
-			t.Errorf("%s: Enter does something\n%s", lang, r.text())
+		r.done(func() { r.keys("space") })
+		if r.m.popup != nil || r.text() != before {
+			t.Errorf("%s: Space does something\n%s", lang, r.text())
 		}
 
 		// Where the columns do not fit, each row still says what they are.
@@ -158,6 +162,8 @@ func TestPlayersWithTheWhitelistOff(t *testing.T) {
 			"  Pepe            banned · \"griefing\"",
 			"  Sara            known",
 			"  Jorge           known",
+			"Nothing marked: Enter opens the actions of a person",
+			"  Add…",
 		},
 		"es": {
 			"Whitelist quitada: puede entrar cualquiera que no esté baneado",
@@ -167,6 +173,8 @@ func TestPlayersWithTheWhitelistOff(t *testing.T) {
 			"  Pepe            baneado · «griefing»",
 			"  Sara            conocido",
 			"  Jorge           conocido",
+			"Nada marcado: Enter abre las acciones de una persona",
+			"  Añadir…",
 		},
 	} {
 		r := inPlayers(t, rosterService(l), lang, 80, 24)
@@ -288,18 +296,18 @@ func TestWhatIsNotKnownInLittleRoom(t *testing.T) {
 		"! No se puede leer /srv/ops.json, a…",
 		"Whitelist puesta y obligatoria: solo",
 		"entra quien está en ella o es",
-		"administrador. Al cambiarla,",
-		"Minecraft expulsa a quien esté juga…",
-		"▸ player00  whitelist")
+		"administrador. Al cambiarla, Minecr…",
+		"▸ player00  whitelist",
+		"  Añadir…")
 	l.Players = crowd // what is cut of the whitelist has its sign too
 	r = inPlayers(t, rosterService(l), "es", 40, 10)
 	r.hasInside(
 		"! No se puede leer /srv/ops.json, a…",
-		"Whitelist puesta y obligatoria: solo",
-		"entra quien está en ella o es admin…",
+		"Whitelist puesta y obligatoria: sol…",
 		"▸ player00  whitelist",
 		"  player01  whitelist",
-		"↓ hay más abajo")
+		"↓ hay más abajo",
+		"  Añadir…")
 }
 
 // An answer that comes after a later question, or after the server is deleted, is of nothing
@@ -404,8 +412,17 @@ func TestFocusFollowsThePerson(t *testing.T) {
 			l.Players = append(l.Players, api.Player{Name: fmt.Sprintf("player%02d", i), Listed: true})
 		}
 	})
-	r.click("player05")
-	r.shows("▸ player05")
+	click := func(name string) { // the focus, and the actions
+		t.Helper()
+		r.click(name)
+		r.opened(name)
+		if got := r.m.popup.dialog; got != (playerMenu{name}) {
+			t.Errorf("a click on %s opens %+v", name, got)
+		}
+		r.keys("esc")
+		r.shows("▸ " + name)
+	}
+	click("player05")
 	for _, tt := range [][2]string{{"end", "player59"}, {"up", "player58"}, {"home", "player00"}, {"up", "player00"}, {"down", "player01"}} {
 		r.keys(tt[0])
 		r.shows("▸ " + tt[1])
@@ -417,8 +434,7 @@ func TestFocusFollowsThePerson(t *testing.T) {
 	r.keys("pgup")
 	r.shows("▸ player01")
 	r.keys("end") // scrolled, a click is on who is seen there
-	r.click("player50")
-	r.shows("▸ player50")
+	click("player50")
 	r.keys("home", "down", "shift+tab")
 	if !r.m.tabbing || r.m.chosen != playersTab {
 		t.Error("Shift+Tab does not go to the tabs")

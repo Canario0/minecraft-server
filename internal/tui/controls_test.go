@@ -162,8 +162,19 @@ func places(t *testing.T) []place {
 			up("7")(r)
 			r.until("the error", func() bool { return r.m.settings.err != nil })
 		}},
-		{name: "players, a person", first: "↑↓", serve: func(s *service) { s.roster = someone() }, reach: playersAt("down")},
-		{name: "players, none", nofocus: true, first: "1-7", reach: playersAt()},
+		{name: "players, a person", first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: playersAt("down")},
+		{name: "players, Add", first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: playersAt("tab")},
+		{name: "players, menu", first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: popup(playersAt("enter"))},
+		{name: "players, level", first: "Enter", inside: true, serve: func(s *service) { s.roster = someone() }, reach: popup(func(r *rig) {
+			playersAt("enter")(r)
+			r.press(r.m.p.T("tui.players.level"))
+		})},
+		{name: "players, ban", text: true, first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: popup(func(r *rig) {
+			playersAt("enter")(r)
+			r.press(r.m.p.T("tui.players.ban"))
+		})},
+		{name: "players, adding", text: true, first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: popup(playersAt("tab", "enter"))},
+		{name: "players, none", nofocus: true, first: "Tab", reach: playersAt()},
 		{name: "players, offline", nofocus: true, first: "1-7", serve: func(s *service) { s.roster = someone() }, reach: func(r *rig) {
 			playersAt()(r)
 			r.s.change(func() { r.s.err = errors.New("down") })
@@ -351,7 +362,7 @@ func where(r *rig) string {
 		all += fmt.Sprintf(" popup %v %d", reflect.TypeOf(p.dialog), p.focus)
 	}
 	s := &m.settings
-	all += fmt.Sprintf(" setting %s %d backup %s %d player %s", s.focus, s.button, m.backups.focus, m.backups.button, m.roster.focus)
+	all += fmt.Sprintf(" setting %s %d backup %s %d player %s %d", s.focus, s.button, m.backups.focus, m.backups.button, m.roster.focus, m.roster.button)
 	if s.edit != nil { // what is written is a value once it is in the draft
 		all += fmt.Sprintf(" writing %s %q", s.edit.key, s.edit.input.Value())
 	}

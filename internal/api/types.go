@@ -210,6 +210,9 @@ const (
 	Pardon          = "pardon"
 )
 
+// MaxReason is the most characters of the reason of a kick or a ban.
+const MaxReason = 100
+
 // PlayerChange is something to do with a player.
 type PlayerChange struct {
 	Name   string `json:"name"`

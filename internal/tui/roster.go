@@ -14,6 +14,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/present"
+	"github.com/Canario0/minecraft-server/internal/roster"
 )
 
 const (
@@ -35,8 +36,13 @@ type playersScreen struct {
 
 	focus  string // the name of who has the focus
 	at     int    // the row that they had
+	button int    // of the buttons, from 1; 0 if the focus is on the list
 	scroll int
 	page   int
+
+	loader  string             // of the server that they are of
+	changes []api.PlayerChange // marked and not applied: at most one of each kind for each person
+	dropped []string           // the names of those taken out as somebody else did them, until the next mark
 }
 
 type rosterMsg struct {
@@ -51,7 +57,7 @@ func (s *playersScreen) open(m *model) tea.Cmd { return s.reload(m) }
 // refresh reads them again while they are seen: when the status says that something was
 // done, and from time to time, as people come and go.
 func (s *playersScreen) refresh(m *model) tea.Cmd {
-	if m.st.Setup != "" && s.loaded { // they were of a server that is not there any more
+	if s.loaded && (m.st.Setup != "" || m.st.Loader != s.loader) { // they were of a server that is not there any more
 		*s = playersScreen{service: s.service, gen: s.gen + 1}
 	}
 	if m.screen != playersTab || s.asking || markOf(m.st) == s.seen && m.now().Sub(s.asked) < m.t.players {
@@ -76,13 +82,23 @@ func (s *playersScreen) update(m *model, msg rosterMsg) {
 	}
 	s.asking, s.err = false, msg.err
 	if msg.err == nil {
-		s.list, s.loaded = msg.list, true
+		s.list, s.loaded, s.loader = msg.list, true, m.st.Loader
+		s.keepInStep()
 		s.index(s.rows(m))
 	}
 }
 
-// rows are the people as they are shown.
-func (s *playersScreen) rows(m *model) []present.PlayerRow { return present.PlayerRows(m.p, s.list) }
+// rows are the people as they are shown. Who is not in the list has a row, the last ones,
+// while something is marked for them.
+func (s *playersScreen) rows(m *model) []present.PlayerRow {
+	rows := present.PlayerRows(m.p, s.list)
+	for _, c := range s.changes {
+		if !slices.ContainsFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(p.Name, c.Name) }) {
+			rows = append(rows, present.PlayerRow{Player: api.Player{Name: c.Name}, Cells: [4]string{c.Name}})
+		}
+	}
+	return rows
+}
 
 // index is where the person with the focus is, wherever their row goes. If they are not
 // there any more, the focus goes to who takes their place, or to the last one.
@@ -99,14 +115,61 @@ func (s *playersScreen) index(rows []present.PlayerRow) int {
 	return i
 }
 
-func (s *playersScreen) do(m *model, a action) tea.Cmd {
-	if a == playersBack {
-		return m.do(goToTabs)
+// buttons are the actions of the tab, in the order of Tab.
+func (s *playersScreen) buttons(m *model) (all []tabButton) {
+	if !m.online() || !s.loaded {
+		return nil
 	}
+	if len(s.changes) > 0 {
+		all = append(all, tabButton{m.p.T("tui.mods.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{s}) }})
+	}
+	return append(all, tabButton{m.p.T("tui.mods.add"), openAddPlayer})
+}
+
+func (s *playersScreen) do(m *model, a action) tea.Cmd {
+	if !m.online() && a != playersBack {
+		return nil
+	}
+	buttons := s.buttons(m)
+	s.button = min(s.button, len(buttons))
+	switch a {
+	case leavePlayerButtons:
+		s.button = 0
+	case playersBack:
+		if s.button == 0 {
+			return m.do(goToTabs)
+		}
+		s.button--
+	case playersZone:
+		s.button = min(len(buttons), s.button+1)
+	case playerLeft:
+		if s.button > 1 {
+			s.button--
+		}
+	case playerRight:
+		if s.button > 0 {
+			s.button = min(len(buttons), s.button+1)
+		}
+	case playerEnter, playerPress:
+		if s.button > 0 {
+			return buttons[s.button-1].press(m)
+		}
+		if a == playerEnter && s.index(s.rows(m)) >= 0 {
+			return m.open(playerMenu{s.focus})
+		}
+	default:
+		s.move(m, a)
+	}
+	return nil
+}
+
+// move takes the focus along the people.
+func (s *playersScreen) move(m *model, a action) {
+	s.button = 0 // ↑↓ never stay on a button
 	rows := s.rows(m)
 	i := s.index(rows)
-	if i < 0 || !m.online() {
-		return nil
+	if i < 0 {
+		return
 	}
 	switch a {
 	case playerUp:
@@ -124,22 +187,43 @@ func (s *playersScreen) do(m *model, a action) tea.Cmd {
 	}
 	i = min(max(i, 0), len(rows)-1)
 	s.focus, s.at = rows[i].Name, i
-	return nil
 }
 
-// pick is a click on a person, who gets the focus.
-func (s *playersScreen) pick(m *model, i int) {
-	if rows := s.rows(m); i >= 0 && i < len(rows) {
-		s.focus, s.at, m.tabbing = rows[i].Name, i, false
+// pick is a click on a person: the focus, and Enter.
+func (s *playersScreen) pick(m *model, i int) tea.Cmd {
+	rows := s.rows(m)
+	if i < 0 || i >= len(rows) {
+		return nil
 	}
+	s.focus, s.at, s.button, m.tabbing = rows[i].Name, i, 0, false
+	return s.do(m, playerEnter)
+}
+
+// clicked is a click on a button: the same as the focus on it and Enter.
+func (s *playersScreen) clicked(m *model, i int) tea.Cmd {
+	m.tabbing, s.button = false, i
+	return s.do(m, playerEnter)
 }
 
 func (s *playersScreen) hints(m *model) []hint {
 	var hints []hint
-	if m.online() && len(s.list.Players) > 0 {
-		hints = append(hints, hint{key: playersKeys.pair(playerUp, playerDown), label: m.p.T("tui.move"), do: playerDown, keep: true})
+	buttons, people := s.buttons(m), m.online() && len(s.rows(m)) > 0
+	switch {
+	case s.button > 0 && s.button <= len(buttons):
+		hints = append(hints, playersKeys.hint(playerEnter, buttons[s.button-1].label).kept())
+	case people:
+		hints = append(hints, playersKeys.hint(playerEnter, m.p.T("tui.popup.open")).kept())
 	}
 	hints = append(hints, m.escapeHint()...)
+	if len(buttons) > 0 && s.button == 0 {
+		hints = append(hints, playersKeys.hint(playersZone, buttons[0].label).kept())
+	}
+	if len(buttons) > 1 && s.button > 0 {
+		hints = append(hints, hint{key: playersKeys.pair(playerLeft, playerRight), label: m.p.T("tui.popup.choose"), do: playerRight, keep: true})
+	}
+	if people {
+		hints = append(hints, hint{key: playersKeys.pair(playerUp, playerDown), label: m.p.T("tui.move"), do: playerDown, keep: true})
+	}
 	return append(hints,
 		hint{key: m.tabSpan(playersKeys), label: m.p.T("tui.tabs"), do: goToTabs},
 		everywhereKeys.hint(toggleMouse, m.mouseLabel()),
@@ -148,7 +232,8 @@ func (s *playersScreen) hints(m *model) []hint {
 	)
 }
 
-// view shows how the whitelist is, what could not be known, and then the people.
+// view shows how the whitelist is, what could not be known, and then the people, over the
+// row of the changes marked and the buttons.
 func (s *playersScreen) view(m *model, w, h int) (title string, b block) {
 	title = m.p.T("cli.players")
 	switch {
@@ -161,6 +246,8 @@ func (s *playersScreen) view(m *model, w, h int) (title string, b block) {
 		b.add(m.look.dim.Render(m.p.T("tui.loading")))
 		return title, b
 	}
+	foot := s.foot(m, w, h)
+	h -= len(foot.rows)
 	top, people := s.above(m, w), s.table(m, w)
 	var notice []string
 	if present.LevelsNotice(s.list) {
@@ -172,7 +259,8 @@ func (s *playersScreen) view(m *model, w, h int) (title string, b block) {
 		notice = nil
 	}
 	if h-len(top.rows) < least {
-		top = s.brief(m, w, h-least)
+		signs := 1 + btoi(s.err != nil) + btoi(len(s.list.Problems) > 0) + btoi(!s.list.OnlineKnown)
+		top = s.brief(m, w, max(h-least, min(signs, h-btoi(least > 0))))
 	}
 	room := max(0, h-len(top.rows)-len(notice))
 	s.page = max(1, room-2)
@@ -186,7 +274,43 @@ func (s *playersScreen) view(m *model, w, h int) (title string, b block) {
 	for _, row := range notice {
 		b.add(m.look.dim.Render(row))
 	}
+	b.place(foot, 0)
 	return title, b
+}
+
+// foot is the row of the changes marked and the buttons, in the rows that they can ever need
+// of the h that there are, so that the list does not move when something is marked. In little
+// room they only have those that they need now.
+func (s *playersScreen) foot(m *model, w, h int) (b block) {
+	const list = 6 // the rows that the list and what is over it need
+	buttons := s.buttons(m)
+	s.button = min(s.button, len(buttons))
+	row := m.tabButtonRow(buttons, s.button, playerButton, w)
+	all := m.tabButtonRow([]tabButton{{label: m.p.T("tui.updates.apply")}, {label: m.p.T("tui.mods.discard")}, {label: m.p.T("tui.mods.add")}}, 0, none, w)
+	room := h - list - 1 - len(all.rows)
+	if room > 0 {
+		b.add(separator)
+	}
+	if room >= 0 || len(s.changes)+len(s.dropped) > 0 {
+		b.add(s.marked(m, w))
+	}
+	empty := len(all.rows) - len(row.rows)
+	b.place(row, 0)
+	for range empty * btoi(room >= 0) {
+		b.add("")
+	}
+	return b
+}
+
+// marked is the row of the changes marked, of those that were done meanwhile, or of how to
+// mark them.
+func (s *playersScreen) marked(m *model, w int) string {
+	dropped := ""
+	if len(s.dropped) > 0 {
+		dropped = m.p.T("tui.players.dropped", strings.Join(s.dropped, ", "))
+	}
+	_, said := s.unapplied(m)
+	return m.markRow(said, dropped, m.p.T("tui.players.nothing_marked"), w)
 }
 
 // above is how the whitelist is, and what could not be read.
@@ -199,8 +323,8 @@ func (s *playersScreen) above(m *model, w int) (b block) {
 	return b
 }
 
-// brief is above in h rows: first a row for each warning, with the files that cannot be read
-// in one, and then what fits of how the whitelist is.
+// brief is above in h rows: first a row for each warning, or more if there is room, with the
+// files that cannot be read in one, and then what fits of how the whitelist is.
 func (s *playersScreen) brief(m *model, w, h int) (b block) {
 	warnings := s.warnings(m)
 	if n := len(s.list.Problems); n > 1 {
@@ -208,10 +332,18 @@ func (s *playersScreen) brief(m *model, w, h int) (b block) {
 		first := btoi(s.err != nil)
 		warnings = slices.Replace(warnings, first, first+n, files)
 	}
-	for _, n := range warnings {
-		b.add(n.mark + " " + fit(n.text, w-2))
-	}
 	rows := wrap(oneLine(m.p.T(present.WhitelistKey(s.list))), w)
+	spare := max(0, h-len(warnings)-len(rows))
+	for _, n := range warnings {
+		said := wrap(n.text, w-2)
+		if len(said) > 1+spare {
+			said = append(said[:spare], fit(strings.Join(said[spare:], " "), w-2))
+		}
+		spare -= len(said) - 1
+		for i, row := range said {
+			b.add([]string{n.mark, " "}[min(i, 1)] + " " + row)
+		}
+	}
 	if left := max(0, h-len(b.rows)); left > 0 && left < len(rows) {
 		rows[left-1] = fit(rows[left-1]+" "+rows[left], w) // it does not fit, so it ends in "…"
 	}
@@ -245,6 +377,7 @@ func (s *playersScreen) table(m *model, w int) (b block) {
 		}
 		return b
 	}
+	s.index(rows)
 	var widths [4]int
 	for i := range rows {
 		cells := &rows[i].Cells
@@ -270,7 +403,7 @@ func (s *playersScreen) table(m *model, w int) (b block) {
 // row adds a person. Where the columns do not fit it only has what there is to say of them,
 // so that less of it is cut.
 func (s *playersScreen) row(m *model, b *block, i int, p present.PlayerRow, widths [4]int, inLine bool, w int) {
-	focused := p.Name == s.focus && !m.tabbing && m.popup == nil
+	focused := p.Name == s.focus && s.button == 0 && !m.tabbing && m.popup == nil
 	lead, name, after := "  ", fit(p.Cells[0], playerName), " "
 	if focused { // without colours the brackets say where the focus is
 		lead = m.look.cyan.Render("▸") + " "
@@ -279,6 +412,7 @@ func (s *playersScreen) row(m *model, b *block, i int, p present.PlayerRow, widt
 		}
 		name = m.look.bold.Render(name)
 	}
+	who := strings.TrimRight(lead+name+after, " ")
 	line := lead + name + after
 	if inLine {
 		line = pad(line, 2+widths[0]+1)
@@ -291,14 +425,179 @@ func (s *playersScreen) row(m *model, b *block, i int, p present.PlayerRow, widt
 			line += " " + text + " "
 		}
 	}
-	line = strings.TrimRight(fit(strings.TrimRight(line, " "), w), " ")
+	marks := ""
+	for _, c := range s.marks(p.Name) {
+		marks += " " + m.look.yellow.Render("["+markWord(m, c)+"]")
+	}
+	if marks == "" || width(line+marks) > w { // first who it is, then what is marked, then the rest
+		line = strings.TrimRight(line, " ")
+		if room := w - width(marks); room > width(who)+2 || width(line) <= room {
+			line = strings.TrimRight(fit(line, room), " ")
+		} else {
+			line = who
+		}
+	}
 	if p.Known && !focused {
 		line = m.look.dim.Render(line)
 	}
+	line = fit(line+marks, w)
 	y := len(b.rows)
 	b.add(line)
 	b.zones = append(b.zones, zone{y: y, text: ansi.Strip(line), do: pickPlayer, button: i})
 	if focused {
 		b.cursor = underline(2, y)
 	}
+}
+
+// The kinds of changes: of each, a person has at most one marked.
+const (
+	kindAccess = 1 + iota
+	kindAdmin
+	kindBan
+)
+
+func kindOf(action string) int {
+	switch action {
+	case api.WhitelistAdd, api.WhitelistRemove:
+		return kindAccess
+	case api.Op, api.Deop:
+		return kindAdmin
+	}
+	return kindBan
+}
+
+// person is what the list says of name: nothing else, if they are not in it.
+func (s *playersScreen) person(name string) api.Player {
+	i := slices.IndexFunc(s.list.Players, func(p api.Player) bool { return strings.EqualFold(p.Name, name) })
+	if i < 0 {
+		return api.Player{Name: name}
+	}
+	return s.list.Players[i]
+}
+
+// marks are the changes marked for name.
+func (s *playersScreen) marks(name string) (all []api.PlayerChange) {
+	for _, c := range s.changes {
+		if strings.EqualFold(c.Name, name) {
+			all = append(all, c)
+		}
+	}
+	return all
+}
+
+// markOfKind is the change of a kind marked for name, or one without an action.
+func (s *playersScreen) markOfKind(name string, kind int) (none api.PlayerChange) {
+	for _, c := range s.marks(name) {
+		if kindOf(c.Action) == kind {
+			return c
+		}
+	}
+	return none
+}
+
+// mark marks c for name, in the place of the one of its kind; or only takes that out, if it
+// is already so. A ban takes the place of all of them.
+func (s *playersScreen) mark(name string, c api.PlayerChange) {
+	p := s.person(name)
+	c.Name, s.focus = p.Name, p.Name // who is not in the list gets a row, and the focus
+	already := s.already(c)
+	s.unmark(p.Name, func(a string) bool { return kindOf(a) == kindOf(c.Action) || c.Action == api.Ban && !already })
+	if already {
+		return
+	}
+	at := len(s.changes)
+	if c.Action == api.Op { // it may give access too: if that is to be taken away, it has to be after
+		if i := slices.IndexFunc(s.changes, func(o api.PlayerChange) bool {
+			return o.Action == api.WhitelistRemove && strings.EqualFold(o.Name, c.Name)
+		}); i >= 0 {
+			at = i
+		}
+	}
+	s.changes = slices.Insert(s.changes, at, c)
+}
+
+// unmark takes out the marks of name whose action is one of those.
+func (s *playersScreen) unmark(name string, those func(action string) bool) {
+	s.dropped = nil
+	s.changes = slices.DeleteFunc(s.changes, func(c api.PlayerChange) bool { return strings.EqualFold(c.Name, name) && those(c.Action) })
+}
+
+// already is whether c would change nothing. Of a file that cannot be read it is not known.
+func (s *playersScreen) already(c api.PlayerChange) bool {
+	p := s.person(c.Name)
+	file, so := roster.BansFile, p.Banned == (c.Action == api.Ban)
+	switch c.Action {
+	case api.WhitelistAdd, api.WhitelistRemove:
+		file, so = roster.WhitelistFile, p.Listed == (c.Action == api.WhitelistAdd)
+	case api.Op:
+		file, so = roster.OpsFile, p.Level == c.Level
+	case api.Deop:
+		file, so = roster.OpsFile, p.Level == 0
+	}
+	return so && !present.Unread(s.list, file)
+}
+
+// keepInStep takes out the changes that somebody else has done, and names each person once.
+func (s *playersScreen) keepInStep() {
+	s.changes = slices.DeleteFunc(s.changes, func(c api.PlayerChange) bool {
+		done := s.already(c)
+		if name := plain(c.Name); done && !slices.Contains(s.dropped, name) {
+			s.dropped = append(s.dropped, name)
+		}
+		return done
+	})
+}
+
+// after is p once what is marked for them is applied.
+func (s *playersScreen) after(p api.Player) api.Player {
+	for _, c := range s.marks(p.Name) {
+		switch c.Action {
+		case api.WhitelistAdd, api.WhitelistRemove:
+			p.Listed = c.Action == api.WhitelistAdd
+		case api.Op:
+			p.Level, p.Listed = c.Level, p.Listed || s.list.Whitelist // as the service does
+		case api.Deop:
+			p.Level = 0
+		case api.Ban, api.Pardon:
+			p.Banned, p.BanReason = c.Action == api.Ban, c.Reason
+		}
+	}
+	return p
+}
+
+func (s *playersScreen) unapplied(m *model) (string, []string) {
+	said := make([]string, len(s.changes))
+	for i, c := range s.changes {
+		said[i] = plain(c.Name) + ": " + saidMark(m, c)
+	}
+	return "tui.players.unapplied", said
+}
+
+func (s *playersScreen) discard() { s.changes, s.dropped, s.button = nil, nil, 0 }
+
+// markWord is a change in the row of its person.
+func markWord(m *model, c api.PlayerChange) string {
+	switch c.Action {
+	case api.WhitelistAdd:
+		return m.p.T("cli.players_listed")
+	case api.WhitelistRemove:
+		return m.p.T("cli.players_not_listed")
+	case api.Op:
+		return levelName(m, c.Level)
+	}
+	return m.p.T("tui.players.mark_" + c.Action)
+}
+
+// saidMark is markWord with the reason, if it has one.
+func saidMark(m *model, c api.PlayerChange) string {
+	if c.Reason != "" {
+		return m.p.T("tui.players.mark_reason", markWord(m, c), plain(c.Reason))
+	}
+	return markWord(m, c)
+}
+
+// levelName is a level from 1 to 4: moderator (1).
+func levelName(m *model, level int) string {
+	n := strconv.Itoa(level)
+	return m.p.T("cli.players_level_"+n) + " (" + n + ")"
 }

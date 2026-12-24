@@ -354,7 +354,7 @@ func (s *modsScreen) buttons(m *model) []tabButton {
 		}})
 	}
 	if len(s.changes) > 0 {
-		all = append(all, tabButton{m.p.T("tui.mods.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{}) }})
+		all = append(all, tabButton{m.p.T("tui.mods.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{s}) }})
 	}
 	if offered := s.blamed(m, false); len(offered) > 0 {
 		all = append(all, tabButton{m.blamedLabel(offered), func(m *model) tea.Cmd { s.turnOff(offered); return nil }})
@@ -571,19 +571,15 @@ func (s *modsScreen) finish(m *model, err error) tea.Cmd {
 	return tea.Batch(say, s.reload(m))
 }
 
-// beforeLeaving does then, after asking whether to leave the changes that are not applied,
-// if there are any: only this panel has them.
-func (s *modsScreen) beforeLeaving(m *model, then func(*model) tea.Cmd) tea.Cmd {
-	if len(s.changes) == 0 {
-		return then(m)
+func (s *modsScreen) unapplied(m *model) (string, []string) {
+	said := make([]string, len(s.changes))
+	for i, c := range s.changes {
+		said[i] = s.said(m, c)
 	}
-	if p := m.popup; p != nil {
-		if _, asking := p.dialog.(unapplied); asking {
-			return nil
-		}
-	}
-	return m.open(unapplied{then})
+	return "tui.mods.unapplied", said
 }
+
+func (s *modsScreen) discard() { s.changes, s.dropped, s.button = nil, nil, 0 }
 
 func (s *modsScreen) hints(m *model) []hint {
 	server, quitting := everywhereKeys.hint(openMenu, m.p.T("tui.server")), alwaysKeys.hint(quit, m.p.T("tui.quit"))
@@ -961,22 +957,10 @@ func (s *modsScreen) facts(m *model) string {
 func (s *modsScreen) marked(m *model, w int) string {
 	dropped := ""
 	if len(s.dropped) > 0 {
-		dropped = m.look.yellow.Render("!") + " " + m.p.T("tui.mods.dropped", strings.Join(s.dropped, ", "))
+		dropped = m.p.T("tui.mods.dropped", strings.Join(s.dropped, ", "))
 	}
-	if len(s.changes) == 0 {
-		if dropped != "" {
-			return fit(dropped, w)
-		}
-		return m.look.dim.Render(fit(m.p.T("tui.mods.nothing_marked"), w))
-	}
-	all := make([]string, len(s.changes))
-	for i, c := range s.changes {
-		all[i] = s.said(m, c)
-	}
-	if dropped != "" { // after the count, so that it is always seen
-		all = append(all, dropped)
-	}
-	return fit(m.look.yellow.Render(m.plural("tui.mods.marked", len(s.changes)))+" "+strings.Join(all, " · "), w)
+	_, said := s.unapplied(m)
+	return m.markRow(said, dropped, m.p.T("tui.mods.nothing_marked"), w)
 }
 
 // idle is when the updates were looked for.
@@ -1153,57 +1137,6 @@ func (d *modCheck) sheet(m *model) sheet {
 	}
 	s.text = append(s.text, para{})
 	return s
-}
-
-// discardAsk asks before the changes marked are thrown away.
-type discardAsk struct{}
-
-func (discardAsk) next(m *model) dialog {
-	if len(m.mods.changes) == 0 {
-		return nil
-	}
-	return discardAsk{}
-}
-
-func (discardAsk) sheet(m *model) sheet {
-	return sheet{id: "discard mods", title: m.p.T("tui.mods.discard_title"), text: m.changeParas(), buttons: []button{
-		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-		{label: m.p.T("tui.button.discard"), loses: true, press: func(m *model) tea.Cmd {
-			m.close()
-			m.mods.changes, m.mods.dropped, m.mods.button = nil, nil, 0
-			return nil
-		}},
-	}}
-}
-
-// changeParas say the changes marked, and that only this panel has them.
-func (m *model) changeParas() []para {
-	text := []para{{text: m.plural("tui.mods.unapplied", len(m.mods.changes))}}
-	for _, c := range m.mods.changes {
-		text = append(text, para{mark: "·", text: m.mods.said(m, c), spare: len(text) > 4})
-	}
-	return append(text, para{})
-}
-
-// unapplied asks before leaving the panel with changes marked and not applied.
-type unapplied struct{ then func(*model) tea.Cmd }
-
-func (u unapplied) next(m *model) dialog {
-	if len(m.mods.changes) == 0 {
-		return nil
-	}
-	return u
-}
-
-func (u unapplied) sheet(m *model) sheet {
-	return sheet{id: "unapplied", title: m.p.T("tui.mods.unapplied_title"), text: m.changeParas(), buttons: []button{
-		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-		{label: m.p.T("tui.mods.leave"), loses: true, press: func(m *model) tea.Cmd {
-			m.close()
-			m.mods.changes = nil
-			return u.then(m)
-		}},
-	}}
 }
 
 // modsAsk is the changes to apply, as they are asked for.

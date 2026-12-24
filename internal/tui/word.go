@@ -20,7 +20,9 @@ import (
 type popupField struct {
 	want  string
 	typed string
-	enter int // the button that Enter presses there, for any text; 0 for a word: it only goes to the first
+	// cleaned is what to say if a paste has what it cannot, if it is not a name.
+	cleaned string
+	enter   int // the button that Enter presses there, for any text; 0 for a word: it only goes to the first
 }
 
 // fieldOf is the field of the open pop-up for want, with what has been typed in it.

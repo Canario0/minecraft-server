@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -342,7 +343,7 @@ func (m *model) pasteInPopup(text string) {
 	p.input.take(tea.PasteMsg{Content: line})
 	p.focus, p.refused = onField, ""
 	if !slices.Equal(strings.Fields(line), strings.Fields(text)) {
-		p.refused = m.p.T("tui.backups.name_cleaned") + "."
+		p.refused = m.p.T(cmp.Or(p.dialog.sheet(m).field.cleaned, "tui.backups.name_cleaned")) + "."
 	}
 }
 
