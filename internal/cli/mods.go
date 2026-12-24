@@ -379,7 +379,7 @@ func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChan
 		}
 		return a.agreed(f.yes, "cli.nothing_changed_mods", key)
 	}
-	return a.untilAgreed(!f.yes, func() error {
+	return a.untilAgreed(!f.yes, api.ErrPlanChanged, func() error {
 		r.ID = api.NewID()
 		_, err := a.perform(ctx, r.ID, "", agree, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 			return c.ApplyMods(ctx, r, on)

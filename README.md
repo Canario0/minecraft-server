@@ -280,6 +280,26 @@ the plan says that it may have what another mod lacks. Only the first 500 jars o
 mods, by name, are read (`mods.MaxJars`): with more, `mcsctl mods`, the plan and the panel say
 that only some of the mods were looked at.
 
+### Players
+
+```bash
+mcsctl players                          # the whitelist, the administrators, the banned and who plays; --json
+mcsctl players whitelist add Ana Luis   # or Ana,Luis; also whitelist remove
+mcsctl players op Ana                   # the level that /op gives; --level 1 to 4 for another
+mcsctl players deop Ana
+mcsctl players kick Ana --reason "afk"
+mcsctl players ban Ana --reason "griefing"
+mcsctl players pardon Ana
+```
+
+Every change is made at once, or is an error that says who it failed for. Only a level other
+than the one that `/op` gives needs a restart of Minecraft: `op` shows it and asks first, the
+players are warned (`--now` does not wait for them) and, if you say no, nothing changes. `ban`
+also asks. `--yes` does not ask, and is needed where there is no terminal to answer in.
+
+With Minecraft stopped the changes go into its files. Somebody whom it does not know yet needs
+it started first, as only Minecraft can look for their account.
+
 ### Change the game version
 
 ```bash
@@ -356,6 +376,7 @@ mcsctl config edit              # config.toml in your editor; --properties for s
 mcsctl backup create            # see Backups; also list, restore, keep, rename and delete
 mcsctl updates                  # see Updates; also check and apply
 mcsctl mods                     # see Mods; also enable, disable, remove and update
+mcsctl players                  # see Players; also whitelist, op, deop, kick, ban and pardon
 mcsctl delete-server            # after a permanent backup; see Delete the server
 mcsctl start
 mcsctl stop                     # warns the players, saves the world and stops
@@ -372,6 +393,10 @@ the service restarts. If it was already stopped, `stop` says so and succeeds.
 the last save is lost. It always asks first, unless you add `--yes`, and at the end says
 whether Minecraft was forced, had already stopped by itself, or that it is not known yet
 (then see `mcsctl status`). Try a normal `stop` first.
+
+Forced during another operation, Minecraft stays stopped all the same: a change to mods stays
+with the new ones, unchecked; after an update or a change of version its backup is put back;
+and a restore finishes.
 
 ### The interface
 

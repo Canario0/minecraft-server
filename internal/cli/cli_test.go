@@ -188,6 +188,13 @@ type fakeBackend struct {
 	asked    []api.ModQuery
 	uploaded []string
 	uploads  map[string]api.ModUpload
+	// Players: the list, the changes that plans were asked for, the plans, and what applying
+	// does besides noting the request.
+	roster          api.PlayerList
+	playersPlanned  [][]api.PlayerChange
+	playersPlan     func([]api.PlayerChange) api.PlayersPlan
+	playersApplying []api.ApplyPlayersRequest
+	applyPlayers    func(api.ApplyPlayersRequest, func(api.Progress)) error
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -231,12 +238,21 @@ func (b *fakeBackend) Command(_ context.Context, _, line string) ([]string, erro
 func (b *fakeBackend) Completion() *complete.Data { return nil }
 func (b *fakeBackend) KnownPlayers() []string     { return nil }
 func (b *fakeBackend) Players() (api.PlayerList, error) {
-	return api.PlayerList{}, b.do("players")
+	return b.roster, b.do("players")
 }
-func (b *fakeBackend) PlayersPlan(context.Context, []api.PlayerChange) (api.PlayersPlan, error) {
-	return api.PlayersPlan{}, b.do("players plan")
+func (b *fakeBackend) PlayersPlan(_ context.Context, changes []api.PlayerChange) (api.PlayersPlan, error) {
+	b.playersPlanned = append(b.playersPlanned, changes)
+	p := api.PlayersPlan{Changes: changes}
+	if b.playersPlan != nil {
+		p = b.playersPlan(changes)
+	}
+	return p, b.do("players plan")
 }
-func (b *fakeBackend) ApplyPlayers(context.Context, string, api.ApplyPlayersRequest, func(api.Progress)) error {
+func (b *fakeBackend) ApplyPlayers(_ context.Context, _ string, r api.ApplyPlayersRequest, on func(api.Progress)) error {
+	b.playersApplying = append(b.playersApplying, r)
+	if b.applyPlayers != nil {
+		return b.applyPlayers(r, on)
+	}
 	return b.do("apply players")
 }
 func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on func(api.Progress)) error {
