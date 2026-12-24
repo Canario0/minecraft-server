@@ -100,7 +100,7 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 	if err := checkPlayerChanges(changes); err != nil {
 		return playersJob{}, err
 	}
-	list, err := d.Players()
+	list, unread, err := d.readPlayers()
 	if err != nil {
 		return playersJob{}, err
 	}
@@ -131,7 +131,7 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		if c.Action == api.WhitelistRemove && !slices.Contains(unlisted, p) {
 			unlisted = append(unlisted, p)
 		}
-		if alreadySo(*p, c) {
+		if !slices.Contains(unread, listOf(c.Action)) && alreadySo(*p, c) { // else applying it says why not
 			if alreadySo(*was.named(c.Name), c) && !slices.Contains(plan.Same, c.Name) {
 				plan.Same = append(plan.Same, c.Name)
 			}
@@ -152,6 +152,19 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		}
 	}
 	return job, nil
+}
+
+// listOf is the file that shows what action does, or "".
+func listOf(action string) string {
+	switch action {
+	case api.WhitelistAdd, api.WhitelistRemove:
+		return roster.WhitelistFile
+	case api.Op, api.Deop:
+		return roster.OpsFile
+	case api.Ban, api.Pardon:
+		return roster.BansFile
+	}
+	return ""
 }
 
 // alreadySo reports whether c would change nothing of p. A kick is always done.
@@ -212,8 +225,10 @@ func (d *daemon) changePlayers(op *operation, user string, job playersJob, emit 
 		}
 		if err != nil {
 			tellLast()
-			for _, m := range failed {
-				emit(api.Progress{Warning: m}) // the error only says who cancelled
+			if len(failed) > 0 { // the error only says who cancelled
+				lost := i18n.Message{Key: "players.not_done", Args: []string{i18n.Embed(failed...)}}
+				d.log.Print(i18n.New("en").M(lost))
+				emit(api.Progress{Warning: lost})
 			}
 			return api.Progress{}, err
 		}
@@ -286,36 +301,74 @@ func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did fun
 	if err != nil {
 		return err
 	}
+	if !sent && c.Level != 0 && level != c.Level { // while they were added to the whitelist
+		return api.ErrNeedsRestart
+	}
 	if sent && (level > job.opLevel || c.Level != 0 && level != c.Level) {
-		gave, instead := strconv.Itoa(level), strconv.Itoa(job.opLevel)
-		if _, err := d.tell(user, "deop "+c.Name, d.isNoOp(c.Name)); err != nil {
-			return api.Fail(http.StatusConflict, "players.level_stays", gave, instead, i18n.Embed(api.Messages(err)...))
-		}
-		return api.Fail(http.StatusConflict, "players.other_level", gave, instead)
+		return d.takeBack(user, c.Name, level, job.opLevel)
 	}
 	did("players.did_"+api.Op, c.Name, strconv.Itoa(level))
 	return nil
 }
 
+// takeBack undoes an /op that gave another level than instead, and is the error that says so.
+func (d *daemon) takeBack(user, name string, gave, instead int) error {
+	levels := []string{strconv.Itoa(gave), strconv.Itoa(instead)}
+	answer, err := d.send(user, "deop "+name)
+	if err == nil {
+		err = d.await(answer, d.isNoOp(name))
+	}
+	if err != nil {
+		return api.Fail(http.StatusConflict, "players.level_stays", append(levels, i18n.Embed(api.Messages(err)...))...)
+	}
+	return api.Fail(http.StatusConflict, "players.other_level", levels...)
+}
+
 // undoLateOp is for an /op that was not seen, because of err: Minecraft may still do it, and
-// it does what it is told in order.
+// it does what it is told in order. If the service stops, it has to be done before Minecraft
+// is told to stop, or it may end between the two.
 func (d *daemon) undoLateOp(user, name string, err error) error {
-	_, unsent := d.say(user, "deop "+name)
-	if now := d.sup.Snapshot(); unsent != nil || now.Phase != supervisor.Running || now.Closing {
+	output, leave := d.sup.Subscribe()
+	defer leave()
+	_, unsent := d.send(user, "deop "+name)
+	now := d.sup.Snapshot()
+	if unsent != nil || now.Closing || d.ops.base.Err() != nil && !d.sawDeop(output, name) {
 		return api.Fail(http.StatusBadGateway, "players.may_be_op", i18n.Embed(api.Messages(err)...))
 	}
 	return err
 }
 
+// sawDeop waits until Minecraft has answered and name is no administrator, for less than
+// shutdown waits.
+func (d *daemon) sawDeop(output <-chan string, name string) bool {
+	end := time.After(grace - time.Second)
+	answered := false
+	for {
+		var silence <-chan time.Time
+		if answered {
+			silence = time.After(d.o.quiet)
+		}
+		select {
+		case line := <-output:
+			if _, other := unrelated(line); !other {
+				answered = true
+			}
+		case <-silence:
+			if gone, _ := d.isNoOp(name)(); gone {
+				return true
+			}
+		case <-end:
+			return false
+		}
+	}
+}
+
 // kick is seen in who plays, as it leaves nothing in the files. line is the command for name.
 func (d *daemon) kick(user, name, line string) error {
-	online := func() (yes, known bool) {
-		ctx, cancel := context.WithTimeout(d.ops.base, cmp.Or(d.o.playersLimit, playersLimit))
-		defer cancel()
-		names := d.list(ctx, runOf(d.sup.Snapshot()))
-		return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), names != nil
+	was, err := d.isOnline(name)
+	if err != nil {
+		return err
 	}
-	was, _ := online()
 	answer, err := d.say(user, line)
 	if err != nil {
 		return err
@@ -324,9 +377,35 @@ func (d *daemon) kick(user, name, line string) error {
 		return notSeen(answer)
 	}
 	return d.await(answer, func() (bool, error) {
-		is, known := online()
+		is, known := d.onlineNow(name)
 		return known && !is, nil
 	})
+}
+
+// isOnline reports whether name is playing, once it can be known, for a limited time.
+func (d *daemon) isOnline(name string) (bool, error) {
+	for end := time.Now().Add(d.rosterWait()); ; time.Sleep(10 * d.o.poll) { // each try is in Minecraft's log
+		is, known := d.onlineNow(name)
+		switch {
+		case known:
+			return is, nil
+		case d.sup.Snapshot().Phase != supervisor.Running:
+			return false, supervisor.ErrNotRunning
+		case time.Now().After(end) || d.ops.base.Err() != nil:
+			return false, api.Fail(http.StatusConflict, "players.online_unknown")
+		}
+	}
+}
+
+func (d *daemon) onlineNow(name string) (is, known bool) {
+	run := runOf(d.sup.Snapshot())
+	if run == (javaRun{}) {
+		return false, false
+	}
+	ctx, cancel := context.WithTimeout(d.ops.base, cmp.Or(d.o.playersLimit, playersLimit))
+	defer cancel()
+	names := d.list(ctx, run)
+	return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), names != nil
 }
 
 // tell sends line unless done already, and waits until it is. sent is whether Minecraft may
@@ -342,9 +421,18 @@ func (d *daemon) tell(user, line string, done func() (bool, error)) (sent bool, 
 	return true, d.await(answer, done)
 }
 
-// say sends line for user, who is in the history as with any other command, and returns
-// what Minecraft answered. Cancelling does not reach it: what it did has to be looked at.
+// say is send to a Minecraft that runs: one that is starting would do it later, once it has
+// been said that it failed.
 func (d *daemon) say(user, line string) ([]string, error) {
+	if d.sup.Snapshot().Phase != supervisor.Running {
+		return nil, supervisor.ErrNotRunning
+	}
+	return d.send(user, line)
+}
+
+// send sends line for user, who is in the history as with any other command, and returns
+// what Minecraft answered. Cancelling does not reach it: what it did has to be looked at.
+func (d *daemon) send(user, line string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), d.rosterWait())
 	defer cancel()
 	if err := d.useConsole(ctx, false); err != nil {

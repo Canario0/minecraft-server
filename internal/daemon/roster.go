@@ -24,9 +24,15 @@ const (
 
 // Players reads Minecraft's own files each time.
 func (d *daemon) Players() (api.PlayerList, error) {
+	list, _, err := d.readPlayers()
+	return list, err
+}
+
+// readPlayers is Players, with the names of the files that could not be read.
+func (d *daemon) readPlayers() (list api.PlayerList, unread []string, err error) {
 	_, l, err := d.installed()
 	if err != nil {
-		return api.PlayerList{}, err
+		return api.PlayerList{}, nil, err
 	}
 	inUse, err := d.propertiesInUse()
 	out := api.PlayerList{
@@ -47,6 +53,7 @@ func (d *daemon) Players() (api.PlayerList, error) {
 	}
 	unreadable := func(file string, err error) {
 		if err != nil {
+			unread = append(unread, file)
 			out.Problems = append(out.Problems, unreadableList(filepath.Join(dir, file), err))
 		}
 	}
@@ -78,7 +85,7 @@ func (d *daemon) Players() (api.PlayerList, error) {
 		}
 	}
 	out.Players = found.sorted()
-	return out, nil
+	return out, unread, nil
 }
 
 // propertiesInUse returns what gives the value of a setting of server.properties: the

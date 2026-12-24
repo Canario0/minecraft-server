@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -462,8 +463,11 @@ func TestLateOpIsTakenBackWhenCancelled(t *testing.T) {
 	wantKey(t, <-done, keyCancelled)
 	release()
 	m.wantNoLateOp()
-	if len(warned) != 1 || warned[0].Warning.Key != "players.failed" {
+	if len(warned) != 1 || warned[0].Warning.Key != "players.not_done" {
 		t.Errorf("the failure is not said: %+v", warned)
+	}
+	if !strings.Contains(m.logged(), "Ana: the change has not been seen") {
+		t.Errorf("the failure is not in the log:\n%s", m.logged())
 	}
 	if got := r.commanded(); !slices.Equal(got, []string{"op Ana", "deop Ana"}) {
 		t.Errorf("sent %q", got)
@@ -472,7 +476,7 @@ func TestLateOpIsTakenBackWhenCancelled(t *testing.T) {
 
 func TestLateOpIsTakenBackWhenTheServiceStops(t *testing.T) {
 	t.Parallel()
-	m, r := lateOp(t, time.Hour, "slow-stop") // it ends what it is doing, as the game does
+	m, r := lateOp(t, time.Hour, "normal") // a SIGTERM ends it at once
 	release := r.holdMinecraft(m)
 	go r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op})
 	eventually(t, "the /op", func() bool { return len(r.commanded()) == 1 })
@@ -499,5 +503,185 @@ func TestLateOpThatCannotBeTakenBack(t *testing.T) {
 	must(t, r.Kill(t.Context(), api.KillOptions{Started: r.status().Started}))
 	if why := wantFailed(t, <-done, "Ana"); why[0].Key != "players.may_be_op" {
 		t.Errorf("why %+v", why)
+	}
+}
+
+func TestUnreadableListIsNeverAlreadySo(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	for action, file := range map[string]string{api.Deop: roster.OpsFile, api.Pardon: roster.BansFile, api.WhitelistRemove: roster.WhitelistFile} {
+		m.writeList(file, `[{"name":`)
+		change := api.PlayerChange{Name: "Ana", Action: action}
+		if plan := r.playersPlan(change); plan.Same != nil || !slices.Equal(plan.Changes, []api.PlayerChange{change}) {
+			t.Errorf("%s: plan %+v", action, plan)
+		}
+		ps, err := r.changePlayers(change)
+		if len(ps) != 0 || err == nil {
+			t.Errorf("%s: %q, %v", action, did(ps), err)
+			continue
+		}
+		if why := wantFailed(t, err, "Ana"); why[0].Key != "players.unreadable" {
+			t.Errorf("%s: why %+v", action, why)
+		}
+	}
+	if sent := r.commanded(); sent != nil {
+		t.Errorf("sent %q", sent)
+	}
+}
+
+// crashInto kills Minecraft while it does line, and waits until another one is starting.
+func (r *running) crashInto(m *machine, line string) {
+	r.t.Helper()
+	eventually(r.t, line, func() bool { return slices.Contains(r.commanded(), line) })
+	m.fake("slow", "4s")
+	pid := r.d.sup.Snapshot().PID
+	kill(r.t, pid, syscall.SIGKILL)
+	eventually(r.t, "another Minecraft starting", func() bool {
+		now := r.d.sup.Snapshot()
+		return now.Phase == supervisor.Starting && now.PID != 0 && now.PID != pid
+	})
+	must(r.t, os.Remove(filepath.Join(m.p.ServerDir, "late.txt")))
+}
+
+func TestCrashBetweenTwoChanges(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.rosterWait, m.o.maxReply, m.o.restartDelay = 2*time.Second, 50*time.Millisecond, time.Millisecond
+	m.install()
+	r := m.boot()
+	r.until("running")
+	r.holdMinecraft(m)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Ban}, api.PlayerChange{Name: "Luis", Action: api.Ban})
+		done <- err
+	}()
+	r.crashInto(m, "ban Ana")
+	if why := wantFailed(t, <-done, "Ana", "Luis"); why[1].Key != "supervisor.not_running" {
+		t.Errorf("why %+v", why)
+	}
+	if sent := r.commanded(); !slices.Equal(sent, []string{"ban Ana"}) {
+		t.Errorf("sent %q", sent)
+	}
+	r.until("running")
+	_, err := r.Command(t.Context(), "log done") // after anything sent before
+	must(t, err)
+	if r.player("Luis").Banned {
+		t.Error("a change that failed was done later")
+	}
+}
+
+func TestLateOpIsTakenBackAfterACrash(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.rosterWait, m.o.maxReply, m.o.restartDelay = 2*time.Second, 50*time.Millisecond, time.Millisecond
+	m.install()
+	m.replaceProperty("white-list=true", "white-list=false")
+	r := m.boot()
+	r.until("running")
+	r.holdMinecraft(m)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op})
+		done <- err
+	}()
+	r.crashInto(m, "op Ana")
+	if why := wantFailed(t, <-done, "Ana"); why[0].Key == "players.may_be_op" {
+		t.Errorf("why %+v", why)
+	}
+	if sent := r.commanded(); !slices.Equal(sent, []string{"op Ana", "deop Ana"}) {
+		t.Errorf("sent %q", sent)
+	}
+}
+
+func TestLateOpWithoutAnAnswerWhenTheServiceStops(t *testing.T) {
+	t.Parallel()
+	m, r := lateOp(t, time.Hour, "normal")
+	r.holdMinecraft(m)
+	go r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op})
+	eventually(t, "the /op", func() bool { return len(r.commanded()) == 1 })
+	r.shutdown()
+	if log := m.logged(); !strings.Contains(log, "may still make them") {
+		t.Errorf("it does not say that the /deop was not answered:\n%s", log)
+	}
+}
+
+func TestKickKnowsWhoPlaysFirst(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.o.playersLimit = 200 * time.Millisecond
+	g := newGame(t, m, "Ana", "Luis")
+	r := m.boot()
+	r.until("running")
+	late := filepath.Join(m.p.ServerDir, "late.txt")
+	must(t, os.WriteFile(late, nil, 0o644))
+	time.AfterFunc(700*time.Millisecond, func() { os.Remove(late) })
+	ps, err := r.changePlayers(api.PlayerChange{Name: "ana", Action: api.Kick})
+	if err != nil || len(ps) != 1 || ps[0].Step.Key != "players.did_kick" {
+		t.Errorf("when it is known a little later: %q, %v", did(ps), err)
+	}
+
+	sent := len(r.commanded())
+	r.shutdown()
+	m.o.rosterWait = 300 * time.Millisecond
+	g.have("Luis, the Great") // the names cannot be told apart
+	r = m.boot()
+	r.until("running")
+	_, err = r.changePlayers(api.PlayerChange{Name: "Luis", Action: api.Kick})
+	if why := wantFailed(t, err, "Luis"); why[0].Key != "players.online_unknown" {
+		t.Errorf("why %+v", why)
+	}
+	if got := r.commanded(); len(got) != sent {
+		t.Errorf("sent %q", got)
+	}
+}
+
+func TestExcessLevelIsTakenBackFirst(t *testing.T) {
+	t.Parallel()
+	for mode, want := range map[string]string{"normal": "players.other_level", "silent-admin": "players.level_stays"} {
+		m := newMachine(t)
+		m.o.rosterWait, m.o.maxReply = 300*time.Millisecond, 300*time.Millisecond
+		m.install()
+		m.fake(mode, "0s")
+		m.writeList(roster.OpsFile, `[{"uuid":"1","name":"Ana","level":4}]`)
+		r := m.boot()
+		r.until("running")
+		if mode == "normal" {
+			m.writeList(roster.OpsFile, `[{"name":`) // Minecraft is halfway through it
+		}
+		wantKey(t, r.d.takeBack(me(t), "Ana", 4, 1), want)
+		if sent := r.commanded(); !slices.Equal(sent, []string{"deop Ana"}) {
+			t.Errorf("%s: sent %q", mode, sent)
+		}
+	}
+}
+
+func TestLevelGivenMeanwhile(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	r := m.boot()
+	r.until("running")
+	release := r.holdMinecraft(m)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Op, Level: 2})
+		done <- err
+	}()
+	eventually(t, "whitelist add", func() bool { return len(r.commanded()) == 1 })
+	m.writeList(roster.OpsFile, `[{"uuid":"1","name":"Ana","level":4}]`)
+	release()
+	err := <-done
+	if err == nil {
+		t.Fatal("another level is said to be done")
+	}
+	if why := wantFailed(t, err, "Ana"); why[0].Key != "players.needs_restart" {
+		t.Errorf("why %+v", why)
+	}
+	if sent := r.commanded(); !slices.Equal(sent, []string{"whitelist add Ana"}) {
+		t.Errorf("sent %q", sent)
 	}
 }
