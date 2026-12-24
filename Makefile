@@ -3,7 +3,7 @@ GO_IMAGE := golang:1.27
 GORELEASER := github.com/goreleaser/goreleaser/v2@v2.20.6
 DEBIAN_IMAGE := debian:13
 
-.PHONY: build vet test fuzz test-linux e2e e2e-package slowest deb deb-check release
+.PHONY: build vet test fuzz test-linux e2e e2e-package slowest deb deb-check release screenshots
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o mcsctl ./cmd/mcsctl
@@ -75,3 +75,7 @@ deb-check:
 		go build -trimpath -o dist/check/mcsctl ./cmd/mcsctl
 	docker run --rm --name mcsctl-deb-check-$$$$ -v "$(CURDIR)":/src:ro -w /src -e MCSCTL_REAL=/src/dist/check/mcsctl \
 		$(DEBIAN_IMAGE) sh packaging/scripts_test.sh
+
+# The pictures of the interface that the README and the docs show, in docs/images.
+screenshots:
+	go test -tags screenshots -count=1 -run '^TestScreenshots$$' ./internal/tui
