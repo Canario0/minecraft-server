@@ -712,6 +712,7 @@ var en = map[string]string{
 	"tui.players.none":              "nobody connected",
 	"tui.players.one":               "1 player",
 	"tui.players.many":              "%s players",
+	"tui.players.unread":            "%s files cannot be read: somebody may be missing",
 	"tui.leaves.none":               "Nobody is connected",
 	"tui.leaves.one":                "1 player will be disconnected",
 	"tui.leaves.many":               "%s players will be disconnected",

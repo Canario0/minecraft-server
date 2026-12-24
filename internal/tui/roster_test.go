@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -22,15 +23,21 @@ import (
 // withRoster changes what the service has of the players.
 func (s *service) withRoster(change func(l *api.PlayerList)) { s.change(func() { change(&s.roster) }) }
 
+// Players answers what there was when it was asked, however long it is held.
 func (s *service) Players(ctx context.Context) (api.PlayerList, error) {
-	if err := s.do(ctx, "roster"); err != nil {
-		return api.PlayerList{}, err
-	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	l := s.roster
+	s.calls = append(s.calls, "roster")
+	l, wait, err := s.roster, s.waits["roster"], cmp.Or(s.err, s.fails["roster"])
 	l.Players = slices.Clone(l.Players)
-	return l, nil
+	s.mu.Unlock()
+	if wait != nil {
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return api.PlayerList{}, ctx.Err()
+		}
+	}
+	return l, err
 }
 
 func (s *service) PlayersPlan(ctx context.Context, changes []api.PlayerChange) (api.PlayersPlan, error) {
@@ -237,6 +244,106 @@ func TestPlayersCannotBeRead(t *testing.T) {
 	}
 }
 
+// In little room nothing of what is not known goes without a sign, and the list only takes
+// the rows that it needs.
+func TestWhatIsNotKnownInLittleRoom(t *testing.T) {
+	t.Parallel()
+	crowd := make([]api.Player, 60)
+	for i := range crowd {
+		crowd[i] = api.Player{Name: fmt.Sprintf("player%02d", i), Listed: true}
+	}
+	files := []string{"whitelist.json", "ops.json", "banned-players.json"}
+	for lang, want := range map[string]struct{ whitelist, one, many, online, none string }{
+		"en": {"Whitelist on", "! Cannot read", "! 3 files cannot be read", "! It cannot be known", "Nobody"},
+		"es": {"Whitelist puesta", "! No se puede leer", "! 3 ficheros ilegibles", "! No se puede saber", "No hay nadie"},
+	} {
+		for _, size := range [][2]int{{30, 20}, {40, 10}} {
+			for _, problems := range []int{1, 3} {
+				for _, people := range []int{0, 1, 60} {
+					l := api.PlayerList{Whitelist: true, Enforced: true, Players: crowd[:people]}
+					for _, f := range files[:problems] {
+						l.Problems = append(l.Problems, msg("players.unreadable", "/var/lib/mcsctl/minecraft/"+f, "permission denied"))
+					}
+					where := fmt.Sprintf("%s %v, %d problems, %d people", lang, size, problems, people)
+					r := inPlayers(t, rosterService(l), lang, size[0], size[1])
+					r.fits(size[0], size[1])
+					problem := map[int]string{1: want.one, 3: want.many}[problems]
+					for _, sign := range []string{problem, want.online, want.whitelist} {
+						if !r.says(sign) {
+							t.Errorf("%s: no %q\n%s", where, sign, r.text())
+						}
+					}
+					if people > 0 && !r.says("▸ player00") || r.says(want.none) {
+						t.Errorf("%s: the people are not as they are\n%s", where, r.text())
+					}
+				}
+			}
+		}
+	}
+
+	l := api.PlayerList{Whitelist: true, Enforced: true, OnlineKnown: true, Players: crowd[:1],
+		Problems: []i18n.Message{msg("players.unreadable", "/srv/ops.json", "permission denied")}}
+	r := inPlayers(t, rosterService(l), "es", 40, 10)
+	r.hasInside(
+		"! No se puede leer /srv/ops.json, a…",
+		"Whitelist puesta y obligatoria: solo",
+		"entra quien está en ella o es",
+		"administrador. Al cambiarla,",
+		"Minecraft expulsa a quien esté juga…",
+		"▸ player00  whitelist")
+	l.Players = crowd // what is cut of the whitelist has its sign too
+	r = inPlayers(t, rosterService(l), "es", 40, 10)
+	r.hasInside(
+		"! No se puede leer /srv/ops.json, a…",
+		"Whitelist puesta y obligatoria: solo",
+		"entra quien está en ella o es admin…",
+		"▸ player00  whitelist",
+		"  player01  whitelist",
+		"↓ hay más abajo")
+}
+
+// An answer that comes after a later question, or after the server is deleted, is of nothing
+// that is shown.
+func TestLateAnswersOfThePlayers(t *testing.T) {
+	t.Parallel()
+	s := rosterService(someone())
+	r := inPlayers(t, s, "en", 80, 24)
+	// late opens the tab with its answer held, and lets it go after then.
+	late := func(then func()) {
+		t.Helper()
+		held, n := make(chan struct{}), s.called("roster")
+		s.change(func() { s.waits["roster"] = held })
+		r.done(func() {
+			r.keys("1", "3")
+			r.until("it is asked", func() bool { return s.called("roster") > n })
+			s.change(func() { delete(s.waits, "roster") })
+			then()
+			close(held)
+		})
+	}
+	late(func() {
+		s.withRoster(func(l *api.PlayerList) { l.Players = []api.Player{{Name: "Eva", Online: true}} })
+		r.keys("1", "3")
+		r.shows("Eva")
+	})
+	if !r.says("Eva") || r.says("Ana") {
+		t.Errorf("the first answer took the place of the second\n%s", r.text())
+	}
+	late(func() {
+		held := r.m.roster.gen
+		s.change(func() { s.st.Setup, s.fails["roster"] = api.SetupNew, fmt.Errorf("no server") })
+		r.shows("✗ No server")
+		r.hides("Eva")
+		for r.m.roster.gen < held { // if the questions were counted anew, up to the one held
+			r.keys("1", "3")
+			r.until("it is answered", func() bool { return !r.m.roster.asking })
+		}
+	})
+	if !r.says("✗ No server") || r.says("Eva") {
+		t.Errorf("the players of a server that was deleted are shown\n%s", r.text())
+	}
+}
+
 func TestLevelsNotice(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string]string{
@@ -283,7 +390,10 @@ func TestFocusFollowsThePerson(t *testing.T) {
 	r.keys("up")
 	r.shows("▸ Iris")
 	read(func(l *api.PlayerList) { l.Players = slices.Delete(l.Players, 1, 2) }) // Iris is not there any more
-	r.shows("▸ Eva")
+	r.shows("▸ luis")                                                            // who takes the place
+	r.keys("end")
+	read(func(l *api.PlayerList) { l.Players = l.Players[:2] })
+	r.shows("▸ luis") // the last
 	read(func(l *api.PlayerList) { l.Players = nil })
 	r.keys("down", "end")
 	r.shows("Nobody is in any list")
@@ -306,7 +416,10 @@ func TestFocusFollowsThePerson(t *testing.T) {
 	}
 	r.keys("pgup")
 	r.shows("▸ player01")
-	r.keys("shift+tab")
+	r.keys("end") // scrolled, a click is on who is seen there
+	r.click("player50")
+	r.shows("▸ player50")
+	r.keys("home", "down", "shift+tab")
 	if !r.m.tabbing || r.m.chosen != playersTab {
 		t.Error("Shift+Tab does not go to the tabs")
 	}

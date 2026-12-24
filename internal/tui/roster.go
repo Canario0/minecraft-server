@@ -5,6 +5,7 @@ package tui
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +34,7 @@ type playersScreen struct {
 	seen   string // what the status said of the server when they were asked for: see markOf
 
 	focus  string // the name of who has the focus
+	at     int    // the row that they had
 	scroll int
 	page   int
 }
@@ -83,14 +85,17 @@ func (s *playersScreen) update(m *model, msg rosterMsg) {
 func (s *playersScreen) rows(m *model) []present.PlayerRow { return present.PlayerRows(m.p, s.list) }
 
 // index is where the person with the focus is, wherever their row goes. If they are not
-// there any more, the focus goes to the first one.
+// there any more, the focus goes to who takes their place, or to the last one.
 func (s *playersScreen) index(rows []present.PlayerRow) int {
 	if len(rows) == 0 {
-		s.focus = ""
+		s.focus, s.at = "", 0
 		return -1
 	}
-	i := max(0, slices.IndexFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(p.Name, s.focus) }))
-	s.focus = rows[i].Name
+	i := slices.IndexFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(p.Name, s.focus) })
+	if i < 0 {
+		i = min(s.at, len(rows)-1)
+	}
+	s.focus, s.at = rows[i].Name, i
 	return i
 }
 
@@ -117,14 +122,15 @@ func (s *playersScreen) do(m *model, a action) tea.Cmd {
 	case playerEnd:
 		i = len(rows) - 1
 	}
-	s.focus = rows[min(max(i, 0), len(rows)-1)].Name
+	i = min(max(i, 0), len(rows)-1)
+	s.focus, s.at = rows[i].Name, i
 	return nil
 }
 
 // pick is a click on a person, who gets the focus.
 func (s *playersScreen) pick(m *model, i int) {
 	if rows := s.rows(m); i >= 0 && i < len(rows) {
-		s.focus, m.tabbing = rows[i].Name, false
+		s.focus, s.at, m.tabbing = rows[i].Name, i, false
 	}
 }
 
@@ -155,26 +161,24 @@ func (s *playersScreen) view(m *model, w, h int) (title string, b block) {
 		b.add(m.look.dim.Render(m.p.T("tui.loading")))
 		return title, b
 	}
-	top, notice := s.above(m, w, false), []string(nil)
+	top, people := s.above(m, w), s.table(m, w)
+	var notice []string
 	if present.LevelsNotice(s.list) {
 		notice = wrap(oneLine(m.p.T("cli.players_notice")), w)
 	}
-	// The people matter more than what is around them.
-	list := func() int { return h - len(top.rows) - len(notice) }
-	if list() < 3 {
+	// Some of the people matter more than what is around them, and only take what they need.
+	least := min(3, len(people.rows))
+	if h-len(top.rows)-len(notice) < least {
 		notice = nil
 	}
-	if list() < 3 {
-		top = s.above(m, w, true)
+	if h-len(top.rows) < least {
+		top = s.brief(m, w, h-least)
 	}
-	if list() < 3 {
-		top.crop(max(0, h-3))
-	}
-	room := max(0, list())
+	room := max(0, h-len(top.rows)-len(notice))
 	s.page = max(1, room-2)
 	b.place(top, 0)
 	if room > 0 {
-		b.place(m.scroll(s.table(m, w), room, &s.scroll, true), 0)
+		b.place(m.scroll(people, room, &s.scroll, true), 0)
 	}
 	for len(b.rows) < h-len(notice) { // it goes at the foot of the box
 		b.add("")
@@ -185,24 +189,51 @@ func (s *playersScreen) view(m *model, w, h int) (title string, b block) {
 	return title, b
 }
 
-// above is how the whitelist is, and what could not be read. brief is for little room.
-func (s *playersScreen) above(m *model, w int, brief bool) (b block) {
-	whitelist := m.p.T(present.WhitelistKey(s.list))
-	if brief {
-		whitelist, _, _ = strings.Cut(whitelist, "\n")
-	}
-	whitelist = oneLine(whitelist)
+// above is how the whitelist is, and what could not be read.
+func (s *playersScreen) above(m *model, w int) (b block) {
+	whitelist := oneLine(m.p.T(present.WhitelistKey(s.list)))
 	b.write(passage{id: whitelist, text: whitelist}, paragraph(whitelist, w), "", unstyled)
-	if s.err != nil { // the last time they were read
-		m.marked(&b, m.look.red.Render("✗"), sentence(m.explain(s.err)), w)
-	}
-	for _, p := range s.list.Problems {
-		m.marked(&b, m.look.yellow.Render("!"), sentence(bounded(m.p.M(p))), w)
-	}
-	if !s.list.OnlineKnown {
-		m.marked(&b, m.look.yellow.Render("!"), m.p.T("cli.players_online_unknown"), w)
+	for _, n := range s.warnings(m) {
+		m.marked(&b, n.mark, n.text, w)
 	}
 	return b
+}
+
+// brief is above in h rows: first a row for each warning, with the files that cannot be read
+// in one, and then what fits of how the whitelist is.
+func (s *playersScreen) brief(m *model, w, h int) (b block) {
+	warnings := s.warnings(m)
+	if n := len(s.list.Problems); n > 1 {
+		files := para{mark: m.look.yellow.Render("!"), text: m.p.T("tui.players.unread", strconv.Itoa(n))}
+		first := btoi(s.err != nil)
+		warnings = slices.Replace(warnings, first, first+n, files)
+	}
+	for _, n := range warnings {
+		b.add(n.mark + " " + fit(n.text, w-2))
+	}
+	rows := wrap(oneLine(m.p.T(present.WhitelistKey(s.list))), w)
+	if left := max(0, h-len(b.rows)); left > 0 && left < len(rows) {
+		rows[left-1] = fit(rows[left-1]+" "+rows[left], w) // it does not fit, so it ends in "…"
+	}
+	b.add(rows...)
+	b.crop(h)
+	return b
+}
+
+// warnings are why they could not be read the last time, the files that cannot be, and
+// that it is not known who plays.
+func (s *playersScreen) warnings(m *model) (all []para) {
+	if s.err != nil {
+		all = append(all, para{mark: m.look.red.Render("✗"), text: sentence(m.explain(s.err))})
+	}
+	yellow := m.look.yellow.Render("!")
+	for _, p := range s.list.Problems {
+		all = append(all, para{mark: yellow, text: sentence(bounded(m.p.M(p)))})
+	}
+	if !s.list.OnlineKnown {
+		all = append(all, para{mark: yellow, text: m.p.T("cli.players_online_unknown")})
+	}
+	return all
 }
 
 // table is a row for each person, in columns where they fit.
