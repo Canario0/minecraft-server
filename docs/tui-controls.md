@@ -2,7 +2,7 @@
 
 Every screen has three zones: tabs at the top, content in the middle and, when it needs them, a row of buttons at the bottom. Moving around never changes anything. No key ever does something dangerous by surprise. Keys are written out, and they are the same in every language. Everything works without colour (NO_COLOR) and in a 40x10 window. On a larger terminal a box is at most 90 columns wide, as tall as its content and centred, with the keys at the foot; only the Console takes the whole screen.
 
-The tabs are 1 Summary, 2 Console, 3 Mods, 4 Backups, 5 Updates and 6 Settings. With Vanilla, Mods is not there: then the tabs are 1 Summary, 2 Console, 3 Backups, 4 Updates and 5 Settings. A number key opens the tab in that place.
+The tabs are 1 Summary, 2 Console, 3 Players, 4 Mods, 5 Backups, 6 Updates and 7 Settings. With Vanilla, Mods is not there: then the tabs are 1 Summary, 2 Console, 3 Players, 4 Backups, 5 Updates and 6 Settings. A number key opens the tab in that place.
 
 ## Rules
 
@@ -15,7 +15,7 @@ The tabs are 1 Summary, 2 Console, 3 Mods, 4 Backups, 5 Updates and 6 Settings. 
 - **A focused text field takes what you type** at once, digits too. ↑↓ and Tab still move, Shift+Tab is never written, and Esc first undoes what was written there. Ctrl+A selects all of it: what is typed or pasted then takes its place, Backspace and Delete empty it, and any other key only drops the selection.
 - **Dangerous actions happen only in pop-ups,** with the focus on Cancel, or on the field of a pop-up that asks to type a word. Pop-ups do not wrap, so one key too many never reaches the dangerous button.
 - **A pop-up that asks to type a word begins on its field.** Enter there goes to Cancel and never confirms, and the dangerous button does nothing until the word is typed.
-- **A pop-up that asks for a name begins on its field too,** which takes any text. Enter there presses the button that the bar names, Save or Back up now, and Esc closes the pop-up without saving. If the name is refused or cannot be saved, the pop-up stays with what was written and says why. ←→ move the cursor, and Tab goes to the buttons.
+- **A pop-up that asks for a name begins on its field too,** which takes any text. Enter there presses the button that the bar names, such as Save or Back up now, and Esc closes the pop-up without saving. If the name is refused or cannot be saved, the pop-up stays with what was written and says why. ←→ move the cursor, and Tab goes to the buttons.
 - **A box in a pop-up is above the place where the focus begins:** Shift+Tab, ← or ↑ goes to it, and Space, Enter or a click marks it. Space on a button presses the button, and on a field for a word does nothing.
 - **Pop-ups are modal.** Only their own keys work, and the bar names only those: even Ctrl+C waits until the pop-up is answered.
 - **A pop-up waits a moment before it takes an answer,** as a key or a click may have been for something else: 0.7 s if it came by itself, or has a button that is red, loses something (old backups, a draft) or lets in more people. Any other that the person opened waits only for the double click (0.4 s) or for the key that opened it to be released. A click too soon does not make the wait longer; what is typed or held down does.
@@ -41,6 +41,14 @@ The bar always names Shift+Tab, the way out to the tabs, beside Enter and Ctrl+C
 Only its buttons take the focus: Check now, Apply…, Change version… and, after an update that lacked room, Delete old backups…. ←→ and Tab go along them, Shift+Tab from the first goes to the tabs, and ↑↓ PgUp PgDn scroll what was found.
 Apply… and Change version… only ask, in a pop-up. Changing the version is chosen from a list, a page at a time, and asks to type the version: no key alone changes it.
 
+## Players
+
+The list of people takes the focus, and its buttons under it: Apply… and Discard… while something is marked, Add…, and See why… when the reasons of what failed do not fit over the list. Tab goes from the list to the buttons and along them, and Esc on a button goes back to the list. The rows of the buttons are kept where there is room, so the list does not move when something is marked.
+Enter on a person, or a click on their row, opens what is known of them and what can be marked: add to the whitelist or remove from it, make them an administrator, change their level, take op away, ban or pardon, and undo each mark. Only what makes sense for them is there; with the whitelist off, nothing about it. A person has at most one mark of each kind, access, level and ban, in yellow at the end of their row, and a ban takes the place of the others. No letter marks anything.
+Add… asks for a name, completed with those known. With the whitelist on it marks them to be added; with it off, it opens their actions.
+Nothing changes until Apply…, which shows every change in a pop-up, and who is playing if a level needs a restart. What fails stays marked, with why over the list. What is already so when the list is read again is taken out, and the row of the marks says whose it was. Leaving the panel with marks asks first.
+Kick… is the one that is not marked, as it is for now: it is there only for who is playing, while nothing else is being done. Its pop-up begins on the reason, which can be left empty; Enter there only goes to the button Kick, and another Enter presses it.
+
 ## Mods
 
 The list of mods takes the focus, and its buttons under it: Apply and restart… (Apply and start… while Minecraft is stopped), Discard…, and Disable those named (Disable and the name, for one mod that a failed start blames). They are always in the same rows, with the one row of the changes marked over them, so the list never moves when something is marked. When the list is read again, a mark whose file changed or is gone is taken out, and that row says which.
@@ -55,11 +63,11 @@ Nothing changes, and no plan is asked for, until Apply and restart… (or start�
 | ↑ ↓ | Move inside the content | Past the first or last focus, or nothing to focus: scroll. Console: earlier commands. Pop-up: its box, its field and its buttons |
 | ← → | Change the value under focus | Tab bar, button row, pop-up: choose. Text, also the name in a pop-up: cursor |
 | Space | Toggle a box, choose an option, or press a button | Text: a space. Mods: tick or untick the box of the mod |
-| Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written. Name in a pop-up: save it, or make the backup. Mods: the actions of the mod |
+| Enter | Act: press, edit, toggle, choose and go on | Console: send; with candidates shown, keep the one written. Name in a pop-up: save it, or make the backup. Mods: the actions of the mod. Players: the actions of the person |
 | Tab | Next zone | Console: complete |
 | Shift+Tab | Previous zone, up to the tab bar | |
-| 1…6 | Open a tab | Text and Console: text |
-| Esc | Undo one step | Pop-up: Cancel. Typed-word field: clears the text first, then closes the pop-up. Mods: empties the filter first, then closes it. Onboarding: the step before, from its buttons too |
+| 1…7 | Open a tab | Text and Console: text |
+| Esc | Undo one step | Pop-up: Cancel. Typed-word field: clears the text first, then closes the pop-up. Mods: empties the filter first, then closes it. Players and Mods: from a button, back to the list. Onboarding: the step before, from its buttons too |
 | / | | Mods: filter the list |
 | u | | Mods: mark the update, or take it out. Text: a letter |
 | Delete / Backspace | | Text: delete. Mods: mark the mod to be deleted, or take it out |
@@ -69,10 +77,10 @@ Nothing changes, and no plan is asked for, until Apply and restart… (or start�
 | Ctrl+E | | Settings: edit server.properties |
 | Ctrl+F / Ctrl+L | | Console: filter / level |
 | PgUp PgDn | Move the focus a page | Past the first or last focus, or nothing to focus: scroll. Console: scroll the log |
-| Home End | | Onboarding: the first and the last, as of the versions. Backups: the newest, and the last that is loaded. Mods: the first and the last |
+| Home End | | Onboarding: the first and the last, as of the versions. Backups: the newest, and the last that is loaded. Mods and Players: the first and the last |
 | Ctrl+T | Mouse on/off | |
 | Ctrl+Z | Suspend | |
-| Ctrl+C | Quit (asks first if a draft is unsaved, or changes to mods are not applied) | Pop-up: nothing |
+| Ctrl+C | Quit (asks first if a draft is unsaved, or changes to mods or players are not applied) | Pop-up: nothing |
 
 ---
 

@@ -2,6 +2,39 @@
 
 [English](../players.md) · [Volver al README](../../README.es.md)
 
+Cámbialos en la pestaña Jugadores, o con [comandos](#comandos).
+
+## La pestaña Jugadores
+
+Ábrela con `mcsctl` y la tecla 3. Enseña cómo está la whitelist, quién está jugando, quién está en la
+whitelist, los administradores con su [nivel](#niveles) y los baneados.
+
+1. Elige a alguien y pulsa Enter: se abre lo que puedes hacer con él. **Añadir…** es para quien no está en la lista.
+2. Lo que eliges solo queda marcado, en amarillo. No se hace nada hasta que pulsas **Aplicar…**.
+3. **Aplicar…** enseña todos los cambios, y dice si hay que reiniciar Minecraft. Se hacen cuando confirmas.
+
+Lo que falla sigue marcado, y la pestaña dice por qué: pulsa **Aplicar…** otra vez cuando esté resuelto, o
+**Descartar…**. Las marcas se pierden si sales de la interfaz; pregunta antes.
+
+**Expulsar…** no se marca: desconecta a esa persona en cuanto confirmas. Solo sale para quien está jugando.
+
+## La whitelist
+
+Con ella puesta, solo entran quienes están en ella y los administradores. Con ella quitada, entra cualquiera
+que no esté baneado. Entonces la lista no dice quién está en la whitelist y la pestaña no la cambia, pero
+puedes seguir haciendo administradores y baneando.
+
+Ponla o quítala en la pestaña Ajustes, con **Solo con invitación (whitelist)**, o con
+`mcsctl config set white-list true` (o `false`); se aplica cuando Minecraft vuelve a arrancar. Al ponerla
+así, los administradores también se añaden a la whitelist: al guardar si Minecraft está parado, y en su
+siguiente arranque si está en marcha. Si alguien que está jugando se quedaría fuera, la pestaña dice quién
+antes de guardar.
+
+Para hacerlo al momento, usa `mcsctl cmd "whitelist on"` o `"whitelist off"`. Eso no añade a los
+administradores: pueden entrar, pero Minecraft puede desconectarlos cuando la whitelist cambie.
+
+## Comandos
+
 | Comando | Qué hace |
 |---|---|
 | `mcsctl players` | enseña la whitelist, los administradores, los baneados y quién está jugando; `--json` para programas |
@@ -18,11 +51,11 @@
 Cada cambio se hace al momento. Si falla para alguien, dice para quién, y los demás se hacen. `ban`
 pregunta antes de hacerlo, salvo con `--yes`.
 
-Con la whitelist quitada, entra cualquiera que no esté baneado, y la lista enseña también hasta 50 jugadores
-que el servidor conoce. Ponla o quítala con `mcsctl cmd "whitelist on"` o `"whitelist off"`.
+Con la whitelist quitada, la lista enseña también hasta 50 jugadores que el servidor conoce.
 
 Con ella puesta, `op` también los añade a la whitelist, y `deop` los deja en ella. Un administrador puede
 entrar sin estar en ella, así que para que no entre no basta con `whitelist remove`: usa también `deop`.
+La pestaña hace lo mismo.
 
 ## Niveles
 
