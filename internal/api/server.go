@@ -25,6 +25,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -35,6 +36,7 @@ const (
 	maxHeaders    = 16 << 10
 	headerTimeout = 10 * time.Second
 	bodyTimeout   = 10 * time.Second
+	uploadTimeout = 10 * time.Minute // a jar sent, of at most mods.MaxJarSize
 )
 
 // Backend does what the requests ask for. user is the account of whoever asks,
@@ -82,6 +84,8 @@ type Backend interface {
 	SetupPlan(ctx context.Context, loader, version string, unstable bool) (SetupPlan, error)
 	// SetupVersions has all the versions of which SetupOptions has the newest.
 	SetupVersions(ctx context.Context, loader string, unstable bool) (SetupVersions, error)
+	// SetupMods asks Modrinth for the mods that a setup suggests; Paper has none.
+	SetupMods(ctx context.Context, loader, game string, unstable bool) (SetupMods, error)
 	// These are the functions of package logs: Matching, or Before if q is zero,
 	// FollowUntil and Search. ctx ends if the client leaves or the server shuts
 	// down. Follow only returns nil when there will be no more lines.
@@ -116,9 +120,14 @@ type Backend interface {
 	// ErrPlanChanged, and nothing touched, if r.Changes would not do what r.Plan said.
 	ApplyMods(ctx context.Context, user string, r ApplyModsRequest, on func(Progress)) error
 	// CheckMod asks Modrinth now for a newer version of the jar file of the folder, and saves
-	// it with what the last look for updates found. ModVersions saves nothing.
+	// it with what the last look for updates found.
 	CheckMod(ctx context.Context, user, file string) (ModCheck, error)
-	ModVersions(ctx context.Context, file string) (ModVersions, error)
+	// UploadMod keeps the jar in body, of size bytes or -1 if not known, to be added as name.
+	// It reads at most mods.MaxJarSize of body, and ctx ends if the client leaves.
+	UploadMod(ctx context.Context, user, name string, body io.Reader, size int64) (ModUpload, error)
+	// SearchMods and ModCard ask Modrinth and save nothing.
+	SearchMods(ctx context.Context, q ModQuery) (ModResults, error)
+	ModCard(ctx context.Context, q ModQuery) (ModCard, error)
 	// Updates is what the last look found, without looking again.
 	Updates() (Updates, error)
 	// CheckUpdates looks for updates now and saves what it finds. ctx ends if the client leaves.
@@ -183,7 +192,7 @@ type errorResponse struct {
 // the time of a whole exchange, because some answers take minutes.
 func NewServer(b Backend, logger *log.Logger) *http.Server {
 	closing, shut := context.WithCancel(context.Background())
-	h := &handler{b: b, log: logger, bodyTimeout: bodyTimeout, closing: closing, conns: make(map[net.Conn]http.ConnState)}
+	h := &handler{b: b, log: logger, bodyTimeout: bodyTimeout, uploadTimeout: uploadTimeout, closing: closing, conns: make(map[net.Conn]http.ConnState)}
 	srv := &http.Server{
 		Handler:                      h,
 		ConnState:                    h.connState,
@@ -199,10 +208,11 @@ func NewServer(b Backend, logger *log.Logger) *http.Server {
 }
 
 type handler struct {
-	b           Backend
-	log         *log.Logger
-	bodyTimeout time.Duration
-	closing     context.Context // ends when the server starts to shut down
+	b             Backend
+	log           *log.Logger
+	bodyTimeout   time.Duration
+	uploadTimeout time.Duration
+	closing       context.Context // ends when the server starts to shut down
 
 	mu      sync.Mutex
 	conns   map[net.Conn]http.ConnState // new and active ones
@@ -234,6 +244,7 @@ var routes = map[string]route{
 	"/v1/setup/options":  {"GET": (*handler).setupOptions},
 	"/v1/setup/plan":     {"GET": (*handler).setupPlan},
 	"/v1/setup/versions": {"GET": (*handler).setupVersions},
+	"/v1/setup/mods":     {"GET": (*handler).setupMods},
 	"/v1/settings":       {"GET": (*handler).settings, "POST": (*handler).setSetting},
 	"/v1/settings/batch": {"POST": (*handler).setSettings},
 	"/v1/settings/file":  {"GET": (*handler).settingsFile, "PUT": (*handler).saveSettingsFile},
@@ -248,11 +259,13 @@ var routes = map[string]route{
 	"/v1/backups/restore": {"GET": (*handler).restorePlan, "POST": (*handler).restore},
 	"/v1/server/delete":   {"GET": (*handler).deletePlan, "POST": (*handler).deleteServer},
 
-	"/v1/mods":          {"GET": (*handler).mods},
-	"/v1/mods/plan":     {"POST": (*handler).modsPlan},
-	"/v1/mods/apply":    {"POST": (*handler).applyMods},
-	"/v1/mods/check":    {"POST": (*handler).checkMod},
-	"/v1/mods/versions": {"GET": (*handler).modVersions},
+	"/v1/mods":        {"GET": (*handler).mods},
+	"/v1/mods/plan":   {"POST": (*handler).modsPlan},
+	"/v1/mods/apply":  {"POST": (*handler).applyMods},
+	"/v1/mods/check":  {"POST": (*handler).checkMod},
+	"/v1/mods/search": {"GET": (*handler).searchMods},
+	"/v1/mods/card":   {"GET": (*handler).modCard},
+	uploadPath:        {"POST": (*handler).uploadMod},
 
 	"/v1/updates":       {"GET": (*handler).updates},
 	"/v1/updates/check": {"POST": (*handler).checkUpdates},
@@ -342,9 +355,12 @@ func (h *handler) route(w *response, r *http.Request) error {
 		h.log.Printf("unknown peer: %v", who.err)
 		return Fail(http.StatusForbidden, "api.unknown_peer")
 	}
-	body, err := h.readBody(w, r)
-	if err != nil {
-		return err
+	var body []byte
+	if r.URL.Path != uploadPath { // that one reads its own
+		var err error
+		if body, err = h.readBody(w, r); err != nil {
+			return err
+		}
 	}
 	return serve(h, w, &request{Request: r, user: accountName(who.uid), body: body})
 }
@@ -526,6 +542,11 @@ func (h *handler) setup(w *response, r *request) error {
 	if err != nil {
 		return err
 	}
+	if len(req.Mods) > MaxSetupMods || slices.ContainsFunc(req.Mods, func(p ModPick) bool {
+		return !mods.ValidName(p.Project) || len(p.Version) > mods.MaxNumber
+	}) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "mods")
+	}
 	return progress(w, func(send func(Progress)) error { return h.b.Setup(r.Context(), r.user, req, send) })
 }
 
@@ -681,22 +702,70 @@ func (h *handler) checkMod(w *response, r *request) error {
 	return jsonOf(w, c, err)
 }
 
-func (h *handler) modVersions(w *response, r *request) error {
-	file, err := r.file()
+func (h *handler) searchMods(w *response, r *request) error {
+	v, err := r.query()
 	if err != nil {
 		return err
 	}
-	v, err := h.b.ModVersions(r.Context(), file)
-	return jsonOf(w, v, err)
+	q := ModQuery{Text: v.Get("q"), Loader: v.Get("loader"), Game: v.Get("game")}
+	if o := v.Get("offset"); o != "" {
+		if q.Offset, err = strconv.Atoi(o); err != nil || q.Offset < 0 {
+			return Fail(http.StatusBadRequest, "api.bad_request", "offset")
+		}
+	}
+	found, err := h.b.SearchMods(r.Context(), q)
+	return jsonOf(w, found, err)
 }
 
-// file is the jar that the request names.
-func (r *request) file() (string, error) {
+func (h *handler) modCard(w *response, r *request) error {
 	v, err := r.query()
-	if err == nil && v.Get("file") == "" {
-		err = Fail(http.StatusBadRequest, "api.bad_request", "file")
+	if err != nil {
+		return err
 	}
-	return v.Get("file"), err
+	if v.Get("name") == "" {
+		return Fail(http.StatusBadRequest, "api.bad_request", "name")
+	}
+	card, err := h.b.ModCard(r.Context(), ModQuery{Name: v.Get("name"), Loader: v.Get("loader"), Game: v.Get("game")})
+	return jsonOf(w, card, err)
+}
+
+// uploadPath is the route whose body is a jar, streamed to the backend.
+const uploadPath = "/v1/mods/upload"
+
+func (h *handler) uploadMod(w *response, r *request) error {
+	if r.ContentLength > mods.MaxJarSize {
+		return Fail(http.StatusRequestEntityTooLarge, "api.too_large")
+	}
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	rc := http.NewResponseController(w)
+	rc.SetReadDeadline(time.Now().Add(h.uploadTimeout))
+	body := &jarBody{r: http.MaxBytesReader(w, r.Body, mods.MaxJarSize), read: func() { rc.SetReadDeadline(time.Time{}) }}
+	up, err := h.b.UploadMod(r.Context(), r.user, v.Get("name"), body, r.ContentLength)
+	if body.over {
+		err = Fail(http.StatusRequestEntityTooLarge, "api.too_large")
+	}
+	return jsonOf(w, up, err)
+}
+
+// jarBody is the body of an upload. It notes whether it went over its limit, and calls read
+// once it is read whole: a deadline left would cancel the request.
+type jarBody struct {
+	r    io.Reader
+	read func()
+	over bool
+}
+
+func (b *jarBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		b.over = true
+	} else if err == io.EOF {
+		b.read()
+	}
+	return n, err
 }
 
 func (h *handler) modsPlan(w *response, r *request) error {
@@ -830,6 +899,15 @@ func (h *handler) setupVersions(w *response, r *request) error {
 		return err
 	}
 	o, err := h.b.SetupVersions(r.Context(), v.Get("loader"), v.Get("unstable") == "1")
+	return jsonOf(w, o, err)
+}
+
+func (h *handler) setupMods(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	o, err := h.b.SetupMods(r.Context(), v.Get("loader"), v.Get("version"), v.Get("unstable") == "1")
 	return jsonOf(w, o, err)
 }
 

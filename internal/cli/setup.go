@@ -17,6 +17,7 @@ import (
 func (a *app) setup() *cobra.Command {
 	var r api.SetupRequest
 	var keep int
+	var picks []string
 	cmd := &cobra.Command{
 		Use: "setup --accept-eula", Short: a.text.T("cli.setup"), Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -31,6 +32,9 @@ func (a *app) setup() *cobra.Command {
 			}
 			if cmd.Flags().Changed("backups-keep") {
 				r.BackupsKeep = &keep
+			}
+			for _, p := range picks {
+				r.Mods = append(r.Mods, api.ModPick{Project: p})
 			}
 			if !r.AcceptEULA && !r.Recover {
 				return fail("setup.eula")
@@ -74,5 +78,6 @@ func (a *app) setup() *cobra.Command {
 	f.BoolVar(&r.Unstable, "unstable", false, a.text.T("cli.flag.unstable"))
 	f.BoolVar(&r.Hardcore, "hardcore", false, a.text.T("cli.flag.hardcore"))
 	f.BoolVar(&r.Recover, "recover", false, a.text.T("cli.flag.recover"))
+	f.StringSliceVar(&picks, "mods", nil, a.text.T("cli.flag.mods"))
 	return cmd
 }

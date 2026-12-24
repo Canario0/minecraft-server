@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -38,7 +39,8 @@ func (a *app) status() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), statusTimeout)
 			defer cancel()
-			st, err := api.Dial(a.p.Socket).StatusWithPlayers(ctx)
+			c := api.Dial(a.p.Socket)
+			st, err := c.StatusWithPlayers(ctx)
 			if errors.Is(err, context.DeadlineExceeded) {
 				err = fail("cli.no_answer")
 			}
@@ -51,6 +53,9 @@ func (a *app) status() *cobra.Command {
 				}
 			} else {
 				a.printStatus(st)
+				if names := rootJars(ctx, c, st); len(names) > 0 {
+					a.rootJarsLine(names)
+				}
 			}
 			if code := statusCode(st); code != 0 {
 				return &exitError{code, nil}
@@ -99,6 +104,36 @@ func escaped(data []byte) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// rootJars are the names of the jars of the server that belong to root, or nil if it cannot tell.
+func rootJars(ctx context.Context, c *api.Client, st api.Status) []string {
+	if st.Loader != "fabric" && st.Loader != "paper" {
+		return nil
+	}
+	m, err := c.Mods(ctx)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, j := range m.Installed {
+		if j.Root {
+			names = append(names, j.File)
+		}
+	}
+	return names
+}
+
+// maxRootJars is how many jars status names.
+const maxRootJars = 5
+
+func (a *app) rootJarsLine(names []string) {
+	shown := names[:min(len(names), maxRootJars)]
+	list := strings.Join(shown, ", ")
+	if more := len(names) - len(shown); more > 0 {
+		list += " " + a.text.T("cli.status_and_more", strconv.Itoa(more))
+	}
+	a.line(a.text.T("cli.status_root_jars", list))
 }
 
 func (a *app) printStatus(st api.Status) {

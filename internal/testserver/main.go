@@ -52,8 +52,8 @@
 // and save-on are there too.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
-// variables about handoffs. It exits when its stdin is closed, so it never outlives a
-// test that died.
+// variables about handoffs, and in mods-at-start.txt the files in mods as it starts. It
+// exits when its stdin is closed, so it never outlives a test that died.
 //
 // Like the game, it writes to logs/latest.log what it prints, after compressing the
 // one of the last time.
@@ -132,6 +132,15 @@ func main() {
 
 	if err := os.WriteFile("inherited.txt", []byte(inherited), 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, "testserver:", err)
+	}
+	if jars, err := os.ReadDir("mods"); err == nil {
+		var names []string
+		for _, j := range jars {
+			names = append(names, j.Name())
+		}
+		if err := os.WriteFile("mods-at-start.txt", []byte(strings.Join(names, "\n")), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "testserver:", err)
+		}
 	}
 
 	signal.Ignore(syscall.SIGPIPE) // like Java

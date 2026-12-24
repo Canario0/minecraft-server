@@ -94,7 +94,7 @@ func places(t *testing.T) []place {
 			for range n {
 				r.pass(time.Second)
 				r.keys("enter")
-				r.until("the step", func() bool { return r.m.ob.planning == nil })
+				r.until("the step", func() bool { return r.m.ob.planning == nil && !r.m.ob.modsAsking })
 			}
 			r.keys(then...)
 		}
@@ -106,7 +106,7 @@ func places(t *testing.T) []place {
 		}
 	}
 	install := func(r *rig) {
-		step(5, "space", "tab")(r)
+		step(6, "space", "tab")(r)
 		r.pass(time.Second)
 		r.keys("enter")
 		r.until("the installation", func() bool { return r.m.ob.run != nil })
@@ -271,18 +271,21 @@ func places(t *testing.T) []place {
 			r.pass(time.Second)
 			r.keys("enter")
 		})},
-		{name: "step 3", setup: true, first: "←→", reach: step(2)},
-		{name: "step 4", setup: true, first: "Enter", reach: step(3)},
-		{name: "step 4, the other", setup: true, first: "Enter", reach: step(3, "down")},
-		{name: "step 4, the name", setup: true, text: true, first: "Enter", reach: step(3, "down", "down")},
-		{name: "step 4, hardcore", setup: true, first: "Space", reach: step(3, "down", "down", "down")},
-		{name: "step 5", setup: true, first: "←→", reach: step(4)},
-		{name: "step 5, keep", setup: true, first: "←→", reach: step(4, "down")},
-		{name: "step 5, Next", setup: true, first: "Enter", reach: step(4, "tab")},
-		{name: "step 5, Back", setup: true, first: "Enter", reach: step(4, "tab", "tab")},
-		{name: "step 6", setup: true, first: "Space", reach: step(5)},
-		{name: "step 6, Install", setup: true, first: "Enter", reach: step(5, "tab")},
+		{name: "step 3, Mods", setup: true, first: "Enter", reach: step(2)},
+		{name: "step 3, a mod", setup: true, first: "Space", serve: func(s *service) { s.suggest = suggested }, reach: step(2, "shift+tab")},
+		{name: "step 3, the search", setup: true, first: "Enter", reach: step(2, "shift+tab")},
+		{name: "step 4", setup: true, first: "←→", reach: step(3)},
+		{name: "step 5", setup: true, first: "Enter", reach: step(4)},
+		{name: "step 5, the other", setup: true, first: "Enter", reach: step(4, "down")},
+		{name: "step 5, the name", setup: true, text: true, first: "Enter", reach: step(4, "down", "down")},
+		{name: "step 5, hardcore", setup: true, first: "Space", reach: step(4, "down", "down", "down")},
+		{name: "step 6", setup: true, first: "←→", reach: step(5)},
+		{name: "step 6, keep", setup: true, first: "←→", reach: step(5, "down")},
+		{name: "step 6, Next", setup: true, first: "Enter", reach: step(5, "tab")},
 		{name: "step 6, Back", setup: true, first: "Enter", reach: step(5, "tab", "tab")},
+		{name: "step 7", setup: true, first: "Space", reach: step(6)},
+		{name: "step 7, Install", setup: true, first: "Enter", reach: step(6, "tab")},
+		{name: "step 7, Back", setup: true, first: "Enter", reach: step(6, "tab", "tab")},
 		{name: "loading", setup: true, nofocus: true, serve: func(s *service) {
 			s.options = func(string, bool) (api.SetupOptions, error) {
 				<-t.Context().Done()

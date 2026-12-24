@@ -493,3 +493,18 @@ func TestKnownModsClipsWhatModrinthSays(t *testing.T) {
 		t.Errorf("saved %d and %d bytes", len(k.Name), len(k.Number))
 	}
 }
+
+// A version that needs thousands of projects has the names of at most mods.MaxDeps of them asked for.
+func TestCheckAsksBoundedNames(t *testing.T) {
+	t.Parallel()
+	greedy := lithium2
+	for _, id := range manyDeps(3 * mods.MaxDeps) {
+		greedy.Deps = append(greedy.Deps, mods.Dep{Project: id, Required: true})
+	}
+	_, r, s := withUpdates(t, lithium1, greedy, easyauth1)
+	_, err := r.CheckUpdates(t.Context())
+	must(t, err)
+	if asked := projectsAsked(t, s); len(asked) == 0 || len(asked) > 2+mods.MaxDeps {
+		t.Errorf("%d names asked for", len(asked))
+	}
+}

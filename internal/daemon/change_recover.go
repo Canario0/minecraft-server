@@ -68,8 +68,9 @@ func (d *daemon) finishChange() {
 	}
 }
 
-// sweepChanges removes the work of changes that ended.
+// sweepChanges removes the work of changes that ended, and the old jars sent.
 func (d *daemon) sweepChanges() {
+	d.sweepUploads("")
 	st := d.state.Get()
 	left, err := filepath.Glob(filepath.Join(d.restoreWork(), "change-*"))
 	if err != nil {

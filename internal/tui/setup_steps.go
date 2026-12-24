@@ -14,6 +14,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
 
@@ -197,7 +198,9 @@ func (m *model) stepHints(v onboardingView, hidden bool) []hint {
 	case f.kind == fieldSlider, f.kind == fieldEvery, f.kind == fieldKeep:
 		hints = append(hints, hint{key: setupKeys.pair(setupLess, setupMore), label: m.p.T("tui.setup.change"), do: setupMore}.kept(), way,
 			setupKeys.hint(setupNext, next)) // the way on is named already
-	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA: // Enter marks it too
+	case f.kind == fieldSearch:
+		hints = append(hints, enter(m.p.T("tui.popup.open")), way)
+	case f.kind == fieldTests, f.kind == fieldHardcore, f.kind == fieldEULA, f.kind == fieldMod: // Enter marks it too
 		mark := setupKeys.hint(setupToggle, m.p.T("tui.setup.mark")).kept()
 		mark.short = m.p.T("tui.setup.mark_short") // "☐/☑" where "marcar" leaves no room for the way on
 		hints = append(hints, mark, way)
@@ -324,6 +327,8 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 		title, step = m.p.T("tui.setup.type"), m.typeStep(w)
 	case stepVersion:
 		title, step = m.p.T("tui.setup.version"), m.versionStep(w, h)
+	case stepMods:
+		title, step = m.modsTitle(), m.modsStep(w)
 	case stepMemory:
 		title, step = m.p.T("tui.setup.memory"), m.memoryStep(w)
 	case stepAccess:
@@ -336,7 +341,8 @@ func (m *model) onboardingBody(v onboardingView, w, h int) (title string, b bloc
 	b.place(step, 0)
 	if o.current(m) != stepSummary { // the last step draws its own, after what it says
 		b.add("")
-		b.place(m.stepButtons(m.p.T("tui.setup.next_button"), true, w), 0)
+		waits := o.current(m) == stepMods && o.modsAsking
+		b.place(m.stepButtons(m.p.T("tui.setup.next_button"), !waits, w), 0)
 	}
 	return title, b
 }
@@ -621,6 +627,76 @@ func (m *model) versionStep(w, h int) (b block) {
 	return b
 }
 
+// modsTitle is that of the Mods step: Plugins with Paper.
+func (m *model) modsTitle() string {
+	if m.ob.loader == "paper" {
+		return m.p.T("tui.setup.plugins")
+	}
+	return m.p.T("tui.setup.mods")
+}
+
+// modsStep is a box for each mod, the suggested first, and the search for more.
+func (m *model) modsStep(w int) (b block) {
+	o := m.ob
+	f := o.focused(m)
+	ask := "tui.setup.mods.ask"
+	if o.loader == "paper" {
+		ask = "tui.setup.plugins.ask"
+	}
+	b.add(wrap(m.p.T(ask), w)...)
+	b.add("")
+	switch {
+	case o.modsAsking:
+		m.dimRows(&b, m.p.T("tui.setup.mods.asking"), w)
+	case o.modsErr != nil:
+		for _, row := range wrap("! "+m.p.T("tui.setup.mods.offline"), w) {
+			b.add(m.look.yellow.Render(row))
+		}
+	case len(o.mods) == 0:
+		m.dimRows(&b, m.p.T("tui.setup.mods.none"), w)
+	}
+	size := 0
+	for _, s := range o.mods {
+		size = max(size, width(clean(s.Title, mods.MaxTitle)))
+	}
+	size = min(size, cardTitle, max(4, w/2))
+	for i, s := range o.mods {
+		note := clean(s.Version.Number, mods.MaxNumber)
+		if s.Version.Beta {
+			note += " " + m.p.T("cli.mods_beta")
+		}
+		at := field{kind: fieldMod, option: i}
+		m.checkbox(&b, o.slot(m, at), s.Ticked, f.is(at), pad(fit(clean(s.Title, mods.MaxTitle), size), size), m.look.dim.Render(note), w)
+	}
+	if len(o.missing) > 0 && !o.modsAsking {
+		names := make([]string, len(o.missing))
+		for i, n := range o.missing {
+			names[i] = clean(n, mods.MaxTitle)
+		}
+		for _, row := range wrap(m.p.T("tui.setup.mods.missing", plain(o.modsFor.game), strings.Join(names, ", ")), w) {
+			b.add(m.look.yellow.Render(row))
+		}
+	}
+	b.add("")
+	m.choiceRow(&b, o.slot(m, field{kind: fieldSearch}), f.kind == fieldSearch, m.p.T("tui.setup.search_more"), m.look.cyan, "", w)
+	m.problemRows(&b, o.problem, w)
+	b.add("")
+	m.dimRows(&b, m.p.T("tui.setup.mods.later"), w)
+	return b
+}
+
+// modsLine is what the summary says of the mods that are installed.
+func (m *model) modsLine() string {
+	var all []string
+	for _, s := range m.ob.ticked() {
+		all = append(all, clean(s.Title, mods.MaxTitle)+" "+clean(s.Version.Number, mods.MaxNumber))
+	}
+	if len(all) == 0 {
+		return m.p.T("tui.mods.none")
+	}
+	return strings.Join(all, ", ")
+}
+
 func (m *model) memoryStep(w int) (b block) {
 	o := m.ob
 	b.add(m.p.T("tui.setup.memory.ask"), "")
@@ -686,7 +762,7 @@ func (m *model) summaryStep(w int) (b block) {
 	o := m.ob
 	f := o.focused(m)
 	b.add(m.p.T("tui.setup.plan"), "")
-	labels := []string{m.p.T("tui.setup.server"), m.p.T("tui.setup.access"), m.p.T("tui.setup.mode"), "Java", m.p.T("tui.setup.memory"), m.p.T("tui.backups")}
+	labels := []string{m.p.T("tui.setup.server"), m.p.T("tui.setup.access"), m.p.T("tui.setup.mode"), "Java", m.p.T("tui.setup.memory"), m.p.T("tui.backups"), m.modsTitle()}
 	size := 0
 	for _, l := range labels {
 		size = max(size, width(l))
@@ -735,6 +811,9 @@ func (m *model) summaryStep(w int) (b block) {
 		server += " · " + m.p.T("tui.setup.test")
 	}
 	line(labels[0], server, plainStyle)
+	if o.hasMods() {
+		line(labels[6], m.modsLine(), plainStyle)
+	}
 	access := m.p.T("tui.setup.access_invited")
 	if o.open {
 		access = m.p.T("tui.setup.access_anybody")

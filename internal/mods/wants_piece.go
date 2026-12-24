@@ -22,6 +22,7 @@ type piece struct {
 	neededBy string
 	settled  bool     // what it needs has been looked for
 	without  []string // what it needs by Modrinth and cannot be had
+	added    bool     // the owner adds it, or this version of it
 }
 
 func (p *piece) fresh() bool { return p.File == "" }

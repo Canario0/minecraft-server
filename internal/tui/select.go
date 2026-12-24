@@ -256,6 +256,8 @@ func (m *model) mouseUp(x, y int) tea.Cmd {
 		switch a.do {
 		case pressButton:
 			return m.press(a.button)
+		case pickItem:
+			return m.pickItem(a.button)
 		case chooseCandidate:
 			m.console.pick(a.button)
 			return nil

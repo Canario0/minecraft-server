@@ -27,6 +27,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/testutil"
 )
@@ -67,7 +68,8 @@ type fakeBackend struct {
 	mods        Mods
 	modsPlan    ModsPlan
 	modCheck    ModCheck
-	modVersions ModVersions
+	modResults  ModResults
+	modCard     ModCard
 	// options and plan answer for SetupOptions and SetupPlan.
 	options  func(loader string, unstable bool) (SetupOptions, error)
 	versions func(loader string, unstable bool) (SetupVersions, error)
@@ -172,6 +174,10 @@ func (b *fakeBackend) SetupOptions(_ context.Context, loader string, unstable bo
 
 func (b *fakeBackend) SetupVersions(_ context.Context, loader string, unstable bool) (SetupVersions, error) {
 	return b.versions(loader, unstable)
+}
+
+func (b *fakeBackend) SetupMods(context.Context, string, string, bool) (SetupMods, error) {
+	return SetupMods{}, nil
 }
 
 func (b *fakeBackend) SetupPlan(_ context.Context, loader, version string, unstable bool) (SetupPlan, error) {
@@ -969,9 +975,14 @@ func (b *fakeBackend) CheckMod(_ context.Context, user, file string) (ModCheck, 
 	return b.modCheck, b.do("check", user)
 }
 
-func (b *fakeBackend) ModVersions(_ context.Context, file string) (ModVersions, error) {
-	b.called("versions %q", file)
-	return b.modVersions, nil
+func (b *fakeBackend) SearchMods(_ context.Context, q ModQuery) (ModResults, error) {
+	b.called("search %+v", q)
+	return b.modResults, nil
+}
+
+func (b *fakeBackend) ModCard(_ context.Context, q ModQuery) (ModCard, error) {
+	b.called("card %+v", q)
+	return b.modCard, nil
 }
 
 func TestOneModRoutes(t *testing.T) {
@@ -979,27 +990,22 @@ func TestOneModRoutes(t *testing.T) {
 	b := &fakeBackend{
 		modCheck: ModCheck{File: "a b.jar", Name: "A", Update: &step, With: []state.ModUpdate{{File: "c.jar", Name: "C", From: "1", To: "3"}}, Why: "older_version", Needs: "C",
 			Broken: []ModConflict{{Name: "A", With: "B", Certain: true}}, Missing: []ModConflict{{Name: "A", With: "x"}}, Off: []state.Jar{{File: "d.jar", Name: "D", Why: "asked"}}},
-		modVersions: ModVersions{File: "a b.jar", Name: "A", Games: []GameSupport{{Game: "26.4", Version: "2", Beta: true}, {Game: "26.3", Version: "1", Installed: true}},
-			Own: true, Declared: "26.3", OrLater: true, More: true, OwnOrder: true},
 	}
 	s := serve(t, b)
 	c := Dial(s.socket)
 	if got, err := c.CheckMod(t.Context(), "a b.jar"); err != nil || !reflect.DeepEqual(got, b.modCheck) {
 		t.Errorf("check: %+v, %v", got, err)
 	}
-	if got, err := c.ModVersions(t.Context(), "a b.jar"); err != nil || !reflect.DeepEqual(got, b.modVersions) {
-		t.Errorf("versions: %+v, %v", got, err)
-	}
-	for path, method := range map[string]string{"/v1/mods/check": "POST", "/v1/mods/versions?file=": "GET"} {
+	for path, method := range map[string]string{"/v1/mods/check": "POST"} {
 		if resp, body := s.raw(t, method, path, "{}", nil); resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s without a file: %d %s", path, resp.StatusCode, body)
 		}
 	}
-	want := []string{`check "a b.jar" by ` + me(t), "check by " + me(t), `versions "a b.jar"`}
+	want := []string{`check "a b.jar" by ` + me(t), "check by " + me(t)}
 	if got := b.seen(); !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
-	for path, method := range map[string]string{"/v1/mods/check": "GET", "/v1/mods/versions": "POST"} {
+	for path, method := range map[string]string{"/v1/mods/check": "GET", "/v1/mods/search": "POST", "/v1/mods/card": "POST"} {
 		if resp, body := s.raw(t, method, path+"?file=a.jar", "", nil); resp.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s: %d %s", method, path, resp.StatusCode, body)
 		}
@@ -1009,8 +1015,48 @@ func TestOneModRoutes(t *testing.T) {
 	if _, err := c.CheckMod(t.Context(), "a.jar"); First(err).Key != "api.old_service" {
 		t.Errorf("an older service: %v", err)
 	}
-	if _, err := c.ModVersions(t.Context(), "a.jar"); First(err).Key != "api.old_service" {
+	if _, err := c.SearchMods(t.Context(), ModQuery{Text: "a"}); First(err).Key != "api.old_service" {
 		t.Errorf("an older service: %v", err)
+	}
+	if _, err := c.ModCard(t.Context(), ModQuery{Name: "a"}); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
+	}
+}
+
+func TestSearchRoute(t *testing.T) {
+	hit := ModHit{Project: "p", Slug: "s", Title: "T", Description: "d", Author: "a", Downloads: 3}
+	b := &fakeBackend{modResults: ModResults{Hits: []ModHit{hit}, Total: 41, Offset: 20}}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	q := ModQuery{Text: "a b&c", Loader: "paper", Game: "1.21.4", Offset: 20}
+	if got, err := c.SearchMods(t.Context(), q); err != nil || !reflect.DeepEqual(got, b.modResults) {
+		t.Errorf("search: %+v, %v", got, err)
+	}
+	for _, offset := range []string{"-1", "abc", "1e3"} {
+		if resp, body := s.raw(t, "GET", "/v1/mods/search?q=a&offset="+offset, "", nil); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("offset %q: %d %s", offset, resp.StatusCode, body)
+		}
+	}
+	if resp, body := s.raw(t, "GET", "/v1/mods/search?q=a", "", nil); resp.StatusCode != http.StatusOK {
+		t.Errorf("no offset: %d %s", resp.StatusCode, body)
+	}
+	if want := "search " + fmt.Sprintf("%+v", q); b.seen()[0] != want {
+		t.Errorf("calls %q, want %q", b.seen(), want)
+	}
+}
+
+func TestCardRoute(t *testing.T) {
+	b := &fakeBackend{modCard: ModCard{ModHit: ModHit{Project: "p", Title: "T"}, File: "a.jar", Own: true, Declared: ">=1",
+		Versions: []ModVersion{{ID: "v", Number: "1", Beta: true, Published: time.Unix(5, 0).UTC(), Needs: []string{"B"}, Installed: true}},
+		Similar:  []ModHit{{Project: "q", Title: "U"}}}}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	q := ModQuery{Name: "a b.jar", Loader: "fabric", Game: "1.21.4"}
+	if got, err := c.ModCard(t.Context(), q); err != nil || !reflect.DeepEqual(got, b.modCard) {
+		t.Errorf("card: %+v, %v", got, err)
+	}
+	if resp, body := s.raw(t, "GET", "/v1/mods/card?name=", "", nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("without a name: %d %s", resp.StatusCode, body)
 	}
 }
 
@@ -1027,7 +1073,7 @@ func TestApplyModsRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := []string{"apply m-1 p true nil [{Action:disable Project: File:a.jar SHA512:f0 Name:}] by " + me(t), "apply by " + me(t),
+	want := []string{"apply m-1 p true nil [{Action:disable Project: File:a.jar SHA512:f0 Name: Version:}] by " + me(t), "apply by " + me(t),
 		"apply  p false false [] by " + me(t), "apply by " + me(t)}
 	if got := b.seen(); !slices.Equal(got, want) || len(steps) != 2 {
 		t.Errorf("calls %q, want %q, steps %q", got, want, steps)
@@ -1267,5 +1313,144 @@ func TestUpdatesRoutes(t *testing.T) {
 	}
 	if _, body := s.raw(t, "GET", "/v1/status", "", nil); !strings.Contains(body, `"updates":{"mods":3,"loader":"0.20.2","hotfix":"26.3.1","checked":`) {
 		t.Errorf("status in JSON: %s", body)
+	}
+}
+
+func (b *fakeBackend) UploadMod(_ context.Context, user, name string, body io.Reader, size int64) (ModUpload, error) {
+	b.called("upload %s %d by %s", name, size, user)
+	if b.act != nil {
+		return ModUpload{}, b.act("upload")
+	}
+	n, err := io.Copy(io.Discard, body)
+	if err != nil {
+		b.called("read %d", n)
+		return ModUpload{}, Fail(http.StatusBadRequest, "mods.upload_cut")
+	}
+	return ModUpload{File: name, Name: strconv.FormatInt(n, 10), Own: true}, nil
+}
+
+func TestUploadRoute(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	path := filepath.Join(t.TempDir(), "a b.jar")
+	must(t, os.WriteFile(path, []byte("12345"), 0o644))
+	got, err := Dial(s.socket).UploadMod(t.Context(), path)
+	if want := (ModUpload{File: "a b.jar", Name: "5", Own: true}); err != nil || got != want {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if want := []string{"upload a b.jar 5 by " + me(t)}; !slices.Equal(b.seen(), want) {
+		t.Errorf("calls %q", b.seen())
+	}
+}
+
+// A refusal before the jar is read reaches the client, whatever the size of the jar.
+func TestUploadRefusedBeforeItIsSent(t *testing.T) {
+	s := serve(t, &fakeBackend{act: func(string) error { return Fail(http.StatusConflict, "daemon.busy_mods") }})
+	path := filepath.Join(t.TempDir(), "big.jar")
+	must(t, os.WriteFile(path, make([]byte, 64<<20), 0o644))
+	if _, err := Dial(s.socket).UploadMod(t.Context(), path); First(err).Key != "daemon.busy_mods" {
+		t.Errorf("got %v", err)
+	}
+}
+
+// reads is a body of left zero bytes.
+type reads struct{ left int64 }
+
+func (r *reads) Read(p []byte) (int, error) {
+	if r.left == 0 {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), r.left))
+	clear(p[:n])
+	r.left -= int64(n)
+	return n, nil
+}
+
+// send sends body to the upload route, with length as its Content-Length (-1: chunked).
+func (s *service) upload(t *testing.T, body io.Reader, length int64) *http.Response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), "POST", "http://mcsctl/v1/mods/upload?name=x.jar", body)
+	must(t, err)
+	req.ContentLength = length
+	req.Header.Set("Mcsctl-Protocol", "1")
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", s.socket)
+	}}
+	resp, err := tr.RoundTrip(req)
+	must(t, err)
+	resp.Body.Close()
+	return resp
+}
+
+func TestUploadTooBig(t *testing.T) {
+	b := &fakeBackend{}
+	s := serve(t, b)
+	conn, err := net.Dial("unix", s.socket)
+	must(t, err)
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST /v1/mods/upload?name=x.jar HTTP/1.1\r\nHost: x\r\nMcsctl-Protocol: 1\r\nContent-Length: %d\r\n\r\n", mods.MaxJarSize+1)
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if answer, err := io.ReadAll(conn); err != nil || !strings.HasPrefix(string(answer), "HTTP/1.1 413") {
+		t.Errorf("said too big: %q, %v", answer, err)
+	}
+	if b.seen() != nil {
+		t.Errorf("calls %q", b.seen())
+	}
+	// Chunked, it says no size and sends too much.
+	if resp := s.upload(t, &reads{left: mods.MaxJarSize + 1}, -1); resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("sent too much: %d", resp.StatusCode)
+	}
+	if want := []string{"upload x.jar -1 by " + me(t), fmt.Sprintf("read %d", mods.MaxJarSize)}; !slices.Equal(b.seen(), want) {
+		t.Errorf("calls %q", b.seen())
+	}
+}
+
+// A body of an upload has longer than the others, and still a limit.
+func TestUploadDeadline(t *testing.T) {
+	b := &fakeBackend{}
+	s := &service{socket: filepath.Join(shortDir(t), "s"), log: &syncBuffer{}}
+	s.srv = NewServer(b, log.New(s.log, "", 0))
+	h := s.srv.Handler.(*handler)
+	if h.uploadTimeout != 10*time.Minute {
+		t.Errorf("upload timeout %v", h.uploadTimeout)
+	}
+	h.bodyTimeout, h.uploadTimeout = 50*time.Millisecond, 300*time.Millisecond
+	s.listen(t)
+	conn, err := net.Dial("unix", s.socket)
+	must(t, err)
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST /v1/mods/upload?name=x.jar HTTP/1.1\r\nHost: x\r\nMcsctl-Protocol: 1\r\nContent-Length: 1000\r\n\r\n")
+	time.Sleep(100 * time.Millisecond) // past the limit of the others
+	fmt.Fprint(conn, "12345")
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	answer, err := io.ReadAll(conn) // until the server hangs up
+	if err != nil || !strings.HasPrefix(string(answer), "HTTP/1.1 400") {
+		t.Errorf("got %q, %v", answer, err)
+	}
+	if want := []string{"upload x.jar 1000 by " + me(t), "read 5"}; !slices.Equal(b.seen(), want) {
+		t.Errorf("calls %q", b.seen())
+	}
+}
+
+func TestUploadClientRefuses(t *testing.T) {
+	dir := t.TempDir()
+	c := Dial(filepath.Join(dir, "no-socket"))
+	big := filepath.Join(dir, "big.jar")
+	f, err := os.Create(big)
+	must(t, err)
+	must(t, f.Truncate(mods.MaxJarSize+1))
+	must(t, f.Close())
+	zip := filepath.Join(dir, "x.zip")
+	must(t, os.WriteFile(zip, []byte("x"), 0o644))
+	folder := filepath.Join(dir, "folder.jar")
+	must(t, os.Mkdir(folder, 0o755))
+	for path, key := range map[string]string{
+		zip: "mods.upload_bad_name", folder: "mods.upload_not_file", big: "mods.upload_too_big",
+		filepath.Join(dir, "missing.jar"): "mods.upload_cannot_read",
+	} {
+		_, err := c.UploadMod(t.Context(), path)
+		if got := First(err).Key; got != key {
+			t.Errorf("%s: %v, want %s", filepath.Base(path), err, key)
+		}
 	}
 }

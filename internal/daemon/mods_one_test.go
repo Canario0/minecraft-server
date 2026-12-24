@@ -5,11 +5,8 @@ package daemon
 import (
 	"crypto/sha512"
 	"encoding/hex"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -178,21 +175,16 @@ func TestCheckModRefused(t *testing.T) {
 	before := saved()
 	for _, file := range []string{"gone.jar", "../mods/lithium.jar", "mods/lithium.jar", ""} {
 		_, err := r.CheckMod(ctx, file)
-		_, list := r.ModVersions(ctx, file)
 		if file == "" {
 			wantKey(t, err, "api.bad_request")
-			wantKey(t, list, "api.bad_request")
 			continue
 		}
 		wantKey(t, err, "mods.gone")
-		wantKey(t, list, "mods.gone")
 	}
 	for name, keys := range map[string][]string{opRestore: {"daemon.busy_restore"}, opMods: {"daemon.busy_mods", "daemon.busy_until"}, opBackup: nil} {
 		op, err := r.d.ops.begin(name, asker{})
 		must(t, err)
 		_, check := r.CheckMod(ctx, "lithium.jar")
-		_, list := r.ModVersions(ctx, "lithium.jar")
-		must(t, list)
 		wantKey(t, check, keys...)
 		if check == nil {
 			must(t, r.d.state.Update(func(s *state.State) { s.Updates.Found, s.Updates.Known = nil, nil }))
@@ -206,8 +198,6 @@ func TestCheckModRefused(t *testing.T) {
 
 	s.Fail(503)
 	_, err = r.CheckMod(ctx, "lithium.jar")
-	wantKey(t, err, "fetch.http_status")
-	_, err = r.ModVersions(ctx, "lithium.jar")
 	wantKey(t, err, "fetch.http_status")
 	s.Fail(0)
 	if after := saved(); after != before {
@@ -237,90 +227,6 @@ func TestChangeDuringTheCheckOfAMod(t *testing.T) {
 	}
 	if u := m.state().Get().Updates; u.Found != nil || u.Known != nil {
 		t.Errorf("saved %s", jsonText(u))
-	}
-}
-
-func TestModVersions(t *testing.T) {
-	t.Parallel()
-	v := func(id, number, kind string, days int, games ...string) modrinthtest.Version {
-		out := modVersion(id, "gvQqBUqZ", "Lithium", number, days, games...)
-		out.Type = kind
-		return out
-	}
-	quilt := v("LiTh0041", "0.16.1", "release", 5, "26.4")
-	quilt.Loaders = []string{"quilt"}
-	m, r, s := withUpdates(t, lithium1, easyauth1, v("LiTh0040", "0.16.0-beta.1", "beta", 4, "26.4"), quilt,
-		v("LiTh0030", "0.15.0-beta.1", "beta", 3, "26.3"), v("LiTh0020", "0.13.0", "release", -1, "26.2", "1.20.1"))
-	m.down.offer("26.4")
-	ranged := modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(`{"schemaVersion":1,"id":"ranged","name":"ranged","version":"1","depends":{"minecraft":">=26.3"}}`)})
-	odd := modrinthtest.Zip(map[string][]byte{"fabric.mod.json": []byte(`{"schemaVersion":1,"id":"odd","name":"odd","version":"1","depends":{"minecraft":">=26.3\u001b[2J"}}`)})
-	m.addMods(map[string][]byte{"ranged.jar": ranged, "odd.jar": odd})
-	ctx := t.Context()
-
-	got, err := r.ModVersions(ctx, "lithium.jar")
-	must(t, err)
-	want := api.ModVersions{File: "lithium.jar", Name: "lithium", Games: []api.GameSupport{
-		{Game: "26.4", Version: "0.16.0-beta.1", Beta: true}, {Game: "26.3", Version: "0.14.0", Installed: true},
-		{Game: "26.2", Version: "0.13.0"}, {Game: "1.20.1", Version: "0.13.0"},
-	}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got  %s\nwant %s", jsonText(got), jsonText(want))
-	}
-	if !slices.ContainsFunc(s.Hits(), func(h string) bool {
-		return h == "GET /v2/project/gvQqBUqZ/version?include_changelog=false&loaders=%5B%22fabric%22%5D"
-	}) {
-		t.Errorf("hits %q", s.Hits())
-	}
-
-	// Before a look, Modrinth is asked whether it knows the jar; after it, nobody is.
-	for _, looked := range []bool{false, true} {
-		if looked {
-			r.looked()
-		}
-		hits := len(s.Hits())
-		for _, tt := range []api.ModVersions{{File: "ranged.jar", Name: "ranged", Own: true, Declared: ">=26.3"}, {File: "own.jar", Name: "own", Own: true}, {File: "odd.jar", Name: "odd", Own: true}} {
-			if got, err := r.ModVersions(ctx, tt.File); err != nil || !reflect.DeepEqual(got, tt) {
-				t.Errorf("looked %v: got %s, %v; want %s", looked, jsonText(got), err, jsonText(tt))
-			}
-		}
-		if asked := len(s.Hits()) - hits; asked != map[bool]int{false: 3, true: 0}[looked] {
-			t.Errorf("looked %v: %d requests: %q", looked, asked, s.Hits()[hits:])
-		}
-	}
-	if u := m.state().Get().Updates; !reflect.DeepEqual(u.Known[shaOf(ranged)], state.KnownMod{}) {
-		t.Errorf("known %s", jsonText(u.Known))
-	}
-}
-
-// Without the loader's list, the games go by their own numbers, and it is said.
-func TestModVersionsWithoutTheLoadersList(t *testing.T) {
-	t.Parallel()
-	m, r, _ := withUpdates(t, lithium1, modVersion("LiTh0020", "gvQqBUqZ", "Lithium", "0.13.0", -1, "1.20.1", "26.2"))
-	m.down.broken.Store(true)
-	got, err := r.ModVersions(t.Context(), "lithium.jar")
-	want := api.ModVersions{File: "lithium.jar", Name: "lithium", OwnOrder: true, Games: []api.GameSupport{
-		{Game: "26.3", Version: "0.14.0", Installed: true}, {Game: "26.2", Version: "0.13.0"}, {Game: "1.20.1", Version: "0.13.0"},
-	}}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("got %s, %v\nwant %s", jsonText(got), err, jsonText(want))
-	}
-}
-
-// A plugin's api-version is that version or later.
-func TestPluginVersions(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.modrinth()
-	m.installPaper()
-	m.saveState(stoppedNow(t))
-	r := m.boot()
-	dir := filepath.Join(m.p.ServerDir, "plugins")
-	must(t, os.MkdirAll(dir, 0o755))
-	yml := strings.Join([]string{"name: Tab", "version: 1", "main: x.Tab", "api-version: '26.3'"}, "\n")
-	must(t, os.WriteFile(filepath.Join(dir, "tab.jar"), modrinthtest.Zip(map[string][]byte{"plugin.yml": []byte(yml)}), 0o644))
-	got, err := r.ModVersions(t.Context(), "tab.jar")
-	if want := (api.ModVersions{File: "tab.jar", Name: "Tab", Own: true, Declared: "26.3", OrLater: true}); err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("got %s, %v; want %s", jsonText(got), err, jsonText(want))
 	}
 }
 

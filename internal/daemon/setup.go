@@ -252,7 +252,7 @@ func validate(r api.SetupRequest, loaders []string) error {
 		}
 	}
 	if r.Recover {
-		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable && !r.Hardcore && r.BackupsEvery == "" && r.BackupsKeep == nil, "setup.recover_only_memory")
+		check(r.Loader == "" && r.Version == "" && r.Admin == "" && !r.Open && !r.Unstable && !r.Hardcore && r.BackupsEvery == "" && r.BackupsKeep == nil && len(r.Mods) == 0, "setup.recover_only_memory")
 	} else {
 		check(r.AcceptEULA, "setup.eula")
 		check(slices.Contains(loaders, r.Loader), "setup.loader", r.Loader, strings.Join(loaders, ", "))
@@ -357,6 +357,9 @@ func (d *daemon) Setup(ctx context.Context, user string, r api.SetupRequest, on 
 	}
 	if r.Recover {
 		return d.recoverServer(user, r, on)
+	}
+	if l, err := d.o.loaders.Get(r.Loader); err == nil && l.AddonsDir() == "" && len(r.Mods) > 0 {
+		return api.Fail(http.StatusBadRequest, "mods.vanilla")
 	}
 	op, err := d.ops.begin(opSetup, asker{user: user})
 	if err != nil {
@@ -465,12 +468,22 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	}
 	defer d.watchAdmin() // whatever happens now, there is a server
 
+	placed, err := d.installMods(op.ctx, l, release.Game, r.Mods, r.Unstable, emit)
+	if err != nil && op.ctx.Err() != nil {
+		return err
+	}
 	if err := d.writeChoices(choices); err != nil {
 		return err
+	}
+	if err != nil { // a half jar stays: never started with
+		return d.failFirstStart(op, err)
 	}
 	step("setup.step.memory", d.memory())
 	step("setup.step.start")
 	if err := d.launch(op, true, func(m i18n.Message) bool { warn(emit, m); return false }); err != nil {
+		if placed > 0 {
+			return d.failFirstStart(op, err)
+		}
 		return err
 	}
 	if r.Admin == "" {

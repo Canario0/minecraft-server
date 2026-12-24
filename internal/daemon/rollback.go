@@ -199,6 +199,10 @@ func (d *daemon) changeWarnings(saved state.State, phase supervisor.Phase, idle 
 	}
 	if f := saved.ModsFailed; f != nil && f.Down && (phase == supervisor.Stopped || phase == supervisor.Failed) {
 		why := slices.DeleteFunc(slices.Clone(d.failureReason(*f)), func(m i18n.Message) bool { return m.Key == "update.log_tail" }) // too long here
+		// A setup whose first start failed: no change did.
+		if len(blamed) == 0 && len(why) > 0 && why[0].Key == "setup.mods_first_start" {
+			return append(why, i18n.Message{Key: "mods.stays_stopped"})
+		}
 		if len(blamed) == 0 {
 			return []i18n.Message{{Key: "mods.down", Args: []string{i18n.Embed(why...)}}}
 		}

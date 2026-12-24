@@ -39,9 +39,13 @@ func (w *wanting) finish() Plan {
 		}
 		if updated {
 			f, _ := p.to.Primary()
-			u := Update{Jar: p.File, To: f, Project: p.to.Project, Name: label, FromNumber: p.from.Number, ToNumber: p.to.Number,
-				Version: p.to.ID, Dependency: p.fresh(), Disabled: !p.on, Older: older(*p.to, p.from)}
-			if !p.fresh() {
+			number := p.to.Number
+			if p.to.ID == "" { // a jar sent up says its own
+				number = p.now.Version
+			}
+			u := Update{Jar: p.File, To: f, Project: p.to.Project, Name: label, FromNumber: p.from.Number, ToNumber: number,
+				Version: p.to.ID, Dependency: p.fresh() && !p.added, Added: p.added, Disabled: !p.on, Older: older(*p.to, p.from)}
+			if !u.Dependency {
 				u.Needs = w.news(p, nil)
 			}
 			plan.Updates = append(plan.Updates, u)
@@ -114,7 +118,7 @@ func (w *wanting) doubt(p *piece) Reason {
 		return ""
 	case p.read && !w.forGame(p.now.Games):
 		return OtherGame
-	case p.from.ID == "" && !p.fresh():
+	case p.from.ID == "" && p.to == nil:
 		return NotOnModrinth
 	}
 	return ""
@@ -122,17 +126,19 @@ func (w *wanting) doubt(p *piece) Reason {
 
 var releaseRe = regexp.MustCompile(`^\d+(\.\d+)+$`)
 
-// forGame reports whether a jar for games may run on the game. Of a game that is not a
+func (w *wanting) forGame(games string) bool { return ForGame(games, w.in.Game, w.in.Plugins) }
+
+// ForGame reports whether a jar for games may run on game. Of a game that is not a
 // release nothing is said, as Fabric changes its number before it compares it. A plugin
 // runs on its api-version and later ones: https://docs.papermc.io/paper/dev/plugin-yml/
-func (w *wanting) forGame(games string) bool {
-	if games == "" || !releaseRe.MatchString(w.in.Game) {
+func ForGame(games, game string, plugins bool) bool {
+	if games == "" || !releaseRe.MatchString(game) {
 		return true
 	}
-	if w.in.Plugins {
+	if plugins {
 		games = ">=" + games
 	}
-	in, known := Satisfies(w.in.Game, games)
+	in, known := Satisfies(game, games)
 	return in || !known
 }
 

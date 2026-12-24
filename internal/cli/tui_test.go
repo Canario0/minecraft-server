@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -509,6 +510,15 @@ func TestTUIBackend(t *testing.T) {
 	}
 }
 
+// stepRow is a row of step marks and its "Step 1 of N".
+var stepRow = regexp.MustCompile(`●((?:[^\r]*?○)*)[^\r]*?Step 1 of (\d+)`)
+
+// firstOfAllSteps reports whether out shows the first step of as many as it has marks.
+func firstOfAllSteps(out string) bool {
+	m := stepRow.FindStringSubmatch(out)
+	return m != nil && strconv.Itoa(1+strings.Count(m[1], "○")) == m[2]
+}
+
 // Without a server, mcsctl begins by setting one up, and so does mcsctl setup without
 // options. Without a terminal, setup says what it needs.
 func TestBareMcsctlOpensOnboarding(t *testing.T) {
@@ -525,11 +535,11 @@ func TestBareMcsctlOpensOnboarding(t *testing.T) {
 	for _, args := range [][]string{nil, {"setup"}} {
 		s := show(t, exec.Command(mcsctl, args...))
 		s.shows("Let's set up your server")
-		s.shows("Step 1 of 6")
+		s.until("step 1 of as many steps as marks", firstOfAllSteps)
 		io.WriteString(s.keys, "\x03")
 		s.ends(0)
 	}
-	if b.setup != (api.SetupRequest{}) {
+	if !reflect.DeepEqual(b.setup, api.SetupRequest{}) {
 		t.Errorf("a setup: %+v", b.setup)
 	}
 	pty, tty, err := openPTY()

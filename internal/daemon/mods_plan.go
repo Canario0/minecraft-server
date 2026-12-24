@@ -17,7 +17,9 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/backup"
+	"github.com/Canario0/minecraft-server/internal/checksum"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
@@ -88,12 +90,23 @@ func (d *daemon) planMods(ctx context.Context, changes []state.ModChange) (job m
 	if job.jars, job.base.Cut, err = d.addons(l); err != nil {
 		return job, err
 	}
-	pending, err := asked(changes, job.jars, d.state.Get().Updates.Known)
+	if len(changes) > state.MaxChanges { // before any jar sent is read
+		return job, api.Fail(http.StatusBadRequest, "mods.too_many", strconv.Itoa(state.MaxChanges))
+	}
+	uploads, err := d.uploadsOf(ctx, m, changes)
+	if err != nil {
+		return job, err
+	}
+	pending, err := asked(changes, job.jars, d.state.Get().Updates.Known, uploads)
 	if err != nil {
 		return job, err
 	}
 	job.applied, job.base.Changes = pending, pending
-	ins, err := d.modInputs(ctx, m, job.jars, []string{m.GameVersion}, m.Unstable)
+	picked, err := d.picked(ctx, m, pending)
+	var ins []mods.Input
+	if err == nil {
+		ins, err = d.modInputs(ctx, m, job.jars, []string{m.GameVersion}, m.Unstable, picked)
+	}
 	switch {
 	case err == nil:
 		job.in = ins[0]
@@ -105,10 +118,16 @@ func (d *daemon) planMods(ctx context.Context, changes []state.ModChange) (job m
 		}
 		job.in, job.base.Offline = knownInput(m, job.jars, d.state.Get().Updates.Known), true
 	}
+	job.in.Picked, job.in.Uploads = map[string]mods.Version{}, uploads
+	for _, v := range picked {
+		job.in.Picked[v.ID] = v
+	}
 	job.known = knownMods(job.in)
 	for i, c := range pending {
 		if j, ok := mods.Find(job.jars, c.File, c.SHA512); ok && job.known[j.SHA512].Project != "" {
 			pending[i].Name, pending[i].Project = job.known[j.SHA512].Name, job.known[j.SHA512].Project
+		} else if c.Action == string(mods.ActionAdd) && c.Project != "" {
+			pending[i].Name = cmp.Or(job.in.Names[c.Project], c.Project)
 		}
 	}
 	job.in.Wants = wantsOf(pending)
@@ -150,17 +169,22 @@ func (d *daemon) keptOff(job modsJob) (bases []string) {
 	return bases
 }
 
-// asked is changes as a plan takes them, with the name and the project of their jars, or why
-// they cannot be asked for.
-func asked(changes []state.ModChange, jars []mods.Jar, known map[string]state.KnownMod) ([]state.ModChange, error) {
-	if len(changes) > state.MaxChanges {
-		return nil, api.Fail(http.StatusBadRequest, "mods.too_many", strconv.Itoa(state.MaxChanges))
-	}
-	all := []mods.Action{mods.ActionEnable, mods.ActionDisable, mods.ActionRemove, mods.ActionUpdate}
+// asked is changes, at most state.MaxChanges, as a plan takes them, with the name and the
+// project of their jars, or why they cannot be asked for.
+func asked(changes []state.ModChange, jars []mods.Jar, known map[string]state.KnownMod, uploads map[string]mods.Jar) ([]state.ModChange, error) {
+	all := []mods.Action{mods.ActionEnable, mods.ActionDisable, mods.ActionRemove, mods.ActionUpdate, mods.ActionAdd}
 	out := make([]state.ModChange, 0, len(changes))
 	for _, c := range changes {
 		if !slices.Contains(all, mods.Action(c.Action)) {
 			return nil, api.Fail(http.StatusBadRequest, "mods.unknown_action", logs.Sanitize(c.Action))
+		}
+		if mods.Action(c.Action) == mods.ActionAdd {
+			named, err := addable(c, uploads)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, named)
+			continue
 		}
 		j, ok := mods.Find(jars, c.File, c.SHA512)
 		if !ok {
@@ -170,8 +194,49 @@ func asked(changes []state.ModChange, jars []mods.Jar, known map[string]state.Kn
 			}
 			j = mods.Jar{File: named.File} // another content now: the plan says so
 		}
-		c.Name, c.Project = cmp.Or(known[j.SHA512].Name, j.Label()), known[j.SHA512].Project
+		project := known[j.SHA512].Project
+		if c.Version != "" && mods.Action(c.Action) == mods.ActionUpdate {
+			project = cmp.Or(project, c.Project) // the version chosen is of the project it was chosen from
+		}
+		c.Name, c.Project = cmp.Or(known[j.SHA512].Name, j.Label()), project
 		out = append(out, c)
+	}
+	return out, nil
+}
+
+// addable is c, an add, with a name, or why it cannot be asked for: one from Modrinth needs
+// a project and a version, and a jar sent must still be among uploads.
+func addable(c state.ModChange, uploads map[string]mods.Jar) (state.ModChange, error) {
+	switch {
+	case c.Project != "" && mods.ValidID(c.Project) && mods.ValidID(c.Version):
+		c.Name = c.Project
+		return c, nil
+	case c.Project != "" || !mods.SafeName(c.File) || !checksum.Valid("sha512", c.SHA512):
+		return c, api.Fail(http.StatusBadRequest, "mods.bad_add")
+	}
+	up, ok := uploads[c.SHA512]
+	if !ok {
+		return c, api.Fail(http.StatusNotFound, "mods.upload_gone", logs.Sanitize(c.File))
+	}
+	c.Name = cmp.Or(up.Meta.Name, up.Label())
+	return c, nil
+}
+
+// picked are the versions that the adds and updates of changes choose, of those that Modrinth
+// has of their projects for the game; a version it does not have is left out.
+func (d *daemon) picked(ctx context.Context, m instance.Manifest, changes []state.ModChange) ([]mods.Version, error) {
+	var out []mods.Version
+	for _, c := range changes {
+		if a := mods.Action(c.Action); c.Version == "" || c.Project == "" || a != mods.ActionAdd && a != mods.ActionUpdate {
+			continue
+		}
+		vs, err := d.o.modrinth.Versions(ctx, c.Project, m.Loader, m.GameVersion)
+		if err != nil {
+			return nil, err
+		}
+		if i := slices.IndexFunc(vs, func(v mods.Version) bool { return v.ID == c.Version }); i >= 0 {
+			out = append(out, vs[i])
+		}
 	}
 	return out, nil
 }
@@ -191,11 +256,11 @@ func (d *daemon) placesFree(job changeJob) error {
 }
 
 // withoutModrinth is why changes cannot be planned after the failure err of Modrinth, or nil
-// if none of it needs new files.
+// if none of it needs Modrinth: a jar sent is added without it.
 func withoutModrinth(changes []state.ModChange, err error) error {
 	var need []string
 	for _, p := range changes {
-		if a := mods.Action(p.Action); a != mods.ActionDisable && a != mods.ActionRemove {
+		if a := mods.Action(p.Action); a != mods.ActionDisable && a != mods.ActionRemove && (a != mods.ActionAdd || p.Project != "") {
 			need = append(need, p.Name)
 		}
 	}
@@ -209,7 +274,7 @@ func withoutModrinth(changes []state.ModChange, err error) error {
 func wantsOf(changes []state.ModChange) []mods.Want {
 	var wants []mods.Want
 	for _, p := range changes {
-		wants = append(wants, mods.Want{Action: mods.Action(p.Action), Project: p.Project, File: p.File, SHA512: p.SHA512})
+		wants = append(wants, mods.Want{Action: mods.Action(p.Action), Project: p.Project, File: p.File, SHA512: p.SHA512, Version: p.Version})
 	}
 	return wants
 }
@@ -220,12 +285,13 @@ func tell(plan *api.ModsPlan, in mods.Input, built mods.Plan) {
 	plan.Unchecked, plan.Lost, plan.Copies, plan.MayHave = unchecked(in, built.Unchecked), built.Lost, built.Copies, built.MayHave
 	plan.Broken, plan.Missing = conflicts(built.Broken), conflicts(built.Missing)
 	plan.Restart = !built.Empty()
+	plan.Downgrade = slices.ContainsFunc(plan.Updates, func(u state.ModUpdate) bool { return u.Older })
 	for _, on := range built.Enabled {
 		plan.Enabled = append(plan.Enabled, api.ModOn{File: on.File, Name: on.Name, NeededBy: on.NeededBy})
 	}
 	change := func(w mods.Want) state.ModChange {
 		i := slices.IndexFunc(plan.Changes, func(p state.ModChange) bool {
-			return p.Action == string(w.Action) && p.File == w.File && p.SHA512 == w.SHA512
+			return p.Action == string(w.Action) && p.File == w.File && p.SHA512 == w.SHA512 && p.Project == w.Project && p.Version == w.Version
 		})
 		return plan.Changes[i] // every one of the plan is one of these
 	}

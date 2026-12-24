@@ -32,6 +32,8 @@ const (
 	MaxJars = 500
 	// MaxJarSize is the size of the largest jar that is read.
 	MaxJarSize = 256 << 20
+	// MaxUploads is how many jars sent by their owners are kept, the newest.
+	MaxUploads = 4
 	// maxEntry is the size of the largest file read inside a jar.
 	maxEntry = 1 << 20
 	// maxDirectory is how much zip.NewReader may read: it keeps every entry it finds,
@@ -56,6 +58,7 @@ type Jar struct {
 	Disabled bool
 	SHA512   string // empty if it could not be read
 	Size     int64
+	Root     bool // the file belongs to root: someone copied it with sudo
 	Meta     Meta // zero if the jar says nothing readable
 }
 
@@ -71,6 +74,7 @@ type Meta struct {
 	Partial           bool              // it may provide more: Provides or Bundled could not be read, and is empty
 	Unsure            bool              // Requires or Breaks could not be read, and is empty
 	Plain             bool              // it was read and does not describe itself: a server leaves it out
+	Loader            string            // "fabric" or "paper", by the file it was read from; empty if none
 }
 
 // loaderIDs are what the game and Fabric's loader provide by themselves.
@@ -180,11 +184,18 @@ func scan(dir string, read func(e fs.DirEntry, disabled bool) Jar) (jars []Jar, 
 }
 
 func read(dir string, e fs.DirEntry, disabled bool) Jar {
-	j := Jar{File: e.Name(), Disabled: disabled}
-	if info, err := e.Info(); err == nil {
+	j := ReadJar(filepath.Join(dir, e.Name()))
+	j.Disabled = disabled
+	return j
+}
+
+// ReadJar reads the jar at path, never through a link, with what could be read of it.
+func ReadJar(path string) Jar {
+	j := Jar{File: filepath.Base(path)}
+	if info, err := os.Lstat(path); err == nil {
 		j.Size = info.Size()
 	}
-	f, info, err := fsutil.OpenRegular(filepath.Join(dir, j.File), MaxJarSize)
+	f, info, err := fsutil.OpenRegular(path, MaxJarSize)
 	if err != nil {
 		return j
 	}
@@ -343,7 +354,7 @@ func fabric(z *zip.Reader, data []byte) (Meta, error) {
 		return Meta{}, err
 	}
 	m := Meta{ID: mod.ID, Name: mod.Name, Version: mod.Version, Provides: mod.Provides,
-		Requires: rangesOf(mod.Depends), ClientOnly: mod.clientOnly()}
+		Requires: rangesOf(mod.Depends), ClientOnly: mod.clientOnly(), Loader: "fabric"}
 	m.Games = m.Requires["minecraft"]
 	if mod.Breaks != nil {
 		var breaks map[string]json.RawMessage
@@ -563,7 +574,7 @@ func paperPlugin(z *zip.Reader, data []byte) (Meta, error) {
 
 // pluginMeta is a plugin that needs any version of each of depends; api and provides may be anything.
 func pluginMeta(z *zip.Reader, name, version string, api, provides yaml.Node, depends []string) Meta {
-	m := Meta{ID: name, Name: name, Version: version, Requires: map[string]string{}, AddsContent: new(addsContent(z))}
+	m := Meta{ID: name, Name: name, Version: version, Requires: map[string]string{}, AddsContent: new(addsContent(z)), Loader: "paper"}
 	for _, id := range depends {
 		m.Requires[id] = "*"
 	}

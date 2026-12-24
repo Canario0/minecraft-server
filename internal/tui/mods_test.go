@@ -17,6 +17,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -25,7 +26,6 @@ type modsFake struct {
 	list     api.Mods
 	plan     func(changes []state.ModChange) api.ModsPlan // nil plans each change as asked
 	checks   map[string]api.ModCheck
-	versions map[string]api.ModVersions
 	progress []api.Progress // what an apply says before it waits for waits["mods apply"]
 
 	plans   [][]state.ModChange
@@ -115,15 +115,6 @@ func (s *service) CheckMod(ctx context.Context, file string) (api.ModCheck, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.modsOf().checks[file], nil
-}
-
-func (s *service) ModVersions(ctx context.Context, file string) (api.ModVersions, error) {
-	if err := s.do(ctx, "mods versions"); err != nil {
-		return api.ModVersions{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.modsOf().versions[file], nil
 }
 
 // someMods are five jars: two on, one with an update found, one off, and one of the owner.
@@ -237,7 +228,7 @@ func TestModsActions(t *testing.T) {
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("down", "enter")
 	r.opened("EasyAuth", "easyauth-3.4.1.jar")
-	if got := r.buttons(); !slices.Equal(got, []string{"Close", "Disable", "Update to 3.4.2", "Check for an update", "Compatible versions", "Delete"}) {
+	if got := r.buttons(); !slices.Equal(got, []string{"Close", "Disable", "Update to 3.4.2", "Change version…", "Check for an update", "Delete"}) {
 		t.Fatalf("buttons %q", got)
 	}
 	r.press("Update to 3.4.2")
@@ -250,7 +241,8 @@ func TestModsActions(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter")
 	r.opened("EasyAuth")
-	if !r.m.popup.dialog.sheet(r.m).buttons[5].loses {
+	buttons := r.m.popup.dialog.sheet(r.m).buttons
+	if !buttons[slices.IndexFunc(buttons, func(b button) bool { return b.label == "Delete" })].loses {
 		t.Errorf("Delete loses nothing")
 	}
 	r.press("Delete")
@@ -260,16 +252,14 @@ func TestModsActions(t *testing.T) {
 	}
 }
 
-// A check asks Modrinth now; what it finds can be marked. The versions say which games have one.
-func TestModsCheckAndVersions(t *testing.T) {
+// A check asks Modrinth now; what it finds can be marked.
+func TestModsCheck(t *testing.T) {
 	t.Parallel()
 	s := modsService()
 	s.modsOf().checks = map[string]api.ModCheck{"lithium-0.21.2.jar": {File: "lithium-0.21.2.jar", Name: "Lithium",
 		Update:  &state.ModUpdate{File: "lithium-0.21.2.jar", Name: "Lithium", From: "0.21.2", To: "0.21.3"},
 		With:    []state.ModUpdate{{Name: "Fabric API", To: "0.140", Dependency: true}},
 		Missing: []api.ModConflict{{Name: "Lithium", With: "Fabric API"}}}}
-	s.modsOf().versions = map[string]api.ModVersions{"lithium-0.21.2.jar": {File: "lithium-0.21.2.jar", Name: "Lithium", More: true,
-		Games: []api.GameSupport{{Game: "26.4", Version: "0.22.0", Beta: true}, {Game: "26.3", Version: "0.21.3", Installed: true}}}}
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("enter")
 	r.opened("Lithium")
@@ -277,23 +267,6 @@ func TestModsCheckAndVersions(t *testing.T) {
 	r.opened("Lithium 0.21.2 → 0.21.3", "with: new dependency: Fabric API", "Lithium may need Fabric API, which is not there")
 	r.press("Mark the update")
 	r.shows("1 change not applied: update Lithium", "→ 0.21.3")
-	r.pass(time.Second)
-	r.keys("enter")
-	r.opened("Lithium")
-	r.press("Compatible versions")
-	r.opened("26.4  0.22.0  (test version)", "26.3  0.21.3  (installed)", "Modrinth has versions for older games too")
-	r.fits(80, 24)
-
-	// Of one that Modrinth does not know, what the jar says.
-	s.withMods(func(f *modsFake) {
-		f.versions["mimod.jar"] = api.ModVersions{File: "mimod.jar", Name: "mimod.jar", Own: true, Declared: ">=26.1"}
-	})
-	r.keys("esc", "down", "down", "down")
-	r.pass(time.Second)
-	r.keys("enter")
-	r.opened("mimod.jar")
-	r.press("Compatible versions")
-	r.opened("mimod.jar is not on Modrinth; it says that it is for: >=26.1")
 }
 
 // Apply shows the plan with the players and the backup, as a restore does, and sends what
@@ -404,7 +377,7 @@ func TestModsStartFailedSaysTheCulpritOnce(t *testing.T) {
 	r := inMods(t, s, "es", 100, 30)
 	r.keys("space", "tab", "enter")
 	r.press("Aplicar")
-	r.opened("Minecraft no arrancó con los mods nuevos", "Se queda parado: Roto necesita", "el backup de antes", id)
+	r.opened("Minecraft no arrancó con los mods nuevos", "Se queda parado: Roto necesita", "backup de antes del cambio es", id)
 	if r.says("mcsctl") || strings.Count(r.text(), "no arrancó") != 1 {
 		t.Errorf("a command in the window\n%s", r.text())
 	}
@@ -1224,5 +1197,100 @@ func TestModsBarKeepsMarkKeys(t *testing.T) {
 		}
 		r.keys("enter") // Esc empties the filter, which the title says: it is the first to go
 		want(space, u, del, slash, "Ctrl+C")
+	}
+}
+
+// «Change version…» opens the card of the mod, and a version marks an update to it.
+func TestMenuChangeVersion(t *testing.T) {
+	t.Parallel()
+	for lang, label := range map[string]string{"en": "Change version…", "es": "Cambiar versión…"} {
+		s := modsService()
+		card := lithium()
+		card.Downloads = 5_000_000
+		s.catalogOf().cards["lithium-0.21.2.jar"] = card
+		r := inMods(t, s, lang, 80, 24)
+		r.keys("enter")
+		r.press(label)
+		r.until("the card", func() bool { d, ok := r.m.popup.dialog.(*modCard); return ok && !d.asking })
+		r.shows("0.21.3", "0.21.2", "CaffeineMC", r.m.p.T("cli.mods_downloads", present.Downloads(r.m.p, card.Downloads)))
+		r.fits(80, 24)
+		r.press(r.m.p.T("tui.mods.card_change"))
+		want := []state.ModChange{{Action: "update", Project: "gvQqBUqZ", File: "lithium-0.21.2.jar", SHA512: "aa11", Name: "Lithium", Version: "l3"}}
+		if !slices.Equal(r.m.mods.changes, want) {
+			t.Fatalf("%s: changes %+v", lang, r.m.mods.changes)
+		}
+		r.until("closed", func() bool { return r.m.popup == nil })
+	}
+}
+
+// The card of a jar of the owner says what it declares, and has nothing to press.
+func TestMenuChangeVersionOwn(t *testing.T) {
+	t.Parallel()
+	s := modsService()
+	s.catalogOf().cards["mimod.jar"] = api.ModCard{ModHit: api.ModHit{Title: "mimod.jar"}, File: "mimod.jar", Own: true, Declared: "26.3"}
+	r := inMods(t, s, "es", 80, 24)
+	r.keys("down", "down", "down", "enter")
+	r.press("Cambiar versión…")
+	r.until("the card", func() bool { d, ok := r.m.popup.dialog.(*modCard); return ok && !d.asking })
+	r.shows("no está en Modrinth", "26.3")
+	if r.says(r.m.p.T("cli.mods_downloads", "0")) {
+		t.Errorf("downloads of an own jar\n%s", r.text())
+	}
+	if got := r.buttons(); !slices.Equal(got, []string{"Cerrar"}) {
+		t.Errorf("buttons %q", got)
+	}
+}
+
+// A downgrade is warned of in yellow, and the backup box stays ticked.
+func TestApplyDowngradeWarnsYellow(t *testing.T) {
+	t.Parallel()
+	for lang, warning := range map[string]string{
+		"en": "Going back to an older version can break what the mod saved in the world",
+		"es": "Bajar de versión puede romper lo que el mod guardó en el mundo",
+	} {
+		s := modsService()
+		backupPlan(s, func(p *api.ModsPlan) { p.Downgrade = true })
+		r := inMods(t, s, lang, 80, 24)
+		r.keys("space", "tab", "enter")
+		r.opened("☑ " + r.m.p.T("tui.mods.backup_first"))
+		r.shows(warning)
+		r.fits(80, 24)
+		if !strings.Contains(r.raw(), strings.TrimSuffix(r.m.look.yellow.Render(warning[:12]), "\x1b[m")) {
+			t.Errorf("%s: the warning is not yellow\n%q", lang, r.raw())
+		}
+	}
+}
+
+// Jars copied as root are said under the table, and only then.
+func TestRootNote(t *testing.T) {
+	t.Parallel()
+	for lang, note := range map[string]string{"en": "Root jars: sudo mv them out of mods, then mcsctl mods add ./FILE.jar", "es": "Jars de root: sácalos de mods (sudo mv) y mcsctl mods add ./FICHERO.jar"} {
+		s := modsService()
+		r := inMods(t, s, lang, 80, 24)
+		if r.says(note[:15]) {
+			t.Errorf("%s: a note with no jar of root\n%s", lang, r.text())
+		}
+		s2 := modsService()
+		s2.modsOf().list.Installed[3].Root = true
+		r = inMods(t, s2, lang, 80, 24)
+		r.shows(note)
+		r.fits(80, 24)
+	}
+}
+
+// The room of the changes is forgotten when the tab does not draw it, so a smaller window
+// does not put the search below the screen.
+func TestChangesRowForgotten(t *testing.T) {
+	t.Parallel()
+	r := inMods(t, modsService(), "en", 80, 24)
+	r.text()
+	if r.m.mods.changesRow == 0 {
+		t.Fatal("no row of changes")
+	}
+	r.m.mods.loaded = false
+	r.m.mods.err = errors.New("down")
+	r.text()
+	if r.m.mods.changesRow != 0 {
+		t.Errorf("changesRow %d", r.m.mods.changesRow)
 	}
 }

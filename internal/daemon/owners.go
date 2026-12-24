@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/mods"
 )
 
 // serviceUser is the account that the package creates for the service.
@@ -144,10 +144,7 @@ func owner(path string) int {
 	if err != nil {
 		return -1
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		return int(st.Uid)
-	}
-	return -1
+	return mods.Owner(info)
 }
 
 // userName returns the name of an account, or its number if it has none.

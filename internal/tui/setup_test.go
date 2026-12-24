@@ -5,6 +5,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -51,18 +52,18 @@ func (r *rig) toEnd() {
 // toSummary goes through every step with what each has chosen.
 func (r *rig) toSummary() {
 	r.t.Helper()
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("enter")
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	r.shows("Recommended. The latest stable.")
 	r.keys("enter")
-	r.stepOf(3, 6)
+	r.pastMods()
 	r.keys("enter")
-	r.stepOf(4, 6)
+	r.stepOf(5, 7)
 	r.keys("enter")
-	r.stepOf(5, 6)
+	r.stepOf(6, 7)
 	r.keys("enter")
-	r.stepOf(6, 6)
+	r.stepOf(7, 7)
 	r.shows("already installed")
 }
 
@@ -84,7 +85,7 @@ func TestOnboardingSteps(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("mcsctl  Let's set up your server", "● ○ ○ ○ ○ ○   Step 1 of 6", "Server type", "● Fabric", "Recommended.", "○ Paper", "○ Vanilla",
+	r.shows("mcsctl  Let's set up your server", "● ○ ○ ○ ○ ○ ○   Step 1 of 7", "Server type", "● Fabric", "Recommended.", "○ Paper", "○ Vanilla",
 		"It cannot be changed once the world is created.")
 	r.toSummary()
 	r.shows("✓ ✓ ✓ ✓ ●", "Fabric 26.3, 14 GB of memory", "Only invited", "25, already installed", "☐ I accept the Minecraft EULA",
@@ -98,7 +99,7 @@ func TestOnboardingSteps(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
-	if got := s.requests(); len(got) != 1 || got[0] != usualRequest {
+	if got := s.requests(); len(got) != 1 || !reflect.DeepEqual(got[0], usualRequest) {
 		t.Errorf("%+v", got)
 	}
 }
@@ -115,7 +116,7 @@ func TestNothingBeforeInstall(t *testing.T) {
 		t.Errorf("%d setups", n)
 	}
 	for _, c := range s.all() {
-		if !strings.HasPrefix(c, "status") && !strings.HasPrefix(c, "options") && !strings.HasPrefix(c, "settings") && !strings.HasPrefix(c, "plan") {
+		if !strings.HasPrefix(c, "status") && !strings.HasPrefix(c, "options") && !strings.HasPrefix(c, "settings") && !strings.HasPrefix(c, "plan") && !strings.HasPrefix(c, "setup mods") {
 			t.Errorf("%q before the setup was confirmed: %v", c, s.all())
 		}
 	}
@@ -143,23 +144,23 @@ func TestEscGoesBack(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("esc")
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	if r.quit || r.m.screen != onboarding {
 		t.Fatal("Esc left the first step")
 	}
 	r.keys("enter")
 	r.shows("26.2")
 	r.keys("down", "enter")
-	r.stepOf(3, 6)
+	r.stepOf(3, 7)
 	r.keys("esc")
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	r.shows("● 26.2")
 	r.keys("esc")
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("esc", "esc")
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	if r.quit {
 		t.Error("Esc left")
 	}
@@ -176,19 +177,19 @@ func TestVersionWithoutLoader(t *testing.T) {
 		return api.SetupPlan{Loader: loader, Version: version, JavaMajor: 25, JavaFound: true}, nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("enter")
 	r.shows("26.1")
 	r.keys("down", "down", "enter")
 	r.shows("404")
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	if s.called("plan fabric 26.1 false") != 1 {
 		t.Errorf("%v", s.all())
 	}
 	r.keys("up", "enter")
-	r.stepOf(3, 6)
+	r.pastMods()
 	r.keys("enter", "enter", "enter")
-	r.stepOf(6, 6)
+	r.stepOf(7, 7)
 	r.shows("Fabric 26.2")
 }
 
@@ -196,38 +197,38 @@ func TestAdminValidation(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("enter")
 	r.shows("Recommended. The latest stable.")
 	r.keys("enter")
-	r.stepOf(3, 6)
+	r.pastMods()
 	r.keys("enter")
-	r.stepOf(4, 6)
+	r.stepOf(5, 7)
 	r.shows("Whoever is in the minecraft group controls the whole server.", "Hardcore mode")
 	r.keys("down", "down") // past the two options, to the name
 	r.types("a b")
 	r.keys("enter")
 	r.shows("3 to 16 letters")
-	r.stepOf(4, 6)
+	r.stepOf(5, 7)
 	r.keys("backspace", "backspace", "backspace")
 	r.keys("enter")
-	r.stepOf(5, 6)
+	r.stepOf(6, 7)
 	r.keys("enter")
-	r.stepOf(6, 6)
+	r.stepOf(7, 7)
 	r.keys("esc", "esc")
-	r.stepOf(4, 6)
+	r.stepOf(5, 7)
 	r.keys("down", "down")
 	r.types("Pepe_1")
 	r.keys("down", "enter", "up", "enter") // Enter marks the box, as Space does; on the name it goes on
-	r.stepOf(5, 6)
+	r.stepOf(6, 7)
 	r.keys("enter")
-	r.stepOf(6, 6)
+	r.stepOf(7, 7)
 	r.shows("admin: Pepe_1", "Yes: whoever dies")
 	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Admin, want.Hardcore = "Pepe_1", true
-	if got := s.requests(); got[0] != want {
+	if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 		t.Errorf("%+v", got[0])
 	}
 }
@@ -238,12 +239,12 @@ func TestOnboardingMouse(t *testing.T) {
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("○ Paper")
 	r.click("Paper") // as the focus and Enter: it is chosen and it goes on
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	r.shows("Recommended")
 	r.keys("enter")
-	r.stepOf(3, 6)
+	r.pastMods()
 	r.keys("enter", "enter", "enter")
-	r.stepOf(6, 6)
+	r.stepOf(7, 7)
 	r.shows("Paper 26.3")
 	r.click("Install")
 	if n := r.setups(s); n != 0 {
@@ -252,19 +253,19 @@ func TestOnboardingMouse(t *testing.T) {
 	r.click("I accept")
 	r.shows("☑ I accept")
 	r.click(" Back ") // Backups is in the summary too
-	r.stepOf(5, 6)
+	r.stepOf(6, 7)
 	// Without the mouse, the keys do it all.
 	r.keys("ctrl+t")
 	if r.m.mouse {
 		t.Fatal("the mouse is still on")
 	}
 	r.keys("enter")
-	r.stepOf(6, 6)
+	r.stepOf(7, 7)
 	r.keys("tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Loader = "paper"
-	if got := s.requests(); got[0] != want {
+	if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 		t.Errorf("%+v", got[0])
 	}
 }
@@ -286,20 +287,20 @@ func TestOnboardingOffline(t *testing.T) {
 		return o, nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("enter")
 	r.shows("✗ The versions of Fabric could not be listed", "503", "Try again")
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	asked := s.called("options fabric false")
 	r.keys("enter")
 	r.until("asked again", func() bool { return s.called("options fabric false") > asked && r.m.ob.list() != nil })
 	r.shows("Try again")
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	down.Store(false)
 	r.keys("enter")
 	r.shows("● 26.3", "Recommended. The latest stable.")
 	r.keys("enter")
-	r.stepOf(3, 6)
+	r.pastMods()
 	if n := s.setupCalls(); n != 0 {
 		t.Error("a setup")
 	}
@@ -309,7 +310,7 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("enter")
 	r.shows("☐ Include test versions")
 	r.toEnd()
@@ -327,29 +328,30 @@ func TestOnboardingUnstableNeedsConfirm(t *testing.T) {
 	r.pass(time.Second)
 	r.keys("enter") // Cancel
 	r.hides("Test versions can have bugs")
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	r.pass(time.Second)
 	r.keys("enter")
 	r.shows("Use it")
 	r.keys("esc")
 	r.hides("Use it")
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	r.pass(time.Second)
 	r.keys("enter")
 	r.shows("Use it")
 	r.keys("right")
 	r.pass(time.Second)
 	r.keys("enter")
-	r.stepOf(3, 6)
+	r.stepOf(3, 7)
 	r.pass(time.Second) // the Enter of the pop-up does not go on to the next step
-	r.keys("enter", "enter", "enter")
-	r.stepOf(6, 6)
+	r.modsKnown()
+	r.keys("enter", "enter", "enter", "enter")
+	r.stepOf(7, 7)
 	r.shows("Fabric 26.4-rc-1, 14 GB of memory · test version")
 	r.keys("space", "tab", "enter")
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
 	want := usualRequest
 	want.Version, want.Unstable = "26.4-rc-1", true
-	if got := s.requests(); got[0] != want {
+	if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 		t.Errorf("%+v", got[0])
 	}
 }
@@ -392,7 +394,7 @@ func TestOnboardingProgress(t *testing.T) {
 			}
 			r.shows("✗ Putting the files in place", "✗ The installation has failed", "Port 25565", "Ctrl+C quit")
 			r.keys("enter")
-			r.stepOf(6, 6)
+			r.stepOf(7, 7)
 			r.shows("Install")
 			r.keys("ctrl+c")
 			r.until("it leaves", func() bool { return r.quit })
@@ -428,7 +430,7 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	other.st.Configured, other.st.Loader, other.st.GameVersion = true, "fabric", "26.3"
 	again := newRig(t, other, "en", 80, 24)
 	again.shows("Installing, asked by pepe", "It goes on in the service even if you close this.")
-	if again.says("Step 1 of 6") || again.says("There is already a server") {
+	if again.says("Step 1 of 7") || again.says("There is already a server") {
 		t.Errorf("%s", again.text())
 	}
 	other.change(func() { other.st.Operation, other.st.Setup = nil, "" })
@@ -443,21 +445,21 @@ func TestOnboardingSmallTerminal(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.fits(80, 24)
 	r.keys("enter")
 	r.shows("Recommended. The latest stable.")
 	r.fits(80, 24)
 	r.keys("enter")
-	r.stepOf(3, 6)
+	r.pastMods()
 	r.fits(80, 24)
 	r.keys("enter")
-	r.stepOf(4, 6)
+	r.stepOf(5, 7)
 	r.fits(80, 24)
 	r.keys("enter")
-	r.stepOf(5, 6)
+	r.stepOf(6, 7)
 	r.keys("enter")
-	r.stepOf(6, 6)
+	r.stepOf(7, 7)
 	r.fits(80, 24)
 	x, y := r.find("Install")
 	r.keys("space", "tab")
@@ -499,7 +501,7 @@ func TestOnboardingNoColor(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("Step 1 of 6")
+	r.shows("Step 1 of 7")
 	if !colour.MatchString(r.raw()) {
 		t.Fatal("there are no colours to take away")
 	}
@@ -523,16 +525,16 @@ func TestOnboardingNoColor(t *testing.T) {
 	check()
 	r.toStart()
 	r.keys("enter")
-	r.stepOf(3, 6)
+	r.pastMods()
 	r.shows("[●]")
 	check()
 	r.keys("enter")
-	r.stepOf(4, 6)
+	r.stepOf(5, 7)
 	check()
 	r.keys("enter")
-	r.stepOf(5, 6)
+	r.stepOf(6, 7)
 	r.keys("enter")
-	r.stepOf(6, 6)
+	r.stepOf(7, 7)
 	r.shows("[☐ I accept the Minecraft EULA]")
 	check()
 	r.keys("tab")
@@ -547,21 +549,24 @@ func TestOnboardingSpanish(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "es", 80, 24)
-	r.shows("mcsctl  Vamos a preparar tu servidor", "Paso 1 de 6", "Tipo de servidor", "¿Qué servidor quieres?",
+	r.shows("mcsctl  Vamos a preparar tu servidor", "Paso 1 de 7", "Tipo de servidor", "¿Qué servidor quieres?",
 		"● Fabric", "Recomendado. Para añadir mods y mejorar el rendimiento.", "Para usar plugins. No admite mods de Fabric.",
 		"El juego original, sin añadidos.", "No se podrá cambiar después con el mundo ya creado.", "salir sin cambios")
 	r.keys("enter")
-	r.shows("Paso 2 de 6", "¿Qué versión de Minecraft?", "Recomendada. La última estable.",
+	r.shows("Paso 2 de 7", "¿Qué versión de Minecraft?", "Recomendada. La última estable.",
 		"Los jugadores tienen que usar la misma versión.", "mcsctl nunca la cambiará sin que lo pidas.", "Incluir versiones de prueba")
 	r.keys("enter")
-	r.shows("Paso 3 de 6", "¿Cuánta memoria puede usar el servidor?", "Tu máquina tiene 16 GB. Dejamos 2 GB para el sistema.")
+	r.shows("Paso 3 de 7", "Mods", "¿Qué mods quieres? Se instalan antes del primer arranque.", "Ninguno por ahora.", "Buscar más…",
+		"Después se pueden añadir, quitar, activar o desactivar en la pestaña Mods.")
 	r.keys("enter")
-	r.shows("Paso 4 de 6", "¿Quién puede entrar?", "Solo quien yo invite", "(whitelist)", "Cualquiera que tenga la dirección",
+	r.shows("Paso 4 de 7", "¿Cuánta memoria puede usar el servidor?", "Tu máquina tiene 16 GB. Dejamos 2 GB para el sistema.")
+	r.keys("enter")
+	r.shows("Paso 5 de 7", "¿Quién puede entrar?", "Solo quien yo invite", "(whitelist)", "Cualquiera que tenga la dirección",
 		"Tu nombre en Minecraft, para ser administrador", "Modo extremo (hardcore)", "Quien esté en el grupo minecraft controla el servidor entero.")
 	r.keys("enter")
-	r.shows("Paso 5 de 6", "¿Cada cuánto se copia el mundo?", "Hacer un backup cada", "‹ 24 h ›", "Guardar los últimos", "‹ 3 ›")
+	r.shows("Paso 6 de 7", "¿Cada cuánto se copia el mundo?", "Hacer un backup cada", "‹ 24 h ›", "Guardar los últimos", "‹ 3 ›")
 	r.keys("enter")
-	r.shows("Paso 6 de 6", "Esto es lo que vamos a hacer:", "Fabric 26.3, 14 GB de memoria", "Acepto la EULA de Minecraft",
+	r.shows("Paso 7 de 7", "Esto es lo que vamos a hacer:", "Fabric 26.3, 14 GB de memoria", "Acepto la EULA de Minecraft",
 		"Hasta aquí no se ha descargado ni creado nada.", "Atrás", "Instalar")
 }
 
@@ -588,7 +593,7 @@ func TestForeignAndRecover(t *testing.T) {
 	}
 	// Once the files are gone, it goes on by itself.
 	s.change(func() { s.st.Setup = api.SetupNew })
-	r.shows("Step 1 of 6")
+	r.shows("Step 1 of 7")
 
 	s = newSetupService()
 	s.st = newService().st // it runs without its settings
@@ -609,7 +614,7 @@ func TestForeignAndRecover(t *testing.T) {
 	}
 	r.keys("enter") // nothing to mark: the focus is on Recover
 	r.until("the setup", func() bool { return s.setupCalls() == 1 })
-	if got := s.requests(); got[0] != (api.SetupRequest{Recover: true, Memory: "13G"}) {
+	if got := s.requests(); !reflect.DeepEqual(got[0], api.SetupRequest{Recover: true, Memory: "13G"}) {
 		t.Errorf("%+v", got[0])
 	}
 }
@@ -699,7 +704,7 @@ func TestOnboardingFocusInSight(t *testing.T) {
 		r.keys("shift+tab", "shift+tab") // from the buttons, back to the step
 		sees("☐ I", "Space mark")
 		r.keys("esc", "esc") // two steps before
-		if r.m.ob.step != 3 {
+		if r.m.ob.step != 4 {
 			t.Fatalf("%dx%d: on step %d", w, h, r.m.ob.step+1)
 		}
 		r.keys("down", "down", "down") // one more would scroll past it, to what is below
@@ -721,16 +726,16 @@ func TestOnboardingFocusInSight(t *testing.T) {
 func TestOnboardingAt40x10(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
-		"en": {"Step 6 of 6", "Enter install", "Ctrl+C quit"},
-		"es": {"Paso 6 de 6", "Enter instalar", "Ctrl+C salir"},
+		"en": {"Step 7 of 7", "Enter install", "Ctrl+C quit"},
+		"es": {"Paso 7 de 7", "Enter instalar", "Ctrl+C salir"},
 	} {
 		s := newSetupService()
 		r := newRig(t, s, lang, 40, 10)
-		for step := 1; step <= 5; step++ {
+		for step := 1; step <= 6; step++ {
 			r.shows(stepText(lang, step))
 			r.fits(40, 10)
 			r.pass(time.Second)
-			r.keys("enter")
+			r.onward(step)
 		}
 		r.shows(want[0])
 		r.keys("enter", "tab") // Enter marks the EULA, and Tab goes to Install
@@ -739,7 +744,7 @@ func TestOnboardingAt40x10(t *testing.T) {
 		r.pass(time.Second)
 		r.keys("enter")
 		r.until("the setup", func() bool { return s.setupCalls() == 1 })
-		if got := s.requests(); got[0] != usualRequest {
+		if got := s.requests(); !reflect.DeepEqual(got[0], usualRequest) {
 			t.Errorf("%s: %+v", lang, got[0])
 		}
 	}
@@ -766,7 +771,7 @@ func TestOnboardingTooSmall(t *testing.T) {
 	r.shows("☐ I accept")
 	// On the step of the name, nothing is written either.
 	r.keys("esc", "esc")
-	r.stepOf(4, 6)
+	r.stepOf(5, 7)
 	r.keys("down", "down")
 	r.send(tea.WindowSizeMsg{Width: 10, Height: 5})
 	r.text()
@@ -830,9 +835,9 @@ func TestPageMovesTheFocus(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "en", 40, 10)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("enter")
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	choice := r.m.ob.choice
 	for range 2 { // three fields down, of two a page
 		r.keys("pgdown")
@@ -894,12 +899,12 @@ func TestInstalledAt40x10(t *testing.T) {
 	for _, click := range []bool{false, true} {
 		s := newSetupService()
 		r := newRig(t, s, "en", 40, 10)
-		for step := 1; step <= 5; step++ {
+		for step := 1; step <= 6; step++ {
 			r.shows(stepText("en", step))
 			r.pass(time.Second)
-			r.keys("enter")
+			r.onward(step)
 		}
-		r.shows(stepText("en", 6))
+		r.shows(stepText("en", 7))
 		r.keys("space", "tab")
 		r.pass(time.Second)
 		r.keys("enter")
@@ -977,9 +982,9 @@ func TestFocusWaitsForTheList(t *testing.T) {
 		return usualOptions(loader, unstable), nil
 	}
 	r := newRig(t, s, "en", 80, 24)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("down", "enter") // Paper, whose versions are not known yet
-	r.stepOf(2, 6)
+	r.stepOf(2, 7)
 	if r.m.ob.list() != nil {
 		t.Fatal("the versions are there already")
 	}
@@ -1071,15 +1076,15 @@ func TestBarWhileScrolledAway(t *testing.T) {
 		r.keys("up")
 	}
 	if got := bar(r); !strings.Contains(got, "scroll") || strings.Contains(got, "Esc") || strings.Contains(got, "move") {
-		t.Errorf("step 5: %q", got)
+		t.Errorf("step 7: %q", got)
 	}
 	r.keys("esc") // only brings the focus back
-	if r.m.ob.step != 5 {
+	if r.m.ob.step != 6 {
 		t.Errorf("Esc went to step %d", r.m.ob.step+1)
 	}
 
 	r = newRig(t, newSetupService(), "en", 40, 10)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	for range 10 {
 		r.keys("down")
 	}
@@ -1088,26 +1093,26 @@ func TestBarWhileScrolledAway(t *testing.T) {
 	}
 }
 
-// On step 5 Tab goes first to Install. On Back, Enter is "back" and Esc the step
+// On the last step Tab goes first to Install. On Back, Enter is "back" and Esc the step
 // before: the bar never says "volver" twice.
 func TestBackSaysItOnce(t *testing.T) {
 	t.Parallel()
 	s := newSetupService()
 	r := newRig(t, s, "es", 80, 24)
-	for n := range 5 {
+	for n := range 6 {
 		r.until(fmt.Sprint("step ", n+1), func() bool {
 			return r.m.ob != nil && r.m.ob.base != nil && r.m.ob.step == n && r.m.ob.list() != nil && r.m.ob.planning == nil
 		})
-		r.keys("enter")
+		r.onward(n + 1)
 	}
-	r.until("step 6", func() bool { return r.m.ob.step == 5 })
+	r.until("step 7", func() bool { return r.m.ob.step == 6 })
 	r.keys("tab")
 	r.shows("Enter instalar", "Esc paso anterior")
 	r.keys("tab")
 	r.shows("Enter atrás", "Esc paso anterior")
 	r.hides("volver")
 	r.keys("esc") // from the buttons too, the step before
-	if r.m.ob.step != 4 {
+	if r.m.ob.step != 5 {
 		t.Errorf("on step %d", r.m.ob.step+1)
 	}
 }
@@ -1144,11 +1149,11 @@ func TestNameNeverTraps(t *testing.T) {
 		t.Errorf("Shift+Tab: on %+v, %q", f, r.m.ob.admin.Value())
 	}
 	r.keys("esc")
-	if r.m.ob.admin.Value() != "" || r.m.ob.step != 3 {
+	if r.m.ob.admin.Value() != "" || r.m.ob.step != 4 {
 		t.Errorf("Esc: %q, step %d", r.m.ob.admin.Value(), r.m.ob.step+1)
 	}
 	r.keys("esc")
-	if r.m.ob.step != 2 {
+	if r.m.ob.step != 3 {
 		t.Errorf("the second Esc: step %d", r.m.ob.step+1)
 	}
 }
@@ -1162,15 +1167,15 @@ func TestJavaHintCannotControlTheTerminal(t *testing.T) {
 		return api.SetupPlan{Loader: loader, Version: version, JavaMajor: 25, JavaHint: "sudo apt install \x1b_evil\x1b\\openjdk-25-jre-headless"}, nil
 	}
 	r := newRig(t, s, "en", 100, 30)
-	r.stepOf(1, 6)
+	r.stepOf(1, 7)
 	r.keys("enter", "enter")
-	r.stepOf(3, 6)
+	r.pastMods()
 	r.keys("enter")
-	r.stepOf(4, 6)
+	r.stepOf(5, 7)
 	r.keys("enter")
-	r.stepOf(5, 6)
+	r.stepOf(6, 7)
 	r.keys("enter")
-	r.stepOf(6, 6)
+	r.stepOf(7, 7)
 	r.shows("install it with: sudo apt install openjdk-25-jre-headless")
 	if strings.Contains(r.raw(), "\x1b_") {
 		t.Errorf("an APC reaches the terminal: %q", r.raw())
@@ -1181,12 +1186,12 @@ func TestJavaHintCannotControlTheTerminal(t *testing.T) {
 func (r *rig) toBackups() {
 	r.t.Helper()
 	r.until("the settings", func() bool { return r.m.ob != nil && r.m.ob.memNow != "" })
-	for step := 1; step <= 4; step++ {
-		r.stepOf(step, 6)
+	for step := 1; step <= 5; step++ {
+		r.stepOf(step, 7)
 		r.pass(time.Second)
-		r.keys("enter")
+		r.onward(step)
 	}
-	r.stepOf(5, 6)
+	r.stepOf(6, 7)
 }
 
 func TestOnboardingBackupsStep(t *testing.T) {
@@ -1213,19 +1218,19 @@ func TestOnboardingBackupsStep(t *testing.T) {
 		r.hides("Keep the last")
 		r.fits(w, h)
 		r.keys("enter")
-		r.stepOf(6, 6)
+		r.stepOf(7, 7)
 		r.shows("Only when you ask")
 		r.keys("esc", "esc")
 		r.shows("Who can join?")
 		r.keys("enter", "enter")
-		r.stepOf(6, 6)
+		r.stepOf(7, 7)
 		r.keys("space", "tab")
 		r.pass(time.Second)
 		r.keys("enter")
 		r.until("the setup", func() bool { return s.setupCalls() == 1 })
 		want := usualRequest
 		want.BackupsEvery = "0s"
-		if got := s.requests(); got[0] != want {
+		if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 			t.Errorf("%dx%d: %+v", w, h, got[0])
 		}
 	}
@@ -1260,12 +1265,13 @@ func TestOnboardingStartsFromTheConfig(t *testing.T) {
 		})
 		r := newRig(t, s, "en", 80, 24)
 		r.until("the settings", func() bool { return r.m.ob != nil && r.m.ob.memNow == "6G" })
-		r.stepOf(1, 6)
+		r.stepOf(1, 7)
 		r.keys("enter")
 		r.keys("enter")
+		r.pastMods()
 		r.shows("6 GB")
 		r.keys("enter", "enter")
-		r.stepOf(5, 6)
+		r.stepOf(6, 7)
 		r.shows("‹ 12 h ›", "‹ 7 ›")
 		if change {
 			r.keys("right")
@@ -1281,7 +1287,7 @@ func TestOnboardingStartsFromTheConfig(t *testing.T) {
 		if change {
 			want.BackupsEvery = "24h"
 		}
-		if got := s.requests(); got[0] != want {
+		if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 			t.Errorf("changed %v: %+v", change, got[0])
 		}
 	}
@@ -1316,5 +1322,330 @@ func TestSetupReadEndsWithItsContext(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("read outlives its context")
+	}
+}
+
+// suggested are Lithium and FerriteCore for Fabric, with a version for game; nothing for Paper.
+func suggested(loader, game string) (api.SetupMods, error) {
+	if loader != "fabric" {
+		return api.SetupMods{}, nil
+	}
+	return api.SetupMods{Offered: []api.SetupMod{
+		{ModHit: api.ModHit{Project: "gvQqBUqZ", Slug: "lithium", Title: "Lithium", Author: "CaffeineMC"}, Version: api.ModVersion{ID: "l-" + game, Number: "0.21.2"}, Ticked: true},
+		{ModHit: api.ModHit{Project: "uXXizFIs", Slug: "ferrite-core", Title: "FerriteCore", Author: "malte0811"}, Version: api.ModVersion{ID: "f-" + game, Number: "8.0.0"}, Ticked: true},
+	}}, nil
+}
+
+// pastMods goes on from the Mods step to the memory, once what it suggests is known.
+func (r *rig) pastMods() {
+	r.t.Helper()
+	r.stepOf(3, 7)
+	r.modsKnown()
+	r.keys("enter")
+	r.stepOf(4, 7)
+}
+
+// modsKnown waits for what the Mods step suggests, or for why it cannot be known.
+func (r *rig) modsKnown() {
+	r.t.Helper()
+	r.until("the suggested mods", func() bool { return r.m.ob != nil && !r.m.ob.modsAsking })
+}
+
+// onward goes on from step with Enter: from the Mods step once its mods are known.
+func (r *rig) onward(step int) {
+	r.t.Helper()
+	if step == 3 {
+		r.modsKnown()
+	}
+	r.keys("enter")
+}
+
+// toMods chooses the loader in the place at of the first step and the newest version.
+func (r *rig) toMods(at int) {
+	r.t.Helper()
+	r.stepOf(1, 7)
+	for range at {
+		r.keys("down")
+	}
+	r.keys("enter")
+	r.stepOf(2, 7)
+	r.shows("Recommended. The latest stable.")
+	r.keys("enter")
+	r.stepOf(3, 7)
+}
+
+// Fabric suggests Lithium and FerriteCore ticked; what is unticked is not installed, and
+// another version asks again.
+func TestOnboardingModsFabric(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.suggest = suggested
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(0)
+	r.shows("Mods", "☑ Lithium", "0.21.2", "☑ FerriteCore", "8.0.0", "Search for more…")
+	if n := s.called("setup mods fabric 26.3 false"); n != 1 {
+		t.Fatalf("asked %d times: %v", n, s.all())
+	}
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldMod || f.option != 0 {
+		t.Fatalf("Shift+Tab goes to %+v", f)
+	}
+	r.keys("down", "space")
+	r.shows("☐ FerriteCore")
+	r.keys("tab", "enter")
+	r.stepOf(4, 7)
+	r.keys("enter", "enter", "enter")
+	r.stepOf(7, 7)
+	r.shows("Lithium 0.21.2")
+	if r.says("FerriteCore") {
+		t.Errorf("an unticked mod in the summary\n%s", r.text())
+	}
+	if got := r.m.ob.request(r.m).Mods; !reflect.DeepEqual(got, []api.ModPick{{Project: "gvQqBUqZ", Version: "l-26.3"}}) {
+		t.Errorf("%+v", got)
+	}
+	for range 5 {
+		r.keys("esc")
+	}
+	r.stepOf(2, 7)
+	r.keys("down", "enter")
+	r.stepOf(3, 7)
+	r.shows("☑ FerriteCore")
+	if n := s.called("setup mods fabric 26.2 false"); n != 1 {
+		t.Fatalf("asked %d times for 26.2: %v", n, s.all())
+	}
+	r.until("both for 26.2", func() bool {
+		got := r.m.ob.request(r.m).Mods
+		return len(got) == 2 && got[0].Version == "l-26.2" && got[1].Version == "f-26.2"
+	})
+}
+
+// Paper begins with no plugin, and offers the search.
+func TestOnboardingModsPaper(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.suggest = suggested
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(1)
+	r.shows("Plugins", "None for now.", "Search for more…")
+	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
+		t.Errorf("the focus is on %v", f.kind)
+	}
+	r.keys("shift+tab")
+	if f := r.m.ob.focused(r.m); f.kind != fieldSearch {
+		t.Errorf("Shift+Tab goes to %v", f.kind)
+	}
+	if got := r.m.ob.request(r.m).Mods; len(got) != 0 {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestOnboardingNoModsStepVanilla(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.suggest = suggested
+	r := newRig(t, s, "en", 80, 24)
+	r.stepOf(1, 7)
+	r.keys("down", "down", "enter")
+	r.stepOf(2, 6)
+	r.shows("Recommended. The latest stable.")
+	r.keys("enter")
+	r.stepOf(3, 6)
+	r.shows("How much memory")
+	for _, c := range s.all() {
+		if strings.HasPrefix(c, "setup mods") {
+			t.Errorf("%q with Vanilla", c)
+		}
+	}
+}
+
+// «Search for more…» searches for the loader and game chosen, and a version added from a
+// card is in the list, ticked.
+func TestOnboardingSearchAdds(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.suggest = suggested
+	f := s.catalogOf()
+	f.search = func(q api.ModQuery) api.ModResults {
+		return api.ModResults{Total: 1, Hits: []api.ModHit{sodium().ModHit}}
+	}
+	f.cards[sodium().Project] = sodium()
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(0)
+	r.shows("☑ FerriteCore")
+	r.click("Search for more…")
+	r.until("the search", func() bool { _, ok := r.m.popup.dialog.(*modSearch); return r.m.popup != nil && ok })
+	r.searchFor("sodium")
+	if got := s.searches(); len(got) != 1 || got[0].Loader != "fabric" || got[0].Game != "26.3" {
+		t.Fatalf("searches %+v", got)
+	}
+	r.openCard()
+	r.shows("0.6.13")
+	if r.says("0.7.0-beta.1") {
+		t.Fatalf("a beta with the selector off\n%s", r.text())
+	}
+	r.keys("enter")
+	r.until("back in the search", func() bool { _, ok := r.m.popup.dialog.(*modSearch); return r.m.popup != nil && ok })
+	r.shows("✓ marked")
+	r.keys("esc")
+	r.until("closed", func() bool { return r.m.popup == nil })
+	r.shows("☑ Sodium", "0.6.13")
+	want := []api.ModPick{{Project: "gvQqBUqZ", Version: "l-26.3"}, {Project: "uXXizFIs", Version: "f-26.3"}, {Project: "AANobbMI", Version: "s3"}}
+	if got := r.m.ob.request(r.m).Mods; !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+}
+
+// Without Modrinth the step says so, and goes on without mods.
+func TestOnboardingModsOffline(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.suggest = func(string, string) (api.SetupMods, error) {
+		return api.SetupMods{}, &api.Error{Msgs: []i18n.Message{msg("mods.modrinth_down")}}
+	}
+	r := newRig(t, s, "es", 80, 24)
+	r.shows("Paso 1 de 7")
+	r.keys("enter")
+	r.shows("Paso 2 de 7", "Recomendada. La última estable.")
+	r.keys("enter")
+	r.shows("Paso 3 de 7", "No se puede mirar Modrinth ahora; puedes seguir sin mods y añadirlos luego", "Buscar más…")
+	r.keys("enter")
+	r.shows("Paso 4 de 7")
+	if got := r.m.ob.request(r.m).Mods; len(got) != 0 {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The step fits, with long titles and some suggested mods that have no version, and the
+// focus is seen on each of its rows.
+func TestOnboardingModsAt80x24(t *testing.T) {
+	t.Parallel()
+	for _, size := range [][2]int{{80, 24}, {60, 16}, {40, 10}} {
+		w, h := size[0], size[1]
+		for _, lang := range []string{"es", "en"} {
+			s := newSetupService()
+			s.suggest = func(loader, game string) (api.SetupMods, error) {
+				o, _ := suggested(loader, game)
+				for i := range o.Offered {
+					o.Offered[i].Title = strings.Repeat("ñ", 64)
+					o.Offered[i].Version.Number = strings.Repeat("9", 64)
+				}
+				o.Offered[1].Title = strings.Repeat("模組", 32) // two columns each
+				o.Missing = []string{strings.Repeat("m", 64), "Other"}
+				return o, nil
+			}
+			r := newRig(t, s, lang, 80, 24)
+			r.until("the loaders", func() bool { return r.m.ob != nil && r.m.ob.base != nil })
+			r.keys("enter")
+			r.until("the versions", func() bool { return r.m.ob.list() != nil })
+			r.keys("enter")
+			r.until("the mods", func() bool { return len(r.m.ob.mods) == 2 })
+			if !r.says("Other") {
+				t.Errorf("%s: the missing ones are not named\n%s", lang, r.text())
+			}
+			r.send(tea.WindowSizeMsg{Width: w, Height: h})
+			r.focusSeen(w, h, "")
+			r.keys("shift+tab")
+			r.focusSeen(w, h, "ññ")
+			r.keys("down")
+			r.focusSeen(w, h, "模組")
+			r.keys("down")
+			r.focusSeen(w, h, "…")
+		}
+	}
+}
+
+// Enter through the step keeps what is suggested and goes on, as on the other steps.
+func TestOnboardingModsEnterKeeps(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.suggest = suggested
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(0)
+	r.shows("☑ FerriteCore")
+	if f := r.m.ob.focused(r.m); f.kind != fieldInstall {
+		t.Fatalf("it arrives on %+v", f)
+	}
+	r.keys("enter")
+	r.stepOf(4, 7)
+	r.keys("enter", "enter", "enter")
+	r.stepOf(7, 7)
+	r.shows("Lithium 0.21.2, FerriteCore 8.0.0")
+	want := []api.ModPick{{Project: "gvQqBUqZ", Version: "l-26.3"}, {Project: "uXXizFIs", Version: "f-26.3"}}
+	if got := r.m.ob.request(r.m).Mods; !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+}
+
+// Next waits for what the step suggests: what the summary says is what is installed.
+func TestOnboardingModsWaitForTheAnswer(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	answer := make(chan struct{})
+	s.suggest = func(loader, game string) (api.SetupMods, error) {
+		<-answer
+		return suggested(loader, game)
+	}
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(0)
+	r.shows("Asking Modrinth…")
+	r.pass(time.Second)
+	r.keys("enter")
+	r.stepOf(3, 7)
+	close(answer)
+	r.shows("☑ FerriteCore")
+	r.keys("enter")
+	r.stepOf(4, 7)
+}
+
+// What is unticked stays so when the step is seen again for the same game.
+func TestOnboardingModsUntickKept(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	s.suggest = suggested
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(0)
+	r.shows("☑ FerriteCore")
+	r.keys("shift+tab", "down", "space")
+	r.shows("☐ FerriteCore")
+	r.keys("tab", "enter")
+	r.stepOf(4, 7)
+	r.keys("esc")
+	r.stepOf(3, 7)
+	r.shows("☐ FerriteCore", "☑ Lithium")
+	if n := s.called("setup mods fabric 26.3 false"); n != 1 {
+		t.Errorf("asked %d times", n)
+	}
+	if got := r.m.ob.request(r.m).Mods; len(got) != 1 || got[0].Project != "gvQqBUqZ" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// With «Also beta» on in the card, a beta is added ticked, with its id.
+func TestOnboardingSearchAddsBeta(t *testing.T) {
+	t.Parallel()
+	s := newSetupService()
+	f := s.catalogOf()
+	f.search = func(q api.ModQuery) api.ModResults {
+		return api.ModResults{Total: 1, Hits: []api.ModHit{sodium().ModHit}}
+	}
+	f.cards[sodium().Project] = sodium()
+	r := newRig(t, s, "en", 80, 24)
+	r.toMods(1)
+	r.shows("None for now.")
+	r.keys("shift+tab", "enter")
+	r.until("the search", func() bool { _, ok := r.m.popup.dialog.(*modSearch); return r.m.popup != nil && ok })
+	r.searchFor("sodium")
+	r.openCard()
+	r.keys("b")
+	r.shows("0.7.0-beta.1")
+	r.keys("up") // the focus stays on the version it had: the beta is above it
+	r.pass(time.Second)
+	r.keys("enter")
+	r.until("back in the search", func() bool { _, ok := r.m.popup.dialog.(*modSearch); return r.m.popup != nil && ok })
+	r.keys("esc")
+	r.until("closed", func() bool { return r.m.popup == nil })
+	r.shows("☑ Sodium", "0.7.0-beta.1 (beta)")
+	if got := r.m.ob.request(r.m).Mods; !reflect.DeepEqual(got, []api.ModPick{{Project: "AANobbMI", Version: "s4"}}) {
+		t.Errorf("%+v", got)
 	}
 }

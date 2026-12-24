@@ -126,6 +126,9 @@ func (w world) folder() (*folder, []mods.Want) {
 				case want.Project != "" && w.chance(6): // or replaced it
 					want.File, want.SHA512 = "gone"+want.File, "gone"
 				}
+				if want.Action == mods.ActionUpdate && want.Project != "" && w.chance(2) { // to a chosen version, maybe older
+					want.Version = w.pick(f, first, last)
+				}
 				wants = slices.DeleteFunc(wants, func(o mods.Want) bool { return want.Project != "" && o.Project == want.Project })
 				wants = append(wants, want)
 			}
@@ -136,8 +139,27 @@ func (w world) folder() (*folder, []mods.Want) {
 		if w.chance(5) {
 			add(id + "-old.jar" + []string{"", ".disabled"}[w.IntN(2)])
 		}
+		if w.chance(4) && !slices.ContainsFunc(wants, func(o mods.Want) bool { return o.Project == "p"+id }) {
+			wants = append(wants, mods.Want{Action: mods.ActionAdd, Project: "p" + id, Version: w.pick(f, first, last)})
+		}
+	}
+	if w.chance(3) { // a jar sent by the owner, maybe of an installed mod or with a name that is taken
+		id := w.id()
+		j := mods.Jar{File: []string{"up-" + id + ".jar", id + ".jar"}[w.IntN(2)], SHA512: "up-" + id, Meta: w.says(id, "3.0.0", f.in.Plugins)}
+		w.files[j.SHA512] = j.Meta
+		wants = append(wants, addUpload(f.uploads(j).in.Uploads[j.SHA512]))
 	}
 	return f, wants
+}
+
+// pick is the id of one of vs, which a want may name, or now and then of none.
+func (w world) pick(f *folder, vs ...mods.Version) string {
+	if w.chance(8) {
+		return "none"
+	}
+	v := vs[w.IntN(len(vs))]
+	f.picks(v)
+	return v.ID
 }
 
 // carried is the folder after p, with what its new files say.
@@ -166,11 +188,11 @@ func (w world) carried(t *testing.T, f *folder, p mods.Plan) *folder {
 	}
 	for _, u := range p.Updates {
 		j := mods.Jar{File: u.To.Name, SHA512: u.To.SHA512, Meta: w.files[u.To.SHA512]}
-		if u.Older {
+		if _, chosen := f.in.Picked[u.Version]; u.Older && !chosen {
 			t.Errorf("%s goes to a lower number", u.Jar)
 		}
 		v := f.in.Deps[u.Project]
-		if !u.Dependency {
+		if !u.Dependency && u.Jar != "" {
 			old := take(u.Jar)
 			v = f.in.Latest[old.SHA512]
 			if old.Disabled && !on[u.Jar] {
@@ -178,7 +200,12 @@ func (w world) carried(t *testing.T, f *folder, p mods.Plan) *folder {
 			}
 			delete(on, u.Jar)
 		}
-		next.in.Installed[j.SHA512], next.in.Latest[j.SHA512] = v, v
+		if picked, ok := f.in.Picked[u.Version]; ok {
+			v = picked
+		}
+		if u.Project != "" { // a jar sent by the owner is not on Modrinth
+			next.in.Installed[j.SHA512], next.in.Latest[j.SHA512] = v, v
+		}
 		if latest, ok := f.in.Latest["sha-"+strings.TrimPrefix(u.Project, "p")+"1.0.0"]; ok && u.Dependency {
 			next.in.Latest[j.SHA512] = latest
 		}
@@ -240,9 +267,19 @@ func TestWantsOfAnyFolder(t *testing.T) {
 			}
 			p := f.plan(wants...)
 			left := slices.DeleteFunc(slices.Clone(wants), func(want mods.Want) bool {
-				return slices.ContainsFunc(p.Stale, func(s mods.Want) bool { return s.Project == want.Project && s.File == want.File })
+				return slices.ContainsFunc(p.Stale, func(s mods.Want) bool {
+					s.Reason, s.Needs = "", ""
+					return s == want
+				})
 			})
 			done, given = done+len(left), given+len(wants)
+			for _, want := range left {
+				if want.Action == mods.ActionAdd && !slices.Contains(p.Done, want) && !slices.ContainsFunc(p.Updates, func(u mods.Update) bool {
+					return want.Project != "" && u.Version == want.Version || want.Project == "" && u.To.SHA512 == want.SHA512
+				}) {
+					t.Errorf("%+v is neither done, nor stale, nor in the plan", want)
+				}
+			}
 
 			mixed := &folder{f.in}
 			mixed.in.Jars = slices.Clone(f.in.Jars)
@@ -314,7 +351,7 @@ func doneIsDone(t *testing.T, f *folder, p mods.Plan) {
 				}
 			}
 		}
-		if want.Action == mods.ActionDisable && on > 0 || want.Action == mods.ActionUpdate && on > 0 && current == 0 {
+		if want.Action == mods.ActionDisable && on > 0 || want.Action == mods.ActionUpdate && want.Version == "" && on > 0 && current == 0 {
 			t.Errorf("%+v is done, and %d are on", want, on)
 		}
 	}
@@ -360,11 +397,18 @@ func (w world) onlyWhatIsAsked(t *testing.T, f *folder, p mods.Plan, wants []mod
 	}
 	for _, on := range p.Enabled {
 		j := f.in.Jars[slices.IndexFunc(f.in.Jars, func(j mods.Jar) bool { return j.File == on.File })]
+		project := f.in.Installed[j.SHA512].Project
+		if on.NeededBy == "" && !slices.ContainsFunc(wants, func(want mods.Want) bool {
+			return want.Action == mods.ActionEnable && (project != "" && want.Project == project || want.SHA512 == j.SHA512)
+		}) {
+			t.Errorf("%s is enabled, and nobody asked for it", on.File)
+		}
 		if j.Meta.ClientOnly || j.Meta.Plain || slices.ContainsFunc(p.Updates, func(u mods.Update) bool { return u.Jar == on.File }) {
 			continue
 		}
 		for _, d := range f.in.Installed[j.SHA512].Deps {
 			_, offered := f.in.Deps[d.Project]
+			offered = offered || slices.ContainsFunc(p.Updates, func(u mods.Update) bool { return u.Added && u.Project == d.Project })
 			installed := slices.ContainsFunc(f.in.Jars, func(o mods.Jar) bool { return f.in.Installed[o.SHA512].Project == d.Project })
 			noted := slices.ContainsFunc(p.Missing, func(c mods.Conflict) bool { return c.Name == on.Name && c.With == f.in.Names[d.Project] })
 			if d.Required && !offered && !installed && !noted {

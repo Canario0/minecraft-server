@@ -14,7 +14,7 @@ import (
 )
 
 // actions are those of internal/mods that can be asked for.
-var actions = []string{"enable", "disable", "remove", "update"}
+var actions = []string{"enable", "disable", "remove", "update", "add"}
 
 // Action says what a change asked for does, without the mod.
 func Action(p *i18n.Printer, action string) string {
@@ -32,6 +32,9 @@ func Change(p *i18n.Printer, c state.ModChange) string { return Action(p, c.Acti
 func ModsPlanLines(p *i18n.Printer, plan api.ModsPlan) (lines, warnings []string) {
 	for _, m := range plan.Updates {
 		lines = append(lines, ModLine(p, m))
+	}
+	if plan.Downgrade {
+		warnings = append(warnings, p.T("mods.downgrade"))
 	}
 	for _, on := range plan.Enabled {
 		if on.NeededBy == "" {
@@ -128,4 +131,15 @@ func Differing(version, other string, width int) string {
 		}
 	}
 	return ansi.TruncateWc(ansi.Truncate(string(r), width, "…"), width, "…")
+}
+
+// Declares says the games that a jar not on Modrinth is for; a plugin's are that one or later.
+func Declares(p *i18n.Printer, title, declared, loader string) string {
+	switch {
+	case declared == "":
+		return p.T("cli.mods_declares_none", title)
+	case loader == "paper":
+		return p.T("cli.mods_declares_later", title, declared)
+	}
+	return p.T("cli.mods_declares", title, declared)
 }

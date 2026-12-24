@@ -49,6 +49,7 @@ type ModChange struct {
 	File    string `json:"file"`
 	SHA512  string `json:"sha512,omitempty"` // empty if the jar cannot be read
 	Name    string `json:"name,omitempty"`
+	Version string `json:"version,omitempty"` // the Modrinth version id chosen; required to add from Modrinth
 }
 
 // Move is a file that a change moves, by its paths in the server folder.
@@ -109,6 +110,7 @@ type ModUpdate struct {
 	Reenable   bool   `json:"reenable,omitempty"`
 	Disabled   bool   `json:"disabled,omitempty"`
 	Older      bool   `json:"older,omitempty"` // To is a lower number than From
+	Added      bool   `json:"added,omitempty"` // a new mod that the owner asks for
 }
 
 // Hotfix is a newer game version of the same line, and the mods it still lacks.
@@ -146,6 +148,7 @@ type Change struct {
 	Moves   []Move      `json:"moves,omitempty"`   // all, noted before the first
 	Applied []ModChange `json:"applied,omitempty"` // those that it carries out
 	Ran     bool        `json:"ran,omitempty"`     // Minecraft ran before
+	Own     []string    `json:"own,omitempty"`     // SHA-512s of the jars sent that Modrinth does not know
 }
 
 // NoteFailed remembers that the combination c failed, as the newest.

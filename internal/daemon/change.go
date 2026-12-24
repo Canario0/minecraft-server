@@ -119,7 +119,7 @@ func (d *daemon) planChange(ctx context.Context, kind, to string, unstable bool)
 		if kind == opUpgrade {
 			modsUnstable = unstable
 		}
-		ins, err := d.modInputs(ctx, m, jars, []string{job.to}, modsUnstable)
+		ins, err := d.modInputs(ctx, m, jars, []string{job.to}, modsUnstable, nil)
 		if err != nil {
 			return job, plan, nil, err
 		}
@@ -466,6 +466,7 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	if job.kind == opMods {
 		moves = d.marked(d.moves(job, work))
 		c.Moves, c.Applied, c.Ran = moves, job.applied, running
+		c.Own = d.ownAdded(job.mods.Updates)
 		c.ByChange = ownersOff(st.Updates.ByChange, job)
 	} else {
 		job.mods = d.present(job.addons, job.mods)
@@ -487,6 +488,9 @@ func (d *daemon) change(op *operation, job changeJob, user string, now bool, emi
 	step("update.replacing")
 	if err := d.replace(job, installed, moves); err != nil {
 		return undo(err)
+	}
+	if job.kind == opMods {
+		d.dropUploads(job.mods.Updates) // they are in place
 	}
 	if d.cut("change:replaced") {
 		return api.Progress{}, errCut
@@ -550,6 +554,7 @@ func (d *daemon) confirmChange(c *state.Change, op *operation) error {
 		}
 		s.Change.Phase = c.Phase // the rest as it is now: c may be from before something else was noted
 		s.Updates.ByChange = slices.Clone(s.Change.ByChange)
+		s.Updates.Known = withOwn(s.Updates.Known, s.Change.Own)
 		s.ModsFailed = nil
 		s.Record(e)
 		if op != nil {
@@ -628,8 +633,9 @@ func (job *changeJob) sized() (n int64) {
 	return n
 }
 
-// fetchChange downloads the new mods into new/ and installs the new loader, if any, in
-// install/, returning its manifest, and makes it all durable. Nothing of the server changes.
+// fetchChange downloads the new mods into new/, or links there the jars sent, and installs the
+// new loader, if any, in install/, returning its manifest, and makes it all durable. Nothing of
+// the server changes.
 func (d *daemon) fetchChange(op *operation, job changeJob, work string, step func(string)) (installed instance.Manifest, err error) {
 	news := job.news(work)
 	if err := os.MkdirAll(d.restoreWork(), 0o750); err != nil {
@@ -665,9 +671,18 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 		if err := job.guard.check(); err != nil {
 			return installed, err
 		}
+		if job.kind == opMods && d.linkUpload(u.To.SHA512, job.newJar(work, u.To)) {
+			continue
+		}
+		if job.kind == opMods && u.Project == "" { // a jar sent, which is not kept any more
+			return installed, api.Fail(http.StatusNotFound, "mods.upload_gone", logs.Sanitize(u.To.Name))
+		}
 		if err := d.o.modrinth.Download(ctx, u.To, job.newJar(work, u.To)); err != nil {
 			return installed, err
 		}
+	}
+	if err := d.unreadableNew(job, news); err != nil {
+		return installed, err
 	}
 	if r := job.release; r != nil {
 		l, err := d.o.loaders.Get(r.Loader)
@@ -695,6 +710,21 @@ func (d *daemon) fetchChange(op *operation, job changeJob, work string, step fun
 		return installed, cannotUse(work, err)
 	}
 	return installed, nil
+}
+
+// unreadableNew fails if a jar of a mods change that is new to the server cannot be read
+// whole: what it hides may stop the server.
+func (d *daemon) unreadableNew(job changeJob, news string) error {
+	if job.kind != opMods {
+		return nil
+	}
+	said := d.downloaded(news)
+	for _, u := range job.mods.Updates {
+		if (u.Added || u.Jar == "") && said[u.To.SHA512].Partial {
+			return api.Fail(http.StatusConflict, "mods.unreadable_new", u.Name)
+		}
+	}
+	return nil
 }
 
 // present is p without what it does to jars that are gone since it was made, which

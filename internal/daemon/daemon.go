@@ -237,6 +237,11 @@ type daemon struct {
 	// newer one, the whole size counts.
 	lowEstimate atomic.Pointer[string]
 
+	uploadMu sync.Mutex   // the zone of the jars sent, and unknownUploads
+	sending  atomic.Int32 // the jars being sent now
+	// unknownUploads are the jars sent, by SHA-512, that Modrinth said it does not know.
+	unknownUploads map[string]bool
+
 	addonsRead mods.Folder // the jars of mods or plugins, as the list of them shows them
 	// said is what the new jars that applies downloaded say, by SHA-512, for the next plans.
 	said atomic.Pointer[map[string]mods.Meta]

@@ -15,19 +15,25 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/complete"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 const (
-	maxResponse = 8 << 20
-	maxProgress = 1 << 20 // one line
+	maxResponse    = 8 << 20
+	maxProgress    = 1 << 20 // one line
+	expectContinue = 10 * time.Second
 )
 
 // Client talks to the service. Its methods are safe for concurrent use. Besides
@@ -46,6 +52,9 @@ func Dial(socket string) *Client {
 		// Connecting costs nothing here, and a kept connection could be closed by
 		// the other side just when a command goes into it.
 		DisableKeepAlives: true,
+		// A jar is sent once the service has looked at its request, so that a refusal
+		// reaches the client instead of a connection cut while it sends.
+		ExpectContinueTimeout: expectContinue,
 	}}}
 }
 
@@ -149,6 +158,13 @@ func (c *Client) SetupPlan(ctx context.Context, loader, version string, unstable
 	var p SetupPlan
 	err := c.call(ctx, http.MethodGet, "/v1/setup/plan?"+setupParams(loader, version, unstable), nil, &p)
 	return p, err
+}
+
+// SetupMods are the mods that a setup suggests for loader and game.
+func (c *Client) SetupMods(ctx context.Context, loader, game string, unstable bool) (SetupMods, error) {
+	var o SetupMods
+	err := c.call(ctx, http.MethodGet, "/v1/setup/mods?"+setupParams(loader, game, unstable), nil, &o)
+	return o, err
 }
 
 func setupParams(loader, version string, unstable bool) string {
@@ -301,10 +317,56 @@ func (c *Client) CheckMod(ctx context.Context, file string) (m ModCheck, err err
 	return m, err
 }
 
-// ModVersions are the games for which the jar file has a version with the loader.
-func (c *Client) ModVersions(ctx context.Context, file string) (v ModVersions, err error) {
-	err = c.mods(ctx, http.MethodGet, "/versions?"+url.Values{"file": {file}}.Encode(), nil, &v)
-	return v, err
+// SearchMods finds mods or plugins on Modrinth.
+func (c *Client) SearchMods(ctx context.Context, q ModQuery) (r ModResults, err error) {
+	v := url.Values{"q": {q.Text}, "loader": {q.Loader}, "game": {q.Game}, "offset": {strconv.Itoa(q.Offset)}}
+	err = c.mods(ctx, http.MethodGet, "/search?"+v.Encode(), nil, &r)
+	return r, err
+}
+
+// ModCard is the project named q.Name on Modrinth with its versions.
+func (c *Client) ModCard(ctx context.Context, q ModQuery) (m ModCard, err error) {
+	v := url.Values{"name": {q.Name}, "loader": {q.Loader}, "game": {q.Game}}
+	err = c.mods(ctx, http.MethodGet, "/card?"+v.Encode(), nil, &m)
+	return m, err
+}
+
+// UploadMod sends the jar at path to the service, which keeps it a while to be added. Before
+// it connects it refuses a name that does not end in .jar, what is not a regular file and a
+// file bigger than mods.MaxJarSize.
+func (c *Client) UploadMod(ctx context.Context, path string) (ModUpload, error) {
+	name := filepath.Base(path)
+	if !strings.HasSuffix(name, ".jar") {
+		return ModUpload{}, Fail(0, "mods.upload_bad_name", logs.Sanitize(name))
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a named pipe would wait
+	if err != nil {
+		return ModUpload{}, Fail(0, "mods.upload_cannot_read", logs.Sanitize(path), i18n.Reason(err))
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	switch {
+	case err != nil:
+		return ModUpload{}, Fail(0, "mods.upload_cannot_read", logs.Sanitize(path), i18n.Reason(err))
+	case !info.Mode().IsRegular():
+		return ModUpload{}, Fail(0, "mods.upload_not_file", logs.Sanitize(path))
+	case info.Size() > mods.MaxJarSize:
+		return ModUpload{}, Fail(0, "mods.upload_too_big", logs.Sanitize(path), i18n.Size(mods.MaxJarSize))
+	}
+	target := "http://mcsctl" + uploadPath + "?" + url.Values{"name": {name}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, io.NewSectionReader(f, 0, info.Size()))
+	if err != nil {
+		return ModUpload{}, err
+	}
+	req.ContentLength = info.Size()
+	req.Header.Set("Expect", "100-continue")
+	resp, err := c.do(ctx, req)
+	if err != nil {
+		return ModUpload{}, oldService(err)
+	}
+	defer resp.Body.Close()
+	var up ModUpload
+	return up, readJSON(ctx, resp, &up)
 }
 
 // mods is call for the routes of mods.
@@ -555,6 +617,11 @@ func (c *Client) send(ctx context.Context, method, path string, in any) (*http.R
 	if err != nil {
 		return nil, err
 	}
+	return c.do(ctx, req)
+}
+
+// do is send for req.
+func (c *Client) do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	req.Header.Set(protocolHeader, strconv.Itoa(Protocol))
 	resp, err := c.http.Do(req)
 	if err != nil {

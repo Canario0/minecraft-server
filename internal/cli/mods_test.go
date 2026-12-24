@@ -638,36 +638,6 @@ func TestModsCheck(t *testing.T) {
 	}
 }
 
-func TestModsVersions(t *testing.T) {
-	b := modding()
-	b.modVersions = map[string]api.ModVersions{
-		"lithium.jar": {File: "lithium.jar", Name: "Lithium", More: true, OwnOrder: true, Games: []api.GameSupport{
-			{Game: "26.4", Version: "0.16.0-beta", Beta: true}, {Game: "26.3", Version: "0.15.0", Installed: true}, {Game: "26.2", Version: "0.13.0"},
-		}},
-		"own.jar":      {File: "own.jar", Name: "Own", Own: true, Declared: ">=26.1"},
-		"sodium-a.jar": {File: "sodium-a.jar", Name: "Sodium", Own: true},
-		"new.jar":      {File: "new.jar", Name: "Fresh", Own: true, Declared: "1.21", OrLater: true},
-	}
-	serve(t, place(t), b)
-	code, out, errOut := call("mods", "versions", "lithium")
-	if code != 0 || errOut != "" || !strings.HasPrefix(out, "26.4  0.16.0-beta  (test version)\n26.3  0.15.0  (installed)\n26.2  0.13.0\n") ||
-		!strings.Contains(out, "Modrinth has versions for older games too") || !strings.Contains(out, "by their numbers") {
-		t.Errorf("%d %q %q", code, out, errOut)
-	}
-	for name, want := range map[string]string{
-		"own":          "Own is not on Modrinth; it says that it is for: >=26.1\n",
-		"sodium-a.jar": "Sodium is not on Modrinth, and it does not say which games it is for\n",
-		"fresh":        "Fresh is not on Modrinth; it says that it is for 1.21 or later\n",
-	} {
-		if _, out, _ := call("mods", "versions", name); out != want {
-			t.Errorf("%s: %q", name, out)
-		}
-	}
-	if code, _, errOut := call("mods", "versions", "lithium", "own"); code != 1 || !strings.Contains(errOut, "mcsctl mods versions NAME") {
-		t.Errorf("two: %d %q", code, errOut)
-	}
-}
-
 func TestModsCompletion(t *testing.T) {
 	b := modding()
 	b.modList.Installed = append(b.modList.Installed, api.Mod{File: "-dash.jar", Name: "-dash"}, api.Mod{File: "odd\n.jar", Name: "Odd\x1b"},
@@ -688,12 +658,10 @@ func TestModsCompletion(t *testing.T) {
 		return all
 	}
 	for args, want := range map[string][]string{
-		"disable ":      {"Lithium", "Own", "sodium-a.jar"},
-		"enable ":       {"EasyAuth", "sodium-b.jar.disabled", "Fresh"},
-		"disable li":    {"Lithium"},
-		"disable Own ":  {"Lithium", "sodium-a.jar"},
-		"versions ":     {"Lithium", "EasyAuth", "Own", "sodium-a.jar", "sodium-b.jar.disabled", "Fresh"},
-		"versions Own ": nil,
+		"disable ":     {"Lithium", "Own", "sodium-a.jar"},
+		"enable ":      {"EasyAuth", "sodium-b.jar.disabled", "Fresh"},
+		"disable li":   {"Lithium"},
+		"disable Own ": {"Lithium", "sodium-a.jar"},
 	} {
 		a := strings.Split(args, " ")
 		if got := names(a...); !slices.Equal(got, want) {
@@ -707,7 +675,7 @@ func TestModsHelp(t *testing.T) {
 	for _, lang := range []string{"en", "es"} {
 		t.Setenv("LC_ALL", lang)
 		for args, words := range map[string][]string{
-			"mods":         {"enable", "disable", "remove", "update", "check", "versions", "--json"},
+			"mods":         {"enable", "disable", "remove", "update", "check", "--json"},
 			"mods disable": {"NAME", "--yes", "--now", "--no-backup"},
 		} {
 			code, out, errOut := call(append(strings.Fields(args), "--help")...)

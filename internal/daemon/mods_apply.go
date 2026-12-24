@@ -166,6 +166,36 @@ func ownersOff(list []string, job changeJob) []string {
 	return byChange(list, p)
 }
 
+// ownAdded are the SHA-512s of the jars sent that updates put in place and that Modrinth
+// said it does not know.
+func (d *daemon) ownAdded(updates []mods.Update) (own []string) {
+	d.uploadMu.Lock()
+	defer d.uploadMu.Unlock()
+	for _, u := range updates {
+		if u.Added && u.Project == "" && d.unknownUploads[u.To.SHA512] {
+			own = append(own, u.To.SHA512)
+		}
+	}
+	return own
+}
+
+// withOwn is known with the jars own as the owner's, until a look for updates says otherwise.
+func withOwn(known map[string]state.KnownMod, own []string) map[string]state.KnownMod {
+	if len(own) == 0 {
+		return known
+	}
+	known = maps.Clone(known)
+	if known == nil {
+		known = map[string]state.KnownMod{}
+	}
+	for _, sha := range own {
+		if _, ok := known[sha]; !ok {
+			known[sha] = state.KnownMod{}
+		}
+	}
+	return known
+}
+
 func namesOf(changes []state.ModChange) string {
 	var names []string
 	for _, c := range changes {

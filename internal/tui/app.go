@@ -176,6 +176,7 @@ type model struct {
 	ob        *onboardingScreen
 	wantSetup bool
 	installer installer // what the onboarding is given when it opens
+	room      [2]int    // the rows from which and up to which a wide pop-up goes, if it fits; none if equal
 	sel       selection
 	armed     armed
 	creeps    int // only the timer of the last one counts
@@ -344,8 +345,12 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.backups.update(m, msg)
 	case updatesMsg, pickedMsg:
 		return m.updates.update(m, msg)
-	case modsMsg, modCheckMsg, modVersionsMsg:
+	case modsMsg, modCheckMsg:
 		return m.mods.update(m, msg)
+	case foundMsg:
+		msg.d.got(m, msg)
+	case cardMsg:
+		msg.d.got(m, msg)
 	case plannedMsg:
 		msg.p.got(m, msg)
 		return nil
@@ -360,6 +365,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case planMsg:
 		if m.ob != nil {
 			return m.ob.gotPlan(m, msg)
+		}
+	case setupModsMsg:
+		if m.ob != nil {
+			m.ob.gotMods(msg)
 		}
 	case versionsMsg:
 		if m.ob != nil {
@@ -822,6 +831,10 @@ func (m *model) base() block {
 	if m.settings.seenButtons != seen || m.summaryMore != more {
 		parts = m.parts()
 		title, body = content(parts)
+	}
+	m.room = [2]int{}
+	if m.screen == modsTab && m.mods.changesRow > 0 {
+		m.room = [2]int{m.frameRow() + 1, m.frameRow() + 1 + m.mods.changesRow}
 	}
 	b.place(m.top(m.full()), parts.margin)
 	for len(b.rows) < m.frameRow() {

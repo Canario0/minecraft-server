@@ -20,11 +20,10 @@ import (
 )
 
 const (
-	modsCall     = time.Minute // the most that reading the mods takes: the service reads each jar
-	modName      = 22          // the most columns of a name in the table
-	modVersion   = 11          // and of a version
-	shownMost    = 300         // the most columns of anything that a jar or Modrinth says
-	versionsMost = 8           // the games shown of a mod
+	modsCall   = time.Minute // the most that reading the mods takes: the service reads each jar
+	modName    = 22          // the most columns of a name in the table
+	modVersion = 11          // and of a version
+	shownMost  = 300         // the most columns of anything that a jar or Modrinth says
 )
 
 // modsScreen is the tab of the mods. The changes marked here are only in it:
@@ -50,9 +49,12 @@ type modsScreen struct {
 	changes []state.ModChange // marked and not applied: at most the box and an update, or a removal, for each jar
 	dropped []string          // the names of those taken out as their file changed, until the next mark
 
-	found map[string]state.ModUpdate // what a check found now, by file
+	found  map[string]state.ModUpdate // what a check found now, by file
+	chosen map[string]api.ModVersion  // the versions marked from a card, by id
 
 	why string // why the last changes asked for from here lacked room
+
+	changesRow int // where the row of the changes was drawn, in the tab; 0 if it was not
 }
 
 type (
@@ -64,11 +66,6 @@ type (
 	modCheckMsg struct {
 		d   *modCheck
 		c   api.ModCheck
-		err error
-	}
-	modVersionsMsg struct {
-		d   *modVersions
-		v   api.ModVersions
 		err error
 	}
 )
@@ -142,8 +139,6 @@ func (s *modsScreen) update(m *model, msg tea.Msg) tea.Cmd {
 		s.index()
 	case modCheckMsg:
 		msg.d.got(m, msg)
-	case modVersionsMsg:
-		msg.d.got(msg)
 	}
 	return nil
 }
@@ -190,7 +185,7 @@ func (s *modsScreen) index() int {
 func (s *modsScreen) keepInStep() {
 	s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool {
 		j, ok := s.find(c.File)
-		if ok && j.SHA512 == c.SHA512 {
+		if c.Action == "add" || ok && j.SHA512 == c.SHA512 {
 			return false
 		}
 		if name := plain(c.Name); !slices.Contains(s.dropped, name) {
@@ -252,6 +247,51 @@ func (s *modsScreen) mark(j api.Mod, action string) {
 	if !again || onOff(action) {
 		s.changes = append(s.changes, state.ModChange{Action: action, File: j.File, SHA512: j.SHA512, Name: nameOf(j)})
 	}
+}
+
+// addMod is how the tab marks version v of the mod of card: to be added, or for its jar to
+// change to it. An add of a mod marked already takes the place of the first.
+func addMod(m *model, card api.ModCard, v api.ModVersion) tea.Cmd {
+	s := &m.mods
+	defer func() {
+		if s.button > 0 { // on «Add…», which is the last whatever comes before it
+			s.button = len(s.buttons(m))
+		}
+	}()
+	if s.chosen == nil {
+		s.chosen = map[string]api.ModVersion{}
+	}
+	s.chosen[v.ID] = v
+	s.dropped = nil
+	if card.File == "" {
+		s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return c.Action == "add" && c.Project == card.Project })
+		s.changes = append(s.changes, state.ModChange{Action: "add", Project: card.Project, Version: v.ID, Name: card.Title})
+		return nil
+	}
+	j, ok := s.find(card.File)
+	if !ok {
+		return nil
+	}
+	s.unmark(j.File, func(a string) bool { return a == "update" || a == "remove" })
+	if !v.Installed {
+		s.changes = append(s.changes, state.ModChange{Action: "update", Project: card.Project, File: j.File, SHA512: j.SHA512, Name: nameOf(j), Version: v.ID})
+	}
+	return nil
+}
+
+// said is a change as the tab says it: an add with what it brings, a version by its number.
+func (s *modsScreen) said(m *model, c state.ModChange) string {
+	name := plain(c.Name)
+	v, chosen := s.chosen[c.Version]
+	switch {
+	case c.Action == "add" && chosen && len(v.Needs) > 0:
+		return "+ " + name + " (" + m.p.T("tui.mods.with", strings.Join(v.Needs, ", ")) + ")"
+	case c.Action == "add":
+		return "+ " + name
+	case c.Action == "update" && chosen:
+		return name + " → " + v.Number
+	}
+	return present.Action(m.p, c.Action) + " " + name
 }
 
 // unmark takes out the marks of a jar whose action is one of those.
@@ -319,7 +359,13 @@ func (s *modsScreen) buttons(m *model) []tabButton {
 	if offered := s.blamed(m, false); len(offered) > 0 {
 		all = append(all, tabButton{m.blamedLabel(offered), func(m *model) tea.Cmd { s.turnOff(offered); return nil }})
 	}
-	return all
+	return append(all, tabButton{m.p.T("tui.mods.add"), func(m *model) tea.Cmd {
+		d := newModSearch(m.mods.service, api.ModQuery{}, addMod)
+		d.marked = func(m *model, project string) bool {
+			return slices.ContainsFunc(m.mods.changes, func(c state.ModChange) bool { return c.Project == project && c.Version != "" })
+		}
+		return m.openSearch(d, "")
+	}})
 }
 
 // turnOff marks the mods that a failure blames to be turned off.
@@ -512,7 +558,7 @@ func (s *modsScreen) finish(m *model, err error) tea.Cmd {
 	}
 	if err == nil || startFailed(err) {
 		s.changes = slices.DeleteFunc(s.changes, func(c state.ModChange) bool { return slices.Contains(run.mods.changes, c) })
-		s.dropped = nil
+		s.dropped, s.button = nil, 0
 	}
 	seen := m.popupIs(run)
 	say := m.ended(run, err)
@@ -592,6 +638,7 @@ func (s *modsScreen) hints(m *model) []hint {
 // view shows the mods over the row of the changes marked, and the buttons: those are always
 // in the same rows, so the list does not move when something is marked.
 func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
+	s.changesRow = 0
 	title = m.p.T("tui.mods")
 	switch {
 	case !m.online():
@@ -613,11 +660,12 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 	reserved := len(m.tabButtonRow(s.anyButtons(m), 0, none, w).rows)
 	line, info := m.height >= roomy, 1
 	top := s.above(m, w)
-	list := func() int { return h - max(len(foot.rows), reserved) - btoi(line) - 1 - info - len(top.rows) }
+	note := btoi(slices.ContainsFunc(s.list.Installed, func(j api.Mod) bool { return j.Root }))
+	list := func() int { return h - max(len(foot.rows), reserved) - btoi(line) - 1 - info - note - len(top.rows) }
 	if list() < 3 { // the mods matter more than what is over them
 		top.crop(max(0, len(top.rows)-(3-list())))
 	}
-	for _, less := range []func(){func() { info = btoi(s.filtering) }, func() { line = false }} {
+	for _, less := range []func(){func() { info = btoi(s.filtering) }, func() { note = 0 }, func() { line = false }} {
 		if list() < 3 {
 			less()
 		}
@@ -634,9 +682,13 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 	if info > 0 {
 		b.place(s.info(m, w, rows), 0)
 	}
+	if note > 0 {
+		b.add(m.look.yellow.Render("!") + " " + fit(m.p.T("tui.mods.root_note"), w-2))
+	}
 	if line {
 		b.add(separator)
 	}
+	s.changesRow = len(b.rows)
 	b.add(s.marked(m, w))
 	b.place(foot, 0)
 	return title, b
@@ -652,7 +704,7 @@ func (s *modsScreen) anyButtons(m *model) []tabButton {
 	if offered := s.blamed(m, true); len(offered) > 0 {
 		all = append(all, tabButton{label: m.blamedLabel(offered)})
 	}
-	return all
+	return append(all, tabButton{label: m.p.T("tui.mods.add")})
 }
 
 // above is why something could not be done, the last failure, whose first reason names the mods
@@ -919,7 +971,7 @@ func (s *modsScreen) marked(m *model, w int) string {
 	}
 	all := make([]string, len(s.changes))
 	for i, c := range s.changes {
-		all[i] = present.Action(m.p, c.Action) + " " + plain(c.Name)
+		all[i] = s.said(m, c)
 	}
 	if dropped != "" { // after the count, so that it is always seen
 		all = append(all, dropped)
@@ -951,7 +1003,7 @@ func (m *model) modsPlanText(plan api.ModsPlan) (lines, warnings []para) {
 		lines = append(lines, para{mark: "·", text: bounded(m.p.T("tui.mods.waiting", present.JarName(j), j.Needs))})
 	}
 	for _, w := range warned {
-		warnings = append(warnings, para{mark: m.look.yellow.Render("!"), text: sentence(bounded(w))})
+		warnings = append(warnings, para{mark: m.look.yellow.Render("!"), text: sentence(bounded(w)), style: m.look.yellow.Render})
 	}
 	return lines, warnings
 }
@@ -1024,14 +1076,20 @@ func (d modMenu) sheet(m *model) sheet {
 		mark(m.p.T("tui.mods.no_update"), false, as("update"))
 	}
 	sh.buttons = append(sh.buttons,
-		button{label: m.p.T("tui.mods.check"), press: func(m *model) tea.Cmd { d := &modCheck{j: j, asking: true}; return tea.Batch(m.open(d), d.ask(m)) }},
-		button{label: m.p.T("tui.mods.versions"), press: func(m *model) tea.Cmd { d := &modVersions{j: j, asking: true}; return tea.Batch(m.open(d), d.ask(m)) }})
+		button{label: m.p.T("tui.mods.change_version"), press: func(m *model) tea.Cmd { return openVersions(m, j) }},
+		button{label: m.p.T("tui.mods.check"), press: func(m *model) tea.Cmd { d := &modCheck{j: j, asking: true}; return tea.Batch(m.open(d), d.ask(m)) }})
 	if s.isMarked(j.File, "remove") {
 		mark(m.p.T("tui.mods.no_delete"), false, as("remove"))
 	} else {
 		mark(m.p.T("tui.mods.delete"), true, as("remove"))
 	}
 	return sh
+}
+
+// openVersions opens the card of an installed mod, to choose its version.
+func openVersions(m *model, j api.Mod) tea.Cmd {
+	c := &modCard{catalog: m.mods.service, hit: api.ModHit{Project: j.File, Title: nameOf(j)}, add: addMod, asking: true}
+	return tea.Batch(m.open(c), c.ask(m))
 }
 
 // modCheck asks Modrinth now for a newer version of a mod, which can then be marked.
@@ -1097,64 +1155,6 @@ func (d *modCheck) sheet(m *model) sheet {
 	return s
 }
 
-// modVersions says the games for which a mod has a version with the loader of the server.
-type modVersions struct {
-	j      api.Mod
-	asking bool
-	v      api.ModVersions
-	err    error
-}
-
-func (d *modVersions) ask(m *model) tea.Cmd {
-	b, file := m.mods.service, d.j.File
-	return m.inServiceFor(changeCall, func(ctx context.Context) tea.Msg {
-		v, err := b.ModVersions(ctx, file)
-		return modVersionsMsg{d: d, v: v, err: err}
-	})
-}
-
-func (d *modVersions) got(msg modVersionsMsg) { d.asking, d.v, d.err = false, msg.v, msg.err }
-
-func (d *modVersions) next(*model) dialog { return d }
-
-func (d *modVersions) sheet(m *model) sheet {
-	s := sheet{id: "versions " + d.j.File, title: m.p.T("tui.mods.versions_title", fit(nameOf(d.j), modName)), buttons: []button{closing(m)}}
-	v, name := d.v, bounded(nameOf(d.j))
-	say := func(text string) { s.text = append(s.text, para{text: text}) }
-	switch {
-	case d.asking:
-		s.text = []para{{text: m.p.T("tui.word.checking"), style: m.look.dim.Render}}
-	case d.err != nil:
-		s.text = []para{{mark: m.look.red.Render("✗"), text: sentence(m.explain(d.err))}}
-	case v.Own && v.Declared == "":
-		say(m.p.T("cli.mods_declares_none", name))
-	case v.Own && v.OrLater:
-		say(m.p.T("cli.mods_declares_later", name, bounded(v.Declared)))
-	case v.Own:
-		say(m.p.T("cli.mods_declares", name, bounded(v.Declared)))
-	case len(v.Games) == 0:
-		say(m.p.T("cli.mods_no_games", name))
-	}
-	for i, g := range v.Games[:min(len(v.Games), versionsMost)] {
-		line := bounded(g.Game) + "  " + bounded(g.Version)
-		if g.Installed {
-			line += "  " + m.p.T("cli.upgrade_installed")
-		}
-		if g.Beta {
-			line += "  " + m.p.T("cli.mods_beta")
-		}
-		s.text = append(s.text, para{mark: "·", text: line, spare: i >= versionsMost/2 && !g.Installed})
-	}
-	if v.More || len(v.Games) > versionsMost {
-		s.text = append(s.text, para{text: m.p.T("cli.mods_more"), style: m.look.dim.Render, spare: true})
-	}
-	if v.OwnOrder {
-		s.text = append(s.text, para{mark: m.look.yellow.Render("!"), text: sentence(m.p.T("cli.mods_own_order")), spare: true})
-	}
-	s.text = append(s.text, para{})
-	return s
-}
-
 // discardAsk asks before the changes marked are thrown away.
 type discardAsk struct{}
 
@@ -1170,7 +1170,7 @@ func (discardAsk) sheet(m *model) sheet {
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 		{label: m.p.T("tui.button.discard"), loses: true, press: func(m *model) tea.Cmd {
 			m.close()
-			m.mods.changes, m.mods.dropped = nil, nil
+			m.mods.changes, m.mods.dropped, m.mods.button = nil, nil, 0
 			return nil
 		}},
 	}}
@@ -1180,7 +1180,7 @@ func (discardAsk) sheet(m *model) sheet {
 func (m *model) changeParas() []para {
 	text := []para{{text: m.plural("tui.mods.unapplied", len(m.mods.changes))}}
 	for _, c := range m.mods.changes {
-		text = append(text, para{mark: "·", text: present.Action(m.p, c.Action) + " " + plain(c.Name), spare: len(text) > 4})
+		text = append(text, para{mark: "·", text: m.mods.said(m, c), spare: len(text) > 4})
 	}
 	return append(text, para{})
 }

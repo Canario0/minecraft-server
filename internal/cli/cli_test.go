@@ -181,7 +181,13 @@ type fakeBackend struct {
 	modsApplying []api.ApplyModsRequest
 	applyMods    func(api.ApplyModsRequest, func(api.Progress)) error
 	modChecks    map[string]api.ModCheck
-	modVersions  map[string]api.ModVersions
+	// Finding mods: the search and the card by what they are asked, those asked, and what
+	// sending a jar answers, by the name it is sent with.
+	finds    func(api.ModQuery) api.ModResults
+	cards    func(api.ModQuery) api.ModCard
+	asked    []api.ModQuery
+	uploaded []string
+	uploads  map[string]api.ModUpload
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -296,8 +302,23 @@ func (b *fakeBackend) ApplyMods(_ context.Context, _ string, r api.ApplyModsRequ
 func (b *fakeBackend) CheckMod(_ context.Context, _, file string) (api.ModCheck, error) {
 	return b.modChecks[file], b.do("check mod " + file)
 }
-func (b *fakeBackend) ModVersions(_ context.Context, file string) (api.ModVersions, error) {
-	return b.modVersions[file], b.do("mod versions " + file)
+func (b *fakeBackend) SearchMods(_ context.Context, q api.ModQuery) (api.ModResults, error) {
+	b.asked = append(b.asked, q)
+	if b.finds != nil {
+		return b.finds(q), b.do("search mods")
+	}
+	return api.ModResults{}, b.do("search mods")
+}
+func (b *fakeBackend) ModCard(_ context.Context, q api.ModQuery) (api.ModCard, error) {
+	b.asked = append(b.asked, q)
+	if b.cards != nil {
+		return b.cards(q), b.do("mod card")
+	}
+	return api.ModCard{}, b.do("mod card")
+}
+func (b *fakeBackend) UploadMod(_ context.Context, _, name string, _ io.Reader, _ int64) (api.ModUpload, error) {
+	b.uploaded = append(b.uploaded, name)
+	return b.uploads[name], b.do("upload mod")
 }
 func (b *fakeBackend) Updates() (api.Updates, error) { return b.updates, b.do("updates") }
 func (b *fakeBackend) CheckUpdates(context.Context, string) (api.Updates, error) {
@@ -349,6 +370,9 @@ func (b *fakeBackend) SetupOptions(_ context.Context, loader string, _ bool) (ap
 }
 func (b *fakeBackend) SetupPlan(context.Context, string, string, bool) (api.SetupPlan, error) {
 	return api.SetupPlan{}, b.do("plan")
+}
+func (b *fakeBackend) SetupMods(context.Context, string, string, bool) (api.SetupMods, error) {
+	return api.SetupMods{}, b.do("setup_mods")
 }
 func (b *fakeBackend) SetupVersions(_ context.Context, loader string, unstable bool) (api.SetupVersions, error) {
 	v := []string{"26.3", "26.2"}
@@ -474,7 +498,7 @@ func TestSetup(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Downloading the Minecraft server\n") || !strings.Contains(errOut, "careful") || strings.Contains(out, "careful") {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
-	if want := (api.SetupRequest{Loader: "fabric", Version: "26.3", Memory: "4G", AcceptEULA: true, Admin: "Ana"}); b.setup != want {
+	if want := (api.SetupRequest{Loader: "fabric", Version: "26.3", Memory: "4G", AcceptEULA: true, Admin: "Ana"}); !reflect.DeepEqual(b.setup, want) {
 		t.Errorf("got %+v", b.setup)
 	}
 	b.err = errors.New("no luck")
@@ -503,13 +527,26 @@ func TestSetupFlags(t *testing.T) {
 	} {
 		b.setup = api.SetupRequest{}
 		code, out, errOut := call(append([]string{"setup"}, tt.args...)...)
-		if code != 0 || b.setup != tt.want {
+		if code != 0 || !reflect.DeepEqual(b.setup, tt.want) {
 			t.Errorf("%v: %d %q %q, %+v", tt.args, code, out, errOut, b.setup)
 		}
 		private, open := strings.Contains(out, "Only the players in the whitelist"), strings.Contains(out, "anybody")
 		if private != (!tt.want.Recover && !tt.want.Open) || open != tt.want.Open {
 			t.Errorf("%v: %q", tt.args, out)
 		}
+	}
+}
+
+func TestSetupModsFlag(t *testing.T) {
+	b := &fakeBackend{}
+	serve(t, place(t), b)
+	code, out, errOut := call("setup", "--accept-eula", "--mods", "lithium,ferrite-core")
+	if want := []api.ModPick{{Project: "lithium"}, {Project: "ferrite-core"}}; code != 0 || !reflect.DeepEqual(b.setup.Mods, want) {
+		t.Errorf("%d %q %q, %+v", code, out, errOut, b.setup)
+	}
+	b.setup = api.SetupRequest{}
+	if call("setup", "--accept-eula"); b.setup.Mods != nil {
+		t.Errorf("without --mods: %+v", b.setup.Mods)
 	}
 }
 

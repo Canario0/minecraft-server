@@ -59,6 +59,7 @@ type Setup interface {
 	SetupOptions(ctx context.Context, loader string, unstable bool) (api.SetupOptions, error)
 	SetupPlan(ctx context.Context, loader, version string, unstable bool) (api.SetupPlan, error)
 	SetupVersions(ctx context.Context, loader string, unstable bool) (api.SetupVersions, error)
+	SetupMods(ctx context.Context, loader, game string, unstable bool) (api.SetupMods, error)
 	Setup(context.Context, api.SetupRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 }
 
@@ -88,9 +89,15 @@ type Updates interface {
 
 // Mods are the mods of the server.
 type Mods interface {
+	Catalog
 	Mods(context.Context) (api.Mods, error)
 	ModsPlan(context.Context, []state.ModChange) (api.ModsPlan, error)
 	ApplyMods(context.Context, api.ApplyModsRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 	CheckMod(ctx context.Context, file string) (api.ModCheck, error)
-	ModVersions(ctx context.Context, file string) (api.ModVersions, error)
+}
+
+// Catalog is Modrinth: its search and the card of a project.
+type Catalog interface {
+	SearchMods(context.Context, api.ModQuery) (api.ModResults, error)
+	ModCard(context.Context, api.ModQuery) (api.ModCard, error)
 }

@@ -81,9 +81,9 @@ func Loaders(loader string) []string {
 	return nil
 }
 
-// safeName reports whether name is that of a .jar in a folder, without separators, ".."
+// SafeName reports whether name is that of a .jar in a folder, without separators, ".."
 // or characters that are not seen, and neither hidden nor like an option.
-func safeName(name string) bool {
+func SafeName(name string) bool {
 	return len(name) <= 200 && strings.HasSuffix(name, ".jar") && logs.Sanitize(name) == name &&
 		!strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "-") && !strings.Contains(name, "..") &&
 		!strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || !unicode.IsPrint(r) })
@@ -92,7 +92,7 @@ func safeName(name string) bool {
 // usable reports whether f can be downloaded and placed in a folder safely; a
 // plain http URL only when the API is one too, the local fake.
 func (c *Client) usable(f File) bool {
-	return safeName(f.Name) && checksum.Valid("sha512", f.SHA512) && fetch.CheckURL(f.URL) == nil &&
+	return SafeName(f.Name) && checksum.Valid("sha512", f.SHA512) && fetch.CheckURL(f.URL) == nil &&
 		(strings.HasPrefix(f.URL, "https://") || c.local()) &&
 		f.Size > 0 && f.Size <= MaxJarSize
 }
@@ -151,6 +151,9 @@ func (c *Client) version(raw json.RawMessage) (Version, bool) {
 	v.BadFile = !c.usable(f)
 	return v, ok
 }
+
+// ValidID reports whether s can be the id of a project or a version on Modrinth.
+func ValidID(s string) bool { return validID.MatchString(s) }
 
 // id is s if it is a Modrinth id, else empty.
 func id(s string) string {
@@ -273,18 +276,6 @@ func (c *Client) ProjectLatest(ctx context.Context, project, loader, game string
 // maxVersions is how many versions of a project are read.
 const maxVersions = 5000
 
-// ProjectVersions are the versions of project for loader, for any game.
-func (c *Client) ProjectVersions(ctx context.Context, project, loader string) ([]Version, error) {
-	loaders := Loaders(loader)
-	if loaders == nil || !validID.MatchString(project) {
-		return nil, nil
-	}
-	versions, err := c.projectVersions(ctx, project, url.Values{"loaders": {jsonList(loaders)}})
-	return slices.DeleteFunc(versions, func(v Version) bool {
-		return !slices.ContainsFunc(v.Loaders, func(l string) bool { return slices.Contains(loaders, l) })
-	}), err
-}
-
 // projectVersions are the whole versions of project that Modrinth gives with query, the
 // first maxVersions of its answer.
 func (c *Client) projectVersions(ctx context.Context, project string, query url.Values) ([]Version, error) {
@@ -300,89 +291,6 @@ func (c *Client) projectVersions(ctx context.Context, project string, query url.
 		}
 	}
 	return out, nil
-}
-
-// Support is a game that a mod has a version for, and the number of the newest; Beta if
-// there are only test ones.
-type Support struct {
-	Game, Number string
-	Beta         bool
-}
-
-// MaxGames is how many games Supports gives.
-const MaxGames = 500
-
-// Supports is, for each game that versions are for, the newest of them, a release before a
-// test one. The games go in the order of games, newest first, and then the rest, newest
-// first if their numbers can be read; only the first MaxGames, and more says if there were
-// others. A game, number or kind that cannot be read is left out.
-func Supports(versions []Version, games []string) (out []Support, more bool) {
-	best := map[string]Version{}
-	var seen []string
-	for _, v := range versions {
-		if !slices.Contains([]string{"release", "beta", "alpha"}, v.Type) || !shown(v.Number) {
-			continue
-		}
-		for _, g := range v.Games {
-			b, ok := best[g]
-			switch {
-			case !shown(g):
-			case !ok:
-				best[g] = v
-				seen = append(seen, g)
-			case (v.Type == "release") != (b.Type == "release"):
-				if v.Type == "release" {
-					best[g] = v
-				}
-			case v.Published.After(b.Published):
-				best[g] = v
-			}
-		}
-	}
-	listed := map[string]int{}
-	for i, g := range slices.Backward(games) {
-		listed[g] = i
-	}
-	type place struct {
-		listed   int // in games, or -1
-		n        semver
-		readable bool
-	}
-	at := map[string]place{}
-	for _, g := range seen {
-		p := place{listed: -1}
-		if i, ok := listed[g]; ok {
-			p.listed = i
-		} else {
-			p.n, p.readable = semverOf(g)
-		}
-		at[g] = p
-	}
-	// seen is in Modrinth's order, which a stable sort keeps for the games it cannot order.
-	slices.SortStableFunc(seen, func(x, y string) int {
-		px, py := at[x], at[y]
-		switch {
-		case px.listed >= 0 && py.listed >= 0:
-			return px.listed - py.listed
-		case px.listed >= 0:
-			return -1
-		case py.listed >= 0:
-			return 1
-		case px.readable && py.readable:
-			return py.n.compare(px.n)
-		case px.readable:
-			return -1
-		case py.readable:
-			return 1
-		}
-		return 0
-	})
-	more = len(seen) > MaxGames
-	out = make([]Support, 0, min(len(seen), MaxGames))
-	for _, g := range seen[:min(len(seen), MaxGames)] {
-		out = append(out, Support{Game: g, Number: best[g].Number, Beta: best[g].Type != "release"})
-	}
-	return out, more
 }
 
 // GamesOf are the release games of v whose numbers can be read, newest first; only the

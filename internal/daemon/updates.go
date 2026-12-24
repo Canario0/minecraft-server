@@ -20,16 +20,16 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// maxDeps is how many projects that no jar has are asked for, for each game.
-const maxDeps = 100
-
 // modrinth is what the service asks Modrinth: the methods of mods.Client.
 type modrinth interface {
 	Identify(ctx context.Context, hashes []string) (map[string]mods.Version, error)
 	Latest(ctx context.Context, hashes []string, loader, game string, unstable bool) (map[string]mods.Version, error)
 	Projects(ctx context.Context, ids []string) (map[string]mods.Project, error)
 	ProjectLatest(ctx context.Context, project, loader, game string, unstable bool) (mods.Version, bool, error)
-	ProjectVersions(ctx context.Context, project, loader string) ([]mods.Version, error)
+	Needs(ctx context.Context, roots []mods.Version, have func(project string) bool, loader, game string, unstable bool) (map[string]mods.Version, error)
+	Search(ctx context.Context, q mods.Query) (mods.Results, error)
+	Project(ctx context.Context, name string) (mods.Hit, bool, error)
+	Versions(ctx context.Context, project, loader, game string) ([]mods.Version, error)
 	Download(ctx context.Context, f mods.File, path string) error
 }
 
@@ -165,7 +165,7 @@ func (d *daemon) findUpdates(ctx context.Context) (found state.Found, known map[
 	if len(jars) == 0 {
 		return found, known, nil
 	}
-	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable)
+	ins, err := d.modInputs(ctx, m, jars, []string{m.GameVersion}, m.Unstable, nil)
 	if err != nil {
 		return found, nil, err
 	}
@@ -174,7 +174,7 @@ func (d *daemon) findUpdates(ctx context.Context) (found state.Found, known map[
 	found.Mods, found.Unchecked = modUpdates(now), unchecked(ins[0], now.Unchecked)
 	if hotfix != "" {
 		// Without test versions, as the upgrade that is offered.
-		if ins, err = d.modInputs(ctx, m, jars, []string{hotfix}, false); err != nil {
+		if ins, err = d.modInputs(ctx, m, jars, []string{hotfix}, false, nil); err != nil {
 			return found, nil, err
 		}
 		then := mods.Build(ins[0])
@@ -272,8 +272,8 @@ func hotfixOf(ctx context.Context, l loader.Loader, m instance.Manifest) (string
 func modUpdates(p mods.Plan) []state.ModUpdate {
 	var out []state.ModUpdate
 	for _, u := range p.Updates {
-		out = append(out, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: u.FromNumber, To: u.ToNumber,
-			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled, Older: u.Older})
+		out = append(out, state.ModUpdate{File: u.Jar, Project: u.Project, Name: u.Name, From: mods.Clean(u.FromNumber, mods.MaxNumber), To: mods.Clean(u.ToNumber, mods.MaxNumber),
+			Dependency: u.Dependency, Reenable: u.Reenable, Disabled: u.Disabled, Older: u.Older, Added: u.Added})
 	}
 	return out
 }
@@ -287,8 +287,8 @@ func offJars(off []mods.Off) []state.Jar {
 }
 
 // modInputs asks Modrinth what plans of jars for each of games are made of, with test
-// versions of mods if unstable.
-func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods.Jar, games []string, unstable bool) ([]mods.Input, error) {
+// versions of mods if unstable, and with what picked, the versions chosen, need.
+func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods.Jar, games []string, unstable bool, picked []mods.Version) ([]mods.Input, error) {
 	c := d.o.modrinth
 	var hashes []string
 	for _, j := range jars {
@@ -305,31 +305,26 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 		have[v.Project] = true
 	}
 	known := maps.Clone(have) // the projects whose names are asked for
+	for _, v := range picked {
+		known[v.Project] = true
+	}
+	most := len(known) + mods.MaxDeps // past it, a project is named by its id
 	byChange := d.state.Get().Updates.ByChange
 	var ins []mods.Input
 	for _, game := range games {
-		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Deps: map[string]mods.Version{}, Plugins: m.Loader == "paper"}
+		in := mods.Input{Game: game, Same: game == m.GameVersion, Jars: jars, Installed: installed, ByChange: byChange, Plugins: m.Loader == "paper"}
 		if in.Latest, err = c.Latest(ctx, hashes, m.Loader, game, unstable); err != nil {
 			return nil, err
 		}
-		// The required projects that no jar has, and those that they require.
-		asked := maps.Clone(have)
-		queue := slices.Concat(slices.Collect(maps.Values(in.Latest)), slices.Collect(maps.Values(installed)))
-		for len(queue) > 0 {
-			v := queue[0]
-			queue = queue[1:]
+		roots := slices.Concat(slices.Collect(maps.Values(in.Latest)), slices.Collect(maps.Values(installed)), picked)
+		if in.Deps, err = c.Needs(ctx, roots, func(p string) bool { return have[p] }, m.Loader, game, unstable); err != nil {
+			return nil, err
+		}
+		// Names are asked for every required project, also for one that no version was found for.
+		for _, v := range slices.Concat(roots, slices.Collect(maps.Values(in.Deps))) {
 			for _, dep := range v.Deps {
-				if !dep.Required || dep.Project == "" || asked[dep.Project] || len(asked) >= len(have)+maxDeps {
-					continue
-				}
-				asked[dep.Project], known[dep.Project] = true, true
-				next, ok, err := c.ProjectLatest(ctx, dep.Project, m.Loader, game, unstable)
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					in.Deps[dep.Project] = next
-					queue = append(queue, next)
+				if dep.Required && dep.Project != "" && (known[dep.Project] || len(known) < most) {
+					known[dep.Project] = true
 				}
 			}
 		}
@@ -341,8 +336,8 @@ func (d *daemon) modInputs(ctx context.Context, m instance.Manifest, jars []mods
 	}
 	names := map[string]string{}
 	for id, p := range found {
-		if p.Title != "" {
-			names[id] = p.Title
+		if title := mods.Clean(p.Title, mods.MaxTitle); title != "" {
+			names[id] = title
 		}
 	}
 	for i := range ins {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -120,6 +121,74 @@ func TestModLineOfADisabledUpdate(t *testing.T) {
 		m := state.ModUpdate{File: tt.file, Name: "Lithium", From: "0.1", To: "0.2", Disabled: true}
 		if got := ModLine(i18n.New(tt.lang), m); got != tt.want {
 			t.Errorf("%s %s: %q", tt.lang, tt.file, got)
+		}
+	}
+}
+
+// A plan that goes back to an older version warns of it, and a mod added says so.
+func TestModsPlanLinesDowngrade(t *testing.T) {
+	for _, lang := range []string{"en", "es"} {
+		p := i18n.New(lang)
+		plan := api.ModsPlan{Downgrade: true, Updates: []state.ModUpdate{
+			{Project: "AaAa", Name: "Alpha", To: "3.0", Added: true},
+			{Project: "BbBb", Name: "Beta", To: "1.0", Dependency: true},
+		}}
+		lines, warnings := ModsPlanLines(p, plan)
+		if want := []string{p.T("cli.mods_added", "Alpha", "3.0"), p.T("cli.update_dependency", "Beta")}; strings.Join(lines, "|") != strings.Join(want, "|") {
+			t.Errorf("%s lines %q", lang, lines)
+		}
+		if len(warnings) != 1 || warnings[0] != p.T("mods.downgrade") {
+			t.Errorf("%s warnings %q", lang, warnings)
+		}
+	}
+	if got := i18n.New("es").T("mods.downgrade"); got != "Bajar de versión puede romper lo que el mod guardó en el mundo" {
+		t.Errorf("es %q", got)
+	}
+	if got := i18n.New("es").T("cli.mods_added", "A", "1"); got != "añadir A 1" {
+		t.Errorf("es %q", got)
+	}
+}
+
+// A jar sent up says its version, and the jar it replaces.
+func TestModLineOfAnUpload(t *testing.T) {
+	for _, tt := range []struct {
+		lang, file, to, want string
+	}{
+		{"es", "foo-1.0.0.jar", "2.0.0", "añadir Foo 2.0.0, en lugar de foo-1.0.0.jar"},
+		{"en", "foo-1.0.0.jar", "2.0.0", "add Foo 2.0.0, instead of foo-1.0.0.jar"},
+		{"es", "", "2.0.0", "añadir Foo 2.0.0"},
+		{"en", "", "", "add Foo"},
+		{"es", "foo-1.0.0.jar", "", "añadir Foo, en lugar de foo-1.0.0.jar"},
+	} {
+		m := state.ModUpdate{File: tt.file, Name: "Foo", To: tt.to, Added: true}
+		if got := ModLine(i18n.New(tt.lang), m); got != tt.want {
+			t.Errorf("%s %q %q: %q", tt.lang, tt.file, tt.to, got)
+		}
+	}
+}
+
+// An add of a mod that is there, disabled, says so.
+func TestWhyAlreadyOff(t *testing.T) {
+	for lang, want := range map[string]string{"en": "it is there already, disabled", "es": "ya está, desactivado"} {
+		if got := Why(i18n.New(lang), "already_off", ""); got != want {
+			t.Errorf("%s %q", lang, got)
+		}
+	}
+}
+
+func TestDownloads(t *testing.T) {
+	for _, tt := range []struct {
+		n      int64
+		en, es string
+	}{
+		{-5, "0", "0"}, {0, "0", "0"}, {999, "999", "999"}, {1000, "1.0K", "1,0K"}, {1234, "1.2K", "1,2K"}, {45600, "45K", "45K"}, {45450, "45K", "45K"}, {999_500, "999K", "999K"}, {999_999, "999K", "999K"}, {999_999_999, "999M", "999M"},
+		{999_400, "999K", "999K"}, {1_234_567, "1.2M", "1,2M"}, {250_000_000, "250M", "250M"}, {3_400_000_000, "3.4G", "3,4G"},
+	} {
+		if got := Downloads(i18n.New("en"), tt.n); got != tt.en {
+			t.Errorf("%d en: %q", tt.n, got)
+		}
+		if got := Downloads(i18n.New("es"), tt.n); got != tt.es {
+			t.Errorf("%d es: %q", tt.n, got)
 		}
 	}
 }

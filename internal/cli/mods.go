@@ -27,7 +27,13 @@ const (
 func (a *app) mods() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use: "mods", Short: a.text.T("cli.mods"), Long: a.text.T("cli.mods_long"), Args: noArgs,
+		Use: "mods", Short: a.text.T("cli.mods"), Long: a.text.T("cli.mods_long"),
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fail("cli.unknown", args[0])
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.connect(cmd.Context())
 			if err != nil {
@@ -48,8 +54,8 @@ func (a *app) mods() *cobra.Command {
 	cmd.AddCommand(
 		a.modsChange("enable", func(m api.Mod) bool { return m.Disabled }),
 		a.modsChange("disable", func(m api.Mod) bool { return !m.Disabled }),
-		a.modsChange("remove", anyMod), a.modsChange("update", anyMod),
-		a.modsCheck(), a.modsVersions(),
+		a.modsChange("remove", anyMod), a.modsUpdate(), a.modsCheck(),
+		a.modsSearch(), a.modsShow(), a.modsAdd(),
 	)
 	return cmd
 }
@@ -229,7 +235,10 @@ func someNames(cmd *cobra.Command, args []string) error {
 }
 
 // applying are the options of a command that applies changes to mods.
-type applying struct{ yes, now, none bool }
+type applying struct {
+	yes, now, none bool
+	enable         map[string]string // the installed file of the projects that are added, to say how to enable it
+}
 
 func (f *applying) flags(a *app, cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.yes, "yes", false, a.text.T("cli.flag.yes"))
@@ -245,27 +254,38 @@ func (a *app) modsChange(action string, offer func(api.Mod) bool) *cobra.Command
 		Args: someNames, ValidArgsFunction: a.modNames(offer, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			c, err := a.connect(ctx)
+			_, _, picked, err := a.installedNamed(ctx, args)
 			if err != nil {
 				return err
 			}
-			m, err := c.Mods(ctx)
-			if err != nil {
-				return err
-			}
-			picked, err := pick(m.Installed, args)
-			if err != nil {
-				return err
-			}
-			changes := make([]state.ModChange, len(picked))
-			for i, j := range picked {
-				changes[i] = state.ModChange{Action: action, File: j.File, SHA512: j.SHA512}
-			}
-			return a.applyMods(ctx, f, changes)
+			return a.applyMods(ctx, f, plainChanges(action, picked))
 		},
 	}
 	f.flags(a, cmd)
 	return cmd
+}
+
+// installedNamed connects, and gives the installed mods and the jars that names are.
+func (a *app) installedNamed(ctx context.Context, names []string) (*api.Client, api.Mods, []api.Mod, error) {
+	c, err := a.connect(ctx)
+	if err != nil {
+		return nil, api.Mods{}, nil, err
+	}
+	m, err := c.Mods(ctx)
+	if err != nil {
+		return nil, api.Mods{}, nil, err
+	}
+	picked, err := pick(m.Installed, names)
+	return c, m, picked, err
+}
+
+// plainChanges is the change of action to each of the jars.
+func plainChanges(action string, jars []api.Mod) []state.ModChange {
+	changes := make([]state.ModChange, len(jars))
+	for i, j := range jars {
+		changes[i] = state.ModChange{Action: action, File: j.File, SHA512: j.SHA512}
+	}
+	return changes
 }
 
 // sayErrors says reasons as errors.
@@ -327,71 +347,6 @@ func (a *app) showCheck(c api.ModCheck) {
 	}
 }
 
-func (a *app) modsVersions() *cobra.Command {
-	return &cobra.Command{
-		Use: "versions NAME", Short: a.text.T("cli.mods_versions"),
-		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) != 1 {
-				return fail("cli.mods_one_name")
-			}
-			return nil
-		},
-		ValidArgsFunction: a.modNames(anyMod, 1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			c, err := a.connect(ctx)
-			if err != nil {
-				return err
-			}
-			m, err := c.Mods(ctx)
-			if err != nil {
-				return err
-			}
-			picked, err := pick(m.Installed, args)
-			if err != nil {
-				return err
-			}
-			v, err := c.ModVersions(ctx, picked[0].File)
-			if err != nil {
-				return err
-			}
-			a.showVersions(v)
-			return nil
-		},
-	}
-}
-
-// showVersions says a line for each game that a mod has a version for, or the games that a
-// jar that is not on Modrinth says that it is for.
-func (a *app) showVersions(v api.ModVersions) {
-	switch {
-	case v.Own && v.Declared == "":
-		a.line(a.text.T("cli.mods_declares_none", v.Name))
-	case v.Own && v.OrLater:
-		a.line(a.text.T("cli.mods_declares_later", v.Name, v.Declared))
-	case v.Own:
-		a.line(a.text.T("cli.mods_declares", v.Name, v.Declared))
-	case len(v.Games) == 0:
-		a.line(a.text.T("cli.mods_no_games", v.Name))
-	}
-	for _, g := range v.Games {
-		line := g.Game + "  " + g.Version
-		if g.Installed {
-			line += "  " + a.text.T("cli.upgrade_installed")
-		}
-		if g.Beta {
-			line += "  " + a.text.T("cli.mods_beta")
-		}
-		a.line(line)
-	}
-	if v.More {
-		a.say("cli.mods_more")
-	}
-	if v.OwnOrder {
-		a.line("! " + a.text.T("cli.mods_own_order"))
-	}
-}
-
 // applyMods shows what applying changes would do, gets the agreement of the person and does it,
 // again while it is not what was shown any more.
 func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChange) error {
@@ -403,7 +358,7 @@ func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChan
 		}
 		backup := p.Restart && !f.none
 		r.Plan, r.Backup = p.ID, &backup
-		a.showModsPlan(p)
+		a.showModsPlan(p, f.enable)
 		room, key := p.NoBackup, "cli.mods_ask_no_backup"
 		if backup {
 			room, key = api.BackupPlan{Problems: p.Problems, Free: p.Free}, "cli.mods_ask"
@@ -434,7 +389,7 @@ func (a *app) applyMods(ctx context.Context, f applying, changes []state.ModChan
 }
 
 // showModsPlan says the changes that a plan is of, and what it would do and warns of.
-func (a *app) showModsPlan(p api.ModsPlan) {
+func (a *app) showModsPlan(p api.ModsPlan, enable map[string]string) {
 	a.say("cli.mods_plan")
 	lines, warnings := present.ModsPlanLines(a.text, p)
 	for _, l := range lines {
@@ -445,6 +400,11 @@ func (a *app) showModsPlan(p api.ModsPlan) {
 	}
 	for _, w := range warnings {
 		a.line("! " + w)
+	}
+	for _, s := range p.Stale {
+		if file := enable[s.Project]; s.Why == "already_off" && s.Action == "add" && file != "" {
+			a.line("  " + a.text.T("cli.mods_enable_it", shellWord(file)))
+		}
 	}
 }
 
