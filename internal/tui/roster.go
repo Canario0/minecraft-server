@@ -496,13 +496,14 @@ func (s *playersScreen) markOfKind(name string, kind int) (none api.PlayerChange
 }
 
 // mark marks c for name, in the place of the one of its kind; or only takes that out, if it
-// is already so. A ban takes the place of all of them.
+// is already so, and says it. A ban takes the place of all of them.
 func (s *playersScreen) mark(name string, c api.PlayerChange) {
 	p := s.person(name)
 	c.Name, s.focus = p.Name, p.Name // who is not in the list gets a row, and the focus
 	already := s.already(c)
 	s.unmark(p.Name, func(a string) bool { return kindOf(a) == kindOf(c.Action) || c.Action == api.Ban && !already })
 	if already {
+		s.dropped = []string{plain(p.Name)}
 		return
 	}
 	at := len(s.changes)
@@ -516,10 +517,16 @@ func (s *playersScreen) mark(name string, c api.PlayerChange) {
 	s.changes = slices.Insert(s.changes, at, c)
 }
 
-// unmark takes out the marks of name whose action is one of those.
+// unmark takes out the marks of name whose action is one of those, and the ones that made no
+// sense without them.
 func (s *playersScreen) unmark(name string, those func(action string) bool) {
+	unpardoned := s.markOfKind(name, kindBan).Action == api.Pardon && those(api.Pardon) && s.person(name).Banned
+	s.changes = slices.DeleteFunc(s.changes, func(c api.PlayerChange) bool {
+		given := c.Action == api.Op || c.Action == api.WhitelistAdd // nothing is, to who is banned
+		return strings.EqualFold(c.Name, name) && (those(c.Action) || unpardoned && given)
+	})
+	s.keepInStep()
 	s.dropped = nil
-	s.changes = slices.DeleteFunc(s.changes, func(c api.PlayerChange) bool { return strings.EqualFold(c.Name, name) && those(c.Action) })
 }
 
 // already is whether c would change nothing. Of a file that cannot be read it is not known.
@@ -529,6 +536,9 @@ func (s *playersScreen) already(c api.PlayerChange) bool {
 	switch c.Action {
 	case api.WhitelistAdd, api.WhitelistRemove:
 		file, so = roster.WhitelistFile, p.Listed == (c.Action == api.WhitelistAdd)
+		if c.Action == api.WhitelistRemove && s.list.Whitelist && s.markOfKind(c.Name, kindAdmin).Action == api.Op {
+			so = false // the level is going to give it
+		}
 	case api.Op:
 		file, so = roster.OpsFile, p.Level == c.Level
 	case api.Deop:
@@ -537,15 +547,15 @@ func (s *playersScreen) already(c api.PlayerChange) bool {
 	return so && !present.Unread(s.list, file)
 }
 
-// keepInStep takes out the changes that somebody else has done, and names each person once.
+// keepInStep takes out the changes that are already so, and names each person once. One by
+// one, as without a level there may be no access to take away.
 func (s *playersScreen) keepInStep() {
-	s.changes = slices.DeleteFunc(s.changes, func(c api.PlayerChange) bool {
-		done := s.already(c)
-		if name := plain(c.Name); done && !slices.Contains(s.dropped, name) {
+	for i := slices.IndexFunc(s.changes, s.already); i >= 0; i = slices.IndexFunc(s.changes, s.already) {
+		if name := plain(s.changes[i].Name); !slices.Contains(s.dropped, name) {
 			s.dropped = append(s.dropped, name)
 		}
-		return done
-	})
+		s.changes = slices.Delete(s.changes, i, i+1)
+	}
 }
 
 // after is p once what is marked for them is applied.

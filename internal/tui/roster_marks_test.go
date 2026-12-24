@@ -13,6 +13,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 // menuOf opens the actions of name.
@@ -62,8 +63,8 @@ func (r *rig) onlyRead(s *service) {
 func TestMarkLevels(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string]struct{ mod, all, gone, title, build, stop, notice, op, now, access string }{
-		"en": {"[moderator (1)]", "[owner (4)]", "[no longer op]", "Level of Sara", "Build in the protected area", "Also /stop", "These levels are Minecraft's", "owner (4) that of /op", "moderator (1) now", "It also adds them"},
-		"es": {"[moderador (1)]", "[todo (4)]", "[ya no es admin]", "Nivel de Sara", "Construir en la zona protegida", "Además /stop", "Estos niveles son los de Minecraft", "todo (4) el de /op", "moderador (1) ahora", "También le añade"},
+		"en": {"[moderator (1)]", "[owner (4)]", "[no longer op]", "Level of Sara", "Build in the protected area", "Every command, /stop too", "These levels are Minecraft's", "owner (4) that of /op", "moderator (1) now", "It also adds them"},
+		"es": {"[moderador (1)]", "[todo (4)]", "[ya no es admin]", "Nivel de Sara", "Construir en la zona protegida", "Todos los comandos, también /stop", "Estos niveles son los de Minecraft", "todo (4) el de /op", "moderador (1) ahora", "También le añade"},
 	} {
 		s := rosterService(someone())
 		r := inPlayers(t, s, lang, 80, 24)
@@ -352,7 +353,7 @@ func TestMarksFollowTheLists(t *testing.T) {
 
 	s.withRoster(func(l *api.PlayerList) { l.Players = append(l.Players, api.Player{Name: "Luis", Banned: true}) })
 	r.pass(r.m.t.players)
-	r.shows("1 cambio sin aplicar: Sara: sin whitelist · ! Ya está así: Luis")
+	r.shows("1 cambio sin aplicar: ! Ya está así: Luis | Sara: sin whitelist")
 	r.marked(api.PlayerChange{Name: "Sara", Action: api.WhitelistRemove})
 
 	// A file that cannot be read does not say that it is done.
@@ -544,5 +545,221 @@ func TestClickOnARowThatMoves(t *testing.T) {
 	r.up(x, y)
 	if r.m.popup != nil {
 		t.Errorf("it opens %+v", r.m.popup.dialog)
+	}
+}
+
+// With the whitelist on a level gives access, so to take it away is still to be done while
+// one is marked, though somebody else has done it already.
+func TestAccessTakenAwayStaysWithALevel(t *testing.T) {
+	t.Parallel()
+	s := rosterService(someone())
+	r := inPlayers(t, s, "es", 80, 24)
+	op, out := api.PlayerChange{Name: "Luis", Action: api.Op, Level: 3}, api.PlayerChange{Name: "Luis", Action: api.WhitelistRemove}
+	r.chooses("Luis", "Quitar de la whitelist")
+	r.menuOf("Luis")
+	r.press("Cambiar nivel…")
+	r.opened("Nivel de Luis")
+	r.keys("up", "enter")
+	r.marked(op, out)
+	read := func(change func(p *api.Player)) {
+		t.Helper()
+		s.withRoster(func(l *api.PlayerList) {
+			l.Players = slices.Clone(l.Players)
+			change(&l.Players[2])
+		})
+		n := s.called("roster")
+		r.pass(r.m.t.players)
+		r.until("they are read", func() bool { return s.called("roster") > n && !r.m.roster.asking })
+	}
+	read(func(p *api.Player) { p.Listed = false })
+	r.marked(op, out)
+	if got := r.m.roster.after(r.m.roster.person("Luis")); got.Listed || got.Level != 3 {
+		t.Errorf("Luis will be %+v", got)
+	}
+	// Once the level is not marked, there is nothing to take away.
+	read(func(p *api.Player) { p.Level = 3 })
+	r.marked()
+	r.shows("! Ya está así: Luis")
+	read(func(p *api.Player) { p.Listed, p.Level = true, 1 })
+	r.m.roster.changes = []api.PlayerChange{op, out}
+	read(func(p *api.Player) { p.Listed = false })
+	r.chooses("Luis", "Dejar el nivel que tiene")
+	r.marked()
+	r.onlyRead(s)
+}
+
+// What was already so is seen however many marks there are.
+func TestAlreadySoIsSeen(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string]struct{ players, mods, out, off string }{
+		"en": {"4 changes not applied: ! Already so: Luis | ", "4 changes not applied: ! Taken out, its file changed or is gone: Lithium", "4 changes not applied: ! …", "disable"},
+		"es": {"4 cambios sin aplicar: ! Ya está así: Luis | ", "4 cambios sin aplicar: ! Quitado, su archivo cambió o ya no está: Lithium", "4 cambios sin aplicar: ! …", "desactivar"},
+	} {
+		s := modsService()
+		s.roster = someone()
+		r := inPlayers(t, s, lang, 80, 24)
+		r.keys("4")
+		r.until("the mods", func() bool { return r.m.screen == modsTab && r.m.mods.loaded })
+		for i := range 4 {
+			r.m.roster.changes = append(r.m.roster.changes, api.PlayerChange{Name: fmt.Sprintf("player%02d", i), Action: api.Ban})
+			r.m.mods.changes = append(r.m.mods.changes, state.ModChange{Action: "disable", File: "sodium-extra.jar", SHA512: "ee55", Name: "Sodium Extra"})
+		}
+		r.m.roster.dropped, r.m.mods.dropped = []string{"Luis"}, []string{"Lithium"}
+		for _, tab := range []struct{ key, row string }{{"3", want.players}, {"4", want.mods}} {
+			r.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+			r.keys(tab.key)
+			r.shows(tab.row)
+			r.send(tea.WindowSizeMsg{Width: 30, Height: 20})
+			r.shows(want.out)
+			r.fits(30, 20)
+		}
+	}
+}
+
+func TestMenuSaysWhatIsMarkedWhole(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string]struct{ gives, already string }{
+		"en": {"It also adds them to the whitelist", "! Already so: Luis"},
+		"es": {"También le añade a la whitelist", "! Ya está así: Luis"},
+	} {
+		s := rosterService(someone())
+		r := inPlayers(t, s, lang, 80, 24)
+		text := r.m.p.T
+		says := func(name string, so bool) {
+			t.Helper()
+			r.menuOf(name)
+			if r.says(want.gives) != so {
+				t.Errorf("%s: of %s it says that a level gives access: %v\n%s", lang, name, !so, r.text())
+			}
+			r.keys("esc")
+		}
+		says("Marta", false)
+		r.m.roster.mark("Marta", api.PlayerChange{Action: api.Op, Level: 3})
+		says("Marta", true)
+		r.m.roster.mark("Marta", api.PlayerChange{Action: api.WhitelistAdd})
+		says("Marta", false) // the mark says it
+		r.m.roster.mark("Sara", api.PlayerChange{Action: api.Op, Level: 3})
+		says("Sara", false) // she had it
+
+		// Without the pardon there is nothing to give, but there is to take away.
+		s.withRoster(func(l *api.PlayerList) {
+			l.Players = append(slices.Clone(l.Players), api.Player{Name: "Eva", Banned: true, Listed: true, Level: 2})
+		})
+		r.pass(r.m.t.players)
+		r.shows("Eva")
+		r.m.roster.discard()
+		for _, c := range []api.PlayerChange{{Name: "Pepe", Action: api.Pardon}, {Name: "Pepe", Action: api.Op, Level: 2}, {Name: "Pepe", Action: api.WhitelistAdd},
+			{Name: "Eva", Action: api.Pardon}, {Name: "Eva", Action: api.WhitelistRemove}, {Name: "Eva", Action: api.Deop}} {
+			r.m.roster.mark(c.Name, c)
+		}
+		r.chooses("Pepe", text("tui.players.undo_pardon"))
+		r.chooses("Eva", text("tui.players.undo_pardon"))
+		r.marked(api.PlayerChange{Name: "Eva", Action: api.WhitelistRemove}, api.PlayerChange{Name: "Eva", Action: api.Deop})
+
+		// What became so while it was being chosen is said.
+		r.m.roster.discard()
+		r.menuOf("Luis")
+		r.press(text("tui.players.ban"))
+		r.until("the reason", func() bool { return r.m.popup.dialog == reasonDialog{"Luis", api.Ban} })
+		s.withRoster(func(l *api.PlayerList) {
+			l.Players = slices.Clone(l.Players)
+			l.Players[2].Banned = true
+		})
+		r.pass(r.m.t.players)
+		r.until("it is read", func() bool { return r.m.roster.person("Luis").Banned })
+		r.pass(time.Second)
+		r.keys("enter")
+		r.shows(want.already)
+		r.marked()
+	}
+}
+
+// asTheService is p after changes, by the rules of the service: see follow in the daemon.
+func asTheService(p api.Player, whitelist bool, changes []api.PlayerChange) api.Player {
+	for _, c := range changes {
+		switch c.Action {
+		case api.WhitelistAdd, api.WhitelistRemove:
+			p.Listed = c.Action == api.WhitelistAdd
+		case api.Op:
+			if p.Level != c.Level { // else it is not done
+				p.Level, p.Listed = c.Level, p.Listed || whitelist
+			}
+		case api.Deop:
+			p.Level = 0
+		case api.Ban, api.Pardon:
+			p.Banned = c.Action == api.Ban
+		}
+	}
+	return p
+}
+
+// holds is whether p is as c says.
+func holds(p api.Player, c api.PlayerChange) bool {
+	switch c.Action {
+	case api.WhitelistAdd, api.WhitelistRemove:
+		return p.Listed == (c.Action == api.WhitelistAdd)
+	case api.Op, api.Deop:
+		return p.Level == c.Level
+	}
+	return p.Banned == (c.Action == api.Ban)
+}
+
+// The marks say how each person ends: whatever they were, in whatever order they are marked,
+// and whatever somebody else does meanwhile.
+func TestMarksSayTheEnd(t *testing.T) {
+	t.Parallel()
+	var lists []api.PlayerList
+	for i := range 16 {
+		p := api.Player{Name: "Eva", Listed: i&1 > 0, Level: i & 2, Banned: i&4 > 0}
+		lists = append(lists, api.PlayerList{Whitelist: i&8 > 0, Players: []api.Player{p}})
+	}
+	var orders [][]api.PlayerChange
+	none := api.PlayerChange{}
+	for _, access := range []api.PlayerChange{none, {Action: api.WhitelistAdd}, {Action: api.WhitelistRemove}} {
+		for _, admin := range []api.PlayerChange{none, {Action: api.Op, Level: 2}, {Action: api.Op, Level: 3}, {Action: api.Deop}} {
+			for _, ban := range []api.PlayerChange{none, {Action: api.Ban}, {Action: api.Pardon}} {
+				all := []api.PlayerChange{access, admin, ban}
+				for _, o := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+					order := []api.PlayerChange{all[o[0]], all[o[1]], all[o[2]]}
+					orders = append(orders, slices.DeleteFunc(order, func(c api.PlayerChange) bool { return c == none }))
+				}
+			}
+		}
+	}
+	for _, list := range lists {
+		for _, order := range orders {
+			where := fmt.Sprintf("whitelist %v, %+v, marked %+v", list.Whitelist, list.Players[0], order)
+			// ends checks that what is sent does what after says, and each one of kept.
+			ends := func(s *playersScreen, where string, kept []api.PlayerChange) {
+				t.Helper()
+				p := s.list.Players[0]
+				end := asTheService(p, s.list.Whitelist, s.changes)
+				if said := s.after(p); end != said {
+					t.Errorf("%s: sent %+v, it ends as %+v, and it says %+v", where, s.changes, end, said)
+				}
+				for _, c := range kept {
+					if !holds(end, c) {
+						t.Errorf("%s: sent %+v, it ends as %+v, not as %+v", where, s.changes, end, c)
+					}
+				}
+			}
+			s := &playersScreen{list: list}
+			for _, c := range order {
+				kept := append(slices.Clone(s.changes), c)
+				if c.Action == api.Ban && !list.Players[0].Banned { // it takes the place of the others
+					kept = kept[len(kept)-1:]
+				}
+				s.mark("Eva", c)
+				ends(s, where, kept)
+			}
+			for _, now := range lists {
+				later := &playersScreen{list: now, changes: slices.Clone(s.changes)}
+				later.keepInStep()
+				ends(later, fmt.Sprintf("%s, and then whitelist %v, %+v", where, now.Whitelist, now.Players[0]), s.changes)
+			}
+			if t.Failed() {
+				return // the first is enough
+			}
+		}
 	}
 }

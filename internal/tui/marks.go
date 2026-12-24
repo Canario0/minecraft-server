@@ -98,7 +98,8 @@ func (m *model) leavingMarks(then func(*model) tea.Cmd) tea.Cmd {
 	return m.open(unapplied{then})
 }
 
-// markRow is the row of the changes marked, of those taken out, or else of hint.
+// markRow is the row of the changes marked, of those taken out, or else of hint. Those taken
+// out go first, so that they are seen however many are marked.
 func (m *model) markRow(said []string, dropped, hint string, w int) string {
 	if dropped != "" {
 		dropped = m.look.yellow.Render("!") + " " + dropped
@@ -106,9 +107,9 @@ func (m *model) markRow(said []string, dropped, hint string, w int) string {
 	switch n := len(said); {
 	case n > 0:
 		if dropped != "" {
-			said = append(said, dropped)
+			dropped += " | "
 		}
-		return fit(m.look.yellow.Render(m.plural("tui.mods.marked", n))+" "+strings.Join(said, " · "), w)
+		return fit(m.look.yellow.Render(m.plural("tui.mods.marked", n))+" "+dropped+strings.Join(said, " · "), w)
 	case dropped != "":
 		return fit(dropped, w)
 	}

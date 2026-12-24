@@ -621,7 +621,7 @@ func TestModsFolderChanged(t *testing.T) {
 		f.list.Installed[0].File, f.list.Installed[0].SHA512, f.list.Installed[0].Version = "lithium-0.21.3.jar", "ab12", "0.21.3"
 	})
 	s.change(func() { s.st.History = append([]state.Event{event(0, "", "update_mods", "")}, s.st.History...) })
-	r.shows("1 change not applied: disable EasyAuth · ! Taken out, as its file change")
+	r.shows("1 change not applied: ! Taken out, its file changed or is gone: Lithium")
 	if c := r.m.mods.changes; len(c) != 1 || c[0].File != "easyauth-3.4.1.jar" {
 		t.Fatalf("changes %+v", c)
 	}
@@ -959,7 +959,7 @@ func TestModsFolderChangedNamesOnce(t *testing.T) {
 	r.shows("2 changes not applied")
 	s.withMods(func(f *modsFake) { f.list.Installed[1].SHA512 += "x" })
 	s.change(func() { s.st.History = append([]state.Event{event(0, "", "update_mods", "")}, s.st.History...) })
-	r.shows("Taken out, as its file changed or is gone: EasyAuth")
+	r.shows("Taken out, its file changed or is gone: EasyAuth")
 	if !slices.Equal(r.m.mods.dropped, []string{"EasyAuth"}) || len(r.m.mods.changes) != 0 {
 		t.Errorf("dropped %q, changes %+v", r.m.mods.dropped, r.m.mods.changes)
 	}
