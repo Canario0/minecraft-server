@@ -15,9 +15,9 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 )
 
-// roster is a server with a whitelist: two who play, one of them an administrator who is
+// listed is a server with a whitelist: two who play, one of them an administrator who is
 // not in it, a moderator, somebody banned with a reason and somebody only known.
-func roster() *fakeBackend {
+func listed() *fakeBackend {
 	return &fakeBackend{roster: api.PlayerList{
 		Whitelist: true, OpLevel: 2, OnlineKnown: true, Notice: true,
 		Players: []api.Player{
@@ -32,7 +32,7 @@ func roster() *fakeBackend {
 }
 
 func TestPlayersOutput(t *testing.T) {
-	b := roster()
+	b := listed()
 	serve(t, place(t), b)
 	on := b.roster
 	off := on
@@ -44,6 +44,11 @@ func TestPlayersOutput(t *testing.T) {
 	broken.Problems = []i18n.Message{msg("instance.unreadable", "/srv/server.properties", "permission denied")}
 	empty := api.PlayerList{Whitelist: true, OnlineKnown: true, Notice: true, Players: []api.Player{},
 		Problems: []i18n.Message{msg("players.unreadable", "/srv/ops.json", "permission denied")}}
+	nobody := api.PlayerList{Whitelist: true, OnlineKnown: true, Players: []api.Player{}}
+	// Without whitelist.json nobody is known to be in it, nor to be out of it.
+	unlisted := api.PlayerList{Whitelist: true, OnlineKnown: true,
+		Players:  []api.Player{{Name: "Ana", Online: true, Level: 4}, {Name: "Luis", Level: 1}},
+		Problems: []i18n.Message{msg("players.unreadable", "/srv/whitelist.json", "permission denied")}}
 	for _, tt := range []struct {
 		name, lang string
 		list       api.PlayerList
@@ -87,7 +92,17 @@ func TestPlayersOutput(t *testing.T) {
 			"  Luis  whitelist\n"},
 		{"empty", "en", empty, "Whitelist on: only who is in it, and the administrators, can join\n" +
 			"! cannot read /srv/ops.json, so the list of players may not be complete: permission denied\n" +
+			""},
+		{"nobody", "en", nobody, "Whitelist on: only who is in it, and the administrators, can join\n" +
 			"Nobody is in any list\n"},
+		{"unlisted", "en", unlisted, "Whitelist on: only who is in it, and the administrators, can join\n" +
+			"! cannot read /srv/whitelist.json, so the list of players may not be complete: permission denied\n" +
+			"  Ana   playing  op · owner (4)\n" +
+			"  Luis           op · moderator (1)\n"},
+		{"unlisted", "es", unlisted, "Whitelist puesta: solo entra quien está en ella o es administrador\n" +
+			"! no se puede leer /srv/whitelist.json, así que la lista de jugadores puede no estar completa: permission denied\n" +
+			"  Ana   jugando  admin · todo (4)\n" +
+			"  Luis           admin · moderador (1)\n"},
 	} {
 		t.Setenv("LC_ALL", tt.lang)
 		b.roster = tt.list
@@ -99,7 +114,7 @@ func TestPlayersOutput(t *testing.T) {
 
 // A reason that does not fit in its row goes under it, in lines of 80 columns.
 func TestPlayersLongReason(t *testing.T) {
-	b := roster()
+	b := listed()
 	b.roster.Players[4].BanReason = strings.TrimSpace(strings.Repeat("broke the spawn ", 6))
 	serve(t, place(t), b)
 	_, out, _ := call("players")
@@ -114,7 +129,7 @@ func TestPlayersLongReason(t *testing.T) {
 }
 
 func TestPlayersJSON(t *testing.T) {
-	b := roster()
+	b := listed()
 	serve(t, place(t), b)
 	code, out, _ := call("players", "--json")
 	var l api.PlayerList
@@ -124,7 +139,7 @@ func TestPlayersJSON(t *testing.T) {
 }
 
 func TestPlayersCommands(t *testing.T) {
-	b := roster()
+	b := listed()
 	serve(t, place(t), b)
 	change := func(action string, names ...string) []api.PlayerChange {
 		var all []api.PlayerChange
@@ -176,7 +191,7 @@ func TestPlayersCommands(t *testing.T) {
 // What the service warns of is always shown, and what it did and who already is so are
 // said as it goes. A failure names who failed.
 func TestPlayersSaysWhatIsDone(t *testing.T) {
-	b := roster()
+	b := listed()
 	b.playersPlan = func(c []api.PlayerChange) api.PlayersPlan {
 		return api.PlayersPlan{Changes: c[:1], Same: []string{"Luis"}, Warnings: []i18n.Message{msg("players.whitelist_off")}}
 	}
@@ -205,7 +220,7 @@ func restartsFor(c []api.PlayerChange) api.PlayersPlan {
 }
 
 func TestOpAsksBeforeARestart(t *testing.T) {
-	b := roster()
+	b := listed()
 	b.playersPlan = restartsFor
 	serve(t, place(t), b)
 	code, out, errOut := typing("n\n", "players", "op", "Ana", "Luis", "--level", "4")
@@ -236,7 +251,7 @@ func TestOpAsksBeforeARestart(t *testing.T) {
 
 // The game can change between the plan and the apply: then it is planned and asked again.
 func TestOpAsksWhenARestartComesUp(t *testing.T) {
-	b := roster()
+	b := listed()
 	shown := 0
 	b.playersPlan = func(c []api.PlayerChange) api.PlayersPlan {
 		shown++
@@ -261,7 +276,7 @@ func TestOpAsksWhenARestartComesUp(t *testing.T) {
 }
 
 func TestBanNeedsYesWithoutATerminal(t *testing.T) {
-	b := roster()
+	b := listed()
 	serve(t, place(t), b)
 	code, out, errOut := call("players", "ban", "Ana", "Luis")
 	if code != 1 || !strings.Contains(errOut, "--yes") || len(b.playersApplying) != 0 {
@@ -288,7 +303,7 @@ func TestBanNeedsYesWithoutATerminal(t *testing.T) {
 }
 
 func TestPlayersCompletion(t *testing.T) {
-	b := roster()
+	b := listed()
 	b.roster.Players = append(b.roster.Players, api.Player{Name: "$(id)"})
 	p := place(t)
 	if _, out, _ := call("__complete", "players", "op", ""); !strings.HasPrefix(out, ":4\n") {
@@ -297,14 +312,19 @@ func TestPlayersCompletion(t *testing.T) {
 	serve(t, p, b)
 	all := []string{"Ana", "Marta", "Luis", "Sara", "Pepe", "Jorge"}
 	for args, want := range map[string][]string{
-		"op ":               all,
-		"ban ":              {"Ana", "Marta", "Luis", "Sara", "Jorge"},
-		"deop ":             {"Ana", "Marta", "Luis", "Sara"},
-		"deop Ana m":        {"Marta"},
-		"pardon ":           {"Pepe"},
-		"kick ":             {"Ana", "Marta"},
-		"whitelist add ":    {"Marta", "Pepe", "Jorge"},
-		"whitelist remove ": {"Ana", "Luis", "Sara"},
+		"op ":                  all,
+		"ban ":                 {"Ana", "Marta", "Luis", "Sara", "Jorge"},
+		"deop ":                {"Ana", "Marta", "Luis", "Sara"},
+		"deop Ana m":           {"Marta"},
+		"pardon ":              {"Pepe"},
+		"kick ":                {"Ana", "Marta"},
+		"whitelist add ":       {"Marta", "Pepe", "Jorge"},
+		"whitelist remove ":    {"Ana", "Luis", "Sara"},
+		"op Ana,Lu":            {"Ana,Luis"},
+		"op ana,":              {"ana,Marta", "ana,Luis", "ana,Sara", "ana,Pepe", "ana,Jorge"},
+		"deop Ana Marta,,":     {"Marta,,Luis", "Marta,,Sara"},
+		"pardon Pepe,":         nil,
+		"whitelist add Pepe,m": {"Pepe,Marta"},
 	} {
 		_, out, _ := call(append([]string{"__complete", "players"}, strings.Split(args, " ")...)...)
 		var got []string
@@ -326,7 +346,7 @@ func TestPlayersHelp(t *testing.T) {
 		for args, words := range map[string][]string{
 			"players":           {"whitelist", "op", "deop", "kick", "ban", "pardon", "--json"},
 			"players whitelist": {"add", "remove"},
-			"players op":        {"--level", "--yes", "--now"},
+			"players op":        {"--level", "--yes", "--now", map[string]string{"en": "keeps", "es": "conserva"}[lang]},
 			"players ban":       {"--reason", "--yes"},
 			"players kick":      {"--reason"},
 		} {
@@ -359,7 +379,7 @@ func TestStatusOfAPlayersRestart(t *testing.T) {
 
 // A restart that the service is seen to be in adds no empty line to its steps.
 func TestRestartHasNoEmptyLine(t *testing.T) {
-	b := roster()
+	b := listed()
 	ids, seen := make(chan string, 1), make(chan struct{})
 	var id string
 	var once sync.Once

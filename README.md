@@ -292,10 +292,12 @@ mcsctl players ban Ana --reason "griefing"
 mcsctl players pardon Ana
 ```
 
-Every change is made at once, or is an error that says who it failed for. Only a level other
-than the one that `/op` gives needs a restart of Minecraft: `op` shows it and asks first, the
-players are warned (`--now` does not wait for them) and, if you say no, nothing changes. `ban`
-also asks. `--yes` does not ask, and is needed where there is no terminal to answer in.
+Every change is made at once, or is an error that says who it failed for. `op` gives a new
+administrator the level of `/op`, and who already is one keeps theirs. With `--level`, another
+level for a new one, or any change for who already is one, needs a restart of Minecraft: it
+asks first, the players are warned (`--now` does not wait for them) and, if you say no,
+nothing changes. `ban` also asks. `--yes` does not ask, and is needed where there is no
+terminal to answer in.
 
 With Minecraft stopped the changes go into its files. Somebody whom it does not know yet needs
 it started first, as only Minecraft can look for their account.

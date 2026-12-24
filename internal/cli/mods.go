@@ -26,30 +26,22 @@ const (
 
 func (a *app) mods() *cobra.Command {
 	var asJSON bool
-	cmd := &cobra.Command{
-		Use: "mods", Short: a.text.T("cli.mods"), Long: a.text.T("cli.mods_long"),
-		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) > 0 {
-				return fail("cli.unknown", args[0])
-			}
-			return nil
-		},
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := a.connect(cmd.Context())
-			if err != nil {
-				return err
-			}
-			m, err := c.Mods(cmd.Context())
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return a.printJSON(m)
-			}
-			a.showMods(m)
-			return nil
-		},
-	}
+	cmd := a.branch("mods", "cli.mods", func(ctx context.Context) error {
+		c, err := a.connect(ctx)
+		if err != nil {
+			return err
+		}
+		m, err := c.Mods(ctx)
+		if err != nil {
+			return err
+		}
+		if asJSON {
+			return a.printJSON(m)
+		}
+		a.showMods(m)
+		return nil
+	})
+	cmd.Long = a.text.T("cli.mods_long")
 	cmd.Flags().BoolVar(&asJSON, "json", false, a.text.T("cli.flag.json"))
 	cmd.AddCommand(
 		a.modsChange("enable", func(m api.Mod) bool { return m.Disabled }),
@@ -58,6 +50,25 @@ func (a *app) mods() *cobra.Command {
 		a.modsSearch(), a.modsShow(), a.modsAdd(),
 	)
 	return cmd
+}
+
+// branch is a command with subcommands, which does run without one, or shows its help.
+func (a *app) branch(use, short string, run func(context.Context) error) *cobra.Command {
+	return &cobra.Command{
+		Use: use, Short: a.text.T(short),
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fail("cli.unknown", args[0])
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if run == nil {
+				return cmd.Help()
+			}
+			return run(cmd.Context())
+		},
+	}
 }
 
 func anyMod(api.Mod) bool { return true }

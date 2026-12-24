@@ -99,6 +99,9 @@ func (m *model) phaseWords() (mark, words string, style lipgloss.Style) {
 	return mark, plain(words), style
 }
 
+// longOperations are those, besides a stop and a restart, that the panel says while they go on.
+var longOperations = []string{"backup", "restore", "delete", "update", "upgrade", "mods", "players"}
+
 // state is what is always seen: what is being done, or how Minecraft is.
 func (m *model) state() (mark, words string, style lipgloss.Style) {
 	switch {
@@ -110,7 +113,7 @@ func (m *model) state() (mark, words string, style lipgloss.Style) {
 		return "!", m.p.T("tui.state.overdue"), m.look.red
 	}
 	op := m.stopping()
-	if b := m.st.Operation; op == nil && b != nil && slices.Contains([]string{"backup", "restore", "delete", "update", "upgrade", "mods"}, b.Name) {
+	if b := m.st.Operation; op == nil && b != nil && slices.Contains(longOperations, b.Name) {
 		op = b
 	}
 	if op == nil || op.Step == api.StepStarting {

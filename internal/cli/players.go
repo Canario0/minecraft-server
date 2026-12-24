@@ -15,6 +15,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/roster"
 )
 
 // The rows of the list, and what goes under one, fit in these columns.
@@ -54,28 +55,9 @@ func (a *app) playersCmd() *cobra.Command {
 	return cmd
 }
 
-// branch is a command with subcommands, which does run without one, or shows its help.
-func (a *app) branch(use, short string, run func(context.Context) error) *cobra.Command {
-	return &cobra.Command{
-		Use: use, Short: a.text.T(short),
-		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) > 0 {
-				return fail("cli.unknown", args[0])
-			}
-			return nil
-		},
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if run == nil {
-				return cmd.Help()
-			}
-			return run(cmd.Context())
-		},
-	}
-}
-
 // showPlayers says how the whitelist is, then a row for each person.
 func (a *app) showPlayers(l api.PlayerList) {
-	unknown := slices.ContainsFunc(l.Problems, aboutProperties)
+	unknown := slices.ContainsFunc(l.Problems, about("server.properties"))
 	switch {
 	case unknown:
 		a.say("cli.players_whitelist_unknown")
@@ -93,7 +75,9 @@ func (a *app) showPlayers(l api.PlayerList) {
 		a.say("cli.players_online_unknown")
 	}
 	if len(l.Players) == 0 {
-		a.say("cli.players_none")
+		if len(l.Problems) == 0 { // or somebody may be in what could not be read
+			a.say("cli.players_none")
+		}
 		return
 	}
 	a.playerRows(l, unknown || l.Whitelist)
@@ -102,8 +86,9 @@ func (a *app) showPlayers(l api.PlayerList) {
 	}
 }
 
-func aboutProperties(m i18n.Message) bool {
-	return len(m.Args) > 0 && filepath.Base(m.Args[0]) == "server.properties"
+// about reports whether a problem is with the file called name.
+func about(name string) func(i18n.Message) bool {
+	return func(m i18n.Message) bool { return len(m.Args) > 0 && filepath.Base(m.Args[0]) == name }
 }
 
 // playerRows writes the people in columns: name, playing, whitelist if it is shown, and
@@ -118,6 +103,7 @@ func (a *app) playerRows(l api.PlayerList, showList bool) {
 		}
 		return 0
 	}
+	listUnread := slices.ContainsFunc(l.Problems, about(roster.WhitelistFile))
 	players := slices.SortedStableFunc(slices.Values(l.Players), func(x, y api.Player) int { return last(x) - last(y) })
 
 	rows := make([][4]string, len(players))
@@ -142,7 +128,7 @@ func (a *app) playerRows(l api.PlayerList, showList bool) {
 		switch {
 		case showList && p.Listed:
 			row[2] = a.text.T("cli.players_listed")
-		case showList && l.Whitelist && p.Level > 0:
+		case showList && l.Whitelist && !listUnread && p.Level > 0:
 			row[2] = a.text.T("cli.players_not_listed")
 		}
 		for c := range row {
@@ -281,7 +267,8 @@ func (a *app) showPlayersPlan(p api.PlayersPlan) {
 	}
 }
 
-// playerNames completes the names of those that offer takes, but those given already.
+// playerNames completes the names of those that offer takes, but those given already. What
+// is typed may be several names with commas: it completes the last one.
 func (a *app) playerNames(offer func(api.Player) bool) cobra.CompletionFunc {
 	return func(_ *cobra.Command, args []string, start string) (all []cobra.Completion, _ cobra.ShellCompDirective) {
 		ctx, cancel := context.WithTimeout(context.Background(), completionWait)
@@ -290,12 +277,14 @@ func (a *app) playerNames(offer func(api.Player) bool) cobra.CompletionFunc {
 		if err != nil {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
-		given := splitNames(args)
+		comma := strings.LastIndex(start, ",") + 1
+		before, last := start[:comma], strings.ToLower(start[comma:])
+		given := splitNames(append(slices.Clip(args), before))
 		for _, p := range list.Players {
 			taken := slices.ContainsFunc(given, func(n string) bool { return strings.EqualFold(n, p.Name) })
 			// A name that cannot be typed as it is would be run by bash, so it is left out.
-			if offer(p) && !taken && shellWord(p.Name) == p.Name && strings.HasPrefix(strings.ToLower(p.Name), strings.ToLower(start)) {
-				all = append(all, p.Name)
+			if offer(p) && !taken && shellWord(p.Name) == p.Name && strings.HasPrefix(strings.ToLower(p.Name), last) {
+				all = append(all, before+p.Name)
 			}
 		}
 		return all, cobra.ShellCompDirectiveNoFileComp
