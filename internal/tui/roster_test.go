@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package tui
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/state"
+)
+
+// withRoster changes what the service has of the players.
+func (s *service) withRoster(change func(l *api.PlayerList)) { s.change(func() { change(&s.roster) }) }
+
+func (s *service) Players(ctx context.Context) (api.PlayerList, error) {
+	if err := s.do(ctx, "roster"); err != nil {
+		return api.PlayerList{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.roster
+	l.Players = slices.Clone(l.Players)
+	return l, nil
+}
+
+func (s *service) PlayersPlan(ctx context.Context, changes []api.PlayerChange) (api.PlayersPlan, error) {
+	return api.PlayersPlan{Changes: changes}, s.do(ctx, "roster plan")
+}
+
+func (s *service) ApplyPlayers(ctx context.Context, _ api.ApplyPlayersRequest, _ func(api.Progress)) error {
+	return s.do(ctx, "roster apply")
+}
+
+// someone is a list in the order of the service, with somebody of each kind. Marta, who is
+// an administrator, is not in the whitelist.
+func someone() api.PlayerList {
+	return api.PlayerList{Whitelist: true, OpLevel: 4, OnlineKnown: true, Notice: true, Players: []api.Player{
+		{Name: "Ana", Online: true, Listed: true, Level: 4},
+		{Name: "Marta", Online: true, Level: 2},
+		{Name: "Luis", Listed: true, Level: 1},
+		{Name: "Sara", Listed: true},
+		{Name: "Pepe", Banned: true, BanReason: "griefing"},
+	}}
+}
+
+func rosterService(l api.PlayerList) *service {
+	s := newService()
+	s.roster = l
+	return s
+}
+
+// inPlayers opens the tab of the players, and waits for them.
+func inPlayers(t *testing.T, s *service, lang string, w, h int) *rig {
+	t.Helper()
+	r := newRig(t, s, lang, w, h)
+	r.until("a status", r.m.online)
+	r.keys("3")
+	r.until("the players", func() bool { return r.m.screen == playersTab && r.m.roster.loaded })
+	return r
+}
+
+// inside are the rows of the frame that have something, without its sides.
+func (r *rig) inside() (rows []string) {
+	for _, row := range strings.Split(r.text(), "\n") {
+		if row = strings.TrimSpace(row); strings.HasPrefix(row, "│") {
+			if row = strings.TrimRight(strings.Trim(row, "│"), " "); row != "" {
+				rows = append(rows, row[1:])
+			}
+		}
+	}
+	return rows
+}
+
+func (r *rig) hasInside(want ...string) {
+	r.t.Helper()
+	if got := r.inside(); !slices.Equal(got, want) {
+		r.t.Errorf("it has\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestPlayersTab(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string][]string{
+		"en": {
+			"Whitelist on: only who is in it, and the administrators, can join",
+			"▸ Ana    playing  whitelist         op · owner (4)",
+			"  Marta  playing  not in whitelist  op · game master (2)",
+			"  Luis            whitelist         op · moderator (1)",
+			"  Sara            whitelist",
+			"  Pepe                              banned · \"griefing\"",
+			"These levels are Minecraft's. A permissions mod or plugin may change what",
+			"they allow",
+		},
+		"es": {
+			"Whitelist puesta: solo entra quien está en ella o es administrador",
+			"▸ Ana    jugando  whitelist      admin · todo (4)",
+			"  Marta  jugando  sin whitelist  admin · comandos de juego (2)",
+			"  Luis            whitelist      admin · moderador (1)",
+			"  Sara            whitelist",
+			"  Pepe                           baneado · «griefing»",
+			"Estos niveles son los de Minecraft. Un mod o plugin de permisos puede",
+			"cambiar lo que permiten",
+		},
+	} {
+		r := inPlayers(t, rosterService(someone()), lang, 80, 24)
+		r.hasInside(want...)
+		r.fits(80, 24)
+		title := map[string]string{"en": "┌─ Players ─", "es": "┌─ Jugadores ─"}[lang]
+		r.shows(title)
+
+		// Enter does nothing yet, and it is not said to do anything.
+		before := r.text()
+		r.done(func() { r.keys("enter", "space") })
+		if r.m.popup != nil || r.text() != before || strings.Contains(r.bar(), "Enter") {
+			t.Errorf("%s: Enter does something\n%s", lang, r.text())
+		}
+
+		// Where the columns do not fit, each row still says what they are.
+		r.send(tea.WindowSizeMsg{Width: 40, Height: 24})
+		r.fits(40, 24)
+		r.shows(map[string]string{"en": "  Pepe  banned · \"griefing\"", "es": "  Pepe  baneado · «griefing»"}[lang])
+	}
+
+	// Without colours too, the focus is seen.
+	r := inPlayers(t, rosterService(someone()), "en", 80, 24)
+	r.send(tea.ColorProfileMsg{Profile: colorprofile.ASCII})
+	r.shows("▸[Ana]   playing  whitelist")
+}
+
+func TestPlayersWithTheWhitelistOff(t *testing.T) {
+	t.Parallel()
+	l := someone()
+	l.Whitelist, l.Notice = false, false
+	l.Players = append(l.Players, api.Player{Name: "Jorge"})
+	for lang, want := range map[string][]string{
+		"en": {
+			"Whitelist off: anybody who is not banned can join",
+			"▸ Ana    playing  op · owner (4)",
+			"  Marta  playing  op · game master (2)",
+			"  Luis            op · moderator (1)",
+			"  Pepe            banned · \"griefing\"",
+			"  Sara            known",
+			"  Jorge           known",
+		},
+		"es": {
+			"Whitelist quitada: puede entrar cualquiera que no esté baneado",
+			"▸ Ana    jugando  admin · todo (4)",
+			"  Marta  jugando  admin · comandos de juego (2)",
+			"  Luis            admin · moderador (1)",
+			"  Pepe            baneado · «griefing»",
+			"  Sara            conocido",
+			"  Jorge           conocido",
+		},
+	} {
+		r := inPlayers(t, rosterService(l), lang, 80, 24)
+		r.hasInside(want...)
+		r.fits(80, 24)
+		r.keys("end") // the focus goes as they are shown, not as they came
+		if r.m.roster.focus != "Jorge" {
+			t.Errorf("%s: the last is %q", lang, r.m.roster.focus)
+		}
+		dimmed := r.m.look.dim.Render("x")
+		dimmed = dimmed[:strings.Index(dimmed, "x")]
+		for _, row := range strings.Split(r.raw(), "\n") {
+			if strings.Contains(ansi.Strip(row), "  Sara ") && !strings.Contains(row, dimmed) {
+				t.Errorf("%s: Sara is not dimmed: %q", lang, row)
+			}
+		}
+	}
+}
+
+// What is not known is said, over what is.
+func TestPlayersCannotBeRead(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string]struct{ old, busy, problem, properties, online, none string }{
+		"en": {"The service", "Busy", "! Cannot read /srv/ops.json", "How the whitelist is cannot be known", "! It cannot be known who is playing now", "Nobody is in any list"},
+		"es": {"El servicio", "Busy", "! No se puede leer /srv/ops.json", "No se sabe cómo está la whitelist", "! No se puede saber quién está jugando ahora", "No hay nadie en ninguna lista"},
+	} {
+		// It never could be read: why, and no list.
+		s := rosterService(someone())
+		s.fails["roster"] = api.Fail(404, "api.old_service")
+		r := newRig(t, s, lang, 80, 24)
+		r.until("a status", r.m.online)
+		r.keys("3")
+		r.shows("✗ " + want.old)
+		if r.says("Ana") || r.says(want.none) || strings.Contains(r.inside()[0], "hitelist") {
+			t.Errorf("%s: it shows a list\n%s", lang, r.text())
+		}
+		// It is asked again after a while, and then there is one.
+		s.change(func() { delete(s.fails, "roster") })
+		r.pass(r.m.t.players)
+		r.shows("Ana")
+		r.hides(want.old)
+		// It cannot be read now: what there was stays, with why.
+		s.change(func() { s.fails["roster"] = fmt.Errorf("busy") })
+		r.pass(r.m.t.players)
+		r.shows("✗ "+want.busy, "Ana")
+		r.fits(80, 24)
+
+		// A file cannot be read: it is said over the list, and not that there is nobody.
+		l := api.PlayerList{Whitelist: true, OnlineKnown: true, Problems: []i18n.Message{msg("players.unreadable", "/srv/ops.json", "permission denied")}}
+		s = rosterService(l)
+		r = inPlayers(t, s, lang, 80, 24)
+		r.shows(want.problem)
+		if r.says(want.none) {
+			t.Errorf("%s: it says that there is nobody\n%s", lang, r.text())
+		}
+		s.withRoster(func(l *api.PlayerList) { l.Players = []api.Player{{Name: "Luis", Listed: true}} })
+		r.pass(r.m.t.players)
+		r.shows("▸ Luis")
+		if r.rowOf(want.problem) > r.rowOf("▸ Luis") {
+			t.Errorf("%s: the problem is under the list\n%s", lang, r.text())
+		}
+		// Also in little room.
+		r.send(tea.WindowSizeMsg{Width: 30, Height: 20})
+		r.shows(want.problem, "▸ Luis")
+		r.fits(30, 20)
+
+		l.Problems = nil
+		inPlayers(t, rosterService(l), lang, 80, 24).shows(want.none)
+
+		l = someone()
+		l.Whitelist, l.OnlineKnown = false, false
+		l.Problems = []i18n.Message{msg("instance.unreadable", "/srv/server.properties", "permission denied")}
+		r = inPlayers(t, rosterService(l), lang, 80, 24)
+		r.shows(want.properties, "/srv/server.properties", want.online, "Luis            whitelist")
+	}
+}
+
+func TestLevelsNotice(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string]string{
+		"en": "These levels are Minecraft's. A permissions mod or plugin may change what they allow",
+		"es": "Estos niveles son los de Minecraft. Un mod o plugin de permisos puede cambiar lo que permiten",
+	} {
+		for _, notice := range []bool{true, false} {
+			l := someone()
+			l.Notice = notice
+			r := inPlayers(t, rosterService(l), lang, 80, 24)
+			if r.says(want) != notice {
+				t.Errorf("%s: with Notice %v\n%s", lang, notice, r.text())
+			}
+		}
+		l := someone()
+		l.Players = l.Players[3:] // no administrator, and so no level
+		if r := inPlayers(t, rosterService(l), lang, 80, 24); r.says(want) {
+			t.Errorf("%s: it speaks of levels, and there are none\n%s", lang, r.text())
+		}
+	}
+}
+
+func TestFocusFollowsThePerson(t *testing.T) {
+	t.Parallel()
+	s := rosterService(someone())
+	r := inPlayers(t, s, "en", 80, 24)
+	read := func(change func(l *api.PlayerList)) {
+		t.Helper()
+		s.withRoster(change)
+		n := s.called("roster")
+		r.pass(r.m.t.players)
+		r.until("they are read again", func() bool { return s.called("roster") > n && !r.m.roster.asking })
+	}
+	r.keys("down", "down")
+	r.shows("▸ Luis")
+	read(func(l *api.PlayerList) { // others leave, and the name is written otherwise
+		l.Players = []api.Player{{Name: "luis", Listed: true, Level: 1}, {Name: "Sara", Listed: true}}
+	})
+	r.shows("▸ luis")
+	read(func(l *api.PlayerList) { // others come before
+		l.Players = append([]api.Player{{Name: "Eva", Online: true}, {Name: "Iris", Online: true}}, l.Players...)
+	})
+	r.shows("▸ luis", "  Eva")
+	r.keys("up")
+	r.shows("▸ Iris")
+	read(func(l *api.PlayerList) { l.Players = slices.Delete(l.Players, 1, 2) }) // Iris is not there any more
+	r.shows("▸ Eva")
+	read(func(l *api.PlayerList) { l.Players = nil })
+	r.keys("down", "end")
+	r.shows("Nobody is in any list")
+
+	// The mouse and the keys, in a list that does not fit.
+	read(func(l *api.PlayerList) {
+		for i := range 60 {
+			l.Players = append(l.Players, api.Player{Name: fmt.Sprintf("player%02d", i), Listed: true})
+		}
+	})
+	r.click("player05")
+	r.shows("▸ player05")
+	for _, tt := range [][2]string{{"end", "player59"}, {"up", "player58"}, {"home", "player00"}, {"up", "player00"}, {"down", "player01"}} {
+		r.keys(tt[0])
+		r.shows("▸ " + tt[1])
+	}
+	r.keys("pgdown")
+	if r.m.roster.focus <= "player05" || !r.says("▸ "+r.m.roster.focus) {
+		t.Errorf("a page down it is on %s\n%s", r.m.roster.focus, r.text())
+	}
+	r.keys("pgup")
+	r.shows("▸ player01")
+	r.keys("shift+tab")
+	if !r.m.tabbing || r.m.chosen != playersTab {
+		t.Error("Shift+Tab does not go to the tabs")
+	}
+	r.keys("tab")
+	r.shows("▸ player01")
+}
+
+// They are read on opening the tab, when the status has something new, and from time to
+// time; only while they are seen.
+func TestWhenPlayersAreRead(t *testing.T) {
+	t.Parallel()
+	s := rosterService(someone())
+	r := newRig(t, s, "en", 80, 24)
+	r.until("a status", r.m.online)
+	reads := func(want int, why string) {
+		t.Helper()
+		r.until(fmt.Sprintf("%d reads: %s", want, why), func() bool { return s.called("roster") >= want && !r.m.roster.asking })
+		r.polled()
+		r.polled()
+		if n := s.called("roster"); n != want {
+			t.Fatalf("%s: read %d times, want %d", why, n, want)
+		}
+	}
+	r.pass(time.Minute)
+	reads(0, "not seen")
+	r.keys("3")
+	reads(1, "opened")
+	s.change(func() { s.st.History = []state.Event{event(0, "ana", "whitelist", "")} })
+	reads(2, "something was done")
+	r.pass(r.m.t.players)
+	reads(3, "a while later")
+	r.keys("1")
+	r.pass(time.Minute)
+	reads(3, "not seen any more")
+	r.keys("3")
+	reads(4, "opened again")
+	r.shows("Ana")
+	s.change(func() { // the server was deleted: nobody of it is shown any more
+		s.st.Setup, s.fails["roster"] = api.SetupNew, fmt.Errorf("no server")
+	})
+	r.shows("✗ No server")
+	r.hides("Ana")
+}
+
+// Every tab can be seen, chosen and clicked, with seven of them.
+func TestSevenTabsFit(t *testing.T) {
+	t.Parallel()
+	all := []screen{summary, console, playersTab, modsTab, backupsTab, updatesTab, settingsTab}
+	for _, lang := range []string{"en", "es"} {
+		for _, size := range [][2]int{{80, 24}, {30, 20}} {
+			r := newRig(t, newService(), lang, size[0], size[1])
+			r.until("a status", r.m.online)
+			tabs := func() (all []zone) {
+				for _, z := range r.m.page().zones { // only those that are seen in full
+					if z.y == 0 && z.do >= openSummary && z.do <= openSettings {
+						all = append(all, z)
+					}
+				}
+				return all
+			}
+			first := tabs()
+			for i, tab := range all {
+				r.keys("shift+tab", fmt.Sprint(i+1))
+				if r.m.screen != tab {
+					t.Fatalf("%s %v: %d opens %v, want %v", lang, size, i+1, r.m.screen, tab)
+				}
+				now := tabs()
+				if len(now) != len(all) {
+					t.Fatalf("%s %v: in %v only %d tabs are seen\n%s", lang, size, tab, len(now), r.text())
+				}
+				for j, z := range now {
+					if z.do != openSummary+action(all[j]) || z.x0 != first[j].x0 || z.x1() != first[j].x1() {
+						t.Errorf("%s %v: in %v the tab %d has moved: %+v, it was %+v", lang, size, tab, j, z, first[j])
+					}
+				}
+				if !strings.Contains(strings.Split(r.text(), "\n")[0], "▾") {
+					t.Errorf("%s %v: the state of the server is not seen\n%s", lang, size, r.text())
+				}
+				r.fits(size[0], size[1])
+
+				for _, x := range []int{now[i].x0, now[i].x1() - 1} {
+					r.keys("shift+tab", map[bool]string{true: "2", false: "1"}[tab == summary])
+					r.down(x, 0)
+					r.up(x, 0)
+					if r.m.screen != tab {
+						t.Errorf("%s %v: a click at %d opens %v, want %v", lang, size, x, r.m.screen, tab)
+					}
+				}
+
+				r.keys("shift+tab", "1")
+				for range i {
+					r.keys("right")
+				}
+				if i > 0 && !strings.Contains(strings.Split(r.text(), "\n")[0], fmt.Sprintf("[%d", i+1)) {
+					t.Errorf("%s %v: the tab chosen is not seen\n%s", lang, size, r.text())
+				}
+				r.keys("enter")
+				if r.m.screen != tab {
+					t.Errorf("%s %v: the arrows and Enter open %v, want %v", lang, size, r.m.screen, tab)
+				}
+				r.pass(time.Second) // Enter is not held down any more
+			}
+		}
+	}
+}

@@ -355,7 +355,7 @@ func TestSearchStaysInTheTab(t *testing.T) {
 		r.search()
 		r.shows(r.m.p.T("tui.mods.hit_marked"), "+ Sodium")
 		rows := strings.Split(r.text(), "\n")
-		if !strings.Contains(rows[0], r.m.p.T("tui.summary")) {
+		if !strings.Contains(rows[0], r.m.p.T("tui.summary")[:4]+".  ") {
 			t.Errorf("%s: the tabs are covered\n%s", lang, r.text())
 		}
 		if n := strings.Count(r.text(), r.m.p.T("tui.mods.hit_marked")); n != 1 {

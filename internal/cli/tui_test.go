@@ -198,14 +198,14 @@ func TestConsole(t *testing.T) {
 		return live > strings.LastIndex(out, "Console ·") && live > strings.LastIndex(out, "offline") && live > strings.LastIndex(out, "history")
 	})
 	s.shows("hello there")
-	if strings.Contains(s.out.String(), "1 Summary") {
+	if strings.Contains(s.out.String(), "1 Summ") {
 		t.Error("it goes through the summary")
 	}
 	io.WriteString(s.keys, "say hi\r")
 	write(t, p, "latest.log", info("[Server] hi"))
 	s.shows("[Server] hi")
 	io.WriteString(s.keys, "\x1b[Z")
-	s.shows("[2 Console]")
+	s.shows("[2 Cons.]")
 	io.WriteString(s.keys, "1")
 	s.shows("Fabric 26.3")
 	io.WriteString(s.keys, "\x03")

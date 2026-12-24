@@ -142,7 +142,7 @@ func inMods(t *testing.T, s *service, lang string, w, h int) *rig {
 	t.Helper()
 	r := newRig(t, s, lang, w, h)
 	r.until("a status", r.m.online)
-	r.keys("3")
+	r.keys("4")
 	r.until("the mods", func() bool { return r.m.screen == modsTab && r.m.mods.loaded })
 	return r
 }
@@ -157,9 +157,9 @@ func (r *rig) rowOf(text string) int {
 func TestModsTab(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
-		"en": {"1 Summary", "2 Console", "3 Mods", "4 Backups", "5 Updates", "6 Settings", "Mods · Fabric 26.3",
+		"en": {"1 Summ.", "2 Cons.", "3 Play.", "4 Mods", "5 Backu.", "6 Updat.", "7 Setti.", "Mods · Fabric 26.3",
 			"[x] Lithium", "[x] EasyAuth", "3.4.1", "→ 3.4.2", "[ ] Essential Commands", "own", "Nothing marked"},
-		"es": {"1 Resumen", "2 Consola", "3 Mods", "4 Backups", "5 Updates", "6 Ajustes", "● En marcha ▾", "Mods · Fabric 26.3",
+		"es": {"1 Resu.", "2 Cons.", "3 Juga.", "4 Mods", "5 Back.", "6 Upda.", "7 Ajust.", "● En marcha ▾", "Mods · Fabric 26.3",
 			"[x] Lithium", "[ ] Essential Commands", "propio", "Nada marcado"},
 	} {
 		r := inMods(t, modsService(), lang, 80, 24)
@@ -168,9 +168,9 @@ func TestModsTab(t *testing.T) {
 		if r.says("gvQqBUqZ") {
 			t.Errorf("an ID of Modrinth is shown\n%s", r.text())
 		}
-		r.keys("6")
+		r.keys("7")
 		r.until("the settings", func() bool { return r.m.screen == settingsTab })
-		r.keys("shift+tab", "4")
+		r.keys("shift+tab", "5")
 		r.until("the backups", func() bool { return r.m.screen == backupsTab })
 	}
 
@@ -178,16 +178,16 @@ func TestModsTab(t *testing.T) {
 	paper := modsService()
 	paper.st.Loader = "paper"
 	r := inMods(t, paper, "en", 80, 24)
-	r.shows("1 Summary  2 Console  3 Mods  4 Backups  5 Updates  6 Settings", "Mods · Paper 26.3")
+	r.shows("1 Summ.  2 Cons.  3 Play.  4 Mods  5 Backu.  6 Updat.  7 Setti.", "Mods · Paper 26.3")
 	r.fits(80, 24)
 	vanilla := newService()
 	vanilla.st.Loader = "vanilla"
 	r = newRig(t, vanilla, "en", 80, 24)
-	r.shows("3 Backups", "5 Settings")
+	r.shows("3 Players", "4 Backups", "6 Settin.")
 	if r.says("Mods") {
 		t.Errorf("a Vanilla server has mods\n%s", r.text())
 	}
-	r.keys("3")
+	r.keys("4")
 	r.until("the backups", func() bool { return r.m.screen == backupsTab })
 	if n := vanilla.called("mods"); n != 0 {
 		t.Errorf("the mods of a Vanilla server are asked for %d times", n)
@@ -517,7 +517,7 @@ func TestModsInTheSummary(t *testing.T) {
 	s.st.Warnings = []i18n.Message{msg("backup.automatic_no_space", "2.1 GB", "/var/backups/mcsctl")}
 	r := newRig(t, s, "en", 80, 24)
 	r.shows("Mods", "4 enabled, 1 disabled", "The last automatic backup had no room: 2.1 GB are missing")
-	r.keys("3", "space", "shift+tab", "1")
+	r.keys("4", "space", "shift+tab", "1")
 	r.shows("4 enabled, 1 disabled · 1 change not applied")
 	r.fits(80, 24)
 }
@@ -663,7 +663,7 @@ func TestModsUnreadableOnce(t *testing.T) {
 	s.fails["mods"] = errors.New("unreadable")
 	r := newRig(t, s, "en", 80, 24)
 	r.until("a status", r.m.online)
-	r.keys("3")
+	r.keys("4")
 	r.until("the error", func() bool { return r.m.mods.err != nil && !r.m.mods.asking && s.called("mods") >= 2 }) // the first status's read too
 	n := s.called("mods")
 	r.polled()
@@ -1192,7 +1192,7 @@ func TestModsBarKeepsMarkKeys(t *testing.T) {
 		r.keys("/")
 		r.types("easy")
 		want("Enter "+p.T("tui.back"), "Esc", "Ctrl+C")
-		if strings.Contains(r.bar(), "1-6") {
+		if strings.Contains(r.bar(), "1-7") {
 			t.Errorf("%s: the digits are named for the tabs while they are written: %q", lang, r.bar())
 		}
 		r.keys("enter") // Esc empties the filter, which the title says: it is the first to go

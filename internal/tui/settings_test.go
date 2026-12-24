@@ -217,7 +217,7 @@ func inSettings(t *testing.T, s *service, lang string, w, h int) *rig {
 	t.Helper()
 	r := newRig(t, s, lang, w, h)
 	r.shows(map[string]string{"en": "● Running", "es": "● En marcha"}[lang])
-	r.keys("6")
+	r.keys("7")
 	r.until("the settings", func() bool { return r.m.settings.loaded })
 	return r
 }
@@ -248,11 +248,11 @@ func (r *rig) toSetting(key string) {
 func TestSettingsTab80x24(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
-		"en": {"1 Summary  2 Console  3 Mods  4 Backups  5 Updates  6 Settings", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
+		"en": {"1 Summ.  2 Cons.  3 Play.  4 Mods  5 Backu.  6 Updat.  7 Setti.", "Settings", "Server", "Memory", "‹ 6 GB ›", "Time to stop before offering to force", "‹ 1m ›",
 			"Backups", "Backup every", "‹ 24h ›", "Stop the server for automatic backups",
 			"Minecraft", "Max players", "‹ 20 ›",
 			"↑↓ move", "←→ change", "Ctrl+C quit"},
-		"es": {"1 Resumen  2 Consola  3 Mods  4 Backups  5 Updates  6 Ajustes", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
+		"es": {"1 Resu.  2 Cons.  3 Juga.  4 Mods  5 Back.  6 Upda.  7 Ajust.", "Ajustes", "Servidor", "Memoria", "‹ 6 GB ›", "Espera antes de ofrecer forzar",
 			"Backups", "Hacer un backup cada", "‹ 24h ›", "Parar el servidor en los automáticos",
 			"Minecraft", "Jugadores máximos",
 			"↑↓ mover", "←→ cambiar", "Ctrl+C salir"},
@@ -732,7 +732,7 @@ func TestLanguageAppliesNow(t *testing.T) {
 	r.saves()
 	r.shows("Ajustes", "‹ Español ›", "Idioma", "↑↓ mover", "Rendimiento")
 	r.keys("shift+tab")
-	r.shows("5 Updates [6 Ajustes]")
+	r.shows("6 Upda. [7 Ajust.]")
 	r.keys("esc")
 	r.toSetting("ui.mouse")
 	if r.m.View().MouseMode != tea.MouseModeCellMotion {
@@ -774,8 +774,8 @@ func TestKeysInSettings(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("● Running", "1-6 go straight in")
-	r.keys("6")
+	r.shows("● Running", "1-7 go straight in")
+	r.keys("7")
 	r.shows("Memory", "‹ 6 GB ›")
 	if r.m.screen != settingsTab {
 		t.Fatal("3 does not open the settings")
@@ -801,30 +801,30 @@ func TestKeysInSettings(t *testing.T) {
 		t.Errorf("Tab moves: on %s", r.m.settings.focus)
 	}
 	r.keys("shift+tab")
-	r.shows("[6 Settings]")
+	r.shows("[7 Setti.]")
 	r.keys("esc")
 	if r.m.tabbing || r.m.screen != settingsTab || r.m.settings.focus != "server.stop_timeout" {
 		t.Error("Esc does not come back to the same field")
 	}
-	r.keys("shift+tab", "left", "left", "left", "left", "enter")
+	r.keys("shift+tab", "left", "left", "left", "left", "left", "enter")
 	r.shows("Console · live")
-	r.keys("shift+tab", "6")
+	r.keys("shift+tab", "7")
 	r.shows("Warn players before a stop")
 	r.keys("shift+tab", "left", "tab") // into what is open, whatever is chosen
 	if r.m.screen != settingsTab || r.m.tabbing {
 		t.Error("Tab on the tabs changes the tab, or does not go into it")
 	}
-	r.keys("shift+tab", "left", "left", "left", "left")
+	r.keys("shift+tab", "left", "left", "left", "left", "left")
 	r.pass(time.Second) // a second Enter is not one held down
 	r.keys("enter")
 	r.shows("Console · live")
-	r.keys("shift+tab", "right", "right", "right", "right")
+	r.keys("shift+tab", "right", "right", "right", "right", "right")
 	r.pass(time.Second)
 	r.keys("enter")
-	r.shows("Warn players before a stop") // from the console the fourth one is the settings
+	r.shows("Warn players before a stop") // from the console the fifth one is the settings
 	r.leaves()
 	r.shows("● Running")
-	r.keys("6")
+	r.keys("7")
 	r.shows("Warn players before a stop")
 
 	// The letters do nothing here, nor do the keys of other tabs: nothing is asked of
@@ -1338,7 +1338,7 @@ func TestLeavingAsks(t *testing.T) {
 	}
 
 	// Save, and go once it is saved.
-	r.keys("shift+tab", "6")
+	r.keys("shift+tab", "7")
 	r.toSetting("difficulty")
 	r.keys("right")
 	r.keys("1")
@@ -1352,7 +1352,7 @@ func TestLeavingAsks(t *testing.T) {
 	}
 
 	// What is not saved keeps it here.
-	r.keys("6")
+	r.keys("7")
 	r.toSetting("max-players")
 	r.pass(time.Second)
 	r.keys("enter", "backspace", "backspace", "0", "tab")
@@ -1394,7 +1394,7 @@ func TestLeavingAsks(t *testing.T) {
 	if r.m.screen != summary {
 		t.Fatalf("on %v", r.m.screen)
 	}
-	r.keys("6")
+	r.keys("7")
 
 	// The menu of the server, to restart.
 	r.toSetting("difficulty")

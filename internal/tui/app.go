@@ -107,6 +107,7 @@ type screen int
 const (
 	summary screen = iota
 	console
+	playersTab
 	modsTab // only with a loader that has mods or plugins
 	backupsTab
 	updatesTab
@@ -183,6 +184,7 @@ type model struct {
 	armed     armed
 	creeps    int // only the timer of the last one counts
 
+	roster   playersScreen
 	settings settingsScreen
 	backups  backupsScreen
 	updates  updatesScreen
@@ -204,7 +206,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 	}
 	m.console = newConsole(p, b)
 	m.settings = newSettings(b)
-	m.mods.service, m.backups.service, m.updates.service = b, b, b
+	m.roster.service, m.mods.service, m.backups.service, m.updates.service = b, b, b, b
 	m.installer = b
 	m.begin(summary)
 	m.paint()
@@ -348,6 +350,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.backups.update(m, msg)
 	case updatesMsg, pickedMsg:
 		return m.updates.update(m, msg)
+	case rosterMsg:
+		m.roster.update(m, msg)
 	case modsMsg, modCheckMsg:
 		return m.mods.update(m, msg)
 	case foundMsg:
@@ -413,7 +417,7 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 		m.failures++
 		wait = m.t.retry
 	} else {
-		cmds = append(cmds, m.setStatus(msg.st), m.settings.refresh(m), m.backups.refresh(m), m.updates.refresh(m), m.mods.refresh(m))
+		cmds = append(cmds, m.setStatus(msg.st), m.roster.refresh(m), m.settings.refresh(m), m.backups.refresh(m), m.updates.refresh(m), m.mods.refresh(m))
 		if m.busy() {
 			wait = min(wait, m.t.busy)
 		}
@@ -551,6 +555,9 @@ func (m *model) pressed(k tea.KeyPressMsg) tea.Cmd {
 	if m.screen == updatesTab {
 		return m.byKey(updatesKeys.action(name))
 	}
+	if m.screen == playersTab {
+		return m.byKey(playersKeys.action(name))
+	}
 	if m.screen == modsTab && m.mods.filtering {
 		return m.mods.typed(m, k)
 	}
@@ -658,11 +665,13 @@ func (m *model) do(a action) tea.Cmd {
 		return m.leaveFor(summary)
 	case openConsole:
 		return m.leaveFor(console)
+	case openPlayers:
+		return m.leaveFor(playersTab)
 	case openMods:
 		if m.hasMods() {
 			return m.leaveFor(modsTab)
 		}
-	case numberKey1, numberKey2, numberKey3, numberKey4, numberKey5, numberKey6:
+	case numberKey1, numberKey2, numberKey3, numberKey4, numberKey5, numberKey6, numberKey7:
 		if s, ok := m.numbered(a); ok {
 			return m.leaveFor(s)
 		}
@@ -682,6 +691,8 @@ func (m *model) do(a action) tea.Cmd {
 	case settingUp, settingDown, settingPageUp, settingPageDn, settingLess, settingMore, settingEnter, settingToggle, keepSetting, cancelSetting, selectText,
 		settingsZone, settingsBack, saveDraft, leaveButtons, editFile:
 		return m.settings.do(m, a)
+	case playerUp, playerDown, playerPageUp, playerPageDn, playerHome, playerEnd, playersBack:
+		return m.roster.do(m, a)
 	case summaryUp, summaryDown, summaryPageUp, summaryPageDn:
 		if m.screen == summary {
 			page := max(1, m.summaryRows-2)
@@ -758,6 +769,10 @@ func (m *model) enter(s screen) tea.Cmd {
 		m.screen = s
 		return m.updates.open(m)
 	}
+	if s == playersTab {
+		m.screen = s
+		return m.roster.open(m)
+	}
 	if s == modsTab {
 		m.screen = s
 		return m.mods.open(m)
@@ -827,6 +842,8 @@ func (m *model) base() block {
 			return m.backups.view(m, p.w, p.h)
 		case updatesTab:
 			return m.updates.view(m, p.w, p.h)
+		case playersTab:
+			return m.roster.view(m, p.w, p.h)
 		case modsTab:
 			return m.mods.view(m, p.w, p.h)
 		}
@@ -924,6 +941,8 @@ func (m *model) parts() parts {
 		p.keys = m.look.row(m.backups.hints(m), full)
 	case m.screen == updatesTab:
 		p.keys = m.look.row(m.updates.hints(m), full)
+	case m.screen == playersTab:
+		p.keys = m.look.row(m.roster.hints(m), full)
 	case m.screen == modsTab:
 		p.keys = m.look.row(m.mods.hints(m), full)
 	default:
@@ -962,7 +981,7 @@ func (m *model) top(w int) block {
 	for cut := range 50 {
 		tries = append(tries, try{cut, full, true})
 	}
-	for _, try := range append(tries, try{-1, full, false}, try{-1, mark + " ▾", false}) {
+	for _, try := range append(tries, try{-1, full, false}, try{-1, mark + " ▾", false}, try{-1, mark + " ▾", true}) {
 		b := m.tabs(try.cut, try.tight)
 		row := b.rows[0]
 		text := " " + try.text + " "
@@ -980,7 +999,7 @@ func (m *model) top(w int) block {
 		b.rows[0] = pad(row, x) + style.Render(text)
 		return b
 	}
-	return m.tabs(50, false)
+	return m.tabs(-1, true)
 }
 
 // lastTab is the last that the arrows reach on the tabs: the state of the server, if it
@@ -1001,9 +1020,9 @@ func (m *model) hasMods() bool {
 
 // tabList are the tabs, in their order: Mods only where the server has them.
 func (m *model) tabList() []screen {
-	all := []screen{summary, console, modsTab, backupsTab, updatesTab, settingsTab}
+	all := []screen{summary, console, playersTab, modsTab, backupsTab, updatesTab, settingsTab}
 	if !m.hasMods() {
-		all = slices.Delete(all, 2, 3)
+		all = slices.Delete(all, 3, 4)
 	}
 	return all
 }
@@ -1011,13 +1030,13 @@ func (m *model) tabList() []screen {
 // numbered is the tab that a number key opens, if there is one in that place.
 func (m *model) numbered(a action) (screen, bool) {
 	list, i := m.tabList(), int(a-numberKey1)
-	if a < numberKey1 || a > numberKey6 || i >= len(list) {
+	if a < numberKey1 || a > numberKey7 || i >= len(list) {
 		return 0, false
 	}
 	return list[i], true
 }
 
-// tabSpan is the number keys of the tabs that there are, as 1-6.
+// tabSpan is the number keys of the tabs that there are, as 1-7.
 func (m *model) tabSpan(k keymap) string {
 	return k.span(numberKey1, numberKey1+action(len(m.tabList())-1))
 }
@@ -1038,6 +1057,8 @@ func (m *model) tabName(s screen) string {
 	switch s {
 	case console:
 		return m.p.T("tui.console")
+	case playersTab:
+		return m.p.T("cli.players")
 	case modsTab:
 		return m.p.T("tui.mods")
 	case backupsTab:
@@ -1079,7 +1100,7 @@ func (m *model) tabNames(cut int) []string {
 
 // tabs are the titles of the tabs; with cut above 0, cut letters taken from their names
 // (see tabNames); below 0, only their numbers, or their first letters where those are text.
-// tight leaves one space less between them.
+// tight leaves one space less between them, and nothing after a number or a first letter.
 func (m *model) tabs(cut int, tight bool) block {
 	gap := " "
 	if tight {
@@ -1088,19 +1109,24 @@ func (m *model) tabs(cut int, tight bool) block {
 	var b block
 	row, x := "", 0
 	// In the console a number is text, and so it is in a setting that is being written.
-	numbered := m.popup == nil && (m.tabbing || m.screen == summary || m.screen == modsTab && !m.mods.filtering || m.screen == backupsTab || m.screen == updatesTab ||
+	numbered := m.popup == nil && (m.tabbing || m.screen == summary || m.screen == playersTab || m.screen == modsTab && !m.mods.filtering || m.screen == backupsTab || m.screen == updatesTab ||
 		m.screen == settingsTab && m.settings.edit == nil)
 	names := m.tabNames(max(cut, 0))
 	for i, tab := range m.tabList() {
 		name := names[i]
-		if cut < 0 && !numbered {
-			name = string([]rune(name)[:1]) + "."
+		if cut < 0 {
+			after := "."
+			if numbered {
+				name, after = string(rune('1'+i)), " "
+			}
+			name = string([]rune(name)[:1])
+			if !tight {
+				name += after
+			}
 		}
 		// As wide with the numbers as without them, so that the names never move.
 		text, style := "   "+name+" ", m.look.dim
 		switch {
-		case numbered && cut < 0:
-			text = " " + string(rune('1'+i)) + "  "
 		case cut < 0:
 			text = " " + name + " "
 		case numbered:

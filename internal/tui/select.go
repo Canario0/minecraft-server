@@ -267,6 +267,9 @@ func (m *model) mouseUp(x, y int) tea.Cmd {
 			return m.backups.clicked(m, a.button)
 		case updateButton:
 			return m.updates.clicked(m, a.button)
+		case pickPlayer:
+			m.roster.pick(m, a.button)
+			return nil
 		case pickMod, markMod:
 			return m.mods.pick(m, a.button, a.do == markMod)
 		case modButton:

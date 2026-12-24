@@ -58,16 +58,24 @@ func places(t *testing.T) []place {
 	}
 	settingsAt := func(key string, then ...string) func(r *rig) {
 		return func(r *rig) {
-			up("6")(r)
+			up("7")(r)
 			r.until("the settings", func() bool { return r.m.settings.loaded })
 			r.toSetting(key)
 			r.text()
 			r.keys(then...)
 		}
 	}
+	playersAt := func(then ...string) func(r *rig) {
+		return func(r *rig) {
+			up("3")(r)
+			r.until("the players", func() bool { return r.m.roster.loaded })
+			r.text()
+			r.keys(then...)
+		}
+	}
 	backupsAt := func(then ...string) func(r *rig) {
 		return func(r *rig) {
-			up("4")(r)
+			up("5")(r)
 			r.until("the backups", func() bool { return r.m.backups.loaded })
 			r.text()
 			r.keys(then...)
@@ -145,14 +153,21 @@ func places(t *testing.T) []place {
 		{name: "settings, a draft", first: "←→", reach: withDraft()},
 		{name: "settings, Save", first: "Enter", reach: withDraft("tab")},
 		{name: "settings, Discard", first: "Enter", reach: withDraft("tab", "tab")},
-		{name: "settings, offline", nofocus: true, first: "1-6", reach: func(r *rig) {
+		{name: "settings, offline", nofocus: true, first: "1-7", reach: func(r *rig) {
 			settingsAt("motd")(r)
 			r.s.change(func() { r.s.err = errors.New("down") })
 			r.until("offline", func() bool { return !r.m.online() })
 		}},
 		{name: "settings, failing", nofocus: true, serve: func(s *service) { s.fake().failRead = errors.New("busy") }, reach: func(r *rig) {
-			up("6")(r)
+			up("7")(r)
 			r.until("the error", func() bool { return r.m.settings.err != nil })
+		}},
+		{name: "players, a person", first: "↑↓", serve: func(s *service) { s.roster = someone() }, reach: playersAt("down")},
+		{name: "players, none", nofocus: true, first: "1-7", reach: playersAt()},
+		{name: "players, offline", nofocus: true, first: "1-7", serve: func(s *service) { s.roster = someone() }, reach: func(r *rig) {
+			playersAt()(r)
+			r.s.change(func() { r.s.err = errors.New("down") })
+			r.until("offline", func() bool { return !r.m.online() })
 		}},
 		{name: "backups, a row", first: "Enter", serve: typical, reach: backupsAt("down")},
 		{name: "backups, the last row", first: "Enter", serve: typical, reach: backupsAt("end")},
@@ -336,7 +351,7 @@ func where(r *rig) string {
 		all += fmt.Sprintf(" popup %v %d", reflect.TypeOf(p.dialog), p.focus)
 	}
 	s := &m.settings
-	all += fmt.Sprintf(" setting %s %d backup %s %d", s.focus, s.button, m.backups.focus, m.backups.button)
+	all += fmt.Sprintf(" setting %s %d backup %s %d player %s", s.focus, s.button, m.backups.focus, m.backups.button, m.roster.focus)
 	if s.edit != nil { // what is written is a value once it is in the draft
 		all += fmt.Sprintf(" writing %s %q", s.edit.key, s.edit.input.Value())
 	}

@@ -28,8 +28,8 @@ func TestSummary80x24(t *testing.T) {
 	s.st.History = []state.Event{event(0, "pepe", "start", ""), event(48*time.Hour, "ana", "command", "say hola")}
 	r := newRig(t, s, "es", 80, 24)
 	r.shows("Fabric 26.3", "● En marcha   desde hace 3 d 4 h", "3 de 20    Ana, Luis, Pepe", "3,1 de 6 GB",
-		"1 Resumen", "2 Consola", "Lo último", "pepe ha arrancado Minecraft", "ana ha escrito: say hola",
-		"←→ elegir", "Ctrl+S servidor", "Ctrl+C salir", "[1 Resumen]")
+		"1 Resu.", "2 Cons.", "Lo último", "pepe ha arrancado Minecraft", "ana ha escrito: say hola",
+		"←→ elegir", "Ctrl+S servidor", "Ctrl+C salir", "[1 Resu.]")
 	r.fits(80, 24)
 	if n := len(strings.Split(r.text(), "\n")); n != 24 {
 		t.Errorf("%d lines", n)
@@ -113,9 +113,9 @@ func TestMouseTabs(t *testing.T) {
 	s.say(info("hello there"))
 	r := newRig(t, s, "es", 80, 24)
 	r.shows("En marcha")
-	r.click("2 Consola")
+	r.click("2 Cons.")
 	r.shows("hello there")
-	r.click("Resumen")
+	r.click("Resu.")
 	r.shows("En marcha")
 	r.click("● En marcha ▾")
 	r.pass(time.Minute)
@@ -166,7 +166,7 @@ func TestMouseSetting(t *testing.T) {
 	if r.m.View().MouseMode == tea.MouseModeNone || r.m.console.input.Value() != "m" {
 		t.Error("Ctrl+T is not the same in the console, or m is not text there")
 	}
-	r.keys("6", "ctrl+t")
+	r.keys("7", "ctrl+t")
 	if r.m.View().MouseMode != tea.MouseModeNone {
 		t.Error("Ctrl+T does not free the mouse in the settings")
 	}
@@ -808,7 +808,7 @@ func TestNoColor(t *testing.T) {
 	}
 	for _, profile := range []colorprofile.Profile{colorprofile.ASCII, colorprofile.NoTTY} {
 		r.send(tea.ColorProfileMsg{Profile: profile})
-		for _, tt := range []struct{ key, text string }{{"1", "● Running"}, {"2", "WARN"}, {"shift+tab", "[2 Console]"}, {"ctrl+s", "Restart"}, {"esc", "[2 Console]"}, {"1", "2 Console"}} {
+		for _, tt := range []struct{ key, text string }{{"1", "● Running"}, {"2", "WARN"}, {"shift+tab", "[2 Cons.]"}, {"ctrl+s", "Restart"}, {"esc", "[2 Cons.]"}, {"1", "2 Cons."}} {
 			r.keys(tt.key)
 			r.shows(tt.text)
 			if c := colour.FindString(r.raw()); c != "" {

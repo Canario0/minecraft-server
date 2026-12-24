@@ -4,18 +4,14 @@ package cli
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/i18n"
-	"github.com/Canario0/minecraft-server/internal/logs"
-	"github.com/Canario0/minecraft-server/internal/roster"
+	"github.com/Canario0/minecraft-server/internal/present"
 )
 
 // The rows of the list, and what goes under one, fit in these columns.
@@ -57,17 +53,7 @@ func (a *app) playersCmd() *cobra.Command {
 
 // showPlayers says how the whitelist is, then a row for each person.
 func (a *app) showPlayers(l api.PlayerList) {
-	unknown := slices.ContainsFunc(l.Problems, about("server.properties"))
-	switch {
-	case unknown:
-		a.say("cli.players_whitelist_unknown")
-	case !l.Whitelist:
-		a.say("cli.players_whitelist_off")
-	case l.Enforced:
-		a.say("cli.players_whitelist_enforced")
-	default:
-		a.say("cli.players_whitelist_on")
-	}
+	a.say(present.WhitelistKey(l))
 	for _, m := range l.Problems {
 		a.line("! " + a.text.M(m))
 	}
@@ -80,66 +66,23 @@ func (a *app) showPlayers(l api.PlayerList) {
 		}
 		return
 	}
-	a.playerRows(l, unknown || l.Whitelist)
-	if l.Notice && slices.ContainsFunc(l.Players, func(p api.Player) bool { return p.Level > 0 }) {
+	a.playerRows(l)
+	if present.LevelsNotice(l) {
 		a.say("cli.players_notice")
 	}
 }
 
-// about reports whether a problem is with the file called name.
-func about(name string) func(i18n.Message) bool {
-	return func(m i18n.Message) bool { return len(m.Args) > 0 && filepath.Base(m.Args[0]) == name }
-}
-
-// playerRows writes the people in columns: name, playing, whitelist if it is shown, and
-// whether administrator, banned or only known; those come last.
-func (a *app) playerRows(l api.PlayerList, showList bool) {
-	onlyKnown := func(p api.Player) bool {
-		return !p.Online && p.Level == 0 && !p.Banned && !(showList && p.Listed)
-	}
-	last := func(p api.Player) int {
-		if onlyKnown(p) {
-			return 1
-		}
-		return 0
-	}
-	listUnread := slices.ContainsFunc(l.Problems, about(roster.WhitelistFile))
-	players := slices.SortedStableFunc(slices.Values(l.Players), func(x, y api.Player) int { return last(x) - last(y) })
-
-	rows := make([][4]string, len(players))
+// playerRows writes the people in columns.
+func (a *app) playerRows(l api.PlayerList) {
+	rows := present.PlayerRows(a.text, l)
 	var width [3]int // the last column takes what it needs
-	for n, p := range players {
-		var role []string
-		if p.Level > 0 {
-			role = append(role, a.admin(p.Level))
-		}
-		switch {
-		case p.BanReason != "":
-			role = append(role, a.text.T("cli.players_banned_for", p.BanReason))
-		case p.Banned:
-			role = append(role, a.text.T("cli.players_banned"))
-		case onlyKnown(p):
-			role = append(role, a.text.T("cli.players_known"))
-		}
-		row := [4]string{p.Name, "", "", strings.Join(role, "  ")}
-		if p.Online {
-			row[1] = a.text.T("cli.players_playing")
-		}
-		switch {
-		case showList && p.Listed:
-			row[2] = a.text.T("cli.players_listed")
-		case showList && l.Whitelist && !listUnread && p.Level > 0:
-			row[2] = a.text.T("cli.players_not_listed")
-		}
-		for c := range row {
-			row[c] = logs.Sanitize(row[c])
-		}
+	for _, p := range rows {
 		for c := range width {
-			width[c] = max(width[c], ansi.StringWidth(row[c]))
+			width[c] = max(width[c], ansi.StringWidth(p.Cells[c]))
 		}
-		rows[n] = row
 	}
-	for _, row := range rows {
+	for _, p := range rows {
+		row := p.Cells
 		line := " "
 		for c, text := range row[:3] {
 			if width[c] > 0 {
@@ -153,15 +96,6 @@ func (a *app) playerRows(l api.PlayerList, showList bool) {
 		a.line(line)
 		a.block("    ", ansi.Wrap(row[3], listWidth-4, ""))
 	}
-}
-
-// admin says an administrator and the level.
-func (a *app) admin(level int) string {
-	if level < 1 || level > 4 {
-		return a.text.T("cli.players_admin")
-	}
-	n := strconv.Itoa(level)
-	return a.text.T("cli.players_admin_level", a.text.T("cli.players_level_"+n), n)
 }
 
 // changing are the options of a command that changes players.
@@ -262,7 +196,7 @@ func (a *app) showPlayersPlan(p api.PlayersPlan) {
 	a.say("cli.mods_plan")
 	for _, c := range p.Changes {
 		if c.Action == api.Op {
-			a.line("  " + c.Name + ": " + a.admin(c.Level))
+			a.line("  " + c.Name + ": " + present.Admin(a.text, c.Level))
 		}
 	}
 }

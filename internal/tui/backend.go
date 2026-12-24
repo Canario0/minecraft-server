@@ -16,6 +16,7 @@ import (
 type Backend interface {
 	Server
 	Console
+	Players
 	Settings
 	Setup
 	Backups
@@ -44,6 +45,13 @@ type Console interface {
 	Follow(context.Context, logs.Cursor, func(logs.Line) error) error
 	Completion(context.Context) (*complete.Data, error) // nil if the service has none yet
 	KnownPlayers(context.Context) ([]string, error)
+}
+
+// Players are who can join, who administers and who is banned.
+type Players interface {
+	Players(context.Context) (api.PlayerList, error)
+	PlayersPlan(context.Context, []api.PlayerChange) (api.PlayersPlan, error)
+	ApplyPlayers(context.Context, api.ApplyPlayersRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 }
 
 // Settings are the server's settings and its files.

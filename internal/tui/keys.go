@@ -14,6 +14,7 @@ const (
 	none        action = iota
 	openSummary        // these open each tab, in the order of the screens
 	openConsole
+	openPlayers
 	openMods
 	openBackups
 	openUpdates
@@ -25,6 +26,7 @@ const (
 	numberKey4
 	numberKey5
 	numberKey6
+	numberKey7
 	askStart
 	openMenu // of the server
 	goToTabs
@@ -124,6 +126,15 @@ const (
 	pickMod         // with a click: which one is the button of its zone
 	markMod         // with a click on its mark: which one is the button of its zone
 	modButton       // with a click: which one is the button of its zone
+	// In the players.
+	playerUp     // the person before
+	playerDown   // the person after
+	playerPageUp // a page of people before
+	playerPageDn // a page of people after
+	playerHome   // the first
+	playerEnd    // the last
+	playersBack  // Shift+Tab: to the tabs
+	pickPlayer   // with a click: which one is the button of its zone
 	// The text of the summary, which has nothing that takes the focus.
 	summaryUp
 	summaryDown
@@ -202,6 +213,7 @@ var (
 		{"4", "4", numberKey4},
 		{"5", "5", numberKey5},
 		{"6", "6", numberKey6},
+		{"7", "7", numberKey7},
 	}
 	// The rest of the keys of the console are text: it is a shell, the one exception.
 	// Tab completes and the arrows go through the commands sent, as in bash. The log only
@@ -230,6 +242,7 @@ var (
 		{"4", "4", numberKey4},
 		{"5", "5", numberKey5},
 		{"6", "6", numberKey6},
+		{"7", "7", numberKey7},
 		{"up", "↑", settingUp},
 		{"down", "↓", settingDown},
 		{"pgup", "PgUp", settingPageUp},
@@ -251,6 +264,24 @@ var (
 		{selectAllKey, "Ctrl+A", selectText},
 	}
 
+	// The keys of the players, while no pop-up is open: they only move the focus.
+	playersKeys = keymap{
+		{"1", "1", numberKey1},
+		{"2", "2", numberKey2},
+		{"3", "3", numberKey3},
+		{"4", "4", numberKey4},
+		{"5", "5", numberKey5},
+		{"6", "6", numberKey6},
+		{"7", "7", numberKey7},
+		{"up", "↑", playerUp},
+		{"down", "↓", playerDown},
+		{"pgup", "PgUp", playerPageUp},
+		{"pgdown", "PgDn", playerPageDn},
+		{"home", "Home", playerHome},
+		{"end", "End", playerEnd},
+		{"shift+tab", "Shift+Tab", playersBack},
+	}
+
 	// The keys of the backups, while no pop-up is open. None changes anything: what does
 	// is asked in a pop-up, with the focus on what undoes it.
 	backupsKeys = keymap{
@@ -260,6 +291,7 @@ var (
 		{"4", "4", numberKey4},
 		{"5", "5", numberKey5},
 		{"6", "6", numberKey6},
+		{"7", "7", numberKey7},
 		{"up", "↑", backupUp},
 		{"down", "↓", backupDown},
 		{"pgup", "PgUp", backupPageUp},
@@ -284,6 +316,7 @@ var (
 		{"4", "4", numberKey4},
 		{"5", "5", numberKey5},
 		{"6", "6", numberKey6},
+		{"7", "7", numberKey7},
 		{"up", "↑", updatesUp},
 		{"down", "↓", updatesDown},
 		{"pgup", "PgUp", updatesPageUp},
@@ -306,6 +339,7 @@ var (
 		{"4", "4", numberKey4},
 		{"5", "5", numberKey5},
 		{"6", "6", numberKey6},
+		{"7", "7", numberKey7},
 		{"up", "↑", modUp},
 		{"down", "↓", modDown},
 		{"pgup", "PgUp", modPageUp},
