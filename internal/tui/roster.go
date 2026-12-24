@@ -137,9 +137,9 @@ func (s *playersScreen) buttons(m *model) (all []tabButton) {
 		all = append(all, tabButton{m.p.T("tui.updates.apply"), func(m *model) tea.Cmd { return s.planMarks(m, false) }})
 	}
 	if len(s.changes) > 0 {
-		all = append(all, tabButton{m.p.T("tui.mods.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{s}) }})
+		all = append(all, tabButton{m.p.T("tui.marks.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{s}) }})
 	}
-	all = append(all, tabButton{m.p.T("tui.mods.add"), openAddPlayer})
+	all = append(all, tabButton{m.p.T("tui.marks.add"), openAddPlayer})
 	if len(s.failed) > 0 && s.unseen { // the last, so that the focus is not on another when it comes
 		all = append(all, tabButton{m.p.T("tui.players.why"), func(m *model) tea.Cmd { return m.open(whyNot{}) }})
 	}
@@ -325,7 +325,7 @@ func (s *playersScreen) foot(m *model, w, h int) (b block) {
 	const list = 6 // the rows that the list and what is over it need
 	buttons := s.buttons(m)
 	row := m.tabButtonRow(buttons, s.button, playerButton, w)
-	most := []tabButton{{label: m.p.T("tui.updates.apply")}, {label: m.p.T("tui.mods.discard")}, {label: m.p.T("tui.mods.add")}}
+	most := []tabButton{{label: m.p.T("tui.updates.apply")}, {label: m.p.T("tui.marks.discard")}, {label: m.p.T("tui.marks.add")}}
 	if len(s.failed) > 0 {
 		most = append(most, tabButton{label: m.p.T("tui.players.why")})
 	}

@@ -63,7 +63,7 @@ func (r *rig) search() *modSearch {
 // openSearch presses «Add…» in the tab of the mods.
 func (r *rig) openSearch() {
 	r.t.Helper()
-	add := r.m.p.T("tui.mods.add")
+	add := r.m.p.T("tui.marks.add")
 	for r.m.mods.button == 0 || r.m.mods.buttons(r.m)[r.m.mods.button-1].label != add {
 		r.keys("tab")
 	}
@@ -193,7 +193,7 @@ func TestCardAddMarks(t *testing.T) {
 		r.keys("esc")
 		r.until("closed", func() bool { return r.m.popup == nil })
 		r.shows("+ Sodium")
-		if b := r.m.mods.buttons(r.m); r.m.mods.button != len(b) || b[len(b)-1].label != r.m.p.T("tui.mods.add") {
+		if b := r.m.mods.buttons(r.m); r.m.mods.button != len(b) || b[len(b)-1].label != r.m.p.T("tui.marks.add") {
 			t.Errorf("%s: the focus is on button %d of %d", lang, r.m.mods.button, len(b))
 		}
 	}
@@ -242,7 +242,7 @@ func TestSearchMouse(t *testing.T) {
 	t.Parallel()
 	s := searchService(3, titled)
 	r := inMods(t, s, "en", 80, 24)
-	r.click(r.m.p.T("tui.mods.add"))
+	r.click(r.m.p.T("tui.marks.add"))
 	r.until("the search", func() bool { return r.m.popup != nil })
 	r.searchFor("sodium")
 	r.pass(time.Second)

@@ -148,7 +148,7 @@ func (d playerMenu) facts(m *model, p api.Player) (text []para) {
 		for i, c := range marks {
 			said[i] = saidMark(m, c)
 		}
-		text = append(text, para{text: m.p.T("tui.mods.marked_as", strings.Join(said, ", ")), style: yellow, short: true})
+		text = append(text, para{text: m.p.T("tui.marks.marked_as", strings.Join(said, ", ")), style: yellow, short: true})
 	}
 	if s.after(p).Listed && !p.Listed && s.markOfKind(p.Name, kindAccess).Action == "" {
 		text = append(text, para{text: m.p.T("tui.players.op_gives_access"), short: true})

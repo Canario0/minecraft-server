@@ -3,7 +3,6 @@
 package tui
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -355,12 +354,12 @@ func (s *modsScreen) buttons(m *model) []tabButton {
 		}})
 	}
 	if len(s.changes) > 0 {
-		all = append(all, tabButton{m.p.T("tui.mods.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{s}) }})
+		all = append(all, tabButton{m.p.T("tui.marks.discard"), func(m *model) tea.Cmd { return m.open(discardAsk{s}) }})
 	}
 	if offered := s.blamed(m, false); len(offered) > 0 {
 		all = append(all, tabButton{m.blamedLabel(offered), func(m *model) tea.Cmd { s.turnOff(offered); return nil }})
 	}
-	return append(all, tabButton{m.p.T("tui.mods.add"), func(m *model) tea.Cmd {
+	return append(all, tabButton{m.p.T("tui.marks.add"), func(m *model) tea.Cmd {
 		d := newModSearch(m.mods.service, api.ModQuery{}, addMod)
 		d.marked = func(m *model, project string) bool {
 			return slices.ContainsFunc(m.mods.changes, func(c state.ModChange) bool { return c.Project == project && c.Version != "" })
@@ -697,11 +696,11 @@ func (s *modsScreen) anyButtons(m *model) []tabButton {
 	if start := m.p.T("tui.mods.apply_start"); width(start) > width(apply) {
 		apply = start
 	}
-	all := []tabButton{{label: apply}, {label: m.p.T("tui.mods.discard")}}
+	all := []tabButton{{label: apply}, {label: m.p.T("tui.marks.discard")}}
 	if offered := s.blamed(m, true); len(offered) > 0 {
 		all = append(all, tabButton{label: m.blamedLabel(offered)})
 	}
-	return append(all, tabButton{label: m.p.T("tui.mods.add")})
+	return append(all, tabButton{label: m.p.T("tui.marks.add")})
 }
 
 // above is why something could not be done, the last failure, whose first reason names the mods
@@ -731,35 +730,6 @@ func (s *modsScreen) above(m *model, w int) (b block) {
 		b.add(p.style(fit(p.text, w)))
 	}
 	return b
-}
-
-// inPanel are the messages that name a command of the CLI, as the panel says them.
-var inPanel = map[string]string{
-	"mods.backup_made":          "tui.mods.backup_made",
-	"players.admin_still_joins": "tui.players.admin_still_joins",
-	"players.may_be_op":         "tui.players.may_be_op",
-	"players.may_be_listed":     "tui.players.may_be_listed",
-	"players.may_be_pardoned":   "tui.players.may_be_pardoned",
-	"players.start_first":       "tui.players.start_first",
-	"daemon.not_configured":     "tui.not_configured",
-	"daemon.stays_forced":       "tui.stays_forced",
-	"daemon.stays_stopped":      "tui.stays_stopped",
-	"update.unfinished":         "tui.change_unfinished",
-}
-
-// panel is msg as the panel says it, also in the messages it embeds.
-func panel(msg i18n.Message) i18n.Message {
-	msg.Key = cmp.Or(inPanel[msg.Key], msg.Key)
-	msg.Args = slices.Clone(msg.Args)
-	for i, a := range msg.Args {
-		if inner, ok := i18n.Embedded(a); ok {
-			for j := range inner {
-				inner[j] = panel(inner[j])
-			}
-			msg.Args[i] = i18n.Embed(inner...)
-		}
-	}
-	return msg
 }
 
 // bounded is what a jar or Modrinth says, as it can be shown: no controls, and not too long.
@@ -1043,7 +1013,7 @@ func (d modMenu) sheet(m *model) sheet {
 		for i, c := range marks {
 			actions[i] = present.Action(m.p, c.Action)
 		}
-		text = append(text, para{text: m.p.T("tui.mods.marked_as", strings.Join(actions, ", ")), style: m.look.yellow.Render})
+		text = append(text, para{text: m.p.T("tui.marks.marked_as", strings.Join(actions, ", ")), style: m.look.yellow.Render})
 	}
 	sh := sheet{id: "mod " + d.file, title: fit(nameOf(j), shownMost), menu: true, text: append(text, para{}), buttons: []button{closing(m)}}
 	mark := func(label string, loses bool, press func(m *model) tea.Cmd) {
@@ -1259,7 +1229,7 @@ func (m *model) modsBrief() string {
 	}
 	text := m.p.T("tui.mods.count", strconv.Itoa(on), strconv.Itoa(off))
 	if n := len(m.mods.changes); n > 0 {
-		text += " · " + m.plural("tui.mods.not_applied", n)
+		text += " · " + m.plural("tui.marks.not_applied", n)
 	}
 	return text
 }

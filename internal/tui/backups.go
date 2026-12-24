@@ -643,8 +643,8 @@ func idTime(id string) (time.Time, bool) {
 	return at, err == nil
 }
 
-// opRun is a backup, a restore or a deletion that was asked for from here, and what is
-// said of it.
+// opRun is an operation that was asked for from here, of any of the kinds, and what is said
+// of it.
 type opRun struct {
 	kind       string // backup, restore, delete, update, upgrade, mods or players
 	id         string

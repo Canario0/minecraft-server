@@ -119,7 +119,7 @@ func (m *model) head(b *block, w int) {
 // marksText is how many changes to the players are not applied, or empty.
 func (m *model) marksText() string {
 	if n := len(m.roster.changes); n > 0 {
-		return m.plural("tui.mods.not_applied", n)
+		return m.plural("tui.marks.not_applied", n)
 	}
 	return ""
 }

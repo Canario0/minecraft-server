@@ -109,7 +109,7 @@ func (m *model) markRow(said []string, dropped, hint string, w int) string {
 		if dropped != "" {
 			dropped += " | "
 		}
-		return fit(m.look.yellow.Render(m.plural("tui.mods.marked", n))+" "+dropped+strings.Join(said, " · "), w)
+		return fit(m.look.yellow.Render(m.plural("tui.marks.marked", n))+" "+dropped+strings.Join(said, " · "), w)
 	case dropped != "":
 		return fit(dropped, w)
 	}
