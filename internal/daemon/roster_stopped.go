@@ -79,6 +79,8 @@ func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 	if e.UUID == "" && !removes {
 		return api.ErrStartFirst
 	}
+	d.rosterMu.Lock()
+	defer d.rosterMu.Unlock()
 	var err error
 	switch c.Action {
 	case api.WhitelistAdd:

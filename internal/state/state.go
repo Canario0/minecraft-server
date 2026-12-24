@@ -43,6 +43,8 @@ type State struct {
 	// launch, by key. While it runs, Minecraft can write the whole file again with the
 	// values that it holds, so they are applied again before the next launch.
 	Requested map[string]Requested `json:"requested,omitempty"`
+	// KeepAdmins is there while the whitelist that a person turned on lacks its administrators.
+	KeepAdmins *KeepAdmins `json:"keep_admins,omitempty"`
 	// BackupsMarked are own backup folders that had the mark: without it now, the disk may not be mounted.
 	BackupsMarked []string `json:"backups_marked,omitempty"`
 	Restore       *Restore `json:"restore,omitempty"` // in progress, or whose old files wait for Minecraft to run
@@ -167,6 +169,12 @@ type Requested struct {
 	Auto bool `json:"auto,omitempty"`
 }
 
+// KeepAdmins asks for the administrators to go in the whitelist before the next launch.
+type KeepAdmins struct {
+	User   string         `json:"user"`             // who turned it on
+	Failed []i18n.Message `json:"failed,omitempty"` // why some could not, the last time
+}
+
 // Restore is a restore that has begun to change the server folder, so that a cut can be
 // finished or undone.
 type Restore struct {
@@ -183,6 +191,8 @@ type Restore struct {
 	Unsaved bool `json:"unsaved,omitempty"`
 	// ByChange is Updates.ByChange of the server in the backup.
 	ByChange []string `json:"by_change,omitempty"`
+	// KeepAdmins is whether State.KeepAdmins was there for the server in the backup.
+	KeepAdmins bool `json:"keep_admins,omitempty"`
 }
 
 func (r *Restore) clone() *Restore {
@@ -238,6 +248,11 @@ func (s State) clone() State {
 		s.Launched = &l
 	}
 	s.Requested = maps.Clone(s.Requested)
+	if s.KeepAdmins != nil {
+		k := *s.KeepAdmins
+		k.Failed = slices.Clone(k.Failed)
+		s.KeepAdmins = &k
+	}
 	s.Took = maps.Clone(s.Took)
 	s.BackupsMarked = slices.Clone(s.BackupsMarked)
 	if s.PendingSetup != nil {

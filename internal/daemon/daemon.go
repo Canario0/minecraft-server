@@ -207,7 +207,8 @@ type daemon struct {
 	overdue     atomic.Pointer[time.Time]      // since when Minecraft is stopping, if somebody waited for it in vain
 	notReplaced atomic.Pointer[[]i18n.Message] // why the last handoff failed, or nil
 
-	adminMu sync.Mutex // held while the pending administrator is being added
+	rosterMu sync.Mutex // held while a list of players is edited: a save of the settings does it too
+	adminMu  sync.Mutex // held while the pending administrator is being added
 
 	learning learning // the commands of the game
 

@@ -241,6 +241,8 @@ func (m *model) happened(e state.Event) string {
 		return m.p.T(key, user)
 	case "setting":
 		return m.p.T(key, user, detail)
+	case "whitelist_failed":
+		return m.p.T(key, user, plain(m.p.M(i18n.Message{Key: "error.other", Args: []string{e.Detail}})))
 	case "setting_failed":
 		// Why is said in the language of the person, where the service kept it so.
 		if setting, why, ok := failedSetting(e.Detail); ok {

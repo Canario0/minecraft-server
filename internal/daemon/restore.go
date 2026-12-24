@@ -365,6 +365,7 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 	id := job.info.ID
 	again := func(err error) (api.Progress, error) { return d.relaunch(op, job.ran, err) }
 	r.Phase, r.ByChange = phaseExtracting, job.info.ByChange
+	r.KeepAdmins = job.info.KeepAdmins
 	if prev := d.state.Get().Restore; prev != nil && (prev.Phase == phaseStarting || prev.Phase == phaseRan) {
 		r.Kept = prev
 	}
@@ -691,7 +692,10 @@ func (d *daemon) placed(r state.Restore) error {
 		now, old = d.aroundRestore(d.setAsideDir(r.Backup))
 	}
 	err := d.forgetUpdates(func(s *state.State) {
-		s.Restore, s.Launched, s.Requested = &r, nil, nil
+		s.Restore, s.Launched, s.Requested, s.KeepAdmins = &r, nil, nil, nil
+		if r.KeepAdmins {
+			s.KeepAdmins = &state.KeepAdmins{User: r.User}
+		}
 		then := s.Updates.ByChange
 		if s.Change != nil {
 			then = slices.Concat(then, s.Change.ByChange)

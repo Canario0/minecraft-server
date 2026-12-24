@@ -289,6 +289,7 @@ func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 			return d.notSaved(err)
 		}
 		writes = append(writes, w)
+		d.beforeWhitelist(user, before, changes["white-list"])
 	}
 	rename := d.o.rename
 	if rename == nil {
@@ -459,9 +460,12 @@ func (d *daemon) SaveSettingsFile(user string, f api.SettingsFile) error {
 		if err := checkProperties(content); err != nil {
 			return badRequest(err)
 		}
-		before, _, readErr := d.observe()
+		before, rev, readErr := d.observe()
 		if readErr != nil {
 			return readErr
+		}
+		if after, err := instance.ParseProperties(content); err == nil && string(rev) == f.Revision {
+			d.beforeWhitelist(user, before, valueOf(after, "white-list"))
 		}
 		err = instance.ReplaceProperties(d.p.ServerDir, instance.Revision(f.Revision), content)
 		if err == nil {

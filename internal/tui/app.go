@@ -344,7 +344,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		m.turn++
 	case feedMsg, olderMsg, restartMsg, sentMsg, completionMsg, knownMsg:
 		return m.console.update(m, msg)
-	case settingsMsg, savedMsg, fileMsg, editedMsg, fileSavedMsg:
+	case settingsMsg, savedMsg, leftOutMsg, fileMsg, editedMsg, fileSavedMsg:
 		return m.settings.update(m, msg)
 	case backupsMsg, keptMsg, deletedMsg, freedMsg, backupCancelMsg:
 		return m.backups.update(m, msg)

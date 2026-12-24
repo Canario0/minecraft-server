@@ -669,6 +669,7 @@ func TestWhitelistAsks(t *testing.T) {
 			"¿Abrir el servidor a cualquiera?", "Guardar"},
 	} {
 		s := newService()
+		s.roster.OnlineKnown = true // nobody plays
 		r := inSettings(t, s, lang, 80, 24)
 		r.toSetting("white-list")
 		r.keys("space")
@@ -923,9 +924,9 @@ func TestSettingsInTheHistory(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
 		"en": {"ana changed max-players=10", "changed outside mcsctl: white-list=true", "the change by luis could not be applied: motd=Hi: all: permission denied ×3",
-			"pepe edited server.properties", "pepe edited config.toml", "a save of the settings was interrupted: config.toml is as it was before it"},
+			"pepe edited server.properties", "pepe edited config.toml", "eva turned the whitelist on; administrators may be missing: Luis: permission denied", "a save of the settings was interrupted: config.toml is as it was before it"},
 		"es": {"ana ha cambiado max-players=10", "cambiado fuera de mcsctl: white-list=true", "no se ha podido aplicar el cambio de luis: motd=Hi: all: permiso denegado ×3",
-			"pepe ha editado server.properties", "pepe ha editado config.toml", "se interrumpió un guardado de los ajustes: config.toml está como antes"},
+			"pepe ha editado server.properties", "pepe ha editado config.toml", "eva puso la whitelist, y pueden faltar administradores: Luis: permiso denegado", "se interrumpió un guardado de los ajustes: config.toml está como antes"},
 	} {
 		s := newService()
 		s.st.History = []state.Event{
@@ -934,6 +935,7 @@ func TestSettingsInTheHistory(t *testing.T) {
 				Detail: "motd=Hi: all: " + i18n.Embed(i18n.Message{Key: "error.other", Args: []string{"os.permission"}})},
 			event(4*time.Minute, "pepe", "settings_file", "properties"), event(5*time.Minute, "pepe", "settings_file", "config"),
 			event(6*time.Minute, "", "settings_undone", "config.toml"),
+			event(7*time.Minute, "eva", "whitelist_failed", i18n.Embed(playersFailed("Luis", msg("os.permission")))),
 		}
 		r := newRig(t, s, lang, 100, 30)
 		r.shows(want...)
@@ -1838,5 +1840,111 @@ func TestEditedRemovesItsFolderOnReadError(t *testing.T) {
 	s.edited(r.m, editedMsg{k: k})
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("the folder is still there: %v", err)
+	}
+}
+
+// Turning the whitelist on says who is playing and could not join again; it is asked only if
+// there is somebody, or if that cannot be known.
+func TestWhitelistOnSaysWhoIsLeftOut(t *testing.T) {
+	t.Parallel()
+	type words struct{ title, one, two, unknown, cancel, save, both, opens string }
+	in := map[string]words{
+		"en": {"Turn on the whitelist?", "Marta is playing and is not in the whitelist. They will not be able to join again once it applies.",
+			"These are playing and are not in the whitelist: Marta, Eva. They will not be able to join again once it applies.",
+			"It cannot be known who is playing without being in the whitelist. They will not be able to join again once it applies.",
+			"Cancel", "Save", "Save the changes?", "Without checking accounts"},
+		"es": {"¿Poner la whitelist?", "Está jugando y no está en la whitelist: Marta. No podrá volver a entrar cuando se aplique.",
+			"Están jugando y no están en la whitelist: Marta, Eva. No podrán volver a entrar cuando se aplique.",
+			"No se puede saber quién está jugando sin estar en la whitelist. No podrá volver a entrar cuando se aplique.",
+			"Cancelar", "Guardar", "¿Guardar los cambios?", "Sin comprobar cuentas"},
+	}
+	start := func(lang string, w, h int, set func(s *service)) (*service, *rig) {
+		s := newService()
+		s.settings(func(f *settingsFake) { f.item("white-list").Value = "false" })
+		s.roster = api.PlayerList{OnlineKnown: true, Players: []api.Player{
+			{Name: "Ana", Online: true, Level: 1}, {Name: "Luis", Online: true, Listed: true}, {Name: "Pepe"}, {Name: "Marta", Online: true},
+		}}
+		s.change(func() { set(s) })
+		r := inSettings(t, s, lang, w, h)
+		r.toSetting("white-list")
+		r.keys("space")
+		return s, r
+	}
+	two := func(s *service) { s.roster.Players = append(s.roster.Players, api.Player{Name: "Eva", Online: true}) }
+	for lang, say := range in {
+		for name, tt := range map[string]struct {
+			set  func(s *service)
+			want string
+		}{
+			"one":             {func(*service) {}, say.one},
+			"two":             {two, say.two},
+			"not known":       {func(s *service) { s.roster.OnlineKnown = false }, say.unknown},
+			"no list":         {func(s *service) { s.fails["roster"] = api.Fail(404, "api.old_service") }, say.unknown},
+			"a broken file":   {func(s *service) { s.roster.Problems = []i18n.Message{msg("players.unreadable", "/srv/ops.json", "x")} }, say.unknown},
+			"all have access": {func(s *service) { s.roster.Players = s.roster.Players[:3] }, ""},
+			"it is on there":  {func(s *service) { s.roster.Whitelist = true }, ""},
+			"stopped":         {func(s *service) { s.roster.OnlineKnown = false }, ""},
+		} {
+			s, r := start(lang, 80, 24, tt.set)
+			if name == "stopped" {
+				s.change(func() { s.st.Phase = "stopped" })
+				r.until("stopped", func() bool { return r.m.phase() == "stopped" })
+			}
+			r.toSetting("difficulty")
+			r.keys("right") // saved with it
+			r.pressSave()
+			if tt.want == "" {
+				r.until(name+": saved without asking", func() bool { return s.batches() == 1 && r.m.settings.sending == nil })
+				if r.m.popup != nil || len(s.changes()) != 2 {
+					t.Errorf("%s %s: %+v\n%s", lang, name, s.changes(), r.text())
+				}
+				continue
+			}
+			r.shows(say.title)
+			if sheet := r.m.popup.dialog.sheet(r.m); sheet.text[0].text != tt.want || sheet.danger || r.m.popup.focus != 0 || !slices.Equal(r.buttons(), []string{say.cancel, say.save}) {
+				t.Errorf("%s %s: %+v", lang, name, sheet)
+			}
+			for _, size := range [][2]int{{30, 20}, {80, 24}} {
+				r.send(window(size[0], size[1]))
+				r.fits(size[0], size[1])
+				if len(r.buttons()) != 2 {
+					t.Errorf("%s %s: it does not fit\n%s", lang, name, r.text())
+				}
+			}
+			r.press(say.cancel)
+			if r.m.popup != nil || s.batches() != 0 || len(r.m.settings.draft) != 2 {
+				t.Fatalf("%s %s: Cancel saves", lang, name)
+			}
+			r.pass(time.Second)
+			r.pressSave()
+			r.shows(say.title)
+			r.press(say.save)
+			r.until(name+": saved", func() bool { return s.batches() == 1 && r.m.settings.sending == nil })
+			if c := s.changes(); len(c) != 2 || c[0].Key != "white-list" || c[0].Value != "true" || r.m.popup != nil {
+				t.Errorf("%s %s: %+v", lang, name, c)
+			}
+		}
+
+		// With what lets others in, one pop-up; and then what was going to be done.
+		for _, size := range [][2]int{{80, 24}, {30, 20}} {
+			s, r := start(lang, size[0], size[1], func(s *service) {
+				for i := range 30 {
+					s.roster.Players = append(s.roster.Players, api.Player{Name: "Longest_Name_" + strconv.Itoa(100+i), Online: true})
+				}
+			})
+			r.toSetting("online-mode")
+			r.keys("space")
+			r.act(func(m *model) tea.Cmd {
+				return m.settings.save(m, func(m *model) tea.Cmd { m.screen = summary; return nil })
+			})
+			r.until("the question", func() bool { return len(r.buttons()) == 2 })
+			sheet := r.m.popup.dialog.sheet(r.m)
+			if sheet.title != say.both || !strings.HasPrefix(sheet.text[0].text, say.opens) || !strings.Contains(sheet.text[1].text, "Marta, Longest_Name_100") {
+				t.Errorf("%s: %+v", lang, sheet)
+			}
+			r.fits(size[0], size[1])
+			r.press(say.save)
+			r.until("saved, and on", func() bool { return s.batches() == 1 && r.m.screen == summary })
+		}
 	}
 }
