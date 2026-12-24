@@ -472,7 +472,7 @@ var en = map[string]string{
 	"cli.stopped":           "Minecraft has stopped",
 	"cli.ready":             "The server is ready",
 	"cli.installed":         "The server is installed",
-	"cli.whitelist":         "Only the players in the whitelist can join. Add them with: mcsctl cmd \"whitelist add NAME\"",
+	"cli.whitelist":         "Only the players in the whitelist can join. Add them with: mcsctl players whitelist add NAME",
 	"cli.open":              "There is no whitelist: anybody who has the address of the server can join",
 	"cli.setup_recover":     "this server has no settings; to keep it and write them: mcsctl setup --recover",
 	"cli.setup_interrupted": "an installation was interrupted; mcsctl setup starts it again, and first removes what it had left and nothing else",

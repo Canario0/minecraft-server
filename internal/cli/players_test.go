@@ -91,8 +91,7 @@ func TestPlayersOutput(t *testing.T) {
 			"No se puede saber quién está jugando ahora\n" +
 			"  Luis  whitelist\n"},
 		{"empty", "en", empty, "Whitelist on: only who is in it, and the administrators, can join\n" +
-			"! cannot read /srv/ops.json, so the list of players may not be complete: permission denied\n" +
-			""},
+			"! cannot read /srv/ops.json, so the list of players may not be complete: permission denied\n"},
 		{"nobody", "en", nobody, "Whitelist on: only who is in it, and the administrators, can join\n" +
 			"Nobody is in any list\n"},
 		{"unlisted", "en", unlisted, "Whitelist on: only who is in it, and the administrators, can join\n" +

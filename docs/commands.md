@@ -60,9 +60,10 @@ After a `stop`, Minecraft stays stopped until somebody starts it or the machine 
 > `mcsctl stop --force` ends Minecraft at once **without saving the world**: what happened since the
 > last save is lost. Try a normal `stop` first. It asks before doing it, unless you add `--yes`.
 
-It also works during another operation, and Minecraft stays stopped: a change to mods keeps the new
-ones, without checking that Minecraft starts with them; an update or a change of version puts its
-backup back; a restore finishes.
+It also works during another operation, and Minecraft stays stopped. If the operation has not begun to
+change files, it is cancelled and nothing changes. If it has, a change to mods keeps the new ones,
+without checking that Minecraft starts with them; an update or a change of version puts its backup
+back; a restore finishes.
 
 A forced stop says at the end whether Minecraft was forced, had already stopped, or that it is not
 known yet; then see `mcsctl status`.

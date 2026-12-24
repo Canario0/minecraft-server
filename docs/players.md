@@ -18,8 +18,11 @@
 Every change is made at once. If it fails for somebody, it says for whom, and the others are done.
 `ban` asks before doing it, unless you add `--yes`.
 
-With the whitelist off, anybody who is not banned can join. Turn it on or off with
-`mcsctl cmd "whitelist on"` or `"whitelist off"`.
+With the whitelist off, anybody who is not banned can join, and the list also shows up to 50 players that
+the server knows. Turn it on or off with `mcsctl cmd "whitelist on"` or `"whitelist off"`.
+
+With it on, `op` also adds them to the whitelist, and `deop` leaves them there. An administrator can join
+without being in it, so to keep one out `whitelist remove` is not enough: use `deop` too.
 
 ## Levels
 

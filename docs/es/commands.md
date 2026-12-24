@@ -61,9 +61,10 @@ Después de un `stop`, Minecraft sigue parado hasta que alguien lo arranque o la
 > desde la última vez que se guardó. Prueba antes un `stop` normal. Pregunta antes de hacerlo, salvo
 > con `--yes`.
 
-También funciona durante otra operación, y Minecraft se queda parado: un cambio de mods se queda con los
-nuevos, sin comprobar que Minecraft arranque con ellos; una actualización o un cambio de versión devuelve
-su backup; una restauración termina.
+También funciona durante otra operación, y Minecraft se queda parado. Si la operación aún no ha empezado a
+cambiar archivos, se cancela y no cambia nada. Si ya ha empezado, un cambio de mods se queda con los nuevos,
+sin comprobar que Minecraft arranque con ellos; una actualización o un cambio de versión devuelve su backup;
+una restauración termina.
 
 Al final, una parada forzada dice si se ha forzado Minecraft, si ya había parado o si aún no se sabe;
 en ese caso, mira `mcsctl status`.

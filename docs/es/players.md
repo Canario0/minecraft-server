@@ -18,8 +18,11 @@
 Cada cambio se hace al momento. Si falla para alguien, dice para quién, y los demás se hacen. `ban`
 pregunta antes de hacerlo, salvo con `--yes`.
 
-Con la whitelist quitada, entra cualquiera que no esté baneado. Ponla o quítala con
-`mcsctl cmd "whitelist on"` o `"whitelist off"`.
+Con la whitelist quitada, entra cualquiera que no esté baneado, y la lista enseña también hasta 50 jugadores
+que el servidor conoce. Ponla o quítala con `mcsctl cmd "whitelist on"` o `"whitelist off"`.
+
+Con ella puesta, `op` también los añade a la whitelist, y `deop` los deja en ella. Un administrador puede
+entrar sin estar en ella, así que para que no entre no basta con `whitelist remove`: usa también `deop`.
 
 ## Niveles
 
