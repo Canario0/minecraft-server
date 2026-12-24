@@ -81,6 +81,16 @@ func TestMissingFileIsEmpty(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("new file: %v, %v", info, err)
 	}
+	ana, zoe := Entry{UUID: "u1", Name: "Ana"}, Entry{UUID: "u2", Name: "Zoe"}
+	if err := Add(dir, ana, steve, zoe, ana); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Whitelist(dir); err != nil || !slices.Equal(got, []Entry{steve, ana, zoe}) {
+		t.Errorf("several at once: %v, %v", got, err)
+	}
+	if err := Add(dir, Entry{UUID: "u3", Name: "Eva"}, Entry{UUID: "u4", Name: "a b"}); err == nil {
+		t.Error("a bad name was added")
+	}
 }
 
 func TestReadRefuses(t *testing.T) {

@@ -3,8 +3,10 @@
 package daemon
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +52,8 @@ func (m *machine) list(file string) string {
 // addedBy counts how many times the history says that user put name in the whitelist.
 func (m *machine) addedBy(user, name string) (n int) {
 	for _, e := range m.state().Get().History {
-		if e.User == user && e.Action == opPlayers && e.Detail == "whitelist add "+name {
+		names, added := strings.CutPrefix(e.Detail, "whitelist add ")
+		if e.User == user && e.Action == opPlayers && added && slices.Contains(strings.Split(names, ", "), name) {
 			n++
 		}
 	}
@@ -124,6 +127,56 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		m.writeList(roster.WhitelistFile, anaIn)
 		restart(t, r)
 		m.wantListed("Old_Ana")
+	})
+	t.Run("stopped after it ran", func(t *testing.T) {
+		t.Parallel()
+		m, r := openServer(t, false)
+		must(t, r.Stop(t.Context(), api.StopOptions{}))
+		must(t, r.set("white-list", "true"))
+		m.wantListed("Old_Ana") // the launch does it, and only once
+		must(t, r.Start(t.Context()))
+		r.until("running")
+		m.wantListed("Luis", "Old_Ana")
+		if m.addedBy(me(t), "Luis") != 1 {
+			t.Errorf("history %+v", m.state().Get().History)
+		}
+		m.writeList(roster.WhitelistFile, anaIn)
+		restart(t, r)
+		m.wantListed("Old_Ana")
+	})
+	t.Run("many", func(t *testing.T) {
+		t.Parallel()
+		m, r := openServer(t, true)
+		ops := make([]string, 60)
+		names := []string{"Old_Ana"}
+		for i := range ops {
+			ops[i] = fmt.Sprintf(`{"uuid":"n%d","name":"Op_%02d","level":4}`, i, i)
+			names = append(names, fmt.Sprintf("Op_%02d", i))
+		}
+		m.writeList(roster.OpsFile, "["+strings.Join(ops, ",")+"]")
+		must(t, r.set("white-list", "true"))
+		slices.Sort(names)
+		m.wantListed(names...)
+		var said []string
+		for _, e := range m.state().Get().History {
+			if e.Action == opPlayers {
+				said = append(said, e.Detail)
+			}
+		}
+		if want := []string{"whitelist add Op_00, Op_01, Op_02, Op_03, Op_04 (+55)"}; !slices.Equal(said, want) {
+			t.Errorf("the history says %q", said)
+		}
+	})
+	t.Run("the list cannot be written", func(t *testing.T) {
+		t.Parallel()
+		m, r := openServer(t, false)
+		must(t, r.set("white-list", "true"))
+		must(t, os.Chmod(m.p.ServerDir, 0o500))
+		t.Cleanup(func() { os.Chmod(m.p.ServerDir, 0o755) })
+		r.d.keepAdmins(me(t))
+		if got := m.leftOut(); len(got) != 1 || !strings.Contains(got[0].Detail, roster.WhitelistFile) || m.addedBy(me(t), "Luis") != 0 {
+			t.Errorf("history %+v", m.state().Get().History)
+		}
 	})
 	t.Run("the file is edited", func(t *testing.T) {
 		t.Parallel()
