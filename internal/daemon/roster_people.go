@@ -87,16 +87,13 @@ func (l lists) theirs(name string, e roster.Entry) bool {
 	return l.account(name).SameAccount(e) || roster.Same(l.present(e), name)
 }
 
-// without reports whether it is certain that nobody called name is in list. An account that
-// is not known to have a name may have that one.
+// without reports whether it is certain that nobody called name is in list. If the account
+// of name is not known, it may be there under an older one.
 func (l lists) without(list []roster.Entry, name string) bool {
-	who, known := l.account(name), l.person(name).known
-	return !slices.ContainsFunc(list, func(e roster.Entry) bool {
-		if known {
-			return who.SameAccount(e)
-		}
-		return l.names[strings.ToLower(e.UUID)] == "" || roster.Same(l.present(e), name)
-	})
+	if !l.person(name).known {
+		return len(list) == 0
+	}
+	return !slices.ContainsFunc(list, l.account(name).SameAccount)
 }
 
 func (l lists) opEntries() []roster.Entry {

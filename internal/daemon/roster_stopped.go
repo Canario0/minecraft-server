@@ -123,16 +123,16 @@ func (d *daemon) findAccount(user, name string) (roster.Entry, error) {
 	if err := d.unreadable(roster.WhitelistFile, before.failed[roster.WhitelistFile]); err != nil {
 		return roster.Entry{}, err
 	}
-	sent, late, err := d.tell(user, add, listed)
+	sent, err := d.tell(user, add, listed)
 	if err != nil && sent && !before.without(before.whitelist, name) { // removing them could take away what they had
-		return roster.Entry{}, maybeLater(late, "players.may_be_listed", err)
+		return roster.Entry{}, api.Fail(http.StatusBadGateway, "players.may_be_listed", i18n.Embed(api.Messages(err)...))
 	}
 	e := d.lists().account(name)
 	if err == nil {
 		if slices.ContainsFunc(before.whitelist, e.SameAccount) {
 			return e, nil
 		}
-		_, _, err = d.tell(user, remove, unlisted)
+		_, err = d.tell(user, remove, unlisted)
 	}
 	if err != nil && sent {
 		err = d.undoLate(user, commandOf(remove), d.isUnlisted(name), "players.may_be_listed", err)
