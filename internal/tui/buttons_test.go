@@ -749,7 +749,7 @@ func TestWhatLosesSomethingWaits(t *testing.T) {
 		"a backup":    func(r *rig) dialog { return deleteAsk{r.m.backups.rows[0].ID} },
 		"opening": func(r *rig) dialog {
 			r.m.settings.draft["online-mode"] = "false"
-			return opening{keys: []string{"online-mode"}}
+			return opening{values: map[string]string{"online-mode": "false"}}
 		},
 		"a draft": func(r *rig) dialog {
 			r.m.settings.draft["difficulty"] = "hard"

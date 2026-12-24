@@ -73,6 +73,10 @@ jugadores.
 
 Un mod o plugin de permisos puede cambiar lo que permite cada nivel.
 
+## Jugadores de Bedrock
+
+mcsctl no gestiona los nombres que una cuenta de Minecraft no puede tener, como los de Bedrock con un punto.
+
 ## Con Minecraft parado
 
 Los cambios también se hacen, menos `kick`. Solo Minecraft puede buscar una cuenta, así que arráncalo antes

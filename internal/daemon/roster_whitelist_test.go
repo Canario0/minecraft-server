@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Canario0/minecraft-server/internal/api"
@@ -148,6 +149,9 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		if err := r.SaveSettingsFile(t.Context(), f); err == nil {
 			t.Error("an old file was saved")
 		}
+		if err := r.SetSettings(t.Context(), api.SettingsChanges{Values: map[string]string{"white-list": "true"}, Properties: "old"}); err == nil {
+			t.Error("settings over an old file were saved")
+		}
 		m.wantListed("Old_Ana") // nothing was saved
 		must(t, r.set("max-players", "10"))
 		m.wantListed("Old_Ana")
@@ -247,4 +251,44 @@ func TestWhitelistOnIsCut(t *testing.T) {
 	if strings.Contains(m.properties(), "white-list=true\n") {
 		t.Errorf("it could be written: %s", m.properties())
 	}
+}
+
+// Half a restore has set the lists aside, and one made now would take the place of the old one.
+func TestWhitelistOnWithSomethingUnfinished(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(s *state.State){
+		"restore":  func(s *state.State) { s.Restore = &state.Restore{Backup: "y", Phase: phaseSwapping} },
+		"change":   func(s *state.State) { s.Change = &state.Change{ID: "x", Kind: opUpdate, Phase: changeStuck} },
+		"deletion": func(s *state.State) { s.Deletion = &state.Deletion{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, r := openServer(t, true)
+			must(t, r.d.state.Update(set))
+			must(t, os.Remove(filepath.Join(m.p.ServerDir, roster.WhitelistFile)))
+			must(t, r.set("white-list", "true"))
+			if _, err := os.Stat(filepath.Join(m.p.ServerDir, roster.WhitelistFile)); !os.IsNotExist(err) {
+				t.Errorf("there is a whitelist: %v", err)
+			}
+		})
+	}
+}
+
+// The first launch notes what it launches with only when it is about to begin.
+func TestWhitelistOnBeforeTheFirstLaunch(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.whitelistOff()
+	m.writeConfig(commented)
+	m.writeList(roster.OpsFile, twoOps)
+	m.writeList(roster.WhitelistFile, anaIn)
+	launching, launch := make(chan struct{}), make(chan struct{})
+	m.o.launching = sync.OnceFunc(func() { close(launching); <-launch })
+	r := m.boot()
+	<-launching
+	must(t, r.set("white-list", "true"))
+	close(launch)
+	m.wantListed("Luis", "Old_Ana")
+	r.until("running")
 }

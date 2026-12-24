@@ -18,14 +18,17 @@ import (
 const actionLeftOut = "whitelist_failed"
 
 // beforeWhitelist is called before a save of white-list=value over before. If that turns it
-// on with Minecraft stopped, the administrators go in the whitelist first. If it runs, they
-// go before the next launch, for which the change is noted. d.settings.edit must be held, so
-// that nothing launches Java meanwhile.
+// on with Minecraft stopped, the administrators go in the whitelist first, but not while the
+// files are half replaced. If it runs, they go before the next launch, for which the change
+// is noted. d.settings.edit must be held, so that nothing launches Java meanwhile.
 func (d *daemon) beforeWhitelist(user string, before map[string]string, value string) {
-	if value != "true" || nextOf(d.state.Get(), before, "white-list") == "true" {
+	st, snap := d.state.Get(), d.sup.Snapshot()
+	if value != "true" || nextOf(st, before, "white-list") == "true" ||
+		cmp.Or(d.unfinishedRestore(), d.unfinishedChange(), d.unfinishedDeletion()) != nil {
 		return
 	}
-	if phase := d.sup.Snapshot().Phase; phase == supervisor.Stopped || phase == supervisor.Failed {
+	first := st.Launched == nil && snap.PID == 0 // a first launch still has to note what it launches with
+	if snap.Phase == supervisor.Stopped || snap.Phase == supervisor.Failed || first {
 		d.keepAdmins(user)
 	}
 }

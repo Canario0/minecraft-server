@@ -1702,7 +1702,7 @@ func TestReadFromBeforeTheSave(t *testing.T) {
 		if file {
 			r.send(fileSavedMsg{})
 		} else {
-			saved := r.m.settings.send(r.m, nil)().(savedMsg)
+			saved := r.m.settings.send(r.m, r.m.settings.draft, nil)().(savedMsg)
 			saved.serr = errors.New("no answer") // the read after the save
 			r.send(saved)
 		}
@@ -1946,5 +1946,95 @@ func TestWhitelistOnSaysWhoIsLeftOut(t *testing.T) {
 			r.press(say.save)
 			r.until("saved, and on", func() bool { return s.batches() == 1 && r.m.screen == summary })
 		}
+	}
+}
+
+// What is saved is what there was at the key, also if who plays has to be read first.
+func TestSaveIsWhatThereWasAtTheKey(t *testing.T) {
+	t.Parallel()
+	begin := func(leaves bool) (*service, *rig, func()) {
+		s := newService()
+		s.settings(func(f *settingsFake) { f.item("white-list").Value = "false" })
+		s.roster = api.PlayerList{OnlineKnown: true}
+		if leaves {
+			s.roster.Players = []api.Player{{Name: "Marta", Online: true}}
+		}
+		hold := make(chan struct{})
+		s.waits["roster"] = hold
+		r := inSettings(t, s, "en", 80, 24)
+		r.toSetting("white-list")
+		r.keys("space")
+		r.pressSave()
+		if r.m.settings.sending == nil {
+			t.Fatal("not saving")
+		}
+		return s, r, func() { close(hold) }
+	}
+	for _, leaves := range []bool{true, false} {
+		// Something else is changed meanwhile: it waits for its own Save.
+		s, r, answer := begin(leaves)
+		r.toSetting("difficulty")
+		r.keys("right")
+		later := r.m.settings.draft["difficulty"]
+		r.toSetting("online-mode")
+		r.keys("space")
+		answer()
+		if leaves {
+			r.shows("Turn on the whitelist?")
+			if got := r.text(); strings.Contains(got, "Without checking accounts") {
+				t.Errorf("it asks for what was not saved:\n%s", got)
+			}
+			r.press("Save")
+		}
+		r.until("saved", func() bool { return s.batches() == 1 && r.m.settings.sending == nil })
+		if c := s.changes(); len(c) != 1 || c[0].Key != "white-list" || c[0].Value != "true" {
+			t.Errorf("saved %+v", c)
+		}
+		if d := r.m.settings.draft; len(d) != 2 || later == "" || d["difficulty"] != later || d["online-mode"] != "false" {
+			t.Errorf("the draft is %v", d)
+		}
+
+		// The same setting is changed meanwhile: nothing is saved.
+		s, r, answer = begin(leaves)
+		r.toSetting("difficulty")
+		r.keys("right")
+		later = r.m.settings.draft["difficulty"]
+		r.toSetting("white-list")
+		r.keys("space")
+		answer()
+		r.shows("Nothing was saved")
+		if d := r.m.settings.draft; r.m.popup != nil || r.m.settings.sending != nil || s.batches() != 0 || len(d) != 1 || d["difficulty"] != later {
+			t.Errorf("saved %+v, the draft is %v\n%s", s.changes(), d, r.text())
+		}
+	}
+
+	// A question does not take the keys of who writes.
+	s, r, answer := begin(true)
+	r.toSetting("motd")
+	r.keys("x")
+	answer()
+	r.shows("Nothing was saved")
+	r.keys("y")
+	if r.m.popup != nil || s.batches() != 0 || r.m.settings.edit == nil || !strings.HasSuffix(r.m.settings.edit.input.Value(), "xy") || r.m.settings.draft["white-list"] != "true" {
+		t.Errorf("saved %+v, the draft is %v\n%s", s.changes(), r.m.settings.draft, r.text())
+	}
+	// Nor the place of another pop-up.
+	s, r, answer = begin(true)
+	r.keys("ctrl+s")
+	r.until("the menu", func() bool { return r.m.popup != nil })
+	menu := r.m.popup
+	answer()
+	r.until("the answer", func() bool { return r.m.settings.sending == nil })
+	if r.m.popup != menu || s.batches() != 0 || r.m.settings.draft["white-list"] != "true" {
+		t.Errorf("saved %+v\n%s", s.changes(), r.text())
+	}
+	// Without a question it is saved, and what is being written goes on.
+	s, r, answer = begin(false)
+	r.toSetting("motd")
+	r.keys("x")
+	answer()
+	r.until("saved", func() bool { return s.batches() == 1 && r.m.settings.sending == nil })
+	if c := s.changes(); len(c) != 1 || r.m.settings.edit == nil {
+		t.Errorf("saved %+v\n%s", c, r.text())
 	}
 }

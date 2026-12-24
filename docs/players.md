@@ -72,6 +72,10 @@ not wait for the players.
 
 A permissions mod or plugin may change what each level allows.
 
+## Bedrock players
+
+mcsctl does not manage names that a Minecraft account cannot have, such as those of Bedrock with a dot.
+
 ## With Minecraft stopped
 
 The changes are made too, except `kick`. Only Minecraft can look for an account, so start it first for
