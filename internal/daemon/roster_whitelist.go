@@ -13,19 +13,29 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/roster"
+	"github.com/Canario0/minecraft-server/internal/state"
 )
 
 // actionLeftOut is for administrators who could not be put in the whitelist. Detail is why.
 const actionLeftOut = "whitelist_failed"
 
+// launchKeepsAdmins is whether the next launch adds the administrators if the whitelist is
+// turned on now: if not, the save does it. It does if the last Minecraft did not hold it on.
+func launchKeepsAdmins(st state.State) bool {
+	if st.Launched == nil { // nothing is noted for the launch: see request
+		return false
+	}
+	held, _ := st.Launched.Holds("white-list")
+	return held != "true"
+}
+
 // beforeWhitelist is called before a save of white-list=value over before. If that turns it
-// on, the administrators go in the whitelist, once: before the next launch, for which the
-// change is noted (see request), or now, if nothing was launched yet and so nothing is noted;
-// but not while the files are half replaced. d.settings.edit must be held, so that nothing
-// launches Java meanwhile.
+// on, and the launch will not do it, the administrators go in the whitelist now; but not
+// while the files are half replaced. d.settings.edit must be held, so that nothing launches
+// Java meanwhile.
 func (d *daemon) beforeWhitelist(user string, before map[string]string, value string) {
 	st := d.state.Get()
-	if value != "true" || st.Launched != nil || nextOf(st, before, "white-list") == "true" || d.sup.Snapshot().PID != 0 ||
+	if value != "true" || nextOf(st, before, "white-list") == "true" || launchKeepsAdmins(st) || d.sup.Snapshot().PID != 0 ||
 		cmp.Or(d.unfinishedRestore(), d.unfinishedChange(), d.unfinishedDeletion()) != nil {
 		return
 	}
@@ -33,14 +43,10 @@ func (d *daemon) beforeWhitelist(user string, before map[string]string, value st
 }
 
 // whitelistAtLaunch puts the administrators in a whitelist that was turned on since the last
-// launch, unless that Minecraft had it on already.
+// launch.
 func (d *daemon) whitelistAtLaunch() {
 	st := d.state.Get()
-	asked := st.Requested["white-list"]
-	if asked.Value != "true" || st.Launched == nil {
-		return
-	}
-	if held, _ := st.Launched.Holds("white-list"); held != "true" {
+	if asked := st.Requested["white-list"]; asked.Value == "true" && launchKeepsAdmins(st) {
 		d.keepAdmins(asked.User)
 	}
 }

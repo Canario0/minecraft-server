@@ -144,6 +144,27 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		restart(t, r)
 		m.wantListed("Old_Ana")
 	})
+	t.Run("off and on again after it ran", func(t *testing.T) {
+		t.Parallel()
+		m := newMachine(t)
+		m.install()
+		m.writeConfig(commented)
+		m.writeList(roster.WhitelistFile, anaIn)
+		r := m.boot() // with the whitelist on
+		r.until("running")
+		must(t, r.Stop(t.Context(), api.StopOptions{}))
+		must(t, r.set("white-list", "false"))
+		m.writeList(roster.OpsFile, twoOps)
+		must(t, r.set("white-list", "true"))
+		m.wantListed("Luis", "Old_Ana") // that launch would not do it
+		m.writeList(roster.WhitelistFile, anaIn)
+		must(t, r.Start(t.Context()))
+		r.until("running")
+		m.wantListed("Old_Ana") // once
+		if m.addedBy(me(t), "Luis") != 1 {
+			t.Errorf("history %+v", m.state().Get().History)
+		}
+	})
 	t.Run("many", func(t *testing.T) {
 		t.Parallel()
 		m, r := openServer(t, true)
