@@ -127,7 +127,9 @@ type model struct {
 	dark     bool
 	complete lipgloss.CompleteFunc
 
+	// What is drawn, and where the terminal is larger, how far into it.
 	width, height int
+	padX, padY    int
 	screen        screen
 	mouse         bool
 	resumed       chan struct{} // closed on coming back from a suspension; nil if there is none
@@ -261,7 +263,8 @@ func handOf(msg tea.Msg) hand {
 func (m *model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
+		m.width, m.height = min(msg.Width, maxWidth), min(msg.Height, maxHeight)
+		m.padX, m.padY = (msg.Width-m.width)/2, (msg.Height-m.height)/2
 		m.settings.seenButtons = false // until they are drawn at this size
 		if m.ob != nil {
 			m.ob.free = false // where the focus was seen is not known at this size
@@ -298,15 +301,15 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
-			return m.mouseDown(msg.X, msg.Y)
+			return m.mouseDown(msg.X-m.padX, msg.Y-m.padY)
 		}
 	case tea.MouseMotionMsg:
 		if msg.Button == tea.MouseLeft {
-			return m.mouseMoved(msg.X, msg.Y)
+			return m.mouseMoved(msg.X-m.padX, msg.Y-m.padY)
 		}
 	case tea.MouseReleaseMsg:
 		if msg.Button == tea.MouseLeft || msg.Button == tea.MouseNone { // some do not say which
-			return m.mouseUp(msg.X, msg.Y)
+			return m.mouseUp(msg.X-m.padX, msg.Y-m.padY)
 		}
 	case creepMsg:
 		return m.creep(msg)
@@ -768,18 +771,24 @@ func (m *model) enter(s screen) tea.Cmd {
 
 func (m *model) View() tea.View {
 	page := m.page()
-	v := tea.NewView(strings.Join(page.rows, "\n"))
+	pad := strings.Repeat(" ", m.padX)
+	v := tea.NewView(strings.Repeat("\n", m.padY) + pad + strings.Join(page.rows, "\n"+pad))
 	v.AltScreen = true
 	if m.mouse {
 		v.MouseMode = tea.MouseModeCellMotion
 	}
-	v.Cursor = page.cursor
+	if c := page.cursor; c != nil {
+		moved := *c
+		moved.X, moved.Y = c.X+m.padX, c.Y+m.padY
+		v.Cursor = &moved
+	}
 	return v
 }
 
 const (
 	minWidth, minHeight = 20, 8
-	roomy               = 16 // rows from which there is space between the parts
+	maxWidth, maxHeight = 134, 40 // all the keys of the Console fit; in the middle of a larger terminal
+	roomy               = 16      // rows from which there is space between the parts
 )
 
 // page is all that the terminal shows. It only depends on the model, so a click finds
@@ -843,11 +852,7 @@ func (m *model) base() block {
 	if m.tabbing {
 		body.cursor = nil // it is on the tabs
 	}
-	h2 := parts.h
-	if m.snug() {
-		h2 = min(h2, contentRows(body))
-	}
-	b.place(m.look.frame(title, body, m.full(), h2+2), parts.margin)
+	b.place(m.look.frame(title, body, m.full(), parts.h+2), parts.margin)
 	b.place(block{rows: parts.notices}, parts.margin)
 	for len(b.rows) < h-len(parts.keys.rows) {
 		b.add("") // the keys at the foot
@@ -861,15 +866,6 @@ func (m *model) base() block {
 	b.dropHidden()
 	m.highlight(&b)
 	return b
-}
-
-// contentRows is how many rows of b have something, up to the last.
-func contentRows(b block) int {
-	n := len(b.rows)
-	for n > 1 && strings.TrimSpace(ansi.Strip(b.rows[n-1])) == "" {
-		n--
-	}
-	return n
 }
 
 // frameRow is the first row of the frame.
@@ -899,34 +895,15 @@ type parts struct {
 }
 
 // margin is how many columns are empty at each side.
-// margin is the room at the left, and at the right, of what is drawn. On a large terminal
-// a box is at most boxWidth wide, in the middle: only the Console, whose log gains from
-// it, takes all of it.
 func (m *model) margin() int {
-	switch {
-	case m.screen != console && m.width > boxWidth+2:
-		return (m.width - boxWidth) / 2
-	case m.width >= 60:
+	if m.width >= 60 {
 		return 1
 	}
 	return 0
 }
 
-// boxWidth is the most a box is wide, but the Console's.
-const boxWidth = 90
-
-// full is how wide the box is, between the margins: never more than boxWidth outside
-// the Console, also where the terminal is an odd number of columns wide.
-func (m *model) full() int {
-	if m.screen != console && m.width > boxWidth+2 {
-		return boxWidth // the odd column, if there is one, is in the right margin
-	}
-	return m.width - 2*m.margin()
-}
-
-// snug reports whether a box is as tall as what it has, rather than as the terminal:
-// where it is larger than the usual 80x24. The keys stay at the foot of the terminal.
-func (m *model) snug() bool { return m.height > 24 && m.screen != console }
+// full is how wide the frame is, between the margins.
+func (m *model) full() int { return m.width - 2*m.margin() }
 
 func (m *model) parts() parts {
 	p := parts{margin: m.margin()}
@@ -953,8 +930,12 @@ func (m *model) parts() parts {
 		p.keys = m.look.row(m.settings.hints(m), full)
 	}
 	p.notices = m.notices(full, max(1, m.height/6))
-	for len(p.notices) < gap {
-		p.notices = append(p.notices, "")
+	least := gap
+	if m.height >= roomy && full < 40 && len(p.keys.rows) < 2 {
+		least++ // some tabs need two rows of keys: the frame is the same in all
+	}
+	for len(p.notices) < least {
+		p.notices = append([]string{""}, p.notices...)
 	}
 	p.h = m.height - 1 - gap - 2 - len(p.notices) - len(p.keys.rows)
 	for p.h < 1 && len(p.notices) > 0 {
@@ -1115,12 +1096,15 @@ func (m *model) tabs(cut int, tight bool) block {
 		if cut < 0 && !numbered {
 			name = string([]rune(name)[:1]) + "."
 		}
-		text, style := " "+name+" ", m.look.dim
+		// As wide with the numbers as without them, so that the names never move.
+		text, style := "   "+name+" ", m.look.dim
 		switch {
 		case numbered && cut < 0:
-			text = " " + string(rune('1'+i)) + " "
+			text = " " + string(rune('1'+i)) + "  "
+		case cut < 0:
+			text = " " + name + " "
 		case numbered:
-			text = " " + string(rune('1'+i)) + text
+			text = " " + string(rune('1'+i)) + " " + name + " "
 		}
 		current, chosen := tab == m.screen, m.tabbing && m.popup == nil && tab == m.chosen
 		switch {

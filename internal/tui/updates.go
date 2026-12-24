@@ -252,7 +252,7 @@ func (s *updatesScreen) view(m *model, w, h int) (title string, b block) {
 		s.page, s.more = max(1, rows-2), len(text.rows) > rows
 		b.place(m.scroll(text, rows, &s.scroll, false), 0)
 	}
-	for len(b.rows) < room && !m.snug() { // the buttons at the foot of the box
+	for len(b.rows) < room { // the buttons at the foot of the box
 		b.add("")
 	}
 	if line {
