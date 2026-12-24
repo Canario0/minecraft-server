@@ -124,7 +124,7 @@ func TestApplyPlayers(t *testing.T) {
 	}
 	all := r.markSome()
 	r.toApply()
-	r.tells("Aplicar cambios", "Marta: gestión de jugadores (3); también le añade a la", "Luis: sin whitelist", "Ya está así: Pepe",
+	r.tells("Aplicar cambios", "Marta: gestión de jugadores (3); también le añade a la", "Luis: quitar de la whitelist", "Ya está así: Pepe",
 		"Luis es administrador y puede seguir entrando", "«Quitar de admin»")
 	r.fits(80, 24)
 	if r.says("mcsctl") || r.says("reinicia para") || r.m.popup.dialog.sheet(r.m).danger || r.m.popup.focus != 0 {
@@ -241,7 +241,7 @@ func TestTheListChangesWhileItIsAsked(t *testing.T) {
 		l.Players = slices.Clone(l.Players)
 		l.Players[1].Listed, l.Players[4].Banned = true, false
 	})
-	r.tells("What it would do is no longer what was shown", "Luis: not in whitelist")
+	r.tells("What it would do is no longer what was shown", "Luis: remove from whitelist")
 	if r.says("Pepe: pardon") || r.says("it also adds") {
 		t.Errorf("it asks for what is already so\n%s", r.text())
 	}
@@ -840,7 +840,7 @@ func TestAnEnforcedWhitelistThrowsOthersOut(t *testing.T) {
 	r := inPlayers(t, s, "es", 80, 24)
 	r.m.roster.mark("Luis", remove)
 	r.toApply()
-	r.tells("Luis: sin whitelist")
+	r.tells("Luis: quitar de la whitelist")
 	s.withRoster(func(l *api.PlayerList) { l.Enforced = true })
 	r.pass(r.m.t.players)
 	r.tells("Lo que haría ya no es", warns)

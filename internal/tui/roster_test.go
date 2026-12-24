@@ -92,9 +92,9 @@ func TestPlayersTab(t *testing.T) {
 	for lang, want := range map[string][]string{
 		"en": {
 			"Whitelist on: only who is in it, and the administrators, can join",
-			"▸ Ana    playing  whitelist         op · owner (4)",
-			"  Marta  playing  not in whitelist  op · game master (2)",
-			"  Luis            whitelist         op · moderator (1)",
+			"▸ Ana    playing  whitelist         administrator · owner (4)",
+			"  Marta  playing  not in whitelist  administrator · game master (2)",
+			"  Luis            whitelist         administrator · moderator (1)",
 			"  Sara            whitelist",
 			"  Pepe                              banned · \"griefing\"",
 			"These levels are Minecraft's. A permissions mod or plugin may change what",
@@ -148,9 +148,9 @@ func TestPlayersWithTheWhitelistOff(t *testing.T) {
 	for lang, want := range map[string][]string{
 		"en": {
 			"Whitelist off: anybody who is not banned can join",
-			"▸ Ana    playing  op · owner (4)",
-			"  Marta  playing  op · game master (2)",
-			"  Luis            op · moderator (1)",
+			"▸ Ana    playing  administrator · owner (4)",
+			"  Marta  playing  administrator · game master (2)",
+			"  Luis            administrator · moderator (1)",
 			"  Pepe            banned · \"griefing\"",
 			"  Sara            known",
 			"  Jorge           known",

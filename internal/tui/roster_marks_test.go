@@ -63,7 +63,7 @@ func (r *rig) onlyRead(s *service) {
 func TestMarkLevels(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string]struct{ mod, all, gone, title, build, stop, notice, op, now, access string }{
-		"en": {"[moderator (1)]", "[owner (4)]", "[no longer op]", "Level of Sara", "Build in the protected area", "Every command, /stop too", "These levels are Minecraft's", "owner (4) that of /op", "moderator (1) now", "It also adds them"},
+		"en": {"[moderator (1)]", "[owner (4)]", "[no longer administrator]", "Level of Sara", "Build in the protected area", "Every command, /stop too", "These levels are Minecraft's", "owner (4) that of /op", "moderator (1) now", "It also adds them"},
 		"es": {"[moderador (1)]", "[todo (4)]", "[ya no es admin]", "Nivel de Sara", "Construir en la zona protegida", "Todos los comandos, también /stop", "Estos niveles son los de Minecraft", "todo (4) el de /op", "moderador (1) ahora", "También le añade"},
 	} {
 		s := rosterService(someone())
@@ -196,7 +196,7 @@ func TestMarkAccessAndBan(t *testing.T) {
 
 func TestMenuOnlyOffersWhatMakesSense(t *testing.T) {
 	t.Parallel()
-	const add, remove, op, level, deop, ban, pardon = "Add to whitelist", "Remove from whitelist", "Make administrator…", "Change level…", "Take op away", "Ban…", "Pardon"
+	const add, remove, op, level, deop, ban, pardon = "Add to whitelist", "Remove from whitelist", "Make administrator…", "Change level…", "Remove administrator", "Ban…", "Pardon"
 	for _, tt := range []struct {
 		p       api.Player
 		on, off []string

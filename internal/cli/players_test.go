@@ -55,10 +55,10 @@ func TestPlayersOutput(t *testing.T) {
 		want       string
 	}{
 		{"on", "en", on, "Whitelist on: only who is in it, and the administrators, can join\n" +
-			"  Ana    playing  whitelist         op · owner (4)\n" +
-			"  Marta  playing  not in whitelist  op · game master (2)\n" +
-			"  Luis            whitelist         op · moderator (1)\n" +
-			"  Sara            whitelist         op · admin (3)\n" +
+			"  Ana    playing  whitelist         administrator · owner (4)\n" +
+			"  Marta  playing  not in whitelist  administrator · game master (2)\n" +
+			"  Luis            whitelist         administrator · moderator (1)\n" +
+			"  Sara            whitelist         administrator · admin (3)\n" +
 			"  Pepe                              banned · \"griefing\"\n" +
 			"  Jorge                             known\n" +
 			"These levels are Minecraft's. A permissions mod or plugin may change what they\nallow\n"},
@@ -71,8 +71,8 @@ func TestPlayersOutput(t *testing.T) {
 			"  Jorge                          conocido\n" +
 			"Estos niveles son los de Minecraft. Un mod o plugin de permisos puede cambiar\nlo que permiten\n"},
 		{"off", "en", off, "Whitelist off: anybody who is not banned can join\n" +
-			"  Ana    playing  op · owner (4)\n" +
-			"  Luis            op · moderator (1)\n" +
+			"  Ana    playing  administrator · owner (4)\n" +
+			"  Luis            administrator · moderator (1)\n" +
 			"  Pepe            banned · \"griefing\"\n" +
 			"  Carl            known\n" +
 			"  Jorge           known\n"},
@@ -96,8 +96,8 @@ func TestPlayersOutput(t *testing.T) {
 			"Nobody is in any list\n"},
 		{"unlisted", "en", unlisted, "Whitelist on: only who is in it, and the administrators, can join\n" +
 			"! cannot read /srv/whitelist.json, so the list of players may not be complete: permission denied\n" +
-			"  Ana   playing  op · owner (4)\n" +
-			"  Luis           op · moderator (1)\n"},
+			"  Ana   playing  administrator · owner (4)\n" +
+			"  Luis           administrator · moderator (1)\n"},
 		{"unlisted", "es", unlisted, "Whitelist puesta: solo entra quien está en ella o es administrador\n" +
 			"! no se puede leer /srv/whitelist.json, así que la lista de jugadores puede no estar completa: permission denied\n" +
 			"  Ana   jugando  admin · todo (4)\n" +
@@ -223,7 +223,7 @@ func TestOpAsksBeforeARestart(t *testing.T) {
 	b.playersPlan = restartsFor
 	serve(t, place(t), b)
 	code, out, errOut := typing("n\n", "players", "op", "Ana", "Luis", "--level", "4")
-	want := "What it does:\n  Ana: op · owner (4)\n  Luis: op · owner (4)\n" +
+	want := "What it does:\n  Ana: administrator · owner (4)\n  Luis: administrator · owner (4)\n" +
 		"Apply it? Minecraft restarts: the players are warned and disconnected for a moment. [y/N] "
 	if code != 1 || out != want || errOut != "Nothing was changed\n" || len(b.playersApplying) != 0 {
 		t.Fatalf("%d %q %q %+v", code, out, errOut, b.playersApplying)
@@ -265,7 +265,7 @@ func TestOpAsksWhenARestartComesUp(t *testing.T) {
 	serve(t, place(t), b)
 	code, out, errOut := typing("y\n", "players", "op", "Ana")
 	if r := b.playersApplying; code != 0 || shown != 2 || len(r) != 2 || !r[1].Restart || r[0].ID == r[1].ID ||
-		!strings.HasPrefix(out, "! that level can only be given with a restart of Minecraft\nWhat it does:\n  Ana: op\nApply it?") {
+		!strings.HasPrefix(out, "! that level can only be given with a restart of Minecraft\nWhat it does:\n  Ana: administrator\nApply it?") {
 		t.Errorf("%d %q %q %+v", code, out, errOut, r)
 	}
 	shown, b.playersApplying = 0, nil

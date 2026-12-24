@@ -132,7 +132,11 @@ func (s *sheet) listOf(m *model, all []string, accept string, enter func(*model,
 
 // inPlan is a change of plan, with the access that a level gives too if no other change says it.
 func (s *playersScreen) inPlan(m *model, plan api.PlayersPlan, c api.PlayerChange) string {
-	text := plain(c.Name) + ": " + saidMark(m, c)
+	what := saidMark(m, c)
+	if kindOf(c.Action) == kindAccess { // what is done, and not how it leaves them, as in the rows
+		what = m.p.T("tui.players.plan_" + c.Action)
+	}
+	text := plain(c.Name) + ": " + what
 	access := slices.ContainsFunc(plan.Changes, func(o api.PlayerChange) bool {
 		return kindOf(o.Action) == kindAccess && strings.EqualFold(o.Name, c.Name)
 	})

@@ -665,7 +665,7 @@ func TestWhitelistAsks(t *testing.T) {
 	for lang, tt := range map[string]struct{ title, text, yes, both, save string }{
 		"en": {"Turn off the whitelist?", "Without the whitelist, anyone who finds the server can join.", "Turn it off",
 			"Open the server to anyone?", "Save"},
-		"es": {"¿Quitar la lista de invitados?", "Sin lista de invitados, cualquiera que encuentre el servidor puede entrar.", "Quitar la lista",
+		"es": {"¿Quitar la whitelist?", "Sin whitelist, cualquiera que encuentre el servidor puede entrar.", "Quitar la whitelist",
 			"¿Abrir el servidor a cualquiera?", "Guardar"},
 	} {
 		s := newService()
