@@ -3,18 +3,33 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
-	enforced = "white-list=true\nenforce-whitelist=true\n"
-	noSuch   = "That player does not exist"
+	enforced  = "white-list=true\nenforce-whitelist=true\n"
+	noSuch    = "That player does not exist"
+	incorrect = "Incorrect argument for command"
 )
+
+// runServer makes the test binary run as the server.
+const runServer = "TESTSERVER_RUN"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(runServer) != "" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
 
 func TestLists(t *testing.T) {
 	ana := `[{"uuid":"1","name":"Ana","level":2,"bypassesPlayerLimit":false}]`
@@ -51,6 +66,20 @@ func TestLists(t *testing.T) {
 			commands:   []string{"whitelist on"},
 			answers:    []string{"Whitelist is now turned on"},
 			properties: "motd=x\nwhite-list=true\n",
+		},
+		{
+			name:       "the last line has no end",
+			files:      map[string]string{"server.properties": "motd=x"},
+			commands:   []string{"whitelist on"},
+			answers:    []string{"Whitelist is now turned on"},
+			properties: "motd=x\nwhite-list=true\n",
+		},
+		{
+			name:     "one name and nothing after it",
+			files:    map[string]string{"whitelist.json": pepe, "ops.json": ana},
+			commands: []string{"whitelist add Luis now", "whitelist remove Pepe now", "op Luis 4", "deop Ana now", "pardon Ana now"},
+			answers:  []string{incorrect, incorrect, incorrect, incorrect, incorrect},
+			lists:    map[string]string{"whitelist.json": "Pepe", "ops.json": "Ana:2", "banned-players.json": "-", "usercache.json": "-"},
 		},
 		{
 			name:     "reload reads the whitelist again",
@@ -230,6 +259,35 @@ func TestListFiles(t *testing.T) {
 		slices.Sort(keys)
 		if !slices.Equal(keys, want) || entries[0]["name"] != "Ana" || entries[0]["uuid"] != uuid {
 			t.Errorf("%s: %s", file, data)
+		}
+	}
+}
+
+// silent-admin is of the console, so the whole program runs.
+func TestSilentAdmin(t *testing.T) {
+	t.Chdir(t.TempDir())
+	files := map[string]string{
+		"ops.json":            `[{"name":"Ana","level":2}]`,
+		"banned-players.json": `[{"name":"Pepe"}]`,
+		"players.txt":         "Ana\nLuis",
+	}
+	write(t, files)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0])
+	cmd.Env = append(os.Environ(), runServer+"=1", "FAKE_MODE=silent-admin")
+	cmd.Stdin = strings.NewReader("deop Ana\nban Luis\npardon Pepe\nkick Luis\nstop\n")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, answers, _ := strings.Cut(string(out), `For help, type "help"`)
+	if _, first, _ := strings.Cut(strings.TrimSpace(answers), "]: "); !strings.HasPrefix(first, "Stopping the server") {
+		t.Errorf("answers %q", answers)
+	}
+	for name, want := range files {
+		if data, err := os.ReadFile(name); err != nil || string(data) != want {
+			t.Errorf("%s: %q, %v", name, data, err)
 		}
 	}
 }

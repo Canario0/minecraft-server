@@ -85,13 +85,13 @@ func (l *lists) command(cmd, rest string) {
 	case "whitelist":
 		l.whitelistCommand(name, reason)
 	case "op":
-		l.withProfile(name, l.op)
+		l.withProfile(rest, l.op)
 	case "deop":
-		l.withProfile(name, l.deop)
+		l.withProfile(rest, l.deop)
 	case "ban":
 		l.withProfile(name, func(p profile) { l.ban(p, cmp.Or(reason, "Banned by an operator.")) })
 	case "pardon":
-		l.withProfile(name, l.pardon)
+		l.withProfile(rest, l.pardon)
 	case "kick":
 		reason = cmp.Or(reason, "Kicked by an operator")
 		kicked := matching(readPlayers(), name)
@@ -200,11 +200,15 @@ func (l *lists) enforce() {
 	}
 }
 
-// withProfile looks up the account of name, which also goes to the cache of the
-// game, and calls do with it if there is one.
+// withProfile looks up the account of name, the only argument left, which also goes
+// to the cache of the game, and calls do with it if there is one.
 func (l *lists) withProfile(name string, do func(profile)) {
 	if name == "" {
 		answer("Unknown or incomplete command, see below for error")
+		return
+	}
+	if strings.Contains(name, " ") {
+		answer("Incorrect argument for command")
 		return
 	}
 	if matching(strings.Split(setting("FAKE_UNKNOWN"), ","), name) != "" {
@@ -288,6 +292,9 @@ func save[T any](file string, list []T) {
 func setProperty(key, value string) {
 	data, _ := os.ReadFile(propsFile) // a new one, if it is not there
 	var b strings.Builder
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		data = append(data, '\n')
+	}
 	found := false
 	for line := range strings.Lines(string(data)) {
 		if k, _, ok := strings.Cut(line, "="); ok && k == key {
