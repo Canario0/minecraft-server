@@ -125,6 +125,26 @@ func (c *Client) Completion(ctx context.Context) (*complete.Data, error) {
 	return r.Data, err
 }
 
+// Players returns who can join, who administers, who is banned and who plays.
+func (c *Client) Players(ctx context.Context) (PlayerList, error) {
+	var l PlayerList
+	err := oldService(c.call(ctx, http.MethodGet, "/v1/players", nil, &l))
+	return l, err
+}
+
+// PlayersPlan is what applying changes would do.
+func (c *Client) PlayersPlan(ctx context.Context, changes []PlayerChange) (PlayersPlan, error) {
+	var p PlayersPlan
+	err := oldService(c.call(ctx, http.MethodPost, "/v1/players/plan", PlayersPlanRequest{Changes: changes}, &p))
+	return p, err
+}
+
+// ApplyPlayers goes on in the service if ctx ends. Its error says each person that failed;
+// the others are done.
+func (c *Client) ApplyPlayers(ctx context.Context, r ApplyPlayersRequest, on func(Progress)) error {
+	return knownError(oldService(c.progress(ctx, "/v1/players/apply", r, on)))
+}
+
 // KnownPlayers returns the names of the whitelist and of the players that the server
 // has seen. A service too old to say them has none.
 func (c *Client) KnownPlayers(ctx context.Context) ([]string, error) {
@@ -568,7 +588,7 @@ func knownError(err error) error {
 	if len(msgs) != 1 {
 		return err
 	}
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged, ErrPlanChanged} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged, ErrPlanChanged, ErrNeedsRestart} {
 		if First(known).Key == msgs[0].Key {
 			return known
 		}

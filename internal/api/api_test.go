@@ -65,6 +65,8 @@ type fakeBackend struct {
 	deletePlan  DeletePlan
 	updates     Updates
 	changePlan  ChangePlan
+	players     PlayerList
+	playersPlan PlayersPlan
 	mods        Mods
 	modsPlan    ModsPlan
 	modCheck    ModCheck
@@ -127,6 +129,31 @@ func (b *fakeBackend) Kill(user string, o KillOptions) (Killed, error) {
 func (b *fakeBackend) Command(_ context.Context, user, line string) ([]string, error) {
 	return b.lines, b.do("command "+line, user)
 }
+func (b *fakeBackend) Players() (PlayerList, error) {
+	b.called("players")
+	if b.act != nil {
+		return PlayerList{}, b.act("players")
+	}
+	return b.players, nil
+}
+
+func (b *fakeBackend) PlayersPlan(_ context.Context, changes []PlayerChange) (PlayersPlan, error) {
+	b.called("players plan %+v", changes)
+	if b.act != nil {
+		return PlayersPlan{}, b.act("players plan")
+	}
+	return b.playersPlan, nil
+}
+
+func (b *fakeBackend) ApplyPlayers(_ context.Context, user string, r ApplyPlayersRequest, on func(Progress)) error {
+	b.called("apply players %+v by %s", r, user)
+	if b.act != nil {
+		return b.act("apply players")
+	}
+	on(Progress{Step: i18n.Message{Key: "players.did_op", Args: []string{"Ana", "2"}}})
+	return nil
+}
+
 func (b *fakeBackend) KnownPlayers() []string {
 	if names := b.known.Load(); names != nil {
 		return *names
@@ -410,6 +437,68 @@ func TestCompletion(t *testing.T) {
 	}
 }
 
+func TestPlayersRoundTrip(t *testing.T) {
+	b := &fakeBackend{players: PlayerList{
+		Whitelist: true, Enforced: true, OpLevel: 2, OnlineKnown: true, Notice: true,
+		Players:  []Player{{Name: "Ana", Online: true, Listed: true, Level: 4}, {Name: "Pepe", Banned: true, BanReason: "grief"}},
+		Problems: []i18n.Message{{Key: "players.unreadable", Args: []string{"ops.json", "x"}}},
+	}}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if got, err := c.Players(t.Context()); err != nil || !reflect.DeepEqual(got, b.players) {
+		t.Errorf("got %+v, %v\nwant %+v", got, err, b.players)
+	}
+	b.act = func(string) error { return Fail(http.StatusConflict, "daemon.not_configured") }
+	if _, err := c.Players(t.Context()); First(err).Key != "daemon.not_configured" {
+		t.Errorf("without a server: %v", err)
+	}
+	if got := b.seen(); !slices.Equal(got, []string{"players", "players"}) {
+		t.Errorf("calls %q", got)
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	if _, err := c.Players(t.Context()); First(err).Key != "api.old_service" {
+		t.Errorf("an older service: %v", err)
+	}
+}
+
+func TestPlayerChangesRoundTrip(t *testing.T) {
+	changes := []PlayerChange{{Name: "Ana", Action: Op, Level: 2}, {Name: "Pepe", Action: Ban, Reason: "grief"}}
+	b := &fakeBackend{playersPlan: PlayersPlan{
+		Restart: true, Same: []string{"Luis"}, Warnings: []i18n.Message{{Key: "players.whitelist_off"}}, Changes: changes,
+	}}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	if got, err := c.PlayersPlan(t.Context(), changes); err != nil || !reflect.DeepEqual(got, b.playersPlan) {
+		t.Errorf("got %+v, %v\nwant %+v", got, err, b.playersPlan)
+	}
+	var steps []string
+	on := func(p Progress) { steps = append(steps, p.Step.Key) }
+	r := ApplyPlayersRequest{ID: "p-1", Changes: changes, Now: true, Restart: true}
+	if err := c.ApplyPlayers(t.Context(), r, on); err != nil || !slices.Equal(steps, []string{"players.did_op"}) {
+		t.Errorf("steps %q, %v", steps, err)
+	}
+	want := []string{fmt.Sprintf("players plan %+v", changes), fmt.Sprintf("apply players %+v by %s", r, me(t))}
+	if got := b.seen(); !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	if err := c.ApplyPlayers(t.Context(), ApplyPlayersRequest{ID: "no spaces"}, on); First(err).Key != "api.bad_request" {
+		t.Errorf("a bad id: %v", err)
+	}
+	b.act = func(string) error { return ErrNeedsRestart }
+	if err := c.ApplyPlayers(t.Context(), r, on); !errors.Is(err, ErrNeedsRestart) {
+		t.Errorf("without agreeing: %v", err)
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	_, plan := c.PlayersPlan(t.Context(), changes)
+	for _, err := range []error{plan, c.ApplyPlayers(t.Context(), r, on)} {
+		if First(err).Key != "api.old_service" {
+			t.Errorf("an older service: %v", err)
+		}
+	}
+}
+
 func TestKnownPlayers(t *testing.T) {
 	b := &fakeBackend{}
 	s := serve(t, b)
@@ -583,6 +672,7 @@ func TestRejectedRequests(t *testing.T) {
 		{"POST", "/v2/stop", "", 404, "api.not_found"},
 		{"POST", "/v1/../v1//stop", "", 404, "api.not_found"},
 		{"POST", "/v1/status", "", 405, "api.method"},
+		{"POST", "/v1/players", "", 405, "api.method"},
 		{"GET", "/v1/stop", "", 405, "api.method"},
 		{"DELETE", "/v1/setup", "", 405, "api.method"},
 		{"BREW", "/v1/command", "", 405, "api.method"},

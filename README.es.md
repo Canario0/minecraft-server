@@ -47,11 +47,12 @@ El último comando abre la creación de tu servidor. Los jugadores se conectan p
 ## Comandos del día a día
 
 ```bash
-mcsctl status                   # cómo está el servidor
-mcsctl cmd "whitelist add Ana"  # envía un comando a Minecraft
-mcsctl mods add lithium         # añade un mod, y los que necesita
-mcsctl backup create            # hace un backup ahora
-mcsctl updates apply            # actualiza los mods y el loader
+mcsctl status                     # cómo está el servidor
+mcsctl players whitelist add Ana  # deja entrar a un jugador
+mcsctl cmd "time set day"         # envía un comando a Minecraft
+mcsctl mods add lithium           # añade un mod, y los que necesita
+mcsctl backup create              # hace un backup ahora
+mcsctl updates apply              # actualiza los mods y el loader
 ```
 
 ## Por dentro
@@ -85,6 +86,7 @@ mcsctl updates apply            # actualiza los mods y el loader
 | [Instalación](docs/es/install.md) | instalar, actualizar y quitar mcsctl |
 | [Comandos](docs/es/commands.md) | crear, arrancar, parar y borrar el servidor |
 | [Interfaz](docs/es/interface.md) | pestañas, teclas y la consola |
+| [Jugadores](docs/es/players.md) | la whitelist, los administradores y los baneos |
 | [Mods y actualizaciones](docs/es/mods.md) | mods, actualizaciones y cambio de versión del juego |
 | [Backups](docs/es/backups.md) | hacerlos, guardarlos y restaurarlos |
 | [Ajustes](docs/es/settings.md) | todos los ajustes y su valor por defecto |

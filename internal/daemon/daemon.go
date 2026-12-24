@@ -35,7 +35,8 @@ import (
 
 const (
 	// grace is how long shutdown gives, once Minecraft has stopped, first to the
-	// log and then to the operation in progress and the clients.
+	// log and then to the operation in progress and the clients; and before it stops,
+	// to some changes of players.
 	grace = 5 * time.Second
 	// drain is how long the followers of the log have, after that, to get the end.
 	drain = 2 * time.Second
@@ -100,6 +101,7 @@ type testHooks struct {
 	proc         string                                                                    // replaces /proc
 	findJava     func(major int) (string, error)                                           // supervisor.FindJava
 	freeMemory   func() (uint64, bool)                                                     // memory that can still be used; that of the machine
+	rosterWait   time.Duration                                                             // replaces that of roster_apply.go
 	playersLimit time.Duration                                                             // replaces that of find
 	waiting      func()                                                                    // somebody begins to wait for the players
 	drain        time.Duration                                                             // replaces drain
@@ -112,6 +114,7 @@ type testHooks struct {
 	startTimeout time.Duration                                                             // replaces the supervisor's
 	looked       func()                                                                    // after each look of the schedule
 	idleWait     time.Duration                                                             // replaces idleWait
+	launching    func()                                                                    // before each launch of Java
 }
 
 // Run is the service. It returns when the process is told to exit, after stopping
@@ -426,6 +429,9 @@ func (d *daemon) assemble(s start) (err error) {
 // javaCommand runs before every launch, also after a crash, so it is what
 // guarantees that Minecraft never makes up its own server.properties.
 func (d *daemon) javaCommand() (string, []string, error) {
+	if d.o.launching != nil {
+		d.o.launching()
+	}
 	if err := d.checkFolders().gone; err != nil {
 		return "", nil, err
 	}
@@ -638,11 +644,17 @@ func (d *daemon) notify(state string) {
 func (d *daemon) shutdown() {
 	timeout := max(d.o.leastToSave, d.settings.current().Server.StopTimeout)
 	// The world may need longer to be saved than what the unit allows.
-	extend := uint64(timeout/time.Microsecond) + uint64((2*grace+cmp.Or(d.o.drain, drain)+margin)/time.Microsecond)
+	extend := uint64(timeout/time.Microsecond) + uint64((3*grace+cmp.Or(d.o.drain, drain)+margin)/time.Microsecond)
 	d.notify("STOPPING=1\nEXTEND_TIMEOUT_USEC=" + strconv.FormatUint(extend, 10))
 	d.log.Print("shutting down")
 	opDone := d.ops.close() // before the listener, so that accept knows why it ends
 	d.listener.Close()
+	if d.ops.current() == opPlayers { // it may have to take a level back before Minecraft stops
+		select {
+		case <-opDone:
+		case <-time.After(grace):
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

@@ -192,7 +192,9 @@ func (p *progress) begin() {
 	if !p.begun {
 		p.begun = true
 		p.newLine()
-		p.a.say(p.before)
+		if p.before != "" { // perform says each step instead
+			p.a.say(p.before)
+		}
 	}
 }
 

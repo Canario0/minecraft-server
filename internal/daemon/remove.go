@@ -110,11 +110,15 @@ func (d *daemon) deleteServer(op *operation, job backupPlan, user string, now bo
 	if err != nil {
 		return api.Progress{}, err
 	}
+	d.ops.restarting(op, ran)
 	if d.cut("stopped") {
 		return api.Progress{}, errCut
 	}
 	info, err := d.copyBackup(op, job, backup.BeforeDelete, user, emit)
 	if err != nil {
+		return d.relaunch(op, ran, err)
+	}
+	if err := d.ops.fix(op); err != nil {
 		return d.relaunch(op, ran, err)
 	}
 	stamp := d.o.now().Format("20060102-150405")

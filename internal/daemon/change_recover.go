@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"io"
 	"math"
@@ -26,7 +27,7 @@ var errChangeCut = api.Fail(http.StatusConflict, "update.cut_short")
 // finishChange finishes or undoes a change that the service did not end, after
 // finishRestore and before anything launches Java. A change to mods whose start began is
 // kept as it is. A rollback to begin runs as an operation, so that autoStart finds it busy;
-// it starts Minecraft at its end.
+// it starts Minecraft at its end, unless a stop is remembered.
 func (d *daemon) finishChange() {
 	c := d.state.Get().Change
 	d.sweepChanges()
@@ -88,9 +89,10 @@ func (d *daemon) sweepChanges() {
 func (d *daemon) undoChange(c state.Change) {
 	op, err := d.ops.begin(c.Kind, asker{user: c.User})
 	if err == nil {
-		err = d.ops.commit(op)
-		if err != nil {
+		if err = cmp.Or(d.ops.commit(op), d.ops.fix(op)); err != nil {
 			d.ops.end(op)
+		} else if !d.sup.AutoStart() { // a stop is remembered: a force during it, or an ordinary one later
+			d.ops.stayStopped(op, errStaysStopped)
 		}
 	}
 	if err != nil {

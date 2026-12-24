@@ -941,7 +941,11 @@ func (m *model) progressBody(w, h int) (string, block) {
 			rows = append(rows, m.look.dim.Render(row))
 		}
 	case r.err == nil:
-		rows = append(rows, m.look.green.Bold(true).Render("✓ "+m.p.T("cli.ready")))
+		how := "cli.ready"
+		if r.stopped {
+			how = "cli.installed"
+		}
+		rows = append(rows, m.look.green.Bold(true).Render("✓ "+m.p.T(how)))
 		then := "cli.whitelist"
 		if r.req.Open {
 			then = "cli.open"

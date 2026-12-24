@@ -304,6 +304,42 @@ func TestFailedAutomaticRetries(t *testing.T) {
 	}
 }
 
+// The copy that failed is what counts, whatever happens to the start that comes after it.
+func TestStopAfterAFailedCopy(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	c, _ := m.scheduled()
+	var service atomic.Pointer[daemon]
+	m.o.freeSpace = func(dir string) (uint64, uint64, error) {
+		if d := service.Load(); d != nil && d.sup.Snapshot().PID == 0 { // only during the copy
+			return 10, 100 << 30, nil
+		}
+		return backup.FreeSpace(dir)
+	}
+	m.writeConfig("[backups]\nstop_server = true\n")
+	m.lastAutomatic(m.o.now())
+	m.install()
+	r := m.boot()
+	r.until("running")
+	r.free()
+	service.Store(r.d)
+	m.fake("slow", "4s")
+	c.add(25 * time.Hour)
+	r.until("starting")
+	must(t, r.Stop(t.Context(), api.StopOptions{}))
+	r.free()
+	st := r.d.state.Get()
+	if st.AutomaticFailed == nil || st.AutomaticFailed.Reason[0].Key != "backup.no_space" {
+		t.Fatalf("the failure: %+v", st.AutomaticFailed)
+	}
+	if next := r.status().NextBackup; !next.Equal(st.AutomaticFailed.At.Add(time.Hour)) {
+		t.Errorf("next %v, after %v", next, st.AutomaticFailed.At)
+	}
+	if !slices.ContainsFunc(r.status().History, func(e state.Event) bool { return e.Action == "backup_failed" }) {
+		t.Error("it is not in the history")
+	}
+}
+
 func TestRetentionKeepsAutomatic(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

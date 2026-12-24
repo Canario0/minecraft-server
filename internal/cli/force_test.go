@@ -387,3 +387,30 @@ func TestStopThatTimesOutOffersForce(t *testing.T) {
 		}
 	}
 }
+
+// With Minecraft stopped, only the service knows whether an operation is going to start it.
+func TestStopForceDuringAnOperation(t *testing.T) {
+	p := place(t)
+	during := up("stopped", 0)
+	during.Operation = &api.Operation{ID: "1", Name: "update", Step: "replacing"}
+	b := &fakeBackend{outcome: api.Ended, status: func() api.Status { return during }}
+	serve(t, p, b)
+	code, out, errOut := call("stop", "--force", "--yes")
+	if code != 0 || !slices.Equal(b.calls, []string{"kill"}) || errOut != "" || out != "Forcing Minecraft to stop\nMinecraft has stopped without being forced\n" {
+		t.Errorf("%d %q %q %v", code, out, errOut, b.calls)
+	}
+	b.calls, during.Operation = nil, nil
+	if code, _, errOut := call("stop", "--force", "--yes"); code != 1 || b.calls != nil || !strings.Contains(errOut, "not running") {
+		t.Errorf("without an operation: %d %q %v", code, errOut, b.calls)
+	}
+}
+
+// A setup during which somebody forced a stop leaves a server that does not run.
+func TestSetupThatStaysStopped(t *testing.T) {
+	b := &fakeBackend{steps: []api.Progress{{Step: msg("loader.step.game")}, {Warning: msg("daemon.stays_forced")}}}
+	serve(t, place(t), b)
+	code, out, errOut := call("setup", "--accept-eula")
+	if code != 0 || strings.Contains(out, "is ready") || !strings.Contains(out, "The server is installed\n") || !strings.Contains(errOut, "stays stopped") {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+}

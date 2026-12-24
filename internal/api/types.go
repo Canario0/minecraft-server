@@ -178,6 +178,74 @@ type Players struct {
 	Names  []string `json:"names"` // all of them, or nil if only the count is known
 }
 
+// Player is somebody in one of Minecraft's lists, or who plays.
+type Player struct {
+	Name      string `json:"name"`
+	Online    bool   `json:"online,omitempty"`
+	Listed    bool   `json:"listed,omitempty"` // in the whitelist, on or off
+	Level     int    `json:"level,omitempty"`  // 0 is not an administrator
+	Banned    bool   `json:"banned,omitempty"`
+	BanReason string `json:"ban_reason,omitempty"`
+}
+
+// PlayerList is who can join, who administers, who is banned and who plays.
+type PlayerList struct {
+	Whitelist   bool           `json:"whitelist"`
+	Enforced    bool           `json:"enforced"`
+	OpLevel     int            `json:"op_level"`     // what /op gives
+	OnlineKnown bool           `json:"online_known"` // whether who is online could be known
+	Notice      bool           `json:"notice"`       // mods or plugins may change the levels
+	Players     []Player       `json:"players"`
+	Problems    []i18n.Message `json:"problems,omitempty"` // files that cannot be read
+}
+
+// The actions of a PlayerChange.
+const (
+	WhitelistAdd    = "whitelist_add"
+	WhitelistRemove = "whitelist_remove"
+	Op              = "op"
+	Deop            = "deop"
+	Kick            = "kick"
+	Ban             = "ban"
+	Pardon          = "pardon"
+)
+
+// PlayerChange is something to do with a player.
+type PlayerChange struct {
+	Name   string `json:"name"`
+	Action string `json:"action"`
+	Level  int    `json:"level,omitempty"`  // of Op; 0 is what /op gives
+	Reason string `json:"reason,omitempty"` // of Kick and Ban
+}
+
+// PlayersPlanRequest asks what applying Changes would do.
+type PlayersPlanRequest struct {
+	Changes []PlayerChange `json:"changes"`
+}
+
+// PlayersPlan is what applying some changes of players would do.
+type PlayersPlan struct {
+	Restart  bool           `json:"restart"`        // a level needs it
+	Same     []string       `json:"same,omitempty"` // who already is so
+	Warnings []i18n.Message `json:"warnings,omitempty"`
+	Changes  []PlayerChange `json:"changes"` // those left to do, with the names as Minecraft writes them
+}
+
+// ApplyPlayersRequest does Changes, in their order.
+type ApplyPlayersRequest struct {
+	ID      string         `json:"id,omitempty"` // of the operation, as StopOptions.ID
+	Changes []PlayerChange `json:"changes"`
+	Now     bool           `json:"now,omitempty"`     // as StopOptions.Now
+	Restart bool           `json:"restart,omitempty"` // agreed to, if it needs one
+}
+
+// ErrNeedsRestart is when a level can only be given with a restart, and nobody agreed to it.
+var ErrNeedsRestart error = Fail(http.StatusConflict, "players.needs_restart")
+
+// ErrStartFirst is when Minecraft is stopped and the account of a player is not known: only
+// Minecraft looks for one.
+var ErrStartFirst error = Fail(http.StatusConflict, "players.start_first")
+
 // What a setup finds in the folder of the server: nothing, so it can create a
 // server there; a server of mcsctl without its settings, which it can keep
 // (see SetupRequest.Recover); what a setup that was interrupted left, which a new

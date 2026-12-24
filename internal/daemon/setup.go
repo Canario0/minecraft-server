@@ -303,7 +303,8 @@ func (d *daemon) checkNew() error {
 
 // recoverServer keeps the server that is there, which has no settings, and writes them.
 func (d *daemon) recoverServer(user string, r api.SetupRequest, on func(api.Progress)) error {
-	return d.operate(opSetup, asker{user: user}, func(*operation) error {
+	return d.operate(opSetup, asker{user: user}, func(op *operation) error {
+		d.ops.restarting(op, false)
 		if err := d.unfinishedDeletion(); err != nil {
 			return err
 		}
@@ -441,6 +442,9 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	if r.Admin != "" {
 		by = user
 	}
+	if err := d.ops.fix(op); err != nil {
+		return err
+	}
 	// Before there is a server, so that a kill or a cut cannot leave one without them:
 	// if the service ends before it writes them, it writes them when it begins again.
 	if err := d.savePendingAdmin(r.Admin, by); err != nil {
@@ -481,6 +485,13 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	step("setup.step.memory", d.memory())
 	step("setup.step.start")
 	if err := d.launch(op, true, func(m i18n.Message) bool { warn(emit, m); return false }); err != nil {
+		if leftStopped(err) { // the server is installed, and the administrator waits for its first start
+			if placed > 0 {
+				warn(emit, i18n.Message{Key: "mods.unchecked"})
+			}
+			warn(emit, api.First(err))
+			return nil
+		}
 		if placed > 0 {
 			return d.failFirstStart(op, err)
 		}

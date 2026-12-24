@@ -13,6 +13,7 @@
 | `mcsctl cmd "COMANDO"` | envía un comando y enseña lo que Minecraft dice justo después |
 | `mcsctl logs` | [enseña el log](#logs) |
 | `mcsctl config` | enseña y cambia los [ajustes](settings.md) |
+| `mcsctl players` | enseña y cambia los [jugadores](players.md): whitelist, administradores y baneos |
 | `mcsctl mods` | enseña y cambia los [mods](mods.md) |
 | `mcsctl updates`, `upgrade` | [actualizaciones](mods.md#actualizaciones) y [versión del juego](mods.md#cambiar-la-versión-del-juego) |
 | `mcsctl backup` | hace y restaura [backups](backups.md) |
@@ -59,6 +60,11 @@ Después de un `stop`, Minecraft sigue parado hasta que alguien lo arranque o la
 > `mcsctl stop --force` cierra Minecraft al momento **sin guardar el mundo**: se pierde lo ocurrido
 > desde la última vez que se guardó. Prueba antes un `stop` normal. Pregunta antes de hacerlo, salvo
 > con `--yes`.
+
+También funciona durante otra operación, y Minecraft se queda parado. Si la operación aún no ha empezado a
+cambiar archivos, se cancela y no cambia nada. Si ya ha empezado, un cambio de mods se queda con los nuevos,
+sin comprobar que Minecraft arranque con ellos; una actualización o un cambio de versión devuelve su backup;
+una restauración termina.
 
 Al final, una parada forzada dice si se ha forzado Minecraft, si ya había parado o si aún no se sabe;
 en ese caso, mira `mcsctl status`.

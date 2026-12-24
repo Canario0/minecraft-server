@@ -110,6 +110,8 @@ func (d *daemon) undoMods(op *operation, c state.Change, why i18n.Message, err e
 		switch {
 		case op.ctx.Err() != nil:
 			return api.Progress{}, err
+		case leftStopped(err):
+			msgs = append(msgs, api.First(err))
 		case api.First(err).Key == "supervisor.slow_start": // it goes on by itself
 			msgs = append(msgs, api.Messages(err)...)
 		case err != nil:
@@ -122,7 +124,7 @@ func (d *daemon) undoMods(op *operation, c state.Change, why i18n.Message, err e
 // leaveDown leaves Minecraft stopped after changes to mods that were undone, for the reason
 // why, and returns what to say of it.
 func (d *daemon) leaveDown(op *operation, why ...i18n.Message) []i18n.Message {
-	err := d.endRun(op.ctx, d.sup.Snapshot().Started)
+	err := d.endRun(op, d.sup.Snapshot().Started)
 	if err == nil {
 		err = d.sup.Stop(op.ctx)
 	}

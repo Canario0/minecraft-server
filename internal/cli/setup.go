@@ -43,7 +43,9 @@ func (a *app) setup() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			stopped := false
 			err = c.Setup(cmd.Context(), r, func(p api.Progress) {
+				stopped = stopped || p.Warning.Key == "daemon.stays_forced"
 				if p.Warning.Key != "" {
 					fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.warning", a.text.M(p.Warning))))
 				}
@@ -57,7 +59,11 @@ func (a *app) setup() *cobra.Command {
 			case r.Recover:
 				return nil
 			}
-			a.say("cli.ready")
+			if stopped {
+				a.say("cli.installed")
+			} else {
+				a.say("cli.ready")
+			}
 			if r.Open {
 				a.say("cli.open")
 			} else {

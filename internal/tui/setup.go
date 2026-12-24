@@ -1193,6 +1193,7 @@ type setupRun struct {
 	news    chan setupMsg
 	lines   []setupLine
 	ended   bool
+	stopped bool // somebody forced a stop, so Minecraft is not started
 	err     error
 }
 
@@ -1227,6 +1228,7 @@ func (m *model) gotSetup(msg setupMsg) tea.Cmd {
 	switch {
 	case msg.p != nil && msg.p.Warning.Key != "":
 		r.lines = append(r.lines, setupLine{plain(m.p.M(msg.p.Warning)), true})
+		r.stopped = r.stopped || msg.p.Warning.Key == "daemon.stays_forced"
 	case msg.p != nil && msg.p.Step.Key != "":
 		r.lines = append(r.lines, setupLine{text: plain(m.p.M(msg.p.Step))})
 	case msg.end:

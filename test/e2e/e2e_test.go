@@ -331,6 +331,8 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 		step("the values of the commands are the game's", func(t *testing.T) { m.gameValues(t, game) })
 	}
 
+	step("players", m.players)
+
 	step("systemctl stop saves the world", func(t *testing.T) {
 		m.must(t, `runuser -u ana -- mcsctl cmd "time set 15000"`)
 		before := m.must(t, "stat -c %Y.%y "+server+"/world/level.dat")

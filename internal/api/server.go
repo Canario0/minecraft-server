@@ -59,6 +59,17 @@ type Backend interface {
 	// Completion returns what completes the commands of the installed game, or nil
 	// while there is none.
 	Completion() *complete.Data
+	// Players returns the people in Minecraft's lists and those who play: these first, then
+	// administrators and listed, then banned, and last, with the whitelist off, some that
+	// the server has seen.
+	Players() (PlayerList, error)
+	// PlayersPlan says what applying changes would do, and changes nothing.
+	PlayersPlan(ctx context.Context, changes []PlayerChange) (PlayersPlan, error)
+	// ApplyPlayers calls on from its own goroutine only and goes on if ctx ends. It fails with
+	// ErrNeedsRestart, and nothing done, if a level needs a restart that r does not agree to.
+	// Otherwise who fails does not prevent the others, and the error says each of them. With
+	// Minecraft stopped it changes the files, and an unknown account is ErrStartFirst.
+	ApplyPlayers(ctx context.Context, user string, r ApplyPlayersRequest, on func(Progress)) error
 	// KnownPlayers returns the names of the whitelist and of the players that the
 	// server has seen, which a command line can complete.
 	KnownPlayers() []string
@@ -238,6 +249,9 @@ var routes = map[string]route{
 	"/v1/kill":          {"POST": (*handler).kill},
 	"/v1/command":       {"POST": (*handler).command},
 	"/v1/completion":    {"GET": (*handler).completion},
+	"/v1/players":       {"GET": (*handler).players},
+	"/v1/players/plan":  {"POST": (*handler).playersPlan},
+	"/v1/players/apply": {"POST": (*handler).applyPlayers},
 	"/v1/players/known": {"GET": (*handler).knownPlayers},
 	"/v1/setup":         {"POST": (*handler).setup},
 
@@ -492,6 +506,31 @@ func (h *handler) completion(w *response, r *request) error {
 	}
 	writeJSON(w, http.StatusOK, Completion{Data: data})
 	return nil
+}
+
+func (h *handler) players(w *response, r *request) error {
+	list, err := h.b.Players()
+	return jsonOf(w, list, err)
+}
+
+func (h *handler) playersPlan(w *response, r *request) error {
+	req, err := decoded[PlayersPlanRequest](r)
+	if err != nil {
+		return err
+	}
+	p, err := h.b.PlayersPlan(r.Context(), req.Changes)
+	return jsonOf(w, p, err)
+}
+
+func (h *handler) applyPlayers(w *response, r *request) error {
+	req, err := decoded[ApplyPlayersRequest](r)
+	if err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.ApplyPlayers(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) knownPlayers(w *response, r *request) error {

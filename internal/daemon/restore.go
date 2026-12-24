@@ -345,7 +345,16 @@ func (d *daemon) restore(op *operation, job restoreJob, user string, now bool, e
 		return api.Progress{}, errCut
 	}
 	job.ran = running
-	return d.putBack(op, job, state.Restore{Backup: id, Before: before.ID, Unsaved: job.server && !job.first, User: user, At: d.o.now()}, emit)
+	done, err := d.putBack(op, job, state.Restore{Backup: id, Before: before.ID, Unsaved: job.server && !job.first, User: user, At: d.o.now()}, emit)
+	if leftStopped(err) { // it is in place all the same
+		warn(emit, api.First(err))
+		return restoreDone(id), nil
+	}
+	return done, err
+}
+
+func restoreDone(id string) api.Progress {
+	return api.Progress{Step: i18n.Message{Key: "daemon.restore.done", Args: []string{id}}}
 }
 
 // putBack extracts the backup of job and puts it in place of the server, which must be
@@ -391,6 +400,9 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 		r.Names, r.Aside, err = d.toSwap(d.extracted(id))
 	}
 	if err == nil {
+		err = d.ops.fix(op)
+	}
+	if err == nil {
 		err = d.saveRestore(&r)
 	}
 	if err != nil {
@@ -426,7 +438,7 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 		return api.Progress{}, errCut
 	}
 	d.restored()
-	return api.Progress{Step: i18n.Message{Key: "daemon.restore.done", Args: []string{id}}}, nil
+	return restoreDone(id), nil
 }
 
 // stopFor warns the players and stops Minecraft for op, if it runs; else op only commits.
@@ -443,12 +455,21 @@ func (d *daemon) stopFor(op *operation, now bool, key string, emit func(api.Prog
 	return true, d.halt(op.ctx)
 }
 
-// relaunch starts Minecraft again after op failed with err, if it ran before.
+// relaunch starts Minecraft again after op failed with err, if it ran before and op does not
+// leave it stopped.
 func (d *daemon) relaunch(op *operation, ran bool, err error) (api.Progress, error) {
-	if ran {
-		if err := d.launch(op, true, failed); err != nil {
+	if ran && op.ctx.Err() == nil {
+		if err := d.launch(op, true, failed); err != nil && !leftStopped(err) {
 			d.log.Printf("cannot start Minecraft again after a %s failed: %s", op.name, english(err))
 		}
+	}
+	if stays := d.ops.staysStopped(op); ran && stays != nil {
+		e := api.Error{Code: http.StatusConflict}
+		if known, ok := errors.AsType[*api.Error](err); ok {
+			e = *known
+		}
+		e.Msgs = append(slices.Clone(api.Messages(err)), api.First(stays))
+		err = &e
 	}
 	return api.Progress{}, err
 }

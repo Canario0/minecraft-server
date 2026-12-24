@@ -119,7 +119,7 @@ func (a *app) updatesApply() *cobra.Command {
 				r.Plan, err = a.planUpdate(ctx, c, yes)
 				return err
 			}
-			return a.untilAgreed(!yes, func() error {
+			return a.untilAgreed(!yes, api.ErrPlanChanged, func() error {
 				r.ID = api.NewID()
 				_, err := a.perform(ctx, r.ID, "", ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 					return c.ApplyUpdates(ctx, r, on)
@@ -133,12 +133,12 @@ func (a *app) updatesApply() *cobra.Command {
 	return cmd
 }
 
-// untilAgreed is do, which shows a plan and asks, again while what it would do is not what
-// it showed any more. Without somebody to ask, that is an error.
-func (a *app) untilAgreed(asks bool, do func() error) error {
+// untilAgreed is do, which shows a plan and asks, again while it fails with changed: what it
+// would do is not what it showed any more. Without somebody to ask, that is an error.
+func (a *app) untilAgreed(asks bool, changed error, do func() error) error {
 	for {
 		err := do()
-		if !asks || !errors.Is(err, api.ErrPlanChanged) {
+		if !asks || !errors.Is(err, changed) {
 			return err
 		}
 		a.line("! " + a.text.M(api.First(err)))
@@ -197,7 +197,7 @@ func (a *app) upgrade() *cobra.Command {
 				r.Confirm, err = a.upgradeAgreed(plan, confirm)
 				return err
 			}
-			return a.untilAgreed(confirm == "", func() error {
+			return a.untilAgreed(confirm == "", api.ErrPlanChanged, func() error {
 				r.ID = api.NewID()
 				_, err := a.perform(ctx, r.ID, "", ask, func(ctx context.Context, c *api.Client, on func(api.Progress)) error {
 					return c.Upgrade(ctx, r, on)

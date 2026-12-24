@@ -235,13 +235,36 @@ func (d *daemon) startAgain(op *operation, err error) error {
 // The answer says whether Java ended because of it, or by itself just before, or had crashed
 // by itself, or whether that is not known because it has not been seen to end yet.
 func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
+	during := d.ops.restarter()
+	killed, err := d.killRun(user, o, during)
+	if !errors.Is(err, supervisor.ErrNotRunning) || o.Restart != "" {
+		return killed, err
+	}
+	// Java had ended before the force, which stops it like always.
+	switch found, goesOn := d.ops.force(user); {
+	case !found:
+		return d.killRun(user, o, during) // an operation may have launched it and ended meanwhile
+	case goesOn: // saved now: the next service may have to finish the operation
+		err = d.sup.StopThen(d.ops.base, func() { d.record(user, opStop, "") })
+	default:
+		err = d.endRestart(user)
+	}
+	if err != nil {
+		return api.Killed{}, err
+	}
+	return api.Killed{Outcome: api.Ended}, nil
+}
+
+// killRun is Kill for a Minecraft that there is. Who saw none means the one that during
+// launched, which is the operation that there was when the force came, or nil.
+func (d *daemon) killRun(user string, o api.KillOptions, during *operation) (api.Killed, error) {
 	var killed api.Killed
 	_, err := d.sup.KillIf(func(snap supervisor.Snapshot) (again bool, err error) {
-		if !snap.Started.Equal(o.Started) {
+		if !snap.Started.Equal(o.Started) && !(o.Started.IsZero() && o.Restart == "" && d.ops.isRunOf(during, snap.Started)) {
 			return false, api.Fail(http.StatusConflict, "daemon.other_run")
 		}
 		if o.Restart == "" {
-			d.ops.replaceRestart(user) // before Minecraft ends, or it would start it again
+			d.ops.force(user) // before Minecraft ends, or it would start it again
 			return false, nil
 		}
 		if !d.ops.restartWaits(o.Restart) {
@@ -249,13 +272,6 @@ func (d *daemon) Kill(user string, o api.KillOptions) (api.Killed, error) {
 		}
 		return true, nil
 	}, func(k supervisor.Killing) { killed = d.noteKill(user, k) })
-	if errors.Is(err, supervisor.ErrNotRunning) && o.Restart == "" && d.ops.current() == opRestart {
-		// Java had ended before the force, which stops it like always.
-		if err := d.endRestart(user); err != nil {
-			return api.Killed{}, err
-		}
-		return api.Killed{Outcome: api.Ended}, nil
-	}
 	if err != nil {
 		return api.Killed{}, err
 	}
@@ -311,10 +327,40 @@ func (d *daemon) launch(op *operation, patient bool, onReason func(i18n.Message)
 	return d.ready(op, patient, onReason)
 }
 
+// Why an operation that was changing files did not start Minecraft.
+var (
+	errStaysForced  error = api.Fail(http.StatusConflict, "daemon.stays_forced")
+	errStaysStopped error = api.Fail(http.StatusConflict, "daemon.stays_stopped") // it was already
+)
+
+// leftStopped reports whether err is one of those, which are no failure.
+func leftStopped(err error) bool {
+	return errors.Is(err, errStaysForced) || errors.Is(err, errStaysStopped)
+}
+
 // ignite launches Java for op. A change calls it alone: no stop takes over from a change.
 func (d *daemon) ignite(op *operation) error {
 	d.ops.starting(op)
-	return d.sup.Start(op.ctx)
+	if err := d.ops.staysStopped(op); err != nil {
+		return err
+	}
+	if err := d.sup.Start(op.ctx); err != nil {
+		if stays := d.ops.staysStopped(op); stays != nil { // the force cancelled the start
+			d.endForced(op)
+			return stays
+		}
+		return err
+	}
+	d.ops.launched(op, d.sup.Snapshot().Started)
+	return nil
+}
+
+// endForced ends the Minecraft that op launched while somebody forced a stop, and waits.
+func (d *daemon) endForced(op *operation) {
+	d.sup.KillIf(func(supervisor.Snapshot) (bool, error) { return false, nil }, nil)
+	if err := d.sup.Stop(op.ctx); err != nil {
+		d.log.Printf("cannot leave Minecraft stopped: %s", english(err))
+	}
 }
 
 // ready is the wait of launch, once Java is launched.
@@ -322,9 +368,13 @@ func (d *daemon) ready(op *operation, patient bool, onReason func(i18n.Message) 
 	last := ""
 	for {
 		snap := d.sup.Snapshot()
+		stays := d.ops.staysStopped(op) // after the look, which may be of what the force did
 		switch {
 		case snap.Phase == supervisor.Running:
 			return nil
+		case stays != nil:
+			d.endForced(op)
+			return stays
 		case snap.Phase == supervisor.Failed,
 			snap.Phase == supervisor.Stopped && snap.Reason.Key != "",
 			!patient && snap.Reason.Key == "supervisor.slow_start":

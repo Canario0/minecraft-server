@@ -414,6 +414,7 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 		return busyOnly(err)
 	}
 	defer d.ops.end(op)
+	d.ops.restarting(op, d.settings.current().Backups.StopServer) // before looking at Minecraft, so that no force is missed
 	if !d.runs() {
 		return nil
 	}
@@ -421,13 +422,14 @@ func (d *daemon) automaticBackup(ctx context.Context) error {
 	if err != nil && ctx.Err() != nil {
 		return err // the service ends: it is still due when it starts again
 	}
-	err = cause(op, err)
 	now := d.o.now().UTC() // the wall clock, never the monotonic one
 	retry := now.Add(min(retryFailed, d.settings.current().Backups.Every))
 	if msgs := api.Messages(err); len(msgs) > 0 && msgs[0].Key == "backup.not_steady" {
 		return nil // nothing was made: it stays due
 	}
-	if c, ok := errors.AsType[cancellation](err); ok && c.key == keyCancelled { // somebody did not want it now
+	if c, ok := errors.AsType[cancellation](err); ok && c.key == keyReplaced {
+		return nil // as when Minecraft is stopped: it stays due
+	} else if ok && c.key == keyCancelled { // somebody did not want it now
 		if saved := d.state.Update(func(s *state.State) { s.AutomaticWait = retry }); saved != nil {
 			d.log.Printf("cannot save the wait for the automatic backup: %v", saved)
 			d.backupWait.Store(&retry)
@@ -462,14 +464,19 @@ func (d *daemon) runs() bool {
 }
 
 // automatic warns and backs up as Backup does, or, with stop_server, stops Minecraft for
-// the backup and always starts it again.
+// the backup and always starts it again. Its error is of the copy, or why op was cancelled
+// before it, whatever happens to that start.
 func (d *daemon) automatic(op *operation) (backup.Info, error) {
 	quiet := func(api.Progress) {}
 	if !d.settings.current().Backups.StopServer {
-		return d.backUp(op, backup.Automatic, "", "", false, quiet)
+		info, err := d.backUp(op, backup.Automatic, "", "", false, quiet)
+		if err != nil {
+			err = cause(op, err)
+		}
+		return info, err
 	}
 	if _, err := d.planBackup(op.ctx); err != nil { // before anybody is warned
-		return backup.Info{}, err
+		return backup.Info{}, cause(op, err)
 	}
 	var wait time.Duration
 	reminders := []time.Duration{0}
@@ -477,17 +484,22 @@ func (d *daemon) automatic(op *operation) (backup.Info, error) {
 		wait, reminders = w[0], append(slices.Clone(w[1:]), 0)
 	}
 	if err := d.warnFor(op, wait, reminders, false, "game.backup_stop"); err != nil {
-		return backup.Info{}, err
+		return backup.Info{}, cause(op, err)
 	}
 	d.ops.progress(op, api.StepStopping, 0, 0)
 	if err := d.halt(op.ctx); err != nil {
-		return backup.Info{}, err
+		return backup.Info{}, cause(op, err)
+	}
+	if err := d.ops.fix(op); err != nil {
+		return backup.Info{}, cause(op, err)
 	}
 	info, err := d.makeBackup(op, backup.Automatic, quiet)
 	if err == nil {
 		d.madeBackup(op, "", info.ID)
+	} else {
+		err = cause(op, err)
 	}
-	if err := d.launch(op, true, failed); err != nil {
+	if err := d.launch(op, true, failed); err != nil && !leftStopped(err) {
 		d.log.Printf("cannot start Minecraft again after an automatic backup: %s", english(err))
 	}
 	return info, err

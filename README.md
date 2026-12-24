@@ -47,11 +47,12 @@ your firewall. [More about installing](docs/install.md).
 ## Everyday commands
 
 ```bash
-mcsctl status                   # how the server is
-mcsctl cmd "whitelist add Ana"  # send a command to Minecraft
-mcsctl mods add lithium         # add a mod, and those it needs
-mcsctl backup create            # back up now
-mcsctl updates apply            # update the mods and the loader
+mcsctl status                     # how the server is
+mcsctl players whitelist add Ana  # let a player in
+mcsctl cmd "time set day"         # send a command to Minecraft
+mcsctl mods add lithium           # add a mod, and those it needs
+mcsctl backup create              # back up now
+mcsctl updates apply              # update the mods and the loader
 ```
 
 ## A look inside
@@ -85,6 +86,7 @@ mcsctl updates apply            # update the mods and the loader
 | [Install](docs/install.md) | install, update and remove mcsctl |
 | [Commands](docs/commands.md) | set up, start, stop and delete the server |
 | [Interface](docs/interface.md) | tabs, keys and the console |
+| [Players](docs/players.md) | the whitelist, administrators and bans |
 | [Mods and updates](docs/mods.md) | mods, updates and changing the game version |
 | [Backups](docs/backups.md) | make, keep and restore them |
 | [Settings](docs/settings.md) | every setting and its default |
