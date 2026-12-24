@@ -58,6 +58,18 @@ func (m *machine) players(t *testing.T) {
 	do("op Dee")
 	m.mustMcsctl(t, `cmd "whitelist off"`)
 
+	// Turned on with mcsctl, the whitelist takes in the administrators at the next start,
+	// which is the one for a level: Eve is not in it.
+	m.mustMcsctl(t, `cmd "op Eve"`)
+	want["eve"] = standing{level: level}
+	m.wantPlayers(t, want)
+	eve := func() string {
+		t.Helper()
+		return m.must(t, `jq -ce '.[] | select(.name | ascii_downcase == "eve")' `+server+`/ops.json`)
+	}
+	op := eve()
+	m.mustMcsctl(t, "config set white-list true")
+
 	// Another level needs a restart, which is not done without being agreed to.
 	java, logs := m.javaPID(t), m.rolledLogs(t)
 	if out, code := m.mcsctl(t, "players op Bob --level 1"); code == 0 {
@@ -67,9 +79,14 @@ func (m *machine) players(t *testing.T) {
 	if got := m.javaPID(t); got != java {
 		t.Fatalf("Java was %d and is %d", java, got)
 	}
-	want["bob"] = standing{listed: true, level: 1}
+	want["bob"], want["eve"] = standing{listed: true, level: 1}, standing{listed: true, level: level}
 	do("op Bob --level 1 --yes --now")
 	m.waitRunning(t)
+	if got := eve(); got != op {
+		t.Errorf("the administrator was %s and is %s", op, got)
+	}
+	m.must(t, "grep -x white-list=true "+server+"/server.properties")
+	m.mustMcsctl(t, `cmd "whitelist off"`)
 	if got := m.rolledLogs(t); m.javaPID(t) == java || got != logs+1 {
 		t.Errorf("Minecraft started %d times, not once", got-logs)
 	}
@@ -138,15 +155,17 @@ func (m *machine) players(t *testing.T) {
 	m.wantPlayers(t, want)
 	want["cal"] = standing{listed: true}
 	do("deop Cal")
+	// It was turned on with the whitelist, and the game's command leaves it.
+	m.must(t, "runuser -u minecraft -- sed -i 's/^enforce-whitelist=.*/enforce-whitelist=false/' "+server+"/server.properties")
 	m.mustMcsctl(t, "start")
 	m.waitRunning(t)
 	want["dee"] = standing{listed: true}
 	do("deop Dee") // written from what the game holds, with what was changed while it was stopped
 
-	want["bob"] = standing{listed: true}
-	do("deop Bob")
+	want["bob"], want["eve"] = standing{listed: true}, standing{listed: true}
+	do("deop Bob,Eve")
 	clear(want)
-	do("whitelist remove Bob,Cal,Dee")
+	do("whitelist remove Bob,Cal,Dee,Eve")
 }
 
 // wantPlayers checks that Minecraft's files say want of the players, and mcsctl the same.
