@@ -8,12 +8,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/roster"
+	"github.com/Canario0/minecraft-server/internal/state"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 	"github.com/Canario0/minecraft-server/internal/testutil"
 )
@@ -249,11 +252,156 @@ func TestLevelTakenBackByALaterChange(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	_, err := r.changePlayers(opTo("Luis", 1), api.PlayerChange{Name: "Luis", Action: api.Deop}, opTo("Ana", 1), api.PlayerChange{Name: "Ana", Action: api.Deop})
-	wantFailed(t, err, "Luis", "Ana")
+	must(t, err)
 	if slices.Contains(r.commanded(), "op Ana") {
 		t.Error("she was an administrator for a moment")
 	}
 	m.wantLevels()
+}
+
+// duringBan applies changes, one of which is to ban Pepe, and does meanwhile while Minecraft
+// has not done it yet. Nobody is warned.
+func duringBan(t *testing.T, meanwhile func(*machine, *running), changes ...api.PlayerChange) (*machine, *running, applied) {
+	t.Helper()
+	m := newMachine(t)
+	m.o.rosterWait, m.o.maxReply = 2*time.Second, 50*time.Millisecond
+	m.install()
+	m.whitelistOff()
+	m.writeList(roster.OpsFile, `[{"uuid":"2","name":"Luis","level":4}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"a","name":"A_1"},{"uuid":"b","name":"B_2"},{"uuid":"c","name":"C_3"},{"uuid":"d","name":"D_4"},{"uuid":"e","name":"E_5"}]`)
+	r := m.boot()
+	r.until("running")
+	release := r.holdMinecraft(m)
+	done := r.withRestart(changes...)
+	eventually(t, "the ban", func() bool { return slices.Contains(r.commanded(), "ban Pepe") })
+	meanwhile(m, r)
+	release()
+	return m, r, <-done
+}
+
+var banPepe = api.PlayerChange{Name: "Pepe", Action: api.Ban}
+
+func TestNoLevelForWhoLostItBeforeTheCountdown(t *testing.T) {
+	t.Parallel()
+	deop := func(_ *machine, r *running) { must(t, r.d.sup.Send("deop Luis")) }
+	for _, changes := range [][]api.PlayerChange{{opTo("Luis", 1), banPepe}, {banPepe, opTo("Luis", 1)}} {
+		m, _, got := duringBan(t, deop, changes...)
+		if got.err == nil {
+			t.Errorf("%+v: said %q", changes, did(got.ps))
+		} else if why := wantFailed(t, got.err, "Luis"); why[0].Key != "players.no_longer_op" {
+			t.Errorf("why %+v", why)
+		}
+		m.wantLevels()
+		if m.stops() != 0 {
+			t.Error("a restart for no level")
+		}
+	}
+	m, _, got := duringBan(t, func(*machine, *running) {}, banPepe, api.PlayerChange{Name: "Luis", Action: api.Deop}, opTo("Luis", 1))
+	must(t, got.err) // the request itself took it away
+	m.wantLevels("Luis=1")
+}
+
+func TestFailedLevelsInTheirOrder(t *testing.T) {
+	t.Parallel()
+	_, _, got := duringBan(t, func(m *machine, _ *running) { m.writeList(roster.OpsFile, `[{"name":`) },
+		opTo("C_3", 1), opTo("A_1", 1), opTo("E_5", 1), opTo("B_2", 1), opTo("D_4", 1), banPepe)
+	wantFailed(t, got.err, "C_3", "A_1", "E_5", "B_2", "D_4")
+}
+
+// wantForced checks that a force replaced the operation, and that Minecraft stays stopped.
+func (r *running) wantForced(m *machine, done <-chan applied) {
+	r.t.Helper()
+	wantKey(r.t, (<-done).err, keyReplaced)
+	r.free()
+	if st := r.status(); st.Phase != "stopped" || !m.state().Get().StoppedOnPurpose {
+		r.t.Errorf("it does not stay stopped: %+v", st)
+	}
+}
+
+func (r *running) force() {
+	r.t.Helper()
+	must(r.t, r.Kill(r.t.Context(), api.KillOptions{Started: r.status().Started}))
+}
+
+func TestForceKeepsMinecraftStopped(t *testing.T) {
+	t.Parallel()
+	setUp := func(t *testing.T, more ...func(*machine)) (*machine, *running) {
+		t.Parallel()
+		m := newMachine(t)
+		m.o.rosterWait = time.Second
+		newGame(t, m, "Eva")
+		m.writeConfig("[server]\nwarn_players = \"" + forEver + "\"\n")
+		m.whitelistOff()
+		m.writeList(roster.OpsFile, `[{"uuid":"2","name":"Luis","level":4}]`)
+		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana"}]`)
+		for _, f := range more {
+			f(m)
+		}
+		r := m.boot()
+		r.until("running")
+		r.free()
+		return m, r
+	}
+	t.Run("in the console phase", func(t *testing.T) {
+		m, r := setUp(t)
+		r.holdMinecraft(m)
+		done := r.withRestart(opTo("Luis", 1), banPepe)
+		eventually(t, "the ban", func() bool { return slices.Contains(r.commanded(), "ban Pepe") })
+		r.force()
+		r.wantForced(m, done)
+		m.wantLevels("Luis=4")
+	})
+	t.Run("in the countdown", func(t *testing.T) {
+		m, r := setUp(t)
+		done := r.withRestart(opTo("Luis", 1))
+		warning(t, r)
+		r.force()
+		r.wantForced(m, done)
+		m.wantLevels("Luis=4")
+	})
+	t.Run("during the stop", func(t *testing.T) {
+		m, r := setUp(t, func(m *machine) { m.game.have(); m.fake("slow-stop", "0s") })
+		must(t, os.WriteFile(filepath.Join(m.p.ServerDir, "hold.world"), nil, 0o644))
+		done := r.withRestart(opTo("Luis", 1))
+		r.until("stopping")
+		r.force()
+		r.wantForced(m, done)
+		m.wantLevels("Luis=4")
+	})
+	t.Run("after Java ended", func(t *testing.T) {
+		writing, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		m, r := setUp(t, func(m *machine) {
+			m.game.have()
+			m.o.writeState = func(path string, data []byte, mode os.FileMode) error {
+				if strings.Contains(string(data), "op Luis 1") { // that level is in its file
+					once.Do(func() { close(writing); <-release })
+				}
+				return fsutil.WriteAtomic(path, data, mode)
+			}
+		})
+		started := r.status().Started
+		done := r.withRestart(opTo("Luis", 1), opTo("Ana", 1))
+		select {
+		case <-writing:
+		case <-time.After(patience):
+			testutil.Stuck(t, "the first level")
+		}
+		forced := make(chan error, 1)
+		go func() { forced <- r.Kill(t.Context(), api.KillOptions{Started: started}) }()
+		select {
+		case err := <-forced: // refused
+			close(release)
+			t.Errorf("force: %v", err)
+			<-done
+			return
+		case <-time.After(300 * time.Millisecond): // it waits for the operation
+		}
+		close(release)
+		must(t, <-forced)
+		r.wantForced(m, done)
+		m.wantLevels("Luis=1")
+	})
 }
 
 func TestServiceStopsBeforeTheLevels(t *testing.T) {
@@ -359,6 +507,39 @@ func TestStoppedChangeThatCannotBeWritten(t *testing.T) {
 		t.Errorf("why %+v", why)
 	}
 	m.wantLevels()
+}
+
+func TestStoppedChangesWaitForWhatIsUnfinished(t *testing.T) {
+	t.Parallel()
+	for key, unfinished := range map[string]func(*state.State){
+		"backup.restore_unfinished": func(s *state.State) { s.Restore = &state.Restore{Backup: "y", Phase: phaseSwapping} },
+		"update.unfinished":         func(s *state.State) { s.Change = &state.Change{ID: "x", Kind: opMods, Phase: changeStuck} },
+	} {
+		m := newMachine(t)
+		m.install()
+		m.saveState(stoppedNow(t))
+		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"Ana"}]`)
+		r := m.boot()
+		must(t, r.d.state.Update(unfinished))
+		_, err := r.changePlayers(opTo("Ana", 1))
+		wantKey(t, err, key)
+		m.wantLevels()
+	}
+}
+
+func TestAccountIsTheMostRecent(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.saveState(stoppedNow(t))
+	m.writeList(roster.WhitelistFile, `[{"uuid":"old","name":"Ana"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"new","name":"Ana"},{"uuid":"older","name":"Ana"}]`)
+	r := m.boot()
+	_, err := r.changePlayers(opTo("Ana", 1))
+	must(t, err)
+	if ops, err := roster.Ops(m.p.ServerDir); err != nil || len(ops) != 1 || ops[0].UUID != "new" {
+		t.Errorf("%+v, %v", ops, err)
+	}
 }
 
 func TestStoppedOpNeedsServerProperties(t *testing.T) {

@@ -100,13 +100,14 @@ func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 // A file that cannot be read has none.
 func (d *daemon) account(name string) roster.Entry {
 	dir := d.p.ServerDir
-	all, _ := roster.Whitelist(dir)
+	all, _ := roster.Known(dir) // first, as Minecraft keeps it up to date
+	listed, _ := roster.Whitelist(dir)
+	all = append(all, listed...)
 	ops, _ := roster.Ops(dir)
 	for _, op := range ops {
 		all = append(all, op.Entry)
 	}
-	known, _ := roster.Known(dir)
-	return accountIn(append(all, known...), name)
+	return accountIn(all, name)
 }
 
 func accountIn(list []roster.Entry, name string) roster.Entry {
@@ -120,7 +121,7 @@ func accountIn(list []roster.Entry, name string) roster.Entry {
 // beforeLevel does what goes before a level that only a restart gives, and returns the
 // account of name. It never makes them an administrator.
 func (d *daemon) beforeLevel(user string, job playersJob, name string, did func(key string, args ...string)) (roster.Entry, error) {
-	if _, _, err := d.opOf(name); err != nil {
+	if err := d.canGiveLevel(job, name); err != nil {
 		return roster.Entry{}, err
 	}
 	if err := d.listAdmin(user, job, name, did); err != nil {
@@ -160,14 +161,14 @@ func (d *daemon) findAccount(user, name string) (e roster.Entry, err error) {
 // giveLevels restarts Minecraft, and gives accounts their levels while it is stopped. It
 // fails only if op ends before its time or Minecraft does not start.
 func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts map[string]roster.Entry, report *playersReport) error {
-	were := map[string]bool{} // administrators
-	for name := range accounts {
-		_, is, err := d.opOf(name)
-		if err != nil {
-			delete(accounts, name)
-			report.fail(name, err)
+	for _, c := range job.plan.Changes { // the other changes took their time
+		if _, waits := accounts[c.Name]; !waits {
+			continue
 		}
-		were[name] = is
+		if err := d.canGiveLevel(job, c.Name); err != nil {
+			delete(accounts, c.Name)
+			report.fail(c.Name, err)
+		}
 	}
 	if len(accounts) == 0 {
 		return d.ops.commit(op)
@@ -182,9 +183,16 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 		if !waits || c.Action != api.Op {
 			continue
 		}
+		if err := op.ctx.Err(); err != nil { // somebody forced the stop
+			return err
+		}
 		delete(accounts, c.Name) // once each
-		c.Level = job.levels[c.Name]
-		if err := d.giveLevel(user, c, e, were[c.Name]); err != nil {
+		c.Level = job.levels[c.Name].level
+		err := d.canGiveLevel(job, c.Name) // again, as the players had time to change it
+		if err == nil {
+			err = d.edit(user, c, e)
+		}
+		if err != nil {
 			report.fail(c.Name, err)
 			continue
 		}
@@ -202,14 +210,12 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 	return nil
 }
 
-// giveLevel looks at the file again, as the players had time to change it.
-func (d *daemon) giveLevel(user string, c api.PlayerChange, e roster.Entry, was bool) error {
-	_, is, err := d.opOf(c.Name)
-	if err != nil {
-		return err
-	}
-	if was && !is {
+// canGiveLevel fails if ops.json cannot be read, or if name was an administrator and somebody
+// has changed that.
+func (d *daemon) canGiveLevel(job playersJob, name string) error {
+	_, is, err := d.opOf(name)
+	if err == nil && !is && job.levels[name].was {
 		return api.Fail(http.StatusConflict, "players.no_longer_op")
 	}
-	return d.edit(user, c, e)
+	return err
 }

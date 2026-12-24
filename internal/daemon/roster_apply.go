@@ -30,12 +30,20 @@ const (
 
 // playersJob is what some changes of players do.
 type playersJob struct {
-	plan    api.PlayersPlan
-	lists   bool           // the whitelist is on, so an administrator goes in it too
-	opLevel int            // what /op should give
-	levels  map[string]int // by name: those that only a restart gives
-	stopped bool           // there is no Minecraft, so the files are changed
-	now     bool           // as ApplyPlayersRequest.Now
+	plan     api.PlayersPlan
+	lists    bool                // the whitelist is on, so an administrator goes in it too
+	opLevel  int                 // what /op should give
+	levels   map[string]newLevel // by name: those that only a restart gives
+	replaced map[int]bool        // the changes of plan that gave one, until a later deop
+	stopped  bool                // there is no Minecraft, so the files are changed
+	now      bool                // as ApplyPlayersRequest.Now
+}
+
+// newLevel is a level that only a restart gives. was is whether it is for somebody who has
+// to be an administrator still.
+type newLevel struct {
+	level int
+	was   bool
 }
 
 func (d *daemon) PlayersPlan(_ context.Context, changes []api.PlayerChange) (api.PlayersPlan, error) {
@@ -50,6 +58,7 @@ func (d *daemon) ApplyPlayers(ctx context.Context, user string, r api.ApplyPlaye
 		return err
 	}
 	d.ops.progress(op, "", 0, 0)
+	d.ops.restarting(op, r.Restart) // before looking at Minecraft, so that no force is missed
 	phase := d.sup.Snapshot().Phase // while op goes on, nobody starts a Minecraft that is stopped
 	job, err := d.planPlayers(r.Changes)
 	job.now, job.stopped = r.Now, phase == supervisor.Stopped || phase == supervisor.Failed
@@ -59,7 +68,10 @@ func (d *daemon) ApplyPlayers(ctx context.Context, user string, r api.ApplyPlaye
 		err = supervisor.ErrNotRunning
 	case job.plan.Restart && !r.Restart:
 		err = api.ErrNeedsRestart
+	case job.stopped:
+		err = cmp.Or(d.unfinishedRestore(), d.unfinishedChange())
 	}
+	d.ops.restarting(op, job.plan.Restart)
 	if err = d.checked(op, nil, err); err != nil {
 		return err
 	}
@@ -118,11 +130,12 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		now.named(e.Name)
 	}
 
-	job := playersJob{lists: list.Whitelist, opLevel: list.OpLevel, levels: map[string]int{}}
+	job := playersJob{lists: list.Whitelist, opLevel: list.OpLevel, levels: map[string]newLevel{}, replaced: map[int]bool{}}
 	plan := &job.plan
 	plan.Changes, plan.Warnings = []api.PlayerChange{}, list.Problems
 	running := d.sup.Snapshot().PID != 0
 	last := map[*api.Player]api.PlayerChange{}
+	deposed := map[string]bool{} // by these changes
 	var unlisted []*api.Player
 	aboutList := false
 	for _, c := range changes {
@@ -142,11 +155,20 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 			}
 			continue
 		}
-		if c.Action == api.Op || c.Action == api.Deop {
-			delete(job.levels, c.Name) // the last one counts
-		}
-		if running && c.Action == api.Op && (p.Level > 0 || c.Level != 0 && c.Level != job.opLevel) {
-			job.levels[c.Name] = cmp.Or(c.Level, job.opLevel)
+		switch {
+		case c.Action == api.Deop:
+			if _, waits := job.levels[c.Name]; waits {
+				delete(job.levels, c.Name)
+				for i, before := range plan.Changes {
+					if before.Action == api.Op && before.Name == c.Name {
+						job.replaced[i] = true
+					}
+				}
+			}
+			deposed[c.Name] = true
+		case running && c.Action == api.Op && (p.Level > 0 || c.Level != 0 && c.Level != job.opLevel):
+			was := was.named(c.Name).Level > 0 || slices.Contains(unread, roster.OpsFile) // or it may be so
+			job.levels[c.Name] = newLevel{cmp.Or(c.Level, job.opLevel), was && !deposed[c.Name]}
 		}
 		plan.Changes = append(plan.Changes, c)
 		job.follow(p, c)
@@ -257,7 +279,8 @@ func (d *daemon) changePlayers(op *operation, user string, job playersJob, emit 
 	return report.last, nil
 }
 
-// changeEach fails only if op ends before its time.
+// changeEach does the changes of job and, if they need it, the restart. It fails only if op
+// ends before its time or Minecraft does not start again: who fails is in report.
 func (d *daemon) changeEach(op *operation, user string, job playersJob, report *playersReport) error {
 	change := d.changePlayer
 	if job.stopped {
@@ -272,12 +295,16 @@ func (d *daemon) changeEach(op *operation, user string, job playersJob, report *
 		if err != nil {
 			return err
 		}
-		if _, waits := job.levels[c.Name]; waits && c.Action == api.Op {
+		_, waits := job.levels[c.Name]
+		switch {
+		case job.replaced[i]:
+			err = d.listAdmin(user, job, c.Name, report.did) // the later changes count on it
+		case waits && c.Action == api.Op:
 			var e roster.Entry
 			if e, err = d.beforeLevel(user, job, c.Name, report.did); err == nil {
 				accounts[c.Name] = e
 			}
-		} else {
+		default:
 			err = change(user, job, c, report.did)
 		}
 		if err != nil {
@@ -337,7 +364,7 @@ func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did fun
 	case err != nil:
 		return err
 	case found && c.Level != 0 && c.Level != level, // made one meanwhile
-		!found && c.Level != 0 && c.Level != job.opLevel: // and a later change takes it away
+		!found && c.Level != 0 && c.Level != job.opLevel: // Minecraft was not there for the plan
 		return api.ErrNeedsRestart
 	}
 	if err := d.listAdmin(user, job, c.Name, did); err != nil {
