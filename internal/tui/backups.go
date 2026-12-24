@@ -1039,7 +1039,7 @@ func (s *backupsScreen) view(m *model, w, h int) (title string, b block) {
 	if schedule != "" {
 		b.add(m.look.dim.Render(schedule))
 	}
-	for len(b.rows) < h-len(foot.rows)-btoi(line) && !m.snug() { // the buttons at the foot of the box
+	for len(b.rows) < h-len(foot.rows)-btoi(line) { // the buttons at the foot of the box
 		b.add("")
 	}
 	if line {

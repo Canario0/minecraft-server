@@ -562,23 +562,23 @@ func (r *rig) untilFull(full string) {
 
 func TestCopyIsLimited(t *testing.T) {
 	t.Parallel()
-	for lang, want := range map[string]string{"en": "Only the first 15 of 30 lines", "es": "Solo se han enviado"} {
+	for lang, want := range map[string]string{"en": "Only the first 14 of 30 lines", "es": "Solo se han enviado"} {
 		s := newService()
 		for range 30 {
 			s.say(info("%s", strings.Repeat("x", 5000)))
 		}
 		s.say(info("the last"))
-		r := newRig(t, s, lang, 200, 60)
+		r := newRig(t, s, lang, maxWidth, maxHeight)
 		r.openLog("the last")
 		x, y := r.find("the last")
 		r.down(x, y-1)
-		r.move(x, 4)
-		for range 30 {
+		r.move(x, 3)
+		for range 60 { // to the top
 			r.keys("pgup")
 		}
-		r.up(x, 4)
+		r.up(x, 3)
 		got := r.copies()
-		if n := strings.Count(got, "\n") + 1; n != 15 || len(got) > maxCopy || !strings.HasSuffix(got, "x") {
+		if n := strings.Count(got, "\n") + 1; n != 14 || len(got) > maxCopy || !strings.HasSuffix(got, "x") {
 			t.Errorf("%d lines and %d bytes", n, len(got))
 		}
 		r.shows(want)

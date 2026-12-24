@@ -676,7 +676,7 @@ func (s *modsScreen) view(m *model, w, h int) (title string, b block) {
 	if rows > 0 {
 		b.place(m.scroll(s.table(m, w), rows, &s.scroll, true), 0)
 	}
-	for len(b.rows) < len(top.rows)+rows && !m.snug() {
+	for len(b.rows) < len(top.rows)+rows {
 		b.add("")
 	}
 	if info > 0 {
