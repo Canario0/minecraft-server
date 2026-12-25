@@ -257,3 +257,17 @@ func TestDeopAfterOpOfWhoHasJoined(t *testing.T) {
 		t.Errorf("the removal is lost: %+v", plan)
 	}
 }
+
+// The account that gives its place may be in the lists under a name that it had before.
+func TestOfflineTakesThePlaceOfAnOlderName(t *testing.T) {
+	bothWays(t, func(t *testing.T, stopped bool) {
+		m, r := offlineServer(t, stopped)
+		older := `{"uuid":"` + mojangsNotch + `","name":"Older","level":4}`
+		m.writeList(roster.WhitelistFile, "["+older+"]")
+		m.writeList(roster.OpsFile, "["+older+"]")
+		must(t, (<-r.withRestart(offlineTo("Notch", api.Op), api.PlayerChange{Name: "Notch", Action: api.Deop},
+			api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove})).err)
+		m.wantAccounts(roster.OpsFile, roster.OfflineUUID("Notch"))
+		m.wantAccounts(roster.WhitelistFile, roster.OfflineUUID("Notch"))
+	})
+}

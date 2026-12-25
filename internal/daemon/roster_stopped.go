@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -134,8 +133,9 @@ func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 		_, err = roster.Remove(dir, file, c.Name, theirs)
 	}
 	if err == nil && c.Offline && !removes && file != roster.BansFile { // in the place of the one that Minecraft took for them; a ban does no harm
+		l := d.lists()
 		_, err = roster.Remove(dir, file, c.Name, func(e roster.Entry) bool {
-			return roster.Same(e.Name, c.Name) && !strings.EqualFold(e.UUID, roster.OfflineUUID(e.Name))
+			return (roster.Same(e.Name, c.Name) || l.theirs(c.Name, e)) && !e.SameAccount(offlineEntry(e.Name))
 		})
 	}
 	if c.Offline {
