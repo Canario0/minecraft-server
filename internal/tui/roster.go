@@ -35,13 +35,14 @@ type playersScreen struct {
 	gen    int    // only the answer to the last question counts
 	seen   string // what the status said of the server when they were asked for: see markOf
 
-	focus  string // who has the focus: see rowKey
+	focus  string // who has the focus: see key
 	at     int    // the row that they had
 	button int    // of the buttons, from 1; 0 if the focus is on the list
 	scroll int
 	page   int
 
 	loader   string             // of the server that they are of
+	offlines map[string]string  // the names of the offline accounts asked for, by key
 	changes  []api.PlayerChange // marked and not applied: at most one of each kind for each person
 	dropped  []string           // the names of those taken out as somebody else did them, until the next mark
 	failed   []i18n.Message     // why the last changes applied were not done, while they are marked and until the next ones
@@ -106,11 +107,20 @@ func (s *playersScreen) update(m *model, msg rosterMsg) tea.Cmd {
 func (s *playersScreen) rows(m *model) []present.PlayerRow {
 	rows := present.PlayerRows(m.p, s.list)
 	for _, c := range s.changes {
-		if !slices.ContainsFunc(rows, func(p present.PlayerRow) bool { return !p.Other && strings.EqualFold(p.Name, c.Name) }) {
-			rows = append(rows, present.PlayerRow{Player: api.Player{Name: c.Name}, Cells: [4]string{c.Name}})
+		if !slices.ContainsFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(s.key(p.Player), accountOf(c)) }) {
+			rows = append(rows, s.newRow(c))
 		}
 	}
 	return rows
+}
+
+// newRow is who c is for, when nothing else is known of them.
+func (s *playersScreen) newRow(c api.PlayerChange) present.PlayerRow {
+	row := present.PlayerRow{Player: api.Player{Name: c.Name}, Cells: [4]string{c.Name}}
+	if c.Offline {
+		row.UUID, row.Cells[3] = accountOf(c), "offline"
+	}
+	return row
 }
 
 // index is where the person with the focus is, wherever their row goes. If they are not
@@ -120,20 +130,52 @@ func (s *playersScreen) index(rows []present.PlayerRow) int {
 		s.focus, s.at = "", 0
 		return -1
 	}
-	i := slices.IndexFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(rowKey(p.Player), s.focus) })
+	i := slices.IndexFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(s.key(p.Player), s.focus) })
 	if i < 0 {
 		i = min(s.at, len(rows)-1)
 	}
-	s.focus, s.at = rowKey(rows[i].Player), i
+	s.focus, s.at = s.key(rows[i].Player), i
 	return i
 }
 
-// rowKey is who p is in the list: their name, or the account if another has that name.
-func rowKey(p api.Player) string {
-	if p.Other {
-		return p.UUID
+// key is who p is in the list: their name, or their account if it is an offline one, or if
+// another one has that name.
+func (s *playersScreen) key(p api.Player) string {
+	if p.Other || s.offline(p) {
+		return strings.ToLower(p.UUID)
 	}
 	return p.Name
+}
+
+// accountOf is the key of who c is for.
+func accountOf(c api.PlayerChange) string {
+	if c.Offline {
+		return roster.OfflineUUID(c.Name)
+	}
+	return c.Name
+}
+
+// offline is whether p is the account that this server makes from their name. The commands
+// may take another one for them until they join, so what is marked says so.
+func (s *playersScreen) offline(p api.Player) bool {
+	return s.list.Offline && strings.EqualFold(p.UUID, roster.OfflineUUID(p.Name))
+}
+
+// asOffline is the key of the offline account of name, which may be in no list.
+func (s *playersScreen) asOffline(name string) string {
+	key := roster.OfflineUUID(name)
+	if s.offlines == nil {
+		s.offlines = map[string]string{}
+	}
+	s.offlines[key] = name
+	return key
+}
+
+// turnsOffline is whether an offline account is marked to take the place of p.
+func (s *playersScreen) turnsOffline(p api.Player) bool {
+	return !s.offline(p) && slices.ContainsFunc(s.changes, func(c api.PlayerChange) bool {
+		return c.Offline && strings.EqualFold(c.Name, p.Name) && (c.Action == api.WhitelistAdd && p.Listed || c.Action == api.Op && p.Level > 0 || c.Action == api.Ban && p.Banned)
+	})
 }
 
 // buttons are the actions of the tab, in the order of Tab.
@@ -214,7 +256,7 @@ func (s *playersScreen) move(m *model, a action) {
 		i = len(rows) - 1
 	}
 	i = min(max(i, 0), len(rows)-1)
-	s.focus, s.at = rowKey(rows[i].Player), i
+	s.focus, s.at = s.key(rows[i].Player), i
 }
 
 // pick is a click on a person: the focus, and Enter.
@@ -223,7 +265,7 @@ func (s *playersScreen) pick(m *model, i int) tea.Cmd {
 	if i < 0 || i >= len(rows) {
 		return nil
 	}
-	s.focus, s.at, s.button, m.tabbing = rowKey(rows[i].Player), i, 0, false
+	s.focus, s.at, s.button, m.tabbing = s.key(rows[i].Player), i, 0, false
 	return s.do(m, playerEnter)
 }
 
@@ -460,7 +502,7 @@ func (s *playersScreen) table(m *model, w int) (b block) {
 // row adds a person. Where the columns do not fit it only has what there is to say of them,
 // so that less of it is cut.
 func (s *playersScreen) row(m *model, b *block, i int, p present.PlayerRow, widths [4]int, inLine bool, w int) {
-	focused := rowKey(p.Player) == s.focus && s.button == 0 && !m.tabbing && m.popup == nil
+	focused := s.key(p.Player) == s.focus && s.button == 0 && !m.tabbing && m.popup == nil
 	lead, name, after := "  ", fit(p.Cells[0], playerName), " "
 	if focused { // without colours the brackets say where the focus is
 		lead = m.look.cyan.Render("▸") + " "
@@ -483,8 +525,11 @@ func (s *playersScreen) row(m *model, b *block, i int, p present.PlayerRow, widt
 		}
 	}
 	marks := ""
-	for _, c := range s.marks(rowKey(p.Player)) {
+	for _, c := range s.marks(s.key(p.Player)) {
 		marks += " " + m.look.yellow.Render("["+markWord(m, c)+"]")
+	}
+	if s.turnsOffline(p.Player) {
+		marks += " " + m.look.yellow.Render("[offline]")
 	}
 	if marks == "" || width(line+marks) > w { // first who it is, then what is marked, then the rest
 		line = strings.TrimRight(line, " ")
@@ -523,19 +568,22 @@ func kindOf(action string) int {
 	return kindBan
 }
 
-// person is what the list says of name, or of a rowKey: nothing else, if they are not in it.
+// person is what the list says of name, or of a key: nothing else, if they are not in it.
 func (s *playersScreen) person(name string) api.Player {
-	i := slices.IndexFunc(s.list.Players, func(p api.Player) bool { return strings.EqualFold(rowKey(p), name) })
+	i := slices.IndexFunc(s.list.Players, func(p api.Player) bool { return strings.EqualFold(s.key(p), name) })
 	if i < 0 {
+		if exact, ok := s.offlines[name]; ok {
+			return api.Player{Name: exact, UUID: name}
+		}
 		return api.Player{Name: name}
 	}
 	return s.list.Players[i]
 }
 
-// marks are the changes marked for name.
+// marks are the changes marked for name, or for a key.
 func (s *playersScreen) marks(name string) (all []api.PlayerChange) {
 	for _, c := range s.changes {
-		if strings.EqualFold(c.Name, name) {
+		if strings.EqualFold(accountOf(c), name) {
 			all = append(all, c)
 		}
 	}
@@ -556,9 +604,9 @@ func (s *playersScreen) markOfKind(name string, kind int) (none api.PlayerChange
 // is already so, and says it. A ban takes the place of all of them.
 func (s *playersScreen) mark(name string, c api.PlayerChange) {
 	p := s.person(name)
-	c.Name, s.focus = p.Name, p.Name // who is not in the list gets a row, and the focus
+	c.Name, c.Offline, s.focus = p.Name, s.offline(p), s.key(p) // who is not in the list gets a row, and the focus
 	already := s.already(c)
-	s.takeOut(p.Name, func(a string) bool { return kindOf(a) == kindOf(c.Action) || c.Action == api.Ban && !already })
+	s.takeOut(s.focus, func(a string) bool { return kindOf(a) == kindOf(c.Action) || c.Action == api.Ban && !already })
 	if !already {
 		s.putIn(c)
 	}
@@ -574,7 +622,7 @@ func (s *playersScreen) putIn(c api.PlayerChange) {
 	at := len(s.changes)
 	if c.Action == api.Op { // it may give access too: if that is to be taken away, it has to be after
 		if i := slices.IndexFunc(s.changes, func(o api.PlayerChange) bool {
-			return o.Action == api.WhitelistRemove && strings.EqualFold(o.Name, c.Name)
+			return o.Action == api.WhitelistRemove && strings.EqualFold(accountOf(o), accountOf(c))
 		}); i >= 0 {
 			at = i
 		}
@@ -595,18 +643,18 @@ func (s *playersScreen) takeOut(name string, those func(action string) bool) {
 	unpardoned := s.markOfKind(name, kindBan).Action == api.Pardon && those(api.Pardon) && s.person(name).Banned
 	s.changes = slices.DeleteFunc(s.changes, func(c api.PlayerChange) bool {
 		given := c.Action == api.Op || c.Action == api.WhitelistAdd // nothing is, to who is banned
-		return strings.EqualFold(c.Name, name) && (those(c.Action) || unpardoned && given)
+		return strings.EqualFold(accountOf(c), name) && (those(c.Action) || unpardoned && given)
 	})
 }
 
 // already is whether c would change nothing. Of a file that cannot be read it is not known.
 func (s *playersScreen) already(c api.PlayerChange) bool {
-	p := s.person(c.Name)
+	p := s.person(accountOf(c))
 	file, so := roster.BansFile, p.Banned == (c.Action == api.Ban)
 	switch c.Action {
 	case api.WhitelistAdd, api.WhitelistRemove:
 		file, so = roster.WhitelistFile, p.Listed == (c.Action == api.WhitelistAdd)
-		if c.Action == api.WhitelistRemove && s.markOfKind(c.Name, kindAdmin).Action == api.Op {
+		if c.Action == api.WhitelistRemove && s.markOfKind(accountOf(c), kindAdmin).Action == api.Op {
 			so = false // the level gives it, if the whitelist is on by then
 		}
 	case api.Op:
@@ -627,12 +675,14 @@ func (s *playersScreen) keepInStep() {
 		}
 		s.changes = slices.Delete(s.changes, i, i+1)
 	}
-	s.failed = slices.DeleteFunc(s.failed, func(f i18n.Message) bool { return len(f.Args) > 0 && len(s.marks(f.Args[0])) == 0 })
+	s.failed = slices.DeleteFunc(s.failed, func(f i18n.Message) bool {
+		return len(f.Args) > 0 && !slices.ContainsFunc(s.changes, func(c api.PlayerChange) bool { return strings.EqualFold(c.Name, f.Args[0]) })
+	})
 }
 
 // after is p once what is marked for them is applied.
 func (s *playersScreen) after(p api.Player) api.Player {
-	for _, c := range s.marks(p.Name) {
+	for _, c := range s.marks(s.key(p)) {
 		switch c.Action {
 		case api.WhitelistAdd, api.WhitelistRemove:
 			p.Listed = c.Action == api.WhitelistAdd

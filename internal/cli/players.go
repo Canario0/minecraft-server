@@ -103,6 +103,7 @@ type changing struct {
 	level    int
 	reason   string
 	yes, now bool
+	offline  bool
 }
 
 func (a *app) playersChange(name, action string, offer func(api.Player) bool) *cobra.Command {
@@ -120,21 +121,23 @@ func (a *app) playersChange(name, action string, offer func(api.Player) bool) *c
 			}
 			changes := make([]api.PlayerChange, len(names))
 			for i, n := range names {
-				changes[i] = api.PlayerChange{Name: n, Action: action, Level: f.level, Reason: f.reason}
+				changes[i] = api.PlayerChange{Name: n, Action: action, Level: f.level, Reason: f.reason, Offline: f.offline}
 			}
 			return a.applyPlayers(cmd.Context(), f, changes)
 		},
+	}
+	if action != api.Kick {
+		cmd.Flags().BoolVar(&f.offline, "offline", false, a.text.T("cli.flag.offline"))
+	}
+	if listed := action == api.WhitelistAdd || action == api.WhitelistRemove; !listed && action != api.Kick { // they may restart
+		cmd.Flags().BoolVar(&f.yes, "yes", false, a.text.T("cli.flag.yes"))
+		cmd.Flags().BoolVar(&f.now, "now", false, a.text.T("cli.flag.now"))
 	}
 	switch action {
 	case api.Op:
 		cmd.Long = a.text.T("cli.players_op_long")
 		cmd.Flags().IntVar(&f.level, "level", 0, a.text.T("cli.flag.op_level"))
-		cmd.Flags().BoolVar(&f.yes, "yes", false, a.text.T("cli.flag.yes"))
-		cmd.Flags().BoolVar(&f.now, "now", false, a.text.T("cli.flag.now"))
-	case api.Ban:
-		cmd.Flags().BoolVar(&f.yes, "yes", false, a.text.T("cli.flag.yes"))
-		fallthrough
-	case api.Kick:
+	case api.Ban, api.Kick:
 		cmd.Flags().StringVar(&f.reason, "reason", "", a.text.T("cli.flag.reason"))
 	}
 	return cmd
@@ -191,12 +194,19 @@ func (a *app) applyPlayers(ctx context.Context, f changing, changes []api.Player
 	})
 }
 
-// showPlayersPlan says who gets which level.
+// showPlayersPlan says what the restart is for.
 func (a *app) showPlayersPlan(p api.PlayersPlan) {
 	a.say("cli.mods_plan")
 	for _, c := range p.Changes {
-		if c.Action == api.Op {
-			a.line("  " + c.Name + ": " + present.Admin(a.text, c.Level))
+		name := c.Name
+		if c.Offline {
+			name += " (offline)"
+		}
+		switch {
+		case c.Action == api.Op:
+			a.line("  " + name + ": " + present.Admin(a.text, c.Level))
+		case c.Offline:
+			a.line("  " + a.text.T("players.did_"+c.Action, name))
 		}
 	}
 }

@@ -34,7 +34,7 @@ func (d playerMenu) sheet(m *model) sheet {
 	s := &m.roster
 	p := s.person(d.name)
 	sh := sheet{id: "player " + d.name, title: fit(plain(p.Name), playerName), menu: true, text: append(d.facts(m, p), para{}), buttons: []button{closing(m)}}
-	if p.Other || !instance.ValidPlayerName(p.Name) {
+	if p.Other && !s.offline(p) || !instance.ValidPlayerName(p.Name) {
 		return sh
 	}
 	opens := func(label string, press func(m *model) tea.Cmd) {
@@ -108,8 +108,53 @@ func (d playerMenu) sheet(m *model) sheet {
 	default:
 		opens("tui.players.ban", func(m *model) tea.Cmd { return m.openText(reasonDialog{d.name, api.Ban}, "") })
 	}
+	if s.list.Offline && !s.offline(p) && !s.turnsOffline(p) {
+		opens("tui.players.offline", func(m *model) tea.Cmd { return m.openText(offlineDialog{d.name}, p.Name) })
+	}
 	kick()
 	return sh
+}
+
+// offlineDialog asks how a name is written, to put its offline account in the lists where
+// the one that Minecraft took for it is.
+type offlineDialog struct{ name string }
+
+func (d offlineDialog) next(m *model) dialog { return whileKnown(m, d) }
+
+func (d offlineDialog) sheet(m *model) sheet {
+	p := m.roster.person(d.name)
+	s := sheet{id: "offline " + d.name, title: fit(m.p.T("tui.players.offline_title", plain(p.Name)), m.width-6), field: m.textFieldOf(1),
+		text: []para{{text: m.p.T("tui.players.offline_what")}}}
+	s.text = append(s.text, m.refusal()...)
+	s.buttons = []button{
+		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
+		{label: m.p.T("tui.players.mark"), press: func(m *model) tea.Cmd { return d.turn(m, p, strings.TrimSpace(s.field.typed)) }},
+	}
+	return s
+}
+
+func (offlineDialog) turn(m *model, p api.Player, name string) tea.Cmd {
+	if !strings.EqualFold(name, p.Name) {
+		m.popup.refused = m.p.T("tui.players.offline_other", plain(p.Name))
+		return nil
+	}
+	s := &m.roster
+	key := s.asOffline(name)
+	if p.Banned { // nothing is given to who is banned
+		s.mark(key, api.PlayerChange{Action: api.Ban, Reason: p.BanReason})
+	} else {
+		if p.Listed {
+			s.mark(key, api.PlayerChange{Action: api.WhitelistAdd})
+		}
+		if p.Level > 0 {
+			s.mark(key, api.PlayerChange{Action: api.Op, Level: p.Level})
+		}
+	}
+	if len(s.marks(key)) == 0 { // they are in no list yet
+		return m.open(playerMenu{key})
+	}
+	m.close()
+	return nil
 }
 
 // facts are all that is known of p, whole, as the rows may be cut; and what is marked.
@@ -120,7 +165,7 @@ func (d playerMenu) facts(m *model, p api.Player) (text []para) {
 	}
 	var known []string
 	for _, row := range s.rows(m) {
-		if rowKey(row.Player) == rowKey(p) {
+		if s.key(row.Player) == s.key(p) {
 			known = slices.DeleteFunc(row.Cells[1:], func(cell string) bool { return cell == "" })
 		}
 	}
@@ -140,20 +185,20 @@ func (d playerMenu) facts(m *model, p api.Player) (text []para) {
 		}
 		text = append(text, para{text: m.p.T(key), style: m.look.dim.Render, spare: true})
 	}
-	if p.Other {
+	if p.Other && !s.offline(p) {
 		return append(text, para{mark: yellow("!"), text: m.p.T("tui.players.other")})
 	}
 	if !instance.ValidPlayerName(p.Name) {
 		text = append(text, para{mark: yellow("!"), text: m.p.T("tui.players.odd_name")})
 	}
-	if marks := s.marks(p.Name); len(marks) > 0 {
+	if marks := s.marks(s.key(p)); len(marks) > 0 {
 		said := make([]string, len(marks))
 		for i, c := range marks {
 			said[i] = saidMark(m, c)
 		}
 		text = append(text, para{text: m.p.T("tui.marks.marked_as", strings.Join(said, ", ")), style: yellow, short: true})
 	}
-	if s.after(p).Listed && !p.Listed && s.markOfKind(p.Name, kindAccess).Action == "" {
+	if s.after(p).Listed && !p.Listed && s.markOfKind(s.key(p), kindAccess).Action == "" {
 		text = append(text, para{text: m.p.T("tui.players.op_gives_access"), short: true})
 	}
 	return text
@@ -213,7 +258,7 @@ type reasonDialog struct{ name, action string }
 func (d reasonDialog) next(m *model) dialog { return whileKnown(m, d) }
 
 func (d reasonDialog) sheet(m *model) sheet {
-	s := sheet{id: d.action + " " + d.name, title: fit(m.p.T("tui.players.title_"+d.action, d.name), m.width-6), field: m.textFieldOf(1),
+	s := sheet{id: d.action + " " + d.name, title: fit(m.p.T("tui.players.title_"+d.action, plain(m.roster.person(d.name).Name)), m.width-6), field: m.textFieldOf(1),
 		text: []para{{text: m.p.T("tui.players.what_" + d.action), spare: true}, {text: m.p.T("tui.players.reason")}}}
 	s.field.cleaned = "tui.players.reason_cleaned"
 	s.text = append(s.text, m.refusal()...)
@@ -283,10 +328,14 @@ func (d addPlayer) sheet(m *model) sheet {
 	s.text = append(s.text, m.refusal()...)
 	s.buttons = []button{
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
-		{label: m.p.T(label), press: func(m *model) tea.Cmd { return d.add(m, strings.TrimSpace(s.field.typed)) }},
+		{label: m.p.T(label), press: func(m *model) tea.Cmd { return d.add(m, strings.TrimSpace(s.field.typed), false) }},
+	}
+	if m.roster.list.Offline {
+		s.buttons = append(s.buttons, button{label: m.p.T("tui.players.add_offline"), press: func(m *model) tea.Cmd { return d.add(m, strings.TrimSpace(s.field.typed), true) }})
+		s.text = append(s.text, para{text: m.p.T("tui.players.add_offline_what"), style: m.look.dim.Render, spare: true})
 	}
 	if names := d.names(m, strings.TrimSpace(s.field.typed)); len(names) > 0 {
-		s.list = &pickList{accept: m.p.T(label), clicks: true, enter: func(m *model, i int) tea.Cmd { return d.add(m, names[i]) }}
+		s.list = &pickList{accept: m.p.T(label), clicks: true, enter: func(m *model, i int) tea.Cmd { return d.add(m, names[i], false) }}
 		for _, name := range names {
 			s.list.rows = append(s.list.rows, pickRow{text: name})
 		}
@@ -295,23 +344,26 @@ func (d addPlayer) sheet(m *model) sheet {
 	return s
 }
 
-func (addPlayer) add(m *model, name string) tea.Cmd {
+func (addPlayer) add(m *model, name string, offline bool) tea.Cmd {
 	if !instance.ValidPlayerName(name) {
 		m.popup.refused = sentence(m.p.T("tui.players.bad_name")) + "."
 		return nil
 	}
 	s := &m.roster
 	for _, known := range m.console.names(m) { // as Minecraft writes it
-		if strings.EqualFold(known, name) {
+		if !offline && strings.EqualFold(known, name) {
 			name = known
 		}
 	}
+	if offline {
+		name = s.asOffline(name)
+	}
 	p := s.person(name)
-	s.focus, s.button = p.Name, 0
+	s.focus, s.button = s.key(p), 0
 	if after := s.after(p); present.WhitelistShown(s.list) && !after.Listed && !after.Banned {
 		m.close()
-		s.mark(name, api.PlayerChange{Action: api.WhitelistAdd})
+		s.mark(s.focus, api.PlayerChange{Action: api.WhitelistAdd})
 		return nil
 	}
-	return m.open(playerMenu{p.Name})
+	return m.open(playerMenu{s.focus})
 }

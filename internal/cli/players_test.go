@@ -153,6 +153,8 @@ func TestPlayersCommands(t *testing.T) {
 		"whitelist remove Ana,":       change(api.WhitelistRemove, "Ana"),
 		"op Ana LUIS,luis":            change(api.Op, "Ana", "LUIS"),
 		"op Ana --level 3":            {{Name: "Ana", Action: api.Op, Level: 3}},
+		"whitelist add Ana --offline": {{Name: "Ana", Action: api.WhitelistAdd, Offline: true}},
+		"deop Ana --offline --yes":    {{Name: "Ana", Action: api.Deop, Offline: true}},
 		"deop Ana":                    change(api.Deop, "Ana"),
 		"pardon Ana,Luis":             change(api.Pardon, "Ana", "Luis"),
 		"kick Ana Luis --reason afk":  {{Name: "Ana", Action: api.Kick, Reason: "afk"}, {Name: "Luis", Action: api.Kick, Reason: "afk"}},
@@ -175,7 +177,7 @@ func TestPlayersCommands(t *testing.T) {
 		"op Ana --level 0":   "el nivel de un administrador va de 1 a 4",
 		"op Ana --level 5":   "el nivel de un administrador va de 1 a 4",
 		"op Ana --level x":   "--level",
-		"deop Ana --yes":     "--yes no es una opción",
+		"kick Ana --offline": "--offline no es una opción",
 		"kick Ana --now":     "--now no es una opción",
 		"nonsense":           "nonsense no es un comando",
 		"whitelist nonsense": "nonsense no es un comando",
@@ -265,7 +267,7 @@ func TestOpAsksWhenARestartComesUp(t *testing.T) {
 	serve(t, place(t), b)
 	code, out, errOut := typing("y\n", "players", "op", "Ana")
 	if r := b.playersApplying; code != 0 || shown != 2 || len(r) != 2 || !r[1].Restart || r[0].ID == r[1].ID ||
-		!strings.HasPrefix(out, "! that level can only be given with a restart of Minecraft\nWhat it does:\n  Ana: administrator\nApply it?") {
+		!strings.HasPrefix(out, "! that can only be done with a restart of Minecraft\nWhat it does:\n  Ana: administrator\nApply it?") {
 		t.Errorf("%d %q %q %+v", code, out, errOut, r)
 	}
 	shown, b.playersApplying = 0, nil

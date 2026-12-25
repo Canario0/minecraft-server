@@ -46,8 +46,8 @@ func PlayerRows(p *i18n.Printer, l api.PlayerList) []PlayerRow {
 		case row.Known:
 			role = append(role, p.T("cli.players_known"))
 		}
-		if who.Other || names[strings.ToLower(who.Name)] > 1 {
-			role = append(role, account(who))
+		if repeated := who.Other || names[strings.ToLower(who.Name)] > 1; repeated || l.Offline && ofMojang(who) {
+			role = append(role, account(who, repeated))
 		}
 		row.Cells = [4]string{who.Name, "", "", strings.Join(role, "  ")}
 		if who.Online {
@@ -73,18 +73,23 @@ func PlayerRows(p *i18n.Printer, l api.PlayerList) []PlayerRow {
 
 // account tells the account of who from others with their name. That of Mojang has a random
 // UUID, and a server that does not check accounts makes one from the name.
-func account(who api.Player) string {
+func account(who api.Player, repeated bool) string {
 	kind, id := "", []rune(who.UUID)
 	switch {
+	case !repeated:
+		return "Mojang"
 	case len(id) == 0:
 		return "UUID ?"
 	case strings.EqualFold(who.UUID, roster.OfflineUUID(who.Name)):
-		kind = "offline "
-	case len(id) == 36 && id[14] == '4':
+		return "offline"
+	case ofMojang(who):
 		kind = "Mojang "
 	}
 	return kind + string(id[:min(len(id), 4)]) + "…"
 }
+
+// ofMojang is whether the UUID of who is a random one, as Mojang gives.
+func ofMojang(who api.Player) bool { return len(who.UUID) == 36 && who.UUID[14] == '4' }
 
 // WhitelistKey is the text that says how the whitelist is, and what that means.
 func WhitelistKey(l api.PlayerList) string {

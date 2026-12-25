@@ -52,6 +52,8 @@ administradores: pueden entrar, pero Minecraft puede desconectarlos cuando la wh
 Cada cambio se hace al momento. Si falla para alguien, dice para quién, y los demás se hacen. `ban`
 pregunta antes de hacerlo, salvo con `--yes`.
 
+`--offline`, en todos menos `kick`, es para [servidores sin cuentas de Mojang](#sin-cuentas-de-mojang).
+
 Con la whitelist quitada, la lista enseña también hasta 50 jugadores que el servidor conoce.
 
 Con ella puesta, `op` también los añade a la whitelist, y `deop` los deja en ella. Un administrador puede
@@ -73,6 +75,22 @@ a los jugadores. Si dices que no, no cambia nada. `--yes` no pregunta, y `--now`
 jugadores.
 
 Un mod o plugin de permisos puede cambiar lo que permite cada nivel.
+
+## Sin cuentas de Mojang
+
+Con `online-mode=false`, un jugador tiene otra cuenta que la de Mojang con el mismo nombre. Hasta que entra
+por primera vez, Minecraft elige la de Mojang, si existe: está en la whitelist y no puede entrar, o está
+baneado y sí puede.
+
+- En la pestaña, esos dicen `Mojang`. Ábrelos y elige **Marcar como offline**, o usa **Añadir como offline** en **Añadir…**.
+- Con comandos, añade `--offline`: `mcsctl players whitelist add Notch --offline`.
+
+Escribe el nombre tal como lo usa, con sus mayúsculas: `Notch` y `notch` son dos cuentas.
+
+La whitelist cambia al momento. Para los administradores y los baneos, Minecraft tiene que reiniciarse si
+nunca han entrado: antes pregunta, como con los niveles. Si ya han entrado, se hace al momento.
+
+Si dos cuentas tienen el mismo nombre, cada una tiene su fila.
 
 ## Jugadores de Bedrock
 

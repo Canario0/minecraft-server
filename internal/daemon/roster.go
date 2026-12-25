@@ -39,6 +39,7 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 	out := api.PlayerList{
 		Whitelist: inUse("white-list") == "true",
 		Enforced:  inUse("enforce-whitelist") == "true",
+		Offline:   inUse("online-mode") == "false",
 		OpLevel:   opLevel(inUse("op-permission-level")),
 		Notice:    loader.AddonsDir() != "",
 		Problems:  api.Messages(err),

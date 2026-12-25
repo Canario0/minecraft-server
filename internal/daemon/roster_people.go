@@ -120,23 +120,43 @@ type person struct {
 }
 
 func (l lists) person(name string) person {
-	who := l.account(name)
+	p := l.personAs(name, l.account(name), func(e roster.Entry) bool { return l.theirs(name, e) })
+	p.known = l.cached[strings.ToLower(name)]
+	return p
+}
+
+// personOf is who c is for.
+func (l lists) personOf(c api.PlayerChange) person {
+	if !c.Offline {
+		return l.person(c.Name)
+	}
+	who := offlineEntry(c.Name)
+	p := l.personAs(c.Name, who, who.SameAccount)
+	p.known = true
+	return p
+}
+
+func offlineEntry(name string) roster.Entry {
+	return roster.Entry{UUID: roster.OfflineUUID(name), Name: name}
+}
+
+func (l lists) personAs(name string, who roster.Entry, theirs func(roster.Entry) bool) person {
 	is := func(e roster.Entry) bool {
 		if who.UUID != "" {
 			return who.SameAccount(e)
 		}
 		return roster.Same(l.present(e), name)
 	}
-	p := person{Player: api.Player{Name: name}, found: who.UUID != "", known: l.cached[strings.ToLower(name)]}
+	p := person{Player: api.Player{Name: name}, found: who.UUID != ""}
 	for _, e := range l.whitelist {
 		p.Listed = p.Listed || is(e)
-		p.inWhitelist = p.inWhitelist || l.theirs(name, e)
+		p.inWhitelist = p.inWhitelist || theirs(e)
 	}
 	for _, op := range l.ops {
 		if is(op.Entry) {
 			p.op, p.Level = true, max(p.Level, op.Level)
 		}
-		p.inOps = p.inOps || l.theirs(name, op.Entry)
+		p.inOps = p.inOps || theirs(op.Entry)
 	}
 	forever := false
 	for _, b := range l.bans {
@@ -144,7 +164,7 @@ func (l lists) person(name string) person {
 			p.Banned = true
 			forever = forever || b.Ends().IsZero()
 		}
-		p.inBans = p.inBans || l.theirs(name, b.Entry)
+		p.inBans = p.inBans || theirs(b.Entry)
 	}
 	p.ends = !forever && (p.Banned || slices.ContainsFunc(l.expired, func(b roster.Ban) bool { return is(b.Entry) }))
 	return p

@@ -17,6 +17,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/roster"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
@@ -572,7 +573,7 @@ func TestTwoRowsWithAName(t *testing.T) {
 			{Name: "Sara", UUID: "3", Listed: true},
 		}})
 		r := inPlayers(t, s, lang, 80, 24)
-		r.shows("offline b50a…", "Mojang 069a…")
+		r.shows("offline", "Mojang 069a…")
 		r.keys("home")
 		for _, focus := range []string{"Notch", mojang, "Sara"} {
 			if r.m.roster.focus != focus || strings.Count(r.text(), "▸ ") != 1 {
@@ -591,4 +592,37 @@ func TestTwoRowsWithAName(t *testing.T) {
 			t.Errorf("%s: %d buttons for an account that no command reaches", lang, n)
 		}
 	}
+}
+
+// In a server without accounts, who Minecraft took for somebody of Mojang can be marked as
+// offline, in the lists where they are; and somebody new can be added so.
+func TestMarkAsOffline(t *testing.T) {
+	t.Parallel()
+	const mojang = "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+	s := rosterService(api.PlayerList{Whitelist: true, OpLevel: 4, OnlineKnown: true, Offline: true, Players: []api.Player{
+		{Name: "notch", UUID: mojang, Listed: true, Level: 3},
+	}})
+	r := inPlayers(t, s, "en", 80, 24)
+	r.shows("(3)  Mojang")
+	r.menuOf("notch")
+	r.press("Mark as offline")
+	r.keys("backspace", "backspace", "backspace", "backspace", "backspace")
+	r.types("Other")
+	r.press("Mark")
+	r.shows("Only the capitals of notch can change")
+	r.keys("backspace", "backspace", "backspace", "backspace", "backspace")
+	r.types("Notch")
+	r.press("Mark")
+	r.marked(api.PlayerChange{Name: "Notch", Action: api.WhitelistAdd, Offline: true}, api.PlayerChange{Name: "Notch", Action: api.Op, Level: 3, Offline: true})
+	r.shows("[offline]")
+
+	r.done(r.m.roster.discard)
+	r.click("Add…")
+	r.types("Zoe")
+	r.press("Add as offline")
+	r.marked(api.PlayerChange{Name: "Zoe", Action: api.WhitelistAdd, Offline: true})
+	r.shows("Zoe  ")
+	r.menuOf(roster.OfflineUUID("Zoe"))
+	r.press("Do not add")
+	r.marked()
 }

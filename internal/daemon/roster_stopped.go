@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -16,17 +17,20 @@ import (
 )
 
 // The files are changed only without a Java process, inside an operation, which keeps
-// anybody from starting one: a running Minecraft would write over them.
+// anybody from starting one: a running Minecraft would write over them. The whitelist is the
+// exception, as Minecraft can read it again: see changeOffline.
 
 // noBanReason is what Minecraft writes in a ban without a reason.
 const noBanReason = "Banned by an operator."
 
 // changeStopped is changePlayer with Minecraft stopped.
 func (d *daemon) changeStopped(user string, job playersJob, c api.PlayerChange, did func(key string, args ...string)) error {
-	switch c.Action {
-	case api.Kick:
+	switch {
+	case c.Offline:
+		return d.changeOffline(user, job, c, did)
+	case c.Action == api.Kick:
 		return supervisor.ErrNotRunning
-	case api.Op:
+	case c.Action == api.Op:
 		return d.makeOpStopped(user, job, c, did)
 	}
 	p, err := d.personIn(listOf(c.Action), c.Name)
@@ -72,6 +76,39 @@ func (d *daemon) makeOpStopped(user string, job playersJob, c api.PlayerChange, 
 	return nil
 }
 
+// changeOffline does c, for an offline account, in the files. A running Minecraft reads the
+// whitelist again; the other lists it does not, so for them it has to be stopped.
+func (d *daemon) changeOffline(user string, job playersJob, c api.PlayerChange, did func(key string, args ...string)) error {
+	p, file := d.lists().personOf(c), listOf(c.Action)
+	if err := d.unreadable(file, d.lists().failed[file]); err != nil {
+		return err
+	}
+	args := []string{c.Name}
+	if c.Action == api.Op {
+		if job.lists && !p.Listed {
+			if err := d.changeOffline(user, job, api.PlayerChange{Name: c.Name, Action: api.WhitelistAdd, Offline: true}, did); err != nil {
+				return err
+			}
+		}
+		c.Level = cmp.Or(c.Level, p.Level, job.opLevel)
+		args = append(args, strconv.Itoa(c.Level))
+	}
+	if alreadySo(p, c) {
+		did("players.did_"+c.Action, args...)
+		return nil
+	}
+	if err := d.edit(user, c, offlineEntry(c.Name)); err != nil {
+		return err
+	}
+	if file == roster.WhitelistFile && d.sup.Snapshot().PID != 0 {
+		if _, err := d.say(user, "whitelist reload"); err != nil {
+			return err
+		}
+	}
+	did("players.did_"+c.Action, args...)
+	return nil
+}
+
 // edit does c in its file, for the account e.
 func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 	dir, file, detail := d.p.ServerDir, listOf(c.Action), commandOf(c)
@@ -92,7 +129,19 @@ func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 		detail += " " + strconv.Itoa(c.Level)
 	default:
 		l := d.lists()
-		_, err = roster.Remove(dir, file, c.Name, func(e roster.Entry) bool { return l.theirs(c.Name, e) })
+		theirs := func(e roster.Entry) bool { return l.theirs(c.Name, e) }
+		if c.Offline {
+			theirs = e.SameAccount
+		}
+		_, err = roster.Remove(dir, file, c.Name, theirs)
+	}
+	if err == nil && c.Offline && !removes { // in the place of the one that Minecraft took for them
+		_, err = roster.Remove(dir, file, c.Name, func(e roster.Entry) bool {
+			return roster.Same(e.Name, c.Name) && !strings.EqualFold(e.UUID, roster.OfflineUUID(e.Name))
+		})
+	}
+	if c.Offline {
+		detail += " (offline)"
 	}
 	if err := d.syncedLater(err, file); err != nil {
 		return cannotUse(filepath.Join(dir, file), err)
@@ -147,7 +196,7 @@ func (d *daemon) findAccount(user, name string) (roster.Entry, error) {
 func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts map[string]roster.Entry, report *playersReport) error {
 	for _, c := range job.plan.Changes { // the other changes took their time
 		e, waits := accounts[c.Name]
-		if !waits {
+		if !waits || c.Offline {
 			continue
 		}
 		l, level := d.lists(), job.levels[c.Name].level
@@ -159,7 +208,7 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 			report.did("players.did_"+api.Op, c.Name, strconv.Itoa(level))
 		}
 	}
-	if len(accounts) == 0 {
+	if len(accounts) == 0 && !job.offline {
 		return d.ops.commit(op)
 	}
 	report.tellLast()
@@ -168,6 +217,15 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 		return err
 	}
 	for _, c := range job.plan.Changes {
+		if c.Offline && job.offline {
+			if err := op.ctx.Err(); err != nil { // somebody forced the stop
+				return err
+			}
+			if err := d.changeOffline(user, job, c, report.did); err != nil {
+				report.fail(c.Name, err)
+			}
+			continue
+		}
 		e, waits := accounts[c.Name]
 		if !waits || c.Action != api.Op {
 			continue

@@ -137,10 +137,13 @@ func (s *playersScreen) inPlan(m *model, plan api.PlayersPlan, c api.PlayerChang
 		what = m.p.T("tui.players.plan_" + c.Action)
 	}
 	text := plain(c.Name) + ": " + what
+	if c.Offline {
+		text += " (offline)"
+	}
 	access := slices.ContainsFunc(plan.Changes, func(o api.PlayerChange) bool {
 		return kindOf(o.Action) == kindAccess && strings.EqualFold(o.Name, c.Name)
 	})
-	if c.Action == api.Op && s.list.Whitelist && !s.person(c.Name).Listed && !access {
+	if c.Action == api.Op && s.list.Whitelist && !s.person(accountOf(c)).Listed && !access {
 		return m.p.T("tui.players.and_access", text)
 	}
 	return text
@@ -218,10 +221,10 @@ func (s *playersScreen) askAgain(m *model, was api.PlayerList) tea.Cmd {
 
 // differs is whether changes are not the ones marked, or are about people who were not so in was.
 func (s *playersScreen) differs(was api.PlayerList, changes []api.PlayerChange) bool {
-	before := playersScreen{list: was}
+	before := playersScreen{list: was, offlines: s.offlines}
 	return was.Whitelist != s.list.Whitelist || was.Enforced != s.list.Enforced || !slices.Equal(changes, s.changes) ||
 		slices.ContainsFunc(changes, func(c api.PlayerChange) bool {
-			old, now := before.person(c.Name), s.person(c.Name)
+			old, now := before.person(accountOf(c)), s.person(accountOf(c))
 			old.Online = now.Online // who plays does not matter
 			return old != now
 		})

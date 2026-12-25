@@ -36,8 +36,15 @@ type playersJob struct {
 	levels   map[string]newLevel // by name: those that only a restart gives
 	replaced map[int]bool        // the changes of plan that gave one, until a later deop
 	before   lists               // what the plan read
+	offline  bool                // the changes of offline accounts wait for the restart
 	stopped  bool                // there is no Minecraft, so the files are changed
 	now      bool                // as ApplyPlayersRequest.Now
+}
+
+// accountKey is who some changes are for.
+type accountKey struct {
+	name    string
+	offline bool
 }
 
 // newLevel is a level that only a restart gives. deposed is whether the same changes took
@@ -104,6 +111,8 @@ func checkPlayerChanges(changes []api.PlayerChange) error {
 			return refuse("api.bad_request", "level")
 		case c.Level < 0 || c.Level > 4:
 			return refuse("players.bad_level")
+		case c.Offline && c.Action == api.Kick:
+			return refuse("api.bad_request", "offline")
 		case c.Reason != "" && c.Action != api.Kick && c.Action != api.Ban:
 			return refuse("api.bad_request", "reason")
 		case utf8.RuneCountInString(c.Reason) > maxBanReason || strings.ContainsFunc(c.Reason, invisible):
@@ -131,34 +140,44 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 	for _, e := range known {
 		write(e.Name)
 	}
-	now := map[string]*person{}
+	now := map[accountKey]*person{}
 
 	job := playersJob{before: l, lists: list.Whitelist, opLevel: list.OpLevel, levels: map[string]newLevel{}, replaced: map[int]bool{}}
 	plan := &job.plan
 	plan.Changes, plan.Warnings = []api.PlayerChange{}, list.Problems
 	running := d.sup.Snapshot().PID != 0
-	last := map[string]api.PlayerChange{}
+	last := map[accountKey]api.PlayerChange{}
 	deposed := map[string]bool{} // by these changes
 	var removed []*person
 	aboutList := false
 	for _, c := range changes {
-		write(c.Name)
-		c.Name, c.Reason = written[strings.ToLower(c.Name)], strings.TrimSpace(c.Reason)
-		if last[c.Name] == c {
+		if c.Offline && !list.Offline {
+			return playersJob{}, api.Fail(http.StatusConflict, "players.not_offline")
+		}
+		if c.Offline && running && l.cached[strings.ToLower(c.Name)] && l.account(c.Name).SameAccount(offlineEntry(c.Name)) {
+			c.Offline = false // they have joined, so the commands are for them
+		}
+		if !c.Offline { // there each spelling is an account
+			write(c.Name)
+			c.Name = written[strings.ToLower(c.Name)]
+		}
+		c.Reason = strings.TrimSpace(c.Reason)
+		who := accountKey{c.Name, c.Offline}
+		if last[who] == c {
 			continue
 		}
-		last[c.Name] = c
-		was := l.person(c.Name)
-		p := now[c.Name]
+		last[who] = c
+		was := l.personOf(c)
+		p := now[who]
 		if p == nil {
 			copied := was
-			p, now[c.Name] = &copied, &copied
+			p, now[who] = &copied, &copied
 		}
 		aboutList = aboutList || c.Action == api.WhitelistAdd || c.Action == api.WhitelistRemove
 		if c.Action == api.WhitelistRemove && !slices.Contains(removed, p) {
 			removed = append(removed, p)
 		}
-		sure := was.known || !running && was.found                         // of who it is
+		sure := c.Offline || was.known || !running && was.found            // of who it is
 		if sure && l.failed[listOf(c.Action)] == nil && alreadySo(*p, c) { // else applying it says how it is
 			if alreadySo(was, c) && !slices.Contains(plan.Same, c.Name) {
 				plan.Same = append(plan.Same, c.Name)
@@ -166,6 +185,8 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 			continue
 		}
 		switch {
+		case c.Offline:
+			job.offline = job.offline || running && listOf(c.Action) != roster.WhitelistFile
 		case c.Action == api.Deop:
 			if _, waits := job.levels[c.Name]; waits {
 				delete(job.levels, c.Name)
@@ -182,7 +203,7 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		plan.Changes = append(plan.Changes, c)
 		job.follow(p, c)
 	}
-	plan.Restart = len(job.levels) > 0
+	plan.Restart = len(job.levels) > 0 || job.offline
 	if aboutList && !job.lists && l.failed[propertiesFile] == nil {
 		plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.whitelist_off"})
 	}
@@ -322,6 +343,9 @@ func (d *daemon) changeEach(op *operation, user string, job playersJob, report *
 		}
 		_, waits := job.levels[c.Name]
 		switch {
+		case c.Offline && job.offline: // all of them, in their order
+		case c.Offline:
+			err = d.changeOffline(user, job, c, report.did)
 		case job.replaced[i]:
 			err = d.listAdmin(user, job, c.Name, report.did) // the later changes count on it
 		case waits && c.Action == api.Op:

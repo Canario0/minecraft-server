@@ -52,6 +52,8 @@ in it: they can join, but Minecraft may disconnect them when the whitelist chang
 Every change is made at once. If it fails for somebody, it says for whom, and the others are done.
 `ban` asks before doing it, unless you add `--yes`.
 
+`--offline`, in all but `kick`, is for [servers without Mojang accounts](#without-mojang-accounts).
+
 With the whitelist off, the list also shows up to 50 players that the server knows.
 
 With it on, `op` also adds them to the whitelist, and `deop` leaves them there. An administrator can join
@@ -73,6 +75,22 @@ first, and warns the players. If you say no, nothing changes. `--yes` does not a
 not wait for the players.
 
 A permissions mod or plugin may change what each level allows.
+
+## Without Mojang accounts
+
+With `online-mode=false`, a player has another account than the one of Mojang with the same name. Until they
+join for the first time, Minecraft takes the one of Mojang, if there is one: they are in the whitelist and
+cannot join, or banned and can.
+
+- In the tab, those say `Mojang`. Open them and choose **Mark as offline**, or use **Add as offline** in **Add…**.
+- With commands, add `--offline`: `mcsctl players whitelist add Notch --offline`.
+
+Write the name as they use it, capitals included: `Notch` and `notch` are two accounts.
+
+The whitelist changes at once. For the administrators and the bans Minecraft has to restart if they have never
+joined: it asks first, as with the levels. If they have, it is done at once.
+
+If two accounts have one name, each has its row.
 
 ## Bedrock players
 
