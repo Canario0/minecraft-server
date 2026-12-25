@@ -160,37 +160,32 @@ func (d *daemon) personIn(file, name string) (person, error) {
 // has none.
 type people struct {
 	lists
-	rows   []*row
-	byID   map[string]*row
-	byName map[string]*row
-}
-
-type row struct {
-	api.Player
-	id string // of the account, or ""
+	rows   []*api.Player
+	byID   map[string]*api.Player
+	byName map[string]*api.Player
 }
 
 func (l lists) people() *people {
-	return &people{lists: l, byID: map[string]*row{}, byName: map[string]*row{}}
+	return &people{lists: l, byID: map[string]*api.Player{}, byName: map[string]*api.Player{}}
 }
 
 // of returns the row of who e is of, adding it if it is new.
-func (p *people) of(e roster.Entry) *row {
+func (p *people) of(e roster.Entry) *api.Player {
 	if e.UUID == "" {
 		e = p.account(e.Name)
 	}
 	id, name := strings.ToLower(e.UUID), p.present(e)
 	key := strings.ToLower(name)
 	r := p.byID[id]
-	if named := p.byName[key]; r == nil && named != nil && (id == "" || named.id == "") {
+	if named := p.byName[key]; r == nil && named != nil && (id == "" || named.UUID == "") {
 		r = named
 	}
 	if r == nil {
-		r = &row{Player: api.Player{Name: name}}
+		r = &api.Player{Name: name}
 		p.rows = append(p.rows, r)
 	}
 	if id != "" {
-		r.id, p.byID[id] = id, r
+		r.UUID, p.byID[id] = id, r
 	}
 	if p.byName[key] == nil {
 		p.byName[key] = r
@@ -215,12 +210,19 @@ func (p *people) sorted() []api.Player {
 		}
 		return 3
 	}
+	other := func(p api.Player) int { // after who has their name
+		if p.Other {
+			return 1
+		}
+		return 0
+	}
 	all := make([]api.Player, 0, len(p.rows))
 	for _, r := range p.rows {
-		all = append(all, r.Player)
+		r.Other = r.UUID != "" && !p.account(r.Name).SameAccount(roster.Entry{UUID: r.UUID})
+		all = append(all, *r)
 	}
 	slices.SortStableFunc(all, func(a, b api.Player) int {
-		return cmp.Or(cmp.Compare(group(a), group(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
+		return cmp.Or(cmp.Compare(group(a), group(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(other(a), other(b)))
 	})
 	return all
 }

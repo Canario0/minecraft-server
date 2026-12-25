@@ -5,6 +5,7 @@
 package roster
 
 import (
+	"crypto/md5"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +45,14 @@ func (e Entry) entry() Entry { return e }
 // SameAccount reports whether e and other are the same account, which has to be known.
 func (e Entry) SameAccount(other Entry) bool {
 	return e.UUID != "" && strings.EqualFold(e.UUID, other.UUID)
+}
+
+// OfflineUUID is the account that Minecraft gives to name, as it is written, when it does not
+// check them with Mojang.
+func OfflineUUID(name string) string {
+	id := md5.Sum([]byte("OfflinePlayer:" + name))
+	id[6], id[8] = id[6]&0x0f|0x30, id[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
 // Op is an operator and its permission level.

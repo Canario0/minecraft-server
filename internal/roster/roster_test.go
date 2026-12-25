@@ -350,3 +350,16 @@ func TestADateThatIsNoText(t *testing.T) {
 		t.Errorf("Accounts = %v, %v", got, err)
 	}
 }
+
+// The UUID with which a server without accounts let each one in.
+func TestOfflineUUID(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{
+		"Notch": "b50ad385-829d-3141-a216-7e7d7539ba7f",
+		"Alex":  "36532b5e-c442-3dbb-a24c-c7e55d0f979a",
+	} {
+		if got := OfflineUUID(name); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+}

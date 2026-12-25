@@ -924,9 +924,9 @@ func TestSettingsInTheHistory(t *testing.T) {
 	t.Parallel()
 	for lang, want := range map[string][]string{
 		"en": {"ana changed max-players=10", "changed outside mcsctl: white-list=true", "the change by luis could not be applied: motd=Hi: all: permission denied ×3",
-			"pepe edited server.properties", "pepe edited config.toml", "eva turned the whitelist on; administrators may be missing: Luis: permission denied", "a save of the settings was interrupted: config.toml is as it was before it"},
+			"pepe edited server.properties", "pepe edited config.toml", "eva turned the whitelist on; administrators may be missing: see the log", "a save of the settings was interrupted: config.toml is as it was before it"},
 		"es": {"ana ha cambiado max-players=10", "cambiado fuera de mcsctl: white-list=true", "no se ha podido aplicar el cambio de luis: motd=Hi: all: permiso denegado ×3",
-			"pepe ha editado server.properties", "pepe ha editado config.toml", "eva puso la whitelist, y pueden faltar administradores: Luis: permiso denegado", "se interrumpió un guardado de los ajustes: config.toml está como antes"},
+			"pepe ha editado server.properties", "pepe ha editado config.toml", "eva puso la whitelist, y pueden faltar administradores: mira el log", "se interrumpió un guardado de los ajustes: config.toml está como antes"},
 	} {
 		s := newService()
 		s.st.History = []state.Event{
@@ -935,7 +935,7 @@ func TestSettingsInTheHistory(t *testing.T) {
 				Detail: "motd=Hi: all: " + i18n.Embed(i18n.Message{Key: "error.other", Args: []string{"os.permission"}})},
 			event(4*time.Minute, "pepe", "settings_file", "properties"), event(5*time.Minute, "pepe", "settings_file", "config"),
 			event(6*time.Minute, "", "settings_undone", "config.toml"),
-			event(7*time.Minute, "eva", "whitelist_failed", i18n.Embed(playersFailed("Luis", msg("os.permission")))),
+			event(7*time.Minute, "eva", "whitelist_failed", ""),
 		}
 		r := newRig(t, s, lang, 100, 30)
 		r.shows(want...)

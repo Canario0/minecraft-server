@@ -226,6 +226,20 @@ func alreadySo(p person, c api.PlayerChange) bool {
 	return false
 }
 
+// has reports whether the account of p has what action takes away, whatever others with their
+// name have.
+func has(p person, action string) bool {
+	switch action {
+	case api.WhitelistRemove:
+		return p.Listed
+	case api.Deop:
+		return p.op
+	case api.Pardon:
+		return p.Banned
+	}
+	return false
+}
+
 // follow leaves p as it is after c.
 func (job playersJob) follow(p *person, c api.PlayerChange) {
 	switch c.Action {
@@ -549,7 +563,7 @@ func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (se
 	if err != nil {
 		return false, err
 	}
-	before := so(was)
+	before, had := so(was), was.known && has(was, c.Action)
 	if before && was.known {
 		return false, nil
 	}
@@ -559,7 +573,7 @@ func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (se
 	}
 	return true, d.await(answer, func() (bool, error) {
 		p, err := d.personIn(file, c.Name)
-		return err == nil && so(p) && (p.known || !before), err
+		return err == nil && (so(p) && (p.known || !before) || had && !has(p, c.Action)), err
 	})
 }
 

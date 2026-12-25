@@ -35,7 +35,7 @@ type playersScreen struct {
 	gen    int    // only the answer to the last question counts
 	seen   string // what the status said of the server when they were asked for: see markOf
 
-	focus  string // the name of who has the focus
+	focus  string // who has the focus: see rowKey
 	at     int    // the row that they had
 	button int    // of the buttons, from 1; 0 if the focus is on the list
 	scroll int
@@ -106,7 +106,7 @@ func (s *playersScreen) update(m *model, msg rosterMsg) tea.Cmd {
 func (s *playersScreen) rows(m *model) []present.PlayerRow {
 	rows := present.PlayerRows(m.p, s.list)
 	for _, c := range s.changes {
-		if !slices.ContainsFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(p.Name, c.Name) }) {
+		if !slices.ContainsFunc(rows, func(p present.PlayerRow) bool { return !p.Other && strings.EqualFold(p.Name, c.Name) }) {
 			rows = append(rows, present.PlayerRow{Player: api.Player{Name: c.Name}, Cells: [4]string{c.Name}})
 		}
 	}
@@ -120,12 +120,20 @@ func (s *playersScreen) index(rows []present.PlayerRow) int {
 		s.focus, s.at = "", 0
 		return -1
 	}
-	i := slices.IndexFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(p.Name, s.focus) })
+	i := slices.IndexFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(rowKey(p.Player), s.focus) })
 	if i < 0 {
 		i = min(s.at, len(rows)-1)
 	}
-	s.focus, s.at = rows[i].Name, i
+	s.focus, s.at = rowKey(rows[i].Player), i
 	return i
+}
+
+// rowKey is who p is in the list: their name, or the account if another has that name.
+func rowKey(p api.Player) string {
+	if p.Other {
+		return p.UUID
+	}
+	return p.Name
 }
 
 // buttons are the actions of the tab, in the order of Tab.
@@ -206,7 +214,7 @@ func (s *playersScreen) move(m *model, a action) {
 		i = len(rows) - 1
 	}
 	i = min(max(i, 0), len(rows)-1)
-	s.focus, s.at = rows[i].Name, i
+	s.focus, s.at = rowKey(rows[i].Player), i
 }
 
 // pick is a click on a person: the focus, and Enter.
@@ -215,7 +223,7 @@ func (s *playersScreen) pick(m *model, i int) tea.Cmd {
 	if i < 0 || i >= len(rows) {
 		return nil
 	}
-	s.focus, s.at, s.button, m.tabbing = rows[i].Name, i, 0, false
+	s.focus, s.at, s.button, m.tabbing = rowKey(rows[i].Player), i, 0, false
 	return s.do(m, playerEnter)
 }
 
@@ -452,7 +460,7 @@ func (s *playersScreen) table(m *model, w int) (b block) {
 // row adds a person. Where the columns do not fit it only has what there is to say of them,
 // so that less of it is cut.
 func (s *playersScreen) row(m *model, b *block, i int, p present.PlayerRow, widths [4]int, inLine bool, w int) {
-	focused := p.Name == s.focus && s.button == 0 && !m.tabbing && m.popup == nil
+	focused := rowKey(p.Player) == s.focus && s.button == 0 && !m.tabbing && m.popup == nil
 	lead, name, after := "  ", fit(p.Cells[0], playerName), " "
 	if focused { // without colours the brackets say where the focus is
 		lead = m.look.cyan.Render("▸") + " "
@@ -475,7 +483,7 @@ func (s *playersScreen) row(m *model, b *block, i int, p present.PlayerRow, widt
 		}
 	}
 	marks := ""
-	for _, c := range s.marks(p.Name) {
+	for _, c := range s.marks(rowKey(p.Player)) {
 		marks += " " + m.look.yellow.Render("["+markWord(m, c)+"]")
 	}
 	if marks == "" || width(line+marks) > w { // first who it is, then what is marked, then the rest
@@ -515,9 +523,9 @@ func kindOf(action string) int {
 	return kindBan
 }
 
-// person is what the list says of name: nothing else, if they are not in it.
+// person is what the list says of name, or of a rowKey: nothing else, if they are not in it.
 func (s *playersScreen) person(name string) api.Player {
-	i := slices.IndexFunc(s.list.Players, func(p api.Player) bool { return strings.EqualFold(p.Name, name) })
+	i := slices.IndexFunc(s.list.Players, func(p api.Player) bool { return strings.EqualFold(rowKey(p), name) })
 	if i < 0 {
 		return api.Player{Name: name}
 	}

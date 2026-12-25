@@ -16,7 +16,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/state"
 )
 
-// actionLeftOut is for administrators who could not be put in the whitelist. Detail is why.
+// actionLeftOut is for administrators who could not be put in the whitelist. Who, and why, is in the log.
 const actionLeftOut = "whitelist_failed"
 
 // launchKeepsAdmins is whether the next launch adds the administrators if the whitelist is
@@ -87,7 +87,7 @@ func (d *daemon) keepAdmins(user string) {
 	}
 	if len(failed) > 0 {
 		d.log.Printf("administrators may be missing from the whitelist: %s", english(&api.Error{Msgs: failed}))
-		d.record(user, actionLeftOut, i18n.Embed(failed...))
+		d.record(user, actionLeftOut, "")
 	}
 }
 

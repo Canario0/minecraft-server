@@ -70,6 +70,13 @@ func (m *machine) leftOut() (events []state.Event) {
 	return events
 }
 
+// leftOutLog is what the log says of them, whole.
+func (m *machine) leftOutLog() string {
+	_, why, _ := strings.Cut(m.logged(), "administrators may be missing from the whitelist: ")
+	why, _, _ = strings.Cut(why, "\n")
+	return why
+}
+
 func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 	t.Parallel()
 	restart := func(t *testing.T, r *running) {
@@ -195,7 +202,7 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		must(t, os.Chmod(m.p.ServerDir, 0o500))
 		t.Cleanup(func() { os.Chmod(m.p.ServerDir, 0o755) })
 		r.d.keepAdmins(me(t))
-		if got := m.leftOut(); len(got) != 1 || !strings.Contains(got[0].Detail, roster.WhitelistFile) || m.addedBy(me(t), "Luis") != 0 {
+		if got := m.leftOut(); len(got) != 1 || !strings.Contains(m.leftOutLog(), roster.WhitelistFile) || m.addedBy(me(t), "Luis") != 0 {
 			t.Errorf("history %+v", m.state().Get().History)
 		}
 	})
@@ -272,7 +279,7 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 			m.writeList(file, good) // too late: it is not tried again
 			restart(t, r)
 			m.wantListed("Old_Ana")
-			if got := m.leftOut(); len(got) != 1 || got[0].User != me(t) || !strings.Contains(got[0].Detail, file) {
+			if got := m.leftOut(); len(got) != 1 || got[0].User != me(t) || got[0].Detail != "" || !strings.Contains(m.leftOutLog(), file) {
 				t.Errorf("history %+v", got)
 			}
 		})
@@ -283,7 +290,7 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		m.writeList(roster.OpsFile, `[{"name":"Eva","level":4},{"uuid":"2","name":"Luis","level":1}]`)
 		must(t, r.set("white-list", "true"))
 		m.wantListed("Luis", "Old_Ana")
-		if got := m.leftOut(); len(got) != 1 || !strings.Contains(got[0].Detail, "Eva") || strings.Contains(got[0].Detail, "Luis") {
+		if got := m.leftOut(); len(got) != 1 || !strings.Contains(m.leftOutLog(), "Eva") || strings.Contains(m.leftOutLog(), "Luis") {
 			t.Errorf("history %+v", got)
 		}
 	})

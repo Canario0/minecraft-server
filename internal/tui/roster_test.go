@@ -559,3 +559,36 @@ func TestSevenTabsFit(t *testing.T) {
 		}
 	}
 }
+
+// Two accounts with one name are two rows: each has the focus alone, and the one that the
+// commands do not reach only says why.
+func TestTwoRowsWithAName(t *testing.T) {
+	t.Parallel()
+	const mojang = "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+	for lang, why := range map[string]string{"en": "Another account has this name", "es": "Otra cuenta usa ahora este nombre"} {
+		s := rosterService(api.PlayerList{Whitelist: true, OpLevel: 4, OnlineKnown: true, Players: []api.Player{
+			{Name: "Notch", UUID: "b50ad385-829d-3141-a216-7e7d7539ba7f", Listed: true},
+			{Name: "Notch", UUID: mojang, Other: true, Level: 4},
+			{Name: "Sara", UUID: "3", Listed: true},
+		}})
+		r := inPlayers(t, s, lang, 80, 24)
+		r.shows("offline b50a…", "Mojang 069a…")
+		r.keys("home")
+		for _, focus := range []string{"Notch", mojang, "Sara"} {
+			if r.m.roster.focus != focus || strings.Count(r.text(), "▸ ") != 1 {
+				t.Errorf("%s: the focus is on %q, want %q\n%s", lang, r.m.roster.focus, focus, r.text())
+			}
+			r.keys("down")
+		}
+		r.chooses("Notch", r.m.p.T("tui.players.remove"))
+		r.marked(api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove})
+		if n := strings.Count(r.text(), "["+r.m.p.T("tui.players.mark_whitelist_remove")+"]"); n != 1 {
+			t.Errorf("%s: the mark is in %d rows\n%s", lang, n, r.text())
+		}
+		r.menuOf(mojang)
+		r.shows(why)
+		if n := len(r.m.popup.dialog.sheet(r.m).buttons); n != 1 {
+			t.Errorf("%s: %d buttons for an account that no command reaches", lang, n)
+		}
+	}
+}

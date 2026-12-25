@@ -34,7 +34,7 @@ func (d playerMenu) sheet(m *model) sheet {
 	s := &m.roster
 	p := s.person(d.name)
 	sh := sheet{id: "player " + d.name, title: fit(plain(p.Name), playerName), menu: true, text: append(d.facts(m, p), para{}), buttons: []button{closing(m)}}
-	if !instance.ValidPlayerName(p.Name) {
+	if p.Other || !instance.ValidPlayerName(p.Name) {
 		return sh
 	}
 	opens := func(label string, press func(m *model) tea.Cmd) {
@@ -120,7 +120,7 @@ func (d playerMenu) facts(m *model, p api.Player) (text []para) {
 	}
 	var known []string
 	for _, row := range s.rows(m) {
-		if strings.EqualFold(row.Name, p.Name) {
+		if rowKey(row.Player) == rowKey(p) {
 			known = slices.DeleteFunc(row.Cells[1:], func(cell string) bool { return cell == "" })
 		}
 	}
@@ -139,6 +139,9 @@ func (d playerMenu) facts(m *model, p api.Player) (text []para) {
 			key = "tui.players.joins_as_both"
 		}
 		text = append(text, para{text: m.p.T(key), style: m.look.dim.Render, spare: true})
+	}
+	if p.Other {
+		return append(text, para{mark: yellow("!"), text: m.p.T("tui.players.other")})
 	}
 	if !instance.ValidPlayerName(p.Name) {
 		text = append(text, para{mark: yellow("!"), text: m.p.T("tui.players.odd_name")})
