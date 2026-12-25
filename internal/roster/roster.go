@@ -5,6 +5,7 @@
 package roster
 
 import (
+	"bytes"
 	"crypto/md5"
 	"encoding/json"
 	"errors"
@@ -146,28 +147,47 @@ func SetLevel(dir string, e Entry, level int) error {
 // Remove takes out of the list in file the entries that are of name, as theirs says, and
 // reports whether there was one.
 func Remove(dir, file, name string, theirs func(Entry) bool) (bool, error) {
-	found := false
-	err := edit(dir, file, []string{name}, func(records []record) ([]record, bool) {
-		n := len(records)
-		records = slices.DeleteFunc(records, func(r record) bool { return theirs(r.entry()) })
-		found = len(records) < n
-		return records, found
-	})
-	return found, err
+	if err := checkNames(name); err != nil {
+		return false, err
+	}
+	list, err := Raw(dir, file)
+	if err != nil {
+		return false, err
+	}
+	list, found, err := RemoveFrom(list, theirs)
+	if err != nil || !found {
+		return false, err
+	}
+	return true, Replace(dir, file, list)
 }
 
 // Add puts in the whitelist those of all who are not in it, in one write.
 func Add(dir string, all ...Entry) error {
+	list, err := Raw(dir, WhitelistFile)
+	if err != nil {
+		return err
+	}
+	added, err := AddTo(list, all...)
+	if err != nil || bytes.Equal(added, list) {
+		return err
+	}
+	return Replace(dir, WhitelistFile, added)
+}
+
+// AddTo returns list with those of all who are not in it, or list itself if all are.
+func AddTo(list json.RawMessage, all ...Entry) (json.RawMessage, error) {
 	added := make([]record, len(all))
-	names := make([]string, len(all))
 	for i, e := range all {
+		if err := checkNames(e.Name); err != nil {
+			return nil, err
+		}
 		r, err := toRecord(e)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		added[i], names[i] = r, e.Name
+		added[i] = r
 	}
-	return edit(dir, WhitelistFile, names, func(records []record) ([]record, bool) {
+	list, _, err := change(list, func(records []record) ([]record, bool) {
 		n := len(records)
 		for i, e := range all {
 			if !slices.ContainsFunc(records, func(r record) bool { return e.SameAccount(r.entry()) }) {
@@ -176,6 +196,49 @@ func Add(dir string, all ...Entry) error {
 		}
 		return records, len(records) > n
 	})
+	return list, err
+}
+
+// RemoveFrom returns list without the entries that theirs says, and reports whether
+// there was one. Without one, it is list itself.
+func RemoveFrom(list json.RawMessage, theirs func(Entry) bool) (json.RawMessage, bool, error) {
+	return change(list, func(records []record) ([]record, bool) {
+		n := len(records)
+		records = slices.DeleteFunc(records, func(r record) bool { return theirs(r.entry()) })
+		return records, len(records) < n
+	})
+}
+
+// Raw returns the list in file as it is written, or an empty one if it is not there.
+func Raw(dir, file string) (json.RawMessage, error) {
+	path := filepath.Join(dir, file)
+	var data json.RawMessage
+	if err := load(path, &data); err != nil {
+		return nil, err
+	}
+	var records []record
+	if data != nil {
+		if err := json.Unmarshal(data, &records); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+	}
+	if records == nil { // no file, or null
+		return json.RawMessage("[]"), nil
+	}
+	return data, nil
+}
+
+// Replace writes list as file, keeping its mode.
+func Replace(dir, file string, list json.RawMessage) error {
+	path := filepath.Join(dir, file)
+	mode := os.FileMode(0o600)
+	switch info, err := os.Lstat(path); {
+	case err == nil && info.Mode().IsRegular():
+		mode = info.Mode().Perm()
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	return fsutil.WriteAtomic(path, list, mode)
 }
 
 // AddBan bans e for ever, also if they have a ban with an end. Someone already banned for
@@ -251,33 +314,44 @@ func load(path string, list any) error {
 	return nil
 }
 
-// edit rewrites file with what change makes of its entries, keeping its mode. names
-// are the players that the change is about.
-func edit(dir, file string, names []string, change func([]record) ([]record, bool)) error {
+// checkNames fails with the first name that no player can have.
+func checkNames(names ...string) error {
 	for _, name := range names {
 		if !instance.ValidPlayerName(name) {
 			return fmt.Errorf("invalid player name %q", name)
 		}
 	}
-	path := filepath.Join(dir, file)
-	var records []record
-	if err := load(path, &records); err != nil {
+	return nil
+}
+
+// edit rewrites file with what apply makes of its entries, keeping its mode. names
+// are the players that the change is about.
+func edit(dir, file string, names []string, apply func([]record) ([]record, bool)) error {
+	if err := checkNames(names...); err != nil {
 		return err
 	}
-	records, changed := change(records)
-	if !changed {
-		return nil
-	}
-	data, err := json.MarshalIndent(records, "", "  ")
+	list, err := Raw(dir, file)
 	if err != nil {
 		return err
 	}
-	mode := os.FileMode(0o600)
-	switch info, err := os.Lstat(path); {
-	case err == nil:
-		mode = info.Mode().Perm()
-	case !errors.Is(err, fs.ErrNotExist):
+	list, changed, err := change(list, apply)
+	if err != nil || !changed {
 		return err
 	}
-	return fsutil.WriteAtomic(path, data, mode)
+	return Replace(dir, file, list)
+}
+
+// change returns what apply makes of the entries of list, or list itself if apply
+// says that it changed nothing.
+func change(list json.RawMessage, apply func([]record) ([]record, bool)) (json.RawMessage, bool, error) {
+	var records []record
+	if err := json.Unmarshal(list, &records); err != nil {
+		return nil, false, fmt.Errorf("parse a list of players: %w", err)
+	}
+	records, changed := apply(records)
+	if !changed {
+		return list, false, nil
+	}
+	data, err := json.MarshalIndent(records, "", "  ")
+	return data, err == nil, err
 }
