@@ -93,12 +93,10 @@ func (d *daemon) changeOffline(user string, job playersJob, c api.PlayerChange, 
 		c.Level = cmp.Or(c.Level, p.Level, job.opLevel)
 		args = append(args, strconv.Itoa(c.Level))
 	}
-	if alreadySo(p, c) {
-		did("players.did_"+c.Action, args...)
-		return nil
-	}
-	if err := d.edit(user, c, offlineEntry(c.Name)); err != nil {
-		return err
+	if !alreadySo(p, c) {
+		if err := d.edit(user, c, offlineEntry(c.Name)); err != nil {
+			return err
+		}
 	}
 	if file == roster.WhitelistFile && d.sup.Snapshot().PID != 0 {
 		if _, err := d.say(user, "whitelist reload"); err != nil {
@@ -135,7 +133,7 @@ func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 		}
 		_, err = roster.Remove(dir, file, c.Name, theirs)
 	}
-	if err == nil && c.Offline && !removes { // in the place of the one that Minecraft took for them
+	if err == nil && c.Offline && !removes && file != roster.BansFile { // in the place of the one that Minecraft took for them; a ban does no harm
 		_, err = roster.Remove(dir, file, c.Name, func(e roster.Entry) bool {
 			return roster.Same(e.Name, c.Name) && !strings.EqualFold(e.UUID, roster.OfflineUUID(e.Name))
 		})
@@ -221,7 +219,11 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 			if err := op.ctx.Err(); err != nil { // somebody forced the stop
 				return err
 			}
-			if err := d.changeOffline(user, job, c, report.did); err != nil {
+			err := d.stillOp(job, c)
+			if err == nil {
+				err = d.changeOffline(user, job, c, report.did)
+			}
+			if err != nil {
 				report.fail(c.Name, err)
 			}
 			continue
@@ -254,6 +256,16 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 		return err
 	}
 	report.did("players.restarted")
+	return nil
+}
+
+// stillOp fails if c gives a level to an offline account that was an administrator for the
+// plan, and somebody has changed that during the wait.
+func (d *daemon) stillOp(job playersJob, c api.PlayerChange) error {
+	deposed := slices.ContainsFunc(job.plan.Changes, func(o api.PlayerChange) bool { return o.Offline && o.Name == c.Name && o.Action == api.Deop })
+	if c.Action == api.Op && !deposed && job.before.personOf(c).op && !d.lists().personOf(c).op {
+		return api.Fail(http.StatusConflict, "players.no_longer_op")
+	}
 	return nil
 }
 

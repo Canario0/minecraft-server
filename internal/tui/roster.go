@@ -91,6 +91,11 @@ func (s *playersScreen) update(m *model, msg rosterMsg) tea.Cmd {
 	}
 	was := s.list
 	s.list, s.loaded, s.loader = msg.list, true, m.st.Loader
+	for _, p := range s.list.Players { // what is marked for them stays theirs if they leave the list
+		if s.offline(p) {
+			s.asOffline(p.Name)
+		}
+	}
 	s.keepInStep()
 	if s.applying != nil {
 		s.dropped = nil
@@ -107,7 +112,7 @@ func (s *playersScreen) update(m *model, msg rosterMsg) tea.Cmd {
 func (s *playersScreen) rows(m *model) []present.PlayerRow {
 	rows := present.PlayerRows(m.p, s.list)
 	for _, c := range s.changes {
-		if !slices.ContainsFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(s.key(p.Player), accountOf(c)) }) {
+		if !slices.ContainsFunc(rows, func(p present.PlayerRow) bool { return strings.EqualFold(s.key(p.Player), s.accountOf(c)) }) {
 			rows = append(rows, s.newRow(c))
 		}
 	}
@@ -118,7 +123,7 @@ func (s *playersScreen) rows(m *model) []present.PlayerRow {
 func (s *playersScreen) newRow(c api.PlayerChange) present.PlayerRow {
 	row := present.PlayerRow{Player: api.Player{Name: c.Name}, Cells: [4]string{c.Name}}
 	if c.Offline {
-		row.UUID, row.Cells[3] = accountOf(c), "offline"
+		row.UUID, row.Cells[3] = s.accountOf(c), "offline"
 	}
 	return row
 }
@@ -147,12 +152,12 @@ func (s *playersScreen) key(p api.Player) string {
 	return p.Name
 }
 
-// accountOf is the key of who c is for.
-func accountOf(c api.PlayerChange) string {
+// accountOf is the key of who c is for: with only a name, who the commands reach by it.
+func (s *playersScreen) accountOf(c api.PlayerChange) string {
 	if c.Offline {
 		return roster.OfflineUUID(c.Name)
 	}
-	return c.Name
+	return s.key(s.person(c.Name))
 }
 
 // offline is whether p is the account that this server makes from their name. The commands
@@ -570,7 +575,9 @@ func kindOf(action string) int {
 
 // person is what the list says of name, or of a key: nothing else, if they are not in it.
 func (s *playersScreen) person(name string) api.Player {
-	i := slices.IndexFunc(s.list.Players, func(p api.Player) bool { return strings.EqualFold(s.key(p), name) })
+	i := slices.IndexFunc(s.list.Players, func(p api.Player) bool {
+		return strings.EqualFold(s.key(p), name) || !p.Other && strings.EqualFold(p.Name, name)
+	})
 	if i < 0 {
 		if exact, ok := s.offlines[name]; ok {
 			return api.Player{Name: exact, UUID: name}
@@ -582,8 +589,9 @@ func (s *playersScreen) person(name string) api.Player {
 
 // marks are the changes marked for name, or for a key.
 func (s *playersScreen) marks(name string) (all []api.PlayerChange) {
+	key := s.key(s.person(name))
 	for _, c := range s.changes {
-		if strings.EqualFold(accountOf(c), name) {
+		if strings.EqualFold(s.accountOf(c), key) {
 			all = append(all, c)
 		}
 	}
@@ -622,7 +630,7 @@ func (s *playersScreen) putIn(c api.PlayerChange) {
 	at := len(s.changes)
 	if c.Action == api.Op { // it may give access too: if that is to be taken away, it has to be after
 		if i := slices.IndexFunc(s.changes, func(o api.PlayerChange) bool {
-			return o.Action == api.WhitelistRemove && strings.EqualFold(accountOf(o), accountOf(c))
+			return o.Action == api.WhitelistRemove && strings.EqualFold(s.accountOf(o), s.accountOf(c))
 		}); i >= 0 {
 			at = i
 		}
@@ -640,21 +648,22 @@ func (s *playersScreen) unmark(name string, those func(action string) bool) {
 // takeOut takes out the marks of name whose action is one of those, and the ones that made no
 // sense without them.
 func (s *playersScreen) takeOut(name string, those func(action string) bool) {
+	key := s.key(s.person(name))
 	unpardoned := s.markOfKind(name, kindBan).Action == api.Pardon && those(api.Pardon) && s.person(name).Banned
 	s.changes = slices.DeleteFunc(s.changes, func(c api.PlayerChange) bool {
 		given := c.Action == api.Op || c.Action == api.WhitelistAdd // nothing is, to who is banned
-		return strings.EqualFold(accountOf(c), name) && (those(c.Action) || unpardoned && given)
+		return strings.EqualFold(s.accountOf(c), key) && (those(c.Action) || unpardoned && given)
 	})
 }
 
 // already is whether c would change nothing. Of a file that cannot be read it is not known.
 func (s *playersScreen) already(c api.PlayerChange) bool {
-	p := s.person(accountOf(c))
+	p := s.person(s.accountOf(c))
 	file, so := roster.BansFile, p.Banned == (c.Action == api.Ban)
 	switch c.Action {
 	case api.WhitelistAdd, api.WhitelistRemove:
 		file, so = roster.WhitelistFile, p.Listed == (c.Action == api.WhitelistAdd)
-		if c.Action == api.WhitelistRemove && s.markOfKind(accountOf(c), kindAdmin).Action == api.Op {
+		if c.Action == api.WhitelistRemove && s.markOfKind(s.accountOf(c), kindAdmin).Action == api.Op {
 			so = false // the level gives it, if the whitelist is on by then
 		}
 	case api.Op:

@@ -509,6 +509,10 @@ func TestTwoAccountsWithAName(t *testing.T) {
 	if got := r.roster().Players; !slices.Equal(got, want) {
 		t.Errorf("players %+v", got)
 	}
+	plan := r.playersPlan(api.PlayerChange{Name: "Ana", Action: api.Deop})
+	if !slices.ContainsFunc(plan.Warnings, func(w i18n.Message) bool { return w.Key == "players.other_stays" }) {
+		t.Errorf("nothing said of the other one: %+v", plan.Warnings)
+	}
 	ps, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Deop})
 	if err != nil || !slices.Equal(did(ps), []string{"players.did_deop Ana"}) {
 		t.Errorf("said %q, %v", did(ps), err)

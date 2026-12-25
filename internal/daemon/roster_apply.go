@@ -154,9 +154,6 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		if c.Offline && !list.Offline {
 			return playersJob{}, api.Fail(http.StatusConflict, "players.not_offline")
 		}
-		if c.Offline && running && l.cached[strings.ToLower(c.Name)] && l.account(c.Name).SameAccount(offlineEntry(c.Name)) {
-			c.Offline = false // they have joined, so the commands are for them
-		}
 		if !c.Offline { // there each spelling is an account
 			write(c.Name)
 			c.Name = written[strings.ToLower(c.Name)]
@@ -177,7 +174,10 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		if c.Action == api.WhitelistRemove && !slices.Contains(removed, p) {
 			removed = append(removed, p)
 		}
-		sure := c.Offline || was.known || !running && was.found            // of who it is
+		sure := was.known || !running && was.found // of who it is
+		if c.Offline && running && listOf(c.Action) == roster.WhitelistFile {
+			sure = false // Minecraft may not have read the file
+		}
 		if sure && l.failed[listOf(c.Action)] == nil && alreadySo(*p, c) { // else applying it says how it is
 			if alreadySo(was, c) && !slices.Contains(plan.Same, c.Name) {
 				plan.Same = append(plan.Same, c.Name)
@@ -186,7 +186,8 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		}
 		switch {
 		case c.Offline:
-			job.offline = job.offline || running && listOf(c.Action) != roster.WhitelistFile
+			level := c.Action == api.Op && (was.op || c.Level != 0 && c.Level != list.OpLevel)
+			job.offline = job.offline || running && listOf(c.Action) != roster.WhitelistFile && (level || !l.joined(c.Name))
 		case c.Action == api.Deop:
 			if _, waits := job.levels[c.Name]; waits {
 				delete(job.levels, c.Name)
@@ -199,6 +200,9 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 			deposed[c.Name] = true
 		case running && c.Action == api.Op && c.Level != 0 && (p.op || c.Level != job.opLevel):
 			job.levels[c.Name] = newLevel{c.Level, deposed[c.Name]}
+		}
+		if running && !c.Offline && l.othersKeep(c.Name, c.Action) {
+			plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.other_stays", Args: []string{c.Name}})
 		}
 		plan.Changes = append(plan.Changes, c)
 		job.follow(p, c)
@@ -344,6 +348,9 @@ func (d *daemon) changeEach(op *operation, user string, job playersJob, report *
 		_, waits := job.levels[c.Name]
 		switch {
 		case c.Offline && job.offline: // all of them, in their order
+		case c.Offline && !job.stopped && listOf(c.Action) != roster.WhitelistFile: // they have joined
+			c.Offline = false
+			err = change(user, job, c, report.did)
 		case c.Offline:
 			err = d.changeOffline(user, job, c, report.did)
 		case job.replaced[i]:

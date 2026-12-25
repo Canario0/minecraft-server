@@ -112,7 +112,11 @@ func (a *app) playersChange(name, action string, offer func(api.Player) bool) *c
 		Use: name + " NAME...", Short: a.text.T("cli.players_" + action),
 		ValidArgsFunction: a.playerNames(offer),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			names := splitNames(args)
+			same := strings.EqualFold
+			if f.offline { // each spelling is an account
+				same = func(a, b string) bool { return a == b }
+			}
+			names := splitNames(args, same)
 			if len(names) == 0 {
 				return fail("cli.players_names", strings.TrimPrefix(cmd.CommandPath(), "mcsctl players "))
 			}
@@ -144,12 +148,12 @@ func (a *app) playersChange(name, action string, offer func(api.Player) bool) *c
 }
 
 // splitNames are the names in args, separated by spaces or commas, each one once.
-func splitNames(args []string) []string {
+func splitNames(args []string, same func(a, b string) bool) []string {
 	var names []string
 	for _, arg := range args {
 		for name := range strings.SplitSeq(arg, ",") {
 			name = strings.TrimSpace(name)
-			if name != "" && !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) }) {
+			if name != "" && !slices.ContainsFunc(names, func(n string) bool { return same(n, name) }) {
 				names = append(names, name)
 			}
 		}
@@ -223,7 +227,7 @@ func (a *app) playerNames(offer func(api.Player) bool) cobra.CompletionFunc {
 		}
 		comma := strings.LastIndex(start, ",") + 1
 		before, last := start[:comma], strings.ToLower(start[comma:])
-		given := splitNames(append(slices.Clip(args), before))
+		given := splitNames(append(slices.Clip(args), before), strings.EqualFold)
 		for _, p := range list.Players {
 			taken := slices.ContainsFunc(given, func(n string) bool { return strings.EqualFold(n, p.Name) })
 			// A name that cannot be typed as it is would be run by bash, so it is left out.

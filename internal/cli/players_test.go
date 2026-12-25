@@ -148,17 +148,18 @@ func TestPlayersCommands(t *testing.T) {
 		return all
 	}
 	for args, want := range map[string][]api.PlayerChange{
-		"whitelist add Ana Luis":      change(api.WhitelistAdd, "Ana", "Luis"),
-		"whitelist add Ana,,Luis ana": change(api.WhitelistAdd, "Ana", "Luis"),
-		"whitelist remove Ana,":       change(api.WhitelistRemove, "Ana"),
-		"op Ana LUIS,luis":            change(api.Op, "Ana", "LUIS"),
-		"op Ana --level 3":            {{Name: "Ana", Action: api.Op, Level: 3}},
-		"whitelist add Ana --offline": {{Name: "Ana", Action: api.WhitelistAdd, Offline: true}},
-		"deop Ana --offline --yes":    {{Name: "Ana", Action: api.Deop, Offline: true}},
-		"deop Ana":                    change(api.Deop, "Ana"),
-		"pardon Ana,Luis":             change(api.Pardon, "Ana", "Luis"),
-		"kick Ana Luis --reason afk":  {{Name: "Ana", Action: api.Kick, Reason: "afk"}, {Name: "Luis", Action: api.Kick, Reason: "afk"}},
-		"ban Ana --reason x --yes":    {{Name: "Ana", Action: api.Ban, Reason: "x"}},
+		"whitelist add Ana Luis":              change(api.WhitelistAdd, "Ana", "Luis"),
+		"whitelist add Ana,,Luis ana":         change(api.WhitelistAdd, "Ana", "Luis"),
+		"whitelist remove Ana,":               change(api.WhitelistRemove, "Ana"),
+		"op Ana LUIS,luis":                    change(api.Op, "Ana", "LUIS"),
+		"op Ana --level 3":                    {{Name: "Ana", Action: api.Op, Level: 3}},
+		"whitelist add Ana --offline":         {{Name: "Ana", Action: api.WhitelistAdd, Offline: true}},
+		"whitelist add Ana,ana,Ana --offline": {{Name: "Ana", Action: api.WhitelistAdd, Offline: true}, {Name: "ana", Action: api.WhitelistAdd, Offline: true}},
+		"deop Ana --offline --yes":            {{Name: "Ana", Action: api.Deop, Offline: true}},
+		"deop Ana":                            change(api.Deop, "Ana"),
+		"pardon Ana,Luis":                     change(api.Pardon, "Ana", "Luis"),
+		"kick Ana Luis --reason afk":          {{Name: "Ana", Action: api.Kick, Reason: "afk"}, {Name: "Luis", Action: api.Kick, Reason: "afk"}},
+		"ban Ana --reason x --yes":            {{Name: "Ana", Action: api.Ban, Reason: "x"}},
 	} {
 		b.playersPlanned, b.playersApplying = nil, nil
 		code, out, errOut := call(append([]string{"players"}, strings.Fields(args)...)...)

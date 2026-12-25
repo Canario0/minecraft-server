@@ -626,3 +626,31 @@ func TestMarkAsOffline(t *testing.T) {
 	r.press("Do not add")
 	r.marked()
 }
+
+// Marked by name, somebody may turn out to be an offline account, and is the same person.
+func TestMarkOfWhoIsOffline(t *testing.T) {
+	t.Parallel()
+	s := rosterService(api.PlayerList{Whitelist: true, OpLevel: 4, OnlineKnown: true, Offline: true})
+	r := inPlayers(t, s, "en", 80, 24)
+	r.click("Add…")
+	r.types("Zoe")
+	r.press("Add")
+	r.marked(api.PlayerChange{Name: "Zoe", Action: api.WhitelistAdd})
+	zoe := api.Player{Name: "Zoe", UUID: roster.OfflineUUID("Zoe"), Listed: true}
+	list := func(all ...api.Player) {
+		s.withRoster(func(l *api.PlayerList) { l.Players = all })
+		n := s.called("roster")
+		r.pass(r.m.t.players)
+		r.until("the list is read", func() bool { return s.called("roster") > n && !r.m.roster.asking })
+	}
+	list(zoe)
+	r.marked()
+
+	r.chooses(roster.OfflineUUID("Zoe"), "Ban…", "Mark")
+	want := api.PlayerChange{Name: "Zoe", Action: api.Ban, Offline: true}
+	r.marked(want)
+	list() // somebody else takes them out
+	r.marked(want)
+	r.menuOf(roster.OfflineUUID("Zoe"))
+	r.shows("Zoe", "Do not ban")
+}

@@ -82,9 +82,30 @@ func (l lists) account(name string) roster.Entry {
 }
 
 // theirs reports whether e is of name: of its account, or with that name while the account
-// of e is not known to have another.
+// of e is not known to have another. An offline account is of its name as it is written.
 func (l lists) theirs(name string, e roster.Entry) bool {
-	return l.account(name).SameAccount(e) || roster.Same(l.present(e), name)
+	return l.account(name).SameAccount(e) ||
+		roster.Same(l.present(e), name) && (e.Name == name || !strings.EqualFold(e.UUID, roster.OfflineUUID(e.Name)))
+}
+
+// joined reports whether the commands for name are for its offline account, which has joined.
+func (l lists) joined(name string) bool {
+	return l.cached[strings.ToLower(name)] && l.account(name).SameAccount(offlineEntry(name))
+}
+
+// othersKeep reports whether another account with that name has what the command of action
+// takes away from the account of name.
+func (l lists) othersKeep(name, action string) bool {
+	list := l.whitelist
+	switch action {
+	case api.WhitelistRemove:
+	case api.Deop:
+		list = l.opEntries()
+	default:
+		return false
+	}
+	who := l.account(name)
+	return who.UUID != "" && slices.ContainsFunc(list, func(e roster.Entry) bool { return l.theirs(name, e) && !who.SameAccount(e) })
 }
 
 // without reports whether it is certain that nobody called name is in list. If the account

@@ -143,7 +143,7 @@ func (s *playersScreen) inPlan(m *model, plan api.PlayersPlan, c api.PlayerChang
 	access := slices.ContainsFunc(plan.Changes, func(o api.PlayerChange) bool {
 		return kindOf(o.Action) == kindAccess && strings.EqualFold(o.Name, c.Name)
 	})
-	if c.Action == api.Op && s.list.Whitelist && !s.person(accountOf(c)).Listed && !access {
+	if c.Action == api.Op && s.list.Whitelist && !s.person(s.accountOf(c)).Listed && !access {
 		return m.p.T("tui.players.and_access", text)
 	}
 	return text
@@ -224,7 +224,7 @@ func (s *playersScreen) differs(was api.PlayerList, changes []api.PlayerChange) 
 	before := playersScreen{list: was, offlines: s.offlines}
 	return was.Whitelist != s.list.Whitelist || was.Enforced != s.list.Enforced || !slices.Equal(changes, s.changes) ||
 		slices.ContainsFunc(changes, func(c api.PlayerChange) bool {
-			old, now := before.person(accountOf(c)), s.person(accountOf(c))
+			old, now := before.person(s.accountOf(c)), s.person(s.accountOf(c))
 			old.Online = now.Online // who plays does not matter
 			return old != now
 		})

@@ -17,11 +17,17 @@ const mojangsNotch = "069a79f4-44e9-4726-a5be-fca90e38aaf5"
 // the one of Mojang.
 func offlineServer(t *testing.T, stopped bool) (*machine, *running) {
 	t.Helper()
+	return offlineServerWith(t, stopped, mojangsNotch)
+}
+
+// offlineServerWith is that server, where Minecraft knows Notch by that account.
+func offlineServerWith(t *testing.T, stopped bool, notch string) (*machine, *running) {
+	t.Helper()
 	m := newMachine(t)
 	m.install()
 	m.addProperty("online-mode=false")
 	m.writeList(roster.WhitelistFile, `[{"uuid":"`+mojangsNotch+`","name":"Notch"},{"uuid":"`+roster.OfflineUUID("notch")+`","name":"notch"}]`)
-	m.writeList(roster.KnownFile, cached(mojangsNotch, "Notch", future))
+	m.writeList(roster.KnownFile, cached(notch, "Notch", future))
 	phase := "running"
 	if stopped {
 		m.saveState(stoppedNow(t))
@@ -97,10 +103,54 @@ func TestOfflineAdminAndBan(t *testing.T) {
 // Once they have joined, Minecraft knows them, and there is nothing special to do.
 func TestOfflineAfterJoining(t *testing.T) {
 	t.Parallel()
-	m, r := offlineServer(t, false)
-	m.writeList(roster.KnownFile, cached(roster.OfflineUUID("Notch"), "Notch", future))
-	if plan := r.playersPlan(offlineTo("Notch", api.Ban)); plan.Restart || len(plan.Changes) != 1 || plan.Changes[0].Offline {
-		t.Errorf("%+v", plan)
+	m, r := offlineServerWith(t, false, roster.OfflineUUID("Notch"))
+	for _, action := range []string{api.Ban, api.Pardon, api.Op} {
+		c := offlineTo("Notch", action)
+		if plan := r.playersPlan(c); plan.Restart || !slices.Equal(plan.Changes, []api.PlayerChange{c}) {
+			t.Errorf("%+v", plan)
+		}
+		ps, err := r.changePlayers(c)
+		if err != nil || len(did(ps)) == 0 {
+			t.Errorf("%s: %q, %v", action, did(ps), err)
+		}
+	}
+	m.wantAccounts(roster.OpsFile, roster.OfflineUUID("Notch"))
+	c := offlineTo("Notch", api.Op)
+	c.Level = 1
+	if plan := r.playersPlan(c); !plan.Restart {
+		t.Error("a level without a restart")
+	}
+}
+
+// With Minecraft stopped, a name in other capitals is another person, and is left alone.
+func TestStoppedRemovalLeavesOtherCapitals(t *testing.T) {
+	t.Parallel()
+	m, r := offlineServer(t, true)
+	_, err := r.changePlayers(api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove})
+	must(t, err)
+	m.wantAccounts(roster.WhitelistFile, roster.OfflineUUID("notch"))
+}
+
+// A ban of the offline account does not let in that of Mojang, which may be another person.
+func TestOfflineBanKeepsTheOther(t *testing.T) {
+	t.Parallel()
+	m, r := offlineServer(t, true)
+	m.writeList(roster.BansFile, `[{"uuid":"`+mojangsNotch+`","name":"Notch"}]`)
+	_, err := r.changePlayers(offlineTo("Notch", api.Ban))
+	must(t, err)
+	m.wantAccounts(roster.BansFile, mojangsNotch, roster.OfflineUUID("Notch"))
+}
+
+// What the file says already, Minecraft may not have read: it is told every time.
+func TestOfflineWhitelistIsReadAgain(t *testing.T) {
+	t.Parallel()
+	_, r := offlineServer(t, false)
+	for range 2 {
+		_, err := r.changePlayers(offlineTo("Notch", api.WhitelistAdd))
+		must(t, err)
+	}
+	if got := r.commanded(); len(got) != 2 {
+		t.Errorf("told %q", got)
 	}
 }
 
