@@ -275,6 +275,17 @@ func ReplaceProperties(dir string, base Revision, content []byte) error {
 	return edit(dir, base, func([]byte) ([]byte, error) { return content, nil })
 }
 
+// PrepareContent is PrepareProperties for ReplaceProperties.
+func PrepareContent(dir string, base Revision, content []byte) (fsutil.Write, error) {
+	if _, err := ParseProperties(content); err != nil {
+		return fsutil.Write{}, err
+	}
+	return prepare(dir, base, func([]byte) ([]byte, error) { return content, nil })
+}
+
+// WithProperty returns data, the content of a server.properties, with key=value.
+func WithProperty(data []byte, key, value string) []byte { return setLine(data, key, value) }
+
 // PropertiesPath is where the server.properties of the server in dir is.
 func PropertiesPath(dir string) string { return filepath.Join(dir, "server.properties") }
 

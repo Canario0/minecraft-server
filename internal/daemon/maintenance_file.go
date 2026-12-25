@@ -32,7 +32,7 @@ type maintenance struct {
 }
 
 func (d *daemon) maintenancePath() string {
-	return filepath.Join(d.restoreWork(), "maintenance.json")
+	return filepath.Join(d.restoreWork(), roster.MaintenanceFile)
 }
 
 // maintenance reads the file, each time. It is nil without one.
@@ -68,12 +68,9 @@ func (d *daemon) saveMaintenance(m *maintenance) error {
 // writeMaintenance writes m as path, and fails unless it is on disk. It makes the
 // folder of path if it is not there.
 func writeMaintenance(path string, m *maintenance) error {
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := encodeMaintenance(path, m)
 	if err != nil {
 		return err
-	}
-	if len(data) > maxMaintenance { // it could not be read back
-		return &os.PathError{Op: "write", Path: path, Err: fsutil.ErrTooBig}
 	}
 	dir := filepath.Dir(path)
 	if err := os.Mkdir(dir, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -87,6 +84,15 @@ func writeMaintenance(path string, m *maintenance) error {
 		return err
 	}
 	return fsutil.WriteAtomic(path, data, 0o600)
+}
+
+// encodeMaintenance is what path has for m.
+func encodeMaintenance(path string, m *maintenance) ([]byte, error) {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err == nil && len(data) > maxMaintenance { // it could not be read back
+		err = &os.PathError{Op: "write", Path: path, Err: fsutil.ErrTooBig}
+	}
+	return data, err
 }
 
 // forgetMaintenance removes the file. It syncs the folder also without one, as a

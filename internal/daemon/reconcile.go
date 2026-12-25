@@ -73,7 +73,7 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 		return props, rev, nil
 	}
 	keys := tracked
-	if m, err := d.maintenance(); m != nil || err != nil { // it has turned the whitelist on
+	if d.whitelistAside() {
 		keys = slices.DeleteFunc(slices.Clone(tracked), func(k string) bool { return k == whiteList })
 	}
 	modified := d.o.now()
@@ -148,6 +148,13 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 		d.log.Printf("cannot save what was changed outside mcsctl: %v", err)
 	}
 	return props, rev, nil
+}
+
+// whitelistAside is whether maintenance has turned the whitelist on, or that cannot be known:
+// then server.properties does not have what was asked for.
+func (d *daemon) whitelistAside() bool {
+	m, err := d.maintenance()
+	return m != nil || err != nil
 }
 
 // companions returns what mcsctl changes too when key takes value, against the

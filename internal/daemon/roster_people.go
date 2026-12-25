@@ -14,7 +14,9 @@ import (
 // lists are Minecraft's files of players. They are of accounts, so who changes their name
 // stays in them with the old one: here is who is who.
 type lists struct {
-	whitelist []roster.Entry
+	whitelist []roster.Entry // during maintenance, the one that comes back at the end
+	temporary []roster.Entry // the one that Minecraft has, the same without maintenance
+	closed    *maintenance   // nil without it
 	ops       []roster.Op
 	bans      []roster.Ban            // without those that have expired
 	expired   []roster.Ban            // which Minecraft may still hold
@@ -33,7 +35,7 @@ func (d *daemon) lists() lists {
 		}
 	}
 	var err error
-	l.whitelist, err = roster.Whitelist(dir)
+	l.whitelist, l.temporary, l.closed, err = d.whitelists()
 	note(roster.WhitelistFile, err)
 	l.ops, err = roster.Ops(dir)
 	note(roster.OpsFile, err)
@@ -55,7 +57,7 @@ func (d *daemon) lists() lists {
 		}
 		l.cached[strings.ToLower(e.Name)] = true
 	}
-	all := slices.Concat(current, l.whitelist, l.opEntries()) // the first ones win
+	all := slices.Concat(current, l.whitelist, l.temporary, l.opEntries()) // the first ones win
 	for _, b := range l.bans {
 		all = append(all, b.Entry)
 	}
@@ -86,6 +88,22 @@ func (l lists) account(name string) roster.Entry {
 func (l lists) theirs(name string, e roster.Entry) bool {
 	return l.account(name).SameAccount(e) ||
 		roster.Same(l.present(e), name) && (e.Name == name || !strings.EqualFold(e.UUID, roster.OfflineUUID(e.Name)))
+}
+
+// theirsOf is whom c, which takes something away, is about.
+func (l lists) theirsOf(c api.PlayerChange) func(roster.Entry) bool {
+	if c.Offline {
+		return offlineEntry(c.Name).SameAccount
+	}
+	return func(e roster.Entry) bool { return l.theirs(c.Name, e) }
+}
+
+// replacedBy is who leaves their place to the offline account of c: the one that Minecraft
+// took for it.
+func (l lists) replacedBy(c api.PlayerChange) func(roster.Entry) bool {
+	return func(e roster.Entry) bool {
+		return (roster.Same(e.Name, c.Name) || l.theirs(c.Name, e)) && !e.SameAccount(offlineEntry(e.Name))
+	}
 }
 
 // joined reports whether the commands for name are for its offline account, which has joined.
@@ -229,9 +247,9 @@ func (l lists) personAs(name string, who roster.Entry, theirs func(roster.Entry)
 	return p
 }
 
-// personIn is how name is in file, which has to be readable.
+// personIn is how name is in file, as Minecraft has it. It has to be readable.
 func (d *daemon) personIn(file, name string) (person, error) {
-	l := d.lists()
+	l := d.lists().inGame()
 	return l.person(name), d.unreadable(file, l.failed[file])
 }
 

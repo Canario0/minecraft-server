@@ -17,6 +17,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/roster"
 	catalog "github.com/Canario0/minecraft-server/internal/settings"
 	"github.com/Canario0/minecraft-server/internal/state"
 )
@@ -42,7 +43,12 @@ const (
 // one file left in the folder of the server, and nothing else.
 func (d *daemon) undoHalfSaves() {
 	fsutil.RemoveTemps(d.p.ServerDir, []string{"server.properties", "mcsctl.json"})
-	for _, r := range fsutil.Recover([]string{d.p.Config, instance.PropertiesPath(d.p.ServerDir)}) {
+	files := []string{d.p.Config, instance.PropertiesPath(d.p.ServerDir)}
+	if notALink(d.restoreWork()) == nil {
+		fsutil.RemoveTemps(d.restoreWork(), []string{roster.MaintenanceFile})
+		files = append(files, d.maintenancePath())
+	}
+	for _, r := range fsutil.Recover(files) {
 		switch {
 		case r.Changed:
 			d.log.Printf("%s was changed after an interrupted save; it is kept, and the old content is in %s", r.Path, r.Kept)
@@ -74,6 +80,7 @@ func (d *daemon) Settings() (api.Settings, error) {
 	}
 	st := d.state.Get()
 	pending := d.pending(st, c, props)
+	closed, _ := d.maintenance() // the status says the error
 	for _, it := range catalog.Catalog {
 		var value string
 		if it.File == catalog.Properties {
@@ -81,6 +88,9 @@ func (d *daemon) Settings() (api.Settings, error) {
 				continue // there is no server
 			}
 			value = nextOf(st, props, it.Key)
+			if it.Key == whiteList && closed != nil {
+				value = strconv.FormatBool(closed.On)
+			}
 		} else {
 			value = configValue(c, it.Key)
 		}
@@ -88,7 +98,7 @@ func (d *daemon) Settings() (api.Settings, error) {
 		if r, ok := st.Requested[it.Key]; ok && r.Failed != "" && props != nil {
 			item.Error = notApplied(it.Key, r)
 		}
-		if it.Key == "white-list" && value == "true" {
+		if it.Key == whiteList && value == "true" {
 			item.Note = i18n.Message{Key: "settings.not_enforced"}
 			if nextOf(st, props, "enforce-whitelist") == "true" {
 				item.Note.Key = "settings.enforced"
@@ -158,7 +168,7 @@ func (d *daemon) pending(st state.State, c config.Config, props map[string]strin
 	}
 	var keys []string
 	for _, it := range catalog.Catalog {
-		if !it.Restart {
+		if !it.Restart || it.Key == whiteList && d.whitelistAside() {
 			continue
 		}
 		differs := false
@@ -268,6 +278,7 @@ func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 		writes = append(writes, w)
 	}
 	var props, auto map[string]string
+	var kept *keptSetting
 	if p := values[catalog.Properties]; len(p) > 0 {
 		if _, err := d.manifest(); err != nil {
 			return err
@@ -284,28 +295,32 @@ func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 			maps.Copy(changes, more)
 			details[k] += note
 		}
-		w, err := instance.PrepareProperties(d.p.ServerDir, instance.Revision(ch.Properties), changes)
-		if err != nil {
-			return d.notSaved(err)
+		if value, ok := changes[whiteList]; ok {
+			if kept, err = d.keepSetting(user, value); err != nil {
+				return err
+			}
 		}
-		writes = append(writes, w)
-		d.beforeWhitelist(user, before, changes["white-list"])
+		if kept != nil {
+			writes = append(writes, kept.writes...)
+			delete(changes, whiteList)
+			delete(props, whiteList)
+		}
+		if len(changes) > 0 {
+			w, err := instance.PrepareProperties(d.p.ServerDir, instance.Revision(ch.Properties), changes)
+			if err != nil {
+				return d.notSaved(err)
+			}
+			writes = append(writes, w)
+		}
+		d.beforeWhitelist(user, before, changes[whiteList])
 	}
-	rename := d.o.rename
-	if rename == nil {
-		rename = os.Rename
-	}
-	err := fsutil.WriteAll(writes, rename)
-	if errors.Is(err, fsutil.ErrNotDurable) {
-		d.log.Printf("the settings are saved, but %v", err)
-		err = nil
-	}
+	err := d.writeAll(writes)
 	// The files that have the new values: all of them, or those that could not get the
 	// old ones back.
-	written := map[string]bool{d.p.Config: err == nil, instance.PropertiesPath(d.p.ServerDir): err == nil}
-	var kept *fsutil.PutBackError
-	if errors.As(err, &kept) {
-		for path, old := range kept.Kept {
+	written := map[string]bool{d.p.Config: err == nil, instance.PropertiesPath(d.p.ServerDir): err == nil, d.maintenancePath(): err == nil}
+	var half *fsutil.PutBackError
+	if errors.As(err, &half) {
+		for path, old := range half.Kept {
 			written[path] = true
 			d.log.Printf("THE SETTINGS ARE HALF SAVED: %s keeps the new values, and its old content is in %s", path, old)
 		}
@@ -321,13 +336,20 @@ func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 			details[k] += note
 		}
 	}
+	if kept != nil && written[d.maintenancePath()] {
+		kept.saved()
+	}
 	var all []string
 	for _, key := range inCatalogOrder(details) {
 		it, ok := catalog.Find(key)
 		if !ok && slices.Contains(extraKeys, key) {
 			it = catalog.Item{File: catalog.Config}
 		}
-		if written[d.p.Config] && it.File == catalog.Config || props != nil && it.File == catalog.Properties {
+		saved := written[d.p.Config] && it.File == catalog.Config || props != nil && it.File == catalog.Properties
+		if key == whiteList && kept != nil {
+			saved = written[d.maintenancePath()]
+		}
+		if saved {
 			all = append(all, details[key])
 		}
 	}
@@ -433,7 +455,7 @@ func (d *daemon) SettingsFile(name string) (api.SettingsFile, error) {
 		if err != nil {
 			return f, err
 		}
-		text, latin1 := instance.DecodeProperties(data)
+		text, latin1 := instance.DecodeProperties(d.shownProperties(data))
 		content, f.Revision = []byte(text), string(rev)
 		if latin1 {
 			f.Encoding = "latin1"
@@ -464,13 +486,10 @@ func (d *daemon) SaveSettingsFile(user string, f api.SettingsFile) error {
 		if readErr != nil {
 			return readErr
 		}
-		if after, err := instance.ParseProperties(content); err == nil && string(rev) == f.Revision {
-			d.beforeWhitelist(user, before, valueOf(after, "white-list"))
+		if string(rev) != f.Revision {
+			return api.ErrSettingsChanged
 		}
-		err = instance.ReplaceProperties(d.p.ServerDir, instance.Revision(f.Revision), content)
-		if err == nil {
-			d.requestChanges(user, before, content)
-		}
+		err = d.replaceProperties(user, before, rev, content)
 	default:
 		return api.Fail(http.StatusBadRequest, "settings.bad_file", f.Name)
 	}

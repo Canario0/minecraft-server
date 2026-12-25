@@ -4,7 +4,6 @@ package daemon
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -56,34 +55,43 @@ func (d *daemon) whitelistAtLaunch() {
 func (d *daemon) keepAdmins(user string) {
 	d.rosterMu.Lock()
 	defer d.rosterMu.Unlock()
-	l := d.lists()
-	var failed []i18n.Message
-	cannot := func(file string, err error) {
-		failed = append(failed, api.Messages(cannotUse(filepath.Join(d.p.ServerDir, file), err))...)
+	missing, failed := d.missingAdmins(d.lists())
+	if len(missing) > 0 {
+		if err := d.syncedLater(roster.Add(d.p.ServerDir, missing...), roster.WhitelistFile); err != nil {
+			path := filepath.Join(d.p.ServerDir, roster.WhitelistFile)
+			missing, failed = nil, append(failed, api.Messages(cannotUse(path, err))...)
+		}
 	}
+	d.recordAdmins(user, missing, failed)
+}
+
+// missingAdmins are the administrators who have to be put in the whitelist of l, and why others
+// cannot be.
+func (d *daemon) missingAdmins(l lists) (missing []roster.Entry, failed []i18n.Message) {
 	for _, file := range []string{roster.OpsFile, roster.WhitelistFile} {
 		if err := l.failed[file]; err != nil {
-			cannot(file, cmp.Or(errors.Unwrap(err), err))
+			failed = append(failed, api.Messages(cannotUse(d.whichFailed(file, err)))...)
 		}
 	}
-	if len(failed) == 0 {
-		var missing []roster.Entry
-		for _, op := range l.ops {
-			switch {
-			case slices.ContainsFunc(l.whitelist, op.SameAccount) || slices.ContainsFunc(missing, op.SameAccount):
-			case op.UUID == "":
-				failed = append(failed, i18n.Message{Key: "players.failed", Args: []string{op.Name, i18n.Embed(api.Messages(api.ErrStartFirst)...)}})
-			default:
-				missing = append(missing, op.Entry)
-			}
+	if len(failed) > 0 {
+		return nil, failed
+	}
+	for _, op := range l.ops {
+		switch {
+		case slices.ContainsFunc(l.whitelist, op.SameAccount) || slices.ContainsFunc(missing, op.SameAccount):
+		case op.UUID == "":
+			failed = append(failed, i18n.Message{Key: "players.failed", Args: []string{op.Name, i18n.Embed(api.Messages(api.ErrStartFirst)...)}})
+		default:
+			missing = append(missing, op.Entry)
 		}
-		if len(missing) > 0 {
-			if err := d.syncedLater(roster.Add(d.p.ServerDir, missing...), roster.WhitelistFile); err != nil {
-				cannot(roster.WhitelistFile, err)
-			} else {
-				d.record(user, opPlayers, addedNames(missing))
-			}
-		}
+	}
+	return missing, failed
+}
+
+// recordAdmins says who was added to the whitelist, and that others could not be.
+func (d *daemon) recordAdmins(user string, added []roster.Entry, failed []i18n.Message) {
+	if len(added) > 0 {
+		d.record(user, opPlayers, addedNames(added))
 	}
 	if len(failed) > 0 {
 		d.log.Printf("administrators may be missing from the whitelist: %s", english(&api.Error{Msgs: failed}))

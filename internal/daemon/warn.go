@@ -164,9 +164,12 @@ func (d *daemon) playing(ctx context.Context) (bool, error) {
 	return err == nil && res.Online > 0, err
 }
 
-// nobodyPlays fails with why an automatic change waits for the players: somebody
-// plays, or it cannot be told.
+// nobodyPlays fails with why an automatic change waits: the server is in maintenance,
+// somebody plays, or it cannot be told.
 func (d *daemon) nobodyPlays(ctx context.Context) error {
+	if m, _ := d.maintenance(); m != nil {
+		return api.Fail(http.StatusConflict, heldMaintenance)
+	}
 	switch playing, err := d.playing(ctx); {
 	case err != nil:
 		return api.Fail(http.StatusConflict, heldNoCount)

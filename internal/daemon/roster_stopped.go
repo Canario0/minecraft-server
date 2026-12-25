@@ -125,18 +125,10 @@ func (d *daemon) edit(user string, c api.PlayerChange, e roster.Entry) error {
 		err = roster.SetLevel(dir, e, c.Level)
 		detail += " " + strconv.Itoa(c.Level)
 	default:
-		l := d.lists()
-		theirs := func(e roster.Entry) bool { return l.theirs(c.Name, e) }
-		if c.Offline {
-			theirs = e.SameAccount
-		}
-		_, err = roster.Remove(dir, file, c.Name, theirs)
+		_, err = roster.Remove(dir, file, c.Name, d.lists().theirsOf(c))
 	}
 	if err == nil && c.Offline && !removes && file != roster.BansFile { // in the place of the one that Minecraft took for them; a ban does no harm
-		l := d.lists()
-		_, err = roster.Remove(dir, file, c.Name, func(e roster.Entry) bool {
-			return (roster.Same(e.Name, c.Name) || l.theirs(c.Name, e)) && !e.SameAccount(offlineEntry(e.Name))
-		})
+		_, err = roster.Remove(dir, file, c.Name, d.lists().replacedBy(c))
 	}
 	if c.Offline {
 		detail += " (offline)"
@@ -167,13 +159,17 @@ func (d *daemon) beforeLevel(user string, job playersJob, name string, did func(
 // findAccount has Minecraft look for the account of name by adding them to the whitelist,
 // and takes them out again if they were not in it.
 func (d *daemon) findAccount(user, name string) (roster.Entry, error) {
-	before := d.lists()
+	before := d.lists().inGame()
 	add, remove := api.PlayerChange{Name: name, Action: api.WhitelistAdd}, api.PlayerChange{Name: name, Action: api.WhitelistRemove}
 	if err := d.unreadable(roster.WhitelistFile, before.failed[roster.WhitelistFile]); err != nil {
 		return roster.Entry{}, err
 	}
 	sent, err := d.tell(user, add, listed)
-	if err != nil && sent && !before.without(before.whitelist, name) { // removing them could take away what they had
+	had := !before.without(before.whitelist, name)
+	if before.closed != nil { // nobody else may stay in the temporary list
+		had = before.person(name).inWhitelist
+	}
+	if err != nil && sent && had { // removing them could take away what they had
 		return roster.Entry{}, api.Fail(http.StatusBadGateway, "players.may_be_listed", i18n.Embed(api.Messages(err)...))
 	}
 	e := d.lists().account(name)
@@ -215,13 +211,16 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 		return err
 	}
 	for _, c := range job.plan.Changes {
-		if c.Offline && job.offline {
+		if c.Offline && job.offline && !job.saves(c) {
 			if err := op.ctx.Err(); err != nil { // somebody forced the stop
 				return err
 			}
 			err := d.stillOp(job, c)
 			if err == nil {
 				err = d.changeOffline(user, job, c, report.did)
+			}
+			if err == nil {
+				err = d.followAdmin(user, job, c)
 			}
 			if err != nil {
 				report.fail(c.Name, err)
@@ -240,6 +239,9 @@ func (d *daemon) giveLevels(op *operation, user string, job playersJob, accounts
 		err := d.canGiveLevel(d.lists(), job, c.Name, e) // again, as the players had time to change it
 		if err == nil {
 			err = d.edit(user, c, e)
+		}
+		if err == nil {
+			err = d.followAdmin(user, job, c)
 		}
 		if err != nil {
 			report.fail(c.Name, err)

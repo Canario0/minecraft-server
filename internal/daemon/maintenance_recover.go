@@ -78,21 +78,31 @@ func (d *daemon) finishOpening() error {
 }
 
 func (d *daemon) letAdminsIn(m *maintenance) error {
+	list, err := d.noteAdmins(m)
+	if err != nil || list == nil {
+		return err
+	}
+	return d.writeList(list)
+}
+
+// noteAdmins notes as put there by mcsctl the administrators who are not in the whitelist, and
+// returns what puts them there, or nil if nobody is missing. d.settings.edit must be held.
+func (d *daemon) noteAdmins(m *maintenance) (listing, error) {
 	admins, err := d.administrators()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	now, err := d.rawList(roster.WhitelistFile)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	in, err := roster.Entries(now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	missing := slices.DeleteFunc(admins, func(a roster.Entry) bool { return slices.ContainsFunc(in, a.SameAccount) })
 	if len(missing) == 0 {
-		return nil
+		return nil, nil
 	}
 	for _, a := range missing {
 		if !slices.ContainsFunc(m.Temporary, a.SameAccount) {
@@ -100,13 +110,13 @@ func (d *daemon) letAdminsIn(m *maintenance) error {
 		}
 	}
 	if err := d.saveMaintenance(m); err != nil {
-		return unusable(d.maintenancePath(), err)
+		return nil, unusable(d.maintenancePath(), err)
 	}
-	return d.writeList(func(now json.RawMessage) (json.RawMessage, error) {
-		more, err := json.Marshal(missing)
-		if err != nil {
-			return nil, err
-		}
+	more, err := json.Marshal(missing)
+	if err != nil {
+		return nil, err
+	}
+	return func(now json.RawMessage) (json.RawMessage, error) {
 		return roster.Merge(now, more, func(roster.Entry) bool { return false })
-	})
+	}, nil
 }

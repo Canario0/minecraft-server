@@ -3,14 +3,10 @@
 package daemon
 
 import (
-	"cmp"
-	"errors"
 	"math"
-	"path/filepath"
 	"strconv"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/roster"
 )
@@ -45,8 +41,10 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 		Problems:  api.Messages(err),
 	}
 
-	dir := d.p.ServerDir
 	l := d.lists()
+	if l.closed != nil {
+		out.Whitelist = l.closed.On
+	}
 	found := l.people()
 	now := d.sup.Snapshot()
 	out.OnlineKnown = now.PID == 0
@@ -74,7 +72,7 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 	files := []string{roster.WhitelistFile, roster.OpsFile, roster.BansFile}
 	if !out.Whitelist {
 		files = append(files, roster.KnownFile)
-		known, _ := roster.Known(dir)
+		known, _ := roster.Known(d.p.ServerDir)
 		most := len(found.rows) + maxKnown
 		for _, e := range known {
 			if len(found.rows) == most {
@@ -87,7 +85,7 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 	}
 	for _, file := range files {
 		if err := l.failed[file]; err != nil {
-			out.Problems = append(out.Problems, unreadableList(filepath.Join(dir, file), err))
+			out.Problems = append(out.Problems, d.unreadableList(file, err))
 		}
 	}
 	if err != nil {
@@ -124,11 +122,6 @@ func opLevel(value string) int {
 		return level
 	}
 	return 4
-}
-
-// unreadableList says that the list in path could not be read, without repeating the path.
-func unreadableList(path string, err error) i18n.Message {
-	return i18n.Message{Key: "players.unreadable", Args: []string{path, i18n.Reason(cmp.Or(errors.Unwrap(err), err))}}
 }
 
 // banReason is the reason of a ban, which anybody may have written, ready to be shown.

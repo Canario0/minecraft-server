@@ -105,9 +105,15 @@ func (d *daemon) startClosing(user, reason string) (m *maintenance, admins []ros
 	if err != nil {
 		return nil, nil, err
 	}
-	next := maintenance{Whitelist: now, User: user, At: d.o.now(), On: nextOf(d.state.Get(), props, whiteList) == "true"}
-	if before != nil {
+	st := d.state.Get()
+	next := maintenance{Whitelist: now, User: user, At: d.o.now(), On: nextOf(st, props, whiteList) == "true"}
+	said := func() {}
+	if asked := st.Requested[whiteList]; before != nil {
 		next = *before
+	} else if asked.Value == "true" && launchKeepsAdmins(st) { // the restart that it waited for would do it
+		if said, err = d.saveAdmins(asked.User, &next); err != nil {
+			return nil, nil, err
+		}
 	}
 	next.Phase, next.By, next.Reason = phaseClosing, cmp.Or(user, next.By), cmp.Or(reason, next.Reason)
 	next.Temporary = slices.Clone(next.Temporary) // those of before may still be in the list
@@ -120,6 +126,7 @@ func (d *daemon) startClosing(user, reason string) (m *maintenance, admins []ros
 	if err := d.enter(&next, before); err != nil {
 		return nil, nil, err
 	}
+	said()
 	return &next, admins, d.settle()
 }
 
@@ -222,9 +229,9 @@ func (d *daemon) openFiles(m *maintenance) error {
 	return d.endMaintenance(m)
 }
 
-// closed ends closing. Who is no longer in the list was not put there by mcsctl if they come
-// back. d.settings.edit must be held.
-func (d *daemon) closed(m *maintenance) error {
+// pruneTemporary takes out of Temporary who is no longer in the list: if they come back, it was
+// not mcsctl that put them there.
+func (d *daemon) pruneTemporary(m *maintenance) error {
 	now, err := d.rawList(roster.WhitelistFile)
 	if err != nil {
 		return err
@@ -233,8 +240,16 @@ func (d *daemon) closed(m *maintenance) error {
 	if err != nil {
 		return err
 	}
-	m.Phase = phaseClosed
 	m.Temporary = slices.DeleteFunc(m.Temporary, func(e roster.Entry) bool { return !slices.ContainsFunc(in, e.SameAccount) })
+	return nil
+}
+
+// closed ends closing. d.settings.edit must be held.
+func (d *daemon) closed(m *maintenance) error {
+	if err := d.pruneTemporary(m); err != nil {
+		return err
+	}
+	m.Phase = phaseClosed
 	if err := d.saveMaintenance(m); err != nil {
 		return unusable(d.maintenancePath(), err)
 	}
@@ -272,7 +287,7 @@ func (d *daemon) endMaintenance(m *maintenance) error {
 // writeList puts what list makes of the whitelist of now in its place, also if it is the same:
 // without a file, Minecraft would keep the one that it holds. It has to be on disk, as what was
 // saved is forgotten later.
-func (d *daemon) writeList(list func(now json.RawMessage) (json.RawMessage, error)) error {
+func (d *daemon) writeList(list listing) error {
 	d.rosterMu.Lock()
 	defer d.rosterMu.Unlock()
 	now, err := d.rawList(roster.WhitelistFile)

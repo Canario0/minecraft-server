@@ -27,6 +27,8 @@ const (
 	OpsFile       = "ops.json"
 	BansFile      = "banned-players.json"
 	KnownFile     = "usercache.json"
+	// MaintenanceFile is of mcsctl: it has the whitelist that comes back after maintenance.
+	MaintenanceFile = "maintenance.json"
 )
 
 // maxSize is far more than the lists of a big server take.
@@ -263,6 +265,15 @@ func Entries(list json.RawMessage) ([]Entry, error) {
 	return all, nil
 }
 
+// Players returns the players of list that have a valid name, as Whitelist does.
+func Players(list json.RawMessage) ([]Entry, error) {
+	var all []Entry
+	if err := json.Unmarshal(list, &all); err != nil {
+		return nil, fmt.Errorf("parse a list of players: %w", err)
+	}
+	return validNames(all), nil
+}
+
 // Replace writes list as file, keeping its mode.
 func Replace(dir, file string, list json.RawMessage) error {
 	path := filepath.Join(dir, file)
@@ -330,7 +341,12 @@ func read[T interface{ entry() Entry }](dir, file string) ([]T, error) {
 	if err := load(filepath.Join(dir, file), &list); err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(list, func(v T) bool { return !instance.ValidPlayerName(v.entry().Name) }), nil
+	return validNames(list), nil
+}
+
+// validNames returns those of list that have a valid name.
+func validNames[T interface{ entry() Entry }](list []T) []T {
+	return slices.DeleteFunc(list, func(v T) bool { return !instance.ValidPlayerName(v.entry().Name) })
 }
 
 // load decodes the list in path into list. A missing file is an empty list. A named

@@ -83,9 +83,12 @@ func (d *daemon) looks() looking {
 	}
 }
 
+// listing makes the whitelist from the one of now.
+type listing func(now json.RawMessage) (json.RawMessage, error)
+
 // relist is writeList for a Minecraft that runs, which reads it after between. If somebody uses
 // /whitelist add meanwhile, Minecraft writes over it what it holds: then it is done again.
-func (d *daemon) relist(user string, list func(now json.RawMessage) (json.RawMessage, error), between func() error, look looking) error {
+func (d *daemon) relist(user string, list listing, between func() error, look looking) error {
 	for range 3 {
 		if err := d.writeList(list); err != nil {
 			return err

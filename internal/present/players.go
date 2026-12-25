@@ -139,7 +139,14 @@ func LeftOut(l api.PlayerList) (names []string, known bool) {
 
 func whitelistUnknown(l api.PlayerList) bool { return Unread(l, "server.properties") }
 
-// Unread is whether the file called name could not be read.
+// Unread is whether the file called name could not be read. During maintenance the whitelist is
+// also in another one.
 func Unread(l api.PlayerList, name string) bool {
-	return slices.ContainsFunc(l.Problems, func(m i18n.Message) bool { return len(m.Args) > 0 && filepath.Base(m.Args[0]) == name })
+	return slices.ContainsFunc(l.Problems, func(m i18n.Message) bool {
+		if len(m.Args) == 0 {
+			return false
+		}
+		file := filepath.Base(m.Args[0])
+		return file == name || name == roster.WhitelistFile && file == roster.MaintenanceFile
+	})
 }
