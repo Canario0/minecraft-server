@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package daemon
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/roster"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
+)
+
+// maxLooks is how many times who is playing is looked at once the server is closed.
+const maxLooks = 3
+
+func (d *daemon) closeLive(user string, m *maintenance, admins []roster.Entry, emit func(api.Progress)) error {
+	list := func(now json.RawMessage) (json.RawMessage, error) { return m.closedList(admins, now) }
+	kick := func() error { // before Minecraft does it, without the reason
+		_, err := d.kickOthers(user, m, d.whoPlays())
+		return err
+	}
+	if err := d.relist(user, list, kick); err != nil {
+		return err
+	}
+	if err := d.turn(user, true); err != nil {
+		return err
+	}
+	if err := d.kickWhoCameBack(user, m, emit); err != nil {
+		return err
+	}
+	d.settings.edit.Lock()
+	defer d.settings.edit.Unlock()
+	return d.closed(m)
+}
+
+func (d *daemon) openLive(user string, m *maintenance) error {
+	off := func() error { return nil }
+	if !m.On { // first, so that the list disconnects nobody
+		off = func() error { return d.turn(user, false) }
+	}
+	if err := d.relist(user, m.merged, off); err != nil {
+		return err
+	}
+	if m.On {
+		if err := d.turn(user, true); err != nil {
+			return err
+		}
+	}
+	d.settings.edit.Lock()
+	defer d.settings.edit.Unlock()
+	return d.endMaintenance(m)
+}
+
+// relist is writeList for a Minecraft that runs, which reads it after between. If somebody uses
+// /whitelist add meanwhile, Minecraft writes over it what it holds: then it is done again.
+func (d *daemon) relist(user string, list func(now json.RawMessage) (json.RawMessage, error), between func() error) error {
+	for range 3 {
+		if err := d.writeList(list); err != nil {
+			return err
+		}
+		if err := between(); err != nil {
+			return err
+		}
+		if err := d.order(user, "whitelist reload"); err != nil {
+			return err
+		}
+		if d.cut("maintenance:reloaded") {
+			return errCut
+		}
+		now, err := d.rawList(roster.WhitelistFile)
+		if err != nil {
+			return err
+		}
+		if want, err := list(now); err != nil || sameAccounts(want, now) {
+			return err
+		}
+	}
+	return api.Fail(http.StatusConflict, "maintenance.keeps_changing", filepath.Join(d.p.ServerDir, roster.WhitelistFile))
+}
+
+func sameAccounts(a, b json.RawMessage) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	some, err := roster.Entries(a)
+	others, otherErr := roster.Entries(b)
+	return cmp.Or(err, otherErr) == nil && len(some) == len(others) &&
+		!slices.ContainsFunc(some, func(e roster.Entry) bool { return !slices.ContainsFunc(others, e.SameAccount) })
+}
+
+// turn is /whitelist on or off, seen in server.properties. Minecraft does not write there what
+// it already holds, and the file may have something else: then it goes through the opposite.
+func (d *daemon) turn(user string, on bool) error {
+	for _, to := range []bool{on, !on, on} {
+		if err := d.order(user, "whitelist "+onOff(to)); err != nil {
+			return err
+		}
+		if is, err := d.whitelistOn(); err == nil && is == on && to == on {
+			break
+		}
+	}
+	err := d.await(nil, func() (bool, error) {
+		is, err := d.whitelistOn()
+		return err == nil && is == on, err
+	})
+	if err == nil && d.cut("maintenance:"+onOff(on)) {
+		return errCut
+	}
+	return err
+}
+
+// order sends line and fails without an answer. The history has the maintenance, and not each
+// of its commands: many kicks would leave no room for anything else.
+func (d *daemon) order(user, line string) error {
+	if d.sup.Snapshot().Phase != supervisor.Running {
+		return supervisor.ErrNotRunning
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), d.rosterWait())
+	defer cancel()
+	d.logEvent(user, "command", line)
+	answer, err := d.ask(ctx, user, line)
+	if err == nil && len(answer) == 0 {
+		return notSeen(nil)
+	}
+	return err
+}
+
+// kickOthers kicks those of names who are neither administrators nor in the whitelist, as they
+// are now, and returns them. It does not wait for each one: who is still in is seen later.
+func (d *daemon) kickOthers(user string, m *maintenance, names []string) ([]string, error) {
+	stay, err := d.administrators()
+	if err != nil {
+		return nil, err
+	}
+	now, err := d.rawList(roster.WhitelistFile)
+	if err != nil {
+		return nil, err
+	}
+	in, err := roster.Entries(now)
+	if err != nil {
+		return nil, err
+	}
+	stay = append(stay, in...)
+	l := d.lists()
+	out := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return l.among(stay, name) })
+	if len(out) == 0 {
+		return nil, nil
+	}
+	reason := cmp.Or(m.Reason, d.newMegaphone().text.T("game.maintenance_kick"))
+	ctx, cancel := context.WithTimeout(context.Background(), d.rosterWait())
+	defer cancel()
+	if err := d.useConsole(ctx, false); err != nil {
+		return nil, err
+	}
+	defer d.console.RUnlock()
+	for _, name := range out {
+		line := "kick " + name + " " + reason
+		if err := d.sup.Send(line); err != nil {
+			return nil, err
+		}
+		d.logEvent(user, "command", line)
+		d.sent.add(user, line)
+		if d.cut("maintenance:kicked:" + name) {
+			return nil, errCut
+		}
+	}
+	return out, nil
+}
+
+// kickWhoCameBack looks at who is in now that the whitelist is on: somebody may have joined
+// again just before.
+func (d *daemon) kickWhoCameBack(user string, m *maintenance, emit func(api.Progress)) error {
+	var out []string
+	for look := range maxLooks {
+		if look > 0 { // who was kicked takes a moment to leave
+			time.Sleep(10 * d.o.poll)
+		}
+		names := d.whoPlays()
+		if names == nil {
+			if d.sup.Snapshot().Phase != supervisor.Running {
+				return supervisor.ErrNotRunning
+			}
+			warn(emit, i18n.Message{Key: "maintenance.players_unknown"})
+			return nil
+		}
+		var err error
+		if out, err = d.kickOthers(user, m, names); err != nil || len(out) == 0 {
+			return err
+		}
+	}
+	warn(emit, i18n.Message{Key: "maintenance.still_in", Args: []string{strings.Join(out, ", ")}})
+	return nil
+}

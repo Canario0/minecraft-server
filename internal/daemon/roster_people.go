@@ -151,6 +151,18 @@ func (l lists) opEntries() []roster.Entry {
 	return all
 }
 
+// among reports whether who has name is one of list: by their account or, if it is not known,
+// by their name.
+func (l lists) among(list []roster.Entry, name string) bool {
+	who := l.account(name)
+	return slices.ContainsFunc(list, func(e roster.Entry) bool {
+		if who.UUID != "" {
+			return who.SameAccount(e)
+		}
+		return roster.Same(l.present(e), name)
+	})
+}
+
 func (l lists) isOp(e roster.Entry) bool {
 	return slices.ContainsFunc(l.ops, func(op roster.Op) bool { return e.SameAccount(op.Entry) })
 }

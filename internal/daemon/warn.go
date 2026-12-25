@@ -38,8 +38,9 @@ func (d *daemon) warnPlayers(op *operation, now bool) error {
 	return d.warnFor(op, d.settings.current().Server.WarnPlayers, reminders, now, "game."+op.name)
 }
 
-// warnFor tells key, key+"_now" or key+"_cancelled", and sets op.told.
-func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Duration, now bool, key string) error {
+// warnFor tells key, key+"_now" or key+"_cancelled", and sets op.told. args go in the first
+// two, after the time that is left.
+func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Duration, now bool, key string, args ...any) error {
 	run := runOf(d.sup.Snapshot())
 	if op.auto { // it never stops with players: it waits for them to go
 		if err := d.nobodyPlays(op.ctx); err != nil {
@@ -48,17 +49,18 @@ func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Dur
 	}
 	somebody := !op.auto && wait > 0 && run != (javaRun{}) && d.maybePlaying(op.ctx) && d.open(run)
 	m := d.newMegaphone()
+	tell := func(left time.Duration) { m.tell(key, append([]any{m.length(left)}, args...)...) }
 	until, told := time.Now().Add(wait), false
 	if somebody && !now && op.ctx.Err() == nil { // it can have ended during the count
 		// Told first, and only then shown: what ends op once the status says that the
 		// players are warned finds them warned.
 		told = true
 		d.log.Printf("%s by %s: warning the players for %v", op.name, op.user, wait)
-		m.tell(key, m.length(wait))
+		tell(wait)
 		if d.ops.warn(op, until) == nil {
 			d.countDown(op, run, until, reminders, func(left time.Duration) {
 				if left < wait {
-					m.tell(key, m.length(left))
+					tell(left)
 				}
 			})
 		}
@@ -67,7 +69,7 @@ func (d *daemon) warnFor(op *operation, wait time.Duration, reminders []time.Dur
 	if err == nil {
 		if somebody && now {
 			told = true
-			m.tell(key + "_now")
+			m.tell(key+"_now", args...)
 		}
 		op.told = told
 		return nil

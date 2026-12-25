@@ -100,7 +100,7 @@ func (m *model) phaseWords() (mark, words string, style lipgloss.Style) {
 }
 
 // longOperations are those, besides a stop and a restart, that the panel says while they go on.
-var longOperations = []string{"backup", "restore", "delete", "update", "upgrade", "mods", "players"}
+var longOperations = []string{"backup", "restore", "delete", "update", "upgrade", "mods", "players", "maintenance"}
 
 // state is what is always seen: what is being done, or how Minecraft is.
 func (m *model) state() (mark, words string, style lipgloss.Style) {

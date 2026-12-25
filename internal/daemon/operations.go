@@ -32,6 +32,8 @@ const (
 	opMods    = "mods"    // changes to mods
 	opPlayers = "players" // changes to players; the history has the commands, and this for each one in the files
 	opLogs    = "logs"    // removal of old logs; not in the history
+
+	opMaintenance = "maintenance" // closing the server to all but its administrators, or opening it
 )
 
 const (
@@ -142,7 +144,7 @@ func (o *operations) take(name string, by asker) (op *operation, ending <-chan s
 		again: slices.Contains([]string{opSetup, opRestart, opUpdate, opUpgrade, opMods, opRestore, opDelete}, name)}
 	op.info = api.Operation{
 		ID: cmp.Or(by.id, api.NewID()), Name: name, User: by.user, Since: time.Now(),
-		Cancellable: slices.Contains([]string{opStop, opRestart, opBackup, opRestore, opDelete, opUpdate, opUpgrade, opMods, opPlayers}, name) && !by.sure,
+		Cancellable: slices.Contains([]string{opStop, opRestart, opBackup, opRestore, opDelete, opUpdate, opUpgrade, opMods, opPlayers, opMaintenance}, name) && !by.sure,
 	}
 	if op.info.Cancellable {
 		op.info.Step = api.StepAsking

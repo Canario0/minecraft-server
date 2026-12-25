@@ -123,8 +123,8 @@ func (l *lists) whitelistCommand(sub, name string) {
 		answer("Whitelist is now turned " + sub)
 		l.enforce()
 	case "reload":
-		if list := load[profile](whitelistFile); list != nil {
-			l.whitelist = list
+		if exists(whitelistFile) { // without the file, the game keeps what it has
+			l.whitelist = load[profile](whitelistFile)
 		}
 		answer("Reloaded the whitelist")
 		l.enforce()

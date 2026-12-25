@@ -63,6 +63,8 @@ type Status struct {
 	// start works. BlamedNote says which, with them.
 	Blamed     []state.Blamed `json:"blamed,omitempty"`
 	BlamedNote i18n.Message   `json:"blamed_note,omitzero"`
+	// Maintenance is nil without it.
+	Maintenance *Maintenance `json:"maintenance,omitempty"`
 }
 
 // Operation is a change that is being made. There is never more than one.
@@ -215,6 +217,38 @@ const (
 
 // MaxReason is the most characters of the reason of a kick or a ban.
 const MaxReason = 100
+
+// MaintenanceRequest closes the server to all but its administrators, or opens it again.
+type MaintenanceRequest struct {
+	ID     string         `json:"id,omitempty"` // of its Operation, or empty
+	On     bool           `json:"on"`
+	Reason string         `json:"reason,omitempty"` // what the players read, at most MaxReason
+	Warn   *time.Duration `json:"warn,omitempty"`   // how long before they are told; nil is the setting
+	Now    bool           `json:"now,omitempty"`    // they are told, and not waited for
+	Agreed bool           `json:"agreed,omitempty"` // to what MaintenancePlan.Asks says
+}
+
+// MaintenancePlan is what a MaintenanceRequest would find.
+type MaintenancePlan struct {
+	Asks    []i18n.Message `json:"asks,omitempty"` // what has to be agreed to
+	Players *Players       `json:"players"`        // nil when unknown
+}
+
+// Maintenance is that only the administrators can join.
+type Maintenance struct {
+	Since  time.Time `json:"since"`
+	User   string    `json:"user"`
+	Reason string    `json:"reason,omitempty"`
+	Open   bool      `json:"open"` // anybody can join: somebody turned the whitelist off in the game
+}
+
+var (
+	// ErrMaintenanceAlready is the answer when the server is closed already. It is not a failure.
+	ErrMaintenanceAlready error = Fail(http.StatusConflict, "maintenance.already")
+	ErrMaintenanceNone    error = Fail(http.StatusConflict, "maintenance.none")
+	// ErrMaintenanceAsks refuses a request that does not agree to what MaintenancePlan.Asks says.
+	ErrMaintenanceAsks error = Fail(http.StatusConflict, "maintenance.asks")
+)
 
 // PlayerChange is something to do with a player.
 type PlayerChange struct {

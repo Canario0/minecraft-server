@@ -88,6 +88,14 @@ func TestLists(t *testing.T) {
 			answers:  []string{"Reloaded the whitelist", "Player is already whitelisted"},
 		},
 		{
+			name:     "reload of a broken whitelist empties it",
+			files:    map[string]string{"server.properties": enforced, "whitelist.json": pepe, "players.txt": "Pepe"},
+			edited:   map[string]string{"whitelist.json": "[{"},
+			commands: []string{"whitelist reload"},
+			answers:  []string{"Reloaded the whitelist", "Pepe lost connection: You are not white-listed on this server!", "Pepe left the game"},
+			players:  "",
+		},
+		{
 			name:     "op writes over an ops.json edited while it runs",
 			files:    map[string]string{"ops.json": ana},
 			edited:   map[string]string{"ops.json": "[]"},

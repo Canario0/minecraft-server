@@ -72,6 +72,10 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	if st.Launched == nil || st.Launched.Properties == nil {
 		return props, rev, nil
 	}
+	keys := tracked
+	if m, err := d.maintenance(); m != nil || err != nil { // it has turned the whitelist on
+		keys = slices.DeleteFunc(slices.Clone(tracked), func(k string) bool { return k == whiteList })
+	}
 	modified := d.o.now()
 	if info, err := os.Stat(filepath.Join(d.p.ServerDir, "server.properties")); err == nil {
 		modified = info.ModTime()
@@ -80,7 +84,7 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	// has written the file. Then every value in it is one that it holds, also one
 	// that is what mcsctl asked for: /whitelist on after mcsctl turned it on.
 	rewritten := false
-	for _, k := range tracked {
+	for _, k := range keys {
 		held, known := st.Launched.Holds(k)
 		asked, requested := st.Requested[k]
 		if known && requested && asked.Failed == "" && asked.Value != held && valueOf(props, k) == held {
@@ -90,7 +94,7 @@ func (d *daemon) observe() (map[string]string, instance.Revision, error) {
 	game := map[string]string{}
 	var dropped []string
 	var events []state.Event
-	for _, k := range tracked {
+	for _, k := range keys {
 		held, known := st.Launched.Holds(k)
 		if !known {
 			continue
@@ -226,14 +230,11 @@ func (d *daemon) requestChanges(user string, before map[string]string, content [
 func (d *daemon) launchWith(memory string) {
 	d.settings.edit.Lock()
 	defer d.settings.edit.Unlock()
+	d.finishMaintenance()
 	if _, _, err := d.observe(); err != nil {
 		d.log.Printf("cannot read server.properties before the launch: %v", err)
 	}
 	d.whitelistAtLaunch()
-	set := d.o.setProperty
-	if set == nil {
-		set = instance.SetProperties
-	}
 	requested := d.state.Get().Requested
 	failed := map[string]state.Requested{}
 	for _, k := range slices.Sorted(maps.Keys(requested)) {
@@ -243,7 +244,7 @@ func (d *daemon) launchWith(memory string) {
 			continue
 		}
 		if err == nil {
-			err = set(d.p.ServerDir, rev, map[string]string{k: r.Value}) // what it turned on is requested too
+			err = d.setProperty(rev, map[string]string{k: r.Value}) // what it turned on is requested too
 		}
 		if err != nil {
 			r.Failed = i18n.Embed(api.Messages(err)...) // said later, in the words of whoever asks
@@ -277,6 +278,14 @@ func (d *daemon) launchWith(memory string) {
 	if err != nil {
 		d.log.Printf("cannot save what Minecraft is launched with: %v", err)
 	}
+}
+
+// setProperty changes server.properties, if it is still the one of base.
+func (d *daemon) setProperty(base instance.Revision, changes map[string]string) error {
+	if d.o.setProperty != nil {
+		return d.o.setProperty(d.p.ServerDir, base, changes)
+	}
+	return instance.SetProperties(d.p.ServerDir, base, changes)
 }
 
 // overFailure says which events a failure to apply key passes over to meet the same

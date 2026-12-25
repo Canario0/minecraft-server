@@ -247,6 +247,22 @@ func Raw(dir, file string) (json.RawMessage, error) {
 	return data, nil
 }
 
+// Entries returns the players of list, with any name, as Merge takes them: without an
+// account Minecraft does not read them.
+func Entries(list json.RawMessage) ([]Entry, error) {
+	var records []record
+	if err := json.Unmarshal(list, &records); err != nil {
+		return nil, fmt.Errorf("parse a list of players: %w", err)
+	}
+	all := []Entry{}
+	for _, r := range records {
+		if e := r.entry(); e.UUID != "" {
+			all = append(all, e)
+		}
+	}
+	return all, nil
+}
+
 // Replace writes list as file, keeping its mode.
 func Replace(dir, file string, list json.RawMessage) error {
 	path := filepath.Join(dir, file)

@@ -115,9 +115,18 @@ func checkPlayerChanges(changes []api.PlayerChange) error {
 			return refuse("api.bad_request", "offline")
 		case c.Reason != "" && c.Action != api.Kick && c.Action != api.Ban:
 			return refuse("api.bad_request", "reason")
-		case utf8.RuneCountInString(c.Reason) > maxBanReason || strings.ContainsFunc(c.Reason, invisible):
-			return refuse("players.bad_reason", strconv.Itoa(maxBanReason))
 		}
+		if err := checkReason(c.Reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkReason lets through a reason that can be part of a console command.
+func checkReason(reason string) error {
+	if utf8.RuneCountInString(reason) > maxBanReason || strings.ContainsFunc(reason, invisible) {
+		return api.Fail(http.StatusBadRequest, "players.bad_reason", strconv.Itoa(maxBanReason))
 	}
 	return nil
 }
@@ -589,28 +598,40 @@ func (d *daemon) kick(user, name, line string) error {
 
 // isOnline reports whether name is playing, once it can be known, for a limited time.
 func (d *daemon) isOnline(name string) (bool, error) {
+	names := d.whoPlays()
+	switch {
+	case names != nil:
+		return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), nil
+	case d.sup.Snapshot().Phase != supervisor.Running:
+		return false, supervisor.ErrNotRunning
+	}
+	return false, api.Fail(http.StatusConflict, "players.online_unknown")
+}
+
+func (d *daemon) onlineNow(name string) (is, known bool) {
+	names := d.namesNow()
+	return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), names != nil
+}
+
+// whoPlays is namesNow, once it can be known, for a limited time.
+func (d *daemon) whoPlays() []string {
 	for end := time.Now().Add(d.rosterWait()); ; time.Sleep(10 * d.o.poll) { // each try is in Minecraft's log
-		is, known := d.onlineNow(name)
-		switch {
-		case known:
-			return is, nil
-		case d.sup.Snapshot().Phase != supervisor.Running:
-			return false, supervisor.ErrNotRunning
-		case time.Now().After(end) || d.ops.base.Err() != nil:
-			return false, api.Fail(http.StatusConflict, "players.online_unknown")
+		names := d.namesNow()
+		if names != nil || d.sup.Snapshot().Phase != supervisor.Running || time.Now().After(end) || d.ops.base.Err() != nil {
+			return names
 		}
 	}
 }
 
-func (d *daemon) onlineNow(name string) (is, known bool) {
+// namesNow are the names of who is playing, or nil if that is not known.
+func (d *daemon) namesNow() []string {
 	run := runOf(d.sup.Snapshot())
 	if run == (javaRun{}) {
-		return false, false
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(d.ops.base, cmp.Or(d.o.playersLimit, playersLimit))
 	defer cancel()
-	names := d.list(ctx, run)
-	return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), names != nil
+	return d.list(ctx, run)
 }
 
 // tell sends c unless it is so already, and waits until it is. sent is whether Minecraft may

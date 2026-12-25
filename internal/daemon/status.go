@@ -50,6 +50,8 @@ func (d *daemon) Status(players bool) api.Status {
 		st.BlamedNote = i18n.Message{} // the warning names them
 	}
 	st.Warnings = append(st.Warnings, changed...)
+	closed, unknown := d.maintenanceNow(op)
+	st.Maintenance, st.Warnings = closed, append(st.Warnings, unknown...)
 	if f := saved.AutomaticFailed; f != nil {
 		st.Warnings = append(st.Warnings, automaticFailed(f.Reason))
 	}

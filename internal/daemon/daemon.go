@@ -111,7 +111,7 @@ type testHooks struct {
 	backupCopied func(rel string)                                                          // called after each file a backup copies
 	extractWrap  func(io.Writer) io.Writer                                                 // each file a restore extracts
 	syncTree     func(*os.File) error                                                      // makes what a restore extracted or a change downloaded durable; fsutil.SyncTree
-	cut          func(step string) bool                                                    // true at a step of a restore or a deletion ends it there, as if the service had died
+	cut          func(step string) bool                                                    // true at a step of a restore, a deletion or a change of maintenance ends it there, as if the service had died
 	startTimeout time.Duration                                                             // replaces the supervisor's
 	looked       func()                                                                    // after each look of the schedule
 	idleWait     time.Duration                                                             // replaces idleWait
@@ -322,6 +322,7 @@ func (d *daemon) openFresh() (*daemon, error) {
 			d.finishDelete()
 			d.finishSetup() // before anything looks at the server
 			d.finishChange()
+			d.resumeMaintenance()
 			d.autoStart()
 		},
 		backups: func() { d.watchBackups(true) },
