@@ -323,6 +323,38 @@ func TestMaintenanceCutAnywhere(t *testing.T) {
 	}
 }
 
+// A file that does not say who asked for the phase says at least who closed.
+func TestMaintenanceWithoutWhoAskedIsOfWhoClosed(t *testing.T) {
+	t.Parallel()
+	m, r := maintained{stopped: true}.boot(t)
+	for _, step := range []struct {
+		on   bool
+		want []string
+	}{{true, []string{"ana on"}}, {false, []string{"ana on", "ana off"}}} {
+		m.o.cut = func(s string) bool { return s == "maintenance:settled" }
+		r.shutdown()
+		r = m.boot()
+		r.until("stopped")
+		r.free()
+		if _, err := r.maintenance(api.MaintenanceRequest{On: step.on}); err == nil {
+			t.Fatal("not cut")
+		}
+		r.shutdown()
+		saved, err := os.ReadFile(m.maintenancePath())
+		must(t, err)
+		without := strings.Replace(string(saved), `"by": "ana",`, "", 1)
+		if without == string(saved) {
+			t.Fatalf("nobody in %s", saved)
+		}
+		must(t, os.WriteFile(m.maintenancePath(), []byte(without), 0o600))
+		m.o.cut = nil
+		r = m.boot()
+		if got := m.maintenanceEvents(); !slices.Equal(got, step.want) {
+			t.Errorf("history %q, want %q", got, step.want)
+		}
+	}
+}
+
 // maintenanceFiles is what a change of maintenance mode writes.
 func (m *machine) maintenanceFiles() string {
 	saved, err := os.ReadFile(m.maintenancePath())

@@ -62,7 +62,7 @@ func (d *daemon) finishClosing() error {
 	if err != nil {
 		return errors.Join(err, d.turnInFile(true)) // at least that, for who is not in any list
 	}
-	d.recordClosed(m.By, m)
+	d.recordClosed(cmp.Or(m.By, m.User), m)
 	return nil
 }
 
@@ -72,7 +72,7 @@ func (d *daemon) finishOpening() error {
 		err = d.openFiles(m)
 	}
 	if err == nil {
-		d.record(m.By, opMaintenance, "off")
+		d.record(cmp.Or(m.By, m.User), opMaintenance, "off")
 	}
 	return err
 }

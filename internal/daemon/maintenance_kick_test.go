@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -71,4 +72,28 @@ func TestNobodyKnownStillCloses(t *testing.T) {
 		t.Errorf("said %+v", ps)
 	}
 	m.wantClosed()
+}
+
+// A plugin may replace list, and then nobody knows who is playing.
+func TestMaintenanceWithAnotherList(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{false, true} {
+		t.Run(fmt.Sprint("on ", on), func(t *testing.T) {
+			t.Parallel()
+			m, r := maintained{on: on, playing: []string{"Ana"}, prepare: func(m *machine) {
+				m.o.rosterWait = time.Second
+				m.fake("other-list", "0s")
+			}}.boot(t)
+			ps, err := r.maintenance(api.MaintenanceRequest{On: true})
+			must(t, err)
+			if len(ps) != 2 || ps[0].Warning.Key != "maintenance.players_unknown" {
+				t.Errorf("said %+v", ps)
+			}
+			m.wantClosed()
+			if ps, err = r.maintenance(api.MaintenanceRequest{}); err != nil || len(ps) != 1 {
+				t.Errorf("said %+v, %v", ps, err)
+			}
+			m.wantOpen(on)
+		})
+	}
 }

@@ -34,6 +34,7 @@
 //	grandchild        leaves a child that keeps stdout open
 //	no-save           save-all says nothing
 //	silent-admin      whitelist, op, deop, ban, pardon and kick say and do nothing
+//	other-list        list answers as a plugin that replaces it
 //	slow-stop         stop and SIGTERM take FAKE_DELAY, and longer in the step of the players or
 //	                  of the world while there is a file hold.players or hold.world, for 30s at most
 //	crash-on-stop     stop and SIGTERM also print a crash
@@ -436,6 +437,10 @@ func console(mode string, delay time.Duration, held *lists) {
 				os.Exit(1)
 			}
 			players := readPlayers()
+			if mode == "other-list" { // that of EssentialsX
+				say("Server thread/INFO", fmt.Sprintf("There are %d out of maximum 20 players online.", len(players)))
+				break
+			}
 			say("Server thread/INFO", fmt.Sprintf("System chat: There are %d of a max of 20 players online: %s", len(players), strings.Join(players, ", ")))
 		case "log":
 			say("Server thread/INFO", rest)

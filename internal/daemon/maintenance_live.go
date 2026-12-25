@@ -27,12 +27,13 @@ const maxLooks = 3
 
 func (d *daemon) closeLive(user string, m *maintenance, admins []roster.Entry, emit func(api.Progress)) error {
 	list := func(now json.RawMessage) (json.RawMessage, error) { return m.closedList(admins, now) }
+	look := d.looks()
 	kick := func() error { // before Minecraft does it, without the reason
-		names, _ := d.whoPlays()
+		names, _ := look()
 		_, err := d.kickOthers(user, m, names)
 		return err
 	}
-	if err := d.relist(user, list, kick); err != nil {
+	if err := d.relist(user, list, kick, look); err != nil {
 		return err
 	}
 	if err := d.turn(user, true); err != nil {
@@ -43,7 +44,7 @@ func (d *daemon) closeLive(user string, m *maintenance, admins []roster.Entry, e
 	err := d.closed(m)
 	d.settings.edit.Unlock()
 	if err == nil {
-		d.kickWhoCameBack(user, m, emit)
+		d.kickWhoCameBack(user, m, look, emit)
 	}
 	return err
 }
@@ -53,7 +54,7 @@ func (d *daemon) openLive(user string, m *maintenance) error {
 	if !m.On { // first, so that the list disconnects nobody
 		off = func() error { return d.turn(user, false) }
 	}
-	if err := d.relist(user, m.merged, off); err != nil {
+	if err := d.relist(user, m.merged, off, d.looks()); err != nil {
 		return err
 	}
 	if m.On {
@@ -66,9 +67,25 @@ func (d *daemon) openLive(user string, m *maintenance) error {
 	return d.endMaintenance(m)
 }
 
+// looking is whoPlays or namesNow.
+type looking func() (names []string, answered bool)
+
+// looks is whoPlays until it goes unanswered, and namesNow later: a plugin that answers list in
+// its own way does it always, and the limit is not waited for again.
+func (d *daemon) looks() looking {
+	look := d.whoPlays
+	return func() ([]string, bool) {
+		names, answered := look()
+		if !answered {
+			look = d.namesNow
+		}
+		return names, answered
+	}
+}
+
 // relist is writeList for a Minecraft that runs, which reads it after between. If somebody uses
 // /whitelist add meanwhile, Minecraft writes over it what it holds: then it is done again.
-func (d *daemon) relist(user string, list func(now json.RawMessage) (json.RawMessage, error), between func() error) error {
+func (d *daemon) relist(user string, list func(now json.RawMessage) (json.RawMessage, error), between func() error, look looking) error {
 	for range 3 {
 		if err := d.writeList(list); err != nil {
 			return err
@@ -79,12 +96,10 @@ func (d *daemon) relist(user string, list func(now json.RawMessage) (json.RawMes
 		if err := d.order(user, "whitelist reload"); err != nil {
 			return err
 		}
-		// Any line would do for order. Once this is answered, the list has been read.
-		if _, answered := d.whoPlays(); !answered {
-			if d.sup.Snapshot().Phase != supervisor.Running {
-				return supervisor.ErrNotRunning
-			}
-			return notSeen(nil)
+		// Any line would do for order. This gives a slow server time to read the list, and it may
+		// have no answer that can be recognised.
+		if _, answered := look(); !answered && d.sup.Snapshot().Phase != supervisor.Running {
+			return supervisor.ErrNotRunning
 		}
 		if d.cut("maintenance:reloaded") {
 			return errCut
@@ -206,13 +221,13 @@ func kickable(name string) string {
 
 // kickWhoCameBack looks at who is in now that the whitelist is on: somebody may have joined
 // again just before. The server is closed already, so what it cannot do is only said.
-func (d *daemon) kickWhoCameBack(user string, m *maintenance, emit func(api.Progress)) {
+func (d *daemon) kickWhoCameBack(user string, m *maintenance, look looking, emit func(api.Progress)) {
 	var out []string
-	for look := range maxLooks {
-		if look > 0 { // who was kicked takes a moment to leave
+	for n := range maxLooks {
+		if n > 0 { // who was kicked takes a moment to leave
 			time.Sleep(10 * d.o.poll)
 		}
-		names, _ := d.whoPlays()
+		names, _ := look()
 		var err error
 		if names != nil {
 			out, err = d.kickOthers(user, m, names)
