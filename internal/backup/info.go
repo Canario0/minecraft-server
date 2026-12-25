@@ -56,7 +56,8 @@ const maxUnsteady = 100
 
 // Source is what a backup copies.
 type Source struct {
-	Dir string // the server folder
+	Dir     string            // the server folder
+	Replace map[string][]byte // what goes in place of a regular file at the top of Dir, by its name
 }
 
 // Progress is told the bytes copied so far and the total.

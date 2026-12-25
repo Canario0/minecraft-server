@@ -45,7 +45,7 @@ func (d *daemon) undoHalfSaves() {
 	fsutil.RemoveTemps(d.p.ServerDir, []string{"server.properties", "mcsctl.json"})
 	files := []string{d.p.Config, instance.PropertiesPath(d.p.ServerDir)}
 	if notALink(d.restoreWork()) == nil {
-		fsutil.RemoveTemps(d.restoreWork(), []string{roster.MaintenanceFile})
+		fsutil.RemoveTemps(d.restoreWork(), []string{roster.MaintenanceFile, nextMaintenance})
 		files = append(files, d.maintenancePath())
 	}
 	for _, r := range fsutil.Recover(files) {

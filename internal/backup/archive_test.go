@@ -707,3 +707,70 @@ func TestParentSwappedForALink(t *testing.T) {
 		t.Fatal("world/a/f2 is not in the archive")
 	}
 }
+
+func TestReplacedFilesInTheArchive(t *testing.T) {
+	dir := tree(t, map[string]string{
+		"whitelist.json":        "of now",
+		"server.properties":     "white-list=true\n",
+		"config/whitelist.json": "not at the top",
+		"real.txt":              "behind the link",
+	})
+	for name, mode := range map[string]os.FileMode{"whitelist.json": 0o640, "server.properties": 0o600} {
+		if err := os.Chmod(filepath.Join(dir, name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("real.txt", filepath.Join(dir, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	src := Source{Dir: dir, Replace: map[string][]byte{
+		"whitelist.json":    []byte("the true one, which is longer"),
+		"server.properties": nil,
+		"link.txt":          []byte("not over a link"),
+		"missing.txt":       []byte("nowhere"),
+	}}
+	path, info, err := archive(t, src, func(rel string) {
+		if rel == "whitelist.json" { // it does not count, as it is not what was copied
+			if err := os.WriteFile(filepath.Join(dir, rel), []byte("changed meanwhile"), 0o640); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Unsteady) != 0 {
+		t.Errorf("unsteady %q", info.Unsteady)
+	}
+	want := map[string]string{
+		"config/whitelist.json": "not at the top",
+		"link.txt":              "",
+		"real.txt":              "behind the link",
+		"server.properties":     "",
+		"whitelist.json":        "the true one, which is longer",
+	}
+	var size int64
+	for _, e := range entries(t, path) {
+		if e.hdr.Typeflag == tar.TypeDir || e.hdr.Name == ArchiveManifest {
+			continue
+		}
+		content, there := want[e.hdr.Name]
+		if delete(want, e.hdr.Name); !there || string(e.data) != content {
+			t.Errorf("%s has %q, want %q", e.hdr.Name, e.data, content)
+		}
+		size += int64(len(content))
+		if e.hdr.Name == "whitelist.json" && e.hdr.Mode != 0o640 || e.hdr.Name == "server.properties" && e.hdr.Mode != 0o600 {
+			t.Errorf("%s has mode %o", e.hdr.Name, e.hdr.Mode)
+		}
+		if link := e.hdr.Typeflag == tar.TypeSymlink; link != (e.hdr.Name == "link.txt") {
+			t.Errorf("%s is a link: %v", e.hdr.Name, link)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing %v", want)
+	}
+	total, err := Measure(t.Context(), src)
+	if err != nil || info.Content != size || total != size {
+		t.Errorf("Content %d, Measure %d, %v; want %d", info.Content, total, err, size)
+	}
+}

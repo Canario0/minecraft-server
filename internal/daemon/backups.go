@@ -469,6 +469,11 @@ func (d *daemon) copyBackup(op *operation, p backupPlan, kind backup.Kind, user 
 	now := d.o.now()
 	info := p.info
 	info.ID, info.Created, info.Kind, info.User = backup.NewID(now), now.UTC(), kind, user
+	var warning i18n.Message
+	if p.src.Replace, warning = d.trueFiles(); warning.Key != "" {
+		d.log.Printf("backup %s: %s", info.ID, i18n.New("en").M(warning))
+		warn(emit, warning)
+	}
 	made, err := p.store.Create(op.ctx, p.src, info, backup.CreateOptions{
 		Progress: func(done, total int64) { d.ops.progress(op, api.StepCopying, done, total) },
 		Copied:   d.o.backupCopied,

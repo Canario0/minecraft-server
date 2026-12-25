@@ -1636,4 +1636,6 @@ var es = map[string]string{
 	"cli.maintenance_in":          "El mantenimiento empieza en %s s: se está avisando a los jugadores",
 	"maintenance.left_closing":    "el servidor se quedó a medio cerrar, y puede que aún entren otros. Para seguir: mcsctl maintenance on; para abrirlo: mcsctl maintenance off",
 	"maintenance.left_opening":    "el servidor se quedó a medio abrir. Para seguir: mcsctl maintenance off",
+	"backup.whitelist_of_now":     "no se puede saber si el servidor está en mantenimiento, así que el backup lleva la whitelist como está ahora: no se puede leer %s: %s",
+	"backup.unreadable_file":      "el servidor está en mantenimiento, y no se puede leer %s del backup %s: %s",
 }

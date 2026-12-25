@@ -4,6 +4,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,7 +38,11 @@ func Measure(ctx context.Context, src Source) (int64, error) {
 	err = w.walk(w.root, ".", func(p place, fi fs.FileInfo) error {
 		switch {
 		case fi.Mode().IsRegular():
-			total += fi.Size()
+			size := fi.Size()
+			if data, ok := src.Replace[p.rel]; ok {
+				size = int64(len(data))
+			}
+			total += size
 		case fi.Mode()&fs.ModeSymlink != 0:
 			if _, err := w.link(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
@@ -49,7 +54,8 @@ func Measure(ctx context.Context, src Source) (int64, error) {
 }
 
 // Write writes the tar of src to w, then info as ArchiveManifest, with its Content and
-// Unsteady filled. copied, nil in production, runs after each file is copied.
+// Unsteady filled. copied, nil in production, runs after each file is copied. A file that
+// src replaces is not opened, nor looked at again.
 //
 // It reads src.Dir through an os.Root, so nothing outside it is read even if something
 // is swapped for a link meanwhile. os.Root follows a link in the last part of a name,
@@ -79,6 +85,7 @@ func write(ctx context.Context, w io.Writer, src Source, info Info, progress Pro
 	out := &sink{w: w}
 	a := &writer{
 		walker:   wk,
+		replace:  src.Replace,
 		out:      out,
 		tw:       tar.NewWriter(out),
 		total:    total,
@@ -130,6 +137,7 @@ func (s *sink) Write(p []byte) (int, error) {
 
 type writer struct {
 	*walker
+	replace  map[string][]byte
 	out      *sink
 	tw       *tar.Writer
 	done     int64
@@ -209,6 +217,9 @@ func (a *writer) file(p place) error {
 		a.changed(rel)
 		return nil
 	}
+	if data, ok := a.replace[rel]; ok {
+		return a.content(rel, seen, bytes.NewReader(data), int64(len(data)))
+	}
 	if a.beforeOpen != nil {
 		a.beforeOpen(rel)
 	}
@@ -237,11 +248,26 @@ func (a *writer) file(p place) error {
 		return nil
 	}
 	size := before.Size()
-	hdr := &tar.Header{Name: rel, Typeflag: tar.TypeReg, Mode: int64(before.Mode().Perm()), Size: size, ModTime: before.ModTime()}
+	if err := a.content(rel, before, f, size); err != nil {
+		return err
+	}
+	after, err := p.dir.Lstat(p.name)
+	if err != nil { // gone after it was copied whole: the entry stands
+		return nil
+	}
+	if !same(before, after) || after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
+		a.changed(rel)
+	}
+	return nil
+}
+
+// content adds the file rel, as fi has it, with the size bytes of r.
+func (a *writer) content(rel string, fi fs.FileInfo, r io.Reader, size int64) error {
+	hdr := &tar.Header{Name: rel, Typeflag: tar.TypeReg, Mode: int64(fi.Mode().Perm()), Size: size, ModTime: fi.ModTime()}
 	if err := a.header(hdr); err != nil {
 		return err
 	}
-	_, err = copyExactly(a.ctx, a.tw, f, size, a.tick)
+	_, err := copyExactly(a.ctx, a.tw, r, size, a.tick)
 	if rf, ok := errors.AsType[*readFailure](err); ok {
 		return cannotRead(rel, rf.err)
 	}
@@ -251,13 +277,6 @@ func (a *writer) file(p place) error {
 	a.sizes[rel] = size
 	if a.copied != nil {
 		a.copied(rel)
-	}
-	after, err := p.dir.Lstat(p.name)
-	if err != nil { // gone after it was copied whole: the entry stands
-		return nil
-	}
-	if !same(before, after) || after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
-		a.changed(rel)
 	}
 	return nil
 }
