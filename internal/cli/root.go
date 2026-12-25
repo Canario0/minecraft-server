@@ -172,9 +172,15 @@ func (a *app) help(cmd *cobra.Command) {
 	fmt.Fprintf(&b, "%s\n\n%s\n  %s\n", cmd.Short, a.text.T("cli.usage"), cmd.UseLine())
 	if cmd.HasAvailableSubCommands() {
 		fmt.Fprintf(&b, "\n%s\n", a.text.T("cli.commands"))
+		width := 10
 		for _, c := range cmd.Commands() {
 			if !c.Hidden {
-				fmt.Fprintf(&b, "  %-10s %s\n", c.Name(), c.Short)
+				width = max(width, len(c.Name()))
+			}
+		}
+		for _, c := range cmd.Commands() {
+			if !c.Hidden {
+				fmt.Fprintf(&b, "  %-*s %s\n", width, c.Name(), c.Short)
 			}
 		}
 	}

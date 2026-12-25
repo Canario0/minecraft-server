@@ -557,6 +557,13 @@ func TestMaintenanceRoutes(t *testing.T) {
 			t.Errorf("%s %s: %d %.200s, want %d %s", tt.method, tt.path, resp.StatusCode, body, tt.code, tt.key)
 		}
 	}
+	// Without on, it would open the server.
+	for _, body := range []string{`{}`, `null`, `{"onn":true}`, `{"on":null,"agreed":true}`} {
+		if resp, got := s.raw(t, "POST", "/v1/maintenance", body, nil); resp.StatusCode != 400 ||
+			!strings.Contains(got, `{"key":"api.bad_request","args":["on"]}`) {
+			t.Errorf("%s: %d %.200s", body, resp.StatusCode, got)
+		}
+	}
 	if got := b.seen(); !slices.Equal(got, want) {
 		t.Errorf("a rejected request got through: %q", got)
 	}

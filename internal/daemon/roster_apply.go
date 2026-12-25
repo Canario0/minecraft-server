@@ -7,12 +7,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -118,23 +116,9 @@ func checkPlayerChanges(changes []api.PlayerChange) error {
 		case c.Reason != "" && c.Action != api.Kick && c.Action != api.Ban:
 			return refuse("api.bad_request", "reason")
 		}
-		if err := checkReason(c.Reason); err != nil {
+		if err := api.CheckReason(c.Reason); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// selector is what Minecraft changes for names, wherever it is in a reason.
-var selector = regexp.MustCompile(`@[aeprsn]`)
-
-// checkReason lets through a reason that can be part of a console command.
-func checkReason(reason string) error {
-	if utf8.RuneCountInString(reason) > maxBanReason || strings.ContainsFunc(reason, invisible) {
-		return api.Fail(http.StatusBadRequest, "players.bad_reason", strconv.Itoa(maxBanReason))
-	}
-	if selector.MatchString(reason) {
-		return api.Fail(http.StatusBadRequest, "players.reason_selector")
 	}
 	return nil
 }

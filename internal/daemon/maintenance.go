@@ -31,7 +31,7 @@ func (d *daemon) MaintenancePlan(_ context.Context, on bool) (api.MaintenancePla
 
 // SetMaintenance goes on if the client leaves.
 func (d *daemon) SetMaintenance(ctx context.Context, user string, r api.MaintenanceRequest, on func(api.Progress)) error {
-	if err := checkReason(r.Reason); err != nil {
+	if err := api.CheckReason(r.Reason); err != nil {
 		return err
 	}
 	r.Reason = strings.TrimSpace(r.Reason)

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/config"
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
@@ -33,9 +34,16 @@ func (a *app) maintenanceOn() *cobra.Command {
 				if r.Now {
 					return fail("cli.warn_and_now")
 				}
+				// The limits of the setting, said of the option.
+				if config.Check("server.warn_players", warn.String()) != nil {
+					return fail("cli.bad_warn")
+				}
 				r.Warn = &warn
 			}
 			r.Reason = strings.Join(args, " ")
+			if err := api.CheckReason(r.Reason); err != nil {
+				return err
+			}
 			return a.applyMaintenance(cmd.Context(), r, yes)
 		},
 	}

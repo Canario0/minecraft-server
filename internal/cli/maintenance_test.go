@@ -112,9 +112,9 @@ func TestMaintenanceCommand(t *testing.T) {
 		}
 	}
 	b.setMaintenance = func(api.MaintenanceRequest, func(api.Progress)) error {
-		return api.Fail(400, "players.reason_selector")
+		return api.Fail(409, "supervisor.not_running")
 	}
-	if code, _, errOut := call("maintenance", "on", "@a"); code != 1 || !strings.HasPrefix(errOut, "Error: ") {
+	if code, _, errOut := call("maintenance", "on"); code != 1 || errOut != "Error: the server is not running\n" {
 		t.Errorf("refused: %d %q", code, errOut)
 	}
 
@@ -124,19 +124,13 @@ func TestMaintenanceCommand(t *testing.T) {
 	for _, lang := range []string{"en", "es"} {
 		t.Setenv("LC_ALL", lang)
 		for args, words := range map[string][]string{
-			"":     {" on ", " off "},
-			"on":   {"[REASON...]", "--warn", "--now", "--yes"},
-			"off":  {"--yes"},
-			"help": {"maintenance"},
+			"":    {" on ", " off "},
+			"on":  {"[REASON...]", "--warn", "server.warn_players", "--now", "--yes"},
+			"off": {"--yes"},
 		} {
-			line := []string{"maintenance", "--help"}
-			switch args {
-			case "":
-				line = line[:1]
-			case "help":
-				line = line[1:]
-			default:
-				line = []string{"maintenance", args, "--help"}
+			line := []string{"maintenance"}
+			if args != "" {
+				line = append(line, args, "--help")
 			}
 			code, out, errOut := call(line...)
 			if code != 0 || errOut != "" || strings.Contains(out, "cli.") {
@@ -217,6 +211,61 @@ func TestMaintenanceAsks(t *testing.T) {
 	code, out, errOut = call("maintenance", "on")
 	if code != 1 || !strings.Contains(errOut, "--yes") || len(b.maintaining) != 1 {
 		t.Errorf("new without a terminal: %d %q %q", code, out, errOut)
+	}
+}
+
+// What the service would refuse is refused before anything is asked.
+func TestMaintenanceRefusesBeforeAsking(t *testing.T) {
+	planned := 0
+	b := &fakeBackend{maintenancePlan: func(bool) (api.MaintenancePlan, error) {
+		planned++
+		return api.MaintenancePlan{Asks: []i18n.Message{msg("maintenance.no_admins")}}, nil
+	}}
+	serve(t, place(t), b)
+	warn := map[string]string{
+		"en": "Error: --warn must be 0, for no warning, or at least 1s, like 30s or 1m\n",
+		"es": "Error: --warn tiene que ser 0, sin aviso, o al menos 1s, como 30s o 1m\n",
+	}
+	long := map[string]string{
+		"en": "Error: a reason is one line of at most 100 characters, without control characters\n",
+		"es": "Error: un motivo es una línea de como mucho 100 caracteres, sin caracteres de control\n",
+	}
+	selector := map[string]string{"en": "@", "es": "@"} // whatever it says
+	for _, tt := range []struct {
+		args []string
+		want map[string]string
+	}{
+		{[]string{"--warn", "-5s"}, warn},
+		{[]string{"--warn", "500ms"}, warn},
+		{[]string{"--warn=-5s", "--yes"}, warn},
+		{[]string{strings.Repeat("x", 101)}, long},
+		{[]string{"one\ntwo"}, long},
+		{[]string{"ask", "@a"}, selector},
+	} {
+		for _, lang := range []string{"en", "es"} {
+			t.Setenv("LC_ALL", lang)
+			code, out, errOut := typing("y\n", append([]string{"maintenance", "on"}, tt.args...)...)
+			if code != 1 || out != "" || !strings.Contains(errOut, tt.want[lang]) || planned != 0 || len(b.maintaining) != 0 {
+				t.Errorf("%s %q: %d %q %q, %d plans", lang, tt.args, code, out, errOut, planned)
+			}
+		}
+	}
+}
+
+// The descriptions of the commands are in a column, after the longest name.
+func TestHelpColumns(t *testing.T) {
+	place(t)
+	_, out, _ := call("--help")
+	_, list, _ := strings.Cut(out, "Commands:\n")
+	list, _, _ = strings.Cut(list, "\n\n")
+	columns := map[int]bool{}
+	for _, line := range strings.Split(list, "\n") {
+		name := strings.Fields(line)[0]
+		rest := strings.TrimLeft(line[2+len(name):], " ")
+		columns[len(line)-len(rest)] = true
+	}
+	if len(columns) != 1 || !strings.Contains(list, "maintenance") {
+		t.Errorf("%v\n%s", columns, out)
 	}
 }
 

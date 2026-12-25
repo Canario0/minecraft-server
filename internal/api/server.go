@@ -555,10 +555,18 @@ func (h *handler) maintenancePlan(w *response, r *request) error {
 }
 
 func (h *handler) setMaintenance(w *response, r *request) error {
-	req, err := decoded[MaintenanceRequest](r)
+	body, err := decoded[struct {
+		MaintenanceRequest
+		On *bool `json:"on"` // false would open the server, so it has to be said
+	}](r)
 	if err != nil {
 		return err
 	}
+	if body.On == nil {
+		return Fail(http.StatusBadRequest, "api.bad_request", "on")
+	}
+	req := body.MaintenanceRequest
+	req.On = *body.On
 	if !validID(req.ID) {
 		return Fail(http.StatusBadRequest, "api.bad_request", "id")
 	}
