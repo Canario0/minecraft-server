@@ -109,7 +109,7 @@ func (d playerMenu) sheet(m *model) sheet {
 		opens("tui.players.ban", func(m *model) tea.Cmd { return m.openText(reasonDialog{d.name, api.Ban}, "") })
 	}
 	if s.list.Offline && !s.offline(p) && !s.turnsOffline(p) {
-		opens("tui.players.offline", func(m *model) tea.Cmd { return m.openText(offlineDialog{d.name}, p.Name) })
+		opens("tui.players.offline", func(m *model) tea.Cmd { return m.openText(offlineDialog{d.name}, "") })
 	}
 	kick()
 	return sh
@@ -187,6 +187,9 @@ func (d playerMenu) facts(m *model, p api.Player) (text []para) {
 	}
 	if p.Other && !s.offline(p) {
 		return append(text, para{mark: yellow("!"), text: m.p.T("tui.players.other")})
+	}
+	if s.list.Offline && present.OfMojang(p) && !s.turnsOffline(p) {
+		text = append(text, para{text: m.p.T("tui.players.of_mojang"), style: m.look.dim.Render, spare: true})
 	}
 	if !instance.ValidPlayerName(p.Name) {
 		text = append(text, para{mark: yellow("!"), text: m.p.T("tui.players.odd_name")})

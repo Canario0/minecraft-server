@@ -46,7 +46,7 @@ func PlayerRows(p *i18n.Printer, l api.PlayerList) []PlayerRow {
 		case row.Known:
 			role = append(role, p.T("cli.players_known"))
 		}
-		if repeated := who.Other || names[strings.ToLower(who.Name)] > 1; repeated || l.Offline && ofMojang(who) {
+		if repeated := who.Other || names[strings.ToLower(who.Name)] > 1; repeated || l.Offline && OfMojang(who) {
 			role = append(role, account(who, repeated))
 		}
 		row.Cells = [4]string{who.Name, "", "", strings.Join(role, "  ")}
@@ -82,14 +82,14 @@ func account(who api.Player, repeated bool) string {
 		return "UUID ?"
 	case strings.EqualFold(who.UUID, roster.OfflineUUID(who.Name)):
 		return "offline"
-	case ofMojang(who):
+	case OfMojang(who):
 		kind = "Mojang "
 	}
 	return kind + string(id[:min(len(id), 4)]) + "…"
 }
 
-// ofMojang is whether the UUID of who is a random one, as Mojang gives.
-func ofMojang(who api.Player) bool { return len(who.UUID) == 36 && who.UUID[14] == '4' }
+// OfMojang is whether the UUID of who is a random one, as Mojang gives.
+func OfMojang(who api.Player) bool { return len(who.UUID) == 36 && who.UUID[14] == '4' }
 
 // WhitelistKey is the text that says how the whitelist is, and what that means.
 func WhitelistKey(l api.PlayerList) string {

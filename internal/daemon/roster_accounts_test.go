@@ -169,7 +169,7 @@ func TestDeopLeavesSomebodyElseWithThatName(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Deop})
-	if why := wantFailed(t, err, "Ana"); why[0].Key != "players.not_seen" {
+	if why := wantFailed(t, err, "Ana"); why[0].Key != "players.other_has" {
 		t.Errorf("why %+v", why)
 	}
 }
@@ -519,5 +519,9 @@ func TestTwoAccountsWithAName(t *testing.T) {
 	}
 	if ops := m.ops(); len(ops) != 1 || ops[0].UUID != "former" {
 		t.Errorf("administrators %+v", ops)
+	}
+	_, err = r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Deop})
+	if why := wantFailed(t, err, "Ana"); why[0].Key != "players.other_has" {
+		t.Errorf("why %+v", why)
 	}
 }

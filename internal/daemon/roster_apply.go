@@ -151,7 +151,7 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 	var removed []*person
 	aboutList := false
 	for _, c := range changes {
-		if c.Offline && !list.Offline {
+		if c.Offline && !list.Offline && gives(c.Action) { // those of before can be taken out
 			return playersJob{}, api.Fail(http.StatusConflict, "players.not_offline")
 		}
 		if !c.Offline { // there each spelling is an account
@@ -201,7 +201,7 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		case running && c.Action == api.Op && c.Level != 0 && (p.op || c.Level != job.opLevel):
 			job.levels[c.Name] = newLevel{c.Level, deposed[c.Name]}
 		}
-		if running && !c.Offline && l.othersKeep(c.Name, c.Action) {
+		if running && !c.Offline && has(was, c.Action) && l.othersKeep(c.Name, c.Action) {
 			plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.other_stays", Args: []string{c.Name}})
 		}
 		plan.Changes = append(plan.Changes, c)
@@ -249,6 +249,11 @@ func alreadySo(p person, c api.PlayerChange) bool {
 		return !p.inBans
 	}
 	return false
+}
+
+// gives is whether action gives something, or a ban, and does not take it away.
+func gives(action string) bool {
+	return action == api.WhitelistAdd || action == api.Op || action == api.Ban
 }
 
 // has reports whether the account of p has what action takes away, whatever others with their
@@ -597,6 +602,9 @@ func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (se
 	before, had := so(was), was.known && has(was, c.Action)
 	if before && was.known {
 		return false, nil
+	}
+	if was.known && !before && !had && !gives(c.Action) {
+		return false, api.Fail(http.StatusConflict, "players.other_has")
 	}
 	answer, err := d.say(user, commandOf(c))
 	if err != nil {

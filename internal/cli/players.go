@@ -183,6 +183,9 @@ func (a *app) applyPlayers(ctx context.Context, f changing, changes []api.Player
 		switch {
 		case p.Restart:
 			a.showPlayersPlan(p)
+			if f.yes || !a.terminal() { // else the question says it
+				a.line(a.text.T("tui.players.restarts"))
+			}
 			return a.agreed(f.yes, "cli.nothing_changed_players", "cli.players_ask_restart")
 		case len(banned) > 0:
 			return a.agreed(f.yes, "cli.nothing_changed_players", "cli.players_ask_ban", strings.Join(banned, ", "))
