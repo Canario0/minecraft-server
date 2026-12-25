@@ -336,14 +336,68 @@ func TestUnreadableListsStopMaintenance(t *testing.T) {
 			m.wantOpen(false)
 			m.wantInside("Ana", "Eva")
 			r.close()
-			for _, path := range lists {
-				refused(false, path)
-			}
+			refused(false, filepath.Join(m.p.ServerDir, roster.WhitelistFile))
+			saved, err := os.ReadFile(m.maintenancePath())
+			must(t, err)
+			refused(false, m.maintenancePath())
+			must(t, os.WriteFile(m.maintenancePath(), saved, 0o600))
 			m.wantClosed()
 			r.open()
 			m.wantOpen(false)
 		})
 	}
+}
+
+// The administrators are only looked at to say who would be disconnected.
+func TestMaintenanceEndsWithBrokenAdministrators(t *testing.T) {
+	bothWays(t, func(t *testing.T, stopped bool) {
+		for _, enforced := range []bool{true, false} {
+			for _, agreed := range []bool{true, false} {
+				m, r := maintained{on: true, enforced: enforced, stopped: stopped, playing: []string{"Ana", "Luis"}}.boot(t)
+				r.close()
+				m.writeList(roster.OpsFile, "[{")
+				if plan, err := r.d.MaintenancePlan(t.Context(), false); err != nil || plan.Asks != nil {
+					t.Errorf("plan %+v, %v", plan, err)
+				}
+				ps, err := r.maintenance(api.MaintenanceRequest{Agreed: agreed})
+				must(t, err)
+				var said []string
+				for _, p := range ps {
+					if p.Warning.Key != "" {
+						said = append(said, p.Warning.Key, p.Warning.Args[0])
+					}
+				}
+				var want []string
+				if enforced && !stopped { // or nobody is disconnected
+					want = []string{"maintenance.admins_unknown", filepath.Join(m.p.ServerDir, roster.OpsFile)}
+				}
+				if !slices.Equal(said, want) {
+					t.Errorf("enforced %v: warnings %q, want %q", enforced, said, want)
+				}
+				m.wantOpen(true)
+				if got := m.list(roster.OpsFile); got != "[{" {
+					t.Errorf("it was rewritten: %s", got)
+				}
+			}
+		}
+	})
+}
+
+func TestOpeningCutEndsWithBrokenAdministrators(t *testing.T) {
+	t.Parallel()
+	m, r := maintained{stopped: true}.boot(t)
+	r.close()
+	r.shutdown()
+	m.o.cut = func(step string) bool { return step == "maintenance:settled" }
+	r = m.boot()
+	if _, err := r.maintenance(api.MaintenanceRequest{}); err == nil {
+		t.Fatal("not cut")
+	}
+	r.shutdown()
+	m.o.cut = nil
+	m.writeList(roster.OpsFile, "[{")
+	m.boot()
+	m.wantOpen(false)
 }
 
 func TestMaintenanceDropsThePendingWhitelist(t *testing.T) {

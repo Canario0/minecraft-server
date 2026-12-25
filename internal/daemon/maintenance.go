@@ -59,6 +59,7 @@ func (d *daemon) setMaintenance(op *operation, user string, r api.MaintenanceReq
 		}
 		running, err := d.canSetMaintenance(r)
 		if err == nil {
+			d.warnOfUnknownAdmins(emit)
 			err = d.openServer(user, running)
 		}
 		return api.Progress{Step: i18n.Message{Key: "maintenance.opened"}}, err
@@ -110,7 +111,7 @@ func (d *daemon) canSetMaintenance(r api.MaintenanceRequest) (running bool, err 
 }
 
 // readyForMaintenance returns the maintenance that there is, or nil. It fails if there is
-// nothing to do, or one of the files cannot be read.
+// nothing to do, or one of the files that it needs cannot be read.
 func (d *daemon) readyForMaintenance(on bool) (*maintenance, error) {
 	if _, err := d.manifest(); err != nil {
 		return nil, err
@@ -122,7 +123,11 @@ func (d *daemon) readyForMaintenance(on bool) (*maintenance, error) {
 	if err != nil {
 		return nil, unusable(d.maintenancePath(), err)
 	}
-	for _, file := range []string{roster.OpsFile, roster.WhitelistFile} {
+	files := []string{roster.WhitelistFile}
+	if on {
+		files = append(files, roster.OpsFile)
+	}
+	for _, file := range files {
 		if _, err := d.rawList(file); err != nil {
 			return nil, err
 		}
@@ -140,10 +145,14 @@ func (d *daemon) readyForMaintenance(on bool) (*maintenance, error) {
 }
 
 // maintenanceAsks is what somebody has to agree to: that nobody can join, or that opening
-// disconnects administrators, who may be playing if players does not say it.
+// disconnects administrators, who may be playing if players does not say it. If it cannot be read
+// who they are, opening does not ask: see warnOfUnknownAdmins.
 func (d *daemon) maintenanceAsks(m *maintenance, on bool, players *api.Players) ([]i18n.Message, error) {
 	admins, err := d.administrators()
 	if err != nil {
+		if !on {
+			err = nil
+		}
 		return nil, err
 	}
 	if on {
@@ -152,8 +161,7 @@ func (d *daemon) maintenanceAsks(m *maintenance, on bool, players *api.Players) 
 		}
 		return nil, nil
 	}
-	inUse, err := d.propertiesInUse()
-	if err != nil || !m.On || inUse("enforce-whitelist") != "true" || d.sup.Snapshot().PID == 0 {
+	if kicks, err := d.openingKicks(m); err != nil || !kicks {
 		return nil, err
 	}
 	now, err := d.rawList(roster.WhitelistFile)
@@ -181,6 +189,26 @@ func (d *daemon) maintenanceAsks(m *maintenance, on bool, players *api.Players) 
 		return nil, nil
 	}
 	return []i18n.Message{{Key: "maintenance.admins_out", Args: []string{strings.Join(out, ", ")}}}, nil
+}
+
+// openingKicks is whether Minecraft will disconnect who is not in the whitelist at the end of m.
+func (d *daemon) openingKicks(m *maintenance) (bool, error) {
+	inUse, err := d.propertiesInUse()
+	return err == nil && m.On && inUse("enforce-whitelist") == "true" && d.sup.Snapshot().PID != 0, err
+}
+
+// warnOfUnknownAdmins says that opening may disconnect administrators, and that it cannot be known
+// who, if ops.json cannot be read. That does not keep the server closed.
+func (d *daemon) warnOfUnknownAdmins(emit func(api.Progress)) {
+	_, unread := roster.Raw(d.p.ServerDir, roster.OpsFile)
+	m, err := d.maintenance()
+	if unread == nil || err != nil || m == nil {
+		return
+	}
+	if kicks, err := d.openingKicks(m); err == nil && kicks {
+		path, err := d.whichFailed(roster.OpsFile, unread)
+		warn(emit, i18n.Message{Key: "maintenance.admins_unknown", Args: []string{path, i18n.Reason(err)}})
+	}
 }
 
 // administrators are those of ops.json, with any name.

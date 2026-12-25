@@ -240,7 +240,6 @@ func TestRestoreOfABackupWithBrokenAdministrators(t *testing.T) {
 		t.Errorf("saved %+v", saved)
 	}
 	m.wantNoNext()
-	m.writeList(roster.OpsFile, oldOps)
 	m.wantEnded(r, true, false)
 }
 
@@ -278,7 +277,6 @@ func TestUndoneUpdateWithBrokenAdministrators(t *testing.T) {
 	}
 	m.wantWhitelist(true)
 	m.wantListed()
-	m.writeList(roster.OpsFile, twoOps)
 	r.open()
 	m.wantOpen(false)
 }
