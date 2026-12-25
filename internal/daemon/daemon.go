@@ -98,6 +98,7 @@ type testHooks struct {
 	writeState   func(path string, data []byte, mode os.FileMode) error                    // writes the state file; fsutil.WriteAtomic
 	rename       func(from, to string) error                                               // puts the files of a restore and of a settings change in place; os.Rename
 	exited       func(bool)                                                                // see supervisor.Options
+	killing      func()                                                                    // a force has found Minecraft, and waits to see it end
 	proc         string                                                                    // replaces /proc
 	findJava     func(major int) (string, error)                                           // supervisor.FindJava
 	freeMemory   func() (uint64, bool)                                                     // memory that can still be used; that of the machine

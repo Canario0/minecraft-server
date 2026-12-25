@@ -862,10 +862,10 @@ func (m *machine) holdExit(known bool) (exited, release chan struct{}) {
 	return exited, release
 }
 
-// releaseDuring closes release while a Kill that comes now waits to see Java end, after it
-// has found Java as it was held.
-func releaseDuring(release chan struct{}) {
-	time.AfterFunc(300*time.Millisecond, func() { close(release) })
+// releaseAtKill closes release once a Kill has found Java as it was held, and waits to see
+// it end. It goes before the boot.
+func (m *machine) releaseAtKill(release chan struct{}) {
+	m.o.killing = func() { close(release) }
 }
 
 // A force right after a crash, noticed or not, leaves Minecraft stopped: the crash counts
@@ -882,12 +882,12 @@ func forceAfterACrash(t *testing.T, known bool) {
 		m := newMachine(t)
 		m.install()
 		exited, release := m.holdExit(known)
+		m.releaseAtKill(release)
 		r := m.boot()
 		r.until("running")
 		_, err := r.Command(t.Context(), "crash")
 		must(t, err)
 		<-exited
-		releaseDuring(release)
 		k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
 		if err != nil || k.Outcome != api.Crashed {
 			t.Errorf("known %v: %+v %v", known, k, err)
@@ -937,6 +937,7 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	m := newMachine(t)
 	m.install()
 	exited, release := m.holdExit(known)
+	m.releaseAtKill(release)
 	r := m.boot()
 	r.until("running")
 	restarted := make(chan error, 1)
@@ -946,7 +947,6 @@ func forceAfterTheRestartsJavaEnded(t *testing.T, known bool) {
 	case err := <-restarted:
 		t.Fatalf("the restart ended before Java did: %v", err)
 	}
-	releaseDuring(release)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
 	if err != nil || k.Outcome != api.Ended {
 		t.Errorf("%+v %v", k, err)
@@ -1019,6 +1019,7 @@ func TestForceAfterACrashWhileTheServiceShutsDown(t *testing.T) {
 	m := newMachine(t)
 	m.install()
 	exited, release := m.holdExit(true)
+	m.releaseAtKill(release)
 	r := m.boot()
 	r.until("running")
 	_, err := r.Command(t.Context(), "crash")
@@ -1026,7 +1027,6 @@ func TestForceAfterACrashWhileTheServiceShutsDown(t *testing.T) {
 	<-exited
 	go r.d.sup.Shutdown(context.Background())
 	eventually(t, "it shuts down", func() bool { return errors.Is(r.d.sup.Start(t.Context()), supervisor.ErrShuttingDown) })
-	releaseDuring(release)
 	k, err := r.Client.Kill(t.Context(), api.KillOptions{Started: r.status().Started})
 	if err != nil || k.Outcome != api.Crashed {
 		t.Errorf("%+v %v", k, err)
