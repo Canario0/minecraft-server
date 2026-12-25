@@ -30,7 +30,7 @@ func (c maintained) boot(t *testing.T) (*machine, *running) {
 	t.Helper()
 	m := newMachine(t)
 	newGame(t, m, c.playing...)
-	m.writeConfig("[server]\nwarn_players = \"0s\"\n[ui]\nlanguage = \"en\"\n")
+	m.writeConfig("[server]\nwarn_players = \"0s\"\n[backups]\nwarn_players = \"0s\"\n[ui]\nlanguage = \"en\"\n")
 	m.replaceProperty("enforce-whitelist=true", fmt.Sprintf("enforce-whitelist=%v", c.enforced))
 	m.replaceProperty("white-list=true", fmt.Sprintf("white-list=%v", c.on))
 	m.writeList(roster.OpsFile, twoOps)

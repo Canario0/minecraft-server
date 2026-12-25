@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/backup"
 	"github.com/Canario0/minecraft-server/internal/roster"
 )
 
@@ -63,6 +64,73 @@ func TestRestoreDuringMaintenanceCutAnywhere(t *testing.T) {
 			m.wantEnded(r, i >= swaps, false)
 		})
 	}
+}
+
+// The same over a server that an earlier restore left, and that has not run.
+func TestRestoreDuringMaintenanceCutKeepsAnother(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"next:saved", "next:kept", "next:placed"} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			m, r, id := closedWithABackup(t, maintained{stopped: true}, func(m *machine) { m.fake("crash-early", "") })
+			m.fake("", "")
+			if _, err := r.restore(api.RestoreRequest{Backup: id}); err == nil {
+				t.Fatal("the restored server started")
+			}
+			m.wantOneServer(true, false)
+			before := r.latest(backup.BeforeRestore)
+			r.shutdown()
+			m.saveState(stoppedNow(t))
+			m.o.cut = func(s string) bool { return s == step }
+			r = m.boot()
+			if _, err := r.restore(api.RestoreRequest{Backup: before, NoBackup: true}); err == nil {
+				t.Fatal("not cut")
+			}
+			r.shutdown()
+			m.boot().shutdown()
+			m.o.cut = nil
+			r = m.boot()
+			placed := step != "next:saved"
+			m.wantOneServer(!placed, false)
+			got := m.state().Get().Restore
+			if placed && got != nil && got.Backup == before {
+				got = got.Kept
+			}
+			if got == nil || got.Backup != id || got.Phase != phaseStarting {
+				t.Errorf("the earlier restore is %+v", got)
+			}
+			m.wantEnded(r, !placed, false)
+		})
+	}
+}
+
+// The maintenance of before is not lost because it cannot be read as the backup is placed.
+func TestRestoreWaitsForTheMaintenanceOfBefore(t *testing.T) {
+	t.Parallel()
+	m, r, id := closedWithABackup(t, maintained{stopped: true}, nil)
+	m.o.cut = func(s string) bool { return s == "swapping:3" }
+	r.shutdown()
+	r = m.boot()
+	if _, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true}); err == nil {
+		t.Fatal("not cut")
+	}
+	r.shutdown()
+	m.o.cut = nil
+	good, err := os.ReadFile(m.maintenancePath())
+	must(t, err)
+	must(t, os.WriteFile(m.maintenancePath(), []byte("[{"), 0o600))
+	r = m.boot()
+	if data, err := os.ReadFile(m.maintenancePath()); err != nil || string(data) != "[{" {
+		t.Errorf("it was replaced: %s, %v", data, err)
+	}
+	if got := m.state().Get().Restore; got == nil || got.Phase != phaseSwapping || !hasWarning(r.status(), "backup.restore_unfinished_why") {
+		t.Errorf("%+v, warnings %q", got, warningKeys(r.status()))
+	}
+	r.shutdown()
+	must(t, os.WriteFile(m.maintenancePath(), good, 0o600))
+	r = m.boot()
+	m.wantOneServer(true, false)
+	m.wantEnded(r, true, false)
 }
 
 // Whatever rename fails, alone or with the next ones, the server that is left is one, once the

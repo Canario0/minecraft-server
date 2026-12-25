@@ -1636,6 +1636,6 @@ var en = map[string]string{
 	"cli.maintenance_in":          "Maintenance begins in %s s: the players are being warned",
 	"maintenance.left_closing":    "the server was left half closed, and somebody else may still join. To go on: mcsctl maintenance on; to open it: mcsctl maintenance off",
 	"maintenance.left_opening":    "the server was left half open. To go on: mcsctl maintenance off",
-	"backup.whitelist_of_now":     "it cannot be known whether the server is in maintenance, so the backup has the whitelist as it is now: cannot read %s: %s",
+	"backup.whitelist_of_now":     "the backup has the whitelist as it is now, which may be the one of the maintenance: cannot use %s: %s",
 	"backup.unreadable_file":      "the server is in maintenance, and %s of the backup %s cannot be read: %s",
 }

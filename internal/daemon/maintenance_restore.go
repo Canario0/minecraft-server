@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -35,29 +36,64 @@ func (d *daemon) maintenanceAside(id string) string {
 }
 
 // trueFiles is what a backup has in place of the files that maintenance changed, or nil without
-// it. The warning is of what cannot be read, and has no key if there is none.
-func (d *daemon) trueFiles() (files map[string][]byte, warning i18n.Message) {
+// it, and what to say of those that it has as they are now, or not whole.
+func (d *daemon) trueFiles() (files map[string][]byte, warnings []i18n.Message) {
 	d.settings.edit.Lock()
 	defer d.settings.edit.Unlock()
+	asNow := func(path string, err error) {
+		warnings = append(warnings, i18n.Message{Key: "backup.whitelist_of_now", Args: []string{path, i18n.Reason(cmp.Or(errors.Unwrap(err), err))}})
+	}
 	m, err := d.maintenance()
 	if err != nil {
-		return nil, i18n.Message{Key: "backup.whitelist_of_now", Args: []string{d.maintenancePath(), i18n.Reason(cmp.Or(errors.Unwrap(err), err))}}
+		asNow(d.maintenancePath(), err)
 	}
 	if m == nil {
-		return nil, i18n.Message{}
+		return nil, warnings
 	}
-	list, err := roster.Raw(d.p.ServerDir, roster.WhitelistFile)
-	if err == nil {
-		list, err = m.merged(list)
+	files = map[string][]byte{}
+	list := filepath.Join(d.p.ServerDir, roster.WhitelistFile)
+	if err := notRegular(list); err != nil {
+		asNow(list, err)
+	} else {
+		list, err := d.rawMerged(m)
+		if err != nil {
+			list, warnings = m.Whitelist, append(warnings, d.unreadableList(roster.WhitelistFile, err))
+		}
+		files[roster.WhitelistFile] = list
 	}
-	if err != nil {
-		list, warning = m.Whitelist, d.unreadableList(roster.WhitelistFile, err)
-	}
-	files = map[string][]byte{roster.WhitelistFile: list}
 	if data, _, err := instance.PropertiesFile(d.p.ServerDir); err == nil { // else the copy fails too
-		files[propertiesFile] = withWhitelist(data, strconv.FormatBool(m.On))
+		path, then := instance.PropertiesPath(d.p.ServerDir), withWhitelist(data, strconv.FormatBool(m.On))
+		if err := notRegular(path); err == nil {
+			files[propertiesFile] = then
+		} else if !bytes.Equal(then, data) {
+			asNow(path, err)
+		}
 	}
-	return files, warning
+	return files, warnings
+}
+
+// rawMerged is m.merged with the whitelist of now.
+func (d *daemon) rawMerged(m *maintenance) (json.RawMessage, error) {
+	now, err := roster.Raw(d.p.ServerDir, roster.WhitelistFile)
+	if err != nil {
+		return nil, err
+	}
+	return m.merged(now)
+}
+
+// notRegular is why nothing can take the place of path in a backup, which is only for a regular
+// file.
+func notRegular(path string) error {
+	info, err := os.Lstat(path)
+	switch {
+	case err != nil:
+		return err
+	case info.Mode()&fs.ModeSymlink != 0:
+		return fsutil.ErrSymlink
+	case !info.Mode().IsRegular():
+		return fsutil.ErrNotRegular
+	}
+	return nil
 }
 
 // prepareMaintenance makes the backup id, which is extracted, one of a server in maintenance, if
@@ -80,6 +116,7 @@ func (d *daemon) prepareMaintenance(id string, emit func(api.Progress)) error {
 	unreadable := func(file string, err error) error {
 		return api.Fail(http.StatusConflict, "backup.unreadable_file", file, id, i18n.Reason(cmp.Or(errors.Unwrap(err), err)))
 	}
+	var warnings []i18n.Message
 	next := *now
 	if next.Whitelist, err = roster.Raw(dir, roster.WhitelistFile); err != nil {
 		return unreadable(roster.WhitelistFile, err)
@@ -88,8 +125,8 @@ func (d *daemon) prepareMaintenance(id string, emit func(api.Progress)) error {
 	if err == nil {
 		next.Temporary, err = roster.Entries(ops)
 	}
-	if err != nil {
-		return unreadable(roster.OpsFile, err)
+	if err != nil { // there is nobody in it for Minecraft either
+		next.Temporary, warnings = []roster.Entry{}, api.Messages(unreadable(roster.OpsFile, err))
 	}
 	props, rev, err := instance.Properties(dir)
 	if err != nil {
@@ -124,8 +161,9 @@ func (d *daemon) prepareMaintenance(id string, emit func(api.Progress)) error {
 		return errCut
 	}
 	if closed && len(next.Temporary) == 0 && next.Phase != phaseOpening {
-		warn(emit, i18n.Message{Key: "maintenance.no_admins"})
+		warnings = append(warnings, i18n.Message{Key: "maintenance.no_admins"})
 	}
+	warn(emit, warnings...)
 	return nil
 }
 
@@ -145,7 +183,11 @@ func (d *daemon) placeMaintenance(id string) error {
 	if notALink(d.restoreWork()) != nil || missing(next) {
 		return nil
 	}
-	if m, err := d.maintenance(); err == nil && m != nil { // else there is nothing to go back to
+	m, err := d.maintenance()
+	if err != nil { // an undo would need it: the next start tries again
+		return unusable(d.maintenancePath(), err)
+	}
+	if m != nil {
 		if err := writeMaintenance(d.maintenanceAside(id), m); err != nil {
 			return unusable(d.maintenanceAside(id), err)
 		}
