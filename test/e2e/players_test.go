@@ -195,7 +195,9 @@ func (m *machine) offlinePlayers(t *testing.T) {
 
 	m.mustMcsctl(t, `cmd "whitelist on"`)
 	do("whitelist add Notch")
-	joins("Notch", "white-listed")
+	if m.loader != "paper" { // which takes the offline account itself
+		joins("Notch", "white-listed")
+	}
 	do("whitelist add Notch --offline")
 	joins("Notch", "joined the game")
 

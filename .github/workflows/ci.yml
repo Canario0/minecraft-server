@@ -23,7 +23,7 @@ jobs:
         # macOS comes back after 1.0, when it is supported.
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20 # the race run takes about 12 on ubuntu-24.04
+    timeout-minutes: 30 # the race run takes up to 15 on ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -39,7 +39,7 @@ jobs:
           fi
       - run: go vet ./...
       - run: go vet -tags e2e ./test/...
-      - run: go test -race ./...
+      - run: go test -race -timeout 20m ./...
 
   # As make test-linux does locally: everything as a normal user, in a container, and the
   # tests that need root as root. A test that is skipped makes it fail.
