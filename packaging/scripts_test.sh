@@ -316,6 +316,36 @@ check_remove() {
 	lacks $t/systemctl.log 'enable'
 }
 
+# Removing during maintenance says where the true whitelist is, and does not read it.
+check_remove_maintenance() {
+	echo "== remove during maintenance"
+	own=/var/lib/mcsctl/minecraft/.mcsctl
+	file=$own/maintenance.json
+	rm -rf /var/lib/mcsctl/minecraft $t/elsewhere
+	run none postrm.sh remove
+	lacks $t/none.out 'maintenance'
+	mkdir -p $own $t/elsewhere
+	echo secret-whitelist | tee $file >$t/elsewhere/maintenance.json
+	LANG='' LC_ALL='' LC_MESSAGES='' run english postrm.sh remove
+	has $t/english.out "in maintenance: only administrators can get in. The true whitelist is in $file"
+	lacks $t/english.out 'secret'
+	LANG=es_ES.UTF-8 LC_ALL='' LC_MESSAGES='' run spanish postrm.sh remove
+	has $t/spanish.out "en mantenimiento: solo pueden entrar los administradores. La whitelist de verdad está en $file"
+	lacks $t/spanish.out 'secret'
+
+	for planted in file folder pipe; do
+		rm -rf $own
+		case $planted in
+		file) mkdir $own && ln -s $t/elsewhere/maintenance.json $file ;;
+		folder) ln -s $t/elsewhere $own ;;
+		pipe) mkdir $own && mkfifo $file ;;
+		esac
+		run "planted-$planted" postrm.sh remove
+		lacks "$t/planted-$planted.out" 'maintenance|secret'
+	done
+	rm -rf /var/lib/mcsctl/minecraft $t/elsewhere
+}
+
 check_purge() {
 	echo "== purge"
 	mkdir -p /var/lib/mcsctl/minecraft/world /var/lib/mcsctl/backups /var/lib/mcsctl/completion
@@ -432,6 +462,7 @@ check_upgrade
 check_planted
 check_abort
 check_remove
+check_remove_maintenance
 check_purge
 check_purge_hostile
 if [ $failed = 0 ]; then

@@ -77,6 +77,13 @@ remove | purge)
 	fi
 	;;
 esac
+# The true whitelist is aside during maintenance. The file is only named, never read, and
+# nothing is said if a link leads to it.
+saved=$data/minecraft/.mcsctl/maintenance.json
+if [ "$1" = remove ] && [ ! -L "${saved%/*}" ] && [ ! -L $saved ] && [ -f $saved ]; then
+	say "The server is in maintenance: only administrators can get in. The true whitelist is in $saved" \
+		"El servidor está en mantenimiento: solo pueden entrar los administradores. La whitelist de verdad está en $saved"
+fi
 if [ "$1" = purge ]; then
 	where=$(printable "$(backups)")
 	rm -rf /etc/mcsctl /var/lib/mcsctl-package

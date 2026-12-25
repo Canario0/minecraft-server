@@ -70,6 +70,11 @@ type Backend interface {
 	// Otherwise who fails does not prevent the others, and the error says each of them. With
 	// Minecraft stopped it changes the files, and an unknown account is ErrStartFirst.
 	ApplyPlayers(ctx context.Context, user string, r ApplyPlayersRequest, on func(Progress)) error
+	// MaintenancePlan says what has to be agreed to before closing the server to all but
+	// its administrators, or opening it, and changes nothing.
+	MaintenancePlan(ctx context.Context, on bool) (MaintenancePlan, error)
+	// SetMaintenance calls on from its own goroutine only and goes on if ctx ends.
+	SetMaintenance(ctx context.Context, user string, r MaintenanceRequest, on func(Progress)) error
 	// KnownPlayers returns the names of the whitelist and of the players that the
 	// server has seen, which a command line can complete.
 	KnownPlayers() []string
@@ -254,6 +259,9 @@ var routes = map[string]route{
 	"/v1/players/apply": {"POST": (*handler).applyPlayers},
 	"/v1/players/known": {"GET": (*handler).knownPlayers},
 	"/v1/setup":         {"POST": (*handler).setup},
+
+	"/v1/maintenance":      {"POST": (*handler).setMaintenance},
+	"/v1/maintenance/plan": {"GET": (*handler).maintenancePlan},
 
 	"/v1/setup/options":  {"GET": (*handler).setupOptions},
 	"/v1/setup/plan":     {"GET": (*handler).setupPlan},
@@ -531,6 +539,30 @@ func (h *handler) applyPlayers(w *response, r *request) error {
 		return Fail(http.StatusBadRequest, "api.bad_request", "id")
 	}
 	return progress(w, func(send func(Progress)) error { return h.b.ApplyPlayers(r.Context(), r.user, req, send) })
+}
+
+func (h *handler) maintenancePlan(w *response, r *request) error {
+	v, err := r.query()
+	if err != nil {
+		return err
+	}
+	on, err := strconv.ParseBool(v.Get("on"))
+	if err != nil {
+		return Fail(http.StatusBadRequest, "api.bad_request", "on")
+	}
+	p, err := h.b.MaintenancePlan(r.Context(), on)
+	return jsonOf(w, p, err)
+}
+
+func (h *handler) setMaintenance(w *response, r *request) error {
+	req, err := decoded[MaintenanceRequest](r)
+	if err != nil {
+		return err
+	}
+	if !validID(req.ID) {
+		return Fail(http.StatusBadRequest, "api.bad_request", "id")
+	}
+	return progress(w, func(send func(Progress)) error { return h.b.SetMaintenance(r.Context(), r.user, req, send) })
 }
 
 func (h *handler) knownPlayers(w *response, r *request) error {

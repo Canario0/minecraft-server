@@ -145,6 +145,18 @@ func (c *Client) ApplyPlayers(ctx context.Context, r ApplyPlayersRequest, on fun
 	return knownError(oldService(c.progress(ctx, "/v1/players/apply", r, on)))
 }
 
+// MaintenancePlan is what has to be agreed to before closing the server or opening it.
+func (c *Client) MaintenancePlan(ctx context.Context, on bool) (MaintenancePlan, error) {
+	var p MaintenancePlan
+	err := oldService(c.call(ctx, http.MethodGet, "/v1/maintenance/plan?on="+strconv.FormatBool(on), nil, &p))
+	return p, knownError(err)
+}
+
+// SetMaintenance goes on in the service if ctx ends.
+func (c *Client) SetMaintenance(ctx context.Context, r MaintenanceRequest, on func(Progress)) error {
+	return knownError(oldService(c.progress(ctx, "/v1/maintenance", r, on)))
+}
+
 // KnownPlayers returns the names of the whitelist and of the players that the server
 // has seen. A service too old to say them has none.
 func (c *Client) KnownPlayers(ctx context.Context) ([]string, error) {
@@ -588,7 +600,8 @@ func knownError(err error) error {
 	if len(msgs) != 1 {
 		return err
 	}
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged, ErrPlanChanged, ErrNeedsRestart} {
+	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged, ErrPlanChanged, ErrNeedsRestart,
+		ErrMaintenanceAlready, ErrMaintenanceNone, ErrMaintenanceAsks} {
 		if First(known).Key == msgs[0].Key {
 			return known
 		}
