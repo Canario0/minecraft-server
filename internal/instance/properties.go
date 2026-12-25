@@ -196,7 +196,8 @@ type Revision string
 // ErrChanged means that server.properties is no longer the one that was read.
 var ErrChanged = errors.New("server.properties changed on disk")
 
-func revision(data []byte) Revision {
+// RevisionOf is the Revision of a server.properties with data.
+func RevisionOf(data []byte) Revision {
 	sum := sha256.Sum256(data)
 	return Revision(hex.EncodeToString(sum[:]))
 }
@@ -226,7 +227,7 @@ func PropertiesFile(dir string) ([]byte, Revision, error) {
 	if err != nil {
 		return nil, "", unreadable(path, err)
 	}
-	return data, revision(data), nil
+	return data, RevisionOf(data), nil
 }
 
 // ParseProperties reads the settings in the content of a server.properties.
@@ -326,14 +327,14 @@ func prepare(dir string, base Revision, change func([]byte) ([]byte, error)) (fs
 		if data, err = os.ReadFile(path); err != nil {
 			return fsutil.Write{}, unreadable(path, err)
 		}
-		base = revision(data)
+		base = RevisionOf(data)
 	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return fsutil.Write{}, ErrChanged
 	case err != nil:
 		return fsutil.Write{}, unreadable(path, err)
-	case revision(data) != base:
+	case RevisionOf(data) != base:
 		// Check then rename: an editor saving in between is overwritten.
 		return fsutil.Write{}, ErrChanged
 	}

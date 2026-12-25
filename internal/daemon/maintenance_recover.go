@@ -28,9 +28,8 @@ func (d *daemon) resumeMaintenance() {
 }
 
 // finishMaintenance ends in the files the closing or the opening that began, or, if the server
-// is closed, puts in the whitelist the administrators who are not in it. It never turns on a
-// whitelist that somebody turned off in the game. There has to be no Java, and
-// d.settings.edit must be held.
+// is closed, leaves the temporary list as it has to be. It never turns on a whitelist that
+// somebody turned off in the game. There has to be no Java, and d.settings.edit must be held.
 func (d *daemon) finishMaintenance() {
 	if cmp.Or(d.unfinishedRestore(), d.unfinishedChange(), d.unfinishedDeletion()) != nil {
 		return // half of the folder is of another server
@@ -43,7 +42,7 @@ func (d *daemon) finishMaintenance() {
 		case phaseOpening:
 			err = d.finishOpening()
 		default:
-			err = d.letAdminsIn(m)
+			err = d.tidyFile(m)
 		}
 	}
 	if err != nil {
@@ -77,17 +76,31 @@ func (d *daemon) finishOpening() error {
 	return err
 }
 
-func (d *daemon) letAdminsIn(m *maintenance) error {
-	list, err := d.noteAdmins(m)
-	if err != nil || list == nil {
+// tidyFile is for a Minecraft that is stopped. d.settings.edit must be held.
+func (d *daemon) tidyFile(m *maintenance) error {
+	list, err := d.temporaryList(m, func(roster.Entry) bool { return true })
+	if err == nil && list != nil {
+		err = d.writeList(list)
+	}
+	noted := len(m.Temporary)
+	if err == nil {
+		err = d.pruneTemporary(m)
+	}
+	if err != nil || len(m.Temporary) == noted {
 		return err
 	}
-	return d.writeList(list)
+	if err := d.saveMaintenance(m); err != nil {
+		return unusable(d.maintenancePath(), err)
+	}
+	return nil
 }
 
-// noteAdmins notes as put there by mcsctl the administrators who are not in the whitelist, and
-// returns what puts them there, or nil if nobody is missing. d.settings.edit must be held.
-func (d *daemon) noteAdmins(m *maintenance) (listing, error) {
+// temporaryList has the rule of the list that Minecraft has while the server is closed: it is
+// the administrators, and those added in the game. It puts in the administrators who are
+// missing, noted in Temporary, and takes out those that mcsctl put there and are not
+// administrators, if leaves says so. It is nil if there is nothing to do. d.settings.edit must be
+// held.
+func (d *daemon) temporaryList(m *maintenance, leaves func(roster.Entry) bool) (listing, error) {
 	admins, err := d.administrators()
 	if err != nil {
 		return nil, err
@@ -100,23 +113,36 @@ func (d *daemon) noteAdmins(m *maintenance) (listing, error) {
 	if err != nil {
 		return nil, err
 	}
-	missing := slices.DeleteFunc(admins, func(a roster.Entry) bool { return slices.ContainsFunc(in, a.SameAccount) })
-	if len(missing) == 0 {
+	missing := slices.DeleteFunc(slices.Clone(admins), func(a roster.Entry) bool { return slices.ContainsFunc(in, a.SameAccount) })
+	out := func(e roster.Entry) bool { return leaves(e) && m.leftBehind(e, admins) }
+	if len(missing) == 0 && !slices.ContainsFunc(in, out) {
 		return nil, nil
 	}
-	for _, a := range missing {
-		if !slices.ContainsFunc(m.Temporary, a.SameAccount) {
-			m.Temporary = append(m.Temporary, a)
+	if len(missing) > 0 {
+		for _, a := range missing {
+			if !slices.ContainsFunc(m.Temporary, a.SameAccount) {
+				m.Temporary = append(m.Temporary, a)
+			}
 		}
-	}
-	if err := d.saveMaintenance(m); err != nil {
-		return nil, unusable(d.maintenancePath(), err)
+		if err := d.saveMaintenance(m); err != nil {
+			return nil, unusable(d.maintenancePath(), err)
+		}
 	}
 	more, err := json.Marshal(missing)
 	if err != nil {
 		return nil, err
 	}
 	return func(now json.RawMessage) (json.RawMessage, error) {
-		return roster.Merge(now, more, func(roster.Entry) bool { return false })
+		next, _, err := roster.RemoveFrom(now, out)
+		if err != nil {
+			return nil, err
+		}
+		return roster.Merge(next, more, nobody)
 	}, nil
+}
+
+// leftBehind is whether e, of the temporary list, was put there by mcsctl and is not one of
+// admins.
+func (m *maintenance) leftBehind(e roster.Entry, admins []roster.Entry) bool {
+	return slices.ContainsFunc(m.Temporary, e.SameAccount) && !slices.ContainsFunc(admins, e.SameAccount)
 }

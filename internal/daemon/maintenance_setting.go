@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/roster"
@@ -66,13 +67,32 @@ func (d *daemon) saveAdmins(user string, m *maintenance) (said func(), err error
 	return func() { d.recordAdmins(user, missing, failed) }, nil
 }
 
-// shownProperties is data, of server.properties, with the setting white-list as it is saved.
-func (d *daemon) shownProperties(data []byte) []byte {
+// shownProperties is server.properties as a person sees it, with the setting white-list as it is
+// saved, and its revision: so an old page is known by what it had, whatever the file has. disk is
+// the revision of the file, and the same without maintenance.
+func (d *daemon) shownProperties() (data []byte, shown, disk instance.Revision, err error) {
+	if data, disk, err = instance.PropertiesFile(d.p.ServerDir); err != nil || disk == "" {
+		return nil, "", "", err
+	}
 	m, err := d.maintenance()
 	if err != nil || m == nil { // the status says the error
-		return data
+		return data, disk, disk, nil
 	}
-	return withWhitelist(data, strconv.FormatBool(m.On))
+	data = withWhitelist(data, strconv.FormatBool(m.On))
+	return data, instance.RevisionOf(data), disk, nil
+}
+
+// readForChange is observe for a change of the page with the revision shown.
+func (d *daemon) readForChange(shown string) (map[string]string, instance.Revision, error) {
+	_, now, disk, err := d.shownProperties()
+	if err != nil {
+		return nil, "", err
+	}
+	if string(now) != shown {
+		return nil, "", api.ErrSettingsChanged
+	}
+	props, _, err := d.observe()
+	return props, disk, err
 }
 
 // withWhitelist is data, of server.properties, with that white-list. It is data itself if that

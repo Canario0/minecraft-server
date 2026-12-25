@@ -4,7 +4,6 @@ package daemon
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -58,7 +57,7 @@ func (job playersJob) saves(c api.PlayerChange) bool {
 
 // changeListed does c, of the whitelist, during maintenance.
 func (d *daemon) changeListed(user string, job playersJob, c api.PlayerChange, did func(key string, args ...string)) error {
-	if err := d.changeSaved(user, c); err != nil {
+	if err := d.changeSaved(user, job, c); err != nil {
 		return err
 	}
 	did("players.did_"+c.Action, c.Name)
@@ -70,15 +69,15 @@ func (d *daemon) changeListed(user string, job playersJob, c api.PlayerChange, d
 
 // changeSaved does c in the saved whitelist. Who is taken out of it and was added in the game
 // is noted as put there by mcsctl, so that they do not come back at the end.
-func (d *daemon) changeSaved(user string, c api.PlayerChange) error {
+func (d *daemon) changeSaved(user string, job playersJob, c api.PlayerChange) error {
 	l := d.lists()
 	if err := d.unreadable(roster.WhitelistFile, l.failed[roster.WhitelistFile]); err != nil {
 		return err
 	}
 	p := l.personOf(c)
-	if !p.known && (gives(c.Action) || !p.inWhitelist) {
+	if !p.known && (gives(c.Action) || !p.inWhitelist && !l.leftBehind(c)) {
 		if d.sup.Snapshot().PID != 0 {
-			if _, err := d.findAccount(user, c.Name); err != nil {
+			if _, err := d.findAccount(user, job, c.Name); err != nil {
 				return err
 			}
 			l = d.lists()
@@ -106,7 +105,7 @@ func (d *daemon) changeSaved(user string, c api.PlayerChange) error {
 	detail, out := commandOf(c), l.theirsOf(c)
 	if gives(c.Action) {
 		who := l.account(c.Name)
-		out = func(roster.Entry) bool { return false }
+		out = nobody
 		if c.Offline {
 			who, out = offlineEntry(c.Name), l.replacedBy(c)
 		}
@@ -143,8 +142,16 @@ func (d *daemon) followAdmin(user string, job playersJob, c api.PlayerChange) er
 	return nil
 }
 
-// admit is letAdminsIn, also with a Minecraft that runs.
+func nobody(roster.Entry) bool { return false }
+
+// admit puts in the temporary list the administrators who are not in it.
 func (d *daemon) admit(user string) error {
+	return d.tidy(user, nobody, func() error { return nil }, d.looks())
+}
+
+// tidy is temporaryList for the Minecraft of now, or for the file without one. between is as in
+// relist.
+func (d *daemon) tidy(user string, leaves func(roster.Entry) bool, between func() error, look looking) error {
 	d.settings.edit.Lock()
 	m, err := d.maintenance()
 	var list listing
@@ -152,7 +159,7 @@ func (d *daemon) admit(user string) error {
 	case err != nil:
 		err = unusable(d.maintenancePath(), err)
 	case m != nil:
-		list, err = d.noteAdmins(m)
+		list, err = d.temporaryList(m, leaves)
 	}
 	d.settings.edit.Unlock()
 	if err != nil || list == nil {
@@ -161,50 +168,59 @@ func (d *daemon) admit(user string) error {
 	if d.sup.Snapshot().PID == 0 {
 		return d.writeList(list)
 	}
-	return d.relist(user, list, func() error { return nil }, d.looks())
+	return d.relist(user, list, between, look)
 }
 
-// dismiss takes out of the temporary list, and kicks, whom c left without a place in it: who
-// is neither an administrator nor was added in the game.
-func (d *daemon) dismiss(user string, job playersJob, c api.PlayerChange) error {
-	l := d.lists()
-	if err := d.unreadable(roster.WhitelistFile, l.failed[roster.WhitelistFile]); err != nil || l.closed == nil {
-		return err
-	}
-	admins, err := d.administrators()
-	if err != nil {
-		return err
-	}
+// leftBehind is whether the temporary list still has whom c takes out of it: who was, or should
+// have been, taken out before.
+func (l lists) leftBehind(c api.PlayerChange) bool {
 	theirs := l.theirsOf(c)
-	out := func(e roster.Entry) bool {
-		return theirs(e) && slices.ContainsFunc(l.closed.Temporary, e.SameAccount) && !slices.ContainsFunc(admins, e.SameAccount)
+	return l.closed != nil && slices.ContainsFunc(l.temporary, func(e roster.Entry) bool {
+		return theirs(e) && l.closed.leftBehind(e, l.opEntries())
+	})
+}
+
+// dismiss takes out of the temporary list, and kicks, whom c left without a place in it.
+func (d *daemon) dismiss(user string, job playersJob, c api.PlayerChange) error {
+	if d.cut("maintenance:leaving") {
+		return errCut
 	}
-	if c.Action != api.Deop && !slices.ContainsFunc(l.temporary, out) {
+	l := d.lists()
+	if err := d.unreadable(roster.WhitelistFile, l.failed[roster.WhitelistFile]); err != nil {
+		return err
+	}
+	if c.Action != api.Deop && !l.leftBehind(c) {
 		return nil
 	}
-	list := func(now json.RawMessage) (json.RawMessage, error) {
-		next, _, err := roster.RemoveFrom(now, out)
-		return next, err
+	kick, again := d.kicker(user, job, c)
+	err := d.tidy(user, l.theirsOf(c), kick, d.looks()) // kicked first, as Minecraft gives no reason
+	if err := cmp.Or(err, d.forgetGone()); err != nil {
+		return err
 	}
-	if d.sup.Snapshot().PID == 0 {
-		return cmp.Or(d.writeList(list), d.forgetGone())
+	again()
+	return nil
+}
+
+// kicker returns what kicks whom c is about, unless they have a place in the server, and what
+// does it until they are seen out, or says that it is not known. They do nothing without
+// Minecraft, or with the server open, as anybody can join then.
+func (d *daemon) kicker(user string, job playersJob, c api.PlayerChange) (kick func() error, again func()) {
+	l := d.lists()
+	on, err := d.whitelistOn()
+	if l.closed == nil || err == nil && !on || d.sup.Snapshot().PID == 0 {
+		return func() error { return nil }, func() {}
 	}
-	all := d.looks()
+	theirs, all := l.theirsOf(c), d.looks()
 	look := func() ([]string, bool) {
 		names, answered := all()
 		return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !theirs(l.account(name)) }), answered
 	}
-	kick := func() error { // before Minecraft does it, without the reason
+	kick = func() error {
 		names, _ := look()
 		_, err := d.kickOthers(user, l.closed, names)
 		return err
 	}
-	err = d.relist(user, list, kick, look)
-	if err := cmp.Or(err, d.forgetGone()); err != nil {
-		return err
-	}
-	d.kickWhoCameBack(user, l.closed, look, job.emit)
-	return nil
+	return kick, func() { d.kickWhoCameBack(user, l.closed, look, job.emit) }
 }
 
 // forgetGone is pruneTemporary for the file.

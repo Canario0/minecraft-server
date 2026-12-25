@@ -224,3 +224,86 @@ func TestWhitelistSettingWhileItCloses(t *testing.T) {
 		t.Error("the administrators were added")
 	}
 }
+
+// A page has the saved value, so one from before a change of it is old, also across the
+// beginning and the end of maintenance.
+func TestStalePagesDuringMaintenance(t *testing.T) {
+	t.Parallel()
+	page := func(t *testing.T, r *running) api.SettingsFile {
+		t.Helper()
+		f, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+		must(t, err)
+		return f
+	}
+	save := func(t *testing.T, r *running, f api.SettingsFile) error {
+		f.Content += "motd=New\n"
+		return r.SaveSettingsFile(t.Context(), f)
+	}
+	changed := api.First(api.ErrSettingsChanged).Key
+	for _, value := range []bool{false, true} { // the one that is saved meanwhile
+		for _, stopped := range []bool{false, true} {
+			run := func(name string, f func(t *testing.T, m *machine, r *running)) {
+				t.Run(fmt.Sprintf("%s, %v, stopped %v", name, value, stopped), func(t *testing.T) {
+					t.Parallel()
+					m, r := maintained{on: !value, enforced: true, stopped: stopped}.boot(t) // or the setting would turn that on too
+					f(t, m, r)
+				})
+			}
+			kept := func(t *testing.T, m *machine, r *running) {
+				t.Helper()
+				if got := values(r.settings())["white-list"]; got != fmt.Sprint(value) || strings.Contains(m.properties(), "motd=New") {
+					t.Errorf("white-list is %s\n%s", got, m.properties())
+				}
+			}
+			run("during it", func(t *testing.T, m *machine, r *running) {
+				r.close()
+				f := page(t, r)
+				must(t, r.set("white-list", fmt.Sprint(value)))
+				wantKey(t, save(t, r, f), changed)
+				kept(t, m, r)
+				must(t, save(t, r, page(t, r)))
+			})
+			run("across the end", func(t *testing.T, m *machine, r *running) {
+				r.close()
+				f, s := page(t, r), r.settings()
+				must(t, r.set("white-list", fmt.Sprint(value)))
+				r.open()
+				wantKey(t, save(t, r, f), changed)
+				wantKey(t, r.SetSettings(t.Context(), api.SettingsChanges{Values: map[string]string{"motd": "New"}, Properties: s.Properties}), changed)
+				kept(t, m, r)
+				m.wantWhitelist(value)
+			})
+			run("across the beginning", func(t *testing.T, m *machine, r *running) {
+				f := page(t, r)
+				r.close()
+				must(t, r.set("white-list", fmt.Sprint(value)))
+				wantKey(t, save(t, r, f), changed)
+				kept(t, m, r)
+			})
+			run("only the setting", func(t *testing.T, m *machine, r *running) {
+				r.close()
+				s := r.settings()
+				must(t, r.set("white-list", fmt.Sprint(value)))
+				old := api.SettingChange{Key: "white-list", Value: fmt.Sprint(!value), Revision: s.Properties}
+				wantKey(t, r.SetSetting(t.Context(), old), changed)
+				kept(t, m, r)
+			})
+		}
+	}
+}
+
+// What was not seen in the page is no reason to refuse it.
+func TestPageDuringMaintenanceDoesNotSeeTheTemporaryValue(t *testing.T) {
+	t.Parallel()
+	m, r := maintained{stopped: true}.boot(t)
+	before := r.settings().Properties
+	r.close()
+	if got := r.settings().Properties; got != before {
+		t.Error("the revision changed, and what is shown did not")
+	}
+	f, err := r.SettingsFile(t.Context(), api.SettingsProperties)
+	if err != nil || f.Revision != before {
+		t.Errorf("the file has %s, %v", f.Revision, err)
+	}
+	m.wantWhitelist(true)
+}

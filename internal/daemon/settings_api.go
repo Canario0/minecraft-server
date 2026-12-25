@@ -72,11 +72,14 @@ func (d *daemon) Settings() (api.Settings, error) {
 	out := api.Settings{Items: []api.Setting{}, Config: string(rev)}
 	var props map[string]string
 	if _, err := d.manifest(); err == nil {
-		var prev instance.Revision
-		if props, prev, err = d.observe(); err != nil {
+		_, shown, _, err := d.shownProperties() // first: if the file changes meanwhile, it is of the old one
+		if err == nil {
+			props, _, err = d.observe()
+		}
+		if err != nil {
 			return api.Settings{}, err
 		}
-		out.Properties = string(prev)
+		out.Properties = string(shown)
 	}
 	st := d.state.Get()
 	pending := d.pending(st, c, props)
@@ -283,7 +286,7 @@ func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 		if _, err := d.manifest(); err != nil {
 			return err
 		}
-		before, _, err := d.observe()
+		before, disk, err := d.readForChange(ch.Properties)
 		if err != nil {
 			return err
 		}
@@ -306,7 +309,7 @@ func (d *daemon) setSettings(user string, ch api.SettingsChanges) error {
 			delete(props, whiteList)
 		}
 		if len(changes) > 0 {
-			w, err := instance.PrepareProperties(d.p.ServerDir, instance.Revision(ch.Properties), changes)
+			w, err := instance.PrepareProperties(d.p.ServerDir, disk, changes)
 			if err != nil {
 				return d.notSaved(err)
 			}
@@ -451,11 +454,11 @@ func (d *daemon) SettingsFile(name string) (api.SettingsFile, error) {
 		if _, err := d.manifest(); err != nil {
 			return f, err
 		}
-		data, rev, err := instance.PropertiesFile(d.p.ServerDir)
+		data, rev, _, err := d.shownProperties()
 		if err != nil {
 			return f, err
 		}
-		text, latin1 := instance.DecodeProperties(d.shownProperties(data))
+		text, latin1 := instance.DecodeProperties(data)
 		content, f.Revision = []byte(text), string(rev)
 		if latin1 {
 			f.Encoding = "latin1"
@@ -482,14 +485,11 @@ func (d *daemon) SaveSettingsFile(user string, f api.SettingsFile) error {
 		if err := checkProperties(content); err != nil {
 			return badRequest(err)
 		}
-		before, rev, readErr := d.observe()
+		before, disk, readErr := d.readForChange(f.Revision)
 		if readErr != nil {
 			return readErr
 		}
-		if string(rev) != f.Revision {
-			return api.ErrSettingsChanged
-		}
-		err = d.replaceProperties(user, before, rev, content)
+		err = d.replaceProperties(user, before, disk, content)
 	default:
 		return api.Fail(http.StatusBadRequest, "settings.bad_file", f.Name)
 	}

@@ -307,7 +307,7 @@ const (
 type Settings struct {
 	Items      []Setting `json:"items"`
 	Config     string    `json:"config_revision"`     // config.Revision of config.toml
-	Properties string    `json:"properties_revision"` // instance.Revision of server.properties
+	Properties string    `json:"properties_revision"` // instance.Revision of server.properties, as SettingsFile gives it
 }
 
 type Setting struct {
