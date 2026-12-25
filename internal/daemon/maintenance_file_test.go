@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -64,15 +63,17 @@ func TestMaintenanceFile(t *testing.T) {
 
 	elsewhere := filepath.Join(t.TempDir(), "other.json")
 	must(t, os.WriteFile(elsewhere, []byte(`{"whitelist":[]}`), 0o600))
-	for name, make := range map[string]func() error{
+	for name, write := range map[string]func() error{
 		"link":         func() error { return os.Symlink(elsewhere, path) },
 		"pipe":         func() error { return syscall.Mkfifo(path, 0o600) },
 		"too big":      func() error { return os.WriteFile(path, []byte(`{"whitelist":[]}`+strings.Repeat(" ", 4<<20)), 0o600) },
 		"broken":       func() error { return os.WriteFile(path, []byte(`{"whitelist":[`), 0o600) },
 		"no whitelist": func() error { return os.WriteFile(path, []byte(`{"whitelist":null}`), 0o600) },
+		"names only":   func() error { return os.WriteFile(path, []byte(`{"whitelist":["Ana"]}`), 0o600) },
+		"numbers":      func() error { return os.WriteFile(path, []byte(`{"whitelist":[1]}`), 0o600) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			must(t, make())
+			must(t, write())
 			defer os.Remove(path)
 			before, err := os.Lstat(path)
 			must(t, err)
@@ -120,20 +121,25 @@ func TestMaintenanceFile(t *testing.T) {
 }
 
 func TestMergedKeepsWhoWasAddedInTheGame(t *testing.T) {
-	var (
-		saved   = roster.Entry{UUID: "u1", Name: "Ana"}
-		admin   = roster.Entry{UUID: "u2", Name: "Bea"}
-		added   = roster.Entry{UUID: "u3", Name: "Cai"}
-		another = roster.Entry{UUID: "u4", Name: "Ana"}
-		nobody  = roster.Entry{Name: "Dan"} // Minecraft does not read an entry without account
-	)
 	m := &maintenance{
 		Whitelist: json.RawMessage(`[{"uuid":"u1","name":"Ana","note":1},{"name":"Dan"}]`),
-		Temporary: []roster.Entry{admin},
+		Temporary: []roster.Entry{{UUID: "u2", Name: "Bea"}},
 	}
-	got, err := m.merged([]roster.Entry{saved, admin, added, another, nobody})
+	// Saved, temporary, added, the same name with another account, one without account,
+	// which Minecraft does not read, and names that mcsctl would not type.
+	got, err := m.merged(json.RawMessage(`[
+		{"uuid":"U1","name":"Ana"},
+		{"uuid":"u2","name":"Bea"},
+		{"uuid":"u3","name":"Cai","since":{"year":2020}},
+		{"uuid":"u4","name":"Ana"},
+		{"name":"Dan"},
+		{"uuid":"u5","name":".Bedrock Name"},
+		{"uuid":"u6","name":""},
+		{"uuid":"u3","name":"Cai"}
+	]`))
 	must(t, err)
-	want := `[{"name":"Ana","note":1,"uuid":"u1"},{"name":"Dan"},{"name":"Cai","uuid":"u3"},{"name":"Ana","uuid":"u4"}]`
+	want := `[{"name":"Ana","note":1,"uuid":"u1"},{"name":"Dan"},{"name":"Cai","since":{"year":2020},"uuid":"u3"},` +
+		`{"name":"Ana","uuid":"u4"},{"name":".Bedrock Name","uuid":"u5"},{"name":"","uuid":"u6"}]`
 	var list []map[string]any
 	must(t, json.Unmarshal(got, &list))
 	sorted, err := json.Marshal(list)
@@ -143,7 +149,7 @@ func TestMergedKeepsWhoWasAddedInTheGame(t *testing.T) {
 	}
 
 	m.Whitelist = json.RawMessage(`[]`)
-	if got, err := m.merged([]roster.Entry{admin}); err != nil || !slices.Equal(got, []byte(`[]`)) {
+	if got, err := m.merged(json.RawMessage(`[{"uuid":"u2","name":"Bea"}]`)); err != nil || string(got) != `[]` {
 		t.Errorf("merged of nobody = %s, %v", got, err)
 	}
 }

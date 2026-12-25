@@ -187,11 +187,30 @@ func AddTo(list json.RawMessage, all ...Entry) (json.RawMessage, error) {
 		}
 		added[i] = r
 	}
+	return appendNew(list, added)
+}
+
+// Merge returns list with the entries of more whose account is not in it, unless skip
+// says so. They go whole and with any name, as they were not typed here. An entry
+// without account is left out: Minecraft does not read it.
+func Merge(list, more json.RawMessage, skip func(Entry) bool) (json.RawMessage, error) {
+	var added []record
+	if err := json.Unmarshal(more, &added); err != nil {
+		return nil, fmt.Errorf("parse a list of players: %w", err)
+	}
+	added = slices.DeleteFunc(added, func(r record) bool { return r.entry().UUID == "" || skip(r.entry()) })
+	return appendNew(list, added)
+}
+
+// appendNew returns list with those of added whose account is not in it, or list itself
+// if all are.
+func appendNew(list json.RawMessage, added []record) (json.RawMessage, error) {
 	list, _, err := change(list, func(records []record) ([]record, bool) {
 		n := len(records)
-		for i, e := range all {
+		for _, a := range added {
+			e := a.entry()
 			if !slices.ContainsFunc(records, func(r record) bool { return e.SameAccount(r.entry()) }) {
-				records = append(records, added[i])
+				records = append(records, a)
 			}
 		}
 		return records, len(records) > n

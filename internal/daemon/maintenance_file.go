@@ -53,9 +53,9 @@ func (d *daemon) maintenance() (*maintenance, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	// Without its list, the end would leave nobody in the whitelist.
-	var list []json.RawMessage
+	var list []map[string]json.RawMessage
 	if json.Unmarshal(m.Whitelist, &list) != nil || list == nil {
-		return nil, fmt.Errorf("parse %s: no whitelist", path)
+		return nil, fmt.Errorf("parse %s: the whitelist is not a list of players", path)
 	}
 	return &m, nil
 }
@@ -88,15 +88,17 @@ func writeMaintenance(path string, m *maintenance) error {
 	return fsutil.WriteAtomic(path, data, 0o600)
 }
 
+// forgetMaintenance removes the file. It syncs the folder also without one, as a
+// try before may have removed it and failed to sync.
 func (d *daemon) forgetMaintenance() error {
 	err := notALink(d.restoreWork())
-	if err == nil {
-		err = os.Remove(d.maintenancePath())
-	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if err := os.Remove(d.maintenancePath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return fsutil.SyncDir(d.restoreWork())
@@ -113,10 +115,8 @@ func notALink(path string) error {
 
 // merged is the saved list and those added in the game: who is in now, the
 // whitelist of the moment, and was not put there by mcsctl.
-func (m *maintenance) merged(now []roster.Entry) (json.RawMessage, error) {
-	added := slices.DeleteFunc(slices.Clone(now), func(e roster.Entry) bool {
-		// Minecraft does not read an entry without account, so it did not add one.
-		return e.UUID == "" || slices.ContainsFunc(m.Temporary, e.SameAccount)
+func (m *maintenance) merged(now json.RawMessage) (json.RawMessage, error) {
+	return roster.Merge(m.Whitelist, now, func(e roster.Entry) bool {
+		return slices.ContainsFunc(m.Temporary, e.SameAccount)
 	})
-	return roster.AddTo(m.Whitelist, added...)
 }
