@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	shotWidth = 90
+	shotWidth = 93 // the least with the names of the tabs whole in every language
 	shotsDir  = "../../docs/images"
 )
 
@@ -59,11 +59,11 @@ func TestScreenshots(t *testing.T) {
 			r.until("the mods", func() bool { return r.m.mods.loaded })
 			shoot("summary")
 			r.send(tea.WindowSizeMsg{Width: shotWidth, Height: 17})
-			r.keys("3")
+			r.keys("4")
 			r.shows("Lithium")
 			r.keys("down", "u", "down", "space")
 			shoot("mods")
-			r.keys("4")
+			r.keys("5")
 			r.until("the backups", func() bool { return r.m.backups.loaded })
 			shoot("backups")
 			r.keys("2")

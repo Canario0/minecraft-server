@@ -166,8 +166,8 @@ func writing(t *testing.T, s *service, lang string) *rig {
 }
 
 var draftWords = map[string]struct{ save, discard, title, summary, discarded string }{
-	"en": {"  Save  ", "  Discard  ", "Save the changes?", " Summary ", "1 change discarded: Server list message."},
-	"es": {"  Guardar  ", "  Descartar  ", "¿Guardar los cambios?", " Resumen ", "1 cambio descartado: Mensaje de la lista de servidores."},
+	"en": {"  Save  ", "  Discard  ", "Save the changes?", " Summ. ", "1 change discarded: Server list message."},
+	"es": {"  Guardar  ", "  Descartar  ", "¿Guardar los cambios?", " Resu. ", "1 cambio descartado: Mensaje de la lista de servidores."},
 }
 
 // Whoever clicks a tab with a draft, and then Save or Discard again and again until it
@@ -300,7 +300,7 @@ func TestSpacePressesTheFoot(t *testing.T) {
 		b.waits["backup"] = make(chan struct{})
 		r = newRig(t, b, lang, 80, 24)
 		r.until("a status", r.m.online)
-		r.keys("4")
+		r.keys("5")
 		r.until("the backups", func() bool { return r.m.backups.loaded })
 		r.text()
 		r.keys("space") // on a backup it is not a button
@@ -316,7 +316,7 @@ func TestSpacePressesTheFoot(t *testing.T) {
 		u := newService()
 		r = newRig(t, u, lang, 80, 24)
 		r.until("a status", r.m.online)
-		r.keys("5")
+		r.keys("6")
 		r.until("the updates", func() bool { return r.m.updates.loaded })
 		r.keys("space")
 		if !r.m.updates.checking {
@@ -749,7 +749,7 @@ func TestWhatLosesSomethingWaits(t *testing.T) {
 		"a backup":    func(r *rig) dialog { return deleteAsk{r.m.backups.rows[0].ID} },
 		"opening": func(r *rig) dialog {
 			r.m.settings.draft["online-mode"] = "false"
-			return opening{keys: []string{"online-mode"}}
+			return opening{values: map[string]string{"online-mode": "false"}}
 		},
 		"a draft": func(r *rig) dialog {
 			r.m.settings.draft["difficulty"] = "hard"
@@ -801,7 +801,7 @@ func TestTooSoonMovesNothing(t *testing.T) {
 				typical(s)
 				r := newRig(t, s, lang, size[0], size[1])
 				r.until("a status", r.m.online)
-				r.keys("4")
+				r.keys("5")
 				r.until("the backups", func() bool { return r.m.backups.loaded })
 				r.until("the players", func() bool { return r.m.players.answered && !r.m.players.asking })
 				r.act(func(m *model) tea.Cmd { return m.open(d(r)) })

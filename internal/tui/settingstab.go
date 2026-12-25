@@ -22,7 +22,9 @@ import (
 	"github.com/Canario0/minecraft-server/internal/editor"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/settings"
+	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
 // settingsScreen is the tab of the settings. What is changed is a draft until it is
@@ -97,7 +99,9 @@ type (
 		serr   error
 		since  time.Time
 	}
-	fileMsg struct {
+	// leftOutMsg says who would be left out by the whitelist that is about to be saved.
+	leftOutMsg struct{ who *leftOut }
+	fileMsg    struct {
 		f   api.SettingsFile
 		err error
 	}
@@ -173,6 +177,23 @@ func (s *settingsScreen) update(m *model, msg tea.Msg) tea.Cmd {
 		}
 	case savedMsg:
 		return s.saved(m, msg)
+	case leftOutMsg:
+		values, after := s.sending, s.after
+		s.sending, s.after = nil, nil
+		values, same := s.stillDraft(values)
+		asks := len(opens(values)) > 0 || msg.who != nil // and would take the keys of something else
+		switch {
+		case !same || asks && m.writing():
+			m.note = note{id: m.note.id + 1, text: m.p.T("tui.settings.meanwhile"), warn: true}
+			return nil
+		case asks && m.popup != nil:
+			m.note = note{id: m.note.id + 1, text: m.p.T("tui.settings.something_open"), warn: true}
+			return nil
+		case len(values) > 0:
+			return s.ask(m, values, after, msg.who)
+		case after != nil:
+			return after(m)
+		}
 	case fileMsg:
 		return s.gotFile(m, msg)
 	case editedMsg:
@@ -575,20 +596,74 @@ func (s *settingsScreen) unsaved(m *model) int {
 	return len(s.draft)
 }
 
-// opens are the settings of the draft that let in whoever finds the server, in the
-// order in which they are shown.
-func (s *settingsScreen) opens() []string {
+// stillDraft is what is left to save of values, which was the draft before: not what the
+// service has by now. same is whether none of them has another value here since.
+func (s *settingsScreen) stillDraft(values map[string]string) (left map[string]string, same bool) {
+	left = map[string]string{}
+	for k, v := range values {
+		switch now, ok := s.draft[k]; {
+		case ok && now == v:
+			left[k] = v
+		case ok || s.seen[k] != v:
+			return nil, false
+		}
+	}
+	return left, true
+}
+
+// opens are the settings of values that let in whoever finds the server, in the order in
+// which they are shown.
+func opens(values map[string]string) []string {
 	var keys []string
 	for _, it := range settings.Catalog {
-		if v, ok := s.draft[it.Key]; ok && settings.Opens(it.Key, v) != "" {
+		if v, ok := values[it.Key]; ok && settings.Opens(it.Key, v) != "" {
 			keys = append(keys, it.Key)
 		}
 	}
 	return keys
 }
 
-// save sends the whole draft, after asking about what lets more people in, and then
-// does after, if it is all saved.
+// closes is whether values turn the whitelist on.
+func (s *settingsScreen) closes(values map[string]string) bool {
+	return values["white-list"] == "true" && slices.ContainsFunc(s.data.Items, func(set api.Setting) bool {
+		return set.Key == "white-list" && set.Value == "false"
+	})
+}
+
+// leftOut are those who play and could not join again with the whitelist on. Without names,
+// it is not known.
+type leftOut struct{ names []string }
+
+func (o *leftOut) text(m *model) string {
+	if len(o.names) == 0 {
+		return m.p.T("tui.settings.left_out.unknown")
+	}
+	key := "tui.settings.left_out.many"
+	if len(o.names) == 1 {
+		key = "tui.settings.left_out.one"
+	}
+	return m.p.T(key, m.list(o.names, 2*(min(m.width, popupWidth)-6)))
+}
+
+// look asks who would be left out: nil if nobody would.
+func (s *settingsScreen) look(m *model) tea.Cmd {
+	ctx, b, limit := m.ctx, m.roster.service, m.t.setting
+	return func() tea.Msg {
+		var list api.PlayerList
+		err := within(ctx, limit, func(ctx context.Context) (err error) { list, err = b.Players(ctx); return err })
+		if err != nil {
+			return leftOutMsg{&leftOut{}}
+		}
+		names, known := present.LeftOut(list)
+		if known && len(names) == 0 {
+			return leftOutMsg{}
+		}
+		return leftOutMsg{&leftOut{names}}
+	}
+}
+
+// save sends the whole draft, after asking about what lets more people in or leaves
+// somebody out, and then does after, if it is all saved.
 func (s *settingsScreen) save(m *model, after func(*model) tea.Cmd) tea.Cmd {
 	s.putEdit(m)
 	switch {
@@ -603,16 +678,28 @@ func (s *settingsScreen) save(m *model, after func(*model) tea.Cmd) tea.Cmd {
 		}
 		return nil
 	}
-	if keys := s.opens(); len(keys) > 0 {
-		return m.open(opening{keys, after})
+	values := maps.Clone(s.draft) // what is changed from now on waits for the next save
+	if s.closes(values) && m.online() && m.phase() == supervisor.Running {
+		s.sending, s.after = values, after // it is part of the save
+		return s.look(m)
 	}
-	return s.send(m, after)
+	return s.ask(m, values, after, nil)
 }
 
-// send asks the service to save the draft, all of it or none, on the files that have
-// been read: one that has changed since is not written over.
-func (s *settingsScreen) send(m *model, after func(*model) tea.Cmd) tea.Cmd {
-	values := maps.Clone(s.draft)
+// ask sends values, or asks first if it has to. out is who they leave out, if anybody.
+func (s *settingsScreen) ask(m *model, values map[string]string, after func(*model) tea.Cmd, out *leftOut) tea.Cmd {
+	if !s.closes(values) { // not any more
+		out = nil
+	}
+	if len(opens(values)) > 0 || out != nil {
+		return m.open(opening{values, out, after})
+	}
+	return s.send(m, values, after)
+}
+
+// send asks the service to save values, all of them or none, on the files that have been
+// read: one that has changed since is not written over.
+func (s *settingsScreen) send(m *model, values map[string]string, after func(*model) tea.Cmd) tea.Cmd {
 	s.sending, s.after = values, after
 	for k, v := range values {
 		s.ours[k] = v
@@ -741,39 +828,53 @@ func (s *settingsScreen) here(m *model, key, value string) {
 	}
 }
 
-// opening asks, before a save, about the settings of the draft that let in whoever
-// finds the server: anybody with any name, or anybody at all.
+// opening asks, before a save of values, about those that let in whoever
+// finds the server: anybody with any name, or anybody at all; and about the whitelist that
+// leaves out somebody who plays.
 type opening struct {
-	keys  []string
-	after func(*model) tea.Cmd
+	values map[string]string
+	out    *leftOut // nil if nobody is
+	after  func(*model) tea.Cmd
 }
 
 func (o opening) next(m *model) dialog {
-	if !slices.Equal(m.settings.opens(), o.keys) || m.settings.sending != nil {
+	s := &m.settings
+	left, same := s.stillDraft(o.values)
+	if !same || !slices.Equal(opens(left), opens(o.values)) || o.out != nil && !s.closes(left) || s.sending != nil {
 		return nil
 	}
+	o.values = left
 	return o
 }
 
 func (o opening) sheet(m *model) sheet {
+	keys := opens(o.values)
 	names := map[string]string{"online-mode": "online", "white-list": "whitelist"}
 	title, yes := m.p.T("tui.settings.opens.title"), m.p.T("tui.button.save")
-	if len(o.keys) == 1 {
-		name := names[o.keys[0]]
+	switch {
+	case o.out != nil && len(keys) > 0:
+		title = m.p.T("tui.settings.unsaved.title")
+	case o.out != nil:
+		title = m.p.T("tui.settings.left_out.title")
+	case len(keys) == 1:
+		name := names[keys[0]]
 		title, yes = m.p.T("tui.settings."+name+".title"), m.p.T("tui.settings."+name+".yes")
 	}
 	var text []para
-	for _, k := range o.keys {
+	for _, k := range keys {
 		text = append(text, para{text: m.p.T(settings.Opens(k, "false"))})
 	}
+	if o.out != nil {
+		text = append(text, para{text: o.out.text(m)})
+	}
 	return sheet{
-		id: "opening " + strings.Join(o.keys, " "), title: title,
+		id: "opening " + strings.Join(keys, " "), title: title,
 		text: append(text, para{}),
 		buttons: []button{
 			{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 			{label: yes, loses: true, press: func(m *model) tea.Cmd {
 				m.close()
-				return m.settings.send(m, o.after)
+				return m.settings.send(m, o.values, o.after)
 			}},
 		},
 	}

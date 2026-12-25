@@ -229,6 +229,7 @@ func (d *daemon) launchWith(memory string) {
 	if _, _, err := d.observe(); err != nil {
 		d.log.Printf("cannot read server.properties before the launch: %v", err)
 	}
+	d.whitelistAtLaunch()
 	set := d.o.setProperty
 	if set == nil {
 		set = instance.SetProperties

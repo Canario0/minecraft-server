@@ -5,6 +5,7 @@
 package roster
 
 import (
+	"crypto/md5"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +45,14 @@ func (e Entry) entry() Entry { return e }
 // SameAccount reports whether e and other are the same account, which has to be known.
 func (e Entry) SameAccount(other Entry) bool {
 	return e.UUID != "" && strings.EqualFold(e.UUID, other.UUID)
+}
+
+// OfflineUUID is the account that Minecraft gives to name, as it is written, when it does not
+// check them with Mojang.
+func OfflineUUID(name string) string {
+	id := md5.Sum([]byte("OfflinePlayer:" + name))
+	id[6], id[8] = id[6]&0x0f|0x30, id[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
 // Op is an operator and its permission level.
@@ -120,7 +129,7 @@ func SetLevel(dir string, e Entry, level int) error {
 	if err != nil {
 		return err
 	}
-	return edit(dir, OpsFile, e.Name, func(records []record) ([]record, bool) {
+	return edit(dir, OpsFile, []string{e.Name}, func(records []record) ([]record, bool) {
 		found := false
 		for _, r := range records {
 			if e.SameAccount(r.entry()) {
@@ -138,7 +147,7 @@ func SetLevel(dir string, e Entry, level int) error {
 // reports whether there was one.
 func Remove(dir, file, name string, theirs func(Entry) bool) (bool, error) {
 	found := false
-	err := edit(dir, file, name, func(records []record) ([]record, bool) {
+	err := edit(dir, file, []string{name}, func(records []record) ([]record, bool) {
 		n := len(records)
 		records = slices.DeleteFunc(records, func(r record) bool { return theirs(r.entry()) })
 		found = len(records) < n
@@ -147,32 +156,44 @@ func Remove(dir, file, name string, theirs func(Entry) bool) (bool, error) {
 	return found, err
 }
 
-// Add puts e in the whitelist.
-func Add(dir string, e Entry) error {
-	return add(dir, WhitelistFile, e, e, func(record) bool { return false })
+// Add puts in the whitelist those of all who are not in it, in one write.
+func Add(dir string, all ...Entry) error {
+	added := make([]record, len(all))
+	names := make([]string, len(all))
+	for i, e := range all {
+		r, err := toRecord(e)
+		if err != nil {
+			return err
+		}
+		added[i], names[i] = r, e.Name
+	}
+	return edit(dir, WhitelistFile, names, func(records []record) ([]record, bool) {
+		n := len(records)
+		for i, e := range all {
+			if !slices.ContainsFunc(records, func(r record) bool { return e.SameAccount(r.entry()) }) {
+				records = append(records, added[i])
+			}
+		}
+		return records, len(records) > n
+	})
 }
 
 // AddBan bans e for ever, also if they have a ban with an end. Someone already banned for
 // ever stays as they are.
 func AddBan(dir string, e Entry, reason string) error {
-	return add(dir, BansFile, e, struct {
+	added, err := toRecord(struct {
 		Entry
 		Created string `json:"created"`
 		Source  string `json:"source"`
 		Expires string `json:"expires"`
 		Reason  string `json:"reason"`
-	}{e, time.Now().Format(dateFormat), "mcsctl", "forever", reason}, record.ends)
-}
-
-// add appends v, the entry of e, to the list in file, unless e has one that is not old.
-func add(dir, file string, e Entry, v any, old func(record) bool) error {
-	added, err := toRecord(v)
+	}{e, time.Now().Format(dateFormat), "mcsctl", "forever", reason})
 	if err != nil {
 		return err
 	}
-	return edit(dir, file, e.Name, func(records []record) ([]record, bool) {
+	return edit(dir, BansFile, []string{e.Name}, func(records []record) ([]record, bool) {
 		is := func(r record) bool { return e.SameAccount(r.entry()) }
-		if slices.ContainsFunc(records, func(r record) bool { return is(r) && !old(r) }) {
+		if slices.ContainsFunc(records, func(r record) bool { return is(r) && !r.ends() }) {
 			return records, false
 		}
 		return append(slices.DeleteFunc(records, is), added), true
@@ -230,11 +251,13 @@ func load(path string, list any) error {
 	return nil
 }
 
-// edit rewrites file with what change makes of its entries, keeping its mode. name
-// is the player that the change is about.
-func edit(dir, file, name string, change func([]record) ([]record, bool)) error {
-	if !instance.ValidPlayerName(name) {
-		return fmt.Errorf("invalid player name %q", name)
+// edit rewrites file with what change makes of its entries, keeping its mode. names
+// are the players that the change is about.
+func edit(dir, file string, names []string, change func([]record) ([]record, bool)) error {
+	for _, name := range names {
+		if !instance.ValidPlayerName(name) {
+			return fmt.Errorf("invalid player name %q", name)
+		}
 	}
 	path := filepath.Join(dir, file)
 	var records []record

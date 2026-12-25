@@ -389,7 +389,7 @@ func TestOnboardingProgress(t *testing.T) {
 				r.shows("✓ Putting the files in place", "✓ The server is ready", "Only the players in the whitelist can join")
 				s.change(func() { s.st = newService().st })
 				r.keys("enter")
-				r.shows("1 Summary", "● Running")
+				r.shows("1 Summ.", "● Running")
 				return
 			}
 			r.shows("✗ Putting the files in place", "✗ The installation has failed", "Port 25565", "Ctrl+C quit")
@@ -436,7 +436,7 @@ func TestOnboardingSurvivesLeaving(t *testing.T) {
 	other.change(func() { other.st.Operation, other.st.Setup = nil, "" })
 	again.shows("✓ The server is ready", "Go to the Summary")
 	again.keys("enter")
-	again.shows("1 Summary")
+	again.shows("1 Summ.")
 }
 
 // Nothing panics in a small terminal, and what is not seen cannot be pressed. At 40x10
@@ -643,7 +643,7 @@ func TestOnboardingWithAServer(t *testing.T) {
 	t.Parallel()
 	s := newService()
 	r := newRig(t, s, "en", 80, 24)
-	r.shows("1 Summary", "● Running")
+	r.shows("1 Summ.", "● Running")
 	if r.m.screen != summary {
 		t.Fatal("not in the summary")
 	}
@@ -651,7 +651,7 @@ func TestOnboardingWithAServer(t *testing.T) {
 	r = newRigWith(t, s, "en", 80, 24, Options{Setup: true})
 	r.shows("There is already a server: Fabric 26.3.", "Go to the Summary")
 	r.keys("enter")
-	r.shows("1 Summary", "● Running")
+	r.shows("1 Summ.", "● Running")
 }
 
 // Enter on the box of the EULA marks it and unmarks it, as on any box: the focus stays,

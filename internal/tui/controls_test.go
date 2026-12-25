@@ -58,16 +58,33 @@ func places(t *testing.T) []place {
 	}
 	settingsAt := func(key string, then ...string) func(r *rig) {
 		return func(r *rig) {
-			up("6")(r)
+			up("7")(r)
 			r.until("the settings", func() bool { return r.m.settings.loaded })
 			r.toSetting(key)
 			r.text()
 			r.keys(then...)
 		}
 	}
+	playersAt := func(then ...string) func(r *rig) {
+		return func(r *rig) {
+			up("3")(r)
+			r.until("the players", func() bool { return r.m.roster.loaded })
+			r.text()
+			r.keys(then...)
+		}
+	}
+	toApply := func(plan func(s *service)) func(r *rig) {
+		return popup(func(r *rig) {
+			r.s.change(func() { plan(r.s) })
+			playersAt()(r)
+			r.m.roster.mark("Sara", api.PlayerChange{Action: api.Op, Level: 3})
+			r.keys("tab", "enter")
+			r.until("the question", func() bool { return len(r.buttons()) == 2 })
+		})
+	}
 	backupsAt := func(then ...string) func(r *rig) {
 		return func(r *rig) {
-			up("4")(r)
+			up("5")(r)
 			r.until("the backups", func() bool { return r.m.backups.loaded })
 			r.text()
 			r.keys(then...)
@@ -145,14 +162,40 @@ func places(t *testing.T) []place {
 		{name: "settings, a draft", first: "←→", reach: withDraft()},
 		{name: "settings, Save", first: "Enter", reach: withDraft("tab")},
 		{name: "settings, Discard", first: "Enter", reach: withDraft("tab", "tab")},
-		{name: "settings, offline", nofocus: true, first: "1-6", reach: func(r *rig) {
+		{name: "settings, offline", nofocus: true, first: "1-7", reach: func(r *rig) {
 			settingsAt("motd")(r)
 			r.s.change(func() { r.s.err = errors.New("down") })
 			r.until("offline", func() bool { return !r.m.online() })
 		}},
 		{name: "settings, failing", nofocus: true, serve: func(s *service) { s.fake().failRead = errors.New("busy") }, reach: func(r *rig) {
-			up("6")(r)
+			up("7")(r)
 			r.until("the error", func() bool { return r.m.settings.err != nil })
+		}},
+		{name: "players, a person", first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: playersAt("down")},
+		{name: "players, Add", first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: playersAt("tab")},
+		{name: "players, menu", first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: popup(playersAt("enter"))},
+		{name: "players, level", first: "Enter", inside: true, serve: func(s *service) { s.roster = someone() }, reach: popup(func(r *rig) {
+			playersAt("enter")(r)
+			r.press(r.m.p.T("tui.players.level"))
+		})},
+		{name: "players, ban", text: true, first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: popup(func(r *rig) {
+			playersAt("enter")(r)
+			r.press(r.m.p.T("tui.players.ban"))
+		})},
+		{name: "players, adding", text: true, first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: popup(playersAt("tab", "enter"))},
+		{name: "players, apply", first: "Enter", serve: func(s *service) { s.roster = someone() }, reach: toApply(func(*service) {})},
+		{name: "players, apply and restart", first: "Enter", harmful: true, serve: func(s *service) { s.roster = someone() }, reach: toApply(func(s *service) {
+			s.applied.plan = func(c []api.PlayerChange) api.PlayersPlan { return api.PlayersPlan{Changes: c, Restart: true} }
+		})},
+		{name: "players, kick", text: true, first: "Enter", harmful: true, serve: func(s *service) { s.roster = someone() }, reach: popup(func(r *rig) {
+			playersAt("enter")(r)
+			r.press(r.m.p.T("tui.players.kick"))
+		})},
+		{name: "players, none", nofocus: true, first: "Tab", reach: playersAt()},
+		{name: "players, offline", nofocus: true, first: "1-7", serve: func(s *service) { s.roster = someone() }, reach: func(r *rig) {
+			playersAt()(r)
+			r.s.change(func() { r.s.err = errors.New("down") })
+			r.until("offline", func() bool { return !r.m.online() })
 		}},
 		{name: "backups, a row", first: "Enter", serve: typical, reach: backupsAt("down")},
 		{name: "backups, the last row", first: "Enter", serve: typical, reach: backupsAt("end")},
@@ -336,7 +379,7 @@ func where(r *rig) string {
 		all += fmt.Sprintf(" popup %v %d", reflect.TypeOf(p.dialog), p.focus)
 	}
 	s := &m.settings
-	all += fmt.Sprintf(" setting %s %d backup %s %d", s.focus, s.button, m.backups.focus, m.backups.button)
+	all += fmt.Sprintf(" setting %s %d backup %s %d player %s %d", s.focus, s.button, m.backups.focus, m.backups.button, m.roster.focus, m.roster.button)
 	if s.edit != nil { // what is written is a value once it is in the draft
 		all += fmt.Sprintf(" writing %s %q", s.edit.key, s.edit.input.Value())
 	}
@@ -692,19 +735,21 @@ func TestControlsAreConsistent(t *testing.T) {
 							across = first // → moves along the text
 						}
 						for _, tt := range []struct {
-							keys []string
+							key  string
 							want int
 						}{
-							{[]string{"right", "right", "right", "right"}, across},
-							{[]string{"left", "left", "left", "left"}, first},
-							{[]string{"tab", "tab", "tab", "tab"}, last},
-							{[]string{"shift+tab", "shift+tab", "shift+tab", "shift+tab"}, first},
-							{[]string{"down", "down", "down", "down"}, last},
-							{[]string{"up", "up", "up", "up"}, first},
+							{"right", across},
+							{"left", first},
+							{"tab", last},
+							{"shift+tab", first},
+							{"down", last},
+							{"up", first},
 						} {
-							r.keys(tt.keys...)
+							for range len(sheet.stops()) + 1 {
+								r.keys(tt.key)
+							}
 							if r.m.popup == nil || r.m.popup.focus != tt.want {
-								t.Errorf("%v: on %s", tt.keys, where(r))
+								t.Errorf("%s: on %s", tt.key, where(r))
 							}
 						}
 					}

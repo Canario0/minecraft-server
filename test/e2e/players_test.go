@@ -58,6 +58,18 @@ func (m *machine) players(t *testing.T) {
 	do("op Dee")
 	m.mustMcsctl(t, `cmd "whitelist off"`)
 
+	// Turned on with mcsctl, the whitelist takes in the administrators at the next start,
+	// which is the one for a level: Eve is not in it.
+	m.mustMcsctl(t, `cmd "op Eve"`)
+	want["eve"] = standing{level: level}
+	m.wantPlayers(t, want)
+	eve := func() string {
+		t.Helper()
+		return m.must(t, `jq -ce '.[] | select(.name | ascii_downcase == "eve")' `+server+`/ops.json`)
+	}
+	op := eve()
+	m.mustMcsctl(t, "config set white-list true")
+
 	// Another level needs a restart, which is not done without being agreed to.
 	java, logs := m.javaPID(t), m.rolledLogs(t)
 	if out, code := m.mcsctl(t, "players op Bob --level 1"); code == 0 {
@@ -67,9 +79,14 @@ func (m *machine) players(t *testing.T) {
 	if got := m.javaPID(t); got != java {
 		t.Fatalf("Java was %d and is %d", java, got)
 	}
-	want["bob"] = standing{listed: true, level: 1}
+	want["bob"], want["eve"] = standing{listed: true, level: 1}, standing{listed: true, level: level}
 	do("op Bob --level 1 --yes --now")
 	m.waitRunning(t)
+	if got := eve(); got != op {
+		t.Errorf("the administrator was %s and is %s", op, got)
+	}
+	m.must(t, "grep -x white-list=true "+server+"/server.properties")
+	m.mustMcsctl(t, `cmd "whitelist off"`)
 	if got := m.rolledLogs(t); m.javaPID(t) == java || got != logs+1 {
 		t.Errorf("Minecraft started %d times, not once", got-logs)
 	}
@@ -138,15 +155,77 @@ func (m *machine) players(t *testing.T) {
 	m.wantPlayers(t, want)
 	want["cal"] = standing{listed: true}
 	do("deop Cal")
+	// It was turned on with the whitelist, and the game's command leaves it.
+	m.must(t, "runuser -u minecraft -- sed -i 's/^enforce-whitelist=.*/enforce-whitelist=false/' "+server+"/server.properties")
 	m.mustMcsctl(t, "start")
 	m.waitRunning(t)
 	want["dee"] = standing{listed: true}
 	do("deop Dee") // written from what the game holds, with what was changed while it was stopped
 
-	want["bob"] = standing{listed: true}
-	do("deop Bob")
+	want["bob"], want["eve"] = standing{listed: true}, standing{listed: true}
+	do("deop Bob,Eve")
 	clear(want)
-	do("whitelist remove Bob,Cal,Dee")
+	do("whitelist remove Bob,Cal,Dee,Eve")
+
+	m.offlinePlayers(t)
+	m.wantPlayers(t, want)
+}
+
+// offlinePlayers is for names that somebody has in Mojang, in a server without accounts:
+// Minecraft lets them in, or keeps them out, only by the account that it makes from the name.
+func (m *machine) offlinePlayers(t *testing.T) {
+	joins := func(name, want string) {
+		t.Helper()
+		from := m.logLines(t)
+		m.player(t, name, 3, "stop")
+		eventually(t, name+": "+want, time.Minute, func() bool {
+			log := m.logSince(t, from)
+			for _, how := range []string{"joined the game", "white-listed", "whitelisted", "banned"} {
+				if how != want && strings.Contains(log, how) && !(strings.HasPrefix(want, "white") && strings.HasPrefix(how, "white")) {
+					t.Fatalf("%s: %s, want %s\n%s", name, how, want, log)
+				}
+			}
+			return strings.Contains(log, want) || want == "white-listed" && strings.Contains(log, "whitelisted")
+		})
+		if want == "joined the game" {
+			eventually(t, name+" leaves", time.Minute, func() bool { return strings.Contains(m.logSince(t, from), name+" left the game") })
+		}
+	}
+	do := func(args string) { t.Helper(); t.Log(m.mustMcsctl(t, "players "+args)) }
+
+	m.mustMcsctl(t, `cmd "whitelist on"`)
+	do("whitelist add Notch")
+	if m.loader != "paper" { // which takes the offline account itself
+		joins("Notch", "white-listed")
+	}
+	do("whitelist add Notch --offline")
+	joins("Notch", "joined the game")
+
+	// They have joined, so the ban needs no restart.
+	java := m.javaPID(t)
+	do("ban Notch --offline --yes")
+	joins("Notch", "banned")
+	do("pardon Notch --offline")
+	do("whitelist remove Notch --offline")
+	if got := m.javaPID(t); got != java {
+		t.Errorf("Java was %d and is %d", java, got)
+	}
+
+	m.mustMcsctl(t, `cmd "whitelist off"`)
+	if out, code := m.mcsctl(t, "players ban jeb_ --offline"); code == 0 {
+		t.Errorf("a ban that needs a restart exits with 0 without --yes:\n%s", out)
+	}
+	do("ban jeb_ --offline --yes --now")
+	m.waitRunning(t)
+	joins("jeb_", "banned")
+	do("pardon jeb_ --offline --yes --now")
+	m.waitRunning(t)
+	do("op jeb_ --offline --yes --now")
+	m.waitRunning(t)
+	joins("jeb_", "joined the game")
+	do("deop jeb_ --offline")
+	do("whitelist remove jeb_ --offline")
+	m.mustMcsctl(t, `cmd "whitelist off"`)
 }
 
 // wantPlayers checks that Minecraft's files say want of the players, and mcsctl the same.

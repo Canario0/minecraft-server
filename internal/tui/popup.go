@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -342,7 +343,7 @@ func (m *model) pasteInPopup(text string) {
 	p.input.take(tea.PasteMsg{Content: line})
 	p.focus, p.refused = onField, ""
 	if !slices.Equal(strings.Fields(line), strings.Fields(text)) {
-		p.refused = m.p.T("tui.backups.name_cleaned") + "."
+		p.refused = m.p.T(cmp.Or(p.dialog.sheet(m).field.cleaned, "tui.backups.name_cleaned")) + "."
 	}
 }
 
@@ -436,6 +437,11 @@ func (m *model) popupDo(a action) tea.Cmd {
 				p.focus = 0
 				break
 			}
+			if s.field.stops { // and the same Enter, held down, does not press it
+				p.focus = button
+				p.wait(m.now(), m.t.answer)
+				break
+			}
 		}
 		if m.tooSoon() {
 			return m.refuse()
@@ -506,7 +512,7 @@ func (m *model) press(i int) tea.Cmd {
 		return nil
 	}
 	s := m.popup.dialog.sheet(m)
-	if f := s.field; f != nil && s.buttons[i].danger && f.typed != f.want {
+	if f := s.field; f != nil && f.enter == 0 && s.buttons[i].danger && (f.want == "" || f.typed != f.want) {
 		m.popup.wrong = true // the red button does nothing until the word is right
 		return nil
 	}
@@ -652,6 +658,9 @@ func (m *model) drawn(s sheet, less, w, rows int) (in block, ok bool) {
 				gap()
 			case p.spare && less >= lessSpare, p.last && less >= lessLast, p.instead && less < lessSpare:
 			case p.short && less >= lessShort, p.cut:
+				if p.mark != "" {
+					p.text = fit(p.text, w-width(p.mark)-1)
+				}
 				p.text = fit(p.text, w)
 				in.add(p.draw(w)...)
 			default:
@@ -867,6 +876,9 @@ func (m *model) popupHints() []hint {
 		switch {
 		case m.popup.free:
 			choose, accept = popupKeys.of("tab"), s.buttons[s.field.enter].label // the arrows move along the text
+			if s.field.stops {
+				accept = m.p.T("tui.popup.to_button", accept)
+			}
 		default:
 			accept = m.p.T("tui.popup.to_cancel")
 			if m.popup.input.Value() != "" {

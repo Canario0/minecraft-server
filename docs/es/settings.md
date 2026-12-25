@@ -63,6 +63,8 @@ dice.
 > [!WARNING]
 > Sin `online-mode`, cualquiera puede entrar con el nombre de otra persona.
 
+Al poner `white-list`, los administradores también se añaden a la [whitelist](players.md#la-whitelist).
+
 Si `server.properties` no tiene la línea `white-list`, la pestaña muestra `false`, pero Minecraft toma el
 valor por defecto de su versión (`true` desde 26.4) y lo escribe en su siguiente arranque.
 

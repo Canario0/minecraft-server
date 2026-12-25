@@ -281,6 +281,9 @@ func (d *daemon) killRun(user string, o api.KillOptions, during *operation) (api
 // noteKill waits to see how Java ended after a force, notes it in the history in its
 // order, and returns what to answer.
 func (d *daemon) noteKill(user string, k supervisor.Killing) api.Killed {
+	if d.o.killing != nil {
+		d.o.killing()
+	}
 	// Java ends at once with the signal, unless it is stuck in the kernel.
 	seen, cancel := context.WithTimeout(context.Background(), d.o.killSeen)
 	defer cancel()

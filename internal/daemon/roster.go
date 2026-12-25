@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	maxKnown     = 50  // players that are in no list
-	maxBanReason = 100 // characters
+	maxKnown     = 50 // players that are in no list
+	maxBanReason = api.MaxReason
 )
 
 // Players reads Minecraft's own files each time.
@@ -39,6 +39,7 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 	out := api.PlayerList{
 		Whitelist: inUse("white-list") == "true",
 		Enforced:  inUse("enforce-whitelist") == "true",
+		Offline:   inUse("online-mode") == "false",
 		OpLevel:   opLevel(inUse("op-permission-level")),
 		Notice:    loader.AddonsDir() != "",
 		Problems:  api.Messages(err),
@@ -52,7 +53,11 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 	if playing := d.playersNow(runOf(now)); playing != nil && playing.Names != nil {
 		out.OnlineKnown = true
 		for _, name := range playing.Names {
-			found.of(roster.Entry{Name: name}).Online = true
+			who := roster.Entry{Name: name}
+			if e := offlineEntry(name); out.Offline && l.names[e.UUID] != "" { // it says which, if others have it in other capitals
+				who = e
+			}
+			found.of(who).Online = true
 		}
 	}
 	for _, e := range l.whitelist {

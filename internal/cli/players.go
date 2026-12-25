@@ -4,18 +4,14 @@ package cli
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
-	"github.com/Canario0/minecraft-server/internal/i18n"
-	"github.com/Canario0/minecraft-server/internal/logs"
-	"github.com/Canario0/minecraft-server/internal/roster"
+	"github.com/Canario0/minecraft-server/internal/present"
 )
 
 // The rows of the list, and what goes under one, fit in these columns.
@@ -57,17 +53,7 @@ func (a *app) playersCmd() *cobra.Command {
 
 // showPlayers says how the whitelist is, then a row for each person.
 func (a *app) showPlayers(l api.PlayerList) {
-	unknown := slices.ContainsFunc(l.Problems, about("server.properties"))
-	switch {
-	case unknown:
-		a.say("cli.players_whitelist_unknown")
-	case !l.Whitelist:
-		a.say("cli.players_whitelist_off")
-	case l.Enforced:
-		a.say("cli.players_whitelist_enforced")
-	default:
-		a.say("cli.players_whitelist_on")
-	}
+	a.say(present.WhitelistKey(l))
 	for _, m := range l.Problems {
 		a.line("! " + a.text.M(m))
 	}
@@ -80,66 +66,23 @@ func (a *app) showPlayers(l api.PlayerList) {
 		}
 		return
 	}
-	a.playerRows(l, unknown || l.Whitelist)
-	if l.Notice && slices.ContainsFunc(l.Players, func(p api.Player) bool { return p.Level > 0 }) {
+	a.playerRows(l)
+	if present.LevelsNotice(l) {
 		a.say("cli.players_notice")
 	}
 }
 
-// about reports whether a problem is with the file called name.
-func about(name string) func(i18n.Message) bool {
-	return func(m i18n.Message) bool { return len(m.Args) > 0 && filepath.Base(m.Args[0]) == name }
-}
-
-// playerRows writes the people in columns: name, playing, whitelist if it is shown, and
-// whether administrator, banned or only known; those come last.
-func (a *app) playerRows(l api.PlayerList, showList bool) {
-	onlyKnown := func(p api.Player) bool {
-		return !p.Online && p.Level == 0 && !p.Banned && !(showList && p.Listed)
-	}
-	last := func(p api.Player) int {
-		if onlyKnown(p) {
-			return 1
-		}
-		return 0
-	}
-	listUnread := slices.ContainsFunc(l.Problems, about(roster.WhitelistFile))
-	players := slices.SortedStableFunc(slices.Values(l.Players), func(x, y api.Player) int { return last(x) - last(y) })
-
-	rows := make([][4]string, len(players))
+// playerRows writes the people in columns.
+func (a *app) playerRows(l api.PlayerList) {
+	rows := present.PlayerRows(a.text, l)
 	var width [3]int // the last column takes what it needs
-	for n, p := range players {
-		var role []string
-		if p.Level > 0 {
-			role = append(role, a.admin(p.Level))
-		}
-		switch {
-		case p.BanReason != "":
-			role = append(role, a.text.T("cli.players_banned_for", p.BanReason))
-		case p.Banned:
-			role = append(role, a.text.T("cli.players_banned"))
-		case onlyKnown(p):
-			role = append(role, a.text.T("cli.players_known"))
-		}
-		row := [4]string{p.Name, "", "", strings.Join(role, "  ")}
-		if p.Online {
-			row[1] = a.text.T("cli.players_playing")
-		}
-		switch {
-		case showList && p.Listed:
-			row[2] = a.text.T("cli.players_listed")
-		case showList && l.Whitelist && !listUnread && p.Level > 0:
-			row[2] = a.text.T("cli.players_not_listed")
-		}
-		for c := range row {
-			row[c] = logs.Sanitize(row[c])
-		}
+	for _, p := range rows {
 		for c := range width {
-			width[c] = max(width[c], ansi.StringWidth(row[c]))
+			width[c] = max(width[c], ansi.StringWidth(p.Cells[c]))
 		}
-		rows[n] = row
 	}
-	for _, row := range rows {
+	for _, p := range rows {
+		row := p.Cells
 		line := " "
 		for c, text := range row[:3] {
 			if width[c] > 0 {
@@ -155,20 +98,12 @@ func (a *app) playerRows(l api.PlayerList, showList bool) {
 	}
 }
 
-// admin says an administrator and the level.
-func (a *app) admin(level int) string {
-	if level < 1 || level > 4 {
-		return a.text.T("cli.players_admin")
-	}
-	n := strconv.Itoa(level)
-	return a.text.T("cli.players_admin_level", a.text.T("cli.players_level_"+n), n)
-}
-
 // changing are the options of a command that changes players.
 type changing struct {
 	level    int
 	reason   string
 	yes, now bool
+	offline  bool
 }
 
 func (a *app) playersChange(name, action string, offer func(api.Player) bool) *cobra.Command {
@@ -177,7 +112,11 @@ func (a *app) playersChange(name, action string, offer func(api.Player) bool) *c
 		Use: name + " NAME...", Short: a.text.T("cli.players_" + action),
 		ValidArgsFunction: a.playerNames(offer),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			names := splitNames(args)
+			same := strings.EqualFold
+			if f.offline { // each spelling is an account
+				same = func(a, b string) bool { return a == b }
+			}
+			names := splitNames(args, same)
 			if len(names) == 0 {
 				return fail("cli.players_names", strings.TrimPrefix(cmd.CommandPath(), "mcsctl players "))
 			}
@@ -186,33 +125,35 @@ func (a *app) playersChange(name, action string, offer func(api.Player) bool) *c
 			}
 			changes := make([]api.PlayerChange, len(names))
 			for i, n := range names {
-				changes[i] = api.PlayerChange{Name: n, Action: action, Level: f.level, Reason: f.reason}
+				changes[i] = api.PlayerChange{Name: n, Action: action, Level: f.level, Reason: f.reason, Offline: f.offline}
 			}
 			return a.applyPlayers(cmd.Context(), f, changes)
 		},
+	}
+	if action != api.Kick {
+		cmd.Flags().BoolVar(&f.offline, "offline", false, a.text.T("cli.flag.offline"))
+	}
+	if listed := action == api.WhitelistAdd || action == api.WhitelistRemove; !listed && action != api.Kick { // they may restart
+		cmd.Flags().BoolVar(&f.yes, "yes", false, a.text.T("cli.flag.yes"))
+		cmd.Flags().BoolVar(&f.now, "now", false, a.text.T("cli.flag.now"))
 	}
 	switch action {
 	case api.Op:
 		cmd.Long = a.text.T("cli.players_op_long")
 		cmd.Flags().IntVar(&f.level, "level", 0, a.text.T("cli.flag.op_level"))
-		cmd.Flags().BoolVar(&f.yes, "yes", false, a.text.T("cli.flag.yes"))
-		cmd.Flags().BoolVar(&f.now, "now", false, a.text.T("cli.flag.now"))
-	case api.Ban:
-		cmd.Flags().BoolVar(&f.yes, "yes", false, a.text.T("cli.flag.yes"))
-		fallthrough
-	case api.Kick:
+	case api.Ban, api.Kick:
 		cmd.Flags().StringVar(&f.reason, "reason", "", a.text.T("cli.flag.reason"))
 	}
 	return cmd
 }
 
 // splitNames are the names in args, separated by spaces or commas, each one once.
-func splitNames(args []string) []string {
+func splitNames(args []string, same func(a, b string) bool) []string {
 	var names []string
 	for _, arg := range args {
 		for name := range strings.SplitSeq(arg, ",") {
 			name = strings.TrimSpace(name)
-			if name != "" && !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) }) {
+			if name != "" && !slices.ContainsFunc(names, func(n string) bool { return same(n, name) }) {
 				names = append(names, name)
 			}
 		}
@@ -242,6 +183,9 @@ func (a *app) applyPlayers(ctx context.Context, f changing, changes []api.Player
 		switch {
 		case p.Restart:
 			a.showPlayersPlan(p)
+			if f.yes || !a.terminal() { // else the question says it
+				a.line(a.text.T("tui.players.restarts"))
+			}
 			return a.agreed(f.yes, "cli.nothing_changed_players", "cli.players_ask_restart")
 		case len(banned) > 0:
 			return a.agreed(f.yes, "cli.nothing_changed_players", "cli.players_ask_ban", strings.Join(banned, ", "))
@@ -257,12 +201,19 @@ func (a *app) applyPlayers(ctx context.Context, f changing, changes []api.Player
 	})
 }
 
-// showPlayersPlan says who gets which level.
+// showPlayersPlan says what the restart is for.
 func (a *app) showPlayersPlan(p api.PlayersPlan) {
 	a.say("cli.mods_plan")
 	for _, c := range p.Changes {
-		if c.Action == api.Op {
-			a.line("  " + c.Name + ": " + a.admin(c.Level))
+		name := c.Name
+		if c.Offline {
+			name += " (offline)"
+		}
+		switch {
+		case c.Action == api.Op:
+			a.line("  " + name + ": " + present.Admin(a.text, c.Level))
+		case c.Offline:
+			a.line("  " + a.text.T("players.did_"+c.Action, name))
 		}
 	}
 }
@@ -279,7 +230,7 @@ func (a *app) playerNames(offer func(api.Player) bool) cobra.CompletionFunc {
 		}
 		comma := strings.LastIndex(start, ",") + 1
 		before, last := start[:comma], strings.ToLower(start[comma:])
-		given := splitNames(append(slices.Clip(args), before))
+		given := splitNames(append(slices.Clip(args), before), strings.EqualFold)
 		for _, p := range list.Players {
 			taken := slices.ContainsFunc(given, func(n string) bool { return strings.EqualFold(n, p.Name) })
 			// A name that cannot be typed as it is would be run by bash, so it is left out.

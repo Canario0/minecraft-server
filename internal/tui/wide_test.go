@@ -38,10 +38,11 @@ func tabsOf(t *testing.T, r *rig, f func(tab string)) {
 		loaded func() bool
 	}{
 		{"1", r.m.online},
-		{"3", func() bool { return r.m.mods.loaded }},
-		{"4", func() bool { return r.m.backups.loaded }},
-		{"5", func() bool { return r.m.updates.loaded }},
-		{"6", func() bool { return r.m.settings.loaded }},
+		{"3", func() bool { return r.m.roster.loaded }},
+		{"4", func() bool { return r.m.mods.loaded }},
+		{"5", func() bool { return r.m.backups.loaded }},
+		{"6", func() bool { return r.m.updates.loaded }},
+		{"7", func() bool { return r.m.settings.loaded }},
 		{"2", r.m.online}, // the last: there the numbers are text
 	} {
 		r.keys(tab.key)

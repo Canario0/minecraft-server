@@ -36,8 +36,15 @@ type playersJob struct {
 	levels   map[string]newLevel // by name: those that only a restart gives
 	replaced map[int]bool        // the changes of plan that gave one, until a later deop
 	before   lists               // what the plan read
+	offline  bool                // the changes of offline accounts wait for the restart
 	stopped  bool                // there is no Minecraft, so the files are changed
 	now      bool                // as ApplyPlayersRequest.Now
+}
+
+// accountKey is who some changes are for.
+type accountKey struct {
+	name    string
+	offline bool
 }
 
 // newLevel is a level that only a restart gives. deposed is whether the same changes took
@@ -104,6 +111,8 @@ func checkPlayerChanges(changes []api.PlayerChange) error {
 			return refuse("api.bad_request", "level")
 		case c.Level < 0 || c.Level > 4:
 			return refuse("players.bad_level")
+		case c.Offline && c.Action == api.Kick:
+			return refuse("api.bad_request", "offline")
 		case c.Reason != "" && c.Action != api.Kick && c.Action != api.Ban:
 			return refuse("api.bad_request", "reason")
 		case utf8.RuneCountInString(c.Reason) > maxBanReason || strings.ContainsFunc(c.Reason, invisible):
@@ -131,41 +140,66 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 	for _, e := range known {
 		write(e.Name)
 	}
-	now := map[string]*person{}
+	now := map[accountKey]*person{}
 
 	job := playersJob{before: l, lists: list.Whitelist, opLevel: list.OpLevel, levels: map[string]newLevel{}, replaced: map[int]bool{}}
 	plan := &job.plan
 	plan.Changes, plan.Warnings = []api.PlayerChange{}, list.Problems
 	running := d.sup.Snapshot().PID != 0
-	last := map[string]api.PlayerChange{}
-	deposed := map[string]bool{} // by these changes
+	last := map[accountKey]api.PlayerChange{}
+	deposed := map[string]bool{}     // by these changes
+	replaced := map[[2]string]bool{} // files and names where these changes put the offline account instead
 	var removed []*person
 	aboutList := false
 	for _, c := range changes {
-		write(c.Name)
-		c.Name, c.Reason = written[strings.ToLower(c.Name)], strings.TrimSpace(c.Reason)
-		if last[c.Name] == c {
+		if c.Offline && !list.Offline && gives(c.Action) { // those of before can be taken out
+			return playersJob{}, api.Fail(http.StatusConflict, "players.not_offline")
+		}
+		if !c.Offline { // there each spelling is an account
+			switch others := l.offlineIn(c.Name, c.Action); {
+			case slices.Contains(others, c.Name):
+			case len(others) > 0: // it is not guessed who
+				return playersJob{}, api.Fail(http.StatusConflict, "players.other_capitals", c.Name, strings.Join(others, ", "))
+			default:
+				write(c.Name)
+				c.Name = written[strings.ToLower(c.Name)]
+			}
+		}
+		if !c.Offline && !gives(c.Action) && replaced[[2]string{listOf(c.Action), c.Name}] {
+			continue // the other one has gone already
+		}
+		c.Reason = strings.TrimSpace(c.Reason)
+		who := accountKey{c.Name, c.Offline}
+		if last[who] == c {
 			continue
 		}
-		last[c.Name] = c
-		was := l.person(c.Name)
-		p := now[c.Name]
+		last[who] = c
+		was := l.personOf(c)
+		p := now[who]
 		if p == nil {
 			copied := was
-			p, now[c.Name] = &copied, &copied
+			p, now[who] = &copied, &copied
 		}
 		aboutList = aboutList || c.Action == api.WhitelistAdd || c.Action == api.WhitelistRemove
 		if c.Action == api.WhitelistRemove && !slices.Contains(removed, p) {
 			removed = append(removed, p)
 		}
-		sure := was.known || !running && was.found                         // of who it is
+		sure := was.known || !running && was.found // of who it is
+		if c.Offline && running && listOf(c.Action) == roster.WhitelistFile {
+			sure = false // Minecraft may not have read the file
+		}
 		if sure && l.failed[listOf(c.Action)] == nil && alreadySo(*p, c) { // else applying it says how it is
 			if alreadySo(was, c) && !slices.Contains(plan.Same, c.Name) {
 				plan.Same = append(plan.Same, c.Name)
 			}
 			continue
 		}
+		byCommand := false
 		switch {
+		case c.Offline:
+			level := c.Action == api.Op && (was.op || c.Level != 0 && c.Level != list.OpLevel)
+			byCommand = running && listOf(c.Action) != roster.WhitelistFile && !level && l.joined(c.Name)
+			job.offline = job.offline || running && listOf(c.Action) != roster.WhitelistFile && !byCommand
 		case c.Action == api.Deop:
 			if _, waits := job.levels[c.Name]; waits {
 				delete(job.levels, c.Name)
@@ -179,10 +213,22 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		case running && c.Action == api.Op && c.Level != 0 && (p.op || c.Level != job.opLevel):
 			job.levels[c.Name] = newLevel{c.Level, deposed[c.Name]}
 		}
+		if running && !c.Offline && has(was, c.Action) && l.othersKeep(c.Name, c.Action) {
+			plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.other_stays", Args: []string{c.Name}})
+		}
+		if c.Action == api.WhitelistAdd || c.Action == api.Op { // a ban leaves the other one
+			inPlace := c.Offline && !byCommand
+			if c.Action == api.Op {
+				replaced[[2]string{roster.OpsFile, c.Name}] = inPlace
+			}
+			if !p.Listed && (c.Action == api.WhitelistAdd || job.lists) || !c.Offline {
+				replaced[[2]string{roster.WhitelistFile, c.Name}] = inPlace
+			}
+		}
 		plan.Changes = append(plan.Changes, c)
 		job.follow(p, c)
 	}
-	plan.Restart = len(job.levels) > 0
+	plan.Restart = len(job.levels) > 0 || job.offline
 	if aboutList && !job.lists && l.failed[propertiesFile] == nil {
 		plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.whitelist_off"})
 	}
@@ -222,6 +268,25 @@ func alreadySo(p person, c api.PlayerChange) bool {
 		return p.Banned && !p.ends
 	case api.Pardon:
 		return !p.inBans
+	}
+	return false
+}
+
+// gives is whether action gives something, or a ban, and does not take it away.
+func gives(action string) bool {
+	return action == api.WhitelistAdd || action == api.Op || action == api.Ban
+}
+
+// has reports whether the account of p has what action takes away, whatever others with their
+// name have.
+func has(p person, action string) bool {
+	switch action {
+	case api.WhitelistRemove:
+		return p.Listed
+	case api.Deop:
+		return p.op
+	case api.Pardon:
+		return p.Banned
 	}
 	return false
 }
@@ -308,6 +373,14 @@ func (d *daemon) changeEach(op *operation, user string, job playersJob, report *
 		}
 		_, waits := job.levels[c.Name]
 		switch {
+		case c.Offline && job.offline: // all of them, in their order
+		case c.Offline && !job.stopped && listOf(c.Action) != roster.WhitelistFile && !d.lists().joined(c.Name): // not since the plan
+			err = api.ErrNeedsRestart
+		case c.Offline && !job.stopped && listOf(c.Action) != roster.WhitelistFile: // they have joined
+			c.Offline = false
+			err = change(user, job, c, report.did)
+		case c.Offline:
+			err = d.changeOffline(user, job, c, report.did)
 		case job.replaced[i]:
 			err = d.listAdmin(user, job, c.Name, report.did) // the later changes count on it
 		case waits && c.Action == api.Op:
@@ -545,13 +618,20 @@ func (d *daemon) onlineNow(name string) (is, known bool) {
 // counts once Minecraft, which looks for the account, has said that it is them.
 func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (sent bool, err error) {
 	file := listOf(c.Action)
-	was, err := d.personIn(file, c.Name)
+	l := d.lists()
+	was, err := l.person(c.Name), d.unreadable(file, l.failed[file])
 	if err != nil {
 		return false, err
 	}
-	before := so(was)
+	before, had := so(was), was.known && has(was, c.Action)
 	if before && was.known {
 		return false, nil
+	}
+	if was.known && !before && !had && !gives(c.Action) {
+		if has(l.personOf(api.PlayerChange{Name: c.Name, Offline: true}), c.Action) {
+			return false, api.Fail(http.StatusConflict, "players.offline_has")
+		}
+		return false, api.Fail(http.StatusConflict, "players.other_has")
 	}
 	answer, err := d.say(user, commandOf(c))
 	if err != nil {
@@ -559,7 +639,7 @@ func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (se
 	}
 	return true, d.await(answer, func() (bool, error) {
 		p, err := d.personIn(file, c.Name)
-		return err == nil && so(p) && (p.known || !before), err
+		return err == nil && (so(p) && (p.known || !before) || had && !has(p, c.Action)), err
 	})
 }
 

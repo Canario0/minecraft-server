@@ -17,8 +17,8 @@ import (
 func TestWayToTheOtherTab(t *testing.T) {
 	t.Parallel()
 	for lang, tt := range map[string]struct{ here, away, summaryTabs, consoleTabs, running, live, last, filter, cancel string }{
-		"en": {"←→ choose Ctrl+S server", "Enter send Ctrl+F filter Shift+Tab tabs", "[1 Summary] 2 Console  3 Mods  4 Backups  5 Updates  6 Settings", "Summary    Console    Mods    Backups    Updates    Settings", "● Running", "Console · live", "Ctrl+C quit", "filter ›", "Esc cancel"},
-		"es": {"←→ elegir Ctrl+S servidor", "Enter enviar Ctrl+F filtrar Shift+Tab pestañas", "[1 Resumen] 2 Consola  3 Mods  4 Backups  5 Updates  6 Ajustes", "Resumen    Consola    Mods    Backups    Updates    Ajustes", "● En marcha", "Consola · en vivo", "Ctrl+C salir", "filtrar ›", "Esc cancelar"},
+		"en": {"←→ choose Ctrl+S server", "Enter send Ctrl+F filter Shift+Tab tabs", "[1 Summ.] 2 Cons.  3 Play.  4 Mods  5 Backu.  6 Updat.  7 Setti.", "Summ.    Cons.    Play.    Mods    Backu.    Updat.    Setti.", "● Running", "Console · live", "Ctrl+C quit", "filter ›", "Esc cancel"},
+		"es": {"←→ elegir Ctrl+S servidor", "Enter enviar Ctrl+F filtrar Shift+Tab pestañas", "[1 Resu.] 2 Cons.  3 Juga.  4 Mods  5 Back.  6 Upda.  7 Ajust.", "Resu.    Cons.    Juga.    Mods    Back.    Upda.    Ajust.", "● En marcha", "Consola · en vivo", "Ctrl+C salir", "filtrar ›", "Esc cancelar"},
 	} {
 		s := newService()
 		s.say(numbered(0, 500)...)

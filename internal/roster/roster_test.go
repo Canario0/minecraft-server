@@ -81,6 +81,16 @@ func TestMissingFileIsEmpty(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("new file: %v, %v", info, err)
 	}
+	ana, zoe := Entry{UUID: "u1", Name: "Ana"}, Entry{UUID: "u2", Name: "Zoe"}
+	if err := Add(dir, ana, steve, zoe, ana); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Whitelist(dir); err != nil || !slices.Equal(got, []Entry{steve, ana, zoe}) {
+		t.Errorf("several at once: %v, %v", got, err)
+	}
+	if err := Add(dir, Entry{UUID: "u3", Name: "Eva"}, Entry{UUID: "u4", Name: "a b"}); err == nil {
+		t.Error("a bad name was added")
+	}
 }
 
 func TestReadRefuses(t *testing.T) {
@@ -338,5 +348,18 @@ func TestADateThatIsNoText(t *testing.T) {
 	}
 	if got, err := Accounts(dir); err != nil || !slices.Equal(got, []Entry{{"2", "Eva"}}) {
 		t.Errorf("Accounts = %v, %v", got, err)
+	}
+}
+
+// The UUID with which a server without accounts let each one in.
+func TestOfflineUUID(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{
+		"Notch": "b50ad385-829d-3141-a216-7e7d7539ba7f",
+		"Alex":  "36532b5e-c442-3dbb-a24c-c7e55d0f979a",
+	} {
+		if got := OfflineUUID(name); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
 	}
 }

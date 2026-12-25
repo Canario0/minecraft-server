@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -72,6 +74,8 @@ func (m *model) done(msg doneMsg) tea.Cmd {
 		say = m.updates.finish(m, msg.err)
 	case op.name == "mods":
 		say = m.mods.finish(m, msg.err)
+	case op.name == "players":
+		say = m.roster.finish(m, msg.err)
 	case op.name == "kill" && f != nil:
 		f.killed(m, msg.killed, msg.err)
 	case f != nil && f.id == op.service:
@@ -124,6 +128,35 @@ func (m *model) explain(err error) string {
 		}
 	}
 	return strings.Join(parts, "; ")
+}
+
+// inPanel are the messages that name a command of the CLI, as the panel says them.
+var inPanel = map[string]string{
+	"mods.backup_made":          "tui.mods.backup_made",
+	"players.admin_still_joins": "tui.players.admin_still_joins",
+	"players.may_be_op":         "tui.players.may_be_op",
+	"players.may_be_listed":     "tui.players.may_be_listed",
+	"players.may_be_pardoned":   "tui.players.may_be_pardoned",
+	"players.start_first":       "tui.players.start_first",
+	"daemon.not_configured":     "tui.not_configured",
+	"daemon.stays_forced":       "tui.stays_forced",
+	"daemon.stays_stopped":      "tui.stays_stopped",
+	"update.unfinished":         "tui.change_unfinished",
+}
+
+// panel is msg as the panel says it, also in the messages it embeds.
+func panel(msg i18n.Message) i18n.Message {
+	msg.Key = cmp.Or(inPanel[msg.Key], msg.Key)
+	msg.Args = slices.Clone(msg.Args)
+	for i, a := range msg.Args {
+		if inner, ok := i18n.Embedded(a); ok {
+			for j := range inner {
+				inner[j] = panel(inner[j])
+			}
+			msg.Args[i] = i18n.Embed(inner...)
+		}
+	}
+	return msg
 }
 
 // notices are the rows between the frame and the keys, most at the most.

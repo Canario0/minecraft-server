@@ -14,7 +14,7 @@ bottom always says which keys work now. The mouse works too.
 
 | Key | What it does |
 |---|---|
-| 1 … 6 | open a tab (1 … 5 with Vanilla, which has no Mods) |
+| 1 … 7 | open a tab (1 … 6 with Vanilla, which has no Mods) |
 | ↑ ↓ | move inside the content |
 | ← → | change a value, or choose a tab or a button |
 | Tab, Shift+Tab | go to the next zone or the one before; Shift+Tab reaches the tabs from anywhere |
@@ -33,6 +33,11 @@ On a Mac, PgUp is Fn+↑, PgDn is Fn+↓, Home is Fn+← and End is Fn+→.
 Red is for what acts on the server, and always asks first. A stop says who will be disconnected, and
 can be cancelled during the countdown. While something is being done, every tab says what and for how
 long. All the rules are in [TUI controls](tui-controls.md).
+
+## Players
+
+Enter opens what can be done with somebody. What you choose is only marked, in yellow, and nothing changes
+until **Apply…**. More in [Players](players.md).
 
 ## Mods
 

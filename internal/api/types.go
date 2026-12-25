@@ -181,6 +181,8 @@ type Players struct {
 // Player is somebody in one of Minecraft's lists, or who plays.
 type Player struct {
 	Name      string `json:"name"`
+	UUID      string `json:"uuid,omitempty"`  // of the account, if it is known
+	Other     bool   `json:"other,omitempty"` // the commands for Name are for another account
 	Online    bool   `json:"online,omitempty"`
 	Listed    bool   `json:"listed,omitempty"` // in the whitelist, on or off
 	Level     int    `json:"level,omitempty"`  // 0 is not an administrator
@@ -193,6 +195,7 @@ type PlayerList struct {
 	Whitelist   bool           `json:"whitelist"`
 	Enforced    bool           `json:"enforced"`
 	OpLevel     int            `json:"op_level"`     // what /op gives
+	Offline     bool           `json:"offline"`      // online-mode=false: who joins has no account of Mojang
 	OnlineKnown bool           `json:"online_known"` // whether who is online could be known
 	Notice      bool           `json:"notice"`       // mods or plugins may change the levels
 	Players     []Player       `json:"players"`
@@ -210,12 +213,18 @@ const (
 	Pardon          = "pardon"
 )
 
+// MaxReason is the most characters of the reason of a kick or a ban.
+const MaxReason = 100
+
 // PlayerChange is something to do with a player.
 type PlayerChange struct {
 	Name   string `json:"name"`
 	Action string `json:"action"`
 	Level  int    `json:"level,omitempty"`  // of Op; 0 is what /op gives
 	Reason string `json:"reason,omitempty"` // of Kick and Ban
+	// Offline is for the account that a server with online-mode=false makes from Name, as it is
+	// written. Else Minecraft says which account has the name.
+	Offline bool `json:"offline,omitempty"`
 }
 
 // PlayersPlanRequest asks what applying Changes would do.
@@ -225,7 +234,7 @@ type PlayersPlanRequest struct {
 
 // PlayersPlan is what applying some changes of players would do.
 type PlayersPlan struct {
-	Restart  bool           `json:"restart"`        // a level needs it
+	Restart  bool           `json:"restart"`        // a level, or an account that Minecraft does not know, needs it
 	Same     []string       `json:"same,omitempty"` // who already is so
 	Warnings []i18n.Message `json:"warnings,omitempty"`
 	Changes  []PlayerChange `json:"changes"` // those left to do, with the names as Minecraft writes them

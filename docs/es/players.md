@@ -2,6 +2,40 @@
 
 [English](../players.md) · [Volver al README](../../README.es.md)
 
+Cámbialos en la pestaña Jugadores, o con [comandos](#comandos).
+
+## La pestaña Jugadores
+
+Ábrela con `mcsctl` y la tecla 3. Enseña cómo está la whitelist, quién está jugando, quién está en la
+whitelist, los administradores con su [nivel](#niveles) y los baneados.
+
+1. Elige a alguien y pulsa Enter: se abre lo que puedes hacer con esa persona. **Añadir…** es para quien no está en la lista.
+2. Lo que eliges solo queda marcado, en amarillo. No se hace nada hasta que pulsas **Aplicar…**.
+3. **Aplicar…** enseña todos los cambios, y dice si hay que reiniciar Minecraft. Se hacen cuando confirmas.
+
+Lo que falla sigue marcado, y la pestaña dice por qué: pulsa **Aplicar…** otra vez cuando esté resuelto, o
+**Descartar…**. Las marcas se pierden si sales de la interfaz; pregunta antes.
+
+**Expulsar…** no se marca: desconecta a esa persona en cuanto confirmas. Solo sale para quien está jugando.
+
+## La whitelist
+
+Con ella puesta, solo entran quienes están en ella y los administradores. Con ella quitada, entra cualquiera
+que no esté baneado. Entonces la lista no dice quién está en la whitelist y la pestaña no la cambia, pero
+puedes seguir haciendo administradores y baneando.
+
+Ponla o quítala en la pestaña Ajustes, con **Solo con invitación (whitelist)**, o con
+`mcsctl config set white-list true` (o `false`); se aplica cuando Minecraft vuelve a arrancar. Al ponerla
+así, los administradores también se añaden a la whitelist, justo antes de ese arranque.
+
+Si alguien que está jugando se quedaría fuera, la pestaña dice quién y pregunta antes de guardar, y
+`config set` dice quién después de guardar. Editar `server.properties` en un editor no pregunta ni lo dice.
+
+Para hacerlo al momento, usa `mcsctl cmd "whitelist on"` o `"whitelist off"`. Eso no añade a los
+administradores: pueden entrar, pero Minecraft puede desconectarlos cuando la whitelist cambie.
+
+## Comandos
+
 | Comando | Qué hace |
 |---|---|
 | `mcsctl players` | enseña la whitelist, los administradores, los baneados y quién está jugando; `--json` para programas |
@@ -18,11 +52,13 @@
 Cada cambio se hace al momento. Si falla para alguien, dice para quién, y los demás se hacen. `ban`
 pregunta antes de hacerlo, salvo con `--yes`.
 
-Con la whitelist quitada, entra cualquiera que no esté baneado, y la lista enseña también hasta 50 jugadores
-que el servidor conoce. Ponla o quítala con `mcsctl cmd "whitelist on"` o `"whitelist off"`.
+`--offline`, en todos menos `kick`, es para [servidores sin cuentas de Mojang](#sin-cuentas-de-mojang).
+
+Con la whitelist quitada, la lista enseña también hasta 50 jugadores que el servidor conoce.
 
 Con ella puesta, `op` también los añade a la whitelist, y `deop` los deja en ella. Un administrador puede
 entrar sin estar en ella, así que para que no entre no basta con `whitelist remove`: usa también `deop`.
+La pestaña hace lo mismo.
 
 ## Niveles
 
@@ -39,6 +75,33 @@ a los jugadores. Si dices que no, no cambia nada. `--yes` no pregunta, y `--now`
 jugadores.
 
 Un mod o plugin de permisos puede cambiar lo que permite cada nivel.
+
+## Sin cuentas de Mojang
+
+Con `online-mode=false`, un jugador tiene otra cuenta que la de Mojang con el mismo nombre. Hasta que entra
+por primera vez, Minecraft elige la de Mojang, si existe: está en la whitelist y no puede entrar, o está
+baneado y sí puede.
+
+- En la pestaña, esos dicen `Mojang`. Ábrelos y elige **Marcar como offline**, o usa **Añadir como offline** en **Añadir…**, que ahí es lo que hace Enter.
+- Con comandos, añade `--offline`: `mcsctl players whitelist add Notch --offline`.
+
+Con `--offline`, escribe el nombre tal como lo usa, con sus mayúsculas: `Notch` y `notch` son dos cuentas.
+
+Sin `--offline`, `whitelist remove`, `deop` y `pardon` buscan así en su lista, y se quedan con lo primero que encuentran:
+
+1. La cuenta que Minecraft usa para ese nombre, con cualquier mayúscula.
+2. La cuenta offline con el nombre exacto. Si los comandos de Minecraft no llegan a ella, te piden `--offline`.
+3. Si solo hay cuentas offline con otras mayúsculas, dicen cuáles y no cambian nada.
+
+La whitelist cambia al momento. Para los administradores y los baneos, Minecraft tiene que reiniciarse si
+nunca han entrado: antes pregunta, como con los niveles. Si ya han entrado, se hace al momento.
+
+Al marcar a alguien como offline, su cuenta offline sustituye a la de Mojang en la whitelist y entre los
+administradores. En los baneos, la de Mojang sigue baneada.
+
+Si dos cuentas tienen el mismo nombre, cada una tiene su fila.
+
+Detrás de un proxy que comprueba las cuentas, como Velocity, las de Mojang son las correctas.
 
 ## Con Minecraft parado
 

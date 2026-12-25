@@ -96,9 +96,16 @@ func (m *model) head(b *block, w int) {
 	}
 	if m.phase() == supervisor.Running {
 		label := func(key string) string { return pad(m.p.T(key), 12) }
-		b.add("", label("cli.players")+m.playersText(w-12), label("cli.memory")+m.memoryText())
+		players, marks := m.playersText(w-12), m.marksText()
+		if marks != "" {
+			players = m.playersText(w-12-width(" · "+marks)) + " · " + marks
+		}
+		b.add("", label("cli.players")+players, label("cli.memory")+m.memoryText())
 	} else {
 		b.add("")
+		if text := m.marksText(); text != "" {
+			b.add(pad(m.p.T("cli.players"), 12) + fit(text, w-12))
+		}
 	}
 	b.add(pad(m.p.T("tui.backup"), 12) + m.backupText())
 	if u := st.Updates; u != nil {
@@ -107,6 +114,14 @@ func (m *model) head(b *block, w int) {
 	if m.hasMods() { // from the first status, so that nothing moves when they are read
 		b.add(pad(m.p.T("tui.mods"), 12) + fit(m.modsBrief(), w-12))
 	}
+}
+
+// marksText is how many changes to the players are not applied, or empty.
+func (m *model) marksText() string {
+	if n := len(m.roster.changes); n > 0 {
+		return m.plural("tui.marks.not_applied", n)
+	}
+	return ""
 }
 
 // updatesText is what the last look for updates found, in short.
@@ -222,7 +237,7 @@ func (m *model) happened(e state.Event) string {
 			return m.p.T(key+"_crashed", user)
 		}
 		return m.p.T(key, user)
-	case "start", "restart", "setup":
+	case "start", "restart", "setup", "whitelist_failed":
 		return m.p.T(key, user)
 	case "setting":
 		return m.p.T(key, user, detail)

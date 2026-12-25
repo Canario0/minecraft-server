@@ -55,12 +55,12 @@ func TestPlayersOutput(t *testing.T) {
 		want       string
 	}{
 		{"on", "en", on, "Whitelist on: only who is in it, and the administrators, can join\n" +
-			"  Ana    playing  whitelist         op · owner (4)\n" +
-			"  Marta  playing  not in whitelist  op · game master (2)\n" +
-			"  Luis            whitelist         op · moderator (1)\n" +
-			"  Sara            whitelist         op · admin (3)\n" +
-			"  Pepe                              banned · \"griefing\"\n" +
-			"  Jorge                             known\n" +
+			"  Ana    playing  whitelist   administrator · owner (4)\n" +
+			"  Marta  playing  not listed  administrator · game master (2)\n" +
+			"  Luis            whitelist   administrator · moderator (1)\n" +
+			"  Sara            whitelist   administrator · admin (3)\n" +
+			"  Pepe                        banned · \"griefing\"\n" +
+			"  Jorge                       known\n" +
 			"These levels are Minecraft's. A permissions mod or plugin may change what they\nallow\n"},
 		{"on", "es", on, "Whitelist puesta: solo entra quien está en ella o es administrador\n" +
 			"  Ana    jugando  whitelist      admin · todo (4)\n" +
@@ -71,8 +71,8 @@ func TestPlayersOutput(t *testing.T) {
 			"  Jorge                          conocido\n" +
 			"Estos niveles son los de Minecraft. Un mod o plugin de permisos puede cambiar\nlo que permiten\n"},
 		{"off", "en", off, "Whitelist off: anybody who is not banned can join\n" +
-			"  Ana    playing  op · owner (4)\n" +
-			"  Luis            op · moderator (1)\n" +
+			"  Ana    playing  administrator · owner (4)\n" +
+			"  Luis            administrator · moderator (1)\n" +
 			"  Pepe            banned · \"griefing\"\n" +
 			"  Carl            known\n" +
 			"  Jorge           known\n"},
@@ -96,8 +96,8 @@ func TestPlayersOutput(t *testing.T) {
 			"Nobody is in any list\n"},
 		{"unlisted", "en", unlisted, "Whitelist on: only who is in it, and the administrators, can join\n" +
 			"! cannot read /srv/whitelist.json, so the list of players may not be complete: permission denied\n" +
-			"  Ana   playing  op · owner (4)\n" +
-			"  Luis           op · moderator (1)\n"},
+			"  Ana   playing  administrator · owner (4)\n" +
+			"  Luis           administrator · moderator (1)\n"},
 		{"unlisted", "es", unlisted, "Whitelist puesta: solo entra quien está en ella o es administrador\n" +
 			"! no se puede leer /srv/whitelist.json, así que la lista de jugadores puede no estar completa: permission denied\n" +
 			"  Ana   jugando  admin · todo (4)\n" +
@@ -148,15 +148,18 @@ func TestPlayersCommands(t *testing.T) {
 		return all
 	}
 	for args, want := range map[string][]api.PlayerChange{
-		"whitelist add Ana Luis":      change(api.WhitelistAdd, "Ana", "Luis"),
-		"whitelist add Ana,,Luis ana": change(api.WhitelistAdd, "Ana", "Luis"),
-		"whitelist remove Ana,":       change(api.WhitelistRemove, "Ana"),
-		"op Ana LUIS,luis":            change(api.Op, "Ana", "LUIS"),
-		"op Ana --level 3":            {{Name: "Ana", Action: api.Op, Level: 3}},
-		"deop Ana":                    change(api.Deop, "Ana"),
-		"pardon Ana,Luis":             change(api.Pardon, "Ana", "Luis"),
-		"kick Ana Luis --reason afk":  {{Name: "Ana", Action: api.Kick, Reason: "afk"}, {Name: "Luis", Action: api.Kick, Reason: "afk"}},
-		"ban Ana --reason x --yes":    {{Name: "Ana", Action: api.Ban, Reason: "x"}},
+		"whitelist add Ana Luis":              change(api.WhitelistAdd, "Ana", "Luis"),
+		"whitelist add Ana,,Luis ana":         change(api.WhitelistAdd, "Ana", "Luis"),
+		"whitelist remove Ana,":               change(api.WhitelistRemove, "Ana"),
+		"op Ana LUIS,luis":                    change(api.Op, "Ana", "LUIS"),
+		"op Ana --level 3":                    {{Name: "Ana", Action: api.Op, Level: 3}},
+		"whitelist add Ana --offline":         {{Name: "Ana", Action: api.WhitelistAdd, Offline: true}},
+		"whitelist add Ana,ana,Ana --offline": {{Name: "Ana", Action: api.WhitelistAdd, Offline: true}, {Name: "ana", Action: api.WhitelistAdd, Offline: true}},
+		"deop Ana --offline --yes":            {{Name: "Ana", Action: api.Deop, Offline: true}},
+		"deop Ana":                            change(api.Deop, "Ana"),
+		"pardon Ana,Luis":                     change(api.Pardon, "Ana", "Luis"),
+		"kick Ana Luis --reason afk":          {{Name: "Ana", Action: api.Kick, Reason: "afk"}, {Name: "Luis", Action: api.Kick, Reason: "afk"}},
+		"ban Ana --reason x --yes":            {{Name: "Ana", Action: api.Ban, Reason: "x"}},
 	} {
 		b.playersPlanned, b.playersApplying = nil, nil
 		code, out, errOut := call(append([]string{"players"}, strings.Fields(args)...)...)
@@ -175,7 +178,7 @@ func TestPlayersCommands(t *testing.T) {
 		"op Ana --level 0":   "el nivel de un administrador va de 1 a 4",
 		"op Ana --level 5":   "el nivel de un administrador va de 1 a 4",
 		"op Ana --level x":   "--level",
-		"deop Ana --yes":     "--yes no es una opción",
+		"kick Ana --offline": "--offline no es una opción",
 		"kick Ana --now":     "--now no es una opción",
 		"nonsense":           "nonsense no es un comando",
 		"whitelist nonsense": "nonsense no es un comando",
@@ -223,7 +226,7 @@ func TestOpAsksBeforeARestart(t *testing.T) {
 	b.playersPlan = restartsFor
 	serve(t, place(t), b)
 	code, out, errOut := typing("n\n", "players", "op", "Ana", "Luis", "--level", "4")
-	want := "What it does:\n  Ana: op · owner (4)\n  Luis: op · owner (4)\n" +
+	want := "What it does:\n  Ana: administrator · owner (4)\n  Luis: administrator · owner (4)\n" +
 		"Apply it? Minecraft restarts: the players are warned and disconnected for a moment. [y/N] "
 	if code != 1 || out != want || errOut != "Nothing was changed\n" || len(b.playersApplying) != 0 {
 		t.Fatalf("%d %q %q %+v", code, out, errOut, b.playersApplying)
@@ -265,7 +268,7 @@ func TestOpAsksWhenARestartComesUp(t *testing.T) {
 	serve(t, place(t), b)
 	code, out, errOut := typing("y\n", "players", "op", "Ana")
 	if r := b.playersApplying; code != 0 || shown != 2 || len(r) != 2 || !r[1].Restart || r[0].ID == r[1].ID ||
-		!strings.HasPrefix(out, "! that level can only be given with a restart of Minecraft\nWhat it does:\n  Ana: op\nApply it?") {
+		!strings.HasPrefix(out, "! that can only be done with a restart of Minecraft\nWhat it does:\n  Ana: administrator\nApply it?") {
 		t.Errorf("%d %q %q %+v", code, out, errOut, r)
 	}
 	shown, b.playersApplying = 0, nil

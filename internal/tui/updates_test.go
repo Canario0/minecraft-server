@@ -49,7 +49,7 @@ func inUpdates(t *testing.T, s *service, lang string, w, h int) *rig {
 	r := newRig(t, s, lang, w, h)
 	r.until("a status", r.m.online)
 	r.text()
-	r.keys("5")
+	r.keys("6")
 	r.until("the updates", func() bool { return r.m.updates.loaded })
 	return r
 }
@@ -91,22 +91,22 @@ func TestUpdatesTab(t *testing.T) {
 		t.Errorf("an ID of Modrinth is shown\n%s", r.text())
 	}
 	rows := strings.Split(r.text(), "\n")
-	if tabs := rows[0]; !strings.Contains(tabs, "5 Updates") || !strings.Contains(tabs, "6 Settings") {
+	if tabs := rows[0]; !strings.Contains(tabs, "6 Updat.") || !strings.Contains(tabs, "7 Setti.") {
 		t.Errorf("the tabs: %q", tabs)
 	}
 	r.fits(80, 24)
-	r.keys("6")
+	r.keys("7")
 	r.shows("Memory")
 	if r.m.screen != settingsTab {
-		t.Errorf("6 opens %v", r.m.screen)
+		t.Errorf("7 opens %v", r.m.screen)
 	}
-	r.keys("shift+tab", "5")
+	r.keys("shift+tab", "6")
 	r.until("they are read again", func() bool { return s.called("updates") == 2 })
 
 	es := newService()
 	es.updates().u = someUpdates()
 	r = inUpdates(t, es, "es", 80, 24)
-	r.shows("5 Updates", "6 Ajustes", "Lithium 0.14.0 → 0.15.0", "dependencia nueva: Cloth Config", "ha salido Minecraft 26.3.1 (1 mod aún no tiene versión compatible)", "Buscar ahora", "Cambiar a 26.3.1…")
+	r.shows("6 Upda.", "7 Ajust.", "Lithium 0.14.0 → 0.15.0", "dependencia nueva: Cloth Config", "ha salido Minecraft 26.3.1 (1 mod aún no tiene versión compatible)", "Buscar ahora", "Cambiar a 26.3.1…")
 }
 
 // A look that fails while the tab is open is shown at once, as one that works is.
@@ -160,7 +160,7 @@ func TestUpdatesCheckNow(t *testing.T) {
 	})
 	r.keys("enter")
 	r.shows("Cannot find api.modrinth.com; check the internet connection")
-	r.keys("shift+tab", "6", "5")
+	r.keys("shift+tab", "7", "6")
 	r.shows("The last look failed: cannot download api.modrinth.com: no data arrived for too long")
 }
 

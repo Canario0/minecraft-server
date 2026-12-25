@@ -101,7 +101,7 @@ func TestWhoHasAnotherName(t *testing.T) {
 			roster.BansFile:      `[{"uuid":"1","name":"Before","reason":"x"}]`,
 			roster.KnownFile:     cached("1", "After", future),
 		})
-		want := []api.Player{{Name: "After", Listed: true, Level: 4, Banned: true, BanReason: "x"}}
+		want := []api.Player{{Name: "After", UUID: "1", Listed: true, Level: 4, Banned: true, BanReason: "x"}}
 		if got := r.roster().Players; !slices.Equal(got, want) {
 			t.Errorf("players %+v", got)
 		}
@@ -169,7 +169,7 @@ func TestDeopLeavesSomebodyElseWithThatName(t *testing.T) {
 	r := m.boot()
 	r.until("running")
 	_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Deop})
-	if why := wantFailed(t, err, "Ana"); why[0].Key != "players.not_seen" {
+	if why := wantFailed(t, err, "Ana"); why[0].Key != "players.other_has" {
 		t.Errorf("why %+v", why)
 	}
 }
@@ -494,5 +494,34 @@ func TestTheWarningGoesWithTheAnswer(t *testing.T) {
 		if inner, _ := i18n.Embedded(why[0].Args[0]); len(inner) != 1 || inner[0].Key != "players.not_seen" || inner[0].Args[0] != "That player does not exist" {
 			t.Errorf("level %d: the answer %+v", level, inner)
 		}
+	}
+}
+
+// Each account has a row, and the one that the commands do not reach says so. What they take
+// away of the other is done, whatever that one keeps.
+func TestTwoAccountsWithAName(t *testing.T) {
+	t.Parallel()
+	m, r := withLists(t, false, map[string]string{
+		roster.OpsFile:   `[{"uuid":"former","name":"Ana","level":4},{"uuid":"now","name":"Ana","level":2}]`,
+		roster.KnownFile: cached("now", "Ana", future),
+	})
+	want := []api.Player{{Name: "Ana", UUID: "now", Level: 2}, {Name: "Ana", UUID: "former", Other: true, Level: 4}}
+	if got := r.roster().Players; !slices.Equal(got, want) {
+		t.Errorf("players %+v", got)
+	}
+	plan := r.playersPlan(api.PlayerChange{Name: "Ana", Action: api.Deop})
+	if !slices.ContainsFunc(plan.Warnings, func(w i18n.Message) bool { return w.Key == "players.other_stays" }) {
+		t.Errorf("nothing said of the other one: %+v", plan.Warnings)
+	}
+	ps, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Deop})
+	if err != nil || !slices.Equal(did(ps), []string{"players.did_deop Ana"}) {
+		t.Errorf("said %q, %v", did(ps), err)
+	}
+	if ops := m.ops(); len(ops) != 1 || ops[0].UUID != "former" {
+		t.Errorf("administrators %+v", ops)
+	}
+	_, err = r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Deop})
+	if why := wantFailed(t, err, "Ana"); why[0].Key != "players.other_has" {
+		t.Errorf("why %+v", why)
 	}
 }

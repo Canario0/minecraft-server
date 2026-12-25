@@ -130,7 +130,7 @@ type armed struct {
 	do     action
 	button int
 	popup  *popup
-	shown  string // by the pop-up
+	shown  string // by the pop-up, or the name of the person
 }
 
 // arm is for a click on z now.
@@ -138,6 +138,8 @@ func (m *model) arm(z zone) armed {
 	a := armed{do: z.do, button: z.button, popup: m.popup}
 	if m.popup != nil {
 		a.shown = m.popup.shown
+	} else if z.do == pickPlayer { // others may take their row before it is released
+		a.shown = m.roster.rows(m)[z.button].Name
 	}
 	return a
 }
@@ -267,6 +269,10 @@ func (m *model) mouseUp(x, y int) tea.Cmd {
 			return m.backups.clicked(m, a.button)
 		case updateButton:
 			return m.updates.clicked(m, a.button)
+		case pickPlayer:
+			return m.roster.pick(m, a.button)
+		case playerButton:
+			return m.roster.clicked(m, a.button)
 		case pickMod, markMod:
 			return m.mods.pick(m, a.button, a.do == markMod)
 		case modButton:

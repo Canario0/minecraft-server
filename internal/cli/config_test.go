@@ -153,6 +153,35 @@ func TestConfigCLI(t *testing.T) {
 	}
 }
 
+func TestConfigSaysWhoTheWhitelistLeavesOut(t *testing.T) {
+	b, _ := settingsBackend(t)
+	marta, eva := api.Player{Name: "Marta", Online: true}, api.Player{Name: "Eva", Online: true}
+	in := []api.Player{{Name: "Ana", Online: true, Level: 1}, {Name: "Luis", Online: true, Listed: true}, {Name: "Pepe"}}
+	for name, tt := range map[string]struct {
+		was, value string
+		roster     api.PlayerList
+		fails      error
+		en, es     string
+	}{
+		"two": {"false", "true", api.PlayerList{OnlineKnown: true, Players: append(in, marta, eva)}, nil,
+			"Warning: playing without being in the whitelist, so they cannot join again once it applies: Marta, Eva\n",
+			"Aviso: juegan sin estar en la whitelist, así que no podrán volver a entrar cuando se aplique: Marta, Eva\n"},
+		"nobody":        {"false", "true", api.PlayerList{OnlineKnown: true, Players: in}, nil, "", ""},
+		"not known":     {"false", "true", api.PlayerList{Players: []api.Player{marta}}, nil, "", ""},
+		"a broken file": {"false", "true", api.PlayerList{OnlineKnown: true, Players: []api.Player{marta}, Problems: []i18n.Message{{Key: "players.unreadable", Args: []string{"/srv/ops.json", "x"}}}}, nil, "", ""},
+		"no answer":     {"false", "true", api.PlayerList{}, errors.New("no"), "", ""},
+		"on already":    {"true", "true", api.PlayerList{OnlineKnown: true, Players: []api.Player{marta}}, nil, "", ""},
+	} {
+		for lang, want := range map[string]string{"C": tt.en, "es": tt.es} {
+			t.Setenv("LC_ALL", lang)
+			b.settings.values["white-list"], b.roster, b.err = tt.was, tt.roster, tt.fails
+			if code, _, errOut := call("config", "set", "white-list", tt.value); code != 0 || errOut != want {
+				t.Errorf("%s %s: %d %q", name, lang, code, errOut)
+			}
+		}
+	}
+}
+
 func TestConfigBackupsDir(t *testing.T) {
 	settingsBackend(t)
 	t.Setenv("LC_ALL", "en")

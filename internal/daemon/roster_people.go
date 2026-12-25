@@ -82,9 +82,56 @@ func (l lists) account(name string) roster.Entry {
 }
 
 // theirs reports whether e is of name: of its account, or with that name while the account
-// of e is not known to have another.
+// of e is not known to have another. An offline account is of its name as it is written.
 func (l lists) theirs(name string, e roster.Entry) bool {
-	return l.account(name).SameAccount(e) || roster.Same(l.present(e), name)
+	return l.account(name).SameAccount(e) ||
+		roster.Same(l.present(e), name) && (e.Name == name || !strings.EqualFold(e.UUID, roster.OfflineUUID(e.Name)))
+}
+
+// joined reports whether the commands for name are for its offline account, which has joined.
+func (l lists) joined(name string) bool {
+	return l.cached[strings.ToLower(name)] && l.account(name).SameAccount(offlineEntry(name))
+}
+
+// othersKeep reports whether another account with that name has what the command of action
+// takes away from the account of name.
+func (l lists) othersKeep(name, action string) bool {
+	list := l.whitelist
+	switch action {
+	case api.WhitelistRemove:
+	case api.Deop:
+		list = l.opEntries()
+	default:
+		return false
+	}
+	who := l.account(name)
+	return who.UUID != "" && slices.ContainsFunc(list, func(e roster.Entry) bool { return l.theirs(name, e) && !who.SameAccount(e) })
+}
+
+// offlineIn is how the offline accounts with that name, in any capitals, are written in the
+// list that action takes them out of. It is nil if the account that the commands reach is there.
+func (l lists) offlineIn(name, action string) []string {
+	var list []roster.Entry
+	switch action {
+	case api.WhitelistRemove:
+		list = l.whitelist
+	case api.Deop:
+		list = l.opEntries()
+	case api.Pardon:
+		for _, b := range l.bans {
+			list = append(list, b.Entry)
+		}
+	}
+	var found []string
+	for _, e := range list {
+		if l.account(name).SameAccount(e) {
+			return nil
+		}
+		if strings.EqualFold(e.Name, name) && e.SameAccount(offlineEntry(e.Name)) {
+			found = append(found, e.Name)
+		}
+	}
+	return found
 }
 
 // without reports whether it is certain that nobody called name is in list. If the account
@@ -120,23 +167,43 @@ type person struct {
 }
 
 func (l lists) person(name string) person {
-	who := l.account(name)
+	p := l.personAs(name, l.account(name), func(e roster.Entry) bool { return l.theirs(name, e) })
+	p.known = l.cached[strings.ToLower(name)]
+	return p
+}
+
+// personOf is who c is for.
+func (l lists) personOf(c api.PlayerChange) person {
+	if !c.Offline {
+		return l.person(c.Name)
+	}
+	who := offlineEntry(c.Name)
+	p := l.personAs(c.Name, who, who.SameAccount)
+	p.known = true
+	return p
+}
+
+func offlineEntry(name string) roster.Entry {
+	return roster.Entry{UUID: roster.OfflineUUID(name), Name: name}
+}
+
+func (l lists) personAs(name string, who roster.Entry, theirs func(roster.Entry) bool) person {
 	is := func(e roster.Entry) bool {
 		if who.UUID != "" {
 			return who.SameAccount(e)
 		}
 		return roster.Same(l.present(e), name)
 	}
-	p := person{Player: api.Player{Name: name}, found: who.UUID != "", known: l.cached[strings.ToLower(name)]}
+	p := person{Player: api.Player{Name: name}, found: who.UUID != ""}
 	for _, e := range l.whitelist {
 		p.Listed = p.Listed || is(e)
-		p.inWhitelist = p.inWhitelist || l.theirs(name, e)
+		p.inWhitelist = p.inWhitelist || theirs(e)
 	}
 	for _, op := range l.ops {
 		if is(op.Entry) {
 			p.op, p.Level = true, max(p.Level, op.Level)
 		}
-		p.inOps = p.inOps || l.theirs(name, op.Entry)
+		p.inOps = p.inOps || theirs(op.Entry)
 	}
 	forever := false
 	for _, b := range l.bans {
@@ -144,7 +211,7 @@ func (l lists) person(name string) person {
 			p.Banned = true
 			forever = forever || b.Ends().IsZero()
 		}
-		p.inBans = p.inBans || l.theirs(name, b.Entry)
+		p.inBans = p.inBans || theirs(b.Entry)
 	}
 	p.ends = !forever && (p.Banned || slices.ContainsFunc(l.expired, func(b roster.Ban) bool { return is(b.Entry) }))
 	return p
@@ -160,37 +227,32 @@ func (d *daemon) personIn(file, name string) (person, error) {
 // has none.
 type people struct {
 	lists
-	rows   []*row
-	byID   map[string]*row
-	byName map[string]*row
-}
-
-type row struct {
-	api.Player
-	id string // of the account, or ""
+	rows   []*api.Player
+	byID   map[string]*api.Player
+	byName map[string]*api.Player
 }
 
 func (l lists) people() *people {
-	return &people{lists: l, byID: map[string]*row{}, byName: map[string]*row{}}
+	return &people{lists: l, byID: map[string]*api.Player{}, byName: map[string]*api.Player{}}
 }
 
 // of returns the row of who e is of, adding it if it is new.
-func (p *people) of(e roster.Entry) *row {
+func (p *people) of(e roster.Entry) *api.Player {
 	if e.UUID == "" {
 		e = p.account(e.Name)
 	}
 	id, name := strings.ToLower(e.UUID), p.present(e)
 	key := strings.ToLower(name)
 	r := p.byID[id]
-	if named := p.byName[key]; r == nil && named != nil && (id == "" || named.id == "") {
+	if named := p.byName[key]; r == nil && named != nil && (id == "" || named.UUID == "") {
 		r = named
 	}
 	if r == nil {
-		r = &row{Player: api.Player{Name: name}}
+		r = &api.Player{Name: name}
 		p.rows = append(p.rows, r)
 	}
 	if id != "" {
-		r.id, p.byID[id] = id, r
+		r.UUID, p.byID[id] = id, r
 	}
 	if p.byName[key] == nil {
 		p.byName[key] = r
@@ -215,12 +277,19 @@ func (p *people) sorted() []api.Player {
 		}
 		return 3
 	}
+	other := func(p api.Player) int { // after who has their name
+		if p.Other {
+			return 1
+		}
+		return 0
+	}
 	all := make([]api.Player, 0, len(p.rows))
 	for _, r := range p.rows {
-		all = append(all, r.Player)
+		r.Other = r.UUID != "" && !p.account(r.Name).SameAccount(roster.Entry{UUID: r.UUID})
+		all = append(all, *r)
 	}
 	slices.SortStableFunc(all, func(a, b api.Player) int {
-		return cmp.Or(cmp.Compare(group(a), group(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
+		return cmp.Or(cmp.Compare(group(a), group(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(other(a), other(b)))
 	})
 	return all
 }

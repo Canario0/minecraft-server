@@ -19,6 +19,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/settings"
 )
 
@@ -167,6 +168,7 @@ func (a *app) setSetting(ctx context.Context, key, value string) error {
 		if it, ok := settings.Find(key); ok && it.File == settings.Properties {
 			rev = s.Properties
 		}
+		was, _ := setting(s, key)
 		err = c.SetSetting(ctx, api.SettingChange{Key: key, Value: value, Revision: rev})
 		if errors.Is(err, api.ErrSettingsChanged) && try < conflicts {
 			continue
@@ -185,7 +187,18 @@ func (a *app) setSetting(ctx context.Context, key, value string) error {
 		if text := settings.Opens(it.Key, it.Value); text != "" {
 			a.warn(text)
 		}
+		if key == "white-list" && was.Value == "false" && it.Value == "true" {
+			a.warnLeftOut(ctx, c)
+		}
 		return nil
+	}
+}
+
+// warnLeftOut says who plays and could not join again with the whitelist on, if it is known.
+func (a *app) warnLeftOut(ctx context.Context, c *api.Client) {
+	list, err := c.Players(ctx)
+	if names, _ := present.LeftOut(list); err == nil && len(names) > 0 {
+		a.warn("cli.config_left_out", strings.Join(names, ", "))
 	}
 }
 
@@ -258,8 +271,8 @@ func (a *app) editSettings(ctx context.Context, name string) error {
 }
 
 // warn says what is to be known of something that was done.
-func (a *app) warn(key string) {
-	fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.warning", a.text.T(key))))
+func (a *app) warn(key string, args ...any) {
+	fmt.Fprintln(a.err, logs.Sanitize(a.text.T("cli.warning", a.text.T(key, args...))))
 }
 
 // runEditor opens path in the editor of the person.

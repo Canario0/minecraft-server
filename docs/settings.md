@@ -63,6 +63,8 @@ says so.
 > [!WARNING]
 > Without `online-mode`, anyone can join with someone else's name.
 
+Turning `white-list` on also puts the administrators in the [whitelist](players.md#the-whitelist).
+
 If `server.properties` has no `white-list` line, the tab shows `false`, but Minecraft takes the default
 of its version (`true` from 26.4) and writes it at its next start.
 

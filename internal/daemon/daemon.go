@@ -98,6 +98,7 @@ type testHooks struct {
 	writeState   func(path string, data []byte, mode os.FileMode) error                    // writes the state file; fsutil.WriteAtomic
 	rename       func(from, to string) error                                               // puts the files of a restore and of a settings change in place; os.Rename
 	exited       func(bool)                                                                // see supervisor.Options
+	killing      func()                                                                    // a force has found Minecraft, and waits to see it end
 	proc         string                                                                    // replaces /proc
 	findJava     func(major int) (string, error)                                           // supervisor.FindJava
 	freeMemory   func() (uint64, bool)                                                     // memory that can still be used; that of the machine
@@ -207,7 +208,8 @@ type daemon struct {
 	overdue     atomic.Pointer[time.Time]      // since when Minecraft is stopping, if somebody waited for it in vain
 	notReplaced atomic.Pointer[[]i18n.Message] // why the last handoff failed, or nil
 
-	adminMu sync.Mutex // held while the pending administrator is being added
+	rosterMu sync.Mutex // held while a list of players is edited: a save of the settings does it too
+	adminMu  sync.Mutex // held while the pending administrator is being added
 
 	learning learning // the commands of the game
 

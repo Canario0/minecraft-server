@@ -454,7 +454,7 @@ func TestStoppedChanges(t *testing.T) {
 			t.Errorf("%+v: %q, %v", tt.change, did(ps), err)
 		}
 	}
-	if p := r.player("Ana"); p != (api.Player{Name: "Ana", Listed: true, Banned: true, BanReason: "grief"}) {
+	if p := r.player("Ana"); p != (api.Player{Name: "Ana", UUID: "1", Listed: true, Banned: true, BanReason: "grief"}) {
 		t.Errorf("%+v", p)
 	}
 	_, err := r.changePlayers(api.PlayerChange{Name: "Ana", Action: api.Pardon})

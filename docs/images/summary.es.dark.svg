@@ -1,15 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 842 272" width="842" height="272" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="15">
-<rect x=".5" y=".5" width="841" height="271" rx="10" fill="#171a14" stroke="#3a4033"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 869 272" width="869" height="272" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="15">
+<rect x=".5" y=".5" width="868" height="271" rx="10" fill="#171a14" stroke="#3a4033"/>
 <rect x="25" y="16" width="99" height="20" fill="#8fd46a"/>
 <text x="25" y="31" textLength="99" fill="#171a14" font-weight="bold">[1 Resumen]</text>
-<text x="142" y="31" textLength="81" fill="#8c907f">2 Consola</text>
-<text x="250" y="31" textLength="54" fill="#8c907f">3 Mods</text>
-<text x="331" y="31" textLength="81" fill="#8c907f">4 Backups</text>
-<text x="439" y="31" textLength="81" fill="#8c907f">5 Updates</text>
-<text x="547" y="31" textLength="81" fill="#8c907f">6 Ajustes</text>
-<text x="686.5" y="31" text-anchor="middle" fill="#8fd46a">●</text>
-<text x="700" y="31" textLength="81" fill="#8fd46a">En marcha</text>
-<text x="794.5" y="31" text-anchor="middle" fill="#8fd46a">▾</text>
+<text x="133" y="31" textLength="81" fill="#8c907f">2 Consola</text>
+<text x="232" y="31" textLength="99" fill="#8c907f">3 Jugadores</text>
+<text x="349" y="31" textLength="54" fill="#8c907f">4 Mods</text>
+<text x="421" y="31" textLength="81" fill="#8c907f">5 Backups</text>
+<text x="520" y="31" textLength="81" fill="#8c907f">6 Updates</text>
+<text x="619" y="31" textLength="81" fill="#8c907f">7 Ajustes</text>
+<text x="722.5" y="31" text-anchor="middle" fill="#8fd46a">●</text>
+<text x="736" y="31" textLength="81" fill="#8fd46a">En marcha</text>
+<text x="830.5" y="31" text-anchor="middle" fill="#8fd46a">▾</text>
 <path d="M29.5 46H34M29.5 46V56" stroke="#dfe3d6"/>
 <path d="M34 46H38.5M38.5 46H43" stroke="#dfe3d6"/>
 <text x="52" y="51" textLength="99" fill="#dfe3d6" font-weight="bold">Fabric 26.3</text>
@@ -85,19 +86,22 @@
 <path d="M781 46H785.5M785.5 46H790" stroke="#dfe3d6"/>
 <path d="M790 46H794.5M794.5 46H799" stroke="#dfe3d6"/>
 <path d="M799 46H803.5M803.5 46H808" stroke="#dfe3d6"/>
-<path d="M808 46H812.5M812.5 46V56" stroke="#dfe3d6"/>
+<path d="M808 46H812.5M812.5 46H817" stroke="#dfe3d6"/>
+<path d="M817 46H821.5M821.5 46H826" stroke="#dfe3d6"/>
+<path d="M826 46H830.5M830.5 46H835" stroke="#dfe3d6"/>
+<path d="M835 46H839.5M839.5 46V56" stroke="#dfe3d6"/>
 <path d="M29.5 56V66M29.5 66V76" stroke="#dfe3d6"/>
 <text x="47.5" y="71" text-anchor="middle" fill="#8fd46a">●</text>
 <text x="61" y="71" textLength="81" fill="#8fd46a">En marcha</text>
 <text x="169" y="71" textLength="162" fill="#dfe3d6">desde hace 3 d 4 h</text>
-<path d="M812.5 56V66M812.5 66V76" stroke="#dfe3d6"/>
+<path d="M839.5 56V66M839.5 66V76" stroke="#dfe3d6"/>
 <path d="M29.5 76V86M29.5 86V96" stroke="#dfe3d6"/>
-<path d="M812.5 76V86M812.5 86V96" stroke="#dfe3d6"/>
+<path d="M839.5 76V86M839.5 86V96" stroke="#dfe3d6"/>
 <path d="M29.5 96V106M29.5 106V116" stroke="#dfe3d6"/>
 <text x="43" y="111" textLength="81" fill="#dfe3d6">Jugadores</text>
 <text x="151" y="111" textLength="63" fill="#dfe3d6" font-weight="bold">3 de 20</text>
 <text x="250" y="111" textLength="135" fill="#dfe3d6">Ana, Luis, Pepe</text>
-<path d="M812.5 96V106M812.5 106V116" stroke="#dfe3d6"/>
+<path d="M839.5 96V106M839.5 106V116" stroke="#dfe3d6"/>
 <path d="M29.5 116V126M29.5 126V136" stroke="#dfe3d6"/>
 <text x="43" y="131" textLength="63" fill="#dfe3d6">Memoria</text>
 <rect x="151" y="119" width="9" height="14" fill="#8fd46a" opacity="1"/>
@@ -121,21 +125,21 @@
 <rect x="313" y="119" width="9" height="14" fill="#8c907f" opacity=".25"/>
 <rect x="322" y="119" width="9" height="14" fill="#8c907f" opacity=".25"/>
 <text x="349" y="131" textLength="99" fill="#dfe3d6">3,1 de 6 GB</text>
-<path d="M812.5 116V126M812.5 126V136" stroke="#dfe3d6"/>
+<path d="M839.5 116V126M839.5 126V136" stroke="#dfe3d6"/>
 <path d="M29.5 136V146M29.5 146V156" stroke="#dfe3d6"/>
 <text x="43" y="151" textLength="54" fill="#dfe3d6">Backup</text>
 <text x="151" y="151" textLength="252" fill="#dfe3d6">hace 5 h, el próximo en 19 h</text>
-<path d="M812.5 136V146M812.5 146V156" stroke="#dfe3d6"/>
+<path d="M839.5 136V146M839.5 146V156" stroke="#dfe3d6"/>
 <path d="M29.5 156V166M29.5 166V176" stroke="#dfe3d6"/>
 <text x="43" y="171" textLength="63" fill="#dfe3d6">Updates</text>
 <text x="151" y="171" textLength="45" fill="#dfe3d6">1 mod</text>
-<path d="M812.5 156V166M812.5 166V176" stroke="#dfe3d6"/>
+<path d="M839.5 156V166M839.5 166V176" stroke="#dfe3d6"/>
 <path d="M29.5 176V186M29.5 186V196" stroke="#dfe3d6"/>
 <text x="43" y="191" textLength="36" fill="#dfe3d6">Mods</text>
 <text x="151" y="191" textLength="243" fill="#dfe3d6">5 activados, 1 desactivados</text>
-<path d="M812.5 176V186M812.5 186V196" stroke="#dfe3d6"/>
+<path d="M839.5 176V186M839.5 186V196" stroke="#dfe3d6"/>
 <path d="M29.5 196V206M29.5 206V216" stroke="#dfe3d6"/>
-<path d="M812.5 196V206M812.5 206V216" stroke="#dfe3d6"/>
+<path d="M839.5 196V206M839.5 206V216" stroke="#dfe3d6"/>
 <path d="M29.5 226H34M29.5 216V226" stroke="#dfe3d6"/>
 <path d="M34 226H38.5M38.5 226H43" stroke="#dfe3d6"/>
 <path d="M43 226H47.5M47.5 226H52" stroke="#dfe3d6"/>
@@ -223,7 +227,10 @@
 <path d="M781 226H785.5M785.5 226H790" stroke="#dfe3d6"/>
 <path d="M790 226H794.5M794.5 226H799" stroke="#dfe3d6"/>
 <path d="M799 226H803.5M803.5 226H808" stroke="#dfe3d6"/>
-<path d="M808 226H812.5M812.5 216V226" stroke="#dfe3d6"/>
+<path d="M808 226H812.5M812.5 226H817" stroke="#dfe3d6"/>
+<path d="M817 226H821.5M821.5 226H826" stroke="#dfe3d6"/>
+<path d="M826 226H830.5M830.5 226H835" stroke="#dfe3d6"/>
+<path d="M835 226H839.5M839.5 216V226" stroke="#dfe3d6"/>
 <rect x="25" y="236" width="9" height="20" fill="#b9bdaa"/>
 <text x="29.5" y="251" text-anchor="middle" fill="#171a14">←</text>
 <rect x="34" y="236" width="9" height="20" fill="#b9bdaa"/>
@@ -236,7 +243,7 @@
 <text x="277" y="251" textLength="45" fill="#171a14">Enter</text>
 <text x="331" y="251" textLength="54" fill="#dfe3d6">entrar</text>
 <rect x="403" y="236" width="27" height="20" fill="#b9bdaa"/>
-<text x="403" y="251" textLength="27" fill="#171a14">1-6</text>
+<text x="403" y="251" textLength="27" fill="#171a14">1-7</text>
 <text x="439" y="251" textLength="90" fill="#dfe3d6">ir directo</text>
 <rect x="547" y="236" width="54" height="20" fill="#b9bdaa"/>
 <text x="547" y="251" textLength="54" fill="#171a14">Ctrl+T</text>

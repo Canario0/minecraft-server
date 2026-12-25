@@ -14,7 +14,7 @@ siempre dice qué teclas funcionan en ese momento. También funciona el ratón.
 
 | Tecla | Qué hace |
 |---|---|
-| 1 … 6 | abren una pestaña (1 … 5 con Vanilla, que no tiene Mods) |
+| 1 … 7 | abren una pestaña (1 … 6 con Vanilla, que no tiene Mods) |
 | ↑ ↓ | se mueven por el contenido |
 | ← → | cambian un valor, o eligen una pestaña o un botón |
 | Tab, Shift+Tab | van a la zona siguiente o a la anterior; Shift+Tab llega a las pestañas desde cualquier sitio |
@@ -33,6 +33,11 @@ En un Mac, PgUp es Fn+↑, PgDn es Fn+↓, Home es Fn+← y End es Fn+→.
 El rojo es para lo que actúa sobre el servidor, y siempre pregunta antes. Una parada dice a quién va a
 desconectar, y se puede cancelar durante la cuenta atrás. Mientras se hace algo, todas las pestañas dicen
 qué es y cuánto lleva. Todas las reglas están en [TUI controls](../tui-controls.md) (en inglés).
+
+## Jugadores
+
+Enter abre lo que se puede hacer con alguien. Lo que eliges solo queda marcado, en amarillo, y nada cambia
+hasta **Aplicar…**. Más en [Jugadores](players.md).
 
 ## Mods
 
