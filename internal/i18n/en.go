@@ -305,6 +305,8 @@ var en = map[string]string{
 	"players.bad_level":            "the level of an administrator goes from 1 to 4",
 	"players.bad_reason":           "a reason is one line of at most %s characters, without control characters",
 	"players.other_has":            "another account with that name has it, which the commands of Minecraft do not reach: stop Minecraft first, and it will be taken out",
+	"players.offline_has":          "their offline account has it, which the commands of Minecraft do not reach now: do it with --offline",
+	"players.other_capitals":       "%s is not in the list, but %s is",
 	"players.other_stays":          "another account called %s keeps it: the commands of Minecraft do not reach that one. With Minecraft stopped, both are taken out",
 	"players.whitelist_off":        "the whitelist is off, so who is in it does not count now",
 	"players.admin_still_joins":    "%s is an administrator and can still join; to change that: mcsctl players deop %s",

@@ -108,6 +108,32 @@ func (l lists) othersKeep(name, action string) bool {
 	return who.UUID != "" && slices.ContainsFunc(list, func(e roster.Entry) bool { return l.theirs(name, e) && !who.SameAccount(e) })
 }
 
+// offlineIn is how the offline accounts with that name, in any capitals, are written in the
+// list that action takes them out of. It is nil if the account that the commands reach is there.
+func (l lists) offlineIn(name, action string) []string {
+	var list []roster.Entry
+	switch action {
+	case api.WhitelistRemove:
+		list = l.whitelist
+	case api.Deop:
+		list = l.opEntries()
+	case api.Pardon:
+		for _, b := range l.bans {
+			list = append(list, b.Entry)
+		}
+	}
+	var found []string
+	for _, e := range list {
+		if l.account(name).SameAccount(e) {
+			return nil
+		}
+		if strings.EqualFold(e.Name, name) && e.SameAccount(offlineEntry(e.Name)) {
+			found = append(found, e.Name)
+		}
+	}
+	return found
+}
+
 // without reports whether it is certain that nobody called name is in list. If the account
 // of name is not known, it may be there under an older one.
 func (l lists) without(list []roster.Entry, name string) bool {

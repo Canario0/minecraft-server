@@ -147,7 +147,8 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 	plan.Changes, plan.Warnings = []api.PlayerChange{}, list.Problems
 	running := d.sup.Snapshot().PID != 0
 	last := map[accountKey]api.PlayerChange{}
-	deposed := map[string]bool{} // by these changes
+	deposed := map[string]bool{}     // by these changes
+	replaced := map[[2]string]bool{} // files and names where these changes put the offline account instead
 	var removed []*person
 	aboutList := false
 	for _, c := range changes {
@@ -155,8 +156,17 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 			return playersJob{}, api.Fail(http.StatusConflict, "players.not_offline")
 		}
 		if !c.Offline { // there each spelling is an account
-			write(c.Name)
-			c.Name = written[strings.ToLower(c.Name)]
+			switch others := l.offlineIn(c.Name, c.Action); {
+			case slices.Contains(others, c.Name):
+			case len(others) > 0: // it is not guessed who
+				return playersJob{}, api.Fail(http.StatusConflict, "players.other_capitals", c.Name, strings.Join(others, ", "))
+			default:
+				write(c.Name)
+				c.Name = written[strings.ToLower(c.Name)]
+			}
+		}
+		if !c.Offline && !gives(c.Action) && replaced[[2]string{listOf(c.Action), c.Name}] {
+			continue // the other one has gone already
 		}
 		c.Reason = strings.TrimSpace(c.Reason)
 		who := accountKey{c.Name, c.Offline}
@@ -206,6 +216,12 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		}
 		plan.Changes = append(plan.Changes, c)
 		job.follow(p, c)
+		if c.Offline && c.Action != api.Ban { // a ban leaves the other one
+			replaced[[2]string{listOf(c.Action), c.Name}] = gives(c.Action)
+			if c.Action == api.Op && job.lists {
+				replaced[[2]string{roster.WhitelistFile, c.Name}] = true
+			}
+		}
 	}
 	plan.Restart = len(job.levels) > 0 || job.offline
 	if aboutList && !job.lists && l.failed[propertiesFile] == nil {
@@ -353,6 +369,8 @@ func (d *daemon) changeEach(op *operation, user string, job playersJob, report *
 		_, waits := job.levels[c.Name]
 		switch {
 		case c.Offline && job.offline: // all of them, in their order
+		case c.Offline && !job.stopped && listOf(c.Action) != roster.WhitelistFile && !d.lists().joined(c.Name): // not since the plan
+			err = api.ErrNeedsRestart
 		case c.Offline && !job.stopped && listOf(c.Action) != roster.WhitelistFile: // they have joined
 			c.Offline = false
 			err = change(user, job, c, report.did)
@@ -595,7 +613,8 @@ func (d *daemon) onlineNow(name string) (is, known bool) {
 // counts once Minecraft, which looks for the account, has said that it is them.
 func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (sent bool, err error) {
 	file := listOf(c.Action)
-	was, err := d.personIn(file, c.Name)
+	l := d.lists()
+	was, err := l.person(c.Name), d.unreadable(file, l.failed[file])
 	if err != nil {
 		return false, err
 	}
@@ -604,6 +623,9 @@ func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (se
 		return false, nil
 	}
 	if was.known && !before && !had && !gives(c.Action) {
+		if has(l.personOf(api.PlayerChange{Name: c.Name, Offline: true}), c.Action) {
+			return false, api.Fail(http.StatusConflict, "players.offline_has")
+		}
 		return false, api.Fail(http.StatusConflict, "players.other_has")
 	}
 	answer, err := d.say(user, commandOf(c))

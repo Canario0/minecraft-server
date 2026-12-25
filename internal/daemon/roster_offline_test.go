@@ -163,3 +163,67 @@ func TestOfflineNeedsAServerWithoutAccounts(t *testing.T) {
 	_, err := r.PlayersPlan(t.Context(), []api.PlayerChange{offlineTo("Ana", api.WhitelistAdd)})
 	wantKey(t, err, "players.not_offline")
 }
+
+// Who joins with the name of an administrator in other capitals does not save them, and
+// nobody is guessed from a name that is not written as theirs.
+func TestRemovalWhenOtherCapitalsJoined(t *testing.T) {
+	bothWays(t, func(t *testing.T, stopped bool) {
+		m, r := offlineServer(t, stopped)
+		m.writeList(roster.WhitelistFile, `[{"uuid":"`+roster.OfflineUUID("NOTCH")+`","name":"NOTCH"}]`)
+		m.writeList(roster.OpsFile, `[{"uuid":"`+roster.OfflineUUID("Notch")+`","name":"Notch","level":4}]`)
+		m.writeList(roster.KnownFile, cached(roster.OfflineUUID("NOTCH"), "NOTCH", future))
+
+		_, err := r.changePlayers(api.PlayerChange{Name: "notch", Action: api.Deop})
+		wantKey(t, err, "players.other_capitals")
+		m.wantAccounts(roster.OpsFile, roster.OfflineUUID("Notch"))
+
+		_, err = r.changePlayers(api.PlayerChange{Name: "Notch", Action: api.Deop})
+		if stopped {
+			must(t, err)
+			m.wantAccounts(roster.OpsFile)
+		} else if why := wantFailed(t, err, "Notch"); why[0].Key != "players.offline_has" {
+			t.Errorf("why %+v", why)
+		}
+	})
+}
+
+// With no other account of that name, the capitals do not matter, as in Minecraft.
+func TestRemovalInAnyCapitals(t *testing.T) {
+	bothWays(t, func(t *testing.T, stopped bool) {
+		m, r := withLists(t, stopped, map[string]string{
+			roster.WhitelistFile: `[{"uuid":"` + roster.OfflineUUID("Notch") + `","name":"Notch"}]`,
+			roster.KnownFile:     cached(roster.OfflineUUID("Notch"), "Notch", future),
+		})
+		_, err := r.changePlayers(api.PlayerChange{Name: "nOTCH", Action: api.WhitelistRemove})
+		must(t, err)
+		m.wantAccounts(roster.WhitelistFile)
+	})
+}
+
+// The account that the commands reach is looked at again just before each one.
+func TestOfflineLosesTheNameMeanwhile(t *testing.T) {
+	t.Parallel()
+	m, r := offlineServerWith(t, false, roster.OfflineUUID("Notch"))
+	job, err := r.d.planPlayers([]api.PlayerChange{offlineTo("Notch", api.Op)})
+	must(t, err)
+	m.writeList(roster.KnownFile, cached(roster.OfflineUUID("NOTCH"), "NOTCH", future))
+	report := &playersReport{emit: func(api.Progress) {}}
+	op := &operation{ctx: t.Context()}
+	_ = r.d.changeEach(op, "ana", job, report)
+	if len(report.failed) != 1 || slices.ContainsFunc(r.commanded(), func(c string) bool { return strings.HasPrefix(c, "op ") }) {
+		t.Errorf("failed %v, commands %q", report.failed, r.commanded())
+	}
+}
+
+// Taking out the account of Mojang once the offline one has its place, as the tab may ask for,
+// is nothing more to do: neither a failure nor the removal of the offline one.
+func TestOfflineAndThenRemovalOfMojangs(t *testing.T) {
+	bothWays(t, func(t *testing.T, stopped bool) {
+		for _, first := range []string{api.WhitelistAdd, api.Op} {
+			m, r := offlineServerWith(t, stopped, mojangsNotch)
+			ch := r.withRestart(offlineTo("Notch", first), api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove})
+			must(t, (<-ch).err)
+			m.wantAccounts(roster.WhitelistFile, roster.OfflineUUID("Notch"), roster.OfflineUUID("notch"))
+		}
+	})
+}
