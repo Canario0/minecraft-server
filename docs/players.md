@@ -82,10 +82,19 @@ With `online-mode=false`, a player has another account than the one of Mojang wi
 join for the first time, Minecraft takes the one of Mojang, if there is one: they are in the whitelist and
 cannot join, or banned and can.
 
-- In the tab, those say `Mojang`. Open them and choose **Mark as offline**, or use **Add as offline** in **Add…**.
+- In the tab, those say `Mojang`. Open them and choose **Mark as offline**, or use **Add as offline** in **Add…**, which is what Enter does there.
 - With commands, add `--offline`: `mcsctl players whitelist add Notch --offline`.
 
-Write the name as they use it, capitals included: `Notch` and `notch` are two accounts.
+Marking somebody as offline puts their offline account in place of the Mojang one in the whitelist and among
+the administrators. In the bans, the Mojang one stays banned.
+
+With `--offline`, write the name as they use it, capitals included: `Notch` and `notch` are two accounts.
+
+Without `--offline`, `whitelist remove`, `deop` and `pardon` look in their list like this, and take the first that they find:
+
+1. The account that Minecraft uses for that name, in any capitals.
+2. The offline account with exactly that name. If the commands of Minecraft do not reach it, they ask for `--offline`.
+3. If there are only offline accounts in other capitals, they say which and change nothing.
 
 The whitelist changes at once. For the administrators and the bans Minecraft has to restart if they have never
 joined: it asks first, as with the levels. If they have, it is done at once.
@@ -93,10 +102,6 @@ joined: it asks first, as with the levels. If they have, it is done at once.
 If two accounts have one name, each has its row.
 
 Behind a proxy that checks the accounts, such as Velocity, those of Mojang are the right ones.
-
-## Bedrock players
-
-mcsctl does not manage names that a Minecraft account cannot have, such as those of Bedrock with a dot.
 
 ## With Minecraft stopped
 

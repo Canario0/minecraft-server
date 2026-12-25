@@ -82,21 +82,26 @@ Con `online-mode=false`, un jugador tiene otra cuenta que la de Mojang con el mi
 por primera vez, Minecraft elige la de Mojang, si existe: está en la whitelist y no puede entrar, o está
 baneado y sí puede.
 
-- En la pestaña, esos dicen `Mojang`. Ábrelos y elige **Marcar como offline**, o usa **Añadir como offline** en **Añadir…**.
+- En la pestaña, esos dicen `Mojang`. Ábrelos y elige **Marcar como offline**, o usa **Añadir como offline** en **Añadir…**, que ahí es lo que hace Enter.
 - Con comandos, añade `--offline`: `mcsctl players whitelist add Notch --offline`.
 
-Escribe el nombre tal como lo usa, con sus mayúsculas: `Notch` y `notch` son dos cuentas.
+Con `--offline`, escribe el nombre tal como lo usa, con sus mayúsculas: `Notch` y `notch` son dos cuentas.
+
+Sin `--offline`, `whitelist remove`, `deop` y `pardon` buscan así en su lista, y se quedan con lo primero que encuentran:
+
+1. La cuenta que Minecraft usa para ese nombre, con cualquier mayúscula.
+2. La cuenta offline con el nombre exacto. Si los comandos de Minecraft no llegan a ella, te piden `--offline`.
+3. Si solo hay cuentas offline con otras mayúsculas, dicen cuáles y no cambian nada.
 
 La whitelist cambia al momento. Para los administradores y los baneos, Minecraft tiene que reiniciarse si
 nunca han entrado: antes pregunta, como con los niveles. Si ya han entrado, se hace al momento.
 
+Al marcar a alguien como offline, su cuenta offline sustituye a la de Mojang en la whitelist y entre los
+administradores. En los baneos, la de Mojang sigue baneada.
+
 Si dos cuentas tienen el mismo nombre, cada una tiene su fila.
 
 Detrás de un proxy que comprueba las cuentas, como Velocity, las de Mojang son las correctas.
-
-## Jugadores de Bedrock
-
-mcsctl no gestiona los nombres que una cuenta de Minecraft no puede tener, como los de Bedrock con un punto.
 
 ## Con Minecraft parado
 

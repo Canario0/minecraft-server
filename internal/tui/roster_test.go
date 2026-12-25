@@ -638,6 +638,19 @@ func TestMarkAsOffline(t *testing.T) {
 	r.marked()
 }
 
+// Enter adds who will be able to join: the offline account only where there are such.
+func TestEnterAddsWhoCanJoin(t *testing.T) {
+	t.Parallel()
+	for _, offline := range []bool{true, false} {
+		r := inPlayers(t, rosterService(api.PlayerList{Whitelist: true, OpLevel: 4, OnlineKnown: true, Offline: offline}), "en", 80, 24)
+		r.click("Add…")
+		r.types("Zoe")
+		r.pass(time.Second)
+		r.keys("enter")
+		r.marked(api.PlayerChange{Name: "Zoe", Action: api.WhitelistAdd, Offline: offline})
+	}
+}
+
 // Marked by name, somebody may turn out to be an offline account, and is the same person.
 func TestMarkOfWhoIsOffline(t *testing.T) {
 	t.Parallel()

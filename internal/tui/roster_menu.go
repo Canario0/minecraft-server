@@ -346,12 +346,14 @@ func (d addPlayer) sheet(m *model) sheet {
 		{label: m.p.T("tui.button.cancel"), press: func(m *model) tea.Cmd { m.close(); return nil }},
 		{label: m.p.T(label), press: func(m *model) tea.Cmd { return d.add(m, strings.TrimSpace(s.field.typed), false) }},
 	}
-	if m.roster.list.Offline {
-		s.buttons = append(s.buttons, button{label: m.p.T("tui.players.add_offline"), press: func(m *model) tea.Cmd { return d.add(m, strings.TrimSpace(s.field.typed), true) }})
+	offline := m.roster.list.Offline
+	if offline { // first, for Enter: Minecraft may take the other for an account of Mojang, which cannot join
+		label = "tui.players.add_offline"
+		s.buttons = slices.Insert(s.buttons, 1, button{label: m.p.T(label), press: func(m *model) tea.Cmd { return d.add(m, strings.TrimSpace(s.field.typed), true) }})
 		s.text = append(s.text, para{text: m.p.T("tui.players.add_offline_what"), style: m.look.dim.Render, spare: true})
 	}
 	if names := d.names(m, strings.TrimSpace(s.field.typed)); len(names) > 0 {
-		s.list = &pickList{accept: m.p.T(label), clicks: true, enter: func(m *model, i int) tea.Cmd { return d.add(m, names[i], false) }}
+		s.list = &pickList{accept: m.p.T(label), clicks: true, enter: func(m *model, i int) tea.Cmd { return d.add(m, names[i], offline) }}
 		for _, name := range names {
 			s.list.rows = append(s.list.rows, pickRow{text: name})
 		}
