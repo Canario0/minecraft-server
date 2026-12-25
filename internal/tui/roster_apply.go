@@ -136,10 +136,7 @@ func (s *playersScreen) inPlan(m *model, plan api.PlayersPlan, c api.PlayerChang
 	if kindOf(c.Action) == kindAccess { // what is done, and not how it leaves them, as in the rows
 		what = m.p.T("tui.players.plan_" + c.Action)
 	}
-	text := plain(c.Name) + ": " + what
-	if c.Offline {
-		text += " (offline)"
-	}
+	text := plain(c.Name) + ": " + what + ofAccount(c)
 	access := slices.ContainsFunc(plan.Changes, func(o api.PlayerChange) bool {
 		return kindOf(o.Action) == kindAccess && strings.EqualFold(o.Name, c.Name)
 	})

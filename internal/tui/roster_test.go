@@ -603,7 +603,7 @@ func TestMarkAsOffline(t *testing.T) {
 		{Name: "notch", UUID: mojang, Listed: true, Level: 3},
 	}})
 	r := inPlayers(t, s, "en", 80, 24)
-	r.shows("(3)  Mojang")
+	r.shows("Mojang  administrator")
 	r.menuOf("notch")
 	r.shows("If they play without one")
 	r.press("Mark as offline")
@@ -615,6 +615,17 @@ func TestMarkAsOffline(t *testing.T) {
 	r.press("Mark")
 	r.marked(api.PlayerChange{Name: "Notch", Action: api.WhitelistAdd, Offline: true}, api.PlayerChange{Name: "Notch", Action: api.Op, Level: 3, Offline: true})
 	r.shows("[offline]")
+	r.shows("Notch: whitelist (offline)")
+	r.chooses("notch", "Do not mark as offline")
+	r.marked()
+
+	// What was marked before is for the offline account too.
+	r.chooses("notch", "Change level…", "Mark")
+	r.menuOf("notch")
+	r.press("Mark as offline")
+	r.types("Notch")
+	r.press("Mark")
+	r.marked(api.PlayerChange{Name: "Notch", Action: api.WhitelistAdd, Offline: true}, api.PlayerChange{Name: "Notch", Action: api.Op, Level: 4, Offline: true})
 
 	r.done(r.m.roster.discard)
 	r.click("Add…")
@@ -653,4 +664,24 @@ func TestMarkOfWhoIsOffline(t *testing.T) {
 	r.marked(want)
 	r.menuOf(roster.OfflineUUID("Zoe"))
 	r.shows("Zoe", "Do not ban")
+}
+
+// To know that nobody plays does not take the focus from the button: somebody who joins does.
+func TestNobodyLeavesKeepsTheFocus(t *testing.T) {
+	t.Parallel()
+	r := inPlayers(t, rosterService(api.PlayerList{Whitelist: true}), "en", 80, 24)
+	known := func(now *api.Players) (known string) {
+		r.done(func() {
+			r.m.players.answered, r.m.players.last, r.m.players.at = true, now, r.m.now()
+			_, known = r.m.whoLeaves()
+		})
+		return known
+	}
+	unknown := known(nil)
+	if nobody := known(&api.Players{Names: []string{}}); nobody != unknown {
+		t.Errorf("%q, and nobody: %q", unknown, nobody)
+	}
+	if ana := known(&api.Players{Online: 1, Names: []string{"Ana"}}); ana == unknown {
+		t.Error("Ana joined and nothing changes")
+	}
 }

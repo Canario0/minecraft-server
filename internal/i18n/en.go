@@ -922,6 +922,7 @@ var en = map[string]string{
 	"tui.players.other":                 "Another account has this name now, and the commands of Minecraft do not reach this one. To take it out, stop Minecraft and use mcsctl players: it takes out both.",
 	"tui.players.offline":               "Mark as offline",
 	"tui.players.of_mojang":             "It is a Mojang account. If they play without one, mark them as offline.",
+	"tui.players.undo_offline":          "Do not mark as offline",
 	"tui.players.offline_title":         "Mark %s as offline",
 	"tui.players.offline_what":          "They will join without a Mojang account. Write the name as they use it in the game, capitals included:",
 	"tui.players.offline_other":         "Only the capitals of %s can change.",

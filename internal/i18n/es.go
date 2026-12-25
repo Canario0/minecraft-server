@@ -922,6 +922,7 @@ var es = map[string]string{
 	"tui.players.other":                 "Otra cuenta usa ahora este nombre, y los comandos de Minecraft no llegan a esta. Para quitarla, para Minecraft y usa mcsctl players: quita las dos.",
 	"tui.players.offline":               "Marcar como offline",
 	"tui.players.of_mojang":             "Es una cuenta de Mojang. Si juega sin cuenta, márcalo como offline.",
+	"tui.players.undo_offline":          "No marcar como offline",
 	"tui.players.offline_title":         "Marcar a %s como offline",
 	"tui.players.offline_what":          "Entrará sin cuenta de Mojang. Escribe el nombre tal como lo usa en el juego, con sus mayúsculas:",
 	"tui.players.offline_other":         "Solo pueden cambiar las mayúsculas de %s.",

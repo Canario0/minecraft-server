@@ -35,6 +35,9 @@ func PlayerRows(p *i18n.Printer, l api.PlayerList) []PlayerRow {
 	for _, who := range l.Players {
 		row := PlayerRow{Player: who, Known: !who.Online && who.Level == 0 && !who.Banned && !(showList && who.Listed)}
 		var role []string
+		if repeated := who.Other || names[strings.ToLower(who.Name)] > 1; repeated || l.Offline && OfMojang(who) {
+			role = append(role, account(who, repeated))
+		}
 		if who.Level > 0 {
 			role = append(role, Admin(p, who.Level))
 		}
@@ -45,9 +48,6 @@ func PlayerRows(p *i18n.Printer, l api.PlayerList) []PlayerRow {
 			role = append(role, p.T("cli.players_banned"))
 		case row.Known:
 			role = append(role, p.T("cli.players_known"))
-		}
-		if repeated := who.Other || names[strings.ToLower(who.Name)] > 1; repeated || l.Offline && OfMojang(who) {
-			role = append(role, account(who, repeated))
 		}
 		row.Cells = [4]string{who.Name, "", "", strings.Join(role, "  ")}
 		if who.Online {

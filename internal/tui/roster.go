@@ -625,6 +625,15 @@ func (s *playersScreen) mark(name string, c api.PlayerChange) {
 	}
 }
 
+// unmarkOffline undoes what is given to the offline accounts of name.
+func (s *playersScreen) unmarkOffline(name string) {
+	for _, c := range slices.Clone(s.changes) {
+		if c.Offline && strings.EqualFold(c.Name, name) {
+			s.unmark(s.accountOf(c), given)
+		}
+	}
+}
+
 // putIn adds c, which has the place of no other.
 func (s *playersScreen) putIn(c api.PlayerChange) {
 	at := len(s.changes)
@@ -709,12 +718,20 @@ func (s *playersScreen) after(p api.Player) api.Player {
 func (s *playersScreen) unapplied(m *model) (string, []string) {
 	said := make([]string, len(s.changes))
 	for i, c := range s.changes {
-		said[i] = plain(c.Name) + ": " + saidMark(m, c)
+		said[i] = plain(c.Name) + ": " + saidMark(m, c) + ofAccount(c)
 	}
 	return "tui.players.unapplied", said
 }
 
 func (s *playersScreen) discard() { s.changes, s.dropped, s.failed, s.button = nil, nil, nil, 0 }
+
+// ofAccount tells an offline account after its name, or after what is done with it.
+func ofAccount(c api.PlayerChange) string {
+	if c.Offline {
+		return " (offline)"
+	}
+	return ""
+}
 
 // markWord is a change in the row of its person.
 func markWord(m *model, c api.PlayerChange) string {

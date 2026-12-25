@@ -92,6 +92,8 @@ nunca han entrado: antes pregunta, como con los niveles. Si ya han entrado, se h
 
 Si dos cuentas tienen el mismo nombre, cada una tiene su fila.
 
+Detrás de un proxy que comprueba las cuentas, como Velocity, las de Mojang son las correctas.
+
 ## Jugadores de Bedrock
 
 mcsctl no gestiona los nombres que una cuenta de Minecraft no puede tener, como los de Bedrock con un punto.

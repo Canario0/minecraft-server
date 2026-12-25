@@ -92,6 +92,8 @@ joined: it asks first, as with the levels. If they have, it is done at once.
 
 If two accounts have one name, each has its row.
 
+Behind a proxy that checks the accounts, such as Velocity, those of Mojang are the right ones.
+
 ## Bedrock players
 
 mcsctl does not manage names that a Minecraft account cannot have, such as those of Bedrock with a dot.

@@ -273,7 +273,10 @@ func (m *model) whoLeaves() (rows []para, known string) {
 		return rows, m.p.T("tui.leaves.unknown")
 	case now == nil:
 		return say(m.p.T("tui.leaves.unknown"))
-	case now.Names == nil || now.Online == 0:
+	case now.Online == 0: // it disconnects nobody else than was agreed to, so the focus stays
+		rows, _ = say(m.count("tui.leaves", 0) + ".")
+		return rows, m.p.T("tui.leaves.unknown")
+	case now.Names == nil:
 		return say(m.count("tui.leaves", now.Online) + ".")
 	}
 	room := min(m.width, popupWidth) - 6

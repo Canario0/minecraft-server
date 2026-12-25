@@ -108,7 +108,14 @@ func (d playerMenu) sheet(m *model) sheet {
 	default:
 		opens("tui.players.ban", func(m *model) tea.Cmd { return m.openText(reasonDialog{d.name, api.Ban}, "") })
 	}
-	if s.list.Offline && !s.offline(p) && !s.turnsOffline(p) {
+	switch {
+	case s.turnsOffline(p):
+		opens("tui.players.undo_offline", func(m *model) tea.Cmd {
+			m.close()
+			s.unmarkOffline(p.Name)
+			return nil
+		})
+	case s.list.Offline && !s.offline(p):
 		opens("tui.players.offline", func(m *model) tea.Cmd { return m.openText(offlineDialog{d.name}, "") })
 	}
 	kick()
@@ -133,6 +140,10 @@ func (d offlineDialog) sheet(m *model) sheet {
 	return s
 }
 
+func given(action string) bool {
+	return action == api.WhitelistAdd || action == api.Op || action == api.Ban
+}
+
 func (offlineDialog) turn(m *model, p api.Player, name string) tea.Cmd {
 	if !strings.EqualFold(name, p.Name) {
 		m.popup.refused = m.p.T("tui.players.offline_other", plain(p.Name))
@@ -140,6 +151,8 @@ func (offlineDialog) turn(m *model, p api.Player, name string) tea.Cmd {
 	}
 	s := &m.roster
 	key := s.asOffline(name)
+	p = s.after(p) // what was marked for them is for the offline account now, but what is taken away
+	s.takeOut(s.key(p), given)
 	if p.Banned { // nothing is given to who is banned
 		s.mark(key, api.PlayerChange{Action: api.Ban, Reason: p.BanReason})
 	} else {
