@@ -10,11 +10,14 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/roster"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
@@ -25,7 +28,8 @@ const maxLooks = 3
 func (d *daemon) closeLive(user string, m *maintenance, admins []roster.Entry, emit func(api.Progress)) error {
 	list := func(now json.RawMessage) (json.RawMessage, error) { return m.closedList(admins, now) }
 	kick := func() error { // before Minecraft does it, without the reason
-		_, err := d.kickOthers(user, m, d.whoPlays())
+		names, _ := d.whoPlays()
+		_, err := d.kickOthers(user, m, names)
 		return err
 	}
 	if err := d.relist(user, list, kick); err != nil {
@@ -34,12 +38,14 @@ func (d *daemon) closeLive(user string, m *maintenance, admins []roster.Entry, e
 	if err := d.turn(user, true); err != nil {
 		return err
 	}
-	if err := d.kickWhoCameBack(user, m, emit); err != nil {
-		return err
-	}
+	// Before the rest, which may fail: a later /whitelist off is of a person, and stands.
 	d.settings.edit.Lock()
-	defer d.settings.edit.Unlock()
-	return d.closed(m)
+	err := d.closed(m)
+	d.settings.edit.Unlock()
+	if err == nil {
+		d.kickWhoCameBack(user, m, emit)
+	}
+	return err
 }
 
 func (d *daemon) openLive(user string, m *maintenance) error {
@@ -72,6 +78,13 @@ func (d *daemon) relist(user string, list func(now json.RawMessage) (json.RawMes
 		}
 		if err := d.order(user, "whitelist reload"); err != nil {
 			return err
+		}
+		// Any line would do for order. Once this is answered, the list has been read.
+		if _, answered := d.whoPlays(); !answered {
+			if d.sup.Snapshot().Phase != supervisor.Running {
+				return supervisor.ErrNotRunning
+			}
+			return notSeen(nil)
 		}
 		if d.cut("maintenance:reloaded") {
 			return errCut
@@ -135,7 +148,8 @@ func (d *daemon) order(user, line string) error {
 }
 
 // kickOthers kicks those of names who are neither administrators nor in the whitelist, as they
-// are now, and returns them. It does not wait for each one: who is still in is seen later.
+// are now, and returns them with those that are not sendable, who stay. It does not wait for
+// each one: who is still in is seen later.
 func (d *daemon) kickOthers(user string, m *maintenance, names []string) ([]string, error) {
 	stay, err := d.administrators()
 	if err != nil {
@@ -152,8 +166,8 @@ func (d *daemon) kickOthers(user string, m *maintenance, names []string) ([]stri
 	stay = append(stay, in...)
 	l := d.lists()
 	out := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return l.among(stay, name) })
-	if len(out) == 0 {
-		return nil, nil
+	if !slices.ContainsFunc(out, sendable) {
+		return out, nil
 	}
 	reason := cmp.Or(m.Reason, d.newMegaphone().text.T("game.maintenance_kick"))
 	ctx, cancel := context.WithTimeout(context.Background(), d.rosterWait())
@@ -163,7 +177,10 @@ func (d *daemon) kickOthers(user string, m *maintenance, names []string) ([]stri
 	}
 	defer d.console.RUnlock()
 	for _, name := range out {
-		line := "kick " + name + " " + reason
+		if !sendable(name) {
+			continue
+		}
+		line := "kick " + kickable(name) + " " + reason
 		if err := d.sup.Send(line); err != nil {
 			return nil, err
 		}
@@ -176,27 +193,48 @@ func (d *daemon) kickOthers(user string, m *maintenance, names []string) ([]stri
 	return out, nil
 }
 
+// sendable reports whether name, which an offline server does not check, is safe in the console.
+func sendable(name string) bool { return name != "" && logs.Sanitize(name) == name }
+
+// kickable is name for a command: one like @a would be taken for something else.
+func kickable(name string) string {
+	if instance.ValidPlayerName(name) {
+		return name
+	}
+	return `@a[name="` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(name) + `"]`
+}
+
 // kickWhoCameBack looks at who is in now that the whitelist is on: somebody may have joined
-// again just before.
-func (d *daemon) kickWhoCameBack(user string, m *maintenance, emit func(api.Progress)) error {
+// again just before. The server is closed already, so what it cannot do is only said.
+func (d *daemon) kickWhoCameBack(user string, m *maintenance, emit func(api.Progress)) {
 	var out []string
 	for look := range maxLooks {
 		if look > 0 { // who was kicked takes a moment to leave
 			time.Sleep(10 * d.o.poll)
 		}
-		names := d.whoPlays()
-		if names == nil {
-			if d.sup.Snapshot().Phase != supervisor.Running {
-				return supervisor.ErrNotRunning
-			}
-			warn(emit, i18n.Message{Key: "maintenance.players_unknown"})
-			return nil
-		}
+		names, _ := d.whoPlays()
 		var err error
-		if out, err = d.kickOthers(user, m, names); err != nil || len(out) == 0 {
-			return err
+		if names != nil {
+			out, err = d.kickOthers(user, m, names)
+		}
+		if d.sup.Snapshot().Phase != supervisor.Running {
+			return
+		}
+		if names == nil || err != nil {
+			warn(emit, i18n.Message{Key: "maintenance.players_unknown"})
+			return
+		}
+		if !slices.ContainsFunc(out, sendable) {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return
+	}
+	for i, name := range out {
+		if !sendable(name) {
+			out[i] = strconv.QuoteToASCII(name)
 		}
 	}
 	warn(emit, i18n.Message{Key: "maintenance.still_in", Args: []string{strings.Join(out, ", ")}})
-	return nil
 }

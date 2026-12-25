@@ -96,6 +96,28 @@ func TestLists(t *testing.T) {
 			players:  "",
 		},
 		{
+			name:     "kick everybody",
+			files:    map[string]string{"players.txt": "Ana\nx,\n@a"},
+			commands: []string{"kick @a so long"},
+			answers: []string{"Kicked Ana, x,, @a: so long", "Ana lost connection: so long", "Ana left the game",
+				"x, lost connection: so long", "x, left the game", "@a lost connection: so long", "@a left the game"},
+		},
+		{
+			name:     "kick by the name in a selector",
+			files:    map[string]string{"players.txt": "Ana\nAna!\n@a\nb\\y\"q]"},
+			commands: []string{`kick @a[name="Ana!"] bye`, `kick @a[name="ana"] bye`, `kick @a[name="@a"] bye`, `kick @a[name="b\\y\"q]"] see you`},
+			answers: []string{"Kicked Ana!: bye", "Ana! lost connection: bye", "Ana! left the game", "No player was found",
+				"Kicked @a: bye", "@a lost connection: bye", "@a left the game", `Kicked b\y"q]: see you`, `b\y"q] lost connection: see you`, `b\y"q] left the game`},
+			players: "Ana",
+		},
+		{
+			name:     "kick of what is not a name",
+			files:    map[string]string{"players.txt": "Ana!"},
+			commands: []string{"kick Ana! bye", "kick x, bye", `kick @a[name="Ana! bye`, "kick @z bye"},
+			answers:  []string{incorrect, incorrect, incorrect, incorrect},
+			players:  "Ana!",
+		},
+		{
 			name:     "op writes over an ops.json edited while it runs",
 			files:    map[string]string{"ops.json": ana},
 			edited:   map[string]string{"ops.json": "[]"},

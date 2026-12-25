@@ -304,6 +304,7 @@ var en = map[string]string{
 	"players.bad_action":           "%s is not something that can be done with a player",
 	"players.bad_level":            "the level of an administrator goes from 1 to 4",
 	"players.bad_reason":           "a reason is one line of at most %s characters, without control characters",
+	"players.reason_selector":      "a reason cannot have @ followed by a, e, p, r, s or n: Minecraft would put names there",
 	"players.other_has":            "another account with that name has it, which the commands of Minecraft do not reach: stop Minecraft first, and it will be taken out",
 	"players.offline_has":          "their offline account has it, which the commands of Minecraft do not reach now: do it with --offline",
 	"players.other_capitals":       "%s is not in the list, but %s is",
@@ -1631,4 +1632,6 @@ var en = map[string]string{
 	"tui.state.maintenance":       "Changing maintenance",
 	"tui.state.maintenance_in":    "Maintenance in %s s",
 	"cli.maintenance_in":          "Maintenance begins in %s s: the players are being warned",
+	"maintenance.left_closing":    "the server was left half closed, and somebody else may still join. To go on: mcsctl maintenance on; to open it: mcsctl maintenance off",
+	"maintenance.left_opening":    "the server was left half open. To go on: mcsctl maintenance off",
 }

@@ -56,7 +56,7 @@ func (d *daemon) closeServer(user, reason string, running bool, emit func(api.Pr
 // openServer is the end of the maintenance.
 func (d *daemon) openServer(user string, running bool) error {
 	d.settings.edit.Lock()
-	m, err := d.startOpening()
+	m, err := d.startOpening(user)
 	if err == nil && !running {
 		err = d.openFiles(m)
 	}
@@ -83,7 +83,8 @@ func (d *daemon) recordClosed(user string, m *maintenance) {
 }
 
 // startClosing saves what has to come back, or goes on with what is saved, and returns the
-// administrators of now. m is nil if it could not begin. d.settings.edit must be held.
+// administrators of now. m is nil if it could not begin. No user is the service, which goes on
+// for who asked. d.settings.edit must be held.
 func (d *daemon) startClosing(user, reason string) (m *maintenance, admins []roster.Entry, err error) {
 	props, _, err := d.observe()
 	if err != nil {
@@ -96,16 +97,23 @@ func (d *daemon) startClosing(user, reason string) (m *maintenance, admins []ros
 	if admins, err = d.administrators(); err != nil {
 		return nil, nil, err
 	}
-	next := maintenance{User: user, At: d.o.now(), On: nextOf(d.state.Get(), props, whiteList) == "true"}
-	if before != nil {
-		next = *before
-	} else if next.Whitelist, err = d.rawList(roster.WhitelistFile); err != nil {
+	now, err := d.rawList(roster.WhitelistFile)
+	if err != nil {
 		return nil, nil, err
 	}
-	next.Phase, next.Reason = phaseClosing, cmp.Or(reason, next.Reason)
+	in, err := roster.Entries(now)
+	if err != nil {
+		return nil, nil, err
+	}
+	next := maintenance{Whitelist: now, User: user, At: d.o.now(), On: nextOf(d.state.Get(), props, whiteList) == "true"}
+	if before != nil {
+		next = *before
+	}
+	next.Phase, next.By, next.Reason = phaseClosing, cmp.Or(user, next.By), cmp.Or(reason, next.Reason)
 	next.Temporary = slices.Clone(next.Temporary) // those of before may still be in the list
 	for _, a := range admins {
-		if !slices.ContainsFunc(next.Temporary, a.SameAccount) {
+		inTheGame := before != nil && slices.ContainsFunc(in, a.SameAccount) // added there, if not in Temporary
+		if !inTheGame && !slices.ContainsFunc(next.Temporary, a.SameAccount) {
 			next.Temporary = append(next.Temporary, a)
 		}
 	}
@@ -116,7 +124,7 @@ func (d *daemon) startClosing(user, reason string) (m *maintenance, admins []ros
 }
 
 // startOpening is startClosing for the end: it adds to what is saved who was added in the game.
-func (d *daemon) startOpening() (*maintenance, error) {
+func (d *daemon) startOpening(user string) (*maintenance, error) {
 	if _, _, err := d.observe(); err != nil {
 		return nil, err
 	}
@@ -135,7 +143,7 @@ func (d *daemon) startOpening() (*maintenance, error) {
 	if next.Whitelist, err = before.merged(now); err != nil {
 		return nil, err
 	}
-	next.Phase = phaseOpening
+	next.Phase, next.By = phaseOpening, cmp.Or(user, next.By)
 	if err := d.enter(&next, before); err != nil {
 		return nil, err
 	}

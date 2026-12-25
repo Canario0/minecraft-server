@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,10 +124,16 @@ func checkPlayerChanges(changes []api.PlayerChange) error {
 	return nil
 }
 
+// selector is what Minecraft changes for names, wherever it is in a reason.
+var selector = regexp.MustCompile(`@[aeprsn]`)
+
 // checkReason lets through a reason that can be part of a console command.
 func checkReason(reason string) error {
 	if utf8.RuneCountInString(reason) > maxBanReason || strings.ContainsFunc(reason, invisible) {
 		return api.Fail(http.StatusBadRequest, "players.bad_reason", strconv.Itoa(maxBanReason))
+	}
+	if selector.MatchString(reason) {
+		return api.Fail(http.StatusBadRequest, "players.reason_selector")
 	}
 	return nil
 }
@@ -598,7 +605,7 @@ func (d *daemon) kick(user, name, line string) error {
 
 // isOnline reports whether name is playing, once it can be known, for a limited time.
 func (d *daemon) isOnline(name string) (bool, error) {
-	names := d.whoPlays()
+	names, _ := d.whoPlays()
 	switch {
 	case names != nil:
 		return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), nil
@@ -609,25 +616,25 @@ func (d *daemon) isOnline(name string) (bool, error) {
 }
 
 func (d *daemon) onlineNow(name string) (is, known bool) {
-	names := d.namesNow()
+	names, _ := d.namesNow()
 	return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), names != nil
 }
 
-// whoPlays is namesNow, once it can be known, for a limited time.
-func (d *daemon) whoPlays() []string {
+// whoPlays is namesNow, once Minecraft answers, for a limited time.
+func (d *daemon) whoPlays() (names []string, answered bool) {
 	for end := time.Now().Add(d.rosterWait()); ; time.Sleep(10 * d.o.poll) { // each try is in Minecraft's log
-		names := d.namesNow()
-		if names != nil || d.sup.Snapshot().Phase != supervisor.Running || time.Now().After(end) || d.ops.base.Err() != nil {
-			return names
+		names, answered = d.namesNow()
+		if answered || d.sup.Snapshot().Phase != supervisor.Running || time.Now().After(end) || d.ops.base.Err() != nil {
+			return names, answered
 		}
 	}
 }
 
-// namesNow are the names of who is playing, or nil if that is not known.
-func (d *daemon) namesNow() []string {
+// namesNow is list for the Minecraft of now.
+func (d *daemon) namesNow() (names []string, answered bool) {
 	run := runOf(d.sup.Snapshot())
 	if run == (javaRun{}) {
-		return nil
+		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(d.ops.base, cmp.Or(d.o.playersLimit, playersLimit))
 	defer cancel()

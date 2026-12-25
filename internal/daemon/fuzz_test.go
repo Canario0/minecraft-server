@@ -19,7 +19,7 @@ func FuzzListAnswer(f *testing.F) {
 		if !ok && names != nil {
 			t.Errorf("%q is no answer, but gives %q", line, names)
 		}
-		for _, n := range names {
+		for _, n := range shownNames(names) {
 			if n == "" || n != strings.TrimSpace(n) || n != logs.Sanitize(n) {
 				t.Errorf("%q gives %q", line, n)
 			}

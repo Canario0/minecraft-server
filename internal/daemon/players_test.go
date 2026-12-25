@@ -50,7 +50,8 @@ func TestParsePlayerList(t *testing.T) {
 		{"Saved the game", nil, false},
 		{"", nil, false},
 	} {
-		if names, ok := parsePlayerList(tt.line); ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
+		names, ok := parsePlayerList(tt.line)
+		if names = shownNames(names); ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
 			t.Errorf("%q: %q %v", tt.line, names, ok)
 		}
 	}
@@ -395,7 +396,7 @@ func TestListIsNotSentToAnotherJava(t *testing.T) {
 	must(t, r.Restart(t.Context(), api.StopOptions{}))
 	ctx, cancel := context.WithTimeout(t.Context(), playersLimit)
 	defer cancel()
-	if names := r.d.list(ctx, old); names != nil {
+	if names, answered := r.d.list(ctx, old); answered {
 		t.Errorf("%q", names)
 	}
 	g.wantLists(0)

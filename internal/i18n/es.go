@@ -304,6 +304,7 @@ var es = map[string]string{
 	"players.bad_action":           "%s no es algo que se pueda hacer con un jugador",
 	"players.bad_level":            "el nivel de un administrador va de 1 a 4",
 	"players.bad_reason":           "un motivo es una línea de como mucho %s caracteres, sin caracteres de control",
+	"players.reason_selector":      "un motivo no puede tener @ seguida de a, e, p, r, s o n: Minecraft pondría ahí nombres",
 	"players.other_has":            "lo tiene otra cuenta con ese nombre, a la que no llegan los comandos de Minecraft: para Minecraft antes, y se quitará",
 	"players.offline_has":          "lo tiene su cuenta offline, a la que ahora no llegan los comandos de Minecraft: hazlo con --offline",
 	"players.other_capitals":       "%s no está en la lista, pero sí %s",
@@ -1631,4 +1632,6 @@ var es = map[string]string{
 	"tui.state.maintenance":       "Cambiando mantenimiento",
 	"tui.state.maintenance_in":    "Mantenimiento en %s s",
 	"cli.maintenance_in":          "El mantenimiento empieza en %s s: se está avisando a los jugadores",
+	"maintenance.left_closing":    "el servidor se quedó a medio cerrar, y puede que aún entren otros. Para seguir: mcsctl maintenance on; para abrirlo: mcsctl maintenance off",
+	"maintenance.left_opening":    "el servidor se quedó a medio abrir. Para seguir: mcsctl maintenance off",
 }

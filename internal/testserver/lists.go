@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,15 +100,59 @@ func (l *lists) command(cmd, rest string) {
 	case "pardon":
 		l.withProfile(rest, l.pardon)
 	case "kick":
-		reason = cmp.Or(reason, "Kicked by an operator")
-		kicked := matching(readPlayers(), name)
-		if kicked == "" {
-			answer("No player was found")
+		kick(rest)
+	}
+}
+
+// plainName is what the argument of kick takes without a selector.
+var plainName = regexp.MustCompile(`^[0-9A-Za-z_.+-]+$`)
+
+// kick is for a name, @a, or @a[name="NAME"], where " and \ have a \ before, with a reason.
+func kick(rest string) {
+	target, reason, _ := strings.Cut(rest, " ")
+	is := func(player string) bool { return strings.EqualFold(player, target) }
+	if quoted, ok := strings.CutPrefix(rest, `@a[name="`); ok {
+		var name string
+		if name, reason, ok = unquote(quoted); !ok {
+			answer("Incorrect argument for command")
 			return
 		}
-		answer("Kicked " + kicked + ": " + reason)
-		disconnect(reason, func(player string) bool { return player == kicked })
+		is = func(player string) bool { return player == name }
+	} else if target == "@a" {
+		is = func(string) bool { return true }
+	} else if !plainName.MatchString(target) {
+		answer("Incorrect argument for command")
+		return
 	}
+	reason = cmp.Or(reason, "Kicked by an operator")
+	kicked := slices.DeleteFunc(readPlayers(), func(player string) bool { return !is(player) })
+	if len(kicked) == 0 {
+		answer("No player was found")
+		return
+	}
+	answer("Kicked " + strings.Join(kicked, ", ") + ": " + reason)
+	disconnect(reason, is)
+}
+
+// unquote reads the rest of a selector, from inside its quotes, and the reason after it.
+func unquote(s string) (name, reason string, ok bool) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '\\' && i+1 < len(s) && (s[i+1] == '\\' || s[i+1] == '"'):
+			i++
+			b.WriteByte(s[i])
+		case s[i] == '\\':
+			return "", "", false
+		case s[i] == '"':
+			after, closed := strings.CutPrefix(s[i+1:], "]")
+			reason, spaced := strings.CutPrefix(after, " ")
+			return b.String(), reason, closed && (spaced || after == "")
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return "", "", false
 }
 
 func (l *lists) whitelistCommand(sub, name string) {

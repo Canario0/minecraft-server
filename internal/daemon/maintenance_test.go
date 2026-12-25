@@ -49,8 +49,12 @@ func (c maintained) boot(t *testing.T) (*machine, *running) {
 	return m, r
 }
 
-func (r *running) maintenance(req api.MaintenanceRequest) (ps []api.Progress, err error) {
-	err = r.d.SetMaintenance(r.t.Context(), "ana", req, func(p api.Progress) { ps = append(ps, p) })
+func (r *running) maintenance(req api.MaintenanceRequest) ([]api.Progress, error) {
+	return r.maintenanceBy("ana", req)
+}
+
+func (r *running) maintenanceBy(user string, req api.MaintenanceRequest) (ps []api.Progress, err error) {
+	err = r.d.SetMaintenance(r.t.Context(), user, req, func(p api.Progress) { ps = append(ps, p) })
 	return ps, err
 }
 
@@ -236,26 +240,6 @@ func TestMaintenanceWarns(t *testing.T) {
 	wantCode(t, err, 400, api.First(err).Key)
 }
 
-func TestWhoComesBackIsKickedAgain(t *testing.T) {
-	t.Parallel()
-	back := 0
-	m, r := maintained{playing: []string{"Ana", "Eva"}, prepare: func(m *machine) {
-		m.o.cut = func(step string) bool {
-			if step == "maintenance:kicked:Eva" && back < 1 || step == "maintenance:on" {
-				back++
-				m.game.have("Ana", "Eva")
-			}
-			return false
-		}
-	}}.boot(t)
-	r.close()
-	m.wantClosed()
-	m.wantInside("Ana")
-	if back != 2 {
-		t.Errorf("back %d times", back)
-	}
-}
-
 func TestWhoIsAnAdministrator(t *testing.T) {
 	t.Parallel()
 	m, r := maintained{playing: []string{"New_Ana", "Luis", ".Bed"}, prepare: func(m *machine) {
@@ -268,17 +252,6 @@ func TestWhoIsAnAdministrator(t *testing.T) {
 	if list := m.list(roster.WhitelistFile); !strings.Contains(list, ".Bed") {
 		t.Errorf("an administrator with an odd name is left out: %s", list)
 	}
-}
-
-func TestNobodyKnownStillCloses(t *testing.T) {
-	t.Parallel()
-	m, r := maintained{playing: []string{"Ana, the Great"}, prepare: func(m *machine) { m.o.rosterWait = 100 * time.Millisecond }}.boot(t)
-	ps, err := r.maintenance(api.MaintenanceRequest{On: true})
-	must(t, err)
-	if len(ps) != 2 || ps[0].Warning.Key != "maintenance.players_unknown" {
-		t.Errorf("said %+v", ps)
-	}
-	m.wantClosed()
 }
 
 func TestNoAdministratorsHasToBeAgreed(t *testing.T) {
@@ -373,87 +346,6 @@ func TestUnreadableListsStopMaintenance(t *testing.T) {
 	}
 }
 
-func TestOpenedFromTheGameStaysOpen(t *testing.T) {
-	t.Parallel()
-	m, r := maintained{playing: []string{"Ana"}}.boot(t)
-	r.close()
-	_, err := r.Command(t.Context(), "whitelist off")
-	must(t, err)
-	opened := func() bool { s := r.status().Maintenance; return s != nil && s.Open }
-	eventually(t, "it is seen open", opened)
-	must(t, r.Restart(t.Context(), api.StopOptions{}))
-	r.shutdown()
-	r = m.boot()
-	r.until("running")
-	r.free()
-	if m.wantWhitelist(false); !opened() {
-		t.Error("it is not said")
-	}
-	m.game.have("Ana", "Eva")
-	r.close()
-	m.wantClosed()
-	m.wantInside("Ana")
-	if s := r.status().Maintenance; s.Open || s.Reason != "new disk" {
-		t.Errorf("status %+v", s)
-	}
-	_, err = r.Command(t.Context(), "whitelist off")
-	must(t, err)
-	eventually(t, "it is open again", opened)
-	_, err = r.maintenance(api.MaintenanceRequest{On: true})
-	must(t, err)
-	if s := r.status().Maintenance; s.Open || s.Reason != "new disk" {
-		t.Errorf("the reason is lost: %+v", s)
-	}
-	r.open()
-	m.wantOpen(false)
-	m.maintenanceEvents()
-}
-
-func TestAddedInTheGameIsKept(t *testing.T) {
-	t.Parallel()
-	m, r := maintained{on: true, enforced: true, playing: []string{"Ana"}}.boot(t)
-	r.close()
-	for _, line := range []string{"whitelist add Zoe", "whitelist off"} {
-		_, err := r.Command(t.Context(), line)
-		must(t, err)
-	}
-	eventually(t, "it is open", func() bool { return r.status().Maintenance.Open })
-	m.game.have("Ana", "Zoe", "Max")
-	r.close() // again: she can stay
-	m.wantInside("Ana", "Zoe")
-	m.wantListed("Ana", "Luis", "Zoe")
-	m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+`,{"uuid":"7","name":"Pep","level":2}]`) // /op Pep
-	must(t, r.Restart(t.Context(), api.StopOptions{}))
-	m.wantListed("Ana", "Luis", "Pep", "Zoe")
-	r.open()
-	m.wantOpen(true, "Zoe")
-}
-
-func TestEmptyWhitelistComesBackEmpty(t *testing.T) {
-	t.Parallel()
-	for name, prepare := range map[string]func(*machine){
-		"empty":   func(m *machine) { m.writeList(roster.WhitelistFile, "[]") },
-		"no file": func(m *machine) { must(m.t, os.Remove(filepath.Join(m.p.ServerDir, roster.WhitelistFile))) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			m, r := maintained{on: true, playing: []string{"Ana"}, prepare: prepare}.boot(t)
-			r.close()
-			m.wantWhitelist(true)
-			m.wantListed("Ana", "Luis")
-			r.open()
-			if got := m.list(roster.WhitelistFile); got != "[]" {
-				t.Errorf("whitelist %s", got)
-			}
-			// What Minecraft holds is what it writes.
-			_, err := r.Command(t.Context(), "whitelist add Zoe")
-			must(t, err)
-			eventually(t, "Zoe", func() bool { return strings.Contains(m.list(roster.WhitelistFile), "Zoe") })
-			m.wantListed("Zoe")
-		})
-	}
-}
-
 func TestMaintenanceDropsThePendingWhitelist(t *testing.T) {
 	t.Parallel()
 	m, r := maintained{on: true, playing: []string{"Ana"}}.boot(t)
@@ -475,8 +367,10 @@ func TestMaintenanceReasonIsChecked(t *testing.T) {
 		_, err := r.maintenance(api.MaintenanceRequest{On: true, Reason: reason})
 		wantCode(t, err, 400, "players.bad_reason")
 	}
+	_, err := r.maintenance(api.MaintenanceRequest{On: true, Reason: "ask me@example.com"})
+	wantCode(t, err, 400, "players.reason_selector")
 	m.wantOpen(false)
 	m.wantInside("Ana", "Eva")
-	_, err := r.maintenance(api.MaintenanceRequest{On: true, Reason: strings.Repeat("ñ", api.MaxReason)})
+	_, err = r.maintenance(api.MaintenanceRequest{On: true, Reason: strings.Repeat("ñ", api.MaxReason)})
 	must(t, err)
 }

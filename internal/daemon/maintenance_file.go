@@ -25,7 +25,8 @@ type maintenance struct {
 	Whitelist json.RawMessage `json:"whitelist"` // whole, with the fields that mcsctl does not know
 	On        bool            `json:"on"`        // whether the whitelist was on
 	Temporary []roster.Entry  `json:"temporary"` // whom mcsctl has put in whitelist.json
-	User      string          `json:"user"`
+	User      string          `json:"user"`      // who closed it
+	By        string          `json:"by"`        // who asked for the phase, or the last one that began
 	Reason    string          `json:"reason,omitempty"`
 	At        time.Time       `json:"at"`
 }

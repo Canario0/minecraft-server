@@ -213,8 +213,8 @@ func (d *daemon) whitelistOn() (bool, error) {
 	return value == "true", err
 }
 
-// maintenanceNow is what the status says, and a warning if it cannot be known. op is the
-// operation in progress, or nil.
+// maintenanceNow is what the status says, and a warning if it cannot be known or was left half
+// way. op is the operation in progress, or nil.
 func (d *daemon) maintenanceNow(op *api.Operation) (*api.Maintenance, []i18n.Message) {
 	m, err := d.maintenance()
 	if err != nil {
@@ -224,6 +224,15 @@ func (d *daemon) maintenanceNow(op *api.Operation) (*api.Maintenance, []i18n.Mes
 		return nil, nil
 	}
 	listed, err := d.whitelistOn()
-	changing := m.Phase != phaseClosed && op != nil && op.Name == opMaintenance
-	return &api.Maintenance{Since: m.At, User: m.User, Reason: m.Reason, Open: err == nil && !listed && !changing}, nil
+	ours := func(op *api.Operation) bool { return op != nil && op.Name == opMaintenance }
+	changing := m.Phase != phaseClosed && (ours(op) || ours(d.ops.show())) // it may have just begun
+	var left []i18n.Message
+	switch {
+	case changing:
+	case m.Phase == phaseClosing:
+		left = []i18n.Message{{Key: "maintenance.left_closing"}}
+	case m.Phase == phaseOpening:
+		left = []i18n.Message{{Key: "maintenance.left_opening"}}
+	}
+	return &api.Maintenance{Since: m.At, User: m.User, Reason: m.Reason, Open: err == nil && !listed && !changing}, left
 }

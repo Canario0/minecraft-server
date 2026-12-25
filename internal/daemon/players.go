@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -124,17 +125,18 @@ func (d *daemon) find(q *question) {
 	if res.Online == 0 {
 		return
 	}
-	q.answer.Names = d.list(ctx, q.of)
+	names, _ := d.list(ctx, q.of)
+	q.answer.Names = shownNames(names)
 	if q.answer.Names != nil { // it is newer
 		q.answer.Online = len(q.answer.Names)
 	}
 }
 
-// list returns the names of the players, or nil if Minecraft does not answer in time
-// or they cannot be told apart.
-func (d *daemon) list(ctx context.Context, of javaRun) []string {
+// list returns the names of the players as Minecraft writes them, or nil if they cannot be
+// told apart, and whether it has answered in time.
+func (d *daemon) list(ctx context.Context, of javaRun) (names []string, answered bool) {
 	if d.owesList(of) {
-		return nil // its answer would pass for the one to another list
+		return nil, false // its answer would pass for the one to another list
 	}
 	handing := func() error {
 		if d.handing.Load() {
@@ -143,11 +145,11 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 		return nil
 	}
 	if trylock.Wait(ctx, d.console.TryLock, handing) != nil {
-		return nil
+		return nil, false
 	}
 	defer d.console.Unlock()
 	if runOf(d.sup.Snapshot()) != of { // the wait was long
-		return nil
+		return nil, false
 	}
 	lines, leave := d.sup.Subscribe()
 	unsent := make(chan struct{}) // closed if Minecraft will never read it
@@ -162,18 +164,18 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 		case line := <-lines:
 			if names, ok := listAnswer(line); ok {
 				leave()
-				return names
+				return names, true
 			}
 		case <-unsent:
 			leave()
-			return nil
+			return nil, false
 		case <-ctx.Done():
 			d.setLate(of)
 			go func() {
 				defer leave()
 				d.discardLate(of, lines, unsent)
 			}()
-			return nil
+			return nil, false
 		}
 	}
 }
@@ -241,7 +243,7 @@ func isListAnswer(line string) bool {
 
 // parsePlayerList reads the answer to list, without the prefix of the log. ok is
 // whether it is one. If the names cannot be told apart, because one has a comma,
-// they are nil. The names are ready to be shown.
+// they are nil. The names are as they came: see shownNames.
 func parsePlayerList(line string) (names []string, ok bool) {
 	m := listLine.FindStringSubmatch(line)
 	if m == nil || withUUID.MatchString(m[2]) {
@@ -254,10 +256,16 @@ func parsePlayerList(line string) (names []string, ok bool) {
 	if strconv.Itoa(len(names)) != m[1] {
 		return nil, true
 	}
-	for i, name := range names {
-		if names[i] = strings.TrimSpace(logs.Sanitize(name)); names[i] == "" {
-			return nil, true
+	return names, true
+}
+
+// shownNames makes names ready to be shown. They are nil if nothing is left of one.
+func shownNames(names []string) []string {
+	shown := slices.Clone(names)
+	for i, name := range shown {
+		if shown[i] = strings.TrimSpace(logs.Sanitize(name)); shown[i] == "" {
+			return nil
 		}
 	}
-	return names, true
+	return shown
 }

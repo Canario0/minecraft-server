@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +85,115 @@ func TestMaintenanceWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// What was left half way is said, also if the whitelist is on, as Minecraft may hold another list.
+func TestMaintenanceLeftHalfWayIsSaid(t *testing.T) {
+	t.Parallel()
+	left := func(t *testing.T, r *running, key string) {
+		t.Helper()
+		st := r.status()
+		if st.Maintenance == nil || st.Maintenance.Open || !slices.Contains(warningKeys(st), key) {
+			t.Errorf("status %+v, warnings %q", st.Maintenance, warningKeys(st))
+		}
+	}
+	keys := []string{"maintenance.left_closing", "maintenance.left_opening"}
+	t.Run("no answer", func(t *testing.T) {
+		t.Parallel()
+		_, r := maintained{on: true, playing: []string{"Ana"}, prepare: func(m *machine) {
+			m.o.rosterWait, m.o.maxReply = 200*time.Millisecond, 100*time.Millisecond
+			m.fake("silent-admin", "0s")
+		}}.boot(t)
+		for i, key := range keys {
+			if _, err := r.maintenance(api.MaintenanceRequest{On: i == 0}); err == nil {
+				t.Fatal("it ended")
+			}
+			left(t, r, key)
+		}
+	})
+	t.Run("a broken file", func(t *testing.T) {
+		t.Parallel()
+		m, r := maintained{stopped: true, prepare: func(m *machine) {
+			m.o.cut = func(step string) bool { return step == "maintenance:settled" }
+		}}.boot(t)
+		if _, err := r.maintenance(api.MaintenanceRequest{On: true}); err == nil {
+			t.Fatal("not cut")
+		}
+		r.shutdown()
+		m.o.cut = nil
+		m.writeList(roster.OpsFile, "[{")
+		r = m.boot()
+		left(t, r, keys[0])
+		m.writeList(roster.OpsFile, twoOps)
+		r.close()
+		m.wantClosed()
+		if got := warningKeys(r.status()); slices.Contains(got, keys[0]) {
+			t.Errorf("it ended: %q", got)
+		}
+	})
+	t.Run("in progress", func(t *testing.T) {
+		t.Parallel()
+		var r *running
+		_, r = maintained{playing: []string{"Ana"}, prepare: func(m *machine) {
+			m.o.cut = func(step string) bool {
+				if step == "maintenance:listed" {
+					if got := warningKeys(r.status()); slices.Contains(got, keys[0]) || slices.Contains(got, keys[1]) {
+						t.Errorf("at %s: %q", step, got)
+					}
+				}
+				return false
+			}
+		}}.boot(t)
+		r.close()
+		r.open()
+	})
+}
+
+// Once the whitelist is on, a later /whitelist off is of a person, however the closing ended.
+func TestOpenedAfterAClosingThatFailedStaysOpen(t *testing.T) {
+	t.Parallel()
+	m, r := maintained{playing: []string{"Ana", "Eva"}, prepare: func(m *machine) {
+		m.o.cut = func(step string) bool {
+			if step == "maintenance:on" {
+				m.writeList(roster.OpsFile, "[{")
+			}
+			return false
+		}
+	}}.boot(t)
+	ps, err := r.maintenance(api.MaintenanceRequest{On: true})
+	if err != nil || len(ps) != 2 || ps[0].Warning.Key != "maintenance.players_unknown" {
+		t.Errorf("said %+v, %v", ps, err)
+	}
+	m.writeList(roster.OpsFile, twoOps)
+	_, err = r.Command(t.Context(), "whitelist off")
+	must(t, err)
+	must(t, r.Restart(t.Context(), api.StopOptions{}))
+	m.wantWhitelist(false)
+	if s := r.status().Maintenance; s == nil || !s.Open {
+		t.Errorf("status %+v", s)
+	}
+}
+
+// Another line of the server, while it is busy, is not the answer to the reload.
+func TestOpeningWaitsForTheReload(t *testing.T) {
+	t.Parallel()
+	var r *running
+	m, r := maintained{playing: []string{"Ana"}, prepare: func(m *machine) {
+		m.o.quiet = 50 * time.Millisecond
+		m.o.cut = func(step string) bool {
+			switch log := m.logsOfMinecraft(); {
+			case step == "maintenance:off":
+				must(t, r.d.sup.Send("slow 100ms Something else"))
+				must(t, r.d.sup.Send("slow 1s And another thing"))
+			case step == "maintenance:held" && strings.Count(log, "Reloaded the whitelist") != 2:
+				t.Errorf("the copy is forgotten before the reload:\n%s", log)
+			}
+			return false
+		}
+	}}.boot(t)
+	r.close()
+	r.open()
+	m.wantOpen(false)
+}
+
 // Half of the folder is of a backup, so nothing in it is true.
 func TestMaintenanceWaitsForARestore(t *testing.T) {
 	t.Parallel()
@@ -128,23 +238,24 @@ func TestMaintenanceCutAnywhere(t *testing.T) {
 			steps := map[bool]string{true: c.close, false: c.open}[closing]
 			name := fmt.Sprintf("on %v, %s, closing %v", c.on, phase, closing)
 			// asks begins what is cut, after what goes before it.
-			asks := func(t *testing.T, cut func(step string) bool) (*machine, *running, error) {
+			asks := func(t *testing.T, at **machine, cut func(step string) bool) (*machine, *running, error) {
 				m, r := c.maintained.boot(t)
+				*at = m
 				if !closing {
-					r.close()
+					r.close() // by ana
 				}
 				m.o.cut = cut
 				r.shutdown()
 				r = m.boot()
 				r.until(phase)
 				r.free()
-				_, err := r.maintenance(api.MaintenanceRequest{On: closing, Reason: "new disk"})
+				_, err := r.maintenanceBy("luis", api.MaintenanceRequest{On: closing, Reason: "new disk"})
 				return m, r, err
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				var all []string
-				_, _, err := asks(t, func(step string) bool {
+				_, _, err := asks(t, new(*machine), func(step string) bool {
 					if step, ok := strings.CutPrefix(step, "maintenance:"); ok {
 						all = append(all, step)
 					}
@@ -158,12 +269,33 @@ func TestMaintenanceCutAnywhere(t *testing.T) {
 			for _, step := range strings.Fields(steps) {
 				t.Run(name+", "+step, func(t *testing.T) {
 					t.Parallel()
-					m, r, err := asks(t, func(s string) bool { return s == "maintenance:"+step })
-					if err == nil {
-						t.Fatal("not cut")
+					var m *machine
+					var left string // the files where it was cut
+					cuts := 0
+					cut := func(s string) bool {
+						if s != "maintenance:"+step {
+							return false
+						}
+						cuts++
+						left = m.maintenanceFiles()
+						return true
+					}
+					m, r, err := asks(t, &m, cut)
+					if err == nil || cuts != 1 {
+						t.Fatalf("cut %d times: %v", cuts, err)
+					}
+					if now := m.maintenanceFiles(); now != left {
+						t.Errorf("it went on after the cut:\n%s\nit was\n%s", now, left)
 					}
 					r.shutdown()
 					m.boot().shutdown()
+					// The way with files has not the other steps, and the last one leaves nothing to end.
+					if again := slices.Contains([]string{"saved", "settled", "listed", "on", "off", "held"}, step); again != (cuts > 1) {
+						t.Errorf("cut %d times, want another while it ends: %v", cuts, again)
+					}
+					if now := m.maintenanceFiles(); c.stopped && now != left {
+						t.Errorf("it went on after the second cut:\n%s\nit was\n%s", now, left)
+					}
 					m.o.cut = nil
 					r = m.boot()
 					r.until(phase)
@@ -175,11 +307,29 @@ func TestMaintenanceCutAnywhere(t *testing.T) {
 					if s := r.status(); closing != (s.Maintenance != nil) || closing && s.Maintenance.Open {
 						t.Errorf("status %+v", s.Maintenance)
 					}
-					m.maintenanceEvents()
+					var want []string
+					if !closing {
+						want = append(want, "ana on: new disk")
+					}
+					if step != "closed" && step != "forgotten" { // it ended, and there was no time to note it
+						want = append(want, map[bool]string{true: "luis on: new disk", false: "luis off"}[closing])
+					}
+					if got := m.maintenanceEvents(); !slices.Equal(got, want) {
+						t.Errorf("history %q, want %q", got, want)
+					}
 				})
 			}
 		}
 	}
+}
+
+// maintenanceFiles is what a change of maintenance mode writes.
+func (m *machine) maintenanceFiles() string {
+	saved, err := os.ReadFile(m.maintenancePath())
+	if err != nil {
+		saved = nil
+	}
+	return m.list(roster.WhitelistFile) + "\n" + m.properties() + "\n" + string(saved)
 }
 
 // Somebody uses /whitelist add before Minecraft has read the new list, and it writes the one that

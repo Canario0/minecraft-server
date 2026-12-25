@@ -56,20 +56,23 @@ func (d *daemon) finishClosing() error {
 	if err == nil {
 		err = d.closeFiles(m, admins)
 	}
+	if errors.Is(err, errCut) {
+		return err
+	}
 	if err != nil {
 		return errors.Join(err, d.turnInFile(true)) // at least that, for who is not in any list
 	}
-	d.recordClosed(m.User, m)
+	d.recordClosed(m.By, m)
 	return nil
 }
 
 func (d *daemon) finishOpening() error {
-	m, err := d.startOpening()
+	m, err := d.startOpening("")
 	if err == nil {
 		err = d.openFiles(m)
 	}
 	if err == nil {
-		d.record(m.User, opMaintenance, "off")
+		d.record(m.By, opMaintenance, "off")
 	}
 	return err
 }
