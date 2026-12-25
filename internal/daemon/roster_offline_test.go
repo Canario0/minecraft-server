@@ -227,3 +227,33 @@ func TestOfflineAndThenRemovalOfMojangs(t *testing.T) {
 		}
 	})
 }
+
+// If the offline account does not take that place, because it had one, that of Mojang is still
+// there, and its removal counts.
+func TestRemovalOfMojangsWithBothInTheList(t *testing.T) {
+	bothWays(t, func(t *testing.T, stopped bool) {
+		both := `[{"uuid":"` + mojangsNotch + `","name":"Notch"},{"uuid":"` + roster.OfflineUUID("Notch") + `","name":"Notch"}]`
+		_, r := withLists(t, stopped, map[string]string{
+			roster.WhitelistFile: both,
+			roster.KnownFile:     cached(mojangsNotch, "Notch", future),
+			"server.properties":  "online-mode=false\nwhite-list=true\n",
+		})
+		remove := api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove}
+		for _, first := range []string{api.WhitelistAdd, api.Op} {
+			if plan := r.playersPlan(offlineTo("Notch", first), remove); !slices.Contains(plan.Changes, remove) {
+				t.Errorf("%s: the removal is lost: %+v", first, plan)
+			}
+		}
+	})
+}
+
+// Who has joined is made an administrator with /op, which leaves the other one where it is.
+func TestDeopAfterOpOfWhoHasJoined(t *testing.T) {
+	t.Parallel()
+	m, r := offlineServerWith(t, false, roster.OfflineUUID("Notch"))
+	m.writeList(roster.OpsFile, `[{"uuid":"`+mojangsNotch+`","name":"Notch","level":4}]`)
+	deop := api.PlayerChange{Name: "Notch", Action: api.Deop}
+	if plan := r.playersPlan(offlineTo("Notch", api.Op), deop); !slices.Contains(plan.Changes, deop) {
+		t.Errorf("the removal is lost: %+v", plan)
+	}
+}

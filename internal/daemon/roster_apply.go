@@ -194,10 +194,12 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 			}
 			continue
 		}
+		byCommand := false
 		switch {
 		case c.Offline:
 			level := c.Action == api.Op && (was.op || c.Level != 0 && c.Level != list.OpLevel)
-			job.offline = job.offline || running && listOf(c.Action) != roster.WhitelistFile && (level || !l.joined(c.Name))
+			byCommand = running && listOf(c.Action) != roster.WhitelistFile && !level && l.joined(c.Name)
+			job.offline = job.offline || running && listOf(c.Action) != roster.WhitelistFile && !byCommand
 		case c.Action == api.Deop:
 			if _, waits := job.levels[c.Name]; waits {
 				delete(job.levels, c.Name)
@@ -214,14 +216,17 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		if running && !c.Offline && has(was, c.Action) && l.othersKeep(c.Name, c.Action) {
 			plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.other_stays", Args: []string{c.Name}})
 		}
-		plan.Changes = append(plan.Changes, c)
-		job.follow(p, c)
-		if c.Offline && c.Action != api.Ban { // a ban leaves the other one
-			replaced[[2]string{listOf(c.Action), c.Name}] = gives(c.Action)
-			if c.Action == api.Op && job.lists {
-				replaced[[2]string{roster.WhitelistFile, c.Name}] = true
+		if c.Action == api.WhitelistAdd || c.Action == api.Op { // a ban leaves the other one
+			inPlace := c.Offline && !byCommand
+			if c.Action == api.Op {
+				replaced[[2]string{roster.OpsFile, c.Name}] = inPlace
+			}
+			if !p.Listed && (c.Action == api.WhitelistAdd || job.lists) || !c.Offline {
+				replaced[[2]string{roster.WhitelistFile, c.Name}] = inPlace
 			}
 		}
+		plan.Changes = append(plan.Changes, c)
+		job.follow(p, c)
 	}
 	plan.Restart = len(job.levels) > 0 || job.offline
 	if aboutList && !job.lists && l.failed[propertiesFile] == nil {
