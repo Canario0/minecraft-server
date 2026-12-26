@@ -260,6 +260,7 @@ func TestMenuOnlyOffersWhatMakesSense(t *testing.T) {
 		if got := r.buttons(); !slices.Equal(got, []string{"Close"}) {
 			t.Errorf("for a name that is not valid: %q", got)
 		}
+		r.shows("mcsctl only changes names")
 	}
 }
 

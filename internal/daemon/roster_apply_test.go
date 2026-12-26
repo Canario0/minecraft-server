@@ -213,7 +213,7 @@ func TestApplyPlayersLive(t *testing.T) {
 		t.Errorf("already so: %q, %v", did(ps), err)
 	}
 	_, err = r.changePlayers(api.PlayerChange{Name: "Eva", Action: api.Kick})
-	if why := wantFailed(t, err, "Eva"); why[0].Key != "players.not_seen" || !strings.Contains(why[0].Args[0], "No player was found") {
+	if why := wantFailed(t, err, "Eva"); why[0].Key != "players.not_playing" || len(r.commanded()) != len(want) {
 		t.Errorf("who does not play: %+v", why)
 	}
 }

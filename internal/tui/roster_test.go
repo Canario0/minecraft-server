@@ -641,6 +641,8 @@ func TestMarkAsOffline(t *testing.T) {
 	r.menuOf("notch")
 	r.shows("If they play without one")
 	r.press("Mark as offline")
+	r.press("Mark")
+	r.shows("A player name has 3 to 16 letters")
 	r.types("Other")
 	r.press("Mark")
 	r.shows("Only the capitals of notch can change")

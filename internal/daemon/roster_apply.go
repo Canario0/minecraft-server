@@ -586,12 +586,12 @@ func (d *daemon) kick(user, name, line string) error {
 	if err != nil {
 		return err
 	}
+	if !was {
+		return api.Fail(http.StatusConflict, "players.not_playing")
+	}
 	answer, err := d.say(user, line)
 	if err != nil {
 		return err
-	}
-	if !was {
-		return notSeen(answer)
 	}
 	return d.await(answer, func() (bool, error) {
 		is, known := d.onlineNow(name)

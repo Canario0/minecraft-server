@@ -145,6 +145,10 @@ func given(action string) bool {
 }
 
 func (offlineDialog) turn(m *model, p api.Player, name string) tea.Cmd {
+	if !instance.ValidPlayerName(name) {
+		m.popup.refused = sentence(m.p.T("tui.players.bad_name")) + "."
+		return nil
+	}
 	if !strings.EqualFold(name, p.Name) {
 		m.popup.refused = m.p.T("tui.players.offline_other", plain(p.Name))
 		return nil
