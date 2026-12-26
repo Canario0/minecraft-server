@@ -1214,7 +1214,7 @@ func TestOnboardingBackupsStep(t *testing.T) {
 		r.keys("left", "left", "left") // not below 1
 		r.shows("‹ 1 ›")
 		r.keys("up", "right", "right", "right", "right") // 2 d, then never
-		r.shows("‹ Never ›", "Temporary kept", "‹ 1 ›") // those of before a change count too
+		r.shows("‹ Never ›", "Temporary kept", "‹ 1 ›")  // those of before a change count too
 		r.fits(w, h)
 		r.keys("enter")
 		r.stepOf(7, 7)
