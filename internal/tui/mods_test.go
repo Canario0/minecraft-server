@@ -287,7 +287,7 @@ func TestModsApply(t *testing.T) {
 	r.keys("tab")
 	r.focused("Apply and restart…")
 	r.keys("enter")
-	r.opened("Apply the changes to mods", "disabled: Lithium", "The blocks and items of Lithium go from the world", "Make a backup first", "3 players will be disconnected")
+	r.opened("Apply changes to mods", "disabled: Lithium", "The blocks and items of Lithium go from the world", "Make a backup first", "3 players will be disconnected")
 	if !strings.Contains(r.plain(), "[ Cancel ]") {
 		t.Fatalf("the focus is not on Cancel\n%s", r.plain())
 	}
@@ -315,6 +315,16 @@ func TestModsApply(t *testing.T) {
 	r.focused("Apply and start…")
 }
 
+func TestModsApplyInLittleRoom(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "es"} {
+		r := inMods(t, modsService(), lang, 30, 20)
+		r.keys("space", "tab", "enter")
+		r.opened(r.m.p.T("tui.mods.apply_title"), "Lithium")
+		r.fits(30, 20)
+	}
+}
+
 // What makes the plan another one by the time it is applied is shown, and asked again.
 func TestModsApplyPlanChanged(t *testing.T) {
 	t.Parallel()
@@ -322,7 +332,7 @@ func TestModsApplyPlanChanged(t *testing.T) {
 	s.fails["mods apply"] = api.ErrPlanChanged
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("space", "tab", "enter")
-	r.opened("Apply the changes to mods")
+	r.opened("Apply changes to mods")
 	r.press("Apply")
 	r.opened("What it would do is no longer what was", "disabled: Lithium")
 }
@@ -344,7 +354,7 @@ func TestModsApplyStartFailed(t *testing.T) {
 			r.keys("space")
 			r.shows("1 change not applied")
 			r.keys("tab", "enter")
-			r.opened("Apply the changes to mods")
+			r.opened("Apply changes to mods")
 			r.press("Apply")
 			if keys[0] == "mods.lost" || keys[0] == "mods.put_back" {
 				r.opened("The mods did not change")
@@ -420,7 +430,7 @@ func TestModsPlanRefused(t *testing.T) {
 	}
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("space", "tab", "enter")
-	r.opened("Apply the changes to mods", "Cannot be done: disable Lithium", "a mod that needs one of those disabled may stay enabled")
+	r.opened("Apply changes to mods", "Cannot be done: disable Lithium", "a mod that needs one of those disabled may stay enabled")
 	if got := r.buttons(); !slices.Equal(got, []string{"Cancel"}) {
 		t.Errorf("buttons %q", got)
 	}
@@ -586,7 +596,7 @@ func TestModsMouse(t *testing.T) {
 	r.opened("essential-commands.jar.disabled")
 	r.keys("esc")
 	r.click("Apply and restart…")
-	r.opened("Apply the changes to mods")
+	r.opened("Apply changes to mods")
 }
 
 // The rows of the buttons are those of all that can be there, so a mark never moves the
@@ -686,7 +696,7 @@ func TestModsNoRoom(t *testing.T) {
 	}
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("space", "tab", "enter")
-	r.opened("Apply the changes to mods", "Delete old backups in the Backups tab to make room")
+	r.opened("Apply changes to mods", "Delete old backups in the Backups tab to make room")
 	if got := r.buttons(); !slices.Equal(got, []string{"Cancel"}) {
 		t.Errorf("buttons %q", got)
 	}
@@ -750,7 +760,7 @@ func TestModsUpdateCombinesWithToggle(t *testing.T) {
 	r.shows("2 changes not applied")
 	r.fits(80, 24)
 	r.keys("tab", "enter")
-	r.opened("Apply the changes to mods")
+	r.opened("Apply changes to mods")
 	r.press("Apply")
 	r.until("the request", func() bool { return len(s.seenMods().applied) == 1 })
 	want := []state.ModChange{{Action: "disable", File: "easyauth-3.4.1.jar", SHA512: "bb22", Name: "EasyAuth"},
@@ -883,7 +893,7 @@ func TestModsNoBoxWithoutRestart(t *testing.T) {
 	s := modsService()
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("space", "tab", "enter")
-	r.opened("Apply the changes to mods")
+	r.opened("Apply changes to mods")
 	if sh := r.m.popup.dialog.sheet(r.m); r.says("Make a backup first") || sh.box() != nil {
 		t.Errorf("there is a box\n%s", r.text())
 	}
@@ -903,7 +913,7 @@ func TestModsFitsWithoutBackup(t *testing.T) {
 	})
 	r := inMods(t, s, "en", 80, 24)
 	r.keys("space", "tab", "enter")
-	r.opened("Apply the changes to mods", r.m.p.T("tui.mods.fits_without_backup"))
+	r.opened("Apply changes to mods", r.m.p.T("tui.mods.fits_without_backup"))
 	r.keys("shift+tab", "space")
 	r.hides(r.m.p.T("tui.mods.fits_without_backup"))
 	r.shows("No backup: if something goes wrong")
@@ -1031,7 +1041,7 @@ func TestModsFilterKeepsMarks(t *testing.T) {
 	r.keys("space")
 	r.shows("2 changes not applied: disable Lithium · disable Sodium Extra")
 	r.keys("tab", "enter")
-	r.opened("Apply the changes to mods")
+	r.opened("Apply changes to mods")
 	r.press("Apply")
 	r.until("the request", func() bool { return len(s.seenMods().applied) == 1 })
 	want := []state.ModChange{{Action: "disable", File: "lithium-0.21.2.jar", SHA512: "aa11", Name: "Lithium"},

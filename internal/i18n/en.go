@@ -1390,7 +1390,7 @@ var en = map[string]string{
 	"tui.mods.unapplied.many":    "%s changes to mods are not applied, and only this panel has them:",
 	"tui.mods.unapplied_title":   "Leave without applying?",
 	"tui.mods.leave":             "Leave without them",
-	"tui.mods.apply_title":       "Apply the changes to mods",
+	"tui.mods.apply_title":       "Apply changes to mods",
 	"tui.mods.backup_first":      "Make a backup first",
 	"tui.mods.none":              "none",
 	"tui.mods.dropped":           "Taken out, its file changed or is gone: %s",
