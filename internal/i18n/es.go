@@ -1623,7 +1623,6 @@ var es = map[string]string{
 	"maintenance.asks":           "antes hay que aceptarlo",
 	"maintenance.no_admins":      "no hay ningún administrador, así que no podrá entrar nadie",
 	"maintenance.admins_out":     "Minecraft desconectará a estos administradores, que no están en la whitelist: %s",
-	"maintenance.admins_unknown": "no se puede leer %s, así que no se sabe si Minecraft desconectará a algún administrador: %s",
 	"maintenance.closed":         "Ahora solo pueden entrar los administradores",
 	"maintenance.opened":         "El mantenimiento ha terminado: la whitelist está como antes",
 	"maintenance.not_closed":     "el servidor está a medio cerrar: %s. Para seguir: mcsctl maintenance on; para abrirlo: mcsctl maintenance off",

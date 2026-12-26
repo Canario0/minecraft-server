@@ -51,7 +51,7 @@ func TestParsePlayerList(t *testing.T) {
 		{"", nil, false},
 	} {
 		names, ok := parsePlayerList(tt.line)
-		if names = shownNames(names); ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
+		if ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
 			t.Errorf("%q: %q %v", tt.line, names, ok)
 		}
 	}

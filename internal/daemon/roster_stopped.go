@@ -153,18 +153,12 @@ func (d *daemon) beforeLevel(user string, job playersJob, name string, did func(
 	if l = d.lists(); l.person(name).known {
 		return l.account(name), nil
 	}
-	return d.findAccount(user, job, name)
+	return d.findAccount(user, name)
 }
 
 // findAccount has Minecraft look for the account of name by adding them to the whitelist,
-// and takes them out again if they were not in it. During maintenance they may have joined
-// meanwhile, and then they are kicked.
-func (d *daemon) findAccount(user string, job playersJob, name string) (roster.Entry, error) {
-	if job.closed { // an enforced whitelist disconnects at a removal the administrators who are not in it
-		if err := d.admit(user); err != nil {
-			return roster.Entry{}, err
-		}
-	}
+// and takes them out again if they were not in it.
+func (d *daemon) findAccount(user, name string) (roster.Entry, error) {
 	before := d.lists().inGame()
 	add, remove := api.PlayerChange{Name: name, Action: api.WhitelistAdd}, api.PlayerChange{Name: name, Action: api.WhitelistRemove}
 	if err := d.unreadable(roster.WhitelistFile, before.failed[roster.WhitelistFile]); err != nil {
@@ -178,9 +172,6 @@ func (d *daemon) findAccount(user string, job playersJob, name string) (roster.E
 	if err != nil && sent && had { // removing them could take away what they had
 		return roster.Entry{}, api.Fail(http.StatusBadGateway, "players.may_be_listed", i18n.Embed(api.Messages(err)...))
 	}
-	if d.cut("maintenance:found") {
-		return roster.Entry{}, errCut
-	}
 	e := d.lists().account(name)
 	if err == nil {
 		if slices.ContainsFunc(before.whitelist, e.SameAccount) {
@@ -190,10 +181,6 @@ func (d *daemon) findAccount(user string, job playersJob, name string) (roster.E
 	}
 	if err != nil && sent {
 		err = d.undoLate(user, commandOf(remove), d.isUnlisted(name), "players.may_be_listed", err)
-	}
-	if job.closed && sent {
-		_, again := d.kicker(user, job.emit)
-		again()
 	}
 	return e, err
 }

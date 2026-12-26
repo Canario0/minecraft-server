@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/roster"
@@ -101,87 +100,20 @@ func TestWhoShouldHaveLeftIsNotSameWhileStopped(t *testing.T) {
 	m.wantListed("Ana")
 }
 
-func TestWhoJoinsWhileTheirAccountIsLookedForIsKicked(t *testing.T) {
-	t.Parallel()
-	for name, change := range map[string]api.PlayerChange{"whitelist": changeOf("Zoe", api.WhitelistAdd), "level": opTo("Zoe", 3)} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			m, r := maintained{on: true, playing: []string{"Ana"}, prepare: func(m *machine) {
-				m.o.cut = func(step string) bool {
-					if step == "maintenance:found" {
-						m.game.have("Ana", "Zoe")
-					}
-					return false
-				}
-			}}.boot(t)
-			r.close()
-			r.change(change)
-			m.wantInside("Ana")
-			if !strings.Contains(m.allLogsOfMinecraft(), "Zoe lost connection: new disk\n") {
-				t.Error("she was not told why")
-			}
-		})
-	}
-}
-
-func TestKickWithoutAnAnswerAfterASearchIsSaid(t *testing.T) {
-	t.Parallel()
-	m, r := maintained{on: true, stopped: true, prepare: func(m *machine) {
-		m.o.maxReply = 200 * time.Millisecond
-		m.fake("silent-kick", "0s")
-	}}.boot(t)
-	r.close()
-	must(t, r.Start(t.Context()))
-	r.until("running")
-	ps, err := r.changePlayers(changeOf("Zoe", api.WhitelistAdd))
-	must(t, err)
-	if !slices.ContainsFunc(ps, func(p api.Progress) bool { return p.Warning.Key == "maintenance.still_in" }) {
-		t.Errorf("said %+v", ps)
-	}
-	m.wantListed("Ana", "Luis")
-}
-
-func TestWhoJoinsBeforeALateSearchIsUndoneIsKicked(t *testing.T) {
-	t.Parallel()
-	m, r := maintained{on: true, playing: []string{"Ana"}, prepare: func(m *machine) { m.o.rosterWait, m.o.maxReply = time.Second, 50*time.Millisecond }}.boot(t)
-	r.close()
-	release := r.holdMinecraft(m)
-	m.game.have("Ana", "Zoe")
-	done := make(chan error, 1)
-	go func() { _, err := r.changePlayers(changeOf("Zoe", api.WhitelistAdd)); done <- err }()
-	eventually(t, "the removal", func() bool { return slices.Contains(r.commanded(), "whitelist remove Zoe") })
-	release()
-	if why := wantFailed(t, <-done, "Zoe"); why[0].Key != "players.no_answer" {
-		t.Errorf("why %+v", why)
-	}
-	m.wantInside("Ana")
-	m.wantListed("Ana", "Luis")
-}
-
 // An enforced whitelist disconnects administrators too, and Minecraft looks at each removal.
 func TestAdministratorOfTheGameIsNotDisconnected(t *testing.T) {
 	t.Parallel()
-	for name, change := range map[string]api.PlayerChange{
-		"a search": changeOf("New", api.WhitelistAdd), "a removal": changeOf("Zoe", api.WhitelistRemove), "a deop": changeOf("Luis", api.Deop),
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			m, r := maintained{on: true, enforced: true, playing: []string{"Ana"}}.boot(t)
-			r.close()
-			r.inTheGame("whitelist add Zoe", "op Pep")
-			eventually(t, "Pep", func() bool { return r.player("Pep").Level > 0 })
-			m.game.have("Ana", "Pep")
-			r.change(change)
-			m.wantInside("Ana", "Pep")
-			if list := m.list(roster.WhitelistFile); !strings.Contains(list, "Pep") {
-				t.Errorf("he is not in the list: %s", list)
-			}
-			r.change(changeOf("Zoe", api.WhitelistRemove))
-			_, err := r.maintenance(api.MaintenanceRequest{Agreed: true}) // that disconnects him
-			must(t, err)
-			m.wantListed(map[bool][]string{true: {"Ana", "Eva", "New"}, false: {"Ana", "Eva"}}[name == "a search"]...)
-		})
-	}
+	m, r := maintained{on: true, enforced: true, playing: []string{"Ana"}}.boot(t)
+	r.close()
+	r.inTheGame("whitelist add Zoe", "op Pep")
+	eventually(t, "Pep", func() bool { return r.player("Pep").Level > 0 })
+	m.game.have("Ana", "Pep")
+	r.change(changeOf("Zoe", api.WhitelistRemove))
+	m.wantInside("Ana", "Pep")
+	m.wantListed("Ana", "Luis", "Pep")
+	_, err := r.maintenance(api.MaintenanceRequest{Agreed: true}) // that disconnects him
+	must(t, err)
+	m.wantListed("Ana", "Eva")
 }
 
 // Anybody can join then.

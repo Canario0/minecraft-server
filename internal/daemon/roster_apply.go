@@ -415,11 +415,6 @@ func (d *daemon) changeEach(op *operation, user string, job playersJob, report *
 
 // changePlayer does c, whose name and reason have been checked, and tells did.
 func (d *daemon) changePlayer(user string, job playersJob, c api.PlayerChange, did func(key string, args ...string)) error {
-	if job.closed && listOf(c.Action) == roster.OpsFile {
-		if err := d.admit(user); err != nil { // see findAccount: a /deop does the same
-			return err
-		}
-	}
 	var err error
 	switch c.Action {
 	case api.Op:

@@ -366,21 +366,8 @@ func TestMaintenanceEndsWithBrokenAdministrators(t *testing.T) {
 				if plan, err := r.d.MaintenancePlan(t.Context(), false); err != nil || plan.Asks != nil {
 					t.Errorf("plan %+v, %v", plan, err)
 				}
-				ps, err := r.maintenance(api.MaintenanceRequest{Agreed: agreed})
+				_, err := r.maintenance(api.MaintenanceRequest{Agreed: agreed})
 				must(t, err)
-				var said []string
-				for _, p := range ps {
-					if p.Warning.Key != "" {
-						said = append(said, p.Warning.Key, p.Warning.Args[0])
-					}
-				}
-				var want []string
-				if enforced && !stopped { // or nobody is disconnected
-					want = []string{"maintenance.admins_unknown", filepath.Join(m.p.ServerDir, roster.OpsFile)}
-				}
-				if !slices.Equal(said, want) {
-					t.Errorf("enforced %v: warnings %q, want %q", enforced, said, want)
-				}
 				m.wantOpen(true)
 				if got := m.list(roster.OpsFile); got != "[{" {
 					t.Errorf("it was rewritten: %s", got)

@@ -199,8 +199,8 @@ func (l lists) everybodyBut(stay []roster.Entry) string {
 	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 	for _, e := range stay {
 		name := l.present(e)
-		holder, seen := l.holders[name]
-		if seen && !slices.ContainsFunc(stay, holder.SameAccount) { // it is of somebody else now
+		who := l.account(name)
+		if who.UUID != "" && who.Name == name && !slices.ContainsFunc(stay, who.SameAccount) { // it is of somebody else now
 			continue
 		}
 		if name != "" && logs.Sanitize(name) == name {

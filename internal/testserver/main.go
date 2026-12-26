@@ -34,7 +34,6 @@
 //	grandchild        leaves a child that keeps stdout open
 //	no-save           save-all says nothing
 //	silent-admin      whitelist, op, deop, ban, pardon and kick say and do nothing
-//	silent-kick       kick says and does nothing
 //	other-list        list answers as a plugin that replaces it
 //	slow-stop         stop and SIGTERM take FAKE_DELAY, and longer in the step of the players or
 //	                  of the world while there is a file hold.players or hold.world, for 30s at most
@@ -455,7 +454,7 @@ func console(mode string, delay time.Duration, held *lists) {
 		case "tellraw":
 			tell(rest)
 		case "whitelist", "op", "deop", "ban", "pardon", "kick":
-			if mode != "silent-admin" && (mode != "silent-kick" || cmd != "kick") {
+			if mode != "silent-admin" {
 				held.command(cmd, rest)
 			}
 		case "noisy": // the answer, in the middle of what the server says by itself

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,15 +124,14 @@ func (d *daemon) find(q *question) {
 	if res.Online == 0 {
 		return
 	}
-	names, _ := d.list(ctx, q.of)
-	q.answer.Names = shownNames(names)
+	q.answer.Names, _ = d.list(ctx, q.of)
 	if q.answer.Names != nil { // it is newer
 		q.answer.Online = len(q.answer.Names)
 	}
 }
 
-// list returns the names of the players as Minecraft writes them, or nil if they cannot be
-// told apart, and whether it has answered in time.
+// list returns the names of the players, or nil if they cannot be told apart, and whether
+// Minecraft has answered in time.
 func (d *daemon) list(ctx context.Context, of javaRun) (names []string, answered bool) {
 	if d.owesList(of) {
 		return nil, false // its answer would pass for the one to another list
@@ -243,7 +241,7 @@ func isListAnswer(line string) bool {
 
 // parsePlayerList reads the answer to list, without the prefix of the log. ok is
 // whether it is one. If the names cannot be told apart, because one has a comma,
-// they are nil. The names are as they came: see shownNames.
+// they are nil. The names are ready to be shown.
 func parsePlayerList(line string) (names []string, ok bool) {
 	m := listLine.FindStringSubmatch(line)
 	if m == nil || withUUID.MatchString(m[2]) {
@@ -255,6 +253,11 @@ func parsePlayerList(line string) (names []string, ok bool) {
 	names = strings.Split(strings.TrimPrefix(m[2], " "), ", ")
 	if strconv.Itoa(len(names)) != m[1] {
 		return nil, true
+	}
+	for i, name := range names {
+		if names[i] = strings.TrimSpace(logs.Sanitize(name)); names[i] == "" {
+			return nil, true
+		}
 	}
 	return names, true
 }
@@ -272,15 +275,4 @@ func kickAnswer(lines []string) (some, ok bool) {
 		ok = ok || l.Text == "No player was found"
 	}
 	return false, ok
-}
-
-// shownNames makes names ready to be shown. They are nil if nothing is left of one.
-func shownNames(names []string) []string {
-	shown := slices.Clone(names)
-	for i, name := range shown {
-		if shown[i] = strings.TrimSpace(logs.Sanitize(name)); shown[i] == "" {
-			return nil
-		}
-	}
-	return shown
 }
