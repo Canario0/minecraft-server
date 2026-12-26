@@ -468,7 +468,7 @@ func TestAutomaticAfterALowEstimate(t *testing.T) {
 	d.fill(r.planned(d))
 	failed := func() *state.Failure { return r.d.state.Get().AutomaticFailed }
 	c.add(25 * time.Hour)
-	eventually(t, "the failure", func() bool { return failed() != nil })
+	r.whileItWorks("the failure", func() bool { return failed() != nil })
 	first := failed()
 	if got := sizeArg(t, first.Reason[0], 1); first.Reason[0].Key != "backup.no_space" || got != whole || d.written.Load() == 0 {
 		t.Fatalf("%+v, want a need of %d, after writing %d", first, whole, d.written.Load())

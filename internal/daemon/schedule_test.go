@@ -69,7 +69,7 @@ func (r *running) automatic() []string {
 func (r *running) wantAutomatic(n int) []string {
 	r.t.Helper()
 	var ids []string
-	eventually(r.t, "the automatic backups", func() bool { ids = r.automatic(); return len(ids) >= n })
+	r.whileItWorks("the automatic backups", func() bool { ids = r.automatic(); return len(ids) >= n })
 	if len(ids) != n {
 		r.t.Fatalf("%d automatic backups, want %d", len(ids), n)
 	}
