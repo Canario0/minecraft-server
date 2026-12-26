@@ -800,8 +800,11 @@ func (m *machine) running() *running {
 func (r *running) wantMods(m *machine, files ...string) {
 	r.t.Helper()
 	eventually(r.t, "the mods "+strings.Join(files, " "), func() bool {
-		st := r.status()
-		return slices.Equal(m.mods(), files) && st.Operation == nil && st.Phase == "running"
+		if !slices.Equal(m.mods(), files) {
+			return false
+		}
+		st := r.status() // after the folder: one from before the change says that nothing runs too
+		return st.Operation == nil && st.Phase == "running"
 	})
 }
 
