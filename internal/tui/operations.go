@@ -135,6 +135,7 @@ func (m *model) explain(err error) string {
 // inPanel are the messages that name a command of the CLI, as the panel says them.
 var inPanel = map[string]string{
 	"mods.backup_made":          "tui.mods.backup_made",
+	"maintenance.asks":          "tui.maintenance.asks",
 	"maintenance.left_closing":  "tui.maintenance.left_closing",
 	"maintenance.left_opening":  "tui.maintenance.left_opening",
 	"maintenance.not_closed":    "tui.maintenance.not_closed",

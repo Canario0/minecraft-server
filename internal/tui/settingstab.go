@@ -1371,7 +1371,7 @@ func (s *settingsScreen) row(m *model, b *block, i int, r shownSetting, names, r
 		under(m.look.dim.Render("·"), m.p.M(r.set.Note))
 	}
 	if r.it.Key == "white-list" && m.inMaintenance() {
-		under(m.look.yellow.Render("◆"), m.afterMaintenance())
+		under(m.look.yellow.Render("◆"), sentence(m.p.T("players.after_maintenance"))+".")
 	}
 	if c, ok := s.changed[r.it.Key]; ok {
 		if by := who(m, r.it.Key, c); by != "" {

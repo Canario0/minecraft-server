@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +51,19 @@ func (m *model) closure() closure {
 func (c closure) closes() bool { return c == notClosed || c == reopened || c == halfClosed }
 func (c closure) opens() bool  { return c != notClosed }
 
+// about is what the answers of the service are for.
+type about struct {
+	closure
+	since int64 // which maintenance; 0 if there is none
+}
+
+func (m *model) about() (a about) {
+	if a.closure = m.closure(); m.st.Maintenance != nil {
+		a.since = m.st.Maintenance.Since.UnixNano()
+	}
+	return a
+}
+
 // inMaintenance is whether its row is shown.
 func (m *model) inMaintenance() bool { return m.online() && m.st.Maintenance != nil }
 
@@ -65,9 +79,6 @@ func (m *model) sinceWhen() (at, words string) {
 
 // closedFor is the reason of the maintenance, in one row.
 func (m *model) closedFor() string { return strings.TrimSpace(plain(oneLine(m.st.Maintenance.Reason))) }
-
-// afterMaintenance says when the whitelist that is shown counts.
-func (m *model) afterMaintenance() string { return sentence(m.p.T("players.after_maintenance")) + "." }
 
 // maintenanceRow is the row under the tabs, w wide at most.
 func (m *model) maintenanceRow(w int) (b block) {
@@ -88,7 +99,10 @@ func (m *model) maintenanceRow(w int) (b block) {
 	default:
 		at, words := m.sinceWhen()
 		since := "◆ " + name + " " + words
-		all := since + " · " + m.p.T("cli.maintenance_admins")
+		all := since
+		if op := m.st.Operation; op == nil || op.Name != "maintenance" { // else the others may still be in
+			all += " · " + m.p.T("cli.maintenance_admins")
+		}
 		style, tries = m.look.yellow, []string{all, since, "◆ " + name + " · " + at, "◆ " + name}
 		if why, room := m.closedFor(), w-width(all+" · "); why != "" && room > 1 {
 			tries[0] = all + " · " + fit(why, room)
@@ -106,13 +120,14 @@ func (m *model) maintenanceRow(w int) (b block) {
 // maintenanceDialog begins the maintenance, or says how it is and ends it. What it shows is
 // what the status says, whoever changes it.
 type maintenanceDialog struct {
-	now     bool // the players are not given time
-	changed bool // there is something to agree to that was not shown before
+	now     bool   // the players are not given time
+	changed bool   // there is something to agree to that was not shown before
+	note    string // what became of what was asked for, if there was nothing to do
 
-	of          closure // what the answers are for
-	seen        string  // likewise: see seenNow; empty to ask again with the next status
-	gen         int     // only the answers to the last questions count
-	known       bool    // there are answers
+	of          about
+	seen        string // likewise: see seenNow; empty to ask again with the next status
+	gen         int    // only the answers to the last questions count
+	known       bool   // there are answers
 	close, open verdict
 	warn        string // the setting: how long before the players are told; empty if not known
 	admins      []string
@@ -173,14 +188,18 @@ func (m *model) seenNow() string {
 	if now := m.players.online(m); now != nil {
 		playing = strings.Join(now.Names, " ")
 	}
-	return strings.Join([]string{strconv.Itoa(int(m.closure())), string(m.phase()), markOf(m.st), playing}, "\x00")
+	return strings.Join([]string{fmt.Sprint(m.about()), string(m.phase()), markOf(m.st), playing}, "\x00")
 }
 
 func (d *maintenanceDialog) ask(m *model) tea.Cmd {
-	d.gen++
-	if d.known = d.known && d.of == m.closure(); !d.known {
-		d.of = m.closure()
+	now := m.about()
+	if d.of != now {
+		if d.gen > 0 {
+			d.note = "" // it was of what there was
+		}
+		d.of, d.known = now, false
 	}
+	d.gen++
 	msg, of := maintenanceMsg{d: d, gen: d.gen}, d.of
 	b, settings, players := m.maintenance, m.settings.service, m.roster.service
 	return m.inService(func(ctx context.Context) tea.Msg {
@@ -225,15 +244,19 @@ func (d *maintenanceDialog) got(msg maintenanceMsg) {
 	}
 	d.known, d.close, d.open = true, msg.close, msg.open
 	d.warn, d.admins, d.adminsKnown = msg.warn, msg.admins, msg.adminsKnown
+	if msg.close.err != nil || msg.open.err != nil {
+		d.seen = "" // it may not last
+	}
 }
 
 func (d *maintenanceDialog) next(*model) dialog { return d }
 
 func (d *maintenanceDialog) sheet(m *model) sheet {
-	c, o := m.closure(), m.offer()
+	now, o := m.about(), m.offer()
+	c := now.closure
 	s := sheet{id: "maintenance", title: m.p.T("tui.maintenance"), buttons: []button{closing(m)}}
 	switch {
-	case m.looked < m.settled, o.maintenance && (!d.known || d.of != c):
+	case m.looked < m.settled, o.maintenance && (!d.known || d.of != now):
 		s.id += " asking"
 		s.players = c.closes()
 		s.text = []para{{text: m.p.T("tui.word.checking"), style: m.look.dim.Render}, {}}
@@ -244,10 +267,13 @@ func (d *maintenanceDialog) sheet(m *model) sheet {
 		return s
 	}
 	s.buttons[0].label = m.p.T("tui.button.cancel")
+	if d.note != "" {
+		s.text = append(s.text, para{mark: m.look.yellow.Render("!"), text: d.note, style: m.look.yellow.Render})
+	}
 	if c.opens() {
 		s.text = append(s.text, m.maintenanceFacts()...)
 	}
-	ids := []string{s.id, strconv.Itoa(int(c))}
+	ids := []string{s.id, fmt.Sprint(now)}
 	if d.changed && len(d.close.asks)+len(d.open.asks) > 0 {
 		s.text = append(s.text, para{mark: m.look.yellow.Render("!"), text: sentence(m.p.T("update.plan_changed")), style: m.look.yellow.Render, spare: true})
 	}
@@ -281,9 +307,9 @@ func (m *model) maintenanceFacts() (text []para) {
 	if user := plain(m.st.Maintenance.User); user != "" {
 		since = m.p.T("tui.maintenance.by", since, user)
 	}
-	text = append(text, para{text: since + ".", short: true})
+	text = append(text, para{text: since + ".", short: true, last: true})
 	if why := m.closedFor(); why != "" {
-		text = append(text, para{text: m.p.T("tui.maintenance.reason", why), short: true})
+		text = append(text, para{text: m.p.T("tui.maintenance.reason", why), short: true, last: true})
 	}
 	return append(text, para{})
 }
@@ -291,7 +317,7 @@ func (m *model) maintenanceFacts() (text []para) {
 // toClose adds to s what closing the server does, and its button. It returns what is asked.
 func (d *maintenanceDialog) toClose(m *model, s *sheet, c closure) []string {
 	if c != notClosed {
-		s.text = append(s.text, para{text: m.p.T("tui.maintenance.if_closed"), last: true})
+		s.text = append(s.text, para{text: m.p.T("tui.maintenance.if_closed")})
 	}
 	if d.close.err != nil {
 		s.refused(m, api.Messages(d.close.err))
@@ -306,8 +332,8 @@ func (d *maintenanceDialog) toClose(m *model, s *sheet, c closure) []string {
 	s.text = append(append(s.text, spared(who)...), para{})
 	s.agree(m, d.close.asks)
 	if c == notClosed {
-		if m.phase() == supervisor.Running && d.warn != "0s" { // else nobody is told
-			s.text = append(s.text, para{box: d.warnBox(m)}, para{})
+		if box := d.warnBox(m); box != nil {
+			s.text = append(s.text, para{box: box}, para{})
 		}
 		s.field = m.textFieldOf(1)
 		s.field.stops, s.field.cleaned = true, "tui.players.reason_cleaned"
@@ -334,7 +360,7 @@ func (d *maintenanceDialog) toClose(m *model, s *sheet, c closure) []string {
 // toOpen is toClose for the end of the maintenance.
 func (d *maintenanceDialog) toOpen(m *model, s *sheet, c closure) []string {
 	if c.closes() && (d.open.err != nil || len(d.open.asks) > 0) {
-		s.text = append(s.text, para{text: m.p.T("tui.maintenance.if_opened"), last: true})
+		s.text = append(s.text, para{text: m.p.T("tui.maintenance.if_opened")})
 	}
 	if d.open.err != nil {
 		s.refused(m, api.Messages(d.open.err))
@@ -372,11 +398,17 @@ func askedFor(asks []i18n.Message) string {
 	return all
 }
 
-// warnBox chooses between the warning of the setting and none.
+// warnBox chooses between the warning of the setting and none. It is nil if nobody is told.
 func (d *maintenanceDialog) warnBox(m *model) *boxField {
 	off := m.p.T("tui.maintenance.warn_some")
-	if n := len(d.warn); n > 1 { // a number and its unit, as 10s
-		off = m.p.T("tui.maintenance.warn", plain(d.warn[:n-1]+" "+d.warn[n-1:]))
+	before, err := time.ParseDuration(d.warn)
+	switch {
+	case m.phase() != supervisor.Running, err == nil && before == 0:
+		return nil
+	case err == nil && before%time.Minute != 0: // inWords leaves the seconds out
+		off = m.p.T("tui.maintenance.warn", strconv.Itoa(int(before.Seconds()))+" s")
+	case err == nil:
+		off = m.p.T("tui.maintenance.warn", m.inWords(before))
 	}
 	return &boxField{off: off, label: m.p.T("tui.maintenance.now"), marked: d.now, toggle: func() { d.now = !d.now }}
 }
@@ -420,7 +452,14 @@ func (m *model) maintained(err error) tea.Cmd {
 	switch {
 	case (asks || nothing) && back:
 		run.over, run.err = true, err
-		return m.openMaintenanceWith(&maintenanceDialog{now: run.closing.Now, changed: asks}, run.closing.Reason)
+		d := &maintenanceDialog{now: run.closing.Now, changed: asks}
+		switch {
+		case nothing && run.closing.On:
+			d.note = m.p.T("tui.maintenance.was_closed")
+		case nothing:
+			d.note = m.p.T("tui.maintenance.was_over")
+		}
+		return m.openMaintenanceWith(d, run.closing.Reason)
 	case nothing:
 		run.over, run.err = true, err
 		return m.good(sentence(m.explain(err)))

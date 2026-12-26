@@ -435,6 +435,9 @@ func (s *playersScreen) brief(m *model, w, h int) (b block) {
 	inOne(len(s.list.Problems), m.look.yellow.Render("!"), "tui.players.unread")
 	rows := wrap(oneLine(m.p.T(present.WhitelistKey(s.list))), w)
 	spare := max(0, h-len(warnings)-len(rows))
+	if m.inMaintenance() { // that it does not count yet is worth more than how it is
+		spare = max(0, h-len(warnings)-1)
+	}
 	for _, n := range warnings {
 		said := wrap(n.text, w-2)
 		if len(said) > 1+spare {
@@ -461,7 +464,7 @@ func (s *playersScreen) warnings(m *model) (all []para) {
 		all = append(all, para{mark: m.look.red.Render("✗"), text: sentence(m.explain(s.err))})
 	}
 	if m.inMaintenance() {
-		all = append(all, para{mark: m.look.yellow.Render("◆"), text: m.afterMaintenance()})
+		all = append(all, para{mark: m.look.yellow.Render("◆"), text: m.p.T("tui.maintenance.whitelist_waits")})
 	}
 	for _, f := range s.failed {
 		all = append(all, para{mark: m.look.red.Render("✗"), text: bounded(m.aboutPlayer(f))})

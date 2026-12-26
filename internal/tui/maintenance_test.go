@@ -95,7 +95,7 @@ func (r *rig) answers() {
 			return false
 		}
 		d, ok := r.m.popup.dialog.(*maintenanceDialog)
-		return ok && d.known && d.of == r.m.closure() && !r.m.players.asking
+		return ok && d.known && d.of == r.m.about() && !r.m.players.asking
 	})
 	r.pass(time.Second)
 }
@@ -450,9 +450,262 @@ func TestMaintenanceSaysWhoLeaves(t *testing.T) {
 	}
 }
 
+// to takes the focus to the button with label, and waits until it can be pressed.
+func (r *rig) to(label string) {
+	r.t.Helper()
+	for range 5 {
+		if b := r.m.popup.dialog.sheet(r.m).buttons; r.m.popup.focus >= 0 && b[r.m.popup.focus].label == label {
+			r.pass(time.Second)
+			return
+		}
+		r.pass(time.Second)
+		r.keys("tab")
+	}
+	r.t.Fatalf("no focus on %q\n%s", label, r.text())
+}
+
+// sendsNothing presses Enter at once, as somebody who has not read what has just changed.
+func (r *rig) sendsNothing(when string) {
+	r.t.Helper()
+	r.keys("enter")
+	if r.m.run != nil || len(r.s.maintenanceRequests()) != 0 {
+		r.t.Fatalf("%s: Enter sends %+v", when, r.s.maintenanceRequests())
+	}
+}
+
+// What was agreed to is only what was shown.
+func TestMaintenanceAgreesAgain(t *testing.T) {
+	t.Parallel()
+	for label, m := range map[string]*api.Maintenance{"Cerrar a todos": nil, "Abrir y desconectar": since("")} {
+		s := maintenanceService(m)
+		who := "Ana"
+		s.closing.plan = func(bool) api.MaintenancePlan { return asking("maintenance.admins_out", who) }
+		r := newRig(t, s, "es", 80, 24)
+		r.toMaintenance()
+		r.to(label)
+		s.change(func() {
+			who, s.players = "Ana, Marta", &api.Players{Online: 2, Max: 20, Names: []string{"Marta", "Luis"}}
+		})
+		r.pass(r.m.t.players) // not more, or it is not known who plays, which changes the question too
+		r.shows("Ana, Marta.")
+		r.sendsNothing(label)
+		r.press(label)
+		r.until("the request", func() bool { return len(s.maintenanceRequests()) == 1 })
+	}
+}
+
+// What is known from the beginning is agreed to as well as what appears later.
+func TestMaintenanceAgreedAtOnce(t *testing.T) {
+	t.Parallel()
+	s := maintenanceService(nil)
+	s.closing.plan = func(bool) api.MaintenancePlan { return asking("maintenance.no_admins") }
+	r := newRig(t, s, "es", 80, 24)
+	r.toMaintenance()
+	r.press("Cerrar a todos")
+	r.until("the request", func() bool { return len(s.maintenanceRequests()) == 1 })
+	if got := s.maintenanceRequests()[0]; !got.On || !got.Agreed {
+		t.Errorf("it asks for %+v", got)
+	}
+}
+
+func TestMaintenanceIgnoresOldAnswers(t *testing.T) {
+	t.Parallel()
+	s := maintenanceService(nil)
+	s.closing.plan = func(bool) api.MaintenancePlan { return asking("maintenance.no_admins") }
+	r := newRig(t, s, "es", 80, 24)
+	r.toMaintenance()
+	d := r.m.popup.dialog.(*maintenanceDialog)
+	r.send(maintenanceMsg{d: d, gen: d.gen - 1, adminsKnown: true})
+	if got := r.buttons(); !slices.Equal(got, []string{"Cancelar", "Cerrar a todos"}) {
+		t.Errorf("an old answer counts: %q\n%s", got, r.text())
+	}
+}
+
+// Somebody else closes the server, or opens it, just before Enter.
+func TestMaintenanceFlipsUnderEnter(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		from, to    *api.Maintenance
+		label, plan string
+	}{
+		{nil, since(""), "Cerrar a los jugadores", "maintenance plan false"},
+		{since(""), nil, "Terminar mantenimiento", "maintenance plan true"},
+	} {
+		s := maintenanceService(tt.from)
+		r := newRig(t, s, "es", 80, 24)
+		r.toMaintenance()
+		r.to(tt.label)
+		held := make(chan struct{})
+		s.change(func() { s.st.Maintenance, s.waits[tt.plan] = tt.to, held })
+		r.until("the other state", func() bool { return (r.m.st.Maintenance == nil) == (tt.to == nil) })
+		r.sendsNothing(tt.label)
+		if got := r.buttons(); !slices.Equal(got, []string{"Cerrar"}) {
+			t.Errorf("%s: before the service answers: %q\n%s", tt.label, got, r.text())
+		}
+		close(held)
+		r.until("the answer", func() bool { return len(r.buttons()) == 2 })
+		r.sendsNothing(tt.label)
+	}
+}
+
+// One maintenance ends and another begins between two looks: it is another question.
+func TestMaintenanceOfSomebodyElse(t *testing.T) {
+	t.Parallel()
+	s := maintenanceService(since(""))
+	r := newRig(t, s, "es", 80, 24)
+	r.toMaintenance()
+	r.to("Terminar mantenimiento")
+	s.change(func() { s.st.Maintenance = &api.Maintenance{Since: halfPast().Add(time.Minute), User: "eva"} })
+	r.until("that of eva", func() bool { return r.m.st.Maintenance.User == "eva" })
+	r.sendsNothing("another maintenance")
+	r.answers()
+	r.tells("Desde las 12:31, por eva.")
+	if r.m.popup.focus != 0 {
+		t.Errorf("the focus is on %d", r.m.popup.focus)
+	}
+}
+
+// A failure is not for ever, and it is asked again once for each status at most.
+func TestMaintenanceAsksAgainAfterAFailure(t *testing.T) {
+	t.Parallel()
+	const plan = "maintenance plan true"
+	s := maintenanceService(nil)
+	s.fails[plan] = api.ErrInterrupted
+	r := newRig(t, s, "es", 80, 24)
+	r.toMaintenance()
+	r.shows("✗")
+	asked, polls := s.called(plan), r.m.polls
+	for range 4 {
+		r.polled()
+	}
+	if n, most := s.called(plan)-asked, r.m.polls-polls+1; n == 0 || n > most {
+		t.Errorf("asked %d times in %d statuses", n, most)
+	}
+	held := make(chan struct{})
+	s.change(func() { s.waits[plan] = held })
+	r.polled()
+	r.polled()
+	asked = s.called(plan)
+	r.polled()
+	r.polled()
+	if n := s.called(plan); n != asked {
+		t.Errorf("asked %d times more before the answer", n-asked)
+	}
+	s.change(func() { delete(s.fails, plan); delete(s.waits, plan); close(held) })
+	r.until("it can be closed", func() bool { return slices.Equal(r.buttons(), []string{"Cancelar", "Cerrar a los jugadores"}) })
+	if r.says("✗") {
+		t.Errorf("the failure stays\n%s", r.text())
+	}
+}
+
+// With the countdown hidden behind something else, it says what to do.
+func TestMaintenanceAsksWhileHidden(t *testing.T) {
+	t.Parallel()
+	s := maintenanceService(nil)
+	held := make(chan struct{})
+	s.waits["maintenance"], s.fails["maintenance"] = held, api.ErrMaintenanceAsks
+	r := newRig(t, s, "es", 80, 24)
+	r.toMaintenance()
+	r.press("Cerrar a los jugadores")
+	r.pass(time.Second)
+	r.keys("esc", "ctrl+s")
+	close(held)
+	r.until("the end", func() bool { return r.m.run.over })
+	r.keys("esc")
+	r.shows("No se ha hecho: hay algo nuevo que aceptar. Ábrelo otra vez desde el menú del servidor")
+}
+
+func TestMaintenanceSaysWhyItChanged(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		from, to    *api.Maintenance
+		press, says string
+		err         error
+	}{
+		{nil, since(""), "Cerrar a los jugadores", "Ya estaba cerrado.", api.ErrMaintenanceAlready},
+		{since(""), nil, "Terminar mantenimiento", "Ya había terminado.", api.ErrMaintenanceNone},
+	} {
+		s := maintenanceService(tt.from)
+		s.fails["maintenance"] = tt.err
+		held := make(chan struct{})
+		s.waits["maintenance"] = held
+		r := newRig(t, s, "es", 80, 24)
+		r.toMaintenance()
+		r.press(tt.press)
+		s.change(func() { s.st.Maintenance = tt.to; close(held) })
+		r.answers()
+		r.tells(tt.says)
+		s.change(func() { s.st.Maintenance = tt.from })
+		r.until("the state of before", func() bool { return (r.m.st.Maintenance == nil) == (tt.from == nil) })
+		r.answers()
+		if r.says(tt.says) {
+			t.Errorf("it is still said\n%s", r.text())
+		}
+	}
+}
+
+// Until the service has done it, the others may still be in.
+func TestMaintenanceRowWhileItCloses(t *testing.T) {
+	t.Parallel()
+	s := maintenanceService(since("disco"))
+	s.does("x", "maintenance", "ana", "")
+	r := newRig(t, s, "es", 80, 24)
+	r.until("a status", r.m.online)
+	if got, want := strings.TrimSpace(r.rowUnderTabs()), "◆ Mantenimiento desde las 12:30 · disco"; got != want {
+		t.Errorf("%q", got)
+	}
+	s.change(func() { s.st.Operation = nil })
+	r.shows("◆ Mantenimiento desde las 12:30 · solo administradores · disco")
+}
+
+func TestMaintenanceWarnsInWords(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]string{"1m": "Avisar 1 min antes", "90s": "Avisar 90 s antes", "10m": "Avisar 10 min antes"} {
+		s := maintenanceService(nil)
+		s.fake().item("server.warn_players").Value = value
+		r := newRig(t, s, "es", 80, 24)
+		r.toMaintenance()
+		r.shows(want)
+	}
+}
+
+// Each warning says of which button it is, however little room there is.
+func TestMaintenanceAsksOfBothButtons(t *testing.T) {
+	t.Parallel()
+	m := since("disco")
+	m.Open = true
+	s := maintenanceService(m)
+	s.closing.plan = func(on bool) api.MaintenancePlan {
+		if on {
+			return asking("maintenance.no_admins")
+		}
+		return asking("maintenance.admins_out", "Ana, Marta, Fulano_de_Tal, Mengano_de_Cual")
+	}
+	r := newRig(t, s, "es", 30, 20)
+	r.toMaintenance()
+	for _, want := range []string{"Si lo cierras: │ │ ! No hay", "Si lo abres: │ │ ! Minecraft"} { // as they are drawn
+		if drawn := strings.Join(strings.Fields(r.text()), " "); !strings.Contains(drawn, want) {
+			t.Errorf("no %q\n%s", want, r.text())
+		}
+	}
+	r.fits(30, 20)
+}
+
+func TestMaintenanceRowClickedInALowTerminal(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, maintenanceService(since("")), "es", 80, 15)
+	r.until("a status", r.m.online)
+	if !r.says("Ctrl+C salir") {
+		t.Errorf("the keys are pushed out\n%s", r.text())
+	}
+	r.click("solo administradores")
+	r.answers()
+	r.tells("Desde las 12:30, por ana.")
+}
+
 func TestWhitelistWaitsForTheMaintenance(t *testing.T) {
 	t.Parallel()
-	const waits = "Vale al terminar el mantenimiento."
+	const waits, changes = "Vale al terminar el mantenimiento.", "Los cambios de whitelist valen al terminar el mantenimiento."
 	for _, size := range [][2]int{{80, 24}, {30, 20}} {
 		s := maintenanceService(nil)
 		r := inPlayers(t, s, "es", size[0], size[1])
@@ -460,7 +713,7 @@ func TestWhitelistWaitsForTheMaintenance(t *testing.T) {
 			t.Helper()
 			r.leaves()
 			r.keys("3")
-			if r.says(waits) != r.m.inMaintenance() {
+			if r.says(changes) != r.m.inMaintenance() || r.says(waits) {
 				t.Errorf("%v: Players\n%s", size, r.text())
 			}
 			r.keys("7")
