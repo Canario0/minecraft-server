@@ -23,12 +23,13 @@ type lists struct {
 	failed    map[string]error        // the files that cannot be read
 	names     map[string]string       // by account: the present one, if it is known
 	accounts  map[string]roster.Entry // by name, in lower case
+	offline   map[string]roster.Entry // the offline ones, by name as it is written
 	cached    map[string]bool         // the names whose account Minecraft knows, not only a list
 }
 
 func (d *daemon) lists() lists {
 	dir := d.p.ServerDir
-	l := lists{failed: map[string]error{}, names: map[string]string{}, accounts: map[string]roster.Entry{}, cached: map[string]bool{}}
+	l := lists{failed: map[string]error{}, names: map[string]string{}, accounts: map[string]roster.Entry{}, offline: map[string]roster.Entry{}, cached: map[string]bool{}}
 	note := func(file string, err error) {
 		if err != nil {
 			l.failed[file] = err
@@ -66,6 +67,9 @@ func (d *daemon) lists() lists {
 		if _, taken := l.accounts[key]; !taken && e.UUID != "" && roster.Same(l.present(e), e.Name) {
 			l.accounts[key] = e
 		}
+		if e.SameAccount(offlineEntry(e.Name)) {
+			l.offline[e.Name] = e
+		}
 	}
 	return l
 }
@@ -75,8 +79,12 @@ func (l lists) present(e roster.Entry) string {
 	return cmp.Or(l.names[strings.ToLower(e.UUID)], e.Name)
 }
 
-// account is who has name, without a UUID if it is not known.
+// account is who has name, without a UUID if it is not known. Unless Minecraft knows one, an
+// offline account goes before those in other capitals.
 func (l lists) account(name string) roster.Entry {
+	if e, listed := l.offline[name]; listed && !l.cached[strings.ToLower(name)] {
+		return e
+	}
 	if e, known := l.accounts[strings.ToLower(name)]; known {
 		return e
 	}
@@ -127,7 +135,8 @@ func (l lists) othersKeep(name, action string) bool {
 }
 
 // offlineIn is how the offline accounts with that name, in any capitals, are written in the
-// list that action takes them out of. It is nil if the account that the commands reach is there.
+// list that action takes them out of. It is nil if the account that the commands reach is there:
+// one that only a list has is not reached, and it is not guessed that it is who was typed.
 func (l lists) offlineIn(name, action string) []string {
 	var list []roster.Entry
 	switch action {
@@ -142,10 +151,11 @@ func (l lists) offlineIn(name, action string) []string {
 	}
 	var found []string
 	for _, e := range list {
-		if l.account(name).SameAccount(e) {
+		offline := strings.EqualFold(e.Name, name) && e.SameAccount(offlineEntry(e.Name))
+		if l.account(name).SameAccount(e) && (l.cached[strings.ToLower(name)] || !offline) {
 			return nil
 		}
-		if strings.EqualFold(e.Name, name) && e.SameAccount(offlineEntry(e.Name)) {
+		if offline {
 			found = append(found, e.Name)
 		}
 	}

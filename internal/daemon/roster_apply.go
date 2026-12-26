@@ -134,6 +134,9 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 	}
 	written := map[string]string{} // how each name is, by the name in lower case
 	write := func(name string) { written[strings.ToLower(name)] = cmp.Or(written[strings.ToLower(name)], name) }
+	for name := range l.cached { // as Minecraft has it, before who has it in other capitals
+		write(l.accounts[name].Name)
+	}
 	for _, p := range list.Players {
 		write(p.Name)
 	}
