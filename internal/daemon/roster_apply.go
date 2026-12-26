@@ -427,9 +427,15 @@ func (d *daemon) changePlayer(user string, job playersJob, c api.PlayerChange, d
 		_, err = d.tell(user, c, done(c))
 	}
 	if err == nil {
-		did("players.did_"+c.Action, c.Name)
+		did("players.did_"+c.Action, d.nameNow(c.Name))
 	}
 	return err
+}
+
+// nameNow is name as Minecraft has it, which for who has no account may be in lower case.
+func (d *daemon) nameNow(name string) string {
+	l := d.lists()
+	return l.present(l.account(name))
 }
 
 // ban bans for ever. Minecraft leaves a ban with an end as it is, so that one goes first.
@@ -510,7 +516,7 @@ func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did fun
 	if !already && (level > job.opLevel || c.Level != 0 && level != c.Level) {
 		return d.takeBack(user, c.Name, level, job.opLevel)
 	}
-	did("players.did_"+api.Op, c.Name, strconv.Itoa(level))
+	did("players.did_"+api.Op, d.nameNow(c.Name), strconv.Itoa(level))
 	return nil
 }
 
@@ -522,7 +528,7 @@ func (d *daemon) listAdmin(user string, job playersJob, name string, did func(ke
 	}
 	sent, err := d.tell(user, api.PlayerChange{Name: name, Action: api.WhitelistAdd}, listed)
 	if sent && err == nil {
-		did("players.did_"+api.WhitelistAdd, name)
+		did("players.did_"+api.WhitelistAdd, d.nameNow(name))
 	}
 	return err
 }
@@ -721,6 +727,9 @@ func notSeen(answer []string) error {
 	for _, line := range answer {
 		if l, ok := mcout.Parse(line); ok {
 			line = l.Text
+		}
+		if line == "That player does not exist" { // the rest is of Java
+			return api.Fail(http.StatusNotFound, "players.no_account")
 		}
 		said = append(said, line)
 	}

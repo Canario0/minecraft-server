@@ -130,7 +130,7 @@ func TestLevelOfAnAccountToLookFor(t *testing.T) {
 	r.until("running")
 	before := r.d.sup.Snapshot().PID
 	got := <-r.withRestart(opTo("Nobody", 1), api.PlayerChange{Name: "Luis", Action: api.Ban})
-	if why := wantFailed(t, got.err, "Nobody"); why[0].Key != "players.not_seen" {
+	if why := wantFailed(t, got.err, "Nobody"); why[0].Key != "players.no_account" {
 		t.Errorf("why %+v", why)
 	}
 	if r.d.sup.Snapshot().PID != before {

@@ -323,6 +323,7 @@ var en = map[string]string{
 	"players.failed":               "%s: %s",
 	"players.not_seen":             "the change has not been seen in Minecraft, which answered: %s",
 	"players.not_playing":          "they are not playing",
+	"players.no_account":           "that player does not exist",
 	"players.no_answer":            "the change has not been seen in Minecraft, which did not answer",
 	"players.other_level":          "Minecraft gave level %s instead of %s, so it was taken away at once; restart Minecraft and try again",
 	"players.may_be_op":            "%s. Minecraft may still make them an administrator later: check it with mcsctl players",

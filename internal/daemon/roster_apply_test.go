@@ -229,7 +229,7 @@ func TestOneUnknownNameAmongSeveral(t *testing.T) {
 	add := func(name string) api.PlayerChange { return api.PlayerChange{Name: name, Action: api.WhitelistAdd} }
 	ps, err := r.changePlayers(add("Ana"), add("Nobody"), add("Luis"), api.PlayerChange{Name: "Nobody", Action: api.Op})
 	for _, why := range wantFailed(t, err, "Nobody", "Nobody") {
-		if why.Key != "players.not_seen" || why.Args[0] != "That player does not exist" {
+		if why.Key != "players.no_account" {
 			t.Errorf("why %+v", why)
 		}
 	}
@@ -241,6 +241,20 @@ func TestOneUnknownNameAmongSeveral(t *testing.T) {
 	}
 	if slices.Contains(r.commanded(), "op Nobody") {
 		t.Error("it went on with who could not be listed")
+	}
+}
+
+// Vanilla without Mojang accounts stores a name that it does not know in lower case.
+func TestNameAsMinecraftStoresIt(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeList("profiles.json", `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"zoe"}]`)
+	r := m.boot()
+	r.until("running")
+	ps, err := r.changePlayers(api.PlayerChange{Name: "Zoe", Action: api.WhitelistAdd}, api.PlayerChange{Name: "Zoe", Action: api.Op})
+	if want := []string{"players.did_whitelist_add zoe", "players.did_op zoe 2"}; err != nil || !slices.Equal(did(ps), want) {
+		t.Errorf("did %q, %v", did(ps), err)
 	}
 }
 

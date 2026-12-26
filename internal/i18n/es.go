@@ -323,6 +323,7 @@ var es = map[string]string{
 	"players.failed":               "%s: %s",
 	"players.not_seen":             "el cambio no se ha visto en Minecraft, que respondió: %s",
 	"players.not_playing":          "no está jugando",
+	"players.no_account":           "ese jugador no existe",
 	"players.no_answer":            "el cambio no se ha visto en Minecraft, que no respondió",
 	"players.other_level":          "Minecraft dio el nivel %s en vez del %s, así que se ha quitado enseguida; reinicia Minecraft e inténtalo otra vez",
 	"players.may_be_op":            "%s. Minecraft aún puede hacerle administrador más tarde: compruébalo con mcsctl players",

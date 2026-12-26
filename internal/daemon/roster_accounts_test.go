@@ -368,7 +368,7 @@ func TestATypoIsAnError(t *testing.T) {
 		m.install()
 		m.whitelistOff()
 		m.fakeAlso("FAKE_UNKNOWN=Nobody")
-		want := "players.not_seen"
+		want := "players.no_account"
 		if stopped {
 			m.saveState(stoppedNow(t))
 			want = "players.start_first"
@@ -388,7 +388,7 @@ func TestATypoIsAnError(t *testing.T) {
 				continue
 			}
 			why := wantFailed(t, err, "Nobody")
-			if why[0].Key != want || !stopped && why[0].Args[0] != "That player does not exist" {
+			if why[0].Key != want {
 				t.Errorf("%s: why %+v", action, why)
 			}
 		}
@@ -491,7 +491,7 @@ func TestTheWarningGoesWithTheAnswer(t *testing.T) {
 			t.Errorf("level %d: why %+v", level, why)
 			continue
 		}
-		if inner, _ := i18n.Embedded(why[0].Args[0]); len(inner) != 1 || inner[0].Key != "players.not_seen" || inner[0].Args[0] != "That player does not exist" {
+		if inner, _ := i18n.Embedded(why[0].Args[0]); len(inner) != 1 || inner[0].Key != "players.no_account" {
 			t.Errorf("level %d: the answer %+v", level, inner)
 		}
 	}
