@@ -4,6 +4,8 @@ package daemon
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,24 +35,16 @@ func TestWhoComesBackIsKickedAgain(t *testing.T) {
 	m.wantInside("Ana")
 }
 
+// afterKicks are lines that the fake Minecraft does after each kick, before it answers.
+func (m *machine) afterKicks(lines string) {
+	m.t.Helper()
+	must(m.t, os.WriteFile(filepath.Join(m.p.ServerDir, "after-kick.txt"), []byte(lines), 0o644))
+}
+
 func TestWhoAlwaysComesBackIsSaid(t *testing.T) {
 	t.Parallel()
-	m, r := maintained{playing: []string{"Ana"}}.boot(t)
-	end, ended := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(ended)
-		for {
-			select {
-			case <-end:
-				return
-			case <-time.After(time.Millisecond):
-				m.game.have("Ana", "Eva")
-			}
-		}
-	}()
+	m, r := maintained{playing: []string{"Ana", "Eva"}, prepare: func(m *machine) { m.afterKicks("join Eva") }}.boot(t)
 	ps, err := r.maintenance(api.MaintenanceRequest{On: true})
-	close(end)
-	<-ended
 	must(t, err)
 	if len(ps) != 2 || ps[0].Warning.Key != "maintenance.still_in" {
 		t.Errorf("said %+v", ps)
@@ -88,21 +82,19 @@ func TestAdministratorStaysWhateverOthersAreCalled(t *testing.T) {
 func TestNobodyIsKickedOnceItIsOpened(t *testing.T) {
 	t.Parallel()
 	m, r := maintained{playing: []string{"Ana"}, prepare: func(m *machine) {
-		m.o.poll = 200 * time.Millisecond // the kicks are 2 s apart
 		m.o.cut = func(step string) bool {
-			if step == "maintenance:closed" {
+			if step == "maintenance:closed" { // the next kick is the first of those that go on until nobody is left
 				m.game.have("Ana", "Eva")
+				m.afterKicks("join New\nwhitelist off")
 			}
 			return false
 		}
 	}}.boot(t)
-	ended := make(chan error, 1)
-	go func() { _, err := r.maintenance(api.MaintenanceRequest{On: true}); ended <- err }()
-	eventually(t, "the first kick", func() bool { return strings.Contains(m.logsOfMinecraft(), "Eva left the game") })
-	r.inTheGame("whitelist off")
-	m.game.have("Ana", "New")
-	must(t, <-ended)
+	r.close()
 	m.wantInside("Ana", "New")
+	if log := m.logsOfMinecraft(); !strings.Contains(log, "Eva lost connection") || strings.Contains(log, "New lost connection") {
+		t.Errorf("who was kicked:\n%s", log)
+	}
 }
 
 // An offline server lets in names that the console would read as something else. One that cannot

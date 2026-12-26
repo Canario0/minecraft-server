@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/md5"
 	"encoding/json"
@@ -135,6 +136,24 @@ func kick(rest string) {
 		answer("Kicked " + player + ": " + reason)
 	}
 	disconnect(reason, is)
+}
+
+// kickAndThen is kick and what after says, seen all at once. Paper's format writes elsewhere.
+func (l *lists) kickAndThen(rest, after string) {
+	var said bytes.Buffer
+	out := output
+	output = &said
+	kick(rest)
+	for line := range strings.Lines(after) {
+		cmd, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if cmd == "join" {
+			replace("players.txt", []byte(strings.Join(append(readPlayers(), rest), "\n")))
+		} else {
+			l.command(cmd, rest)
+		}
+	}
+	output = out
+	output.Write(said.Bytes())
 }
 
 var notName = regexp.MustCompile(`^name=!"((?:[^"\\]|\\["\\])*)"([],])`)

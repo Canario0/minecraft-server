@@ -132,8 +132,9 @@ func TestNewNameDuringMaintenance(t *testing.T) {
 // Minecraft may do it once it has been said that it failed.
 func TestNewNameThatIsLateLeavesTheList(t *testing.T) {
 	t.Parallel()
-	m, r := maintained{on: true, prepare: func(m *machine) { m.o.rosterWait, m.o.maxReply = time.Second, 50*time.Millisecond }}.boot(t)
+	m, r := maintained{on: true}.boot(t)
 	r.close()
+	r.d.o.rosterWait, r.d.o.maxReply = time.Second, 50*time.Millisecond // only now, as closing needs its answers
 	release := r.holdMinecraft(m)
 	_, err := r.changePlayers(changeOf("Zoe", api.WhitelistAdd))
 	release()

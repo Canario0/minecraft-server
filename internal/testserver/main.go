@@ -62,7 +62,8 @@
 // change: only whitelist reload reads whitelist.json again. Who is kicked leaves
 // players.txt. kick also takes @a, for everybody, and
 // @a[name=!"NAME",name=!"NAME"], for everybody but those; in the format of Paper it is
-// minecraft:kick too.
+// minecraft:kick too. After each one it does what after-kick.txt says, and only then
+// answers: a line join NAME for who comes in, or one of these commands.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
 // variables about handoffs, and in mods-at-start.txt the files in mods as it starts. It
@@ -454,9 +455,14 @@ func console(mode string, delay time.Duration, held *lists) {
 		case "tellraw":
 			tell(rest)
 		case "whitelist", "op", "deop", "ban", "pardon", "kick":
-			if mode != "silent-admin" {
-				held.command(cmd, rest)
+			if mode == "silent-admin" {
+				break
 			}
+			if after, err := os.ReadFile("after-kick.txt"); err == nil && cmd == "kick" {
+				held.kickAndThen(rest, string(after))
+				break
+			}
+			held.command(cmd, rest)
 		case "noisy": // the answer, in the middle of what the server says by itself
 			noise()
 			say("Server thread/INFO", rest)
