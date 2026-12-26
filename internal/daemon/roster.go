@@ -48,14 +48,10 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 	found := l.people()
 	now := d.sup.Snapshot()
 	out.OnlineKnown = now.PID == 0
-	if playing := d.playersNow(runOf(now)); playing != nil && playing.Names != nil {
+	if _, who := d.playingNow(runOf(now)); who != nil {
 		out.OnlineKnown = true
-		for _, name := range playing.Names {
-			who := roster.Entry{Name: name}
-			if e := offlineEntry(name); out.Offline && l.names[e.UUID] != "" { // it says which, if others have it in other capitals
-				who = e
-			}
-			found.of(who).Online = true
+		for _, e := range who {
+			found.of(e).Online = true
 		}
 	}
 	for _, e := range l.whitelist {

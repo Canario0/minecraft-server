@@ -62,7 +62,7 @@ func TestAddedInTheGameIsKept(t *testing.T) {
 	r.close() // again: she can stay
 	m.wantInside("Ana", "Zoe")
 	m.wantListed("Ana", "Luis", "Zoe")
-	m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+`,{"uuid":"7","name":"Pep","level":2}]`) // /op Pep
+	m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+`,{"uuid":"00000007-0000-4000-8000-000000000000","name":"Pep","level":2}]`) // /op Pep
 	must(t, r.Restart(t.Context(), api.StopOptions{}))
 	m.wantListed("Ana", "Luis", "Pep", "Zoe")
 	r.open()
@@ -76,7 +76,7 @@ func TestAddedInTheGameFromTheTrueWhitelistIsKept(t *testing.T) {
 		t.Run(fmt.Sprint("stopped ", stopped), func(t *testing.T) {
 			t.Parallel()
 			m, r := maintained{on: true, playing: []string{"Ana", "Eva"}, prepare: func(m *machine) {
-				m.writeList(roster.KnownFile, `[{"uuid":"3","name":"Eva","expiresOn":"`+future+`"}]`)
+				m.writeList(roster.KnownFile, `[{"uuid":"00000003-0000-4000-8000-000000000000","name":"Eva","expiresOn":"`+future+`"}]`)
 			}}.boot(t)
 			r.close()
 			m.wantClosed()

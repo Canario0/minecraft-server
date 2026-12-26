@@ -53,7 +53,7 @@ func TestBackupDuringMaintenanceIsTheTrueServer(t *testing.T) {
 			m, r := maintained{on: on, stopped: stopped, playing: []string{"Ana"}}.boot(t)
 			r.close()
 			if stopped {
-				m.writeList(roster.WhitelistFile, `[{"uuid":"1","name":"Ana"},{"uuid":"2","name":"Luis"},{"uuid":"5","name":"Zoe"}]`)
+				m.writeList(roster.WhitelistFile, `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"Ana"},{"uuid":"00000002-0000-4000-8000-000000000000","name":"Luis"},{"uuid":"00000005-0000-4000-8000-000000000000","name":"Zoe"}]`)
 			} else {
 				r.inTheGame("whitelist add Zoe")
 				eventually(t, "Zoe", func() bool { return strings.Contains(m.list(roster.WhitelistFile), "Zoe") })

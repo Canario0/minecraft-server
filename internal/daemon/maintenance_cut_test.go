@@ -378,11 +378,11 @@ func TestWhitelistAddMeanwhile(t *testing.T) {
 			return false
 		}
 	}}.boot(t)
-	over = strings.TrimSuffix(friendsIn, "]") + `,{"uuid":"4","name":"Zoe"}]`
+	over = strings.TrimSuffix(friendsIn, "]") + `,{"uuid":"00000004-0000-4000-8000-000000000000","name":"Zoe"}]`
 	r.close()
 	m.wantWhitelist(true)
 	m.wantListed("Ana", "Luis", "Zoe")
-	over = `[{"uuid":"1","name":"Ana"},{"uuid":"2","name":"Luis"},{"uuid":"4","name":"Zoe"},{"uuid":"5","name":"Pep"}]`
+	over = `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"Ana"},{"uuid":"00000002-0000-4000-8000-000000000000","name":"Luis"},{"uuid":"00000004-0000-4000-8000-000000000000","name":"Zoe"},{"uuid":"00000005-0000-4000-8000-000000000000","name":"Pep"}]`
 	r.open()
 	m.wantOpen(false, "Pep", "Zoe")
 }

@@ -17,7 +17,7 @@ import (
 )
 
 // friendsIn is a whitelist with Ana, one of the administrators of twoOps, and Eva.
-const friendsIn = `[{"uuid":"1","name":"Ana"},{"uuid":"3","name":"Eva","note":"since the beginning"}]`
+const friendsIn = `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"Ana"},{"uuid":"00000003-0000-4000-8000-000000000000","name":"Eva","note":"since the beginning"}]`
 
 // maintained is a server with friendsIn and twoOps, where those play. It runs, or is stopped.
 type maintained struct {
@@ -250,9 +250,9 @@ func TestWhoIsAnAdministrator(t *testing.T) {
 	t.Parallel()
 	m, r := maintained{playing: []string{"New_Ana", "Luis", ".Bed", "Pep"}, prepare: func(m *machine) {
 		// Ana has another name now, and somebody else has that of Luis.
-		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"New_Ana","expiresOn":"`+future+`"},{"uuid":"8","name":"Luis","expiresOn":"`+future+`"},
-			{"uuid":"9","name":"Pep","expiresOn":"`+future+`"}]`)
-		m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+`,{"uuid":"4","name":".Bed","level":4},{"uuid":"9","name":"pep","level":4}]`)
+		m.writeList(roster.KnownFile, `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"New_Ana","expiresOn":"`+future+`"},{"uuid":"00000008-0000-4000-8000-000000000000","name":"Luis","expiresOn":"`+future+`"},
+			{"uuid":"00000009-0000-4000-8000-000000000000","name":"Pep","expiresOn":"`+future+`"}]`)
+		m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+`,{"uuid":"00000004-0000-4000-8000-000000000000","name":".Bed","level":4},{"uuid":"00000009-0000-4000-8000-000000000000","name":"pep","level":4}]`)
 	}}.boot(t)
 	r.close()
 	m.wantInside("New_Ana", ".Bed", "Pep")

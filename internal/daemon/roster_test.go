@@ -40,8 +40,8 @@ func TestPlayersList(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Zoe", "Eva")
-	m.writeList(roster.WhitelistFile, `[{"uuid":"1","name":"Luis"},{"uuid":"2","name":"Ana"},{"uuid":"3","name":"Zoe"},{"uuid":"4","name":"Pepe"}]`)
-	m.writeList(roster.OpsFile, `[{"uuid":"3","name":"Zoe","level":4},{"uuid":"5","name":"Carl","level":1}]`)
+	m.writeList(roster.WhitelistFile, `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"Luis"},{"uuid":"00000002-0000-4000-8000-000000000000","name":"Ana"},{"uuid":"00000003-0000-4000-8000-000000000000","name":"Zoe"},{"uuid":"00000004-0000-4000-8000-000000000000","name":"Pepe"}]`)
+	m.writeList(roster.OpsFile, `[{"uuid":"00000003-0000-4000-8000-000000000000","name":"Zoe","level":4},{"uuid":"00000005-0000-4000-8000-000000000000","name":"Carl","level":1}]`)
 	bans, err := json.Marshal([]roster.Ban{
 		{Entry: roster.Entry{Name: "Bad"}, Reason: "\x1b[31mgrief\nand\tmore\u202e"},
 		{Entry: roster.Entry{Name: "Pepe"}, Reason: strings.Repeat("ñ", 101)},
@@ -49,19 +49,19 @@ func TestPlayersList(t *testing.T) {
 	})
 	must(t, err)
 	m.writeList(roster.BansFile, string(bans))
-	m.writeList(roster.KnownFile, `[{"uuid":"9","name":"Jorge","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
+	m.writeList(roster.KnownFile, `[{"uuid":"00000009-0000-4000-8000-000000000000","name":"Jorge","expiresOn":"2099-01-01 00:00:00 +0000"}]`)
 	r := m.boot()
 	r.until("running")
 
 	want := api.PlayerList{
 		Whitelist: true, Enforced: true, OpLevel: 2, OnlineKnown: true, Notice: true,
 		Players: []api.Player{
-			{Name: "Eva", Online: true},
-			{Name: "Zoe", UUID: "3", Online: true, Listed: true, Level: 4},
-			{Name: "Ana", UUID: "2", Listed: true},
-			{Name: "Carl", UUID: "5", Level: 1},
-			{Name: "Luis", UUID: "1", Listed: true},
-			{Name: "Pepe", UUID: "4", Listed: true, Banned: true, BanReason: strings.Repeat("ñ", 99) + "…"},
+			{Name: "Eva", UUID: roster.OfflineUUID("eva"), Online: true},
+			{Name: "Zoe", UUID: "00000003-0000-4000-8000-000000000000", Online: true, Listed: true, Level: 4},
+			{Name: "Ana", UUID: "00000002-0000-4000-8000-000000000000", Listed: true},
+			{Name: "Carl", UUID: "00000005-0000-4000-8000-000000000000", Level: 1},
+			{Name: "Luis", UUID: "00000001-0000-4000-8000-000000000000", Listed: true},
+			{Name: "Pepe", UUID: "00000004-0000-4000-8000-000000000000", Listed: true, Banned: true, BanReason: strings.Repeat("ñ", 99) + "…"},
 			{Name: "Abe", Banned: true},
 			{Name: "Bad", Banned: true, BanReason: "grief and more"},
 		},
@@ -76,7 +76,7 @@ func TestPlayersList(t *testing.T) {
 		}
 	}
 
-	g.have("Ana, the Great") // the names cannot be told apart
+	g.have("\x1b[2J") // a name that cannot be shown
 	if got := r.roster(); got.OnlineKnown || slices.ContainsFunc(got.Players, func(p api.Player) bool { return p.Online }) {
 		t.Errorf("without names: %+v", got)
 	}
@@ -170,7 +170,7 @@ func TestNamesIgnoreCase(t *testing.T) {
 	m.writeList(roster.BansFile, `[{"name":"sTeve","reason":"x"}]`)
 	r := m.boot()
 	r.until("running")
-	want := []api.Player{{Name: "Steve", Online: true, Listed: true, Level: 2, Banned: true, BanReason: "x"}}
+	want := []api.Player{{Name: "Steve", UUID: roster.OfflineUUID("steve"), Online: true, Listed: true, Level: 2, Banned: true, BanReason: "x"}}
 	if got := r.roster(); !slices.Equal(got.Players, want) {
 		t.Errorf("got %+v", got.Players)
 	}

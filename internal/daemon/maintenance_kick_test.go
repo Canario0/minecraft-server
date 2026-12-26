@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/roster"
@@ -62,9 +61,9 @@ func TestAdministratorStaysWhateverOthersAreCalled(t *testing.T) {
 	ana := roster.OfflineUUID("Ana")
 	for name, c := range map[string]struct{ cache, playing, stay string }{
 		"other capitals":            {cached(roster.OfflineUUID("ana"), "ana") + "," + cached(ana, "Ana"), "Ana ana", "Ana"},
-		"the old name of Ana":       {cached("8", "Ana") + "," + cached(ana, "New_Ana"), "New_Ana Ana", "New_Ana"},
-		"taken, and not seen since": {cached("8", "Ana"), "Ana", ""},
-		"the one before had it":     {cached(ana, "Ana") + "," + cached("8", "Ana"), "Ana", "Ana"},
+		"the old name of Ana":       {cached("00000008-0000-4000-8000-000000000000", "Ana") + "," + cached(ana, "New_Ana"), "New_Ana Ana", "New_Ana"},
+		"taken, and not seen since": {cached("00000008-0000-4000-8000-000000000000", "Ana"), "Ana", ""},
+		"the one before had it":     {cached(ana, "Ana") + "," + cached("00000008-0000-4000-8000-000000000000", "Ana"), "Ana", "Ana"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -103,7 +102,7 @@ func TestOddNames(t *testing.T) {
 	t.Parallel()
 	m, r := maintained{playing: []string{"Ana", "@a", "Ana!", "x,", `b\y"q]`, "@e"}, prepare: func(m *machine) {
 		m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+
-			`,{"uuid":"4","name":"b\\y\"q]","level":4},{"uuid":"5","name":"@e","level":4},{"uuid":"6","name":"E\u001b[2Jva","level":4}]`)
+			`,{"uuid":"00000004-0000-4000-8000-000000000000","name":"b\\y\"q]","level":4},{"uuid":"00000005-0000-4000-8000-000000000000","name":"@e","level":4},{"uuid":"00000006-0000-4000-8000-000000000000","name":"E\u001b[2Jva","level":4}]`)
 	}}.boot(t)
 	ps, err := r.maintenance(api.MaintenanceRequest{On: true, Reason: "new disk"})
 	must(t, err)
@@ -118,16 +117,16 @@ func TestOddNames(t *testing.T) {
 	}
 }
 
-// A plugin may replace list, which then does not say who plays, and kick, on Paper.
+// A plugin may replace list and kick on Paper, so those of Minecraft are used.
 func TestMaintenanceWithPlugins(t *testing.T) {
 	t.Parallel()
 	for _, on := range []bool{false, true} {
 		t.Run(fmt.Sprint("on ", on), func(t *testing.T) {
 			t.Parallel()
 			m, r := maintained{on: on, paper: true, playing: []string{"Ana", "Eva"}, prepare: func(m *machine) {
-				m.o.rosterWait = time.Second
 				m.fake("other-list", "0s\nFAKE_FORMAT=paper")
 			}}.boot(t)
+			r.want(2, "Ana", "Eva")
 			ps, err := r.maintenance(api.MaintenanceRequest{On: true})
 			must(t, err)
 			if len(ps) != 1 || !strings.Contains(m.logged(), `"minecraft:kick @a[`) {

@@ -7,6 +7,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ func (m *machine) maintenance(t *testing.T) {
 	do("players whitelist add Bob")
 	do(`cmd "op Eve"`)
 
-	// list gives the names with the prefix of their team.
+	// list gives the names with the prefix of their team, and mcsctl without it.
 	for team, name := range map[string]string{"adm": "Ana", "fri": "Bob"} {
 		do("cmd 'team add " + team + "'")
 		do("cmd 'team modify " + team + ` prefix {"text":"[` + team + `] "}'`)
@@ -47,6 +48,10 @@ func (m *machine) maintenance(t *testing.T) {
 	if out := do("cmd list"); !strings.Contains(out, "[adm] Ana") || !strings.Contains(out, "[fri] Bob") {
 		t.Error("the teams have no prefix")
 	}
+	if out := do("players"); strings.Contains(out, "[adm]") || !regexp.MustCompile(`(?m)^ +Ana +playing +administrator`).MatchString(out) {
+		t.Error("Ana is not one administrator who plays")
+	}
+	t.Logf("Minecraft says:\n%s", m.must(t, "grep 'players online' "+latestLog+" | tail -n 1"))
 
 	from := m.logLines(t)
 	do("maintenance on --warn 2s " + reason)
@@ -131,8 +136,6 @@ func (m *machine) maintenance(t *testing.T) {
 			ana.wait(t)
 		}
 	}
-	do("cmd 'team remove adm'")
-	do("cmd 'team remove fri'")
 	do(`cmd "whitelist on"`)
 	leaves()
 	ana = m.joins(t, "Ana")
@@ -153,6 +156,8 @@ func (m *machine) maintenance(t *testing.T) {
 	m.wantClosed(t, reason, "ana")
 	do("maintenance off --yes")
 	leaves()
+	do("cmd 'team remove adm'")
+	do("cmd 'team remove fri'")
 	m.wantOpen(t, true)
 	bob = m.joins(t, "Bob")
 

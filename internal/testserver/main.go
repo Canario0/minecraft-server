@@ -34,14 +34,14 @@
 //	grandchild        leaves a child that keeps stdout open
 //	no-save           save-all says nothing
 //	silent-admin      whitelist, op, deop, ban, pardon and kick say and do nothing
-//	other-list        list answers as a plugin that replaces it
+//	other-list        list answers as a plugin that replaces it, but not minecraft:list on Paper
 //	slow-stop         stop and SIGTERM take FAKE_DELAY, and longer in the step of the players or
 //	                  of the world while there is a file hold.players or hold.world, for 30s at most
 //	crash-on-stop     stop and SIGTERM also print a crash
 //	ignore-stop       stop does nothing
 //	ignore-all        stop and SIGTERM do nothing
 //
-// Every mode answers to these console commands: list, with the players in players.txt
+// Every mode answers to these console commands: list, with the players in players.txt, and their accounts with uuids,
 // and after what waitForLate does (it logs late.txt and waits until the file is gone,
 // or exits with code 1 after 30s), log, which logs the rest of the line, say, those about
 // the lists of players below, and
@@ -62,7 +62,7 @@
 // change: only whitelist reload reads whitelist.json again. Who is kicked leaves
 // players.txt. kick also takes @a, for everybody, and
 // @a[name=!"NAME",name=!"NAME"], for everybody but those; in the format of Paper it is
-// minecraft:kick too. After each one it does what after-kick.txt says, and only then
+// minecraft:kick too, and list minecraft:list. After each one it does what after-kick.txt says, and only then
 // answers: a line join NAME for who comes in, or one of these commands.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
@@ -433,8 +433,9 @@ func console(mode string, delay time.Duration, held *lists) {
 	in.Buffer(nil, 1<<20)
 	for in.Scan() {
 		cmd, rest, _ := strings.Cut(strings.TrimPrefix(in.Text(), "/"), " ")
-		if paper && cmd == "minecraft:kick" {
-			cmd = "kick"
+		plugged := mode == "other-list"
+		if own, ok := strings.CutPrefix(cmd, "minecraft:"); ok && paper {
+			cmd, plugged = own, false
 		}
 		switch cmd {
 		case "list":
@@ -443,9 +444,14 @@ func console(mode string, delay time.Duration, held *lists) {
 				os.Exit(1)
 			}
 			players := readPlayers()
-			if mode == "other-list" { // that of EssentialsX
+			if plugged { // that of EssentialsX
 				say("Server thread/INFO", fmt.Sprintf("There are %d out of maximum 20 players online.", len(players)))
 				break
+			}
+			if rest == "uuids" {
+				for i, name := range players {
+					players[i] = fmt.Sprintf("%s (%s)", name, held.account(name).UUID)
+				}
 			}
 			say("Server thread/INFO", fmt.Sprintf("System chat: There are %d of a max of 20 players online: %s", len(players), strings.Join(players, ", ")))
 		case "log":

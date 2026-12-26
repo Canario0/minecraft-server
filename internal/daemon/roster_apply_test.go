@@ -179,8 +179,8 @@ func TestApplyPlayersLive(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Eva", "Zoe", "Max")
-	m.writeList(roster.WhitelistFile, `[{"uuid":"1","name":"Eva"},{"uuid":"2","name":"Zoe"},{"uuid":"3","name":"Max"}]`)
-	m.writeList(roster.KnownFile, cached("3", "Max", future))
+	m.writeList(roster.WhitelistFile, `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"Eva"},{"uuid":"00000002-0000-4000-8000-000000000000","name":"Zoe"},{"uuid":"00000003-0000-4000-8000-000000000000","name":"Max"}]`)
+	m.writeList(roster.KnownFile, cached("00000003-0000-4000-8000-000000000000", "Max", future))
 	r := m.boot()
 	r.until("running")
 	playing := func(name string) bool { return r.player(name).Online }
@@ -626,7 +626,7 @@ func TestKickKnowsWhoPlaysFirst(t *testing.T) {
 	sent := len(r.commanded())
 	r.shutdown()
 	m.o.rosterWait = 300 * time.Millisecond
-	g.have("Luis, the Great") // the names cannot be told apart
+	g.have("\x1b[2J") // a name that cannot be shown
 	r = m.boot()
 	r.until("running")
 	_, err = r.changePlayers(api.PlayerChange{Name: "Luis", Action: api.Kick})

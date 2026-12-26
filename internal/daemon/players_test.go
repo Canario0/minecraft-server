@@ -23,36 +23,41 @@ import (
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/logs"
+	"github.com/Canario0/minecraft-server/internal/roster"
 	"github.com/Canario0/minecraft-server/internal/testutil"
 )
 
 func TestParsePlayerList(t *testing.T) {
 	t.Parallel()
+	const one, two = "069a79f4-44e9-4726-a5be-fca90e38aaf5", "b5818402-8af5-3f8b-8787-f636ab2dc42f"
+	ana, luis := roster.Entry{UUID: one, Name: "Ana"}, roster.Entry{UUID: two, Name: "Luis"}
 	for _, tt := range []struct {
-		line  string
-		names []string
-		ok    bool
+		line string
+		who  []roster.Entry
+		ok   bool
 	}{
-		{"There are 3 of a max of 20 players online: Ana, Luis, Pepe", []string{"Ana", "Luis", "Pepe"}, true},
-		{"There are 1 of a max of 20 players online: [Admin] Ana", []string{"[Admin] Ana"}, true},
-		{"There are 0 of a max of 20 players online:", []string{}, true},
-		{"There are 0 of a max of 20 players online: ", []string{}, true},
-		{"There are 2 of a max of 20 players online: A\x1b[2Jna‮, Lu\x07is", []string{"Ana", "Luis"}, true},
-		// It is the list, but the names cannot be told apart.
-		{"There are 1 of a max of 20 players online: Ana, the Great", nil, true},
-		{"There are 3 of a max of 20 players online: Ana, Luis", nil, true},
-		{"There are 2 of a max of 20 players online: Ana, \x1b[2J", nil, true},
-		{"There are 99999999999999999999 of a max of 20 players online: Ana", nil, true},
-		// The answer to "list uuids", which somebody else sent.
-		{"There are 1 of a max of 20 players online: Ana (069a79f4-44e9-4726-a5be-fca90e38aaf5)", nil, false},
-		{"<Ana> There are 1 of a max of 20 players online: Bob", nil, false},
+		{"There are 2 of a max of 20 players online: Ana (" + one + "), Luis (" + two + ")", []roster.Entry{ana, luis}, true},
+		{"There are 0 of a max of 20 players online:", []roster.Entry{}, true},
+		{"There are 0 of a max of 20 players online: ", []roster.Entry{}, true},
+		{"There are 2 of a max of 20 players online: A\x1b[2Jna‮ (" + one + "), Lu\x07is (" + two + ")", []roster.Entry{ana, luis}, true},
+		// What an offline server lets in is one person each.
+		{"There are 2 of a max of 20 players online: x, y (" + one + "), (b), (" + two + ")", []roster.Entry{{UUID: one, Name: "x, y"}, {UUID: two, Name: "(b),"}}, true},
+		// It is the list, but they cannot be told apart.
+		{"There are 3 of a max of 20 players online: Ana (" + one + "), Luis (" + two + ")", nil, true},
+		{"There are 2 of a max of 20 players online: Ana (" + one + "), Luis", nil, true},
+		{"There are 2 of a max of 20 players online: Ana (" + one + "), \x1b[2J (" + two + ")", nil, true},
+		{"There are 99999999999999999999 of a max of 20 players online: Ana (" + one + ")", nil, true},
+		// The answer to a plain list, which somebody else sent.
+		{"There are 1 of a max of 20 players online: Ana", nil, false},
+		{"There are 1 of a max of 20 players online: [Adm] Ana", nil, false},
+		{"<Ana> There are 1 of a max of 20 players online: Bob (" + one + ")", nil, false},
 		{"There are 1 of a max of 20 players", nil, false},
 		{"Saved the game", nil, false},
 		{"", nil, false},
 	} {
-		names, ok := parsePlayerList(tt.line)
-		if ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
-			t.Errorf("%q: %q %v", tt.line, names, ok)
+		who, ok := parsePlayerList(tt.line)
+		if ok != tt.ok || !slices.Equal(who, tt.who) || (who == nil) != (tt.who == nil) {
+			t.Errorf("%q: %q %v", tt.line, who, ok)
 		}
 	}
 }
@@ -351,9 +356,9 @@ func TestPersonAlwaysGetsTheirList(t *testing.T) {
 	g := newGame(t, m, "Ana")
 	r := m.boot()
 	r.until("running")
-	for _, line := range []string{"list", "/list "} {
+	for line, want := range map[string]string{"list": ": Ana", "/list ": ": Ana", "list uuids": ": Ana ("} {
 		r.d.setLate(runOf(r.d.sup.Snapshot())) // and it never comes
-		if got, err := r.Command(t.Context(), line); err != nil || len(got) != 1 || !strings.Contains(got[0], "Ana") {
+		if got, err := r.Command(t.Context(), line); err != nil || len(got) != 1 || !strings.Contains(got[0], want) {
 			t.Errorf("%q got %q %v", line, got, err)
 		}
 	}
@@ -363,10 +368,10 @@ func TestPersonAlwaysGetsTheirList(t *testing.T) {
 	r.want(1)
 	lines := sendCommand(t, r.Client, "list")
 	end()
-	if got := <-lines; len(got) != 1 {
+	if got := <-lines; len(got) != 1 || !strings.HasSuffix(got[0], ": Ana") {
 		t.Errorf("with both answers it got %q", got)
 	}
-	g.wantLists(4)
+	g.wantLists(5)
 }
 
 // freeze stops Java in a way that it cannot notice. A helper kills it if this
@@ -427,7 +432,7 @@ func TestChatDoesNotChangeTheNames(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	g := newGame(t, m, "Ana", "Luis")
-	const list = "There are 2 of a max of 20 players online: Eva, Eve"
+	const list = "There are 1 of a max of 20 players online: Eva (069a79f4-44e9-4726-a5be-fca90e38aaf5)"
 	end := g.slow("<Ana> "+list, "[Not Secure] <Ana> "+list, "* Ana "+list, "System chat: Ana "+list)
 	r := m.boot()
 	r.until("running")
@@ -452,7 +457,31 @@ func TestNamesWithCommas(t *testing.T) {
 	newGame(t, m, "Ana, the Great", "Luis")
 	r := m.boot()
 	r.until("running")
-	r.want(2)
+	r.want(2, "Ana, the Great", "Luis")
+}
+
+// A plain list that somebody sent, whose answer comes late, does not pass for ours.
+func TestTheirListIsNotOurs(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	g := newGame(t, m, "Ana")
+	end := g.slow("System chat: There are 1 of a max of 20 players online: [Adm] Eva")
+	r := m.boot()
+	r.until("running")
+	late := func(int64) { time.AfterFunc(150*time.Millisecond, end) }
+	g.late.Store(&late)
+	r.want(1, "Ana")
+}
+
+// A mod may replace list where Minecraft's own cannot be asked for.
+func TestAnotherListSaysNoNames(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	newGame(t, m, "Ana")
+	m.fake("other-list", "0s")
+	r := m.boot()
+	r.until("running")
+	r.want(1)
 }
 
 func TestPlayersUnknown(t *testing.T) {

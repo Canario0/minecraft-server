@@ -601,10 +601,10 @@ func (d *daemon) kick(user, name, line string) error {
 
 // isOnline reports whether name is playing, once it can be known, for a limited time.
 func (d *daemon) isOnline(name string) (bool, error) {
-	names, _ := d.whoPlays()
+	who, _ := d.whoPlays()
 	switch {
-	case names != nil:
-		return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), nil
+	case who != nil:
+		return named(who, name), nil
 	case d.sup.Snapshot().Phase != supervisor.Running:
 		return false, supervisor.ErrNotRunning
 	}
@@ -612,22 +612,26 @@ func (d *daemon) isOnline(name string) (bool, error) {
 }
 
 func (d *daemon) onlineNow(name string) (is, known bool) {
-	names, _ := d.namesNow()
-	return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), names != nil
+	who, _ := d.whoNow()
+	return named(who, name), who != nil
 }
 
-// whoPlays is namesNow, once Minecraft answers, for a limited time.
-func (d *daemon) whoPlays() (names []string, answered bool) {
+func named(who []roster.Entry, name string) bool {
+	return slices.ContainsFunc(who, func(e roster.Entry) bool { return roster.Same(e.Name, name) })
+}
+
+// whoPlays is whoNow, once Minecraft answers, for a limited time.
+func (d *daemon) whoPlays() (who []roster.Entry, answered bool) {
 	for end := time.Now().Add(d.rosterWait()); ; time.Sleep(10 * d.o.poll) { // each try is in Minecraft's log
-		names, answered = d.namesNow()
+		who, answered = d.whoNow()
 		if answered || d.sup.Snapshot().Phase != supervisor.Running || time.Now().After(end) || d.ops.base.Err() != nil {
-			return names, answered
+			return who, answered
 		}
 	}
 }
 
-// namesNow is list for the Minecraft of now.
-func (d *daemon) namesNow() (names []string, answered bool) {
+// whoNow is list for the Minecraft of now.
+func (d *daemon) whoNow() (who []roster.Entry, answered bool) {
 	run := runOf(d.sup.Snapshot())
 	if run == (javaRun{}) {
 		return nil, false

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Canario0/minecraft-server/internal/instance"
+	"github.com/Canario0/minecraft-server/internal/roster"
 )
 
 // installPaper puts a finished Paper server in place, whose fake prints what
@@ -91,36 +92,39 @@ func TestPaperChatIsNotTheList(t *testing.T) {
 	r.until("running")
 	g.have("Ana", "Luis")
 	end := g.slow(
-		"<Mallory> There are 1 of a max of 20 players online: Mallory",
-		"[Not Secure] <Mallory> There are 1 of a max of 20 players online: Mallory",
-		"[Not Secure] <Mallory> System chat: There are 1 of a max of 20 players online: Mallory",
+		"<Mallory> There are 1 of a max of 20 players online: Mallory (069a79f4-44e9-4726-a5be-fca90e38aaf5)",
+		"[Not Secure] <Mallory> There are 1 of a max of 20 players online: Mallory (069a79f4-44e9-4726-a5be-fca90e38aaf5)",
+		"[Not Secure] <Mallory> System chat: There are 1 of a max of 20 players online: Mallory (069a79f4-44e9-4726-a5be-fca90e38aaf5)",
 	)
 	go func() { time.Sleep(200 * time.Millisecond); end() }()
 	r.want(2, "Ana", "Luis")
 }
 
-// The answers of a real Paper 26.3 (build 277) to list, with nobody, one and three
-// players, and to list uuids, which is not ours.
+// The answers of a real Paper 26.3 (build 277) to list uuids, with nobody and three players,
+// and to list, which is not ours.
 func TestPaperListAnswers(t *testing.T) {
 	t.Parallel()
+	bob := []roster.Entry{{UUID: "b5818402-8af5-3f8b-8787-f636ab2dc42f", Name: "Bob"}}
 	for _, tt := range []struct {
-		line  string
-		names []string
-		ok    bool
+		line string
+		who  []roster.Entry
+		ok   bool
 	}{
-		{"[10:35:27 INFO]: System chat: There are 0 of a max of 20 players online: ", []string{}, true},
-		{"[10:35:35 INFO]: System chat: There are 1 of a max of 20 players online: Ana", []string{"Ana"}, true},
-		{"[10:35:41 INFO]: System chat: There are 3 of a max of 20 players online: Ana, Luis_2, Pepe", []string{"Ana", "Luis_2", "Pepe"}, true},
+		{"[10:35:27 INFO]: System chat: There are 0 of a max of 20 players online: ", []roster.Entry{}, true},
+		{"[10:35:35 INFO]: System chat: There are 1 of a max of 20 players online: Ana", nil, false},
+		{"[10:35:41 INFO]: System chat: There are 3 of a max of 20 players online: Ana, Luis_2, Pepe", nil, false},
 		{"[10:35:42 INFO]: System chat: There are 3 of a max of 20 players online: Ana (b5818402-8af5-3f8b-8787-f636ab2dc42f), " +
-			"Luis_2 (7eca1e97-008b-3bb8-a0bb-9fb512f2c6e5), Pepe (6eed0e07-3df7-3e33-9aa2-baa999bb44ee)", nil, false},
-		{"[10:35:43 INFO]: [Not Secure] <Ana> There are 1 of a max of 20 players online: Bob", nil, false},
-		{"[10:35:43 INFO]: [Not Secure] [Server] There are 1 of a max of 20 players online: Bob", nil, false},
-		{"[10:35:43 INFO]: <Ana> System chat: There are 1 of a max of 20 players online: Bob", nil, false},
-		{"[10:35:43 WARN]: System chat: There are 1 of a max of 20 players online: Bob", []string{"Bob"}, true}, // any level
+			"Luis_2 (7eca1e97-008b-3bb8-a0bb-9fb512f2c6e5), Pepe (6eed0e07-3df7-3e33-9aa2-baa999bb44ee)", []roster.Entry{
+			{UUID: "b5818402-8af5-3f8b-8787-f636ab2dc42f", Name: "Ana"}, {UUID: "7eca1e97-008b-3bb8-a0bb-9fb512f2c6e5", Name: "Luis_2"},
+			{UUID: "6eed0e07-3df7-3e33-9aa2-baa999bb44ee", Name: "Pepe"}}, true},
+		{"[10:35:43 INFO]: [Not Secure] <Ana> There are 1 of a max of 20 players online: Bob (b5818402-8af5-3f8b-8787-f636ab2dc42f)", nil, false},
+		{"[10:35:43 INFO]: [Not Secure] [Server] There are 1 of a max of 20 players online: Bob (b5818402-8af5-3f8b-8787-f636ab2dc42f)", nil, false},
+		{"[10:35:43 INFO]: <Ana> System chat: There are 1 of a max of 20 players online: Bob (b5818402-8af5-3f8b-8787-f636ab2dc42f)", nil, false},
+		{"[10:35:43 WARN]: System chat: There are 1 of a max of 20 players online: Bob (b5818402-8af5-3f8b-8787-f636ab2dc42f)", bob, true}, // any level
 	} {
-		names, ok := listAnswer(tt.line)
-		if ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
-			t.Errorf("%q: %q %v", tt.line, names, ok)
+		who, ok := listAnswer(tt.line)
+		if ok != tt.ok || !slices.Equal(who, tt.who) || (who == nil) != (tt.who == nil) {
+			t.Errorf("%q: %q %v", tt.line, who, ok)
 		}
 	}
 }
