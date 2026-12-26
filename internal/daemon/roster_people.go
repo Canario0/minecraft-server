@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/roster"
 )
 
@@ -23,7 +24,7 @@ type lists struct {
 	failed    map[string]error        // the files that cannot be read
 	names     map[string]string       // by account: the present one, if it is known
 	accounts  map[string]roster.Entry // by name, in lower case
-	offline   map[string]roster.Entry // the offline ones, by name as it is written
+	offline   map[string]roster.Entry // the offline ones, by name as it is written, if the server has them
 	cached    map[string]bool         // the names whose account Minecraft knows, not only a list
 }
 
@@ -58,6 +59,7 @@ func (d *daemon) lists() lists {
 		}
 		l.cached[strings.ToLower(e.Name)] = true
 	}
+	mode, _ := instance.Property(dir, "online-mode")                       // else nobody joins with an offline account
 	all := slices.Concat(current, l.whitelist, l.temporary, l.opEntries()) // the first ones win
 	for _, b := range l.bans {
 		all = append(all, b.Entry)
@@ -67,7 +69,7 @@ func (d *daemon) lists() lists {
 		if _, taken := l.accounts[key]; !taken && e.UUID != "" && roster.Same(l.present(e), e.Name) {
 			l.accounts[key] = e
 		}
-		if e.SameAccount(offlineEntry(e.Name)) {
+		if mode == "false" && e.SameAccount(offlineEntry(e.Name)) {
 			l.offline[e.Name] = e
 		}
 	}

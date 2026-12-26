@@ -229,7 +229,7 @@ func TestStoppedRemovalIsOfTheTypedCapitals(t *testing.T) {
 			}
 			list := "[" + strings.Join(entries, ",") + "]"
 			for action, file := range map[string]string{api.Deop: roster.OpsFile, api.WhitelistRemove: roster.WhitelistFile, api.Pardon: roster.BansFile} {
-				m, r := withLists(t, true, map[string]string{file: list, roster.KnownFile: known})
+				m, r := withLists(t, true, map[string]string{file: list, roster.KnownFile: known, "server.properties": "online-mode=false\nwhite-list=false\n"})
 				_, err := r.changePlayers(api.PlayerChange{Name: tt.typed, Action: action})
 				if tt.refused {
 					wantKey(t, err, "players.other_capitals")
@@ -240,6 +240,18 @@ func TestStoppedRemovalIsOfTheTypedCapitals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An offline account that stayed in a list is of nobody in a server that checks the accounts.
+func TestStoppedBanIsOfTheMojangAccount(t *testing.T) {
+	t.Parallel()
+	const mojang = "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+	m, r := withLists(t, true, map[string]string{
+		roster.WhitelistFile: `[{"uuid":"` + mojang + `","name":"Notch"},{"uuid":"` + roster.OfflineUUID("Notch") + `","name":"Notch"}]`,
+	})
+	_, err := r.changePlayers(api.PlayerChange{Name: "Notch", Action: api.Ban})
+	must(t, err)
+	m.wantAccounts(roster.BansFile, mojang)
 }
 
 // With no other account of that name, the capitals do not matter, as in Minecraft.

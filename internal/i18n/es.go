@@ -509,7 +509,7 @@ var es = map[string]string{
 	"cli.editor_killed":        "el editor %s se ha detenido antes de terminar",
 
 	"cli.status":             "muestra cómo está el servidor",
-	"cli.status_root_jars":   "Hay jars copiados como root: %s. Para que el servicio los gestione, muévelos con sudo -u minecraft mv de la carpeta mods a /tmp y añádelos con «mcsctl mods add /tmp/FICHERO.jar»",
+	"cli.status_root_jars":   "Hay jars copiados como root: %s. Para que el servicio los gestione, bórralos de la carpeta mods con sudo -u minecraft rm y añade tu copia con «mcsctl mods add ./FICHERO.jar»",
 	"cli.status_and_more":    "y %s más",
 	"cli.status_codes":       "Código de salida:\n  0  Minecraft está en marcha\n  3  no está en marcha: parado, arrancando, parándose o todavía sin servidor\n  4  falló, sus ficheros no son válidos o mcsctl no responde",
 	"cli.flag.json":          "muestra todo lo que dice el servicio, en JSON",
@@ -1605,7 +1605,7 @@ var es = map[string]string{
 	"tui.mods.pages":          "página",
 	"tui.mods.own_jar":        "Para un jar propio: mcsctl mods add ./fichero.jar",
 	"tui.mods.change_version": "Cambiar versión…",
-	"tui.mods.root_note":      "Jars de root: sudo -u minecraft mv a /tmp, y luego mcsctl mods add",
+	"tui.mods.root_note":      "Jars de root: sudo -u minecraft rm, y mcsctl mods add con tu copia",
 	"tui.mods.card_add":       "Añadir",
 	"tui.mods.card_change":    "Cambiar a esta versión",
 	"tui.mods.no_stable":      "No hay versión estable para %s",

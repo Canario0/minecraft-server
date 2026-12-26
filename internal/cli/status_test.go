@@ -284,12 +284,12 @@ func TestStatusRootJars(t *testing.T) {
 	b.status = func() api.Status { return st }
 	t.Setenv("LC_ALL", "es")
 	_, out, _ := call("status")
-	const want = "Hay jars copiados como root: m0.jar, m1.jar, m2.jar, m4.jar, m5.jar y 1 más. Para que el servicio los gestione, muévelos con sudo -u minecraft mv de la carpeta mods a /tmp y añádelos con «mcsctl mods add /tmp/FICHERO.jar»\n"
+	const want = "Hay jars copiados como root: m0.jar, m1.jar, m2.jar, m4.jar, m5.jar y 1 más. Para que el servicio los gestione, bórralos de la carpeta mods con sudo -u minecraft rm y añade tu copia con «mcsctl mods add ./FICHERO.jar»\n"
 	if !strings.HasSuffix(out, want) {
 		t.Errorf("%s", out)
 	}
 	t.Setenv("LC_ALL", "en")
-	if _, out, _ = call("status"); !strings.Contains(out, "m5.jar and 1 more. For the service to manage them, move them with sudo -u minecraft mv from the mods folder to /tmp and add them with \"mcsctl mods add /tmp/FILE.jar\"\n") {
+	if _, out, _ = call("status"); !strings.Contains(out, "m5.jar and 1 more. For the service to manage them, delete them from the mods folder with sudo -u minecraft rm and add your own copy with \"mcsctl mods add ./FILE.jar\"\n") {
 		t.Errorf("%s", out)
 	}
 	st.Loader = "vanilla"

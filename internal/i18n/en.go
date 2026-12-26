@@ -509,7 +509,7 @@ var en = map[string]string{
 	"cli.editor_killed":        "the editor %s was stopped before it ended",
 
 	"cli.status":             "show how the server is",
-	"cli.status_root_jars":   "Jars copied as root: %s. For the service to manage them, move them with sudo -u minecraft mv from the mods folder to /tmp and add them with \"mcsctl mods add /tmp/FILE.jar\"",
+	"cli.status_root_jars":   "Jars copied as root: %s. For the service to manage them, delete them from the mods folder with sudo -u minecraft rm and add your own copy with \"mcsctl mods add ./FILE.jar\"",
 	"cli.status_and_more":    "and %s more",
 	"cli.status_codes":       "Exit status:\n  0  Minecraft is running\n  3  it is not running: stopped, starting, stopping or without a server yet\n  4  it failed, its files are not valid or mcsctl does not answer",
 	"cli.flag.json":          "print everything that the service says, as JSON",
@@ -1605,7 +1605,7 @@ var en = map[string]string{
 	"tui.mods.pages":          "page",
 	"tui.mods.own_jar":        "For a jar of your own: mcsctl mods add ./file.jar",
 	"tui.mods.change_version": "Change version…",
-	"tui.mods.root_note":      "Root jars: sudo -u minecraft mv them to /tmp, then mcsctl mods add",
+	"tui.mods.root_note":      "Root jars: sudo -u minecraft rm, then mcsctl mods add your own copy",
 	"tui.mods.card_add":       "Add",
 	"tui.mods.card_change":    "Change to this version",
 	"tui.mods.no_stable":      "There is no stable version for %s",
