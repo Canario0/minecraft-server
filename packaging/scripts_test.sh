@@ -431,19 +431,27 @@ check_purge_hostile() {
 	esc=$(printf '\033')
 	csi=$(printf '\302\233') # the C1 one, in UTF-8
 	touch "/var/lib/mcsctl/evil${esc}]0;owned$(printf '\007')name" "/var/lib/mcsctl/apc${esc}_x${esc}\\name" \
-		"/var/lib/mcsctl/c1${csi}[2Jname" "/var/lib/mcsctl/two$(printf '\302\302\233\233')[2Jname" "/var/lib/mcsctl/caf$(printf '\303\251')name"
+		"/var/lib/mcsctl/c1${csi}[2Jname" "/var/lib/mcsctl/two$(printf '\302\302\233\233')[2Jname" "/var/lib/mcsctl/caf$(printf '\303\251')name" \
+		"/var/lib/mcsctl/bare$(printf '\233')[2Jname"
 	printf '[backups]\ndir = "/srv/%s[2Jbackups"\n' "$esc" >/etc/mcsctl/config.toml
 	LANG='' LC_ALL='' LC_MESSAGES='' run escapes postrm.sh purge
-	if LC_ALL=C grep -q "$esc" $t/escapes.out || LC_ALL=C grep -q "$(printf '\007')" $t/escapes.out || LC_ALL=C grep -q "$csi" $t/escapes.out; then
+	if [ -n "$(LC_ALL=C tr -d '\n\040-\176' <$t/escapes.out)" ]; then
 		fail "purge printed a control character:$(printf '\n'; od -c $t/escapes.out)"
 	fi
-	has $t/escapes.out 'Also kept in /var/lib/mcsctl: .*evil\]0;ownedname'
-	has $t/escapes.out 'apc_x\\name'
-	has $t/escapes.out 'c1\[2Jname'
-	has $t/escapes.out 'two\[2Jname'
-	has $t/escapes.out "caf$(printf '\303\251')name"
-	has $t/escapes.out 'the backups in /srv/\[2Jbackups\.'
-	[ "$(find /var/lib/mcsctl -maxdepth 1 -name '*name' | wc -l)" = 5 ] || fail "purge removed the files with those names"
+	has $t/escapes.out 'Also kept in /var/lib/mcsctl: .*evil\?\]0;owned\?name'
+	has $t/escapes.out 'apc\?_x\?\\name'
+	has $t/escapes.out 'c1\?\?\[2Jname'
+	has $t/escapes.out 'two\?\?\?\?\[2Jname'
+	has $t/escapes.out 'caf\?\?name'
+	has $t/escapes.out 'bare\?\[2Jname'
+	has $t/escapes.out 'the backups in /srv/\?\[2Jbackups\.'
+	[ "$(find /var/lib/mcsctl -maxdepth 1 -name '*name' | wc -l)" = 6 ] || fail "purge removed the files with those names"
+
+	echo "== purge with many long names"
+	(cd /var/lib/mcsctl && seq 5000 | sed "s/$/$(printf 'a%.0s' $(seq 130))$(printf '\302\200%.0s' $(seq 60))/" | xargs touch)
+	run many postrm.sh purge
+	has $t/many.out 'Also kept in /var/lib/mcsctl: .*\.\.\.$'
+	[ "$(wc -c <$t/many.out)" -lt 5000 ] || fail "purge printed all the names"
 
 	echo "== purge with dotted keys"
 	rm -rf /var/lib/mcsctl
