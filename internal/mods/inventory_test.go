@@ -314,6 +314,13 @@ func TestScanOfAHostilePluginTakesLittleMemory(t *testing.T) {
 	for name, yml := range map[string]string{
 		"aliases":       "name: x\ndepend: [&a \"" + strings.Repeat("a ", 2500) + "\"" + strings.Repeat(",*a", 100_000) + "]\n",
 		"repeated keys": "name: x\n" + strings.Repeat("a: 1\n", 3000),
+		"keys of lists": "name: x\ndepend: [{" + strings.Repeat("? [] : 1,", 1900) + "}]\n",
+		"keys of maps":  "name: x\ndepend: [{" + strings.Repeat("? {} : 1,", 1900) + "}]\n",
+		"alias keys":    "name: &a x\ndepend: [{" + strings.Repeat("*a : 1,", 1900) + "}]\n",
+		"binary":        "name: x\ndepend: [&a !!binary \"" + strings.Repeat("YWFh", 10_000) + "\"" + strings.Repeat(",*a", 9000) + "]\n",
+		"provides":      "name: x\nprovides: [&a !!binary \"" + strings.Repeat("YWFh", 10_000) + "\"" + strings.Repeat(",*a", 9000) + "]\n",
+		"long tag":      "name: x\ndepend: [&a !" + strings.Repeat("a", 40_000) + " [y]" + strings.Repeat(",*a", 9000) + "]\n",
+		"itself":        "name: x\ndepend: &a [" + strings.Repeat("*a,", 100) + "]\n",
 	} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
