@@ -192,3 +192,15 @@ func TestDownloads(t *testing.T) {
 		}
 	}
 }
+
+// A service of another version may not say how many are kept.
+func TestScheduleWithoutHowManyAreKept(t *testing.T) {
+	l := api.BackupList{Every: 24 * time.Hour}
+	if got := Schedule(i18n.New("en"), l, time.Now()); got != "Every 1 d" {
+		t.Errorf("%q", got)
+	}
+	l.Keep = 3
+	if got := Schedule(i18n.New("en"), l, time.Now()); got != "Every 1 d · 3 temporary kept" {
+		t.Errorf("%q", got)
+	}
+}
