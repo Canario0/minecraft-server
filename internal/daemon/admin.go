@@ -44,6 +44,16 @@ func (d *daemon) applyAdmin(ctx context.Context) ([]string, error) {
 	if name == "" {
 		return nil, nil
 	}
+	if of := pending.PendingAdminOf; of != "" {
+		m, err := d.manifest()
+		if err != nil {
+			return nil, err
+		}
+		if m.Install != of {
+			d.log.Printf("the administrator of a setup is not for the server that is there now; forgetting it")
+			return nil, d.savePendingAdmin("", "")
+		}
+	}
 	pid := d.sup.Snapshot().PID
 	var replies []string
 	for _, command := range []string{"whitelist add " + name, "op " + name} {

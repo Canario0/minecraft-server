@@ -36,6 +36,7 @@ type State struct {
 	GaveUp           bool        `json:"gave_up"`                    // the server failed after those crashes: the next start forgets them
 	PendingAdmin     string      `json:"pending_admin,omitempty"`    // player to make an administrator once Minecraft runs
 	PendingAdminBy   string      `json:"pending_admin_by,omitempty"` // account that asked for it
+	PendingAdminOf   string      `json:"pending_admin_of,omitempty"` // install of the server it was asked for; none by an older mcsctl
 	PendingSetup     *Setup      `json:"pending_setup,omitempty"`    // choices of a setup that has not written them all yet
 	History          []Event     `json:"history"`                    // newest first, at most 50
 	Launched         *Launched   `json:"launched,omitempty"`         // what the last Java was launched with

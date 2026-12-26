@@ -605,6 +605,53 @@ func TestPendingAdminOfAnotherServerIsForgotten(t *testing.T) {
 	}
 }
 
+// In series: the mode is in the environment. The administrator waits for the first start of the
+// server of its setup, also in another service, and is not one of a server placed after it.
+func TestPendingAdminIsOfItsServer(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		m := newMachine(t)
+		t.Setenv("FAKE_MODE", "port-in-use")
+		r := m.boot()
+		req := request()
+		req.Admin = "Ana"
+		_, err := r.setup(req)
+		wantKey(t, err, "supervisor.port_in_use")
+		r.shutdown()
+		if other {
+			placed, err := instance.ReadManifest(m.p.ServerDir)
+			must(t, err)
+			placed.Install = "another"
+			must(t, instance.WriteManifest(m.p.ServerDir, placed))
+		}
+		t.Setenv("FAKE_MODE", "")
+		m.boot().until("running")
+		if !other {
+			m.waitAdmin("Ana")
+			continue
+		}
+		eventually(t, "it is forgotten", func() bool { return m.state().Get().PendingAdmin == "" })
+		if strings.Contains(m.logged(), "a server operator") {
+			t.Errorf("it is an operator of this one:\n%s", m.logged())
+		}
+	}
+}
+
+// The backup of a server has its own administrators.
+func TestPendingAdminIsForgottenByARestore(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	r := m.stoppedServer()
+	id := r.made(api.BackupRequest{})
+	must(t, r.d.state.Update(func(s *state.State) { s.PendingAdmin, s.PendingAdminOf = "Ana", "another" }))
+	r.d.watchAdmin()
+	_, err := r.restore(api.RestoreRequest{Backup: id, NoBackup: true})
+	must(t, err)
+	eventually(t, "it is forgotten", func() bool { return r.d.state.Get().PendingAdmin == "" })
+	if strings.Contains(m.logged(), "a server operator") {
+		t.Errorf("it is an operator of this one:\n%s", m.logged())
+	}
+}
+
 func TestSetupWithUnwritableConfig(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
