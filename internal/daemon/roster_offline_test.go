@@ -141,15 +141,21 @@ func TestOfflineBanKeepsTheOther(t *testing.T) {
 	m.wantAccounts(roster.BansFile, mojangsNotch, roster.OfflineUUID("Notch"))
 }
 
-// What the file says already, Minecraft may not have read: it is told every time.
+// What the file says already, Minecraft may not have read: it is told every time, and it is
+// said that there was nothing to change.
 func TestOfflineWhitelistIsReadAgain(t *testing.T) {
 	t.Parallel()
 	_, r := offlineServer(t, false)
-	for range 2 {
-		_, err := r.changePlayers(offlineTo("Notch", api.WhitelistAdd))
-		must(t, err)
+	for _, action := range []string{api.WhitelistAdd, api.WhitelistRemove} {
+		for _, want := range []string{"players.did_" + action, "players.same"} {
+			ps, err := r.changePlayers(offlineTo("Notch", action))
+			must(t, err)
+			if got := did(ps); len(got) != 1 || !strings.HasPrefix(got[0], want) {
+				t.Errorf("%s: said %q, want %s", action, got, want)
+			}
+		}
 	}
-	if got := r.commanded(); len(got) != 2 {
+	if got := r.commanded(); len(got) != 4 {
 		t.Errorf("told %q", got)
 	}
 }
