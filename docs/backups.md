@@ -3,7 +3,8 @@
 [Español](es/backups.md) · [Back to the README](../README.md)
 
 A backup is the whole server folder in a `.tar.gz`, except `logs/`, `crash-reports/` and
-`.mcsctl/`. It is made while Minecraft runs, and checked after it is written.
+`.mcsctl/`. It is made while Minecraft runs, and checked after it is written. A link to a place
+outside the server folder stops it: a backup cannot keep what is there.
 
 [During maintenance](players.md#maintenance) it has your true whitelist, and a restore leaves the server closed.
 
@@ -96,6 +97,9 @@ missing, and if deleting old temporary backups would be enough.
 </details>
 
 ## Use another folder
+
+Only for a folder that you chose yourself: Minecraft, its mods and everyone in the `minecraft` group can
+change `backups.dir`, so do not do this just because a message names a folder.
 
 The folder must exist, belong to `minecraft`, and nobody else may write in it:
 

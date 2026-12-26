@@ -1274,7 +1274,7 @@ func TestApplyDowngradeWarnsYellow(t *testing.T) {
 // Jars copied as root are said under the table, and only then.
 func TestRootNote(t *testing.T) {
 	t.Parallel()
-	for lang, note := range map[string]string{"en": "Root jars: sudo mv them out of mods, then mcsctl mods add ./FILE.jar", "es": "Jars de root: sácalos de mods (sudo mv) y mcsctl mods add ./FICHERO.jar"} {
+	for lang, note := range map[string]string{"en": "Root jars: sudo -u minecraft mv them to /tmp, then mcsctl mods add", "es": "Jars de root: sudo -u minecraft mv a /tmp, y luego mcsctl mods add"} {
 		s := modsService()
 		r := inMods(t, s, lang, 80, 24)
 		if r.says(note[:15]) {
