@@ -67,6 +67,7 @@ type fakeBackend struct {
 	changePlan  ChangePlan
 	players     PlayerList
 	playersPlan PlayersPlan
+	maintenance MaintenancePlan
 	mods        Mods
 	modsPlan    ModsPlan
 	modCheck    ModCheck
@@ -151,6 +152,23 @@ func (b *fakeBackend) ApplyPlayers(_ context.Context, user string, r ApplyPlayer
 		return b.act("apply players")
 	}
 	on(Progress{Step: i18n.Message{Key: "players.did_op", Args: []string{"Ana", "2"}}})
+	return nil
+}
+
+func (b *fakeBackend) MaintenancePlan(_ context.Context, on bool) (MaintenancePlan, error) {
+	b.called("maintenance plan %v", on)
+	if b.act != nil {
+		return MaintenancePlan{}, b.act("maintenance plan")
+	}
+	return b.maintenance, nil
+}
+
+func (b *fakeBackend) SetMaintenance(_ context.Context, user string, r MaintenanceRequest, on func(Progress)) error {
+	b.called("maintenance %v %q %v %v %v by %s", r.On, r.Reason, r.Warn, r.Now, r.Agreed, user)
+	if b.act != nil {
+		return b.act("maintenance")
+	}
+	on(Progress{Step: i18n.Message{Key: "maintenance.closed"}})
 	return nil
 }
 
@@ -493,6 +511,75 @@ func TestPlayerChangesRoundTrip(t *testing.T) {
 	routes = map[string]route{}
 	_, plan := c.PlayersPlan(t.Context(), changes)
 	for _, err := range []error{plan, c.ApplyPlayers(t.Context(), r, on)} {
+		if First(err).Key != "api.old_service" {
+			t.Errorf("an older service: %v", err)
+		}
+	}
+}
+
+func TestMaintenanceRoutes(t *testing.T) {
+	b := &fakeBackend{maintenance: MaintenancePlan{
+		Asks: []i18n.Message{{Key: "maintenance.no_admins"}}, Players: &Players{Online: 1, Max: 20, Names: []string{"Ana"}},
+	}}
+	s := serve(t, b)
+	c := Dial(s.socket)
+	for _, on := range []bool{true, false} {
+		if got, err := c.MaintenancePlan(t.Context(), on); err != nil || !reflect.DeepEqual(got, b.maintenance) {
+			t.Errorf("%v: %+v, %v", on, got, err)
+		}
+	}
+	var steps []string
+	on := func(p Progress) { steps = append(steps, p.Step.Key) }
+	r := MaintenanceRequest{ID: "m-1", On: true, Reason: "disk", Now: true, Agreed: true}
+	if err := c.SetMaintenance(t.Context(), r, on); err != nil || !slices.Equal(steps, []string{"maintenance.closed"}) {
+		t.Errorf("steps %q, %v", steps, err)
+	}
+	want := []string{"maintenance plan true", "maintenance plan false", `maintenance true "disk" <nil> true true by ` + me(t)}
+	if got := b.seen(); !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	for _, tt := range []struct {
+		method, path, body string
+		code               int
+		key                string
+	}{
+		{"POST", "/v1/maintenance/plan?on=true", "", 405, "api.method"},
+		{"GET", "/v1/maintenance", "", 405, "api.method"},
+		{"GET", "/v1/maintenance/plan", "", 400, "api.bad_request"},
+		{"GET", "/v1/maintenance/plan?on=yes", "", 400, "api.bad_request"},
+		{"GET", "/v1/maintenance/plan?on=%zz", "", 400, "api.bad_request"},
+		{"POST", "/v1/maintenance", "", 400, "api.bad_request"},
+		{"POST", "/v1/maintenance", `{"on":"yes"}`, 400, "api.bad_request"},
+		{"POST", "/v1/maintenance", `{"id":"a b","on":true}`, 400, "api.bad_request"},
+		{"POST", "/v1/maintenance", strings.Repeat("x", maxBody+1), 413, "api.too_large"},
+	} {
+		if resp, body := s.raw(t, tt.method, tt.path, tt.body, nil); resp.StatusCode != tt.code || !strings.Contains(body, tt.key) {
+			t.Errorf("%s %s: %d %.200s, want %d %s", tt.method, tt.path, resp.StatusCode, body, tt.code, tt.key)
+		}
+	}
+	// Without on, it would open the server.
+	for _, body := range []string{`{}`, `null`, `{"onn":true}`, `{"on":null,"agreed":true}`} {
+		if resp, got := s.raw(t, "POST", "/v1/maintenance", body, nil); resp.StatusCode != 400 ||
+			!strings.Contains(got, `{"key":"api.bad_request","args":["on"]}`) {
+			t.Errorf("%s: %d %.200s", body, resp.StatusCode, got)
+		}
+	}
+	if got := b.seen(); !slices.Equal(got, want) {
+		t.Errorf("a rejected request got through: %q", got)
+	}
+	for _, known := range []error{ErrMaintenanceAlready, ErrMaintenanceNone, ErrMaintenanceAsks} {
+		b.act = func(string) error { return known }
+		_, plan := c.MaintenancePlan(t.Context(), true)
+		for _, err := range []error{plan, c.SetMaintenance(t.Context(), r, on)} {
+			if !errors.Is(err, known) {
+				t.Errorf("%v: %v", known, err)
+			}
+		}
+	}
+	defer func(m map[string]route) { routes = m }(routes)
+	routes = map[string]route{}
+	_, plan := c.MaintenancePlan(t.Context(), true)
+	for _, err := range []error{plan, c.SetMaintenance(t.Context(), r, on)} {
 		if First(err).Key != "api.old_service" {
 			t.Errorf("an older service: %v", err)
 		}

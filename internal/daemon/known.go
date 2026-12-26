@@ -13,10 +13,14 @@ import (
 // the server has seen, sorted, each once. A file that cannot be read gives none.
 func (d *daemon) KnownPlayers() []string {
 	var names []string
+	whitelist := func(string) ([]roster.Entry, error) {
+		kept, _, _, err := d.whitelists()
+		return kept, err
+	}
 	for _, list := range []struct {
 		file string
 		read func(dir string) ([]roster.Entry, error)
-	}{{roster.WhitelistFile, roster.Whitelist}, {roster.KnownFile, roster.Known}} {
+	}{{roster.WhitelistFile, whitelist}, {roster.KnownFile, roster.Known}} {
 		path := filepath.Join(d.p.ServerDir, list.file)
 		found, err := list.read(d.p.ServerDir)
 		why := ""

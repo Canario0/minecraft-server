@@ -398,7 +398,7 @@ func (d *daemon) ready(op *operation, patient bool, onReason func(i18n.Message) 
 }
 
 func (d *daemon) Command(ctx context.Context, user, line string) ([]string, error) {
-	if strings.ContainsFunc(line, invisible) {
+	if strings.ContainsFunc(line, api.Invisible) {
 		return nil, api.Fail(http.StatusBadRequest, "daemon.control_chars")
 	}
 	if d.sup.Snapshot().Phase != supervisor.Running {

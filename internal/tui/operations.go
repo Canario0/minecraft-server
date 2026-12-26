@@ -76,6 +76,8 @@ func (m *model) done(msg doneMsg) tea.Cmd {
 		say = m.mods.finish(m, msg.err)
 	case op.name == "players":
 		say = m.roster.finish(m, msg.err)
+	case op.name == "maintenance":
+		say = m.maintained(msg.err)
 	case op.name == "kill" && f != nil:
 		f.killed(m, msg.killed, msg.err)
 	case f != nil && f.id == op.service:
@@ -133,6 +135,11 @@ func (m *model) explain(err error) string {
 // inPanel are the messages that name a command of the CLI, as the panel says them.
 var inPanel = map[string]string{
 	"mods.backup_made":          "tui.mods.backup_made",
+	"maintenance.asks":          "tui.maintenance.asks",
+	"maintenance.left_closing":  "tui.maintenance.left_closing",
+	"maintenance.left_opening":  "tui.maintenance.left_opening",
+	"maintenance.not_closed":    "tui.maintenance.not_closed",
+	"maintenance.not_opened":    "tui.maintenance.not_opened",
 	"players.admin_still_joins": "tui.players.admin_still_joins",
 	"players.may_be_op":         "tui.players.may_be_op",
 	"players.may_be_listed":     "tui.players.may_be_listed",

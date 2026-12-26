@@ -6,7 +6,8 @@ import (
 	"io"
 	"log"
 	"strings"
-	"unicode"
+
+	"github.com/Canario0/minecraft-server/internal/api"
 )
 
 // newLog returns a logger whose entries take exactly one line of visible text,
@@ -18,7 +19,7 @@ type lineWriter struct{ w io.Writer }
 
 func (l lineWriter) Write(entry []byte) (int, error) {
 	line := strings.Map(func(r rune) rune {
-		if invisible(r) {
+		if api.Invisible(r) {
 			return ' '
 		}
 		return r
@@ -27,12 +28,4 @@ func (l lineWriter) Write(entry []byte) (int, error) {
 		return 0, err
 	}
 	return len(entry), nil
-}
-
-const zeroWidthJoiner = '\u200d' // part of many emoji
-
-// invisible reports whether r is a control or formatting character, which can
-// break a line or change how the rest of it looks.
-func invisible(r rune) bool {
-	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) && r != zeroWidthJoiner
 }

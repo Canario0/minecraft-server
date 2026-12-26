@@ -50,8 +50,30 @@ func TestParsePlayerList(t *testing.T) {
 		{"Saved the game", nil, false},
 		{"", nil, false},
 	} {
-		if names, ok := parsePlayerList(tt.line); ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
+		names, ok := parsePlayerList(tt.line)
+		if ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
 			t.Errorf("%q: %q %v", tt.line, names, ok)
+		}
+	}
+}
+
+func TestKickAnswer(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		lines    string
+		some, ok bool
+	}{
+		{"[12:00:01] [Server thread/INFO]: System chat: No player was found", false, true},
+		{"[12:00:01] [Server thread/INFO]: No player was found", false, true},
+		{"[12:00:01 INFO]: System chat: Kicked [Fri] Bob: new disk", true, true},
+		{"a line of a plugin\n[12:00:01 INFO]: Kicked @a: new disk\n[12:00:01 INFO]: Kicked Bob: new disk", true, true},
+		{"[12:00:01] [Server thread/INFO]: <Bob> No player was found", false, false},
+		{"[12:00:01] [Worker/INFO]: No player was found", false, false},
+		{"[12:00:01] [Server thread/INFO]: Unknown or incomplete command. See below for error", false, false},
+		{"", false, false},
+	} {
+		if some, ok := kickAnswer(strings.Split(tt.lines, "\n")); some != tt.some || ok != tt.ok {
+			t.Errorf("%q: %v %v", tt.lines, some, ok)
 		}
 	}
 }
@@ -395,7 +417,7 @@ func TestListIsNotSentToAnotherJava(t *testing.T) {
 	must(t, r.Restart(t.Context(), api.StopOptions{}))
 	ctx, cancel := context.WithTimeout(t.Context(), playersLimit)
 	defer cancel()
-	if names := r.d.list(ctx, old); names != nil {
+	if names, answered := r.d.list(ctx, old); answered {
 		t.Errorf("%q", names)
 	}
 	g.wantLists(0)

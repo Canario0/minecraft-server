@@ -3,11 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/md5"
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,14 +101,76 @@ func (l *lists) command(cmd, rest string) {
 	case "pardon":
 		l.withProfile(rest, l.pardon)
 	case "kick":
-		reason = cmp.Or(reason, "Kicked by an operator")
-		kicked := matching(readPlayers(), name)
-		if kicked == "" {
-			answer("No player was found")
+		kick(rest)
+	}
+}
+
+// plainName is what the argument of kick takes without a selector.
+var plainName = regexp.MustCompile(`^[0-9A-Za-z_.+-]+$`)
+
+// kick is for a name, @a, or @a[name=!"NAME",name=!"NAME"], everybody but those, where " and \
+// have a \ before, with a reason.
+func kick(rest string) {
+	target, reason, _ := strings.Cut(rest, " ")
+	is := func(player string) bool { return strings.EqualFold(player, target) }
+	if selector, ok := strings.CutPrefix(rest, "@a["); ok {
+		var but []string
+		if but, reason, ok = excluded(selector); !ok {
+			answer("Incorrect argument for command")
 			return
 		}
-		answer("Kicked " + kicked + ": " + reason)
-		disconnect(reason, func(player string) bool { return player == kicked })
+		is = func(player string) bool { return !slices.Contains(but, player) }
+	} else if target == "@a" {
+		is = func(string) bool { return true }
+	} else if !plainName.MatchString(target) {
+		answer("Incorrect argument for command")
+		return
+	}
+	reason = cmp.Or(reason, "Kicked by an operator")
+	kicked := slices.DeleteFunc(readPlayers(), func(player string) bool { return !is(player) })
+	if len(kicked) == 0 {
+		answer("No player was found")
+		return
+	}
+	for _, player := range kicked {
+		answer("Kicked " + player + ": " + reason)
+	}
+	disconnect(reason, is)
+}
+
+// kickAndThen is kick and what after says, seen all at once. Paper's format writes elsewhere.
+func (l *lists) kickAndThen(rest, after string) {
+	var said bytes.Buffer
+	out := output
+	output = &said
+	kick(rest)
+	for line := range strings.Lines(after) {
+		cmd, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if cmd == "join" {
+			replace("players.txt", []byte(strings.Join(append(readPlayers(), rest), "\n")))
+		} else {
+			l.command(cmd, rest)
+		}
+	}
+	output = out
+	output.Write(said.Bytes())
+}
+
+var notName = regexp.MustCompile(`^name=!"((?:[^"\\]|\\["\\])*)"([],])`)
+
+// excluded reads the rest of a selector, after its [, and the reason after it.
+func excluded(s string) (names []string, reason string, ok bool) {
+	for {
+		m := notName.FindStringSubmatch(s)
+		if m == nil {
+			return nil, "", false
+		}
+		names = append(names, strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(m[1]))
+		s = s[len(m[0]):]
+		if m[2] == "]" {
+			reason, spaced := strings.CutPrefix(s, " ")
+			return names, reason, spaced || s == ""
+		}
 	}
 }
 
@@ -123,8 +187,8 @@ func (l *lists) whitelistCommand(sub, name string) {
 		answer("Whitelist is now turned " + sub)
 		l.enforce()
 	case "reload":
-		if list := load[profile](whitelistFile); list != nil {
-			l.whitelist = list
+		if exists(whitelistFile) { // without the file, the game keeps what it has
+			l.whitelist = load[profile](whitelistFile)
 		}
 		answer("Reloaded the whitelist")
 		l.enforce()

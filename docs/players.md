@@ -56,9 +56,9 @@ Every change is made at once. If it fails for somebody, it says for whom, and th
 
 With the whitelist off, the list also shows up to 50 players that the server knows.
 
-With it on, `op` also adds them to the whitelist, and `deop` leaves them there. An administrator can join
-without being in it, so to keep one out `whitelist remove` is not enough: use `deop` too. The tab does the
-same.
+With it on, `op` also adds them to the whitelist, except during [maintenance](#maintenance). `deop` leaves
+them there. An administrator can join without being in it, so to keep one out `whitelist remove` is not
+enough: use `deop` too. The tab does the same.
 
 ## Levels
 
@@ -107,3 +107,62 @@ Behind a proxy that checks the accounts, such as Velocity, those of Mojang are t
 
 The changes are made too, except `kick`. Only Minecraft can look for an account, so start it first for
 somebody who is in no list and whom the server does not know, or last looked up more than a month ago.
+
+## Maintenance
+
+It closes the server to everybody but the administrators while you work on it, and at the end leaves it as it
+was.
+
+```bash
+mcsctl maintenance on New disk, back at 8   # closes it; the reason is optional
+mcsctl maintenance off                      # ends it
+```
+
+It is also in the server menu (Ctrl+S), as **Maintenance…**.
+
+> [!WARNING]
+> End the maintenance before you install an older version of mcsctl: it does not know it, and you could lose
+> your whitelist.
+
+- The players are told, with the reason, and have as long as before a stop (`server.warn_players`). `--warn 1m` gives them another time, and `--now` does not wait. It can be cancelled during the countdown.
+- Then whoever is not an administrator is disconnected, and reads the reason. It cannot have `@a` or the like, which Minecraft would change for names.
+- With Minecraft stopped it works too: it will start closed. A restart does not open it.
+- It asks first if there is no administrator, or if ending it could disconnect one. `--yes` does not ask.
+
+While it lasts, a yellow row says so in all the tabs, and `mcsctl status` too.
+
+Who lets people in is always Minecraft, with its own whitelist: mcsctl puts the administrators in it for the
+time being, and gives yours back at the end, on or off as it was.
+
+| During maintenance | |
+|---|---|
+| Changes to the whitelist with mcsctl, and **Invite only (whitelist)** | count at the end. But if you take out somebody who was added with `/whitelist add` meanwhile, they leave at once |
+| Automatic updates | wait until the end; those you ask for do not |
+| Bans, kicks and administrators | at once: a new administrator can join, and who stops being one with mcsctl is disconnected |
+| [Backups](backups.md) | go on, and have your true whitelist |
+| Restoring a backup | the server stays closed, and at the end has the whitelist of the backup |
+
+### In the game
+
+- `/whitelist add NAME` lets somebody in at once, and they stay in the whitelist at the end.
+- `/whitelist off` opens the server to everybody. The row says it in red, and mcsctl does not close it again by itself: use `mcsctl maintenance on`, or `off` to end it.
+- To let in somebody who is no longer an administrator, use `mcsctl players deop NAME` and then `/whitelist add NAME`. With `/deop` they stop being one at once too, but they stay in and can still join until Minecraft next starts: then mcsctl takes them out of the temporary list, even if you added them.
+
+### If something is left undone
+
+After a power cut, the service finishes closing or opening when it starts. If it cannot, the row says `half closed` or `half open`, and `mcsctl status` says what to do: `mcsctl maintenance on` goes on closing, and `off` opens.
+
+### Without mcsctl
+
+Your whitelist is in `/var/lib/mcsctl/minecraft/.mcsctl/maintenance.json`, also if you remove the package. To
+put it back by hand, with Minecraft stopped and `jq` installed:
+
+```bash
+sudo -u minecraft sh -c 'cd /var/lib/mcsctl/minecraft &&
+  jq .whitelist .mcsctl/maintenance.json >whitelist.json &&
+  sed -i "s/^white-list=.*/white-list=$(jq .on .mcsctl/maintenance.json)/" server.properties &&
+  rm .mcsctl/maintenance.json'
+```
+
+Who was added in the game meanwhile is not in it. Replacing the whole folder of the server with a backup by
+hand also ends the maintenance.

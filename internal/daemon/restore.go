@@ -396,6 +396,12 @@ func (d *daemon) putBack(op *operation, job restoreJob, r state.Restore, emit fu
 		return api.Progress{}, errCut
 	}
 	if err == nil {
+		err = d.prepareMaintenance(id, emit)
+	}
+	if errors.Is(err, errCut) {
+		return api.Progress{}, err
+	}
+	if err == nil {
 		r.Phase = phaseSwapping
 		r.Names, r.Aside, err = d.toSwap(d.extracted(id))
 	}
@@ -615,6 +621,9 @@ func (d *daemon) swap(r state.Restore, cut func(string) bool) error {
 
 // unswap puts back what swap moved, deduced from what there is: the server as it was.
 func (d *daemon) unswap(r state.Restore) error {
+	if err := d.returnMaintenance(r.Backup); err != nil {
+		return err
+	}
 	d.folderMu.Lock()
 	defer d.folderMu.Unlock()
 	defer d.server.forget()
@@ -639,10 +648,14 @@ func (d *daemon) unswap(r state.Restore) error {
 }
 
 // dropRestore forgets r for the restore it kept, if any, and only then removes what it
-// extracted and its empty set-aside folder: a half-removed extraction is never placed.
+// extracted, its maintenance and its empty set-aside folder: a half-removed extraction is never
+// placed.
 func (d *daemon) dropRestore(r state.Restore) error {
 	if err := d.state.Update(func(s *state.State) { s.Restore = r.Kept }); err != nil {
 		return cannotUse(statePath(d.p), err)
+	}
+	if err := d.dropNextMaintenance(); err != nil {
+		return err
 	}
 	if err := os.RemoveAll(d.extracted(r.Backup)); err != nil {
 		return cannotUse(d.extracted(r.Backup), err)
@@ -683,6 +696,9 @@ func (d *daemon) placed(r state.Restore) error {
 		if err := moveNew(work, filepath.Join(d.setAsideDir(r.Backup), ".mcsctl", filepath.Base(work))); err != nil && !missing(work) {
 			return err
 		}
+	}
+	if err := d.placeMaintenance(r.Backup); err != nil { // before the phase, so that a cut does it again
+		return err
 	}
 	var undone *state.Change
 	active := d.active()
@@ -752,6 +768,11 @@ func (d *daemon) restored() {
 // anything launches Java: never half one world and half another.
 func (d *daemon) finishRestore() {
 	r := d.state.Get().Restore
+	if r == nil || r.Phase != phaseSwapping { // it did not get to the swap, or has ended
+		if err := d.dropNextMaintenance(); err != nil {
+			d.log.Printf("cannot remove what a restore left: %s", english(err))
+		}
+	}
 	if r == nil {
 		return
 	}

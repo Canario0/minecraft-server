@@ -195,6 +195,10 @@ type fakeBackend struct {
 	playersPlan     func([]api.PlayerChange) api.PlayersPlan
 	playersApplying []api.ApplyPlayersRequest
 	applyPlayers    func(api.ApplyPlayersRequest, func(api.Progress)) error
+	// Maintenance: the plan, the requests, and what one does besides noting it.
+	maintenancePlan func(on bool) (api.MaintenancePlan, error)
+	maintaining     []api.MaintenanceRequest
+	setMaintenance  func(api.MaintenanceRequest, func(api.Progress)) error
 }
 
 func (b *fakeBackend) do(call string) error { b.calls = append(b.calls, call); return b.err }
@@ -254,6 +258,19 @@ func (b *fakeBackend) ApplyPlayers(_ context.Context, _ string, r api.ApplyPlaye
 		return b.applyPlayers(r, on)
 	}
 	return b.do("apply players")
+}
+func (b *fakeBackend) MaintenancePlan(_ context.Context, on bool) (api.MaintenancePlan, error) {
+	if b.maintenancePlan != nil {
+		return b.maintenancePlan(on)
+	}
+	return api.MaintenancePlan{}, b.do("maintenance plan")
+}
+func (b *fakeBackend) SetMaintenance(_ context.Context, _ string, r api.MaintenanceRequest, on func(api.Progress)) error {
+	b.maintaining = append(b.maintaining, r)
+	if b.setMaintenance != nil {
+		return b.setMaintenance(r, on)
+	}
+	return b.do("maintenance")
 }
 func (b *fakeBackend) Setup(_ context.Context, _ string, r api.SetupRequest, on func(api.Progress)) error {
 	b.setup = r

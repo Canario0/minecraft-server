@@ -5,6 +5,7 @@
 package present
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,14 @@ func Phase(p *i18n.Printer, st api.Status) (mark, words string) {
 		words = st.Phase
 	}
 	return mark, words
+}
+
+// LeftHalfWay reports whether maintenance was cut while it closed or opened the server, so
+// it cannot be said who can join.
+func LeftHalfWay(st api.Status) bool {
+	return slices.ContainsFunc(st.Warnings, func(w i18n.Message) bool {
+		return w.Key == "maintenance.left_closing" || w.Key == "maintenance.left_opening"
+	})
 }
 
 // Server names the loader and the version of the game, ready to be shown.

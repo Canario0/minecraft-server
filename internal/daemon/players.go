@@ -124,17 +124,17 @@ func (d *daemon) find(q *question) {
 	if res.Online == 0 {
 		return
 	}
-	q.answer.Names = d.list(ctx, q.of)
+	q.answer.Names, _ = d.list(ctx, q.of)
 	if q.answer.Names != nil { // it is newer
 		q.answer.Online = len(q.answer.Names)
 	}
 }
 
-// list returns the names of the players, or nil if Minecraft does not answer in time
-// or they cannot be told apart.
-func (d *daemon) list(ctx context.Context, of javaRun) []string {
+// list returns the names of the players, or nil if they cannot be told apart, and whether
+// Minecraft has answered in time.
+func (d *daemon) list(ctx context.Context, of javaRun) (names []string, answered bool) {
 	if d.owesList(of) {
-		return nil // its answer would pass for the one to another list
+		return nil, false // its answer would pass for the one to another list
 	}
 	handing := func() error {
 		if d.handing.Load() {
@@ -143,11 +143,11 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 		return nil
 	}
 	if trylock.Wait(ctx, d.console.TryLock, handing) != nil {
-		return nil
+		return nil, false
 	}
 	defer d.console.Unlock()
 	if runOf(d.sup.Snapshot()) != of { // the wait was long
-		return nil
+		return nil, false
 	}
 	lines, leave := d.sup.Subscribe()
 	unsent := make(chan struct{}) // closed if Minecraft will never read it
@@ -162,18 +162,18 @@ func (d *daemon) list(ctx context.Context, of javaRun) []string {
 		case line := <-lines:
 			if names, ok := listAnswer(line); ok {
 				leave()
-				return names
+				return names, true
 			}
 		case <-unsent:
 			leave()
-			return nil
+			return nil, false
 		case <-ctx.Done():
 			d.setLate(of)
 			go func() {
 				defer leave()
 				d.discardLate(of, lines, unsent)
 			}()
-			return nil
+			return nil, false
 		}
 	}
 }
@@ -260,4 +260,19 @@ func parsePlayerList(line string) (names []string, ok bool) {
 		}
 	}
 	return names, true
+}
+
+// kickAnswer reads the answer to a kick: whether somebody was disconnected, if it can be told.
+func kickAnswer(lines []string) (some, ok bool) {
+	for _, line := range lines {
+		l, parsed := mcout.Parse(line)
+		if !parsed || !l.Server() {
+			continue
+		}
+		if strings.HasPrefix(l.Text, "Kicked ") {
+			return true, true
+		}
+		ok = ok || l.Text == "No player was found"
+	}
+	return false, ok
 }

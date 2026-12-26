@@ -145,6 +145,18 @@ func (c *Client) ApplyPlayers(ctx context.Context, r ApplyPlayersRequest, on fun
 	return knownError(oldService(c.progress(ctx, "/v1/players/apply", r, on)))
 }
 
+// MaintenancePlan is what has to be agreed to before closing the server or opening it.
+func (c *Client) MaintenancePlan(ctx context.Context, on bool) (MaintenancePlan, error) {
+	var p MaintenancePlan
+	err := oldService(c.call(ctx, http.MethodGet, "/v1/maintenance/plan?on="+strconv.FormatBool(on), nil, &p))
+	return p, knownError(err)
+}
+
+// SetMaintenance goes on in the service if ctx ends.
+func (c *Client) SetMaintenance(ctx context.Context, r MaintenanceRequest, on func(Progress)) error {
+	return knownError(oldService(c.progress(ctx, "/v1/maintenance", r, on)))
+}
+
 // KnownPlayers returns the names of the whitelist and of the players that the server
 // has seen. A service too old to say them has none.
 func (c *Client) KnownPlayers(ctx context.Context) ([]string, error) {
@@ -581,14 +593,30 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 	return ErrInterrupted
 }
 
-// knownError makes these errors recognisable again. An error with several messages
+// knownErrors are the errors of the service that callers look for with errors.Is.
+var knownErrors = []error{
+	logs.ErrStale,
+	ErrInterrupted,
+	ErrOtherOperation,
+	ErrTooLate,
+	ErrAlreadyStopped,
+	ErrSettingsChanged,
+	ErrFreeChanged,
+	ErrPlanChanged,
+	ErrNeedsRestart,
+	ErrMaintenanceAlready,
+	ErrMaintenanceNone,
+	ErrMaintenanceAsks,
+}
+
+// knownError makes knownErrors recognisable again. An error with several messages
 // stays as it is: turning it into one would lose the others.
 func knownError(err error) error {
 	msgs := Messages(err)
 	if len(msgs) != 1 {
 		return err
 	}
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged, ErrPlanChanged, ErrNeedsRestart} {
+	for _, known := range knownErrors {
 		if First(known).Key == msgs[0].Key {
 			return known
 		}

@@ -363,3 +363,68 @@ func TestOfflineUUID(t *testing.T) {
 		}
 	}
 }
+
+func TestRawOfNoFileIsAnEmptyList(t *testing.T) {
+	dir := t.TempDir()
+	for _, content := range []string{"", "null"} {
+		if content != "" {
+			put(t, dir, WhitelistFile, content)
+		}
+		if got, err := Raw(dir, WhitelistFile); err != nil || string(got) != "[]" {
+			t.Errorf("Raw of %q = %s, %v", content, got, err)
+		}
+	}
+}
+
+func TestRawAndReplace(t *testing.T) {
+	dir := t.TempDir()
+	const content = `[{"uuid":"u1","name":"Ana","note":1}]`
+	path := put(t, dir, WhitelistFile, content)
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Raw(dir, WhitelistFile); err != nil || string(got) != content {
+		t.Errorf("Raw = %s, %v", got, err)
+	}
+	if err := Replace(dir, WhitelistFile, json.RawMessage(`[]`)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "[]" {
+		t.Errorf("replaced with %s, %v", data, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("mode = %v, %v", info.Mode(), err)
+	}
+	for _, content := range []string{`{}`, `["Ana"]`, `[`} {
+		put(t, dir, WhitelistFile, content)
+		if got, err := Raw(dir, WhitelistFile); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("Raw of %s = %s, %v", content, got, err)
+		}
+	}
+}
+
+func TestEditAList(t *testing.T) {
+	list := json.RawMessage(`[{"uuid":"u1","name":"Ana","note":1}]`)
+	ana := Entry{UUID: "U1", Name: "Ana"}
+	if got, err := AddTo(list, ana); err != nil || string(got) != string(list) {
+		t.Errorf("adding who is there = %s, %v", got, err)
+	}
+	if _, err := AddTo(list, Entry{UUID: "u2", Name: "not valid"}); err == nil {
+		t.Error("an invalid name was added")
+	}
+	both, err := AddTo(list, steve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := RemoveFrom(both, named("Steve"))
+	if err != nil || !found || strings.Contains(string(got), "Steve") || !strings.Contains(string(got), `"note": 1`) {
+		t.Errorf("RemoveFrom = %s, %v, %v", got, found, err)
+	}
+	if got, found, err := RemoveFrom(list, named("Steve")); err != nil || found || string(got) != string(list) {
+		t.Errorf("removing who is not there = %s, %v, %v", got, found, err)
+	}
+	if got, _, err := RemoveFrom(list, named("Ana")); err != nil || string(got) != "[]" {
+		t.Errorf("removing the last one = %s, %v", got, err)
+	}
+}

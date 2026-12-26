@@ -549,7 +549,7 @@ func TestThePanelNamesNoCommands(t *testing.T) {
 	}
 	command := regexp.MustCompile(`mcsctl [a-z]+`) // it is one if it is not translated
 	said := 0
-	for _, found := range regexp.MustCompile(`"((?:players|daemon|update)\.[a-z_]+)":`).FindAllStringSubmatch(string(source), -1) {
+	for _, found := range regexp.MustCompile(`"((?:players|daemon|update|maintenance)\.[a-z_]+)":`).FindAllStringSubmatch(string(source), -1) {
 		key := panel(msg(found[1])).Key
 		en, es := i18n.New("en").T(key), i18n.New("es").T(key)
 		for _, c := range command.FindAllString(en, -1) {

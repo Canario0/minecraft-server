@@ -332,6 +332,7 @@ func lifecycle(t *testing.T, image, loader, game, other string, bin binaries) {
 	}
 
 	step("players", m.players)
+	step("maintenance", m.maintenance)
 
 	step("systemctl stop saves the world", func(t *testing.T) {
 		m.must(t, `runuser -u ana -- mcsctl cmd "time set 15000"`)
@@ -1237,6 +1238,10 @@ type status struct {
 	Version     string
 	Started     time.Time
 	NextBackup  time.Time `json:"next_backup"`
+	Maintenance *struct {
+		Reason string
+		Open   bool
+	}
 }
 
 func (m *machine) status(t *testing.T) status {
@@ -1504,6 +1509,7 @@ func (m *machine) dump(t *testing.T) {
 }
 
 type player struct {
+	name string
 	cmd  *exec.Cmd
 	out  *syncBuffer
 	done chan error
@@ -1513,7 +1519,7 @@ type player struct {
 // text in it.
 func (m *machine) player(t *testing.T, name string, seconds int, text string) *player {
 	t.Helper()
-	p := &player{out: new(syncBuffer), done: make(chan error, 1)}
+	p := &player{name: name, out: new(syncBuffer), done: make(chan error, 1)}
 	p.cmd = exec.Command("docker", "exec", m.name, "player", "/tmp/e2e-reports/generated/reports/packets.json",
 		fmt.Sprintf("127.0.0.1:%d", gamePort), name, strconv.Itoa(seconds), text)
 	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out

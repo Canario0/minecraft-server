@@ -82,6 +82,11 @@ func places(t *testing.T) []place {
 			r.until("the question", func() bool { return len(r.buttons()) == 2 })
 		})
 	}
+	maintenance := popup(func(r *rig) {
+		up()(r)
+		r.act((*model).openMaintenance)
+		r.until("the answers", func() bool { d, ok := r.m.popup.dialog.(*maintenanceDialog); return ok && d.known })
+	})
 	backupsAt := func(then ...string) func(r *rig) {
 		return func(r *rig) {
 			up("5")(r)
@@ -271,6 +276,14 @@ func places(t *testing.T) []place {
 		}},
 		{name: "menu", first: "Enter", reach: popup(up("ctrl+s"))},
 		{name: "menu, stopped", serve: stopped, first: "Enter", reach: popup(up("ctrl+s"))},
+		{name: "maintenance, begin", text: true, first: "Enter", harmful: true, serve: func(s *service) { s.roster = someone() }, reach: maintenance},
+		{name: "maintenance, to agree", text: true, first: "Enter", harmful: true, serve: func(s *service) {
+			s.closing.plan = func(bool) api.MaintenancePlan { return asking("maintenance.no_admins") }
+		}, reach: maintenance},
+		{name: "maintenance, closed", first: "Enter", serve: func(s *service) { s.st.Maintenance = &api.Maintenance{Since: time.Now(), User: "ana"} }, reach: maintenance},
+		{name: "maintenance, open", first: "Enter", harmful: true, serve: func(s *service) {
+			s.st.Maintenance = &api.Maintenance{Since: time.Now(), User: "ana", Open: true}
+		}, reach: maintenance},
 		{name: "stop", first: "Enter", harmful: true, reach: popup(func(r *rig) { up()(r); r.ask("stop") })},
 		{name: "restart", first: "Enter", harmful: true, reach: popup(func(r *rig) { up()(r); r.ask("restart") })},
 		{name: "follow", first: "Enter", serve: func(s *service) { s.waits["stop"] = make(chan struct{}) }, reach: func(r *rig) {
@@ -730,16 +743,16 @@ func TestControlsAreConsistent(t *testing.T) {
 						r = open()
 						sheet := r.m.popup.dialog.sheet(r.m)
 						last, first := len(sheet.buttons)-1, sheet.stops()[0]
-						across := last
+						left, right := first, last
 						if r.m.popup.free {
-							across = first // → moves along the text
+							left, right = onField, onField // they move along the text
 						}
 						for _, tt := range []struct {
 							key  string
 							want int
 						}{
-							{"right", across},
-							{"left", first},
+							{"right", right},
+							{"left", left},
 							{"tab", last},
 							{"shift+tab", first},
 							{"down", last},

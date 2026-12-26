@@ -786,6 +786,7 @@ func TestTooSoonMovesNothing(t *testing.T) {
 		},
 		"menu":        func(*rig) dialog { return menu{} },
 		"stop":        func(r *rig) dialog { return newConfirm(r.m, "stop") },
+		"maintenance": func(r *rig) dialog { return &maintenanceDialog{known: true, warn: "10s"} },
 		"backup":      func(r *rig) dialog { return backupMenu{r.m.backups.rows[0].ID} },
 		"delete":      func(r *rig) dialog { return deleteAsk{r.m.backups.rows[0].ID} },
 		"old backups": func(r *rig) dialog { return freeAsk{offer: &api.FreeOffer{IDs: []string{"a", "b"}, Bytes: 1 << 20}} },

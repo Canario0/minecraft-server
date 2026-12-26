@@ -130,7 +130,7 @@ func (a *app) root() *cobra.Command {
 			return cmd.Help()
 		},
 	})
-	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd(), a.console(), a.logs(), a.status(), a.updates(), a.upgrade(), a.mods(), a.playersCmd(), a.backup(), a.deleteServer(), a.config(), a.packageNote())
+	root.AddCommand(a.serve(), a.setup(), a.start(), a.stop(), a.restart(), a.cmd(), a.console(), a.logs(), a.status(), a.updates(), a.upgrade(), a.mods(), a.playersCmd(), a.maintenance(), a.backup(), a.deleteServer(), a.config(), a.packageNote())
 	return root
 }
 
@@ -172,9 +172,15 @@ func (a *app) help(cmd *cobra.Command) {
 	fmt.Fprintf(&b, "%s\n\n%s\n  %s\n", cmd.Short, a.text.T("cli.usage"), cmd.UseLine())
 	if cmd.HasAvailableSubCommands() {
 		fmt.Fprintf(&b, "\n%s\n", a.text.T("cli.commands"))
+		width := 10
 		for _, c := range cmd.Commands() {
 			if !c.Hidden {
-				fmt.Fprintf(&b, "  %-10s %s\n", c.Name(), c.Short)
+				width = max(width, len(c.Name()))
+			}
+		}
+		for _, c := range cmd.Commands() {
+			if !c.Hidden {
+				fmt.Fprintf(&b, "  %-*s %s\n", width, c.Name(), c.Short)
 			}
 		}
 	}

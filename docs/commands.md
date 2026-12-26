@@ -14,6 +14,7 @@
 | `mcsctl logs` | [shows the log](#logs) |
 | `mcsctl config` | shows and changes the [settings](settings.md) |
 | `mcsctl players` | shows and changes the [players](players.md): whitelist, administrators and bans |
+| `mcsctl maintenance on`, `off` | closes the server to everybody but the administrators, [for maintenance](players.md#maintenance), and opens it again |
 | `mcsctl mods` | shows and changes the [mods](mods.md) |
 | `mcsctl updates`, `upgrade` | [updates](mods.md#updates), and [the game version](mods.md#change-the-game-version) |
 | `mcsctl backup` | makes and restores [backups](backups.md) |

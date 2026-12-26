@@ -232,10 +232,12 @@ func (d *daemon) scheduledCheck(ctx context.Context) error {
 const (
 	heldByPlayers = "update.held.players"
 	heldNoCount   = "update.held.no_count"
+
+	heldMaintenance = "update.held.maintenance"
 )
 
 // applyDue is now inside the window, when the owner wants the updates found applied and
-// nothing but the players holds them.
+// nothing but the players or maintenance holds them.
 func applyDue(now time.Time, st state.State, c config.Config) (time.Time, bool) {
 	u, f, h := c.Updates, st.Updates.Found, st.Updates.Held
 	if f == nil || h != nil && !forPlayers(h.Reason) || !config.InWindow(u.Window, now) {
@@ -244,8 +246,9 @@ func applyDue(now time.Time, st state.State, c config.Config) (time.Time, bool) 
 	return now, u.AutoMods && f.Any()
 }
 
+// forPlayers is whether why is one of those.
 func forPlayers(why []i18n.Message) bool {
-	return len(why) > 0 && (why[0].Key == heldByPlayers || why[0].Key == heldNoCount)
+	return len(why) > 0 && slices.Contains([]string{heldByPlayers, heldNoCount, heldMaintenance}, why[0].Key)
 }
 
 func (d *daemon) applyTask() task {
@@ -257,7 +260,7 @@ func (d *daemon) servesNow() bool { return d.hasServer() && d.runs() }
 
 // autoApply applies what was found, only while Minecraft runs with nobody playing.
 // Anything else that stops it, a failure or a cancel too, holds it with the reason in
-// Held until the next look; the players only until the next round.
+// Held until the next look; the players and maintenance only until the next round.
 func (d *daemon) autoApply(ctx context.Context) error {
 	forgotten := d.forgotten.Load() // what is held is for what was found until now
 	if err := d.nobodyPlays(ctx); err != nil {

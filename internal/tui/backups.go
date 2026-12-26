@@ -646,7 +646,7 @@ func idTime(id string) (time.Time, bool) {
 // opRun is an operation that was asked for from here, of any of the kinds, and what is said
 // of it.
 type opRun struct {
-	kind       string // backup, restore, delete, update, upgrade, mods or players
+	kind       string // backup, restore, delete, update, upgrade, mods, players or maintenance
 	id         string
 	since      time.Time
 	name, date string      // of the backup that is made or restored; when it is made, the service says the date
@@ -654,6 +654,7 @@ type opRun struct {
 	mods       *modsAsk    // what changes to mods were asked for
 	kick       bool        // of the players, somebody is disconnected and nothing else
 	asked      int         // how many changes to the players
+	closing    api.MaintenanceRequest
 	// made is the step that says that it has ended, and warnings are what it warned of.
 	// They are written while the call goes on, and read after the call has ended.
 	made       i18n.Message
@@ -669,17 +670,18 @@ type opRun struct {
 // runWords are the keys of what each kind says when it is being done, when it fails and
 // when it is cancelled.
 var runWords = map[string]struct{ making, failed, cancelled string }{
-	"backup":  {"tui.backups.making", "tui.backups.not_made", "tui.backups.cancelled"},
-	"restore": {"tui.restore.making", "tui.restore.not_done", "tui.restore.cancelled"},
-	"delete":  {"tui.delete.making", "tui.delete.not_done", "tui.delete.cancelled"},
-	"update":  {"tui.update.making", "tui.update.not_done", "tui.update.cancelled"},
-	"upgrade": {"tui.upgrade.making", "tui.upgrade.not_done", "tui.upgrade.cancelled"},
-	"mods":    {"tui.mods.making", "tui.mods.not_done", "tui.mods.cancelled"},
-	"players": {"tui.state.players", "tui.players.not_done", "tui.players.cancelled"},
+	"backup":      {"tui.backups.making", "tui.backups.not_made", "tui.backups.cancelled"},
+	"restore":     {"tui.restore.making", "tui.restore.not_done", "tui.restore.cancelled"},
+	"delete":      {"tui.delete.making", "tui.delete.not_done", "tui.delete.cancelled"},
+	"update":      {"tui.update.making", "tui.update.not_done", "tui.update.cancelled"},
+	"upgrade":     {"tui.upgrade.making", "tui.upgrade.not_done", "tui.upgrade.cancelled"},
+	"mods":        {"tui.mods.making", "tui.mods.not_done", "tui.mods.cancelled"},
+	"players":     {"tui.state.players", "tui.players.not_done", "tui.players.cancelled"},
+	"maintenance": {"tui.state.maintenance", "tui.maintenance.not_done", "tui.maintenance.cancelled"},
 }
 
 func (r *opRun) on(p api.Progress) {
-	if strings.HasSuffix(p.Step.Key, ".done") || p.Step.Key == "mods.kept_off" {
+	if strings.HasSuffix(p.Step.Key, ".done") || p.Step.Key == "mods.kept_off" || slices.Contains([]string{"maintenance.closed", "maintenance.opened"}, p.Step.Key) {
 		r.made = p.Step
 	}
 	if r.kind == "players" && strings.HasPrefix(p.Step.Key, "players.") {
@@ -749,6 +751,8 @@ func (r *opRun) ending(m *model) ending {
 				why = append(why, m.aboutPlayer(msg))
 			}
 			e.text = strings.Join(why, "; ")
+		}
+		if r.kind == "players" || r.kind == "maintenance" {
 			e = r.warned(m, e)
 		}
 		return e
@@ -768,6 +772,8 @@ func (r *opRun) ending(m *model) ending {
 		if len(r.did) > 0 {
 			e.text = r.didText(m)
 		}
+	case "maintenance":
+		e.title = m.p.T("tui.maintenance")
 	}
 	return r.warned(m, e)
 }

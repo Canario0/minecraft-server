@@ -7,12 +7,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -31,7 +29,8 @@ const (
 // playersJob is what some changes of players do.
 type playersJob struct {
 	plan     api.PlayersPlan
-	lists    bool                // the whitelist is on, so an administrator goes in it too
+	lists    bool                // the whitelist is on, so an administrator goes in it too; not during maintenance
+	closed   bool                // there is maintenance: see changeListed and followAdmin
 	opLevel  int                 // what /op should give
 	levels   map[string]newLevel // by name: those that only a restart gives
 	replaced map[int]bool        // the changes of plan that gave one, until a later deop
@@ -39,6 +38,7 @@ type playersJob struct {
 	offline  bool                // the changes of offline accounts wait for the restart
 	stopped  bool                // there is no Minecraft, so the files are changed
 	now      bool                // as ApplyPlayersRequest.Now
+	emit     func(api.Progress)
 }
 
 // accountKey is who some changes are for.
@@ -115,8 +115,9 @@ func checkPlayerChanges(changes []api.PlayerChange) error {
 			return refuse("api.bad_request", "offline")
 		case c.Reason != "" && c.Action != api.Kick && c.Action != api.Ban:
 			return refuse("api.bad_request", "reason")
-		case utf8.RuneCountInString(c.Reason) > maxBanReason || strings.ContainsFunc(c.Reason, invisible):
-			return refuse("players.bad_reason", strconv.Itoa(maxBanReason))
+		}
+		if err := api.CheckReason(c.Reason); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -142,7 +143,7 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 	}
 	now := map[accountKey]*person{}
 
-	job := playersJob{before: l, lists: list.Whitelist, opLevel: list.OpLevel, levels: map[string]newLevel{}, replaced: map[int]bool{}}
+	job := playersJob{before: l, lists: list.Whitelist && l.closed == nil, closed: l.closed != nil, opLevel: list.OpLevel, levels: map[string]newLevel{}, replaced: map[int]bool{}}
 	plan := &job.plan
 	plan.Changes, plan.Warnings = []api.PlayerChange{}, list.Problems
 	running := d.sup.Snapshot().PID != 0
@@ -185,10 +186,11 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 			removed = append(removed, p)
 		}
 		sure := was.known || !running && was.found // of who it is
-		if c.Offline && running && listOf(c.Action) == roster.WhitelistFile {
+		if c.Offline && running && listOf(c.Action) == roster.WhitelistFile && !job.saves(c) {
 			sure = false // Minecraft may not have read the file
 		}
-		if sure && l.failed[listOf(c.Action)] == nil && alreadySo(*p, c) { // else applying it says how it is
+		leaves := c.Action == api.WhitelistRemove || c.Action == api.Deop
+		if sure && l.failed[listOf(c.Action)] == nil && alreadySo(*p, c) && !(leaves && l.leftBehind(c)) { // else applying it says how it is
 			if alreadySo(was, c) && !slices.Contains(plan.Same, c.Name) {
 				plan.Same = append(plan.Same, c.Name)
 			}
@@ -213,7 +215,7 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		case running && c.Action == api.Op && c.Level != 0 && (p.op || c.Level != job.opLevel):
 			job.levels[c.Name] = newLevel{c.Level, deposed[c.Name]}
 		}
-		if running && !c.Offline && has(was, c.Action) && l.othersKeep(c.Name, c.Action) {
+		if running && !c.Offline && !job.saves(c) && has(was, c.Action) && l.othersKeep(c.Name, c.Action) {
 			plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.other_stays", Args: []string{c.Name}})
 		}
 		if c.Action == api.WhitelistAdd || c.Action == api.Op { // a ban leaves the other one
@@ -229,7 +231,10 @@ func (d *daemon) planPlayers(changes []api.PlayerChange) (playersJob, error) {
 		job.follow(p, c)
 	}
 	plan.Restart = len(job.levels) > 0 || job.offline
-	if aboutList && !job.lists && l.failed[propertiesFile] == nil {
+	if aboutList && job.closed {
+		plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.after_maintenance"})
+	}
+	if aboutList && !list.Whitelist && l.failed[propertiesFile] == nil {
 		plan.Warnings = append(plan.Warnings, i18n.Message{Key: "players.whitelist_off"})
 	}
 	for _, p := range removed {
@@ -336,6 +341,7 @@ func (r *playersReport) fail(name string, err error) {
 // are warned of a restart.
 func (d *daemon) changePlayers(op *operation, user string, job playersJob, emit func(api.Progress)) (api.Progress, error) {
 	report := &playersReport{emit: emit}
+	job.emit = emit
 	if len(job.plan.Same) > 0 {
 		report.did("players.same", strings.Join(job.plan.Same, ", "))
 	}
@@ -372,7 +378,10 @@ func (d *daemon) changeEach(op *operation, user string, job playersJob, report *
 			return err
 		}
 		_, waits := job.levels[c.Name]
+		later := c.Offline && job.offline || !c.Offline && (job.replaced[i] || waits && c.Action == api.Op)
 		switch {
+		case job.saves(c):
+			err = d.changeListed(user, job, c, report.did)
 		case c.Offline && job.offline: // all of them, in their order
 		case c.Offline && !job.stopped && listOf(c.Action) != roster.WhitelistFile && !d.lists().joined(c.Name): // not since the plan
 			err = api.ErrNeedsRestart
@@ -390,6 +399,9 @@ func (d *daemon) changeEach(op *operation, user string, job playersJob, report *
 			}
 		default:
 			err = change(user, job, c, report.did)
+		}
+		if err == nil && !later {
+			err = d.followAdmin(user, job, c)
 		}
 		if err != nil {
 			report.fail(c.Name, err)
@@ -589,28 +601,40 @@ func (d *daemon) kick(user, name, line string) error {
 
 // isOnline reports whether name is playing, once it can be known, for a limited time.
 func (d *daemon) isOnline(name string) (bool, error) {
+	names, _ := d.whoPlays()
+	switch {
+	case names != nil:
+		return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), nil
+	case d.sup.Snapshot().Phase != supervisor.Running:
+		return false, supervisor.ErrNotRunning
+	}
+	return false, api.Fail(http.StatusConflict, "players.online_unknown")
+}
+
+func (d *daemon) onlineNow(name string) (is, known bool) {
+	names, _ := d.namesNow()
+	return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), names != nil
+}
+
+// whoPlays is namesNow, once Minecraft answers, for a limited time.
+func (d *daemon) whoPlays() (names []string, answered bool) {
 	for end := time.Now().Add(d.rosterWait()); ; time.Sleep(10 * d.o.poll) { // each try is in Minecraft's log
-		is, known := d.onlineNow(name)
-		switch {
-		case known:
-			return is, nil
-		case d.sup.Snapshot().Phase != supervisor.Running:
-			return false, supervisor.ErrNotRunning
-		case time.Now().After(end) || d.ops.base.Err() != nil:
-			return false, api.Fail(http.StatusConflict, "players.online_unknown")
+		names, answered = d.namesNow()
+		if answered || d.sup.Snapshot().Phase != supervisor.Running || time.Now().After(end) || d.ops.base.Err() != nil {
+			return names, answered
 		}
 	}
 }
 
-func (d *daemon) onlineNow(name string) (is, known bool) {
+// namesNow is list for the Minecraft of now.
+func (d *daemon) namesNow() (names []string, answered bool) {
 	run := runOf(d.sup.Snapshot())
 	if run == (javaRun{}) {
-		return false, false
+		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(d.ops.base, cmp.Or(d.o.playersLimit, playersLimit))
 	defer cancel()
-	names := d.list(ctx, run)
-	return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), names != nil
+	return d.list(ctx, run)
 }
 
 // tell sends c unless it is so already, and waits until it is. sent is whether Minecraft may
@@ -618,7 +642,7 @@ func (d *daemon) onlineNow(name string) (is, known bool) {
 // counts once Minecraft, which looks for the account, has said that it is them.
 func (d *daemon) tell(user string, c api.PlayerChange, so func(person) bool) (sent bool, err error) {
 	file := listOf(c.Action)
-	l := d.lists()
+	l := d.lists().inGame()
 	was, err := l.person(c.Name), d.unreadable(file, l.failed[file])
 	if err != nil {
 		return false, err
@@ -727,5 +751,5 @@ func (d *daemon) unreadable(file string, err error) error {
 	if err == nil {
 		return nil
 	}
-	return &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{unreadableList(filepath.Join(d.p.ServerDir, file), err)}}
+	return &api.Error{Code: http.StatusConflict, Msgs: []i18n.Message{d.unreadableList(file, err)}}
 }

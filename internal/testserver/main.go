@@ -34,6 +34,7 @@
 //	grandchild        leaves a child that keeps stdout open
 //	no-save           save-all says nothing
 //	silent-admin      whitelist, op, deop, ban, pardon and kick say and do nothing
+//	other-list        list answers as a plugin that replaces it
 //	slow-stop         stop and SIGTERM take FAKE_DELAY, and longer in the step of the players or
 //	                  of the world while there is a file hold.players or hold.world, for 30s at most
 //	crash-on-stop     stop and SIGTERM also print a crash
@@ -59,7 +60,10 @@
 // banned-players.json, usercache.json and white-list, enforce-whitelist and
 // op-permission-level of server.properties as it starts, and writes them as they
 // change: only whitelist reload reads whitelist.json again. Who is kicked leaves
-// players.txt.
+// players.txt. kick also takes @a, for everybody, and
+// @a[name=!"NAME",name=!"NAME"], for everybody but those; in the format of Paper it is
+// minecraft:kick too. After each one it does what after-kick.txt says, and only then
+// answers: a line join NAME for who comes in, or one of these commands.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
 // variables about handoffs, and in mods-at-start.txt the files in mods as it starts. It
@@ -429,6 +433,9 @@ func console(mode string, delay time.Duration, held *lists) {
 	in.Buffer(nil, 1<<20)
 	for in.Scan() {
 		cmd, rest, _ := strings.Cut(strings.TrimPrefix(in.Text(), "/"), " ")
+		if paper && cmd == "minecraft:kick" {
+			cmd = "kick"
+		}
 		switch cmd {
 		case "list":
 			if err := waitForLate(lateLimit); err != nil {
@@ -436,6 +443,10 @@ func console(mode string, delay time.Duration, held *lists) {
 				os.Exit(1)
 			}
 			players := readPlayers()
+			if mode == "other-list" { // that of EssentialsX
+				say("Server thread/INFO", fmt.Sprintf("There are %d out of maximum 20 players online.", len(players)))
+				break
+			}
 			say("Server thread/INFO", fmt.Sprintf("System chat: There are %d of a max of 20 players online: %s", len(players), strings.Join(players, ", ")))
 		case "log":
 			say("Server thread/INFO", rest)
@@ -444,9 +455,14 @@ func console(mode string, delay time.Duration, held *lists) {
 		case "tellraw":
 			tell(rest)
 		case "whitelist", "op", "deop", "ban", "pardon", "kick":
-			if mode != "silent-admin" {
-				held.command(cmd, rest)
+			if mode == "silent-admin" {
+				break
 			}
+			if after, err := os.ReadFile("after-kick.txt"); err == nil && cmd == "kick" {
+				held.kickAndThen(rest, string(after))
+				break
+			}
+			held.command(cmd, rest)
 		case "noisy": // the answer, in the middle of what the server says by itself
 			noise()
 			say("Server thread/INFO", rest)

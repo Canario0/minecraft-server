@@ -19,6 +19,7 @@ import (
 // offer is what can be done with the server now.
 type offer struct {
 	start, restart, stop bool
+	maintenance          bool   // begin it, or see and end it
 	remove               bool   // delete the server
 	follow               bool   // it is being stopped or restarted: see how it goes
 	why                  string // why there is nothing
@@ -47,10 +48,10 @@ func (m *model) offer() offer {
 	case supervisor.Stopping:
 		return offer{follow: true}
 	case supervisor.Running, supervisor.Starting:
-		return offer{restart: true, stop: true, remove: m.st.Configured}
+		return offer{restart: true, stop: true, maintenance: m.st.Configured && m.phase() == supervisor.Running, remove: m.st.Configured}
 	case supervisor.Stopped, supervisor.Failed:
 		if m.st.Configured {
-			return offer{start: true, remove: true}
+			return offer{start: true, maintenance: true, remove: true}
 		}
 		if m.st.Reason.Key != "" {
 			return offer{why: sentence(plain(m.p.M(m.st.Reason)))}
@@ -100,7 +101,7 @@ func (m *model) phaseWords() (mark, words string, style lipgloss.Style) {
 }
 
 // longOperations are those, besides a stop and a restart, that the panel says while they go on.
-var longOperations = []string{"backup", "restore", "delete", "update", "upgrade", "mods", "players"}
+var longOperations = []string{"backup", "restore", "delete", "update", "upgrade", "mods", "players", "maintenance"}
 
 // state is what is always seen: what is being done, or how Minecraft is.
 func (m *model) state() (mark, words string, style lipgloss.Style) {
@@ -151,6 +152,7 @@ func (menu) sheet(m *model) sheet {
 	add(o.start, "tui.menu.start", func(m *model) tea.Cmd { m.close(); return m.do(askStart) })
 	add(o.restart, "tui.menu.restart", func(m *model) tea.Cmd { return m.open(newConfirm(m, "restart")) })
 	add(o.stop, "tui.menu.stop", func(m *model) tea.Cmd { return m.open(newConfirm(m, "stop")) })
+	add(o.maintenance, "tui.menu.maintenance", (*model).openMaintenance)
 	if o.remove {
 		s.buttons = append(s.buttons, button{label: m.p.T("tui.delete.menu"), danger: true, press: (*model).planDelete})
 	}
@@ -279,7 +281,11 @@ func (m *model) whoLeaves() (rows []para, known string) {
 	case now.Names == nil:
 		return say(m.count("tui.leaves", now.Online) + ".")
 	}
+	return m.leavers(now.Online, now.Names)
+}
+
+// leavers says that those n are disconnected, for whoLeaves.
+func (m *model) leavers(n int, names []string) (rows []para, known string) {
 	room := min(m.width, popupWidth) - 6
-	return []para{{text: m.count("tui.leaves", now.Online) + ":"}, {text: m.list(now.Names, room), style: m.look.bold.Render}},
-		strings.Join(now.Names, "\x00")
+	return []para{{text: m.count("tui.leaves", n) + ":"}, {text: m.list(names, room), style: m.look.bold.Render}}, strings.Join(names, "\x00")
 }

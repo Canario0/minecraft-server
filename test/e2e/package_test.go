@@ -302,7 +302,22 @@ EOF`)
 		backup := data + "/backups/" + made
 		sums := "sha256sum " + backup + ".tar.gz " + backup + ".json"
 		sum := m.must(t, sums)
-		out := m.apt(t, "purge -y mcsctl")
+		m.mustMcsctl(t, "players op Ana")
+		m.mustMcsctl(t, "players whitelist add Bob --offline")
+		m.mustMcsctl(t, "maintenance on --now")
+		out := m.apt(t, "remove -y mcsctl")
+		t.Logf("apt:\n%s", out)
+		if want := "The server is in maintenance: only administrators can get in. The true whitelist is in " + savedWhitelist; !strings.Contains(out, want) {
+			t.Errorf("apt does not say %q", want)
+		}
+		var saved struct{ Whitelist json.RawMessage }
+		if err := json.Unmarshal([]byte(m.must(t, "cat "+savedWhitelist)), &saved); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(t, string(saved.Whitelist)); !slices.Equal(got, []string{"bob"}) {
+			t.Errorf("the saved whitelist has %v", got)
+		}
+		out = m.apt(t, "purge -y mcsctl")
 		t.Logf("apt:\n%s", out)
 		if want := "The server and its world are still in " + server + ", and the backups in " + data + "/backups."; !strings.Contains(out, want) {
 			t.Errorf("apt does not say %q", want)
@@ -389,6 +404,12 @@ EOF`)
 		if log := m.must(t, "cat "+latestLog); !strings.Contains(log, "Starting minecraft server version "+game) {
 			t.Errorf("Minecraft did not start with %s:\n%s", game, log)
 		}
+		if st := m.status(t); st.Maintenance == nil || st.Maintenance.Open {
+			t.Errorf("the maintenance is %+v", st.Maintenance)
+		}
+		m.wantWhitelist(t, true, "ana")
+		m.mustMcsctl(t, "maintenance off")
+		m.wantWhitelist(t, false, "bob")
 	})
 }
 

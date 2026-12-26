@@ -164,8 +164,11 @@ func (a *app) printStatus(st api.Status) {
 			width = max(width, utf8.RuneCountInString(r[0])+2)
 		}
 	}
-	for _, r := range rows {
+	for i, r := range rows {
 		a.line(fmt.Sprintf("%-*s%s", width, r[0], r[1]))
+		if i == 0 && st.Maintenance != nil {
+			a.maintenanceLine(st)
+		}
 	}
 	switch {
 	case st.Setup == api.SetupForeign:

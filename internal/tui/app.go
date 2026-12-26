@@ -176,13 +176,14 @@ type model struct {
 	console consoleScreen
 	// ob is the onboarding, while it is shown. wantSetup is for opening it even if there
 	// is a server.
-	ob        *onboardingScreen
-	wantSetup bool
-	installer installer // what the onboarding is given when it opens
-	room      [2]int    // the rows from which and up to which a wide pop-up goes, if it fits; none if equal
-	sel       selection
-	armed     armed
-	creeps    int // only the timer of the last one counts
+	ob          *onboardingScreen
+	wantSetup   bool
+	installer   installer // what the onboarding is given when it opens
+	maintenance Maintenance
+	room        [2]int // the rows from which and up to which a wide pop-up goes, if it fits; none if equal
+	sel         selection
+	armed       armed
+	creeps      int // only the timer of the last one counts
 
 	roster   playersScreen
 	settings settingsScreen
@@ -207,7 +208,7 @@ func newModel(ctx context.Context, b Backend, p *i18n.Printer, mouse bool) *mode
 	m.console = newConsole(p, b)
 	m.settings = newSettings(b)
 	m.roster.service, m.mods.service, m.backups.service, m.updates.service = b, b, b, b
-	m.installer = b
+	m.installer, m.maintenance = b, b
 	m.begin(summary)
 	m.paint()
 	return m
@@ -352,6 +353,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.updates.update(m, msg)
 	case rosterMsg:
 		return m.roster.update(m, msg)
+	case maintenanceMsg:
+		msg.d.got(m, msg)
 	case modsMsg, modCheckMsg:
 		return m.mods.update(m, msg)
 	case foundMsg:
@@ -417,7 +420,7 @@ func (m *model) gotStatus(msg statusMsg) tea.Cmd {
 		m.failures++
 		wait = m.t.retry
 	} else {
-		cmds = append(cmds, m.setStatus(msg.st), m.roster.refresh(m), m.settings.refresh(m), m.backups.refresh(m), m.updates.refresh(m), m.mods.refresh(m))
+		cmds = append(cmds, m.setStatus(msg.st), m.followMaintenance(), m.roster.refresh(m), m.settings.refresh(m), m.backups.refresh(m), m.updates.refresh(m), m.mods.refresh(m))
 		if m.busy() {
 			wait = min(wait, m.t.busy)
 		}
@@ -718,6 +721,8 @@ func (m *model) do(a action) tea.Cmd {
 		m.chosen, m.tabbing = m.screen, m.screen == summary
 	case openMenu:
 		return m.beforeLeaving(func(m *model) tea.Cmd { return m.open(menu{}) })
+	case seeMaintenance:
+		return m.beforeLeaving((*model).openMaintenance)
 	case previousButton, nextButton, pressFocused, toggleBox, closePopup:
 		return m.popupDo(a)
 	case askStart:
@@ -866,6 +871,9 @@ func (m *model) base() block {
 		m.room = [2]int{m.frameRow() + 1, m.frameRow() + 1 + m.mods.changesRow}
 	}
 	b.place(m.top(m.full()), parts.margin)
+	if m.inMaintenance() {
+		b.place(m.maintenanceRow(m.full()), parts.margin)
+	}
 	for len(b.rows) < m.frameRow() {
 		b.add("")
 	}
@@ -888,9 +896,10 @@ func (m *model) base() block {
 	return b
 }
 
-// frameRow is the first row of the frame.
+// frameRow is the first row of the frame. The row of the maintenance has the empty one before
+// it, where there is one.
 func (m *model) frameRow() int {
-	if m.height >= roomy {
+	if m.height >= roomy || m.inMaintenance() {
 		return 2
 	}
 	return 1
@@ -959,7 +968,7 @@ func (m *model) parts() parts {
 	for len(p.notices) < least {
 		p.notices = append([]string{""}, p.notices...)
 	}
-	p.h = m.height - 1 - gap - 2 - len(p.notices) - len(p.keys.rows)
+	p.h = m.height - m.frameRow() - 2 - len(p.notices) - len(p.keys.rows)
 	for p.h < 1 && len(p.notices) > 0 {
 		p.notices = p.notices[1:]
 		p.h++

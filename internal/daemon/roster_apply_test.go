@@ -335,6 +335,8 @@ func TestApplyPlayersRefuses(t *testing.T) {
 		{"players.bad_reason", []api.PlayerChange{good, {Name: "Ana", Action: api.Ban, Reason: "a\nstop"}}},
 		{"players.bad_reason", []api.PlayerChange{good, {Name: "Ana", Action: api.Kick, Reason: "a\u202eb"}}},
 		{"players.bad_reason", []api.PlayerChange{good, {Name: "Ana", Action: api.Ban, Reason: strings.Repeat("ñ", 101)}}},
+		{"players.reason_selector", []api.PlayerChange{good, {Name: "Ana", Action: api.Kick, Reason: "ask me@a.com"}}},
+		{"players.reason_selector", []api.PlayerChange{good, {Name: "Ana", Action: api.Ban, Reason: "@s"}}},
 	} {
 		_, err := r.changePlayers(tt.changes...)
 		wantKey(t, err, tt.key)

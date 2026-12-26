@@ -56,9 +56,9 @@ pregunta antes de hacerlo, salvo con `--yes`.
 
 Con la whitelist quitada, la lista enseña también hasta 50 jugadores que el servidor conoce.
 
-Con ella puesta, `op` también los añade a la whitelist, y `deop` los deja en ella. Un administrador puede
-entrar sin estar en ella, así que para que no entre no basta con `whitelist remove`: usa también `deop`.
-La pestaña hace lo mismo.
+Con ella puesta, `op` también los añade a la whitelist, menos durante el
+[mantenimiento](#mantenimiento). `deop` los deja en ella. Un administrador puede entrar sin estar en ella, así
+que para que no entre no basta con `whitelist remove`: usa también `deop`. La pestaña hace lo mismo.
 
 ## Niveles
 
@@ -107,3 +107,62 @@ Detrás de un proxy que comprueba las cuentas, como Velocity, las de Mojang son 
 
 Los cambios también se hacen, menos `kick`. Solo Minecraft puede buscar una cuenta, así que arráncalo antes
 para alguien que no está en ninguna lista y que el servidor no conoce, o buscó por última vez hace más de un mes.
+
+## Mantenimiento
+
+Cierra el servidor a todos menos a los administradores mientras trabajas en él, y al terminar lo deja como
+estaba.
+
+```bash
+mcsctl maintenance on Disco nuevo, vuelvo a las 8   # lo cierra; el motivo es opcional
+mcsctl maintenance off                              # lo termina
+```
+
+También está en el menú del servidor (Ctrl+S), como **Mantenimiento…**.
+
+> [!WARNING]
+> Termina el mantenimiento antes de instalar una versión más antigua de mcsctl: no lo conoce, y podrías perder
+> tu whitelist.
+
+- Se avisa a los jugadores, con el motivo, y tienen el mismo tiempo que antes de una parada (`server.warn_players`). `--warn 1m` les da otro tiempo, y `--now` no espera. Se puede cancelar durante la cuenta atrás.
+- Después se desconecta a quien no es administrador, que lee el motivo. No puede llevar `@a` ni parecidos, que Minecraft cambiaría por nombres.
+- Con Minecraft parado también funciona: arrancará cerrado. Un reinicio no lo abre.
+- Pregunta antes si no hay ningún administrador, o si al terminar se podría desconectar a alguno. `--yes` no pregunta.
+
+Mientras dura, una fila amarilla lo dice en todas las pestañas, y `mcsctl status` también.
+
+Quien deja entrar es siempre Minecraft, con su propia whitelist: mcsctl pone en ella a los administradores
+mientras tanto, y al terminar te devuelve la tuya, puesta o quitada como estaba.
+
+| Durante el mantenimiento | |
+|---|---|
+| Los cambios de la whitelist con mcsctl, y **Solo con invitación (whitelist)** | valen al terminar. Pero si quitas a alguien que se añadió con `/whitelist add` mientras tanto, sale al momento |
+| Las actualizaciones automáticas | esperan a que termine; las que pides tú, no |
+| Los baneos, las expulsiones y los administradores | al momento: un administrador nuevo puede entrar, y a quien deja de serlo con mcsctl se le desconecta |
+| Los [backups](backups.md) | siguen, y llevan tu whitelist de verdad |
+| Restaurar un backup | el servidor sigue cerrado, y al terminar tiene la whitelist del backup |
+
+### En el juego
+
+- `/whitelist add NOMBRE` deja entrar a alguien al momento, y sigue en la whitelist al terminar.
+- `/whitelist off` abre el servidor a todos. La fila lo dice en rojo, y mcsctl no lo vuelve a cerrar solo: usa `mcsctl maintenance on`, u `off` para terminarlo.
+- Para dejar entrar a alguien que ya no es administrador, usa `mcsctl players deop NOMBRE` y luego `/whitelist add NOMBRE`. Con `/deop` también deja de serlo al momento, pero sigue dentro y puede entrar hasta que Minecraft vuelva a arrancar: entonces mcsctl lo saca de la lista temporal, aunque lo hayas añadido tú.
+
+### Si algo queda a medias
+
+Tras un corte de luz, el servicio termina de cerrar o de abrir cuando arranca. Si no puede, la fila dice `a medio cerrar` o `a medio abrir`, y `mcsctl status` dice qué hacer: `mcsctl maintenance on` sigue cerrando, y `off` abre.
+
+### Sin mcsctl
+
+Tu whitelist está en `/var/lib/mcsctl/minecraft/.mcsctl/maintenance.json`, también si quitas el paquete. Para
+devolverla a mano, con Minecraft parado y `jq` instalado:
+
+```bash
+sudo -u minecraft sh -c 'cd /var/lib/mcsctl/minecraft &&
+  jq .whitelist .mcsctl/maintenance.json >whitelist.json &&
+  sed -i "s/^white-list=.*/white-list=$(jq .on .mcsctl/maintenance.json)/" server.properties &&
+  rm .mcsctl/maintenance.json'
+```
+
+No lleva a quien se añadió en el juego mientras tanto. Cambiar a mano la carpeta entera del servidor por un
+backup también termina el mantenimiento.

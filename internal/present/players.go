@@ -122,6 +122,9 @@ func Admin(p *i18n.Printer, level int) string {
 // not count.
 func WhitelistShown(l api.PlayerList) bool { return l.Whitelist || whitelistUnknown(l) }
 
+// OpGivesAccess is whether the service adds a new administrator to the whitelist.
+func OpGivesAccess(l api.PlayerList) bool { return l.Whitelist && !l.Maintenance }
+
 // LeftOut are those who play and could not join again with the whitelist on, as they are
 // neither in it nor administrators: nobody, if that Minecraft has it on. known is whether l
 // has what it takes to say so.
@@ -139,7 +142,14 @@ func LeftOut(l api.PlayerList) (names []string, known bool) {
 
 func whitelistUnknown(l api.PlayerList) bool { return Unread(l, "server.properties") }
 
-// Unread is whether the file called name could not be read.
+// Unread is whether the file called name could not be read. During maintenance the whitelist is
+// also in another one.
 func Unread(l api.PlayerList, name string) bool {
-	return slices.ContainsFunc(l.Problems, func(m i18n.Message) bool { return len(m.Args) > 0 && filepath.Base(m.Args[0]) == name })
+	return slices.ContainsFunc(l.Problems, func(m i18n.Message) bool {
+		if len(m.Args) == 0 {
+			return false
+		}
+		file := filepath.Base(m.Args[0])
+		return file == name || name == roster.WhitelistFile && file == roster.MaintenanceFile
+	})
 }
