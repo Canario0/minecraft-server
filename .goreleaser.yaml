@@ -1,11 +1,11 @@
-# make deb builds the packages with this, in dist/, and make release publishes them.
+# make deb builds the packages with this, in dist/, and make release publishes them. Both need
+# completions/, from scripts/completions.sh.
 version: 2
 
 project_name: mcsctl
 
 before:
   hooks:
-    - sh scripts/completions.sh
     - sh scripts/licenses.sh
 
 builds:

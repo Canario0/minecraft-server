@@ -62,9 +62,11 @@ e2e-package:
 # than go.mod, and GOTOOLCHAIN=auto gets it where only the installed one is allowed, as
 # in CI.
 deb:
+	sh scripts/completions.sh
 	GOTOOLCHAIN=auto go run $(GORELEASER) release --snapshot --clean --skip=publish
 
-# The release of the tag of this commit, on GitHub. The workflow Release runs it.
+# The release of the tag of this commit, on GitHub. The workflow Release runs it, after
+# scripts/completions.sh, which runs mcsctl: here is the token.
 release:
 	GOTOOLCHAIN=auto go run $(GORELEASER) release --clean
 

@@ -21,6 +21,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false # nothing that another run left goes in a release
+      # It runs mcsctl with its dependencies, so without the token.
+      - run: sh scripts/completions.sh
       - run: make release
         env:
           GITHUB_TOKEN: ${{ github.token }}
