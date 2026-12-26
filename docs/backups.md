@@ -5,6 +5,8 @@
 A backup is the whole server folder in a `.tar.gz`, except `logs/`, `crash-reports/` and
 `.mcsctl/`. It is made while Minecraft runs, and checked after it is written.
 
+[During maintenance](players.md#maintenance) it has your true whitelist, and a restore leaves the server closed.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/backups.en.dark.svg">
   <img src="images/backups.en.light.svg" alt="The Backups tab: temporary and permanent backups">

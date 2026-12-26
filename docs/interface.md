@@ -22,7 +22,7 @@ bottom always says which keys work now. The mouse works too.
 | Space | mark a box, choose an option or press a button |
 | Esc | one step back; it never quits or discards |
 | PgUp, PgDn | move a page |
-| Ctrl+S | the server menu: start, stop, restart |
+| Ctrl+S | the server menu: start, stop, restart, [maintenance](players.md#maintenance) |
 | Ctrl+T | free the mouse to select text, and take it again |
 | Ctrl+A | in a field, select all of it |
 | Ctrl+Z | suspend |
@@ -32,7 +32,7 @@ On a Mac, PgUp is Fn+↑, PgDn is Fn+↓, Home is Fn+← and End is Fn+→.
 
 Red is for what acts on the server, and always asks first. A stop says who will be disconnected, and
 can be cancelled during the countdown. While something is being done, every tab says what and for how
-long. All the rules are in [TUI controls](tui-controls.md).
+long. During maintenance, a row under the tabs says so. All the rules are in [TUI controls](tui-controls.md).
 
 ## Players
 

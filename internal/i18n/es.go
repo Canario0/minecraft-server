@@ -438,7 +438,7 @@ var es = map[string]string{
 	"cli.cmd_said":    "Minecraft dijo justo después del comando:",
 	"cli.cmd_nothing": "Minecraft no dijo nada justo después del comando.",
 
-	"cli.console":            "abre la interfaz en la Consola: el log de Minecraft y una línea para enviarle comandos",
+	"cli.console":            "abre la interfaz en la Consola: el log en vivo y una línea para escribir comandos",
 	"cli.logs":               "muestra las últimas líneas del log de Minecraft (%s por defecto; -n lo cambia)",
 	"cli.logs_long":          "Muestra las últimas %[1]s líneas del log de Minecraft, o tantas como diga -n: primero la más\nantigua y la más nueva abajo, como en el archivo. Con --level o --grep, las últimas de las que\ncoinciden.\n\nEjemplos:\n  mcsctl logs -n 200          las últimas 200 líneas\n  mcsctl logs -f              las últimas %[1]s, y luego las nuevas según llegan, hasta Ctrl+C\n  mcsctl logs --level warn    solo avisos y errores\n  mcsctl logs --grep joined   solo las líneas que dicen joined",
 	"cli.interface":          "Sin ningún comando, en una terminal, abre la interfaz.",

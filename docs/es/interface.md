@@ -22,7 +22,7 @@ siempre dice qué teclas funcionan en ese momento. También funciona el ratón.
 | Space | marca una casilla, elige una opción o pulsa un botón |
 | Esc | un paso atrás; nunca sale ni descarta |
 | PgUp, PgDn | se mueven una página |
-| Ctrl+S | el menú del servidor: arrancar, parar, reiniciar |
+| Ctrl+S | el menú del servidor: arrancar, parar, reiniciar, [mantenimiento](players.md#mantenimiento) |
 | Ctrl+T | suelta el ratón para seleccionar texto, y lo vuelve a coger |
 | Ctrl+A | en un campo, lo selecciona entero |
 | Ctrl+Z | suspende |
@@ -32,7 +32,7 @@ En un Mac, PgUp es Fn+↑, PgDn es Fn+↓, Home es Fn+← y End es Fn+→.
 
 El rojo es para lo que actúa sobre el servidor, y siempre pregunta antes. Una parada dice a quién va a
 desconectar, y se puede cancelar durante la cuenta atrás. Mientras se hace algo, todas las pestañas dicen
-qué es y cuánto lleva. Todas las reglas están en [TUI controls](../tui-controls.md) (en inglés).
+qué es y cuánto lleva. Durante un mantenimiento, lo dice una fila debajo de las pestañas. Todas las reglas están en [TUI controls](../tui-controls.md) (en inglés).
 
 ## Jugadores
 

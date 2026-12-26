@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
@@ -255,17 +256,22 @@ func TestMaintenanceRefusesBeforeAsking(t *testing.T) {
 // The descriptions of the commands are in a column, after the longest name.
 func TestHelpColumns(t *testing.T) {
 	place(t)
-	_, out, _ := call("--help")
-	_, list, _ := strings.Cut(out, "Commands:\n")
-	list, _, _ = strings.Cut(list, "\n\n")
-	columns := map[int]bool{}
-	for _, line := range strings.Split(list, "\n") {
-		name := strings.Fields(line)[0]
-		rest := strings.TrimLeft(line[2+len(name):], " ")
-		columns[len(line)-len(rest)] = true
-	}
-	if len(columns) != 1 || !strings.Contains(list, "maintenance") {
-		t.Errorf("%v\n%s", columns, out)
+	for lang, title := range map[string]string{"en_US.UTF-8": "Commands:\n", "es_ES.UTF-8": "Comandos:\n"} {
+		t.Setenv("LC_ALL", lang)
+		_, out, _ := call("--help")
+		_, list, _ := strings.Cut(out, title)
+		list, _, _ = strings.Cut(list, "\n\n")
+		columns := map[int]bool{}
+		for line := range strings.SplitSeq(list, "\n") {
+			name, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+			columns[len(line)-len(strings.TrimLeft(rest, " "))] = true
+			if n := utf8.RuneCountInString(line); n > 100 {
+				t.Errorf("%s, %s: %d characters", lang, name, n)
+			}
+		}
+		if len(columns) != 1 || !strings.Contains(list, "maintenance") {
+			t.Errorf("%v\n%s", columns, out)
+		}
 	}
 }
 
