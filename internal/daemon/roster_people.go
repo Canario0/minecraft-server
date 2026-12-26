@@ -22,13 +22,14 @@ type lists struct {
 	expired   []roster.Ban            // which Minecraft may still hold
 	failed    map[string]error        // the files that cannot be read
 	names     map[string]string       // by account: the present one, if it is known
+	holders   map[string]roster.Entry // by present name, as it is written: whom Minecraft saw last with it
 	accounts  map[string]roster.Entry // by name, in lower case
 	cached    map[string]bool         // the names whose account Minecraft knows, not only a list
 }
 
 func (d *daemon) lists() lists {
 	dir := d.p.ServerDir
-	l := lists{failed: map[string]error{}, names: map[string]string{}, accounts: map[string]roster.Entry{}, cached: map[string]bool{}}
+	l := lists{failed: map[string]error{}, names: map[string]string{}, holders: map[string]roster.Entry{}, accounts: map[string]roster.Entry{}, cached: map[string]bool{}}
 	note := func(file string, err error) {
 		if err != nil {
 			l.failed[file] = err
@@ -54,6 +55,9 @@ func (d *daemon) lists() lists {
 	for _, e := range current {
 		if id := strings.ToLower(e.UUID); l.names[id] == "" {
 			l.names[id] = e.Name
+			if _, taken := l.holders[e.Name]; !taken {
+				l.holders[e.Name] = e
+			}
 		}
 		l.cached[strings.ToLower(e.Name)] = true
 	}

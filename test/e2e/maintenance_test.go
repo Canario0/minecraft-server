@@ -70,8 +70,12 @@ func (m *machine) maintenance(t *testing.T) {
 
 	// Whitelist changes with mcsctl are for the end, and those in the game for now.
 	do("players whitelist add Dee --offline")
+	from = m.logLines(t)
 	do("players deop Cal")
 	cal.wait(t)
+	if log := m.logSince(t, from); strings.Contains(log, "Ana lost connection") {
+		t.Errorf("Ana was disconnected with Cal:\n%s", log)
+	}
 	m.refused(t, "Cal")
 	do(`cmd "whitelist add Cal"`)
 	m.joins(t, "Cal")

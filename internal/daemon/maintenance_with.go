@@ -205,15 +205,15 @@ func (d *daemon) dismiss(user string, job playersJob, c api.PlayerChange) error 
 // is left, or says that it is not known. They do nothing without Minecraft, or with the server
 // open, as anybody can join then.
 func (d *daemon) kicker(user string, emit func(api.Progress)) (kick func() error, again func()) {
+	kick = func() error { return nil }
 	m := d.lists().closed
-	on, err := d.whitelistOn()
-	switch {
-	case m == nil || err == nil && !on || d.sup.Snapshot().PID == 0:
-		return func() error { return nil }, func() {}
-	case err != nil: // it may be open
-		return func() error { return nil }, func() { warn(emit, i18n.Message{Key: "maintenance.still_in"}) }
+	if m == nil || d.sup.Snapshot().PID == 0 {
+		return kick, func() {}
 	}
-	return d.kickFirst(user, m), func() { d.kickWhoCameBack(user, m, emit) }
+	if on, _ := d.whitelistOn(); on {
+		kick = d.kickFirst(user, m)
+	}
+	return kick, func() { d.kickWhoCameBack(user, m, emit) }
 }
 
 // forgetGone is pruneTemporary for the file.

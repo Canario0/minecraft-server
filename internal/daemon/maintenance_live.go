@@ -199,7 +199,11 @@ func (l lists) everybodyBut(stay []roster.Entry) string {
 	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 	for _, e := range stay {
 		name := l.present(e)
-		if name != "" && logs.Sanitize(name) == name && l.among(stay, name) { // somebody else may have it now
+		holder, seen := l.holders[name]
+		if seen && !slices.ContainsFunc(stay, holder.SameAccount) { // it is of somebody else now
+			continue
+		}
+		if name != "" && logs.Sanitize(name) == name {
 			not = append(not, `name=!"`+escape.Replace(name)+`"`)
 		}
 	}
@@ -211,11 +215,19 @@ func (l lists) everybodyBut(stay []roster.Entry) string {
 }
 
 // kickWhoCameBack kicks until nobody is left, now that the whitelist is on: somebody may have
-// joined again just before. The server is closed already, so what it cannot do is only said.
+// joined again just before. The server is closed already, so what it cannot do is only said. If
+// it is opened meanwhile, anybody may stay.
 func (d *daemon) kickWhoCameBack(user string, m *maintenance, emit func(api.Progress)) {
 	for n := range maxKicks {
 		if n > 0 { // who was kicked takes a moment to leave
 			time.Sleep(10 * d.o.poll)
+		}
+		on, err := d.whitelistOn()
+		if err != nil {
+			break
+		}
+		if !on {
+			return
 		}
 		some, err := d.kickOthers(user, m)
 		if err == nil && !some || d.sup.Snapshot().Phase != supervisor.Running {

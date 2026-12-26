@@ -58,6 +58,53 @@ func TestWhoAlwaysComesBackIsSaid(t *testing.T) {
 	m.wantClosed()
 }
 
+// The game takes ana for another account than Ana on an offline server. The one that joined last is
+// the first of usercache.json.
+func TestAdministratorStaysWhateverOthersAreCalled(t *testing.T) {
+	t.Parallel()
+	cached := func(uuid, name string) string {
+		return fmt.Sprintf(`{"uuid":%q,"name":%q,"expiresOn":%q}`, uuid, name, future)
+	}
+	ana := roster.OfflineUUID("Ana")
+	for name, c := range map[string]struct{ cache, playing, stay string }{
+		"other capitals":            {cached(roster.OfflineUUID("ana"), "ana") + "," + cached(ana, "Ana"), "Ana ana", "Ana"},
+		"the old name of Ana":       {cached("8", "Ana") + "," + cached(ana, "New_Ana"), "New_Ana Ana", "New_Ana"},
+		"taken, and not seen since": {cached("8", "Ana"), "Ana", ""},
+		"the one before had it":     {cached(ana, "Ana") + "," + cached("8", "Ana"), "Ana", "Ana"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, r := maintained{playing: strings.Fields(c.playing), prepare: func(m *machine) {
+				m.writeList(roster.KnownFile, "["+c.cache+"]")
+				m.writeList(roster.OpsFile, `[{"uuid":"`+ana+`","name":"Ana","level":4}]`)
+			}}.boot(t)
+			r.close()
+			m.wantInside(strings.Fields(c.stay)...)
+		})
+	}
+}
+
+// Whoever joins after /whitelist off may stay, also while the others are being kicked.
+func TestNobodyIsKickedOnceItIsOpened(t *testing.T) {
+	t.Parallel()
+	m, r := maintained{playing: []string{"Ana"}, prepare: func(m *machine) {
+		m.o.poll = 200 * time.Millisecond // the kicks are 2 s apart
+		m.o.cut = func(step string) bool {
+			if step == "maintenance:closed" {
+				m.game.have("Ana", "Eva")
+			}
+			return false
+		}
+	}}.boot(t)
+	ended := make(chan error, 1)
+	go func() { _, err := r.maintenance(api.MaintenanceRequest{On: true}); ended <- err }()
+	eventually(t, "the first kick", func() bool { return strings.Contains(m.logsOfMinecraft(), "Eva left the game") })
+	r.inTheGame("whitelist off")
+	m.game.have("Ana", "New")
+	must(t, <-ended)
+	m.wantInside("Ana", "New")
+}
+
 // An offline server lets in names that the console would read as something else. One that cannot
 // be written there is of nobody who plays.
 func TestOddNames(t *testing.T) {

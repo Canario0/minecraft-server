@@ -132,9 +132,9 @@ time being, and gives yours back at the end, on or off as it was.
 
 | During maintenance | |
 |---|---|
-| Changes to the whitelist with mcsctl, and **Invite only (whitelist)** | count at the end |
+| Changes to the whitelist with mcsctl, and **Invite only (whitelist)** | count at the end; but whoever you added with `/whitelist add` meanwhile and take out leaves at once |
 | Automatic updates | wait until the end; those you ask for do not |
-| Bans, kicks and administrators | at once: a new administrator can join, and who stops being one is disconnected |
+| Bans, kicks and administrators | at once: a new administrator can join, and who stops being one with mcsctl is disconnected |
 | [Backups](backups.md) | go on, and have your true whitelist |
 | Restoring a backup | the server stays closed, and at the end has the whitelist of the backup |
 
@@ -142,7 +142,7 @@ time being, and gives yours back at the end, on or off as it was.
 
 - `/whitelist add NAME` lets somebody in at once, and they stay in the whitelist at the end.
 - `/whitelist off` opens the server to everybody. The row says it in red, and mcsctl does not close it again by itself: use `mcsctl maintenance on`, or `off` to end it.
-- To let in somebody who is no longer an administrator, use `mcsctl players deop NAME` and then `/whitelist add NAME`. With `/deop` they stop being one at once too, but the next time Minecraft starts mcsctl takes them out of the temporary list, even if you added them.
+- To let in somebody who is no longer an administrator, use `mcsctl players deop NAME` and then `/whitelist add NAME`. With `/deop` they stop being one at once too, but they stay in and can still join until Minecraft next starts: then mcsctl takes them out of the temporary list, even if you added them.
 
 ### If something is left undone
 

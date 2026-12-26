@@ -132,9 +132,9 @@ mientras tanto, y al terminar te devuelve la tuya, puesta o quitada como estaba.
 
 | Durante el mantenimiento | |
 |---|---|
-| Los cambios de la whitelist con mcsctl, y **Solo con invitación (whitelist)** | valen al terminar |
+| Los cambios de la whitelist con mcsctl, y **Solo con invitación (whitelist)** | valen al terminar; pero quien añadiste con `/whitelist add` mientras tanto, si lo quitas, sale al momento |
 | Las actualizaciones automáticas | esperan a que termine; las que pides tú, no |
-| Los baneos, las expulsiones y los administradores | al momento: un administrador nuevo puede entrar, y a quien deja de serlo se le desconecta |
+| Los baneos, las expulsiones y los administradores | al momento: un administrador nuevo puede entrar, y a quien deja de serlo con mcsctl se le desconecta |
 | Los [backups](backups.md) | siguen, y llevan tu whitelist de verdad |
 | Restaurar un backup | el servidor sigue cerrado, y al terminar tiene la whitelist del backup |
 
@@ -142,7 +142,7 @@ mientras tanto, y al terminar te devuelve la tuya, puesta o quitada como estaba.
 
 - `/whitelist add NOMBRE` deja entrar a alguien al momento, y sigue en la whitelist al terminar.
 - `/whitelist off` abre el servidor a todos. La fila lo dice en rojo, y mcsctl no lo vuelve a cerrar solo: usa `mcsctl maintenance on`, u `off` para terminarlo.
-- Para dejar entrar a alguien que ya no es administrador, usa `mcsctl players deop NOMBRE` y luego `/whitelist add NOMBRE`. Con `/deop` también deja de serlo al momento, pero la próxima vez que Minecraft arranca mcsctl lo saca de la lista temporal, aunque lo hayas añadido tú.
+- Para dejar entrar a alguien que ya no es administrador, usa `mcsctl players deop NOMBRE` y luego `/whitelist add NOMBRE`. Con `/deop` también deja de serlo al momento, pero sigue dentro y puede entrar hasta que Minecraft vuelva a arrancar: entonces mcsctl lo saca de la lista temporal, aunque lo hayas añadido tú.
 
 ### Si algo queda a medias
 

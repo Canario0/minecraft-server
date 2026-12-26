@@ -117,8 +117,28 @@ func TestWhoJoinsWhileTheirAccountIsLookedForIsKicked(t *testing.T) {
 			r.close()
 			r.change(change)
 			m.wantInside("Ana")
+			if !strings.Contains(m.allLogsOfMinecraft(), "Zoe lost connection: new disk\n") {
+				t.Error("she was not told why")
+			}
 		})
 	}
+}
+
+func TestKickWithoutAnAnswerAfterASearchIsSaid(t *testing.T) {
+	t.Parallel()
+	m, r := maintained{on: true, stopped: true, prepare: func(m *machine) {
+		m.o.maxReply = 200 * time.Millisecond
+		m.fake("silent-kick", "0s")
+	}}.boot(t)
+	r.close()
+	must(t, r.Start(t.Context()))
+	r.until("running")
+	ps, err := r.changePlayers(changeOf("Zoe", api.WhitelistAdd))
+	must(t, err)
+	if !slices.ContainsFunc(ps, func(p api.Progress) bool { return p.Warning.Key == "maintenance.still_in" }) {
+		t.Errorf("said %+v", ps)
+	}
+	m.wantListed("Ana", "Luis")
 }
 
 func TestWhoJoinsBeforeALateSearchIsUndoneIsKicked(t *testing.T) {

@@ -3,8 +3,10 @@
 package daemon
 
 import (
+	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -172,6 +174,25 @@ func (m *machine) logsOfMinecraft() string {
 	data, err := os.ReadFile(filepath.Join(m.p.ServerDir, "logs", "latest.log"))
 	must(m.t, err)
 	return string(data)
+}
+
+// allLogsOfMinecraft has those of the times before too.
+func (m *machine) allLogsOfMinecraft() string {
+	m.t.Helper()
+	all := m.logsOfMinecraft()
+	old, err := filepath.Glob(filepath.Join(m.p.ServerDir, "logs", "*.gz"))
+	must(m.t, err)
+	for _, path := range old {
+		f, err := os.Open(path)
+		must(m.t, err)
+		defer f.Close()
+		z, err := gzip.NewReader(f)
+		must(m.t, err)
+		data, err := io.ReadAll(z)
+		must(m.t, err)
+		all += string(data)
+	}
+	return all
 }
 
 func TestNobodyIsWarnedWithoutAReason(t *testing.T) {
