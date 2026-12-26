@@ -79,7 +79,7 @@ func (d *daemon) Completion() *complete.Data {
 }
 
 func readCompletion(path string) (*complete.Data, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := fsutil.ReadRegular(path, complete.MaxSize)
 	if err != nil {
 		return nil, err
 	}

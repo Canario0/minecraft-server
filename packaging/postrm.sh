@@ -46,12 +46,11 @@ en | es) ;;
 	;;
 esac
 
-# printable prints its argument without control characters, those of C1 in UTF-8 too, one
-# by one, because what is around one can join into another:
-# the names of the files and the settings come from the user minecraft, and what goes to
-# the terminal of root must not control it.
+# printable prints the first 2000 bytes of what it reads, only in ASCII: the names of the
+# files and the settings come from the user minecraft, and what goes to the terminal of root
+# must not control it.
 printable() {
-	printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C sed ':a;s/\xc2[\x80-\x9f]//;ta'
+	head -c 2000 | LC_ALL=C tr -c '\040-\176' '?'
 }
 
 # say ENGLISH SPANISH
@@ -85,7 +84,7 @@ if [ "$1" = remove ] && [ ! -L "${saved%/*}" ] && [ ! -L $saved ] && [ -f $saved
 		"El servidor está en mantenimiento: solo pueden entrar los administradores. La whitelist de verdad está en $saved"
 fi
 if [ "$1" = purge ]; then
-	where=$(printable "$(backups)")
+	where=$(printf %s "$(backups)" | printable)
 	rm -rf /etc/mcsctl /var/lib/mcsctl-package
 	# Only what the service makes for itself, by name: anything else may be a world or a
 	# backup, like a minecraft.old that somebody kept. rm does not follow the links that
@@ -95,7 +94,9 @@ if [ "$1" = purge ]; then
 		rm -rf "$data/state.json" "$data/state.json.bad" "$data/lock" "$data/completion" "$data/config.last.toml"
 		find $data -mindepth 1 -maxdepth 1 \( -name '.state.json.tmp-*' -o -name '.config.last.toml.tmp-*' \) -exec rm -rf {} +
 		rmdir $data 2>/dev/null || true # empty
-		others=$(printable "$(find $data -mindepth 1 -maxdepth 1 ! -name minecraft ! -name backups -printf '%f ' 2>/dev/null | sed 's/ $//')")
+		others=$(find $data -mindepth 1 -maxdepth 1 ! -name minecraft ! -name backups -printf '%f ' 2>/dev/null | printable)
+		others=${others% }
+		[ ${#others} -lt 1999 ] || others=$others...
 	fi
 	say "The server and its world are still in $data/minecraft, and the backups in $where. The user minecraft is still there too." \
 		"El servidor y su mundo siguen en $data/minecraft, y los backups en $where. El usuario minecraft también sigue."

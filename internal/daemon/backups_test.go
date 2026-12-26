@@ -677,7 +677,7 @@ func TestMissingBackupFolder(t *testing.T) {
 	must(t, os.Mkdir(place, 0o755))
 	dir := filepath.Join(place, "backups")
 	for mode, want := range map[fs.FileMode]string{
-		0o755: "(sudo install -d -o minecraft -g minecraft -m 0750 " + shellQuote(dir) + ")",
+		0o755: "the backups folder " + dir + " does not exist",
 		0o777: "others can in ",
 	} {
 		must(t, os.Chmod(place, mode))
@@ -686,7 +686,7 @@ func TestMissingBackupFolder(t *testing.T) {
 		if msgs := api.Messages(err); mode == 0o755 && msgs[0].Key == "backup.dir_misplaced" && msgs[0].Args[1] == "/tmp" {
 			continue
 		}
-		if text := api.Text(i18n.New("en"), err); !strings.Contains(text, want) || strings.Contains(text, "sudo") != (mode == 0o755) {
+		if text := api.Text(i18n.New("en"), err); !strings.Contains(text, want) || strings.Contains(text, "sudo") {
 			t.Errorf("%o: %s", mode, text)
 		}
 	}
@@ -801,10 +801,8 @@ func TestReadOnlyBackupDir(t *testing.T) {
 	_, err := r.backup(api.BackupRequest{})
 	wantKey(t, err, "backup.dir_read_only")
 	text := api.Text(i18n.New("en"), err)
-	for _, want := range []string{"sudo systemctl edit mcsctl", "ReadWritePaths=-" + m.backupsDir()} {
-		if !strings.Contains(text, want) {
-			t.Errorf("%q is not in %q", want, text)
-		}
+	if !strings.Contains(text, m.backupsDir()) || strings.Contains(text, "sudo") || strings.Contains(text, "EXTRA") {
+		t.Error(text)
 	}
 	if st := r.status(); !hasWarning(st, "backup.dir_read_only") || st.Phase != "running" {
 		t.Errorf("%+v", st)

@@ -46,6 +46,29 @@ func TestMessageEntriesUseOnlyStringVerbs(t *testing.T) {
 	}
 }
 
+// minecraft can choose or replace the paths of these texts, so none gives root a command with one.
+func TestNoRootCommandOnPathsOfMinecraft(t *testing.T) {
+	asRoot := regexp.MustCompile(`sudo( -u minecraft| systemctl restart mcsctl)?`)
+	for lang, cat := range catalogues {
+		for _, key := range []string{"backup.link_outside", "backup.dir_missing", "backup.dir_read_only", "backup.dir_unsafe", "mods.stuck", "cli.status_root_jars", "tui.mods.root_note"} {
+			for _, sudo := range asRoot.FindAllString(cat[key], -1) {
+				if sudo == "sudo" {
+					t.Errorf("%s: %s: %s", lang, key, cat[key])
+				}
+			}
+		}
+		for _, key := range []string{"mods.stuck", "cli.status_root_jars", "tui.mods.root_note"} {
+			if !strings.Contains(cat[key], "sudo -u minecraft") {
+				t.Errorf("%s: %s: %s", lang, key, cat[key])
+			}
+		}
+	}
+	// A message of a service from before, or that it saved, has more arguments.
+	if got := New("en").T("backup.dir_missing", "/srv/b", "/srv/b", "/srv/b"); strings.Contains(got, "EXTRA") {
+		t.Error(got)
+	}
+}
+
 func TestDetect(t *testing.T) {
 	env := func(m map[string]string) func(string) string {
 		return func(k string) string { return m[k] }

@@ -86,6 +86,36 @@ func TestPlayersList(t *testing.T) {
 	}
 }
 
+// Those with a name that is not valid are counted, once each, also during maintenance, which
+// gives the whitelist back whole.
+func TestPlayersWithAnOddName(t *testing.T) {
+	t.Parallel()
+	const friend = `{"uuid":"0000000a-0000-4000-8000-000000000000","name":".Friend","level":4}`
+	const whitelist = `[{"uuid":"00000002-0000-4000-8000-000000000000","name":"Ana"},` + friend + `,{"name":"no account"}]`
+	_, r := maintained{on: true, stopped: true, prepare: func(m *machine) {
+		m.writeList(roster.WhitelistFile, whitelist)
+		m.writeList(roster.OpsFile, "["+friend+`,{"uuid":"0000000b-0000-4000-8000-000000000000","name":"\u001b[2J","level":3}]`)
+		m.writeList(roster.BansFile, `[{"uuid":"0000000c-0000-4000-8000-000000000000","name":"a-b"}]`)
+	}}.boot(t)
+	counted := func(when string) {
+		if got := r.roster(); len(got.Problems) != 1 || got.Problems[0].Key != "players.odd_names" || got.Problems[0].Args[0] != "3" {
+			t.Errorf("%s: %+v", when, got.Problems)
+		}
+	}
+	counted("open")
+	r.close()
+	counted("closed")
+	r.open()
+	var before, after []map[string]any
+	list, err := roster.Raw(r.d.p.ServerDir, roster.WhitelistFile)
+	must(t, err)
+	must(t, json.Unmarshal(list, &after))
+	must(t, json.Unmarshal([]byte(whitelist), &before))
+	if !reflect.DeepEqual(after, before) {
+		t.Errorf("whitelist %s", list)
+	}
+}
+
 func TestPlayersWithoutWhitelist(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

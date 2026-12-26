@@ -445,11 +445,6 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	if err := d.ops.fix(op); err != nil {
 		return err
 	}
-	// Before there is a server, so that a kill or a cut cannot leave one without them:
-	// if the service ends before it writes them, it writes them when it begins again.
-	if err := d.savePendingAdmin(r.Admin, by); err != nil {
-		return err
-	}
 	release.Install = rand.Text()
 	choices := &state.Setup{
 		Install: release.Install, Open: r.Open, Hardcore: r.Hardcore, Memory: r.Memory,
@@ -457,8 +452,11 @@ func (d *daemon) setup(op *operation, user string, r api.SetupRequest, emit func
 	}
 	// What was found and marked for any server before is not of this one.
 	d.lastBlamed.Store(nil)
+	// Before there is a server, so that a kill or a cut cannot leave one without them:
+	// if the service ends before it writes them, it writes them when it begins again.
 	if err := d.syncedLater(d.forgetUpdates(func(s *state.State) {
 		s.PendingSetup, s.ModsFailed = choices, nil
+		s.PendingAdmin, s.PendingAdminBy, s.PendingAdminOf = r.Admin, by, release.Install
 	}), "the pending setup"); err != nil {
 		return cannotUse(statePath(d.p), err)
 	}

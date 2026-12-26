@@ -217,6 +217,7 @@ func TestBrokenCacheIsLearntAgain(t *testing.T) {
 		func() {
 			must(t, os.WriteFile(cache, []byte(`{"game":"26.3","root":{"n":"","c":[{"n":"list","l":true}]},"registries":{}}`), 0o640))
 		},
+		func() { must(t, os.Remove(cache)); must(t, syscall.Mkfifo(cache, 0o640)) },
 	} {
 		spoil()
 		before := strings.Count(m.logged(), "cannot read the commands of Minecraft 26.3")

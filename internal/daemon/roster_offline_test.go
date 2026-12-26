@@ -193,6 +193,67 @@ func TestRemovalWhenOtherCapitalsJoined(t *testing.T) {
 	})
 }
 
+// With Minecraft stopped, a removal is of the offline account in the capitals that are typed, or of
+// nobody, whatever the order of the list and whoever of them Minecraft knows.
+func TestStoppedRemovalIsOfTheTypedCapitals(t *testing.T) {
+	t.Parallel()
+	entry := func(name string) string {
+		return `{"uuid":"` + roster.OfflineUUID(name) + `","name":"` + name + `","level":4}`
+	}
+	for name, tt := range map[string]struct {
+		list         []string
+		known, typed string
+		left         []string
+		refused      bool
+	}{
+		"the second":            {[]string{"Notch", "NOTCH"}, "", "NOTCH", []string{"Notch"}, false},
+		"the first":             {[]string{"NOTCH", "Notch"}, "", "NOTCH", []string{"Notch"}, false},
+		"the other":             {[]string{"NOTCH", "Notch"}, "", "Notch", []string{"NOTCH"}, false},
+		"neither":               {[]string{"Notch", "NOTCH"}, "", "notch", []string{"Notch", "NOTCH"}, true},
+		"only another":          {[]string{"Notch"}, "", "NOTCH", []string{"Notch"}, true},
+		"the one that is known": {[]string{"Notch", "NOTCH"}, "NOTCH", "NOTCH", []string{"Notch"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var entries []string
+			for _, n := range tt.list {
+				entries = append(entries, entry(n))
+			}
+			known := "[]"
+			if tt.known != "" {
+				known = cached(roster.OfflineUUID(tt.known), tt.known, future)
+			}
+			var left []string
+			for _, n := range tt.left {
+				left = append(left, roster.OfflineUUID(n))
+			}
+			list := "[" + strings.Join(entries, ",") + "]"
+			for action, file := range map[string]string{api.Deop: roster.OpsFile, api.WhitelistRemove: roster.WhitelistFile, api.Pardon: roster.BansFile} {
+				m, r := withLists(t, true, map[string]string{file: list, roster.KnownFile: known, "server.properties": "online-mode=false\nwhite-list=false\n"})
+				_, err := r.changePlayers(api.PlayerChange{Name: tt.typed, Action: action})
+				if tt.refused {
+					wantKey(t, err, "players.other_capitals")
+				} else {
+					must(t, err)
+				}
+				m.wantAccounts(file, left...)
+			}
+		})
+	}
+}
+
+// An offline account that stayed in a list is of nobody in a server that checks the accounts.
+func TestStoppedBanIsOfTheMojangAccount(t *testing.T) {
+	t.Parallel()
+	const mojang = "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+	m, r := withLists(t, true, map[string]string{
+		roster.WhitelistFile: `[{"uuid":"` + mojang + `","name":"Notch"},{"uuid":"` + roster.OfflineUUID("Notch") + `","name":"Notch"}]`,
+	})
+	_, err := r.changePlayers(api.PlayerChange{Name: "Notch", Action: api.Ban})
+	must(t, err)
+	m.wantAccounts(roster.BansFile, mojang)
+}
+
 // With no other account of that name, the capitals do not matter, as in Minecraft.
 func TestRemovalInAnyCapitals(t *testing.T) {
 	bothWays(t, func(t *testing.T, stopped bool) {

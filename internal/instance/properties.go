@@ -24,7 +24,7 @@ import (
 // Without a level-name Minecraft uses "world", and so does this.
 func Property(dir, key string) (string, error) {
 	path := filepath.Join(dir, "server.properties")
-	data, err := os.ReadFile(path)
+	data, err := fsutil.ReadLinked(path, maxFile)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", unreadable(path, err)
 	}
@@ -220,7 +220,7 @@ func Properties(dir string) (map[string]string, Revision, error) {
 // the file both are empty.
 func PropertiesFile(dir string) ([]byte, Revision, error) {
 	path := filepath.Join(dir, "server.properties")
-	data, err := os.ReadFile(path)
+	data, err := fsutil.ReadLinked(path, maxFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "", nil
 	}
@@ -317,14 +317,14 @@ func edit(dir string, base Revision, change func([]byte) ([]byte, error)) error 
 // prepare is what edit writes, and what there is.
 func prepare(dir string, base Revision, change func([]byte) ([]byte, error)) (fsutil.Write, error) {
 	path := filepath.Join(dir, "server.properties")
-	data, err := os.ReadFile(path)
+	data, err := fsutil.ReadLinked(path, maxFile)
 	if errors.Is(err, os.ErrNotExist) && base == "" {
 		if err := ApplyBaseline(dir, false, false); errors.Is(err, os.ErrExist) {
 			return fsutil.Write{}, ErrChanged
 		} else if err != nil {
 			return fsutil.Write{}, err
 		}
-		if data, err = os.ReadFile(path); err != nil {
+		if data, err = fsutil.ReadLinked(path, maxFile); err != nil {
 			return fsutil.Write{}, unreadable(path, err)
 		}
 		base = RevisionOf(data)

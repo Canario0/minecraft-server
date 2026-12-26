@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 )
 
 const (
@@ -24,6 +26,8 @@ const (
 	// Memory is the most that the generator should need: its heap of 512 MiB and the
 	// rest of the JVM, with some room. Less free than this, and it should not run.
 	Memory = 1 << 30
+	// MaxSize is far more than a report, or what is kept of them, takes.
+	MaxSize = 64 << 20
 )
 
 // javaOptions make the generator light. Its heap is capped, one thread collects the
@@ -85,10 +89,10 @@ func Generate(ctx context.Context, java, jar, work string) (Reports, error) {
 	}
 	var r Reports
 	reports := filepath.Join(dir, "out", "reports")
-	if r.Commands, err = os.ReadFile(filepath.Join(reports, "commands.json")); err != nil {
+	if r.Commands, err = fsutil.ReadRegular(filepath.Join(reports, "commands.json"), MaxSize); err != nil {
 		return Reports{}, err
 	}
-	if r.Registries, err = os.ReadFile(filepath.Join(reports, "registries.json")); err != nil {
+	if r.Registries, err = fsutil.ReadRegular(filepath.Join(reports, "registries.json"), MaxSize); err != nil {
 		return Reports{}, err
 	}
 	// The bundler extracts the game in versions; a jar of before has it in itself.

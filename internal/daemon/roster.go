@@ -3,10 +3,14 @@
 package daemon
 
 import (
+	"encoding/json"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/roster"
 )
@@ -18,8 +22,34 @@ const (
 
 // Players reads Minecraft's own files each time.
 func (d *daemon) Players() (api.PlayerList, error) {
-	list, _, err := d.readPlayers()
+	list, l, err := d.readPlayers()
+	if n := d.oddNames(l); err == nil && n > 0 {
+		list.Problems = append(list.Problems, i18n.Message{Key: "players.odd_names", Args: []string{strconv.Itoa(n)}})
+	}
 	return list, err
+}
+
+// oddNames is how many accounts the lists have with a name that is not valid: Minecraft follows
+// them, and the list of players leaves them out.
+func (d *daemon) oddNames(l lists) int {
+	var all []json.RawMessage
+	if l.closed != nil {
+		all = append(all, l.closed.Whitelist)
+	}
+	for _, file := range []string{roster.WhitelistFile, roster.OpsFile, roster.BansFile} {
+		list, _ := roster.Raw(d.p.ServerDir, file) // if it cannot be read, that is said already
+		all = append(all, list)
+	}
+	odd := map[string]bool{}
+	for _, list := range all {
+		entries, _ := roster.Entries(list)
+		for _, e := range entries {
+			if !instance.ValidPlayerName(e.Name) {
+				odd[strings.ToLower(e.UUID)] = true
+			}
+		}
+	}
+	return len(odd)
 }
 
 // propertiesFile is where Minecraft has its settings.

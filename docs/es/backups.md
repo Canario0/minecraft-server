@@ -3,7 +3,8 @@
 [English](../backups.md) · [Volver al README](../../README.es.md)
 
 Un backup es toda la carpeta del servidor en un `.tar.gz`, menos `logs/`, `crash-reports/` y
-`.mcsctl/`. Se hace con Minecraft en marcha, y se comprueba después de escribirlo.
+`.mcsctl/`. Se hace con Minecraft en marcha, y se comprueba después de escribirlo. Un enlace a un sitio
+fuera de la carpeta del servidor lo impide: un backup no puede guardar lo que hay allí.
 
 [Durante un mantenimiento](players.md#mantenimiento) lleva tu whitelist de verdad, y restaurar deja el servidor cerrado.
 
@@ -97,6 +98,9 @@ bastaría con borrar backups temporales antiguos.
 </details>
 
 ## Usar otra carpeta
+
+Solo para una carpeta que hayas elegido tú: Minecraft, sus mods y todo el grupo `minecraft` pueden cambiar
+`backups.dir`, así que no lo hagas solo porque un mensaje nombre una carpeta.
 
 La carpeta tiene que existir y ser de `minecraft`, y nadie más puede escribir en ella:
 

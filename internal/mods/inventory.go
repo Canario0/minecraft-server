@@ -501,10 +501,6 @@ func plugin(z *zip.Reader, data []byte) (Meta, error) {
 	return m, nil
 }
 
-// maxKeys is the most keys that one level of a descriptor has. The library compares each
-// with all the others, and keeps a text for each pair that is the same.
-const maxKeys = 2000
-
 func decodeYAML(data []byte, to any) error {
 	var n yaml.Node
 	if err := yaml.Unmarshal(data, &n); err != nil {
@@ -513,26 +509,51 @@ func decodeYAML(data []byte, to any) error {
 	if n.Kind == 0 { // it is empty
 		return nil
 	}
-	if err := checkKeys(&n); err != nil {
+	left := yamlWork(maxYAML)
+	if err := left.spend(&n); err != nil {
 		return err
 	}
 	return n.Decode(to)
 }
 
-// checkKeys refuses the mappings of n with a repeated key or too many.
-func checkKeys(n *yaml.Node) error {
-	if n.Kind == yaml.MappingNode {
-		seen := make(map[string]bool, min(len(n.Content)/2, maxKeys))
-		for i := 0; i < len(n.Content); i += 2 {
-			k := n.Content[i]
-			if k.Kind == yaml.ScalarNode && seen[k.Value] || i/2 >= maxKeys {
-				return fmt.Errorf("line %d: a repeated key, or too many", k.Line)
-			}
-			seen[k.Value] = true
+// maxYAML is the most work that a descriptor may give to the library, about a byte of memory
+// each: a small file can ask for gigabytes.
+const maxYAML = 16 << 20
+
+type yamlWork int
+
+// spend takes what n costs: its texts, which an alias can copy, and each key, which the library
+// compares with all the others of its mapping. It refuses a repeated key as the library
+// does, which keeps a text for each pair that is the same.
+func (left *yamlWork) spend(n *yaml.Node) error {
+	cost, keys := 64+len(n.Value)+len(n.Tag), 0
+	switch n.Kind {
+	case yaml.MappingNode:
+		keys = len(n.Content) / 2
+		cost += keys * keys
+	case yaml.AliasNode:
+		cost += 1 << 10 // it can be in what it names, which then has no end
+	}
+	if *left -= yamlWork(cost); *left < 0 {
+		return fmt.Errorf("line %d: too much to read", n.Line)
+	}
+	type key struct {
+		kind  yaml.Kind
+		value string
+	}
+	seen := make(map[key]bool, keys)
+	for i := range keys {
+		k := n.Content[2*i]
+		if seen[key{k.Kind, k.Value}] {
+			return fmt.Errorf("line %d: a repeated key", k.Line)
 		}
+		seen[key{k.Kind, k.Value}] = true
+	}
+	if n.Kind == yaml.AliasNode {
+		return left.spend(n.Alias)
 	}
 	for _, c := range n.Content {
-		if err := checkKeys(c); err != nil {
+		if err := left.spend(c); err != nil {
 			return err
 		}
 	}

@@ -8,12 +8,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf16"
+
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 )
 
 const (
@@ -46,7 +49,7 @@ func WorldVersion(dir string) (string, error) {
 	}
 
 	path := filepath.Join(world, "level.dat")
-	f, err := os.Open(path)
+	f, _, err := fsutil.OpenLinked(path, math.MaxInt64)
 	if errors.Is(err, os.ErrNotExist) {
 		// Minecraft would fall back to level.dat_old, or build a new world over
 		// the old chunks.

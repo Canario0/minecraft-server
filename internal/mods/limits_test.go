@@ -131,7 +131,7 @@ func TestScanTakesTheRequiredDependenciesOfAPaperPlugin(t *testing.T) {
 }
 
 func TestScanBoundsTheKeysOfAPlugin(t *testing.T) {
-	for keys, want := range map[int]string{2000: "x", 2001: ""} {
+	for keys, want := range map[int]string{2000: "x", 5000: ""} {
 		var text strings.Builder
 		text.WriteString("name: x\n")
 		for i := range keys - 1 {

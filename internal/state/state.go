@@ -36,6 +36,7 @@ type State struct {
 	GaveUp           bool        `json:"gave_up"`                    // the server failed after those crashes: the next start forgets them
 	PendingAdmin     string      `json:"pending_admin,omitempty"`    // player to make an administrator once Minecraft runs
 	PendingAdminBy   string      `json:"pending_admin_by,omitempty"` // account that asked for it
+	PendingAdminOf   string      `json:"pending_admin_of,omitempty"` // install of the server it was asked for; none by an older mcsctl
 	PendingSetup     *Setup      `json:"pending_setup,omitempty"`    // choices of a setup that has not written them all yet
 	History          []Event     `json:"history"`                    // newest first, at most 50
 	Launched         *Launched   `json:"launched,omitempty"`         // what the last Java was launched with
@@ -278,7 +279,7 @@ type Store struct {
 // in place.
 func OpenWith(path string, write func(path string, data []byte, mode os.FileMode) error) (s *Store, recovered bool, err error) {
 	s = &Store{path: path, write: write}
-	data, err := os.ReadFile(path)
+	data, err := Read(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, false, nil
 	}
@@ -295,6 +296,9 @@ func OpenWith(path string, write func(path string, data []byte, mode os.FileMode
 	s.cur = *st
 	return s, false, nil
 }
+
+// Read reads the file of a state, which has to be a regular one.
+func Read(path string) ([]byte, error) { return fsutil.ReadLinked(path, 16<<20) }
 
 // Validate says whether data is a saved state.
 func Validate(data []byte) error {

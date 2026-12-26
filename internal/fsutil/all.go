@@ -133,11 +133,11 @@ func record(data []byte) []byte {
 // unchanged reports whether a file still has the content that WriteAll put there, as
 // placed records it.
 func unchanged(path, placed string) bool {
-	ours, err := os.ReadFile(placed)
+	ours, err := ReadRegular(placed, 1<<10)
 	if err != nil {
 		return false
 	}
-	now, err := os.ReadFile(path)
+	now, err := ReadLinked(path, 16<<20)
 	return err == nil && bytes.Equal(record(now), ours)
 }
 

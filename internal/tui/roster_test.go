@@ -281,8 +281,8 @@ func TestWhatIsNotKnownInLittleRoom(t *testing.T) {
 	}
 	files := []string{"whitelist.json", "ops.json", "banned-players.json"}
 	for lang, want := range map[string]struct{ whitelist, one, many, online, none string }{
-		"en": {"Whitelist on", "! Cannot read", "! 3 files cannot be read", "! It cannot be known", "Nobody"},
-		"es": {"Whitelist puesta", "! No se puede leer", "! 3 ficheros ilegibles", "! No se puede saber", "No hay nadie"},
+		"en": {"Whitelist on", "! Cannot read", "! 3 problems: some", "! It cannot be known", "Nobody"},
+		"es": {"Whitelist puesta", "! No se puede leer", "! 3 problemas: puede", "! No se puede saber", "No hay nadie"},
 	} {
 		for _, size := range [][2]int{{30, 20}, {40, 10}} {
 			for _, problems := range []int{1, 3} {
