@@ -1624,7 +1624,7 @@ var en = map[string]string{
 	"maintenance.no_admins":      "there is no administrator, so nobody will be able to join",
 	"maintenance.admins_out":     "Minecraft will disconnect these administrators, who are not in the whitelist: %s",
 	"maintenance.closed":         "Only administrators can join now",
-	"maintenance.opened":         "Maintenance is over: the whitelist is as it was",
+	"maintenance.opened":         "Maintenance is over: the whitelist is yours again",
 	"maintenance.not_closed":     "the server is half closed: %s. To go on: mcsctl maintenance on; to open it: mcsctl maintenance off",
 	"maintenance.not_opened":     "the server is half open: %s. To go on: mcsctl maintenance off",
 	"maintenance.still_in":       "somebody who is not an administrator may still be in",

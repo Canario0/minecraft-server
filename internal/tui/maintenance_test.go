@@ -280,7 +280,7 @@ func TestMaintenanceEnds(t *testing.T) {
 		t.Errorf("%q\n%s", got, r.text())
 	}
 	r.press("Terminar mantenimiento")
-	r.shows("El mantenimiento ha terminado: la whitelist está como antes")
+	r.shows("El mantenimiento ha terminado: la whitelist vuelve a ser la tuya")
 	if got := s.maintenanceRequests(); len(got) != 1 || got[0] != (api.MaintenanceRequest{ID: got[0].ID}) {
 		t.Errorf("it asks for %+v", got)
 	}

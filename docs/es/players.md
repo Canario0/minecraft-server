@@ -120,6 +120,10 @@ mcsctl maintenance off                              # lo termina
 
 También está en el menú del servidor (Ctrl+S), como **Mantenimiento…**.
 
+> [!WARNING]
+> Termina el mantenimiento antes de instalar una versión más antigua de mcsctl: no lo conoce, y podrías perder
+> tu whitelist.
+
 - Se avisa a los jugadores, con el motivo, y tienen el mismo tiempo que antes de una parada (`server.warn_players`). `--warn 1m` les da otro tiempo, y `--now` no espera. Se puede cancelar durante la cuenta atrás.
 - Después se desconecta a quien no es administrador, que lee el motivo. No puede llevar `@a` ni parecidos, que Minecraft cambiaría por nombres.
 - Con Minecraft parado también funciona: arrancará cerrado. Un reinicio no lo abre.
@@ -132,7 +136,7 @@ mientras tanto, y al terminar te devuelve la tuya, puesta o quitada como estaba.
 
 | Durante el mantenimiento | |
 |---|---|
-| Los cambios de la whitelist con mcsctl, y **Solo con invitación (whitelist)** | valen al terminar; pero quien añadiste con `/whitelist add` mientras tanto, si lo quitas, sale al momento |
+| Los cambios de la whitelist con mcsctl, y **Solo con invitación (whitelist)** | valen al terminar. Pero si quitas a alguien que se añadió con `/whitelist add` mientras tanto, sale al momento |
 | Las actualizaciones automáticas | esperan a que termine; las que pides tú, no |
 | Los baneos, las expulsiones y los administradores | al momento: un administrador nuevo puede entrar, y a quien deja de serlo con mcsctl se le desconecta |
 | Los [backups](backups.md) | siguen, y llevan tu whitelist de verdad |
@@ -160,4 +164,5 @@ sudo -u minecraft sh -c 'cd /var/lib/mcsctl/minecraft &&
   rm .mcsctl/maintenance.json'
 ```
 
-No lleva a quien se añadió en el juego mientras tanto.
+No lleva a quien se añadió en el juego mientras tanto. Cambiar a mano la carpeta entera del servidor por un
+backup también termina el mantenimiento.

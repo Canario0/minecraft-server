@@ -120,6 +120,10 @@ mcsctl maintenance off                      # ends it
 
 It is also in the server menu (Ctrl+S), as **Maintenance…**.
 
+> [!WARNING]
+> End the maintenance before you install an older version of mcsctl: it does not know it, and you could lose
+> your whitelist.
+
 - The players are told, with the reason, and have as long as before a stop (`server.warn_players`). `--warn 1m` gives them another time, and `--now` does not wait. It can be cancelled during the countdown.
 - Then whoever is not an administrator is disconnected, and reads the reason. It cannot have `@a` or the like, which Minecraft would change for names.
 - With Minecraft stopped it works too: it will start closed. A restart does not open it.
@@ -132,7 +136,7 @@ time being, and gives yours back at the end, on or off as it was.
 
 | During maintenance | |
 |---|---|
-| Changes to the whitelist with mcsctl, and **Invite only (whitelist)** | count at the end; but whoever you added with `/whitelist add` meanwhile and take out leaves at once |
+| Changes to the whitelist with mcsctl, and **Invite only (whitelist)** | count at the end. But if you take out somebody who was added with `/whitelist add` meanwhile, they leave at once |
 | Automatic updates | wait until the end; those you ask for do not |
 | Bans, kicks and administrators | at once: a new administrator can join, and who stops being one with mcsctl is disconnected |
 | [Backups](backups.md) | go on, and have your true whitelist |
@@ -160,4 +164,5 @@ sudo -u minecraft sh -c 'cd /var/lib/mcsctl/minecraft &&
   rm .mcsctl/maintenance.json'
 ```
 
-Who was added in the game meanwhile is not in it.
+Who was added in the game meanwhile is not in it. Replacing the whole folder of the server with a backup by
+hand also ends the maintenance.

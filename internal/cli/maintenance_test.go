@@ -39,7 +39,7 @@ func TestMaintenanceCommand(t *testing.T) {
 	warn := func(d time.Duration) *time.Duration { return &d }
 	const closed = "! somebody who is not an administrator may still be in\n" +
 		"Only administrators can join now\n"
-	const opened = "Maintenance is over: the whitelist is as it was\n"
+	const opened = "Maintenance is over: the whitelist is yours again\n"
 	for args, want := range map[string]api.MaintenanceRequest{
 		"on":                     {On: true},
 		"on disk change":         {On: true, Reason: "disk change"},

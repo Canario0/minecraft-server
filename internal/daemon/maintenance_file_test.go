@@ -120,6 +120,24 @@ func TestMaintenanceFile(t *testing.T) {
 	})
 }
 
+// A plugin can write the file too.
+func TestMaintenanceWithHugeTexts(t *testing.T) {
+	t.Parallel()
+	m, r := maintained{on: true}.boot(t)
+	r.close()
+	saved, err := r.d.maintenance()
+	must(t, err)
+	huge := strings.Repeat("x", 1<<20)
+	saved.Reason, saved.User, saved.By = huge, huge, huge
+	must(t, r.d.saveMaintenance(saved))
+	st := r.status()
+	if data, err := json.Marshal(st); err != nil || len(data) > 16<<10 || st.Maintenance == nil {
+		t.Errorf("the status has %d bytes, %v", len(data), err)
+	}
+	r.open()
+	m.wantOpen(true)
+}
+
 func TestMergedKeepsWhoWasAddedInTheGame(t *testing.T) {
 	m := &maintenance{
 		Whitelist: json.RawMessage(`[{"uuid":"u1","name":"Ana","note":1},{"name":"Dan"}]`),

@@ -12,7 +12,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/fsutil"
+	"github.com/Canario0/minecraft-server/internal/i18n"
 	"github.com/Canario0/minecraft-server/internal/roster"
 )
 
@@ -58,6 +60,11 @@ func (d *daemon) maintenance() (*maintenance, error) {
 	if json.Unmarshal(m.Whitelist, &list) != nil || list == nil {
 		return nil, fmt.Errorf("parse %s: the whitelist is not a list of players", path)
 	}
+	// A plugin can write the file too, and these go in every status.
+	if api.CheckReason(m.Reason) != nil {
+		m.Reason = ""
+	}
+	m.User, m.By = i18n.Clip(m.User, maxDetail), i18n.Clip(m.By, maxDetail)
 	return &m, nil
 }
 

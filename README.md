@@ -86,7 +86,7 @@ mcsctl updates apply              # update the mods and the loader
 | [Install](docs/install.md) | install, update and remove mcsctl |
 | [Commands](docs/commands.md) | set up, start, stop and delete the server |
 | [Interface](docs/interface.md) | tabs, keys and the console |
-| [Players](docs/players.md) | the whitelist, administrators and bans |
+| [Players](docs/players.md) | the whitelist, administrators, bans and maintenance |
 | [Mods and updates](docs/mods.md) | mods, updates and changing the game version |
 | [Backups](docs/backups.md) | make, keep and restore them |
 | [Settings](docs/settings.md) | every setting and its default |
