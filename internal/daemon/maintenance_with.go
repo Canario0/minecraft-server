@@ -77,6 +77,10 @@ func (d *daemon) changeSaved(user string, job playersJob, c api.PlayerChange) er
 	p := l.personOf(c)
 	if !p.known && (gives(c.Action) || !p.inWhitelist && !l.leftBehind(c)) {
 		if d.sup.Snapshot().PID != 0 {
+			// An enforced whitelist disconnects at a removal the administrators who are not in it.
+			if err := d.tidy(user, nobody, func() error { return nil }); err != nil {
+				return err
+			}
 			if _, err := d.findAccount(user, c.Name); err != nil {
 				return err
 			}

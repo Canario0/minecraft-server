@@ -103,17 +103,31 @@ func TestWhoShouldHaveLeftIsNotSameWhileStopped(t *testing.T) {
 // An enforced whitelist disconnects administrators too, and Minecraft looks at each removal.
 func TestAdministratorOfTheGameIsNotDisconnected(t *testing.T) {
 	t.Parallel()
-	m, r := maintained{on: true, enforced: true, playing: []string{"Ana"}}.boot(t)
-	r.close()
-	r.inTheGame("whitelist add Zoe", "op Pep")
-	eventually(t, "Pep", func() bool { return r.player("Pep").Level > 0 })
-	m.game.have("Ana", "Pep")
-	r.change(changeOf("Zoe", api.WhitelistRemove))
-	m.wantInside("Ana", "Pep")
-	m.wantListed("Ana", "Luis", "Pep")
-	_, err := r.maintenance(api.MaintenanceRequest{Agreed: true}) // that disconnects him
-	must(t, err)
-	m.wantListed("Ana", "Eva")
+	for name, c := range map[string]struct {
+		change api.PlayerChange
+		then   []string // the whitelist at the end
+	}{
+		"a search":  {changeOf("New", api.WhitelistAdd), []string{"Ana", "Eva", "New", "Newer"}},
+		"a removal": {changeOf("Zoe", api.WhitelistRemove), []string{"Ana", "Eva", "Newer"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, r := maintained{on: true, enforced: true, playing: []string{"Ana"}}.boot(t)
+			r.close()
+			r.inTheGame("whitelist add Zoe", "op Pep")
+			eventually(t, "Pep", func() bool { return r.player("Pep").Level > 0 })
+			m.game.have("Ana", "Pep")
+			for _, change := range []api.PlayerChange{c.change, changeOf("Newer", api.WhitelistAdd)} {
+				r.change(change)
+				m.wantInside("Ana", "Pep")
+			}
+			r.change(changeOf("Zoe", api.WhitelistRemove))
+			m.wantListed("Ana", "Luis", "Pep")
+			_, err := r.maintenance(api.MaintenanceRequest{Agreed: true}) // that disconnects him
+			must(t, err)
+			m.wantListed(c.then...)
+		})
+	}
 }
 
 // Anybody can join then.
