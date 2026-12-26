@@ -297,6 +297,7 @@ var en = map[string]string{
 	"logs.long_text":  "the text to look for is too long",
 	"logs.unreadable": "cannot read the log %s: %s",
 
+	"players.odd_names":            "players with a name that mcsctl cannot show, such as those of Bedrock: %s. See ops.json, whitelist.json and banned-players.json",
 	"players.unreadable":           "cannot read %s, so the list of players may not be complete: %s",
 	"players.needs_restart":        "that can only be done with a restart of Minecraft",
 	"players.not_offline":          "this server checks the accounts with Mojang (online-mode=true), so there are no offline accounts",
@@ -729,7 +730,7 @@ var en = map[string]string{
 	"tui.players.none":              "nobody connected",
 	"tui.players.one":               "1 player",
 	"tui.players.many":              "%s players",
-	"tui.players.unread":            "%s files cannot be read: somebody may be missing",
+	"tui.players.unread":            "%s problems: somebody may be missing",
 	"tui.leaves.none":               "Nobody is connected",
 	"tui.leaves.one":                "1 player will be disconnected",
 	"tui.leaves.many":               "%s players will be disconnected",

@@ -56,8 +56,8 @@ Every change is made at once. If it fails for somebody, it says for whom, and th
 
 With the whitelist off, the list also shows up to 50 players that the server knows.
 
-Somebody whose name is not of 3 to 16 letters, digits or underscores, as those of Bedrock can be, is shown but
-mcsctl does not change them: use the console, as in `mcsctl cmd "deop .Friend"`.
+Names that are not of 3 to 16 letters, digits or underscores, as those of Bedrock can be, are not in the list:
+it only says how many there are. Change them from the console, as in `mcsctl cmd "deop .Friend"`.
 
 With it on, `op` also adds them to the whitelist, except during [maintenance](#maintenance). `deop` leaves
 them there. An administrator can join without being in it, so to keep one out `whitelist remove` is not

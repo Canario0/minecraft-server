@@ -265,22 +265,6 @@ func Entries(list json.RawMessage) ([]Entry, error) {
 	return all, nil
 }
 
-// Odd is an entry of any of the lists whose name is not valid.
-type Odd struct {
-	Ban
-	Level int `json:"level"`
-}
-
-// OddOnes returns those of list. Minecraft follows them as the others, which are the only
-// ones that Ops, Bans and Players give.
-func OddOnes(list json.RawMessage) ([]Odd, error) {
-	var all []Odd
-	if err := json.Unmarshal(list, &all); err != nil {
-		return nil, fmt.Errorf("parse a list of players: %w", err)
-	}
-	return slices.DeleteFunc(all, func(o Odd) bool { return o.UUID == "" || instance.ValidPlayerName(o.Name) }), nil
-}
-
 // Players returns the players of list that have a valid name, as Whitelist does.
 func Players(list json.RawMessage) ([]Entry, error) {
 	var all []Entry

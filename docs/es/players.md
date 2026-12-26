@@ -56,8 +56,8 @@ pregunta antes de hacerlo, salvo con `--yes`.
 
 Con la whitelist quitada, la lista enseña también hasta 50 jugadores que el servidor conoce.
 
-Quien tiene un nombre que no es de 3 a 16 letras sin tilde, números o guiones bajos, como puede pasar con los de
-Bedrock, se ve pero mcsctl no lo cambia: usa la consola, como en `mcsctl cmd "deop .Amigo"`.
+Los nombres que no son de 3 a 16 letras sin tilde, números o guiones bajos, como puede pasar con los de Bedrock,
+no salen en la lista: solo dice cuántos hay. Cámbialos desde la consola, como en `mcsctl cmd "deop .Amigo"`.
 
 Con ella puesta, `op` también los añade a la whitelist, menos durante el
 [mantenimiento](#mantenimiento). `deop` los deja en ella. Un administrador puede entrar sin estar en ella, así

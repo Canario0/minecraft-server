@@ -306,7 +306,7 @@ func TestBanNeedsYesWithoutATerminal(t *testing.T) {
 
 func TestPlayersCompletion(t *testing.T) {
 	b := listed()
-	b.roster.Players = append(b.roster.Players, api.Player{Name: "$(id)"}, api.Player{Name: ".Friend", Listed: true, Level: 4})
+	b.roster.Players = append(b.roster.Players, api.Player{Name: "$(id)"})
 	p := place(t)
 	if _, out, _ := call("__complete", "players", "op", ""); !strings.HasPrefix(out, ":4\n") {
 		t.Errorf("without a service: %q", out)
