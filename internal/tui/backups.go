@@ -653,7 +653,7 @@ type opRun struct {
 	change     *gameChange // what an update or an upgrade was asked for
 	mods       *modsAsk    // what changes to mods were asked for
 	kick       bool        // of the players, somebody is disconnected and nothing else
-	asked      int         // how many changes to the players
+	players    []api.PlayerChange
 	closing    api.MaintenanceRequest
 	// made is the step that says that it has ended, and warnings are what it warned of.
 	// They are written while the call goes on, and read after the call has ended.

@@ -34,7 +34,7 @@ func (d playerMenu) sheet(m *model) sheet {
 	s := &m.roster
 	p := s.person(d.name)
 	sh := sheet{id: "player " + d.name, title: fit(plain(p.Name), playerName), menu: true, text: append(d.facts(m, p), para{}), buttons: []button{closing(m)}}
-	if p.Other && !s.offline(p) || !instance.ValidPlayerName(p.Name) {
+	if !instance.ValidPlayerName(p.Name) {
 		return sh
 	}
 	opens := func(label string, press func(m *model) tea.Cmd) {
@@ -178,7 +178,7 @@ func (d playerMenu) facts(m *model, p api.Player) (text []para) {
 	}
 	var known []string
 	for _, row := range s.rows(m) {
-		if s.key(row.Player) == s.key(p) {
+		if row.Player == p {
 			known = slices.DeleteFunc(row.Cells[1:], func(cell string) bool { return cell == "" })
 		}
 	}
@@ -198,23 +198,20 @@ func (d playerMenu) facts(m *model, p api.Player) (text []para) {
 		}
 		text = append(text, para{text: m.p.T(key), style: m.look.dim.Render, spare: true})
 	}
-	if p.Other && !s.offline(p) {
-		return append(text, para{mark: yellow("!"), text: m.p.T("tui.players.other")})
-	}
 	if s.list.Offline && present.OfMojang(p) && !s.turnsOffline(p) {
 		text = append(text, para{text: m.p.T("tui.players.of_mojang"), style: m.look.dim.Render, spare: true})
 	}
 	if !instance.ValidPlayerName(p.Name) {
 		text = append(text, para{mark: yellow("!"), text: m.p.T("tui.players.odd_name")})
 	}
-	if marks := s.marks(s.key(p)); len(marks) > 0 {
+	if marks := s.marks(d.name); len(marks) > 0 {
 		said := make([]string, len(marks))
 		for i, c := range marks {
 			said[i] = saidMark(m, c)
 		}
 		text = append(text, para{text: m.p.T("tui.marks.marked_as", strings.Join(said, ", ")), style: yellow, short: true})
 	}
-	if s.after(p).Listed && !p.Listed && s.markOfKind(s.key(p), kindAccess).Action == "" {
+	if s.after(p).Listed && !p.Listed && s.markOfKind(d.name, kindAccess).Action == "" {
 		text = append(text, para{text: m.p.T("tui.players.op_gives_access"), short: true})
 	}
 	return text

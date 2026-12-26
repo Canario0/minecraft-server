@@ -183,8 +183,7 @@ type Players struct {
 // Player is somebody in one of Minecraft's lists, or who plays.
 type Player struct {
 	Name      string `json:"name"`
-	UUID      string `json:"uuid,omitempty"`  // of the account, if it is known
-	Other     bool   `json:"other,omitempty"` // the commands for Name are for another account
+	UUID      string `json:"uuid,omitempty"` // of the account, if it is known
 	Online    bool   `json:"online,omitempty"`
 	Listed    bool   `json:"listed,omitempty"` // in the whitelist, on or off
 	Level     int    `json:"level,omitempty"`  // 0 is not an administrator

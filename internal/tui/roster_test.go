@@ -561,37 +561,71 @@ func TestSevenTabsFit(t *testing.T) {
 	}
 }
 
-// Two accounts with one name are two rows: each has the focus alone, and the one that the
-// commands do not reach only says why.
+// Two accounts with one name are two rows, each with the focus alone and its menu. What is
+// marked is for the name, once, from either: Minecraft decides whom it reaches.
 func TestTwoRowsWithAName(t *testing.T) {
 	t.Parallel()
-	const mojang = "069a79f4-44e9-4726-a5be-fca90e38aaf5"
-	for lang, why := range map[string]string{"en": "Another account has this name", "es": "Otra cuenta usa ahora este nombre"} {
+	const now, former = "069a79f4-44e9-4726-a5be-fca90e38aaf5", "853c80ef-3c37-49fd-aa49-938b674adae6"
+	for _, lang := range []string{"en", "es"} {
 		s := rosterService(api.PlayerList{Whitelist: true, OpLevel: 4, OnlineKnown: true, Players: []api.Player{
-			{Name: "Notch", UUID: "b50ad385-829d-3141-a216-7e7d7539ba7f", Listed: true},
-			{Name: "Notch", UUID: mojang, Other: true, Level: 4},
+			{Name: "Notch", UUID: now, Listed: true},
+			{Name: "Notch", UUID: former, Level: 4},
 			{Name: "Sara", UUID: "3", Listed: true},
 		}})
 		r := inPlayers(t, s, lang, 80, 24)
-		r.shows("offline", "Mojang 069a…")
+		r.shows("Mojang 069a…", "Mojang 853c…")
 		r.keys("home")
-		for _, focus := range []string{"Notch", mojang, "Sara"} {
+		for _, focus := range []string{now, former, "Sara"} {
 			if r.m.roster.focus != focus || strings.Count(r.text(), "▸ ") != 1 {
 				t.Errorf("%s: the focus is on %q, want %q\n%s", lang, r.m.roster.focus, focus, r.text())
 			}
 			r.keys("down")
 		}
-		r.chooses("Notch", r.m.p.T("tui.players.remove"))
-		r.marked(api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove})
-		if n := strings.Count(r.text(), "["+r.m.p.T("tui.players.mark_whitelist_remove")+"]"); n != 1 {
-			t.Errorf("%s: the mark is in %d rows\n%s", lang, n, r.text())
+		remove := api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove}
+		deop := api.PlayerChange{Name: "Notch", Action: api.Deop}
+		r.chooses(now, r.m.p.T("tui.players.remove"))
+		r.marked(remove)
+		r.chooses(former, r.m.p.T("tui.players.deop"))
+		r.marked(remove, deop)
+		r.chooses(former, r.m.p.T("tui.players.undo_whitelist_remove"))
+		r.chooses(now, r.m.p.T("tui.players.undo_deop"))
+		r.marked()
+
+		// Once done it is not marked, although the other account keeps its level.
+		r.chooses(former, r.m.p.T("tui.players.deop"))
+		r.toApply()
+		r.tells(r.m.p.T("tui.players.apply_title"))
+		r.agrees(r.m.p.T("tui.update.yes"))
+		r.until("it is done", func() bool { return len(r.m.roster.changes) == 0 })
+		r.pass(time.Second)
+		if r.m.popup != nil {
+			r.keys("esc")
 		}
-		r.menuOf(mojang)
-		r.shows(why)
-		if n := len(r.m.popup.dialog.sheet(r.m).buttons); n != 1 {
-			t.Errorf("%s: %d buttons for an account that no command reaches", lang, n)
-		}
+
+		// The other row goes, and the mark stays.
+		r.chooses(former, r.m.p.T("tui.players.deop"))
+		s.withRoster(func(l *api.PlayerList) { l.Players = l.Players[1:] })
+		r.pass(r.m.t.players)
+		r.until("the list is read", func() bool { return len(r.m.roster.list.Players) == 2 && !r.m.roster.asking })
+		r.marked(deop)
+		r.menuOf("Notch")
 	}
+}
+
+// Beside the account of Mojang with the same name, an offline one has its own marks.
+func TestMojangRowBesideTheOffline(t *testing.T) {
+	t.Parallel()
+	const mojang = "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+	offline := roster.OfflineUUID("Notch")
+	r := inPlayers(t, rosterService(api.PlayerList{Whitelist: true, OpLevel: 4, OnlineKnown: true, Offline: true, Players: []api.Player{
+		{Name: "Notch", UUID: offline, Listed: true},
+		{Name: "Notch", UUID: mojang, Listed: true},
+	}}), "en", 80, 24)
+	r.chooses(offline, "Remove from whitelist")
+	r.chooses(mojang, "Remove from whitelist")
+	r.marked(api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove, Offline: true}, api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove})
+	r.chooses(mojang, r.m.p.T("tui.players.undo_whitelist_remove"))
+	r.marked(api.PlayerChange{Name: "Notch", Action: api.WhitelistRemove, Offline: true})
 }
 
 // In a server without accounts, who Minecraft took for somebody of Mojang can be marked as

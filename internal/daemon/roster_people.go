@@ -307,19 +307,12 @@ func (p *people) sorted() []api.Player {
 		}
 		return 3
 	}
-	other := func(p api.Player) int { // after who has their name
-		if p.Other {
-			return 1
-		}
-		return 0
-	}
 	all := make([]api.Player, 0, len(p.rows))
 	for _, r := range p.rows {
-		r.Other = r.UUID != "" && !p.account(r.Name).SameAccount(roster.Entry{UUID: r.UUID})
 		all = append(all, *r)
 	}
 	slices.SortStableFunc(all, func(a, b api.Player) int {
-		return cmp.Or(cmp.Compare(group(a), group(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(other(a), other(b)))
+		return cmp.Or(cmp.Compare(group(a), group(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
 	})
 	return all
 }

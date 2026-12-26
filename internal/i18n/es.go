@@ -923,7 +923,6 @@ var es = map[string]string{
 	"tui.players.mark_pardon":           "perdonar",
 	"tui.players.mark_reason":           "%s («%s»)",
 	"tui.players.in_none":               "No está en ninguna lista",
-	"tui.players.other":                 "Otra cuenta usa ahora este nombre, y los comandos de Minecraft no llegan a esta. Para quitarla, para Minecraft y usa mcsctl players: quita las dos.",
 	"tui.players.offline":               "Marcar como offline",
 	"tui.players.of_mojang":             "Es una cuenta de Mojang. Si juega sin cuenta, márcalo como offline.",
 	"tui.players.undo_offline":          "No marcar como offline",

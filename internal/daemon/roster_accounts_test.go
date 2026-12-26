@@ -497,15 +497,15 @@ func TestTheWarningGoesWithTheAnswer(t *testing.T) {
 	}
 }
 
-// Each account has a row, and the one that the commands do not reach says so. What they take
-// away of the other is done, whatever that one keeps.
+// Each account has a row. What the commands take away of the one that they reach is done,
+// whatever the other keeps.
 func TestTwoAccountsWithAName(t *testing.T) {
 	t.Parallel()
 	m, r := withLists(t, false, map[string]string{
 		roster.OpsFile:   `[{"uuid":"former","name":"Ana","level":4},{"uuid":"now","name":"Ana","level":2}]`,
 		roster.KnownFile: cached("now", "Ana", future),
 	})
-	want := []api.Player{{Name: "Ana", UUID: "now", Level: 2}, {Name: "Ana", UUID: "former", Other: true, Level: 4}}
+	want := []api.Player{{Name: "Ana", UUID: "former", Level: 4}, {Name: "Ana", UUID: "now", Level: 2}}
 	if got := r.roster().Players; !slices.Equal(got, want) {
 		t.Errorf("players %+v", got)
 	}
