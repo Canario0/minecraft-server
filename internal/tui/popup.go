@@ -731,12 +731,19 @@ func (m *model) boxRows(f *boxField, w int) (b block) {
 		if f.marked {
 			one, other = "○ "+f.off, "● "+f.label
 		}
-		shown, drawn := m.item(fit(one+"   "+other, w-2), focused, lipgloss.NewStyle())
+		rows := []string{one + "   " + other}
+		if width(rows[0]) > w-2 { // one under another, so that both are seen
+			widest := max(width(one), width(other))
+			rows = []string{pad(one, widest), pad(other, widest)}
+		}
 		if focused {
 			b.cursor = underline(1, 0)
 		}
-		b.zones = append(b.zones, zone{x0: 0, y: 0, text: drawn, do: toggleBox})
-		b.add(shown)
+		for _, row := range rows {
+			shown, drawn := m.item(fit(row, w-2), focused, lipgloss.NewStyle())
+			b.zones = append(b.zones, zone{x0: 0, y: len(b.rows), text: drawn, do: toggleBox})
+			b.add(shown)
+		}
 		return b
 	}
 	mark, style := "☐ ", lipgloss.NewStyle()

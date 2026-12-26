@@ -17,6 +17,7 @@ type Backend interface {
 	Server
 	Console
 	Players
+	Maintenance
 	Settings
 	Setup
 	Backups
@@ -52,6 +53,12 @@ type Players interface {
 	Players(context.Context) (api.PlayerList, error)
 	PlayersPlan(context.Context, []api.PlayerChange) (api.PlayersPlan, error)
 	ApplyPlayers(context.Context, api.ApplyPlayersRequest, func(api.Progress)) error // it goes on in the service if ctx ends
+}
+
+// Maintenance closes the server to all but its administrators, and opens it again.
+type Maintenance interface {
+	MaintenancePlan(context.Context, bool) (api.MaintenancePlan, error)
+	SetMaintenance(context.Context, api.MaintenanceRequest, func(api.Progress)) error // it goes on in the service if ctx ends
 }
 
 // Settings are the server's settings and its files.

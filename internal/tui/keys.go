@@ -28,7 +28,8 @@ const (
 	numberKey6
 	numberKey7
 	askStart
-	openMenu // of the server
+	openMenu       // of the server
+	seeMaintenance // with a click on its row
 	goToTabs
 	previousTab
 	nextTab

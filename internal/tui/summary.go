@@ -262,8 +262,13 @@ func (m *model) happened(e state.Event) string {
 		return m.p.T(key, user, detail)
 	case "backup_failed":
 		return m.p.T(key)
+	case "maintenance":
+		if e.Detail == "off" {
+			return m.p.T(key+"_off", user)
+		}
+		return m.p.T(key+"_on", user) + strings.TrimPrefix(detail, "on") // and the reason, if it has one
 	case "cancel":
-		if slices.Contains([]string{"stop", "restart", "backup", "restore", "delete", "update", "upgrade", "mods", "players"}, e.Detail) {
+		if slices.Contains([]string{"stop", "restart", "backup", "restore", "delete", "update", "upgrade", "mods", "players", "maintenance"}, e.Detail) {
 			return m.p.T(key+"_"+e.Detail, user)
 		}
 	}

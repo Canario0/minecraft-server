@@ -359,7 +359,7 @@ func (s *playersScreen) around(m *model, w, h, people int) (top block, notice []
 		notice = nil
 	}
 	if h-len(top.rows) < least {
-		signs := 1 + btoi(s.err != nil) + btoi(len(s.failed) > 0) + btoi(len(s.list.Problems) > 0) + btoi(!s.list.OnlineKnown)
+		signs := 1 + btoi(s.err != nil) + btoi(m.inMaintenance()) + btoi(len(s.failed) > 0) + btoi(len(s.list.Problems) > 0) + btoi(!s.list.OnlineKnown)
 		top = s.brief(m, w, max(h-least, min(signs, h-btoi(least > 0))))
 	}
 	return top, notice, foot
@@ -424,7 +424,7 @@ func (s *playersScreen) above(m *model, w int) (b block) {
 // brief is above in h rows: first a row for each warning, or more if there is room, with the
 // changes that failed in one, and the files that cannot be read in another, and then what fits of how the whitelist is.
 func (s *playersScreen) brief(m *model, w, h int) (b block) {
-	warnings, first := s.warnings(m), btoi(s.err != nil)
+	warnings, first := s.warnings(m), btoi(s.err != nil)+btoi(m.inMaintenance())
 	inOne := func(n int, mark, key string) {
 		if n > 1 {
 			warnings = slices.Replace(warnings, first, first+n, para{mark: mark, text: m.p.T(key, strconv.Itoa(n))})
@@ -453,11 +453,15 @@ func (s *playersScreen) brief(m *model, w, h int) (b block) {
 	return b
 }
 
-// warnings are why they could not be read the last time, the changes that failed, the files that cannot be, and
-// that it is not known who plays.
+// warnings are why they could not be read the last time, that the whitelist waits for the
+// maintenance, the changes that failed, the files that cannot be, and that it is not known who
+// plays.
 func (s *playersScreen) warnings(m *model) (all []para) {
 	if s.err != nil {
 		all = append(all, para{mark: m.look.red.Render("✗"), text: sentence(m.explain(s.err))})
+	}
+	if m.inMaintenance() {
+		all = append(all, para{mark: m.look.yellow.Render("◆"), text: m.afterMaintenance()})
 	}
 	for _, f := range s.failed {
 		all = append(all, para{mark: m.look.red.Render("✗"), text: bounded(m.aboutPlayer(f))})
